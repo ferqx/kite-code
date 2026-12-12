@@ -1,0 +1,572 @@
+import type { ContextEstimate, Execution, Message, Run } from '@kite-ai/client';
+import { nativeToolDisplayTarget, nativeToolRequestTarget } from './tool-request-target';
+
+/** Budget for added command fragments; existing metadata retains the original IPC response cap. */
+export const nativeToolMessagePageBytes = 524288;
+/** Shell bodies are budgeted separately from commands and other tool facts. */
+export const nativeShellOutputPageBytes = 2 * 1024 * 1024;
+export const nativeShellCommandChunkBytes = 8192;
+export const nativeAgentWaitErrors = [
+  'invalid_cursor',
+  'cursor_expired',
+  'invalid_request',
+  'invalid_work_reference',
+  'agent_unavailable',
+  'permission_denied',
+  'operation_cancelled',
+  'receipt_unverifiable',
+] as const;
+
+export function nativeAgentDispatchIds(value: unknown): readonly string[] | undefined {
+  if (
+    Array.isArray(value) &&
+    value.length <= 200 &&
+    [...value].every(
+      (id) => typeof id === 'string' && id.length >= 1 && id.length <= 256 && !id.includes('\0'),
+    ) &&
+    new Set(value).size === value.length
+  )
+    return value;
+  return undefined;
+}
+
+/** Bounded, exact dispatch identities in an explicit managed wait request. */
+export function nativeAgentWaitDispatchIds(input: unknown): readonly string[] | undefined {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined;
+  if (!('dispatchIds' in input) || Object.keys(input).length !== 1) return undefined;
+  const ids = nativeAgentDispatchIds(input.dispatchIds);
+  return ids?.length ? ids : undefined;
+}
+
+export function nativeAgentWaitHasEmptyInput(input: unknown): boolean {
+  return (
+    !!input && typeof input === 'object' && !Array.isArray(input) && !Object.keys(input).length
+  );
+}
+
+/** Display-only failure facts from the exact registered Git worktree receipt. */
+export type NativeWorktreeFailure = {
+  category:
+    | 'process_start'
+    | 'permission_denied'
+    | 'git_command'
+    | 'verification'
+    | 'authorization_denied'
+    | 'unclassified';
+  mutation: 'not_started' | 'completed' | 'partial' | 'unknown';
+  errno?: string;
+  exitCode?: number;
+  cleanupUnconfirmed?: true;
+};
+export type NativeShellInput = {
+  operation: 'execute' | 'launch' | 'read' | 'wait' | 'stop';
+  shellId?: string;
+  sessionId?: number;
+  guiApplicationName?: string;
+  guiPurpose?: string;
+  /** Original command fragment; offsets count UTF-16 units without splitting a code point. */
+  command?: string;
+  commandOffset?: number;
+  commandNextOffset?: number | null;
+};
+
+export function nativeShellApplicationName(value: unknown): string | undefined {
+  if (
+    typeof value !== 'string' ||
+    value.length > 256 ||
+    [...value].length > 128 ||
+    /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value)
+  )
+    return;
+  return value.trim() || undefined;
+}
+
+export type NativeToolMessageScope = {
+  generation: number;
+  viewSelection: number;
+  historyEpoch: number;
+  storeId: string;
+  sessionId: string;
+  workspaceId: string;
+};
+export type NativeShellOutputPosition = { afterSeq: string; offset: number };
+
+export type NativeShellSessionReceipt = {
+  sessionId: number;
+  jobExecutionId: string;
+  starterExecutionId: string;
+  terminal: boolean;
+  start?: NativeShellOutputPosition;
+  end: NativeShellOutputPosition;
+};
+
+type NativeAgentControlTarget = {
+  childSessionId: string;
+  dispatchId: string;
+  target?: string;
+  name?: string;
+};
+
+export type NativeToolMessageFact = Pick<
+  Execution,
+  'definitionId' | 'definitionVersion' | 'status' | 'resultRevision'
+> & {
+  messageId: string;
+  executionId: string;
+  /** Exact placement and tool kind are readable. The full receipt is read on demand. */
+  deferredReceipt?: true;
+  /** Allowlisted action or timeout from the original execution, for the failure title. */
+  failureOperation?: string;
+  planReadFile?: true;
+  planWriteFile?: true;
+  planReviewSkipped?: true;
+  /** Host-confirmed terminal login outcome for the original remote Tool. */
+  mcpLogin?: 'authenticated' | 'later' | 'denied' | 'failed' | 'cancelled' | 'unknown';
+  mcpLoginFailure?: string;
+  mcpSearch?: NonNullable<import('@kite-ai/ui/desktop').Message['mcpSearch']>;
+  /** Store-settled member covered by a successful atomic file edit. */
+  fileEditBatchAppliedMember?: true;
+  /** Store-settled member covered by a rejected batch, not its own approval. */
+  fileEditBatchRejectedMember?: true;
+  /** Core-confirmed pre-dispatch freshness rejection; the original Execution remains failed. */
+  decisionRefresh?: 'context_refresh_required' | 'capability_refresh_required';
+  /** Exact successful builtin Files read receipt: the requested file is absent. */
+  fileMissing?: true;
+  /** An exact builtin Files receipt proves the write created the file. */
+  fileCreated?: true;
+  /** Exact builtin Task queue acknowledgment; display only, never proof of receipt or execution. */
+  agentMessageAccepted?: true;
+  /** From the original Tool receipt, or a scoped request target if no name was saved. */
+  agentMessageRecipient?: string;
+  agentMessageBody?: { text: string; truncated: boolean };
+  /** Complete original public Tool text, returned only for a single expanded receipt. */
+  agentMessageFullBody?: string;
+  agentWait?:
+    | {
+        reason: 'events' | 'completed' | 'input' | 'timeout' | 'message';
+        events: number;
+        historyGap?: true;
+      }
+    | { reason: 'failed'; code: (typeof nativeAgentWaitErrors)[number] };
+  /** Original managed wait targets, from the exact request or a verified receipt. */
+  agentWaitDispatchIds?: readonly string[];
+  /** Original terminal observations in durable Store order. */
+  agentWaitCompletions?: readonly {
+    executionId: string;
+    status: 'succeeded' | 'failed' | 'cancelled' | 'outcome_unknown';
+    seq: string;
+  }[];
+  /** Inline original delegated text when available from the exact builtin Tool receipt. */
+  agentAssignment?: string;
+  /** Exact original carrier from a verified successful builtin creation receipt. */
+  agentSpawnDispatchId?: string;
+  /** Lifecycle state at the time of the verified creation receipt. */
+  agentSpawnState?: 'queued' | 'running';
+  /** Original child title from the verified creation request. */
+  agentSpawnName?: string;
+  /** Original builtin creation request rejected by argument validation before dispatch. */
+  agentSpawnInputRejected?: { reason: 'nested_message'; name?: string };
+  /** Exact original receipt confirms that an accepted assignment was stopped before startup. */
+  agentSpawnCancelledBeforeStart?: { name?: string };
+  /** Saved collaboration action at acknowledgment time. The current work state is independent. */
+  agentControl?:
+    | ({
+        kind: 'follow_up';
+        mode: 'steer' | 'new_turn';
+        state: 'queued' | 'running' | 'waiting';
+      } & NativeAgentControlTarget)
+    | ({
+        kind: 'interrupt';
+        outcome: 'cancel_requested' | 'idle';
+        state: 'queued' | 'running' | 'waiting' | 'idle';
+      } & NativeAgentControlTarget);
+  /** Exact Task receipt left the original dispatch acceptance unresolved. */
+  agentDispatchAcceptanceUnknown?: true;
+  /** Safe page accounting from the original saved builtin Web Fetch receipt. */
+  webFetchBatch?: NonNullable<import('@kite-ai/ui/desktop').Message['webFetchBatch']>;
+  /** Display only: verified request fields, a known directory default or the saved plan read location. */
+  target?: string;
+  /** Original request presentation is still being verified; never publish a partial tool row. */
+  inputPending?: boolean;
+  /** Display-only proof from the original completed connection. */
+  mcpConnection?: { connected: true; name?: string };
+  /** Name verified against original saved MCP metadata; display only. */
+  label?: string;
+  shellInput?: NativeShellInput;
+  /** Exact request owner for a scoped live input; never a result or control capability. */
+  inputSource?: { storeId: string; sessionId: string; runId: string; toolCallId: string };
+  /** Exact known Shell result content equals its saved structured details. */
+  shellResultVerified?: boolean;
+  /** Exact numeric Shell session page, bound to the original Job and starter Tool. */
+  shellSession?: NativeShellSessionReceipt;
+  /** Original Job identity and, when observed, a proved background command exit. */
+  shellJobExecutionId?: string;
+  shellJobSettlement?: {
+    jobStatus: 'succeeded' | 'failed' | 'cancelled' | 'outcome_unknown';
+    exitCode?: number;
+  };
+  /** Host-verified status for a receipt whose message body is already the model output. */
+  shellOutputReceipt?: Pick<
+    NonNullable<import('@kite-ai/ui/desktop').Message['shell']>,
+    'jobStatus' | 'exitCode' | 'timedOut' | 'outputComplete' | 'failureReason'
+  >;
+  /** Original call and frozen model budget for a legacy Shell receipt. */
+  shellOutputLimit?: { requestedTokens?: number; modelTokenLimit?: number };
+  /** Deferred receipts carry only the verified output projection, never the raw receipt. */
+  shellDisplay?: Pick<
+    NonNullable<import('@kite-ai/ui/desktop').Message['shell']>,
+    | 'output'
+    | 'failureReason'
+    | 'jobStatus'
+    | 'exitCode'
+    | 'timedOut'
+    | 'outputComplete'
+    | 'accepted'
+    | 'cancelRequested'
+  >;
+  shellOutputError?: true;
+  worktreeFailure?: NativeWorktreeFailure;
+  /** Original image/PDF metadata, loaded through the same bounded image reader. */
+  images?: { name: string; reference: { mediaType: string; size: string } }[];
+  /** Verified history image observation, without granting an image reader. */
+  reinspectedImages?: number;
+  imageSourcesListed?: true;
+  /** Read-only original Execution authorization; never a grant or answer capability. */
+  authorization?: Execution['authorization'];
+  /** Known ask_user v1 request and successful result; no Interaction authority. */
+  ask?: {
+    questions: { id: string; question: string }[];
+    answers?: Record<string, string>;
+    summary?: string;
+    cancelled?: boolean;
+  };
+};
+export type NativeToolMessagePage = {
+  kind: 'toolMessages.page';
+  readId: string;
+  scope: NativeToolMessageScope;
+  entries: NativeToolMessageFact[];
+};
+export const nativeExecutionWindowLimit = 200;
+
+export type NativeToolRunPage = {
+  kind: 'toolMessages.runs';
+  readId: string;
+  scope: NativeToolMessageScope;
+  runs: NativeRunFact[];
+};
+export type NativeContextUsage = {
+  modelId: string;
+  contextSelectionId: string;
+  /** Absent when the sealed request cannot account for the current selected history. */
+  totalInputTokens?: number;
+  reportedBaseline?: true;
+  modelBindingDigest?: string;
+  contextWindowTokens?: number;
+  breakdown?: ContextEstimate['breakdown'];
+};
+export type NativeContextUsagePage = {
+  kind: 'toolMessages.contextUsage';
+  readId: string;
+  scope: NativeToolMessageScope;
+  context?: NativeContextUsage;
+  historicalEstimateUnavailable?: true;
+  revision?: { upperSeq: string; snapshotCursor: string };
+  latest?: { messageKey: string; upperSeq: string; snapshotCursor: string };
+};
+export type NativeModelUsageFact = {
+  messageId: string;
+  executionId: string;
+  originStoreId: string;
+  cacheHitTokens: number;
+  cacheMissTokens: number;
+};
+export type NativeModelUsagePage = {
+  kind: 'toolMessages.usage';
+  readId: string;
+  scope: NativeToolMessageScope;
+  entries: NativeModelUsageFact[];
+};
+export function contextUsageCandidate(
+  message: Message,
+  allowFork = false,
+): message is Message & { sourceIds: [string] } {
+  return (
+    message.role === 'assistant' &&
+    message.status === 'complete' &&
+    (message.originMessage
+      ? allowFork && message.originMessage.completedReply === true && !!message.originMessage.runId
+      : !!message.runId) &&
+    !message.compression &&
+    message.contentFormat !== 'unsupported' &&
+    message.sourceIds?.length === 1
+  );
+}
+
+export function activeContextModel(scope: {
+  sessionId: string;
+  storeId: string;
+  runs: readonly Run[];
+  executions: readonly NativeToolExecution[];
+}): NativeToolExecution | undefined {
+  const active = scope.runs.find(
+    (run) =>
+      run.isActive && run.sessionId === scope.sessionId && run.originStoreId === scope.storeId,
+  );
+  if (!active) return undefined;
+  for (let i = scope.executions.length - 1; i >= 0; i--) {
+    const row = scope.executions[i]!;
+    if (
+      row.kind === 'model' &&
+      row.sessionId === scope.sessionId &&
+      row.originStoreId === scope.storeId &&
+      row.runId === active.id &&
+      !row.parentExecutionId &&
+      (row.status === 'running' || row.status === 'dispatching' || row.status === 'succeeded')
+    )
+      return row;
+  }
+  return undefined;
+}
+export function modelUsageMessageKey(message: Message): string {
+  return JSON.stringify([
+    message.id,
+    message.sessionId,
+    message.seq,
+    message.runId,
+    message.role,
+    message.status,
+    message.contentFormat,
+    message.sourceIds,
+    message.originMessage,
+    message.outputBody,
+  ]);
+}
+export type NativeRunFact = Pick<
+  Run,
+  | 'id'
+  | 'originStoreId'
+  | 'sessionId'
+  | 'status'
+  | 'isActive'
+  | 'createdAt'
+  | 'finishedAt'
+  | 'reason'
+> &
+  Partial<
+    Pick<
+      Run,
+      | 'originCommandId'
+      | 'agentContinuationOf'
+      | 'conversationTurnId'
+      | 'compressionReset'
+      | 'transcriptExcluded'
+    >
+  >;
+
+/** Display facts only; no result body, request payload, or control capability. */
+export type NativeToolExecution = Pick<
+  Execution,
+  | 'id'
+  | 'originStoreId'
+  | 'sessionId'
+  | 'runId'
+  | 'kind'
+  | 'definitionId'
+  | 'definitionVersion'
+  | 'status'
+  | 'resultRevision'
+  | 'authorization'
+  | 'cancelRequestedAt'
+  | 'parentExecutionId'
+> & {
+  target?: string;
+  inputReady?: boolean;
+  planReviewSkipped?: boolean;
+  modelRetry?: Execution['modelRetry'];
+  result?: Execution['result'];
+  shellExitCode?: number;
+};
+
+export function nativeShellExitCode(execution: NativeToolExecution): number | undefined {
+  if (
+    execution.kind !== 'job' ||
+    execution.definitionId !== 'shell.command' ||
+    execution.definitionVersion !== '1' ||
+    execution.status !== 'failed'
+  )
+    return;
+  const result = execution.result;
+  const details =
+    result && typeof result === 'object' && !Array.isArray(result) && result.outcome === 'failed'
+      ? result.details
+      : undefined;
+  const code =
+    details && typeof details === 'object' && !Array.isArray(details)
+      ? details.exitCode
+      : undefined;
+  return typeof code === 'number' && Number.isSafeInteger(code) && code !== 0 ? code : undefined;
+}
+
+type ShellLaunchIdentity = Pick<NativeToolExecution, 'originStoreId' | 'sessionId' | 'runId'> & {
+  executionId: string;
+  jobExecutionId: string;
+};
+
+export function nativeShellJobMatches(
+  job: NativeToolExecution | undefined,
+  tool: ShellLaunchIdentity,
+): job is NativeToolExecution {
+  return (
+    job?.id === tool.jobExecutionId &&
+    job.kind === 'job' &&
+    job.definitionId === 'shell.command' &&
+    job.definitionVersion === '1' &&
+    job.parentExecutionId === tool.executionId &&
+    !!tool.originStoreId &&
+    job.originStoreId === tool.originStoreId &&
+    job.sessionId === tool.sessionId &&
+    // Runtime Jobs keep their parent Execution but are not attached directly to a Run.
+    (job.runId === null || job.runId === tool.runId)
+  );
+}
+
+export function nativeShellJobSettlement(
+  job: NativeToolExecution | undefined,
+  tool: ShellLaunchIdentity,
+  continued = false,
+): NativeToolMessageFact['shellJobSettlement'] {
+  if (!nativeShellJobMatches(job, tool)) return;
+  if (job.status === 'succeeded') return { jobStatus: 'succeeded' };
+  const exitCode = job.shellExitCode ?? nativeShellExitCode(job);
+  if (job.status === 'failed' && (exitCode !== undefined || continued))
+    return { jobStatus: 'failed', ...(exitCode === undefined ? {} : { exitCode }) };
+  if (continued && (job.status === 'cancelled' || job.status === 'outcome_unknown'))
+    return { jobStatus: job.status };
+  return undefined;
+}
+
+export function nativeRunFact(run: NativeRunFact): NativeRunFact {
+  const {
+    id,
+    originStoreId,
+    originCommandId,
+    agentContinuationOf,
+    conversationTurnId,
+    compressionReset,
+    transcriptExcluded,
+    sessionId,
+    status,
+    isActive,
+    createdAt,
+    finishedAt,
+    reason,
+  } = run;
+  return {
+    id,
+    originStoreId,
+    originCommandId,
+    ...(agentContinuationOf ? { agentContinuationOf } : {}),
+    ...(conversationTurnId ? { conversationTurnId } : {}),
+    ...(compressionReset ? { compressionReset } : {}),
+    ...(transcriptExcluded ? { transcriptExcluded } : {}),
+    sessionId,
+    status,
+    isActive,
+    createdAt,
+    finishedAt,
+    reason,
+  };
+}
+
+export function nativeToolExecution(
+  execution: NativeToolExecution & Partial<Pick<Execution, 'toolInput'>>,
+  run?: Run,
+): NativeToolExecution {
+  const {
+    id,
+    originStoreId,
+    sessionId,
+    runId,
+    kind,
+    definitionId,
+    definitionVersion,
+    status,
+    resultRevision,
+    authorization,
+    cancelRequestedAt,
+    parentExecutionId,
+  } = execution;
+  return {
+    id,
+    originStoreId,
+    sessionId,
+    runId,
+    kind,
+    definitionId,
+    definitionVersion,
+    status,
+    resultRevision,
+    authorization,
+    cancelRequestedAt,
+    parentExecutionId,
+    shellExitCode: nativeShellExitCode(execution),
+    target: definitionId.startsWith('shell.')
+      ? undefined
+      : nativeToolDisplayTarget(
+          nativeToolRequestTarget(execution.toolInput, definitionId, definitionVersion),
+          execution,
+          run,
+        ),
+    inputReady: execution.toolInput !== undefined,
+  };
+}
+
+/** Restored terminal facts retain their original Store; they grant no active authority. */
+export function presentableRun(run: NativeRunFact, storeId: string, sessionId: string): boolean {
+  return (
+    run.sessionId === sessionId &&
+    (run.originStoreId === storeId ||
+      (!run.isActive && ['completed', 'failed', 'cancelled', 'interrupted'].includes(run.status)))
+  );
+}
+
+export type NativeToolMessageRequest =
+  | {
+      method: 'toolMessages.contextUsage';
+      generation: number;
+      viewSelection: number;
+      historyEpoch: number;
+      readId: string;
+      messageIds: string[];
+      activeExecutionId?: string;
+    }
+  | {
+      method: 'toolMessages.usage';
+      generation: number;
+      viewSelection: number;
+      historyEpoch: number;
+      readId: string;
+      messageIds: string[];
+    }
+  | {
+      method: 'toolMessages.list';
+      generation: number;
+      viewSelection: number;
+      historyEpoch: number;
+      readId: string;
+      messageIds: string[];
+      commandOffsets?: Record<string, number>;
+      includeAgentMessageBody?: true;
+      /** Current-scope observed live Tools; messageIds must be empty for this mode. */
+      executionIds?: string[];
+    }
+  | {
+      method: 'toolMessages.runs';
+      generation: number;
+      viewSelection: number;
+      historyEpoch: number;
+      readId: string;
+      messageIds: string[];
+    }
+  | { method: 'toolMessages.close'; generation: number; readId: string };

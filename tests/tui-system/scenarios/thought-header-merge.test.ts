@@ -1,10 +1,10 @@
 /**
- * PTY System Test — 探索阶段块（ADR-0030）：真实会话回放
+ * PTY System Test — 探索阶段块：真实会话回放
  *
  * 测试数据取自真实会话日志 ~/.kite-code/sessions/tui/tui-ms0cuzee-0
- * （"仔细了解TUI模块" 对话：7 次模型调用 / 32 次工具调用），按原结构回放：
+ * （"仔细了解TUI模块" 对话：7 次模型调用 / 32 次工具调用），保留原调用数量与响应结构、用现役工具回放：
  *
- *   Response 1: reason + search_files×2 + read_file×1
+ *   Response 1: reason + shell_execute(rg --files)×2 + read_file×1
  *   Response 2: reason + text + read_file×6   （旁白 → 块顶字幕）
  *   Response 3: reason + read_file×5
  *   Response 4: reason + read_file×6
@@ -17,6 +17,8 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { cleanupTuiSystemFixtures } from '../harness/fixture-lifecycle';
 import { createMockModelServer } from '../harness/fixtures';
 import { submitUserMessage } from '../harness/input-helpers';
@@ -87,7 +89,7 @@ function expectedFixtureToolResults(calls: readonly FixtureToolCall[]) {
     return {
       toolCallId: call.id,
       contentIncludes: [
-        call.name === 'search_files'
+        call.name === 'shell_execute'
           ? 'apps/kite-cli/src/tui'
           : path === 'package.json'
             ? 'tui-header-merge-fixture'
@@ -97,7 +99,7 @@ function expectedFixtureToolResults(calls: readonly FixtureToolCall[]) {
   });
 }
 
-describe('TUI PTY System — Thought Text Header Merge (ADR-0026, real-session replay)', () => {
+describe('TUI PTY System — Thought Text Header Merge (real-session replay)', () => {
   let tui: PtyProcess;
   let server: ReturnType<typeof createMockModelServer>;
   let workspace: ReturnType<typeof createTestWorkspace>;
@@ -132,8 +134,16 @@ describe('TUI PTY System — Thought Text Header Merge (ADR-0026, real-session r
     async () => {
       toolSeq = 0;
       const response1Calls = [
-        { id: `t${++toolSeq}`, name: 'search_files', args: { pattern: '**/tui/**' } },
-        { id: `t${++toolSeq}`, name: 'search_files', args: { pattern: '**/tui/**/*.tsx' } },
+        {
+          id: `t${++toolSeq}`,
+          name: 'shell_execute',
+          args: { command: "rg --files -g '**/tui/**'" },
+        },
+        {
+          id: `t${++toolSeq}`,
+          name: 'shell_execute',
+          args: { command: "rg --files -g '**/tui/**/*.tsx'" },
+        },
         { id: `t${++toolSeq}`, name: 'read_file', args: { path: 'package.json' } },
       ];
       const response2Calls = readCalls(RESP2_FILES);
@@ -226,7 +236,7 @@ describe('TUI PTY System — Thought Text Header Merge (ADR-0026, real-session r
       expect(screenContains(output, 'Thinking ')).toBe(true);
       expect(screenContains(output, 'read 30 files')).toBe(true);
       expect(clean.match(/Thinking \d+s · read 30 files/gu)?.length ?? 0).toBe(1);
-      expect(screenContains(output, 'searched 2 file patterns')).toBe(true);
+      expect(screenContains(output, 'ran 2 shell commands')).toBe(true);
       expect(tui.scrollback().match(/Thinking /g)?.length ?? 0).toBe(1);
       expect(screenContains(output, 'Let me continue reading')).toBe(false);
       expect(screenContains(output, 'Let me read the core files systematically.')).toBe(false);
@@ -245,10 +255,10 @@ describe('TUI PTY System — Thought Text Header Merge (ADR-0026, real-session r
   );
 
   // ═══════════════════════════════════════════════════════════════
-  // Test 2 — 非探索工具边界后的思考标签单次消费（ADR-0047）
+  // Test 2 — 非探索工具边界后的思考标签单次消费
   //
   // 真实日志 tui-ms0ihe3d-0 第 5 次调用为 search + task + read×2（task
-  // 切断 Thought，后段 read 保持非思考标签）。ADR-0047 覆盖 ADR-0027：
+  // 切断 Thought，后段 read 保持非思考标签）。当前规则要求：
   // 前段已经消费 reasoning 与 Thought 标签，后段只有收到新的真实 reason
   // 才能升级为 Thought。harness 无子代理执行环境，以 write_file（同为非
   // 探索工具）触发等价切断。
@@ -295,6 +305,7 @@ describe('TUI PTY System — Thought Text Header Merge (ADR-0026, real-session r
 
       const output = tui.viewport();
       const clean = stripAnsi(output);
+      console.log('  [carryover] clean output (last 2000 chars):', clean.slice(-2000));
 
       expect(screenContains(output, 'read 1 file')).toBe(true);
       expect(screenContains(output, 'read 2 files')).toBe(true);
@@ -302,10 +313,18 @@ describe('TUI PTY System — Thought Text Header Merge (ADR-0026, real-session r
       expect(clean.match(/read 1 file/g) ?? []).toHaveLength(1);
       expect(screenContains(output, 'Thinking ')).toBe(true);
       expect(screenContains(output, 'notes.md')).toBe(true);
-      expect(screenContains(output, 'entry: apps/kite-cli')).toBe(false);
+      // The original Files card shows the qualified new-file body. It is
+      // local Tool output, not repeated exploration narration.
+      expect(clean.match(/entry: apps\/kite-cli\/src\/tui\/index\.tsx/g) ?? []).toHaveLength(1);
+      expect(
+        /read 1 file[\s\S]*Create[\s\S]*Wrote 1 lines to notes\.md[\s\S]*entry: apps\/kite-cli\/src\/tui\/index\.tsx[\s\S]*read 2 files/.test(
+          clean,
+        ),
+      ).toBe(true);
+      expect(readFileSync(join(workspace.workspace, 'notes.md'))).toEqual(
+        Buffer.from('entry: apps/kite-cli/src/tui/index.tsx\n'),
+      );
       expect(/read 1 file[\s\S]*Create[\s\S]*read 2 files/.test(clean)).toBe(true);
-
-      console.log('  [carryover] clean output (last 2000 chars):', clean.slice(-2000));
     },
     TIMEOUT,
   );

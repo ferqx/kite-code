@@ -28,6 +28,18 @@ use crate::sha256_hex;
 const LEDGER_VERSION: u32 = 3;
 const MUTEX_WAIT_MS: u32 = 30_000;
 const STATE_DIR_ENV: &str = "KITE_WINDOWS_RESTRICTED_TOKEN_STATE_DIR";
+pub const PREPARATION_CANCELLED: &str = "restricted_token_preparation_cancelled";
+
+fn check_cancel(cancel: &dyn Fn() -> bool) -> Result<()> {
+    if cancel() {
+        Err(error(
+            PREPARATION_CANCELLED,
+            "workspace preparation cancelled",
+        ))
+    } else {
+        Ok(())
+    }
+}
 
 #[derive(Debug)]
 pub struct DirectWorkspaceError {
@@ -150,7 +162,9 @@ pub fn prepare_direct_workspace(
     approved_filesystem_guard_sid: Option<&str>,
     enforce_approved_filesystem_guard: bool,
     protected_paths: &[String],
+    cancel: &dyn Fn() -> bool,
 ) -> Result<DirectWorkspaceSecurity> {
+    check_cancel(cancel)?;
     let workspace_root = canonical_directory(workspace_root, "workspace")?;
     let runtime_root = canonical_directory(runtime_root, "runtime")?;
     if path_equal(&workspace_root, &runtime_root) || is_child_path(&workspace_root, &runtime_root) {
@@ -174,6 +188,7 @@ pub fn prepare_direct_workspace(
         .map_err(|source| error("restricted_token_acl_grant_failed", source.to_string()))?;
 
     let prepared = (|| -> Result<DirectWorkspaceSecurity> {
+        check_cancel(cancel)?;
         let mut capabilities = Vec::new();
         let mut ephemeral_workspace_capability_index = None;
         let mut ephemeral_snapshots = Vec::new();
@@ -189,10 +204,11 @@ pub fn prepare_direct_workspace(
                             source.to_string(),
                         )
                     })?;
-                acl::grant_access(
+                acl::grant_workspace_access_cancellable(
                     &workspace_root,
                     workspace_capability.as_psid(),
                     WORKSPACE_ALLOW,
+                    cancel,
                 )
                 .map_err(|source| error("restricted_token_acl_grant_failed", source.to_string()))?;
                 for path in existing_workspace_protected_paths(&workspace_root, protected_paths) {
@@ -207,8 +223,11 @@ pub fn prepare_direct_workspace(
                 ephemeral_workspace_capability_index = Some(capabilities.len());
                 capabilities.push(workspace_capability);
             } else {
-                let workspace_capability =
-                    ensure_persistent_workspace_capability(&workspace_root, protected_paths)?;
+                let workspace_capability = ensure_persistent_workspace_capability(
+                    &workspace_root,
+                    protected_paths,
+                    cancel,
+                )?;
                 capabilities.push(workspace_capability);
             }
         }
@@ -265,9 +284,10 @@ pub fn prepare_direct_workspace(
     })();
 
     if prepared.is_err() {
-        if let Ok(runtime_capability) = CapabilitySid::parse(runtime_capability_sid) {
-            let _ = acl::revoke_access(&rollback_runtime_root, runtime_capability.as_psid());
-        }
+        let runtime_capability = CapabilitySid::parse(runtime_capability_sid)
+            .map_err(|source| error("restricted_token_acl_cleanup_failed", source.to_string()))?;
+        acl::revoke_access(&rollback_runtime_root, runtime_capability.as_psid())
+            .map_err(|source| error("restricted_token_acl_cleanup_failed", source.to_string()))?;
     }
     prepared
 }
@@ -319,15 +339,26 @@ pub fn repair_persistent_workspace_capability(workspace_root: &str) -> Result<bo
 fn ensure_persistent_workspace_capability(
     workspace_root: &str,
     protected_paths: &[String],
+    cancel: &dyn Fn() -> bool,
 ) -> Result<CapabilitySid> {
-    with_workspace_lock(workspace_root, || {
-        let path = ledger_path(workspace_root)?;
+    let path = ledger_path(workspace_root)?;
+    ensure_persistent_workspace_capability_at(workspace_root, protected_paths, cancel, &path)
+}
+
+fn ensure_persistent_workspace_capability_at(
+    workspace_root: &str,
+    protected_paths: &[String],
+    cancel: &dyn Fn() -> bool,
+    path: &Path,
+) -> Result<CapabilitySid> {
+    with_workspace_lock_cancellable(workspace_root, cancel, || {
         // A Workspace capability has no allow ACE outside this Workspace, so
         // external protected paths are already unavailable in its restricted
         // write pass. Never mutate or persist those paths in a per-Workspace
         // ledger: repair intentionally refuses to trust out-of-scope targets.
         let existing_paths = existing_workspace_protected_paths(workspace_root, protected_paths);
         let paths_digest = protected_paths_digest(&existing_paths);
+        let mut incomplete_on_disk = false;
         let mut ledger = if path.exists() {
             load_ledger(&path, workspace_root)?
         } else {
@@ -349,16 +380,18 @@ fn ensure_persistent_workspace_capability(
             // crash after this point is recovered by idempotently applying the
             // same grant on the next prepare rather than inventing a new SID.
             write_ledger(&path, &ledger)?;
+            incomplete_on_disk = true;
             ledger
         };
         let setup_matches = ledger_setup_matches(&ledger, &paths_digest);
         let capability = CapabilitySid::parse(&ledger.capability_sid)
             .map_err(|source| error("restricted_token_ledger_invalid", source.to_string()))?;
-        let obsolete_snapshots = ledger
-            .protected_dacl_snapshots
-            .iter()
-            .any(|stored| !existing_paths.iter().any(|path| path_equal(path, &stored.path)));
-        if !setup_matches || obsolete_snapshots {
+        let obsolete_snapshots = ledger.protected_dacl_snapshots.iter().any(|stored| {
+            !existing_paths
+                .iter()
+                .any(|path| path_equal(path, &stored.path))
+        });
+        if (!setup_matches || obsolete_snapshots) && !incomplete_on_disk {
             // Persist an incomplete marker before any ACL mutation. A crash leaves
             // the next invocation with an unambiguous instruction to revalidate
             // and finish setup under the same per-Workspace mutex.
@@ -366,6 +399,7 @@ fn ensure_persistent_workspace_capability(
             ledger.protected_paths_digest = paths_digest.clone();
             ledger.setup_complete = false;
             write_ledger(&path, &ledger)?;
+            incomplete_on_disk = true;
         }
 
         if obsolete_snapshots {
@@ -407,20 +441,29 @@ fn ensure_persistent_workspace_capability(
             write_ledger(&path, &ledger)?;
         }
 
-        let workspace_grant_present = acl::has_ace_for_sid(
-            workspace_root,
-            capability.as_psid(),
-            acl::ACCESS_ALLOWED_ACE_TYPE,
-        )
-        .map_err(|source| error("restricted_token_acl_grant_failed", source.to_string()))?;
-        if !workspace_grant_present {
-            ledger.setup_complete = false;
-            write_ledger(&path, &ledger)?;
-            acl::grant_access(workspace_root, capability.as_psid(), WORKSPACE_ALLOW)
+        let workspace_grant_present =
+            acl::has_workspace_file_write_dac(workspace_root, capability.as_psid())
+                .map_err(|source| error("restricted_token_acl_grant_failed", source.to_string()))?;
+        // A root ACE can survive an interrupted propagation. It is not proof
+        // that existing descendants inherited it; replay every incomplete setup.
+        if !workspace_grant_present || !ledger.setup_complete {
+            if !incomplete_on_disk {
+                ledger.setup_complete = false;
+                write_ledger(&path, &ledger)?;
+            }
+            let granted = acl::grant_workspace_access_cancellable(
+                workspace_root,
+                capability.as_psid(),
+                WORKSPACE_ALLOW,
+                cancel,
+            );
+            check_cancel(cancel)?;
+            granted
                 .map_err(|source| error("restricted_token_acl_grant_failed", source.to_string()))?;
         }
 
         for protected_path in existing_paths {
+            check_cancel(cancel)?;
             let deny_present = acl::has_ace_for_sid(
                 &protected_path,
                 capability.as_psid(),
@@ -452,6 +495,7 @@ fn ensure_persistent_workspace_capability(
             }
         }
         if !ledger.setup_complete {
+            check_cancel(cancel)?;
             ledger.setup_complete = true;
             write_ledger(&path, &ledger)?;
         }
@@ -619,15 +663,37 @@ fn write_ledger(path: &Path, ledger: &WorkspaceCapabilityLedger) -> Result<()> {
         file.write_all(&bytes)
             .and_then(|_| file.sync_all())
             .map_err(|source| error("restricted_token_ledger_write_failed", source.to_string()))?;
+        // Publish only after the writer is closed. Keeping a write handle open
+        // across MoveFileEx makes Windows replacement depend on sharing state.
+        drop(file);
         let source = wide_path(&temp)?;
         let destination = wide_path(path)?;
-        unsafe {
-            MoveFileExW(
-                PCWSTR(source.as_ptr()),
-                PCWSTR(destination.as_ptr()),
-                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-            )
-            .map_err(|source| error("restricted_token_ledger_write_failed", source.to_string()))?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(200);
+        loop {
+            let moved = unsafe {
+                MoveFileExW(
+                    PCWSTR(source.as_ptr()),
+                    PCWSTR(destination.as_ptr()),
+                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+                )
+            };
+            match moved {
+                Ok(()) => break,
+                Err(source)
+                    if matches!(source.code().0 as u32, 0x80070005 | 0x80070020)
+                        && std::time::Instant::now() < deadline =>
+                {
+                    // Short sharing conflicts (including file scanners) must not
+                    // turn a complete ledger update into a lost invocation.
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(source) => {
+                    return Err(error(
+                        "restricted_token_ledger_write_failed",
+                        source.to_string(),
+                    ))
+                }
+            }
         }
         Ok(())
     })();
@@ -672,6 +738,30 @@ fn wide_path(path: &Path) -> Result<Vec<u16>> {
 }
 
 fn with_workspace_lock<T>(workspace_root: &str, action: impl FnOnce() -> Result<T>) -> Result<T> {
+    with_workspace_lock_inner(
+        workspace_root,
+        &|| false,
+        Some(std::time::Duration::from_millis(MUTEX_WAIT_MS as u64)),
+        action,
+    )
+}
+
+fn with_workspace_lock_cancellable<T>(
+    workspace_root: &str,
+    cancel: &dyn Fn() -> bool,
+    action: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    // A legitimate first preparation can exceed 30s on a large tree. Ordinary
+    // invocations queue until it finishes or their existing cancel owner stops them.
+    with_workspace_lock_inner(workspace_root, cancel, None, action)
+}
+
+fn with_workspace_lock_inner<T>(
+    workspace_root: &str,
+    cancel: &dyn Fn() -> bool,
+    timeout: Option<std::time::Duration>,
+    action: impl FnOnce() -> Result<T>,
+) -> Result<T> {
     let name = format!(
         "Local\\KiteCode.RestrictedToken.{}",
         sha256_hex(workspace_root.to_ascii_lowercase().as_bytes())
@@ -681,7 +771,21 @@ fn with_workspace_lock<T>(workspace_root: &str, action: impl FnOnce() -> Result<
         CreateMutexW(None, false, PCWSTR(name.as_ptr()))
             .map_err(|source| error("restricted_token_ledger_lock_failed", source.to_string()))?
     };
-    let wait = unsafe { WaitForSingleObject(mutex, MUTEX_WAIT_MS) };
+    let deadline = timeout.map(|timeout| std::time::Instant::now() + timeout);
+    let wait = loop {
+        if let Err(error) = check_cancel(cancel) {
+            unsafe {
+                let _ = CloseHandle(mutex);
+            }
+            return Err(error);
+        }
+        let wait = unsafe { WaitForSingleObject(mutex, 25) };
+        if wait != WAIT_TIMEOUT
+            || deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline)
+        {
+            break wait;
+        }
+    };
     if wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED {
         unsafe {
             let _ = CloseHandle(mutex);
@@ -709,12 +813,285 @@ mod tests {
     use std::time::{Duration, Instant};
 
     #[test]
+    fn ready_legacy_workspace_upgrades_file_replacement_grant_once() {
+        use std::cell::Cell;
+        let parent = fs::canonicalize(std::env::temp_dir()).unwrap();
+        let root = parent.join(format!(
+            "kite-file-replacement-{}-{:?}",
+            std::process::id(),
+            thread::current().id()
+        ));
+        fs::create_dir(&root).unwrap();
+        let workspace = root.join("workspace");
+        let nested = workspace.join("existing");
+        fs::create_dir_all(&nested).unwrap();
+        let file = nested.join("source.txt");
+        fs::write(&file, b"original").unwrap();
+        for index in 0..64 {
+            fs::write(nested.join(format!("existing-{index}.txt")), b"original").unwrap();
+        }
+        let workspace = fs::canonicalize(workspace)
+            .unwrap()
+            .to_string_lossy()
+            .to_string();
+        let ledger_path = root.join("state.json");
+        let original =
+            ensure_persistent_workspace_capability_at(&workspace, &[], &|| false, &ledger_path)
+                .unwrap();
+
+        // A ready ledger from an earlier binary has only the ordinary write grant.
+        acl::grant_access(&workspace, original.as_psid(), WORKSPACE_ALLOW).unwrap();
+        assert!(
+            load_ledger(&ledger_path, &workspace)
+                .unwrap()
+                .setup_complete
+        );
+        assert!(!acl::has_workspace_file_write_dac(&workspace, original.as_psid()).unwrap());
+
+        let checks = Cell::new(0);
+        let cancelled = || {
+            checks.set(checks.get() + 1);
+            checks.get() >= 16
+        };
+        let interrupted =
+            ensure_persistent_workspace_capability_at(&workspace, &[], &cancelled, &ledger_path)
+                .err()
+                .unwrap();
+        assert_eq!(interrupted.code, PREPARATION_CANCELLED);
+        let incomplete = load_ledger(&ledger_path, &workspace).unwrap();
+        assert!(!incomplete.setup_complete);
+        assert_eq!(incomplete.capability_sid, original.to_string());
+
+        let upgraded =
+            ensure_persistent_workspace_capability_at(&workspace, &[], &|| false, &ledger_path)
+                .unwrap();
+        assert_eq!(upgraded.to_string(), original.to_string());
+        assert!(acl::has_workspace_file_write_dac(&workspace, upgraded.as_psid()).unwrap());
+        assert!(
+            acl::has_workspace_file_write_dac(&nested.to_string_lossy(), upgraded.as_psid(),)
+                .unwrap()
+        );
+        assert_eq!(fs::read(&file).unwrap(), b"original");
+        let ready_ledger = fs::read(&ledger_path).unwrap();
+        let ready_dacl = acl::snapshot_dacl(&workspace).unwrap().descriptor;
+
+        ensure_persistent_workspace_capability_at(&workspace, &[], &|| false, &ledger_path)
+            .unwrap();
+        assert_eq!(fs::read(&ledger_path).unwrap(), ready_ledger);
+        assert_eq!(
+            acl::snapshot_dacl(&workspace).unwrap().descriptor,
+            ready_dacl
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn interrupted_inheritance_with_a_root_ace_is_resumed_before_setup_completes() {
+        use std::cell::Cell;
+        let parent = fs::canonicalize(std::env::temp_dir()).unwrap();
+        let root = parent.join(format!(
+            "kite-inheritance-{}-{:?}",
+            std::process::id(),
+            thread::current().id()
+        ));
+        fs::create_dir(&root).unwrap();
+        let workspace = root.join("workspace");
+        fs::create_dir(&workspace).unwrap();
+        let workspace = fs::canonicalize(workspace)
+            .unwrap()
+            .to_string_lossy()
+            .to_string();
+        let files = (0..64)
+            .map(|i| Path::new(&workspace).join(format!("existing-{i}.txt")))
+            .collect::<Vec<_>>();
+        for file in &files {
+            fs::write(file, b"original").unwrap();
+        }
+        let ledger_path = root.join("state.json");
+        let checks = Cell::new(0);
+        let cancelled = || {
+            checks.set(checks.get() + 1);
+            checks.get() >= 16
+        };
+        let failed =
+            ensure_persistent_workspace_capability_at(&workspace, &[], &cancelled, &ledger_path);
+        assert_eq!(failed.err().unwrap().code, PREPARATION_CANCELLED);
+        let ledger = load_ledger(&ledger_path, &workspace).unwrap();
+        assert!(!ledger.setup_complete);
+        let sid = CapabilitySid::parse(&ledger.capability_sid).unwrap();
+        assert!(
+            acl::has_ace_for_sid(&workspace, sid.as_psid(), acl::ACCESS_ALLOWED_ACE_TYPE).unwrap()
+        );
+        assert!(files.iter().any(|file| !acl::has_ace_for_sid(
+            &file.to_string_lossy(),
+            sid.as_psid(),
+            acl::ACCESS_ALLOWED_ACE_TYPE
+        )
+        .unwrap()));
+        let resumed =
+            ensure_persistent_workspace_capability_at(&workspace, &[], &|| false, &ledger_path)
+                .unwrap();
+        assert_eq!(resumed.to_string(), ledger.capability_sid);
+        assert!(
+            load_ledger(&ledger_path, &workspace)
+                .unwrap()
+                .setup_complete
+        );
+        for file in &files {
+            assert!(acl::has_ace_for_sid(
+                &file.to_string_lossy(),
+                sid.as_psid(),
+                acl::ACCESS_ALLOWED_ACE_TYPE
+            )
+            .unwrap());
+            assert_eq!(fs::read(file).unwrap(), b"original");
+        }
+        assert_eq!(root.parent(), Some(parent.as_path()));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_waiting_workspace_setup_can_cancel_without_waiting_for_the_mutex_owner() {
+        let workspace = format!(
+            "C:\\KiteCancelLock\\{}-{:?}",
+            std::process::id(),
+            thread::current().id()
+        );
+        let holder_workspace = workspace.clone();
+        let (acquired_sender, acquired_receiver) = mpsc::channel();
+        let (release_sender, release_receiver) = mpsc::channel();
+        let holder = thread::spawn(move || {
+            with_workspace_lock(&holder_workspace, || {
+                acquired_sender.send(()).unwrap();
+                release_receiver.recv().unwrap();
+                Ok(())
+            })
+            .unwrap()
+        });
+        acquired_receiver.recv().unwrap();
+        let started = Instant::now();
+        let result: Result<()> = with_workspace_lock_cancellable(
+            &workspace,
+            &|| started.elapsed() >= Duration::from_millis(50),
+            || panic!("cancelled waiter acquired mutation authority"),
+        );
+        release_sender.send(()).unwrap();
+        holder.join().unwrap();
+        assert_eq!(result.err().unwrap().code, PREPARATION_CANCELLED);
+        assert!(started.elapsed() < Duration::from_millis(500));
+    }
+
+    #[test]
+    fn preparation_cancellation_cannot_hide_a_runtime_acl_cleanup_failure() {
+        use std::cell::Cell;
+        let parent = fs::canonicalize(std::env::temp_dir()).unwrap();
+        let root = parent.join(format!(
+            "kite-preparation-cleanup-{}-{:?}",
+            std::process::id(),
+            thread::current().id()
+        ));
+        fs::create_dir(&root).unwrap();
+        let workspace = root.join("workspace");
+        let runtime = root.join("runtime");
+        fs::create_dir(&workspace).unwrap();
+        fs::create_dir(&runtime).unwrap();
+        let capability = CapabilitySid::generate().unwrap().to_string();
+        let checks = Cell::new(0);
+        let cancel = || {
+            checks.set(checks.get() + 1);
+            if checks.get() == 2 {
+                fs::remove_dir(&runtime).unwrap();
+                true
+            } else {
+                false
+            }
+        };
+        let result = prepare_direct_workspace(
+            &workspace.to_string_lossy(),
+            &runtime.to_string_lossy(),
+            FilesystemScope::WorkspaceWrite,
+            &capability,
+            None,
+            None,
+            false,
+            &[],
+            &cancel,
+        );
+        assert_eq!(
+            result.err().unwrap().code,
+            "restricted_token_acl_cleanup_failed"
+        );
+        assert_eq!(root.parent(), Some(parent.as_path()));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn path_child_check_is_segment_aware() {
         assert!(is_child_path("C:\\Work", "C:\\Work\\runtime"));
         assert!(is_child_path(r"\\?\C:\Work", r"C:\Work\runtime"));
         assert!(path_equal(r"\\?\C:\Work", r"C:\Work"));
         assert!(!is_child_path("C:\\Work", "C:\\Workspace"));
         assert!(!is_child_path("C:\\Work", "C:\\Work"));
+    }
+
+    #[test]
+    fn ledger_replacement_publishes_complete_bytes_and_leaves_no_temporary_file() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = std::env::temp_dir().join(format!("kite-ledger-replace-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let path = root.join("workspace.json");
+        let mut ledger = WorkspaceCapabilityLedger {
+            version: LEDGER_VERSION,
+            workspace_root: "C:\\Work".to_string(),
+            capability_sid: "S-1-15-3-1".to_string(),
+            protected_dacl_snapshots: Vec::new(),
+            protected_paths_digest: String::new(),
+            setup_complete: false,
+        };
+        for revision in 0..64 {
+            ledger.protected_paths_digest = revision.to_string();
+            write_ledger(&path, &ledger).unwrap();
+            assert_eq!(
+                load_ledger(&path, "C:\\Work")
+                    .unwrap()
+                    .protected_paths_digest,
+                revision.to_string()
+            );
+            assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        }
+        let reader = OpenOptions::new()
+            .read(true)
+            .share_mode(3)
+            .open(&path)
+            .unwrap();
+        let release = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(50));
+            drop(reader);
+        });
+        ledger.protected_paths_digest = "after-sharing-conflict".to_string();
+        write_ledger(&path, &ledger).unwrap();
+        release.join().unwrap();
+        assert_eq!(
+            load_ledger(&path, "C:\\Work")
+                .unwrap()
+                .protected_paths_digest,
+            "after-sharing-conflict"
+        );
+        let before = fs::read(&path).unwrap();
+        let reader = OpenOptions::new()
+            .read(true)
+            .share_mode(3)
+            .open(&path)
+            .unwrap();
+        ledger.protected_paths_digest = "must-not-publish".to_string();
+        assert_eq!(
+            write_ledger(&path, &ledger).unwrap_err().code,
+            "restricted_token_ledger_write_failed"
+        );
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        drop(reader);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -1,0 +1,1361 @@
+import type { Message, OutputFilesPage, OutputFileTarget } from '@kite-ai/client';
+import {
+  ConversationTurnElementContext,
+  FileReferences,
+  NativeButton,
+  type OutputFileSummary,
+  OutputFiles,
+  type OutputFilesProps,
+  OutputReferences,
+  type SessionFileTabRequest,
+  type SessionFileTarget,
+  useConversationReadActive,
+} from '@kite-ai/ui/desktop';
+import {
+  type ComponentProps,
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import type { NativeBridge } from './native-bridge';
+import { NativeFilePreview } from './native-file-preview';
+import { NativeLocalFilePreview } from './native-local-file-preview';
+import { NativeOutputReadCache } from './native-output-read-cache';
+import {
+  type LocalOfficeRequest,
+  type NativeOpeningOutputs,
+  type NativeOutputDisplayState,
+  type NativeOutputSource,
+  nativeOutputSourceKey,
+  type OfficeEditContext,
+  type OfficeRequestOutcome,
+} from './output-files-bridge';
+
+function target(file: OutputFileTarget): OutputFileTarget {
+  return {
+    storeId: file.storeId,
+    sessionId: file.sessionId,
+    fileId: file.fileId,
+    locator: file.locator,
+  };
+}
+export function nativeOutputRunId(
+  turnId: string,
+  storeId: string | undefined,
+  sessionId: string | undefined,
+): string | undefined {
+  try {
+    const value: unknown = JSON.parse(turnId);
+    if (
+      Array.isArray(value) &&
+      value.length === 4 &&
+      value[0] === 'native-run' &&
+      value[1] === storeId &&
+      value[2] === sessionId &&
+      typeof value[3] === 'string'
+    )
+      return value[3];
+  } catch {}
+  return undefined;
+}
+export function useNativeOutputFiles(input: {
+  bridge?: NativeBridge;
+  generation: number;
+  storeId?: string;
+  sessionId?: string;
+  revision: number;
+  viewSelection?: number;
+  historyEpoch?: number;
+  pendingReading?: { storeId: string; sessionId: string };
+  display?: NativeOutputDisplayState;
+  openingOutputs?: NativeOpeningOutputs;
+  /** The current, verified history baseline may read saved outputs before catchup ends. */
+  readBaselineOutputs?: boolean;
+  referencesVisible?: boolean;
+  deferSourceRead?: boolean;
+  available?: boolean;
+  onError?: (message: string) => void;
+  onEdit: (file: OutputFileSummary, context?: OfficeEditContext) => Promise<void>;
+  onRequestEdit?: (
+    file: OutputFileSummary,
+    context: OfficeEditContext,
+    prompt: string,
+  ) => Promise<OfficeRequestOutcome>;
+  onRequestLocalEdit?: (
+    target: Extract<SessionFileTarget, { kind: 'local-preview' }>,
+    request: LocalOfficeRequest,
+  ) => Promise<OfficeRequestOutcome>;
+  turnLabel: (runId: string) => string;
+}) {
+  const [request, setRequest] = useState<{
+    scope: string;
+    rootKey?: string;
+    value: SessionFileTabRequest;
+    ownerRunId?: string;
+  }>();
+  const scopeKey = JSON.stringify([input.generation, input.storeId, input.sessionId]);
+  // A pending session can retain covered display while Main prepares its active selection.
+  const displayStoreId = input.storeId ?? input.pendingReading?.storeId;
+  const displaySessionId = input.sessionId ?? input.pendingReading?.sessionId;
+  const display = input.display?.storeId === displayStoreId ? input.display : undefined;
+  const displayRoot = display?.roots.find((root) => root.sessionId === displaySessionId);
+  const validOpening = (opening: NativeOpeningOutputs | undefined, sessionId?: string) =>
+    input.available !== false &&
+    opening &&
+    opening.storeId === displayStoreId &&
+    opening.rootSessionId === displaySessionId &&
+    opening.sessionId === sessionId &&
+    opening.epoch === display?.epoch &&
+    opening.rootRevision === displayRoot?.revision
+      ? opening
+      : undefined;
+  const opening = validOpening(input.openingOutputs, displaySessionId);
+  const openingPages = useMemo(
+    () => new Map(opening?.pages.map((page) => [openingPageKey(page.sessionId, page.runId), page])),
+    [opening],
+  );
+  const authority = JSON.stringify([
+    input.generation,
+    displayStoreId,
+    display?.subjectId,
+    display?.epoch,
+    // Without Main's live invalidation coverage, sharing is limited to this selection.
+    displayRoot ? undefined : scopeKey,
+    input.available === false,
+  ]);
+  const key = JSON.stringify([scopeKey, authority]);
+  const displayKey = displayRoot
+    ? JSON.stringify([
+        JSON.stringify([input.generation, displayStoreId, displaySessionId]),
+        authority,
+      ])
+    : key;
+  const retained = useRef<
+    | {
+        bridge?: NativeBridge;
+        authority: string;
+        cache: NativeOutputReadCache;
+      }
+    | undefined
+  >(undefined);
+  const retired = useRef<NativeOutputReadCache[]>([]);
+  if (retained.current?.bridge !== input.bridge || retained.current?.authority !== authority) {
+    if (retained.current) {
+      retained.current.cache.cover([]);
+      retired.current.push(retained.current.cache);
+    }
+    retained.current = { bridge: input.bridge, authority, cache: new NativeOutputReadCache() };
+  }
+  const cache = retained.current.cache;
+  const activation = cache.select(key);
+  // Authority changes retire the display. Data changes only revalidate its read windows.
+  const rootKey = JSON.stringify([displayKey, displayRoot?.revision]);
+  cache.cover(
+    input.available === false
+      ? []
+      : !displayRoot
+        ? [rootKey]
+        : display!.roots.map((root) =>
+            JSON.stringify([
+              JSON.stringify([
+                JSON.stringify([input.generation, displayStoreId, root.sessionId]),
+                authority,
+              ]),
+              root.revision,
+            ]),
+          ),
+  );
+  useLayoutEffect(() => {
+    for (const previous of retired.current.splice(0)) previous.publish();
+    cache.publish();
+  });
+  const reader = {
+    cache,
+    rootKey,
+    available: input.available,
+  };
+  const sourcesKey = `sources/${rootKey}`;
+  const sourceRevision = displayRoot?.sourcesRevision ?? input.revision;
+  const revisions = new Map<string, number>();
+  const aggregateRevisions = new Map<string, number>();
+  for (const file of displayRoot?.files ?? []) {
+    revisions.set(JSON.stringify([file.sessionId, file.runId]), file.revision);
+    aggregateRevisions.set(
+      file.sessionId,
+      Math.max(file.revision, aggregateRevisions.get(file.sessionId) ?? 0),
+    );
+  }
+  const fileRevision = (sessionId?: string, runId?: string) => {
+    if (!displayRoot) return input.revision;
+    if (!sessionId) return displayRoot.filesRevision;
+    return Math.max(
+      displayRoot.filesRevision,
+      runId === undefined
+        ? (aggregateRevisions.get(sessionId) ?? 0)
+        : (revisions.get(JSON.stringify([sessionId, undefined])) ?? 0),
+      runId === undefined ? 0 : (revisions.get(JSON.stringify([sessionId, runId])) ?? 0),
+    );
+  };
+  const currentKey = useRef(key);
+  currentKey.current = key;
+  const [sourceState, setSourceState] = useState<{
+    key: string;
+    cache: NativeOutputReadCache;
+    sources: NativeOutputSource[];
+  }>();
+  const [failedSourceRead, setFailedSourceRead] = useState<{
+    key: string;
+    cache: NativeOutputReadCache;
+  }>();
+  const sourceReadKey = JSON.stringify([rootKey, sourceRevision, activation]);
+  const currentSourceRead = useRef(sourceReadKey);
+  useLayoutEffect(() => {
+    currentSourceRead.current = sourceReadKey;
+  }, [sourceReadKey]);
+  const observedSources =
+    input.available === false
+      ? undefined
+      : sourceState?.key === rootKey && sourceState.cache === cache
+        ? sourceState.sources
+        : cache.peek<Versioned<NativeOutputSource[]>>(sourcesKey)?.value;
+  const sources = observedSources ?? [];
+  const sourcesByParent = useMemo(() => {
+    const grouped = new Map<string, { source: NativeOutputSource; key: string }[]>();
+    const candidates = new Map(
+      (observedSources ?? []).map((source) => [nativeOutputSourceKey(source), source]),
+    );
+    for (const page of opening?.pages ?? []) {
+      if (!page.child) continue;
+      const source = {
+        ...page.child,
+        sessionId: page.sessionId,
+        runId: page.runId,
+        parentRunId: page.turnRunId,
+      };
+      const key = nativeOutputSourceKey(source);
+      if (!candidates.has(key)) candidates.set(key, source);
+    }
+    for (const [key, source] of candidates) {
+      const parent = grouped.get(source.parentRunId) ?? [];
+      parent.push({ source, key });
+      grouped.set(source.parentRunId, parent);
+    }
+    return grouped;
+  }, [observedSources, opening]);
+  const sourcesChecked =
+    observedSources !== undefined ||
+    (failedSourceRead?.key === sourceReadKey && failedSourceRead.cache === cache);
+  useEffect(() => {
+    if (
+      input.available === false ||
+      input.deferSourceRead ||
+      !input.bridge ||
+      !input.storeId ||
+      !input.sessionId
+    )
+      return;
+    const cached = cache.get<Versioned<NativeOutputSource[]>>(sourcesKey);
+    if (cached?.revision === sourceRevision) {
+      setSourceState({ key: rootKey, cache, sources: cached.value });
+      return;
+    }
+    let cancelled = false;
+    let failures = 0;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const current = () =>
+      !cancelled && currentSourceRead.current === sourceReadKey && cache.valid(rootKey);
+    const read = async () => {
+      if (!current()) return;
+      try {
+        const result = await input.bridge!.request({
+          method: 'outputs.sources',
+          generation: input.generation,
+          scope: { storeId: input.storeId!, sessionId: input.sessionId! },
+        });
+        if (!current()) return;
+        if (
+          !result ||
+          !('kind' in result) ||
+          !('scope' in result) ||
+          !('sources' in result) ||
+          result.kind !== 'outputs.sources' ||
+          result.scope.storeId !== input.storeId ||
+          result.scope.sessionId !== input.sessionId
+        )
+          throw Error('output_sources_scope_changed');
+        cache.set(sourcesKey, { revision: sourceRevision, value: result.sources });
+        setSourceState({ key: rootKey, cache, sources: result.sources });
+      } catch (error) {
+        if (!current()) return;
+        if (outputReadRevoked(error)) {
+          cache.delete(sourcesKey);
+          setSourceState({ key: rootKey, cache, sources: [] });
+        }
+        setFailedSourceRead({ key: sourceReadKey, cache });
+        retry = setTimeout(
+          () => {
+            void read();
+          },
+          500 * 2 ** Math.min(failures++, 4),
+        );
+      }
+    };
+    void read();
+    return () => {
+      cancelled = true;
+      clearTimeout(retry);
+    };
+  }, [
+    input.bridge,
+    input.generation,
+    input.storeId,
+    input.sessionId,
+    rootKey,
+    cache,
+    input.available,
+    input.deferSourceRead,
+    sourceRevision,
+    sourceReadKey,
+    sourcesKey,
+  ]);
+  useEffect(() => {
+    if (request && request.scope !== key)
+      setRequest((previous) => (previous?.scope === key ? previous : undefined));
+  }, [key, request]);
+  const sequence = useRef(0);
+  const [recentScopes, setRecentScopes] = useState(
+    () => new Map<string, ReadonlyMap<string, number>>(),
+  );
+  const remember = (id: string, order: number) => {
+    setRecentScopes((previous) => {
+      const scopes = new Map(previous);
+      const files = new Map(scopes.get(key));
+      scopes.delete(key);
+      files.delete(id);
+      files.set(id, order);
+      if (files.size > 100) files.delete(files.keys().next().value!);
+      scopes.set(key, files);
+      if (scopes.size > 8) scopes.delete(scopes.keys().next().value!);
+      return scopes;
+    });
+  };
+  const uploadView = JSON.stringify([key, input.viewSelection, input.historyEpoch]);
+  const currentUploadView = useRef(uploadView);
+  const openingUploads = useRef(new Set<string>());
+  const uploadHandles = useRef(new Map<string, string>());
+  useLayoutEffect(() => {
+    if (currentUploadView.current === uploadView) return;
+    currentUploadView.current = uploadView;
+    uploadHandles.current.clear();
+  }, [uploadView]);
+  const operationHandlers = useRef({ onEdit: input.onEdit, onError: input.onError });
+  useLayoutEffect(() => {
+    operationHandlers.current = { onEdit: input.onEdit, onError: input.onError };
+  });
+  const readable = !!(
+    input.bridge &&
+    input.storeId &&
+    input.sessionId &&
+    input.available !== false
+  );
+  const canOperate = () => readable && currentKey.current === key && cache.valid(rootKey);
+  const actions = {
+    onOpen: (file: OutputFileSummary) => {
+      if (!canOperate()) return;
+      const requestId = ++sequence.current;
+      remember(outputTargetKey(file), requestId);
+      setRequest({
+        scope: key,
+        rootKey,
+        ownerRunId: file.ownerRunId,
+        value: { target: target(file), title: file.name, requestId },
+      });
+    },
+    onOpenInApp: async (file: OutputFileSummary) => {
+      if (!canOperate()) return;
+      try {
+        await input.bridge?.request({
+          method: 'outputs.openInApp',
+          generation: input.generation,
+          target: target(file),
+        });
+      } catch (error) {
+        if (!canOperate()) return;
+        const code = error instanceof Error ? error.message : undefined;
+        operationHandlers.current.onError?.(
+          code === 'output_open_in_app_unsupported'
+            ? '此格式无法从 Kite 直接交给桌面应用打开，可使用「另存为」'
+            : code === 'output_open_in_app_failed'
+              ? '桌面应用未能打开文件，请检查系统默认应用'
+              : '无法在桌面应用中打开文件，请重试',
+        );
+      }
+    },
+    onSave: (file: OutputFileSummary) => {
+      if (!canOperate()) return;
+      void input.bridge
+        ?.request({ method: 'outputs.save', generation: input.generation, target: target(file) })
+        .catch(() => operationHandlers.current.onError?.('另存失败，请重试'));
+    },
+    onReveal: async (file: OutputFileSummary) => {
+      if (!canOperate()) return;
+      try {
+        await input.bridge?.request({
+          method: 'outputs.reveal',
+          generation: input.generation,
+          target: target(file),
+        });
+      } catch {
+        if (canOperate()) operationHandlers.current.onError?.('无法在资源管理器中显示文件，请重试');
+      }
+    },
+    onEdit: (file: OutputFileSummary, context?: OfficeEditContext) => {
+      if (!canOperate()) return;
+      void operationHandlers.current
+        .onEdit(file, context)
+        .catch(() => operationHandlers.current.onError?.('无法附加文件，请重试'));
+    },
+  };
+  const cachedWindow = (window: string) =>
+    cache.valid(rootKey) ? cache.peek<Versioned<FilePage>>(`window/${window}`)?.value : undefined;
+  const hasCards = (window: string) => !!cachedWindow(window)?.items.length;
+  const turnOutputFacts = (
+    sessionId: string | undefined,
+    turnId: string,
+    childOpening?: NativeOpeningOutputs,
+  ) => {
+    const runId = nativeOutputRunId(turnId, displayStoreId, sessionId ?? displaySessionId);
+    if (!runId) return [];
+    const child = sessionId !== undefined && sessionId !== displaySessionId;
+    const related = child
+      ? sources.filter((source) => source.sessionId === sessionId && source.runId === runId)
+      : (sourcesByParent.get(runId) ?? []).map(({ source }) => source);
+    return [
+      input.bridge,
+      cache,
+      rootKey,
+      readable,
+      !child && input.readBaselineOutputs === true,
+      sourcesChecked,
+      child ? validOpening(childOpening, sessionId) : opening,
+      fileRevision(sessionId, runId),
+      JSON.stringify(
+        related.map((source) => [
+          source,
+          fileRevision(source.sessionId, source.runId),
+          !child && input.turnLabel(source.runId),
+        ]),
+      ),
+    ];
+  };
+  return {
+    turnOutputFacts,
+    // Without related child sources, all ordinary turns share these output invalidations.
+    plainTurnFacts: sourcesByParent.size
+      ? undefined
+      : [
+          cache,
+          rootKey,
+          readable,
+          input.readBaselineOutputs === true,
+          sourcesChecked,
+          opening,
+          displayRoot?.filesRevision ?? input.revision,
+          JSON.stringify(displayRoot?.files),
+        ],
+    libraryFileTarget: (file: OutputFileSummary) => {
+      if (!readable || !cache.valid(rootKey) || file.storeId !== input.storeId)
+        return 'unavailable';
+      if (file.sessionId !== input.sessionId) {
+        if (!sourcesChecked) return 'pending';
+        if (
+          !sources.some(
+            (source) => source.sessionId === file.sessionId && source.runId === file.ownerRunId,
+          )
+        )
+          return 'unavailable';
+      }
+      return target(file);
+    },
+    recentOrder: recentScopes.get(key),
+    openUpload: async (file: NativeUploadTarget | NativeLocalAttachmentTarget) => {
+      const { bridge, generation, viewSelection, historyEpoch } = input;
+      if (
+        !bridge ||
+        viewSelection === undefined ||
+        historyEpoch === undefined ||
+        input.available === false ||
+        currentUploadView.current !== uploadView
+      )
+        return;
+      const pending = JSON.stringify([uploadView, file.key]);
+      if (openingUploads.current.has(pending)) return;
+      openingUploads.current.add(pending);
+      const requestId = ++sequence.current;
+      try {
+        const result = await bridge.request({
+          method: 'input.file.preview',
+          generation,
+          viewSelection,
+          historyEpoch,
+          messageId: file.messageId,
+          ...('referenceId' in file
+            ? { referenceId: file.referenceId }
+            : { fileIndex: file.fileIndex }),
+        });
+        if (
+          !result ||
+          !('kind' in result) ||
+          result.kind !== 'input.file.preview' ||
+          !('handleId' in result)
+        )
+          throw Error('local_preview_unavailable');
+        if (
+          currentUploadView.current !== uploadView ||
+          sequence.current !== requestId ||
+          result.storeId !== input.storeId ||
+          result.sessionId !== input.sessionId ||
+          result.name !== file.name ||
+          ('referenceId' in file && result.mediaType !== file.mediaType)
+        ) {
+          if (uploadHandles.current.get(file.key) !== result.handleId)
+            void bridge
+              .request({ method: 'localPreview.release', generation, handleId: result.handleId })
+              .catch(() => {});
+          return;
+        }
+        uploadHandles.current.set(file.key, result.handleId);
+        remember(file.key, requestId);
+        setRequest({
+          scope: key,
+          value: {
+            target: {
+              kind: 'local-preview',
+              ...('referenceId' in file ? { uploaded: true as const } : {}),
+              handleId: result.handleId,
+              storeId: result.storeId,
+              sessionId: result.sessionId,
+              name: result.name,
+              mediaType: result.mediaType,
+            },
+            title: result.name,
+            requestId,
+          },
+        });
+      } catch {
+        if (currentUploadView.current === uploadView && sequence.current === requestId) {
+          operationHandlers.current.onError?.('无法打开附件预览，请检查文件后重试');
+        }
+      } finally {
+        openingUploads.current.delete(pending);
+      }
+    },
+    closeFile: (file: SessionFileTarget) => {
+      if ('handleId' in file) {
+        if (file.uploaded) {
+          for (const [key, id] of uploadHandles.current)
+            if (id === file.handleId) uploadHandles.current.delete(key);
+        }
+        void input.bridge
+          ?.request({
+            method: 'localPreview.release',
+            generation: input.generation,
+            handleId: file.handleId,
+          })
+          .catch(() => {});
+      }
+    },
+    openPreview: (file: Exclude<SessionFileTarget, OutputFileTarget>) => {
+      if (file.storeId !== input.storeId || file.sessionId !== input.sessionId) return;
+      setRequest({
+        scope: key,
+        value: { target: file, title: file.name, requestId: ++sequence.current },
+      });
+    },
+    request:
+      request &&
+      request.scope === key &&
+      request.value.target.storeId === input.storeId &&
+      (request.value.target.sessionId === input.sessionId ||
+        (!('handleId' in request.value.target) &&
+          ((request.rootKey === rootKey && observedSources === undefined) ||
+            sources.some(
+              (source) =>
+                source.sessionId === request.value.target.sessionId &&
+                source.runId === request.ownerRunId,
+            ))))
+        ? request.value
+        : undefined,
+    references: <NativeOutputReferences active={input.referencesVisible} />,
+    withReferences: (children: ReactNode) => (
+      <OutputReferenceReaders
+        {...input}
+        {...reader}
+        sources={sources}
+        fileRevision={fileRevision}
+        actions={actions}
+      >
+        {children}
+      </OutputReferenceReaders>
+    ),
+    renderTurnOutputs: ({ turnId }: { turnId: string }) => {
+      const runId = nativeOutputRunId(turnId, displayStoreId, displaySessionId);
+      if (!runId) return null;
+      const childSources = sourcesByParent.get(runId) ?? [];
+      const windows = [
+        outputWindowKey(rootKey, displaySessionId, runId),
+        ...childSources.map(({ source, key }) =>
+          outputWindowKey(rootKey, source.sessionId, source.runId, key),
+        ),
+      ];
+      return (
+        <TurnOutputSlot
+          key={`${displayKey}/${turnId}`}
+          readable={readable}
+          readBaselineOutputs={input.readBaselineOutputs}
+          hasCards={() =>
+            windows.some(hasCards) ||
+            (opening?.pages.some((page) => page.turnRunId === runId && page.items.length > 0) ??
+              false)
+          }
+        >
+          <OutputFileReader
+            {...input}
+            {...reader}
+            sessionId={displaySessionId}
+            runId={runId}
+            opening={opening}
+            openingPage={openingPages.get(openingPageKey(displaySessionId, runId))}
+            fileRevision={fileRevision(displaySessionId, runId)}
+            actions={actions}
+          />
+          {childSources.map(({ source, key }) => (
+            <OutputFileReader
+              key={key}
+              {...input}
+              {...reader}
+              sessionId={source.sessionId}
+              runId={source.runId}
+              sourceKey={key}
+              opening={opening}
+              openingPage={openingPages.get(openingPageKey(source.sessionId, source.runId))}
+              fileRevision={fileRevision(source.sessionId, source.runId)}
+              sourceLabel={`来自子 Agent · ${source.name} · ${input.turnLabel(source.runId)}`}
+              actions={actions}
+            />
+          ))}
+        </TurnOutputSlot>
+      );
+    },
+    renderChildTurnOutputs: (
+      sessionId: string,
+      { turnId }: { turnId: string },
+      childOpening?: NativeOpeningOutputs,
+    ) => {
+      const runId = nativeOutputRunId(turnId, displayStoreId, sessionId);
+      if (!runId) return null;
+      const source = sources.find(
+        (source) => source.sessionId === sessionId && source.runId === runId,
+      );
+      const opening = validOpening(childOpening, sessionId);
+      const openingPage = opening?.pages.find(
+        (page) => page.sessionId === sessionId && page.runId === runId,
+      );
+      if (!source && !openingPage && sourcesChecked) return null;
+      const sourceKey = source && nativeOutputSourceKey(source);
+      const window = outputWindowKey(rootKey, sessionId, runId, sourceKey);
+      return (
+        <TurnOutputSlot
+          key={`${displayKey}/${sessionId}/${runId}`}
+          readable={readable}
+          hasCards={() => (openingPage?.items.length ?? 0) > 0 || (!!source && hasCards(window))}
+        >
+          {(source || openingPage) && (
+            <OutputFileReader
+              {...input}
+              {...reader}
+              sessionId={sessionId}
+              runId={runId}
+              sourceKey={sourceKey}
+              opening={opening}
+              openingPage={openingPage}
+              fileRevision={fileRevision(sessionId, runId)}
+              actions={actions}
+            />
+          )}
+        </TurnOutputSlot>
+      );
+    },
+    renderFile: ({
+      target: source,
+    }: {
+      target: Exclude<SessionFileTarget, { kind: 'plan-file-preview' }>;
+    }) =>
+      'handleId' in source ? (
+        <NativeLocalFilePreview
+          key={source.handleId}
+          bridge={input.bridge}
+          generation={input.generation}
+          target={source}
+          onError={(message) => operationHandlers.current.onError?.(message)}
+          onRequestEdit={
+            input.onRequestLocalEdit
+              ? (request) => input.onRequestLocalEdit!(source, request)
+              : undefined
+          }
+        />
+      ) : (
+        <NativeFilePreview
+          bridge={input.bridge}
+          generation={input.generation}
+          target={source}
+          onEdit={actions.onEdit}
+          onRequestEdit={input.onRequestEdit}
+          onSave={(file) =>
+            input.bridge?.request({
+              method: 'outputs.save',
+              generation: input.generation,
+              target: target(file),
+            })
+          }
+          onError={(message) => operationHandlers.current.onError?.(message)}
+        />
+      ),
+  };
+}
+// Share an observer for the existing turn boxes within this reading viewport.
+const turnObservers = new WeakMap<Element, IntersectionObserver>();
+const turnReaders = new WeakMap<Element, (nearby: boolean) => void>();
+const TurnOutputReadContext = createContext<boolean | undefined>(undefined);
+
+function TurnOutputSlot({
+  children,
+  readable,
+  readBaselineOutputs = false,
+  hasCards,
+}: {
+  children: ReactNode;
+  readable: boolean;
+  readBaselineOutputs?: boolean;
+  hasCards: () => boolean;
+}) {
+  const turn = useContext(ConversationTurnElementContext);
+  // Undefined until the first visit. Afterwards retain the cards while new reads follow visibility.
+  const [nearby, setNearby] = useState<boolean>();
+  const conversationActive = useConversationReadActive();
+  const readActive = readable && (conversationActive || readBaselineOutputs);
+  useEffect(() => {
+    if (!readActive) return;
+    const target = turn?.current;
+    const viewport = target?.closest('.conversation-viewport');
+    const Observer = target?.ownerDocument.defaultView?.IntersectionObserver;
+    if (!target || !viewport || !Observer) {
+      setNearby(true);
+      return;
+    }
+    let observer = turnObservers.get(viewport);
+    if (!observer) {
+      observer = new Observer(
+        (entries) => {
+          for (const entry of entries) turnReaders.get(entry.target)?.(entry.isIntersecting);
+        },
+        { root: viewport, rootMargin: '300px 0px' },
+      );
+      turnObservers.set(viewport, observer);
+    }
+    turnReaders.set(target, (visible) => {
+      setNearby((previous) => (visible || previous !== undefined ? visible : undefined));
+    });
+    observer.observe(target);
+    return () => {
+      observer.unobserve(target);
+      turnReaders.delete(target);
+    };
+  }, [readActive, turn]);
+  return nearby !== undefined || hasCards() ? (
+    <TurnOutputReadContext value={readActive && nearby === true}>{children}</TurnOutputReadContext>
+  ) : null;
+}
+const openingPageKey = (sessionId?: string, runId?: string) => JSON.stringify([sessionId, runId]);
+function outputWindowKey(rootKey: string, sessionId?: string, runId?: string, sourceKey?: string) {
+  return JSON.stringify([rootKey, sessionId, runId, sourceKey]);
+}
+type FilePage = Pick<OutputFilesPage, 'items' | 'nextCursor' | 'revision'>;
+type Versioned<T> = { revision: number; value: T };
+
+function outputReadRevoked(error: unknown) {
+  if (!(error instanceof Error)) return false;
+  switch (error.message) {
+    case 'output_scope_denied':
+    case 'output_scope_unavailable':
+    case 'output_source_unavailable':
+      return true;
+    default:
+      return false;
+  }
+}
+
+type OutputReadState = {
+  page?: FilePage;
+  loading: boolean;
+  more: () => void;
+};
+type OutputReaderInput = {
+  cache: NativeOutputReadCache;
+  rootKey: string;
+  available?: boolean;
+  readEnabled?: boolean;
+  fileRevision: number;
+  bridge?: NativeBridge;
+  generation: number;
+  storeId?: string;
+  sessionId?: string;
+  runId?: string;
+  sourceKey?: string;
+  sourceLabel?: string;
+  opening?: NativeOpeningOutputs;
+  openingPage?: NativeOpeningOutputs['pages'][number];
+  onState?: (state: OutputReadState) => void;
+  actions: Omit<OutputFilesProps, 'items'>;
+};
+function OutputFileReader(input: OutputReaderInput) {
+  const active = useConversationReadActive();
+  const turnActive = useContext(TurnOutputReadContext);
+  const readActive = input.readEnabled !== false && (turnActive ?? active);
+  const readScopeValid = () => input.cache.valid(input.rootKey);
+  const scopeValid = useSyncExternalStore(input.cache.subscribe, readScopeValid, readScopeValid);
+  const windowKey = outputWindowKey(input.rootKey, input.sessionId, input.runId, input.sourceKey);
+  const cacheKey = `window/${windowKey}`;
+  const [saved, savePage] = useState(() => ({
+    key: windowKey,
+    cache: input.cache,
+    page: input.cache.peek<Versioned<FilePage>>(cacheKey)?.value,
+    revoked: false,
+  }));
+  const current = saved.cache === input.cache && saved.key === windowKey ? saved : undefined;
+  const opening = useMemo<FilePage | undefined>(
+    () =>
+      input.opening && input.openingPage
+        ? {
+            items: input.openingPage.items,
+            nextCursor: input.openingPage.nextCursor,
+            revision: input.opening.snapshotCursor,
+          }
+        : undefined,
+    [input.opening, input.openingPage],
+  );
+  const page =
+    !scopeValid || input.available === false || current?.revoked
+      ? undefined
+      : (current?.page ?? input.cache.peek<Versioned<FilePage>>(cacheKey)?.value ?? opening);
+  const setPage = useCallback(
+    (page: FilePage | undefined, revoked = false) =>
+      savePage({ key: windowKey, cache: input.cache, page, revoked }),
+    [windowKey, input.cache],
+  );
+  const seedRevision = input.opening?.fileRevision;
+  useLayoutEffect(() => {
+    if (
+      opening &&
+      scopeValid &&
+      input.available !== false &&
+      !current?.revoked &&
+      seedRevision !== undefined &&
+      seedRevision >= input.fileRevision &&
+      !input.cache.peek(cacheKey)
+    )
+      input.cache.set(cacheKey, { revision: input.fileRevision, value: opening });
+  }, [
+    opening,
+    scopeValid,
+    input.available,
+    input.fileRevision,
+    input.cache,
+    cacheKey,
+    seedRevision,
+    current?.revoked,
+  ]);
+  const pageRef = useRef(page);
+  pageRef.current = page;
+  const [loading, setLoading] = useState(false);
+  const [read, setRead] = useState<{ cursor: string }>();
+  const nextCursor = page?.nextCursor;
+  const scrollPaging = input.onState !== undefined;
+  const requestedPage = useRef<FilePage | undefined>(undefined);
+  const more = useCallback(() => {
+    if (!page?.nextCursor || pageRef.current !== page) return;
+    if (scrollPaging && requestedPage.current === page) return;
+    requestedPage.current = page;
+    setRead({ cursor: page.nextCursor });
+  }, [page, scrollPaging]);
+  const [retryRevision, setRetryRevision] = useState(0);
+  const readFailures = useRef(0);
+  const lastRevision = useRef<string | undefined>(undefined);
+  const readKey = JSON.stringify([
+    windowKey,
+    input.fileRevision,
+    retryRevision,
+    read?.cursor,
+    readActive,
+  ]);
+  const currentRead = useRef(readKey);
+  useLayoutEffect(() => {
+    currentRead.current = readKey;
+  }, [readKey]);
+  useEffect(() => {
+    if (
+      input.available === false ||
+      !scopeValid ||
+      !readActive ||
+      !input.bridge ||
+      !input.storeId ||
+      !input.sessionId
+    )
+      return;
+    let cancelled = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let retryContinuation = false;
+    const current = () =>
+      !cancelled && currentRead.current === readKey && input.cache.valid(input.rootKey);
+    const revision = `${windowKey}/${input.fileRevision}/${retryRevision}`;
+    const continuation = lastRevision.current === revision;
+    const readCursor =
+      continuation && (!scrollPaging || read?.cursor === pageRef.current?.nextCursor)
+        ? read?.cursor
+        : undefined;
+    lastRevision.current = revision;
+    if (!readCursor && retryRevision === 0) {
+      const cached = input.cache.get<Versioned<FilePage>>(cacheKey);
+      if (cached?.revision === input.fileRevision) {
+        setPage(cached.value);
+        setLoading(false);
+        return;
+      }
+    }
+    setLoading(true);
+    const query = (beforeKey?: string) =>
+      input.cache.read(JSON.stringify(['page', revision, beforeKey]), async () => {
+        const result = await input.bridge!.request({
+          method: 'outputs.query',
+          generation: input.generation,
+          scope: { storeId: input.storeId!, sessionId: input.sessionId! },
+          runId: input.runId,
+          limit: 50,
+          beforeKey,
+        });
+        if (
+          !result ||
+          !('kind' in result) ||
+          !('page' in result) ||
+          result.kind !== 'outputs.page' ||
+          result.page.scope.storeId !== input.storeId ||
+          result.page.scope.sessionId !== input.sessionId ||
+          !outputPageMatches(result.page, {
+            storeId: input.storeId,
+            sessionId: input.sessionId,
+            runId: input.runId,
+          })
+        )
+          throw Error('output_scope_changed');
+        const { items, nextCursor, revision } = result.page;
+        if (beforeKey && beforeKey === nextCursor) throw Error('output_cursor_repeated');
+        return { items, nextCursor, revision } satisfies FilePage;
+      });
+    void query(readCursor)
+      .then(async (head) => {
+        if (!current()) return;
+        const previous = pageRef.current;
+        if (readCursor && previous && previous.revision !== head.revision) {
+          // Never merge a continuation from a different storage snapshot.
+          setRetryRevision((value) => value + 1);
+          return;
+        }
+        let incoming = head;
+        if (!readCursor) {
+          // Rebuild the loaded window atomically. Retaining an old tail can resurrect
+          // a superseded delivery that the authoritative head no longer contains.
+          const wanted = Math.max(50, previous?.items.length ?? 0);
+          const seen = new Set<string>();
+          while (incoming.nextCursor && incoming.items.length < wanted) {
+            if (!current()) return;
+            const cursor = incoming.nextCursor;
+            if (seen.has(cursor)) throw Error('output_cursor_repeated');
+            seen.add(cursor);
+            const next = await query(cursor);
+            if (!current()) return;
+            if (next.revision !== incoming.revision) throw Error('output_snapshot_changed');
+            incoming = {
+              ...incoming,
+              nextCursor: next.nextCursor,
+              items: [
+                ...incoming.items,
+                ...next.items.filter(
+                  (item) =>
+                    !incoming.items.some((old) => outputTargetKey(old) === outputTargetKey(item)),
+                ),
+              ],
+            };
+          }
+        }
+        if (!current()) return;
+        const updated =
+          previous && readCursor
+            ? {
+                ...incoming,
+                items: [
+                  ...previous.items,
+                  ...incoming.items.filter(
+                    (item) =>
+                      !previous.items.some((old) => outputTargetKey(old) === outputTargetKey(item)),
+                  ),
+                ],
+              }
+            : incoming;
+        input.cache.set(cacheKey, { revision: input.fileRevision, value: updated });
+        setPage(updated);
+        readFailures.current = 0;
+      })
+      .catch((error: unknown) => {
+        if (!current()) return;
+        const revoked = outputReadRevoked(error);
+        if (revoked) {
+          input.cache.delete(cacheKey);
+          setPage(undefined, true);
+        }
+        const retryCursor = scrollPaging && !revoked ? readCursor : undefined;
+        retryContinuation = retryCursor !== undefined;
+        retry = setTimeout(
+          () => {
+            if (retryCursor) setRead({ cursor: retryCursor });
+            else setRetryRevision((value) => value + 1);
+          },
+          500 * 2 ** Math.min(readFailures.current++, 4),
+        );
+      })
+      .finally(() => {
+        if (current() && !retryContinuation) setLoading(false);
+      });
+    return () => {
+      clearTimeout(retry);
+      cancelled = true;
+    };
+  }, [
+    input.bridge,
+    input.generation,
+    input.storeId,
+    input.sessionId,
+    input.runId,
+    input.fileRevision,
+    windowKey,
+    readKey,
+    input.rootKey,
+    cacheKey,
+    input.cache,
+    input.available,
+    readActive,
+    retryRevision,
+    read,
+    setPage,
+    scopeValid,
+    scrollPaging,
+  ]);
+  const onState = useRef(input.onState);
+  onState.current = input.onState;
+  useLayoutEffect(() => {
+    onState.current?.({ page, loading, more });
+  }, [page, loading, more]);
+  if (input.onState) return null;
+  const items = (page?.items ?? []).map((file) =>
+    input.sourceLabel ? { ...file, sourceLabel: input.sourceLabel } : file,
+  );
+  return (
+    <>
+      <OutputFiles
+        items={items}
+        onOpen={input.actions.onOpen}
+        onOpenInApp={input.actions.onOpenInApp}
+        onSave={input.actions.onSave}
+        onReveal={input.actions.onReveal}
+      />
+      {nextCursor && (
+        <NativeButton type="button" disabled={loading} onClick={more}>
+          加载更多文件
+        </NativeButton>
+      )}
+    </>
+  );
+}
+
+function outputTargetKey(file: OutputFileTarget) {
+  return JSON.stringify([
+    file.storeId,
+    file.sessionId,
+    file.fileId,
+    file.locator.kind,
+    file.locator.kind === 'legacy-operation' ? file.locator.executionId : file.locator.key,
+  ]);
+}
+function outputPageMatches(
+  page: OutputFilesPage,
+  input: Pick<OutputReaderInput, 'storeId' | 'sessionId' | 'runId'>,
+) {
+  return (
+    page.items.every(
+      (file) =>
+        file.storeId === input.storeId &&
+        file.sessionId === input.sessionId &&
+        (!input.runId || file.ownerRunId === input.runId),
+    ) &&
+    page.collections.every((collection) => !input.runId || collection.ownerRunId === input.runId)
+  );
+}
+const OutputReferencesContext = createContext<{
+  watch: () => () => void;
+  references?: ComponentProps<typeof OutputReferences>;
+} | null>(null);
+
+function useOutputReferences(active: boolean) {
+  const context = useContext(OutputReferencesContext);
+  const watch = context?.watch;
+  useEffect(() => (active ? watch?.() : undefined), [active, watch]);
+  return context?.references;
+}
+
+export function NativeOutputReferences({
+  active = true,
+  ...props
+}: Pick<ComponentProps<typeof OutputReferences>, 'heading' | 'layout'> & { active?: boolean }) {
+  const references = useOutputReferences(active);
+  return references ? <OutputReferences {...references} {...props} /> : null;
+}
+
+function recentContentKey(storeId: string, sessionId: string, name: string, hash?: string) {
+  return hash ? JSON.stringify([storeId, sessionId, name, hash]) : undefined;
+}
+
+export interface NativeUploadTarget {
+  key: string;
+  messageId: string;
+  referenceId: string;
+  name: string;
+  mediaType: string;
+}
+
+export interface NativeLocalAttachmentTarget {
+  key: string;
+  messageId: string;
+  fileIndex: number;
+  name: string;
+}
+
+export interface NativeRecentUpload extends NativeUploadTarget {
+  pathKey?: string;
+  contentKey?: string;
+  size: string;
+  publishedAt: string;
+}
+
+export function nativeRecentUploads(
+  messages: readonly Message[],
+  storeId: string,
+  sessionId: string,
+) {
+  const files = new Map<string, NativeRecentUpload>();
+  for (const message of messages) {
+    if (message.role !== 'user' || message.sessionId !== sessionId || message.status !== 'complete')
+      continue;
+    for (const file of [...(message.files ?? []), ...(message.images ?? [])]) {
+      const reference = file.reference;
+      if (
+        !reference ||
+        reference.storeId !== storeId ||
+        reference.sessionId !== sessionId ||
+        reference.scope.kind !== 'session' ||
+        reference.scope.id !== sessionId
+      )
+        continue;
+      const key = JSON.stringify(['upload', reference.id]);
+      const time = new Date(message.createdAt ?? 0);
+      const publishedAt = Number.isFinite(time.getTime()) ? time.toISOString() : '';
+      if ((files.get(key)?.publishedAt ?? '') > publishedAt) continue;
+      files.set(key, {
+        key,
+        pathKey:
+          'uri' in file && file.uri
+            ? JSON.stringify(['upload-path', file.uri, file.name])
+            : undefined,
+        contentKey: recentContentKey(storeId, sessionId, file.name, reference.hash),
+        messageId: message.id,
+        referenceId: reference.id,
+        name: file.name,
+        mediaType: reference.mediaType,
+        size: reference.size,
+        publishedAt,
+      });
+    }
+  }
+  return [...files.values()];
+}
+
+export function NativeRecentFiles({
+  uploads,
+  order,
+  onOpenUpload,
+  active = true,
+}: {
+  uploads: readonly NativeRecentUpload[];
+  order?: ReadonlyMap<string, number>;
+  onOpenUpload: (file: NativeRecentUpload) => void;
+  active?: boolean;
+}) {
+  const references = useOutputReferences(active);
+  const seen = new Set<string>();
+  const outputs = (references?.items ?? []).map((output) => ({
+    ...output,
+    key: outputTargetKey(output),
+    contentKey: recentContentKey(output.storeId, output.sessionId, output.name, output.contentHash),
+    output,
+  }));
+  const items = [...outputs, ...uploads]
+    .sort((a, b) => {
+      const recent = (order?.get(b.key) ?? 0) - (order?.get(a.key) ?? 0);
+      return recent || b.publishedAt.localeCompare(a.publishedAt);
+    })
+    .filter((file) => {
+      const identity = file.pathKey ?? file.key;
+      if (seen.has(identity)) return false;
+      seen.add(identity);
+      return true;
+    });
+  // Collapse an attachment copy only when exactly one visible output matches its bytes.
+  const matchingOutputs = new Map<string, (typeof outputs)[number] | null>();
+  for (const file of items) {
+    if ('output' in file && file.contentKey)
+      matchingOutputs.set(file.contentKey, matchingOutputs.has(file.contentKey) ? null : file);
+  }
+  const tiles = new Map<string, (typeof items)[number]>();
+  for (const file of items) {
+    const representative =
+      !('output' in file) && file.contentKey
+        ? (matchingOutputs.get(file.contentKey) ?? file)
+        : file;
+    tiles.set(representative.pathKey ?? representative.key, representative);
+  }
+  return (
+    <FileReferences
+      heading="最近浏览"
+      layout="tiles"
+      items={[...tiles.values()]}
+      itemKey={(file) => file.pathKey ?? file.key}
+      onOpen={(file) => ('output' in file ? references?.onOpen(file.output) : onOpenUpload(file))}
+      onMore={references?.onMore}
+      moreDisabled={references?.moreDisabled}
+    />
+  );
+}
+
+/** Each source retains its own cursor/revision; combining references never changes ownership. */
+function OutputReferenceReaders(
+  input: Omit<OutputReaderInput, 'fileRevision'> & {
+    children: ReactNode;
+    sources: readonly NativeOutputSource[];
+    turnLabel: (runId: string) => string;
+    fileRevision: (sessionId?: string, runId?: string) => number;
+  },
+) {
+  useSyncExternalStore(input.cache.subscribe, input.cache.snapshot, input.cache.snapshot);
+  const scopeValid = input.cache.valid(input.rootKey);
+  const [visibleConsumers, setVisibleConsumers] = useState(0);
+  const watch = useCallback(() => {
+    setVisibleConsumers((count) => count + 1);
+    return () => setVisibleConsumers((count) => count - 1);
+  }, []);
+  const [states, setStates] = useState(new Map<string, OutputReadState>());
+  const readers = [
+    ...(input.sessionId
+      ? [
+          {
+            sessionId: input.sessionId,
+            runId: undefined,
+            sourceLabel: undefined,
+            sourceKey: undefined,
+          },
+        ]
+      : []),
+    ...input.sources.map((source) => ({
+      sessionId: source.sessionId,
+      runId: source.runId,
+      sourceLabel: `来自子 Agent · ${source.name} · ${input.turnLabel(source.runId)}`,
+      sourceKey: nativeOutputSourceKey(source),
+    })),
+  ].map((source) => ({
+    ...source,
+    key: JSON.stringify([input.rootKey, source.sessionId, source.sourceKey]),
+  }));
+  const unique = [...new Map(readers.map((source) => [source.key, source])).values()];
+  const membership = JSON.stringify(unique.map((source) => source.key));
+  useEffect(() => {
+    const retained = new Set<string>(JSON.parse(membership));
+    setStates((previous) =>
+      [...previous.keys()].every((key) => retained.has(key))
+        ? previous
+        : new Map([...previous].filter(([key]) => retained.has(key))),
+    );
+  }, [membership]);
+  const active = unique.flatMap((source) => {
+    const state = states.get(source.key);
+    return state ? [{ source, state }] : [];
+  });
+  const items = [
+    ...new Map(
+      active.flatMap(({ source, state }) =>
+        (state.page?.items ?? []).map(
+          (file) =>
+            [
+              outputTargetKey(file),
+              source.sourceLabel ? { ...file, sourceLabel: source.sourceLabel } : file,
+            ] as const,
+        ),
+      ),
+    ).values(),
+  ];
+  const next = active.find(({ state }) => state.page?.nextCursor);
+  const references = {
+    onOpen: input.actions.onOpen,
+    onReveal: input.actions.onReveal,
+    items: scopeValid && input.available !== false ? items : [],
+    onMore: scopeValid && input.available !== false ? next?.state.more : undefined,
+    moreDisabled: active.length < unique.length || active.some(({ state }) => state.loading),
+  };
+  return (
+    <>
+      {unique.map((source) => (
+        <OutputFileReader
+          key={source.key}
+          {...input}
+          readEnabled={visibleConsumers > 0}
+          sessionId={source.sessionId}
+          runId={source.runId}
+          sourceKey={source.sourceKey}
+          fileRevision={input.fileRevision(source.sessionId, source.runId)}
+          onState={(state) => setStates((previous) => new Map(previous).set(source.key, state))}
+        />
+      ))}
+      <OutputReferencesContext.Provider
+        value={{
+          watch,
+          references: references.items.length || references.onMore ? references : undefined,
+        }}
+      >
+        {input.children}
+      </OutputReferencesContext.Provider>
+    </>
+  );
+}

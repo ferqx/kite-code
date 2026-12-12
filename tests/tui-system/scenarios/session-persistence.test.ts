@@ -14,13 +14,19 @@
  * 6. Type and submit a follow-up prompt in the restored session
  *
  * IMPORTANT: Both TUI instances share the same isolated HOME and workspace,
- * so they resolve the same production Runtime Store path.
+ * so they resolve the same current production Core/Profile path.
+ * Original Store 10/9/11 journey identifiers remain; D08 excludes old formats.
  */
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { cleanupTuiSystemFixtures } from '../harness/fixture-lifecycle';
 import { createMockModelServer } from '../harness/fixtures';
-import { submitCommand, submitUserMessage } from '../harness/input-helpers';
+import {
+  activateSessionSearch,
+  submitCommand,
+  submitUserMessage,
+  typeText,
+} from '../harness/input-helpers';
 import { createTuiSystemJourney, TUI_SYSTEM_JOURNEY_TEST_TIMEOUT_MS } from '../harness/journey';
 import { type PtyProcess, spawnReadyTui } from '../harness/pty-process';
 import {
@@ -34,7 +40,9 @@ import { createTestWorkspace, observePersistedUserMessageSession } from '../harn
 
 const TIMEOUT = 30000;
 
-describe('TUI PTY System — Session Persistence', () => {
+describe.each([
+  10, 9, 11,
+] as const)('TUI PTY System - original Store %i journey on current Core/Profile', (_originalSourceSchema) => {
   const journey = createTuiSystemJourney();
   const step = journey.step;
   let tui1: PtyProcess;
@@ -74,6 +82,7 @@ describe('TUI PTY System — Session Persistence', () => {
 
       // Wait for the mock model response to appear in the TUI
       await waitForText(() => tui1.outputSinceLastAction(), 'Hello from session!', 15000);
+      await submitCommand(tui1, '/session rename Message before restart');
 
       const output = tui1.viewport();
       expect(screenContains(output, 'Message before restart')).toBe(true);
@@ -112,6 +121,10 @@ describe('TUI PTY System — Session Persistence', () => {
       // Wait for tui1 process to exit (handleExit calls process.exit(0) after 300ms)
       const exitCode = await tui1.waitForExit();
       console.log(`  tui1 exit code: ${exitCode}`);
+      expect(exitCode).toBe(0);
+      // Preserve each original numbered full user journey on the selected new
+      // Core/Profile. D08 excludes Store 9/11 conversion; these cases prove
+      // current persisted history reopening, not old-format compatibility.
 
       // Restart and session selection do not call the model.
       server.setResponses([]);
@@ -165,8 +178,7 @@ describe('TUI PTY System — Session Persistence', () => {
       expect(screenContains(output, '导航')).toBe(true);
 
       // The session from tui1 should appear in the list.
-      // Session name defaults to threadId; after smart naming, it becomes
-      // the first user message text (truncated to 30 chars).
+      // This journey explicitly named the original Session before restarting.
       expect(screenHasSessionRow(output, 'Message before restart', { active: false })).toBe(true);
       const persisted = observePersistedUserMessageSession(workspace, 'Message before restart');
       expect(persisted.status).toBe('ready');
@@ -180,9 +192,10 @@ describe('TUI PTY System — Session Persistence', () => {
   step(
     'load historical session → message content restored from checkpoint DB',
     async () => {
-      // Runtime Server V1 creates a fresh current row before listing history.
-      // Move from that row to the persisted historical row before loading it.
+      // Filter by the original explicit title without assuming recency order.
       console.log('  pressing Enter to load historical session...');
+      await activateSessionSearch(tui2);
+      await typeText(tui2, 'Message before restart');
       tui2.write('\x1b[B');
       await waitForCondition(
         () =>
@@ -240,6 +253,14 @@ describe('TUI PTY System — Session Persistence', () => {
       const output = tui2.viewport();
       expect(screenContains(output, 'Message after restart')).toBe(true);
       expect(screenContains(output, 'Follow-up after restart received.')).toBe(true);
+      await waitForCondition(
+        () => {
+          const saved = observePersistedUserMessageSession(workspace, 'Message after restart');
+          return saved.status === 'ready' && saved.value?.threadId === persistedThreadId;
+        },
+        'follow-up remains in the exact pre-upgrade Session',
+        10_000,
+      );
       expect(screenContains(output, '❯')).toBe(true);
     },
     TIMEOUT,

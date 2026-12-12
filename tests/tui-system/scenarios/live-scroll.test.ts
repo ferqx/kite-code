@@ -15,6 +15,7 @@ for (const mode of ['shell', 'thinking', 'tools', 'subagents', 'mixed', 'approve
     test(`${mode} dynamic frames preserve scrolled history at ${rows} rows`, async () => {
       const workspace = createTestWorkspace();
       workspace.env.KITE_LIVE_SCROLL_CASE = mode;
+      const initialActivity = mode === 'subagents' || mode === 'mixed' ? 'Delegating' : 'Working';
       const tui = await spawnReadyTui({
         cols: 80,
         rows,
@@ -25,7 +26,7 @@ for (const mode of ['shell', 'thinking', 'tools', 'subagents', 'mixed', 'approve
           waitForQuiescence: false,
           isReady: (candidate) =>
             candidate.viewportPosition().baseY > 20 &&
-            screenContains(candidate.viewport(), 'Working'),
+            screenContains(candidate.viewport(), initialActivity),
         },
       });
       let sampler: ReturnType<typeof setInterval> | undefined;
@@ -68,13 +69,13 @@ for (const mode of ['shell', 'thinking', 'tools', 'subagents', 'mixed', 'approve
               violations.push(buffer);
           }
           for (const value of buffer.match(
-            /(?:THINKING_\d+|LIVE_\d+|OUTPUT_\d+_\d+|file-\d+\.ts|read-\d+|read \d+ files)/g,
+            /(?:THINKING_\d+|LIVE_\d+|OUTPUT_\d+_\d+|file-\d+\.ts|read-\d+|read \d+ files|Delegating ·[^\n]* · \d+s)/g,
           ) ?? [])
             observedUpdates.add(value);
         }, 25);
         await waitForText(
           () => tui.viewport(),
-          mode === 'approved-shells' ? 'Bash' : 'Working',
+          mode === 'approved-shells' ? 'Bash' : initialActivity,
           5_000,
         );
         await tui.settleScreen();

@@ -1,0 +1,1439 @@
+import {
+  Add01Icon,
+  ArrowUp02Icon,
+  Attachment01Icon,
+  BulbIcon,
+  Cancel01Icon,
+  StopIcon,
+} from '@hugeicons/core-free-icons';
+import { HugeiconsIcon } from '@hugeicons/react';
+import {
+  type ReactNode,
+  type Ref,
+  useCallback,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import { AttachmentCard } from './AttachmentFileCard';
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from './components/ui/alert-dialog';
+import { NativeButton, Button as ShadcnButton } from './components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from './components/ui/dropdown-menu';
+import { Spinner } from './components/ui/spinner';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './components/ui/tooltip';
+import { type ContextUsage, describeContextUsage } from './context-usage';
+import { useErrorFeedback } from './error-feedback';
+import {
+  FullPermissionConfirmationDialog,
+  fullPermissionConfirmationCopy,
+} from './FullPermissionConfirmationDialog';
+import { ImageGallery, type ImagePreviewSource } from './ImageGallery';
+import { ModelEffortSelector, type ModelOption, type ThinkingEffort } from './ModelEffortSelector';
+import { PermissionSelector } from './PermissionSelector';
+import { PromptEditor, type PromptEditorHandle, PromptReferenceIcon } from './PromptEditor';
+import { inlineCapabilityText } from './prompt-capability-mentions';
+import {
+  inlineFileId,
+  inlineFileText,
+  inlineReferenceLabels,
+  isInlineFileId,
+} from './prompt-file-mentions';
+import {
+  addPromptReference,
+  joinPromptReferences,
+  type PromptReference,
+  type PromptReferenceCache,
+  type PromptReferenceSearchResult,
+  splitPromptReferences,
+} from './prompt-references';
+import type { PromptShortcut } from './prompt-shortcuts';
+import { QueuedMessages, type QueuedMessagesProps } from './QueuedMessages';
+import { ReadGate, useReadGate } from './ReadGate';
+import { formatTokenQuantity } from './token-quantity';
+import { Button } from './ui';
+
+const skillSourceLabels = { builtin: '内置', workspace: '工作区', user: '用户' };
+const referenceCacheLimit = 64;
+
+export interface ComposerProps {
+  onError?: (message: string) => void;
+  queue?: QueuedMessagesProps;
+  /** Changed by the host after a queue withdrawal has filled the controlled draft. */
+  queueFocusKey?: string | number;
+  inputRef?: Ref<PromptEditorHandle>;
+  scopeKey?: string;
+  formId?: string;
+  alternateSend?: { value: string; disabled?: boolean; onSend: () => void };
+  onNewConversation?: () => void;
+  onCompact?: () => void;
+  promptReferences?: (query: string) => Promise<PromptReferenceSearchResult>;
+  promptReferenceRootLabel?: string;
+  /** May outlive this Composer. Scope keys must include the host connection and workspace. */
+  promptReferenceCache?: PromptReferenceCache;
+  promptReferenceScope?: string;
+  promptReferenceRevision?: string;
+  /** Keep labels in the retained read-only desktop projection while it revalidates. */
+  showPromptReferences?: boolean;
+  unavailablePromptReferenceKeys?: readonly string[];
+  /** A host can reject with code file_picker_restart_required when its picker is not loaded. */
+  onFileReferences?: (
+    files: readonly File[],
+    signal?: AbortSignal,
+  ) => Promise<readonly { name: string; uri: string }[]> | readonly { name: string; uri: string }[];
+  /** Synchronous host budget check, repeated immediately before adopting a mixed batch. */
+  onValidateAttachments?: (
+    images: readonly File[],
+    files: readonly { name: string; uri?: string }[],
+  ) => void;
+  onFilesSelected?: (files: readonly { name: string; uri: string; id?: string }[]) => void;
+  files?: readonly { id: string; name: string; uri: string; error?: string }[];
+  onRemoveFile?: (id: string) => void;
+  /** Async hosts may return one scoped system error; ordinary callbacks remain supported. */
+  onImageFiles?:
+    | ((files: readonly File[]) => void)
+    | ((files: readonly File[]) => Promise<{ error?: string } | undefined>);
+  imageLimit?: number;
+  images?: readonly {
+    id: string;
+    name: string;
+    url: string;
+    loading?: boolean;
+    error?: string;
+    errorKind?: 'system';
+    previewError?: string;
+    previewFrame?: 'first' | 'static';
+    /** Original admitted by the host; url remains the inexpensive draft thumbnail. */
+    previewSource?: ImagePreviewSource;
+  }[];
+  onRemoveImage?: (id: string) => void;
+  imageError?: string;
+  context?: ReactNode;
+  /** Explicit prepared context is input even when the text editor is empty. */
+  contextHasInput?: boolean;
+  planActive?: boolean;
+  onPlanChange?: (active: boolean) => void;
+  options?: ReactNode;
+  inputLabel?: string;
+  inputPlaceholder?: string;
+  sendLabel?: string;
+  sendDisabled?: boolean;
+  /** Scope handoff and read freshness are independent of business availability. */
+  readOnly?: boolean;
+  readGate?: { send?: boolean; cancel?: boolean; permission?: boolean };
+  draft: string;
+  /** Optional scoped host subscription for ordinary keystrokes in the active editor. */
+  draftSource?: { subscribe: (listener: () => void) => () => void; read: () => string };
+  onChange: (value: string) => void;
+  onSend?: () => void;
+  onCancel?: () => void;
+  onSettings?: () => void;
+  active: boolean;
+  stopping: boolean;
+  /** Keep the active Run's stop action in the slot while main input cannot send. */
+  preferStop?: boolean;
+  cancelDisabled?: boolean;
+  cancelInReadOnly?: boolean;
+  disabled: boolean;
+  model?: { readonly provider: string; readonly name: string };
+  models?: readonly ModelOption[];
+  reasoningEffort?: string;
+  onReasoningEffortChange?: (effort: ThinkingEffort) => void;
+  onModelChange?: (provider: string, name: string) => void;
+  modelDisabled?: boolean;
+  permission?: 'accept_edits' | 'auto' | 'full';
+  fullPermissionScope?: string;
+  onPermissionChange?: (permission: 'accept_edits' | 'auto' | 'full') => void;
+  confirmFullPermission?: (options: {
+    language: 'zh' | 'en';
+    signal: AbortSignal;
+  }) => Promise<boolean>;
+  fullPermissionRequest?: { pending: boolean; open(language: 'zh' | 'en'): Promise<void> };
+  permissionDisabled?: boolean;
+  permissionPending?: boolean;
+  sessionLoading?: boolean;
+  contextUsage?: ContextUsage;
+  cacheMetrics?: {
+    readonly cacheHitTokens: number;
+    readonly cacheMissTokens: number;
+  };
+  metricsLoading?: boolean;
+  contextUsageLoading?: boolean;
+  cacheMetricsLoading?: boolean;
+  /** New-conversation preparation has no request usage to display yet. */
+  hideContextWhenUnavailable?: boolean;
+  submitStatus?: string;
+  sending?: boolean;
+  /** The send icon can return before the submission releases the compose guard. */
+  sendLoading?: boolean;
+  promptHidden?: boolean;
+  /** Keep the original permission control while a business interaction owns the input. */
+  permissionWhenPromptHidden?: boolean;
+}
+function canConfirmFull(props: ComposerProps) {
+  return (
+    !!props.permission &&
+    props.permission !== 'full' &&
+    !!props.onPermissionChange &&
+    !props.disabled &&
+    !props.readOnly &&
+    !props.readGate?.permission &&
+    !props.permissionDisabled &&
+    !props.permissionPending &&
+    !props.fullPermissionRequest?.pending &&
+    (!props.promptHidden || props.permissionWhenPromptHidden === true)
+  );
+}
+function samePermissionContext(original: ComposerProps, latest: ComposerProps) {
+  return (
+    latest.permission === original.permission &&
+    latest.scopeKey === original.scopeKey &&
+    latest.fullPermissionScope === original.fullPermissionScope &&
+    latest.onPermissionChange === original.onPermissionChange &&
+    latest.confirmFullPermission === original.confirmFullPermission
+  );
+}
+function currentFullPermission(original: ComposerProps, latest: ComposerProps) {
+  return canConfirmFull(latest) && samePermissionContext(original, latest);
+}
+const subscribeStaticDraft = () => () => {};
+export function Composer(incoming: ComposerProps) {
+  const source = incoming.draftSource;
+  const draft = useSyncExternalStore(
+    source?.subscribe ?? subscribeStaticDraft,
+    source?.read ?? (() => incoming.draft),
+    () => incoming.draft,
+  );
+  const props = draft === incoming.draft ? incoming : { ...incoming, draft };
+  const parentReadGate = useReadGate();
+  const onError = useErrorFeedback(props.onError);
+  const errorCallback = useRef(onError);
+  errorCallback.current = onError;
+  const presentation = useRef<object | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Feedback belongs to this exact visible, usable host presentation.
+  useLayoutEffect(() => {
+    presentation.current = {};
+    return () => {
+      presentation.current = null;
+    };
+  }, [props.scopeKey, props.disabled, props.readOnly, props.promptHidden, onError]);
+  const editor = useRef<PromptEditorHandle>(null);
+  const [queueDisclosure, setQueueDisclosure] = useState<{ scopeKey?: string; open: boolean }>();
+  const queueFocus = useRef({ scope: props.scopeKey, key: props.queueFocusKey });
+  useLayoutEffect(() => {
+    const prior = queueFocus.current;
+    if (prior.scope !== props.scopeKey || props.queueFocusKey === undefined) {
+      queueFocus.current = { scope: props.scopeKey, key: props.queueFocusKey };
+      return;
+    }
+    if (prior.key === props.queueFocusKey || props.promptHidden || props.disabled) return;
+    queueFocus.current = { scope: props.scopeKey, key: props.queueFocusKey };
+    editor.current?.focus();
+    editor.current?.moveCaretToEnd();
+  }, [props.scopeKey, props.queueFocusKey, props.promptHidden, props.disabled]);
+  const form = useRef<HTMLFormElement>(null);
+  const attachmentTrigger = useRef<HTMLButtonElement>(null);
+  const [attachmentMenuOpen, setAttachmentMenuOpen] = useState(false);
+  const [permissionMenuOpen, setPermissionMenuOpen] = useState(false);
+  const [confirmingFullScope, setConfirmingFullScope] = useState<string | null>(null);
+  const fullConfirmation = useRef<AbortController | null>(null);
+  const [confirmingFull, setConfirmingFull] = useState(false);
+  const [fullPermissionError, setFullPermissionError] = useState(false);
+  const [attachmentMenuLayout, setAttachmentMenuLayout] = useState({
+    width: 0,
+    alignOffset: 0,
+    sideOffset: 6,
+  });
+  const current = useRef(props);
+  const filePick = useRef<AbortController | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const fileDialog = useRef<ComposerProps | null>(null);
+  const [pickingFiles, setPickingFiles] = useState(false);
+  const [preparingFiles, setPreparingFiles] = useState(false);
+  const [fileError, setFileError] = useState<string>();
+  const attachmentValidationScope = useRef<string | undefined>(undefined);
+  const [attachmentValidation, setAttachmentValidation] = useState<{
+    scopeKey?: string;
+    message: string;
+  } | null>(null);
+  const [previewImageId, setPreviewImageId] = useState<string | null>(null);
+  useLayoutEffect(() => {
+    if (current.current.scopeKey !== props.scopeKey) {
+      fileDialog.current = null;
+      filePick.current?.abort();
+      filePick.current = null;
+      setPickingFiles(false);
+      setPreparingFiles(false);
+      setFileError(undefined);
+      setAttachmentValidation(null);
+    }
+    if (current.current.scopeKey !== props.scopeKey || props.promptHidden) {
+      setAttachmentMenuOpen(false);
+      setAttachmentValidation(null);
+    }
+    if (!canConfirmFull(props) || !samePermissionContext(current.current, props)) {
+      const wasConfirming = !!fullConfirmation.current || confirmingFullScope !== null;
+      fullConfirmation.current?.abort();
+      fullConfirmation.current = null;
+      setConfirmingFull(false);
+      setFullPermissionError(false);
+      if (wasConfirming) setPermissionMenuOpen(false);
+      setConfirmingFullScope(null);
+    }
+    if (
+      current.current.scopeKey !== props.scopeKey ||
+      (props.promptHidden && !props.permissionWhenPromptHidden)
+    )
+      setPermissionMenuOpen(false);
+    current.current = props;
+  });
+  useLayoutEffect(() => {
+    if (!attachmentMenuOpen || !form.current || !attachmentTrigger.current) return;
+    const measure = () => {
+      const bounds = form.current?.getBoundingClientRect();
+      const trigger = attachmentTrigger.current?.getBoundingClientRect();
+      if (!bounds || !trigger) return;
+      const next = {
+        width: bounds.width,
+        alignOffset: bounds.left - trigger.left,
+        sideOffset: trigger.top - bounds.top + 6,
+      };
+      setAttachmentMenuLayout((prior) =>
+        prior.width === next.width &&
+        prior.alignOffset === next.alignOffset &&
+        prior.sideOffset === next.sideOffset
+          ? prior
+          : next,
+      );
+    };
+    measure();
+    const observer =
+      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
+    observer?.observe(form.current);
+    window.addEventListener('resize', measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [attachmentMenuOpen]);
+  useLayoutEffect(
+    () => () => {
+      filePick.current?.abort();
+      filePick.current = null;
+      fileDialog.current = null;
+      fullConfirmation.current?.abort();
+      fullConfirmation.current = null;
+    },
+    [],
+  );
+  const filePickingEnabled = !!(props.onFileReferences || props.onImageFiles);
+  useLayoutEffect(() => {
+    if (!filePickingEnabled) return;
+    const input = fileInput.current;
+    const cancel = () => {
+      fileDialog.current = null;
+    };
+    input?.addEventListener('cancel', cancel);
+    return () => input?.removeEventListener('cancel', cancel);
+  }, [filePickingEnabled]);
+  function pickFiles() {
+    const original = current.current;
+    if (!filePickingEnabled || original.disabled || original.readOnly || !fileInput.current) return;
+    fileDialog.current = original;
+    fileInput.current.value = '';
+    fileInput.current.click();
+  }
+  const canLoadReferences =
+    !!props.promptReferences && !props.disabled && !props.readOnly && !props.promptHidden;
+  const referenceScope = canLoadReferences
+    ? (props.promptReferenceScope ?? props.scopeKey ?? 'composer')
+    : undefined;
+  const localReferenceCache = useRef<PromptReferenceCache>(new Map());
+  const referenceCache = props.promptReferenceCache ?? localReferenceCache.current;
+  const referenceRevision = props.promptReferenceRevision ?? '';
+  const referenceReadScope = useMemo(
+    () => ({
+      scope: referenceScope,
+      revision: referenceRevision,
+      cache: referenceCache,
+      pending: undefined as
+        | { query: string; result: Promise<PromptReferenceSearchResult> }
+        | undefined,
+    }),
+    [referenceScope, referenceRevision, referenceCache],
+  );
+  const currentReferenceReadScope = useRef<typeof referenceReadScope>(undefined);
+  useLayoutEffect(() => {
+    currentReferenceReadScope.current = referenceReadScope;
+    return () => {
+      currentReferenceReadScope.current = undefined;
+    };
+  }, [referenceReadScope]);
+  const [referenceQuery, setReferenceQuery] = useState<{ scope: string; query: string }>();
+  const [referenceResults, setReferenceResults] = useState<{
+    request: NonNullable<typeof referenceQuery>;
+    owner: typeof referenceReadScope;
+    entries: readonly PromptReference[];
+  }>();
+  const referenceLoader = useRef(props.promptReferences);
+  referenceLoader.current = props.promptReferences;
+  const queryReference = useCallback(
+    (query: string | undefined) => {
+      if (query === undefined || referenceScope === undefined) {
+        setReferenceQuery(undefined);
+        setReferenceResults(undefined);
+        return;
+      }
+      setReferenceQuery((prior) =>
+        prior?.scope === referenceScope && prior?.query === query
+          ? prior
+          : { scope: referenceScope, query },
+      );
+    },
+    [referenceScope],
+  );
+  useLayoutEffect(() => {
+    const load = referenceLoader.current;
+    if (!load || !referenceQuery || referenceQuery.scope !== referenceReadScope.scope) return;
+    const { query } = referenceQuery;
+    const { cache } = referenceReadScope;
+    const key = JSON.stringify([referenceQuery.scope, query]);
+    const cached = cache.get(key);
+    if (cached) {
+      cache.delete(key);
+      if (cached.revision === referenceReadScope.revision) {
+        cache.set(key, cached);
+        setReferenceResults({
+          request: referenceQuery,
+          owner: referenceReadScope,
+          entries: cached.entries,
+        });
+        return;
+      }
+    }
+    let active = true;
+    const publish = (entries: readonly PromptReference[]) => {
+      if (active && currentReferenceReadScope.current === referenceReadScope)
+        setReferenceResults({ request: referenceQuery, owner: referenceReadScope, entries });
+    };
+    const showResult = ({ entries }: PromptReferenceSearchResult) => publish(entries);
+    const existing = referenceReadScope.pending;
+    const failure = () => publish([]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    if (existing?.query === query) void existing.result.then(showResult, failure);
+    else
+      timer = setTimeout(() => {
+        const read = { query, result: Promise.resolve().then(() => load(query)) };
+        referenceReadScope.pending = read;
+        void read.result.then(
+          (result) => {
+            if (
+              currentReferenceReadScope.current !== referenceReadScope ||
+              referenceReadScope.pending !== read
+            )
+              return;
+            referenceReadScope.pending = undefined;
+            if (result.cacheable !== false) {
+              cache.delete(key);
+              cache.set(key, { revision: referenceReadScope.revision, entries: result.entries });
+              if (cache.size > referenceCacheLimit) cache.delete(cache.keys().next().value!);
+            }
+            showResult(result);
+          },
+          () => {
+            if (referenceReadScope.pending === read) referenceReadScope.pending = undefined;
+            failure();
+          },
+        );
+      }, 90);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [referenceQuery, referenceReadScope]);
+  const visibleReferenceEntries =
+    referenceQuery?.scope === referenceScope &&
+    referenceResults?.request === referenceQuery &&
+    referenceResults?.owner === referenceReadScope
+      ? referenceResults?.entries
+      : undefined;
+  const showPromptReferences = !!(props.promptReferences || props.showPromptReferences);
+  const promptDocument = showPromptReferences
+    ? splitPromptReferences(props.draft)
+    : { text: props.draft, references: [] };
+  const shownReferences = promptDocument.references.filter(
+    (ref) => !props.unavailablePromptReferenceKeys?.includes(`${ref.kind}:${ref.id}`),
+  );
+  const isInlineDraftFile = ({ uri, id }: { uri: string; id: string }) =>
+    uri.startsWith('file:') && isInlineFileId(id);
+  const referenceFiles = showPromptReferences ? (props.files ?? []).filter(isInlineDraftFile) : [];
+  const referenceLabels = [
+    ...promptDocument.references.map(inlineCapabilityText),
+    ...referenceFiles.map(({ name }) => inlineFileText(name)),
+  ];
+  const matchedLabels = inlineReferenceLabels(promptDocument.text, referenceLabels);
+  const inlineCapabilities = shownReferences.filter((ref) =>
+    matchedLabels.has(inlineCapabilityText(ref)),
+  );
+  const legacyReferences = shownReferences.filter((ref) => !inlineCapabilities.includes(ref));
+  const inlineFiles = referenceFiles.filter(
+    (file) => !file.error && matchedLabels.has(inlineFileText(file.name)),
+  );
+  const otherFiles = (props.files ?? []).filter((file) => !inlineFiles.includes(file));
+  const latestReferences = () => splitPromptReferences(current.current.draft).references;
+  const updatePromptText = (text: string) => {
+    const latest = current.current;
+    if (!latest.promptReferences) {
+      latest.onChange(text);
+      return;
+    }
+    const previous = splitPromptReferences(latest.draft);
+    const files = (latest.files ?? []).filter(isInlineDraftFile);
+    const labels = [
+      ...previous.references.map(inlineCapabilityText),
+      ...files.map(({ name }) => inlineFileText(name)),
+    ];
+    const before = inlineReferenceLabels(previous.text, labels);
+    const after = inlineReferenceLabels(text, labels);
+    for (const file of files) {
+      if (!after.has(inlineFileText(file.name))) latest.onRemoveFile?.(file.id);
+    }
+    latest.onChange(
+      joinPromptReferences(
+        text,
+        previous.references.filter((ref) => {
+          const label = inlineCapabilityText(ref);
+          return !before.has(label) || after.has(label);
+        }),
+      ),
+    );
+  };
+  const suggestedFileName = (entry: PromptReference) =>
+    props.files?.find((file) => file.uri === entry.uri && isInlineFileId(file.id))?.name ??
+    (entry.id.length <= 512 ? entry.id : entry.name);
+  const compact =
+    !props.contextHasInput &&
+    !props.files?.length &&
+    !props.images?.length &&
+    !promptDocument.references.length
+      ? props.onCompact
+      : undefined;
+  const canChangePlan =
+    !!props.onPlanChange &&
+    !parentReadGate &&
+    !props.readOnly &&
+    !props.promptHidden &&
+    (!props.disabled || props.sending);
+  const promptShortcuts: PromptShortcut[] = [
+    ...(props.onNewConversation
+      ? [
+          {
+            id: 'new',
+            trigger: '/' as const,
+            label: '/new',
+            detail: '新对话',
+            action: props.onNewConversation,
+          },
+        ]
+      : []),
+    ...(compact
+      ? [
+          {
+            id: 'compact',
+            trigger: '/' as const,
+            label: '/compact',
+            detail: '压缩当前会话上下文',
+            standalone: true,
+            insert: '/compact',
+            action: compact,
+          },
+        ]
+      : []),
+    ...(canChangePlan
+      ? [
+          {
+            id: 'plan',
+            trigger: '/' as const,
+            label: '/plan',
+            detail: '开启计划模式',
+            wholeDraft: true,
+            commit: (text: string) => {
+              updatePromptText(text);
+              props.onPlanChange?.(true);
+              return true;
+            },
+          },
+        ]
+      : []),
+    ...(canLoadReferences && visibleReferenceEntries
+      ? visibleReferenceEntries.map(
+          (entry): PromptShortcut => ({
+            id: `${entry.kind}:${entry.id}`,
+            group: entry.kind,
+            trigger: '@',
+            label: entry.name,
+            tag:
+              entry.kind === 'skill' && entry.source ? skillSourceLabels[entry.source] : undefined,
+            search: entry.detail,
+            detail: entry.detail,
+            insert:
+              entry.kind === 'file'
+                ? `${inlineFileText(suggestedFileName(entry))} `
+                : `${inlineCapabilityText(
+                    promptDocument.references.find(
+                      (ref) => ref.kind === entry.kind && ref.id === entry.id,
+                    ) ?? { kind: entry.kind, id: entry.id, name: entry.name },
+                  )} `,
+            commit: (draft) => {
+              const latest = current.current;
+              if (
+                currentReferenceReadScope.current !== referenceReadScope ||
+                !latest.promptReferences ||
+                (latest.promptReferenceScope ?? latest.scopeKey ?? 'composer') !== referenceScope ||
+                latest.disabled ||
+                latest.readOnly ||
+                latest.promptHidden
+              )
+                return false;
+              const refs = latestReferences();
+              if (entry.kind === 'file') {
+                if (!entry.uri || !latest.onFilesSelected) return false;
+                const previous = latest.files?.find((item) => item.uri === entry.uri);
+                const file = { name: suggestedFileName(entry), uri: entry.uri, id: inlineFileId() };
+                try {
+                  if (
+                    (latest.files?.length ?? 0) >= 128 &&
+                    !latest.files?.some((i) => i.uri === file.uri)
+                  )
+                    throw Error('input_file_count_limit');
+                  latest.onValidateAttachments?.([], [file]);
+                  if (!previous || !isInlineFileId(previous.id)) {
+                    if (previous && !latest.onRemoveFile) return false;
+                    if (previous) latest.onRemoveFile?.(previous.id);
+                    latest.onFilesSelected([file]);
+                  }
+                } catch {
+                  onError?.('无法引用该文件，请检查附件数量后重试。');
+                  return false;
+                }
+                latest.onChange(joinPromptReferences(draft, refs));
+                return true;
+              }
+              const added = addPromptReference(refs, {
+                kind: entry.kind,
+                id: entry.id,
+                name: entry.name,
+              });
+              if (!added) {
+                onError?.('每条消息最多引用 12 个技能和插件。');
+                return false;
+              }
+              latest.onChange(joinPromptReferences(draft, added));
+              return true;
+            },
+          }),
+        )
+      : []),
+  ];
+  useImperativeHandle(
+    props.inputRef,
+    () => ({
+      focus: () => editor.current?.focus(),
+      moveCaretToEnd: () => editor.current?.moveCaretToEnd(),
+    }),
+    [],
+  );
+  async function attachFiles(selected: readonly File[], original = current.current) {
+    if (
+      !selected.length ||
+      original.disabled ||
+      original.readOnly ||
+      original.promptHidden ||
+      current.current.scopeKey !== original.scopeKey
+    )
+      return;
+    const owner = presentation.current;
+    const active = () =>
+      owner !== null &&
+      presentation.current === owner &&
+      current.current.scopeKey === original.scopeKey &&
+      !current.current.disabled &&
+      !current.current.readOnly &&
+      !current.current.promptHidden &&
+      errorCallback.current === onError;
+    filePick.current?.abort();
+    const token = new AbortController();
+    filePick.current = token;
+    setPickingFiles(true);
+    setFileError(undefined);
+    try {
+      const isImage = (file: File) =>
+        file.type.startsWith('image/') ||
+        /\.(?:png|jpe?g|webp|gif|avif|bmp|heic|heif|svg|tiff?|ico)$/i.test(file.name);
+      const images = selected.filter(isImage);
+      const ordinary = selected.filter((file) => !isImage(file));
+      const validate = (files: readonly { name: string; uri?: string }[]) => {
+        const latest = current.current;
+        if ((latest.images?.length ?? 0) + images.length > (latest.imageLimit ?? 10))
+          throw Error('input_image_count_limit');
+        const uris = new Set((latest.files ?? []).map((file) => file.uri));
+        const additions = new Set(
+          files
+            .filter((file) => !file.uri || !uris.has(file.uri))
+            .map((file, index) => file.uri ?? `selected:${index}`),
+        );
+        if (uris.size + additions.size > 128) throw Error('input_file_count_limit');
+        if (ordinary.some((file) => file.size > 256 * 1024 * 1024))
+          throw Error('input_file_too_large');
+        if (images.some((file) => !file.size || file.size > 16 * 1024 * 1024))
+          throw Error('input_image_too_large');
+        latest.onValidateAttachments?.(images, files);
+      };
+      validate(ordinary);
+      if (ordinary.length && !original.onFileReferences) throw Error('file_reference_unavailable');
+      if (images.length && !original.onImageFiles) throw Error('image_input_unavailable');
+      setPreparingFiles(ordinary.length > 0);
+      const files = ordinary.length ? await original.onFileReferences!(ordinary, token.signal) : [];
+      if (filePick.current !== token || !active()) return;
+      setPreparingFiles(false);
+      validate(files);
+      if (images.length) {
+        const preparing = original.onImageFiles!(images);
+        if (files.length) original.onFilesSelected?.(files);
+        const result = await preparing;
+        // Images are already owned by the draft. A later picker cannot retire their
+        // result; the host returns errors only for images still retained in this batch.
+        if (result?.error && active()) {
+          onError?.(result.error);
+          // Without a host, per-image feedback remains visible beside the retained draft.
+        }
+      } else if (files.length) original.onFilesSelected?.(files);
+    } catch (error) {
+      if (filePick.current === token && active()) {
+        const code = (error as { code?: string })?.code ?? (error as Error)?.message;
+        const validation =
+          (error as { validationMessage?: string })?.validationMessage ??
+          (code === 'input_file_count_limit'
+            ? '文件附件最多 128 个，请移除部分后重试。'
+            : code === 'input_image_too_large'
+              ? '图片为空或超过 16 MiB，请缩小后重试。'
+              : code === 'input_image_count_limit'
+                ? `每条消息最多添加 ${original.imageLimit ?? 10} 张图片，请减少数量后重试。`
+                : code === 'input_image_window_count_limit'
+                  ? '当前窗口待发送图片过多，请移除其他会话中的部分图片后重试。'
+                  : code === 'input_file_too_large'
+                    ? '文件超过 256 MiB，请缩小后重试。'
+                    : undefined);
+        if (validation) {
+          setAttachmentMenuOpen(false);
+          attachmentValidationScope.current = original.scopeKey;
+          setAttachmentValidation({ scopeKey: original.scopeKey, message: validation });
+        } else {
+          const message =
+            code === 'file_picker_restart_required'
+              ? '文件选择功能尚未加载，请完全退出并重新打开应用。'
+              : '无法添加文件，请重试。';
+          if (onError) {
+            if (errorCallback.current === onError) onError(message);
+          } else setFileError(message);
+        }
+      }
+    } finally {
+      // The host releases prepared files that were never handed to onFilesSelected.
+      // Successfully adopted attachments have already left this preparation scope.
+      token.abort();
+      if (filePick.current === token) {
+        filePick.current = null;
+        setPickingFiles(false);
+        setPreparingFiles(false);
+      }
+    }
+  }
+  const permissionLanguage =
+    typeof navigator !== 'undefined' && navigator.language?.toLowerCase().startsWith('zh')
+      ? 'zh'
+      : 'en';
+  async function confirmFullPermission() {
+    const original = current.current;
+    if (fullConfirmation.current || !currentFullPermission(original, original)) return;
+    setFullPermissionError(false);
+    if (original.fullPermissionRequest) {
+      setPermissionMenuOpen(false);
+      await original.fullPermissionRequest.open(permissionLanguage);
+      return;
+    }
+    if (!original.confirmFullPermission) {
+      setConfirmingFullScope(original.fullPermissionScope ?? '');
+      return;
+    }
+    const confirmation = new AbortController();
+    fullConfirmation.current = confirmation;
+    setConfirmingFull(true);
+    setPermissionMenuOpen(false);
+    const owned = () =>
+      fullConfirmation.current === confirmation &&
+      !confirmation.signal.aborted &&
+      currentFullPermission(original, current.current);
+    try {
+      const accepted = await original.confirmFullPermission({
+        language: permissionLanguage,
+        signal: confirmation.signal,
+      });
+      if (accepted === true && owned()) original.onPermissionChange?.('full');
+    } catch {
+      if (owned()) setFullPermissionError(true);
+    } finally {
+      if (fullConfirmation.current === confirmation) {
+        fullConfirmation.current = null;
+        setConfirmingFull(false);
+      }
+    }
+  }
+  const cacheTokenTotal =
+    (props.cacheMetrics?.cacheHitTokens ?? 0) + (props.cacheMetrics?.cacheMissTokens ?? 0);
+  const cacheHitPercentage =
+    cacheTokenTotal > 0
+      ? Math.round(((props.cacheMetrics?.cacheHitTokens ?? 0) / cacheTokenTotal) * 100)
+      : undefined;
+  const contextUsageLoading = props.contextUsageLoading ?? props.metricsLoading;
+  const context = describeContextUsage(props.contextUsage, contextUsageLoading);
+  const cacheMetricsLoading = props.cacheMetricsLoading ?? props.metricsLoading;
+  const canInspectUsage =
+    !contextUsageLoading || context.capacity !== undefined || cacheHitPercentage !== undefined;
+  const inputReady =
+    !props.promptHidden &&
+    !props.disabled &&
+    !props.sending &&
+    !pickingFiles &&
+    !props.images?.some((image) => image.loading || image.error) &&
+    !props.files?.some((file) => file.error) &&
+    (!!props.draft.trim() ||
+      !!props.images?.length ||
+      !!props.files?.length ||
+      !!props.contextHasInput);
+  const canSend = !!props.onSend && !props.sendDisabled && inputReady;
+  const sendLabel =
+    compact && props.draft.trim().toLowerCase() === '/compact'
+      ? '压缩当前会话上下文'
+      : props.sendLabel;
+  const submitPrompt = (text: string, send: (() => void) | undefined) => {
+    const plan = props.onPlanChange && /^\s*\/plan(?:\s+|$)/i.exec(text);
+    if (plan) {
+      if (!canChangePlan) return;
+      const task = text.slice(plan[0].length);
+      updatePromptText(task);
+      props.onPlanChange?.(true);
+      if (!task.trim()) return;
+    }
+    if (inputReady && !props.readOnly && !props.readGate?.send) send?.();
+  };
+  const sendLoading = props.sendLoading ?? props.sending;
+  const showStop =
+    (!props.sending || !sendLoading) &&
+    props.active &&
+    !!props.onCancel &&
+    ((!props.draft.trim() &&
+      !props.images?.length &&
+      !props.files?.length &&
+      !props.contextHasInput) ||
+      props.preferStop ||
+      props.stopping);
+  const cacheDescription =
+    cacheHitPercentage === undefined
+      ? cacheMetricsLoading
+        ? '正在读取缓存用量'
+        : '暂无缓存用量数据'
+      : `缓存命中率 ${cacheHitPercentage}%，缓存命中 ${props.cacheMetrics!.cacheHitTokens} / ${cacheTokenTotal} tokens`;
+  const fullPermissionPending = confirmingFull || props.fullPermissionRequest?.pending;
+  const permissionControl = (props.permission ||
+    props.sessionLoading ||
+    props.readGate?.permission) &&
+    props.onPermissionChange && (
+      <PermissionSelector
+        open={permissionMenuOpen}
+        onOpenChange={(open) => {
+          if (
+            !open ||
+            (!fullConfirmation.current &&
+              !current.current.fullPermissionRequest?.pending &&
+              !current.current.permissionDisabled &&
+              !current.current.permissionPending &&
+              !current.current.readOnly &&
+              !current.current.readGate?.permission &&
+              current.current.permission)
+          )
+            setPermissionMenuOpen(open);
+        }}
+        language={permissionLanguage}
+        mode={props.permission}
+        pending={props.permissionPending}
+        confirming={fullPermissionPending}
+        disabled={props.permissionDisabled}
+        readOnly={props.readOnly}
+        readGated={props.readGate?.permission}
+        onChange={(value) => {
+          if (
+            fullConfirmation.current ||
+            current.current.fullPermissionRequest?.pending ||
+            current.current.permissionDisabled ||
+            current.current.permissionPending ||
+            current.current.readOnly ||
+            current.current.readGate?.permission ||
+            !current.current.permission ||
+            value === current.current.permission
+          )
+            return;
+          if (value === 'full') {
+            void confirmFullPermission();
+          } else {
+            setFullPermissionError(false);
+            current.current.onPermissionChange?.(value);
+          }
+        }}
+      />
+    );
+  const fullPermissionDialog = !props.confirmFullPermission && !props.fullPermissionRequest && (
+    <FullPermissionConfirmationDialog
+      language={permissionLanguage}
+      open={confirmingFullScope !== null}
+      onOpenChange={(open) => {
+        if (!open) setConfirmingFullScope(null);
+      }}
+      confirmDisabled={!canConfirmFull(props)}
+      onConfirm={() => {
+        if (
+          !canConfirmFull(current.current) ||
+          confirmingFullScope !== (current.current.fullPermissionScope ?? '')
+        )
+          return;
+        current.current.onPermissionChange?.('full');
+      }}
+    />
+  );
+  const permissionError = fullPermissionError && (
+    <p className="composer-input-error" role="alert">
+      {fullPermissionConfirmationCopy[permissionLanguage].failed}
+    </p>
+  );
+  if (props.promptHidden) {
+    return props.permissionWhenPromptHidden ? (
+      <ReadGate blocked={props.readOnly}>
+        <div className="composer-toolbar" data-business-permissions>
+          {permissionControl}
+        </div>
+        {permissionError}
+        {fullPermissionDialog}
+      </ReadGate>
+    ) : null;
+  }
+  return (
+    <ReadGate blocked={props.readOnly}>
+      {props.context}
+      <ImageGallery
+        images={(props.images ?? []).map((image) => ({
+          id: image.id,
+          name: image.name,
+          source: image.previewSource ?? (image.url ? { src: image.url } : undefined),
+        }))}
+        selectedId={previewImageId}
+        onSelectedIdChange={setPreviewImageId}
+        scopeKey={props.scopeKey}
+        disabled={props.disabled || props.readOnly || props.promptHidden}
+      />
+      <form
+        ref={form}
+        id={props.formId}
+        className="composer"
+        data-permission-pending={props.permissionPending || undefined}
+        data-session-loading={props.sessionLoading || undefined}
+        onPointerDownCapture={(event) => {
+          if (event.target instanceof Element && event.target.closest('button:disabled')) {
+            event.preventDefault();
+            event.stopPropagation();
+          }
+        }}
+        onMouseDown={(event) => {
+          const target = event.target;
+          if (
+            target instanceof Element &&
+            (!event.currentTarget.contains(target) ||
+              target.closest(
+                'button, textarea, input, a, [contenteditable="true"], [role="menu"], [role="menuitem"]',
+              ))
+          )
+            return;
+          event.preventDefault();
+          editor.current?.focus();
+        }}
+        onSubmit={(event) => {
+          event.preventDefault();
+          const submitter = (event.nativeEvent as SubmitEvent).submitter;
+          const alternate = props.alternateSend;
+          const send =
+            submitter?.getAttribute('name') === 'composer-action'
+              ? alternate &&
+                alternate.value === submitter.getAttribute('value') &&
+                !alternate.disabled
+                ? alternate.onSend
+                : undefined
+              : canSend
+                ? props.onSend
+                : undefined;
+          submitPrompt(promptDocument.text, send);
+        }}
+      >
+        {props.queue && (
+          <QueuedMessages
+            key={props.scopeKey}
+            {...props.queue}
+            disabled={props.disabled || props.queue.disabled}
+            disclosure={{
+              open:
+                queueDisclosure?.scopeKey === props.scopeKey
+                  ? (queueDisclosure?.open ?? true)
+                  : true,
+              onOpenChange: (open) => setQueueDisclosure({ scopeKey: props.scopeKey, open }),
+            }}
+          />
+        )}
+        {filePickingEnabled && (
+          <input
+            ref={fileInput}
+            type="file"
+            multiple
+            hidden
+            aria-label="选择文件"
+            onChange={(event) => {
+              const selected = fileDialog.current;
+              fileDialog.current = null;
+              const files = Array.from(event.currentTarget.files ?? []);
+              event.currentTarget.value = '';
+              if (
+                selected &&
+                selected.scopeKey === current.current.scopeKey &&
+                !current.current.disabled &&
+                !current.current.readOnly &&
+                files.length
+              )
+                void attachFiles(files, selected);
+            }}
+          />
+        )}
+        {(!!props.images?.length || !!otherFiles.length) && (
+          <section className="composer-attachments" aria-label="待发送附件">
+            {otherFiles.map((file) => (
+              <AttachmentCard
+                name={file.name}
+                key={`file:${file.id}`}
+                remove={
+                  props.onRemoveFile
+                    ? {
+                        label: `移除附件 ${file.name}`,
+                        action: () => props.onRemoveFile?.(file.id),
+                        disabled: props.disabled || props.readOnly,
+                      }
+                    : undefined
+                }
+              >
+                {file.error && (
+                  <span className="composer-input-error" role="alert">
+                    {file.error}
+                  </span>
+                )}
+              </AttachmentCard>
+            ))}
+            {props.images?.map((image) => (
+              <AttachmentCard
+                name={image.name}
+                key={`image:${image.id}`}
+                preview={{
+                  label: `预览图片 ${image.name}${image.previewFrame === 'first' ? '（动画首帧）' : ''}`,
+                  busy: !image.url && !image.previewError && !image.error,
+                  disabled: props.disabled || props.readOnly || !!image.error,
+                  open: () => setPreviewImageId(image.id),
+                }}
+                media={
+                  image.url ? (
+                    <>
+                      <img src={image.url} alt={image.name} decoding="async" />
+                      {image.previewFrame === 'first' && (
+                        <span className="image-preview-frame-label">动画首帧</span>
+                      )}
+                    </>
+                  ) : image.previewError && !image.error && !onError ? (
+                    <span>{image.previewError}</span>
+                  ) : !image.previewError && !image.error ? (
+                    <Spinner aria-hidden="true" />
+                  ) : null
+                }
+                remove={
+                  props.onRemoveImage
+                    ? {
+                        label: `移除图片 ${image.name}`,
+                        action: () => props.onRemoveImage?.(image.id),
+                        disabled: props.disabled || props.readOnly,
+                      }
+                    : undefined
+                }
+              >
+                {image.error && (image.errorKind !== 'system' || !onError) && (
+                  <span className="composer-input-error" role="alert">
+                    {image.error}
+                  </span>
+                )}
+              </AttachmentCard>
+            ))}
+          </section>
+        )}
+        <PromptEditor
+          referenceRootLabel={props.promptReferenceRootLabel}
+          beforeInput={
+            legacyReferences.length > 0 && (
+              <fieldset className="prompt-context-labels" aria-label="这条消息的引用">
+                {legacyReferences.map((ref) => (
+                  <NativeButton
+                    key={`${ref.kind}:${ref.id}`}
+                    type="button"
+                    disabled={props.disabled || props.readOnly}
+                    aria-label={`移除${ref.kind === 'skill' ? '技能' : '插件'} ${ref.name}`}
+                    title={ref.name}
+                    onClick={() =>
+                      props.onChange(
+                        joinPromptReferences(
+                          promptDocument.text,
+                          promptDocument.references.filter(
+                            (item) => item.kind !== ref.kind || item.id !== ref.id,
+                          ),
+                        ),
+                      )
+                    }
+                  >
+                    <PromptReferenceIcon kind={ref.kind} />
+                    <span>{ref.name}</span>
+                    <HugeiconsIcon icon={Cancel01Icon} size={12} />
+                  </NativeButton>
+                ))}
+              </fieldset>
+            )
+          }
+          inputRef={editor}
+          value={promptDocument.text}
+          scopeKey={props.scopeKey ?? 'composer'}
+          label={props.inputLabel ?? '任务输入'}
+          placeholder={props.inputPlaceholder}
+          disabled={props.disabled && !props.sending}
+          onChange={updatePromptText}
+          shortcuts={promptShortcuts}
+          inlineFiles={inlineFiles.map((file) => inlineFileText(file.name))}
+          inlineCapabilities={inlineCapabilities}
+          referenceLabels={referenceLabels}
+          onReferenceQuery={canLoadReferences ? queryReference : undefined}
+          referenceResultsQuery={visibleReferenceEntries ? (referenceQuery?.query ?? null) : null}
+          onSend={(text) => submitPrompt(text, canSend ? props.onSend : undefined)}
+          onFiles={
+            filePickingEnabled
+              ? (files) => {
+                  void attachFiles(files);
+                }
+              : undefined
+          }
+        />
+        {(props.imageError || fileError) && (
+          <p className="composer-input-error" role="alert">
+            {props.imageError || fileError}
+          </p>
+        )}
+        {permissionError}
+        {preparingFiles && (
+          <div
+            className="flex items-center gap-2 px-3 py-1 text-sm text-muted-foreground"
+            role="status"
+            aria-label="正在添加附件"
+          >
+            <Spinner aria-hidden="true" />
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                filePick.current?.abort();
+                filePick.current = null;
+                setPreparingFiles(false);
+                setPickingFiles(false);
+              }}
+            >
+              取消添加
+            </Button>
+          </div>
+        )}
+        <div className="composer-bottom">
+          <div className="composer-options">
+            {filePickingEnabled && (
+              <DropdownMenu
+                open={attachmentMenuOpen}
+                onOpenChange={(open) => {
+                  if (!open || !current.current.disabled) setAttachmentMenuOpen(open);
+                }}
+              >
+                <DropdownMenuTrigger asChild>
+                  <ShadcnButton
+                    ref={attachmentTrigger}
+                    variant="ghost"
+                    size="icon"
+                    className="composer-attach"
+                    aria-label="添加附件"
+                    title="添加文件"
+                    disabled={props.disabled || pickingFiles}
+                    aria-busy={pickingFiles || undefined}
+                  >
+                    <HugeiconsIcon icon={Add01Icon} />
+                  </ShadcnButton>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  className="composer-popover composer-attach-menu"
+                  portalled={false}
+                  side="top"
+                  align="start"
+                  alignOffset={attachmentMenuLayout.alignOffset}
+                  sideOffset={attachmentMenuLayout.sideOffset}
+                  collisionPadding={12}
+                  style={{ width: attachmentMenuLayout.width || undefined }}
+                  aria-label="添加附件"
+                >
+                  <DropdownMenuLabel className="composer-popover-label">添加</DropdownMenuLabel>
+                  <DropdownMenuGroup>
+                    <DropdownMenuItem aria-label="添加文件" onSelect={pickFiles}>
+                      <HugeiconsIcon icon={Attachment01Icon} aria-hidden="true" />
+                      <span>添加文件</span>
+                    </DropdownMenuItem>
+                  </DropdownMenuGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+            {permissionControl}
+            {props.planActive && (
+              <ShadcnButton
+                type="button"
+                variant="ghost"
+                className="composer-plan"
+                aria-label="关闭计划模式"
+                title="关闭计划模式"
+                disabled={!canChangePlan}
+                onClick={() => {
+                  if (!canChangePlan) return;
+                  props.onPlanChange?.(false);
+                  editor.current?.focus();
+                }}
+              >
+                <HugeiconsIcon icon={BulbIcon} aria-hidden="true" />
+                计划
+              </ShadcnButton>
+            )}
+          </div>
+          <div className="composer-trailing">
+            {(!props.hideContextWhenUnavailable || props.contextUsage !== undefined) && (
+              <div
+                className="composer-metrics"
+                aria-busy={contextUsageLoading || cacheMetricsLoading || undefined}
+              >
+                <TooltipProvider delayDuration={200}>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <svg
+                        className="composer-context-usage"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        role="img"
+                        tabIndex={canInspectUsage ? 0 : undefined}
+                        aria-label={
+                          context.percentage !== undefined
+                            ? `上下文占用${context.percentage}`
+                            : contextUsageLoading
+                              ? '正在读取上下文占用'
+                              : '上下文占用未知'
+                        }
+                        aria-description={
+                          !canInspectUsage
+                            ? undefined
+                            : `上下文估算 ${context.exactTokens}；${cacheDescription}`
+                        }
+                      >
+                        <circle className="composer-context-track" cx="8" cy="8" r="6" />
+                        {context.fillPercentage !== undefined && context.fillPercentage > 0 && (
+                          <circle
+                            cx="8"
+                            cy="8"
+                            r="6"
+                            pathLength="100"
+                            strokeDasharray={`${context.fillPercentage} 100`}
+                            transform="rotate(-90 8 8)"
+                          />
+                        )}
+                      </svg>
+                    </TooltipTrigger>
+                    {canInspectUsage && (
+                      <TooltipContent
+                        className="kite-client composer-context-tooltip"
+                        side="top"
+                        sideOffset={8}
+                        collisionPadding={12}
+                      >
+                        <div className="composer-context-section">
+                          <div className="composer-context-heading">
+                            <span>上下文占用</span>
+                            <strong>{context.label}</strong>
+                          </div>
+                          {context.fillPercentage !== undefined && (
+                            <div className="composer-context-meter" aria-hidden="true">
+                              <span style={{ width: `${context.fillPercentage}%` }} />
+                            </div>
+                          )}
+                          <div className="composer-context-detail">{context.details}</div>
+                        </div>
+                        <div className="composer-context-section">
+                          <div className="composer-context-heading">
+                            <span>缓存命中率</span>
+                            <strong>
+                              {cacheHitPercentage === undefined
+                                ? cacheMetricsLoading
+                                  ? '读取中'
+                                  : '暂无数据'
+                                : `${cacheHitPercentage}%`}
+                            </strong>
+                          </div>
+                          <div className="composer-context-detail">
+                            {cacheHitPercentage === undefined
+                              ? cacheDescription
+                              : `累计命中 ${formatTokenQuantity(props.cacheMetrics!.cacheHitTokens)} / 输入 ${formatTokenQuantity(cacheTokenTotal)} tokens`}
+                          </div>
+                        </div>
+                      </TooltipContent>
+                    )}
+                  </Tooltip>
+                </TooltipProvider>
+              </div>
+            )}
+            {props.options}
+            {props.onModelChange && props.models?.length ? (
+              <ModelEffortSelector
+                scopeKey={props.scopeKey}
+                model={props.model}
+                models={props.models}
+                onModelChange={props.onModelChange}
+                reasoningEffort={props.reasoningEffort}
+                onReasoningEffortChange={props.onReasoningEffortChange}
+                disabled={props.modelDisabled}
+              />
+            ) : props.onSettings ? (
+              <Button className="ghost model-button" onClick={props.onSettings}>
+                {props.model?.name || '配置模型'}
+              </Button>
+            ) : props.model?.name ? (
+              <span>{props.model.name}</span>
+            ) : null}
+            <div className="composer-actions">
+              {showStop ? (
+                <ReadGate
+                  inherit={false}
+                  blocked={parentReadGate || (props.readOnly && !props.cancelInReadOnly)}
+                >
+                  <Button
+                    className="primary composer-action stop-action"
+                    size="icon"
+                    aria-label={props.stopping ? '正在停止…' : '停止任务'}
+                    title={props.stopping ? '正在停止…' : '停止任务'}
+                    onClick={props.onCancel}
+                    disabled={props.stopping || props.cancelDisabled}
+                    readOnly={props.readGate?.cancel}
+                  >
+                    <HugeiconsIcon icon={StopIcon} fill="currentColor" strokeWidth={0} />
+                  </Button>
+                </ReadGate>
+              ) : (
+                <Button
+                  className="primary composer-action"
+                  size="icon"
+                  type="submit"
+                  aria-label={
+                    sendLabel ??
+                    (sendLoading
+                      ? '正在发送消息'
+                      : props.submitStatus
+                        ? `发送消息：${props.submitStatus}`
+                        : props.active
+                          ? '排队后续输入'
+                          : '发送消息')
+                  }
+                  title={
+                    sendLabel ??
+                    (sendLoading
+                      ? '正在发送消息'
+                      : props.submitStatus || (props.active ? '排队后续输入' : '发送消息'))
+                  }
+                  aria-busy={sendLoading || undefined}
+                  disabled={!canSend}
+                  readOnly={props.readGate?.send}
+                >
+                  {sendLoading ? (
+                    <Spinner aria-hidden="true" />
+                  ) : (
+                    <HugeiconsIcon icon={ArrowUp02Icon} strokeWidth={2} />
+                  )}
+                </Button>
+              )}
+            </div>
+          </div>
+        </div>
+      </form>
+      {fullPermissionDialog}
+      <AlertDialog
+        open={!!attachmentValidation}
+        onOpenChange={(open) => {
+          if (!open) setAttachmentValidation(null);
+        }}
+      >
+        <AlertDialogContent
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            if (
+              attachmentValidationScope.current === current.current.scopeKey &&
+              !current.current.promptHidden &&
+              !current.current.disabled &&
+              !current.current.readOnly
+            )
+              editor.current?.focus();
+          }}
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle>无法添加附件</AlertDialogTitle>
+            <AlertDialogDescription>{attachmentValidation?.message}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>知道了</AlertDialogCancel>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      {props.submitStatus && (
+        <span className="sr-only" aria-live="polite">
+          {props.submitStatus}
+        </span>
+      )}
+    </ReadGate>
+  );
+}

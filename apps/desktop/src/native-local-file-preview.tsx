@@ -1,0 +1,359 @@
+import type { SessionFileTarget } from '@kite-ai/ui/desktop';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { previewOfficeKind } from './file-preview-format';
+import type { NativeBridge } from './native-bridge';
+import {
+  type FilePreviewState,
+  filePreviewFailure,
+  NativeFilePreviewStatus,
+} from './native-file-preview-status';
+import { createOfficePreviewFrame } from './native-office-frame';
+import { NativeOfficeToolbar, NativePreviewToolbar } from './native-office-toolbar';
+import type { NativePreviewActions } from './native-preview-file-actions';
+import { presentNativePreview } from './native-preview-presentation';
+import type {
+  LocalOfficePreviewInteraction,
+  LocalOfficeRequest,
+  OfficePreviewControl,
+  OfficeRequestOutcome,
+} from './output-files-bridge';
+
+type Target = Extract<SessionFileTarget, { kind: 'local-preview' }>;
+/** Use the scoped local read handle for preview and selection requests. */
+export function NativeLocalFilePreview({
+  bridge,
+  generation,
+  target,
+  onRequestEdit,
+  onError,
+}: {
+  bridge?: NativeBridge;
+  generation: number;
+  target: Target;
+  onRequestEdit?: (request: LocalOfficeRequest) => Promise<OfficeRequestOutcome>;
+  onError?: (message: string) => void;
+}) {
+  const viewport = useRef<HTMLDivElement>(null);
+  const preview = useRef<string | undefined>(undefined);
+  const requestEdit = useRef(onRequestEdit);
+  requestEdit.current = onRequestEdit;
+  const [previewMediaType, setPreviewMediaType] = useState<string>();
+  const office = previewOfficeKind(target.name, previewMediaType ?? target.mediaType);
+  const [issue, setIssue] = useState('');
+  const [requestOpen, setRequestOpen] = useState(false);
+  const [zoom, setZoom] = useState<number | 'fit'>('fit');
+  const [excelInteraction, setExcelInteraction] =
+    useState<Pick<LocalOfficePreviewInteraction, 'selection' | 'excelSelection'>>();
+  const [status, setStatus] = useState<FilePreviewState>('loading');
+  const [retry, setRetry] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Retry explicitly reopens the same scoped read handle.
+  useLayoutEffect(() => {
+    if (!bridge || !viewport.current) return;
+    let cancelled = false;
+    let revoked = false;
+    let checking = false;
+    let ready = false;
+    let officeKind: ReturnType<typeof previewOfficeKind>;
+    let reading = false;
+    const submitted = new Set<string>();
+    const outcomes = new Map<
+      string,
+      { outcome: OfficeRequestOutcome; attempts: number; settled: boolean; settling: boolean }
+    >();
+    const previewId = crypto.randomUUID();
+    preview.current = previewId;
+    const unavailable = (reason?: 'access' | 'interrupted') => {
+      if (cancelled) return;
+      revoked = true;
+      ready = false;
+      setStatus(
+        reason === 'access'
+          ? { message: '文件或访问权限已变化，请关闭后重新打开', sourceUnavailable: true }
+          : { message: '预览已中断', retry: true },
+      );
+    };
+    const frame = createOfficePreviewFrame(
+      viewport.current,
+      bridge,
+      generation,
+      previewId,
+      target.name,
+      unavailable,
+    );
+    const bounds = () => {
+      const rect = viewport.current!.getBoundingClientRect();
+      return {
+        x: Math.max(0, rect.x),
+        y: Math.max(0, rect.y),
+        width: Math.max(0, rect.width),
+        height: Math.max(0, rect.height),
+      };
+    };
+    const presentation = presentNativePreview(
+      viewport.current!,
+      bridge,
+      generation,
+      previewId,
+      setIssue,
+      unavailable,
+    );
+    setStatus('loading');
+    setPreviewMediaType(undefined);
+    setRequestOpen(false);
+    setZoom('fit');
+    setExcelInteraction(undefined);
+    setIssue('');
+    void bridge
+      .request({
+        method: 'localPreview.open',
+        generation,
+        handleId: target.handleId,
+        previewId,
+        bounds: bounds(),
+      })
+      .then(async (result) => {
+        if (cancelled || revoked) return;
+        if (
+          result &&
+          'kind' in result &&
+          result.kind === 'outputs.preview' &&
+          result.status !== 'unavailable'
+        ) {
+          const detected = 'mediaType' in result ? result.mediaType : undefined;
+          officeKind = previewOfficeKind(target.name, detected ?? target.mediaType);
+          setPreviewMediaType(detected);
+        }
+        if (
+          result &&
+          'kind' in result &&
+          result.kind === 'outputs.preview' &&
+          result.status === 'frame'
+        )
+          await frame.load(result.url);
+        if (cancelled || revoked) return;
+        if (
+          result &&
+          'kind' in result &&
+          result.kind === 'outputs.preview' &&
+          (result.status === 'ready' || result.status === 'frame')
+        ) {
+          setStatus('ready');
+          ready = true;
+          presentation.ready();
+        } else setStatus(filePreviewFailure());
+      })
+      .catch((error: unknown) => {
+        if (cancelled || revoked) return;
+        setStatus(filePreviewFailure(error));
+      });
+    const settle = async (requestId: string) => {
+      const value = outcomes.get(requestId);
+      if (!value || value.settled || value.settling || value.attempts >= 3 || cancelled || revoked)
+        return;
+      value.settling = true;
+      value.attempts++;
+      try {
+        await bridge.request({
+          method: 'localPreview.request.result',
+          generation,
+          handleId: target.handleId,
+          previewId,
+          requestId,
+          outcome: value.outcome,
+        });
+        value.settled = true;
+      } catch {
+        if (!cancelled) setIssue('预览回执暂时不可用，请在会话中核对原请求。不会重复发送。');
+      } finally {
+        value.settling = false;
+      }
+    };
+    const readInteraction = async () => {
+      if (!officeKind || !ready || reading || cancelled || revoked) return;
+      reading = true;
+      try {
+        const result = await bridge.request({
+          method: 'localPreview.interaction',
+          generation,
+          handleId: target.handleId,
+          previewId,
+          consumeRequest: !!requestEdit.current,
+        });
+        if (
+          cancelled ||
+          revoked ||
+          !result ||
+          !('kind' in result) ||
+          result.kind !== 'localPreview.interaction' ||
+          !('interaction' in result)
+        )
+          return;
+        const value = result.interaction;
+        if (
+          value.previewId !== previewId ||
+          value.generation !== generation ||
+          value.handleId !== target.handleId
+        )
+          return;
+        if (value.zoom !== undefined) setZoom(value.zoom);
+        const edit = requestEdit.current;
+        if (!edit) return;
+        setRequestOpen(!!value.requestOpen);
+        if (officeKind === 'excel') {
+          const view = value.excelSelection;
+          setExcelInteraction((current) =>
+            current?.excelSelection?.selectionSerial === view?.selectionSerial
+              ? current
+              : view && { selection: value.selection, excelSelection: view },
+          );
+        }
+        const request = value.inlineRequest;
+        if (!request || request.context.sourceHash !== value.sourceHash) return;
+        if (submitted.has(request.requestId)) {
+          void settle(request.requestId);
+          return;
+        }
+        submitted.add(request.requestId);
+        void (async () => {
+          let outcome: OfficeRequestOutcome;
+          try {
+            outcome = await edit({
+              handleId: target.handleId,
+              previewId,
+              requestId: request.requestId,
+            });
+          } catch {
+            outcome = { status: 'unknown', message: '发送结果待核实，请检查会话，勿重复发送。' };
+          }
+          outcomes.set(request.requestId, {
+            outcome,
+            attempts: 0,
+            settled: false,
+            settling: false,
+          });
+          await settle(request.requestId);
+        })();
+      } catch {
+        /* Revoked/closed previews cannot produce current requests. */
+      } finally {
+        reading = false;
+      }
+    };
+    const requestTimer = setInterval(() => {
+      void readInteraction();
+    }, 250);
+    const timer = setInterval(() => {
+      if (cancelled || revoked || checking) return;
+      checking = true;
+      void bridge
+        .request({ method: 'localPreview.check', generation, handleId: target.handleId })
+        .catch(() => {
+          if (cancelled || revoked) return;
+          revoked = true;
+          frame.dispose();
+          setStatus({ message: '文件或访问权限已变化，请关闭后重新打开', sourceUnavailable: true });
+          void bridge
+            .request({ method: 'outputs.preview.close', generation, previewId })
+            .catch(() => {});
+        })
+        .finally(() => {
+          checking = false;
+        });
+    }, 1000);
+    return () => {
+      cancelled = true;
+      frame.dispose();
+      clearInterval(timer);
+      clearInterval(requestTimer);
+      if (preview.current === previewId) preview.current = undefined;
+      presentation.dispose();
+      // Switching tabs unmounts this view but must not revoke the tab's read-only handle.
+      void bridge
+        .request({ method: 'outputs.preview.close', generation, previewId })
+        .catch(() => {});
+    };
+  }, [bridge, generation, target.handleId, retry]);
+  const control = async (command: OfficePreviewControl) => {
+    const id = preview.current;
+    if (!id || !bridge) return;
+    try {
+      await bridge.request({
+        method: 'outputs.preview.control',
+        generation,
+        previewId: id,
+        control: command,
+      });
+      if (preview.current !== id) return;
+      if (command.kind === 'zoom') setZoom(command.value);
+      setIssue('');
+    } catch {
+      if (preview.current === id)
+        setIssue(command.kind === 'zoom' ? '预览缩放失败，请重试' : '选区定位失败，请重试');
+    }
+  };
+  const actions: NativePreviewActions | undefined = bridge
+    ? {
+        original: !target.uploaded,
+        disabled: typeof status === 'object' && status.sourceUnavailable,
+        listApplications: async () => {
+          const result = await bridge.request({
+            method: 'localPreview.openApplications',
+            generation,
+            handleId: target.handleId,
+          });
+          return result &&
+            'kind' in result &&
+            result.kind === 'preview.applications' &&
+            'applications' in result
+            ? result.applications
+            : undefined;
+        },
+        onAction: (action) =>
+          bridge.request({
+            method: 'localPreview.action',
+            generation,
+            handleId: target.handleId,
+            action,
+          }),
+        onError,
+      }
+    : undefined;
+  return (
+    <section className="native-file-preview" aria-label={`预览 ${target.name}`}>
+      {office ? (
+        <NativeOfficeToolbar
+          name={target.name}
+          source={target.uploaded ? '上传文件' : '本地文件，原路径引用'}
+          pdf={office === 'pdf'}
+          powerpoint={false}
+          excel={
+            office === 'excel' && status === 'ready'
+              ? {
+                  selection: excelInteraction?.selection ?? null,
+                  view: excelInteraction?.excelSelection,
+                  onLocate: (selectionSerial) =>
+                    void control({ kind: 'locate-selection', selectionSerial }),
+                }
+              : undefined
+          }
+          ready={status === 'ready' && !requestOpen}
+          zoom={zoom}
+          presentation={false}
+          onPresentation={() => {}}
+          actions={actions}
+          onZoom={(value) => void control({ kind: 'zoom', value })}
+        />
+      ) : (
+        actions && <NativePreviewToolbar name={target.name} actions={actions} />
+      )}
+      {status === 'ready' && issue && (
+        <div className="native-office-status" role="status">
+          {issue}
+        </div>
+      )}
+      <div ref={viewport} className="native-file-preview-viewport">
+        <NativeFilePreviewStatus state={status} onRetry={() => setRetry((value) => value + 1)} />
+      </div>
+    </section>
+  );
+}

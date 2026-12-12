@@ -5,12 +5,31 @@
     "clientKind": "git",
     "useIgnoreFile": true
   },
+  "files": {
+    "includes": [
+      "**",
+      "!packages/client/src/generated/validators.js",
+      "!!packages/agent/assets/skills/office"
+    ]
+  },
   "formatter": {
     "enabled": true,
     "indentStyle": "space",
     "indentWidth": 2,
     "lineWidth": 100
   },
+  "overrides": [
+    {
+      "includes": ["tests/fixtures/extensions/unseen-compat-prior/counted-tool-v1.js"],
+      "formatter": { "enabled": false },
+      "assist": { "enabled": false },
+      "linter": { "enabled": false }
+    },
+    {
+      "includes": ["apps/desktop/src/native-tailwind.css", "packages/ui/src/desktop/style.css"],
+      "css": { "parser": { "tailwindDirectives": true } }
+    }
+  ],
   "assist": { "actions": { "source": { "organizeImports": "on" } } },
   "linter": {
     "enabled": true,

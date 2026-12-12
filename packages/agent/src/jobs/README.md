@@ -1,0 +1,241 @@
+# Shell Job leaf
+
+本 leaf 提供显式 POSIX、macOS host/confined，以及 Linux host/confined 可信工厂。macOS confined 的 deny-fork 理由仍见[原决定](../../../../.agents/notes/implemented/architecture/2026-10-03-macos-confined-shell-refuses-fork-and-temp-exec.md)；允许 fork 的完整后代方案见[coalition 决定](../../../../.agents/notes/implemented/architecture/2026-10-07-macos-host-shell-owned-coalition.md)。Linux 的原 namespace／gated root 取舍保留在[部分实施提案](../../../../.agents/notes/proposed/architecture/2026-10-10-linux-shell-owned-pid-namespace.md)，原生资格仍 pending。
+
+[createShellJob](shell.ts) 保留显式 POSIX 装配。[createMacosHostShellJob](shell.ts) 由 macOS 默认 ProcessService 选择；factory/import 不启动进程，不读取旧数据。调用者明确选择 cwd/env，统一宿主负责命令、工作区权限与派发；Job input 仅包含 command，Model/HTTP 不能提供 launcher、路径范围或隔离声明。根 manifest 的 `./jobs/shell` 是公开 leaf 导出。
+
+Linux 默认 ProcessService 现选择 `createLinuxHostShellJob`，低层另保留 `createLinuxConfinedShellJob`。可信宿主必须提供已经封存的 Bubblewrap 与 native init；包内资产缺失或后端不满足契约时拒绝，没有普通进程组回退。源码、完整调用者接线与原生运行资格分别核验，具体见下节。
+
+命令通过独立 [guardian](../platform/process/shell-supervisor.ts) 在新的 POSIX process group 内运行。当前 Desktop 配套 Service 用同一 Electron 的 Node 模式启动已校验的 guardian。私有 stdin 控制管道只承载本次启动/取消与真实父生命期：父 EOF 或强杀会让 guardian 清理整个命令组；HTTP/SSE 断线不影响该管道。正常 shell 退出也先清理仍在组内的后台后代。自然退出、cancel、EOF 和失败共用一次 closing；后到入口加入原清理，保留首次入口携带的原根退出／取消事实，不重复 TERM/KILL、清理或发布 terminal。两流完成前的真实输出错误另保失败，不被先到的自然退出覆盖。停止先 SIGTERM、有界等待，再必要时 SIGKILL；只有后端核实原组停止并完成原根收尾才报告 stopped/groupStopped，不把单个 pid 退出当停止确认。无法确认时返回 unknown 与 terminal supervision=unknown，不伪装成功；只有 groupStopped 的证明产生 supervision=ended。较晚停止证明只补充监督事实，不能把已记录的未知 effect 改为成功。调用 cancel/dispose 幂等，host 是唯一业务事件观察者。
+
+macOS 使用私有 [Darwin owned-child port](../platform/process/darwin-owned-child.ts)：原生 posix_spawn 以 SETSID 创建准确 PID=PGID=SID，stdout/stderr 使用自有非阻塞 pipe，argv/env CString 在 native 调用结束前保活。waitid/WNOWAIT 读取原根真实退出但不回收，让内核保留原 PID/组/会话身份；不在 Node/Bun 已自动回收的数值 PGID 上继续发组信号。停止证明要求有界 libproc 完整成员表恰好只含原根，并在前后取得一致的 WNOWAIT 原退出事实；任何其他成员、容量不足或观察失败均继续有限等待或 unknown，EPERM/ESRCH 本身不成为停止证明。确认后排空输出，waitpid 精确回收一次原根，再清理准确私有 temp；回收后不再发组信号。动态库与自有 FD 由同一 owner 管理，完成回收及 FD 关闭后释放。此取舍与最小替代方案见[决定记录](../../../../.agents/notes/implemented/bug-fix/2026-10-06-macos-shell-root-ownership.md)。
+
+guardian 连续排空 stdout/stderr，不等待业务观察回调；每块 UTF-8 内容最多 32 KiB。adapter 默认输出队列 256 KiB，超限保留明确 output_dropped 字节区间，控制终态不会被丢弃；单消费者迟缓或尚未 observe 时也不会无限缓存输出。输入、内部协议帧和启动/停止等待均有界。
+
+stdout／stderr读取拒绝按helper失败收尾，不调用用户取消入口。两项drain各关闭自己的stream，closing等待两项settled后沿原组／coalition证明清理；未确认停止仍unknown。首次输出错误只保128字节内的安全标识符与可用整数errno，不保存stack、路径或命令。私有terminal的failureCode／failureErrno由Shell adapter严格核验后保为结果details.supervisorFailure／supervisorErrno，原自然退出／取消／首个closing及输出预算不变。[独立输出失败整例](../../test/isolated/jobs/shell-drain-failure.test.ts)在私有真实guardian注入迭代拒绝，核failed、helper125、原组停止与原错误；适用macOS／Linux，Windows沿原unsupported skip。本机执行不授Linux原生或完整资源观测资格，也不证明之前间歇连续任务的首个触发源。
+
+Darwin pipe读取使用 `readSync` 的同次原生错误快照，仅 `EAGAIN`／`EINTR` 继续原有轮询；其他错误保留helper失败及可用的正整数errno。原非阻塞FD仍由owned-child关闭，每轮最多32KiB，buffer、backpressure和准确回收保持。[原生整文件回归](../../test/isolated/jobs/darwin-owned-child.test.ts)在真实空pipe返回暂态错误后立即将线程errno改成EPERM，仍须取得完整双流、exit23及准确reap；旧分离FFI读取版本在同一干扰下报 `darwin_owned_child_read/1`。这证明错误观测边界的修复，不证明2026-10-19默认负载中自然EPERM的具体底层触发源，原失败现场继续保留。
+
+[构建](build-assets.ts)使用 Bun 生成面向 Node 的 `dist/platform/process/shell-supervisor.js`。构建产物 `dist/jobs/shell.js` 定位该资产，由[Shell Job](shell.ts)使用已选运行时执行。源码测试显式传入已构建 guardian 路径。编译为单一 executable 的宿主应从发行资产根显式选定 supervisorPath，不能依赖虚拟 import.meta 路径。凭据/env 经私有管道传递，不进入 helper argv。
+
+其他公开 leaf 通过 `@kite-ai/agent/jobs/shell` 使用此实现，完整包构建保留独立公开依赖。不能把含相对资产定位的实现以内部相对 import 合并进任意共享 chunk；实际完整 manifest 的源码树外测试同时验证多个入口装配与 guardian 路径。
+
+[真实测试](../../test/isolated/jobs/shell.test.ts) 在 macOS 验证正常/自然终态、真实子进程组与后代清理、TERM 忽略的强制停止、无关进程保持存活、父 fixture EOF/强杀、输出 gap 与离开源码树的资产定位。该父 fixture 直接运行公开 leaf，证明监督机制；[真实 Service/Core 集成](../../../../tests/isolated/unified-agent/shell-service.test.ts) 使用公开 paired 启动、Action 子操作和已构建 guardian，验证同 profile 的 Session owner 与 Workspace OS 锁、取消回执先于进程组停止、真实输出 GET、Service 父 EOF 与 SIGKILL 清后代且不杀无关进程。EOF 正常停机保存 cancelled；强杀后通过显式恢复保存 outcome_unknown，重开及重复原命令不重启旧 Shell。恢复中的 unknown 不宣称外部 effect 已成功或可重放。Linux 的代码路径存在但本轮运行资格 pending；此 POSIX leaf 不支持 Windows，默认 Windows Job 后端见下节；PTY 和三平台发行签名/权限仍 pending。旧 POSIX 实现最终退役状态不由这些叶子测试宣告完成。
+
+原 native 根所有权证据仅在 macOS arm64/Bun 1.4.2 实际运行。[Native 回归](../../test/isolated/jobs/darwin-owned-child.test.ts)核冷 import 零 native I/O、强制 GC 后完整 argv/env、双 pipe 全文、重复 WNOWAIT、原根自然退出后真实 child/grandchild 强停、启动失败零 child/FD 漏出及准确一次 reap。普通 POSIX、严格 confined、显式 Service/Core 与声明补偿各自保留原证据，不能扩为允许 fork 的全树证明。默认宿主的新范围与实际测试见下节；x86_64 ABI 尚未本机执行，Win/Linux 运行验证依用户选择延后到重构完成后的 GitHub Actions。
+
+2026-10-07 先核验了 Endpoint Security 后代接口：SDK27 声明最低 macOS27 与 entitlement，本机 macOS26.7.1 运行库实际没有该符号。它没有成为当前实现依赖；NOTE_TRACK/NOTE_CHILD 也不能提供此证明。探针及限制保留于[阶段证据](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-07宿主-shell-完整后代接口的运行资格)。当前采用下节实际验证过的 launchd resource coalition。
+
+2026-10-07完整默认图在失败启动例的全局`waitid(P_ALL)`断言观察到0，FD集合相等已通过；原记录未保存si_pid，具体child来源未知。准确已知无关child正例证明：40次原失败启动没有新增child/FD，全局P_ALL仍可合法返回0。该例现将原40次throw、完整FD集合相等、严格waitid=-1/ECHILD三项共43条检查放进只执行失败启动的独立进程；父进程真实无关child在probe前后仍活着。原5秒整例保留，probe明确3秒kill/await，全部six场景和原其他断言不变；有限6pass/35条父Bun断言及43条child断言通过。该修正只限定测试所观察的进程namespace，不放宽生产停止证明，不接受waitid=0作为无child。原全图失败、最小反例与阶段复验归[当前进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-07linux-真实代码升级与冷回退)。
+
+仅当前 host 创建的 JobHandle 可观察/取消。JSON reference 可持久保存，但新 host 的恢复不能重新构造旧内存 handle 来执行：本 leaf 尚无 reconcile，未知执行按 core 恢复契约处理，不能自动重跑旧 Shell。
+
+普通 Tool 的 `reportProgress` 可由宿主写入同一有界输出表：存储只接受实际已派发、仍为 dispatching/running 的 Tool、stream=progress。该事实不会修改 Execution 状态，stdout/stderr 仍仅供 Job；取消已提交后的迟到事实可保存，终态以后不再追加 Tool progress。沿用 Job 输出的 32 KiB chunk、JSON/行开销预算、独立 Decimal64 高水位和 owner generation 核实。真实拒绝与迟到事实测试见 storage/jobs.test.ts。
+
+Store output paging preserves the one MiB JSON/row-overhead budget independently of terminal facts. A producer drop begins that stream's coalesced tail gap; other streams can still retain normal output while the total budget is available. `output_truncated` records that clipping occurred, while the internal `output_budget_exhausted` flag closes further retention after the global budget fails. There are at most three stream gaps. GET merges every gap intersecting the bounded normal-row page, clipping a gap to the last retained normal-row boundary when more content may remain; clipped byte attribution is null. Cross-stream gap intervals may overlap, so a consumer advances afterSeq to the maximum throughSeq on the page, rather than treating gaps as exclusive global intervals or using only the last item's endpoint. Real Store tests in test/isolated/storage/jobs.test.ts generate 220 normal chunks interleaved with three actual producer gaps through appendExecutionOutput, retain every chunk across a 200-row page, and verify overlapping tail ranges and readonly cursors without SQL relocation.
+
+Ordinary builtin Shell publishes its stable prefix live and buffers a bounded suffix in the Shell adapter. Before publishing the Job terminal event it writes at most one omitted-byte range per stream, followed by the retained suffix. The Store accepts that suffix after a gap for the exact builtin Shell operation, within the same one MiB budget. Published cursor positions and old output records stay valid. The Git worktree worker keeps its existing framed output path. The separate model preview budget is described in [Shell tools](../tools/shell.README.md).
+
+## 宿主输出目录的生命周期
+
+可信宿主可通过 `ShellJobOptions.outputCollection.prepare(context, runtimeTemp)` 异步登记本次实际 Job 的输出 allocation，并返回注入业务进程的环境变量及 `cleanupTransferred: true`。准备位于进程派发前，不进入同步 `trustedWorkerLaunch` resolver，不改变 Shell 模型参数、definition version 或 native 协议。macOS/Linux 的 `host.temporaryRoot` 可指向持久协调区；Workspace 包含该 staging base 时允许创建身份封存的独立 Job 子目录，只沿原 Workspace 及准确 runtimeTemp 写范围授权，不额外授权整个 Profile。
+
+`host.trustedExecutables` 接收宿主确认的准确可执行文件，加入 macOS/Linux 的显式 executable identity 与派发前摘要复核，不以 readonlyAssets 目录替代执行授权，也不开放安装目录写权限。输出准备回调从可序列化配置中分离后才克隆，只有 live Job 持有回调，持久 snapshot 不含函数。
+
+只有登记成功才转移 runtimeTemp 的递归删除责任。macOS 的 guardian 请求不再携带可选 runtimeTemp 清理字段，但仍在 identities 中核验原目录；Linux/Windows 保留所有停止、IPC、句柄和监听器收口，仅跳过已移交目录的旧删除。登记后启动失败或取消也不能删除已交给 collector 的资源；失败 producer 的暂存由持久收集状态与恢复负责，不自动交付。登记失败仍先清理原身份目录，清理未知不能伪装成已确认无副作用的启动失败。显式 legacy POSIX 工厂没有 runtimeTemp，因此不自动获得此能力。
+
+## 默认 Windows Git Bash
+
+`start` 仅在原 runner READY 核验与 GO 写入确认后返回；此前不进入 Core running。失败准入通过 `JobStartError` 交回原 handle，Core 观察原终态并清理，未知清理仍保 handle、资源及 binding，不能丢失后仅保一个无法停止的空引用。已确认零派发的准备失败携带无 handle 的明确事实，Core 保存失败并释放资源。原协议与版本不变。
+
+Windows Git Shell 绑定从 PATH 中 Git 安装定位的原装 usr/bin/bash.exe。原装进程要求 full_access / internet 并拒绝提升权限的宿主。Auto 下，默认工作区范围的调用经实际 Job 授权后，按绑定安装和已核验兼容库准备私有运行时，复核原始资产与副本后以受限令牌派发。普通命令使用工作区写入范围，可核实的读取固定到副本中的程序并使用只读文件范围。沿用原 V7 READY/GO、进程监督、取消和结果语义。准备失败不转原装运行。发现选项不执行 Bash，也不准备副本。
+
+同一轮 Shell 配置捕获一次原装 Git Bash 文件身份，原装 Job 复用该捕获。Job 核对捕获所属的解释器与原配置摘要，实际派发前重新核验原安装文件身份、摘要及本次工作目录。按显式工作目录重建 Job 时沿用同一捕获，并在派发时复核新目录。每次新装配重新捕获当时的安装。 [捕获实现](windows-git-bash.ts) · [原装 Job 回归](../../test/isolated/jobs/windows-native-bash.test.ts)
+
+`createWindowsShellJob`、`captureWindowsGitBashRuntime` 的初始捕获和每次派发复核均异步等待。完整文件校验共用进程内8个读取名额，每个原 FD 独占至多1MiB缓冲，读到实际 EOF 并核前后身份、大小与时间，最后复核原路径；不缓存内容证明。SHA 分块之间按8ms／64步预算主动交还事件循环，避免已完成 I/O 的连续微任务继续阻塞其他会话。排队与读取检查点接受原取消信号；失败停止领取新文件、取消兄弟读取，等待已开始 I/O 和原 FD 关闭后才返回。关闭无法确认时保原 FileHandle 及名额，不把它当已释放；进程池和 Shell 状态复用均未引入。[异步校验回归](../../test/isolated/jobs/launch-identity-async.test.ts)核短读、空文件、尾部变更、增长／截断／替换、读取失败、排队／读取中取消、失败批次收尾、关闭未知的全局上限，以及连续完成的读取确实交还事件循环。
+
+每批已捕获资产的复核也通过这 8 个读取名额并发进行。2026-12-09，Windows x64／Bun 1.4.4，基线 `fae4e2761` 与本次修改各对同一 Git for Windows 安装测量 6 次完整闭包复核，中位耗时从 2,235 ms 降至 878 ms。该测量只含安装文件复核。新增回归确认复核实际重叠、取消等待已开始的读取关闭、未开始的文件保持未打开，以及修改过的尾部资产仍会被拒绝。
+
+同一派发批次中的完全相同资产证明只读取一次。PowerShell 的已配置解释器与运行时清单可同时登记同一原路径。比较原路径、规范路径、设备、文件标识、模式及摘要，任何一项不同仍独立核验。每次派发重新读取完整内容。[同批重复、不同别名与下次变更回归](../../test/isolated/jobs/launch-identity-async.test.ts)
+
+同机用真实 PowerShell 解析器和 Windows Runner、完全访问模式及 4 个 process 名额交替对照。每轮由固定模型分别在主和单个子会话发出一批两条 `exec_command`。PowerShell 7.6.9 和 Windows PowerShell 5.1.26100.10068 各对照 3 轮。基线和候选均核实批内两个 Job 同时处于 `running`，共 48 次 Job 均成功。主阶段从提交到两个 Job 就绪的中位耗时分别为 2,066 → 1,912 ms 和 1,534 → 1,474 ms。子阶段从释放主 Job 到两个子 Job 就绪分别为 2,718 → 2,641 ms 和 1,995 → 1,977 ms，含父模型后续决策和派发。用户实际长会话的 Windows PowerShell 队列另受共享 process 名额和长任务占用影响。已保存派发事件可核对历史 Job 时间区间，精确的名额取得和释放时间需要独立采样。
+
+随后用 Windows PowerShell 5.1.26100.10068 的默认 Service 权限装配，交替测量 `fae4e2761` 和此次完整候选各三次。四个真实后台 Job 占满名额时，一个子会话的六个命令由同一模型响应发出，前两个 Shell Job 持久记录为排队。准确取消一个原 Job 后，另三个保持运行，子 Job 开始执行。六个命令的原输出及清理均核实。主会话提交至六个子 Job 结算的中位耗时为 11,949 → 9,145 ms，主会话提交至观察到子 Job 排队为 4,698 → 3,645 ms，单独取消至第一个子 Job 开始为 490 → 540 ms。后台占满后，PowerShell 原生语法检查进程启动次数为 18 → 6。该固定负载保留了真实进程与 SQLite，包含父子派发时间，以本机测量为限。
+
+Windows 在原 Job 停止、runner 回执和原 HANDLE 关闭均确认后，等待 `removeRuntimeTempAsync` 清理。清理最多4条并行，每条顺序等待原 FS 操作；核原根身份、逐层核目录后序删除，不遍历目录联接，Windows 只读文件只在原身份复核后恢复删除所需属性。清理不因用户取消提前返回；目录未清除或失败仍保原 Job 引用、资源／binding 与 unknown，不自动重试或重建 owner。其他平台的同步清理入口保持。[真实清理回归](../../test/isolated/jobs/runtime-temp-async.test.ts)核只读文件、外部 canary／联接、原根替换拒绝、4路上限和失败收尾，并在实际 Native Job 中保持清理未完成，核取消等待及失败 unknown。
+
+Windows 已核实停止的失败或取消 Shell 在原 Job 处置时可清理已登记的文件暂存目录。Files 核对原会话 owner、Job 终态和结果版次、原登记与目录身份，并确认该登记没有文件收集者或已发布输出，再调用同一个受管目录清理器。普通成功 Job 的暂存由原文件收集者在归档后处理，未知停止保留原登记与目录。[Windows 原生调度回归](../../../../apps/service/test/isolated/shell-verification-scheduling.test.ts)持有一个资产读取，核另一会话的原 Job 停止及目录清除，再核第三会话成功与原收集者清除目录。[未知停止回归](../../test/isolated/jobs/windows-shell.test.ts)核停止无法确认时原文件留存。
+
+[适配器](windows-shell.ts)通过 Runner V7 接入普通 Job。受限 PowerShell 工作区写入沿原无账户 write-restricted token 和 ACL，读取沿宿主权限，离线范围使用环境提示。完整文件与联网范围取最终父子授权交集，准确获批的外部写入可实际执行。`cwd` 可以为指定工作目录，工作区 ACL 仍只授权原工作区根。
+
+[原 Job owner](../platform/process/windows-owned-child.ts)与原生 runner 的受限／完整文件启动均使用 `CREATE_NO_WINDOW` 和隐藏窗口的 `STARTUPINFO`，标准流仍走原管道。Windows 可能保留不可见的 console host，它也必须纳入原 Job 的完整成员观察与停止证明，不能因没有可见窗口而省略回收。[真实 Windows 回归](../../test/isolated/jobs/windows-owned-child.test.ts)核隐藏启动、输出、成员身份和完整关闭。
+
+桌面首发工作树经[专用 Windows 监管进程](windows-startup-worktree-guardian.ts)启动已校验的 Git Worker，参数为原工作树请求生成的固定 argv，运行环境限于可信运行时与 Git 所需项。启动时将挂起进程原子纳入 Job 并核对实际成员身份。配套 Service 关闭原控制管道即触发停止，监管进程等到原进程退出、Job 活动数为零、输出排空与句柄关闭，再持久化已停止的证明。冷恢复依据该证明或新的 Windows 启动身份继续补偿。 [进程属性 API](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-updateprocthreadattribute) [工作树门闩](../tools/git-worktree/startup-gate.ts)
+
+原生 Runner 在解释器自然退出后先读取实际退出码，再终止 Job 中剩余的进程，并查询活动数直到确认归零或达到现有清理期限。标准输出和错误分别确认读至 EOF。Runner 通过原私有 stderr 发出一条有界诊断，适配器保存为原 Job 的 `details.nativeCleanup`。记录含等待原因、实际退出码、终止前后活动进程数、读取状态、直接关闭的管道与 Job 句柄结果、ACL 清理结果和对应 HRESULT。命令双流继续通过 V7 帧传递，终态依据原 V7 回执及外层原 HANDLE 的停止与关闭证明。无法读取实际退出码时保存空退出码和结果未知，输出读取或转发未确认时也保留结果未知。取消及超时沿用公开回执的退出码约定，诊断中的实际退出码为空。 [原生 Runner](../../../../native/windows-sandbox-runner/src/main.rs) [跨 Job 持锁回归](../../test/isolated/jobs/windows-shell-cleanup.test.ts)
+
+全部命令共用原生启动和监督链路。受限后端把权限层已核实的默认范围只读调用映射到 `read_only`，只准备本次临时权限，不进入工作区 ACL 账本或互斥锁。Windows `Path`／`PATH` 在附加固定工具路径前合并为一个 `PATH`，避免大小写重复键让 Bash 丢失工具目录。
+
+已结算的 Windows Shell Job 从有限 stderr 尾部读取可识别的命令查找诊断。PowerShell 从命令未找到的异常记录报告具体名称，包含 `SilentlyContinue` 后仍有记录的探测。Git Bash 使用执行或 `type` 的原查找报错，也可用独立字面量 `command -v NAME`（含尾随 `|| true`）的空输出和结束状态识别未命中。脚本最终状态和退出码保持原值，单靠退出码或任意复合脚本的空输出不推断未命中。路径核对基于本次启动 PATH、Windows 用户／系统 App Paths 的默认值和 `KITE_SHELL_TOOL_DIRS` 中按分号声明的绝对目录。只检查精确文件名与常见可执行扩展，读取本地固定磁盘的文件属性，遇到重解析点即停止该路径的检查。原 Job 保存至多八个候选及来源，后续调用沿当前 Shell 授权。 [查找实现](windows-command-lookup.ts) [Windows 原生回归](../../test/isolated/jobs/windows-command-lookup.test.ts)
+
+OfficeCLI 1.0.161 与 ripgrep 15.2.0 同放在包内 `platform/process/tools`。源码安装和 Agent 构建共用资产准备入口，按 Windows x64、macOS arm64／x64、Linux glibc x64／arm64 选择上游发行资产并核对大小和 SHA-256。rg 解包后还会核对可执行文件的大小和 SHA-256，源码运行直接读取已校验的本地缓存。工具和许可证齐备后写入清单，macOS 签名后将实际摘要写回同一清单。Service 校验包内文件，在既有工具目录 PATH 生效的同一 Shell 中运行，系统提示词记录由同一资产确认的 rg 版本。 [资产准备](prepare-shell-tools.ts) [本地开发](../../../../docs/development/local-development.md) [运行时](ripgrep.ts) [随包工具回归](../../test/isolated/jobs/ripgrep-package.test.ts)
+
+Runner 按完整转义命令行的 UTF-8 字节数选择 Git Bash 启动方式。实机 Git Bash 的 `-c` 参数在约 8 KiB 时已经出现截断。完整命令行小于 8 KiB 的脚本作为 `bash -c` 参数，其余脚本先通过本次私有标准输入管道完整接收，再由 Bash 执行。启动路径会核实脚本已送达。进入用户脚本时，标准输入已到 EOF，用户脚本可使用重定向、管道或 here-document 给子程序传入数据。实机回归覆盖低于 Win32 上限的多字节 here-document，以及超长脚本中的引号、退出码和原 Job 清理。 [Windows Job 回归](../../test/isolated/jobs/windows-shell.test.ts)
+
+可写工作区范围仍由 [原生准备层](../../../../native/windows-sandbox-runner/src/direct_workspace.rs) 使用 [Windows 可回调的继承传播](https://learn.microsoft.com/en-us/windows/win32/api/aclapi/nf-aclapi-treesetnamedsecurityinfow)。工作区锁等待和传播均可取消。首次在同一工作区锁内持久写入一次未完成账本，传播后再写完成标记。涉及保护路径快照的修改仍先持久保存快照，根 ACE 已存在也不能代替后代准备完成。取消时未创建业务进程且本次临时 ACL 已撤销，才返回原协议的已取消／清理确认回执，撤销不确定仍保 unknown。首次完整传播随文件数增长，完成后复用原账本，下一条命令补全准备时只运行自身。
+
+历史受限 Bash 夹具的[准备层](windows-git-bash.ts)从宿主 `PATH` 选中的 `git.exe` 定位安装，在该安装内识别 Bash、真实 Git 和配套 `libexec/git-core`。若 `PATH` 指向启动器，安装内须有唯一完整的程序树。Git Bash 启动时依次查找内置 rg、所选 Bash 目录、对应 Git `bin` 和继承路径。只读及工作区写入进程使用采用 [IPC 兼容层](../../../../native/windows-msys-compat/README.md)的副本，以满足受限令牌下的 MSYS 信号管道访问。完整文件范围使用原安装，其 MSYS 对象空间与受限副本分开。Windows Shell 构建携带 Runner、兼容 DLL 与内置 rg。未知关闭保 owner，冷读取不从 PID 重建或重跑。
+
+旧受限后端的 `stageWindowsGitBash` 是兼容夹具准备入口；当前普通 Git Bash 的 `windowsShellAssets` 不调用它。源文件读取所得的摘要用于核实同一安装，受限副本准备和完整内容校验最多并行 8 个文件。一个跨进程独占文件锁保护同一摘要目录内的副本和清单，竞争者最多等待 30 秒。准备保留已有文件，排他创建缺失文件，失败时等待已开始的读写结算后释放锁。此前已绑定到旧 Full 副本的低层调用继续核对原路径和摘要。 [准备并发与失败回归](../../test/isolated/jobs/windows-git-bash-race.test.ts)
+
+`windowsShellAssets` 准备 Git Bash 后在有时限的 `read_only` 原生 Job 中读取已选副本的 `$BASH_VERSION`。只有成功结算并校验的版本才进入模型目录。版本未读到且原 Job 已确认关闭时，方言仍可用。模型目录在装配时读取 Windows 用户默认区域，双流由 Job 适配器按 UTF-8 解码。 [Windows 用户区域 API](https://learn.microsoft.com/en-us/windows/win32/api/winnls/nf-winnls-getuserdefaultlocalename)
+
+[原生测试](../../test/isolated/jobs/windows-shell.test.ts)与 [Service 集成](../../../../apps/service/test/isolated/shell-search-configuration.test.ts)覆盖检索、Git／fork／管道、范围与审批、并发、取消／宿主死亡、准确关闭和冷零重放；事实及安装资格范围归 [Windows active](../../../../docs/active/windows-shell-sandbox.md)。
+
+每次 Windows Shell 仍创建独立 runner、Bash、原 Job、临时目录和双流，下一条命令从原 Workspace／宿主环境开始，不继承前一条的 `cd`／`export`。各 Job 共享已准备的摘要运行时及工作区 ACL 账本。ACL mutex 串行准备，实际 Shell 从所属 Agent 的队列取得槽位。[真实 Service 跨会话回归](../../../../apps/service/test/isolated/shell-concurrency-configuration.test.ts)在实际 Windows／Runtime／SQLite 上核对会话间并行、准确取消、原进程存活、同／不同工作区、权限范围、输出和 temp 分离，以及后续命令状态重置。同一 Workspace 的会话仍共享实际文件和 Git 索引。
+
+两个 Windows 方言共用同一份 Shell 模型指引。前台或 `background:true` 命令的解释器退出后，原生 runner 停止同一 Job 中的剩余后代。需要本地辅助进程时，应在解释器仍运行时完成使用、落盘与关闭。Windows 默认命名管道 DACL 允许 World 读取，双向连接还需要写入权限。实机探针在两个方言的 `workspace_write` 下双向连接都收到 Win32 5，显式授予当前登录 SID 的管道和已批准的 `filesystem:full_access` 加 `network:none` 都能连接。可脱离辅助进程的调用优先使用程序支持的单进程模式。 [Shell 模型指引](../tools/shell.ts) [Windows 命名管道权限](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights)
+
+同一实机对照核实了文件替换的两类失败。已有句柄不允许共享删除时，`ReplaceFileW` 在普通进程及原 Job 中均返回 Win32 32。保留 ACL 的替换还需对替换源取得 `WRITE_DAC`。工作区准备层在原 capability 的内容写入与删除权限外，加入仅对文件生效的继承 ACE，允许工作区文件完成这种替换。目录只传递文件 ACE，区外文件和只读 Job 仍受原范围约束。工作区锁内核对这项文件继承权限，旧账本缺少时先保存未完成标记、补齐已有后代，再标完成；取消后沿原账本恢复。 [ReplaceFileW](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-replacefilew) [原生准备层](../../../../native/windows-sandbox-runner/src/direct_workspace.rs)
+
+2026-11-18 在 PowerShell 5.1.26100.10066、PowerShell 7.6.9 和 Git Bash 的真实 Job 中，已存在和新创建的工作区文件均可用 `.NET File.Replace` 完成保留 ACL 的替换。夹具核对目标 ACL 字节、源文件消费、持有句柄时的 Win32 32、目录和区外文件的 `WRITE_DAC` 拒绝，以及下一只读 Job 的拒绝。原生 Cargo 还核实已完成旧账本的原 SID 复用与升级后热路径免重写。 [文件替换回归](../../test/isolated/jobs/windows-file-replace.test.ts) [文件权限取舍](../../../../.agents/notes/implemented/bug-fix/2026-11-18-windows-workspace-file-replacement.md)
+
+同日以当前 Runner 在隔离 Kite Native 开发制品中，用已有 OpenAI 连接的 `gpt-6-luna`／high 和完全访问复测五页中文「新品上市计划」。PowerShell 7.6.9 与 Git Bash（Git for Windows 2.56.1）分别执行 7／16 个 Shell Job，各有一次跨命令丢失未保存驻留修改而报 `Slide 1 not found`，随后模型自行完成保存与交付。23 个 Job 均确认清理和进程树停止，轮次结束及冷导出时均无所属 OfficeCLI 残留，PPTX 独占读取通过；未出现管道拒绝或共享冲突。`locale 'zh-CN' inferred from OS user culture` 是 CLI 的信息提示，未造成该命令失败。
+
+两份归档文件经 ZIP／可编辑文本结构核对，并由 Microsoft PowerPoint 16.0 只读打开、导出全部五页且原件摘要不变。Kite 冷重开均显示五页且无模型重放；PowerShell 首次预览在 22 秒内未显示五页，冷重开恢复，首开原因尚未确认。
+
+22 条可核验业务输入快照均为 OpenAI／Responses／`gpt-6-luna`／high，并携带实际方言与通用进程指引；另 9 条输入快照读取返回 `model_input_hash_mismatch`，保留为独立核验限制，不计为 Shell 执行失败。本轮未改审批、执行审核或客户端，核对的 1,704 个已跟踪文件内容哈希保持一致。以上仅覆盖本机 Windows x64 开发制品与完全访问，不扩大工作区受限管道或安装发布资格。
+
+`shell.command@1` 及其承载的 `git_worktree` 子步骤由原持久 Job 的 Session ID 选择队列。每个主 Agent 和每个子 Agent 各有 4 个 Shell 槽，槽位覆盖派发准备、执行和清理。排队可取消，关闭未知时保留原槽位。计划或恢复下一轮沿用原 Agent 会话的队列。空队列从 Runtime 移除。通用进程任务按宿主配置的 `processConcurrency` 排队，默认 4。进程内同时有多少受管 Shell 任务取决于活跃 Agent 的数量，命令自身还可以创建受监督的子进程。8 路完整资产读取容量单独管理。[逐会话调度回归](../../test/isolated/tools/shell/process-capacity.test.ts) · [Service 压测](../../../../apps/service/README.md#默认-shell-装配)
+
+2026-12-09 Windows 安装态候选实测一个主 Agent 和同一父会话下两个子 Agent，各发起五条 PowerShell。三组均有四条真实运行、一条等待。逐组释放槽位后，只有所属会话的下一条命令启动。15 条命令的原输出和清理均核实，客户端正常退出。真实 Store 回归另覆盖两个主会话同时饱和、同根兄弟并行、排队取消和实际清理结束后归还原槽位。[调度回归](../../test/isolated/tools/shell/process-capacity.test.ts)
+
+此前验证主、子两组槽时，Windows PowerShell 5.1 的一次原生 Service 配对测试使用同一 Runner，保持四条主命令运行 180 秒，期间由一个子会话在同一模型批次发出六条命令。共享名额时第一条子 Job 从计划到运行耗时 181,894 ms，两组分槽时为 577 ms。在该固定压力下，主会话提交到六条子 Job 全部成功分别为 188.7 秒和 8.57 秒。两边均核对原输出及十条命令的清理证据。该数据属于当时两组槽的实现。
+
+显式[启动计时夹具](../../test/fixtures/windows-shell-timing.ts)可用 `bun packages/agent/test/fixtures/windows-shell-timing.ts` 复现；只运行隔离固定命令，不增加普通客户端入口或性能阈值。2026-11-05 Windows x64／Bun1.4.4，异步化前8次采样去掉首个完整调用后，同步 start 中位约739ms，校验期间最大心跳间隔约793ms；异步化后同入口同步 start 约0.04ms、最大心跳间隔约38ms，热调用总耗时中位约860ms。完整内容校验仍占数百毫秒，不承诺减少总 I/O。直接 Bash 启动约35ms的比较省略授权、校验、受限令牌／Job／ACL及清理，只是本机下界，不代表可省掉这些边界。数据仅为本次源码与本机隔离采样，不构成其他机器的延迟保证。
+
+2026-11-05 本机 Windows x64／Bun1.4.4 对本轮源码运行原生 Cargo、上述 Shell／Service、原 Job owner 与 Windows stdio MCP 回归通过，新增实际 Path 大小写、部分继承恢复、锁等待取消、撤销失败保守结算及目录联接外部写拒绝断言。隔离 Native 制品在50000文件工作区运行同一组合写入／管道脚本：准备中取消约147ms确认、业务文件未写；切换会话后执行新命令，约14.1秒完成权限恢复、写入与正确输出，exit0、原 Job 空树及资源关闭均确认。持续界面采样与控制台观察未见新增终端，取消后 Main 心跳最大约32ms、renderer帧间隔最大约88ms；此场景未复现此前报告的长时间整窗冻结，不外推其他冻结原因或安装／发布资格。首次完整 ACL 准备成本仍随文件数增长。
+
+## Windows 桌面 PowerShell 回退
+
+Windows 桌面的 [PowerShell 探测](windows-powershell.ts)从 `GetSystemDirectoryW` 定位系统版本，同时枚举本机 `PowerShellCore/InstalledVersions` 的 32／64 位安装登记、系统 `Program Files/PowerShell` 的实际子目录及系统程序目录内的启动 `PATH` 项。候选不固定安装 ID、目录版本或主版本号；逐个核对实际 `pwsh.exe`、引擎和主要 .NET 启动资产，以无 Profile 的固定命令读取真实版本、edition 和解析器位置。系统版本与全部可用独立运行时按[数值版本](installed-shell-version.ts)比较，选择最高版本；同一数字版本的正式版高于预发布版。安装目录与关键文件经解析后须仍位于原路径，工作区、仅位于用户目录的命令别名和未登记的用户目录解压版不参加宿主解释器探测。旧 `discoverWindowsPowerShell7` 导出名仅为兼容，发现逻辑不限于 7。[PowerShell 的 Windows 安装方式](https://learn.microsoft.com/en-us/powershell/scripting/install/install-powershell-on-windows)
+
+候选无法启动、安装不完整或版本核验失败时，继续检查其余候选。探测进程一旦启动，超时由原进程所有者关闭。关闭结果未知时将错误返回给设置与装配调用方。并发发现等待全部已启动探测结算，不能以回退掩盖关闭未知。设置和新 PowerShell 装配重新发现本机版本，不复用过期结果；版本排序和本机最高选择见[排序回归](../../test/isolated/jobs/installed-shell-version.test.ts)与[原生策略回归](../../test/isolated/permissions/powershell-command-policy.test.ts)。
+
+每个命令由 [Windows Job 适配器](windows-shell.ts)固定解释器、范围和资产。Git Bash 与独立 PowerShell 运行时使用 V7 已有的运行时目录字段，来自对应本机环境准备结果；系统 Desktop 运行时由 [原生 Runner](../../../../native/windows-sandbox-runner/src/main.rs)定位系统路径。布局差异依据已核验的安装描述处理，不按固定版本拆分授权或 Job 生命周期。Runner 核对选中的 EXE 摘要并保持原读句柄到进程创建。模型配置使用同次探测的版本与 edition，审批分析从所选安装取得 AST。按会话装配归 [Service owner](../../../../apps/service/README.md#默认-shell-装配)。
+
+Runner 以非交互、无 Profile 方式直接启动 PowerShell。脚本经所属 stdin 管道按 UTF-8 与长度传递，双流继续由原 Job 收集。可证明的只读命令在受限范围下使用 `read_only`，工作区与完整文件写入使用各自令牌。取消、有限超时、父退出和清理复用原监督与回执。网络约束、审批和安装证据归 [Windows active](../../../../docs/active/windows-shell-sandbox.md)。
+
+复合脚本按 PowerShell `-Command` 的顶层作用域执行，脚本里的函数能访问本次调用的 `$script:` 变量。Runner 在原 AST 的各根执行块内部通过 `finally` 捕获结束时的 `$?`，避免 dot-source 调用返回后重置成功状态；保持原参数、顶层作用域、提前 `return` 和显式 `exit`。根块按实际 AST 能力识别，不按版本号分支。末尾未处理的原生失败及管道失败按 PowerShell 语义返回 1；后续语句主动处理非零可正常成功，独立原生命令仍透传实际退出码。 [PowerShell 作用域](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_scopes?view=powershell-5.1) [Windows Job 回归](../../test/isolated/jobs/windows-shell.test.ts) [安装版本退出码对照](../../test/isolated/jobs/windows-powershell-exit.test.ts)
+
+Runner 从 PowerShell AST 识别独立命令，再按实际 Job 内的命令解析确认原生应用。原生应用的非零码进入原 Job 回执。固定内置 `rg` 的单条调用也显式传递 `$LASTEXITCODE`。未捕获的命令找不到和应用启动异常分别返回 127 和 126，并记录原错误类型及消息。复合脚本和动态调用可检查 `$LASTEXITCODE` 并显式决定退出状态。成品继续按原 Job 的成功终态归档。见 [Windows Job 回归](../../test/isolated/jobs/windows-shell.test.ts)和[文件交付](../business/output-collection.README.md)。
+
+各后端的独立 Git 查询均固定 Git 可执行文件，并沿原 Runner 请求把活动进程数限制为解释器和一个 Git 进程。Git Bash 查询与工作树操作使用运行时清单提供的真实 Git 路径，PowerShell 优先使用已发现 Git for Windows 的真实程序，避免 PATH 包装器引入额外进程。适配器移除继承的 Git 环境选项，再关闭 Git 协议和交互提示。项目配置要求运行外部 clean filter 等助手时，Git 可能报告助手启动失败。原 stdout、stderr 和退出码照常保存。
+
+### 类型统一后的真实模型复测
+
+当前可重跑[Windows Shell 原生 Job 回归](../../test/isolated/jobs/windows-shell.test.ts)、[Service 审批和派发回归](../../../../apps/service/test/isolated/windows-shell-auto.test.ts)。历史模型和成品观察另按下文的本机范围阅读。
+
+2026-11-18，在 Windows x64／Bun 1.4.4／Electron 44.3.0 的隔离 Kite Native 开发制品，用现有 OpenAI 连接的 `gpt-6-luna`／high／完全访问复测同一五页中文「新品上市计划」任务。PowerShell 类型自动选中 7.6.9，Git Shell 使用 Git for Windows 2.56.1；OfficeCLI 仍为同一字节的 1.0.161。两个 Run 均完成，分别执行 5／7 个 Shell Job，12 个 Job 的派发权限叶均为 Full，均确认清理及进程树停止，工具审批为零。持续进程观察、任务结束及冷导出后的检查均无所属 OfficeCLI 残留；两份交付原件独占读取通过，未见命名管道拒绝或共享冲突。
+
+Git Shell 有一个真实失败 Job：先前命令 `create/open/add slide/get` 未保存就退出，原 Job 正常停止驻留进程，下一命令报告 `previous session ... without flushing` 和 `Slide 1 not found (total: 0)`。模型自行改为同一命令内批量编辑、保存及关闭，成功重建并交付。`locale 'zh-CN' inferred from OS user culture` 在两类 Shell 都出现，仍为信息提示。
+
+PowerShell 的 5 个 Job 虽均记录 exit 0，逐行检查仍发现 `officecli help pptx view screenshot` 报 `unknown verb 'view'`。同字节 CLI 独立执行返回 1，原生 PowerShell 5.1.26100.10066 和 7.6.9 执行原复合命令也均返回 1，Kite 却结算为成功。进一步用不依赖 OfficeCLI 的 `Write-Output 'before'; cmd.exe /d /c exit 23`，两版本原生 `-Command` 均返回 1，原 Kite Job 均为 0；追加显式 `exit $LASTEXITCODE` 时两边均为 23，主动用后续输出处理错误时两边均为 0。修前差异位于 [PowerShell 启动包装](../../../../native/windows-sandbox-runner/src/lib.rs)的 `build_powershell_command_line` 复合脚本分支；不能据成功 Job 数断言全部内部命令成功，也不能把此问题归于 CLI 或审批。修复同时保留显式退出及脚本主动处理非零结果的语义，验证见下文。
+
+两份冷导出 PPTX 均为五页、按指定顺序包含可编辑文本，后四页各有两条可执行要点。Microsoft PowerPoint 16.0 只读打开并导出全部十页，逐页检查文字与排版，原件摘要未变。Kite 的首开及冷读差异归 [Desktop owner](../../../../apps/desktop/README.md#windows-集成终端-shell)。19 次业务模型请求中，15 份可读输入快照确认 OpenAI／Responses／`gpt-6-luna`／high、实际方言和通用进程指引，另 4 份读取返回 `model_input_hash_mismatch`，仍是独立核验限制。原始命令、双流、权限、过程、成品、版本对照与最小复现位于该组原始材料。本轮只复测和定位，测试期间所核对负责目录的 919 个文件摘要未变，未改 Shell、审批或 OfficeCLI 实现；这不构成安装发布或其他机器的资格。
+
+同日后续修复上述通用包装错误。PowerShell 5.1.26100.10066 和本机最高 7.6.9 各以 14 组原生 `-Command` 对照真实受管 Job，覆盖末尾失败、主动处理、显式退出、管道、提前返回、参数与 begin/end、函数／类及 `$script:` 作用域；28 个 Job 全部按预期结算并确认清理。原 `rg | Out-String` 用例也按原生管道失败语义核对为 1。原生 Runner 45 项测试通过，协议仍为 V7，未修改审批或 OfficeCLI。工具描述明确进程内未保存状态不能跨调用保留，已确认清理的终态还向后续模型说明从落盘文件继续；原 stdout／stderr 与回执不被改写。相关验证及通用反馈归 [Shell 工具](../tools/shell.README.md)。原四条输入读取失败由 Service 响应 schema 漏保留图片造成，补全后同一历史 19 条全部完整核验，模型调用总数仍为 19；实现与完整性边界归 [Service owner](../../../../apps/service/README.md)。首次复测的失败事实保留为修前证据。
+
+最终退出状态回归进一步覆盖 trap、using namespace、`#requires`，并按真实 AST 能力在支持的安装上核 clean 根块，合计 37 个受管 Job 与 37 次原生对照通过。原错误帮助复合命令和三组最小命令另在两种安装各重放一次，八组退出码、清理与停止均一致，原错误命令现在准确返回 1。本机缓存中一次构建目录清理与测试并发导致的资产缺失属于验证夹具竞态，先完成正常构建后串行重跑通过，未放宽资产核验。
+
+修后真实模型三段 Run 共执行 14 个 Shell Job：PowerShell 首次未交付，原生对照确认是模型参数和语法错误；原会话一次继续后只新增一个成功 Job 并交付。Git Shell 保留一次不支持的帮助命令失败和一次未保存状态丢失，模型自行恢复。所有 Job 均确认清理／进程树停止，Full 工具审批为零；最终两份可编辑五页 PPTX 均可打开。23 条实际请求完整核验，其中两条含最终进程作用域反馈；真实模型和最终窗口范围见 [Desktop owner](../../../../apps/desktop/README.md#windows-集成终端-shell)。没有为 CLI 保活已结束 Job 或隐式保存；原命令仍在运行时的后台监督和取消关系保持。
+
+同日接续复验使用两个全新会话和相同任务、OpenAI `gpt-6-luna`／high／Full，PowerShell 7.6.9 与 Git Shell 分别执行 10／13 个 Job，均在一次用户提交内自行交付。PowerShell 无失败 Job；Git 有三次准确上报的失败：把本次 Job 的 `KITE_OUTPUT_DIR` 跨调用复用导致文件不存在、未保存幻灯片导致后续批处理读取零页，以及开启 CLI 的 `OFFICECLI_RESIDENT_FLUSH=each` 后一次批处理报「无法删除要被替换的文件」。后者的原派发为 `windows-full-job / full_access / internet`，原 Job 清理与进程树停止均确认；错误不能记成审批拒绝。模型随后自行恢复并交付。23 个 Job 的派发模式均为 Full，工具审批为零，结束与冷导出检查未发现所属驻留残留或持续文件占用。
+
+文件替换异常仍未定位：保存的文件副本来自后续恢复后，不能冒称故障发生前的原件。对同字节 CLI，在该恢复后副本上直接启动驻留程序，分别以 each／auto 执行原 50 项批处理、保存及关闭均成功；同副本的受管 PowerShell Full Job 也成功并确认清理。这些对照未复现原文件／启动状态，不能据此归因于 CLI、Job 生命周期或权限，也不能将本轮 Shell 执行写成全绿。两份最终 PPTX 均通过五页可编辑结构、PowerPoint 16.0 十页导出／逐页检查及原件摘要核对；首次与冷预览均约 0.8 秒，32 条实际模型输入完整核验。证据沿用该组原始材料，包含原三次失败、进程与独占读取、加载轨迹、输入读取和文件替换隔离对照。复验期间 919 份负责文件摘要无变化，未修改实现、审批或 OfficeCLI；本机开发制品与原首开延迟未定位的边界保持。
+
+## 默认 macOS 宿主 Shell
+
+桌面图形 Job 以 Store 接纳的原 Job 直接批准和最终权限叶为准。各叶须签明图形、完整文件和联网范围，并匹配对应的单次自动审核或人工审批。已获准的 Job 由同一宿主在当前用户的 Aqua `gui/<uid>` 域登记监督进程，再直接启动已核验的解释器。该子进程使用当前登录用户的权限，Chromium 可以应用自己的 Seatbelt 策略。原资产复核、私有临时目录、独立 resource coalition、输出和全树停止证明沿用原 Job。委托系统服务另行启动的进程在 coalition 之外。配置了显式私有保护的宿主不提供该能力。普通工作区或完整范围的 Shell 仍走下述 Seatbelt 与 Background 路径。
+
+macOS 宿主 Shell 给 launchd guardian 的认证保留 10 秒，Job adapter 等待完整就绪的总期限为 15 秒。总期限覆盖 broker 启动、认证、原执行资产复核及命令启动。macOS Shell broker 在收到取消或父进程断开时结束待认证的启动，按原标签请求清理本次监督服务。命令已发送时，取消沿原监督通道请求停止。认证超时和提前取消后的通道清理、迟到认证及慢握手由[通道回归](../../test/isolated/jobs/darwin-launchd-channel.test.ts)核对。
+
+取消发生在派发业务帧之前时，broker 在确认原 launchd 登记和监管目录已清理后，通过原管道发送绑定请求 nonce 和本进程 PID 的取消确认。Job adapter 核对单一完整确认帧、正常输出 EOF 和原 broker 的零退出码，在完成其所属临时目录清理后结算为已取消并释放执行名额。缺少完整证明时保留原句柄和未知结果。若只缺临时目录清理，则允许沿原身份重试该清理，已记录的结果仍保留。[启动接管回归](../../test/isolated/jobs/shell-startup-handoff.test.ts)核对取消结果、原资源释放和同一 Runtime 后续执行。
+
+2026-11-16，macOS arm64／Bun 1.4.4。本地 Agent 构建的 Shell 经过隔离开发 Service 执行，原 Job 以退出码 0 结算，输出接口和后续模型均收到准确 stdout，并核实原进程树停止及原 launchd 登记移除。真实原生 Shell 在隔离夹具施加启动延迟后约 6.8 秒就绪，随后正常返回输出和停止确认。认证前取消的对照核实原登记清理和零命令派发。通道、启动和原资源交接回归共 57 项通过。
+
+[启动文件身份](launch-identity.ts)在同一个no-follow FD上读至真实EOF并计算完整SHA，每次调用只持一个 `max(1,min(fileSize,1MiB))` scratch，按块读取所选运行时等大资产并计算当次摘要。stat／opened／after／当前canonical对象的regular-file、dev／ino／mode／size／mtime／ctime一致性均复核，增长超过原大小提前拒绝，短读继续，所有失败仍关闭原FD。宿主准备与guardian各自执行原新鲜度检查，分块不是省略复核或改变broker／guardian／coalition结构。[定向回归](../../test/isolated/jobs/launch-identity-bounded.test.ts)核空／小／多块短尾、强制短读、单scratch上限、同大小尾篡改、读中增长／截断／替换／mode变化和异常关闭；真实取消／父死亡门禁仍由原Shell测试负责。缓冲区取舍见[完整验证与有界工作内存](../../../../.agents/notes/implemented/architecture/2026-10-16-bounded-verified-file-reads.md)。
+
+[host-preparation](host-preparation.ts)捕获真实 canonical Workspace、controlBase、自定义显式保护／只读资产，以及所选运行时、Shell、guardian 和 sandbox-exec 的 dev、ino、mode 与文件摘要。可信 host 可提供 `executionScope`，由[范围 helper](shell-scope.ts)一次解析独立 filesystem/network tuple；正式 Service 始终从最终接纳的 dispatch snapshot 提供这一 resolver，人工/模型批准不改整场权限。Workspace 仅写授权 Workspace/本次 temp，Full 允许普通宿主写；network=none 拒全部网络，包括 Unix socket，internet 开 IP，Workspace 仍拒 Unix bind/outbound。旧显式低层 `filesystemScope` 工厂保其原联网 ABI，不作为新正式默认权限。所有后代继承 Seatbelt，宿主 HOME 与工具链保留；默认 Service 不再自动增加 Profile、配置、认证、controlBase 或整运行目录遮挡；自定义显式 private roots／只读资产仍拒相应访问与祖先 unlink，Full 不覆盖这些显式宿主上限。temp 在 Workspace 外、0700、拒 native exec/map；注入环境变量仍移除。同 UID 非合作外部替换仍属原可信宿主边界。
+
+[launchd broker](../platform/process/darwin-launchd-supervisor.ts)以随机准确标签在本用户的 Background 会话注册 guardian。Shell guardian 及其命令进程使用 `ProcessType=Standard` 的资源调度。共享 helper 为 MCP 和 Browser 选择 `Background` 调度，[MCP owner](../mcp/README.md#显式-stdio-guardian-port)维护其独立标签、coalition 和有界双向 RPC。控制文件/Unix socket 位于当前用户私有权限的监管目录，秘密握手独立于公开 Job nonce，先核 launchctl 返回的准确 guardian PID，再传业务帧。相对 socket 路径支持长 Profile 路径。guardian 在启动业务前取得[owned resource coalition](../platform/process/darwin-owned-coalition.ts)，原自身 unique/pidversion/coalition 稳定且内核 task count 必须为 1。fork/exec/setsid/orphan 后代仍属于该资源 coalition。有界 PID 观察只用于选择成员，信号用内核原 pidversion audit token，绝不回退数值 kill。
+
+2026-11-16 在 macOS 27.2.1 arm64、Bun 1.4.4 上，对同一隔离 Shell 交替各执行六次，唯一配置变量是 guardian 的 `ProcessType`。从 Job start 到收到原生命令就绪帧，`Background` 的中位数为 423 ms，范围为 215–849 ms。`Standard` 的中位数为 150 ms，范围为 146–152 ms。guardian 完整资产核验的中位数从 182 ms 缩短到 43 ms。十二次均成功执行并确认监督结束。该测量从 Job adapter `start` 开始，排除模型、审批和资源排队。
+
+自然退出、cancel、父 EOF/SIGKILL 加入同一次停止。完整子树为空要求原 guardian 仍在同一 coalition、内核 count=1、原命令根已退出，再核原根/组证明及准确 reap。只有本次 coalition 的证明才保存 `processTreeStopped:true`；普通 POSIX groupStopped 继续只表达原组。正常 broker 尝试准确 bootout，再须核准确 label absence 和原私有目录清理才交付私有 terminal；adapter 暂存首个终态，等原 broker 的真实 exit 与 stdout/stderr close 后才发布原 Job 的 ended 结果。失联、容量不足、身份漂移或清理不确定保存 unknown。父已退出时 guardian 只在全树证明后删除原目录并撤销自己的注册。原 cold reference 仅供读取，不创建新 handle 或重跑。
+
+[Shell process evidence](shell-process-evidence.ts)的 closed v1 `shell-owned-coalition` 随原 reference／terminal 保存，不另建 journal。binding 固定原 Session／Execution／nonce，原 `supervisorPid` 保 broker，`launchdGuardianPid` 区分 launchd 直接拥有的 guardian。启动 reference 是独立不可变快照；terminal 保存原 root 的 WNOWAIT kind/status、准确 waitpid pid/raw status/match/reap、coalition 原 unique/pidversion／claim和terminal count1、registration 清理及 broker 的实际父方 exit/reap。guardian 的 exit 恒为 null，只记录实际原 birth 已 absent 或被新 birth reuse，不能代造 launchd reap。首个私有 terminal 不被后来帧覆写；缺 broker 回收在原有限期限内保 unknown，迟到停止证明不改写已记录的未知 effect。取消期限为 grace+4000ms，纯 decoder 只读原数据，不取得新控制权。
+
+Shell 在原 broker spawn 后立即登记所属 handle。启动超时、协议错误或首帧写入失败沿 `JobStartError` 把同一个 handle 交还 Execution；保持原双向通道，以原 nonce 取消并接收迟到 ready／停止证明，不提前发送 EOF。每次读取 reference 取得独立快照，迟到身份只补充原 handle 当前可证明的身份，不改写已经返回的快照或已记录的 unknown 效果。未确认原树停止及所属资源清理时，dispose 拒绝释放；取得原证明后可重试同一 handle，不能重发业务命令。无 PID 的原 spawn 失败仅在本次清理完成后按未创建 broker 结算；清理失败保 unknown，原因解除后凭原零 broker 证明重试同一清理，不再 spawn，也不覆盖原未知业务结果。[启动接管回归](../../test/isolated/jobs/shell-startup-handoff.test.ts)覆盖迟到 ready、协议／写入失败、停止未知、零 broker 清理重试及 Runtime 关闭。
+
+创建任何临时资源及调用 host resolver 前，纯平台／取消／输入／启动资产预检的失败以 `JobStartError(undefined)` 明确报告未尝试 adapter，保准确 failed／cancelled 并释放原名额。该证书不覆盖 `trustedWorkerLaunch`、`prepare` 或其后的未知资源清理。上述回归通过真实 Runtime／SQLite 连续核四次缺失监督器失败后，同一 Runtime 的健康 Shell 正常执行，原 binding 与执行名额均释放；不以重建 Runtime 绕过资源占用。
+
+launchd 启动失败先标记原启动结束并关闭本 server 已接纳的全部 socket，再等待 server 关闭；结束后交付的排队连接立即关闭。正在核对准确 PID 的认证响应迟到时，须再次核原启动及 socket 仍有效，不能重新接纳业务。关闭 socket 本身不构成进程树停止证明；原注册 bootout、准确 label absence 与树证明仍独立执行。[通道回归](../../test/isolated/jobs/darwin-launchd-channel.test.ts)保留真实启动期限，覆盖认证在途、排队连接及迟到认证的零业务派发。
+
+默认两 Service 的[普通连续任务](../../../../tests/fixtures/unified-agent/soak/continuous-default-shell.ts)仍从原 Files／required Task／detached Shell／wait 完整链取得终态和输出；新 producer 必须消费这份原 Shell 交接，关闭后核完整原 result、startup reference 身份、输出／Command／cursor及Provider零重放。旧 continuous v2 缺字段保持旧语义，有新字段必核严格 decoder 与原 owner；它不补授原九点RSS或全部Runtime资源资格。
+
+[真实 host 测试](../../test/isolated/jobs/macos-host-shell.test.ts)11项/65断言已在 macOS26.7.1 arm64/Bun1.4.2 运行通过：宿主工具/fork/HOME/广泛读取、两种写范围、IP与带无沙箱正例的Unix拒绝、实际 Full 父目录 rename/hardlink拒绝、自然根退出后的 setsid/grandchildren、重复取消/无关存活、长控制路径、输出gap和父 EOF/SIGKILL及准确标签已撤销后的清理。夹具先完整关闭 PID 记录，再原子发布就绪路径；父退出场景核三项均为正整数后才观察实际后代。原清理断言和观察期限保持。默认消费者、最终 Ask/Full 快照、源码树外/持久输出及持续负载分别归[Service owner](../../../../apps/service/README.md#默认-shell-装配)和[韧性 owner](../../../../docs/active/runtime-resilience-qualification.md)。这些不等于跨平台、全部原生资源指标或完整发布 qualification。
+
+自定义普通 host 与 confined 工厂仍可显式接可信 `protectedFiles`，与必须存在且为目录的 `protectedRoots` 分开。[私有文件准备](protected-files.ts)只观察路径及最近存在父目录的 metadata，不读认证正文或计算文件摘要；派发前核父目录和 canonical 名称，允许原文件缺失、稍后创建或正常原子轮换。macOS 规则拒绝原路径／canonical 名称的读取、写入与映射，并保护祖先改名及尚不存在父目录的重定向。认证位于授权 Workspace 内也不取得读取资格。[实际私有文件回归](../../test/isolated/jobs/protected-files.test.ts)覆盖默认 host、Workspace／Full、缺失路径、轮换及低层 confined 工厂，普通 Workspace 写入继续可用。
+
+## Profile Skill 的准确只读来源
+
+本节保留原 Workflow verifier 的低层隔离取舍和历史验证。执行调用链已退役，以下工厂与 helper 不构成当前 Skill 执行入口。
+
+[read-only-source](read-only-source.ts)只接可信verifier在原来源复核后提供的准确canonical Skill cwd。来源必须是保护根的严格子树，不能包含原Workspace或其他保护根，与control双向不重叠；原Workspace仍不能位于保护根内，confined拒绝此选项。全部原目录和祖先身份仍在派发前复验；不是模型参数、通用文件grant或新的恢复控制权。
+
+macOS host在读取deny中精确减去该子树及必要祖先metadata，单独拒绝祖先data／xattr读取；整保护根write／unlink／ioctl和native exec-map禁止保留，Full也不能移动原来源或其祖先。Linux host用每级独立私有tmpfs代替原Profile祖先，只接回原来源ro-bind；init在P后／业务fork前持原DIR FD核每级0700 tmpfs只有唯一下级和来源原dev／ino／RO，改0111并逐项封RO／NOEXEC／NOSUID／NODEV，复核closed children／原内部身份并严格关闭FD后清空capabilities。其他mask仍为000；来源内未声明子mount拒绝，unknown不打开业务gate。
+
+原目录投影保原cwd、相对导入及忽略目录资源；`contract.files`仍只约束其实际参与摘要的文件，不把该集合当完整目录镜像。外部不合作同UID最后一刻替换仍是原可信宿主边界。[原生verifier整例](https://github.com/ferqx/kite-code/blob/840f71b315e5b2a48f370449ddb3dd5048dfdee8/packages/agent/test/isolated/business/skill-workflow-host-verifier.test.ts)实际核macOS Workspace／Full下完整读取、私有保护、source drift、准确取消与超时的原coalition结束；[正式Service整例](https://github.com/ferqx/kite-code/blob/840f71b315e5b2a48f370449ddb3dd5048dfdee8/apps/service/test/isolated/skill-workflow-profile-host.test.ts)另核完整Run／proof和cold零重放。Linux源码、纯协议与C语法适配通过不代对应Linux原生资格；取舍见[原来源决定](../../../../.agents/notes/implemented/architecture/2026-10-10-profile-workflow-read-only-original-source.md)。
+
+## 固定 macOS confined Shell
+
+同一公开 `@kite-ai/agent/jobs/shell` leaf 的 `createMacosConfinedShellJob(options)` 接受原 `ShellJobOptions` 与可信宿主的 `runtimeReadOnlyRoots?: readonly string[]`、`protectedRoots: readonly string[]`、`temporaryRoot?: string`。唯一 Job input 仍为 `{command}`，没有 Model/HTTP 可选 launcher、profile、网络模式或隔离声明。factory 只捕获事实，不启动进程；真正 start 在普通权限和资源等待后核原 canonical Workspace、只读及保护目录、固定运行时与 Shell、guardian、`/usr/bin/sandbox-exec` 文件 identity/digest，guardian 接收私有帧后再次复核。profile 固定生成于内存，`-p` 原字节及 digest 随私有 executable/argv tuple 使用；缺平台、缺资产、漂移、无效 profile 都不回退普通 Shell。
+
+[Seatbelt](seatbelt.ts) 固定 restricted read、Workspace write、network deny。显式只读根允许读、拒绝写；protected roots 覆盖 Workspace allow，拒绝读/写/映射。只选明确系统运行依赖与固定 runtime，不从 PATH 搜索 Bun/Node 或自动放行 Homebrew/home。宿主必须把原 profile、配置/凭据、协调目录等实际保护根传入；readonly 根只表示 OS 路径权限，不证明其中的脚本来源或内容没变。业务调用者仍负责原声明/binding、最后业务新鲜度和完整只读脚本/资产封存，不能仅 hash 原可写脚本后重新执行它。
+
+每次 start 建立独立 0700 temp，设置 HOME/TMPDIR/TMP/TEMP；temp base 必须在 Workspace 外，避免任务重命名其宿主容器。显式禁止 temp 的 process-exec 和 file-map-executable；仅遗漏 allow 不构成拒绝。loader/startup 注入环境变量被移除，其他 env 仍由可信宿主显式选择。真实原组停止后 guardian 删除原 dev/ino temp，覆盖父 EOF/SIGKILL；清理身份变化或停止不可核实保留 unknown，不删除替换目录。该文件核验与 spawn 不宣称跨文件系统原子，不能防住任意同 UID 外部攻击者的最后一刻替换。
+
+此 factory **固定禁止 process-fork**。当前实际 macOS 资格确认 Bun JS 与线程正常运行，但 Bun.spawn、fork、libc daemon 和原 session-leader setsid 均被拒绝；same-sandbox signal 无权终止无关进程。需要子进程的脚本不在本 factory 支持范围，须如实失败，不借用户批准扩大权限。普通 createShellJob 仍保持 POSIX 监督契约：真实 allow-fork+setsid 反例证明原 process group 消失后仍可有活 daemon，因此普通 groupStopped 不代表任意已逃逸进程树消失，不能把它当完整进程隔离。confined factory 的 stopped 资格依赖固定 deny-fork 的实际 OS 边界；不开一个可选 allow-fork 模式并沿用同样证明。
+
+[真实 confined 测试](../../test/isolated/jobs/confined-shell.test.ts)覆盖原 allow-fork 逃逸反例、固定 fork/daemon/setsid/foreign signal 拒绝，Workspace/temp 写与 readonly/protected/外部/symlink 拒绝，TCP+Unix 零接收、temp native exec 拒绝、factory/guardian root/profile 漂移零启动、TERM 忽略强停、父 EOF/SIGKILL 与私有 temp 清理、完整公开 manifest 源码树外 guardian 定位及缺资产拒绝。普通 Shell 原后代/自然退出/输出预算测试同时复验。当前实际资格仅为 macOS；Linux 的独立 confined factory 已接源码但未执行原生资格，原 macOS factory 在其他平台仍拒绝，Windows 未提供后端。普通 Shell 的平台资格不因此改变。该基础不等于所有补偿脚本都可运行。
+
+## Linux 宿主与严格补偿源码
+
+Linux `protectedFiles` 复用既有目录 mask；2026-11-06 后普通 Service 不自动提供认证保护，以下目录隔离合同适用于显式配置的自定义宿主及原 confined，不代表当前普通默认值。独立自定义目录及 Workspace 内私有子目录保持正常执行与真实 Workspace／Full 写入；长任务期间宿主原子轮换认证叶仍由父目录 mask 持续保护。工厂与 Run 准备只捕获 metadata；仅在已授权 Job 派发时，[私有目录准备](linux-private-directory.ts)沿最近存在父目录的原 FD 逐级 mkdir／no-follow，创建0700缺失目录，不打开认证、不改既有 mode、不删除共享目录。重叠 HOME／Workspace／资产／temp 的宽根及可被业务重定向的别名仅使原 Job 以 `linux_shell_private_file_layout_invalid` 失败；正常专用目录不受影响。原已核实 Skill 来源仍只能走准确只读投影，原生挂载检查不放宽。历史决定和代价见[认证目录隔离](../../../../.agents/notes/implemented/architecture/2026-10-24-linux-codex-shell-isolation.md)。
+
+2026-10-24 在 Linux6.12.69-linuxkit arm64／Bun1.4.2／Bubblewrap0.12.0 的隔离容器中，12个准确整文件69项／782断言、零跳过／失败通过；包含6项真实 native namespace、正式 Service／SDK／Shell／Files 工具循环、深 coordination、缺失认证目录、Workspace／Full 新建读写、长任务四次认证原子轮换及准确 Skill 只读投影。仅测试副本补建原 Rust Files／Workflow worker 资产，network=none，只挂隔离源码副本，没有挂真实 HOME／凭据或主工作树。exact命令、环境和测试时源码摘要在 `dist/unified-evidence/linux-codex-shell-20261024.json`，原日志在同目录 `.log`；本轮证据不扩为安装发行、其他架构或全部 Linux 内核资格。
+
+随后默认 HOME 来源仅补只读物理路径归一，防止系统 HOME 别名误触专用目录规则；宿主显式指定的目录 及原 namespace 执行叶未变，原真实 Linux 夹具使用的分支可复用该证据。新增来源分支由 macOS 上的 凭据来源／连接／用户配置 三文件38项／327断言、1项 Linux 跳过补验，覆盖合成 HOME 别名、缺失／相对路径、无目录或认证写入；原 Linux 日志和源码摘要保留测试时事实，不改写为后来代码的执行证明。
+
+正式深 coordination 的原祖先 self-bind 若位于外层私有 mask 内，会成为不可见子挂载并被 native 严格检查拒绝。布局仅剔除这些无用途的隐藏父挂载，全部原宿主身份仍复核，准确来源 scaffold 保留，native 检查没有放宽。对应正式深路径已加入原[实际 native 夹具](../../test/isolated/jobs/linux-native-shell.test.ts)。
+
+[linux-preparation](linux-preparation.ts)捕获实际 cwd 与独立授权 Workspace、全部原保护根、以及固定解释器、所选运行时、init、Bubblewrap、runtimeAssets、运行根和 temp 的身份。host 保广泛读取、宿主 HOME 和最终派发的独立 filesystem/network 范围；confined 只暴露固定系统根、只读资产、Workspace 与私有 temp，拒网络及非线程 fork，要求 cwd 等于 Workspace。外层保护 mask 覆盖嵌套 coordination，原子目录身份仍逐项复验；实际 mount 与 native 协议共用可见最外层 mask。可执行证明只收已绑定的 canonical regular file，原 `/bin/sh` 等别名仍参与身份漂移检查。保护祖先自绑定阻止改名；未知子 mount 不猜成许可。confined 的 Workspace、私有 temp、只读数据目录及相关子挂载由 init 核 NOEXEC／NOSUID／NODEV，保留原只读 flags。
+
+[native init](../../native/linux-shell-init.c)为新 PID namespace 的 PID 1；[Service 内原 owner](../platform/process/linux-owned-shell.ts)在 namespace 外持原 ChildProcess、私有 SOCK_SEQPACKET、原 init/root pidfd 与 namespace FD。业务尚未创建时先交接 namespace 原对象和 kernel credentials，父端核实际 birth／parent／NSpid 后发 P；init 先核 namespace 内唯一 CAP_SYS_ADMIN，再以 `CLONE_NEWNS` 复制既有 mount view，使新 mount namespace 归当前 user namespace；随后封闭 mounts、清空 capabilities，再交接被 gate 阻住的原 root；父端接纳才发 G。init 的 DUMPABLE=0 阻断业务经 `/proc` 取得控制 FD，业务仅有 stdio 0/1/2。网络、namespace/mount、clone3 和 io_uring 的固定 syscall 门禁由原 C filter执行，不由 command JSON 配置。network=none 增加 Bubblewrap `--unshare-net`；原 trusted argv 的闭合 `--network-scope` 使 socket/socketpair 独立于 filesystem mode，原 profileDigest 绑定该范围。原低层未提供新字段的 argv ABI 保留，冷证据不新增控制权。
+
+Bubblewrap `--dev /dev` 保留私有 devpts。非 root 的 Bubblewrap 0.12.0 为 devpts 创建首层 UID 0 映射后会进入第二层 user namespace，原 mount namespace 仍归父 user namespace；仅持当前 namespace 的 CAP_SYS_ADMIN 不能直接 seal。init 的新 mount namespace 只在 P 后、任何业务 fork 前创建，不改变 PID／user namespace、路径布局或权限范围，不重新挂载 devpts。unshare 失败仍执行原清 capability／NNP 尾段，随后保留 unknown，无 root receipt、业务启动或 fallback；原 remount 只追加限制并复核原 RO／身份。child 的 mount／unshare／setns syscall 禁止保持。它不新增递归 private 操作，也不承诺消除既有 inbound mount propagation。
+
+2026-11-11，`5235a7134` 的独立副本加本次 mount namespace 修复，在 Linux 6.18.57 x64、非 root UID1000／Bun1.4.4／Bubblewrap0.12.0 的同桌面真实环境执行 `bun test --parallel=1 --max-concurrency=1 packages/agent/test/isolated/jobs/linux-native-shell.test.ts`，8项／244断言、零失败／跳过，exit0。涵盖 Workspace／Full／confined、只读来源投影、认证遮蔽、网络交集、脱离后代自然结束与取消；新增整例核 mount namespace owner=current userns、child effective/permitted/inheritable capabilities全零、temp封闭flags、namespace/mount操作拒绝、无 shared mount、PTY主从双向读写与关闭后节点清理。[受控 C 回归](../../test/isolated/jobs/linux-init-mount.test.ts)另核精确cap前置、P→unshare→inspect顺序、保RO/原flags及unshare EPERM／ENOSPC失败继续清cap；调用真实main但模拟内核交接，证明失败无fork/root receipt，仅保unknown诊断。它不代真实内核故障注入。x64非root本机证据不扩为root／arm64、安装产品完整链、RSS／完整观测或production资格；旧unknown不回写、不重放。本机原始证据已缺失。
+
+[普通 Linux Job](linux-shell.ts)持续排空真实双流，沿原输出预算保存 UTF-8、gap 和一个 terminal；公开输入仍只有 command。自然根的 WNOWAIT／准确 waitpid 后在本 namespace 内清理剩余后代直到 ECHILD。正常 ended 还须原 wrapper 实际 exit0／close、双流 EOF、两枚原 pidfd 死亡和每个原 FD 严格关闭，随后才能删除原 temp。可信 worker 的 cancel/dispose 同时等待 adapter 完成严格输出解码、终态发布和 temp 清理，不以 native completion 单独代替 Job 收尾；失败的 dispose 不永久缓存拒绝，重试仍核原监督与清理事实。[隔离收尾回归](../../test/isolated/jobs/linux-trusted-shell-completion.test.ts)调用实际 adapter，替换原生 owner 与准备层，覆盖活动 Job 释放、串行／并行取消及未知和输出错误；它不授予 Linux 原生资格。`--die-with-parent` 只为 crash fallback，不能代正常证明。首个 unknown 保持不变；有效原 init pidfd可作一次清理，Close 未确认不重试，强持原对象。同步启动或准备清理未知通过原 facade／handle交回 Runtime，dispose继续失败，resource与binding lease不提前释放。
+
+[closed v2 冷证据](linux-shell-process-evidence.ts)使用 `shell-owned-pid-namespace`，绑定原 Session／Execution／nonce，保存原 wrapper、namespace、init/root birth／parent／localPid与原 wait receipt、EOF／FD关闭事实。公共 decoder按版本选择原 macOS v1 或 Linux v2，冷解码只读复制并冻结数据，不进行 native I/O、恢复进程控制或重跑。Linux[默认连续任务调用者](../../../../tests/fixtures/unified-agent/soak/continuous-default-shell.ts)现以独立continuous v3消费同候选的原ready reference及终态证明，核完整原身份、业务wait0／raw0和严格结束；cold完整reference／result／output／Command／cursor及Provider零重放保持。Mac continuous v2仍消费自身v1；两Service有限资源收据与全部Runtime／RSS资格各自独立，Linux原生和installed资格尚未取得，详见[韧性合同](../../../../docs/active/runtime-resilience-qualification.md)。
+
+Linux [build-assets](build-assets.ts)在构建机器使用 C compiler生成 ELF64 native init，核对应 x64／arm64 machine、0755后纳入完整候选 inventory；已安装机器只定位包内 `platform/process/linux-shell-init`，不编译或退回 `.ts`。构建依赖 compiler、执行依赖 Bubblewrap及相应内核能力；缺依赖失败封闭，代码与静态检查不证明其存在。
+
+Shell 与 MCP 两个 Linux init 的 unknown-owner 固定 stderr 诊断按 `sizeof(diagnostic)-1` 的准确长度写入，EINTR重试，短写或错误继续标记unknown；原无限等待和零完成receipt保持。该修复保正式FORTIFY／Werror构建约束，不增加产品能力。[诊断回归](../../test/isolated/jobs/linux-init-diagnostic.test.ts)在正式C编译参数下分别核成功、EINTR、短写及EIO（两项／20断言）；完整八workspace build通过不替代namespace或安装运行资格。
+
+[准备层](../../test/isolated/jobs/linux-preparation.test.ts)、[原 owner mock](../../test/isolated/jobs/linux-owned-shell.test.ts)、[普通 Job 生命周期](../../test/isolated/jobs/linux-shell.test.ts)、[冷证据](../../test/isolated/jobs/linux-shell-process-evidence.test.ts)和[正式 Service 装配](../../../../apps/service/test/isolated/linux-shell-configuration.test.ts)已分别实际执行纯布局／身份、模拟内核交接、输出／取消／unknown、严格冷形状与真实配置接线；不执行 Linux 内核。[原生整文件](../../test/isolated/jobs/linux-native-shell.test.ts)定义文件／网络／fork／temp exec、自然脱离后代和准确取消的验收；[历史 Workflow 来源整例](https://github.com/ferqx/kite-code/blob/840f71b315e5b2a48f370449ddb3dd5048dfdee8/apps/service/test/isolated/skill-workflow-profile-host.test.ts)另定义原 Profile／Workspace与零启动漂移闭环，执行入口现已退役。Linux缺工具／编译／执行失败直接失败，本机platform skip及macOS通过不计Linux资格。Linux ABI／完整 installed用户链仍依原资格范围核验；Windows 默认后端见上节，RSS与完整Runtime观测仍保原退出缺口。
+
+2026-11-06 普通 Shell 路径调整：默认不再 mask Profile、用户配置、本机认证、Browser 私有目录、controlBase 或整目录 runtimeReadOnlyRoots；macOS 实际Full读写及监管回归、Linux装配模拟与自定义显式保护分别验证。Linux native init 要求准确可执行文件 RO，其最小 binary bind 与资产验真保留；ordinary 变更不修改 confined 与退休 verifier 的历史合同。

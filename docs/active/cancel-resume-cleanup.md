@@ -6,6 +6,8 @@
 
 验证：`bun test packages/agent-kernel/test packages/runtime-host/test packages/runtime-storage-sqlite/test packages/builtin-runtime/test tests/runtime tests/tui-system`、`bun run typecheck`。
 
+当前统一 Runtime 的人工拒绝与停止入口分别见[授权](authorization.md)和[取消与恢复](../handbook/features/recovery.md)。异步 ToolContext 在最终持久派发前准备，适配器入口再核对本地取消。SQLite 在同一 Store 的命令 ID 准入后才通知 Runtime 停止本机目标，持久事务记录原 Command 和实际受影响的 Run。正常结算和冷恢复从已提交的完整模型回复补齐确认未执行的调用。已停批次按模型输出和调用身份验证，普通恢复继续核原参数。先保存的审批拒绝优先结算，已有回执和未知效果按原证据处理。[写锁回归](../../packages/agent/test/isolated/execution/cancel-writer-wait.test.ts)核同 ID 冲突及重复请求，[Responses 回归](../../apps/service/test/isolated/responses-loop.test.ts)核停止后立即提交和回执顺序，[强杀回归](../../packages/agent/test/isolated/recovery/history-followup-runtime.test.ts)核首个 SDK 请求中的原 ID、坏参数工具和两种审批先后顺序。下文的 Kernel、Runtime Host 与 SAQ 段落保留旧架构证据。
+
 App `RuntimeSessionCoordinator`、Kernel Runtime State 与同一 Host SQLite Store adapter 共享唯一 persistence/abort seam；
 Session、effect coordinator 与 turn coordinator 不按路径自行创建第二 Store。取消顺序、cleanup barrier、effect lease、
 unknown/late receipt 与同 session 单飞语义由 Host/Kernel/App 共同保持；SAQ queue/generation/revision 也必须沿同一 boundary。
@@ -39,9 +41,15 @@ receipt 已确认，才把不再拥有 live executor 的 Tool 收敛为 cancelle
 `authorized_queued` receipt 和有效 Subagent continuation 继续保留，不能为清除 spinner 而写成用户拒绝。TUI 必须 await
 Host readiness，再重新读取 recovery 后的 event tail；注册前读取的 SessionData 不能用于最终 replay。
 
+2026-10-26 已按用户要求删除除 `apps/kite-cli` 外的旧架构模块。当前实现由[现行 workspace 边界](unified-agent-boundary.md)及各现行 owner 定义；本文指向删除前固定 revision 的源码、旧模块机制和旧测试仅供历史追溯，不再是可运行入口。仍适用的授权、未知结果、恢复、数据保护与发布资格约束继续生效，删除源码不表示这些门禁已经通过。
+
 ## Runtime 取消语义
 
 取消通过 AbortSignal 传播到模型、工具和 Subagent。用户停止当前轮次时，App shell 必须先通过 live Kernel control plane 原子持久化全部未终结工具的 `tool.cancelled` 与带 `cause=user` 的 `turn.aborted`，再触发 AbortSignal；这样活动 Effect lease 会因 revision 前移而失效，队列、active 列表和 transcript 工具调用/结果对共同收敛，不能留下永久 busy 状态。公共 `RunRuntimeAgentInput.signal` 也属于相同的取消边界：无论调用方是否持有 Kernel control，它一旦 abort 必须先写出同一组 durable cancellation facts，再解除 model、tool 或 interaction 等待；不得让 generator 静默结束而把 active turn 留在 Store。该操作只终止当前 turn，不把活动 task 改为 cancelled，下一条用户消息仍可沿当前任务上下文继续。重复取消不得追加重复 Tool Result。TUI 清理运行中 block 只是上述 Runtime 事实的展示投影，不是 Runtime 取消事实本身。
+
+当前 Run 中有准确预算 reservation 和持久派发记录的模型调用，在取消批次内写入 `model.invocation_interrupted(dispatchCertainty=attempted)`，并将 reservation 写为 unknown，保留服务商可能已经收到请求和用量尚未核算的事实。未启用预算的前台主模型已派发调用也在同批次标记 interrupted，避免本地终止后遗留 dispatching 状态。clean child terminal 还须证明本地事件通道已关闭、没有 dispatching 模型、活动或 unknown Run、pending 或 unknown effect。服务商不保证远端取消时，本地仍可在上述清理确认后删除会话历史；迟到 Provider 流回调必须被丢弃，不能写入已删除会话。父 Run 若因 child 模型 unknown 用量进入 reconciliation_required，删除需核对准确的 child terminal receipt 与预算关联；其他 unknown 执行继续拒绝。
+
+父 Run 取消后，已释放预算但从未派发的独立子 Session 只可凭原 Run 的持久 `cancelled` 状态、准确 `turn.aborted(cause=user)`、一次释放和 revision 0 无外部尝试证明补记取消；后来新开的 turn 不能否定旧证据，也不能成为旧取消的替代证明。该结算不再次释放预算或启动子任务，Service、Host 与 Store 的具体交接见 [Service owner](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-service/docs/runtime-application.md) 和 [Store owner](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/packages/runtime-storage-sqlite/docs/transactions-and-state.md)。
 
 工具审批的显式reject与whole-turn cancel使用不同用户动作，但都终止当前turn。Kernel对Approval overlay的Esc/拒绝校验exact interactionId/generation，并在同一个durable action batch中写入focused `approval.rejected`与对应`tool.rejected`、其余未终结sibling的`tool.cancelled`、必要的`capability.reconciliation_resolved(decision=waived)`和`turn.aborted(cause=user)`。transaction提交后才传播AbortSignal；尚未开始的sibling不得再收到`tool.started`，已开始的sibling必须完成有界cleanup，Runner不得推进后续审批或再次调用模型。拒绝目标保持rejected，因批次终止的其他调用保持cancelled；同一Task旧turn中的rejection不能中止successor turn。终态batch必须闭合同一Tool下全部`recorded|running` Capability，不能只处理第一个invocation或只处理带receipt的invocation；缺少可信terminal evidence时以`capability.execution_unknown` fail closed，绝不能留下outlives-terminal-Tool。策略拒绝、sandbox缺失或系统自动审查失败继续按各自failure path处理。
 
@@ -72,20 +80,18 @@ invocation，在同进程cleanup中只补Provider cleanup事实，不得被crash
 restore/crash路径仍保持unknown fail closed。cleanup完成后queued successor必须进入新的Turn与模型调度，不能显示Internal error。
 
 execution AbortSignal 会传播给普通模型、compaction、tool/MCP、Subagent 和 Verification；`boundedCancellation`
-控制的是 descendant/process-tree 有界清理资格，不负责创建或关闭运行截止时间。ResourceBudget 持久化本次运行的统一截止时间，App 的 Runtime coordinator 在进入恢复工作前安排计时器，命中后通过 Host-owned abort callback 触发同一根信号。
-新运行必须在向消费者交付 `resource_budget.configured` 之前先安装计时器，不能让暂停拉取事件的消费者延后截止时间生效。截止时间到达后不能另开第二套终止流程。取消首先在一个 transaction 中
+控制的是 descendant/process-tree 有界清理资格，不负责创建或关闭运行截止时间。ResourceBudget 的主 Run 显式使用 `unboundedRunDuration` 与 `deadlineAt: null`，不安装总期限计时器；独立子 Run 保留有限 deadline。App 的 Runtime coordinator 在进入有限 Run 的恢复工作前安排计时器，命中后通过 Host-owned abort callback 触发同一根信号。
+有限新 Run 必须在向消费者交付 `resource_budget.configured` 之前先安装计时器，不能让暂停拉取事件的消费者延后截止时间生效。截止时间到达后不能另开第二套终止流程。取消首先在一个 transaction 中
 取消未完成工具、将未 dispatch reservation release、将
 `dispatch_started` reservation 标记 `unknown`、取消所有 durable waiter，并写入
 `turn.aborted(cause=error)`，然后才 abort 执行。Abort 必须唤醒 FIFO permit wait，且之后不能
 产生新的 model/tool dispatch；同一信号也必须唤醒没有后台 effect 的 ask_user、Plan/工具审批、
 Verification 和 Provider action/admission 等交互等待。执行链退出后还必须追加唯一的结构化
-`run.error`：清理已确认时
-failure=`budget_exceeded`、terminal reason=`budget_exhausted`；存在 unknown reservation 时仍
+`run.error`：到期且清理已确认时使用 failure=`budget_exceeded`、terminal reason=`budget_exhausted`；同批工具取消也显式使用 `budget_exceeded/resource_exhausted`，不能记成用户取消。存在 unknown reservation 时仍
 保留 `knownExternalEffects=unknown` 和 reconciliation 入口。清理未确认时改为
 failure/reason=`cancel_incomplete`。
 
-普通Tool与Shell不按活动数量取得permit；一次模型响应中通过traits冲突检查的调用直接并行，`maxToolInvocations`
-只限制整轮累计调用数。Resource Budget仍限制Subagent与writer并发，并保留统一deadline、取消和unknown
+普通Tool与Shell不按活动数量取得permit；一次模型响应中通过traits冲突检查的调用直接并行。新主 Run 的 `maxToolInvocations`、模型请求、token、turn、Artifact 与运行时长字段只记录兼容占位，不构成终止条件；旧活动主 Run 先持久提交 `resource_budget.cumulative_limits_removed` 与 `resource_budget.run_deadline_removed`，以同一 Run 身份保留并发和既有使用记录，原 deadline 只供已签发资金身份的恢复核对。Resource Budget仍限制Subagent与writer并发，并保留有限子Run deadline、取消和unknown
 reconciliation。生产release restriction不得单独压低Tool/Shell活动并发；这避免少量模型siblings因permit
 排队、唤醒或超时路径永久停在`tool.queued`。整次运行已经到期时，子Agent不能再申请新的模型或工具资源；
 正在等待的Subagent/writer项目由统一取消负责清理。
@@ -125,7 +131,7 @@ Kernel 的 batch 后置动作必须与单事件路径等价。包含 `turn.compl
 
 ## 会话导航的客户端映射
 
-“切换会话”是否表示取消属于 App 适配层交互语义，不是 Kernel 规则（ADR-0050）。当前 TUI 把新建或切换到另一会话仅视为前台路由变化：离开会话继续在后台运行，审批与 Plan review 保留为 durable pending interaction，只有用户显式提交取消动作时才写入 `turn.aborted`。
+“切换会话”是否表示取消属于 App 适配层交互语义，不是 Kernel 规则（[Agent Note 0050](../../.agents/notes/implemented/feature/2026-07-30-client-specific-session-navigation.md)）。当前 TUI 把新建或切换到另一会话仅视为前台路由变化：离开会话继续在后台运行，审批与 Plan review 保留为 durable pending interaction，只有用户显式提交取消动作时才写入 `turn.aborted`。
 
 历史会话打开采用两阶段前台提交：TUI Runtime client adapter 可以先完成目标 Runtime 的注册与切换，但 metadata-only
 `SET_SESSIONS` 在 `LOAD_SESSION_PENDING` 期间不得提前改变 TUI 的 `activeSessionId`。只有 `LOAD_SESSION` 才能在同一
@@ -194,7 +200,7 @@ Required Provider admission 只能在 successor recovery 与新用户轮次持�
 interaction 掩盖旧 Task 的 Tool 清理或吞掉本次用户消息。`user.message_appended + turn.started` 必须通过同一 Kernel
 batch 原子提交；任一持久化失败都不能留下“消息已追加但新 turn 尚未开始”的半轮次。挂起 Subagent 仅在父 `task` Tool 存在、非终态且属于当前工作时有效；缺失或终态父 Tool 的残留不得进入 `wait_for_subagent`。
 
-## Rewind 文件恢复（ADR-0042 §4）
+## Rewind 文件恢复（[Agent Note 0042](../../.agents/notes/implemented/feature/2026-07-25-file-tool-semantics-and-write-safety.md) §4）
 
 `/rewind` 的 TUI 默认恢复不再截断源会话。检查点列表把命名恢复点解释为其后第一条用户消息
 发送前的边界，用户确认后按范围执行：
@@ -300,7 +306,7 @@ dispatch 后抛错时 child reservation 转为 unknown，不得只结算 parent 
 child actual usage 只能经 Kernel 的 resource-only late reconciliation 入口提交；该入口不接受
 child tool/model terminal event，不能复活 turn、permit 或后继调用。
 
-## 交互终态与 TUI 回放（ADR-0071）
+## 交互终态与 TUI 回放（[Agent Note 0071](../../.agents/notes/implemented/bug-fix/2026-08-08-tui-local-interaction-recovery-projection.md)）
 
 所有人工交互（`ask_user`、工具审批、Plan review、Provider action、Provider admission、子 Agent 工具审批）都必须先持久化用户终态，再清除 TUI。用户回答 `ask_user` 写入 `user_input.answered`；其client-safe投影必须保留有界answer summary，使TUI按interaction identity封存提问并在live/History/reconnect中显示同一份用户选择，不能依赖Footer本地状态或完整Tool Result恢复。用户取消写入同时携带`interactionId`与`toolCallId`的`user_input.cancelled`，随后写入对应的`tool.finished`。工具审批的批准/拒绝、Plan review的批准/修订/取消以及Provider终态必须校验当前交互身份；Plan review还校验`planId`、`version`和`structuralDigest`。迟到或重复的旧交互事件不得清除新的交互或重复追加答案。
 
@@ -312,7 +318,7 @@ Runtime canonical event store 只记录真实用户操作。TUI 从事件日志�
 
 ## SAQ-10 durable queue 叠加规则
 
-本节是 ADR-0137 对本页旧单槽交互描述的定向更新：State 27 的 `pendingApprovals`、`activeApprovalId`、generation、queue
+本节是 [Agent Note 0137](../../.agents/notes/implemented/bug-fix/2026-08-25-shell-sandbox-durable-approval-queue.md) 对本页旧单槽交互描述的定向更新：State 27 的 `pendingApprovals`、`activeApprovalId`、generation、queue
 sequence、Session grants 和独立 receipts 是唯一审批事实；Subagent private deferred slot 不是 authority。只有 active、visible 的
 `queued_user|awaiting_user|approving` record 拥有人工 Footer；`queued_auto|auto_reviewing` 不抢焦点。
 
@@ -327,3 +333,5 @@ resume 先恢复 queue/grant/continuation，再恢复 capability attempt，最�
 outer Tool；自动审查明确拒绝时，必须在同一个 batch 先将 parent capability 收敛为 confirmed failure，再让 outer Tool
 进入 rejected；技术异常或显式 ask_user 只推进原 queue record，不得终结 parent。每个 capability invocation 必须先获得
 Result/ack 或显式 unknown/reconciliation 终态。live/replay/restart 使用相同 generation/session guards。
+
+空闲释放由 Host mailbox 与命令串行，scheduled completion 和 coordinator 清理结束且无未决 effect/Provider 后才能释放 authority；下一条命令重新取得 generation。失权 cleanup 不能凭终态推断，显式恢复以 authority revision CAS 执行。相应回归见[Service 测试](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-service/test/isolated/runtime-server-multi-workspace.test.ts)。

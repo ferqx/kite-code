@@ -4,14 +4,24 @@ use kite_windows_runner::job;
 use kite_windows_runner::protected_paths::protected_deny_paths;
 use kite_windows_runner::protocol::*;
 use kite_windows_runner::restricted_token::{self, CapabilitySid};
-use kite_windows_runner::{
-    build_bash_command_line, build_busybox_sh_command_line, build_isksh_command_line, sha256_file,
+use kite_windows_runner::{build_bash_command_line, build_powershell_command_line, sha256_reader};
+use std::fs::{File, OpenOptions};
+use std::io::Write;
+use std::os::windows::{
+    fs::{MetadataExt, OpenOptionsExt},
+    io::FromRawHandle,
 };
-use std::io::{Read, Write};
-use std::sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex};
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use std::path::{Path, PathBuf};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
+use windows::Win32::Foundation::{CloseHandle, ERROR_BROKEN_PIPE, HANDLE};
 
-use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
+use windows::Win32::Storage::FileSystem::{
+    FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+};
+use windows::Win32::System::SystemInformation::{GetSystemDirectoryW, OSVERSIONINFOW};
 
 const WINDOWS_10_22H2_BUILD: u32 = 19_045;
 
@@ -164,62 +174,20 @@ fn run() -> i32 {
         );
         return 2;
     }
+    if matches!(request.shell_runtime, ShellRuntime::Bash) && request.command_line.contains('\0') {
+        eprintln!("kite-windows-runner: Bash command contains a NUL character");
+        return 2;
+    }
     runner_debug("request frame decoded");
 
-    // Verify the manifest-selected runtime before executing anything. Do not
-    // probe the directory: an untrusted writable runtime root must never make
-    // the runner prefer a different executable.
-    let runtime_root = std::path::Path::new(&request.shell_runtime_root);
-    let (shell_path, shell_kind) = match request.shell_runtime {
-        ShellRuntime::Isksh => (runtime_root.join("isksh.exe"), ShellRuntime::Isksh),
-        ShellRuntime::Busybox => (runtime_root.join("busybox.exe"), ShellRuntime::Busybox),
-        ShellRuntime::Bash => (runtime_root.join("bash.exe"), ShellRuntime::Bash),
-    };
-    let actual_digest = match sha256_file(&shell_path.to_string_lossy()) {
-        Ok(digest) => digest,
-        Err(error) => {
-            eprintln!(
-                "kite-windows-runner: pinned shell runtime missing at {}: {error}",
-                shell_path.display()
-            );
-            return 3;
+    let shell = match validate_runtime(&request) {
+        Ok(shell) => shell,
+        Err((code, message)) => {
+            eprintln!("kite-windows-runner: {message}");
+            return code;
         }
     };
-    let expected_digest = request
-        .shell_runtime_digest
-        .strip_prefix("sha256:")
-        .unwrap_or(&request.shell_runtime_digest);
-    if actual_digest != expected_digest {
-        eprintln!(
-            "kite-windows-runner: vendored shell runtime digest mismatch: expected {}, got {}",
-            expected_digest, actual_digest
-        );
-        return 4;
-    }
     runner_debug("shell runtime digest verified");
-    let coreutils_path = runtime_root.join("coreutils.exe");
-    let actual_coreutils_digest = match sha256_file(&coreutils_path.to_string_lossy()) {
-        Ok(digest) => digest,
-        Err(error) => {
-            eprintln!(
-                "kite-windows-runner: pinned Coreutils runtime missing at {}: {error}",
-                coreutils_path.display()
-            );
-            return 3;
-        }
-    };
-    let expected_coreutils_digest = request
-        .coreutils_digest
-        .strip_prefix("sha256:")
-        .unwrap_or(&request.coreutils_digest);
-    if actual_coreutils_digest != expected_coreutils_digest {
-        eprintln!(
-            "kite-windows-runner: vendored Coreutils runtime digest mismatch: expected {}, got {}",
-            expected_coreutils_digest, actual_coreutils_digest
-        );
-        return 4;
-    }
-    runner_debug("coreutils digest verified");
 
     if !valid_invocation_name(&request.invocation_name) {
         eprintln!("kite-windows-runner: invalid trusted invocation name");
@@ -264,19 +232,80 @@ fn run() -> i32 {
         eprintln!("kite-windows-runner: GO did not bind supervisor acknowledgement");
         return 1;
     }
-    let result = execute_restricted_token_invocation(
-        &request,
-        &request.invocation_name,
-        &shell_path,
-        &coreutils_path,
-        shell_kind,
-        output_writer,
-    );
+    let result = execute_restricted_token_invocation(&request, shell, output_writer);
     if let Err(error) = result {
         eprintln!("kite-windows-runner: {error}");
         return 1;
     }
     0
+}
+
+struct PinnedExecutable {
+    path: PathBuf,
+    // Keep the checked bytes read-only and prevent file replacement until launch.
+    _pin: File,
+}
+
+fn pin_executable(
+    path: PathBuf,
+    digest: &str,
+    label: &str,
+) -> Result<PinnedExecutable, (i32, String)> {
+    let read_failed = |error| {
+        (
+            3,
+            format!(
+                "pinned {label} runtime missing at {}: {error}",
+                path.display()
+            ),
+        )
+    };
+    let pin = OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ.0)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
+        .open(&path)
+        .map_err(read_failed)?;
+    let metadata = pin.metadata().map_err(read_failed)?;
+    if !metadata.is_file() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
+        return Err((3, format!("pinned {label} runtime identity invalid")));
+    }
+    let actual = sha256_reader(&pin).map_err(read_failed)?;
+    let expected = digest.strip_prefix("sha256:").unwrap_or(digest);
+    if actual != expected {
+        return Err((
+            4,
+            format!("{label} runtime digest mismatch: expected {expected}, got {actual}"),
+        ));
+    }
+    Ok(PinnedExecutable { path, _pin: pin })
+}
+
+fn validate_runtime(request: &InvocationRequest) -> Result<PinnedExecutable, (i32, String)> {
+    match (request.shell_runtime, request.shell_runtime_root.as_deref()) {
+        (ShellRuntime::Bash, Some(root)) if Path::new(root).is_absolute() => pin_executable(
+            Path::new(root).join("bash.exe"),
+            &request.shell_runtime_digest,
+            "Git Bash",
+        ),
+        (ShellRuntime::PowerShell, Some(root)) if Path::new(root).is_absolute() => pin_executable(
+            Path::new(root).join("pwsh.exe"),
+            &request.shell_runtime_digest,
+            "PowerShell 7",
+        ),
+        (ShellRuntime::PowerShell, None) => {
+            let mut system = vec![0; 32768];
+            let length = unsafe { GetSystemDirectoryW(Some(&mut system)) } as usize;
+            if length == 0 || length >= system.len() {
+                return Err((3, "windows_system_directory_unavailable".to_string()));
+            }
+            let directory = String::from_utf16(&system[..length])
+                .map_err(|_| (3, "windows_system_directory_invalid".to_string()))?;
+            let path = Path::new(&directory).join(r"WindowsPowerShell\v1.0\powershell.exe");
+            pin_executable(path, &request.shell_runtime_digest, "PowerShell")
+        }
+        _ => Err((2, "shell runtime request invalid".to_string())),
+    }
 }
 
 /// RtlGetVersion is used instead of the manifest-sensitive GetVersionEx API,
@@ -479,27 +508,28 @@ impl Drop for DirectInvocationCleanup {
 }
 fn execute_restricted_token_invocation(
     request: &InvocationRequest,
-    name: &str,
-    shell_path: &std::path::Path,
-    coreutils_path: &std::path::Path,
-    shell_kind: ShellRuntime,
+    shell: PinnedExecutable,
     output_writer: ControlFrameWriter,
 ) -> Result<(), String> {
+    let name = &request.invocation_name;
     let direct = &request.direct_workspace;
-    let network_authorized = matches!(request.network_mode, NetworkMode::AllowAll);
     let approved_filesystem = matches!(request.filesystem_scope, FilesystemScope::FullAccess);
-    // Schannel needs the current interactive token, but that token has no
-    // restricted-SID filesystem ceiling. Never silently widen a network-only
-    // or workspace-scoped approval into the user's ambient file authority.
-    if network_authorized && !approved_filesystem {
-        return Err(
-            "approved_network_requires_full_filesystem_scope: Windows allow_all requires an explicit full_access filesystem grant"
-                .to_string(),
-        );
-    }
+    // Listen before any ACL work or lock wait, including the first large Workspace.
+    let cancel_event = job::create_cancel_event().map_err(|error| error.to_string())?;
+    let cancel_watcher = CancelWatcher::spawn(cancel_event, name.to_string()).map_err(|error| {
+        unsafe {
+            let _ = CloseHandle(cancel_event);
+        }
+        error
+    })?;
+    let cancelled = || unsafe {
+        windows::Win32::System::Threading::WaitForSingleObject(cancel_event, 0)
+            == windows::Win32::Foundation::WAIT_OBJECT_0
+    };
+    // Internet permission alone keeps the Workspace token. Only a command
+    // with both complete filesystem and network scope bypasses restriction;
+    // Schannel may remain unavailable under the restricted token.
 
-    materialize_coreutils_aliases(&request.runtime_root, coreutils_path)?;
-    runner_debug("coreutils aliases materialized");
     // A startup probe owns an empty temporary Workspace and supplies a
     // capability that is revoked after the probe. It deliberately has no
     // legacy protected-path DACL snapshots to recover after a crash. Normal
@@ -519,8 +549,28 @@ fn execute_restricted_token_invocation(
         direct.approved_filesystem_guard_sid.as_deref(),
         requires_approved_filesystem_guard(request.network_mode),
         &deny_paths,
-    )
-    .map_err(|error| error.to_string())?;
+        &cancelled,
+    );
+    let security = match security {
+        Ok(security) => security,
+        Err(error)
+            if error.code == direct_workspace::PREPARATION_CANCELLED
+                && direct.ephemeral_workspace_capability_sid.is_none() =>
+        {
+            // No business process exists. The unique runtime grant was removed;
+            // the durable incomplete Workspace ledger is safe to resume later.
+            write_preparation_cancelled(request, name, &output_writer)?;
+            cancel_watcher.stop_and_join()?;
+            return Ok(());
+        }
+        Err(error) => return Err(error.to_string()),
+    };
+    if cancelled() {
+        security.finish().map_err(|error| error.to_string())?;
+        write_preparation_cancelled(request, name, &output_writer)?;
+        cancel_watcher.stop_and_join()?;
+        return Ok(());
+    }
     runner_debug("restricted-token direct workspace ACLs prepared");
     let mut cleanup = DirectInvocationCleanup::new(security);
 
@@ -572,16 +622,10 @@ fn execute_restricted_token_invocation(
     } else {
         build_env_block(&request.env)
     };
-    let command_line = match shell_kind {
-        ShellRuntime::Isksh => {
-            build_isksh_command_line(&shell_path.to_string_lossy(), &request.command_line)
-        }
-        ShellRuntime::Busybox => {
-            build_busybox_sh_command_line(&shell_path.to_string_lossy(), &request.command_line)
-        }
-        ShellRuntime::Bash => {
-            build_bash_command_line(&shell_path.to_string_lossy(), &request.command_line)
-        }
+    let shell_path = shell.path.to_str().ok_or("shell runtime path invalid")?;
+    let (command_line, bash_from_stdin) = match request.shell_runtime {
+        ShellRuntime::Bash => build_bash_command_line(shell_path, &request.command_line),
+        ShellRuntime::PowerShell => (build_powershell_command_line(shell_path), false),
     };
     let child = if let Some(token) = token.as_ref() {
         let expected_capabilities = if approved_filesystem {
@@ -595,6 +639,7 @@ fn execute_restricted_token_invocation(
             token,
             expected_capabilities,
             job,
+            shell_path,
             &command_line,
             &request.cwd,
             &env_block,
@@ -605,6 +650,7 @@ fn execute_restricted_token_invocation(
     } else {
         restricted_token::spawn_current_user_in_job(
             job,
+            shell_path,
             &command_line,
             &request.cwd,
             &env_block,
@@ -614,94 +660,154 @@ fn execute_restricted_token_invocation(
         )
     }
     .map_err(|error| error.to_string())?;
+    drop(shell);
     runner_debug("restricted-token process launched");
 
     // The child inherited its write handles; close the parent's copies so the
     // forwarders observe EOF after the Job becomes empty.
     cleanup.forget_handles(&[stdin_read, stdin_write, stdout_write, stderr_write]);
-    unsafe {
-        let _ = CloseHandle(stdin_read);
-        let _ = CloseHandle(stdin_write);
-        let _ = CloseHandle(stdout_write);
-        let _ = CloseHandle(stderr_write);
-    }
+    let stdin_read_close_error = close_handle_error(stdin_read);
+    let stdout_write_close_error = close_handle_error(stdout_write);
+    let stderr_write_close_error = close_handle_error(stderr_write);
 
-    let cancel_event = job::create_cancel_event().map_err(|error| error.to_string())?;
-    cleanup.track_handles(&[cancel_event]);
-    let cancel_watcher = CancelWatcher::spawn(cancel_event, name.to_string())?;
-    // From this point the watcher owns the right to use cancel_event. No
-    // error unwind may close it behind that thread; joined paths close it
-    // explicitly, detached paths leave it to process-exit cleanup.
-    cleanup.forget_handles(&[cancel_event]);
-
-    let stdout_forwarder = drain_and_forward(
-        stdout_read,
-        OutboundKind::Stdout,
-        output_writer.clone(),
-    );
-    let stderr_forwarder = drain_and_forward(
-        stderr_read,
-        OutboundKind::Stderr,
-        output_writer.clone(),
-    );
+    let stdout_forwarder =
+        drain_and_forward(stdout_read, OutboundKind::Stdout, output_writer.clone());
+    let stderr_forwarder =
+        drain_and_forward(stderr_read, OutboundKind::Stderr, output_writer.clone());
+    let streams_script =
+        bash_from_stdin || matches!(request.shell_runtime, ShellRuntime::PowerShell);
+    let mut stdin_write_close_error = None;
+    let script_writer = if streams_script {
+        let mut input = unsafe { File::from_raw_handle(stdin_write.0) };
+        let script = request.command_line.clone();
+        Some(std::thread::spawn(move || {
+            if bash_from_stdin {
+                input.write_all(script.as_bytes())?;
+                input.write_all(&[0])
+            } else {
+                writeln!(input, "{}", script.encode_utf16().count())?;
+                input.write_all(script.as_bytes())
+            }
+        }))
+    } else {
+        stdin_write_close_error = close_handle_error(stdin_write);
+        None
+    };
     let (timed_out, cancelled) =
         job::wait_for_process(child.process_handle(), cancel_event, request.timeout_ms)
             .map_err(|error| error.to_string())?;
-    runner_debug("process wait returned");
-    let cleanup_confirmed =
-        job::terminate_job_and_confirm(job, 2_000).map_err(|error| error.to_string())?;
-    runner_debug("job cleanup confirmed");
-    let (stdout_bytes, stdout_forced_closed) =
-        join_forwarder(stdout_forwarder, stdout_read, "stdout")?;
-    let (stderr_bytes, stderr_forced_closed) =
-        join_forwarder(stderr_forwarder, stderr_read, "stderr")?;
+    let root_exit = if timed_out || cancelled {
+        Ok(None)
+    } else {
+        job::child_exit_code(child.process_handle()).map(Some)
+    };
+    let termination = job::terminate_job_and_confirm(job, 2_000);
+    let script_sent = script_writer.is_none_or(|writer| {
+        (termination.confirmed() || writer.is_finished()) && matches!(writer.join(), Ok(Ok(())))
+    });
+    let stdout = join_forwarder(stdout_forwarder);
+    let stderr = join_forwarder(stderr_forwarder);
     let exit_code = if timed_out {
         124
     } else if cancelled {
         130
     } else {
-        job::child_exit_code(child.process_handle())
+        // V7 requires a numeric field even when the operating system could
+        // not read the exit status. Keep such a receipt explicitly unknown.
+        root_exit.ok().flatten().unwrap_or(1)
     };
     let peak_processes = job::job_peak_processes(job);
 
-    // The Job has no active children. Revoke the unique runtime ACL before
-    // emitting the receipt; a failure stays fail-closed and the adapter can
-    // retry `--cleanup` with the same capability SID after a runner crash.
+    // Revoke the unique runtime ACL before emitting the receipt. Unknown
+    // shutdown or revocation stays fail-closed; the adapter owns recovery.
     let acl_cleanup = cleanup.finish_security();
-    runner_debug("runtime ACLs revoked");
     cleanup.forget_handles(&[stdout_read, stderr_read]);
     cleanup.forget_job();
-    unsafe {
-        if !stdout_forced_closed {
-            let _ = CloseHandle(stdout_read);
-        }
-        if !stderr_forced_closed {
-            let _ = CloseHandle(stderr_read);
-        }
-        let _ = CloseHandle(job);
-    }
+    let stdout_close =
+        (stdout.state != DrainState::TimedOut).then(|| close_handle_error(stdout_read));
+    let stderr_close =
+        (stderr.state != DrainState::TimedOut).then(|| close_handle_error(stderr_read));
+    let job_close_error = close_handle_error(job);
     drop(child);
     cleanup.disarm();
 
-    let error = acl_cleanup
-        .err()
-        .map(|error| error.code.to_string())
-        .or_else(|| (!cleanup_confirmed).then(|| "process_tree_cleanup_unconfirmed".to_string()))
-        .or_else(|| stdout_forced_closed.then(|| "stdout_forwarder_unconfirmed".to_string()))
-        .or_else(|| stderr_forced_closed.then(|| "stderr_forwarder_unconfirmed".to_string()));
+    let handle_close_failed = [
+        stdin_read_close_error,
+        stdin_write_close_error,
+        stdout_write_close_error,
+        stderr_write_close_error,
+        stdout_close.flatten(),
+        stderr_close.flatten(),
+        job_close_error,
+    ]
+    .iter()
+    .any(Option::is_some);
+    let acl_cleanup_confirmed = acl_cleanup.is_ok();
+    let error = root_exit
+        .is_err()
+        .then(|| "process_exit_status_unconfirmed".to_string())
+        .or_else(|| acl_cleanup.err().map(|error| error.code.to_string()))
+        .or_else(|| {
+            (!termination.confirmed()).then(|| "process_tree_cleanup_unconfirmed".to_string())
+        })
+        .or_else(|| handle_close_failed.then(|| "native_handle_close_unconfirmed".to_string()))
+        .or_else(|| {
+            (exit_code == 0 && !script_sent).then(|| {
+                if bash_from_stdin {
+                    "bash_script_delivery_failed"
+                } else {
+                    "powershell_script_delivery_failed"
+                }
+                .to_string()
+            })
+        })
+        .or_else(|| {
+            (stdout.state != DrainState::Eof).then(|| "stdout_forwarder_unconfirmed".to_string())
+        })
+        .or_else(|| {
+            (stderr.state != DrainState::Eof).then(|| "stderr_forwarder_unconfirmed".to_string())
+        });
+    // The runner's stderr is a distinct owned pipe. Keep paths, shells and
+    // command text out of this bounded diagnostic and leave the V7 frames intact.
+    let diagnostic = serde_json::json!({
+        "rootExitCode": root_exit.ok().flatten(),
+        "waitReason": if timed_out { "timed_out" } else if cancelled { "cancelled" } else { "process_exited" },
+        "activeBefore": termination.active_before,
+        "activeAfter": termination.active_after,
+        "stdout": { "state": stdout.state, "handleClosed": stdout_close.map(|error| error.is_none()) },
+        "stderr": { "state": stderr.state, "handleClosed": stderr_close.map(|error| error.is_none()) },
+        "jobHandleClosed": job_close_error.is_none(),
+        "aclCleanupConfirmed": acl_cleanup_confirmed,
+        "hresults": {
+            "exitCodeQuery": root_exit.err(),
+            "initialJobQuery": termination.initial_query_error,
+            "terminateJob": termination.terminate_error,
+            "lastJobQuery": termination.last_query_error,
+            "stdinReadClose": stdin_read_close_error,
+            "stdinWriteClose": stdin_write_close_error,
+            "stdoutWriteClose": stdout_write_close_error,
+            "stderrWriteClose": stderr_write_close_error,
+            "stdoutRead": stdout.read_error,
+            "stderrRead": stderr.read_error,
+            "stdoutReadClose": stdout_close.flatten(),
+            "stderrReadClose": stderr_close.flatten(),
+            "jobClose": job_close_error,
+        },
+    });
+    let _ = writeln!(
+        std::io::stderr().lock(),
+        "kite-windows-runner[cleanup]: {diagnostic}"
+    );
     let receipt = ExecutionReceipt {
         version: PROTOCOL_VERSION,
         exit_code,
         timed_out,
         cancelled,
-        stdout_bytes,
-        stderr_bytes,
+        stdout_bytes: stdout.bytes,
+        stderr_bytes: stderr.bytes,
         peak_processes,
         active_process_limit: request.max_processes,
-        cleanup_confirmed: error.is_none()
-            && cleanup_confirmed
-            && !stdout_forced_closed
-            && !stderr_forced_closed,
+        cleanup_confirmed: error.is_none(),
         // The runner protocol carries the adapter-generated invocation identity.
         invocation_name: name.to_string(),
         error,
@@ -720,143 +826,35 @@ fn requires_approved_filesystem_guard(network_mode: NetworkMode) -> bool {
     !matches!(network_mode, NetworkMode::AllowAll)
 }
 
+fn write_preparation_cancelled(
+    request: &InvocationRequest,
+    name: &str,
+    writer: &ControlFrameWriter,
+) -> Result<(), String> {
+    writer.write(
+        "exit",
+        &ExecutionReceipt {
+            version: PROTOCOL_VERSION,
+            exit_code: 130,
+            timed_out: false,
+            cancelled: true,
+            stdout_bytes: 0,
+            stderr_bytes: 0,
+            peak_processes: 0,
+            active_process_limit: request.max_processes,
+            cleanup_confirmed: true,
+            invocation_name: name.to_string(),
+            error: None,
+        },
+    )
+}
+
 fn can_use_current_user_network_token(
     network_mode: NetworkMode,
     filesystem_scope: FilesystemScope,
 ) -> bool {
     matches!(network_mode, NetworkMode::AllowAll)
         && matches!(filesystem_scope, FilesystemScope::FullAccess)
-}
-
-/// Microsoft Coreutils is one static multi-call executable. POSIX shells
-/// resolve utilities by their command name, so materialize a private copy plus
-/// hard-link aliases before the restricted child is launched. The source binary
-/// has already been manifest-verified; the directory lives under the unique
-/// invocation runtime and is never reused by a later invocation.
-const COREUTILS_ALIASES: &[&str] = &[
-    "[",
-    "arch",
-    "b2sum",
-    "base32",
-    "base64",
-    "basename",
-    "basenc",
-    "cat",
-    "cksum",
-    "comm",
-    "coreutils-manager",
-    "cp",
-    "csplit",
-    "cut",
-    "date",
-    "df",
-    "dirname",
-    "du",
-    "echo",
-    "env",
-    "expr",
-    "factor",
-    "false",
-    "find",
-    "fmt",
-    "fold",
-    "grep",
-    "head",
-    "hostname",
-    "join",
-    "link",
-    "ln",
-    "ls",
-    "md5sum",
-    "mkdir",
-    "mktemp",
-    "mv",
-    "nl",
-    "nproc",
-    "numfmt",
-    "od",
-    "paste",
-    "pathchk",
-    "pr",
-    "printenv",
-    "printf",
-    "ptx",
-    "pwd",
-    "readlink",
-    "realpath",
-    "rm",
-    "rmdir",
-    "seq",
-    "sha1sum",
-    "sha224sum",
-    "sha256sum",
-    "sha384sum",
-    "sha512sum",
-    "shuf",
-    "sleep",
-    "sort",
-    "split",
-    "stat",
-    "sum",
-    "tac",
-    "tail",
-    "tee",
-    "test",
-    "touch",
-    "tr",
-    "true",
-    "truncate",
-    "tsort",
-    "unexpand",
-    "uniq",
-    "unlink",
-    "uptime",
-    "wc",
-    "xargs",
-    "yes",
-];
-
-fn materialize_coreutils_aliases(
-    runtime_root: &str,
-    verified_coreutils: &std::path::Path,
-) -> Result<(), String> {
-    let tools_root = std::path::Path::new(runtime_root).join("kite-coreutils");
-    match std::fs::create_dir(&tools_root) {
-        Ok(()) => {}
-        Err(error)
-            if error.kind() == std::io::ErrorKind::AlreadyExists
-                && tools_root.is_dir()
-                && tools_root.join("coreutils.exe").is_file()
-                && COREUTILS_ALIASES
-                    .iter()
-                    .all(|alias| tools_root.join(format!("{alias}.exe")).is_file()) =>
-        {
-            return Ok(());
-        }
-        Err(error) => {
-            return Err(format!(
-                "coreutils_runtime_prepare_failed: cannot create {}: {error}",
-                tools_root.display()
-            ));
-        }
-    }
-    let private_binary = tools_root.join("coreutils.exe");
-    std::fs::copy(verified_coreutils, &private_binary).map_err(|error| {
-        format!(
-            "coreutils_runtime_prepare_failed: cannot copy {}: {error}",
-            private_binary.display()
-        )
-    })?;
-    for alias in COREUTILS_ALIASES {
-        let target = tools_root.join(format!("{alias}.exe"));
-        std::fs::hard_link(&private_binary, &target).map_err(|error| {
-            format!(
-                "coreutils_runtime_prepare_failed: cannot create {}: {error}",
-                target.display()
-            )
-        })?;
-    }
-    Ok(())
 }
 
 #[derive(Clone)]
@@ -913,42 +911,85 @@ const _: fn() = || {
     let _ = std::mem::size_of::<SendHandle>();
 };
 
+fn close_handle_error(handle: HANDLE) -> Option<i32> {
+    unsafe { CloseHandle(handle) }
+        .err()
+        .map(|error| error.code().0)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum DrainState {
+    Eof,
+    ReadFailed,
+    ForwardFailed,
+    TimedOut,
+    Panicked,
+}
+
+struct OutputDrain {
+    bytes: u64,
+    state: DrainState,
+    read_error: Option<i32>,
+}
+
 fn drain_and_forward(
     handle: HANDLE,
     kind: OutboundKind,
     writer: ControlFrameWriter,
-) -> std::thread::JoinHandle<u64> {
+) -> std::thread::JoinHandle<OutputDrain> {
     let wrapped = SendHandle(handle);
     std::thread::spawn(move || {
         // Move the whole Send wrapper into the closure first; a direct
         // `wrapped.0` access would disjoint-capture the HANDLE itself.
         let taken = wrapped;
         let handle = taken.0;
-        let mut total = 0u64;
+        let mut bytes = 0u64;
+        let mut forward_failed = false;
         let mut buffer = [0u8; 8192];
-        unsafe {
-            loop {
-                let mut read = 0u32;
-                let result = windows::Win32::Storage::FileSystem::ReadFile(
+        let frame_type = match kind {
+            OutboundKind::Stdout => "stdout",
+            OutboundKind::Stderr => "stderr",
+        };
+        loop {
+            let mut read = 0u32;
+            if let Err(error) = unsafe {
+                windows::Win32::Storage::FileSystem::ReadFile(
                     handle,
                     Some(&mut buffer),
                     Some(&mut read),
                     None,
-                );
-                if result.is_err() || read == 0 {
-                    break;
+                )
+            } {
+                // An anonymous pipe reaches EOF when its last writer closes.
+                if error.code() == ERROR_BROKEN_PIPE.to_hresult() {
+                    return OutputDrain {
+                        bytes,
+                        state: if forward_failed {
+                            DrainState::ForwardFailed
+                        } else {
+                            DrainState::Eof
+                        },
+                        read_error: None,
+                    };
                 }
+                return OutputDrain {
+                    bytes,
+                    state: DrainState::ReadFailed,
+                    read_error: Some(error.code().0),
+                };
+            }
+            if read == 0 {
+                continue;
+            }
+            bytes += u64::from(read);
+            // Keep draining the child even if its output can no longer be sent.
+            if !forward_failed {
                 let data =
                     base64::engine::general_purpose::STANDARD.encode(&buffer[..read as usize]);
-                total += read as u64;
-                let frame_type = match kind {
-                    OutboundKind::Stdout => "stdout",
-                    OutboundKind::Stderr => "stderr",
-                };
-                let _ = writer.write(frame_type, &OutputPayload { data });
+                forward_failed = writer.write(frame_type, &OutputPayload { data }).is_err();
             }
         }
-        total
     })
 }
 
@@ -957,27 +998,27 @@ fn drain_and_forward(
 /// longer allowed to hold up the control plane: detach the thread, leave its
 /// handle for process-exit cleanup, and deliberately downgrade the receipt.
 /// This avoids relying on cross-thread CloseHandle cancellation semantics.
-fn join_forwarder(
-    forwarder: std::thread::JoinHandle<u64>,
-    _read_handle: HANDLE,
-    label: &str,
-) -> Result<(u64, bool), String> {
+fn join_forwarder(forwarder: std::thread::JoinHandle<OutputDrain>) -> OutputDrain {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
     while !forwarder.is_finished() && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    let forced_closed = !forwarder.is_finished();
-    if forced_closed {
+    if !forwarder.is_finished() {
         // Dropping JoinHandle detaches. The runner exits immediately after
         // emitting an unconfirmed receipt, so Windows closes this process's
         // pipe handles and terminates the detached thread.
         drop(forwarder);
-        return Ok((0, true));
+        return OutputDrain {
+            bytes: 0,
+            state: DrainState::TimedOut,
+            read_error: None,
+        };
     }
-    let bytes = forwarder
-        .join()
-        .map_err(|_| format!("{label} forwarder panicked"))?;
-    Ok((bytes, forced_closed))
+    forwarder.join().unwrap_or(OutputDrain {
+        bytes: 0,
+        state: DrainState::Panicked,
+        read_error: None,
+    })
 }
 
 struct CancelWatcher {
@@ -987,10 +1028,7 @@ struct CancelWatcher {
 }
 
 impl CancelWatcher {
-    fn spawn(
-        cancel_event: HANDLE,
-        invocation_id: String,
-    ) -> Result<Self, String> {
+    fn spawn(cancel_event: HANDLE, invocation_id: String) -> Result<Self, String> {
         let stop = Arc::new(AtomicBool::new(false));
         let thread_stop = Arc::clone(&stop);
         // windows::HANDLE is not Send. Transfer only its stable numeric value;
@@ -1248,6 +1286,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn distinguishes_pipe_eof_from_read_failure() {
+        let (read, write) = create_pipe_pair().unwrap();
+        let writer = ControlFrameWriter::new("pipe-test");
+        let failed = join_forwarder(drain_and_forward(
+            write,
+            OutboundKind::Stdout,
+            writer.clone(),
+        ));
+        assert_eq!(failed.state, DrainState::ReadFailed);
+        assert!(failed.read_error.is_some());
+        assert_eq!(close_handle_error(write), None);
+        let eof = join_forwarder(drain_and_forward(read, OutboundKind::Stdout, writer));
+        assert_eq!(eof.state, DrainState::Eof);
+        assert_eq!(eof.read_error, None);
+        assert_eq!(close_handle_error(read), None);
+    }
+
+    #[test]
     fn approved_network_execution_does_not_install_an_ineffective_filesystem_guard() {
         assert!(!requires_approved_filesystem_guard(NetworkMode::AllowAll));
         assert!(requires_approved_filesystem_guard(NetworkMode::Off));
@@ -1281,29 +1337,6 @@ mod tests {
     }
 
     #[test]
-    fn coreutils_aliases_are_private_hard_links_to_one_copy() {
-        let root = std::env::temp_dir().join(format!("kite-coreutils-test-{}", std::process::id()));
-        std::fs::create_dir(&root).unwrap();
-        let source = root.join("source-coreutils.exe");
-        std::fs::write(&source, b"fixture-coreutils").unwrap();
-        materialize_coreutils_aliases(&root.to_string_lossy(), &source).unwrap();
-        let tools = root.join("kite-coreutils");
-        assert_eq!(
-            std::fs::read(tools.join("coreutils.exe")).unwrap(),
-            b"fixture-coreutils"
-        );
-        assert_eq!(
-            std::fs::read(tools.join("cat.exe")).unwrap(),
-            b"fixture-coreutils"
-        );
-        assert_eq!(
-            std::fs::read(tools.join("sleep.exe")).unwrap(),
-            b"fixture-coreutils"
-        );
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
     fn network_authorized_environment_preserves_profile_paths_and_overlays_request_values() {
         let mut profile = std::collections::BTreeMap::new();
         profile.insert(
@@ -1331,5 +1364,4 @@ mod tests {
         assert!(text.contains("USERPROFILE=C:\\Users\\CurrentUser\0"));
         assert!(block.ends_with(&[0, 0]));
     }
-
 }

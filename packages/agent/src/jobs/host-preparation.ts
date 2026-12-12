@@ -1,0 +1,275 @@
+import { createHash } from 'node:crypto';
+import { chmodSync, existsSync, lstatSync, mkdtempSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
+import type { JobContext } from '../extensions';
+import type { PreparedMacosShellLaunch } from './confined-preparation';
+import { launchIdentity, removeRuntimeTemp, verifyLaunchIdentities } from './launch-identity';
+import { captureProtectedFiles } from './protected-files';
+import { captureReadOnlySource } from './read-only-source';
+import { SEATBELT_BASE_POLICY } from './seatbelt';
+import {
+  type HostShellExecutionScope,
+  type HostShellExecutionScopeResolver,
+  resolveHostShellExecutionScope,
+} from './shell-scope';
+
+export interface MacosHostPaths {
+  readonly cwd: string;
+  readonly workspaceRoot?: string;
+  /** Fixed trusted worker grant, identity-bound before launch. */
+  readonly additionalWritableRoots?: readonly string[];
+  /** Exact original Profile Skill tree selected by the trusted verifier after source revalidation. */
+  readonly readOnlySourceRoot?: string;
+  readonly controlBase: string;
+  readonly macosGui?: true;
+  readonly protectedRoots: readonly string[];
+  readonly protectedFiles?: readonly string[];
+  readonly readonlyAssets?: readonly string[];
+  readonly runtimeReadOnlyRoots?: readonly string[];
+  readonly temporaryRoot?: string;
+  readonly trustedExecutables?: readonly string[];
+  /** Trusted host selection from the actual dispatched authorization, never command JSON. */
+  readonly executionScope?: HostShellExecutionScope | HostShellExecutionScopeResolver;
+  readonly filesystemScope:
+    | 'workspace_write'
+    | 'full_access'
+    | ((context: JobContext) => 'workspace_write' | 'full_access');
+}
+const quote = (path: string) => `"${path.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
+const subpath = (path: string) => `(subpath ${quote(path)})`;
+const literal = (path: string) => `(literal ${quote(path)})`;
+const within = (root: string, path: string) => {
+  const value = relative(root, path);
+  return !isAbsolute(value) && value !== '..' && !value.startsWith(`..${sep}`);
+};
+function ancestors(path: string) {
+  const result: string[] = [];
+  for (let current = path; ; current = dirname(current)) {
+    result.push(current);
+    if (dirname(current) === current) return result;
+  }
+}
+
+export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readonly string[]) {
+  if (process.platform !== 'darwin') throw Error('host_shell_platform_unsupported');
+  if (
+    [
+      options.protectedRoots,
+      options.additionalWritableRoots ?? [],
+      options.protectedFiles ?? [],
+      options.readonlyAssets ?? [],
+      options.runtimeReadOnlyRoots ?? [],
+    ].some((paths) => paths.length > 128)
+  )
+    throw Error('host_shell_paths_invalid');
+  const cwd = launchIdentity(options.cwd);
+  const workspace = launchIdentity(options.workspaceRoot ?? options.cwd);
+  const writable = (options.additionalWritableRoots ?? []).map((path) => launchIdentity(path));
+  const control = launchIdentity(options.controlBase);
+  const protectedRoots = [...new Set(options.protectedRoots)].map((path) => launchIdentity(path));
+  const tempBase = launchIdentity(options.temporaryRoot ?? tmpdir());
+  const privateFiles = captureProtectedFiles(options.protectedFiles ?? []);
+  const sourceProjection = captureReadOnlySource({
+    cwd,
+    workspace,
+    control,
+    protectedRoots,
+    readOnlySourceRoot: options.readOnlySourceRoot,
+  });
+  if (
+    protectedRoots.some(
+      (root) =>
+        [workspace, ...writable].some((directory) => within(root.canonical, directory.canonical)) ||
+        (within(root.canonical, cwd.canonical) && !sourceProjection),
+    )
+  )
+    throw Error('host_shell_workspace_protected');
+  const readonly = (options.runtimeReadOnlyRoots ?? []).map((path) => launchIdentity(path));
+  const assets = [
+    ...new Set([...binaries, '/usr/bin/sandbox-exec', ...(options.readonlyAssets ?? [])]),
+  ].map((path) => launchIdentity(path, !lstatSync(realpathSync.native(path)).isDirectory()));
+  // Trusted executables remain identity-bound. Only explicit host limits deny
+  // writes to their paths; ordinary Full does not seal their parent directories.
+  const readonlyAssetPaths = new Set(
+    (options.readonlyAssets ?? []).map((path) => realpathSync.native(path)),
+  );
+  const readonlyAssets = assets.filter((asset) => readonlyAssetPaths.has(asset.canonical));
+  const bindings = [
+    cwd,
+    workspace,
+    ...writable,
+    control,
+    tempBase,
+    ...protectedRoots,
+    ...readonly,
+    ...assets,
+    ...privateFiles.files.map((file) => file.parent),
+    ...(sourceProjection ? [sourceProjection.source, ...sourceProjection.ancestors] : []),
+  ];
+  if (bindings.length > 190) throw Error('host_shell_paths_invalid');
+  // A protected child can live inside the Workspace. Protect its actual ancestor
+  // identities from rename/unlink as well, without denying writes to siblings.
+  const renameProtected = [
+    ...new Set(
+      [
+        ...protectedRoots,
+        ...readonly,
+        ...readonlyAssets,
+        ...(sourceProjection ? [sourceProjection.source] : []),
+      ]
+        .flatMap((fact) =>
+          ancestors(fact.digest === null ? fact.canonical : dirname(fact.canonical)),
+        )
+        .concat(privateFiles.deniedPaths.flatMap((path) => ancestors(dirname(path)))),
+    ),
+  ];
+  const system = [
+    '/System',
+    '/bin',
+    '/sbin',
+    '/usr/bin',
+    '/usr/sbin',
+    '/usr/lib',
+    '/usr/libexec',
+    '/Library/Developer',
+    '/Applications/Xcode.app',
+    '/opt/homebrew/bin',
+    '/opt/homebrew/sbin',
+    '/opt/homebrew/Cellar',
+    '/opt/homebrew/opt',
+    '/opt/homebrew/lib',
+    '/opt/local/bin',
+    '/opt/local/sbin',
+    '/opt/local/lib',
+  ]
+    .filter(existsSync)
+    .map((path) => realpathSync.native(path));
+  return (command: string, shell: string, context: JobContext): PreparedMacosShellLaunch => {
+    verifyLaunchIdentities(bindings);
+    privateFiles.verify();
+    const scope = resolveHostShellExecutionScope(
+      options.executionScope,
+      options.filesystemScope,
+      context,
+    );
+    const filesystem = scope.filesystem;
+    if (
+      scope.gui &&
+      (options.macosGui !== true ||
+        !context.dispatchAuthorization?.directApproval ||
+        protectedRoots.length ||
+        privateFiles.deniedPaths.length ||
+        writable.length ||
+        sourceProjection)
+    )
+      throw Error('macos_gui_shell_unavailable');
+    const temp = realpathSync.native(mkdtempSync(join(tempBase.canonical, 'kite-host-job-')));
+    chmodSync(temp, 0o700);
+    const runtimeTemp = launchIdentity(temp);
+    // A persistent staging base may already be inside the Workspace. Only the
+    // freshly allocated child is writable/owned; never accept a Workspace ancestor.
+    if (within(temp, workspace.canonical)) throw Error('shell_runtime_temp_overlaps_workspace');
+    const cleanup = () => removeRuntimeTemp(runtimeTemp);
+    try {
+      if (scope.gui)
+        return {
+          executable: realpathSync.native(shell),
+          argv: ['-c', command],
+          cwd: cwd.canonical,
+          temp,
+          identities: [...bindings, runtimeTemp],
+          runtimeTemp,
+          preserveHostHome: true,
+          hostScope: scope,
+          cleanup,
+        };
+      const assetFilters = assets.map((asset) =>
+        asset.digest === null ? subpath(asset.canonical) : literal(asset.canonical),
+      );
+      const readonlyFilters = [
+        ...readonlyAssets.map((asset) =>
+          asset.digest === null ? subpath(asset.canonical) : literal(asset.canonical),
+        ),
+        ...readonly.map((root) => subpath(root.canonical)),
+        ...(sourceProjection ? [subpath(sourceProjection.source.canonical)] : []),
+      ];
+      // Denies retain precedence. Only this original tree and exact ancestor
+      // metadata escape the private read deny; ancestors still cannot be listed.
+      const sourceAncestors =
+        sourceProjection?.ancestors
+          .filter((ancestor) =>
+            protectedRoots.some((root) => within(root.canonical, ancestor.canonical)),
+          )
+          .map((ancestor) => literal(ancestor.canonical)) ?? [];
+      const privateReadFilters = protectedRoots.map((root) =>
+        sourceProjection && within(root.canonical, sourceProjection.source.canonical)
+          ? `(require-all ${subpath(root.canonical)} (require-not (require-any ${subpath(sourceProjection.source.canonical)} ${sourceAncestors.join(' ')})))`
+          : subpath(root.canonical),
+      );
+      const privateFileFilters = privateFiles.deniedPaths.map(subpath);
+      const profile = [
+        SEATBELT_BASE_POLICY.replace('(deny process-fork)', '(allow process-fork)'),
+        '(allow file-read* file-read-metadata)',
+        filesystem === 'full_access'
+          ? '(allow file-map-executable)'
+          : `(allow file-map-executable ${[workspace.canonical, ...system, ...readonly.map((root) => root.canonical)].map(subpath).join(' ')} ${assetFilters.join(' ')})`,
+        filesystem === 'full_access'
+          ? '(allow file-write* file-write-create file-write-unlink file-ioctl)'
+          : `(allow file-write* file-write-create file-write-unlink file-ioctl ${[workspace.canonical, ...writable.map((root) => root.canonical), temp].map(subpath).join(' ')})`,
+        ...(readonlyFilters.length
+          ? [
+              `(deny file-write* file-write-create file-write-unlink file-ioctl ${readonlyFilters.join(' ')})`,
+            ]
+          : []),
+        ...(privateReadFilters.length
+          ? [`(deny file-read* file-read-metadata ${privateReadFilters.join(' ')})`]
+          : []),
+        ...(privateFileFilters.length
+          ? [
+              `(deny file-read* file-read-metadata process-exec file-map-executable file-write* file-write-create file-write-unlink file-ioctl ${privateFileFilters.join(' ')})`,
+            ]
+          : []),
+        // A child cannot redirect a missing private parent before credentials appear.
+        ...(privateFiles.missingParents.length
+          ? [`(deny file-write-create ${privateFiles.missingParents.map(literal).join(' ')})`]
+          : []),
+        ...(sourceAncestors.length
+          ? [`(deny file-read-data file-read-xattr ${sourceAncestors.join(' ')})`]
+          : []),
+        ...(protectedRoots.length
+          ? [
+              `(deny process-exec file-map-executable file-write* file-write-create file-write-unlink file-ioctl ${protectedRoots.map((root) => subpath(root.canonical)).join(' ')})`,
+            ]
+          : []),
+        ...(renameProtected.length
+          ? [`(deny file-write-unlink ${renameProtected.map(literal).join(' ')})`]
+          : []),
+        `(deny process-exec file-map-executable ${subpath(temp)})`,
+        scope.network === 'internet' ? '(allow network*)' : '(deny network*)',
+        ...(filesystem === 'full_access'
+          ? []
+          : [
+              '(deny network-bind (local unix-socket))',
+              '(deny network-outbound (remote unix-socket))',
+            ]),
+      ].join('\n');
+      if (Buffer.byteLength(profile) > 128 * 1024) throw Error('host_shell_profile_too_large');
+      return {
+        executable: '/usr/bin/sandbox-exec',
+        argv: ['-p', profile, realpathSync.native(shell), '-c', command],
+        cwd: cwd.canonical,
+        temp,
+        identities: [...bindings, runtimeTemp],
+        runtimeTemp,
+        profileDigest: createHash('sha256').update(profile).digest('hex'),
+        preserveHostHome: true,
+        hostScope: scope,
+        cleanup,
+      };
+    } catch (error) {
+      cleanup();
+      throw error;
+    }
+  };
+}

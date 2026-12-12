@@ -1,0 +1,166 @@
+import {
+  ArrowLeft01Icon,
+  ArrowRight01Icon,
+  CursorPointer01Icon,
+  Shield01Icon,
+} from '@hugeicons/core-free-icons';
+import { HugeiconsIcon } from '@hugeicons/react';
+import {
+  AnchorIcon,
+  BellIcon,
+  CameraIcon,
+  CloudIcon,
+  DiamondIcon,
+  FlagIcon,
+  FlowerIcon,
+  GiftIcon,
+  KeyIcon,
+  LeafIcon,
+  LightningIcon,
+  MoonIcon,
+  MusicNoteIcon,
+  StarIcon,
+  SunIcon,
+  UmbrellaIcon,
+} from '@phosphor-icons/react';
+import { createContext, useContext } from 'react';
+import { Button } from './ui';
+
+const childIcons = [
+  FlowerIcon,
+  StarIcon,
+  DiamondIcon,
+  SunIcon,
+  MoonIcon,
+  LeafIcon,
+  CloudIcon,
+  LightningIcon,
+  MusicNoteIcon,
+  FlagIcon,
+  AnchorIcon,
+  KeyIcon,
+  BellIcon,
+  UmbrellaIcon,
+  GiftIcon,
+  CameraIcon,
+];
+const childColorCount = 10;
+
+/** Verified zero-based child order. A missing entry waits for the host directory. */
+export const ChildAgentIconSlotsContext = createContext<ReadonlyMap<string, number> | null>(null);
+
+export function childAgentAppearance(identity: string, slot?: number) {
+  if (slot !== undefined) return { icon: slot, color: slot % childColorCount };
+  // A standalone view may only have the child's stable identity.
+  let hash = 2166136261;
+  for (const character of identity) hash = Math.imul(hash ^ character.charCodeAt(0), 16777619);
+  return { icon: (hash >>> 0) % childIcons.length, color: (hash >>> 8) % childColorCount };
+}
+
+export function useChildAgentAppearance(identity?: string) {
+  const slots = useContext(ChildAgentIconSlotsContext);
+  if (!identity) return undefined;
+  const slot = slots?.get(identity);
+  if (slots && slot === undefined) return undefined;
+  return childAgentAppearance(identity, slot);
+}
+
+/** Shared stable child identity decoration; presentation only. */
+export function ChildAgentIcon({
+  identity,
+  neutral = false,
+}: {
+  identity?: string;
+  neutral?: boolean;
+}) {
+  const appearance = useChildAgentAppearance(identity);
+  const Icon = appearance ? childIcons[appearance.icon] : identity ? undefined : FlowerIcon;
+  const numbered = !!appearance && !Icon;
+  const placeholder = !!identity && !appearance;
+  return (
+    <span
+      className={
+        numbered || placeholder
+          ? 'approval-child-icon child-agent-icon-slot'
+          : 'approval-child-icon'
+      }
+      data-child-icon={appearance?.icon}
+      data-child-color={appearance?.color}
+      data-neutral={neutral || undefined}
+      aria-hidden="true"
+    >
+      {Icon ? (
+        <Icon size="var(--ui-icon-size, 14px)" weight="regular" aria-hidden="true" />
+      ) : (
+        numbered && appearance.icon + 1
+      )}
+    </span>
+  );
+}
+
+export interface ApprovalHeaderProps {
+  title?: string;
+  child?: { identity: string; name: string };
+  scopeLabel?: string;
+  application?: { name?: string; purpose?: string };
+  index?: number;
+  count?: number;
+  onPrevious?: () => void;
+  onNext?: () => void;
+}
+
+export function ApprovalHeader({
+  title = '需要批准',
+  child,
+  scopeLabel,
+  application,
+  index = 0,
+  count = 1,
+  onPrevious,
+  onNext,
+}: ApprovalHeaderProps) {
+  return (
+    <header className="approval-heading">
+      <div className="approval-heading-label">
+        <HugeiconsIcon icon={Shield01Icon} aria-hidden="true" />
+        <strong>{title}</strong>
+        {child && (
+          <span className="approval-child" title={child.name}>
+            <ChildAgentIcon identity={child.identity} />
+            <span className="approval-child-name">{child.name}</span>
+          </span>
+        )}
+        {scopeLabel && <span className="approval-child-name">{scopeLabel}</span>}
+      </div>
+      {(application || count > 1) && (
+        <div className="approval-heading-end">
+          {application && (
+            <span className="approval-application">
+              <HugeiconsIcon icon={CursorPointer01Icon} aria-hidden="true" />
+              <span className="approval-application-action">
+                {application.name ? '请求操作' : '图形执行'}
+              </span>
+              {application.name && <bdi>{application.name}</bdi>}
+              {application.purpose && (
+                <span className="approval-application-purpose">{application.purpose}</span>
+              )}
+            </span>
+          )}
+          {count > 1 && (
+            <nav className="approval-pager" aria-label="切换审批">
+              <Button variant="ghost" size="icon-xs" aria-label="上一项审批" onClick={onPrevious}>
+                <HugeiconsIcon icon={ArrowLeft01Icon} />
+              </Button>
+              <span aria-live="polite">
+                {index + 1}/{count}
+              </span>
+              <Button variant="ghost" size="icon-xs" aria-label="下一项审批" onClick={onNext}>
+                <HugeiconsIcon icon={ArrowRight01Icon} />
+              </Button>
+            </nav>
+          )}
+        </div>
+      )}
+    </header>
+  );
+}

@@ -1,0 +1,114 @@
+name: Desktop Beta Candidate (internal, unsigned)
+
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    # The selected main revision is frozen by the dispatch event. No arbitrary ref or fork input.
+    if: github.ref == 'refs/heads/main'
+    name: Package ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            target: windows-x64
+            platform: win32
+            arch: x64
+            installer: KiteDesktopSetup.exe
+          - os: macos-15
+            target: macos-arm64
+            platform: darwin
+            arch: arm64
+            installer: KiteDesktop-arm64.dmg
+    env:
+      EXPECTED_COMMIT: ${{ github.sha }}
+      EXPECTED_PLATFORM: ${{ matrix.platform }}
+      EXPECTED_ARCH: ${{ matrix.arch }}
+      INSTALLER: ${{ matrix.installer }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Record exact source and runner
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
+          test -z "$(git status --porcelain)"
+          mkdir -p dist/unified-evidence
+          printf 'commit=%s\nrunner_os=%s\nrunner_arch=%s\n' "$EXPECTED_COMMIT" "$RUNNER_OS" "$RUNNER_ARCH" > dist/unified-evidence/desktop-beta-source.txt
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.4
+      - name: Confirm build host matches the target
+        run: bun -e 'if (process.platform !== process.env.EXPECTED_PLATFORM || process.arch !== process.env.EXPECTED_ARCH) throw Error("desktop_beta_host_mismatch")'
+      - name: Prepare Windows x64 native compiler
+        if: runner.os == 'Windows'
+        run: bun run scripts/release/prepare-windows-native-ci.ts
+      - run: bun install --frozen-lockfile
+      - name: Install the locked Electron binary for this host
+        run: node apps/desktop/node_modules/electron/install.js
+      - name: Build the desktop Setup EXE
+        if: runner.os == 'Windows'
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-beta-package.log "{0}"
+        run: bun run release:windows-setup --directory dist/desktop-beta-candidate
+      - name: Build the internal DMG without Developer ID or notarization
+        if: runner.os == 'macOS'
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-beta-package.log "{0}"
+        run: bun run release:macos-dmg --directory dist/desktop-beta-candidate
+      - name: Verify installer checksum and write candidate identity
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          bun -e '
+            import { createHash } from "node:crypto";
+            import { createReadStream, lstatSync, readFileSync, writeFileSync } from "node:fs";
+            const installer = process.env.INSTALLER;
+            const path = "dist/desktop-beta-candidate/" + installer;
+            const stat = lstatSync(path);
+            if (!stat.isFile() || stat.size <= 0) throw Error("desktop_beta_installer_missing");
+            const hash = createHash("sha256");
+            for await (const chunk of createReadStream(path)) hash.update(chunk);
+            const sha256 = hash.digest("hex");
+            if (readFileSync(path + ".sha256", "utf8").trim() !== sha256 + "  " + installer)
+              throw Error("desktop_beta_checksum_mismatch");
+            const identity = {
+              commit: process.env.EXPECTED_COMMIT,
+              platform: process.platform,
+              arch: process.arch,
+              installer,
+              size: stat.size,
+              sha256,
+              releaseSigned: false,
+              notarized: false,
+              installationVerified: false
+            };
+            writeFileSync("dist/desktop-beta-candidate/candidate.json", JSON.stringify(identity, null, 2) + "\n", { flag: "wx" });
+          '
+          echo 'Internal artifact only. For release signing and exact-package acceptance, see apps/desktop/docs/native-release.md.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the checked internal installer
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: desktop-beta-internal-${{ matrix.target }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            dist/desktop-beta-candidate/${{ matrix.installer }}
+            dist/desktop-beta-candidate/${{ matrix.installer }}.sha256
+            dist/desktop-beta-candidate/candidate.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Preserve package diagnostics
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: desktop-beta-evidence-${{ matrix.target }}-${{ github.run_attempt }}
+          path: dist/unified-evidence/desktop-beta-*
+          if-no-files-found: warn
+          retention-days: 7

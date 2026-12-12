@@ -1,0 +1,46 @@
+{
+  "name": "@kite-ai/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.tsx"
+  },
+  "scripts": {
+    "build": "bun build ./src/index.tsx --target=browser --packages=external --outdir=dist",
+    "build:native": "bun run scripts/build-native.ts",
+    "typecheck": "bun check -p tsconfig.json",
+    "test": "bun test ./test"
+  },
+  "dependencies": {
+    "@aiden0z/pptx-renderer": "1.4.0",
+    "@kite-ai/agent": "workspace:*",
+    "@kite-ai/client": "workspace:*",
+    "@kite-ai/service": "workspace:*",
+    "@kite-ai/trajectory": "workspace:*",
+    "@kite-ai/ui": "workspace:*",
+    "@tanstack/react-virtual": "3.14.26",
+    "docx-preview": "0.4.1",
+    "exceljs": "4.4.0",
+    "jszip": "3.10.1",
+    "libheif-js": "1.23.5",
+    "react-dom": "19.2.7",
+    "shadcn": "4.21.0",
+    "sharp": "0.35.5",
+    "ssf": "0.11.2"
+  },
+  "peerDependencies": {
+    "react": "^19"
+  },
+  "devDependencies": {
+    "electron": "44.3.0",
+    "playwright": "1.63.0",
+    "react": "^19.2.6",
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
+    "vite": "7.3.6",
+    "@vitejs/plugin-react": "5.2.0",
+    "@tailwindcss/vite": "4.3.3",
+    "tailwindcss": "4.3.3"
+  }
+}

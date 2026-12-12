@@ -2,14 +2,27 @@
 
 状态：active
 
-读取时机：修改 MCP discovery、动态工具绑定、transport、credential、MCP policy、Tool/Resource 调用或结果归一化时。
+读取时机：修改当前MCP目录、动态Tool/Task最终wire、transport、credential或未知结果边界时；旧provider治理合同仅作历史核对。
 
-验证：`bun test apps/kite-service/test/mcp.test.ts tests/integration/mcp-manager.test.ts tests/integration/mcp-stdio-transport.test.ts packages/builtin-runtime/test/mcp-transport-boundary-concurrency.test.ts packages/builtin-runtime/test/mcp-credential-broker.test.ts apps/kite-service/test/mcp/write-admission.test.ts packages/builtin-runtime/test/mcp/write-dispatch-governance.test.ts apps/kite-service/test/isolated/runtime/tool-controller.test.ts tests/tui-system/scenarios/mcp-management-readonly.test.ts`、`bun run test:mcp:live`、`bun run typecheck`、`bun run check:core-boundary`。
+验证：`bun run typecheck`、`bun run check:core-boundary`、`bun run check:runtime-packages`、`bun run check:unified-api`与当前根默认测试；具体MCP/Service/Caller实际断言和平台范围沿对应owner及[当前进度](../plans/unified-agent-refactor-v1-progress.md)核对。
 
-相关：ADR-0127、ADR-0131、`mcp-control-plane.md`、`mcp-authentication.md`、`mcp-project-approval.md`。
+相关：[Agent Note 0127](../../.agents/notes/implemented/simplification/2026-08-23-remove-rav1-speculative-authority.md)、[Agent Note 0131](../../.agents/notes/implemented/simplification/2026-08-24-whole-workspace-sandbox-admission.md)、`mcp-control-plane.md`、`mcp-authentication.md`、`mcp-project-approval.md`。
 
-MCP native keyring 与 LangChain live smoke 使用正式 CI 基线 Bun `1.4.0`，不得与 Required CI
-形成第二套 Bun 基线。
+[MCP 协议与认证作业](../../.github/workflows/mcp-conformance.yml)沿用 Bun `1.4.4`。运行 `bun run test:mcp:conformance` 时，本机两个 Streamable HTTP 端点、固定模型和隔离 Store 产生可检查的目录、工具结果、错误及重连证据。作业另运行 stdio／HTTP、资源／提示、Bearer 与 OAuth 测试，使用原生 keyring 的验证仍由独立系统作业负责。详见[验证矩阵](../../tests/agent-ci-coverage.md)。
+
+2026-10-26 已按用户要求删除除 `apps/kite-cli` 外的旧架构模块。当前实现由[现行 workspace 边界](unified-agent-boundary.md)及各现行 owner 定义；本文指向删除前固定 revision 的源码、旧模块机制和旧测试仅供历史追溯，不再是可运行入口。仍适用的授权、未知结果、恢复、数据保护与发布资格约束继续生效，删除源码不表示这些门禁已经通过。
+
+## 当前通用 Agent 边界
+
+正式/default/CI已使用八workspace通用Agent与Service。当前MCP生命周期、原catalogue、Source、强制重连与最终wire准入由[Agent MCP owner](../../packages/agent/src/mcp/README.md)承担，可信来源/transport装配归[Service](../../apps/service/README.md)，共享TUI与薄Caller分别归[UI](../../packages/ui/src/tui/README.md)和[CLI](../../apps/cli/README.md)。原Query不恢复transport或许可，独立Action/Job沿同一Execution；恢复与发布不变量见[当前跨包合同](mcp-config-management.md#强制重连的来源发布与恢复边界)。
+
+Windows stdio 源码沿同一 Source／SQL connection Job／最终 wire 准入，独立 guardian 使用创建前归属的原 Job 和 process HANDLE。closed v3 只描述原 Job 成员、FILETIME、root wait、空树、guardian 实际 reap 与原观察 HANDLE 关闭；旧 Darwin v1／v2 严格合同保持，冷读取不创建 HANDLE。它不借用旧 Host／Rust carrier，不授 Shell filesystem／network ceiling，不证明外部 broker 工作或远端 Tool 停止。当前实现与验收范围归[MCP owner](../../packages/agent/src/mcp/README.md#windows-stdio-所属-job)，实际 Windows 资格仍待验证。
+
+Linux stdio 同一 caller 已接原 PID namespace／direct-exec 源码，MCP 保原 command／args／cwd／env、文件／设备与网络；独立 fd3 控制及 fd4 有界配置不进入业务 argv。实际 stdin 入队前在 ready await 后同步复核原来源和 signal；取消控制不排在业务写后，写失败仍失败，停止由原 wait／ECHILD／pidfd死亡／wrapper exit-close／EOF／全部 FD 关闭合取裁决。closed v4 纯读原六身份和 namespace receipt，保旧版本严格分支；Linux 资产关闭 unknown 阻正常 Profile／Store／candidate 释放。完整合同与本机／待验范围归[MCP owner](../../packages/agent/src/mcp/README.md#linux-stdio-所属-namespace)，不能由源码或 macOS 邻接宣布 Linux 原生、资源或阶段资格。
+
+下列Manager/Supervisor/provider/control snapshot名称与旧workspace路径记录历史装配和仍需核对的理由，不能作为当前owner、正式运行或测试调度入口。认证、旧policy替代、远端取消、持续Soak与三平台尚有未闭合范围，按[总体进度](../plans/unified-agent-refactor-v1-progress.md)核对，不从旧Note implemented状态推定新功能已交付。
+
+macOS 正式 stdio 的启动准备现沿[共享 platform owner](../../packages/agent/src/platform/README.md#shell-guardian-与-macos-confinement)核原控制关闭、bootstrap attempt 与准确标签撤销，保原首次错误；未知清理不成为 ended，RPC取消仍只取消原请求，准确 owned stop 才结束连接。原完整连接／Tool／取消／正常退出和维护后 cold 原结果的本机证据归[本轮进度](../plans/unified-agent-refactor-v1-progress.md#2026-10-11macos-mcp-stdio-完整连接与正常退出)，不扩 Windows／Linux 或整体阶段资格。
 
 ## 唯一 owner 与 binding
 
@@ -31,7 +44,7 @@ HTTP Tool dispatch 对最终 arguments 只执行一次深冻结 JSON-safe bounde
 
 Builtin Manager 不导入 `StdioClientTransport`、`cross-spawn`，也不展开 `process.env`。它只把 exact server/revision/command/args/cwd 与显式 safe env 交给 `McpStdioProcessPort`；Host-owned wrapper 是唯一 spawn owner。Production composition 未提供合格 process port 时 local stdio fail closed，spawn=0。
 
-Host wrapper 先验证 strict `RuntimeControlFrame`，再启动 exact MCP child；ready/terminal control frame 绑定 domain、peer、invocation 与 monotonic sequence。control channel 不包含 secret/HMAC/bootstrap key，也不传给实际 child。JSON-RPC line/read/write/backpressure 都有固定 bounds；wrong peer/invocation、replay、unknown/truncated/oversized、child pre-ready exit 或 cleanup unknown 都 fail closed。
+Host wrapper 先验证 strict `RuntimeControlFrame`，再启动 exact MCP child；ready/terminal control frame 绑定 domain、peer、invocation 与 monotonic sequence。control channel 不包含 secret/HMAC/bootstrap key，也不传给实际 child。公开 JSON-RPC 数据不设固定单行或累计字节额度，分段解析先拆帧再处理，连续传输通过 consumer／stdin 背压等待。私有 control frame 仍有单帧格式／解析边界；wrong peer/invocation、replay、unknown/truncated/oversized control frame、child pre-ready exit 或 cleanup unknown 都 fail closed。背压不删除或裁短已接受的 MCP 内容。
 
 command、path-like argv 与 cwd 在 Host port 前经过 protected-path/effective Workspace 检查。canonical Workspace
 member 无论名称是否为 `.git`、`.env` 或 Agent/MCP 配置都允许进入后续 process/surface gate；Workspace 外
@@ -51,7 +64,7 @@ Project MCP declaration 在 transport construction 前通过 Workspace/source/na
 
 MCP protocol result 被归一化为 `@kite-ai/runtime-contract` 的唯一 JSON-safe `CapabilityResult`。每个真实 Tool attempt 在协议请求前 durable ack；已知 terminal 写入 private Capability Artifact，并与 Tool terminal 原子提交。write/unknown effect 在 dispatch 后缺可信 terminal 时保持 `execution_unknown`，不因 SDK/provider error 自动重放。Safe-read retry 仍要求新的 Runtime attempt acknowledgement。
 
-`McpSupervisor` 是唯一 App-facing control plane；Runtime 只依赖 `McpRuntimeProvider`，TUI 只依赖 App controller 和 immutable control snapshot。Generation token 阻止 late connect/discovery/list-changed 恢复旧能力。Provider action/required-provider admission 使用持久 Runtime interaction；waiver 只释放当前 admission，不创造 descriptor、binding 或 availability。
+`McpSupervisor` 是唯一 App-facing control plane；Runtime 只依赖 `McpRuntimeProvider`，TUI 只依赖 App controller 和 immutable control snapshot。Generation token 阻止 late connect/discovery/list-changed 恢复旧能力。实际 Provider action 使用持久 Runtime interaction；模型前不再产生 required-provider 全局准入。历史 admission 记录只在已授权的继续入口按来源与执行证据处理，不能写用户 waiver 或创造 descriptor、binding、availability。
 
 ## 禁止事项
 

@@ -5,20 +5,44 @@
 读取时机：修改 `ExecutionBoundary`、production composition root、sandbox capability
 projection、release-controlled execution policy 或对应 feature flag 时。
 
-验证：`bun test apps/kite-service/test/isolated/sandbox/execution-boundary.test.ts apps/kite-service/test/sandbox/network-boundary.test.ts
+验证：`bun run check:pre-release-architecture`、`bun test packages/agent/test/isolated/files/files.test.ts packages/agent/test/isolated/jobs/confined-shell.test.ts tests/isolated/unified-agent/native-runtime-protection.test.ts tests/isolated/unified-agent/unified-platform.test.ts`、`bun run typecheck`；对应owner与平台范围见[当前边界](unified-agent-boundary.md)。
+
+2026-10-26 已按用户要求删除除 `apps/kite-cli` 外的旧架构模块。当前实现由[现行 workspace 边界](unified-agent-boundary.md)及各现行 owner 定义；本文指向删除前固定 revision 的源码、旧模块机制和旧测试仅供历史追溯，不再是可运行入口。仍适用的授权、未知结果、恢复、数据保护与发布资格约束继续生效，删除源码不表示这些门禁已经通过。
+
+## 当前 V1.3 边界
+
+新正式/default/CI经八workspace的公共Runtime/Client/Store，旧`ExecutionBoundary`、State/Host writer和carrier不再被调度。原计划保留普通权限、取消/no-replay和实际资源责任，退役旧预算/State证明链；不能从旧实现推导当前新运行前提。
+
+当前 macOS 默认 ProcessService 装配宿主 Shell，保宿主工具链、HOME 和广泛读取；普通 Tool/Job 分别授权。正式 Shell 默认 Workspace 写/无网络，请求明确的外部写或联网后经三策略授权。Job.start 的独立 filesystem/network 范围仅来自最终 markDispatching 接受的根/子 Agent 快照，父子逐维取更窄值；Full 也先执行固定危险拒绝。实际 Profile/coordination 拒读写映射、runtimeAssets/解析资产只读及保护祖先 unlink 拒绝保持；network=none 拒绝 IP/Unix，Workspace+Internet 仍拒 Unix bind/outbound，temp native exec/map 拒绝。未知脚本只在实际批准范围执行，不因失败扩权重放。完整路径和边界归[Jobs owner](../../packages/agent/src/jobs/README.md#默认-macos-宿主-shell)，调用者及审核归[Service owner](../../apps/service/README.md#默认-shell-装配)。
+
+默认 guardian 的新独占 launchd resource coalition 覆盖 fork/exec/setsid/orphan 后代；原 pidversion audit-token 信号、原 guardian/内核 count=1、原根退出和准确回收共同证明全树停止。注册撤销本身不作停止证明，失联或不确定保持 unknown。真实输出/终态仍通过原 Job Store 持久化，冷 GET 不重建旧 handle、不重放。Files 保原 scope/read-set 与完整 Terminal/Native outer/inner 资产保护；附件完整读取不授副作用权限，坏身份、来源/控制漂移和 unknown 不能换 ID 绕过。
+
+桌面图形 Shell 在原 Job 获得对应模式的直接批准后，以当前 macOS 用户身份启动于该用户的 Aqua launchd 域，使用宿主桌面、文件与网络权限。父子进程的原 coalition 和停止证据照常核验。经系统服务独立启动的应用不属于原 Job 的进程树。普通 Seatbelt 路径的文件、网络、临时目录及保护约束不因图形执行而扩大。 [授权契约](authorization.md) · [Jobs owner](../../packages/agent/src/jobs/README.md#默认-macos-宿主-shell)
+
+Linux 默认 Service 与调用 Shell 的 Task 接入[原 PID namespace 后端](../../packages/agent/src/jobs/README.md#linux-宿主与严格补偿源码)。最终权限仍绑定原 Workspace；只读资产、dataRoot／coordination 遮蔽、进程树所有权和关闭未知继续按原合同执行。Skill Workflow 执行、verifier 与声明补偿调用链已退役，旧低层隔离工厂不构成新的模型工具入口。
+
+原 Profile Skill verifier 的准确来源投影及历史 native 验证保留为旧机制证据；当前普通 Skill 只有知识读取，不执行验证或补偿代码。普通 Shell 没有该来源例外，显式 POSIX 与固定 confined 工厂分别保各自合同。
+
+Windows 的普通 Shell Job 支持受限 Git Bash、Windows PowerShell 5.1 和已核实的本机 PowerShell 7。权限及令牌范围见 [Windows active](windows-shell-sandbox.md)。Linux 实机与 installed 资格沿原证据范围。各平台运行、资源指标及正式发行资格分别核验。
+
+[执行边界作业](../../.github/workflows/execution-boundary-conformance.yml)在各支持主机执行负例并归档日志；[平台作业](../../.github/workflows/platform-capability-probe.yml)对源码树外运行的候选归档诊断，手动触发额外执行 formal 核验。发布候选在每次运行中保留完整 formal 门禁。当前宿主开放范围由上述实现和运行证据界定；下文保历史投影、威胁模型及仍适用的安全约束，未知/未完成范围继续拒绝。
+
+## 历史实现与仍适用的安全约束
+
+旧实现验证：`bun test apps/kite-service/test/isolated/sandbox/execution-boundary.test.ts apps/kite-service/test/sandbox/network-boundary.test.ts
 apps/kite-service/test/sandbox/network-boundary-concurrency.test.ts apps/kite-service/test/isolated/runtime/tool-controller.test.ts
 apps/kite-service/test/config/features.test.ts apps/kite-service/test/sandbox/status-projection.test.ts
 tests/isolated/workspace/worktree-controller.test.ts tests/integration/builtin-runtime/mcp-transport-boundary.test.ts
 packages/builtin-runtime/test/mcp-transport-boundary-concurrency.test.ts apps/kite-service/test/git-broker.test.ts
 apps/kite-service/test/runtime/git-tool-controller.test.ts tests/integration/execution/workspace-filesystem-provider.test.ts
-apps/kite-service/test/isolated/execution/sandbox-execution-provider.test.ts`、
+apps/kite-service/test/isolated/exclusive/execution/sandbox-execution-provider.test.ts`、
 `bun test --parallel=1 --max-concurrency=1 tests/tui-system/scenarios/sandbox-mode.test.ts`、
 `bun run typecheck`、`bun run check:core-boundary`。
 
 `.github/workflows/execution-boundary-conformance.yml` 的 path filter 与 adversarial command 必须共同覆盖
 上述 App、qualification、isolated、integration 和 package owner 路径；迁移测试时不得只更新其中一侧。
 
-相关：ADR-0051、ADR-0054、ADR-0061、ADR-0070、ADR-0097、ADR-0131、ADR-0137、
+相关：[Agent Note 0051](../../.agents/notes/implemented/process/2026-07-30-release-profile-monotonic-composition.md)、[Agent Note 0054](../../.agents/notes/implemented/architecture/2026-07-30-production-execution-isolation.md)、[Agent Note 0061](../../.agents/notes/implemented/process/2026-07-31-production-platform-capability-admission.md)、[Agent Note 0097](../../.agents/notes/implemented/feature/2026-08-13-brokered-git-capability.md)、[Agent Note 0131](../../.agents/notes/implemented/simplification/2026-08-24-whole-workspace-sandbox-admission.md)、[Agent Note 0137](../../.agents/notes/implemented/bug-fix/2026-08-25-shell-sandbox-durable-approval-queue.md)、
 `execution-platform-support.md`。
 
 ## Schema ownership
@@ -71,13 +95,13 @@ production root 在创建 Runtime、Shell、writer、Skill child 或 local stdio
 和 Runner dispatch 两层拒绝进程内 writer，`network=false` 同样拒绝进程内网络工具。两层门禁
 都消费 Registry Capability Descriptor 的 declared/effective effects；Shell 的保守 `unknown`
 descriptor 只由显式 `process + shell` surface 接管，实际 filesystem/network 继续由 native
-sandbox 强制。ADR-0118 的 governed in-process file read 不属于原生 process external-path capability：
+sandbox 强制。[Agent Note 0118](../../.agents/notes/implemented/feature/2026-08-18-trusted-workspace-unrestricted-file-access.md) 的 governed in-process file read 不属于原生 process external-path capability：
 `read_file`/search 可使用 `external_read`，而 writer 仍要求 surface `write=true`，外部 mutation 另需 exact
 approval。process capability 不能替代该 Pipeline authority。
 
 `read_only_only` 是独立受限 surface：registry 必须携带 digest 校验通过的非空工具 catalog；每个
 工具 descriptor 仍固定 `workspace_read + network:none + process:false + write:false + externalPath:false`；
-这里的 `externalPath` 轴描述原生进程 capability，不否定 ADR-0118 的 Provider `external_read`。
+这里的 `externalPath` 轴描述原生进程 capability，不否定 [Agent Note 0118](../../.agents/notes/implemented/feature/2026-08-18-trusted-workspace-unrestricted-file-access.md) 的 Provider `external_read`。
 其 capability surface 保留 catalog revision/digest、每个 descriptor revision 和完整 effect
 contract，而不是只列 tool ID，并显式关闭 network、process、writer、Shell、Skill child 和
 local stdio MCP。模型工具 disclosure 和执行 runner 都会把当前 builtin capability descriptor 的
@@ -96,6 +120,8 @@ Workspace realpath、排序去重后的 host allowlist 和所有安全字段进�
 digest，使旧 release evidence 失效。
 
 ## Network projection and durable admission
+
+普通开发配置没有 sealed `ExecutionBoundary` 时，Service 在工具管线已授权的 `web_fetch` 调用中显式注入 `public` 机制策略，允许公开 DNS 主机及公开跨主机跳转。该策略继续复用下面的实际地址检查、连接 pinning 和 socket 前持久决定；缺配置、缺决定记录端口或 production 配置缺 sealed boundary 仍 fail closed。`public` 不属于 `ExecutionBoundary` schema，不用于 Shell／MCP 的封存权限，也不能替代已有 `off`／`allowlist`。组合与回归见 [Service owner](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-service/docs/composition-and-execution.md)和[开发期 Web 测试](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-service/test/runtime/web-development-boundary.test.ts)；取舍见 [开发期 Web 策略 Note](../../.agents/notes/implemented/bug-fix/2026-09-30-development-web-network-policy.md)。
 
 存在 sealed `ExecutionBoundary` 时，Runner 总是派生不可变 `NetworkBoundaryPolicy`。
 `networkBoundary=false` 只会把 policy 收紧为 `off`，不会回到开发期 `networkMode=allow_all`。开启后，当前
@@ -134,29 +160,29 @@ macOS Seatbelt profile 在生成任何 allow rule 前 canonicalize Workspace 与
 Hardened Shell environment从只读`/private/var/select/developer_dir`解析当前Apple developer toolchain，并把其
 真实`usr/bin`置于sandbox PATH首位；不得通过`/usr/bin/git`的xcrun shim写入Seatbelt scope外的
 `DARWIN_USER_CACHE_DIR`，也不得为该cache扩大系统临时目录写权限。
+该环境必须在创建 sandbox 外层 Shell 时直接传给 Host spawn，不能只在命令 preamble 中覆盖；否则 Bash 会在 preamble 执行前消费宿主的 `BASH_ENV`，POSIX Shell 也可能消费 `ENV`。两者在 spawn environment 与 preamble 中都必须移除，使外层及其后继子 Shell 均不执行审批内容之外的启动注入文件。
 Git linked worktree或external gitfile的Workspace内`.git`会指向canonical Workspace之外的repository metadata；
 不能仅凭该文本扩大文件系统身份，也不能因它不是标准registered worktree就把只读操作伪装成repository损坏。
-Builtin scope discovery只解析Git实际需要读取的canonical `gitDir/commondir`，不授予权限；Service把排序后的exact
-roots及digest加入Workspace Trust snapshot/revision。TUI在Runtime connect前显示这些路径，decision同时绑定Trust
-revision与scope digest；legacy trust只有在external roots为空时继续有效。未确认、拒绝或identity drift时Runtime
-transport保持关闭，Seatbelt/bubblewrap获得零外部root；确认后Seatbelt只增加`file-read`，Linux bubblewrap只增加
-exact `--ro-bind`，都不授权primary working tree或外部Git metadata写入。该策略在Workspace scope层求值，与具体
-Shell命令名无关；typed Git broker仍单独用standard namespace、reciprocal backlink、no-symlink/no-alternates校验
-Git transaction authority。
+Builtin scope discovery 只解析 Git 实际需要读取的 canonical `gitDir/commondir`，不授予权限；普通 Workspace
+Trust 不调用该解析。Service 在 sandbox preparation 中单独核验历史明确授权的 exact roots 摘要；没有授权、
+解析失败或 identity drift 时提供零外部 root，但普通 Runtime transport 与模型会话仍可运行。
+封存生产路径中，未获 metadata grant 的 linked worktree 不自动扩权；隐式 Git 读取返回沙箱错误，显式外部 Git 路径按已有 Shell scope expansion 审批。
+该路径的已授权 roots 在 Seatbelt 只增加 `file-read`，Linux bubblewrap 只增加 exact `--ro-bind`，不授权 primary
+working tree 或外部 metadata 写入。开发期 Native Shell 的只读视图另按下文 broad read scope 投影；Workspace trust 仍不能推导 Full 或批准命令。
 每次 invocation 使用独立的 `0700` runtime directory；executor 在返回前先请求终止已跟踪的
 process group，未确认退出时结果 fail closed 并保留 runtime，确认后再以不跟随 symlink 的物理
 遍历恢复 hostile mode/BSD immutable flag 并删除该目录，删除不能确认时同样 fail closed。最后一个
 invocation 还会用不递归的 `rmdir` 回收空的共享 runtime 容器；并发 invocation 使容器非空时该步骤
 安全跳过。并发调用不能共享 invocation 目录，writable temp 也不进入 executable-map
-allow root。`workspace_write` 只允许 Workspace 与该 runtime root 写入；`read_only` 不允许 Workspace 写入。系统与当前 Bun/Node runtime 依赖只有
-显式只读 root；默认 scope 之外的 Workspace 外 read/write/create/unlink 与指向外部的 symlink 继续拒绝。
+allow root。`workspace_write` 只允许 Workspace 与该 runtime root 写入；`read_only` 不允许 Workspace 写入。
+Service composition 对无 release-pinned `ExecutionBoundary` 的开发期 Native Shell 选择 `broad` read scope：Seatbelt 放开文件读取但不放开可执行映射，批准 IP 网络也不开放 Unix socket；bubblewrap 只读挂载主机根目录、再覆盖允许写入的 Workspace/runtime 与隔离 `/tmp`，并遮蔽 Host-control 根。Linux broad read 必须有 AF_UNIX syscall filter；缺失时在命令启动前拒绝。带 release-pinned boundary 的封存生产路径选 `restricted`，只读取 Workspace、runtime、显式系统／已授权外部 roots；默认范围外的读写和 symlink escape 继续拒绝。Windows development restricted-token 的普通用户读取能力维持现状。两种 read scope 都不扩大非 Full 写入、网络、进程或宿主 ACL／TCC。
 若 Policy 对 exact invocation 依据完整 effects/scope facts 密封
 `filesystem=full_access` scope，则可访问 Workspace 外敏感 identity，native profile 不再
 按名称二次拒绝；网络、进程、资源和真实宿主 ACL/TCC 边界保持不变。
-按 ADR-0131/ADR-0135，canonical Workspace 是完整授权身份：Policy、Seatbelt、bubblewrap 与 Windows runner 不得因
+按 [Agent Note 0131](../../.agents/notes/implemented/simplification/2026-08-24-whole-workspace-sandbox-admission.md)/[Agent Note 0135](../../.agents/notes/implemented/simplification/2026-08-24-mode-aware-workspace-authorization-boundary.md)，canonical Workspace 是完整授权身份：Policy、Seatbelt、bubblewrap 与 Windows runner 不得因
 `.git`、Agent/MCP 配置、credential、shell profile、隐藏名称或大小写别名对内部成员追加 deny；
 Shell child 继承同一整 Workspace scope。`checkDangerousPaths()` 接收 canonical Workspace，把可证明位于其外的
-固定 credential/persistence/system identity 分类为 `sensitiveExternalAccess`，按 ADR-0133 进入模式感知授权，
+固定 credential/persistence/system identity 分类为 `sensitiveExternalAccess`，按 [Agent Note 0133](../../.agents/notes/implemented/feature/2026-08-24-mode-aware-sensitive-external-authorization.md) 进入模式感知授权，
 不再生成永久 deny；关键 destructive
 command 仍由独立规则硬拒绝。
 Building 阶段内，Policy 对可证明只作用于该 Workspace 的结构化文件 mutation 直接授权；native profile 仍执行
@@ -181,8 +207,8 @@ Workspace、path scope 与 no-follow target identity；批准后的文件 mutati
 `read_file`、`write_file`、`edit_file` 和 search spec 通过
 结构化 path-access 声明接入；Registry conformance 从完整 builtin tuple 派生所有
 `filesystem!=none` spec。没有通用 path hook 的 `read_plan`、`read_skill_reference`、
-`shell_execute`、`git_inspect`、`task`、`activate_skill` 必须分别登记由 typed Plan Artifact、Skill reference
-allowlist、native sandbox、typed Git broker 的 shared protected-path/repository admission、child Harness 和 compiled inline/fork adapter 接管的闭合例外，因此新增
+`shell_execute`、`task`、`activate_skill` 必须分别登记由 typed Plan Artifact、Skill reference
+allowlist、native sandbox、child Harness 和 compiled inline/fork adapter 接管的闭合例外，因此新增
 filesystem builtin 不能静默遗漏 evaluator。workspace-wide search 不按 protected 名称剪枝；`.gitignore`
 只作为搜索语义。文件读取即使没有外部 mutation approval也可使用 `external_read`。
 
@@ -250,6 +276,8 @@ cancellation；`cwd` 必须等于冻结的 canonical Workspace。backend discove
 并负责 timeout、bounded output drain 与 descendant cleanup。Builtin Provider 不能通过异常、不可用或 cleanup
 失败回退到第二个 process owner。
 
+启用沙箱的异步 Managed Shell 必须在准确 supervisor-started 持久确认之后才能返回运行句柄；该确认只证明交接，不证明命令已经成功完成。Preparation 与 dispatch 仍要求活动 attempt。原 Tool receipt 成功交接运行句柄后，仅准确 Shell invocation／attempt 和已确认 supervisor 可以继续记录该进程的收尾证据，不扩大新派发资格。已获准的显式 Host Shell 分支不制造沙箱 ACK。Service 接线与 Native 确认失败时零 GO 的回归见 [执行 owner](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-service/docs/composition-and-execution.md#准入到执行)。
+
 POSIX allocation 把 host-only `controlRoot`（socket、lock、identity）与 sandbox-writable `dataRoot`（TMP/cache）
 放入两个独立 private base；profile/bind 只能包含 data root。即使 full-access 已授权用户文件系统，macOS
 Seatbelt 也显式拒绝整个 control base，Linux mount namespace 则以只读空 tmpfs 覆盖整个 control base，使当前及
@@ -290,51 +318,34 @@ Linux bubblewrap workspace-scoped 路径是唯一可继续收集 containment 证
 Runtime schema v26 或 `kite-runtime-modularization-v1-2026-08-19` format epoch。
 
 Darwin 的 supervisor negative conformance 由
-`apps/kite-service/test/isolated/execution/posix-supervisor.test.ts` 实际创建 `setsid()` session descendant；PGID 终止后
+`apps/kite-service/test/isolated/exclusive/execution/posix-supervisor.test.ts` 实际创建 `setsid()` session descendant；PGID 终止后
 `cleanupConfirmed` 必须保持 `false`。恢复同样传递 `descendantContainmentProven=false`，所以只终止已绑定
 supervisor group 不会伪造完整后代清理 receipt。`launchd.plist(5)` 的 `AbandonProcessGroup=false`
 只覆盖同一 process group，`sandbox(7)` 的继承语义不提供生命周期 authority；在 macOS 没有可验证的
 kernel/launchd/descriptor-owned descendant authority 前，Seatbelt allocating 继续 unavailable。
 
-### Brokered Git access（ADR-0097）
+### Git 通过 Shell 执行
 
-`ExecutionCapabilitySurface` 只投影只读 `gitInspect`，并绑定精确
-`brokered-git-r1` feature revision。Builtin catalog disclosure 与 Controller dispatch 继续原子绑定；
-generic process/read-only fallback 不能隐式产生 typed Git capability。ADR-0131 已取消 native `.git`
-deny/mask，因此 ADR-0097 原资格模型无法为当前 profile 产生新 qualified evidence；production
-`gitInspect` 保持 excluded，直到追加 ADR 定义不依赖 Workspace path deny 的资格模型。
+`git_inspect` 已从当前 Builtin catalog 和 Service 工具路由退役；文件工具迁至 filesystem module，继续保留原 operationId 和持久 provider identity。Agent 的 Git 请求使用 `shell_execute` 的现有治理路径。
 
-`git_inspect` 只接受 `status | diff | log | branch_list` 的逐 operation 严格有界 schema；unknown/无关字段拒绝。path 必须是 literal，相对路径中的 pathspec magic、glob、casefold 与反斜杠形式一律在进程前拒绝。Builtin broker 在任何 Git
-process 前验证 canonical repository/common-dir、Workspace 外受信 binary identity、受限 config、
-attributes、replace refs、grafts 与 shared protected-path evaluator；无法证明安全时零 dispatch。
-`core.excludesFile`、include/url/protocol/remote/credential 及其他可跨越仓库边界的 config 一律视为 hostile，且 broker 环境不得继承用户 Git 配置。`diff` 在 dispatch 前还要以有界历史/对象 provenance 证明请求路径从未由 protected 名称或 protected blob 派生；无法证明时只返回低信息量拒绝。每次 adapter request 都携带独立 stdout/stderr byte ceiling，App 以流式 UTF-8 安全读取并在溢出时终止 process tree。Unix adapter 在 timeout、取消或输出超限后还要在有界窗口内等待 detached process group 消失；只有系统返回 `ESRCH` 才记录 `cleanupConfirmed=true`，超时、权限错误或其他无法证明的结果继续 fail closed。
-`.gitattributes`、`.git/info/attributes`、grafts、`refs/replace` 与 `packed-refs` 在读取前逐级验证 metadata boundary、拒绝任意 symlink；packed refs 中出现 replace ref 同样视为 hostile。
-命令 argv 和环境由 broker 构造，禁用 system/global config、credential/askpass、hooks、filters、
-pager、external diff 和可执行 attributes。`log` 只返回 hash/time 等 metadata，不读取 subject、blob
-或 protected 内容。每次 terminal 产生绑定 repo、binary、schema、operation 与可信
-timing 的 typed evidence/receipt；App process adapter 只执行 broker 已准入的 invocation。
+专用 Broker 实现、Git mechanism/SPI、配置与资格字段已退役。release probe 继续验证普通 Shell 的 protected path 与沙箱边界，不再发布专用 Git 能力资格。
 
-按 ADR-0136，direct `git status`、无 patch `git log` 和其他 raw Git invocation 都先按当前 mode 审查；闭集
-classifier 不再产生免审授权。批准后，匹配 ADR-0134 grammar 的 status/log 仍可使用 hardened Shell
+Seatbelt 不再由 `brokeredGitFeatureRevision` 或 Git 命令名决定是否读取用户 `.gitconfig` 或 `.config/git/config`。开发期普通 Shell 使用 broad read scope，可在宿主权限允许时读取这些配置；封存生产 Shell 仍仅按明确 scope／已授权 roots 投影。`policy_proven_read_only` Shell 的中性 HOME、Git config 禁用规则不变。
+
+按 [Agent Note 0136](../../.agents/notes/implemented/simplification/2026-08-24-mode-governed-shell-without-command-allowlists.md)，direct `git status`、无 patch `git log` 和其他 raw Git invocation 都先按当前 mode 审查；闭集
+classifier 不再产生免审授权。批准后，匹配 [Agent Note 0134](../../.agents/notes/implemented/simplification/2026-08-24-closed-read-only-git-shell-grammar.md) grammar 的 status/log 仍可使用 hardened Shell
 environment，由 preparation 在POSIX使用中性`HOME/XDG_CONFIG_HOME`，固定关闭system/global config、prompt、pager、
 optional locks与repository fsmonitor，并且不从Runtime环境注入`GIT_EXTERNAL_DIFF`；空字符串会被Git当成待执行的
 空helper，不能用于关闭。其他 Git 使用普通获批 Shell environment；remote、external target 和无法证明的 effects 继续作为
 reviewer 与 sandbox scope 的结构化事实。
-`brokered-git-r1` 不按 raw Git token hard deny 或强制返回 `nextCapability=git_inspect`。Planning、关键系统
-destructive 与 capability admission 仍独立治理；typed `git_inspect` 不从 generic Shell authority 推导
-production qualification。
 
-现有三平台 probe 仍记录旧 native metadata read/write deny 字段，但当前 profile 按设计不会令其
-`enforced`，因此 brokered Git production qualification 明确为 excluded；开发 fixture 通过不产生
-production support。未来 probe 必须随新的追加 ADR 更换资格事实，不能把 Workspace path deny 重新加回。
-未来 `qualified` evidence 必须直接绑定真实 profile revision/digest、protected-rules digest、broker/schema
-revision、repository/executable identity 与 invocation receipt UUID，并符合后续 ADR 定义的新资格事实；
-由标签字符串临时哈希出的值不能作为资格证据。当前 probe 不拥有这组 release evidence，因此即使本地
-positive/hostile 控制通过也保持 excluded。
+Builtin 现在从原始命令和 Provider 解出的封印 argv 重新取得上述闭集环境事实，不依赖 App 传入 `executionTrust` 才硬化。Full 继续保留已批准的 `allow_all` 文件／网络范围，不与只读信任标记组合；命中分类时仍选择可信解释器、中性 HOME／Git 配置环境。Planning 只读文件范围也不自动签发命令只读标记。POSIX、Windows preparation 与获批 host Shell 的环境选择使用同一 Builtin 分类；当前本机回归覆盖 Full scope 保留、真实环境投影、未命中命令与伪造标记，不能替代 Windows 实际受限进程资格。
+普通 Shell 的 Planning、关键系统 destructive 和 capability admission 继续独立治理；不按 raw Git token
+强制转交已退役的 `git_inspect`。开发期 Git config 的读取来自通用 Shell read scope，不来自 Broker revision 或 Git 特判。
 
 `createSandboxExecutor()` 已从 production 入口删除；同名函数只存在于
 `tests/helpers/sandbox-executor.ts` 作为原生行为 oracle。Builtin catalog entry 也不接受裸 `shellTool`
-fallback。TUI 与 foreground CLI 只组合 `composeAppSandboxExecutor()`；按 ADR-0119，其决策为
+fallback。TUI 与 foreground CLI 只组合 `composeAppSandboxExecutor()`；按 [Agent Note 0119](../../.agents/notes/implemented/bug-fix/2026-08-18-acknowledged-host-shell-availability-fallback.md)，其决策为
 `sandbox | host_shell | denied`。`host_shell` 只接受已经过 Policy/approval、durable Tool attempt ack 的调用，
 并且只能在用户命令启动前的 startup unavailable，或 typed `backend_unavailable + pre_dispatch +
 cleanupConfirmed` 后选择；缺 Runtime identity/lifecycle 的 App executor 直调继续拒绝。

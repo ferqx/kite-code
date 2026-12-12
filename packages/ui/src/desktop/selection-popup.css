@@ -1,0 +1,130 @@
+:root {
+  --selection-panel-radius: var(--radius, 16px);
+  --selection-panel-padding: 4px;
+  --selection-panel-shadow: 0 12px 32px rgb(0 0 0 / 8%), 0 2px 8px rgb(0 0 0 / 6%);
+  --selection-option-radius: var(--button-radius, 8px);
+  --selection-indicator-inset: calc(2 * var(--select-padding-inline) + var(--select-icon-size));
+}
+
+@layer components {
+  .selection-popup {
+    box-sizing: border-box;
+    max-inline-size: min(var(--selection-available-width, 100vi), calc(100vi - 16px));
+    max-block-size: var(--selection-available-height, 100vb);
+    padding: var(--selection-panel-padding);
+    border: 1px solid var(--border);
+    border-radius: var(--selection-panel-radius);
+    background: var(--card);
+    color: var(--foreground);
+    box-shadow: var(--selection-panel-shadow);
+    font-family: var(--font-ui);
+    font-size: var(--select-font-size);
+    font-weight: 400;
+    line-height: var(--select-line-height);
+  }
+
+  .selection-popup[data-slot="select-content"] {
+    --selection-available-width: var(--radix-select-content-available-width, 100vi);
+    --selection-available-height: var(--radix-select-content-available-height, 100vb);
+    display: flex;
+    flex-direction: column;
+    min-inline-size: min(
+      var(--radix-select-trigger-width, 0px),
+      var(--selection-available-width),
+      calc(100vi - 16px)
+    );
+    overflow: hidden;
+  }
+
+  .selection-popup [data-slot="select-viewport"] {
+    min-block-size: 0;
+    overscroll-behavior: contain;
+  }
+
+  .selection-popup:is(
+    [data-slot="dropdown-menu-content"],
+    [data-slot="dropdown-menu-sub-content"]
+  ) {
+    --selection-available-width: var(--radix-dropdown-menu-content-available-width, 100vi);
+    --selection-available-height: var(--radix-dropdown-menu-content-available-height, 100vb);
+    min-inline-size: min(
+      var(--selection-menu-min-width, 8rem),
+      var(--selection-available-width),
+      calc(100vi - 16px)
+    );
+    overflow: hidden auto;
+  }
+
+  .selection-popup:has(> [data-slot="selection-menu-viewport"]) {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  [data-slot="selection-menu-viewport"] {
+    min-block-size: 0;
+    min-inline-size: 0;
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+  }
+
+  .selection-popup[data-slot="selection-popover"] {
+    --selection-available-width: var(--radix-popover-content-available-width, 100vi);
+    --selection-available-height: var(--radix-popover-content-available-height, 100vb);
+  }
+
+  .selection-option {
+    box-sizing: border-box;
+    min-inline-size: 0;
+    min-block-size: var(--select-min-height);
+    padding: var(--select-padding-block) var(--select-padding-inline);
+    border-radius: var(--selection-option-radius);
+    outline: none;
+    font: inherit;
+    overflow-wrap: anywhere;
+  }
+
+  .selection-option[data-selection-indicator="start"] {
+    padding-inline-start: var(--selection-indicator-inset);
+  }
+
+  .selection-option[data-selection-indicator="end"] {
+    padding-inline-end: var(--selection-indicator-inset);
+  }
+
+  .selection-option:is([data-highlighted], [data-state="open"]) {
+    background: var(--control-hover);
+  }
+
+  .selection-option:focus-visible {
+    outline: 2px solid var(--ring, var(--foreground));
+    outline-offset: -2px;
+  }
+
+  .selection-option[data-disabled] {
+    color: var(--muted-foreground);
+  }
+
+  .selection-option-indicator {
+    position: absolute;
+    display: grid;
+    inline-size: var(--select-icon-size);
+    block-size: var(--select-icon-size);
+    place-items: center;
+  }
+
+  .selection-option[data-selection-indicator="start"] > .selection-option-indicator {
+    inset-inline-start: var(--select-padding-inline);
+  }
+
+  .selection-option[data-selection-indicator="end"] > .selection-option-indicator {
+    inset-inline-end: var(--select-padding-inline);
+  }
+
+  .selection-divider {
+    block-size: 1px;
+    margin-block: var(--selection-panel-padding);
+    margin-inline: calc(-1 * var(--selection-panel-padding));
+    background: var(--border);
+  }
+}

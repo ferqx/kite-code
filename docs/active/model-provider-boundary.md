@@ -4,14 +4,27 @@
 
 读取时机：修改模型配置、Model Controller、provider adapter、reasoning、模型上下文、缓存指标或真实 Provider smoke 时。
 
-验证：当前 `packages/builtin-runtime/test`、`packages/runtime-spi/test`、`packages/runtime-host/test`、`apps/kite-cli/test/runtime/` 与 `tests/integration/`
-Model/compaction/provider suites，以及 `bun run check:core-boundary`、`bun run typecheck`。
+验证：当前默认链以 [Service 用户源测试](../../apps/service/test/isolated/user-configuration.test.ts)、[实际模型路由](../../apps/service/test/isolated/run-model-selection.test.ts)、对应客户端回归、`bun run check:core-boundary` 和 workspace typecheck 核对；下文旧 Runtime 路径的 Provider suites 保留为历史算法证据，不能代替当前默认链验证。
 
-相关：ADR-0022、ADR-0023、ADR-0024、ADR-0031、ADR-0066、ADR-0068、ADR-0069、ADR-0093、ADR-0109、ADR-0114、ADR-0115、`private-artifact-storage.md`、`open-source-first-release.md`、`plan-state-reminder.md`。
+相关：[Agent Note 0022](../../.agents/notes/implemented/simplification/2026-07-23-context-compaction-single-narrative.md)、[Agent Note 0023](../../.agents/notes/implemented/simplification/2026-07-23-model-capabilities-no-builtin-catalog.md)、[Agent Note 0024](../../.agents/notes/implemented/simplification/2026-07-23-context-compaction-manual-auto-only.md)、[Agent Note 0066](../../.agents/notes/implemented/process/2026-08-03-deepseek-owner-accepted-provider-data-policy.md)、[Agent Note 0068](../../.agents/notes/implemented/process/2026-08-04-single-maintainer-open-source-first-release.md)、[Agent Note 0069](../../.agents/notes/implemented/process/2026-08-04-first-release-terminal-scope.md)、[Agent Note 0093](../../.agents/notes/implemented/process/2026-08-09-opencode-go-release-provider-smoke.md)、[Agent Note 0109](../../.agents/notes/implemented/testing/2026-08-18-model-invocation-evidence-and-replay.md)、[Agent Note 0114](../../.agents/notes/implemented/testing/2026-08-18-stable-subagent-actor-identity-for-strict-replay.md)、[Agent Note 0115](../../.agents/notes/implemented/process/2026-08-18-ps03-deterministic-synthetic-replay-qualification.md)、`private-artifact-storage.md`、`open-source-first-release.md`、`plan-state-reminder.md`。
+
+2026-10-26 已按用户要求删除除 `apps/kite-cli` 外的旧架构模块。当前实现由[现行 workspace 边界](unified-agent-boundary.md)及各现行 owner 定义；本文指向删除前固定 revision 的源码、旧模块机制和旧测试仅供历史追溯，不再是可运行入口。仍适用的授权、未知结果、恢复、数据保护与发布资格约束继续生效，删除源码不表示这些门禁已经通过。
 
 ## 规则
 
-Kite Code 是 provider-neutral 系统。`deepseek`、`openai`、`openai-compatible` 和 `ollama` 通过 AI SDK 模型边界接入；Runtime Kernel、Tool Controller、Policy 和 Verification 不得依赖某个 provider 的消息类或 SDK。
+Kite Code 是 provider-neutral 系统。当前默认 Service 的手动模型来自 ~/.kite-code/kite-code.jsonc，按用户生效；不按 Profile/Workspace 分层，也不读取旧 Profile config.jsonc。Service 私有适配既有 provider/model/disabledModels，路由和参数结构仍按实际 SDK/配置验证；客户端无文件路径和凭据 authority。所有配置可用模型都可选择思考程度，由所选 Provider 的实际协议传递思考程度，不以名称或旧能力标记拒绝；是否接受或生效由模型服务决定。非法档位仍本地拒绝，远端拒绝保留真实失败，不切换路由或去参数重发。决定及验证见[思考程度参数 Note](../../.agents/notes/implemented/architecture/2026-10-16-model-effort-pass-through.md)。已有 inline key 只用于宿主解析，新增替换 key 存用户级 OS vault，原 key 不进入 DTO/snapshot/日志。配置源的决定及代价见[单用户配置 Note](../../.agents/notes/implemented/architecture/2026-10-15-single-user-configuration.md)。下文描述的旧 Runtime Model Surface 约束在其原体系适用，当前源码定位归 Service/AI owner。
+
+当前 SDK 适配器在 transport 边界将 namespaced Tool ID 转为符合 compatible 函数名语法的无碰撞名称，并用同一请求映射还原返回调用。Core ID、权限和持久历史不重命名，实际转换版本与严格端点证据归[AI owner](../../packages/ai/README.md)；下文旧 Model Surface 的序列化身份不因当前 SDK 编码变化而改写。
+
+提供商明确返回 HTTP 402 时，SDK 交付固定计费失败原因。业务模型直接结算原失败，自动审核只结算本次未派发调用。判定只取真实 HTTP 状态，公开反馈只含固定分类。传输暂态失败继续按原条件判断重连。[AI owner](../../packages/ai/README.md)
+
+桌面服务商预设只填充普通连接字段，不是新的 Provider family、计费凭据来源或目录准入。需要随会话发送的 OpenCode Go 标识由 [Service 的准确地址绑定](../../apps/service/README.md)派生，不接受客户端自定义请求头，不随重定向离开订阅地址。桌面套餐选择、旧 OpenCode Go 路由及发布 smoke 的资格各自核对，取舍见[预设与套餐 Note](../../.agents/notes/implemented/architecture/2026-11-13-provider-presets-and-plan-routes.md)。
+
+当前默认 Service 以同 Session 首个实际 Run 的封存模型协议约束后续根运行，Responses 与 Chat Completions 不在一个会话内互换；同协议模型、连接与下一轮 effort 仍可调整。校验在凭据／模型绑定前独立执行，Native 只过滤另一协议候选，不能以客户端缓存授权跨协议。原有界 View 保留真正最早 Run，冷重建和恢复不以最新记录或当前默认替代；无 Run 的准备拒绝不提前绑定。准确决定与测试入口见[会话协议 Note](../../.agents/notes/implemented/architecture/2026-10-24-session-model-protocol.md)。
+
+Service 私下读取可信宿主提供的本机凭据。客户端、项目配置和公开 HTTP 接口无权指定认证路径或请求目标。只读连接只发布非秘密模型事实，按认证来源和实际账户绑定路由与保存的私有推理状态。同账户令牌轮换可延续，账户或来源变化使用新绑定。凭据损坏、过期或不可读时保留原错误。 [Service 凭据边界](../../apps/service/README.md#本机凭据与模型绑定)
+
+自定义宿主的文件保护范围由可信装配明确提供。Linux 对明确保护的文件核实专用目录身份及轮换后的边界。paired launcher 只传递白名单内的环境变量。 [Shell 保护边界](../../packages/agent/src/jobs/README.md#linux-宿主与严格补偿源码) [Service 代理与启动](../../apps/service/README.md)
 
 ## Model Surface V1 与唯一 Gateway
 
@@ -46,11 +59,13 @@ Builtin/App seam 拥有。`packages/builtin-runtime/src/subagent/` 拥有 child 
 Builtin catalog 与 dynamic MCP overlay；App subagent adapter 只注入 callback。旧 Core/legacy production paths、第二
 coordinator、direct model caller 与 fallback 均不存在。RM-16 最终 manifest/docs/journey/fault/soak Gate 已全部通过。
 
+Gateway 在持久 attempt acknowledgement 后、调用 Provider transport 的最后入口再次核对取消信号；取消先到时不发送 HTTP 请求。若请求已经送出，取消只保证本地执行和迟到流回调停止接纳，不能宣称服务商已停止或用量已知。Service 在同一取消事务中终结该模型调用并保留 unknown 用量；空间删除只在本地事件通道、Run、effect 与执行权清理已确认时进行，父 Run 的 unknown 仅允许由准确的已取消 child terminal receipt 和模型预算关联解释。
+
 
 已删除的模型 Provider admission 不再有生产者或调用链，但旧会话仍可读。兼容范围只有两个已知旧事实：
 `provider.admission_status` 作为 reducer 无副作用的诊断事件回放，旧 `model.invocation_prepared.admission` 作为
 可选历史证据保留；当前生产者永远不再写二者。当前 schema/epoch 不接受其他未知形状，也没有
-try-new-catch-old、双写或重新启用 admission 的分支。Kernel/Host 的 current-write admission 会拒绝退休事件、退休字段、旧 Subagent `task` 标题与 `verification_review` purpose；ADR-0138 的 State 26 source import 将旧授权/未知 event 降为 inert history，并清空 model invocation execution authority。这是“旧数据只读、当前数据只写新形状”的单向兼容。
+try-new-catch-old、双写或重新启用 admission 的分支。Kernel/Host 的 current-write admission 会拒绝退休事件、退休字段、旧 Subagent `task` 标题与 `verification_review` purpose；[Agent Note 0138](../../.agents/notes/implemented/simplification/2026-08-25-silent-session-format-compatibility.md) 的 State 26 source import 将旧授权/未知 event 降为 inert history，并清空 model invocation execution authority。这是“旧数据只读、当前数据只写新形状”的单向兼容。
 
 MS-03/MS-04 已作为同一个模型迁移 series 接线。`buildContextProjection()` 仍是 primary 最终消息事实源；
 每类调用都先由 `compileModelSurface()` 生成并冻结唯一 Surface，再交给
@@ -143,7 +158,7 @@ Artifact receipt；恢复路径不自动重放，也没有 live fallback。
 - Provider 专有 reasoning、缓存指标和请求参数隔离在 `packages/builtin-runtime/src/model/` 或配置解析边界。
 - 文件工具超长输出在最后完整行处截断并报告省略行数（如 `... (25 more lines omitted)`），避免发送拆散行号的散碎文本给模型。
 - Model Controller 将 provider 输出规范化为 Runtime transcript/events；上游不读取私有响应对象。
-- `model.responded` 事件必须把模型调用时长（`kite_code.model.duration_ms`，来自 `model.responded.durationMs`）持久化进会话日志属性；TUI 对模型时长的消费见[流式展示](../../apps/kite-cli/docs/streaming-presentation.md)与[事件投影](../../apps/kite-cli/src/tui/reducers/handleClientEvent.ts)，日志映射见[metadata mapper](../../apps/kite-service/src/session-logger/metadata-mapper.ts)。不再通过已删除的阶段规则推导当前计时或缺失值回退行为。
+- `model.responded` 事件必须把模型调用时长（`kite_code.model.duration_ms`，来自 `model.responded.durationMs`）持久化进会话日志属性；TUI 对模型时长的消费见[流式展示](../../apps/kite-cli/docs/streaming-presentation.md)与[事件投影](../../apps/kite-cli/src/tui/reducers/handleClientEvent.ts)，日志映射见[metadata mapper](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-service/src/session-logger/metadata-mapper.ts)。不再通过已删除的阶段规则推导当前计时或缺失值回退行为。
 - Provider 是否支持 tool calling 与上下文预算会影响 Capability disclosure，但不能改变授权语义。
 - 主Agent静态Prompt告知模型常规检查已经位于当前Workspace，并优先使用file/search能力；Git读取优先发出单条简单命令，不为组合或裁剪输出引入冗余`cd`、当前Workspace的`git -C`、`&&`、pipe或loop。这只减少无法证明的Shell形态和多余审批，实际read-only授权仍完全由Builtin grammar决定。
 - 模型发起 `ask_user` 时，每个选项必须提供 `label` 与 `description`，并将推荐项放在首位；
@@ -184,15 +199,15 @@ credential 和任意未 allowlist 的 Runtime 字段。完整日志规则见 `se
 
 模型上下文能力必须先解析为统一的 `ResolvedModelCapabilities`。每个字段只按所选模型条目的显式配置、provider adapter runtime metadata、`modelKwargs` 兼容字段依次解析，并记录 `explicit_config | adapter_runtime | compatibility_config` source；缺失值保持 unknown，布尔能力保持 true/false/unknown 三态。模型名称和默认模型列表不得提供 context window、max output、tokenizer、usage 或 prompt-cache 能力，也不得为未知输出预算隐式预留 4096 tokens。Capability disclosure、上下文 preflight、metrics 和实际模型请求必须共用同一个 resolved object；未知窗口不显示利用率，也不运行 ratio auto，但不阻止普通模型请求或手动 `/compact`。
 
-模型响应流式能力优先从显式模型配置、adapter runtime metadata 或 `modelKwargs.streaming` 解析；缺失时默认 `true` 且不伪造 source，用户无需配置。正常 Agent 调用使用单步 `streamText`，以累计全文语义实时发出不可持久化的 `model.text_delta` / `model.reasoning_delta`；每段连续 reasoning 另发一次带稳定 `segmentId` 的 `model.reasoning_completed`，Provider 缺少显式 start/end 时由 adapter 在 reasoning→text/tool/流结束边界合成。三种瞬态事件不进入 Kernel reducer、event store、snapshot 或 Session Logger，但会以 closed local event 进入前台 TUI reducer；流结束后仍只由 durable `model.responded` 推进 canonical transcript、工具分发和轮次状态。History Client 从该 durable completion 合成等价 completed reasoning/text 序列，不持久化每个 delta。显式 `streaming: false` 时使用 `generateText`；summary/reviewer 等内部模型调用不切换到此 TUI 流式路径。详见 ADR-0034、ADR-0045、ADR-0143。
+模型响应流式能力优先从显式模型配置、adapter runtime metadata 或 `modelKwargs.streaming` 解析；缺失时默认 `true` 且不伪造 source，用户无需配置。正常 Agent 调用使用单步 `streamText`，以累计全文语义实时发出不可持久化的 `model.text_delta` / `model.reasoning_delta`；每段连续 reasoning 另发一次带稳定 `segmentId` 的 `model.reasoning_completed`，Provider 缺少显式 start/end 时由 adapter 在 reasoning→text/tool/流结束边界合成。三种瞬态事件不进入 Kernel reducer、event store、snapshot 或 Session Logger，但会以 closed local event 进入前台 TUI reducer；流结束后仍只由 durable `model.responded` 推进 canonical transcript、工具分发和轮次状态。History Client 从该 durable completion 合成等价 completed reasoning/text 序列，不持久化每个 delta。显式 `streaming: false` 时使用 `generateText`；summary/reviewer 等内部模型调用不切换到此 TUI 流式路径。展示边界见[Agent Note 0143](../../.agents/notes/implemented/bug-fix/2026-08-26-local-runtime-presentation-fidelity.md)及[TUI streaming owner](../../apps/kite-cli/docs/streaming-presentation.md)。
 
-流式调用的 transient retry 覆盖完整 stream 消费。服务在部分 SSE 后断开时，`model.retry` 冻结已经展示的 text/Thought；重连后的文本总是新开一段。新流重放相同前缀时只派发追平后的新增后缀，reasoning delta 与 completed segment 同样不得重新携带已交付前缀；发生分歧时完整的新生成内容进入新段，旧段不删除。未完整结束的尝试不产生 `model.responded` 或 `tool.queued`，partial tool call 不进入 Runtime；只有成功尝试的 `finalStep` 一次性提交工具调用。恢复后的 delta 或 `model.responded` 清除 TUI retry 状态。完整流重试与工具规则见 ADR-0032，展示规则见 ADR-0033。
+流式调用的 transient retry 覆盖完整 stream 消费。服务在部分 SSE 后断开时，`model.retry` 冻结已经展示的 text/Thought；重连后的文本总是新开一段。新流重放相同前缀时只派发追平后的新增后缀，reasoning delta 与 completed segment 同样不得重新携带已交付前缀；发生分歧时完整的新生成内容进入新段，旧段不删除。未完整结束的尝试不产生 `model.responded` 或 `tool.queued`，partial tool call 不进入 Runtime；只有成功尝试的 `finalStep` 一次性提交工具调用。恢复后的 delta 或 `model.responded` 清除 TUI retry 状态。流重试与工具的当前断言见[模型调用测试](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-service/test/model-invocation-gateway.test.ts)及[TUI streaming owner](../../apps/kite-cli/docs/streaming-presentation.md)。
 
 连接错误、5xx 与 HTTP `429` 共用同一 bounded attempt/time budget；attempt budget 包含首次请求，time budget 从第一次被分类为可重试的失败开始，不包含该失败之前的首次请求耗时。因此首次 Provider 请求即使长时间阻塞后才出现 socket/网络错误，也必须在 attempt budget 允许时至少进入第一次有界重试；后续重试请求、退避与抖动共同消费 time budget。分类读取 AI SDK `APICallError.statusCode`，同时兼容旧 adapter 的 `status`。429 只能在预算内重试，耗尽后抛出最后一次 rate-limit failure。401 等其他 4xx 不可重试。Provider retry 与 Runtime failure-mode 的 `model_rate_limit → model_retry_exhausted` 终态必须由同一 fault-soak case 同时验证；provider 路径使用本地 HTTP 429 fixture，不用手工 `{status: 429}` 代替。
 
-Summary model 通过同一 provider-neutral AI SDK 边界调用，temperature 固定为确定性设置，不绑定任何工具，SDK retry 固定为零，并限制 max output tokens。Summary dispatch 前必须以所选模型的真实 context window 和 max output capability 校验完整 system prompt、summary input 与输出预留；无法容纳时零 Provider 调用并产生 `oversized_turn`。专用请求只产生一份 Markdown narrative；原始输出必须非空、未因 length 截断、没有 tool call、低于 narrative 上限，并通过统一 candidate projection 的绝对缩减验证后才能写入 checkpoint。调用 Provider 前还必须用最小有效 narrative 计算理论最大缩减；无法节省至少 1024 tokens 时以非重试 manual low-gain 终态收敛且保持 Provider call count 为零。Checkpoint 不保存 Provider 原始响应、usage、JSON schema、fact/evidence ledger 或第二份模型内容。手动压缩把全部 safe settled history 交给一次调用；自动压缩仅保护当前 turn；manual 在 Runtime turn 仍 active 时也保护该 turn。增量压缩把旧 narrative 与 checkpoint 后的全部新 safe history 交给同一次调用，并整体替换 active checkpoint。active checkpoint 后没有新 safe history 时，即使带 custom instructions 也不重写已有 narrative；custom instructions 只改变包含新 source 的摘要侧重点。显式输入上限超出时整体失败，不做部分前缀压缩。Compaction effect 不读取旧 `lastPreflight` 参与 acceptance。
+Summary model 通过同一 provider-neutral AI SDK 边界调用，temperature 固定为确定性设置，不绑定任何工具，SDK retry 固定为零。Summary dispatch 前以已知的真实 Provider context window、输出能力及本次请求的实际输出参数核对完整 system prompt、summary input 与输出预留；确实无法容纳时零 Provider 调用并产生 `oversized_turn`，未知能力不虚构本地额度。专用请求只产生一份 Markdown narrative；原始输出必须非空、未因 length 截断、没有 tool call，并通过统一 candidate projection 证明真实正收益后才能写入 checkpoint。调用 Provider 前用最小有效 narrative 计算理论最大缩减；只有完全没有可缩减上下文时才以 `insufficient_reduction` 且零 Provider 调用收敛，不要求至少节省 1024 tokens，也不执行旧 narrative token 上限。Checkpoint 不保存 Provider 原始响应、usage、JSON schema、fact/evidence ledger 或第二份模型内容。手动压缩把全部 safe settled history 交给一次调用；自动压缩仅保护当前 turn；manual 在 Runtime turn 仍 active 时也保护该 turn。增量压缩把旧 narrative 与 checkpoint 后的全部新 safe history 交给同一次调用，并整体替换 active checkpoint。active checkpoint 后没有新 safe history 时，即使带 custom instructions 也不重写已有 narrative；custom instructions 只改变包含新 source 的摘要侧重点，且不按旧 4096 字符上限截断。真实 Provider 窗口不足时整体失败，不做部分前缀压缩。Compaction effect 不读取旧 `lastPreflight` 参与 acceptance。[Builtin 回归测试](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/packages/builtin-runtime/test/context-compaction-effect.test.ts)与 [Service checkpoint 测试](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-service/test/runtime/context-compaction.test.ts)覆盖长摘要、完整说明和正收益小于 1024 tokens 的验收。
 
-Runtime 不解释通用 Provider 术语（模型供应商）HTTP 400，也不通过状态码、错误码或消息子串推断上下文溢出。正常模型请求失败后只展示脱敏错误，不自动创建压缩请求或 `ContextHardBlock`。Summary Provider 请求失败同样不清理工具输出、不分块、不自动重试；脱敏终态按 low-gain、stale、输入过大、输出不可用、checkpoint validation 和通用 Provider 请求失败分类提示，通用失败建议检查模型、credential、连接与 context/output limits，不展示 Provider 原始正文。projection environment 在 summary 期间变化时产生 `stale_context` 可重试终态并清除 pending，不接受旧 checkpoint。live 自动压缩失败或取消时，本 turn 不再发送普通模型请求；下一用户 turn 重新 preflight 后可再次尝试。
+Runtime 不解释通用 Provider 术语（模型供应商）HTTP 400，也不通过状态码、错误码或消息子串推断上下文溢出。正常模型请求失败后只展示脱敏错误，不自动创建压缩请求或 `ContextHardBlock`。Summary Provider 请求失败同样不清理工具输出、不分块、不自动重试；脱敏终态按无正收益、stale、真实窗口输入过大、输出不可用、checkpoint validation 和通用 Provider 请求失败分类提示，通用失败建议检查模型、credential、连接与 context/output limits，不展示 Provider 原始正文。projection environment 在 summary 期间变化时产生 `stale_context` 可重试终态并清除 pending，不接受旧 checkpoint。live 自动压缩失败或取消时保留原上下文并继续普通模型请求；同一 source digest 的失败不立即重复自动压缩，新增 transcript 使 source 改变后可重新尝试，明确的手动请求也可再次尝试。旧失败缺少 digest 时仅在同一 turn 防止即时重试。[自动压缩恢复测试](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-service/test/runtime/context-compaction-auto.test.ts)与[跨层测试](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-service/test/runtime/context-compaction-e2e.test.ts)覆盖持久化 source 与失败后的继续执行。
 
 Compaction 的 `preparing / summarizing / validating` 是 App-only 进度，不持久化。Completed、failed、cancelled 由 Kernel/App 统一映射为脱敏终态提示并按 `compactionId` 去重。指标 reporter 由 Runtime 组合根注入并由组合根拥有 flush；不存在全局 compaction metrics singleton。三轮 follow-up、稳定 session cohort 和显式 opt-in local debug 都不得记录 summary、transcript、prompt 或工具正文。
 
