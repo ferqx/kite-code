@@ -114,7 +114,8 @@ function installInteraction(
   menuItem.setAttribute('role', 'menuitem');
   menuItem.textContent = '请求修改';
   menu.append(menuItem);
-  document.body.append(menu);
+  const nativeMenu = window.kiteOfficeContextMenu;
+  if (!nativeMenu) document.body.append(menu);
   const style = document.createElement('style');
   style.textContent =
     chromeCss +
@@ -314,9 +315,16 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
       while (element && !scopeTargets.has(element)) element = element.parentElement;
       const target = element && scopeTargets.get(element);
       if (!target?.valid() || !visible(target.element)) return;
-      event.preventDefault();
       contextTarget = target;
       contextNavigation = navigation();
+      if (nativeMenu) {
+        nativeMenu.offer((selected) => {
+          if (selected) requestScopeTarget();
+          else closeMenu();
+        });
+        return;
+      }
+      event.preventDefault();
       const rect = target.element.getBoundingClientRect();
       menu.style.display = 'block';
       placePopup(
@@ -346,7 +354,7 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
     true,
   );
   window.addEventListener('blur', (event) => {
-    if (event.isTrusted) closeMenu();
+    if (!nativeMenu && event.isTrusted) closeMenu();
   });
   window.addEventListener('resize', closeMenu);
   document.addEventListener('scroll', closeMenu, true);
@@ -357,6 +365,7 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
     'pointerup',
     (event) => {
       if (!event.isTrusted || button.contains(event.target as Node)) return;
+      if (nativeMenu && (event.button === 2 || event.ctrlKey)) return;
       if (kind === 'word') {
         wordSelection();
         return;

@@ -1,9 +1,10 @@
 import { strict as assert } from 'node:assert';
 import { join } from 'node:path';
-import type { ElectronApplication, Page } from 'playwright';
+import type { ElectronApplication, Locator, Page } from 'playwright';
 import { _electron } from 'playwright';
 import { nativeServicePids } from '../../../tests/fixtures/unified-agent/native-service-process';
 import type { NativeState } from '../src/native-bridge';
+import type { MenuSnapshot } from './macos-context-menu.fixture';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
 import {
   nativeRootPage,
@@ -32,29 +33,121 @@ async function openSessionTools(page: import('playwright').Page) {
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
 }
 
+async function nativeMenu(target: Locator, action = '', keyboard = false): Promise<MenuSnapshot> {
+  const probe = (...args: string[]) =>
+    application.evaluate(
+      (_electron, { path, args }) => {
+        const module = process.getBuiltinModule('node:module') as typeof import('node:module');
+        return module.createRequire(path)(path)(...args) as string;
+      },
+      { path: join(root, 'context-menu.node'), args },
+    );
+  const page = target.page();
+  await page.evaluate(() => {
+    const leaks: string[] = [];
+    const observer = new MutationObserver((records) => {
+      for (const record of records)
+        for (const node of record.addedNodes)
+          if (
+            node instanceof Element &&
+            (node.matches('.sidebar-menu') || node.querySelector('.sidebar-menu'))
+          )
+            leaks.push(node.className);
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    Reflect.set(window, 'readMenuLeaks', () => {
+      observer.disconnect();
+      return leaks;
+    });
+  });
+  await probe(action);
+  if (keyboard) await target.press('Shift+F10');
+  else await target.click({ button: 'right' });
+  const deadline = Date.now() + 5000;
+  let receipt = await probe();
+  while (!receipt && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    receipt = await probe();
+  }
+  assert.ok(receipt, `No NSMenu for ${target}`);
+  const items = JSON.parse(receipt) as MenuSnapshot;
+  if (action)
+    assert.ok(
+      items.some((item) => item.enabled && item.label === action),
+      receipt,
+    );
+  await page.locator('[data-menu-active="true"]').first().waitFor({ state: 'hidden' });
+  assert.deepEqual(await page.evaluate(() => Reflect.get(window, 'readMenuLeaks')()), []);
+  return items;
+}
+
 async function verifyNativeSessionWindow(
   application: ElectronApplication,
   primary: Page,
   generation: number,
 ) {
   const originalPages = new Set(application.windows());
+  await application.evaluate(({ BaseWindow, app }) => {
+    app.focus({ steal: true });
+    BaseWindow.getAllWindows()[0]?.focus();
+  });
   const originalOwners = await application.evaluate(({ BaseWindow }) =>
     BaseWindow.getAllWindows().map((owner) => owner.id),
   );
   assert.equal(originalOwners.length, 1);
   const draft = primary.getByRole('textbox', { name: '当前会话私有草稿' });
   assert.equal(await draft.inputValue(), 'PRIVATE NATIVE DRAFT');
-  const manage = async (page: Page, title: string, action: string) => {
-    await page.getByRole('button', { name: title, exact: true }).click({ button: 'right' });
-    await page.getByRole('menuitem', { name: action, exact: true }).click();
-  };
+  const manage = (page: Page, title: string, action: string) =>
+    nativeMenu(page.getByRole('button', { name: title, exact: true }), action);
+  const project = primary.getByRole('button', { name: 'Native fixture', exact: true });
+  const expanded = await project.getAttribute('aria-expanded');
+  assert.deepEqual(
+    (await nativeMenu(project)).map((item) => item.label),
+    ['编辑名称', '移除项目'],
+  );
+  assert.equal(await project.getAttribute('aria-expanded'), expanded);
+  await nativeMenu(project, '编辑名称');
+  const rename = primary.getByRole('dialog', { name: '编辑项目名称', exact: true });
+  const name = rename.getByRole('textbox', { name: '项目名称' });
+  await name.and(primary.locator(':focus')).waitFor();
+  assert.equal(await name.inputValue(), 'Native fixture');
+  await rename.getByRole('button', { name: '取消', exact: true }).click();
+  await rename.waitFor({ state: 'detached' });
+  await project.hover();
+  await primary.getByRole('button', { name: 'Native fixture 更多操作' }).click();
+  const more = primary.getByRole('menu', { name: 'Native fixture 更多操作' });
+  await more.getByRole('menuitem', { name: '编辑名称' }).waitFor();
+  await primary.keyboard.press('Escape');
+  await more.waitFor({ state: 'detached' });
+  await draft.click();
+  await draft.and(primary.locator(':focus')).waitFor();
+  const edit = await nativeMenu(draft, '全选');
+  assert.ok(edit.some((item) => item.label === '粘贴'));
+  await primary.waitForFunction(() => {
+    const field = document.activeElement;
+    return (
+      field instanceof HTMLTextAreaElement &&
+      field.selectionStart === 0 &&
+      field.selectionEnd === field.value.length &&
+      field.value.length > 0
+    );
+  });
+  const other = primary.getByRole('button', { name: 'Native B', exact: true });
   const unread = primary.locator('.session-row[aria-label="Native B"] .session-unread-dot');
   await manage(primary, 'Native B', '标记为未读');
   await unread.waitFor({ state: 'attached' });
-  await primary.getByRole('button', { name: 'Native B', exact: true }).click({ button: 'right' });
-  await primary.getByRole('menuitem', { name: '重命名', exact: true }).waitFor();
-  assert.equal(await primary.getByRole('menuitem', { name: '在新窗口中打开' }).count(), 0);
-  await primary.keyboard.press('Escape');
+  const actions = (await nativeMenu(other, '', true)).map((item) => item.label);
+  assert.ok(actions.includes('重命名') && actions.includes('标记为已读'));
+  assert.ok(!actions.includes('在新窗口中打开'));
+  assert.equal(await other.evaluate((element) => document.activeElement === element), true);
+  await nativeMenu(other, '永久删除');
+  const remove = primary.getByRole('dialog', { name: '删除会话？', exact: true });
+  const cancel = remove.getByRole('button', { name: '取消', exact: true });
+  await cancel.and(primary.locator(':focus')).waitFor();
+  await cancel.click();
+  await remove.waitFor({ state: 'detached' });
+  await other.waitFor();
+  assert.equal(await draft.inputValue(), 'PRIVATE NATIVE DRAFT');
   await primary.evaluate(
     async ({ generation, expectedStoreId }) =>
       window.kiteNative!.request({
@@ -122,26 +215,24 @@ async function verifyNativeSessionWindow(
     'Native session window: two physical windows, independent navigation, shared pin, owned close',
   );
 
-  await primary.getByRole('button', { name: 'Native B', exact: true }).click({ button: 'right' });
-  await primary.getByRole('menuitem', { name: '新建分区…', exact: true }).click();
+  await nativeMenu(other, '新建分区…');
   const createSection = primary.getByRole('dialog', { name: '新建分区', exact: true });
-  await createSection.getByRole('textbox', { name: '分区名称' }).fill('实窗分区');
+  const sectionName = '实窗 & 分区';
+  await createSection.getByRole('textbox', { name: '分区名称' }).fill(sectionName);
   await createSection.getByRole('button', { name: '创建分区', exact: true }).click();
-  const section = primary.getByRole('region', { name: '实窗分区', exact: true });
+  const section = primary.getByRole('region', { name: sectionName, exact: true });
   await section
     .getByRole('button', { name: 'Native B', exact: true })
     .and(primary.locator(':focus'))
     .waitFor();
-  const openSectionMenu = async () => {
-    await section.getByRole('button', { name: '实窗分区', exact: true }).click({ button: 'right' });
-  };
-  await manage(primary, 'Native B', '标记为未读');
+  const heading = section.getByRole('button', { name: sectionName, exact: true });
+  const sectionActions = await manage(primary, 'Native B', '标记为未读');
+  assert.ok(sectionActions.some((item) => item.label === sectionName && item.checked));
   await unread.waitFor({ state: 'attached' });
-  await openSectionMenu();
-  await primary.getByRole('menuitem', { name: '全部标为已读', exact: true }).click();
+  await nativeMenu(heading, '全部标为已读');
   await unread.waitFor({ state: 'detached' });
-  await openSectionMenu();
-  await primary.getByRole('menuitem', { name: '移除分区', exact: true }).click();
+  const afterRead = await nativeMenu(heading, '移除分区');
+  assert.ok(afterRead.some((item) => item.label === '全部标为已读' && !item.enabled));
   await section.waitFor({ state: 'detached' });
   await primary
     .getByRole('region', { name: '项目', exact: true })

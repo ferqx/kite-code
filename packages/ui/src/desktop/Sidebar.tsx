@@ -45,12 +45,8 @@ import { Badge } from './components/ui/badge';
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from './components/ui/dropdown-menu';
 import { ScrollArea } from './components/ui/scroll-area';
@@ -64,6 +60,7 @@ import {
   SidebarNavigationHeading,
   SidebarNavigationList,
 } from './SidebarNavigationAction';
+import { type SidebarMenuEntries, SidebarMenuItems, useSidebarMenu } from './sidebar-menu';
 import { sessionStatusLabel } from './status';
 import type { WorkspaceSummary } from './types';
 import { Button } from './ui';
@@ -152,32 +149,6 @@ function navigateSessionRows(event: KeyboardEvent<HTMLElement>) {
   buttons[next]?.focus();
 }
 
-function useSidebarMenu(busy?: boolean, onVisibilityChange?: () => void) {
-  const trigger = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
-  const [pointerAnchor, setPointerAnchor] = useState<{ alignOffset: number; sideOffset: number }>();
-
-  function changeOpen(next: boolean, anchor?: typeof pointerAnchor) {
-    if (next) setPointerAnchor(anchor);
-    setOpen(next);
-    onVisibilityChange?.();
-  }
-
-  function openAtPointer(event: MouseEvent<HTMLButtonElement>) {
-    const button = trigger.current;
-    if (!button) return;
-    event.preventDefault();
-    if (busy) return;
-    const rect = button.getBoundingClientRect();
-    changeOpen(true, {
-      alignOffset: event.clientX - rect.left,
-      sideOffset: event.clientY - rect.bottom,
-    });
-  }
-
-  return { trigger, open, changeOpen, pointerAnchor, openAtPointer };
-}
-
 const WorkspaceHeader = memo(function WorkspaceHeader(props: {
   id: string;
   label: string;
@@ -201,17 +172,45 @@ const WorkspaceHeader = memo(function WorkspaceHeader(props: {
   const heading = useRef<HTMLDivElement>(null);
   const {
     trigger: moreTrigger,
-    open: moreOpen,
+    open,
+    active: moreOpen,
+    openingDialog: openingRename,
     changeOpen,
     pointerAnchor,
     openAtPointer,
-  } = useSidebarMenu(props.busy || props.mutationBusy, () => {
+  } = useSidebarMenu(props.busy || props.mutationBusy, entries, () => {
     setTooltipOpen(false);
     setTooltipNeedsHover(true);
   });
-  const openingRename = useRef(false);
   const canStartConversation = props.onNewSession && props.state !== 'unavailable' && !props.muted;
   const canRename = props.onRename && props.state !== 'unavailable';
+  function entries(): SidebarMenuEntries {
+    const items: SidebarMenuEntries = [];
+    if (canRename)
+      items.push({
+        id: 'rename',
+        label: '编辑名称',
+        icon: <HugeiconsIcon icon={PencilEdit02Icon} />,
+        disabled: props.mutationBusy,
+        select: () => {
+          const trigger = moreTrigger.current;
+          if (!trigger) return;
+          openingRename.current = true;
+          props.onRename?.(props.id, trigger);
+        },
+      });
+    if (props.onRemove)
+      items.push({
+        id: 'remove',
+        label: '移除项目',
+        icon: <HugeiconsIcon icon={Delete02Icon} />,
+        className: 'space-remove',
+        ariaLabel: `移除 ${props.label}`,
+        disabled: props.busy || props.mutationBusy,
+        select: () => props.onRemove?.(props.id),
+      });
+    return items;
+  }
   return (
     <Tooltip
       open={tooltipOpen && !moreOpen && !tooltipNeedsHover}
@@ -249,7 +248,7 @@ const WorkspaceHeader = memo(function WorkspaceHeader(props: {
           </SidebarNavigationButton>
           <span className="sidebar-actions">
             {(props.onRemove || canRename) && (
-              <DropdownMenu open={moreOpen} onOpenChange={changeOpen}>
+              <DropdownMenu open={open} onOpenChange={changeOpen}>
                 <DropdownMenuTrigger asChild>
                   <Button
                     ref={moreTrigger}
@@ -274,31 +273,7 @@ const WorkspaceHeader = memo(function WorkspaceHeader(props: {
                     openingRename.current = false;
                   }}
                 >
-                  {canRename && (
-                    <DropdownMenuItem
-                      disabled={props.mutationBusy}
-                      onSelect={() => {
-                        const trigger = moreTrigger.current;
-                        if (!trigger) return;
-                        openingRename.current = true;
-                        props.onRename?.(props.id, trigger);
-                      }}
-                    >
-                      <HugeiconsIcon icon={PencilEdit02Icon} />
-                      编辑名称
-                    </DropdownMenuItem>
-                  )}
-                  {props.onRemove && (
-                    <DropdownMenuItem
-                      className="space-remove"
-                      aria-label={`移除 ${props.label}`}
-                      disabled={props.busy || props.mutationBusy}
-                      onSelect={() => props.onRemove?.(props.id)}
-                    >
-                      <HugeiconsIcon icon={Delete02Icon} />
-                      移除项目
-                    </DropdownMenuItem>
-                  )}
+                  <SidebarMenuItems entries={entries} />
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
@@ -351,11 +326,7 @@ const SessionRow = memo(function SessionRow({
   onOpenFolder?: () => void;
   mutationBusy?: boolean;
 }) {
-  const [menuOpen, setMenuOpen] = useState(false);
   const [tooltipOpen, setTooltipOpen] = useState(false);
-  const [pointerAnchor, setPointerAnchor] = useState<{ alignOffset: number; sideOffset: number }>();
-  const openingDialog = useRef(false);
-  const row = useRef<HTMLButtonElement>(null);
   const awaitingInteraction = Boolean(session.pendingInteractions);
   const runBusy = session.status === 'running' || session.status === 'waiting_execution';
   const worktreeLabel =
@@ -382,30 +353,22 @@ const SessionRow = memo(function SessionRow({
   const hasBasicActions = !!(onManage || canPin || sessionMenu?.setUnread);
   const hasAdditionalActions = !!(canOrganize || sessionMenu?.fork || sessionMenu?.copyMarkdown);
   const hasMenu = hasBasicActions || hasAdditionalActions;
-  const menuVisible = menuOpen && hasMenu && !mutationBusy;
+  const {
+    trigger: row,
+    openingDialog,
+    open,
+    active,
+    changeOpen,
+    pointerAnchor,
+    openAtPointer,
+    openContextMenu,
+  } = useSidebarMenu(!hasMenu || mutationBusy, entries, () => setTooltipOpen(false));
+  const menuVisible = active && hasMenu && !mutationBusy;
+  const onContextMenu = hasMenu ? openAtPointer : undefined;
 
-  function changeMenu(open: boolean) {
-    setMenuOpen(open);
-    setTooltipOpen(false);
-  }
-
-  function openContextMenu(clientPoint?: { x: number; y: number }) {
-    const rect = row.current?.getBoundingClientRect();
-    if (mutationBusy || !rect) return;
-    setPointerAnchor(
-      clientPoint
-        ? { alignOffset: clientPoint.x - rect.left, sideOffset: clientPoint.y - rect.bottom }
-        : undefined,
-    );
-    changeMenu(true);
-  }
-
-  const onContextMenu = hasMenu
-    ? (event: MouseEvent<HTMLButtonElement>) => {
-        event.preventDefault();
-        openContextMenu({ x: event.clientX, y: event.clientY });
-      }
-    : undefined;
+  useEffect(() => {
+    if (open && (!hasMenu || mutationBusy)) changeOpen(false);
+  }, [open, hasMenu, mutationBusy, changeOpen]);
 
   function applyLayoutAction(action: () => void) {
     if (row.current) trackSessionMove?.(session.sessionId, row.current);
@@ -428,12 +391,90 @@ const SessionRow = memo(function SessionRow({
     }
   }
 
-  useEffect(() => {
-    if (!hasMenu || mutationBusy) {
-      setMenuOpen(false);
-      setTooltipOpen(false);
+  function entries(): SidebarMenuEntries {
+    const items: SidebarMenuEntries = [];
+    if (onOpenFolder) items.push({ id: 'folder', label: '打开工作目录', select: onOpenFolder });
+    if (onManage)
+      items.push({
+        id: 'rename',
+        label: '重命名',
+        icon: <HugeiconsIcon icon={PencilEdit02Icon} aria-hidden="true" />,
+        select: () => openDialog('rename'),
+      });
+    if (canPin)
+      items.push({
+        id: 'pin',
+        label: pinLabel,
+        icon: <PushPinSimpleIcon weight={pinWeight} aria-hidden="true" />,
+        select: togglePinned,
+      });
+    if (sessionMenu?.setUnread)
+      items.push({
+        id: 'unread',
+        label: session.hasUnreadTurn ? '标记为已读' : '标记为未读',
+        icon: (
+          <HugeiconsIcon icon={session.hasUnreadTurn ? ViewIcon : ViewOffIcon} aria-hidden="true" />
+        ),
+        select: () => sessionMenu.setUnread?.(session.sessionId, !session.hasUnreadTurn),
+      });
+    if (hasBasicActions && hasAdditionalActions) items.push(null);
+    if (canOrganize && sessionSections) {
+      if (sessionMenu?.moveToSection) {
+        const move = (id: string | null) =>
+          applyLayoutAction(() => sessionMenu.moveToSection?.(session.sessionId, id));
+        items.push({
+          sections: sessionSections.map((section) => ({
+            id: `section-${section.id}`,
+            label: section.name,
+            checked: section.id === session.sectionId,
+            icon: <HugeiconsIcon icon={ListViewIcon} aria-hidden="true" />,
+            select: () => move(section.id),
+          })),
+        });
+        if (session.sectionId)
+          items.push({
+            id: 'leave-section',
+            label: '移出分区',
+            icon: <HugeiconsIcon icon={ListViewIcon} aria-hidden="true" />,
+            select: () => move(null),
+          });
+      }
+      if (sessionMenu?.createSection) {
+        if (sessionMenu.moveToSection && sessionSections.length > 0) items.push(null);
+        items.push({
+          id: 'new-section',
+          label: '新建分区…',
+          icon: <HugeiconsIcon icon={Add01Icon} aria-hidden="true" />,
+          select: () => openDialog('new-section'),
+        });
+      }
     }
-  }, [hasMenu, mutationBusy]);
+    if (sessionMenu?.fork)
+      items.push({
+        id: 'fork',
+        label: '从当前会话创建分支',
+        icon: <HugeiconsIcon icon={GitForkIcon} aria-hidden="true" />,
+        select: () => sessionMenu.fork?.(session.sessionId),
+      });
+    if (sessionMenu?.copyMarkdown)
+      items.push({
+        id: 'copy',
+        label: '复制为 Markdown',
+        icon: <HugeiconsIcon icon={Copy01Icon} aria-hidden="true" />,
+        select: () => sessionMenu.copyMarkdown?.(session.sessionId),
+      });
+    if (onManage) {
+      if (sessionMenu) items.push(null);
+      items.push({
+        id: 'delete',
+        label: sessionMenu?.permanentDelete ? '永久删除' : '删除',
+        icon: <HugeiconsIcon icon={Delete02Icon} aria-hidden="true" />,
+        className: 'session-menu-delete',
+        select: () => openDialog('delete'),
+      });
+    }
+    return items;
+  }
 
   return (
     <Tooltip open={tooltipOpen && !menuVisible} onOpenChange={setTooltipOpen}>
@@ -474,7 +515,7 @@ const SessionRow = memo(function SessionRow({
               ) {
                 event.preventDefault();
                 event.stopPropagation();
-                openContextMenu();
+                void openContextMenu();
               }
             }}
           >
@@ -526,7 +567,11 @@ const SessionRow = memo(function SessionRow({
             </Button>
           )}
           {hasMenu && (
-            <DropdownMenu modal={!sessionMenu} open={menuVisible} onOpenChange={changeMenu}>
+            <DropdownMenu
+              modal={!sessionMenu}
+              open={open && !mutationBusy}
+              onOpenChange={changeOpen}
+            >
               <DropdownMenuTrigger asChild>
                 <span aria-hidden="true" className="pointer-events-none absolute inset-0" />
               </DropdownMenuTrigger>
@@ -547,78 +592,7 @@ const SessionRow = memo(function SessionRow({
                   openingDialog.current = false;
                 }}
               >
-                <DropdownMenuGroup>
-                  {onOpenFolder && (
-                    <DropdownMenuItem onSelect={onOpenFolder}>打开工作目录</DropdownMenuItem>
-                  )}
-                  {onManage && (
-                    <DropdownMenuItem onSelect={() => openDialog('rename')}>
-                      <HugeiconsIcon icon={PencilEdit02Icon} aria-hidden="true" />
-                      重命名
-                    </DropdownMenuItem>
-                  )}
-                  {canPin && (
-                    <DropdownMenuItem onSelect={togglePinned}>
-                      <PushPinSimpleIcon weight={pinWeight} aria-hidden="true" />
-                      {pinLabel}
-                    </DropdownMenuItem>
-                  )}
-                  {sessionMenu?.setUnread && (
-                    <DropdownMenuItem
-                      onSelect={() =>
-                        sessionMenu.setUnread?.(session.sessionId, !session.hasUnreadTurn)
-                      }
-                    >
-                      <HugeiconsIcon
-                        icon={session.hasUnreadTurn ? ViewIcon : ViewOffIcon}
-                        aria-hidden="true"
-                      />
-                      {session.hasUnreadTurn ? '标记为已读' : '标记为未读'}
-                    </DropdownMenuItem>
-                  )}
-                </DropdownMenuGroup>
-                {hasBasicActions && hasAdditionalActions && <DropdownMenuSeparator />}
-                {canOrganize && sessionSections && (
-                  <SessionSectionItems
-                    sections={sessionSections}
-                    selected={session.sectionId}
-                    moveSelection={
-                      sessionMenu?.moveToSection
-                        ? (sectionId) =>
-                            applyLayoutAction(() =>
-                              sessionMenu.moveToSection?.(session.sessionId, sectionId),
-                            )
-                        : undefined
-                    }
-                    createSection={
-                      sessionMenu?.createSection ? () => openDialog('new-section') : undefined
-                    }
-                  />
-                )}
-                {sessionMenu?.fork && (
-                  <DropdownMenuItem onSelect={() => sessionMenu.fork?.(session.sessionId)}>
-                    <HugeiconsIcon icon={GitForkIcon} aria-hidden="true" />
-                    从当前会话创建分支
-                  </DropdownMenuItem>
-                )}
-                {sessionMenu?.copyMarkdown && (
-                  <DropdownMenuItem onSelect={() => sessionMenu.copyMarkdown?.(session.sessionId)}>
-                    <HugeiconsIcon icon={Copy01Icon} aria-hidden="true" />
-                    复制为 Markdown
-                  </DropdownMenuItem>
-                )}
-                {onManage && (
-                  <>
-                    {sessionMenu && <DropdownMenuSeparator />}
-                    <DropdownMenuItem
-                      className="session-menu-delete"
-                      onSelect={() => openDialog('delete')}
-                    >
-                      <HugeiconsIcon icon={Delete02Icon} aria-hidden="true" />
-                      {sessionMenu?.permanentDelete ? '永久删除' : '删除'}
-                    </DropdownMenuItem>
-                  </>
-                )}
+                <SidebarMenuItems entries={entries} />
               </DropdownMenuContent>
             </DropdownMenu>
           )}
@@ -632,54 +606,6 @@ const SessionRow = memo(function SessionRow({
     </Tooltip>
   );
 });
-
-function SessionSectionItems({
-  sections,
-  selected,
-  moveSelection,
-  createSection,
-}: {
-  sections: readonly SessionSection[];
-  selected?: string;
-  moveSelection?: (sectionId: string | null) => void;
-  createSection?: () => void;
-}) {
-  return (
-    <>
-      {moveSelection && (
-        <>
-          <DropdownMenuRadioGroup
-            aria-label="分区"
-            value={selected ?? ''}
-            onValueChange={moveSelection}
-          >
-            {sections.map((section) => (
-              <DropdownMenuRadioItem key={section.id} value={section.id} indicatorPosition="end">
-                <HugeiconsIcon icon={ListViewIcon} aria-hidden="true" />
-                <span className="session-section-name">{section.name}</span>
-              </DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
-          {selected && (
-            <DropdownMenuItem onSelect={() => moveSelection(null)}>
-              <HugeiconsIcon icon={ListViewIcon} aria-hidden="true" />
-              移出分区
-            </DropdownMenuItem>
-          )}
-        </>
-      )}
-      {createSection && (
-        <>
-          {moveSelection && sections.length > 0 && <DropdownMenuSeparator />}
-          <DropdownMenuItem onSelect={createSection}>
-            <HugeiconsIcon icon={Add01Icon} aria-hidden="true" />
-            新建分区…
-          </DropdownMenuItem>
-        </>
-      )}
-    </>
-  );
-}
 
 type SessionListProps = {
   selected?: string;
@@ -850,13 +776,38 @@ function ManagedSectionHeading({
   onAction,
   ...heading
 }: SectionMenuActions & SidebarSectionHeadingProps) {
-  const { trigger, open, changeOpen, pointerAnchor, openAtPointer } = useSidebarMenu(busy);
-  const openingDialog = useRef(false);
-  const select = (action: SectionMenuAction) => {
-    if (!trigger.current) return;
-    openingDialog.current = action === 'rename' || action === 'create';
-    onAction(action, trigger.current);
-  };
+  const { trigger, openingDialog, open, changeOpen, pointerAnchor, openAtPointer } = useSidebarMenu(
+    busy,
+    entries,
+  );
+  function entries(): SidebarMenuEntries {
+    function item(
+      action: SectionMenuAction,
+      label: string,
+      icon: typeof Add01Icon,
+      disabled = false,
+    ) {
+      return {
+        id: action,
+        label,
+        icon: <HugeiconsIcon icon={icon} aria-hidden="true" />,
+        disabled,
+        select: () => {
+          if (!trigger.current) return;
+          openingDialog.current = action === 'rename' || action === 'create';
+          onAction(action, trigger.current);
+        },
+      };
+    }
+    return [
+      item('rename', '重命名', PencilEdit02Icon),
+      null,
+      item('read', '全部标为已读', Tick02Icon, !hasUnread),
+      null,
+      item('create', '新建分区', Add01Icon),
+      item('remove', '移除分区', Cancel01Icon),
+    ];
+  }
   return (
     <DropdownMenu open={open} onOpenChange={changeOpen}>
       <SidebarSectionHeading {...heading} onContextMenu={openAtPointer}>
@@ -882,30 +833,7 @@ function ManagedSectionHeading({
           openingDialog.current = false;
         }}
       >
-        <DropdownMenuGroup>
-          <DropdownMenuItem onSelect={() => select('rename')}>
-            <HugeiconsIcon icon={PencilEdit02Icon} aria-hidden="true" />
-            重命名
-          </DropdownMenuItem>
-        </DropdownMenuGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuGroup>
-          <DropdownMenuItem disabled={!hasUnread} onSelect={() => select('read')}>
-            <HugeiconsIcon icon={Tick02Icon} aria-hidden="true" />
-            全部标为已读
-          </DropdownMenuItem>
-        </DropdownMenuGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuGroup>
-          <DropdownMenuItem onSelect={() => select('create')}>
-            <HugeiconsIcon icon={Add01Icon} aria-hidden="true" />
-            新建分区
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => select('remove')}>
-            <HugeiconsIcon icon={Cancel01Icon} aria-hidden="true" />
-            移除分区
-          </DropdownMenuItem>
-        </DropdownMenuGroup>
+        <SidebarMenuItems entries={entries} />
       </DropdownMenuContent>
     </DropdownMenu>
   );

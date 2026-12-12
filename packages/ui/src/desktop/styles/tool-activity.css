@@ -208,11 +208,17 @@
   font-size: var(--conversation-text-size);
   line-height: 24px;
 }
-.kite-client .agent-turn-summary:hover:is(:not(:disabled), [data-read-gated="true"]),
-.kite-client .agent-turn-summary:focus-visible,
-.kite-client .agent-turn-summary:active:is(:not(:disabled), [data-read-gated="true"]),
-.kite-client .agent-turn-summary[aria-expanded="true"] {
-  background-color: transparent;
+/* Tool rows share their pointer treatment with the links and labels inside them. */
+.kite-client
+:is(
+  .agent-turn-summary,
+  .conversation-trace-trigger,
+  .tool-activity-summary,
+  .tool-activity-step,
+  .tool-child-detail
+) {
+  --control-hover: transparent;
+  --control-pressed: transparent;
 }
 .kite-client .agent-turn-summary-static,
 .kite-client .agent-turn-summary-static:hover {
@@ -597,10 +603,6 @@
   padding-inline: 8px;
   color: var(--muted-foreground);
 }
-.kite-client .tool-activity-summary:hover:is(:not(:disabled), [data-read-gated="true"]),
-.kite-client .tool-activity-step:hover,
-.kite-client .tool-activity-summary:focus-visible,
-.kite-client .tool-activity-summary[aria-expanded="true"],
 .kite-client .tool-activity-summary:focus-visible {
   outline: 2px solid var(--ring, var(--input));
   outline-offset: 2px;

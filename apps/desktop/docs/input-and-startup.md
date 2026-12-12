@@ -567,6 +567,14 @@ Native 正文中的 Code Block 单独复制沿用上述原宿主 port 和 1MiB �
 
 [Main 端口测试](../test/native-window-ipc.test.ts)核原 Unicode／换行、UTF-8 边界、准确 frame、宿主失败、连接失败及零 caller；[实际 Native DOM](../test/isolated/native-window-actions-dom.test.tsx)核原 header 过滤、双栏回调和失败时草稿，原[轮次 DOM](../test/isolated/native-transcript-dom.test.tsx)保全文复制门禁。原[源码外 macOS 整窗口](../test/isolated/native-bundle.test.ts)首次／冷启动以实际 Main 剪贴板读取核准确完整正文，浏览器 fallback 明确失败；测试的[剪贴板保护进程](../test/native-clipboard-guard.fixture.jxa)仅在内存保留原各格式字节，stdin 关闭时恢复，不导出用户内容。header 的 DOM 事件验证真实 BrowserWindow 缩放，不代证物理鼠标双击或窗口拖拽；完整 PC 资格仍另核。准确输入、执行结果与未验范围归[本轮进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-09原消息复制与标题栏缩放)。
 
+## macOS 原生右键菜单
+
+[Main](../electron/main.ts) 仅在 macOS 注册[原生右键菜单](../electron/macos-context-menu.ts)。[preload](../electron/preload.ts) 向主页面提供 `showSidebarContextMenu`。[侧栏](../../../packages/ui/src/desktop/Sidebar.tsx)继续拥有业务动作。[菜单桥](../src/native-menu-bridge.ts)只传显示数据和坐标。Main 核对发起窗口、主帧和页面地址，按缩放换算窗口内坐标，使用 Electron `Menu.popup` 打开 AppKit 菜单。分区名称中的 `&` 按原文展示。选择后返回原菜单中的序号，取消返回空值。同一窗口里连续右键时，下一份菜单等待上一份菜单的关闭回调，避免 AppKit 尚未结束跟踪时丢失下一次操作。
+
+普通文本菜单从 `context-menu` 事件读取编辑能力，在发起事件的可见内容所属窗口使用系统编辑角色。Office 和 PDF 子帧由[预览菜单](../electron/office-context-menu.ts)单独处理，文字操作和「请求修改」只显示在同一份菜单里。[预览宿主](../electron/output-preview.ts)将菜单请求留在当前隔离世界，用一次性序号匹配选择和取消。原文档、页码、工作表和可编辑状态仍由[Word／PPT](../electron/office-preview-interaction.ts)、[Excel](../electron/xlsx-preview.tsx) 和 [PDF](../electron/pdf-preview.ts) 核对。预览关闭时撤销菜单，原请求输入与提交仍使用独立视图。
+
+[双窗口回归](../test/isolated/native-electron.test.ts)和[预览沙箱回归](../test/isolated/office-preview-security.test.ts)在隔离 Electron 进程中加载 [AppKit 测试辅助模块](../test/macos-context-menu.m)，直接读取系统菜单项、勾选和禁用状态，执行选项或取消菜单。辅助模块只由测试构建和加载。参数与编辑角色另见[菜单端口测试](../test/native-window-menu.test.ts)。
+
 ## Windows 顶栏菜单
 
 Windows 设置页的 `.desktop-settings-header` 不再预留额外高度，`.settings-sidebar` 内部顶部仅保留8px间距，最外层另统一保留6px留白；原独立32px菜单／窗口标题栏已经负责窗口安全区。规则仅作用于 Windows Native，macOS 的48px窗口按钮避让、设置主内容和右侧编辑栏保持原布局。

@@ -86,6 +86,8 @@ Shell 工具行与当前工具的思维链摘要使用原命令或已核实的�
 
 `Sidebar` 按宿主提供的 `SessionSummary.updatedAt` 从新到旧排序，缺少时间的行排在末尾。
 
+[侧栏菜单](src/desktop/sidebar-menu.tsx)从同一份操作列表构建右键菜单和「更多」菜单。宿主可通过 `SidebarContextMenuHost` 接管右键及会话行的键盘菜单。宿主只接收位置、标签、分隔和可用／勾选状态。返回的序号先定位到打开时的操作，再按操作 ID 和当前状态复核，避免分区重排或同名导致误选。菜单打开时捕获当前错误回调，目录行无需订阅每次页面切换。未接入宿主的客户端和左键「更多」继续使用 Radix。 [侧栏回归](test/isolated/desktop-sidebar-render.test.tsx) · [macOS 接入](../../apps/desktop/docs/input-and-startup.md#macos-原生右键菜单)
+
 [Sidebar](src/desktop/Sidebar.tsx) 通过可选的 `renameWorkspace` 动作在更多菜单中提供「编辑名称」，并将项目 ID 和焦点触发器传给宿主。项目行的「新对话」是「更多」右侧的独立图标按钮。名称编辑、保存与展示值由 [Desktop owner](../../apps/desktop/docs/session-controls.md#native-项目会话目录) 负责。
 
 [SessionPage](src/desktop/SessionPage.tsx)接受可选 `sidebarSelected`，让首发行在正文准备期间取得唯一导航高亮，同时显示宿主提供的会话标题。宿主提供 `SessionSummary.pendingFirstSend` 时，侧栏展开所属项目并将临时行放在顶部，导航和管理动作在正式目录接管后才可用。两阶段用同一 Session ID 保留原行。正文的 `selected`、输入节点和操作准入继续由原链路控制。首次目录与回执的过程验证见[Desktop owner](../../apps/desktop/docs/trajectory.md#执行观察与操作准入)。
@@ -719,6 +721,8 @@ SessionPage／Conversation 的 `renderMessageContent` 和 `renderToolActivity` �
 环境信息卡片的各组列表、计划行和展开后的步骤共用卡片内侧的左边线，行内左右各留 4px。列表共用带纵向渐隐的原生滚动区，短列表使用完整行宽。悬停通过更新滚动条颜色控制可见性，避免改变行宽。[共享桌面样式](src/desktop/style.css)统一控制环境卡的滚动区尺寸与对齐。
 
 [工具行](src/desktop/ToolActivity.tsx)沿用宿主传入的计划文档位置。路径过长时省略目录中超出可用宽度的部分，文件名仍可见，悬停显示完整路径。
+
+[会话工具样式](src/desktop/styles/tool-activity.css)统一将轮次、思考和工具摘要、单步工具及子 Agent 入口的悬停色与按下色设为透明。展开状态只控制内容和箭头，外框留给键盘焦点。行内文件链接继续用下划线提示可点击。[会话浏览器回归](../../apps/desktop/test/native-aggregation-motion.fixture.ts)在深浅主题下核对悬停、右键、按住、点击、移开和键盘返回。
 
 2026-10-25，Windows x64／Bun1.4.3，`b31d05415` 加本次环境卡阈值修改：`bun test ./packages/ui/test/isolated/desktop-sidebar.test.tsx` 整文件9项／332断言通过，核新对话冷挂载、1559／1560px边界、晚到内容、手动浮层、关闭记忆及缩放恢复。UI／Desktop类型检查与定向Biome通过。Chrome155隔离夹具加载实际NativeDesktop／SessionPage和生产编译CSS，深浅主题逐步观察1440px默认关闭、手动开合、1920px自动停靠、缩窄再恢复及500px窄窗；921帧中卡片始终一份，手动开合时740px输入区位置及宽度保持，草稿保留，窄窗无横向溢出，浏览器零异常。夹具使用模拟桥接数据，未重验真实首条消息创建或完整安装版Electron；保留原嵌套关键帧编译提示。
 

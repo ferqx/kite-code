@@ -10,6 +10,7 @@ import { developmentElectronExecutable } from '../../../../scripts/development/n
 import { directoryLink, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeDesktop } from '../../scripts/build-native';
+import { buildMacContextMenuDriver } from '../macos-context-menu.fixture';
 
 function gate() {
   let release!: () => void, enter!: () => void;
@@ -86,6 +87,7 @@ async function prepareFixture(root: string) {
   );
   directoryLink(join(repository, 'packages/agent/node_modules'), join(outdir, 'node_modules'));
   stage('build-driver');
+  buildMacContextMenuDriver(root);
   const fixture = join(root, 'driver.ts'),
     driverPath = join(root, 'driver.js');
   writeFileSync(

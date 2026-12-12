@@ -227,6 +227,7 @@ export {
   SidebarNavigationHeading,
   SidebarNavigationList,
 } from './SidebarNavigationAction';
+export { SidebarContextMenuHost, type SidebarContextMenuRequest } from './sidebar-menu';
 export { statusLabel } from './status';
 export { ToolActivity, ToolRow } from './ToolActivity';
 export {

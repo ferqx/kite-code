@@ -14,18 +14,21 @@ import {
   webContents,
 } from 'electron';
 import JSZip from 'jszip';
+import { registerMacTextMenus } from '../electron/macos-context-menu';
 import type { NativeCaller } from '../electron/native-caller';
 import { registerNativeIpc } from '../electron/native-ipc';
 import type { NativeRootWindow } from '../electron/native-root-window';
 import { NativeOutputPreview, registerOutputPreviewScheme } from '../electron/output-preview';
 import { type NativeReply, type NativeRequest, nativeChannel } from '../src/native-bridge';
 import { officePreviewPointerEnterMessage } from '../src/native-preview-layout-bridge';
+import { checkMacOfficeMenus } from './macos-office-menus.fixture';
 import { verifyOfficePreviewTheme } from './office-preview-theme.fixture';
 
 const root = resolve(process.argv[2]!);
 // The fixture can run on a shared Windows desktop while another window has focus.
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 registerOutputPreviewScheme();
+if (process.platform === 'darwin') registerMacTextMenus();
 // Keep Main alive until the owned teardown receipt has been flushed.
 app.on('window-all-closed', () => {});
 app.setPath('userData', join(root, 'profile'));
@@ -312,6 +315,10 @@ async function hostileDeck() {
     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
   );
   archive.file(
+    '_rels/.rels',
+    `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${r}/officeDocument" Target="ppt/presentation.xml"/></Relationships>`,
+  );
+  archive.file(
     'ppt/presentation.xml',
     `<p:presentation xmlns:p="${p}" xmlns:r="${r}"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst><p:sldSz cx="6096000" cy="3429000"/></p:presentation>`,
   );
@@ -410,6 +417,8 @@ void app
             window.officePointerEntries++;
         };
         window.addEventListener('message', window.measureOfficePointer);
+        // Let Chromium commit the margin change to the iframe's hit-test region.
+        return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       })()`);
       const move = (x: number, y: number) =>
         primary.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
@@ -659,6 +668,10 @@ void app
       await primary.webContents.executeJavaScript("document.querySelector('iframe').remove()");
       await checkPreviewReopen(window as NativeRootWindow, body, target);
       checks.push('late-file-admission-cannot-replace-a-reopened-preview');
+      if (process.platform === 'darwin') {
+        await checkMacOfficeMenus(root, window as NativeRootWindow, preview, mountFrame, body);
+        checks.push('macos-office-native-context-menus');
+      }
       passed = true;
     } catch (error) {
       console.error(error);

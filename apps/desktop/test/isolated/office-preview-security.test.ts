@@ -3,14 +3,38 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
+import ExcelJS from 'exceljs';
+import JSZip from 'jszip';
 import {
   removeTemporaryDirectory,
   temporaryDirectory,
 } from '../../../../tests/fixtures/test-filesystem';
 import { buildOfficePreviews } from '../../scripts/build-office-previews';
+import { buildMacContextMenuDriver } from '../macos-context-menu.fixture';
 
-/** Real Windows Chromium, without CUA, no-sandbox, user profile or document conversion. */
-test.skipIf(process.platform !== 'win32')(
+async function prepareMenuDocuments(root: string) {
+  const workbook = new ExcelJS.Workbook();
+  workbook.addWorksheet('First').getCell('A1').value = 'First';
+  workbook.addWorksheet('Second').getCell('A1').value = 'Second';
+  await workbook.xlsx.writeFile(join(root, 'menu.xlsx'));
+  const zip = new JSZip();
+  zip.file(
+    '[Content_Types].xml',
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+  );
+  zip.file(
+    '_rels/.rels',
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+  );
+  zip.file(
+    'word/document.xml',
+    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Actual page text</w:t></w:r></w:p><w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body></w:document>',
+  );
+  await Bun.write(join(root, 'menu.docx'), await zip.generateAsync({ type: 'nodebuffer' }));
+}
+
+/** Real Chromium, with an isolated profile and no document conversion. */
+test.skipIf(process.platform !== 'win32' && process.platform !== 'darwin')(
   'hostile Office preview cannot submit, escape resources or survive target replacement',
   async () => {
     const root = temporaryDirectory('kite-office-preview-security-');
@@ -27,6 +51,10 @@ test.skipIf(process.platform !== 'win32')(
       ])
         mkdirSync(join(root, name));
       await buildOfficePreviews(root);
+      if (process.platform === 'darwin') {
+        buildMacContextMenuDriver(root);
+        await prepareMenuDocuments(root);
+      }
       const built = await Bun.build({
         entrypoints: [resolve(import.meta.dir, '../office-preview-security.fixture.ts')],
         target: 'node',
@@ -115,7 +143,9 @@ test.skipIf(process.platform !== 'win32')(
       expect(receipt.viewsDestroyed).toBe(true);
       expect(receipt.normalSandbox).toBe(true);
       expect(receipt.resumedFromHidden).toBe(true);
-      expect(receipt.checks).toHaveLength(9);
+      expect(receipt.checks).toHaveLength(process.platform === 'darwin' ? 10 : 9);
+      if (process.platform === 'darwin')
+        expect(receipt.checks).toContain('macos-office-native-context-menus');
       expect(receipt.checks).toContain('pointer-entry-crosses-opaque-frame-once');
       expect(receipt.checks).toContain('pptx-scrollbar-theme');
       expect(receipt.checks).toContain('pptx-scoped-wheel-zoom');

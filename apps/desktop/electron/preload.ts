@@ -60,6 +60,7 @@ import {
 import {
   isNativeWindowMenuAction,
   type NativeWindowMenuBridge,
+  nativeSidebarContextMenuChannel,
   nativeWindowMenuActionChannel,
   nativeWindowMenuChannel,
 } from '../src/native-menu-bridge';
@@ -441,6 +442,15 @@ const bridge: NativeBridge &
       return path ? inputFileReference(file.name, path) : { name: file.name, uri: '' };
     });
   },
+  ...(process.platform === 'darwin' && {
+    async showSidebarContextMenu(request) {
+      const index: unknown = await ipcRenderer.invoke(nativeSidebarContextMenuChannel, request);
+      if (index === null) return null;
+      if (typeof index !== 'number' || !Number.isSafeInteger(index) || !request.items[index])
+        throw Error('invalid_sidebar_context_menu');
+      return index;
+    },
+  }),
   async showWindowMenu(request) {
     const reply = (await ipcRenderer.invoke(nativeWindowMenuChannel, request)) as NativeReply;
     if (!reply.ok) throw Object.assign(Error(reply.code), { code: reply.code });

@@ -1,6 +1,44 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import type { Locator } from 'playwright';
 import { artifact, report, server } from './native-aggregation-session.fixture';
+
+async function clickToolRow(row: Locator) {
+  const mouse = row.page().mouse;
+  const check = async (phase: string) => {
+    const painted = await row.evaluate(async (target) => {
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const parts = [
+        target,
+        target.closest('[data-trace-line]'),
+        ...target.querySelectorAll('[data-trace-line]'),
+      ];
+      return parts.flatMap((node) => {
+        if (!node) return [];
+        const { backgroundColor, borderWidth, outlineStyle } = getComputedStyle(node);
+        if (
+          backgroundColor === 'rgba(0, 0, 0, 0)' &&
+          borderWidth === '0px' &&
+          outlineStyle === 'none'
+        )
+          return [];
+        return [{ title: node.textContent, backgroundColor, borderWidth, outlineStyle }];
+      });
+    });
+    assert.deepEqual(painted, [], `${row} ${phase} ${JSON.stringify(painted)}`);
+  };
+  await row.hover({ position: { x: 8, y: 8 } });
+  await check('hover');
+  await mouse.down({ button: 'right' });
+  await mouse.up({ button: 'right' });
+  await check('context menu');
+  await mouse.down();
+  await check('pressed');
+  await mouse.up();
+  await check('click');
+  await mouse.move(0, 0);
+  await check('leave');
+}
 
 export async function verifyMotion(sample: {
   theme: 'light' | 'dark';
@@ -164,7 +202,7 @@ export async function verifyMotion(sample: {
   await page.evaluate(() => {
     window.liveAggregationPhase = 'motion-shell-expanded';
   });
-  await shell.click();
+  await clickToolRow(shell);
   await stage('motion-shell-expanded');
   await page.getByText('Native execute-live 原输出', { exact: false }).waitFor();
   await page.evaluate(() => {
@@ -367,9 +405,9 @@ export async function verifyMotion(sample: {
 
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto(`${server.url}?island=conversation-spacing`);
-  const turn = page.locator('.conversation-trace-turn');
+  const turn = page.locator('.conversation-trace-turn:has(.agent-turn-summary)');
   const time = turn.locator('.agent-turn-summary');
-  await time.click();
+  await clickToolRow(time);
   const group = turn.locator('.conversation-trace > .conversation-trace-trigger');
   await group.waitFor();
   const spacing = await turn.evaluate((entry) => {
@@ -409,7 +447,8 @@ export async function verifyMotion(sample: {
     if (row.gapBefore !== null)
       assert.ok(Math.abs(row.gapBefore - spacing.gap) < 0.1, JSON.stringify(row));
   }
-  await group.click();
+  await clickToolRow(turn.locator('.tool-activity-step .file-link'));
+  await clickToolRow(group);
   await turn.locator('.conversation-trace-steps').waitFor();
   const expandedGap = await turn.evaluate(
     (entry) =>
@@ -419,6 +458,20 @@ export async function verifyMotion(sample: {
         .getBoundingClientRect().bottom,
   );
   assert.ok(Math.abs(expandedGap - spacing.gap) < 0.1, `expanded gap: ${expandedGap}`);
+  await clickToolRow(turn.locator('.conversation-trace-steps .tool-edit-heading'));
+  const notice = page.locator('.agent-result-opening');
+  const reportButton = notice.locator(':scope > button');
+  await clickToolRow(reportButton);
+  const child = notice.locator('.child-agent-creation-link');
+  await clickToolRow(child);
+  await page.screenshot({ path: path.join(artifact, `${label}-tool-rows.png`) });
+  await child.press('Shift+Tab');
+  assert.equal(
+    await reportButton.evaluate(
+      (node) => node.matches(':focus-visible') && getComputedStyle(node).outlineStyle !== 'none',
+    ),
+    true,
+  );
   assert.deepEqual(errors, []);
   await page.close();
 }

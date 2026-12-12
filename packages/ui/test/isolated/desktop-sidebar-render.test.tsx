@@ -3,6 +3,7 @@ import { Folder01Icon, Folder02Icon } from '@hugeicons/core-free-icons';
 import { JSDOM } from 'jsdom';
 import { act, type ComponentProps } from 'react';
 import type { DirectoryProps, PageActions } from '../../src/desktop/Sidebar';
+import type { SidebarContextMenuRequest } from '../../src/desktop/sidebar-menu';
 import type { WorkspaceSummary } from '../../src/desktop/types';
 
 const dom = new JSDOM('<!doctype html><div id="root"></div>', {
@@ -50,6 +51,8 @@ mock.module('@hugeicons/react', () => ({
 }));
 const { createRoot } = await import('react-dom/client');
 const { Sidebar } = await import('../../src/desktop/Sidebar');
+const { SidebarContextMenuHost } = await import('../../src/desktop/sidebar-menu');
+const { ErrorFeedbackContext } = await import('../../src/desktop/error-feedback');
 afterAll(() => {
   mock.restore();
   dom.window.close();
@@ -59,11 +62,12 @@ afterAll(() => {
   }
 });
 
-async function fixture() {
+async function fixture(showMenu?: (request: SidebarContextMenuRequest) => Promise<number | null>) {
   const host = document.getElementById('root')!;
   const root = createRoot(host);
   const rowReads = new Map<string, number>();
   const calls: string[] = [];
+  const report = (message: string) => calls.push(`error:${message}`);
   const session = (id: string, pendingInteractions = 0) => ({
     sessionId: id,
     status: 'idle',
@@ -125,7 +129,15 @@ async function fixture() {
     },
     async render(updates: Partial<typeof props> = {}) {
       Object.assign(props, updates);
-      await act(async () => root.render(<Sidebar {...props} />));
+      await act(async () =>
+        root.render(
+          <SidebarContextMenuHost value={showMenu}>
+            <ErrorFeedbackContext value={report}>
+              <Sidebar {...props} />
+            </ErrorFeedbackContext>
+          </SidebarContextMenuHost>,
+        ),
+      );
     },
     async close() {
       await act(async () => root.unmount());
@@ -276,6 +288,100 @@ test('right-click and keyboard context requests act on their own row and await t
       .row('a3')
       .parentElement?.querySelector<HTMLButtonElement>('.session-pin-action');
     expect(unpin?.disabled).toBe(true);
+  } finally {
+    await f.close();
+  }
+});
+
+test('native sidebar choices retain their original target across refresh, cancellation and retry', async () => {
+  const menus: SidebarContextMenuRequest[] = [];
+  let reply = Promise.withResolvers<number | null>();
+  const f = await fixture((request) => {
+    menus.push(request);
+    reply = Promise.withResolvers<number | null>();
+    return reply.promise;
+  });
+  const sections = [
+    { id: 'a', name: '同名' },
+    { id: 'b', name: '同名' },
+  ];
+  const actions: PageActions = {
+    sessionSections: sections,
+    manageSession: (id, action) => f.calls.push(`${id}:${action}`),
+    sessionMenu: {
+      moveToSection: (id, section) => f.calls.push(`${id}:move:${section}`),
+      setUnread: (id, value) => f.calls.push(`${id}:unread:${value}`),
+    },
+  };
+  const open = async () => {
+    await act(() => {
+      f.row('a3').dispatchEvent(
+        new dom.window.MouseEvent('contextmenu', {
+          bubbles: true,
+          cancelable: true,
+          clientX: 83,
+          clientY: 123,
+        }),
+      );
+    });
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    return menus.at(-1)!;
+  };
+  const choose = async (index: number | null) => {
+    await act(async () => reply.resolve(index));
+  };
+  try {
+    await f.render({ actions });
+    const first = await open();
+    expect(first.x).toBe(83);
+    expect(first.y).toBe(123);
+    expect(first.items.map((item) => item?.label ?? null)).toEqual([
+      '重命名',
+      '标记为未读',
+      null,
+      '同名',
+      '同名',
+      null,
+      '删除',
+    ]);
+    expect(
+      first.items.every(
+        (item) =>
+          !item || Object.keys(item).every((key) => ['label', 'checked', 'disabled'].includes(key)),
+      ),
+    ).toBe(true);
+    await f.render({ actions: { ...actions, sessionSections: [...sections].reverse() } });
+    await choose(4);
+    expect(f.calls).toEqual(['a3:move:b']);
+    await open();
+    f.changeSession('a3', { hasUnreadTurn: true });
+    await f.render();
+    await choose(1);
+    await open();
+    await f.render({ actions: { ...actions, pendingSessionMutationIds: new Set(['a3']) } });
+    await f.render({ actions });
+    await choose(6);
+    await open();
+    await choose(null);
+    await open();
+    await choose(2);
+    expect(f.calls).toEqual(['a3:move:b']);
+    await open();
+    await act(async () => reply.reject(Error('internal native failure')));
+    expect(f.calls.at(-1)).toBe('error:无法打开菜单，请重试。');
+    await open();
+    const closing = reply;
+    await open();
+    expect(reply).not.toBe(closing);
+    await act(async () => closing.resolve(6));
+    expect(f.calls).toHaveLength(2);
+    await choose(0);
+    expect(f.calls.at(-1)).toBe('a3:rename');
+    expect(f.row('a0').getAttribute('aria-current')).toBe('page');
+    await open();
+    await f.render({ workspaces: [] });
+    await choose(6);
+    expect(f.calls).toHaveLength(3);
   } finally {
     await f.close();
   }

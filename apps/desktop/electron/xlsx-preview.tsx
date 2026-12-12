@@ -622,6 +622,14 @@ function Preview({ workbook, editable }: { workbook: Workbook; editable: boolean
             }}
             onContextMenu={(event) => {
               if (!event.nativeEvent.isTrusted || !editable || request.current) return;
+              if (window.kiteOfficeContextMenu) {
+                const tab = event.currentTarget;
+                window.kiteOfficeContextMenu.offer((selected) => {
+                  if (selected && tab.isConnected && tab.textContent === item.name)
+                    requestEdit({ kind: 'excel', scope: 'sheet', sheet: item.name }, tab);
+                });
+                return;
+              }
               event.preventDefault();
               setMenu({
                 sheet: item,

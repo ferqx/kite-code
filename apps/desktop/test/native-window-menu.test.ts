@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron';
+import { macTextMenu, registerMacSidebarMenu } from '../electron/macos-context-menu';
+import { assertNativeSender } from '../electron/native-ipc';
 import {
   nativeWindowMenuShortcut,
   nativeWindowMenuTemplate,
@@ -9,6 +11,7 @@ import type { NativeReply } from '../src/native-bridge';
 import {
   type NativeWindowMenuAction,
   type NativeWindowMenuRequest,
+  nativeSidebarContextMenuChannel,
   nativeWindowMenuChannel,
 } from '../src/native-menu-bridge';
 
@@ -167,4 +170,57 @@ test('file actions use existing application entry points while close and quit re
       .slice(0, 3)
       .every((item) => item.enabled === false),
   ).toBe(true);
+});
+
+test('sidebar menus reject foreign frames, invalid zoomed positions and renderer-supplied roles', async () => {
+  const f = fixture('darwin');
+  type Handler = (event: IpcMainInvokeEvent, payload: unknown) => Promise<number | null>;
+  let send!: Handler;
+  Object.assign(f.contents, {
+    ipc: {
+      handle(channel: string, handler: Handler) {
+        expect(channel).toBe(nativeSidebarContextMenuChannel);
+        send = handler;
+      },
+    },
+  });
+  registerMacSidebarMenu(f.host, (event) => assertNativeSender(event, f.host, f.frame.url));
+  const input = { x: 22, y: 20, items: [{ label: '置顶' }] };
+  await expect(send({ ...f.event, senderFrame: {} } as IpcMainInvokeEvent, input)).rejects.toThrow(
+    'native_sender_denied',
+  );
+  for (const payload of [
+    null,
+    { ...input, x: -0.1 },
+    { ...input, y: NaN },
+    { ...input, x: 900 },
+    { ...input, y: 700 },
+    { ...input, path: '/private' },
+    { ...input, items: [] },
+    { ...input, items: [null] },
+    { ...input, items: [{ label: 'X' }, null, null, { label: 'Y' }] },
+    { ...input, items: [{ label: 'X', role: 'quit' }] },
+    { ...input, items: [{ label: 'X', submenu: [] }] },
+    { ...input, items: [{ label: 'X', disabled: 'no' }] },
+    { ...input, items: [{ label: 'X', checked: 1 }] },
+    { ...input, items: [{ label: 'X\nY' }] },
+    { ...input, items: [{ label: 'Z'.repeat(257) }] },
+  ])
+    await expect(send(f.event, payload)).rejects.toThrow('invalid_native_request');
+});
+
+test('Mac text actions follow selection and edit flags and never cut or copy passwords', () => {
+  const input = {
+    isEditable: true,
+    selectionText: 'chosen',
+    editFlags: { canCopy: true, canCut: true, canPaste: false, canSelectAll: true },
+  } as Electron.ContextMenuParams;
+  const enabled = (params: Electron.ContextMenuParams) =>
+    macTextMenu(params)
+      .filter((item) => item.enabled)
+      .map((item) => item.role);
+  expect(enabled(input)).toEqual(['cut', 'copy', 'selectAll']);
+  expect(enabled({ ...input, formControlType: 'input-password' })).toEqual(['selectAll']);
+  expect(enabled({ ...input, isEditable: false })).toEqual(['copy']);
+  expect(macTextMenu({ ...input, isEditable: false, selectionText: '' })).toEqual([]);
 });

@@ -1626,7 +1626,12 @@ function ConversationSpacingPage() {
       turnStartedAtMs: 1000,
       turnFinishedAtMs: 5000,
     }),
-    row('read', { role: 'tool', toolName: 'read_file', status: 'completed' }),
+    row('read', {
+      role: 'tool',
+      toolName: 'read_file',
+      target: 'src/main.ts',
+      status: 'completed',
+    }),
     row('retry', {
       systemKind: 'model_connection',
       title: '模型已返回回复',
@@ -1637,6 +1642,23 @@ function ConversationSpacingPage() {
     row('next-read', { role: 'tool', toolName: 'read_file', status: 'completed' }),
     row('next-edit', { role: 'tool', toolName: 'edit_file', status: 'completed' }),
     row('reply', { role: 'assistant', text: '已核对工具行。', finalReply: true }),
+    row('report', {
+      turnId: 'summary',
+      turnContinuationOf: 'spacing-turn',
+      agentReportContinuation: true,
+      agentResultOpening: true,
+      systemKind: 'agent_result',
+      agentResult: {
+        sourceId: 'report',
+        executionId: 'check-buttons',
+        childSessionId: 'child-session',
+        childRunId: 'child-run',
+        resultRevision: '1',
+        name: 'Web按钮状态',
+        outcome: 'succeeded',
+        contentComplete: true,
+      },
+    }),
   ];
   return (
     <SessionPage
@@ -1645,6 +1667,7 @@ function ConversationSpacingPage() {
       sessionLabel="工具行间距"
       readingKey="spacing"
       messages={messages}
+      onOpenAgentResultChild={() => {}}
       traceTurns
       loading={false}
       connected
@@ -1656,7 +1679,12 @@ function ConversationSpacingPage() {
             creations={[{ key: 'spacing-child', name: '检查间距', status: 'succeeded' }]}
           />
         ) : (
-          <ToolActivity {...options} messages={items} renderChildren={() => null} />
+          <ToolActivity
+            {...options}
+            messages={items}
+            openFile={() => {}}
+            renderChildren={() => null}
+          />
         )
       }
     />

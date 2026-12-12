@@ -49,6 +49,7 @@ import { registerNativeExternalLinks } from './external-links';
 import { createNativeImageDisplayHost } from './image-display-host';
 import { disposeImageDisplay } from './image-display-service';
 import { macosAddressPopup } from './macos-address-popup';
+import { registerMacSidebarMenu, registerMacTextMenus } from './macos-context-menu';
 import { configureMacosElectronResize, type MacosElectronResize } from './macos-electron-resize';
 import { nativeDisplayPreferences, nativeModelPreferences } from './model-preference';
 import { parseNativeAssets, resolveNativeCandidate, verifyNativeAsset } from './native-assets';
@@ -192,6 +193,7 @@ const windowsAsset =
     : undefined);
 app.setName('kite-native');
 if (process.platform === 'win32') app.setAppUserModelId('dev.kite-code.native');
+if (process.platform === 'darwin') registerMacTextMenus();
 const desktopApplicationHelpers = new NativeProcessOwner();
 let previewApplicationIcons: ReturnType<typeof readPreviewApplicationIcons> | undefined;
 async function openDesktopExternal(url: string): Promise<void> {
@@ -1176,6 +1178,9 @@ function createDesktopRoot(
       rootContents.setIgnoreMenuShortcuts(previewZoom || immersiveMenuKey);
     });
     if (process.platform === 'darwin') {
+      registerMacSidebarMenu(window, (event) =>
+        assertNativeSender(event, currentWindow(), rendererUrl),
+      );
       const installWindowMenu = () =>
         Menu.setApplicationMenu(Menu.buildFromTemplate(nativeRootWindowMenu(window)));
       if (!secondary) installWindowMenu();

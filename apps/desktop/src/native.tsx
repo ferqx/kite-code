@@ -1,3 +1,4 @@
+import { SidebarContextMenuHost } from '@kite-ai/ui/desktop';
 import { createPageOptions } from './desktop/create-page-options';
 import { renderDesktopWindow } from './desktop/render-desktop-window';
 import { renderSessionPage } from './desktop/render-session-page';
@@ -28,7 +29,9 @@ export function NativeDesktop({
   return bridge ? (
     <NativeDiagnosticsProvider enabled={testDiagnostics}>
       <NativeImageGalleryProvider nativeWindow={nativeWindow}>
-        <NativeDesktopContent bridge={bridge} nativeWindow={nativeWindow} />
+        <SidebarContextMenuHost value={bridge.showSidebarContextMenu}>
+          <NativeDesktopContent bridge={bridge} nativeWindow={nativeWindow} />
+        </SidebarContextMenuHost>
       </NativeImageGalleryProvider>
     </NativeDiagnosticsProvider>
   ) : nativeWindow ? (

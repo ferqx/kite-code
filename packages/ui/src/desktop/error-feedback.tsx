@@ -60,3 +60,10 @@ export function useErrorFeedback(onError?: ErrorReporter) {
   const committed = useSyncExternalStore(fallback?.subscribe ?? noSubscription, read, read);
   return local ?? committed;
 }
+
+/** Event-only consumers can capture the committed reporter without subscribing every row. */
+export function useReadErrorFeedback() {
+  const local = useContext(ErrorFeedbackContext);
+  const source = useContext(FeedbackSourceContext);
+  return () => local ?? source?.read();
+}
