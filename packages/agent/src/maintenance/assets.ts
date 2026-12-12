@@ -206,9 +206,12 @@ export function openUiDatabase(path: string): Database {
       version > 13
     )
       throw new MaintenanceError('backup_ui_incompatible');
+    // Main opens or migrates to at least DB7 before creating its two caller indexes.
+    // Older snapshots can lack them. Validate any present index against its exact SQL.
+    const supportsCallerIndexes = version >= 7;
     const actual = db
       .query<{ name: string; sql: string }, []>(
-        version >= 11
+        supportsCallerIndexes
           ? "SELECT name,sql FROM sqlite_schema WHERE sql IS NOT NULL OR name NOT GLOB 'sqlite_autoindex_*' ORDER BY name"
           : "SELECT name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name",
       )
@@ -221,6 +224,9 @@ export function openUiDatabase(path: string): Database {
       ...(version >= 5 ? [answerSchema] : []),
       ...(version >= 6 ? [configurationSchema, routeSchema] : []),
       ...(version >= 7 ? [mcpSchema] : []),
+      ...(supportsCallerIndexes
+        ? desktopPrivateIndexes.filter(([name]) => actual.some((row) => row.name === name))
+        : []),
       ...(version >= 8
         ? [
             [
@@ -247,7 +253,6 @@ export function openUiDatabase(path: string): Database {
               'input_queue_intents',
               'CREATE TABLE input_queue_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)',
             ] as const,
-            ...desktopPrivateIndexes.filter(([name]) => actual.some((row) => row.name === name)),
           ]
         : []),
       ...(version >= 12
@@ -260,7 +265,7 @@ export function openUiDatabase(path: string): Database {
         : []),
       ...(version >= 13 ? desktopPendingAttachmentSchema : []),
     ].sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
-    const normalizeSql = version >= 11 ? compactCurrentSql : compact;
+    const normalizeSql = supportsCallerIndexes ? compactCurrentSql : compact;
     if (
       actual.length !== schema.length ||
       actual.some(

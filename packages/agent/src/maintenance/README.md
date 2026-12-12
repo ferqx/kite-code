@@ -243,7 +243,9 @@ DB6 的[caller reader](desktop-callers.ts)独立重算完整 body/request SHA，
 
 ## Desktop DB7 与 manifest v15
 
-DB7–10 的旧清单只接纳对应版本的表结构。[桌面写入器](../../../../apps/desktop/electron/private-data.ts)打开这些版本时还会创建 `caller_intents_invalid` 和 `caller_intents_pending` 两个索引。[备份检查](assets.ts)从 DB11 起才核对并接纳这两个索引。因此当前写入器生成的 [DB7](../../test/isolated/maintenance/desktop-mcp.test.ts)、[DB8](../../test/isolated/maintenance/desktop-workspaces.test.ts)、[DB9](../../test/isolated/maintenance/desktop-extensions.test.ts) 和 [DB10](../../test/isolated/maintenance/desktop-schedules-profile.test.ts) 在创建备份时会报 `backup_ui_incompatible`。下文的历史验证只适用于当时的数据库结构。
+在 DB7–13 中，[桌面写入器](../../../../apps/desktop/electron/private-data.ts)会创建 `caller_intents_invalid` 和 `caller_intents_pending` 两个索引。[备份、检查与恢复](assets.ts)兼容缺少索引的旧库，对已有索引逐一核对[固定 SQL](desktop-private.ts)，保留字符串常量的大小写。未知索引或定义不符时返回 `backup_ui_incompatible`。各版本的表、记录和清单规则保持不变。
+
+真实 Node 写入与恢复覆盖 [DB7](../../test/isolated/maintenance/desktop-mcp.test.ts)、[DB8](../../test/isolated/maintenance/desktop-workspaces.test.ts)、[DB9](../../test/isolated/maintenance/desktop-extensions.test.ts) 和 [DB10](../../test/isolated/maintenance/desktop-schedules-profile.test.ts)。[私有库回归](../../test/isolated/maintenance/desktop-private.test.ts)另核无索引旧库、索引篡改拒绝和源库字节保持。
 
 Desktop Native MCP 的原请求现在是私有 DB7 的独立 `mcp_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)` 资产；DB7 完整保留 DB6 八表并新增此表。没有 raw MCP 配置资产时，真实 present DB7 创建 closed manifest v15，携 v14 全部准确字段与资产白名单，不能重标为 v2–v14；旧清单与 DB1–6 的准入不变。维护独立 [desktop-mcp.ts](desktop-mcp.ts) codec，Agent 不导入 Client 或 Desktop runtime。
 

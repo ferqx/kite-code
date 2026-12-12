@@ -87,6 +87,7 @@ function fixture() {
     id: 'tool',
     kind: 'tool',
     status: 'dispatching',
+    cancelRequestedAt: null,
     definitionId: 'files.write',
     definitionVersion: '3',
     attempt: 1,
@@ -115,7 +116,17 @@ function fixture() {
   // This fixture qualifies the scope leaf with finite observation ports, not a
   // SQLite/Runtime lifecycle. Historical selection is pinned to the original
   // fixture Run and subject; it cannot fall back to a later current selection.
-  const originalSelection: Pick<AgentRuntime, 'readOriginalRunSelection'> = {
+  const modelHistory: Pick<
+    AgentRuntime,
+    'readOriginalRunSelection' | 'projectModelInputFileContent'
+  > = {
+    async projectModelInputFileContent(input, expectedStoreId, subjectId) {
+      runtimeReads++;
+      if (expectedStoreId !== run.originStoreId) throw new AgentError('store_identity_mismatch');
+      if (subjectId !== 'owner' || input.sessionId !== session.id || input.files !== undefined)
+        throw new AgentError('input_file_scope_denied');
+      return input.content;
+    },
     async readOriginalRunSelection(input) {
       runtimeReads++;
       if (input.expectedStoreId !== run.originStoreId)
@@ -139,7 +150,7 @@ function fixture() {
     },
   };
   const runtime = {
-    ...originalSelection,
+    ...modelHistory,
     async getMetadata() {
       runtimeReads++;
       return { storeId: 'store' };
@@ -395,9 +406,8 @@ test('actual file, directory and missing loader companion protection rejects rea
       join(f.workspace, 'missing.js'),
     ]);
     const loaderBase = (await baselineFiles.read('loader.js')).baseline;
-    const readCodes: string[] = [];
     for (const path of ['loader.js', 'runtime/worker.js', 'missing.js']) {
-      readCodes.push(String(await code(f.execute('files.read', { path }))));
+      expect(await code(f.execute('files.read', { path }))).toBe('file_path_protected');
       expect(
         await code(
           f.execute('files.write', {
@@ -420,6 +430,9 @@ test('actual file, directory and missing loader companion protection rejects rea
       ),
     ).toBe('file_path_protected');
     expect(readFileSync(join(f.workspace, 'loader.js'), 'utf8')).toBe('immutable loader');
+    expect(readFileSync(join(f.workspace, 'runtime', 'worker.js'), 'utf8')).toBe(
+      'immutable worker',
+    );
     expect(existsSync(join(f.workspace, 'missing.js'))).toBe(false);
     const neighborBase = (await baselineFiles.read('loader.js-neighbor')).baseline;
     expect(
@@ -457,11 +470,6 @@ test('actual file, directory and missing loader companion protection rejects rea
     });
     expect(readFileSync(join(f.workspace, 'loader.js-neighbor'), 'utf8')).toBe('new neighbor');
     expect([...f.records.keys()].some((key) => key === 'checkpoint/restore/restore')).toBe(false);
-    expect(readCodes).toEqual([
-      'file_path_protected',
-      'file_path_protected',
-      'file_path_protected',
-    ]);
   } finally {
     await baselineFiles.close();
     f.close();
@@ -474,8 +482,9 @@ test('profile protection canonicalizes actual ancestor aliases; assets containin
     const alias = join(f.root, 'alias');
     symlinkSync(f.workspace, alias, process.platform === 'win32' ? 'junction' : 'dir');
     mkdirSync(join(f.workspace, 'private-data'));
-    writeFileSync(join(f.workspace, 'private-data', 'secret'), 'original private bytes');
-    writeFileSync(join(f.workspace, 'private-data-neighbor'), 'neighbor');
+    writeFileSync(join(f.workspace, 'private-data', 'secret.txt'), 'original private bytes');
+    const neighbor = 'private-data-neighbor.txt';
+    writeFileSync(join(f.workspace, neighbor), 'public bytes');
     const profile = {
       ...f.profile,
       dataRoot: join(alias, 'private-data'),
@@ -484,10 +493,12 @@ test('profile protection canonicalizes actual ancestor aliases; assets containin
     };
     const profileTools = f.configuration(profile).tools;
     const tool = profileTools.find((tool) => tool.id === 'files.read')!;
-    const privateRead = await code(tool.execute({ path: 'private-data/secret' }, f.context));
-    expect((await tool.execute({ path: 'private-data-neighbor' }, f.context)).outcome).toBe(
-      'succeeded',
+    expect(await code(tool.execute({ path: 'private-data/secret.txt' }, f.context))).toBe(
+      'file_path_protected',
     );
+    const read = await tool.execute({ path: neighbor }, f.context);
+    expect(read.outcome).toBe('succeeded');
+    expect(read.content).toContain('public bytes');
     for (const id of ['files.list', 'files.glob', 'files.search'])
       expect(profileTools.some((tool) => tool.id === id)).toBe(false);
     for (const assets of [
@@ -496,21 +507,16 @@ test('profile protection canonicalizes actual ancestor aliases; assets containin
       Array.from({ length: 129 }, () => join(f.root, 'loader')),
     ]) {
       f.setAssets(assets);
-      expect(
-        await code(
-          f.configuration().tools[0]!.execute({ path: 'private-data-neighbor' }, f.context),
-        ),
-      ).toBe(
+      expect(await code(f.execute('files.read', { path: neighbor }))).toBe(
         assets[0] === f.root
           ? 'checkpoint_workspace_protected'
           : 'checkpoint_runtime_assets_invalid',
       );
     }
-    expect(readFileSync(join(f.workspace, 'private-data', 'secret'), 'utf8')).toBe(
+    expect(readFileSync(join(f.workspace, 'private-data', 'secret.txt'), 'utf8')).toBe(
       'original private bytes',
     );
     expect(f.records.size).toBe(0);
-    expect(privateRead).toBe('file_path_protected');
   } finally {
     f.close();
   }
@@ -519,18 +525,17 @@ test('profile protection canonicalizes actual ancestor aliases; assets containin
 test('scoped reads resolve the current original Workspace rather than reusing a previous operation capability', async () => {
   const f = fixture();
   try {
-    writeFileSync(join(f.workspace, 'ordinary'), 'first original root');
+    const path = 'ordinary.txt';
+    writeFileSync(join(f.workspace, path), 'first original root');
     const tool = f.configuration().tools.find((tool) => tool.id === 'files.read')!;
-    expect((await tool.execute({ path: 'ordinary' }, f.context)).content).toContain(
-      'first original root',
-    );
+    writeFileSync(join(f.workspace, 'ordinary'), 'unsupported name');
+    expect(await code(tool.execute({ path: 'ordinary' }, f.context))).toBe('unsupported_file_type');
+    expect((await tool.execute({ path }, f.context)).content).toContain('first original root');
     renameSync(f.workspace, join(f.root, 'old-root'));
     mkdirSync(f.workspace);
-    writeFileSync(join(f.workspace, 'ordinary'), 'second actual root');
-    expect((await tool.execute({ path: 'ordinary' }, f.context)).content).toContain(
-      'second actual root',
-    );
-    expect(readFileSync(join(f.root, 'old-root', 'ordinary'), 'utf8')).toBe('first original root');
+    writeFileSync(join(f.workspace, path), 'second actual root');
+    expect((await tool.execute({ path }, f.context)).content).toContain('second actual root');
+    expect(readFileSync(join(f.root, 'old-root', path), 'utf8')).toBe('first original root');
     expect(f.records.size).toBe(0);
   } finally {
     f.close();

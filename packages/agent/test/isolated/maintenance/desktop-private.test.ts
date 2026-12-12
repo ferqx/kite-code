@@ -46,7 +46,7 @@ function withDatabase<T>(path: string, work: (db: Database) => T): T {
   }
 }
 
-async function fixture(version: 11 | 12 | 13, wal = false, working = false) {
+async function fixture(version: 10 | 11 | 12 | 13, wal = false, working = false) {
   const root = temporaryDirectory('kite-current-desktop-backup-');
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'desktop' });
   const store = await openSqliteStore(profile);
@@ -99,8 +99,7 @@ async function fixture(version: 11 | 12 | 13, wal = false, working = false) {
       CREATE TABLE mcp_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL);
       CREATE TABLE workspace_removal_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL);
       CREATE TABLE scheduled_task_runs(id TEXT PRIMARY KEY,task_id TEXT NOT NULL,occurrence_at INTEGER NOT NULL,state TEXT NOT NULL);
-      CREATE TABLE scheduled_tasks(id TEXT PRIMARY KEY,state TEXT NOT NULL);
-      CREATE TABLE input_queue_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL);`);
+      CREATE TABLE scheduled_tasks(id TEXT PRIMARY KEY,state TEXT NOT NULL);`);
     for (const [, schema] of desktopPrivateIndexes) db.exec(schema);
     db.query('INSERT INTO drafts VALUES(?,?,?,?,?,?)').run(
       'saved-draft',
@@ -110,24 +109,27 @@ async function fixture(version: 11 | 12 | 13, wal = false, working = false) {
       3,
       JSON.stringify(originalDraft.toString()),
     );
-    const queueBody = {
-      kind: 'input.withdraw',
-      targetCommandId: 'original-follow-up',
-      expectedRevision: 'a'.repeat(64),
-    };
-    db.query('INSERT INTO input_queue_intents VALUES(?,?)').run(
-      'withdraw',
-      JSON.stringify({
-        scope: { storeId, workspaceId: 'w', sessionId: 's' },
-        subjectId: 'owner',
-        operation: 'edit',
-        phase: 'unknown',
-        text: '中文原待发\n',
-        delivered: false,
-        request: { ...queueBody, expectedStoreId: storeId, commandId: 'withdraw' },
-        requestDigest: proof(queueBody),
-      }),
-    );
+    if (version >= 11) {
+      db.exec('CREATE TABLE input_queue_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)');
+      const queueBody = {
+        kind: 'input.withdraw',
+        targetCommandId: 'original-follow-up',
+        expectedRevision: 'a'.repeat(64),
+      };
+      db.query('INSERT INTO input_queue_intents VALUES(?,?)').run(
+        'withdraw',
+        JSON.stringify({
+          scope: { storeId, workspaceId: 'w', sessionId: 's' },
+          subjectId: 'owner',
+          operation: 'edit',
+          phase: 'unknown',
+          text: '中文原待发\n',
+          delivered: false,
+          request: { ...queueBody, expectedStoreId: storeId, commandId: 'withdraw' },
+          requestDigest: proof(queueBody),
+        }),
+      );
+    }
     if (version >= 12) {
       db.exec(
         'CREATE TABLE session_read_turns(store_id TEXT NOT NULL,session_id TEXT NOT NULL,run_id TEXT NOT NULL,status TEXT NOT NULL,PRIMARY KEY(store_id,session_id))',
@@ -232,6 +234,37 @@ async function fixture(version: 11 | 12 | 13, wal = false, working = false) {
     destinationRoot: join(root, 'backups'),
   };
 }
+
+test('DB10 accepts older snapshots without caller indexes and rejects altered or unknown indexes', async () => {
+  const f = await fixture(10);
+  try {
+    withDatabase(f.path, (db) =>
+      db.exec('DROP INDEX caller_intents_pending; DROP INDEX caller_intents_invalid'),
+    );
+    const original = readFileSync(f.path);
+    const backup = await createProfileBackup(f);
+    expect((await inspectProfileBackup(backup)).manifest.version).toBe(19);
+    expect(withDatabase(join(backup.directory, 'desktop-private/data.sqlite'), rows)).toEqual(
+      f.original,
+    );
+    expect(readFileSync(f.path)).toEqual(original);
+    for (const sql of [
+      desktopPrivateIndexes[1][1].replace("'run.start'", "'RUN.START'"),
+      'CREATE INDEX caller_intents_invalid ON caller_intents(state)',
+      'CREATE INDEX sqlitex_unlisted ON caller_intents(command_id)',
+    ]) {
+      writeFileSync(f.path, original);
+      withDatabase(f.path, (db) => db.exec(sql));
+      const before = readFileSync(f.path);
+      await expect(createProfileBackup(f)).rejects.toMatchObject({
+        code: 'backup_ui_incompatible',
+      });
+      expect(readFileSync(f.path)).toEqual(before);
+    }
+  } finally {
+    removeTemporaryDirectory(f.root);
+  }
+});
 
 test.each([
   11, 12, 13,

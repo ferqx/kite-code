@@ -233,6 +233,7 @@ test('restore publishes a new Store, preserves origins and fences pending facts 
     const model: ModelAdapter = {
       async *stream() {
         calls++;
+        yield { type: 'text_delta', text: 'Explicit new work completed.' };
         yield finish;
       },
     };

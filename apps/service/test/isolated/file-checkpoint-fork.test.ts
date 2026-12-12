@@ -25,7 +25,10 @@ import type { Store } from '@kite-ai/agent/storage';
 import { taskQualityPresentedRead } from '../../../../tests/e2e/live/model/agent-task-quality-fixture';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { launchPairedService } from '../../src/paired';
-import { createFileCheckpointProvider } from '../fixtures/file-checkpoint-provider';
+import {
+  createFileCheckpointProvider,
+  expectFirstCheckpointInput,
+} from '../fixtures/file-checkpoint-provider';
 import { ownedUserConfiguration } from '../fixtures/user-configuration-fixture';
 
 const hash = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
@@ -354,19 +357,7 @@ for (const scenario of ['fork', 'combined', 'selector'] as const) {
       expect(model.confirmation).toBe('succeeded');
       expect(model.bodyHash).toBe(source.modelInputHash);
       expect(Number(model.bodyBytes)).toBeGreaterThan(65536);
-      expect(
-        model.request.messages.some(
-          (message) =>
-            message.role === 'user' &&
-            message.content ===
-              `<project-instructions role="workspace-context">\nAGENTS.md\n${agents}\n</project-instructions>`,
-        ),
-      ).toBe(true);
-      expect(
-        model.request.messages.some(
-          (message) => message.role === 'user' && message.content.startsWith('FIRST_ACTUAL_RUN'),
-        ),
-      ).toBe(true);
+      expectFirstCheckpointInput(model.request.messages, agents);
       const actualRun = await reader.getRun(firstRunId);
       expect(point.boundary.contextSelectionId).toBe(actualRun!.contextSelectionId);
       const immutablePoint = records.find(
@@ -376,12 +367,6 @@ for (const scenario of ['fork', 'combined', 'selector'] as const) {
       )!;
       expect(immutablePoint.originStoreId).toBe(storeId);
       expect(immutablePoint.value as unknown as FileCheckpoint).toEqual(point);
-      expect(
-        model.request.messages.some(
-          (message) =>
-            message.role === 'user' && message.content.startsWith('New task: SECOND_ACTUAL_RUN'),
-        ),
-      ).toBe(false);
       const currentUsers = (await reader.getView('s')).messages.filter(
         (message) => message.role === 'user',
       );

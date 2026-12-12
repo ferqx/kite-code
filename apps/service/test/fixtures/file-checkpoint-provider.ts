@@ -1,12 +1,28 @@
 import { expect } from 'bun:test';
 import { fileURLToPath } from 'node:url';
 import type { Json } from '@kite-ai/agent/extensions';
+import type { ModelMessage } from '@kite-ai/ai';
 import { taskQualityPresentedRead } from '../../../../tests/e2e/live/model/agent-task-quality-fixture';
 
 type ProviderBody = {
   messages: { role: string; content: string }[];
   tools: { function: { name: string; parameters: unknown } }[];
 };
+
+export function expectFirstCheckpointInput(
+  messages: readonly Pick<ModelMessage, 'role' | 'content' | 'sourceIds'>[],
+  agents: string,
+) {
+  const content = `<project-instructions role="workspace-context">\nAGENTS.md\n${agents}\n</project-instructions>`;
+  expect(messages.filter((message) => message.content === content)).toEqual([
+    { role: 'system', content, sourceIds: ['project:w:AGENTS.md'] },
+  ]);
+  const users = messages.filter((message) => message.role === 'user');
+  expect(users.filter((message) => message.content.startsWith('FIRST_ACTUAL_RUN'))).toHaveLength(1);
+  expect(users.some((message) => message.content.startsWith('New task: SECOND_ACTUAL_RUN'))).toBe(
+    false,
+  );
+}
 
 /** Real local SDK transport for the same read/update/create journey in each caller. */
 export function createFileCheckpointProvider(
