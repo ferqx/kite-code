@@ -1,28 +1,19 @@
 import {
-  Add01Icon,
   AlarmClockIcon,
   ArrowDown01Icon,
-  Cancel01Icon,
   Clock01Icon,
   CommentAdd01Icon,
   ComputerIcon,
-  Copy01Icon,
-  Delete02Icon,
   Folder01Icon,
   Folder02Icon,
   FolderPlusIcon,
   GitBranchIcon,
-  GitForkIcon,
   Home03Icon,
   LibraryIcon,
-  ListViewIcon,
   MoreHorizontalIcon,
   PencilEdit02Icon,
   PuzzleIcon,
   Search01Icon,
-  Tick02Icon,
-  ViewIcon,
-  ViewOffIcon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { PushPinSimpleIcon } from '@phosphor-icons/react';
@@ -60,7 +51,12 @@ import {
   SidebarNavigationHeading,
   SidebarNavigationList,
 } from './SidebarNavigationAction';
-import { type SidebarMenuEntries, SidebarMenuItems, useSidebarMenu } from './sidebar-menu';
+import {
+  type SidebarMenuEntries,
+  type SidebarMenuIcon,
+  SidebarMenuItems,
+  useSidebarMenu,
+} from './sidebar-menu';
 import { sessionStatusLabel } from './status';
 import type { WorkspaceSummary } from './types';
 import { Button } from './ui';
@@ -190,7 +186,7 @@ const WorkspaceHeader = memo(function WorkspaceHeader(props: {
       items.push({
         id: 'rename',
         label: '编辑名称',
-        icon: <HugeiconsIcon icon={PencilEdit02Icon} />,
+        icon: 'edit',
         disabled: props.mutationBusy,
         select: () => {
           const trigger = moreTrigger.current;
@@ -203,7 +199,7 @@ const WorkspaceHeader = memo(function WorkspaceHeader(props: {
       items.push({
         id: 'remove',
         label: '移除项目',
-        icon: <HugeiconsIcon icon={Delete02Icon} />,
+        icon: 'trash',
         className: 'space-remove',
         ariaLabel: `移除 ${props.label}`,
         disabled: props.busy || props.mutationBusy,
@@ -393,28 +389,27 @@ const SessionRow = memo(function SessionRow({
 
   function entries(): SidebarMenuEntries {
     const items: SidebarMenuEntries = [];
-    if (onOpenFolder) items.push({ id: 'folder', label: '打开工作目录', select: onOpenFolder });
+    if (onOpenFolder)
+      items.push({ id: 'folder', label: '打开工作目录', icon: 'folder', select: onOpenFolder });
     if (onManage)
       items.push({
         id: 'rename',
         label: '重命名',
-        icon: <HugeiconsIcon icon={PencilEdit02Icon} aria-hidden="true" />,
+        icon: 'edit',
         select: () => openDialog('rename'),
       });
     if (canPin)
       items.push({
         id: 'pin',
         label: pinLabel,
-        icon: <PushPinSimpleIcon weight={pinWeight} aria-hidden="true" />,
+        icon: session.pinned ? 'unpin' : 'pin',
         select: togglePinned,
       });
     if (sessionMenu?.setUnread)
       items.push({
         id: 'unread',
         label: session.hasUnreadTurn ? '标记为已读' : '标记为未读',
-        icon: (
-          <HugeiconsIcon icon={session.hasUnreadTurn ? ViewIcon : ViewOffIcon} aria-hidden="true" />
-        ),
+        icon: session.hasUnreadTurn ? 'read' : 'unread',
         select: () => sessionMenu.setUnread?.(session.sessionId, !session.hasUnreadTurn),
       });
     if (hasBasicActions && hasAdditionalActions) items.push(null);
@@ -427,7 +422,7 @@ const SessionRow = memo(function SessionRow({
             id: `section-${section.id}`,
             label: section.name,
             checked: section.id === session.sectionId,
-            icon: <HugeiconsIcon icon={ListViewIcon} aria-hidden="true" />,
+            icon: 'section',
             select: () => move(section.id),
           })),
         });
@@ -435,7 +430,7 @@ const SessionRow = memo(function SessionRow({
           items.push({
             id: 'leave-section',
             label: '移出分区',
-            icon: <HugeiconsIcon icon={ListViewIcon} aria-hidden="true" />,
+            icon: 'section',
             select: () => move(null),
           });
       }
@@ -444,7 +439,7 @@ const SessionRow = memo(function SessionRow({
         items.push({
           id: 'new-section',
           label: '新建分区…',
-          icon: <HugeiconsIcon icon={Add01Icon} aria-hidden="true" />,
+          icon: 'add',
           select: () => openDialog('new-section'),
         });
       }
@@ -453,14 +448,14 @@ const SessionRow = memo(function SessionRow({
       items.push({
         id: 'fork',
         label: '从当前会话创建分支',
-        icon: <HugeiconsIcon icon={GitForkIcon} aria-hidden="true" />,
+        icon: 'fork',
         select: () => sessionMenu.fork?.(session.sessionId),
       });
     if (sessionMenu?.copyMarkdown)
       items.push({
         id: 'copy',
         label: '复制为 Markdown',
-        icon: <HugeiconsIcon icon={Copy01Icon} aria-hidden="true" />,
+        icon: 'copy',
         select: () => sessionMenu.copyMarkdown?.(session.sessionId),
       });
     if (onManage) {
@@ -468,7 +463,7 @@ const SessionRow = memo(function SessionRow({
       items.push({
         id: 'delete',
         label: sessionMenu?.permanentDelete ? '永久删除' : '删除',
-        icon: <HugeiconsIcon icon={Delete02Icon} aria-hidden="true" />,
+        icon: 'trash',
         className: 'session-menu-delete',
         select: () => openDialog('delete'),
       });
@@ -784,13 +779,13 @@ function ManagedSectionHeading({
     function item(
       action: SectionMenuAction,
       label: string,
-      icon: typeof Add01Icon,
+      icon: SidebarMenuIcon,
       disabled = false,
     ) {
       return {
         id: action,
         label,
-        icon: <HugeiconsIcon icon={icon} aria-hidden="true" />,
+        icon,
         disabled,
         select: () => {
           if (!trigger.current) return;
@@ -800,12 +795,12 @@ function ManagedSectionHeading({
       };
     }
     return [
-      item('rename', '重命名', PencilEdit02Icon),
+      item('rename', '重命名', 'edit'),
       null,
-      item('read', '全部标为已读', Tick02Icon, !hasUnread),
+      item('read', '全部标为已读', 'check', !hasUnread),
       null,
-      item('create', '新建分区', Add01Icon),
-      item('remove', '移除分区', Cancel01Icon),
+      item('create', '新建分区', 'add'),
+      item('remove', '移除分区', 'remove'),
     ];
   }
   return (

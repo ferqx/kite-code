@@ -261,6 +261,7 @@ test('right-click and keyboard context requests act on their own row and await t
     expect(
       Array.from(menu()!.querySelectorAll('[role="menuitem"]')).map((item) => item.textContent),
     ).toEqual(['重命名', '置顶', '标记为未读', '永久删除']);
+    expect(menu()!.querySelectorAll('[role="menuitem"] svg')).toHaveLength(4);
     await act(() => select('置顶'));
     expect(f.calls).toEqual(['pin:a3:true']);
     expect(f.row('a3')).toBe(target);
@@ -344,10 +345,20 @@ test('native sidebar choices retain their original target across refresh, cancel
       null,
       '删除',
     ]);
+    expect(first.items.map((item) => item?.icon ?? null)).toEqual([
+      'edit',
+      'unread',
+      null,
+      'section',
+      'section',
+      null,
+      'trash',
+    ]);
     expect(
       first.items.every(
         (item) =>
-          !item || Object.keys(item).every((key) => ['label', 'checked', 'disabled'].includes(key)),
+          !item ||
+          Object.keys(item).every((key) => ['label', 'icon', 'checked', 'disabled'].includes(key)),
       ),
     ).toBe(true);
     await f.render({ actions: { ...actions, sessionSections: [...sections].reverse() } });
@@ -357,7 +368,7 @@ test('native sidebar choices retain their original target across refresh, cancel
     f.changeSession('a3', { hasUnreadTurn: true });
     await f.render();
     await choose(1);
-    await open();
+    expect((await open()).items[1]?.icon).toBe('read');
     await f.render({ actions: { ...actions, pendingSessionMutationIds: new Set(['a3']) } });
     await f.render({ actions });
     await choose(6);

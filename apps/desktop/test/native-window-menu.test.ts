@@ -172,7 +172,7 @@ test('file actions use existing application entry points while close and quit re
   ).toBe(true);
 });
 
-test('sidebar menus reject foreign frames, invalid zoomed positions and renderer-supplied roles', async () => {
+test('sidebar menus reject foreign frames, invalid positions, arbitrary icons and renderer-supplied roles', async () => {
   const f = fixture('darwin');
   type Handler = (event: IpcMainInvokeEvent, payload: unknown) => Promise<number | null>;
   let send!: Handler;
@@ -185,7 +185,8 @@ test('sidebar menus reject foreign frames, invalid zoomed positions and renderer
     },
   });
   registerMacSidebarMenu(f.host, (event) => assertNativeSender(event, f.host, f.frame.url));
-  const input = { x: 22, y: 20, items: [{ label: '置顶' }] };
+  const pin = { label: '置顶', icon: 'pin' };
+  const input = { x: 22, y: 20, items: [pin] };
   await expect(send({ ...f.event, senderFrame: {} } as IpcMainInvokeEvent, input)).rejects.toThrow(
     'native_sender_denied',
   );
@@ -198,13 +199,18 @@ test('sidebar menus reject foreign frames, invalid zoomed positions and renderer
     { ...input, path: '/private' },
     { ...input, items: [] },
     { ...input, items: [null] },
-    { ...input, items: [{ label: 'X' }, null, null, { label: 'Y' }] },
-    { ...input, items: [{ label: 'X', role: 'quit' }] },
-    { ...input, items: [{ label: 'X', submenu: [] }] },
-    { ...input, items: [{ label: 'X', disabled: 'no' }] },
-    { ...input, items: [{ label: 'X', checked: 1 }] },
-    { ...input, items: [{ label: 'X\nY' }] },
-    { ...input, items: [{ label: 'Z'.repeat(257) }] },
+    { ...input, items: [pin, null, null, pin] },
+    { ...input, items: [{ label: '置顶' }] },
+    { ...input, items: [{ ...pin, icon: '/private/icon.png' }] },
+    { ...input, items: [{ ...pin, icon: 'constructor' }] },
+    { ...input, items: [{ ...pin, icon: ['pin'] }] },
+    { ...input, items: [{ ...pin, symbol: 'person' }] },
+    { ...input, items: [{ ...pin, role: 'quit' }] },
+    { ...input, items: [{ ...pin, submenu: [] }] },
+    { ...input, items: [{ ...pin, disabled: 'no' }] },
+    { ...input, items: [{ ...pin, checked: 1 }] },
+    { ...input, items: [{ ...pin, label: 'X\nY' }] },
+    { ...input, items: [{ ...pin, label: 'Z'.repeat(257) }] },
   ])
     await expect(send(f.event, payload)).rejects.toThrow('invalid_native_request');
 });

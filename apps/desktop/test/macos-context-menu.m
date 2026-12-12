@@ -35,7 +35,9 @@ NAPI_MODULE_INIT() {
       NSMutableArray *items = [NSMutableArray array];
       for (NSMenuItem *item in menu.itemArray) {
         if (item.isSeparatorItem) continue;
+        NSImage *icon = item.image;
         [items addObject:@{@"label":item.title, @"enabled":@(item.enabled),
+                           @"hasIcon":@((BOOL)(icon && icon.size.width > 0 && icon.size.height > 0)),
                            @"checked":@((BOOL)(item.state == NSControlStateValueOn))}];
       }
       NSData *data = [NSJSONSerialization dataWithJSONObject:items options:0 error:nil];

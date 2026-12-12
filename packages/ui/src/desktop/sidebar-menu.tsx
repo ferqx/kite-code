@@ -1,7 +1,21 @@
 import {
+  Add01Icon,
+  Cancel01Icon,
+  Copy01Icon,
+  Delete02Icon,
+  Folder01Icon,
+  GitForkIcon,
+  ListViewIcon,
+  PencilEdit02Icon,
+  Tick02Icon,
+  ViewIcon,
+  ViewOffIcon,
+} from '@hugeicons/core-free-icons';
+import { HugeiconsIcon } from '@hugeicons/react';
+import { PushPinSimpleIcon } from '@phosphor-icons/react';
+import {
   createContext,
   type MouseEvent,
-  type ReactNode,
   useContext,
   useLayoutEffect,
   useRef,
@@ -16,7 +30,30 @@ import {
 } from './components/ui/dropdown-menu';
 import { useReadErrorFeedback } from './error-feedback';
 
-type MenuItem = { label: string; disabled?: boolean; checked?: boolean };
+const icons = {
+  folder: Folder01Icon,
+  edit: PencilEdit02Icon,
+  trash: Delete02Icon,
+  read: ViewIcon,
+  unread: ViewOffIcon,
+  section: ListViewIcon,
+  add: Add01Icon,
+  fork: GitForkIcon,
+  copy: Copy01Icon,
+  check: Tick02Icon,
+  remove: Cancel01Icon,
+};
+export type SidebarMenuIcon = keyof typeof icons | 'pin' | 'unpin';
+
+function MenuIcon({ name }: { name: SidebarMenuIcon }) {
+  return name === 'pin' || name === 'unpin' ? (
+    <PushPinSimpleIcon weight={name === 'unpin' ? 'fill' : 'regular'} aria-hidden="true" />
+  ) : (
+    <HugeiconsIcon icon={icons[name]} aria-hidden="true" />
+  );
+}
+
+type MenuItem = { label: string; icon: SidebarMenuIcon; disabled?: boolean; checked?: boolean };
 type Point = { x: number; y: number };
 export type SidebarContextMenuRequest = Point & { items: readonly (MenuItem | null)[] };
 export const SidebarContextMenuHost = createContext<
@@ -25,7 +62,6 @@ export const SidebarContextMenuHost = createContext<
 
 type Action = MenuItem & {
   id: string;
-  icon?: ReactNode;
   className?: string;
   ariaLabel?: string;
   select: () => void;
@@ -52,7 +88,7 @@ export function SidebarMenuItems({ entries }: { entries: () => SidebarMenuEntrie
             >
               {entry.sections.map((item) => (
                 <DropdownMenuRadioItem key={item.id} value={item.id} indicatorPosition="end">
-                  {item.icon}
+                  <MenuIcon name={item.icon} />
                   <span className="session-section-name">{item.label}</span>
                 </DropdownMenuRadioItem>
               ))}
@@ -66,7 +102,7 @@ export function SidebarMenuItems({ entries }: { entries: () => SidebarMenuEntrie
             disabled={entry.disabled}
             onSelect={entry.select}
           >
-            {entry.icon}
+            <MenuIcon name={entry.icon} />
             {entry.label}
           </DropdownMenuItem>
         );
@@ -132,7 +168,13 @@ export function useSidebarMenu(
           y: Math.min(button.ownerDocument.documentElement.clientHeight, rect.bottom),
         }),
         items: options.map(
-          (item) => item && { label: item.label, disabled: item.disabled, checked: item.checked },
+          (item) =>
+            item && {
+              label: item.label,
+              icon: item.icon,
+              disabled: item.disabled,
+              checked: item.checked,
+            },
         ),
       });
       if (pending.current !== token) return;

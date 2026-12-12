@@ -119,6 +119,7 @@ export async function checkMacOfficeMenus(
       }
       const receipt = await until(async () => probe(), `AppKit menu for ${id} ${selector}`);
       const items = JSON.parse(receipt) as MenuSnapshot;
+      assert.ok(items.length && items.every((item) => item.hasIcon), receipt);
       if (textPoint)
         assert.deepEqual(
           items.map((item) => item.label),

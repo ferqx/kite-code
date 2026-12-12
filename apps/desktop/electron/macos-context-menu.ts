@@ -1,4 +1,4 @@
-import type { SidebarContextMenuRequest } from '@kite-ai/ui/desktop';
+import type { SidebarContextMenuRequest, SidebarMenuIcon } from '@kite-ai/ui/desktop';
 import type {
   BaseWindow,
   ContextMenuParams,
@@ -14,11 +14,31 @@ import { officePreviewScheme } from './office-preview-frame';
 
 const activeMenus = new WeakMap<BaseWindow, Promise<void>>();
 
+// Only the host resolves icon identifiers. Never give Electron a renderer-supplied path.
+const sidebarSymbols = {
+  folder: 'folder',
+  edit: 'pencil',
+  trash: 'trash',
+  pin: 'pin',
+  unpin: 'pin.slash',
+  read: 'eye',
+  unread: 'eye.slash',
+  section: 'list.bullet',
+  add: 'plus',
+  fork: 'arrow.triangle.branch',
+  copy: 'doc.on.doc',
+  check: 'checkmark',
+  remove: 'xmark',
+} satisfies Record<SidebarMenuIcon, string>;
+
+type MacMenuItem = Omit<MenuItemConstructorOptions, 'icon'> &
+  ({ type: 'separator' } | { symbol: string });
+
 /** AppKit can still be tracking a dismissed menu while Chromium delivers the next gesture. */
 export async function showMacContextMenu(
   window: BaseWindow,
   frame: WebFrameMain,
-  template: MenuItemConstructorOptions[],
+  template: MacMenuItem[],
   point?: Point,
   signal?: AbortSignal,
 ): Promise<number | null> {
@@ -42,16 +62,15 @@ export async function showMacContextMenu(
     }
     if (cancelled || signal?.aborted || window.isDestroyed() || frame.isDestroyed()) return null;
     menu = electron.Menu.buildFromTemplate(
-      template.map((item, index) =>
-        item.role || item.type === 'separator' || item.enabled === false
-          ? item
-          : {
-              ...item,
-              click: () => {
-                selected = index;
-              },
-            },
-      ),
+      template.map((entry, index) => {
+        if (!('symbol' in entry)) return entry;
+        const { symbol, ...item } = entry;
+        if (!item.role && item.enabled !== false)
+          item.click = () => {
+            selected = index;
+          };
+        return { ...item, icon: electron.nativeImage.createMenuSymbol(symbol) };
+      }),
     );
     window.once('closed', closed.resolve);
     signal?.addEventListener('abort', cancel, { once: true });
@@ -66,21 +85,31 @@ export async function showMacContextMenu(
   }
 }
 
-export function macTextMenu(params: ContextMenuParams): MenuItemConstructorOptions[] {
+export function macTextMenu(params: ContextMenuParams): MacMenuItem[] {
   const { editFlags, formControlType, isEditable } = params;
   const password = formControlType === 'input-password';
-  const copy = { label: '复制', role: 'copy' as const, enabled: !password && editFlags.canCopy };
+  const copy = {
+    label: '复制',
+    role: 'copy' as const,
+    symbol: 'doc.on.doc',
+    enabled: !password && editFlags.canCopy,
+  };
   if (!isEditable) return copy.enabled && params.selectionText ? [copy] : [];
   return [
-    { label: '撤销', role: 'undo', enabled: editFlags.canUndo },
-    { label: '重做', role: 'redo', enabled: editFlags.canRedo },
+    { label: '撤销', role: 'undo', symbol: 'arrow.uturn.backward', enabled: editFlags.canUndo },
+    { label: '重做', role: 'redo', symbol: 'arrow.uturn.forward', enabled: editFlags.canRedo },
     { type: 'separator' },
-    { label: '剪切', role: 'cut', enabled: !password && editFlags.canCut },
+    { label: '剪切', role: 'cut', symbol: 'scissors', enabled: !password && editFlags.canCut },
     copy,
-    { label: '粘贴', role: 'paste', enabled: editFlags.canPaste },
-    { label: '删除', role: 'delete', enabled: editFlags.canDelete },
+    { label: '粘贴', role: 'paste', symbol: 'doc.on.clipboard', enabled: editFlags.canPaste },
+    { label: '删除', role: 'delete', symbol: 'delete.left', enabled: editFlags.canDelete },
     { type: 'separator' },
-    { label: '全选', role: 'selectAll', enabled: editFlags.canSelectAll },
+    {
+      label: '全选',
+      role: 'selectAll',
+      symbol: 'rectangle.dashed',
+      enabled: editFlags.canSelectAll,
+    },
   ];
 }
 
@@ -132,7 +161,9 @@ function isMenuRequest(value: unknown): value is SidebarContextMenuRequest {
       !item ||
       typeof item !== 'object' ||
       Array.isArray(item) ||
-      !Object.keys(item).every((key) => ['label', 'disabled', 'checked'].includes(key)) ||
+      !Object.keys(item).every((key) => ['label', 'icon', 'disabled', 'checked'].includes(key)) ||
+      typeof item.icon !== 'string' ||
+      !Object.hasOwn(sidebarSymbols, item.icon) ||
       typeof item.label !== 'string' ||
       !item.label.trim() ||
       item.label.length > 256 ||
@@ -161,11 +192,12 @@ export function registerMacSidebarMenu(
       y = Math.round(value.y * zoom);
     if (value.x < 0 || value.y < 0 || x > width || y > height)
       throw Error('invalid_native_request');
-    const template: MenuItemConstructorOptions[] = value.items.map((item) =>
+    const template: MacMenuItem[] = value.items.map((item) =>
       item === null
         ? { type: 'separator' }
         : {
             label: item.label.replaceAll('&', '&&'),
+            symbol: sidebarSymbols[item.icon],
             enabled: !item.disabled,
             ...(item.checked !== undefined && { type: 'checkbox', checked: item.checked }),
           },

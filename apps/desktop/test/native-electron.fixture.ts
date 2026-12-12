@@ -71,6 +71,7 @@ async function nativeMenu(target: Locator, action = '', keyboard = false): Promi
   }
   assert.ok(receipt, `No NSMenu for ${target}`);
   const items = JSON.parse(receipt) as MenuSnapshot;
+  assert.ok(items.length && items.every((item) => item.hasIcon), receipt);
   if (action)
     assert.ok(
       items.some((item) => item.enabled && item.label === action),
@@ -100,6 +101,7 @@ async function verifyNativeSessionWindow(
   const manage = (page: Page, title: string, action: string) =>
     nativeMenu(page.getByRole('button', { name: title, exact: true }), action);
   const project = primary.getByRole('button', { name: 'Native fixture', exact: true });
+  assert.ok(await project.locator('svg').first().isVisible());
   const expanded = await project.getAttribute('aria-expanded');
   assert.deepEqual(
     (await nativeMenu(project)).map((item) => item.label),
@@ -117,6 +119,7 @@ async function verifyNativeSessionWindow(
   await primary.getByRole('button', { name: 'Native fixture 更多操作' }).click();
   const more = primary.getByRole('menu', { name: 'Native fixture 更多操作' });
   await more.getByRole('menuitem', { name: '编辑名称' }).waitFor();
+  assert.equal(await more.locator('[role="menuitem"] svg').count(), 2);
   await primary.keyboard.press('Escape');
   await more.waitFor({ state: 'detached' });
   await draft.click();
@@ -191,6 +194,8 @@ async function verifyNativeSessionWindow(
     .getByRole('region', { name: '置顶', exact: true })
     .getByRole('button', { name: 'Native A', exact: true })
     .waitFor();
+  const pinnedMenu = await manage(secondary, 'Native A', '');
+  assert.ok(pinnedMenu.some((item) => item.label === '取消置顶' && item.hasIcon));
   const closed = secondary.waitForEvent('close');
   await application.evaluate(
     ({ BaseWindow }, id) => BaseWindow.fromId(id)?.close(),
