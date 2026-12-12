@@ -2,7 +2,6 @@ import { ArrowRight01Icon, MoreHorizontalIcon } from '@hugeicons/core-free-icons
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
   createContext,
-  type ReactNode,
   useContext,
   useEffect,
   useId,
@@ -31,7 +30,6 @@ export interface OutputFileSummary extends SessionOutputFileTarget {
   readonly mediaType: string;
   readonly size: string;
   readonly publishedAt: string;
-  readonly pathKey?: string;
   readonly contentHash?: string;
   /** Presentation only; immutable file targets retain their original source scope. */
   readonly sourceLabel?: string;
@@ -225,44 +223,16 @@ export function OutputFiles({ items, ...actions }: OutputFilesProps) {
   );
 }
 
-type FileReferencePresentation = {
-  heading?: string;
-  layout?: 'list' | 'tiles';
+export function OutputReferences({
+  items,
+  onOpen,
+  onReveal,
+  onMore,
+  moreDisabled,
+}: Pick<OutputFilesProps, 'items' | 'onOpen' | 'onReveal'> & {
   onMore?: () => void;
   moreDisabled?: boolean;
-};
-
-export function OutputReferences({
-  onReveal,
-  ...props
-}: Pick<OutputFilesProps, 'items' | 'onOpen' | 'onReveal'> & FileReferencePresentation) {
-  return (
-    <FileReferences
-      {...props}
-      itemKey={fileIdentity}
-      renderMenu={
-        onReveal ? (file) => <OutputFileMenu file={file} onReveal={onReveal} /> : undefined
-      }
-    />
-  );
-}
-
-export function FileReferences<
-  File extends Pick<
-    OutputFileSummary,
-    'name' | 'mediaType' | 'sourceLabel' | 'publishedAt' | 'size'
-  >,
->(
-  props: FileReferencePresentation & {
-    items: readonly File[];
-    itemKey: (file: File) => string;
-    onOpen: (file: File) => void;
-    renderMenu?: (file: File) => ReactNode;
-  },
-) {
-  const { heading = '输出', layout = 'list', onMore, moreDisabled } = props;
-  const tiles = layout === 'tiles';
-  const renderMenu = tiles ? undefined : props.renderMenu;
+}) {
   const listEnd = useRef<HTMLDivElement>(null);
   const requested = useRef<typeof onMore>(undefined);
   useEffect(() => {
@@ -283,44 +253,35 @@ export function FileReferences<
       observer.takeRecords();
     };
   }, [onMore, moreDisabled]);
-  if (!props.items.length && !onMore) return null;
-  const repeated = duplicateNames(props.items);
+  if (!items.length && !onMore) return null;
+  const repeated = duplicateNames(items);
   return (
     <section
       className="output-references background-execution-group"
-      data-layout={layout}
-      aria-label={heading}
+      aria-label="输出"
       aria-busy={(onMore && moreDisabled) || undefined}
     >
-      <h3>{heading}</h3>
+      <h3>输出</h3>
       <ul>
-        {props.items.map((file) => (
-          <li key={props.itemKey(file)}>
+        {items.map((file) => (
+          <li key={fileIdentity(file)}>
             <NativeButton
               type="button"
               className="output-reference-link"
               title={[file.name, file.sourceLabel].filter(Boolean).join(' · ')}
               aria-label={`打开 ${file.name}${file.sourceLabel ? `，${file.sourceLabel}` : ''}${repeated.has(file.name) ? `，${collectionTime(file.publishedAt)}，${file.size} 字节` : ''}`}
-              onClick={() => props.onOpen(file)}
+              onClick={() => onOpen(file)}
             >
               <FileTypeIcon format={outputFileFormat(file.name, file.mediaType)} />
               <span className="output-reference-name">
-                {tiles ? (
-                  <span className="output-reference-tile-title">{file.name}</span>
-                ) : (
-                  <FileNameParts name={file.name} />
-                )}
+                <FileNameParts name={file.name} />
                 {file.sourceLabel && (
-                  <span className="output-reference-source">
-                    {tiles ? file.sourceLabel : ` · ${file.sourceLabel}`}
-                  </span>
+                  <span className="output-reference-source"> · {file.sourceLabel}</span>
                 )}
               </span>
-              {!tiles && !renderMenu && (
-                <HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" />
-              )}
+              {!onReveal && <HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" />}
             </NativeButton>
-            {renderMenu?.(file)}
+            {onReveal && <OutputFileMenu file={file} onReveal={onReveal} />}
           </li>
         ))}
       </ul>

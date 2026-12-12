@@ -161,7 +161,7 @@ test('shared output views refresh only affected windows and retire revoked or re
     latest = outputs;
     const turn = (sessionId: string, runId: string) =>
       JSON.stringify(['native-run', store, sessionId, runId]);
-    const view = outputs.withReferences(
+    const view = (
       <>
         {outputs.references}
         <div className="conversation-viewport">
@@ -181,7 +181,7 @@ test('shared output views refresh only affected windows and retire revoked or re
           )}
         </div>
         <output>{JSON.stringify(outputs.request?.target)}</output>
-      </>,
+      </>
     );
     if (session === 'a' && !freeze) retainedView = view;
     // The host may restore a covered reading before admitting new reads for that selection.
@@ -585,7 +585,7 @@ test('warm file lists hide collection status while Main rechecks child collectio
       onEdit: async () => {},
       turnLabel: (id) => id,
     });
-    return outputs.withReferences(
+    return (
       <>
         {outputs.references}
         <section data-turn>
@@ -598,7 +598,7 @@ test('warm file lists hide collection status while Main rechecks child collectio
             ]),
           })}
         </section>
-      </>,
+      </>
     );
   }
   const render = async () => {

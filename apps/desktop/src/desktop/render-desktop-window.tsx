@@ -55,7 +55,7 @@ export function renderDesktopWindow(
     sessionDialogTarget,
   } = desktopState;
   const { isCurrentRead, acceptDirectory } = sessionSelection;
-  const { environment, outputFiles } = workspaceView;
+  const { environment } = workspaceView;
   const {
     openPlugins,
     showConversationPage,
@@ -120,7 +120,7 @@ export function renderDesktopWindow(
   return windowFrame(
     <CommittedErrorFeedback report={showOperationMessage}>
       <ChildAgentIconSlotsContext.Provider value={environment.childAgentIconSlots}>
-        {outputFiles.withReferences(sessionPage)}
+        {sessionPage}
       </ChildAgentIconSlotsContext.Provider>
       {settingsOpen &&
         (settingsPort ? (

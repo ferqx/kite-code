@@ -132,6 +132,19 @@ function fixture() {
   };
 }
 
+test('desktop output lists do not request path keys or content hashes', async () => {
+  const f = fixture();
+  const query = f.client.queryOutputFiles;
+  const inputs: Parameters<typeof query>[0][] = [];
+  f.client.queryOutputFiles = async (input) => {
+    inputs.push(input);
+    return query(input);
+  };
+  await f.owner.query(1, { scope: f.scope });
+  await f.owner.query(1, { scope: f.scope, runId: 'parent-run' });
+  expect(inputs).toEqual([{ scope: f.scope }, { scope: f.scope, runId: 'parent-run' }]);
+});
+
 test('original carriers project each child run to its initiating parent turn without basename or latest-child merging', async () => {
   const f = fixture();
   const result = await f.owner.read(1, f.scope);

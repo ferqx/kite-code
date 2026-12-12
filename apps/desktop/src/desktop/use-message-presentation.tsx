@@ -20,7 +20,6 @@ import { NativeInteractionHistory } from '../native-interaction-history';
 import { NativeMessageText } from '../native-message-text';
 import { readNativeModelOutput } from '../native-model-output';
 import { NativeModelOutputMessage } from '../native-model-output-message';
-import { nativeRecentUploads } from '../native-output-files';
 import { useNativePageHistory } from '../native-page-history';
 import { nativeToolPresentationKey, readNativeAgentMessageBody } from '../native-tool-messages';
 import { type NativeToolRenderer, renderNativeToolGroup } from '../native-tool-renderer';
@@ -396,15 +395,6 @@ export function useMessagePresentation(
       state.historyEpoch ?? 0,
     ]);
   const toolFileReadAvailable = messageReadAvailable && !selection?.permissionUnavailable;
-  const uploadStore = toolFileReadAvailable ? selection?.storeId : undefined;
-  const uploadSession = toolFileReadAvailable ? selection?.session.id : undefined;
-  const recentUploads = useMemo(
-    () =>
-      uploadStore && uploadSession
-        ? nativeRecentUploads(displayMessages, uploadStore, uploadSession)
-        : [],
-    [displayMessages, uploadStore, uploadSession],
-  );
   const toolFileAccess = useRef<
     | {
         scope: string;
@@ -1367,7 +1357,6 @@ export function useMessagePresentation(
     historyEntryFacts,
     plainHistoryFacts,
     pretextSearchReaders,
-    recentUploads,
     toolFileReadAvailable,
     visibleComposerDraft,
     preparationComposerDraft,

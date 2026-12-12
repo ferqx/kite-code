@@ -180,7 +180,7 @@ Excel 网格按设备像素对齐共享边界，绘制和虚拟测量使用相�
 
 [Native 调用者](../electron/native-caller.ts)和 [IPC](../electron/native-ipc.ts)使用准确父选中代次、Store、主体、原 child 来源及不可变 target 的读取准入。来源目录只读且有界，同 scope 倒序响应不能覆盖新目录。目录或单来源文件页读取失败时，在当前准入与来源修订仍有效的范围内保留已核实的列表，后台按有界退避重读。会话中的文件卡展示交付文件及对应操作。环境信息的「输出」栏只显示文件链接和分页。另存或添加待修改附件失败时，使用现有 Toast 反馈。
 
-[产物展示版本](../electron/output-display-versions.ts)按主体、Store、连接 epoch 和已核来源维护有界失效范围；[共享读取缓存](../src/native-output-read-cache.ts)由[轮次文件卡与输出栏](../src/native-output-files.tsx)共同消费。切回已读会话时，选中交接期间保留仍受 Main 展示版本覆盖的文件列表，目标选中后恢复当前读取和操作准入。会话级列表由可见的会话摘要或浏览器空白标签页触发。两处同时显示时共享读取，最后一个入口隐藏后暂停该列表的查询和重试。轮次文件卡仍按正文阅读范围独立读取。同键读取共享在途结果。存储层的[持久列表索引](../../../packages/agent/src/business/output-collection.README.md#同任务同路径的当前产物)在原写事务内更新，冷开仍重新核实来源准入后读取。后台及 child 变更只更新已核实归属的原父轮；尚无准确来源关系的创建事件先使可能受影响的展示失效，再读取来源，不猜父轮。
+[产物展示版本](../electron/output-display-versions.ts)按主体、Store、连接 epoch 和已核来源维护有界失效范围；[共享读取缓存](../src/native-output-read-cache.ts)由[轮次文件卡与输出栏](../src/native-output-files.tsx)共同消费。切回已读会话时，选中交接期间保留仍受 Main 展示版本覆盖的文件列表，目标选中后恢复当前读取和操作准入。只有会话摘要显示时才读取会话级列表，隐藏后暂停查询和重试。轮次文件卡仍按正文阅读范围独立读取。同键读取共享在途结果。存储层的[持久列表索引](../../../packages/agent/src/business/output-collection.README.md#同任务同路径的当前产物)在原写事务内更新，冷开仍重新核实来源准入后读取。后台及 child 变更只更新已核实归属的原父轮；尚无准确来源关系的创建事件先使可能受影响的展示失效，再读取来源，不猜父轮。
 
 这些缓存只保留展示数据。主体、Store、连接、权限或来源失效时撤销旧展示。选择 ABA 丢弃旧在途读取，预览与保存也捕获原选择。打开、另存和继续修改仍走当前 Main 准入。`outputs.retry` IPC 调用单独核对准确 child collection、revision 与当前准入，沿用 Store 原期限、权限及 unknown 规则。相关静态及受控回归入口为[共享缓存测试](../test/native-output-read-cache.test.ts)、[来源权限测试](../test/native-output-sources.test.ts)和[热返回与撤销 DOM 测试](../test/isolated/native-output-cache-dom.test.tsx)。
 

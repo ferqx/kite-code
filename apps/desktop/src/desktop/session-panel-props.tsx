@@ -12,7 +12,6 @@ import {
 import { NativeChildDetail } from '../native-child-detail';
 import { nativeChildReadingAvailable } from '../native-environment';
 import { NativeMessageText } from '../native-message-text';
-import { NativeRecentFiles } from '../native-output-files';
 import { NativeExecutionResultRead } from '../native-result';
 import { NativeTrajectory } from '../native-trajectory';
 import { NativeWorkspaceChanges, NativeWorkspaceChangesPreview } from '../native-workspace-changes';
@@ -96,19 +95,11 @@ export function sessionPanelProps(
     setWorkspaceChangesVisible,
   } = conversationSummary;
   const { messagesById } = transcriptView;
-  const { recentUploads, toolFileReadAvailable } = messagePresentation;
+  const { toolFileReadAvailable } = messagePresentation;
   return {
     renderBrowser: (props) => (
       <NativeBrowserPane
         {...props}
-        newTabFiles={
-          <NativeRecentFiles
-            active={props.visible && !settingsOpen && !utilityView}
-            uploads={recentUploads}
-            order={outputFiles.recentOrder}
-            onOpenUpload={(file) => void outputFiles.openUpload(file)}
-          />
-        }
         scope={browserRestoreScope}
         draft={browserDraft}
         initialHint={nativeBrowserDisplayHint(props.id, browserRestoreScope, browserDraft)}

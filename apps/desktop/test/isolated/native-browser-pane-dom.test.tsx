@@ -468,13 +468,13 @@ test('the same Root toolbar owns empty, navigation loading, drawable content and
     canGoBack: false,
   });
   try {
-    await f.show({ newTabFiles: <section aria-label="文件">会话报告.docx</section> });
+    await f.show();
     const input = f.address(),
       toolbar = document.querySelector('form'),
       viewport = document.querySelector('.native-browser-viewport');
     expect(toolbar?.closest('[data-new-tab]')).not.toBeNull();
     expect(toolbar?.querySelector('[aria-label="后退"]')).toBeNull();
-    expect(document.querySelector('[aria-label="文件"]')?.textContent).toBe('会话报告.docx');
+    expect(input.placeholder).toBe('搜索或输入网址');
     expect(document.querySelector('.native-browser-start')).toBeNull();
     expect(f.layouts).toHaveLength(0);
     await f.edit('https://example.test/first');
@@ -489,7 +489,6 @@ test('the same Root toolbar owns empty, navigation loading, drawable content and
     expect(document.querySelector('.native-browser-viewport')).toBe(viewport);
     expect(toolbar?.closest('[data-new-tab]')).toBeNull();
     expect(toolbar?.querySelector('[aria-label="后退"]')).not.toBeNull();
-    expect(document.querySelector('[aria-label="文件"]')).toBeNull();
     expect(document.querySelector('[aria-label="网页加载中"]')).not.toBeNull();
     expect(f.layouts.at(-1)).toMatchObject({
       id: 'page',

@@ -205,7 +205,7 @@ test('parent and child reference lists preserve source identity through late res
       turnLabel: (id) => `轮次 ${id}`,
     });
     latest = outputs;
-    return outputs.withReferences(
+    return (
       <>
         <output data-testid="target">{JSON.stringify(outputs.request?.target)}</output>
         <div data-testid="reference-panel">{outputs.references}</div>
@@ -224,7 +224,7 @@ test('parent and child reference lists preserve source identity through late res
             )}
           </section>
         </ConversationActivityContext>
-      </>,
+      </>
     );
   }
   const settle = async () => {

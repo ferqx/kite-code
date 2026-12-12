@@ -95,7 +95,6 @@ export function NativeBrowserPane({
   id,
   visible,
   onTitleChange,
-  newTabFiles,
   controlTools,
   annotate,
   initialHint,
@@ -105,7 +104,6 @@ export function NativeBrowserPane({
   scope?: NativeBrowserRestoreScope;
   draft?: string;
   initialHint?: NativeBrowserState;
-  newTabFiles?: ReactNode;
   controlTools?: (state: NativeBrowserState) => ReactNode;
   annotate?: (
     state: NativeBrowserState,
@@ -673,7 +671,6 @@ export function NativeBrowserPane({
           }
         />
       </div>
-      {newTab && newTabFiles && <div className="native-browser-new-tab-files">{newTabFiles}</div>}
       <div className="native-browser-surface">
         {state.error === 'load_failed' && (
           <NativeBrowserError
