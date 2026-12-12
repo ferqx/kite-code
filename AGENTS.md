@@ -52,6 +52,8 @@ Windows 工作树禁止用 junction／symlink 共享主仓库或其他工作树�
 
 ## 阶段与提交门禁
 
+所有 Git 提交的标题和正文必须使用英文，包括新建、合并和改写的提交。提交前按[本地开发规则](docs/development/local-development.md#提交消息)核对。
+
 已确认且需留作后续实施依据的设计执行 `design_complete`。实施改变产品行为、实现边界或文档时，在迭代完成执行 `iteration_complete`；行为和边界不变时只需说明核对依据。工具调用和进度更新不单独构成阶段；普通小修复不强制新建计划或设计标记。
 
 当变更需要文档同步，或准备 stage、commit、push、PR 交付时，执行[document-before-commit](.agents/skills/document-before-commit/SKILL.md)中对应 action。现有 hook 和 CI 仍独立执行强制检查；不得使用 --no-verify 绕过检查。

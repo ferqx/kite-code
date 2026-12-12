@@ -67,6 +67,7 @@
     "check:pre-release-architecture": "bun run scripts/check-unified-workspaces.ts && bun run scripts/generate-unified-api.ts --check",
     "check:docs": "bun run scripts/check-docs.ts",
     "check:docs-impact": "bun run scripts/check-docs-impact.ts",
+    "check:commit-message": "bun run scripts/check-commit-message.ts",
     "check:protected-branch": "bun run scripts/check-protected-branch.ts",
     "check:plan-evidence": "bun run scripts/check-plan-execution-matrix.ts",
     "desktop": "bun run scripts/release/native.ts launch",

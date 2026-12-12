@@ -129,3 +129,11 @@ Terminal 的构建、归档、安装和 lease 见[终端制品说明](../../apps
 Required quality job 运行 `bun run format:check`（Biome check），同时检查格式、imports 和启用的 lint；hook 的 staged 输入、平台与制品资格仍独立验证。失败先核对产品要求、当前合同和实际断言，不能削弱仍有效的约束。CLI 参数变化同步手册和相关测试，不提交本地 checkpoint、临时产物或密钥。
 
 生产 TypeScript 不用 `as any` 绕过约束，也不以 `as unknown as T` 代替判别联合守卫；`catch` 未知错误先收窄。外部 SDK 必要断言限制在适配边界并说明原因，测试 mock 不扩散为生产接口。`man` 的直接提交由[本地分支守卫](../../scripts/check-protected-branch.ts)和 [Required workflow](../../.github/workflows/required.yml)限制，合并/cherry-pick 按实际守卫核对。
+
+## 提交消息
+
+Git 提交的标题和正文统一使用英文。标题简洁说明改动，例如 `fix(desktop): preserve reading position across sessions`。正文按需说明原因和影响。署名保留作者原名。
+
+[本地 commit-msg 钩子](../../lefthook.yml)和 [Required 的 quality 作业](../../.github/workflows/required.yml)共用[提交消息检查](../../scripts/check-commit-message.ts)。本地检查待提交的消息，CI 检查 PR 或推送新增的提交。首次推送新分支时没有旧分支基线，只检查最新提交。
+
+检查会拒绝缺少英文描述的标题和含非拉丁文字的说明。使用拉丁字母的其他语言仍需作者和评审者核对。

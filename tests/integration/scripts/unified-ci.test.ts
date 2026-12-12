@@ -41,6 +41,7 @@ test('quality prepares Web exports without install scripts and retains every qua
     .filter(Boolean);
   expect(commands).toEqual([
     'echo "BUN_INSTALL_CACHE_DIR=$RUNNER_TEMP/kite-bun-install-cache" >> "$GITHUB_ENV"',
+    'bun run check:commit-message --range',
     'bun install --frozen-lockfile --ignore-scripts',
     'bun run build',
     'bun run typecheck',
@@ -65,6 +66,25 @@ test('quality prepares Web exports without install scripts and retains every qua
       .filter((command) => command?.startsWith('bun install'));
     for (const install of installs) expect(install).toBe('bun install --frozen-lockfile');
   }
+});
+
+test('the commit hook and quality job check the pending message and actual PR or push commits', () => {
+  const root = resolve(import.meta.dir, '../../..');
+  const hook = parse(readFileSync(join(root, 'lefthook.yml'), 'utf8'));
+  expect(hook['commit-msg'].commands.english.run).toBe('bun run check:commit-message --file "{1}"');
+  const workflow = parse(readFileSync(join(root, '.github/workflows/required.yml'), 'utf8'));
+  const steps = workflow.jobs.quality.steps;
+  expect(
+    steps.find((step: { uses?: string }) => step.uses?.startsWith('actions/checkout@')).with[
+      'fetch-depth'
+    ],
+  ).toBe(0);
+  expect(
+    steps.find((step: { run?: string }) => step.run === 'bun run check:commit-message --range').env,
+  ).toEqual({
+    COMMIT_BASE: `\${{ github.event.pull_request.base.sha || github.event.before }}`,
+    COMMIT_HEAD: `\${{ github.event.pull_request.head.sha || github.sha }}`,
+  });
 });
 
 test('quality caches only Bun downloads by exact platform, runtime and dependency inputs', () => {

@@ -22,6 +22,7 @@
     "skipLibCheck": true
   },
   "include": [
+    "scripts/check-commit-message.ts",
     "scripts/check-source-size.ts",
     "scripts/check-worktree-cleanup.ts",
     "scripts/check-unified-agent-boundary.ts",
@@ -110,6 +111,7 @@
     "tests/isolated/scripts/agent-notes.test.ts",
     "tests/isolated/scripts/worktree-cleanup.test.ts",
     "tests/isolated/scripts/docs-impact-scopes.test.ts",
+    "tests/isolated/scripts/source-conventions.test.ts",
     "tests/isolated/scripts/docs-structure.test.ts",
     "tests/isolated/scripts/test-suite-runner.test.ts",
     "tests/isolated/scripts/ci-logged-shell.test.ts",

@@ -90,7 +90,9 @@ macOS 桌面图形 Shell 由 [Service 范围回归](../apps/service/test/isolate
 
 ## 质量作业冷安装与边界缓存
 
-Required quality 的依赖安装、Web 资产准备与原全部检查由[CI 回归](integration/scripts/unified-ci.test.ts)核对；其他 Required 作业仍执行原安装脚本。[边界回归](isolated/scripts/unified-agent-boundary.test.ts)增加缺失候选出现、源码改变／删除、manifest 修改／修复，以及目录链接由越界转向当前资产再转向旧模块的连续检查。缓存仅在单次调用内生效；原循环图、入口策略、条件导出与 CLI 失败断言继续执行，不删除或跳过原文件链接用例。
+[CI 回归](integration/scripts/unified-ci.test.ts)核对 Required quality 的提交范围、依赖安装、Web 资产准备与检查命令。其他 Required 作业仍执行原安装脚本。[仓库规范回归](isolated/scripts/source-conventions.test.ts)用 Git 消息文件和提交历史验证[英文提交规则](../docs/development/local-development.md#提交消息)。
+
+[边界回归](isolated/scripts/unified-agent-boundary.test.ts)增加缺失候选出现、源码改变／删除、manifest 修改／修复，以及目录链接由越界转向当前资产再转向旧模块的连续检查。缓存仅在单次调用内生效；原循环图、入口策略、条件导出与 CLI 失败断言继续执行，不删除或跳过原文件链接用例。
 
 2026-11-04，基于 `b9a25f082` 加本轮未提交改动，在 Windows x64／Bun 1.4.4 的独立物理源码副本中，从没有 `node_modules`、Web dist、Files 原生资产及 Cargo target 的状态，以空的专属 Bun 缓存实际安装838个锁定包；`cargo` 和 `rustc` 均不在验证 PATH。`bun install --frozen-lockfile --ignore-scripts` 通过，安装约60.38秒，没有生成 Files 资产。构建前守卫准确拒绝 `./assets:default: ./dist/assets.js`；以 `apps/web` 为工作目录执行 `bun run build` 后，原 quality 的九项目类型检查、Biome、工作区边界、同源 API、测试归属、文档、计划证据与文档影响 range 检查全部通过。range 使用副本已有提交历史，当前未提交覆盖另按 `--scope=all` 核对；不将本机副本记为 hosted Ubuntu CI 或运行时／发布资格。
 
