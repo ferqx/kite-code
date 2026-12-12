@@ -153,6 +153,7 @@ export {
   parseDesktopMarkdown,
   rememberDesktopMarkdownParse,
 } from './markdown-parse-cache';
+export type { DesktopMenuIcon } from './menu-icons';
 export type { OutputFileSummary, OutputFilesProps } from './OutputFiles';
 export { FileReferences, OutputFiles, OutputReferences } from './OutputFiles';
 export {

@@ -1,19 +1,4 @@
 import {
-  Add01Icon,
-  Cancel01Icon,
-  Copy01Icon,
-  Delete02Icon,
-  Folder01Icon,
-  GitForkIcon,
-  ListViewIcon,
-  PencilEdit02Icon,
-  Tick02Icon,
-  ViewIcon,
-  ViewOffIcon,
-} from '@hugeicons/core-free-icons';
-import { HugeiconsIcon } from '@hugeicons/react';
-import { PushPinSimpleIcon } from '@phosphor-icons/react';
-import {
   createContext,
   type MouseEvent,
   useContext,
@@ -29,29 +14,9 @@ import {
   DropdownMenuSeparator,
 } from './components/ui/dropdown-menu';
 import { useReadErrorFeedback } from './error-feedback';
+import { MenuIcon, type SidebarMenuIcon, sidebarMenuIcons } from './menu-icons';
 
-const icons = {
-  folder: Folder01Icon,
-  edit: PencilEdit02Icon,
-  trash: Delete02Icon,
-  read: ViewIcon,
-  unread: ViewOffIcon,
-  section: ListViewIcon,
-  add: Add01Icon,
-  fork: GitForkIcon,
-  copy: Copy01Icon,
-  check: Tick02Icon,
-  remove: Cancel01Icon,
-};
-export type SidebarMenuIcon = keyof typeof icons | 'pin' | 'unpin';
-
-function MenuIcon({ name }: { name: SidebarMenuIcon }) {
-  return name === 'pin' || name === 'unpin' ? (
-    <PushPinSimpleIcon weight={name === 'unpin' ? 'fill' : 'regular'} aria-hidden="true" />
-  ) : (
-    <HugeiconsIcon icon={icons[name]} aria-hidden="true" />
-  );
-}
+export type { SidebarMenuIcon } from './menu-icons';
 
 type MenuItem = { label: string; icon: SidebarMenuIcon; disabled?: boolean; checked?: boolean };
 type Point = { x: number; y: number };
@@ -88,7 +53,7 @@ export function SidebarMenuItems({ entries }: { entries: () => SidebarMenuEntrie
             >
               {entry.sections.map((item) => (
                 <DropdownMenuRadioItem key={item.id} value={item.id} indicatorPosition="end">
-                  <MenuIcon name={item.icon} />
+                  <MenuIcon glyph={sidebarMenuIcons[item.icon]} />
                   <span className="session-section-name">{item.label}</span>
                 </DropdownMenuRadioItem>
               ))}
@@ -102,7 +67,7 @@ export function SidebarMenuItems({ entries }: { entries: () => SidebarMenuEntrie
             disabled={entry.disabled}
             onSelect={entry.select}
           >
-            <MenuIcon name={entry.icon} />
+            <MenuIcon glyph={sidebarMenuIcons[entry.icon]} />
             {entry.label}
           </DropdownMenuItem>
         );

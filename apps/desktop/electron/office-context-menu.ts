@@ -58,7 +58,7 @@ export function registerOfficeContextMenu(
     const offered = typeof serial === 'number' && Number.isSafeInteger(serial) && serial > 0;
     if (offered) {
       if (template.length) template.unshift({ type: 'separator' });
-      template.unshift({ label: '请求修改', symbol: 'square.and.pencil' });
+      template.unshift({ label: '请求修改', glyph: 'edit' });
     }
     let choice: number | null = null;
     try {

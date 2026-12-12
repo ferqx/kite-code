@@ -41,6 +41,7 @@ import type { MacosElectronResize } from '../electron/macos-electron-resize';
 import { type NativeAssets, parseNativeAssets, verifyNativeAsset } from '../electron/native-assets';
 import { buildImageDisplay } from './build-image-display';
 import { buildMacosAddressPopup } from './build-macos-address-popup';
+import { buildMacosMenuIcons } from './build-macos-menu-icons';
 import { buildOfficePreviews } from './build-office-previews';
 import { buildWindowsAccess } from './build-windows-access';
 import {
@@ -176,6 +177,7 @@ async function buildNativeApp(
       outdir,
       naming: `${entry}.cjs`,
       define: {
+        ...(entry === 'main' && (await buildMacosMenuIcons())),
         __KITE_DESKTOP_NATIVE_ASSETS__: JSON.stringify(runtimeAssets),
         __KITE_DESKTOP_IMAGE_DISPLAY__: JSON.stringify(imageDisplayAsset),
         __KITE_DESKTOP_DEVELOPMENT__: JSON.stringify(development),

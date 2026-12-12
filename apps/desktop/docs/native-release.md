@@ -24,6 +24,8 @@ Windows 子详情随实际右侧分栏排版并复用主会话的消息视口。
 
 macOS 桌面构建通过 [Xcode 命令行工具](../scripts/build-macos-address-popup.ts)编译地址建议的 AppKit 模块，使用与 Windows 共用的固定 Node-API 头文件。开发和普通构建均携带 `macos-address-popup.node` 及头文件许可。签名构建先签原生模块，再将签名后字节的摘要写入 Main 和候选文件清单。[加载器](../electron/macos-address-popup.ts)在首次显示建议时核对固定文件和摘要，目标机器无需编译工具。验证见[构建回归](../test/isolated/native-global-dialog-build.test.ts)及[浏览面板实窗回归](../test/isolated/native-browser.test.ts)。
 
+开发和普通 macOS 构建均在[编译 Main](../scripts/build-native.ts) 时从[共享图标](../../../packages/ui/scripts/desktop-menu-icons.tsx)生成[右键菜单图像](../scripts/build-macos-menu-icons.ts)。16 和 32 像素的 PNG 随 `main.cjs` 一起交付，目标机打开菜单时只读取内嵌字节。[构建回归](../test/isolated/native-global-dialog-build.test.ts)核对两种构建中的图像内容。
+
 图片解码资产随 `image-display-codec` 打包。HEIC 所用的 libheif WASM 保存在单独的 `assets/libheif.cjs`，只从固定子进程目录按构建时摘要验证后加载。包内第三方声明记录锁定版本、来源和许可证。目标机离线解码沿用现有资源库存。 [构建入口](../scripts/build-image-display.ts) · [搬迁回归](../test/isolated/native-image-display-bundle.test.ts)
 
 交付图片的缩放浮层使用固定的 `preview-menu.html`、renderer 和专用 preload。它复用原生浮层底座，专用桥仅交换菜单展示状态和选项结果。普通构建打包入口与共享样式，开发构建通过受限 Vite 地址加载同一入口。 [浮层构建检查](../test/isolated/native-global-dialog-build.test.ts) · [预览工具栏](preview-and-plugins.md#预览工具栏与修改请求)

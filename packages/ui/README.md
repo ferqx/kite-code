@@ -86,7 +86,7 @@ Shell 工具行与当前工具的思维链摘要使用原命令或已核实的�
 
 `Sidebar` 按宿主提供的 `SessionSummary.updatedAt` 从新到旧排序，缺少时间的行排在末尾。
 
-[侧栏菜单](src/desktop/sidebar-menu.tsx)从同一份操作列表构建右键菜单和「更多」菜单。宿主可通过 `SidebarContextMenuHost` 接管右键及会话行的键盘菜单。宿主只接收位置、标签、图标标识、分隔和可用／勾选状态。每项操作使用同一个 `SidebarMenuIcon` 标识，原生菜单和「更多」各自渲染对应图标。返回的序号先定位到打开时的操作，再按操作 ID 和当前状态复核，避免分区重排或同名导致误选。菜单打开时捕获当前错误回调，目录行无需订阅每次页面切换。未接入宿主的客户端和左键「更多」继续使用 Radix。 [侧栏回归](test/isolated/desktop-sidebar-render.test.tsx) · [macOS 接入](../../apps/desktop/docs/input-and-startup.md#macos-原生右键菜单)
+[侧栏菜单](src/desktop/sidebar-menu.tsx)从同一份操作列表构建右键菜单和「更多」菜单。宿主可通过 `SidebarContextMenuHost` 接管右键及会话行的键盘菜单。宿主只接收位置、标签、图标标识、分隔和可用／勾选状态。原生菜单和「更多」按同一份[菜单图标](src/desktop/menu-icons.tsx)展示操作。侧栏传递 `SidebarMenuIcon` 标识，macOS 构建从相同图形生成原生模板图标。返回的序号先定位到打开时的操作，再按操作 ID 和当前状态复核，避免分区重排或同名导致误选。菜单打开时捕获当前错误回调，目录行无需订阅每次页面切换。未接入宿主的客户端和左键「更多」继续使用 Radix。 [侧栏回归](test/isolated/desktop-sidebar-render.test.tsx) · [macOS 接入](../../apps/desktop/docs/input-and-startup.md#macos-原生右键菜单)
 
 [Sidebar](src/desktop/Sidebar.tsx) 通过可选的 `renameWorkspace` 动作在更多菜单中提供「编辑名称」，并将项目 ID 和焦点触发器传给宿主。项目行的「新对话」是「更多」右侧的独立图标按钮。名称编辑、保存与展示值由 [Desktop owner](../../apps/desktop/docs/session-controls.md#native-项目会话目录) 负责。
 
@@ -202,7 +202,7 @@ Desktop入口导出现有[Popover](src/desktop/components/ui/popover.tsx)的 Roo
 
 键盘聚焦会话行时，焦点框沿整行内缘显示。鼠标移开会话行后，即使会话菜单仍打开，行尾也会按当前状态恢复。无障碍描述随会话状态更新。默认浏览器回归覆盖深浅主题的会话行悬停、菜单开关、焦点回归与运行状态。
 
-Native 以宿主投影启用 [Sidebar](src/desktop/Sidebar.tsx) 的同级置顶、分区和项目组。三组共用折叠标题，箭头紧跟标题。悬停、按下和聚焦时背景透明，键盘焦点以轮廓标示。各组及单个项目的会话列表复用同一高度过渡，系统启用减少动态效果时直接切换。收起时立即禁用内容交互并保留节点。项目栏收起时标题旁的操作仍可用，展开后恢复先前的项目收展状态。会话行采用同一个展示组件，置顶优先于分区归属，组织组消费已经核实的完整目录，项目继续按未分组的会话做分页展示。会话行尾的图钉是独立于会话导航的按钮，与右键菜单共用置顶操作。两种图钉在行悬停或获得键盘焦点时显示，隐藏时退出行内布局。未置顶使用空心图钉，已置顶使用实心图钉。置顶分组沿用相同的行尾悬停行为。等待宿主确认时禁用图钉，失败后恢复可用。右键和 Shift+F10 共用 Radix 菜单。分区选项、创建分支和复制为 Markdown 直接在同一层展示，现有分区使用单选标记。菜单定位采用会话行范围，关闭后焦点回到会话行。行移动后用会话身份恢复操作焦点，前一菜单的异步关闭不会夺走后一菜单的焦点。目录及持久化归 [Desktop owner](../../apps/desktop/docs/planning-and-settings.md#native-会话管理与分支)。共享行为由[侧栏 DOM 回归](test/isolated/desktop-sidebar-render.test.tsx)与[生产 CSS 浏览器回归](../../apps/desktop/test/isolated/sidebar-actions-browser.test.ts)覆盖。
+Native 以宿主投影启用 [Sidebar](src/desktop/Sidebar.tsx) 的同级置顶、分区和项目组。三组共用折叠标题，箭头紧跟标题。悬停、按下和聚焦时背景透明，键盘焦点以轮廓标示。各组及单个项目的会话列表复用同一高度过渡，系统启用减少动态效果时直接切换。收起时立即禁用内容交互并保留节点。项目栏收起时标题旁的操作仍可用，展开后恢复先前的项目收展状态。会话行采用同一个展示组件，置顶优先于分区归属，组织组消费已经核实的完整目录，项目继续按未分组的会话做分页展示。会话行尾的图钉是独立于会话导航的按钮，与右键菜单共用置顶操作。两种图钉在行悬停或获得键盘焦点时显示，隐藏时退出行内布局。未置顶使用空心图钉，已置顶使用实心图钉。置顶分组沿用相同的行尾悬停行为。等待宿主确认时禁用图钉，失败后恢复可用。右键和 Shift+F10 在 macOS 桌面端共用系统菜单，其他客户端沿用 Radix 菜单。分区选项、创建分支和复制为 Markdown 直接在同一层展示，现有分区使用单选标记。菜单定位采用会话行范围，关闭后焦点回到会话行。行移动后用会话身份恢复操作焦点，前一菜单的异步关闭不会夺走后一菜单的焦点。目录及持久化归 [Desktop owner](../../apps/desktop/docs/planning-and-settings.md#native-会话管理与分支)。共享行为由[侧栏 DOM 回归](test/isolated/desktop-sidebar-render.test.tsx)与[生产 CSS 浏览器回归](../../apps/desktop/test/isolated/sidebar-actions-browser.test.ts)覆盖。
 
 自定义分区标题在鼠标悬停或键盘聚焦时显示「…」，触屏常显。右键分区标题可在指针位置打开同一个更多菜单，标题点击继续控制收展。分区收起时仍可管理，批量已读的可用状态按会话归属计算，并纳入另行显示的置顶会话。改名以稳定的分区 ID 更新内容并保留收展状态，移除按确认后的宿主投影解除归属。
 

@@ -9,6 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { buildMacosMenuIcons } from '../../scripts/build-macos-menu-icons';
 import { buildNativeDesktop } from '../../scripts/build-native';
 
 test('native builds retain fixed renderer entries while development uses only Vite renderer assets', async () => {
@@ -30,6 +31,7 @@ test('native builds retain fixed renderer entries while development uses only Vi
     requiredCapabilities: [],
   };
   try {
+    const icons = await buildMacosMenuIcons();
     for (const development of [
       undefined,
       {
@@ -46,6 +48,20 @@ test('native builds retain fixed renderer entries while development uses only Vi
         const main = readFileSync(join(output, 'main.cjs'), 'utf8');
         expect(main).toContain(hash(addressAddon));
         expect(existsSync(join(output, 'macos-address-popup.LICENSE'))).toBe(true);
+        const menu = JSON.parse(icons.__KITE_DESKTOP_MACOS_MENU_ICONS__!) as Record<
+          string,
+          string[]
+        >;
+        expect(menu.edit).toHaveLength(2);
+        for (const [name, images] of Object.entries(menu)) {
+          expect(images).toHaveLength(2);
+          for (const [index, image] of images.entries()) {
+            const png = Buffer.from(image, 'base64');
+            expect(png.readUInt32BE(16)).toBe(16 * (index + 1));
+            expect(png.readUInt32BE(20)).toBe(16 * (index + 1));
+            expect(main.includes(image), name).toBe(true);
+          }
+        }
       }
       for (const file of [
         'main.cjs',

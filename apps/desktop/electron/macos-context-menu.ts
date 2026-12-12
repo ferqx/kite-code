@@ -1,4 +1,8 @@
-import type { SidebarContextMenuRequest, SidebarMenuIcon } from '@kite-ai/ui/desktop';
+import type {
+  DesktopMenuIcon,
+  SidebarContextMenuRequest,
+  SidebarMenuIcon,
+} from '@kite-ai/ui/desktop';
 import type {
   BaseWindow,
   ContextMenuParams,
@@ -15,24 +19,38 @@ import { officePreviewScheme } from './office-preview-frame';
 const activeMenus = new WeakMap<BaseWindow, Promise<void>>();
 
 // Only the host resolves icon identifiers. Never give Electron a renderer-supplied path.
-const sidebarSymbols = {
-  folder: 'folder',
-  edit: 'pencil',
-  trash: 'trash',
-  pin: 'pin',
-  unpin: 'pin.slash',
-  read: 'eye',
-  unread: 'eye.slash',
-  section: 'list.bullet',
-  add: 'plus',
-  fork: 'arrow.triangle.branch',
-  copy: 'doc.on.doc',
-  check: 'checkmark',
-  remove: 'xmark',
-} satisfies Record<SidebarMenuIcon, string>;
+const sidebarIcons = {
+  folder: true,
+  edit: true,
+  trash: true,
+  pin: true,
+  unpin: true,
+  read: true,
+  unread: true,
+  section: true,
+  add: true,
+  fork: true,
+  copy: true,
+  check: true,
+  remove: true,
+} satisfies Record<SidebarMenuIcon, true>;
+
+declare const __KITE_DESKTOP_MACOS_MENU_ICONS__: Record<DesktopMenuIcon, [string, string]>;
+const images = new Map<DesktopMenuIcon, electron.NativeImage>();
+
+function menuIcon(name: DesktopMenuIcon) {
+  const cached = images.get(name);
+  if (cached) return cached;
+  const [standard, retina] = __KITE_DESKTOP_MACOS_MENU_ICONS__[name];
+  const image = electron.nativeImage.createFromBuffer(Buffer.from(standard, 'base64'));
+  image.addRepresentation({ scaleFactor: 2, buffer: Buffer.from(retina, 'base64') });
+  image.setTemplateImage(true);
+  images.set(name, image);
+  return image;
+}
 
 type MacMenuItem = Omit<MenuItemConstructorOptions, 'icon'> &
-  ({ type: 'separator' } | { symbol: string });
+  ({ type: 'separator' } | { glyph: DesktopMenuIcon });
 
 /** AppKit can still be tracking a dismissed menu while Chromium delivers the next gesture. */
 export async function showMacContextMenu(
@@ -63,13 +81,13 @@ export async function showMacContextMenu(
     if (cancelled || signal?.aborted || window.isDestroyed() || frame.isDestroyed()) return null;
     menu = electron.Menu.buildFromTemplate(
       template.map((entry, index) => {
-        if (!('symbol' in entry)) return entry;
-        const { symbol, ...item } = entry;
+        if (!('glyph' in entry)) return entry;
+        const { glyph, ...item } = entry;
         if (!item.role && item.enabled !== false)
           item.click = () => {
             selected = index;
           };
-        return { ...item, icon: electron.nativeImage.createMenuSymbol(symbol) };
+        return { ...item, icon: menuIcon(glyph) };
       }),
     );
     window.once('closed', closed.resolve);
@@ -88,26 +106,26 @@ export async function showMacContextMenu(
 export function macTextMenu(params: ContextMenuParams): MacMenuItem[] {
   const { editFlags, formControlType, isEditable } = params;
   const password = formControlType === 'input-password';
-  const copy = {
+  const copy: MacMenuItem = {
     label: '复制',
-    role: 'copy' as const,
-    symbol: 'doc.on.doc',
+    role: 'copy',
+    glyph: 'copy',
     enabled: !password && editFlags.canCopy,
   };
   if (!isEditable) return copy.enabled && params.selectionText ? [copy] : [];
   return [
-    { label: '撤销', role: 'undo', symbol: 'arrow.uturn.backward', enabled: editFlags.canUndo },
-    { label: '重做', role: 'redo', symbol: 'arrow.uturn.forward', enabled: editFlags.canRedo },
+    { label: '撤销', role: 'undo', glyph: 'undo', enabled: editFlags.canUndo },
+    { label: '重做', role: 'redo', glyph: 'redo', enabled: editFlags.canRedo },
     { type: 'separator' },
-    { label: '剪切', role: 'cut', symbol: 'scissors', enabled: !password && editFlags.canCut },
+    { label: '剪切', role: 'cut', glyph: 'cut', enabled: !password && editFlags.canCut },
     copy,
-    { label: '粘贴', role: 'paste', symbol: 'doc.on.clipboard', enabled: editFlags.canPaste },
-    { label: '删除', role: 'delete', symbol: 'delete.left', enabled: editFlags.canDelete },
+    { label: '粘贴', role: 'paste', glyph: 'paste', enabled: editFlags.canPaste },
+    { label: '删除', role: 'delete', glyph: 'delete', enabled: editFlags.canDelete },
     { type: 'separator' },
     {
       label: '全选',
       role: 'selectAll',
-      symbol: 'rectangle.dashed',
+      glyph: 'selectAll',
       enabled: editFlags.canSelectAll,
     },
   ];
@@ -163,7 +181,7 @@ function isMenuRequest(value: unknown): value is SidebarContextMenuRequest {
       Array.isArray(item) ||
       !Object.keys(item).every((key) => ['label', 'icon', 'disabled', 'checked'].includes(key)) ||
       typeof item.icon !== 'string' ||
-      !Object.hasOwn(sidebarSymbols, item.icon) ||
+      !Object.hasOwn(sidebarIcons, item.icon) ||
       typeof item.label !== 'string' ||
       !item.label.trim() ||
       item.label.length > 256 ||
@@ -197,7 +215,7 @@ export function registerMacSidebarMenu(
         ? { type: 'separator' }
         : {
             label: item.label.replaceAll('&', '&&'),
-            symbol: sidebarSymbols[item.icon],
+            glyph: item.icon,
             enabled: !item.disabled,
             ...(item.checked !== undefined && { type: 'checkbox', checked: item.checked }),
           },

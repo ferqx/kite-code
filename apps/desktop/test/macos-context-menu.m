@@ -36,8 +36,16 @@ NAPI_MODULE_INIT() {
       for (NSMenuItem *item in menu.itemArray) {
         if (item.isSeparatorItem) continue;
         NSImage *icon = item.image;
+        BOOL standard = NO, retina = NO;
+        for (NSImageRep *rep in icon.representations) {
+          if (rep.pixelsWide == 16 && rep.pixelsHigh == 16) standard = YES;
+          if (rep.pixelsWide == 32 && rep.pixelsHigh == 32) retina = YES;
+        }
+        BOOL valid = icon.isTemplate && NSEqualSizes(icon.size, NSMakeSize(16, 16)) &&
+                     standard && retina;
         [items addObject:@{@"label":item.title, @"enabled":@(item.enabled),
-                           @"hasIcon":@((BOOL)(icon && icon.size.width > 0 && icon.size.height > 0)),
+                           @"hasIcon":@(valid), @"template":@(icon.isTemplate),
+                           @"size":NSStringFromSize(icon.size), @"1x":@(standard), @"2x":@(retina),
                            @"checked":@((BOOL)(item.state == NSControlStateValueOn))}];
       }
       NSData *data = [NSJSONSerialization dataWithJSONObject:items options:0 error:nil];

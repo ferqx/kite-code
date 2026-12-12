@@ -9,6 +9,7 @@ import {
   removeTemporaryDirectory,
   temporaryDirectory,
 } from '../../../../tests/fixtures/test-filesystem';
+import { buildMacosMenuIcons } from '../../scripts/build-macos-menu-icons';
 import { buildOfficePreviews } from '../../scripts/build-office-previews';
 import { buildMacContextMenuDriver } from '../macos-context-menu.fixture';
 
@@ -60,6 +61,7 @@ test.skipIf(process.platform !== 'win32' && process.platform !== 'darwin')(
         target: 'node',
         format: 'cjs',
         external: ['electron'],
+        define: await buildMacosMenuIcons(),
         outdir: root,
         naming: 'fixture.cjs',
       });
