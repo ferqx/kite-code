@@ -743,7 +743,7 @@ Conversation 在调用宿主 `renderMessage` 之前统一排除 thinking、timin
 
 ## 公共表单与观察
 
-设置动作图标由 [SettingsActionIcon](src/desktop/SettingsActionIcon.tsx)统一使用共享图标库；[DropdownMenu](src/desktop/components/ui/dropdown-menu.tsx)公开普通菜单项和分隔线，Content 可指定 Portal container，使设置内的菜单留在所属 Dialog 的焦点及 Escape 边界内。宿主决定菜单内容与业务资格，公共组件不建立连接或授权。
+设置动作图标由 [SettingsActionIcon](src/desktop/SettingsActionIcon.tsx)统一使用共享图标库；[DropdownMenu](src/desktop/components/ui/dropdown-menu.tsx)公开普通菜单项和分隔线，Content 可指定 Portal container，使设置内的菜单留在所属 Dialog 的焦点及 Escape 边界内。宿主决定菜单内容与业务资格，公共组件不建立连接或授权。同一菜单组件导出复选项供桌面按提供商连接统一勾选思考档位。上下文选择沿用共享 [Select](src/desktop/components/ui/select.tsx)，自定义值和作用域由宿主负责。
 
 普通问题共用中立的 [原 schema 解析器](src/question.ts)。DOM [Questionnaire](src/questionnaire.tsx) 为完整可表达的标量或浅 object 提供单选、有限多选、闭合自由输入与多步骤；可以先浏览未回答的题目，最终明确点击提交时才发送完整答案。多选由有界且唯一的字符串选项数组表达，独立保存勾选状态并提交原选项 ID 数组。原字段和 choice 值、Unicode codepoint 长度与非空白约束保持；仅闭合浅 object 加明确 null alternative 的根 oneOf 可作为整份问卷的另一项决定，其他未知或重叠约束仍回退原 JSON。选项标题和完整说明在可用宽度内同行或换行，原生单选和复选控件通过 `aria-describedby` 引用说明。题头的原问题给选项组提供无障碍名称。多题导航沿用审批样式，以左右箭头和当前题号／总题数呈现，翻页后聚焦题目并重置卡片内部滚动。鼠标点选“自定义输入”进入文本框，原生单选的键盘方向键仍留在选项组内。翻页和最终提交各有独立按钮身份，避免浏览器将导航解释为提交。
 

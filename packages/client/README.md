@@ -229,6 +229,8 @@ Native 配置管理以可选 `configuration_management` 能力开放 `getConfigu
 
 Settings 模型操作使用 `getModelSettings(scope,{storeId,workspaceId?})` 与 `updateModelSettings(scope,{expectedStoreId,commandId,workspaceId?,expectedReadSet,operation})`。原安全观察的 readSet 不是权限；服务重算并核 CAS。`configured` 仅是 binding 配置合法性，不能当远端可用事实。readSet 为 null 时没有 Settings 写资格。SDK冻结原读取集合与单一操作，回执 `model_settings.update` 必须匹配原安全 marker；其 applied 可选 `receipt.postReadSet` 严格为完整四摘要、准确 scope 和与 etag 相等的 userEtag，只作原发布候选的后继证明，不授予自动重发。旧 applied 无证明仍兼容，其他 purpose 或 failed/unknown 携带证明均拒绝；坏 marker/丢响应为 unknown，唯一后续是原 `getHostMutation`。公开读取不提供文件路径/URL/opaque credentials；Browser 仍没有模型设置写入。`operation.kind:"effort"` 接受有限 `reasoningEffort` 或 null（清当前作用域），同样冻结原读取集合并核原 marker。目录的 `reasoningEffortSupport:"compatible_wire"` 只表示 adapter 可发送的词汇；缺元数据或 readonly reason 不得推导成可写，远端接受情况仍由实际执行决定。
 
+用户级 `operation.kind = "contextWindow"` 按 `modelId` 更新正安全整数 `contextWindowTokens`。`operation.kind = "providerEfforts"` 按 `connectionId` 更新 `choices`，接受六档枚举的非空无重复子集。两者均用 null 清除覆盖。模型行分别提供实际上下文、原始长度和可编辑状态。连接的可选档位通过独立的 `providerEfforts` 返回，桌面对话根据连接身份取用。模型顶层 `reasoningEffortChoices` 仍表示可编码档位。客户端核对回执时匹配整个操作，包括目标身份和完整选择。
+
 
 二进制 Artifact GET 的准入 Store 与原不可变引用 Store 分别校验。Service 的 `x-artifact-store-id` 来自 Runtime 实际 reference，SDK 返回 `reference.storeId` 并可通过 `expectedReference.storeId` 核原引用；恢复后的当前 Store B 读取原 A 引用时，不把 reference 重标为 B。完整 size/hash/scope 与 cursor 不推进约束保持，读取权限仍由当前宿主/Core 原链验证，不凭 hash 绕过作用域。
 

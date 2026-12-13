@@ -958,191 +958,36 @@
 .kite-client .desktop-settings .provider-model-feedback:empty {
   display: none;
 }
-.kite-client .desktop-settings .provider-model-settings .provider-instance {
-  container: provider-row / inline-size;
-  display: block;
-}
-.kite-client .desktop-settings .provider-model-settings .provider-connection-heading {
-  display: grid;
-  grid-template-columns: 36px minmax(0, 1fr) auto auto;
-  align-items: center;
-  gap: 10px 12px;
-  min-width: 0;
-}
-.kite-client .desktop-settings .provider-model-settings .provider-instance-actions {
-  flex-basis: auto;
-  justify-content: flex-end;
-}
-.kite-client .desktop-settings .provider-model-settings .provider-connection-models {
-  min-width: 0;
-  margin: 8px 0 0 48px;
-}
-.kite-client .desktop-settings .provider-model-settings .provider-other-models {
-  padding: 17px 4px;
-  border-bottom: 1px solid var(--border);
-}
-.kite-client .desktop-settings .provider-model-settings .provider-other-models h3 {
-  margin: 0 0 4px;
-  font-size: var(--ui-text-size);
-}
-.kite-client .desktop-settings .provider-model-settings .provider-other-models > p {
-  margin: 0 0 12px;
-  color: var(--muted-foreground);
-  font-size: 12px;
-}
-.kite-client .desktop-settings .settings-content .connection-models {
-  min-width: 0;
-}
-.kite-client .desktop-settings .settings-content .connection-models-trigger {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px 12px;
-  width: 100%;
-  min-height: 32px;
-  padding: 4px 10px;
-  border: 0;
-  border-radius: var(--button-radius);
-  color: var(--muted-foreground);
-  background: transparent;
-  font-size: 12px;
-  text-align: left;
-  white-space: normal;
-}
-.kite-client .desktop-settings .settings-content .connection-models-trigger:hover {
-  color: var(--foreground);
-}
-.kite-client .desktop-settings .provider-model-settings .connection-models-trigger > span {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.kite-client .desktop-settings .settings-content .settings-model-search {
+.kite-client .desktop-settings .settings-model-search {
   min-width: 0;
   background: transparent;
-}
-.kite-client .desktop-settings .connection-models-popover .connection-models-search {
-  flex: none;
-  width: auto;
-  margin: 3px 3px 8px;
-  background: transparent;
-}
-.kite-client .desktop-settings .connection-models-popover .connection-models-scroll {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  max-height: 320px;
-}
-.kite-client .desktop-settings .connection-models-popover .connection-models-viewport {
-  height: auto;
-  min-height: 0;
-  overscroll-behavior-y: contain;
-}
-.kite-client .desktop-settings .connection-models-popover .settings-model-options {
-  border: 0;
-  padding: 0;
-}
-.kite-client .desktop-settings .connection-models-popover .settings-model-option {
-  min-height: 44px;
-  gap: 12px;
-  padding: 9px 12px;
-  font-size: 13px;
 }
 .kite-client .desktop-settings .connection-models-empty,
-.kite-client .desktop-settings .settings-content .settings-model-search-empty {
+.kite-client .desktop-settings .settings-model-search-empty {
   margin: 0;
   padding: 24px 8px;
   color: var(--muted-foreground);
   font-size: 12px;
   text-align: center;
 }
-.kite-client .desktop-settings .settings-content .settings-model-menu {
+.kite-client .desktop-settings .settings-model-menu {
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
-.kite-client .desktop-settings .settings-content .settings-model-search-toolbar {
+.kite-client .desktop-settings .settings-model-search-toolbar {
   flex: 0 0 auto;
   padding: 3px 3px 8px;
 }
-.kite-client .desktop-settings .settings-content .settings-model-search {
+.kite-client .desktop-settings .settings-model-search {
   width: 100%;
 }
-.kite-client .desktop-settings .settings-content .settings-model-menu-scroll {
+.kite-client .desktop-settings .settings-model-menu-scroll {
   min-height: 0;
   max-height: min(320px, calc(var(--radix-dropdown-menu-content-available-height, 400px) - 60px));
 }
-.kite-client .desktop-settings .settings-content .settings-model-menu-viewport {
+.kite-client .desktop-settings .settings-model-menu-viewport {
   height: auto;
   max-height: min(320px, calc(var(--radix-dropdown-menu-content-available-height, 400px) - 60px));
   overscroll-behavior-y: contain;
-}
-@container provider-row (max-width: 420px) {
-  .kite-client .desktop-settings .provider-model-settings .provider-connection-heading {
-    grid-template-columns: 36px minmax(0, 1fr) auto;
-  }
-  .kite-client .desktop-settings .provider-model-settings .provider-instance-info {
-    grid-column: 2 / -1;
-  }
-  .kite-client
-    .desktop-settings
-    .provider-model-settings
-    .provider-connection-heading
-    > .provider-badge {
-    grid-column: 2;
-    grid-row: 2;
-    justify-self: start;
-  }
-  .kite-client .desktop-settings .provider-model-settings .provider-instance-actions {
-    grid-column: 3;
-    grid-row: 2;
-    gap: 0;
-  }
-  .kite-client
-    .desktop-settings
-    .provider-model-settings
-    .provider-instance-actions
-    .provider-button {
-    padding-inline: 6px;
-  }
-}
-.kite-client .desktop-settings .settings-content .connection-models-action {
-  flex: 0 0 auto;
-  margin-left: auto;
-  color: var(--foreground);
-}
-.kite-client .desktop-settings .settings-content .connection-models-action svg {
-  transition: transform 120ms;
-}
-.kite-client
-  .desktop-settings
-  .connection-models-trigger[data-state="open"]
-  .connection-models-action
-  svg {
-  transform: rotate(180deg);
-}
-@media (prefers-reduced-motion: reduce) {
-  .kite-client .desktop-settings .settings-content .connection-models-action svg {
-    transition: none;
-  }
-}
-
-.kite-client
-  .desktop-settings
-  .connection-models-popover
-  .connection-models-viewport:focus-visible {
-  outline: 2px solid var(--foreground);
-  outline-offset: -2px;
-}
-
-.kite-client .desktop-settings .connection-models-popover {
-  -webkit-app-region: no-drag;
-  display: flex;
-  flex-direction: column;
-  width: min(320px, var(--radix-popover-trigger-width, 320px));
-  max-inline-size: min(calc(100vi - 24px), var(--selection-available-width, 320px));
-  overflow: hidden;
 }

@@ -328,7 +328,8 @@ test('Settings SDK freezes original read-set and operation; altered committed ma
         receipt: { status: 'applied', etag: 'd'.repeat(64) },
       };
       saved.set(body.commandId, structuredClone(original));
-      if (tamper === 'operation') original.modelSettings!.operation.modelId = 'other';
+      if (tamper === 'operation' && 'modelId' in original.modelSettings!.operation)
+        original.modelSettings!.operation.modelId = 'other';
       else original.modelSettings!.expectedReadSet.effectiveDigest = 'e'.repeat(64);
       return Response.json(original);
     },

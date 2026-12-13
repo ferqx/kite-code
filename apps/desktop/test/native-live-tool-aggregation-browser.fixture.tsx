@@ -33,7 +33,11 @@ import '../src/native-startup.css';
 import '@kite-ai/ui/desktop/style.css';
 
 declare const __KITE_FIXTURE_EMPTY_MODEL_CHOICE__: boolean;
-const control = sessionSwitchBridge({ active: true });
+const control = sessionSwitchBridge({
+  active: true,
+  // Model settings also exercise persisted Session and empty preparation drafts.
+  manageSessions: __KITE_FIXTURE_EMPTY_MODEL_CHOICE__,
+});
 const base = backgroundItem();
 const raw = 'PRIVATE_RAW_RECEIPT_SENTINEL';
 const messages: Message[] = [

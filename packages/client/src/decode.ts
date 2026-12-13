@@ -158,6 +158,7 @@ export function validateRequest(
     | 'UserMcpToolsQuery'
     | 'HostStatusQuery'
     | 'ShutdownServiceRequest'
+    | 'ModelSettingsOperation'
     | 'ModelSettingsRequest'
     | 'ModelSettingsReadQuery'
     | 'ProviderSettingsRequest'

@@ -1,4 +1,10 @@
-import { Button, ButtonSpinner, Input, Textarea } from '@kite-ai/ui/desktop';
+import {
+  Button,
+  ButtonSpinner,
+  Input,
+  SettingsActionIcon as ProviderIcon,
+  Textarea,
+} from '@kite-ai/ui/desktop';
 import { type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type {
@@ -10,18 +16,29 @@ import type {
   NativeSettingsRequestPort,
   NativeSettingsSelection,
 } from './native-bridge';
-import { NativeConnectionModels } from './native-connection-models';
+import type { ConnectionAction } from './native-connection-models';
 import { NativeToast } from './native-message';
+import type { NativeModelSettingsState } from './native-model-settings';
 import {
-  NativeModelSettingsFeedback,
-  type NativeModelSettingsState,
-} from './native-model-settings';
+  type Connection,
+  connectionLabel,
+  type ImportedConnection,
+  NativeProviderDirectory,
+  type Provider,
+  ProviderMark,
+  presetLabel,
+} from './native-provider-directory';
+import { NativeProviderImport } from './native-provider-import';
 import {
   type CompatibleProviderPreset,
   compatibleProviderPresets,
 } from './native-provider-presets';
 import { useNativeSettingsFeedback } from './native-settings-feedback';
-import { NativeSettingsDetail, NativeSettingsHeading } from './native-settings-heading';
+import {
+  focusSettingsOrigin,
+  NativeSettingsDetail,
+  NativeSettingsHeading,
+} from './native-settings-heading';
 import { NativeSettingsSelect } from './native-settings-select';
 
 export type NativeProviderSettingsActivity = {
@@ -31,54 +48,10 @@ export type NativeProviderSettingsActivity = {
   storeId?: string;
 };
 
-type ProviderIconName = 'refresh' | 'plus' | 'connection' | 'shield' | 'models';
-function ProviderIcon({ name }: { name: ProviderIconName }) {
-  const paths: Record<ProviderIconName, string> = {
-    refresh: 'M20 7v5h-5M4 17v-5h5M6.1 7a7 7 0 0 1 11.5-2L20 8M4 16l2.4 3A7 7 0 0 0 18 17',
-    plus: 'M12 5v14M5 12h14',
-    connection:
-      'M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2',
-    shield: 'M12 3 4 6v5c0 5 8 10 8 10s8-5 8-10V6l-8-3Zm-4 9 3 3 5-6',
-    models: 'm12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 16l9 5 9-5',
-  };
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.7"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d={paths[name]} />
-    </svg>
-  );
-}
-const providerPresentation: Record<NativeProvider, { mark: string; description: string }> = {
-  openai: { mark: 'O', description: 'OpenAI 官方 API，支持两种接口协议' },
-  deepseek: { mark: 'D', description: '连接 DeepSeek 官方模型服务' },
-  compatible: { mark: '</>', description: '使用兼容 OpenAI 协议的自定义服务' },
-  ollama: { mark: '◉', description: '连接本机或自托管的 Ollama 模型' },
-  codex: { mark: 'C', description: '自动复用本机 Codex 的 ChatGPT 登录' },
-};
-function ProviderMark({ provider }: { provider: NativeProvider }) {
-  return (
-    <span className={`provider-mark provider-mark-${provider}`} aria-hidden="true">
-      {providerPresentation[provider].mark}
-    </span>
-  );
-}
-
 type Protocol = NonNullable<NativeProviderOperation['protocol']>;
-function protocolLabel(protocol?: Protocol) {
-  return protocol === 'responses' ? 'Responses' : 'Chat Completions';
+function editableProtocol(provider: NativeProvider) {
+  return provider !== 'openai' && provider !== 'codex';
 }
-function supportsResponses(provider: NativeProvider) {
-  return provider === 'openai' || provider === 'compatible';
-}
-type Provider = NativeProviderSettingsFacts['providers'][number];
-type Connection = Provider['connections'][number];
 type PanelMode = 'add' | 'edit' | 'remove';
 type SentProviderChange = {
   storeId: string;
@@ -125,6 +98,7 @@ function rejectedBeforeProviderDispatch(code: string) {
     'invalid_provider_endpoint',
     'invalid_model_protocol',
     'model_protocol_unsupported',
+    'provider_protocol_locked',
     'provider_default_model_in_use',
     'provider_scheduled_model_in_use',
     'provider_credential_required',
@@ -136,11 +110,6 @@ function removalBlockedMessage(code: string) {
     return '仍有定时任务使用此连接，请先改用其他模型或等待运行结束。';
   if (code === 'configuration_observation_changed') return '配置已更新，请重新确认删除。';
   return undefined;
-}
-function connectionLabel(provider: Provider, connection: Connection) {
-  return (
-    connection.name?.trim() || `${provider.label} ${provider.connections.indexOf(connection) + 1}`
-  );
 }
 function connectionFingerprint(provider: Provider, connection?: Connection) {
   // The observation ID also binds credentials that are intentionally absent from these public facts.
@@ -161,9 +130,6 @@ function connectionFingerprint(provider: Provider, connection?: Connection) {
         }
       : {}),
   });
-}
-function presetLabel(provider: Provider) {
-  return provider.id === 'compatible' ? '自定义服务商' : provider.label;
 }
 function safeError(cause: unknown) {
   const code = (cause as { code?: string })?.code ?? (cause as Error)?.message;
@@ -249,6 +215,7 @@ export function NativeProviderSettings({
 }) {
   const fieldId = useId();
   const [facts, setFacts] = useState<NativeProviderSettingsFacts>();
+  const [imported, setImported] = useState<ImportedConnection>();
   const [providerId, setProviderId] = useState<NativeProvider>();
   const [compatiblePreset, setCompatiblePreset] = useState<CompatibleProviderPreset>();
   const [panelMode, setPanelMode] = useState<PanelMode>();
@@ -347,6 +314,7 @@ export function NativeProviderSettings({
       directoryList.current?.scrollIntoView?.({ block: 'nearest' });
   }, [directoryVisible]);
   const origin = useRef<HTMLButtonElement | null>(null);
+  const detailAction = useRef<ConnectionAction | undefined>(undefined);
   const restoreFocus = useRef(false);
   const all = new Map(submissions.map((submission) => [submission.commandId, submission]));
   for (const submission of local) {
@@ -379,10 +347,7 @@ export function NativeProviderSettings({
   const requiresCredential = !!compatiblePreset || provider?.requiresCredential;
   const selectedModels = new Set(modelIds(modelNames));
   const connection = provider?.connections.find((entry) => entry.id === connectionId);
-  const entries =
-    facts?.providers.flatMap((provider) =>
-      provider.connections.map((connection) => ({ provider, connection })),
-    ) ?? [];
+  const showCredentialChoice = !!connection?.hasCredential || !requiresCredential;
   const draftStale =
     !!draftBasis &&
     (!facts ||
@@ -412,25 +377,11 @@ export function NativeProviderSettings({
       storeId: activityStoreId,
     });
   }, [reading, writing, pending, activityStoreId, onActivityChange]);
-  const assignedModelIds = new Set<string>();
-  const connectionModels = new Map<string, string[]>();
-  for (const { provider: entry, connection: item } of entries) {
-    const ids = (item.modelIds ?? []).filter((id) => {
-      if (assignedModelIds.has(id)) return false;
-      assignedModelIds.add(id);
-      return true;
-    });
-    connectionModels.set(JSON.stringify([entry.id, item.id]), ids);
-  }
-  // Await the initial connection facts before deciding that a model is unassigned.
-  // Retained facts keep existing rows in place during subsequent refreshes.
-  const unassignedModels =
-    facts || !reading
-      ? models?.facts?.models
-          .filter((model) => !assignedModelIds.has(model.id))
-          .map((model) => model.id)
-      : undefined;
-  const panelTitle = panelMode === 'edit' ? '编辑提供商' : '新增提供商';
+  const savedNames = new Set(connection?.modelNames);
+  const additions = [...selectedModels].filter((model) => !savedNames.has(model)).length;
+  const inline = panelMode === 'edit' && !!models && !!connection;
+  const addingModels = inline && detailAction.current === 'add-models';
+  const panelTitle = addingModels ? '添加模型' : panelMode === 'edit' ? '编辑提供商' : '新增提供商';
   const editingLabel =
     provider && connection
       ? connectionLabel(provider, connection)
@@ -647,6 +598,7 @@ export function NativeProviderSettings({
     previousRevision.current = revision;
     sequence.current++;
     setFacts(undefined);
+    setImported(undefined);
     setProviderId(undefined);
     setCompatiblePreset(undefined);
     setPanelMode(undefined);
@@ -747,7 +699,9 @@ export function NativeProviderSettings({
     mode: PanelMode = 'add',
     button?: HTMLButtonElement,
     preset?: CompatibleProviderPreset,
+    action?: ConnectionAction,
   ) {
+    detailAction.current = action;
     invalidateDirectory();
     editorVersion.current++;
     if (button) origin.current = button;
@@ -766,9 +720,13 @@ export function NativeProviderSettings({
     );
     initialForm.current = {
       name: existing ? connectionLabel(entry, existing) : (preset?.label ?? presetLabel(entry)),
-      protocol: existing?.protocol ?? preset?.protocol ?? 'chat-completions',
+      protocol: existing
+        ? (existing.protocol ?? 'chat-completions')
+        : entry.id === 'openai'
+          ? 'responses'
+          : (preset?.protocol ?? 'chat-completions'),
       baseURL: existing?.baseURL ?? preset?.baseURL ?? entry.defaultBaseURL,
-      modelNames: existing?.modelNames.join('\n') ?? '',
+      modelNames: action === 'add-models' ? '' : (existing?.modelNames.join('\n') ?? ''),
       credential: existing?.hasCredential
         ? 'keep'
         : preset || entry.requiresCredential
@@ -784,10 +742,10 @@ export function NativeProviderSettings({
     setFieldError(undefined);
     setError('');
   }
-  function add(button: HTMLButtonElement) {
+  function add(button: HTMLButtonElement, selected?: Provider, variant?: CompatibleProviderPreset) {
     if (panelMode === 'add') return;
-    const preset = facts?.providers.find((entry) => entry.id !== 'codex');
-    if (preset) choose(preset, undefined, 'add', button);
+    const preset = selected ?? facts?.providers.find((entry) => entry.id !== 'codex');
+    if (preset) choose(preset, undefined, 'add', button, variant);
   }
   async function remove(entry: Provider, item: Connection, button: HTMLButtonElement) {
     if (
@@ -838,7 +796,7 @@ export function NativeProviderSettings({
       provider: entry.id,
       connectionId: item.id,
       baseURL: item.baseURL,
-      ...(supportsResponses(entry.id) ? { protocol: item.protocol ?? 'chat-completions' } : {}),
+      protocol: item.protocol ?? 'chat-completions',
       modelNames: [],
       credential: 'none',
     });
@@ -847,12 +805,16 @@ export function NativeProviderSettings({
     invalidateDirectory();
     restoreFocus.current = true;
     editorVersion.current++;
-    if (readFlight.current) {
-      readFlight.current = undefined;
-      requireRecovery();
+    // Closing clean, always-visible fields must never cancel a peer model save's read.
+    if (!inline) {
+      if (readFlight.current) {
+        readFlight.current = undefined;
+        requireRecovery();
+      }
+      sequence.current++;
+      setReading(false);
+      void bridge.request({ method: 'settings.providers.close', generation }).catch(() => {});
     }
-    sequence.current++;
-    setReading(false);
     setProviderId(undefined);
     setCompatiblePreset(undefined);
     setPanelMode(undefined);
@@ -862,7 +824,6 @@ export function NativeProviderSettings({
     setBaseURL('');
     setModelNames('');
     setFieldError(undefined);
-    void bridge.request({ method: 'settings.providers.close', generation }).catch(() => {});
   }
   function requestEditorClose() {
     if (onRequestEditorClose) onRequestEditorClose();
@@ -879,27 +840,62 @@ export function NativeProviderSettings({
       modelNames !== initial.modelNames ||
       credential !== initial.credential ||
       secret !== '');
+  function resetConnection() {
+    if (!inline || !provider || !connection) return;
+    choose(provider, connection, 'edit', undefined, undefined, 'edit');
+    if (!addingModels) nameField.current?.focus({ preventScroll: true });
+  }
+  // A clean form follows the latest verified snapshot. Unsaved fields, including
+  // credentials, stay bound to the exact observation on which the user edited them.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Only a new clean observation may replace the form, not arbitrary rerenders.
+  useLayoutEffect(() => {
+    if (
+      inline &&
+      draftStale &&
+      !dirty.current &&
+      !addingModels &&
+      !writing &&
+      !reading &&
+      provider &&
+      connection &&
+      facts?.canWrite
+    )
+      choose(provider, connection, 'edit', undefined, undefined, 'edit');
+  }, [inline, draftStale, addingModels, writing, reading, provider, connection, facts?.canWrite]);
   const closeCurrent = useRef(close);
   closeCurrent.current = close;
   // biome-ignore lint/correctness/useExhaustiveDependencies: Switching between instances of one preset must reset field focus.
-  useEffect(() => {
-    if (editorControl)
-      editorControl.current =
-        panelMode === 'add' || panelMode === 'edit'
-          ? { close: () => closeCurrent.current(), hasUnsavedChanges: () => dirty.current }
-          : null;
+  useLayoutEffect(() => {
+    const control = { close: () => closeCurrent.current(), hasUnsavedChanges: () => dirty.current };
+    if (editorControl && !inline && (panelMode === 'add' || panelMode === 'edit'))
+      editorControl.current = control;
     if (!panelMode && restoreFocus.current) {
       restoreFocus.current = false;
-      (origin.current?.isConnected ? origin.current : addButton.current)?.focus();
+      if (!detailAction.current)
+        focusSettingsOrigin(origin.current?.isConnected ? origin.current : addButton.current);
     }
     if (panelMode && panelHost) {
       if (panelMode === 'add') presetField.current?.focus();
-      else if (panelMode === 'edit') nameField.current?.focus();
+      else if (addingModels) modelsField.current?.focus();
+      else if (
+        panelMode === 'edit' &&
+        (!inline || origin.current?.classList.contains('provider-more'))
+      )
+        nameField.current?.focus({ preventScroll: true });
     }
     return () => {
-      if (editorControl) editorControl.current = null;
+      if (editorControl?.current === control) editorControl.current = null;
     };
-  }, [providerId, compatiblePreset, connectionId, panelMode, panelHost, editorControl]);
+  }, [
+    providerId,
+    compatiblePreset,
+    connectionId,
+    panelMode,
+    panelHost,
+    editorControl,
+    inline,
+    addingModels,
+  ]);
   function validConnectionDraft() {
     if (!validEndpoint(baseURL.trim())) {
       setFieldError({ field: 'url', message: '请输入有效的 HTTP 或 HTTPS 服务地址。' });
@@ -920,7 +916,6 @@ export function NativeProviderSettings({
   async function discover() {
     if (!facts || !provider || !writable || directoryRead.current || flight.current) return;
     if (!validConnectionDraft()) return;
-    feedback.reset('directory');
     const readId = crypto.randomUUID();
     const original = identity;
     const currentRead = () =>
@@ -955,13 +950,13 @@ export function NativeProviderSettings({
       if (currentRead()) {
         const message = directoryError(safeError(cause));
         setDirectory((previous) => ({ names: previous.names, error: message }));
-        feedback.report('directory', message);
       }
     } finally {
       if (currentRead()) directoryRead.current = undefined;
     }
   }
   async function save() {
+    if (inline && !addingModels && !dirty.current) return;
     if (!facts || !provider || !writable || directoryRead.current || flight.current) return;
     if (!name.trim()) {
       setFieldError({ field: 'name', message: '请输入提供商名称。' });
@@ -969,8 +964,22 @@ export function NativeProviderSettings({
       return;
     }
     if (!validConnectionDraft()) return;
+    if (addingModels && !additions) {
+      setFieldError({ field: 'models', message: '请填写或勾选尚未添加的模型 ID。' });
+      modelsField.current?.focus();
+      return;
+    }
     if ((compatiblePreset?.manualModel || directory.names) && !selectedModels.size) {
       setFieldError({ field: 'models', message: '请输入至少一个模型 ID。' });
+      modelsField.current?.focus();
+      return;
+    }
+    if (
+      [...selectedModels].some(
+        (value) => value.length > 256 || /\r/.test(value) || value.includes(String.fromCharCode(0)),
+      )
+    ) {
+      setFieldError({ field: 'models', message: '请检查模型 ID，每行一个，最长 256 个字符。' });
       modelsField.current?.focus();
       return;
     }
@@ -980,13 +989,100 @@ export function NativeProviderSettings({
       provider: provider.id,
       connectionId,
       baseURL: baseURL.trim(),
-      ...(supportsResponses(provider.id) ? { protocol } : {}),
+      protocol,
       modelNames: [...selectedModels],
       credential,
     };
     await submit(operation, credential === 'replace' ? secret : undefined);
   }
-  async function submit(operation: NativeProviderOperation, key?: string) {
+  async function updateCatalog(entry: Provider, item: Connection, signal: AbortSignal) {
+    if (
+      !facts ||
+      (panelMode && (!inline || dirty.current || addingModels || connectionId !== item.id)) ||
+      pending ||
+      reading ||
+      writing ||
+      flight.current ||
+      directoryRead.current ||
+      models?.reading ||
+      models?.writing ||
+      models?.pending
+    )
+      return;
+    if (entry.id === 'codex') {
+      if ((await read()) && !signal.aborted) await models?.refresh();
+      return;
+    }
+    if (!facts.canWrite || !item.canWrite) return;
+    const readId = crypto.randomUUID();
+    const original = identity;
+    const version = editorVersion.current;
+    const sequenceAtStart = sequence.current;
+    const currentRead = () =>
+      !signal.aborted &&
+      mounted.current &&
+      current.current === original &&
+      directoryRead.current === readId &&
+      editorVersion.current === version &&
+      sequence.current === sequenceAtStart;
+    const cancel = () => {
+      if (directoryRead.current === readId) invalidateDirectory();
+    };
+    const target = {
+      provider: entry.id,
+      connectionId: item.id,
+      baseURL: item.baseURL,
+      credential: item.hasCredential ? ('keep' as const) : ('none' as const),
+    };
+    directoryRead.current = readId;
+    signal.addEventListener('abort', cancel, { once: true });
+    let names: string[];
+    try {
+      const response = await bridge.request({
+        method: 'settings.providers.discover',
+        generation,
+        observationId: facts.observationId,
+        readId,
+        operation: target,
+      });
+      if (!currentRead()) return;
+      if (
+        !response ||
+        !('modelNames' in response) ||
+        response.kind !== 'settings.providers.directory'
+      )
+        throw Error('provider_discovery_invalid');
+      if (!response.modelNames.length) throw Error('provider_discovery_empty');
+      const known = new Set(item.modelNames);
+      names = [...new Set(response.modelNames)].filter((name) => !known.has(name));
+    } catch (cause) {
+      if (currentRead()) {
+        return { error: directoryError(safeError(cause)) };
+      }
+      return;
+    } finally {
+      signal.removeEventListener('abort', cancel);
+      if (directoryRead.current === readId) directoryRead.current = undefined;
+    }
+    if (!names.length) return '已是最新';
+    const applied = await submit(
+      {
+        kind: 'upsert',
+        ...target,
+        modelNames: names,
+        ...(item.protocol ? { protocol: item.protocol } : {}),
+      },
+      undefined,
+      true,
+    );
+    if (applied) return `新增 ${names.length} 个模型`;
+    return;
+  }
+  async function submit(
+    operation: NativeProviderOperation,
+    key?: string,
+    updatingCatalog = false,
+  ): Promise<boolean | undefined> {
     if (!facts || flight.current || models?.reading || models?.writing || models?.pending) return;
     const release = acquireWrite?.();
     if (acquireWrite && !release) return;
@@ -1037,6 +1133,7 @@ export function NativeProviderSettings({
       )
         return;
       if (response.phase === 'applied') {
+        if (updatingCatalog) return await read('upsert');
         if (editorVersion.current !== editing || panelCurrent.current !== operation.provider)
           return;
         await refreshApplied(operation, editing);
@@ -1078,6 +1175,7 @@ export function NativeProviderSettings({
         scheduleRecovery();
       }
     }
+    return;
   }
   async function refreshApplied(
     operation: NativeProviderOperation,
@@ -1088,8 +1186,23 @@ export function NativeProviderSettings({
       (await read(operation.kind ?? 'upsert')) &&
       editorVersion.current === editing &&
       closeEditor
-    )
+    ) {
+      const navigatesToModels =
+        models &&
+        operation.kind !== 'remove' &&
+        (operation.connectionId === null ||
+          operation.modelNames.some((name) => !connection?.modelNames.includes(name)));
       close();
+      if (navigatesToModels) {
+        restoreFocus.current = false;
+        setImported({
+          revision: editing,
+          provider: operation.provider,
+          connectionId: operation.connectionId,
+          previousIds: provider?.connections.map((entry) => entry.id) ?? [],
+        });
+      }
+    }
   }
   async function lookup(submission: NativeProviderSubmission) {
     if (flight.current) return;
@@ -1250,6 +1363,436 @@ export function NativeProviderSettings({
     !feedback.handled && visibleError
       ? { id: 0, role: 'alert' as const, text: visibleError }
       : undefined;
+  const notices = (
+    <>
+      {!!unresolvedSubmissions.length && (
+        <section aria-label="待确认的提供商更改">
+          {unresolvedSubmissions.map((submission) => (
+            <div key={submission.commandId}>
+              <span>
+                {submission.operation.name ||
+                  facts?.providers.find((entry) => entry.id === submission.operation.provider)
+                    ?.label ||
+                  submission.operation.provider}
+                ：{submission.operation.kind === 'remove' ? '删除' : '保存'}结果待确认。
+              </span>
+              {facts && submission.storeId !== facts.storeId && (
+                <span>此更改来自先前的数据源。</span>
+              )}
+              <Button
+                type="button"
+                disabled={reading || writing}
+                onClick={() => void lookup(submission)}
+              >
+                查看结果
+              </Button>
+            </div>
+          ))}
+        </section>
+      )}
+      {panelMode && configurationReadOnly && !error && <p role="status">当前配置只读。</p>}
+    </>
+  );
+  const modelImport = (!inline || addingModels) && (
+    <section
+      className="provider-form-section provider-model-import"
+      aria-labelledby={`${fieldId}-models-heading`}
+    >
+      <h4 id={`${fieldId}-models-heading`}>
+        <ProviderIcon name="models" />
+        模型 ID
+      </h4>
+      <div className="provider-field">
+        <div className="provider-model-directory-header">
+          <label className="provider-model-directory-label" htmlFor={`${fieldId}-field-7`}>
+            手动填写{' '}
+            {!addingModels && !compatiblePreset?.manualModel && !directory.names && (
+              <span className="provider-field-optional">可选</span>
+            )}
+          </label>
+          <Button
+            className="provider-button"
+            type="button"
+            ref={directoryButton}
+            disabled={!writable}
+            aria-describedby={directory.error ? `${fieldId}-directory-error` : undefined}
+            aria-disabled={directory.loading || undefined}
+            aria-busy={directory.loading || undefined}
+            onClick={() => void discover()}
+          >
+            {directory.loading ? <ButtonSpinner active /> : <ProviderIcon name="discover" />}
+            获取模型目录
+          </Button>
+        </div>
+        {directory.error && (
+          <p className="provider-field-error" id={`${fieldId}-directory-error`} role="alert">
+            {directory.error}
+          </p>
+        )}
+        <Textarea
+          id={`${fieldId}-field-7`}
+          ref={modelsField}
+          aria-label="模型名称"
+          aria-describedby={
+            fieldError?.field === 'models' ? `${fieldId}-models-error` : `${fieldId}-models-help`
+          }
+          aria-invalid={fieldError?.field === 'models'}
+          rows={3}
+          spellCheck={false}
+          placeholder="每行一个模型 ID"
+          value={modelNames}
+          disabled={writing}
+          onInput={(event) => {
+            setModelNames(event.currentTarget.value);
+            if (fieldError?.field === 'models') setFieldError(undefined);
+          }}
+        />
+      </div>
+      {fieldError?.field === 'models' ? (
+        <p className="provider-field-error" id={`${fieldId}-models-error`} role="alert">
+          {fieldError.message}
+        </p>
+      ) : (
+        <p className="provider-field-help" id={`${fieldId}-models-help`}>
+          {addingModels
+            ? '填写模型 ID，每行一个。也可以从目录勾选，已有模型会保留。'
+            : connection?.modelNames.length
+              ? selectedModels.size
+                ? '已有模型会保留。可手动追加 ID，或从目录勾选新模型。'
+                : '保存时会请求目录，已有模型会保留。'
+              : directory.names
+                ? '勾选要导入的模型，也可以手动填写，每行一个。'
+                : compatiblePreset?.manualModel
+                  ? '获取目录后勾选模型，或手动填写模型 ID，每行一个。'
+                  : '留空时保存会查询此连接的模型目录。'}
+        </p>
+      )}
+      {directory.names && (
+        <NativeProviderImport
+          names={directory.names}
+          existing={connection?.modelNames ?? []}
+          selected={selectedModels}
+          disabled={writing}
+          listRef={directoryList}
+          onChange={(ids) => {
+            setModelNames(ids.join('\n'));
+            if (fieldError?.field === 'models') setFieldError(undefined);
+          }}
+        />
+      )}
+    </section>
+  );
+  const actions = (
+    <>
+      {!inline && additions > 0 && (
+        <span className="provider-additions">新增 {additions} 个模型，保存后可启用</span>
+      )}
+      <Button
+        className="provider-button"
+        type="button"
+        disabled={inline && writing}
+        onClick={inline ? resetConnection : requestEditorClose}
+      >
+        取消
+      </Button>
+      <Button
+        className="provider-button provider-save"
+        type="submit"
+        form={inline ? `${fieldId}-inline-form` : undefined}
+        aria-label={addingModels ? '添加模型' : '保存提供商配置'}
+        disabled={!writable || directory.loading}
+        aria-busy={writingOperation === 'save' || undefined}
+      >
+        <ButtonSpinner active={writingOperation === 'save'} />
+        {addingModels ? '添加模型' : inline ? '保存' : '保存提供商配置'}
+      </Button>
+    </>
+  );
+  const form =
+    panelMode && panelMode !== 'remove' ? (
+      <div
+        className={`provider-settings provider-panel-content${inline ? ' provider-inline-editor' : ''}`}
+        data-adding-models={addingModels || undefined}
+      >
+        {!provider ? (
+          <p className="provider-notice" role="status">
+            正在后台读取提供商配置。
+          </p>
+        ) : panelMode !== 'add' && !connection ? (
+          <div className="provider-editor right-sidebar-editor">
+            <div className="provider-editor-body right-sidebar-editor-body">
+              <p className="provider-notice" role="status">
+                此提供商已不在最新配置中，请返回列表重新选择。
+              </p>
+            </div>
+            <footer className="provider-editor-footer right-sidebar-editor-footer">
+              <Button className="provider-button" type="button" onClick={requestEditorClose}>
+                返回列表
+              </Button>
+            </footer>
+          </div>
+        ) : (
+          <form
+            id={inline ? `${fieldId}-inline-form` : undefined}
+            className="provider-editor right-sidebar-editor"
+            aria-label={`${editingLabel} 配置`}
+            noValidate
+            onSubmit={(event) => {
+              event.preventDefault();
+              void save();
+            }}
+          >
+            <div className="provider-editor-body right-sidebar-editor-body">
+              {!!models && !inline && notices}
+              {draftStale && (
+                <p className="provider-notice provider-notice-error" role="alert">
+                  已重新读取配置，当前草稿已保留。请从列表重新打开此提供商，核对最新配置后再提交。
+                </p>
+              )}
+              <section
+                className="provider-form-section"
+                aria-labelledby={`${fieldId}-connection-heading`}
+              >
+                <h4 id={`${fieldId}-connection-heading`}>
+                  <ProviderIcon name="connection" />
+                  连接设置
+                </h4>
+                <div className="provider-form-grid provider-basics">
+                  {panelMode === 'add' && (
+                    <label className="provider-field" htmlFor={`${fieldId}-field-1`}>
+                      <span>服务商预设</span>
+                      <NativeSettingsSelect
+                        id={`${fieldId}-field-1`}
+                        ref={presetField}
+                        aria-label="服务商预设"
+                        value={compatiblePreset?.id ?? provider.id}
+                        disabled={writing}
+                        onValueChange={(value) => {
+                          const preset = compatibleProviderPresets.find(
+                            (entry) => entry.id === value,
+                          );
+                          const family = facts?.providers.find(
+                            (entry) =>
+                              entry.id !== 'codex' && entry.id === (preset ? 'compatible' : value),
+                          );
+                          if (family) choose(family, undefined, 'add', undefined, preset);
+                        }}
+                        options={
+                          facts?.providers.flatMap((entry) => {
+                            if (entry.id === 'codex') return [];
+                            const option = {
+                              value: entry.id,
+                              label: presetLabel(entry),
+                            };
+                            return entry.id === 'compatible'
+                              ? [
+                                  ...compatibleProviderPresets.map(({ id, label }) => ({
+                                    value: id,
+                                    label,
+                                  })),
+                                  option,
+                                ]
+                              : [option];
+                          }) ?? []
+                        }
+                      />
+                    </label>
+                  )}
+                  <label className="provider-field" htmlFor={`${fieldId}-field-2`}>
+                    <span>提供商名称</span>
+                    <Input
+                      id={`${fieldId}-field-2`}
+                      ref={nameField}
+                      aria-label="提供商名称"
+                      aria-describedby={
+                        fieldError?.field === 'name' ? `${fieldId}-name-error` : undefined
+                      }
+                      maxLength={80}
+                      value={name}
+                      disabled={writing}
+                      aria-invalid={fieldError?.field === 'name'}
+                      onInput={(event) => {
+                        setName(event.currentTarget.value);
+                        setFieldError(undefined);
+                      }}
+                    />
+                  </label>
+                  {fieldError?.field === 'name' && (
+                    <p className="provider-field-error" id={`${fieldId}-name-error`} role="alert">
+                      {fieldError.message}
+                    </p>
+                  )}
+                  {editableProtocol(provider.id) ? (
+                    <label className="provider-field" htmlFor={`${fieldId}-field-3`}>
+                      <span>API 协议</span>
+                      <NativeSettingsSelect
+                        id={`${fieldId}-field-3`}
+                        aria-label="API 协议"
+                        aria-describedby={`${fieldId}-protocol-help`}
+                        value={protocol}
+                        disabled={writing}
+                        onValueChange={(value) => {
+                          setProtocol(value as Protocol);
+                        }}
+                        options={[
+                          { value: 'chat-completions', label: 'Chat Completions' },
+                          { value: 'responses', label: 'Responses' },
+                        ]}
+                      />
+                    </label>
+                  ) : (
+                    <div className="provider-field">
+                      <span>API 协议</span>
+                      <output
+                        className="provider-fixed-protocol"
+                        aria-label="API 协议"
+                        title="此连接使用固定协议"
+                      >
+                        {protocol === 'responses' ? 'Responses' : 'Chat Completions'}
+                        <ProviderIcon name="locked" />
+                      </output>
+                    </div>
+                  )}
+                </div>
+                {editableProtocol(provider.id) && (
+                  <p className="sr-only" id={`${fieldId}-protocol-help`}>
+                    协议变更后，已有会话仍须使用原协议。
+                  </p>
+                )}
+                <label className="provider-field" htmlFor={`${fieldId}-field-4`}>
+                  <span>服务地址</span>
+                  <Input
+                    id={`${fieldId}-field-4`}
+                    ref={urlField}
+                    aria-label="服务地址"
+                    aria-describedby={
+                      fieldError?.field === 'url' ? `${fieldId}-url-error` : `${fieldId}-url-help`
+                    }
+                    type="text"
+                    spellCheck={false}
+                    placeholder="https://api.example.com/v1"
+                    value={baseURL}
+                    disabled={writing}
+                    aria-invalid={fieldError?.field === 'url'}
+                    onInput={(event) => {
+                      invalidateDirectory();
+                      setBaseURL(event.currentTarget.value);
+                      setFieldError(undefined);
+                    }}
+                  />
+                </label>
+                {fieldError?.field === 'url' ? (
+                  <p className="provider-field-error" id={`${fieldId}-url-error`} role="alert">
+                    {fieldError.message}
+                  </p>
+                ) : (
+                  <p
+                    className={inline ? 'sr-only' : 'provider-field-help'}
+                    id={`${fieldId}-url-help`}
+                  >
+                    填写 API 基础地址，无需追加 /chat/completions 或 /responses。
+                  </p>
+                )}
+              </section>
+              <section
+                className="provider-form-section"
+                aria-labelledby={`${fieldId}-credential-heading`}
+              >
+                <h4 id={`${fieldId}-credential-heading`}>
+                  <ProviderIcon name="shield" />
+                  {showCredentialChoice ? '访问凭据' : 'API key'}
+                </h4>
+                <div className="provider-form-grid provider-credentials">
+                  {showCredentialChoice && (
+                    <label className="provider-field" htmlFor={`${fieldId}-field-5`}>
+                      <span>凭据</span>
+                      <NativeSettingsSelect
+                        id={`${fieldId}-field-5`}
+                        aria-label="凭据处理"
+                        value={credential}
+                        disabled={writing}
+                        onValueChange={(value) => {
+                          invalidateDirectory();
+                          setCredential(value as NativeProviderOperation['credential']);
+                          setSecret('');
+                          setFieldError(undefined);
+                        }}
+                        options={[
+                          ...(connection?.hasCredential
+                            ? [{ value: 'keep', label: '保留已保存凭据' }]
+                            : []),
+                          { value: 'replace', label: '保存新 API key' },
+                          ...(!requiresCredential ? [{ value: 'none', label: '不使用凭据' }] : []),
+                        ]}
+                      />
+                    </label>
+                  )}
+                  {credential === 'replace' && (
+                    <label className="provider-field" htmlFor={`${fieldId}-field-6`}>
+                      {(inline || showCredentialChoice) && <span>API key</span>}
+                      <Input
+                        id={`${fieldId}-field-6`}
+                        ref={keyField}
+                        aria-label="API key"
+                        aria-describedby={
+                          fieldError?.field === 'key'
+                            ? `${fieldId}-key-error`
+                            : `${fieldId}-key-help`
+                        }
+                        autoComplete="off"
+                        spellCheck={false}
+                        type="password"
+                        placeholder="输入 API key"
+                        value={secret}
+                        disabled={writing}
+                        aria-invalid={fieldError?.field === 'key'}
+                        onInput={(event) => {
+                          invalidateDirectory();
+                          setSecret(event.currentTarget.value);
+                          setFieldError(undefined);
+                        }}
+                      />
+                    </label>
+                  )}
+                </div>
+                {fieldError?.field === 'key' ? (
+                  <p className="provider-field-error" id={`${fieldId}-key-error`} role="alert">
+                    {fieldError.message}
+                  </p>
+                ) : (
+                  <p
+                    className={
+                      inline &&
+                      (credential === 'none' ||
+                        (credential === 'keep' &&
+                          baseURL.trim().replace(/\/$/, '') ===
+                            connection?.baseURL.replace(/\/$/, '')))
+                        ? 'sr-only'
+                        : 'provider-field-help'
+                    }
+                    id={`${fieldId}-key-help`}
+                  >
+                    {credential === 'keep'
+                      ? baseURL.trim().replace(/\/$/, '') !== connection?.baseURL.replace(/\/$/, '')
+                        ? '服务地址已更改。保存后将向新地址发送原凭据。获取目录前请更换密钥。'
+                        : '继续使用已保存的凭据，无需重新输入。'
+                      : credential === 'none'
+                        ? '此连接不会附带 API key。'
+                        : (compatiblePreset?.keyHelp ?? '提交后清空输入，密钥不会回显。')}
+                  </p>
+                )}
+              </section>
+              {!inline && modelImport}
+            </div>
+            {!inline && (
+              <footer className="provider-editor-footer right-sidebar-editor-footer">
+                {actions}
+              </footer>
+            )}
+          </form>
+        )}
+      </div>
+    ) : null;
   return (
     <section
       aria-label={models ? '提供商与模型设置' : '提供商设置'}
@@ -1298,546 +1841,67 @@ export function NativeProviderSettings({
           onDismiss={() => setDismissedError(error)}
         />
       )}
-      {!!unresolvedSubmissions.length && (
-        <section aria-label="待确认的提供商更改">
-          {unresolvedSubmissions.map((submission) => (
-            <div key={submission.commandId}>
-              <span>
-                {submission.operation.name ||
-                  facts?.providers.find((entry) => entry.id === submission.operation.provider)
-                    ?.label ||
-                  submission.operation.provider}
-                ：{submission.operation.kind === 'remove' ? '删除' : '保存'}结果待确认。
-              </span>
-              {facts && submission.storeId !== facts.storeId && (
-                <span>此更改来自先前的数据源。</span>
-              )}
-              <Button
-                type="button"
-                disabled={reading || writing}
-                onClick={() => void lookup(submission)}
-              >
-                查看结果
-              </Button>
-            </div>
-          ))}
-        </section>
-      )}
-      {panelMode && configurationReadOnly && !error && <p role="status">当前配置只读。</p>}
-      {models && (
-        <div className="settings-models provider-model-feedback">
-          <NativeModelSettingsFeedback state={models} />
-        </div>
-      )}
       <div className="provider-workspace">
-        <div className="provider-directory">
-          <ul aria-label="提供商列表" className="provider-instance-list">
-            {entries.map(({ provider: entry, connection: item }) => {
-              const label = connectionLabel(entry, item);
-              const selected =
-                providerId === entry.id && connectionId === item.id && panelMode !== 'add';
-              const deleting = selected && panelMode === 'remove' && writingOperation === 'remove';
-              return (
-                <li
-                  className="provider-instance"
-                  key={`${entry.id}/${item.id}`}
-                  data-selected={selected || undefined}
-                >
-                  <div className="provider-connection-heading">
-                    <ProviderMark provider={entry.id} />
-                    <div className="provider-instance-info">
-                      <strong>{label}</strong>
-                      <span>
-                        {presetLabel(entry)} · {protocolLabel(item.protocol)}
-                        {!models && ` · ${item.modelNames.length} 个模型`}
-                      </span>
-                      {entry.id === 'codex' && <span>由本机 Codex 登录管理，自动复用认证。</span>}
-                    </div>
-                    <span className={`provider-badge${item.canWrite ? ' is-configured' : ''}`}>
-                      <span className="provider-status-dot" />
-                      {entry.id === 'codex' ? '自动接入' : item.canWrite ? '已配置' : '只读'}
-                    </span>
-                    {entry.id !== 'codex' && (
-                      <div className="provider-instance-actions">
-                        <Button
-                          className="provider-button"
-                          type="button"
-                          aria-label={`编辑 ${label}`}
-                          aria-expanded={selected && panelMode === 'edit'}
-                          aria-controls={selected ? `${fieldId}-editor` : undefined}
-                          onClick={(event) => choose(entry, item, 'edit', event.currentTarget)}
-                        >
-                          编辑
-                        </Button>
-                        <Button
-                          className="provider-button provider-delete-link"
-                          type="button"
-                          aria-label={`删除 ${label}`}
-                          aria-haspopup="dialog"
-                          aria-disabled={
-                            !facts?.canWrite ||
-                            !item.canWrite ||
-                            pending ||
-                            reading ||
-                            writing ||
-                            models?.reading ||
-                            models?.writing ||
-                            models?.pending ||
-                            undefined
-                          }
-                          aria-busy={deleting || undefined}
-                          onClick={(event) => void remove(entry, item, event.currentTarget)}
-                        >
-                          <ButtonSpinner active={deleting} />
-                          删除
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-                  {models && (
-                    <section
-                      className="provider-connection-models settings-models"
-                      aria-label={`${label} 的模型`}
+        <NativeProviderDirectory
+          key={identity}
+          facts={facts}
+          models={models}
+          imported={imported}
+          notices={!models || inline || !panelMode || panelMode === 'remove' ? notices : undefined}
+          editor={
+            inline
+              ? {
+                  action: addingModels ? 'add-models' : 'edit',
+                  content: form,
+                  modelImport: addingModels && (
+                    <div
+                      className="provider-settings provider-panel-content provider-inline-editor"
+                      data-adding-models=""
                     >
-                      <NativeConnectionModels
-                        state={models}
-                        label={label}
-                        modelIds={connectionModels.get(JSON.stringify([entry.id, item.id])) ?? []}
-                      />
-                    </section>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-          {models && !!unassignedModels?.length && (
-            <section className="provider-other-models settings-models" aria-label="其他模型">
-              <h3>其他模型</h3>
-              <p>尚未关联连接的模型。</p>
-              <NativeConnectionModels state={models} label="其他模型" modelIds={unassignedModels} />
-            </section>
-          )}
-          {facts && !entries.length && (
-            <div className="provider-empty">
-              <ProviderIcon name="connection" />
-              <h3>尚未添加提供商</h3>
-              <p>添加一个模型服务，开始配置你的模型。</p>
-              <Button
-                className="provider-button"
-                type="button"
-                onClick={(event) => add(event.currentTarget)}
-              >
-                添加第一个提供商
-              </Button>
-            </div>
-          )}
-        </div>
-        {panelMode &&
-          panelMode !== 'remove' &&
+                      {modelImport}
+                    </div>
+                  ),
+                  actions,
+                  dirty: dirty.current,
+                  close,
+                }
+              : undefined
+          }
+          editing={panelMode === 'edit' ? `${providerId}/${connectionId}` : undefined}
+          deleting={writingOperation === 'remove' ? `${providerId}/${connectionId}` : undefined}
+          removeBlocked={
+            !!(
+              !facts?.canWrite ||
+              pending ||
+              reading ||
+              writing ||
+              models?.reading ||
+              models?.writing ||
+              models?.pending
+            )
+          }
+          editorId={`${fieldId}-editor`}
+          onAdd={add}
+          updateCatalog={updateCatalog}
+          onEdit={(entry, item, button, action) =>
+            choose(entry, item, 'edit', button, undefined, action)
+          }
+          onRemove={remove}
+          panelHost={panelHost}
+          editorControl={editorControl}
+        />
+        {form &&
+          !inline &&
           panelHost &&
           createPortal(
             <NativeSettingsDetail
               id={`${fieldId}-editor`}
               label={provider ? `${editingLabel} 配置` : '新增提供商'}
               title={panelTitle}
-              description={
-                provider && (
-                  <>
-                    {editingLabel} · {connection ? presetLabel(provider) : '添加新的模型连接'}
-                  </>
-                )
-              }
-              mark={provider && <ProviderMark provider={provider.id} />}
+              mark={provider && <ProviderMark provider={provider.id} baseURL={baseURL} />}
               onClose={requestEditorClose}
             >
-              <div className="provider-settings provider-panel-content">
-                {!provider ? (
-                  <p className="provider-notice" role="status">
-                    正在后台读取提供商配置。
-                  </p>
-                ) : panelMode !== 'add' && !connection ? (
-                  <div className="provider-editor right-sidebar-editor">
-                    <div className="provider-editor-body right-sidebar-editor-body">
-                      <p className="provider-notice" role="status">
-                        此提供商已不在最新配置中，请返回列表重新选择。
-                      </p>
-                    </div>
-                    <footer className="provider-editor-footer right-sidebar-editor-footer">
-                      <Button
-                        className="provider-button"
-                        type="button"
-                        onClick={requestEditorClose}
-                      >
-                        返回列表
-                      </Button>
-                    </footer>
-                  </div>
-                ) : (
-                  <form
-                    className="provider-editor right-sidebar-editor"
-                    aria-label={`${editingLabel} 配置`}
-                    noValidate
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      void save();
-                    }}
-                  >
-                    <div className="provider-editor-body right-sidebar-editor-body">
-                      {draftStale && (
-                        <p className="provider-notice provider-notice-error" role="alert">
-                          已重新读取配置，当前草稿已保留。请从列表重新打开此提供商，核对最新配置后再提交。
-                        </p>
-                      )}
-                      <section
-                        className="provider-form-section"
-                        aria-labelledby={`${fieldId}-connection-heading`}
-                      >
-                        <h4 id={`${fieldId}-connection-heading`}>
-                          <ProviderIcon name="connection" />
-                          连接设置
-                        </h4>
-                        <div className="provider-form-grid">
-                          {panelMode === 'add' && (
-                            <label className="provider-field" htmlFor={`${fieldId}-field-1`}>
-                              <span>服务商预设</span>
-                              <NativeSettingsSelect
-                                id={`${fieldId}-field-1`}
-                                ref={presetField}
-                                aria-label="服务商预设"
-                                value={compatiblePreset?.id ?? provider.id}
-                                disabled={writing}
-                                onValueChange={(value) => {
-                                  const preset = compatibleProviderPresets.find(
-                                    (entry) => entry.id === value,
-                                  );
-                                  const family = facts?.providers.find(
-                                    (entry) =>
-                                      entry.id !== 'codex' &&
-                                      entry.id === (preset ? 'compatible' : value),
-                                  );
-                                  if (family) choose(family, undefined, 'add', undefined, preset);
-                                }}
-                                options={
-                                  facts?.providers.flatMap((entry) => {
-                                    if (entry.id === 'codex') return [];
-                                    const option = { value: entry.id, label: presetLabel(entry) };
-                                    return entry.id === 'compatible'
-                                      ? [
-                                          ...compatibleProviderPresets.map(({ id, label }) => ({
-                                            value: id,
-                                            label,
-                                          })),
-                                          option,
-                                        ]
-                                      : [option];
-                                  }) ?? []
-                                }
-                              />
-                            </label>
-                          )}
-                          <label className="provider-field" htmlFor={`${fieldId}-field-2`}>
-                            <span>提供商名称</span>
-                            <Input
-                              id={`${fieldId}-field-2`}
-                              ref={nameField}
-                              aria-label="提供商名称"
-                              aria-describedby={
-                                fieldError?.field === 'name' ? `${fieldId}-name-error` : undefined
-                              }
-                              maxLength={80}
-                              value={name}
-                              disabled={writing}
-                              aria-invalid={fieldError?.field === 'name'}
-                              onInput={(event) => {
-                                setName(event.currentTarget.value);
-                                setFieldError(undefined);
-                              }}
-                            />
-                          </label>
-                          {fieldError?.field === 'name' && (
-                            <p
-                              className="provider-field-error"
-                              id={`${fieldId}-name-error`}
-                              role="alert"
-                            >
-                              {fieldError.message}
-                            </p>
-                          )}
-                          {supportsResponses(provider.id) && (
-                            <label className="provider-field" htmlFor={`${fieldId}-field-3`}>
-                              <span>API 协议</span>
-                              <NativeSettingsSelect
-                                id={`${fieldId}-field-3`}
-                                aria-label="API 协议"
-                                aria-describedby={`${fieldId}-protocol-help`}
-                                value={protocol}
-                                disabled={writing}
-                                onValueChange={(value) => {
-                                  setProtocol(value as Protocol);
-                                }}
-                                options={[
-                                  { value: 'chat-completions', label: 'Chat Completions' },
-                                  { value: 'responses', label: 'Responses' },
-                                ]}
-                              />
-                            </label>
-                          )}
-                        </div>
-                        {supportsResponses(provider.id) && (
-                          <p className="provider-field-help" id={`${fieldId}-protocol-help`}>
-                            按服务商支持的接口选择；现有配置默认使用 Chat Completions。
-                          </p>
-                        )}
-                        <label className="provider-field" htmlFor={`${fieldId}-field-4`}>
-                          <span>服务地址</span>
-                          <Input
-                            id={`${fieldId}-field-4`}
-                            ref={urlField}
-                            aria-label="服务地址"
-                            aria-describedby={
-                              fieldError?.field === 'url'
-                                ? `${fieldId}-url-error`
-                                : `${fieldId}-url-help`
-                            }
-                            type="text"
-                            spellCheck={false}
-                            placeholder="https://api.example.com/v1"
-                            value={baseURL}
-                            disabled={writing}
-                            aria-invalid={fieldError?.field === 'url'}
-                            onInput={(event) => {
-                              invalidateDirectory();
-                              setBaseURL(event.currentTarget.value);
-                              setFieldError(undefined);
-                            }}
-                          />
-                        </label>
-                        {fieldError?.field === 'url' ? (
-                          <p
-                            className="provider-field-error"
-                            id={`${fieldId}-url-error`}
-                            role="alert"
-                          >
-                            {fieldError.message}
-                          </p>
-                        ) : (
-                          <p className="provider-field-help" id={`${fieldId}-url-help`}>
-                            填写 API 基础地址，无需追加 /chat/completions 或 /responses。
-                          </p>
-                        )}
-                      </section>
-                      <section
-                        className="provider-form-section"
-                        aria-labelledby={`${fieldId}-credential-heading`}
-                      >
-                        <h4 id={`${fieldId}-credential-heading`}>
-                          <ProviderIcon name="shield" />
-                          访问凭据
-                        </h4>
-                        <label className="provider-field" htmlFor={`${fieldId}-field-5`}>
-                          <span>凭据</span>
-                          <NativeSettingsSelect
-                            id={`${fieldId}-field-5`}
-                            aria-label="凭据处理"
-                            value={credential}
-                            disabled={writing}
-                            onValueChange={(value) => {
-                              invalidateDirectory();
-                              setCredential(value as NativeProviderOperation['credential']);
-                              setSecret('');
-                              setFieldError(undefined);
-                            }}
-                            options={[
-                              ...(connection?.hasCredential
-                                ? [{ value: 'keep', label: '保留已保存凭据' }]
-                                : []),
-                              { value: 'replace', label: '保存新 API key' },
-                              ...(!requiresCredential
-                                ? [{ value: 'none', label: '不使用凭据' }]
-                                : []),
-                            ]}
-                          />
-                        </label>
-                        {credential === 'replace' && (
-                          <label className="provider-field" htmlFor={`${fieldId}-field-6`}>
-                            <span>
-                              API key <span className="provider-field-optional">仅用于此连接</span>
-                            </span>
-                            <Input
-                              id={`${fieldId}-field-6`}
-                              ref={keyField}
-                              aria-label="API key"
-                              aria-describedby={
-                                fieldError?.field === 'key'
-                                  ? `${fieldId}-key-error`
-                                  : `${fieldId}-key-help`
-                              }
-                              autoComplete="off"
-                              spellCheck={false}
-                              type="password"
-                              placeholder="输入 API key"
-                              value={secret}
-                              disabled={writing}
-                              aria-invalid={fieldError?.field === 'key'}
-                              onInput={(event) => {
-                                invalidateDirectory();
-                                setSecret(event.currentTarget.value);
-                                setFieldError(undefined);
-                              }}
-                            />
-                          </label>
-                        )}
-                        {fieldError?.field === 'key' ? (
-                          <p
-                            className="provider-field-error"
-                            id={`${fieldId}-key-error`}
-                            role="alert"
-                          >
-                            {fieldError.message}
-                          </p>
-                        ) : (
-                          <p className="provider-field-help" id={`${fieldId}-key-help`}>
-                            {credential === 'keep'
-                              ? '继续使用已保存的凭据，无需重新输入。'
-                              : credential === 'none'
-                                ? '此连接不会附带 API key。'
-                                : (compatiblePreset?.keyHelp ?? '提交后清空输入，密钥不会回显。')}
-                          </p>
-                        )}
-                      </section>
-                      <section
-                        className="provider-form-section"
-                        aria-labelledby={`${fieldId}-models-heading`}
-                      >
-                        <h4 id={`${fieldId}-models-heading`}>
-                          <ProviderIcon name="models" />
-                          连接模型目录
-                        </h4>
-                        <div className="provider-field">
-                          <div className="provider-model-directory-header">
-                            <label
-                              className="provider-model-directory-label"
-                              htmlFor={`${fieldId}-field-7`}
-                            >
-                              模型名称{' '}
-                              {!compatiblePreset?.manualModel && !directory.names && (
-                                <span className="provider-field-optional">可选</span>
-                              )}
-                            </label>
-                            <Button
-                              className="provider-button"
-                              type="button"
-                              ref={directoryButton}
-                              disabled={!writable}
-                              aria-disabled={directory.loading || undefined}
-                              aria-busy={directory.loading || undefined}
-                              onClick={() => void discover()}
-                            >
-                              {directory.loading ? '正在获取…' : '获取模型目录'}
-                            </Button>
-                          </div>
-                          <Textarea
-                            id={`${fieldId}-field-7`}
-                            ref={modelsField}
-                            aria-label="模型名称"
-                            aria-describedby={
-                              fieldError?.field === 'models'
-                                ? `${fieldId}-models-error`
-                                : `${fieldId}-models-help`
-                            }
-                            aria-invalid={fieldError?.field === 'models'}
-                            rows={3}
-                            spellCheck={false}
-                            placeholder="每行输入一个模型名称"
-                            value={modelNames}
-                            disabled={writing}
-                            onInput={(event) => {
-                              setModelNames(event.currentTarget.value);
-                              if (fieldError?.field === 'models') setFieldError(undefined);
-                            }}
-                          />
-                        </div>
-                        {fieldError?.field === 'models' ? (
-                          <p
-                            className="provider-field-error"
-                            id={`${fieldId}-models-error`}
-                            role="alert"
-                          >
-                            {fieldError.message}
-                          </p>
-                        ) : (
-                          <p className="provider-field-help" id={`${fieldId}-models-help`}>
-                            {directory.names
-                              ? '勾选要保存的模型，也可手动填写模型 ID，每行一个。'
-                              : compatiblePreset?.manualModel
-                                ? '获取目录后勾选模型，或手动填写模型 ID，每行一个。'
-                                : '每行一个准确模型名称；留空时保存会查询该连接的模型目录。'}
-                          </p>
-                        )}
-                        {!feedback.handled && directory.error && (
-                          <p className="provider-field-error" role="alert">
-                            {directory.error}
-                          </p>
-                        )}
-                        {directory.names && (
-                          <>
-                            <p className="provider-field-help" role="status">
-                              获取到 {directory.names.length} 个模型
-                            </p>
-                            <ul
-                              ref={directoryList}
-                              className="provider-model-directory"
-                              aria-label="服务商模型目录"
-                            >
-                              {directory.names.map((model) => (
-                                <li key={model}>
-                                  <label className="provider-model-directory-row">
-                                    <input
-                                      type="checkbox"
-                                      checked={selectedModels.has(model)}
-                                      disabled={writing}
-                                      onChange={(event) => {
-                                        const checked = event.currentTarget.checked;
-                                        setModelNames((previous) => {
-                                          const next = new Set(modelIds(previous));
-                                          if (checked) next.add(model);
-                                          else next.delete(model);
-                                          return [...next].join('\n');
-                                        });
-                                        if (fieldError?.field === 'models')
-                                          setFieldError(undefined);
-                                      }}
-                                    />
-                                    <span>{model}</span>
-                                  </label>
-                                </li>
-                              ))}
-                            </ul>
-                          </>
-                        )}
-                      </section>
-                    </div>
-                    <footer className="provider-editor-footer right-sidebar-editor-footer">
-                      <Button
-                        className="provider-button"
-                        type="button"
-                        onClick={requestEditorClose}
-                      >
-                        取消
-                      </Button>
-                      <Button
-                        className="provider-button provider-save"
-                        type="submit"
-                        disabled={!writable || directory.loading}
-                        aria-busy={writingOperation === 'save' || undefined}
-                      >
-                        <ButtonSpinner active={writingOperation === 'save'} />
-                        保存提供商配置
-                      </Button>
-                    </footer>
-                  </form>
-                )}
-              </div>
+              {form}
             </NativeSettingsDetail>,
             panelHost,
           )}

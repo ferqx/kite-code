@@ -128,6 +128,68 @@ async function fixture() {
   };
 }
 
+test('local Codex window overrides survive effort writes and clear without claiming the login or catalogue', async () => {
+  const f = await fixture();
+  try {
+    const read = () => f.client.getModelSettings('user', { storeId: f.storeId });
+    const before = await read();
+    const local = before.models.find((entry) => entry.model === 'actual-local')!;
+    expect(local).toMatchObject({ contextWindowDefaultTokens: 10000, contextWindowEditable: true });
+    const input = { expectedStoreId: f.storeId, expectedReadSet: before.readSet! };
+    await f.client.updateModelSettings('user', {
+      ...input,
+      commandId: 'local-window',
+      operation: {
+        kind: 'contextWindow',
+        modelId: local.id,
+        contextWindowTokens: 524288,
+      },
+    });
+    await f.client.updateModelSettings('user', {
+      ...input,
+      commandId: 'local-choices',
+      expectedReadSet: (await read()).readSet!,
+      operation: {
+        kind: 'providerEfforts',
+        connectionId: local.connectionId!,
+        choices: ['medium', 'max'],
+      },
+    });
+    await f.client.updateModelSettings('user', {
+      ...input,
+      commandId: 'local-effort',
+      expectedReadSet: (await read()).readSet!,
+      operation: { kind: 'effort', modelId: local.id, reasoningEffort: 'high' },
+    });
+    const updated = await read();
+    expect(updated.models.find((entry) => entry.id === local.id)).toMatchObject({
+      contextWindowTokens: 524288,
+      reasoningEffort: 'high',
+    });
+    expect(
+      updated.providerEfforts?.find((entry) => entry.connectionId === local.connectionId)?.choices,
+    ).toEqual(['medium', 'max']);
+    expect(updated.defaultModelId).toBe(before.defaultModelId);
+    expect(readFileSync(f.file, 'utf8')).not.toContain('actual-local');
+    await f.client.updateModelSettings('user', {
+      ...input,
+      commandId: 'local-clear',
+      expectedReadSet: updated.readSet!,
+      operation: {
+        kind: 'contextWindow',
+        modelId: local.id,
+        contextWindowTokens: null,
+      },
+    });
+    expect((await read()).models.find((entry) => entry.id === local.id)).toMatchObject({
+      contextWindowTokens: 10000,
+      reasoningEffort: 'high',
+    });
+  } finally {
+    await f.close();
+  }
+});
+
 test('applied model mutation publishes its exact candidate successor read set through HTTP and original-ID lookup', async () => {
   const f = await fixture();
   try {

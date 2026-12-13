@@ -1073,7 +1073,7 @@ test('Settings model mutations enforce effective default and exact full read-set
   }
 }, 15000);
 
-for (const mode of ['default', 'effort'] as const)
+for (const mode of ['default', 'effort', 'contextWindow'] as const)
   test(`Settings ${mode} committed response loss preserves one mutation and held/new Run wire facts`, async () => {
     const f = await setup();
     const requests: { model: string; reasoning_effort?: string }[] = [];
@@ -1203,7 +1203,13 @@ for (const mode of ['default', 'effort'] as const)
         operation:
           mode === 'default'
             ? { kind: 'default' as const, modelId: 'b' }
-            : { kind: 'effort' as const, modelId: 'a', reasoningEffort: 'high' as const },
+            : mode === 'contextWindow'
+              ? {
+                  kind: 'contextWindow' as const,
+                  modelId: 'a',
+                  contextWindowTokens: 131072,
+                }
+              : { kind: 'effort' as const, modelId: 'a', reasoningEffort: 'high' as const },
       };
       const error = await client.updateModelSettings('user', intent).catch((e: unknown) => e);
       expect((error as { code: string }).code).toBe('network_outcome_unknown');
@@ -1263,8 +1269,19 @@ for (const mode of ['default', 'effort'] as const)
       ]);
       expect(requests.map((r) => r.reasoning_effort)).toEqual([
         'low',
-        mode === 'default' ? undefined : 'high',
+        mode === 'default' ? undefined : mode === 'contextWindow' ? 'low' : 'high',
       ]);
+      if (mode === 'contextWindow') {
+        expect(requests[0]).toMatchObject({ temperature: 0.25 });
+        expect(requests[0]).not.toHaveProperty('max_tokens');
+        expect(requests[1]).toMatchObject({ temperature: 0.25 });
+        expect(requests[1]).not.toHaveProperty('top_p');
+        expect(requests[1]).not.toHaveProperty('reasoningEffortChoices');
+        expect(requests[1]).not.toHaveProperty('reasoning_effort_choices');
+        expect(requests[1]).not.toHaveProperty('max_tokens');
+        expect(requests[1]).not.toHaveProperty('contextWindowTokens');
+        expect(requests[1]).not.toHaveProperty('context_window_tokens');
+      }
       const inputs = await f.handle.client.listModelInputs('held');
       expect(inputs.items).toHaveLength(2);
       const recorded = [];
@@ -1285,6 +1302,12 @@ for (const mode of ['default', 'effort'] as const)
       expect((await reader.getModelSettings('user', { storeId: f.storeId })).defaultModelId).toBe(
         mode === 'default' ? 'b' : 'a',
       );
+      if (mode === 'contextWindow') {
+        const fresh = await reader.getModelSettings('user', { storeId: f.storeId });
+        expect(fresh.models.find((model) => model.id === 'a')).toMatchObject({
+          contextWindowTokens: 131072,
+        });
+      }
       expect((await cold.client.listModelInputs('held')).items).toHaveLength(2);
       expect(requests).toHaveLength(2);
       expect(posts).toBe(1);

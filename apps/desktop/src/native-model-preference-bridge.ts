@@ -1,10 +1,34 @@
 import type {
+  NativeModelSettingsFacts,
   NativeReasoningEffort,
   NativeRecommendedModel,
   NativeSelection,
 } from './native-bridge';
 
-const efforts = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultar'] as const;
+export const chatEffortLevels = ['low', 'medium', 'high', 'xhigh', 'max', 'ultar'] as const;
+const efforts = ['none', 'minimal', ...chatEffortLevels] as const;
+
+/** Restrict the conversation picker without changing saved runs or the provider's wire vocabulary. */
+type ProviderPreferences = Pick<NativeModelSettingsFacts, 'providerEfforts'> | undefined;
+export function configuredProviderEfforts(
+  model: { connectionId?: string },
+  facts: ProviderPreferences,
+) {
+  return facts?.providerEfforts?.find((item) => item.connectionId === model.connectionId)?.choices;
+}
+export function chatEffortChoices(
+  model: Pick<
+    NativeModelSettingsFacts['models'][number],
+    'connectionId' | 'reasoningEffortChoices'
+  >,
+  facts: ProviderPreferences,
+): NativeReasoningEffort[] {
+  const allowed = configuredProviderEfforts(model, facts);
+  const supported = model.reasoningEffortChoices ?? [];
+  return allowed
+    ? supported.filter((value) => allowed.some((choice) => choice === value))
+    : supported;
+}
 
 export const nativeModelPreferenceChannel = 'kite:native:model-preference';
 export type NativeModelPreferenceReply =

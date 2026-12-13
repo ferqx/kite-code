@@ -968,8 +968,6 @@ export function createCompatibleModelBinding(options: {
   const protocol = options.protocol ?? 'chat-completions';
   if (protocol !== 'chat-completions' && protocol !== 'responses')
     throw new Error('invalid_model_protocol');
-  if (protocol === 'responses' && ['deepseek', 'ollama'].includes(options.name ?? ''))
-    throw new Error('model_protocol_unsupported');
   const identity = options.continuationIdentity;
   if (
     identity !== undefined &&

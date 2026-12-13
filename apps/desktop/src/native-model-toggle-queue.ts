@@ -1,3 +1,4 @@
+import { canonicalModelBody } from '@kite-ai/client';
 import type {
   NativeModelSettingsFacts,
   NativeModelSettingsSubmission,
@@ -7,8 +8,115 @@ import type {
 
 type Mutation = Extract<
   NativeRequest,
-  { method: 'settings.models.enabled' | 'settings.models.default' }
+  {
+    method:
+      | 'settings.models.enabled'
+      | 'settings.models.default'
+      | 'settings.models.contextWindow'
+      | 'settings.models.providerEfforts';
+  }
 >;
+type RowEdit = Exclude<Mutation, { method: 'settings.models.default' }>;
+
+function matchesModelOperation(
+  input: Mutation,
+  operation: NativeModelSettingsSubmission['operation'],
+) {
+  switch (input.method) {
+    case 'settings.models.providerEfforts':
+      return (
+        operation.kind === 'providerEfforts' &&
+        operation.connectionId === input.connectionId &&
+        canonicalModelBody(input.choices) === canonicalModelBody(operation.choices)
+      );
+    case 'settings.models.contextWindow':
+      return (
+        operation.kind === 'contextWindow' &&
+        input.modelId === operation.modelId &&
+        input.contextWindowTokens === operation.contextWindowTokens
+      );
+    case 'settings.models.enabled':
+      return (
+        operation.kind === 'enabled' &&
+        input.modelId === operation.modelId &&
+        input.enabled === operation.enabled
+      );
+    case 'settings.models.default':
+      return operation.kind === 'default' && input.modelId === operation.modelId;
+  }
+}
+
+// Show accepted changes immediately, including newer edits waiting for the verified successor.
+function project(
+  facts: NativeModelSettingsFacts,
+  head: Mutation | undefined,
+  pending: Iterable<RowEdit> = [],
+): NativeModelSettingsFacts {
+  const enabled = new Map<string, boolean>();
+  const contexts = new Map<string, number | null>();
+  const providers = new Map<
+    string,
+    Extract<RowEdit, { method: 'settings.models.providerEfforts' }>['choices']
+  >();
+  function add(edit: RowEdit) {
+    switch (edit.method) {
+      case 'settings.models.enabled':
+        enabled.set(edit.modelId, edit.enabled);
+        break;
+      case 'settings.models.contextWindow':
+        contexts.set(edit.modelId, edit.contextWindowTokens);
+        break;
+      case 'settings.models.providerEfforts':
+        providers.set(edit.connectionId, edit.choices);
+        break;
+    }
+  }
+  if (head && head.method !== 'settings.models.default') add(head);
+  for (const edit of pending) add(edit);
+  return {
+    ...facts,
+    ...(head?.method === 'settings.models.default' ? { defaultModelId: head.modelId } : {}),
+    ...(providers.size
+      ? {
+          providerEfforts: facts.providerEfforts?.map((item) =>
+            providers.has(item.connectionId)
+              ? { ...item, choices: providers.get(item.connectionId)! }
+              : item,
+          ),
+        }
+      : {}),
+    models:
+      enabled.size || contexts.size
+        ? facts.models.map((model) => {
+            if (!enabled.has(model.id) && !contexts.has(model.id)) return model;
+            return {
+              ...model,
+              enabled: enabled.get(model.id) ?? model.enabled,
+              ...(contexts.has(model.id)
+                ? {
+                    contextWindowTokens: contexts.get(model.id) ?? model.contextWindowDefaultTokens,
+                  }
+                : {}),
+            };
+          })
+        : facts.models,
+  };
+}
+function hasChange(facts: NativeModelSettingsFacts, edit: RowEdit) {
+  if (edit.method === 'settings.models.providerEfforts') {
+    const current = facts.providerEfforts?.find((item) => item.connectionId === edit.connectionId);
+    return current && current.choices?.join() !== edit.choices?.join();
+  }
+  const model = facts.models.find((item) => item.id === edit.modelId);
+  if (!model) return;
+  if (edit.method === 'settings.models.enabled') return model.enabled !== edit.enabled;
+  if (!model.configured || !model.contextWindowEditable) return;
+  return (
+    (model.contextWindowTokens ?? model.contextWindowDefaultTokens) !==
+    (edit.contextWindowTokens ?? model.contextWindowDefaultTokens)
+  );
+}
+
 type Lookup = Extract<NativeRequest, { method: 'settings.models.lookup' }>;
 type Options = {
   blocked: boolean;
@@ -27,6 +135,7 @@ type Snapshot = {
   writing: boolean;
   healthy: boolean;
   error: string;
+  windowError?: { modelId: string; value: number | null };
   local: NativeModelSettingsSubmission[];
 };
 
@@ -64,7 +173,7 @@ export class NativeModelToggleQueue {
   };
   private confirmed?: NativeModelSettingsFacts;
   private listeners = new Set<() => void>();
-  private queued = new Map<string, boolean>();
+  private queued = new Map<string, RowEdit>();
   private head?: Mutation;
   private unconfirmed?: { commandId: string; input: Mutation };
   private options: Options = {
@@ -133,10 +242,16 @@ export class NativeModelToggleQueue {
       ['submitting', 'unknown', 'applied', 'failed'].includes(value.phase) &&
       !!value.operation &&
       typeof value.operation === 'object' &&
-      typeof value.operation.modelId === 'string' &&
-      value.operation.modelId.length > 0 &&
-      (value.operation.kind === 'default' ||
-        (value.operation.kind === 'enabled' && typeof value.operation.enabled === 'boolean'))
+      (value.operation.kind === 'providerEfforts'
+        ? typeof value.operation.connectionId === 'string' &&
+          (value.operation.choices === null || Array.isArray(value.operation.choices))
+        : typeof value.operation.modelId === 'string' &&
+          value.operation.modelId.length > 0 &&
+          (value.operation.kind === 'default' ||
+            (value.operation.kind === 'contextWindow' &&
+              (value.operation.contextWindowTokens === null ||
+                Number.isSafeInteger(value.operation.contextWindowTokens))) ||
+            (value.operation.kind === 'enabled' && typeof value.operation.enabled === 'boolean')))
     );
   }
   private matches(input: Mutation | undefined, entry: NativeModelSettingsSubmission) {
@@ -147,10 +262,7 @@ export class NativeModelToggleQueue {
       entry.scope === 'user' &&
       entry.workspaceId === undefined &&
       entry.observationId === input.observationId &&
-      entry.operation.modelId === input.modelId &&
-      (input.method === 'settings.models.enabled'
-        ? entry.operation.kind === 'enabled' && entry.operation.enabled === input.enabled
-        : entry.operation.kind === 'default')
+      matchesModelOperation(input, entry.operation)
     );
   }
   private hotUnknown() {
@@ -276,12 +388,7 @@ export class NativeModelToggleQueue {
       entry.scope === 'user' &&
       entry.workspaceId === undefined &&
       entry.phase === 'submitting' &&
-      (!head ||
-        entry.observationId !== head.observationId ||
-        entry.operation.modelId !== head.modelId ||
-        (head.method === 'settings.models.enabled'
-          ? entry.operation.kind !== 'enabled' || entry.operation.enabled !== head.enabled
-          : entry.operation.kind !== 'default'))
+      !this.matches(head, entry)
     );
   }
   suspend() {
@@ -407,11 +514,13 @@ export class NativeModelToggleQueue {
     if (this.invalid || this.detached || !onError || this.reportedFailures.has(entry.commandId))
       return;
     this.reportedFailures.add(entry.commandId);
+    if (entry.operation.kind === 'contextWindow' && entry.error === 'model_input_budget_empty')
+      return;
     this.failureReported = true;
     onError('模型更改未能完成，请查看当前配置后重试。');
   }
   private publish(change: Partial<Snapshot> = {}, onError?: Options['onError']) {
-    if (change.error)
+    if (change.error && change.error !== 'model_input_budget_empty')
       this.notifyFailure(
         change.error.startsWith('已保存模型配置')
           ? '已保存模型配置，但无法刷新当前状态。请勿重复提交。'
@@ -420,20 +529,9 @@ export class NativeModelToggleQueue {
             : undefined,
         onError,
       );
-    let facts = this.confirmed;
-    if (facts) {
-      const head = this.head ?? this.unconfirmed?.input;
-      const optimistic = new Map(this.queued);
-      if (head?.method === 'settings.models.enabled' && !optimistic.has(head.modelId))
-        optimistic.set(head.modelId, head.enabled);
-      facts = {
-        ...facts,
-        ...(head?.method === 'settings.models.default' ? { defaultModelId: head.modelId } : {}),
-        models: facts.models.map((model) =>
-          optimistic.has(model.id) ? { ...model, enabled: optimistic.get(model.id)! } : model,
-        ),
-      };
-    }
+    const facts =
+      this.confirmed &&
+      project(this.confirmed, this.head ?? this.unconfirmed?.input, this.queued.values());
     this.snapshot = { ...this.snapshot, ...change, facts };
     for (const listener of this.listeners) listener();
   }
@@ -572,27 +670,32 @@ export class NativeModelToggleQueue {
           : 'network_outcome_unknown',
       );
     if (input.method === 'settings.models.lookup') {
-      if (result.commandId !== input.commandId) throw Error('configuration_scope_mismatch');
-    } else if (
-      result.storeId !== this.storeId ||
-      result.scope !== 'user' ||
-      result.workspaceId !== undefined ||
-      result.observationId !== input.observationId ||
-      result.operation.modelId !== input.modelId ||
-      result.operation.kind !==
-        (input.method === 'settings.models.enabled' ? 'enabled' : 'default') ||
-      (input.method === 'settings.models.enabled' &&
-        (result.operation.kind !== 'enabled' || result.operation.enabled !== input.enabled))
-    )
-      throw Error('network_outcome_unknown');
+      const original = this.unknowns.get(input.commandId);
+      if (
+        result.commandId !== input.commandId ||
+        (original &&
+          (original.observationId !== result.observationId ||
+            canonicalModelBody(original.operation) !== canonicalModelBody(result.operation)))
+      )
+        throw Error('configuration_scope_mismatch');
+    } else if (!this.matches(input, result)) throw Error('network_outcome_unknown');
     if (input.method !== 'settings.models.lookup') this.hotCommands.add(result.commandId);
     this.remember(result);
     return result;
   }
   toggle(input: Extract<Mutation, { method: 'settings.models.enabled' }>) {
+    return this.enqueue(input);
+  }
+  private enqueue(input: RowEdit) {
     const facts = this.confirmed;
-    const model = facts?.models.find((entry) => entry.id === input.modelId);
-    if (this.invalid || !facts?.canWrite || !model) return;
+    if (
+      this.invalid ||
+      !facts?.canWrite ||
+      input.generation !== this.generation ||
+      input.observationId !== facts.observationId ||
+      hasChange(facts, input) === undefined
+    )
+      return false;
     if (this.busy) {
       if (
         !this.snapshot.healthy ||
@@ -600,11 +703,19 @@ export class NativeModelToggleQueue {
         this.options.foreignPending ||
         this.options.hardBlocked
       )
-        return;
-    } else if (!this.begin()) return;
-    this.queued.set(input.modelId, input.enabled);
-    this.publish();
+        return false;
+    } else if (!this.begin()) return false;
+    const target =
+      input.method === 'settings.models.providerEfforts' ? input.connectionId : input.modelId;
+    this.queued.set(`${input.method}:${target}`, input);
+    this.publish(
+      input.method === 'settings.models.contextWindow' &&
+        this.snapshot.windowError?.modelId === input.modelId
+        ? { windowError: undefined }
+        : {},
+    );
     if (!this.draining) void this.drain();
+    return true;
   }
   private begin() {
     if (
@@ -626,23 +737,23 @@ export class NativeModelToggleQueue {
     return true;
   }
   private apply(input: Mutation) {
-    if (!this.confirmed) return;
-    this.confirmed = {
-      ...this.confirmed,
-      ...(input.method === 'settings.models.default' ? { defaultModelId: input.modelId } : {}),
-      models: this.confirmed.models.map((model) =>
-        input.method === 'settings.models.enabled' && model.id === input.modelId
-          ? { ...model, enabled: input.enabled }
-          : model,
-      ),
-    };
+    if (this.confirmed) this.confirmed = project(this.confirmed, input);
   }
   private stop(error: string, readonly = true, onError?: Options['onError']) {
+    const failedWindow =
+      this.head?.method === 'settings.models.contextWindow' &&
+      this.head.contextWindowTokens !== undefined &&
+      error === 'model_input_budget_empty'
+        ? { modelId: this.head.modelId, value: this.head.contextWindowTokens }
+        : undefined;
     this.queued.clear();
     this.head = undefined;
     if (readonly && this.confirmed) this.confirmed = { ...this.confirmed, canWrite: false };
     this.needsReadRecovery = readonly;
-    this.publish({ healthy: false, error }, onError);
+    this.publish(
+      { healthy: false, error, ...(failedWindow ? { windowError: failedWindow } : {}) },
+      onError,
+    );
   }
   private async saved() {
     if (!this.needsSaved) return;
@@ -666,19 +777,15 @@ export class NativeModelToggleQueue {
           this.publish({ healthy: false });
         }
         if (!next && this.queued.size) {
-          const [modelId, enabled] = this.queued.entries().next().value!;
-          this.queued.delete(modelId);
+          const [key, edit] = this.queued.entries().next().value!;
+          this.queued.delete(key);
           const facts = this.confirmed!;
-          const model = facts.models.find((entry) => entry.id === modelId);
-          if (!facts.canWrite || !model) throw Error('configuration_continuation_changed');
-          if (model.enabled === enabled) continue;
-          next = {
-            method: 'settings.models.enabled',
-            generation: this.generation,
-            observationId: facts.observationId,
-            modelId,
-            enabled,
-          };
+          const changed = hasChange(facts, edit);
+          if (!facts.canWrite || changed === undefined)
+            throw Error('configuration_continuation_changed');
+          if (!changed) continue;
+          // Only readContinuation can advance the observation during this queue's write lease.
+          next = { ...edit, observationId: facts.observationId };
         }
         if (!next) {
           await this.saved();
@@ -687,14 +794,18 @@ export class NativeModelToggleQueue {
         }
         this.head = next;
         this.sent = next;
-        this.publish({ healthy: next.method === 'settings.models.enabled' });
+        this.publish({ healthy: next.method !== 'settings.models.default' });
         const result = await this.submit(next);
         if (result.phase !== 'applied') {
           // Unknown retains the immutable original head's visible intent, never its tail.
           if (result.phase === 'unknown')
             this.unconfirmed = { commandId: result.commandId, input: next };
           else this.notifyTerminalFailure(result, onError);
-          this.stop(result.error ?? '', result.phase !== 'unknown', onError);
+          this.stop(
+            result.error ?? '',
+            result.phase !== 'unknown' && result.error !== 'model_input_budget_empty',
+            onError,
+          );
           break;
         }
         this.apply(next);
@@ -727,7 +838,11 @@ export class NativeModelToggleQueue {
       const code = this.recoveryError(cause);
       if (this.head && /unknown|network|connection|timeout/.test(code))
         this.awaitingUnknown = this.head;
-      this.stop(code, true, onError);
+      // A rejected capacity leaves the observed document intact. Let the same editor correct it.
+      const canCorrect =
+        this.head?.method === 'settings.models.contextWindow' &&
+        code === 'model_input_budget_empty';
+      this.stop(code, !canCorrect, onError);
     } finally {
       if (this.needsSaved)
         try {
@@ -753,11 +868,17 @@ export class NativeModelToggleQueue {
   }
   write(input: NativeRequest) {
     if (input.method === 'settings.models.enabled') return this.toggle(input);
+    if (
+      input.method === 'settings.models.contextWindow' ||
+      input.method === 'settings.models.providerEfforts'
+    )
+      return this.enqueue(input);
     if (input.method === 'settings.models.default') {
       const model = this.confirmed?.models.find((entry) => entry.id === input.modelId);
       if (this.invalid || !model?.enabled || !model.configured || !this.begin()) return;
       void this.drain(input);
     } else if (input.method === 'settings.models.lookup') void this.lookup(input);
+    return;
   }
   private async lookup(input: Lookup, automatic = false) {
     if (this.busy || this.invalid) return;
@@ -766,7 +887,9 @@ export class NativeModelToggleQueue {
     this.cancelRecovery();
     this.busy = true;
     this.lookupHot = this.hotCommands.has(input.commandId);
-    this.publish({ writing: true, ...(!automatic ? { error: '' } : {}) });
+    // Looking up a prior outcome is read-only. Keep mutations blocked but let the
+    // user leave the page while the retained worker verifies its original command.
+    this.publish({ reading: true, ...(!automatic ? { error: '' } : {}) });
     let applied = false;
     try {
       const result = await this.submit(input);

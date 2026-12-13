@@ -12,7 +12,11 @@ import {
   selectNativeFixtureSession,
   waitForNativeFixtureSelection,
 } from './native-root-page.fixture';
-import { closeNativeSettingsPage, openNativeSettingsPage } from './native-settings-page.fixture';
+import {
+  closeNativeSettingsPage,
+  openConnectionModels,
+  openNativeSettingsPage,
+} from './native-settings-page.fixture';
 
 async function openSettings(rootPage: import('playwright').Page) {
   const page = await openNativeSettingsPage(application, rootPage);
@@ -21,11 +25,6 @@ async function openSettings(rootPage: import('playwright').Page) {
     .getByRole('button', { name: '提供商与模型', exact: true });
   if ((await category.getAttribute('aria-pressed')) !== 'true') await category.click();
   return page;
-}
-async function openConnectionModels(page: import('playwright').Page, label: string) {
-  const catalog = page.getByRole('button', { name: `管理 ${label} 的模型`, exact: true });
-  await catalog.waitFor();
-  if ((await catalog.getAttribute('aria-expanded')) !== 'true') await catalog.click();
 }
 
 async function openSessionTools(page: import('playwright').Page) {
@@ -316,24 +315,24 @@ try {
   expect(await page.getByRole('button', { name: '会话工具', exact: true }).count()).toBe(0);
   let settingsPage = await openSettings(page);
   const settings = settingsPage.getByRole('region', { name: '提供商与模型设置' });
-  await openConnectionModels(settingsPage, 'OpenAI-compatible');
-  await settingsPage
-    .getByRole('dialog', { name: 'OpenAI-compatible 的模型管理', exact: true })
-    .getByRole('switch', { name: '启用模型 local', exact: true })
-    .waitFor();
-  expect(
-    await settingsPage
-      .getByRole('dialog', { name: 'OpenAI-compatible 的模型管理', exact: true })
-      .getByRole('switch', { name: '启用模型 local', exact: true })
-      .isChecked(),
-  ).toBe(true);
   const localConnection = settings.locator('.provider-instance').filter({
     has: settingsPage.getByRole('button', { name: '管理 OpenAI-compatible 的模型', exact: true }),
   });
   await localConnection.waitFor();
   expect(await localConnection.count()).toBe(1);
+  await openConnectionModels(settingsPage, 'OpenAI-compatible');
   await settingsPage
-    .getByRole('dialog', { name: 'OpenAI-compatible 的模型管理', exact: true })
+    .getByRole('complementary', { name: 'OpenAI-compatible 的模型管理', exact: true })
+    .getByRole('switch', { name: '启用模型 local', exact: true })
+    .waitFor();
+  expect(
+    await settingsPage
+      .getByRole('complementary', { name: 'OpenAI-compatible 的模型管理', exact: true })
+      .getByRole('switch', { name: '启用模型 local', exact: true })
+      .isChecked(),
+  ).toBe(true);
+  await settingsPage
+    .getByRole('complementary', { name: 'OpenAI-compatible 的模型管理', exact: true })
     .getByRole('switch', { name: '启用模型 local', exact: true })
     .waitFor();
   expect(await settings.locator('.settings-model-current').count()).toBe(0);
@@ -346,7 +345,7 @@ try {
   settingsPage = await openSettings(page);
   await openConnectionModels(settingsPage, 'OpenAI-compatible');
   await settingsPage
-    .getByRole('dialog', { name: 'OpenAI-compatible 的模型管理', exact: true })
+    .getByRole('complementary', { name: 'OpenAI-compatible 的模型管理', exact: true })
     .getByRole('switch', { name: '启用模型 local', exact: true })
     .waitFor();
   const modelFacts = await page.evaluate(async () =>

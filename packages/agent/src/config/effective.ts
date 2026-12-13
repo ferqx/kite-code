@@ -170,7 +170,9 @@ export function createConfigurationSnapshot(
             throw new ConfigurationError('invalid_model_protocol');
           if (
             projected.protocol === 'responses' &&
-            !['openai', 'compatible', 'codex'].includes(String(projected.provider))
+            !['openai', 'deepseek', 'compatible', 'ollama', 'codex'].includes(
+              String(projected.provider),
+            )
           )
             throw new ConfigurationError('model_protocol_unsupported');
         }

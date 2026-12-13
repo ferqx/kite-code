@@ -111,6 +111,74 @@ test('actual Node DB6 and manifest v14 preserve original configuration GETs, Ses
   }
 }, 30000);
 
+test('backup validates the exact unknown model preferences and restores only their original lookup', async () => {
+  const f = await fixture();
+  try {
+    await nodeConfigurationAssets(f.root, f.profile, f.storeId);
+    const change = (operation: unknown) => {
+      mutate(f.path, (db) => {
+        const row = db
+          .query<{ state: string }, []>(
+            "SELECT state FROM configuration_intents WHERE command_id='model-original'",
+          )
+          .get()!;
+        const value = JSON.parse(row.state);
+        value.input.operation = operation;
+        value.state.operation = operation;
+        db.query("UPDATE configuration_intents SET state=? WHERE command_id='model-original'").run(
+          JSON.stringify(value),
+        );
+      });
+    };
+    for (const invalid of [
+      { kind: 'providerEfforts', connectionId: 'f'.repeat(64), choices: ['high', 'high'] },
+      { kind: 'contextWindow', modelId: 'original_model', contextWindowTokens: 0 },
+      {
+        kind: 'contextWindow',
+        modelId: 'original_model',
+        contextWindowTokens: 65536,
+        apiKey: 'forbidden',
+      },
+    ]) {
+      change(invalid);
+      expect(await code(createProfileBackup(f))).toBe('backup_ui_invalid');
+    }
+    change({ kind: 'contextWindow', modelId: 'original_model', contextWindowTokens: 65536 });
+    expect((await createProfileBackup(f)).manifest).toBeDefined();
+    const operation = {
+      kind: 'providerEfforts',
+      connectionId: 'f'.repeat(64),
+      choices: ['medium', 'high'],
+    };
+    change(operation);
+    const backup = await createProfileBackup(f);
+    const restored = await restoreProfileBackup({
+      profile: f.profile,
+      expectedStoreId: f.storeId,
+      backup,
+      intent: 'replace_with_selected_backup',
+    });
+    const cold = await nodeConfigurationAssets(
+      f.root,
+      f.profile,
+      f.storeId,
+      'read',
+      restored.storeId,
+    );
+    expect(cold.configurations.find((row) => row.kind === 'model')).toMatchObject({
+      input: {
+        commandId: 'model-original',
+        expectedStoreId: 'historical_store',
+        operation,
+      },
+      state: { phase: 'unknown' },
+    });
+    expect(cold.httpRequests).toBe(0);
+  } finally {
+    f.close();
+  }
+}, 60000);
+
 test('DB6 rejects secret-bearing original metadata, invalid UTF8 and route authority before ready publication without changing source bytes', async () => {
   const f = await fixture();
   try {

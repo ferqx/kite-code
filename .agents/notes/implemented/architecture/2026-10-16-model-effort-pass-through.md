@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-所有配置可用的模型统一提供「轻度、中、高、极高、Max、Ultar」六档，请求值依次为 `low/medium/high/xhigh/max/ultar`。用户明确保留 Ultar 拼写并发送 ultar，不纠正为 ultra、不降档为 max。Service 移除 family 和能力标记门禁；用户源的 provider effort 不再因 `reasoning:false` 被丢弃。桌面共享浮层按选中路由与变更回调提供调节，不再接收模型能力开关，并按用户要求移除配置默认/关闭思考按钮；TUI 消费同一六档目录。
+所有配置可用的模型在协议层统一提供「轻度、中、高、极高、Max、Ultar」六档，请求值依次为 `low/medium/high/xhigh/max/ultar`。用户明确保留 Ultar 拼写并发送 ultar，不纠正为 ultra、不降档为 max。Service 移除 family 和能力标记门禁；用户源的 provider effort 不再因 `reasoning:false` 被丢弃。桌面共享浮层按选中路由与变更回调提供调节，不再接收模型能力开关，并按用户要求移除配置默认/关闭思考按钮；TUI 消费同一六档目录。桌面对话现在允许用户为每条提供商连接统一勾选其中一部分，取舍见[提供商详情与路由级模型偏好](../feature/2026-12-13-provider-model-settings.md)。该偏好不改变传输枚举。
 
 合法值随原 start/follow-up 冻结到本次配置快照、ModelInput 与实际 `reasoning_effort`。未临时选择时沿用配置，模型切换时清临时值；活动 Run 与 child 的独立 preset 继续遵守[原下一次模型选择决定](2026-10-06-native-provider-intents-and-next-run-selection.md)。none/minimal 留在完整请求/配置枚举和支持 effort 的离线格式中，保留既有记录；原本不允许 effort 字段的历史格式不放宽。非法值、配置不完整、可信宿主覆盖及原读取集 CAS 的门禁保持。远端可接受、忽略或拒绝；拒绝如实失败，不因不支持而切换模型或去参数重发。
 

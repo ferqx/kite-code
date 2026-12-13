@@ -577,7 +577,7 @@ test('Provider delegates one failure per read episode and explicit retries witho
   }
 });
 
-test('Provider field validation stays inline, directory RPC errors use the parent and late closed reads stay silent', async () => {
+test('Provider field and directory errors stay inline, retries and late closed replies leave no stale error', async () => {
   const f = fixture();
   const messages: string[] = [];
   let reject!: (cause: unknown) => void;
@@ -617,16 +617,19 @@ test('Provider field validation stays inline, directory RPC errors use the paren
     await f.edit('服务地址', 'https://provider.example/v1');
     await f.edit('API key', 'fixture-secret');
     await f.click('获取模型目录');
-    expect(messages).toHaveLength(1);
-    expect(f.panelHost.querySelector('[role="alert"]')).toBeNull();
+    const error = () => f.panelHost.querySelector('[role="alert"]');
+    expect(error()?.textContent).toContain('暂时无法获取模型目录');
+    expect(f.button('获取模型目录').getAttribute('aria-describedby')).toBe(error()!.id);
     expect(f.toast()).toBeNull();
     await f.click('获取模型目录');
-    expect(messages).toHaveLength(2);
+    expect(f.panelHost.querySelectorAll('[role="alert"]')).toHaveLength(1);
+    expect(messages).toEqual([]);
     held = true;
     await f.click('获取模型目录');
+    expect(error()).toBeNull();
     await f.click('关闭');
     await act(async () => reject(Error('provider_authentication_failed')));
-    expect(messages).toHaveLength(2);
+    expect(messages).toEqual([]);
     expect(f.panelHost.childElementCount).toBe(0);
   } finally {
     await f.close();

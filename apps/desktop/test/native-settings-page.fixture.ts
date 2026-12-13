@@ -31,6 +31,15 @@ export async function openNativeSettingsPage(
   throw Error('native_settings_fixture_window_unavailable');
 }
 
+export async function openConnectionModels(page: Page, label: string) {
+  const detail = page.getByRole('complementary', { name: `${label} 的模型管理`, exact: true });
+  if (await detail.isVisible()) return;
+  if (await page.locator('.connection-models-page').isVisible())
+    await page.locator('.native-settings-back').click();
+  await page.getByRole('button', { name: `管理 ${label} 的模型`, exact: true }).click();
+  await detail.waitFor();
+}
+
 export async function closeNativeSettingsPage(application: ElectronApplication) {
   const page = settingsPage(application);
   if (!page) return;

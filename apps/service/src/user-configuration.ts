@@ -10,6 +10,7 @@ import {
 } from '@kite-ai/agent/config';
 import type { Json } from '@kite-ai/agent/extensions';
 import type { createCodexLocalSource } from './codex-auth';
+import type { ProviderParameterSource } from './model-parameters';
 import { providerConnectionId } from './model-providers';
 import { userConfigurationPath } from './user-configuration-path';
 
@@ -114,7 +115,7 @@ export function createUserConfiguration(
       ),
     );
   }
-  function normalize(raw: JsonObject): JsonObject {
+  function normalize(raw: JsonObject, sources?: Map<string, ProviderParameterSource>): JsonObject {
     // The assembly form remains valid in this same file for explicitly configured hosts.
     if (assemblyForm(raw))
       return {
@@ -147,15 +148,19 @@ export function createUserConfiguration(
         names.add(name);
         const id = routeId(alias, name);
         const metadata = typeof entry === 'string' ? {} : object(entry);
-        const contextWindowTokens =
+        const inheritedWindow =
           metadata.contextWindowTokens === undefined
             ? metadata.contextWindow
             : metadata.contextWindowTokens;
+        // Keep route preferences separate from the provider's catalogue (including local Codex).
+        // A window is a local capacity fact and must never enter the SDK request options.
+        const override = overrides[id] === undefined ? {} : object(overrides[id]);
+        const { contextWindowTokens = inheritedWindow, ...requestOptions } = override;
         const enabled = !disabled.some((item) => {
           const selected = route(item);
           return selected?.provider === alias && selected.name === name;
         });
-        const options: JsonObject = {
+        const defaults: JsonObject = {
           ...(typeof provider.effort === 'string' ? { reasoningEffort: provider.effort } : {}),
           ...(typeof metadata.maxOutputTokens === 'number'
             ? { maxOutputTokens: metadata.maxOutputTokens }
@@ -166,8 +171,9 @@ export function createUserConfiguration(
               kwargs[key] === undefined ? [] : [[key, kwargs[key]!]],
             ),
           ),
-          ...(overrides[id] === undefined ? {} : object(overrides[id])),
         };
+        sources?.set(id, { inheritedWindow });
+        const options: JsonObject = { ...defaults, ...requestOptions };
         models.push({
           id,
           ...metadataConnection,
@@ -211,9 +217,9 @@ export function createUserConfiguration(
         null,
     };
   }
-  const read = (): ConfigurationDocument => {
+  const read = (sources?: Map<string, ProviderParameterSource>): ConfigurationDocument => {
     const document = readRaw();
-    return { ...document, value: normalize(document.value) };
+    return { ...document, value: normalize(document.value, sources) };
   };
   function createModels(
     provider: string,
@@ -313,8 +319,17 @@ export function createUserConfiguration(
           disabled.push({ provider: model.providerName, name: model.model! });
         const before = (original.models as JsonObject[]).find((entry) => entry.id === model.id);
         if (JSON.stringify(before?.options) !== JSON.stringify(model.options)) {
-          if (model.options === undefined) delete modelOptions[String(model.id)];
-          else modelOptions[String(model.id)] = model.options;
+          const id = String(model.id);
+          const prior = object(modelOptions[id] ?? {});
+          const next = object(model.options ?? {});
+          const preferences = {
+            ...(prior.contextWindowTokens === undefined
+              ? {}
+              : { contextWindowTokens: prior.contextWindowTokens }),
+          };
+          if (!Object.keys(preferences).length && model.options === undefined)
+            delete modelOptions[id];
+          else modelOptions[id] = { ...next, ...preferences };
         }
       }
       for (const [alias, entries] of grouped) {

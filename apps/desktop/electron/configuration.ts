@@ -1,9 +1,11 @@
 import {
   type AgentClient,
   ClientError,
+  canonicalModelBody,
   type HostMutation,
   type ModelSettingsRequest,
   type ModelSettingsView,
+  validateRequest,
 } from '@kite-ai/client';
 import type { NativeModelSettingsFacts, NativeModelSettingsSubmission } from '../src/native-bridge';
 import type { NativeConfigurationData } from './configuration-journal';
@@ -146,6 +148,9 @@ export class NativeConfiguration {
         canWrite: configuration.readSet !== null && configuration.errors.length === 0,
         errors: [...configuration.errors],
         defaultModelId: configuration.defaultModelId,
+        ...(configuration.providerEfforts
+          ? { providerEfforts: structuredClone(configuration.providerEfforts) }
+          : {}),
         models: configuration.models.map((model) => ({
           id: model.id,
           enabled: model.enabled,
@@ -159,6 +164,13 @@ export class NativeConfiguration {
           ...(model.contextWindowTokens === undefined
             ? {}
             : { contextWindowTokens: model.contextWindowTokens }),
+          ...(model.connectionId ? { connectionId: model.connectionId } : {}),
+          ...(model.contextWindowDefaultTokens !== undefined
+            ? { contextWindowDefaultTokens: model.contextWindowDefaultTokens }
+            : {}),
+          ...(model.contextWindowEditable !== undefined
+            ? { contextWindowEditable: model.contextWindowEditable }
+            : {}),
           ...(model.reasoningEffort === undefined
             ? {}
             : { reasoningEffort: model.reasoningEffort }),
@@ -185,16 +197,26 @@ export class NativeConfiguration {
       throw new ClientError('configuration_observation_changed');
     if (!observed.facts.canWrite || !observed.configuration.readSet)
       throw new ClientError('configuration_unavailable');
-    const model = observed.facts.models.find((model) => model.id === operation.modelId);
-    if (!model) throw new ClientError('model_settings_model_missing');
-    if (operation.kind === 'default' && (!model.enabled || !model.configured))
-      throw new ClientError('model_settings_model_unconfigured');
-    const key = JSON.stringify([
-      observationId,
-      operation.kind,
-      operation.modelId,
-      operation.kind === 'enabled' ? operation.enabled : null,
-    ]);
+    if (operation.kind === 'providerEfforts') {
+      validateRequest('ModelSettingsOperation', operation);
+      if (
+        !observed.facts.providerEfforts?.some(
+          (entry) => entry.connectionId === operation.connectionId,
+        )
+      )
+        throw new ClientError('provider_settings_override');
+    } else {
+      const model = observed.facts.models.find((model) => model.id === operation.modelId);
+      if (!model) throw new ClientError('model_settings_model_missing');
+      if (operation.kind === 'default' && (!model.enabled || !model.configured))
+        throw new ClientError('model_settings_model_unconfigured');
+      if (operation.kind === 'contextWindow') {
+        validateRequest('ModelSettingsOperation', operation);
+        if (!model.configured || !model.contextWindowEditable)
+          throw new ClientError('model_settings_override');
+      }
+    }
+    const key = `${observationId}:${canonicalModelBody(operation)}`;
     const prior = this.entries.get(key);
     if (prior?.promise) return prior.promise;
     if (prior) throw new ClientError('configuration_intent_consumed');
@@ -283,11 +305,7 @@ export class NativeConfiguration {
           marker.expectedReadSet[key as keyof typeof input.expectedReadSet] !==
           input.expectedReadSet[key as keyof typeof input.expectedReadSet],
       ) ||
-      marker.operation.kind !== input.operation.kind ||
-      marker.operation.modelId !== input.operation.modelId ||
-      (input.operation.kind === 'enabled' &&
-        (marker.operation.kind !== 'enabled' ||
-          marker.operation.enabled !== input.operation.enabled))
+      canonicalModelBody(marker.operation) !== canonicalModelBody(input.operation)
     )
       throw new ClientError('network_outcome_unknown');
     const status = receipt.receipt as Record<string, unknown>;

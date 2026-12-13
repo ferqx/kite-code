@@ -58,7 +58,7 @@ export function useNativeModelSettings({
     () => nativeModelToggleQueue(bridge, generation, identity, selection?.storeId),
     [bridge, generation, identity, selection?.storeId],
   );
-  const { facts, reading, writing, healthy, error, local } = useSyncExternalStore(
+  const { facts, reading, writing, healthy, error, windowError, local } = useSyncExternalStore(
     queue.subscribe,
     queue.getSnapshot,
     queue.getSnapshot,
@@ -166,6 +166,7 @@ export function useNativeModelSettings({
     selectableModels,
     selectedModel,
     modelName,
+    windowError,
     unresolvedSubmissions,
   };
 }
@@ -345,7 +346,9 @@ export function NativeModelSettingsFeedback({ state }: { state: NativeModelSetti
   const { generation, facts, reading, writing, error, write, unresolvedSubmissions } = state;
   return (
     <>
-      {!state.errorFeedback && error && <p role="alert">模型配置不可用：{error}</p>}
+      {!state.errorFeedback && error && error !== 'model_input_budget_empty' && (
+        <p role="alert">模型配置不可用：{error}</p>
+      )}
       {!state.errorFeedback &&
         facts?.errors.map((code) => (
           <p role="alert" key={code}>
@@ -366,9 +369,13 @@ export function NativeModelSettingsFeedback({ state }: { state: NativeModelSetti
               <p role="status">
                 {submission.operation.kind === 'default'
                   ? '默认模型'
-                  : submission.operation.enabled
-                    ? '模型启用'
-                    : '模型禁用'}
+                  : submission.operation.kind === 'contextWindow'
+                    ? '上下文长度'
+                    : submission.operation.kind === 'providerEfforts'
+                      ? '提供商思考强度'
+                      : submission.operation.enabled
+                        ? '模型启用'
+                        : '模型禁用'}
                 更改结果待确认。
               </p>
               <Button
@@ -392,6 +399,40 @@ export function NativeModelSettingsFeedback({ state }: { state: NativeModelSetti
   );
 }
 
+export function NativeModelSwitch({
+  state,
+  model,
+  id,
+}: {
+  state: NativeModelSettingsState;
+  model: NativeModelSettingsFacts['models'][number];
+  id?: string;
+}) {
+  const { generation, facts, canToggle, write } = state;
+  return (
+    <Switch
+      id={id}
+      aria-label={`启用模型 ${model.id}`}
+      checked={model.enabled}
+      aria-checked={model.enabled}
+      disabled={!canToggle}
+      onCheckedChange={(enabled) => {
+        if (canToggle)
+          void write(
+            {
+              method: 'settings.models.enabled',
+              generation,
+              observationId: facts!.observationId,
+              modelId: model.id,
+              enabled,
+            },
+            facts,
+          );
+      }}
+    />
+  );
+}
+
 export function NativeModelSettingsRows({
   state,
   modelIds,
@@ -400,7 +441,7 @@ export function NativeModelSettingsRows({
   modelIds?: readonly string[];
 }) {
   const rowId = useId();
-  const { generation, facts, reading, writing, canToggle, groups, modelName, write } = state;
+  const { facts, reading, writing, groups, modelName } = state;
   const renderRows = (models: NativeModelSettingsFacts['models']) =>
     models.map((model) => (
       <label
@@ -415,26 +456,7 @@ export function NativeModelSettingsRows({
             <small key={code}>{code}</small>
           ))}
         </span>
-        <Switch
-          id={`${rowId}-${model.id}`}
-          aria-label={`启用模型 ${model.id}`}
-          checked={model.enabled}
-          aria-checked={model.enabled}
-          disabled={!canToggle}
-          onCheckedChange={(enabled) => {
-            if (canToggle)
-              void write(
-                {
-                  method: 'settings.models.enabled',
-                  generation,
-                  observationId: facts!.observationId,
-                  modelId: model.id,
-                  enabled,
-                },
-                facts,
-              );
-          }}
-        />
+        <NativeModelSwitch state={state} model={model} id={`${rowId}-${model.id}`} />
       </label>
     ));
   if (modelIds !== undefined) {

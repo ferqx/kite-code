@@ -201,7 +201,7 @@ test('Native Provider exposes only safe facts and its closed IPC cannot inject v
       }),
     ).toThrow('invalid_native_request');
   for (const provider of ['deepseek', 'ollama'])
-    expect(() =>
+    expect(
       decodeNativeRequest({
         method: 'settings.providers.save',
         generation: 1,
@@ -209,7 +209,7 @@ test('Native Provider exposes only safe facts and its closed IPC cannot inject v
         operation: { ...operation, provider },
         secret: 'hot-key',
       }),
-    ).toThrow('invalid_native_request');
+    ).toMatchObject({ operation: { provider, protocol: 'responses' } });
   expect(JSON.stringify(facts)).not.toContain('never-render');
   expect(JSON.stringify(facts)).not.toContain('explicitDigest');
   reader.cancelRead();

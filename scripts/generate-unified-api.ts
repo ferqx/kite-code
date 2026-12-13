@@ -200,6 +200,7 @@ const requestNames = [
   'ResumeJobReportRequest',
   'ResumeJobReportTarget',
   'ShutdownServiceRequest',
+  'ModelSettingsOperation',
   'ModelSettingsRequest',
   'ModelSettingsReadQuery',
   'ProviderSettingsRequest',

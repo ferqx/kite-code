@@ -1,0 +1,561 @@
+import {
+  Button,
+  ButtonSpinner,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  Input,
+  SettingsActionIcon,
+} from '@kite-ai/ui/desktop';
+import { type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from 'react';
+import type {
+  NativeModelSettingsFacts,
+  NativeProvider,
+  NativeProviderSettingsFacts,
+  NativeSettingsEditorControl,
+} from './native-bridge';
+import {
+  type CatalogUpdateResult,
+  type ConnectionAction,
+  type ConnectionEditor,
+  NativeConnectionModels,
+} from './native-connection-models';
+import {
+  NativeModelSettingsFeedback,
+  type NativeModelSettingsState,
+} from './native-model-settings';
+import {
+  type CompatibleProviderPreset,
+  compatibleProviderPresets,
+} from './native-provider-presets';
+
+export type Provider = NativeProviderSettingsFacts['providers'][number];
+export type Connection = Provider['connections'][number];
+type Model = NativeModelSettingsFacts['models'][number];
+export type ImportedConnection = {
+  revision: number;
+  provider: NativeProvider;
+  connectionId: string | null;
+  previousIds: string[];
+};
+
+export function connectionLabel(provider: Provider, connection: Connection) {
+  return (
+    connection.name?.trim() || `${provider.label} ${provider.connections.indexOf(connection) + 1}`
+  );
+}
+
+export function presetLabel(provider: Provider) {
+  return provider.id === 'compatible' ? '自定义服务商' : provider.label;
+}
+
+function protocolLabel(protocol?: Connection['protocol']) {
+  return protocol === 'responses' ? 'Responses' : 'Chat Completions';
+}
+
+const brands = [
+  ['mimo', '小米 MiMo'],
+  ['kimi', 'Kimi'],
+  ['grok', 'Grok'],
+  ['glm', '智谱 GLM'],
+  ['ark', '火山方舟'],
+  ['bailian', '通义千问'],
+  ['opencode', 'OpenCode Go'],
+  ['minimax', 'MiniMax'],
+] as const;
+type Brand = NativeProvider | (typeof brands)[number][0];
+
+function markName(provider: NativeProvider, baseURL?: string): Brand {
+  if (provider !== 'compatible' || !baseURL) return provider;
+  const preset = compatibleProviderPresets.find(
+    (item) => item.baseURL === baseURL.replace(/\/+$/, ''),
+  );
+  return brands.find(([brand]) => preset?.id.startsWith(`${brand}-`))?.[0] ?? provider;
+}
+
+// Brand presentation is derived locally. It never identifies a route or changes credentials.
+export function ProviderMark({
+  provider,
+  baseURL,
+}: {
+  provider?: NativeProvider;
+  baseURL?: string;
+}) {
+  const name = provider ? markName(provider, baseURL) : 'models';
+  return (
+    <span className={`provider-symbol provider-symbol-${name}`} aria-hidden="true">
+      {name === 'codex' ? (
+        <SettingsActionIcon name="codex" />
+      ) : name === 'compatible' || name === 'models' ? (
+        <SettingsActionIcon name={name} />
+      ) : null}
+    </span>
+  );
+}
+
+function match(query: string, ...parts: (string | undefined)[]) {
+  return !query || parts.some((value) => value?.toLocaleLowerCase().includes(query));
+}
+
+function suggestions(providers: Provider[], assigned: Set<Brand>, query: string) {
+  const results: { label: string; provider: Provider; preset?: CompatibleProviderPreset }[] = [];
+  for (const kind of ['openai', 'deepseek', 'ollama', 'compatible'] as const) {
+    const provider = providers.find((entry) => entry.id === kind);
+    if (!provider) continue;
+    if (kind === 'compatible') {
+      for (const [brand, label] of brands) {
+        if (assigned.has(brand)) continue;
+        const variants = compatibleProviderPresets.filter((item) =>
+          item.id.startsWith(`${brand}-`),
+        );
+        const preset = match(query, label, brand)
+          ? variants[0]
+          : variants.find((item) => match(query, item.label, item.baseURL));
+        if (preset) results.push({ provider, label, preset });
+      }
+    }
+    if (kind !== 'compatible' && assigned.has(kind)) continue;
+    if (match(query, presetLabel(provider), provider.label, provider.defaultBaseURL))
+      results.push({ provider, label: presetLabel(provider) });
+  }
+  return results;
+}
+
+function connectionStatus(provider: Provider, item: Connection) {
+  if (provider.id === 'codex') return '自动接入';
+  if (!item.canWrite) return '只读';
+  if (!item.baseURL || (provider.requiresCredential && !item.hasCredential)) return '待配置';
+  return '已配置';
+}
+
+function catalog(providers: Provider[], models: Model[]) {
+  const used = new Set<string>();
+  const configured = new Set<Brand>();
+  const byId = new Map(models.map((model) => [model.id, model]));
+  const entries = providers.flatMap((provider) =>
+    provider.connections.map((item) => {
+      // Two connections can have identical names and endpoints. Only IDs establish ownership.
+      const ids = (item.modelIds ?? []).filter((id) => {
+        if (used.has(id)) return false;
+        used.add(id);
+        return true;
+      });
+      const brand = markName(provider.id, item.baseURL);
+      let status = connectionStatus(provider, item);
+      if (status === '已配置' && ids.some((id) => byId.get(id)?.configured === false))
+        status = '待配置';
+      const ready = status === '已配置' || status === '自动接入';
+      if (ready) configured.add(brand);
+      return {
+        key: `${provider.id}/${item.id}`,
+        provider,
+        item,
+        label: connectionLabel(provider, item),
+        ids,
+        ready,
+        status,
+      };
+    }),
+  );
+  entries.sort((a, b) => Number(b.ready) - Number(a.ready));
+  return { entries, configured, others: models.filter((model) => !used.has(model.id)) };
+}
+
+type Entry = ReturnType<typeof catalog>['entries'][number];
+type Action = (provider: Provider, item: Connection, button: HTMLButtonElement) => void;
+type Edit = (
+  provider: Provider,
+  item: Connection,
+  button: HTMLButtonElement,
+  action?: ConnectionAction,
+) => void;
+
+function ConnectionActions({
+  entry,
+  deleting,
+  blocked,
+  onEdit,
+  onRemove,
+}: {
+  entry: Entry;
+  deleting: boolean;
+  blocked: boolean;
+  onEdit: Edit;
+  onRemove: Action;
+}) {
+  const { provider, item, label } = entry;
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const editing = useRef(false);
+  if (provider.id === 'codex') return null;
+  return (
+    <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
+      <DropdownMenuTrigger asChild>
+        <Button
+          ref={trigger}
+          type="button"
+          className="provider-more"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={`${label} 的更多操作`}
+          title="更多操作"
+          aria-busy={deleting || undefined}
+        >
+          {deleting ? <ButtonSpinner active /> : <SettingsActionIcon name="more" />}
+        </Button>
+      </DropdownMenuTrigger>
+      {open && (
+        <DropdownMenuContent
+          className="provider-action-menu"
+          align="end"
+          container={
+            trigger.current?.closest<HTMLElement>('.desktop-settings') ??
+            trigger.current?.parentElement
+          }
+          onCloseAutoFocus={(event) => {
+            if (editing.current) event.preventDefault();
+            editing.current = false;
+          }}
+        >
+          <DropdownMenuItem
+            aria-label={`编辑 ${label}`}
+            onSelect={() => {
+              editing.current = true;
+              if (trigger.current) onEdit(provider, item, trigger.current);
+            }}
+          >
+            <SettingsActionIcon name="edit" />
+            {item.canWrite ? '编辑提供商' : '查看连接'}
+          </DropdownMenuItem>
+          {item.canWrite && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                aria-label={`删除 ${label}`}
+                className="provider-remove-item"
+                disabled={blocked}
+                onSelect={() => {
+                  if (!blocked && trigger.current) onRemove(provider, item, trigger.current);
+                }}
+              >
+                <SettingsActionIcon name="remove" />
+                删除提供商
+              </DropdownMenuItem>
+            </>
+          )}
+        </DropdownMenuContent>
+      )}
+    </DropdownMenu>
+  );
+}
+
+function connectionSummary(entry: Entry) {
+  const { provider, item } = entry;
+  return [
+    provider.id === 'codex' ? '由本机 Codex 登录管理' : item.baseURL,
+    protocolLabel(item.protocol),
+    entry.status,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+export function NativeProviderDirectory({
+  facts,
+  models,
+  editing,
+  deleting,
+  removeBlocked,
+  editorId,
+  onAdd,
+  onEdit,
+  onRemove,
+  imported,
+  panelHost,
+  editorControl,
+  editor,
+  notices,
+  updateCatalog,
+}: {
+  facts?: NativeProviderSettingsFacts;
+  models?: NativeModelSettingsState;
+  editing?: string;
+  deleting?: string;
+  removeBlocked: boolean;
+  editorId: string;
+  onAdd: (
+    button: HTMLButtonElement,
+    provider?: Provider,
+    preset?: CompatibleProviderPreset,
+  ) => void;
+  onEdit: Edit;
+  onRemove: Action;
+  imported?: ImportedConnection;
+  panelHost: HTMLElement | null;
+  editorControl?: RefObject<NativeSettingsEditorControl | null>;
+  editor?: ConnectionEditor;
+  notices?: ReactNode;
+  updateCatalog: (
+    provider: Provider,
+    connection: Connection,
+    signal: AbortSignal,
+  ) => Promise<CatalogUpdateResult>;
+}) {
+  const [query, setQuery] = useState('');
+  const [expanded, setExpanded] = useState<string>();
+  const search = useRef<HTMLInputElement>(null);
+  const needle = query.trim().toLocaleLowerCase();
+  const { entries, configured, others } = catalog(
+    facts?.providers ?? [],
+    models?.facts?.models ?? [],
+  );
+  const visible = entries.filter(
+    ({ provider, item, label, key }) =>
+      expanded === key ||
+      match(needle, label, provider.label, item.baseURL, protocolLabel(item.protocol)) ||
+      item.modelNames.some((name) => match(needle, name)),
+  );
+  const available = suggestions(facts?.providers ?? [], configured, needle);
+  const showOther =
+    !!facts &&
+    !!others.length &&
+    (match(needle, '其他模型') || others.some((m) => match(needle, m.model)));
+  // Match only the connection introduced by this confirmed save. Never guess by name.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Each explicit import changes the view once, subsequent observations keep the user's position.
+  useLayoutEffect(() => {
+    if (!imported || !models) return;
+    const targets = entries.filter(
+      ({ provider, item }) =>
+        provider.id === imported.provider &&
+        (imported.connectionId !== null
+          ? item.id === imported.connectionId
+          : !imported.previousIds.includes(item.id)),
+    );
+    setQuery('');
+    if (targets.length === 1) setExpanded(targets[0]!.key);
+  }, [imported]);
+  const missing =
+    expanded &&
+    (expanded === 'other' ? !showOther : !visible.some((entry) => entry.key === expanded));
+  useLayoutEffect(() => {
+    if (missing && !models?.reading && !editing) setExpanded(undefined);
+  }, [missing, models?.reading, editing]);
+  function management(key: string, entry?: Entry) {
+    return {
+      open: expanded === key,
+      onOpenChange: (open: boolean) => {
+        setExpanded(open ? key : undefined);
+      },
+      panelHost,
+      editorControl,
+
+      editor: editing === key ? editor : undefined,
+      notices,
+      importedRevision:
+        imported?.provider === entry?.provider.id && imported?.connectionId === entry?.item.id
+          ? imported?.revision
+          : undefined,
+      mark: <ProviderMark provider={entry?.provider.id} baseURL={entry?.item.baseURL} />,
+      connectionId: entry?.item.id,
+      canImport: entry?.ready && entry.item.canWrite && entry.provider.id !== 'codex',
+      refreshBlocked: removeBlocked && entry?.provider.id !== 'codex',
+      updateCatalog:
+        entry?.ready && (entry.item.canWrite || entry.provider.id === 'codex')
+          ? (signal: AbortSignal) => updateCatalog(entry.provider, entry.item, signal)
+          : undefined,
+      editConnection:
+        entry?.item.canWrite && entry.provider.id !== 'codex'
+          ? (button: HTMLButtonElement, action: ConnectionAction) => {
+              setExpanded(key);
+              onEdit(entry.provider, entry.item, button, action);
+            }
+          : undefined,
+    };
+  }
+  return (
+    <div className="provider-directory">
+      {!expanded && notices}
+      {models && !expanded && (
+        <div className="settings-models provider-model-feedback">
+          <NativeModelSettingsFeedback state={models} />
+        </div>
+      )}
+      {models && (
+        <div className="provider-search">
+          <SettingsActionIcon name="search" />
+          <Input
+            ref={search}
+            type="search"
+            aria-label="搜索提供商或模型"
+            placeholder="搜索提供商或模型"
+            value={query}
+            onInput={(event) => {
+              setExpanded(undefined);
+              setQuery(event.currentTarget.value);
+            }}
+          />
+          {query && (
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              aria-label="清空搜索"
+              onClick={() => {
+                setQuery('');
+                search.current?.focus();
+              }}
+            >
+              <SettingsActionIcon name="clear" />
+            </Button>
+          )}
+        </div>
+      )}
+      {models && !!visible.length && <h3 className="provider-section-heading">已接入</h3>}
+      <ul aria-label="提供商列表" className="provider-instance-list">
+        {visible.map((entry) => {
+          const { provider, item, label, key, ids, status } = entry;
+          const summary = connectionSummary(entry);
+          const local = provider.id === 'codex';
+          const active = editing === key;
+          const busy = deleting === key;
+          const title =
+            models && label === 'ChatGPT / Codex（本机）' && local ? 'ChatGPT / Codex' : label;
+          const identity = (
+            <>
+              <ProviderMark provider={provider.id} baseURL={item.baseURL} />
+              <strong className="provider-card-name" title={label}>
+                {title}
+              </strong>
+            </>
+          );
+          return (
+            <li className="provider-instance" key={key} data-selected={active || undefined}>
+              {models ? (
+                <>
+                  <NativeConnectionModels
+                    state={models}
+                    label={label}
+                    modelIds={ids}
+                    management={management(key, entry)}
+                    initialQuery={item.modelNames.some((name) => match(needle, name)) ? query : ''}
+                    summary={summary}
+                    status={status}
+                    identity={identity}
+                  />
+                  <ConnectionActions
+                    entry={entry}
+                    deleting={busy}
+                    blocked={removeBlocked}
+                    onEdit={(provider, item, button) => {
+                      setExpanded(key);
+                      onEdit(provider, item, button, 'edit');
+                    }}
+                    onRemove={onRemove}
+                  />
+                </>
+              ) : (
+                <>
+                  {identity}
+                  <span>
+                    {summary} · {item.modelNames.length} 个模型
+                  </span>
+                  {!local && (
+                    <div className="provider-instance-actions">
+                      <Button
+                        className="provider-button"
+                        type="button"
+                        aria-label={`编辑 ${label}`}
+                        aria-expanded={active}
+                        aria-controls={active ? editorId : undefined}
+                        onClick={(event) => onEdit(provider, item, event.currentTarget)}
+                      >
+                        编辑
+                      </Button>
+                      <Button
+                        className="provider-button provider-delete-link"
+                        type="button"
+                        aria-label={`删除 ${label}`}
+                        aria-haspopup="dialog"
+                        aria-disabled={removeBlocked || !item.canWrite || undefined}
+                        aria-busy={busy || undefined}
+                        onClick={(event) => onRemove(provider, item, event.currentTarget)}
+                      >
+                        <ButtonSpinner active={busy} />
+                        删除
+                      </Button>
+                    </div>
+                  )}
+                </>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {models && showOther && (
+        <section className="provider-other-models settings-models" aria-label="其他模型">
+          <NativeConnectionModels
+            state={models}
+            label="其他模型"
+            modelIds={others.map((m) => m.id)}
+            management={management('other')}
+            initialQuery={match(needle, '其他模型') ? '' : query}
+            identity={
+              <>
+                <ProviderMark />
+                <strong className="provider-card-name">其他模型</strong>
+              </>
+            }
+          />
+        </section>
+      )}
+      {models && facts && !!available.length && (
+        <section aria-label="提供商预设">
+          <h3 className="provider-section-heading">
+            {entries.length ? '更多提供商' : '选择提供商'}
+          </h3>
+          <ul className="provider-available-list">
+            {available.map(({ provider, label, preset }) => (
+              <li key={label}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="provider-suggestion"
+                  aria-label={`添加 ${label}`}
+                  onClick={(event) => onAdd(event.currentTarget, provider, preset)}
+                >
+                  <ProviderMark provider={provider.id} baseURL={preset?.baseURL} />
+                  <span>{label}</span>
+                  <SettingsActionIcon name="plus" />
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {facts &&
+        !visible.length &&
+        !showOther &&
+        (!models || !available.length) &&
+        (needle ? (
+          <p className="provider-no-results" role="status">
+            没有匹配的提供商或模型
+          </p>
+        ) : (
+          <div className="provider-empty">
+            <SettingsActionIcon name="connection" />
+            <h3>尚未添加提供商</h3>
+            <p>选择服务商预设或填入兼容地址，即可接入模型。</p>
+            <Button
+              className="provider-button"
+              type="button"
+              onClick={(event) => onAdd(event.currentTarget)}
+            >
+              添加第一个提供商
+            </Button>
+          </div>
+        ))}
+    </div>
+  );
+}

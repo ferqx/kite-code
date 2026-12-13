@@ -45,7 +45,7 @@ export function modelProtocol(provider: unknown, protocol: unknown): ModelProtoc
   if (protocol === undefined) return 'chat-completions';
   if (protocol !== 'chat-completions' && protocol !== 'responses')
     throw new AgentError('invalid_model_protocol');
-  if (protocol === 'responses' && provider !== 'openai' && provider !== 'compatible')
+  if (protocol === 'responses' && !isSupportedModelProvider(provider))
     throw new AgentError('model_protocol_unsupported');
   return protocol;
 }

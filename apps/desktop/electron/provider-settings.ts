@@ -223,12 +223,6 @@ export class NativeProviderSettings {
       operation.protocol !== 'responses'
     )
       throw new ClientError('invalid_model_protocol');
-    if (
-      operation.protocol === 'responses' &&
-      operation.provider !== 'openai' &&
-      operation.provider !== 'compatible'
-    )
-      throw new ClientError('model_protocol_unsupported');
     const provider = observed.facts.providers.find((entry) => entry.id === operation.provider);
     const connection = provider?.connections.find((entry) => entry.id === operation.connectionId);
     if (!provider || (operation.connectionId !== null && !connection?.canWrite))
@@ -305,7 +299,16 @@ export class NativeProviderSettings {
       )
         throw new ClientError('invalid_request');
       this.requireUnreferencedRemoval(observed.scope.storeId, connection);
-    } else this.requireCredential(target, operation, secret);
+    } else {
+      if (
+        operation.provider === 'openai' &&
+        operation.protocol !== undefined &&
+        operation.protocol !==
+          (connection ? (connection.protocol ?? 'chat-completions') : 'responses')
+      )
+        throw new ClientError('provider_protocol_locked');
+      this.requireCredential(target, operation, secret);
+    }
     const key = `${observationId}:${canonicalModelBody(operation)}`;
     const prior = this.entries.get(key);
     if (prior?.promise) return prior.promise;

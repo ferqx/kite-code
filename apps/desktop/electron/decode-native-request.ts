@@ -695,6 +695,22 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     throw Error('invalid_native_request');
   if (method === 'settings.models.enabled' && typeof input.enabled !== 'boolean')
     throw Error('invalid_native_request');
+  if (method === 'settings.models.contextWindow' || method === 'settings.models.providerEfforts') {
+    try {
+      validateRequest(
+        'ModelSettingsOperation',
+        method === 'settings.models.contextWindow'
+          ? {
+              kind: 'contextWindow',
+              modelId: input.modelId,
+              contextWindowTokens: input.contextWindowTokens,
+            }
+          : { kind: 'providerEfforts', connectionId: input.connectionId, choices: input.choices },
+      );
+    } catch {
+      throw Error('invalid_native_request');
+    }
+  }
   if (
     method === 'settings.models.read' &&
     (input.scope !== 'user' ||
@@ -744,10 +760,6 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
       (operation.protocol !== undefined &&
         operation.protocol !== 'chat-completions' &&
         operation.protocol !== 'responses') ||
-      (operation.protocol === 'responses' &&
-        operation.provider !== 'openai' &&
-        operation.provider !== 'compatible' &&
-        operation.provider !== 'codex') ||
       (operation.provider === 'codex' && operation.protocol !== 'responses') ||
       !(
         operation.connectionId === null ||

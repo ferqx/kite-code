@@ -583,6 +583,20 @@ export async function invokeSettings(
       this.providers.cancelRead();
       result = null;
       break;
+    case 'settings.models.contextWindow':
+      result = await this.configuration.submit(request.observationId, {
+        kind: 'contextWindow',
+        modelId: request.modelId,
+        contextWindowTokens: request.contextWindowTokens,
+      });
+      break;
+    case 'settings.models.providerEfforts':
+      result = await this.configuration.submit(request.observationId, {
+        kind: 'providerEfforts',
+        connectionId: request.connectionId,
+        choices: request.choices,
+      });
+      break;
     case 'settings.models.enabled':
     case 'settings.models.default':
       result = await this.configuration.submit(

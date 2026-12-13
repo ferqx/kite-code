@@ -169,13 +169,13 @@ try {
           settings: document.querySelector('.desktop-settings-dialog')
             ? {
                 models: [
-                  ...document.querySelectorAll<HTMLInputElement>(
+                  ...document.querySelectorAll<HTMLButtonElement>(
                     '.desktop-settings-dialog [role="switch"][aria-label^="启用模型 "]',
                   ),
                 ].map((node) => ({
                   label: node.getAttribute('aria-label'),
                   node: id(node),
-                  checked: node.checked,
+                  checked: node.getAttribute('aria-checked') === 'true',
                   disabled: node.disabled,
                 })),
                 default: document.querySelector('[aria-label="默认模型"]')?.textContent ?? '',
@@ -205,14 +205,14 @@ try {
                     .querySelector('.desktop-settings-dialog')
                     ?.textContent?.includes('当前配置不可修改') ?? false,
                 busy: !!document.querySelector('.desktop-settings-dialog [aria-busy="true"]'),
-                navigation: [...document.querySelectorAll('.settings-sidebar nav button')].map(
+                navigation: [...document.querySelectorAll('.native-settings-rail nav button')].map(
                   (node) => node.textContent ?? '',
                 ),
                 focus: {
                   tag: document.activeElement?.tagName ?? null,
                   label: document.activeElement?.getAttribute('aria-label') ?? null,
                   body: document.activeElement === document.body,
-                  inPopup: !!document.activeElement?.closest('.connection-models-popover'),
+                  inModelList: !!document.activeElement?.closest('.connection-models-page'),
                 },
               }
             : null,

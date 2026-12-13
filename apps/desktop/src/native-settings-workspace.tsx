@@ -193,6 +193,13 @@ export function NativeSettingsWorkspace({
               target.focus({ preventScroll: true });
           }}
           onEscapeKeyDown={(event) => {
+            if (
+              event.target instanceof Element &&
+              event.target.hasAttribute('data-model-window-input')
+            ) {
+              event.preventDefault();
+              return;
+            }
             if (discard) {
               event.preventDefault();
               return;

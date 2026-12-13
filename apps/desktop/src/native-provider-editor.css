@@ -1,0 +1,305 @@
+.kite-client .desktop-settings .native-settings-detail-header .provider-symbol {
+  --provider-mark-size: 34px;
+}
+.kite-client
+  .desktop-settings
+  .provider-settings.provider-panel-content
+  :is(
+    [data-slot="input"],
+    [data-slot="select-trigger"],
+    [data-slot="textarea"],
+    .provider-fixed-protocol
+  ) {
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: none;
+}
+.kite-client
+  .desktop-settings
+  .provider-settings.provider-panel-content
+  :is([data-slot="input"], [data-slot="select-trigger"], [data-slot="textarea"]):enabled:is(
+    :hover,
+    [data-state="open"]
+  ) {
+  border-color: var(--input);
+  background: var(--control-hover);
+}
+.kite-client
+  .desktop-settings
+  .provider-settings.provider-panel-content
+  :is([data-slot="input"], [data-slot="select-trigger"], [data-slot="textarea"]):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.kite-client
+  .desktop-settings
+  .provider-settings.provider-panel-content
+  :is([data-slot="input"], [data-slot="textarea"])[aria-invalid="true"] {
+  border-color: var(--destructive);
+}
+.kite-client .desktop-settings .provider-panel-content .provider-form-section {
+  margin-bottom: 18px;
+  padding-bottom: 18px;
+}
+.kite-client .desktop-settings .provider-panel-content .provider-form-section:last-of-type {
+  margin-bottom: 0;
+  padding-bottom: 0;
+  border: none;
+}
+.kite-client .desktop-settings .provider-panel-content .provider-form-section h4 {
+  margin: 0 0 12px;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 550;
+}
+.kite-client .desktop-settings .provider-fixed-protocol > svg {
+  height: 14px;
+  width: 14px;
+  flex: none;
+  color: var(--muted-foreground);
+}
+.kite-client .desktop-settings .provider-panel-content .provider-form-section h4 svg {
+  width: 16px;
+  height: 16px;
+  color: var(--foreground);
+}
+.kite-client .desktop-settings .provider-panel-content .provider-field {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 7px;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 400;
+}
+.kite-client
+  .desktop-settings
+  .provider-panel-content
+  :is(.provider-field-help, .provider-field-error, .provider-field-optional) {
+  font-size: 12px;
+  line-height: 18px;
+}
+.kite-client .desktop-settings .provider-panel-content .provider-form-grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 184px), 1fr));
+}
+.kite-client
+  .desktop-settings
+  .provider-panel-content
+  .provider-basics
+  + .sr-only
+  + .provider-field {
+  margin-top: 14px;
+}
+.kite-client .desktop-settings .provider-panel-content .provider-form-grid > p {
+  grid-column: 1 / -1;
+  margin-top: 0;
+}
+.kite-client .desktop-settings .provider-panel-content .provider-field textarea {
+  min-height: 68px;
+  max-height: 270px;
+  font-size: 13px;
+  line-height: 20px;
+}
+.kite-client .desktop-settings .provider-model-directory-header {
+  flex-wrap: wrap;
+}
+.kite-client .desktop-settings .provider-additions {
+  margin-inline-end: auto;
+}
+.kite-client .desktop-settings .provider-import-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 14px;
+  gap: 6px 10px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.kite-client .desktop-settings .provider-import-toolbar input {
+  flex: 1 1 148px;
+  min-width: 0;
+}
+.kite-client .desktop-settings .provider-model-directory-row small {
+  margin-inline-start: auto;
+  flex: none;
+  color: var(--muted-foreground);
+}
+.kite-client .desktop-settings .provider-model-directory-row:has(:disabled) {
+  cursor: default;
+  color: var(--muted-foreground);
+}
+.kite-client .desktop-settings .provider-model-directory-row:hover {
+  border-radius: 6px;
+  background: var(--control-hover);
+}
+
+@container provider-editor (max-width: 370px) {
+  .kite-client .desktop-settings .provider-editor-footer .provider-additions {
+    display: none;
+  }
+}
+.kite-client .desktop-settings .provider-fixed-protocol {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  font-size: 13px;
+  color: var(--muted-foreground);
+  justify-content: space-between;
+  padding-inline: 10px;
+  gap: 6px;
+}
+
+/* Existing connections keep their model list mounted under the editor. */
+.kite-client .desktop-settings .provider-settings.provider-inline-actions {
+  container-type: normal;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+.kite-client .desktop-settings .provider-inline-actions .provider-button {
+  height: 32px;
+  padding-inline: 12px;
+  font-size: 13px;
+}
+.kite-client .desktop-settings .provider-connection-fields {
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  border: none;
+  flex: none;
+}
+.kite-client .desktop-settings .connection-models-page .provider-inline-editor {
+  height: auto;
+  flex: none;
+  margin-bottom: 16px;
+  padding-bottom: 18px;
+  border-block-end: 1px solid var(--border);
+}
+.kite-client .desktop-settings .provider-inline-editor .right-sidebar-editor {
+  height: auto;
+  overflow: visible;
+}
+.kite-client .desktop-settings .provider-inline-editor .right-sidebar-editor-body {
+  flex: none;
+  overflow: visible;
+  padding: 0;
+  display: grid;
+  --field-columns: minmax(0, 1.16fr) minmax(0, 1fr);
+  grid-template-columns: var(--field-columns);
+  column-gap: 24px;
+  row-gap: 10px;
+  align-items: start;
+}
+.kite-client .desktop-settings .provider-inline-editor .provider-form-section {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.kite-client .desktop-settings .provider-inline-editor .provider-form-section h4 {
+  display: none;
+}
+.kite-client
+  .desktop-settings
+  .provider-inline-editor
+  .provider-form-section:has(.provider-basics) {
+  display: contents;
+}
+.kite-client
+  .desktop-settings
+  .provider-inline-editor
+  :is(.provider-notice, .provider-basics, .provider-model-import) {
+  grid-column: 1 / -1;
+}
+.kite-client .desktop-settings .provider-inline-editor .provider-basics {
+  grid-template-columns: var(--field-columns);
+  column-gap: 24px;
+  row-gap: 10px;
+}
+.kite-client .desktop-settings .provider-inline-editor .provider-credentials {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.kite-client .desktop-settings .provider-connection-fields .provider-editor .provider-field {
+  display: grid;
+  grid-template-columns: 5.5em minmax(0, 1fr);
+  gap: 10px;
+  font-size: 13px;
+  line-height: 20px;
+  align-items: center;
+}
+.kite-client .desktop-settings .provider-connection-fields .provider-editor .provider-field > span {
+  font-weight: 400;
+  white-space: nowrap;
+  color: var(--muted-foreground);
+}
+.kite-client .desktop-settings .provider-connection-fields .provider-field :is(input, button) {
+  width: 100%;
+  height: 32px;
+  min-width: 0;
+  font-size: 13px;
+}
+.kite-client
+  .desktop-settings
+  .provider-inline-editor
+  .provider-form-section:has(.provider-credentials) {
+  grid-column: 2;
+  grid-row: 2;
+}
+.kite-client
+  .desktop-settings
+  .provider-inline-editor
+  .provider-form-section:has(.provider-basics)
+  > .provider-field {
+  margin-block: 0;
+}
+.kite-client
+  .desktop-settings
+  .provider-inline-editor
+  .provider-form-section:has(.provider-basics)
+  > :is(.provider-field-help, .provider-field-error) {
+  grid-column: 1;
+  margin: -7px 0 0;
+}
+.kite-client
+  .desktop-settings
+  .provider-inline-editor
+  .provider-form-section:has(.provider-credentials)
+  > p {
+  margin-block: 5px 0;
+}
+.kite-client .desktop-settings .provider-inline-editor .provider-model-import textarea {
+  height: 68px;
+}
+.kite-client .desktop-settings .provider-inline-editor .provider-model-directory {
+  max-height: 144px;
+}
+@container provider-editor (max-width: 580px) {
+  .kite-client .desktop-settings .provider-inline-editor .right-sidebar-editor-body {
+    --field-columns: minmax(0, 1fr);
+    row-gap: 8px;
+  }
+  .kite-client
+    .desktop-settings
+    .provider-inline-editor
+    .provider-form-section:has(.provider-credentials) {
+    grid-column: 1;
+    grid-row: auto;
+  }
+}
+@container provider-editor (max-width: 258px) {
+  .kite-client .desktop-settings .provider-connection-fields .provider-editor .provider-field {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 3px;
+  }
+}
+@container native-settings-card (max-width: 490px) {
+  .kite-client .desktop-settings .provider-inline-actions .provider-button {
+    padding-inline: 9px;
+  }
+}

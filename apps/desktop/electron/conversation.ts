@@ -12,6 +12,7 @@ import type {
   NativeDraft,
   NativeRequest,
 } from '../src/native-bridge';
+import { chatEffortChoices } from '../src/native-model-preference-bridge';
 import { isProjectlessWorkspace, preparationWorkspaceId } from '../src/native-projectless';
 import { promptTextForSend } from '../src/prompt-text';
 import { callerDigest, type NativeCallerJournal, nativeDraftProof } from './caller-journal';
@@ -183,7 +184,7 @@ export class NativeConversation {
     if (!model?.enabled || !model.configured) throw new ClientError('model_selection_unavailable');
     if (
       intent.reasoningEffort !== undefined &&
-      !model.reasoningEffortChoices?.includes(intent.reasoningEffort)
+      !chatEffortChoices(model, models).includes(intent.reasoningEffort)
     )
       throw new ClientError('model_reasoning_effort_unsupported');
   }

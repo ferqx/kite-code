@@ -132,14 +132,15 @@ export function registerConnectionsTests() {
       expect(f.dom.window.document.activeElement).toBe(f.field('API key'));
       await f.edit('API key', 'unsaved-secret');
       await f.edit('模型名称', 'unsaved-model');
-      await f.edit('API 协议', 'responses');
+      expect(f.field('API 协议').tagName).toBe('OUTPUT');
       await f.edit('服务商预设', 'deepseek');
       expect(f.field('API key').value).toBe('');
       expect(f.field('模型名称').value).toBe('');
       expect(f.field('服务地址').value).toBe('https://api.deepseek.com');
-      expect(f.field('API 协议')).toBeNull();
-      await f.edit('服务商预设', 'openai');
       expect(f.field('API 协议').textContent).toBe('Chat Completions');
+      await f.edit('API 协议', 'responses');
+      await f.edit('服务商预设', 'openai');
+      expect(f.field('API 协议').textContent).toBe('Responses');
       await f.edit('API key', 'saved-secret');
       await f.edit('模型名称', 'exact-a\nexact-b');
       await f.click('保存提供商配置');
@@ -153,7 +154,7 @@ export function registerConnectionsTests() {
             kind: 'upsert',
             name: 'OpenAI',
             provider: 'openai',
-            protocol: 'chat-completions',
+            protocol: 'responses',
             connectionId: null,
             baseURL: 'https://api.openai.com/v1',
             modelNames: ['exact-a', 'exact-b'],
@@ -417,15 +418,17 @@ export function registerConnectionsTests() {
       await f.click('编辑 自定义服务商');
       expect(f.field('提供商名称').value).toBe('自定义服务商');
       await f.addPreset('DeepSeek');
-      expect(f.field('API 协议')).toBeNull();
-      await f.addPreset('Ollama');
-      expect(f.field('API 协议')).toBeNull();
-      await f.edit('模型名称', 'local-model');
-      await f.click('保存提供商配置');
-      expect(saved.at(-1)!.operation.protocol).toBeUndefined();
-      await f.addPreset('OpenAI');
       expect(f.field('API 协议').textContent).toBe('Chat Completions');
       await f.edit('API 协议', 'responses');
+      await f.addPreset('Ollama');
+      expect(f.field('API 协议').textContent).toBe('Chat Completions');
+      await f.edit('API 协议', 'responses');
+      await f.edit('模型名称', 'local-model');
+      await f.click('保存提供商配置');
+      expect(saved.at(-1)!.operation.protocol).toBe('responses');
+      await f.addPreset('OpenAI');
+      expect(f.field('API 协议').textContent).toBe('Responses');
+      expect(f.field('API 协议').tagName).toBe('OUTPUT');
       await f.edit('服务地址', 'invalid');
       await f.click('保存提供商配置');
       expect(saved).toHaveLength(4);
@@ -497,7 +500,7 @@ export function registerConnectionsTests() {
       await f.addPreset('Ollama');
       expect(f.button('编辑 OpenAI-compatible 1').getAttribute('aria-expanded')).toBe('false');
       expect(f.button('新增提供商').getAttribute('aria-expanded')).toBe('true');
-      expect(f.field('API 协议')).toBeNull();
+      expect(f.field('API 协议').getAttribute('role')).toBe('combobox');
       expect(f.field('凭据处理').textContent).toBe('不使用凭据');
       await f.click('关闭');
       expect(f.dom.window.document.activeElement === f.button('新增提供商')).toBe(true);
@@ -1152,7 +1155,7 @@ export function registerConnectionsTests() {
       expect(f.dom.window.document.activeElement).toBe(select);
       expect(f.field('提供商名称').value).toBe('OpenAI');
       expect(f.field('服务地址').value).toBe('https://api.openai.com/v1');
-      expect(f.field('API 协议').textContent).toBe('Chat Completions');
+      expect(f.field('API 协议').textContent).toBe('Responses');
       for (const [id, label, url, credential] of [
         ['deepseek', 'DeepSeek', 'https://api.deepseek.com', 'replace'],
         ['openai', 'OpenAI', 'https://api.openai.com/v1', 'replace'],
@@ -1162,24 +1165,27 @@ export function registerConnectionsTests() {
       ]) {
         await f.edit('提供商名称', 'unsaved-name');
         await f.edit('服务地址', 'https://unsaved.invalid/v1');
-        await f.edit('凭据处理', 'replace');
+        if (f.field('凭据处理')) await f.edit('凭据处理', 'replace');
         await f.edit('API key', 'unsaved-secret');
         await f.edit('模型名称', 'unsaved-model');
-        if (f.field('API 协议')) await f.edit('API 协议', 'responses');
+        if (f.field('API 协议')?.getAttribute('role') === 'combobox')
+          await f.edit('API 协议', 'responses');
         await f.edit('服务商预设', id!);
         expect(f.panelHost.querySelector('form')).toBe(form);
         expect(f.field('服务商预设')).toBe(select);
         expect(f.dom.window.document.activeElement).toBe(select);
         expect(f.field('提供商名称').value).toBe(label!);
         expect(f.field('服务地址').value).toBe(url!);
-        expect(f.field('凭据处理').textContent).toBe(
-          credential === 'replace' ? '保存新 API key' : '不使用凭据',
-        );
+        if (credential === 'replace') {
+          expect(f.field('凭据处理')).toBeNull();
+          expect(f.field<HTMLInputElement>('API key').type).toBe('password');
+        } else expect(f.field('凭据处理').textContent).toBe('不使用凭据');
         expect(f.field('API key')?.value ?? '').toBe('');
         expect(f.field('模型名称').value).toBe('');
-        if (id === 'openai' || id === 'compatible')
-          expect(f.field('API 协议').textContent).toBe('Chat Completions');
-        else expect(f.field('API 协议')).toBeNull();
+        expect(f.field('API 协议').textContent).toBe(
+          id === 'openai' ? 'Responses' : 'Chat Completions',
+        );
+        expect(f.field('API 协议').tagName).toBe(id === 'openai' ? 'OUTPUT' : 'BUTTON');
         expect(f.main.querySelectorAll('.provider-instance')).toHaveLength(0);
       }
       await f.click('取消');
@@ -1255,7 +1261,8 @@ export function registerConnectionsTests() {
       expect(f.field('API 协议').textContent).toBe('Responses');
       expect(f.field('API key').value).toBe('');
       expect(f.field('模型名称').value).toBe('');
-      expect(await f.optionLabels('凭据处理')).toEqual(['保存新 API key']);
+      expect(f.field('凭据处理')).toBeNull();
+      expect(f.field<HTMLInputElement>('API key').type).toBe('password');
       await f.edit('API key', 'plan-fixture');
       await f.click('保存提供商配置');
       expect(calls).toHaveLength(0);
@@ -1335,7 +1342,8 @@ export function registerConnectionsTests() {
       await f.edit('模型名称', 'manual-id');
       await f.click('获取模型目录');
       expect(f.button('保存提供商配置').disabled).toBe(true);
-      await f.click('正在获取…');
+      expect(f.button('获取模型目录').getAttribute('aria-busy')).toBe('true');
+      await f.click('获取模型目录');
       expect(calls).toHaveLength(1);
       await act(async () =>
         fail(Object.assign(Error(), { code: 'provider_discovery_auth_failed' })),
@@ -1369,6 +1377,18 @@ export function registerConnectionsTests() {
       await act(async () => boxes[1]!.click());
       expect(f.field('模型名称').value).toBe('manual-id\nbeta');
       expect(f.panelHost.querySelector('[aria-label="服务商模型目录"]')).toBe(list);
+      await f.edit('筛选服务商模型目录', 'ALP');
+      expect(list.querySelectorAll('input')).toHaveLength(1);
+      await f.click('全选匹配项');
+      expect(f.field('模型名称').value).toBe('manual-id\nbeta\nalpha');
+      await f.click('取消全选');
+      expect(f.field('模型名称').value).toBe('manual-id\nbeta');
+      await f.edit('筛选服务商模型目录', 'unmatched');
+      expect(list.textContent).toContain('没有匹配的模型');
+      await f.click('清空筛选');
+      expect(list.querySelectorAll('input')).toHaveLength(2);
+      expect(f.dom.window.document.activeElement === f.field('筛选服务商模型目录')).toBe(true);
+      expect(f.field('模型名称').value).toBe('manual-id\nbeta');
       await f.click('保存提供商配置');
       expect(calls.filter(({ method }) => method === 'settings.providers.save')).toEqual([
         expect.objectContaining({

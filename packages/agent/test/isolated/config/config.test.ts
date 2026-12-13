@@ -688,7 +688,16 @@ test('model protocol is explicit snapshot identity with backward-compatible omis
         }),
       ),
     ).toThrow('invalid_model_protocol');
-  for (const provider of ['deepseek', 'ollama'])
+  for (const provider of ['deepseek', 'ollama']) {
+    const snapshot = createConfigurationSnapshot(
+      resolveConfiguration({
+        defaults: original,
+        explicit: { models: [{ id: 'local', provider, protocol: 'responses' }] },
+      }),
+    );
+    expect(snapshot.configuration.models![0]).toMatchObject({ provider, protocol: 'responses' });
+  }
+  for (const provider of ['unsupported'])
     expect(() =>
       createConfigurationSnapshot(
         resolveConfiguration({

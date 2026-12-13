@@ -12,7 +12,11 @@ import type {
   NativeState,
 } from '../src/native-bridge';
 import { nativeRootPage } from './native-root-page.fixture';
-import { closeNativeSettingsPage, openNativeSettingsPage } from './native-settings-page.fixture';
+import {
+  closeNativeSettingsPage,
+  openConnectionModels,
+  openNativeSettingsPage,
+} from './native-settings-page.fixture';
 
 type PhysicalRequest = { path: string; method: string };
 type OwnedTransport = { base: string; headers: RequestInit['headers'] };
@@ -39,17 +43,11 @@ export type ProviderReport = {
   refsRevoked: number;
 };
 
-async function openConnectionModels(page: import('playwright').Page, label: string) {
-  const catalog = page.getByRole('button', { name: `管理 ${label} 的模型`, exact: true });
-  await catalog.waitFor();
-  if ((await catalog.getAttribute('aria-expanded')) !== 'true') await catalog.click();
-}
-
 /** Change the global default through the user configuration and reopen its readers. */
 async function setDefaultModel(root: Page, page: Page, modelId: string, label: string) {
   await openConnectionModels(page, label);
   await page
-    .getByRole('dialog', { name: `${label} 的模型管理`, exact: true })
+    .getByRole('complementary', { name: `${label} 的模型管理`, exact: true })
     .locator('.settings-model-options[aria-busy="false"]')
     .waitFor();
   await closeNativeSettingsPage(app!);
@@ -89,7 +87,7 @@ async function setDefaultModel(root: Page, page: Page, modelId: string, label: s
   await page.getByRole('button', { name: '提供商与模型', exact: true }).click();
   await openConnectionModels(page, label);
   await page
-    .getByRole('dialog', { name: `${label} 的模型管理`, exact: true })
+    .getByRole('complementary', { name: `${label} 的模型管理`, exact: true })
     .locator('.settings-model-options[aria-busy="false"]')
     .waitFor();
   return page;
@@ -269,6 +267,10 @@ try {
       row.credentialState,
       alias === 'openai' || alias === 'deepseek' ? 'stored' : 'unchanged',
     );
+    await settingsUi
+      .getByRole('complementary', { name: `${label} 的模型管理`, exact: true })
+      .waitFor();
+    await settingsUi.locator('.native-settings-back').click();
     await settingsUi.getByRole('button', { name: '新增提供商', exact: true }).waitFor();
     await settingsUi
       .getByRole('textbox', { name: '服务地址', exact: true })
@@ -529,8 +531,13 @@ try {
   // Drop exactly the first completed physical save response; never replace its Service result.
   settingsUi = await openNativeSettingsPage(app!, page);
   await settingsUi.getByRole('button', { name: '提供商与模型', exact: true }).click();
-  await settingsUi.getByRole('button', { name: '编辑 OpenAI-compatible', exact: true }).click();
-  await settingsUi.getByRole('textbox', { name: '模型名称', exact: true }).fill('model-a');
+  await settingsUi
+    .getByRole('button', { name: '管理 OpenAI-compatible 的模型', exact: true })
+    .click();
+  await settingsUi
+    .getByRole('textbox', { name: '提供商名称', exact: true })
+    .fill('Updated provider');
+  assert.equal(await settingsUi.locator('.connection-models-page').count(), 1);
   await app!.evaluate(() => {
     (globalThis as ProviderFixtureGlobal).dropProviderSave = true;
   });
@@ -635,7 +642,9 @@ try {
   });
   settingsUi = await openNativeSettingsPage(app!, page);
   await settingsUi.getByRole('button', { name: '提供商与模型', exact: true }).click();
-  await settingsUi.getByRole('button', { name: '编辑 OpenAI-compatible', exact: true }).waitFor();
+  await settingsUi
+    .getByRole('button', { name: 'Updated provider 的更多操作', exact: true })
+    .waitFor();
   await app!.evaluate(
     async (_, { refs, storeId }) => {
       const t = (globalThis as ProviderFixtureGlobal).cleanupTransport();

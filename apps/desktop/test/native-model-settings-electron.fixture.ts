@@ -7,7 +7,11 @@ import type { NativeState } from '../src/native-bridge';
 import { readNativeCallerRequest } from './native-caller-body.fixture';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
 import { nativeRootPage, selectNativeFixtureSession } from './native-root-page.fixture';
-import { closeNativeSettingsPage, openNativeSettingsPage } from './native-settings-page.fixture';
+import {
+  closeNativeSettingsPage,
+  openConnectionModels,
+  openNativeSettingsPage,
+} from './native-settings-page.fixture';
 
 async function openSettings(rootPage: import('playwright').Page) {
   const page = await openNativeSettingsPage(app, rootPage);
@@ -16,11 +20,6 @@ async function openSettings(rootPage: import('playwright').Page) {
     .getByRole('button', { name: '提供商与模型', exact: true });
   if ((await category.getAttribute('aria-pressed')) !== 'true') await category.click();
   return page;
-}
-async function openConnectionModels(page: import('playwright').Page, label: string) {
-  const catalog = page.getByRole('button', { name: `管理 ${label} 的模型`, exact: true });
-  await catalog.waitFor();
-  if ((await catalog.getAttribute('aria-expanded')) !== 'true') await catalog.click();
 }
 
 async function openSessionTools(page: import('playwright').Page) {
@@ -315,7 +314,7 @@ try {
   eq(await panel.getByRole('button', { name: '默认模型', exact: true }).count(), 0);
   await openConnectionModels(settingsPage, 'OpenAI-compatible');
   await settingsPage
-    .getByRole('dialog', { name: 'OpenAI-compatible 的模型管理', exact: true })
+    .getByRole('complementary', { name: 'OpenAI-compatible 的模型管理', exact: true })
     .locator('[role="switch"][aria-label="启用模型 B"]:not(:disabled)')
     .waitFor();
   // The removed picker no longer drives this retained backend/held-Run contract.
@@ -380,7 +379,7 @@ try {
   const original = unknown.modelSettingsSubmissions!.find((v) => v.phase === 'unknown')!;
   eq(original.scope, 'user');
   eq(original.storeId, storeId);
-  eq(original.operation.modelId, 'B');
+  eq(original.operation.kind === 'default' && original.operation.modelId, 'B');
   eq(await app.evaluate('globalThis.__settingsPosts'), 1);
   eq(await app.evaluate('globalThis.__settingsGets'), 0);
   eq((await state(page)).selection!.runs.find((r) => r.id === oldRun)!.isActive, true);
@@ -414,12 +413,12 @@ try {
   settingsPage = await openSettings(page);
   await openConnectionModels(settingsPage, 'OpenAI-compatible');
   await settingsPage
-    .getByRole('dialog', { name: 'OpenAI-compatible 的模型管理', exact: true })
+    .getByRole('complementary', { name: 'OpenAI-compatible 的模型管理', exact: true })
     .getByRole('switch', { name: '启用模型 A', exact: true })
     .waitFor();
   await controlFetch('edit');
   await settingsPage
-    .getByRole('dialog', { name: 'OpenAI-compatible 的模型管理', exact: true })
+    .getByRole('complementary', { name: 'OpenAI-compatible 的模型管理', exact: true })
     .getByRole('switch', { name: '启用模型 A', exact: true })
     .uncheck();
   step('stale-dispatched');
@@ -515,7 +514,7 @@ try {
   eq(await panel.getByRole('button', { name: '默认模型', exact: true }).count(), 0);
   await openConnectionModels(settingsPage, 'OpenAI-compatible');
   const enabledB = settingsPage
-    .getByRole('dialog', { name: 'OpenAI-compatible 的模型管理', exact: true })
+    .getByRole('complementary', { name: 'OpenAI-compatible 的模型管理', exact: true })
     .getByRole('switch', { name: '启用模型 B', exact: true });
   await enabledB.waitFor();
   eq(await enabledB.getAttribute('aria-checked'), 'true');

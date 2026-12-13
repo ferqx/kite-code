@@ -38,7 +38,7 @@ export function TuiModelPanel({ controller }: { controller: TuiController }) {
   );
   const [index, setIndex] = useState(0),
     [pending, setPending] = useState<{
-      operation: ModelSettingsRequest['operation'];
+      operation: Extract<ModelSettingsRequest['operation'], { kind: 'enabled' }>;
       observed: ModelSettingsView;
     }>();
   const factsKey = JSON.stringify(facts);
@@ -321,11 +321,7 @@ export function TuiModelPanel({ controller }: { controller: TuiController }) {
       {pending && (
         <OverlayMessage tone="warning" callout>
           {t('Confirm original user model change')}{' '}
-          {pending.operation.kind === 'default'
-            ? displayModel(pending.operation.modelId)
-            : pending.operation.kind === 'enabled'
-              ? `${displayModel(pending.operation.modelId)} · ${t(pending.operation.enabled ? 'enabled' : 'disabled')}`
-              : `${displayModel(pending.operation.modelId)} · ${pending.operation.reasoningEffort ?? t('Default')}`}
+          {`${displayModel(pending.operation.modelId)} · ${t(pending.operation.enabled ? 'enabled' : 'disabled')}`}
           {t('; Enter save / Esc abandon')}
           {testDiagnostics && terminalText(JSON.stringify(pending.operation))}
         </OverlayMessage>

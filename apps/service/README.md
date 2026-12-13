@@ -907,9 +907,11 @@ Cookie Gateway 对应两个 `/browser/v1/*-directory` 只读路径，由原准�
 
 Settings 模型业务端口为 `GET /v1/config/user/models?storeId=...` 和 `POST /v1/config/user/models`，Native Client 对应 getModelSettings/updateModelSettings。workspace 模型 GET/POST 明确返回 model_settings_user_scope_required；user 不接受 workspaceId。观察返回原 Store、user scope、读取集 `{userEtag,workspaceEtag:null,explicitDigest,effectiveDigest}`、默认模型与安全事实。configured 只表示当前 SDK binding 的结构/endpoint/options/reference 合法，不证明 key 或远端模型可用；错误保留 readSet:null，不伪造写资格。
 
-模型业务请求冻结原 command/Store、user scope、expectedReadSet 和单一 enabled/default/effort 操作。服务核完整用户模型候选：所有模型都可启停，包括当前默认模型，也允许全部禁用；启停不清空或替换默认ID。显式设置默认仍只能选择启用且 configured 的route，已有默认引用继续校验存在与配置可用，但其disabled状态不会阻止模型偏好修改或其他提供商配置维护。其他条目/注释/未知字段保持。没有项目模型层；可信宿主覆盖导致操作不能生效时明确拒绝，普通 JSONC 不可路由期望值仍与模型设置业务约束分开。
+模型业务请求冻结原 command/Store、user scope、expectedReadSet 和单一 enabled/default/effort/contextWindow/providerEfforts 操作。服务核完整用户模型候选：所有模型都可启停，包括当前默认模型，也允许全部禁用；启停不清空或替换默认ID。显式设置默认仍只能选择启用且 configured 的route，已有默认引用继续校验存在与配置可用，但其disabled状态不会阻止模型偏好修改或其他提供商配置维护。其他条目/注释/未知字段保持。没有项目模型层；可信宿主覆盖导致操作不能生效时明确拒绝，普通 JSONC 不可路由期望值仍与模型设置业务约束分开。
 
 模型目录为所有配置可用的模型投影六档 `low/medium/high/xhigh/max/ultar` choices、当前 reasoningEffort 和只读原因；不按 Provider family、名称或 `reasoningSupported` 标记过滤。完整请求、配置、快照与 mutation 枚举另保留已有 none/minimal。`compatible_wire` 表示当前统一适配器可编码，远端接受情况由实际请求决定；ultar 不改写为 ultra 或 max。配置不完整和可信宿主 options 覆盖仍保原写入门禁。effort 保存保留其他 options，null 清除该模型的用户级 override；既有 provider effort 可重新成为有效值，结果以重读为准，不涉及项目继承。活动 Run 保持封存值，后续 Run 使用新配置。
+
+[模型参数](src/model-parameters.ts)按模型 ID 返回实际上下文长度、`contextWindowDefaultTokens` 和 `contextWindowEditable`，按连接 ID 单独返回 `providerEfforts`。用户级 `contextWindow` 只接收指定 `modelId` 的正安全整数 `contextWindowTokens` 或 null。用户提供商格式写入 `modelOptions[routeId].contextWindowTokens`，装配格式写入模型的 `modelCapabilities.contextWindowTokens`。可信宿主控制的字段不可写。输入预算为空时在发布前返回 HTTP 400 `model_input_budget_empty`，允许修正后按原观察重新提交不同意图。`providerEfforts` 操作只接收当前用户连接的 `connectionId` 与六档非空无重复子集 `choices` 或 null，写入 `providerEfforts[connectionId]`。同一连接的已有与新增模型共用此选择，删除连接也清除该项。两种操作都在原读取集和文件锁下校验候选，null 表示清除覆盖。模型顶层的 `reasoningEffortChoices` 保留通用词汇，勾选的子集只过滤桌面对话。上下文和档位集合都不进入模型请求 options。原思考配置和其他模型参数原样保留。[提供商回归](test/isolated/provider-settings.test.ts)覆盖同名连接隔离、追加模型、注释、无效输入、重置和读取集竞争。
 
 
 目标配置原 ETag 和完整读取集合在真实目标文件短锁内重核，候选通过结构/default 规则后，发布前再核非目标文件与宿主 explicit/effective digest。读取集合竞争返回 `configuration_read_set_conflict`，不会覆盖竞争编辑。锁约束合作宿主对同一目标文件的写入；不同文件或不合作外部编辑在最终核查之后仍有跨文件竞态，文件/vault/SQLite 不是一个事务。没有向 HTTP 开放验证回调或路径。
@@ -1216,7 +1218,7 @@ saved 要求 Command applied、准确原 Execution 状态、非准备下一 atte
 
 默认普通 Shell 不自动注入 Profile／coordination、用户配置父目录、本机认证文件、Browser 私有目录或整目录运行资产的保护。`controlBase` 仍用于监管 IPC 与身份校验。自定义宿主显式给出的 `protectedRoots`／`protectedFiles`／`readonlyAssets` 及 confined 模式沿用原合同。准确可执行文件的 Linux 只读挂载、资产验真、已批准文件／网络范围、监管、取消和 unknown 仍按 Shell owner 的约束执行。Files、图片和 Native 文件各自执行原保护。
 
-正式默认宿主可发现本机凭据。可信嵌入宿主使用自有配置时显式决定是否提供该来源。用户配置通过[用户源](src/user-configuration.ts)投影只读连接，偏好保存只写原模型、默认和思考字段。用户指定的默认保留，缺少手动模型时才使用可核实的本机选择。坏用户 JSONC 保留原字节并明确拒绝模型配置。
+正式默认宿主可发现本机凭据。可信嵌入宿主使用自有配置时显式决定是否提供该来源。用户配置通过[用户源](src/user-configuration.ts)投影只读连接，偏好保存只更新用户级配置，包括每个模型的上下文和整条连接共用的可选思考强度，不修改本机登录或缓存目录。用户指定的默认保留，缺少手动模型时才使用可核实的本机选择。坏用户 JSONC 保留原字节并明确拒绝模型配置。
 
 私有绑定复用 SDK Responses。派发前重新核验账户，向绑定的固定端点提交请求并拒绝重定向，继续使用原取消信号。相同来源与账户轮换凭据后，后续轮次及冷重建仍可延续私有推理状态。来源、账户、模型或端点变化隔离旧状态。凭据刷新由登录来源负责。缺失、过期、格式错误和无法读取均返回有限公开错误，其他协议与模型仅由显式选择确定。
 
@@ -1234,7 +1236,7 @@ ChatGPT／Codex 会话请求通过 `session-id` 复用缓存路由。SDK 用本�
 
 Provider 设置保留四个手动协议族和自动发现的只读本机连接，连接事实只包含实际声明/模型连接及本机来源。用户格式以原 provider alias 生成稳定 SHA-256 connection ID，显示名独立存 provider.name；既有模型路由 ID 不变。全新用户实例采用不复用随机 alias，删除后同名重建也不会复活旧路由。Assembly格式第一次编辑时为组内模型保存 connectionId/providerLabel，新增连接使用随机64位十六进制身份，同地址可多实例。空声明仅做内存安全投影，未知/不安全声明可见只读，读取不迁移文件。可选 kind=upsert/remove 与 name 经现有 provider_settings.update 原意图链闭合校验，旧无kind操作仍为保存。删除核完整read-set、准确原连接与默认模型，移除该alias/模型及对应本地元数据，保留无关JSONC字节和Vault秘密；不自动重选默认、不撤销外部凭据。Desktop本机定时引用保护归Desktop owner，Service未读取桌面私有库。
 
-[Provider owner](src/model-providers.ts)声明五类准确协议、默认 endpoint 和必需凭据；OpenAI/DeepSeek 要求 key，compatible/Ollama 允许明确无 key。认证 `GET/POST /v1/config/user/providers` 复用 `configuration_management`，保存只接受原 Store/command/readSet 与闭合 Provider 操作，不接受路径、主体或 Workspace authority。用户范围连接按稳定 alias/connectionId 分组，旧 Assembly 未持久化身份时才沿 protocol/endpoint/credential reference 摘要分组；保留其他连接、模型 options、enabled 和无关注释。既有用户格式的新模型采用稳定 alias/name route ID（显式中立格式保留随机 ID）、默认 disabled；完整候选仍核默认模型有效性。手动名称不访问模型列表，留空只在这次显式保存调用该 endpoint 的 `/models`，严格 EOF/UTF8/结构与 2MiB 响应边界，完整保存超过512模型的目录。
+[Provider owner](src/model-providers.ts)声明五类准确协议、默认 endpoint 和必需凭据；OpenAI/DeepSeek 要求 key，compatible/Ollama 允许明确无 key。认证 `GET/POST /v1/config/user/providers` 复用 `configuration_management`，保存只接受原 Store/command/readSet 与闭合 Provider 操作，不接受路径、主体或 Workspace authority。用户范围连接按稳定 alias/connectionId 分组，旧 Assembly 未持久化身份时才沿 protocol/endpoint/credential reference 摘要分组；保留其他连接、模型 options、enabled 和无关注释。既有用户格式的新模型采用稳定 alias/name route ID（显式中立格式保留随机 ID）、默认 disabled；完整候选仍核默认模型有效性。手动名称不访问模型列表，留空只在这次显式保存调用该 endpoint 的 `/models`，严格 EOF/UTF8/结构与 2MiB 响应边界，完整保存超过512模型的目录。提供商更新省略协议时保留连接的原值。现有 OpenAI 连接显式改协议会在目录读取和凭据写入前被拒绝，Codex 仍为只读。DeepSeek、Ollama 和 compatible 接受两种显式协议，按实际选项封存与派发。
 
 [Responses 完整 wire](test/isolated/responses-loop.test.ts)沿真实 Client/Service/SQLite 验证三轮并行工具、精确 call ID 与输出配对、私有 encrypted reasoning 冷恢复和绑定隔离、人工批准及 unknown 零重放。已保存的工具 unknown 只交回下一 Model 解释，允许解释 Run 完成，但原工具状态继续为 unknown；热读和冷重开都不重复效果。新增合法名称与原命名空间工具碰撞后，真实 SQLite 冷历史按原 call ID 重新编码，只执行原内部工具，Inspector 仍不公开密文。失败尝试沿 Core 原资格继续。回归分别核对真实物理断流以 5 秒固定间隔跨过五次重连后恢复，重试期间的取消，以及纯文本 length 的封存续接。Model 重试用现有授权字段报告派发事实，并沿既有 `modelRetry` 返回实际次数与前驱。截断工具批次和失败 opaque state 不进入下一请求，已有成功工具不会因后继模型重试再次执行。这些都是本机模拟 Provider 证据，不代证真实账户或付费模型。
 

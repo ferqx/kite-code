@@ -3,6 +3,23 @@ import { createContext, type ReactNode, type Ref, useContext } from 'react';
 
 export const NativeSettingsDetailNavigation = createContext(false);
 
+/** Let the outgoing modal release its focus trap before returning to the underlying page. */
+export function focusSettingsOrigin(target: HTMLElement | null | undefined) {
+  if (!target) return;
+  queueMicrotask(() => {
+    if (!target.isConnected) return;
+    const active = target.ownerDocument.activeElement;
+    if (
+      !active?.isConnected ||
+      active === target.ownerDocument.body ||
+      active === target.closest('[role="dialog"]') ||
+      active.closest('.native-settings-back') ||
+      active === target
+    )
+      target.focus({ preventScroll: true });
+  });
+}
+
 type Heading = {
   title: string;
   description?: ReactNode;

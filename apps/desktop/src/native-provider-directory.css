@@ -1,0 +1,294 @@
+/* Local monochrome marks follow the theme. Brand colours never tint the card. */
+.kite-client .desktop-settings .provider-symbol {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  inline-size: var(--provider-mark-size, 23px);
+  block-size: var(--provider-mark-size, 23px);
+  color: var(--foreground);
+  background: var(--provider-icon, none) center / contain no-repeat;
+}
+.kite-client .desktop-settings .provider-symbol > svg {
+  inline-size: 100%;
+  block-size: 100%;
+}
+.provider-symbol:is(
+  .provider-symbol-openai,
+  .provider-symbol-ollama,
+  .provider-symbol-grok,
+  .provider-symbol-kimi,
+  .provider-symbol-mimo,
+  .provider-symbol-opencode
+)::before {
+  content: "";
+  inline-size: 100%;
+  block-size: 100%;
+  background: currentColor;
+  mask: var(--provider-mask) center / contain no-repeat;
+}
+.provider-symbol-openai {
+  --provider-mask: url("@lobehub/icons-static-svg/icons/openai.svg");
+}
+.provider-symbol-ollama {
+  --provider-mask: url("@lobehub/icons-static-svg/icons/ollama.svg");
+}
+.provider-symbol-kimi {
+  --provider-mask: url("@lobehub/icons-static-svg/icons/kimi.svg");
+}
+.provider-symbol-grok {
+  --provider-mask: url("@lobehub/icons-static-svg/icons/grok.svg");
+}
+.provider-symbol-opencode {
+  --provider-mask: url("@lobehub/icons-static-svg/icons/opencode.svg");
+}
+.provider-symbol-mimo {
+  --provider-mask: url("@lobehub/icons-static-svg/icons/xiaomimimo.svg");
+}
+.kite-client .desktop-settings .provider-symbol-mimo {
+  color: light-dark(#d84900, #ff853d);
+}
+.provider-symbol-deepseek {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/deepseek-color.svg");
+}
+.provider-symbol-glm {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/zhipu-color.svg");
+}
+.provider-symbol-ark {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/volcengine-color.svg");
+}
+.provider-symbol-bailian {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/qwen-color.svg");
+}
+.provider-symbol-minimax {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/minimax-color.svg");
+}
+.kite-client .desktop-settings .provider-symbol-codex {
+  color: var(--important-foreground);
+}
+.kite-client
+  .desktop-settings
+  .provider-symbol:is(.provider-symbol-compatible, .provider-symbol-models) {
+  color: var(--muted-foreground);
+}
+
+.kite-client .desktop-settings .provider-model-settings .settings-page-heading {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  margin-block-end: 17px;
+}
+.kite-client .desktop-settings .provider-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  color: var(--muted-foreground);
+}
+.kite-client .desktop-settings .provider-search > svg {
+  position: absolute;
+  inset-inline-start: 12px;
+  width: 16px;
+  height: 16px;
+  pointer-events: none;
+}
+.kite-client .desktop-settings .provider-search [data-slot="input"] {
+  width: 100%;
+  height: 36px;
+  padding-inline: 36px;
+  border: 1px solid var(--border);
+  background: transparent;
+  border-radius: 10px;
+  color: var(--foreground);
+  font-size: 13px;
+}
+.provider-search input[type="search"]::-webkit-search-cancel-button {
+  display: none;
+}
+.kite-client .desktop-settings .provider-search [data-slot="input"]::placeholder {
+  color: var(--muted-foreground);
+  opacity: 1;
+}
+.kite-client .desktop-settings .provider-search > button {
+  position: absolute;
+  inset-inline-end: 4px;
+  color: var(--muted-foreground);
+}
+.kite-client .desktop-settings .provider-directory .provider-section-heading {
+  margin: 24px 0 12px;
+  color: var(--foreground);
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 20px;
+}
+.kite-client .desktop-settings .provider-model-settings .provider-instance-list {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  border: 0;
+}
+.kite-client .desktop-settings .provider-model-settings .provider-instance-list:empty {
+  display: none;
+}
+.kite-client .desktop-settings .provider-model-settings .provider-instance {
+  position: relative;
+  display: block;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.kite-client .desktop-settings .provider-model-settings .connection-models-trigger {
+  --provider-mark-size: 30px;
+  display: grid;
+  grid-template:
+    "symbol name more" auto
+    "symbol count count" auto / auto minmax(0, 1fr) 16px;
+  justify-items: start;
+  align-content: center;
+  align-items: center;
+  gap: 6px 11px;
+  min-width: 0;
+  width: 100%;
+  height: 84px;
+  padding: 12px 13px;
+  background: transparent;
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  text-align: left;
+  box-shadow: none;
+}
+.kite-client .desktop-settings .provider-model-settings .connection-models-trigger:hover:enabled {
+  background: var(--control-hover);
+  border-color: var(--input);
+}
+.kite-client .desktop-settings .connection-models-trigger > .provider-symbol {
+  grid-area: symbol;
+}
+.kite-client .desktop-settings .provider-card-name {
+  grid-area: name;
+  overflow: hidden;
+  max-width: 100%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 15px;
+  font-weight: 550;
+  line-height: 21px;
+}
+.kite-client .desktop-settings .connection-models-count {
+  grid-area: count;
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+  line-height: 17px;
+  white-space: normal;
+}
+.kite-client .desktop-settings .connection-models-count .provider-status-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  background: var(--success);
+  opacity: 1;
+}
+.kite-client
+  .desktop-settings
+  .connection-models-count:is([data-status="只读"], [data-status="待配置"])
+  .provider-status-dot {
+  background: var(--attention-foreground);
+}
+.kite-client .desktop-settings .provider-instance .provider-more {
+  position: absolute;
+  inset-block-start: 11px;
+  inset-inline-end: 6px;
+  width: 30px;
+  height: 28px;
+  color: var(--muted-foreground);
+}
+.kite-client .desktop-settings .provider-more > svg {
+  width: 17px;
+  height: 17px;
+}
+.kite-client .desktop-settings .provider-more:is(:hover, [data-state="open"]) {
+  background: var(--control-hover);
+  color: var(--foreground);
+}
+.kite-client .desktop-settings .provider-action-menu .provider-remove-item {
+  color: var(--destructive);
+}
+.kite-client .desktop-settings .provider-other-models {
+  max-width: 236px;
+  margin-top: 12px;
+}
+.kite-client .desktop-settings .provider-directory section > .provider-section-heading {
+  margin-bottom: 5px;
+}
+.provider-available-list {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 38px;
+  padding: 0;
+  margin: 0;
+}
+.provider-available-list > li {
+  min-width: 0;
+  padding-block: 3px;
+  border-block-end: 1px solid var(--border);
+}
+.kite-client .desktop-settings .provider-directory .provider-suggestion {
+  display: grid;
+  width: 100%;
+  min-height: 44px;
+  height: auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  justify-items: start;
+  align-items: center;
+  gap: 14px;
+  padding-inline: 10px;
+  color: var(--foreground);
+  font-size: 14px;
+  font-weight: 450;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.kite-client .desktop-settings .provider-suggestion > svg {
+  width: 16px;
+  height: 16px;
+  color: var(--muted-foreground);
+}
+.kite-client .desktop-settings .provider-suggestion:hover:enabled {
+  background: var(--control-hover);
+}
+.kite-client .desktop-settings .provider-no-results {
+  margin: 32px 0;
+  color: var(--muted-foreground);
+  text-align: center;
+}
+
+@container provider-settings (max-width: 660px) {
+  .kite-client .desktop-settings .provider-model-settings .provider-instance-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .provider-available-list {
+    column-gap: 22px;
+  }
+}
+@container provider-settings (max-width: 448px) {
+  .kite-client .desktop-settings .provider-model-settings .provider-instance-list,
+  .provider-available-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .kite-client .desktop-settings .provider-other-models {
+    max-width: none;
+  }
+  .kite-client .desktop-settings .provider-model-settings .connection-models-trigger {
+    height: 74px;
+  }
+  .kite-client .desktop-settings .provider-instance .provider-more {
+    inset-block-start: 7px;
+  }
+}

@@ -573,6 +573,35 @@ function fixture(
   };
 }
 
+test('first send rejects a stale conversation effort excluded in this provider’s settings before creating a session', async () => {
+  const f = fixture();
+  try {
+    await f.ready();
+    const original = f.port.getModelSettings.bind(f.port);
+    f.port.getModelSettings = async (...args) => {
+      const view = await original(...args);
+      const connectionId = 'a'.repeat(64);
+      view.models[0]!.connectionId = connectionId;
+      view.providerEfforts = [{ connectionId, choices: ['low'] }];
+      return view;
+    };
+    expect(await f.caller.invoke(f.request)).toMatchObject({
+      phase: 'failed',
+      code: 'model_reasoning_effort_unsupported',
+    });
+    expect(f.counts()).toMatchObject({ creates: 0, starts: 0 });
+    expect(
+      await f.caller.invoke({
+        ...f.request,
+        intent: { ...f.request.intent, commandId: 'revised-effort', reasoningEffort: 'low' },
+      }),
+    ).toMatchObject({ phase: 'accepted' });
+    expect(f.counts()).toMatchObject({ creates: 1, starts: 1 });
+  } finally {
+    await f.close();
+  }
+});
+
 test('an ordinary first send starts independently of a previously observed worktree cleanup', async () => {
   const f = fixture(false, text, true);
   try {

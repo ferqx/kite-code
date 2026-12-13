@@ -615,9 +615,7 @@ export function registerSettingsTests() {
       const managerTrigger = f.host.querySelector<HTMLButtonElement>(
         '[aria-label="管理 其他模型 的模型"]',
       )!;
-      const manager = f.host.querySelector<HTMLElement>(
-        '[role="dialog"][aria-label="其他模型 的模型管理"]',
-      )!;
+      const manager = f.host.querySelector<HTMLElement>('aside[aria-label="其他模型 的模型管理"]')!;
       expect(manager).not.toBeNull();
       expect(manager.closest('.desktop-settings')).not.toBeNull();
       const search = manager.querySelector(
@@ -649,7 +647,11 @@ export function registerSettingsTests() {
         outside.click();
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
-      expect(f.host.querySelector('[aria-label="其他模型 的模型管理"]') === null).toBe(true);
+      expect(f.host.querySelector('[aria-label="其他模型 的模型管理"]')).not.toBeNull();
+      await act(async () =>
+        f.host.querySelector<HTMLButtonElement>('.native-settings-back')!.click(),
+      );
+      expect(f.host.querySelector('[aria-label="其他模型 的模型管理"]')).toBeNull();
       expect(f.host.querySelector('.desktop-settings-dialog')).toBe(dialog);
       expect(conversationReads()).toEqual(reads);
       expect(historyReads()).toHaveLength(before);
@@ -780,7 +782,7 @@ export function registerSettingsTests() {
       await f.click('放弃更改');
       expect(rail.querySelector('form')).toBeNull();
       expect(f.host.querySelector('.desktop-settings-dialog')).not.toBeNull();
-      expect(f.host.activeElement).toBe(origin);
+      expect(f.host.activeElement === origin).toBe(true);
       await f.click('新增提供商');
       expect(rail.querySelector<HTMLInputElement>('[aria-label="API key"]')!.value).toBe('');
       await editSecret('navigation-only-secret');

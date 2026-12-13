@@ -1,12 +1,13 @@
 import { expect, jest } from 'bun:test';
 import { JSDOM } from 'jsdom';
-import { act, useState } from 'react';
+import { act, useRef, useState } from 'react';
 import type {
   NativeBridge,
   NativeModelSettingsFacts,
   NativeModelSettingsSubmission,
   NativeRequest,
   NativeSelection,
+  NativeSettingsEditorControl,
 } from '../../../src/native-bridge';
 import type { NativeModelSettingsProps } from '../../../src/native-model-settings';
 import { prepareDesktopDom } from '../../native-page-dom.fixture';
@@ -112,16 +113,40 @@ function ManagedModels(props: NativeModelSettingsProps & { modelIds: readonly st
 }
 function ManagedModelDialog(props: NativeModelSettingsProps & { modelIds: readonly string[] }) {
   const [open, setOpen] = useState(true);
+  const [detail, setDetail] = useState(false);
+  const [panelHost, setPanelHost] = useState<HTMLDivElement | null>(null);
+  const editorControl = useRef<NativeSettingsEditorControl | null>(null);
   const state = useNativeModelSettings(props);
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="desktop-settings" aria-label="设置测试">
+      <DialogContent
+        className="desktop-settings"
+        aria-label="设置测试"
+        onEscapeKeyDown={(event) => {
+          if (editorControl.current) {
+            event.preventDefault();
+            editorControl.current.close();
+          }
+        }}
+      >
         <DialogTitle>设置</DialogTitle>
         <DialogDescription>提供商模型管理</DialogDescription>
         <div className="fixture-provider-card">
           <NativeDefaultModelSettings state={state} />
-          <NativeConnectionModels state={state} modelIds={props.modelIds} label="服务一" />
+          <NativeConnectionModels
+            state={state}
+            modelIds={props.modelIds}
+            label="服务一"
+            management={{
+              open: detail,
+              onOpenChange: setDetail,
+              panelHost,
+              editorControl,
+              mark: null,
+            }}
+          />
         </div>
+        <div ref={setPanelHost} />
         <button type="button" aria-label="外部设置按钮">
           其他设置
         </button>
