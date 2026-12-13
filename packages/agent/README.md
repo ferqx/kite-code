@@ -400,7 +400,7 @@ Runtime/Session 的 [串行资源 owner](src/execution/resources.ts)只保留仍
 
 同一回归另用真实串行资源锁核已批准完成调用在锁仍占用时接纳 steer、退出旧等待并重新请求审批，普通前台工具则保留原调用直至资源释放。已接纳的范围选项卡退休后只保原答案与接纳历史，其派生 grant 同事务撤销；参数相同的新调用也能正常重新授权，不能借旧卡取得批准。
 
-短模型输出的首个非空正文 delta 立即保存 partial，包含先前已有 reasoning 且距上次保存不足100ms的情况；后续增量仍按原100ms／32KiB条件合并，`firstOutput` 继续表示原首频道。否则在首字后网络暂停时，客户端可能一直只读到 reasoning 并显示思考状态。[真实 Runtime／SQLite 首正文回归](test/isolated/execution/model-content-progress.test.ts)在首字已被消费、没有 finish 和后续事件的准确暂停点，核实际 Message、`readModelOutput`、后续节流和最终完整正文；纯正文对照不重复保存首段。
+短模型输出的首个非空正文 delta 立即保存 partial，包含先前已有 reasoning 且距上次保存不足100ms的情况；后续增量按[共享保存条件](src/model-checkpoint.ts)合并。已保存前缀每增加 1024 个 UTF-16 码元，间隔从 100 ms 起增加 100 ms，最长 1 秒。收到新增内容时检查间隔，新增达到 32768 个码元立即保存，`firstOutput` 继续表示原首频道。否则在首字后网络暂停时，客户端可能一直只读到 reasoning 并显示思考状态。[真实 Runtime／SQLite 首正文回归](test/isolated/execution/model-content-progress.test.ts)在首字已被消费、没有 finish 和后续事件的准确暂停点，核实际 Message、`readModelOutput`、后续节流和最终完整正文；纯正文对照不重复保存首段。
 
 Runtime 公开 `listMessages/getView` 对已接收普通邮件只读验证原 Command、发送 Tool、接收 Run／selection 与 Artifact，沿 system 消息交付 `agentMessage` 来源和完整正文。物理占位及原模型低信任输入不改写；来源或正文损坏明确不可读。Native 在原接收轮次的处理过程中展示发送者与正文，不把内部占位当用户消息，也不新增分段或独立邮件气泡。实际证明和冷读回归由上述 Store owner 维护。
 
@@ -475,7 +475,7 @@ Store 的锁与事务见[存储 owner](src/storage/README.md)。[Runtime 实测]
 
 ## 终端只读展示来源
 
-[执行器](src/execution/index.ts)在原 100ms／32KiB 前缀保存节奏同时保存 small reasoning 和 content；失败保留实际前缀，未完整 Tool 参数仍不派发。optional reasoning 使用原 JSON message bytes，不改 DDL／format／备份合同，完整 reader 仍核原 scope／hash。Runtime 仅对实际压缩 Session 临时保存 preparing／summarizing／validating，公开 View 按原 active Run／Store投影，finally 清除；冷状态不造阶段。[真实 reasoning](test/isolated/model-output/live-reasoning.test.ts)及[压缩进度](test/isolated/context/compression-progress.test.ts)覆盖这两项来源。
+[执行器](src/execution/index.ts)按同一自适应节奏同时保存 small reasoning 和 content；失败保留实际前缀，未完整 Tool 参数仍不派发。optional reasoning 使用原 JSON message bytes，不改 DDL／format／备份合同，完整 reader 仍核原 scope／hash。Runtime 仅对实际压缩 Session 临时保存 preparing／summarizing／validating，公开 View 按原 active Run／Store投影，finally 清除；冷状态不造阶段。[真实 reasoning](test/isolated/model-output/live-reasoning.test.ts)及[压缩进度](test/isolated/context/compression-progress.test.ts)覆盖这两项来源。
 
 上下文的累计实际用量、最近请求实际输入与下一请求预算分别核对。普通回合结算时计算并保存可核实的估算，当前窗口未变时从该记录读取。实时重建复用封存输入的工具正文，核对原执行、不可变终态和消息来源。主／子 Loop 与 step 工具共用同一路径。Core 基线、完整累计 SQL、只读预测 API 与压缩交接归[上下文统计与预算](src/context-estimate.README.md)。
 

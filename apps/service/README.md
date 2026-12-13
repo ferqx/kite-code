@@ -37,7 +37,7 @@ Windows 配套 Node Service 另外持有已提交事件的回环只读宿主。�
 
 Run Worker 退出会取消所属模型和工具效果。由 Service 等待已派发效果结算并释放许可，故障沿原 Run 身份结算。工具内部交接只传循环决策字段，持久回执保留正文及来源。桌面主、子各有两个模型历史准备名额和各自的只读 WAL 队列，准备结束即释放许可，网络派发另走原模型槽。长流交还 Service 写入后，失败或停止时收尾提交已收到的尾段。 [Run Worker](../../packages/agent/src/run-loop-thread.ts) · [执行宿主](../../packages/agent/src/runtime.ts) · [流式提交](../../packages/agent/src/execution/index.ts)
 
-Windows 配套 Node Service 的普通、可搬移 SDK 模型连接把已封存请求交给独立 Worker。原 owner 完成授权与派发事务后，Worker 才可开始请求。内联部分正文通过专用端口提交到唯一 SQLite writer，每次复核原 Run、会话、执行和 owner，验证正文前缀与停止状态。Worker 开始网络请求前失败时可沿原 Provider 入口执行。开始后由原尝试处理错误，终态与工具执行仍由原 owner 结算。大正文归档、Codex OAuth、注入式传输、压缩、图片观察与原生搜索继续沿原效果路径。 [模型流宿主](src/desktop-model-host.ts) · [原模型执行](../../packages/agent/src/execution/index.ts)
+Windows 配套 Node Service 的普通、可搬移 SDK 模型连接把已封存请求交给独立 Worker。原 owner 完成授权与派发事务后，Worker 才可开始请求。内联部分正文与本地执行共用[保存条件](../../packages/agent/src/model-checkpoint.ts)，首段正文立即提交，后续按已保存长度合并，结束时提交剩余正文。检查点通过专用端口提交到唯一 SQLite writer，每次复核原 Run、会话、执行和 owner，验证正文前缀与停止状态。Worker 开始网络请求前失败时可沿原 Provider 入口执行。开始后由原尝试处理错误，终态与工具执行仍由原 owner 结算。大正文归档、Codex OAuth、注入式传输、压缩、图片观察与原生搜索继续沿原效果路径。 [模型流宿主](src/desktop-model-host.ts) · [原模型执行](../../packages/agent/src/execution/index.ts)
 
 Windows 配套 Run 的可选用量估算在终态之后生成。读取同一版本的估算请求共享后台工作。Service 核对快照并组装输入后，把纯分词及分类交给有界计算 Worker。压缩计算优先取得下一执行位置，统计取消或失败保留待估算事实，供后续读取或重启恢复。已准入请求的统计快照、分块索引和文件引用沿各自的只读队列核实。 [计算调度](src/context-projection-worker.ts) · [凭据事务及重放条件](../../packages/agent/src/storage/sqlite/turn-context-estimates.ts) · [设计剩余范围](../../docs/plans/2026-12-11-desktop-conversation-critical-path.md)
 

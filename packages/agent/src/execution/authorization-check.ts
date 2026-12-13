@@ -11,6 +11,7 @@ import type {
 import { semanticDigest } from '../json';
 import { bodyReference } from '../model-body';
 import { semanticDigestBytes } from '../model-body/digest';
+import { shouldCheckpointModel } from '../model-checkpoint';
 import { type ModelOutputReference, ModelOutputWriter } from '../model-output';
 import type { DispatchInput, PermissionControlRead, Store } from '../storage/port';
 import {
@@ -196,11 +197,11 @@ export async function runInternalModelCall(options: {
       if (event.type === 'text_delta') {
         if (event.text.length) firstOutput ??= 'content';
         content += event.text;
-        if (output) await output.text('text', event.text);
+        if (output) await output.delta('text', event.text);
       } else if (event.type === 'reasoning_delta') {
         if (event.text.length) firstOutput ??= 'reasoning';
         reasoning += event.text;
-        if (output) await output.text('reasoning', event.text);
+        if (output) await output.delta('reasoning', event.text);
       } else if (event.type === 'tool_call' || event.type === 'web_search') {
         throw new AgentError(
           permissionCheck ? 'authorization_check_output_invalid' : 'internal_model_output_invalid',
@@ -225,15 +226,14 @@ export async function runInternalModelCall(options: {
         await activateOutput();
       if (
         !output &&
-        ((savedLength === 0 && content.length + reasoning.length > 0) ||
-          content.length + reasoning.length - savedLength >= 32768 ||
-          Date.now() - savedAt >= 100)
+        shouldCheckpointModel(content.length + reasoning.length, savedLength, Date.now() - savedAt)
       ) {
         await partial();
         savedLength = content.length + reasoning.length;
         savedAt = Date.now();
       }
     }
+    await output?.flush();
     if (!finished) throw new AgentError('model_response_incomplete');
     signal.throwIfAborted();
     let assessment: { answer: AuthorizationCheckAnswer; evidence?: Json } | null = null;
@@ -314,6 +314,7 @@ export async function runInternalModelCall(options: {
       finishReason: 'stop',
     };
   } catch (error) {
+    if (!signal.aborted) await output?.flush().catch(() => {});
     const timedOut =
       (signal.reason instanceof AgentError &&
         signal.reason.code === 'authorization_check_timeout') ||

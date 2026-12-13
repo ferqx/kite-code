@@ -713,10 +713,21 @@ export function callExecution(this: SqliteOperations, method: string, args: unkn
             id,
           );
         else {
-          this.run('UPDATE message SET source_json=? WHERE id=?', canonicalJson(messageBody), id);
+          const encoded = canonicalJson(messageBody);
+          // An acknowledged checkpoint may be submitted again. Validate ownership,
+          // lane and head above, but don't create a new revision for identical bytes.
+          if (
+            prior.source_json === encoded &&
+            prior.status === 'incomplete' &&
+            !execution.cancel_requested &&
+            (execution.state === 'dispatching' || execution.state === 'running') &&
+            this.row('SELECT json FROM message_part WHERE message_id=?', id)?.json === encoded
+          )
+            return;
+          this.run('UPDATE message SET source_json=? WHERE id=?', encoded, id);
           this.run(
             'UPDATE message_part SET json=?,revision=revision+1 WHERE message_id=?',
-            canonicalJson(messageBody),
+            encoded,
             id,
           );
           this.event(String(execution.session_id), id, 'message.updated');

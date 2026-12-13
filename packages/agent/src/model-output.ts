@@ -110,6 +110,9 @@ export class ModelOutputWriter {
   private content = new Bytes();
   private reasoning = new Bytes();
   private calls = 0;
+  private pendingKind: 'text' | 'reasoning' = 'text';
+  private pending = '';
+  private lastTextAt = 0;
   constructor(
     privateScope: ModelOutputScope,
     publish: (value: Json) => Promise<ArtifactReference>,
@@ -159,9 +162,33 @@ export class ModelOutputWriter {
   async text(kind: 'text' | 'reasoning', text: string) {
     for (let offset = 0; offset < text.length; offset += 32768)
       await this.append({ kind, text: text.slice(offset, offset + 32768) });
+    if (text) this.lastTextAt = Date.now();
+  }
+  /** Never publish a separate Artifact and SQLite checkpoint for each token. */
+  async delta(kind: 'text' | 'reasoning', text: string) {
+    if (!text) return;
+    if (kind !== this.pendingKind) await this.flush();
+    this.pendingKind = kind;
+    const first = (kind === 'text' ? this.content : this.reasoning).total === 0n;
+    if (text.length >= 32768) {
+      await this.flush();
+      await this.text(kind, text);
+      return;
+    }
+    this.pending += text;
+    if (first || this.pending.length >= 32768 || Date.now() - this.lastTextAt >= 250)
+      await this.flush();
+  }
+  async flush() {
+    const text = this.pending;
+    if (!text) return;
+    // A failed publish may have committed. Never replay the same delta on error.
+    this.pending = '';
+    await this.text(this.pendingKind, text);
   }
   /** Opaque adapter state, never displayed as reasoning or used as authority. */
   async continuation(value: Json) {
+    await this.flush();
     const json = canonicalJson(value);
     let part = 0;
     for (let offset = 0; offset < json.length; offset += 32768)
@@ -173,6 +200,7 @@ export class ModelOutputWriter {
       });
   }
   async call(call: ToolCall) {
+    await this.flush();
     const json = canonicalJson(call as unknown as Json);
     let part = 0;
     const index = this.calls;
