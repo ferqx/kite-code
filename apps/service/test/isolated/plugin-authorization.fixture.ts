@@ -21,6 +21,7 @@ const tls = {
 };
 const calls: string[] = [];
 const launches: URL[] = [];
+const authorizationCode = 'fixture:opaque+value:with/slash=';
 let issuer = '';
 const remote = Bun.serve({
   hostname: '127.0.0.1',
@@ -38,6 +39,7 @@ const remote = Bun.serve({
     if (path.startsWith('/.well-known/oauth-authorization-server'))
       return Response.json({
         issuer: `${issuer}/mcp`,
+        authorization_response_iss_parameter_supported: true,
         authorization_endpoint: `${issuer}/oauth/v2/mcp/authorize`,
         token_endpoint: `${issuer}/token`,
         registration_endpoint: `${issuer}/dcr`,
@@ -84,7 +86,8 @@ const remote = Bun.serve({
     if (path === '/token') {
       const form = new URLSearchParams(await request.text());
       const launch = launches.at(-1)!;
-      assert.equal(form.get('code'), 'test-grant');
+      assert.equal(form.get('code'), authorizationCode);
+      assert.equal(form.has('iss'), false);
       assert.equal(form.get('redirect_uri'), launch.searchParams.get('redirect_uri'));
       assert.equal(
         createHash('sha256').update(form.get('code_verifier')!).digest('base64url'),
@@ -279,12 +282,13 @@ async function wait(commandId: string, phase: string, scope = feishu) {
     await Bun.sleep(20);
   }
 }
-function callback() {
+function callback(responseIssuer = `${issuer}/mcp`) {
   const launch = launches.at(-1)!;
   const url = new URL(launch.searchParams.get('redirect_uri')!);
   assert.equal(url.hostname, '127.0.0.1');
-  url.searchParams.set('code', 'test-grant');
+  url.searchParams.set('code', authorizationCode);
   url.searchParams.set('state', launch.searchParams.get('state')!);
+  url.searchParams.set('iss', responseIssuer);
   return fetch(url);
 }
 async function createProject(id: string, trusted: boolean) {
@@ -371,6 +375,16 @@ try {
   assert.equal((await status()).submission?.commandId, first.commandId);
   const cancelled = await request('cancel', { commandId: first.commandId });
   assert.equal(cancelled?.submission?.phase, 'cancelled');
+  const mismatched = await operation('login');
+  await wait(mismatched.commandId, 'pending');
+  const invalid = await callback(`${issuer}/mcp/`);
+  assert.equal(invalid.status, 400);
+  assert.equal(invalid.headers.get('cache-control'), 'no-store');
+  assert.ok(!(await invalid.text()).includes(authorizationCode));
+  const failed = await wait(mismatched.commandId, 'failed');
+  assert.equal(failed.error, 'mcp_oauth_issuer_mismatch');
+  assert.equal((await status()).credentialPresent, false);
+  assert.ok(!calls.includes('/token'));
   const second = await operation('login');
   await wait(second.commandId, 'pending');
   await createProject('untrusted', false);
@@ -406,7 +420,7 @@ try {
   }
   const stored = await operation('login');
   await wait(stored.commandId, 'completed');
-  assert.equal(launches.length, 2);
+  assert.equal(launches.length, 3);
   assert.equal(calls.filter((path) => path === '/token').length, 1);
   for (const id of ['alpha', 'beta']) {
     await createProject(id, true);
@@ -422,7 +436,7 @@ try {
       assert.equal(await ready(id, app), true);
     }
   }
-  assert.equal(launches.length, 2);
+  assert.equal(launches.length, 3);
   const revoke = await operation('revoke');
   assert.equal((await wait(revoke.commandId, 'completed')).revocationUnsupported, true);
   assert.equal((await status()).credentialPresent, true);

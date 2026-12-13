@@ -6,6 +6,7 @@ const authenticationFailures = new Set([
   'mcp_oauth_login_required',
   'mcp_oauth_reauth_required',
   'mcp_oauth_timeout',
+  'mcp_oauth_issuer_mismatch',
   'mcp_oauth_browser_unavailable',
 ]);
 const messages: Record<string, string> = {
@@ -75,6 +76,7 @@ const messages: Record<string, string> = {
   mcp_oauth_login_required: '此服务需要登录，请完成登录后再建立连接。',
   mcp_oauth_reauth_required: '登录已失效，请重新登录后再建立连接。',
   mcp_oauth_timeout: '登录已超时，请重新点击“登录”并在外部浏览器中完成授权。',
+  mcp_oauth_issuer_mismatch: '无法验证授权来源。请重新在外部浏览器中授权。',
   mcp_oauth_browser_unavailable: '无法打开外部浏览器。请检查系统默认浏览器设置后重试。',
   mcp_credential_store_locked: '系统凭据存储已锁定，请解锁后重试。',
   mcp_credential_store_unavailable: '系统凭据存储暂不可用，请恢复后重试。',

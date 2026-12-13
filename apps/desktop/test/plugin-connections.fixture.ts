@@ -128,6 +128,7 @@ export async function pluginConnectionsFixture(direct = false) {
     lookups: 0,
     canWrite: true,
     loginComplete: false,
+    issuerMismatch: false,
     supportsRevocation: true,
     vaultLocked: false,
     loginUnknown: false,
@@ -180,7 +181,15 @@ export async function pluginConnectionsFixture(direct = false) {
       } else {
         state.lookups++;
         if (value.phase === 'pending') {
-          if (state.loginComplete) {
+          if (state.issuerMismatch) {
+            value = {
+              operation: 'login',
+              commandId: value.commandId,
+              phase: 'failed',
+              browserOpened: true,
+              error: 'mcp_oauth_issuer_mismatch',
+            };
+          } else if (state.loginComplete) {
             loggedIn.add(id);
             value = {
               operation: 'login',

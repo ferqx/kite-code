@@ -53,7 +53,10 @@ test('explicit OAuth uses only the OS external URL handler and reports launch fa
 });
 
 const scope = { namespace: 'mcp.oauth' as const, ownerDigest: 'c'.repeat(64) };
-async function asFixture(ownedLauncher = false) {
+async function asFixture(
+  ownedLauncher = false,
+  metadata?: { issuer?: string; authorization_response_iss_parameter_supported?: unknown },
+) {
   const sockets = new Set<Socket>();
   const requests: { path: string; method: string; body: URLSearchParams }[] = [];
   const revokedTokens: string[] = [];
@@ -82,6 +85,7 @@ async function asFixture(ownedLauncher = false) {
       response.end(
         JSON.stringify({
           issuer: base,
+          ...metadata,
           authorization_endpoint: `${ownedLauncher ? base.replace('http:', 'https:') : base}/authorize`,
           token_endpoint: `${base}/token`,
           registration_endpoint: `${base}/register`,
@@ -698,6 +702,110 @@ test('actual OAuth callback after Source freshness drift rejects immediately and
     await f.close();
   }
 }, 10000);
+
+test('an exact response issuer works without prior advertisement and unrelated probes cannot claim the login', async () => {
+  const f = await asFixture();
+  const v = sessionOptions(f);
+  const issuer = new URL(f.url).origin;
+  v.options.openBrowser = async (url) => {
+    f.challenge(url.searchParams.get('code_challenge')!);
+    const reply = new URL(url.searchParams.get('redirect_uri')!);
+    reply.searchParams.set('code', 'owned-code');
+    reply.searchParams.set('state', url.searchParams.get('state')!);
+    reply.searchParams.set('iss', issuer);
+    for (const [key, value] of [
+      ['iss', issuer],
+      ['state', 'unknown'],
+      ['error', 'access_denied'],
+      ['extra', 'ignored'],
+    ] as const) {
+      const invalid = new URL(reply);
+      invalid.searchParams.append(key, value);
+      expect((await fetch(invalid)).status).toBe(400);
+    }
+    const unrelated = new URL(reply);
+    unrelated.searchParams.set('state', 'unrelated');
+    unrelated.searchParams.set('iss', 'https://unrelated.invalid');
+    expect((await fetch(unrelated)).status).toBe(400);
+    expect(f.requests.some((r) => r.path === '/token')).toBeFalse();
+    expect((await fetch(reply)).status).toBe(200);
+  };
+  try {
+    await createMcpOAuthSession(v.options).login();
+    expect(f.requests.filter((r) => r.path === '/token')).toHaveLength(1);
+  } finally {
+    v.controller.abort();
+    await f.close();
+  }
+});
+
+for (const [label, advertised, iss, denied] of [
+  ['required but missing', true, undefined, false],
+  ['empty', true, '', false],
+  ['unadvertised mismatch', false, 'https://other.invalid', false],
+  ['denial from a different issuer', true, 'https://other.invalid', true],
+  ['denial without required issuer', true, undefined, true],
+  ['verified denial', true, 'matching', true],
+] as const) {
+  test(`OAuth response issuer: ${label} settles without token exchange or publication`, async () => {
+    const f = await asFixture(false, {
+      authorization_response_iss_parameter_supported: advertised,
+    });
+    const v = sessionOptions(f);
+    let callback: URL | undefined;
+    let response: Promise<Response> | undefined;
+    v.options.openBrowser = async (url) => {
+      callback = new URL(url.searchParams.get('redirect_uri')!);
+      callback.searchParams.set('state', url.searchParams.get('state')!);
+      if (iss !== undefined)
+        callback.searchParams.set('iss', iss === 'matching' ? new URL(f.url).origin : iss);
+      if (denied) {
+        callback.searchParams.set('error', 'access_denied');
+        callback.searchParams.set('error_description', 'private provider detail');
+      } else callback.searchParams.set('code', 'owned-code');
+      response = fetch(callback);
+      await response;
+    };
+    try {
+      const verified = iss === 'matching';
+      await expect(createMcpOAuthSession(v.options).login()).rejects.toThrow(
+        verified ? 'mcp_oauth_cancelled' : 'mcp_oauth_issuer_mismatch',
+      );
+      const page = await response!;
+      expect(page.status).toBe(verified ? 200 : 400);
+      expect(page.headers.get('referrer-policy')).toBe('no-referrer');
+      expect(await page.text()).not.toMatch(/private provider detail|owned-code|other\.invalid/);
+      expect(f.requests.filter((r) => r.path === '/token')).toHaveLength(0);
+      expect(await v.vault.readOwned(scope)).toBeNull();
+      await callbackClosed(callback!);
+    } finally {
+      v.controller.abort();
+      await f.close();
+    }
+  });
+}
+
+test('invalid issuer metadata stops before registration, opening the browser or exchanging a code', async () => {
+  for (const metadata of [
+    { issuer: 'https://other.invalid' },
+    { issuer: 'not a URL' },
+    { authorization_response_iss_parameter_supported: 'true' },
+  ]) {
+    const f = await asFixture(false, metadata);
+    const v = sessionOptions(f);
+    try {
+      await expect(createMcpOAuthSession(v.options).login()).rejects.toThrow(
+        'mcp_oauth_discovery_failed',
+      );
+      expect(v.opened()).toBe(0);
+      expect(f.requests.every((r) => r.method === 'GET')).toBeTrue();
+      expect(await v.vault.readOwned(scope)).toBeNull();
+    } finally {
+      v.controller.abort();
+      await f.close();
+    }
+  }
+});
 
 test('browser access_denied settles only the original login, closes its listener and never publishes', async () => {
   const f = await asFixture();

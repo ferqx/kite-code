@@ -37,6 +37,7 @@ export const pluginAuthorizationError = z.enum([
   'mcp_oauth_scope_changed',
   'mcp_oauth_serial_unavailable',
   'mcp_oauth_timeout',
+  'mcp_oauth_issuer_mismatch',
   'mcp_oauth_browser_unavailable',
   'mcp_oauth_authorization_url_invalid',
   'mcp_oauth_discovery_failed',

@@ -28,6 +28,39 @@ export class McpOAuthSessionError extends McpCredentialError {
   }
 }
 
+// RFC 9207 binds a response to the issuer selected for this login. Keep the
+// original spelling: URL serialization can add a slash or remove a port.
+function callbackIssuer(
+  info: Awaited<ReturnType<typeof discoverOAuthServerInfo>>,
+  allowLoopbackForTests: boolean,
+) {
+  const metadata = info.authorizationServerMetadata;
+  if (!metadata) return { expected: undefined, required: false };
+  const { issuer } = metadata;
+  const supported =
+    'authorization_response_iss_parameter_supported' in metadata
+      ? metadata.authorization_response_iss_parameter_supported
+      : undefined;
+  const selected = info.resourceMetadata?.authorization_servers?.[0];
+  const url = URL.canParse(issuer) ? new URL(issuer) : undefined;
+  if (
+    !url ||
+    (url.protocol !== 'https:' &&
+      !(allowLoopbackForTests && url.protocol === 'http:' && url.hostname === '127.0.0.1')) ||
+    url.username ||
+    url.password ||
+    /[?#\s\\]/u.test(issuer) ||
+    (supported !== undefined && typeof supported !== 'boolean') ||
+    // Without resource metadata the SDK probes the server root with a trailing slash.
+    (selected !== undefined
+      ? issuer !== selected
+      : issuer !== String(info.authorizationServerUrl) &&
+        issuer !== new URL(info.authorizationServerUrl).origin)
+  )
+    throw new McpOAuthSessionError('mcp_oauth_discovery_failed');
+  return { expected: issuer, required: supported === true };
+}
+
 export interface McpOAuthSessionOptions {
   readonly vault: McpOAuthProviderOptions['vault'];
   readonly scope: McpOAuthProviderOptions['scope'];
@@ -167,6 +200,7 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
     let accept!: (code: string) => void;
     let reject!: (error: Error) => void;
     let claimed = false;
+    let issuer: ReturnType<typeof callbackIssuer> | undefined;
     const callback = new Promise<string>((resolve, fail) => {
       accept = resolve;
       reject = fail;
@@ -184,20 +218,23 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
       listener = await listenFetch({
         fetch(request) {
           const url = new URL(request.url);
+          const headers = {
+            'content-type': 'text/plain; charset=utf-8',
+            'cache-control': 'no-store',
+            'referrer-policy': 'no-referrer',
+          };
           const values = [...url.searchParams.keys()];
           const code = url.searchParams.get('code');
           const state = url.searchParams.get('state');
+          const iss = url.searchParams.get('iss');
           const denied = url.searchParams.get('error') === 'access_denied';
-          const denialKeys = ['state', 'error', 'error_description'];
+          const denialKeys = ['state', 'iss', 'error', 'error_description'];
           const validDenial =
             denied &&
-            values.length >= 2 &&
-            values.length <= denialKeys.length &&
             values.every((key) => denialKeys.includes(key)) &&
             (url.searchParams.get('error_description')?.length ?? 0) <= 8192;
           const validCode =
-            values.length === 2 &&
-            values.includes('code') &&
+            values.every((key) => key === 'code' || key === 'state' || key === 'iss') &&
             code &&
             code.length <= 8192 &&
             ![...code].some((character) => {
@@ -206,6 +243,7 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
             });
           if (
             claimed ||
+            !issuer ||
             flowSignal.aborted ||
             request.method !== 'GET' ||
             request.headers.get('host') !== `127.0.0.1:${listener?.port}` ||
@@ -216,20 +254,25 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
             !state ||
             state.length > 256
           )
-            return new Response('Invalid authorization callback.', { status: 400 });
+            return new Response('Invalid authorization callback.', { status: 400, headers });
           try {
             if (!provider?.verifyState(state))
-              return new Response('Invalid authorization callback.', { status: 400 });
+              return new Response('Invalid authorization callback.', { status: 400, headers });
             flowFresh();
           } catch {
             reject(new McpOAuthSessionError('mcp_oauth_scope_changed'));
-            return new Response('Authorization is no longer available.', { status: 409 });
+            return new Response('Authorization is no longer available.', { status: 409, headers });
           }
           claimed = true;
-          const headers = {
-            'content-type': 'text/plain; charset=utf-8',
-            'cache-control': 'no-store',
-          };
+          // Only a response carrying this login's state can end its wait. Check
+          // the decoded issuer before accepting a code or trusting a denial.
+          if (iss === null ? issuer.required : iss !== issuer.expected) {
+            reject(new McpOAuthSessionError('mcp_oauth_issuer_mismatch'));
+            return new Response('无法验证授权来源。请返回 Kite 重新授权。', {
+              status: 400,
+              headers,
+            });
+          }
           if (validDenial) {
             reject(new McpOAuthSessionError('mcp_oauth_cancelled'));
             return new Response('Authorization cancelled. You may close this page.', { headers });
@@ -249,6 +292,7 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
       flowFresh();
       // A cancelled explicit login must not publish newly discovered/registered material.
       const discovered = await metadata(provider, network, flowFresh, false);
+      issuer = callbackIssuer(discovered, options.network?.allowLoopbackForTests === true);
       let registeredClient: OAuthClientInformationMixed | undefined;
       let information = await provider.clientInformation();
       flowFresh();
