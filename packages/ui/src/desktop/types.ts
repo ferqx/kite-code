@@ -265,6 +265,8 @@ export interface Message {
   readonly toolSummaryCategory?: 'mcp' | 'skill';
   /** Host has a verified, dedicated results reader for this ordinary search tool. */
   readonly webSearchReceipt?: true;
+  /** An original, settled Native turn has verified page use. Display only. */
+  readonly browserPageReceipt?: true;
   /** Desktop tool-specific title, displayed only for a confirmed failure. */
   readonly failureTitle?: string;
   /** Host-verified batch page outcomes only, without addresses, bodies or action authority. */

@@ -493,6 +493,7 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
       changeTabsOpen(true);
     },
     props.tabsScopeKey ?? props.readingKey,
+    messages,
   );
   const conversation = (
     <SessionConversation

@@ -5,6 +5,8 @@ import { decodeNativeRequest } from '../electron/native-ipc';
 import { nativeLiveShellInputFact, nativeToolMessageFact } from '../electron/tool-message-fact';
 import { NativeToolMessages } from '../electron/tool-messages';
 import { desktopToolMessage, desktopToolPresentation } from '../src/native-tool-messages';
+import { desktopTranscript } from '../src/native-transcript';
+import type { NativeToolMessageFact } from '../src/tool-messages-bridge';
 import { registerAgentsTests } from './native-tool-messages/agents.cases';
 import { registerContextTests } from './native-tool-messages/context.cases';
 import { registerFilesTests } from './native-tool-messages/files.cases';
@@ -13,6 +15,85 @@ import { fixture } from './native-tool-messages/fixture';
 registerAgentsTests();
 registerFilesTests();
 registerContextTests();
+
+test('only a verified page operation can restore a browser card from a settled local turn', () => {
+  const f = fixture();
+  f.add('browser', 'succeeded', 'run', 'browser.execute');
+  const message = f.messages.get('browser')!;
+  const execution = f.executions.get('execution-browser')!;
+  const operation = {
+    definitionId: 'browser.open',
+    commandId: 'command',
+    executionId: 'operation',
+    outcome: 'succeeded',
+  };
+  const factFor = (
+    operations: (typeof operation)[],
+    definitionId = 'browser.execute',
+    outcome: 'succeeded' | 'failed' = 'succeeded',
+  ) =>
+    nativeToolMessageFact({
+      execution: {
+        ...execution,
+        definitionId,
+        status: outcome,
+        result: { outcome, content: message.content, details: { operations } },
+      },
+      message,
+      messages: f.messages.values(),
+      sessionId: 's',
+    })!;
+  const project = (fact: NativeToolMessageFact, active = false, storeId = 'store') =>
+    desktopTranscript({
+      storeId,
+      sessionId: 's',
+      messages: [message],
+      tools: [fact],
+      runs: [
+        {
+          id: 'run',
+          sessionId: 's',
+          originStoreId: 'store',
+          status: active ? 'running' : 'completed',
+          isActive: active,
+          createdAt: 1,
+          finishedAt: active ? null : 2,
+          reason: null,
+        },
+      ],
+      traceTurns: true,
+    }).messages.find((item) => item.id === message.id)?.browserPageReceipt;
+  const fact = factFor([operation]);
+  expect(project(fact)).toBe(true);
+  expect(project({ ...fact, authorization: { dispatched: false } })).toBeUndefined();
+  expect(project(fact, true)).toBeUndefined();
+  expect(project(fact, false, 'other-store')).toBeUndefined();
+  expect(project({ ...fact, executionId: 'other-execution' })).toBeUndefined();
+  expect(project(factFor([]))).toBeUndefined();
+  expect(project(factFor([], 'browser.structured.tabs'))).toBeUndefined();
+  expect(project(factFor([{ ...operation, outcome: 'failed' }]))).toBeUndefined();
+  expect(project(factFor([{ ...operation, executionId: '' }]))).toBeUndefined();
+  expect(
+    project(factFor([{ ...operation, definitionId: 'browser.code_session' }])),
+  ).toBeUndefined();
+  expect(factFor([operation], 'files.read').browserPageReceipt).toBeUndefined();
+  const deferred = { ...factFor([]), deferredReceipt: true as const };
+  expect(project(deferred)).toBeUndefined();
+  expect(project({ ...deferred, definitionId: 'browser.structured.tabs' })).toBeUndefined();
+  expect(project({ ...deferred, definitionId: 'browser.structured.navigate' })).toBe(true);
+  expect(
+    project({ ...deferred, definitionId: 'browser.structured.navigate', definitionVersion: '2' }),
+  ).toBeUndefined();
+  expect(
+    project({ ...deferred, definitionId: 'browser.structured.navigate', status: 'failed' }),
+  ).toBeUndefined();
+  const partial = factFor(
+    [operation, { ...operation, definitionId: 'browser.click', outcome: 'failed' }],
+    'browser.execute',
+    'failed',
+  );
+  expect(project(partial)).toBe(true);
+});
 
 test('large Shell input belongs to the exact saved Tool even before Model history completes; visible conflicts remain disqualifying', async () => {
   const f = fixture();

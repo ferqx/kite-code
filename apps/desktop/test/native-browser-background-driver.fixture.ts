@@ -626,12 +626,27 @@ try {
   const rows = turn.locator('.conversation-trace:visible, .browser-task, .agent-turn-final');
   await rows.filter({ hasText: '行程备注.txt' }).waitFor();
   const order = await rows.allTextContents();
-  assert.equal(order.length, 4);
+  assert.equal(order.length, 5);
   assert.equal(order[0], '读取了文件');
   assert.ok(order[1]?.startsWith('已使用浏览器'));
-  assert.ok(order[2]?.includes('行程备注.txt'));
-  assert.ok(order[3]?.includes('BACKGROUND MARKER COMPLETE'));
+  assert.equal(order[2], '已思考');
+  assert.ok(order[3]?.includes('行程备注.txt'));
+  assert.ok(order[4]?.includes('BACKGROUND MARKER COMPLETE'));
+  const thoughtGroup = rows.nth(2);
+  const thoughtToggle = thoughtGroup.locator(':scope > .conversation-trace-trigger');
+  assert.equal(await thoughtToggle.getAttribute('aria-expanded'), 'false');
   await turn.screenshot({ path: join(root, 'tool-order.png'), scale: 'css' });
+  const checkThoughts = async () => {
+    if ((await thoughtToggle.getAttribute('aria-expanded')) !== 'true') await thoughtToggle.click();
+    const thoughts = thoughtGroup.locator('.conversation-reasoning');
+    await thoughts.nth(2).waitFor();
+    assert.equal(await thoughts.count(), 3);
+    assert.equal(await thoughtGroup.locator('.browser-task').count(), 0);
+    assert.equal(await turn.getByText('已使用浏览器', { exact: true }).count(), 1);
+    await thoughtToggle.click();
+    await thoughts.last().waitFor({ state: 'hidden' });
+  };
+  await checkThoughts();
   phase('tool_order_verified');
   const lastImage = await preview.getAttribute('src');
   await card.click();
@@ -653,6 +668,12 @@ try {
   assert.equal(await observePage(), null);
   assert.equal((await facts()).effects.length, 1);
   phase('closed_page_record_retained');
+  // The development renderer can restart on a different origin. Exercise
+  // receipt-only recovery without a previous window's display markers.
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage))
+      if (key.startsWith('kite.browserCards:')) localStorage.removeItem(key);
+  });
   await page.reload();
   // A new renderer has its own generation. Check selection by its own
   // heading and the exact saved reply, without reusing the old IPC scope.
@@ -664,6 +685,11 @@ try {
   assert.equal(await card.isDisabled(), true);
   assert.equal(await card.getAttribute('data-state'), 'completed');
   assert.equal(await preview.count(), 0);
+  if ((await summary.getAttribute('aria-expanded')) !== 'true') await summary.click();
+  await rows.filter({ hasText: '行程备注.txt' }).waitFor();
+  assert.equal(await rows.count(), 5);
+  await checkThoughts();
+  await turn.screenshot({ path: join(root, 'tool-order-reloaded.png'), scale: 'css' });
   assert.equal(await observePage(), null);
   assert.equal(await dock.getAttribute('aria-expanded'), 'false');
   assert.deepEqual((await facts()).requests, terminal.requests);

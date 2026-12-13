@@ -64,7 +64,11 @@ async function main() {
   const later = new Promise<void>((resolve) => {
     release = resolve;
   });
-  const response = (delta: Record<string, unknown>, reason: 'tool_calls' | 'stop') => {
+  const response = (
+    delta: Record<string, unknown>,
+    reason: 'tool_calls' | 'stop',
+    thought?: string,
+  ) => {
     const frame = (value: Record<string, unknown>, finish: string | null) =>
       `data: ${JSON.stringify({
         id: 'owned-browser-acceptance',
@@ -72,7 +76,8 @@ async function main() {
         model: 'fixture',
         choices: [{ index: 0, delta: value, finish_reason: finish }],
       })}\n\n`;
-    return new Response(`${frame(delta, null)}${frame({}, reason)}data: [DONE]\n\n`, {
+    const preceding = thought ? frame({ reasoning_content: thought }, null) : '';
+    return new Response(`${preceding}${frame(delta, null)}${frame({}, reason)}data: [DONE]\n\n`, {
       headers: { 'content-type': 'text/event-stream' },
     });
   };
@@ -89,6 +94,7 @@ async function main() {
         ],
       },
       'tool_calls',
+      index >= 2 && index <= 4 ? `测试步骤 ${index - 1}` : undefined,
     );
   let showRoute!: () => void;
   const routeRequested = new Promise<void>((resolve) => {

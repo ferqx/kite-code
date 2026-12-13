@@ -115,6 +115,8 @@ export type NativeToolMessageFact = Pick<
   executionId: string;
   /** Exact placement and tool kind are readable. The full receipt is read on demand. */
   deferredReceipt?: true;
+  /** The saved browser execution used a page. No URL, preview or handle. */
+  browserPageReceipt?: true;
   /** Allowlisted action or timeout from the original execution, for the failure title. */
   failureOperation?: string;
   planReadFile?: true;

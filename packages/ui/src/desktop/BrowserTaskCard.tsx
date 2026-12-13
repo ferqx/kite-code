@@ -29,6 +29,7 @@ export function useBrowserTasks(
   enabled: boolean,
   reveal: () => void,
   scope: string | undefined,
+  messages: readonly Message[],
 ) {
   const current = useRef({ model, enabled, reveal });
   current.current = { model, enabled, reveal };
@@ -59,7 +60,20 @@ export function useBrowserTasks(
         open: enabled ? open : undefined,
       });
     }
-    for (const turnId of records.turns) {
+    // A renderer can start with a new storage origin. Verified saved steps
+    // restore the card even if this window never displayed its live page.
+    const turns = new Set(records.turns);
+    for (const message of messages) {
+      if (
+        message.browserPageReceipt &&
+        message.turnId &&
+        message.role === 'tool' &&
+        message.toolName === 'browser_execute' &&
+        !message.presentationOwner
+      )
+        turns.add(message.turnId);
+    }
+    for (const turnId of turns) {
       if (pages.has(turnId)) continue;
       pages.set(turnId, {
         title: '网页记录',
@@ -70,7 +84,7 @@ export function useBrowserTasks(
       });
     }
     return pages;
-  }, [tabs, enabled, records, missingPage]);
+  }, [tabs, enabled, records, missingPage, messages]);
 }
 
 const browserName = '内置浏览器';

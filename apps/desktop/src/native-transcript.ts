@@ -569,6 +569,19 @@ function foldShellPages(
   return hidden;
 }
 
+function hasSavedBrowserPage(fact: NativeToolMessageFact) {
+  if (fact.authorization?.dispatched === false) return false;
+  if (fact.browserPageReceipt) return true;
+  // A large receipt may initially carry only the verified tool kind and
+  // outcome. A script or tab listing can succeed without acquiring a page.
+  return (
+    fact.deferredReceipt &&
+    fact.status === 'succeeded' &&
+    fact.definitionId.startsWith('browser.structured.') &&
+    fact.definitionId !== 'browser.structured.tabs'
+  );
+}
+
 export function desktopTranscript({
   messages: history,
   runs,
@@ -1082,6 +1095,15 @@ export function desktopTranscript({
     }
     const result: DesktopMessage = {
       ...(factMessage ?? model),
+      ...(factMessage?.toolName === 'browser_execute' &&
+      fact &&
+      hasSavedBrowserPage(fact) &&
+      localRunId &&
+      run &&
+      !run.isActive &&
+      ['completed', 'failed', 'cancelled', 'interrupted'].includes(run.status)
+        ? { browserPageReceipt: true as const }
+        : {}),
       ...(manualCompression && compressionTitle
         ? {
             title: compressionFailure

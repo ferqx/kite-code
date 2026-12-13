@@ -20,7 +20,7 @@ import { GeneratedImageSwitcher } from '../GeneratedImageSwitcher';
 import { cn } from '../lib/utils';
 import { mcpLoginTraceOutcome } from '../mcp-login-presentation';
 import { completedToolActions, ToolActivity, toolTraceTitle } from '../ToolActivity';
-import { approvalLabel, completedBrowserTrace, usedBrowserLabel } from '../tool-activity-labels';
+import { completedBrowserTrace, usedBrowserLabel } from '../tool-activity-labels';
 import type { Message } from '../types';
 import {
   AgentMailNotice,
@@ -964,10 +964,11 @@ export function useConversationProjection(
         const hasBrowserTask = browserTasks.has(entry.turnId);
         const actions = browserSteps.get(entry.turnId) ?? [];
         const firstAction = actions.find((step) => visible.has(step));
-        // Each browser action breaks the surrounding trace. Only the first one
-        // renders the shared card, even as later actions update its preview.
+        // The card separates the traces on its two sides. Later actions update
+        // that card without interrupting consecutive visible reasoning steps.
         type Block = Message[] | { browser: Message | undefined; showCard: boolean };
         const blocks: Block[] = [];
+        let browserUpdate: Message | undefined;
         for (const group of processGroups) {
           const message = group[0]!;
           if (
@@ -977,17 +978,34 @@ export function useConversationProjection(
             message.toolName === 'browser_execute' &&
             !message.presentationOwner
           ) {
-            // Revalidating a completed receipt does not insert another tool
-            // row. Decisions, errors and recovery keep their own positions.
+            // An action belongs to the card even while waiting for dispatch.
+            // Decisions, errors and recovery keep their own positions.
             const ordinary =
-              !approvalLabel(message) &&
+              !message.approval &&
               !message.toolStopping &&
-              message.dispatchCommitted !== false &&
               !message.decisionRefresh &&
-              (message.status === 'completed' || message.status === 'running');
+              (message.status === 'queued' ||
+                message.status === 'running' ||
+                (message.status === 'completed' && message.dispatchCommitted !== false));
+            if (ordinary && message !== firstAction) {
+              browserUpdate = message;
+              continue;
+            }
+            browserUpdate = undefined;
             if (!ordinary && !message.tracePending) blocks.push(group);
             blocks.push({ browser: message, showCard: message === firstAction });
             continue;
+          }
+          if (browserUpdate) {
+            if (message.tracePending) continue;
+            const prior = blocks.at(-1);
+            if (
+              message.role !== 'thinking' ||
+              !Array.isArray(prior) ||
+              prior.at(-1)?.role !== 'thinking'
+            )
+              blocks.push({ browser: browserUpdate, showCard: false });
+            browserUpdate = undefined;
           }
           const previous = blocks.at(-1);
           if (
@@ -1002,6 +1020,8 @@ export function useConversationProjection(
             previous.push(...group);
           else if (!message.tracePending) blocks.push([...group]);
         }
+        // A trailing browser action ends the active thinking indicator.
+        if (browserUpdate) blocks.push({ browser: browserUpdate, showCard: false });
         // The native page can be reported before the first tool row arrives.
         if (hasBrowserTask && !firstAction && lastTurnEntry)
           blocks.push({ browser: undefined, showCard: true });

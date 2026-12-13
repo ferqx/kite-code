@@ -46,6 +46,39 @@ const object = (value: unknown): Record<string, unknown> | undefined =>
     ? (value as Record<string, unknown>)
     : undefined;
 
+// A script can run without a page, and a tab listing can succeed with no
+// tabs. Use the host's operation receipts, never model output or a URL.
+const pageOperations = new Set([
+  'browser.open',
+  'browser.navigate',
+  'browser.snapshot',
+  'browser.image',
+  'browser.click',
+  'browser.fill',
+  'browser.scroll',
+  'browser.control',
+]);
+
+function usedBrowserPage(execution: Execution, details: Record<string, unknown> | undefined) {
+  if (
+    execution.definitionVersion !== '1' ||
+    (execution.definitionId !== 'browser.execute' &&
+      !execution.definitionId.startsWith('browser.structured.')) ||
+    !Array.isArray(details?.operations)
+  )
+    return false;
+  return details.operations.some((item) => {
+    const operation = object(item);
+    return (
+      operation?.outcome === 'succeeded' &&
+      typeof operation.executionId === 'string' &&
+      !!operation.executionId &&
+      typeof operation.definitionId === 'string' &&
+      pageOperations.has(operation.definitionId)
+    );
+  });
+}
+
 export function nativePlanWriteFile(execution: Execution) {
   const receipt = object(execution.result);
   const path = object(receipt?.details)?.filePath;
@@ -1473,6 +1506,7 @@ export function nativeToolMessageFact({
     definitionVersion: execution.definitionVersion,
     status: execution.status,
     resultRevision: execution.resultRevision,
+    ...(usedBrowserPage(execution, details) ? { browserPageReceipt: true } : {}),
     ...(planReadFile ? { planReadFile: true } : {}),
     ...(planWriteTarget ? { planWriteFile: true } : {}),
     ...(planReviewSkipped ? { planReviewSkipped: true } : {}),

@@ -38,7 +38,7 @@
 
 普通 Native 的网页操作沿用「浏览面板」。[会话面板](../src/desktop/session-panel-props.tsx)把已核实的页面状态交给普通 [NativePane](../src/native-browser-pane.tsx)，不挂载 Agent 菜单或注释编辑器。结束本轮使用会话停止。主动释放网页后仍能输出最终回复，不能以浏览器 Job 结束推断整轮已停止。执行归属见 [Browser owner](../../../packages/agent/src/tools/browser/README.md)。
 
-[任务发现](../src/agent-browser-presentation.ts)只接受当前已核实 Store／Session 的活动 Job，通知用于刷新标签清单。任务首次取得可显示的网页后，[会话投影](../../../packages/ui/src/desktop/conversation/use-conversation-projection.tsx)在首次调用处显示一张独立卡片，每次浏览器操作分开前后的工具分组。切回已缓存的会话时先显示原预览，待当前选择确认后再恢复点击和读取。点卡片可恢复同轮移到后台的页面。所有原页关闭后，已经出现的卡片随同轮工具记录保留，只能查看。卡片绑定、可交互阶段与验证范围见[后台网页与会话卡片](browser.md#后台网页与会话卡片)。首次导航期间选中的网页仍等文档就绪和原生首帧。切换标签、离开会话或收起侧栏沿当前布局撤销流程。
+[任务发现](../src/agent-browser-presentation.ts)只接受当前已核实 Store／Session 的活动 Job，通知用于刷新标签清单。任务首次取得可显示的网页后，[会话投影](../../../packages/ui/src/desktop/conversation/use-conversation-projection.tsx)在首次调用处显示一张独立卡片。连续思考之间如果只有更新卡片的浏览器调用，卡片下方使用同一条可收展的思维链。工具组、图片组与需处理的失败信息保留各自的位置。切回已缓存的会话时先显示原预览，待当前选择确认后再恢复点击和读取。点卡片可恢复同轮移到后台的页面。所有原页关闭后，卡片随同轮工具记录保留，只能查看。重启后，[会话映射](../src/native-transcript.ts)从已结束的本轮浏览器执行记录恢复卡片，不依赖原窗口的缓存。卡片绑定、可交互阶段与验证范围见[后台网页与会话卡片](browser.md#后台网页与会话卡片)。首次导航期间选中的网页仍等文档就绪和原生首帧。切换标签、离开会话或收起侧栏沿当前布局撤销流程。
 
 旧独立面板的[注释面板](../src/agent-browser-panel.tsx)在自身确认可见后，才使用工具栏共享的当前浏览器状态请求首次冻结。这样可在工具栏已经读到新鲜状态、注释面板稍后进入可见区时完成原请求。历史注释仍需重新选取画面才能在冷开后发送。
 
