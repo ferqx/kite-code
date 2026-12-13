@@ -89,8 +89,12 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     throw Error('native_request_too_large');
   const input = record(value),
     method = input.method;
-  const skillCatalogueRevision =
-    method === 'settings.skills.document' || method === 'settings.skills.setEnabled';
+  // These operations validate their own string revisions before the shared integer checks.
+  const stringRevision =
+    method === 'settings.skills.document' ||
+    method === 'settings.skills.setEnabled' ||
+    method === 'webSearch.settings.save' ||
+    method === 'webSearch.settings.test';
   if (
     method === 'session.markRead' &&
     (typeof input.runId !== 'string' ||
@@ -898,7 +902,7 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
       method !== 'interaction.answer' &&
       method !== 'grants.read' &&
       method !== 'background.child.open' &&
-      !(skillCatalogueRevision && key === 'revision') &&
+      !(stringRevision && key === 'revision') &&
       fields[method as NativeRequest['method']].includes(key) &&
       (!Number.isSafeInteger(input[key]) || Number(input[key]) < 0)
     )

@@ -1,9 +1,14 @@
 import { expect, test } from 'bun:test';
 import { runInNewContext } from 'node:vm';
 import { type AgentClient, ClientError } from '@kite-ai/client';
+import { decodeNativeRequest } from '../electron/native-ipc';
 import { readVisitedIcon, VisitedSiteIcons } from '../electron/visited-site-icons';
 import { NativeWebSearch, projectSearchEvidence } from '../electron/web-search';
 import { validateSearchOperation } from '../electron/web-search-ipc';
+import {
+  type NativeSearchRequest,
+  nativeSearchSettingsPort,
+} from '../src/native-web-search-bridge';
 
 const scope = { generation: 2, selection: 4, storeId: 's', sessionId: 'a', readOnly: false };
 const base = { expectedStoreId: 's', generation: 2 };
@@ -137,6 +142,109 @@ test('host projects only derived status and public label; no lookup, account inf
   flags.status = 'unavailable';
   expect((await f.read()).derivedDeepSeek).toEqual({ status: 'unavailable' });
   expect(f.state()).toMatchObject({ probes: 0, saves: 0, lookups: 0 });
+});
+test('desktop IPC carries the observed search revision from read through manual save, re-read and automatic selection', async () => {
+  const f = make();
+  const data = await f.api.getWebSearchSettings();
+  const id = `bind-${'c'.repeat(64)}`;
+  f.api.getWebSearchSettings = async () => ({
+    ...data,
+    webSearch:
+      (f.state().savedInput.webSearch as typeof data.webSearch | undefined) ?? data.webSearch,
+    searchProviders: [],
+    bindingChoices: [{ id, name: 'deepseek' }],
+  });
+  const port = nativeSearchSettingsPort(
+    {
+      async request(input) {
+        const request = decodeNativeRequest(input);
+        if (
+          request.method !== 'webSearch.settings.read' &&
+          request.method !== 'webSearch.settings.save'
+        )
+          throw Error('unexpected_search_request');
+        return f.host.invoke(request);
+      },
+    },
+    base,
+  );
+  const original = await port.read();
+  const manual = { mode: 'provider' as const, providerId: id, providers: [] };
+  const selected = await port.save(original.revision, manual, []);
+  expect(selected.draft).toEqual(manual);
+  expect(selected.revision).not.toBe(original.revision);
+  await expect(port.save(original.revision, manual, [])).rejects.toMatchObject({
+    code: 'configuration_changed',
+  });
+  const reopened = await port.read();
+  expect(reopened.draft).toEqual(manual);
+  const automatic = { mode: 'auto' as const, providers: [] };
+  expect((await port.save(reopened.revision, automatic, [])).draft).toEqual(automatic);
+  expect(f.state()).toMatchObject({ saves: 2, probes: 0 });
+});
+test('search revisions remain bounded strings and other numeric revisions are still checked', async () => {
+  const revision = (await make().read()).revision;
+  const requests: NativeSearchRequest[] = [
+    {
+      ...base,
+      method: 'webSearch.settings.save',
+      revision,
+      draft: { mode: 'auto', providers: [] },
+    },
+    { ...base, method: 'webSearch.settings.test', revision, sessionId: 'a' },
+  ];
+  for (const input of requests) {
+    expect(decodeNativeRequest(input)).toEqual(input);
+    for (const invalid of [undefined, 0, -1, null, '', 'bad revision', 'x'.repeat(129)]) {
+      expect(() => decodeNativeRequest({ ...input, revision: invalid })).toThrow(
+        'invalid_native_request',
+      );
+    }
+  }
+  const attachments = {
+    method: 'input.attachments.write' as const,
+    generation: 2,
+    sessionId: 'a',
+    revision: 0,
+    attachments: [],
+  };
+  expect(decodeNativeRequest(attachments)).toEqual(attachments);
+  expect(() => decodeNativeRequest({ ...attachments, revision })).toThrow('invalid_native_request');
+});
+test('the provider picker submits just one observed binding and rejects an arbitrary or stale selection', async () => {
+  const f = make();
+  const data = await f.api.getWebSearchSettings();
+  const id = `bind-${'a'.repeat(64)}`;
+  f.api.getWebSearchSettings = async () => ({
+    ...data,
+    eligibleConnections: [],
+    searchProviders: [],
+    bindingChoices: [{ id, name: 'Company', model: 'gpt-5', secret: 'hidden' }],
+  });
+  const view = await f.read();
+  expect(view.bindingChoices).toEqual([{ id, name: 'Company' }]);
+  const req = {
+    ...base,
+    method: 'webSearch.settings.save' as const,
+    revision: view.revision,
+    draft: { mode: 'provider' as const, providerId: id, providers: [] },
+  };
+  expect(() => validateSearchOperation(req.method, req)).not.toThrow();
+  expect(() =>
+    validateSearchOperation(req.method, { ...req, draft: { ...req.draft, providerId: 'legacy' } }),
+  ).toThrow();
+  await expect(
+    f.host.invoke({ ...req, draft: { ...req.draft, providerId: `bind-${'b'.repeat(64)}` } }),
+  ).rejects.toMatchObject({ code: 'configuration_changed' });
+  expect(f.state().saves).toBe(0);
+  await f.host.invoke(req);
+  expect(f.state().savedInput).toMatchObject({
+    webSearch: { mode: 'provider', providerId: id },
+    searchProviders: [],
+  });
+  expect(f.state().savedInput).not.toHaveProperty('credential');
+  await expect(f.host.invoke(req)).rejects.toMatchObject({ code: 'configuration_changed' });
+  expect(f.state()).toMatchObject({ saves: 1, probes: 0 });
 });
 test('read and save never probe; host masks vault refs, reuses only the exact service binding and discards raw secrets', async () => {
   const f = make(),

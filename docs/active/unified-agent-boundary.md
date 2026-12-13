@@ -633,7 +633,9 @@ Desktop Main在应用存续期内触发本地定时任务，调度元数据属de
 
 ### 显式模型协议与私有 continuation
 
-Web Search 的原生搜索由现有模型请求执行，普通搜索沿 Tool 审批链执行；一次请求绑定一个已获准的账户和路线。可以证明发送前未派发时才沿原规则重试，已交给服务端但结果未确认的查询不会自动改用其他提供商或在重开时补发。富证据使用原 Execution 的 Artifact 权限，`web_search_evidence` 读取重新核主体、Session 与 Store；公开 ModelOutput 和 Trajectory 使用原合同。各项 SDK、SQLite、Service、客户端与真实账户验收分别见 [Web Search 流程](../development/flows/web-queries.md)。新 Responses Run 的普通搜索绑定已选模型连接，独立搜索请求只带查询及既有搜索指令。Chat Completions 的普通搜索基于用户已有的官方 DeepSeek 模型连接选择，绑定原账户来源和凭据引用。旧独立搜索配置不提供新派发权限。
+Web Search 的原生搜索由现有模型请求执行，普通搜索沿 Tool 审批链执行。一次请求绑定一个已获准的账户和路线。可以证明发送前未派发时才沿原规则重试，已交给服务端但结果未确认的查询不会自动改用其他提供商或在重开时补发。富证据使用原 Execution 的 Artifact 权限，`web_search_evidence` 读取重新核主体、Session 与 Store。公开 ModelOutput 和 Trajectory 使用原合同。各项 SDK、SQLite、Service、客户端与真实账户验收分别见 [Web Search 流程](../development/flows/web-queries.md)。
+
+自动模式优先将已选用户模型连接匹配到固定的官方搜索接口，复用同一账户，独立请求只提交查询和检索参数。无匹配时，Responses 沿用已选模型连接的服务端搜索，Chat Completions 沿用用户已有的官方 DeepSeek 备用搜索。用户可通过 `web_search_settings` 手动绑定 Service 列出的独立搜索连接。手动模式只开放普通搜索，不同时声明模型内搜索。Service 核对原账户来源、凭据引用和配置修订，连接失效时不自动替换。模型、项目、子任务和旧独立搜索配置均不能指定新的付费账户。[Service 配置](../../apps/service/README.md#网页搜索与模型配置)
 
 普通搜索无每轮次数上限。外部派发前按原 Tool Execution 登记去重，历史预留也继续阻止其对应执行被重派。实现和历史记录兼容见[普通网页搜索](../../packages/agent/src/tools/web-search/README.md)。
 

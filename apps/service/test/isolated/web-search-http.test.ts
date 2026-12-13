@@ -163,6 +163,7 @@ test('paired Client reads owned evidence, saves redacted settings and submits on
       searchProviders: [],
     };
     expect(before.derivedDeepSeek).toEqual({ status: 'unavailable' });
+    expect(before.bindingChoices).toEqual([]);
     await expect(
       client.saveWebSearchSettings({
         ...input,
@@ -230,7 +231,51 @@ test('paired Client reads owned evidence, saves redacted settings and submits on
       expect(settings.errors).toEqual([]);
       expect(settings.derivedDeepSeek).toEqual({ status: 'ambiguous' });
       expect(settings.searchProviders).toEqual([]);
+      expect(settings.bindingChoices?.map((choice) => choice.name).sort()).toEqual([
+        'first',
+        'second',
+      ]);
     }
+    const listed = await client.getWebSearchSettings({ storeId: expectedStoreId });
+    const chosen = listed.bindingChoices!.find((option) => option.name === 'second')!;
+    const update = {
+      ...input,
+      commandId: 'manual-search',
+      expectedReadSet: listed.readSet!,
+      webSearch: { mode: 'provider' as const, providerId: chosen.id },
+    };
+    await expect(
+      client.saveWebSearchSettings({
+        ...update,
+        commandId: 'unlisted',
+        webSearch: { mode: 'provider', providerId: `bind-${'f'.repeat(64)}` },
+      }),
+    ).rejects.toMatchObject({ code: 'web_search_configuration_invalid' });
+    const manual = await client.saveWebSearchSettings(update);
+    expect(manual.state).toBe('applied');
+    expect(await client.saveWebSearchSettings(update)).toEqual(manual);
+    const bound = await client.getWebSearchSettings({ storeId: expectedStoreId });
+    expect(bound.webSearch).toEqual(update.webSearch);
+    expect(JSON.stringify(bound)).not.toContain('credential:');
+    await expect(
+      client.saveWebSearchSettings({
+        ...input,
+        commandId: 'stale-bind',
+        expectedReadSet: listed.readSet!,
+      }),
+    ).rejects.toMatchObject({ code: 'configuration_read_set_conflict' });
+    expect(
+      (
+        await client.saveWebSearchSettings({
+          ...input,
+          commandId: 'automatic-again',
+          expectedReadSet: bound.readSet!,
+        })
+      ).state,
+    ).toBe('applied');
+    expect((await client.getWebSearchSettings({ storeId: expectedStoreId })).webSearch).toEqual({
+      mode: 'auto',
+    });
     expect(testCalls).toEqual(['explicit-test']);
     const outsider = await startService({
       runtime,

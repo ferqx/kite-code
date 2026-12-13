@@ -677,9 +677,9 @@ Windows x64／Bun 1.4.4／Electron 44.3.0，`cb2486cbe` 加工作树，使用隔
 
 Windows x64／Bun 1.4.4／Electron 44.3.0，`cb2486cbe` 加工作树，通过 `runDevelopmentDesktop` 在隔离用户目录启动实窗，以本机 HTTP 服务依次返回拒绝、48 个模型和待取消响应。逐步核对读取中、失败保留草稿、重试后的完整滚动列表、勾选位置、关闭取消远端读取、重开无旧结果，以及保存只写入选定模型。已有连接重查会预选已保存的模型，保存没有再次请求目录。验证范围为开发窗口和本机服务，不含公网套餐和系统凭据库。本机原始证据已缺失。
 
-[服务商预设](../src/native-provider-presets.ts)是 [Provider 新增表单](../src/native-provider-settings.tsx)的本地数据，普通 API 与编程套餐各自提供地址、默认协议和 key 提示。新增模板沿已有 `compatible` family 提交，只保存实际连接和模型；模板 ID 不进入 IPC、Service 或配置文件。通用 `/models` 未确认或需按账户套餐选择模型的新增模板要求在保存前通过目录更新、勾选或手填加入模型 ID。适用范围和官方接入参数见[手册](../../../docs/handbook/features/models-and-configuration.md#服务商预设与套餐)；[表单回归](../test/isolated/native-provider-settings-dom.test.tsx)核对普通 API 切换到套餐、清空上一条草稿、手填校验焦点及原格式保存。
+[服务商预设](../src/native-provider-presets.ts)是 [Provider 新增表单](../src/native-provider-settings.tsx)的本地数据，品牌目录合并同品牌的地区、套餐和 API 选项，表单保留各自的地址、默认协议和凭据提示。本机推理预设默认免密，Azure 和 Cloudflare 需要填写账号专属地址。仅建立模型连接不会向搜索服务发请求，搜索候选由配对 Service 判定。新增模板沿已有 `compatible` family 提交，只保存实际连接和模型；模板 ID 不进入 IPC、Service 或配置文件。通用 `/models` 未确认或需按账户套餐选择模型的新增模板要求在保存前通过目录更新、勾选或手填加入模型 ID。适用范围和官方接入参数见[手册](../../../docs/handbook/features/models-and-configuration.md#服务商预设与套餐)；[表单回归](../test/isolated/native-provider-settings-dom.test.tsx)核对普通 API 切换到套餐、清空上一条草稿、手填校验焦点及原格式保存。
 
-小米 MiMo 的按量 API 与 Token Plan 并列在内置 OpenAI、DeepSeek 之后，均默认 Responses。套餐地址预填中国集群，密钥提示区分按量、个人和团队套餐。按量模型目录含语音模型，两个预设都要求用户勾选或填写实际要使用的模型 ID。
+小米 MiMo 的按量 API 与 Token Plan 并列在内置 OpenAI、DeepSeek 之后，均默认 Responses。套餐可选中国、新加坡和欧洲集群，密钥提示区分按量、个人和团队套餐。按量模型目录含语音模型，两个预设都要求用户勾选或填写实际要使用的模型 ID。
 
 2026-11-13，`85088d9b8` 加本次工作树，Windows x64／Bun 1.4.4／Electron 44.3.0 的普通开发窗口观察：新增右栏显示原连接列表，预设菜单可用 End 滚到末尾；Kimi 普通 API 编辑名称后切 Kimi Code，草稿、地址和协议正确重置；OpenCode Go 显示新订阅地址，Escape 恢复新增按钮焦点，重开是新的 OpenAI 表单。实窗未保存或调用远端；保存、关闭后原提交核对和已知失败恢复由原表单及 Main 回归覆盖。
 

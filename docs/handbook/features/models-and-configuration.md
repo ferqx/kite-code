@@ -123,7 +123,7 @@ Run 封存实际审核 preset、总预算、checker 和准确工具行为绑定�
 
 Responses 使用原有运行、工具授权和定时任务执行链，支持流式文本、工具结果回传、多轮与取消；采用 `store: false`，用于继续推理的加密状态保存在本地私有运行记录中，不展示在输入/输出检查器。切换模型路由、地址或账户后不向新绑定回传旧加密状态。手动配置的 OpenAI 和兼容连接使用提供商 API 凭据。本地模拟服务验证不代表真实付费模型、账户权限或所有第三方 Responses 实现均已验证。
 
-Responses 的网页搜索沿用本次选定的模型连接，提供商需实现服务端 `web_search`。逐次审核和结果反馈见[网页搜索](tools-and-approvals.md#网页搜索)。
+网页搜索默认跟随当前会话选用的模型连接。部分提供商可用同一把模型密钥调用搜索接口。要为所有会话指定搜索提供商，请到桌面「设置 → 网页搜索」选择已配置的连接。可用服务、账户条件和备用规则见[网页搜索](tools-and-approvals.md#网页搜索)。
 
 用户文件中的协议配置示例（凭据另在提供商设置中保存，模型名按账户实际支持情况填写）：
 
@@ -170,7 +170,7 @@ CLI 当前拒绝 `--feature` 等已退役覆盖选项。设置操作见[TUI 设�
 
 ## 服务商预设与套餐
 
-在桌面端进入 **设置 → 提供商与模型 → 新增提供商**。预设会填入名称、服务地址和默认协议，并提示密钥来源。切换预设会清空未保存的密钥、模型列表和各项模型设置。已有连接可编辑；TUI 和 CLI 读取相同的用户配置。服务商的价格、剩余额度和账户资格以其控制台为准，Kite 不查询套餐余额，也不会在套餐失败后改走按量 API。
+在桌面端进入 **设置 → 提供商与模型 → 新增提供商**。预设会填入名称和默认协议，提供通用服务地址或账号专属地址示例，并提示密钥来源。切换预设会清空未保存的密钥、模型列表和各项模型设置。已有连接可编辑；TUI 和 CLI 读取相同的用户配置。服务商的价格、剩余额度和账户资格以其控制台为准，Kite 不查询套餐余额，也不会在套餐失败后改走按量 API。
 
 普通 API、预付资源包和编程订阅是三种不同的情况。以百炼为例，[通用资源包和节省计划](https://help.aliyun.com/zh/model-studio/savings-plan-and-resource-package)继续使用普通 API 的地址和 key，由百炼在结算时抵扣；Token Plan 和 Coding Plan 各有独立地址和专属 key。MiniMax M Plan 的地址与普通 API 相同，按哪种方式计费由 key 决定。
 
@@ -186,4 +186,22 @@ CLI 当前拒绝 `--feature` 等已退役覆盖选项。设置操作见[TUI 设�
 | Grok (xAI) | [xAI API](https://docs.x.ai/developers/quickstart) `https://api.x.ai/v1`，默认 Responses，使用 API Console key。 | Grok 或 X 客户端的会员凭据不填入此预设。 |
 | OpenCode Go | Go 与 [OpenCode 按量 API](https://opencode.ai/docs/console/harnesses) 使用不同的地址。 | [Go](https://opencode.ai/docs/console/go/) 使用 `https://opencode.ai/inference/go/openai/v1` 和已订阅工作区的 API key。默认 Chat Completions，也可选 Responses。按[官方目录](https://opencode.ai/inference/go/v1/models)手填原始模型 ID，无需添加 `opencode-go/` 前缀；超额后是否扣工作区余额由 OpenCode Console 设置决定。 |
 
-OpenAI、DeepSeek、Ollama 与自定义兼容服务仍可选。各预设都可显式尝试获取目录。新增预设中，Kimi 开放平台、Grok 和 MiniMax 普通 API 也可留空保存以查询目录。其余新增预设在保存前需要更新列表、勾选查询结果或填写准确模型 ID。地址可按账户地域调整，改用不同地址或协议前请核对它与所填的 key、模型 ID 和计费方式匹配。
+地区和套餐要与密钥一致。Kite 还预填了 [Kimi 国际站](https://www.kimi.com/en/help/kimi-code/faq)、[Z.AI](https://docs.z.ai/guides/capabilities/mcp-call)、[MiniMax 国际站](https://platform.minimax.io/docs/api-reference/text-openai-api)、[百炼中国香港、新加坡和美国](https://help.aliyun.com/zh/model-studio/base-url)、[MiMo 新加坡和欧洲集群](https://mimo.mi.com/docs/en-US/tokenplan/Token%20Plan/subscription)、[OpenCode 按量 API](https://opencode.ai/docs/console/api/inference/) 及 [BytePlus ModelArk](https://docs.byteplus.com/en/docs/ModelArk/base-url-and-authentication) 的地址。
+
+### 其他模型预设
+
+在「提供商与模型」搜索品牌，再选择地区或套餐。同一品牌可保存多个连接。下表列出模型连接，是否可作为独立的[网页搜索提供商](tools-and-approvals.md#网页搜索)取决于服务能否复用模型凭据直接搜索。
+
+| 服务 | 接入说明 |
+| --- | --- |
+| [百度千帆](https://cloud.baidu.com/doc/qianfan-api/s/wmwbl48n4)、[腾讯混元](https://cloud.tencent.com/document/product/1729/116755)、[腾讯云 TokenHub](https://cloud.tencent.com/document/product/1823/130078)、[华为云 MaaS](https://support.huaweicloud.com/model-call-maas/model-call-021.html) | 按开通的服务和地域选择模型密钥，TokenHub 区分国内和国际站。 |
+| [阶跃星辰](https://platform.stepfun.com/)、[美团 LongCat](https://longcat.chat/platform/docs/APIDocs.html)、[百川](https://platform.baichuan-ai.com/docs/medical)、[讯飞星火](https://www.xfyun.cn/doc/spark/HTTP调用文档.html) | 星火 HTTP 接口在密钥栏填写 APIPassword。 |
+| [硅基流动中国站](https://docs.siliconflow.cn/docs/usercases/use-siliconcloud-in-KiloCode)及[国际站](https://www.siliconflow.com/zh-tw/blog/openai-sdk-siliconflow-compatibility-checks)、[魔搭](https://www.modelscope.cn/headlines/article/436665)、[Gitee AI](https://ai.gitee.com/topics/ai4science)、[派欧云](https://ppio.com/ai-computing/llm-api)、[SophNet](https://sophnet.com/docs/component/API.html)、[七牛云](https://developer.qiniu.com/aitokenapi/13379/real-time-ai-interface-api)、[302.AI](https://doc.302.ai/147522041e0)、[AIHubMix](https://aihubmix.com/) | 使用所在平台的访问令牌或 API key。聚合平台的密钥只用于该连接。 |
+| [Anthropic Claude](https://platform.claude.com/docs/en/cli-sdks-libraries/libraries/openai-sdk)、[Google Gemini](https://ai.google.dev/gemini-api/docs/openai)、[Mistral AI](https://docs.mistral.ai/inference/conversations/chat-completion)、[Cohere](https://docs.cohere.com/docs/compatibility-api)、[Upstage](https://console.upstage.ai/docs/capabilities/generate/chat) | 通过各家的 OpenAI 兼容接口接入，支持的工具和参数以该接口为准。 |
+| [Perplexity](https://docs.perplexity.ai/docs/agent-api/quickstart)、[Ollama Cloud](https://github.com/ollama/ollama/blob/main/docs/api/introduction.mdx)、[Jina AI](https://jina.ai/deepsearch/) | Perplexity 默认用 Responses，填写 Agent API 的模型 ID。Ollama Cloud 需云端密钥。Jina DeepSearch 可填 `jina-deepsearch-v1`。 |
+| [OpenRouter](https://openrouter.ai/developers)、[Groq](https://console.groq.com/docs/tool-use/overview)、[NVIDIA NIM](https://build.nvidia.com/z-ai/glm-5-3-flash/apireference)、[Cerebras](https://inference-docs.cerebras.ai/resources/glm-47-migration)、[Together AI](https://docs.together.ai/docs/openai-api-compatibility)、[Fireworks AI](https://docs.fireworks.ai/tools-sdks/openai-compatibility)、[SambaNova](https://docs.sambanova.ai/docs/en/integrations/vscode) | 核对该平台可调用的对话模型及完整 ID。 |
+| [Hugging Face](https://huggingface.co/docs/inference-providers/tasks/chat-completion)、[DeepInfra](https://deepinfra.com/blog/qwen3-8-27b-deepinfra)、[Novita](https://novita.ai/docs/api-reference/model-apis-llm-create-chat-completion)、[Vercel AI Gateway](https://vercel.com/i/openai-compatible-api)、[Nebius](https://docs.tokenfactory.nebius.com/fine-tuning/deploy-custom-model)、[Chutes](https://chutes.ai/docs/inference/chat-completions/) | 使用具有推理调用权限的令牌，保留模型 ID 中的组织名前缀。 |
+| [Amazon Bedrock](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-chat-completions.html)、[Azure OpenAI](https://learn.microsoft.com/en-us/azure/foundry/openai/api-version-lifecycle)、[Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/configuration/open-ai-compatibility/) | Bedrock 使用 API key，默认区域为美国东部。Azure 填资源地址及部署名，Cloudflare 填带账户 ID 的地址。 |
+| [LM Studio](https://lmstudio.ai/docs/developer/openai-compat)、[vLLM](https://docs.vllm.ai/en/latest/getting_started/quickstart.html)、[Xinference](https://inference.readthedocs.io/en/v4.2.0/user_guide/client_api.html)、[llama.cpp](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)、[SGLang](https://github.com/sgl-project/sglang/blob/main/docs/docs/get-started/quickstart.mdx) | 本机预设默认不附带凭据。按实际端口调整地址，开启认证时选择填写密钥。 |
+
+OpenAI、DeepSeek、Ollama 与自定义兼容服务仍可选。已有连接点「更新模型列表」会复用原凭据。各预设都可主动查询目录。新增表单提示可留空时，保存空列表会查询目录。其余情况请先更新列表、勾选结果或填写准确的模型 ID。目录接口、工具调用和账户权限由提供商决定。

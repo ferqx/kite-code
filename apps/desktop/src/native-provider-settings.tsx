@@ -4,7 +4,15 @@ import {
   Input,
   SettingsActionIcon as ProviderIcon,
 } from '@kite-ai/ui/desktop';
-import { type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import {
+  type RefObject,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { createPortal } from 'react-dom';
 import type {
   NativeProvider,
@@ -26,6 +34,7 @@ import {
   type Provider,
   ProviderMark,
   presetLabel,
+  providerPresetOptions,
 } from './native-provider-directory';
 import { NativeProviderImportPanel, type ProviderDirectoryState } from './native-provider-import';
 import { NativeProviderModelDraft, useProviderModelDraft } from './native-provider-model-draft';
@@ -220,6 +229,10 @@ export function NativeProviderSettings({
 }) {
   const fieldId = useId();
   const [facts, setFacts] = useState<NativeProviderSettingsFacts>();
+  const presetOptions = useMemo(
+    () => providerPresetOptions(facts?.providers ?? []),
+    [facts?.providers],
+  );
   const [imported, setImported] = useState<ImportedConnection>();
   const [providerId, setProviderId] = useState<NativeProvider>();
   const [compatiblePreset, setCompatiblePreset] = useState<CompatibleProviderPreset>();
@@ -348,7 +361,9 @@ export function NativeProviderSettings({
           ['submitting', 'unknown'].includes(submission.phase),
       ));
   const provider = facts?.providers.find((entry) => entry.id === providerId);
-  const requiresCredential = !!compatiblePreset || provider?.requiresCredential;
+  const requiresCredential = compatiblePreset
+    ? !compatiblePreset.optionalCredential
+    : provider?.requiresCredential;
   const selectedModels = new Set(modelIds(modelNames));
   const connection = provider?.connections.find((entry) => entry.id === connectionId);
   const showCredentialChoice = !!connection?.hasCredential || !requiresCredential;
@@ -735,7 +750,7 @@ export function NativeProviderSettings({
       modelNames: action === 'add-models' ? '' : (existing?.modelNames.join('\n') ?? ''),
       credential: existing?.hasCredential
         ? 'keep'
-        : preset || entry.requiresCredential
+        : (preset ? !preset.optionalCredential : entry.requiresCredential)
           ? 'replace'
           : 'none',
     };
@@ -1562,24 +1577,7 @@ export function NativeProviderSettings({
                             );
                             if (family) choose(family, undefined, 'add', undefined, preset);
                           }}
-                          options={
-                            facts?.providers.flatMap((entry) => {
-                              if (entry.id === 'codex') return [];
-                              const option = {
-                                value: entry.id,
-                                label: presetLabel(entry),
-                              };
-                              return entry.id === 'compatible'
-                                ? [
-                                    ...compatibleProviderPresets.map(({ id, label }) => ({
-                                      value: id,
-                                      label,
-                                    })),
-                                    option,
-                                  ]
-                                : [option];
-                            }) ?? []
-                          }
+                          options={presetOptions}
                         />
                       </label>
                     )}
@@ -1655,7 +1653,7 @@ export function NativeProviderSettings({
                       }
                       type="text"
                       spellCheck={false}
-                      placeholder="https://api.example.com/v1"
+                      placeholder={compatiblePreset?.addressExample ?? 'https://api.example.com/v1'}
                       value={baseURL}
                       disabled={writing}
                       aria-invalid={fieldError?.field === 'url'}
@@ -1904,7 +1902,15 @@ export function NativeProviderSettings({
               id={`${fieldId}-editor`}
               label={provider ? `${editingLabel} 配置` : '新增提供商'}
               title={panelTitle}
-              mark={provider && <ProviderMark provider={provider.id} baseURL={baseURL} />}
+              mark={
+                provider && (
+                  <ProviderMark
+                    provider={provider.id}
+                    baseURL={baseURL}
+                    presetId={compatiblePreset?.id}
+                  />
+                )
+              }
               onClose={requestEditorClose}
             >
               {form}

@@ -13,6 +13,8 @@ import type { createCodexLocalSource } from './codex-auth';
 import type { ProviderParameterSource } from './model-parameters';
 import { providerConnectionId } from './model-providers';
 import { userConfigurationPath } from './user-configuration-path';
+import { searchCredentialHint } from './web-search-configuration';
+import type { SearchCredentialHint } from './web-search-services';
 
 const object = (value: Json | undefined): JsonObject => {
   if (!value || typeof value !== 'object' || Array.isArray(value))
@@ -91,7 +93,7 @@ export function createUserConfiguration(
     return {
       provider: family,
       providerName: alias,
-      ...(family === 'deepseek' && provider.enabled === false ? { enabled: false } : {}),
+      ...(provider.enabled === false ? { enabled: false } : {}),
       ...(typeof provider.name === 'string' ? { providerLabel: provider.name } : {}),
       ...(provider.protocol === undefined ? {} : { protocol: provider.protocol }),
       ...(endpoint === undefined ? {} : { baseURL: endpoint }),
@@ -135,7 +137,27 @@ export function createUserConfiguration(
     for (const [alias, value] of Object.entries(providers)) {
       const provider = object(value);
       const metadataConnection = connection(alias, provider);
-      connections.push(metadataConnection);
+      const hint =
+        provider.credentialRef === undefined && typeof metadataConnection.credentialRef === 'string'
+          ? searchCredentialHint(
+              metadataConnection.baseURL,
+              metadataConnection.credentialRef,
+              provider.apiKey,
+            )
+          : provider.searchCredential;
+      const kind =
+        hint &&
+        typeof hint === 'object' &&
+        !Array.isArray(hint) &&
+        hint.credentialRef === metadataConnection.credentialRef
+          ? hint.kind
+          : undefined;
+      // Search metadata is deliberately absent from model rows and their SDK options.
+      connections.push({
+        ...metadataConnection,
+        ...(kind === 'unavailable' ? { searchUnavailable: true } : {}),
+        ...(kind === 'minimax-plan' ? { miniMaxPlan: true } : {}),
+      });
       const entries =
         provider.models ?? (typeof provider.model === 'string' ? [provider.model] : []);
       if (!Array.isArray(entries)) throw new ConfigurationError('invalid_user_configuration');
@@ -246,6 +268,7 @@ export function createUserConfiguration(
     raw: JsonObject,
     operations: readonly ConfigurationEdit[],
     removeProviderConnection?: string,
+    searchCredential?: SearchCredentialHint,
   ) {
     const createsAssemblyModels =
       raw.provider === undefined &&
@@ -420,6 +443,15 @@ export function createUserConfiguration(
           );
           if (rawProvider.apiKey !== undefined)
             edits.push({ kind: 'remove', path: ['provider', alias, 'apiKey'] });
+          if (searchCredential && searchCredential.credentialRef === model.credentialRef) {
+            edits.push({
+              kind: 'set',
+              path: ['provider', alias, 'searchCredential'],
+              value: searchCredential,
+            });
+          } else if (rawProvider.searchCredential !== undefined) {
+            edits.push({ kind: 'remove', path: ['provider', alias, 'searchCredential'] });
+          }
         }
       }
       for (const alias of Object.keys(providers)) {
@@ -470,13 +502,20 @@ export function createUserConfiguration(
     options: Omit<Parameters<typeof updateConfigurationFile>[0], 'path' | 'adaptEdits'> & {
       path?: string;
       removeProviderConnection?: string;
+      searchCredential?: SearchCredentialHint;
     },
   ) {
     const result = updateConfigurationFile({
       ...options,
       path,
       windowsPathPolicy: 'private',
-      adaptEdits: (raw) => adaptEdits(raw, options.operations, options.removeProviderConnection),
+      adaptEdits: (raw) =>
+        adaptEdits(
+          raw,
+          options.operations,
+          options.removeProviderConnection,
+          options.searchCredential,
+        ),
       validateCandidate: (candidate) => options.validateCandidate?.(normalize(candidate)),
     });
     return { ...result, value: normalize(result.value) };

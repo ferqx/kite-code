@@ -128,6 +128,70 @@ const manual = (
   credential: provider === 'openai' || provider === 'deepseek' ? 'replace' : 'none',
 });
 
+test('a model connection supplies the search choice without a second secret and a plan does not survive key rotation', async () => {
+  const f = await fixture();
+  const { client, storeId } = f;
+  try {
+    writeFileSync(f.file, '{"provider":{}}');
+    const operation: ProviderSettingsRequest['operation'] = {
+      ...manual('compatible', 'https://api.minimax.cn/v1'),
+      kind: 'upsert',
+      name: 'Same endpoint',
+      credential: 'replace',
+      modelNames: ['chat', 'fast'],
+      initialModelSettings: [{ name: 'chat', enabled: true }],
+    };
+    await client.updateProviderSettings(
+      await f.input('subscribe', operation, 'sk-cp-subscription'),
+    );
+    const settings = await client.getWebSearchSettings({ storeId });
+    expect(settings.bindingChoices).toEqual([
+      { name: 'Same endpoint', id: expect.stringMatching(/^bind-/) },
+    ]);
+    const binding = { mode: 'provider' as const, providerId: settings.bindingChoices![0]!.id };
+    expect(
+      (
+        await client.saveWebSearchSettings({
+          commandId: 'select-plan',
+          expectedStoreId: storeId,
+          expectedReadSet: settings.readSet!,
+          searchProviders: [],
+          webSearch: binding,
+        })
+      ).state,
+    ).toBe('applied');
+    expect(f.puts).toBe(1);
+    expect(readFileSync(f.file, 'utf8')).not.toContain('sk-cp-subscription');
+    expect(JSON.stringify(settings)).not.toContain('credential:');
+    const provider = (await client.getProviderSettings({ storeId })).providers.find(
+      (entry) => entry.id === 'compatible',
+    )!;
+    const connectionId = provider.connections[0]!.id;
+    const edit = {
+      ...manual('compatible', operation.baseURL),
+      kind: 'upsert' as const,
+      modelNames: ['chat', 'fast'],
+      connectionId,
+      name: 'Renamed',
+    };
+    await client.updateProviderSettings(await f.input('rename', { ...edit, credential: 'keep' }));
+    const renamed = await client.getWebSearchSettings({ storeId });
+    expect(renamed.bindingChoices).toEqual([{ name: 'Renamed', id: binding.providerId }]);
+    expect(renamed.webSearch).toEqual(binding);
+    await client.updateProviderSettings(
+      await f.input('metered', { ...edit, credential: 'replace' }, 'metered-only'),
+    );
+    const rotated = await client.getWebSearchSettings({ storeId });
+    expect(rotated.bindingChoices).toEqual([]);
+    expect(rotated.webSearch).toEqual(binding);
+    expect(f.puts).toBe(2);
+    expect(readFileSync(f.file, 'utf8')).not.toContain('searchCredential');
+    expect(readFileSync(f.file, 'utf8')).not.toContain('metered-only');
+  } finally {
+    await f.close();
+  }
+}, 25000);
+
 for (const format of ['provider', 'assembly'] as const) {
   test(`a new ${format} connection publishes draft switches and windows in one write without changing the default`, async () => {
     const f = await fixture();

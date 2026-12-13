@@ -27,6 +27,7 @@ import {
   type NativeModelSettingsState,
 } from './native-model-settings';
 import {
+  compatibleProviderBrands as brands,
   type CompatibleProviderPreset,
   compatibleProviderPresets,
 } from './native-provider-presets';
@@ -51,45 +52,54 @@ export function presetLabel(provider: Provider) {
   return provider.id === 'compatible' ? '自定义服务商' : provider.label;
 }
 
+export function providerPresetOptions(providers: Provider[]) {
+  return providers.flatMap((entry) => {
+    if (entry.id === 'codex') return [];
+    const option = { value: entry.id, label: presetLabel(entry) };
+    return entry.id === 'compatible'
+      ? [...compatibleProviderPresets.map(({ id, label }) => ({ value: id, label })), option]
+      : [option];
+  });
+}
+
 function protocolLabel(protocol?: Connection['protocol']) {
   return protocol === 'responses' ? 'Responses' : 'Chat Completions';
 }
 
-const brands = [
-  ['mimo', '小米 MiMo'],
-  ['kimi', 'Kimi'],
-  ['grok', 'Grok'],
-  ['glm', '智谱 GLM'],
-  ['ark', '火山方舟'],
-  ['bailian', '通义千问'],
-  ['opencode', 'OpenCode Go'],
-  ['minimax', 'MiniMax'],
-] as const;
 type Brand = NativeProvider | (typeof brands)[number][0];
 
-function markName(provider: NativeProvider, baseURL?: string): Brand {
-  if (provider !== 'compatible' || !baseURL) return provider;
-  const preset = compatibleProviderPresets.find(
-    (item) => item.baseURL === baseURL.replace(/\/+$/, ''),
-  );
-  return brands.find(([brand]) => preset?.id.startsWith(`${brand}-`))?.[0] ?? provider;
+function markName(provider: NativeProvider, baseURL?: string, presetId?: string): Brand {
+  if (provider !== 'compatible') return provider;
+  const base = baseURL?.replace(/\/+$/, '');
+  if (base && /^https:\/\/[\w-]+\.openai\.azure\.com\/openai\/v1$/.test(base)) return 'azure';
+  if (base && /^https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/[\w-]+\/ai\/v1$/.test(base))
+    return 'cloudflare';
+  if (base && /^https:\/\/bedrock-runtime\.[\w-]+\.amazonaws\.com\/openai\/v1$/.test(base))
+    return 'bedrock';
+  const id =
+    presetId ?? (base && compatibleProviderPresets.find((item) => item.baseURL === base)?.id);
+  return brands.find(([brand]) => id?.startsWith(`${brand}-`))?.[0] ?? provider;
 }
 
 // Brand presentation is derived locally. It never identifies a route or changes credentials.
 export function ProviderMark({
   provider,
   baseURL,
+  presetId,
 }: {
   provider?: NativeProvider;
   baseURL?: string;
+  presetId?: string;
 }) {
-  const name = provider ? markName(provider, baseURL) : 'models';
+  const name = provider ? markName(provider, baseURL, presetId) : 'models';
   return (
     <span className={`provider-symbol provider-symbol-${name}`} aria-hidden="true">
       {name === 'codex' ? (
         <SettingsActionIcon name="codex" />
       ) : name === 'compatible' || name === 'models' ? (
         <SettingsActionIcon name={name} />
+      ) : name === 'llamacpp' || name === 'sglang' ? (
+        <SettingsActionIcon name="compatible" />
       ) : null}
     </span>
   );
@@ -525,7 +535,7 @@ export function NativeProviderDirectory({
                   aria-label={`添加 ${label}`}
                   onClick={(event) => onAdd(event.currentTarget, provider, preset)}
                 >
-                  <ProviderMark provider={provider.id} baseURL={preset?.baseURL} />
+                  <ProviderMark provider={provider.id} presetId={preset?.id} />
                   <span>{label}</span>
                   <SettingsActionIcon name="plus" />
                 </Button>

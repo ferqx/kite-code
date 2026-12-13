@@ -362,4 +362,4 @@ Cookie Browser 也提供 `listBackgroundExecutions` / `listAllBackgroundExecutio
 
 Native 本地 PDF 只读预览使用 `renderLocalPdfSnapshot`，仅允许明确回环 IP endpoint，沿现有认证、禁止重定向、连接代际与 OutputPdfPage 响应检查。快照请求不包含磁盘路径、写回授权或产物身份；服务端仍验证有界 bytes/hash、会话与 Store。它是 UI 读取适配，不是新增 Agent 工具或协议版本。
 
-`getWebSearchSettings` 的可选 `derivedDeepSeek` 返回已配置、未配置或无法唯一确定三种状态。显示名称用于说明设置中的提供商，不能用作凭据或 Run 的原生搜索资格。新写入只保存自动或停用模式，并沿用原 readSet 和命令幂等约束。[设置与 HTTP 验证](../../apps/service/test/isolated/web-search-http.test.ts)
+`getWebSearchSettings` 的可选 `bindingChoices` 只含从符合搜索条件的模型连接派生的标识和显示名。客户端不按模型、预设或网址自行补全候选。空列表表示没有可绑定连接，缺少字段时不推断手动绑定能力。保存时用 `webSearch: {mode: "provider", providerId}` 引用当前选项的 `id`，`searchProviders` 传空数组，不传密钥。自动和停用模式、原 readSet、命令幂等约束继续生效。可选 `derivedDeepSeek` 仅描述自动选择的备用状态，不能授权派发。[设置与 HTTP 验证](../../apps/service/test/isolated/web-search-http.test.ts)

@@ -2,9 +2,11 @@ import { createHash } from 'node:crypto';
 import type { ModelConfiguration } from '@kite-ai/agent/config';
 import type { Json } from '@kite-ai/agent/extensions';
 import { parseModelPreset } from './model-options';
-import type { SearchProviderConfig, WebSearchSettings } from './web-search-configuration';
+import type { WebSearchSettings } from './web-search-configuration';
+import type { SearchAdapter } from './web-search-providers';
+import { isDirectSearchAdapter } from './web-search-services';
 
-type ProviderAdapter = SearchProviderConfig['adapter'] | 'codex-search' | 'responses-search';
+type ProviderAdapter = SearchAdapter | 'codex-search' | 'responses-search';
 export type SearchRoute =
   | { kind: 'none'; reason: 'disabled' | 'policy' | 'unconfigured' | 'unavailable' | 'parent' }
   | { kind: 'native'; provider: 'openai'; accountDigest: string; bindingDigest: string }
@@ -124,8 +126,7 @@ export function savedSearchRoute(raw: Json | undefined): SearchRoute | undefined
   if (
     raw.kind === 'provider' &&
     typeof raw.providerId === 'string' &&
-    (raw.adapter === 'deepseek-search' ||
-      raw.adapter === 'perplexity-search' ||
+    (isDirectSearchAdapter(raw.adapter) ||
       raw.adapter === 'openai-search' ||
       raw.adapter === 'responses-search' ||
       (raw.adapter === 'codex-search' && raw.providerId === 'Codex')) &&
@@ -176,6 +177,7 @@ export function selectSearchRoute(input: {
   if (input.parent === null || input.parent?.kind === 'none')
     return { kind: 'none', reason: 'parent' };
   if (
+    input.settings.mode === 'auto' &&
     input.native &&
     (input.parent === undefined ||
       (input.parent.kind === 'native' && input.parent.accountDigest === input.native.accountDigest))
@@ -183,9 +185,11 @@ export function selectSearchRoute(input: {
     return input.native;
   if (
     input.provider &&
-    (input.provider.adapter === 'codex-search' ||
-      input.provider.adapter === 'responses-search' ||
-      (input.provider.adapter === 'deepseek-search' &&
+    ((input.settings.mode === 'auto' &&
+      (input.provider.adapter === 'codex-search' ||
+        input.provider.adapter === 'responses-search')) ||
+      (isDirectSearchAdapter(input.provider.adapter) &&
+        (input.settings.mode === 'provider' || input.provider.adapter === 'deepseek-search') &&
         input.settings.providerId === input.provider.providerId)) &&
     (input.parent === undefined ||
       (input.parent.kind === 'provider' &&

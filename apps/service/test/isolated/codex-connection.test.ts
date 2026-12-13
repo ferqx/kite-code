@@ -394,6 +394,71 @@ async function fixture(
   };
 }
 
+test('a Codex conversation uses the chosen direct search account through approval even when the next Run is set to automatic', async () => {
+  const f = await fixture(
+    (body, index) => {
+      const id = `manual-${index}`;
+      if (body.input.some((item) => item.type === 'function_call_output'))
+        return { id, text: ['Finished'] };
+      return { id, calls: [{ id, name: 'web_search', arguments: '{"query":"manual lookup"}' }] };
+    },
+    false,
+    undefined,
+    false,
+    'accept_edits',
+  );
+  try {
+    const modelId = (await f.models()).models.find((row) => row.model === secondModel)!.id;
+    const read = () => f.client.getWebSearchSettings({ storeId: f.storeId });
+    const settings = await read();
+    expect(settings.bindingChoices).toEqual([{ name: 'fallback', id: expect.any(String) }]);
+    const bound = await f.client.saveWebSearchSettings({
+      expectedStoreId: f.storeId,
+      expectedReadSet: settings.readSet!,
+      commandId: 'bind-search',
+      webSearch: { mode: 'provider', providerId: settings.bindingChoices![0]!.id },
+      searchProviders: [],
+    });
+    expect(bound.state).toBe('applied');
+    expect(f.records).toHaveLength(0);
+    const run = f.run('search-manual', modelId, 20000);
+    const card = await until(
+      async () =>
+        (
+          await f.client.listInteractions('s', { storeId: f.storeId, state: 'pending' })
+        ).interactions.find((item) => item.definitionId === 'web.search'),
+      Boolean,
+      15000,
+    );
+    const auto = await f.client.saveWebSearchSettings({
+      expectedStoreId: f.storeId,
+      expectedReadSet: (await read()).readSet!,
+      commandId: 'reset-search',
+      webSearch: { mode: 'auto' },
+      searchProviders: [],
+    });
+    expect(auto.state).toBe('applied');
+    expect(f.foreignSearchRequests).toEqual([]);
+    await f.client.answerInteraction('s', card!.id, {
+      commandId: 'allow-manual',
+      expectedStoreId: f.storeId,
+      expectedRevision: card!.revision,
+      answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
+    });
+    const { view } = await run;
+    expect(view.runs.find((row) => row.rootWorkCommandId === 'search-manual')?.status).toBe(
+      'completed',
+    );
+    expect(f.foreignSearchRequests).toEqual(['https://api.deepseek.com/v1/tools/search']);
+    expect(f.records).toHaveLength(2);
+    expect(f.records[0]!.body.tools).toEqual(f.records[1]!.body.tools);
+    expect(JSON.stringify(f.records[0]!.body)).not.toContain(settings.bindingChoices![0]!.id);
+    expect((await read()).webSearch).toEqual({ mode: 'auto' });
+  } finally {
+    await f.close();
+  }
+}, 30000);
+
 test('Codex web search waits for approval, sends only the query on the original account, and persists its source', async () => {
   const query = 'latest fixture agent releases';
   const url = 'https://example.org/codex-search-result';

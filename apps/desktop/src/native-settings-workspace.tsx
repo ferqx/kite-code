@@ -141,7 +141,7 @@ export function NativeSettingsWorkspace({
         });
       } else proceed();
     };
-    // A user can queue several model toggles while the first write is in flight.
+    // Model toggles and search bindings share this instance-owned write boundary.
     // Keep the instance-owned request port until its active writes have drained.
     if (modelWriting.current) deferredNavigation.current = act;
     else act();
@@ -256,6 +256,7 @@ export function NativeSettingsWorkspace({
               state.canReadWebSearch && storeId ? (
                 <NativeBoundWebSearchSettings
                   onManageProviders={() => changePage('providers')}
+                  onWritingChange={onModelWritingChange}
                   bridge={bridge}
                   generation={generation}
                   storeId={storeId}

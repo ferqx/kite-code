@@ -19,6 +19,8 @@ import { resolveModelTransport } from './model-transport';
 import {
   automaticWebSearchConfiguration,
   freezeWebSearchProvider,
+  manualWebSearchConfiguration,
+  webSearchPreference,
 } from './web-search-configuration';
 import {
   createWebSearchProviderPort,
@@ -33,6 +35,8 @@ import {
   type SearchRoute,
   selectSearchRoute,
 } from './web-search-route';
+
+import { isDirectSearchAdapter } from './web-search-services';
 
 type Vaults = Omit<Parameters<typeof freezeWebSearchProvider>[1], 'user'>;
 type Scope = { expectedStoreId: string; subjectId: string; sessionId: string; workspaceId: string };
@@ -59,7 +63,7 @@ export function createSearchBindings(
     model: ModelConfiguration | undefined,
     scope: Scope,
     selectedModelId?: string,
-    restoredProviderId?: string,
+    original?: SearchRoute,
   ) {
     const selectedUserModel =
       model &&
@@ -81,13 +85,19 @@ export function createSearchBindings(
       )
         ? model.providerName
         : undefined;
-    const { webSearch: settings, searchProviders } = automaticWebSearchConfiguration(
-      user,
-      restoredProviderId ??
-        (model?.provider === 'deepseek' && model.id === selectedModelId
-          ? selectedUserModel
-          : undefined),
-    );
+    const preference = webSearchPreference(user);
+    // A frozen route takes precedence over a new selection, subject to the original digest
+    // and current permissions. A missing manual binding never falls back to another account.
+    const current = !original
+      ? selectedUserModel
+      : original.kind === 'provider' && isDirectSearchAdapter(original.adapter)
+        ? original.providerId
+        : undefined;
+    const preferred = original || model?.id === selectedModelId ? current : undefined;
+    const { webSearch: settings, searchProviders } =
+      !original && preference.mode === 'provider'
+        ? manualWebSearchConfiguration(user, preference.providerId)
+        : automaticWebSearchConfiguration(user, preferred, current);
     if (settings.mode === 'disabled') return { settings };
     const provider = searchProviders.find((entry) => settings.providerId === entry.id);
     const freeze = (item: Parameters<typeof freezeWebSearchProvider>[0]) => {
@@ -288,20 +298,15 @@ export function createSearchBindings(
           route: input.restore.route ?? { kind: 'none' as const, reason: 'disabled' as const },
         };
       const frozen = input.restore?.route;
-      // Existing DeepSeek Runs keep their exact original route on recovery.
-      const useModelSearch =
-        usesResponses(input.model) &&
-        !(frozen?.kind === 'provider' && frozen.adapter === 'deepseek-search');
+      const original = frozen ?? input.parent ?? undefined;
       // A recovery already owns an exact route. Revalidate that provider and its complete digest below.
-      const c = candidates(
-        input.user,
-        input.model,
-        input.scope,
-        input.selectedModelId,
-        frozen?.kind === 'provider' ? frozen.providerId : undefined,
-      );
+      const c = candidates(input.user, input.model, input.scope, input.selectedModelId, original);
+      const useModelSearch =
+        c.settings.mode === 'auto' &&
+        usesResponses(input.model) &&
+        !(original?.kind === 'provider' && isDirectSearchAdapter(original.adapter));
       const native =
-        frozen?.kind !== 'provider' &&
+        original?.kind !== 'provider' &&
         c.native &&
         input.enabled &&
         input.nativeAllowed &&
@@ -310,10 +315,7 @@ export function createSearchBindings(
           ? c.native
           : undefined;
       const modelSearch =
-        useModelSearch &&
-        frozen?.kind !== 'native' &&
-        input.enabled &&
-        c.settings.mode !== 'disabled'
+        useModelSearch && frozen?.kind !== 'native' && input.enabled && input.parent !== null
           ? await modelSearchCandidate(
               input.model,
               c.selectedUserModel,
@@ -406,7 +408,7 @@ export function createSearchBindings(
       selectedModelId?: string,
     ) {
       const c = candidates(user, model, scope, selectedModelId);
-      if (model && usesResponses(model) && c.settings.mode !== 'disabled' && !c.native) {
+      if (model && usesResponses(model) && c.settings.mode === 'auto' && !c.native) {
         const original = await modelSearchCandidate(model, c.selectedUserModel, scope);
         if (!original) throw new AgentError('web_search_route_unavailable');
         return {

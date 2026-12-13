@@ -1390,9 +1390,15 @@ MCP Agent 工具权限由 `permission-configuration.ts` 在准确宿主注册或
 
 ## 网页搜索与模型配置
 
-OpenAI API Run 优先选择有资格且获准的原生路由。DeepSeek 备用搜索从用户层官方 DeepSeek 配置派生，在实际请求时从模型凭据库解析原提供商的凭据。备用搜索只接受明确选用的模型连接、明确声明的默认连接或唯一可用连接。普通模型的列表顺序回退不作为搜索账户选择。配置读取、保存和恢复不探测提供商。旧独立搜索条目保留在本地，不能成为新的派发依据；账户来源变化时也不能重绑旧 Run。[选择规则](src/web-search-configuration.ts) · [路由与恢复验证](test/isolated/web-search-routing.test.ts)
+自动模式优先匹配当前用户模型的独立搜索服务，核对别名、协议、地址、模型和凭据引用。多个同类账号需要明确选用或唯一声明的默认账号。其他 OpenAI API Run 优先选择有资格且获准的原生路由。其余 Chat Completions 的 DeepSeek 备用搜索从用户层官方 DeepSeek 配置派生，只接受明确选用的模型连接、明确声明的默认连接或唯一可用连接。普通模型的列表顺序回退不作为搜索账户选择。[选择规则](src/web-search-configuration.ts) · [路由与恢复验证](test/isolated/web-search-routing.test.ts)
 
-Responses Run 的普通搜索使用已选的用户提供商连接，Codex 沿用可信本机绑定。Service 封存端点、模型、配置及凭据来源的摘要，逐查询走现有 `web.search` 审核。独立请求只带查询与既有搜索指令，结果保存在原工具执行中供主模型续轮。端点拒绝 `web_search` 或未确认搜索时，原工具反馈相应结果。恢复已经封存的 DeepSeek Run 时按原摘要核对，新 Responses Run 走当前连接。[绑定](src/web-search-bindings.ts) · [OpenAI 与兼容端点](test/isolated/web-search-native-binding.test.ts) · [Codex 请求与证据](test/isolated/codex-connection.test.ts) · [账户选择取舍](../../.agents/notes/implemented/bug-fix/2026-12-06-codex-web-search-account.md)
+没有匹配的独立接口时，自动模式下的 Responses Run 使用已选用户模型的服务端搜索，Codex 沿用可信本机绑定。Service 封存端点、模型、配置及凭据来源的摘要，逐查询走现有 `web.search` 审核。独立请求只带查询与既有搜索指令，结果保存在原工具执行中供主模型续轮。端点拒绝 `web_search` 或未确认搜索时，原工具反馈相应结果。[绑定](src/web-search-bindings.ts) · [OpenAI 与兼容端点](test/isolated/web-search-native-binding.test.ts) · [Codex 请求与证据](test/isolated/codex-connection.test.ts) · [自动选择取舍](../../.agents/notes/implemented/bug-fix/2026-12-06-codex-web-search-account.md)
+
+[搜索服务表](src/web-search-services.ts)按提供商类型和完整官方地址匹配模型连接，集中定义搜索目的地址、请求和结果字段。[传输层](src/web-search-providers.ts)只使用表中固定地址，禁重定向，限制查询及回传材料大小，不向聚合网关推断搜索能力。Jina 的搜索地址为同一凭据所属的 `s.jina.ai`。[百炼](src/web-search-bailian.ts)只使用北京通用连接，通过已有 MCP SDK 在官方固定地址初始化并调用一次 `bailian_web_search`。不注册额外工具，不连接服务端主动事件通道，不复用计划专用密钥。一次调用的响应合计受相同的容量限制。[HTTP 约束](src/web-search-http.ts) · [百炼测试](test/isolated/web-search-bailian.test.ts)
+
+MiniMax 两种套餐共用地址。[用户配置](src/user-configuration.ts)保存凭据时仅对可识别的 MiniMax 订阅或不可用于搜索的凭据记录与新引用一致的 `searchCredential` 类型提示，替换凭据时重算或清除。行内密钥直接判断，旧凭据库引用缺少类型时不推断订阅。派发前再次核对密钥格式。提示只进入连接元数据，不进入模型参数，读取候选不访问凭据库。[按连接派发与边界测试](test/isolated/web-search-services.test.ts) · [凭据轮换测试](test/isolated/provider-settings.test.ts)
+
+手动模式由 `registeredSearchBindings` 从相同的已配置模型连接生成候选。每个合格连接只有一个选项，标识绑定适配器、别名、官方地址和凭据引用，与显示名及模型列表无关。同名或与其他账号的区分标签冲突时显示配置别名。状态名最多 120 字符，绑定和派发保留完整别名。[账号区分与校验](test/isolated/web-search-configuration.test.ts)配置文件用 `webSearch.bindingId` 区分新选择与旧 `providerId`。旧独立账户条目保留在本地，不能成为派发依据。[配置管理](src/configuration-management.ts)在原 readSet 下重新核对标识，保存不探测提供商、不解析密钥。新 Run 及显式测试只使用所选连接，不能核实原绑定时不改用自动路线。恢复和子 Run 仍受原账户摘要及权限约束。实际请求时才从模型凭据库解析原凭据。[设置与重开](test/isolated/web-search-settings.test.ts) · [独立搜索取舍](../../.agents/notes/implemented/feature/2026-12-13-web-search-provider-binding.md)
 
 普通搜索按获准的 Tool Execution 派发，Service 不为每个 Run 设置搜索次数上限。派发去重、历史预留兼容和 SQLite 回归见[普通网页搜索](../../packages/agent/src/tools/web-search/README.md)。
 

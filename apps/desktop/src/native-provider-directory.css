@@ -18,7 +18,16 @@
   .provider-symbol-grok,
   .provider-symbol-kimi,
   .provider-symbol-mimo,
-  .provider-symbol-opencode
+  .provider-symbol-opencode,
+  .provider-symbol-zai,
+  .provider-symbol-ollamacloud,
+  .provider-symbol-jina,
+  .provider-symbol-groq,
+  .provider-symbol-vercel,
+  .provider-symbol-giteeai,
+  .provider-symbol-nebius,
+  .provider-symbol-chutes,
+  .provider-symbol-lmstudio
 )::before {
   content: "";
   inline-size: 100%;
@@ -61,6 +70,141 @@
 }
 .provider-symbol-minimax {
   --provider-icon: url("@lobehub/icons-static-svg/icons/minimax-color.svg");
+}
+.provider-symbol-claude {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/claude-color.svg");
+}
+.provider-symbol-gemini {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/gemini-color.svg");
+}
+.provider-symbol-zai {
+  --provider-mask: url("@lobehub/icons-static-svg/icons/zai.svg");
+}
+.provider-symbol-qianfan {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/baidu-color.svg");
+}
+.provider-symbol-siliconflow {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/siliconcloud-color.svg");
+}
+.provider-symbol-hunyuan {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/hunyuan-color.svg");
+}
+.provider-symbol-tokenhub {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/tencentcloud-color.svg");
+}
+.provider-symbol-modelscope {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/modelscope-color.svg");
+}
+.provider-symbol-stepfun {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/stepfun-color.svg");
+}
+.provider-symbol-longcat {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/longcat-color.svg");
+}
+.provider-symbol-spark {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/spark-color.svg");
+}
+.provider-symbol-baichuan {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/baichuan-color.svg");
+}
+.provider-symbol-huawei {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/huawei-color.svg");
+}
+.provider-symbol-byteplus {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/bytedance-color.svg");
+}
+.provider-symbol-ppio {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/ppio-color.svg");
+}
+.provider-symbol-giteeai {
+  --provider-mask: url("@lobehub/icons-static-svg/icons/giteeai.svg");
+}
+.provider-symbol-sophnet {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/sophnet-color.svg");
+}
+.provider-symbol-qiniu {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/qiniu-color.svg");
+}
+.provider-symbol-ai302 {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/ai302-color.svg");
+}
+.provider-symbol-perplexity {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/perplexity-color.svg");
+}
+.provider-symbol-ollamacloud {
+  --provider-mask: url("@lobehub/icons-static-svg/icons/ollama.svg");
+}
+.provider-symbol-jina {
+  --provider-mask: url("@lobehub/icons-static-svg/icons/jina.svg");
+}
+.provider-symbol-openrouter {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/openrouter-color.svg");
+}
+.provider-symbol-mistral {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/mistral-color.svg");
+}
+.provider-symbol-groq {
+  --provider-mask: url("@lobehub/icons-static-svg/icons/groq.svg");
+}
+.provider-symbol-nvidia {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/nvidia-color.svg");
+}
+.provider-symbol-cohere {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/cohere-color.svg");
+}
+.provider-symbol-cerebras {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/cerebras-color.svg");
+}
+.provider-symbol-together {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/together-color.svg");
+}
+.provider-symbol-fireworks {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/fireworks-color.svg");
+}
+.provider-symbol-sambanova {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/sambanova-color.svg");
+}
+.provider-symbol-huggingface {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/huggingface-color.svg");
+}
+.provider-symbol-deepinfra {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/deepinfra-color.svg");
+}
+.provider-symbol-novita {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/novita-color.svg");
+}
+.provider-symbol-vercel {
+  --provider-mask: url("@lobehub/icons-static-svg/icons/vercel.svg");
+}
+.provider-symbol-azure {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/azure-color.svg");
+}
+.provider-symbol-cloudflare {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/cloudflare-color.svg");
+}
+.provider-symbol-lmstudio {
+  --provider-mask: url("@lobehub/icons-static-svg/icons/lmstudio.svg");
+}
+.provider-symbol-vllm {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/vllm-color.svg");
+}
+.provider-symbol-aihubmix {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/aihubmix-color.svg");
+}
+.provider-symbol-upstage {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/upstage-color.svg");
+}
+.provider-symbol-nebius {
+  --provider-mask: url("@lobehub/icons-static-svg/icons/nebius.svg");
+}
+.provider-symbol-chutes {
+  --provider-mask: url("@lobehub/icons-static-svg/icons/chutes.svg");
+}
+.provider-symbol-bedrock {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/bedrock-color.svg");
+}
+.provider-symbol-xinference {
+  --provider-icon: url("@lobehub/icons-static-svg/icons/xinference-color.svg");
 }
 .kite-client .desktop-settings .provider-symbol-codex {
   color: var(--important-foreground);

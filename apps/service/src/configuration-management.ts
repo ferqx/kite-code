@@ -49,7 +49,12 @@ import {
 import { type UserConfiguration, withoutProjectModels } from './user-configuration';
 import {
   automaticWebSearchConfiguration,
+  isSearchBindingId,
+  registeredSearchBindings,
+  type SearchBindingChoice,
+  searchCredentialHint,
   type WebSearchConfiguration,
+  webSearchPreference,
 } from './web-search-configuration';
 
 export type ConfigurationScope = 'user' | 'workspace';
@@ -135,6 +140,8 @@ interface MutationIdentity {
   subjectId: string;
 }
 export type WebSearchSettingsView = WebSearchConfiguration & {
+  /** Omitted by older Services and when the host controls this preference. */
+  bindingChoices?: SearchBindingChoice[];
   /** Previous Services may still return this list. New reads report derivedDeepSeek. */
   eligibleConnections?: {
     providerAlias: string;
@@ -375,19 +382,29 @@ function publicError(error: unknown): AgentError {
 function writableWebSearchMode(
   settings: unknown,
   providers: unknown,
-): { mode: 'auto' | 'disabled' } {
+  allowBinding = false,
+): { mode: 'auto' | 'disabled' } | { mode: 'provider'; bindingId: string } {
   if (
     !settings ||
     typeof settings !== 'object' ||
     Array.isArray(settings) ||
-    Object.keys(settings).length !== 1 ||
     !('mode' in settings) ||
-    (settings.mode !== 'auto' && settings.mode !== 'disabled') ||
     !Array.isArray(providers) ||
     providers.length !== 0
   )
     throw new AgentError('web_search_configuration_invalid');
-  return { mode: settings.mode };
+  const keys = Object.keys(settings).sort().join(',');
+  if (keys === 'mode' && (settings.mode === 'auto' || settings.mode === 'disabled'))
+    return { mode: settings.mode };
+  if (
+    allowBinding &&
+    keys === 'mode,providerId' &&
+    settings.mode === 'provider' &&
+    'providerId' in settings &&
+    isSearchBindingId(settings.providerId)
+  )
+    return { mode: 'provider', bindingId: settings.providerId };
+  throw new AgentError('web_search_configuration_invalid');
 }
 function stableKey(profile: ProfileSelection): Buffer {
   const path = join(profile.coordinationPath, 'host-mutation-key.jsonc');
@@ -811,7 +828,8 @@ export function createConfigurationManagement(options: {
       try {
         const state = rawModels();
         readSet = state.readSet;
-        const { webSearch, derivedDeepSeek } = automaticWebSearchConfiguration(state.user.value);
+        const { derivedDeepSeek } = automaticWebSearchConfiguration(state.user.value);
+        const webSearch = webSearchPreference(state.user.value);
         const policy = state.explicit.webSearch;
         const disabled =
           webSearch.mode === 'disabled' ||
@@ -823,7 +841,14 @@ export function createConfigurationManagement(options: {
         return {
           storeId: input.expectedStoreId,
           readSet,
-          webSearch: { mode: disabled ? 'disabled' : 'auto' },
+          webSearch: disabled ? { mode: 'disabled' } : webSearch,
+          ...(policy === undefined
+            ? {
+                bindingChoices: registeredSearchBindings(state.user.value).map(
+                  ({ choice }) => choice,
+                ),
+              }
+            : {}),
           searchProviders: [],
           derivedDeepSeek,
           errors: [],
@@ -864,7 +889,7 @@ export function createConfigurationManagement(options: {
         ].every((digest) => typeof digest === 'string' && /^[a-f0-9]{64}$/.test(digest))
       )
         throw new AgentError('web_search_configuration_invalid');
-      const setting = writableWebSearchMode(webSearch, searchProviders);
+      const setting = writableWebSearchMode(webSearch, searchProviders, true);
       const ifMatch = expectedReadSet.userEtag;
       const prior = await options.runtime?.getHostMutation(input);
       // Existing mode-only Commands also recorded a write of the empty provider list.
@@ -886,6 +911,13 @@ export function createConfigurationManagement(options: {
             canonical(state.explicit.webSearch) !== canonical(setting)
           )
             throw new AgentError('web_search_settings_override');
+          if (
+            setting.mode === 'provider' &&
+            !registeredSearchBindings(state.user.value).some(
+              ({ choice }) => choice.id === setting.bindingId,
+            )
+          )
+            throw new AgentError('web_search_configuration_invalid');
           const result = userConfiguration.update({
             ifMatch,
             // Old search provider declarations and vault entries remain dormant.
@@ -1184,6 +1216,10 @@ export function createConfigurationManagement(options: {
             try {
               result = userConfiguration.update({
                 ifMatch,
+                searchCredential:
+                  storedRef && input.secret
+                    ? searchCredentialHint(baseURL, storedRef, input.secret)
+                    : undefined,
                 operations: [{ kind: 'set', path: ['models'], value: models }],
                 validateCandidate: validate,
                 validatePublication() {

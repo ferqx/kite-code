@@ -8,10 +8,33 @@ import type {
   NativeSelection,
   NativeSettingsEditorControl,
 } from '../../../src/native-bridge';
-import { compatibleProviderPresets } from '../../../src/native-provider-presets';
-import { facts, fixture, NativeProviderSettings } from './fixture';
+import {
+  compatibleProviderBrands,
+  compatibleProviderPresets,
+} from '../../../src/native-provider-presets';
+import { facts, fixture, NativeProviderSettings, providerRecoveryClock } from './fixture';
 
 export function registerConnectionsTests() {
+  test('model templates have one directory brand, stable IDs and safe defaults for keys and account-specific URLs', () => {
+    const brands = compatibleProviderBrands.map(([brand]) => brand);
+    const ids = compatibleProviderPresets.map(({ id }) => id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(new Set(brands).size).toBe(brands.length);
+    for (const brand of brands) expect(ids.some((id) => id.startsWith(`${brand}-`))).toBe(true);
+    for (const preset of compatibleProviderPresets) {
+      expect(brands.filter((brand) => preset.id.startsWith(`${brand}-`))).toHaveLength(1);
+      if (!preset.baseURL) {
+        expect(preset.addressExample).toStartWith('https://');
+        expect(preset.manualModel).toBe(true);
+        continue;
+      }
+      const url = new URL(preset.baseURL);
+      expect(url.username + url.password + url.search + url.hash).toBe('');
+      expect(url.protocol).toBe(preset.optionalCredential ? 'http:' : 'https:');
+      if (preset.optionalCredential) expect(url.hostname).toBe('localhost');
+    }
+  });
+
   test('Provider settings show the automatic local Codex source without manual connection controls or a Codex preset', async () => {
     const f = fixture(),
       calls: NativeRequest[] = [];
@@ -78,6 +101,8 @@ export function registerConnectionsTests() {
   test('Provider form validates inline with focus, clears switched drafts and sends secret once; unknown locks across close and refresh', async () => {
     const f = fixture(),
       calls: NativeRequest[] = [];
+    // Only the explicit lookup settles this scenario, even if the DOM takes over 250 ms.
+    const recovery = providerRecoveryClock();
     let original: NativeProviderSubmission | undefined;
     let applied = 0;
     const bridge: NativeBridge = {
@@ -186,6 +211,7 @@ export function registerConnectionsTests() {
       expect(f.element.textContent).not.toContain('已保存提供商配置。');
       expect(calls.filter((input) => input.method === 'settings.providers.save')).toHaveLength(1);
     } finally {
+      recovery.close();
       await f.close();
     }
   });
@@ -1162,6 +1188,11 @@ export function registerConnectionsTests() {
         ['deepseek', 'DeepSeek', 'https://api.deepseek.com', 'replace'],
         ['openai', 'OpenAI', 'https://api.openai.com/v1', 'replace'],
         ['ollama', 'Ollama', 'http://localhost:11434/v1', 'none'],
+        ['qianfan-api', '百度千帆（文心）', 'https://qianfan.baidubce.com/v2', 'replace'],
+        ['lmstudio-local', 'LM Studio', 'http://localhost:1234/v1', 'none'],
+        ['perplexity-api', 'Perplexity', 'https://api.perplexity.ai/v1', 'replace'],
+        ['vllm-local', 'vLLM', 'http://localhost:8000/v1', 'none'],
+        ['cloudflare-api', 'Cloudflare Workers AI', '', 'replace'],
         ['compatible', '自定义服务商', '', 'none'],
         ['openai', 'OpenAI', 'https://api.openai.com/v1', 'replace'],
       ]) {
@@ -1185,7 +1216,7 @@ export function registerConnectionsTests() {
         expect(f.field('API key')?.value ?? '').toBe('');
         expect(f.draftNames()).toEqual([]);
         expect(f.field('API 协议').textContent).toBe(
-          id === 'openai' ? 'Responses' : 'Chat Completions',
+          id === 'openai' || id === 'perplexity-api' ? 'Responses' : 'Chat Completions',
         );
         expect(f.field('API 协议').tagName).toBe(id === 'openai' ? 'OUTPUT' : 'BUTTON');
         expect(f.main.querySelectorAll('.provider-instance')).toHaveLength(0);
