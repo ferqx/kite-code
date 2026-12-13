@@ -1194,6 +1194,7 @@ function Marketplaces({
                     key={`${detail.pluginId}:${detail.revision}`}
                     bridge={bridge}
                     session={marketSession}
+                    profile={storeId ? { generation, expectedStoreId: storeId } : undefined}
                     plugin={detail}
                     appName={app ? detail.manifest.name : undefined}
                     onConnectionChange={contents.onConnectionChange}

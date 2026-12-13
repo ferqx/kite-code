@@ -237,32 +237,58 @@ test('catalogue reads use pinned desktop identities and never accept renderer-se
   }
 }, 30000);
 
-test('desktop app sign-in uses one writable observation before any challenge or connection', async () => {
+test('app account authorization belongs to the installation and consumes its own observation without any workspace', async () => {
   const f = await pluginConnectionsFixture(true);
   try {
     const feishu = await install(f, 'feishu');
     const github = await install(f, 'github');
-    const other = await install(f, 'linear');
+    const linear = await install(f, 'linear');
     f.state.canWrite = false;
-    const readOnly = await observe(f, feishu);
-    expect(readOnly.facts.loginAllowed).toBeFalse();
-    await expect(f.respond({ ...readOnly.submit, operation: 'login' })).rejects.toThrow(
-      'plugin_mcp_observation_changed',
-    );
-    f.state.canWrite = true;
-    const token = await observe(f, github);
-    expect(token.facts.directLogin).toBeUndefined();
-    await expect(f.respond({ ...token.submit, operation: 'login' })).rejects.toThrow(
-      'plugin_mcp_observation_changed',
-    );
-    const initial = await observe(f, feishu);
-    expect(initial.facts).toMatchObject({
-      directLogin: true,
-      loginAllowed: true,
-      credentialPresent: false,
+    const list = await f.respond({
+      method: 'settings.plugins.list',
+      generation: 1,
+      expectedStoreId: 'store',
     });
+    if (list?.kind !== 'settings.plugins.list') throw Error('missing_list');
+    const account = ({ pluginId, serverId }: typeof feishu) => ({
+      generation: 1,
+      expectedStoreId: 'store',
+      pluginId,
+      serverId,
+      revision: list.plugins.find((plugin) => plugin.pluginId === pluginId)!.revision,
+      method: 'settings.plugins.account' as const,
+    });
+    async function status(plugin: typeof feishu) {
+      const request = { ...account(plugin), operation: 'status' } as const;
+      expect(decodeNativeRequest(request)).toEqual(request);
+      const value = await f.respond(request);
+      if (value?.kind !== 'settings.plugins.account') throw Error('missing_account');
+      return value;
+    }
+    const token = await status(github);
+    expect(token.requiresLogin).toBeFalse();
+    await expect(
+      f.respond({ ...account(github), operation: 'login', observationId: token.observationId }),
+    ).rejects.toThrow('plugin_mcp_observation_changed');
+    const initial = await status(feishu);
+    expect(initial).toMatchObject({ requiresLogin: true, credentialPresent: false });
+    const request = {
+      ...account(feishu),
+      operation: 'login',
+      observationId: initial.observationId,
+    } as const;
+    for (const extra of [
+      { sessionId: 'a' },
+      { workspaceId: 'w' },
+      { secret: 'fixture-token' },
+      { url: 'https://example.org' },
+      { operation: 'connect' },
+      { revision: 'bad' },
+    ]) {
+      expect(isNativeSettingsRequest({ ...request, ...extra })).toBeFalse();
+      expect(() => decodeNativeRequest({ ...request, ...extra })).toThrow('invalid_native_request');
+    }
     expect(f.operations).toEqual([]);
-    const request = { ...initial.submit, operation: 'login' } as const;
     const login = await f.respond(request);
     if (login?.kind !== 'settings.plugins.mcp.submission') throw Error('missing_login');
     expect(login.submission).toMatchObject({
@@ -271,31 +297,30 @@ test('desktop app sign-in uses one writable observation before any challenge or 
       cancellable: true,
     });
     await expect(f.respond(request)).rejects.toThrow('plugin_mcp_observation_changed');
-    const current = await observe(f, feishu);
-    expect(current.facts.loginAllowed).toBeFalse();
-    expect(current.facts.submissions).toEqual([login.submission]);
-    for (const operation of ['login', 'connect'] as const)
-      await expect(f.respond({ ...current.submit, operation })).rejects.toThrow(
-        'plugin_mcp_observation_changed',
-      );
+    f.state.selection++;
+    const current = await status(feishu);
+    expect(current.submission).toEqual(login.submission);
+    await expect(f.respond({ ...request, observationId: current.observationId })).rejects.toThrow(
+      'plugin_mcp_observation_changed',
+    );
     const lookup = {
-      ...feishu,
-      method: 'settings.plugins.mcp.lookup',
+      ...account(feishu),
+      operation: 'lookup',
       commandId: login.submission.commandId,
     } as const;
-    await expect(f.respond({ ...lookup, ...other })).rejects.toThrow(
+    await expect(f.respond({ ...lookup, ...account(linear) })).rejects.toThrow(
       'plugin_mcp_submission_unavailable',
     );
-    await expect(f.respond({ ...lookup, sessionId: 'b' })).rejects.toThrow(
-      'plugin_mcp_session_unavailable',
+    await expect(f.respond({ ...lookup, expectedStoreId: 'another' })).rejects.toThrow(
+      'plugin_mcp_scope_changed',
     );
     expect(await f.respond(lookup)).toMatchObject({
       submission: { phase: 'pending', browserOpened: true },
     });
-    expect(await f.respond({ ...lookup, method: 'settings.plugins.mcp.cancel' })).toMatchObject({
+    expect(await f.respond({ ...lookup, operation: 'cancel' })).toMatchObject({
       submission: { phase: 'cancelled', operation: 'login' },
     });
-    expect((await observe(f, feishu)).facts.loginAllowed).toBeTrue();
+    expect((await status(feishu)).requiresLogin).toBeTrue();
     expect(f.operations).toEqual(['login', 'cancel']);
     expect(f.journal.size).toBe(0);
   } finally {

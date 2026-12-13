@@ -47,20 +47,17 @@ export function trialDraft(plugin: NativeInstalledPlugin) {
 type InstallScope = {
   generation: number;
   storeId?: string;
-  workspaceId?: string;
-  pluginMcpSessionId?: string;
 };
-export function appSignIn(plugin: NativeInstalledPlugin, scope: InstallScope) {
+export function appSignIn(plugin: NativeInstalledPlugin) {
   const app = pluginApp(plugin.marketplaceEntryId);
-  if (!app || app.bearer || !scope.pluginMcpSessionId || !scope.workspaceId || !plugin.enabled)
-    return;
-  return { sessionId: scope.pluginMcpSessionId, revision: plugin.revision };
+  if (!app || app.bearer || !plugin.enabled) return;
+  return { revision: plugin.revision };
 }
 type Failure = { entryId: string; message: string; checkRevision?: string };
 
 // Publication may outlive a view. Reconcile an uncertain write by its original identity.
 export function useAppInstall(bridge: NativeSettingsRequestPort, context: InstallScope) {
-  const { generation, storeId, workspaceId, pluginMcpSessionId } = context;
+  const { generation, storeId } = context;
   const [busy, setBusy] = useState<string>();
   const [failure, setFailure] = useState<Failure>();
   const flight = useRef<symbol | undefined>(undefined);
@@ -73,14 +70,14 @@ export function useAppInstall(bridge: NativeSettingsRequestPort, context: Instal
     return () => {
       flight.current = undefined;
     };
-  }, [generation, storeId, workspaceId, pluginMcpSessionId]);
+  }, [generation, storeId]);
   async function install(entryId: string) {
     const app = pluginApp(entryId);
     if (!storeId || !app || flight.current) return;
     const token = Symbol();
     flight.current = token;
     const current = () => flight.current === token;
-    const scope = { generation, expectedStoreId: storeId, workspaceId };
+    const scope = { generation, expectedStoreId: storeId };
     setBusy(entryId);
     setFailure(undefined);
     let revision = unresolved.current.get(entryId);
@@ -116,7 +113,7 @@ export function useAppInstall(bridge: NativeSettingsRequestPort, context: Instal
             const installed = reply.plugins.find(
               (item) => item.marketplaceEntryId === entryId && item.revision === revision,
             );
-            if (installed) return { plugin: installed, signIn: appSignIn(installed, context) };
+            if (installed) return { plugin: installed, signIn: appSignIn(installed) };
           }
         } catch (error) {
           cause = error;

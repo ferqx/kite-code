@@ -703,18 +703,18 @@ export function createStore(
         JSON.stringify([entry.revision, entry.content, activationFor(entry, workspaceId)]),
       );
     },
-    /** Only an intact built-in OAuth declaration can initiate desktop sign-in. */
-    pluginOAuthBinding(workspaceId: string, pluginId: string, serverId: string, revision: string) {
-      assertWorkspace(workspaceId);
+    /** Only the verified built-in installation defines an app account. */
+    pluginAccountBinding(pluginId: string, serverId: string) {
       const record = read(pluginId);
       if (record.kind !== 'ready') return;
       const entry = record.entry;
       if (
         entry.enabled === false ||
-        entry.revision !== revision ||
         entry.packageFormat !== 'registry' ||
         !entry.marketplaceEntryId ||
-        !appVersionForRevision(entry.marketplaceEntryId, revision)
+        !entry.activation ||
+        !entry.credentialInstance ||
+        !appVersionForRevision(entry.marketplaceEntryId, entry.revision)
       )
         return;
       const component = marketplaceMcp(entry).find(
@@ -722,15 +722,18 @@ export function createStore(
       );
       if (
         component?.transport !== 'streamable-http' ||
-        component.registryCredential ||
+        !component.endpoint ||
         componentDisabled(entry, 'mcp', component.name)
       )
         return;
-      const binding = sourceRevision(entry, workspaceId);
+      const binding = sourceRevision(entry);
       return {
         endpoint: component.endpoint,
+        header: component.registryCredential,
+        installInstance: entry.credentialInstance,
         sourceRevision: binding,
-        installation: sha256(binding),
+        revision: entry.revision,
+        installation: sha256(JSON.stringify([entry.credentialInstance, binding])),
       };
     },
     registryCredential(

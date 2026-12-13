@@ -10,6 +10,7 @@ import { createTemporaryCredentialBackend, managedPluginMcpServerId } from '@kit
 import { selectProfile } from '@kite-ai/agent/profile';
 import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
+import { createClient } from '@kite-ai/client';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 
 const dir = process.argv[2]!;
@@ -45,6 +46,36 @@ const remote = Bun.serve({
         token_endpoint_auth_methods_supported: ['none'],
         code_challenge_methods_supported: ['S256'],
       });
+    if (path === '/mcp' || path === '/github') {
+      if (request.method !== 'POST') return new Response(null, { status: 405 });
+      const accepted =
+        request.headers.get('authorization') ===
+        (path === '/github' ? 'Bearer fixture-github' : 'Bearer fixture-credential');
+      if (!accepted) return new Response(null, { status: 401 });
+      const { id, method } = (await request.json()) as { id?: number; method: string };
+      if (id === undefined) return new Response(null, { status: 202 });
+      if (method === 'server/discover')
+        return Response.json({
+          jsonrpc: '2.0',
+          id,
+          error: { code: -32601, message: 'not available' },
+        });
+      const result =
+        method === 'initialize'
+          ? {
+              protocolVersion: '2025-11-25',
+              serverInfo: { name: 'test', version: '1' },
+              capabilities: { tools: {} },
+            }
+          : method === 'tools/list'
+            ? {
+                tools: [
+                  { name: 'global_fixture', inputSchema: { type: 'object', properties: {} } },
+                ],
+              }
+            : {};
+      return Response.json({ jsonrpc: '2.0', id, result });
+    }
     if (path === '/dcr') {
       const data = (await request.json()) as Record<string, unknown>;
       assert.equal(data.token_endpoint_auth_method, 'none');
@@ -90,18 +121,14 @@ const plugins = createAgentPluginStore(profile.profilePath);
 function install(name: string) {
   const entryId = `kite-apps:${name}`;
   const { context, revision } = resolveMarketplaceApp(entryId, '0.1.0');
-  const plugin = plugins.install(
-    {
-      source: context.registryUrl,
-      revision,
-      files: new Map(),
-      marketplace: { entryId, registry: context },
-    },
-    'w',
-  );
+  const plugin = plugins.install({
+    source: context.registryUrl,
+    revision,
+    files: new Map(),
+    marketplace: { entryId, registry: context },
+  });
   const serverId = managedPluginMcpServerId(plugin.id, name);
-  const installation =
-    plugins.pluginOAuthBinding('w', plugin.id, serverId, revision)?.installation ?? '0'.repeat(64);
+  const installation = plugins.pluginAccountBinding(plugin.id, serverId)!.installation;
   return { pluginId: plugin.id, revision, serverId, installation };
 }
 const feishu = install('feishu');
@@ -122,12 +149,23 @@ writeFileSync(
     ],
   }),
 );
-const host = createDefaultProcessConfiguration({
+const accountOptions = {
   profile,
   userConfigurationPath: configPath,
   observerSubjectId: 'user',
   credentialBackend: createTemporaryCredentialBackend(),
+};
+const host = createDefaultProcessConfiguration({
+  ...accountOptions,
   mcpSources: {
+    http: {
+      allowLoopbackForTests: true,
+      trustedTestCertificate: tls.cert,
+      resolveAddresses: async (hostname) => {
+        assert.equal(hostname, 'owned.fixture.invalid');
+        return [{ address: '127.0.0.1', family: 4 }];
+      },
+    },
     oauth: {
       network: {
         allowLoopbackForTests: true,
@@ -160,6 +198,7 @@ const runtime = createRuntime({
   permissions: host.permissions!,
   extensions: host.extensions,
   conditions: host.conditions,
+  initializeRunRequirements: host.initializeRunRequirements,
   supportsExtensionInputs: host.supportsExtensionInputs,
   resolveRunConfiguration: host.resolveRunConfiguration,
   resolveRecoveryRunConfiguration: host.resolveRecoveryRunConfiguration,
@@ -193,8 +232,6 @@ const request = async (
     },
     body: JSON.stringify({
       expectedStoreId,
-      sessionId: 's',
-      workspaceId: 'w',
       ...feishu,
       operation,
       ...data,
@@ -202,113 +239,224 @@ const request = async (
   });
   const text = await response.text();
   assert.equal(response.status, status, text);
-  assert.doesNotMatch(text, /fixture-credential|test-grant|code_challenge|https?:\/\//);
+  assert.doesNotMatch(
+    text,
+    /fixture-credential|fixture-github|test-grant|code_challenge|https?:\/\//,
+  );
   return status === 200 ? pluginAuthorizationResult.parse(JSON.parse(text)) : null;
 };
-async function wait(commandId: string, phase: string, scope: Record<string, unknown> = {}) {
+const client = createClient({
+  endpoint: service.endpoint,
+  token: service.bootstrap.token,
+  bootstrap: service.bootstrap,
+  expected: {
+    profile: service.bootstrap.profile,
+    apiMajor: 1,
+    requiredCapabilities: ['commands', 'extension_queries', 'extensions_actions'],
+  },
+});
+type Scope = typeof feishu;
+async function status(scope = feishu) {
+  const result = await request('status', scope);
+  assert.ok(result?.kind === 'status');
+  return result;
+}
+async function operation(action: 'login' | 'revoke' | 'clear', scope = feishu) {
+  const { observation } = await status(scope);
+  const result = await request(action, { ...scope, observation });
+  assert.ok(result?.kind === 'submission');
+  return result.submission;
+}
+async function wait(commandId: string, phase: string, scope = feishu) {
   const deadline = Date.now() + 6000;
   for (;;) {
-    const active = await request('lookup', { ...scope, commandId });
-    if (active?.phase === phase && (phase !== 'pending' || active.browserOpened)) return active;
-    if (active?.phase !== 'pending' || Date.now() >= deadline)
+    const result = await request('lookup', { ...scope, commandId });
+    assert.ok(result?.kind === 'submission');
+    const active = result.submission;
+    if (active.phase === phase && (phase !== 'pending' || active.browserOpened)) return active;
+    if (active.phase !== 'pending' || Date.now() >= deadline)
       throw Error(`unexpected OAuth state ${JSON.stringify(active)}`);
     await Bun.sleep(20);
   }
 }
-try {
+function callback() {
+  const launch = launches.at(-1)!;
+  const url = new URL(launch.searchParams.get('redirect_uri')!);
+  assert.equal(url.hostname, '127.0.0.1');
+  url.searchParams.set('code', 'test-grant');
+  url.searchParams.set('state', launch.searchParams.get('state')!);
+  return fetch(url);
+}
+async function createProject(id: string, trusted: boolean) {
+  const root = join(workspace, id);
+  mkdirSync(root);
   await runtime.createWorkspace({
     expectedStoreId,
-    id: 'w',
-    name: 'w',
-    rootUri: pathToFileURL(workspace).href,
+    id,
+    name: id,
+    rootUri: pathToFileURL(root).href,
   });
   await runtime.createSession({
     expectedStoreId,
-    commandId: 'create-s',
-    sessionId: 's',
-    workspaceId: 'w',
-    title: 's',
+    commandId: `create-${id}`,
+    sessionId: id,
+    workspaceId: id,
+    title: id,
     subjectId: 'user',
   });
-  const permissions = {
+  await initializeLivePermissionFixture({
     runtime,
     profile,
     expectedStoreId,
     subjectId: 'user',
-    sessionId: 's',
-    workspaceId: 'w',
-    mode: 'accept_edits',
-  } as const;
-  await initializeLivePermissionFixture({ ...permissions, trusted: false });
-  await request('login', {}, 409);
-  await initializeLivePermissionFixture({ ...permissions, trusted: true });
-  assert.equal(await request('status'), null);
-  await request('login', { url: 'https://example.org' }, 400);
-  await request('login', { sessionId: 'stale' }, 409);
-  await request('login', {}, 403, 'https://example.org');
-  const wrong = await request('login', { revision: 'e'.repeat(40) });
-  assert.ok(wrong);
-  const token = await request('login', github);
-  assert.ok(token);
-  for (const [scope, op] of [
-    [{ revision: 'e'.repeat(40) }, wrong],
-    [github, token],
-  ] as const) {
-    const data = await wait(op.commandId, 'failed', scope);
-    assert.equal(data.error, 'mcp_oauth_scope_changed');
+    sessionId: id,
+    workspaceId: id,
+    mode: trusted ? 'full' : 'accept_edits',
+    trusted,
+  });
+}
+async function connect(sessionId: string, app: Scope) {
+  const key = `connect-${sessionId}-${app === github ? 'github' : 'oauth'}`;
+  await client.invokeExtension(sessionId, {
+    expectedStoreId,
+    commandId: key,
+    kind: 'extension.invoke',
+    extensionId: 'builtin.mcp',
+    actionId: 'mcp.connect',
+    definitionVersion: '1',
+    input: { serverId: app.serverId, key },
+  });
+  const deadline = Date.now() + 6000;
+  for (;;) {
+    const executionId = (await runtime.getCommand(key))?.receipt as { executionId?: string };
+    const execution = executionId?.executionId
+      ? await runtime.getExecution(executionId.executionId)
+      : null;
+    if (execution && !['planned', 'dispatching', 'running'].includes(execution.status)) {
+      assert.equal(execution.status, 'succeeded', JSON.stringify(execution.result));
+      return;
+    }
+    if (Date.now() > deadline) throw Error('plugin_connect_timeout');
+    await Bun.sleep(20);
   }
+}
+async function ready(workspaceId: string, app: Scope) {
+  const workspace = await store.getWorkspace(workspaceId);
+  assert.ok(workspace);
+  const entries = await host.readyPluginMcp!(expectedStoreId, workspace, AbortSignal.timeout(3000));
+  return entries.includes(app.serverId);
+}
+try {
+  // No Workspace, Session, directory permission or model invocation exists at installation.
+  await client.connect();
+  const initial = await status();
+  assert.equal(initial.credentialPresent, false);
+  assert.equal(initial.requiresLogin, true);
+  await request(
+    'login',
+    { observation: initial.observation, workspaceId: 'w', sessionId: 's' },
+    400,
+  );
+  await request('login', { observation: initial.observation, url: 'https://example.org' }, 400);
+  await request('status', { expectedStoreId: 'other' }, 409);
+  await request('status', { revision: 'e'.repeat(40) }, 409);
+  await request('status', {}, 403, 'https://example.org');
+  const token = await status(github);
+  await request('login', { ...github, observation: token.observation }, 409);
+  await request('save', { secret: 'fixture-credential', observation: initial.observation }, 409);
   assert.equal(calls.length, 0);
-  const first = await request('login');
-  assert.equal(first?.phase, 'pending');
-  await wait(first!.commandId, 'pending');
-  await request('login', {}, 409);
-  assert.equal((await request('status'))?.commandId, first!.commandId);
-  assert.equal(launches.length, 1);
-  assert.equal((await request('cancel', { commandId: first!.commandId }))?.phase, 'cancelled');
-  const second = await request('login');
-  await wait(second!.commandId, 'pending');
+  const first = await operation('login');
+  await wait(first.commandId, 'pending');
+  await request('login', { observation: initial.observation }, 409);
+  assert.equal((await status()).submission?.commandId, first.commandId);
+  const cancelled = await request('cancel', { commandId: first.commandId });
+  assert.equal(cancelled?.submission?.phase, 'cancelled');
+  const second = await operation('login');
+  await wait(second.commandId, 'pending');
+  await createProject('untrusted', false);
+  assert.equal((await status()).submission?.commandId, second.commandId);
+  assert.equal((await callback()).status, 200);
+  await wait(second.commandId, 'completed');
+  assert.equal((await status()).credentialPresent, true);
+  const saved = await request('save', {
+    ...github,
+    observation: token.observation,
+    secret: 'fixture-github',
+  });
+  assert.ok(saved?.kind === 'status' && saved.credentialPresent);
+  await request('clear', { ...github, observation: token.observation }, 409);
+  assert.equal((await store.listExecutions('untrusted')).length, 0);
+  assert.ok(!calls.includes('/mcp'));
+  // A fresh owner can resolve both credentials without any original session or account cache.
+  const cold = createDefaultProcessConfiguration(accountOptions).pluginAuthorization!;
+  try {
+    for (const app of [feishu, github]) {
+      for (const id of [expectedStoreId, 'different-store']) {
+        const value = await cold.handle(
+          { ...app, expectedStoreId: id, operation: 'status' },
+          async () => {},
+          AbortSignal.timeout(3000),
+        );
+        assert.equal(value.kind, 'status');
+        if (value.kind === 'status') assert.equal(value.credentialPresent, id === expectedStoreId);
+      }
+    }
+  } finally {
+    await cold.close();
+  }
+  const stored = await operation('login');
+  await wait(stored.commandId, 'completed');
   assert.equal(launches.length, 2);
-  const url = launches.at(-1)!;
-  const callback = new URL(url.searchParams.get('redirect_uri')!);
-  assert.equal(callback.hostname, '127.0.0.1');
-  callback.searchParams.set('code', 'test-grant');
-  callback.searchParams.set('state', url.searchParams.get('state')!);
-  const response = await fetch(callback);
-  assert.equal(response.status, 200);
-  await wait(second!.commandId, 'completed');
-  const stored = await request('login');
-  await wait(stored!.commandId, 'completed');
+  assert.equal(calls.filter((path) => path === '/token').length, 1);
+  for (const id of ['alpha', 'beta']) {
+    await createProject(id, true);
+    for (const app of [feishu, github]) {
+      // The other project can reference the same verified installation before
+      // starting its own transport. It does not inherit an execution or approval.
+      const executions = (await store.listExecutions(id)).length;
+      const sent = calls.slice();
+      assert.equal(await ready(id, app), id === 'beta');
+      assert.equal((await store.listExecutions(id)).length, executions);
+      assert.deepEqual(calls, sent);
+      await connect(id, app);
+      assert.equal(await ready(id, app), true);
+    }
+  }
   assert.equal(launches.length, 2);
-  assert.equal(calls.filter((call) => call === '/token').length, 1);
-  // A published authorization cannot transfer to a new activation of the same version.
+  const revoke = await operation('revoke');
+  assert.equal((await wait(revoke.commandId, 'completed')).revocationUnsupported, true);
+  assert.equal((await status()).credentialPresent, true);
+  const clearing = await operation('clear');
+  await wait(clearing.commandId, 'completed');
+  assert.equal((await status()).credentialPresent, false);
+  await request('clear', { ...github, observation: saved.observation });
+  for (const id of ['alpha', 'beta'])
+    for (const app of [feishu, github]) assert.equal(await ready(id, app), false);
   for (const action of ['disable', 'reinstall']) {
     plugins.remove(feishu.pluginId);
     const active = install('feishu');
     assert.equal(active.revision, feishu.revision);
     assert.notEqual(active.installation, feishu.installation);
-    assert.equal(await request('status', active), null);
-    const grant = await request('login', active);
-    await wait(grant!.commandId, 'pending', active);
-    const current = launches.at(-1)!;
-    const late = new URL(current.searchParams.get('redirect_uri')!);
-    late.searchParams.set('code', 'test-grant');
-    late.searchParams.set('state', current.searchParams.get('state')!);
+    assert.equal((await status(active)).credentialPresent, false);
+    const grant = await operation('login', active);
+    await wait(grant.commandId, 'pending', active);
     if (action === 'disable') plugins.setEnabled(active.pluginId, false);
     else {
       plugins.remove(active.pluginId);
       const replacement = install('feishu');
-      assert.equal(await request('status', replacement), null);
-      await request('cancel', { ...replacement, commandId: grant!.commandId }, 409);
+      assert.equal((await status(replacement)).submission, undefined);
+      await request('cancel', { ...replacement, commandId: grant.commandId }, 409);
     }
-    assert.equal((await fetch(late)).status, 409);
-    assert.equal((await wait(grant!.commandId, 'failed', active)).error, 'mcp_oauth_scope_changed');
+    assert.equal((await callback()).status, 409);
+    await request('lookup', { ...active, commandId: grant.commandId }, 409);
   }
-  assert.equal(calls.filter((call) => call === '/token').length, 1);
-  assert.ok(!calls.includes('/mcp'));
-  assert.equal((await store.listExecutions('s')).length, 0);
-  console.log('verified browser grant');
+  assert.equal(calls.filter((path) => path === '/token').length, 1);
+  console.log('verified global plugin account');
 } finally {
+  client.disposeNetwork();
   await service.close();
+  await runtime.close();
   await locks.close();
+  await store.close();
   remote.stop(true);
 }

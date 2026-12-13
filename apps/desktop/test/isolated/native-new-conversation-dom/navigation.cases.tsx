@@ -186,7 +186,7 @@ export function registerNavigationTests() {
     }
   });
 
-  test('the plugin catalogue waits for the selected session before opening a scoped connection', async () => {
+  test('the plugin catalogue reads a global account and uses only the newly selected session for its connection', async () => {
     const f = fixture(true);
     const bridge = f.dom.window.kiteNative! as NativeBridge;
     const request = bridge.request;
@@ -194,7 +194,7 @@ export function registerNavigationTests() {
       pluginId: 'notion-id',
       marketplaceEntryId: 'kite-apps:notion',
       source: 'https://github.com/ferqx/kite-code',
-      revision: 'a'.repeat(64),
+      revision: 'a'.repeat(40),
       manifest: { name: 'Notion' },
       skills: [],
       diagnostics: [],
@@ -213,6 +213,14 @@ export function registerNavigationTests() {
       const result = await request(input);
       if (input.method === 'settings.plugins.list')
         return { kind: 'settings.plugins.list', plugins: [app] };
+      if (input.method === 'settings.plugins.account')
+        return {
+          kind: 'settings.plugins.account',
+          serverId: input.serverId,
+          observationId: 2,
+          credentialPresent: true,
+          requiresLogin: false,
+        };
       if (input.method === 'settings.plugins.mcp.read')
         return {
           kind: 'settings.plugins.mcp',
@@ -223,7 +231,7 @@ export function registerNavigationTests() {
           canConnect: true,
           ready: false,
           loginAllowed: false,
-          credentialPresent: false,
+          credentialPresent: true,
           submissions: [],
         };
       return result;
@@ -248,6 +256,11 @@ export function registerNavigationTests() {
       await f.until(() => !!f.host.querySelector('[aria-label="连接 Notion"]'));
       await f.click('连接 Notion');
       await f.until(() => f.calls.some((call) => call.method === 'settings.plugins.mcp.read'));
+      const accounts = f.calls.filter((call) => call.method === 'settings.plugins.account');
+      expect(accounts).toMatchObject([
+        { operation: 'status', pluginId: app.pluginId, revision: app.revision },
+      ]);
+      expect('workspaceId' in accounts[0]! || 'sessionId' in accounts[0]!).toBeFalse();
       expect(f.calls.filter((call) => call.method === 'settings.plugins.mcp.read')).toMatchObject([
         { workspaceId: 'w', sessionId: 'b', pluginId: 'notion-id' },
       ]);

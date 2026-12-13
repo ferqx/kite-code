@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { managedPluginCertificate } from './mcp-source-configuration.fixture';
 
-test('a bundled plugin starts isolated OAuth in a trusted workspace before any connection approval', async () => {
+test('bundled accounts authorize before any workspace, serve two projects and reject stale callbacks', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-plugin-auth-')));
   try {
     managedPluginCertificate(root);
@@ -19,7 +19,7 @@ test('a bundled plugin starts isolated OAuth in a trusted workspace before any c
       new Response(processFixture.stderr).text(),
     ]);
     if (code !== 0) throw Error(out + err);
-    expect(out).toContain('verified browser grant');
+    expect(out).toContain('verified global plugin account');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

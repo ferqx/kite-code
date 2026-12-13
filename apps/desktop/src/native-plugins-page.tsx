@@ -188,9 +188,7 @@ export function NativePluginsPage({
             : appStatusLabels[status]
           : app.bearer
             ? '个人访问令牌'
-            : state.pluginMcpSessionId
-              ? '安装后在浏览器授权'
-              : '需打开会话后授权',
+            : '安装后在浏览器授权',
         connected: status === 'connected',
         target,
         action: {
@@ -205,7 +203,7 @@ export function NativePluginsPage({
               onOpenSettings(
                 manage
                   ? { kind: 'plugin', id: installed.pluginId }
-                  : { ...target, signIn: appSignIn(installed, state) },
+                  : { ...target, signIn: appSignIn(installed) },
                 origin,
               );
               return;

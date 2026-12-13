@@ -59,8 +59,7 @@ export function createNativeMarketplace(
     store: {
       ...git.store,
       marketplaceRegistration: storage.marketplaceRegistration,
-      pluginOAuthInstallation: (workspaceId, pluginId, serverId, revision) =>
-        storage.pluginOAuthBinding(workspaceId, pluginId, serverId, revision)?.installation,
+      pluginAccountBinding: storage.pluginAccountBinding,
       async setComponentEnabled(pluginId, revision, component, name, enabled) {
         const selection = storage.stageComponentToggle(
           pluginId,

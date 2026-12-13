@@ -89,6 +89,18 @@ export function matchesNativeSettingsPluginSession(
   );
 }
 
+// Built-in installation is pinned by the Main-owned inspection. The app's
+// credentials are pinned by installation, never by the selected project.
+export function isProfilePluginRequest(request: NativeSettingsRequest) {
+  return (
+    request.method === 'settings.plugins.account' ||
+    ((request.method === 'settings.plugins.marketplace.inspect' ||
+      request.method === 'settings.plugins.marketplace.registration' ||
+      request.method === 'settings.plugins.install') &&
+      request.workspaceId === undefined)
+  );
+}
+
 export type NativeSettingsIntent =
   | { type: 'close' | 'saved' | 'browse-plugins' }
   | { type: 'return-to-plugin-session' | 'use-plugin'; scope: NativeSettingsPluginSession }
@@ -150,6 +162,7 @@ const methodNames = [
   'settings.userMcp.cancel',
   'settings.userMcp.clear',
   'settings.userMcp.tools',
+  'settings.plugins.account',
   'settings.plugins.mcp.read',
   'settings.plugins.mcp.tools',
   'settings.plugins.mcp.skills',
@@ -214,6 +227,7 @@ const resultKinds: ReadonlySet<string> = new Set([
   'settings.plugins.list',
   'settings.plugins.registration',
   'settings.plugins.inspection',
+  'settings.plugins.account',
   'settings.plugins.mcp',
   'settings.plugins.mcp.tools',
   'settings.plugins.mcp.skills',
@@ -357,7 +371,6 @@ function pluginRoute(
   storeId: unknown,
   generation: unknown,
   workspaceId: unknown,
-  sessionId: unknown,
 ): value is NativePluginSettingsRoute {
   if (
     !record(value) ||
@@ -384,10 +397,7 @@ function pluginRoute(
         (target.signIn === undefined ||
           (!pluginApp(target.id)?.bearer &&
             record(target.signIn) &&
-            keys(target.signIn, ['sessionId', 'revision']) &&
-            text(workspaceId) &&
-            text(target.signIn.sessionId) &&
-            sessionId === target.signIn.sessionId &&
+            keys(target.signIn, ['revision']) &&
             typeof target.signIn.revision === 'string' &&
             /^[a-f0-9]{40}$/u.test(target.signIn.revision)))
       );
@@ -431,7 +441,7 @@ export function isNativeSettingsState(v: unknown): v is NativeSettingsState {
     (v.selection === undefined ||
       (selection(v.selection) && (v.selection as NativeSettingsSelection).storeId === v.storeId)) &&
     (v.pluginRoute === undefined ||
-      pluginRoute(v.pluginRoute, v.storeId, v.generation, v.workspaceId, v.pluginMcpSessionId)) &&
+      pluginRoute(v.pluginRoute, v.storeId, v.generation, v.workspaceId)) &&
     (v.pluginMcpSessionId === undefined ||
       (text(v.pluginMcpSessionId) &&
         text(v.workspaceId) &&

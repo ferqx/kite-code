@@ -39,6 +39,7 @@ import {
 } from './marketplace-publication';
 import {
   type PluginAuthorizationPort,
+  pluginAuthorizationError,
   pluginAuthorizationPath,
   pluginAuthorizationResult,
 } from './plugin-authorization';
@@ -639,15 +640,14 @@ export async function launchPairedService(options: PairedServiceOptions) {
               signal: AbortSignal.timeout(15000),
             });
             const body = await response.json();
-            if (!response.ok)
-              throw new PairedServiceError(
-                body &&
-                  typeof body === 'object' &&
-                  'code' in body &&
-                  body.code === 'mcp_operation_pending'
-                  ? 'mcp_operation_pending'
-                  : 'mcp_oauth_scope_changed',
+            if (!response.ok) {
+              const code = pluginAuthorizationError.safeParse(
+                body && typeof body === 'object' && 'code' in body ? body.code : undefined,
               );
+              throw new PairedServiceError(
+                code.success ? code.data : 'mcp_credential_store_unavailable',
+              );
+            }
             return pluginAuthorizationResult.parse(body);
           }
         : undefined;

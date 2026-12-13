@@ -5,6 +5,7 @@ import {
   useEffectEvent,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -12,6 +13,7 @@ import { NativeAppControls } from './native-app-controls';
 import type { NativeSettingsRequestPort } from './native-bridge';
 import { mcpSettingsError } from './native-mcp-feedback';
 import { type McpLoginPrompt, NativeMcpLoginDialog } from './native-mcp-login-dialog';
+import { createPluginActions } from './native-plugin-actions';
 import {
   AppConnectionFailure,
   appConnectionError,
@@ -38,6 +40,7 @@ export type PluginSession = {
 type Props = {
   bridge: NativeSettingsRequestPort;
   session?: PluginSession;
+  profile?: Pick<PluginSession, 'generation' | 'expectedStoreId'>;
   plugin: NativeInstalledPlugin;
   serverId?: string;
   appName?: string;
@@ -52,6 +55,7 @@ type Props = {
 export function NativePluginMcpSettings({
   bridge,
   session,
+  profile,
   plugin,
   serverId,
   appName,
@@ -83,11 +87,12 @@ export function NativePluginMcpSettings({
     return appName ? (
       <p className="plugin-settings-detail-note">此应用已停用。启用后可连接。</p>
     ) : null;
-  if (!session)
+  const scope = appName ? (profile ?? session) : session;
+  if (!scope)
     return (
       <p className="plugin-settings-detail-note">
         {appName
-          ? `打开一条会话后，即可连接 ${appName}。`
+          ? '暂时无法读取插件账号，请重新打开插件。'
           : active.transport === 'stdio'
             ? '打开一条会话后，即可连接本地 STDIO 服务。'
             : '打开一条会话后，即可连接外部服务。'}
@@ -117,20 +122,20 @@ export function NativePluginMcpSettings({
       )}
       <SourceControls
         key={JSON.stringify([
-          session.generation,
-          session.expectedStoreId,
-          session.workspaceId,
-          session.sessionId,
+          scope.generation,
+          scope.expectedStoreId,
+          session?.workspaceId,
+          session?.sessionId,
           plugin.pluginId,
           plugin.revision,
           active.serverId,
           appName,
         ])}
         bridge={bridge}
-        generation={session.generation}
-        expectedStoreId={session.expectedStoreId}
-        workspaceId={session.workspaceId}
-        sessionId={session.sessionId}
+        generation={scope.generation}
+        expectedStoreId={scope.expectedStoreId}
+        workspaceId={session?.workspaceId}
+        sessionId={session?.sessionId}
         pluginId={plugin.pluginId}
         plugin={plugin}
         serverId={active.serverId}
@@ -183,19 +188,47 @@ function SourceControls({
   onConnectionChange,
   onReturnToSession,
   onRecoverPrevious,
-}: PluginSession & {
-  bridge: NativeSettingsRequestPort;
-  pluginId: string;
-  plugin: NativeInstalledPlugin;
-  serverId: string;
-  appName?: string;
-  onUse?(): void;
-  takeSignIn?(): HTMLElement | undefined;
-  needsSessionConnection?: boolean;
-  onConnectionChange?(ready: boolean, serverId: string, opened?: boolean): void;
-  onReturnToSession(): void;
-  onRecoverPrevious?(): void;
-}) {
+}: Pick<PluginSession, 'generation' | 'expectedStoreId'> &
+  Partial<Pick<PluginSession, 'workspaceId' | 'sessionId'>> & {
+    bridge: NativeSettingsRequestPort;
+    pluginId: string;
+    plugin: NativeInstalledPlugin;
+    serverId: string;
+    appName?: string;
+    onUse?(): void;
+    takeSignIn?(): HTMLElement | undefined;
+    needsSessionConnection?: boolean;
+    onConnectionChange?(ready: boolean, serverId: string, opened?: boolean): void;
+    onReturnToSession(): void;
+    onRecoverPrevious?(): void;
+  }) {
+  const token = !!plugin.mcp.find((item) => item.serverId === serverId)?.registryCredential;
+  const actions = useMemo(
+    () =>
+      createPluginActions(bridge, {
+        generation,
+        expectedStoreId,
+        workspaceId,
+        sessionId,
+        pluginId,
+        serverId,
+        revision: plugin.revision,
+        app: !!appName,
+        token,
+      }),
+    [
+      bridge,
+      generation,
+      expectedStoreId,
+      workspaceId,
+      sessionId,
+      pluginId,
+      serverId,
+      plugin.revision,
+      appName,
+      token,
+    ],
+  );
   const [facts, setFacts] = useState<NativePluginMcpFacts>();
   const [recent, setRecent] = useState<NativePluginMcpSubmission>();
   const [reading, setReading] = useState(true);
@@ -256,29 +289,11 @@ function SourceControls({
   useEffect(() => {
     let current = true;
     setReading(true);
-    void bridge
-      .request({
-        method: 'settings.plugins.mcp.read',
-        generation,
-        expectedStoreId,
-        workspaceId,
-        sessionId,
-        pluginId,
-        serverId,
-      })
+    void actions
+      .read(refresh === 0 && !!takeSignIn)
       .then((result) => {
         if (!current) return;
-        if (
-          !result ||
-          !('kind' in result) ||
-          result.kind !== 'settings.plugins.mcp' ||
-          !('observationId' in result) ||
-          !('serverId' in result) ||
-          result.serverId !== serverId ||
-          !('admitted' in result) ||
-          !('submissions' in result) ||
-          (result.python !== undefined && !isNativePluginPythonPreparation(result.python))
-        )
+        if (result.python !== undefined && !isNativePluginPythonPreparation(result.python))
           throw Error('plugin_mcp_scope_changed');
         setFacts(result);
         setPython(result.python);
@@ -296,8 +311,14 @@ function SourceControls({
         setFacts(undefined);
         setPythonReadFailed(true);
         setError(
-          cause instanceof Error && cause.message === 'mcp_oauth_scope_changed'
-            ? '请核对当前插件和会话，确认工作区受信任后刷新连接状态。'
+          appName &&
+            cause instanceof Error &&
+            [
+              'mcp_credential_store_locked',
+              'mcp_credential_store_unavailable',
+              'mcp_oauth_scope_changed',
+            ].includes(cause.message)
+            ? appConnectionError(cause.message)
             : sourceReadFailure,
         );
       })
@@ -307,7 +328,7 @@ function SourceControls({
     return () => {
       current = false;
     };
-  }, [bridge, generation, expectedStoreId, workspaceId, sessionId, pluginId, serverId, refresh]);
+  }, [actions, refresh]);
 
   const receipts = facts?.submissions ?? [];
   const existing = receipts.slice().reverse().find(unresolved);
@@ -372,7 +393,9 @@ function SourceControls({
     facts?.admitted === true &&
     !notSelected &&
     facts.loginAllowed &&
-    (!facts.credentialPresent || (appName && receipt?.error === 'mcp_oauth_reauth_required'));
+    (!facts.credentialPresent ||
+      facts.directLogin ||
+      (appName && receipt?.error === 'mcp_oauth_reauth_required'));
   const takeInitialLogin = useEffectEvent(() => {
     const origin = takeSignIn?.();
     if (
@@ -437,12 +460,7 @@ function SourceControls({
     try {
       const result = await bridge.request({
         method: 'settings.plugins.mcp.python',
-        generation,
-        expectedStoreId,
-        workspaceId,
-        sessionId,
-        pluginId,
-        serverId,
+        ...actions.session(),
         observationId: facts.observationId,
         ...intent,
       });
@@ -478,12 +496,6 @@ function SourceControls({
 
   async function changeCredential(operation: 'save' | 'clear'): Promise<boolean> {
     if (inFlight.current || !credentialWritable || !facts || !registryCredential) return false;
-    const scope = { generation, expectedStoreId, workspaceId, sessionId, pluginId, serverId };
-    const start = {
-      method: 'settings.plugins.mcp.credential' as const,
-      ...scope,
-      observationId: facts.observationId,
-    };
     const entries: [string, string][] = [];
     if (operation === 'save') {
       for (const header of credentialHeaders) {
@@ -495,10 +507,10 @@ function SourceControls({
     }
     const request =
       operation === 'clear'
-        ? { ...start, operation }
+        ? ({ operation } as const)
         : typeof registryCredential.header === 'string'
-          ? { ...start, operation, secret: entries[0]![1] }
-          : { ...start, operation, secrets: Object.fromEntries(entries) };
+          ? ({ operation, secret: entries[0]![1] } as const)
+          : ({ operation, secrets: Object.fromEntries(entries) } as const);
     for (const input of credentialInputs.current.values()) input.value = '';
     inFlight.current = true;
     setBusy(operation === 'save' ? 'credential-save' : 'credential-clear');
@@ -509,16 +521,9 @@ function SourceControls({
       setError('');
     }
     try {
-      const result = await bridge.request(request);
+      const present = await actions.credential(facts.observationId, request);
       if (!active.current) return false;
-      if (
-        !result ||
-        !('kind' in result) ||
-        result.kind !== 'settings.plugins.mcp.credential' ||
-        !('credentialPresent' in result) ||
-        result.credentialPresent !== (operation === 'save')
-      )
-        throw Error('registry_credential_result_unavailable');
+      if (present !== (operation === 'save')) throw Error('registry_credential_result_unavailable');
       return true;
     } catch (cause) {
       if (!active.current) return false;
@@ -553,12 +558,7 @@ function SourceControls({
     try {
       const result = await bridge.request({
         method: 'settings.plugins.mcp.packageConfiguration',
-        generation,
-        expectedStoreId,
-        workspaceId,
-        sessionId,
-        pluginId,
-        serverId,
+        ...actions.session(),
         observationId: facts.observationId,
         ...change,
       });
@@ -600,27 +600,8 @@ function SourceControls({
     setCancelling(true);
     setError('');
     try {
-      const result = await bridge.request({
-        method: 'settings.plugins.mcp.cancel',
-        generation,
-        expectedStoreId,
-        workspaceId,
-        sessionId,
-        pluginId,
-        serverId,
-        commandId: receipt.commandId,
-      });
-      if (!active.current) return;
-      if (
-        !result ||
-        !('kind' in result) ||
-        result.kind !== 'settings.plugins.mcp.submission' ||
-        !('submission' in result) ||
-        result.submission.commandId !== receipt.commandId ||
-        result.submission.operation !== receipt.operation
-      )
-        throw Error('plugin_mcp_scope_changed');
-      setRecent(result.submission);
+      const result = await actions.original('cancel', receipt.commandId, receipt.operation);
+      if (active.current) setRecent(result);
     } catch {
       if (active.current) setError('暂时无法确认是否已取消，请核对原操作。');
     } finally {
@@ -646,12 +627,11 @@ function SourceControls({
       ((action === 'clear' || action === 'revoke') && (!appName || !facts.canClearAuthorization))
     )
       return;
-    const scope = { generation, expectedStoreId, workspaceId, sessionId, pluginId, serverId };
     const flow = ++loginFlow.current;
     const current = () => active.current && flow === loginFlow.current;
     const promptForLogin = async (reauthenticate = false) => {
       if (!origin) return;
-      const prompt = await pluginMcpLoginPrompt(bridge, scope, plugin, origin, current, {
+      const prompt = await pluginMcpLoginPrompt(actions, plugin, origin, current, {
         reauthenticate,
         appName,
         appObservation: appName && action === 'login' ? facts : undefined,
@@ -675,18 +655,6 @@ function SourceControls({
         setRefresh((value) => value + 1);
       }
     };
-    const request =
-      action === 'lookup' && receipt
-        ? { method: 'settings.plugins.mcp.lookup' as const, ...scope, commandId: receipt.commandId }
-        : action !== 'lookup'
-          ? {
-              method: 'settings.plugins.mcp.submit' as const,
-              ...scope,
-              observationId: facts.observationId,
-              operation: action,
-            }
-          : undefined;
-    if (!request) return;
     inFlight.current = true;
     setBusy(action);
     setError('');
@@ -694,23 +662,16 @@ function SourceControls({
     if (action !== 'lookup') setRecent(undefined);
     try {
       if (action === 'login') {
-        await promptForLogin(!!appName && receipt?.error === 'mcp_oauth_reauth_required');
+        await promptForLogin(
+          !!appName && (facts.credentialPresent || receipt?.error === 'mcp_oauth_reauth_required'),
+        );
         return;
       }
-      const result = await bridge.request(request);
+      let returned =
+        action === 'lookup'
+          ? await actions.original('lookup', receipt!.commandId, receipt!.operation)
+          : await actions.submit(action, facts.observationId);
       if (!current()) return;
-      if (
-        !result ||
-        !('kind' in result) ||
-        result.kind !== 'settings.plugins.mcp.submission' ||
-        !('submission' in result) ||
-        (action === 'lookup'
-          ? result.submission.commandId !== receipt?.commandId ||
-            result.submission.operation !== receipt.operation
-          : result.submission.operation !== action)
-      )
-        throw Error('plugin_mcp_scope_changed');
-      let returned = result.submission;
       const expectedOperation = returned.operation;
       if (
         action === 'connect' ||
@@ -722,23 +683,7 @@ function SourceControls({
         if (unresolved(returned)) setRecent(returned);
         const settled = await waitForMcp(
           returned,
-          async (commandId) => {
-            const reply = await bridge.request({
-              method: 'settings.plugins.mcp.lookup',
-              ...scope,
-              commandId,
-            });
-            if (
-              !reply ||
-              !('kind' in reply) ||
-              reply.kind !== 'settings.plugins.mcp.submission' ||
-              !('submission' in reply) ||
-              reply.submission.commandId !== commandId ||
-              reply.submission.operation !== expectedOperation
-            )
-              throw Error('plugin_mcp_scope_changed');
-            return reply.submission;
-          },
+          (commandId) => actions.original('lookup', commandId, expectedOperation),
           current,
           appName ? setRecent : undefined,
         );
@@ -852,6 +797,7 @@ function SourceControls({
   if (appName)
     return (
       <NativeAppControls
+        hasSession={actions.hasSession}
         recovery={recovery}
         name={appName}
         onUse={onUse}

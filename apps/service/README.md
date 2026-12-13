@@ -1411,11 +1411,13 @@ Responses Run 的普通搜索使用已选的用户提供商连接，Codex 沿用
 
 ## Agent Plugins 受管来源
 
-[桌面展示清单](../desktop/src/plugin-apps.ts)为飞书、Linear、Notion、GitHub 提供稳定 ID 和界面文案。[发布清单](src/plugin-app-releases.ts)按同一 ID 追加不可改写的连接声明。[受信解析](src/agent-marketplace-apps.ts)只从本机声明重建 HTTPS 候选。每个应用从 `0.1.0` 起步，清单必须保留这一版。版本号由三段非负整数组成，按主版本、次版本、补丁版本的数值依次比较。重复 ID、重复版本、前导零和非稳定版本均不接受。前三项使用 OAuth，GitHub 只接受凭据库提供的 Bearer。应用版本标识 Kite 的连接声明，不代表远端软件版本。清单展示和安装登记都在本机完成。用户在当前会话确认安装后，桌面端可以继续发起浏览器授权。
+[桌面展示清单](../desktop/src/plugin-apps.ts)为飞书、Linear、Notion、GitHub 提供稳定 ID 和界面文案。[发布清单](src/plugin-app-releases.ts)按同一 ID 追加不可改写的连接声明。[受信解析](src/agent-marketplace-apps.ts)只从本机声明重建 HTTPS 候选。每个应用从 `0.1.0` 起步，清单必须保留这一版。版本号由三段非负整数组成，按主版本、次版本、补丁版本的数值依次比较。重复 ID、重复版本、前导零和非稳定版本均不接受。前三项使用 OAuth，GitHub 只接受凭据库提供的 Bearer。应用版本标识 Kite 的连接声明，不代表远端软件版本。清单展示和安装登记都在本机完成。用户确认安装后，即使没有项目或会话，桌面端也可以发起浏览器授权。
 
-[内置应用授权](src/plugin-authorization.ts)只通过桌面配对服务的私有 POST 提供。请求不能带网页 Origin、地址、凭据或授权参数。Main 根据当前选择和一次可写观察发起登录。服务核对 Store、会话、工作区信任和[受管来源](src/mcp-sources/create-source-entries.ts)，复验随包声明、安装实例及服务端点。凭据操作沿用工作区串行锁和 [OAuth 会话](src/mcp-oauth-session.ts)，启动系统浏览器、换码与保存前重新核对。该流程不需要先创建连接 Job 或取得 401，不改变普通认证 Action 的资格。后续连接和工具调用独立授权。
+[内置应用账号](src/plugin-authorization.ts)仅供桌面配对服务使用。私有 POST 拒绝网页 Origin、查询参数、工作区、会话和外部地址。Main 固定 Store、插件、版本、安装代次和服务，写入需要当前观察。服务通过[注册记录](src/plugin-store/create-store.ts)复验内置身份、启用状态和准确端点。只有 GitHub 保存令牌时允许输入 Bearer 内容。回执不含凭据或授权地址。
 
-授权进度保留在服务进程中。同一工作区的同一安装实例只允许一个未决授权，查回和取消绑定最初的会话和操作标识。服务关闭会停止等待并清理回调监听。返回值只含操作标识、有限状态和安全错误码。[隔离回归](test/isolated/plugin-authorization.test.ts)覆盖受信任会话、取消重试、PKCE 回调、重复请求和停用或重装后的旧回调。
+[账号凭据](src/plugin-accounts.ts)按 Profile、Store、插件安装实例、服务和固定端点隔离。OAuth 与各项目实际使用时共用凭据锁，GitHub 沿用原 Registry 凭据库。旧工作区 OAuth 凭据不自动提升为共享授权。同一激活代次只接受一次在途操作，查回和取消核对原操作标识。服务关闭时停止等待，回调换码和保存前复验安装代次。范围不符、组件停用或卸载重装均不能接收旧授权。
+
+[内置应用连接检查](src/mcp-sources/create-source-context.ts)按安装代次与凭据版本记录。同一配置中的其他项目可以复用已验证的连接结果。实际使用仍核对当前来源选择、工作区权限与会话，工具连接、执行和审批不共享。其他来源继续按原工作区检查。[隔离回归](test/isolated/plugin-authorization.test.ts)覆盖无项目授权、两个项目的实际连接、重新读取账号、清除凭据和拒绝旧回调。
 
 [发布](src/plugin-store/create-publication.ts)与[冷读](src/plugin-store/create-plugin-files.ts)都复验保留的 `kite-apps:` 身份、来源、revision 及完整结构化快照。其他仓库不能声明这些身份。相同显示名称或相似端点不能继承内置授权。已发布版本保留对应声明供安装读回。冷读核对记录版本与规范化清单。初期预览安装只有命中各自固定 revision 的四份声明才按 `0.1.0` 展示与比较，不重写快照、安装实例或凭据绑定。新声明使用独立的 Registry 名称空间，避免未来同号发布与预览记录混淆。结构与摘要一致但高于本机所知版本的声明只判为不支持，禁止加载、使用凭据及覆盖安装。普通升级必须指向本机最新声明，回退只允许当前记录的上一份快照。两者在准备与发布时均核对完整连接配置，服务路径和凭据要求不可静默迁移。连接继续按所选 Store、工作区、会话及服务身份处理。[应用回归](test/isolated/agent-marketplace-apps.test.ts)
 

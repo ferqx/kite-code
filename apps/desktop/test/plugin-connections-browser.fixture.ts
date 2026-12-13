@@ -5,6 +5,111 @@ import { pluginConnectionsFixture } from './plugin-connections.fixture';
 import { artifact, browser, server } from './prompt-browser-session.fixture';
 import type {} from './prompt-send-browser.fixture';
 
+// Run with an empty directory first, then reopen the same installation with a
+// selected project whose MCP directory is unavailable.
+export async function verifyGlobalPluginAccounts() {
+  const f = await pluginConnectionsFixture(true);
+  const page = await browser.newPage({
+    viewport: { width: 1100, height: 780 },
+    colorScheme: 'dark',
+  });
+  const dialog = page.locator('.kite-connection-dialog');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const close = () => dialog.getByRole('button', { name: '关闭', exact: true }).click();
+  const errors: string[] = [];
+  const calls: string[] = [];
+  page.setDefaultTimeout(8000);
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('popup', () => errors.push('unexpected popup'));
+  await page.addInitScript(() => localStorage.setItem('kite.desktop.theme', 'dark'));
+  try {
+    await page.exposeFunction(
+      'pluginBrowserRequest',
+      async (r: Parameters<typeof f.respond>[0]) => {
+        calls.push(r.method);
+        return f.respond(r);
+      },
+    );
+    await page.goto(
+      new URL('?references&plugin-connections&empty-plugin-profile', server.url).toString(),
+    );
+    await button('插件').click();
+    await button('查看 Linear 详情').click();
+    await dialog.getByText(/授权适用于所有工作区/).waitFor();
+    await button('安装插件').click();
+    await dialog.getByText('请在系统默认浏览器中完成 Linear 授权。').waitFor();
+    assert.deepEqual(f.operations, ['login']);
+    await page.screenshot({ path: path.join(artifact, 'plugins-global-browser.png') });
+    f.state.loginComplete = true;
+    await dialog.getByText('已授权 Linear', { exact: true }).waitFor();
+    await dialog.getByText('此授权适用于所有工作区。').waitFor();
+    assert.equal(await dialog.getByRole('alert').count(), 0);
+    assert.equal(await dialog.getByText(/打开一条会话|核对当前插件|返回会话/).count(), 0);
+    assert.equal(await dialog.getByRole('button', { name: '刷新连接状态' }).count(), 0);
+    await page.screenshot({ path: path.join(artifact, 'plugins-global-authorized.png') });
+    await close();
+    await button('安装 GitHub').click();
+    await dialog.getByLabel('个人访问令牌').fill('fixture-token');
+    await button('保存令牌').click();
+    await dialog.getByText('已保存令牌', { exact: true }).waitFor();
+    assert.equal((await dialog.innerText()).includes('fixture-token'), false);
+    await close();
+    await button('已安装').click();
+    await button('管理插件 Linear').click();
+    await page.getByText('已授权 Linear', { exact: true }).waitFor();
+    assert.equal(
+      calls.some((method) => method.startsWith('settings.plugins.mcp.')),
+      false,
+    );
+    assert.deepEqual(f.operations, ['login']);
+    f.state.sessionUnavailable = true;
+    await page.goto(new URL('?references&plugin-connections', server.url).toString());
+    await button('Session A').click();
+    await button('插件').click();
+    await button('查看 Linear 详情').click();
+    await dialog.getByText('已授权 Linear', { exact: true }).waitFor();
+    assert.equal(await dialog.getByRole('alert').count(), 0);
+    assert.deepEqual(f.operations, ['login']);
+    await button('清除本机授权').click();
+    await dialog.getByText(/所有工作区都需要重新登录/).waitFor();
+    await button('确认清除').click();
+    // An already-installed app can also sign in when there is no usable session directory.
+    f.state.loginComplete = false;
+    await button('在外部浏览器授权').click();
+    await dialog.getByText('请在系统默认浏览器中完成 Linear 授权。').waitFor();
+    f.state.loginComplete = true;
+    await dialog.getByText('此授权适用于所有工作区。').waitFor();
+    assert.equal(await dialog.getByRole('alert').count(), 0);
+    assert.equal(await button('刷新连接状态').count(), 0);
+    assert.deepEqual(f.operations, ['login', 'clear', 'login']);
+    await button('清除本机授权').click();
+    await button('确认清除').click();
+    await button('在外部浏览器授权').waitFor();
+    await close();
+    await button('查看 GitHub 详情').click();
+    await dialog.getByText('已保存令牌', { exact: true }).waitFor();
+    await button('清除令牌').click();
+    await button('确认清除').click();
+    await dialog.getByLabel('个人访问令牌').waitFor();
+    assert.equal(f.loggedIn.size, 0);
+    assert.deepEqual(f.operations, ['login', 'clear', 'login', 'clear']);
+    assert.deepEqual(errors, []);
+    console.log(JSON.stringify({ globalPluginAccounts: true, errors }));
+  } catch (e) {
+    console.error(
+      'account view',
+      (await page.locator('body').innerText()).slice(-780),
+      calls.slice(-16),
+      errors,
+    );
+    await page.screenshot({ path: path.join(artifact, 'plugins-global-error.png') });
+    throw e;
+  } finally {
+    await page.close();
+    await f.close();
+  }
+}
+
 export async function verifyPluginConnections(theme: 'light' | 'dark', width: number) {
   const {
     respond,
@@ -55,6 +160,14 @@ export async function verifyPluginConnections(theme: 'light' | 'dark', width: nu
     await page.exposeFunction(
       'pluginBrowserRequest',
       async (request: Parameters<typeof respond>[0]) => {
+        if (
+          request.method === 'settings.plugins.marketplace.inspect' ||
+          request.method === 'settings.plugins.install' ||
+          request.method === 'settings.plugins.account'
+        ) {
+          assert.equal('workspaceId' in request, false);
+          assert.equal('sessionId' in request, false);
+        }
         if (holdGrant && request.method === 'settings.plugins.mcp.read') await readGrant.promise;
         if (
           holdGrant &&
@@ -147,7 +260,7 @@ export async function verifyPluginConnections(theme: 'light' | 'dark', width: nu
     await close();
     state.authScopeUnavailable = true;
     await byName('连接 Linear').click();
-    await dialog.getByRole('alert').filter({ hasText: '确认工作区受信任' }).waitFor();
+    await dialog.getByRole('alert').filter({ hasText: '插件安装信息已变化' }).waitFor();
     state.authScopeUnavailable = false;
     await byName('刷新连接状态').click();
     await byName('在外部浏览器授权').waitFor();
@@ -271,7 +384,8 @@ export async function verifyPluginConnections(theme: 'light' | 'dark', width: nu
     holdGrant = true;
     state.loginComplete = true;
     const connecting = dialog.getByText('已授权。正在连接 Linear…');
-    await connecting.waitFor();
+    await dialog.getByText('已授权 Linear', { exact: true }).waitFor();
+    assert.equal(await connecting.count(), 0);
     assert.equal(await byName('在外部浏览器授权').count(), 0);
     assert.equal(await dialog.getByText('正在打开系统默认浏览器…').count(), 0);
     assert.deepEqual(await controls.boundingBox(), position);

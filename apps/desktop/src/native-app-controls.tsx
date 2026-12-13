@@ -12,6 +12,7 @@ type AuthChange = 'clear' | 'revoke';
 
 export function NativeAppControls({
   name,
+  hasSession,
   needsSessionConnection,
   loginDuringConnect,
   origin,
@@ -38,6 +39,7 @@ export function NativeAppControls({
   onDismissCredentialError,
 }: {
   name: string;
+  hasSession: boolean;
   needsSessionConnection?: boolean;
   loginDuringConnect?: boolean;
   onUse?(): void;
@@ -93,7 +95,7 @@ export function NativeAppControls({
   const failed = observed?.phase === 'failed' && !prompt && !error && !busy;
   const message =
     next === 'login'
-      ? receipt?.error === 'mcp_oauth_reauth_required'
+      ? configured || receipt?.error === 'mcp_oauth_reauth_required'
         ? '在外部浏览器重新授权'
         : '在外部浏览器授权'
       : next === 'approve'
@@ -111,28 +113,29 @@ export function NativeAppControls({
       {error && <p role="alert">{error}</p>}
       {transition && (
         <p className="kite-app-transition" role="status">
-          {starting ? '正在打开系统默认浏览器…' : `已授权。正在连接 ${name}…`}
+          {starting
+            ? '正在打开系统默认浏览器…'
+            : facts.canConnect && facts.ready !== undefined
+              ? `已授权。正在连接 ${name}…`
+              : `已授权 ${name}`}
         </p>
       )}
       {!transition && !pending && facts && (
         <>
-          {!ready &&
-            configured &&
-            facts.directLogin &&
-            !confirm &&
-            !failed &&
-            next === 'connect' && (
-              <p className="kite-app-ready" role="status">
-                已授权 {name}
-              </p>
-            )}
+          {!ready && configured && !confirm && !failed && !showForm && next !== 'login' && (
+            <p className="kite-app-ready" role="status">
+              {token ? '已保存令牌' : `已授权 ${name}`}
+            </p>
+          )}
           {ready && !confirm && (
             <p className="kite-app-ready" role="status">
               {needsSessionConnection ? '已授权' : '已连接'} {name}
             </p>
           )}
-          {!facts.canWrite && !ready && (
-            <p role="alert">当前会话无法修改连接，请检查工作区权限。</p>
+          {configured && !confirm && !showForm && next !== 'login' && !failed && (
+            <p className="plugin-settings-detail-note">
+              {token ? '此令牌' : '此授权'}适用于所有工作区。
+            </p>
           )}
           {facts.canWrite && token && !token.canWrite && (
             <p role="alert">系统凭据库暂不可用，请解锁后重试。</p>
@@ -195,10 +198,10 @@ export function NativeAppControls({
             <>
               <p>
                 {confirm === 'token'
-                  ? '清除本机令牌后，重新连接时需要重新填写。GitHub 上的令牌仍然有效。'
+                  ? '清除后，所有工作区都需要重新填写令牌。GitHub 上的令牌仍然有效。'
                   : confirm === 'revoke'
-                    ? '向服务商申请撤销此次授权。撤销成功后会清除本机的登录信息。'
-                    : '清除此工作区在本机保存的登录信息。服务商处的授权会保留。'}
+                    ? '向服务商申请撤销此次授权。撤销成功后，所有工作区都需要重新登录。'
+                    : '清除后，所有工作区都需要重新登录。服务商处的授权会保留。'}
               </p>
               <div className="plugin-settings-mcp-actions">
                 <Button
@@ -227,16 +230,11 @@ export function NativeAppControls({
           ) : (
             !showForm && (
               <>
-                {facts.reason === 'mcp_server_not_selected' ? (
-                  <p>当前工作区未选择此服务，请检查插件设置。</p>
-                ) : (
-                  facts.canWrite &&
-                  !ready &&
-                  !next &&
-                  !error && <p>当前会话暂时无法连接，请检查工作区权限。</p>
+                {configured && facts.reason === 'mcp_server_not_selected' && (
+                  <p>当前会话未选择此服务，请检查插件设置。</p>
                 )}
                 {next === 'login' && !failed && !error && (
-                  <p>Kite 将打开系统默认浏览器。登录 {name} 并授权后，将继续连接。</p>
+                  <p>Kite 将打开系统默认浏览器。{name} 授权适用于所有工作区。</p>
                 )}
                 <div className="plugin-settings-mcp-actions">
                   {ready && onUse && (
@@ -327,7 +325,11 @@ export function NativeAppControls({
                   ? loginDuringConnect
                     ? '连接申请仍在等待处理。可以先在浏览器中授权。'
                     : `${configured && !token ? '已授权。' : ''}正在连接 ${name}，请在会话中查看是否有待审批的请求。`
-                  : '操作尚未完成，请核对原操作。'}
+                  : receipt.operation === 'clear'
+                    ? '正在清除本机授权…'
+                    : receipt.operation === 'revoke'
+                      ? '正在撤销授权…'
+                      : '操作尚未完成，请核对原操作。'}
           </p>
           <div className="plugin-settings-mcp-actions">
             {loginDuringConnect && (
@@ -352,11 +354,14 @@ export function NativeAppControls({
                 核对原操作
               </Button>
             )}
-            {!browserLogin && (
-              <Button type="button" variant="outline" size="sm" onClick={onReturnToSession}>
-                返回会话
-              </Button>
-            )}
+            {hasSession &&
+              !browserLogin &&
+              receipt.operation !== 'clear' &&
+              receipt.operation !== 'revoke' && (
+                <Button type="button" variant="outline" size="sm" onClick={onReturnToSession}>
+                  返回会话
+                </Button>
+              )}
             {receipt.cancellable && (
               <Button
                 type="button"
@@ -376,9 +381,12 @@ export function NativeAppControls({
         !pending &&
         (!facts ||
           (token && !token.canWrite) ||
-          (!next && !ready && !showForm) ||
+          (hasSession && !next && facts.ready === false && !showForm) ||
           error ||
-          (facts.ready === undefined && observed?.phase === 'completed')) && (
+          (hasSession &&
+            facts.ready === undefined &&
+            observed?.operation === 'connect' &&
+            observed.phase === 'completed')) && (
           <Button
             type="button"
             variant="outline"

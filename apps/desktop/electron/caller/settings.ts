@@ -37,6 +37,16 @@ export async function invokeSettings(
   const { generation } = context;
   let result: NativeResult;
   switch (request.method) {
+    case 'settings.plugins.account':
+      if (!this.agentPlugins) throw new ClientError('native_host_operation_unavailable');
+      result = await this.agentPlugins.invoke(request);
+      if (
+        request.operation !== 'status' &&
+        (result?.kind !== 'settings.plugins.mcp.submission' ||
+          result.submission.phase !== 'pending')
+      )
+        this.invalidatePromptReferences();
+      return result;
     case 'settings.plugins.mcp.tools':
     case 'settings.plugins.mcp.skills':
     case 'settings.plugins.mcp.skill':

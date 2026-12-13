@@ -879,10 +879,13 @@ async function verifyQueuedGuidance(mode: 'active' | 'finishing') {
 
 try {
   if (process.argv.includes('--plugin-connections')) {
-    const { verifyPluginConnections } = await import('./plugin-connections-browser.fixture');
+    const { verifyPluginConnections, verifyGlobalPluginAccounts } = await import(
+      './plugin-connections-browser.fixture'
+    );
+    await verifyGlobalPluginAccounts();
     await verifyPluginConnections('light', 1280);
     await verifyPluginConnections('dark', 640);
-    console.log(JSON.stringify({ pluginConnectionCases: 2, artifact }));
+    console.log(JSON.stringify({ pluginConnectionCases: 3, artifact }));
   } else if (process.argv.includes('--guidance')) {
     await verifyQueuedGuidance('active');
     await verifyQueuedGuidance('finishing');

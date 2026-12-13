@@ -73,6 +73,17 @@ export function registerMarketplaceTests() {
       },
       async (req) => {
         if (req.method === 'settings.plugins.list') return list();
+        if (req.method === 'settings.plugins.account') {
+          expect('workspaceId' in req || 'sessionId' in req).toBeFalse();
+          expect(req.revision).toBe(installed.revision);
+          return {
+            kind: 'settings.plugins.account',
+            serverId: managedServer,
+            observationId: 23,
+            credentialPresent: true,
+            requiresLogin: false,
+          };
+        }
         if (req.method === 'settings.plugins.mcp.read')
           return {
             ...mcpFacts,

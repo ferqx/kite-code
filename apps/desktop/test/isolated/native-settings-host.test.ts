@@ -558,8 +558,52 @@ test('only the admitted exact frame and instance relay allowlisted settings call
   }
 });
 
-test('a sign-in request on an app route must match the active session and a bundled OAuth plugin', () => {
-  const signIn = { sessionId: 'session', revision: 'b'.repeat(40) };
+test('settings relay profile accounts inside a project without accepting a foreign Store or session scope', async () => {
+  const f = fixture();
+  try {
+    f.open({ ...state, workspaceId: 'w', pluginMcpSessionId: 'session' });
+    f.ready();
+    const read = {
+      method: 'settings.plugins.account',
+      generation: state.generation,
+      expectedStoreId: state.storeId,
+      pluginId: `plugin-${'a'.repeat(64)}`,
+      serverId: `mcp-${'b'.repeat(64)}`,
+      revision: 'c'.repeat(40),
+      operation: 'status',
+    };
+    for (const fields of [
+      { expectedStoreId: 'other' },
+      { generation: 13 },
+      { workspaceId: 'w' },
+      { sessionId: 'session' },
+      { url: 'https://other.invalid' },
+      { secret: 'unexpected' },
+    ])
+      expect(f.request({ ...read, ...fields })).toEqual({
+        ok: false,
+        code: 'native_settings_not_dispatched',
+      });
+    expect(f.actions()).toEqual([]);
+    const pending = f.request(read);
+    const action = f.actions()[0] as { requestId: string };
+    expect(action).toMatchObject({ type: 'request', instanceId: 'first', request: read });
+    const value = {
+      kind: 'settings.plugins.account',
+      serverId: read.serverId,
+      observationId: 1,
+      credentialPresent: false,
+      requiresLogin: true,
+    };
+    f.reply(action, { ok: true, value });
+    expect(await pending).toEqual({ ok: true, value });
+  } finally {
+    f.host.dispose();
+  }
+});
+
+test('a sign-in intent binds to a bundled OAuth release without a workspace or session', () => {
+  const signIn = { revision: 'b'.repeat(40) };
   const target = { kind: 'app', id: 'kite-apps:feishu', signIn };
   const pluginRoute = {
     generation: state.generation,
@@ -569,7 +613,15 @@ test('a sign-in request on an app route must match the active session and a bund
   };
   const opened = { ...state, workspaceId: 'w', pluginMcpSessionId: 'session', pluginRoute };
   expect(isNativeSettingsState(opened)).toBeTrue();
-  expect(isNativeSettingsState({ ...opened, pluginMcpSessionId: undefined })).toBeFalse();
+  expect(isNativeSettingsState({ ...opened, pluginMcpSessionId: undefined })).toBeTrue();
+  expect(
+    isNativeSettingsState({
+      ...state,
+      selection: undefined,
+      webSearchSessionId: undefined,
+      pluginRoute: { ...pluginRoute, workspaceId: undefined },
+    }),
+  ).toBeTrue();
   for (const invalid of [
     { ...target, id: 'kite-apps:github' },
     { ...target, id: 'other' },

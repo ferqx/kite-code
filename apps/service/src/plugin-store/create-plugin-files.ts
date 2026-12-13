@@ -330,7 +330,7 @@ export function createPluginFiles(
     }
   }
 
-  function sourceRevision(entry: RecordEntry, workspaceId: string) {
+  function sourceRevision(entry: RecordEntry, workspaceId?: string) {
     let identity =
       entry.credentialInstance && entry.mcp.some(({ registryCredential }) => registryCredential)
         ? sha256(JSON.stringify([entry.content, entry.credentialInstance]))
@@ -388,7 +388,10 @@ export function createPluginFiles(
         identity = sha256(JSON.stringify([identity, 'invalid-registry-mirror']));
       }
     }
-    return `${entry.revision}:${identity}:${activationFor(entry, workspaceId)}`;
+    const activation =
+      workspaceId === undefined ? entry.activation : activationFor(entry, workspaceId);
+    if (!activation) return fail('plugin_mcp_source_unavailable');
+    return `${entry.revision}:${identity}:${activation}`;
   }
 
   function packageConfigurationTarget(workspaceId: string, pluginId: string, serverId: string) {

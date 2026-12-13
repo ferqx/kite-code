@@ -3,6 +3,7 @@ import type { DesktopEditor } from './file-changes-bridge';
 import type { NativeBridge, NativeRequest, NativeResult } from './native-bridge';
 import {
   isNativeSettingsRequest,
+  isProfilePluginRequest,
   matchesNativeSettingsPluginSession,
   type NativeSettingsBridge,
   type NativeSettingsPluginSession,
@@ -128,6 +129,7 @@ export function NativeSettingsRoot({
         }
         if (
           request.method.startsWith('settings.plugins.') &&
+          !isProfilePluginRequest(request) &&
           ('workspaceId' in request ? request.workspaceId : undefined) !== current.props.workspaceId
         ) {
           port.reply(instanceId, action.requestId, {
@@ -190,6 +192,7 @@ export function NativeSettingsRoot({
               throw Error('native_generation_changed');
             if (
               request.method.startsWith('settings.plugins.') &&
+              !isProfilePluginRequest(request) &&
               (newest.workspaceId !== current.props.workspaceId ||
                 (request.method.startsWith('settings.plugins.mcp.') &&
                   newest.pluginMcpSessionId !== current.props.pluginMcpSessionId))

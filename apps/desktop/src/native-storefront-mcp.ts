@@ -1,7 +1,6 @@
-import type { NativeSettingsRequestPort } from './native-bridge';
 import { mcpSettingsError } from './native-mcp-feedback';
 import type { McpLoginPrompt } from './native-mcp-login-dialog';
-import type { PluginSession } from './native-plugin-mcp-settings';
+import type { PluginActions } from './native-plugin-actions';
 import type {
   NativeInstalledPlugin,
   NativePluginMcpOperation,
@@ -61,7 +60,7 @@ export function appConnectionError(code?: string, operation?: NativePluginMcpOpe
     case 'mcp_oauth_login_required':
       return '请先在系统默认浏览器中授权。';
     case 'mcp_oauth_scope_changed':
-      return '插件或工作区权限已变化，请核对当前会话后重试。';
+      return '插件安装信息已变化，请刷新后重试。';
     case 'mcp_oauth_serial_unavailable':
     case 'mcp_operation_pending':
       return '此应用已有操作正在进行，请稍后刷新连接状态。';
@@ -101,8 +100,7 @@ export function appConnectionError(code?: string, operation?: NativePluginMcpOpe
 }
 
 export async function pluginMcpLoginPrompt(
-  bridge: NativeSettingsRequestPort,
-  scope: PluginSession & { pluginId: string; serverId: string },
+  actions: PluginActions,
   plugin: NativeInstalledPlugin,
   origin: HTMLElement,
   current: () => boolean,
@@ -117,58 +115,20 @@ export async function pluginMcpLoginPrompt(
   const appName = options?.appName;
   const pending = ({ phase }: NativePluginMcpSubmission) =>
     ['submitting', 'pending', 'outcome_unknown'].includes(phase);
-  const resultUnavailable = appName
-    ? '结果尚未确认，请核对原操作。'
-    : '暂时无法确认插件 MCP 操作结果，请在设置中查看原操作。';
   const loginStateChanged = appName
     ? '应用的授权状态已变化，请重试。'
     : '此 MCP 的登录状态已变化，请在设置中查看。';
-  const item = plugin.mcp.find((server) => server.serverId === scope.serverId);
+  const item = plugin.mcp.find((server) => server.serverId === actions.serverId);
   if (!current() || !item?.available || item.transport !== 'streamable-http') return;
-  const read = async () => {
-    const response = await bridge.request({ method: 'settings.plugins.mcp.read', ...scope });
-    if (
-      current() &&
-      response &&
-      'kind' in response &&
-      response.kind === 'settings.plugins.mcp' &&
-      'serverId' in response &&
-      response.serverId === scope.serverId &&
-      'submissions' in response
-    )
-      return response;
-    return undefined;
-  };
+  const read = actions.read;
   const run = async (operation: NativePluginMcpOperation, observationId: number) => {
     if (!current()) return;
-    const receipt = (response: Awaited<ReturnType<typeof bridge.request>>, id?: string) => {
-      if (
-        !response ||
-        !('kind' in response) ||
-        response.kind !== 'settings.plugins.mcp.submission' ||
-        !('submission' in response) ||
-        response.submission.operation !== operation ||
-        (id && response.submission.commandId !== id)
-      )
-        throw Error(resultUnavailable);
-      return response.submission;
-    };
-    const response = await bridge.request({
-      method: 'settings.plugins.mcp.submit',
-      ...scope,
-      observationId,
-      operation,
-    });
+    const started = await actions.submit(operation, observationId);
     if (!current()) return;
-    const started = receipt(response);
     options?.onSubmission?.(started);
     const settled = await waitForMcp(
       started,
-      async (commandId) =>
-        receipt(
-          await bridge.request({ method: 'settings.plugins.mcp.lookup', ...scope, commandId }),
-          commandId,
-        ),
+      (commandId) => actions.original('lookup', commandId, operation),
       current,
       options?.onSubmission,
     );
@@ -195,13 +155,13 @@ export async function pluginMcpLoginPrompt(
   const failure = (receipt: NativePluginMcpSubmission, operation: 'login' | 'connect') =>
     appName
       ? pending(receipt)
-        ? resultUnavailable
+        ? '结果尚未确认，请核对原操作。'
         : receipt.phase === 'cancelled'
           ? '操作已取消，可以重试。'
           : appConnectionError(receipt.error, operation)
       : mcpOperationFailure(receipt);
   return {
-    id: scope.serverId,
+    id: actions.serverId,
     name: appName ?? item.name,
     origin,
     async login() {
@@ -226,6 +186,9 @@ export async function pluginMcpLoginPrompt(
         if (!ready?.directLogin || !ready.credentialPresent)
           throw new AppConnectionFailure('暂时无法确认授权结果，请刷新连接状态。');
         options?.onAuthorized?.(ready);
+        // If project readiness could not be verified, the account is still
+        // authorized. Don't submit a connection on the user's behalf.
+        if (!ready.canConnect || ready.ready === undefined) return;
       }
       if (appName && (ready?.ready === true || ready?.submissions.some(pending))) return;
       if (!ready?.canConnect)

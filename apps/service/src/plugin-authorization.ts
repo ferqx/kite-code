@@ -1,30 +1,42 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { McpOAuthSessionError } from './mcp-oauth-session';
+import { createPluginAccounts } from './plugin-accounts';
 
-// An interactive desktop credential setup. No Session command, MCP connection,
-// tool invocation, approval decision or renderer-provided URL enters this port.
+// A paired desktop account action never accepts a workspace, URL, MCP tool or approval decision.
 export const pluginAuthorizationPath = '/internal/desktop/plugin-authorization';
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
 const commandId = z.string().regex(/^plugin-oauth-[a-f0-9-]{36}$/);
+const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const scope = {
   expectedStoreId: id,
-  workspaceId: id,
-  sessionId: id,
   pluginId: z.string().regex(/^plugin-[0-9a-f]{64}$/),
   serverId: z.string().regex(/^mcp-[0-9a-f]{64}$/),
   revision: z.string().regex(/^[0-9a-f]{40}$/),
-  installation: z.string().regex(/^[0-9a-f]{64}$/),
+  installation: digest,
 };
 export const pluginAuthorizationRequest = z.discriminatedUnion('operation', [
   z.strictObject({ ...scope, operation: z.literal('status') }),
-  z.strictObject({ ...scope, operation: z.literal('login') }),
-  z.strictObject({ ...scope, operation: z.literal('lookup'), commandId }),
-  z.strictObject({ ...scope, operation: z.literal('cancel'), commandId }),
+  z.strictObject({
+    ...scope,
+    operation: z.enum(['login', 'clear', 'revoke']),
+    observation: digest,
+  }),
+  z.strictObject({
+    ...scope,
+    operation: z.literal('save'),
+    observation: digest,
+    secret: z
+      .string()
+      .min(1)
+      .max(4096)
+      .regex(/^[!-~]+$/u),
+  }),
+  z.strictObject({ ...scope, operation: z.enum(['lookup', 'cancel']), commandId }),
 ]);
-const failure = z.enum([
+export const pluginAuthorizationError = z.enum([
+  'mcp_operation_pending',
   'mcp_oauth_scope_changed',
-  'mcp_oauth_login_unavailable',
   'mcp_oauth_serial_unavailable',
   'mcp_oauth_timeout',
   'mcp_oauth_browser_unavailable',
@@ -32,130 +44,138 @@ const failure = z.enum([
   'mcp_oauth_discovery_failed',
   'mcp_oauth_registration_failed',
   'mcp_oauth_login_failed',
+  'mcp_oauth_revocation_unknown',
   'mcp_oauth_publication_unknown',
   'mcp_oauth_cleanup_unknown',
+  'mcp_registry_credential_scope_changed',
+  'mcp_registry_credential_observation_changed',
+  'mcp_registry_credential_busy',
+  'mcp_registry_credential_outcome_unknown',
   'mcp_credential_store_locked',
   'mcp_credential_store_unavailable',
 ]);
-export const pluginAuthorizationResult = z
-  .strictObject({
-    commandId,
-    operation: z.literal('login'),
-    phase: z.enum(['pending', 'completed', 'cancelled', 'failed', 'outcome_unknown']),
-    browserOpened: z.boolean(),
-    cancellable: z.literal(true).optional(),
-    error: failure.optional(),
-  })
-  .nullable();
-type Scope = Pick<z.infer<typeof pluginAuthorizationRequest>, keyof typeof scope>;
-type Result = NonNullable<z.infer<typeof pluginAuthorizationResult>>;
+const submission = z.strictObject({
+  commandId,
+  operation: z.enum(['login', 'clear', 'revoke']),
+  phase: z.enum(['pending', 'completed', 'cancelled', 'failed', 'outcome_unknown']),
+  browserOpened: z.boolean().optional(),
+  cancellable: z.literal(true).optional(),
+  revocationUnsupported: z.literal(true).optional(),
+  error: pluginAuthorizationError.optional(),
+});
+export const pluginAuthorizationResult = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('status'),
+    credentialPresent: z.boolean(),
+    requiresLogin: z.boolean(),
+    observation: digest,
+    submission: submission.optional(),
+  }),
+  z.strictObject({ kind: z.literal('submission'), submission }),
+]);
+export type AppAccountInput = z.infer<typeof pluginAuthorizationRequest>;
+type Receipt = z.infer<typeof submission>;
 export type PluginAuthorizationPort = (
-  input: z.infer<typeof pluginAuthorizationRequest>,
-) => Promise<Result | null>;
+  input: AppAccountInput,
+) => Promise<z.infer<typeof pluginAuthorizationResult>>;
 type Verify = () => Promise<void>;
-type Login = (
-  input: Scope,
-  signal: AbortSignal,
-  verify: Verify,
-  opened: () => void,
-) => Promise<void>;
-type Attempt = {
-  key: string;
-  owner: string;
-  controller: AbortController;
-  result: Result;
-  done: Promise<void>;
-};
-export function createPluginAuthorization(login: Login) {
+type Attempt = { controller: AbortController; result: Receipt; done: Promise<void> };
+const unresolved = (task: Attempt) =>
+  task.result.phase === 'pending' || task.result.phase === 'outcome_unknown';
+
+export function createPluginAuthorization(...settings: Parameters<typeof createPluginAccounts>) {
+  const accounts = createPluginAccounts(...settings);
   const attempts = new Map<string, Attempt>();
   let closing = false;
-  async function run(attempt: Attempt, input: Scope, verify: Verify) {
+  async function run(attempt: Attempt, action: () => Promise<'completed' | 'not_supported'>) {
     const { controller } = attempt;
-    const finish = (phase: Result['phase'], error?: Result['error']) => {
-      const { commandId, browserOpened } = attempt.result;
-      attempt.result = {
-        operation: 'login',
-        commandId,
-        browserOpened,
-        phase,
-        ...(error && { error }),
-      };
+    const finish = (phase: Receipt['phase'], extras: Partial<Receipt> = {}) => {
+      const { operation, commandId, browserOpened } = attempt.result;
+      attempt.result = { operation, commandId, browserOpened, phase, ...extras };
     };
     try {
-      await login(input, controller.signal, verify, () => {
-        if (!controller.signal.aborted) attempt.result = { ...attempt.result, browserOpened: true };
-      });
-      finish('completed');
+      const result = await action();
+      finish('completed', result === 'not_supported' ? { revocationUnsupported: true } : {});
     } catch (cause) {
-      const code =
-        cause instanceof McpOAuthSessionError ? cause.code : (cause as { code?: unknown })?.code;
-      if (code === 'mcp_oauth_publication_unknown' || code === 'mcp_oauth_cleanup_unknown') {
-        finish('outcome_unknown', code);
+      const code = (cause as { code?: unknown })?.code;
+      if (
+        code === 'mcp_oauth_publication_unknown' ||
+        code === 'mcp_oauth_cleanup_unknown' ||
+        code === 'mcp_oauth_revocation_unknown'
+      ) {
+        finish('outcome_unknown', { error: code });
       } else if (controller.signal.aborted || code === 'mcp_oauth_cancelled') {
         finish('cancelled');
       } else {
-        const safe = failure.safeParse(code);
-        finish('failed', safe.success ? safe.data : 'mcp_oauth_login_failed');
+        const safe = pluginAuthorizationError.safeParse(code);
+        finish('failed', { error: safe.success ? safe.data : 'mcp_oauth_login_failed' });
       }
     }
   }
   return {
     async handle(
-      input: Parameters<PluginAuthorizationPort>[0],
+      input: AppAccountInput,
       verify: Verify,
+      signal: AbortSignal,
     ): ReturnType<PluginAuthorizationPort> {
-      const { expectedStoreId, workspaceId, sessionId, pluginId, serverId, revision } = input;
-      const owner = JSON.stringify([
-        expectedStoreId,
-        workspaceId,
-        pluginId,
-        serverId,
-        input.installation,
-      ]);
-      const key = JSON.stringify([owner, sessionId, revision]);
+      if (closing) throw new McpOAuthSessionError('mcp_oauth_scope_changed');
+      const account = accounts(input, verify);
+      const key = account.identity;
       const prior = attempts.get(key);
-      if (input.operation === 'status') return prior?.result ?? null;
-      if (input.operation !== 'login') {
+      if ('commandId' in input) {
         if (!prior || prior.result.commandId !== input.commandId)
           throw new McpOAuthSessionError('mcp_oauth_scope_changed');
-        if (input.operation === 'cancel' && prior.result.phase === 'pending') {
+        if (input.operation === 'cancel' && prior.result.cancellable) {
           prior.controller.abort();
           await prior.done;
         }
-        return prior.result;
+        return { kind: 'submission', submission: prior.result };
       }
-      if (
-        closing ||
-        [...attempts.values()].some(
-          (task) =>
-            task.owner === owner &&
-            (task.result.phase === 'pending' || task.result.phase === 'outcome_unknown'),
-        )
-      )
-        throw new McpOAuthSessionError('mcp_operation_pending');
-      if (attempts.size >= 64) {
-        const oldest = [...attempts.values()].find(
-          (task) => task.result.phase !== 'pending' && task.result.phase !== 'outcome_unknown',
-        );
-        if (!oldest) throw new McpOAuthSessionError('mcp_operation_pending');
-        attempts.delete(oldest.key);
+      if (input.operation === 'status') {
+        const status = await account.read(signal);
+        const latest = attempts.get(key)?.result;
+        return {
+          kind: 'status',
+          ...status,
+          ...(latest && latest.phase !== 'completed' && { submission: latest }),
+        };
       }
-      const attempt: Attempt = {
-        key,
-        owner,
+      if (prior && unresolved(prior)) throw new McpOAuthSessionError('mcp_operation_pending');
+      if (account.bearer) {
+        if (input.operation !== 'save' && input.operation !== 'clear')
+          throw new McpOAuthSessionError('mcp_oauth_scope_changed');
+        return {
+          kind: 'status',
+          ...(await account.write(
+            input.operation === 'save' ? input : { ...input, operation: 'clear' },
+            signal,
+          )),
+        };
+      }
+      if (input.operation === 'save') throw new McpOAuthSessionError('mcp_oauth_scope_changed');
+      if (attempts.size >= 64 && !prior) {
+        const completed = [...attempts].find(([, task]) => !unresolved(task));
+        if (!completed) throw new McpOAuthSessionError('mcp_operation_pending');
+        attempts.delete(completed[0]);
+      }
+      const task: Attempt = {
         controller: new AbortController(),
         result: {
-          operation: 'login',
+          operation: input.operation,
           commandId: `plugin-oauth-${randomUUID()}`,
           phase: 'pending',
-          browserOpened: false,
-          cancellable: true,
+          ...(input.operation === 'login' && { browserOpened: false, cancellable: true as const }),
         },
         done: Promise.resolve(),
       };
-      attempts.set(key, attempt);
-      attempt.done = run(attempt, input, verify);
-      return attempt.result;
+      attempts.set(key, task);
+      task.done = run(task, () =>
+        account.authorize(input, task.controller.signal, () => {
+          if (!task.controller.signal.aborted)
+            task.result = { ...task.result, browserOpened: true };
+        }),
+      );
+      return { kind: 'submission', submission: task.result };
     },
     async close() {
       closing = true;

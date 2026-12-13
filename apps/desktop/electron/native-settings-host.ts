@@ -9,6 +9,7 @@ import {
   isNativeSettingsReply,
   isNativeSettingsRequest,
   isNativeSettingsState,
+  isProfilePluginRequest,
   matchesNativeSettingsPluginSession,
   type NativeSettingsAction,
   type NativeSettingsPluginSession,
@@ -204,6 +205,7 @@ export function createNativeSettingsHost(options: {
       (!('sessionId' in request) || request.sessionId !== current.pluginMcpSessionId)
     )
       return false;
+    if (isProfilePluginRequest(request)) return true;
     if (request.method.startsWith('settings.plugins.'))
       return 'workspaceId' in request
         ? request.workspaceId === current.workspaceId

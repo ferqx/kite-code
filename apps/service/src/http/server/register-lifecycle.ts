@@ -22,6 +22,7 @@ import {
 } from '../../marketplace-publication';
 import { nativeFileCheckpointResponse } from '../../native-file-checkpoint-response';
 import {
+  pluginAuthorizationError,
   pluginAuthorizationPath,
   pluginAuthorizationRequest,
   pluginAuthorizationResult,
@@ -321,41 +322,21 @@ export function registerLifecycle(
       context.header('x-content-type-options', 'nosniff');
       if (context.req.header('origin') !== undefined) throw new HttpFailure('invalid_origin', 403);
       if (Object.keys(context.req.queries()).length) throw new HttpFailure('invalid_request', 400);
-      const input = await readBusinessBody(context.req.raw, pluginAuthorizationRequest, 4096);
-      const { expectedStoreId, workspaceId, sessionId } = input;
+      const input = await readBusinessBody(context.req.raw, pluginAuthorizationRequest, 8192);
       const verify = async () => {
-        const [metadata, session] = await Promise.all([
-          runtime.getMetadata(),
-          runtime.getSession(sessionId),
-        ]);
-        if (
-          serviceHost.closing ||
-          metadata.storeId !== expectedStoreId ||
-          !session ||
-          session.deletedAt !== null ||
-          session.workspaceId !== workspaceId ||
-          !options.permissionManagement ||
-          !(
-            await options.permissionManagement.readTrust({
-              expectedStoreId,
-              subjectId,
-              workspaceId,
-            })
-          ).trusted
-        )
+        if (serviceHost.closing || (await runtime.getMetadata()).storeId !== input.expectedStoreId)
           throw new HttpFailure('mcp_oauth_scope_changed', 409);
       };
       await verify();
       context.req.raw.signal.throwIfAborted();
       try {
-        const result = await authorization.handle(input, verify);
+        const result = await authorization.handle(input, verify, context.req.raw.signal);
         return context.json(pluginAuthorizationResult.parse(result));
       } catch (error) {
-        const code = error instanceof Error && 'code' in error ? error.code : undefined;
-        throw new HttpFailure(
-          code === 'mcp_operation_pending' ? code : 'mcp_oauth_scope_changed',
-          409,
+        const code = pluginAuthorizationError.safeParse(
+          error instanceof Error && 'code' in error ? error.code : undefined,
         );
+        throw new HttpFailure(code.success ? code.data : 'mcp_credential_store_unavailable', 409);
       }
     });
   }

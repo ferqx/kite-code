@@ -24,7 +24,9 @@ import '../src/native-tailwind.css';
 import '../src/native-startup.css';
 import '@kite-ai/ui/desktop/style.css';
 
+const emptyPluginProfile = new URLSearchParams(location.search).has('empty-plugin-profile');
 const transport = sessionSwitchBridge({
+  initialSelection: !emptyPluginProfile,
   active: false,
   sameModel: true,
   cacheMetrics: false,
@@ -911,6 +913,14 @@ const bridge: NativeBridge = {
       };
     if (request.method === 'background.open') return null;
     let result = await transport.bridge.request(request);
+    if (
+      emptyPluginProfile &&
+      request.method === 'directory' &&
+      result &&
+      'workspaces' in result &&
+      'sessions' in result
+    )
+      return { ...result, workspaces: [], sessions: [] };
     if (
       withMessageFork &&
       request.method === 'toolMessages.contextUsage' &&

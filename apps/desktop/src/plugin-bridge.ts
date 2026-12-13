@@ -245,7 +245,30 @@ export type NativePluginMcpRequest = McpScope &
         | { operation: 'cancel'; attemptId: string }
       ))
   );
+export type NativePluginAccountRequest = {
+  method: 'settings.plugins.account';
+  generation: number;
+  expectedStoreId: string;
+  pluginId: string;
+  serverId: string;
+  revision: string;
+} & (
+  | { operation: 'status' }
+  | { operation: 'login' | 'clear' | 'revoke'; observationId: number }
+  | { operation: 'save'; observationId: number; secret: string }
+  | { operation: 'lookup' | 'cancel'; commandId: string }
+);
+export type NativePluginAccount = {
+  kind: 'settings.plugins.account';
+  serverId: string;
+  credentialPresent: boolean;
+  requiresLogin: boolean;
+  observationId: number;
+  submission?: NativePluginMcpSubmission;
+};
+
 export type NativePluginRequest =
+  | NativePluginAccountRequest
   | NativePluginMcpRequest
   | (Scope &
       (
@@ -297,6 +320,7 @@ export type NativePluginRequest =
       ));
 
 export type NativePluginResult =
+  | NativePluginAccount
   | {
       kind: 'settings.plugins.list';
       plugins: readonly NativeInstalledPlugin[];
@@ -320,6 +344,16 @@ export type NativePluginResult =
 
 const mcpFields = ['expectedStoreId', 'workspaceId', 'sessionId', 'pluginId', 'serverId'] as const;
 export const nativePluginFields = {
+  'settings.plugins.account': [
+    'expectedStoreId',
+    'pluginId',
+    'serverId',
+    'revision',
+    'operation',
+    'observationId',
+    'commandId',
+    'secret',
+  ],
   'settings.plugins.mcp.read': mcpFields,
   'settings.plugins.mcp.tools': [...mcpFields, 'revision', 'snapshot', 'start'],
   'settings.plugins.mcp.skills': [...mcpFields, 'revision', 'snapshot'],
@@ -589,6 +623,31 @@ export function isNativePluginRequest(value: unknown): value is NativePluginRequ
   )
     return false;
   switch (method) {
+    case 'settings.plugins.account':
+      if (
+        typeof v.pluginId !== 'string' ||
+        !/^plugin-[0-9a-f]{64}$/.test(v.pluginId) ||
+        typeof v.serverId !== 'string' ||
+        !/^mcp-[0-9a-f]{64}$/.test(v.serverId) ||
+        typeof v.revision !== 'string' ||
+        !/^[a-f0-9]{40}$/.test(v.revision)
+      )
+        return false;
+      if (v.operation === 'status')
+        return !('observationId' in v) && !('commandId' in v) && !('secret' in v);
+      if (v.operation === 'lookup' || v.operation === 'cancel')
+        return (
+          id(v.commandId) &&
+          v.commandId.startsWith('plugin-oauth-') &&
+          !('observationId' in v) &&
+          !('secret' in v)
+        );
+      if ('commandId' in v || !Number.isSafeInteger(v.observationId) || Number(v.observationId) < 1)
+        return false;
+      return v.operation === 'save'
+        ? credentialSecret(v.secret)
+        : !('secret' in v) &&
+            (v.operation === 'login' || v.operation === 'clear' || v.operation === 'revoke');
     case 'settings.plugins.mcp.tools':
       return (
         typeof v.revision === 'string' &&

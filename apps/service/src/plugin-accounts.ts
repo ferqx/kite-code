@@ -1,0 +1,206 @@
+import { createHash } from 'node:crypto';
+import type { OwnedCredentialScope } from '@kite-ai/agent/config';
+import { createMcpOAuthProvider, type McpOAuthVault } from '@kite-ai/agent/mcp';
+import { openMcpOAuthBrowser } from './mcp-oauth-browser';
+import { createMcpOAuthSession, McpOAuthSessionError } from './mcp-oauth-session';
+import type { createSourceContext } from './mcp-sources/create-source-context';
+import type { McpSourceConfigurationOptions } from './mcp-sources/shared';
+import type { AppAccountInput } from './plugin-authorization';
+import { acquireUserMcpOAuth } from './user-mcp-credentials';
+
+type Binding = NonNullable<
+  ReturnType<NonNullable<McpSourceConfigurationOptions['pluginAccountBinding']>>
+>;
+type AppOperation = Extract<AppAccountInput, { operation: 'login' | 'revoke' | 'clear' }>;
+type TokenOperation =
+  | Extract<AppAccountInput, { operation: 'save' }>
+  | (Omit<AppOperation, 'operation'> & { operation: 'clear' });
+type AccountServices = Pick<
+  ReturnType<typeof createSourceContext>,
+  'options' | 'oauthChallenges' | 'registryCredentials'
+>;
+const digest = (input: unknown) => createHash('sha256').update(JSON.stringify(input)).digest('hex');
+const denied = (): never => {
+  throw new McpOAuthSessionError('mcp_oauth_scope_changed');
+};
+
+// A built-in app keeps one account across projects and compatible releases.
+// The separate activation digest still fences callbacks after disable or replacement.
+export function pluginOAuthScope(
+  profileId: string,
+  storeId: string,
+  pluginId: string,
+  serverId: string,
+  binding: Binding,
+): OwnedCredentialScope {
+  if (binding.header) return denied();
+  return {
+    namespace: 'mcp.oauth',
+    ownerDigest: digest([
+      'kite-bundled-app-oauth',
+      profileId,
+      storeId,
+      pluginId,
+      serverId,
+      binding.installInstance,
+      binding.endpoint,
+    ]),
+  };
+}
+
+export function createPluginAccounts({
+  options,
+  oauthChallenges,
+  registryCredentials,
+}: AccountServices) {
+  return (input: AppAccountInput, verify: () => Promise<void>) => {
+    const { expectedStoreId, pluginId, serverId, revision, installation } = input;
+    const identity = digest([expectedStoreId, pluginId, serverId, installation]);
+    const resolve = () => {
+      const binding = options.pluginAccountBinding?.(pluginId, serverId);
+      if (!binding || binding.revision !== revision || binding.installation !== installation)
+        return denied();
+      return binding;
+    };
+    const binding = resolve();
+    const assertCurrent = () => {
+      const current = resolve();
+      if (
+        current.endpoint !== binding.endpoint ||
+        current.installInstance !== binding.installInstance ||
+        current.header !== binding.header
+      )
+        return denied();
+    };
+    if (binding.header) {
+      if (binding.header !== 'authorization') return denied();
+      const target = {
+        endpoint: binding.endpoint,
+        installInstance: binding.installInstance,
+        header: binding.header,
+        revision: binding.sourceRevision,
+      };
+      const manage = async (
+        update:
+          | { operation: 'status' }
+          | { operation: 'save'; observation: string; secret: string }
+          | { operation: 'clear'; observation: string },
+        signal: AbortSignal,
+      ) => {
+        const result = await registryCredentials.manage(
+          { expectedStoreId, pluginId, serverId, ...update },
+          target,
+          { signal, confirmSession: verify, assertCurrent },
+        );
+        return { ...result, requiresLogin: false };
+      };
+      return {
+        identity,
+        bearer: true as const,
+        read: (signal: AbortSignal) => manage({ operation: 'status' }, signal),
+        write: (request: TokenOperation, signal: AbortSignal) =>
+          manage(
+            request.operation === 'save'
+              ? { operation: 'save', observation: request.observation, secret: request.secret }
+              : { operation: 'clear', observation: request.observation },
+            signal,
+          ),
+      };
+    }
+
+    const { credentialVault, profile, oauth } = options;
+    if (
+      !credentialVault.readOwned ||
+      !credentialVault.writeOwned ||
+      !credentialVault.statusOwned ||
+      !credentialVault.removeOwned
+    )
+      throw new McpOAuthSessionError('mcp_credential_store_unavailable');
+    const vault = credentialVault as McpOAuthVault;
+    const scope = pluginOAuthScope(
+      profile.profileAccessKey,
+      expectedStoreId,
+      pluginId,
+      serverId,
+      binding,
+    );
+    const read = async (signal: AbortSignal) => {
+      signal.throwIfAborted();
+      assertCurrent();
+      const status = await vault.statusOwned(scope);
+      if (status !== 'available')
+        throw new McpOAuthSessionError(
+          status === 'locked' ? 'mcp_credential_store_locked' : 'mcp_credential_store_unavailable',
+        );
+      const provider = createMcpOAuthProvider({
+        vault,
+        scope,
+        redirectUrl: new URL('http://127.0.0.1/oauth/callback'),
+        signal,
+        assertFresh: assertCurrent,
+        now: oauth?.now,
+      });
+      try {
+        const state = await provider.getTokenState();
+        const requiresLogin =
+          !state.present ||
+          oauthChallenges.get(scope.ownerDigest)?.status === 'reauth_required' ||
+          !(await provider.hasUsableToken());
+        signal.throwIfAborted();
+        assertCurrent();
+        return {
+          credentialPresent: state.present,
+          requiresLogin,
+          observation: digest([identity, state.tokenRevision, requiresLogin]),
+        };
+      } finally {
+        provider.cancel();
+      }
+    };
+    return {
+      identity,
+      bearer: false as const,
+      read,
+      async authorize(request: AppOperation, signal: AbortSignal, opened: () => void) {
+        const timeout = AbortSignal.timeout(15000);
+        const release = await acquireUserMcpOAuth(scope, AbortSignal.any([signal, timeout])).catch(
+          (error) => {
+            if (timeout.aborted) throw new McpOAuthSessionError('mcp_oauth_serial_unavailable');
+            throw error;
+          },
+        );
+        try {
+          const status = await read(signal);
+          if (status.observation !== request.observation) return denied();
+          await verify();
+          signal.throwIfAborted();
+          assertCurrent();
+          const challenge = oauthChallenges.get(scope.ownerDigest);
+          const session = createMcpOAuthSession({
+            vault,
+            scope,
+            signal,
+            serverUrl: binding.endpoint,
+            assertFresh: assertCurrent,
+            openBrowser: oauth?.openBrowser ?? openMcpOAuthBrowser,
+            network: oauth?.network,
+            callbackTimeoutMs: oauth?.callbackTimeoutMs,
+            now: oauth?.now,
+            resourceMetadataUrl: challenge?.resourceMetadataUrl,
+            scopes: challenge?.scopes,
+            desktopLogin: { verify, opened },
+          });
+          if (request.operation === 'login') {
+            if (status.requiresLogin) await session.login();
+          } else if (request.operation === 'clear') {
+            await session.clear();
+          } else if ((await session.revoke()) === 'not_supported') return 'not_supported';
+          oauthChallenges.delete(scope.ownerDigest);
+          return 'completed';
+        } finally {
+          release();
+        }
+      },
+    };
+  };
+}

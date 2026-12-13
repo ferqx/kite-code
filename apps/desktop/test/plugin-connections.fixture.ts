@@ -133,35 +133,47 @@ export async function pluginConnectionsFixture(direct = false) {
     loginUnknown: false,
     launchFailed: false,
     authScopeUnavailable: false,
+    sessionUnavailable: false,
   };
-  const attempts = new Map<string, NonNullable<Awaited<ReturnType<PluginAuthorizationPort>>>>();
+  type Submission = Extract<
+    Awaited<ReturnType<PluginAuthorizationPort>>,
+    { kind: 'submission' }
+  >['submission'];
+  const attempts = new Map<string, Submission>();
   const authorize: PluginAuthorizationPort = async (input) => {
-    const { serverId: id } = input;
+    assert.ok(!('workspaceId' in input) && !('sessionId' in input));
+    const id = input.serverId;
+    const binding = ports.store.pluginAccountBinding!(input.pluginId, id);
+    assert.equal(input.installation, binding?.installation);
     if (state.authScopeUnavailable && input.operation === 'status')
       throw Error('mcp_oauth_scope_changed');
+    if (state.vaultLocked) throw Error('mcp_credential_store_locked');
     let value = attempts.get(id);
-    if (input.operation === 'login') {
-      assert.ok(value?.phase !== 'pending' && value?.phase !== 'outcome_unknown');
-      operations.push('login');
-      const commandId = `plugin-oauth-${crypto.randomUUID()}`;
-      value = {
-        commandId,
-        operation: 'login',
-        browserOpened: false,
-        ...(state.launchFailed
-          ? { phase: 'failed', error: 'mcp_oauth_browser_unavailable' }
-          : state.loginUnknown
-            ? { phase: 'outcome_unknown', error: 'mcp_oauth_publication_unknown' }
-            : { phase: 'pending', cancellable: true }),
-      };
-    } else if (input.operation !== 'status') {
+    const status = () => ({
+      kind: 'status' as const,
+      observation: 'd'.repeat(64),
+      credentialPresent: loggedIn.has(id),
+      requiresLogin: !binding?.header && !loggedIn.has(id),
+      ...(value && value.phase !== 'completed' && { submission: value }),
+    });
+    if (input.operation === 'status') return status();
+    if (binding?.header) {
+      if (input.operation === 'save') {
+        assert.equal(input.secret, 'fixture-token');
+        loggedIn.add(id);
+      } else if (input.operation === 'clear') loggedIn.delete(id);
+      else throw Error('invalid_token_operation');
+      ready.delete(id);
+      return status();
+    }
+    if ('commandId' in input) {
       if (!value || input.commandId !== value.commandId)
         throw Error('plugin_mcp_submission_unavailable');
       if (input.operation === 'cancel') {
         operations.push('cancel');
         value = {
-          commandId: value.commandId,
           operation: 'login',
+          commandId: value.commandId,
           phase: 'cancelled',
           browserOpened: value.browserOpened,
         };
@@ -171,17 +183,46 @@ export async function pluginConnectionsFixture(direct = false) {
           if (state.loginComplete) {
             loggedIn.add(id);
             value = {
-              commandId: value.commandId,
               operation: 'login',
+              commandId: value.commandId,
               phase: 'completed',
-              browserOpened: value.browserOpened,
+              browserOpened: true,
             };
           } else value = { ...value, browserOpened: true };
         }
       }
+    } else {
+      assert.ok(value?.phase !== 'pending' && value?.phase !== 'outcome_unknown');
+      const commandId = `plugin-oauth-${crypto.randomUUID()}`;
+      if (input.operation === 'save') throw Error('invalid_oauth_operation');
+      operations.push(input.operation);
+      if (input.operation === 'login') {
+        value = {
+          commandId,
+          operation: 'login',
+          browserOpened: false,
+          ...(state.launchFailed
+            ? { phase: 'failed', error: 'mcp_oauth_browser_unavailable' }
+            : state.loginUnknown
+              ? { phase: 'outcome_unknown', error: 'mcp_oauth_publication_unknown' }
+              : { phase: 'pending', cancellable: true }),
+        };
+      } else {
+        const unsupported = input.operation === 'revoke' && !state.supportsRevocation;
+        if (!unsupported) {
+          loggedIn.delete(id);
+          ready.delete(id);
+        }
+        value = {
+          commandId,
+          operation: input.operation,
+          phase: 'completed',
+          ...(unsupported && { revocationUnsupported: true }),
+        };
+      }
     }
-    if (value) attempts.set(id, value);
-    return value ?? null;
+    attempts.set(id, value);
+    return { kind: 'submission', submission: value };
   };
   let observation = 0;
   const owner = new NativeAgentPlugins(
@@ -257,6 +298,11 @@ export async function pluginConnectionsFixture(direct = false) {
   );
   async function respond(request: NativePluginRequest): Promise<NativePluginResult | null> {
     assert.ok(isNativePluginRequest(request));
+    if (request.method === 'settings.plugins.account') {
+      const result = await owner.invoke(request);
+      assert.ok(isNativeSettingsReply({ ok: true, value: result }));
+      return result;
+    }
     if (!('serverId' in request)) {
       if (request.method === 'settings.plugins.marketplace.inspect')
         assert.ok(request.entryId.startsWith('kite-apps:'));
@@ -274,6 +320,7 @@ export async function pluginConnectionsFixture(direct = false) {
     const { serverId: id } = request;
     const result = await owner.invokeMcp(request, {
       async read() {
+        if (state.sessionUnavailable) throw Error('workspace_configuration_unavailable');
         return {
           kind: 'settings.mcp',
           ...session,

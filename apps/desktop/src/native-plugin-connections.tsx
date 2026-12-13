@@ -43,6 +43,7 @@ export function pluginSession({
 
 export function AppConnectionPanel({
   plugin,
+  profile,
   session,
   bridge,
   onReturnToSession,
@@ -53,6 +54,7 @@ export function AppConnectionPanel({
 }: {
   plugin: NativeInstalledPlugin;
   session?: PluginSession;
+  profile?: Pick<PluginSession, 'generation' | 'expectedStoreId'>;
   bridge: NativeSettingsRequestPort;
   onReturnToSession(): void;
   onConnectionChange?(ready: boolean, serverId: string, opened?: boolean): void;
@@ -75,6 +77,7 @@ export function AppConnectionPanel({
       key={plugin.pluginId + plugin.revision}
       bridge={bridge}
       plugin={plugin}
+      profile={profile}
       session={session}
       appName={app ? plugin.manifest.name : undefined}
       onUse={onUse}
@@ -254,9 +257,7 @@ export function NativePluginConnectionDialog({
             <p className="plugin-connection-hint">
               {app.bearer
                 ? '安装后，使用 GitHub 个人访问令牌连接。请仅授予需要的仓库和权限。'
-                : session
-                  ? '点击「安装插件」后，将打开系统默认浏览器完成授权。'
-                  : '安装后，请打开一条会话，再从插件详情发起授权。'}
+                : '点击「安装插件」后，将打开系统默认浏览器。授权适用于所有工作区。'}
             </p>
           ) : !plugin ||
             (fromPrompt &&
@@ -271,20 +272,25 @@ export function NativePluginConnectionDialog({
           ) : (
             <AppConnectionPanel
               plugin={plugin}
+              profile={
+                original.storeId
+                  ? { generation: original.generation, expectedStoreId: original.storeId }
+                  : undefined
+              }
               session={session}
               bridge={bridge}
               onConnectionChange={contents.onConnectionChange}
-              takeSignIn={() => {
-                const intent = signIn.current;
-                signIn.current = undefined;
-                if (
-                  intent &&
-                  session?.sessionId === intent.sessionId &&
-                  plugin.revision === intent.revision
-                )
-                  return close.current ?? undefined;
-                return undefined;
-              }}
+              takeSignIn={
+                signIn.current
+                  ? () => {
+                      const intent = signIn.current;
+                      signIn.current = undefined;
+                      return intent && plugin.revision === intent.revision
+                        ? (close.current ?? undefined)
+                        : undefined;
+                    }
+                  : undefined
+              }
               needsSessionConnection={contents.needsSessionConnection}
               onReturnToSession={() => session && onReturnToSession(session)}
               onUse={fromPrompt && onUse && session ? () => onUse(session) : undefined}
