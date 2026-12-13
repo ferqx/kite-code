@@ -27,6 +27,8 @@ export function renderDesktopWindow(
 ) {
   const {
     pluginSettingsRoute,
+    pluginConnection,
+    setPluginConnection,
     setSettingsOpen,
     setPluginSettingsRoute,
     pluginSettingsOrigin,
@@ -80,6 +82,7 @@ export function renderDesktopWindow(
   const closeSettings = () => {
     setSettingsOpen(false);
     setPluginSettingsRoute(undefined);
+    setPluginConnection(undefined);
     const origin = pluginSettingsOrigin.current;
     pluginSettingsOrigin.current = null;
     if (origin)
@@ -112,6 +115,26 @@ export function renderDesktopWindow(
         showConversationPage();
       }
       closeSettings();
+    },
+    onUsePlugin: (scope: NativeSettingsPluginSession) => {
+      const target = settingsSnapshot.pluginRoute?.target;
+      if (
+        target?.kind !== 'connect' ||
+        target.id !== pluginConnection?.pluginId ||
+        !matchesNativeSettingsPluginSession(scope, settingsSnapshot) ||
+        !matchesNativeSettingsPluginSession(scope, {
+          ...settingsSnapshot,
+          ...pluginConnection.scope,
+        }) ||
+        scope.sessionId !== selected.current ||
+        readLifecycle.current.quitting
+      ) {
+        closeSettings();
+        return;
+      }
+      const inserted = pluginConnection.insert();
+      closeSettings();
+      if (!inserted) setError('草稿已变化，请在输入框重新选择插件。');
     },
     onEditorChange: setEditor,
     onThemeChange: theme.onChange,

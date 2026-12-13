@@ -28,7 +28,7 @@ export function createTaskBinding(options: {
   descriptor: Tool;
   tool: Pick<ToolDefinition, 'id' | 'version' | 'description' | 'inputSchema'>;
   identity: Json;
-  client: Client;
+  client: Pick<Client, 'request'>;
   timeout: number;
   validateInput(input: Json, signal: AbortSignal): Promise<boolean>;
   validateOutput(input: unknown, signal: AbortSignal): Promise<boolean>;
@@ -106,10 +106,10 @@ export function createTaskBinding(options: {
           options.client.request(
             {
               method: 'tools/call',
-              params: { name: options.descriptor.name, arguments: admitted.input },
+              params: { name: options.descriptor.name, arguments: admitted.input, task: {} },
             },
             CreateTaskResultSchema,
-            { task: {}, timeout: options.timeout, signal: context.signal },
+            { timeout: options.timeout, signal: context.signal },
           ),
         );
         const handle: JobHandle = {

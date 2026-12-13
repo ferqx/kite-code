@@ -35,6 +35,6 @@
 
 [无项目范围](src/native-projectless.ts)与[新对话准备及首次发送](docs/session-controls.md#native-新对话准备与首次发送)共同决定首次提交的归属。
 
-### skills.sh 搜索与用户安装
+### 插件与技能
 
-从[商店](src/native-plugin-marketplace.tsx)进入[插件设置](docs/preview-and-plugins.md#native-插件设置)，用户安装由[主进程](electron/skill-marketplace.ts)执行。
+[插件页](src/native-plugins-page.tsx)与[插件设置](docs/preview-and-plugins.md#native-插件设置)共用插件安装记录和技能目录。应用的安装、连接和会话引用分别核对当前身份。插件详情分别展示当前会话的工具、插件包内技能和按需读取的 MCP 服务技能。入口与操作见[桌面手册](../../docs/handbook/clients/desktop/README.md#插件)。

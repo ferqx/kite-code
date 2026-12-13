@@ -83,7 +83,7 @@ test('all Settings categories render a consistent heading and detail retains its
       expect(headings).toHaveLength(1);
       expect(headings[0]?.querySelector('h2')?.textContent).toBe(title);
       expect(headings[0]?.querySelector('p')?.textContent).toBe(
-        category === '插件' ? '管理当前 Kite 配置中的插件、MCP 和技能。' : undefined,
+        category === '插件' ? '管理插件的连接、权限和已安装的技能。' : undefined,
       );
     }
     const detailFocus = createRef<HTMLHeadingElement>();

@@ -189,6 +189,7 @@ try {
   const modelsOnly = process.argv.includes('--model-navigation');
   const composerOnly = process.argv.includes('--composer-handoff');
   const layoutOnly = process.argv.includes('--composer-layout');
+  const pluginSettingsOnly = process.argv.includes('--plugin-settings');
   const permissionAndForms = process.argv.includes('--permission-stability');
   const permissionOnly = permissionAndForms || permissionSwitchOnly;
   const menuOnly = permissionOnly || process.argv.includes('--composer-menu');
@@ -200,6 +201,7 @@ try {
     modelsOnly ||
     composerOnly ||
     layoutOnly ||
+    pluginSettingsOnly ||
     menuOnly ||
     auditOnly ||
     sidebarOnly ||
@@ -1035,10 +1037,13 @@ try {
       ...(await verifySwitchGeometry(browser, server.url.toString(), artifact)),
       ...(await verifySessionShellGeometry(browser, server.url.toString(), artifact)),
       ...(await verifyColdSessionToolbarWidth(browser, server.url.toString(), artifact)),
-      ...(await verifySettingsGeometry(browser, server.url.toString(), artifact)),
+    );
+  if (pluginSettingsOnly || !focused)
+    report.cases.push(
       ...(await verifyMcpSettingsProduct(browser, server.url.toString(), artifact)),
       ...(await verifyMcpFailureFeedback(browser, server.url.toString(), artifact)),
       ...(await verifyMcpCustomForms(browser, server.url.toString(), artifact)),
+      ...(await verifySettingsGeometry(browser, server.url.toString(), artifact)),
     );
   for (const theme of focused ? [] : (['light', 'dark'] as const)) {
     const page = await browser.newPage({
@@ -1499,17 +1504,19 @@ try {
               ? { sidebarActionCases: report.cases.length }
               : layoutOnly
                 ? { composerLayoutCases: report.cases.length }
-                : menuOnly
-                  ? { permissionMenuCases: report.cases.length }
-                  : auditOnly
-                    ? { sessionAuditCases: report.cases.length }
-                    : composerOnly
-                      ? { composerHandoffCases: report.cases.length }
-                      : modelsOnly
-                        ? { modelNavigationCases: report.cases.length }
-                        : focused
-                          ? { worktreeCases: report.cases.length }
-                          : { switches: 200, heldFrames: 192 }),
+                : pluginSettingsOnly
+                  ? { pluginSettingsCases: report.cases.length }
+                  : menuOnly
+                    ? { permissionMenuCases: report.cases.length }
+                    : auditOnly
+                      ? { sessionAuditCases: report.cases.length }
+                      : composerOnly
+                        ? { composerHandoffCases: report.cases.length }
+                        : modelsOnly
+                          ? { modelNavigationCases: report.cases.length }
+                          : focused
+                            ? { worktreeCases: report.cases.length }
+                            : { switches: 200, heldFrames: 192 }),
       artifact,
     }),
   );

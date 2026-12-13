@@ -18,14 +18,10 @@ import {
 import { type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { NativeUserMcpSubmission } from './mcp-bridge';
+import { appStatus, appStatusLabels, appVersionLabel } from './native-app-catalogue';
 import type { NativeSettingsEditorControl, NativeSettingsRequestPort } from './native-bridge';
 import { nativeMarketRepositoryUrl } from './native-market-repository-url';
 import { nativeMarketSourceLabels } from './native-market-source-labels';
-import {
-  type NativeMcpMarketId,
-  type NativeMcpMarketPreset,
-  nativeMcpMarketPreset,
-} from './native-mcp-market-picks';
 import { NativeMcpSettings } from './native-mcp-settings';
 import {
   checkPluginRegistration,
@@ -36,13 +32,17 @@ import {
   useMarketCatalogue,
   usePluginProgress,
 } from './native-plugin-catalogue';
+import { pluginSession } from './native-plugin-connections';
+import { PluginContents, usePluginContentsState } from './native-plugin-contents';
 import { NativePluginMcpSettings, type PluginSession } from './native-plugin-mcp-settings';
+import { PluginExamples } from './native-plugin-reading';
 import { NativePluginRegistrationProgress } from './native-plugin-registration-progress';
 import { StoreIcon } from './native-plugin-storefront';
 import type { NativePluginSettingsRoute } from './native-settings-bridge';
 import { NativeSettingsDetail, NativeSettingsHeading } from './native-settings-heading';
 import { NativeSettingsListRow } from './native-settings-list-row';
 import { type NativeSkillsListSnapshot, NativeSkillsSettings } from './native-skills-settings';
+import { pluginApp } from './plugin-apps';
 import type {
   NativeInstalledPlugin,
   NativePluginComponentToggle,
@@ -52,8 +52,8 @@ import type {
 } from './plugin-bridge';
 import './native-plugins-settings.css';
 
-const labels = { marketplace: '插件', mcp: 'MCP', skills: '技能' } as const;
-const searchLabels = { marketplace: '搜索插件', mcp: '搜索 MCP 服务器', skills: '搜索已添加技能' };
+const labels = { marketplace: '插件', skills: '技能' } as const;
+const searchLabels = { marketplace: '搜索插件', skills: '搜索已添加技能' };
 const previousConnectionPending = '版本已切换，上一版的 MCP 连接关闭结果待核对。';
 
 function previousConnectionUnconfirmed(cause: unknown) {
@@ -61,14 +61,12 @@ function previousConnectionUnconfirmed(cause: unknown) {
   return (error?.code ?? error?.message) === 'plugin_update_previous_connection_unconfirmed';
 }
 
-type AddChoice = keyof typeof labels;
+type Category = keyof typeof labels;
+type AddChoice = Category | 'mcp';
 type AddRequest = {
   readonly choice: AddChoice;
   readonly trigger: HTMLElement;
   readonly workspaceId?: string;
-  readonly preset?: NativeMcpMarketPreset;
-  readonly presetOwner?: string;
-  readonly featureId?: NativeMcpMarketId;
 };
 
 export function NativePluginsSettings({
@@ -83,7 +81,6 @@ export function NativePluginsSettings({
   editorControl,
   onRequestEditorClose,
   onReturnToSession,
-  onTryExample,
   onBrowsePlugins,
   onNavigate,
   onWritingChange,
@@ -100,17 +97,16 @@ export function NativePluginsSettings({
   editorControl: RefObject<NativeSettingsEditorControl | null>;
   onRequestEditorClose(): void;
   onReturnToSession(): void;
-  onTryExample?(text: string): void;
   onBrowsePlugins?(): void;
   onNavigate(proceed: () => void): void;
   onWritingChange(writing: boolean): void;
   initialRoute?: NativePluginSettingsRoute;
 }) {
-  const presetOwner = JSON.stringify([generation, storeId]);
-  const [tab, setTab] = useState<AddChoice>(() => {
+  const [tab, setTab] = useState<Category>(() => {
     const target = initialRoute?.target.kind;
-    if (target === 'mcp' || target === 'preset') return 'mcp';
-    return target === 'skill' ? 'skills' : 'marketplace';
+    return target === 'skill' || target === 'skill-list' || target === 'add-skill'
+      ? 'skills'
+      : 'marketplace';
   });
   const [followInitialRoute, setFollowInitialRoute] = useState(true);
   const initialTarget = followInitialRoute ? initialRoute?.target : undefined;
@@ -155,10 +151,7 @@ export function NativePluginsSettings({
     }
   }
   const skillsList = useRef<NativeSkillsListSnapshot>(undefined);
-  const marketSession =
-    storeId && workspaceId && pluginMcpSessionId
-      ? { generation, expectedStoreId: storeId, workspaceId, sessionId: pluginMcpSessionId }
-      : undefined;
+  const marketSession = pluginSession({ generation, storeId, workspaceId, pluginMcpSessionId });
   const [addFrom, setAddFrom] = useState<AddRequest>();
   const [addOpen, setAddOpen] = useState(false);
   const addButton = useRef<HTMLButtonElement>(null);
@@ -166,24 +159,27 @@ export function NativePluginsSettings({
   useLayoutEffect(() => {
     if (previousWorkspace.current === workspaceId) return;
     previousWorkspace.current = workspaceId;
-    if (tab !== 'mcp') setAddFrom(undefined);
-  }, [tab, workspaceId]);
+    setAddFrom((value) => (value?.choice === 'mcp' ? value : undefined));
+  }, [workspaceId]);
 
   const select = (choice: AddChoice, add = false) => {
-    if (choice === tab && (!add || addOpen)) return;
+    if ((!add && choice === tab) || (add && choice === addFrom?.choice && (addOpen || customOpen)))
+      return;
     onNavigate(() => {
       const trigger = addButton.current;
       setFollowInitialRoute(false);
-      setTab(choice);
+      setTab(choice === 'skills' ? 'skills' : 'marketplace');
       setAddFrom(add && trigger ? { choice, trigger, workspaceId } : undefined);
     });
   };
   const pluginAdd =
     addFrom?.choice === 'marketplace' && addFrom.workspaceId === workspaceId ? addFrom : undefined;
-  const mcpAdd =
-    addFrom?.choice === 'mcp' && (!addFrom.preset || addFrom.presetOwner === presetOwner)
-      ? addFrom
-      : undefined;
+  const mcpAdd = addFrom?.choice === 'mcp' ? addFrom : undefined;
+  const [customOpen, setCustomOpen] = useState(false);
+  const [connections, setConnections] = useState<{ empty: boolean; writable: boolean }>();
+  const customPlugins = catalogue.plugins?.filter(
+    (plugin) => !pluginApp(plugin.marketplaceEntryId),
+  );
   const initialHandled = useRef(false);
   useEffect(() => {
     if (!initialTarget || initialHandled.current || !addButton.current || !panelHost || !menuHost)
@@ -192,19 +188,9 @@ export function NativePluginsSettings({
     const target = initialTarget;
     if (target.kind === 'register')
       setAddFrom({ choice: 'marketplace', trigger: addButton.current, workspaceId });
-    if (target.kind === 'preset') {
-      const preset = nativeMcpMarketPreset(target.id);
-      if (preset)
-        setAddFrom({
-          choice: 'mcp',
-          trigger: addButton.current,
-          workspaceId,
-          preset,
-          presetOwner,
-          featureId: target.id,
-        });
-    }
-  }, [initialTarget, menuHost, panelHost, presetOwner, workspaceId]);
+    if (target.kind === 'add-skill')
+      setAddFrom({ choice: 'skills', trigger: addButton.current, workspaceId });
+  }, [initialTarget, menuHost, panelHost, workspaceId]);
   const addMenu = (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
@@ -224,7 +210,12 @@ export function NativePluginsSettings({
         <DropdownMenuItem onSelect={() => select('marketplace', true)}>
           从 GitHub 添加插件
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => select('mcp', true)}>添加自定义 MCP</DropdownMenuItem>
+        <DropdownMenuItem
+          disabled={tab === 'marketplace' && !connections?.writable}
+          onSelect={() => select('mcp', true)}
+        >
+          添加自定义 MCP
+        </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => select('skills', true)}>添加自定义技能</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -233,13 +224,13 @@ export function NativePluginsSettings({
     <Tabs
       value={tab}
       activationMode="manual"
-      onValueChange={(value) => select(value as AddChoice)}
+      onValueChange={(value) => select(value as Category)}
       asChild
     >
       <section className="catalogue-settings plugin-settings" aria-label="插件设置">
         <NativeSettingsHeading
           title="插件"
-          description="管理当前 Kite 配置中的插件、MCP 和技能。"
+          description="管理插件的连接、权限和已安装的技能。"
           actions={
             <div className="plugin-settings-actions">
               {onBrowsePlugins && (
@@ -258,7 +249,7 @@ export function NativePluginsSettings({
         />
         <div className="plugin-settings-toolbar">
           <TabsList className="rounded-full" aria-label="插件分类">
-            {(Object.entries(labels) as [AddChoice, string][]).map(([choice, label]) => (
+            {(Object.entries(labels) as [Category, string][]).map(([choice, label]) => (
               <TabsTrigger key={choice} value={choice}>
                 {label}
               </TabsTrigger>
@@ -287,30 +278,6 @@ export function NativePluginsSettings({
             </Button>
           </div>
         )}
-        <TabsContent value="mcp" className="m-0">
-          <NativeMcpSettings
-            embedded
-            initialSourceId={initialTarget?.kind === 'mcp' ? initialTarget.id : undefined}
-            bridge={bridge}
-            generation={generation}
-            storeId={storeId}
-            panelHost={panelHost}
-            editorControl={editorControl}
-            onRequestEditorClose={onRequestEditorClose}
-            submissions={submissions}
-            addFrom={mcpAdd}
-            onAddOpenChange={setAddOpen}
-            query={query}
-            onClearSearch={clearSearch}
-            listFocus={searchField}
-            marketplaces={catalogue.plugins}
-            marketSession={marketSession}
-            onComponentChange={changeComponent}
-            componentPending={componentPending}
-            onReturnToSession={onReturnToSession}
-            onTryExample={onTryExample}
-          />
-        </TabsContent>
         <TabsContent value="skills" className="m-0">
           <NativeSkillsSettings
             embedded
@@ -333,7 +300,11 @@ export function NativePluginsSettings({
         </TabsContent>
         <TabsContent value="marketplace" className="m-0">
           <Marketplaces
+            connectionsEmpty={connections?.empty === true}
+            onClearSearch={clearSearch}
             key={catalogue.identity}
+            onComponentChange={changeComponent}
+            componentPending={componentPending}
             initialPluginId={initialTarget?.kind === 'plugin' ? initialTarget.id : undefined}
             bridge={bridge}
             generation={generation}
@@ -351,6 +322,25 @@ export function NativePluginsSettings({
             marketSession={marketSession}
             onReturnToSession={onReturnToSession}
           />
+          <NativeMcpSettings
+            bridge={bridge}
+            generation={generation}
+            storeId={storeId}
+            panelHost={panelHost}
+            editorControl={editorControl}
+            onRequestEditorClose={onRequestEditorClose}
+            submissions={submissions}
+            addFrom={mcpAdd}
+            onAddOpenChange={setCustomOpen}
+            onDirectory={setConnections}
+            query={query}
+            listFocus={searchField}
+            marketplaces={customPlugins}
+            marketSession={marketSession}
+            onComponentChange={changeComponent}
+            componentPending={componentPending}
+            onReturnToSession={onReturnToSession}
+          />
         </TabsContent>
       </section>
     </Tabs>
@@ -360,6 +350,8 @@ export function NativePluginsSettings({
 type Panel = { kind: 'add' } | { kind: 'detail'; pluginId: string };
 
 function Marketplaces({
+  onClearSearch,
+  connectionsEmpty,
   bridge,
   generation,
   storeId,
@@ -376,6 +368,8 @@ function Marketplaces({
   marketSession,
   onReturnToSession,
   initialPluginId,
+  onComponentChange,
+  componentPending,
 }: {
   bridge: NativeSettingsRequestPort;
   generation: number;
@@ -392,7 +386,11 @@ function Marketplaces({
   query: string;
   marketSession?: PluginSession;
   onReturnToSession(): void;
+  connectionsEmpty: boolean;
+  onClearSearch(): void;
   initialPluginId?: string;
+  onComponentChange(selection: NativePluginComponentToggle): void;
+  componentPending: boolean;
 }) {
   const panelId = useId();
   const { plugins } = catalogue;
@@ -433,6 +431,8 @@ function Marketplaces({
   const heading = useRef<HTMLHeadingElement>(null);
   const detailBody = useRef<HTMLDivElement>(null);
   const cancelConfirmation = useRef<HTMLButtonElement>(null);
+  const detailOperation = useRef<HTMLButtonElement>(null);
+  const wasConfirming = useRef(false);
   const detailScrollTop = useRef(0);
   const origin = useRef<HTMLElement>(null);
   const observedAdd = useRef<AddRequest>(undefined);
@@ -456,8 +456,14 @@ function Marketplaces({
       ? plugins?.find(({ pluginId }) => pluginId === panel.pluginId)
       : undefined);
 
+  const contents = usePluginContentsState(detail, marketSession, catalogue.refresh);
   const repositoryUrl = detail && nativeMarketRepositoryUrl(detail.source);
+  const app = detail && pluginApp(detail.marketplaceEntryId);
+  const appService = app && detail?.mcp[0];
+  const appVersion =
+    app && appVersionLabel(detail?.manifest.version, catalogue.bundledVersions?.[app.entryId]);
   const previewingUpdate = !!detail && !!inspection;
+  const confirmingVersion = (!!app && previewingUpdate) || confirmRollback;
   const working = checking || !!pending;
   const registrationProgress: PluginProgress | undefined = checking
     ? { phase: 'confirm' }
@@ -469,6 +475,7 @@ function Marketplaces({
 
   function beginRollback() {
     if (!detail?.rollbackAvailable || working || flight.current || confirmation) return;
+    setNotice((current) => (current === previousConnectionPending ? current : ''));
     setConfirmation({
       pluginId: detail.pluginId,
       revision: detail.revision,
@@ -565,9 +572,11 @@ function Marketplaces({
     };
   }, [editorControl, panel, panelHost, restoreTo]);
 
-  useEffect(() => {
-    if (confirmRollback) cancelConfirmation.current?.focus();
-  }, [confirmRollback]);
+  useLayoutEffect(() => {
+    if (confirmingVersion) cancelConfirmation.current?.focus({ preventScroll: true });
+    else if (wasConfirming.current) detailOperation.current?.focus({ preventScroll: true });
+    wasConfirming.current = confirmingVersion;
+  }, [confirmingVersion]);
 
   useLayoutEffect(() => {
     if (detailBody.current)
@@ -580,7 +589,7 @@ function Marketplaces({
     setInspection(undefined);
     if (updating) {
       detailScrollTop.current = 0;
-      setNotice(stopUnconfirmed ? previousConnectionPending : '市场已更新。');
+      setNotice(stopUnconfirmed ? previousConnectionPending : '插件已更新。');
     } else if (workspaceId && plugin.enabled && plugin.mcp.some(({ available }) => available)) {
       setNotice('插件已注册。');
       const next = { kind: 'detail', pluginId: plugin.pluginId } as const;
@@ -757,11 +766,13 @@ function Marketplaces({
       ) {
         if (action === 'checkUpdate' && result.inspection.revision === detail?.revision)
           setNotice(
-            detail?.ref === undefined
-              ? '此市场未记录更新来源，仍固定在已安装的提交。'
-              : detail.ref && /^[a-f0-9]{40}$/i.test(detail.ref)
-                ? '此市场固定在指定提交，没有可用更新。'
-                : '已是当前来源的最新版本。',
+            app
+              ? '已是当前 Kite 内置的最新插件版本。'
+              : detail?.ref === undefined
+                ? '此插件未记录更新来源，仍固定在已安装的提交。'
+                : detail.ref && /^[a-f0-9]{40}$/i.test(detail.ref)
+                  ? '此插件固定在指定提交，没有可用更新。'
+                  : '已是当前来源的最新版本。',
           );
         else {
           if (action === 'checkUpdate')
@@ -918,7 +929,19 @@ function Marketplaces({
                 />
               }
               title={plugin.manifest.name}
-              status={<StoreIcon name="ChevronRight" size={14} />}
+              status={
+                <>
+                  {pluginApp(plugin.marketplaceEntryId) && (
+                    <span
+                      className="kite-app-status"
+                      data-connected={appStatus(plugin) === 'connected' || undefined}
+                    >
+                      {appStatusLabels[appStatus(plugin)]}
+                    </span>
+                  )}
+                  <StoreIcon name="ChevronRight" size={14} />
+                </>
+              }
               label={`管理插件 ${marketSources.label(plugin)}`}
               description={plugin.manifest.description}
               metadata={marketSources.repository(plugin) ?? plugin.manifest.author?.name}
@@ -946,9 +969,19 @@ function Marketplaces({
           ))}
         </ul>
       ) : (
-        matching && (
+        matching &&
+        connectionsEmpty && (
           <p className="plugin-settings-empty">
-            {query && plugins?.length ? '没有匹配的插件。' : '还没有安装插件。'}
+            {query ? (
+              <>
+                没有匹配的插件。
+                <Button type="button" variant="ghost" onClick={onClearSearch}>
+                  清除搜索
+                </Button>
+              </>
+            ) : (
+              '还没有安装插件。'
+            )}
           </p>
         )
       )}
@@ -1043,12 +1076,22 @@ function Marketplaces({
             id={panelId}
             label={marketSources.label(detail)}
             title={detail.manifest.name}
+            mark={
+              app && <PluginIdentity id={detail.marketplaceEntryId!} name={detail.manifest.name} />
+            }
             detailFocus={heading}
             onClose={onRequestEditorClose}
           >
             <div className="catalogue-settings right-sidebar-editor">
               <div ref={detailBody} className="right-sidebar-editor-body plugin-settings-form">
-                {repositoryUrl ? (
+                {app ? (
+                  !previewingUpdate && (
+                    <div className="plugin-settings-app-intro">
+                      {appVersion && <p className="plugin-settings-detail-note">{appVersion}</p>}
+                      <p className="plugin-settings-detail-note">{detail.manifest.description}</p>
+                    </div>
+                  )
+                ) : repositoryUrl ? (
                   <a
                     className="plugin-settings-repository"
                     href={repositoryUrl}
@@ -1063,10 +1106,30 @@ function Marketplaces({
                     来源：{detail.source}
                   </p>
                 )}
-                <div hidden={previewingUpdate}>
-                  <PluginDescription key={detail.revision} facts={detail} />
-                </div>
-                {inspection ? (
+                {!app && (
+                  <div hidden={previewingUpdate}>
+                    <PluginDescription key={detail.revision} facts={detail} />
+                  </div>
+                )}
+                {inspection && app && inspection.marketplaceInstallable !== false ? (
+                  <section className="plugin-settings-app-update" aria-label="插件更新">
+                    <p>
+                      <strong>发现更新</strong> {detail.manifest.version} →{' '}
+                      {inspection.manifest.version}
+                    </p>
+                    <p>新版将应用到所有工作区。更新后请重新连接 {detail.manifest.name}。</p>
+                    <dl>
+                      <dt>来源</dt>
+                      <dd>Kite 内置</dd>
+                      <dt>服务地址</dt>
+                      <dd>{inspection.mcp[0]?.endpoint}</dd>
+                      <dt>授权方式</dt>
+                      <dd>
+                        {inspection.mcp[0]?.registryCredential ? '个人访问令牌' : '外部浏览器授权'}
+                      </dd>
+                    </dl>
+                  </section>
+                ) : inspection ? (
                   <>
                     <p>
                       <strong>发现更新</strong>{' '}
@@ -1106,12 +1169,35 @@ function Marketplaces({
                       <p>此版本没有 Kite 可用的 MCP 或技能。</p>
                     )}
                   </>
-                ) : removalResult ? null : (
+                ) : removalResult ? null : appService &&
+                  detail.enabled &&
+                  detail.disabledComponents?.mcp?.includes(appService.name) ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={working || !!confirmation || componentPending}
+                    onClick={() =>
+                      onComponentChange({
+                        pluginId: detail.pluginId,
+                        revision: detail.revision,
+                        component: 'mcp',
+                        name: appService.name,
+                        enabled: true,
+                      })
+                    }
+                  >
+                    启用 {detail.manifest.name} 服务
+                  </Button>
+                ) : (
                   <NativePluginMcpSettings
                     key={`${detail.pluginId}:${detail.revision}`}
                     bridge={bridge}
                     session={marketSession}
                     plugin={detail}
+                    appName={app ? detail.manifest.name : undefined}
+                    onConnectionChange={contents.onConnectionChange}
+                    needsSessionConnection={contents.needsSessionConnection}
                     onReturnToSession={onReturnToSession}
                     onRecoverPrevious={
                       detail.marketplaceEntryId &&
@@ -1122,6 +1208,31 @@ function Marketplaces({
                         : undefined
                     }
                   />
+                )}
+                {!previewingUpdate && !removalResult && (
+                  <>
+                    {app && <PluginExamples app={app} />}
+                    <PluginContents
+                      key={contents.key}
+                      onLiveChange={contents.onLiveChange}
+                      plugin={detail}
+                      app={app}
+                      bridge={bridge}
+                      session={marketSession}
+                      scope={{ generation, storeId, workspaceId }}
+                    />
+                  </>
+                )}
+                {appService && !previewingUpdate && !removalResult && (
+                  <details className="plugin-disclosure">
+                    <summary>插件信息</summary>
+                    <dl>
+                      <dt>来源</dt>
+                      <dd>Kite 内置</dd>
+                      <dt>服务</dt>
+                      <dd>{appService.endpoint}</dd>
+                    </dl>
+                  </details>
                 )}
               </div>
               <footer className="right-sidebar-editor-footer">
@@ -1137,7 +1248,9 @@ function Marketplaces({
                         id={`${panelId}-rollback-scope`}
                         className="plugin-settings-detail-note plugin-settings-operation-scope"
                       >
-                        恢复后，所有工作区使用上一版本。插件数据与凭据会保留。
+                        {detail.rollbackVersion && detail.manifest.version
+                          ? `所有工作区将从 ${detail.manifest.version} 回退到 ${detail.rollbackVersion}。插件数据与凭据会保留。`
+                          : '恢复后，所有工作区使用上一版本。插件数据与凭据会保留。'}
                       </p>
                     )}
                     {!check && !inspection && !confirmation && (
@@ -1164,7 +1277,8 @@ function Marketplaces({
                     )}
                     {!check && (
                       <Button
-                        ref={confirmation ? cancelConfirmation : undefined}
+                        key={inspection || confirmation ? 'cancel' : 'remove'}
+                        ref={confirmingVersion ? cancelConfirmation : undefined}
                         type="button"
                         variant={inspection || confirmation ? 'outline' : 'destructive'}
                         aria-busy={pending === 'remove' || undefined}
@@ -1187,7 +1301,13 @@ function Marketplaces({
                     {inspection?.marketplaceInstallable !== false && (
                       <Button
                         type="button"
-                        className="plugin-settings-operation"
+                        key={confirmingVersion ? 'confirm' : 'check'}
+                        ref={detailOperation}
+                        className={
+                          confirmingVersion
+                            ? 'plugin-settings-operation primary'
+                            : 'plugin-settings-operation'
+                        }
                         variant={check || inspection || confirmRollback ? 'default' : 'outline'}
                         aria-disabled={working || undefined}
                         aria-busy={working || undefined}
@@ -1285,7 +1405,7 @@ function PluginDescription({
       {skippedContents && (
         <p className="plugin-settings-detail-note">部分内容未导入，可查看技术详情。</p>
       )}
-      {hasContents && (
+      {hasContents && preview && (
         <details className="plugin-disclosure" open={updatePreview || undefined}>
           <summary>包含的内容</summary>
           {facts.skills.length > 0 && (
@@ -1293,7 +1413,12 @@ function PluginDescription({
               <h3>技能</h3>
               <ul>
                 {facts.skills.map((skill) => (
-                  <li key={skill.name}>{skill.name}</li>
+                  <li key={skill.name}>
+                    <strong>{skill.name}</strong>
+                    {skill.description && (
+                      <p className="plugin-settings-detail-note">{skill.description}</p>
+                    )}
+                  </li>
                 ))}
               </ul>
             </div>

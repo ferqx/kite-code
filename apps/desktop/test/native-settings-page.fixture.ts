@@ -41,8 +41,8 @@ export async function closeNativeSettingsPage(application: ElectronApplication) 
 }
 
 /** Embedded directories reload on tab entry. The standalone refresh action is absent here. */
-export async function reopenPluginTab(settings: Page, name: '技能' | 'MCP') {
+export async function reopenPluginTab(settings: Page, name: '技能' | '插件') {
   const tabs = settings.getByRole('tablist', { name: '插件分类', exact: true });
-  await tabs.getByRole('tab', { name: '插件', exact: true }).click();
+  await tabs.getByRole('tab', { name: name === '技能' ? '插件' : '技能', exact: true }).click();
   await tabs.getByRole('tab', { name, exact: true }).click();
 }

@@ -1,6 +1,10 @@
 import { createHash } from 'node:crypto';
 import { isAbsolute } from 'node:path';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import {
+  Client as PluginClient,
+  StreamableHTTPClientTransport as PluginHttpTransport,
+} from '@modelcontextprotocol/client';
+import { Client as LegacyClient } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import {
@@ -16,10 +20,30 @@ import type { JobDefinition, Json, ToolContext, ToolDefinition, ToolResult } fro
 import { isWorkerCleanupFailure } from '../platform/process/owned-worker';
 import { bindToolInputValidator } from '../tool-behavior';
 import { McpAdapterError } from './errors';
+import { createPluginCatalogue, type PluginCatalogueQuery } from './plugin-catalogue';
 import { mcpToolResultContent, mcpUnconfirmedContent } from './result-feedback';
 import { createMcpSchemaValidation } from './schema-validation';
 import { createTaskBinding } from './tasks';
 import { BoundedStdioTransport, boundedFetch } from './transport';
+
+type Client = Pick<
+  LegacyClient,
+  | 'request'
+  | 'getServerCapabilities'
+  | 'close'
+  | 'connect'
+  | 'onclose'
+  | 'listResources'
+  | 'readResource'
+  | 'listPrompts'
+  | 'getPrompt'
+>;
+
+export type {
+  PluginCatalogueQuery,
+  PluginCatalogueResult,
+  PluginCatalogueScope,
+} from './plugin-catalogue';
 
 export type McpTransportConfiguration =
   | {
@@ -64,6 +88,8 @@ export interface McpAdapterOptions {
   createTransport?: () => Promise<Transport>;
   /** Trusted STDIO initialization budget. Later RPCs keep their regular timeout. */
   initializeTimeoutMs?: number;
+  /** Managed plugins negotiate modern servers without changing unrelated sources. */
+  pluginDiscovery?: boolean;
   limits?: {
     maxFrameBytes?: number;
     maxItems?: number;
@@ -121,6 +147,34 @@ function freeze<T>(value: T): T {
   return value;
 }
 
+// SDK negotiation identifies STDIO by its process accessors. Kite's broker
+// owns those handles, so the client has no process or diagnostic stream of its
+// own. Probe and hand off on exactly the one already admitted channel.
+function managedStdioChannel(transport: Transport) {
+  const channel: Transport & { pid: null; stderr: null } = {
+    pid: null,
+    stderr: null,
+    async start() {
+      transport.onmessage = (...args) => channel.onmessage?.(...args);
+      transport.onclose = () => channel.onclose?.();
+      transport.onerror = (error) => channel.onerror?.(error);
+      await transport.start();
+    },
+    send: (message, options) => transport.send(message, options),
+    close: () => transport.close(),
+    setProtocolVersion: (version) => transport.setProtocolVersion?.(version),
+  };
+  return channel;
+}
+
+function supportsToolDiscovery(client: Client) {
+  return !(
+    client instanceof PluginClient &&
+    client.getProtocolEra() === 'modern' &&
+    !client.getServerCapabilities()?.tools
+  );
+}
+
 /** Explicit optional adapter. Import/factory does not spawn or connect. */
 export function createMcpAdapter(options: McpAdapterOptions) {
   const serverId = options.id;
@@ -128,6 +182,9 @@ export function createMcpAdapter(options: McpAdapterOptions) {
   const assertSourceFresh = options.assertFresh;
   const assertToolResultFresh = options.assertToolResultFresh;
   const createTransport = options.createTransport;
+  const HttpTransport = options.pluginDiscovery
+    ? PluginHttpTransport
+    : StreamableHTTPClientTransport;
   const configuration = structuredClone(options.transport);
   const maximum = options.limits?.maxFrameBytes ?? 1024 * 1024;
   const items = options.limits?.maxItems ?? 1024;
@@ -246,7 +303,9 @@ export function createMcpAdapter(options: McpAdapterOptions) {
     if (failures.length === 1) throw failures[0];
     if (failures.length) throw new AggregateError(failures, 'MCP schema cleanup failed.');
   }
+  const discovery = createPluginCatalogue(items);
   function invalidateCatalogue() {
+    discovery.clear();
     for (const session of schemaSessions) void closeSchema(session).catch(() => {});
     catalogueGeneration++;
     cache = undefined;
@@ -319,7 +378,23 @@ export function createMcpAdapter(options: McpAdapterOptions) {
     dead = false;
     const ticket = ++generation;
     clientTask = (async () => {
-      const client = new Client({ name: 'kite-agent-mcp', version: '1' }, { capabilities: {} });
+      const info = { name: 'kite-agent-mcp', version: '1' };
+      const client: Client = options.pluginDiscovery
+        ? new PluginClient(info, {
+            capabilities: {},
+            listMaxPages: pages,
+            versionNegotiation: {
+              mode: 'auto',
+              probe: {
+                maxRetries: 0,
+                timeoutMs: Math.min(
+                  initializeTimeout,
+                  configuration.type === 'stdio' ? 1500 : 10000,
+                ),
+              },
+            },
+          })
+        : new LegacyClient(info, { capabilities: {} });
       current = client;
       client.onclose = () => {
         if (current === client) {
@@ -335,7 +410,7 @@ export function createMcpAdapter(options: McpAdapterOptions) {
                 { ...configuration, args: [...configuration.args], env: { ...configuration.env } },
                 maximum,
               )
-            : new StreamableHTTPClientTransport(new URL(configuration.url), {
+            : new HttpTransport(new URL(configuration.url), {
                 requestInit: { headers: { ...configuration.headers } },
                 fetch: boundedFetch(maximum),
                 reconnectionOptions: {
@@ -345,7 +420,11 @@ export function createMcpAdapter(options: McpAdapterOptions) {
                   reconnectionDelayGrowFactor: 1,
                 },
               });
-        await client.connect(transport, { timeout: initializeTimeout });
+        const channel =
+          options.pluginDiscovery && configuration.type === 'stdio'
+            ? managedStdioChannel(transport)
+            : transport;
+        await client.connect(channel, { timeout: initializeTimeout });
         if (closed || !leases.size || generation !== ticket)
           throw new McpAdapterError('mcp_scope_released');
         return client;
@@ -355,8 +434,11 @@ export function createMcpAdapter(options: McpAdapterOptions) {
           clientTask = undefined;
           current = undefined;
         }
+        // A failed discovery exchange wraps the original transport error.
+        const failure =
+          error instanceof Error && error.cause instanceof McpAdapterError ? error.cause : error;
         if (
-          error instanceof McpAdapterError &&
+          failure instanceof McpAdapterError &&
           [
             'mcp_oauth_login_required',
             'mcp_oauth_reauth_required',
@@ -368,9 +450,9 @@ export function createMcpAdapter(options: McpAdapterOptions) {
             'mcp_http_destination_denied',
             'mcp_oauth_publication_unknown',
             'mcp_oauth_cleanup_unknown',
-          ].includes(error.code)
+          ].includes(failure.code)
         )
-          throw error;
+          throw failure;
         throw new McpAdapterError('mcp_connection_failed');
       }
     })();
@@ -413,6 +495,42 @@ export function createMcpAdapter(options: McpAdapterOptions) {
   return {
     invalidateCatalogue,
     getToolsMetadata,
+    async readPluginCatalogue(
+      query: PluginCatalogueQuery,
+      identity: string,
+      signal: AbortSignal,
+      assertCurrent: () => void,
+    ) {
+      const captured = cache;
+      if (!captured || !options.pluginDiscovery || !(captured.client instanceof PluginClient))
+        throw new McpAdapterError('mcp_plugin_catalogue_unavailable');
+      const client = captured.client;
+      const check = () => {
+        signal.throwIfAborted();
+        if (
+          closed ||
+          dead ||
+          cache !== captured ||
+          current !== client ||
+          captured.connectionGeneration !== generation
+        )
+          throw new McpAdapterError('mcp_plugin_catalogue_unavailable');
+        assertCurrent();
+      };
+      const snapshot = digest([
+        identity,
+        captured.connectionGeneration,
+        captured.catalogueGeneration,
+        captured.digest,
+      ]);
+      return request(() =>
+        discovery.read(client, captured.tools, snapshot, query, {
+          signal,
+          timeout,
+          assertCurrent: check,
+        }),
+      );
+    },
     isReadyIdle() {
       return (
         !closed &&
@@ -791,6 +909,7 @@ export function createMcpAdapter(options: McpAdapterOptions) {
           const revision = catalogueGeneration;
           // Direct typed request avoids mutable SDK catalogue/output-validator caches.
           const tools = await catalogue(async (cursor) => {
+            if (!supportsToolDiscovery(client)) return { values: [] };
             const result = await request(() =>
               client.request(
                 { method: 'tools/list', params: cursor ? { cursor } : {} },
@@ -845,6 +964,7 @@ export function createMcpAdapter(options: McpAdapterOptions) {
                 )
                   throw new McpAdapterError('mcp_catalogue_stale');
                 catalogueGeneration++;
+                discovery.clear();
                 cache = candidate;
                 boundCache = candidate;
                 boundTools = definitions.tools;
@@ -889,6 +1009,7 @@ export function createMcpAdapter(options: McpAdapterOptions) {
               let receivedPage = false;
               try {
                 const tools = await catalogue(async (cursor) => {
+                  if (!supportsToolDiscovery(captured!.client)) return { values: [] };
                   const page = await request(() => {
                     fresh(options.signal);
                     attempted = true;
@@ -910,7 +1031,7 @@ export function createMcpAdapter(options: McpAdapterOptions) {
                     outcome: 'succeeded',
                     content: 'MCP live catalogue refreshed',
                     details: {
-                      adapterAttempted: true,
+                      adapterAttempted: attempted,
                       generation: catalogueGeneration,
                       definitions: getCachedTools().map(({ id, version }) => ({ id, version })),
                     },
@@ -935,6 +1056,7 @@ export function createMcpAdapter(options: McpAdapterOptions) {
                     (definitions) => {
                       fresh(options.signal);
                       catalogueGeneration++;
+                      discovery.clear();
                       cache = candidate;
                       boundCache = candidate;
                       boundTools = definitions.tools;

@@ -1,6 +1,11 @@
 import type { Extension, Json, ToolDefinition } from '../../extensions';
 import { McpAdapterError } from '../index';
 import {
+  missingPluginCatalogue,
+  type PluginCatalogueResult,
+  type PluginCatalogueScope,
+} from '../plugin-catalogue';
+import {
   createMcpToolsSearchTool,
   type McpSearchSource,
   mcpToolsSearchExtensionId,
@@ -8,7 +13,7 @@ import {
 } from '../tools-search';
 import type { createMcpExtension } from './create-mcp-extension';
 import type { createRegistry } from './create-registry';
-import { scopeKey } from './shared';
+import { digest, scopeKey } from './shared';
 
 export function createLifecycle(
   registryState: ReturnType<typeof createRegistry>,
@@ -31,6 +36,45 @@ export function createLifecycle(
   return {
     extension,
     reserveManagedPublication,
+    async readPluginCatalogue(
+      input: PluginCatalogueScope,
+      signal: AbortSignal,
+    ): Promise<PluginCatalogueResult> {
+      const { expectedStoreId, workspaceId, sessionId, serverId, pluginId, query } = input;
+      const key = scopeKey(expectedStoreId, sessionId, serverId);
+      const entry = live.get(key);
+      const binding = entry?.source?.managedPublicationSource;
+      if (
+        !entry?.scope ||
+        !entry.adapter ||
+        !binding ||
+        binding.pluginId !== pluginId ||
+        binding.workspaceId !== workspaceId
+      ) {
+        if (query.operation === 'tools' && !query.snapshot) return missingPluginCatalogue();
+        throw new McpAdapterError('mcp_plugin_catalogue_unavailable');
+      }
+      await confirmPublication(entry);
+      const combined = AbortSignal.any([signal, entry.signal]);
+      const check = () => {
+        combined.throwIfAborted();
+        wireFresh(entry);
+        if (!entry.ref || tickets.has(key) || registryState.credentialFailure(entry))
+          throw new McpAdapterError('mcp_plugin_catalogue_unavailable');
+        entry.source!.assertFresh({ signal: combined });
+      };
+      check();
+      const identity = digest([
+        key,
+        binding.workspaceId,
+        binding.pluginId,
+        binding.revision,
+        entry.executionId,
+      ]);
+      const result = await entry.adapter.readPluginCatalogue(query, identity, combined, check);
+      check();
+      return result;
+    },
     readToolReviewMetadata(tool: ToolDefinition) {
       const metadata = toolReviewMetadata.get(tool);
       return metadata ? structuredClone(metadata) : null;

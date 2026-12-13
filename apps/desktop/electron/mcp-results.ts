@@ -390,7 +390,8 @@ export async function lookupNativeMcpResult(
             result.content === 'approval_denied' &&
             details.code === 'approval_denied') ||
           (fact.reason === 'mcp_connection_not_established' &&
-            isPluginConnectionRuntimeFailure(result.content)))
+            (result.content === 'mcp_registry_credential_rejected' ||
+              isPluginConnectionRuntimeFailure(result.content))))
           ? result.content
           : undefined;
       return {
@@ -521,10 +522,22 @@ export async function lookupNativeMcpResult(
         })
       )
         fail();
+      // Expose only verified launch failures. Never relay the authorization URL or provider text.
+      const loginFailure =
+        action === 'mcp.auth.login' &&
+        e.status === 'failed' &&
+        fact.phase === 'failed' &&
+        fact.effectAttempted === true &&
+        fact.reason === result.content &&
+        fact.reason === details.code &&
+        (fact.reason === 'mcp_oauth_browser_unavailable' || fact.reason === 'mcp_oauth_timeout')
+          ? fact.reason
+          : undefined;
       return {
         ...withExecution,
         phase: fact.phase,
         fact,
+        ...(loginFailure && { error: loginFailure }),
         summary:
           fact.phase === 'completed' ? `原认证结果：${fact.authStatus}；连接需独立请求` : undefined,
       };

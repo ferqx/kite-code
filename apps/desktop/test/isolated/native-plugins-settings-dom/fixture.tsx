@@ -7,16 +7,12 @@ import type {
   NativeResult,
   NativeSettingsRequestPort,
 } from '../../../src/native-bridge';
-import type { NativeMarketplaceBrowseState } from '../../../src/native-plugin-marketplace';
+import type { NativeMarketplaceBrowseState } from '../../../src/native-plugins-page';
 import type {
   NativePluginSettingsRoute,
   NativeSettingsState,
 } from '../../../src/native-settings-bridge';
-import type {
-  NativeInstalledPlugin,
-  NativeMarketplaceResult,
-  NativePluginInspection,
-} from '../../../src/plugin-bridge';
+import type { NativeInstalledPlugin, NativePluginInspection } from '../../../src/plugin-bridge';
 import { prepareDesktopDom } from '../../native-page-dom.fixture';
 
 export const repo = 'GoogleChrome/modern-web-guidance';
@@ -47,31 +43,9 @@ export const plugin: NativeInstalledPlugin = {
   enabled: true,
 };
 
-export const shopEntry = {
-  id: 'registry:io.example/weather',
-  sourceId: 'registry',
-  name: 'Weather',
-  description: 'Weather forecasts',
-  componentTypes: ['mcp'],
-} as const;
-export const shopFacts: NativeMarketplaceResult = {
-  kind: 'settings.plugins.marketplace',
-  sources: [{ id: 'registry', name: 'MCP Registry', builtin: true, enabled: true }],
-  entries: [shopEntry],
-  failures: [],
-  total: 1,
-};
-
-export const marketplaceCard = (button: HTMLButtonElement) => button.closest('li')!;
-
 export async function settingsFixture(
   run: (fixture: {
-    render(
-      workspaceId?: string,
-      pluginMcpSessionId?: string,
-      language?: 'zh' | 'en',
-      storeId?: string,
-    ): Promise<void>;
+    render(workspaceId?: string, pluginMcpSessionId?: string, storeId?: string): Promise<void>;
     hide(): Promise<void>;
     closes(): number;
     send: NativeRequest[];
@@ -186,11 +160,9 @@ export async function settingsFixture(
     });
   function Harness({
     snapshot,
-    language,
     showPlugins = true,
   }: {
     snapshot: NativeSettingsState;
-    language?: 'zh' | 'en';
     showPlugins?: boolean;
   }) {
     const [route, setRoute] = useState<NativePluginSettingsRoute>();
@@ -226,7 +198,6 @@ export async function settingsFixture(
             bridge={bridge}
             state={snapshot}
             marketplaceBrowse={marketplaceBrowse}
-            language={language}
             settingsOpen={!!route}
             onOpenSettings={(target) =>
               setRoute({
@@ -259,7 +230,7 @@ export async function settingsFixture(
         }),
       closes: () => closes,
       hide: () => act(async () => root.render(<Harness snapshot={state} showPlugins={false} />)),
-      render: (workspaceId, pluginMcpSessionId, language, storeId = state.storeId) =>
+      render: (workspaceId, pluginMcpSessionId, storeId = state.storeId) =>
         act(async () => {
           root.render(
             <Harness
@@ -269,7 +240,6 @@ export async function settingsFixture(
                 workspaceId,
                 pluginMcpSessionId,
               }}
-              language={language}
             />,
           );
         }),
@@ -292,9 +262,11 @@ export const press = (button: HTMLButtonElement) =>
   button.getAttribute('role') === 'tab' ? activateTab(button) : act(async () => button.click());
 
 export function settingsTab(doc: Document, name: string) {
-  return [...doc.querySelectorAll<HTMLButtonElement>('[aria-label="插件分类"] [role="tab"]')].find(
-    (tab) => tab.textContent === name,
-  )!;
+  return [
+    ...doc.querySelectorAll<HTMLButtonElement>(
+      '.plugin-settings [aria-label="插件分类"] [role="tab"]',
+    ),
+  ].find((tab) => tab.textContent === name)!;
 }
 
 export function searchMarketplace(doc: Document, value: string) {

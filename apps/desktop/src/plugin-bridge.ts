@@ -1,4 +1,5 @@
 import type { NativeMcpPhase } from './mcp-bridge';
+import { pluginApp } from './plugin-apps';
 export type NativePluginTransport = 'streamable-http' | 'stdio' | 'sse';
 export type NativeRegistryCredentialHeader =
   | 'authorization'
@@ -55,6 +56,8 @@ export type NativePluginDetails = {
     name: string;
     transport: NativePluginTransport;
     available: boolean;
+    /** Current workspace observation, never a grant or a persisted credential. */
+    ready?: boolean;
     endpoint?: string;
     serverId?: string;
     registryCredential?: NativeRegistryCredential;
@@ -62,14 +65,6 @@ export type NativePluginDetails = {
   diagnostics: readonly { code: string; component?: string }[];
 };
 
-export type NativeMarketplaceOption = {
-  id: string;
-  kind: 'streamable-http' | 'npm' | 'pypi' | 'other';
-  status: 'ready' | 'needs-config' | 'unsupported';
-  reason?: string;
-  credentialRequired?: true;
-  configurationRequired?: true;
-};
 export type NativePluginMcpChange = {
   name: string;
   before?: NativePluginTransport;
@@ -78,9 +73,6 @@ export type NativePluginMcpChange = {
 };
 export type NativePluginInspection = NativePluginDetails & {
   inspectionId: string;
-  marketplaceVersion?: string;
-  marketplaceOptions?: readonly NativeMarketplaceOption[];
-  marketplaceOptionId?: string;
   marketplaceInstallable?: boolean;
   mcpChanges?: readonly NativePluginMcpChange[];
 };
@@ -92,6 +84,7 @@ export type NativeInstalledPlugin = NativePluginDetails & {
   marketplaceEntryId?: string;
   rollbackAvailable?: true;
   rollbackRevision?: string;
+  rollbackVersion?: string;
 };
 export type NativePluginComponentToggle = {
   pluginId: string;
@@ -101,67 +94,7 @@ export type NativePluginComponentToggle = {
   enabled: boolean;
 };
 
-export type NativeMarketplaceQuery = {
-  sourceId?: string;
-  category?: string;
-  search?: string;
-  component?: 'mcp' | 'skill';
-  offset?: number;
-};
-export type NativeMarketplaceComponent = {
-  name: string;
-  status: 'supported' | 'unsupported' | 'configuration' | 'unknown';
-  description?: string;
-  reason?: string;
-};
-
-export type NativeMarketplaceDetail = {
-  listingUrl?: string;
-  entryId: string;
-  author?: string;
-  examples?: readonly string[];
-  components?: {
-    mcp: readonly (NativeMarketplaceComponent | string)[];
-    skills: readonly (NativeMarketplaceComponent | string)[];
-    partial?: boolean;
-  };
-  name: string;
-  version?: string;
-  registryVersions?: readonly string[];
-  description?: string;
-  componentTypes?: readonly ('mcp' | 'skill' | 'extension')[];
-};
-export type NativeMarketplaceResult = {
-  categories?: readonly string[];
-  moreRemote?: boolean;
-  kind: 'settings.plugins.marketplace';
-  sources: readonly {
-    id: string;
-    name: string;
-    type?: 'git' | 'mcp-registry' | 'clawhub' | 'skills-sh';
-    builtin: boolean;
-    enabled: boolean;
-    lastSyncedAt?: number;
-  }[];
-  entries: readonly {
-    id: string;
-    sourceId: string;
-    name: string;
-    displayName?: string;
-    description?: string;
-    version?: string;
-    category?: string;
-    componentTypes?: readonly ('mcp' | 'skill' | 'extension')[];
-    components?: NativeMarketplaceDetail['components'];
-    compatibility?: 'compatible' | 'partial' | 'unsupported' | 'unknown';
-    installedPluginId?: string;
-  }[];
-  failures: readonly { sourceId: string; code: string }[];
-  total: number;
-  nextOffset?: number;
-};
-
-export type NativePluginMcpOperation = 'approve' | 'connect' | 'login';
+export type NativePluginMcpOperation = 'approve' | 'connect' | 'login' | 'clear' | 'revoke';
 const runtimeConnectionFailures = new Set([
   'mcp_connection_failed',
   'mcp_connection_timeout',
@@ -188,6 +121,8 @@ export type NativePluginMcpSubmission = {
   commandId: string;
   phase: NativeMcpPhase;
   operation: NativePluginMcpOperation;
+  cancellable?: true;
+  revocationUnsupported?: true;
   error?: string;
   summary?: string;
 };
@@ -201,7 +136,47 @@ export type NativePluginPythonPreparation =
       | { status: 'missing' | 'ready' | 'failed' | 'cancelled'; attemptId?: string }
       | { status: 'preparing' | 'outcome_unknown'; attemptId: string }
     ));
+export type NativePluginTool = {
+  name: string;
+  description?: string;
+  access: 'read' | 'write' | 'unknown';
+};
+export type NativePluginToolsPage = {
+  kind: 'settings.plugins.mcp.tools';
+  serverId: string;
+  revision: string;
+  snapshot: string | null;
+  protocol?: string;
+  supportsSkills: boolean;
+  total: number;
+  tools: readonly NativePluginTool[];
+  next: number | null;
+};
+export type NativePluginRemoteSkill = {
+  id: string;
+  name: string;
+  description: string;
+  dynamic: boolean;
+};
 export type NativePluginMcpResult =
+  | NativePluginToolsPage
+  | {
+      kind: 'settings.plugins.mcp.skills';
+      serverId: string;
+      revision: string;
+      snapshot: string;
+      skills: readonly NativePluginRemoteSkill[];
+      invalid: number;
+    }
+  | {
+      kind: 'settings.plugins.mcp.skill';
+      serverId: string;
+      revision: string;
+      snapshot: string;
+      skillId: string;
+      body: string;
+      verified: boolean;
+    }
   | {
       kind: 'settings.plugins.mcp';
       serverId: string;
@@ -209,8 +184,10 @@ export type NativePluginMcpResult =
       admitted: boolean;
       canWrite: boolean;
       canConnect: boolean;
+      ready?: boolean;
       loginAllowed: boolean;
       credentialPresent: boolean;
+      canClearAuthorization?: boolean;
       registryCredential?: { header: NativeRegistryCredential; canWrite: boolean };
       packageConfiguration?: NativeRegistryPackageConfiguration;
       python?: NativePluginPythonPreparation;
@@ -242,12 +219,16 @@ type McpScope = Scope & {
 export type NativePluginMcpRequest = McpScope &
   (
     | { method: 'settings.plugins.mcp.read' }
+    | { method: 'settings.plugins.mcp.tools'; revision: string; snapshot?: string; start?: number }
+    | { method: 'settings.plugins.mcp.skills'; revision: string; snapshot: string }
+    | { method: 'settings.plugins.mcp.skill'; revision: string; snapshot: string; skillId: string }
     | {
         method: 'settings.plugins.mcp.submit';
         observationId: number;
         operation: NativePluginMcpOperation;
       }
     | { method: 'settings.plugins.mcp.lookup'; commandId: string }
+    | { method: 'settings.plugins.mcp.cancel'; commandId: string }
     | ({
         method: 'settings.plugins.mcp.credential';
         observationId: number;
@@ -273,27 +254,10 @@ export type NativePluginRequest =
             progressId?: string;
           }
         | { method: 'settings.plugins.registration'; repository: string }
-        | (NativeMarketplaceQuery & { method: 'settings.plugins.marketplace.list' })
-        | { method: 'settings.plugins.marketplace.describe'; entryId: string }
-        | { method: 'settings.plugins.marketplace.refresh'; sourceId?: string; background?: true }
-        | {
-            method: 'settings.plugins.marketplace.add';
-            repository: string;
-            ref?: string;
-            indexPath?: string;
-            registry?: true;
-          }
-        | { method: 'settings.plugins.marketplace.remove'; sourceId: string }
-        | {
-            method: 'settings.plugins.marketplace.setSourceEnabled';
-            sourceId: string;
-            enabled: boolean;
-          }
         | { method: 'settings.plugins.marketplace.registration'; entryId: string }
         | {
             method: 'settings.plugins.marketplace.inspect';
             entryId: string;
-            optionId?: string;
             progressId?: string;
           }
         | { method: 'settings.plugins.setEnabled'; pluginId: string; enabled: boolean }
@@ -321,10 +285,20 @@ export type NativePluginRequest =
             keepData?: boolean;
           }
         | { method: 'settings.plugins.skill.register' }
+        | {
+            method: 'settings.plugins.skill.document';
+            pluginId: string;
+            revision: string;
+            name: string;
+          }
       ));
 
 export type NativePluginResult =
-  | { kind: 'settings.plugins.list'; plugins: readonly NativeInstalledPlugin[] }
+  | {
+      kind: 'settings.plugins.list';
+      plugins: readonly NativeInstalledPlugin[];
+      bundledVersions?: Readonly<Record<string, string>>;
+    }
   | { kind: 'settings.plugins.inspection'; inspection: NativePluginInspection }
   | {
       kind: 'settings.plugins.registration';
@@ -332,15 +306,24 @@ export type NativePluginResult =
     }
   | { kind: 'settings.plugins.registration'; state: 'installed'; plugin: NativeInstalledPlugin }
   | { kind: 'settings.plugins.skill.registered'; name?: string }
-  | NativeMarketplaceResult
-  | { kind: 'settings.plugins.marketplace.detail'; detail: NativeMarketplaceDetail }
+  | {
+      kind: 'settings.plugins.skill.document';
+      pluginId: string;
+      revision: string;
+      name: string;
+      body: string;
+    }
   | NativePluginMcpResult;
 
 const mcpFields = ['expectedStoreId', 'workspaceId', 'sessionId', 'pluginId', 'serverId'] as const;
 export const nativePluginFields = {
   'settings.plugins.mcp.read': mcpFields,
+  'settings.plugins.mcp.tools': [...mcpFields, 'revision', 'snapshot', 'start'],
+  'settings.plugins.mcp.skills': [...mcpFields, 'revision', 'snapshot'],
+  'settings.plugins.mcp.skill': [...mcpFields, 'revision', 'snapshot', 'skillId'],
   'settings.plugins.mcp.submit': [...mcpFields, 'observationId', 'operation'],
   'settings.plugins.mcp.lookup': [...mcpFields, 'commandId'],
+  'settings.plugins.mcp.cancel': [...mcpFields, 'commandId'],
   'settings.plugins.mcp.credential': [
     ...mcpFields,
     'observationId',
@@ -359,43 +342,11 @@ export const nativePluginFields = {
   'settings.plugins.close': ['expectedStoreId', 'workspaceId'],
   'settings.plugins.inspect': ['expectedStoreId', 'workspaceId', 'repository', 'ref', 'progressId'],
   'settings.plugins.registration': ['expectedStoreId', 'workspaceId', 'repository'],
-  'settings.plugins.marketplace.list': [
-    'expectedStoreId',
-    'workspaceId',
-    'sourceId',
-    'search',
-    'component',
-    'category',
-    'offset',
-  ],
-  'settings.plugins.marketplace.describe': ['expectedStoreId', 'workspaceId', 'entryId'],
-  'settings.plugins.marketplace.refresh': [
-    'expectedStoreId',
-    'workspaceId',
-    'sourceId',
-    'background',
-  ],
-  'settings.plugins.marketplace.add': [
-    'expectedStoreId',
-    'workspaceId',
-    'repository',
-    'ref',
-    'indexPath',
-    'registry',
-  ],
-  'settings.plugins.marketplace.remove': ['expectedStoreId', 'workspaceId', 'sourceId'],
-  'settings.plugins.marketplace.setSourceEnabled': [
-    'expectedStoreId',
-    'workspaceId',
-    'sourceId',
-    'enabled',
-  ],
   'settings.plugins.marketplace.registration': ['expectedStoreId', 'workspaceId', 'entryId'],
   'settings.plugins.marketplace.inspect': [
     'expectedStoreId',
     'workspaceId',
     'entryId',
-    'optionId',
     'progressId',
   ],
   'settings.plugins.setEnabled': ['expectedStoreId', 'workspaceId', 'pluginId', 'enabled'],
@@ -426,6 +377,13 @@ export const nativePluginFields = {
     'keepData',
   ],
   'settings.plugins.skill.register': ['expectedStoreId', 'workspaceId'],
+  'settings.plugins.skill.document': [
+    'expectedStoreId',
+    'workspaceId',
+    'pluginId',
+    'revision',
+    'name',
+  ],
 } as const satisfies Record<NativePluginRequest['method'], readonly string[]>;
 
 const id = (value: unknown): value is string =>
@@ -628,13 +586,47 @@ export function isNativePluginRequest(value: unknown): value is NativePluginRequ
   )
     return false;
   switch (method) {
+    case 'settings.plugins.mcp.tools':
+      return (
+        typeof v.revision === 'string' &&
+        /^[a-f0-9]{40}$/u.test(v.revision) &&
+        ((v.snapshot === undefined && v.start === undefined) ||
+          (typeof v.snapshot === 'string' &&
+            /^[a-f0-9]{64}$/u.test(v.snapshot) &&
+            Number.isSafeInteger(v.start) &&
+            Number(v.start) > 0 &&
+            Number(v.start) < 16384))
+      );
+    case 'settings.plugins.mcp.skills':
+    case 'settings.plugins.mcp.skill':
+      return (
+        typeof v.revision === 'string' &&
+        /^[a-f0-9]{40}$/u.test(v.revision) &&
+        typeof v.snapshot === 'string' &&
+        /^[a-f0-9]{64}$/u.test(v.snapshot) &&
+        (method === 'settings.plugins.mcp.skills' ||
+          (typeof v.skillId === 'string' && /^[a-f0-9]{64}$/u.test(v.skillId)))
+      );
+    case 'settings.plugins.skill.document':
+      return (
+        id(v.pluginId) &&
+        typeof v.revision === 'string' &&
+        /^[a-f0-9]{40}$/u.test(v.revision) &&
+        text(v.name, 128) &&
+        !/[/\\]/u.test(String(v.name))
+      );
     case 'settings.plugins.mcp.submit':
       return (
         Number.isSafeInteger(v.observationId) &&
         Number(v.observationId) > 0 &&
-        (v.operation === 'approve' || v.operation === 'connect' || v.operation === 'login')
+        (v.operation === 'approve' ||
+          v.operation === 'connect' ||
+          v.operation === 'login' ||
+          v.operation === 'clear' ||
+          v.operation === 'revoke')
       );
     case 'settings.plugins.mcp.lookup':
+    case 'settings.plugins.mcp.cancel':
       return id(v.commandId);
     case 'settings.plugins.mcp.credential':
       return (
@@ -672,38 +664,10 @@ export function isNativePluginRequest(value: unknown): value is NativePluginRequ
         typeof v.repository === 'string' &&
         /^[A-Za-z\d][A-Za-z\d-]{0,38}\/[A-Za-z\d_.-]{1,100}$/u.test(v.repository)
       );
-    case 'settings.plugins.marketplace.list':
-      return (
-        (v.sourceId === undefined || id(v.sourceId)) &&
-        (v.search === undefined || text(v.search, 256) || v.search === '') &&
-        (v.category === undefined || text(v.category, 300)) &&
-        (v.component === undefined || v.component === 'mcp' || v.component === 'skill') &&
-        (v.offset === undefined ||
-          (Number.isSafeInteger(v.offset) && Number(v.offset) >= 0 && Number(v.offset) <= 100_000))
-      );
-    case 'settings.plugins.marketplace.refresh':
-      return (
-        (v.sourceId === undefined || id(v.sourceId)) &&
-        (v.background === undefined || v.background === true)
-      );
-    case 'settings.plugins.marketplace.add':
-      return (
-        text(v.repository, 512) &&
-        (v.registry === true
-          ? v.ref === undefined && v.indexPath === undefined
-          : v.registry === undefined &&
-            (v.ref === undefined || text(v.ref, 256)) &&
-            (v.indexPath === undefined || text(v.indexPath, 512)))
-      );
-    case 'settings.plugins.marketplace.remove':
-      return id(v.sourceId);
-    case 'settings.plugins.marketplace.setSourceEnabled':
-      return id(v.sourceId) && typeof v.enabled === 'boolean';
     case 'settings.plugins.marketplace.registration':
-    case 'settings.plugins.marketplace.describe':
       return text(v.entryId, 512);
     case 'settings.plugins.marketplace.inspect':
-      return text(v.entryId, 512) && (v.optionId === undefined || id(v.optionId));
+      return typeof v.entryId === 'string' && !!pluginApp(v.entryId);
     case 'settings.plugins.setEnabled':
       return id(v.pluginId) && typeof v.enabled === 'boolean';
     case 'settings.plugins.setComponentEnabled':

@@ -563,7 +563,7 @@ test('settings routes admit storefront management in the original scope without 
     generation: state.generation,
     storeId: state.storeId,
     workspaceId: 'workspace',
-    target: { kind: 'mcp-list' },
+    target: { kind: 'plugin-list' },
   } as const;
   const input = { ...state, workspaceId: 'workspace', pluginRoute };
   expect(isNativeSettingsState(input)).toBeTrue();
@@ -675,6 +675,75 @@ test('the active Settings surface hands only a GitHub repository web link to the
     f.close();
     await new Promise(setImmediate);
     expect(f.external).toEqual([repo]);
+  } finally {
+    f.host.dispose();
+  }
+});
+
+test.each([
+  'app',
+  'connect',
+  'plugin-detail',
+] as const)('plugin %s takes the full window above late browser views and returns to Root only after release', (kind) => {
+  const f = fixture();
+  try {
+    const scope = {
+      generation: 12,
+      expectedStoreId: 'store',
+      workspaceId: 'w',
+      sessionId: 'session',
+    };
+    const pluginRoute = {
+      generation: 12,
+      storeId: 'store',
+      workspaceId: 'w',
+      target: { kind, id: kind === 'app' ? 'kite-apps:linear' : 'plugin-id' },
+    };
+    const opened = { ...state, workspaceId: 'w', pluginMcpSessionId: 'session', pluginRoute };
+    const focus: string[] = [];
+    f.browser.webContents.isFocused = () => true;
+    f.browser.webContents.focus = () => focus.push('browser');
+    f.root.webContents.focus = () => focus.push('root');
+    f.layer.webContents.focus = () => focus.push('modal');
+    f.open(opened);
+    f.ready();
+    expect(f.layer.visible).toBeTrue();
+    expect(f.layer.webContents.sent(nativeSettingsStateChannel).at(-1)).toEqual(opened);
+    const late = new Surface('https://another.test');
+    addNativeWindowView(
+      f.window as unknown as NativeRootWindow,
+      late as unknown as WebContentsView,
+    );
+    f.window.getContentSize = () => [740, 560];
+    f.window.emit('resize');
+    expect(f.window.contentView.children.at(-1)).toBe(f.layer);
+    expect(f.layer.bounds).toEqual({ x: 0, y: 0, width: 740, height: 560 });
+    expect(late.visible).toBeTrue();
+    expect(f.browser.visible).toBeTrue();
+    f.intent({ type: 'use-plugin', scope: { ...scope, sessionId: 'wrong' } });
+    f.intent({ type: 'use-plugin', scope, text: 'forged' });
+    expect(f.actions()).toHaveLength(0);
+    expect(f.host.active()).toBeTrue();
+    f.intent({ type: 'use-plugin', scope });
+    if (kind !== 'connect') {
+      expect(f.host.active()).toBeTrue();
+      f.intent({ type: 'close' });
+    }
+    expect(f.host.active()).toBeFalse();
+    expect(f.layer.visible).toBeFalse();
+    expect(focus.at(-1)).toBe('root');
+    expect(f.root.webContents.messages.slice(-2)).toEqual([
+      { channel: nativeSettingsActiveChannel, value: false },
+      {
+        channel: nativeSettingsActionChannel,
+        value:
+          kind !== 'connect'
+            ? { type: 'retired', instanceId: 'first' }
+            : { type: 'use-plugin', scope, instanceId: 'first' },
+      },
+    ]);
+    f.intent({ type: 'use-plugin', scope });
+    expect(f.actions()).toHaveLength(1);
   } finally {
     f.host.dispose();
   }

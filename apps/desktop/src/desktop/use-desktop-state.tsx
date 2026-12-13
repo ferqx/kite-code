@@ -54,7 +54,8 @@ import {
   type NativePreparedModels,
 } from '../native-model-picker';
 import type { LibraryView } from '../native-output-library';
-import type { NativeMarketplaceBrowseState } from '../native-plugin-marketplace';
+import type { PluginConnectionRequest } from '../native-plugin-connections';
+import type { NativeMarketplaceBrowseState } from '../native-plugins-page';
 import { NativeDirectoryProjection } from '../native-presentation';
 import { isProjectlessWorkspace, projectlessDraftWorkspace } from '../native-projectless';
 import { NativeReasoningCache } from '../native-reasoning';
@@ -128,6 +129,7 @@ export function useDesktopState(
   const theme = useNativeTheme();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pluginSettingsRoute, setPluginSettingsRoute] = useState<NativePluginSettingsRoute>();
+  const [pluginConnection, setPluginConnection] = useState<PluginConnectionRequest>();
   const pluginSettingsOrigin = useRef<HTMLElement>(null);
   const [sidebarHost, setSidebarHost] = useState<HTMLDivElement | null>(null);
   const [searchHost, setSearchHost] = useState<HTMLDivElement | null>(null);
@@ -1231,6 +1233,8 @@ export function useDesktopState(
     searchStore,
     setLibraryOpen,
     setPluginSettingsRoute,
+    pluginConnection,
+    setPluginConnection,
     pluginSettingsOrigin,
     setSettingsOpen,
     searchAvailable,

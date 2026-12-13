@@ -6,7 +6,7 @@ import type { Page } from 'playwright';
 import { _electron } from 'playwright';
 import type { NativeState, NativeUserMcpSubmission } from '../src/native-bridge';
 import { nativeRootPage } from './native-root-page.fixture';
-import { openNativeSettingsPage } from './native-settings-page.fixture';
+import { openNativeSettingsPage, reopenPluginTab } from './native-settings-page.fixture';
 
 type Physical = { path: string; method: string };
 type Globals = typeof globalThis & { mcpBrowserPhysical: Physical[] };
@@ -89,17 +89,14 @@ try {
   const panel = () => settingsUi.getByRole('region', { name: 'MCP settings', exact: true });
   const editor = () => settingsUi.locator('.settings-editor-panel').getByRole('complementary');
   async function ready() {
-    await settingsUi.waitForFunction(() => {
-      const button = document.querySelector<HTMLButtonElement>(
-        '[aria-label="Refresh MCP settings"]',
-      );
-      return !!button && !button.disabled;
-    });
+    await settingsUi
+      .locator('[aria-label="MCP settings"]:not([aria-busy="true"])')
+      .waitFor({ state: 'attached' });
   }
   async function settings() {
     settingsUi = await openNativeSettingsPage(app!, page);
     await settingsUi.getByRole('button', { name: '插件', exact: true }).click();
-    await settingsUi.getByRole('button', { name: 'MCP', exact: true }).click();
+    await settingsUi.getByRole('tab', { name: '插件', exact: true }).click();
     await panel().getByRole('region', { name: 'MCP sources', exact: true }).waitFor();
     await ready();
   }
@@ -112,7 +109,7 @@ try {
   async function refresh() {
     await returnToList();
     await ready();
-    await panel().getByRole('button', { name: 'Refresh MCP settings', exact: true }).click();
+    await reopenPluginTab(settingsUi, '插件');
     await ready();
   }
   async function manage() {

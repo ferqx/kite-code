@@ -22,6 +22,11 @@ import {
 } from '../../marketplace-publication';
 import { nativeFileCheckpointResponse } from '../../native-file-checkpoint-response';
 import {
+  pluginCataloguePath,
+  pluginCatalogueRequest,
+  pluginCatalogueResponse,
+} from '../../plugin-catalogue';
+import {
   registryMcpCredentialPath,
   registryMcpCredentialRequestSchema,
   registryMcpCredentialResponseSchema,
@@ -301,6 +306,57 @@ export function registerLifecycle(
         options.maxBodyBytes ?? 8 * 1024 * 1024,
       );
       return context.json(startupWorktreeReceiptSchema.parse(await startupWorktree(input)));
+    });
+  }
+  if (options.pluginCatalogue) {
+    const read = options.pluginCatalogue;
+    app.post(pluginCataloguePath, async (context) => {
+      context.header('cache-control', 'no-store');
+      context.header('x-content-type-options', 'nosniff');
+      if (context.req.header('origin') !== undefined) throw new HttpFailure('invalid_origin', 403);
+      if (Object.keys(context.req.queries()).length) throw new HttpFailure('invalid_request', 400);
+      const input = await readBusinessBody(context.req.raw, pluginCatalogueRequest, 4096);
+      const { expectedStoreId, workspaceId, sessionId, serverId } = input;
+      const signal = AbortSignal.any([context.req.raw.signal, AbortSignal.timeout(16000)]);
+      const check = async () => {
+        signal.throwIfAborted();
+        const [metadata, session, workspace] = await Promise.all([
+          runtime.getMetadata(),
+          runtime.getSession(sessionId),
+          runtime.getWorkspace(workspaceId),
+        ]);
+        if (
+          metadata.storeId !== expectedStoreId ||
+          !session ||
+          session.deletedAt !== null ||
+          session.workspaceId !== workspaceId ||
+          !workspace ||
+          !options.permissionManagement ||
+          !options.readyPluginMcp ||
+          !(
+            await options.permissionManagement.readTrust({
+              expectedStoreId,
+              subjectId,
+              workspaceId,
+            })
+          ).trusted ||
+          !(await options.readyPluginMcp(expectedStoreId, workspace, signal)).includes(serverId)
+        )
+          throw new HttpFailure('mcp_plugin_catalogue_unavailable', 409);
+      };
+      try {
+        await check();
+        const result = pluginCatalogueResponse.parse(await read(input, signal));
+        await check();
+        return context.json(result);
+      } catch (error) {
+        throw new HttpFailure(
+          error instanceof Error && error.message === 'mcp_plugin_skill_changed'
+            ? 'mcp_plugin_skill_changed'
+            : 'mcp_plugin_catalogue_unavailable',
+          409,
+        );
+      }
     });
   }
   if (options.registryMcpCredential) {

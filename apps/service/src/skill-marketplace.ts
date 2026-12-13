@@ -17,12 +17,9 @@ import { createBuiltinSkillSources } from '@kite-ai/agent/skills';
 import { portableSkillDescription, portableSkillMetadata } from './agent-plugin-package';
 import {
   installedSkillIdPrefix,
-  isSkillMarketplaceQuery,
   isSkillMarketplaceSelection,
   isSkillMarketplaceUninstallSelection,
   type SkillMarketplaceInstallResult,
-  type SkillMarketplaceResult,
-  type SkillMarketplaceSelection,
   type SkillMarketplaceUninstallResult,
   type SkillMarketplaceUninstallSelection,
 } from './skill-marketplace-contract';
@@ -34,19 +31,11 @@ import {
   snapshotBytes,
 } from './skill-snapshot-limits';
 
-const registry = 'https://www.skills.sh';
-const resultLimit = 30;
-const searchBytes = 256 * 1024;
 const documentName = 'SKILL.md';
 const reservedSkillNames = new Set(createBuiltinSkillSources().map(({ id }) => id));
 
 type ErrorCode =
-  | 'invalid_skill_marketplace_query'
   | 'invalid_skill_marketplace_selection'
-  | 'skill_marketplace_unavailable'
-  | 'skill_marketplace_rate_limited'
-  | 'skill_marketplace_invalid_response'
-  | 'skill_marketplace_snapshot_unavailable'
   | 'skill_marketplace_invalid_snapshot'
   | 'skill_marketplace_unsafe_directory'
   | 'skill_marketplace_target_occupied'
@@ -64,7 +53,6 @@ class SkillMarketplaceError extends Error {
   }
 }
 
-type Fetch = (url: URL, init: RequestInit) => Promise<Response>;
 type SnapshotFile = { path: string; contents: string };
 type Directory = { path: string; stat: BigIntStats };
 
@@ -100,103 +88,6 @@ function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
-}
-
-async function registryJson(
-  fetch: Fetch,
-  url: URL,
-  action: 'search' | 'download',
-  signal?: AbortSignal,
-) {
-  signal?.throwIfAborted();
-  const timeout = AbortSignal.timeout(12_000);
-  const download = action === 'download';
-  const byteLimit = download ? snapshotBytes : searchBytes;
-  const invalid = download
-    ? 'skill_marketplace_invalid_snapshot'
-    : 'skill_marketplace_invalid_response';
-  try {
-    const response = await fetch(url, {
-      headers: { Accept: 'application/json' },
-      credentials: 'omit',
-      redirect: 'error',
-      signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
-    });
-    if (!response.ok) {
-      void response.body?.cancel().catch(() => {});
-      if (response.status === 429)
-        throw new SkillMarketplaceError('skill_marketplace_rate_limited');
-      if (download && response.status === 404)
-        throw new SkillMarketplaceError('skill_marketplace_snapshot_unavailable');
-      throw new SkillMarketplaceError('skill_marketplace_unavailable');
-    }
-    const body = response.body;
-    if (!body) throw new SkillMarketplaceError(invalid);
-    if (Number(response.headers.get('content-length')) > byteLimit) {
-      void body.cancel().catch(() => {});
-      throw new SkillMarketplaceError(invalid);
-    }
-    const reader = body.getReader();
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    try {
-      while (true) {
-        const chunk = await reader.read();
-        if (chunk.done) break;
-        size += chunk.value.byteLength;
-        if (size > byteLimit) {
-          void reader.cancel().catch(() => {});
-          throw new SkillMarketplaceError(invalid);
-        }
-        chunks.push(chunk.value);
-      }
-    } finally {
-      reader.releaseLock();
-    }
-    signal?.throwIfAborted();
-    try {
-      const contents = new TextDecoder('utf-8', { fatal: true }).decode(
-        Buffer.concat(chunks, size),
-      );
-      const decoded = record(JSON.parse(contents) as unknown);
-      if (!decoded) throw new SkillMarketplaceError(invalid);
-      return decoded;
-    } catch {
-      throw new SkillMarketplaceError(invalid);
-    }
-  } catch (error) {
-    signal?.throwIfAborted();
-    if (error instanceof SkillMarketplaceError) throw error;
-    throw new SkillMarketplaceError('skill_marketplace_unavailable');
-  }
-}
-
-function readResults(value: unknown): SkillMarketplaceResult[] {
-  if (!Array.isArray(value)) throw new SkillMarketplaceError('skill_marketplace_invalid_response');
-  const results = new Map<string, SkillMarketplaceResult>();
-  for (const item of value) {
-    const row = record(item);
-    if (!row || (row.sourceType !== undefined && row.sourceType !== 'github')) continue;
-    const selection = { source: row.source, skillId: row.skillId };
-    if (!isSkillMarketplaceSelection(selection)) continue;
-    const id = `${selection.source}/${selection.skillId}`;
-    const key = id.toLowerCase();
-    if (row.id !== id || results.has(key)) continue;
-    const { name, installs } = row;
-    if (
-      typeof name !== 'string' ||
-      name.length > 160 ||
-      !name.trim() ||
-      /[\p{C}\p{Zl}\p{Zp}]/u.test(name) ||
-      typeof installs !== 'number' ||
-      !Number.isSafeInteger(installs) ||
-      installs < 0
-    )
-      continue;
-    results.set(key, { ...selection, name: name.trim(), installs });
-    if (results.size === resultLimit) break;
-  }
-  return [...results.values()];
 }
 
 function readSnapshot(value: Record<string, unknown>): SnapshotFile[] {
@@ -587,13 +478,11 @@ async function publishSnapshot(
 
 export function createSkillMarketplace(options: {
   userSkillRoot: string;
-  fetch?: Fetch;
   trashItem?: (path: string) => Promise<void>;
   github?: GithubSkillInstaller;
 }) {
   if (!isAbsolute(options.userSkillRoot))
     throw new SkillMarketplaceError('skill_marketplace_unsafe_directory');
-  const fetch = options.fetch ?? globalThis.fetch;
   const mutations = new Map<string, Promise<unknown>>();
 
   async function mutate<T>(name: string, operation: () => Promise<T>): Promise<T> {
@@ -603,27 +492,6 @@ export function createSkillMarketplace(options: {
       return await next;
     } finally {
       if (mutations.get(name) === next) mutations.delete(name);
-    }
-  }
-
-  async function install(
-    selection: SkillMarketplaceSelection,
-    signal?: AbortSignal,
-  ): Promise<SkillMarketplaceInstallResult> {
-    const name = selection.skillId;
-    try {
-      signal?.throwIfAborted();
-      const root = await userDirectories(options.userSkillRoot);
-      await checkRoot(root);
-      if (await occupied(join(root.skills.path, name)))
-        return { status: 'already-installed', name };
-      const url = new URL(`/api/download/${selection.source}/${name}`, registry);
-      const files = readSnapshot(await registryJson(fetch, url, 'download', signal));
-      return await publishSnapshot(root, name, files, signal);
-    } catch (error) {
-      signal?.throwIfAborted();
-      if (error instanceof SkillMarketplaceError) throw error;
-      throw new SkillMarketplaceError('skill_marketplace_install_failed');
     }
   }
 
@@ -743,7 +611,7 @@ export function createSkillMarketplace(options: {
         (/^[a-f0-9]{40}$/iu.test(ref) && ref.toLowerCase() !== snapshot.revision)
       )
         throw new SkillMarketplaceError('skill_marketplace_invalid_snapshot');
-      const prefix = directory ? directory + '/' : '';
+      const prefix = directory ? `${directory}/` : '';
       const bytes = snapshot.files.get(prefix + documentName);
       if (!bytes || bytes.byteLength > documentBytes)
         throw new SkillMarketplaceError('skill_marketplace_invalid_snapshot');
@@ -806,21 +674,6 @@ export function createSkillMarketplace(options: {
           throw new SkillMarketplaceError('skill_marketplace_install_failed');
         }
       });
-    },
-    async search(query: string, signal?: AbortSignal): Promise<readonly SkillMarketplaceResult[]> {
-      if (!isSkillMarketplaceQuery(query))
-        throw new SkillMarketplaceError('invalid_skill_marketplace_query');
-      const url = new URL('/api/search', registry);
-      url.search = new URLSearchParams({ q: query, limit: String(resultLimit) }).toString();
-      return readResults((await registryJson(fetch, url, 'search', signal)).skills);
-    },
-    async install(
-      selection: SkillMarketplaceSelection,
-      signal?: AbortSignal,
-    ): Promise<SkillMarketplaceInstallResult> {
-      if (!isSkillMarketplaceSelection(selection))
-        throw new SkillMarketplaceError('invalid_skill_marketplace_selection');
-      return mutate(selection.skillId, () => install(selection, signal));
     },
     async uninstall(
       selection: SkillMarketplaceUninstallSelection,

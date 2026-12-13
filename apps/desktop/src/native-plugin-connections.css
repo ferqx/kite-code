@@ -1,0 +1,125 @@
+.kite-client.kite-connection-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  inline-size: min(30rem, calc(100vw - 2rem));
+  max-block-size: calc(100dvh - 3rem);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  background: var(--page-background);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  border-radius: 1.1rem;
+  padding: 1.4rem;
+}
+
+.kite-connection-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+}
+.kite-connection-identity {
+  min-inline-size: 0;
+  flex: 1;
+}
+.kite-connection-identity h2 {
+  margin: 0;
+  font-size: 1.2rem;
+}
+.plugin-identity-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem 0.7rem;
+  flex-wrap: wrap;
+  color: var(--muted-foreground);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+.kite-connection-dialog .plugin-detail-description,
+.kite-connection-dialog .plugin-connection-hint {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: var(--ui-text-size);
+  line-height: 1.6;
+}
+.kite-connection-dialog .plugin-settings-mcp {
+  min-inline-size: 0;
+  border-top: 1px solid var(--border);
+  padding-top: 1rem;
+}
+
+.kite-app-controls,
+.kite-token-form {
+  display: grid;
+  min-inline-size: 0;
+  gap: 0.8rem;
+  font-size: var(--ui-text-size);
+  line-height: 1.55;
+}
+.kite-app-controls p,
+.kite-app-controls label {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.kite-token-form > p,
+.kite-app-destination > span:first-child {
+  color: var(--muted-foreground);
+  font-size: 0.84rem;
+}
+.kite-app-destination {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.kite-app-controls [role="alert"] {
+  color: var(--destructive);
+}
+.kite-app-controls .plugin-settings-mcp-actions {
+  gap: 0.5rem;
+}
+.kite-app-controls > button {
+  justify-self: start;
+}
+.kite-app-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  white-space: nowrap;
+  font-size: 0.82rem;
+}
+.kite-app-ready,
+.kite-app-status[data-connected],
+.kite-marketplace-card-meta[data-connected] {
+  color: var(--success);
+}
+.kite-app-ready::before,
+.kite-app-status[data-connected]::before,
+.kite-marketplace-card-meta[data-connected]::before {
+  content: "";
+  display: inline-block;
+  width: 0.42rem;
+  height: 0.42rem;
+  margin-inline-end: 0.35rem;
+  background-color: currentColor;
+  border-radius: 50%;
+  vertical-align: 0.12em;
+}
+.kite-client .plugin-settings .settings-list-row-status:has(.kite-app-status) {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+@media (max-width: 380px) {
+  .kite-connection-heading {
+    gap: 0.45rem;
+  }
+  .kite-connection-heading .kite-plugin-identity {
+    display: none;
+  }
+  .kite-connection-dialog.kite-client {
+    padding: 1rem;
+  }
+}

@@ -181,11 +181,7 @@ export class NativeCaller {
   pluginDraftWorkspaceId?: string;
   pluginDraftWorkspaceCheck?: Promise<void>;
   readonly skillMarketplace?: ReturnType<typeof createSkillMarketplace>;
-  skillSearch?: AbortController;
-  skillMutation?: {
-    abort: AbortController;
-    promise: Promise<unknown>;
-  };
+  skillMutation?: Promise<unknown>;
   readonly extensions: NativeExtensions;
   readonly jobOutput: NativeJobOutputReads;
   readonly workspaceChanges: NativeGitThread;

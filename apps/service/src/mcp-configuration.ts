@@ -373,6 +373,7 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
   return {
     extension: lifecycle?.extension,
     reserveManagedPublication: lifecycle?.reserveManagedPublication,
+    pluginCatalogue: lifecycle?.readPluginCatalogue,
     tools,
     describe,
     select,

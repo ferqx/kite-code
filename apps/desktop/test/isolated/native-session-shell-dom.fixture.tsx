@@ -53,6 +53,10 @@ export function fixture(
     content: '',
   };
   control.bridge.request = async (input) => {
+    if (input.method === 'settings.plugins.list') {
+      control.requests.push(input);
+      return { kind: 'settings.plugins.list', plugins: [] };
+    }
     if (
       (input.method === 'draft.read' || input.method === 'draft.write') &&
       input.sessionId === 'new-conversation'

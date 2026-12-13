@@ -227,6 +227,30 @@ body {
 .kite-plugin-identity[data-tone="5"] {
   color: var(--success);
 }
+.kite-plugin-identity[data-app="github"] {
+  color: white;
+  background: #24292f;
+}
+.kite-plugin-identity[data-app="notion"] {
+  color: #161616;
+  background: white;
+}
+.kite-plugin-identity[data-app="linear"] {
+  color: white;
+  background: #5e6ad2;
+}
+.kite-linear-mark {
+  inline-size: 58%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background:
+    linear-gradient(45deg, transparent 47%, currentColor 47%),
+    repeating-linear-gradient(45deg, currentColor 0 3px, transparent 3px 5px);
+}
+.kite-plugin-identity[data-app="feishu"] {
+  color: white;
+  background: linear-gradient(135deg, #05bba9, #1674ed 68%);
+}
 
 [data-slot="select-viewport"][data-radix-select-viewport] {
   scrollbar-width: auto;

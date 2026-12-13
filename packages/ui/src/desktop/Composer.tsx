@@ -61,6 +61,7 @@ import {
   joinPromptReferences,
   type PromptReference,
   type PromptReferenceCache,
+  type PromptReferenceSearchEntry,
   type PromptReferenceSearchResult,
   splitPromptReferences,
 } from './prompt-references';
@@ -85,6 +86,7 @@ export interface ComposerProps {
   onNewConversation?: () => void;
   onCompact?: () => void;
   promptReferences?: (query: string) => Promise<PromptReferenceSearchResult>;
+  onConnectPlugin?: (pluginId: string, origin: HTMLElement, insert: () => boolean) => void;
   promptReferenceRootLabel?: string;
   /** May outlive this Composer. Scope keys must include the host connection and workspace. */
   promptReferenceCache?: PromptReferenceCache;
@@ -390,7 +392,7 @@ export function Composer(incoming: ComposerProps) {
   const [referenceResults, setReferenceResults] = useState<{
     request: NonNullable<typeof referenceQuery>;
     owner: typeof referenceReadScope;
-    entries: readonly PromptReference[];
+    entries: readonly PromptReferenceSearchEntry[];
   }>();
   const referenceLoader = useRef(props.promptReferences);
   referenceLoader.current = props.promptReferences;
@@ -429,7 +431,7 @@ export function Composer(incoming: ComposerProps) {
       }
     }
     let active = true;
-    const publish = (entries: readonly PromptReference[]) => {
+    const publish = (entries: readonly PromptReferenceSearchEntry[]) => {
       if (active && currentReferenceReadScope.current === referenceReadScope)
         setReferenceResults({ request: referenceQuery, owner: referenceReadScope, entries });
     };
@@ -528,6 +530,15 @@ export function Composer(incoming: ComposerProps) {
   const suggestedFileName = (entry: PromptReference) =>
     props.files?.find((file) => file.uri === entry.uri && isInlineFileId(file.id))?.name ??
     (entry.id.length <= 512 ? entry.id : entry.name);
+  const canUseReference = (latest: ComposerProps, afterConnection = false) =>
+    (afterConnection
+      ? currentReferenceReadScope.current?.scope === referenceScope && latest.draft === props.draft
+      : currentReferenceReadScope.current === referenceReadScope) &&
+    !!latest.promptReferences &&
+    (latest.promptReferenceScope ?? latest.scopeKey ?? 'composer') === referenceScope &&
+    !latest.disabled &&
+    !latest.readOnly &&
+    !latest.promptHidden;
   const compact =
     !props.contextHasInput &&
     !props.files?.length &&
@@ -583,73 +594,81 @@ export function Composer(incoming: ComposerProps) {
         ]
       : []),
     ...(canLoadReferences && visibleReferenceEntries
-      ? visibleReferenceEntries.map(
-          (entry): PromptShortcut => ({
-            id: `${entry.kind}:${entry.id}`,
-            group: entry.kind,
-            trigger: '@',
-            label: entry.name,
-            tag:
-              entry.kind === 'skill' && entry.source ? skillSourceLabels[entry.source] : undefined,
-            search: entry.detail,
-            detail: entry.detail,
-            insert:
-              entry.kind === 'file'
-                ? `${inlineFileText(suggestedFileName(entry))} `
-                : `${inlineCapabilityText(
-                    promptDocument.references.find(
-                      (ref) => ref.kind === entry.kind && ref.id === entry.id,
-                    ) ?? { kind: entry.kind, id: entry.id, name: entry.name },
-                  )} `,
-            commit: (draft) => {
-              const latest = current.current;
-              if (
-                currentReferenceReadScope.current !== referenceReadScope ||
-                !latest.promptReferences ||
-                (latest.promptReferenceScope ?? latest.scopeKey ?? 'composer') !== referenceScope ||
-                latest.disabled ||
-                latest.readOnly ||
-                latest.promptHidden
-              )
-                return false;
-              const refs = latestReferences();
-              if (entry.kind === 'file') {
-                if (!entry.uri || !latest.onFilesSelected) return false;
-                const previous = latest.files?.find((item) => item.uri === entry.uri);
-                const file = { name: suggestedFileName(entry), uri: entry.uri, id: inlineFileId() };
-                try {
-                  if (
-                    (latest.files?.length ?? 0) >= 128 &&
-                    !latest.files?.some((i) => i.uri === file.uri)
-                  )
-                    throw Error('input_file_count_limit');
-                  latest.onValidateAttachments?.([], [file]);
-                  if (!previous || !isInlineFileId(previous.id)) {
-                    if (previous && !latest.onRemoveFile) return false;
-                    if (previous) latest.onRemoveFile?.(previous.id);
-                    latest.onFilesSelected([file]);
+      ? visibleReferenceEntries
+          .filter((entry) => entry.kind !== 'plugin-connection' || props.onConnectPlugin)
+          .map((candidate): PromptShortcut => {
+            const connect = candidate.kind === 'plugin-connection';
+            const entry: PromptReference = connect ? { ...candidate, kind: 'plugin' } : candidate;
+            return {
+              id: `${candidate.kind}:${entry.id}`,
+              group: candidate.kind,
+              open: connect
+                ? (origin, insert) => {
+                    const latest = current.current;
+                    if (canUseReference(latest)) latest.onConnectPlugin?.(entry.id, origin, insert);
                   }
-                } catch {
-                  onError?.('无法引用该文件，请检查附件数量后重试。');
+                : undefined,
+              trigger: '@',
+              label: entry.name,
+              tag:
+                entry.kind === 'skill' && entry.source
+                  ? skillSourceLabels[entry.source]
+                  : undefined,
+              search: entry.detail,
+              detail: entry.detail,
+              insert:
+                entry.kind === 'file'
+                  ? `${inlineFileText(suggestedFileName(entry))} `
+                  : `${inlineCapabilityText(
+                      promptDocument.references.find(
+                        (ref) => ref.kind === entry.kind && ref.id === entry.id,
+                      ) ?? { kind: entry.kind, id: entry.id, name: entry.name },
+                    )} `,
+              commit: (draft) => {
+                const latest = current.current;
+                if (!canUseReference(latest, connect)) return false;
+                const refs = latestReferences();
+                if (entry.kind === 'file') {
+                  if (!entry.uri || !latest.onFilesSelected) return false;
+                  const previous = latest.files?.find((item) => item.uri === entry.uri);
+                  const file = {
+                    name: suggestedFileName(entry),
+                    uri: entry.uri,
+                    id: inlineFileId(),
+                  };
+                  try {
+                    if (
+                      (latest.files?.length ?? 0) >= 128 &&
+                      !latest.files?.some((i) => i.uri === file.uri)
+                    )
+                      throw Error('input_file_count_limit');
+                    latest.onValidateAttachments?.([], [file]);
+                    if (!previous || !isInlineFileId(previous.id)) {
+                      if (previous && !latest.onRemoveFile) return false;
+                      if (previous) latest.onRemoveFile?.(previous.id);
+                      latest.onFilesSelected([file]);
+                    }
+                  } catch {
+                    onError?.('无法引用该文件，请检查附件数量后重试。');
+                    return false;
+                  }
+                  latest.onChange(joinPromptReferences(draft, refs));
+                  return true;
+                }
+                const added = addPromptReference(refs, {
+                  kind: entry.kind,
+                  id: entry.id,
+                  name: entry.name,
+                });
+                if (!added) {
+                  onError?.('每条消息最多引用 12 个技能和插件。');
                   return false;
                 }
-                latest.onChange(joinPromptReferences(draft, refs));
+                latest.onChange(joinPromptReferences(draft, added));
                 return true;
-              }
-              const added = addPromptReference(refs, {
-                kind: entry.kind,
-                id: entry.id,
-                name: entry.name,
-              });
-              if (!added) {
-                onError?.('每条消息最多引用 12 个技能和插件。');
-                return false;
-              }
-              latest.onChange(joinPromptReferences(draft, added));
-              return true;
-            },
-          }),
-        )
+              },
+            };
+          })
       : []),
   ];
   useImperativeHandle(

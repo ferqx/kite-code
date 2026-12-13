@@ -168,7 +168,7 @@ Windows 桌面 [Shell 偏好和会话绑定](src/storage/sqlite/desktop-shell.ts
 - [Shell Jobs](src/jobs/README.md)：Windows Git Bash 同摘要冷准备通过跨进程锁串行发布两份闭包和清单，竞争者取得锁后完整重核，不覆盖损坏文件；显式 POSIX、macOS host／confined 和 Linux host／confined 的可信资产、执行范围与原进程结束证明；正式 verifier 已接准确只读 Profile Skill 来源，Linux 原生资格仍缺。
 - [Web Fetch 入口](src/tools/web-fetch/README.md)：普通 `web_fetch` Tool、逐跳资源准入与真实 DNS/socket 绑定，惰性使用已构建的无执行能力解析 Worker；大正文保留完整 Artifact。
 - [配置入口](src/config/README.md)：JSONC 评论保留与短锁 CAS、分层解析、脱敏封存、opaque credential refs 和惰性 OS backend。默认 Service 的每 Run 解析由 Service owner 负责。
-- [Skills](src/skills/README.md)与[MCP](src/mcp/README.md)：摘要发现、按需正文/资源与具有版本的普通 Tool 快照；leaf import 不连接远端或启动进程。
+- [Skills](src/skills/README.md)与[MCP](src/mcp/README.md)：摘要发现、按需正文/资源与具有版本的普通 Tool 快照。受管插件复用原 MCP 连接向可信宿主提供按需的工具目录与远端技能预览。leaf import 不连接远端或启动进程。
 - Skill Workflow 执行已退役，普通 [Skill 知识](src/skills/README.md) 保留；[退役边界](src/business/skill-workflow/README.md)保留历史导航。
 
 未提交普通Action的结果不以Command.applied视为完成；同Session后续普通派发须继续核原receipt主Execution。准确Store/owner观察、合法detached Job与未提交Action的区分，以及真实最终提交故障测试归[Store owner](src/storage/README.md#未提交普通-action-的串行边界)。

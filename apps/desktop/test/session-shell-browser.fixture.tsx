@@ -119,6 +119,46 @@ if (platform === 'windows') {
 }
 Object.defineProperty(window, 'kiteNative', { value: control.bridge });
 window.sessionShellFixture = control;
+if (
+  new URL(location.href).searchParams.has('utility-layout') ||
+  new URL(location.href).searchParams.has('settings-geometry')
+) {
+  const request = control.bridge.request.bind(control.bridge);
+  control.bridge.request = async (input) => {
+    if (input.method === 'settings.skills.open')
+      return {
+        kind: 'settings.skills.page',
+        readId: input.readId,
+        scope: { generation: input.generation, storeId: 'store' },
+        page: {
+          version: 1,
+          storeId: 'store',
+          scope: 'user',
+          revision: 'b'.repeat(64),
+          availability: 'available',
+          reason: null,
+          entries: [
+            {
+              id: 'sample-skill',
+              name: '示例 Skill',
+              description: '布局验证',
+              source: { scope: 'user', origin: '.agents' },
+              version: 'a'.repeat(64),
+              enabled: true,
+              state: 'available',
+              reason: null,
+              requiredCapabilities: [],
+              missingCapabilities: [],
+            },
+          ],
+          nextAfterId: null,
+          complete: true,
+        },
+      };
+    if (input.method === 'settings.skills.close') return null;
+    return request(input);
+  };
+}
 if (new URL(location.href).searchParams.has('utility-layout')) {
   const request = control.bridge.request.bind(control.bridge);
   const scheduledLayout = new URL(location.href).searchParams.has('scheduled-layout');
@@ -190,37 +230,6 @@ if (new URL(location.href).searchParams.has('utility-layout')) {
             diagnostics: [],
           },
         ],
-      };
-    }
-    if (input.method === 'settings.plugins.marketplace.list') {
-      const entries =
-        input.sourceId === 'clawhub'
-          ? []
-          : [
-              {
-                id: 'registry:io.example/summary-notes',
-                sourceId: 'registry',
-                name: 'summary-notes-for-weekly-reports',
-                description:
-                  'Collect and organize weekly notes into a single running log with references to previous reports, decisions, follow-up items, and key dates.',
-              },
-              {
-                id: 'registry:io.example/file-catalogue',
-                sourceId: 'registry',
-                name: 'file-catalogue',
-                description: 'Browse saved reports and templates.',
-                componentTypes: ['mcp'] as const,
-              },
-            ];
-      return {
-        kind: 'settings.plugins.marketplace',
-        sources: [
-          { id: 'registry', name: 'MCP Registry', builtin: true, enabled: true },
-          { id: 'clawhub', name: 'ClawHub', builtin: true, enabled: true },
-        ],
-        entries,
-        failures: [],
-        total: entries.length,
       };
     }
     if (
@@ -365,36 +374,6 @@ if (settingsGeometry) {
         (await mcpRequest(input as import('../src/mcp-bridge').NativeUserMcpRequest)) ??
         request(input)
       );
-    if (input.method === 'settings.skills.open')
-      return {
-        kind: 'settings.skills.page',
-        readId: input.readId,
-        scope: { generation: input.generation, storeId: 'store' },
-        page: {
-          version: 1,
-          storeId: 'store',
-          scope: 'user',
-          revision: 'b'.repeat(64),
-          availability: 'available',
-          reason: null,
-          entries: [
-            {
-              id: 'sample-skill',
-              name: '示例 Skill',
-              description: '布局验证',
-              source: { scope: 'user', origin: '.agents' },
-              version: 'a'.repeat(64),
-              enabled: true,
-              state: 'available',
-              reason: null,
-              requiredCapabilities: [],
-              missingCapabilities: [],
-            },
-          ],
-          nextAfterId: null,
-          complete: true,
-        },
-      };
     if (input.method === 'settings.providers.read')
       return {
         kind: 'settings.providers',

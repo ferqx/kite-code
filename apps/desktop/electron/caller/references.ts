@@ -2,6 +2,7 @@ import { ClientError } from '@kite-ai/client';
 import { managedPluginSkillId } from '@kite-ai/service/agent-plugins';
 import type { DesktopEditor } from '../../src/file-changes-bridge';
 import type { NativeCreation, NativeRequest, NativeResult } from '../../src/native-bridge';
+import type { NativeInstalledPlugin } from '../../src/plugin-bridge';
 import {
   type NativeDraftReferencesRequest,
   type NativeDraftReferencesResult,
@@ -17,6 +18,12 @@ import { openEditor as launchEditor } from '../editor';
 import { searchPromptFiles } from '../prompt-reference-files';
 import type { PreviewRequestInputs } from './contracts';
 import type { NativeCaller } from './core';
+
+function connectablePluginServers(plugin: NativeInstalledPlugin) {
+  return plugin.mcp.flatMap(({ name, available, serverId }) =>
+    available && serverId && !plugin.disabledComponents?.mcp?.includes(name) ? [serverId] : [],
+  );
+}
 
 export async function promptReferenceScope(
   this: NativeCaller,
@@ -233,8 +240,8 @@ export async function readPromptReferences(
       ),
     );
     const plugins = async () => {
-      if (!workspaceId) return [];
-      const needsMcp = matchingPlugins.some((plugin) => plugin.mcp.length > 0);
+      if (!workspaceId || !matchingPlugins.length) return [];
+      const needsMcp = matchingPlugins.some((plugin) => connectablePluginServers(plugin).length);
       const readiness = needsMcp
         ? await this.client.getPluginReadiness(workspaceId, storeId, { signal }).catch(() => {
             cacheable = false;
@@ -242,33 +249,40 @@ export async function readPromptReferences(
           })
         : undefined;
       const availableSkillIds = new Set(
-        matchingPlugins.some((plugin) => !plugin.mcp.length && plugin.skills.length)
+        matchingPlugins.some((plugin) => plugin.skills.length)
           ? (await availableSkills.catch(() => [])).map((entry) => entry.id)
           : [],
       );
+      const observed = new Map(matchingPlugins.map((plugin) => [plugin.pluginId, plugin.revision]));
+      const current = await pluginMatches();
       assertScope();
       signal.throwIfAborted();
       const ready = new Set(readiness?.readyServerIds);
-      const current = new Map(
-        (await pluginMatches()).map((plugin) => [plugin.pluginId, plugin.revision]),
-      );
-      const readyPlugins = matchingPlugins.filter(
-        (plugin) =>
-          current.get(plugin.pluginId) === plugin.revision &&
-          (plugin.mcp.length
-            ? plugin.mcp.every((mcp) => mcp.available && mcp.serverId && ready.has(mcp.serverId))
-            : plugin.skills.some(({ name }) =>
-                availableSkillIds.has(managedPluginSkillId(plugin.pluginId, name)),
-              )),
-      );
-      return (hasQuery ? readyPlugins.slice(0, previewLimit) : readyPlugins).map(
-        (plugin): NativePromptReference => ({
-          kind: 'plugin',
+      const readyPlugins: NativePromptReference[] = [];
+      const connectionActions: NativePromptReferencesResult['entries'][number][] = [];
+      for (const plugin of current) {
+        if (observed.get(plugin.pluginId) !== plugin.revision) continue;
+        const serverIds = connectablePluginServers(plugin);
+        const detail = {
           id: plugin.pluginId,
           name: plugin.manifest.name,
           detail: plugin.manifest.description?.replace(/\s+/gu, ' ').slice(0, 180),
-        }),
-      );
+        };
+        const readySkill = plugin.skills.some(
+          ({ name }) =>
+            !plugin.disabledComponents?.skill?.includes(name) &&
+            availableSkillIds.has(managedPluginSkillId(plugin.pluginId, name)),
+        );
+        if (readySkill || serverIds.some((id) => ready.has(id)))
+          readyPlugins.push({ kind: 'plugin', ...detail });
+        else if (!preparing && readiness && serverIds.length)
+          connectionActions.push({ kind: 'plugin-connection', ...detail });
+      }
+      // Recheck connection actions whenever the user returns to the menu.
+      if (connectionActions.length) cacheable = false;
+      return hasQuery
+        ? [...readyPlugins.slice(0, previewLimit), ...connectionActions.slice(0, previewLimit)]
+        : [...readyPlugins, ...connectionActions];
     };
     const groups = await Promise.allSettled([files(), skillEntries, plugins()]);
     assertScope();

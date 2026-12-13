@@ -1,0 +1,439 @@
+.kite-client.kite-connection-dialog.plugin-detail-page {
+  inline-size: min(56rem, calc(100vw - 2.2rem));
+  max-inline-size: none;
+  block-size: min(57rem, calc(100dvh - 3rem));
+  padding: 0;
+  overflow: hidden;
+  gap: 0;
+}
+.plugin-connect-quick {
+  display: grid;
+  gap: 1rem;
+  min-inline-size: 0;
+}
+.plugin-detail-nav {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.72rem 1.15rem;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.86rem;
+  color: var(--muted-foreground);
+}
+.plugin-detail-nav > button:first-child {
+  cursor: pointer;
+  color: inherit;
+  background: none;
+  border: none;
+  padding: 0.3rem;
+  border-radius: 0.45rem;
+}
+.plugin-detail-nav > button:first-child:hover {
+  color: var(--foreground);
+  background: var(--muted);
+}
+.plugin-detail-nav > span {
+  color: var(--foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.plugin-detail-nav > button:last-child {
+  margin-inline-start: auto;
+}
+.plugin-detail-body {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  min-block-size: 0;
+  padding: 1.8rem clamp(1.2rem, 5.6vw, 4.8rem) 3rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.3rem;
+}
+.plugin-detail-body > * {
+  flex: none;
+}
+.plugin-detail-page .kite-connection-heading {
+  gap: 1rem;
+}
+.plugin-detail-page :where(.kite-connection-heading) > .kite-plugin-identity {
+  inline-size: 3.65rem;
+  block-size: 3.65rem;
+  border-radius: 1rem;
+  font-size: 1.35rem;
+}
+.plugin-detail-page .kite-connection-heading > .kite-plugin-identity > * {
+  scale: 1.3;
+}
+.plugin-detail-page .kite-connection-identity h2 {
+  font-size: 1.46rem;
+  letter-spacing: -0.02em;
+  line-height: 1.38;
+  margin-block-end: 0.16rem;
+}
+.plugin-detail-page :where(.kite-connection-heading) .button {
+  border-radius: 999px;
+  padding-inline: 1rem;
+  min-height: 2.15rem;
+}
+.plugin-detail-page .plugin-detail-description {
+  color: var(--foreground);
+}
+.plugin-detail-page .plugin-connection-hint {
+  margin-block-start: -1rem;
+  font-size: 0.85rem;
+}
+.plugin-detail-page .plugin-settings-mcp:has(.kite-app-controls) {
+  padding: 0;
+  border: none;
+}
+
+/* The artwork and examples are local. The panel never loads a remote asset. */
+.plugin-examples {
+  flex: none;
+  --glow-a: #5369d1;
+  --glow-b: #ac87db;
+  --glow-c: #7bb6f4;
+  position: relative;
+  isolation: isolate;
+  border-radius: 1.1rem;
+  overflow: hidden;
+  display: grid;
+  align-content: center;
+  gap: 0.68rem;
+  padding: clamp(1.2rem, 3vw, 2.1rem) clamp(1rem, 5.6vw, 4.2rem);
+  background:
+    radial-gradient(ellipse 68% 106% at 106% -20%, var(--glow-c), transparent 90%),
+    radial-gradient(ellipse 54% 89% at 78% 104%, var(--glow-b), transparent 95%),
+    linear-gradient(
+      120deg,
+      var(--glow-a),
+      color-mix(in srgb, var(--glow-a) 46%, #121932) 64%,
+      var(--glow-b)
+    );
+}
+.plugin-examples::before {
+  content: "";
+  position: absolute;
+  inset: -35% 40% -50% -38%;
+  background: linear-gradient(
+    123deg,
+    transparent 40%,
+    color-mix(in srgb, var(--glow-c) 84%, transparent) 61%,
+    transparent 80%
+  );
+  transform: rotate(-18deg);
+  filter: blur(14px);
+  border-radius: 48%;
+  z-index: -1;
+}
+.plugin-examples[data-brand="kite-apps:feishu"] {
+  --glow-a: #097cad;
+  --glow-b: #476bdc;
+  --glow-c: #65e1c2;
+}
+.plugin-examples[data-brand="kite-apps:notion"] {
+  --glow-a: #65547c;
+  --glow-b: #d98961;
+  --glow-c: #f6c390;
+}
+.plugin-examples[data-brand="kite-apps:github"] {
+  --glow-a: #1e403d;
+  --glow-b: #418878;
+  --glow-c: #90b7ae;
+}
+.plugin-sample {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  text-align: start;
+  cursor: pointer;
+  gap: 0.5rem;
+  min-inline-size: 0;
+  border: 1px solid color-mix(in srgb, var(--border) 58%, transparent);
+  background: color-mix(in srgb, var(--card) 91%, transparent);
+  color: var(--foreground);
+  line-height: 1.54;
+  border-radius: 0.92rem;
+  padding: 0.66rem 0.78rem;
+  font-size: var(--ui-text-size);
+  box-shadow: 0 2px 6px #080d2b0c;
+}
+.plugin-sample:hover,
+.plugin-sample:focus-visible {
+  background: var(--card);
+}
+.plugin-sample strong {
+  font-weight: 600;
+  margin-right: 0.2rem;
+}
+.plugin-sample .kite-plugin-identity {
+  inline-size: 1.35rem;
+  block-size: 1.35rem;
+  border-radius: 0.39rem;
+}
+.plugin-sample :where(.kite-plugin-identity) > svg {
+  scale: 0.62;
+}
+.plugin-sample .kite-linear-mark {
+  inline-size: 68%;
+}
+.plugin-sample-action [role="status"] {
+  position: absolute;
+  clip-path: inset(50%);
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+}
+.plugin-sample-action {
+  display: flex;
+  align-items: center;
+  gap: 0.28rem;
+  border-radius: 99px;
+  padding: 0.42rem;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 0.78rem;
+}
+.plugin-sample-action:has([role="alert"]) {
+  color: var(--destructive);
+}
+.plugin-sample:focus-visible,
+.plugin-content-row:focus-visible,
+.plugin-detail-nav button:focus-visible,
+.plugin-tool-list summary:focus-visible {
+  outline: 2px solid var(--ring, currentColor);
+  outline-offset: 2px;
+}
+.plugin-contents,
+.plugin-detail-info {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.plugin-contents {
+  display: grid;
+  gap: 1.3rem;
+}
+.plugin-contents:empty {
+  display: none;
+}
+.plugin-contents h3,
+.plugin-detail-info h3 {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 1rem;
+  font-weight: 600;
+  margin: 0;
+  padding-block-end: 0.78rem;
+  border-bottom: 1px solid var(--border);
+}
+.plugin-contents h3 span,
+.plugin-tool-list summary span {
+  font-weight: 400;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.plugin-contents h3 .button {
+  margin-inline-start: auto;
+}
+.plugin-content-row {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  inline-size: 100%;
+  text-align: start;
+  padding: 1rem 0.25rem;
+  color: var(--foreground);
+  border: none;
+  background: none;
+  border-radius: 0.7rem;
+  cursor: pointer;
+}
+.plugin-content-row:hover {
+  background: var(--muted);
+}
+.plugin-content-row > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.48;
+}
+.plugin-content-row > span:nth-child(2) > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: 0.85rem;
+  margin-top: 0.24rem;
+}
+.plugin-content-row .kite-plugin-identity,
+.plugin-skill-mark,
+.plugin-tool-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 0.65rem;
+}
+.plugin-skill-mark,
+.plugin-tool-mark {
+  color: var(--prompt-skill-foreground, var(--foreground));
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+.plugin-content-row strong {
+  font-weight: 550;
+}
+.plugin-content-row small {
+  margin-inline-start: 0.6rem;
+  color: var(--muted-foreground);
+}
+.plugin-content-row > svg {
+  flex: none;
+  color: var(--muted-foreground);
+}
+.plugin-detail-info dl {
+  display: grid;
+  grid-template-columns: minmax(5rem, 18%) minmax(0, 1fr);
+  margin: 1rem 0 0;
+  gap: 0.85rem 1rem;
+  font-size: 0.89rem;
+}
+.plugin-detail-info dt,
+.plugin-catalogue-note {
+  color: var(--muted-foreground);
+}
+.plugin-detail-info dd {
+  margin: 0;
+}
+.plugin-catalogue-note {
+  font-size: 0.85rem;
+  line-height: 1.6;
+  margin-block: 0.75rem;
+}
+
+.kite-client.plugin-reading-dialog {
+  box-sizing: border-box;
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  inline-size: min(40rem, calc(100vw - 3.5rem));
+  max-inline-size: none;
+  max-block-size: min(80dvh, 48rem);
+  padding: 1.45rem;
+  border-radius: 1.12rem;
+  background: var(--card);
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  overflow: auto;
+}
+.plugin-reading-dialog > header {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.8rem;
+}
+.plugin-reading-dialog > header > div {
+  flex: 1;
+  min-width: 0;
+}
+.kite-client.plugin-reading-dialog header h2 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+.plugin-reading-dialog header p,
+.plugin-reading-dialog .plugin-skill-description {
+  margin: 0.24rem 0 0;
+  line-height: 1.58;
+  color: var(--muted-foreground);
+  font-size: 0.88rem;
+}
+.plugin-reading-dialog .plugin-skill-description {
+  max-block-size: 24dvh;
+  overflow: auto;
+  margin: 0;
+}
+.plugin-reading-scroll {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  scrollbar-gutter: stable;
+}
+.plugin-reading-dialog .plugin-skill-body {
+  padding: 1rem 1.05rem;
+  background: var(--page-background);
+  line-height: 1.65;
+}
+.plugin-skill-body p:first-child {
+  margin-block-start: 0;
+}
+.plugin-tool-list summary {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 0.88rem;
+  font-weight: 550;
+  padding: 0.76rem 0.94rem;
+  background: color-mix(in srgb, var(--foreground) 5%, var(--card));
+  cursor: pointer;
+  list-style: none;
+}
+.plugin-tool-list summary::-webkit-details-marker {
+  display: none;
+}
+.plugin-tool-list summary svg {
+  margin-left: auto;
+}
+.plugin-tool-list details:not([open]) svg {
+  transform: rotate(-90deg);
+}
+.plugin-tool-list dl {
+  margin: 0;
+}
+.plugin-tool-list dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 38fr) minmax(0, 62fr);
+  gap: 1rem;
+  padding: 0.85rem 0.94rem;
+  line-height: 1.56;
+  font-size: 0.88rem;
+  border-top: 1px solid var(--border);
+}
+.plugin-tool-list dt {
+  font-weight: 550;
+}
+.plugin-tool-list dd {
+  margin: 0;
+  color: var(--muted-foreground);
+  white-space: pre-wrap;
+}
+.plugin-reading-dialog .plugin-tool-list > p,
+.plugin-reading-dialog .plugin-tool-list > .button {
+  margin: 0.85rem;
+}
+@media (max-width: 620px) {
+  .plugin-tool-list dl > div {
+    grid-template-columns: 1fr;
+    gap: 0.28rem;
+  }
+  .plugin-detail-page .kite-connection-heading {
+    flex-wrap: wrap;
+  }
+  .plugin-detail-page :where(.kite-connection-heading) > .kite-plugin-identity {
+    inline-size: 2.9rem;
+    block-size: 2.9rem;
+  }
+  .plugin-sample {
+    font-size: 0.86rem;
+  }
+  .plugin-detail-nav {
+    padding: 0.55rem 0.72rem;
+  }
+}

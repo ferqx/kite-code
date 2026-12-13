@@ -1017,4 +1017,6 @@ Trace 沿原提交身份显示首条输入的「正在创建会话…」和创�
 
 站点图标来自本次应用运行中同一会话手动打开的 HTTPS 页面所内嵌的 PNG；缺失时显示地球，不为图标访问网站。普通网页搜索的工具行复用同一来源列表。宿主确认执行身份后用 `receiptDetails` 提供展开内容，不渲染原始传输文本；展开时来源标题按自然宽度排列，不显示序号；域名和已有摘要通过“来源详情”查看，较多来源可以继续展开。普通搜索使用自己的单个折叠行，混合工具轨迹保留分组。工具来源不成为模型正文的引用。
 
-原生 Desktop 可通过 [SessionPage](src/desktop/SessionPage.tsx) 注入插件中心和侧栏动作。共享 UI 负责导航、布局和隐藏会话输入区；插件目录和管理授权仍由 Desktop 宿主负责。
+原生 Desktop 通过 [SessionPage](src/desktop/SessionPage.tsx) 注入插件和技能页面。共享 UI 负责导航、布局和隐藏会话输入区。插件声明、安装和授权由 Desktop 宿主管理。
+
+[Composer](src/desktop/Composer.tsx) 与 [PromptEditor](src/desktop/PromptEditor.tsx) 将 `plugin-connection` 作为临时菜单动作。选择时保存输入元素、文本、引用位置和选区，交给宿主打开连接弹层。只有原编辑状态仍匹配，并且宿主明确请求插入时，才生成普通插件引用。关闭或迟到的结果不会发消息或写入其他草稿。

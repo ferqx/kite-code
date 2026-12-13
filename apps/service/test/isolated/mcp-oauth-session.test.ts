@@ -11,6 +11,47 @@ import { createMcpOAuthBrowser } from '../../src/mcp-oauth-browser';
 import { decodeMcpOAuthLauncherObservation } from '../../src/mcp-oauth-launcher-evidence';
 import { createMcpOAuthSession, type McpOAuthSessionOptions } from '../../src/mcp-oauth-session';
 
+test('explicit OAuth uses only the OS external URL handler and reports launch failure without a fallback', async () => {
+  const url = new URL(
+    'https://login.example.test/authorize?state=opaque-test-state&scope=read%20write',
+  );
+  const signal = new AbortController().signal;
+  const argv =
+    process.platform === 'darwin'
+      ? ['/usr/bin/open', url.href]
+      : process.platform === 'win32'
+        ? ['rundll32.exe', 'url.dll,FileProtocolHandler', url.href]
+        : ['xdg-open', url.href];
+  const launches: string[][] = [];
+  for (const exit of [0, 1]) {
+    const launch = createMcpOAuthBrowser((args, options) => {
+      launches.push(args);
+      expect(options).toEqual({ stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' });
+      return Bun.spawn([process.execPath, '-e', `process.exit(${exit})`], options);
+    });
+    if (exit) await expect(launch(url, signal)).rejects.toThrow('mcp_oauth_browser_unavailable');
+    else await launch(url, signal);
+    expect(launches).toEqual(exit ? [argv, argv] : [argv]);
+  }
+  const missing = createMcpOAuthBrowser((args) => {
+    launches.push(args);
+    throw Error('fixture: no external handler');
+  });
+  await expect(missing(url, signal)).rejects.toThrow('mcp_oauth_browser_unavailable');
+  for (const input of [
+    'http://example.test',
+    'file:///authorize',
+    'https://unsafe:credentials@example.test/',
+    'https://example.test/#bad',
+  ]) {
+    await expect(missing(new URL(input), signal)).rejects.toThrow(
+      'mcp_oauth_authorization_url_invalid',
+    );
+  }
+  await expect(missing(url, AbortSignal.abort())).rejects.toThrow();
+  expect(launches).toEqual([argv, argv, argv]);
+});
+
 const scope = { namespace: 'mcp.oauth' as const, ownerDigest: 'c'.repeat(64) };
 async function asFixture(ownedLauncher = false) {
   const sockets = new Set<Socket>();

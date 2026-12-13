@@ -1,9 +1,24 @@
 import { Button, Input } from '@kite-ai/ui/desktop';
-import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
+import {
+  type FormEvent,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
+import { NativeAppControls } from './native-app-controls';
 import type { NativeSettingsRequestPort } from './native-bridge';
 import { mcpSettingsError } from './native-mcp-feedback';
 import { type McpLoginPrompt, NativeMcpLoginDialog } from './native-mcp-login-dialog';
-import { mcpLoginRequired, pluginMcpLoginPrompts, waitForMcp } from './native-storefront-mcp';
+import {
+  AppConnectionFailure,
+  appConnectionError,
+  mcpLoginRequired,
+  pluginMcpLoginPrompt,
+  waitForMcp,
+} from './native-storefront-mcp';
 import {
   isNativePluginPythonPreparation,
   isPluginConnectionRuntimeFailure,
@@ -25,6 +40,10 @@ type Props = {
   session?: PluginSession;
   plugin: NativeInstalledPlugin;
   serverId?: string;
+  appName?: string;
+  onUse?(): void;
+  needsSessionConnection?: boolean;
+  onConnectionChange?(ready: boolean, serverId: string, opened?: boolean): void;
   onReturnToSession(): void;
   onRecoverPrevious?(): void;
 };
@@ -34,34 +53,51 @@ export function NativePluginMcpSettings({
   session,
   plugin,
   serverId,
+  appName,
+  onUse,
+  needsSessionConnection,
+  onConnectionChange,
   onReturnToSession,
   onRecoverPrevious,
 }: Props) {
   const available = plugin.mcp.filter(
-    (source) => source.available && source.serverId && (!serverId || source.serverId === serverId),
+    (source) =>
+      source.available &&
+      source.serverId &&
+      !plugin.disabledComponents?.mcp?.includes(source.name) &&
+      (!appName || source.transport === 'streamable-http') &&
+      (!serverId || source.serverId === serverId),
   );
   const [chosen, setChosen] = useState<string>();
   const active = available.find((source) => source.serverId === chosen) ?? available[0];
-  if (!active?.serverId) return null;
+  if (!active?.serverId)
+    return appName ? <p className="plugin-settings-detail-note">应用连接暂不可用。</p> : null;
   if (
     !plugin.enabled ||
     plugin.mcp.some(
       ({ name, serverId: id }) => id === serverId && plugin.disabledComponents?.mcp?.includes(name),
     )
   )
-    return null;
+    return appName ? (
+      <p className="plugin-settings-detail-note">此应用已停用。启用后可连接。</p>
+    ) : null;
   if (!session)
     return (
       <p className="plugin-settings-detail-note">
-        {active.transport === 'stdio'
-          ? '打开一条会话后，即可连接本地 STDIO 服务。'
-          : '打开一条会话后，即可连接外部服务。'}
+        {appName
+          ? `打开一条会话后，即可连接 ${appName}。`
+          : active.transport === 'stdio'
+            ? '打开一条会话后，即可连接本地 STDIO 服务。'
+            : '打开一条会话后，即可连接外部服务。'}
       </p>
     );
   return (
-    <section className="plugin-settings-mcp" aria-label="配置插件 MCP">
-      {!serverId && <h3>{available.length === 1 ? active.name : 'MCP 服务'}</h3>}
-      {available.length > 1 && (
+    <section
+      className="plugin-settings-mcp"
+      aria-label={appName ? `${appName} 连接` : '配置插件 MCP'}
+    >
+      {!appName && !serverId && <h3>{available.length === 1 ? active.name : 'MCP 服务'}</h3>}
+      {!appName && available.length > 1 && (
         <fieldset aria-label="选择 MCP 服务" className="plugin-settings-filters">
           {available.map((item) => (
             <Button
@@ -86,6 +122,7 @@ export function NativePluginMcpSettings({
           plugin.pluginId,
           plugin.revision,
           active.serverId,
+          appName,
         ])}
         bridge={bridge}
         generation={session.generation}
@@ -95,6 +132,10 @@ export function NativePluginMcpSettings({
         pluginId={plugin.pluginId}
         plugin={plugin}
         serverId={active.serverId}
+        appName={appName}
+        onUse={onUse}
+        needsSessionConnection={needsSessionConnection}
+        onConnectionChange={onConnectionChange}
         onReturnToSession={onReturnToSession}
         onRecoverPrevious={onRecoverPrevious}
       />
@@ -120,6 +161,8 @@ const actionLabels: Record<Operation, string> = {
   approve: '连接 MCP',
   connect: '连接 MCP',
   login: '登录 MCP',
+  clear: '清除本机授权',
+  revoke: '撤销授权',
 };
 function SourceControls({
   bridge,
@@ -130,6 +173,10 @@ function SourceControls({
   pluginId,
   plugin,
   serverId,
+  appName,
+  onUse,
+  needsSessionConnection,
+  onConnectionChange,
   onReturnToSession,
   onRecoverPrevious,
 }: PluginSession & {
@@ -137,6 +184,10 @@ function SourceControls({
   pluginId: string;
   plugin: NativeInstalledPlugin;
   serverId: string;
+  appName?: string;
+  onUse?(): void;
+  needsSessionConnection?: boolean;
+  onConnectionChange?(ready: boolean, serverId: string, opened?: boolean): void;
   onReturnToSession(): void;
   onRecoverPrevious?(): void;
 }) {
@@ -177,15 +228,25 @@ function SourceControls({
   const [loginPrompt, setLoginPrompt] = useState<McpLoginPrompt>();
   const active = useRef(false);
   const inFlight = useRef(false);
+  const loginFlow = useRef(0);
+  const [cancelling, setCancelling] = useState(false);
+  const cancelFlight = useRef(false);
   const requestedConnection = useRef<string | undefined>(undefined);
   const newestReturn = useRef(onReturnToSession);
   newestReturn.current = onReturnToSession;
-  useEffect(() => {
+  const newestConnectionChange = useRef(onConnectionChange);
+  newestConnectionChange.current = onConnectionChange;
+  const ready = facts?.ready;
+  useLayoutEffect(() => {
     active.current = true;
     return () => {
       active.current = false;
+      loginFlow.current++;
     };
   }, []);
+  useEffect(() => {
+    if (ready !== undefined) newestConnectionChange.current?.(ready, serverId);
+  }, [ready, serverId]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Refresh is an explicit observation token.
   useEffect(() => {
     let current = true;
@@ -249,7 +310,24 @@ function SourceControls({
           recent)
         : (existing ?? receipts.at(-1));
   const pending = Boolean(receipt && unresolved(receipt));
-  const writable = facts?.canWrite === true && !reading && !busy && !pending;
+  // Reopening after session approval may resume observation, never the operation itself.
+  const resumeCommand =
+    appName &&
+    !reading &&
+    !busy &&
+    !cancelling &&
+    !recent &&
+    !error &&
+    (receipt?.phase === 'pending' || receipt?.phase === 'submitting')
+      ? receipt.commandId
+      : undefined;
+  const resume = useEffectEvent(() => {
+    void attempt('lookup');
+  });
+  useEffect(() => {
+    if (resumeCommand) resume();
+  }, [resumeCommand]);
+  const writable = facts?.canWrite === true && !reading && !busy && !pending && !cancelling;
   const packageConfiguration = facts?.packageConfiguration;
   const packageEnvironment = packageConfiguration?.environment;
   const packageConfigured =
@@ -267,7 +345,10 @@ function SourceControls({
   const canConnect = facts?.admitted === true && !notSelected && facts.canConnect && readyToConnect;
   const connectionOperation = canApprove ? 'approve' : canConnect ? 'connect' : undefined;
   const canLogin =
-    facts?.admitted === true && !notSelected && facts.loginAllowed && !facts.credentialPresent;
+    facts?.admitted === true &&
+    !notSelected &&
+    facts.loginAllowed &&
+    (!facts.credentialPresent || (appName && receipt?.error === 'mcp_oauth_reauth_required'));
   const credentialHeaders = registryCredential
     ? typeof registryCredential.header === 'string'
       ? [registryCredential.header]
@@ -354,8 +435,8 @@ function SourceControls({
     }
   }
 
-  async function changeCredential(operation: 'save' | 'clear') {
-    if (inFlight.current || !credentialWritable || !facts || !registryCredential) return;
+  async function changeCredential(operation: 'save' | 'clear'): Promise<boolean> {
+    if (inFlight.current || !credentialWritable || !facts || !registryCredential) return false;
     const scope = { generation, expectedStoreId, workspaceId, sessionId, pluginId, serverId };
     const start = {
       method: 'settings.plugins.mcp.credential' as const,
@@ -366,10 +447,10 @@ function SourceControls({
     if (operation === 'save') {
       for (const header of credentialHeaders) {
         const input = credentialInputs.current.get(header);
-        if (!input?.reportValidity() || !input.value) return;
+        if (!input?.reportValidity() || !input.value) return false;
         entries.push([header, input.value]);
       }
-      if (!entries.length) return;
+      if (!entries.length) return false;
     }
     const request =
       operation === 'clear'
@@ -382,9 +463,13 @@ function SourceControls({
     setBusy(operation === 'save' ? 'credential-save' : 'credential-clear');
     setCredentialError(undefined);
     setConfirmClear(false);
+    if (appName) {
+      setRecent(undefined);
+      setError('');
+    }
     try {
       const result = await bridge.request(request);
-      if (!active.current) return;
+      if (!active.current) return false;
       if (
         !result ||
         !('kind' in result) ||
@@ -393,8 +478,9 @@ function SourceControls({
         result.credentialPresent !== (operation === 'save')
       )
         throw Error('registry_credential_result_unavailable');
+      return true;
     } catch (cause) {
-      if (!active.current) return;
+      if (!active.current) return false;
       const code = (cause as Error)?.message;
       setCredentialError({
         message:
@@ -402,6 +488,7 @@ function SourceControls({
             ? '系统凭据库暂时不可用，请解锁或检查系统设置后重试。'
             : mcpSettingsError(code ?? 'registry_credential_result_unavailable'),
       });
+      return false;
     } finally {
       inFlight.current = false;
       if (active.current) {
@@ -465,31 +552,82 @@ function SourceControls({
     }
   }
 
+  async function cancelOriginal() {
+    if (!appName || !receipt?.cancellable || !pending || cancelFlight.current || reading) return;
+    cancelFlight.current = true;
+    loginFlow.current++;
+    setCancelling(true);
+    setError('');
+    try {
+      const result = await bridge.request({
+        method: 'settings.plugins.mcp.cancel',
+        generation,
+        expectedStoreId,
+        workspaceId,
+        sessionId,
+        pluginId,
+        serverId,
+        commandId: receipt.commandId,
+      });
+      if (!active.current) return;
+      if (
+        !result ||
+        !('kind' in result) ||
+        result.kind !== 'settings.plugins.mcp.submission' ||
+        !('submission' in result) ||
+        result.submission.commandId !== receipt.commandId ||
+        result.submission.operation !== receipt.operation
+      )
+        throw Error('plugin_mcp_scope_changed');
+      setRecent(result.submission);
+    } catch {
+      if (active.current) setError('暂时无法确认是否已取消，请核对原操作。');
+    } finally {
+      cancelFlight.current = false;
+      if (active.current) {
+        setCancelling(false);
+        setReading(true);
+        setRefresh((value) => value + 1);
+      }
+    }
+  }
+
   async function attempt(action: Operation | 'lookup', origin?: HTMLElement) {
-    if (inFlight.current || !facts || reading) return;
+    if (inFlight.current || !facts || reading || cancelFlight.current) return;
     if (action === 'lookup') {
       if (!receipt || !unresolved(receipt)) return;
     } else if (
       !writable ||
       (action === 'approve' && !canApprove) ||
       (action === 'connect' && !canConnect) ||
-      (action === 'login' && !canLogin)
+      (action === 'login' && !canLogin) ||
+      ((action === 'clear' || action === 'revoke') && (!appName || !facts.canClearAuthorization))
     )
       return;
     const scope = { generation, expectedStoreId, workspaceId, sessionId, pluginId, serverId };
+    const flow = ++loginFlow.current;
+    const current = () => active.current && flow === loginFlow.current;
     const promptForLogin = async (reauthenticate = false) => {
       if (!origin) return;
-      const [prompt] = await pluginMcpLoginPrompts(
-        bridge,
-        scope,
-        { ...plugin, mcp: plugin.mcp.filter((item) => item.serverId === serverId) },
-        origin,
-        () => active.current,
-        { probe: false, reauthenticate },
-      );
-      if (active.current && prompt) setLoginPrompt(prompt);
-      if (active.current && !prompt && action === 'login') {
-        setError('暂时无法确认此 MCP 的登录状态，请刷新后重试。');
+      const prompt = await pluginMcpLoginPrompt(bridge, scope, plugin, origin, current, {
+        reauthenticate,
+        appName,
+        onSubmission: appName ? setRecent : undefined,
+      });
+      if (!current()) return;
+      if (appName && prompt) {
+        await prompt.login();
+        if (current()) {
+          setReading(true);
+          setRefresh((value) => value + 1);
+        }
+      } else if (prompt) setLoginPrompt(prompt);
+      if (!prompt && action === 'login') {
+        setError(
+          appName
+            ? '暂时无法确认授权状态，请刷新后重试。'
+            : '暂时无法确认此 MCP 的登录状态，请刷新后重试。',
+        );
         setRefresh((value) => value + 1);
       }
     };
@@ -512,11 +650,11 @@ function SourceControls({
     if (action !== 'lookup') setRecent(undefined);
     try {
       if (action === 'login') {
-        await promptForLogin();
+        await promptForLogin(!!appName && receipt?.error === 'mcp_oauth_reauth_required');
         return;
       }
       const result = await bridge.request(request);
-      if (!active.current) return;
+      if (!current()) return;
       if (
         !result ||
         !('kind' in result) ||
@@ -529,8 +667,14 @@ function SourceControls({
       )
         throw Error('plugin_mcp_scope_changed');
       let returned = result.submission;
-      if (action === 'connect') {
-        requestedConnection.current = returned.commandId;
+      const expectedOperation = returned.operation;
+      if (
+        action === 'connect' ||
+        action === 'clear' ||
+        action === 'revoke' ||
+        (appName && action === 'lookup')
+      ) {
+        if (action === 'connect') requestedConnection.current = returned.commandId;
         if (unresolved(returned)) setRecent(returned);
         const settled = await waitForMcp(
           returned,
@@ -546,28 +690,39 @@ function SourceControls({
               reply.kind !== 'settings.plugins.mcp.submission' ||
               !('submission' in reply) ||
               reply.submission.commandId !== commandId ||
-              reply.submission.operation !== 'connect'
+              reply.submission.operation !== expectedOperation
             )
               throw Error('plugin_mcp_scope_changed');
             return reply.submission;
           },
-          () => active.current,
+          current,
+          appName ? setRecent : undefined,
         );
-        if (!settled) return;
+        if (!settled || !current()) return;
         returned = settled;
-        if (returned.phase === 'failed' && mcpLoginRequired(returned.error))
+        if (!appName && returned.phase === 'failed' && mcpLoginRequired(returned.error))
           await promptForLogin(returned.error === 'mcp_oauth_reauth_required');
       }
       setRecent(returned);
+      if (ready && returned.phase === 'completed' && returned.operation === 'connect') {
+        newestConnectionChange.current?.(true, serverId, true);
+      }
       if (!unresolved(returned)) {
+        if (appName) setReading(true);
         setRefresh((value) => value + 1);
         return;
       }
       if (action === 'approve' && returned.phase !== 'outcome_unknown') newestReturn.current();
     } catch (cause) {
-      if (!active.current) return;
+      if (!current()) return;
       const code = (cause as Error)?.message;
-      setError(mcpSettingsError(code));
+      setError(
+        appName
+          ? cause instanceof AppConnectionFailure
+            ? cause.message
+            : appConnectionError(code, action === 'lookup' ? undefined : action)
+          : mcpSettingsError(code),
+      );
       if (action !== 'lookup') {
         // Re-read the existing state and durable originals rather than guessing that the action was never sent.
         setRefresh((value) => value + 1);
@@ -597,7 +752,9 @@ function SourceControls({
       credentialHeaders.length > 1
         ? header
         : header === 'authorization'
-          ? 'Bearer 令牌'
+          ? appName
+            ? '个人访问令牌'
+            : 'Bearer 令牌'
           : header === 'x-api-key' || header === 'api-key'
             ? 'API Key'
             : header;
@@ -633,6 +790,53 @@ function SourceControls({
       </div>
     );
   });
+  const recovery = onRecoverPrevious &&
+    receipt?.phase === 'failed' &&
+    receipt.operation === 'connect' &&
+    requestedConnection.current === receipt.commandId &&
+    isPluginConnectionRuntimeFailure(receipt.error) && (
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={!writable}
+        onClick={onRecoverPrevious}
+      >
+        恢复上一版本
+      </Button>
+    );
+  if (appName)
+    return (
+      <NativeAppControls
+        recovery={recovery}
+        name={appName}
+        onUse={onUse}
+        needsSessionConnection={needsSessionConnection}
+        origin={credentialOrigin}
+        facts={facts}
+        reading={reading}
+        busy={busy}
+        error={error === sourceReadFailure ? '暂时无法读取应用状态，请重试。' : error}
+        pending={pending}
+        receipt={receipt}
+        recent={recent}
+        next={canLogin ? 'login' : connectionOperation}
+        cancelling={cancelling}
+        onAction={(operation, trigger) => void attempt(operation, trigger)}
+        onCancel={() => void cancelOriginal()}
+        onRefresh={() => {
+          setError('');
+          setRefresh((value) => value + 1);
+        }}
+        onReturnToSession={onReturnToSession}
+        credentialFields={credentialFields}
+        credentialId={credentialId}
+        credentialError={credentialError?.message}
+        credentialWritable={credentialWritable}
+        onDismissCredentialError={() => setCredentialError(undefined)}
+        onCredential={changeCredential}
+      />
+    );
   return (
     <div className="plugin-settings-mcp-controls" aria-busy={reading || !!busy}>
       {loginPrompt && (
@@ -811,20 +1015,7 @@ function SourceControls({
               <p className="provider-notice" role="alert">
                 {mcpSettingsError(receipt.error)}
               </p>
-              {onRecoverPrevious &&
-                receipt.operation === 'connect' &&
-                requestedConnection.current === receipt.commandId &&
-                isPluginConnectionRuntimeFailure(receipt.error) && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={!writable}
-                    onClick={onRecoverPrevious}
-                  >
-                    恢复上一版本
-                  </Button>
-                )}
+              {recovery}
             </>
           )}
           {receipt?.phase === 'cancelled' && <p>操作已取消。</p>}
@@ -832,8 +1023,22 @@ function SourceControls({
             <p>此会话的连接请求已完成。</p>
           )}
           <div className="plugin-settings-mcp-actions">
-            {connectionOperation && button(connectionOperation)}
-            {canLogin && button('login')}
+            {facts.ready && onUse ? (
+              <Button
+                className="primary"
+                type="button"
+                size="sm"
+                onClick={onUse}
+                disabled={!!busy || reading}
+              >
+                引用到对话
+              </Button>
+            ) : (
+              <>
+                {connectionOperation && button(connectionOperation)}
+                {canLogin && button('login')}
+              </>
+            )}
           </div>
         </>
       )}

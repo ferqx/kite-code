@@ -9,9 +9,8 @@ import type {
   NativeSettingsSelection,
   NativeThemePreference,
 } from './native-bridge';
-
-import { nativeMcpMarketPreset } from './native-mcp-market-picks';
 import type { PluginStoreDestination } from './native-plugin-storefront';
+import { pluginApp } from './plugin-apps';
 import {
   isNativePluginPythonPreparation,
   isNativePluginRequest,
@@ -38,6 +37,16 @@ export type NativePluginSettingsRoute = {
   readonly workspaceId?: string;
   readonly target: PluginStoreDestination;
 };
+
+export type NativePluginDialogTarget = Extract<
+  PluginStoreDestination,
+  { kind: 'app' | 'connect' | 'plugin-detail' }
+>;
+export function isNativePluginDialog(
+  target?: PluginStoreDestination,
+): target is NativePluginDialogTarget {
+  return target?.kind === 'app' || target?.kind === 'connect' || target?.kind === 'plugin-detail';
+}
 
 export type NativeSettingsState = {
   readonly instanceId: string;
@@ -82,7 +91,7 @@ export function matchesNativeSettingsPluginSession(
 
 export type NativeSettingsIntent =
   | { type: 'close' | 'saved' | 'browse-plugins' }
-  | { type: 'return-to-plugin-session'; scope: NativeSettingsPluginSession }
+  | { type: 'return-to-plugin-session' | 'use-plugin'; scope: NativeSettingsPluginSession }
   | { type: 'editor'; editor: DesktopEditor }
   | { type: 'theme'; theme: NativeThemePreference };
 export type NativeSettingsAction = { instanceId: string } & (
@@ -142,13 +151,20 @@ const methodNames = [
   'settings.userMcp.clear',
   'settings.userMcp.tools',
   'settings.plugins.mcp.read',
+  'settings.plugins.mcp.tools',
+  'settings.plugins.mcp.skills',
+  'settings.plugins.mcp.skill',
+  'settings.plugins.skill.document',
   'settings.plugins.mcp.submit',
   'settings.plugins.mcp.credential',
   'settings.plugins.mcp.packageConfiguration',
   'settings.plugins.mcp.python',
   'settings.plugins.mcp.lookup',
+  'settings.plugins.mcp.cancel',
   'settings.plugins.list',
   'settings.plugins.registration',
+  'settings.plugins.marketplace.inspect',
+  'settings.plugins.marketplace.registration',
   'settings.plugins.close',
   'settings.plugins.inspect',
   'settings.plugins.install',
@@ -199,6 +215,10 @@ const resultKinds: ReadonlySet<string> = new Set([
   'settings.plugins.registration',
   'settings.plugins.inspection',
   'settings.plugins.mcp',
+  'settings.plugins.mcp.tools',
+  'settings.plugins.mcp.skills',
+  'settings.plugins.mcp.skill',
+  'settings.plugins.skill.document',
   'settings.plugins.mcp.credential',
   'settings.plugins.mcp.packageConfiguration',
   'settings.plugins.mcp.python',
@@ -350,12 +370,15 @@ function pluginRoute(
     return false;
   const target = value.target;
   switch (target.kind) {
+    case 'plugin-list':
     case 'register':
-    case 'mcp-list':
+    case 'skill-list':
+    case 'add-skill':
       return keys(target, ['kind']);
-    case 'preset':
-      return keys(target, ['kind', 'id']) && text(target.id) && !!nativeMcpMarketPreset(target.id);
-    case 'mcp':
+    case 'app':
+      return keys(target, ['kind', 'id']) && text(target.id) && !!pluginApp(target.id);
+    case 'connect':
+    case 'plugin-detail':
     case 'skill':
     case 'plugin':
       return keys(target, ['kind', 'id']) && text(target.id) && target.id.length <= 1024;
@@ -439,7 +462,7 @@ export function isNativeSettingsIntent(v: unknown): v is NativeSettingsIntent {
     ((keys(v, ['type']) &&
       (v.type === 'close' || v.type === 'saved' || v.type === 'browse-plugins')) ||
       (keys(v, ['type', 'scope']) &&
-        v.type === 'return-to-plugin-session' &&
+        (v.type === 'return-to-plugin-session' || v.type === 'use-plugin') &&
         record(v.scope) &&
         keys(v.scope, ['generation', 'expectedStoreId', 'workspaceId', 'sessionId']) &&
         count(v.scope.generation) &&

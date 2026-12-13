@@ -357,8 +357,6 @@ function makeNativeCaller({
   let admissionAvailable = true;
   const skillMarketplace = createSkillMarketplace({
     userSkillRoot: join(homedir(), '.kite-code', 'skills'),
-    fetch: (url, init) =>
-      session.fromPartition('skills-marketplace', { cache: false }).fetch(url.href, init),
     trashItem: (path) => shell.trashItem(path),
   });
   return new NativeCaller(
@@ -411,6 +409,7 @@ function makeNativeCaller({
         fetch: (url, init) =>
           session.fromPartition('agent-plugins', { cache: false }).fetch(url, init),
       }),
+      pluginCatalogue: admittedService.pluginCatalogue,
       ...(admittedService.registryMcpCredential
         ? {
             registryCredentials: {

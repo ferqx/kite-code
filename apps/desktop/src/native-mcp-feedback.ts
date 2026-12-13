@@ -74,8 +74,8 @@ const messages: Record<string, string> = {
   mcp_http_configuration_invalid: 'HTTP 连接配置不正确，请检查 MCP 服务地址和配置。',
   mcp_oauth_login_required: '此服务需要登录，请完成登录后再建立连接。',
   mcp_oauth_reauth_required: '登录已失效，请重新登录后再建立连接。',
-  mcp_oauth_timeout: '登录已超时，请重新点击“登录”并在浏览器中完成授权。',
-  mcp_oauth_browser_unavailable: '无法打开浏览器，请检查系统默认浏览器后重试登录。',
+  mcp_oauth_timeout: '登录已超时，请重新点击“登录”并在外部浏览器中完成授权。',
+  mcp_oauth_browser_unavailable: '无法打开外部浏览器。请检查系统默认浏览器设置后重试。',
   mcp_credential_store_locked: '系统凭据存储已锁定，请解锁后重试。',
   mcp_credential_store_unavailable: '系统凭据存储暂不可用，请恢复后重试。',
   mcp_credential_binding_expired: '访问凭据已过期，请更新凭据有效期后再连接。',
@@ -107,7 +107,7 @@ export function mcpSettingsError(
       ? '本地 MCP 服务未能启动，请检查命令路径、依赖和启动配置。'
       : '未能建立 MCP 连接，请确认填写的是 MCP 接口地址，并检查服务和网络。';
   if (operation?.kind === 'login' || operation?.kind === 'authRefresh')
-    return '登录未能完成，请重新发起登录并在浏览器中完成授权。';
+    return '登录未能完成，请重新发起登录并在外部浏览器中完成授权。';
   if (operation?.kind === 'add' || operation?.kind === 'enabled' || operation?.kind === 'remove')
     return '未能保存 MCP 配置，请检查配置文件是否可写后重试。';
   if (operation?.kind === 'refresh') return '未能刷新工具目录，请重试或重新连接服务。';

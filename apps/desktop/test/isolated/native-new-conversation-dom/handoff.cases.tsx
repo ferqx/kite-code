@@ -721,7 +721,7 @@ export function registerHandoffTests() {
       };
       await openSettings();
       await clickSetting('设置分类', '插件');
-      await clickSetting('插件分类', 'MCP');
+      await clickSetting('插件分类', '插件');
       expect(main().parentElement?.classList.contains('native-settings-workspace')).toBe(true);
       expect(rail()).toBe(main().parentElement!.lastElementChild!);
       expect(rail().parentElement === main().parentElement).toBe(true);
@@ -766,7 +766,7 @@ export function registerHandoffTests() {
       expect(f.host.querySelector('.desktop-settings-dialog')).not.toBeNull();
       expect(f.host.activeElement?.getAttribute('aria-label')).toBe('查看 Shell Skill 详情');
       await f.click('查看 Shell Skill 详情');
-      await clickSetting('插件分类', 'MCP');
+      await clickSetting('插件分类', '插件');
       expect(rail().childElementCount).toBe(0);
       await f.click('管理 server');
       expect(rail().querySelector('.right-sidebar[aria-label="server"]')).not.toBeNull();

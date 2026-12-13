@@ -7,7 +7,7 @@ import {
   assertAgentPluginFilePath,
   cloneGithubPlugin,
   readGitPluginArchive,
-  stageMarketplaceGitPlugin,
+  stageGithubPlugin,
 } from '../../src/agent-plugin-github';
 import {
   inspectAgentPluginPackage,
@@ -374,12 +374,12 @@ describe('exact Git plugin archive', () => {
     await expect(
       cloneGithubPlugin('Example/Repo', 'https://example.org/ref', opts),
     ).rejects.toThrow('plugin_github_ref_invalid');
-    await expect(stageMarketplaceGitPlugin('file:///repo', undefined, opts)).rejects.toThrow(
-      'marketplace_repository_invalid',
+    await expect(stageGithubPlugin('file:///repo', undefined, opts)).rejects.toThrow(
+      'plugin_github_source_invalid',
     );
     await expect(
-      stageMarketplaceGitPlugin('https://user:pass@git.example.org/Repo', revision, opts),
-    ).rejects.toThrow('marketplace_repository_invalid');
+      stageGithubPlugin('https://user:pass@git.example.org/Repo', revision, opts),
+    ).rejects.toThrow('plugin_github_source_invalid');
   });
 
   test.each([
@@ -402,7 +402,7 @@ describe('exact Git plugin archive', () => {
         import { readFileSync, readdirSync } from 'node:fs';
         import { gzipSync } from 'node:zlib';
         const [, module, profile, archive, revision, gitState] = process.argv;
-        const { acquireGithubPlugin, readGitPluginArchive, stageMarketplaceGitPlugin } = await import(module);
+        const { acquireGithubPlugin, readGitPluginArchive, stageGithubPlugin } = await import(module);
         process.env.HTTPS_PROXY = process.env.https_proxy = 'http://127.0.0.1:1';
         const calls = [];
         const pkg = await acquireGithubPlugin('Example/Repo', revision, {
@@ -420,23 +420,18 @@ describe('exact Git plugin archive', () => {
           assert.deepEqual(calls, ['https://codeload.github.com/Example/Repo/tar.gz/' + revision]);
         } finally { await pkg.dispose(); }
         process.env.HTTPS_PROXY = process.env.https_proxy = '';
-        const stage = await stageMarketplaceGitPlugin('Example/Repo', revision, {
+        const stage = await stageGithubPlugin('Example/Repo', revision, {
           profilePath: profile, signal: AbortSignal.timeout(10000),
           fetch: async (url, init) => {
-            assert.equal(url, 'https://codeload.github.com/example/repo/tar.gz/' + revision);
+            assert.equal(url, 'https://codeload.github.com/Example/Repo/tar.gz/' + revision);
             assert.equal(init.credentials, 'omit');
             return new Response(gzipSync(readFileSync(archive)));
           },
         });
         try {
-          assert.equal(stage.source, 'https://github.com/example/repo');
+          assert.equal(stage.source, 'Example/Repo');
           assert.ok(readGitPluginArchive(stage.archive, revision, stage.archiveRoot, AbortSignal.timeout(10000)).files.has('plugin.json'));
         } finally { await stage.dispose(); }
-        process.env.HTTPS_PROXY = process.env.https_proxy = 'http://127.0.0.1:1';
-        await assert.rejects(stageMarketplaceGitPlugin('Example/Repo', revision, {
-          profilePath: profile, signal: AbortSignal.timeout(10000),
-          fetch: async () => { assert.fail('unexpected archive fallback while a Git proxy is configured'); },
-        }), { message: gitState === 'missing' ? 'plugin_git_unavailable' : 'plugin_git_clone_failed' });
         const expected = gitState === 'unusable' ? [process.platform === 'win32' ? 'git.exe' : 'git', 'package.tar'] : ['package.tar'];
         assert.deepEqual(readdirSync(profile).sort(), expected);
       `;

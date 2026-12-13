@@ -60,6 +60,35 @@ function expectFreshInstallation(
   });
 }
 
+test('skill previews bind the installed plugin, exact revision, declared name and unmodified bytes', () => {
+  const profilePath = realpathSync.native(mkdtempSync(join(tmpdir(), 'kite-skill-preview-')));
+  try {
+    const store = createAgentPluginStore(profilePath);
+    const plugin = store.install({ source, revision, files });
+    const name = 'read-docs';
+    expect(store.skillDocument(plugin.id, revision, name)).toBe('Data only.');
+    expect(() => store.skillDocument(plugin.id, 'f'.repeat(40), name)).toThrow(
+      'plugin_skill_unavailable',
+    );
+    for (const invalid of ['missing', '../read-docs', 'read-docs/SKILL.md', '../../plugin.json']) {
+      expect(() => store.skillDocument(plugin.id, revision, invalid)).toThrow(
+        'plugin_skill_unavailable',
+      );
+    }
+    const path = join(store.skills('workspace-a')[0]!.path, 'SKILL.md');
+    writeFileSync(
+      path,
+      '---\nname: read-docs\ndescription: Read the example docs.\n---\n\nData edit.\n',
+    );
+    expect(() => store.skillDocument(plugin.id, revision, name)).toThrow();
+    expect(() =>
+      createAgentPluginStore(profilePath).skillDocument(plugin.id, revision, name),
+    ).toThrow();
+  } finally {
+    rmSync(profilePath, { recursive: true, force: true });
+  }
+});
+
 test('plug-in installation applies to all Workspaces; reinstall never reuses the source identity', async () => {
   const profilePath = realpathSync.native(mkdtempSync(join(tmpdir(), 'kite-managed-plugins-')));
   try {

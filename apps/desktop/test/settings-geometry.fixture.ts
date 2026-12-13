@@ -55,6 +55,12 @@ export async function verifySettingsSelectPlacement(page: Page) {
   await page.keyboard.press('Escape');
   await dialog.getByRole('listbox').waitFor({ state: 'hidden' });
   assert.deepEqual(await snapshot(), before);
+  // The select releases its focus scope after the popup is detached.
+  await page.waitForFunction(
+    (node) => node === document.activeElement,
+    await shell.elementHandle(),
+    { timeout: 1000 },
+  );
   assert.equal(await shell.evaluate((node) => node === document.activeElement), true);
 }
 
@@ -169,7 +175,7 @@ export async function verifySettingsGeometry(browser: Browser, url: string, arti
             return box.width;
           });
         await openSettingsCategory(page, '插件');
-        await page.getByRole('tab', { name: 'MCP', exact: true }).click();
+        await page.getByRole('tab', { name: '插件', exact: true }).click();
         await openPluginMcpAdd(page);
         await page.waitForTimeout(220);
         const mcpWidth = await railWidth();
@@ -267,7 +273,7 @@ export async function verifyMcpSettingsProduct(browser: Browser, url: string, ar
         await page.goto(`${url}?settings-geometry=1`);
         await page.getByRole('button', { name: '打开设置', exact: true }).click();
         await openSettingsCategory(page, '插件');
-        await page.getByRole('tab', { name: 'MCP', exact: true }).click();
+        await page.getByRole('tab', { name: '插件', exact: true }).click();
         const readListRow = (selector: string) =>
           page
             .locator(selector)
@@ -412,7 +418,7 @@ export async function verifyMcpSettingsProduct(browser: Browser, url: string, ar
           assert.equal(await panel.locator('[aria-label="MCP 操作结果"]').count(), 0);
           // The list is hidden behind the editor until the deletion completes.
           await panel.locator('.native-settings-detail').waitFor({ state: 'detached' });
-          await page.getByRole('tab', { name: 'MCP', exact: true }).waitFor();
+          await page.getByRole('tab', { name: '插件', exact: true }).waitFor();
           await page
             .getByRole('button', { name: '管理 fixture-server', exact: true })
             .waitFor({ state: 'detached' });
@@ -450,7 +456,7 @@ export async function verifyMcpFailureFeedback(browser: Browser, url: string, ar
         await page.goto(`${url}?settings-geometry=1&mcp-errors=1`);
         await page.getByRole('button', { name: '打开设置', exact: true }).click();
         await openSettingsCategory(page, '插件');
-        await page.getByRole('tab', { name: 'MCP', exact: true }).click();
+        await page.getByRole('tab', { name: '插件', exact: true }).click();
         const panel = page.locator('.settings-editor-panel');
         for (const [name, message] of [
           ['Knowledge', 'HTTP 404'],
@@ -562,7 +568,7 @@ export async function verifyMcpCustomForms(browser: Browser, url: string, artifa
         await page.goto(`${url}?settings-geometry=1`);
         await page.getByRole('button', { name: '打开设置', exact: true }).click();
         await openSettingsCategory(page, '插件');
-        await page.getByRole('tab', { name: 'MCP', exact: true }).click();
+        await page.getByRole('tab', { name: '插件', exact: true }).click();
         await openPluginMcpAdd(page);
         const panel = page.locator('.settings-editor-panel');
         await panel.getByRole('combobox', { name: 'Transport', exact: true }).click();

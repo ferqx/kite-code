@@ -15,6 +15,7 @@ import type {
   NativeSessionSubmission,
   NativeState,
 } from '../src/native-bridge';
+import type { NativePluginRequest, NativePluginResult } from '../src/plugin-bridge';
 import type { NativePromptReference } from '../src/prompt-references-bridge';
 import { backgroundItem } from './background-item.fixture';
 import { historyIsolationFixture } from './history-isolation.fixture';
@@ -60,6 +61,11 @@ let firstPreparation: NativeState['creationSubmissions'][number] | undefined;
 let fileReadRevoked = false;
 const withAttachments = new URLSearchParams(location.search).has('attachments');
 const withReferences = new URLSearchParams(location.search).has('references');
+const withPluginConnections = new URLSearchParams(location.search).has('plugin-connections');
+let pluginInstalled = true;
+let pluginConnected = false;
+let linearPluginId: string | undefined;
+const pluginConnectionRequests: NativeRequest[] = [];
 const withCompression = new URLSearchParams(location.search).has('compression');
 const guidanceMode = new URLSearchParams(location.search).get('guidance');
 let queuedGuidance = false;
@@ -674,6 +680,8 @@ const bridge: NativeBridge = {
       };
     if (withReferences && request.method === 'input.references.resolve') {
       const available = new Set(referenceEntries.map(({ kind, id }) => `${kind}:${id}`));
+      if (withPluginConnections && pluginInstalled && linearPluginId)
+        available.add(`plugin:${linearPluginId}`);
       return {
         kind: 'input.references.resolve',
         unavailableIds: request.ids.filter((id) => !available.has(id)),
@@ -681,6 +689,21 @@ const bridge: NativeBridge = {
     }
     if (withReferences && request.method === 'input.references.search') {
       referenceReads.push({ sessionId: request.sessionId, query: request.query });
+      if (withPluginConnections && request.query.toLowerCase() === 'linear')
+        return {
+          kind: 'input.references.search',
+          cacheable: false,
+          entries:
+            pluginInstalled && linearPluginId
+              ? [
+                  {
+                    kind: pluginConnected ? 'plugin' : 'plugin-connection',
+                    id: linearPluginId,
+                    name: 'Linear',
+                  },
+                ]
+              : [],
+        };
       if (nextHeldReferenceQuery === request.query) {
         nextHeldReferenceQuery = undefined;
         await new Promise<void>((resolve) => {
@@ -697,6 +720,72 @@ const bridge: NativeBridge = {
               : entry,
           ),
       };
+    }
+    if (withPluginConnections && request.method === 'settings.userMcp.read')
+      return {
+        kind: 'settings.userMcp',
+        storeId: 'store',
+        observationId: 1,
+        canWrite: true,
+        errors: [],
+        sources: [],
+      };
+    if (withPluginConnections && request.method === 'settings.userMcp.close') return null;
+    if (withPluginConnections && request.method === 'settings.skills.open')
+      return {
+        kind: 'settings.skills.page',
+        readId: request.readId,
+        scope: { generation: request.generation, storeId: 'store' },
+        page: {
+          version: 1,
+          storeId: 'store',
+          scope: 'user',
+          revision: 'b'.repeat(64),
+          availability: 'available',
+          reason: null,
+          entries: [
+            {
+              id: 'sample-skill',
+              name: '整理会议纪要',
+              description: '按主题整理记录，提炼结论和后续事项。',
+              source: { scope: 'user', origin: '.agents' },
+              version: 'a'.repeat(64),
+              enabled: true,
+              state: 'available',
+              reason: null,
+              requiredCapabilities: [],
+              missingCapabilities: [],
+            },
+          ],
+          nextAfterId: null,
+          complete: true,
+        },
+      };
+    if (withPluginConnections && request.method === 'settings.skills.close') return null;
+    if (withPluginConnections && request.method.startsWith('settings.plugins.')) {
+      if (
+        request.method === 'settings.plugins.mcp.read' ||
+        request.method === 'settings.plugins.mcp.submit'
+      )
+        pluginConnectionRequests.push(request);
+      const reply = await window.pluginBrowserRequest(request as NativePluginRequest);
+      if (reply?.kind === 'settings.plugins.list') {
+        const plugin = reply.plugins.find((row) => row.marketplaceEntryId === 'kite-apps:linear');
+        if (plugin) linearPluginId = plugin.pluginId;
+        return pluginInstalled ? reply : { kind: 'settings.plugins.list', plugins: [] };
+      }
+      if (
+        reply?.kind === 'settings.plugins.mcp' &&
+        reply.ready &&
+        request.method === 'settings.plugins.mcp.read' &&
+        request.pluginId === linearPluginId &&
+        !pluginConnected
+      ) {
+        pluginConnected = true;
+        promptReferenceRevision++;
+        transport.publish();
+      }
+      return reply;
     }
     if (withAttachments && request.method === 'input.attachments.read')
       return (
@@ -1261,6 +1350,10 @@ const control = {
     transport.publish();
   },
   referenceReads,
+  pluginConnectionRequests,
+  setPluginInstalled(value: boolean) {
+    pluginInstalled = value;
+  },
   holdSelection: transport.hold,
   selectionPending: () => transport.pending('selection') > 0,
   resumeSelection: transport.resume,
@@ -1520,10 +1613,11 @@ for (const [label, action] of [
   button.addEventListener('click', action);
   controls.append(button);
 }
-if (!withMessageFork) document.body.append(controls);
+if (!withMessageFork && !withPluginConnections) document.body.append(controls);
 
 declare global {
   interface Window {
     promptSendFixture: typeof control;
+    pluginBrowserRequest(request: NativePluginRequest): Promise<NativePluginResult | null>;
   }
 }

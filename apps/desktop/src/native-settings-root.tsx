@@ -51,6 +51,7 @@ export function NativeSettingsRoot({
   bridge,
   state: props,
   onClose,
+  onUsePlugin,
   onReturnToSession,
   onBrowsePlugins,
   onEditorChange,
@@ -63,6 +64,7 @@ export function NativeSettingsRoot({
   state: Omit<NativeSettingsState, 'instanceId'>;
   onClose(): void;
   onReturnToSession(scope: NativeSettingsPluginSession): void;
+  onUsePlugin?(scope: NativeSettingsPluginSession): void;
   onBrowsePlugins(): void;
   onEditorChange(editor: DesktopEditor): void;
   onThemeChange(theme: ThemePreference): void;
@@ -75,6 +77,7 @@ export function NativeSettingsRoot({
   const live = useRef({
     props,
     onClose,
+    onUsePlugin,
     onReturnToSession,
     onBrowsePlugins,
     onEditorChange,
@@ -86,6 +89,7 @@ export function NativeSettingsRoot({
     live.current = {
       props,
       onClose,
+      onUsePlugin,
       onReturnToSession,
       onBrowsePlugins,
       onEditorChange,
@@ -96,7 +100,7 @@ export function NativeSettingsRoot({
   });
   useLayoutEffect(() => {
     let active = true;
-    let navigation: 'browse-plugins' | 'return-to-plugin-session' | undefined;
+    let navigation: 'browse-plugins' | 'return-to-plugin-session' | 'use-plugin' | undefined;
     const reads = new Map<string, Release>();
     const settingsReaders = new Map<string, NativeRequest>();
     const originalFocus =
@@ -212,6 +216,15 @@ export function NativeSettingsRoot({
           navigation = action.type;
           current.onBrowsePlugins();
         }
+      } else if (action.type === 'use-plugin') {
+        if (
+          !navigation &&
+          current.props.pluginRoute?.target.kind === 'connect' &&
+          matchesNativeSettingsPluginSession(action.scope, current.props)
+        ) {
+          navigation = action.type;
+          current.onUsePlugin?.(action.scope);
+        } else if (!navigation) current.onClose();
       } else if (action.type === 'return-to-plugin-session') {
         if (!navigation && matchesNativeSettingsPluginSession(action.scope, current.props)) {
           navigation = action.type;

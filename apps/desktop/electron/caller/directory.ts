@@ -573,8 +573,6 @@ export function releaseReads(
     this.pluginDraftWorkspaceId = undefined;
     this.pluginDraftWorkspaceCheck = undefined;
     this.pluginDraftSelection++;
-    this.skillSearch?.abort();
-    this.skillSearch = undefined;
   }
   this.extensions.release();
   this.jobOutput.release();

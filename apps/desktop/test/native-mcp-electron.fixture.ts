@@ -101,7 +101,7 @@ try {
   async function settings() {
     settingsUi = await openNativeSettingsPage(app!, page);
     await settingsUi.getByRole('button', { name: '插件', exact: true }).click();
-    await settingsUi.getByRole('tab', { name: 'MCP', exact: true }).click();
+    await settingsUi.getByRole('tab', { name: '插件', exact: true }).click();
     await panel().getByRole('region', { name: 'MCP sources', exact: true }).waitFor();
     await addMenu().waitFor({ state: 'visible' });
   }
@@ -119,7 +119,7 @@ try {
   async function refresh() {
     await returnToList();
     await ready();
-    await reopenPluginTab(settingsUi, 'MCP');
+    await reopenPluginTab(settingsUi, '插件');
     await ready();
   }
   async function manage(name: string) {

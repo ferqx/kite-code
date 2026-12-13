@@ -56,7 +56,7 @@ type MarketSkillPanel = {
   workspaceId?: string;
   id: string;
 };
-const marketSkillKey = (plugin: NativeInstalledPlugin, name: string) =>
+export const marketSkillKey = (plugin: NativeInstalledPlugin, name: string) =>
   JSON.stringify([plugin.pluginId, plugin.revision, name]);
 type SkillUninstall = {
   panel: SkillDetailPanel;
@@ -250,11 +250,17 @@ export function NativeSkillsSettings({
   useEffect(() => {
     if (!panelHost || !initialSkillId || openedSkill.current === initialSkillId || !userEntries)
       return;
-    openedSkill.current = initialSkillId;
     if (userEntries.some(({ id }) => id === initialSkillId)) {
       setPanel({ identity, kind: 'detail', id: initialSkillId });
-    }
-  }, [identity, initialSkillId, panelHost, userEntries]);
+    } else if (
+      knownMarketplaces?.some((plugin) =>
+        plugin.skills.some((item) => marketSkillKey(plugin, item.name) === initialSkillId),
+      )
+    ) {
+      setPanel({ identity, kind: 'market', id: initialSkillId, workspaceId });
+    } else return;
+    openedSkill.current = initialSkillId;
+  }, [identity, initialSkillId, panelHost, userEntries, knownMarketplaces, workspaceId]);
   const marketSources = nativeMarketSourceLabels(knownMarketplaces);
   const marketEntries =
     knownMarketplaces?.flatMap((plugin) =>

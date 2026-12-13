@@ -4,7 +4,7 @@ Status: implemented
 
 用户 Add 的原最小声明界面现由[自定义 MCP 启动声明](../feature/2026-11-01-custom-mcp-launch-and-environment.md)扩展为结构化 STDIO／HTTP 表单及仅用户来源的命名环境引用；下面的全局身份、原申请、未知恢复与实际工具权限理由继续适用。
 
-Skills 另由[桌面搜索与安装](../feature/2026-11-12-native-skills-marketplace.md)纳入 Kite 专用用户目录。独立用户读取、原任务权限与项目设置隔离继续适用。
+[桌面技能安装](../feature/2026-11-12-native-user-skill-installation.md)使用 Kite 专用用户目录。独立用户读取、原任务权限与项目设置隔离继续适用。
 
 ## Problem
 

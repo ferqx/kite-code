@@ -6,13 +6,16 @@ export type PromptReference = {
   source?: 'builtin' | 'workspace' | 'user';
   uri?: string;
 };
+export type PromptReferenceSearchEntry =
+  | PromptReference
+  | { kind: 'plugin-connection'; id: string; name: string; detail?: string };
 export type PromptReferenceSearchResult = {
-  entries: readonly PromptReference[];
+  entries: readonly PromptReferenceSearchEntry[];
   cacheable?: boolean;
 };
 export type PromptReferenceCache = Map<
   string,
-  { revision: string; entries: readonly PromptReference[] }
+  { revision: string; entries: readonly PromptReferenceSearchEntry[] }
 >;
 export type PromptCapabilityReference = Pick<PromptReference, 'id' | 'name'> & {
   kind: 'skill' | 'plugin';

@@ -16,6 +16,10 @@ connect 只接受 `server_id`，宿主稳定意图绑定原连接。后续模型
 
 [createMcpAdapter](index.ts) 是显式可选协议适配器，没有第二 Runtime。import/factory 不 spawn、连接或读取旧配置；配置选择一个稳定 server ID 和 stdio（绝对 command/cwd、明确 args/env）或 HTTP URL/headers。凭据由宿主显式注入，adapter 不发现全局凭据、打开认证浏览器或打印远端错误正文。
 
+只有来源带有受管发布身份的插件连接启用新版 SDK 的自动协商。先探测 `server/discover`，支持 `2026-07-28` 和旧版 `initialize`。STDIO 复用同一条已接纳通道，旧端沉默时不再启动一个进程。拒绝授权或发现失败不会绕过原错误重复派发工具。现代服务未声明 tools 时跳过 `tools/list`。普通用户、自定义来源和管理端口保持原协议路径。
+
+[插件目录](plugin-catalogue.ts)按原连接、安装和目录代次绑定快照。工具页从已有描述中读取，每页最多 32 项，读写提示不承担权限判断。只有现代服务同时声明资源和 [MCP Skills 扩展](https://skills.extensions.modelcontextprotocol.io/specification/beta/skills)后才能读取远端技能。用户请求列表时通过 `skills/list` 读取元数据。选中后用对应快照和标识经 `skills/get` 复验声明，最后通过 `resources/read` 只取技能入口。固定资源校验摘要和长度，动态入口标记未验证，正文限制为 1 MiB。列表中的无效项只报告数量，所有页合计受连接的目录项上限约束，且最多 1024 项。刷新技能列表、替换目录或连接失效时清空旧选择，读取期间沿用原连接的请求计数、取消与来源核对。内容不会向模型注册。[协议回归](../../test/isolated/mcp/plugin-catalogue.test.ts)
+
 `scope(scopeId)` 只建立引用。`snapshotTools()` 才按需连接并读取有界目录，返回冻结的 `ToolDefinition[]`，由宿主在下一安全装配边界注册进相同 UnifiedExecution。定义 ID 绑定 server/远端名称；版本摘要绑定配置与完整 descriptor。再次 snapshot 产生新版本，不修改旧定义或自动热替换 Runtime。旧定义保留原 input/output schema 和连接以便历史说明；目录版本变化或失效后，旧定义调用在 wire 前以 `mcp_catalogue_stale` 明确拒绝，不切换到新实现。工具移除不销毁旧快照或历史。
 
 外部 schema 的完整 Ajv 编译和 input/output 校验在 [schema Worker](schema-worker.ts) 内执行，Service 线程不执行远端正则或生成校验代码。每个 scope 的准确 catalogue 拥有独立纯计算 Worker；发布目录前等待全部原 schema 编译完成。校验使用本次原参数／结果，保留相同 Ajv 配置和 schema，异步 schema 也等待其完整结果，不能把 Promise 当批准。计算排队、固定资产读取／SHA、编译与本次校验共用从调用入口开始的原 MCP 绝对 deadline，Tool 校验沿原 signal；同 Worker 的取消、超时、目录失效或释放会结算全部相关请求，并由 [owned-worker](../platform/process/owned-worker.ts) 确认原线程退出。预 wire 失败保持零 RPC，已 wire 的校验失败或取消仍为 unknown，不自动重发。清理未确认保留原失败，不能转成业务成功。

@@ -41,6 +41,7 @@ function Settings({
       state={state}
       retentionKey={port}
       onClose={() => port.action(instanceId, { type: 'close' })}
+      onUsePlugin={(scope) => port.action(instanceId, { type: 'use-plugin', scope })}
       onReturnToSession={(scope) =>
         port.action(instanceId, { type: 'return-to-plugin-session', scope })
       }

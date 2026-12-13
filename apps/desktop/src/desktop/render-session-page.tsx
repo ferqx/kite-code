@@ -356,6 +356,24 @@ export function renderSessionPage(
     sendContentBlocked,
   } = pageOptions;
 
+  const connectPlugin = (pluginId: string, origin: HTMLElement, insert: () => boolean) => {
+    const { generation, storeId, workspaceId, pluginMcpSessionId } = settingsSnapshot;
+    if (!storeId || settingsOpen) return;
+    pluginSettingsOrigin.current = origin;
+    desktopState.setPluginConnection({
+      pluginId,
+      insert,
+      scope: { generation, storeId, workspaceId, pluginMcpSessionId },
+    });
+    setPluginSettingsRoute({
+      storeId,
+      generation,
+      workspaceId,
+      target: { kind: 'connect', id: pluginId },
+    });
+    setSettingsOpen(true);
+  };
+
   const sessionPage = (
     <SessionPage
       key={directory?.storeId ?? 'connecting'}
@@ -932,6 +950,12 @@ export function renderSessionPage(
             key={JSON.stringify([settingsSnapshot.generation, settingsSnapshot.storeId])}
             bridge={bridge}
             state={settingsSnapshot}
+            selectingSession={
+              workspaceView.selectionHandoff &&
+              !preparing &&
+              !sessionUnavailable &&
+              !directory?.unavailable
+            }
             settingsOpen={settingsOpen}
             registrationRevision={state?.promptReferenceRevision}
             marketplaceBrowse={marketplaceBrowse}
@@ -1369,6 +1393,7 @@ export function renderSessionPage(
                     selection.workspaceGit?.count,
                   ]),
                   unavailablePromptReferenceKeys: unavailableDraftReferences,
+                  onConnectPlugin: connectPlugin,
                   promptReferences: (query) =>
                     searchPromptReferences(
                       selection.session.workspaceId,

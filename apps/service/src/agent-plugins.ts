@@ -1,22 +1,17 @@
 // Trusted Desktop host consumers; this is not an Agent tool or Service protocol.
 
-export { createAgentMarketplace, marketplaceSingleComponent } from './agent-marketplace';
-export type {
-  MarketplaceCatalogue,
-  MarketplaceComponent,
-  MarketplaceEntry,
-  MarketplaceEntryDetail,
-  MarketplaceResolvedEntry,
-  MarketplaceSource,
-  PluginDistribution,
-} from './agent-marketplace-types';
+export {
+  appVersionForRevision,
+  bundledAppVersions,
+  canSwitchAppRelease,
+  resolveMarketplaceApp,
+} from './agent-marketplace-apps';
 export { type AgentPluginFiles, agentPluginFilesAtPath } from './agent-plugin-files';
 export {
   acquireGithubPlugin,
   cloneGithubPlugin,
   readGitPluginArchive,
   stageGithubPlugin,
-  stageMarketplaceGitPlugin,
 } from './agent-plugin-github';
 export {
   availableMcp,
@@ -38,8 +33,3 @@ export {
   type MarketplacePluginWithdrawal,
   managedPluginSkillId,
 } from './agent-plugin-store';
-export {
-  type ClawSkillArchive,
-  downloadClawSkill,
-  selectRepositorySkill,
-} from './public-skill-sources';

@@ -321,6 +321,7 @@ export function createConfiguration(
     registryPackageConfiguration: mcpSources.manageRegistryPackageConfiguration,
     registryPython: options.registryRuntime ? mcpSources.manageRegistryPython : undefined,
     reserveManagedMcpPublication: mcp.reserveManagedPublication,
+    pluginCatalogue: mcp.pluginCatalogue,
     userMcpManagement: (runtime) =>
       runtime
         ? createUserMcpManagement({

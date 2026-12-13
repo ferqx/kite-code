@@ -180,8 +180,6 @@ export const fields: Record<NativeRequest['method'], readonly string[]> = {
   'settings.skills.next': ['readId'],
   'settings.skills.close': ['readId'],
   'settings.skills.setEnabled': ['expectedStoreId', 'skillId', 'revision', 'enabled'],
-  'settings.skills.search': ['query'],
-  'settings.skills.install': ['selection'],
   'settings.skills.uninstall': ['selection'],
   'jobOutput.open': ['readId', 'executionId', 'viewSelection', 'historyEpoch'],
   'jobOutput.next': ['readId'],

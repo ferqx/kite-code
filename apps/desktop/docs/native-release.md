@@ -48,9 +48,7 @@ Windows Main 保初始完整内容／语义验证，再由 [Node-API owner](../n
 
 2026-12-02，Windows x64 在 `d9e1bbbcc` 加 Marketplace 工作树上构建了含 Registry 资产的未签名桌面专用候选。使用已核对 SHA-256 的 Electron 44.3.0 原始归档和 Registry 运行时缓存，在新建私有目录中物化输入与输出。外层清单及内层的九项 Registry 资产和固定启动器通过全量校验。`release:smoke` 通过 Electron 版本及 SQLite 引擎探针。该命令只验证制品闭包和运行时身份，启动窗口另有安装版验收。
 
-同一未签名候选经正式归档安装入口写入隔离目录。零参数稳定前门打开实际窗口后，使用随包目录浏览 Marketplace、搜索 Context7 并查看「已安装」。隔离 Store 中没有新增 Run 或 Execution。初次实窗观察分别核对了正常菜单退出和受管卸载，并确认卸载不改变两个数据库的 SHA-256。此前的短时观察在夹具关闭所属 Job 前未能确认启动，强制收尾不计正常退出。
-
-从同一归档在新隔离目录复验，连续通过稳定前门打开商店、搜索、查看已安装、原生菜单退出、整个 Job 自然结束和受管卸载。前门返回 0，窗口、配套 Service 和所属进程树均确认结束，未请求强制结束。内外层候选均可取得排他锁，卸载后准确前缀和所属进程均无残留，两个隔离数据库均通过 SQLite 快速检查。成功一轮使用处于前台的原窗口。该结果适用于本机未签名候选及离线目录。[Marketplace 实施范围](../../../docs/plans/2026-12-02-marketplace-v1.md)
+该未签名候选在隔离目录通过归档安装和稳定前门启动，验证原生菜单退出、进程树自然结束、受管卸载以及卸载前的排他锁和 SQLite 快速检查。证据仅覆盖该历史候选的安装与退出。
 
 同一 Windows 主机在另一隔离安装使用原 Setup 替换入口，从干净源码的 `38eb928bf` 桌面专用候选切到 `d9e1bbbcc` 加 Marketplace 工作树，再用 Setup 重装旧版。两版的 Desktop Main、界面、Service 和 Agent 实现确有差异。每次切换均核对活动候选和旧管理程序目录移除，隔离 Core 文件身份和 SHA-256 保持一致。此布局的受管版本回退返回 `native_windows_previous_unavailable`。本项核验安装替换与数据保留，跨版本窗口冷读、签名和正式跨代码资格另行取得。
 
@@ -68,9 +66,9 @@ Windows 同基线本机实窗验证通过。前版 `8e3e429b3d09…` 的原配�
 
 正式 Windows 跨代码夹具仍固定前版 `4a4c0e440…` 的锁定依赖和原 Core 基线。对当前已提交输入运行原检查时，首个拒绝为 `compatible_predecessor_input_changed:bun.lock`，`0001-baseline.sql` 的闭合摘要也有差异。夹具的组合制品布局要求内嵌 CLI 和历史 `node_modules` 入口，并要求 v18／桌面私有库 DB9 的备份。实际当前桌面专用制品通过清单核验，使用 `terminal/code` 和单独安装 CLI 的产品布局。Windows 本机往返试验实际 Core 应用到 `0004-session-state-indexes`，独立桌面私有库为 DB12。该本机试验与历史固定前版资格各有明确适用范围。[正式验收夹具](../../../tests/fixtures/unified-agent/windows-native-installation.qualification.ts)
 
-含 Registry 版本列表和精确分发更新的新 Windows x64 开发候选 `b188b38704c5…` 通过资产闭包和 Electron 44.3.0／SQLite 3.53.4 自检。归档 SHA-256 为 `c80a570fa684c250691eeba0c7e2bfd9e6b1b414ff25ba893b32f4616aa7a378`。从归档安装到独立前缀后，通过稳定入口核对实际 Main 和原配对 Service，打开插件商店、搜索目录并读回空的已安装列表。原菜单正常退出，所属 Job 进程归零，受管卸载保留 Profile。该候选来自尚未提交的工作树，Windows 检查前门及 Electron 均为 `NotSigned`。[Registry 功能实窗](preview-and-plugins.md#native-插件设置)
+Windows x64 开发候选 `b188b38704c5…` 通过资产闭包和 Electron 44.3.0／SQLite 3.53.4 自检。归档 SHA-256 为 `c80a570fa684c250691eeba0c7e2bfd9e6b1b414ff25ba893b32f4616aa7a378`。从归档安装到独立前缀后，通过稳定入口核对实际 Main 和原配对 Service。原菜单正常退出，所属 Job 进程归零，受管卸载保留 Profile。该候选来自尚未提交的工作树，Windows 检查前门及 Electron 均为 `NotSigned`。
 
-包含后台安装和候选资源校验修复的 Windows x64 开发候选 `8d8abb223429…` 通过完整候选验证及 Electron 44.3.0／SQLite 3.53.4 自检。归档 SHA-256 为 `fe3fa8aa849efdccae09a3c4f88f7d1c88cf6aebf02ca40a7c47709577ed131e`。归档安装到独立前缀后，稳定入口打开插件商店，目录搜索和已安装列表读取成功。原菜单退出后，前门返回 0，原 Main 和配对 Service 通过进程句柄核对为已退出。夹具在前门退出时强制收尾了仍计为活动的 Job 成员。复核在前门退出后未能再枚举成员。剩余成员的身份、整个 Job 的自然退出及该候选的受管卸载仍待确认。Windows 签名检查显示前门和 Electron 均为 `NotSigned`。[后台安装实窗](preview-and-plugins.md#native-插件设置)
+包含后台安装和候选资源校验修复的 Windows x64 开发候选 `8d8abb223429…` 通过完整候选验证及 Electron 44.3.0／SQLite 3.53.4 自检。归档 SHA-256 为 `fe3fa8aa849efdccae09a3c4f88f7d1c88cf6aebf02ca40a7c47709577ed131e`。归档安装到独立前缀后，稳定入口正常启动。原菜单退出后，前门返回 0，原 Main 和配对 Service 通过进程句柄核对为已退出。夹具在前门退出时强制收尾了仍计为活动的 Job 成员。复核在前门退出后未能再枚举成员。剩余成员的身份、整个 Job 的自然退出及该候选的受管卸载仍待确认。Windows 签名检查显示前门和 Electron 均为 `NotSigned`。
 
 包含更新确认对照与受管安装时间记录的 Windows x64 未签名候选 `a71e1ed6f2c10…` 由 `d9e1bbbcc` 加当前工作树构建。`release:verify` 核验完整候选闭包，打包产物中的 Main、Renderer 与 Service 均核对到本轮变更。归档 SHA-256 为 `4c926a84d74324d859d0102304dcacdcb7ad9a2c577f01646a2a059013ce7640`。此次证据覆盖候选构建及完整性，已有实窗结果以各段记录的候选为准。[更新确认页](preview-and-plugins.md#native-插件设置) · [受管安装记录](../../service/README.md#agent-plugins-受管来源)
 

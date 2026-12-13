@@ -1,0 +1,385 @@
+// Isolated renderer with the real installation store. Authentication and provider replies are local fixtures.
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { pluginConnectionsFixture } from './plugin-connections.fixture';
+import { artifact, browser, server } from './prompt-browser-session.fixture';
+import type {} from './prompt-send-browser.fixture';
+
+export async function verifyPluginConnections(theme: 'light' | 'dark', width: number) {
+  const {
+    respond,
+    state,
+    operations,
+    catalogueReads,
+    installBundle,
+    close: dispose,
+  } = await pluginConnectionsFixture();
+  const page = await browser.newPage({ viewport: { width, height: 850 }, colorScheme: theme });
+  const errors: string[] = [];
+  const popups: string[] = [];
+  page.on('popup', (popup) => popups.push(popup.url()));
+  page.on('request', (request) => {
+    if (request.isNavigationRequest() && request.url().startsWith('https:'))
+      errors.push('unexpected renderer navigation');
+  });
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.setDefaultTimeout(6500);
+  await page.addInitScript((value) => localStorage.setItem('kite.desktop.theme', value), theme);
+  await page.addInitScript(() => {
+    let copied = '';
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        async writeText(value: string) {
+          copied = value;
+        },
+        async readText() {
+          return copied;
+        },
+      },
+    });
+  });
+  const screenshot = (name: string) =>
+    page.screenshot({
+      path: path.join(artifact, `plugins-${theme}-${width}-${name}.png`),
+    });
+  const byName = (name: string) => page.getByRole('button', { name, exact: true });
+  const input = page.locator('textarea.prompt-editor');
+  const dialog = page.locator('.kite-connection-dialog');
+  const close = () => dialog.getByRole('button', { name: '关闭', exact: true }).click();
+  try {
+    await page.exposeFunction('pluginBrowserRequest', respond);
+    await page.goto(new URL('?references&plugin-connections', server.url).toString());
+    await byName('Session A').click();
+    await input.fill('待整理的需求');
+    await byName('插件').click();
+    await byName('安装 Linear').waitFor();
+    assert.equal(await page.locator('.kite-marketplace-card').count(), 4);
+    await screenshot('home');
+    if (width === 640) {
+      await page.setViewportSize({ width, height: 540 });
+      await byName('安装 GitHub').focus();
+      for (let index = 0; index < 7; index++) {
+        await page.keyboard.press('Shift+Tab');
+        const covered = await page.evaluate(() => {
+          const button = document.activeElement!.getBoundingClientRect();
+          const controls = document
+            .querySelector('.kite-marketplace-controls')!
+            .getBoundingClientRect();
+          return button.top < controls.bottom - 1 || button.bottom > innerHeight + 1;
+        });
+        assert.equal(covered, false, 'focused plugin must remain outside the sticky controls');
+      }
+      await page.setViewportSize({ width, height: 850 });
+    }
+    const search = page.getByPlaceholder('搜索插件');
+    await search.fill('GitHub');
+    await byName('安装 Linear').waitFor({ state: 'detached' });
+    assert.equal(await page.locator('.kite-marketplace-card').count(), 1);
+    const tabs = page.getByRole('tablist', { name: '插件分类' });
+    assert.deepEqual(await tabs.getByRole('tab').allTextContents(), ['插件', '技能']);
+    await tabs.getByRole('tab', { name: '插件', exact: true }).press('ArrowRight');
+    await byName('查看 整理会议纪要 详情').waitFor();
+    await page.getByPlaceholder('搜索技能').fill('纪要');
+    await screenshot('skills');
+    await tabs.getByRole('tab', { name: '技能', exact: true }).press('ArrowLeft');
+    assert.equal(await page.getByPlaceholder('搜索插件').inputValue(), 'GitHub');
+    await search.fill('');
+    await byName('安装 Linear').waitFor();
+    const before = await byName('查看 Linear 详情').boundingBox();
+    await byName('查看 Linear 详情').hover();
+    assert.deepEqual(await byName('查看 Linear 详情').boundingBox(), before);
+    await byName('查看 Notion 详情').click();
+    await dialog.getByText('插件版本 0.1.0', { exact: true }).waitFor();
+    await screenshot('available');
+    const example = dialog.getByRole('button', { name: /^复制示例 / }).first();
+    const exampleBounds = await example.boundingBox();
+    await example.click();
+    await dialog.getByTitle('已复制').waitFor();
+    assert.deepEqual(await example.boundingBox(), exampleBounds);
+    assert.equal(
+      await page.evaluate(() => navigator.clipboard.readText()),
+      (await example.getAttribute('aria-label'))!.slice('复制示例 '.length),
+    );
+    assert.equal(await page.evaluate(() => window.promptSendFixture.posts.length), 0);
+    const nested = page.locator('.plugin-reading-dialog');
+    await byName('查看 Notion 的 MCP 工具').click();
+    await nested.getByText('notion-search', { exact: true }).waitFor();
+    await nested.getByText('可写', { exact: false }).first().waitFor();
+    assert.deepEqual(catalogueReads, []);
+    await screenshot('tool-samples');
+    await page.keyboard.press('Escape');
+    await nested.waitFor({ state: 'detached' });
+    await dialog.waitFor();
+    await page.waitForFunction(
+      () => document.activeElement?.getAttribute('aria-label') === '查看 Notion 的 MCP 工具',
+    );
+    await close();
+    await byName('安装 Linear').click();
+    await dialog.getByRole('button', { name: '连接 Linear' }).waitFor();
+    await dialog.getByText('插件版本 0.1.0', { exact: true }).waitFor();
+    assert.deepEqual(operations, []);
+    await screenshot('installed');
+    await close();
+    await byName('安装 GitHub').click();
+    const field = dialog.getByLabel('个人访问令牌');
+    await field.waitFor();
+    await screenshot('github');
+    await field.fill('fixture-token');
+    assert.equal(await field.getAttribute('type'), 'password');
+    await byName('保存令牌').click();
+    await dialog.getByRole('button', { name: '连接 GitHub' }).waitFor();
+    assert.ok(!(await dialog.innerText()).includes('fixture-token'));
+    await byName('清除令牌').click();
+    await byName('确认清除').click();
+    await field.waitFor();
+    assert.equal(await field.inputValue(), '');
+    assert.deepEqual(operations, []);
+    await close();
+    await byName('已安装').click();
+    await byName('管理插件 Linear').waitFor();
+    assert.equal(await page.getByRole('alert').count(), 0);
+    assert.deepEqual(await page.locator('.plugin-settings [role=tab]').allTextContents(), [
+      '插件',
+      '技能',
+    ]);
+    await screenshot('settings');
+    await byName('管理插件 Linear').click();
+    await byName('连接 Linear').waitFor();
+    await page.getByText('插件版本 0.1.0', { exact: true }).waitFor();
+    await byName('检查更新').click();
+    await page.getByText('已是当前 Kite 内置的最新插件版本。').waitFor();
+    assert.equal(await page.getByText(/未记录更新来源/).count(), 0);
+    await screenshot('settings-detail');
+    const panel = page.locator('.settings-editor-panel');
+    const samples = panel.locator('.plugin-examples');
+    assert.deepEqual(
+      await samples.evaluate((root) => {
+        const group = root.getBoundingClientRect();
+        return Array.from(root.querySelectorAll('button'), (node) => {
+          const rect = node.getBoundingClientRect();
+          return (
+            rect.top >= group.top &&
+            rect.bottom <= group.bottom &&
+            rect.width > 0 &&
+            rect.height > 0
+          );
+        });
+      }),
+      [true, true, true],
+    );
+    const settingsTools = byName('查看 Linear 的 MCP 工具');
+    await settingsTools.click();
+    await nested.getByText('list_issues', { exact: true }).waitFor();
+    // Escape during the opening frame must not back out of the parent editor.
+    await page.keyboard.press('Escape');
+    await nested.waitFor({ state: 'detached' });
+    await page.waitForFunction(
+      () => document.activeElement?.getAttribute('aria-label') === '查看 Linear 的 MCP 工具',
+    );
+    await panel.getByText('插件版本 0.1.0', { exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await byName('管理插件 Linear').waitFor();
+    await page.keyboard.press('Escape');
+    await byName('Session A').click();
+    assert.equal(await input.inputValue(), '待整理的需求');
+    const draft = '待整理的需求 @Linear';
+    await input.fill(draft);
+    const candidate = page.getByRole('option', { name: '连接 Linear' });
+    await candidate.waitFor();
+    await screenshot('mentions');
+    await page.evaluate(() => {
+      const trace: string[] = [];
+      const observe = () => {
+        const element = document.querySelector('.kite-connection-dialog');
+        const input = document.querySelector<HTMLTextAreaElement>('textarea.prompt-editor');
+        const frame = JSON.stringify([
+          element?.querySelectorAll('[role=alert]').length ?? 0,
+          element?.querySelectorAll('.kite-app-controls').length ?? 0,
+          input?.value,
+        ]);
+        if (trace.at(-1) !== frame) trace.push(frame);
+        if (!element && trace.length > 1) return;
+        requestAnimationFrame(observe);
+      };
+      Object.assign(window, { pluginFrames: trace });
+      requestAnimationFrame(observe);
+    });
+    await input.press('Enter');
+    await dialog.getByRole('button', { name: '连接 Linear' }).waitFor();
+    await page.waitForFunction(() =>
+      Reflect.get(window, 'pluginFrames')?.some((entry: string) => JSON.parse(entry)[1] === 1),
+    );
+    await close();
+    await page.waitForFunction(() => document.activeElement?.matches('textarea.prompt-editor'));
+    assert.equal(await input.inputValue(), draft);
+    const frames = await page.evaluate(() => Reflect.get(window, 'pluginFrames') as string[]);
+    for (const frame of frames) {
+      const [alerts, panels, text] = JSON.parse(frame);
+      assert.ok(alerts === 0 && panels <= 1 && text === draft, frame);
+    }
+    await input.fill('待整理的需求 ');
+    await input.fill(draft);
+    await candidate.click();
+    await dialog.getByRole('button', { name: '连接 Linear' }).click();
+    await byName('在外部浏览器授权').waitFor();
+    await dialog.getByText(/打开系统默认浏览器/).waitFor();
+    await screenshot('consent');
+    await byName('在外部浏览器授权').click();
+    await byName('取消授权').waitFor();
+    await screenshot('pending');
+    await byName('取消授权').click();
+    await dialog.getByText('操作已取消。').waitFor();
+    assert.deepEqual(operations, ['connect', 'login', 'cancel']);
+    await byName('在外部浏览器授权').click();
+    await byName('取消授权').waitFor();
+    state.loginComplete = true;
+    await dialog.getByText('已连接 Linear').waitFor();
+    assert.deepEqual(operations, ['connect', 'login', 'cancel', 'login', 'connect']);
+    await screenshot('connected');
+    assert.equal(await input.inputValue(), draft);
+    await dialog.getByRole('button', { name: '引用到对话' }).click();
+    await page.locator('.prompt-editor-ink span', { hasText: '@Linear' }).waitFor();
+    assert.equal(await input.inputValue(), `${draft} `);
+    await screenshot('referenced');
+    assert.equal(await page.evaluate(() => window.promptSendFixture.posts.length), 0);
+    installBundle();
+    await byName('插件').click();
+    await byName('查看 team-notes 详情').click();
+    await byName('查看技能 meeting-notes').waitFor();
+    await screenshot('package-skills');
+    await byName('查看技能 meeting-notes').click();
+    await nested.getByText('整理步骤', { exact: true }).waitFor();
+    assert.equal((await nested.innerText()).includes('description:'), false);
+    await screenshot('package-skill-body');
+    await byName('关闭详情').click();
+    await nested.waitFor({ state: 'detached' });
+    await close();
+    await page.waitForFunction(
+      () => document.activeElement?.getAttribute('aria-label') === '查看 team-notes 详情',
+    );
+    await byName('查看 Linear 详情').click();
+    await byName('查看服务技能').waitFor();
+    assert.deepEqual(catalogueReads, ['tools']);
+    const scroller = dialog.locator('.plugin-detail-body');
+    const inspect = byName('查看 Linear 的 MCP 工具');
+    await inspect.scrollIntoViewIfNeeded();
+    const scrollTop = await scroller.evaluate((node) => node.scrollTop);
+    await inspect.click();
+    await nested.getByText('list_issues', { exact: true }).waitFor();
+    await screenshot('tools');
+    await nested.getByText('未标注', { exact: false }).first().waitFor();
+    await byName('加载更多工具').click();
+    await nested.getByText('last_page_tool', { exact: true }).waitFor();
+    await nested.getByRole('searchbox').fill('上一页');
+    assert.equal(await nested.locator('dt').count(), 1);
+    await page.keyboard.press('Escape');
+    await nested.waitFor({ state: 'detached' });
+    assert.equal(await scroller.evaluate((node) => node.scrollTop), scrollTop);
+    await byName('查看服务技能').click();
+    await byName('查看技能 plan-my-day').waitFor();
+    await byName('查看技能 plan-my-day').scrollIntoViewIfNeeded();
+    await screenshot('mcp-skills');
+    await byName('查看技能 plan-my-day').click();
+    await byName('读取技能正文').waitFor();
+    assert.deepEqual(catalogueReads, ['tools', 'tools', 'skills']);
+    await byName('读取技能正文').click();
+    await nested.getByText('按优先级整理', { exact: true }).waitFor();
+    await screenshot('mcp-skill-body');
+    await byName('关闭详情').click();
+    await nested.waitFor({ state: 'detached' });
+    await byName('查看技能 project-review，动态').click();
+    await byName('读取技能正文').click();
+    await nested.getByText('动态正文，服务未提供固定摘要。').waitFor();
+    await byName('关闭详情').click();
+    await nested.waitFor({ state: 'detached' });
+    assert.deepEqual(catalogueReads, ['tools', 'tools', 'skills', 'skill', 'skill']);
+    state.replaceCatalogue = true;
+    await byName('刷新技能').click();
+    await dialog.getByText('服务技能读取失败，请检查连接后重试。').waitFor();
+    assert.equal(await byName('查看技能 plan-my-day').count(), 0);
+    await byName('重试').click();
+    await byName('查看技能 plan-my-day').waitFor();
+    assert.deepEqual(catalogueReads.slice(-3), ['skills', 'tools', 'skills']);
+    await close();
+    state.away = true;
+    const beforeReconnect = operations.slice();
+    await byName('查看 Linear 详情').click();
+    await dialog.getByText('已授权 Linear').waitFor();
+    await dialog.getByText(/当前会话没有可用的工具清单/).waitFor();
+    assert.deepEqual(operations, beforeReconnect);
+    await screenshot('other-session');
+    await byName('在当前会话连接').click();
+    await dialog.getByText('已连接 Linear').waitFor();
+    await byName('查看服务技能').waitFor();
+    assert.deepEqual(operations, [...beforeReconnect, 'connect']);
+    assert.deepEqual(catalogueReads.slice(-2), ['tools', 'tools']);
+    await close();
+    await byName('查看 Notion 详情').click();
+    await byName('安装插件').click();
+    state.loginComplete = false;
+    await dialog.getByRole('button', { name: '连接 Notion' }).click();
+    await byName('在外部浏览器授权').click();
+    await byName('取消授权').waitFor();
+    const started = operations.slice();
+    await close();
+    await byName('查看 Notion 详情').click();
+    await byName('取消授权').waitFor();
+    state.loginComplete = true;
+    await dialog.getByRole('button', { name: '连接 Notion' }).waitFor();
+    assert.deepEqual(operations, started);
+    await dialog.getByRole('button', { name: '连接 Notion' }).click();
+    await dialog.getByText('已连接 Notion').waitFor();
+    state.supportsRevocation = false;
+    await byName('撤销授权').click();
+    await byName('确认撤销').click();
+    await dialog.getByText(/服务不支持远程撤销/).waitFor();
+    await dialog.getByText('已连接 Notion').waitFor();
+    await byName('清除本机授权').click();
+    await byName('确认清除').click();
+    await byName('在外部浏览器授权').waitFor();
+    assert.deepEqual(operations.slice(-3), ['connect', 'revoke', 'clear']);
+    await close();
+    state.loginComplete = false;
+    state.launchFailed = true;
+    await byName('安装 飞书').click();
+    await dialog.getByRole('button', { name: '连接 飞书' }).click();
+    await byName('在外部浏览器授权').click();
+    await dialog.getByRole('alert').filter({ hasText: '无法打开外部浏览器' }).waitFor();
+    assert.equal(await dialog.getByRole('alert').count(), 1);
+    assert.deepEqual(operations.slice(-2), ['connect', 'login']);
+    await screenshot('external-unavailable');
+    state.launchFailed = false;
+    state.loginUnknown = true;
+    await byName('在外部浏览器授权').click();
+    await byName('核对原操作').waitFor();
+    const unknown = operations.slice();
+    const observed = state.lookups;
+    await close();
+    await byName('查看 飞书 详情').click();
+    await byName('核对原操作').waitFor();
+    // Main reconciles the durable receipt once on open. The dialog must not poll an unknown result.
+    assert.equal(state.lookups, observed + 1);
+    assert.equal(await dialog.getByText(/暂时无法确认结果/).count(), 1);
+    await byName('核对原操作').click();
+    await page.waitForFunction(
+      () => document.querySelector('.kite-app-controls')?.getAttribute('aria-busy') === 'false',
+    );
+    assert.equal(state.lookups, observed + 2);
+    assert.deepEqual(operations, unknown);
+    assert.equal(await page.evaluate(() => window.promptSendFixture.posts.length), 0);
+    assert.deepEqual(popups, []);
+    assert.deepEqual(errors, []);
+    console.log(JSON.stringify({ theme, width, operations, errors }));
+  } catch (error) {
+    await screenshot('error');
+    console.error(
+      'focused',
+      await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 180)),
+    );
+    console.error((await page.locator('body').innerText()).slice(-900), errors, operations);
+    throw error;
+  } finally {
+    await page.close();
+    await dispose();
+  }
+}

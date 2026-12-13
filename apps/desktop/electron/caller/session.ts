@@ -671,7 +671,6 @@ export async function close(this: NativeCaller) {
   this.closed = true;
   this.sessions.close();
   const skillMutation = this.skillMutation;
-  skillMutation?.abort.abort();
   this.detach();
   const stopped = Promise.all([
     this.processes.close(),
@@ -688,7 +687,7 @@ export async function close(this: NativeCaller) {
     await this.disposeNetwork();
     await this.inputQueue.close();
     await this.settingsMutations.tail;
-    if (skillMutation) await Promise.allSettled([skillMutation.promise]);
+    if (skillMutation) await Promise.allSettled([skillMutation]);
     await Promise.allSettled(this.creating.values());
     await this.conversation.close();
     this.input.disposeObserver();

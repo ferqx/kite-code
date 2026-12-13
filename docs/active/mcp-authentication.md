@@ -58,6 +58,9 @@ Remove 对准确 owned 域先检查后端可用性，声明发布后才本地清
 全局用户 Remove 沿同一原则清理准确 user owned 域，与真实 Run 共用认证串行锁；原 HostMutation 的 `configuration:published` 与操作 `outcome_unknown` 分别保留文件成功和凭据清理未确认事实。旧 ID 只查询原结果，不重做清理；具体用户选择与合成回归归 [Service owner](../../apps/service/README.md#http-oauth-与原认证结果)。
 
 共享 TUI 的 HTTP Source 详情提供 Authentication；四动作先 Review，再独立 Enter Confirm。只显示安全状态和原 IDs，成功提示另行申请重连。原申请复用 `ui/caller-intents.json`，冷列表和选择零 GET，明确 Check 才查原 Caller 与有限结果；未知先核原申请，不重 POST。关闭、Esc、Ctrl+C 和切 Session 仅结束 Reader，取消业务需准确原 execution.cancel 独立申请。
+桌面内置应用的连接受所选 Store、工作区、会话、安装和服务身份约束。飞书、Linear、Notion 通过受管 HTTPS 服务的授权要求启动 OAuth，用户主动选择「在外部浏览器授权」后才能发起登录。配对服务通过[系统启动器](../../apps/service/src/mcp-oauth-browser.ts)调用默认外部浏览器。授权 URL 不经过 Renderer 或内置网页，启动失败不会回退到内置浏览器。回调、取消和超时由原 OAuth 会话核对。GitHub 的 Bearer 由 Host 凭据库按准确的受管服务解析，输入仅用于受信写入，列表与详情不回显。清除本机令牌不撤销提供方的令牌。
+
+原生弹层打开时可只读核对已保存的原操作。仅对确认在途的操作继续查询，不重发连接、登录、清除或撤销请求。结果未知保留原操作和手动核对入口。取消须绑定同一已知执行。远端撤销不受支持与撤销成功分开显示，保留用户明确清除本机授权的选择。只有当前会话就绪检查通过才可引用。见[桌面连接](../../apps/desktop/docs/preview-and-plugins.md#native-插件设置)。
 
 Native MCP 设置通过有限 Main manager封存完整非秘密原申请；四Auth先Review/Confirm再走独立普通Job Ask，原结果沿正式Query核C/E/binding，连接另行申请。冷列表零GET/POST、明确Check只查原ID；未知在当前Store阻止另一次写入。Native来源发表已确认但cleanup失败/未知时保原声明证据和总体unknown。[Desktop owner](../../apps/desktop/docs/planning-and-settings.md#native-mcp-完整设置)负责实际窗口资格，DB7/manifest15原字节备份恢复由独立maintenance codec验证。
 

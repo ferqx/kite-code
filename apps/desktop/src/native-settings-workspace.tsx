@@ -12,9 +12,14 @@ import type { NativeSettingsEditorControl, NativeSettingsRequestPort } from './n
 import { useNativeErrorFeedback } from './native-error-feedback';
 import { NativeGeneralSettings } from './native-general-settings';
 import { NativeToast } from './native-message';
+import { NativePluginConnectionDialog } from './native-plugin-connections';
 import { NativePluginsSettings } from './native-plugins-settings';
 import { NativeProviderModelSettings } from './native-provider-model-settings';
-import type { NativeSettingsPluginSession, NativeSettingsState } from './native-settings-bridge';
+import {
+  isNativePluginDialog,
+  type NativeSettingsPluginSession,
+  type NativeSettingsState,
+} from './native-settings-bridge';
 import { NativeSettingsHeading } from './native-settings-heading';
 import { NativeSettingsLayout, type NativeSettingsPage } from './native-settings-layout';
 import type { ThemePreference } from './native-theme';
@@ -62,17 +67,7 @@ function ThemePreview({ theme }: { theme: ThemePreference }) {
   );
 }
 
-export function NativeSettingsWorkspace({
-  bridge,
-  state,
-  onClose,
-  onReturnToSession,
-  onBrowsePlugins,
-  onEditorChange,
-  onThemeChange,
-  onSaved,
-  retentionKey,
-}: {
+type SettingsProps = {
   bridge: NativeSettingsRequestPort;
   state: NativeSettingsState;
   onClose(): void;
@@ -82,7 +77,58 @@ export function NativeSettingsWorkspace({
   onThemeChange(theme: ThemePreference): void;
   onSaved(): void;
   retentionKey?: object;
-}) {
+  onUsePlugin?(scope: NativeSettingsPluginSession): void;
+};
+
+export function NativeSettingsWorkspace(props: SettingsProps) {
+  const { state } = props;
+  const route = state.pluginRoute;
+  const [manage, setManage] = useState<string>();
+  const original = useRef(route?.target).current;
+  const dismissed =
+    !manage &&
+    isNativePluginDialog(original) &&
+    (route?.target.kind !== original.kind || route.target.id !== original.id);
+  const close = props.onClose;
+  useLayoutEffect(() => {
+    if (dismissed) close();
+  }, [dismissed, close]);
+  if (dismissed) return null;
+  if (route && isNativePluginDialog(route.target)) {
+    if (!manage)
+      return (
+        <NativePluginConnectionDialog
+          key={route.target.id}
+          target={route.target}
+          bridge={props.bridge}
+          scope={state}
+          onClose={props.onClose}
+          onUse={props.onUsePlugin}
+          onReturnToSession={props.onReturnToSession}
+          onManage={setManage}
+        />
+      );
+    return (
+      <SettingsWorkspace
+        {...props}
+        state={{ ...state, pluginRoute: { ...route, target: { kind: 'plugin', id: manage } } }}
+      />
+    );
+  }
+  return <SettingsWorkspace {...props} />;
+}
+
+function SettingsWorkspace({
+  bridge,
+  state,
+  onClose,
+  onReturnToSession,
+  onBrowsePlugins,
+  onEditorChange,
+  onThemeChange,
+  onSaved,
+  retentionKey,
+}: SettingsProps) {
   const [page, setPage] = useState<NativeSettingsPage>(() =>
     state.pluginRoute ? 'plugins' : 'general',
   );
