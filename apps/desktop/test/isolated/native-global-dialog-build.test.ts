@@ -42,10 +42,12 @@ test('native builds retain fixed renderer entries while development uses only Vi
     ]) {
       const output = join(temporary, development ? 'development' : 'ordinary');
       await buildNativeDesktop(assets, output, { development });
+      const main = readFileSync(join(output, 'main.cjs'), 'utf8');
+      // The UMD factory leaves relative requires that cannot resolve beside main.cjs.
+      expect(main.includes('jsonc-parser/lib/umd')).toBeFalse();
       const addressAddon = join(output, 'macos-address-popup.node');
       expect(existsSync(addressAddon)).toBe(process.platform === 'darwin');
       if (process.platform === 'darwin') {
-        const main = readFileSync(join(output, 'main.cjs'), 'utf8');
         expect(main).toContain(hash(addressAddon));
         expect(existsSync(join(output, 'macos-address-popup.LICENSE'))).toBe(true);
         const menu = JSON.parse(icons.__KITE_DESKTOP_MACOS_MENU_ICONS__!) as Record<

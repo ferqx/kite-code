@@ -37,7 +37,7 @@ export interface ServiceOptions {
   registryMcpCredential?: RegistryMcpCredentialPort;
   pluginCatalogue?: import('../../plugin-catalogue').PluginCataloguePort;
   pluginAuthorization?: ReturnType<
-    typeof import('../../plugin-authorization').createPluginAuthorization
+    typeof import('../../plugin-authorization-handler').createPluginAuthorization
   >;
   registryPackageConfiguration?: RegistryPackageConfigurationPort;
   registryPython?: RegistryPythonPort;

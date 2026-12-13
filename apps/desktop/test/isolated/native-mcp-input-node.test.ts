@@ -3,18 +3,21 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 
-test('bundled Native MCP validation and plugin catalogue run in actual Node without source modules or loose UMD requires', async () => {
+test('bundled Native MCP validation, plugin catalogue and paired client load in Node without loose UMD requires', async () => {
   const root = temporaryDirectory('kite-native-mcp-input-node-');
   try {
     const entry = join(root, 'entry.ts');
     const parser = resolve(import.meta.dir, '../../electron/mcp-input.ts');
     const plugins = resolve(import.meta.dir, '../../../service/src/agent-plugins.ts');
+    const paired = resolve(import.meta.dir, '../../../service/src/paired.ts');
     writeFileSync(
       entry,
       `
       import assert from 'node:assert/strict';
       import {parseNativeUserMcpOperation} from ${JSON.stringify(parser)};
       import {createAgentPluginStore} from ${JSON.stringify(plugins)};
+      import {launchPairedService} from ${JSON.stringify(paired)};
+      assert.equal(typeof launchPairedService,'function');
       const operation = {kind:'add',name:'memory',entry:{type:'stdio',command:'npx',args:['-y','@modelcontextprotocol/server-memory']}};
       assert.deepEqual(parseNativeUserMcpOperation(operation), operation);
       assert.throws(()=>parseNativeUserMcpOperation({...operation,entry:{type:'http',url:'invalid'}}));

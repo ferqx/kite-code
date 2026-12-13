@@ -138,7 +138,9 @@ Windows 隔离实窗以配对 Service 验证插件总开关、手动 MCP、包�
 
 Main 的 [settings 私有请求](../src/plugin-bridge.ts)在读取插件内容时只接受 `settings.plugins.skill.document` 和受限的 `settings.plugins.mcp.tools`、`settings.plugins.mcp.skills`、`settings.plugins.mcp.skill` 读取参数。插件版本与启用状态由 Main 重新核验。服务端读取只发到[配对端口](../../service/src/plugin-catalogue.ts)，客户端不能指定资源 URI、磁盘路径或授权标头。[桥接回归](../test/isolated/native-plugin-connections.test.ts)
 
-内置应用按当前配置管理账号。卡片或详情确认安装飞书、Linear、Notion，或用户点击「连接」时，详情可消费一次绑定该版本的授权意图。没有打开项目或会话也可发起登录。Main 核对当前 Store、已安装版本及启用状态，消费一次账号状态读取回执，再由[配对服务](../../service/src/plugin-authorization.ts)通过[系统启动器](../../service/src/mcp-oauth-browser.ts)打开默认外部浏览器。授权 URL 不经过 Kite 网页面板。GitHub 的个人访问令牌也由同一全局账号入口管理，保存后不回显。
+内置应用按当前配置管理账号。卡片或详情确认安装飞书、Linear、Notion，或用户点击「连接」时，详情可消费一次绑定该版本的授权意图。没有打开项目或会话也可发起登录。Main 核对当前 Store、已安装版本及启用状态，消费一次账号状态读取回执，再由[配对服务](../../service/src/plugin-authorization-handler.ts)通过[系统启动器](../../service/src/mcp-oauth-browser.ts)打开默认外部浏览器。授权 URL 不经过 Kite 网页面板。GitHub 的个人访问令牌也由同一全局账号入口管理，保存后不回显。
+
+Main 的[配对客户端](../../service/src/paired.ts)只导入[账号接口定义](../../service/src/plugin-authorization.ts)。授权处理器和配置解析留在 Service，避免 `jsonc-parser` 的 UMD 相对引用进入 `main.cjs`。[Node 加载回归](../test/isolated/native-mcp-input-node.test.ts)将配对客户端和插件目录一起打包运行，[桌面构建回归](../test/isolated/native-global-dialog-build.test.ts)检查开发和普通构建的主进程产物。
 
 [插件操作](../src/native-plugin-actions.ts)分开读取账号状态和当前会话的连接状态。安装和账号操作不传工作区或会话标识。账号读取失败后刷新只重读状态。没有会话或无法核实项目就绪状态时，授权结果仍可查看和清除。有合适的会话且原详情仍打开时，授权成功后可以继续申请连接。已有待处理的连接申请时保留原申请，不代为批准或再次提交。关闭再打开只核对原操作。结果未知时保留手动核对入口。远端不支持撤销时保留本机授权，可另选清除。
 

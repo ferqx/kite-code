@@ -35,7 +35,7 @@ import { openMcpOAuthBrowser } from '../mcp-oauth-browser';
 import { createMcpOAuthSession, McpOAuthSessionError } from '../mcp-oauth-session';
 import { createMcpSourceEntryMutations } from '../mcp-source-entry-mutations';
 import { createMcpSourceResultQuery } from '../mcp-source-result';
-import { createPluginAuthorization } from '../plugin-authorization';
+import { createPluginAuthorization } from '../plugin-authorization-handler';
 import type { createResolver } from './create-resolver';
 import type { createSelection } from './create-selection';
 import type { createSourceContext } from './create-source-context';

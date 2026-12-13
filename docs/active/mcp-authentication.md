@@ -58,7 +58,7 @@ Remove 对准确 owned 域先检查后端可用性，声明发布后才本地清
 全局用户 Remove 沿同一原则清理准确 user owned 域，与真实 Run 共用认证串行锁；原 HostMutation 的 `configuration:published` 与操作 `outcome_unknown` 分别保留文件成功和凭据清理未确认事实。旧 ID 只查询原结果，不重做清理；具体用户选择与合成回归归 [Service owner](../../apps/service/README.md#http-oauth-与原认证结果)。
 
 共享 TUI 的 HTTP Source 详情提供 Authentication；四动作先 Review，再独立 Enter Confirm。只显示安全状态和原 IDs，成功提示另行申请重连。原申请复用 `ui/caller-intents.json`，冷列表和选择零 GET，明确 Check 才查原 Caller 与有限结果；未知先核原申请，不重 POST。关闭、Esc、Ctrl+C 和切 Session 仅结束 Reader，取消业务需准确原 execution.cancel 独立申请。
-桌面内置应用的账号授权在当前 Profile 和 Store 内全局生效。安装飞书、Linear 或 Notion 或明确选择登录后，[桌面配对服务](../../apps/service/src/plugin-authorization.ts)核对内置身份、安装实例、版本、服务和 HTTPS 端点，调用[系统默认浏览器](../../apps/service/src/mcp-oauth-browser.ts)。账号入口无需工作区、会话、连接 Job 或 401，不能传入地址、调用工具或批准会话请求。授权 URL 不进入 Renderer，打开失败时不回退到内置网页。GitHub 使用同一安装的 Registry Bearer，只有保存动作接收令牌，读取不回显。
+桌面内置应用的账号授权在当前 Profile 和 Store 内全局生效。安装飞书、Linear 或 Notion 或明确选择登录后，[桌面配对服务](../../apps/service/src/plugin-authorization-handler.ts)核对内置身份、安装实例、版本、服务和 HTTPS 端点，调用[系统默认浏览器](../../apps/service/src/mcp-oauth-browser.ts)。账号入口无需工作区、会话、连接 Job 或 401，不能传入地址、调用工具或批准会话请求。授权 URL 不进入 Renderer，打开失败时不回退到内置网页。GitHub 使用同一安装的 Registry Bearer，只有保存动作接收令牌，读取不回显。
 
 [内置账号凭据](../../apps/service/src/plugin-accounts.ts)跨工作区使用同一串行锁和凭据所有者。工作区旧 OAuth 记录不自动共享。兼容版本保留安装实例，停用、版本变化和重装会使在途回调失效。重装不能读取上次安装的凭据。取消绑定原安装和操作标识。服务关闭时停止等待。清除或撤销针对全部项目共用的账号，撤销不受支持时保留本机授权。普通 MCP 认证 Action 仍按原资格和审批执行。
 

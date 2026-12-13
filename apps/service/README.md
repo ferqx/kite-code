@@ -1413,7 +1413,7 @@ Responses Run 的普通搜索使用已选的用户提供商连接，Codex 沿用
 
 [桌面展示清单](../desktop/src/plugin-apps.ts)为飞书、Linear、Notion、GitHub 提供稳定 ID 和界面文案。[发布清单](src/plugin-app-releases.ts)按同一 ID 追加不可改写的连接声明。[受信解析](src/agent-marketplace-apps.ts)只从本机声明重建 HTTPS 候选。每个应用从 `0.1.0` 起步，清单必须保留这一版。版本号由三段非负整数组成，按主版本、次版本、补丁版本的数值依次比较。重复 ID、重复版本、前导零和非稳定版本均不接受。前三项使用 OAuth，GitHub 只接受凭据库提供的 Bearer。应用版本标识 Kite 的连接声明，不代表远端软件版本。清单展示和安装登记都在本机完成。用户确认安装后，即使没有项目或会话，桌面端也可以发起浏览器授权。
 
-[内置应用账号](src/plugin-authorization.ts)仅供桌面配对服务使用。私有 POST 拒绝网页 Origin、查询参数、工作区、会话和外部地址。Main 固定 Store、插件、版本、安装代次和服务，写入需要当前观察。服务通过[注册记录](src/plugin-store/create-store.ts)复验内置身份、启用状态和准确端点。只有 GitHub 保存令牌时允许输入 Bearer 内容。回执不含凭据或授权地址。
+[内置应用账号接口](src/plugin-authorization.ts)仅供桌面配对服务使用。桌面 Main 与 Service 共享路径、请求和响应定义。仅 Service 加载[授权处理器](src/plugin-authorization-handler.ts)及其凭据和配置依赖。私有 POST 拒绝网页 Origin、查询参数、工作区、会话和外部地址。Main 固定 Store、插件、版本、安装代次和服务，写入需要当前观察。服务通过[注册记录](src/plugin-store/create-store.ts)复验内置身份、启用状态和准确端点。只有 GitHub 保存令牌时允许输入 Bearer 内容。回执不含凭据或授权地址。
 
 [账号凭据](src/plugin-accounts.ts)按 Profile、Store、插件安装实例、服务和固定端点隔离。OAuth 与各项目实际使用时共用凭据锁，GitHub 沿用原 Registry 凭据库。旧工作区 OAuth 凭据不自动提升为共享授权。同一激活代次只接受一次在途操作，查回和取消核对原操作标识。服务关闭时停止等待，回调换码和保存前复验安装代次。范围不符、组件停用或卸载重装均不能接收旧授权。
 
