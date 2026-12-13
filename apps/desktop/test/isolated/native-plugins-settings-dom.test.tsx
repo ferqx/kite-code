@@ -8,6 +8,7 @@ import {
   managedServer,
   mcpFacts,
   plugin,
+  pluginActions,
   press,
   remotePlugin,
   repo,
@@ -116,14 +117,12 @@ test('managed MCP rejects a mismatched source and stale Session; only queries th
 test('reopening managed MCP details shows verified history without hiding an unresolved original', () => {
   let unresolved = false;
   return settingsFixture(
-    async ({ render, send, button, doc }) => {
+    async ({ render, back, send, button, doc }) => {
       await render('workspace-a', 'session-a');
       await press(button('插件'));
       await press(settingsTab(doc, '插件'));
-      const editor = doc.querySelector('.settings-editor-panel')!;
+      const editor = doc.querySelector('.plugin-page-editor')!;
       const open = () => press(button('管理 Docs（来自 modern-web-guidance）'));
-      const back = () =>
-        press(doc.querySelector<HTMLButtonElement>('.native-settings-back[data-back-to="list"]')!);
       await open();
       expect(editor.textContent).toContain('此会话的连接请求已完成。');
       expect(editor.textContent).not.toContain('已连接');
@@ -200,7 +199,7 @@ test('same-name markets expose their exact origin without changing standalone en
         sessionId: 'session-a',
       });
       expect(button('连接 MCP')).toBeDefined();
-      const editor = doc.querySelector('.settings-editor-panel')!;
+      const editor = doc.querySelector('.plugin-page-editor')!;
       expect(editor.textContent).toContain('example-fork/modern-web-guidance');
       expect(send.some(({ method }) => method === 'settings.plugins.mcp.submit')).toBe(false);
       await press(button('技能'));
@@ -210,17 +209,17 @@ test('same-name markets expose their exact origin without changing standalone en
         )?.textContent,
       ).toContain('example-fork/modern-web-guidance');
       await press(settingsTab(doc, '插件'));
-      expect(button('管理插件 Distinct')?.textContent).not.toContain('example-org/distinct');
-      await press(button('管理插件 modern-web-guidance · GoogleChrome/modern-web-guidance'));
+      expect(button('管理 Distinct')?.textContent).not.toContain('example-org/distinct');
+      await press(button('管理 modern-web-guidance · GoogleChrome/modern-web-guidance'));
       expect(editor.textContent).toContain('GoogleChrome/modern-web-guidance');
-      await press(button('移除插件'));
+      await pluginActions(doc, '移除插件');
       expect(send.at(-1)).toMatchObject({
         method: 'settings.plugins.remove',
         pluginId: 'package',
         keepData: false,
       });
-      expect(button('管理插件 modern-web-guidance')).toBeDefined();
-      expect(button('管理插件 Distinct')).toBeDefined();
+      expect(button('管理 modern-web-guidance')).toBeDefined();
+      expect(button('管理 Distinct')).toBeDefined();
       await press(settingsTab(doc, '插件'));
       expect(button('管理 Docs')).toBeDefined();
       await press(button('管理 Docs（来自 modern-web-guidance）'));
@@ -280,16 +279,16 @@ test('market checks explicitly, previews without writing, and publishes only on 
     async ({ render, button, doc, send }) => {
       await render('workspace');
       await press(button('插件'));
-      await act(async () => button(`管理插件 ${plugin.manifest.name}`).click());
-      const footer = doc.querySelector('.settings-editor-panel .right-sidebar-editor-footer')!;
-      const checkUpdate = button('检查更新');
+      await act(async () => button(`管理 ${plugin.manifest.name}`).click());
+      const entry = doc.querySelector('.plugin-entry')!;
+      const checkUpdate = button('更多操作');
       checkUpdate.focus();
-      expect(footer.contains(checkUpdate)).toBe(true);
+      expect(entry.querySelector('header')!.contains(checkUpdate)).toBe(true);
       expect(send.some((request) => request.method === 'settings.plugins.checkUpdate')).toBe(false);
-      await act(async () => button('检查更新').click());
+      await pluginActions(doc, '检查更新');
       expect(doc.querySelector('[role="status"]')?.textContent).toBe('已是当前来源的最新版本。');
       changed = true;
-      await act(async () => button('检查更新').click());
+      await pluginActions(doc, '检查更新');
       expect(doc.querySelector('.plugin-settings-form')?.textContent).toContain('2.0.0');
       expect(doc.querySelector('.plugin-settings-form')?.textContent).toContain(
         `${inspection.revision.slice(0, 8)} → ${next.revision.slice(0, 8)}`,
@@ -299,12 +298,12 @@ test('market checks explicitly, previews without writing, and publishes only on 
       expect(doc.querySelector('[aria-label="MCP 变更"]')?.textContent).toContain(
         'switching-service · 远程连接改为本地进程，连接后以本机账户运行',
       );
-      expect(button('确认更新', footer)).toBe(checkUpdate);
-      expect(doc.activeElement).toBe(checkUpdate);
+      expect(button('确认更新', entry)).toBeDefined();
+      expect(doc.activeElement === button('取消', entry)).toBe(true);
       expect(send.filter((request) => request.method === 'settings.plugins.update')).toBeEmpty();
       await act(async () => button('取消').click());
       expect(button('确认更新')).toBeUndefined();
-      await act(async () => button('检查更新').click());
+      await pluginActions(doc, '检查更新');
       await act(async () => button('确认更新').click());
       expect(send.at(-1)).toMatchObject({
         method: 'settings.plugins.update',
@@ -335,25 +334,25 @@ test('market checks explicitly, previews without writing, and publishes only on 
   );
 });
 
-test('a pending market update keeps the preview and offers only recovery in the footer', async () => {
+test('a pending market update keeps the preview and offers only recovery on the page', async () => {
   const next = { ...plugin, revision: 'b'.repeat(40) };
   let complete = false;
   await settingsFixture(
     async ({ render, button, doc, send }) => {
       await render('workspace');
       await press(button('插件'));
-      await press(button(`管理插件 ${plugin.manifest.name}`));
-      const footer = doc.querySelector('.settings-editor-panel .right-sidebar-editor-footer')!;
-      await press(button('检查更新', footer));
-      await press(button('确认更新', footer));
-      expect(footer.querySelector('[role="alert"]')?.textContent).toContain('原注册仍在进行');
+      await press(button(`管理 ${plugin.manifest.name}`));
+      const entry = doc.querySelector('.plugin-entry')!;
+      await pluginActions(doc, '检查更新');
+      await press(button('确认更新', entry));
+      expect(entry.querySelector('[role="alert"]')?.textContent).toContain('原注册仍在进行');
       expect(doc.querySelector('.plugin-settings-form')?.textContent).toContain('发现更新');
-      expect(footer.querySelectorAll('button')).toHaveLength(1);
+      expect(entry.querySelectorAll('.plugin-entry-confirm button')).toHaveLength(1);
       complete = true;
-      await press(button('核对注册结果', footer));
+      await press(button('核对注册结果', entry));
       expect(send.filter(({ method }) => method === 'settings.plugins.update')).toHaveLength(1);
-      expect(footer.querySelector('[role="status"]')?.textContent).toBe('插件已更新。');
-      expect(button('检查更新', footer)).toBeDefined();
+      expect(entry.querySelector('[role="status"]')?.textContent).toBe('插件已更新。');
+      expect(await pluginActions(doc)).toContain('检查更新');
     },
     async (request) => {
       if (request.method === 'settings.plugins.checkUpdate')
@@ -380,14 +379,14 @@ test('a Marketplace update retains the old-connection notice after retrying the 
     async ({ render, button, doc, send }) => {
       await render('workspace-a');
       await press(button('管理 modern-web-guidance'));
-      const footer = doc.querySelector('.settings-editor-panel .right-sidebar-editor-footer')!;
-      await press(button('检查更新', footer));
-      await press(button('确认更新', footer));
-      expect(footer.querySelector('[role="alert"]')?.textContent).toContain('无法确认注册结果');
-      expect(footer.textContent).not.toContain('版本已切换');
+      const entry = doc.querySelector('.plugin-entry')!;
+      await pluginActions(doc, '检查更新');
+      await press(button('确认更新', entry));
+      expect(entry.querySelector('[role="alert"]')?.textContent).toContain('无法确认注册结果');
+      expect(entry.textContent).not.toContain('版本已切换');
       readable = true;
-      await press(button('核对注册结果', footer));
-      expect(footer.querySelector('[role="status"]')?.textContent).toBe(
+      await press(button('核对注册结果', entry));
+      expect(entry.querySelector('[role="status"]')?.textContent).toBe(
         '版本已切换，上一版的 MCP 连接关闭结果待核对。',
       );
       expect(send.filter(({ method }) => method === 'settings.plugins.update')).toHaveLength(1);
@@ -431,16 +430,16 @@ test('an installed market exposes its exact GitHub repository in its detail only
       await render('workspace');
       await press(button('插件'));
       expect(doc.querySelector('.plugin-settings-repository')).toBeNull();
-      await press(button(`管理插件 ${plugin.manifest.name}`));
+      await press(button(`管理 ${plugin.manifest.name}`));
       const link = doc.querySelector<HTMLAnchorElement>('a.plugin-settings-repository')!;
       expect(link.getAttribute('href')).toBe(`https://github.com/${repo}`);
       expect(link.textContent).toContain(`github.com/${repo}`);
       expect(link.target).toBe('_blank');
       expect(link.rel).toBe('noopener noreferrer');
       expect(doc.querySelectorAll('a.plugin-settings-repository')).toHaveLength(1);
-      const body = doc.querySelector('.settings-editor-panel .right-sidebar-editor-body')!;
+      const body = doc.querySelector('.plugin-page-editor .plugin-entry')!;
       expect(body.contains(link)).toBe(true);
-      expect(body.querySelector('.plugin-settings-description')?.textContent).toBe('插件简介');
+      expect(body.querySelector('.plugin-entry-summary')?.textContent).toBe('插件简介');
       expect(body.querySelector('details[open]')).toBeNull();
     },
     undefined,
@@ -459,9 +458,9 @@ test.each([
       await menu('从 GitHub 添加插件');
       await type(repo);
       await press(button('检查仓库'));
-      await press(button('添加插件'));
-      expect(doc.querySelector('.settings-editor-panel [role="alert"]')?.textContent).toBe(message);
-      expect(button('管理插件 modern-web-guidance')).toBeUndefined();
+      await press(button('添加插件', doc.querySelector('.plugin-page-editor')!));
+      expect(doc.querySelector('.plugin-page-editor [role="alert"]')?.textContent).toBe(message);
+      expect(button('管理 modern-web-guidance')).toBeUndefined();
       expect(send.filter(({ method }) => method === 'settings.plugins.install')).toHaveLength(1);
     },
     async ({ method }) => {
@@ -470,13 +469,18 @@ test.each([
     },
   ));
 
-test('storefront management opens the installed settings without presenting an add form', () =>
+test('installed only filters the catalogue in place without opening settings or a form', () =>
   settingsFixture(
     async ({ render, button, doc, send }) => {
       await render('workspace-a');
       await press(button('已安装'));
-      expect(button('关闭设置')).toBeDefined();
-      expect(doc.querySelector('.settings-editor-panel form') === null).toBeTrue();
+      expect(button('已安装').getAttribute('aria-pressed')).toBe('true');
+      expect(doc.querySelector('[data-marketplace-entry]')).toBeNull();
+      expect(doc.querySelector('[role="dialog"]')).toBeNull();
+      expect(button('关闭设置')).toBeUndefined();
+      await press(button('已安装'));
+      expect(button('安装 Linear')).toBeDefined();
+      expect(doc.querySelector('.plugin-page-editor form') === null).toBeTrue();
       expect(
         send.some(
           ({ method }) =>
@@ -497,7 +501,7 @@ test('custom registration preserves the checked version until the original resul
       await press(button('插件'));
       await menu('从 GitHub 添加插件');
       await type(repo);
-      const editor = doc.querySelector('.settings-editor-panel')!;
+      const editor = doc.querySelector('.plugin-page-editor')!;
       await press(button('检查仓库', editor));
       await press(button('添加插件', editor));
       expect(button('核对注册结果', editor)).toBeDefined();
@@ -524,7 +528,7 @@ test('custom registration preserves the checked version until the original resul
 test('the combined directory keeps a single empty state and returns from custom connection setup', async () => {
   const listing = Promise.withResolvers<void>();
   await settingsFixture(
-    async ({ render, doc, menu, button, send }) => {
+    async ({ render, back, doc, menu, button, send }) => {
       await render();
       await press(button('插件'));
       expect(button('添加 MCP')).toBeUndefined();
@@ -533,13 +537,11 @@ test('the combined directory keeps a single empty state and returns from custom 
       expect(doc.querySelector('.mcp-settings-empty')).toBeNull();
       expect(doc.querySelector('.mcp-settings-embedded .provider-directory-heading')).toBeNull();
       expect(button('Refresh MCP settings')).toBeUndefined();
-      const add = button('添加');
+      const add = button('添加插件');
       await menu('添加自定义 MCP');
-      expect(doc.querySelector('.settings-editor-panel h2')?.textContent).toBe('新增 MCP');
-      await press(
-        doc.querySelector<HTMLButtonElement>('.native-settings-back[data-back-to="list"]')!,
-      );
-      expect(doc.querySelector('.settings-editor-panel h2')).toBeNull();
+      expect(doc.querySelector('.plugin-page-editor h2')?.textContent).toBe('新增 MCP');
+      await back();
+      expect(doc.querySelector('.plugin-page-editor h2')).toBeNull();
       expect(doc.activeElement).toBe(add);
       expect(send.some(({ method }) => method === 'settings.userMcp.submit')).toBe(false);
     },
@@ -584,7 +586,7 @@ test('Skills joins the initial sources and retains the validated list while reop
       expect(directory()?.getAttribute('aria-busy')).toBe('true');
       expect(original()).toBeDefined();
       expect(packaged()).toBeDefined();
-      expect(button('启用 Personal notes').disabled).toBe(false);
+      expect(original().disabled).toBe(false);
       expect(button('查看 Updated notes 详情')).toBeUndefined();
       await act(async () => refresh.resolve());
       expect(original()).toBeUndefined();
@@ -655,41 +657,23 @@ test('Plugin settings filters and manages Profile-wide components without readin
       await render();
       await press(button('插件'));
       expect(settingsTab(doc, '插件').getAttribute('aria-selected')).toBe('true');
-      const pluginRow = () => button('管理插件 modern-web-guidance');
-      expect(pluginRow()).toBeDefined();
-      const installedRow = pluginRow();
-      const installedList = doc.querySelector('.settings-content');
-      expect(installedRow.hasAttribute('aria-haspopup')).toBe(false);
-      await press(installedRow);
-      expect(doc.querySelector('.native-settings-detail-dialog')).toBeNull();
-      const inlineDetail = doc.querySelector('.settings-editor-panel > .native-settings-detail')!;
-      expect(inlineDetail.querySelector('h2')?.textContent).toBe('modern-web-guidance');
-      expect(installedRow.getAttribute('aria-controls')).toBe(inlineDetail.id);
-      await press(
-        doc.querySelector<HTMLButtonElement>('.native-settings-back[data-back-to="list"]')!,
-      );
-      expect(doc.querySelector('.settings-editor-panel > .native-settings-detail')).toBeNull();
-      expect(doc.querySelector('.settings-content')).toBe(installedList);
-      expect(doc.activeElement).toBe(installedRow);
-      const closeDetail = async (trigger: HTMLButtonElement, title: string) => {
-        const list = doc.querySelector('.settings-content');
-        const search = doc.querySelector('.plugin-settings-search input');
-        expect(trigger.hasAttribute('aria-haspopup')).toBe(false);
-        trigger.focus();
-        await press(trigger);
-        const detail = doc.querySelector('.settings-editor-panel > .native-settings-detail')!;
-        expect(detail.querySelector('h2')?.textContent).toBe(title);
-        expect(doc.activeElement).toBe(detail.querySelector('h2'));
-        expect(trigger.getAttribute('aria-controls')).toBe(detail.id);
-        expect(doc.querySelector('.native-settings-floating [role="dialog"]')).toBeNull();
-        expect(doc.querySelector('.settings-content')).toBe(list);
-        expect(doc.querySelector('.plugin-settings-search input')).toBe(search);
-        await press(
-          doc.querySelector<HTMLButtonElement>('.native-settings-back[data-back-to="list"]')!,
-        );
-        expect(doc.querySelector('.settings-editor-panel > .native-settings-detail')).toBeNull();
-        expect(doc.activeElement).toBe(trigger);
+      const assertListOnly = () => {
+        const settings = doc.querySelector('.plugin-settings')!;
+        expect(settings.querySelectorAll('.settings-list-row-content').length).toBeGreaterThan(0);
+        expect(
+          settings.querySelector(
+            '.settings-list-row-trigger, [aria-haspopup], .native-settings-detail',
+          ),
+        ).toBeNull();
+        expect(
+          [...settings.querySelectorAll('button')].filter(
+            (button) => !['switch', 'tab'].includes(button.getAttribute('role') ?? ''),
+          ),
+        ).toHaveLength(0);
+        expect(doc.querySelector('.settings-editor-panel')?.childElementCount).toBe(0);
       };
+      assertListOnly();
+      const pluginRow = () => button('启用插件 modern-web-guidance');
       await search(doc, 'absent');
       expect(pluginRow()).toBeUndefined();
       expect(doc.querySelector('[role="tabpanel"]:not([hidden])')?.textContent).toContain(
@@ -707,11 +691,9 @@ test('Plugin settings filters and manages Profile-wide components without readin
       await press(toggle());
       expect(toggle().getAttribute('aria-checked')).toBe('true');
       await search(doc, '');
-      const mcp = () => button('管理 Docs（来自 modern-web-guidance）');
+      const mcp = () => button('启用 Docs（来自 modern-web-guidance）');
       expect(mcp().closest('[aria-label="来自插件"]')).not.toBeNull();
-      expect(button('管理 Personal Tool')).toBeDefined();
-      await closeDetail(mcp(), 'Docs');
-      await closeDetail(button('管理 Personal Tool'), 'Personal Tool');
+      assertListOnly();
       const mcpToggle = () => button('启用 Docs（来自 modern-web-guidance）');
       expect(mcpToggle().getAttribute('aria-checked')).toBe('true');
       await press(mcpToggle());
@@ -720,7 +702,7 @@ test('Plugin settings filters and manages Profile-wide components without readin
       expect(doc.querySelector('.settings-editor-panel')?.childElementCount).toBe(0);
       await search(doc, 'docs');
       expect(mcp()).toBeDefined();
-      expect(button('管理 Personal Tool')).toBeUndefined();
+      expect(button('启用 Personal Tool')).toBeUndefined();
       await render('b', 'session-b');
       expect(mcp()).toBeDefined();
       expect(doc.querySelector<HTMLInputElement>('.plugin-settings-search input')?.value).toBe(
@@ -729,12 +711,11 @@ test('Plugin settings filters and manages Profile-wide components without readin
       await search(doc, 'no such server');
       expect(doc.querySelector('.plugin-settings-empty')?.textContent).toContain('没有匹配的插件');
       await press(button('清除搜索'));
-      expect(button('管理 Personal Tool')).toBeDefined();
+      expect(button('启用 Personal Tool')).toBeDefined();
       expect(doc.activeElement).toBe(doc.querySelector('.plugin-settings-search input'));
       await press(button('技能'));
-      const skill = () => button('查看 chrome-extensions 详情，来源：modern-web-guidance');
-      expect(skill()).toBeDefined();
-      await closeDetail(skill(), 'chrome-extensions');
+      assertListOnly();
+      const skill = () => button('启用 chrome-extensions（来自 modern-web-guidance）');
       const skillToggle = () => button('启用 chrome-extensions（来自 modern-web-guidance）');
       expect(skillToggle().getAttribute('aria-checked')).toBe('true');
       await press(skillToggle());
@@ -817,5 +798,7 @@ test('Plugin settings filters and manages Profile-wide components without readin
         };
       return undefined;
     },
+    [],
+    false,
   );
 });

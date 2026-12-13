@@ -54,7 +54,6 @@ export function NativeSettingsRoot({
   onClose,
   onUsePlugin,
   onReturnToSession,
-  onBrowsePlugins,
   onEditorChange,
   onThemeChange,
   onSaved,
@@ -66,7 +65,6 @@ export function NativeSettingsRoot({
   onClose(): void;
   onReturnToSession(scope: NativeSettingsPluginSession): void;
   onUsePlugin?(scope: NativeSettingsPluginSession): void;
-  onBrowsePlugins(): void;
   onEditorChange(editor: DesktopEditor): void;
   onThemeChange(theme: ThemePreference): void;
   onSaved(): void;
@@ -80,7 +78,6 @@ export function NativeSettingsRoot({
     onClose,
     onUsePlugin,
     onReturnToSession,
-    onBrowsePlugins,
     onEditorChange,
     onThemeChange,
     onSaved,
@@ -92,7 +89,6 @@ export function NativeSettingsRoot({
       onClose,
       onUsePlugin,
       onReturnToSession,
-      onBrowsePlugins,
       onEditorChange,
       onThemeChange,
       onSaved,
@@ -101,7 +97,7 @@ export function NativeSettingsRoot({
   });
   useLayoutEffect(() => {
     let active = true;
-    let navigation: 'browse-plugins' | 'return-to-plugin-session' | 'use-plugin' | undefined;
+    let navigation: 'return-to-plugin-session' | 'use-plugin' | undefined;
     const reads = new Map<string, Release>();
     const settingsReaders = new Map<string, NativeRequest>();
     const originalFocus =
@@ -214,11 +210,6 @@ export function NativeSettingsRoot({
             port.reply(instanceId, action.requestId, { ok: false, code });
           }
         })();
-      } else if (action.type === 'browse-plugins') {
-        if (!navigation) {
-          navigation = action.type;
-          current.onBrowsePlugins();
-        }
       } else if (action.type === 'use-plugin') {
         if (
           !navigation &&
@@ -249,11 +240,10 @@ export function NativeSettingsRoot({
       lastPresentation.current = undefined;
       for (const request of settingsReaders.values()) release(request);
       for (const request of reads.values()) release(request);
-      if (navigation !== 'browse-plugins')
-        requestAnimationFrame(() => {
-          if (originalFocus?.isConnected && !originalFocus.closest('[inert]'))
-            originalFocus.focus({ preventScroll: true });
-        });
+      requestAnimationFrame(() => {
+        if (originalFocus?.isConnected && !originalFocus.closest('[inert]'))
+          originalFocus.focus({ preventScroll: true });
+      });
     };
   }, [port, bridge, instanceId]);
   useLayoutEffect(() => {

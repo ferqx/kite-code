@@ -150,6 +150,8 @@ export function useDesktopNavigation(
     setLibraryOpen,
     setPluginSettingsRoute,
     pluginSettingsOrigin,
+    pluginNavigation,
+    pluginBackLink,
     setSettingsOpen,
     frame,
     searchAvailable,
@@ -864,7 +866,9 @@ export function useDesktopNavigation(
     }
   }
   function guardPluginNavigation(proceed: () => void) {
-    proceed();
+    if (primaryUtility === 'plugins' && pluginNavigation.current)
+      pluginNavigation.current.guard(proceed);
+    else proceed();
   }
   function prepareConversation(workspaceId?: string) {
     guardPluginNavigation(() => beginConversation(workspaceId));
@@ -979,7 +983,10 @@ export function useDesktopNavigation(
     setPrimaryUtility('scheduled');
   }
   function openPlugins() {
-    if (primaryUtility === 'plugins') return;
+    if (primaryUtility === 'plugins') {
+      pluginNavigation.current?.back();
+      return;
+    }
     pageIntent.current++;
     setToolsOpen(false);
     setPrimaryUtility('plugins');
@@ -1124,6 +1131,8 @@ export function useDesktopNavigation(
       readLifecycle.current.quitting
     )
       return;
+    if (direction === -1 && primaryUtility === 'plugins' && pluginBackLink)
+      return () => pluginNavigation.current?.back();
     const destination = getMessagePresentation().pageHistory.destination(direction, (route) => {
       if (route.kind === 'conversation')
         return directory.sessions.some(

@@ -1,9 +1,14 @@
-import { Button, PluginIdentity, Spinner } from '@kite-ai/ui/desktop';
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { Button, Spinner } from '@kite-ai/ui/desktop';
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { NativeSettingsRequestPort } from './native-bridge';
 import type { useMarketCatalogue } from './native-plugin-catalogue';
 import type { PluginSession } from './native-plugin-mcp-settings';
-import { PluginSkillReader, PluginToolReader, type SkillPreview } from './native-plugin-reading';
+import {
+  PluginSkillBody,
+  PluginToolPreview,
+  PluginToolReader,
+  type SkillReadRequest,
+} from './native-plugin-reading';
 import { StoreIcon } from './native-plugin-storefront';
 import type { NativeSettingsState } from './native-settings-bridge';
 import { type PluginApp, pluginApp } from './plugin-apps';
@@ -18,6 +23,7 @@ type Base = {
   bridge: NativeSettingsRequestPort;
   plugin?: NativeInstalledPlugin;
   app?: PluginApp;
+  information?: { version?: string };
   session?: PluginSession;
   onLiveChange?(live: boolean): void;
   onAccountChange?(): void;
@@ -82,6 +88,7 @@ export function PluginContents({
   bridge,
   plugin,
   app = pluginApp(plugin?.marketplaceEntryId),
+  information,
   scope,
   session,
   onLiveChange,
@@ -89,7 +96,7 @@ export function PluginContents({
 }: Base) {
   const servers: readonly Service[] =
     plugin?.mcp ?? (app ? [{ name: app.name, available: true, transport: 'streamable-http' }] : []);
-  const [skill, setSkill] = useState<SkillPreview>();
+  const disclosure = useContentDisclosure();
   const localSkills = plugin?.skills ?? [];
   const revision = plugin?.revision;
   return (
@@ -139,14 +146,14 @@ export function PluginContents({
             autoRead={index < 4}
             installed={!!plugin}
             multiple={servers.length > 1}
-            onSkill={setSkill}
+            disclosure={disclosure}
             onLiveChange={app ? onLiveChange : undefined}
             onAccountChange={onAccountChange}
           />
         );
       })}
       {plugin && localSkills.length > 0 && (
-        <section aria-label="插件自带技能">
+        <section className="plugin-skill-section" aria-label="插件自带技能">
           <h3>
             技能 <span>{localSkills.length}</span>
           </h3>
@@ -159,66 +166,154 @@ export function PluginContents({
                 name={item.name}
                 description={item.description}
                 tag={disabled ? '已停用' : undefined}
-                open={(trigger) =>
-                  setSkill({
-                    trigger,
-                    name: item.name,
-                    description: item.description,
-                    origin: `${plugin.manifest.name} · 插件自带技能`,
-                    request: scope.storeId
-                      ? {
-                          method: 'settings.plugins.skill.document',
-                          generation: scope.generation,
-                          expectedStoreId: scope.storeId,
-                          workspaceId: scope.workspaceId,
-                          pluginId: plugin.pluginId,
-                          revision: plugin.revision,
-                          name: item.name,
-                        }
-                      : undefined,
-                  })
+                bridge={bridge}
+                disclosure={disclosure}
+                request={
+                  scope.storeId
+                    ? {
+                        method: 'settings.plugins.skill.document',
+                        generation: scope.generation,
+                        expectedStoreId: scope.storeId,
+                        workspaceId: scope.workspaceId,
+                        pluginId: plugin.pluginId,
+                        revision: plugin.revision,
+                        name: item.name,
+                      }
+                    : undefined
                 }
               />
             );
           })}
         </section>
       )}
-      {skill && (
-        <PluginSkillReader bridge={bridge} skill={skill} onClose={() => setSkill(undefined)} />
+      {information && (
+        <details className="plugin-detail-info">
+          <summary className="plugin-disclosure-row">
+            插件信息
+            {information.version && <span>{information.version}</span>}
+            <StoreIcon name="ChevronDown" size={14} />
+          </summary>
+          <dl>
+            <dt>来源</dt>
+            <dd dir="auto">{app ? 'Kite 内置' : plugin?.source}</dd>
+            {app && (
+              <>
+                <dt>类别</dt>
+                <dd>{app.category}</dd>
+                <dt>授权方式</dt>
+                <dd>{app.bearer ? '个人访问令牌' : '外部浏览器授权'}</dd>
+              </>
+            )}
+            {plugin?.manifest.author?.name && (
+              <>
+                <dt>开发者</dt>
+                <dd dir="auto">{plugin.manifest.author.name}</dd>
+              </>
+            )}
+            {!information.version && plugin && (
+              <>
+                <dt>提交编号</dt>
+                <dd>{plugin.revision.slice(0, 8)}</dd>
+              </>
+            )}
+          </dl>
+        </details>
       )}
     </div>
   );
 }
 
+// Only one reader expands at a time. Escape returns to its row before leaving the page.
+function useContentDisclosure() {
+  const [expanded, setExpanded] = useState<string>();
+  const readingPosition = useRef<{ scroller: HTMLElement; top: number }>(undefined);
+  useLayoutEffect(() => {
+    if (!expanded) {
+      const saved = readingPosition.current;
+      if (saved) saved.scroller.scrollTop = saved.top;
+      readingPosition.current = undefined;
+      return;
+    }
+    const row = document.getElementById(expanded);
+    const scroller = row?.closest<HTMLElement>('.plugin-entry');
+    if (!row || !scroller) return;
+    const offset = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    readingPosition.current = { scroller, top: scroller.scrollTop };
+    if (offset > scroller.clientHeight / 3) scroller.scrollTop += offset - 8;
+  }, [expanded]);
+  useEffect(() => {
+    if (!expanded) return;
+    function dismiss(event: KeyboardEvent) {
+      if (
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        document.querySelector(
+          '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]',
+        )
+      )
+        return;
+      const trigger = expanded && document.getElementById(expanded);
+      if (!trigger) return;
+      event.preventDefault();
+      setExpanded(undefined);
+      trigger.focus({ preventScroll: true });
+    }
+    window.addEventListener('keydown', dismiss, true);
+    return () => window.removeEventListener('keydown', dismiss, true);
+  }, [expanded]);
+  return {
+    expanded,
+    toggle: (id: string) => setExpanded((value) => (value === id ? undefined : id)),
+    close: (id: string) => setExpanded((value) => (value === id ? undefined : value)),
+  };
+}
+type Disclosure = ReturnType<typeof useContentDisclosure>;
+
 function SkillRow({
   name,
   description,
   tag,
-  open,
+  bridge,
+  disclosure,
+  request,
+  dynamic,
 }: {
   name: string;
   description: string;
   tag?: string;
-  open(trigger: HTMLElement): void;
+  bridge: NativeSettingsRequestPort;
+  disclosure: Disclosure;
+  request?: SkillReadRequest;
+  dynamic?: boolean;
 }) {
+  const id = useId();
+  const expanded = disclosure.expanded === id;
   return (
-    <button
-      type="button"
-      data-slot="plugin-content"
-      className="plugin-content-row"
-      onClick={(event) => open(event.currentTarget)}
-      aria-label={`查看技能 ${name}${tag ? `，${tag}` : ''}`}
-    >
-      <span className="plugin-skill-mark">
-        <StoreIcon name="BookOpen" size={18} />
-      </span>
-      <span>
-        <strong dir="auto">{name}</strong>
-        {tag && <small>{tag}</small>}
-        <span dir="auto">{description || '未提供技能说明。'}</span>
-      </span>
-      <StoreIcon name="ChevronRight" size={15} />
-    </button>
+    <div className="plugin-skill-row">
+      <button
+        id={id}
+        type="button"
+        data-slot="plugin-content"
+        className="plugin-content-row"
+        onClick={() => disclosure.toggle(id)}
+        aria-expanded={expanded}
+        aria-label={`查看技能 ${name}${tag ? `，${tag}` : ''}`}
+      >
+        <span className="plugin-skill-mark">
+          <StoreIcon name="BookOpen" size={18} />
+        </span>
+        <span>
+          <strong dir="auto">{name}</strong>
+          {tag && <small>{tag}</small>}
+          <span dir="auto">{description || '未提供技能说明。'}</span>
+        </span>
+        <StoreIcon name="ChevronRight" size={15} />
+      </button>
+      {expanded && request && (
+        <PluginSkillBody bridge={bridge} request={request} dynamic={dynamic} />
+      )}
+    </div>
   );
 }
 
@@ -232,7 +327,7 @@ function ServerContents({
   target,
   account,
   autoRead,
-  onSkill,
+  disclosure,
   onLiveChange,
   onAccountChange,
 }: {
@@ -247,10 +342,11 @@ function ServerContents({
   autoRead: boolean;
   onLiveChange?(live: boolean): void;
   onAccountChange?(): void;
-  onSkill(skill: SkillPreview | undefined): void;
+  disclosure: Disclosure;
 }) {
   const name = app?.name ?? item.name;
-  const [trigger, setTrigger] = useState<HTMLElement>();
+  const toolRow = useId();
+  const expanded = disclosure.expanded === toolRow;
   const [page, setPage] = useState<NativePluginToolsPage>();
   const source = target ?? account;
   const [loading, setLoading] = useState(!!source && autoRead);
@@ -317,7 +413,7 @@ function ServerContents({
         setRemote(undefined);
         setSkillState('idle');
       }
-      if (!result.snapshot) setTrigger(undefined);
+      if (!result.snapshot) disclosure.close(toolRow);
       if (append || failed || result.snapshot !== page?.snapshot)
         setPage({ ...result, tools: append ? [...append.tools, ...result.tools] : result.tools });
       return result;
@@ -328,7 +424,7 @@ function ServerContents({
         if (!append) {
           skillsEpoch.current++;
           setSkillState('idle');
-          setTrigger(undefined);
+          disclosure.close(toolRow);
           setPage(undefined);
           setRemote(undefined);
         }
@@ -353,7 +449,7 @@ function ServerContents({
   async function listSkills() {
     if (!target || !page?.snapshot || !page.supportsSkills || loading || skillState === 'reading')
       return;
-    // A refresh or reconnect can retire the snapshot while the dialog is open.
+    // A refresh or reconnect can retire the snapshot while the page is open.
     // Retry against the current local catalogue, never the failed selection.
     const current = skillState === 'failed' ? await readTools() : page;
     if (!current?.snapshot || !current.supportsSkills) return;
@@ -403,63 +499,51 @@ function ServerContents({
             : undefined;
   return (
     <>
-      <section aria-label={`${name} 的 MCP 工具`}>
-        <h3>
-          MCP 工具 {multiple && <span>· {name}</span>}
-          {!sample && <span>{total}</span>}
-          {sample && tools.length > 0 && !noPage && <span>示例</span>}
-          {loading && <Spinner aria-label="读取工具清单" />}
-        </h3>
+      <section className="plugin-tools" aria-label={`${name} 的 MCP 工具`}>
         {noPage && !loading ? (
-          <div className="plugin-catalogue-note">
+          <div className="plugin-tools-empty">
+            <h3>MCP 工具{multiple && ` · ${name}`}</h3>
             {failed && <span role="alert">暂时无法读取工具清单。</span>}
             <Button variant="ghost" size="sm" type="button" onClick={() => void readTools()}>
               {failed ? '重试' : '查看工具'}
             </Button>
           </div>
         ) : waiting || tools.length ? (
-          <button
-            type="button"
-            data-slot="plugin-content"
-            className="plugin-content-row"
-            disabled={waiting}
-            aria-label={waiting ? undefined : `查看 ${name} 的 MCP 工具`}
-            onClick={(event) => setTrigger(event.currentTarget)}
-          >
-            {app ? (
-              <PluginIdentity id={app.entryId} name={name} />
-            ) : (
-              <span className="plugin-tool-mark">
-                <StoreIcon name="Wrench" size={18} />
-              </span>
-            )}
-            <span>
-              <strong>{name}</strong>
+          <>
+            <h3 className="plugin-tools-heading">
+              MCP 工具{multiple && ` · ${name}`}
+              {!waiting && <span>{sample ? '示例' : total}</span>}
               {waiting ? (
-                <span className="plugin-tool-placeholder" aria-hidden="true" />
+                <Spinner aria-label="读取工具清单" />
               ) : (
-                <span>
-                  {sample ? note : `已发现 ${total} 个工具`}{' '}
-                  {tools
-                    .slice(0, 3)
-                    .map((tool) => tool.name)
-                    .join(' · ')}
-                </span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  type="button"
+                  className="plugin-tools-open"
+                  id={toolRow}
+                  aria-expanded={expanded}
+                  aria-label={`查看 ${name} 的 MCP 工具`}
+                  onClick={() => disclosure.toggle(toolRow)}
+                >
+                  {expanded ? '收起' : total > 3 ? '查看全部' : '查看详情'}
+                  <StoreIcon name="ChevronDown" size={14} />
+                </Button>
               )}
-            </span>
-            {!waiting && <StoreIcon name="ChevronRight" size={16} />}
-          </button>
+            </h3>
+            {sample && (disabled || !item.available) && (
+              <p className="plugin-catalogue-note">{note}</p>
+            )}
+            {!expanded && <PluginToolPreview loading={waiting} tools={tools} />}
+          </>
         ) : (
-          <p className="plugin-catalogue-note">
-            {multiple ? '' : `${name} · `}
-            {note ?? '服务尚未提供工具。'}
-          </p>
+          <div className="plugin-tools-empty">
+            <h3>MCP 工具{multiple && ` · ${name}`}</h3>
+            <span className="plugin-catalogue-note">{note ?? '服务尚未提供工具。'}</span>
+          </div>
         )}
-        {trigger && (
+        {expanded && tools.length > 0 && (
           <PluginToolReader
-            trigger={trigger}
-            name={name}
-            icon={app?.entryId ?? item.serverId ?? name}
             tools={tools}
             total={total}
             sample={sample}
@@ -468,15 +552,14 @@ function ServerContents({
             onMore={
               page?.next != null ? () => void readTools(failed ? undefined : page) : undefined
             }
-            onClose={() => setTrigger(undefined)}
           />
         )}
       </section>
       {page?.supportsSkills && page.snapshot && target && (
-        <section aria-label={`${name} 的 MCP 技能`}>
+        <section className="plugin-skill-section" aria-label={`${name} 的 MCP 技能`}>
           <h3>
             MCP 技能 {remote && <span>{remote.skills.length}</span>}
-            <span>· {name}</span>
+            {multiple && <span>· {name}</span>}
             <Button
               type="button"
               size="sm"
@@ -494,11 +577,6 @@ function ServerContents({
             </Button>
           </h3>
           {skillState === 'failed' && <p role="alert">服务技能读取失败，请检查连接后重试。</p>}
-          {!remote && skillState === 'idle' && (
-            <p className="plugin-catalogue-note">
-              从 {name} 读取技能名称和说明。正文在你选择后读取。
-            </p>
-          )}
           {remote?.skills.length === 0 && !remote.invalid && (
             <p className="plugin-catalogue-note">服务未发布技能。</p>
           )}
@@ -516,21 +594,15 @@ function ServerContents({
                 name={entry.name}
                 description={entry.description}
                 tag={duplicate ? source : entry.dynamic ? '动态' : undefined}
-                open={(origin) =>
-                  onSkill({
-                    name: entry.name,
-                    description: entry.description,
-                    trigger: origin,
-                    dynamic: entry.dynamic,
-                    origin: `${source} · MCP 技能`,
-                    request: {
-                      method: 'settings.plugins.mcp.skill',
-                      ...target,
-                      snapshot: page.snapshot!,
-                      skillId: entry.id,
-                    },
-                  })
-                }
+                bridge={bridge}
+                disclosure={disclosure}
+                dynamic={entry.dynamic}
+                request={{
+                  method: 'settings.plugins.mcp.skill',
+                  ...target,
+                  snapshot: page.snapshot!,
+                  skillId: entry.id,
+                }}
               />
             );
           })}

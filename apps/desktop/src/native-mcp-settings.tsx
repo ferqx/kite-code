@@ -37,6 +37,7 @@ import {
   type McpFeedbackNotice,
   mcpFeedbackNotices,
 } from './native-mcp-feedback';
+import { useRefreshAfterSettings } from './native-plugin-catalogue';
 import { NativePluginMcpSettings, type PluginSession } from './native-plugin-mcp-settings';
 import { StoreIcon } from './native-plugin-storefront';
 import { useNativeSettingsFeedback } from './native-settings-feedback';
@@ -106,9 +107,9 @@ export function NativeMcpSettings({
   editorControl,
   onRequestEditorClose,
   addFrom,
-  catalogueHidden,
+  settingsOpen = false,
+  switchesOnly = false,
   onDirectory,
-  onAddOpenChange,
   query = '',
   listFocus,
   marketplaces,
@@ -125,11 +126,10 @@ export function NativeMcpSettings({
   editorControl?: RefObject<NativeSettingsEditorControl | null>;
   onRequestEditorClose?: () => void;
   addFrom?: { readonly trigger: HTMLElement };
-  catalogueHidden?: boolean;
+  settingsOpen?: boolean;
+  switchesOnly?: boolean;
   onDirectory?(state: { empty: boolean; writable: boolean }): void;
-  onAddOpenChange?: (open: boolean) => void;
   query?: string;
-  onClearSearch?(): void;
   listFocus?: RefObject<HTMLElement | null>;
   marketplaces?: readonly NativeInstalledPlugin[];
   onComponentChange?(selection: NativePluginComponentToggle): void;
@@ -150,11 +150,6 @@ export function NativeMcpSettings({
   >();
   const activePanel = useRef(panel);
   activePanel.current = panel;
-  const addOpen = panel?.kind === 'add';
-  useEffect(() => {
-    onAddOpenChange?.(addOpen);
-    return () => onAddOpenChange?.(false);
-  }, [addOpen, onAddOpenChange]);
   const [review, setReview] = useState<NativeUserMcpOperation>();
   const [draft, setDraft] = useState(emptyMcpDraft);
   const { name, transport } = draft;
@@ -312,6 +307,7 @@ export function NativeMcpSettings({
       setReview(undefined);
     }
   }
+  useRefreshAfterSettings(settingsOpen, () => void read());
   function closePanel(restore = true) {
     resetTools();
     setPanel(undefined);
@@ -833,7 +829,7 @@ export function NativeMcpSettings({
       aria-label="MCP settings"
       aria-busy={reading || undefined}
     >
-      <div hidden={catalogueHidden}>
+      <div>
         {!panel && alert}
         {facts?.errors.map((value, index) => (
           <p
@@ -862,7 +858,7 @@ export function NativeMcpSettings({
               <>
                 <div className="provider-directory-heading">
                   <h3>自定义连接</h3>
-                  {!readFailed && refreshAction}
+                  {!switchesOnly && !readFailed && refreshAction}
                 </div>
                 <ul className="provider-instance-list">
                   {matchingSources?.map((row) => (
@@ -875,9 +871,13 @@ export function NativeMcpSettings({
                       selected={source?.id === row.id}
                       controls={source?.id === row.id ? `${fieldId}-editor` : undefined}
                       disabled={!panelHost}
-                      onOpen={(event) => {
-                        openPanel({ kind: 'source', id: row.id }, event.currentTarget);
-                      }}
+                      onOpen={
+                        switchesOnly
+                          ? undefined
+                          : (event) => {
+                              openPanel({ kind: 'source', id: row.id }, event.currentTarget);
+                            }
+                      }
                       status={
                         <>
                           <span
@@ -886,7 +886,7 @@ export function NativeMcpSettings({
                             <span className="provider-status-dot" />
                             {statusLabel(row)}
                           </span>
-                          <StoreIcon name="ChevronRight" size={14} />
+                          {!switchesOnly && <StoreIcon name="ChevronRight" size={14} />}
                         </>
                       }
                       actions={
@@ -929,12 +929,16 @@ export function NativeMcpSettings({
                         selected={selected}
                         controls={selected ? `${fieldId}-editor` : undefined}
                         disabled={!panelHost}
-                        onOpen={(event) => {
-                          openPanel(
-                            { kind: 'market', pluginId: plugin.pluginId, name: entry.name },
-                            event.currentTarget,
-                          );
-                        }}
+                        onOpen={
+                          switchesOnly
+                            ? undefined
+                            : (event) => {
+                                openPanel(
+                                  { kind: 'market', pluginId: plugin.pluginId, name: entry.name },
+                                  event.currentTarget,
+                                );
+                              }
+                        }
                         status={
                           <>
                             {!supported ? (
@@ -944,7 +948,7 @@ export function NativeMcpSettings({
                                 {plugin.enabled ? '已停用' : '所属插件已停用'}
                               </span>
                             ) : null}
-                            <StoreIcon name="ChevronRight" size={14} />
+                            {!switchesOnly && <StoreIcon name="ChevronRight" size={14} />}
                           </>
                         }
                         actions={
@@ -973,9 +977,15 @@ export function NativeMcpSettings({
             )}
           </section>
         )}
-        {notices
-          .filter((notice) => pending(notice.row) && !belongsToPanel(notice))
-          .map(operationNotice)}
+        {switchesOnly
+          ? pendingOperation && (
+              <p role="status" className="plugin-settings-detail-note">
+                有待确认的连接操作，请在插件页查看。
+              </p>
+            )
+          : notices
+              .filter((notice) => pending(notice.row) && !belongsToPanel(notice))
+              .map(operationNotice)}
       </div>
       {marketRow &&
         panelHost &&
@@ -1020,6 +1030,29 @@ export function NativeMcpSettings({
             id={`${fieldId}-editor`}
             label={panel.kind === 'add' ? '新增 MCP' : (source?.name ?? 'MCP')}
             detailFocus={panel.kind === 'source' ? sourceHeading : undefined}
+            mark={source && serviceMark}
+            description={source && !review ? source.address : undefined}
+            extra={
+              source &&
+              !cleanupOnly &&
+              !review && (
+                <McpSourceMenu
+                  source={source}
+                  disabled={!writable}
+                  container={sourceMenuHost ?? panelHost}
+                  onAction={(operation, confirm) =>
+                    confirm ? setReview(operation) : void submit(operation)
+                  }
+                  onBind={() => setEditingExpiry(true)}
+                  onCancel={
+                    cancellableSourceOperation && !cancelPrimary
+                      ? () => void recover(cancellableSourceOperation, true)
+                      : undefined
+                  }
+                  cancelDisabled={busy}
+                />
+              )
+            }
             title={panel.kind === 'add' ? '新增 MCP' : (source?.name ?? 'MCP')}
             onClose={requestEditorClose}
           >
@@ -1085,76 +1118,59 @@ export function NativeMcpSettings({
                     <>
                       <section className="provider-form-section">
                         <div className="mcp-detail-heading">
-                          <div className="provider-instance-info">
-                            <strong>{source.name}</strong>
-                            <span>{source.address}</span>
-                          </div>
-                          <McpSourceMenu
-                            source={source}
-                            disabled={!writable}
-                            container={sourceMenuHost ?? panelHost}
-                            onAction={(operation, confirm) =>
-                              confirm ? setReview(operation) : void submit(operation)
-                            }
-                            onBind={() => setEditingExpiry(true)}
-                            onCancel={
-                              cancellableSourceOperation && !cancelPrimary
-                                ? () => void recover(cancellableSourceOperation, true)
-                                : undefined
-                            }
-                            cancelDisabled={busy}
-                          />
-                        </div>
-                        <div className="mcp-detail-status">
-                          <span
-                            className={`provider-badge${source.connection.state === 'ready' ? ' is-configured' : ''}`}
-                          >
-                            <span className="provider-status-dot" />
-                            {statusLabel(source)}
-                          </span>
-                          <span>{authenticationLabel(source)}</span>
-                        </div>
-                        <div className="mcp-detail-actions">
-                          <label className="mcp-enable" htmlFor={`${fieldId}-enabled`}>
-                            启用此服务
-                            <Switch
-                              id={`${fieldId}-enabled`}
-                              aria-label={`启用 ${source.name}`}
-                              checked={source.enabled}
-                              disabled={!writable}
-                              onCheckedChange={(enabled) =>
-                                void submit({ kind: 'enabled', serverId: source.id, enabled })
-                              }
-                            />
-                          </label>
-                          {((source.enabled &&
-                            (canConnect || source.connection.state === 'connecting')) ||
-                            cancelPrimary) && (
-                            <Button
-                              className={
-                                cancelPrimary ? 'provider-button' : 'provider-button provider-save'
-                              }
-                              disabled={
-                                cancelPrimary
-                                  ? busy
-                                  : !writable || source.connection.state === 'connecting'
-                              }
-                              onClick={() =>
-                                cancelPrimary && cancellableSourceOperation
-                                  ? void recover(cancellableSourceOperation, true)
-                                  : void submit({
-                                      kind: needsLogin
-                                        ? 'login'
-                                        : source.diagnostics.includes('mcp_source_conflict')
-                                          ? 'reconnect'
-                                          : 'connect',
-                                      serverId: source.id,
-                                    })
-                              }
+                          <div className="mcp-detail-status">
+                            <span
+                              className={`provider-badge${source.connection.state === 'ready' ? ' is-configured' : ''}`}
                             >
-                              {primaryLabel}
-                            </Button>
-                          )}
+                              <span className="provider-status-dot" />
+                              {statusLabel(source)}
+                            </span>
+                            <span>{authenticationLabel(source)}</span>
+                          </div>
+                          <div className="mcp-detail-actions">
+                            <label className="mcp-enable" htmlFor={`${fieldId}-enabled`}>
+                              启用此服务
+                              <Switch
+                                id={`${fieldId}-enabled`}
+                                aria-label={`启用 ${source.name}`}
+                                checked={source.enabled}
+                                disabled={!writable}
+                                onCheckedChange={(enabled) =>
+                                  void submit({ kind: 'enabled', serverId: source.id, enabled })
+                                }
+                              />
+                            </label>
+                            {((source.enabled &&
+                              (canConnect || source.connection.state === 'connecting')) ||
+                              cancelPrimary) && (
+                              <Button
+                                className={
+                                  cancelPrimary
+                                    ? 'provider-button'
+                                    : 'provider-button provider-save'
+                                }
+                                disabled={
+                                  cancelPrimary
+                                    ? busy
+                                    : !writable || source.connection.state === 'connecting'
+                                }
+                                onClick={() =>
+                                  cancelPrimary && cancellableSourceOperation
+                                    ? void recover(cancellableSourceOperation, true)
+                                    : void submit({
+                                        kind: needsLogin
+                                          ? 'login'
+                                          : source.diagnostics.includes('mcp_source_conflict')
+                                            ? 'reconnect'
+                                            : 'connect',
+                                        serverId: source.id,
+                                      })
+                                }
+                              >
+                                {primaryLabel}
+                              </Button>
+                            )}
+                          </div>
                         </div>
                         {cancellableSourceOperation?.operation.kind === 'login' && (
                           <p className="provider-field-help" role="status">

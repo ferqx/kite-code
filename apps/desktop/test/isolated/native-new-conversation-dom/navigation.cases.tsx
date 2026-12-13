@@ -260,7 +260,7 @@ export function registerNavigationTests() {
       expect(f.calls.filter((call) => call.method === 'settings.plugins.list')).toHaveLength(0);
       expect(
         f.host
-          .querySelector('.kite-plugin-storefront [role="tabpanel"]')
+          .querySelector('.kite-plugin-storefront [role="tabpanel"][data-state=active]')
           ?.getAttribute('aria-busy'),
       ).toBe('true');
       await f.releaseSelection();
@@ -288,7 +288,8 @@ export function registerNavigationTests() {
       expect(f.calls.filter((call) => call.method === 'settings.plugins.mcp.read')).toMatchObject([
         { workspaceId: 'w', sessionId: 'b', pluginId: 'notion-id' },
       ]);
-      expect(f.dom.window.document.querySelector('.kite-connection-dialog')?.textContent).toContain(
+      expect(f.dom.window.document.querySelector('.kite-connection-dialog')).toBeNull();
+      expect(f.dom.window.document.querySelector('.plugin-page-editor')?.textContent).toContain(
         '连接 Notion',
       );
       expect(f.calls.some((call) => call.method === 'settings.plugins.mcp.submit')).toBeFalse();

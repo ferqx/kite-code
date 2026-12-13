@@ -64,7 +64,7 @@ export function createNativeSettingsHost(options: {
   const presentation = (value: NativeSettingsState) =>
     pluginDialog(value) ? value : { ...value, theme: options.theme() };
   const finish = (
-    type: 'retired' | 'unavailable' | 'browse-plugins' = 'retired',
+    type: 'retired' | 'unavailable' = 'retired',
     usePlugin?: NativeSettingsPluginSession,
   ) => {
     if (!state) return;
@@ -187,11 +187,6 @@ export function createNativeSettingsHost(options: {
     if (intent.type === 'close' && pluginDialog(state)) {
       // Release Root's inert flag before its renderer tries to focus the original input.
       finish();
-      return;
-    }
-    if (intent.type === 'browse-plugins') {
-      // Release the native input reservation before the catalogue takes focus.
-      finish('browse-plugins');
       return;
     }
     if (intent.type === 'close') closing = true;

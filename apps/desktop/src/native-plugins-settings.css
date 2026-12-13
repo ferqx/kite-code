@@ -1,35 +1,14 @@
-.plugin-settings-filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem;
-  margin: 0.25rem 0 1rem;
-}
-
-.kite-client .desktop-settings .settings-content fieldset.plugin-settings-filters {
-  border: 0;
-  background: transparent;
-  padding: 0;
-  margin: 0.25rem 0 0.65rem;
-}
-
-.plugin-settings-filters button[aria-pressed="true"] {
-  background: var(--accent);
-  color: var(--accent-foreground);
-  font-weight: 600;
-}
-
-.plugin-settings-actions,
 .plugin-settings-toolbar {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
-}
-
-.plugin-settings-toolbar {
   justify-content: space-between;
   gap: 12px;
   margin-block: 2px 22px;
+}
+
+.plugin-settings-toolbar [role="tab"] {
+  transition: none;
 }
 
 .plugin-settings-search {
@@ -47,15 +26,32 @@
   pointer-events: none;
 }
 
-.kite-client .desktop-settings .plugin-settings .settings-list-row-trigger {
-  padding: 10px 4px;
-}
-
-.kite-client .desktop-settings .plugin-settings-installed .settings-list-row-trigger {
+.plugin-settings .settings-list-row-content {
+  display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  padding-block: 12px;
+  align-items: center;
+  gap: 0.35rem 0.8rem;
+  min-width: 0;
+  padding: 0.85rem 0.25rem;
+  flex: 1;
 }
-
+.plugin-settings .settings-list-row {
+  container: plugin-option / inline-size;
+}
+.plugin-settings .settings-list-row-content .settings-catalogue-summary {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@container plugin-option (max-width: 25rem) {
+  .plugin-settings .settings-list-row-content {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .plugin-settings .settings-list-row-status {
+    grid-column: 2;
+    justify-self: start;
+  }
+}
 .plugin-settings-installed .kite-plugin-identity {
   inline-size: 36px;
   block-size: 36px;
@@ -138,14 +134,12 @@
   overflow-wrap: anywhere;
 }
 
-.plugin-settings-app-intro,
 .plugin-settings-app-update {
   display: grid;
   gap: 0.6rem;
   overflow-wrap: anywhere;
 }
 
-.plugin-settings-app-intro p,
 .plugin-settings-app-update :is(p, dl, dd) {
   margin: 0;
 }
@@ -203,6 +197,21 @@
   display: block;
 }
 
+.plugin-settings-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.plugin-settings-filters button[aria-pressed="true"] {
+  background: var(--control-selected);
+  color: var(--foreground);
+}
+
 .plugin-settings-mcp,
 .plugin-settings-mcp-controls {
   display: grid;
@@ -255,7 +264,7 @@
   cursor: not-allowed;
 }
 
-.kite-client .desktop-settings .plugin-settings-search > input {
+.kite-client .plugin-settings-search > input {
   inline-size: 100%;
   padding-inline-start: 32px;
 }

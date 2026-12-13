@@ -1,7 +1,15 @@
 import { expect, test } from 'bun:test';
 import { act } from 'react';
 import type { NativeInstalledPlugin } from '../../../src/plugin-bridge';
-import { managedServer, mcpFacts, plugin, press, settingsFixture, settingsTab } from './fixture';
+import {
+  managedServer,
+  mcpFacts,
+  plugin,
+  pluginActions,
+  press,
+  settingsFixture,
+  settingsTab,
+} from './fixture';
 
 export function registerMarketplaceTests() {
   for (const inline of [true, false]) {
@@ -103,11 +111,11 @@ export function registerMarketplaceTests() {
       async ({ render, button, doc, send }) => {
         await render('workspace-a', 'session-a');
         await press(button('插件'));
-        await press(button('管理插件 GitHub'));
-        const panel = () => doc.querySelector('.settings-editor-panel')!;
+        await press(button('查看 GitHub 详情'));
+        const panel = () => doc.querySelector('.plugin-page-editor')!;
         const versions = '已安装 0.1.0 · 内置版本 0.10.0';
         expect(panel().textContent).toContain(versions);
-        await press(button('检查更新', panel()));
+        await pluginActions(doc, '检查更新');
         expect(panel().textContent).toContain('0.1.0 → 0.10.0');
         expect(panel().textContent).toContain('个人访问令牌');
         expect(panel().textContent).toContain('https://api.githubcopilot.com');
@@ -116,11 +124,11 @@ export function registerMarketplaceTests() {
         expect(panel().textContent).not.toContain('新版名称');
         await press(button('取消', panel()));
         expect(panel().textContent).toContain(versions);
-        expect(doc.activeElement).toBe(button('检查更新', panel()));
+        expect(doc.activeElement === button('更多操作', panel())).toBe(true);
         expect(send.some((req) => req.method === 'settings.plugins.update')).toBe(false);
-        await press(button('检查更新', panel()));
+        await pluginActions(doc, '检查更新');
         await press(button('确认更新', panel()));
-        expect(panel().textContent).toContain('插件版本 0.10.0');
+        expect(panel().textContent).toContain('v0.10.0');
         expect(button('恢复上一版本', panel())).toBeUndefined();
         await press(button('连接 GitHub', panel()));
         expect(panel().querySelector('[role="alert"]')).not.toBeNull();
@@ -189,12 +197,11 @@ export function registerMarketplaceTests() {
       async ({ render, button, doc, send }) => {
         await render('workspace-a');
         await press(button('插件'));
-        await press(button(`管理插件 ${plugin.manifest.name}`));
-        const panel = doc.querySelector('.settings-editor-panel')!;
-        await press(button('检查更新', panel));
+        await press(button(`管理 ${plugin.manifest.name}`));
+        const panel = doc.querySelector('.plugin-page-editor')!;
+        await pluginActions(doc, '检查更新');
         expect(panel.textContent).toContain('原安装来源已不可用，当前版本仍可管理。');
-        expect(button('停用插件', panel)).toBeDefined();
-        expect(button('移除插件', panel)).toBeDefined();
+        expect(await pluginActions(doc)).toEqual(['检查更新', '停用插件', '移除插件']);
         expect(send.filter(({ method }) => method === 'settings.plugins.checkUpdate')).toEqual([
           expect.objectContaining({ pluginId: plugin.pluginId }),
         ]);
@@ -209,21 +216,19 @@ export function registerMarketplaceTests() {
 
   test('the plugin detail entry point is not replayed when returning from the skills tab', async () => {
     await settingsFixture(
-      async ({ render, doc, button }) => {
+      async ({ render, back, doc, button }) => {
         await render('workspace-a');
         await press(button('管理 modern-web-guidance'));
-        expect(doc.querySelector('.settings-editor-panel h2')?.textContent).toBe(
+        expect(doc.querySelector('.plugin-page-editor h2')?.textContent).toBe(
           'modern-web-guidance',
         );
-        await press(
-          doc.querySelector<HTMLButtonElement>('.native-settings-back[data-back-to="list"]')!,
-        );
+        await back();
         await press(settingsTab(doc, '技能'));
         expect(settingsTab(doc, '技能').getAttribute('aria-selected')).toBe('true');
         await press(settingsTab(doc, '插件'));
         expect(settingsTab(doc, '插件').getAttribute('aria-selected')).toBe('true');
-        expect(doc.querySelector('.settings-editor-panel h2')?.textContent).toBeUndefined();
-        expect(button('管理插件 modern-web-guidance')).toBeDefined();
+        expect(doc.querySelector('.plugin-page-editor h2')?.textContent).toBeUndefined();
+        expect(button('管理 modern-web-guidance')).toBeDefined();
       },
       undefined,
       [{ ...plugin, marketplaceEntryId: 'registry:io.example/example' }],
@@ -236,24 +241,24 @@ export function registerMarketplaceTests() {
     const cleanup = Promise.withResolvers<never>();
     let installed = true;
     await settingsFixture(
-      async ({ render, send, doc, button }) => {
+      async ({ render, back, backLink, send, doc, button }) => {
         await render();
         await press(button('管理 modern-web-guidance'));
-        const detail = doc.querySelector('.native-settings-detail')!;
-        const body = detail.querySelector<HTMLElement>('.right-sidebar-editor-body')!;
-        const footer = detail.querySelector('.right-sidebar-editor-footer')!;
+        const detail = doc.querySelector<HTMLElement>('.plugin-entry')!;
+        const body = detail;
+        const footer = detail.querySelector('.plugin-detail-body')!;
         body.scrollTop = 80;
-        await act(async () => button('移除插件', footer).click());
-        expect(button('移除中…', footer).getAttribute('aria-busy')).toBe('true');
-        expect(button('移除中…', footer).disabled).toBe(true);
-        expect(button('关闭设置').disabled).toBe(true);
+        await pluginActions(doc, '移除插件');
+        expect(button('移除中…', detail).getAttribute('aria-busy')).toBe('true');
+        expect(button('移除中…', detail).disabled).toBe(true);
+        expect(backLink()?.disabled).toBe(true);
         expect(footer.querySelector('input[type="checkbox"]')).toBeNull();
         expect(footer.querySelector('[role="alert"]')).toBeNull();
         await act(async () => {
           installed = false;
           cleanup.reject(Error('plugin_removed_data_pending'));
         });
-        expect(doc.querySelector('.native-settings-detail')).toBe(detail);
+        expect(doc.querySelector('.plugin-entry')).toBe(detail);
         expect(body.scrollTop).toBe(80);
         expect(footer.querySelectorAll('[role="alert"]')).toHaveLength(1);
         expect(footer.querySelector('[role="alert"]')?.textContent).toContain('插件已移除');
@@ -262,8 +267,8 @@ export function registerMarketplaceTests() {
         expect(send.filter(({ method }) => method === 'settings.plugins.remove')).toEqual([
           expect.objectContaining({ pluginId: plugin.pluginId, keepData: false }),
         ]);
-        await act(async () => button('关闭设置').click());
-        expect(doc.querySelector('.native-settings-detail')).toBeNull();
+        await back();
+        expect(doc.querySelector('.plugin-entry')).toBeNull();
         expect(button('管理 modern-web-guidance')).toBeUndefined();
       },
       async (request) => {
@@ -290,21 +295,21 @@ export function registerMarketplaceTests() {
       async ({ render, send, doc, button }) => {
         await render('workspace-a');
         await press(button('管理 modern-web-guidance'));
-        const panel = () => doc.querySelector('.settings-editor-panel')!;
-        await act(async () => button('回退版本', panel()).click());
+        const panel = () => doc.querySelector('.plugin-page-editor')!;
+        await pluginActions(doc, '回退版本');
         expect(send.some(({ method }) => method === 'settings.plugins.rollback')).toBe(false);
         await act(async () => button('恢复上一版本', panel()).click());
         expect(panel().textContent).toContain('当前有任务或 MCP 连接尚未结束。');
         expect(panel().textContent).toContain('1.0.2');
-        await act(async () => button('回退版本', panel()).click());
+        await pluginActions(doc, '回退版本');
         await act(async () => button('恢复上一版本', panel()).click());
         expect(panel().textContent).not.toContain('已恢复上一版本。');
         expect(panel().textContent).toContain('1.0.2');
-        await act(async () => button('回退版本', panel()).click());
+        await pluginActions(doc, '回退版本');
         await act(async () => button('恢复上一版本', panel()).click());
         expect(panel().textContent).toContain('版本已切换，上一版的 MCP 连接关闭结果待核对。');
         expect(panel().textContent).toContain('1.0.0');
-        expect(!!button('回退版本', panel())).toBe(false);
+        expect(await pluginActions(doc)).not.toContain('回退版本');
         expect(send.filter(({ method }) => method === 'settings.plugins.rollback')).toEqual([
           expect.objectContaining({
             pluginId: plugin.pluginId,

@@ -96,7 +96,7 @@ Responses 会话使用当前连接的网页搜索，DeepSeek 备用状态反映 
 
 ## Native 插件设置
 
-会话的 `@` 候选和技能详情把 `skill-creator` 与 `skill-installer` 标为内置技能。明确要求安装时，Service 自动核对原请求，把核实过的独立技能发布到用户级目录。桌面显示该次安装结果，无需确认卡。只问推荐时，会话返回建议。本地目录可从插件页或设置导入。 [技能候选回归](../test/native-caller.test.ts) · [会话安装](../../service/README.md#桌面技能安装与历史注册)
+会话的 `@` 候选和技能详情把 `skill-creator` 与 `skill-installer` 标为内置技能。明确要求安装时，Service 自动核对原请求，把核实过的独立技能发布到用户级目录。桌面显示该次安装结果，无需确认卡。只问推荐时，会话返回建议。本地目录从主侧栏「插件 → 技能」导入。 [技能候选回归](../test/native-caller.test.ts) · [会话安装](../../service/README.md#桌面技能安装与历史注册)
 
 2026-12-11 在 macOS arm64 的隔离 Electron 开发窗口用受控模型走普通输入框。安装授权检查等待期间没有卡片且保留输入草稿。安装完成后结果仅出现一次，新技能进入 `@` 候选。只请求推荐的会话未写入技能。关闭服务再重开窗口，原安装结果可读且没有重复派发。服务回归另覆盖三种权限模式、来源校验和任务审核未通过的情况。 [会话安装回归](../../service/test/isolated/assembly-http.test.ts)
 
@@ -110,9 +110,9 @@ Responses 会话使用当前连接的网页搜索，DeepSeek 备用状态反映 
 
 以相同的真实模型和思考程度，在同一个隔离桌面会话原样发送「推荐几个项目管理技能」和「就装第一个」。首轮返回三项建议，第一项是 `anthropics/knowledge-work-plugins` 的 `task-management`，技能目录未写入。第二轮只安装了这一项，仓库、分支和目录与首条推荐一致，文件摘要与安装回执一致。两轮均无确认卡。实测记录见 `dist/acceptance/skill-installer-two-turn-lQ8EQC/report.json`。
 
-[主视图插件页](../src/native-plugins-page.tsx)和[插件设置](../src/native-plugins-settings.tsx)只提供「插件」「技能」两个标签。内置应用、已装插件和技能都从本地读取，浏览、搜索和安装内置应用不连接应用服务。桌面操作见[产品手册](../../../docs/handbook/clients/desktop/README.md#插件)。
+[主视图插件页](../src/native-plugins-page.tsx)和[插件设置](../src/native-plugins-settings.tsx)共用「插件」「技能」两个标签。主视图负责浏览、安装和管理。设置只显示已安装条目、状态和启用开关。关闭设置后，主视图重新核对同一配置的目录，保留搜索和未提交的表单。操作见[桌面手册](../../../docs/handbook/clients/desktop/README.md#插件)。
 
-插件注册已撤下而文件或数据仍待清理时，[原详情](../src/native-plugins-settings.tsx)保留标题、阅读位置和操作区错误。设置列表移除已撤下的插件行，原详情仍可查看结果。返回插件页时，目录重新核对安装状态和条目操作。[卸载交互回归](../test/isolated/native-plugins-settings-dom.test.tsx)
+插件注册已撤下而文件或数据仍待清理时，[原详情](../src/native-plugins-settings.tsx)保留标题、阅读位置和操作区错误。设置列表移除已撤下的插件行。返回目录时，目录重新核对安装状态和条目操作。[卸载交互回归](../test/isolated/native-plugins-settings-dom.test.tsx)
 
 [Native 插件宿主](../electron/native-marketplace.ts)将受管插件的停用和移除交给配对 Service，凭准确安装记录和所属 Store 核对现行状态。卸载在同一请求内停止目标插件的连接，包括正在建立或有在途请求的连接。Service 核实停止并撤下注册后，原 Worker 清理对应的安装文件和运行数据。其他会话任务可继续。启用或停用提交后，原按钮显示加载圆环。停用后重开详情显示当前启用状态，恢复使用仍通过原连接入口。[安装与停用回归](../test/isolated/native-agent-plugins.test.ts) · [配对发布回归](../../service/test/isolated/process-service.test.ts)
 
@@ -120,9 +120,9 @@ Windows 开发制品用一个实际阻止删除的文件句柄复验了该流程
 
 直接调用 Store 也验证了重装边界。占用期间拒绝重新发布。释放句柄后，首次 Bun 验证在发布目录的 Windows 重命名处得到 `EPERM`。核对旧运行数据和清理意图已移除、安装位置仍空后，再次调用才完成原版本注册。随后冷启动的 Native 插件页仅显示一条安装记录，旧数据未恢复。重新发布部分由 Store 验证，实窗观察覆盖原卸载全过程和两次冷读。[安装与卸载回归](../../service/test/isolated/agent-marketplace-installation.test.ts)
 
-两个列表分别保留搜索词，主视图还按范围保存滚动位置。会话切换期间先等目标身份确定，避免从无会话的临时目录打开连接弹层。空配置和未选择会话时仍可浏览及安装。[会话切换回归](../test/isolated/native-new-conversation-dom/navigation.cases.tsx)「已安装」「管理技能」进入设置的对应列表。「添加插件」从公开 GitHub 仓库根目录检查 Agent Plugins 1.0，然后按该检查结果添加。「添加技能」打开本地目录选择器。自定义 MCP 与非内置插件提供的服务在插件列表下分组，内置应用直接在自己的详情管理连接。完整列表共享一个空状态。外部目标只用于初次打开，返回列表时恢复入口焦点和阅读位置。
+[插件和技能卡片](../src/native-plugin-storefront.tsx)在主区打开详情。「已安装」在当前列表筛选。「添加插件」提供 GitHub 仓库检查和自定义 MCP 表单，「添加技能」打开本地目录选择器。空配置和未选择会话时仍可浏览及安装。切换会话时先确定目标身份。详情和新增表单共用标题栏返回入口，保留原标签的搜索词、列表位置和焦点。未提交的更改沿编辑器规则确认后再离开。[导航回归](../test/isolated/native-new-conversation-dom/navigation.cases.tsx) · [标题栏回归](../test/sidebar-navigation.fixture.ts)
 
-各列表行复用启停开关，名称独立打开详情。手动 MCP 沿用户配置入口写入。包内开关绑定准确安装的插件、版本、组件类型和名称，经配对 Service 发布后读回注册。插件停用时仍可查看组件行和停用原因，重新启用后按原组件偏好显示。个人及内置技能使用用户目录的原 revision 通过私有 Native 请求写入，在读回前保留当前开关值。切回技能页已有完整目录时可在后台读取期间操作。新写入触发同一代次和 Store 的完整读回，失效 revision 由 Service 拒绝。[IPC 回归](../test/native-skills-reads.test.ts) · [设置 DOM 回归](../test/isolated/native-plugins-settings-dom.test.tsx)
+设置列表行只提供启停开关。手动 MCP 沿用户配置入口写入。包内开关绑定准确安装的插件、版本、组件类型和名称，经配对 Service 发布后读回注册。插件停用时仍可查看组件行和停用原因，重新启用后按原组件偏好显示。个人及内置技能使用用户目录的原 revision 通过私有 Native 请求写入，在读回前保留当前开关值。切回技能页已有完整目录时可在后台读取期间操作。新写入触发同一代次和 Store 的完整读回，失效 revision 由 Service 拒绝。[IPC 回归](../test/native-skills-reads.test.ts) · [设置 DOM 回归](../test/isolated/native-plugins-settings-dom.test.tsx)
 
 Windows 隔离实窗以配对 Service 验证插件总开关、手动 MCP、包内 MCP、个人技能和包内技能的写入回执。观察了待保存状态、搜索保留、迟到的技能列表读取、总开关重新启用后的组件偏好，以及重启到同一配置的第二个工作区后的读回。[设置 DOM 回归](../test/isolated/native-plugins-settings-dom.test.tsx)
 
@@ -130,11 +130,11 @@ Windows 隔离实窗以配对 Service 验证插件总开关、手动 MCP、包�
 
 [内置应用](../../service/src/plugin-app-releases.ts)使用稳定条目标识和从 `0.1.0` 开始的独立插件版本。Renderer 只提交条目 ID，[Main](../electron/native-marketplace.ts)从本机声明解析候选，沿同一份检查回执发布。插件列表返回各条目在本机可用的版本。安装前的详情、安装后的详情与更新预览沿用同一应用名称，已安装版本取自已核验的注册记录。早期预览的同一声明按首版显示，检查更新只返回已安装的准确 revision。未提交时关闭详情会终止后续提交。提交结果不明时，按原条目和准确 revision 只读核对。只有确定安装成功的原操作才能继续请求账号授权。核对结果、浏览详情和刷新状态不会发起登录。[安装回归](../test/isolated/native-plugin-connections.test.ts)
 
-[应用详情和连接](../src/native-plugin-connections.tsx)使用设置的原生模态视图。Main 确保它覆盖整个客户区并排在右侧浏览器及 Office 预览上方。关闭时先解除 Root 的交互限制，再通知原窗口并恢复焦点。原网页保留视图和滚动位置。设置实例或作用域变化会淘汰旧意图。应用内的安全确认沿用原生模态顺序。[层级和焦点回归](../test/isolated/native-settings-host.test.ts)
+[会话中由 @ 发起的快捷连接](../src/native-plugin-connections.tsx)使用设置的原生模态视图。Main 确保它覆盖整个客户区并排在右侧浏览器及 Office 预览上方。关闭时先解除 Root 的交互限制，再通知原窗口并恢复焦点。原网页保留视图和滚动位置。设置实例或作用域变化会淘汰旧意图。应用内的安全确认沿用原生模态顺序。[层级和焦点回归](../test/isolated/native-settings-host.test.ts)
 
-[插件详情](../src/native-plugin-contents.tsx)与设置管理共用同一内容区。授权前，内置应用的[示例](../src/plugin-apps.ts)只供查看和复制。工具示例按[飞书](https://open.feishu.cn/document/mcp_open_tools/supported-tools?lang=zh-CN)、[Linear](https://linear.app/integrations/slack)、[Notion](https://developers.notion.com/guides/mcp/mcp-supported-tools) 和 [GitHub](https://github.com/github/github-mcp-server) 公开说明选取，不授予能力。详情优先读当前会话的活动目录。已授权的内置应用没有活动目录时，用当前安装的账号向固定服务读取工具清单，即使没有项目或会话也可查看。等待、空清单和读取失败均不回退到示例。失败可原地重试。自动续期或读取账号清单失败时，详情重新核对账号状态。续期成功后保留读取到的工具清单，不重发登录请求。其他插件只读取已有会话目录。工具与技能列表分别处理请求，切换会话、账号状态、版本或启停状态后不复用旧结果。
+[插件详情](../src/native-plugin-contents.tsx)直接展示工具清单的前三项，完整列表和技能正文在原处展开。授权前，内置应用的[示例](../src/plugin-apps.ts)只供查看和复制。工具示例按[飞书](https://open.feishu.cn/document/mcp_open_tools/supported-tools?lang=zh-CN)、[Linear](https://linear.app/integrations/slack)、[Notion](https://developers.notion.com/guides/mcp/mcp-supported-tools) 和 [GitHub](https://github.com/github/github-mcp-server) 公开说明选取，不授予能力。详情优先读当前会话的活动目录。已授权的内置应用没有活动目录时，用当前安装的账号向固定服务读取工具清单，即使没有项目或会话也可查看。等待、空清单和读取失败均不回退到示例。失败可原地重试。自动续期或读取账号清单失败时，详情重新核对账号状态。续期成功后保留读取到的工具清单，不重发登录请求。其他插件只读取已有会话目录。工具与技能列表分别处理请求，切换会话、账号状态、版本或启停状态后不复用旧结果。
 
-[阅读弹层](../src/native-plugin-reading.tsx)按服务给出的读写提示分组，按已加载的名称和说明搜索。包内正文只从已登记的插件 ID、revision 与技能名读取。MCP 技能的列表和正文均需主动请求，动态正文标明缺少固定摘要。Markdown 预览沿用受限消息渲染。关闭子层恢复原行焦点和详情阅读位置。技能清单读失败后，重试先重新核对当前工具目录快照。[浏览器回归](../test/plugin-connections-browser.fixture.ts)用隔离数据核对示例复制、插件安装、跨会话连接、工具翻页、两类正文与 Esc 返回。
+[工具列表](../src/native-plugin-reading.tsx)按服务给出的读写提示分组，按已加载的名称和说明搜索。包内正文只从已登记的插件 ID、revision 与技能名读取。MCP 技能的列表和正文均需主动请求，动态正文标明缺少固定摘要。Markdown 预览沿用受限消息渲染。按 Esc 收起展开项并恢复原行焦点和阅读位置。技能清单读失败后，重试先重新核对当前工具目录快照。[浏览器回归](../test/plugin-connections-browser.fixture.ts)用隔离数据核对示例复制、插件安装、跨会话连接、工具翻页、两类正文与 Esc 返回。
 
 Main 的 [settings 私有请求](../src/plugin-bridge.ts)通过 `settings.plugins.skill.document` 读取包内技能，通过受限的 `settings.plugins.mcp.tools`、`settings.plugins.mcp.skills`、`settings.plugins.mcp.skill` 读取[配对会话目录](../../service/src/plugin-catalogue.ts)。内置账号工具预览只通过 `settings.plugins.account` 的 `tools` 操作读取[工具摘要](../../service/src/plugin-account-tools.ts)。Main 重新核验插件版本、安装实例与启用状态。客户端不能指定端点、资源 URI、磁盘路径或授权标头。[桥接回归](../test/isolated/native-plugin-connections.test.ts)
 
@@ -142,7 +142,7 @@ Main 的 [settings 私有请求](../src/plugin-bridge.ts)通过 `settings.plugin
 
 Main 的[配对客户端](../../service/src/paired.ts)只导入[账号接口定义](../../service/src/plugin-authorization.ts)。授权处理器和配置解析留在 Service，避免 `jsonc-parser` 的 UMD 相对引用进入 `main.cjs`。[Node 加载回归](../test/isolated/native-mcp-input-node.test.ts)将配对客户端和插件目录一起打包运行，[桌面构建回归](../test/isolated/native-global-dialog-build.test.ts)检查开发和普通构建的主进程产物。
 
-[插件列表](../electron/caller/settings.ts)只核对已启用内置应用的本机账号和当前会话的本机目录，不请求远端工具，也不消耗详情操作的一次性回执。[目录与设置](../src/native-plugin-catalogue.ts)共用[状态判断](../src/native-app-catalogue.ts)，按插件及版本更新对应行。其他会话验证过的凭据不能单独证明当前会话已连接。详情关闭后仍在授权的应用会继续核对原操作，完成后停止。列表核对失败保留重试入口。
+[插件列表](../electron/caller/settings.ts)只核对已启用内置应用的本机账号和当前会话的本机目录，不请求远端工具，也不消耗详情操作的一次性回执。[目录与设置](../src/native-plugin-catalogue.ts)共用[状态判断](../src/native-app-catalogue.ts)，按插件及版本更新对应行。其他会话验证过的凭据不能单独证明当前会话已连接。返回列表后仍在授权的应用会继续核对原操作，完成后停止。列表核对失败保留重试入口。
 
 [插件操作](../src/native-plugin-actions.ts)分开读取账号状态和当前会话的连接状态。安装和账号操作不传工作区或会话标识。账号读取失败后刷新只重读状态。服务确认浏览器回调后，详情从等待用户授权变为「正在完成授权」，不接收授权码和令牌。换码失败和凭据格式错误分别提示，用户可重新发起授权。已保存的账号若需重新授权，详情显示「在外部浏览器重新授权」，不显示「已授权」。[浏览器回归](../test/plugin-connections-browser.fixture.ts)验证用户点击前不会再次登录，以及成功后的账号状态。[浏览器结果页](../../service/src/plugin-authorization-page.ts)只有在本机保存成功后才显示「授权已保存」。收到与本次登录匹配但[签发方校验](../../../docs/active/mcp-authentication.md)未通过的回调时，详情结束等待并提示重新授权。[界面回归](../test/plugin-connections-browser.fixture.ts)核对原等待状态消失、手动重试和成功后的账号状态。没有会话或无法核实项目就绪状态时，授权结果仍可查看和清除。有合适的会话且原详情仍打开时，授权成功后可以继续申请连接。已有待处理的连接申请时保留原申请，不代为批准或再次提交。关闭再打开只核对原操作。结果未知时保留手动核对入口。远端不支持撤销时保留本机授权，可另选清除。
 

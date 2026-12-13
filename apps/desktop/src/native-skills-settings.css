@@ -1,69 +1,55 @@
-.kite-client .skills-settings .skill-detail-description {
-  margin: 0;
-  font-size: var(--ui-text-size);
-  color: var(--muted-foreground);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  line-height: 1.6;
-}
-
-.kite-client .desktop-settings .skills-settings .skill-detail-heading .skill-detail-title h3 {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 500;
-}
-
-.skills-settings .skill-detail-title {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 8px;
-}
-
-.skills-settings .skill-detail-title > span {
-  color: var(--muted-foreground);
-}
-
-.skills-settings .skill-detail-content {
+.skill-detail-content {
   display: grid;
   align-content: start;
-  gap: 16px;
+  min-width: 0;
+  gap: 1rem;
+  font-size: var(--ui-text-size);
 }
 
-.skills-settings .skill-document {
-  height: clamp(220px, 48dvh, 480px);
-  min-height: 180px;
-  overflow: auto;
-  overscroll-behavior: contain;
-  padding: 16px;
-  border: 1px solid var(--border);
-  border-radius: var(--form-control-radius);
-  background: var(--background);
+.skill-detail-content .skill-document,
+.skill-detail-content .plugin-skill-body {
+  min-width: 0;
+  max-height: none;
+  overflow: visible;
+  padding: 0.85rem 0 0;
+  border: 0;
+  border-block-start: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
   user-select: text;
 }
 
-.skills-settings .skill-document > p {
+.skill-detail-content :is(.skill-document, .plugin-skill-body) pre {
+  max-inline-size: 100%;
+  overflow-x: auto;
+  font-size: 13px;
+}
+
+.skill-document > p,
+.skill-detail-source,
+.skill-detail-notice,
+.skill-read-failure > p {
   margin: 0;
   color: var(--muted-foreground);
 }
 
-.kite-client .skills-settings .skill-document .typeset-chat p {
+.skill-detail-content .typeset-chat p {
   color: var(--foreground);
   font-size: var(--ui-text-size);
 }
 
-.kite-client .desktop-settings .skills-settings .skill-document pre {
-  color: var(--foreground);
-  font-size: 13px;
+.skill-read-failure {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  flex-wrap: wrap;
 }
 
-.skills-settings .skill-detail-source,
-.skills-settings .skill-detail-notice {
-  margin: 0 0 8px;
-  color: var(--muted-foreground);
+.skill-detail-notice {
+  margin-block-start: 0.5rem;
 }
 
-.skills-settings .skill-uninstall-error {
+.skill-uninstall-error {
   flex-basis: 100%;
   margin: 0;
   overflow-wrap: anywhere;

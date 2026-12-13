@@ -68,7 +68,7 @@ Remove 对准确 owned 域先检查后端可用性，声明发布后才本地清
 
 [内置账号凭据](../../apps/service/src/plugin-accounts.ts)跨工作区使用同一串行锁和凭据所有者。工作区旧 OAuth 记录不自动共享。兼容版本保留安装实例，停用、版本变化和重装会使在途回调失效。重装不能读取上次安装的凭据。取消绑定原安装和操作标识。服务关闭时停止等待。清除或撤销针对全部项目共用的账号，撤销不受支持时保留本机授权。普通 MCP 认证 Action 仍按原资格和审批执行。
 
-原生弹层打开时可只读核对已保存的原操作。仅对确认在途的操作继续查询，不重发连接、登录、清除或撤销请求。结果未知保留原操作和手动核对入口。取消须绑定同一已知操作。远端撤销不受支持与撤销成功分开显示，保留用户明确清除本机授权的选择。只有当前会话就绪检查通过才可引用。见[桌面连接](../../apps/desktop/docs/preview-and-plugins.md#native-插件设置)。
+打开插件详情或会话中的快捷连接弹层时可只读核对已保存的原操作。仅对确认在途的操作继续查询，不重发连接、登录、清除或撤销请求。结果未知保留原操作和手动核对入口。取消须绑定同一已知操作。远端撤销不受支持与撤销成功分开显示，保留用户明确清除本机授权的选择。只有当前会话就绪检查通过才可引用。见[桌面连接](../../apps/desktop/docs/preview-and-plugins.md#native-插件设置)。
 
 Native MCP 设置通过有限 Main manager封存完整非秘密原申请；四Auth先Review/Confirm再走独立普通Job Ask，原结果沿正式Query核C/E/binding，连接另行申请。冷列表零GET/POST、明确Check只查原ID；未知在当前Store阻止另一次写入。Native来源发表已确认但cleanup失败/未知时保原声明证据和总体unknown。[Desktop owner](../../apps/desktop/docs/planning-and-settings.md#native-mcp-完整设置)负责实际窗口资格，DB7/manifest15原字节备份恢复由独立maintenance codec验证。
 

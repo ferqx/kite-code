@@ -141,6 +141,7 @@ const referenceReads: { sessionId: string; query: string }[] = [];
 const heldReferenceReads = new Map<string, () => void>();
 let nextHeldReferenceQuery: string | undefined = '';
 let promptReferenceRevision = 0;
+let sampleSkillEnabled = true;
 let referenceEntries: NativePromptReference[] = [
   {
     kind: 'file',
@@ -733,6 +734,12 @@ const bridge: NativeBridge = {
         sources: [],
       };
     if (withPluginConnections && request.method === 'settings.userMcp.close') return null;
+    if (withPluginConnections && request.method === 'settings.skills.setEnabled') {
+      if (request.skillId !== 'sample-skill' || request.expectedStoreId !== 'store')
+        throw Error('unexpected_skill');
+      sampleSkillEnabled = request.enabled;
+      return null;
+    }
     if (withPluginConnections && request.method === 'settings.skills.open')
       return {
         kind: 'settings.skills.page',
@@ -752,8 +759,8 @@ const bridge: NativeBridge = {
               description: '按主题整理记录，提炼结论和后续事项。',
               source: { scope: 'user', origin: '.agents' },
               version: 'a'.repeat(64),
-              enabled: true,
-              state: 'available',
+              enabled: sampleSkillEnabled,
+              state: sampleSkillEnabled ? 'available' : 'disabled',
               reason: null,
               requiredCapabilities: [],
               missingCapabilities: [],
@@ -764,6 +771,20 @@ const bridge: NativeBridge = {
         },
       };
     if (withPluginConnections && request.method === 'settings.skills.close') return null;
+    if (withPluginConnections && request.method === 'settings.skills.document.close') return null;
+    if (withPluginConnections && request.method === 'settings.skills.document')
+      return {
+        kind: 'settings.skills.document',
+        readId: request.readId,
+        scope: { generation: request.generation, storeId: 'store' },
+        document: {
+          storeId: 'store',
+          revision: request.revision,
+          skillId: request.skillId,
+          skillVersion: request.skillVersion,
+          body: '## 会议纪要\n\n先整理会议结论，再按负责人列出待办。',
+        },
+      };
     if (withPluginConnections && request.method.startsWith('settings.plugins.')) {
       if (
         request.method === 'settings.plugins.mcp.read' ||

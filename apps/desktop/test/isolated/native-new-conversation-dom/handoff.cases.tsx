@@ -584,7 +584,7 @@ export function registerHandoffTests() {
     }
   });
 
-  test('MCP and Skills share the settings content column, Escape closes details first, and tab changes preserve the conversation draft', async () => {
+  test('settings only switches MCP and skills, plugin page opens inline details and preserves the conversation draft', async () => {
     const f = fixture();
     const bridge = f.dom.window.kiteNative! as NativeBridge;
     const originalRequest = bridge.request;
@@ -698,10 +698,10 @@ export function registerHandoffTests() {
           } else button!.click();
         });
       const openAddMcp = async () => {
-        const trigger = main().querySelector<HTMLButtonElement>(
-          '[aria-label="插件设置"] header button[aria-haspopup="menu"]',
+        const trigger = f.host.querySelector<HTMLButtonElement>(
+          '.kite-marketplace-controls button[aria-haspopup="menu"]',
         )!;
-        expect(trigger.textContent).toBe('添加');
+        expect(trigger.textContent).toBe('添加插件');
         await act(async () => {
           trigger!.focus();
           trigger!.dispatchEvent(
@@ -709,9 +709,9 @@ export function registerHandoffTests() {
           );
         });
         await act(async () => {
-          const add = [...dialog().querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-            (item) => item.textContent === '添加自定义 MCP',
-          )!;
+          const add = [
+            ...f.dom.window.document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+          ].find((item) => item.textContent === '添加自定义 MCP')!;
           add.focus();
           add.dispatchEvent(
             new f.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
@@ -727,55 +727,55 @@ export function registerHandoffTests() {
       expect(rail().parentElement === main().parentElement).toBe(true);
       expect(main().querySelector('form, .right-sidebar')).toBeNull();
       expect(rail().childElementCount).toBe(0);
-      // The dropdown restores focus to its trigger on close. Verify the
-      // form receives focus when opened and can be left from the actual field.
-      const focused: string[] = [];
-      f.host.addEventListener('focusin', (event) => {
-        const label = (event.target as HTMLElement)?.getAttribute('aria-label');
-        if (label) focused.push(label);
-      });
-      const addTrigger = await openAddMcp();
+      expect(main().querySelector('[aria-haspopup="menu"],.settings-list-row-trigger')).toBeNull();
+      expect(main().querySelector('[aria-label="启用 server"]')).not.toBeNull();
+      await clickSetting('插件分类', '技能');
+      expect(main().querySelector('[aria-label="启用 Shell Skill"]')).not.toBeNull();
       expect(
-        rail().querySelector('.right-sidebar form[aria-label="Add MCP source"]'),
-      ).not.toBeNull();
-      expect(main().querySelector('form')).toBeNull();
-      expect(focused).toContain('Name');
-      const name = rail().querySelector<HTMLInputElement>('input[aria-label="Name"]')!;
-      await act(async () => name.focus());
+        main().querySelector('[aria-label="查看 Shell Skill 详情"],[aria-haspopup="menu"]'),
+      ).toBeNull();
+      await pressEscape();
+      expect(f.host.querySelector('.desktop-settings-dialog')).toBeNull();
+      expect(f.input('当前会话私有草稿') === draft).toBe(true);
+      expect(conversationReads()).toEqual([...reads, catchUp]);
+      await f.click('插件');
+      const editor = () => f.host.querySelector('.plugin-page-editor')!;
+      const addTrigger = await openAddMcp();
+      const name = editor().querySelector<HTMLInputElement>(
+        'form[aria-label="Add MCP source"] input[aria-label="Name"]',
+      )!;
+      expect(name).not.toBeNull();
       expect(f.host.activeElement === name).toBe(true);
       await pressEscape();
-      expect(rail().childElementCount).toBe(0);
-      expect(f.host.activeElement).toBe(addTrigger);
-      expect(f.host.querySelector('.desktop-settings-dialog')).not.toBeNull();
-      await pressEscape();
-      expect(f.host.querySelector('.desktop-settings-dialog') === null).toBe(true);
-      await openSettings();
-      await clickSetting('设置分类', '插件');
-      await openAddMcp();
-      await clickSetting('插件分类', '技能');
-      expect(rail().childElementCount).toBe(0);
-      expect(main().querySelector('[aria-label="Skills 目录"]')).not.toBeNull();
+      expect(editor().childElementCount).toBe(0);
+      expect(f.host.activeElement === addTrigger).toBe(true);
+      const tab = (title: string) =>
+        act(async () => {
+          const button = [
+            ...f.host.querySelectorAll<HTMLButtonElement>('.kite-plugin-storefront [role=tab]'),
+          ].find((node) => node.textContent === title)!;
+          button.dispatchEvent(new f.dom.window.MouseEvent('mousedown', { bubbles: true }));
+        });
+      await tab('技能');
       await f.click('查看 Shell Skill 详情');
-      expect(rail().querySelector('.right-sidebar h3')?.textContent).toBe('Shell Skill');
-      expect(rail().textContent).toContain('Complete skill summary');
-      expect(main().querySelector('.right-sidebar')).toBeNull();
-      expect(rail().querySelector('form, input, textarea')).toBeNull();
-      expect(f.host.activeElement?.tagName).toBe('H3');
+      expect(editor().querySelector('.plugin-entry h2')?.textContent).toBe('Shell Skill');
+      expect(editor().textContent).toContain('Complete skill summary');
+      expect(f.host.querySelector('[role=dialog]')).toBeNull();
+      expect(editor().querySelector('form,input,textarea')).toBeNull();
+      expect(f.host.activeElement?.tagName).toBe('H2');
       await pressEscape();
-      expect(rail().childElementCount).toBe(0);
-      expect(f.host.querySelector('.desktop-settings-dialog')).not.toBeNull();
+      expect(editor().childElementCount).toBe(0);
       expect(f.host.activeElement?.getAttribute('aria-label')).toBe('查看 Shell Skill 详情');
-      await f.click('查看 Shell Skill 详情');
-      await clickSetting('插件分类', '插件');
-      expect(rail().childElementCount).toBe(0);
+      await tab('插件');
       await f.click('管理 server');
-      expect(rail().querySelector('.right-sidebar[aria-label="server"]')).not.toBeNull();
-      expect(conversationReads()).toEqual([...reads, catchUp]);
-      await f.click('关闭设置');
-      expect(f.host.querySelector('.settings-editor-panel')).toBeNull();
-      expect(f.input('当前会话私有草稿') === draft).toBe(true);
-      expect(promptValue(draft)).toBe('unchanged extension-settings draft 雪🙂');
-      expect(conversationReads()).toEqual([...reads, catchUp, catchUp]);
+      expect(editor().querySelector('.right-sidebar[aria-label="server"]')).not.toBeNull();
+      await pressEscape();
+      expect(editor().childElementCount).toBe(0);
+      await f.click('Original A');
+      await f.until(() => !!f.input('当前会话私有草稿'));
+      expect(promptValue(f.input('当前会话私有草稿')!)).toBe(
+        'unchanged extension-settings draft 雪🙂',
+      );
       expect(f.selected()).toBe('a');
       expect(
         f.calls.some((input) =>
@@ -785,8 +785,8 @@ export function registerHandoffTests() {
         ),
       ).toBe(false);
       expect(f.calls.some((input) => input.method === 'settings.userMcp.close')).toBe(true);
-      expect(f.calls.filter((input) => input.method === 'settings.skills.open')).toHaveLength(1);
-      expect(f.calls.filter((input) => input.method === 'settings.skills.close')).toHaveLength(1);
+      expect(f.calls.filter((input) => input.method === 'settings.skills.open')).toHaveLength(2);
+      expect(f.calls.filter((input) => input.method === 'settings.skills.close')).toHaveLength(2);
     } finally {
       await f.close();
     }

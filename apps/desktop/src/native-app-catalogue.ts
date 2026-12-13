@@ -13,7 +13,7 @@ export function appVersionLabel(installed?: string, bundled?: string) {
   if (installed && bundled && installed !== bundled)
     return `已安装 ${installed} · 内置版本 ${bundled}`;
   const version = installed ?? bundled;
-  return version && `插件版本 ${version}`;
+  return version && `v${version}`;
 }
 
 export const appStatusLabels = {
@@ -50,7 +50,7 @@ export function appHasAccount(status: AppStatus | undefined) {
 }
 
 export function trialDraft(plugin: NativeInstalledPlugin) {
-  const example = pluginApp(plugin.marketplaceEntryId)?.example;
+  const example = pluginApp(plugin.marketplaceEntryId)?.examples[0]?.text;
   // A trial fills a new draft. It uses workspace readiness, independent of
   // whether the previously selected session still has an open catalogue.
   if (!example || !plugin.mcp[0]?.ready || !appHasAccount(appStatus(plugin))) return;

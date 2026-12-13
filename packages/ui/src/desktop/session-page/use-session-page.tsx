@@ -31,6 +31,7 @@ import {
 import { ReadingStateCache } from '../reading-state';
 import { ScheduledTasks } from '../ScheduledTasks';
 import { SessionTabs } from '../SessionTabs';
+import { UtilityBackLink } from '../UtilityBackLink';
 import { Button } from '../ui';
 import { Workbench } from '../Workbench';
 import {
@@ -439,7 +440,9 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
   const sessionHeaderHost = props.windowNavigationHosts?.sessionHeader;
   const [scheduledBackLinkHost, setScheduledBackLinkHost] = useState<HTMLDivElement | null>(null);
   const headerInWindow = sessionHeaderHost !== undefined;
-  const showSessionHeader = !standalonePage && (!preparingConversation || !!props.sidebarSelected);
+  const pluginBackLink = props.pluginsPage ? props.pluginBackLink : undefined;
+  const showSessionHeader =
+    !!pluginBackLink || (!standalonePage && (!preparingConversation || !!props.sidebarSelected));
   const headerOverlay = showSessionHeader && historyVisible && !props.beforeConversation;
   // Update the measurements when the preparation page switches to a session.
   // ResizeObserver also covers a new title wrapping or a changed composer height before paint.
@@ -578,7 +581,9 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
           className="breadcrumb"
           ref={props.scheduledTasks ? setScheduledBackLinkHost : undefined}
         >
-          {props.scheduledTasks ? null : props.workbench ? (
+          {pluginBackLink ? (
+            <UtilityBackLink {...pluginBackLink} href="#plugin-directory" />
+          ) : props.scheduledTasks ? null : props.workbench ? (
             <strong>工作台</strong>
           ) : headerSessionLabel === props.sessionLabel ? (
             <strong>{props.sessionLabel}</strong>

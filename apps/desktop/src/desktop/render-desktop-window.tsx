@@ -34,7 +34,6 @@ export function renderDesktopWindow(
     pluginSettingsOrigin,
     bridge,
     readLifecycle,
-    focusMarketplaceSearch,
     selected,
     primaryUtility,
     setEditor,
@@ -59,7 +58,6 @@ export function renderDesktopWindow(
   const { isCurrentRead, acceptDirectory } = sessionSelection;
   const { environment } = workspaceView;
   const {
-    openPlugins,
     showConversationPage,
     sidebarSessionTarget,
     changeSidebarSession,
@@ -96,13 +94,6 @@ export function renderDesktopWindow(
   const settingsActions = {
     bridge,
     onClose: closeSettings,
-    onBrowsePlugins: () => {
-      if (readLifecycle.current.quitting) return;
-      pluginSettingsOrigin.current = null;
-      focusMarketplaceSearch.current = true;
-      openPlugins();
-      closeSettings();
-    },
     onReturnToSession: (scope: NativeSettingsPluginSession) => {
       if (
         !matchesNativeSettingsPluginSession(scope, settingsSnapshot) ||

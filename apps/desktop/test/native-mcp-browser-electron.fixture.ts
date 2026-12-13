@@ -2,11 +2,10 @@ import { strict as assert } from 'node:assert';
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Page } from 'playwright';
 import { _electron } from 'playwright';
 import type { NativeState, NativeUserMcpSubmission } from '../src/native-bridge';
 import { nativeRootPage } from './native-root-page.fixture';
-import { openNativeSettingsPage, reopenPluginTab } from './native-settings-page.fixture';
+import { reopenPluginTab } from './native-settings-page.fixture';
 
 type Physical = { path: string; method: string };
 type Globals = typeof globalThis & { mcpBrowserPhysical: Physical[] };
@@ -80,36 +79,32 @@ async function close(trace: string) {
 }
 try {
   let page = await launch();
-  let settingsUi: Page = page;
   const state = () =>
     page.evaluate(
       async () =>
         (await window.kiteNative!.request({ method: 'state', generation: 1 })) as NativeState,
     );
-  const panel = () => settingsUi.getByRole('region', { name: 'MCP settings', exact: true });
-  const editor = () => settingsUi.locator('.settings-editor-panel').getByRole('complementary');
+  const panel = () => page.getByRole('region', { name: 'MCP settings', exact: true });
+  const editor = () => page.locator('.plugin-page-editor').getByRole('complementary');
   async function ready() {
-    await settingsUi
+    await page
       .locator('[aria-label="MCP settings"]:not([aria-busy="true"])')
       .waitFor({ state: 'attached' });
   }
-  async function settings() {
-    settingsUi = await openNativeSettingsPage(app!, page);
-    await settingsUi.getByRole('button', { name: '插件', exact: true }).click();
-    await settingsUi.getByRole('tab', { name: '插件', exact: true }).click();
+  async function openPlugins() {
+    await page.getByRole('button', { name: '插件', exact: true }).click();
+    await page.getByRole('tab', { name: '插件', exact: true }).click();
     await panel().getByRole('region', { name: 'MCP sources', exact: true }).waitFor();
     await ready();
   }
   async function returnToList() {
-    const back = settingsUi
-      .locator('.native-settings-topbar')
-      .getByRole('button', { name: '插件', exact: true });
+    const back = page.getByRole('link', { name: '返回插件', exact: true });
     if (await back.isVisible()) await back.click();
   }
   async function refresh() {
     await returnToList();
     await ready();
-    await reopenPluginTab(settingsUi, '插件');
+    await reopenPluginTab(page, '插件');
     await ready();
   }
   async function manage() {
@@ -131,7 +126,7 @@ try {
         )
         .at(-1);
       if (row && cancelWhenAuthorized && !cancelled && (await counts()).held! > 0) {
-        await settingsUi.getByRole('button', { name: '取消操作', exact: true }).last().click();
+        await page.getByRole('button', { name: '取消操作', exact: true }).last().click();
         cancelled = true;
       }
       if (row && !['pending', 'submitting', 'outcome_unknown'].includes(row.phase)) {
@@ -145,7 +140,7 @@ try {
         return row;
       }
       if (row) {
-        const button = settingsUi.getByRole('button', { name: '查看结果', exact: true }).last();
+        const button = page.getByRole('button', { name: '查看结果', exact: true }).last();
         if (await button.count()) await button.click({ timeout: 500 }).catch(() => {});
       }
       assert.ok(
@@ -164,7 +159,7 @@ try {
     await manage();
     if (kind === 'authRefresh' || kind === 'clear' || kind === 'revoke') {
       await editor().getByRole('button', { name: '更多操作', exact: true }).click();
-      await settingsUi.getByRole('menuitem', { name: label, exact: true }).click();
+      await page.getByRole('menuitem', { name: label, exact: true }).click();
     } else {
       await editor().getByRole('button', { name: label, exact: true }).click();
     }
@@ -194,7 +189,7 @@ try {
       );
   }
   assert.equal((await state()).selection, undefined);
-  await settings();
+  await openPlugins();
   assert.equal(await panel().getByText('window-oauth', { exact: true }).count(), 1);
   await presence(false);
   stage('default_browser_login_ready');
@@ -208,7 +203,7 @@ try {
   stage('default_browser_pkce_complete', { counts: first, connectionStillIndependent: true });
   await close('browser-login-trace.zip');
   page = await launch();
-  await settings();
+  await openPlugins();
   const coldBefore = await counts();
   const before = await app!.evaluate(() => (globalThis as Globals).mcpBrowserPhysical);
   assert.equal(before.filter((row) => row.method === 'POST').length, 0);
@@ -258,7 +253,7 @@ try {
   }
   await close('browser-actions-trace.zip');
   page = await launch();
-  await settings();
+  await openPlugins();
   const absenceBefore = await counts();
   await presence(false);
   assert.deepEqual(await counts(), absenceBefore);

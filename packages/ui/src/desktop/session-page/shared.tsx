@@ -430,6 +430,7 @@ export interface SessionPageProps {
   workbench?: boolean;
   scheduledTasks?: ScheduledTasksProps;
   pluginsPage?: ReactNode;
+  pluginBackLink?: { label: string; disabled: boolean; onBack(): void };
   outputLibraryPage?: ReactNode;
   writeClipboardText?: (text: string) => Promise<void>;
   childSessionIdsByTaskId?: ReadonlyMap<string, string>;

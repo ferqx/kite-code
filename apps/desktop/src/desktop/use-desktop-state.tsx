@@ -55,7 +55,11 @@ import {
 } from '../native-model-picker';
 import type { LibraryView } from '../native-output-library';
 import type { PluginConnectionRequest } from '../native-plugin-connections';
-import type { NativeMarketplaceBrowseState } from '../native-plugins-page';
+import type {
+  NativeMarketplaceBrowseState,
+  PluginBackLink,
+  PluginPageNavigation,
+} from '../native-plugins-page';
 import { NativeDirectoryProjection } from '../native-presentation';
 import { isProjectlessWorkspace, projectlessDraftWorkspace } from '../native-projectless';
 import { NativeReasoningCache } from '../native-reasoning';
@@ -165,7 +169,8 @@ export function useDesktopState(
   const [primaryUtility, setPrimaryUtility] = useState<'scheduled' | 'plugins' | 'outputLibrary'>();
   const [scheduledDetail, setScheduledDetail] = useState<{ storeId: string; taskId: string }>();
   const marketplaceBrowse = useRef<NativeMarketplaceBrowseState>(undefined);
-  const focusMarketplaceSearch = useRef(false);
+  const pluginNavigation = useRef<PluginPageNavigation | null>(null);
+  const [pluginBackLink, setPluginBackLink] = useState<PluginBackLink>();
   const [libraryView, setLibraryView] = useState<LibraryView>({
     search: '',
     category: 'all',
@@ -1363,7 +1368,9 @@ export function useDesktopState(
     libraryView,
     setLibraryView,
     marketplaceBrowse,
-    focusMarketplaceSearch,
+    pluginNavigation,
+    pluginBackLink,
+    setPluginBackLink,
     worktreeExitPending,
     toolsOpen,
     worktreeExitNotice,

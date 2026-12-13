@@ -491,22 +491,15 @@ test('the settings host returns only to the exact current plugin session', () =>
   }
 });
 
-test('browsing the plugin catalogue releases the settings surface before navigating', () => {
+test('settings ignores the retired catalogue navigation intent', () => {
   const f = fixture();
   try {
     f.open();
     f.ready();
     f.intent({ type: 'browse-plugins' });
-    expect(f.host.active()).toBe(false);
-    expect(f.layer.visible).toBe(false);
-    const action = { instanceId: 'first', type: 'browse-plugins' };
-    expect(f.root.webContents.messages.slice(-2)).toEqual([
-      { channel: nativeSettingsActiveChannel, value: false },
-      { channel: nativeSettingsActionChannel, value: action },
-    ]);
-    f.close();
-    f.intent({ type: 'browse-plugins' });
-    expect(f.actions()).toEqual([action]);
+    expect(f.host.active()).toBe(true);
+    expect(f.layer.visible).toBe(true);
+    expect(f.actions()).toEqual([]);
   } finally {
     f.host.dispose();
   }
@@ -602,73 +595,33 @@ test('settings relay profile accounts inside a project without accepting a forei
   }
 });
 
-test('a sign-in intent binds to a bundled OAuth release without a workspace or session', () => {
-  const signIn = { revision: 'b'.repeat(40) };
-  const target = { kind: 'app', id: 'kite-apps:feishu', signIn };
-  const pluginRoute = {
-    generation: state.generation,
-    storeId: state.storeId,
-    workspaceId: 'w',
-    target,
-  };
-  const opened = { ...state, workspaceId: 'w', pluginMcpSessionId: 'session', pluginRoute };
-  expect(isNativeSettingsState(opened)).toBeTrue();
-  expect(isNativeSettingsState({ ...opened, pluginMcpSessionId: undefined })).toBeTrue();
-  expect(
-    isNativeSettingsState({
-      ...state,
-      selection: undefined,
-      webSearchSessionId: undefined,
-      pluginRoute: { ...pluginRoute, workspaceId: undefined },
-    }),
-  ).toBeTrue();
-  for (const invalid of [
-    { ...target, id: 'kite-apps:github' },
-    { ...target, id: 'other' },
-    { ...target, signIn: { ...signIn, sessionId: 'other' } },
-    { ...target, signIn: { ...signIn, revision: 'unknown' } },
-    { ...target, signIn: { ...signIn, url: 'https://example.com' } },
-  ])
-    expect(
-      isNativeSettingsState({ ...opened, pluginRoute: { ...pluginRoute, target: invalid } }),
-    ).toBeFalse();
-});
-
-test('settings routes admit storefront management in the original scope without a catalogue editor', () => {
+test('the settings host only admits a scoped conversation connection, never a directory or editor', () => {
+  const target = { kind: 'connect', id: 'kite-apps:feishu' } as const;
   const pluginRoute = {
     generation: state.generation,
     storeId: state.storeId,
     workspaceId: 'workspace',
-    target: { kind: 'plugin-list' },
-  } as const;
+    target,
+  };
   const input = { ...state, workspaceId: 'workspace', pluginRoute };
   expect(isNativeSettingsState(input)).toBeTrue();
   expect(projectNativeSettingsState(input).pluginRoute).toEqual(pluginRoute);
   expect(isNativeSettingsState({ ...input, workspaceId: 'other' })).toBeFalse();
-  expect(
-    isNativeSettingsState({
-      ...input,
-      pluginRoute: { ...pluginRoute, target: { kind: 'catalog', id: 'github:mcp:penpot' } },
-    }),
-  ).toBeFalse();
-  expect(
-    isNativeSettingsState({
-      ...input,
-      pluginRoute: { ...pluginRoute, target: { ...pluginRoute.target, id: 'github:mcp:dify' } },
-    }),
-  ).toBeFalse();
-  expect(
-    isNativeSettingsState({
-      ...input,
-      pluginRoute: { ...pluginRoute, target: { ...pluginRoute.target, id: 'github:mcp:crawl4ai' } },
-    }),
-  ).toBeFalse();
-  expect(
-    isNativeSettingsState({
-      ...input,
-      pluginRoute: { ...pluginRoute, target: { ...pluginRoute.target, command: 'arbitrary' } },
-    }),
-  ).toBeFalse();
+  for (const invalid of [
+    { kind: 'plugin-list' },
+    { kind: 'skills' },
+    { kind: 'skill', id: 'test' },
+    { kind: 'app', id: target.id },
+    { kind: 'catalog', id: 'github:mcp:penpot' },
+    { kind: 'connect' },
+    { ...target, id: '' },
+    { ...target, command: 'arbitrary' },
+    { ...target, signIn: { revision: 'b'.repeat(40) } },
+    { ...target, url: 'https://example.com' },
+  ])
+    expect(
+      isNativeSettingsState({ ...input, pluginRoute: { ...pluginRoute, target: invalid } }),
+    ).toBeFalse();
 });
 
 test('settings projection drops other stores, raw MCP add secrets and arbitrary application state', () => {
@@ -756,11 +709,7 @@ test('the active Settings surface hands only a GitHub repository web link to the
   }
 });
 
-test.each([
-  'app',
-  'connect',
-  'plugin-detail',
-] as const)('plugin %s takes the full window above late browser views and returns to Root only after release', (kind) => {
+test('conversation plugin connection stays above late browser views and returns to Root only after release', () => {
   const f = fixture();
   try {
     const scope = {
@@ -773,7 +722,7 @@ test.each([
       generation: 12,
       storeId: 'store',
       workspaceId: 'w',
-      target: { kind, id: kind === 'app' ? 'kite-apps:linear' : 'plugin-id' },
+      target: { kind: 'connect', id: 'plugin-id' },
     };
     const opened = { ...state, workspaceId: 'w', pluginMcpSessionId: 'session', pluginRoute };
     const focus: string[] = [];
@@ -801,10 +750,6 @@ test.each([
     expect(f.actions()).toHaveLength(0);
     expect(f.host.active()).toBeTrue();
     f.intent({ type: 'use-plugin', scope });
-    if (kind !== 'connect') {
-      expect(f.host.active()).toBeTrue();
-      f.intent({ type: 'close' });
-    }
     expect(f.host.active()).toBeFalse();
     expect(f.layer.visible).toBeFalse();
     expect(focus.at(-1)).toBe('root');
@@ -812,10 +757,7 @@ test.each([
       { channel: nativeSettingsActiveChannel, value: false },
       {
         channel: nativeSettingsActionChannel,
-        value:
-          kind !== 'connect'
-            ? { type: 'retired', instanceId: 'first' }
-            : { type: 'use-plugin', scope, instanceId: 'first' },
+        value: { type: 'use-plugin', scope, instanceId: 'first' },
       },
     ]);
     f.intent({ type: 'use-plugin', scope });

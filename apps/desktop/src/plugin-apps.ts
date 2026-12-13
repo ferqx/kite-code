@@ -4,8 +4,19 @@ export type PluginApp = {
   entryId: string;
   name: string;
   description: string;
-  example: string;
-  examples: readonly [string, string];
+  examples: readonly {
+    title: string;
+    icon:
+      | 'Checklist'
+      | 'FileText'
+      | 'Comments'
+      | 'Workflow'
+      | 'Chart'
+      | 'Calendar'
+      | 'Search'
+      | 'PullRequest';
+    text: string;
+  }[];
   category: string;
   samples: readonly NativePluginTool[];
   bearer?: true;
@@ -16,8 +27,21 @@ export const apps: readonly PluginApp[] = [
     name: '飞书',
     category: '团队协作',
     examples: [
-      '找到最新的产品方案，列出上次评审后修改的内容。',
-      '整理项目文档里的未解决评论，按主题归类。',
+      {
+        'title': '会议待办',
+        'icon': 'Checklist',
+        'text': '查找上周的项目会议纪要，按负责人整理待办事项。',
+      },
+      {
+        'title': '方案变更',
+        'icon': 'FileText',
+        'text': '找到最新的产品方案，列出上次评审后修改的内容。',
+      },
+      {
+        'title': '整理评论',
+        'icon': 'Comments',
+        'text': '整理项目文档里的未解决评论，按主题归类。',
+      },
     ],
     samples: [
       { name: 'search-doc', description: '按关键词搜索你有权查看的飞书云文档。', access: 'read' },
@@ -27,15 +51,27 @@ export const apps: readonly PluginApp[] = [
       { name: 'update-doc', description: '修改已有云文档中的内容。', access: 'write' },
     ],
     description: '搜索云文档和群消息，整理会议纪要与待办事项。',
-    example: '查找上周的项目会议纪要，按负责人整理待办事项。',
   },
   {
     entryId: 'kite-apps:linear',
     name: 'Linear',
     category: '项目管理',
     examples: [
-      '找出当前周期里被阻塞的任务，列出负责人和依赖。',
-      '汇总本周已完成的任务，整理成一份团队周报。',
+      {
+        'title': '本周任务',
+        'icon': 'Checklist',
+        'text': '列出本周分配给我的任务，按优先级排序。',
+      },
+      {
+        'title': '排查阻塞',
+        'icon': 'Workflow',
+        'text': '找出当前周期里被阻塞的任务，列出负责人和依赖。',
+      },
+      {
+        'title': '团队周报',
+        'icon': 'Chart',
+        'text': '汇总本周已完成的任务，整理成一份团队周报。',
+      },
     ],
     samples: [
       { name: 'list_issues', description: '按负责人、团队、项目或状态筛选任务。', access: 'read' },
@@ -47,15 +83,27 @@ export const apps: readonly PluginApp[] = [
       },
     ],
     description: '追踪项目进展，查找并更新分配给你的任务。',
-    example: '列出本周分配给我的任务，按优先级排序。',
   },
   {
     entryId: 'kite-apps:notion',
     name: 'Notion',
     category: '文档与知识库',
     examples: [
-      '从最近的项目会议记录中提取决定和待办事项。',
-      '阅读发布计划，按时间整理里程碑和负责人。',
+      {
+        'title': '查找文档',
+        'icon': 'Search',
+        'text': '查找最近更新的产品需求文档，汇总关键变化。',
+      },
+      {
+        'title': '会议结论',
+        'icon': 'Comments',
+        'text': '从最近的项目会议记录中提取决定和待办事项。',
+      },
+      {
+        'title': '发布计划',
+        'icon': 'Calendar',
+        'text': '阅读发布计划，按时间整理里程碑和负责人。',
+      },
     ],
     samples: [
       { name: 'notion-search', description: '在工作区中查找相关页面和数据库。', access: 'read' },
@@ -73,15 +121,27 @@ export const apps: readonly PluginApp[] = [
       { name: 'notion-update-page', description: '更新现有页面的内容或属性。', access: 'write' },
     ],
     description: '搜索知识库，阅读页面并整理项目文档。',
-    example: '查找最近更新的产品需求文档，汇总关键变化。',
   },
   {
     entryId: 'kite-apps:github',
     name: 'GitHub',
     category: '开发工具',
     examples: [
-      '阅读最近提交的变更，列出需要重点回归的功能。',
-      '查找指派给我的未关闭 Issue，按紧急程度排序。',
+      {
+        'title': '审查请求',
+        'icon': 'PullRequest',
+        'text': '查看当前仓库尚未合并的 PR，汇总审核和 CI 情况。',
+      },
+      {
+        'title': '回归范围',
+        'icon': 'Workflow',
+        'text': '阅读最近提交的变更，列出需要重点回归的功能。',
+      },
+      {
+        'title': '我的 Issue',
+        'icon': 'Checklist',
+        'text': '查找指派给我的未关闭 Issue，按紧急程度排序。',
+      },
     ],
     samples: [
       {
@@ -98,7 +158,6 @@ export const apps: readonly PluginApp[] = [
       { name: 'create_pull_request', description: '为指定分支创建拉取请求。', access: 'write' },
     ],
     description: '浏览代码仓库，查看 Issue、PR 和构建结果。',
-    example: '查看当前仓库尚未合并的 PR，汇总审核和 CI 情况。',
     bearer: true,
   },
 ];

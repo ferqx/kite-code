@@ -32,21 +32,21 @@ Skills 详情按名称、简介、独立滚动的 Markdown 正文及来源展示
 
 同日修正全局目录的执行状态误判：上述[页面DOM](../test/isolated/native-skills-settings.test.tsx)15项通过，覆盖能力快照变化后仍不显示依赖信息、正文保留，以及禁用和真实来源异常提示；Desktop typecheck与本轮Biome检查通过。沿同一隔离Chrome逐步核明暗主题×1280／800px四组20阶段，移除误导徽标、“所需功能”与功能供给判断，加载、切换、滚动、刷新、关闭焦点及失败恢复均通过，零业务提交和页面异常；本次仅改Renderer展示，Agent／Service／Client及Main门禁未变，复用上段对应证据；未操作用户应用窗口。本机原始证据已缺失。
 
-正式 Native 设置浮窗左侧的技能分类是用户级全局目录，无需创建或选择 Session／Workspace，只展示用户配置及可信用户／Profile 位置的名称、摘要、来源及禁用或异常提示，不合并项目配置。[Main reader](../electron/skill-catalogue-reads.ts) 封存实际 attach generation 与 Store，使用 `user_skill_catalogue` capability 和 `listUserSkills`；open 只接收 generation/read ID，open/next/close 不排队在 controller refresh 后。Main 保存原 revision/cursor，使用现有 HTTP 合同的 1 MiB 单页上限减少完整目录的重读次数。关闭、连接或 Store 身份变化只中止所属读取。切换 Session、观察 epoch 更新和移除 Workspace 不释放用户目录。[IPC](../electron/native-ipc.ts) 不接收 renderer 提供的 Session、Workspace、路径或执行 authority。
+主侧栏和设置中的「插件 → 技能」共用用户级全局目录，无需创建或选择 Session／Workspace，只展示用户配置及可信用户／Profile 位置的名称、摘要、来源及禁用或异常提示，不合并项目配置。[Main reader](../electron/skill-catalogue-reads.ts) 封存实际 attach generation 与 Store，使用 `user_skill_catalogue` capability 和 `listUserSkills`；open 只接收 generation/read ID，open/next/close 不排队在 controller refresh 后。Main 保存原 revision/cursor，使用现有 HTTP 合同的 1 MiB 单页上限减少完整目录的重读次数。关闭、连接或 Store 身份变化只中止所属读取。切换 Session、观察 epoch 更新和移除 Workspace 不释放用户目录。[IPC](../electron/native-ipc.ts) 不接收 renderer 提供的 Session、Workspace、路径或执行 authority。
 
-[完整读取](../src/native-skills.ts)复用公共 Client 的闭合用户页 verifier，穷尽同 revision 后才发布，无总目录截断。目录列表与 MCP、提供商复用标题、列表行、状态标签和控件样式；条目详情通过 `panelHost` 进入[设置内容列](../src/native-settings-heading.tsx)，`editorControl` 接入设置壳的分层 Escape。关闭恢复入口焦点，移除条目后回到刷新；身份或目录资格改变立即隐藏旧详情。[页面](../src/native-skills-settings.tsx)区分可用空目录与不可用；用户 JSONC 变坏、来源不可用或刷新失败时，保留同身份上次完整目录与详情并说明尚未确认最新状态，不发布新目录前缀。Store／attach 身份改变会清理旧读取和详情，普通会话切换不重开目录。来源只说明已准入的用户配置位置，缺字段说明未记录；目录页不预读正文；正文只按详情选择读取，项目 Skill 选择、信任和实际执行由 Service 负责。
+[完整读取](../src/native-skills.ts)复用公共 Client 的闭合用户页 verifier，穷尽同 revision 后才发布，无总目录截断。主侧栏的技能卡片在[插件页](../src/native-plugins-page.tsx)打开正文，设置列表只提供开关。返回时恢复入口焦点，移除条目后返回列表。身份或目录资格改变立即隐藏旧详情。[页面](../src/native-skills-settings.tsx)区分可用空目录与不可用；用户 JSONC 变坏、来源不可用或刷新失败时，保留同身份上次完整目录与详情并说明尚未确认最新状态，不发布新目录前缀。Store／attach 身份改变会清理旧读取和详情，普通会话切换不重开目录。来源只说明已准入的用户配置位置，缺字段说明未记录；目录页不预读正文；选择条目后才读取正文，失败时可原地重试。项目 Skill 选择、信任和实际执行由 Service 负责。
 
 [Main/IPC 测试](../test/native-skills-reads.test.ts)与[实际 DOM](../test/isolated/native-skills-settings.test.tsx)验证无需会话、用户页完整分页、关闭、迟到响应、坏配置保旧事实和 Store／generation 隔离。[默认 Native 候选](../test/isolated/native-skills-bundle.test.ts)与[Electron driver](../test/native-skills-electron.fixture.ts)覆盖搬迁、删除构建源后的默认 Service／网络装配。早期 128 KiB 分页候选通过 16 个真实同 revision 页完整展示 306 项，并核对用户文件与配置刷新、项目坏 JSONC 隔离、两个 Session 切换后保持相同用户目录、分类关闭重开、冷启动与普通所属 Service 退出。全局设置读取阶段只发 GET；显式切换会话仍有原会话 reconcile，退出后独立公共冷 Store 无 Run/Execution 增长，Desktop DB7 的 model routes／configuration intents 保持零。关闭设置不停止执行。早期 Workspace 目录的取舍见[目录决定](../../../.agents/notes/implemented/architecture/2026-10-07-native-readonly-skill-catalogue.md)，仅其只读、完整分页和独立执行授权理由继续适用于本页；当前原窗口复验、真实失败和完整默认范围归[PC 主线](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-09pc-迁移完整默认回归)。本机 macOS 目录验证不代替完整 Skills/Workflow 或其他平台资格，仍按 [P5](../../../docs/plans/unified-agent-refactor-v1-delivery.md#3021-当前-native-skills-消费者迁移)核对。
 
 Windows 隔离开发制品以 301 条长描述试验技能核对从点击「技能」到完整列表首次可见的时间。旧版读取 16 页，首次约 3.6 秒。更新后读取 2 页，首次约 0.7 秒。实窗延迟后续页期间切走会取消原读取。分页中修改文件会拒绝原 revision，界面保留筛选词并提供重试，重试后可打开末项正文并返回原焦点。[页上限和取消回归](../test/native-skills-reads.test.ts)
 
-插件设置中的技能页在两路初始读取都取得结果后展示列表，其中任一路读取失败时可浏览已读到的内容。切换页签期间保留同一 Bridge、Store 与 attach generation 的完整用户目录和最近的插件技能事实。返回时沿原读租约重新核对，读齐后更新，迟到结果和其他配置的事实不能替换当前视图。[插件设置 DOM 回归](../test/isolated/native-plugins-settings-dom.test.tsx)
+技能列表在两路初始读取都取得结果后展示列表，其中任一路读取失败时可浏览已读到的内容。切换页签期间保留同一 Bridge、Store 与 attach generation 的完整用户目录和最近的插件技能事实。返回时沿原读租约重新核对，读齐后更新，迟到结果和其他配置的事实不能替换当前视图。[插件设置 DOM 回归](../test/isolated/native-plugins-settings-dom.test.tsx)
 
 Windows 隔离实窗延迟个人目录读取，首次进入在读取完成后一次显示全部 42 行。带筛选词切回技能页后，逐帧核对等待期间的 10 行与首行位置一致。读取失败时保留已显示的行及筛选词，重试后可以打开更新的技能正文，详情关闭时焦点返回对应行。
 
 ### 用户技能添加与卸载
 
-主侧栏和设置中的「技能」在本机筛选当前配置的用户目录和插件技能。添加自定义技能由 Main 打开目录选择器，检查所选目录和 `SKILL.md` 后再发布。[设置页](../src/native-skills-settings.tsx)使用同一技能身份打开详情。
+主侧栏和设置中的「技能」都在本机筛选当前配置的用户目录和插件技能。[主侧栏的技能页](../src/native-skills-settings.tsx)可打开详情或添加本地技能。Main 打开目录选择器，核对所选目录和 `SKILL.md` 后再发布。
 
 关闭或替换原详情后，迟到操作失败不会通知新面板。技能添加或卸载完成时，同一 Bridge、attach generation 与 Store 的当前 Skills 页面接收通知并重读完整目录。旧页面释放订阅。确认卸载后，原详情的卸载按钮显示加载圆环。卸载后焦点回到筛选框，独立目录页面回到刷新按钮。
 
@@ -789,15 +789,15 @@ Main 的 MCP 输入校验只依赖 `@kite-ai/agent/mcp-entry` 独立纯校验入
 
 2026-11-01 错误反馈与菜单调整：页面整文件53项317断言通过，核不同域名遵循相同 HTTP／网络错误、未知原因不按地址猜测、重复失败合并与批量关闭、成功后的旧反馈清理、未知原记录保持独立、普通失败没有断开入口及旧 owner 清理／重连。[失败浏览器场景](../test/session-shell-geometry.fixture.ts)在深浅主题、500／1280px下4项通过，核提示位于内容下方，出现和关闭时标题及连接按钮保持原位；重复重试仅一条提示，关闭提示后旧失败不重新出现，关闭侧栏后错误不转移到列表或其他服务，重新打开所属服务仍可查看和关闭；菜单只有当前适用项。逐步观察核对重试前状态、收到404后的下方提示、重复重试及关闭后的恢复，并核侧栏关闭、服务切换、重新打开与关闭提示的全过程。新增表单校验提示位于内容之后、底部按钮之前的验证沿用前次结果。Desktop 类型、Biome与文档检查通过；Service 状态码分类、测试归属与边界未变，复用前次验证。Service 回归与现有 Windows Run／Job 超时的范围归[Service owner](../../service/README.md#http-oauth-与原认证结果)，不将隔离 UI 数据作为远端协议或正式发行证据。本机原始证据已缺失。
 
-MCP 与 Skills 的目录行共用 [NativeSettingsListRow](../src/native-settings-list-row.tsx)，在 [设置样式](../src/native-provider-settings.css)集中维护主标签／摘要／状态／尾部操作的对齐、窄窗换行、透明选中态、左侧2×16px短标记和单条分隔线。来源按钮与尾部开关是并列控件，行与内部按钮保持透明，行本身拥有选中标记与分隔线，内部按钮无边框；不使用 MCP 独有的字符图标和列表布局。工具参数展开沿独立的工具条目样式，不复用目录导航行的边框与选中规则。
+设置中的 MCP 和技能共用 [NativeSettingsListRow](../src/native-settings-list-row.tsx)。静态行只保留名称、摘要、状态和启用开关，窄窗口下自动换行。主侧栏的 MCP 列表可单独打开服务详情。工具参数沿用独立的展开行。
 
 2026-11-01 列表与操作反馈调整后的 MCP／Skills 两整文件44项359断言通过；Desktop 类型、定向 Biome、文档与测试归属检查通过。生产样式的6项深浅主题／500、800、1280px场景核对两页透明选中态与短标记、原控件取消、无普通处理中记录卡、留白、字号、单分隔线及无横向溢出，工具展开行没有标题底边；逐步操作确认主列表开关不打开详情，关闭详情恢复原行焦点，工具可展开阅读；启用前／中／后没有操作记录卡插入，登录取消沿原按钮提供。仅调整展示与组件复用，原全局身份、授权、连接和未决操作恢复契约保持，认证后端与正式发行资格沿用下面原范围。本机原始证据已缺失。
 
 普通设置不展示已确认成功／取消的提交历史、command/action/Store/Session/association 元数据或原 fact/认证/source DTO 的 JSON。真实失败继续给出可读提示并允许清除准确终态记录，热 pending 自动核对并可取消，未知／冷记录保留“查看结果”和必要取消；数据绑定、精确原申请查询与取消资格不变。连接、来源与认证详情只展示操作所需的可读字段，删除复核保留用户决定所需的名称、地址或启动命令。
 
-MCP 列表行只展示服务摘要、连接状态和公共 Switch，点击服务在设置内容列打开详情。新增表单直接提交校验后的有限操作，处理中锁定草稿；新增／删除即使先受理再完成，也只关闭对应且仍打开的同一侧栏，迟到回执不能关闭后来打开的其他详情；详情根据当前连接和登录资格只提供适用的主操作，ready 时自动只读加载工具。[展示组件](../src/native-mcp-components.tsx)集中维护工具目录、参数展开和公共 DropdownMenu：连接维护、授权维护及删除按当前事实进入“更多”，删除／本机退出／远端撤销使用不同说明和确认，凭据有效期编辑按需展开。普通 hot submitting／pending 不生成操作记录卡；登录／连接的原按钮变为准确原申请的取消，新增沿原底栏取消，其他服务操作的取消收进“更多”，配置不可用时的必要取消仍留在恢复区。未知和失败仅用无底色的短行放在所属详情的主要内容之后、底部操作区之前，错误出现和关闭不挤动服务标题与连接按钮；确认失败只在所属详情打开时显示，关闭详情不清除原记录，也不转移到列表或其他服务；未决原操作在所属侧栏未打开时仍保留列表恢复入口。终态关闭调用原 clear，不重放业务操作。菜单 Portal 留在详情内容区内，Escape 先关闭菜单，取消确认回到“更多”。关闭详情回到原服务行。读取失败使旧观察失效，不能据此编辑或自动读工具；切换来源、刷新观察与关闭侧栏继续隔离迟到工具响应。
+主侧栏的「插件」页在当前内容区打开 MCP 服务详情，页头显示服务名、地址和操作菜单。新增表单直接提交校验后的有限操作，处理中锁定草稿；新增／删除即使先受理再完成，也只关闭对应且仍打开的同一表单，迟到回执不能关闭后来打开的其他详情；详情根据当前连接和登录资格只提供适用的主操作，ready 时自动只读加载工具。[展示组件](../src/native-mcp-components.tsx)集中维护工具目录、参数展开和公共 DropdownMenu：连接维护、授权维护及删除按当前事实进入“更多”，删除／本机退出／远端撤销使用不同说明和确认，凭据有效期编辑按需展开。普通 hot submitting／pending 不生成操作记录卡；登录／连接的原按钮变为准确原申请的取消，新增沿原底栏取消，其他服务操作的取消收进“更多”，配置不可用时的必要取消仍留在恢复区。未知和失败仅用无底色的短行放在所属详情的主要内容之后、底部操作区之前，错误出现和关闭不挤动服务标题与连接按钮；确认失败只在所属详情打开时显示，关闭详情不清除原记录，也不转移到列表或其他服务；未决原操作在所属详情未打开时仍保留列表恢复入口。终态关闭调用原 clear，不重放业务操作。菜单 Portal 留在详情内容区内，Escape 先关闭菜单，取消确认回到“更多”。关闭详情回到原服务行。读取失败使旧观察失效，不能据此编辑或自动读工具；切换来源、刷新观察与关闭详情继续隔离迟到工具响应。
 
-[设置页](../src/native-mcp-settings.tsx)和 [Main manager](../electron/user-mcp-settings.ts)消费 `user_mcp_settings`。身份由实际 Store、认证 subject 与连接 generation 确定。空 Store 可直接读取，普通会话选择和工作区移除期间保留全局读租约。全局身份替换、页面关闭和连接结束会废止迟到读取。设置列表分组展示用户配置的服务器与受管插件提供的 MCP。新建、启停和认证用户来源使用全局端口。项目配置继续由项目作用域处理。设置浮窗的内容列可新增服务或查看已取得的工具参数。
+[MCP 列表](../src/native-mcp-settings.tsx)和 [Main manager](../electron/user-mcp-settings.ts)消费 `user_mcp_settings`。身份由实际 Store、认证 subject 与连接 generation 确定。空 Store 可直接读取，普通会话选择和工作区移除期间保留全局读租约。全局身份替换、页面关闭和连接结束会废止迟到读取。设置列表分组展示用户配置的服务器与受管插件提供的 MCP。新建、启停和认证用户来源使用全局端口。项目配置继续由项目作用域处理。从主侧栏的「插件」页新增服务或查看已取得的工具参数。
 
 新增仅收无凭据 HTTP URL 或绝对 stdio command，高级声明由配置 owner 管理。Main 固定 read-set 与本次原操作，renderer 仅提供有限操作和观察 ID。Service 全局 owner 有自己的 HostMutation 与真实资源生命周期，不借用 Session Action 或建立隐藏 Workspace／Session；它不执行工具。认证、连接与真正 Agent Run 的工具授权各自独立，401 不自动 Login 或重放 RPC。关闭详情清理未提交复核和工具读取，关闭分类只释放读取，不取消已提交全局操作；取消必须明确针对原 operation ID。
 

@@ -9,8 +9,6 @@ import type {
   NativeSettingsSelection,
   NativeThemePreference,
 } from './native-bridge';
-import type { PluginStoreDestination } from './native-plugin-storefront';
-import { pluginApp } from './plugin-apps';
 import {
   isNativePluginPythonPreparation,
   isNativePluginRequest,
@@ -35,17 +33,14 @@ export type NativePluginSettingsRoute = {
   readonly storeId: string;
   readonly generation: number;
   readonly workspaceId?: string;
-  readonly target: PluginStoreDestination;
+  readonly target: NativePluginDialogTarget;
 };
 
-export type NativePluginDialogTarget = Extract<
-  PluginStoreDestination,
-  { kind: 'app' | 'connect' | 'plugin-detail' }
->;
+export type NativePluginDialogTarget = { kind: 'connect'; id: string };
 export function isNativePluginDialog(
-  target?: PluginStoreDestination,
+  target?: NativePluginDialogTarget,
 ): target is NativePluginDialogTarget {
-  return target?.kind === 'app' || target?.kind === 'connect' || target?.kind === 'plugin-detail';
+  return target?.kind === 'connect';
 }
 
 export type NativeSettingsState = {
@@ -102,7 +97,7 @@ export function isProfilePluginRequest(request: NativeSettingsRequest) {
 }
 
 export type NativeSettingsIntent =
-  | { type: 'close' | 'saved' | 'browse-plugins' }
+  | { type: 'close' | 'saved' }
   | { type: 'return-to-plugin-session' | 'use-plugin'; scope: NativeSettingsPluginSession }
   | { type: 'editor'; editor: DesktopEditor }
   | { type: 'theme'; theme: NativeThemePreference };
@@ -383,32 +378,12 @@ function pluginRoute(
   )
     return false;
   const target = value.target;
-  switch (target.kind) {
-    case 'plugin-list':
-    case 'register':
-    case 'skill-list':
-    case 'add-skill':
-      return keys(target, ['kind']);
-    case 'app':
-      return (
-        keys(target, ['kind', 'id', 'signIn']) &&
-        text(target.id) &&
-        !!pluginApp(target.id) &&
-        (target.signIn === undefined ||
-          (!pluginApp(target.id)?.bearer &&
-            record(target.signIn) &&
-            keys(target.signIn, ['revision']) &&
-            typeof target.signIn.revision === 'string' &&
-            /^[a-f0-9]{40}$/u.test(target.signIn.revision)))
-      );
-    case 'connect':
-    case 'plugin-detail':
-    case 'skill':
-    case 'plugin':
-      return keys(target, ['kind', 'id']) && text(target.id) && target.id.length <= 1024;
-    default:
-      return false;
-  }
+  return (
+    target.kind === 'connect' &&
+    keys(target, ['kind', 'id']) &&
+    text(target.id) &&
+    target.id.length <= 1024
+  );
 }
 
 export function isNativeSettingsState(v: unknown): v is NativeSettingsState {
@@ -483,8 +458,7 @@ export const isNativeSettingsRelease = (request: NativeRequest) =>
 export function isNativeSettingsIntent(v: unknown): v is NativeSettingsIntent {
   return (
     record(v) &&
-    ((keys(v, ['type']) &&
-      (v.type === 'close' || v.type === 'saved' || v.type === 'browse-plugins')) ||
+    ((keys(v, ['type']) && (v.type === 'close' || v.type === 'saved')) ||
       (keys(v, ['type', 'scope']) &&
         (v.type === 'return-to-plugin-session' || v.type === 'use-plugin') &&
         record(v.scope) &&

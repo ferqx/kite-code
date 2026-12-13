@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import type { NativeSettingsRequestPort } from './native-bridge';
 import { nativeMarketRepositoryUrl } from './native-market-repository-url';
 import type { NativeSettingsState } from './native-settings-bridge';
@@ -244,7 +244,7 @@ export function pluginError(cause: unknown, action: PluginMarketAction | 'list')
     case 'plugin_inspection_unavailable':
       return '检查结果已失效，请重新检查。';
     case 'plugin_update_requires_confirmation':
-      return '此插件已安装，请在「设置 → 插件」打开详情检查更新。';
+      return '此插件已安装，请在插件详情的「更多操作」里检查更新。';
     case 'plugin_store_current_damaged':
       return '此插件的本地记录无法读取。原数据已保留，请从备份恢复后重试。';
     case 'plugin_store_current_unsupported':
@@ -295,6 +295,17 @@ export async function removePluginAndData(
   )
     throw Error('plugin_remove_result_unavailable');
   return result;
+}
+
+// The native settings view has a separate renderer. Revalidate on return
+// without remounting the open form, dropping a draft or changing focus.
+export function useRefreshAfterSettings(covered: boolean, refresh: () => void) {
+  const previous = useRef(covered);
+  const resume = useEffectEvent(refresh);
+  useEffect(() => {
+    if (previous.current && !covered) resume();
+    previous.current = covered;
+  }, [covered]);
 }
 
 export function useMarketCatalogue(

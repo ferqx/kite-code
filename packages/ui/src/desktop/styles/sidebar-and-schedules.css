@@ -827,7 +827,7 @@
   padding-block-end: 32px;
   overflow-wrap: anywhere;
 }
-.kite-client .scheduled-back-link {
+.kite-client .utility-back-link {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -837,7 +837,7 @@
   line-height: 18px;
   text-decoration: none;
 }
-.kite-client .scheduled-back-link:focus-visible {
+.kite-client .utility-back-link:focus-visible {
   outline: 2px solid var(--ring, var(--foreground));
   outline-offset: 2px;
 }
@@ -846,7 +846,7 @@
   flex-wrap: nowrap;
   margin-block-end: 10px;
 }
-.kite-client .scheduled-back-link + .scheduled-detail-header {
+.kite-client .utility-back-link + .scheduled-detail-header {
   margin-block-start: 12px;
 }
 .kite-client .scheduled-detail-header h1 {

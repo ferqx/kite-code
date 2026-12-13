@@ -1,29 +1,18 @@
 import {
   Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
+  ButtonSpinner,
   Input,
   MessageContent,
-  PluginIdentity,
   Spinner,
   useTextCopy,
 } from '@kite-ai/ui/desktop';
-import {
-  type ReactNode,
-  useEffect,
-  useEffectEvent,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { NativeSettingsRequestPort } from './native-bridge';
 import { StoreIcon } from './native-plugin-storefront';
 import type { PluginApp } from './plugin-apps';
 import type { NativePluginRequest, NativePluginTool } from './plugin-bridge';
 
-function PromptSample({ app, text }: { app: PluginApp; text: string }) {
+function PromptSample({ text, icon, title }: PluginApp['examples'][number]) {
   const { copyState, copyMessage } = useTextCopy(text);
   return (
     <button
@@ -34,9 +23,12 @@ function PromptSample({ app, text }: { app: PluginApp; text: string }) {
       title={copyState === 'copied' ? '已复制' : '复制示例'}
       aria-label={`复制示例 ${text}`}
     >
-      <PluginIdentity name={app.name} id={app.entryId} />
-      <span>
-        <strong>{app.name}</strong> {text}
+      <span className="plugin-sample-title">
+        <StoreIcon name={icon} size={17} />
+        <span>{title}</span>
+      </span>
+      <span className="plugin-sample-text" dir="auto">
+        {text}
       </span>
       <span className="plugin-sample-action">
         <StoreIcon name={copyState === 'copied' ? 'Check' : 'Copy'} size={15} />
@@ -52,156 +44,105 @@ function PromptSample({ app, text }: { app: PluginApp; text: string }) {
 
 export function PluginExamples({ app }: { app: PluginApp }) {
   return (
-    <section className="plugin-examples" aria-label="试试这样问" data-brand={app.entryId}>
-      {[app.example, ...app.examples].map((text) => (
-        <PromptSample key={text} app={app} text={text} />
-      ))}
+    <section className="plugin-examples" aria-label="用法示例">
+      <h3>用法示例</h3>
+      <div className="plugin-prompts">
+        {app.examples.map((example) => (
+          <PromptSample key={example.title} {...example} />
+        ))}
+      </div>
     </section>
   );
 }
 
-function ReadingDialog({
-  name,
-  subtitle,
-  mark,
-  trigger,
-  onClose,
-  children,
+const accessLabels = { read: '只读', write: '可写', unknown: '未标注' } as const;
+export function PluginToolPreview({
+  tools,
+  loading,
 }: {
-  name: string;
-  subtitle: string;
-  mark: ReactNode;
-  trigger: HTMLElement;
-  onClose(): void;
-  children: ReactNode;
+  tools: readonly NativePluginTool[];
+  loading: boolean;
 }) {
-  const close = useRef<HTMLButtonElement>(null);
-  const dismiss = useEffectEvent(onClose);
-  useLayoutEffect(() => {
-    // Radix installs the top layer's document listener in a passive effect.
-    // Escape on the opening frame otherwise closes the settings editor too.
-    const owner = trigger.ownerDocument.defaultView;
-    function closeOnEscape(event: KeyboardEvent) {
-      if (
-        event.key !== 'Escape' ||
-        event.defaultPrevented ||
-        close.current?.closest('[aria-hidden="true"]')
-      )
-        return;
-      event.stopPropagation();
-      if (event.isComposing) return;
-      event.preventDefault();
-      dismiss();
-    }
-    owner?.addEventListener('keydown', closeOnEscape, true);
-    return () => owner?.removeEventListener('keydown', closeOnEscape, true);
-  }, [trigger]);
-  return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-    >
-      <DialogContent
-        className="kite-client plugin-reading-dialog"
-        showCloseButton={false}
-        onOpenAutoFocus={(event) => {
-          event.preventDefault();
-          close.current?.focus({ preventScroll: true });
-        }}
-        onCloseAutoFocus={(event) => {
-          event.preventDefault();
-          if (trigger.isConnected) trigger.focus({ preventScroll: true });
-        }}
-      >
-        <header>
-          {mark}
-          <div>
-            <DialogTitle>{name}</DialogTitle>
-            <DialogDescription>{subtitle}</DialogDescription>
+  if (loading)
+    return (
+      <div className="plugin-tool-preview" aria-hidden="true">
+        {[0, 1, 2].map((index) => (
+          <div key={index}>
+            <span />
+            <span />
+            <span />
           </div>
-          <Button
-            ref={close}
-            variant="ghost"
-            type="button"
-            size="icon-sm"
-            onClick={onClose}
-            aria-label="关闭详情"
-          >
-            <StoreIcon name="X" size={17} />
-          </Button>
-        </header>
-        {children}
-      </DialogContent>
-    </Dialog>
+        ))}
+      </div>
+    );
+  return (
+    <dl className="plugin-tool-preview">
+      {tools.slice(0, 3).map((tool) => (
+        <div key={tool.name}>
+          <dt dir="auto" title={tool.name}>
+            {tool.name}
+          </dt>
+          <dd dir="auto" title={tool.description}>
+            {tool.description || '服务未提供说明。'}
+          </dd>
+          <dd>{accessLabels[tool.access]}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
-
-const groups = [
-  ['read', '只读'],
-  ['write', '可写'],
-  ['unknown', '未标注'],
-] as const;
+const groups = Object.entries(accessLabels);
 export function PluginToolReader({
-  name,
-  icon,
   tools,
   total,
   sample,
-  trigger,
-  onClose,
   onMore,
   loading,
   failed,
 }: {
-  name: string;
-  icon: string;
   tools: readonly NativePluginTool[];
   total: number;
   sample: boolean;
-  trigger: HTMLElement;
-  onClose(): void;
   onMore?(): void;
   loading: boolean;
   failed: boolean;
 }) {
   const [query, setQuery] = useState('');
+  const list = useRef<HTMLDivElement>(null);
   const filter = query.trim().toLowerCase();
-  const matches = tools.filter((tool) =>
-    [tool.name, tool.description].some((value) => value?.toLowerCase().includes(filter)),
-  );
+  const matches = filter
+    ? tools.filter((tool) =>
+        [tool.name, tool.description].some((value) => value?.toLowerCase().includes(filter)),
+      )
+    : tools;
   const paged = tools.length < total;
-  const summary = sample
-    ? '常用工具示例，实际可用工具以连接后的清单为准。'
-    : paged
-      ? `共 ${total} 个工具，已显示 ${tools.length} 个`
-      : `共 ${total} 个工具，按服务声明的读写类型分组`;
   return (
-    <ReadingDialog
-      name={`${name} · MCP 工具`}
-      subtitle={summary}
-      mark={<PluginIdentity id={icon} name={name} />}
-      trigger={trigger}
-      onClose={onClose}
-    >
+    <div className="plugin-tool-reader">
+      {sample && <p className="plugin-catalogue-note">授权后显示实际可用的工具。</p>}
       {(total > 6 || !!query) && (
-        <Input
-          type="search"
-          aria-label="搜索工具"
-          placeholder={paged ? '搜索已加载的工具' : '搜索工具名称和说明'}
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-        />
+        <div className="plugin-settings-search">
+          <StoreIcon name="Search" size={15} />
+          <Input
+            type="search"
+            aria-label="搜索工具"
+            placeholder={paged ? '搜索已加载的工具' : '搜索工具名称和说明'}
+            value={query}
+            onChange={(e) => {
+              setQuery(e.currentTarget.value);
+              if (list.current) list.current.scrollTop = 0;
+            }}
+          />
+        </div>
       )}
-      <div className="plugin-reading-scroll plugin-tool-list">
+      <div ref={list} className="plugin-reading-scroll plugin-tool-list">
         {groups.map(([access, label]) => {
           const items = matches.filter((item) => item.access === access);
           if (!items.length) return null;
           return (
-            <details key={access} open>
+            <details key={filter ? `${access}-results` : access} open>
               <summary>
-                {label} <span>{items.length}</span>
+                {label}
+                <span>{items.length}</span>
                 <StoreIcon name="ChevronDown" size={15} />
               </summary>
               <dl>
@@ -220,14 +161,20 @@ export function PluginToolReader({
             {paged ? '已加载的工具中没有匹配项。' : '没有匹配的工具。'}
           </p>
         )}
-        {failed && <p role="alert">读取中断，请重新获取工具清单。</p>}
-        {onMore && (
-          <Button type="button" disabled={loading} onClick={onMore}>
-            {loading ? '正在读取…' : failed ? '重新获取' : '加载更多工具'}
-          </Button>
-        )}
       </div>
-    </ReadingDialog>
+      {failed && <p role="alert">读取中断，请重新获取工具清单。</p>}
+      {onMore && (
+        <div className="plugin-tool-more">
+          <span>
+            {tools.length} / {total}
+          </span>
+          <Button type="button" variant="ghost" size="sm" disabled={loading} onClick={onMore}>
+            <ButtonSpinner active={loading} />
+            {failed ? '重新获取' : '加载更多工具'}
+          </Button>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -235,31 +182,24 @@ export type SkillReadRequest = Extract<
   NativePluginRequest,
   { method: 'settings.plugins.skill.document' | 'settings.plugins.mcp.skill' }
 >;
-export type SkillPreview = {
-  name: string;
-  description: string;
-  origin: string;
-  trigger: HTMLElement;
-  dynamic?: boolean;
-  request?: SkillReadRequest;
-};
-export function PluginSkillReader({
-  bridge,
-  skill,
-  onClose,
-}: {
+type SkillBodyProps = {
   bridge: NativeSettingsRequestPort;
-  skill: SkillPreview;
-  onClose(): void;
-}) {
-  const { request } = skill;
-  const remote = request?.method === 'settings.plugins.mcp.skill';
+  request: SkillReadRequest;
+  dynamic?: boolean;
+};
+export function PluginSkillBody(props: SkillBodyProps) {
+  // A changed source, revision or MCP snapshot requires a fresh explicit read.
+  return <SkillBody key={JSON.stringify(props.request)} {...props} />;
+}
+function SkillBody({ bridge, request: initialRequest, dynamic }: SkillBodyProps) {
+  const [request] = useState(initialRequest);
+  const remote = request.method === 'settings.plugins.mcp.skill';
   const [read, setRead] = useState(remote ? 0 : 1);
   const [document, setDocument] = useState<
     { body: string; verified: boolean } | { error: string }
   >();
   useEffect(() => {
-    if (!request || !read) return;
+    if (!read) return;
     let current = true;
     setDocument(undefined);
     void bridge
@@ -308,57 +248,35 @@ export function PluginSkillReader({
     };
   }, [request, read, bridge, remote]);
   return (
-    <ReadingDialog
-      name={skill.name}
-      subtitle={skill.origin}
-      mark={
-        <span className="plugin-skill-mark">
-          <StoreIcon name="BookOpen" size={21} />
-        </span>
-      }
-      trigger={skill.trigger}
-      onClose={onClose}
-    >
-      <p className="plugin-skill-description" dir="auto">
-        {skill.description || '未提供技能说明。'}
-      </p>
-      {request && (
-        <section aria-label="技能正文" className="plugin-reading-scroll plugin-skill-body">
-          {!read ? (
-            <>
-              <p>
-                {skill.dynamic
-                  ? '服务提供动态正文，没有固定的内容摘要。'
-                  : '将从这项 MCP 服务读取并核对技能正文。'}
-                仅供预览，不会安装或执行。
-              </p>
-              <Button type="button" className="primary" onClick={() => setRead(1)}>
-                读取技能正文
-              </Button>
-            </>
-          ) : !document ? (
-            <Spinner aria-label="读取技能正文" />
-          ) : 'error' in document ? (
-            <>
-              <p role="alert">{document.error}</p>
-              <Button type="button" onClick={() => setRead((n) => n + 1)}>
-                重试
-              </Button>
-            </>
-          ) : (
-            <>
-              {!document.verified && (
-                <p className="plugin-catalogue-note">动态正文，服务未提供固定摘要。</p>
-              )}
-              {document.body.trim() ? (
-                <MessageContent text={document.body} />
-              ) : (
-                <p>此技能没有附加正文。</p>
-              )}
-            </>
+    <section aria-label="技能正文" className="plugin-reading-scroll plugin-skill-body">
+      {!read ? (
+        <>
+          <p>{dynamic ? '动态正文，服务未提供固定摘要。' : ''}仅预览，不会安装或执行。</p>
+          <Button type="button" className="primary" onClick={() => setRead(1)}>
+            读取技能正文
+          </Button>
+        </>
+      ) : !document ? (
+        <Spinner aria-label="读取技能正文" />
+      ) : 'error' in document ? (
+        <>
+          <p role="alert">{document.error}</p>
+          <Button type="button" onClick={() => setRead((n) => n + 1)}>
+            重试
+          </Button>
+        </>
+      ) : (
+        <>
+          {!document.verified && (
+            <p className="plugin-catalogue-note">动态正文，服务未提供固定摘要。</p>
           )}
-        </section>
+          {document.body.trim() ? (
+            <MessageContent text={document.body} />
+          ) : (
+            <p>此技能没有附加正文。</p>
+          )}
+        </>
       )}
-    </ReadingDialog>
+    </section>
   );
 }

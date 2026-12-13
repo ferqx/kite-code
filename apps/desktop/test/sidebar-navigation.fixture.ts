@@ -656,7 +656,9 @@ export async function verifyPageNavigation(
             );
             if (taskTitles.length !== 1) taskViewIssues.push(`Task views: ${taskTitles.length}`);
             const hasTaskDetail = !!document.querySelector('.scheduled-detail');
-            const returnLinks = document.querySelectorAll('.scheduled-back-link');
+            const returnLinks = document.querySelectorAll(
+              '.scheduled-tasks-page .utility-back-link, .session-header .utility-back-link',
+            );
             if (
               returnLinks.length !== Number(hasTaskDetail) ||
               (hasTaskDetail && !returnLinks[0]?.closest('.session-header'))
@@ -1407,6 +1409,42 @@ export async function verifyPageNavigation(
       await searchPlugins.fill('Linear');
       await expect(marketplace.locator('.kite-marketplace-card')).toHaveCount(1);
       await expect(linear.getByRole('button', { name: '安装 Linear' })).toBeVisible();
+      const verifyPluginHeader = async (label: string) => {
+        const link = taskHeader.getByRole('link', { name: label, exact: true });
+        await expect(link).toBeVisible();
+        await expect(page.locator('main .utility-back-link')).toHaveCount(0);
+        await expect(link).toHaveCSS('-webkit-app-region', 'no-drag');
+        await expect(link).toHaveCSS('text-decoration-line', 'none');
+        const bounds = (await link.boundingBox())!;
+        assert.equal(bounds.x, returnEdges.left);
+        assert.equal(bounds.y + bounds.height / 2, rowY);
+        assert.equal((await horizontalBounds(link.locator('svg'))).left, returnEdges.left);
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+        return link;
+      };
+      const linearDetails = linear.getByRole('button', { name: '查看 Linear 详情', exact: true });
+      await linearDetails.click();
+      const toPlugins = await verifyPluginHeader('返回插件');
+      await page.screenshot({ path: path.join(artifact, `plugin-detail-${platform}.png`) });
+      await toPlugins.click();
+      await expect(linearDetails).toBeFocused();
+      await expect(searchPlugins).toHaveValue('Linear');
+      await expect(taskHeader).toHaveCount(0);
+      await linearDetails.click();
+      await verifyPluginHeader('返回插件');
+      await back.click();
+      await expect(linearDetails).toBeFocused();
+      await categories.getByRole('tab', { name: '技能' }).click();
+      await expect(marketplace.getByRole('button', { name: '查看 示例 Skill 详情' })).toBeVisible();
+      await expect(marketplace.getByPlaceholder('搜索技能')).toHaveValue('');
+      const skillDetails = marketplace.getByRole('button', { name: '查看 示例 Skill 详情' });
+      await skillDetails.click();
+      const toSkills = await verifyPluginHeader('返回技能');
+      await toSkills.click();
+      await expect(skillDetails).toBeFocused();
+      await expect(taskHeader).toHaveCount(0);
+      await categories.getByRole('tab', { name: '插件' }).click();
+      await expect(searchPlugins).toHaveValue('Linear');
       for (const width of [800, 1440]) {
         await page.setViewportSize({ width, height: 730 });
         const measure = await linear.evaluate((element) => {
@@ -1417,18 +1455,13 @@ export async function verifyPageNavigation(
           return [
             '.kite-plugin-identity',
             '.kite-marketplace-card-copy',
-            '.kite-marketplace-card-actions',
+            ':scope > button:not(.kite-marketplace-card-entry)',
           ].map(center);
         });
         assert.ok(Math.max(...measure) - Math.min(...measure) < 1);
       }
       await linear.hover();
       await linear.screenshot({ path: path.join(artifact, `marketplace-card-${platform}.png`) });
-      await categories.getByRole('tab', { name: '技能' }).click();
-      await expect(marketplace.getByRole('button', { name: '查看 示例 Skill 详情' })).toBeVisible();
-      await expect(marketplace.getByPlaceholder('搜索技能')).toHaveValue('');
-      await categories.getByRole('tab', { name: '插件' }).click();
-      await expect(searchPlugins).toHaveValue('Linear');
       await page.mouse.move(600, 350);
       assert.deepEqual(await utilityFilterAppearance(marketplace), scheduledFilterAppearance);
       await searchPlugins.fill('');

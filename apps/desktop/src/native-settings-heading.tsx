@@ -1,5 +1,5 @@
-import { Button } from '@kite-ai/ui/desktop';
-import { createContext, type ReactNode, type Ref, useContext } from 'react';
+import { Button, Dialog, DialogContent, DialogDescription, DialogTitle } from '@kite-ai/ui/desktop';
+import { createContext, type ReactNode, type Ref, useContext, useRef } from 'react';
 
 export const NativeSettingsDetailNavigation = createContext(false);
 
@@ -58,7 +58,15 @@ export function NativeSettingsDetail({
 } & Omit<Heading, 'title' | 'actions'>) {
   const hasSharedBack = useContext(NativeSettingsDetailNavigation);
   return (
-    <aside className="right-sidebar native-settings-detail" id={id} aria-label={label}>
+    <aside
+      className={
+        hasSharedBack
+          ? 'right-sidebar native-settings-detail desktop-settings'
+          : 'right-sidebar native-settings-detail'
+      }
+      id={id}
+      aria-label={label}
+    >
       <div className="right-sidebar-heading native-settings-detail-header">
         <NativeSettingsHeading
           title={title}
@@ -98,5 +106,51 @@ export function NativeSettingsDetail({
       </div>
       <div className="right-sidebar-content">{children}</div>
     </aside>
+  );
+}
+
+export function NativeSettingsDiscard({
+  discard,
+  onClose,
+}: {
+  discard: (() => void) | null;
+  onClose(): void;
+}) {
+  const discardCancel = useRef<HTMLButtonElement>(null);
+  return (
+    <Dialog
+      open={!!discard}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogContent
+        className="kite-client native-settings-discard"
+        showCloseButton={false}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          discardCancel.current?.focus();
+        }}
+        onInteractOutside={(event) => event.preventDefault()}
+      >
+        <DialogTitle>放弃未保存的修改？</DialogTitle>
+        <DialogDescription>当前表单的更改还没有保存。</DialogDescription>
+        <div className="native-settings-discard-actions">
+          <Button ref={discardCancel} variant="outline" onClick={() => onClose()}>
+            继续编辑
+          </Button>
+          <Button
+            variant="destructive"
+            onClick={() => {
+              const proceed = discard;
+              onClose();
+              proceed?.();
+            }}
+          >
+            放弃更改
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }

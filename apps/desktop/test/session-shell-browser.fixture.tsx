@@ -155,7 +155,28 @@ if (
           complete: true,
         },
       };
-    if (input.method === 'settings.skills.close') return null;
+    if (input.method === 'settings.skills.document')
+      return {
+        kind: 'settings.skills.document',
+        readId: input.readId,
+        scope: { generation: input.generation, storeId: 'store' },
+        document: {
+          storeId: 'store',
+          skillId: input.skillId,
+          skillVersion: input.skillVersion,
+          revision: input.revision,
+          body: [
+            '按议程整理会议结论。',
+            ['```text', '会议记录'.repeat(40), '```'].join('\n'),
+            ...Array.from({ length: 24 }, (_, i) => `${i + 1}. 记录决策、负责人和时间。`),
+          ].join('\n\n'),
+        },
+      };
+    if (
+      input.method === 'settings.skills.close' ||
+      input.method === 'settings.skills.document.close'
+    )
+      return null;
     return request(input);
   };
 }
@@ -214,6 +235,16 @@ if (new URL(location.href).searchParams.has('utility-layout')) {
         },
       };
     }
+    if (input.method === 'settings.userMcp.read')
+      return {
+        kind: 'settings.userMcp',
+        observationId: 1,
+        storeId: 'store',
+        canWrite: true,
+        errors: [],
+        sources: [],
+      };
+    if (input.method === 'settings.userMcp.close') return null;
     if (input.method === 'settings.plugins.list') {
       return {
         kind: 'settings.plugins.list',
@@ -322,6 +353,8 @@ if (settingsGeometry) {
       const result = await request(input);
       return result && 'workspaces' in result ? { ...result, canConfigureWorktrees: true } : result;
     }
+    if (input.method === 'settings.plugins.list')
+      return { kind: 'settings.plugins.list', plugins: [] };
     if (input.method === 'settings.general.worktree.read') {
       return {
         kind: 'settings.general.worktree',

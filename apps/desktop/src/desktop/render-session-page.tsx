@@ -20,7 +20,6 @@ import { NativeToast } from '../native-message';
 import { readNativeReasoning } from '../native-model-output';
 import { NativeModelPicker } from '../native-model-picker';
 import { NativeOutputLibrary } from '../native-output-library';
-import type { PluginStoreDestination } from '../native-plugin-storefront';
 import { NativePluginsPage } from '../native-plugins-page';
 import { isProjectlessWorkspace } from '../native-projectless';
 import { renderNativeReasoning } from '../native-reasoning';
@@ -129,7 +128,9 @@ export function renderSessionPage(
     setLibraryView,
     setLibraryOpen,
     marketplaceBrowse,
-    focusMarketplaceSearch,
+    pluginNavigation,
+    pluginBackLink,
+    setPluginBackLink,
     pluginSettingsOrigin,
     setPluginSettingsRoute,
     setSettingsOpen,
@@ -253,6 +254,7 @@ export function renderSessionPage(
     changeScheduledDetail,
     openLibraryFile,
     tryPluginExample,
+    showConversationPage,
     write,
     stopCurrentRun,
     promptReferenceCache,
@@ -946,6 +948,9 @@ export function renderSessionPage(
           />
         ) : undefined
       }
+      pluginBackLink={
+        pluginBackLink && { ...pluginBackLink, onBack: () => pluginNavigation.current?.back() }
+      }
       pluginsPage={
         primaryUtility === 'plugins' ? (
           <NativePluginsPage
@@ -961,13 +966,11 @@ export function renderSessionPage(
             settingsOpen={settingsOpen}
             registrationRevision={state?.promptReferenceRevision}
             marketplaceBrowse={marketplaceBrowse}
-            focusSearchOnBrowse={focusMarketplaceSearch}
-            onOpenSettings={(target: PluginStoreDestination, origin: HTMLElement) => {
-              const { storeId, generation, workspaceId } = settingsSnapshot;
-              if (!storeId || settingsOpen) return;
-              pluginSettingsOrigin.current = origin;
-              setPluginSettingsRoute({ storeId, generation, workspaceId, target });
-              setSettingsOpen(true);
+            navigation={pluginNavigation}
+            onDetailChange={setPluginBackLink}
+            onReturnToSession={(scope) => {
+              if (scope.sessionId === selected.current && !readLifecycle.current.quitting)
+                showConversationPage();
             }}
             onTryExample={tryPluginExample}
           />

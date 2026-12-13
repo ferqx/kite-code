@@ -1,5 +1,15 @@
-import { Button, ButtonSpinner, Spinner } from '@kite-ai/ui/desktop';
+import {
+  Button,
+  ButtonSpinner,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  SettingsActionIcon,
+  Spinner,
+} from '@kite-ai/ui/desktop';
 import { type ReactNode, useState } from 'react';
+import { StoreIcon } from './native-plugin-storefront';
 import { appConnectionError, mcpLoginRequired } from './native-storefront-mcp';
 import type {
   NativePluginMcpOperation,
@@ -111,8 +121,10 @@ export function NativeAppControls({
     <div className="kite-app-controls" aria-busy={reading || !!busy || cancelling}>
       {origin && (
         <div className="kite-app-destination">
-          <span>服务地址</span>
-          <span>{origin}</span>
+          <StoreIcon name="Lock" size={14} />
+          <span title="服务地址" dir="ltr">
+            {origin}
+          </span>
         </div>
       )}
       {error && <p role="alert">{error}</p>}
@@ -127,24 +139,21 @@ export function NativeAppControls({
       )}
       {!transition && !pending && facts && (
         <>
-          {!ready && configured && !confirm && !failed && !showForm && next !== 'login' && (
-            <p className="kite-app-ready" role="status">
-              {token ? '已保存令牌' : `已授权 ${name}`}
-            </p>
-          )}
-          {ready && !confirm && (
-            <p className="kite-app-ready" role="status">
-              {needsSessionConnection
-                ? token
-                  ? '已保存令牌'
-                  : `已授权 ${name}`
-                : `已连接 ${name}`}
-            </p>
-          )}
-          {configured && !confirm && !showForm && next !== 'login' && !failed && (
-            <p className="plugin-settings-detail-note">
-              {token ? '此令牌' : '此授权'}适用于所有工作区。
-            </p>
+          {!confirm && (ready || (configured && !failed && !showForm && next !== 'login')) && (
+            <div className="kite-app-summary">
+              <p className="kite-app-ready" role="status">
+                {ready && !needsSessionConnection
+                  ? `已连接 ${name}`
+                  : token
+                    ? '已保存令牌'
+                    : `已授权 ${name}`}
+              </p>
+              {configured && !showForm && next !== 'login' && !failed && (
+                <span className="plugin-settings-detail-note">
+                  {token ? '此令牌' : '此授权'}适用于所有工作区。
+                </span>
+              )}
+            </div>
           )}
           {facts.canWrite && token && !token.canWrite && (
             <p role="alert">系统凭据库暂不可用，请解锁后重试。</p>
@@ -269,49 +278,42 @@ export function NativeAppControls({
                       {ready && needsSessionConnection ? '在当前会话连接' : message}
                     </Button>
                   )}
-                  {configured && token && (!ready || !onUse) && (
-                    <>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={!credentialWritable}
-                        onClick={() => setEditing(true)}
-                      >
-                        更换令牌
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        disabled={!credentialWritable}
-                        onClick={() => setConfirm('token')}
-                      >
-                        清除令牌
-                      </Button>
-                    </>
-                  )}
-                  {facts.canClearAuthorization && (!ready || !onUse) && (
-                    <>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={blocked}
-                        onClick={() => setConfirm('clear')}
-                      >
-                        清除本机授权
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        disabled={blocked}
-                        onClick={() => setConfirm('revoke')}
-                      >
-                        撤销授权
-                      </Button>
-                    </>
+                  {(!ready || !onUse) && ((configured && token) || facts.canClearAuthorization) && (
+                    <DropdownMenu modal={false}>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          disabled={token ? !credentialWritable : blocked}
+                        >
+                          {token ? '管理令牌' : '管理授权'}
+                          <SettingsActionIcon name="expand" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        {configured && token && (
+                          <>
+                            <DropdownMenuItem onSelect={() => setEditing(true)}>
+                              更换令牌
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onSelect={() => setConfirm('token')}>
+                              清除令牌
+                            </DropdownMenuItem>
+                          </>
+                        )}
+                        {facts.canClearAuthorization && (
+                          <>
+                            <DropdownMenuItem onSelect={() => setConfirm('clear')}>
+                              清除本机授权
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onSelect={() => setConfirm('revoke')}>
+                              撤销授权
+                            </DropdownMenuItem>
+                          </>
+                        )}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                   )}
                 </div>
               </>
