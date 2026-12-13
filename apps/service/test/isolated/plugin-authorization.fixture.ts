@@ -24,6 +24,7 @@ const launches: URL[] = [];
 const authorizationCode = 'fixture:opaque+value:with/slash=';
 const accessToken = 'fixture-user:fixture-grant:fixture-credential';
 let tokenMode: 'normal' | 'rejected' | 'invalid' = 'normal';
+let clock = Date.now();
 let issuer = '';
 const remote = Bun.serve({
   hostname: '127.0.0.1',
@@ -83,10 +84,16 @@ const remote = Bun.serve({
     if (path === '/dcr') {
       const data = (await request.json()) as Record<string, unknown>;
       assert.equal(data.token_endpoint_auth_method, 'none');
+      assert.equal(data.application_type, 'native');
+      assert.equal(data.scope, 'docs.read');
       return Response.json({ ...data, client_id: 'installed-desktop-fixture' });
     }
     if (path === '/token') {
       const form = new URLSearchParams(await request.text());
+      if (form.get('grant_type') === 'refresh_token') {
+        assert.equal(form.get('refresh_token'), 'fixture-user:fixture-grant:fixture-refresh');
+        return Response.json({ error: 'invalid_grant' }, { status: 400 });
+      }
       const launch = launches.at(-1)!;
       assert.equal(form.get('code'), authorizationCode);
       assert.equal(form.has('iss'), false);
@@ -179,6 +186,7 @@ const host = createDefaultProcessConfiguration({
       },
     },
     oauth: {
+      now: () => clock,
       network: {
         allowLoopbackForTests: true,
         trustedTestCertificate: tls.cert,
@@ -328,8 +336,12 @@ async function createProject(id: string, trusted: boolean) {
     trusted,
   });
 }
-async function connect(sessionId: string, app: Scope) {
-  const key = `connect-${sessionId}-${app === github ? 'github' : 'oauth'}`;
+async function connect(
+  sessionId: string,
+  app: Scope,
+  expected: 'failed' | 'succeeded' = 'succeeded',
+) {
+  const key = `connect-${sessionId}-${app === github ? 'github' : 'oauth'}-${expected}`;
   await client.invokeExtension(sessionId, {
     expectedStoreId,
     commandId: key,
@@ -346,7 +358,9 @@ async function connect(sessionId: string, app: Scope) {
       ? await runtime.getExecution(executionId.executionId)
       : null;
     if (execution && !['planned', 'dispatching', 'running'].includes(execution.status)) {
-      assert.equal(execution.status, 'succeeded', JSON.stringify(execution.result));
+      assert.equal(execution.status, expected, JSON.stringify(execution.result));
+      if (expected === 'failed')
+        assert.match(JSON.stringify(execution.result), /mcp_oauth_reauth_required/);
       return;
     }
     if (Date.now() > deadline) throw Error('plugin_connect_timeout');
@@ -470,6 +484,29 @@ try {
     }
   }
   assert.equal(launches.length, 5);
+  // Expired refresh grants do not cause a browser to open or a second token POST.
+  // Keep the original credential until the user explicitly authorizes a replacement.
+  clock += 3_600_000;
+  await createProject('expired', true);
+  const beforeRefresh = calls.length;
+  await connect('expired', feishu, 'failed');
+  const rejected = await status();
+  assert.equal(rejected.credentialPresent, true);
+  assert.equal(rejected.requiresLogin, true);
+  assert.equal(await ready('alpha', feishu), false);
+  assert.equal(launches.length, 5);
+  assert.deepEqual(
+    calls.slice(beforeRefresh).filter((p) => !p.startsWith('/.well-known/')),
+    ['/token'],
+  );
+  const reauth = await operation('login');
+  await wait(reauth.commandId, 'pending');
+  assert.equal((await callback()).status, 200);
+  await wait(reauth.commandId, 'completed');
+  assert.equal(launches.length, 6);
+  assert.equal((await status()).requiresLogin, false);
+  await connect('expired', feishu);
+  assert.equal(await ready('expired', feishu), true);
   const revoke = await operation('revoke');
   assert.equal((await wait(revoke.commandId, 'completed')).revocationUnsupported, true);
   assert.equal((await status()).credentialPresent, true);
@@ -497,7 +534,7 @@ try {
     assert.equal((await callback()).status, 409);
     await request('lookup', { ...active, commandId: grant.commandId }, 409);
   }
-  assert.equal(calls.filter((path) => path === '/token').length, 3);
+  assert.equal(calls.filter((path) => path === '/token').length, 5);
   console.log('verified global plugin account');
 } finally {
   client.disposeNetwork();

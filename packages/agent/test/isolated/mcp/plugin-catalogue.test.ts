@@ -29,6 +29,7 @@ function fixture(
     | 'denied'
     | 'outage' = 'modern',
   limits?: Parameters<typeof createMcpAdapter>[0]['limits'],
+  legacyVersion = '2025-11-25',
 ) {
   const state = { body: source, changed: false, dynamic: false, paged: false };
   const methods: string[] = [];
@@ -53,7 +54,10 @@ function fixture(
         Response.json({
           jsonrpc: '2.0',
           id: rpc.id,
-          result: { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...payload },
+          result:
+            mode === 'legacy'
+              ? payload
+              : { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...payload },
         });
       switch (rpc.method) {
         case 'server/discover':
@@ -73,7 +77,7 @@ function fixture(
           });
         case 'initialize':
           return success({
-            protocolVersion: '2025-11-25',
+            protocolVersion: legacyVersion,
             serverInfo: { name: 'legacy', version: '1' },
             capabilities: { tools: {} },
           });
@@ -218,13 +222,26 @@ test('modern plugin discovery reads cached tools and verified server skills with
   }
 });
 
-for (const mode of ['legacy', 'modern'] as const) {
-  test(`a managed ${mode} connection preserves a single explicit tool dispatch after inspection`, async () => {
-    const f = fixture(mode);
+for (const version of [
+  '2026-07-28',
+  '2025-11-25',
+  '2025-06-18',
+  '2025-03-26',
+  '2024-11-05',
+  '2024-10-07',
+]) {
+  test(`a managed ${version} connection preserves a single explicit tool dispatch after inspection`, async () => {
+    const modern = version === '2026-07-28';
+    const f = fixture(modern ? 'modern' : 'legacy', undefined, version);
     try {
       const catalogue = await f.open();
-      expect(catalogue.protocol).toBe(mode === 'modern' ? '2026-07-28' : '2025-11-25');
-      expect(f.methods).not.toContain('tools/call');
+      expect(catalogue.protocol).toBe(version);
+      expect(catalogue.supportsSkills).toBe(modern);
+      expect(f.methods).toEqual(
+        modern
+          ? ['server/discover', 'tools/list']
+          : ['server/discover', 'initialize', 'notifications/initialized', 'tools/list'],
+      );
       const tool = f.scope.getCachedTools()[0]!;
       const result = await tool.execute({ projectId: 'original' }, {
         signal: new AbortController().signal,

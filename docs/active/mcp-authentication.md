@@ -41,10 +41,13 @@ HTTP raw auth 接受 none、有限手工 Bearer credential 或 oauth。OAuth 只
 
 `builtin.mcp.sources` 注册 `mcp.auth.login/refresh/clear/revoke@1`，输入恰 `{serverId,expectedReadSet}`。每次核真实 Command、subject、Store、Session、原 runless Execution、完整 input digest、当前 Source 和 Workspace；普通执行许可与来源批准分别检查。四动作与后台恢复/刷新共享实际 Service 的 WorkspaceSerialLocks，lease 保持到原 owned 操作结算。
 
-- Login 确认 Vault 可用后，在 127.0.0.1 随机端口监听回调。从本次发现的授权服务器元数据核对并记录 `issuer` 与 `authorization_response_iss_parameter_supported`，完成必要的 DCR 和 PKCE 准备后再调用系统浏览器。
+桌面内置账号、用户设置和来源认证共用[授权会话](../../apps/service/src/mcp-oauth-session.ts)。协议步骤和 401 质询解析使用官方 `@modelcontextprotocol/client` v2，凭据格式由 `@modelcontextprotocol/core` v2 校验。只消费 Bearer 质询的元数据和权限范围。传输协商、工具定义和本机凭据记录版本保持不变。
+
+- Login 确认 Vault 可用后，在 127.0.0.1 随机端口监听回调。记录本次发现的 `issuer` 与 `authorization_response_iss_parameter_supported`，拒绝格式错误的声明。已配置的 `clientId` 或同一签发方的已保存注册可以复用。需要注册时使用 SDK 的原生客户端元数据，注册与浏览器申请使用相同权限范围。准备好 PKCE 后才调用系统浏览器。
 - [回调](../../apps/service/src/mcp-oauth-session.ts)核对 GET、Host、路径、参数唯一性、当前一次性 `state` 和来源有效性。按 [MCP 授权响应校验](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization#authorization-response-validation)与 [RFC 9207 §2.4](https://www.rfc-editor.org/rfc/rfc9207.html#section-2.4)，成功和拒绝授权的回调都须校验 `iss`。声明支持时必须返回，未声明时可以省略。只要返回，就将表单解码后的值与本次记录的签发方逐字比较，保留大小写、端口和尾斜杠差异。若缺少必需的 `iss` 或值不符，已匹配的登录以 `mcp_oauth_issuer_mismatch` 结束，不换码、不保存凭据、不采信远端拒绝原因。无关请求不消耗本次登录。
 - TLS保持原URL身份与证书验证；IP literal不发送IP-valued SNI，域名保原SNI。单张公开测试证书只在可信host显式loopback选项下接纳，不进入source配置/环境或系统证书库；该测试网络必须在制品构建前固定并计入摘要。
-- 连接凭据恢复只读取已有材料；临近过期才主动 refresh。无 callback、browser 或 DCR fallback，失效 refresh 返回有限 reauth required。显式 Refresh 不升级为 Login。
+- 连接时只在凭据临近过期时主动刷新。刷新和撤销先核对已记录的签发方，变更后不发送原有授权材料。显式登录可以在新的签发方重新注册，原有固定客户端配置不能随签发方变化而迁移。未提供授权元数据的旧服务沿用资源声明中的授权服务器地址，无依据的 `iss` 仍会被拒绝。
+- 登录或刷新得到有效凭据后才一次写入令牌及其发现信息。服务端拒绝换码或刷新时不清除旧凭据，不重发授权码，也不自动打开浏览器。若内置应用的刷新授权已失效，[账号状态](../../apps/service/src/plugin-accounts.ts)只对当前凭据版本提示重新登录。该状态只在本次服务运行期间有效，不能代替普通来源所需的真实 401。
 - Clear 只删除准确本地 owned account。Revoke 仅在明确请求且 AS 有 revocation endpoint 时以 POST body 撤销，再本地清理；不支持时保留 tokens/client information 并报告 not supported。
 - timeout/cancel 清当前 verifier、listener、owned network sockets 和 opener helper，不重试。native put/remove、远端 revoke 请求已开始，或 helper/lock/network 清理未确认时保留原 outcome unknown；取消不能反推零效果。
 

@@ -427,6 +427,9 @@ export function createSourceContext(options: McpSourceConfigurationOptions) {
   }
   // The latest opening owns the result for a local slot; no unbounded attempt history.
   const openingChecks = new Map<string, symbol>();
+  // A rejected refresh of an installed app is not an HTTP 401. It must never
+  // confer login eligibility on an auto-detected source.
+  const rejectedAppGrants = new Map<string, string>();
   // Real 401 observations only. Cold resume reads the owned material and never opens a browser.
   const oauthChallenges = new Map<
     string,
@@ -590,6 +593,15 @@ export function createSourceContext(options: McpSourceConfigurationOptions) {
           scope: ownedScope,
           serverUrl: String(entry.transport!.url),
           signal,
+          onRefreshRejected: app
+            ? (revision) => {
+                assertFresh(signal);
+                rejectedAppGrants.delete(ownedScope.ownerDigest);
+                if (rejectedAppGrants.size >= 512)
+                  rejectedAppGrants.delete(rejectedAppGrants.keys().next().value!);
+                rejectedAppGrants.set(ownedScope.ownerDigest, revision);
+              }
+            : undefined,
           assertFresh: () => assertFresh(signal),
           openBrowser: options.oauth?.openBrowser ?? openMcpOAuthBrowser,
           ...(Array.isArray(auth.scopes) && auth.scopes.length
@@ -619,6 +631,7 @@ export function createSourceContext(options: McpSourceConfigurationOptions) {
           if (!(await current.hasUsableToken())) return;
           const state = await current.getTokenState();
           assertFresh(signal);
+          if (app && rejectedAppGrants.get(ownedScope.ownerDigest) === state.tokenRevision) return;
           return state.tokenRevision ?? undefined;
         } finally {
           current.cancel();
@@ -661,6 +674,7 @@ export function createSourceContext(options: McpSourceConfigurationOptions) {
     oauthTarget,
     broker,
     oauthChallenges,
+    rejectedAppGrants,
     assertLinuxAssets,
     registryEnvironment,
     replacements,

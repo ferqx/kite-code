@@ -24,7 +24,7 @@ async function until(read: () => boolean | Promise<boolean>) {
     await Bun.sleep(5);
   }
 }
-async function network() {
+async function network(challenge = 'Bearer') {
   const sockets = new Set<Socket>(),
     headers: { host?: string; authorization?: string }[] = [];
   let requestCount = 0,
@@ -66,7 +66,7 @@ async function network() {
     else {
       calls++;
       if (mode === 'oauth' && req.headers.authorization !== 'Bearer owned-test-oauth-token') {
-        res.writeHead(401, { 'www-authenticate': 'Bearer' }).end();
+        res.writeHead(401, { 'www-authenticate': challenge }).end();
         return;
       }
       if (mode === 'wait') await new Promise<void>((resolve) => (release = resolve));
@@ -123,6 +123,45 @@ function binding(url: string, executionId = 'actual-job') {
       .configDigest,
   };
 }
+
+test('v2 extracts only Bearer challenge metadata and scopes without replaying a denied call', async () => {
+  const metadata = 'https://auth.example.test/resource';
+  for (const scheme of ['bEaReR', 'DPoP']) {
+    const n = await network(`${scheme} resource_metadata="${metadata}", scope="read write"`);
+    n.mode = 'oauth';
+    const observed: unknown[] = [];
+    const port = createMcpHttpTransportPort({
+      servers: [
+        {
+          id: 'local',
+          url: n.url,
+          onUnauthorized(_binding, { resourceMetadataUrl, scopes }) {
+            observed.push({ resourceMetadataUrl, scopes });
+          },
+        },
+      ],
+      allowLoopbackForTests: true,
+      admit: async () => {},
+      assertFresh() {},
+      resolveAddresses: async () => [{ address: '127.0.0.1', family: 4 }],
+    });
+    const owned = await port.open(binding(n.url), { signal: new AbortController().signal });
+    try {
+      const client = new Client({ name: 'test', version: '1' });
+      await client.connect(owned.transport);
+      await expect(client.callTool({ name: 'effect' })).rejects.toThrow();
+      expect(n.calls).toBe(1);
+      expect(observed).toEqual([
+        scheme === 'DPoP'
+          ? { resourceMetadataUrl: undefined, scopes: undefined }
+          : { resourceMetadataUrl: metadata, scopes: ['read', 'write'] },
+      ]);
+    } finally {
+      await owned.stop();
+      await n.close();
+    }
+  }
+});
 
 test('a new owned OAuth revision binds before the next admitted call without replaying the 401', async () => {
   const n = await network();

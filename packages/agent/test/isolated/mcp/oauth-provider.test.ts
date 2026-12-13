@@ -11,10 +11,10 @@ import {
 } from '@kite-ai/agent/mcp';
 import {
   exchangeAuthorization,
+  type FetchLike,
   refreshAuthorization,
   startAuthorization,
-} from '@modelcontextprotocol/sdk/client/auth.js';
-import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
+} from '@modelcontextprotocol/client';
 
 const scope = { namespace: 'mcp.oauth' as const, ownerDigest: 'a'.repeat(64) };
 const metadata = {

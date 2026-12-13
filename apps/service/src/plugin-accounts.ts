@@ -17,7 +17,7 @@ type TokenOperation =
   | (Omit<AppOperation, 'operation'> & { operation: 'clear' });
 type AccountServices = Pick<
   ReturnType<typeof createSourceContext>,
-  'options' | 'oauthChallenges' | 'registryCredentials'
+  'options' | 'oauthChallenges' | 'rejectedAppGrants' | 'registryCredentials'
 >;
 const digest = (input: unknown) => createHash('sha256').update(JSON.stringify(input)).digest('hex');
 const denied = (): never => {
@@ -51,6 +51,7 @@ export function pluginOAuthScope(
 export function createPluginAccounts({
   options,
   oauthChallenges,
+  rejectedAppGrants,
   registryCredentials,
 }: AccountServices) {
   return (input: AppAccountInput, verify: () => Promise<void>) => {
@@ -145,6 +146,7 @@ export function createPluginAccounts({
         const requiresLogin =
           !state.present ||
           oauthChallenges.get(scope.ownerDigest)?.status === 'reauth_required' ||
+          rejectedAppGrants.get(scope.ownerDigest) === state.tokenRevision ||
           !(await provider.hasUsableToken());
         signal.throwIfAborted();
         assertCurrent();
@@ -200,6 +202,7 @@ export function createPluginAccounts({
             await session.clear();
           } else if ((await session.revoke()) === 'not_supported') return 'not_supported';
           oauthChallenges.delete(scope.ownerDigest);
+          rejectedAppGrants.delete(scope.ownerDigest);
           return 'completed';
         } finally {
           release();

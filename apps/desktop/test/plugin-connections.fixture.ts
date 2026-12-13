@@ -128,6 +128,7 @@ export async function pluginConnectionsFixture(direct = false) {
     lookups: 0,
     canWrite: true,
     loginComplete: false,
+    refreshRejected: false,
     callbackReceived: false,
     callbackError: undefined as Submission['error'],
     supportsRevocation: true,
@@ -155,7 +156,7 @@ export async function pluginConnectionsFixture(direct = false) {
       kind: 'status' as const,
       observation: 'd'.repeat(64),
       credentialPresent: loggedIn.has(id),
-      requiresLogin: !binding?.header && !loggedIn.has(id),
+      requiresLogin: !binding?.header && (!loggedIn.has(id) || state.refreshRejected),
       ...(value && value.phase !== 'completed' && { submission: value }),
     });
     if (input.operation === 'status') return status();
@@ -192,6 +193,7 @@ export async function pluginConnectionsFixture(direct = false) {
             };
           } else if (state.loginComplete) {
             loggedIn.add(id);
+            state.refreshRejected = false;
             value = {
               operation: 'login',
               commandId: value.commandId,

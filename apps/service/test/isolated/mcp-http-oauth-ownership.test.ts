@@ -10,9 +10,14 @@ import {
   createMcpCredentialBroker,
   createMcpOAuthProvider,
   McpCredentialError,
+  McpHttpPreWireError,
 } from '@kite-ai/agent/mcp';
 import { createMcpHttpTransportPort, type McpHttpPortOptions } from '../../src/mcp-http-port';
-import { createMcpOAuthSession, McpOAuthSessionError } from '../../src/mcp-oauth-session';
+import {
+  createMcpOAuthSession,
+  McpOAuthGrantRejected,
+  McpOAuthSessionError,
+} from '../../src/mcp-oauth-session';
 
 function gate() {
   let enter!: () => void, release!: () => void;
@@ -92,6 +97,28 @@ async function fixture(bind: Bind, canWriteOwned = true, timeoutMs = 50) {
 }
 const scope: OwnedCredentialScope = { namespace: 'mcp.oauth', ownerDigest: 'a'.repeat(64) };
 const tokens = { access_token: 'owned-synthetic-access', token_type: 'Bearer', expires_in: 60 };
+
+test('only a settled rejection from an owned refresh proves the MCP transport never opened', async () => {
+  for (const [failure, owned, confirmed] of [
+    [new McpOAuthGrantRejected(), true, true],
+    [new McpOAuthGrantRejected(), false, false],
+    [new McpOAuthSessionError('mcp_oauth_reauth_required'), true, false],
+    [new McpOAuthSessionError('mcp_oauth_publication_unknown'), true, false],
+    [new McpOAuthSessionError('mcp_oauth_cleanup_unknown'), true, false],
+  ] as const) {
+    const f = await fixture(async () => {
+      throw failure;
+    }, owned);
+    try {
+      const error = await f.open().catch((cause: unknown) => cause);
+      expect(error).toMatchObject({ code: failure.code });
+      expect(error instanceof McpHttpPreWireError).toBe(confirmed);
+      expect(f.requests()).toBe(0);
+    } finally {
+      await f.close();
+    }
+  }
+});
 
 for (const phase of ['read', 'put'] as const)
   test(`owned ${phase} timeout aborts actual provider and waits for original finally`, async () => {

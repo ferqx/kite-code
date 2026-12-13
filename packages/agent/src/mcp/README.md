@@ -16,7 +16,7 @@ connect 只接受 `server_id`，宿主稳定意图绑定原连接。后续模型
 
 [createMcpAdapter](index.ts) 是显式可选协议适配器，没有第二 Runtime。import/factory 不 spawn、连接或读取旧配置；配置选择一个稳定 server ID 和 stdio（绝对 command/cwd、明确 args/env）或 HTTP URL/headers。凭据由宿主显式注入，adapter 不发现全局凭据、打开认证浏览器或打印远端错误正文。
 
-只有来源带有受管发布身份的插件连接启用新版 SDK 的自动协商。先探测 `server/discover`，支持 `2026-07-28` 和旧版 `initialize`。STDIO 复用同一条已接纳通道，旧端沉默时不再启动一个进程。拒绝授权或发现失败不会绕过原错误重复派发工具。现代服务未声明 tools 时跳过 `tools/list`。普通用户、自定义来源和管理端口保持原协议路径。
+只有来源带有受管发布身份的插件连接启用新版 SDK 的自动协商。先探测 `server/discover`，支持 `2026-07-28` 和旧版 `initialize`。STDIO 复用同一条已接纳通道，旧端沉默时不再启动一个进程。拒绝授权或发现失败不会绕过原错误重复派发工具。现代服务未声明 tools 时跳过 `tools/list`。普通用户、自定义来源和管理端口保持原协议路径。[插件目录回归](../../test/isolated/mcp/plugin-catalogue.test.ts)用受控 HTTP 响应核对新版及从 `2024-10-07` 到 `2025-11-25` 的五个旧修订版，逐项验证协商结果、工具列表和单次调用。
 
 [插件目录](plugin-catalogue.ts)按原连接、安装和目录代次绑定快照。工具页从已有描述中读取，每页最多 32 项，读写提示不承担权限判断。只有现代服务同时声明资源和 [MCP Skills 扩展](https://skills.extensions.modelcontextprotocol.io/specification/beta/skills)后才能读取远端技能。用户请求列表时通过 `skills/list` 读取元数据。选中后用对应快照和标识经 `skills/get` 复验声明，最后通过 `resources/read` 只取技能入口。固定资源校验摘要和长度，动态入口标记未验证，正文限制为 1 MiB。列表中的无效项只报告数量，所有页合计受连接的目录项上限约束，且最多 1024 项。刷新技能列表、替换目录或连接失效时清空旧选择，读取期间沿用原连接的请求计数、取消与来源核对。内容不会向模型注册。[协议回归](../../test/isolated/mcp/plugin-catalogue.test.ts)
 
@@ -40,7 +40,7 @@ UnifiedExecution 在规划工具调用和提出审批前，通过已注册的准
 
 已核实的受管 Registry npm／PyPI 来源可在可信解析中获得 60 秒启动时限，供获准的连接等待依赖、完成 SDK 初始化和读取目录使用。guardian 准入、启动确认和后续 RPC 各自使用原有限时限。启动时限只在原 Job 进入打开阶段后生效，取消仍收束同一个 operation。[生命周期回归](../../test/isolated/mcp/lifecycle.test.ts)覆盖超过普通时限的初始化、批准前零连接，以及后续 Tool 超时保持未知结果。
 
-可信 HTTP port 可在创建传输之前证明 DNS 解析失败或候选地址被拒绝。Core 只在 scoped HTTP `open` 的私有调用边界接受这两类证明，沿原未打开连接的持久终态提供明确失败。普通错误、已取消解析、未确认打开以及迟到句柄仍按各自生命周期处理。[Service 回归](../../../../apps/service/test/isolated/mcp-source-configuration.test.ts)
+可信 HTTP 端口可在创建传输之前证明 DNS 解析失败、候选地址被拒绝或首次绑定时刷新授权已明确失效。Core 只在 scoped HTTP `open` 的私有调用边界接受[这类证明](errors.ts)，沿原未打开连接的持久终态提供明确失败。普通错误、取消、未确认打开以及迟到句柄仍按各自生命周期处理。见[来源回归](../../../../apps/service/test/isolated/mcp-source-configuration.test.ts)和[凭据绑定回归](../../../../apps/service/test/isolated/mcp-http-oauth-ownership.test.ts)。
 
 连接 Job 不占 Shell 的短任务 process slot，避免默认四条空闲长连接耗尽普通执行许可。连接自身的 key、scope、权限、原 Job 监督和真实 stop 证明保持独立；移除共享槽位声明不授予 wire 权限，也不把未知停止当成释放。[资源组合回归](../../test/isolated/resources/serial.test.ts)使用实际 MCP/Shell factory 和资源管理器验证长连接持有期间 Shell 与另一连接可继续申请，而普通 Shell 的并发上限与等待取消仍生效。
 
@@ -67,7 +67,7 @@ Marketplace 卸载按 Store 和插件 ID 隔离新连接、在途开启和后续
 
 ## 当前 HTTP OAuth 与原申请
 
-[OAuth provider](oauth-provider.ts) 复用 host 的一个 CredentialVault owned scope，持久 tokens/client information/discovery state 及新 tokenRevision；PKCE/state 仅在当前 flow。保存与冷读取按相同的 SDK schema 和 [Bearer 校验规则](../../../../docs/active/mcp-authentication.md)检查，最多 8000 字符。[凭据回归](../../test/isolated/mcp/oauth-provider.test.ts)覆盖三段式访问令牌的原样读回、刷新后旧凭据失效及非法字符拒绝。原生保存开始后发生取消或失败时保留结果未知状态。现有 [Broker](credentials.ts) 的 `issueOwned` 仅接可信 private resolver，实际 header 前复核原连接全部 identity 与 tokenRevision；旧 handle 不因新登录而取得新材料。
+[OAuth provider](oauth-provider.ts) 复用 host 的一个 CredentialVault owned scope，持久 tokens/client information/discovery state 及新 tokenRevision；PKCE/state 仅在当前 flow。保留本机 v1 记录和旧注册信息。保存与冷读取按相同的官方 MCP SDK v2 schema 和 [Bearer 校验规则](../../../../docs/active/mcp-authentication.md)检查，最多 8000 字符。[凭据回归](../../test/isolated/mcp/oauth-provider.test.ts)覆盖三段式访问令牌的原样读回、刷新后旧凭据失效及非法字符拒绝。原生保存开始后发生取消或失败时保留结果未知状态。现有 [Broker](credentials.ts) 的 `issueOwned` 仅接可信 private resolver，实际 header 前复核原连接全部 identity 与 tokenRevision；旧 handle 不因新登录而取得新材料。
 
 显式 Login/Refresh/Clear/Revoke、callback、真实网络策略和 OS opener 归 [Service owner](../../../../apps/service/README.md)与[认证 active](../../../../docs/active/mcp-authentication.md)。Adapter 不获得 SDK authProvider/finishAuth 或自动401重试；恢复已有凭据与临近过期 refresh 不打开浏览器或注册，认证成功与新连接独立申请，旧 Tool/Task 不重放。Source Remove 保声明发布与准确 owned cleanup 两个结果，manual共享引用不删除。
 

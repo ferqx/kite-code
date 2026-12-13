@@ -105,6 +105,21 @@ export async function verifyGlobalPluginAccounts() {
     assert.equal(await dialog.getByRole('alert').count(), 0);
     assert.equal(await button('刷新连接状态').count(), 0);
     assert.deepEqual(f.operations, [...attempts, 'login']);
+    await close();
+    f.state.loginComplete = false;
+    f.state.refreshRejected = true;
+    await button('查看 Linear 详情').click();
+    await button('在外部浏览器重新授权').waitFor();
+    assert.equal(await dialog.getByText('已授权 Linear', { exact: true }).count(), 0);
+    assert.deepEqual(f.operations, [...attempts, 'login']);
+    await page.screenshot({ path: path.join(artifact, 'plugins-global-reauthorize.png') });
+    await button('在外部浏览器重新授权').click();
+    await dialog.getByText('请在系统默认浏览器中完成 Linear 授权。').waitFor();
+    f.state.loginComplete = true;
+    await dialog.getByText('已授权 Linear', { exact: true }).waitFor();
+    assert.equal(await button('在外部浏览器重新授权').count(), 0);
+    assert.equal(await dialog.getByRole('alert').count(), 0);
+    assert.deepEqual(f.operations, [...attempts, 'login', 'login']);
     await button('清除本机授权').click();
     await button('确认清除').click();
     await button('在外部浏览器授权').waitFor();
@@ -115,7 +130,7 @@ export async function verifyGlobalPluginAccounts() {
     await button('确认清除').click();
     await dialog.getByLabel('个人访问令牌').waitFor();
     assert.equal(f.loggedIn.size, 0);
-    assert.deepEqual(f.operations, [...attempts, 'login', 'clear']);
+    assert.deepEqual(f.operations, [...attempts, 'login', 'login', 'clear']);
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({ globalPluginAccounts: true, errors }));
   } catch (e) {

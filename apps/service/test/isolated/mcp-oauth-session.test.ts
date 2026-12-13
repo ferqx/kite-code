@@ -55,13 +55,18 @@ test('explicit OAuth uses only the OS external URL handler and reports launch fa
 const scope = { namespace: 'mcp.oauth' as const, ownerDigest: 'c'.repeat(64) };
 async function asFixture(
   ownedLauncher = false,
-  metadata?: { issuer?: string; authorization_response_iss_parameter_supported?: unknown },
+  metadata?: {
+    issuer?: string;
+    authorization_response_iss_parameter_supported?: unknown;
+    client_id_metadata_document_supported?: boolean;
+  } | null,
   stallExchange?: () => void,
 ) {
   const sockets = new Set<Socket>();
   const requests: { path: string; method: string; body: URLSearchParams }[] = [];
   const revokedTokens: string[] = [];
   let invalidRefresh = false,
+    authority: string | undefined,
     supportsRevoke = true,
     revokeStatus = 200,
     challenge: string | undefined,
@@ -77,11 +82,12 @@ async function asFixture(
       response.end(
         JSON.stringify({
           resource: `${base}/mcp`,
-          authorization_servers: [base],
+          authorization_servers: [authority ?? base],
           scopes_supported: ['tools'],
         }),
       );
     } else if (request.url?.startsWith('/.well-known/')) {
+      if (metadata === null) return response.writeHead(404).end();
       response.setHeader('content-type', 'application/json');
       response.end(
         JSON.stringify({
@@ -159,6 +165,9 @@ async function asFixture(
     revokedTokens,
     challenge(value: string) {
       challenge = value;
+    },
+    changeAuthority(url: string) {
+      authority = new URL(url).origin;
     },
     invalidRefresh() {
       invalidRefresh = true;
@@ -315,6 +324,8 @@ test('actual SDK DCR/PKCE accepts only exact callback; cold vault resumes and pr
     expect(JSON.stringify(launcher)).not.toContain('owned-code');
     expect(JSON.stringify(launcher)).not.toContain('owned-access');
     const material = JSON.parse((await v.vault.readOwned(scope))!);
+    expect(material.version).toBe(1);
+    expect(material.clientInformation.application_type).toBe('native');
     expect(material.tokens.access_token).toBe('owned-access');
     expect(material.codeVerifier).toBeUndefined();
     expect(material.state).toBeUndefined();
@@ -403,6 +414,173 @@ test('actual SDK DCR/PKCE accepts only exact callback; cold vault resumes and pr
     await f.close();
   }
 }, 10000);
+
+test('cold SDK v1 grants survive rejected reauthorization and rotate once without registration', async () => {
+  const f = await asFixture();
+  const backing = createTemporaryCredentialBackend();
+  const issuer = new URL(f.url).origin;
+  const tokenRevision = crypto.randomUUID();
+  // Existing private v1 records have no SDK v2 issuer stamps or application_type.
+  const legacy = JSON.stringify({
+    version: 1,
+    kind: 'mcp.oauth',
+    ownerDigest: scope.ownerDigest,
+    clientInformation: {
+      client_id: 'legacy-client',
+      redirect_uris: ['http://127.0.0.1:54321/oauth/callback'],
+      token_endpoint_auth_method: 'none',
+    },
+    tokens: {
+      token_type: 'Bearer',
+      access_token: 'legacy-user:legacy-grant:opaque',
+      refresh_token: 'legacy-refresh',
+      expires_in: 60,
+    },
+    issuedAt: 1000,
+    expiresAt: 61000,
+    tokenRevision,
+    discoveryState: {
+      authorizationServerUrl: `${issuer}/`,
+      resourceMetadata: { resource: f.url, authorization_servers: [issuer] },
+      authorizationServerMetadata: {
+        issuer,
+        authorization_endpoint: `${issuer}/authorize`,
+        token_endpoint: `${issuer}/token`,
+        response_types_supported: ['code'],
+      },
+    },
+  });
+  await createCredentialVault({ backend: backing }).writeOwned(scope, legacy);
+  let writes = 0;
+  const v = sessionOptions(f, {
+    ...backing,
+    async put(key, value) {
+      writes++;
+      return backing.put(key, value);
+    },
+  });
+  const session = createMcpOAuthSession(v.options);
+  try {
+    expect(await session.credential()).toEqual({ expiresAt: 61000, tokenRevision });
+    expect(f.requests).toHaveLength(0);
+    const reauth = createMcpOAuthSession({
+      ...v.options,
+      desktopLogin: { async verify() {}, progress() {} },
+      async openBrowser(url) {
+        f.challenge(url.searchParams.get('code_challenge')!);
+        const callback = new URL(url.searchParams.get('redirect_uri')!);
+        callback.searchParams.set('state', url.searchParams.get('state')!);
+        callback.searchParams.set('code', 'expired-code');
+        await fetch(callback);
+      },
+    });
+    await expect(reauth.login()).rejects.toThrow('mcp_oauth_token_exchange_failed');
+    expect(await v.vault.readOwned(scope)).toBe(legacy);
+    expect(writes).toBe(0);
+    v.advance();
+    expect((await session.credential())?.tokenRevision).not.toBe(tokenRevision);
+    expect(writes).toBe(1);
+    const rotated = await v.vault.readOwned(scope);
+    f.invalidRefresh();
+    await expect(session.refresh()).rejects.toThrow('mcp_oauth_reauth_required');
+    expect(await v.vault.readOwned(scope)).toBe(rotated);
+    expect(writes).toBe(1);
+    expect(v.opened()).toBe(0);
+    const posts = f.requests.filter((r) => r.method === 'POST');
+    expect(posts.map((r) => r.body.get('grant_type'))).toEqual([
+      'authorization_code',
+      'refresh_token',
+      'refresh_token',
+    ]);
+    expect(posts[1]!.body.get('refresh_token')).toBe('legacy-refresh');
+    expect(posts.every((r) => r.body.get('client_id') === 'legacy-client')).toBeTrue();
+  } finally {
+    v.controller.abort();
+    await f.close();
+  }
+});
+
+test('a configured client metadata URL skips registration and remains the client ID on refresh', async () => {
+  const f = await asFixture(false, { client_id_metadata_document_supported: true });
+  const v = sessionOptions(f);
+  const clientId = 'https://client.example.test/metadata.json';
+  v.options.clientId = clientId;
+  try {
+    const session = createMcpOAuthSession(v.options);
+    await session.login();
+    await session.refresh();
+    expect(v.opened()).toBe(1);
+    const posts = f.requests.filter((r) => r.method === 'POST');
+    expect(posts.map((r) => r.path)).toEqual(['/token', '/token']);
+    expect(posts.every((r) => r.body.get('client_id') === clientId)).toBeTrue();
+  } finally {
+    v.controller.abort();
+    await f.close();
+  }
+});
+
+test('a server without authorization metadata can reuse registration but cannot supply an unverified issuer', async () => {
+  const f = await asFixture(false, null);
+  const v = sessionOptions(f);
+  try {
+    const session = createMcpOAuthSession(v.options);
+    await session.login();
+    await session.refresh();
+    const before = await v.vault.readOwned(scope);
+    const next = createMcpOAuthSession({
+      ...v.options,
+      async openBrowser(url) {
+        const callback = new URL(url.searchParams.get('redirect_uri')!);
+        callback.searchParams.set('state', url.searchParams.get('state')!);
+        callback.searchParams.set('code', 'owned-code');
+        callback.searchParams.set('iss', new URL(f.url).origin);
+        await fetch(callback);
+      },
+    });
+    await expect(next.login()).rejects.toThrow('mcp_oauth_issuer_mismatch');
+    expect(f.requests.filter((r) => r.path === '/register')).toHaveLength(1);
+    expect(f.requests.filter((r) => r.path === '/token')).toHaveLength(2);
+    expect(await v.vault.readOwned(scope)).toBe(before);
+  } finally {
+    v.controller.abort();
+    await f.close();
+  }
+});
+
+test('a changed authorization server never receives existing grants and only explicit login can register again', async () => {
+  const original = await asFixture();
+  const next = await asFixture();
+  const v = sessionOptions(original);
+  try {
+    await createMcpOAuthSession(v.options).login();
+    const before = await v.vault.readOwned(scope);
+    original.changeAuthority(next.url);
+    const session = createMcpOAuthSession(v.options);
+    await expect(session.refresh()).rejects.toThrow('mcp_oauth_reauth_required');
+    await expect(session.revoke()).rejects.toThrow('mcp_oauth_reauth_required');
+    expect(next.requests.every((request) => request.method === 'GET')).toBeTrue();
+    expect(await v.vault.readOwned(scope)).toBe(before);
+    expect(v.opened()).toBe(1);
+
+    const reauth = createMcpOAuthSession({
+      ...v.options,
+      openBrowser: sessionOptions(next).options.openBrowser,
+    });
+    await reauth.login();
+    expect(next.requests.filter((r) => r.method === 'POST').map((r) => r.path)).toEqual([
+      '/register',
+      '/token',
+    ]);
+    expect(next.requests.find((r) => r.path === '/token')?.body.get('grant_type')).toBe(
+      'authorization_code',
+    );
+    expect(await v.vault.readOwned(scope)).not.toBe(before);
+  } finally {
+    v.controller.abort();
+    await original.close();
+    await next.close();
+  }
+});
 
 test('actual remote revoke effect followed by HTTP 500 remains unknown and retains the original local tokens', async () => {
   const f = await asFixture(),

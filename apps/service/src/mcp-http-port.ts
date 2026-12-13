@@ -26,10 +26,13 @@ import {
   isMcpRegistryCredentialHeader,
   type McpRegistryCredential,
 } from '@kite-ai/agent/mcp-entry';
-import { StreamableHTTPClientTransport as PluginHttpTransport } from '@modelcontextprotocol/client';
-import { extractWWWAuthenticateParams } from '@modelcontextprotocol/sdk/client/auth.js';
+import {
+  extractWWWAuthenticateParams,
+  type FetchLike,
+  StreamableHTTPClientTransport as PluginHttpTransport,
+} from '@modelcontextprotocol/client';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
+import { McpOAuthGrantRejected } from './mcp-oauth-session';
 import { mcpTestCertificate } from './mcp-test-certificate';
 
 export class McpHttpPortError extends Error {
@@ -310,7 +313,7 @@ function createHostMcpHttpTransportPort<B extends Binding>(
       }
       if (signal.aborted) throw new McpHttpPortError('mcp_http_request_aborted');
       assertFresh?.(binding, { signal });
-      const bindCredential = async (signal: AbortSignal) => {
+      const bindCredential = async (signal: AbortSignal, opening = false) => {
         assertFresh?.(binding, { signal });
         let credential:
           | Exclude<Awaited<ReturnType<NonNullable<typeof server.credential>['bind']>>, null>
@@ -348,6 +351,16 @@ function createHostMcpHttpTransportPort<B extends Binding>(
                 (await bounded(() => server.credential!.bind(binding, { signal }), signal)) ??
                 undefined;
           } catch (error) {
+            // Only the initial owned bind can prove there is no MCP transport.
+            // The refresh and its cleanup have both settled at this point.
+            if (
+              opening &&
+              owner === 'session' &&
+              !signal.aborted &&
+              server.credential.canWriteOwned &&
+              error instanceof McpOAuthGrantRejected
+            )
+              throw new McpHttpPreWireError('mcp_oauth_reauth_required');
             if (
               (error instanceof McpAdapterError || error instanceof McpCredentialError) &&
               [
@@ -385,7 +398,7 @@ function createHostMcpHttpTransportPort<B extends Binding>(
         return credential;
       };
       let boundRevision = server.credential?.authorizationRevision?.();
-      let credential = await bindCredential(signal);
+      let credential = await bindCredential(signal, true);
       const hostname = server.url.hostname.replace(/^\[|\]$/g, '');
       const destinationFailure = (
         code: 'mcp_http_dns_unavailable' | 'mcp_http_destination_denied',
@@ -536,7 +549,11 @@ function createHostMcpHttpTransportPort<B extends Binding>(
                     const challenge = extractWWWAuthenticateParams(
                       new Response(null, {
                         status: 401,
-                        headers: header.length <= 8192 ? { 'www-authenticate': header } : {},
+                        // SDK v2 also understands DPoP challenges. Kite only sends Bearer tokens.
+                        headers:
+                          header.length <= 8192 && /^Bearer /i.test(header)
+                            ? { 'www-authenticate': header }
+                            : {},
                       }),
                     );
                     const scopes = challenge.scope?.split(' ');
