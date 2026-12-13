@@ -232,13 +232,19 @@ try {
       .fill(`${control}/${alias}/v1`);
     if (alias === 'openai' || alias === 'deepseek')
       await settingsUi
-        .getByRole('textbox', { name: 'API key', exact: true })
+        .getByLabel('API key', { exact: true })
         .fill(`owned-fixture-${alias}-nonpaid`);
     else {
       await settingsUi.getByRole('combobox', { name: '凭据处理', exact: true }).click();
       await settingsUi.getByRole('option', { name: '不使用凭据', exact: true }).click();
     }
-    await settingsUi.getByRole('textbox', { name: '模型名称', exact: true }).fill(name);
+    if (name) {
+      const add = settingsUi.getByRole('button', { name: '添加模型', exact: true });
+      await add.click();
+      await settingsUi.getByRole('textbox', { name: '模型名称', exact: true }).fill(name);
+      await add.click();
+      await settingsUi.getByRole('switch', { name: `启用模型 ${name}`, exact: true }).waitFor();
+    }
     await settingsUi.getByRole('button', { name: '保存提供商配置', exact: true }).click();
     const saved = await until(
       state,

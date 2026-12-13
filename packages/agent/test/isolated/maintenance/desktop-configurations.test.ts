@@ -111,22 +111,23 @@ test('actual Node DB6 and manifest v14 preserve original configuration GETs, Ses
   }
 }, 30000);
 
-test('backup validates the exact unknown model preferences and restores only their original lookup', async () => {
+test('backup validates model and initial provider preferences and restores only their original lookups', async () => {
   const f = await fixture();
   try {
     await nodeConfigurationAssets(f.root, f.profile, f.storeId);
-    const change = (operation: unknown) => {
+    const change = (operation: unknown, commandId = 'model-original') => {
       mutate(f.path, (db) => {
         const row = db
-          .query<{ state: string }, []>(
-            "SELECT state FROM configuration_intents WHERE command_id='model-original'",
+          .query<{ state: string }, [string]>(
+            'SELECT state FROM configuration_intents WHERE command_id=?',
           )
-          .get()!;
+          .get(commandId)!;
         const value = JSON.parse(row.state);
         value.input.operation = operation;
         value.state.operation = operation;
-        db.query("UPDATE configuration_intents SET state=? WHERE command_id='model-original'").run(
+        db.query('UPDATE configuration_intents SET state=? WHERE command_id=?').run(
           JSON.stringify(value),
+          commandId,
         );
       });
     };
@@ -151,6 +152,26 @@ test('backup validates the exact unknown model preferences and restores only the
       choices: ['medium', 'high'],
     };
     change(operation);
+    const model = { name: 'demo', enabled: true, contextWindowTokens: 211111 };
+    const provider = {
+      kind: 'upsert',
+      name: 'Original provider',
+      provider: 'openai',
+      protocol: 'responses',
+      connectionId: null,
+      baseURL: 'https://provider.invalid/v1',
+      credential: 'replace',
+      modelNames: [model.name],
+      initialModelSettings: [model],
+    };
+    for (const invalid of [
+      { ...model, name: 'unknown' },
+      { ...model, secret: 'forbidden' },
+    ]) {
+      change({ ...provider, initialModelSettings: [invalid] }, 'provider-original');
+      expect(await code(createProfileBackup(f))).toBe('backup_ui_invalid');
+    }
+    change(provider, 'provider-original');
     const backup = await createProfileBackup(f);
     const restored = await restoreProfileBackup({
       profile: f.profile,
@@ -165,6 +186,10 @@ test('backup validates the exact unknown model preferences and restores only the
       'read',
       restored.storeId,
     );
+    expect(cold.configurations.find((row) => row.kind === 'provider')).toMatchObject({
+      input: { commandId: 'provider-original', operation: provider },
+      state: { operation: provider },
+    });
     expect(cold.configurations.find((row) => row.kind === 'model')).toMatchObject({
       input: {
         commandId: 'model-original',

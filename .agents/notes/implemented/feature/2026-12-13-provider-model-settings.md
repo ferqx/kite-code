@@ -20,4 +20,4 @@ Status: implemented
 
 ## Consequences
 
-上下文沿模型能力进入后继运行，档位子集按稳定的连接 ID 保存，重命名时保留，删除连接时清除。两者都不进入 SDK 请求选项。本机 Codex 的用户偏好与只读凭据及动态目录分离。显式更新目录只追加新 ID，避免把失效凭据、目录波动或手动注册的模型误当作删除意图。新 ID 沿用原有的默认禁用策略。实现见[桌面设置](../../../../apps/desktop/docs/planning-and-settings.md#native-提供商与模型设置)和[模型参数](../../../../apps/service/src/model-parameters.ts)，使用规则见[模型配置](../../../../docs/handbook/features/models-and-configuration.md#配置范围)。
+上下文沿模型能力进入后继运行，档位子集按稳定的连接 ID 保存，重命名时保留，删除连接时清除。两者都不进入 SDK 请求选项。本机 Codex 的用户偏好与只读凭据及动态目录分离。显式更新目录只追加新 ID，避免把失效凭据、目录波动或手动注册的模型误当作删除意图。新 ID 默认禁用。新增提供商与编辑共用模型列表，但创建前没有路由 ID。初始开关和上下文按模型名称暂存，随原连接一次提交。这样取消新增不会留下部分写入，创建成功后也无需逐个补发模型请求。实现见[桌面设置](../../../../apps/desktop/docs/planning-and-settings.md#native-提供商与模型设置)和[模型参数](../../../../apps/service/src/model-parameters.ts)，使用规则见[模型配置](../../../../docs/handbook/features/models-and-configuration.md#配置范围)。

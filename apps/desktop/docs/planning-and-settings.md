@@ -509,7 +509,7 @@ Service声明`message_changes`时，同一连续scope随后调用[Client](../../
 
 ## Native 提供商与模型设置
 
-设置错误反馈通过共享 `useErrorFeedback` 的可选 callback 交给应用唯一宿主，不新增 Service 事件或改变配置权限。提供商不再以 Toast 显示正常 pending 或只读状态；未知更改的原 ID 查询独立于 Toast 生命周期。模型目录 RPC 失败与必填／格式等表单校验分开，前者 Toast、后者保留字段关联。提供商读取与模型 queue 按失败 episode 去重，开始 loading 不重置；取得有效事实或用户明确新尝试后可再次报告，已退出作用域的迟到错误不通知。异步请求捕获发起时的提示来源，不借最新 callback 把旧错误转到新页面；仅 callback 身份变化不触发重读／重写或重置故障 episode。模型原提交由 lookup、watcher 或 state 核实失败时均按原 command 去重，冷读已失败历史不重播提示。已保存后的刷新失败明确保持“已保存”，不恢复旧写资格、不重发 mutation。独立组件没有反馈宿主时保留原错误回落，生产 context 下不叠加第二 Toast。
+设置错误反馈通过共享 `useErrorFeedback` 的可选 callback 交给应用唯一宿主，不新增 Service 事件或改变配置权限。提供商不再以 Toast 显示正常 pending 或只读状态；未知更改的原 ID 查询独立于 Toast 生命周期。模型目录 RPC 失败在对应的查询按钮旁提示，必填与格式错误保留字段关联。提供商读取与模型 queue 按失败 episode 去重，开始 loading 不重置；取得有效事实或用户明确新尝试后可再次报告，已退出作用域的迟到错误不通知。异步请求捕获发起时的提示来源，不借最新 callback 把旧错误转到新页面；仅 callback 身份变化不触发重读／重写或重置故障 episode。模型原提交由 lookup、watcher 或 state 核实失败时均按原 command 去重，冷读已失败历史不重播提示。已保存后的刷新失败明确保持“已保存”，不恢复旧写资格、不重发 mutation。独立组件没有反馈宿主时保留原错误回落，生产 context 下不叠加第二 Toast。
 
 2026-11-16，macOS arm64／Bun1.4.4，设置错误反馈首批基于 `cfec89f55`：提供商／模型／统一页与 Main 配置4文件190项／2484断言通过，Skills／Trace DOM及 Skills Main4文件60项／654断言通过；Desktop1625文件与UI737文件类型、定向Biome、文档／影响、边界和测试归属检查通过。覆盖轮询去重、明确新尝试、字段与RPC分离、旧scope迟到、冷unknown查询和新确认失败，不重放原写入。验证为受控DOM／Main，未启动真实Electron窗口、远端模型或用户Profile，不代表其余MCP／定时任务错误已迁入。具体体验上，目录查询失败会告诉用户可重试或手填模型 ID；读取与保存错误不把技术码／堆栈叠到设置正文，Toast 关闭不清草稿或解除未知提交保护。Skills 条目异常、模型配置状态及 Trace 投递／死信属于业务事实，仍留在原记录，不另发重复 Toast。
 
@@ -519,11 +519,13 @@ Service声明`message_changes`时，同一连续scope随后调用[Client](../../
 
 [统一设置页](../src/native-provider-model-settings.tsx)组合[连接面板](../src/native-provider-settings.tsx)与[模型状态](../src/native-model-settings.tsx)。[提供商目录](../src/native-provider-directory.tsx)在一个页面按已配置优先的顺序显示连接卡片和可用模板。图标随客户端打包，品牌只影响展示。连接按 `connection.modelIds` 精确匹配、去重，未归属条目留在“其他模型”。同名、同地址不能替代 ID。只读的本机连接仍可管理模型偏好。开关乐观更新，明确失败恢复原值并撤销写资格；成功刷新原观察并通知输入区。默认模型与其他模型一样可禁用和重新启用，也允许全部关闭；Rows、串行queue与Main没有默认禁用特判，原默认ID不自动改写。2026-10-25，本轮Desktop Main／模型DOM／Picker／统一页四文件121项／1460断言通过；Service模型管理／后继证明／提供商三文件35项／626断言通过。Desktop与Service类型、定向Biome、文档、边界和测试归属检查通过。生产UI／真实Main匿名浏览器夹具宽窄深浅四组合共15387次采样／2707帧，无页面错误；每组合真实关闭并重启默认B，两个独立POST严格使用fresh read-set及postReadSet，默认ID始终为B，行节点与焦点／滚动保持。每组合Model最终12POST（含setup）、Provider1POST、原IDlookup1次，未重放旧意图。活动默认A在禁用后仍同Run连续调用A并完成、零取消，以及全禁／重新启用／新运行拒绝与不回退由[Service回归](../../service/test/isolated/configuration-management.test.ts)单独证明；匿名浏览器不代证实际模型执行或安装版资格。读取和编辑均不发送任务或重建 Session，返回应用保留原输入实例和草稿。
 
-[提供商详情](../src/native-connection-models.tsx)在设置内容列呈现连接信息与常驻模型列表。卡片是直接导航入口，既没有展开箭头，也不在目录中挂载模型浮层。进入详情即可修改连接。干净表单跟随新观察，改动后才显示“保存”和“取消”，保留原读取集、搜索、行节点和滚动区域。离开时沿用设置页草稿确认，先保存或取消再操作模型。只读或未配置的条目保留可核对的事实。连接输入、选择框和搜索沿用面板底色与细边框。更新和添加按钮在标题行，搜索框放在模型名称列上方。[选择器](../src/native-model-selectors.tsx)的思考强度多选框只出现在连接页首，按连接身份作用于现有和未来添加的所有模型。每行提供启停开关和上下文长度选择框。打开选择器或搜索不会写入配置。
+[已接入的提供商详情](../src/native-connection-models.tsx)在设置内容列呈现连接信息与[共用模型列表](../src/native-provider-model-list.tsx)。卡片是直接导航入口，既没有展开箭头，也不在目录中挂载模型浮层。进入详情即可修改连接。干净表单跟随新观察，改动后才显示“保存”和“取消”，保留原读取集、搜索、行节点和滚动区域。离开时沿用设置页草稿确认，先保存或取消再操作模型。只读或未配置的条目保留可核对的事实。连接输入、选择框和搜索沿用面板底色与细边框。更新和添加按钮在标题行，搜索框放在模型名称列上方。[选择器](../src/native-model-selectors.tsx)的思考强度多选框只出现在连接页首，按连接身份作用于现有和未来添加的所有模型。每行提供启停开关和上下文长度选择框。打开选择器或搜索不会写入配置。
+
+新增提供商时使用同一列表和上下文选择器。[新增草稿](../src/native-provider-model-draft.tsx)按准确模型名称保留开关与上下文，支持移除尚未保存的行。更新目录只合入新行，手动添加确认后回到列表。切换预设或放弃新增时清空草稿。删除全部行后保存会要求重新添加，避免无意再次发现。新连接尚无模型路由 ID，显式设置随 `initialModelSettings` 进入原 Provider 提交，不排队发送模型请求。失败保留非秘密字段，重开、取消和迟到查询按原编辑身份隔离。见[草稿回归](../test/isolated/native-provider-settings-dom/draft.cases.tsx)。
 
 [模型保存队列](../src/native-model-toggle-queue.ts)接收启停、`settings.models.contextWindow` 和 `settings.models.providerEfforts`。上下文预设即选即存，自定义输入在确认时保存，思考强度复选菜单可连续修改。在页首或对应行就地投影操作，保留已经派发的头部请求，按连接 ID 合并待发的强度集合，按模型 ID 分别合并待发的启停和上下文，沿已核验的后继观察顺序提交。空值清除对应覆盖。Main 核对可编辑范围与生成的封闭 schema，沿原 journal 和回执核对结果。输入预算为空时保留原配置，在对应行提示修正。未知结果按原 ID 查询。
 
-[连接控制器](../src/native-provider-settings.tsx)提供显式“更新模型列表”。通过现有发现接口读取保存的地址与凭据引用，按准确连接和模型名去重，仅将新增 ID 交给原 upsert 流程。没有新增时不写。离开详情取消未完成的查询，已派发保存保留原结果核对。只读 Codex 重读本地配置。手动[添加模型](../src/native-provider-import.tsx)的全选只影响过滤结果内的新 ID，保留范围外的草稿。更新失败在列表工具栏下方提示，手动获取目录的错误在“获取模型目录”旁提示。重试会清除原错误，避免成功后仍显示上一次失败的 Toast。添加区在原工具栏下展开，连接字段仍然可见，取消或保存后继续停留在本连接。新建 OpenAI 固定 Responses，已有 OpenAI 只读原协议，Codex 保持本机管理。其余连接可选两种协议，包含 DeepSeek、Ollama 和命名套餐。模板只预填默认值，不引入持久模板权限标志。
+[连接控制器](../src/native-provider-settings.tsx)提供显式“更新模型列表”。已有连接通过现有发现接口读取保存的地址与凭据引用，按准确连接和模型名去重，仅将新增 ID 交给原 upsert 流程。没有新增时不写。离开详情取消未完成的查询，已派发保存保留原结果核对。只读 Codex 重读本地配置。手动[添加模型](../src/native-provider-import.tsx)的全选只影响过滤结果内的新 ID，保留范围外的草稿。更新失败在列表工具栏下方提示，手动获取目录的错误在“获取模型目录”旁提示。重试会清除原错误，避免成功后仍显示上一次失败的 Toast。添加区在原工具栏下展开，连接字段仍然可见，取消或保存后继续停留在本连接。新建 OpenAI 固定 Responses，已有 OpenAI 只读原协议，Codex 保持本机管理。其余连接可选两种协议，包含 DeepSeek、Ollama 和命名套餐。模板只预填默认值，不引入持久模板权限标志。
 
 [对话选择器](../src/native-model-picker.tsx)和 [Main 首次发送](../electron/conversation.ts)通过[偏好规则](../src/native-model-preference-bridge.ts)将可编码档位与该路由所属连接的勾选范围取交集。旧值不在自定义范围内时沿用可选的模型配置，其次选中档或最低可选档。该限制不重写推荐、活动 Run、TUI 的 effort 配置或定时任务。
 
@@ -671,11 +673,11 @@ Native 提供“下一页待决请求（替换当前窗口）”与“停止读�
 
 Windows x64／Bun 1.4.4／Electron 44.3.0，`cb2486cbe` 加工作树，使用隔离开发窗口和本机服务验证先拒绝保存、关闭失败 Toast 后重试成功，再打开删除弹窗、按 Escape 取消和确认删除。547 个保存忙碌帧中没有额外提示，表单内容高度保持。删除弹窗显示 48 个关联模型的数量，省略模型名称，初始焦点在取消。Escape 后配置原样保留并聚焦原删除按钮。确认后原连接和模型配置移除，列表更新并聚焦新增。默认模型、定时任务引用和结果未知由表单回归覆盖。本机原始证据已缺失。
 
-[提供商表单](../src/native-provider-settings.tsx)显式查询时，通过 [Main 目录读取](../electron/provider-settings.ts)以当前 Store、原读取集、连接地址和所选凭据调用现有 Service discovery API。Main 只返回模型 ID，不创建保存意图，也不写入凭据或 JSONC。改地址、改凭据、切换或关闭表单会取消对应读取。Main 按读取 ID 取消，renderer 不接收迟到的结果。已加载目录以独立滚动列表展示，勾选与手填共享同一个模型草稿。保存仍走原提交路径。相关回归见[表单](../test/isolated/native-provider-settings-dom.test.tsx)、[Main](../test/native-provider-settings.test.ts)和[真实 HTTP 查询](../../service/test/isolated/provider-settings.test.ts)。
+[提供商表单](../src/native-provider-settings.tsx)显式查询时，通过 [Main 目录读取](../electron/provider-settings.ts)以当前 Store、原读取集、连接地址和所选凭据调用现有 Service discovery API。Main 只返回模型 ID，不创建保存意图，也不写入凭据或 JSONC。改地址、改凭据、切换或关闭表单会取消对应读取。Main 按读取 ID 取消，renderer 不接收迟到的结果。“更新模型列表”合并新 ID，“添加模型”中的目录单独滚动，勾选与手填共用同一个输入框。保存仍走原提交路径。相关回归见[表单](../test/isolated/native-provider-settings-dom.test.tsx)、[Main](../test/native-provider-settings.test.ts)和[真实 HTTP 查询](../../service/test/isolated/provider-settings.test.ts)。
 
 Windows x64／Bun 1.4.4／Electron 44.3.0，`cb2486cbe` 加工作树，通过 `runDevelopmentDesktop` 在隔离用户目录启动实窗，以本机 HTTP 服务依次返回拒绝、48 个模型和待取消响应。逐步核对读取中、失败保留草稿、重试后的完整滚动列表、勾选位置、关闭取消远端读取、重开无旧结果，以及保存只写入选定模型。已有连接重查会预选已保存的模型，保存没有再次请求目录。验证范围为开发窗口和本机服务，不含公网套餐和系统凭据库。本机原始证据已缺失。
 
-[服务商预设](../src/native-provider-presets.ts)是 [Provider 新增表单](../src/native-provider-settings.tsx)的本地数据，普通 API 与编程套餐各自提供地址、默认协议和 key 提示。新增模板沿已有 `compatible` family 提交，只保存实际连接和模型；模板 ID 不进入 IPC、Service 或配置文件。通用 `/models` 未确认或需按账户套餐选择模型的新增模板要求在保存前手填或从显式查询结果勾选模型 ID。适用范围和官方接入参数见[手册](../../../docs/handbook/features/models-and-configuration.md#服务商预设与套餐)；[表单回归](../test/isolated/native-provider-settings-dom.test.tsx)核对普通 API 切换到套餐、清空上一条草稿、手填校验焦点及原格式保存。
+[服务商预设](../src/native-provider-presets.ts)是 [Provider 新增表单](../src/native-provider-settings.tsx)的本地数据，普通 API 与编程套餐各自提供地址、默认协议和 key 提示。新增模板沿已有 `compatible` family 提交，只保存实际连接和模型；模板 ID 不进入 IPC、Service 或配置文件。通用 `/models` 未确认或需按账户套餐选择模型的新增模板要求在保存前通过目录更新、勾选或手填加入模型 ID。适用范围和官方接入参数见[手册](../../../docs/handbook/features/models-and-configuration.md#服务商预设与套餐)；[表单回归](../test/isolated/native-provider-settings-dom.test.tsx)核对普通 API 切换到套餐、清空上一条草稿、手填校验焦点及原格式保存。
 
 小米 MiMo 的按量 API 与 Token Plan 并列在内置 OpenAI、DeepSeek 之后，均默认 Responses。套餐地址预填中国集群，密钥提示区分按量、个人和团队套餐。按量模型目录含语音模型，两个预设都要求用户勾选或填写实际要使用的模型 ID。
 
@@ -723,11 +725,11 @@ Windows x64／Bun 1.4.4／Electron 44.3.0，`cb2486cbe` 加工作树，通过 `r
 
 [Provider DOM](../test/isolated/native-provider-settings-dom.test.tsx)、[Main/IPC](../test/native-provider-settings.test.ts)和[真实HTTP](../../service/test/isolated/provider-settings.test.ts)覆盖列表/CRUD、旧配置、删除保护、重复点击和未知原回执；隔离 Linux Electron 预览使用无凭据本机测试配置，不代表付费服务、系统 Vault、正式完整构建或三平台发行资格。
 
-[Provider 面板](../src/native-provider-settings.tsx)和[模型选择器](../src/native-model-picker.tsx)是正式 Native renderer 消费者；Main 的[Provider manager](../electron/provider-settings.ts)沿公共 Client/Service 管理接口固定原 Store/generation、用户观察 readSet 和五字段操作。renderer 只持安全连接/模型事实，不取得路径、credentialRef 或 opaque revoke authority。四类明确 family，手动名称直接保存、留空才显式发现；切换/关闭清未保存密钥与字段，局部必填/URL 错误聚焦，提交后密钥清空，等待/未知跨关闭保留。凭据与配置结果分别显示；已发布后的刷新失败保原结果，原 GET 的 applied 刷新输入选择器，不重绑定迟到面板。新模型 disabled，默认禁用门禁和开关失败恢复保留。
+[Provider 面板](../src/native-provider-settings.tsx)和[模型选择器](../src/native-model-picker.tsx)是正式 Native renderer 消费者；Main 的[Provider manager](../electron/provider-settings.ts)沿公共 Client/Service 管理接口固定原 Store/generation、用户观察 readSet 和封闭的 Provider 操作。renderer 只持安全连接/模型事实，不取得路径、credentialRef 或 opaque revoke authority。四类明确 family，列表非空时按给定名称保存，允许留空时可在保存中发现；切换/关闭清未保存密钥与字段，局部必填/URL 错误聚焦，提交后密钥清空，等待/未知跨关闭保留。凭据与配置结果分别显示；已发布后的刷新失败保原结果，原 GET 的 applied 刷新输入选择器，不重绑定迟到面板。新模型默认禁用，新建连接时可显式选择启用。已接入模型的开关失败时恢复原值。
 
-提供商页的展示样式由 [专属 CSS](../src/native-provider-settings.css)维护：连接列表显示名称、类型和配置状态，选中行保留高亮。按照[配置编辑交互约定](../../../docs/handbook/clients/desktop/README.md#配置编辑交互)，[Native 设置壳层](../src/native.tsx)在 `settings-content` 同级的应用最右端提供 `settings-editor-panel` 宿主；[Provider 面板](../src/native-provider-settings.tsx)以 portal 复用共享的 [RightSidebar](../../../packages/ui/src/desktop/RightSidebar.tsx)，而非主区内分栏或新弹窗。面板头与底部取消/保存固定，连接、凭据与模型字段独立滚动；窄窗贴右覆盖而不把表单排入列表，沿用亮暗主题变量。
+[Native 设置壳层](../src/native.tsx)在设置内容列显示[提供商目录](../src/native-provider-directory.tsx)或当前连接表单。按照[配置编辑交互约定](../../../docs/handbook/clients/desktop/README.md#配置编辑交互)，新增和编辑均在原内容列完成。[表单样式](../src/native-provider-editor.css)复用设置主题，新增页标题直接接预设、名称、协议、地址和凭据，底部操作固定，窄窗按单列排列。
 
-新增表单聚焦服务商预设，编辑聚焦名称，在已配置的连接详情中添加模型时聚焦模型 ID。删除沿用窗口级确认弹窗。关闭、取消或 Escape 恢复原列表按钮焦点，删除成功后返回新增按钮。直接提交或原提交查询确认 applied 后共用刷新并收起原面板的流程；仅当前身份、编辑代次和原目标仍匹配时关闭，验证/保存/刷新错误保留表单；提交仍立即清密钥，未知提交跨面板关闭保留且只能查询原提交。首页模板可预填新增表单，在表单内也能切换服务商预设。列表和编辑栏均不展示历史提交结果、技术详情或内部 ID，成功后更新目录，新增连接或模型时进入对应提供商详情；失败及结果未知仍保留必要反馈。结果未知时显示精简提示与“查看结果”，跨提供商或数据源的未决更改仍可查询；原内部账本和写入锁不变。关闭时清理读等待状态；读取开始即废止旧写观察，取消读取后需重新刷新才可保存；编辑版本隔离迟到保存/刷新，不关闭或重绑定后来选择的编辑器。切换分类或 Store 卸载原面板并保留原提交语义。
+新增表单聚焦服务商预设，编辑聚焦名称，两种表单中手动添加模型时都聚焦模型 ID。删除沿用窗口级确认弹窗。关闭、取消或 Escape 恢复原列表按钮焦点，删除成功后返回新增按钮。直接提交或原提交查询确认 applied 后共用刷新并收起原面板的流程；仅当前身份、编辑代次和原目标仍匹配时关闭，验证/保存/刷新错误保留表单；提交仍立即清密钥，未知提交跨面板关闭保留且只能查询原提交。首页模板可预填新增表单，在表单内也能切换服务商预设。列表和编辑栏均不展示历史提交结果、技术详情或内部 ID，成功后更新目录，新增连接或模型时进入对应提供商详情；失败及结果未知仍保留必要反馈。结果未知时显示精简提示与“查看结果”，跨提供商或数据源的未决更改仍可查询；原内部账本和写入锁不变。关闭时清理读等待状态；读取开始即废止旧写观察，取消读取后需重新刷新才可保存；编辑版本隔离迟到保存/刷新，不关闭或重绑定后来选择的编辑器。切换分类或 Store 卸载原面板并保留原提交语义。
 
 [Provider DOM](../test/isolated/native-provider-settings-dom.test.tsx)核 portal 归属、表单语义、成功关闭、失败保留及迟到结果；[完整 NativeDesktop DOM](../test/isolated/native-new-conversation-dom.test.tsx)核实际设置壳层的最右侧宿主、Escape 分层、分类退出、焦点及原会话草稿不变。测试断言与实际运行结果仍分别记录，不能据 DOM 测试宣称系统凭证库或真实付费模型已验。
 

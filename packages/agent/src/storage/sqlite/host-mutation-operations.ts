@@ -1,6 +1,10 @@
 import { createHash } from 'node:crypto';
 import { validateMcpSourceEntry } from '../../config/mcp-entry';
-import { modelEfforts, validUserModelSetting } from '../../config/model-settings';
+import {
+  modelEfforts,
+  validInitialModelSettings,
+  validUserModelSetting,
+} from '../../config/model-settings';
 import { canonicalJson } from '../../json';
 import type { Store } from '../port';
 import { AgentError, type HostMutationRecord, type Json } from '../types';
@@ -373,6 +377,7 @@ function safe(db: SqliteOperations, input: Parameters<Store['beginHostMutation']
                 'connectionId',
                 'credential',
                 'modelNames',
+                'initialModelSettings',
                 'provider',
                 'protocol',
                 'kind',
@@ -406,6 +411,7 @@ function safe(db: SqliteOperations, input: Parameters<Store['beginHostMutation']
           typeof operation.baseURL !== 'string' ||
           !operation.baseURL ||
           operation.baseURL.length > 4096 ||
+          !validInitialModelSettings(operation) ||
           !Array.isArray(operation.modelNames) ||
           operation.modelNames.some(
             (name) =>

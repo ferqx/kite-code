@@ -1,4 +1,4 @@
-import { Button, Input, ScrollArea, SettingsActionIcon, Spinner } from '@kite-ai/ui/desktop';
+import { Button, Spinner } from '@kite-ai/ui/desktop';
 import { type ReactNode, type RefObject, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { NativeSettingsEditorControl } from './native-bridge';
@@ -8,9 +8,10 @@ import {
   type NativeModelSettingsState,
   NativeModelSwitch,
 } from './native-model-settings';
+import { type CatalogUpdateResult, NativeProviderModelList } from './native-provider-model-list';
 import { focusSettingsOrigin, NativeSettingsDetail } from './native-settings-heading';
 
-export type CatalogUpdateResult = string | { error: string } | undefined;
+export type { CatalogUpdateResult } from './native-provider-model-list';
 export type ConnectionAction = 'edit' | 'add-models';
 
 export type ConnectionEditor = {
@@ -59,11 +60,8 @@ export function NativeConnectionModels({
   management?: ConnectionNavigation;
 }) {
   const [localOpen, setOpen] = useState(false);
-  const [query, setQuery] = useState('');
   const triggerRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-  const viewportRef = useRef<HTMLDivElement>(null);
-  const focusedRow = useRef<HTMLElement | null>(null);
   const restoreFocus = useRef(false);
   const detailId = useId();
   const open = management?.open ?? localOpen;
@@ -117,17 +115,11 @@ export function NativeConnectionModels({
   const ids = new Set(modelIds);
   const models = state.facts?.models.filter((model) => ids.has(model.id)) ?? [];
   const enabled = models.filter((model) => model.enabled).length;
-  const needle = query.trim().toLocaleLowerCase();
-  const visible = needle
-    ? models.filter((model) => (model.model ?? model.id).toLocaleLowerCase().includes(needle))
-    : models;
   const editorControl = management?.editorControl;
 
   const close = () => {
     restoreFocus.current = true;
-    focusedRow.current = null;
     editor?.close();
-    setQuery('');
     if (management) management.onOpenChange(false);
     else setOpen(false);
   };
@@ -160,21 +152,6 @@ export function NativeConnectionModels({
         host?.querySelector<HTMLButtonElement>('.connection-models-add') ?? searchRef.current,
       );
   }, [action, open, host]);
-  const importedRevision = management?.importedRevision;
-  useLayoutEffect(() => {
-    if (importedRevision !== undefined) setQuery('');
-  }, [importedRevision]);
-
-  // If a protected outcome disables the focused switch, retain the list's keyboard anchor.
-  useLayoutEffect(() => {
-    const previous = focusedRow.current;
-    if (!open || !previous || (previous.isConnected && !previous.hasAttribute('disabled'))) return;
-    focusedRow.current = null;
-    const active = previous.ownerDocument.activeElement;
-    if (!active || active === previous.ownerDocument.body || active === previous)
-      viewportRef.current?.focus({ preventScroll: true });
-  });
-
   const onEditConnection = management?.editConnection;
   // A saved connection and its fields share one page, including the page reached
   // after importing a new connection. Read-only and locally managed entries have no form.
@@ -184,7 +161,6 @@ export function NativeConnectionModels({
   const addModels = (origin: HTMLButtonElement) => {
     if (editing || updating) return;
     setUpdateResult(undefined);
-    focusedRow.current = null;
     onEditConnection?.(origin, 'add-models');
   };
   return (
@@ -201,7 +177,6 @@ export function NativeConnectionModels({
         disabled={!state.facts}
         onClick={() => {
           if (open) return close();
-          setQuery(initialQuery);
           if (management) management.onOpenChange(true);
           else setOpen(true);
         }}
@@ -260,148 +235,50 @@ export function NativeConnectionModels({
                   {editor.content}
                 </fieldset>
               )}
-              <div className="connection-models-toolbar">
-                <h3>
-                  模型{' '}
-                  <span aria-live="polite">
-                    {typeof updateResult === 'string'
-                      ? updateResult
-                      : `${enabled} / ${models.length} 已启用`}
-                  </span>
-                </h3>
-                {management?.updateCatalog && action !== 'add-models' && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    className="connection-models-update"
-                    aria-label="更新模型列表"
-                    title="更新模型列表"
-                    disabled={!updating && refreshBlocked}
-                    aria-disabled={updating || undefined}
-                    aria-busy={updating || undefined}
-                    onClick={() => void updateCatalog()}
-                  >
-                    {updating ? (
-                      <Spinner aria-label="更新模型列表" />
-                    ) : (
-                      <SettingsActionIcon name="refresh" />
-                    )}
-                    <span>更新模型列表</span>
-                  </Button>
-                )}
-                {adding ? (
-                  <div className="provider-settings provider-inline-actions">{editor.actions}</div>
-                ) : (
-                  management?.canImport && (
-                    <Button
-                      type="button"
-                      className="connection-models-add"
-                      disabled={editing || updating}
-                      onClick={(event) => addModels(event.currentTarget)}
-                    >
-                      <SettingsActionIcon name="plus" />
-                      添加模型
-                    </Button>
-                  )
-                )}
-              </div>
-              {typeof updateResult === 'object' && (
-                <p role="alert" className="model-catalog-error">
-                  {updateResult.error}
-                </p>
-              )}
-              {editor?.modelImport}
-              <div className="connection-models-columns">
-                <div className="provider-search">
-                  <SettingsActionIcon name="search" />
-                  <Input
-                    ref={searchRef}
-                    className="connection-models-search"
-                    type="search"
-                    aria-label={`搜索 ${label} 的模型`}
-                    placeholder="搜索模型名称"
-                    value={query}
-                    onInput={(event) => {
-                      setQuery(event.currentTarget.value);
-                      if (viewportRef.current) viewportRef.current.scrollTop = 0;
-                    }}
-                  />
-                  {query && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label="清空模型搜索"
-                      onClick={() => {
-                        setQuery('');
-                        searchRef.current?.focus();
-                        if (viewportRef.current) viewportRef.current.scrollTop = 0;
-                      }}
-                    >
-                      <SettingsActionIcon name="clear" />
-                    </Button>
-                  )}
-                </div>
-                {!!models.length && (
-                  <>
-                    <span aria-hidden="true">上下文长度</span>
-                    <span aria-hidden="true">启用</span>
-                  </>
-                )}
-              </div>
-              <ScrollArea
-                nativeScrollbars
-                className="connection-models-scroll"
-                fade="y"
-                viewportClassName="connection-models-viewport"
-                viewportRef={viewportRef}
-                viewportProps={{
-                  role: 'region',
-                  'aria-label': `${label} 的模型列表`,
-                  tabIndex: 0,
-                }}
-              >
-                <div
-                  className="settings-model-options"
-                  aria-busy={state.reading || state.writing}
-                  onFocusCapture={(event) => {
-                    focusedRow.current = event.target;
-                  }}
-                >
-                  {visible.map((model) => {
-                    const name = management?.connectionId
-                      ? (model.model ?? model.id)
-                      : state.modelName(model);
-                    return (
-                      <fieldset
-                        key={model.id}
-                        className="settings-model-option"
-                        aria-label={name}
-                        data-enabled={model.enabled}
-                        disabled={editing || updating}
-                        title={editor?.dirty ? '请先保存或取消上方的更改' : undefined}
-                      >
-                        <div className="connection-model-name">
-                          <strong>{name}</strong>
-                          {!model.configured && <small>配置不完整</small>}
-                          {model.diagnostics.map((code) => (
-                            <small key={code}>{code}</small>
-                          ))}
-                        </div>
-                        <div className="model-context">
-                          <NativeModelContextSelect state={state} model={model} name={name} />
-                        </div>
-                        <NativeModelSwitch state={state} model={model} />
-                      </fieldset>
-                    );
-                  })}
-                </div>
-                {!visible.length && (
-                  <div className="connection-models-empty" role="status">
-                    {models.length ? '没有匹配的模型' : '暂无模型'}
-                  </div>
-                )}
-              </ScrollArea>
+              <NativeProviderModelList
+                label={label}
+                models={models.map((model) => {
+                  const name = management?.connectionId
+                    ? (model.model ?? model.id)
+                    : state.modelName(model);
+                  return {
+                    id: model.id,
+                    name,
+                    filterName: model.model ?? model.id,
+                    enabled: model.enabled,
+                    details: (
+                      <>
+                        {!model.configured && <small>配置不完整</small>}
+                        {model.diagnostics.map((code) => (
+                          <small key={code}>{code}</small>
+                        ))}
+                      </>
+                    ),
+                    context: <NativeModelContextSelect state={state} model={model} name={name} />,
+                    toggle: <NativeModelSwitch state={state} model={model} />,
+                  };
+                })}
+                initialQuery={initialQuery}
+                importedRevision={management?.importedRevision}
+                searchRef={searchRef}
+                disabled={editing}
+                disabledReason={editor?.dirty ? '请先保存或取消上方的更改' : undefined}
+                busy={state.reading || state.writing}
+                refresh={
+                  management?.updateCatalog
+                    ? {
+                        run: updateCatalog,
+                        disabled: refreshBlocked,
+                        pending: updating,
+                        result: updateResult,
+                      }
+                    : undefined
+                }
+                onAdd={management?.canImport ? addModels : undefined}
+                adding={
+                  adding ? { actions: editor.actions, content: editor.modelImport } : undefined
+                }
+              />
             </section>
           </NativeSettingsDetail>,
           host,

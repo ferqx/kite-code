@@ -444,6 +444,16 @@ const providerSettingsOperation = z.strictObject({
   connectionId: etag.nullable(),
   baseURL: z.string().min(1).max(4096),
   modelNames: z.array(z.string().min(1).max(256)),
+  initialModelSettings: z
+    .array(
+      z.strictObject({
+        name: z.string().min(1).max(256),
+        enabled: z.boolean(),
+        contextWindowTokens: z.number().int().positive().optional(),
+      }),
+    )
+    .min(1)
+    .optional(),
   credential: z.enum(['keep', 'replace', 'none']),
 });
 const providerSettingsMarker = z.strictObject({
@@ -1056,15 +1066,24 @@ export const schemas = {
   ProviderDiscoveryRequest: z.strictObject({
     expectedStoreId: id,
     expectedReadSet: modelSettingsReadSet,
-    operation: providerSettingsOperation.omit({ modelNames: true, kind: true }),
+    operation: providerSettingsOperation.omit({
+      modelNames: true,
+      initialModelSettings: true,
+      kind: true,
+    }),
     secret: z.string().min(1).max(65536).optional(),
   }),
   ProviderDiscoveryView: z.object({
     storeId: id,
     readSet: modelSettingsReadSet,
-    operation: providerSettingsOperation.omit({ modelNames: true, kind: true }),
+    operation: providerSettingsOperation.omit({
+      modelNames: true,
+      initialModelSettings: true,
+      kind: true,
+    }),
     modelNames: z.array(z.string().min(1).max(256)).min(1),
   }),
+  ProviderSettingsOperation: providerSettingsOperation,
   ProviderSettingsRequest: z.strictObject({
     expectedStoreId: id,
     commandId: id,

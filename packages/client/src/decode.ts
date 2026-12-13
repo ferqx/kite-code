@@ -161,6 +161,7 @@ export function validateRequest(
     | 'ModelSettingsOperation'
     | 'ModelSettingsRequest'
     | 'ModelSettingsReadQuery'
+    | 'ProviderSettingsOperation'
     | 'ProviderSettingsRequest'
     | 'ProviderDiscoveryRequest'
     | 'ConfigurationReadQuery'
@@ -241,6 +242,24 @@ export function validateRequest(
 ): void {
   const validate = requestValidators[name];
   if (!validate(value)) throw new ClientError('invalid_request', `Invalid ${name} request.`);
+  if (name === 'ProviderSettingsRequest' || name === 'ProviderSettingsOperation') {
+    const operation =
+      name === 'ProviderSettingsRequest'
+        ? (value as API.ProviderSettingsRequest).operation
+        : (value as API.ProviderSettingsRequest['operation']);
+    if (operation.initialModelSettings) {
+      const names = new Set(operation.modelNames);
+      if (
+        operation.connectionId !== null ||
+        operation.kind === 'remove' ||
+        operation.provider === 'codex' ||
+        operation.initialModelSettings.some(
+          (row) => row.name.trim() !== row.name || !names.delete(row.name),
+        )
+      )
+        throw new ClientError('invalid_request');
+    }
+  }
 }
 
 /** Reuse the generated recursive JSON definition for generic Query input. */

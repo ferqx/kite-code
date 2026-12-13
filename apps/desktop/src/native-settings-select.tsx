@@ -8,14 +8,18 @@ export function NativeSettingsSelect({
   options,
   onOpenChange,
   contentClassName,
+  deferMenu = false,
   ...props
 }: Omit<ComponentProps<typeof SelectTrigger>, 'children' | 'value' | 'onChange'> & {
   value: string;
   onValueChange: (value: string) => void;
   onOpenChange?: (open: boolean) => void;
   contentClassName?: string;
+  /** A long list of identical selectors need not register every menu before use. */
+  deferMenu?: boolean;
   options: readonly { value: string; label: string; disabled?: boolean; content?: ReactNode }[];
 }) {
+  const [visited, setVisited] = useState(false);
   const [container, setContainer] = useState<HTMLElement | null>(null);
   const triggerRef = useCallback(
     (node: HTMLButtonElement | null) => {
@@ -33,7 +37,10 @@ export function NativeSettingsSelect({
   return (
     <Select
       value={value}
-      onOpenChange={onOpenChange}
+      onOpenChange={(open) => {
+        if (deferMenu && open) setVisited(true);
+        onOpenChange?.(open);
+      }}
       onValueChange={(next) => {
         // Updating a form's hidden select can emit an empty value while options change.
         if (options.some((option) => option.value === next && !option.disabled))
@@ -41,27 +48,36 @@ export function NativeSettingsSelect({
       }}
       disabled={props.disabled}
     >
-      <SelectTrigger {...props} ref={triggerRef}>
+      <SelectTrigger
+        {...props}
+        ref={triggerRef}
+        onFocus={(event) => {
+          if (deferMenu) setVisited(true);
+          props.onFocus?.(event);
+        }}
+      >
         <SelectValue>{selected?.content ?? selected?.label}</SelectValue>
       </SelectTrigger>
-      <SelectContent
-        align="end"
-        className={contentClassName}
-        collisionBoundary={container ?? undefined}
-        collisionPadding={8}
-        container={container}
-      >
-        {options.map((option) => (
-          <SelectItem
-            key={option.value}
-            value={option.value}
-            textValue={option.label}
-            disabled={option.disabled}
-          >
-            {option.content ?? option.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
+      {(!deferMenu || visited) && (
+        <SelectContent
+          align="end"
+          className={contentClassName}
+          collisionBoundary={container ?? undefined}
+          collisionPadding={8}
+          container={container}
+        >
+          {options.map((option) => (
+            <SelectItem
+              key={option.value}
+              value={option.value}
+              textValue={option.label}
+              disabled={option.disabled}
+            >
+              {option.content ?? option.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      )}
     </Select>
   );
 }

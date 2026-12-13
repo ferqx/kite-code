@@ -318,6 +318,15 @@ export function createUserConfiguration(
         )
           disabled.push({ provider: model.providerName, name: model.model! });
         const before = (original.models as JsonObject[]).find((entry) => entry.id === model.id);
+        // A new route gets its ID during provider creation. Publish its window with
+        // the same JSONC edit so returning to the catalogue default remains possible.
+        if (!before && model.modelCapabilities) {
+          const { contextWindowTokens } = object(model.modelCapabilities);
+          if (contextWindowTokens !== undefined) {
+            const id = String(model.id);
+            modelOptions[id] = { ...object(modelOptions[id] ?? {}), contextWindowTokens };
+          }
+        }
         if (JSON.stringify(before?.options) !== JSON.stringify(model.options)) {
           const id = String(model.id);
           const prior = object(modelOptions[id] ?? {});

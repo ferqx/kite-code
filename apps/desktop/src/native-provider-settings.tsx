@@ -3,7 +3,6 @@ import {
   ButtonSpinner,
   Input,
   SettingsActionIcon as ProviderIcon,
-  Textarea,
 } from '@kite-ai/ui/desktop';
 import { type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -28,7 +27,8 @@ import {
   ProviderMark,
   presetLabel,
 } from './native-provider-directory';
-import { NativeProviderImport } from './native-provider-import';
+import { NativeProviderImportPanel, type ProviderDirectoryState } from './native-provider-import';
+import { NativeProviderModelDraft, useProviderModelDraft } from './native-provider-model-draft';
 import {
   type CompatibleProviderPreset,
   compatibleProviderPresets,
@@ -71,6 +71,11 @@ function matchesProviderChange(sent: SentProviderChange, entry: NativeProviderSu
       value.baseURL,
       value.protocol,
       value.modelNames,
+      value.initialModelSettings?.map(({ name, enabled, contextWindowTokens }) => [
+        name,
+        enabled,
+        contextWindowTokens,
+      ]),
       value.credential,
     ]);
   return (
@@ -245,11 +250,10 @@ export function NativeProviderSettings({
       }
     | undefined
   >(undefined);
-  const [directory, setDirectory] = useState<{
-    names?: string[];
-    error?: string;
-    loading?: boolean;
-  }>({});
+  const [directory, setDirectory] = useState<ProviderDirectoryState>({});
+  const draft = useProviderModelDraft();
+  const creating = panelMode === 'add';
+  const needsModel = !!compatiblePreset?.manualModel || draft.edited;
   const directoryRead = useRef<string | undefined>(undefined);
   const [fieldError, setFieldError] = useState<{
     field: 'name' | 'url' | 'key' | 'models';
@@ -377,7 +381,7 @@ export function NativeProviderSettings({
       storeId: activityStoreId,
     });
   }, [reading, writing, pending, activityStoreId, onActivityChange]);
-  const savedNames = new Set(connection?.modelNames);
+  const savedNames = new Set(creating ? draft.names : connection?.modelNames);
   const additions = [...selectedModels].filter((model) => !savedNames.has(model)).length;
   const inline = panelMode === 'edit' && !!models && !!connection;
   const addingModels = inline && detailAction.current === 'add-models';
@@ -599,6 +603,7 @@ export function NativeProviderSettings({
     sequence.current++;
     setFacts(undefined);
     setImported(undefined);
+    draft.reset();
     setProviderId(undefined);
     setCompatiblePreset(undefined);
     setPanelMode(undefined);
@@ -702,6 +707,7 @@ export function NativeProviderSettings({
     action?: ConnectionAction,
   ) {
     detailAction.current = action;
+    draft.reset();
     invalidateDirectory();
     editorVersion.current++;
     if (button) origin.current = button;
@@ -802,6 +808,7 @@ export function NativeProviderSettings({
     });
   }
   function close() {
+    draft.reset();
     invalidateDirectory();
     restoreFocus.current = true;
     editorVersion.current++;
@@ -834,7 +841,8 @@ export function NativeProviderSettings({
   dirty.current =
     (panelMode === 'add' || panelMode === 'edit') &&
     !!initial &&
-    (name !== initial.name ||
+    (draft.rows.length > 0 ||
+      name !== initial.name ||
       protocol !== initial.protocol ||
       baseURL !== initial.baseURL ||
       modelNames !== initial.modelNames ||
@@ -896,6 +904,9 @@ export function NativeProviderSettings({
     inline,
     addingModels,
   ]);
+  useLayoutEffect(() => {
+    if (creating && draft.adding) modelsField.current?.focus();
+  }, [creating, draft.adding]);
   function validConnectionDraft() {
     if (!validEndpoint(baseURL.trim())) {
       setFieldError({ field: 'url', message: '请输入有效的 HTTP 或 HTTPS 服务地址。' });
@@ -916,6 +927,8 @@ export function NativeProviderSettings({
   async function discover() {
     if (!facts || !provider || !writable || directoryRead.current || flight.current) return;
     if (!validConnectionDraft()) return;
+    const populate = creating && !draft.adding;
+    if (populate) draft.setMessage('');
     const readId = crypto.randomUUID();
     const original = identity;
     const currentRead = () =>
@@ -945,7 +958,10 @@ export function NativeProviderSettings({
       )
         throw Error('provider_discovery_invalid');
       if (!response.modelNames.length) throw Error('provider_discovery_empty');
-      setDirectory({ names: response.modelNames });
+      if (populate) {
+        draft.include(response.modelNames);
+        setDirectory({});
+      } else setDirectory({ names: response.modelNames });
     } catch (cause) {
       if (currentRead()) {
         const message = directoryError(safeError(cause));
@@ -955,7 +971,37 @@ export function NativeProviderSettings({
       if (currentRead()) directoryRead.current = undefined;
     }
   }
+  function toggleImport(open: boolean) {
+    invalidateDirectory();
+    setModelNames('');
+    setFieldError(undefined);
+    draft.setMessage('');
+    draft.setAdding(open);
+  }
+  function validNames() {
+    if (
+      [...selectedModels].some(
+        (value) => value.length > 256 || /\r/.test(value) || value.includes(String.fromCharCode(0)),
+      )
+    ) {
+      setFieldError({ field: 'models', message: '请检查模型 ID，每行一个，最长 256 个字符。' });
+      modelsField.current?.focus();
+      return false;
+    }
+    return true;
+  }
+  function addToDraft() {
+    if (directoryRead.current || writing || !draft.adding || !validNames()) return;
+    if (!additions) {
+      setFieldError({ field: 'models', message: '请填写或勾选尚未添加的模型 ID。' });
+      modelsField.current?.focus();
+      return;
+    }
+    draft.include([...selectedModels], true);
+    toggleImport(false);
+  }
   async function save() {
+    if (creating && draft.adding) return;
     if (inline && !addingModels && !dirty.current) return;
     if (!facts || !provider || !writable || directoryRead.current || flight.current) return;
     if (!name.trim()) {
@@ -969,20 +1015,17 @@ export function NativeProviderSettings({
       modelsField.current?.focus();
       return;
     }
-    if ((compatiblePreset?.manualModel || directory.names) && !selectedModels.size) {
+    if (creating && !draft.rows.length && needsModel) {
+      toggleImport(true);
+      setFieldError({ field: 'models', message: '请输入至少一个模型 ID。' });
+      return;
+    }
+    if (!creating && directory.names && !selectedModels.size) {
       setFieldError({ field: 'models', message: '请输入至少一个模型 ID。' });
       modelsField.current?.focus();
       return;
     }
-    if (
-      [...selectedModels].some(
-        (value) => value.length > 256 || /\r/.test(value) || value.includes(String.fromCharCode(0)),
-      )
-    ) {
-      setFieldError({ field: 'models', message: '请检查模型 ID，每行一个，最长 256 个字符。' });
-      modelsField.current?.focus();
-      return;
-    }
+    if (!validNames()) return;
     const operation: NativeProviderOperation = {
       kind: 'upsert',
       name: name.trim(),
@@ -990,7 +1033,8 @@ export function NativeProviderSettings({
       connectionId,
       baseURL: baseURL.trim(),
       protocol,
-      modelNames: [...selectedModels],
+      modelNames: creating ? draft.names : [...selectedModels],
+      ...(creating ? draft.settings : {}),
       credential,
     };
     await submit(operation, credential === 'replace' ? secret : undefined);
@@ -1393,98 +1437,31 @@ export function NativeProviderSettings({
       {panelMode && configurationReadOnly && !error && <p role="status">当前配置只读。</p>}
     </>
   );
-  const modelImport = (!inline || addingModels) && (
-    <section
-      className="provider-form-section provider-model-import"
-      aria-labelledby={`${fieldId}-models-heading`}
-    >
-      <h4 id={`${fieldId}-models-heading`}>
-        <ProviderIcon name="models" />
-        模型 ID
-      </h4>
-      <div className="provider-field">
-        <div className="provider-model-directory-header">
-          <label className="provider-model-directory-label" htmlFor={`${fieldId}-field-7`}>
-            手动填写{' '}
-            {!addingModels && !compatiblePreset?.manualModel && !directory.names && (
-              <span className="provider-field-optional">可选</span>
-            )}
-          </label>
-          <Button
-            className="provider-button"
-            type="button"
-            ref={directoryButton}
-            disabled={!writable}
-            aria-describedby={directory.error ? `${fieldId}-directory-error` : undefined}
-            aria-disabled={directory.loading || undefined}
-            aria-busy={directory.loading || undefined}
-            onClick={() => void discover()}
-          >
-            {directory.loading ? <ButtonSpinner active /> : <ProviderIcon name="discover" />}
-            获取模型目录
-          </Button>
-        </div>
-        {directory.error && (
-          <p className="provider-field-error" id={`${fieldId}-directory-error`} role="alert">
-            {directory.error}
-          </p>
-        )}
-        <Textarea
-          id={`${fieldId}-field-7`}
-          ref={modelsField}
-          aria-label="模型名称"
-          aria-describedby={
-            fieldError?.field === 'models' ? `${fieldId}-models-error` : `${fieldId}-models-help`
-          }
-          aria-invalid={fieldError?.field === 'models'}
-          rows={3}
-          spellCheck={false}
-          placeholder="每行一个模型 ID"
-          value={modelNames}
-          disabled={writing}
-          onInput={(event) => {
-            setModelNames(event.currentTarget.value);
-            if (fieldError?.field === 'models') setFieldError(undefined);
-          }}
-        />
-      </div>
-      {fieldError?.field === 'models' ? (
-        <p className="provider-field-error" id={`${fieldId}-models-error`} role="alert">
-          {fieldError.message}
-        </p>
-      ) : (
-        <p className="provider-field-help" id={`${fieldId}-models-help`}>
-          {addingModels
-            ? '填写模型 ID，每行一个。也可以从目录勾选，已有模型会保留。'
-            : connection?.modelNames.length
-              ? selectedModels.size
-                ? '已有模型会保留。可手动追加 ID，或从目录勾选新模型。'
-                : '保存时会请求目录，已有模型会保留。'
-              : directory.names
-                ? '勾选要导入的模型，也可以手动填写，每行一个。'
-                : compatiblePreset?.manualModel
-                  ? '获取目录后勾选模型，或手动填写模型 ID，每行一个。'
-                  : '留空时保存会查询此连接的模型目录。'}
-        </p>
-      )}
-      {directory.names && (
-        <NativeProviderImport
-          names={directory.names}
-          existing={connection?.modelNames ?? []}
-          selected={selectedModels}
-          disabled={writing}
-          listRef={directoryList}
-          onChange={(ids) => {
-            setModelNames(ids.join('\n'));
-            if (fieldError?.field === 'models') setFieldError(undefined);
-          }}
-        />
-      )}
-    </section>
+  const modelImport = (
+    <NativeProviderImportPanel
+      fieldId={fieldId}
+      directory={directory}
+      directoryButton={directoryButton}
+      directoryList={directoryList}
+      modelsField={modelsField}
+      modelNames={modelNames}
+      error={fieldError?.field === 'models' ? fieldError.message : undefined}
+      addingModels={addingModels || creating}
+      manualModel={compatiblePreset?.manualModel}
+      existing={creating ? draft.names : (connection?.modelNames ?? [])}
+      writable={!!writable}
+      writing={writing}
+      discover={discover}
+      selectedModels={selectedModels}
+      onChange={(names) => {
+        setModelNames(names);
+        if (fieldError?.field === 'models') setFieldError(undefined);
+      }}
+    />
   );
   const actions = (
     <>
-      {!inline && additions > 0 && (
+      {!inline && !creating && additions > 0 && (
         <span className="provider-additions">新增 {additions} 个模型，保存后可启用</span>
       )}
       <Button
@@ -1498,9 +1475,9 @@ export function NativeProviderSettings({
       <Button
         className="provider-button provider-save"
         type="submit"
-        form={inline ? `${fieldId}-inline-form` : undefined}
+        form={`${fieldId}-connection-form`}
         aria-label={addingModels ? '添加模型' : '保存提供商配置'}
-        disabled={!writable || directory.loading}
+        disabled={!writable || directory.loading || (creating && draft.adding)}
         aria-busy={writingOperation === 'save' || undefined}
       >
         <ButtonSpinner active={writingOperation === 'save'} />
@@ -1532,264 +1509,293 @@ export function NativeProviderSettings({
             </footer>
           </div>
         ) : (
-          <form
-            id={inline ? `${fieldId}-inline-form` : undefined}
-            className="provider-editor right-sidebar-editor"
-            aria-label={`${editingLabel} 配置`}
-            noValidate
-            onSubmit={(event) => {
-              event.preventDefault();
-              void save();
-            }}
-          >
-            <div className="provider-editor-body right-sidebar-editor-body">
+          <div className="provider-editor right-sidebar-editor">
+            <div
+              className={`provider-editor-body right-sidebar-editor-body${creating ? ' connection-models-page settings-models provider-create-body' : ''}`}
+            >
               {!!models && !inline && notices}
               {draftStale && (
                 <p className="provider-notice provider-notice-error" role="alert">
                   已重新读取配置，当前草稿已保留。请从列表重新打开此提供商，核对最新配置后再提交。
                 </p>
               )}
-              <section
-                className="provider-form-section"
-                aria-labelledby={`${fieldId}-connection-heading`}
+              <form
+                id={`${fieldId}-connection-form`}
+                className={creating ? 'provider-create-fields' : 'provider-saved-fields'}
+                aria-label={`${editingLabel} 配置`}
+                noValidate
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const invalid =
+                    event.currentTarget.parentElement?.querySelector<HTMLInputElement>(
+                      '[data-model-window-input][aria-invalid="true"]',
+                    );
+                  if (invalid) {
+                    invalid.focus();
+                    return;
+                  }
+                  void save();
+                }}
               >
-                <h4 id={`${fieldId}-connection-heading`}>
-                  <ProviderIcon name="connection" />
-                  连接设置
-                </h4>
-                <div className="provider-form-grid provider-basics">
-                  {panelMode === 'add' && (
-                    <label className="provider-field" htmlFor={`${fieldId}-field-1`}>
-                      <span>服务商预设</span>
-                      <NativeSettingsSelect
-                        id={`${fieldId}-field-1`}
-                        ref={presetField}
-                        aria-label="服务商预设"
-                        value={compatiblePreset?.id ?? provider.id}
-                        disabled={writing}
-                        onValueChange={(value) => {
-                          const preset = compatibleProviderPresets.find(
-                            (entry) => entry.id === value,
-                          );
-                          const family = facts?.providers.find(
-                            (entry) =>
-                              entry.id !== 'codex' && entry.id === (preset ? 'compatible' : value),
-                          );
-                          if (family) choose(family, undefined, 'add', undefined, preset);
-                        }}
-                        options={
-                          facts?.providers.flatMap((entry) => {
-                            if (entry.id === 'codex') return [];
-                            const option = {
-                              value: entry.id,
-                              label: presetLabel(entry),
-                            };
-                            return entry.id === 'compatible'
-                              ? [
-                                  ...compatibleProviderPresets.map(({ id, label }) => ({
-                                    value: id,
-                                    label,
-                                  })),
-                                  option,
-                                ]
-                              : [option];
-                          }) ?? []
+                <section
+                  className="provider-form-section provider-connection"
+                  aria-label="提供商连接"
+                >
+                  <div className="provider-form-grid provider-basics">
+                    {panelMode === 'add' && (
+                      <label className="provider-field" htmlFor={`${fieldId}-field-1`}>
+                        <span>服务商预设</span>
+                        <NativeSettingsSelect
+                          id={`${fieldId}-field-1`}
+                          ref={presetField}
+                          aria-label="服务商预设"
+                          value={compatiblePreset?.id ?? provider.id}
+                          disabled={writing}
+                          onValueChange={(value) => {
+                            const preset = compatibleProviderPresets.find(
+                              (entry) => entry.id === value,
+                            );
+                            const family = facts?.providers.find(
+                              (entry) =>
+                                entry.id !== 'codex' &&
+                                entry.id === (preset ? 'compatible' : value),
+                            );
+                            if (family) choose(family, undefined, 'add', undefined, preset);
+                          }}
+                          options={
+                            facts?.providers.flatMap((entry) => {
+                              if (entry.id === 'codex') return [];
+                              const option = {
+                                value: entry.id,
+                                label: presetLabel(entry),
+                              };
+                              return entry.id === 'compatible'
+                                ? [
+                                    ...compatibleProviderPresets.map(({ id, label }) => ({
+                                      value: id,
+                                      label,
+                                    })),
+                                    option,
+                                  ]
+                                : [option];
+                            }) ?? []
+                          }
+                        />
+                      </label>
+                    )}
+                    <label className="provider-field" htmlFor={`${fieldId}-field-2`}>
+                      <span>提供商名称</span>
+                      <Input
+                        id={`${fieldId}-field-2`}
+                        ref={nameField}
+                        aria-label="提供商名称"
+                        aria-describedby={
+                          fieldError?.field === 'name' ? `${fieldId}-name-error` : undefined
                         }
+                        maxLength={80}
+                        value={name}
+                        disabled={writing}
+                        aria-invalid={fieldError?.field === 'name'}
+                        onInput={(event) => {
+                          setName(event.currentTarget.value);
+                          setFieldError(undefined);
+                        }}
                       />
                     </label>
+                    {fieldError?.field === 'name' && (
+                      <p className="provider-field-error" id={`${fieldId}-name-error`} role="alert">
+                        {fieldError.message}
+                      </p>
+                    )}
+                    {editableProtocol(provider.id) ? (
+                      <label className="provider-field" htmlFor={`${fieldId}-field-3`}>
+                        <span>API 协议</span>
+                        <NativeSettingsSelect
+                          id={`${fieldId}-field-3`}
+                          aria-label="API 协议"
+                          aria-describedby={`${fieldId}-protocol-help`}
+                          value={protocol}
+                          disabled={writing}
+                          onValueChange={(value) => {
+                            setProtocol(value as Protocol);
+                          }}
+                          options={[
+                            { value: 'chat-completions', label: 'Chat Completions' },
+                            { value: 'responses', label: 'Responses' },
+                          ]}
+                        />
+                      </label>
+                    ) : (
+                      <div className="provider-field">
+                        <span>API 协议</span>
+                        <output
+                          className="provider-fixed-protocol"
+                          aria-label="API 协议"
+                          title="此连接使用固定协议"
+                        >
+                          {protocol === 'responses' ? 'Responses' : 'Chat Completions'}
+                          <ProviderIcon name="locked" />
+                        </output>
+                      </div>
+                    )}
+                  </div>
+                  {editableProtocol(provider.id) && (
+                    <p className="sr-only" id={`${fieldId}-protocol-help`}>
+                      协议变更后，已有会话仍须使用原协议。
+                    </p>
                   )}
-                  <label className="provider-field" htmlFor={`${fieldId}-field-2`}>
-                    <span>提供商名称</span>
+                  <label className="provider-field" htmlFor={`${fieldId}-field-4`}>
+                    <span>服务地址</span>
                     <Input
-                      id={`${fieldId}-field-2`}
-                      ref={nameField}
-                      aria-label="提供商名称"
+                      id={`${fieldId}-field-4`}
+                      ref={urlField}
+                      aria-label="服务地址"
                       aria-describedby={
-                        fieldError?.field === 'name' ? `${fieldId}-name-error` : undefined
+                        fieldError?.field === 'url' ? `${fieldId}-url-error` : `${fieldId}-url-help`
                       }
-                      maxLength={80}
-                      value={name}
+                      type="text"
+                      spellCheck={false}
+                      placeholder="https://api.example.com/v1"
+                      value={baseURL}
                       disabled={writing}
-                      aria-invalid={fieldError?.field === 'name'}
+                      aria-invalid={fieldError?.field === 'url'}
                       onInput={(event) => {
-                        setName(event.currentTarget.value);
+                        invalidateDirectory();
+                        setBaseURL(event.currentTarget.value);
                         setFieldError(undefined);
                       }}
                     />
                   </label>
-                  {fieldError?.field === 'name' && (
-                    <p className="provider-field-error" id={`${fieldId}-name-error`} role="alert">
+                  {fieldError?.field === 'url' ? (
+                    <p className="provider-field-error" id={`${fieldId}-url-error`} role="alert">
                       {fieldError.message}
                     </p>
-                  )}
-                  {editableProtocol(provider.id) ? (
-                    <label className="provider-field" htmlFor={`${fieldId}-field-3`}>
-                      <span>API 协议</span>
-                      <NativeSettingsSelect
-                        id={`${fieldId}-field-3`}
-                        aria-label="API 协议"
-                        aria-describedby={`${fieldId}-protocol-help`}
-                        value={protocol}
-                        disabled={writing}
-                        onValueChange={(value) => {
-                          setProtocol(value as Protocol);
-                        }}
-                        options={[
-                          { value: 'chat-completions', label: 'Chat Completions' },
-                          { value: 'responses', label: 'Responses' },
-                        ]}
-                      />
-                    </label>
                   ) : (
-                    <div className="provider-field">
-                      <span>API 协议</span>
-                      <output
-                        className="provider-fixed-protocol"
-                        aria-label="API 协议"
-                        title="此连接使用固定协议"
-                      >
-                        {protocol === 'responses' ? 'Responses' : 'Chat Completions'}
-                        <ProviderIcon name="locked" />
-                      </output>
-                    </div>
+                    <p
+                      className={inline ? 'sr-only' : 'provider-field-help'}
+                      id={`${fieldId}-url-help`}
+                    >
+                      填写 API 基础地址，无需追加 /chat/completions 或 /responses。
+                    </p>
                   )}
-                </div>
-                {editableProtocol(provider.id) && (
-                  <p className="sr-only" id={`${fieldId}-protocol-help`}>
-                    协议变更后，已有会话仍须使用原协议。
-                  </p>
-                )}
-                <label className="provider-field" htmlFor={`${fieldId}-field-4`}>
-                  <span>服务地址</span>
-                  <Input
-                    id={`${fieldId}-field-4`}
-                    ref={urlField}
-                    aria-label="服务地址"
-                    aria-describedby={
-                      fieldError?.field === 'url' ? `${fieldId}-url-error` : `${fieldId}-url-help`
-                    }
-                    type="text"
-                    spellCheck={false}
-                    placeholder="https://api.example.com/v1"
-                    value={baseURL}
-                    disabled={writing}
-                    aria-invalid={fieldError?.field === 'url'}
-                    onInput={(event) => {
-                      invalidateDirectory();
-                      setBaseURL(event.currentTarget.value);
-                      setFieldError(undefined);
-                    }}
-                  />
-                </label>
-                {fieldError?.field === 'url' ? (
-                  <p className="provider-field-error" id={`${fieldId}-url-error`} role="alert">
-                    {fieldError.message}
-                  </p>
-                ) : (
-                  <p
-                    className={inline ? 'sr-only' : 'provider-field-help'}
-                    id={`${fieldId}-url-help`}
-                  >
-                    填写 API 基础地址，无需追加 /chat/completions 或 /responses。
-                  </p>
-                )}
-              </section>
-              <section
-                className="provider-form-section"
-                aria-labelledby={`${fieldId}-credential-heading`}
-              >
-                <h4 id={`${fieldId}-credential-heading`}>
-                  <ProviderIcon name="shield" />
-                  {showCredentialChoice ? '访问凭据' : 'API key'}
-                </h4>
-                <div className="provider-form-grid provider-credentials">
-                  {showCredentialChoice && (
-                    <label className="provider-field" htmlFor={`${fieldId}-field-5`}>
-                      <span>凭据</span>
-                      <NativeSettingsSelect
-                        id={`${fieldId}-field-5`}
-                        aria-label="凭据处理"
-                        value={credential}
-                        disabled={writing}
-                        onValueChange={(value) => {
-                          invalidateDirectory();
-                          setCredential(value as NativeProviderOperation['credential']);
-                          setSecret('');
-                          setFieldError(undefined);
-                        }}
-                        options={[
-                          ...(connection?.hasCredential
-                            ? [{ value: 'keep', label: '保留已保存凭据' }]
-                            : []),
-                          { value: 'replace', label: '保存新 API key' },
-                          ...(!requiresCredential ? [{ value: 'none', label: '不使用凭据' }] : []),
-                        ]}
-                      />
-                    </label>
+                </section>
+                <section
+                  className="provider-form-section"
+                  aria-labelledby={`${fieldId}-credential-heading`}
+                >
+                  <h4 id={`${fieldId}-credential-heading`}>
+                    <ProviderIcon name="shield" />
+                    {showCredentialChoice ? '访问凭据' : 'API key'}
+                  </h4>
+                  <div className="provider-form-grid provider-credentials">
+                    {showCredentialChoice && (
+                      <label className="provider-field" htmlFor={`${fieldId}-field-5`}>
+                        <span>凭据</span>
+                        <NativeSettingsSelect
+                          id={`${fieldId}-field-5`}
+                          aria-label="凭据处理"
+                          value={credential}
+                          disabled={writing}
+                          onValueChange={(value) => {
+                            invalidateDirectory();
+                            setCredential(value as NativeProviderOperation['credential']);
+                            setSecret('');
+                            setFieldError(undefined);
+                          }}
+                          options={[
+                            ...(connection?.hasCredential
+                              ? [{ value: 'keep', label: '保留已保存凭据' }]
+                              : []),
+                            { value: 'replace', label: '保存新 API key' },
+                            ...(!requiresCredential
+                              ? [{ value: 'none', label: '不使用凭据' }]
+                              : []),
+                          ]}
+                        />
+                      </label>
+                    )}
+                    {credential === 'replace' && (
+                      <label className="provider-field" htmlFor={`${fieldId}-field-6`}>
+                        {(creating || inline || showCredentialChoice) && <span>API key</span>}
+                        <Input
+                          id={`${fieldId}-field-6`}
+                          ref={keyField}
+                          aria-label="API key"
+                          aria-describedby={
+                            fieldError?.field === 'key'
+                              ? `${fieldId}-key-error`
+                              : `${fieldId}-key-help`
+                          }
+                          autoComplete="off"
+                          spellCheck={false}
+                          type="password"
+                          placeholder="输入 API key"
+                          value={secret}
+                          disabled={writing}
+                          aria-invalid={fieldError?.field === 'key'}
+                          onInput={(event) => {
+                            invalidateDirectory();
+                            setSecret(event.currentTarget.value);
+                            setFieldError(undefined);
+                          }}
+                        />
+                      </label>
+                    )}
+                  </div>
+                  {fieldError?.field === 'key' ? (
+                    <p className="provider-field-error" id={`${fieldId}-key-error`} role="alert">
+                      {fieldError.message}
+                    </p>
+                  ) : (
+                    <p
+                      className={
+                        inline &&
+                        (credential === 'none' ||
+                          (credential === 'keep' &&
+                            baseURL.trim().replace(/\/$/, '') ===
+                              connection?.baseURL.replace(/\/$/, '')))
+                          ? 'sr-only'
+                          : 'provider-field-help'
+                      }
+                      id={`${fieldId}-key-help`}
+                    >
+                      {credential === 'keep'
+                        ? baseURL.trim().replace(/\/$/, '') !==
+                          connection?.baseURL.replace(/\/$/, '')
+                          ? '服务地址已更改。保存后将向新地址发送原凭据。获取目录前请更换密钥。'
+                          : '继续使用已保存的凭据，无需重新输入。'
+                        : credential === 'none'
+                          ? '此连接不会附带 API key。'
+                          : (compatiblePreset?.keyHelp ?? '提交后清空输入，密钥不会回显。')}
+                    </p>
                   )}
-                  {credential === 'replace' && (
-                    <label className="provider-field" htmlFor={`${fieldId}-field-6`}>
-                      {(inline || showCredentialChoice) && <span>API key</span>}
-                      <Input
-                        id={`${fieldId}-field-6`}
-                        ref={keyField}
-                        aria-label="API key"
-                        aria-describedby={
-                          fieldError?.field === 'key'
-                            ? `${fieldId}-key-error`
-                            : `${fieldId}-key-help`
-                        }
-                        autoComplete="off"
-                        spellCheck={false}
-                        type="password"
-                        placeholder="输入 API key"
-                        value={secret}
-                        disabled={writing}
-                        aria-invalid={fieldError?.field === 'key'}
-                        onInput={(event) => {
-                          invalidateDirectory();
-                          setSecret(event.currentTarget.value);
-                          setFieldError(undefined);
-                        }}
-                      />
-                    </label>
-                  )}
-                </div>
-                {fieldError?.field === 'key' ? (
-                  <p className="provider-field-error" id={`${fieldId}-key-error`} role="alert">
-                    {fieldError.message}
-                  </p>
-                ) : (
-                  <p
-                    className={
-                      inline &&
-                      (credential === 'none' ||
-                        (credential === 'keep' &&
-                          baseURL.trim().replace(/\/$/, '') ===
-                            connection?.baseURL.replace(/\/$/, '')))
-                        ? 'sr-only'
-                        : 'provider-field-help'
-                    }
-                    id={`${fieldId}-key-help`}
-                  >
-                    {credential === 'keep'
-                      ? baseURL.trim().replace(/\/$/, '') !== connection?.baseURL.replace(/\/$/, '')
-                        ? '服务地址已更改。保存后将向新地址发送原凭据。获取目录前请更换密钥。'
-                        : '继续使用已保存的凭据，无需重新输入。'
-                      : credential === 'none'
-                        ? '此连接不会附带 API key。'
-                        : (compatiblePreset?.keyHelp ?? '提交后清空输入，密钥不会回显。')}
-                  </p>
-                )}
-              </section>
-              {!inline && modelImport}
+                </section>
+                {!creating && !inline && modelImport}
+              </form>
+              {creating && (
+                <NativeProviderModelDraft
+                  key={compatiblePreset?.id ?? provider.id}
+                  draft={draft}
+                  needsModel={needsModel}
+                  label={editingLabel}
+                  blocked={!writable}
+                  loading={!!directory.loading}
+                  writing={writing}
+                  error={draft.adding ? undefined : directory.error}
+                  onQuery={discover}
+                  importPanel={modelImport}
+                  onBegin={() => toggleImport(true)}
+                  onCancel={() => toggleImport(false)}
+                  onConfirm={addToDraft}
+                />
+              )}
             </div>
             {!inline && (
               <footer className="provider-editor-footer right-sidebar-editor-footer">
                 {actions}
               </footer>
             )}
-          </form>
+          </div>
         )}
       </div>
     ) : null;

@@ -400,7 +400,7 @@ export function registerDeletionTests() {
     try {
       await act(async () => render());
       await f.addPreset('Ollama');
-      await f.edit('模型名称', 'fixture-model');
+      await f.addModels('fixture-model');
       await act(async () => {
         f.button('保存提供商配置').click();
         f.button('保存提供商配置').click();
@@ -420,7 +420,7 @@ export function registerDeletionTests() {
         f.button('保存提供商配置').querySelector('[data-button-spinner][data-active]'),
       ).toBeNull();
       expect(f.button('保存提供商配置').disabled).toBe(true);
-      expect(f.field('模型名称').value).toBe('fixture-model');
+      expect(f.draftNames()).toEqual(['fixture-model']);
     } finally {
       await f.close();
     }

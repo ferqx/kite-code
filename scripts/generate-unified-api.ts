@@ -203,6 +203,7 @@ const requestNames = [
   'ModelSettingsOperation',
   'ModelSettingsRequest',
   'ModelSettingsReadQuery',
+  'ProviderSettingsOperation',
   'ProviderSettingsRequest',
   'ProviderDiscoveryRequest',
   'ConfigurationReadQuery',

@@ -523,8 +523,20 @@ test('Provider journal preserves the original family, endpoint and read set; clo
         }),
         'host_mutation_conflict',
       );
+    const invalidPreferences: Json[] = [
+      { name: 'outside-list', enabled: true },
+      { name: 'actual-雪🙂', enabled: false, contextWindowTokens: 1.5 },
+      { name: 'actual-雪🙂', enabled: true, apiKey: 'never-store' },
+    ];
     const bads = [
       { ...input.safeRequest, providerSettings: { ...marker, secret: 'never-store' } },
+      ...invalidPreferences.map((row) => ({
+        ...input.safeRequest,
+        providerSettings: {
+          ...marker,
+          operation: { ...marker.operation, initialModelSettings: [row] },
+        },
+      })),
       {
         ...input.safeRequest,
         providerSettings: {

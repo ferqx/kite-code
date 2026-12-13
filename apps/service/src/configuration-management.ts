@@ -14,6 +14,7 @@ import {
   repairConfigurationFile,
   resolveConfiguration,
   updateConfigurationFile,
+  validInitialModelSettings,
 } from '@kite-ai/agent/config';
 import { modelInputCapacity } from '@kite-ai/agent/context-estimate';
 import type { Json } from '@kite-ai/agent/extensions';
@@ -976,6 +977,7 @@ export function createConfigurationManagement(options: {
     async updateProviders(input) {
       const ifMatch = input.expectedReadSet.userEtag;
       const operation = structuredClone(input.operation);
+      if (!validInitialModelSettings(operation)) throw new AgentError('invalid_request');
       return mutate(
         input,
         'provider_settings.update',
@@ -1108,7 +1110,9 @@ export function createConfigurationManagement(options: {
               names.filter((name) => !existingNames.has(name)),
               changed.length ? changed : declaration ? [declaration] : [],
             );
+            const initial = new Map(operation.initialModelSettings?.map((row) => [row.name, row]));
             for (const identity of additions) {
+              const preference = initial.get(identity.model);
               const model: JsonObject = {
                 ...identity,
                 provider: provider.id,
@@ -1126,7 +1130,10 @@ export function createConfigurationManagement(options: {
                         : {}),
                 protocol,
                 baseURL,
-                enabled: false,
+                enabled: preference?.enabled ?? false,
+                ...(preference?.contextWindowTokens === undefined
+                  ? {}
+                  : { modelCapabilities: { contextWindowTokens: preference.contextWindowTokens } }),
                 ...(opaqueRef ? { credentialRef: opaqueRef } : {}),
               };
               models.push(model);
@@ -1150,6 +1157,11 @@ export function createConfigurationManagement(options: {
                   configured(actual).length
                 )
                   throw new AgentError('provider_settings_override');
+                const preference = initial.get(String(model.model));
+                if (preference && (actual.enabled !== false) !== preference.enabled)
+                  throw new AgentError('provider_settings_override');
+                if (preference?.contextWindowTokens !== undefined)
+                  verifyContextWindow(actual, preference.contextWindowTokens);
               }
               const defaultModel = effective.models?.find(
                 (model) => model.id === effective.modelId,

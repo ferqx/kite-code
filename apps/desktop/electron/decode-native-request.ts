@@ -730,13 +730,20 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     const operation = record(input.operation);
     const save = method === 'settings.providers.save';
     exact(operation, [
-      ...(save ? ['kind', 'name', 'modelNames'] : []),
+      ...(save ? ['kind', 'name', 'modelNames', 'initialModelSettings'] : []),
       'provider',
       'protocol',
       'connectionId',
       'baseURL',
       'credential',
     ]);
+    if (operation.initialModelSettings !== undefined) {
+      try {
+        validateRequest('ProviderSettingsOperation', operation);
+      } catch {
+        throw Error('invalid_native_request');
+      }
+    }
     if (
       (operation.kind !== undefined &&
         operation.kind !== 'upsert' &&

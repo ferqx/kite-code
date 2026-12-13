@@ -8,6 +8,7 @@ import type {
 } from '../../src/native-bridge';
 import { registerConnectionsTests } from './native-provider-settings-dom/connections.cases';
 import { registerDeletionTests } from './native-provider-settings-dom/deletion.cases';
+import { registerDraftTests } from './native-provider-settings-dom/draft.cases';
 import {
   facts,
   fixture,
@@ -18,6 +19,7 @@ import {
 } from './native-provider-settings-dom/fixture';
 
 registerConnectionsTests();
+registerDraftTests();
 registerDeletionTests();
 
 test('Provider recovery backs off one GET at a time, preserves the visible error during retry and clears it only after fresh facts', async () => {
@@ -609,6 +611,7 @@ test('Provider field and directory errors stay inline, retries and late closed r
       ),
     );
     await f.addPreset('OpenAI');
+    await f.click('添加模型');
     await f.edit('服务地址', 'invalid');
     await f.click('获取模型目录');
     expect(messages).toEqual([]);

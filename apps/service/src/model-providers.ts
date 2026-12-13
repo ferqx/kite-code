@@ -58,9 +58,13 @@ export type ProviderSettingsOperation = {
   connectionId: string | null;
   baseURL: string;
   modelNames: string[];
+  initialModelSettings?: { name: string; enabled: boolean; contextWindowTokens?: number }[];
   credential: 'keep' | 'replace' | 'none';
 };
-export type ProviderDiscoveryOperation = Omit<ProviderSettingsOperation, 'modelNames' | 'kind'>;
+export type ProviderDiscoveryOperation = Omit<
+  ProviderSettingsOperation,
+  'modelNames' | 'initialModelSettings' | 'kind'
+>;
 export type ProviderSettingsConnection = {
   protocol: ModelProtocol;
   id: string;

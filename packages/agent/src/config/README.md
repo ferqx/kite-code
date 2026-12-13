@@ -90,4 +90,4 @@ Focused [raw-source tests](../../test/isolated/config/mcp-sources.test.ts) 使�
 
 默认 Service 的产品模型来源是 `~/.kite-code/kite-code.jsonc`，由其[私有用户源](../../../../apps/service/src/user-configuration.ts)把 provider/model/disabledModels 适配为中立装配值，并剔除项目模型覆盖。本模块继续接受可信宿主明确指定的文件与合并层，不承担用户目录发现或 Profile 路径回退；通用合并能力不授予客户端项目模型配置入口。可信宿主可提供同步 `adaptEdits`，在同一目标短锁内把已校验的操作转成文件格式，转换结果再次核路径、预算和凭据限制；即使转换后无字段变化，也在原锁内核候选和发布条件。该回调不经 JSONC、HTTP 或客户端开放。
 
-Provider实例编辑不改变模型路由身份：用户文件的provider alias与显示name分离；显式assembly模型可保存connectionId/providerLabel，保留原id。其设置投影与JSONC适配由[Service user configuration](../../../../apps/service/src/user-configuration.ts)负责；读取不持久化迁移，删除不自动替换默认模型或撤销Vault秘密。
+Provider实例编辑不改变模型路由身份：用户文件的provider alias与显示name分离；显式assembly模型可保存connectionId/providerLabel，保留原id。其设置投影与JSONC适配由[Service user configuration](../../../../apps/service/src/user-configuration.ts)负责；读取不持久化迁移，删除不自动替换默认模型或撤销Vault秘密。 创建连接时的可选初始模型设置由[模型设置校验](model-settings.ts)核对，持久化日志和桌面备份共用该规则。

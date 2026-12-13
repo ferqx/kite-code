@@ -89,6 +89,7 @@
 .kite-client
   .desktop-settings
   .provider-panel-content
+  :where(.provider-saved-fields)
   .provider-basics
   + .sr-only
   + .provider-field {
@@ -142,6 +143,143 @@
     display: none;
   }
 }
+
+/* Provider creation uses the same table as a saved connection. */
+.kite-client .desktop-settings .provider-saved-fields,
+.kite-client .desktop-settings .provider-create-fields > .provider-connection {
+  display: contents;
+}
+.kite-client .desktop-settings .provider-create-body {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+  overflow-y: auto;
+  padding-block-end: 0;
+}
+.kite-client .desktop-settings .provider-create-fields {
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: 14px 16px;
+  padding-block-end: 18px;
+  border-block-end: 1px solid var(--border);
+  margin-block-end: 16px;
+}
+.kite-client .desktop-settings .provider-create-fields .provider-form-section,
+.kite-client .desktop-settings .provider-create-fields .provider-connection > .provider-field {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.kite-client .desktop-settings .provider-create-fields .provider-basics {
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px 16px;
+}
+.kite-client .desktop-settings .provider-create-fields .provider-form-section > h4,
+.kite-client .desktop-settings .provider-create-body .provider-model-import > h4 {
+  display: none;
+}
+.kite-client
+  .desktop-settings
+  .provider-create-fields
+  .provider-form-section:has(.provider-credentials) {
+  grid-column: 2;
+  grid-row: 2 / span 2;
+}
+.kite-client
+  .desktop-settings
+  .provider-create-fields
+  .provider-connection
+  > :is(.provider-field-help, .provider-field-error) {
+  grid-column: 1;
+  margin: -8px 0 0;
+}
+.kite-client .desktop-settings .provider-create-fields .provider-credentials {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+}
+.kite-client .desktop-settings .provider-create-body .connection-models-scroll {
+  flex: 1 0 174px;
+}
+.kite-client .desktop-settings .provider-create-body .connection-models-viewport {
+  overscroll-behavior-y: auto;
+}
+.kite-client .desktop-settings .provider-create-body .provider-form-section.provider-model-import {
+  flex: none;
+  margin: 0 0 16px;
+  padding: 0;
+  border: 0;
+}
+.kite-client .desktop-settings .provider-create-body .provider-model-directory {
+  max-height: 156px;
+}
+.kite-client .desktop-settings .provider-create-body .connection-model-name {
+  position: relative;
+  padding-inline-end: 32px;
+}
+.kite-client .desktop-settings .provider-create-body .draft-model-remove {
+  position: absolute;
+  inset-inline-end: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  opacity: 0;
+  color: var(--muted-foreground);
+}
+.kite-client
+  .desktop-settings
+  .connection-model-name:is(:hover, :focus-within)
+  .draft-model-remove {
+  opacity: 1;
+}
+@media (hover: none) {
+  .kite-client .desktop-settings .provider-create-body .draft-model-remove {
+    opacity: 1;
+  }
+}
+@container model-list (max-width: 605px) {
+  .kite-client .desktop-settings .provider-create-fields,
+  .kite-client .desktop-settings .provider-create-fields .provider-basics,
+  .kite-client .desktop-settings .provider-create-fields .provider-credentials {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 10px;
+  }
+  .kite-client
+    .desktop-settings
+    .provider-create-fields
+    .provider-form-section:has(.provider-credentials) {
+    grid-column: 1;
+    grid-row: auto;
+  }
+  .kite-client
+    .desktop-settings
+    .provider-editor
+    .provider-create-body
+    .provider-create-fields
+    .provider-field {
+    display: grid;
+    grid-template-columns: 5.5em minmax(0, 1fr);
+    align-items: center;
+    font-size: 13px;
+    gap: 10px;
+  }
+  .kite-client
+    .desktop-settings
+    .provider-create-fields
+    .provider-field
+    > :is(input, button, output) {
+    width: 100%;
+    min-width: 0;
+  }
+  .kite-client
+    .desktop-settings
+    .provider-create-fields
+    .provider-connection
+    > :is(.provider-field-help, .provider-field-error) {
+    margin-top: -4px;
+  }
+}
+
 .kite-client .desktop-settings .provider-fixed-protocol {
   display: flex;
   align-items: center;

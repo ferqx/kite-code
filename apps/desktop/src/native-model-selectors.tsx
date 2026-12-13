@@ -54,6 +54,36 @@ function save({ state, model }: Field, contextWindowTokens: number | null) {
 
 export function NativeModelContextSelect(props: Field) {
   const { model, state, name } = props;
+  return (
+    <NativeContextWindowSelect
+      name={name}
+      amount={model.contextWindowTokens ?? model.contextWindowDefaultTokens}
+      inherited={model.contextWindowDefaultTokens}
+      editable={!!model.contextWindowEditable}
+      disabled={!state.canToggle}
+      failure={state.windowError?.modelId === model.id ? state.windowError : undefined}
+      onSave={(value) => save(props, value)}
+    />
+  );
+}
+
+export function NativeContextWindowSelect({
+  name,
+  amount,
+  inherited,
+  editable,
+  disabled,
+  failure,
+  onSave,
+}: {
+  name: string;
+  amount?: number;
+  inherited?: number;
+  editable: boolean;
+  disabled: boolean;
+  failure?: { value: number | null };
+  onSave: (value: number | null) => boolean;
+}) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -62,9 +92,6 @@ export function NativeModelContextSelect(props: Field) {
   const custom = draft !== undefined;
   const restoreFocus = useRef(false);
   const editing = useRef(false);
-  const inherited = model.contextWindowDefaultTokens;
-  const amount = model.contextWindowTokens ?? inherited;
-  const failure = state.windowError?.modelId === model.id ? state.windowError : undefined;
   const error = invalid
     ? '请输入正整数或 128K、1M 等简写。'
     : failure && !custom
@@ -80,11 +107,10 @@ export function NativeModelContextSelect(props: Field) {
     }
   }, [custom]);
 
-  if (!amount || !inherited || !model.contextWindowEditable)
+  if (!amount || !inherited || !editable)
     return <span className="model-setting-fixed">{amount ? tokenLabel(amount) : '—'}</span>;
 
-  const choose = (value: number) =>
-    value === amount || save(props, value === inherited ? null : value);
+  const choose = (value: number) => value === amount || onSave(value === inherited ? null : value);
   const finish = (confirm: boolean, focus: boolean) => {
     if (!editing.current) return;
     if (confirm && draft?.trim()) {
@@ -128,7 +154,7 @@ export function NativeModelContextSelect(props: Field) {
               aria-label={`自定义 ${name} 的上下文长度`}
               aria-invalid={invalid}
               aria-describedby={error ? id : undefined}
-              disabled={!state.canToggle}
+              disabled={disabled}
               onInput={(event) => {
                 setInvalid(false);
                 setDraft(event.currentTarget.value);
@@ -149,7 +175,7 @@ export function NativeModelContextSelect(props: Field) {
               type="button"
               variant="ghost"
               size="icon-sm"
-              disabled={!state.canToggle}
+              disabled={disabled}
               aria-label={`确认 ${name} 的上下文长度`}
               title="确认长度"
               onMouseDown={(event) => event.preventDefault()}
@@ -162,11 +188,12 @@ export function NativeModelContextSelect(props: Field) {
           <NativeSettingsSelect
             ref={trigger}
             className="model-setting-select model-capacity"
+            deferMenu
             aria-label={`${name} 的上下文长度`}
             title={`${amount.toLocaleString('en-US')} tokens`}
             aria-invalid={!!error}
             aria-describedby={error ? id : undefined}
-            disabled={!state.canToggle}
+            disabled={disabled}
             value={String(amount)}
             options={[...options, { value: 'custom', label: '自定义…' }]}
             contentClassName="model-context-options"

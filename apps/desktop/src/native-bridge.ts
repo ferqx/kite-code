@@ -16,6 +16,7 @@ import type {
   ModelSettingsView,
   PermissionGrantPage,
   PermissionMutation,
+  ProviderSettingsRequest,
   Run,
   SelectContextRequest,
   SelectedContextPage,
@@ -442,19 +443,10 @@ export type NativeReasoningEffort =
   | 'max'
   | 'ultar';
 export type NativeProvider = 'openai' | 'deepseek' | 'compatible' | 'ollama' | 'codex';
-export type NativeProviderOperation = {
-  kind?: 'upsert' | 'remove';
-  name?: string;
-  provider: NativeProvider;
-  protocol?: 'chat-completions' | 'responses';
-  connectionId: string | null;
-  baseURL: string;
-  modelNames: string[];
-  credential: 'keep' | 'replace' | 'none';
-};
+export type NativeProviderOperation = ProviderSettingsRequest['operation'];
 export type NativeProviderDiscoveryOperation = Omit<
   NativeProviderOperation,
-  'kind' | 'name' | 'modelNames'
+  'kind' | 'name' | 'modelNames' | 'initialModelSettings'
 >;
 export type NativeProviderDirectory = {
   kind: 'settings.providers.directory';
