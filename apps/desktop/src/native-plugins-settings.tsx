@@ -18,7 +18,7 @@ import {
 import { type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { NativeUserMcpSubmission } from './mcp-bridge';
-import { appStatus, appStatusLabels, appVersionLabel } from './native-app-catalogue';
+import { appHasAccount, appStatus, appStatusLabels, appVersionLabel } from './native-app-catalogue';
 import type { NativeSettingsEditorControl, NativeSettingsRequestPort } from './native-bridge';
 import { nativeMarketRepositoryUrl } from './native-market-repository-url';
 import { nativeMarketSourceLabels } from './native-market-source-labels';
@@ -118,7 +118,12 @@ export function NativePluginsSettings({
     setSearches((prior) => ({ ...prior, [tab]: '' }));
     searchField.current?.focus({ preventScroll: true });
   }
-  const catalogue = useMarketCatalogue(bridge, generation, storeId, workspaceId);
+  const catalogue = useMarketCatalogue(bridge, {
+    generation,
+    storeId,
+    workspaceId,
+    pluginMcpSessionId,
+  });
   const reportError = useErrorFeedback();
   const componentFlight = useRef(false);
   const [componentPending, setComponentPending] = useState(false);
@@ -456,7 +461,7 @@ function Marketplaces({
       ? plugins?.find(({ pluginId }) => pluginId === panel.pluginId)
       : undefined);
 
-  const contents = usePluginContentsState(detail, marketSession, catalogue.refresh);
+  const contents = usePluginContentsState(detail, marketSession, catalogue);
   const repositoryUrl = detail && nativeMarketRepositoryUrl(detail.source);
   const app = detail && pluginApp(detail.marketplaceEntryId);
   const appService = app && detail?.mcp[0];
@@ -499,7 +504,12 @@ function Marketplaces({
   const close = (dismiss = false) => {
     // Closing a preview cannot initiate a second installation or retire a write's result.
     if (flight.current && pending !== 'inspect' && pending !== 'checkUpdate') return;
-    if (dismiss) retirePreview();
+    if (dismiss) {
+      retirePreview();
+      // A browser login may still be running when the user returns to the
+      // installed list without dismissing the settings window.
+      if (app && !removalResult) catalogue.refresh();
+    }
     currentPanel.current = undefined;
     setPanel(undefined);
     setConfirmation(undefined);
@@ -934,7 +944,7 @@ function Marketplaces({
                   {pluginApp(plugin.marketplaceEntryId) && (
                     <span
                       className="kite-app-status"
-                      data-connected={appStatus(plugin) === 'connected' || undefined}
+                      data-connected={appHasAccount(appStatus(plugin)) || undefined}
                     >
                       {appStatusLabels[appStatus(plugin)]}
                     </span>
@@ -1199,6 +1209,7 @@ function Marketplaces({
                     appName={app ? detail.manifest.name : undefined}
                     onConnectionChange={contents.onConnectionChange}
                     needsSessionConnection={contents.needsSessionConnection}
+                    accountCheck={contents.accountCheck}
                     onReturnToSession={onReturnToSession}
                     onRecoverPrevious={
                       detail.marketplaceEntryId &&
@@ -1216,6 +1227,7 @@ function Marketplaces({
                     <PluginContents
                       key={contents.key}
                       onLiveChange={contents.onLiveChange}
+                      onAccountChange={contents.onAccountChange}
                       plugin={detail}
                       app={app}
                       bridge={bridge}

@@ -37,6 +37,7 @@ export async function pluginConnectionsFixture(direct = false) {
   });
   const operations: string[] = [];
   const catalogueReads: string[] = [];
+  const accountReads: string[] = [];
   let snapshot = 'c'.repeat(64);
   const remoteSkills = [
     {
@@ -137,12 +138,17 @@ export async function pluginConnectionsFixture(direct = false) {
     launchFailed: false,
     authScopeUnavailable: false,
     sessionUnavailable: false,
+    toolsFailure: false,
+    rejectCatalogue: false,
+    refreshOnRead: false,
+    emptyTools: false,
   };
   type Submission = Extract<
     Awaited<ReturnType<PluginAuthorizationPort>>,
     { kind: 'submission' }
   >['submission'];
   const attempts = new Map<string, Submission>();
+  const refreshed = new Set<string>();
   const authorize: PluginAuthorizationPort = async (input) => {
     assert.ok(!('workspaceId' in input) && !('sessionId' in input));
     const id = input.serverId;
@@ -154,12 +160,35 @@ export async function pluginConnectionsFixture(direct = false) {
     let value = attempts.get(id);
     const status = () => ({
       kind: 'status' as const,
-      observation: 'd'.repeat(64),
+      observation: (refreshed.has(id) ? 'e' : 'd').repeat(64),
       credentialPresent: loggedIn.has(id),
       requiresLogin: !binding?.header && (!loggedIn.has(id) || state.refreshRejected),
       ...(value && value.phase !== 'completed' && { submission: value }),
     });
     if (input.operation === 'status') return status();
+    if (input.operation === 'tools') {
+      if (!loggedIn.has(id) || state.refreshRejected)
+        throw Error('mcp_plugin_catalogue_unavailable');
+      accountReads.push(id);
+      if (state.rejectCatalogue) {
+        state.refreshRejected = true;
+        throw Error('mcp_plugin_catalogue_unavailable');
+      }
+      if (state.toolsFailure) throw Error('mcp_plugin_catalogue_unavailable');
+      const rotate = state.refreshOnRead && !refreshed.has(id);
+      if (rotate) refreshed.add(id);
+      return {
+        kind: 'tools',
+        ...(rotate && { credentialRefreshed: true as const }),
+        // Use a different first page from the bundled samples and the session.
+        tools: state.emptyTools
+          ? []
+          : [...tools.slice(3, 6), ...tools.slice(0, 3), ...tools.slice(6)],
+        snapshot,
+        protocol: '2025-11-25',
+      };
+    }
+    if ('observation' in input) assert.equal(input.observation, status().observation);
     if (binding?.header) {
       if (input.operation === 'save') {
         assert.equal(input.secret, 'fixture-token');
@@ -323,12 +352,16 @@ export async function pluginConnectionsFixture(direct = false) {
     if (!('serverId' in request)) {
       if (request.method === 'settings.plugins.marketplace.inspect')
         assert.ok(request.entryId.startsWith('kite-apps:'));
-      const reply = await owner.invoke(request);
+      const reply = await owner.invoke(request, undefined, { includeAccounts: true });
       if (reply?.kind === 'settings.plugins.list')
         return {
           ...reply,
           plugins: reply.plugins.map((p) => ({
             ...p,
+            ...(ready.has(p.mcp[0]?.serverId ?? '') &&
+              p.account === 'authorized' && {
+                sessionConnected: !!request.workspaceId && !state.away && !state.sessionUnavailable,
+              }),
             mcp: p.mcp.map((server) => ({ ...server, ready: ready.has(server.serverId!) })),
           })),
         };
@@ -474,10 +507,21 @@ export async function pluginConnectionsFixture(direct = false) {
   }
   return {
     respond,
+    owner,
     close,
     state,
     operations,
     catalogueReads,
+    accountReads,
+    completeBrowserLogin() {
+      const entry = [...attempts].find(
+        ([, row]) => row.phase === 'pending' && row.operation === 'login',
+      );
+      assert.ok(entry);
+      loggedIn.add(entry[0]);
+      state.refreshRejected = false;
+      attempts.set(entry[0], { ...entry[1], phase: 'completed' });
+    },
     installBundle,
     ready,
     loggedIn,

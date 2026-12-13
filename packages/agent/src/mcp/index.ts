@@ -29,6 +29,7 @@ export type {
   PluginCatalogueResult,
   PluginCatalogueScope,
 } from './plugin-catalogue';
+export { describePluginTool } from './plugin-catalogue';
 
 export type McpTransportConfiguration =
   | {

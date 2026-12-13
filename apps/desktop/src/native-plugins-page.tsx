@@ -9,6 +9,7 @@ import {
 } from '@kite-ai/ui/desktop';
 import { type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import {
+  appHasAccount,
   appSignIn,
   appStatus,
   appStatusLabels,
@@ -68,12 +69,10 @@ export function NativePluginsPage({
   marketplaceBrowse?: RefObject<NativeMarketplaceBrowseState | undefined>;
   focusSearchOnBrowse?: RefObject<boolean>;
 }) {
-  const { generation, storeId, workspaceId } = state;
+  const { generation, storeId } = state;
   const catalogue = useMarketCatalogue(
     bridge,
-    generation,
-    storeId,
-    workspaceId,
+    state,
     settingsOpen || selectingSession,
     registrationRevision,
   );
@@ -164,7 +163,7 @@ export function NativePluginsPage({
       const trial = installed && onTryExample ? trialDraft(installed) : undefined;
       const target = { kind: 'app', id: entryId } as const;
       const manage =
-        installed && (status === 'disabled' || status === 'unavailable' || status === 'connected');
+        installed && status !== 'installed' && status !== 'disconnected' && status !== 'reauth';
       const label = installed
         ? trial
           ? '试用'
@@ -189,7 +188,7 @@ export function NativePluginsPage({
           : app.bearer
             ? '个人访问令牌'
             : '安装后在浏览器授权',
-        connected: status === 'connected',
+        connected: appHasAccount(status),
         target,
         action: {
           label,

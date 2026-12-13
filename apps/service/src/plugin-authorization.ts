@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { pluginToolSummary } from './plugin-catalogue';
 
 // Electron Main bundles this contract. Account and configuration code runs in the Service.
 export const pluginAuthorizationPath = '/internal/desktop/plugin-authorization';
@@ -15,6 +16,7 @@ const scope = {
 };
 export const pluginAuthorizationRequest = z.discriminatedUnion('operation', [
   z.strictObject({ ...scope, operation: z.literal('status') }),
+  z.strictObject({ ...scope, operation: z.literal('tools') }),
   z.strictObject({
     ...scope,
     operation: z.enum(['login', 'clear', 'revoke']),
@@ -34,6 +36,7 @@ export const pluginAuthorizationRequest = z.discriminatedUnion('operation', [
 ]);
 export const pluginAuthorizationError = z.enum([
   'mcp_operation_pending',
+  'mcp_plugin_catalogue_unavailable',
   'mcp_oauth_scope_changed',
   'mcp_oauth_serial_unavailable',
   'mcp_oauth_timeout',
@@ -75,9 +78,17 @@ export const pluginAuthorizationResult = z.discriminatedUnion('kind', [
     submission: submission.optional(),
   }),
   z.strictObject({ kind: z.literal('submission'), submission }),
+  z.strictObject({
+    kind: z.literal('tools'),
+    snapshot: digest,
+    protocol: z.string().max(32),
+    tools: z.array(pluginToolSummary).max(1024),
+    credentialRefreshed: z.literal(true).optional(),
+  }),
 ]);
 export type AppAccountInput = z.infer<typeof pluginAuthorizationRequest>;
 export type PluginAuthorizationReceipt = z.infer<typeof submission>;
 export type PluginAuthorizationPort = (
   input: AppAccountInput,
+  signal?: AbortSignal,
 ) => Promise<z.infer<typeof pluginAuthorizationResult>>;

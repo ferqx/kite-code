@@ -3,6 +3,8 @@ import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createAgentPluginStore, resolveMarketplaceApp } from '@kite-ai/service/agent-plugins';
+import type { NativeCaller } from '../../electron/caller/core';
+import { invokeSettings } from '../../electron/caller/settings';
 import { decodeNativeRequest } from '../../electron/native-ipc';
 import { isNativeSettingsRequest } from '../../src/native-settings-bridge';
 import { pluginConnectionsFixture, pluginScope } from '../plugin-connections.fixture';
@@ -232,6 +234,110 @@ test('catalogue reads use pinned desktop identities and never accept renderer-se
     });
     expect(f.catalogueReads).toEqual(['tools', 'skills', 'skill']);
     expect(f.operations).toEqual([]);
+  } finally {
+    await f.close();
+  }
+}, 30000);
+
+test('settings and cards distinguish the selected session from a previously connected workspace without a remote query', async () => {
+  const f = await pluginConnectionsFixture(true);
+  try {
+    const app = await install(f, 'linear');
+    f.loggedIn.add(app.serverId);
+    f.ready.add(app.serverId);
+    const caller = {
+      agentPlugins: f.owner,
+      generation: pluginScope.generation,
+      selected: 'a',
+      mcp: {},
+      client: {
+        serverInfo: { storeId: pluginScope.expectedStoreId },
+        getPluginReadiness: async () => ({ readyServerIds: [app.serverId] }),
+      },
+    };
+    async function view() {
+      const reply = await invokeSettings.call(
+        caller as unknown as NativeCaller,
+        { ...pluginScope, method: 'settings.plugins.list' },
+        { generation: pluginScope.generation, localDraftRequest: false, openingDraft: undefined },
+      );
+      if (
+        !reply ||
+        !('kind' in reply) ||
+        reply.kind !== 'settings.plugins.list' ||
+        !('plugins' in reply)
+      )
+        throw Error('missing_state');
+      return reply.plugins[0];
+    }
+    expect(await view()).toMatchObject({ account: 'authorized', sessionConnected: true });
+    f.state.away = true;
+    expect(await view()).toMatchObject({ account: 'authorized', sessionConnected: false });
+    caller.selected = 'another';
+    expect(await view()).toMatchObject({ account: 'authorized', sessionConnected: false });
+    expect(f.catalogueReads).toEqual(['tools', 'tools']);
+    expect(f.accountReads).toEqual([]);
+    expect(f.operations).toEqual([]);
+  } finally {
+    await f.close();
+  }
+}, 30000);
+
+test('app cards reflect global accounts without consuming the selected account observation or opening a session', async () => {
+  const f = await pluginConnectionsFixture(true);
+  try {
+    const linear = await install(f, 'linear');
+    const github = await install(f, 'github');
+    const scope = { generation: 1, expectedStoreId: 'store' };
+    async function card(pluginId: string) {
+      const reply = await f.respond({ ...scope, method: 'settings.plugins.list' });
+      if (reply?.kind !== 'settings.plugins.list') throw Error('missing_list');
+      return reply.plugins.find((plugin) => plugin.pluginId === pluginId)!;
+    }
+    const initial = await card(linear.pluginId);
+    expect(initial.account).toBe('missing');
+    f.loggedIn.add(linear.serverId);
+    const target = {
+      ...scope,
+      method: 'settings.plugins.account' as const,
+      pluginId: linear.pluginId,
+      serverId: linear.serverId,
+      revision: initial.revision,
+    };
+    const status = await f.respond({ ...target, operation: 'status' });
+    if (status?.kind !== 'settings.plugins.account') throw Error('missing_status');
+    expect((await card(linear.pluginId)).account).toBe('authorized');
+    expect((await card(github.pluginId)).account).toBe('missing');
+    expect(f.catalogueReads).toEqual([]);
+    expect(f.operations).toEqual([]);
+    const request = { ...target, operation: 'tools' } as const;
+    expect(decodeNativeRequest(request)).toEqual(request);
+    for (const extra of [
+      { workspaceId: 'w' },
+      { sessionId: 'a' },
+      { serverUrl: 'https://example.test' },
+      { observationId: 1 },
+      { secret: 'private' },
+      { commandId: 'x' },
+    ])
+      expect(isNativeSettingsRequest({ ...request, ...extra })).toBeFalse();
+    expect(await f.respond(request)).toMatchObject({
+      kind: 'settings.plugins.mcp.tools',
+      serverId: linear.serverId,
+      supportsSkills: false,
+      total: 8,
+      next: null,
+    });
+    expect(f.operations).toEqual([]);
+    await f.respond({ ...target, operation: 'clear', observationId: status.observationId });
+    f.ready.add(linear.serverId);
+    expect((await card(linear.pluginId)).account).toBe('missing');
+    await expect(f.respond(request)).rejects.toThrow();
+    f.loggedIn.add(linear.serverId);
+    f.state.refreshRejected = true;
+    expect((await card(linear.pluginId)).account).toBe('reauth');
+    f.state.vaultLocked = true;
+    expect((await card(linear.pluginId)).account).toBe('unavailable');
   } finally {
     await f.close();
   }

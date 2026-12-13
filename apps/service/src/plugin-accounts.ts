@@ -5,6 +5,7 @@ import { openMcpOAuthBrowser } from './mcp-oauth-browser';
 import { createMcpOAuthSession, McpOAuthSessionError } from './mcp-oauth-session';
 import type { createSourceContext } from './mcp-sources/create-source-context';
 import type { McpSourceConfigurationOptions } from './mcp-sources/shared';
+import { readAppTools } from './plugin-account-tools';
 import type { AppAccountInput } from './plugin-authorization';
 import { acquireUserMcpOAuth } from './user-mcp-credentials';
 
@@ -73,6 +74,7 @@ export function createPluginAccounts({
       )
         return denied();
     };
+    const server = { id: serverId, url: binding.endpoint };
     if (binding.header) {
       if (binding.header !== 'authorization') return denied();
       const target = {
@@ -98,6 +100,30 @@ export function createPluginAccounts({
       return {
         identity,
         bearer: true as const,
+        async tools(signal: AbortSignal) {
+          const pin = await registryCredentials.pin(
+            { storeId: expectedStoreId, pluginId, serverId },
+            target,
+            assertCurrent,
+          );
+          return readAppTools(
+            input,
+            {
+              ...server,
+              registryCredential: {
+                header: 'authorization',
+                withHeaders: async (consume) => pin.use(consume),
+              },
+            },
+            options.http,
+            verify,
+            () => {
+              assertCurrent();
+              pin.assertStoredCurrent();
+            },
+            signal,
+          );
+        },
         read: (signal: AbortSignal) => manage({ operation: 'status' }, signal),
         write: (request: TokenOperation, signal: AbortSignal) =>
           manage(
@@ -125,6 +151,17 @@ export function createPluginAccounts({
       serverId,
       binding,
     );
+    const observation = (revision: string | null, requiresLogin: boolean) =>
+      digest([identity, revision, requiresLogin]);
+    const providerFor = (signal: AbortSignal) =>
+      createMcpOAuthProvider({
+        vault,
+        scope,
+        redirectUrl: new URL('http://127.0.0.1/oauth/callback'),
+        signal,
+        assertFresh: assertCurrent,
+        now: oauth?.now,
+      });
     const read = async (signal: AbortSignal) => {
       signal.throwIfAborted();
       assertCurrent();
@@ -133,14 +170,7 @@ export function createPluginAccounts({
         throw new McpOAuthSessionError(
           status === 'locked' ? 'mcp_credential_store_locked' : 'mcp_credential_store_unavailable',
         );
-      const provider = createMcpOAuthProvider({
-        vault,
-        scope,
-        redirectUrl: new URL('http://127.0.0.1/oauth/callback'),
-        signal,
-        assertFresh: assertCurrent,
-        now: oauth?.now,
-      });
+      const provider = providerFor(signal);
       try {
         const state = await provider.getTokenState();
         const requiresLogin =
@@ -153,7 +183,7 @@ export function createPluginAccounts({
         return {
           credentialPresent: state.present,
           requiresLogin,
-          observation: digest([identity, state.tokenRevision, requiresLogin]),
+          observation: observation(state.tokenRevision, requiresLogin),
         };
       } finally {
         provider.cancel();
@@ -163,6 +193,53 @@ export function createPluginAccounts({
       identity,
       bearer: false as const,
       read,
+      async tools(signal: AbortSignal) {
+        const provider = providerFor(signal);
+        let release: (() => void) | undefined;
+        try {
+          release = await acquireUserMcpOAuth(scope, signal);
+          const status = await read(signal);
+          if (!status.credentialPresent || status.requiresLogin) return denied();
+          await verify();
+          const grant = await createMcpOAuthSession({
+            vault,
+            scope,
+            signal,
+            serverUrl: binding.endpoint,
+            assertFresh: assertCurrent,
+            network: oauth?.network,
+            now: oauth?.now,
+            openBrowser: async () => denied(),
+            onRefreshRejected: (revision) => rejectedAppGrants.set(scope.ownerDigest, revision),
+          }).credential();
+          if (!grant) return denied();
+          const check = () => {
+            assertCurrent();
+            if (rejectedAppGrants.get(scope.ownerDigest) === grant.tokenRevision) denied();
+          };
+          const result = await readAppTools(
+            input,
+            {
+              ...server,
+              managementCredential: () => provider.readAccessToken(grant.tokenRevision),
+              onUnauthorized: () => rejectedAppGrants.set(scope.ownerDigest, grant.tokenRevision),
+            },
+            options.http,
+            verify,
+            check,
+            signal,
+          );
+          if ((await provider.getTokenState()).tokenRevision !== grant.tokenRevision)
+            return denied();
+          // A successful refresh retires the detail panel's credential observation.
+          if (status.observation !== observation(grant.tokenRevision, false))
+            result.credentialRefreshed = true;
+          return result;
+        } finally {
+          provider.cancel();
+          release?.();
+        }
+      },
       async authorize(
         request: AppOperation,
         signal: AbortSignal,

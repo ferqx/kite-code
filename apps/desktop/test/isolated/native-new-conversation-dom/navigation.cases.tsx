@@ -213,6 +213,17 @@ export function registerNavigationTests() {
       const result = await request(input);
       if (input.method === 'settings.plugins.list')
         return { kind: 'settings.plugins.list', plugins: [app] };
+      if (input.method === 'settings.plugins.account' && input.operation === 'tools')
+        return {
+          kind: 'settings.plugins.mcp.tools',
+          serverId: input.serverId,
+          revision: input.revision,
+          supportsSkills: false,
+          total: 1,
+          snapshot: 'd'.repeat(64),
+          next: null,
+          tools: [{ name: 'read_live_page', description: '当前账号工具', access: 'read' }],
+        };
       if (input.method === 'settings.plugins.account')
         return {
           kind: 'settings.plugins.account',
@@ -256,11 +267,24 @@ export function registerNavigationTests() {
       await f.until(() => !!f.host.querySelector('[aria-label="连接 Notion"]'));
       await f.click('连接 Notion');
       await f.until(() => f.calls.some((call) => call.method === 'settings.plugins.mcp.read'));
+      await f.until(
+        () =>
+          !!f.dom.window.document
+            .querySelector('.plugin-contents')
+            ?.textContent?.includes('read_live_page'),
+      );
       const accounts = f.calls.filter((call) => call.method === 'settings.plugins.account');
       expect(accounts).toMatchObject([
         { operation: 'status', pluginId: app.pluginId, revision: app.revision },
+        {
+          operation: 'tools',
+          pluginId: app.pluginId,
+          serverId: 'notion-server',
+          revision: app.revision,
+        },
       ]);
-      expect('workspaceId' in accounts[0]! || 'sessionId' in accounts[0]!).toBeFalse();
+      for (const entry of accounts)
+        expect('workspaceId' in entry || 'sessionId' in entry).toBeFalse();
       expect(f.calls.filter((call) => call.method === 'settings.plugins.mcp.read')).toMatchObject([
         { workspaceId: 'w', sessionId: 'b', pluginId: 'notion-id' },
       ]);
@@ -281,6 +305,8 @@ export function registerNavigationTests() {
     const request = bridge.request;
     const registered = {
       pluginId: 'installed-notion',
+      account: 'authorized' as const,
+      sessionConnected: false,
       marketplaceEntryId: 'kite-apps:notion',
       source: 'https://github.com/ferqx/kite-code',
       revision: 'a'.repeat(40),
@@ -315,6 +341,9 @@ export function registerNavigationTests() {
       await f.until(() => !!f.input());
       await f.click('插件');
       await f.until(() => !!f.host.querySelector('[aria-label="试用 Notion"]'));
+      expect(
+        f.host.querySelector('[data-marketplace-entry="kite-apps:notion"]')?.textContent,
+      ).toContain('已授权');
       await f.click('试用 Notion');
       await f.until(
         () => f.host.querySelector('[data-prompt-mention="plugin"]')?.textContent === '@Notion',

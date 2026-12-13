@@ -37,4 +37,4 @@
 
 ### 插件与技能
 
-[插件页](src/native-plugins-page.tsx)与[插件设置](docs/preview-and-plugins.md#native-插件设置)共用插件安装记录和技能目录。内置应用的安装和账号授权在同一配置下全局生效，没有打开项目或会话也可管理。连接和会话引用仍核对实际使用范围。插件详情分别展示当前会话的工具、插件包内技能和按需读取的 MCP 服务技能。入口与操作见[桌面手册](../../docs/handbook/clients/desktop/README.md#插件)。
+[插件页](src/native-plugins-page.tsx)与[插件设置](docs/preview-and-plugins.md#native-插件设置)共用插件安装记录和技能目录。内置应用的安装和账号授权在同一配置下全局生效，没有打开项目或会话也可管理。连接和会话引用仍核对实际使用范围。插件目录和设置共用授权与连接状态。详情优先展示当前会话的实际工具。已授权的内置应用没有活动会话时也可预览账号的工具清单。插件包内技能和按需读取的 MCP 服务技能分别展示。入口与操作见[桌面手册](../../docs/handbook/clients/desktop/README.md#插件)。

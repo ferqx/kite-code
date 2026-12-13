@@ -5,6 +5,7 @@ import type { NativeRequest, NativeResult } from '../../src/native-bridge';
 import { nativeHasUnsettledWork } from '../../src/native-execution-observation';
 import { previousSessionEffort } from '../../src/native-model-preference-bridge';
 import { isWorkspaceDisplayName } from '../../src/native-workspace-name-policy';
+import type { NativeInstalledPlugin } from '../../src/plugin-bridge';
 import type { NativeCaller } from './core';
 import { invokeMessages } from './messages';
 import type { RequestContext } from './request';
@@ -29,6 +30,63 @@ async function readyPluginServers(
   return result && new Set(result.readyServerIds);
 }
 
+// Workspace readiness can come from an older session. Check only the local
+// catalogue of the selected session. This never opens a transport or reads
+// through the global account preview endpoint.
+async function pluginListState(
+  caller: NativeCaller,
+  scope: { generation: number; expectedStoreId: string; workspaceId: string },
+  plugins: readonly NativeInstalledPlugin[],
+  ready: ReadonlySet<string>,
+) {
+  const sessionId = caller.selected;
+  const rows = await Promise.all(
+    plugins.map(async (plugin) => {
+      const mcp = plugin.mcp.map((server) => ({
+        ...server,
+        ready:
+          plugin.enabled &&
+          server.available &&
+          !plugin.disabledComponents?.mcp?.includes(server.name) &&
+          !!server.serverId &&
+          ready.has(server.serverId),
+      }));
+      const server = mcp[0];
+      if (plugin.account !== 'authorized' || !server?.ready || !server.serverId)
+        return { ...plugin, mcp };
+      const page =
+        sessionId && caller.agentPlugins
+          ? await caller.agentPlugins
+              .invokeMcp(
+                {
+                  method: 'settings.plugins.mcp.tools',
+                  ...scope,
+                  sessionId,
+                  pluginId: plugin.pluginId,
+                  serverId: server.serverId,
+                  revision: plugin.revision,
+                },
+                caller.mcp,
+              )
+              .catch(() => undefined)
+          : undefined;
+      return {
+        ...plugin,
+        mcp,
+        sessionConnected: page?.kind === 'settings.plugins.mcp.tools' && !!page.snapshot,
+      };
+    }),
+  );
+  if (
+    caller.closed ||
+    caller.generation !== scope.generation ||
+    caller.client.serverInfo?.storeId !== scope.expectedStoreId ||
+    caller.selected !== sessionId
+  )
+    throw new ClientError('plugin_mcp_scope_changed');
+  return rows;
+}
+
 export async function invokeSettings(
   this: NativeCaller,
   request: Exclude<NativeRequest, { method: 'attach' }>,
@@ -42,6 +100,7 @@ export async function invokeSettings(
       result = await this.agentPlugins.invoke(request);
       if (
         request.operation !== 'status' &&
+        request.operation !== 'tools' &&
         (result?.kind !== 'settings.plugins.mcp.submission' ||
           result.submission.phase !== 'pending')
       )
@@ -112,6 +171,7 @@ export async function invokeSettings(
                   });
               }
             : undefined,
+          { includeAccounts: true },
         )
         .catch((error: unknown) => {
           if (request.method === 'settings.plugins.remove') this.invalidatePromptReferences();
@@ -135,26 +195,14 @@ export async function invokeSettings(
             plugin.enabled && plugin.mcp.some((server) => server.available && server.serverId),
         )
       ) {
-        const ready = await readyPluginServers(this, {
-          ...request,
+        const scope = {
+          generation: request.generation,
+          expectedStoreId: request.expectedStoreId,
           workspaceId: request.workspaceId,
-        });
+        };
+        const ready = await readyPluginServers(this, scope);
         if (ready)
-          return {
-            ...result,
-            plugins: result.plugins.map((plugin) => ({
-              ...plugin,
-              mcp: plugin.mcp.map((server) => ({
-                ...server,
-                ready:
-                  plugin.enabled &&
-                  server.available &&
-                  !plugin.disabledComponents?.mcp?.includes(server.name) &&
-                  !!server.serverId &&
-                  ready.has(server.serverId),
-              })),
-            })),
-          };
+          return { ...result, plugins: await pluginListState(this, scope, result.plugins, ready) };
       }
       return result;
     case 'settings.skills.setEnabled': {

@@ -24,6 +24,11 @@ export const pluginCatalogueRequest = z.strictObject({
     z.strictObject({ operation: z.literal('skill'), snapshot: digest, skillId: digest }),
   ]),
 });
+export const pluginToolSummary = z.strictObject({
+  name: z.string().min(1).max(8192),
+  description: z.string().max(4096).optional(),
+  access: z.enum(['read', 'write', 'unknown']),
+});
 export const pluginCatalogueResponse = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('tools'),
@@ -32,15 +37,7 @@ export const pluginCatalogueResponse = z.discriminatedUnion('kind', [
     supportsSkills: z.boolean(),
     total: z.number().int().min(0).max(16384),
     next: position.nullable(),
-    tools: z
-      .array(
-        z.strictObject({
-          name: z.string().min(1).max(8192),
-          description: z.string().max(4096).optional(),
-          access: z.enum(['read', 'write', 'unknown']),
-        }),
-      )
-      .max(32),
+    tools: z.array(pluginToolSummary).max(32),
   }),
   z.strictObject({
     kind: z.literal('skills'),

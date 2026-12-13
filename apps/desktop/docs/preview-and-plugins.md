@@ -132,15 +132,17 @@ Windows 隔离实窗以配对 Service 验证插件总开关、手动 MCP、包�
 
 [应用详情和连接](../src/native-plugin-connections.tsx)使用设置的原生模态视图。Main 确保它覆盖整个客户区并排在右侧浏览器及 Office 预览上方。关闭时先解除 Root 的交互限制，再通知原窗口并恢复焦点。原网页保留视图和滚动位置。设置实例或作用域变化会淘汰旧意图。应用内的安全确认沿用原生模态顺序。[层级和焦点回归](../test/isolated/native-settings-host.test.ts)
 
-[插件详情](../src/native-plugin-contents.tsx)与设置管理共用同一内容区。未连接时，内置应用的[示例](../src/plugin-apps.ts)只供查看和复制。工具示例按[飞书](https://open.feishu.cn/document/mcp_open_tools/supported-tools?lang=zh-CN)、[Linear](https://linear.app/integrations/slack)、[Notion](https://developers.notion.com/guides/mcp/mcp-supported-tools) 和 [GitHub](https://github.com/github/github-mcp-server) 公开说明选取，不授予能力。已授权但当前会话没有活动目录时保留示例标识，可显式连接。打开详情只读取已就绪连接的工具，前四项自动读本机目录，其他服务按需读取。工具与技能列表分别处理请求，切换会话、版本或启停状态后不复用旧结果。
+[插件详情](../src/native-plugin-contents.tsx)与设置管理共用同一内容区。授权前，内置应用的[示例](../src/plugin-apps.ts)只供查看和复制。工具示例按[飞书](https://open.feishu.cn/document/mcp_open_tools/supported-tools?lang=zh-CN)、[Linear](https://linear.app/integrations/slack)、[Notion](https://developers.notion.com/guides/mcp/mcp-supported-tools) 和 [GitHub](https://github.com/github/github-mcp-server) 公开说明选取，不授予能力。详情优先读当前会话的活动目录。已授权的内置应用没有活动目录时，用当前安装的账号向固定服务读取工具清单，即使没有项目或会话也可查看。等待、空清单和读取失败均不回退到示例。失败可原地重试。自动续期或读取账号清单失败时，详情重新核对账号状态。续期成功后保留读取到的工具清单，不重发登录请求。其他插件只读取已有会话目录。工具与技能列表分别处理请求，切换会话、账号状态、版本或启停状态后不复用旧结果。
 
 [阅读弹层](../src/native-plugin-reading.tsx)按服务给出的读写提示分组，按已加载的名称和说明搜索。包内正文只从已登记的插件 ID、revision 与技能名读取。MCP 技能的列表和正文均需主动请求，动态正文标明缺少固定摘要。Markdown 预览沿用受限消息渲染。关闭子层恢复原行焦点和详情阅读位置。技能清单读失败后，重试先重新核对当前工具目录快照。[浏览器回归](../test/plugin-connections-browser.fixture.ts)用隔离数据核对示例复制、插件安装、跨会话连接、工具翻页、两类正文与 Esc 返回。
 
-Main 的 [settings 私有请求](../src/plugin-bridge.ts)在读取插件内容时只接受 `settings.plugins.skill.document` 和受限的 `settings.plugins.mcp.tools`、`settings.plugins.mcp.skills`、`settings.plugins.mcp.skill` 读取参数。插件版本与启用状态由 Main 重新核验。服务端读取只发到[配对端口](../../service/src/plugin-catalogue.ts)，客户端不能指定资源 URI、磁盘路径或授权标头。[桥接回归](../test/isolated/native-plugin-connections.test.ts)
+Main 的 [settings 私有请求](../src/plugin-bridge.ts)通过 `settings.plugins.skill.document` 读取包内技能，通过受限的 `settings.plugins.mcp.tools`、`settings.plugins.mcp.skills`、`settings.plugins.mcp.skill` 读取[配对会话目录](../../service/src/plugin-catalogue.ts)。内置账号工具预览只通过 `settings.plugins.account` 的 `tools` 操作读取[工具摘要](../../service/src/plugin-account-tools.ts)。Main 重新核验插件版本、安装实例与启用状态。客户端不能指定端点、资源 URI、磁盘路径或授权标头。[桥接回归](../test/isolated/native-plugin-connections.test.ts)
 
 内置应用按当前配置管理账号。卡片或详情确认安装飞书、Linear、Notion，或用户点击「连接」时，详情可消费一次绑定该版本的授权意图。没有打开项目或会话也可发起登录。Main 核对当前 Store、已安装版本及启用状态，消费一次账号状态读取回执，再由[配对服务](../../service/src/plugin-authorization-handler.ts)通过[系统启动器](../../service/src/mcp-oauth-browser.ts)打开默认外部浏览器。授权 URL 不经过 Kite 网页面板。GitHub 的个人访问令牌也由同一全局账号入口管理，保存后不回显。
 
 Main 的[配对客户端](../../service/src/paired.ts)只导入[账号接口定义](../../service/src/plugin-authorization.ts)。授权处理器和配置解析留在 Service，避免 `jsonc-parser` 的 UMD 相对引用进入 `main.cjs`。[Node 加载回归](../test/isolated/native-mcp-input-node.test.ts)将配对客户端和插件目录一起打包运行，[桌面构建回归](../test/isolated/native-global-dialog-build.test.ts)检查开发和普通构建的主进程产物。
+
+[插件列表](../electron/caller/settings.ts)只核对已启用内置应用的本机账号和当前会话的本机目录，不请求远端工具，也不消耗详情操作的一次性回执。[目录与设置](../src/native-plugin-catalogue.ts)共用[状态判断](../src/native-app-catalogue.ts)，按插件及版本更新对应行。其他会话验证过的凭据不能单独证明当前会话已连接。详情关闭后仍在授权的应用会继续核对原操作，完成后停止。列表核对失败保留重试入口。
 
 [插件操作](../src/native-plugin-actions.ts)分开读取账号状态和当前会话的连接状态。安装和账号操作不传工作区或会话标识。账号读取失败后刷新只重读状态。服务确认浏览器回调后，详情从等待用户授权变为「正在完成授权」，不接收授权码和令牌。换码失败和凭据格式错误分别提示，用户可重新发起授权。已保存的账号若需重新授权，详情显示「在外部浏览器重新授权」，不显示「已授权」。[浏览器回归](../test/plugin-connections-browser.fixture.ts)验证用户点击前不会再次登录，以及成功后的账号状态。[浏览器结果页](../../service/src/plugin-authorization-page.ts)只有在本机保存成功后才显示「授权已保存」。收到与本次登录匹配但[签发方校验](../../../docs/active/mcp-authentication.md)未通过的回调时，详情结束等待并提示重新授权。[界面回归](../test/plugin-connections-browser.fixture.ts)核对原等待状态消失、手动重试和成功后的账号状态。没有会话或无法核实项目就绪状态时，授权结果仍可查看和清除。有合适的会话且原详情仍打开时，授权成功后可以继续申请连接。已有待处理的连接申请时保留原申请，不代为批准或再次提交。关闭再打开只核对原操作。结果未知时保留手动核对入口。远端不支持撤销时保留本机授权，可另选清除。
 

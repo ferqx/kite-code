@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { NativeSettingsRequestPort } from './native-bridge';
 import { nativeMarketRepositoryUrl } from './native-market-repository-url';
+import type { NativeSettingsState } from './native-settings-bridge';
 import type { NativeInstalledPlugin, PluginProgress } from './plugin-bridge';
 
 export type PluginMarketAction =
@@ -298,9 +299,12 @@ export async function removePluginAndData(
 
 export function useMarketCatalogue(
   bridge: NativeSettingsRequestPort,
-  generation: number,
-  storeId?: string,
-  workspaceId?: string,
+  {
+    generation,
+    storeId,
+    workspaceId,
+    pluginMcpSessionId,
+  }: Pick<NativeSettingsState, 'generation' | 'storeId' | 'workspaceId' | 'pluginMcpSessionId'>,
   paused = false,
   registrationRevision?: number,
 ) {
@@ -315,6 +319,42 @@ export function useMarketCatalogue(
   const [snapshot, setSnapshot] = useState<MarketSnapshot>();
   const [revision, setRevision] = useState(0);
   const active = snapshot?.identity === identity ? snapshot : undefined;
+  const observeConnection = (
+    plugin: NativeInstalledPlugin,
+    serverId: string,
+    ready: boolean | undefined,
+    account: NativeInstalledPlugin['account'],
+    sessionConnected: boolean | undefined,
+  ) => {
+    if (current.current !== identity) return;
+    const server = plugin.mcp.find((item) => item.serverId === serverId);
+    if (
+      !server ||
+      (plugin.account === account &&
+        server.ready === ready &&
+        plugin.sessionConnected === sessionConnected)
+    )
+      return;
+    epoch.current++;
+    setSnapshot((prior) => {
+      if (prior?.identity !== identity || !prior.plugins) return prior;
+      return {
+        ...prior,
+        plugins: prior.plugins.map((row) =>
+          row.pluginId !== plugin.pluginId || row.revision !== plugin.revision
+            ? row
+            : {
+                ...row,
+                account,
+                sessionConnected,
+                mcp: row.mcp.map((item) =>
+                  item.serverId === serverId ? { ...item, ready } : item,
+                ),
+              },
+        ),
+      };
+    });
+  };
   const replace = (plugins: readonly NativeInstalledPlugin[]) => {
     if (current.current !== identity) return;
     epoch.current++;
@@ -343,8 +383,10 @@ export function useMarketCatalogue(
       ],
     }));
   };
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Revision explicitly triggers a new read.
-  useEffect(() => {
+  // Keep the settings editor and list mounted when only the selected session
+  // changes. Retire its former connection check before the next paint.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Revisions and selection explicitly trigger a new read.
+  useLayoutEffect(() => {
     if (!storeId || paused) return;
     const read = ++epoch.current;
     const live = () => epoch.current === read && current.current === identity;
@@ -384,9 +426,27 @@ export function useMarketCatalogue(
       // Cleanup may run after an explicit mutation has already retired this read.
       if (epoch.current === read) epoch.current++;
     };
-  }, [bridge, generation, identity, paused, registrationRevision, revision, storeId, workspaceId]);
+  }, [
+    bridge,
+    generation,
+    identity,
+    paused,
+    pluginMcpSessionId,
+    registrationRevision,
+    revision,
+    storeId,
+    workspaceId,
+  ]);
+  // A login may finish in the system browser after the detail has been dismissed.
+  useEffect(() => {
+    if (paused || active?.error || !active?.plugins?.some((plugin) => plugin.account === 'pending'))
+      return;
+    const timer = setTimeout(() => setRevision((value) => value + 1), 1200);
+    return () => clearTimeout(timer);
+  }, [active, paused]);
   return {
     identity,
+    observeConnection,
     error: active?.error,
     plugins: active?.plugins,
     bundledVersions: active?.bundledVersions,

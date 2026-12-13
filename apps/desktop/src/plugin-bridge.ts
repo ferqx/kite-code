@@ -76,7 +76,12 @@ export type NativePluginInspection = NativePluginDetails & {
   marketplaceInstallable?: boolean;
   mcpChanges?: readonly NativePluginMcpChange[];
 };
+export type PluginAccountState = 'authorized' | 'missing' | 'reauth' | 'unavailable' | 'pending';
 export type NativeInstalledPlugin = NativePluginDetails & {
+  /** Account state belongs to this installation, independent of any session readiness. */
+  account?: PluginAccountState;
+  /** A previous workspace connection is not proof of a live session catalogue. */
+  sessionConnected?: boolean;
   pluginId: string;
   enabled: boolean;
   disabledComponents?: Partial<Record<'mcp' | 'skill', readonly string[]>>;
@@ -150,6 +155,7 @@ export type NativePluginToolsPage = {
   revision: string;
   snapshot: string | null;
   protocol?: string;
+  credentialRefreshed?: true;
   supportsSkills: boolean;
   total: number;
   tools: readonly NativePluginTool[];
@@ -255,6 +261,7 @@ export type NativePluginAccountRequest = {
   revision: string;
 } & (
   | { operation: 'status' }
+  | { operation: 'tools' }
   | { operation: 'login' | 'clear' | 'revoke'; observationId: number }
   | { operation: 'save'; observationId: number; secret: string }
   | { operation: 'lookup' | 'cancel'; commandId: string }
@@ -634,7 +641,7 @@ export function isNativePluginRequest(value: unknown): value is NativePluginRequ
         !/^[a-f0-9]{40}$/.test(v.revision)
       )
         return false;
-      if (v.operation === 'status')
+      if (v.operation === 'status' || v.operation === 'tools')
         return !('observationId' in v) && !('commandId' in v) && !('secret' in v);
       if (v.operation === 'lookup' || v.operation === 'cancel')
         return (

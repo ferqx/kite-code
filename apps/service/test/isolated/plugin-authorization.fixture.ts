@@ -20,11 +20,25 @@ const tls = {
   cert: readFileSync(join(dir, 'mcp-cert.pem'), 'utf8'),
 };
 const calls: string[] = [];
+const wire: string[] = [];
+let catalogue:
+  | 'session'
+  | 'paged'
+  | 'empty'
+  | 'repeat'
+  | 'failure'
+  | 'held'
+  | 'unauthorized'
+  | 'modern'
+  | 'skillsOnly' = 'session';
+const requested = Promise.withResolvers<void>();
+const reply = Promise.withResolvers<void>();
 const launches: URL[] = [];
 const authorizationCode = 'fixture:opaque+value:with/slash=';
 const accessToken = 'fixture-user:fixture-grant:fixture-credential';
 let tokenMode: 'normal' | 'rejected' | 'invalid' = 'normal';
 let clock = Date.now();
+let allowRefresh = false;
 let issuer = '';
 const remote = Bun.serve({
   hostname: '127.0.0.1',
@@ -57,7 +71,73 @@ const remote = Bun.serve({
         request.headers.get('authorization') ===
         (path === '/github' ? 'Bearer fixture-github' : `Bearer ${accessToken}`);
       if (!accepted) return new Response(null, { status: 401 });
-      const { id, method } = (await request.json()) as { id?: number; method: string };
+      const { id, method, params } = (await request.json()) as {
+        id?: number;
+        method: string;
+        params?: { cursor?: string };
+      };
+      wire.push(method);
+      if (catalogue === 'modern' || catalogue === 'skillsOnly') {
+        assert.equal(request.headers.get('mcp-protocol-version'), '2026-07-28');
+        assert.equal(request.headers.get('mcp-method'), method);
+        const result = { resultType: 'complete', ttlMs: 0, cacheScope: 'private' };
+        if (method === 'server/discover') {
+          return Response.json({
+            jsonrpc: '2.0',
+            id,
+            result: {
+              ...result,
+              supportedVersions: ['2026-07-28'],
+              capabilities: {
+                ...(catalogue === 'modern' && { tools: {} }),
+                resources: {},
+                extensions: { 'io.modelcontextprotocol/skills': {} },
+              },
+            },
+          });
+        }
+        assert.equal(method, 'tools/list');
+        return Response.json({
+          jsonrpc: '2.0',
+          id,
+          result: {
+            ...result,
+            tools: [{ name: 'remote_summary', inputSchema: { type: 'object' } }],
+          },
+        });
+      }
+      if (method === 'tools/list' && catalogue !== 'session') {
+        if (catalogue === 'failure') return new Response('fixture-private', { status: 503 });
+        if (catalogue === 'unauthorized') return new Response(null, { status: 401 });
+        if (catalogue === 'held') {
+          requested.resolve();
+          await reply.promise;
+        }
+        const next = params?.cursor;
+        return Response.json({
+          jsonrpc: '2.0',
+          id,
+          result: {
+            tools:
+              catalogue === 'empty'
+                ? []
+                : [
+                    {
+                      name: next ? 'remote_update' : 'remote_search',
+                      description: next ? 'Update an item' : 'Read an item',
+                      inputSchema: {
+                        type: 'object',
+                        properties: { private: { type: 'string', description: 'fixture-private' } },
+                      },
+                      annotations: { readOnlyHint: !next },
+                    },
+                  ],
+            ...(((catalogue === 'paged' && !next) || catalogue === 'repeat') && {
+              nextCursor: 'second',
+            }),
+          },
+        });
+      }
       if (id === undefined) return new Response(null, { status: 202 });
       if (method === 'server/discover')
         return Response.json({
@@ -92,6 +172,14 @@ const remote = Bun.serve({
       const form = new URLSearchParams(await request.text());
       if (form.get('grant_type') === 'refresh_token') {
         assert.equal(form.get('refresh_token'), 'fixture-user:fixture-grant:fixture-refresh');
+        if (allowRefresh)
+          return Response.json({
+            token_type: 'bearer',
+            access_token: accessToken,
+            refresh_token: 'fixture-user:fixture-grant:fixture-refresh',
+            scope: 'docs.read',
+            expires_in: 3600,
+          });
         return Response.json({ error: 'invalid_grant' }, { status: 400 });
       }
       const launch = launches.at(-1)!;
@@ -174,17 +262,18 @@ const accountOptions = {
   observerSubjectId: 'user',
   credentialBackend: createTemporaryCredentialBackend(),
 };
+const http = {
+  allowLoopbackForTests: true,
+  trustedTestCertificate: tls.cert,
+  resolveAddresses: async (hostname: string) => {
+    assert.equal(hostname, 'owned.fixture.invalid');
+    return [{ address: '127.0.0.1', family: 4 as const }];
+  },
+};
 const host = createDefaultProcessConfiguration({
   ...accountOptions,
   mcpSources: {
-    http: {
-      allowLoopbackForTests: true,
-      trustedTestCertificate: tls.cert,
-      resolveAddresses: async (hostname) => {
-        assert.equal(hostname, 'owned.fixture.invalid');
-        return [{ address: '127.0.0.1', family: 4 }];
-      },
-    },
+    http,
     oauth: {
       now: () => clock,
       network: {
@@ -391,13 +480,21 @@ try {
   const token = await status(github);
   await request('login', { ...github, observation: token.observation }, 409);
   await request('save', { secret: 'fixture-credential', observation: initial.observation }, 409);
+  await request('tools', {}, 409);
+  await request('tools', github, 409);
+  await request('tools', { workspaceId: 'w', sessionId: 's' }, 400);
+  await request('tools', { url: 'https://example.org' }, 400);
+  await request('tools', { method: 'tools/call', arguments: {} }, 400);
+  await request('tools', { installation: 'a'.repeat(64) }, 409);
+  await request('tools', {}, 403, 'https://example.org');
   assert.equal(calls.length, 0);
   const first = await operation('login');
   await wait(first.commandId, 'pending');
   await request('login', { observation: initial.observation }, 409);
   assert.equal((await status()).submission?.commandId, first.commandId);
   const cancelled = await request('cancel', { commandId: first.commandId });
-  assert.equal(cancelled?.submission?.phase, 'cancelled');
+  assert.ok(cancelled?.kind === 'submission');
+  assert.equal(cancelled.submission.phase, 'cancelled');
   const mismatched = await operation('login');
   await wait(mismatched.commandId, 'pending');
   const invalid = await callback(`${issuer}/mcp/`);
@@ -448,8 +545,51 @@ try {
   await request('clear', { ...github, observation: token.observation }, 409);
   assert.equal((await store.listExecutions('untrusted')).length, 0);
   assert.ok(!calls.includes('/mcp'));
+  // Explicit preview can read the signed-in account in an untrusted workspace without publishing a connection.
+  const handshake = ['server/discover', 'initialize', 'notifications/initialized', 'tools/list'];
+  catalogue = 'paged';
+  for (const app of [feishu, github]) {
+    const start = wire.length;
+    const result = await request('tools', app);
+    assert.ok(result?.kind === 'tools');
+    assert.equal(result.protocol, '2025-11-25');
+    assert.deepEqual(result.tools, [
+      { name: 'remote_search', description: 'Read an item', access: 'read' },
+      { name: 'remote_update', description: 'Update an item', access: 'write' },
+    ]);
+    assert.deepEqual(wire.slice(start), [...handshake, 'tools/list']);
+  }
+  // Account preview respects modern capabilities and never fetches Skills or resources.
+  for (const mode of ['modern', 'skillsOnly'] as const) {
+    catalogue = mode;
+    const start = wire.length;
+    const result = await request('tools');
+    assert.ok(result?.kind === 'tools');
+    assert.equal(result.protocol, '2026-07-28');
+    assert.deepEqual(
+      result.tools,
+      mode === 'modern' ? [{ name: 'remote_summary', access: 'unknown' }] : [],
+    );
+    assert.deepEqual(
+      wire.slice(start),
+      mode === 'modern' ? ['server/discover', 'tools/list'] : ['server/discover'],
+    );
+  }
+  catalogue = 'repeat';
+  await request('tools', {}, 409);
+  catalogue = 'failure';
+  await request('tools', {}, 409);
+  catalogue = 'empty';
+  const empty = await request('tools');
+  assert.ok(empty?.kind === 'tools');
+  assert.deepEqual(empty.tools, []);
+  assert.equal((await store.listExecutions('untrusted')).length, 0);
+  assert.equal(wire.includes('tools/call'), false);
+  assert.equal(launches.length, 5);
+  catalogue = 'session';
   // A fresh owner can resolve both credentials without any original session or account cache.
-  const cold = createDefaultProcessConfiguration(accountOptions).pluginAuthorization!;
+  const cold = createDefaultProcessConfiguration({ ...accountOptions, mcpSources: { http } })
+    .pluginAuthorization!;
   try {
     for (const app of [feishu, github]) {
       for (const id of [expectedStoreId, 'different-store']) {
@@ -462,6 +602,24 @@ try {
         if (value.kind === 'status') assert.equal(value.credentialPresent, id === expectedStoreId);
       }
     }
+    catalogue = 'unauthorized';
+    const beforeDenied = wire.length;
+    const coldTools = () =>
+      cold.handle(
+        { ...feishu, expectedStoreId, operation: 'tools' },
+        async () => {},
+        AbortSignal.timeout(3000),
+      );
+    await assert.rejects(coldTools(), { code: 'mcp_plugin_catalogue_unavailable' });
+    const denied = await cold.handle(
+      { ...feishu, expectedStoreId, operation: 'status' },
+      async () => {},
+      AbortSignal.timeout(3000),
+    );
+    assert.ok(denied.kind === 'status' && denied.credentialPresent && denied.requiresLogin);
+    await assert.rejects(coldTools(), { code: 'mcp_plugin_catalogue_unavailable' });
+    assert.deepEqual(wire.slice(beforeDenied), handshake);
+    catalogue = 'session';
   } finally {
     await cold.close();
   }
@@ -507,11 +665,41 @@ try {
   assert.equal((await status()).requiresLogin, false);
   await connect('expired', feishu);
   assert.equal(await ready('expired', feishu), true);
+  // Preview can refresh silently. A future account action must re-observe
+  // the grant, even when the visible label still reads authorized.
+  assert.equal(calls.filter((path) => path === '/token').length, 5);
+  const beforeRenew = await status();
+  clock += 3_600_000;
+  allowRefresh = true;
+  catalogue = 'paged';
+  const renewed = await request('tools');
+  assert.ok(renewed?.kind === 'tools' && renewed.credentialRefreshed);
+  assert.notEqual((await status()).observation, beforeRenew.observation);
+  const fresh = await request('tools');
+  assert.ok(fresh?.kind === 'tools' && !fresh.credentialRefreshed);
+  assert.equal(launches.length, 6);
+  allowRefresh = false;
   const revoke = await operation('revoke');
   assert.equal((await wait(revoke.commandId, 'completed')).revocationUnsupported, true);
   assert.equal((await status()).credentialPresent, true);
-  const clearing = await operation('clear');
-  await wait(clearing.commandId, 'completed');
+  // Revoking a credential while discovery waits must cancel the original read.
+  catalogue = 'held';
+  const pendingTools = request('tools', {}, 409);
+  try {
+    await Promise.race([
+      requested.promise,
+      pendingTools.then(() => assert.fail('missing tools/list')),
+    ]);
+    const clearing = await operation('clear');
+    await wait(clearing.commandId, 'completed');
+    await pendingTools;
+  } finally {
+    reply.resolve();
+  }
+  const beforeRead = calls.length;
+  await request('tools', {}, 409);
+  assert.equal(calls.length, beforeRead);
+  catalogue = 'session';
   assert.equal((await status()).credentialPresent, false);
   await request('clear', { ...github, observation: saved.observation });
   for (const id of ['alpha', 'beta'])
@@ -534,7 +722,7 @@ try {
     assert.equal((await callback()).status, 409);
     await request('lookup', { ...active, commandId: grant.commandId }, 409);
   }
-  assert.equal(calls.filter((path) => path === '/token').length, 5);
+  assert.equal(calls.filter((path) => path === '/token').length, 6);
   console.log('verified global plugin account');
 } finally {
   client.disposeNetwork();

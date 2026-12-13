@@ -32,6 +32,7 @@ import type {
   NativeRegistryPackageArgumentField,
   NativeRegistryPackageConfiguration,
   NativeRegistryPackageUpdate,
+  PluginAccountState,
   PluginProgress,
 } from '../src/plugin-bridge';
 import type { NativeMcpSettings } from './mcp-settings';
@@ -401,6 +402,50 @@ export class NativeAgentPlugins {
     await Promise.allSettled(this.retirements);
   }
 
+  // Summaries never consume or replace the one-use observation held by a detail panel.
+  private async accountSummary(
+    plugin: NativeInstalledPlugin,
+    expectedStoreId: string,
+  ): Promise<PluginAccountState | undefined> {
+    const port = this.ports.pluginAuthorization;
+    const server = plugin.mcp[0];
+    if (
+      !port ||
+      !pluginApp(plugin.marketplaceEntryId) ||
+      !plugin.enabled ||
+      !server?.available ||
+      !server.serverId ||
+      plugin.disabledComponents?.mcp?.includes(server.name)
+    )
+      return;
+    const { pluginId, revision } = plugin;
+    const { serverId } = server;
+    try {
+      const binding = this.ports.store.pluginAccountBinding?.(pluginId, serverId);
+      if (!binding || binding.revision !== revision) return 'unavailable';
+      const result = await port({
+        expectedStoreId,
+        pluginId,
+        serverId,
+        revision,
+        installation: binding.installation,
+        operation: 'status',
+      });
+      if (
+        result.kind !== 'status' ||
+        this.ports.store.pluginAccountBinding?.(pluginId, serverId)?.installation !==
+          binding.installation
+      )
+        return 'unavailable';
+      if (result.submission?.phase === 'pending') return 'pending';
+      if (result.submission?.phase === 'outcome_unknown') return 'unavailable';
+      if (!result.credentialPresent) return 'missing';
+      return result.requiresLogin ? 'reauth' : 'authorized';
+    } catch {
+      return 'unavailable';
+    }
+  }
+
   private async account(request: NativePluginAccountRequest): Promise<NativePluginResult> {
     const port = this.ports.pluginAuthorization;
     if (!port) throw new ClientError('native_host_operation_unavailable');
@@ -416,6 +461,31 @@ export class NativeAgentPlugins {
     };
     const { installation, header } = check();
     const scope = { expectedStoreId, pluginId, serverId, revision, installation };
+    if (request.operation === 'tools') {
+      if (this.catalogueReads.size >= 8) throw new ClientError('mcp_plugin_catalogue_unavailable');
+      const reader = new AbortController();
+      this.catalogueReads.add(reader);
+      try {
+        const result = await port({ ...scope, operation: 'tools' }, reader.signal);
+        reader.signal.throwIfAborted();
+        if (result.kind !== 'tools' || check().installation !== installation)
+          throw new ClientError('plugin_mcp_scope_changed');
+        return {
+          kind: 'settings.plugins.mcp.tools',
+          serverId,
+          revision,
+          snapshot: result.snapshot,
+          protocol: result.protocol,
+          ...(result.credentialRefreshed && { credentialRefreshed: true }),
+          supportsSkills: false,
+          tools: result.tools,
+          total: result.tools.length,
+          next: null,
+        };
+      } finally {
+        this.catalogueReads.delete(reader);
+      }
+    }
     const key = JSON.stringify([
       generation,
       expectedStoreId,
@@ -459,7 +529,8 @@ export class NativeAgentPlugins {
         throw new ClientError('plugin_mcp_submission_unavailable');
       return { kind: 'settings.plugins.mcp.submission', submission: result.submission };
     }
-    if (sequence !== this.accountSequence) throw new ClientError('plugin_mcp_observation_changed');
+    if (result.kind !== 'status' || sequence !== this.accountSequence)
+      throw new ClientError('plugin_mcp_observation_changed');
     const allowed = new Set<NativePluginAccountRequest['operation']>();
     if (!result.submission || !unresolvedMcp.has(result.submission.phase)) {
       if (header) allowed.add('save');
@@ -953,8 +1024,26 @@ export class NativeAgentPlugins {
   invoke(
     request: NativePluginRequest,
     observe?: (value: PluginProgress) => void,
+    options?: { includeAccounts: true },
   ): Promise<NativePluginResult | null> {
-    const operation = this.run(request, observe);
+    const operation = this.run(request, observe).then(async (result) => {
+      if (
+        !options?.includeAccounts ||
+        result?.kind !== 'settings.plugins.list' ||
+        !this.ports.pluginAuthorization
+      )
+        return result;
+      const plugins = await Promise.all(
+        result.plugins.map(async (plugin) => {
+          const account = await this.accountSummary(plugin, request.expectedStoreId);
+          return account ? { ...plugin, account } : plugin;
+        }),
+      );
+      const current = this.current();
+      if (current?.generation !== request.generation || current.storeId !== request.expectedStoreId)
+        throw new ClientError('plugin_mcp_scope_changed');
+      return { ...result, plugins };
+    });
     if (
       request.method === 'settings.plugins.account' ||
       request.method.startsWith('settings.plugins.marketplace.') ||

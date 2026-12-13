@@ -629,7 +629,7 @@ export async function launchPairedService(options: PairedServiceOptions) {
       : undefined;
     const pluginAuthorization: PluginAuthorizationPort | undefined =
       isDesktopPairedStartup(startup) && bootstrap.storeId
-        ? async (input) => {
+        ? async (input, signal) => {
             if (closing || input.expectedStoreId !== bootstrap.storeId)
               throw new PairedServiceError('mcp_oauth_scope_changed');
             const response = await fetch(new URL(pluginAuthorizationPath, endpoint), {
@@ -637,7 +637,9 @@ export async function launchPairedService(options: PairedServiceOptions) {
               headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
               body: JSON.stringify(input),
               redirect: 'error',
-              signal: AbortSignal.timeout(15000),
+              signal: signal
+                ? AbortSignal.any([signal, AbortSignal.timeout(18000)])
+                : AbortSignal.timeout(15000),
             });
             const body = await response.json();
             if (!response.ok) {

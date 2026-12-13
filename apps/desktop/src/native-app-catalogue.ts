@@ -20,6 +20,11 @@ export const appStatusLabels = {
   disabled: '已停用',
   unavailable: '暂不可用',
   installed: '已安装',
+  authorized: '已授权',
+  token: '已保存令牌',
+  reauth: '需重新授权',
+  pending: '授权处理中',
+  unknown: '状态待确认',
   connected: '已连接',
   disconnected: '待连接',
 } as const;
@@ -31,13 +36,24 @@ export function appStatus(plugin: NativeInstalledPlugin): AppStatus {
   if (!plugin.enabled || (service && plugin.disabledComponents?.mcp?.includes(service.name)))
     return 'disabled';
   if (!service?.available || !service.serverId) return 'unavailable';
+  if (plugin.account === 'unavailable') return 'unknown';
+  if (plugin.account === 'pending' || plugin.account === 'reauth') return plugin.account;
+  if (plugin.account === 'missing') return 'disconnected';
+  if (plugin.account === 'authorized' && (!service.ready || !plugin.sessionConnected))
+    return service.registryCredential ? 'token' : 'authorized';
   if (service.ready === undefined) return 'installed';
   return service.ready ? 'connected' : 'disconnected';
 }
 
+export function appHasAccount(status: AppStatus | undefined) {
+  return status === 'connected' || status === 'authorized' || status === 'token';
+}
+
 export function trialDraft(plugin: NativeInstalledPlugin) {
   const example = pluginApp(plugin.marketplaceEntryId)?.example;
-  if (!example || appStatus(plugin) !== 'connected') return;
+  // A trial fills a new draft. It uses workspace readiness, independent of
+  // whether the previously selected session still has an open catalogue.
+  if (!example || !plugin.mcp[0]?.ready || !appHasAccount(appStatus(plugin))) return;
   const reference = { kind: 'plugin', id: plugin.pluginId, name: plugin.manifest.name } as const;
   const references = addPromptReference([], reference);
   if (!references) return;

@@ -4,7 +4,6 @@ import { Agent as HttpsAgent, request as httpsRequest } from 'node:https';
 import { isIP, type Socket } from 'node:net';
 import {
   createMcpAdapter,
-  isUserMcpTransportBinding,
   McpAdapterError,
   type McpCredentialBroker,
   McpCredentialError,
@@ -42,7 +41,43 @@ export class McpHttpPortError extends Error {
     this.name = 'McpHttpPortError';
   }
 }
-type Binding = McpHostTransportBinding;
+// A catalogue read is scoped to the paired desktop installation. It cannot be
+// supplied to a Session or user-settings port, and never owns an execution.
+type AppCatalogueBinding = {
+  owner: 'app-catalogue';
+  originalStoreId: string;
+  pluginId: string;
+  installation: string;
+  serverId: string;
+  configDigest: string;
+  configuration: { type: 'http'; url: string };
+};
+type Binding = McpHostTransportBinding | AppCatalogueBinding;
+type HttpPort<B extends Binding> = {
+  open(binding: B, options: { signal: AbortSignal }): ReturnType<McpLifecycleTransportPort['open']>;
+};
+function validOwner(binding: Binding, owner: 'session' | 'user' | 'app-catalogue') {
+  if ('owner' in binding && binding.owner === 'app-catalogue')
+    return (
+      owner === binding.owner &&
+      !!binding.originalStoreId &&
+      /^plugin-[0-9a-f]{64}$/.test(binding.pluginId) &&
+      /^mcp-[0-9a-f]{64}$/.test(binding.serverId) &&
+      /^[0-9a-f]{64}$/.test(binding.installation) &&
+      Object.keys(binding).sort().join(',') ===
+        'configDigest,configuration,installation,originalStoreId,owner,pluginId,serverId'
+    );
+  return (
+    owner === ('owner' in binding ? binding.owner : 'session') && validMcpTransportOwner(binding)
+  );
+}
+const catalogueMethods = new Set([
+  'server/discover',
+  'initialize',
+  'notifications/initialized',
+  'notifications/cancelled',
+  'tools/list',
+]);
 export interface McpHttpPortOptions<B extends Binding = McpSessionTransportBinding> {
   servers: readonly {
     id: string;
@@ -79,9 +114,9 @@ export interface McpHttpPortOptions<B extends Binding = McpSessionTransportBindi
         scopes?: readonly string[];
       },
     ): void;
-    /** Only an explicit user HostMutation owner may use this private, per-request material. */
+    /** User settings and paired app catalogue readers only. No Session credential binding. */
     managementCredential?: (binding: B, options: { signal: AbortSignal }) => Promise<string | null>;
-    /** Managed Registry only, with material pinned by the original Job before opening. */
+    /** Registry material is pinned to the original Job or to the verified app installation. */
     registryCredential?: {
       header: McpRegistryCredential;
       withHeaders(
@@ -151,10 +186,35 @@ export function createUserMcpHttpTransportPort(
 ): McpHostTransportPort<McpUserTransportBinding> {
   return createHostMcpHttpTransportPort(options, 'user');
 }
+export function openAppCatalogueTransport(
+  options: Omit<McpHttpPortOptions<AppCatalogueBinding>, 'servers'> & {
+    server: Pick<
+      McpHttpPortOptions<AppCatalogueBinding>['servers'][number],
+      'id' | 'url' | 'managementCredential' | 'registryCredential' | 'onUnauthorized'
+    >;
+  },
+  scope: Pick<AppCatalogueBinding, 'originalStoreId' | 'pluginId' | 'installation'>,
+  signal: AbortSignal,
+) {
+  const { server, ...rest } = options;
+  if (!server.managementCredential && server.registryCredential?.header !== 'authorization')
+    throw new McpHttpPortError('mcp_http_credential_unavailable');
+  const configuration = { type: 'http' as const, url: server.url };
+  const configDigest = createMcpAdapter({ id: server.id, transport: configuration }).getCatalogue()
+    .configDigest;
+  const port = createHostMcpHttpTransportPort<AppCatalogueBinding>(
+    { ...rest, servers: [server] },
+    'app-catalogue',
+  );
+  return port.open(
+    { ...scope, owner: 'app-catalogue', serverId: server.id, configDigest, configuration },
+    { signal },
+  );
+}
 function createHostMcpHttpTransportPort<B extends Binding>(
   options: McpHttpPortOptions<B>,
-  owner: 'session' | 'user',
-): McpHostTransportPort<B> {
+  owner: 'session' | 'user' | 'app-catalogue',
+): HttpPort<B> {
   const assertFresh = options.assertFresh;
   const requestLimit = options.limits?.requestBytes ?? 1024 * 1024,
     responseLimit = options.limits?.responseBytes ?? 1024 * 1024,
@@ -182,6 +242,9 @@ function createHostMcpHttpTransportPort<B extends Binding>(
       if (
         !/^[A-Za-z0-9_-]{1,128}$/.test(server.id) ||
         !['http:', 'https:'].includes(url.protocol) ||
+        (owner === 'app-catalogue' &&
+          url.protocol !== 'https:' &&
+          !options.allowLoopbackForTests) ||
         url.username ||
         url.password ||
         url.search ||
@@ -221,7 +284,7 @@ function createHostMcpHttpTransportPort<B extends Binding>(
         throw new McpHttpPortError('mcp_http_configuration_invalid');
       if (
         server.registryCredential &&
-        (owner !== 'session' ||
+        (owner === 'user' ||
           url.protocol !== 'https:' ||
           !isMcpRegistryCredential(server.registryCredential.header) ||
           server.credential ||
@@ -298,9 +361,8 @@ function createHostMcpHttpTransportPort<B extends Binding>(
         binding.configuration.url !== server.rawUrl ||
         Object.keys(binding.configuration).some((k) => !['type', 'url'].includes(k)) ||
         binding.configDigest !== server.configDigest ||
-        isUserMcpTransportBinding(binding) !== (owner === 'user') ||
-        !validMcpTransportOwner(binding) ||
-        (isUserMcpTransportBinding(binding) ? !!server.credential : !!server.managementCredential)
+        !validOwner(binding, owner) ||
+        ('owner' in binding ? !!server.credential : !!server.managementCredential)
       )
         throw new McpHttpPortError('mcp_http_binding_invalid');
       if (signal.aborted) throw new McpHttpPortError('mcp_http_request_aborted');
@@ -377,7 +439,7 @@ function createHostMcpHttpTransportPort<B extends Binding>(
             const identity = credential.identity;
             if (
               identity.originalStoreId !== binding.originalStoreId ||
-              isUserMcpTransportBinding(binding) ||
+              'owner' in binding ||
               identity.sessionId !== binding.sessionId ||
               identity.connectionExecutionId !== binding.executionId ||
               identity.serverId !== binding.serverId ||
@@ -466,6 +528,12 @@ function createHostMcpHttpTransportPort<B extends Binding>(
         // Do not let a concurrent login swap the credential of an already admitted request.
         const requestCredential = credential;
         const body = init?.body;
+        if (owner === 'app-catalogue') {
+          // Do not subscribe to an event stream or leave a long-running session.
+          if (init?.method === 'GET') return new Response(null, { status: 405 });
+          if (init?.method !== 'POST' || !body)
+            throw new McpHttpPortError('mcp_settings_method_denied');
+        }
         let bytes: Uint8Array | undefined;
         if (body !== undefined && body !== null) {
           if (typeof body === 'string') bytes = new TextEncoder().encode(body);
@@ -473,15 +541,22 @@ function createHostMcpHttpTransportPort<B extends Binding>(
           else throw new McpHttpPortError('mcp_http_body_unsupported');
           if (bytes.byteLength > requestLimit)
             throw new McpHttpPortError('mcp_http_request_too_large');
-          if (isUserMcpTransportBinding(binding)) {
+          if ('owner' in binding) {
             let rpc: unknown;
             try {
               rpc = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
             } catch {
               throw new McpHttpPortError('mcp_http_body_unsupported');
             }
-            if (!userMcpMessageAllowed(binding, rpc))
-              throw new McpHttpPortError('mcp_settings_method_denied');
+            const allowed =
+              binding.owner === 'app-catalogue'
+                ? !!rpc &&
+                  typeof rpc === 'object' &&
+                  'method' in rpc &&
+                  typeof rpc.method === 'string' &&
+                  catalogueMethods.has(rpc.method)
+                : userMcpMessageAllowed(binding, rpc);
+            if (!allowed) throw new McpHttpPortError('mcp_settings_method_denied');
           }
         }
         const headers = new Headers(init?.headers);
@@ -585,7 +660,7 @@ function createHostMcpHttpTransportPort<B extends Binding>(
                     /* No qualified RPC identity: preserve ordinary uncertainty. */
                   }
                   const negative =
-                    !isUserMcpTransportBinding(binding) &&
+                    !('owner' in binding) &&
                     code !== 'mcp_oauth_scope_changed' &&
                     init?.method === 'POST' &&
                     rpc?.jsonrpc === '2.0' &&
@@ -755,9 +830,10 @@ function createHostMcpHttpTransportPort<B extends Binding>(
           assertFresh?.(binding, { signal: requestSignal });
         }
         if (server.managementCredential) {
-          if (!isUserMcpTransportBinding(binding))
-            throw new McpHttpPortError('mcp_http_binding_invalid');
+          if (!('owner' in binding)) throw new McpHttpPortError('mcp_http_binding_invalid');
           const secret = await server.managementCredential(binding, { signal: requestSignal });
+          if (owner === 'app-catalogue' && secret === null)
+            throw new McpHttpPortError('mcp_http_credential_unavailable');
           if (secret !== null) {
             if (
               !secret ||

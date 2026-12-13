@@ -1427,7 +1427,9 @@ Responses Run 的普通搜索使用已选的用户提供商连接，Codex 沿用
 
 [插件 Store](src/plugin-store/create-store.ts)只按当前登记的插件 ID、准确 revision 与技能名读取已声明的 `SKILL.md`，核对实际文件和原摘要，去除头部后返回正文。[本地读取回归](test/isolated/agent-plugin-store.test.ts)覆盖错版本、路径和内容被替换。
 
-[插件目录](src/plugin-catalogue.ts)是配对桌面专用的只读端口。私有 POST 不接受网页 Origin、查询参数、端点和资源路径。读取前后核对 Store、会话、工作区信任和服务就绪条件。[生命周期](../../packages/agent/src/mcp/README.md)只在原会话的活动连接中按快照读取。没有匹配连接时首次工具请求得到空快照，打开详情不创建连接。插件 HTTP 传输在原有的地址核对、凭据和请求限制下协商协议。只有服务声明 Skills 扩展和资源能力后才允许用户分别读取列表及指定正文。响应用严格结构校验，禁止透传原错误、凭据和任意资源。[配对与连接回归](test/isolated/mcp-source-configuration.test.ts)
+[插件目录](src/plugin-catalogue.ts)是配对桌面专用的只读端口。私有 POST 不接受网页 Origin、查询参数、端点和资源路径。读取前后核对 Store、会话、工作区信任和服务就绪条件。[生命周期](../../packages/agent/src/mcp/README.md)只在原会话的活动连接中按快照读取。没有匹配连接时首次工具请求得到空快照，这个端口不创建连接。插件 HTTP 传输在原有的地址核对、凭据和请求限制下协商协议。只有服务声明 Skills 扩展和资源能力后才允许用户分别读取列表及指定正文。响应用严格结构校验，禁止透传原错误、凭据和任意资源。[配对与连接回归](test/isolated/mcp-source-configuration.test.ts)
+
+已授权的内置应用还可通过[配对账号接口](src/plugin-authorization.ts)的 `tools` 操作[预览工具](src/plugin-account-tools.ts)。[账号管理](src/plugin-accounts.ts)核对安装实例、版本、固定端点和凭据修订。读取使用独立的短时 HTTP 客户端，只允许握手、必要通知和 `tools/list`，不打开浏览器，不创建会话连接或发布模型工具。最多同时 8 次读取，每次限时 15 秒，最多 32 页、1024 项和 2 MiB 工具摘要。游标重复、条目重名、超限或凭据变化时拒绝整份结果。读取前自动续期成功时只额外返回续期标记，供桌面重新核对账号操作资格。更新账号或服务关闭会中止相关读取。[账号回归](test/isolated/plugin-authorization.test.ts)和[传输回归](test/isolated/mcp-http-port.test.ts)覆盖跨页结果、凭据变化及禁止工具调用。
 
 [受管包加载](src/agent-plugin-package.ts)对 Git 来源的包校验 Agent Plugins 1.0 根 `plugin.json`，再从固定位置读取 MCP 和 Skill。归档校验按固定提交及精确包子目录保留普通文件。包可以同时报告可用组件和不支持项。受管记录保存来源条目 ID、提交及组件路径。受管版本文件位于 `agent-plugins/<插件 ID>/versions/<revision>-<content>`，同仓库的多个条目各自管理。启用与更新通过原子替换当前记录生效，旧版本的实际路径保持可读，直到插件被移除。重启后的 Skill 读回和 STDIO 准备分别按其准确封存及当前授权代次核验。直接导入的 GitHub 仓库根包使用单独的仓库目录和校验。见[安装回归](test/isolated/agent-marketplace-installation.test.ts)。
 

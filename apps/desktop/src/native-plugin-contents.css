@@ -251,7 +251,23 @@
   border-radius: 0.7rem;
   cursor: pointer;
 }
-.plugin-content-row:hover {
+.plugin-content-row:not(:disabled):hover {
+  background: var(--muted);
+}
+.plugin-content-row:disabled {
+  cursor: default;
+}
+.plugin-tool-placeholder {
+  block-size: 1lh;
+  inline-size: min(19rem, 70%);
+  display: block;
+}
+.plugin-tool-placeholder::before {
+  content: "";
+  display: block;
+  block-size: 0.6rem;
+  margin-block-start: 0.3rem;
+  border-radius: 0.3rem;
   background: var(--muted);
 }
 .plugin-content-row > span:nth-child(2) {

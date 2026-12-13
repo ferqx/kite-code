@@ -15,7 +15,7 @@ import {
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createFixedModel } from '@kite-ai/ai';
 import { Client } from '@modelcontextprotocol/client';
-import { createMcpHttpTransportPort } from '../../src/mcp-http-port';
+import { createMcpHttpTransportPort, openAppCatalogueTransport } from '../../src/mcp-http-port';
 
 async function until(read: () => boolean | Promise<boolean>) {
   const deadline = Date.now() + 5000;
@@ -123,6 +123,61 @@ function binding(url: string, executionId = 'actual-job') {
       .configDigest,
   };
 }
+
+test('paired app tool discovery rejects execution, task and resource requests before credentials or network', async () => {
+  const n = await network();
+  const controller = new AbortController();
+  let secrets = 0;
+  const transport = await openAppCatalogueTransport(
+    {
+      server: {
+        id: `mcp-${'a'.repeat(64)}`,
+        url: n.url,
+        managementCredential: async () => {
+          secrets++;
+          return 'fixture-only';
+        },
+      },
+      allowLoopbackForTests: true,
+      resolveAddresses: async () => [{ address: '127.0.0.1', family: 4 }],
+      admit: async () => {},
+    },
+    {
+      originalStoreId: 'store',
+      pluginId: `plugin-${'b'.repeat(64)}`,
+      installation: 'c'.repeat(64),
+    },
+    controller.signal,
+  );
+  try {
+    await transport.transport.start();
+    for (const method of [
+      'tools/call',
+      'tasks/get',
+      'tasks/cancel',
+      'skills/list',
+      'resources/read',
+      'prompts/get',
+    ]) {
+      await expect(
+        transport.transport.send({ id: 1, jsonrpc: '2.0', method, params: {} }),
+      ).rejects.toThrow('mcp_settings_method_denied');
+    }
+    expect(n.requestCount).toBe(0);
+    expect(secrets).toBe(0);
+    await transport.transport.send({ id: 2, jsonrpc: '2.0', method: 'tools/list', params: {} });
+    expect(n.rpcCount).toBe(1);
+    expect(n.headers[0]?.authorization).toBe('Bearer fixture-only');
+    expect(secrets).toBe(1);
+  } finally {
+    controller.abort();
+    try {
+      expect((await transport.stop()).status).toBe('stopped');
+    } finally {
+      await n.close();
+    }
+  }
+});
 
 test('v2 extracts only Bearer challenge metadata and scopes without replaying a denied call', async () => {
   const metadata = 'https://auth.example.test/resource';

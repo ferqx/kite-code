@@ -14,7 +14,7 @@
 
 ## 当前通用 Agent 边界
 
-Agent 和 Service 共用官方 MCP TypeScript SDK v2 的客户端、传输接口和协议校验。协议协商由[连接适配器](../../packages/agent/src/mcp/README.md)根据来源身份选择。用户设置和普通来源直接初始化，只有受管插件可以主动探测新协议。SDK 的协议兼容不扩大来源权限。[HTTP 端口](../../apps/service/src/mcp-http-port.ts)仍逐次核对目标和凭据，STDIO 仍由原宿主监督进程。工具派发、远端 Task 取消和未知结果继续按原执行记录判定。
+Agent 和 Service 共用官方 MCP TypeScript SDK v2 的客户端、传输接口和协议校验。协议协商由[连接适配器](../../packages/agent/src/mcp/README.md)根据来源身份选择。用户设置和普通来源直接初始化，只有受管插件可以主动探测新协议。SDK 的协议兼容不扩大来源权限。[HTTP 端口](../../apps/service/src/mcp-http-port.ts)仍逐次核对目标和凭据，STDIO 仍由原宿主监督进程。[内置账号工具预览](mcp-authentication.md)使用单独的短时 HTTP 传输，只允许协议协商、初始化及取消通知和工具列表读取，不登记活动连接或工具执行。工具派发、远端 Task 取消和未知结果继续按原执行记录判定。
 
 正式/default/CI已使用八workspace通用Agent与Service。当前MCP生命周期、原catalogue、Source、强制重连与最终wire准入由[Agent MCP owner](../../packages/agent/src/mcp/README.md)承担，可信来源/transport装配归[Service](../../apps/service/README.md)，共享TUI与薄Caller分别归[UI](../../packages/ui/src/tui/README.md)和[CLI](../../apps/cli/README.md)。原Query不恢复transport或许可，独立Action/Job沿同一Execution；恢复与发布不变量见[当前跨包合同](mcp-config-management.md#强制重连的来源发布与恢复边界)。
 

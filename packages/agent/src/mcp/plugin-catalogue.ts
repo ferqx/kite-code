@@ -35,6 +35,22 @@ export type PluginCatalogueScope = {
   query: PluginCatalogueQuery;
 };
 
+export function describePluginTool({ name, description, annotations }: Tool) {
+  const access =
+    annotations?.readOnlyHint === true
+      ? 'read'
+      : annotations?.readOnlyHint === false
+        ? 'write'
+        : 'unknown';
+  return {
+    name,
+    ...(description && {
+      description: description.length > 4096 ? `${description.slice(0, 4095)}…` : description,
+    }),
+    access,
+  } as const;
+}
+
 export function missingPluginCatalogue(): PluginCatalogueResult {
   return { kind: 'tools', snapshot: null, supportsSkills: false, total: 0, tools: [], next: null };
 }
@@ -105,19 +121,7 @@ export function createPluginCatalogue(maxItems: number) {
           supportsSkills,
           total: tools.length,
           next: next < tools.length ? next : null,
-          tools: page.map(({ name, description, annotations }) => ({
-            name,
-            ...(description && {
-              description:
-                description.length > 4096 ? `${description.slice(0, 4095)}…` : description,
-            }),
-            access:
-              annotations?.readOnlyHint === true
-                ? 'read'
-                : annotations?.readOnlyHint === false
-                  ? 'write'
-                  : 'unknown',
-          })),
+          tools: page.map(describePluginTool),
         };
       }
       if (!supportsSkills) return unavailable();

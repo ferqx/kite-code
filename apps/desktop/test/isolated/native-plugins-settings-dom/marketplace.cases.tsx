@@ -4,6 +4,68 @@ import type { NativeInstalledPlugin } from '../../../src/plugin-bridge';
 import { managedServer, mcpFacts, plugin, press, settingsFixture, settingsTab } from './fixture';
 
 export function registerMarketplaceTests() {
+  for (const inline of [true, false]) {
+    test(`${inline ? 'storefront' : 'settings'} retains app rows and drops stale session status within one workspace`, async () => {
+      const list = (sessionConnected: boolean) => ({
+        kind: 'settings.plugins.list' as const,
+        plugins: [
+          {
+            ...plugin,
+            marketplaceEntryId: 'kite-apps:linear',
+            manifest: { name: 'Linear' },
+            account: 'authorized' as const,
+            sessionConnected,
+            mcp: [
+              {
+                name: 'linear',
+                transport: 'streamable-http' as const,
+                available: true,
+                ready: true,
+                serverId: managedServer,
+              },
+            ],
+          },
+        ],
+      });
+      let reads = 0;
+      const retired = Promise.withResolvers<ReturnType<typeof list>>();
+      await settingsFixture(
+        async ({ render, button, doc, send }) => {
+          await render('workspace-a', 'session-a');
+          if (!inline) await press(button('插件'));
+          const row = () =>
+            doc.querySelector(
+              inline
+                ? '[data-marketplace-entry="kite-apps:linear"]'
+                : '.plugin-settings-installed .kite-app-status',
+            );
+          const initial = row();
+          expect(initial?.textContent).toContain('已连接');
+          await render('workspace-a', 'session-b');
+          expect(row() === initial).toBeTrue();
+          await render('workspace-a', 'session-c');
+          expect(row()?.textContent).toContain('已授权');
+          await act(async () => retired.resolve(list(true)));
+          expect(row()?.textContent).toContain('已授权');
+          expect(reads).toBe(3);
+          expect(
+            send.some(
+              ({ method }) =>
+                method === 'settings.plugins.account' || method.startsWith('settings.plugins.mcp.'),
+            ),
+          ).toBeFalse();
+        },
+        async (request) => {
+          if (request.method !== 'settings.plugins.list') return undefined;
+          if (++reads === 2) return retired.promise;
+          return list(reads === 1);
+        },
+        [],
+        inline,
+      );
+    });
+  }
+
   test('a bundled app shows the installed release, update preview and actual rollback target', async () => {
     const entryId = 'kite-apps:github';
     const current: NativeInstalledPlugin = {

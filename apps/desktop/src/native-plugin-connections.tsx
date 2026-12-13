@@ -50,6 +50,7 @@ export function AppConnectionPanel({
   onConnectionChange,
   takeSignIn,
   needsSessionConnection,
+  accountCheck,
   onUse,
 }: {
   plugin: NativeInstalledPlugin;
@@ -57,9 +58,10 @@ export function AppConnectionPanel({
   profile?: Pick<PluginSession, 'generation' | 'expectedStoreId'>;
   bridge: NativeSettingsRequestPort;
   onReturnToSession(): void;
-  onConnectionChange?(ready: boolean, serverId: string, opened?: boolean): void;
+  onConnectionChange?: ReturnType<typeof usePluginContentsState>['onConnectionChange'];
   takeSignIn?(): HTMLElement | undefined;
   needsSessionConnection?: boolean;
+  accountCheck?: number;
   onUse?(): void;
 }) {
   const app = pluginApp(plugin.marketplaceEntryId);
@@ -83,6 +85,7 @@ export function AppConnectionPanel({
       onUse={onUse}
       onConnectionChange={onConnectionChange}
       needsSessionConnection={needsSessionConnection}
+      accountCheck={accountCheck}
       takeSignIn={takeSignIn}
       onReturnToSession={onReturnToSession}
     />
@@ -114,13 +117,7 @@ export function NativePluginConnectionDialog({
     scope.workspaceId !== original.workspaceId ||
     scope.pluginMcpSessionId !== original.pluginMcpSessionId;
   const session = pluginSession(original);
-  const catalogue = useMarketCatalogue(
-    bridge,
-    original.generation,
-    original.storeId,
-    original.workspaceId,
-    stale,
-  );
+  const catalogue = useMarketCatalogue(bridge, original, stale);
   const installation = useAppInstall(bridge, original);
   const signIn = useRef(target.kind === 'app' ? target.signIn : undefined);
   const fromPrompt = target.kind === 'connect';
@@ -128,7 +125,7 @@ export function NativePluginConnectionDialog({
     target.kind === 'app' ? item.marketplaceEntryId === target.id : item.pluginId === target.id,
   );
   const app = pluginApp(target.kind === 'app' ? target.id : plugin?.marketplaceEntryId);
-  const contents = usePluginContentsState(plugin, session, catalogue.refresh);
+  const contents = usePluginContentsState(plugin, session, catalogue);
   const version = appVersionLabel(
     plugin?.manifest.version,
     app && catalogue.bundledVersions?.[app.entryId],
@@ -279,7 +276,8 @@ export function NativePluginConnectionDialog({
               }
               session={session}
               bridge={bridge}
-              onConnectionChange={contents.onConnectionChange}
+              // The quick dialog has no tool list to verify the active session.
+              onConnectionChange={fromPrompt ? catalogue.refresh : contents.onConnectionChange}
               takeSignIn={
                 signIn.current
                   ? () => {
@@ -292,6 +290,7 @@ export function NativePluginConnectionDialog({
                   : undefined
               }
               needsSessionConnection={contents.needsSessionConnection}
+              accountCheck={contents.accountCheck}
               onReturnToSession={() => session && onReturnToSession(session)}
               onUse={fromPrompt && onUse && session ? () => onUse(session) : undefined}
             />
@@ -303,6 +302,7 @@ export function NativePluginConnectionDialog({
               <PluginContents
                 key={contents.key}
                 onLiveChange={contents.onLiveChange}
+                onAccountChange={contents.onAccountChange}
                 app={app}
                 plugin={plugin}
                 bridge={bridge}

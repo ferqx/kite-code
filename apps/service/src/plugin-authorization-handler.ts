@@ -16,6 +16,7 @@ const unresolved = (task: Attempt) =>
 export function createPluginAuthorization(...settings: Parameters<typeof createPluginAccounts>) {
   const accounts = createPluginAccounts(...settings);
   const attempts = new Map<string, Attempt>();
+  const reads = new Map<AbortController, { key: string; done: Promise<unknown> }>();
   let closing = false;
   async function run(attempt: Attempt, action: () => Promise<'completed' | 'not_supported'>) {
     const { controller } = attempt;
@@ -71,6 +72,23 @@ export function createPluginAuthorization(...settings: Parameters<typeof createP
         };
       }
       if (prior && unresolved(prior)) throw new McpOAuthSessionError('mcp_operation_pending');
+      if (input.operation === 'tools') {
+        if (reads.size >= 8) throw new McpOAuthSessionError('mcp_plugin_catalogue_unavailable');
+        const controller = new AbortController();
+        const reader = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(15000)]);
+        const done = account.tools(reader);
+        reads.set(controller, { key, done });
+        try {
+          const result = await done;
+          reader.throwIfAborted();
+          return result;
+        } catch {
+          throw new McpOAuthSessionError('mcp_plugin_catalogue_unavailable');
+        } finally {
+          reads.delete(controller);
+        }
+      }
+      for (const [controller, read] of reads) if (read.key === key) controller.abort();
       if (account.bearer) {
         if (input.operation !== 'save' && input.operation !== 'clear')
           throw new McpOAuthSessionError('mcp_oauth_scope_changed');
@@ -113,6 +131,8 @@ export function createPluginAuthorization(...settings: Parameters<typeof createP
     },
     async close() {
       closing = true;
+      for (const reader of reads.keys()) reader.abort();
+      await Promise.allSettled([...reads.values()].map(({ done }) => done));
       for (const task of attempts.values())
         if (task.result.phase === 'pending') task.controller.abort();
       await Promise.all([...attempts.values()].map((task) => task.done));

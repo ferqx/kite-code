@@ -14,6 +14,7 @@ import type { NativeSettingsRequestPort } from './native-bridge';
 import { mcpSettingsError } from './native-mcp-feedback';
 import { type McpLoginPrompt, NativeMcpLoginDialog } from './native-mcp-login-dialog';
 import { createPluginActions } from './native-plugin-actions';
+import type { usePluginContentsState } from './native-plugin-contents';
 import {
   AppConnectionFailure,
   appConnectionError,
@@ -47,7 +48,8 @@ type Props = {
   onUse?(): void;
   takeSignIn?(): HTMLElement | undefined;
   needsSessionConnection?: boolean;
-  onConnectionChange?(ready: boolean, serverId: string, opened?: boolean): void;
+  accountCheck?: number;
+  onConnectionChange?: ReturnType<typeof usePluginContentsState>['onConnectionChange'];
   onReturnToSession(): void;
   onRecoverPrevious?(): void;
 };
@@ -61,6 +63,7 @@ export function NativePluginMcpSettings({
   appName,
   onUse,
   needsSessionConnection,
+  accountCheck,
   takeSignIn,
   onConnectionChange,
   onReturnToSession,
@@ -142,6 +145,7 @@ export function NativePluginMcpSettings({
         appName={appName}
         onUse={onUse}
         needsSessionConnection={needsSessionConnection}
+        accountCheck={accountCheck}
         onConnectionChange={onConnectionChange}
         takeSignIn={takeSignIn}
         onReturnToSession={onReturnToSession}
@@ -184,6 +188,7 @@ function SourceControls({
   appName,
   onUse,
   needsSessionConnection,
+  accountCheck,
   takeSignIn,
   onConnectionChange,
   onReturnToSession,
@@ -198,7 +203,8 @@ function SourceControls({
     onUse?(): void;
     takeSignIn?(): HTMLElement | undefined;
     needsSessionConnection?: boolean;
-    onConnectionChange?(ready: boolean, serverId: string, opened?: boolean): void;
+    accountCheck?: number;
+    onConnectionChange?: ReturnType<typeof usePluginContentsState>['onConnectionChange'];
     onReturnToSession(): void;
     onRecoverPrevious?(): void;
   }) {
@@ -282,9 +288,26 @@ function SourceControls({
       loginFlow.current++;
     };
   }, []);
+  const account =
+    !appName || !facts
+      ? undefined
+      : !facts.credentialPresent
+        ? 'missing'
+        : facts.loginAllowed
+          ? 'reauth'
+          : 'authorized';
+  useLayoutEffect(() => {
+    if (ready !== undefined || account !== undefined)
+      newestConnectionChange.current?.(ready, serverId, false, account);
+  }, [ready, serverId, account]);
+  // Discovery can refresh a token or find a rejected grant. Obtain a new
+  // one-use observation without interrupting or replaying a user's action.
+  const checkedAccount = useRef(accountCheck);
   useEffect(() => {
-    if (ready !== undefined) newestConnectionChange.current?.(ready, serverId);
-  }, [ready, serverId]);
+    if (checkedAccount.current === accountCheck || busy || reading || cancelling) return;
+    checkedAccount.current = accountCheck;
+    setRefresh((value) => value + 1);
+  }, [accountCheck, busy, reading, cancelling]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Refresh is an explicit observation token.
   useEffect(() => {
     let current = true;
@@ -526,6 +549,8 @@ function SourceControls({
       const present = await actions.credential(facts.observationId, request);
       if (!active.current) return false;
       if (present !== (operation === 'save')) throw Error('registry_credential_result_unavailable');
+      if (appName && present && facts.credentialPresent)
+        newestConnectionChange.current?.(false, serverId, true, 'authorized');
       return true;
     } catch (cause) {
       if (!active.current) return false;

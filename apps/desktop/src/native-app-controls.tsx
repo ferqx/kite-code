@@ -134,7 +134,11 @@ export function NativeAppControls({
           )}
           {ready && !confirm && (
             <p className="kite-app-ready" role="status">
-              {needsSessionConnection ? '已授权' : '已连接'} {name}
+              {needsSessionConnection
+                ? token
+                  ? '已保存令牌'
+                  : `已授权 ${name}`
+                : `已连接 ${name}`}
             </p>
           )}
           {configured && !confirm && !showForm && next !== 'login' && !failed && (
