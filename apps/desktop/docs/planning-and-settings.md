@@ -761,7 +761,9 @@ Windows x64／Bun 1.4.4／Electron 44.3.0，`cb2486cbe` 加工作树，通过 `r
 
 2026-10-20，Windows x64／Bun1.4.3，`5dba8a6b`工作树加本次会话档位恢复修改：`bun test --parallel=1 --max-concurrency=1`执行[模型选择](../test/isolated/native-model-picker-dom.test.tsx)、[主输入](../test/native-input.test.ts)及[共享浮层](../../../packages/ui/test/isolated/model-effort.test.tsx)，18项／199断言通过；Desktop `tsc --noEmit`、定向Biome与文档检查通过。Chrome155沿真实NativeModelPicker／Composer及生产样式核深浅主题、1240／360px、新旧会话的首次打开，并沿隔离Main夹具核完整NativeDesktop中A／B会话各自的“高／轻度”和新会话配置“中”，共10组通过。旧none/minimal与失效历史档位改选另由上述DOM回归覆盖；没有真实付费模型请求、安装版窗口或其他平台资格。
 
-[原生候选回归](../test/isolated/native-provider-bundle.test.ts)与 [Electron 驱动](../test/native-provider-electron.fixture.ts)在 macOS 隔离配置中使用本机模拟服务，覆盖四类协议、模型发现、引导发送切换、新会话首次绑定和保存回执丢失后的查询。7 个轮次共 8 次模型请求，另核对标题生成。按原命令、执行快照和物理请求比对模型与推理档位，最后检查凭据回收、服务退出和制品锁释放。未验证付费远端服务、真实系统弹窗点击、签名安装或其他平台。
+[原生候选回归](../test/isolated/native-provider-bundle.test.ts)与 [Electron 驱动](../test/native-provider-electron.fixture.ts)在 macOS 隔离配置中使用本机模拟服务，覆盖四类手动提供商、模型发现、引导发送切换、新会话首次绑定和保存回执丢失后的查询。新建 OpenAI 固定使用 Responses，驱动为其余三类连接选择同一协议，以符合会话首轮绑定规则。用例按原命令、执行快照和物理请求比对 7 个轮次的 8 次模型请求，另核对标题生成、凭据回收、服务退出和制品锁释放。
+
+同文件的跨平台测试使用真实 SDK 核对四类连接发往本机的 Responses 请求、凭据和思考档位。Windows 上的这项检查不覆盖 macOS 钥匙串和完整 Electron 候选流程。两项测试都不验证付费远端服务、真实系统弹窗点击或签名安装。
 
 当前 Provider／MCP 窗口夹具通过[自有 HOME 的钥匙串引用](../test/owned-default-keychain.ts)保留上述真实 OS 后端：只读查询 OS 用户默认钥匙串，在私有 HOME 建立引用，不复制内容或更改系统默认／搜索列表；只保存并精确撤销本例随机凭据。各窗口和 Service 的模型配置统一读取自有用户文件，不能再以 Profile 旧文件构造可用模型。实际 Run 恢复的丢回执旅程先用原 Command GET 确认应用，再关闭所属进程，配置必须保留准确同一工具与运行环境；不将 accepted 伪称恢复完成。整轮范围归[客户端 UI 收束](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-15客户端-ui-迁移缺口与回归收束)。
 

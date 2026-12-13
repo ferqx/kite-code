@@ -9,9 +9,11 @@ import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import type { Json } from '@kite-ai/agent/extensions';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
+import { createCompatibleModelBinding, createSdkModelAdapter } from '@kite-ai/ai/sdk';
 import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
 import { sessionTitleInstructions } from '../../../../packages/agent/src/business/session-title/title';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { encodeFrames, responseFrames } from '../../../service/test/fixtures/responses-wire';
 import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeCandidate } from '../../scripts/build-native';
 import { buildNativeDriver } from '../native-driver-build.fixture';
@@ -21,9 +23,9 @@ import { linkOwnedDefaultKeychain } from '../owned-default-keychain';
 
 type ProviderWireRequest = {
   model: string;
-  messages: { role: string; content: unknown }[];
+  input: { role?: string; content?: unknown }[];
   tools?: unknown[];
-  reasoning_effort?: string;
+  reasoning?: { effort?: string };
 };
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value))
@@ -31,8 +33,136 @@ function object(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-const hasOriginalTask = (body: ProviderWireRequest, content: string) =>
-  body.messages.some((message) => message.role === 'user' && message.content === content);
+function userTexts(body: ProviderWireRequest) {
+  return body.input
+    .filter((message) => message.role === 'user')
+    .map(({ content }) => {
+      if (!Array.isArray(content) || content.length !== 1) return undefined;
+      const part = object(content[0]);
+      return part.type === 'input_text' ? part.text : undefined;
+    });
+}
+
+function providerEndpoint() {
+  const bodies: { alias: string; body: ProviderWireRequest }[] = [];
+  const discovery: string[] = [];
+  let titleCalls = 0;
+  let releaseHeld: (() => void) | undefined;
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(request) {
+      const url = new URL(request.url);
+      if (url.pathname === '/release') {
+        releaseHeld?.();
+        return new Response('released');
+      }
+      if (url.pathname === '/count') return new Response(String(bodies.length));
+      const alias = url.pathname.split('/')[1]!;
+      expect(['openai', 'deepseek', 'compatible', 'ollama']).toContain(alias);
+      if (url.pathname.endsWith('/models')) {
+        discovery.push(alias);
+        return Response.json({ data: [{ id: 'model-ollama' }] });
+      }
+      expect(url.pathname).toBe(`/${alias}/v1/responses`);
+      expect(request.headers.get('authorization')).toBe(
+        alias === 'openai' || alias === 'deepseek' ? `Bearer owned-fixture-${alias}-nonpaid` : null,
+      );
+      const body = (await request.json()) as ProviderWireRequest;
+      const title = body.input.some(
+        (message) =>
+          (message.role === 'system' || message.role === 'developer') &&
+          message.content === sessionTitleInstructions,
+      );
+      const users = userTexts(body);
+      if (title) {
+        titleCalls++;
+        expect(titleCalls).toBe(1);
+        expect(body.tools ?? []).toEqual([]);
+        expect(users).toEqual(['NATIVE_openai_newsession']);
+      } else {
+        bodies.push({ alias, body });
+        if (
+          users.includes('New task: NATIVE_compatible_held') &&
+          !users.includes('Follow up: NATIVE_plain_steer')
+        )
+          await new Promise<void>((resolve) => {
+            releaseHeld = resolve;
+          });
+      }
+      const frames = responseFrames(
+        {
+          id: title ? 'resp_title' : `resp_provider_${bodies.length}`,
+          model: body.model,
+          text: [title ? 'Providers' : `Controlled ${alias} result`],
+        },
+        body,
+      );
+      return new Response(encodeFrames(frames), {
+        headers: { 'content-type': 'text/event-stream' },
+      });
+    },
+  });
+  return {
+    server,
+    bodies,
+    discovery,
+    get titleCalls() {
+      return titleCalls;
+    },
+  };
+}
+
+test('the native provider fixture accepts real Responses requests from all four manual families', async () => {
+  const endpoint = providerEndpoint();
+  try {
+    for (const [alias, modelId, reasoningEffort] of [
+      ['openai', 'model-openai', 'high'],
+      ['ollama', 'model-ollama', 'medium'],
+      ['deepseek', 'model-deepseek', 'medium'],
+      ['compatible', 'model-a', 'low'],
+    ] as const) {
+      const binding = createCompatibleModelBinding({
+        name: alias,
+        protocol: 'responses',
+        modelId,
+        baseURL: `${endpoint.server.url.origin}/${alias}/v1`,
+        ...(alias === 'openai' || alias === 'deepseek'
+          ? { apiKey: `owned-fixture-${alias}-nonpaid` }
+          : {}),
+      });
+      const adapter = createSdkModelAdapter({
+        models: new Map([[modelId, binding]]),
+        presets: new Map([[modelId, { reasoningEffort }]]),
+      });
+      const content = `New task: NATIVE_${alias}_effort`;
+      let text = '';
+      for await (const part of adapter.stream(
+        {
+          modelId,
+          requestId: `request-${alias}`,
+          messages: [{ role: 'user', content }],
+          tools: [],
+        },
+        { signal: new AbortController().signal },
+      )) {
+        if (part.type === 'text_delta') text += part.text;
+      }
+      expect(text).toBe(`Controlled ${alias} result`);
+      const captured = endpoint.bodies.at(-1)!;
+      expect(captured.alias).toBe(alias);
+      expect(captured.body).toMatchObject({
+        model: modelId,
+        reasoning: { effort: reasoningEffort },
+      });
+      expect(userTexts(captured.body)).toEqual([content]);
+    }
+    expect(endpoint.bodies).toHaveLength(4);
+  } finally {
+    endpoint.server.stop(true);
+  }
+});
+
 test.skipIf(process.platform !== 'darwin')(
   'relocated default Native Provider forms, four physical protocol families, transient effort and cold original save lookup',
   async () => {
@@ -46,12 +176,9 @@ test.skipIf(process.platform !== 'darwin')(
       dataRoot: join(home, '.kite-code/unified-agent'),
       profile: 'default',
     });
-    const bodies: { alias: string; body: ProviderWireRequest }[] = [],
-      discovery: string[] = [];
-    let titleCalls = 0;
-    let releaseHeld: (() => void) | undefined;
-    let server: ReturnType<typeof Bun.serve> | undefined,
-      driver: Bun.Subprocess<'ignore', 'pipe', 'pipe'> | undefined;
+    const endpoint = providerEndpoint();
+    const { server, bodies, discovery } = endpoint;
+    let driver: Bun.Subprocess<'ignore', 'pipe', 'pipe'> | undefined;
     const leases: ReturnType<typeof acquireArtifactAccess>[] = [];
     let completed = false;
     try {
@@ -99,66 +226,6 @@ test.skipIf(process.platform !== 'darwin')(
       } finally {
         await seed.close();
       }
-      server = Bun.serve({
-        hostname: '127.0.0.1',
-        port: 0,
-        async fetch(request) {
-          const url = new URL(request.url);
-          if (url.pathname === '/release') {
-            releaseHeld?.();
-            return new Response('released');
-          }
-          if (url.pathname === '/count') return new Response(String(bodies.length));
-          const alias = url.pathname.split('/')[1]!;
-          expect(['openai', 'deepseek', 'compatible', 'ollama']).toContain(alias);
-          if (url.pathname.endsWith('/models')) {
-            discovery.push(alias);
-            return Response.json({ data: [{ id: 'model-ollama' }] });
-          }
-          expect(url.pathname.endsWith('/chat/completions')).toBe(true);
-          if (alias === 'openai' || alias === 'deepseek')
-            expect(request.headers.get('authorization')).toBe(
-              `Bearer owned-fixture-${alias}-nonpaid`,
-            );
-          const body = (await request.json()) as ProviderWireRequest;
-          if (
-            body.messages.some(
-              (message) =>
-                message.role === 'system' && message.content === sessionTitleInstructions,
-            )
-          ) {
-            titleCalls++;
-            expect(titleCalls).toBe(1);
-            expect(body.tools ?? []).toEqual([]);
-            const users = body.messages.filter((message) => message.role === 'user');
-            console.log('provider_title_wire', JSON.stringify(body.messages));
-            expect(users).toHaveLength(1);
-            expect(users[0]!.content).toBe('NATIVE_openai_newsession');
-            const frame = (delta: unknown, finishReason: string | null) =>
-              `data: ${JSON.stringify({ id: 'provider-title', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
-            return new Response(
-              `${frame({ content: 'Providers' }, null)}${frame({}, 'stop')}data: [DONE]\n\n`,
-              { headers: { 'content-type': 'text/event-stream' } },
-            );
-          }
-          bodies.push({ alias, body });
-          if (
-            hasOriginalTask(body, 'New task: NATIVE_compatible_held') &&
-            !hasOriginalTask(body, 'Follow up: NATIVE_plain_steer')
-          )
-            await new Promise<void>((resolve) => {
-              releaseHeld = resolve;
-            });
-          const frame = (delta: { content?: string }, finishReason: string | null) =>
-            `data: ${JSON.stringify({ id: `provider-${bodies.length}`, object: 'chat.completion.chunk', model: body.model, choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
-          return new Response(
-            frame({ content: `Controlled ${alias} result` }, null) +
-              frame({}, 'stop') +
-              'data: [DONE]\n\n',
-            { headers: { 'content-type': 'text/event-stream' } },
-          );
-        },
-      });
       writeFileSync(userConfigurationPath(home), JSON.stringify({ models: [] }));
       await buildNativeDriver(root, 'native-provider-electron.fixture.ts');
       driver = Bun.spawn(
@@ -205,7 +272,7 @@ test.skipIf(process.platform !== 'darwin')(
         'deepseek',
         'compatible',
       ]);
-      expect(bodies.slice(0, 4).map((x) => x.body.reasoning_effort)).toEqual([
+      expect(bodies.slice(0, 4).map((x) => x.body.reasoning?.effort)).toEqual([
         'high',
         'medium',
         'medium',
@@ -217,7 +284,7 @@ test.skipIf(process.platform !== 'darwin')(
         'openai',
         'openai',
       ]);
-      expect(bodies.slice(4).map((x) => x.body.reasoning_effort)).toEqual([
+      expect(bodies.slice(4).map((x) => x.body.reasoning?.effort)).toEqual([
         'low',
         'high',
         'high',
@@ -233,7 +300,7 @@ test.skipIf(process.platform !== 'darwin')(
         });
         const artifacts = createArtifactStore({ profile: coldProfile, store: cold });
         try {
-          expect(titleCalls).toBe(1);
+          expect(endpoint.titleCalls).toBe(1);
           const titleRun = report.runs.find((run) => run.marker === 'NATIVE_openai_newsession')!;
           const titleSession = (await cold.getSession(titleRun.sessionId))!;
           expect(titleSession.title).toBe('Providers');
@@ -351,7 +418,7 @@ test.skipIf(process.platform !== 'darwin')(
               const request = object(await expand(sealed.input)),
                 metadata = object(await expand(sealed.metadata)),
                 wire = bodies[wireCursor++]!;
-              expect(input.reasoningEffort).toBe(wire.body.reasoning_effort);
+              expect(input.reasoningEffort).toBe(wire.body.reasoning?.effort);
               expect(sealed.identity.modelId).toBe(modelId);
               expect(request.modelId).toBe(modelId);
               expect(JSON.stringify(request)).toContain(JSON.stringify(run.content));
@@ -361,17 +428,18 @@ test.skipIf(process.platform !== 'darwin')(
               );
               expect(object(object(metadata.adapter).provider).modelId).toBe(wire.body.model);
               expect(object(object(metadata.adapter).settings).reasoningEffort).toBe(
-                wire.body.reasoning_effort,
+                wire.body.reasoning?.effort,
               );
               if (!Array.isArray(configuration.models)) throw Error('expected fixture models');
               const selected = configuration.models.map(object).find((m) => m.id === modelId)!;
               expect(selected.provider).toBe(wire.alias);
+              expect(selected.protocol).toBe('responses');
               expect(selected.model).toBe(wire.body.model);
               expect(selected.options ? object(selected.options).reasoningEffort : undefined).toBe(
-                wire.body.reasoning_effort,
+                wire.body.reasoning?.effort,
               );
               expect(selected.baseURL).toBe(
-                `${server!.url.href.replace(/\/$/, '')}/${wire.alias}/v1`,
+                `${server.url.href.replace(/\/$/, '')}/${wire.alias}/v1`,
               );
               expect(JSON.stringify({ sealed, request, metadata })).not.toContain('owned-fixture-');
               console.log(
@@ -410,7 +478,7 @@ test.skipIf(process.platform !== 'darwin')(
       completed = true;
     } finally {
       if (driver && !driver.exitCode) driver.kill('SIGKILL');
-      server?.stop(true);
+      server.stop(true);
       for (const lease of leases) lease.release();
       if (completed) rmSync(root, { recursive: true, force: true });
       else console.error('provider_failed_candidate_retained', root);

@@ -226,13 +226,25 @@ try {
     await settingsUi
       .getByRole('option', { name: alias === 'compatible' ? '自定义服务商' : label, exact: true })
       .click();
+    // A session can change providers, but its first run fixes the wire protocol.
+    const protocol = settingsUi.getByRole('combobox', { name: 'API 协议', exact: true });
+    if (alias === 'openai') {
+      assert.equal(await protocol.count(), 0);
+      assert.equal(
+        await settingsUi.getByLabel('API 协议', { exact: true }).innerText(),
+        'Responses',
+      );
+    } else {
+      await protocol.click();
+      await settingsUi.getByRole('option', { name: 'Responses', exact: true }).click();
+    }
     await settingsUi.getByRole('textbox', { name: '提供商名称', exact: true }).fill(label);
     await settingsUi
       .getByRole('textbox', { name: '服务地址', exact: true })
       .fill(`${control}/${alias}/v1`);
     if (alias === 'openai' || alias === 'deepseek')
       await settingsUi
-        .getByLabel('API key', { exact: true })
+        .locator('input[type="password"][aria-label="API key"]')
         .fill(`owned-fixture-${alias}-nonpaid`);
     else {
       await settingsUi.getByRole('combobox', { name: '凭据处理', exact: true }).click();
@@ -269,6 +281,7 @@ try {
       `${alias} default OS vault qualification failed: ${row.error}`,
     );
     assert.equal(row.configurationState, 'published');
+    assert.equal(row.operation.protocol, 'responses');
     assert.equal(
       row.credentialState,
       alias === 'openai' || alias === 'deepseek' ? 'stored' : 'unchanged',
@@ -289,7 +302,7 @@ try {
   const config = readConfiguration();
   const models = config.models!;
   assert.equal(models.length, 4);
-  assert.ok(models.every((m) => m.enabled === false));
+  assert.ok(models.every((m) => m.enabled === false && m.protocol === 'responses'));
   const id = (alias: string) => models.find((m) => m.provider === alias)!.id;
   // The old category switch remounted readers; reopen to observe the saved routes.
   await closeNativeSettingsPage(app!);
@@ -308,11 +321,14 @@ try {
         .count(),
       0,
     );
-    await settingsUi.getByRole('switch', { name: `启用模型 ${m.id}`, exact: true }).check();
+    const toggle = settingsUi.getByRole('switch', { name: `启用模型 ${m.id}`, exact: true });
+    await toggle.check();
     await until(
       async () =>
-        settingsUi.getByRole('switch', { name: `启用模型 ${m.id}`, exact: true }).isDisabled(),
-      (disabled) => !disabled,
+        readConfiguration().models?.find((entry) => entry.id === m.id)?.enabled === true &&
+        (await toggle.isEnabled()) &&
+        (await toggle.isChecked()),
+      (ready) => ready,
       'enabled model refresh incomplete',
     );
   }
