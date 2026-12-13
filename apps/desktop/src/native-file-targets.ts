@@ -190,8 +190,25 @@ export function useNativeFileTargets({
           checked.add(receipt.id);
           return entry ? [{ receipt, entry }] : [];
         });
-    return { reads, checked, entries: reads.map(({ entry }) => entry) };
-  }, [sameScope, candidates, state.reads]);
+    const pendingRuns = new Set<string>();
+    for (const receipt of candidates) {
+      if (checked.has(receipt.id)) continue;
+      const origin = receipt.originMessage;
+      if (origin)
+        pendingRuns.add(
+          JSON.stringify([
+            'sealed-run',
+            storeId,
+            sessionId,
+            origin.storeId,
+            origin.sessionId,
+            origin.runId,
+          ]),
+        );
+      else if (receipt.runId) pendingRuns.add(receipt.runId);
+    }
+    return { reads, checked, pendingRuns, entries: reads.map(({ entry }) => entry) };
+  }, [sameScope, candidates, state.reads, storeId, sessionId]);
   const displayScope =
     includeRead && hasSelection
       ? JSON.stringify([generation, storeId, sessionId, workspaceId])
@@ -229,6 +246,7 @@ export function useNativeFileTargets({
   );
   return {
     entries: verified.entries,
+    pendingRuns: verified.pendingRuns,
     displayEntries,
     loading:
       !!candidates.length &&

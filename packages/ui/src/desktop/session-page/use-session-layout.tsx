@@ -574,12 +574,19 @@ export function useSessionLayout({
     props.covered,
     tabModel.restoreIssue,
   ]);
+  const [requestedChange, setRequestedChange] = useState<{ scope?: string; path: string }>();
+  const changeRequest =
+    changesDocked && requestedChange?.scope === tabsScopeKey ? requestedChange : undefined;
+  useLayoutEffect(() => {
+    if (requestedChange && !changeRequest) setRequestedChange(undefined);
+  }, [requestedChange, changeRequest]);
   const openToolPanel = useCallback(
-    (tool: 'changes' | 'trajectory') => {
+    (tool: 'changes' | 'trajectory', path?: string) => {
+      if (tool === 'changes') setRequestedChange(path ? { scope: tabsScopeKey, path } : undefined);
       setDockLayer(tool, true);
       detailClose.current?.();
     },
-    [setDockLayer],
+    [setDockLayer, tabsScopeKey],
   );
   const closeToolPanel = useCallback(
     (tool: 'changes' | 'trajectory') => {
@@ -805,6 +812,7 @@ export function useSessionLayout({
     trajectoryAvailable,
     tabsScopeKey,
     openToolPanel,
+    changeRequest,
     tabModel,
     hasTabs,
     detailClose,

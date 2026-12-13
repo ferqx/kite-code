@@ -19,6 +19,7 @@ import type {
   FileCheckpointPreview,
   FileCheckpointRecord,
 } from '@kite-ai/agent/files';
+import { filePreimageId } from '@kite-ai/agent/files';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import type { Store } from '@kite-ai/agent/storage';
@@ -384,6 +385,7 @@ test.each([
     expect(JSON.stringify(actualRun!.configuration)).toContain('files.write');
     const preimage = preview.files.find((file) => file.path === 'original.txt')!
       .preimage as ArtifactRef;
+    expect(preimage.id).toBe(await filePreimageId(storeId, 's', source.executionId));
     expect(preimage.scope).toEqual({ kind: 'execution', id: source.executionId });
     const body = await client.readArtifact(
       's',

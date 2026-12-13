@@ -13,6 +13,7 @@ import {
   useNativeWorkspaceChangeObservation,
   workspaceChangeSummary,
 } from '../src/native-workspace-changes';
+import { TurnDiffFixture } from './turn-diff-browser.fixture';
 import '../src/native-tailwind.css';
 import '@kite-ai/ui/desktop/style.css';
 
@@ -437,4 +438,6 @@ declare global {
     };
   }
 }
-createRoot(document.getElementById('root')!).render(<App />);
+createRoot(document.getElementById('root')!).render(
+  location.hash === '#turn' ? <TurnDiffFixture /> : <App />,
+);

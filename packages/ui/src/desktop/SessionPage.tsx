@@ -1,3 +1,4 @@
+import { createContext, useCallback } from 'react';
 import { NativeScrollbars } from './components/ui/scroll-area';
 import { useSessionTabs } from './SessionTabs';
 import type { SessionPageProps } from './session-page/shared';
@@ -5,11 +6,22 @@ import { useDockEffects } from './session-page/use-dock-effects';
 import { useSessionLayout } from './session-page/use-session-layout';
 import { useSessionPage } from './session-page/use-session-page';
 
+export const OpenWorkspaceChangeContext = createContext<((path: string) => void) | undefined>(
+  undefined,
+);
+
 /** The single production conversation page for both hosts. No host/protocol imports. */
 function SessionPageContent(...args: Parameters<typeof useSessionLayout>) {
   const sessionLayout = useSessionLayout(...args);
   useDockEffects(sessionLayout);
-  return useSessionPage(sessionLayout);
+  const { openToolPanel } = sessionLayout;
+  const open = useCallback((path: string) => openToolPanel('changes', path), [openToolPanel]);
+  const page = useSessionPage(sessionLayout);
+  return (
+    <OpenWorkspaceChangeContext value={sessionLayout.changesAvailable ? open : undefined}>
+      {page}
+    </OpenWorkspaceChangeContext>
+  );
 }
 
 export {

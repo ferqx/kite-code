@@ -24,6 +24,7 @@ import type { PluginStoreDestination } from '../native-plugin-storefront';
 import { NativePluginsPage } from '../native-plugins-page';
 import { isProjectlessWorkspace } from '../native-projectless';
 import { renderNativeReasoning } from '../native-reasoning';
+import { NativeTurnDiff, TurnDiffSource } from '../native-turn-diff';
 import { NativeWebSearchActivity } from '../native-web-search-evidence';
 import type { createPageOptions } from './create-page-options';
 import { sessionPanelProps } from './session-panel-props';
@@ -377,6 +378,7 @@ export function renderSessionPage(
   const sessionPage = (
     <SessionPage
       key={directory?.storeId ?? 'connecting'}
+      renderTurnDiff={(turnId, owner) => <NativeTurnDiff turnId={turnId} owner={owner} />}
       writeClipboardText={window.kiteNative?.writeClipboardText}
       onHeaderMouseDown={(clickCount) => {
         if (clickCount === 2)
@@ -1750,7 +1752,29 @@ export function renderSessionPage(
   );
   return {
     sessionPage: (
-      <EditBlockReason.Provider value={editBlockReason}>{sessionPage}</EditBlockReason.Provider>
+      <TurnDiffSource
+        value={
+          bridge &&
+          state &&
+          selection &&
+          selection === displayedSelection &&
+          !selection.permissionUnavailable
+            ? {
+                bridge,
+                generation: state.generation,
+                storeId: selection.storeId,
+                sessionId: selection.session.id,
+                entries: fileTargets.entries,
+                pendingRuns: fileTargets.pendingRuns,
+                viewSelection: selection.viewSelection ?? selection.viewGeneration,
+                messages: transcript.messages,
+                loading: !messagePresentation.toolFileReadAvailable,
+              }
+            : undefined
+        }
+      >
+        <EditBlockReason.Provider value={editBlockReason}>{sessionPage}</EditBlockReason.Provider>
+      </TurnDiffSource>
     ),
   };
 }

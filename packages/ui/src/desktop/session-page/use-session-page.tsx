@@ -502,6 +502,7 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
       messages={messages}
       renderMessage={props.renderMessage}
       renderMessageContent={props.renderMessageContent}
+      renderTurnDiff={props.renderTurnDiff}
       renderTurnOutputs={props.renderTurnOutputs}
       renderTurnDetails={props.renderTurnDetails}
       historyEntryFacts={props.historyEntryFacts}
@@ -1081,7 +1082,10 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
                               )}
                               <div className="session-changes-content">
                                 {typeof props.fileChangesContent === 'function'
-                                  ? props.fileChangesContent(changesCloseButton)
+                                  ? props.fileChangesContent(
+                                      changesCloseButton,
+                                      sessionLayout.changeRequest,
+                                    )
                                   : (props.fileChangesContent ?? (
                                       <FileChanges
                                         messages={fileChanges ?? []}

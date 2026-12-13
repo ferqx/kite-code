@@ -70,6 +70,7 @@ export function useConversationProjection(
     renderMessageAttachments,
     renderMessageActions,
     restore,
+    renderTurnDiff,
     renderTurnOutputs,
     windowHistory,
     committedOpenTurns,
@@ -317,7 +318,6 @@ export function useConversationProjection(
       if (message.role === 'tool') runningToolTurns.add(message.turnId);
     }
     const finalReplyByTurn = new Map<string, Message>();
-    let latestFinalReply: Message | undefined;
     const timingByTurn = new Map(
       messages
         .filter((message) => message.systemKind === 'turn_timing' && message.turnId)
@@ -346,7 +346,6 @@ export function useConversationProjection(
         (message.text || message.copyText)
       ) {
         finalReplyByTurn.set(message.turnId, message);
-        latestFinalReply = message;
       }
     }
     const assistantTurnCopies = new Map(
@@ -469,6 +468,16 @@ export function useConversationProjection(
     }
     const lastEntryByTurn = new Map(
       entries.filter((entry) => entry.turnId).map((entry) => [entry.turnId, entry]),
+    );
+    const lastByOwner = new Map(
+      entries
+        .filter((entry) => entry.turnId && entry.conversationTurnId)
+        .map((entry) => [entry.conversationTurnId, entry]),
+    );
+    const contiguousOwners = new Set(
+      [...conversationTurnsByUserRun]
+        .filter(([run]) => contiguousInputTurns.has(run))
+        .map(([, owner]) => owner),
     );
     const chainLinkTargets = new Set<string>();
     const visibleEntries: (typeof entries)[] = [];
@@ -639,12 +648,14 @@ export function useConversationProjection(
         parentDisclosureOpen = true,
         defaultImageOpen,
         showReplyMetadata = true,
+        turnDiff,
         turnOutputs,
       }: {
         traceSummaryTitle?: string;
         parentDisclosureOpen?: boolean;
         defaultImageOpen?: boolean;
         showReplyMetadata?: boolean;
+        turnDiff?: ReactNode;
         turnOutputs?: ReactNode;
       } = {},
     ) => {
@@ -769,6 +780,7 @@ export function useConversationProjection(
       ) : (
         <div key={message.presentationKey ?? message.id} className="message-group">
           <MessageItem
+            turnDiff={turnDiff}
             turnOutputs={turnOutputs}
             message={childWithUniqueSteps(message)}
             childDetail={childDetail(message)}
@@ -788,7 +800,6 @@ export function useConversationProjection(
               message.role === 'user' ||
               (placement !== 'process' && (message.role !== 'assistant' || showReplyMetadata))
             }
-            latestReplyCandidate={placement === 'result' && message.finalReply === true}
             copyText={
               message.role === 'user' && message.settled && !message.delivery && message.text
                 ? message.copyText === null
@@ -910,6 +921,17 @@ export function useConversationProjection(
         openTurns.push(id);
         if (restore.current) restoredExpanded.current.add(id);
       };
+      const turnDiff =
+        lastTurnEntry &&
+        ended &&
+        !entry.intermediateReply &&
+        (!entry.conversationTurnId || lastByOwner.get(entry.conversationTurnId) === entry) &&
+        !retainingReply &&
+        !pendingTraceToolTurns?.has(entry.turnId) &&
+        (!missingEarlierHistory ||
+          contiguousInputTurns.has(entry.turnId) ||
+          (!!entry.conversationTurnId && contiguousOwners.has(entry.conversationTurnId))) &&
+        renderTurnDiff?.(entry.turnId, entry.conversationTurnId);
       const turnOutputs =
         ((finalGroup && finalGroup[0]?.id === finalReplyByTurn.get(entry.turnId)?.id) ||
           (!finalReplyByTurn.has(entry.turnId) &&
@@ -1163,6 +1185,7 @@ export function useConversationProjection(
                   !entry.intermediateReply &&
                   (!agentSummaryContinuation ||
                     (message === finalGroup?.[0] && !!assistantTurnCopies.get(message.id))),
+                turnDiff: message.id === finalGroup?.[0]?.id ? turnDiff : undefined,
                 turnOutputs: message.id === finalGroup?.[0]?.id ? turnOutputs : undefined,
               })}
             </div>
@@ -1374,6 +1397,7 @@ export function useConversationProjection(
               {process}
               {content}
               {!finalGroup && turnOutputs}
+              {!finalGroup && turnDiff}
               {separateWaitingLabel && !waitingInSummary && (
                 <small className="conversation-turn-notice" role="status">
                   {separateWaitingLabel}
@@ -1609,6 +1633,8 @@ export function useConversationProjection(
         entry.continuation?.kind,
         entry.continuation?.kind === 'linked' ? entry.continuation.previousEntryKey : undefined,
         entry.intermediateReply,
+        !!entry.conversationTurnId && lastByOwner.get(entry.conversationTurnId) === entry,
+        !!entry.conversationTurnId && contiguousOwners.has(entry.conversationTurnId),
         entry.anchorWithinTurn,
         JSON.stringify(sharedTurnSummaries.get(entry.key)),
         chainLinkTargets.has(entry.key),
@@ -1644,7 +1670,6 @@ export function useConversationProjection(
       entryFacts,
       renderEntry,
       browserTurnIds,
-      latestReplyId: latestFinalReply?.id,
       empty: entries.length === 0 && awaitingOpeningTurn === undefined,
       busy,
     };
@@ -1658,6 +1683,7 @@ export function useConversationProjection(
     renderMessageContent,
     renderMessageAttachments,
     renderMessageActions,
+    renderTurnDiff,
     renderTurnOutputs,
     renderTurnDetails,
     renderToolActivity,

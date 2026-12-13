@@ -331,6 +331,7 @@ export interface SessionPageProps {
   renderMessage?: (message: Message) => ReactNode;
   renderMessageContent?: (message: Message, open?: boolean) => ReactNode;
   onOpenMessageLink?: (url: string) => void;
+  renderTurnDiff?: React.ComponentProps<typeof Conversation>['renderTurnDiff'];
   renderTurnOutputs?: React.ComponentProps<typeof Conversation>['renderTurnOutputs'];
   renderTurnDetails?: React.ComponentProps<typeof Conversation>['renderTurnDetails'];
   historyEntryFacts?: React.ComponentProps<typeof Conversation>['historyEntryFacts'];
@@ -406,7 +407,9 @@ export interface SessionPageProps {
   overlays?: ReactNode;
   fileChanges?: readonly Message[];
   /** Host changes reader, optionally placing the close button in its own header. */
-  fileChangesContent?: ReactNode | ((closeButton: ReactNode) => ReactNode);
+  fileChangesContent?:
+    | ReactNode
+    | ((closeButton: ReactNode, request?: { path: string }) => ReactNode);
   renderBrowser?: (props: SessionBrowserPageProps) => ReactNode;
   closeBrowser?: ((id: string) => void) | ((id: string) => Promise<void>);
   restoreBrowser?: () => Promise<SessionBrowserRestorePage | null>;

@@ -58,6 +58,8 @@ export type NativeFileChange = {
   operation?: 'read' | 'write' | 'edit';
   snapshot?: boolean;
   diff?: boolean;
+  turnOwner?: string;
+  turnSeq?: string;
   diffCounts?: { added: number; removed: number };
 };
 export type NativeFileChangePage = {
@@ -68,6 +70,16 @@ export type NativeFileChangePage = {
 };
 export type NativeFileChangeDetail = {
   kind: 'fileChanges.detail';
+  turn?:
+    | { status: 'incomplete' | 'unchanged' | 'large' }
+    | {
+        status: 'changed';
+        created: boolean;
+        added: number;
+        removed: number;
+        text: string;
+        truncated: boolean;
+      };
   format?: 'line_diff' | 'file_content';
   unavailableReason?: 'snapshot_too_large';
   changeId: string;
@@ -103,7 +115,7 @@ export type NativeFileChangeRequest =
       changeId: string;
       readId: string;
       offset?: number;
-      view?: 'diff' | 'snapshot';
+      view?: 'diff' | 'snapshot' | 'turn';
     }
   | { method: 'fileChanges.close'; generation: number; readId: string }
   | { method: 'fileChanges.open'; generation: number; changeId: string; editor: DesktopEditor }

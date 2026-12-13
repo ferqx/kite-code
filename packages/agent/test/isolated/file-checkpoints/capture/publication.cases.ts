@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { artifactPath } from '../../../../src/artifacts-files';
 import { bytesDigest } from '../../../../src/business/file-checkpoints/records';
 import type { ReadContext } from '../../../../src/extensions';
+import { filePreimageId } from '../../../../src/files';
 import { earliestPoint, fixture, invokeRestore } from './fixture';
 
 export function registerPublicationTests() {
@@ -181,6 +182,13 @@ export function registerPublicationTests() {
       const original = point.files.find((file) => file.path === 'original.txt')!,
         created = point.files.find((file) => file.path === 'created')!;
       expect(original.first!.baseline!.hash).toBe(bytesDigest(f.original));
+      expect(original.first!.artifact!.id).toBe(
+        await filePreimageId(
+          point.checkpoint.boundary.storeId,
+          's',
+          original.first!.source.executionId,
+        ),
+      );
       expect(original.first!.artifact!.scope).toEqual({
         kind: 'execution',
         id: original.first!.source.executionId,

@@ -20,6 +20,7 @@
     "@kite-ai/trajectory": "workspace:*",
     "@kite-ai/ui": "workspace:*",
     "@tanstack/react-virtual": "3.14.26",
+    "diff": "8.0.4",
     "docx-preview": "0.4.1",
     "exceljs": "4.4.0",
     "jszip": "3.10.1",

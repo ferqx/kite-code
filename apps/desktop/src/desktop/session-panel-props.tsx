@@ -260,8 +260,9 @@ export function sessionPanelProps(
           />
         )
       : !preparing && !utilityView && selection
-        ? (closeButton) => (
+        ? (closeButton, request) => (
             <NativeWorkspaceChanges
+              requestedFile={request}
               bridge={bridge}
               closeButton={closeButton}
               generation={state?.generation ?? generation.current}

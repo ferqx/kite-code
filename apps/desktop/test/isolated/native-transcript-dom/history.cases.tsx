@@ -1182,6 +1182,7 @@ export function registerHistoryTests() {
             onOpenAgentResultChild={(messageId, executionId) =>
               revealed.push([messageId, executionId])
             }
+            renderTurnDiff={(_, owner) => <span data-diff-owner={owner} />}
             renderTurnOutputs={({ turnId, finalMessageId }) => (
               <span data-output-message={finalMessageId} data-output-turn={turnId} />
             )}
@@ -1322,6 +1323,7 @@ export function registerHistoryTests() {
 
       const runningB = { ...b, status: 'running', isActive: true, finishedAt: null } as const;
       await render([...original, ...aComplete], [anchor, a, runningB]);
+      expect(f.host.querySelector('[data-diff-owner]')).toBeNull();
       expect(hasMetadata('reply-a')).toBe(false);
       await render([...original, ...aComplete, bResult], [anchor, a, b]);
       expect(hasMetadata('reply-a')).toBe(false);
@@ -1337,6 +1339,10 @@ export function registerHistoryTests() {
       expect(hasMetadata('reply-a')).toBe(false);
       expect(hasMetadata('reply-b')).toBe(true);
 
+      expect(f.host.querySelectorAll('[data-diff-owner]')).toHaveLength(1);
+      expect(
+        find('reply-b').querySelector('[data-diff-owner]')?.getAttribute('data-diff-owner'),
+      ).toBe(anchor.id);
       const complete = [...firstTwo, ...other, cResult, cReply];
       await render(complete, [anchor, a, b, laterTask, c]);
       expect(find('origin-reply')).toBe(firstReply);

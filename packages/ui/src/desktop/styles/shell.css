@@ -1184,6 +1184,13 @@ body {
     color: var(--muted-foreground);
     transition: background-color 120ms;
   }
+  .message-meta[data-default-visible]
+    > .message-copy:is([data-copy-state="idle"], [data-message-fork]):not([aria-busy="true"]) {
+    color: color-mix(in srgb, var(--muted-foreground) 75%, var(--background));
+    &:enabled:is(:hover, :focus-visible) {
+      color: var(--foreground);
+    }
+  }
   .message.user:has(.message-edit-form) {
     width: 100%;
     max-width: 100%;

@@ -1087,3 +1087,327 @@ test('archive space failure settles the original turn and keeps its saved reply 
     await f.close();
   }
 });
+
+test('failed turn without a final reply keeps its saved delivery and edits through a diff read retry', async () => {
+  const f = fixture();
+  const { useNativeOutputFiles } = await import('../../src/native-output-files');
+  const { NativeTurnDiff, TurnDiffSource } = await import('../../src/native-turn-diff');
+  let reads = 0;
+  const bridge: NativeBridge = {
+    watch: () => () => {},
+    async request(input) {
+      if (input.method === 'outputs.sources')
+        return { kind: 'outputs.sources', scope: input.scope, sources: [] };
+      if (input.method === 'outputs.query')
+        return {
+          kind: 'outputs.page',
+          page: {
+            scope: input.scope,
+            revision: '1',
+            collections: [],
+            items: [
+              {
+                storeId: 'store',
+                sessionId: 's',
+                ownerRunId: 'r',
+                fileId: 'report',
+                name: 'report.docx',
+                size: '10',
+                mediaType: 'application/octet-stream',
+                publishedAt: '2026-11-11T00:00:00Z',
+                locator: { kind: 'delivery', key: 'delivery/00000000000000000001/job/report' },
+              },
+            ],
+          },
+        };
+      if (input.method === 'fileChanges.detail') {
+        if (++reads === 1) throw Error('snapshot_unavailable');
+        return {
+          kind: 'fileChanges.detail',
+          changeId: input.changeId,
+          turn: {
+            status: 'changed',
+            created: false,
+            added: 2,
+            removed: 1,
+            truncated: false,
+            text: '@@ -1 +1,2 @@\n-old\n+new\n+extra',
+          },
+        };
+      }
+      return null;
+    },
+  };
+  function Harness({
+    failed,
+    view = 2,
+    next = false,
+  }: {
+    failed: boolean;
+    view?: number;
+    next?: boolean;
+  }) {
+    const output = useNativeOutputFiles({
+      bridge,
+      generation: 1,
+      storeId: 'store',
+      sessionId: 's',
+      revision: 1,
+      viewSelection: 2,
+      historyEpoch: 0,
+      turnLabel: () => '第 1 轮',
+      async onEdit() {},
+    });
+    const transcript = desktopTranscript({
+      traceTurns: true,
+      storeId: 'store',
+      sessionId: 's',
+      runs: [
+        failed
+          ? { ...run(), status: 'failed', reason: 'provider_unavailable' }
+          : { ...run(), status: 'running', isActive: true, finishedAt: null },
+        ...(next ? [{ ...run('next'), createdAt: 4000, finishedAt: 5000 }] : []),
+      ],
+      messages: [
+        message('input', 'user', '1', '修改文件并导出报告'),
+        { ...message('edit', 'tool', '2', '{"path":"search.ts"}'), sourceIds: ['e-edit'] },
+        ...(next
+          ? [
+              { ...message('next-input', 'user', '3', '下一轮'), runId: 'next' },
+              { ...message('next-reply', 'assistant', '4', '完成'), runId: 'next' },
+            ]
+          : []),
+      ],
+      tools: [
+        {
+          ...tool('edit'),
+          definitionId: 'files.edit',
+          definitionVersion: '2',
+          target: 'search.ts',
+        },
+      ],
+    });
+    return (
+      <TurnDiffSource
+        value={{
+          bridge,
+          storeId: 'store',
+          sessionId: 's',
+          generation: 1,
+          loading: false,
+          viewSelection: view,
+          messages: transcript.messages,
+          entries: [
+            {
+              messageId: 'edit',
+              changeId: 'edit-id',
+              turnOwner: 'r',
+              turnSeq: '2',
+              path: 'search.ts',
+              operation: 'edit',
+              preview: 'available',
+              openable: false,
+            },
+          ],
+        }}
+      >
+        <SessionPage
+          workspaces={[]}
+          sessionLabel="test"
+          readingKey="s"
+          traceTurns
+          loading={false}
+          connected
+          connectionLabel=""
+          actions={{}}
+          messages={transcript.messages}
+          turnActivity={transcript.turnActivity}
+          renderTurnOutputs={output.renderTurnOutputs}
+          renderTurnDiff={(turnId, owner) => <NativeTurnDiff turnId={turnId} owner={owner} />}
+        />
+      </TurnDiffSource>
+    );
+  }
+  const render = async (failed: boolean) => {
+    await act(async () => f.root.render(<Harness failed={failed} />));
+    await act(async () => {
+      await Bun.sleep(140);
+    });
+  };
+  try {
+    await render(false);
+    expect(reads).toBe(0);
+    await render(true);
+    const files = () => f.host.querySelectorAll('[aria-label="预览 report.docx"]');
+    expect(files()).toHaveLength(1);
+    const saved = files()[0]!;
+    const summary = f.host.querySelector<HTMLButtonElement>('.turn-diff-toggle')!;
+    expect(summary.textContent).toContain('差异不完整');
+    expect(saved.compareDocumentPosition(summary) & 4).toBeTruthy();
+    await act(async () => summary.click());
+    await act(async () =>
+      f.host.querySelector<HTMLButtonElement>('.turn-diff-list > button')!.click(),
+    );
+    expect(files()).toHaveLength(1);
+    expect(files()[0]).toBe(saved);
+    expect(f.host.querySelectorAll('.turn-diff-toggle')).toHaveLength(1);
+    expect(summary.textContent).toContain('1 个文件');
+    expect(summary.textContent).toContain('+2');
+    expect(f.host.querySelector('.turn-diff-name')?.textContent).toBe('search.ts');
+    await act(async () => f.root.render(<Harness failed />));
+    expect(summary.getAttribute('aria-expanded')).toBe('true');
+    await act(async () => f.root.render(<Harness failed view={3} />));
+    expect(summary.getAttribute('aria-expanded')).toBe('false');
+    expect(f.host.querySelector('.turn-diff-list')).toBeNull();
+    await act(async () => summary.click());
+    expect(summary.getAttribute('aria-expanded')).toBe('true');
+    await act(async () => f.root.render(<Harness failed view={3} next />));
+    expect(summary.getAttribute('aria-expanded')).toBe('false');
+    expect(f.host.querySelector('.turn-diff-list')).toBeNull();
+    expect(reads).toBe(2);
+  } finally {
+    await f.close();
+  }
+});
+
+test('turn previews keep verified siblings across delayed reads, retries and unrelated target failures', async () => {
+  const f = fixture();
+  const { NativeTurnDiff, TurnDiffSource } = await import('../../src/native-turn-diff');
+  const { useNativeFileTargets } = await import('../../src/native-file-targets');
+  const scope = {
+    generation: 1,
+    storeId: 'store',
+    sessionId: 's',
+    workspaceId: 'w',
+    historyEpoch: 1,
+    viewSelection: 1,
+  };
+  const selection = {
+    storeId: 'store',
+    session: { id: 's', workspaceId: 'w' },
+    viewSelection: 1,
+  } as NativeSelection;
+  const calls: string[] = [];
+  const batch = Promise.withResolvers<void>();
+  const slow = Promise.withResolvers<void>();
+  let fail = true;
+  const bridge: NativeBridge = {
+    watch: () => () => {},
+    async request(input) {
+      if (input.method === 'fileTargets.list') {
+        if (input.messageIds.includes('later')) throw Error('unavailable');
+        return {
+          kind: 'fileTargets.page',
+          scope,
+          readId: input.readId,
+          entries: input.messageIds.map((id, i) => ({
+            messageId: id,
+            changeId: id,
+            turnOwner: 'r',
+            turnSeq: String(i + 1),
+            path: id,
+            openable: false,
+            preview: 'available' as const,
+          })),
+        };
+      }
+      if (input.method !== 'fileChanges.detail') return null;
+      const id = input.changeId;
+      calls.push(id);
+      await batch.promise;
+      if (id === 'slow') await slow.promise;
+      if (id === 'failed' && fail) {
+        fail = false;
+        throw Error('unavailable');
+      }
+      return {
+        kind: 'fileChanges.detail',
+        changeId: id,
+        turn:
+          id === 'same'
+            ? { status: 'unchanged' }
+            : {
+                status: 'changed',
+                added: 1,
+                removed: 1,
+                created: false,
+                truncated: true,
+                text: id === 'slow' ? '@@ -1 +1 @@' : '@@ -1,2 +1,2 @@\n context',
+              },
+      };
+    },
+  };
+  function Harness({ later }: { later?: string }) {
+    const messages = ['slow', 'failed', 'same', 'long', ...(later ? ['later'] : [])].map(
+      (id, i) => ({
+        ...message(id, 'tool', String(i + 1), '{"path":"file"}'),
+        sourceIds: [`e-${id}`],
+        runId: id === 'later' ? later! : 'r',
+      }),
+    );
+    const targets = useNativeFileTargets({
+      bridge,
+      selection,
+      messages,
+      generation: 1,
+      historyEpoch: 1,
+      includeRead: true,
+    });
+    return (
+      <TurnDiffSource
+        value={{
+          ...scope,
+          bridge,
+          entries: targets.entries,
+          pendingRuns: targets.pendingRuns,
+          loading: false,
+          messages: [
+            {
+              id: 'continued',
+              role: 'system',
+              text: '',
+              settled: true,
+              systemKind: 'turn_timing',
+              turnId: JSON.stringify(['native-run', 'store', 's', 'continuation']),
+              conversationTurnId: 'r',
+            },
+          ],
+        }}
+      >
+        {targets.error && <span>metadata failed</span>}
+        <NativeTurnDiff turnId="r" />
+      </TurnDiffSource>
+    );
+  }
+  try {
+    await act(async () => f.root.render(<Harness />));
+    expect(calls).toEqual(['slow', 'failed', 'same']);
+    await act(async () => batch.resolve());
+    expect(calls).toEqual(['slow', 'failed', 'same', 'long']);
+    const summary = f.host.querySelector<HTMLButtonElement>('.turn-diff-toggle')!;
+    expect(summary.textContent).toContain('正在读取');
+    await act(async () => summary.click());
+    expect(f.host.textContent).toContain('无法读取历史快照');
+    await act(async () => slow.resolve());
+    expect(summary.textContent).toContain('3 个文件');
+    await act(async () =>
+      f.host.querySelector<HTMLButtonElement>('.turn-diff-list > button')!.click(),
+    );
+    expect(calls).toEqual(['slow', 'failed', 'same', 'long', 'failed']);
+    expect(summary.textContent).toContain('+3');
+    expect(f.host.textContent).not.toContain('内容未变更');
+    expect(f.host.textContent).not.toContain('空文件');
+    expect(f.host.textContent?.match(/差异过长，无法预览/g)).toHaveLength(3);
+    await act(async () => f.root.render(<Harness later="other" />));
+    expect(f.host.textContent).toContain('metadata failed');
+    expect(f.host.querySelector('.turn-diff-toggle')).toBe(summary);
+    expect(summary.getAttribute('aria-expanded')).toBe('true');
+    expect(calls).toHaveLength(5);
+    await act(async () => f.root.render(<Harness later="continuation" />));
+    expect(f.host.querySelector('.turn-diff-toggle')).toBeNull();
+    await act(async () => f.root.render(<Harness later="r" />));
+    expect(f.host.querySelector('.turn-diff-toggle')).toBeNull();
+  } finally {
+    await f.close();
+  }
+});

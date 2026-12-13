@@ -8,6 +8,8 @@
 | 终端 | [控制器](src/tui/controller.ts)保留调用接口，[会话操作](src/tui/controller/session.ts)与[偏好](src/tui/controller/preferences.ts)分开维护。见[控制器回归](test/tui/controller.test.tsx) |
 | 生成图片 | 桌面[消息投影](src/desktop/conversation/use-conversation-projection.tsx)将生成中的卡片、原图及[异常说明](src/desktop/image-generation-issue.ts)保留在处理过程折叠之外。连续的多张图片通过[右侧可滚动的缩略图列表](src/desktop/GeneratedImageSwitcher.tsx)切换主图。放大时将同组可读图片交给[共享预览](src/desktop/ImageGallery.tsx)，切图同步正文选择。[桌面宿主](../../apps/desktop/docs/conversation.md#生成图片)负责派发核对、进度估算、原图准入和预览，[终端](src/tui/README.md)显示精确导出命令。 |
 
+桌面会话的 `renderTurnDiff` 由[轮次投影](src/desktop/conversation/use-conversation-projection.tsx)在已结束的用户轮次末尾提供。输入历史尚不连续或汇总正在接续时不挂载。宿主负责文件归属和快照读取，消息复制和附件保留各自入口。[会话停靠栏](src/desktop/session-page/use-session-layout.tsx)向原「变更」面板传递本次点击的文件路径，宿主在当前比较列表中定位。
+
 ## 浏览器入口
 
 终端输入的模型选择与恢复提交由 [TUI controller](src/tui/README.md) 维护。
@@ -60,7 +62,7 @@ Windows x64 的 Electron 隔离窗口核对了文件操作菜单和设置 Select
 
 ## 输出文件展示
 
-桌面会话复用已提交的历史条目。共享 Conversation 按条目核对消息、终态与展开状态，接入的宿主补齐该条目的读取事实。最新回复变化只交接自动显示的复制与时间栏，旧条目的正文、工具与附件可复用原树。[Desktop 接入](../../apps/desktop/docs/trajectory.md#执行观察与操作准入)
+桌面会话复用已提交的历史条目。共享 Conversation 按条目核对消息、终态与展开状态，接入的宿主补齐该条目的读取事实。每轮已确认最终回复的复制与时间栏常显。新一轮完成时，旧条目的信息栏、正文、工具与附件可复用原树。[Desktop 接入](../../apps/desktop/docs/trajectory.md#执行观察与操作准入)
 
 `renderMessageActions` 让桌面宿主在消息的复制和时间栏加入操作。宿主提供消息资格，并将会改变正文或操作栏的编辑状态纳入历史条目的缓存事实。编辑器在对话列内横向展开，以公共 `Textarea` 和 `Button` 承载正文与下方操作，原时间及复制操作收起。消息操作按钮复用公共尺寸和悬停、键盘焦点行为。编辑操作受限时保留按钮焦点及禁用语义，由宿主在点击或键盘激活时反馈原因。 [编辑重发接入](../../apps/desktop/docs/input-and-startup.md#真实输入消息的唯一展示)
 
@@ -191,11 +193,11 @@ Desktop 入口导出公共 shadcn Input、Textarea、Select 和 Switch 供 Nativ
 
 Desktop入口导出现有[Popover](src/desktop/components/ui/popover.tsx)的 Root、Content 与 Trigger，供宿主组合按钮锚定浮层；Content可选 `container` 转交原Radix Portal，未指定时仍沿原body目标。Native设置将浮层挂在当前设置Dialog内，保留主题和焦点范围并避开卡片／滚动区裁剪；浮层状态和配置操作仍归宿主。
 
-[MessageCopyButton](src/desktop/MessageCopyButton.tsx)沿公共 `icon-sm` 使用28px按钮、14px图标及统一8px圆角，默认、成功和失败状态保持相同尺寸；不再单独指定按钮宽高。`--control-gap: 4px` 统一控制按钮与时间的横向间距，`--message-meta-offset: 2px` 保留用户气泡／Agent正文到信息栏的垂直间距；含信息栏的消息保留 `28 + 2 + 8 = 38px` 底部空间，确保工具栏与下一条消息至少间隔8px。最新一轮已确认最终回复的信息栏直接显示。共享全文阅读器在绘制前交付当前已核实正文，复制按钮与完整正文同帧出现。用户消息和较早回复在悬停或键盘聚焦时显示。复制仍使用原文及现有准入条件。
+[MessageCopyButton](src/desktop/MessageCopyButton.tsx)沿公共 `icon-sm` 使用28px按钮、14px图标及统一8px圆角，默认、成功和失败状态保持相同尺寸；不再单独指定按钮宽高。`--control-gap: 4px` 统一控制按钮与时间的横向间距，`--message-meta-offset: 2px` 保留用户气泡／Agent正文到信息栏的垂直间距；含信息栏的消息保留 `28 + 2 + 8 = 38px` 底部空间，确保工具栏与下一条消息至少间隔8px。已确认最终回复的信息栏直接显示，空闲的复制和分叉按钮用较淡的主题色，悬停和键盘聚焦时使用前景色。共享全文阅读器在绘制前交付当前已核实正文，复制按钮与完整正文同帧出现。用户消息的信息栏在悬停或键盘聚焦时显示。复制仍使用原文及现有准入条件。
 
 [Conversation](src/desktop/Conversation.tsx)的 `.message-meta` 将复制与时间放在正文下方同一行，用户消息反向排列为时间在左、复制在右。渲染按真实位置区分独立消息、Turn 过程和轮次结果。首条输入、用户引导及符合复制资格的最终回复使用信息栏。过程内的非用户正文和子 Agent 结果通知没有信息栏，也不为它留空。点击复制直接写入原文。信息栏使用 `user-select: none`，聊天全选寻找正文端点时同样排除它。[时间格式](src/desktop/message-time.ts)只接宿主 `Message.createdAtMs`，按本地日历区分当天、昨天、本年日期和其他年份；不以24小时差推断昨天，完整 `time` 语义保留 ISO instant、秒与原时刻 UTC 偏移。悬停／聚焦消息重新计算日期标签；缺失或无效时间保持未知，不调用当前时间补造来源。格式回归见[日期边界](test/desktop-message-time.test.ts)，复制与全选回归沿原[消息复制文件](test/isolated/desktop-message-copy.test.tsx)。
 
-桌面轮次的正文可先于 Run 终态保存。回复的信息栏随最终回复资格一起显示，正文先保存时悬停也不会提前出现单独的时间。最新最终回复的信息栏默认可见。[浏览器回归](../../apps/desktop/test/history-isolation-browser.fixture.ts)分开投递这两个状态，并在新一轮输出期间核对旧消息、工具和附件列表的渲染次数。编辑按钮独立更新禁用状态，迟到的文件只更新所属轮次。
+桌面轮次的正文可先于 Run 终态保存。回复的信息栏随最终回复资格一起显示，正文先保存时悬停也不会提前出现单独的时间。历史最终回复的信息栏也保持可见。[浏览器回归](../../apps/desktop/test/history-isolation-browser.fixture.ts)分开投递这两个状态，并在新一轮输出期间核对旧消息、工具和附件列表的渲染次数。编辑按钮独立更新禁用状态，迟到的文件只更新所属轮次。
 
 2026-10-23，macOS／Bun1.4.2：消息复制、轮次过程、Agent 邮件与 Native transcript DOM 四个完整文件31项／1800断言通过，UI／Desktop typecheck、格式及边界检查通过。实际 SessionPage／Conversation 与生产编译 CSS 在隔离浏览器的深浅主题、1280／390px四组场景中逐步核悬停、聚焦、流式到完成、折叠展开及冷重挂；原信息栏28px高度与38px预留可复现，修复后过程中间正文和 Agent 邮件不生成信息栏，首条输入、引导及最终回复通过浏览器 Clipboard API 写入和读回的原文一致。268条布局／复制观察和补充长历史136条观察没有额外信息栏误现、横向溢出或页面错误；上翻阅读期间追加和完成均保持400px位置。夹具不读取用户 Store、不启用生产诊断；未重验完整安装版 Electron 或 Native 系统剪贴板。本机原始证据已缺失。
 

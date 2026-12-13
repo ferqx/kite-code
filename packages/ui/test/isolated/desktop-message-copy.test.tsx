@@ -211,27 +211,32 @@ test('actual Conversation copies only original settled user and host-confirmed f
       ),
     );
   const buttons = () => [...host.querySelectorAll<HTMLButtonElement>('button.message-copy')];
-  const defaultFooterMessage = () =>
-    host.querySelector('.message-meta[data-default-visible]')?.closest('[data-message-id]');
+  const visibleReplies = () =>
+    Array.from(host.querySelectorAll('.message-meta[data-default-visible]'), (footer) =>
+      footer.closest('[data-message-id]')?.getAttribute('data-message-id'),
+    );
   const click = async (button: HTMLButtonElement) =>
     act(async () => {
       button.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
     });
   try {
     await render(messages.slice(0, 1));
-    expect(defaultFooterMessage()).toBeUndefined();
+    expect(visibleReplies()).toEqual([]);
     await render(messages.slice(0, -1));
-    expect(defaultFooterMessage()?.getAttribute('data-message-id')).toBe('a2');
+    expect(visibleReplies()).toEqual(['a2']);
     await render(messages);
-    expect(defaultFooterMessage()?.getAttribute('data-message-id')).toBe('preview');
-    const preview = defaultFooterMessage()!;
+    expect(visibleReplies()).toEqual(['a2', 'preview']);
+    const preview = host.querySelector('[data-message-id="preview"]')!;
     const previewCopy = preview.querySelector<HTMLButtonElement>('.message-copy')!;
     expect(previewCopy.getAttribute('aria-label')).toBe('复制本轮Agent回复');
     expect(preview.querySelector('.message-time')).not.toBeNull();
     await click(previewCopy);
     expect(writes).toEqual(['']);
     await render([...messages.slice(0, -1), { ...messages.at(-1)!, copyText: '原始完整回复' }]);
-    expect(defaultFooterMessage()?.querySelector('.message-copy') === previewCopy).toBe(true);
+    expect(visibleReplies()).toEqual(['a2', 'preview']);
+    expect(host.querySelector('[data-message-id="preview"] .message-copy') === previewCopy).toBe(
+      true,
+    );
     await click(previewCopy);
     expect(writes).toEqual(['', '原始完整回复']);
     await render(messages);

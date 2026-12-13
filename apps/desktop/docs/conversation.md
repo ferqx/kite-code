@@ -86,6 +86,14 @@ macOS 和 Linux 的桌面开发制品从锁定的依赖复制原生 Browser 程�
 
 Cookie导入仍未实现，也没有假可用菜单。本轮未读取、解密或复制任何浏览器Cookie、密码或Profile。后续需先明确来源、站点范围和目标浏览器，单次明确授权后仅把选中Cookie交给准确owner，原值不进模型、提示词或日志；手动网页标签与Agent浏览器不能互相默认继承。单独方案见[Cookie导入提案](../../../.agents/notes/proposed/feature/2026-10-27-browser-cookie-import.md)。
 
+## 本轮文件变更
+
+[Native 主进程](../electron/file-changes.ts)在已核实的文件观察内按原用户轮次和路径汇总，按消息序号核对相邻写入的 hash、字节数和文件身份。历史分叉沿封存的原会话和原 Run 隔离。批量编辑只计有实际文件回执的操作。工作区外文件缺少检查点时不能推算前像。未确认的写入、独立子会话、Shell 与 Git 工作区状态都不能补造该轮结果。
+
+[净差异](../electron/turn-diff.ts)用原执行的检查点前像与最后交付的快照，沿原 Store、作用域和摘要读取。首次新建按不存在处理。任一端超过 1 MiB、超过 40000 个换行或 jsdiff 超过 60 ms／12000 编辑距离预算时不提供总行数。统一差异保留三行上下文。[桌面汇总](../src/native-turn-diff.tsx)按会话选择和最近已结束轮次区分手动展开状态，切回会话或新轮结束时收起，已有统计仍可复用。同一选择和历史版本内，待核实的文件记录只阻止所属轮次展示未确认的汇总。在轮次接近可见区时，每轮最多并发读取三个文件，按原顺序展示已返回的差异，全部返回后再显示统计。重试只读取失败项。每个文件预览最多 12 行、64 KiB、单行 2048 个 UTF-16 单元。截断后若只剩上下文则提示无法预览。快照不可用时仍可点击已核实的文件名，通过[停靠栏](../../../packages/ui/src/desktop/session-page/use-session-layout.tsx)打开原[工作区变更](../src/native-workspace-changes.tsx)。当前 Git 比较列表就绪后按完整路径选中匹配项，沿用原 Git 详情读取。没有匹配时清空选中项，保留面板原有状态。箭头只切换原预览。未核实的版本不计作零行。
+
+[主进程回归](../test/native-file-changes.test.ts)覆盖多处编辑、接续、改回原样与版本断裂。[恢复消费者](../test/native-restored-file-changes-node.fixture.ts)核对冷启动和分叉的历史净差异。执行 `bun apps/desktop/test/file-diff-browser-runner.fixture.ts --turn-only` 验证结束、重试、展开、折叠、文件名定位与切换、关闭变更和输入保留。
+
 ## 原文件变更面板与编辑器
 
 常规设置的[文件打开位置选择器](../src/native-file-application-settings.tsx)通过 Native 设置浮层读取有界的应用信息。Main 的 [应用发现](../electron/desktop-application-discovery.ts)使用 macOS 的系统应用查询及标准应用目录中的源码编辑声明，Windows 使用 Shell 为源码及项目配置类型推荐的关联。候选以应用身份去重，macOS 从应用包图标资源生成缩略图，Windows 使用系统图标。缺失图标时由菜单提供通用图标。菜单打开期间保留可见候选和焦点，下次展开时采用更新的候选。 [产品行为](../../../docs/handbook/clients/desktop/README.md#默认文件打开位置)

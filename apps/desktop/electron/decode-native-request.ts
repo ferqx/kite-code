@@ -976,7 +976,7 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
   if (
     method === 'fileChanges.detail' &&
     input.view !== undefined &&
-    !['diff', 'snapshot'].includes(String(input.view))
+    (typeof input.view !== 'string' || !['diff', 'snapshot', 'turn'].includes(input.view))
   )
     throw Error('invalid_native_request');
   if (

@@ -1360,3 +1360,98 @@ test('retired file receipts keep original records but gain no file preview or op
     f.close();
   }
 });
+
+test('turn diff uses only original preimage and final snapshot across a continuation, ignores disk and detects drift', async () => {
+  const f = fixture();
+  try {
+    const baseline = (text: string) => ({
+      hash: createHash('sha256').update(text).digest('hex'),
+      size: Buffer.byteLength(text),
+      device: '1',
+      inode: '2',
+    });
+    const lines = Array.from({ length: 100 }, (_, i) => `line ${i + 1}\n`);
+    const before = lines.join('');
+    lines[1] = 'first change\n';
+    const middle = lines.join('');
+    lines[98] = 'last change\n';
+    const after = lines.join('');
+    const originalRun = f.client.getRun.bind(f.client);
+    f.client.getRun = async (id, options) => ({
+      ...(await originalRun(id, options)),
+      conversationTurnId: 'run-first',
+    });
+    function set(id: string, from: string | null, to: string) {
+      const execution = f.executions.get(`execution-${id}`)!;
+      const ref = {
+        id: `snapshot-${id}`,
+        scope: { kind: 'execution', id: execution.id },
+        mediaType: 'text/plain',
+        size: String(Buffer.byteLength(to)),
+      };
+      const content = JSON.stringify({ path: f.path, baseline: baseline(to) });
+      f.messages.get(id)!.content = content;
+      execution.result = {
+        outcome: 'succeeded',
+        content,
+        artifactRefs: [ref],
+        details: {
+          fileOutput: { path: f.path, snapshot: ref },
+          fileChange: {
+            version: 1,
+            format: 'line_diff',
+            path: f.path,
+            before: from === null ? null : baseline(from),
+            after: baseline(to),
+            text: 'truncated',
+            truncated: true,
+          },
+        },
+      };
+    }
+    const reads: string[] = [];
+    f.client.readArtifact = async (_session, input, options) => {
+      const text = input.scope.id === 'execution-first' ? before : after;
+      reads.push(input.scope.id);
+      expect(options?.expectedReference?.hash).toBe(baseline(text).hash);
+      return {
+        content: Buffer.from(text),
+        reference: {
+          id: input.refId,
+          hash: baseline(text).hash,
+          size: String(Buffer.byteLength(text)),
+          mediaType: options!.expectedReference!.mediaType,
+          storeId: 'store',
+          scope: input.scope,
+        },
+      };
+    };
+    set('first', before, middle);
+    set('second', middle, after);
+    writeFileSync(join(f.workspace, f.path), 'unrelated edit');
+    async function diff() {
+      const page = await f.list(['second', 'first']);
+      expect(page.entries[0]?.turnOwner).toBe('run-first');
+      return (await f.manager.detail(page.entries[0]!.changeId, 'summary', 0, 'turn')).turn;
+    }
+    expect(await diff()).toMatchObject({
+      status: 'changed',
+      added: 2,
+      removed: 2,
+      truncated: true,
+    });
+    expect(reads).toEqual(['execution-first', 'execution-second']);
+    reads.length = 0;
+    set('second', middle, before);
+    expect(await diff()).toEqual({ status: 'unchanged' });
+    set('second', 'foreign', after);
+    expect(await diff()).toEqual({ status: 'incomplete' });
+    expect(reads).toEqual([]);
+    set('first', null, middle);
+    set('second', middle, after);
+    expect(await diff()).toMatchObject({ created: true, added: 100, removed: 0 });
+    expect(reads).toEqual(['execution-second']);
+  } finally {
+    f.close();
+  }
+});

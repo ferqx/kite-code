@@ -13,6 +13,7 @@ import {
   type Json,
   type OperationRef,
 } from '../../storage/types';
+import { executionArtifactId } from '../artifact-id';
 import type {
   ActionContext,
   ActionDefinition,
@@ -521,7 +522,13 @@ export function actionContext(
                 expectedStoreId: scope.command.originStoreId,
                 sessionId: scope.command.sessionId,
                 subjectId: scope.command.subjectId,
-                refId: `artifact-${await semanticDigest({ storeId: scope.command.originStoreId, sessionId: scope.command.sessionId, executionId, extensionId: extension.id, key: input.key })}`,
+                refId: await executionArtifactId(
+                  scope.command.originStoreId,
+                  scope.command.sessionId,
+                  executionId,
+                  extension.id,
+                  input.key,
+                ),
                 scope: { kind: 'execution', id: executionId },
                 content: input.content,
                 mediaType: input.mediaType,

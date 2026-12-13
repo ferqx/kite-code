@@ -202,6 +202,7 @@ export {
 export {
   InitialConversationPresentationContext,
   NAVIGATION_MIN_WIDTH,
+  OpenWorkspaceChangeContext,
   SessionPage,
   type SessionPageProps,
 } from './SessionPage';
