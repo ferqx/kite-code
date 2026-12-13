@@ -89,3 +89,37 @@ test('packaged computer-use knowledge is versioned, capability-gated and immutab
   }
   await expect(source.list()).rejects.toMatchObject({ code: 'knowledge_source_closed' });
 });
+
+test('the script fixture selects separate immutable knowledge with identical discovery metadata', async () => {
+  const ordinary = createBuiltinComputerUseSkillSource();
+  const scripted = createBuiltinComputerUseSkillSource('script');
+  try {
+    const { version: defaultVersion, ...defaultEntry } = (await ordinary.list()).entries[0]!;
+    const { version, ...entry } = (await scripted.list()).entries[0]!;
+    expect(entry).toEqual(defaultEntry);
+    expect(version).not.toEqual(defaultVersion);
+    const request = { id: entry.id, version, availableCapabilities: ['browser.execute'] };
+    await expect(scripted.load({ ...request, version: defaultVersion })).rejects.toMatchObject({
+      code: 'skill_version_changed',
+    });
+    await expect(scripted.load({ ...request, availableCapabilities: [] })).rejects.toMatchObject({
+      code: 'skill_capability_missing',
+    });
+    const original = await ordinary.load({ ...request, version: defaultVersion });
+    const script = await scripted.load(request);
+    expect(original.body).toContain('browser_tabs');
+    expect(original.body).not.toContain('browser.finish(');
+    expect(script.body).not.toContain('browser_tabs');
+    expect(script.body).toContain('browser.finish(');
+    expect(script.resources[0]!.id).not.toBe(original.resources[0]!.id);
+    const reference = await scripted.readResource({
+      ...request,
+      skillId: entry.id,
+      path: script.resources[0]!.path,
+    });
+    expect(reference.body).toContain('browser.tabs.select(id)');
+  } finally {
+    await ordinary.dispose();
+    await scripted.dispose();
+  }
+});

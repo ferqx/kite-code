@@ -217,6 +217,12 @@ HTTP `SteerCommandRequest` 的可选 `queuedInputCommandId` 原样进入 Core �
 [旧显式人工协调器矩阵](../../packages/agent/test/isolated/browser/human-async-runtime.test.ts)只负责兼容装配；不代表Native默认拥有人工等待入口。浏览器固定能力在各模式下均不触发checker或人工审批，错误目标、失效来源和硬能力拒绝仍须阻止页面操作。该受控矩阵不代证真实登录、验证码或实体人工输入过程。
 
 
+### 单工具脚本的测试装配
+
+[独立构建](../../scripts/development/desktop-reload.ts)将测试 Service 与脚本 Worker 配对，跳过 `agent-browser` 二进制复制。仅此构建的 macOS 桌面配对且未显式覆盖宿主配置时，[装配](src/browser-configuration.ts)选择[自研驱动](src/browser-script/page-driver.ts)。[Run 绑定](src/configuration/create-run-binding.ts)向模型隐藏分步工具，原子操作继续登记、校验和结算。正式客户端、开发热更新、禁用配置和旧执行的工具选择不变。
+
+[私有页面通道](src/desktop-browser.ts)核实原 Job 属于统一执行入口，沿确切租约读取文档和派发受限命令。此路径不建立外部浏览器进程或调试 WebSocket。[可访问性树](src/browser-script/accessibility.ts)按文档顺序生成引用和控件状态。仅在同一文档内底层节点、角色和名称仍相符时复用引用。[输入驱动](src/browser-script/inputs.ts)使用固定的隔离世界函数检查元素和焦点，脚本参数作为数据传递。鼠标按下后的中断按可能已生效处理。原 Main 继续负责导航、对话框、截图凭证、交还和页面销毁。见[驱动回归](test/isolated/browser-script.test.ts)与[桌面实测](../desktop/docs/browser.md#单工具脚本实机验证)。
+
 ## 默认装配与业务规则归属
 
 默认 FileRestore 的准确人工确认现由真实 `files.checkpoint.restore` Action owner 通过 `toolBehaviors.executionConfirmation` 在资源前发起，通用权限层不按恢复工具名称强制审批。三模式均保 owner 人答；当前 Restore Action 只有自身准确的 namespaced Job 载体，声明 steps 为空，原 once 只覆盖本调用，不额外运行默认 reviewer 或普通人卡。其他 owner 的有限封闭 Job 能力由通用确认合同约束。当前能力、信任、父子条件、原恢复摘要、quiescence、来源、取消及最终 SQL 仍核；不支持的独立权限挑战直接失败。2026-11-07 本轮 apply 复核补齐[默认消费者整文件](test/isolated/file-checkpoint-default.test.ts)三模式3项282断言：前置两Run仍Full，只在原Restore前切换模式；每例均只有一张准确once卡、一个Action载体，固定Provider始终8次，恢复与冷开无新Model或reviewer，原来源、完整字节、幂等与冷水位保持。源码外 NativeFileRecovery 配对先前3项95断言覆盖原once、三恢复范围、丢回复、漂移及冷读，后者不是Electron窗口。通用新确认／嵌套／等待／计时／模式五整文件57项405断言，完整边界归[权限 owner](../../packages/agent/src/permissions/README.md)与[Interaction owner](../../packages/agent/src/storage/sqlite/interactions/README.md)。

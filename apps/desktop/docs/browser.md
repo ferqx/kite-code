@@ -42,6 +42,18 @@
 
 2026-12-13 在 macOS 桌面用 Codex 的 `gpt-6-luna`、Responses 和 medium 复核顶栏和只读占位。模型打开两张本地行程页，分别查看路线后回到第一页。卡片始终只有一张，右栏没有自动展开。清除隔离窗口的卡片标记并退出进程，重新启动后原位置显示只读卡片和「已完成」，没有重建标签。九次模型请求和七次浏览器调用均未增加。[桌面回归](../test/native-browser-background-driver.fixture.ts)另核 320 和 240 CSS px 宽度下的左右排版和展开入口。关页后保留内存画面，重载后显示居中图标和操作说明。两次切换均保持原卡片尺寸。
 
+## 单工具脚本实机验证
+
+2026-12-13 在 Apple Silicon 的独立 Electron 制品验证[自研驱动](../../service/README.md#单工具脚本的测试装配)。[脚本 API](../../../packages/agent/src/tools/browser/README.md#独立桌面制品的单工具脚本)由既有隔离 Worker 执行，页面归原 Main 所有。开发版和发行版保持原有工具、技能及驱动，不提供运行时切换开关。
+
+在仓库根完成依赖和 Agent 构建后，运行 `NODE_ENV=production bun apps/desktop/test/native-browser-script-runner.fixture.ts`。[运行器](../test/native-browser-script-runner.fixture.ts)创建独立数据目录和本地回环页面，使用确定性模型响应，不需要真实模型凭据。专用构建函数选择脚本装配，`NODE_ENV` 只用于常规桌面构建。对照入口为 `NODE_ENV=production bun apps/desktop/test/native-browser-background-runner.fixture.ts`。
+
+[实窗检查](../test/native-browser-script-driver.fixture.ts)从真实输入框发起。脚本填写文本、切换复选框、选择下拉选项、悬停并点击提交。网页核对实际选项后只收到一次提交。模型收到一份经过校验的 PNG 引用和精简结果，回传内容不带内部操作列表。最终回答仍被阻塞时就能看到「已完成」，点击卡片返回同一文档。下一轮跨脚本调用打开第二个标签、读取展开列表并选回原标签。后续调用故意重名声明变量，仍可核对第一次的查询结果。重名控件拒绝输入，后续批次可重新观察。用户在等待中点「停止任务」后，等待与 Run 均取消，没有追加提交。原有会话卡片仍按轮次归组，多标签只展示最近绑定页。
+
+需要复核真实模型时，单独运行 `NODE_ENV=production bun apps/desktop/test/native-browser-script-codex-runner.fixture.ts`。[Codex 验收入口](../test/native-browser-script-codex-runner.fixture.ts)使用本机已有登录和真实模型额度，通过临时工作区发送预设的中文双页任务。测试页在本机，问题和模型所需的页面内容会随模型请求发送给 Codex。该入口提示模型在一次脚本调用内读取两份路线列表的末项并核对展开状态，断言只调用一次、各点击一次、返回原页、两份答案正确且控制已交还。模型可能自行分批，未满足该断言时应按实际调用记录判断。
+
+另在独立配置中用 Codex 的 `gpt-6-luna`、Responses、medium 发出自然语言双页请求。模型加载技能后用一次 `browser_execute` 完成两次展开、回到第一页、核对和交还。两个本地页面各加载一次，应用重启后保留一张已完成的归档卡片，未触发额外网页加载或模型请求。此结果只覆盖本次本地任务，模型选择的调用次数和回传文本量会随任务变化。
+
 ## 普通页面控制租约候选（2026-10-27，未发布）
 
 统一代码执行入口与内置 `computer-use` 技能为已确认设计，尚未实现，后续按[实施方案](../../../docs/plans/2026-10-28-browser-computer-use.md)接续。现有页面owner、租约/授权、撤权与未知结果不因模型入口收敛退役；本节保留已取得证据和历史失败。新方案不把旧原子工具升级清单作为最终默认入口，也不以设计文档代替最新停止修复的实机验收或文档归位。

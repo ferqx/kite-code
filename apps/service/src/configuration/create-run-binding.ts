@@ -725,6 +725,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         ...new Set([
           ...(selection?.inheritedModelHiddenToolIds ?? []).filter((id) => toolIds.includes(id)),
           ...(unifiedBrowser && !browserCodeVisible ? ['browser.execute'] : []),
+          ...(unifiedBrowser && browser.scripted ? structuredBrowserTools : []),
           ...(unifiedBrowser ? browserInternalTools : []),
           ...((!recovery || recovery.agentWaitHidden) && toolIds.includes('task.events')
             ? ['task.events']
@@ -918,6 +919,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       const instructionRuntime = processBindings.policyRuntime;
       const makeAssembly = (workspaceRoot: string, scopedShell: typeof shell) =>
         createWorkspaceAssembly({
+          ...(browser.scripted && browserCodeVisible ? { browserSkill: 'script' as const } : {}),
           workspaceRoot,
           workspaceUnavailable,
           ...(instructionRuntime

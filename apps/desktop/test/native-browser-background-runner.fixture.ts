@@ -1,13 +1,16 @@
 import { Database } from 'bun:sqlite';
 import assert from 'node:assert/strict';
-import { accessSync, constants, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { agentBrowserExecutableAsset } from '@kite-ai/agent/browser';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
-import { buildDevelopmentService } from '../../../scripts/development/desktop-reload';
+import {
+  buildBrowserScriptFixtureService,
+  buildDevelopmentService,
+} from '../../../scripts/development/desktop-reload';
 import { directoryLink, temporaryDirectory } from '../../../tests/fixtures/test-filesystem';
 import { ownedUserConfiguration } from '../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeDesktop } from '../scripts/build-native';
@@ -15,12 +18,32 @@ import { prepareMacosElectronRuntime } from '../scripts/macos-electron-runtime';
 import { browserTaskPage } from './native-browser-task-page.fixture';
 import { NativeOwnedProcesses } from './native-owned-processes.fixture';
 
-/** Opt-in local Native acceptance. Does not configure a real provider, profile or CI lane. */
-async function main() {
+type ScriptScenario = {
+  page: string;
+  model(input: {
+    origin: string;
+    messages: { role: string; content: unknown }[];
+    requests: string[];
+    call: (index: number, name: string, args: Record<string, string>) => Response;
+    response: (delta: Record<string, unknown>, reason: 'stop') => Response;
+    later: Promise<void>;
+  }): Promise<Response>;
+};
+
+type CodexScenario = {
+  codexHome: string;
+  configuration: Record<string, unknown>;
+  secondPage: string;
+};
+
+/** Shared isolated profile. Only the dedicated Codex entry supplies a live provider. */
+export async function runNativeBrowserFixture(scenario?: ScriptScenario | CodexScenario) {
+  const live = scenario && 'codexHome' in scenario ? scenario : undefined;
+  const script = scenario && 'model' in scenario ? scenario : undefined;
   assert.ok(process.platform === 'darwin' && process.arch === 'arm64', 'requires macOS arm64');
   const root = realpathSync(temporaryDirectory('kite-native-browser-background-'));
   console.log('browser_background_evidence_root', root);
-  accessSync(agentBrowserExecutableAsset(), constants.X_OK);
+  if (!scenario) accessSync(agentBrowserExecutableAsset(), constants.X_OK);
   const ownerPackage = resolve(import.meta.dir, '../package.json');
   const require = createRequire(ownerPackage);
   const runtime = prepareMacosElectronRuntime({
@@ -112,11 +135,33 @@ async function main() {
             headers: { 'content-type': 'image/svg+xml' },
           },
         );
+      if (live && request.method === 'GET' && ['/page', '/park'].includes(pathname)) {
+        requests.push(pathname);
+        return new Response(pathname === '/page' ? browserTaskPage : live.secondPage, {
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        });
+      }
+      if (
+        script &&
+        request.method === 'GET' &&
+        ['/query', '/park', '/ambiguous', '/pending'].includes(pathname)
+      ) {
+        requests.push(pathname);
+        return new Response(pathname === '/park' ? browserTaskPage : script.page, {
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        });
+      }
       if (pathname === '/page' && request.method === 'GET')
         return new Response(browserTaskPage, {
           headers: { 'content-type': 'text/html; charset=utf-8' },
         });
       if (pathname === '/effect' && request.method === 'POST') {
+        if (script) {
+          const receipt = await request.text();
+          effects.push({ at: Date.now(), receipt });
+          await routeRequested;
+          return new Response(`查询成功 · ${receipt} · 西湖环线`);
+        }
         effects.push({ at: Date.now(), receipt: 'marked' });
         return new Response(null, { status: 204 });
       }
@@ -132,12 +177,21 @@ async function main() {
         return Response.json({
           effects,
           requests,
+          ...(scenario
+            ? {
+                children: db
+                  .query(
+                    "SELECT adapter_id AS id, state FROM execution WHERE session_id='browser-a' AND parent_execution_id IS NOT NULL AND adapter_id LIKE 'browser.%' ORDER BY rowid",
+                  )
+                  .all(),
+              }
+            : {}),
           runs: db
             .query(`
             SELECT r.id, r.status, e.cursor AS completedCursor
             FROM run r LEFT JOIN change_event e
               ON e.object_id = r.id AND e.scope_session_id = r.session_id AND e.type = 'run.finished'
-            WHERE r.session_id = 'browser-a'`)
+            WHERE r.session_id = 'browser-a' ORDER BY r.rowid`)
             .all(),
           tools: db
             .query(`
@@ -147,7 +201,7 @@ async function main() {
             ORDER BY completed_cursor`)
             .all(),
         });
-      if (pathname !== '/v1/chat/completions' || request.method !== 'POST')
+      if (live || pathname !== '/v1/chat/completions' || request.method !== 'POST')
         return new Response(null, { status: 404 });
       const body = (await request.json()) as {
         messages: { role: string; content: unknown }[];
@@ -156,6 +210,13 @@ async function main() {
       if (!body.tools?.length) return response({ content: 'Browser acceptance' }, 'stop');
       if (!body.tools.some((tool) => tool.function?.name === 'browser_execute'))
         throw Error('model_browser_execute_unavailable');
+      if (script) {
+        const catalog = body.tools
+          .map((t) => t.function?.name)
+          .filter((name) => name?.startsWith('browser_'));
+        assert.deepEqual(catalog, ['browser_execute']);
+        return script.model({ origin, messages: body.messages, requests, call, response, later });
+      }
       if (
         !body.messages.some(
           (row) =>
@@ -225,22 +286,29 @@ console.log('MARKER_VERIFIED');`,
   try {
     writeFileSync(
       config.path,
-      JSON.stringify({
-        modelId: 'fixture',
-        models: [
-          {
-            id: 'fixture',
-            provider: 'compatible',
-            model: 'fixture',
-            baseURL: `${server.url.origin}/v1`,
-            modelCapabilities: { contextWindowTokens: 1_000_000 },
-          },
-        ],
-      }),
+      JSON.stringify(
+        live?.configuration ?? {
+          modelId: 'fixture',
+          models: [
+            {
+              id: 'fixture',
+              provider: 'compatible',
+              model: 'fixture',
+              baseURL: `${server.url.origin}/v1`,
+              modelCapabilities: { contextWindowTokens: 1_000_000 },
+            },
+          ],
+        },
+      ),
+      { mode: 0o600, flag: 'wx' },
     );
     const repository = resolve(import.meta.dir, '../../..');
     directoryLink(join(repository, 'node_modules'), join(root, 'node_modules'));
-    const service = await buildDevelopmentService(repository, root);
+    const service = await (scenario ? buildBrowserScriptFixtureService : buildDevelopmentService)(
+      repository,
+      root,
+    );
+    assert.equal(existsSync(join(root, 'services', service.id, 'agent-browser')), !scenario);
     const serviceEntrypoint = join(root, 'services', service.id, 'main.js');
     const outdir = join(root, 'app');
     const bunExecutable = realpathSync(process.execPath);
@@ -253,7 +321,7 @@ console.log('MARKER_VERIFIED');`,
         bunExecutable,
         serviceSha256: service.sha256,
         bunSha256,
-        buildId: 'native-browser-background-fixture',
+        buildId: scenario ? 'native-browser-script-fixture' : 'native-browser-background-fixture',
         apiMajor: 1,
         requiredCapabilities: ['sessions', 'history', 'commands', 'permission_controls'],
         profile: { dataRoot: profile.dataRoot, profile: profile.profile },
@@ -263,7 +331,14 @@ console.log('MARKER_VERIFIED');`,
     );
     const driverPath = join(root, 'driver.mjs');
     const built = await Bun.build({
-      entrypoints: [join(import.meta.dir, 'native-browser-background-driver.fixture.ts')],
+      entrypoints: [
+        join(
+          import.meta.dir,
+          scenario
+            ? 'native-browser-script-driver.fixture.ts'
+            : 'native-browser-background-driver.fixture.ts',
+        ),
+      ],
       target: 'node',
       format: 'esm',
       outdir: root,
@@ -280,12 +355,17 @@ console.log('MARKER_VERIFIED');`,
         runtime.executable,
         ownerPackage,
         server.url.origin,
+        ...(live ? ['codex'] : []),
       ],
       {
         stdout: 'pipe',
         stderr: 'pipe',
         stdin: 'ignore',
-        env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' },
+        env: {
+          PATH: '/usr/bin:/bin',
+          LANG: 'C.UTF-8',
+          ...(live ? { CODEX_HOME: live.codexHome } : {}),
+        },
       },
     );
     const stdout = new Response(driver.stdout).text();
@@ -311,11 +391,14 @@ console.log('MARKER_VERIFIED');`,
         }
       }
     })();
-    const timer = setTimeout(() => {
-      showRoute();
-      release();
-      driver!.kill('SIGKILL');
-    }, 75000);
+    const timer = setTimeout(
+      () => {
+        showRoute();
+        release();
+        driver!.kill('SIGKILL');
+      },
+      live ? 240000 : 75000,
+    );
     try {
       const [code, out] = await Promise.all([driver.exited, stdout, stderr]);
       if (out) process.stdout.write(out);
@@ -345,4 +428,4 @@ console.log('MARKER_VERIFIED');`,
     );
   if (failure !== undefined) throw failure;
 }
-if (import.meta.main) await main();
+if (import.meta.main) await runNativeBrowserFixture();

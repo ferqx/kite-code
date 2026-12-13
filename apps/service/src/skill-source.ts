@@ -66,6 +66,7 @@ export function createConfiguredSkillSource(
       }
   ) & {
     profile: ProfileSelection;
+    browserSkill?: 'script';
     skills?: readonly JsonObject[];
     installedUserSkills?: readonly InstalledUserSkill[];
     disabledSkills?: ReadonlySet<string>;
@@ -84,7 +85,7 @@ export function createConfiguredSkillSource(
   const allowed = [...(options.allowedCapabilities ?? [])].filter((id) =>
     options.toolIds.includes(id),
   );
-  const builtins = createBuiltinSkillSources();
+  const builtins = createBuiltinSkillSources(options.browserSkill);
   type KnowledgeSource =
     | ReturnType<typeof createSkillSource>
     | ReturnType<typeof createBuiltinSkillSources>[number]['source'];

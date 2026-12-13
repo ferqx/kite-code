@@ -7,8 +7,10 @@ import {
   createNativeBrowserTransport,
   type NativeBrowserTransport,
   type NativeBrowserTransportOptions,
+  nativeBrowserUnavailableReason,
 } from '@kite-ai/agent/browser';
 import type { JobContext } from '@kite-ai/agent/extensions';
+import type { OwnedDocumentPort } from './browser-script/page-driver';
 import { type BridgeSocket, listenWebSocket } from './websocket-listener';
 
 export interface DesktopBrowserEndpoint {
@@ -262,7 +264,12 @@ export async function readDesktopRetainedPage(
 
 /** Trusted paired startup only. No public URL/target/JS setting and no credentials on disk. */
 export function createDesktopBrowserTransport(
-  options: NativeBrowserTransportOptions,
+  options:
+    | NativeBrowserTransportOptions
+    | {
+        readonly driver: (port: OwnedDocumentPort) => NativeBrowserTransport;
+        readonly requestTimeoutMs?: number;
+      },
   remote: DesktopBrowserEndpoint,
   context: JobContext,
   binding: {
@@ -418,12 +425,7 @@ export function createDesktopBrowserTransport(
     lastPageState = { lease: current, navigation: state.navigation };
     return state;
   }
-  async function startNative() {
-    if (stopping) throw Error('desktop_browser_closed');
-    const current = lease!;
-    const token = randomUUID() + randomUUID();
-    pollStop = new AbortController();
-    const signal = pollStop.signal;
+  async function startBridge(current: Lease, token: string, signal: AbortSignal) {
     let cdpTail: Promise<unknown> = Promise.resolve(),
       queued = 0;
     server = await listenWebSocket({
@@ -555,10 +557,60 @@ export function createDesktopBrowserTransport(
         },
       },
     });
+  }
+  async function startNative() {
+    if (stopping) throw Error('desktop_browser_closed');
+    const current = lease!;
+    pollStop = new AbortController();
+    const signal = pollStop.signal;
+    const direct = 'driver' in options;
+    if (direct) {
+      const reason = nativeBrowserUnavailableReason();
+      if (reason) throw new BrowserTransportError(reason, false);
+      if (!(await binding.manualDialogs?.())) throw Error('desktop_browser_script_owner_required');
+      inner = options.driver({
+        read: (request) => readOwnedPage(current, { op: 'pageState' }, request),
+        send(method, params, request, expectedNavigation) {
+          const active = AbortSignal.any([request, signal, context.signal, ownedStop.signal]);
+          active.throwIfAborted();
+          if (lease !== current || stopping || unknown)
+            throw new BrowserTransportError('browser_control_not_owned', false);
+          return retain(
+            call(
+              {
+                op: 'cdp',
+                leaseId: current.leaseId,
+                method,
+                params,
+                ...(expectedNavigation === undefined ? {} : { expectedNavigation }),
+              },
+              active,
+            ),
+          );
+        },
+      });
+    } else {
+      const token = randomUUID() + randomUUID();
+      await startBridge(current, token, signal);
+      inner = createNativeBrowserTransport(
+        {
+          ...options,
+          ...((await binding.manualDialogs?.()) ? { manualDialogs: true as const } : {}),
+          attachment: {
+            cdpUrl: `ws://127.0.0.1:${server!.port}/kite-native/${token}`,
+            async readPageState(signal) {
+              const state = await readOwnedPage(current, { op: 'pageState' }, signal);
+              return { url: state.url, title: state.title };
+            },
+          },
+        },
+        context,
+      );
+    }
     poll = (async () => {
       let after = 0;
       while (!signal.aborted) {
-        if (!socket) {
+        if (!socket && !direct) {
           await delay(50);
           continue;
         }
@@ -594,26 +646,13 @@ export function createDesktopBrowserTransport(
         void close();
       }
     });
-    inner = createNativeBrowserTransport(
-      {
-        ...options,
-        ...((await binding.manualDialogs?.()) ? { manualDialogs: true as const } : {}),
-        attachment: {
-          cdpUrl: `ws://127.0.0.1:${server.port}/kite-native/${token}`,
-          async readPageState(signal) {
-            const state = await readOwnedPage(current, { op: 'pageState' }, signal);
-            return { url: state.url, title: state.title };
-          },
-        },
-      },
-      context,
-    );
     const owned = inner;
     void owned.completion.then(() => {
       if (!changing && !stopping && inner === owned) void close();
     });
     await owned.ready;
     if (stopping) throw Error('desktop_browser_closed');
+    if (direct) return;
     const disabled = (await owned.request({ action: 'stream_disable' }, context.signal)) as any;
     if (disabled.success !== true) throw Error('desktop_browser_stream_disable_failed');
     if (stopping) throw Error('desktop_browser_closed');
@@ -815,7 +854,20 @@ export function createDesktopBrowserTransport(
         });
       }
       const answer = await nativeResult(
-        () => inner!.request(command, signal),
+        () =>
+          'driver' in options
+            ? retain(
+                inner!.request(
+                  command,
+                  AbortSignal.any([
+                    signal,
+                    context.signal,
+                    ownedStop.signal,
+                    AbortSignal.timeout(options.requestTimeoutMs ?? 35000),
+                  ]),
+                ),
+              )
+            : inner!.request(command, signal),
         ['snapshot', 'url', 'title', 'wait'].includes(String(command.action)),
         command.action === 'launch' &&
           command.headless === true &&

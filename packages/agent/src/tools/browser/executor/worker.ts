@@ -4,9 +4,13 @@ import { start } from 'node:repl';
 import { PassThrough } from 'node:stream';
 import { stripVTControlCharacters } from 'node:util';
 
+import { scriptBrowser, scriptCells } from './script-browser';
+
+declare const __KITE_DESKTOP_BROWSER_SCRIPT_FIXTURE__: boolean;
+
 // This interpreter runs only inside the OS sandbox. REPL is a language facility,
 // not the security boundary. No host credential, endpoint or session token enters it.
-const send = (frame: object) => process.stdout.write(JSON.stringify(frame) + '\n');
+const send = (frame: object) => process.stdout.write(`${JSON.stringify(frame)}\n`);
 const diagnostics = new PassThrough();
 const interpreter = start({
   input: new PassThrough(),
@@ -121,16 +125,22 @@ function page(id: unknown) {
     handle[method] = (...args: unknown[]) => call(method, { page: id, args });
   return Object.freeze(handle);
 }
-interpreter.context.browser = Object.freeze({
-  call,
-  page,
-  async open(url: string) {
-    return page(await call('open', { url }));
-  },
-  pages() {
-    return call('pages');
-  },
-});
+const scripted =
+  typeof __KITE_DESKTOP_BROWSER_SCRIPT_FIXTURE__ !== 'undefined' &&
+  __KITE_DESKTOP_BROWSER_SCRIPT_FIXTURE__;
+const prepareScript = scripted ? scriptCells() : undefined;
+interpreter.context.browser = scripted
+  ? scriptBrowser(call)
+  : Object.freeze({
+      call,
+      page,
+      async open(url: string) {
+        return page(await call('open', { url }));
+      },
+      pages() {
+        return call('pages');
+      },
+    });
 interpreter.context.console = Object.freeze({
   log: (...values: unknown[]) => {
     const origin = evaluations.getStore();
@@ -167,8 +177,9 @@ lines.on('line', (line) => {
       batch = frame.batch;
       const origin: Evaluation = { id: batch, open: true };
       active = origin;
+      const code = prepareScript ? prepareScript(frame.code) : frame.code;
       evaluations.run(origin, () =>
-        interpreter.eval(frame.code + '\n', interpreter.context, 'computer-use', (error, value) => {
+        interpreter.eval(`${code}\n`, interpreter.context, 'computer-use', (error, value) => {
           if (!origin.open || active !== origin) return;
           // Unawaited effects cannot leak into the next batch.
           if (pending.size) error = Error('browser_executor_unawaited_calls');

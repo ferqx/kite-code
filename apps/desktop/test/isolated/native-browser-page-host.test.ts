@@ -1089,6 +1089,27 @@ test('typing paints only fresh focused coordinates after actual dispatch; absent
   expect(f.paints.at(-1).cursor).toBeNull();
 });
 
+test('document-bound inputs cannot land on a new navigation even with the same lease', async () => {
+  const f = await activeFixture();
+  const request = {
+    op: 'cdp',
+    leaseId: f.lease.leaseId,
+    method: 'Input.dispatchMouseEvent',
+    params: { type: 'mousePressed', x: 12, y: 18, button: 'left' },
+    expectedNavigation: 0,
+  };
+  f.host.navigate('page-a');
+  const failure = await f.host.request(request).then(
+    () => null,
+    (error: unknown) => serializeBrowserPageFailure(error, request),
+  );
+  expect(failure).toMatchObject({ op: 'cdp', method: request.method, kind: 'not_dispatched' });
+  expect(f.calls).toHaveLength(0);
+  expect(f.paints.at(-1)?.cursor).toBeNull();
+  await f.host.request({ ...request, expectedNavigation: 1 });
+  expect(f.calls).toEqual([{ method: request.method, params: request.params }]);
+});
+
 test('navigation during typing focus read refuses the input and late coordinates', async () => {
   const f = await activeFixture();
   let finish!: (point: { x: number; y: number }) => void;

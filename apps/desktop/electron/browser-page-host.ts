@@ -1104,7 +1104,7 @@ export class NativeBrowserPageHost {
       ],
       cancelGrant: ['requestId'],
       acquire: ['storeId', 'sessionId', 'executionId', 'browserId', 'grantId', 'grantExecutionId'],
-      cdp: ['leaseId', 'method', 'params', 'sessionId'],
+      cdp: ['leaseId', 'method', 'params', 'sessionId', 'expectedNavigation'],
       pageState: ['leaseId'],
       retainedPageState: ['storeId', 'sessionId', 'pageId', 'incarnation'],
       navigate: ['leaseId', 'url', 'expectedPage'],
@@ -1500,6 +1500,13 @@ export class NativeBrowserPageHost {
         read.finish();
       }
     }
+    // A semantic input may span several reads. Recheck its original document
+    // after asynchronous preflights and in the same turn as the actual dispatch.
+    if (
+      input.expectedNavigation !== undefined &&
+      input.expectedNavigation !== page.control.navigation
+    )
+      throw hostError('browser_page_observation_changed');
     const done = page.control.dispatch(lease, cursor, setup);
     try {
       if (

@@ -36,6 +36,24 @@
 
 截图没有可用结果时，模型可在原页面仍可用的情况下用快照核对文本与控件。尚未选择页面和标签 ID 失效各有对应说明，可重新列出标签后选择身份吻合的原页。保留截图和标签原错误码及先前的操作结果。清理未确认时仍须按原操作核实。[回执测试](../../../test/isolated/browser/result-explanation.test.ts)
 
+## 独立桌面制品的单工具脚本
+
+仅[桌面隔离验收](../../../../../apps/desktop/docs/browser.md#单工具脚本实机验证)使用这条路径。模型看到一个 `browser_execute`。普通 Native 仍按上表装配，观察代码不能输入。两种路径都沿用 `browser.execute` 版本 1 和原有执行记录。
+
+[隔离解释器](executor/script-browser.ts)只向脚本提供浏览器句柄。普通代码可跨调用保留变量。带顶层 `return`、重复声明或累计解析文本超过 65,536 个字符的代码在局部异步函数内运行，结果用 `return`、`console.log` 或 `finish` 显式交付。解释器在执行前解析，运行出错后不会自动重放。每批最多 32 个浏览器调用，代码和显式结束结果各限 16 KiB。已知表单可以用一段脚本查询并交还网页。
+
+```js
+const tab = await browser.open(url)
+await tab.getByRole('textbox', { name: '目的地' }).fill('杭州')
+await tab.getByRole('button', { name: '查询路线' }).click()
+const result = await tab.waitForText('查询成功', 5000)
+return await browser.finish({ result })
+```
+
+[宿主分派](script-api.ts)复用[结构化操作](structured.ts)的标签别名和精确选择。`browser.tabs.new(url)` 显式新建。`browser.tabs.list()` 与 `browser.pages()` 返回带身份的本地句柄，`browser.tabs.select(id)` 或原句柄的 `snapshot()` 重新绑定并观察原页。输入只发到当前控制页。重名、观察截断和失效引用都不能授权定位器输入。`getByRole` 按可访问角色和名称匹配，`allTextContents()` 按阅读顺序取文本，`innerText()` 要求唯一匹配。
+
+[执行入口](execute.ts)把每个实际操作写入原子工具记录。成功回给模型的文本包含值、是否交还以及可选的脚本输出，正式截图由 Core 在[结果格式化](../../runtime/model-results.ts)后追加已校验的引用，避免把内部操作明细随图片重复发往模型。失败会停止同一批的后续动作，已确认的步骤和未知结果继续可查。`finish` 在确认释放后结束当前代码环境，网页保持可用。没有显式结束时保留原任务清理和取消机制。见[接口回归](../../../test/isolated/browser/script-api.test.ts)。
+
 ## 内部代码环境与历史回执
 
 失败批次保留失败前已有的受限 console output 和原子 Tool 的准确执行身份／状态，模型可以区分已完成动作、失败动作及未执行部分；后续失败不撤销前面的效果。实际 executor 抛错／关闭也通过私有有限错误 carrier 保留原输出，只接受可信 carrier，不复制任意异常 message／cause 或仿造 output。已派发 native 失败保留安全 transport cause，并继续为 `outcome_unknown`，不能据停止代码环境推定网站效果已知。评价错误仍保原 evaluation 类别及反馈，界面与协议版本不变。[执行回归](../../../test/isolated/browser/execute.test.ts)、[executor](../../../test/isolated/browser/executor.test.ts)及[controller](../../../test/isolated/browser/controller.test.ts)核失败前输出进入下一 Model、一次原派发与私有异常负例。

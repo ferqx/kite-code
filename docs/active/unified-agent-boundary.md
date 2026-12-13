@@ -315,6 +315,8 @@ MCP 的完整 schema 编译及参数／结果校验继续由所属 Worker 负责
 
 对正常释放且显式选中的保留标签，Main 私有通道按准确 Store、Session、pageId、incarnation 读取当前网址与标题。此次读取无页面控制权，Service 只刷新该身份的候选描述，再以新核实的网址提交原 existing-only 准入。Main 继续在授权与取得租约时核对实际页面，随后执行新快照。授权期间再次变址时，只有配对的未派发回执和预约清理均已确认，才可按原身份重读并在确有变址时再准入一次。按网址普通打开和先前结果未知的恢复继续使用各自的原约束。
 
+[独立脚本验收制品](../../apps/desktop/docs/browser.md#单工具脚本实机验证)复用上述原子操作和租约。仅该制品在构建时同时选择单工具和隔离脚本句柄。[Service 驱动](../../apps/service/src/browser-script/page-driver.ts)直接使用 Main 私有页面通道，脚本不可传入调试命令、执行目标或页面代码。私有 `cdp` 请求可附带 `expectedNavigation`，[Main](../../apps/desktop/electron/browser-page-host.ts)在异步预检结束与实际派发之间核对导航代次。若前一部分输入已经派发，后续拒绝不能消除其效果未知状态。普通客户端继续沿原有驱动和工具目录执行。
+
 Native浏览器的navigate／url／title沿原transport改由Main-owned driver处理：真实WebContents是页面状态与导航权威，Service用原nativeResult互斥／inflight／取消和闭合六字段回执核对原lease、pageId、incarnation及navigation。Main只派发一次原始Page.navigate并等本次主框架真实就绪；原观察门禁仍拒跨文档，派发前拒绝与派发后unknown分别保存。Native capture metadata也共用Main事实，回调留在可信Host。现有Rust语义读取、独立浏览器、统一Browser API、Agent Loop和审批豁免保持；没有添加新的公开工具或提升协议版本。源合同、理由与实际资格归上述Browser／Service／Desktop owner。
 
 Native网页注释只在已解码、身份绑定的冻结帧上做本地历史上下文选择，不隐式handoff，不把静态ref当作当前Runtime事实或操作授权。私有草稿保存原prompt与有界annotation metadata，像素归原image owner；公开输入仍使用既有content＋images，由共享纯投影和Main原草稿proof／CAS核对，不新增Core或Tool协议。unknown保留原申请，确认只消费准确版本；临时图片身份冷重开不可复用。具体实现和限制归[Desktop owner](../../apps/desktop/docs/conversation.md#agent-浏览器观察与人工操作)。

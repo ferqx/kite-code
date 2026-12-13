@@ -10,6 +10,8 @@ Status: proposed
 
 ## Proposal
 
+2026-12-13 确认先在独立桌面制品验证自研网页驱动。复用既有隔离 JavaScript 环境和精确页面授权，以单个脚本入口组织动作，子操作仍分别校验和记录，模型只取显式结果与必要错误。参考 [Codex 的可见工具规划](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/core/src/tools/spec_plan.rs#L1067-L1090)与[嵌套调用取消](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/core/src/tools/code_mode/delegate.rs#L318-L352)。模型调用轮次、脚本批次和网页控制权分别结算。实际范围见[本轮实施方案](../../../../docs/plans/2026-10-28-browser-computer-use.md#2026-12-13-独立制品中的自研执行器)。[观察批次](../../implemented/architecture/2026-12-01-browser-observation-batches.md)中的输入限制仍适用于默认客户端。
+
 用户2026-10-28确认后续采用产品内置 `computer-use` 技能、一个统一受控执行入口、持续任务环境及页面句柄/Browser API。具体产品行为、阶段、owner与验收只在[实施方案](../../../../docs/plans/2026-10-28-browser-computer-use.md)完整维护；当前已在耐久工作树实现候选，完整实机资格未完成；准确实现与证据沿各 owner 核对，不作为完整交付证明。
 
 本决定部分替代[普通页租约提案](2026-10-27-native-page-control-lease.md)中以多个独立模型Tool为后续默认入口、以及不补代码执行能力的方向。旧提案的Main页面owner、准确授权、输入互斥、原Job/Runtime归属、撤权/交还与unknown约束仍适用。此前具体工具升级许可仅覆盖原清单，不自动扩成新协议或任意权限许可。
@@ -19,6 +21,9 @@ Status: proposed
 `agent-browser` 是内部可替换后端，第一阶段复用已有能力，不与技能接口绑定，也不因入口收敛立即删除独立浏览器兼容路径。实时控制、模型观察与用户注释分别调度，避免以持续截图维持控制展示。
 
 ## Alternatives considered
+
+- 将 Browser Use 1.0 整体嵌入会再引入 Python、另一套模型循环和浏览器级目标管理。Kite 已经有隔离执行、原页面归属和任务清理，因此选择由现有 Service 直接驱动受控标签。
+- 只合并工具名仍可能让每一步的完整页面随回执重新进入模型。脚本在本地筛选并显式交付结果，详细记录保留在原操作链中。
 
 1. 只增加技能、继续要求模型逐个调用原browser Tool：不能解决持续句柄、字段混淆与批次往返，未作为最终默认入口。
 2. 升级原8个Tool并增加6个常驻原子Tool：该具体清单曾获批准，可保留兼容价值；用户后续确认统一入口，因此不把增加模型工具数量作为交付目标。
@@ -36,6 +41,8 @@ Status: proposed
 
 
 ## Current implementation and limits
+
+本次只验证[独立制品](../../../../apps/desktop/docs/browser.md#单工具脚本实机验证)。保留原页面控制宿主使读取、用户干预和停止共享同一份控制权证明。模型主动读取的技能正文与脚本接口配套，避免单工具模式仍指向被隐藏的工具。正式默认切换仍在本提案范围内，尚未实施。
 
 2026-10-30用户补充Renderer热更新丢失快照及手动关闭后新页面已打开却不能读取的现场。当前将网页、展示附着、Caller、Run与观察分别核实：document持有展示revision，同Main的Caller共用单调generation；重附着只保存准确会话展示意图，重新走select取得事实。没有采用刷新／重开网页来恢复展示，因为那会丢失表单和阅读位置；没有清除Main旧revision门禁，因为迟到cleanup仍须拒绝。可信确认准确原页缺失并结算原意图后，只退役该被动候选；后续明确任务及URL可另开新身份，不在原失败批内自动重试。连接未知或地址／身份不符不能当作已确认缺页。新现场的原导航unknown不追认，新增有界启动原因只记录后续原失败能够证明的阶段，不补造丢失的历史cause。实际实现与修后资格归Desktop／Browser／Service owner，整体仍为proposed。
 
