@@ -1,6 +1,6 @@
 /** A local page with two distinct, observable same-document actions and no remote assets. */
 export const browserTaskPage = `<!doctype html>
-<meta charset="utf-8"><title>西湖漫步 · 杭州一日游路线</title>
+<meta charset="utf-8"><title>西湖漫步 · 杭州一日游路线与沿途景点开放时间</title>
 <link rel="icon" type="image/svg+xml" href="/icon.svg">
 <style>
 *{box-sizing:border-box}body{margin:0;color:#18382f;background:#f8f8f3;font:16px system-ui;min-height:200vh}

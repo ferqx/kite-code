@@ -245,11 +245,9 @@ export function BrowserTaskCard({
             </span>
             {!archived && <HugeiconsIcon icon={ArrowExpand01Icon} size={15} aria-hidden="true" />}
           </span>
-          <span className="browser-task-caption">
-            {caption && <bdi>{caption}</bdi>}
-            <span className="browser-task-status" aria-live="polite">
-              {operating ? 'Agent 正在操作' : statusText}
-            </span>
+          <span className="browser-task-caption">{caption && <bdi>{caption}</bdi>}</span>
+          <span className="browser-task-status" aria-live="polite">
+            {operating ? 'Agent 正在操作' : statusText}
           </span>
         </span>
       </NativeButton>

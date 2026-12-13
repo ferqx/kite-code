@@ -312,6 +312,7 @@ test('archived browser cards need a matching tool row and keep the real outcome 
       host.querySelector('.browser-task-heading svg')!.innerHTML,
     );
     expect(card.textContent).not.toContain('未保留网页预览');
+    expect(card.querySelector('.browser-task-caption')?.textContent).toBe('');
     expect(card.querySelector('.browser-task-status')?.textContent).toBe('未完成');
     expect(card.hasAttribute('aria-controls')).toBe(false);
     expect(card.querySelector('img')).toBeNull();

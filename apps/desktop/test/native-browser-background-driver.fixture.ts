@@ -99,8 +99,30 @@ try {
     );
   const card = page.locator('.browser-task-card:visible');
   const preview = card.locator('.browser-task-viewport img');
+  const checkDetails = async () => {
+    const details = await card.evaluate((node) => {
+      const screen = node.querySelector('.browser-task-screen')!.getBoundingClientRect();
+      const bar = node.querySelector('.browser-task-bar')!.getBoundingClientRect();
+      const status = node.querySelector('.browser-task-status')!.getBoundingClientRect();
+      const caption = node.querySelector('.browser-task-caption')!;
+      const middle = caption.getBoundingClientRect();
+      return {
+        top: bar.top - screen.top,
+        bottom: status.bottom - screen.bottom,
+        center: (middle.top + middle.bottom - screen.top - screen.bottom) / 2,
+        aligned: bar.left === middle.left && middle.left === status.left,
+        font: getComputedStyle(caption).fontSize,
+      };
+    });
+    assert.equal(details.top, 0);
+    assert.equal(details.bottom, 0);
+    assert.ok(Math.abs(details.center) < 0.5);
+    assert.ok(details.aligned);
+    assert.equal(details.font, '14px');
+  };
   const checkCardLayout = async (expected: 'running' | 'completed') => {
     await preview.evaluate((img) => (img as HTMLImageElement).decode());
+    await checkDetails();
     const layout = await card.evaluate((node) => {
       const viewport = node.querySelector('.browser-task-viewport')!.getBoundingClientRect();
       const screen = node.querySelector('.browser-task-screen')!.getBoundingClientRect();
@@ -263,6 +285,12 @@ try {
   assert.equal(initialLayout.width, 320);
   assert.equal(initialLayout.screenWidth, 160);
   assert.equal(initialLayout.height, 108);
+  const longTitle = await card.locator('.browser-task-caption bdi').evaluate((title) => ({
+    lines: title.clientHeight / parseFloat(getComputedStyle(title).lineHeight),
+    clamp: getComputedStyle(title).webkitLineClamp,
+    overflows: title.scrollHeight > title.clientHeight,
+  }));
+  assert.deepEqual(longTitle, { lines: 2, clamp: '2', overflows: true });
   await page.getByText('已使用浏览器', { exact: true }).waitFor();
   assert.equal(await dock.getAttribute('aria-expanded'), 'false');
   const initial = await watched.evaluate(({ samples }) => samples);
@@ -692,6 +720,7 @@ try {
   const lastPosition = await preview.boundingBox();
   const checkArchived = async (retained: boolean) => {
     await page.locator('.browser-task-card[data-archived="closed"]').waitFor();
+    await checkDetails();
     const bounds = await card.boundingBox();
     assert.equal(bounds?.width, initialLayout.width);
     assert.equal(bounds?.height, initialLayout.height);

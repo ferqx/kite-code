@@ -176,7 +176,7 @@ Main针对同选择刷新增设私有grantScope，只沿NativeCaller已保存且
 
 ## 统一浏览器入口候选2026-10-28
 
-[后台动作验收入口](../test/native-browser-background-runner.fixture.ts)是 Apple Silicon 的本机可选检查。安装锁定的 Electron、准备可执行的原生浏览器依赖并完成 Agent 构建后，在仓库根运行 `NODE_ENV=production bun apps/desktop/test/native-browser-background-runner.fixture.ts`。它使用隔离 Profile、固定回环模型和实际 Electron／Service。当前入口通过结构化导航取得[本地行程页](../test/native-browser-task-page.fixture.ts)上的元素，第一次点击展开路线。在 B 已选中且 A 原页隐藏后放行第二次点击，再由观察代码批次核对同一原页。[窗口驱动](../test/native-browser-background-driver.fixture.ts)核对默认收起、卡片间距和内容变化、实际指针位置、同页展开和人工输入、操作完成后的结果区域与站点图标像素。验收记录一次收藏效果、有序工具回执和原 Run 终态，切回时核对同一页面身份和唯一回复。证据为程序输出目录下的 `browser-background-evidence.json`。原两个代码工具回执的版本于 2026-11-21 在 `c7c9c4b2`、macOS 27.2.1／Electron 44.3.0 通过。
+[后台动作验收入口](../test/native-browser-background-runner.fixture.ts)是 Apple Silicon 的本机可选检查。安装锁定的 Electron、准备可执行的原生浏览器依赖并完成 Agent 构建后，在仓库根运行 `NODE_ENV=production bun apps/desktop/test/native-browser-background-runner.fixture.ts`。它使用隔离 Profile、固定回环模型和实际 Electron／Service。当前入口通过结构化导航取得[本地行程页](../test/native-browser-task-page.fixture.ts)上的元素，第一次点击展开路线。在 B 已选中且 A 原页隐藏后放行第二次点击，再由观察代码批次核对同一原页。[窗口驱动](../test/native-browser-background-driver.fixture.ts)核对默认收起、卡片间距、标题与状态对齐、长描述的两行截断、实际指针位置、同页展开和人工输入、操作完成后的结果区域与站点图标像素。验收记录一次收藏效果、有序工具回执和原 Run 终态，切回时核对同一页面身份和唯一回复。证据为程序输出目录下的 `browser-background-evidence.json`。原两个代码工具回执的版本于 2026-11-21 在 `c7c9c4b2`、macOS 27.2.1／Electron 44.3.0 通过。
 
 2026-12-01，macOS arm64 的隔离 Native 制品在 `612daee36` 加本轮实现上使用回环网页和受控模型对照。四页逐步观察收到 9 次业务模型请求，同页结构化导航、代码批次和结构化复查收到 4 次，均计入最终回复请求。第三页出现登录提示的批次交付了前两张截图，原页复查成功，第四页零导航。实窗观察到三组页面按序切换且最终回复各一次。关闭重开后历史可见，模型请求和网页访问均未增加。同次后台动作验收核 A 原页隐藏期间效果一次、三个工具回执依序成功，以及切回 A 后原页面和文档身份一致。工作流的四图顺序和代码输入拒绝由[真实隔离执行器回归](../../../packages/agent/test/isolated/browser/execute.test.ts)复验。
 
