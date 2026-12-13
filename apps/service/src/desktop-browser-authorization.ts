@@ -1099,6 +1099,7 @@ export function createDesktopBrowserAuthorization(options: {
                 storeId: saved.storeId,
                 sessionId: saved.sessionId,
                 executionId: saved.executionId,
+                taskRunId: own.taskRunId,
                 browserId: saved.key,
                 url: saved.url,
                 ...(saved.newPage ? { newPage: true } : {}),

@@ -12,6 +12,7 @@ import { browserTypingCursorScript } from '../browser-typing-cursor';
 import { addNativeWindowView } from '../native-overlay-layer';
 import { isSiteIconPixels, readVisitedIcon, sourceIconOrigin } from '../visited-site-icons';
 import type { createPageContext } from './create-page-context';
+import { createPageMedia } from './page-media';
 import type { registerPages } from './register-pages';
 import { type BrowserTab, httpUrl, popupTarget } from './shared';
 
@@ -91,6 +92,12 @@ export function createTabFactory(
     };
     tabs.set(id, tab);
     const contents = view.webContents;
+    const preview = createPageMedia(
+      tab,
+      () => !pageContext.disposed && tabs.get(id) === tab && !contents.isDestroyed(),
+      () => publish(tab),
+    );
+    tab.readTaskFrame = preview.read;
     contents.on('did-start-navigation', (_event, url, inPlace, mainFrame) => {
       if (!mainFrame || inPlace) return;
       resetPopup(tab);
@@ -110,6 +117,7 @@ export function createTabFactory(
       tab.state = {
         ...tab.state,
         loading: true,
+        siteIconPixels: undefined,
         error: undefined,
         failure: undefined,
         display: 'loading',
@@ -152,7 +160,10 @@ export function createTabFactory(
         /^https?:/.test(contents.getURL())
       );
     };
-    tab.disposeDocument = () => documentReady.dispose();
+    tab.disposeDocument = () => {
+      preview.dispose();
+      documentReady.dispose();
+    };
     contents.on('did-start-navigation', (_event, url, inPlace, mainFrame) => {
       if (mainFrame && !inPlace) {
         committedFrame = undefined;
@@ -254,7 +265,10 @@ export function createTabFactory(
     contents.on('destroyed', () => documentReady.dispose());
     if (automation && tab.scope) {
       const navigation = createBrowserNavigation();
+      let pointerTimer: ReturnType<typeof setTimeout> | undefined;
       tab.disposeDocument = () => {
+        clearTimeout(pointerTimer);
+        preview.dispose();
         documentReady.dispose();
         navigation.dispose();
       };
@@ -297,9 +311,12 @@ export function createTabFactory(
         void (async () => {
           while (dirty && !contents.isDestroyed()) {
             dirty = false;
+            const current = pointerTimer ? decoration : { ...decoration, cursor: null };
+            if (current.cursor) preview.paintingPointer(true);
             await contents.executeJavaScriptInIsolatedWorld(1004, [
-              { code: browserDecorationScript(decorationId, decoration) },
+              { code: browserDecorationScript(decorationId, current) },
             ]);
+            if (!current.cursor) preview.paintingPointer(false);
           }
         })()
           .catch(() => {})
@@ -629,6 +646,17 @@ export function createTabFactory(
           return () => contents.debugger.off('message', event);
         },
         decorate(value) {
+          // Only show a gesture that actually happened on this visible surface.
+          // Reopening a tab must not replay the last click from the background.
+          if (!value.visible || !value.agent || value.cursor !== decoration.cursor) {
+            clearTimeout(pointerTimer);
+            pointerTimer = undefined;
+            if (value.visible && value.agent && value.cursor && value.cursor !== decoration.cursor)
+              pointerTimer = setTimeout(() => {
+                pointerTimer = undefined;
+                paint();
+              }, 320);
+          }
           decoration = value;
           paint();
         },
@@ -636,6 +664,7 @@ export function createTabFactory(
           documentReady.check();
           navigation.check();
           publish(tab);
+          preview.changed(decoration);
         },
         async capture() {
           const image = await contents.capturePage();
@@ -868,7 +897,12 @@ export function createTabFactory(
     });
     const location = () => {
       const url = contents.getURL();
-      if (httpUrl(url)) tab.state = { ...tab.state, url: url.slice(0, 8192) };
+      if (httpUrl(url))
+        tab.state = {
+          ...tab.state,
+          url: url.slice(0, 8192),
+          title: tab.state.url ? tab.state.title : new URL(url).hostname,
+        };
       publish(tab);
     };
     contents.on('did-navigate', location);

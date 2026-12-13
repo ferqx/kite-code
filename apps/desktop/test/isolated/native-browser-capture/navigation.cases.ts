@@ -555,13 +555,13 @@ export function registerNavigationTests() {
     }
   }, 15000);
 
-  test('a drawable real document cannot authorize human input when its Agent input shield is absent', async () => {
+  test('a drawable agent page accepts input and an unresolved handoff still blocks it', async () => {
     const f = fixture();
     try {
       f.present(bounds);
       await turn();
       expect(f.pageState().display).toBe('ready');
-      expect(f.view.visible).toBe(false);
+      expect(f.view.visible).toBe(true);
       expect(f.page.captureMeta()).toEqual({ metadata: null, navigation: 0 });
       expect(f.armed).toEqual([]);
       f.state.phase = 'acquiring';
@@ -570,6 +570,10 @@ export function registerNavigationTests() {
       f.present(bounds);
       const shield = views.at(-1)!;
       expect(f.aboveRoot()).toBe(true);
+      expect(shield.visible).toBe(false);
+      expect(f.view.visible).toBe(true);
+      f.state.phase = 'revoking';
+      f.present(bounds);
       expect(shield.visible).toBe(true);
       expect(shield.bounds).toEqual(f.view.bounds);
       expect(f.window.contentView.children.at(-1)).toBe(shield as unknown as Electron.View);

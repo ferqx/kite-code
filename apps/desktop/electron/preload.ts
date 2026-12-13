@@ -29,6 +29,7 @@ import {
   isNativeBrowserMenuAction,
   isNativeBrowserRestoreResult,
   isNativeBrowserState,
+  isNativeBrowserTaskFrame,
   type NativeBrowserBridge,
   type NativeBrowserReply,
   type NativeBrowserSuggestionsRequest,
@@ -40,6 +41,7 @@ import {
   nativeBrowserMenuChannel,
   nativeBrowserPresentationChannel,
   nativeBrowserSuggestionsChannel,
+  nativeBrowserTaskFrameChannel,
 } from '../src/native-browser-bridge';
 import {
   nativeDraftFlushChannel,
@@ -337,6 +339,11 @@ const bridge: NativeBridge &
     const history: unknown = await ipcRenderer.invoke(nativeBrowserHistoryChannel);
     if (!isNativeBrowserHistory(history)) throw Error('invalid_browser_history');
     return history;
+  },
+  async browserTaskFrame(request) {
+    const frame: unknown = await ipcRenderer.invoke(nativeBrowserTaskFrameChannel, request);
+    if (frame === null || isNativeBrowserTaskFrame(frame)) return frame;
+    throw Error('invalid_browser_task_frame');
   },
   async browserRequest(input) {
     const reply = (await ipcRenderer.invoke(nativeBrowserChannel, input)) as NativeBrowserReply;

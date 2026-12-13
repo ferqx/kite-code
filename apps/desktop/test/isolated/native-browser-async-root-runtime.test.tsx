@@ -20,11 +20,13 @@ import { NativeBrowserPageHost } from '../../electron/browser-page-host';
 import { callerMetadata, NativeCallerJournal } from '../../electron/caller-journal';
 import { NativeExtensions } from '../../electron/extensions';
 import { decodeNativeRequest } from '../../electron/native-ipc';
+import {
+  type AgentBrowserObservation,
+  AgentBrowserObserver,
+} from '../../src/agent-browser-observer';
 import type { NativeExtensionScope } from '../../src/extensions-bridge';
 import type { NativeBridge, NativeRequest } from '../../src/native-bridge';
 import {
-  type NativeBrowserMenuAction,
-  type NativeBrowserMenuRequest,
   type NativeBrowserRequest,
   type NativeBrowserState,
   nativeBrowserChannel,
@@ -260,12 +262,17 @@ class FakeContents extends EventEmitter {
     this.emit('did-stop-loading');
   }
   async executeJavaScriptInIsolatedWorld(_world: number, scripts: { code: string }[]) {
+    let result: unknown;
     for (const script of scripts)
-      runInNewContext(script.code, {
+      result = await runInNewContext(script.code, {
+        location: new URL(this.url || 'about:blank'),
+        URL,
+        Image: this.page.window.Image,
         document: this.page.window.document,
         innerWidth: this.viewport.width,
         innerHeight: this.viewport.height,
       });
+    return result;
   }
   close() {
     if (this.destroyed) return;
@@ -848,19 +855,9 @@ for (const mode of [
         );
       return value;
     }
-    let nativeMenu: NativeBrowserMenuRequest | undefined,
-      chooseMenu!: (action: NativeBrowserMenuAction | null) => void;
+    let observer: AgentBrowserObserver | undefined;
     const bridge = {
       ...control.bridge,
-      showBrowserMenu(input: NativeBrowserMenuRequest) {
-        nativeMenu = input;
-        return new Promise<NativeBrowserMenuAction | null>((resolve) => {
-          chooseMenu = resolve;
-        });
-      },
-      cancelBrowserMenu() {
-        chooseMenu?.(null);
-      },
       browserRequest,
       restoreBrowser: (scope: unknown) => browserRequest({ action: 'restore', scope }),
       watchBrowser(listener: (state: NativeBrowserState) => void) {
@@ -1046,32 +1043,48 @@ for (const mode of [
       await until(() => host.state(pageId)?.phase === 'armed');
       const originalPageId = pageId,
         originalIncarnation = host.state(pageId)?.incarnation;
-      await runtime.submitCommand({
-        expectedStoreId: storeId,
-        sessionId: 'a',
-        subjectId: 'owner',
-        commandId: 'root-model-task',
-        request: {
-          kind: 'run.start',
-          content:
-            'Use the granted page; ask human; continue unrelated work; reobserve before one click.',
-        },
+      await act(async () => {
+        await runtime.submitCommand({
+          expectedStoreId: storeId,
+          sessionId: 'a',
+          subjectId: 'owner',
+          commandId: 'root-model-task',
+          request: {
+            kind: 'run.start',
+            content:
+              'Use the granted page; ask human; continue unrelated work; reobserve before one click.',
+          },
+        });
       });
       await until(() => requests.length === 3 && controller.view('a')?.state === 'agent');
       await flush(() => control.publish());
-      await until(() => !!button('浏览器控制'));
-      await until(() => !!button('指向注释'));
-      const beforeNotes = calls.filter((call) => call.method === 'extensions.open').length;
-      const beforeCapture = captureProofs.length;
-      await flush(() => button('指向注释')!.click());
-      expect(
-        dom.window.document.querySelector('.native-browser-annotations')?.parentElement?.className,
-      ).toBe('native-browser-surface');
-      await until(
-        () =>
-          captureProofs.length > beforeCapture &&
-          !!dom.window.document.querySelector('section[aria-label="冻结快照注释"] img'),
+      expect(button('浏览器控制')).toBeUndefined();
+      expect(button('指向注释')).toBeUndefined();
+      expect(calls.some((call) => call.method === 'extensions.open')).toBe(false);
+      expect(posted).toHaveLength(0);
+      // Exercise the existing extension independently of the retired toolbar.
+      let observation: AgentBrowserObservation | undefined;
+      observer = new AgentBrowserObserver(
+        bridge,
+        scope!,
+        (value) => {
+          observation = value;
+        },
+        true,
       );
+      observer.start(true);
+      await until(() => !!observation?.fresh && observation.view?.state === 'agent');
+      const beforeCapture = captureProofs.length;
+      const target = controller.view('a')!;
+      await act(async () => {
+        expect(
+          await observer!.invoke('capture', {
+            browserId: target.browserId,
+            generation: target.generation,
+          }),
+        ).toBe(true);
+      });
+      await until(() => captureProofs.length > beforeCapture && !!controller.view('a')?.frame);
       const captured = controller.view('a')!.frame!;
       expect(captureProofs.at(-1)).toMatchObject({
         sha256: createHash('sha256').update(Buffer.from(captured.data, 'base64')).digest('hex'),
@@ -1080,27 +1093,12 @@ for (const mode of [
         imageWidth: captured.width,
         imageHeight: captured.height,
       });
-      await flush(() => button('返回网页')!.click());
-      expect(calls.filter((call) => call.method === 'extensions.open')).toHaveLength(beforeNotes);
       expect(posted.map((request) => request.actionId)).toEqual(['browser.capture']);
       const originalBrowser = controller.view('a')!;
       allowAsk();
       await until(() => unrelated && requests.length === 3);
       await flush(() => control.publish());
-      const openReadyMenu = async () => {
-        const end = Date.now() + 5000;
-        for (;;) {
-          await flush(() => button('浏览器控制')!.click());
-          if (nativeMenu?.items.some((item) => item.action === 'handoff' && item.enabled)) return;
-          await flush(() => chooseMenu?.(null));
-          if (Date.now() > end)
-            throw Error(`root_native_menu_not_ready:${JSON.stringify(nativeMenu)}`);
-        }
-      };
-      await openReadyMenu();
-      expect(nativeMenu!.items.some((item) => /resume|human|continue/.test(item.action))).toBe(
-        false,
-      );
+      await until(() => !!observation?.fresh && !observation.pending);
       const late = {
         method: 'extensions.invoke',
         generation: 1,
@@ -1113,7 +1111,13 @@ for (const mode of [
       } as NativeRequest;
       const beforeReplies = actionReplies.length;
       await flush(() => {
-        chooseMenu('handoff');
+        queueMicrotask(
+          () =>
+            void observer!.invoke('handoff', {
+              browserId: originalBrowser.browserId,
+              generation: originalBrowser.generation,
+            }),
+        );
         if (mode === 'pre-post-immediate-switch-to-b') button('Session B')!.click();
       });
       if (mode === 'pre-post-immediate-switch-to-b') {
@@ -1145,32 +1149,38 @@ for (const mode of [
         }
         if (replyHeld) await flush(() => releaseReply());
       }
+      observer.stop();
       const selectedBCount = selections.length;
-      const readB = await bridge.request({ method: 'state', generation: scope!.generation });
-      expect(readB && 'selection' in readB && readB.selection?.session.id).toBe('b');
-      await expect(bridge.request(late)).rejects.toThrow('extensions_observation_unavailable');
+      await act(async () => {
+        const readB = await bridge.request({ method: 'state', generation: scope!.generation });
+        expect(readB && 'selection' in readB && readB.selection?.session.id).toBe('b');
+        await expect(bridge.request(late)).rejects.toThrow('extensions_observation_unavailable');
+      });
       expect(scope?.sessionId).toBe('b');
       expect(page.visible).toBe(false);
       expect(pageClicks).toBe(0);
-      const initialJob = (await store.listExecutions('a')).find(
+      const initialJob = (await act(() => store.listExecutions('a'))).find(
         (row) => row.definitionId === 'browser.open',
       )!;
       expect(initialJob).toBeTruthy();
       if (mode === 'cancel-late') {
-        await runtime.cancelRun({
-          expectedStoreId: storeId,
-          sessionId: 'a',
-          subjectId: 'owner',
-          commandId: 'cancel-root',
-          runId: initialJob.runId!,
+        await act(async () => {
+          await runtime.cancelRun({
+            expectedStoreId: storeId,
+            sessionId: 'a',
+            subjectId: 'owner',
+            commandId: 'cancel-root',
+            runId: initialJob.runId!,
+          });
         });
       }
       finishWork();
       await until(async () => !(await runtime.getRun(initialJob.runId!))?.isActive);
-      expect((await runtime.getRun(initialJob.runId!))?.status).toBe(
+      expect((await act(() => runtime.getRun(initialJob.runId!)))?.status).toBe(
         mode === 'cancel-late' ? 'cancelled' : 'completed',
       );
-      const close = (await store.listExecutions('a')).find(
+      const settled = await act(() => store.listExecutions('a'));
+      const close = settled.find(
         (row) => row.definitionId === 'browser.close' && row.runId === initialJob.runId,
       );
       if (mode === 'pre-post-immediate-switch-to-b') expect(close?.status).toBe('succeeded');
@@ -1186,11 +1196,7 @@ for (const mode of [
       expect(serverStopped).toBe(1);
       expect(page.webContents.destroyed).toBe(false);
       expect(selections).toHaveLength(selectedBCount);
-      expect(
-        (await store.listExecutions('a')).filter(
-          (row) => row.definitionId === 'browser.request_human',
-        ),
-      ).toHaveLength(0);
+      expect(settled.filter((row) => row.definitionId === 'browser.request_human')).toHaveLength(0);
       expect(
         posted.filter((request) => /resume|respond_human/.test(request.actionId)),
       ).toHaveLength(0);
@@ -1213,28 +1219,30 @@ for (const mode of [
         expect(stale.outcome).not.toBe('succeeded');
         expect(nativeActions.filter((action) => action === 'click')).toHaveLength(oldClicks);
         // A separate human message creates a new Run and a fresh lease on the same page.
-        await browserRequest({ action: 'grant', id: pageId });
         const beforeFreshRun = nativeActions.length;
-        modelPhase = 1;
-        phaseTurn = 0;
-        const next = await runtime.submitCommand({
-          expectedStoreId: storeId,
-          sessionId: 'a',
-          subjectId: 'owner',
-          commandId: 'root-new-message',
-          request: {
-            kind: 'run.start',
-            content: 'The manual step is complete. Observe the current page and click once.',
-          },
+        await act(async () => {
+          await browserRequest({ action: 'grant', id: pageId });
+          modelPhase = 1;
+          phaseTurn = 0;
+          const next = await runtime.submitCommand({
+            expectedStoreId: storeId,
+            sessionId: 'a',
+            subjectId: 'owner',
+            commandId: 'root-new-message',
+            request: {
+              kind: 'run.start',
+              content: 'The manual step is complete. Observe the current page and click once.',
+            },
+          });
+          await runtime.waitForCommand(next.id, { timeoutMs: 5000 });
         });
-        await runtime.waitForCommand(next.id, { timeoutMs: 5000 });
         await until(
           async () =>
             (await store.listExecutions('a')).filter(
               (row) => row.definitionId === 'browser.session',
             ).length === 2 && (await runtime.getView('a')).runs.every((run) => !run.isActive),
         );
-        const opens = (await store.listExecutions('a')).filter(
+        const opens = (await act(() => store.listExecutions('a'))).filter(
           (row) => row.definitionId === 'browser.open',
         );
         expect(opens).toHaveLength(2);
@@ -1254,9 +1262,11 @@ for (const mode of [
         expect(daemonCreated).toBe(2);
         expect(daemonClosed).toBe(2);
         expect(serverStopped).toBe(2);
-        expect((await runtime.getView('a')).runs.every((run) => !run.isActive)).toBe(true);
+        expect((await act(() => runtime.getView('a'))).runs.every((run) => !run.isActive)).toBe(
+          true,
+        );
         expect(
-          (await store.listMessages('a')).some((message) =>
+          (await act(() => store.listMessages('a'))).some((message) =>
             JSON.stringify(message.content).includes('ROOT_ASYNC_DONE'),
           ),
         ).toBe(true);
@@ -1295,6 +1305,7 @@ for (const mode of [
       finishWork();
       releaseReply();
       releaseStateRead();
+      observer?.stop();
       clearInterval(changes);
       await flush(() => root.unmount());
       main.release();

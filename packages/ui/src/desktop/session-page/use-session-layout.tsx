@@ -86,7 +86,7 @@ export function useSessionLayout({
   const hasOpenTool = changesDocked || trajectoryDocked;
   // Keep existing tab readers mounted while hidden. An empty browser beside an
   // open tool joins the group on first open with its visible size constraints.
-  const retainTabsPane = !hasOpenTool || tabModel.tabs.length > 0;
+  const retainTabsPane = !hasOpenTool || (tabModel.mountedTabs ?? tabModel.tabs).length > 0;
   const dockOrder = [...dockLayers];
   if (!tabsDocked && retainTabsPane) dockOrder.push('tabs');
   if (retainTrajectory && !trajectoryDocked) dockOrder.push('trajectory');

@@ -972,3 +972,41 @@ test('new grants reject legacy IDs and future timestamps before allocating or re
     f.dispose();
   }
 });
+
+test('a task label is bound by the original Service proposal, appears on attachment, and survives release without authority', async () => {
+  const f = fixture();
+  try {
+    f.add('original');
+    for (const taskRunId of ['', null, 20, 'x'.repeat(129)]) {
+      await expect(f.prepare(createBrowserGrantRequestId(), 'open', { taskRunId })).rejects.toThrow(
+        'page_request_invalid',
+      );
+    }
+    const token = createBrowserGrantRequestId();
+    const grant = await f.prepare(token, 'open', { taskRunId: 'run' });
+    await expect(f.prepare(token, 'open', { taskRunId: 'other' })).rejects.toThrow(
+      'grant_intent_conflict',
+    );
+    expect(f.host.state('original')?.task).toBeUndefined();
+    await f.commitAuthorized(grant.requestId);
+    expect(f.host.state('original')?.task).toBeUndefined();
+    const { leaseId } = (await f.acquire(grant.requestId)) as { leaseId: string };
+    expect(f.host.state('original')?.task).toEqual({ runId: 'run', sequence: 1 });
+    await f.host.request({ op: 'confirm', leaseId });
+    await f.host.request({ op: 'revoke', leaseId });
+    await f.host.request({ op: 'release', leaseId, channelRevoked: true });
+    expect(f.host.state('original')).toMatchObject({
+      phase: 'human',
+      task: { runId: 'run', sequence: 1 },
+    });
+    expect(f.host.state('original')?.browserId).toBeUndefined();
+    await expect(
+      f.host.request({ op: 'cdp', leaseId, method: 'Page.getFrameTree', params: {} }),
+    ).rejects.toThrow();
+    f.pages.get('original')!.remove();
+    f.add('original');
+    expect(f.host.state('original')?.task).toBeUndefined();
+  } finally {
+    f.dispose();
+  }
+});

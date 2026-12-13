@@ -186,6 +186,8 @@ HTTP `SteerCommandRequest` 的可选 `queuedInputCommandId` 原样进入 Core �
 
 ## 受管 Browser 默认装配
 
+[桌面浏览器授权](src/desktop-browser-authorization.ts)在发给 Main 的私有 `prepareGrant` 中携带从原执行归属核实的 `taskRunId`。嵌套的浏览器 Job 也沿父执行链确定原 Run。该字段仅供[桌面会话卡片](../desktop/docs/browser.md#后台网页与会话卡片)关联实际绑定的标签，不改变原页面权限、执行准入、公共工具或协议版本。[授权回归](test/isolated/desktop-browser-authorization.test.ts)核对原申请。
+
 [Browser 装配](src/browser-configuration.ts)把固定 `agent-browser@0.39.4` 接入原 `builtin.browser` Extension。Native 新 Run 按实际页面宿主可用性准入结构化模型工具和内置技能。`browser_observe_pages` 随结构化目录准入，导航沿原页面授权，执行无需代码 worker。worker 和 guardian 资产齐备时，模型目录也提供仅用于导航和观察的 `browser_execute`。恢复旧 Run 与继承父 Run 能力时，以原封存或继承的工具目录决定是否准入新工具。原子派发身份留在工具宿主，沿准确页面授权、租约及取消路径执行。模型入口和预算见 [Browser owner](../../packages/agent/src/tools/browser/README.md#模型入口)。
 
 显式重选已知保留标签时，Service 经 [Main 私有通道](src/desktop-browser.ts)按原 Store、Session、pageId 和 incarnation 读取当前网址，再以同一身份与已核实网址进入原发放流程。原页缺失仍沿既有缺失回执处理。已派发结果未知的恢复候选沿原专用观察门禁。
@@ -1307,7 +1309,7 @@ Service遇准确Host的未派发闭页／stale事件失败只进入待核销毁�
 
 私有Main→Service成功HTTP响应按完整JSON信封的UTF-8字节限额流式读取：`Accessibility.getFullAXTree`最多2MiB，其他方法512KiB，截图6MiB；超限取消响应body且不重试。Main自产限额失败保留准确请求的read_failed／effect_unknown及op、lease、method证明；收到未认证的限额文字或丢失响应，不能补造未派发或读取失败事实。原始AX限额与最后语义快照／模型输出限额独立；真实HTTPS失败及修后资格归[Desktop owner](../desktop/docs/browser.md#统一浏览器入口候选2026-10-28)。
 
-[Native共享页面transport](src/desktop-browser.ts)通过paired启动的私有stdin获得Main loopback端点和临时认证，不向renderer或Tool暴露。Store取自Runtime保存的准确Job Execution，再由Main与准确页面的Store/Session校验；Job只监督自己的daemon/provider，Main继续拥有原WebContentsView。释放控制须等待通道撤销、在途排空、daemon整树停止与Main detach，unknown不宣称释放成功。新用户消息在新Run建立新租约与引用，不延长旧租约期限。Service此处维护通道与来源合同；普通页面UI、实体人工输入互斥、真实模型和最终Native资格归[Desktop owner](../desktop/docs/browser.md#统一浏览器入口候选2026-10-28)，设计理由归[租约提案](../../.agents/notes/proposed/architecture/2026-10-27-native-page-control-lease.md)。
+[Native共享页面transport](src/desktop-browser.ts)通过paired启动的私有stdin获得Main loopback端点和临时认证，不向renderer或Tool暴露。Store取自Runtime保存的准确Job Execution，再由Main与准确页面的Store/Session校验；Job只监督自己的daemon/provider，Main继续拥有原WebContentsView。释放控制须等待通道撤销、在途排空、daemon整树停止与Main detach，unknown不宣称释放成功。新用户消息在新Run建立新租约与引用，不延长旧租约期限。Service此处维护通道与来源合同；普通页面 UI、交还期间的输入保护、真实模型和最终 Native 资格归[Desktop owner](../desktop/docs/browser.md#统一浏览器入口候选2026-10-28)，设计理由归[租约提案](../../.agents/notes/proposed/architecture/2026-10-27-native-page-control-lease.md)。
 
 CDP请求沿准确attachment的pollStop信号等待；原Native请求期限或取消关闭transport并中止该代在途／排队请求，不额外叠加短HTTP超时。缺owner信号时派发前拒绝，普通管理RPC仍为原10秒短界。此区别避免已派发导航在原期限前被私有桥切断；未知网页效果与未确认清理仍保留，HTTP中止或debugger分离不构成成功证明。[真实loopback回归](test/isolated/desktop-browser-transport.test.ts)核跨10秒一次回复、管理短界、取消后零迟到派发以及认证／响应字节限制；五项36断言通过，另有原共享transport十四项181断言通过，不能代替修后真实模型后台流程。
 

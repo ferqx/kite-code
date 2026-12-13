@@ -473,7 +473,7 @@ export function registerCaptureTests() {
     }
   });
 
-  test('a resized viewport invalidates published proof while movement preserves it and shield loss still hides', async () => {
+  test('a resized viewport invalidates published proof while movement preserves it and an unresolved handoff still fails closed', async () => {
     const f = fixture();
     try {
       f.state.phase = 'acquiring';
@@ -487,6 +487,9 @@ export function registerCaptureTests() {
       await f.show({ x: 30, y: 40, width: 800, height: 601, radius: 8 });
       expect(f.page.captureMeta()).toEqual({ metadata: null, navigation: 0 });
       views.at(-1)!.webContents.destroyed = true;
+      f.window.emit('resize');
+      expect(f.view.getVisible()).toBe(true);
+      f.state.phase = 'unknown';
       f.window.emit('resize');
       expect(f.view.getVisible()).toBe(false);
       expect(views.at(-1)!.getVisible()).toBe(false);
@@ -989,8 +992,8 @@ export function registerCaptureTests() {
         y: 60,
         details: ['Preserved manual reason', 'Preserved error detail'],
         items: [
-          { action: 'handoff', enabled: true },
-          { action: 'close', enabled: false },
+          { action: 'back', enabled: true },
+          { action: 'forward', enabled: false },
         ],
       };
       const original = f.view.getBounds(),
@@ -999,22 +1002,22 @@ export function registerCaptureTests() {
       expect(popupTemplate.map((row) => row.label).filter(Boolean)).toEqual([
         'Preserved manual reason',
         'Preserved error detail',
-        '暂停并接管',
-        '停止浏览器任务',
+        '后退',
+        '前进',
       ]);
       expect(f.view.getVisible()).toBe(true);
       expect(f.view.getBounds()).toEqual(original);
       expect(f.contents.captureCalls).toBe(captures);
-      popupTemplate.find((row) => row.label === '暂停并接管')!.click!(
+      popupTemplate.find((row) => row.label === '后退')!.click!(
         {} as Electron.MenuItem,
         f.window,
         {} as Electron.KeyboardEvent,
       );
       popupOptions!.callback!();
-      expect(await response).toBe('handoff');
+      expect(await response).toBe('back');
       const old = f.menu({ ...request, requestId: 'menu-old' });
       f.scope.viewSelection++;
-      popupTemplate.find((row) => row.label === '暂停并接管')!.click!(
+      popupTemplate.find((row) => row.label === '后退')!.click!(
         {} as Electron.MenuItem,
         f.window,
         {} as Electron.KeyboardEvent,
@@ -1049,7 +1052,7 @@ export function registerCaptureTests() {
         x: 850,
         y: 60,
         details: [],
-        items: [{ action: 'close', enabled: true }],
+        items: [{ action: 'forward', enabled: true }],
       };
       const response = f.menu(request);
       let settled = false;
@@ -1084,7 +1087,7 @@ export function registerCaptureTests() {
       expect(nextSettled).toBe(false);
       popupTemplate[0]!.click!({} as Electron.MenuItem, f.window, {} as Electron.KeyboardEvent);
       popupOptions!.callback!();
-      expect(await next).toBe('close');
+      expect(await next).toBe('forward');
       expect(f.view.getVisible()).toBe(true);
     } finally {
       popup.deferClose = false;
@@ -1107,7 +1110,7 @@ export function registerCaptureTests() {
         x: 850,
         y: 60,
         details: [],
-        items: [{ action: 'close', enabled: true }],
+        items: [{ action: 'forward', enabled: true }],
       };
       const input = (type: string, target = f.owner, key = 'Escape') => {
         let prevented = false;

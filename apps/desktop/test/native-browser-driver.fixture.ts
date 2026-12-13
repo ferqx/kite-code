@@ -655,12 +655,29 @@ try {
       },
       { id: first.id, selector },
     );
+  phase = 'native-tab-favicons';
+  const expectTabIcon = (red: number) =>
+    page.waitForFunction(
+      (value) => {
+        const canvas = document.querySelector<HTMLCanvasElement>(
+          '[role="tab"][data-state="active"] .session-tab-site-icon canvas',
+        );
+        return canvas?.getContext('2d')?.getImageData(8, 8, 1, 1).data[0] === value;
+      },
+      red,
+      { timeout: 4000 },
+    );
+  await expectTabIcon(0x22);
   await clickGuest('#next');
   await rail.getByRole('tab', { name: 'Page Two', exact: true }).waitFor();
+  await expectTabIcon(0xcc);
   await rail.getByRole('button', { name: '后退', exact: true }).click();
   await rail.getByRole('tab', { name: 'Page One', exact: true }).waitFor();
+  await expectTabIcon(0x22);
   await rail.getByRole('button', { name: '前进', exact: true }).click();
   await rail.getByRole('tab', { name: 'Page Two', exact: true }).waitFor();
+  await expectTabIcon(0xcc);
+  phase = 'native-history-reload';
   const beforeReload = await electron.evaluate(
     () => globalThis.browserTabsHostFixture.hits['/two']!,
   );

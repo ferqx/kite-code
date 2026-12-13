@@ -126,6 +126,8 @@ type Page = {
   pressed?: { x: number; y: number; lease: BrowserControlLease; navigation: number };
   pointerBusy?: boolean;
   acquiredBefore?: true;
+  /** Last task to have actually acquired this exact page. Carries no control authority. */
+  task?: { runId: string; sequence: number };
 };
 export interface BrowserGrantScope extends BrowserPageScope {
   generation: number;
@@ -143,6 +145,7 @@ type Grant = {
   storeId: string;
   sessionId: string;
   executionId: string;
+  taskRunId?: string;
   browserId: string;
   url: string;
   requireExisting?: true;
@@ -225,6 +228,7 @@ function sameUrl(left: unknown, right: string) {
 }
 /** Only the Main-owned private Service channel calls this host; no renderer endpoint/target/JS input. */
 export class NativeBrowserPageHost {
+  private taskSequence = 0;
   private readonly pages = new Map<string, Page>();
   private readonly leases = new Map<string, Page>();
   private readonly retiredLeases = new Map<string, { page: Page; lease: BrowserControlLease }>();
@@ -366,6 +370,7 @@ export class NativeBrowserPageHost {
     let grant = this.grants.get(input.requestId);
     if (input.op === 'prepareGrant') {
       if (
+        (input.taskRunId !== undefined && !id(input.taskRunId)) ||
         !['storeId', 'sessionId', 'executionId', 'browserId'].every((key) => id(input[key])) ||
         !http(input.url) ||
         (input.requireExisting !== undefined && input.requireExisting !== true) ||
@@ -387,6 +392,7 @@ export class NativeBrowserPageHost {
           ['storeId', 'sessionId', 'executionId', 'browserId', 'url'].some(
             (key) => grant![key as 'url'] !== input[key],
           ) ||
+          grant.taskRunId !== input.taskRunId ||
           grant.requireExisting !== input.requireExisting ||
           grant.newPage !== input.newPage ||
           grant.existingPage?.pageId !==
@@ -482,6 +488,7 @@ export class NativeBrowserPageHost {
         storeId: String(input.storeId),
         sessionId: String(input.sessionId),
         executionId: String(input.executionId),
+        ...(input.taskRunId ? { taskRunId: String(input.taskRunId) } : {}),
         browserId: String(input.browserId),
         url: String(input.url),
         ...(input.newPage === true ? { newPage: true as const } : {}),
@@ -703,6 +710,7 @@ export class NativeBrowserPageHost {
           incarnation: page.control.binding.incarnation,
           navigation: page.control.navigation,
           ...(page.lease ? { browserId: page.lease.browserId } : {}),
+          ...(page.task ? { task: page.task } : {}),
         }
       : undefined;
   }
@@ -1076,6 +1084,7 @@ export class NativeBrowserPageHost {
     const fields: Record<string, readonly string[]> = {
       prepareGrant: [
         'requestId',
+        'taskRunId',
         'storeId',
         'sessionId',
         'executionId',
@@ -1195,6 +1204,9 @@ export class NativeBrowserPageHost {
           ? this.existingGrantFailure(grant)
           : undefined;
         if (existingFailure) throw hostError(existingFailure);
+        page.task = grant?.taskRunId
+          ? { runId: grant.taskRunId, sequence: ++this.taskSequence }
+          : undefined;
         this.watch(page);
         this.paint(page);
         return this.result(page);

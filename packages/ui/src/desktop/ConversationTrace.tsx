@@ -1,6 +1,7 @@
 import { ArrowDown01Icon, BulbIcon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { Fragment, type ReactNode, useEffect, useId, useLayoutEffect, useRef } from 'react';
+import { browserControlIcon } from './browser-control-icon';
 import { NativeButton } from './components/ui/button';
 import {
   Trace,
@@ -133,6 +134,7 @@ export function ConversationTrace({
   steps,
   id,
   label,
+  browserSummary,
   running,
   showProgress,
   activeReasoning,
@@ -149,6 +151,7 @@ export function ConversationTrace({
   steps: readonly Message[];
   id: string;
   label: string;
+  browserSummary?: boolean;
   running: boolean;
   showProgress: boolean;
   activeReasoning?: Message;
@@ -174,7 +177,11 @@ export function ConversationTrace({
   const completedTitle =
     summarizeTools && singleTool ? completedToolSummary(singleTool) : undefined;
   const firstTool = steps.find((step) => step.role === 'tool');
-  const summaryIcon = firstTool ? toolIcon(firstTool) : BulbIcon;
+  const summaryIcon = browserSummary
+    ? browserControlIcon
+    : firstTool
+      ? toolIcon(firstTool)
+      : BulbIcon;
   const panelId = useId();
   const lastLargeReasoning = useRef<{ stepKey: string; width: number; height: number }>(undefined);
   const firstKey = first?.presentationKey ?? first?.id;
@@ -199,7 +206,7 @@ export function ConversationTrace({
       status={running ? 'running' : undefined}
     >
       <TraceIcon>
-        {showProgress ? <TraceProgress /> : <HugeiconsIcon icon={summaryIcon} />}
+        {showProgress && !browserSummary ? <TraceProgress /> : <HugeiconsIcon icon={summaryIcon} />}
       </TraceIcon>
       <TraceTitle title={label} aria-live="polite" aria-atomic="true">
         {label}

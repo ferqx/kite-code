@@ -21,17 +21,13 @@ export function paintBrowserDecoration(id: string, value: BrowserDecoration) {
     host.id = id;
     host.setAttribute('aria-hidden', 'true');
     host.style.cssText =
-      'all:initial!important;position:fixed!important;inset:0!important;z-index:2147483647!important;pointer-events:none!important;display:block!important;';
+      'all:initial!important;position:fixed!important;top:0!important;left:0!important;width:0!important;height:0!important;z-index:2147483647!important;pointer-events:none!important;display:block!important;';
     host.attachShadow({ mode: 'open' });
     document.documentElement.append(host);
   }
   const shadow = host.shadowRoot;
   if (!shadow) return;
   shadow.replaceChildren();
-  const glow = document.createElement('div');
-  glow.style.cssText =
-    'position:fixed;inset:0;pointer-events:none;box-shadow:inset 0 0 0 2px #7190b7,inset 0 0 24px 3px #7190b77a;';
-  shadow.append(glow);
   const cursor = value.cursor;
   if (
     !cursor ||

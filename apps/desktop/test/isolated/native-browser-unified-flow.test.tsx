@@ -6,8 +6,6 @@ import { JSDOM } from 'jsdom';
 import { act } from 'react';
 import { NativeBrowserPageHost } from '../../electron/browser-page-host';
 import {
-  type NativeBrowserMenuAction,
-  type NativeBrowserMenuRequest,
   type NativeBrowserRequest,
   type NativeBrowserRestoreScope,
   type NativeBrowserState,
@@ -156,6 +154,9 @@ class FakeContents extends EventEmitter {
     let result: unknown;
     for (const script of scripts)
       result = runInNewContext(script.code, {
+        location: new URL(this.url || 'about:blank'),
+        URL,
+        Image: this.page.window.Image,
         document: this.page.window.document,
         HTMLElement: this.page.window.HTMLElement,
         HTMLInputElement: this.page.window.HTMLInputElement,
@@ -279,14 +280,14 @@ const { NativeBrowserPane } = await import('../../src/native-browser-pane');
 const { closeNativeBrowserTab, nativeBrowserDisplayHint, restoreNativeBrowserTab } = await import(
   '../../src/native-browser-session'
 );
-const { NativeBrowserLeaseControls } = await import('../../src/native-browser-lease-controls');
+const { AgentBrowserObserver } = await import('../../src/agent-browser-observer');
 const { useSessionTabs } = await import('../../../../packages/ui/src/desktop/SessionTabs');
 const { registerNativeBrowserIpc } = await import('../../electron/native-browser');
 const { createDesktopBrowserTransport } = await import('../../../service/src/desktop-browser');
 const { createBrowserInputShield } = await import('../../electron/browser-input-shield');
 bootstrap.window.close();
 
-test('Native controls use Main and Service lease paths; native hit shield survives background execution and exact page restoration', async () => {
+test('ordinary input stays available during Main and Service automation and only unresolved handoff shields the page', async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
     url: 'http://localhost/',
     pretendToBeVisual: true,
@@ -395,19 +396,8 @@ test('Native controls use Main and Service lease paths; native hit shield surviv
         throw Error('cleanup_unknown');
     },
   });
-  let menu: NativeBrowserMenuRequest | undefined,
-    choose!: (action: NativeBrowserMenuAction | null) => void;
   Object.assign(dom.window, {
     kiteNative: {
-      showBrowserMenu(input: NativeBrowserMenuRequest) {
-        menu = input;
-        return new Promise<NativeBrowserMenuAction | null>((resolve) => {
-          choose = resolve;
-        });
-      },
-      cancelBrowserMenu() {
-        choose?.(null);
-      },
       browserRequest: request,
       restoreBrowser: restorePage,
       watchBrowser(listener: (state: NativeBrowserState) => void) {
@@ -438,16 +428,6 @@ test('Native controls use Main and Service lease paths; native hit shield surviv
             initialHint={nativeBrowserDisplayHint(tab.id, pageScope)}
             visible
             onTitleChange={(value) => tabs.title(tab.id, value)}
-            controlTools={(page) => (
-              <NativeBrowserLeaseControls
-                bridge={fixture.bridge}
-                scope={{ ...browserScope, sessionId: selected.sessionId }}
-                page={page}
-                visible
-                canRead
-                canInvoke
-              />
-            )}
           />
         ))}
       </>
@@ -470,13 +450,27 @@ test('Native controls use Main and Service lease paths; native hit shield surviv
     [...dom.window.document.querySelectorAll<HTMLButtonElement>('button')].find(
       (row) => row.textContent === text || row.getAttribute('aria-label') === text,
     )!;
-  const readyMenu = async (action: NativeBrowserMenuAction) => {
-    const end = Date.now() + 2500;
-    for (;;) {
-      await flush(() => button('浏览器控制').click());
-      if (menu?.items.some((item) => item.action === action && item.enabled)) return;
-      await flush(() => choose?.(null));
-      if (Date.now() >= end) throw Error(`native_menu_not_ready:${JSON.stringify(menu)}`);
+  // The native toolbar has no browser-control actions. Exercise the remaining
+  // extension contract directly, including draining an in-flight dispatch.
+  const invoke = async (action: 'handoff' | 'close') => {
+    let ready = false;
+    const observer = new AgentBrowserObserver(
+      fixture.bridge,
+      browserScope,
+      (value) => {
+        ready = value.fresh && value.view?.browserId === fixture.view.browserId;
+      },
+      true,
+    );
+    observer.start(true);
+    try {
+      await until(() => ready);
+      const { browserId, generation } = fixture.view;
+      const result = observer.invoke(action, { browserId, generation });
+      await flush();
+      return { result };
+    } finally {
+      observer.stop();
     }
   };
   const physical = (type = 'click') => {
@@ -542,8 +536,9 @@ test('Native controls use Main and Service lease paths; native hit shield surviv
       );
       await Bun.sleep(35);
     });
-    await until(() => !!button('浏览器控制'));
-    await readyMenu('handoff');
+    await until(() => !!button('页面选项'));
+    expect(button('浏览器控制')).toBeUndefined();
+    expect(button('指向注释')).toBeUndefined();
     expect(
       dom.window.document.querySelector('.native-browser-toolbar .native-browser-tools'),
     ).not.toBeNull();
@@ -552,17 +547,15 @@ test('Native controls use Main and Service lease paths; native hit shield surviv
         '.native-browser-surface button, .native-browser-surface form, .native-browser-surface header',
       ),
     ).toBeNull();
-    await flush(() => choose(null));
     const shield = views[1]!;
     expect(shield.background).toBe('#00000000');
-    expect(shield.visible).toBe(true);
-    expect(children.at(-1)).toBe(shield);
-    expect(shield.bounds).toEqual(page.bounds);
+    expect(shield.visible).toBe(false);
+    expect(children.filter((view) => view.visible).at(-1)).toBe(page);
     physical();
     physical('key');
     physical('wheel');
-    expect(page.webContents.physical).toBe(3);
-    expect(focused).toBe(owner);
+    expect(page.webContents.physical).toBe(6);
+    expect(focused).toBe(page.webContents);
     await transport.request({ action: 'click' }, signal);
     expect(page.webContents.clicks).toBe(1);
     expect(
@@ -614,13 +607,12 @@ test('Native controls use Main and Service lease paths; native hit shield surviv
     selected = { ...selected, sessionId: 'session' };
     fixture.scope = { ...browserScope };
     await flush(() => root.render(<Harness scope="a" />));
-    await until(() => model!.tabs[0]?.id === id && !!button('浏览器控制'));
-    await readyMenu('handoff');
-    await flush(() => choose(null));
+    await until(() => model!.tabs[0]?.id === id && !!button('页面选项'));
+    expect(button('浏览器控制')).toBeUndefined();
     expect(views).toHaveLength(2);
     expect(page.webContents.loads).toBe(1);
     expect(page.visible).toBe(true);
-    expect(shield.visible).toBe(true);
+    expect(shield.visible).toBe(false);
     let finishCommand!: () => void;
     debuggerGate = new Promise<void>((resolve) => {
       finishCommand = resolve;
@@ -629,14 +621,15 @@ test('Native controls use Main and Service lease paths; native hit shield surviv
     commandStarted = false;
     const inFlight = transport.request({ action: 'click' }, signal);
     await until(() => commandStarted);
-    await readyMenu('handoff');
-    await flush(() => choose('handoff'));
+    const handoff = await invoke('handoff');
     expect(host.state(id)?.phase).toBe('revoking');
     expect(shield.visible).toBe(true);
+    expect(children.at(-1)).toBe(shield);
+    expect(shield.bounds).toEqual(page.bounds);
     physical();
     physical('key');
     physical('wheel');
-    expect(page.webContents.physical).toBe(3);
+    expect(page.webContents.physical).toBe(6);
     await expect(
       host.request({
         op: 'cdp',
@@ -649,6 +642,7 @@ test('Native controls use Main and Service lease paths; native hit shield surviv
       finishCommand();
       debuggerGate = undefined;
       await inFlight;
+      expect(await handoff.result).toBe(true);
       await Bun.sleep(35);
     });
     await until(() => host.state(id)?.phase === 'human');
@@ -659,7 +653,7 @@ test('Native controls use Main and Service lease paths; native hit shield surviv
     physical();
     physical('key');
     physical('wheel');
-    expect(page.webContents.physicalEvents).toEqual({ click: 2, key: 2, wheel: 2 });
+    expect(page.webContents.physicalEvents).toEqual({ click: 3, key: 3, wheel: 3 });
     const oldLease = leaseId;
     // The old task ends normally before a new Run may acquire this same page.
     expect(await transport.close()).toEqual({ confirmed: true });
@@ -698,11 +692,8 @@ test('Native controls use Main and Service lease paths; native hit shield surviv
     ).rejects.toThrow();
     expect(page.webContents.loads).toBe(1);
     expect(host.state(id)?.phase).toBe('agent');
-    expect(shield.visible).toBe(true);
-    await until(() => !!button('浏览器控制'));
-    await flush();
-    await readyMenu('close');
-    await flush(() => choose('close'));
+    expect(shield.visible).toBe(false);
+    expect(await (await invoke('close')).result).toBe(true);
     await until(() => host.state(id)?.browserId === undefined);
     expect(page.webContents.destroyed).toBe(false);
     expect(host.state(id)?.phase).toBe('human');
@@ -738,8 +729,7 @@ test('Native controls use Main and Service lease paths; native hit shield surviv
       );
       await Bun.sleep(35);
     });
-    await until(() => !!button('浏览器控制'));
-    await readyMenu('close');
+    expect(button('浏览器控制')).toBeUndefined();
     await flush(() => page.webContents.emit('render-process-gone'));
     expect(host.state(id)?.phase).toBe('unknown');
     await flush(() => shield.webContents.close());
@@ -754,10 +744,8 @@ test('Native controls use Main and Service lease paths; native hit shield surviv
       bounds: { x: 20, y: 80, width: 800, height: 600, radius: 0 },
     });
     expect(page.visible).toBe(false);
-    await flush(() => choose(null));
-    await flush(() => button('浏览器控制').click());
-    expect(menu?.items.find((item) => item.action === 'handoff')?.enabled).toBe(false);
-    await flush(() => choose('close'));
+    expect(button('浏览器控制')).toBeUndefined();
+    expect(await (await invoke('close')).result).toBe(true);
     expect(await transport.close()).toEqual({ confirmed: false });
     expect(host.state(id)?.phase).toBe('unknown');
     expect(host.retained(id)).toBe(true);

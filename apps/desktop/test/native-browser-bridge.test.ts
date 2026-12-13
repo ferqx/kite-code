@@ -1,9 +1,12 @@
 import { expect, test } from 'bun:test';
 import {
   browserAddress,
+  browserTaskFrameLimit,
   isNativeBrowserDraftRestoreResult,
   isNativeBrowserRestoreResult,
   isNativeBrowserState,
+  isNativeBrowserTaskFrame,
+  isNativeBrowserTaskFrameRequest,
   type NativeBrowserLayout,
   parseNativeBrowserMenuRequest,
   parseNativeBrowserRequest,
@@ -596,8 +599,8 @@ test('native popup accepts only a bounded finite menu on one exact selection', (
     x: 20,
     y: 80,
     items: [
-      { action: 'handoff', enabled: true },
-      { action: 'close', enabled: false },
+      { action: 'back', enabled: true },
+      { action: 'forward', enabled: false },
     ],
     details: ['Original reason'],
   } as const;
@@ -618,13 +621,16 @@ test('native popup accepts only a bounded finite menu on one exact selection', (
   for (const invalid of [
     { ...value, script: 'run()' },
     { ...value, scope: { ...value.scope, viewSelection: -1 } },
-    { ...value, items: [{ action: 'resume', enabled: true }] },
-    { ...value, items: [{ action: 'close', enabled: 'yes' }] },
+    ...['resume', 'handoff', 'close', 'checkOriginal'].map((action) => ({
+      ...value,
+      items: [{ action, enabled: true }],
+    })),
+    { ...value, items: [{ action: 'forward', enabled: 'yes' }] },
     {
       ...value,
       items: [
-        { action: 'close', enabled: true },
-        { action: 'close', enabled: true },
+        { action: 'forward', enabled: true },
+        { action: 'forward', enabled: true },
       ],
     },
     { ...value, details: ['x'.repeat(16385)] },
@@ -752,4 +758,73 @@ test('retired presentation snapshots and one-shot display commits are rejected r
     { ...current, snapshot: { mimeType: 'image/png', data: 'AA==' } },
   ])
     expect(() => parseNativeBrowserRequest(invalid)).toThrow('invalid_browser_request');
+});
+
+test('browser card and site icon carry bounded display data and cannot be requested as input authority', () => {
+  const task = { runId: 'run', sequence: 1 };
+  const control = { phase: 'human', sessionId: 'session', incarnation: 'inc', navigation: 1, task };
+  const state = {
+    id: 'page',
+    title: 'Title',
+    url: 'https://example.test/',
+    loading: false,
+    canGoBack: false,
+    canGoForward: false,
+    control,
+    siteIconPixels: Buffer.alloc(1024, 44).toString('base64'),
+  };
+  expect(isNativeBrowserState(state)).toBe(true);
+  for (const patch of [
+    { siteIconPixels: 'https://example.test/favicon.ico' },
+    { siteIconPixels: `${state.siteIconPixels}x` },
+    { thumbnail: '/9j/2Q==' },
+    { jpeg: '/9j/2Q==' },
+    ...[
+      { ...task, sequence: 0 },
+      { ...task, runId: '' },
+      { ...task, leaseId: 'foreign' },
+    ].map((task) => ({ control: { ...control, task } })),
+  ])
+    expect(isNativeBrowserState({ ...state, ...patch })).toBe(false);
+  expect(() =>
+    parseNativeBrowserRequest({ action: 'grant', id: 'page', taskRunId: 'forged' }),
+  ).toThrow('invalid_browser_request');
+});
+
+test('browser task previews require an exact scope, document and task and only accept bounded raster data', () => {
+  const scope = { storeId: 'store', sessionId: 'session', generation: 1, viewSelection: 2 };
+  const request = { id: 'page', scope, pageToken: 'token', sequence: 2 };
+  expect(isNativeBrowserTaskFrameRequest(request)).toBe(true);
+  for (const patch of [
+    { id: '' },
+    { id: 'path/page' },
+    { pageToken: '' },
+    { pageToken: 'x'.repeat(1025) },
+    { sequence: 0 },
+    { sequence: 1.5 },
+    { sequence: Infinity },
+    { draft: 'fake' },
+    { scope: { ...scope, sessionId: '' } },
+    { scope: { ...scope, generation: -1 } },
+    { scope: { ...scope, viewSelection: undefined } },
+    { scope: { ...scope, leaseId: 'other' } },
+  ])
+    expect(isNativeBrowserTaskFrameRequest({ ...request, ...patch })).toBe(false);
+  const jpeg = '/9j/2Q==';
+  const cursor = { x: 0.25, y: 0.8, phase: 'press' };
+  expect(isNativeBrowserTaskFrame({ jpeg })).toBe(true);
+  for (const phase of ['move', 'press', 'type'])
+    expect(isNativeBrowserTaskFrame({ jpeg, cursor: { ...cursor, phase } })).toBe(true);
+  for (const patch of [
+    { jpeg: 'https://example.test/image.jpg' },
+    { jpeg: 'data:image/svg+xml,<svg/>' },
+    { jpeg: '/9j/!' },
+    { jpeg: `/9j/${'a'.repeat(browserTaskFrameLimit)}` },
+    { captureId: 'id' },
+    { cursor: null },
+    ...[{ x: NaN }, { y: -1 }, { x: 1.01 }, { y: '0' }, { phase: 'click' }, { input: true }].map(
+      (values) => ({ cursor: { ...cursor, ...values } }),
+    ),
+  ])
+    expect(isNativeBrowserTaskFrame({ jpeg, ...patch })).toBe(false);
 });

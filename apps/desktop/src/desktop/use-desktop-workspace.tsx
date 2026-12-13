@@ -86,8 +86,6 @@ export function useDesktopWorkspace(
     settingsOpen,
     agentBrowserPresentation,
     setAgentBrowserRequest,
-    setToolsOpen,
-    setAgentBrowserOpen,
     setBrowserLeaseRestore,
     frame,
     preparationPage,
@@ -436,15 +434,11 @@ export function useDesktopWorkspace(
   useEffect(() => {
     if (preparing || utilityView || settingsOpen) return;
     const keys = agentBrowserPresentationKeys(selection, selected.current);
-    if (agentBrowserPresentation.current.observe(keys)) {
+    // Discover retained pages without taking over the user's dock or selection.
+    if (agentBrowserPresentation.current.observe(keys))
       setAgentBrowserRequest((value) => value + 1);
-      setToolsOpen(false);
-      setAgentBrowserOpen(true);
-    }
   }, [
     agentBrowserPresentation,
-    setAgentBrowserOpen,
-    setToolsOpen,
     selected,
     setAgentBrowserRequest,
     selection,
@@ -453,20 +447,22 @@ export function useDesktopWorkspace(
     settingsOpen,
   ]);
   useEffect(() => {
-    const seen = new Map<string, string>();
+    let lastTask = 0;
+    let lastLease: string | undefined;
     return bridge.watchBrowser?.((page) => {
       const control = page.control;
-      if (
-        control?.sessionId !== selected.current ||
-        !control?.browserId ||
-        !['acquiring', 'agent'].includes(control.phase) ||
-        seen.get(page.id) === control.browserId
-      )
-        return;
-      if (!seen.has(page.id) && seen.size >= 8) seen.delete(seen.keys().next().value!);
-      seen.set(page.id, control.browserId);
-      // The Job can be observed before Main acquires its page. Recheck only
-      // after a real new lease appears; this read never opens the observation.
+      if (!control || control.sessionId !== selected.current) return;
+      // A short task may already have released the page when Main coalesces
+      // the first notification. Its tab still belongs to that exact turn.
+      if (control.task) {
+        if (control.task.sequence <= lastTask) return;
+        lastTask = control.task.sequence;
+      } else {
+        if (!control.browserId || !['acquiring', 'agent'].includes(control.phase)) return;
+        const lease = JSON.stringify([page.id, control.incarnation, control.browserId]);
+        if (lastLease === lease) return;
+        lastLease = lease;
+      }
       setBrowserLeaseRestore((value) => value + 1);
     });
   }, [selected, setBrowserLeaseRestore, bridge]);

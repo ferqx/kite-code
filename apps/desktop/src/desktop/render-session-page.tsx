@@ -95,7 +95,6 @@ export function renderSessionPage(
     draftOwner,
     noteDraftStates,
     browserNotes,
-    agentBrowserRequest,
     imageDrafts,
     pending,
     removingWorkspace,
@@ -135,7 +134,6 @@ export function renderSessionPage(
     setSettingsOpen,
     worktreeExitPending,
     toolsOpen,
-    setAgentBrowserOpen,
     setToolsOpen,
     worktreeExitNotice,
     draftCache,
@@ -171,7 +169,6 @@ export function renderSessionPage(
     consumedDraft,
     webLinkRequest,
     setWebLinkRequest,
-    agentBrowserOpen,
   } = desktopState;
   const { report, isCurrentRead, refresh, readDirectory, exitWorktree } = sessionSelection;
   const {
@@ -980,7 +977,6 @@ export function renderSessionPage(
                 variant="ghost"
                 aria-expanded={toolsOpen}
                 onClick={() => {
-                  setAgentBrowserOpen(false);
                   setToolsOpen(!toolsOpen);
                 }}
               >
@@ -1663,12 +1659,7 @@ export function renderSessionPage(
                 });
               },
             }
-          : agentBrowserOpen && selection && !preparing && !utilityView
-            ? {
-                requestId: agentBrowserRequest,
-                createIfMissing: false,
-              }
-            : undefined
+          : undefined
       }
       detailPanel={
         libraryPreview

@@ -19,7 +19,6 @@ Object.assign(globalThis, {
   navigator: bootstrap.window.navigator,
 });
 const { createRoot } = await import('react-dom/client');
-const { createPortal } = await import('react-dom');
 const { NativeBrowserPane } = await import('../../src/native-browser-pane');
 bootstrap.window.close();
 const scope = { storeId: 'store', sessionId: 'session', generation: 1, viewSelection: 1 };
@@ -835,7 +834,7 @@ test('failed navigation shows a browser error page, retries once and preserves t
   }
 });
 
-test('certificate failure remains readable and cannot retry or bypass Agent control', async () => {
+test('certificate failure remains readable, allows an ordinary retry during automation and still blocks unknown control', async () => {
   const control = {
     phase: 'agent' as const,
     incarnation: 'current',
@@ -857,9 +856,13 @@ test('certificate failure remains readable and cannot retry or bypass Agent cont
     expect(error?.textContent).toContain('日期和时间');
     expect(error?.querySelector('a')).toBeNull();
     const retry = error!.querySelector<HTMLButtonElement>('button')!;
+    expect(retry.disabled).toBe(false);
+    await f.flush(() => retry.click());
+    expect(f.requests.filter((r) => r.action === 'reload')).toHaveLength(1);
+    await f.update({ control: { ...control, phase: 'unknown' } });
     expect(retry.disabled).toBe(true);
     await f.flush(() => retry.click());
-    expect(f.requests.some((r) => r.action === 'reload')).toBe(false);
+    expect(f.requests.filter((r) => r.action === 'reload')).toHaveLength(1);
     await f.update({ control: { ...control, phase: 'human' } });
     expect(document.querySelector('.native-browser-error')).toBe(error);
     expect(retry.disabled).toBe(false);
@@ -1172,87 +1175,41 @@ test('retired page menu actions stay quiet without being dispatched or retried',
   }
 });
 
-test('annotation UI stays in Root and its toolbar form does not submit navigation', async () => {
-  const f = await fixture({
-    ...loaded(),
-    control: {
-      browserId: 'browser',
-      sessionId: 'session',
-      phase: 'human',
-      incarnation: 'original',
-      navigation: 1,
-    },
-  });
-  let added = 0;
+test('acquisition, control and release leave the same address, viewport and page options in place', async () => {
+  const f = await fixture(loaded());
   try {
-    await f.show({
-      annotate: (_page, showing, target) => (
-        <>
-          <p data-note-showing={showing}>Frozen notes</p>
-          {target &&
-            createPortal(
-              <form
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  added++;
-                }}
-              >
-                <button type="submit">Add note</button>
-              </form>,
-              target,
-            )}
-        </>
-      ),
-    });
+    await f.show();
     const input = f.address();
-    await f.click('指向注释');
-    expect(document.querySelector('[data-note-showing="true"]')).not.toBeNull();
-    await f.flush(() =>
-      document
-        .querySelector('.native-browser-annotation-tools form')!
-        .dispatchEvent(new f.dom.window.Event('submit', { bubbles: true, cancelable: true })),
-    );
-    expect(added).toBe(1);
-    expect(f.requests.filter((request) => request.action === 'navigate')).toHaveLength(0);
-    expect(f.address()).toBe(input);
-  } finally {
-    await f.close();
-  }
-});
-
-test('explicit annotation mode withdraws the real page and returning restores its current geometry', async () => {
-  const f = await fixture({
-    ...loaded(),
-    control: {
-      browserId: 'browser',
-      sessionId: 'session',
-      phase: 'human',
-      incarnation: 'original',
-      navigation: 1,
-    },
-  });
-  try {
-    await f.show({
-      annotate: (_page, showing) => <p data-note-showing={showing}>Frozen notes</p>,
-    });
-    const input = f.address(),
-      previous = f.layouts.at(-1)!;
-    await f.click('指向注释');
-    const hidden = f.withdrawals.at(-1)!;
-    expect(hidden.bounds).toBeNull();
-    expect(hidden.presentationRevision!).toBeGreaterThan(previous.presentationRevision!);
-    expect(f.displayed()).toBeUndefined();
-    expect(document.querySelector('[data-note-showing="true"]')).not.toBeNull();
-    const draws = f.layouts.length;
-    await f.resize(500, 500);
-    expect(f.layouts).toHaveLength(draws);
-    expect(f.displayed()).toBeUndefined();
-    await f.click('返回网页');
-    expect(f.displayed()).toBe('page');
-    expect(f.layouts.at(-1)?.bounds).toMatchObject({ x: 500, width: 500 });
-    expect(f.layouts.at(-1)!.presentationRevision!).toBeGreaterThan(hidden.presentationRevision!);
-    expect(document.querySelector('[data-note-showing="false"]')).not.toBeNull();
-    expect(f.address()).toBe(input);
+    const viewport = document.querySelector('.native-browser-viewport');
+    const hides = f.withdrawals.length;
+    for (const phase of ['acquiring', 'agent', 'revoking', 'human'] as const) {
+      await f.update({
+        control: {
+          phase,
+          browserId: 'browser',
+          sessionId: 'session',
+          incarnation: 'original',
+          navigation: 1,
+        },
+      });
+      expect(f.address()).toBe(input);
+      expect(input.readOnly).toBe(phase === 'revoking');
+      expect(document.querySelector('.native-browser-viewport')).toBe(viewport);
+      expect(
+        document.querySelector(
+          '[aria-label="指向注释"], [aria-label="浏览器控制"], .native-browser-annotations',
+        ),
+      ).toBeNull();
+      expect(f.displayed()).toBe('page');
+      await f.click('页面选项');
+      expect(f.menus.at(-1)!.items.map((item) => item.action)).toEqual(
+        phase === 'human'
+          ? ['back', 'forward', 'reload', 'allowPopup']
+          : ['back', 'forward', 'reload'],
+      );
+      await f.choose(null);
+    }
+    expect(f.withdrawals).toHaveLength(hides);
     expect(
       f.requests.some((request) => ['navigate', 'reload', 'close'].includes(request.action)),
     ).toBe(false);

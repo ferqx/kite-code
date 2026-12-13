@@ -23,7 +23,7 @@ const selection = (executions = [job]) =>
     session: { id: 'session', parentSessionId: null },
     executions,
   }) as unknown as NativeSelection;
-test('only current verified browser Job presents the sidebar, not foreign/session background or pending work', () => {
+test('only a current verified browser Job refreshes the tab inventory, not foreign/session background or pending work', () => {
   expect(agentBrowserPresentationKeys(selection(), 'session')).toHaveLength(1);
   expect(agentBrowserPresentationKeys(selection(), 'other')).toEqual([]);
   expect(
@@ -45,7 +45,7 @@ test('only current verified browser Job presents the sidebar, not foreign/sessio
     ),
   ).toEqual([]);
 });
-test('dismissed browser identity stays dismissed across polling and session returns; a new owned Job may present', () => {
+test('polling and session returns do not repeat a discovery read for a known Job', () => {
   const owner = new AgentBrowserPresentation(),
     keys = agentBrowserPresentationKeys(selection(), 'session');
   expect(owner.observe(keys)).toBe(true);

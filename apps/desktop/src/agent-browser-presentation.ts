@@ -1,6 +1,6 @@
 import type { NativeSelection } from './native-bridge';
 
-/** Existing verified View facts may present a browser; a webpage or foreign/background job may not. */
+/** Only verified Jobs for the current session can trigger a tab inventory refresh. */
 export function agentBrowserPresentationKeys(
   selection: NativeSelection | undefined,
   selectedSessionId: string | undefined,
@@ -26,7 +26,7 @@ export function agentBrowserPresentationKeys(
     .map((execution) => JSON.stringify([selection.storeId, selection.session.id, execution.id]));
 }
 
-/** Remember presentation, not browser lifecycle. Dismissing an observation does not reopen it. */
+/** Deduplicate discovery across refreshes. Only an explicit user action opens the dock. */
 export class AgentBrowserPresentation {
   private readonly seen = new Set<string>();
   observe(keys: readonly string[]): boolean {

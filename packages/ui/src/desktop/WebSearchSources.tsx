@@ -1,15 +1,11 @@
-import { ArrowDown01Icon, Globe02Icon } from '@hugeicons/core-free-icons';
+import { ArrowDown01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { useContext, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useContext, useId, useState } from 'react';
 import { useConversationReadActive } from '../conversation-activity';
 import { NativeButton } from './components/ui/button';
 import { WebLinkContext } from './MessageContent';
-import {
-  isSearchSiteIcon,
-  type WebSearchDisplay,
-  webSearchLabel,
-  webSearchLinks,
-} from './web-search-citations';
+import { SiteMark } from './SiteMark';
+import { type WebSearchDisplay, webSearchLabel, webSearchLinks } from './web-search-citations';
 
 const statusText = {
   running: '正在搜索',
@@ -54,24 +50,6 @@ function SourceList({ links, label }: { links: ReturnType<typeof webSearchLinks>
         ))}
       </ul>
     </details>
-  );
-}
-function SiteMark({ pixels }: { pixels?: string }) {
-  const canvas = useRef<HTMLCanvasElement>(null);
-  useLayoutEffect(() => {
-    if (!isSearchSiteIcon(pixels) || !canvas.current) return;
-    const ctx = canvas.current.getContext('2d');
-    if (!ctx) return;
-    const data = ctx.createImageData(16, 16);
-    data.data.set(Uint8Array.from(atob(pixels), (c) => c.charCodeAt(0)));
-    ctx.putImageData(data, 0, 0);
-  }, [pixels]);
-  return isSearchSiteIcon(pixels) ? (
-    <span className="search-source-mark" aria-hidden="true">
-      <canvas ref={canvas} width={16} height={16} />
-    </span>
-  ) : (
-    <HugeiconsIcon icon={Globe02Icon} aria-hidden="true" className="search-source-mark" />
   );
 }
 const initialCount = 8;
@@ -128,7 +106,7 @@ function SearchReceipt({
                     title={`${title} · ${domain}`}
                     aria-label={title === domain ? title : `${title}，${domain}`}
                   >
-                    <SiteMark pixels={siteIconPixels} />
+                    <SiteMark pixels={siteIconPixels} className="search-source-mark" />
                     <span className="search-source-title">{title}</span>
                     {details && title !== domain && (
                       <small className="search-source-domain">{domain}</small>

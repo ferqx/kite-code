@@ -136,7 +136,6 @@ export function useDesktopNavigation(
     setNewModelRevision,
     rememberDraft,
     setToolsOpen,
-    setAgentBrowserOpen,
     setPreparing,
     newPermission,
     setNewPermission,
@@ -920,7 +919,6 @@ export function useDesktopNavigation(
     viewIntent.current++;
     setPrimaryUtility(undefined);
     setToolsOpen(false);
-    setAgentBrowserOpen(false);
     setPreparing(true);
     if (newPermission === undefined && selection?.permissions)
       setNewPermission(selection.permissions.mode.mode);
@@ -975,7 +973,6 @@ export function useDesktopNavigation(
     pageIntent.current++;
     setPreparedModels(undefined);
     setToolsOpen(false);
-    setAgentBrowserOpen(false);
     setScheduledDetail(
       taskId !== undefined && searchStore ? { storeId: searchStore, taskId } : undefined,
     );
@@ -985,7 +982,6 @@ export function useDesktopNavigation(
     if (primaryUtility === 'plugins') return;
     pageIntent.current++;
     setToolsOpen(false);
-    setAgentBrowserOpen(false);
     setPrimaryUtility('plugins');
   }
   function openOutputLibrary() {
@@ -993,7 +989,6 @@ export function useDesktopNavigation(
     guardPluginNavigation(() => {
       pageIntent.current++;
       setToolsOpen(false);
-      setAgentBrowserOpen(false);
       setPrimaryUtility('outputLibrary');
     });
   }
@@ -1193,7 +1188,6 @@ export function useDesktopNavigation(
       setPreparing(true);
       setPrimaryUtility(undefined);
       setToolsOpen(false);
-      setAgentBrowserOpen(false);
       setWorkspaceChoice(undefined);
       setNewBranch(undefined);
       setTargetBranch(undefined);
@@ -1682,7 +1676,6 @@ export function useDesktopNavigation(
         setPreparing(true);
         setPrimaryUtility(undefined);
         setToolsOpen(false);
-        setAgentBrowserOpen(false);
         // Registration has succeeded; optional branch reads must not report that add as failed.
         void chooseWorkspace(picked.workspaceId, observedDirectory).catch(() => {});
       },

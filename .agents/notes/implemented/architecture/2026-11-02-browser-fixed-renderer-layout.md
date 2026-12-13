@@ -36,9 +36,9 @@ Windows拖拽的可见边缘进一步交给Main：两个普通View只画侧栏�
 
 上述前提见固定 Electron 44.3.0 的 [capturePage surface 检查](https://github.com/electron/electron/blob/v44.3.0/shell/browser/api/electron_api_web_contents.cc#L3768)、[BrowserWindow 主视图层序](https://github.com/electron/electron/blob/v44.3.0/shell/browser/api/electron_api_browser_window.cc#L81)与[已有 owner 的 adopt 拒绝](https://github.com/electron/electron/blob/v44.3.0/shell/browser/api/electron_api_web_contents_view.cc#L210)。平台菜单按 [BaseWindow 与实际 focused WebContents](https://github.com/electron/electron/blob/v44.3.0/lib/browser/api/menu.ts#L82)路由；不能从 BrowserWindow.getAllWindows／getFocusedWindow 的类过滤结果推断组合窗口不存在。
 
-稳定浏览器层序为完整 Root ＜ 当前网页 ＜ 受控输入屏障，工具栏与网页外区域始终由 Root 负责。DOM 的 CSS z-index 无法跨原生网页层。此处最初采用通用 DOM 弹层相交／aria-hidden／inert 扫描后撤下网页，用户随后明确撤销该策略，相关扫描和视觉误判已删除；真实 hidden／display／opacity、页面与 owner 退休、设置整页替换和明确冻结注释继续按原生命周期处理。全局确认现由[专用浮层决定](2026-11-02-native-global-dialog-layer.md)部分替代：独立应用 WebContentsView 位于网页和输入屏障之上，自绘共享 Dialog 与透明遮罩，网页不因确认框撤下。普通下拉覆盖不在此迁移范围；原生菜单仍由系统呈现。不引入网页截图、Root 裁剪或浏览器绘制握手。
+按[后台网页决定](../feature/2026-12-12-background-browser-tabs.md)，稳定浏览器层序为完整 Root ＜ 当前网页。仅撤权未完成或状态未知时，输入屏障位于网页上方，工具栏与网页外区域始终由 Root 负责。DOM 的 CSS z-index 无法跨原生网页层。此处最初采用通用 DOM 弹层相交／aria-hidden／inert 扫描后撤下网页，用户随后明确撤销该策略，相关扫描和视觉误判已删除；真实 hidden／display／opacity、页面与 owner 退休、设置整页替换继续按原生命周期处理。全局确认现由[专用浮层决定](2026-11-02-native-global-dialog-layer.md)部分替代：独立应用 WebContentsView 位于网页和输入屏障之上，自绘共享 Dialog 与透明遮罩，网页不因确认框撤下。普通下拉覆盖不在此迁移范围；原生菜单仍由系统呈现。不引入网页截图、Root 裁剪或浏览器绘制握手。
 
-页面、展示绑定、任务／Run 与控制租约各自结束。切标签、会话、收起、后台及 Cmd+W 隐藏只撤展示，不销毁或刷新准确原网页；真正关闭标签才销毁页面。Renderer 重载先收 Main 已有页面清单，以准确 ID、incarnation 和目标对象恢复，不能凭 URL 或当前选中项猜测。旧 scope、页面、布局与迟到回调不能恢复旧展示、误删继任者或操作其他页。Main 重启无法保留其原 WebContents 文档；取消、输入互斥、未知结果不重放及普通工具失败交回原 Loop 保持。
+页面、展示绑定、任务／Run 与控制租约各自结束。切标签、会话、收起、后台及 Cmd+W 隐藏只撤展示，不销毁或刷新准确原网页；真正关闭标签才销毁页面。Renderer 重载先收 Main 已有页面清单，以准确 ID、incarnation 和目标对象恢复，不能凭 URL 或当前选中项猜测。旧 scope、页面、布局与迟到回调不能恢复旧展示、误删继任者或操作其他页。Main 重启无法保留其原 WebContents 文档；取消、交还期间的输入保护、未知结果不重放及普通工具失败交回原 Loop 保持。
 
 ## 与既有决定的关系
 
@@ -67,7 +67,7 @@ Windows拖拽的可见边缘进一步交给Main：两个普通View只画侧栏�
 
 连续观察空标签导航、B 新建／导航／切 A／关闭 B 回 A、侧栏开合、切会话返回、Cmd+W 准确实例重开／刷新／resize、真实系统标题栏双击／快速边框拖动，以及菜单和全局弹层覆盖恢复。画面与准确 Main page ID、WebContents、frame、timeOrigin、表单及阅读位置共同作证；核工具栏是否重建、旧地址／颜色闪回、网页空底、聊天遮盖和内容丢失。定向测试核取消、旧 scope／ID ABA、迟到准备／布局／关闭及输入与观察边界。
 
-已可绘制且在 Root 上方的原页保持原生兄弟位置，切换和恢复不再无用途地排序到紧邻 Root；只有新文档从 Root 下方准备完成才升层。所有其他页先撤展示，受控输入屏障继续独立位于当前页之上。最后层序回归先复现三次多余排序，修后为零；它不建立物理跨 surface 原子提交保证。
+已可绘制且在 Root 上方的原页保持原生兄弟位置，切换和恢复不再无用途地排序到紧邻 Root；只有新文档从 Root 下方准备完成才升层。所有其他页先撤展示，需要阻止输入时屏障独立位于当前页之上。最后层序回归先复现三次多余排序，修后为零；它不建立物理跨 surface 原子提交保证。
 
 原页保留、Root完整bounds、隐藏意图确认和可复制完整帧分别提供不同证据。055及后续私有候选仍有收展错接、Cmd+W空底或resize内部灰带，精确帧与当前范围只在Desktop owner维护。固定引擎的[View几何API](https://github.com/electron/electron/blob/v44.3.0/shell/browser/api/electron_api_view.cc#L300-L422)没有指定WCV的屏幕提交回执；普通[WebContents.invalidate](https://github.com/electron/electron/blob/v44.3.0/shell/browser/api/electron_api_web_contents.cc#L3897-L3906)在macOS只到[父窗setNeedsDisplay](https://github.com/electron/electron/blob/v44.3.0/shell/browser/native_window_mac.mm#L926-L928)，不据此添加热点重试。这些接口边界不是具体反例的底层根因证明，更不能把未通过改写为不可修或整体完成。
 

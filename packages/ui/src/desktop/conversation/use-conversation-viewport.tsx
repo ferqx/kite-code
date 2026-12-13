@@ -504,6 +504,7 @@ export function useConversationViewport(
         ? {
             facts: [
               ...plainHistoryFacts,
+              projection.browserTurnIds,
               diagnostics,
               openFile,
               writeClipboardText,

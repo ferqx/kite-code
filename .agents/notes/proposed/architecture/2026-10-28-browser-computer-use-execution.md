@@ -2,6 +2,8 @@
 
 Status: proposed
 
+普通 Native 当前采用[后台网页与会话卡片](../../implemented/feature/2026-12-12-background-browser-tabs.md)。下文独占人工输入、蓝光与页内控制入口的方案已被部分替代，原页授权、撤权、任务归属和未知结果核验仍适用。
+
 ## Problem
 
 模型逐项选择独立浏览器Tool并维护generation、seq与意图key，放大了协议字段混淆和交互往返；仅增加技能文字不能提供持续执行、图像返回或可靠停止。已有Native页必须仍由Main持有，不能为了简化模型接口把用户登录资料或任意调试能力交给生成代码。

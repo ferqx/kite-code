@@ -1,12 +1,5 @@
-import {
-  BrowserAnnotationIcon,
-  BrowserOptionsIcon,
-  Button,
-  SessionBrowserToolbar,
-} from '@kite-ai/ui/desktop';
-import type { ReactNode } from 'react';
+import { BrowserOptionsIcon, Button, SessionBrowserToolbar } from '@kite-ai/ui/desktop';
 import type {
-  NativeBrowserControlProps,
   NativeBrowserMenuRect,
   NativeBrowserToolbarProps,
 } from './native-browser-toolbar-types';
@@ -22,49 +15,26 @@ export function NativeBrowserToolbar({
   dispatch,
   newTab,
   addressPopup,
-  tools,
-  annotationTools,
-}: NativeBrowserToolbarProps & {
-  newTab?: boolean;
-  tools?: ReactNode;
-  annotationTools?: ReactNode;
-}) {
+}: NativeBrowserToolbarProps & { newTab?: boolean }) {
   return (
     <SessionBrowserToolbar
       newTab={newTab}
       tools={
-        <>
-          {tools}
-          {data.notesAvailable && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label={data.notesOpen ? '返回网页' : '指向注释'}
-              title={data.notesOpen ? '返回网页' : '指向注释'}
-              aria-pressed={data.notesOpen}
-              onClick={() => dispatch({ type: 'toggle-notes' })}
-            >
-              <BrowserAnnotationIcon returnToPage={data.notesOpen} />
-            </Button>
-          )}
-          {annotationTools}
-          {data.optionsAvailable && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label={data.error || data.optionsIssue ? '页面状态与选项' : '页面选项'}
-              title={data.optionsIssue || data.error || '页面选项'}
-              data-status={data.error || data.optionsIssue ? 'error' : undefined}
-              onClick={(event) =>
-                dispatch({ type: 'show-options', anchor: menuAnchor(event.currentTarget) })
-              }
-            >
-              <BrowserOptionsIcon />
-            </Button>
-          )}
-        </>
+        data.optionsAvailable && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={data.error || data.optionsIssue ? '页面状态与选项' : '页面选项'}
+            title={data.optionsIssue || data.error || '页面选项'}
+            data-status={data.error || data.optionsIssue ? 'error' : undefined}
+            onClick={(event) =>
+              dispatch({ type: 'show-options', anchor: menuAnchor(event.currentTarget) })
+            }
+          >
+            <BrowserOptionsIcon />
+          </Button>
+        )
       }
       address={data.address}
       addressIssue={data.addressIssue}
@@ -82,22 +52,5 @@ export function NativeBrowserToolbar({
       onForward={() => dispatch({ type: 'forward' })}
       onReload={() => dispatch({ type: 'reload' })}
     />
-  );
-}
-
-export function NativeBrowserControl({ data, dispatch }: NativeBrowserControlProps) {
-  return (
-    <Button
-      type="button"
-      className="native-browser-control-trigger"
-      size="sm"
-      variant="ghost"
-      aria-label="浏览器控制"
-      title={data.issue ? `${data.detail}。${data.issue}` : data.detail}
-      data-status={data.issue ? 'error' : undefined}
-      onClick={(event) => dispatch({ type: 'show-menu', anchor: menuAnchor(event.currentTarget) })}
-    >
-      {data.label}
-    </Button>
   );
 }

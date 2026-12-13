@@ -76,7 +76,6 @@ export function useSessionSelection(
     state,
     grantFacts,
     setGrantFacts,
-    setAgentBrowserOpen,
     preparing,
     noteSaveQueue,
     directory,
@@ -524,7 +523,6 @@ export function useSessionSelection(
     admitted?: NativeState,
   ) {
     if (!bridge || readLifecycle.current.quitting) return;
-    setAgentBrowserOpen(false);
     if (preparing)
       void getFirstSubmissionFlow()
         .persistPreparationDraft.current()

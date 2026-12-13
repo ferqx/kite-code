@@ -148,7 +148,6 @@ export function useDesktopState(
     };
   }, [settingsPort, startup]);
   const [toolsOpen, setToolsOpen] = useState(false);
-  const [agentBrowserOpen, setAgentBrowserOpen] = useState(false);
   const [agentBrowserRequest, setAgentBrowserRequest] = useState(0);
   const webLinkSequence = useRef(0);
   const [webLinkRequest, setWebLinkRequest] = useState<{
@@ -1100,7 +1099,6 @@ export function useDesktopState(
     state,
     grantFacts,
     setGrantFacts,
-    setAgentBrowserOpen,
     preparing,
     noteSaveQueue,
     directory,
@@ -1375,7 +1373,6 @@ export function useDesktopState(
     choiceChanged,
     setResolvedChoice,
     webLinkRequest,
-    agentBrowserOpen,
     pluginSettingsRoute,
     setEditor,
     setSettingsRevision,

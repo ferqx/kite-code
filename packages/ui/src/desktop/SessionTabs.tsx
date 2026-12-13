@@ -15,17 +15,56 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import type { ReactNode } from 'react';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChildAgentIcon } from './ApprovalHeader';
+import { browserControlIcon } from './browser-control-icon';
 import { ConversationCache, type ConversationCacheScope } from './ConversationCache';
 import { ButtonLabel } from './components/ui/button-label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './components/ui/tabs';
 import { RightSidebarCloseButton, SessionDockTitle } from './RightSidebar';
+import { SiteMark } from './SiteMark';
 import { Button } from './ui';
 import { type AddressPopup, useBrowserAddressPopup } from './use-browser-address-popup';
+
+export interface SessionBrowserPreview {
+  readonly jpeg: string;
+  readonly cursor?: {
+    readonly x: number;
+    readonly y: number;
+    readonly phase: 'move' | 'press' | 'type';
+  };
+}
+
+export interface SessionBrowserTabInfo {
+  readonly controlled: boolean;
+  readonly siteIconPixels?: string;
+  readonly task?: {
+    readonly turnId: string;
+    readonly sequence: number;
+    /** Stable across selection changes, invalidated by a replacement or navigation. */
+    readonly pageToken?: string;
+    readonly control: 'active' | 'paused' | 'released' | 'unknown';
+    readonly site?: string;
+    readonly readFrame?: () => Promise<SessionBrowserPreview | null>;
+  };
+}
+
+function sameBrowserInfo(a?: SessionBrowserTabInfo, b?: SessionBrowserTabInfo) {
+  return (
+    a === b ||
+    (a?.controlled === b?.controlled &&
+      a?.siteIconPixels === b?.siteIconPixels &&
+      a?.task?.turnId === b?.task?.turnId &&
+      a?.task?.sequence === b?.task?.sequence &&
+      a?.task?.pageToken === b?.task?.pageToken &&
+      a?.task?.control === b?.task?.control &&
+      a?.task?.site === b?.task?.site &&
+      a?.task?.readFrame === b?.task?.readFrame)
+  );
+}
 
 export interface SessionBrowserPageProps {
   readonly id: string;
   readonly visible: boolean;
-  readonly onTitleChange: (title: string) => void;
+  readonly onTitleChange: (title: string, info?: SessionBrowserTabInfo) => void;
 }
 
 export interface SessionBrowserRestorePage {
@@ -134,6 +173,8 @@ type SessionTab =
   | {
       readonly id: string;
       readonly kind: 'browser' | 'workspace';
+      readonly browser?: SessionBrowserTabInfo;
+      readonly background?: boolean;
       readonly title: string;
     }
   | {
@@ -156,7 +197,6 @@ type SessionTabsAction =
 
 const tabIcons = {
   file: File01Icon,
-  browser: Globe02Icon,
   shell: TerminalIcon,
   workspace: Globe02Icon,
 };
@@ -178,9 +218,12 @@ export interface SessionTabsModel {
   readonly closeReveal?: number;
   readonly retryRestore?: () => void;
   readonly tabs: readonly SessionTab[];
+  /** Includes task pages whose tab was dismissed. Keep their readers mounted. */
+  readonly mountedTabs?: readonly SessionTab[];
+  readonly revealTask?: (id: string, turnId: string, sequence: number) => boolean;
   readonly active: string;
   readonly select: (id: string) => void;
-  readonly title: (id: string, title: string) => void;
+  readonly title: (id: string, title: string, info?: SessionBrowserTabInfo) => void;
   readonly addBrowser: () => string | undefined;
   readonly openMessageBrowser: () => string | undefined;
   readonly openChild: (
@@ -476,6 +519,29 @@ export function SessionBrowserToolbar(props: SessionBrowserToolbarProps) {
 
 const RETAINED_TAB_SCOPES = 8;
 
+function inTabStrip(tab: SessionTab) {
+  return tab.kind !== 'browser' || !tab.background;
+}
+
+function canRunInBackground(tab: SessionTab) {
+  return tab.kind === 'browser' && !!tab.browser?.task && tab.browser.task.control !== 'released';
+}
+
+// The window may replace its renderer while the original native pages are
+// still running. Remember only strip visibility, never a page or authority.
+function backgroundTab(scope: string | undefined, id: string, hidden?: boolean) {
+  if (!scope || typeof window === 'undefined') return false;
+  const key = `kite.browserHidden:${JSON.stringify([scope, id])}`;
+  try {
+    if (hidden === undefined) return window.sessionStorage.getItem(key) === '1';
+    if (hidden) window.sessionStorage.setItem(key, '1');
+    else window.sessionStorage.removeItem(key);
+  } catch {
+    // The mounted tab model still owns this window's current presentation.
+  }
+  return hidden;
+}
+
 interface TabPresentation {
   tabs: SessionTab[];
   selected: string;
@@ -532,6 +598,7 @@ export function useSessionTabs(
   const latest = useRef(current);
   latest.current = current;
   const { tabs, selected, open, dockLayers } = current;
+  const strip = useMemo(() => (tabs.every(inTabStrip) ? tabs : tabs.filter(inTabStrip)), [tabs]);
   useLayoutEffect(() => {
     if (scope === undefined) return;
     const retained = presentations.current;
@@ -608,7 +675,11 @@ export function useSessionTabs(
                     const restored = pagesById.get(tab.id);
                     return restored ? { ...tab, title: restored.title } : tab;
                   }),
-                  ...additions.map((page) => ({ ...page, kind: 'browser' as const })),
+                  ...additions.map((page) => ({
+                    ...page,
+                    kind: 'browser' as const,
+                    ...(backgroundTab(readScope, page.id) ? { background: true } : {}),
+                  })),
                 ],
                 selected: existingIds.has(value.selected) ? value.selected : (activeId ?? ''),
               }
@@ -636,7 +707,7 @@ export function useSessionTabs(
       clearTimeout(timeout);
     };
   }, [scope, restoreAttempt, restoreKey, restoreEnabled]);
-  const active = tabs.some((tab) => tab.id === selected) ? selected : (tabs[0]?.id ?? '');
+  const active = strip.some((tab) => tab.id === selected) ? selected : (strip[0]?.id ?? '');
   // Apply each mutation immediately so requests in the same commit share the latest tabs.
   const update = (
     change: (value: ReturnType<typeof initialTabs>) => ReturnType<typeof initialTabs>,
@@ -660,20 +731,49 @@ export function useSessionTabs(
       intent.current++;
     };
   }, [admission]);
-  const title = (id: string, value: string) => {
+  const title = (id: string, value: string, info?: SessionBrowserTabInfo) => {
     const name = value.trim().slice(0, 80) || '新标签页';
     update((value) => {
-      if (!value.tabs.some((tab) => tab.id === id && tab.title !== name)) return value;
-      return {
-        ...value,
-        tabs: value.tabs.map((tab) => (tab.id === id ? { ...tab, title: name } : tab)),
-      };
+      const tab = value.tabs.find((tab) => tab.id === id);
+      if (
+        !tab ||
+        // A remount can report a blank page before its new selection has been admitted.
+        (pending.current && tab.kind === 'browser' && tab.browser?.task && !info?.task) ||
+        (tab.title === name && (tab.kind !== 'browser' || sameBrowserInfo(tab.browser, info)))
+      )
+        return value;
+      const updated =
+        tab.kind === 'browser' ? { ...tab, title: name, browser: info } : { ...tab, title: name };
+      return { ...value, tabs: value.tabs.map((item) => (item === tab ? updated : item)) };
     });
   };
   const select = (id: string) => {
-    if (!latest.current.tabs.some((tab) => tab.id === id)) return;
+    if (!latest.current.tabs.some((tab) => tab.id === id && inTabStrip(tab))) return;
     intent.current++;
     update((value) => ({ ...value, selected: id }));
+  };
+  const revealTask = (id: string, turnId: string, sequence: number) => {
+    const current = latest.current;
+    if (current.scope !== scope || pending.current || current.restoring || current.restoreIssue)
+      return false;
+    const target = current.tabs.find((tab) => tab.id === id);
+    if (
+      target?.kind !== 'browser' ||
+      target.browser?.task?.turnId !== turnId ||
+      target.browser.task.sequence !== sequence
+    )
+      return false;
+    // Restore dismissed siblings too, so they remain accessible after a task
+    // moves to a second page. Only the exact card target becomes selected.
+    const restored = current.tabs.map((tab) => {
+      if (tab.kind !== 'browser' || !tab.background || tab.browser?.task?.turnId !== turnId)
+        return tab;
+      backgroundTab(scope, tab.id, false);
+      return { ...tab, background: false };
+    });
+    intent.current++;
+    update((value) => ({ ...value, tabs: restored, selected: id }));
+    return true;
   };
   const addBrowser = (forMessageLinks: boolean) => {
     if (
@@ -691,7 +791,8 @@ export function useSessionTabs(
   const openMessageBrowser = () => {
     if (latest.current.closingMessageBrowser) return;
     const tab = latest.current.tabs.find(
-      (tab) => tab.kind === 'browser' && tab.id.startsWith(messageBrowserTabPrefix),
+      (tab) =>
+        tab.kind === 'browser' && !tab.background && tab.id.startsWith(messageBrowserTabPrefix),
     );
     if (!tab) return addBrowser(true);
     select(tab.id);
@@ -783,14 +884,34 @@ export function useSessionTabs(
     const before = latest.current;
     if (before.scope !== scope) return;
     const { tabs, selected } = before;
-    const active = tabs.some((tab) => tab.id === selected) ? selected : (tabs[0]?.id ?? '');
+    const strip = tabs.filter(inTabStrip);
+    const active = strip.some((tab) => tab.id === selected) ? selected : (strip[0]?.id ?? '');
     const index = tabs.findIndex((tab) => tab.id === id);
-    if (index < 0) return;
+    if (index < 0 || !inTabStrip(tabs[index]!)) return;
     const remaining = tabs.filter((tab) => tab.id !== id);
-    const successor = active === id ? remaining[Math.min(index, remaining.length - 1)] : undefined;
+    const visible = remaining.filter(inTabStrip);
+    const successor =
+      active === id
+        ? visible[
+            Math.min(
+              strip.findIndex((tab) => tab.id === id),
+              visible.length - 1,
+            )
+          ]
+        : undefined;
     const closeIntent = ++intent.current;
     const closeOwner = owner.current;
     const closedTab = tabs[index]!;
+    if (canRunInBackground(closedTab)) {
+      backgroundTab(scope, id, true);
+      update((value) => ({
+        ...value,
+        tabs: tabs.map((tab) => (tab === closedTab ? { ...tab, background: true } : tab)),
+        selected: active === id ? (successor?.id ?? '') : value.selected,
+      }));
+      committed?.();
+      return;
+    }
     const failed = () => {
       if (!closeOwner || owner.current !== closeOwner || currentAdmission.current !== admission)
         return;
@@ -805,7 +926,7 @@ export function useSessionTabs(
         selected: unchangedIntent ? before.selected : value.selected,
         closingMessageBrowser:
           value.closingMessageBrowser === id ? undefined : value.closingMessageBrowser,
-        closeReveal: value.closeReveal + (unchangedIntent && remaining.length === 0 ? 1 : 0),
+        closeReveal: value.closeReveal + (unchangedIntent && visible.length === 0 ? 1 : 0),
       };
       latest.current = next;
       setState(next);
@@ -854,7 +975,9 @@ export function useSessionTabs(
       setState(next);
       setRestoreAttempt((value) => value + 1);
     },
-    tabs,
+    tabs: strip,
+    mountedTabs: tabs,
+    revealTask,
     active,
     title,
     addBrowser: () => addBrowser(false),
@@ -931,7 +1054,14 @@ function SessionTabsHeader({
           >
             <TabsTrigger
               value={tab.id}
-              title={tab.title}
+              title={
+                tab.kind === 'browser' && tab.browser?.controlled
+                  ? `${tab.title} · Agent 正在操作`
+                  : tab.title
+              }
+              aria-description={
+                tab.kind === 'browser' && tab.browser?.controlled ? 'Agent 正在操作' : undefined
+              }
               {...(tab.kind === 'child' && childPanelId
                 ? {
                     id: `${childPanelId}-tab-${tab.id}`,
@@ -941,6 +1071,19 @@ function SessionTabsHeader({
             >
               {tab.kind === 'child' ? (
                 <ChildAgentIcon identity={tab.childAgentIdentity} />
+              ) : tab.kind === 'browser' ? (
+                tab.browser?.controlled ? (
+                  <HugeiconsIcon
+                    icon={browserControlIcon}
+                    className="session-tab-control-icon"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <SiteMark
+                    pixels={tab.browser?.siteIconPixels}
+                    className="session-tab-site-icon"
+                  />
+                )
               ) : (
                 <HugeiconsIcon icon={tabIcons[tab.kind]} aria-hidden="true" />
               )}
@@ -949,8 +1092,14 @@ function SessionTabsHeader({
             <Button
               className="ghost session-tab-close"
               size="icon-xs"
-              aria-label={`关闭标签页：${tab.title}`}
-              title={`关闭标签页：${tab.title}`}
+              aria-label={
+                canRunInBackground(tab) ? `移至后台：${tab.title}` : `关闭标签页：${tab.title}`
+              }
+              title={
+                canRunInBackground(tab)
+                  ? '移至后台，Agent 将继续操作。点击会话卡片可恢复。'
+                  : `关闭标签页：${tab.title}`
+              }
               onClick={(event) => {
                 keyboardClose.current =
                   event.detail === 0 &&
@@ -1118,7 +1267,7 @@ export function SessionTabs({
             </div>
           </div>
         )}
-        {tabs
+        {(model.mountedTabs ?? tabs)
           .filter((tab) => tab !== managedChild)
           .map((tab) =>
             childConversationCache && tab.kind === 'child' ? (
@@ -1151,7 +1300,7 @@ export function SessionTabs({
                   renderBrowser({
                     id: tab.id,
                     visible: visible && active === tab.id,
-                    onTitleChange: (value) => title(tab.id, value),
+                    onTitleChange: (value, info) => title(tab.id, value, info),
                   })
                 ) : null}
               </TabsContent>

@@ -7,11 +7,13 @@ import {
   type NativeBrowserBounds,
   type NativeBrowserLayout,
   type NativeBrowserState,
+  type NativeBrowserTaskFrame,
   nativeBrowserChannel,
   nativeBrowserLayoutChannel,
   nativeBrowserMenuCancelChannel,
   nativeBrowserMenuChannel,
   nativeBrowserSuggestionsChannel,
+  nativeBrowserTaskFrameChannel,
 } from '../../../src/native-browser-bridge';
 
 export function deferred<T>() {
@@ -538,6 +540,11 @@ export function fixture(
         input,
       ),
     asyncLayoutRegistered: () => handlers.has(nativeBrowserLayoutChannel),
+    preview: (input: unknown, frame = owner.mainFrame, sender = owner) =>
+      handlers.get(nativeBrowserTaskFrameChannel)!(
+        { sender, senderFrame: frame } as unknown as IpcMainInvokeEvent,
+        input,
+      ) as Promise<NativeBrowserTaskFrame | null>,
     suggestions: (input: unknown, frame = owner.mainFrame, sender = owner) =>
       handlers.get(nativeBrowserSuggestionsChannel)!(
         { sender, senderFrame: frame } as unknown as IpcMainInvokeEvent,

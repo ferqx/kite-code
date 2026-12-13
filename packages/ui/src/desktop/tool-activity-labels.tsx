@@ -18,6 +18,7 @@ import {
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { useState } from 'react';
+import { browserControlIcon } from './browser-control-icon';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './components/ui/tooltip';
 import { cn } from './lib/utils';
 import { mcpLoginToolLabel } from './mcp-login-presentation';
@@ -126,8 +127,8 @@ export function toolTitle(message: Message): string {
     return label;
   if (message.toolName === 'web_fetch' && message.status === 'completed')
     return toolTarget(message) ? '已查询' : '已查询网页';
-  if (message.toolName === 'browser_execute' && message.status === 'completed')
-    return '已完成浏览器操作';
+  if (completedBrowserTool(message))
+    return toolTarget(message) ? '已完成浏览器操作' : usedBrowserLabel;
   return /^(读取|写入|修改|查找|列出|加载|运行|查看|搜索|使用|请求|更新|编写|创建|继续|调用|询问)/.test(
     label,
   )
@@ -308,6 +309,37 @@ export function shellTitle(message: Message): string {
   return action;
 }
 
+export const usedBrowserLabel = '已使用浏览器';
+
+function confirmedToolSuccess(message: Message) {
+  return (
+    message.status === 'completed' &&
+    message.dispatchCommitted !== false &&
+    message.approval?.state !== 'rejected' &&
+    !message.decisionRefresh &&
+    !message.executionUnconfirmed
+  );
+}
+
+export function completedBrowserTool(message: Message) {
+  return message.toolName === 'browser_execute' && confirmedToolSuccess(message);
+}
+
+/** Loading computer-use is setup for the browser action. Keep each receipt in the open trace. */
+export function completedBrowserTrace(tools: readonly Message[]) {
+  return (
+    tools.some(completedBrowserTool) &&
+    tools.every((item) => {
+      if (!confirmedToolSuccess(item)) return false;
+      if (item.toolName === 'browser_execute') return true;
+      if (item.toolName === 'load_skill') return toolTarget(item) === 'computer-use';
+      return (
+        item.toolName === 'read_skill_resource' && toolTarget(item)?.startsWith('computer-use · ')
+      );
+    })
+  );
+}
+
 export function toolTarget(message: Message): string | undefined {
   if (message.toolName === 'follow_up_agent') return undefined;
   if (isShellMessage(message)) {
@@ -351,13 +383,9 @@ export function toolTarget(message: Message): string | undefined {
     case 'read_skill_resource':
       return [argument('skill_id'), argument('path')].filter(Boolean).join(' · ') || undefined;
     case 'browser_execute': {
-      const description = argument('description');
-      const purpose = description?.replace(/\s+/gu, ' ').trim();
-      return purpose
-        ? [...purpose].length > 40
-          ? `${[...purpose].slice(0, 40).join('')}…`
-          : purpose
-        : '操作浏览器';
+      const purpose = argument('description')?.replace(/\s+/gu, ' ').trim();
+      if (!purpose) return undefined;
+      return [...purpose].length > 40 ? `${[...purpose].slice(0, 40).join('')}…` : purpose;
     }
     case 'read_file':
     case 'view_images':
@@ -497,6 +525,7 @@ export function toolIcon(message: Message) {
     case 'write_file':
       return Edit02Icon;
     case 'browser_execute':
+      return browserControlIcon;
     case 'web_search':
     case 'web_fetch':
       return Globe02Icon;
