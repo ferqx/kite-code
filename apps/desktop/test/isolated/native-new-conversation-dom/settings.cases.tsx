@@ -733,14 +733,21 @@ export function registerSettingsTests() {
       expect(rail.parentElement).toBe(main.parentElement);
       expect(main.parentElement?.classList.contains('native-settings-workspace')).toBe(true);
       expect(rail).toBe(main.parentElement!.lastElementChild!);
-      expect(rail.querySelector('.right-sidebar form')).not.toBeNull();
-      expect(rail.querySelector('form.right-sidebar-editor')).not.toBeNull();
-      expect(rail.querySelector('.right-sidebar-editor-body')).not.toBeNull();
-      expect(rail.querySelector('.right-sidebar-editor-footer')).not.toBeNull();
+      const editor = rail.querySelector('.right-sidebar .right-sidebar-editor')!;
+      const body = editor.querySelector('.right-sidebar-editor-body')!;
+      const form = body.querySelector<HTMLFormElement>('form.provider-create-fields')!;
+      const save = editor.querySelector<HTMLButtonElement>(
+        '.right-sidebar-editor-footer button[aria-label="保存提供商配置"]',
+      )!;
+      expect(form).not.toBeNull();
+      expect(save.type).toBe('submit');
+      expect(save.form).toBe(form);
+      expect(body.querySelector('button[aria-label="更新模型列表"]')).not.toBeNull();
+      expect(form.querySelector('.connection-models-toolbar')).toBeNull();
       expect(main.querySelector('form')).toBeNull();
       expect(main.querySelectorAll('.provider-instance')).toHaveLength(0);
       expect(f.host.activeElement?.getAttribute('aria-label')).toBe('服务商预设');
-      const preset = rail.querySelector<HTMLButtonElement>('[aria-label="服务商预设"]')!;
+      const preset = form.querySelector<HTMLButtonElement>('[aria-label="服务商预设"]')!;
       expect(preset.getAttribute('role')).toBe('combobox');
       expect(preset.dataset.slot).toBe('select-trigger');
       expect(preset.textContent).toBe('OpenAI');
