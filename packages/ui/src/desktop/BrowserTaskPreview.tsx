@@ -5,7 +5,6 @@ import { browserControlIcon } from './browser-control-icon';
 import type { SessionBrowserPreview } from './SessionTabs';
 
 type ReadFrame = () => Promise<SessionBrowserPreview | null>;
-type PreviewFrame = SessionBrowserPreview & { focusY: number };
 
 export function BrowserTaskPreview({
   readFrame,
@@ -21,7 +20,7 @@ export function BrowserTaskPreview({
   archived?: boolean;
 }) {
   const viewport = useRef<HTMLSpanElement>(null);
-  const [sample, setSample] = useState<PreviewFrame>();
+  const [sample, setSample] = useState<SessionBrowserPreview>();
   const finalFrame = useRef(false);
   const retention = useConversationResourceRetention();
   const unregister = useRef<(() => void) | undefined>(undefined);
@@ -72,9 +71,7 @@ export function BrowserTaskPreview({
             old.cursor?.phase === frame.cursor?.phase
           )
             return old;
-          // A released frame has no pointer. Keep the last framing for this
-          // document so removing the pointer does not move the page.
-          return { ...frame, focusY: frame.cursor?.y ?? old?.focusY ?? 0.5 };
+          return frame;
         });
       } catch {
         // A missing surface or retired selection does not change the tool result.
@@ -104,45 +101,44 @@ export function BrowserTaskPreview({
   // to the new selection and does not invalidate these already-displayed pixels.
   const frame = readFrame || archived ? sample : undefined;
   const cursor = live && frame?.cursor;
-  // Align the same point in the full frame and the space between the bars.
-  // The pointer moves with the original pixels, even in a narrow column.
-  const focus = `${(frame?.focusY ?? 0.5) * 100}%`;
   return (
-    <span
-      ref={viewport}
-      className="browser-task-viewport"
-      aria-hidden="true"
-      style={{ top: focus, transform: `translateY(-${focus})` }}
-    >
+    <span ref={viewport} className="browser-task-viewport" aria-hidden="true">
       {frame ? (
-        <img src={`data:image/jpeg;base64,${frame.jpeg}`} alt="" draggable={false} />
-      ) : (
-        <HugeiconsIcon icon={browserControlIcon} size={36} />
-      )}
-      {cursor && (
-        <span
-          className="browser-task-pointer"
-          data-phase={cursor.phase}
-          style={{ left: `${cursor.x * 100}%`, top: `${cursor.y * 100}%` }}
-        >
-          <svg
-            className="browser-task-pointer-shape"
-            aria-hidden="true"
-            width="18"
-            height="22"
-            viewBox="0 0 18 22"
-            fill="currentColor"
-            stroke="white"
-            strokeWidth="1.5"
-            strokeLinejoin="round"
-          >
-            {cursor.phase === 'type' ? (
-              <path d="M5 2h8M9 2v18M5 20h8" fill="none" stroke="currentColor" strokeWidth="2.5" />
-            ) : (
-              <path d="M1 1 16.5 12.5 9.5 13.6 6.4 20Z" />
-            )}
-          </svg>
+        <span className="browser-task-frame">
+          <img src={`data:image/jpeg;base64,${frame.jpeg}`} alt="" draggable={false} />
+          {cursor && (
+            <span
+              className="browser-task-pointer"
+              data-phase={cursor.phase}
+              style={{ left: `${cursor.x * 100}%`, top: `${cursor.y * 100}%` }}
+            >
+              <svg
+                className="browser-task-pointer-shape"
+                aria-hidden="true"
+                width="18"
+                height="22"
+                viewBox="0 0 18 22"
+                fill="currentColor"
+                stroke="white"
+                strokeWidth="1.5"
+                strokeLinejoin="round"
+              >
+                {cursor.phase === 'type' ? (
+                  <path
+                    d="M5 2h8M9 2v18M5 20h8"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.5"
+                  />
+                ) : (
+                  <path d="M1 1 16.5 12.5 9.5 13.6 6.4 20Z" />
+                )}
+              </svg>
+            </span>
+          )}
         </span>
+      ) : (
+        <HugeiconsIcon icon={browserControlIcon} size={30} />
       )}
     </span>
   );

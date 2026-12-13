@@ -8,8 +8,8 @@ import { type BrowserTab, httpUrl } from './shared';
 const frameInterval = 220;
 type Cursor = NonNullable<NativeBrowserTaskFrame['cursor']>;
 
-// Fit a 16:9 crop around the action on tall or wide surfaces. Never resize or
-// scroll the actual page, which would invalidate the Agent's observations.
+// Scale only the captured pixels. Keep the entire viewport and its normalized
+// pointer coordinates, without resizing or scrolling the real page.
 function encodePreview(
   image: Electron.NativeImage,
   pointer?: Cursor,
@@ -17,24 +17,18 @@ function encodePreview(
   if (image.isEmpty()) return null;
   const { width, height } = image.getSize();
   if (width < 2 || height < 2) return null;
-  const w = Math.min(width, Math.round((height * 16) / 9));
-  const h = Math.min(height, Math.round((width * 9) / 16));
-  const x = Math.max(0, Math.min(width - w, Math.round((pointer?.x ?? 0.5) * width - w / 2)));
-  const y = Math.max(0, Math.min(height - h, Math.round((pointer?.y ?? 0) * height - h / 2)));
-  const preview = image.crop({ x, y, width: w, height: h }).resize({ width: 768, height: 432 });
-  let jpeg = preview.toJPEG(76).toString('base64');
-  if (jpeg.length > browserTaskFrameLimit)
-    jpeg = preview.resize({ width: 512, height: 288 }).toJPEG(60).toString('base64');
-  if (!jpeg.startsWith('/9j/') || jpeg.length > browserTaskFrameLimit) return null;
-  if (!pointer) return { jpeg };
-  return {
-    jpeg,
-    cursor: {
-      x: (pointer.x * width - x) / w,
-      y: (pointer.y * height - y) / h,
-      phase: pointer.phase,
-    },
+  const encode = (maxWidth: number, maxHeight: number, quality: number) => {
+    const scale = Math.min(maxWidth / width, maxHeight / height);
+    const preview = image.resize({
+      width: Math.max(1, Math.round(width * scale)),
+      height: Math.max(1, Math.round(height * scale)),
+    });
+    return preview.toJPEG(quality).toString('base64');
   };
+  let jpeg = encode(768, 432, 76);
+  if (jpeg.length > browserTaskFrameLimit) jpeg = encode(512, 288, 60);
+  if (!jpeg.startsWith('/9j/') || jpeg.length > browserTaskFrameLimit) return null;
+  return pointer ? { jpeg, cursor: pointer } : { jpeg };
 }
 
 /** Local display only. Never attach a debugger, mint a screenshot proof or reveal a view. */
@@ -77,7 +71,7 @@ export function createTaskPreview(tab: BrowserTab, alive: () => boolean) {
     const bounds = tab.view.getBounds();
     const zoom = contents.getZoomFactor();
     // A presentation withdrawal retires in-flight captures even if the same
-    // document returns at the same size. Its last input still has a valid crop.
+    // document returns at the same size. Its last input position is still valid.
     if (
       bounds.width !== cursorViewport.width ||
       bounds.height !== cursorViewport.height ||

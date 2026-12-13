@@ -1000,18 +1000,11 @@ function previewImage(jpeg = '/9j/2Q==', size = { width: 1200, height: 600 }) {
   return {
     isEmpty: () => false,
     getSize: () => size,
-    crop: (rect: Electron.Rectangle) => {
-      expect(rect).toEqual(
-        size.width === 1200
-          ? { x: 67, y: 0, width: 1067, height: 600 }
-          : { x: 0, y: 600, width: 640, height: 360 },
+    resize: (target: Electron.Size) => {
+      expect(target).toEqual(
+        size.width === 1200 ? { width: 768, height: 384 } : { width: 230, height: 432 },
       );
-      return {
-        resize: (size: Electron.Size) => {
-          expect(size).toEqual({ width: 768, height: 432 });
-          return { toJPEG: () => Buffer.from(jpeg, 'base64') };
-        },
-      };
+      return { toJPEG: () => Buffer.from(jpeg, 'base64') };
     },
   } as unknown as Electron.NativeImage;
 }
@@ -1107,7 +1100,39 @@ test('a bounded preview shares one read per live page without promoting it or mi
   }
 });
 
-test('actions update the hidden preview using the cropped actual viewport, even when no card is polling', async () => {
+test('a large preview retries at lower resolution with the full viewport and no second capture', async () => {
+  const f = fixture();
+  try {
+    const encodings: number[][] = [];
+    f.contents.nativeSurface = true;
+    f.contents.captureVisible = async () =>
+      ({
+        isEmpty: () => false,
+        getSize: () => ({ width: 1200, height: 800 }),
+        resize: ({ width, height }: Electron.Size) => ({
+          toJPEG(quality: number) {
+            encodings.push([width, height, quality]);
+            return encodings.length === 1
+              ? Buffer.alloc(80 * 1024)
+              : Buffer.from('/9j/2Q==', 'base64');
+          },
+        }),
+      }) as unknown as Electron.NativeImage;
+    Object.assign(f.state, { task: { runId: 'run', sequence: 1 } });
+    f.page.changed();
+    const request = { id: 'page', scope: f.scope, pageToken: f.pageState().pageToken, sequence: 1 };
+    expect(await f.preview(request)).toEqual({ jpeg: '/9j/2Q==' });
+    expect(encodings).toEqual([
+      [648, 432, 76],
+      [432, 288, 60],
+    ]);
+    expect(f.contents.captureCalls).toBe(1);
+  } finally {
+    f.close();
+  }
+});
+
+test('actions keep the entire tall viewport and normalized cursor when no card is polling', async () => {
   const f = fixture();
   try {
     f.contents.nativeSurface = true;
@@ -1142,11 +1167,11 @@ test('actions update the hidden preview using the cropped actual viewport, even 
     expect(f.contents.captureCalls).toBe(2);
     expect(await f.preview(request)).toEqual({
       jpeg: '/9j/AQ==',
-      cursor: { x: 0.25, y: 0.5, phase: 'press' },
+      cursor: { x: 0.25, y: 0.65, phase: 'press' },
     });
     point('type');
     await Bun.sleep(265);
-    expect(await f.preview(request)).toMatchObject({ cursor: { x: 0.25, y: 0.5, phase: 'type' } });
+    expect(await f.preview(request)).toMatchObject({ cursor: { x: 0.25, y: 0.65, phase: 'type' } });
     point('move');
     f.state.phase = 'human';
     f.page.changed();

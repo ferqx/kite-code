@@ -100,9 +100,12 @@ try {
   const card = page.locator('.browser-task-card:visible');
   const preview = card.locator('.browser-task-viewport img');
   const checkCardLayout = async (expected: 'running' | 'completed') => {
+    await preview.evaluate((img) => (img as HTMLImageElement).decode());
     const layout = await card.evaluate((node) => {
       const viewport = node.querySelector('.browser-task-viewport')!.getBoundingClientRect();
       const screen = node.querySelector('.browser-task-screen')!.getBoundingClientRect();
+      const image = node.querySelector('img')!;
+      const frame = image.getBoundingClientRect();
       const header = node.querySelector('.browser-task-bar')!;
       const surface = header.querySelector<HTMLElement>('.browser-task-surface')!;
       const bar = header.getBoundingClientRect();
@@ -112,18 +115,25 @@ try {
       return {
         state: node.getAttribute('data-state'),
         surface: surface.offsetWidth ? header.textContent : null,
-        left: surface.querySelector('svg')!.getBoundingClientRect().left - bar.left,
-        right: bar.right - header.querySelector(':scope > svg')!.getBoundingClientRect().right,
+        left: surface.querySelector('svg')!.getBoundingClientRect().left - screen.right,
+        right: bounds.right - header.querySelector(':scope > svg')!.getBoundingClientRect().right,
         headerOverflow: header.scrollWidth - header.clientWidth,
         headerContent: stripe.content,
         headerAnimation: stripe.animationName,
         overflow: source.scrollWidth - source.clientWidth,
         aspect: viewport.width / viewport.height,
         screenHeight: screen.height,
-        betweenBars:
-          Math.abs(screen.top - bar.bottom) < 0.5 &&
-          Math.abs(screen.bottom - source.getBoundingClientRect().top) < 0.5,
-        filled: viewport.top <= screen.top + 0.5 && viewport.bottom >= screen.bottom - 0.5,
+        screenWidth: screen.width,
+        frameWidth: frame.width,
+        frameHeight: frame.height,
+        beside: screen.right < bar.left && screen.right < source.getBoundingClientRect().left,
+        contained:
+          frame.width <= viewport.width + 0.1 &&
+          frame.height <= viewport.height + 0.1 &&
+          Math.abs(frame.width / frame.height - image.naturalWidth / image.naturalHeight) < 0.01 &&
+          Math.abs(frame.left + frame.right - viewport.left - viewport.right) < 1 &&
+          Math.abs(frame.top + frame.bottom - viewport.top - viewport.bottom) < 1 &&
+          Math.min(viewport.width - frame.width, viewport.height - frame.height) < 0.5,
         width: bounds.width,
         height: bounds.height,
       };
@@ -131,16 +141,12 @@ try {
     assert.equal(layout.state, expected);
     assert.equal(layout.surface, '内置浏览器');
     assert.equal(layout.left, 12);
-    assert.equal(layout.right, 12);
+    assert.equal(layout.right, 13);
     assert.ok(layout.headerOverflow <= 1);
     assert.equal(layout.headerContent, 'none');
     assert.equal(layout.headerAnimation, 'none');
     assert.ok(layout.overflow <= 1 && Math.abs(layout.aspect - 16 / 9) < 0.01);
-    assert.ok(Math.abs(layout.height - (layout.width * 9) / 16) < 0.5, JSON.stringify(layout));
-    assert.ok(
-      layout.screenHeight > 0 && layout.betweenBars && layout.filled,
-      JSON.stringify(layout),
-    );
+    assert.ok(layout.screenHeight > 0 && layout.beside && layout.contained, JSON.stringify(layout));
     return layout;
   };
   const dock = page.getByRole('button', { name: '浏览面板', exact: true });
@@ -254,7 +260,9 @@ try {
   assert.equal(await card.locator('.browser-task-status').innerText(), 'Agent 正在操作');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   const initialLayout = await checkCardLayout('running');
-  assert.ok(initialLayout.width <= 340);
+  assert.equal(initialLayout.width, 320);
+  assert.equal(initialLayout.screenWidth, 160);
+  assert.equal(initialLayout.height, 108);
   await page.getByText('已使用浏览器', { exact: true }).waitFor();
   assert.equal(await dock.getAttribute('aria-expanded'), 'false');
   const initial = await watched.evaluate(({ samples }) => samples);
@@ -296,12 +304,18 @@ try {
       const bounds = path.getBoundingClientRect();
       const anchor = node.getBoundingClientRect();
       const screen = node.closest('.browser-task-screen')!.getBoundingClientRect();
+      const image = node.parentElement!.querySelector('img')!.getBoundingClientRect();
       return {
         text: node.textContent,
         fill: getComputedStyle(path).fill,
-        visible: bounds.top >= screen.top && bounds.bottom <= screen.bottom,
+        visible:
+          bounds.top >= screen.top &&
+          bounds.bottom <= screen.bottom &&
+          bounds.left >= screen.left &&
+          bounds.right <= screen.right,
         framed:
-          Math.abs((tip.y - screen.top) / screen.height - parseFloat(node.style.top) / 100) < 0.01,
+          Math.abs((tip.x - image.left) / image.width - parseFloat(node.style.left) / 100) < 0.01 &&
+          Math.abs((tip.y - image.top) / image.height - parseFloat(node.style.top) / 100) < 0.01,
         aligned: Math.hypot(tip.x - anchor.left, tip.y - anchor.top) < 0.5,
         pointsUpLeft: Math.hypot(tip.x - bounds.left, tip.y - bounds.top) < 0.5,
       };
@@ -359,7 +373,8 @@ try {
   const narrow = await checkCardLayout('running');
   await checkPointer();
   assert.equal(narrow.width, 240);
-  assert.equal(narrow.height, 135);
+  assert.equal(narrow.screenWidth, 104);
+  assert.equal(narrow.height, 76.5);
   assert.ok(narrow.height < initialLayout.height);
   assert.ok(
     await card
@@ -563,6 +578,14 @@ try {
   assert.equal(audit.sawOther, false);
   await selectionAudit.dispose();
   phase('a_terminal_under_b');
+  const marker = await app.evaluate(
+    async ({ webContents }, id) =>
+      webContents.fromId(id)!.executeJavaScript(`(() => {
+      const r = document.querySelector('#marker').getBoundingClientRect();
+      return { x:r.x/innerWidth, y:r.y/innerHeight, w:r.width/innerWidth, h:r.height/innerHeight, aspect:innerWidth/innerHeight };
+    })()`) as Promise<{ x: number; y: number; w: number; h: number; aspect: number }>,
+    original.id,
+  );
 
   await select('Browser A', 'browser-a');
   await page.getByText('BACKGROUND MARKER COMPLETE', { exact: true }).waitFor();
@@ -607,11 +630,19 @@ try {
   });
   await card.screenshot({ path: join(root, 'completed.png') });
   // The dark-gold fill is specific to the completed action on this local page.
-  // A stale pre-click image or a crop anchored at the page top cannot pass.
-  const completedPixels = await preview.evaluate((element) => {
-    const context = new OffscreenCanvas(160, 90).getContext('2d')!;
-    context.drawImage(element as HTMLImageElement, 0, 0, 160, 90);
-    const pixels = context.getImageData(56, 31, 48, 28).data;
+  // Verify the marker at its actual position in the full viewport.
+  const completedPixels = await preview.evaluate((element, marker) => {
+    const image = element as HTMLImageElement;
+    const { naturalWidth: w, naturalHeight: h } = image;
+    if (Math.abs(w / h - marker.aspect) > 0.01) throw Error('cropped_browser_preview');
+    const context = new OffscreenCanvas(w, h).getContext('2d')!;
+    context.drawImage(image, 0, 0);
+    const pixels = context.getImageData(
+      marker.x * w,
+      marker.y * h,
+      marker.w * w,
+      marker.h * h,
+    ).data;
     let count = 0;
     for (let i = 0; i < pixels.length; i += 4)
       if (
@@ -623,7 +654,7 @@ try {
       )
         count++;
     return count;
-  });
+  }, marker);
   assert.ok(completedPixels > 60, `missing_final_mark:${completedPixels}`);
   const finalLayout = await checkCardLayout('completed');
   assert.equal(finalLayout.height, initialLayout.height);
@@ -658,19 +689,19 @@ try {
   await checkThoughts();
   phase('tool_order_verified');
   const lastImage = await preview.getAttribute('src');
-  const lastPosition = await card
-    .locator('.browser-task-viewport')
-    .evaluate((node) => node.style.top);
+  const lastPosition = await preview.boundingBox();
   const checkArchived = async (retained: boolean) => {
     await page.locator('.browser-task-card[data-archived="closed"]').waitFor();
+    const bounds = await card.boundingBox();
+    assert.equal(bounds?.width, initialLayout.width);
+    assert.equal(bounds?.height, initialLayout.height);
     const placeholder = card.locator('.browser-task-viewport > svg');
     if (retained) {
       assert.equal(await placeholder.count(), 0);
       assert.equal(await preview.getAttribute('src'), lastImage);
-      assert.equal(
-        await card.locator('.browser-task-viewport').evaluate((node) => node.style.top),
-        lastPosition,
-      );
+      const image = await preview.boundingBox();
+      assert.equal(image?.width, lastPosition?.width);
+      assert.equal(image?.height, lastPosition?.height);
     } else {
       await placeholder.waitFor();
       const centered = await placeholder.evaluate((icon) => {

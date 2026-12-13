@@ -331,7 +331,7 @@ test('the visible mini browser follows verified frames and ignores late images f
   }
 });
 
-test('removing the pointer leaves the page framed at the last action until the document changes', async () => {
+test('the pointer follows the complete preview image and its removal never moves the viewport', async () => {
   let cursor: NativeBrowserTaskFrame['cursor'] = { x: 0.5, y: 0.85, phase: 'press' };
   const f = await fixture('completed', undefined, async () => ({ jpeg: '/9j/AQ==', cursor }));
   try {
@@ -340,20 +340,23 @@ test('removing the pointer leaves the page framed at the last action until the d
     await f.visible(true);
     const first = viewport();
     const image = first.querySelector('img');
-    expect(first.style.top).toBe('85%');
-    expect(first.style.transform).toBe('translateY(-85%)');
-    expect(first.querySelector('.browser-task-pointer')).not.toBeNull();
+    const pointer = first.querySelector<HTMLElement>('.browser-task-pointer')!;
+    expect(pointer.style.top).toBe('85%');
+    expect(pointer.parentElement).toBe(image!.parentElement);
+    expect(first.style.top).toBe('');
+    expect(first.style.transform).toBe('');
     cursor = undefined;
     await f.update(page('target', 'human', 2));
     await f.visible(true);
     expect(viewport()).toBe(first);
     expect(first.querySelector('img')).toBe(image);
     expect(first.querySelector('.browser-task-pointer')).toBeNull();
-    expect(first.style.top).toBe('85%');
-    expect(first.style.transform).toBe('translateY(-85%)');
+    expect(first.style.top).toBe('');
+    expect(first.style.transform).toBe('');
     await f.update({ ...page('target', 'human', 2), pageToken: 'new-page' });
     await f.visible(true);
-    expect(viewport().style.top).toBe('50%');
+    expect(viewport()).not.toBe(first);
+    expect(viewport().style.transform).toBe('');
   } finally {
     await f.dispose();
   }

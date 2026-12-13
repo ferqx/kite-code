@@ -227,13 +227,6 @@ export function BrowserTaskCard({
         disabled={!page.open || !active}
         onClick={page.open}
       >
-        <span className="browser-task-bar">
-          <span className="browser-task-surface">
-            <HugeiconsIcon icon={BrowserIcon} size={14} aria-hidden="true" />
-            {browserName}
-          </span>
-          {!archived && <HugeiconsIcon icon={ArrowExpand01Icon} size={15} aria-hidden="true" />}
-        </span>
         <span className="browser-task-screen">
           <BrowserTaskPreview
             key={identity}
@@ -244,10 +237,19 @@ export function BrowserTaskCard({
             released={page.control === 'released'}
           />
         </span>
-        <span className="browser-task-caption">
-          <bdi>{caption}</bdi>
-          <span className="browser-task-status" aria-live="polite">
-            {operating ? 'Agent 正在操作' : statusText}
+        <span className="browser-task-details">
+          <span className="browser-task-bar">
+            <span className="browser-task-surface">
+              <HugeiconsIcon icon={BrowserIcon} size={14} aria-hidden="true" />
+              {browserName}
+            </span>
+            {!archived && <HugeiconsIcon icon={ArrowExpand01Icon} size={15} aria-hidden="true" />}
+          </span>
+          <span className="browser-task-caption">
+            {caption && <bdi>{caption}</bdi>}
+            <span className="browser-task-status" aria-live="polite">
+              {operating ? 'Agent 正在操作' : statusText}
+            </span>
           </span>
         </span>
       </NativeButton>
