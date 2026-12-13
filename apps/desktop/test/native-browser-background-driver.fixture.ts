@@ -663,7 +663,7 @@ try {
     .evaluate((node) => node.style.top);
   const checkArchived = async (retained: boolean) => {
     await page.locator('.browser-task-card[data-archived="closed"]').waitFor();
-    const placeholder = card.locator('.browser-task-placeholder');
+    const placeholder = card.locator('.browser-task-viewport > svg');
     if (retained) {
       assert.equal(await placeholder.count(), 0);
       assert.equal(await preview.getAttribute('src'), lastImage);
@@ -673,6 +673,15 @@ try {
       );
     } else {
       await placeholder.waitFor();
+      const centered = await placeholder.evaluate((icon) => {
+        const box = icon.getBoundingClientRect();
+        const screen = icon.closest('.browser-task-screen')!.getBoundingClientRect();
+        return (
+          Math.abs(box.left + box.width / 2 - screen.left - screen.width / 2) < 1 &&
+          Math.abs(box.top + box.height / 2 - screen.top - screen.height / 2) < 1
+        );
+      });
+      assert.ok(centered);
       assert.equal(await card.locator('img, image').count(), 0);
       assert.equal(
         await card.locator('.browser-task-caption bdi').textContent(),

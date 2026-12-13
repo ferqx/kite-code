@@ -305,8 +305,11 @@ test('archived browser cards need a matching tool row and keep the real outcome 
     expect(source()).toBe('内置浏览器');
     expect(card.textContent).not.toContain('已关闭');
     expect(card.title).toBe('网页已关闭');
-    expect(card.querySelector('.browser-task-placeholder')?.getAttribute('aria-hidden')).toBe(
-      'true',
+    const viewport = card.querySelector('.browser-task-viewport')!;
+    expect(viewport?.getAttribute('aria-hidden')).toBe('true');
+    expect(viewport.children).toHaveLength(1);
+    expect(viewport.querySelector('svg')?.innerHTML).toBe(
+      host.querySelector('.browser-task-heading svg')!.innerHTML,
     );
     expect(card.textContent).not.toContain('未保留网页预览');
     expect(card.querySelector('.browser-task-status')?.textContent).toBe('未完成');

@@ -1369,25 +1369,6 @@
   height: 100%;
   object-fit: cover;
 }
-.kite-client .browser-task-placeholder {
-  --sun: #fff7db;
-  --water: #90b5c4;
-  display: block;
-  width: 100%;
-  height: 100%;
-  color: #406878;
-  background:
-    radial-gradient(ellipse 58% 78% at 61% 64%, #ffe5bf, transparent),
-    linear-gradient(#bfd6ec, #e1eaee 66%);
-}
-[data-theme="dark"] .kite-client .browser-task-placeholder {
-  --sun: #ffe1ba;
-  --water: #45657d;
-  color: #1a3045;
-  background:
-    radial-gradient(ellipse 58% 80% at 61% 64%, #db9c84, transparent),
-    linear-gradient(#233550, #8494b0 66%);
-}
 .kite-client .browser-task-pointer {
   position: absolute;
   display: flex;
