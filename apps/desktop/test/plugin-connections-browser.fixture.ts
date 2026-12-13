@@ -340,6 +340,12 @@ export async function verifyPluginConnections(theme: 'light' | 'dark', width: nu
   const byName = (name: string) => page.getByRole('button', { name, exact: true });
   const input = page.locator('textarea.prompt-editor');
   const detail = page.locator('.plugin-page-editor');
+  const coverImage = () =>
+    detail
+      .locator('.plugin-cover')
+      .evaluate(
+        (node) => getComputedStyle(node, '::before').backgroundImage.match(/url\(.*\)/)?.[0],
+      );
   const quick = page.locator('.kite-connection-dialog');
   const close = () => page.getByRole('link', { name: '返回插件', exact: true }).click();
   const readGrant = Promise.withResolvers<void>();
@@ -428,6 +434,8 @@ export async function verifyPluginConnections(theme: 'light' | 'dark', width: nu
       .getByRole('link', { name: '返回技能', exact: true })
       .waitFor();
     assert.equal(await detail.getByRole('link', { name: '返回技能' }).count(), 0);
+    const sharedCover = await coverImage();
+    assert(sharedCover?.includes('data:image/svg+xml'), 'a skill uses the bundled cover');
     await screenshot('skill-detail');
     await page.keyboard.press('Escape');
     await skill.waitFor();
@@ -442,6 +450,7 @@ export async function verifyPluginConnections(theme: 'light' | 'dark', width: nu
     assert.deepEqual(await byName('查看 Linear 详情').boundingBox(), before);
     await byName('查看 Notion 详情').click();
     await detail.getByText('v0.1.0', { exact: true }).waitFor();
+    assert.equal(await coverImage(), sharedCover, 'app examples reuse the skill cover');
     if (width === 640) {
       await page.setViewportSize({ width, height: 540 });
       const examples = detail.locator('.plugin-prompts');
@@ -655,6 +664,7 @@ export async function verifyPluginConnections(theme: 'light' | 'dark', width: nu
     await byName('插件').click();
     await byName('查看 team-notes 详情').click();
     await byName('查看技能 meeting-notes').waitFor();
+    assert.equal(await coverImage(), sharedCover, 'installed packages reuse the skill cover');
     await screenshot('package-skills');
     await byName('查看技能 meeting-notes').click();
     await nested.getByText('整理步骤', { exact: true }).waitFor();
@@ -668,6 +678,7 @@ export async function verifyPluginConnections(theme: 'light' | 'dark', width: nu
     );
     await byName('查看 Linear 详情').click();
     await byName('查看服务技能').waitFor();
+    assert.equal(await coverImage(), sharedCover, 'connected apps keep the same cover');
     assert.deepEqual(catalogueReads, ['tools']);
     const scroller = detail.locator('.plugin-entry');
     const inspect = byName('查看 Linear 的 MCP 工具');

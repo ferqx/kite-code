@@ -113,7 +113,9 @@ export function NativePluginsPage({
       header = controls.current;
     if (!list || !header) return;
     const update = () => {
-      list.style.scrollPaddingBlockStart = `${header.offsetHeight}px`;
+      // A detail hides the catalogue. Keep the last inset until it is laid out again.
+      const height = header.offsetHeight;
+      if (height) list.style.scrollPaddingBlockStart = `${height + 4}px`;
     };
     update();
     if (typeof ResizeObserver === 'undefined') return;

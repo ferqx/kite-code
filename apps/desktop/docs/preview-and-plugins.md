@@ -120,7 +120,7 @@ Windows 开发制品用一个实际阻止删除的文件句柄复验了该流程
 
 直接调用 Store 也验证了重装边界。占用期间拒绝重新发布。释放句柄后，首次 Bun 验证在发布目录的 Windows 重命名处得到 `EPERM`。核对旧运行数据和清理意图已移除、安装位置仍空后，再次调用才完成原版本注册。随后冷启动的 Native 插件页仅显示一条安装记录，旧数据未恢复。重新发布部分由 Store 验证，实窗观察覆盖原卸载全过程和两次冷读。[安装与卸载回归](../../service/test/isolated/agent-marketplace-installation.test.ts)
 
-[插件和技能卡片](../src/native-plugin-storefront.tsx)在主区打开详情。「已安装」在当前列表筛选。「添加插件」提供 GitHub 仓库检查和自定义 MCP 表单，「添加技能」打开本地目录选择器。空配置和未选择会话时仍可浏览及安装。切换会话时先确定目标身份。详情和新增表单共用标题栏返回入口，保留原标签的搜索词、列表位置和焦点。未提交的更改沿编辑器规则确认后再离开。[导航回归](../test/isolated/native-new-conversation-dom/navigation.cases.tsx) · [标题栏回归](../test/sidebar-navigation.fixture.ts)
+[插件和技能卡片](../src/native-plugin-storefront.tsx)在主区打开详情。[详情封面](../src/native-plugin-artwork.css)共用随客户端打包的[一张 SVG](../src/plugin-cover.svg)，新增插件或技能无需单独配图或联网加载。「已安装」在当前列表筛选。「添加插件」提供 GitHub 仓库检查和自定义 MCP 表单，「添加技能」打开本地目录选择器。空配置和未选择会话时仍可浏览及安装。切换会话时先确定目标身份。详情和新增表单共用标题栏返回入口，保留原标签的搜索词、列表位置和焦点。未提交的更改沿编辑器规则确认后再离开。[导航回归](../test/isolated/native-new-conversation-dom/navigation.cases.tsx) · [标题栏回归](../test/sidebar-navigation.fixture.ts)
 
 设置列表行只提供启停开关。手动 MCP 沿用户配置入口写入。包内开关绑定准确安装的插件、版本、组件类型和名称，经配对 Service 发布后读回注册。插件停用时仍可查看组件行和停用原因，重新启用后按原组件偏好显示。个人及内置技能使用用户目录的原 revision 通过私有 Native 请求写入，在读回前保留当前开关值。切回技能页已有完整目录时可在后台读取期间操作。新写入触发同一代次和 Store 的完整读回，失效 revision 由 Service 拒绝。[IPC 回归](../test/native-skills-reads.test.ts) · [设置 DOM 回归](../test/isolated/native-plugins-settings-dom.test.tsx)
 
@@ -132,7 +132,7 @@ Windows 隔离实窗以配对 Service 验证插件总开关、手动 MCP、包�
 
 [会话中由 @ 发起的快捷连接](../src/native-plugin-connections.tsx)使用设置的原生模态视图。Main 确保它覆盖整个客户区并排在右侧浏览器及 Office 预览上方。关闭时先解除 Root 的交互限制，再通知原窗口并恢复焦点。原网页保留视图和滚动位置。设置实例或作用域变化会淘汰旧意图。应用内的安全确认沿用原生模态顺序。[层级和焦点回归](../test/isolated/native-settings-host.test.ts)
 
-[插件详情](../src/native-plugin-contents.tsx)直接展示工具清单的前三项，完整列表和技能正文在原处展开。授权前，内置应用的[示例](../src/plugin-apps.ts)只供查看和复制。工具示例按[飞书](https://open.feishu.cn/document/mcp_open_tools/supported-tools?lang=zh-CN)、[Linear](https://linear.app/integrations/slack)、[Notion](https://developers.notion.com/guides/mcp/mcp-supported-tools) 和 [GitHub](https://github.com/github/github-mcp-server) 公开说明选取，不授予能力。详情优先读当前会话的活动目录。已授权的内置应用没有活动目录时，用当前安装的账号向固定服务读取工具清单，即使没有项目或会话也可查看。等待、空清单和读取失败均不回退到示例。失败可原地重试。自动续期或读取账号清单失败时，详情重新核对账号状态。续期成功后保留读取到的工具清单，不重发登录请求。其他插件只读取已有会话目录。工具与技能列表分别处理请求，切换会话、账号状态、版本或启停状态后不复用旧结果。
+[插件详情](../src/native-plugin-contents.tsx)直接展示工具清单的前三项，完整列表和技能正文在原处展开。内置应用顶部的[用法示例](../src/plugin-apps.ts)只供查看和复制。工具示例按[飞书](https://open.feishu.cn/document/mcp_open_tools/supported-tools?lang=zh-CN)、[Linear](https://linear.app/integrations/slack)、[Notion](https://developers.notion.com/guides/mcp/mcp-supported-tools) 和 [GitHub](https://github.com/github/github-mcp-server) 公开说明选取，不授予能力。详情优先读当前会话的活动目录。已授权的内置应用没有活动目录时，用当前安装的账号向固定服务读取工具清单，即使没有项目或会话也可查看。等待、空清单和读取失败均不回退到示例。失败可原地重试。自动续期或读取账号清单失败时，详情重新核对账号状态。续期成功后保留读取到的工具清单，不重发登录请求。其他插件只读取已有会话目录。工具与技能列表分别处理请求，切换会话、账号状态、版本或启停状态后不复用旧结果。
 
 [工具列表](../src/native-plugin-reading.tsx)按服务给出的读写提示分组，按已加载的名称和说明搜索。包内正文只从已登记的插件 ID、revision 与技能名读取。MCP 技能的列表和正文均需主动请求，动态正文标明缺少固定摘要。Markdown 预览沿用受限消息渲染。按 Esc 收起展开项并恢复原行焦点和阅读位置。技能清单读失败后，重试先重新核对当前工具目录快照。[浏览器回归](../test/plugin-connections-browser.fixture.ts)用隔离数据核对示例复制、插件安装、跨会话连接、工具翻页、两类正文与 Esc 返回。
 

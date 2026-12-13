@@ -12,7 +12,7 @@ import { StoreIcon } from './native-plugin-storefront';
 import type { PluginApp } from './plugin-apps';
 import type { NativePluginRequest, NativePluginTool } from './plugin-bridge';
 
-function PromptSample({ text, icon, title }: PluginApp['examples'][number]) {
+function PromptSample({ text, icon }: PluginApp['examples'][number]) {
   const { copyState, copyMessage } = useTextCopy(text);
   return (
     <button
@@ -23,10 +23,7 @@ function PromptSample({ text, icon, title }: PluginApp['examples'][number]) {
       title={copyState === 'copied' ? '已复制' : '复制示例'}
       aria-label={`复制示例 ${text}`}
     >
-      <span className="plugin-sample-title">
-        <StoreIcon name={icon} size={17} />
-        <span>{title}</span>
-      </span>
+      <StoreIcon name={icon} size={17} />
       <span className="plugin-sample-text" dir="auto">
         {text}
       </span>
@@ -44,11 +41,10 @@ function PromptSample({ text, icon, title }: PluginApp['examples'][number]) {
 
 export function PluginExamples({ app }: { app: PluginApp }) {
   return (
-    <section className="plugin-examples" aria-label="用法示例">
-      <h3>用法示例</h3>
+    <section className="plugin-examples plugin-cover" aria-label="用法示例">
       <div className="plugin-prompts">
         {app.examples.map((example) => (
-          <PromptSample key={example.title} {...example} />
+          <PromptSample key={example.text} {...example} />
         ))}
       </div>
     </section>

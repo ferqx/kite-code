@@ -1086,6 +1086,7 @@ function Marketplaces({
             }
           >
             <div className="plugin-detail-body">
+              <PluginExamples app={panel.app} />
               <p className="plugin-connection-hint">
                 <StoreIcon name="Lock" size={15} />
                 {panel.app.bearer
@@ -1095,7 +1096,6 @@ function Marketplaces({
               {installation.failure?.entryId === panel.app.entryId && (
                 <p role="alert">{installation.failure.message}</p>
               )}
-              <PluginExamples app={panel.app} />
               <PluginContents
                 app={panel.app}
                 bridge={bridge}
@@ -1203,11 +1203,25 @@ function Marketplaces({
             label={marketSources.label(detail)}
             title={detail.manifest.name}
             description={app?.description ?? detail.manifest.description}
-            mark={
-              <PluginIdentity
-                id={detail.marketplaceEntryId ?? detail.pluginId}
-                name={detail.manifest.name}
-              />
+            cover={!app ? 'package' : undefined}
+            mark={app && <PluginIdentity id={app.entryId} name={detail.manifest.name} />}
+            source={
+              !app &&
+              (repositoryUrl ? (
+                <a
+                  className="plugin-settings-repository"
+                  href={repositoryUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={`在浏览器打开 ${repositoryUrl.slice(8)}`}
+                >
+                  {repositoryUrl.slice(8)} <span aria-hidden="true">↗</span>
+                </a>
+              ) : (
+                <p className="plugin-settings-detail-note plugin-settings-description">
+                  来源：{detail.source}
+                </p>
+              ))
             }
             detailFocus={heading}
             viewport={detailBody}
@@ -1260,32 +1274,14 @@ function Marketplaces({
             }
           >
             <div className="plugin-settings-form plugin-detail-body">
+              {app && !previewingUpdate && !removalResult && !confirmRollback && (
+                <PluginExamples app={app} />
+              )}
               <PluginRegistrationFeedback
                 error={error}
                 notice={notice}
                 progress={registrationProgress}
               />
-              {!app &&
-                (repositoryUrl ? (
-                  <a
-                    className="plugin-settings-repository"
-                    href={repositoryUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label={`在浏览器打开 ${repositoryUrl.slice(8)}`}
-                  >
-                    {repositoryUrl.slice(8)} <span aria-hidden="true">↗</span>
-                  </a>
-                ) : (
-                  <p className="plugin-settings-detail-note plugin-settings-description">
-                    来源：{detail.source}
-                  </p>
-                ))}
-              {!app && (
-                <div hidden={previewingUpdate}>
-                  <PluginDescription key={detail.revision} facts={detail} />
-                </div>
-              )}
               {inspection && app && inspection.marketplaceInstallable !== false ? (
                 <section className="plugin-settings-app-update" aria-label="插件更新">
                   <p>
@@ -1397,9 +1393,6 @@ function Marketplaces({
                   }
                 />
               )}
-              {app && !previewingUpdate && !removalResult && !confirmRollback && (
-                <PluginExamples app={app} />
-              )}
               {!previewingUpdate && !removalResult && (
                 <PluginContents
                   key={contents.key}
@@ -1412,6 +1405,11 @@ function Marketplaces({
                   scope={{ generation, storeId, workspaceId }}
                   information={app ? { version: appVersion } : undefined}
                 />
+              )}
+              {!app && (
+                <div hidden={previewingUpdate}>
+                  <PluginDescription key={detail.revision} facts={detail} />
+                </div>
               )}
             </div>
             {!removalResult && (inspection || confirmation || check) && (
@@ -1573,7 +1571,10 @@ function PluginDescription({
         </details>
       )}
       <details className="plugin-disclosure">
-        <summary>技术详情</summary>
+        <summary className="plugin-disclosure-row">
+          技术详情
+          <StoreIcon name="ChevronDown" size={14} />
+        </summary>
         <dl>
           {facts.manifest.author?.name && (
             <>

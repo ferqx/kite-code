@@ -1,5 +1,6 @@
 .skill-detail-content {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   min-width: 0;
   gap: 1rem;
@@ -11,9 +12,8 @@
   min-width: 0;
   max-height: none;
   overflow: visible;
-  padding: 0.85rem 0 0;
+  padding: 0;
   border: 0;
-  border-block-start: 1px solid var(--border);
   border-radius: 0;
   background: transparent;
   user-select: text;
@@ -26,16 +26,50 @@
 }
 
 .skill-document > p,
-.skill-detail-source,
 .skill-detail-notice,
 .skill-read-failure > p {
   margin: 0;
   color: var(--muted-foreground);
 }
 
-.skill-detail-content .typeset-chat p {
+.skill-detail-content .typeset-chat,
+.plugin-entry > .plugin-entry-summary {
+  max-inline-size: 46rem;
+}
+
+.kite-client .client-main-panel .plugin-entry .typeset-chat {
   color: var(--foreground);
-  font-size: var(--ui-text-size);
+  font-size: 0.925rem;
+  font-weight: 400;
+  line-height: 1.8;
+}
+.kite-client .client-main-panel .plugin-entry .typeset-chat :is(h1, h2, h3) {
+  margin: 1.4em 0 0.55em;
+  padding: 0;
+  border: 0;
+  font-weight: var(--font-weight-semibold);
+  line-height: 1.38;
+  text-wrap: balance;
+}
+.kite-client .client-main-panel .plugin-skill-row .typeset-chat h1 {
+  font-size: 1.12rem;
+}
+.kite-client .client-main-panel .plugin-skill-row .typeset-chat h2 {
+  font-size: 1rem;
+}
+.kite-client .client-main-panel .plugin-entry .typeset-chat > :first-child {
+  margin-block-start: 0;
+}
+.kite-client .client-main-panel .plugin-entry .typeset-chat :is(p, li) {
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+}
+.kite-client .client-main-panel .plugin-entry .typeset-chat li::marker {
+  color: var(--muted-foreground);
+}
+.kite-client .client-main-panel .plugin-entry .typeset-chat p {
+  margin-block: 0.5em;
 }
 
 .skill-read-failure {

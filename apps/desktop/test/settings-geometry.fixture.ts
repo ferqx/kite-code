@@ -211,6 +211,13 @@ export async function verifySettingsGeometry(browser: Browser, url: string, arti
           'Skill uses the same page',
         );
         const reading = page.locator('article.plugin-entry');
+        assert(
+          (await reading.locator(':scope > .plugin-entry-summary').textContent())?.endsWith(
+            '便于参会者快速回顾。',
+          ),
+          'long descriptions are shown in full below the cover',
+        );
+        await page.screenshot({ path: path.join(artifact, `skill-detail-${theme}-${width}.png`) });
         const returnLink = page.getByRole('link', { name: '返回技能', exact: true });
         const top = await returnLink.boundingBox();
         await page.keyboard.press('End');
@@ -225,7 +232,7 @@ export async function verifySettingsGeometry(browser: Browser, url: string, arti
         assert.deepEqual(await returnLink.boundingBox(), top, 'return link stays in the header');
         assert(
           await reading
-            .locator('.skill-detail-source')
+            .locator('.skill-document li:last-child')
             .evaluate((node) => node.getBoundingClientRect().bottom <= innerHeight),
         );
         await returnLink.click();

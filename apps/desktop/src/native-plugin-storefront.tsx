@@ -8,6 +8,7 @@ import {
   type useAppInstall,
 } from './native-app-catalogue';
 import { nativeMarketSourceLabels } from './native-market-source-labels';
+import './native-plugin-artwork.css';
 import { apps, type PluginApp, pluginApp } from './plugin-apps';
 import type { NativeInstalledPlugin } from './plugin-bridge';
 
@@ -58,6 +59,8 @@ export function CatalogueDetail({
   title,
   label,
   mark,
+  cover,
+  source,
   detailFocus,
   description,
   extra,
@@ -67,29 +70,41 @@ export function CatalogueDetail({
   id: string;
   title: string;
   label: string;
-  mark: ReactNode;
+  mark?: ReactNode;
+  cover?: 'skill' | 'package';
+  source?: ReactNode;
   detailFocus: Ref<HTMLHeadingElement>;
   description?: ReactNode;
   extra?: ReactNode;
   children: ReactNode;
   viewport?: Ref<HTMLElement>;
 }) {
+  // A full manifest paragraph belongs in the reading column, not on the illustration.
+  const summary = description && (
+    <p className="plugin-entry-summary" dir="auto">
+      {description}
+    </p>
+  );
+  const separate = cover && typeof description === 'string' && description.length > 120;
   return (
     <article ref={viewport} className="plugin-entry" id={id} aria-label={label}>
-      <header className="plugin-entry-heading">
+      <header className={cover ? 'plugin-entry-heading plugin-cover' : 'plugin-entry-heading'}>
         {mark}
         <div className="plugin-entry-identity">
+          {source && (
+            <div className="plugin-entry-source">
+              <StoreIcon name={cover === 'skill' ? 'BookOpen' : 'Box'} size={16} />
+              {source}
+            </div>
+          )}
           <h2 ref={detailFocus} tabIndex={-1} dir="auto">
             {title}
           </h2>
-          {description && (
-            <p className="plugin-entry-summary" dir="auto">
-              {description}
-            </p>
-          )}
+          {!separate && summary}
         </div>
         {extra && <div className="plugin-entry-actions">{extra}</div>}
       </header>
+      {separate && summary}
       {children}
     </article>
   );

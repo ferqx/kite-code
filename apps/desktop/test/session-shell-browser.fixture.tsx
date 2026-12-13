@@ -141,7 +141,8 @@ if (
             {
               id: 'sample-skill',
               name: '示例 Skill',
-              description: '布局验证',
+              description:
+                '用于整理跨团队评审会议。将各组意见按议题归类，区分已经达成的共识、仍待确认的问题和需要跟进的任务。保留发言人的原意和相关文档的引用，标出每项任务的负责人和截止日期。没有明确时间或负责人时，留待下次会议确认。输出包含会议摘要、讨论要点和行动清单，便于参会者快速回顾。',
               source: { scope: 'user', origin: '.agents' },
               version: 'a'.repeat(64),
               enabled: true,

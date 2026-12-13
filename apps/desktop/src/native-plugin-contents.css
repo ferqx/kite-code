@@ -1,142 +1,110 @@
 .kite-client .plugin-detail-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-inline-size: 0;
   gap: 1rem;
 }
-.kite-client .plugin-detail-body:has(.kite-app-controls),
-.kite-client .plugin-detail-body:has(.plugin-connection-hint) {
-  gap: 0;
-}
 .plugin-detail-body .plugin-connection-hint {
   display: flex;
-  gap: 0.65rem;
+  gap: 0.5rem;
   align-items: center;
   color: var(--muted-foreground);
   margin: 0;
-  padding-block: 0 1.2rem;
   font-size: var(--ui-text-size);
 }
 .plugin-connection-hint svg {
   flex: none;
-}
-.plugin-detail-body .plugin-settings-mcp:has(.kite-app-controls) {
-  padding: 0 0 1.15rem;
-}
-.plugin-detail-body .plugin-settings-operation-feedback {
-  padding-block-end: 1rem;
 }
 .plugin-connect-quick {
   display: grid;
   gap: 1rem;
   min-inline-size: 0;
 }
-.plugin-examples {
-  margin-block: 0.55rem 1.8rem;
-}
 .plugin-tools-empty h3 {
   margin: 0 auto 0 0;
   font: inherit;
 }
-.kite-client .plugin-examples h3 {
-  margin: 0 0 0.8rem;
-  color: var(--foreground);
-  font-size: 0.875rem;
-  line-height: 1.4rem;
-  font-weight: var(--font-weight-semibold);
+.plugin-examples {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 0;
+  padding: clamp(1.35rem, 4cqi, 2.1rem);
+  min-block-size: 14rem;
 }
 .plugin-prompts {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  background: color-mix(in srgb, var(--foreground) 3.5%, transparent);
-  border-radius: var(--form-control-radius);
+  inline-size: min(82%, 35rem);
+  gap: 0.72rem;
 }
 .plugin-sample {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-rows: auto 1fr;
-  align-items: start;
-  gap: 0.48rem 0.5rem;
-  padding: 1rem 1.1rem;
-  border: none;
-  border-radius: var(--form-control-radius);
-  color: var(--foreground);
-  background: transparent;
-  cursor: pointer;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.78rem 0.95rem;
+  min-block-size: 3rem;
+  border: 1px solid light-dark(rgb(255 255 255 / 55%), rgb(255 255 255 / 15%));
+  border-radius: 0.88rem;
+  color: light-dark(#191a24, #f8f8ff);
+  background-color: light-dark(rgb(255 255 255 / 88%), rgb(18 19 33 / 76%));
+  box-shadow: 0 3px 8px rgb(12 14 43 / 5%);
   text-align: start;
   font: inherit;
+  font-size: 0.875rem;
+  font-weight: 400;
   line-height: 1.55;
-}
-.plugin-sample + .plugin-sample::after {
-  position: absolute;
-  content: "";
-  inset: 1rem auto 1rem 0;
-  border-inline-start: 1px solid var(--border);
+  cursor: pointer;
+  transition: background-color 120ms ease;
 }
 .plugin-sample:hover,
 .plugin-sample:focus-visible {
-  background: var(--control-hover);
+  background-color: light-dark(white, rgb(20 21 36 / 95%));
 }
-.plugin-sample-title {
-  display: flex;
-  gap: 0.5rem;
-  align-items: center;
-  font-size: var(--ui-text-size);
-  font-weight: var(--font-weight-medium);
-}
-.plugin-sample-title svg {
-  color: var(--muted-foreground);
+.plugin-sample > svg {
+  color: light-dark(#525391, #c9cdff);
 }
 .plugin-sample-text {
+  overflow-wrap: anywhere;
   text-wrap: balance;
-  grid-area: 2 / 1 / 3 / -1;
-  color: var(--muted-foreground);
-  font-size: var(--ui-text-size);
 }
 .plugin-sample-action {
-  grid-area: 1 / 2;
-  align-self: center;
   display: flex;
   align-items: center;
   gap: 0.25rem;
   min-inline-size: 1rem;
   font-size: 0.78rem;
-  color: var(--muted-foreground);
+  color: color-mix(in srgb, currentColor 55%, transparent);
 }
-@media (hover: hover) {
-  .plugin-sample:not(:hover, :focus-visible) .plugin-sample-action:not(:has([role])) {
-    opacity: 0;
+.plugin-sample:is(:hover, :focus-visible) .plugin-sample-action {
+  color: inherit;
+}
+@container plugin-page (max-width: 42rem) {
+  .plugin-examples {
+    min-block-size: 12rem;
+    padding: 1.15rem;
   }
-}
-@container plugin-page (max-width: 39rem) {
   .plugin-prompts {
-    grid-template-columns: minmax(0, 1fr);
+    inline-size: 91%;
+    gap: 0.55rem;
   }
   .plugin-sample {
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    grid-template-rows: auto;
-    align-items: center;
-    padding: 0.72rem 0.9rem;
-    gap: 0.65rem;
+    min-block-size: 2.75rem;
+    font-size: var(--ui-text-size);
+    padding: 0.6rem 0.8rem;
   }
-  .plugin-sample-title > span {
-    display: none;
-  }
-  .plugin-sample + .plugin-sample::after {
-    inset: 0 1rem auto;
-    border-inline-start: 0;
-    border-block-start: 1px solid var(--border);
-  }
-  .plugin-sample-text {
-    grid-area: auto;
-    text-wrap: pretty;
-    color: var(--foreground);
-  }
-  .plugin-sample-action {
-    grid-area: auto;
-  }
+}
+@container plugin-page (max-width: 34rem) {
   .plugin-examples {
-    margin-block: 0.25rem 1.3rem;
+    min-block-size: 0;
+    padding: 0.95rem;
+  }
+  .plugin-prompts {
+    inline-size: 100%;
+  }
+  .plugin-sample {
+    gap: 0.5rem;
   }
 }
 .plugin-sample-action:has([role="status"]) {
@@ -164,7 +132,9 @@
   overflow-wrap: anywhere;
 }
 .plugin-contents {
+  margin-block-start: 0.65rem;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   font-size: var(--ui-text-size);
 }
 .plugin-contents:empty {
@@ -218,7 +188,10 @@
   grid-template-columns: minmax(0, 30%) minmax(0, 1fr) 3.25rem;
   gap: 1rem;
   min-block-size: 3rem;
-  border-block-end: 1px solid var(--border);
+  border-block-end: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+.plugin-tool-preview dt {
+  font-weight: var(--font-weight-medium);
 }
 .plugin-tool-preview :is(dt, dd) {
   white-space: nowrap;
@@ -235,10 +208,13 @@
   font-size: 0.78rem;
 }
 .plugin-tool-preview span {
-  background: var(--muted);
+  background: var(--control-selected);
   border-radius: 4px;
   inline-size: 60%;
   block-size: 0.55rem;
+}
+.plugin-tool-preview span:last-child {
+  justify-self: end;
 }
 @container plugin-page (max-width: 33rem) {
   .plugin-tool-preview > div {
@@ -257,9 +233,11 @@
 }
 .plugin-content-row {
   inline-size: 100%;
-  padding: 0.7rem 0;
+  padding: 0.75rem 0.5rem;
+  gap: 0.85rem;
   text-align: start;
   border: none;
+  border-radius: var(--button-radius);
   background: none;
   cursor: pointer;
 }
@@ -297,11 +275,10 @@
 .plugin-content-row[aria-expanded="true"] > svg {
   rotate: 90deg;
 }
-.plugin-content-row > span:first-child {
-  display: inline-flex;
-  flex: none;
-  align-self: flex-start;
-  margin-block-start: 0.2rem;
+.plugin-content-row .kite-skill-icon {
+  width: 2.1rem;
+  height: 2.1rem;
+  border-radius: 0.6rem;
 }
 .plugin-tools-empty {
   flex-wrap: wrap;
@@ -314,14 +291,12 @@
   color: var(--muted-foreground);
   font-size: 0.82rem;
 }
-.plugin-skill-row {
-  border-block-end: 1px solid var(--border);
+.plugin-skill-section > h3 + .plugin-skill-row {
+  margin-block-start: 0.35rem;
 }
-.plugin-skill-row .plugin-content-row {
-  padding-block: 0.6rem;
-}
-.plugin-skill-section:has(.plugin-skill-row) {
-  padding-block-end: 0.65rem;
+.plugin-skill-section:has(.plugin-skill-row) + .plugin-detail-info {
+  border-block-start: 1px solid var(--border);
+  margin-block-start: 0.35rem;
 }
 .plugin-detail-info > summary span {
   margin-inline-start: auto;
@@ -382,6 +357,10 @@
   padding: 1rem 1.05rem;
   background: var(--page-background);
   line-height: 1.65;
+}
+.plugin-skill-row .plugin-skill-body {
+  margin-block: 0.35rem 0.7rem;
+  background: color-mix(in srgb, var(--foreground) 2%, var(--page-background));
 }
 .plugin-skill-body p:first-child {
   margin-block-start: 0;

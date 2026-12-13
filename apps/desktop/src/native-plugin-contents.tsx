@@ -300,7 +300,7 @@ function SkillRow({
         aria-expanded={expanded}
         aria-label={`查看技能 ${name}${tag ? `，${tag}` : ''}`}
       >
-        <span className="plugin-skill-mark">
+        <span className="kite-skill-icon">
           <StoreIcon name="BookOpen" size={18} />
         </span>
         <span>

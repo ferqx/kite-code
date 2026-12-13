@@ -770,7 +770,12 @@ export function NativeSkillsSettings({
             }`}
             title={marketEntry.item.name}
             description={marketEntry.item.description}
-            mark={skillMark}
+            cover="skill"
+            source={
+              <span className="skill-detail-source">
+                来源：{marketSources.label(marketEntry.plugin)}
+              </span>
+            }
             detailFocus={detailHeading}
           >
             <div className="skill-detail-content">
@@ -789,7 +794,6 @@ export function NativeSkillsSettings({
                   }}
                 />
               )}
-              <p className="skill-detail-source">来源：{marketSources.label(marketEntry.plugin)}</p>
             </div>
           </CatalogueDetail>,
           panelHost,
@@ -802,7 +806,10 @@ export function NativeSkillsSettings({
             label={`${entry?.name || entry?.id || 'Skill'} 详情`}
             title={entry?.name || entry?.id || '技能详情'}
             description={entry ? descriptionLabel(entry) : undefined}
-            mark={skillMark}
+            cover="skill"
+            source={
+              entry && <span className="skill-detail-source">来源：{sourceLabel(entry)}</span>
+            }
             detailFocus={detailHeading}
             extra={entry && <SkillStatus entry={entry} />}
           >
@@ -839,12 +846,9 @@ export function NativeSkillsSettings({
                       <p>此技能的正文当前不可读取。</p>
                     ) : null}
                   </section>
-                  <section className="skill-detail-metadata">
-                    <p className="skill-detail-source">来源：{sourceLabel(entry)}</p>
-                    {entry.reason && entry.reason !== 'skill_capability_missing' && (
-                      <p className="skill-detail-notice">{reasonLabel[entry.reason]}</p>
-                    )}
-                  </section>
+                  {entry.reason && entry.reason !== 'skill_capability_missing' && (
+                    <p className="skill-detail-notice">{reasonLabel[entry.reason]}</p>
+                  )}
                 </>
               ) : (
                 <p className="provider-notice" role="status">

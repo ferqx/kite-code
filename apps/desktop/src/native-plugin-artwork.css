@@ -1,0 +1,105 @@
+/* One bundled wallpaper is shared by every detail page, regardless of the catalogue size. */
+.plugin-cover {
+  position: relative;
+  isolation: isolate;
+  border-radius: 1.1rem;
+  background: light-dark(#eff1fb, #222436);
+}
+.plugin-cover::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  background:
+    linear-gradient(110deg, light-dark(#f3f4ff5e, #07102f38), transparent),
+    url("./plugin-cover.svg?inline") right center / cover no-repeat;
+  opacity: 0.94;
+  box-shadow: inset 0 0 0 1px #ffffff14;
+}
+.plugin-entry-heading.plugin-cover::before {
+  mask-image: linear-gradient(to right, #0001, #0002 43%, #000b 82%, #000e);
+}
+.plugin-entry-heading.plugin-cover {
+  padding: 2.25rem 24% 2.25rem 2rem;
+  grid-template-areas: "identity";
+  grid-template-columns: minmax(0, 1fr);
+  min-block-size: 11.75rem;
+}
+.plugin-entry-heading.plugin-cover .plugin-entry-actions {
+  position: absolute;
+  inset: 1.1rem 1.1rem auto auto;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.kite-client .plugin-cover .plugin-entry-actions > :is(button, .provider-badge) {
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--page-background) 82%, transparent);
+  border-radius: var(--button-radius);
+}
+.kite-client .plugin-cover .plugin-entry-actions > button:is(:hover, [aria-expanded="true"]) {
+  background: var(--page-background);
+}
+.plugin-cover .provider-badge {
+  padding: 0.25rem 0.55rem;
+  font-size: var(--ui-text-size);
+}
+.plugin-cover .plugin-entry-summary {
+  color: color-mix(in srgb, var(--foreground) 80%, transparent);
+}
+.plugin-entry-source {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: color-mix(in srgb, var(--foreground) 76%, transparent);
+  font-size: var(--ui-text-size);
+  line-height: 1.5;
+  margin-block-end: 0.72rem;
+  min-inline-size: 0;
+}
+.plugin-entry-source svg {
+  flex: none;
+}
+.plugin-entry-source > :is(a, p) {
+  margin: 0;
+  color: inherit;
+}
+.plugin-entry-source a:not(:hover) {
+  text-decoration: none;
+}
+@container plugin-page (max-width: 40rem) {
+  .plugin-cover {
+    border-radius: 0.95rem;
+  }
+  .plugin-entry-heading.plugin-cover {
+    padding: 1.5rem;
+    min-block-size: 10.5rem;
+  }
+  .plugin-entry-heading.plugin-cover::before {
+    mask-image: linear-gradient(65deg, #0001 30%, #0003 60%, #000c);
+  }
+  .plugin-entry-heading.plugin-cover .plugin-entry-identity {
+    display: block;
+  }
+  .plugin-entry-heading.plugin-cover .plugin-entry-summary {
+    margin-block-start: 0.5rem;
+  }
+  .plugin-entry-heading.plugin-cover:has(.plugin-entry-actions:not(:empty)) .plugin-entry-source {
+    padding-inline-end: 4.5rem;
+    min-block-size: 1.75rem;
+  }
+}
+@container plugin-page (max-width: 28rem) {
+  .plugin-entry-heading.plugin-cover {
+    padding: 1.1rem 1.2rem;
+    min-block-size: 9.25rem;
+  }
+}
+@media (forced-colors: active) {
+  .plugin-cover::before {
+    display: none;
+  }
+}
