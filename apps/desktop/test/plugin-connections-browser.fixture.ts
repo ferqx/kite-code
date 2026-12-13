@@ -10,10 +10,12 @@ export async function verifyPluginConnections(theme: 'light' | 'dark', width: nu
     respond,
     state,
     operations,
+    holdSessionRequest,
+    journal,
     catalogueReads,
     installBundle,
     close: dispose,
-  } = await pluginConnectionsFixture();
+  } = await pluginConnectionsFixture(true);
   const page = await browser.newPage({ viewport: { width, height: 850 }, colorScheme: theme });
   const errors: string[] = [];
   const popups: string[] = [];
@@ -46,8 +48,27 @@ export async function verifyPluginConnections(theme: 'light' | 'dark', width: nu
   const input = page.locator('textarea.prompt-editor');
   const dialog = page.locator('.kite-connection-dialog');
   const close = () => dialog.getByRole('button', { name: '关闭', exact: true }).click();
+  const readGrant = Promise.withResolvers<void>();
+  const startConnection = Promise.withResolvers<void>();
+  let holdGrant = false;
   try {
-    await page.exposeFunction('pluginBrowserRequest', respond);
+    await page.exposeFunction(
+      'pluginBrowserRequest',
+      async (request: Parameters<typeof respond>[0]) => {
+        if (holdGrant && request.method === 'settings.plugins.mcp.read') await readGrant.promise;
+        if (
+          holdGrant &&
+          request.method === 'settings.plugins.mcp.submit' &&
+          request.operation === 'connect'
+        ) {
+          await page.evaluate(() => {
+            Reflect.set(window, 'pluginConnectionPaused', true);
+          });
+          await startConnection.promise;
+        }
+        return respond(request);
+      },
+    );
     await page.goto(new URL('?references&plugin-connections', server.url).toString());
     await byName('Session A').click();
     await input.fill('待整理的需求');
@@ -115,10 +136,22 @@ export async function verifyPluginConnections(theme: 'light' | 'dark', width: nu
     );
     await close();
     await byName('安装 Linear').click();
-    await dialog.getByRole('button', { name: '连接 Linear' }).waitFor();
+    await dialog.getByText('正在打开系统默认浏览器…').waitFor();
     await dialog.getByText('插件版本 0.1.0', { exact: true }).waitFor();
-    assert.deepEqual(operations, []);
+    await dialog.getByText('请在系统默认浏览器中完成 Linear 授权。').waitFor();
+    assert.deepEqual(operations, ['login']);
     await screenshot('installed');
+    await byName('取消授权').click();
+    await dialog.getByText('操作已取消。').waitFor();
+    assert.deepEqual(operations, ['login', 'cancel']);
+    await close();
+    state.authScopeUnavailable = true;
+    await byName('连接 Linear').click();
+    await dialog.getByRole('alert').filter({ hasText: '确认工作区受信任' }).waitFor();
+    state.authScopeUnavailable = false;
+    await byName('刷新连接状态').click();
+    await byName('在外部浏览器授权').waitFor();
+    assert.deepEqual(operations, ['login', 'cancel']);
     await close();
     await byName('安装 GitHub').click();
     const field = dialog.getByLabel('个人访问令牌');
@@ -133,7 +166,7 @@ export async function verifyPluginConnections(theme: 'light' | 'dark', width: nu
     await byName('确认清除').click();
     await field.waitFor();
     assert.equal(await field.inputValue(), '');
-    assert.deepEqual(operations, []);
+    assert.deepEqual(operations, ['login', 'cancel']);
     await close();
     await byName('已安装').click();
     await byName('管理插件 Linear').waitFor();
@@ -144,7 +177,7 @@ export async function verifyPluginConnections(theme: 'light' | 'dark', width: nu
     ]);
     await screenshot('settings');
     await byName('管理插件 Linear').click();
-    await byName('连接 Linear').waitFor();
+    await byName('在外部浏览器授权').waitFor();
     await page.getByText('插件版本 0.1.0', { exact: true }).waitFor();
     await byName('检查更新').click();
     await page.getByText('已是当前 Kite 内置的最新插件版本。').waitFor();
@@ -205,7 +238,8 @@ export async function verifyPluginConnections(theme: 'light' | 'dark', width: nu
       requestAnimationFrame(observe);
     });
     await input.press('Enter');
-    await dialog.getByRole('button', { name: '连接 Linear' }).waitFor();
+    await byName('在外部浏览器授权').waitFor();
+    assert.deepEqual(operations, ['login', 'cancel']);
     await page.waitForFunction(() =>
       Reflect.get(window, 'pluginFrames')?.some((entry: string) => JSON.parse(entry)[1] === 1),
     );
@@ -220,7 +254,6 @@ export async function verifyPluginConnections(theme: 'light' | 'dark', width: nu
     await input.fill('待整理的需求 ');
     await input.fill(draft);
     await candidate.click();
-    await dialog.getByRole('button', { name: '连接 Linear' }).click();
     await byName('在外部浏览器授权').waitFor();
     await dialog.getByText(/打开系统默认浏览器/).waitFor();
     await screenshot('consent');
@@ -229,12 +262,28 @@ export async function verifyPluginConnections(theme: 'light' | 'dark', width: nu
     await screenshot('pending');
     await byName('取消授权').click();
     await dialog.getByText('操作已取消。').waitFor();
-    assert.deepEqual(operations, ['connect', 'login', 'cancel']);
+    assert.deepEqual(operations, ['login', 'cancel', 'login', 'cancel']);
     await byName('在外部浏览器授权').click();
-    await byName('取消授权').waitFor();
+    await dialog.getByText('请在系统默认浏览器中完成 Linear 授权。').waitFor();
+    const controls = dialog.locator('.kite-app-controls');
+    const position = await controls.boundingBox();
+    // Pause both sides of the hand-off so a stale launch prompt or second button cannot flash.
+    holdGrant = true;
     state.loginComplete = true;
+    const connecting = dialog.getByText('已授权。正在连接 Linear…');
+    await connecting.waitFor();
+    assert.equal(await byName('在外部浏览器授权').count(), 0);
+    assert.equal(await dialog.getByText('正在打开系统默认浏览器…').count(), 0);
+    assert.deepEqual(await controls.boundingBox(), position);
+    readGrant.resolve();
+    await page.waitForFunction(() => Reflect.get(window, 'pluginConnectionPaused') === true);
+    await connecting.waitFor();
+    assert.deepEqual(await controls.boundingBox(), position);
+    assert.equal(await byName('连接 Linear').count(), 0);
+    startConnection.resolve();
+    holdGrant = false;
     await dialog.getByText('已连接 Linear').waitFor();
-    assert.deepEqual(operations, ['connect', 'login', 'cancel', 'login', 'connect']);
+    assert.deepEqual(operations, ['login', 'cancel', 'login', 'cancel', 'login', 'connect']);
     await screenshot('connected');
     assert.equal(await input.inputValue(), draft);
     await dialog.getByRole('button', { name: '引用到对话' }).click();
@@ -315,11 +364,11 @@ export async function verifyPluginConnections(theme: 'light' | 'dark', width: nu
     assert.deepEqual(catalogueReads.slice(-2), ['tools', 'tools']);
     await close();
     await byName('查看 Notion 详情').click();
-    await byName('安装插件').click();
     state.loginComplete = false;
-    await dialog.getByRole('button', { name: '连接 Notion' }).click();
-    await byName('在外部浏览器授权').click();
-    await byName('取消授权').waitFor();
+    const beforeNotion = operations.slice();
+    await byName('安装插件').click();
+    await dialog.getByText('请在系统默认浏览器中完成 Notion 授权。').waitFor();
+    assert.deepEqual(operations, [...beforeNotion, 'login']);
     const started = operations.slice();
     await close();
     await byName('查看 Notion 详情').click();
@@ -340,13 +389,43 @@ export async function verifyPluginConnections(theme: 'light' | 'dark', width: nu
     assert.deepEqual(operations.slice(-3), ['connect', 'revoke', 'clear']);
     await close();
     state.loginComplete = false;
+    const beforeLegacy = operations.slice();
+    const id = [...journal.values()].at(-1)!.serverId!;
+    const oldLogin = holdSessionRequest(id, 'mcp.auth.login');
+    await byName('查看 Notion 详情').click();
+    await dialog.getByText('正在申请授权，如需审批请返回会话。').waitFor();
+    await byName('返回会话').waitFor();
+    assert.equal(await dialog.getByText('正在打开系统默认浏览器…').count(), 0);
+    assert.deepEqual(operations, beforeLegacy);
+    await close();
+    oldLogin.phase = 'cancelled';
+    const original = holdSessionRequest(id, 'mcp.connect');
+    await byName('查看 Notion 详情').click();
+    await dialog.getByText('连接申请仍在等待处理。可以先在浏览器中授权。').waitFor();
+    await screenshot('existing-request');
+    await byName('在外部浏览器授权').click();
+    await dialog.getByText('请在系统默认浏览器中完成 Notion 授权。').waitFor();
+    state.loginComplete = true;
+    await dialog.getByText('已授权。正在连接 Notion，请在会话中查看是否有待审批的请求。').waitFor();
+    assert.deepEqual(operations, [...beforeLegacy, 'login']);
+    assert.equal(original.phase, 'pending');
+    assert.equal(await byName('在外部浏览器授权').count(), 0);
+    await close();
+    original.phase = 'cancelled';
+    state.loginComplete = false;
+    const beforeFeishu = operations.slice();
+    await byName('查看 飞书 详情').click();
+    await byName('安装插件').click();
+    await dialog.getByText('请在系统默认浏览器中完成 飞书 授权。').waitFor();
+    assert.deepEqual(operations, [...beforeFeishu, 'login']);
+    await screenshot('feishu-authorize');
+    await byName('取消授权').click();
+    await dialog.getByText('操作已取消。').waitFor();
     state.launchFailed = true;
-    await byName('安装 飞书').click();
-    await dialog.getByRole('button', { name: '连接 飞书' }).click();
     await byName('在外部浏览器授权').click();
     await dialog.getByRole('alert').filter({ hasText: '无法打开外部浏览器' }).waitFor();
     assert.equal(await dialog.getByRole('alert').count(), 1);
-    assert.deepEqual(operations.slice(-2), ['connect', 'login']);
+    assert.deepEqual(operations, [...beforeFeishu, 'login', 'cancel', 'login']);
     await screenshot('external-unavailable');
     state.launchFailed = false;
     state.loginUnknown = true;
@@ -357,14 +436,14 @@ export async function verifyPluginConnections(theme: 'light' | 'dark', width: nu
     await close();
     await byName('查看 飞书 详情').click();
     await byName('核对原操作').waitFor();
-    // Main reconciles the durable receipt once on open. The dialog must not poll an unknown result.
-    assert.equal(state.lookups, observed + 1);
+    // An unknown browser result stays inert until the user requests the original.
+    assert.equal(state.lookups, observed);
     assert.equal(await dialog.getByText(/暂时无法确认结果/).count(), 1);
     await byName('核对原操作').click();
     await page.waitForFunction(
       () => document.querySelector('.kite-app-controls')?.getAttribute('aria-busy') === 'false',
     );
-    assert.equal(state.lookups, observed + 2);
+    assert.equal(state.lookups, observed + 1);
     assert.deepEqual(operations, unknown);
     assert.equal(await page.evaluate(() => window.promptSendFixture.posts.length), 0);
     assert.deepEqual(popups, []);
@@ -379,6 +458,8 @@ export async function verifyPluginConnections(theme: 'light' | 'dark', width: nu
     console.error((await page.locator('body').innerText()).slice(-900), errors, operations);
     throw error;
   } finally {
+    readGrant.resolve();
+    startConnection.resolve();
     await page.close();
     await dispose();
   }

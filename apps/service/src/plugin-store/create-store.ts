@@ -7,6 +7,7 @@ import {
   type ManagedPluginMcpApprovalProof,
   managedPluginMcpServerId,
 } from '@kite-ai/agent/mcp-entry';
+import { appVersionForRevision } from '../agent-marketplace-apps';
 import { resolveRegistryPackageArguments } from '../agent-plugin-registry';
 import { pluginStdioEntry } from '../agent-plugin-stdio';
 import {
@@ -701,6 +702,36 @@ export function createStore(
       return sha256(
         JSON.stringify([entry.revision, entry.content, activationFor(entry, workspaceId)]),
       );
+    },
+    /** Only an intact built-in OAuth declaration can initiate desktop sign-in. */
+    pluginOAuthBinding(workspaceId: string, pluginId: string, serverId: string, revision: string) {
+      assertWorkspace(workspaceId);
+      const record = read(pluginId);
+      if (record.kind !== 'ready') return;
+      const entry = record.entry;
+      if (
+        entry.enabled === false ||
+        entry.revision !== revision ||
+        entry.packageFormat !== 'registry' ||
+        !entry.marketplaceEntryId ||
+        !appVersionForRevision(entry.marketplaceEntryId, revision)
+      )
+        return;
+      const component = marketplaceMcp(entry).find(
+        (part) => managedPluginMcpServerId(entry.id, part.name) === serverId,
+      );
+      if (
+        component?.transport !== 'streamable-http' ||
+        component.registryCredential ||
+        componentDisabled(entry, 'mcp', component.name)
+      )
+        return;
+      const binding = sourceRevision(entry, workspaceId);
+      return {
+        endpoint: component.endpoint,
+        sourceRevision: binding,
+        installation: sha256(binding),
+      };
     },
     registryCredential(
       workspaceId: string,

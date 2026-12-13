@@ -74,6 +74,10 @@
   flex-wrap: wrap;
   overflow-wrap: anywhere;
 }
+.kite-app-transition {
+  /* Reserve the action row while the browser or the connection is starting. */
+  padding-block-end: 2.8rem;
+}
 .kite-app-controls [role="alert"] {
   color: var(--destructive);
 }

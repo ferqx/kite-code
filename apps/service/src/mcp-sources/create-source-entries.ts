@@ -35,6 +35,7 @@ import { openMcpOAuthBrowser } from '../mcp-oauth-browser';
 import { createMcpOAuthSession, McpOAuthSessionError } from '../mcp-oauth-session';
 import { createMcpSourceEntryMutations } from '../mcp-source-entry-mutations';
 import { createMcpSourceResultQuery } from '../mcp-source-result';
+import { createPluginAuthorization } from '../plugin-authorization';
 import type { createResolver } from './create-resolver';
 import type { createSelection } from './create-selection';
 import type { createSourceContext } from './create-source-context';
@@ -782,6 +783,79 @@ export function createSourceEntries(
       };
     },
   });
+  // An explicit desktop sign-in sets up one installed app's credential.
+  // Connection Jobs and Agent-initiated logins retain their independent policy.
+  const pluginAuthorization = createPluginAuthorization(async (input, signal, trust, opened) => {
+    const { workspaceId, expectedStoreId, sessionId, pluginId, serverId, revision } = input;
+    const initial = await scope(sessionId);
+    const denied = (): never => {
+      throw new McpOAuthSessionError('mcp_oauth_scope_changed');
+    };
+    const inspect = async () => {
+      signal.throwIfAborted();
+      await trust().catch(denied);
+      const source = await scope(sessionId);
+      if (
+        source.workspace.id !== workspaceId ||
+        source.sourceScope.storeId !== expectedStoreId ||
+        source.identity !== initial.identity
+      )
+        return denied();
+      const { state, capture } = observe(source);
+      const entry = state.entries.find(
+        (item) => item.server.id === serverId && item.managedPlugin?.pluginId === pluginId,
+      );
+      const binding = options.pluginOAuthBinding?.(workspaceId, pluginId, serverId, revision);
+      if (
+        !entry?.managedPlugin ||
+        !binding ||
+        binding.installation !== input.installation ||
+        binding.sourceRevision !== entry.managedPlugin.revision ||
+        !entry.server.enabled ||
+        !entry.server.admitted ||
+        entry.transport?.type !== 'http' ||
+        !entry.transport.url ||
+        entry.registryCredentialHeader ||
+        binding.endpoint !== entry.transport.url ||
+        !select(
+          capture,
+          selection(source.sourceScope, source.root),
+        ).snapshot.selection.serverIds.includes(serverId)
+      )
+        return denied();
+      await acceptedMetadata(source, state, entry);
+      signal.throwIfAborted();
+      return { source, entry, readSet: capture.readSet };
+    };
+    const { source, entry, readSet } = await inspect();
+    const target = oauthTarget(source, entry, readSet, 'workspace', {
+      opened,
+      verify: async () => {
+        const current = await inspect();
+        if (mcpCanonical(current.readSet) !== mcpCanonical(readSet)) denied();
+        target.assertFresh(signal);
+      },
+    });
+    const acquireTimeout = AbortSignal.timeout(15000);
+    const release = await target
+      .acquire(AbortSignal.any([signal, acquireTimeout]))
+      .catch((error) => {
+        if (acquireTimeout.aborted) throw new McpOAuthSessionError('mcp_oauth_serial_unavailable');
+        throw error;
+      });
+    try {
+      target.assertFresh(signal);
+      const challenge = sourceContext.oauthChallenges.get(target.ownedScope.ownerDigest);
+      if (challenge?.status !== 'reauth_required' && (await target.credentialUsable(signal)))
+        return;
+      await target.session(signal).login();
+      target.assertFresh(signal);
+      sourceContext.oauthChallenges.delete(target.ownedScope.ownerDigest);
+    } finally {
+      release();
+    }
+  });
+
   const oauthActions = createMcpOAuthActions({
     runtime,
     observerSubjectId: options.observerSubjectId,
@@ -979,6 +1053,7 @@ export function createSourceEntries(
     manageRegistryMcpCredential,
     manageRegistryPackageConfiguration,
     manageRegistryPython,
+    pluginAuthorization,
     /** Local workspace projection; no Jobs, transport calls, journal writes or browser login. */
     async readyPluginMcp(storeId: string, workspace: WorkspaceRecord, signal: AbortSignal) {
       const source = workspaceScope(runtime(), workspace, storeId, 'plugin-readiness');

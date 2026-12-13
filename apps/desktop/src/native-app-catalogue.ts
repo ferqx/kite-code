@@ -44,14 +44,23 @@ export function trialDraft(plugin: NativeInstalledPlugin) {
   return joinPromptReferences(`${inlineCapabilityText(reference)} ${example}`, references);
 }
 
-type InstallScope = { generation: number; storeId?: string; workspaceId?: string };
+type InstallScope = {
+  generation: number;
+  storeId?: string;
+  workspaceId?: string;
+  pluginMcpSessionId?: string;
+};
+export function appSignIn(plugin: NativeInstalledPlugin, scope: InstallScope) {
+  const app = pluginApp(plugin.marketplaceEntryId);
+  if (!app || app.bearer || !scope.pluginMcpSessionId || !scope.workspaceId || !plugin.enabled)
+    return;
+  return { sessionId: scope.pluginMcpSessionId, revision: plugin.revision };
+}
 type Failure = { entryId: string; message: string; checkRevision?: string };
 
 // Publication may outlive a view. Reconcile an uncertain write by its original identity.
-export function useAppInstall(
-  bridge: NativeSettingsRequestPort,
-  { generation, storeId, workspaceId }: InstallScope,
-) {
+export function useAppInstall(bridge: NativeSettingsRequestPort, context: InstallScope) {
+  const { generation, storeId, workspaceId, pluginMcpSessionId } = context;
   const [busy, setBusy] = useState<string>();
   const [failure, setFailure] = useState<Failure>();
   const flight = useRef<symbol | undefined>(undefined);
@@ -64,7 +73,7 @@ export function useAppInstall(
     return () => {
       flight.current = undefined;
     };
-  }, [generation, storeId, workspaceId]);
+  }, [generation, storeId, workspaceId, pluginMcpSessionId]);
   async function install(entryId: string) {
     const app = pluginApp(entryId);
     if (!storeId || !app || flight.current) return;
@@ -107,7 +116,7 @@ export function useAppInstall(
             const installed = reply.plugins.find(
               (item) => item.marketplaceEntryId === entryId && item.revision === revision,
             );
-            if (installed) return installed;
+            if (installed) return { plugin: installed, signIn: appSignIn(installed, context) };
           }
         } catch (error) {
           cause = error;
@@ -126,7 +135,8 @@ export function useAppInstall(
       if (!current()) return;
       if (result.state !== 'unknown') unresolved.current.delete(entryId);
       else unresolved.current.set(entryId, revision);
-      if (result.state === 'installed') return result.plugin;
+      // Checking an uncertain publication never grants a new login intent.
+      if (result.state === 'installed') return { plugin: result.plugin, signIn: undefined };
       setFailure({
         entryId,
         message: result.message,

@@ -22,6 +22,11 @@ import {
 } from '../../marketplace-publication';
 import { nativeFileCheckpointResponse } from '../../native-file-checkpoint-response';
 import {
+  pluginAuthorizationPath,
+  pluginAuthorizationRequest,
+  pluginAuthorizationResult,
+} from '../../plugin-authorization';
+import {
   pluginCataloguePath,
   pluginCatalogueRequest,
   pluginCatalogueResponse,
@@ -148,6 +153,7 @@ export function registerLifecycle(
         for (const reader of bodyReaders) void reader.cancel().catch(() => {});
       },
       async () => {
+        await options.pluginAuthorization?.close();
         await Promise.allSettled([...streaming, serviceHost.eventFeedDrain]);
         if (artifactCleanupErrors.size)
           throw new AggregateError(
@@ -306,6 +312,51 @@ export function registerLifecycle(
         options.maxBodyBytes ?? 8 * 1024 * 1024,
       );
       return context.json(startupWorktreeReceiptSchema.parse(await startupWorktree(input)));
+    });
+  }
+  if (options.desktopPaired && options.pluginAuthorization) {
+    const authorization = options.pluginAuthorization;
+    app.post(pluginAuthorizationPath, async (context) => {
+      context.header('cache-control', 'no-store');
+      context.header('x-content-type-options', 'nosniff');
+      if (context.req.header('origin') !== undefined) throw new HttpFailure('invalid_origin', 403);
+      if (Object.keys(context.req.queries()).length) throw new HttpFailure('invalid_request', 400);
+      const input = await readBusinessBody(context.req.raw, pluginAuthorizationRequest, 4096);
+      const { expectedStoreId, workspaceId, sessionId } = input;
+      const verify = async () => {
+        const [metadata, session] = await Promise.all([
+          runtime.getMetadata(),
+          runtime.getSession(sessionId),
+        ]);
+        if (
+          serviceHost.closing ||
+          metadata.storeId !== expectedStoreId ||
+          !session ||
+          session.deletedAt !== null ||
+          session.workspaceId !== workspaceId ||
+          !options.permissionManagement ||
+          !(
+            await options.permissionManagement.readTrust({
+              expectedStoreId,
+              subjectId,
+              workspaceId,
+            })
+          ).trusted
+        )
+          throw new HttpFailure('mcp_oauth_scope_changed', 409);
+      };
+      await verify();
+      context.req.raw.signal.throwIfAborted();
+      try {
+        const result = await authorization.handle(input, verify);
+        return context.json(pluginAuthorizationResult.parse(result));
+      } catch (error) {
+        const code = error instanceof Error && 'code' in error ? error.code : undefined;
+        throw new HttpFailure(
+          code === 'mcp_operation_pending' ? code : 'mcp_oauth_scope_changed',
+          409,
+        );
+      }
     });
   }
   if (options.pluginCatalogue) {

@@ -47,6 +47,7 @@ export function AppConnectionPanel({
   bridge,
   onReturnToSession,
   onConnectionChange,
+  takeSignIn,
   needsSessionConnection,
   onUse,
 }: {
@@ -55,6 +56,7 @@ export function AppConnectionPanel({
   bridge: NativeSettingsRequestPort;
   onReturnToSession(): void;
   onConnectionChange?(ready: boolean, serverId: string, opened?: boolean): void;
+  takeSignIn?(): HTMLElement | undefined;
   needsSessionConnection?: boolean;
   onUse?(): void;
 }) {
@@ -78,6 +80,7 @@ export function AppConnectionPanel({
       onUse={onUse}
       onConnectionChange={onConnectionChange}
       needsSessionConnection={needsSessionConnection}
+      takeSignIn={takeSignIn}
       onReturnToSession={onReturnToSession}
     />
   );
@@ -116,6 +119,7 @@ export function NativePluginConnectionDialog({
     stale,
   );
   const installation = useAppInstall(bridge, original);
+  const signIn = useRef(target.kind === 'app' ? target.signIn : undefined);
   const fromPrompt = target.kind === 'connect';
   const plugin = catalogue.plugins?.find((item) =>
     target.kind === 'app' ? item.marketplaceEntryId === target.id : item.pluginId === target.id,
@@ -204,7 +208,10 @@ export function NativePluginConnectionDialog({
                 disabled={!!installation.busy}
                 onClick={async () => {
                   const installed = await installation.install(target.id);
-                  if (installed) catalogue.include(installed);
+                  if (installed) {
+                    signIn.current = installed.signIn;
+                    catalogue.include(installed.plugin);
+                  }
                 }}
               >
                 {!installation.busy && <StoreIcon name="Plus" size={16} />}
@@ -247,7 +254,9 @@ export function NativePluginConnectionDialog({
             <p className="plugin-connection-hint">
               {app.bearer
                 ? '安装后，使用 GitHub 个人访问令牌连接。请仅授予需要的仓库和权限。'
-                : `安装后，Kite 会在你确认授权时打开系统默认浏览器。`}
+                : session
+                  ? '点击「安装插件」后，将打开系统默认浏览器完成授权。'
+                  : '安装后，请打开一条会话，再从插件详情发起授权。'}
             </p>
           ) : !plugin ||
             (fromPrompt &&
@@ -265,6 +274,17 @@ export function NativePluginConnectionDialog({
               session={session}
               bridge={bridge}
               onConnectionChange={contents.onConnectionChange}
+              takeSignIn={() => {
+                const intent = signIn.current;
+                signIn.current = undefined;
+                if (
+                  intent &&
+                  session?.sessionId === intent.sessionId &&
+                  plugin.revision === intent.revision
+                )
+                  return close.current ?? undefined;
+                return undefined;
+              }}
               needsSessionConnection={contents.needsSessionConnection}
               onReturnToSession={() => session && onReturnToSession(session)}
               onUse={fromPrompt && onUse && session ? () => onUse(session) : undefined}

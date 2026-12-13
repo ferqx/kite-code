@@ -64,6 +64,7 @@ export interface ProcessHostConfiguration {
   userMcpManagement?: (runtime?: AgentRuntime) => UserMcpManagementPort | undefined;
   registryMcpCredential?: RegistryMcpCredentialPort;
   pluginCatalogue?: ServiceOptions['pluginCatalogue'];
+  pluginAuthorization?: ServiceOptions['pluginAuthorization'];
   registryPackageConfiguration?: RegistryPackageConfigurationPort;
   registryPython?: RegistryPythonPort;
   reserveManagedMcpPublication?: ReturnType<typeof createMcpLifecycle>['reserveManagedPublication'];

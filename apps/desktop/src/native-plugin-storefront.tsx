@@ -31,7 +31,7 @@ export function StoreIcon({ name, size }: { name: keyof typeof iconPaths; size: 
 
 export type PluginStoreDestination =
   | { kind: 'plugin-list' | 'skill-list' | 'register' | 'add-skill' }
-  | { kind: 'app'; id: string }
+  | { kind: 'app'; id: string; signIn?: { sessionId: string; revision: string } }
   | { kind: 'connect'; id: string }
   | { kind: 'plugin'; id: string }
   | { kind: 'plugin-detail'; id: string }

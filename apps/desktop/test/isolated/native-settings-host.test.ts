@@ -558,6 +558,30 @@ test('only the admitted exact frame and instance relay allowlisted settings call
   }
 });
 
+test('a sign-in request on an app route must match the active session and a bundled OAuth plugin', () => {
+  const signIn = { sessionId: 'session', revision: 'b'.repeat(40) };
+  const target = { kind: 'app', id: 'kite-apps:feishu', signIn };
+  const pluginRoute = {
+    generation: state.generation,
+    storeId: state.storeId,
+    workspaceId: 'w',
+    target,
+  };
+  const opened = { ...state, workspaceId: 'w', pluginMcpSessionId: 'session', pluginRoute };
+  expect(isNativeSettingsState(opened)).toBeTrue();
+  expect(isNativeSettingsState({ ...opened, pluginMcpSessionId: undefined })).toBeFalse();
+  for (const invalid of [
+    { ...target, id: 'kite-apps:github' },
+    { ...target, id: 'other' },
+    { ...target, signIn: { ...signIn, sessionId: 'other' } },
+    { ...target, signIn: { ...signIn, revision: 'unknown' } },
+    { ...target, signIn: { ...signIn, url: 'https://example.com' } },
+  ])
+    expect(
+      isNativeSettingsState({ ...opened, pluginRoute: { ...pluginRoute, target: invalid } }),
+    ).toBeFalse();
+});
+
 test('settings routes admit storefront management in the original scope without a catalogue editor', () => {
   const pluginRoute = {
     generation: state.generation,

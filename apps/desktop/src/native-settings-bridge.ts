@@ -357,6 +357,7 @@ function pluginRoute(
   storeId: unknown,
   generation: unknown,
   workspaceId: unknown,
+  sessionId: unknown,
 ): value is NativePluginSettingsRoute {
   if (
     !record(value) ||
@@ -376,7 +377,20 @@ function pluginRoute(
     case 'add-skill':
       return keys(target, ['kind']);
     case 'app':
-      return keys(target, ['kind', 'id']) && text(target.id) && !!pluginApp(target.id);
+      return (
+        keys(target, ['kind', 'id', 'signIn']) &&
+        text(target.id) &&
+        !!pluginApp(target.id) &&
+        (target.signIn === undefined ||
+          (!pluginApp(target.id)?.bearer &&
+            record(target.signIn) &&
+            keys(target.signIn, ['sessionId', 'revision']) &&
+            text(workspaceId) &&
+            text(target.signIn.sessionId) &&
+            sessionId === target.signIn.sessionId &&
+            typeof target.signIn.revision === 'string' &&
+            /^[a-f0-9]{40}$/u.test(target.signIn.revision)))
+      );
     case 'connect':
     case 'plugin-detail':
     case 'skill':
@@ -417,7 +431,7 @@ export function isNativeSettingsState(v: unknown): v is NativeSettingsState {
     (v.selection === undefined ||
       (selection(v.selection) && (v.selection as NativeSettingsSelection).storeId === v.storeId)) &&
     (v.pluginRoute === undefined ||
-      pluginRoute(v.pluginRoute, v.storeId, v.generation, v.workspaceId)) &&
+      pluginRoute(v.pluginRoute, v.storeId, v.generation, v.workspaceId, v.pluginMcpSessionId)) &&
     (v.pluginMcpSessionId === undefined ||
       (text(v.pluginMcpSessionId) &&
         text(v.workspaceId) &&

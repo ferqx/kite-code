@@ -410,6 +410,7 @@ function makeNativeCaller({
           session.fromPartition('agent-plugins', { cache: false }).fetch(url, init),
       }),
       pluginCatalogue: admittedService.pluginCatalogue,
+      pluginAuthorization: admittedService.pluginAuthorization,
       ...(admittedService.registryMcpCredential
         ? {
             registryCredentials: {

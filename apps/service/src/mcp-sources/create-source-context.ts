@@ -440,6 +440,7 @@ export function createSourceContext(options: McpSourceConfigurationOptions) {
     entry: ReturnType<typeof readMcpSources>['entries'][number],
     readSet: McpSourceReadSet,
     owner: 'workspace' | 'user' = 'workspace',
+    desktopLogin?: import('../mcp-oauth-session').McpOAuthSessionOptions['desktopLogin'],
   ): McpOAuthTarget & {
     ownedScope: OwnedCredentialScope;
     provider(signal: AbortSignal): ReturnType<typeof createMcpOAuthProvider>;
@@ -562,6 +563,7 @@ export function createSourceContext(options: McpSourceConfigurationOptions) {
           signal,
           assertFresh: () => assertFresh(signal),
           openBrowser: options.oauth?.openBrowser ?? openMcpOAuthBrowser,
+          desktopLogin,
           ...(Array.isArray(auth.scopes) && auth.scopes.length
             ? { scopes: auth.scopes as string[] }
             : challenge?.scopes

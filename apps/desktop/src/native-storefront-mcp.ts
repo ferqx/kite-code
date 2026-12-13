@@ -5,10 +5,12 @@ import type { PluginSession } from './native-plugin-mcp-settings';
 import type {
   NativeInstalledPlugin,
   NativePluginMcpOperation,
+  NativePluginMcpResult,
   NativePluginMcpSubmission,
 } from './plugin-bridge';
 
 type Receipt = NativePluginMcpSubmission;
+type Facts = Extract<NativePluginMcpResult, { kind: 'settings.plugins.mcp' }>;
 export const mcpLoginRequired = (code?: string) =>
   code === 'mcp_oauth_login_required' || code === 'mcp_oauth_reauth_required';
 
@@ -29,7 +31,9 @@ export async function waitForMcp<R extends Receipt>(
     if (
       current() &&
       receipt.phase === 'pending' &&
-      (previous.phase !== receipt.phase || previous.cancellable !== receipt.cancellable)
+      (previous.phase !== receipt.phase ||
+        previous.cancellable !== receipt.cancellable ||
+        previous.browserOpened !== receipt.browserOpened)
     )
       onProgress?.(receipt);
   }
@@ -56,6 +60,17 @@ export function appConnectionError(code?: string, operation?: NativePluginMcpOpe
       return '应用或会话状态已变化，请重试。';
     case 'mcp_oauth_login_required':
       return '请先在系统默认浏览器中授权。';
+    case 'mcp_oauth_scope_changed':
+      return '插件或工作区权限已变化，请核对当前会话后重试。';
+    case 'mcp_oauth_serial_unavailable':
+    case 'mcp_operation_pending':
+      return '此应用已有操作正在进行，请稍后刷新连接状态。';
+    case 'mcp_oauth_timeout':
+      return '授权超时，请重新在外部浏览器授权。';
+    case 'mcp_oauth_discovery_failed':
+    case 'mcp_oauth_registration_failed':
+    case 'mcp_oauth_login_failed':
+      return '无法完成应用授权，请检查网络和服务状态后重试。';
     case 'mcp_oauth_reauth_required':
       return '授权已失效，请重新授权。';
     case 'mcp_http_not_found':
@@ -94,6 +109,8 @@ export async function pluginMcpLoginPrompt(
   options?: {
     reauthenticate?: boolean;
     appName?: string;
+    appObservation?: Facts;
+    onAuthorized?(facts: Facts): void;
     onSubmission?(submission: NativePluginMcpSubmission): void;
   },
 ): Promise<McpLoginPrompt | undefined> {
@@ -158,16 +175,22 @@ export async function pluginMcpLoginPrompt(
     if (settled && settled !== started) options?.onSubmission?.(settled);
     return settled;
   };
-  const facts = await read();
+  // The app button consumes the current observation immediately. A separate
+  // confirmation dialog must re-read its facts after the user's decision.
+  const immediate =
+    appName && options?.appObservation?.directLogin ? options.appObservation : undefined;
+  const facts = immediate ?? (await read());
   let reauthenticate = options?.reauthenticate === true;
-  if (
-    !facts?.admitted ||
-    !facts.canWrite ||
-    facts.reason === 'mcp_server_not_selected' ||
-    facts.submissions.some(pending) ||
-    !facts.loginAllowed ||
-    (facts.credentialPresent && !reauthenticate)
-  )
+  const available = (value: Facts | undefined): value is Facts =>
+    !!value?.admitted &&
+    value.canWrite &&
+    value.reason !== 'mcp_server_not_selected' &&
+    !value.submissions.some(
+      (row) =>
+        pending(row) &&
+        !(appName && value.directLogin && row.operation === 'connect' && row.phase === 'pending'),
+    );
+  if (!available(facts) || !facts.loginAllowed || (facts.credentialPresent && !reauthenticate))
     return;
   const failure = (receipt: NativePluginMcpSubmission, operation: 'login' | 'connect') =>
     appName
@@ -182,13 +205,10 @@ export async function pluginMcpLoginPrompt(
     name: appName ?? item.name,
     origin,
     async login() {
-      const latest = await read();
+      const latest = immediate ?? (await read());
       if (!current()) return;
       if (
-        !latest?.admitted ||
-        !latest.canWrite ||
-        latest.reason === 'mcp_server_not_selected' ||
-        latest.submissions.some(pending) ||
+        !available(latest) ||
         ((!latest.credentialPresent || reauthenticate) && !latest.loginAllowed)
       )
         throw new AppConnectionFailure(loginStateChanged);
@@ -202,7 +222,12 @@ export async function pluginMcpLoginPrompt(
       }
       const ready = await read();
       if (!current()) return;
-      if (appName && ready?.ready === true) return;
+      if (immediate) {
+        if (!ready?.directLogin || !ready.credentialPresent)
+          throw new AppConnectionFailure('暂时无法确认授权结果，请刷新连接状态。');
+        options?.onAuthorized?.(ready);
+      }
+      if (appName && (ready?.ready === true || ready?.submissions.some(pending))) return;
       if (!ready?.canConnect)
         throw new AppConnectionFailure(
           appName

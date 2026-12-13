@@ -13,6 +13,7 @@ type AuthChange = 'clear' | 'revoke';
 export function NativeAppControls({
   name,
   needsSessionConnection,
+  loginDuringConnect,
   origin,
   facts,
   reading,
@@ -38,6 +39,7 @@ export function NativeAppControls({
 }: {
   name: string;
   needsSessionConnection?: boolean;
+  loginDuringConnect?: boolean;
   onUse?(): void;
   origin?: string;
   facts?: Facts;
@@ -68,6 +70,20 @@ export function NativeAppControls({
   const configured = facts?.credentialPresent;
   const showForm = token && (!configured || editing);
   const ready = facts?.ready === true;
+  // Keep the hand-off stable while the credential read and connection submit are in flight.
+  const starting = busy === 'login' && !recent;
+  const connecting =
+    recent?.phase === 'completed' &&
+    ((recent.operation === 'login' && busy === 'login') ||
+      (recent.operation === 'connect' && (reading || busy === 'login')));
+  const transition =
+    facts?.directLogin &&
+    !ready &&
+    !error &&
+    (!pending || (receipt?.operation === 'connect' && loginDuringConnect)) &&
+    (starting || connecting);
+  // An earlier Session login may still be awaiting approval after an upgrade.
+  const browserLogin = receipt?.operation === 'login' && receipt.browserOpened !== undefined;
   const prompt = receipt?.phase === 'failed' && mcpLoginRequired(receipt.error);
   const lookup = pending && !busy && !cancelling;
   const loginFailed =
@@ -93,8 +109,23 @@ export function NativeAppControls({
         </div>
       )}
       {error && <p role="alert">{error}</p>}
-      {!pending && facts && (
+      {transition && (
+        <p className="kite-app-transition" role="status">
+          {starting ? '正在打开系统默认浏览器…' : `已授权。正在连接 ${name}…`}
+        </p>
+      )}
+      {!transition && !pending && facts && (
         <>
+          {!ready &&
+            configured &&
+            facts.directLogin &&
+            !confirm &&
+            !failed &&
+            next === 'connect' && (
+              <p className="kite-app-ready" role="status">
+                已授权 {name}
+              </p>
+            )}
           {ready && !confirm && (
             <p className="kite-app-ready" role="status">
               {needsSessionConnection ? '已授权' : '已连接'} {name}
@@ -281,18 +312,35 @@ export function NativeAppControls({
           )}
         </>
       )}
-      {pending && receipt && (
+      {!transition && pending && receipt && (
         <>
           <p role="status">
             {receipt.phase === 'outcome_unknown'
               ? '暂时无法确认结果，请核对原操作。'
               : receipt.operation === 'login'
-                ? '请在外部浏览器中完成授权。如需审批，请返回会话。'
+                ? browserLogin
+                  ? receipt.browserOpened
+                    ? `请在系统默认浏览器中完成 ${name} 授权。`
+                    : '正在打开系统默认浏览器…'
+                  : '正在申请授权，如需审批请返回会话。'
                 : receipt.operation === 'connect'
-                  ? '正在连接，如有审批请返回会话。'
+                  ? loginDuringConnect
+                    ? '连接申请仍在等待处理。可以先在浏览器中授权。'
+                    : `${configured && !token ? '已授权。' : ''}正在连接 ${name}，请在会话中查看是否有待审批的请求。`
                   : '操作尚未完成，请核对原操作。'}
           </p>
           <div className="plugin-settings-mcp-actions">
+            {loginDuringConnect && (
+              <Button
+                className="primary"
+                type="button"
+                size="sm"
+                disabled={reading || !!busy || cancelling}
+                onClick={(event) => onAction('login', event.currentTarget)}
+              >
+                在外部浏览器授权
+              </Button>
+            )}
             {lookup && (
               <Button
                 type="button"
@@ -304,9 +352,11 @@ export function NativeAppControls({
                 核对原操作
               </Button>
             )}
-            <Button type="button" variant="outline" size="sm" onClick={onReturnToSession}>
-              返回会话
-            </Button>
+            {!browserLogin && (
+              <Button type="button" variant="outline" size="sm" onClick={onReturnToSession}>
+                返回会话
+              </Button>
+            )}
             {receipt.cancellable && (
               <Button
                 type="button"
@@ -322,7 +372,8 @@ export function NativeAppControls({
           </div>
         </>
       )}
-      {!pending &&
+      {!transition &&
+        !pending &&
         (!facts ||
           (token && !token.canWrite) ||
           (!next && !ready && !showForm) ||

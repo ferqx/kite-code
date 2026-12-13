@@ -38,6 +38,11 @@ import {
   marketplacePublicationPath,
 } from './marketplace-publication';
 import {
+  type PluginAuthorizationPort,
+  pluginAuthorizationPath,
+  pluginAuthorizationResult,
+} from './plugin-authorization';
+import {
   type PluginCataloguePort,
   pluginCataloguePath,
   pluginCatalogueResponse,
@@ -621,6 +626,31 @@ export async function launchPairedService(options: PairedServiceOptions) {
           return result;
         }
       : undefined;
+    const pluginAuthorization: PluginAuthorizationPort | undefined =
+      isDesktopPairedStartup(startup) && bootstrap.storeId
+        ? async (input) => {
+            if (closing || input.expectedStoreId !== bootstrap.storeId)
+              throw new PairedServiceError('mcp_oauth_scope_changed');
+            const response = await fetch(new URL(pluginAuthorizationPath, endpoint), {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+              body: JSON.stringify(input),
+              redirect: 'error',
+              signal: AbortSignal.timeout(15000),
+            });
+            const body = await response.json();
+            if (!response.ok)
+              throw new PairedServiceError(
+                body &&
+                  typeof body === 'object' &&
+                  'code' in body &&
+                  body.code === 'mcp_operation_pending'
+                  ? 'mcp_operation_pending'
+                  : 'mcp_oauth_scope_changed',
+              );
+            return pluginAuthorizationResult.parse(body);
+          }
+        : undefined;
     const pluginCatalogue: PluginCataloguePort | undefined =
       isDesktopPairedStartup(startup) && bootstrap.storeId
         ? async (input, signal) => {
@@ -836,6 +866,7 @@ export async function launchPairedService(options: PairedServiceOptions) {
       startupWorktree,
       registryMcpCredential,
       pluginCatalogue,
+      pluginAuthorization,
       registryPackageConfiguration,
       registryPython,
       publishMarketplace,

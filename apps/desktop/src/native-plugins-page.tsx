@@ -8,7 +8,13 @@ import {
   Spinner,
 } from '@kite-ai/ui/desktop';
 import { type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { appStatus, appStatusLabels, trialDraft, useAppInstall } from './native-app-catalogue';
+import {
+  appSignIn,
+  appStatus,
+  appStatusLabels,
+  trialDraft,
+  useAppInstall,
+} from './native-app-catalogue';
 import type { NativeSettingsRequestPort } from './native-bridge';
 import { useMarketCatalogue } from './native-plugin-catalogue';
 import { type PluginStoreDestination, StoreIcon } from './native-plugin-storefront';
@@ -182,7 +188,9 @@ export function NativePluginsPage({
             : appStatusLabels[status]
           : app.bearer
             ? '个人访问令牌'
-            : '外部浏览器授权',
+            : state.pluginMcpSessionId
+              ? '安装后在浏览器授权'
+              : '需打开会话后授权',
         connected: status === 'connected',
         target,
         action: {
@@ -194,13 +202,18 @@ export function NativePluginsPage({
               return;
             }
             if (installed) {
-              onOpenSettings(manage ? { kind: 'plugin', id: installed.pluginId } : target, origin);
+              onOpenSettings(
+                manage
+                  ? { kind: 'plugin', id: installed.pluginId }
+                  : { ...target, signIn: appSignIn(installed, state) },
+                origin,
+              );
               return;
             }
             const result = await installation.install(entryId);
             if (!result) return;
-            catalogue.include(result);
-            if (origin.isConnected) onOpenSettings(target, origin);
+            catalogue.include(result.plugin);
+            if (origin.isConnected) onOpenSettings({ ...target, signIn: result.signIn }, origin);
           },
         },
       });

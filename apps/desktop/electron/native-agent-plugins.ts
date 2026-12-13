@@ -9,6 +9,7 @@ import {
   appVersionForRevision,
   availableMcp,
   bundledAppVersions,
+  type PluginAuthorizationPort,
   registryHostLaunch,
   registryHostMirrors,
   type registryInspection,
@@ -119,6 +120,7 @@ export type NativeAgentPluginPorts = {
   acquire(repository: string, ref: string | undefined, signal: AbortSignal): Promise<Package>;
   inspect(packed: Package): Omit<PackageView, 'source' | 'revision'>;
   registryCredentials?: NativeRegistryCredentialPort;
+  pluginAuthorization?: PluginAuthorizationPort;
   pluginCatalogue?(
     input: PluginCatalogueScope,
     signal: AbortSignal,
@@ -127,6 +129,12 @@ export type NativeAgentPluginPorts = {
   registryPython?: NativeRegistryPythonPort;
   store: {
     list(workspaceId?: string): readonly StoredPlugin[];
+    pluginOAuthInstallation?(
+      workspaceId: string,
+      pluginId: string,
+      serverId: string,
+      revision: string,
+    ): string | undefined;
     skillDocument?(pluginId: string, revision: string, name: string): string;
     registration?(source: string, workspaceId?: string): Registration;
     marketplaceRegistration?(entryId: string, workspaceId?: string): Registration;
@@ -325,6 +333,7 @@ export class NativeAgentPlugins {
     serverId: string;
     observationId: number;
     allow: ReadonlySet<NativePluginMcpOperation>;
+    oauthInstallation?: string;
     credentialObservation?: string;
     packageObservation?: string;
     pythonObservation?: string;
@@ -600,6 +609,36 @@ export class NativeAgentPlugins {
       void operation.then(finish, finish);
       return operation;
     }
+    const authorize =
+      application && !initial.registryCredential && initial.transport === 'streamable-http'
+        ? this.ports.pluginAuthorization
+        : undefined;
+    const installation = authorize
+      ? this.ports.store.pluginOAuthInstallation?.(
+          request.workspaceId,
+          request.pluginId,
+          request.serverId,
+          boundRevision!,
+        )
+      : undefined;
+    if (authorize && !installation) throw new ClientError('plugin_mcp_source_unavailable');
+    const appScope = { ...credentialScope, revision: boundRevision!, installation: installation! };
+    if (
+      authorize &&
+      (request.method === 'settings.plugins.mcp.cancel' ||
+        request.method === 'settings.plugins.mcp.lookup') &&
+      request.commandId.startsWith('plugin-oauth-')
+    ) {
+      const value = await authorize({
+        ...appScope,
+        operation: request.method === 'settings.plugins.mcp.cancel' ? 'cancel' : 'lookup',
+        commandId: request.commandId,
+      });
+      check();
+      if (!value || value.commandId !== request.commandId)
+        throw new ClientError('plugin_mcp_submission_unavailable');
+      return { kind: 'settings.plugins.mcp.submission', submission: value };
+    }
     if (request.method === 'settings.plugins.mcp.submit') {
       const observed = this.observedMcp;
       if (
@@ -609,11 +648,21 @@ export class NativeAgentPlugins {
         request.pluginId !== observed.pluginId ||
         request.serverId !== observed.serverId ||
         observed.revision !== boundRevision ||
+        observed.oauthInstallation !== installation ||
         !observed.allow.has(request.operation) ||
         ((request.operation === 'clear' || request.operation === 'revoke') &&
           (!application || initial.registryCredential))
       )
         throw new ClientError('plugin_mcp_observation_changed');
+      if (authorize && request.operation === 'login') {
+        // A consumed observation cannot launch a second browser. No session
+        // execution is approved by this credential setup.
+        this.observedMcp = undefined;
+        const value = await authorize({ ...appScope, operation: 'login' });
+        check();
+        if (!value) throw new ClientError('plugin_mcp_submission_unavailable');
+        return { kind: 'settings.plugins.mcp.submission', submission: value };
+      }
       const value = submission(
         await mcp.submit(
           request.observationId,
@@ -718,6 +767,10 @@ export class NativeAgentPlugins {
       source?.admitted && source.transport === 'http' && !component.registryCredential
         ? await mcp.auth(observedId, request.serverId).catch(() => undefined)
         : undefined;
+    const login =
+      authorize && source?.admitted && facts.canWrite
+        ? await authorize({ ...appScope, operation: 'status' })
+        : undefined;
     const registryStatus =
       component.registryCredential && facts.canWrite
         ? await credentials?.read(credentialScope).catch(() => undefined)
@@ -755,13 +808,32 @@ export class NativeAgentPlugins {
         : 'plugin_mcp_stdio_unavailable';
     const canConnect =
       !!source &&
+      (!authorize || auth?.status.credentialPresent === true) &&
       facts.canWrite &&
       !!server?.admitted &&
       server.available &&
       packageReady &&
       (!pythonStatus?.python || pythonStatus.python.status === 'ready') &&
       (!component.registryCredential || registryStatus?.credentialPresent === true);
-    const loginAllowed = facts.canWrite && auth?.status.loginAllowed === true;
+    const records = mcp.submissions.flatMap((row) => {
+      const value = submission(row, request);
+      return value ? [value] : [];
+    });
+    const directLogin =
+      !!authorize &&
+      !!source?.admitted &&
+      !!server?.admitted &&
+      !!server.available &&
+      reason !== 'mcp_server_not_selected' &&
+      facts.canWrite;
+    const loginAllowed = directLogin
+      ? !records.some(
+          (row) =>
+            unresolvedMcp.has(row.phase) &&
+            (row.operation !== 'connect' || row.phase === 'outcome_unknown'),
+        ) &&
+        (!login || !unresolvedMcp.has(login.phase))
+      : !authorize && facts.canWrite && auth?.status.loginAllowed === true;
     const allow = new Set<NativePluginMcpOperation>();
     if (
       facts.canWrite &&
@@ -779,6 +851,7 @@ export class NativeAgentPlugins {
       allow.add('clear');
       allow.add('revoke');
     }
+    if (login && unresolvedMcp.has(login.phase)) allow.clear();
     this.observedMcp = {
       scope: original,
       revision: boundRevision,
@@ -786,6 +859,7 @@ export class NativeAgentPlugins {
       serverId: request.serverId,
       observationId: observedId,
       allow,
+      oauthInstallation: installation,
       ...(registryStatus ? { credentialObservation: registryStatus.observation } : {}),
       ...(packageStatus ? { packageObservation: packageStatus.observation } : {}),
       ...(pythonStatus?.python ? { pythonObservation: pythonStatus.observation } : {}),
@@ -798,6 +872,7 @@ export class NativeAgentPlugins {
       canWrite: facts.canWrite,
       canConnect,
       loginAllowed,
+      ...(directLogin ? { directLogin: true as const } : {}),
       ...(canClearAuthorization ? { canClearAuthorization: true } : {}),
       credentialPresent: component.registryCredential
         ? registryStatus?.credentialPresent === true
@@ -840,12 +915,10 @@ export class NativeAgentPlugins {
             ]).slice(0, 512),
           }
         : {}),
-      submissions: mcp.submissions
-        .flatMap((row) => {
-          const value = submission(row, request);
-          return value ? [value] : [];
-        })
-        .slice(-24),
+      submissions: (login && (login.phase !== 'completed' || !auth?.status.credentialPresent)
+        ? [...records, login]
+        : records
+      ).slice(-24),
     };
   }
 

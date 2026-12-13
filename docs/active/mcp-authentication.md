@@ -33,7 +33,7 @@ Windows owned 材料在同一 OS 后端内使用有界分段，解决单项 UTF-
 
 HTTP raw auth 接受 none、有限手工 Bearer credential 或 oauth。OAuth 只保存 profile label `credentialRef`、可选 scopes/clientId 和 opaque `clientSecretRef:credential:<uuid>`；拒绝 inline clientSecret。metadata 私人保留，不成为批准、Vault 或浏览器许可。stdio 不接受 auth。
 
-显式 oauth 的 enabled/admitted Source 可经新的普通 Login Action 请求认证。省略 auth 的 HTTP 是 auto 候选，只有当前进程、同一 owned 域的实际 401 才允许 Login，并可使用响应中经校验的 resource metadata URL/scopes；资格不持久化。显式 none 或 manual credential 不升级。普通 401 只记录有限 login/reauth required，零 browser、callback、DCR 或原 RPC 重发。
+显式 oauth 的 enabled/admitted Source 可经新的普通 Login Action 请求认证。在普通认证 Action 中，省略 auth 的 HTTP 是 auto 候选，只有当前进程、同一 owned 域的实际 401 才允许 Login，并可使用响应中经校验的 resource metadata URL/scopes；资格不持久化。显式 none 或 manual credential 不升级。普通 401 只记录有限 login/reauth required，零 browser、callback、DCR 或原 RPC 重发。
 
 用户设置的其他 HTTP 失败只发布有限错误类别供客户端解释原因，不携 SDK message、远端响应体或响应头；404、403、限流与服务端错误不取得 Login 资格，也不自动打开浏览器、重新认证或重发原 RPC。认证资格继续只取决于上述 policy 和实际401观察。
 
@@ -58,9 +58,11 @@ Remove 对准确 owned 域先检查后端可用性，声明发布后才本地清
 全局用户 Remove 沿同一原则清理准确 user owned 域，与真实 Run 共用认证串行锁；原 HostMutation 的 `configuration:published` 与操作 `outcome_unknown` 分别保留文件成功和凭据清理未确认事实。旧 ID 只查询原结果，不重做清理；具体用户选择与合成回归归 [Service owner](../../apps/service/README.md#http-oauth-与原认证结果)。
 
 共享 TUI 的 HTTP Source 详情提供 Authentication；四动作先 Review，再独立 Enter Confirm。只显示安全状态和原 IDs，成功提示另行申请重连。原申请复用 `ui/caller-intents.json`，冷列表和选择零 GET，明确 Check 才查原 Caller 与有限结果；未知先核原申请，不重 POST。关闭、Esc、Ctrl+C 和切 Session 仅结束 Reader，取消业务需准确原 execution.cancel 独立申请。
-桌面内置应用的连接受所选 Store、工作区、会话、安装和服务身份约束。飞书、Linear、Notion 通过受管 HTTPS 服务的授权要求启动 OAuth，用户主动选择「在外部浏览器授权」后才能发起登录。配对服务通过[系统启动器](../../apps/service/src/mcp-oauth-browser.ts)调用默认外部浏览器。授权 URL 不经过 Renderer 或内置网页，启动失败不会回退到内置浏览器。回调、取消和超时由原 OAuth 会话核对。GitHub 的 Bearer 由 Host 凭据库按准确的受管服务解析，输入仅用于受信写入，列表与详情不回显。清除本机令牌不撤销提供方的令牌。
+桌面内置应用的连接受所选 Store、工作区、会话、安装和服务身份约束。在受信任工作区的当前会话中，用户点击飞书、Linear、Notion 的「安装」或「连接」，也可在详情中选择「在外部浏览器授权」。安装确认成功后，缺少凭据的应用可通过[桌面配对服务](../../apps/service/src/plugin-authorization.ts)直接发起账号授权，无需先提交连接或收到 401。服务从已登记的内置声明核对来源、安装实例、版本、启用状态、工作区选择及 HTTPS 端点。此入口不能设置地址、发起工具调用或批准会话操作，普通 MCP 认证 Action 的准入条件不变。配对服务通过[系统启动器](../../apps/service/src/mcp-oauth-browser.ts)调用默认外部浏览器。授权 URL 不经过 Renderer 或内置网页，启动失败不会回退到内置浏览器。回调、取消和超时由原 OAuth 会话核对。GitHub 的 Bearer 由 Host 凭据库按准确的受管服务解析，输入仅用于受信写入，列表与详情不回显。清除本机令牌不撤销提供方的令牌。
 
-原生弹层打开时可只读核对已保存的原操作。仅对确认在途的操作继续查询，不重发连接、登录、清除或撤销请求。结果未知保留原操作和手动核对入口。取消须绑定同一已知执行。远端撤销不受支持与撤销成功分开显示，保留用户明确清除本机授权的选择。只有当前会话就绪检查通过才可引用。见[桌面连接](../../apps/desktop/docs/preview-and-plugins.md#native-插件设置)。
+浏览器授权在配对服务进程中跟踪，同时只允许同一工作区和安装实例的一次授权。取消按原会话及操作标识核对，服务关闭时停止等待。回调换码和写入凭据前再次核对信任与来源。重装相同版本不能接收旧回调。授权成功后，连接仍需单独经过现有的会话权限检查。已有连接申请时只跟踪原申请。
+
+原生弹层打开时可只读核对已保存的原操作。仅对确认在途的操作继续查询，不重发连接、登录、清除或撤销请求。结果未知保留原操作和手动核对入口。取消须绑定同一已知操作。远端撤销不受支持与撤销成功分开显示，保留用户明确清除本机授权的选择。只有当前会话就绪检查通过才可引用。见[桌面连接](../../apps/desktop/docs/preview-and-plugins.md#native-插件设置)。
 
 Native MCP 设置通过有限 Main manager封存完整非秘密原申请；四Auth先Review/Confirm再走独立普通Job Ask，原结果沿正式Query核C/E/binding，连接另行申请。冷列表零GET/POST、明确Check只查原ID；未知在当前Store阻止另一次写入。Native来源发表已确认但cleanup失败/未知时保原声明证据和总体unknown。[Desktop owner](../../apps/desktop/docs/planning-and-settings.md#native-mcp-完整设置)负责实际窗口资格，DB7/manifest15原字节备份恢复由独立maintenance codec验证。
 

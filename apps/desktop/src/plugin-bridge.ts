@@ -122,6 +122,8 @@ export type NativePluginMcpSubmission = {
   phase: NativeMcpPhase;
   operation: NativePluginMcpOperation;
   cancellable?: true;
+  /** Available only for a browser sign-in owned by the paired Service. */
+  browserOpened?: boolean;
   revocationUnsupported?: true;
   error?: string;
   summary?: string;
@@ -186,6 +188,7 @@ export type NativePluginMcpResult =
       canConnect: boolean;
       ready?: boolean;
       loginAllowed: boolean;
+      directLogin?: true;
       credentialPresent: boolean;
       canClearAuthorization?: boolean;
       registryCredential?: { header: NativeRegistryCredential; canWrite: boolean };

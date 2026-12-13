@@ -33,3 +33,4 @@ export {
   type MarketplacePluginWithdrawal,
   managedPluginSkillId,
 } from './agent-plugin-store';
+export type { PluginAuthorizationPort } from './plugin-authorization';

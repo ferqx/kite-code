@@ -50,6 +50,7 @@ export interface McpOAuthSessionOptions {
   >;
   readonly callbackTimeoutMs?: number;
   readonly now?: () => number;
+  readonly desktopLogin?: { verify(): Promise<void>; opened(): void };
   readonly onPhase?: (phase: 'authorizing' | 'refreshing') => Promise<void>;
 }
 
@@ -244,6 +245,8 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
         flowFresh,
       );
       await options.onPhase?.('authorizing');
+      await options.desktopLogin?.verify();
+      flowFresh();
       // A cancelled explicit login must not publish newly discovered/registered material.
       const discovered = await metadata(provider, network, flowFresh, false);
       let registeredClient: OAuthClientInformationMixed | undefined;
@@ -251,6 +254,8 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
       flowFresh();
       if (!information) {
         // Only explicit login may register; the resume/refresh path never falls back to registration.
+        await options.desktopLogin?.verify();
+        flowFresh();
         information = await registerClient(discovered.authorizationServerUrl, {
           metadata: discovered.authorizationServerMetadata,
           clientMetadata: provider.clientMetadata,
@@ -286,6 +291,8 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
         fail('mcp_oauth_authorization_url_invalid');
       flowFresh();
       try {
+        await options.desktopLogin?.verify();
+        flowFresh();
         browser = Promise.resolve().then(() =>
           options.openBrowser(new URL(url), flowSignal, (evidence) => {
             launcherEvidence = decodeMcpOAuthLauncherObservation(evidence, process.pid);
@@ -306,7 +313,10 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
         if (error instanceof McpOAuthSessionError) throw error;
         fail('mcp_oauth_browser_unavailable');
       }
+      options.desktopLogin?.opened();
       const code = await callback;
+      flowFresh();
+      await options.desktopLogin?.verify();
       flowFresh();
       const tokens = await exchangeAuthorization(discovered.authorizationServerUrl, {
         metadata: discovered.authorizationServerMetadata,
@@ -317,6 +327,8 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
         resource: discovered.resource,
         fetchFn: network.fetch,
       });
+      flowFresh();
+      await options.desktopLogin?.verify();
       flowFresh();
       await provider.saveTokens(tokens, {
         discoveryState: discovered.discoveryState,

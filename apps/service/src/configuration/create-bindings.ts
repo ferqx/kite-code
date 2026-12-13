@@ -498,6 +498,7 @@ export function createBindings(
     },
     credentialVault: vault,
     pluginMcpSources: (workspaceId) => plugins.mcpSources(workspaceId),
+    pluginOAuthBinding: plugins.pluginOAuthBinding,
     registryPluginCredential: plugins.registryCredential,
     registryPackageConfiguration: plugins.registryPackageConfiguration,
     writeRegistryPackageConfiguration: plugins.writeRegistryPackageConfiguration,

@@ -128,7 +128,7 @@ Windows 隔离实窗以配对 Service 验证插件总开关、手动 MCP、包�
 
 任务运行中可使用插件总开关和包内组件开关。若停用已保存但原 MCP 连接关闭结果待确认，设置页读回停用状态并说明原连接的结果。Windows 隔离实窗在合成模型请求仍运行时切换了纯技能插件、混合插件及其 MCP 和技能，保存后筛选位置保留。随后原会话和后续任务各完成一次。实际在途 MCP 停止由[生命周期回归](../../../packages/agent/test/isolated/mcp/lifecycle.test.ts)验证。
 
-[内置应用](../../service/src/plugin-app-releases.ts)使用稳定条目标识和从 `0.1.0` 开始的独立插件版本。Renderer 只提交条目 ID，[Main](../electron/native-marketplace.ts)从本机声明解析候选，沿同一份检查回执发布。插件列表返回各条目在本机可用的版本。安装前的详情、安装后的详情与更新预览沿用同一应用名称，已安装版本取自已核验的注册记录。早期预览的同一声明按首版显示，检查更新只返回已安装的准确 revision。未提交时关闭详情会终止后续提交。提交结果不明时，按原条目和准确 revision 只读核对。安装、账号授权和工具使用分开进行。[安装回归](../test/isolated/native-plugin-connections.test.ts)
+[内置应用](../../service/src/plugin-app-releases.ts)使用稳定条目标识和从 `0.1.0` 开始的独立插件版本。Renderer 只提交条目 ID，[Main](../electron/native-marketplace.ts)从本机声明解析候选，沿同一份检查回执发布。插件列表返回各条目在本机可用的版本。安装前的详情、安装后的详情与更新预览沿用同一应用名称，已安装版本取自已核验的注册记录。早期预览的同一声明按首版显示，检查更新只返回已安装的准确 revision。未提交时关闭详情会终止后续提交。提交结果不明时，按原条目和准确 revision 只读核对。只有确定安装成功的原操作才能继续请求账号授权。核对结果、浏览详情和刷新状态不会发起登录。[安装回归](../test/isolated/native-plugin-connections.test.ts)
 
 [应用详情和连接](../src/native-plugin-connections.tsx)使用设置的原生模态视图。Main 确保它覆盖整个客户区并排在右侧浏览器及 Office 预览上方。关闭时先解除 Root 的交互限制，再通知原窗口并恢复焦点。原网页保留视图和滚动位置。设置实例或作用域变化会淘汰旧意图。应用内的安全确认沿用原生模态顺序。[层级和焦点回归](../test/isolated/native-settings-host.test.ts)
 
@@ -138,13 +138,15 @@ Windows 隔离实窗以配对 Service 验证插件总开关、手动 MCP、包�
 
 Main 的 [settings 私有请求](../src/plugin-bridge.ts)在读取插件内容时只接受 `settings.plugins.skill.document` 和受限的 `settings.plugins.mcp.tools`、`settings.plugins.mcp.skills`、`settings.plugins.mcp.skill` 读取参数。插件版本与启用状态由 Main 重新核验。服务端读取只发到[配对端口](../../service/src/plugin-catalogue.ts)，客户端不能指定资源 URI、磁盘路径或授权标头。[桥接回归](../test/isolated/native-plugin-connections.test.ts)
 
-飞书、Linear 和 Notion 的远端服务要求授权时，用户点「在外部浏览器授权」后，配对服务通过[系统启动器](../../service/src/mcp-oauth-browser.ts)打开默认外部浏览器。Kite 的网页面板不接收授权 URL。浏览器打开失败和超时仅从已核实的原执行投影相应错误，可手动重试。GitHub 使用系统凭据库中的个人访问令牌。连接状态由 Main 读取当前选择的就绪事实。保存凭据或请求完成都不足以显示「已连接」。登录、连接或注销待决时只跟踪原命令，关闭弹层后重新进入可继续核对。结果未知不自动重提。取消使用同一作用域下可取消的原执行。远端不支持撤销时保留本机授权，用户可另选本机清除。
+在受信任工作区的当前会话中，从卡片或详情安装飞书、Linear、Notion，或点已安装应用的「连接」，会生成一次性的授权意图。详情只在原会话和版本一致、来源可用且缺少凭据时消费它。也可手动点「在外部浏览器授权」。Main 消费一次可写观察，核对安装实例，通过[配对服务](../../service/src/plugin-authorization.ts)调用[系统默认浏览器](../../service/src/mcp-oauth-browser.ts)。Kite 的网页面板不接收授权 URL。界面区分正在启动浏览器、等待用户授权与连接审批。启动失败或超时后可手动重试。未打开会话时只登记安装。
+
+授权完成后，原详情仍打开且确认凭据可用时才继续申请普通连接。已有待处理的连接申请时可单独授权，保留原申请，不自动批准或重复提交。GitHub 使用系统凭据库中的个人访问令牌。连接状态由 Main 读取当前选择的就绪事实。保存凭据或请求完成都不足以显示「已连接」。登录、连接或注销待决时只跟踪原命令，关闭弹层后重新进入可继续核对。结果未知不自动重提。取消使用同一作用域下可取消的原执行。远端不支持撤销时保留本机授权，用户可另选本机清除。
 
 会话从 `@` 选择「连接」时，Root 保留原输入框、选区和草稿。用户点「引用到对话」后，只有原设置实例、连接代次、Store、工作区、会话和编辑位置均匹配才允许插入。动作不持久化，不代发请求。「试用」只在新对话空白草稿填入示例。[浏览器交互](../test/plugin-connections-browser.fixture.ts)
 
 2026-12-13 在隔离的 macOS Electron 开发窗口中，右侧浏览器先取得焦点并滚动到 377 px。从会话分别打开飞书、Notion 和 Linear 后，原生设置视图覆盖 1100 × 780 窗口。Esc 和在网页范围点击遮罩都恢复输入框、光标及草稿，网页未收到点击，滚动位置未变。使用测试会话批准连接后，重开弹层自动读到三个公开端点的授权要求。GitHub 在同一实窗只显示空白的令牌输入框。延迟选择曾使弹层在会话就绪时消失，修复后已在同一隔离配置中复验快速切换及 Notion 的授权入口。另用新版 SDK 向四个固定端点发送未带凭据的 `2026-07-28` 发现请求，均收到 HTTP 401 和认证挑战。未登录真实账号，不能据此确定各账号的协议协商结果或可用技能。
 
-同日用独立 Chrome 159 和本机模拟授权服务复验。测试替换系统启动动作，核对交给外部浏览器的 URL 参数，完成一次授权、回调、PKCE 换码和临时凭据保存。此验证不包含用户操作系统的默认应用关联或真实账号授权。[配对服务回归](../test/isolated/native-mcp-main.test.ts)覆盖外部浏览器启动失败和只读核对。[设置浏览器回归](../test/session-shell-browser-runner.fixture.ts)提供 `--plugin-settings`，覆盖自定义连接、错误恢复和不同窗口宽度的设置交互。
+同日用独立 Chrome 159 和本机模拟授权服务复验安装后的[授权入口](../../service/test/isolated/plugin-authorization.test.ts)。测试替换系统启动动作，核对交给外部浏览器的 URL 参数，取消第一次授权后重试，完成回调、PKCE 换码和临时凭据保存。浅色与深色窗口覆盖卡片安装、详情安装、原连接待审批时直接授权、取消重试和重开核对。此验证不包含用户操作系统的默认应用关联或真实账号授权。[配对服务回归](../test/isolated/native-mcp-main.test.ts)覆盖外部浏览器启动失败和只读核对。[设置浏览器回归](../test/session-shell-browser-runner.fixture.ts)提供 `--plugin-settings`，覆盖自定义连接、错误恢复和不同窗口宽度的设置交互。
 
 已安装的 Registry 固定 HTTPS 端点可在 [MCP 设置](../src/native-plugin-mcp-settings.tsx)中管理已支持的凭据。表单显示目标站点与保存状态。多项声明按原标头名称显示遮罩输入，填齐后一次提交。显式提交即清空输入，在原控件内等待写入。离开当前插件、版本或会话会放弃未提交的值。整组清除需要独立确认。Main 核对当前选择、一次性凭据观察和准确声明，调用配对 [Service 私有端口](../../service/src/registry-mcp-credentials.ts)并只向界面读回保存状态。连接审批使用原会话入口。
 

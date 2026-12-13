@@ -237,7 +237,73 @@ test('catalogue reads use pinned desktop identities and never accept renderer-se
   }
 }, 30000);
 
-test('OAuth authorization and cancellation bind to one admitted server, original session and pending command', async () => {
+test('desktop app sign-in uses one writable observation before any challenge or connection', async () => {
+  const f = await pluginConnectionsFixture(true);
+  try {
+    const feishu = await install(f, 'feishu');
+    const github = await install(f, 'github');
+    const other = await install(f, 'linear');
+    f.state.canWrite = false;
+    const readOnly = await observe(f, feishu);
+    expect(readOnly.facts.loginAllowed).toBeFalse();
+    await expect(f.respond({ ...readOnly.submit, operation: 'login' })).rejects.toThrow(
+      'plugin_mcp_observation_changed',
+    );
+    f.state.canWrite = true;
+    const token = await observe(f, github);
+    expect(token.facts.directLogin).toBeUndefined();
+    await expect(f.respond({ ...token.submit, operation: 'login' })).rejects.toThrow(
+      'plugin_mcp_observation_changed',
+    );
+    const initial = await observe(f, feishu);
+    expect(initial.facts).toMatchObject({
+      directLogin: true,
+      loginAllowed: true,
+      credentialPresent: false,
+    });
+    expect(f.operations).toEqual([]);
+    const request = { ...initial.submit, operation: 'login' } as const;
+    const login = await f.respond(request);
+    if (login?.kind !== 'settings.plugins.mcp.submission') throw Error('missing_login');
+    expect(login.submission).toMatchObject({
+      operation: 'login',
+      phase: 'pending',
+      cancellable: true,
+    });
+    await expect(f.respond(request)).rejects.toThrow('plugin_mcp_observation_changed');
+    const current = await observe(f, feishu);
+    expect(current.facts.loginAllowed).toBeFalse();
+    expect(current.facts.submissions).toEqual([login.submission]);
+    for (const operation of ['login', 'connect'] as const)
+      await expect(f.respond({ ...current.submit, operation })).rejects.toThrow(
+        'plugin_mcp_observation_changed',
+      );
+    const lookup = {
+      ...feishu,
+      method: 'settings.plugins.mcp.lookup',
+      commandId: login.submission.commandId,
+    } as const;
+    await expect(f.respond({ ...lookup, ...other })).rejects.toThrow(
+      'plugin_mcp_submission_unavailable',
+    );
+    await expect(f.respond({ ...lookup, sessionId: 'b' })).rejects.toThrow(
+      'plugin_mcp_session_unavailable',
+    );
+    expect(await f.respond(lookup)).toMatchObject({
+      submission: { phase: 'pending', browserOpened: true },
+    });
+    expect(await f.respond({ ...lookup, method: 'settings.plugins.mcp.cancel' })).toMatchObject({
+      submission: { phase: 'cancelled', operation: 'login' },
+    });
+    expect((await observe(f, feishu)).facts.loginAllowed).toBeTrue();
+    expect(f.operations).toEqual(['login', 'cancel']);
+    expect(f.journal.size).toBe(0);
+  } finally {
+    await f.close();
+  }
+});
+
+test('without the desktop sign-in port, OAuth requires a challenge and binds to one pending command', async () => {
   const f = await pluginConnectionsFixture();
   try {
     const linear = await install(f, 'linear');

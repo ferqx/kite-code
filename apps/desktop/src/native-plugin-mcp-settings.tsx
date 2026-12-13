@@ -42,6 +42,7 @@ type Props = {
   serverId?: string;
   appName?: string;
   onUse?(): void;
+  takeSignIn?(): HTMLElement | undefined;
   needsSessionConnection?: boolean;
   onConnectionChange?(ready: boolean, serverId: string, opened?: boolean): void;
   onReturnToSession(): void;
@@ -56,6 +57,7 @@ export function NativePluginMcpSettings({
   appName,
   onUse,
   needsSessionConnection,
+  takeSignIn,
   onConnectionChange,
   onReturnToSession,
   onRecoverPrevious,
@@ -136,6 +138,7 @@ export function NativePluginMcpSettings({
         onUse={onUse}
         needsSessionConnection={needsSessionConnection}
         onConnectionChange={onConnectionChange}
+        takeSignIn={takeSignIn}
         onReturnToSession={onReturnToSession}
         onRecoverPrevious={onRecoverPrevious}
       />
@@ -176,6 +179,7 @@ function SourceControls({
   appName,
   onUse,
   needsSessionConnection,
+  takeSignIn,
   onConnectionChange,
   onReturnToSession,
   onRecoverPrevious,
@@ -186,6 +190,7 @@ function SourceControls({
   serverId: string;
   appName?: string;
   onUse?(): void;
+  takeSignIn?(): HTMLElement | undefined;
   needsSessionConnection?: boolean;
   onConnectionChange?(ready: boolean, serverId: string, opened?: boolean): void;
   onReturnToSession(): void;
@@ -286,11 +291,15 @@ function SourceControls({
           );
         setError((message) => (message === sourceReadFailure ? '' : message));
       })
-      .catch(() => {
+      .catch((cause) => {
         if (!current) return;
         setFacts(undefined);
         setPythonReadFailed(true);
-        setError(sourceReadFailure);
+        setError(
+          cause instanceof Error && cause.message === 'mcp_oauth_scope_changed'
+            ? '请核对当前插件和会话，确认工作区受信任后刷新连接状态。'
+            : sourceReadFailure,
+        );
       })
       .finally(() => {
         if (current) setReading(false);
@@ -303,20 +312,35 @@ function SourceControls({
   const receipts = facts?.submissions ?? [];
   const existing = receipts.slice().reverse().find(unresolved);
   const receipt =
-    existing && existing.commandId !== recent?.commandId
-      ? existing
-      : recent
-        ? (receipts.find((item) => item.commandId === recent.commandId && !unresolved(item)) ??
-          recent)
-        : (existing ?? receipts.at(-1));
+    recent?.operation === 'login' && unresolved(recent)
+      ? recent
+      : existing && existing.commandId !== recent?.commandId
+        ? existing
+        : recent
+          ? (receipts.find((item) => item.commandId === recent.commandId && !unresolved(item)) ??
+            recent)
+          : (existing ?? receipts.at(-1));
   const pending = Boolean(receipt && unresolved(receipt));
+  // An older connect command may already be waiting for a Session approval.
+  // Signing in must neither approve it nor submit a second connection.
+  const loginDuringConnect =
+    !!appName &&
+    facts?.directLogin &&
+    facts.loginAllowed &&
+    !facts.credentialPresent &&
+    receipt?.operation === 'connect' &&
+    receipt.phase === 'pending';
   // Reopening after session approval may resume observation, never the operation itself.
   const resumeCommand =
     appName &&
+    !loginDuringConnect &&
     !reading &&
     !busy &&
     !cancelling &&
-    !recent &&
+    (!recent ||
+      (recent.operation === 'login' &&
+        recent.phase === 'completed' &&
+        receipt?.operation === 'connect')) &&
     !error &&
     (receipt?.phase === 'pending' || receipt?.phase === 'submitting')
       ? receipt.commandId
@@ -349,6 +373,23 @@ function SourceControls({
     !notSelected &&
     facts.loginAllowed &&
     (!facts.credentialPresent || (appName && receipt?.error === 'mcp_oauth_reauth_required'));
+  const takeInitialLogin = useEffectEvent(() => {
+    const origin = takeSignIn?.();
+    if (
+      origin &&
+      appName &&
+      facts?.directLogin &&
+      canLogin &&
+      (writable || loginDuringConnect) &&
+      !error &&
+      !ready
+    )
+      void attempt('login', origin);
+  });
+  useLayoutEffect(() => {
+    // Never carry the initial action past a failed read into a later refresh.
+    if (!reading) takeInitialLogin();
+  }, [reading]);
   const credentialHeaders = registryCredential
     ? typeof registryCredential.header === 'string'
       ? [registryCredential.header]
@@ -597,7 +638,8 @@ function SourceControls({
     if (action === 'lookup') {
       if (!receipt || !unresolved(receipt)) return;
     } else if (
-      !writable ||
+      (!writable &&
+        !(action === 'login' && loginDuringConnect && facts.canWrite && !busy && !cancelling)) ||
       (action === 'approve' && !canApprove) ||
       (action === 'connect' && !canConnect) ||
       (action === 'login' && !canLogin) ||
@@ -612,6 +654,8 @@ function SourceControls({
       const prompt = await pluginMcpLoginPrompt(bridge, scope, plugin, origin, current, {
         reauthenticate,
         appName,
+        appObservation: appName && action === 'login' ? facts : undefined,
+        onAuthorized: setFacts,
         onSubmission: appName ? setRecent : undefined,
       });
       if (!current()) return;
@@ -821,6 +865,7 @@ function SourceControls({
         receipt={receipt}
         recent={recent}
         next={canLogin ? 'login' : connectionOperation}
+        loginDuringConnect={loginDuringConnect}
         cancelling={cancelling}
         onAction={(operation, trigger) => void attempt(operation, trigger)}
         onCancel={() => void cancelOriginal()}

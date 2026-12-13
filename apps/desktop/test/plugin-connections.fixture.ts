@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { createAgentPluginStore } from '@kite-ai/service/agent-plugins';
+import {
+  createAgentPluginStore,
+  type PluginAuthorizationPort,
+} from '@kite-ai/service/agent-plugins';
 import { NativeAgentPlugins } from '../electron/native-agent-plugins';
 import { createNativeMarketplace } from '../electron/native-marketplace';
 import type { NativeMcpSubmission } from '../src/mcp-bridge';
@@ -17,7 +20,7 @@ export const pluginScope = { generation: 1, expectedStoreId: 'store', workspaceI
 const session = { storeId: 'store', sessionId: 'a', workspaceId: 'w' };
 
 // Exercise the installed plugin store and Main dispatch. Only the MCP and Vault ports are local stand-ins.
-export async function pluginConnectionsFixture() {
+export async function pluginConnectionsFixture(direct = false) {
   const profilePath = await realpath(await mkdtemp(path.join(tmpdir(), 'kite-app-view-')));
   const ports = createNativeMarketplace({
     profilePath,
@@ -102,6 +105,22 @@ export async function pluginConnectionsFixture() {
   const challenged = new Set<string>();
   const ready = new Set<string>();
   const journal = new Map<string, NativeMcpSubmission>();
+  function holdSessionRequest(serverId: string, actionId: 'mcp.connect' | 'mcp.auth.login') {
+    const original: NativeMcpSubmission = {
+      kind: 'settings.mcp.submission',
+      ...session,
+      serverId,
+      name: 'app',
+      commandId: 'legacy-pending',
+      actionId,
+      phase: 'pending',
+      association: 'current',
+      bodySha256: '0'.repeat(64),
+      requestSha256: '1'.repeat(64),
+    };
+    journal.set(original.commandId, original);
+    return original;
+  }
   const state = {
     away: false,
     replaceCatalogue: false,
@@ -113,11 +132,62 @@ export async function pluginConnectionsFixture() {
     vaultLocked: false,
     loginUnknown: false,
     launchFailed: false,
+    authScopeUnavailable: false,
+  };
+  const attempts = new Map<string, NonNullable<Awaited<ReturnType<PluginAuthorizationPort>>>>();
+  const authorize: PluginAuthorizationPort = async (input) => {
+    const { serverId: id } = input;
+    if (state.authScopeUnavailable && input.operation === 'status')
+      throw Error('mcp_oauth_scope_changed');
+    let value = attempts.get(id);
+    if (input.operation === 'login') {
+      assert.ok(value?.phase !== 'pending' && value?.phase !== 'outcome_unknown');
+      operations.push('login');
+      const commandId = `plugin-oauth-${crypto.randomUUID()}`;
+      value = {
+        commandId,
+        operation: 'login',
+        browserOpened: false,
+        ...(state.launchFailed
+          ? { phase: 'failed', error: 'mcp_oauth_browser_unavailable' }
+          : state.loginUnknown
+            ? { phase: 'outcome_unknown', error: 'mcp_oauth_publication_unknown' }
+            : { phase: 'pending', cancellable: true }),
+      };
+    } else if (input.operation !== 'status') {
+      if (!value || input.commandId !== value.commandId)
+        throw Error('plugin_mcp_submission_unavailable');
+      if (input.operation === 'cancel') {
+        operations.push('cancel');
+        value = {
+          commandId: value.commandId,
+          operation: 'login',
+          phase: 'cancelled',
+          browserOpened: value.browserOpened,
+        };
+      } else {
+        state.lookups++;
+        if (value.phase === 'pending') {
+          if (state.loginComplete) {
+            loggedIn.add(id);
+            value = {
+              commandId: value.commandId,
+              operation: 'login',
+              phase: 'completed',
+              browserOpened: value.browserOpened,
+            };
+          } else value = { ...value, browserOpened: true };
+        }
+      }
+    }
+    if (value) attempts.set(id, value);
+    return value ?? null;
   };
   let observation = 0;
   const owner = new NativeAgentPlugins(
     {
       ...ports,
+      ...(direct ? { pluginAuthorization: authorize } : {}),
       async pluginCatalogue(input, signal) {
         signal.throwIfAborted();
         if (!ready.has(input.serverId)) throw Error('not connected');
@@ -347,6 +417,7 @@ export async function pluginConnectionsFixture() {
     installBundle,
     ready,
     loggedIn,
+    holdSessionRequest,
     journal,
   };
 }
