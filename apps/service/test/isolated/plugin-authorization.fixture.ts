@@ -22,6 +22,8 @@ const tls = {
 const calls: string[] = [];
 const launches: URL[] = [];
 const authorizationCode = 'fixture:opaque+value:with/slash=';
+const accessToken = 'fixture-user:fixture-grant:fixture-credential';
+let tokenMode: 'normal' | 'rejected' | 'invalid' = 'normal';
 let issuer = '';
 const remote = Bun.serve({
   hostname: '127.0.0.1',
@@ -52,7 +54,7 @@ const remote = Bun.serve({
       if (request.method !== 'POST') return new Response(null, { status: 405 });
       const accepted =
         request.headers.get('authorization') ===
-        (path === '/github' ? 'Bearer fixture-github' : 'Bearer fixture-credential');
+        (path === '/github' ? 'Bearer fixture-github' : `Bearer ${accessToken}`);
       if (!accepted) return new Response(null, { status: 401 });
       const { id, method } = (await request.json()) as { id?: number; method: string };
       if (id === undefined) return new Response(null, { status: 202 });
@@ -93,9 +95,16 @@ const remote = Bun.serve({
         createHash('sha256').update(form.get('code_verifier')!).digest('base64url'),
         launch.searchParams.get('code_challenge'),
       );
+      if (tokenMode === 'rejected')
+        return Response.json(
+          { error: 'invalid_grant', error_description: 'fixture-private-denial' },
+          { status: 400 },
+        );
       return Response.json({
-        token_type: 'Bearer',
-        access_token: 'fixture-credential',
+        token_type: 'bearer',
+        access_token: tokenMode === 'invalid' ? 'fixture-invalid credential' : accessToken,
+        refresh_token: 'fixture-user:fixture-grant:fixture-refresh',
+        scope: 'docs.read',
         expires_in: 3600,
       });
     }
@@ -244,7 +253,7 @@ const request = async (
   assert.equal(response.status, status, text);
   assert.doesNotMatch(
     text,
-    /fixture-credential|fixture-github|test-grant|code_challenge|https?:\/\//,
+    /fixture-credential|fixture-refresh|fixture-invalid|fixture-private|fixture-github|fixture:opaque|test-grant|code_challenge|https?:\/\//,
   );
   return status === 200 ? pluginAuthorizationResult.parse(JSON.parse(text)) : null;
 };
@@ -385,11 +394,35 @@ try {
   assert.equal(failed.error, 'mcp_oauth_issuer_mismatch');
   assert.equal((await status()).credentialPresent, false);
   assert.ok(!calls.includes('/token'));
+  for (const [mode, code] of [
+    ['rejected', 'mcp_oauth_token_exchange_failed'],
+    ['invalid', 'mcp_oauth_material_invalid'],
+  ] as const) {
+    tokenMode = mode;
+    const attempt = await operation('login');
+    await wait(attempt.commandId, 'pending');
+    const response = await callback();
+    assert.equal(response.status, 502);
+    const body = await response.text();
+    assert.match(body, /授权未完成/);
+    assert.doesNotMatch(body, /授权已保存|fixture-|fixture:|invalid_grant/);
+    assert.equal((await wait(attempt.commandId, 'failed')).error, code);
+    assert.equal((await status()).credentialPresent, false);
+  }
+  assert.equal(calls.filter((path) => path === '/token').length, 2);
+  tokenMode = 'normal';
   const second = await operation('login');
   await wait(second.commandId, 'pending');
   await createProject('untrusted', false);
   assert.equal((await status()).submission?.commandId, second.commandId);
-  assert.equal((await callback()).status, 200);
+  const confirmed = await callback();
+  assert.equal(confirmed.status, 200);
+  assert.match(confirmed.headers.get('content-type')!, /^text\/html/);
+  assert.match(confirmed.headers.get('content-security-policy')!, /default-src 'none'/);
+  const page = await confirmed.text();
+  assert.match(page, /授权已保存/);
+  assert.doesNotMatch(page, /fixture-|fixture:|owned\.fixture|code_challenge/);
+  assert.ok(!page.includes(launches.at(-1)!.searchParams.get('state')!));
   await wait(second.commandId, 'completed');
   assert.equal((await status()).credentialPresent, true);
   const saved = await request('save', {
@@ -420,8 +453,8 @@ try {
   }
   const stored = await operation('login');
   await wait(stored.commandId, 'completed');
-  assert.equal(launches.length, 3);
-  assert.equal(calls.filter((path) => path === '/token').length, 1);
+  assert.equal(launches.length, 5);
+  assert.equal(calls.filter((path) => path === '/token').length, 3);
   for (const id of ['alpha', 'beta']) {
     await createProject(id, true);
     for (const app of [feishu, github]) {
@@ -436,7 +469,7 @@ try {
       assert.equal(await ready(id, app), true);
     }
   }
-  assert.equal(launches.length, 3);
+  assert.equal(launches.length, 5);
   const revoke = await operation('revoke');
   assert.equal((await wait(revoke.commandId, 'completed')).revocationUnsupported, true);
   assert.equal((await status()).credentialPresent, true);
@@ -464,7 +497,7 @@ try {
     assert.equal((await callback()).status, 409);
     await request('lookup', { ...active, commandId: grant.commandId }, 409);
   }
-  assert.equal(calls.filter((path) => path === '/token').length, 1);
+  assert.equal(calls.filter((path) => path === '/token').length, 3);
   console.log('verified global plugin account');
 } finally {
   client.disposeNetwork();

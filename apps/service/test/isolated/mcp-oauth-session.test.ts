@@ -56,6 +56,7 @@ const scope = { namespace: 'mcp.oauth' as const, ownerDigest: 'c'.repeat(64) };
 async function asFixture(
   ownedLauncher = false,
   metadata?: { issuer?: string; authorization_response_iss_parameter_supported?: unknown },
+  stallExchange?: () => void,
 ) {
   const sockets = new Set<Socket>();
   const requests: { path: string; method: string; body: URLSearchParams }[] = [];
@@ -105,6 +106,7 @@ async function asFixture(
         }),
       );
     } else if (request.url === '/token') {
+      if (stallExchange) return stallExchange();
       if (
         body.get('grant_type') === 'authorization_code' &&
         (!challenge ||
@@ -585,6 +587,90 @@ test('supported remote revoke sends token only in POST body then removes owned m
     await f.close();
   }
 }, 10000);
+
+function desktopCallback(
+  f: Awaited<ReturnType<typeof asFixture>>,
+  v: ReturnType<typeof sessionOptions>,
+) {
+  let page: Response | undefined;
+  const stages: string[] = [];
+  v.options.desktopLogin = { async verify() {}, progress: (stage) => stages.push(stage) };
+  v.options.openBrowser = async (url) => {
+    f.challenge(url.searchParams.get('code_challenge')!);
+    const callback = new URL(url.searchParams.get('redirect_uri')!);
+    callback.searchParams.set('state', url.searchParams.get('state')!);
+    callback.searchParams.set('code', 'owned-code');
+    page = await fetch(callback);
+  };
+  return { stages, response: () => page };
+}
+
+for (const end of ['cancel', 'timeout'] as const) {
+  test(`desktop callback settles on ${end} while exchanging the code`, async () => {
+    const f = await asFixture(false, undefined, () => {
+      if (end === 'cancel') v.controller.abort();
+    });
+    const v = sessionOptions(f);
+    const callback = desktopCallback(f, v);
+    try {
+      await expect(createMcpOAuthSession(v.options).login()).rejects.toThrow(
+        end === 'cancel' ? 'mcp_oauth_cancelled' : 'mcp_oauth_timeout',
+      );
+      expect(callback.stages).toEqual(['browser', 'callback']);
+      expect(f.requests.filter((r) => r.path === '/token')).toHaveLength(1);
+      const page = callback.response()!;
+      expect(page.status).toBe(end === 'cancel' ? 200 : 504);
+      expect(await page.text()).toContain(end === 'cancel' ? '已取消授权' : '授权超时');
+      expect(await v.vault.readOwned(scope)).toBeNull();
+    } finally {
+      v.controller.abort();
+      await f.close();
+    }
+  });
+}
+
+for (const publish of [true, false]) {
+  test(`desktop callback waits for the vault and reports ${publish ? 'saved' : 'unknown'} without exposing secrets`, async () => {
+    const f = await asFixture();
+    const backing = createTemporaryCredentialBackend();
+    const writing = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const v = sessionOptions(f, {
+      ...backing,
+      kind: 'os',
+      async put(id, value) {
+        writing.resolve();
+        await release.promise;
+        if (!publish) throw Error('private-backend-failure');
+        await backing.put(id, value);
+      },
+    });
+    v.options.callbackTimeoutMs = 4000;
+    const callback = desktopCallback(f, v);
+    try {
+      const attempt = createMcpOAuthSession(v.options).login();
+      await Promise.race([writing.promise, attempt]);
+      await Bun.sleep(30);
+      expect(callback.stages).toEqual(['browser', 'callback']);
+      expect(callback.response()).toBeUndefined();
+      release.resolve();
+      if (publish) await attempt;
+      else await expect(attempt).rejects.toThrow('mcp_oauth_publication_unknown');
+      const page = callback.response()!;
+      expect(page.status).toBe(publish ? 200 : 503);
+      expect(page.headers.get('cache-control')).toBe('no-store');
+      expect(page.headers.get('referrer-policy')).toBe('no-referrer');
+      const text = await page.text();
+      expect(text).toContain(publish ? '授权已保存' : '授权结果待确认');
+      expect(text).not.toMatch(/owned-code|owned-refresh|owned-access|private-backend-failure/);
+      expect(!!(await v.vault.readOwned(scope))).toBe(publish);
+    } finally {
+      release.resolve();
+      v.controller.abort();
+      await f.close();
+    }
+  }, 10000);
+}
 
 test('cancel during injected owned native-backend put reports publication unknown while actual published token remains inspectable', async () => {
   const f = await asFixture(),

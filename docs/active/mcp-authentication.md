@@ -15,7 +15,7 @@ Run 中的 Login 仍是同一个普通 Action：Agent 的 nested Action 端口�
 
 手工 secret 继续使用 `credential:<uuid>`。OAuth 使用同 Vault 的闭合 `mcp.oauth` owned scope，account 是 domain-separated SHA-256；普通 UUID 接口不能访问它。Service 从真实 Profile access key、原 Store、Workspace/physical identity、Source identity、Server、raw/transport digest 和 auth profile 导出 owned 身份。同 Workspace 后续 Session 可复用准确材料，Session/Execution/当前权限仍独立核验；新 Store、同路径换根或 Source 漂移不自动承接旧材料。
 
-[OAuth provider](../../packages/agent/src/mcp/oauth-provider.ts) 只把 tokens、dynamic client information、discovery state、时间及 tokenRevision 写入 owned account。PKCE verifier 和随机 state 仅在当前 flow 内存中。完整材料最多 64KiB；保存与读取共同验证实际 HTTP 可消费的 Bearer token，沿已有 Broker 的 8000 字符上限。原生 put 已开始后的取消或错误保持 publication unknown，不能据取消推断零写入。
+[OAuth provider](../../packages/agent/src/mcp/oauth-provider.ts) 只把 tokens、dynamic client information、discovery state、时间及 tokenRevision 写入 owned account。PKCE verifier 和随机 state 仅在当前 flow 内存中。完整材料最多 64KiB。保存和读取都检查 Bearer 类型与 8000 字符上限。除原有的 [Bearer 格式](https://www.rfc-editor.org/rfc/rfc6750.html#section-2.1)外，兼容 [Workers OAuth Provider](https://github.com/cloudflare/workers-oauth-provider/blob/main/storage-schema.md) 的三段式访问令牌。仅允许两个冒号分隔的三个非空段，每段仅含 ASCII 字母、数字和 `-._~`。令牌作为整体原样发送，不解码、不拆取身份、不放宽其他标头规则。原生 put 已开始后的取消或错误保持 publication unknown，不能据取消推断零写入。
 
 Windows owned 材料在同一 OS 后端内使用有界分段，解决单项 UTF-16 的2560字节限制；格式、固定槽清理与完整性核对归[配置 owner](../../packages/agent/src/config/README.md#同-vault-的-owned-oauth-材料)。中断／混合写入仍拒绝读取并保持原未知语义，不形成文件回退、第二套Vault或跨项原子性承诺。
 
@@ -59,7 +59,7 @@ Remove 对准确 owned 域先检查后端可用性，声明发布后才本地清
 全局用户 Remove 沿同一原则清理准确 user owned 域，与真实 Run 共用认证串行锁；原 HostMutation 的 `configuration:published` 与操作 `outcome_unknown` 分别保留文件成功和凭据清理未确认事实。旧 ID 只查询原结果，不重做清理；具体用户选择与合成回归归 [Service owner](../../apps/service/README.md#http-oauth-与原认证结果)。
 
 共享 TUI 的 HTTP Source 详情提供 Authentication；四动作先 Review，再独立 Enter Confirm。只显示安全状态和原 IDs，成功提示另行申请重连。原申请复用 `ui/caller-intents.json`，冷列表和选择零 GET，明确 Check 才查原 Caller 与有限结果；未知先核原申请，不重 POST。关闭、Esc、Ctrl+C 和切 Session 仅结束 Reader，取消业务需准确原 execution.cancel 独立申请。
-桌面内置应用的账号授权在当前 Profile 和 Store 内全局生效。安装飞书、Linear 或 Notion 或明确选择登录后，[桌面配对服务](../../apps/service/src/plugin-authorization-handler.ts)核对内置身份、安装实例、版本、服务和 HTTPS 端点，调用[系统默认浏览器](../../apps/service/src/mcp-oauth-browser.ts)。账号入口无需工作区、会话、连接 Job 或 401，不能传入地址、调用工具或批准会话请求。授权 URL 不进入 Renderer，打开失败时不回退到内置网页。GitHub 使用同一安装的 Registry Bearer，只有保存动作接收令牌，读取不回显。
+桌面内置应用的账号授权在当前 Profile 和 Store 内全局生效。安装飞书、Linear 或 Notion 或明确选择登录后，[桌面配对服务](../../apps/service/src/plugin-authorization-handler.ts)核对内置身份、安装实例、版本、服务和 HTTPS 端点，调用[系统默认浏览器](../../apps/service/src/mcp-oauth-browser.ts)。账号入口无需工作区、会话、连接 Job 或 401，不能传入地址、调用工具或批准会话请求。授权 URL 不进入 Renderer，打开失败时不回退到内置网页。有效回调只通知客户端已收到授权码。换码和本机凭据写入成功后，[结果页](../../apps/service/src/plugin-authorization-page.ts)才确认保存。页面禁止缓存、外部资源和来源转发，只显示固定文案，并在原页面移除地址栏的回调参数。换码失败、凭据格式无效及保存结果未知分别处理，原始响应和凭据不进入回执。GitHub 使用同一安装的 Registry Bearer，只有保存动作接收令牌，读取不回显。
 
 [内置账号凭据](../../apps/service/src/plugin-accounts.ts)跨工作区使用同一串行锁和凭据所有者。工作区旧 OAuth 记录不自动共享。兼容版本保留安装实例，停用、版本变化和重装会使在途回调失效。重装不能读取上次安装的凭据。取消绑定原安装和操作标识。服务关闭时停止等待。清除或撤销针对全部项目共用的账号，撤销不受支持时保留本机授权。普通 MCP 认证 Action 仍按原资格和审批执行。
 

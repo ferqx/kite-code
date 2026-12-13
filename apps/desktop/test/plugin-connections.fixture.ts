@@ -128,7 +128,8 @@ export async function pluginConnectionsFixture(direct = false) {
     lookups: 0,
     canWrite: true,
     loginComplete: false,
-    issuerMismatch: false,
+    callbackReceived: false,
+    callbackError: undefined as Submission['error'],
     supportsRevocation: true,
     vaultLocked: false,
     loginUnknown: false,
@@ -181,13 +182,13 @@ export async function pluginConnectionsFixture(direct = false) {
       } else {
         state.lookups++;
         if (value.phase === 'pending') {
-          if (state.issuerMismatch) {
+          if (state.callbackError) {
             value = {
               operation: 'login',
               commandId: value.commandId,
               phase: 'failed',
               browserOpened: true,
-              error: 'mcp_oauth_issuer_mismatch',
+              error: state.callbackError,
             };
           } else if (state.loginComplete) {
             loggedIn.add(id);
@@ -197,7 +198,12 @@ export async function pluginConnectionsFixture(direct = false) {
               phase: 'completed',
               browserOpened: true,
             };
-          } else value = { ...value, browserOpened: true };
+          } else
+            value = {
+              ...value,
+              browserOpened: true,
+              ...(state.callbackReceived && { callbackReceived: true }),
+            };
         }
       }
     } else {

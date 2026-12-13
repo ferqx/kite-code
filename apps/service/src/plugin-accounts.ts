@@ -161,7 +161,11 @@ export function createPluginAccounts({
       identity,
       bearer: false as const,
       read,
-      async authorize(request: AppOperation, signal: AbortSignal, opened: () => void) {
+      async authorize(
+        request: AppOperation,
+        signal: AbortSignal,
+        progress: (stage: 'browser' | 'callback') => void,
+      ) {
         const timeout = AbortSignal.timeout(15000);
         const release = await acquireUserMcpOAuth(scope, AbortSignal.any([signal, timeout])).catch(
           (error) => {
@@ -188,7 +192,7 @@ export function createPluginAccounts({
             now: oauth?.now,
             resourceMetadataUrl: challenge?.resourceMetadataUrl,
             scopes: challenge?.scopes,
-            desktopLogin: { verify, opened },
+            desktopLogin: { verify, progress },
           });
           if (request.operation === 'login') {
             if (status.requiresLogin) await session.login();

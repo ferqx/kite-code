@@ -100,9 +100,13 @@ export function createPluginAuthorization(...settings: Parameters<typeof createP
       };
       attempts.set(key, task);
       task.done = run(task, () =>
-        account.authorize(input, task.controller.signal, () => {
+        account.authorize(input, task.controller.signal, (stage) => {
           if (!task.controller.signal.aborted)
-            task.result = { ...task.result, browserOpened: true };
+            task.result = {
+              ...task.result,
+              browserOpened: true,
+              ...(stage === 'callback' && { callbackReceived: true }),
+            };
         }),
       );
       return { kind: 'submission', submission: task.result };

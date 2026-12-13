@@ -317,6 +317,8 @@ function SourceControls({
               'mcp_credential_store_locked',
               'mcp_credential_store_unavailable',
               'mcp_oauth_scope_changed',
+              'mcp_oauth_credential_unavailable',
+              'mcp_oauth_material_invalid',
             ].includes(cause.message)
             ? appConnectionError(cause.message)
             : sourceReadFailure,

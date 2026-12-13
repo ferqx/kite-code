@@ -124,6 +124,7 @@ export type NativePluginMcpSubmission = {
   cancellable?: true;
   /** Available only for a browser sign-in owned by the paired Service. */
   browserOpened?: boolean;
+  callbackReceived?: true;
   revocationUnsupported?: true;
   error?: string;
   summary?: string;

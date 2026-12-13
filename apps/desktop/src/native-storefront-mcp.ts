@@ -32,7 +32,8 @@ export async function waitForMcp<R extends Receipt>(
       receipt.phase === 'pending' &&
       (previous.phase !== receipt.phase ||
         previous.cancellable !== receipt.cancellable ||
-        previous.browserOpened !== receipt.browserOpened)
+        previous.browserOpened !== receipt.browserOpened ||
+        previous.callbackReceived !== receipt.callbackReceived)
     )
       onProgress?.(receipt);
   }
@@ -66,6 +67,14 @@ export function appConnectionError(code?: string, operation?: NativePluginMcpOpe
       return '此应用已有操作正在进行，请稍后刷新连接状态。';
     case 'mcp_oauth_timeout':
       return '授权超时，请重新在外部浏览器授权。';
+    case 'mcp_oauth_token_exchange_failed':
+      return '未能用授权码换取访问令牌，请重新授权。';
+    case 'mcp_oauth_material_invalid':
+      return operation === 'login'
+        ? '应用返回的凭据格式不受支持，本次授权未保存。'
+        : '无法读取本机授权，凭据格式不受支持。';
+    case 'mcp_oauth_credential_unavailable':
+      return '无法读取本机授权，请检查系统凭据库后重试。';
     case 'mcp_oauth_discovery_failed':
     case 'mcp_oauth_registration_failed':
     case 'mcp_oauth_login_failed':

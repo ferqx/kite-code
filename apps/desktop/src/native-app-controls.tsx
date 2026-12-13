@@ -86,6 +86,11 @@ export function NativeAppControls({
     (starting || connecting);
   // An earlier Session login may still be awaiting approval after an upgrade.
   const browserLogin = receipt?.operation === 'login' && receipt.browserOpened !== undefined;
+  const browserPrompt = receipt?.callbackReceived
+    ? `正在完成 ${name} 授权…`
+    : receipt?.browserOpened
+      ? `请在系统默认浏览器中完成 ${name} 授权。`
+      : '正在打开系统默认浏览器…';
   const prompt = receipt?.phase === 'failed' && mcpLoginRequired(receipt.error);
   const lookup = pending && !busy && !cancelling;
   const loginFailed =
@@ -317,9 +322,7 @@ export function NativeAppControls({
               ? '暂时无法确认结果，请核对原操作。'
               : receipt.operation === 'login'
                 ? browserLogin
-                  ? receipt.browserOpened
-                    ? `请在系统默认浏览器中完成 ${name} 授权。`
-                    : '正在打开系统默认浏览器…'
+                  ? browserPrompt
                   : '正在申请授权，如需审批请返回会话。'
                 : receipt.operation === 'connect'
                   ? loginDuringConnect

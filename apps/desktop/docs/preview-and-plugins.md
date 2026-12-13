@@ -142,7 +142,7 @@ Main 的 [settings 私有请求](../src/plugin-bridge.ts)在读取插件内容�
 
 Main 的[配对客户端](../../service/src/paired.ts)只导入[账号接口定义](../../service/src/plugin-authorization.ts)。授权处理器和配置解析留在 Service，避免 `jsonc-parser` 的 UMD 相对引用进入 `main.cjs`。[Node 加载回归](../test/isolated/native-mcp-input-node.test.ts)将配对客户端和插件目录一起打包运行，[桌面构建回归](../test/isolated/native-global-dialog-build.test.ts)检查开发和普通构建的主进程产物。
 
-[插件操作](../src/native-plugin-actions.ts)分开读取账号状态和当前会话的连接状态。安装和账号操作不传工作区或会话标识。账号读取失败后刷新只重读状态。收到与本次登录匹配但[签发方校验](../../../docs/active/mcp-authentication.md)未通过的回调时，详情结束等待并提示重新授权。[界面回归](../test/plugin-connections-browser.fixture.ts)核对原等待状态消失、手动重试和成功后的账号状态。没有会话或无法核实项目就绪状态时，授权结果仍可查看和清除。有合适的会话且原详情仍打开时，授权成功后可以继续申请连接。已有待处理的连接申请时保留原申请，不代为批准或再次提交。关闭再打开只核对原操作。结果未知时保留手动核对入口。远端不支持撤销时保留本机授权，可另选清除。
+[插件操作](../src/native-plugin-actions.ts)分开读取账号状态和当前会话的连接状态。安装和账号操作不传工作区或会话标识。账号读取失败后刷新只重读状态。服务确认浏览器回调后，详情从等待用户授权变为「正在完成授权」，不接收授权码和令牌。换码失败和凭据格式错误分别提示，用户可重新发起授权。[浏览器结果页](../../service/src/plugin-authorization-page.ts)只有在本机保存成功后才显示「授权已保存」。收到与本次登录匹配但[签发方校验](../../../docs/active/mcp-authentication.md)未通过的回调时，详情结束等待并提示重新授权。[界面回归](../test/plugin-connections-browser.fixture.ts)核对原等待状态消失、手动重试和成功后的账号状态。没有会话或无法核实项目就绪状态时，授权结果仍可查看和清除。有合适的会话且原详情仍打开时，授权成功后可以继续申请连接。已有待处理的连接申请时保留原申请，不代为批准或再次提交。关闭再打开只核对原操作。结果未知时保留手动核对入口。远端不支持撤销时保留本机授权，可另选清除。
 
 会话从 `@` 选择「连接」时，Root 保留原输入框、选区和草稿。用户点「引用到对话」后，只有原设置实例、连接代次、Store、工作区、会话和编辑位置均匹配才允许插入。动作不持久化，不代发请求。「试用」只在新对话空白草稿填入示例。[浏览器交互](../test/plugin-connections-browser.fixture.ts)
 

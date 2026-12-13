@@ -119,15 +119,19 @@ function client(value: unknown): OAuthClientInformationMixed {
     return fail('mcp_oauth_material_invalid');
   }
 }
+// Workers OAuth providers can issue an opaque user:grant:secret credential.
+// Keep it intact for the Authorization header and allow only nonempty URL-safe segments.
+function usableBearer(value: string) {
+  return (
+    value.length <= 8000 &&
+    (/^[A-Za-z0-9._~+/-]+=*$/.test(value) ||
+      /^[A-Za-z0-9._~-]+:[A-Za-z0-9._~-]+:[A-Za-z0-9._~-]+$/.test(value))
+  );
+}
 function token(value: unknown): OAuthTokens {
   try {
     const parsed = OAuthTokensSchema.parse(value);
-    // This authority supplies the existing Broker's Bearer HTTP header consumer.
-    if (
-      parsed.token_type.toLowerCase() !== 'bearer' ||
-      parsed.access_token.length > 8000 ||
-      !/^[A-Za-z0-9._~+/-]+=*$/.test(parsed.access_token)
-    )
+    if (parsed.token_type.toLowerCase() !== 'bearer' || !usableBearer(parsed.access_token))
       fail('mcp_oauth_material_invalid');
     return parsed;
   } catch {
