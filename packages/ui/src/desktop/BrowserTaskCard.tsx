@@ -7,14 +7,12 @@ import { browserControlIcon } from './browser-control-icon';
 import { browserTaskRecords } from './browser-task-records';
 import { NativeButton } from './components/ui/button';
 import type { SessionBrowserTabInfo, SessionTabsModel } from './SessionTabs';
-import { SiteMark } from './SiteMark';
 import { completedBrowserTool, usedBrowserLabel } from './tool-activity-labels';
 import type { Message } from './types';
 
 type TaskPage = Omit<NonNullable<SessionBrowserTabInfo['task']>, 'turnId'> & {
   title: string;
   controlled: boolean;
-  siteIconPixels?: string;
   open?: () => void;
   remember?: (id: string) => void;
   archived?: 'checking' | 'unavailable' | 'closed';
@@ -54,7 +52,6 @@ export function useBrowserTasks(
         ...task,
         controlled: tab.browser.controlled,
         title: tab.title,
-        siteIconPixels: tab.browser.siteIconPixels,
         background: tab.background,
         remember: records.remember,
         open: enabled ? open : undefined,
@@ -139,24 +136,16 @@ export function BrowserTaskCard({
 }) {
   const page = useContext(BrowserTasksContext).get(turnId);
   const active = useConversationReadActive();
-  const lastPage = useRef<
-    | {
-        turnId: string;
-        identity: string;
-        title: string;
-        site?: string;
-        siteIconPixels?: string;
-      }
-    | undefined
-  >(undefined);
+  const lastPage = useRef<{ turnId: string; identity: string; title: string } | undefined>(
+    undefined,
+  );
   const saved =
     page?.archived && lastPage.current?.turnId === turnId ? lastPage.current : undefined;
   const identity = saved?.identity ?? JSON.stringify([turnId, page?.sequence, page?.pageToken]);
   useLayoutEffect(() => {
     if (!page || page.archived) return;
     page.remember?.(turnId);
-    const { title, site, siteIconPixels } = page;
-    lastPage.current = { turnId, identity, title, site, siteIconPixels };
+    lastPage.current = { turnId, identity, title: page.title };
   }, [identity, page, turnId]);
   const confirmed = useRef<
     | {
@@ -204,10 +193,13 @@ export function BrowserTaskCard({
   }, [identity, status, archived, operating, purpose]);
   if (!page) return null;
   const live = page.controlled && page.control === 'active';
-  const display = saved ?? page;
-  const recordOnly = archived && !saved;
   const closed = archived === 'closed';
-  const caption = purpose || (recordOnly ? (closed ? '未保留网页预览' : '') : display.title);
+  const caption = purpose || (archived ? saved?.title : page.title);
+  const statusText = status
+    ? statusLabels[status]
+    : archived === 'unavailable'
+      ? '暂不可用'
+      : undefined;
   const label = archived
     ? closed
       ? '网页已关闭'
@@ -229,26 +221,18 @@ export function BrowserTaskCard({
         data-background={page.background || undefined}
         data-archived={archived}
         aria-label={caption ? `${label} ${caption}` : label}
-        aria-description={status && statusLabels[status]}
+        aria-description={statusText}
         aria-controls={archived ? undefined : 'session-tabs'}
         title={archived ? label : page.title}
         disabled={!page.open || !active}
         onClick={page.open}
       >
         <span className="browser-task-bar">
-          <SiteMark pixels={display.siteIconPixels} className="browser-task-site-icon" />
-          <bdi>{recordOnly ? browserName : display.site || display.title}</bdi>
-          {!recordOnly && (
-            <span className="browser-task-surface">
-              <HugeiconsIcon icon={BrowserIcon} size={13} aria-hidden="true" />
-              {browserName}
-            </span>
-          )}
-          {archived ? (
-            <span>{closed ? '已关闭' : archived === 'unavailable' ? '暂不可用' : null}</span>
-          ) : (
-            <HugeiconsIcon icon={ArrowExpand01Icon} size={15} aria-hidden="true" />
-          )}
+          <span className="browser-task-surface">
+            <HugeiconsIcon icon={BrowserIcon} size={14} aria-hidden="true" />
+            {browserName}
+          </span>
+          {!archived && <HugeiconsIcon icon={ArrowExpand01Icon} size={15} aria-hidden="true" />}
         </span>
         <span className="browser-task-screen">
           <BrowserTaskPreview
@@ -263,7 +247,7 @@ export function BrowserTaskCard({
         <span className="browser-task-caption">
           <bdi>{caption}</bdi>
           <span className="browser-task-status" aria-live="polite">
-            {operating ? 'Agent 正在操作' : status && statusLabels[status]}
+            {operating ? 'Agent 正在操作' : statusText}
           </span>
         </span>
       </NativeButton>

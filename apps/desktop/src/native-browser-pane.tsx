@@ -220,7 +220,6 @@ export function NativeBrowserPane({
                     : control.phase === 'human'
                       ? 'paused'
                       : 'active',
-              site: URL.canParse(url) ? new URL(url).host : undefined,
               readFrame,
             }
           : undefined,

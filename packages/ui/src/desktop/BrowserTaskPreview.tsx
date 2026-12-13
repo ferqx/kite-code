@@ -103,6 +103,7 @@ export function BrowserTaskPreview({
   // The component key owns the task and document. A fresh IPC reader belongs
   // to the new selection and does not invalidate these already-displayed pixels.
   const frame = readFrame || archived ? sample : undefined;
+  if (archived && !frame) return <BrowserTaskPlaceholder />;
   const cursor = live && frame?.cursor;
   // Align the same point in the full frame and the space between the bars.
   // The pointer moves with the original pixels, even in a narrow column.
@@ -145,5 +146,56 @@ export function BrowserTaskPreview({
         </span>
       )}
     </span>
+  );
+}
+
+/** Decorative scenery for history without any page pixels or network requests. */
+function BrowserTaskPlaceholder() {
+  return (
+    <svg
+      className="browser-task-placeholder"
+      aria-hidden="true"
+      viewBox="0 0 340 132"
+      preserveAspectRatio="xMidYMid slice"
+    >
+      <circle cx="208" cy="49" r="14" fill="var(--sun)" />
+      <g fill="currentColor">
+        <path
+          opacity=".23"
+          d="M0 72 35 55 66 63 112 39Q117 36 123 39L158 58 171 54 201 67 250 49 278 55 320 33 340 40V89H0Z"
+        />
+        <path
+          opacity=".38"
+          d="M0 48C33 44 61 69 86 65S119 53 139 58L197 78Q237 61 276 57L340 30V89H0Z"
+        />
+        <path
+          opacity=".65"
+          d="M0 48Q24 52 55 65T128 78L160 86H0ZM340 49Q308 48 271 68T191 86H340Z"
+        />
+      </g>
+      <path fill="var(--water)" d="M0 86H340V132H0Z" />
+      <g fill="none" stroke="var(--sun)" strokeLinecap="round">
+        <path d="M186 88h38m-26 3h18m-25 4h26m-15 4h8" />
+        <path
+          opacity=".52"
+          d="M144 91h20m67 3h10m-55 8h31m-20 5h7m-94-7h28m22 13h20m-83 8h56m71-6h13"
+        />
+      </g>
+      <g fill="currentColor">
+        <path d="M0 73C47 77 56 90 99 93L127 97H0ZM340 73Q297 79 277 90L247 95H340Z" />
+        <path d="M39 52 34 65H37L30 75H34L27 85H51L44 75H48L41 65H44ZM57 66 51 78H54L48 88H66L60 78H63ZM304 60 299 71H302L295 83H313L306 71H309Z" />
+        <path
+          opacity=".8"
+          d="M0 117Q23 114 51 119T136 132H0ZM340 104Q312 105 276 114L232 121 194 132H340Z"
+        />
+      </g>
+      <path
+        d="M136 29q5 0 7 4 2-4 7-4m6-6q3 0 5 3 1-3 5-3"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeWidth="1.3"
+      />
+    </svg>
   );
 }

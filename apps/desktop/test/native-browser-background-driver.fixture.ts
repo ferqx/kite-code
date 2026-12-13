@@ -104,12 +104,17 @@ try {
       const viewport = node.querySelector('.browser-task-viewport')!.getBoundingClientRect();
       const screen = node.querySelector('.browser-task-screen')!.getBoundingClientRect();
       const header = node.querySelector('.browser-task-bar')!;
+      const surface = header.querySelector<HTMLElement>('.browser-task-surface')!;
       const bar = header.getBoundingClientRect();
       const stripe = getComputedStyle(header, '::after');
       const bounds = node.getBoundingClientRect();
       const source = node.querySelector('.browser-task-caption')!;
       return {
         state: node.getAttribute('data-state'),
+        surface: surface.offsetWidth ? header.textContent : null,
+        left: surface.querySelector('svg')!.getBoundingClientRect().left - bar.left,
+        right: bar.right - header.querySelector(':scope > svg')!.getBoundingClientRect().right,
+        headerOverflow: header.scrollWidth - header.clientWidth,
         headerContent: stripe.content,
         headerAnimation: stripe.animationName,
         overflow: source.scrollWidth - source.clientWidth,
@@ -124,6 +129,10 @@ try {
       };
     });
     assert.equal(layout.state, expected);
+    assert.equal(layout.surface, '内置浏览器');
+    assert.equal(layout.left, 12);
+    assert.equal(layout.right, 12);
+    assert.ok(layout.headerOverflow <= 1);
     assert.equal(layout.headerContent, 'none');
     assert.equal(layout.headerAnimation, 'none');
     assert.ok(layout.overflow <= 1 && Math.abs(layout.aspect - 16 / 9) < 0.01);
@@ -649,22 +658,48 @@ try {
   await checkThoughts();
   phase('tool_order_verified');
   const lastImage = await preview.getAttribute('src');
+  const lastPosition = await card
+    .locator('.browser-task-viewport')
+    .evaluate((node) => node.style.top);
+  const checkArchived = async (retained: boolean) => {
+    await page.locator('.browser-task-card[data-archived="closed"]').waitFor();
+    const placeholder = card.locator('.browser-task-placeholder');
+    if (retained) {
+      assert.equal(await placeholder.count(), 0);
+      assert.equal(await preview.getAttribute('src'), lastImage);
+      assert.equal(
+        await card.locator('.browser-task-viewport').evaluate((node) => node.style.top),
+        lastPosition,
+      );
+    } else {
+      await placeholder.waitFor();
+      assert.equal(await card.locator('img, image').count(), 0);
+      assert.equal(
+        await card.locator('.browser-task-caption bdi').textContent(),
+        '核对行程收藏状态',
+      );
+      assert.equal(await card.getByText('未保留网页预览', { exact: true }).count(), 0);
+    }
+    assert.equal(await card.locator('.browser-task-bar').textContent(), '内置浏览器');
+    assert.equal(await card.locator('.browser-task-bar svg').count(), 1);
+    assert.ok(await card.locator('.browser-task-surface svg').isVisible());
+    assert.equal(await card.getByText('已关闭', { exact: true }).count(), 0);
+    assert.equal(await card.locator('.browser-task-pointer').count(), 0);
+    assert.equal(await card.getAttribute('title'), '网页已关闭');
+    assert.equal(await card.getAttribute('aria-controls'), null);
+    assert.equal(await card.isDisabled(), true);
+  };
   await card.click();
   await until(observePage, (value) => !!value?.visible, 'released_page_not_revealed');
   await page.getByRole('button', { name: /^关闭标签页：/ }).click();
   await until(observePage, (value) => value === null, 'released_page_not_closed');
-  await card.getByText('已关闭', { exact: true }).waitFor();
-  assert.equal(await card.isDisabled(), true);
-  assert.equal(await card.getAttribute('aria-controls'), null);
+  await checkArchived(true);
   assert.equal(await card.getAttribute('data-state'), 'completed');
-  assert.equal(await preview.getAttribute('src'), lastImage);
   await card.screenshot({ path: join(root, 'archived.png') });
   await select('Browser B', 'browser-b');
   await select('Browser A', 'browser-a');
-  await card.getByText('已关闭', { exact: true }).waitFor();
+  await checkArchived(true);
   assert.equal(await card.count(), 1);
-  assert.equal(await card.isDisabled(), true);
-  assert.equal(await preview.getAttribute('src'), lastImage);
   assert.equal(await observePage(), null);
   assert.equal((await facts()).effects.length, 1);
   phase('closed_page_record_retained');
@@ -680,11 +715,9 @@ try {
   await page.getByRole('button', { name: 'Browser A', exact: true }).click();
   await page.locator('.session-header').getByText('Browser A', { exact: true }).waitFor();
   await page.getByText('BACKGROUND MARKER COMPLETE', { exact: true }).waitFor();
-  await card.getByText('已关闭', { exact: true }).waitFor();
+  await checkArchived(false);
   assert.equal(await card.count(), 1);
-  assert.equal(await card.isDisabled(), true);
   assert.equal(await card.getAttribute('data-state'), 'completed');
-  assert.equal(await preview.count(), 0);
   if ((await summary.getAttribute('aria-expanded')) !== 'true') await summary.click();
   await rows.filter({ hasText: '行程备注.txt' }).waitFor();
   assert.equal(await rows.count(), 5);

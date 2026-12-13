@@ -42,7 +42,6 @@ export interface SessionBrowserTabInfo {
     /** Stable across selection changes, invalidated by a replacement or navigation. */
     readonly pageToken?: string;
     readonly control: 'active' | 'paused' | 'released' | 'unknown';
-    readonly site?: string;
     readonly readFrame?: () => Promise<SessionBrowserPreview | null>;
   };
 }
@@ -56,7 +55,6 @@ function sameBrowserInfo(a?: SessionBrowserTabInfo, b?: SessionBrowserTabInfo) {
       a?.task?.sequence === b?.task?.sequence &&
       a?.task?.pageToken === b?.task?.pageToken &&
       a?.task?.control === b?.task?.control &&
-      a?.task?.site === b?.task?.site &&
       a?.task?.readFrame === b?.task?.readFrame)
   );
 }

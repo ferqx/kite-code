@@ -288,22 +288,34 @@ test('archived browser cards need a matching tool row and keep the real outcome 
     await draw(partial, 'checking');
     const card = host.querySelector<HTMLButtonElement>('.browser-task-card')!;
     expect(card.disabled).toBe(true);
+    const source = () => card.querySelector('.browser-task-surface')?.textContent;
+    expect(source()).toBe('内置浏览器');
     expect(card.textContent).not.toContain('已关闭');
     expect(card.textContent).not.toContain('已完成');
     expect(card.textContent).not.toContain('未保留网页预览');
     await draw(partial, 'unavailable');
+    expect(source()).toBe('内置浏览器');
     expect(card.textContent).toContain('暂不可用');
     expect(card.textContent).not.toContain('已关闭');
     const messages = [read, browser];
     await draw(messages, 'closed');
     expect(host.querySelector('.browser-task-card')).toBe(card);
-    expect(card.querySelector('.browser-task-bar')?.textContent).toContain('已关闭');
+    expect(card.querySelector('.browser-task-bar')?.textContent).toBe('内置浏览器');
+    expect(card.querySelectorAll('.browser-task-bar svg')).toHaveLength(1);
+    expect(source()).toBe('内置浏览器');
+    expect(card.textContent).not.toContain('已关闭');
+    expect(card.title).toBe('网页已关闭');
+    expect(card.querySelector('.browser-task-placeholder')?.getAttribute('aria-hidden')).toBe(
+      'true',
+    );
+    expect(card.textContent).not.toContain('未保留网页预览');
     expect(card.querySelector('.browser-task-status')?.textContent).toBe('未完成');
     expect(card.hasAttribute('aria-controls')).toBe(false);
     expect(card.querySelector('img')).toBeNull();
     expect(host.textContent).toContain('检查路线');
     await draw(messages, 'checking');
-    expect(card.querySelector('.browser-task-bar')?.textContent).toContain('已关闭');
+    expect(source()).toBe('内置浏览器');
+    expect(card.title).toBe('网页已关闭');
     expect(card.querySelector('.browser-task-status')?.textContent).toBe('未完成');
     const observed: Message = {
       ...browser,

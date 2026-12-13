@@ -364,7 +364,10 @@ test('one card follows the newest exact task tab across progress and release, wi
   try {
     const card = f.card();
     expect(document.querySelectorAll('.browser-task-card')).toHaveLength(1);
-    expect(card.querySelector('.browser-task-bar bdi')?.textContent).toBe('example.test');
+    const header = card.querySelector('.browser-task-bar')!;
+    expect(header.firstElementChild?.matches('.browser-task-surface')).toBe(true);
+    expect(header.textContent).toBe('内置浏览器');
+    expect(header.querySelector('bdi, canvas, .browser-task-site-icon')).toBeNull();
     expect(card.querySelector('.browser-task-caption bdi')?.textContent).toBe('Page target');
     expect(card.querySelector('.browser-task-viewport')?.getAttribute('aria-hidden')).toBe('true');
     const status = card.querySelector('.browser-task-status')!;
@@ -414,6 +417,7 @@ test('one card follows the newest exact task tab across progress and release, wi
     expect(f.tab('target')).toBe(original);
     expect(original.querySelector('.session-tab-control-icon')).toBeNull();
     expect(original.querySelector('.session-tab-site-icon canvas')).not.toBeNull();
+    expect(header.querySelector('canvas')).toBeNull();
     expect(original.hasAttribute('aria-description')).toBe(false);
     expect(f.pixels).toContain(24);
     expect(f.card()).toBe(card);
@@ -485,7 +489,9 @@ test('dismissing a live page keeps its preview and exact target, then closing a 
     expect(f.card()).toBe(card);
     expect(card.disabled).toBe(true);
     expect(card.hasAttribute('aria-controls')).toBe(false);
-    expect(card.querySelector('.browser-task-bar')?.textContent).toContain('已关闭');
+    expect(card.querySelector('.browser-task-bar')?.textContent).not.toContain('已关闭');
+    expect(card.querySelector('.browser-task-surface')?.textContent).toBe('内置浏览器');
+    expect(card.title).toBe('网页已关闭');
     expect(card.querySelector('.browser-task-status')?.textContent).toBe('已完成');
     expect(card.querySelector('img')).toBe(finalImage);
     await f.visible(true);
