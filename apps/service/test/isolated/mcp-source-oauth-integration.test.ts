@@ -16,8 +16,7 @@ import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import type { CommandRecord, ExecutionRecord } from '@kite-ai/agent/storage';
 import { createClient, decodeMcpAuthResult } from '@kite-ai/client';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
+import { McpServer, WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
@@ -69,10 +68,13 @@ async function peer(ownedLauncher = false) {
     const sdk = new McpServer({ name: 'owned-oauth-peer', version: '1' });
     sdk.registerTool(
       'owned_effect',
-      { description: '原SDK完整描述🙂\r\nTAIL', inputSchema: { value: z.literal('exact') } },
+      {
+        description: '原SDK完整描述🙂\r\nTAIL',
+        inputSchema: z.object({ value: z.literal('exact') }),
+      },
       async () => {
         calls.tool++;
-        return { content: [{ type: 'text', text: 'owned effect' }] };
+        return { content: [{ type: 'text' as const, text: 'owned effect' }] };
       },
     );
     const transport = new WebStandardStreamableHTTPServerTransport({

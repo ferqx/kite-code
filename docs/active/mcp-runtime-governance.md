@@ -14,6 +14,8 @@
 
 ## 当前通用 Agent 边界
 
+Agent 和 Service 共用官方 MCP TypeScript SDK v2 的客户端、传输接口和协议校验。协议协商由[连接适配器](../../packages/agent/src/mcp/README.md)根据来源身份选择。用户设置和普通来源直接初始化，只有受管插件可以主动探测新协议。SDK 的协议兼容不扩大来源权限。[HTTP 端口](../../apps/service/src/mcp-http-port.ts)仍逐次核对目标和凭据，STDIO 仍由原宿主监督进程。工具派发、远端 Task 取消和未知结果继续按原执行记录判定。
+
 正式/default/CI已使用八workspace通用Agent与Service。当前MCP生命周期、原catalogue、Source、强制重连与最终wire准入由[Agent MCP owner](../../packages/agent/src/mcp/README.md)承担，可信来源/transport装配归[Service](../../apps/service/README.md)，共享TUI与薄Caller分别归[UI](../../packages/ui/src/tui/README.md)和[CLI](../../apps/cli/README.md)。原Query不恢复transport或许可，独立Action/Job沿同一Execution；恢复与发布不变量见[当前跨包合同](mcp-config-management.md#强制重连的来源发布与恢复边界)。
 
 Windows stdio 源码沿同一 Source／SQL connection Job／最终 wire 准入，独立 guardian 使用创建前归属的原 Job 和 process HANDLE。closed v3 只描述原 Job 成员、FILETIME、root wait、空树、guardian 实际 reap 与原观察 HANDLE 关闭；旧 Darwin v1／v2 严格合同保持，冷读取不创建 HANDLE。它不借用旧 Host／Rust carrier，不授 Shell filesystem／network ceiling，不证明外部 broker 工作或远端 Tool 停止。当前实现与验收范围归[MCP owner](../../packages/agent/src/mcp/README.md#windows-stdio-所属-job)，实际 Windows 资格仍待验证。

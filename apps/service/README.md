@@ -1133,7 +1133,9 @@ Native `file_recovery` 仅在实际唯一 `builtin.files` 登记 `files.checkpoi
 
 同轮完整 MCP 清单由当前八 workspace、原 TUI inventory 的 MCP 路径／标题及相邻凭据用例选取，按原 `runTestJob`、Windows 私有 Bun、隔离、完整文件和原预算串行执行125文件，86通过／39失败。随后修复 Native Main 夹具未关闭自有 Workspace 协调器的 `EBUSY`，以及 schema 启动夹具未规范 Windows 路径分隔符的等待停滞；两份完整文件复验通过，加新增 Node Main 校验构建回归，当前126文件89通过／37失败。未通过项仍包含源码外制品 ACL／维护资源、其他 Source／child／metadata 等待、POSIX／Linux 夹具和 TUI／CI断言，未取得完整 Windows MCP 资格。私有 TEMP 对照仅确认制品父目录门禁可继续推进，随后仍被原系统程序输入 ACL 门禁拒绝；未修改系统权限、放宽门禁或把此范围当作通过。本机原始证据已缺失。
 
-用户设置 owner 的有限失败回执保留 SDK `StreamableHTTPError` 的状态类别：404 接口不存在、400／405／406／415 不接受当前端点请求、401 未认证、403 拒绝访问、408／504 超时、429 限流及其他5xx服务错误。只转换为有限 MCP code，不返回 SDK message、远端响应体或头；现有字符串原因保持，未知类型仍用安全回退。[管理器回归](test/isolated/user-mcp-management.test.ts)通过实际回环 HTTP 响应核对404／405／403／429／503、秘密响应体不进入回执，以及失败清理后重试不出现旧连接占用。连接失败只有在所属 transport 停止得到确认后才投影 failed；停止未知仍保 outcome_unknown，与普通失败分开。
+[用户设置](src/user-mcp-management.ts)通过 MCP SDK v2 直接发起 `initialize`。[HTTP 端口](src/mcp-http-port.ts)对用户设置、会话来源和受管插件使用同一种 `StreamableHTTPClientTransport`，保留各自的凭据、目标地址检查和请求准入。连接超时按 `SdkErrorCode.RequestTimeout` 识别，HTTP 失败按 `SdkHttpError.status` 分类。404 表示接口不存在，400／405／406／415 表示端点不接受请求，401 表示未认证，403 表示拒绝访问，408／504 表示超时，429 表示限流，其他 5xx 表示服务错误。
+
+回执只返回有限的 MCP 原因码，不携带 SDK 消息、远端响应体或响应头。[管理器回归](test/isolated/user-mcp-management.test.ts)通过实际回环 HTTP 响应核对 404／405／403／408／429／503／504 和敏感内容隔离，并确认失败后可以重试。只有确认原传输已停止才报告 `failed`，停止结果未知时保留 `outcome_unknown`。
 
 2026-11-01 Windows／Bun1.4.3，`bun test ./apps/service/test/isolated/user-mcp-management.test.ts --timeout 20000`运行26项：24项通过，含5项新增真实回环 HTTP 错误、元数据、精确取消、停止／配置失效清理及 OAuth 登录／刷新／清除／撤销。隔离夹具的 Windows 正常授权期限由1秒改为有界5秒；原1秒条件在未修改的 HEAD 管理器中同样返回 `mcp_oauth_timeout`，生产授权期限未变。两项 real connection Jobs 分别在 credential／oauth 的 `connect-one` 上触及原5000ms `waitForCommand` 期限；替换回 HEAD 管理器、保留当前夹具后两项同样超时，本轮没有改 Agent Run／Job 路径或放宽该断言，这两项 Windows 资格仍未取得；有限设置错误分类与明确停止的上述24项结果不替代它们。本机原始证据已缺失。
 

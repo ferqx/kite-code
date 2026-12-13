@@ -7,7 +7,7 @@ import { createRuntime } from '@kite-ai/agent';
 import type { McpLifecycleTransportPort } from '@kite-ai/agent/mcp';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { authorizationCheckInstructions } from '../../../../packages/agent/src/execution/authorization-check-feedback';
 import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';

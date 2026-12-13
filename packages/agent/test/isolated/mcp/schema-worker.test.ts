@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { CallToolRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { InMemoryTransport } from '@modelcontextprotocol/client';
+import { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { ToolContext } from '../../../src/extensions';
 import { createMcpAdapter } from '../../../src/mcp';
@@ -14,8 +13,8 @@ async function fixture(output = false) {
   server.registerTool(
     'bounded',
     {
-      inputSchema: { text: output ? z.string() : z.string().regex(/^(a+)+$/) },
-      ...(output ? { outputSchema: { text: z.string().regex(/^(a+)+$/) } } : {}),
+      inputSchema: z.object({ text: output ? z.string() : z.string().regex(/^(a+)+$/) }),
+      ...(output ? { outputSchema: z.object({ text: z.string().regex(/^(a+)+$/) }) } : {}),
     },
     async () => {
       calls++;
@@ -26,7 +25,7 @@ async function fixture(output = false) {
     },
   );
   if (output)
-    server.server.setRequestHandler(CallToolRequestSchema, async () => {
+    server.server.setRequestHandler('tools/call', async () => {
       calls++;
       return {
         content: [{ type: 'text', text: 'owned response' }],

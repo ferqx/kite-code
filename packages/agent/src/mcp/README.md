@@ -16,7 +16,9 @@ connect 只接受 `server_id`，宿主稳定意图绑定原连接。后续模型
 
 [createMcpAdapter](index.ts) 是显式可选协议适配器，没有第二 Runtime。import/factory 不 spawn、连接或读取旧配置；配置选择一个稳定 server ID 和 stdio（绝对 command/cwd、明确 args/env）或 HTTP URL/headers。凭据由宿主显式注入，adapter 不发现全局凭据、打开认证浏览器或打印远端错误正文。
 
-只有来源带有受管发布身份的插件连接启用新版 SDK 的自动协商。先探测 `server/discover`，支持 `2026-07-28` 和旧版 `initialize`。STDIO 复用同一条已接纳通道，旧端沉默时不再启动一个进程。拒绝授权或发现失败不会绕过原错误重复派发工具。现代服务未声明 tools 时跳过 `tools/list`。普通用户、自定义来源和管理端口保持原协议路径。[插件目录回归](../../test/isolated/mcp/plugin-catalogue.test.ts)用受控 HTTP 响应核对新版及从 `2024-10-07` 到 `2025-11-25` 的五个旧修订版，逐项验证协商结果、工具列表和单次调用。
+[连接适配器](index.ts)统一使用官方 MCP TypeScript SDK v2。`@modelcontextprotocol/client` 提供客户端、传输接口和协议类型，`@modelcontextprotocol/core` 校验 STDIO 消息、工具描述和 [Task 回执](tasks.ts)。任务创建、轮询、结果和取消分别按原请求的响应结构校验。资源与提示目录使用逐页请求，由 Kite 在读取下一页前检查条目数、页数和重复游标，见[目录读取回归](../../test/isolated/mcp/reads.test.ts)。
+
+只有来源带有受管发布身份的插件连接启用 `auto` 协商。先探测 `server/discover`，支持 `2026-07-28` 和旧版 `initialize`。STDIO 复用同一条已接纳通道，旧端沉默时不再启动一个进程。拒绝授权或发现失败不会绕过原错误重复派发工具。现代服务未声明 tools 时跳过 `tools/list`。普通来源和用户设置使用 `legacy` 模式，直接发送 `initialize`。[协议兼容回归](../../test/isolated/mcp/plugin-catalogue.test.ts)对两类连接分别核对 `2024-10-07` 到 `2025-11-25` 的五个旧修订版，另对受管插件核对新版协商。测试验证握手顺序、实际选定的版本、目录权限和单次工具调用。
 
 [插件目录](plugin-catalogue.ts)按原连接、安装和目录代次绑定快照。工具页从已有描述中读取，每页最多 32 项，读写提示不承担权限判断。只有现代服务同时声明资源和 [MCP Skills 扩展](https://skills.extensions.modelcontextprotocol.io/specification/beta/skills)后才能读取远端技能。用户请求列表时通过 `skills/list` 读取元数据。选中后用对应快照和标识经 `skills/get` 复验声明，最后通过 `resources/read` 只取技能入口。固定资源校验摘要和长度，动态入口标记未验证，正文限制为 1 MiB。列表中的无效项只报告数量，所有页合计受连接的目录项上限约束，且最多 1024 项。刷新技能列表、替换目录或连接失效时清空旧选择，读取期间沿用原连接的请求计数、取消与来源核对。内容不会向模型注册。[协议回归](../../test/isolated/mcp/plugin-catalogue.test.ts)
 

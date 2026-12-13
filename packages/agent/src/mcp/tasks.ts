@@ -1,12 +1,11 @@
 import { isDeepStrictEqual } from 'node:util';
-import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import type { Client, Tool } from '@modelcontextprotocol/client';
 import {
   CallToolResultSchema,
   CancelTaskResultSchema,
   CreateTaskResultSchema,
   GetTaskResultSchema,
-  type Tool,
-} from '@modelcontextprotocol/sdk/types.js';
+} from '@modelcontextprotocol/core';
 import type {
   JobDefinition,
   JobHandle,
@@ -49,18 +48,18 @@ export function createTaskBinding(options: {
     }
   >();
   const jobId = `${options.tool.id}.task`;
-  const wire = <T>(
-    method: string,
-    params: Record<string, unknown>,
-    schema: Parameters<Client['request']>[1],
-    signal?: AbortSignal,
-  ) =>
+  const replies = {
+    'tasks/get': GetTaskResultSchema,
+    'tasks/result': CallToolResultSchema,
+    'tasks/cancel': CancelTaskResultSchema,
+  };
+  const wire = <M extends keyof typeof replies>(method: M, taskId: string, signal?: AbortSignal) =>
     options.request(() =>
-      options.client.request({ method, params }, schema, {
+      options.client.request({ method, params: { taskId } }, replies[method], {
         timeout: options.timeout,
         ...(signal ? { signal } : {}),
       }),
-    ) as Promise<T>;
+    );
   const unknown = (code: string): ToolResult => ({
     outcome: 'outcome_unknown',
     content: mcpUnconfirmedContent(code),
@@ -145,19 +144,10 @@ export function createTaskBinding(options: {
             break;
           }
           active.signal.throwIfAborted();
-          const task = await wire<{
-            taskId: string;
-            status: string;
-            pollInterval?: number;
-            statusMessage?: string;
-          }>('tasks/get', { taskId: active.taskId }, GetTaskResultSchema, active.signal);
+          const task = await wire('tasks/get', active.taskId, active.signal);
           if (task.taskId !== active.taskId) throw new Error('mcp_task_identity_invalid');
           if (task.status === 'completed') {
-            const value = await wire<{
-              content: unknown;
-              structuredContent?: unknown;
-              isError?: boolean;
-            }>('tasks/result', { taskId: active.taskId }, CallToolResultSchema, active.signal);
+            const value = await wire('tasks/result', active.taskId, active.signal);
             active.ended = true;
             result =
               !value.isError &&
@@ -224,11 +214,7 @@ export function createTaskBinding(options: {
       if (active.cancellation) return active.cancellation;
       active.cancellation = (async (): Promise<StopConfirmation> => {
         try {
-          const value = await wire<{ taskId: string; status: string; statusMessage?: string }>(
-            'tasks/cancel',
-            { taskId: active.taskId },
-            CancelTaskResultSchema,
-          );
+          const value = await wire('tasks/cancel', active.taskId);
           if (value.taskId !== active.taskId) return { status: 'unknown' };
           if (value.status === 'cancelled') {
             active.ended = true;

@@ -24,6 +24,7 @@ function fixture(
     | 'modern'
     | 'skills-only'
     | 'legacy'
+    | 'ordinary'
     | 'no-skills'
     | 'no-resources'
     | 'denied'
@@ -55,7 +56,7 @@ function fixture(
           jsonrpc: '2.0',
           id: rpc.id,
           result:
-            mode === 'legacy'
+            mode === 'legacy' || mode === 'ordinary'
               ? payload
               : { resultType: 'complete', ttlMs: 0, cacheScope: 'private', ...payload },
         });
@@ -125,7 +126,7 @@ function fixture(
   const adapter = createMcpAdapter({
     id: 'docs',
     limits,
-    pluginDiscovery: true,
+    pluginDiscovery: mode !== 'ordinary',
     transport: { type: 'http', url },
     createTransport: async () => transport,
   });
@@ -222,14 +223,34 @@ test('modern plugin discovery reads cached tools and verified server skills with
   }
 });
 
-for (const version of [
-  '2026-07-28',
-  '2025-11-25',
-  '2025-06-18',
-  '2025-03-26',
-  '2024-11-05',
-  '2024-10-07',
-]) {
+const legacyVersions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05', '2024-10-07'];
+
+for (const version of legacyVersions) {
+  test(`ordinary ${version} connections use initialize without probing or exposing the plugin catalogue`, async () => {
+    const f = fixture('ordinary', undefined, version);
+    try {
+      const [tool] = await f.scope.snapshotTools();
+      await expect(f.read({ operation: 'tools' })).rejects.toThrow(
+        'mcp_plugin_catalogue_unavailable',
+      );
+      const result = await tool!.execute({ projectId: 'original' }, {
+        signal: new AbortController().signal,
+      } as ToolContext);
+      expect(result.outcome).toBe('succeeded');
+      expect(f.methods).toEqual([
+        'initialize',
+        'notifications/initialized',
+        'tools/list',
+        'tools/call',
+      ]);
+      expect(f.wire.at(-1)?.version).toBe(version);
+    } finally {
+      await f.close();
+    }
+  });
+}
+
+for (const version of ['2026-07-28', ...legacyVersions]) {
   test(`a managed ${version} connection preserves a single explicit tool dispatch after inspection`, async () => {
     const modern = version === '2026-07-28';
     const f = fixture(modern ? 'modern' : 'legacy', undefined, version);
@@ -339,7 +360,7 @@ test('skills-only servers never receive an unsupported tools/list', async () => 
 test('a silent older STDIO server gets one legacy handshake on the same channel', async () => {
   const seen: string[] = [];
   let starts = 0;
-  const channel: import('@modelcontextprotocol/sdk/shared/transport.js').Transport = {
+  const channel: import('@modelcontextprotocol/client').Transport = {
     async start() {
       starts++;
     },

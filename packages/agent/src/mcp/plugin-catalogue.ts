@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
-import type { Client } from '@modelcontextprotocol/client';
+import type { Client, Tool } from '@modelcontextprotocol/client';
 import { SkillsClient } from '@modelcontextprotocol/client/ext/skills';
-import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { McpAdapterError } from './errors';
 
 export type PluginCatalogueQuery =

@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createFixedModel } from '@kite-ai/ai';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { Client } from '@modelcontextprotocol/client';
 import { launchIdentity } from '../../../src/jobs/launch-identity';
 import { createMcpAdapter, createMcpLifecycle } from '../../../src/mcp';
 import {
@@ -538,9 +538,12 @@ macTest(
       await client.connect(owned.transport);
       const state = f.states()[0]!,
         signal = new AbortController();
-      const called = client.callTool({ name: 'effect', arguments: {} }, undefined, {
-        signal: signal.signal,
-      });
+      const called = client.callTool(
+        { name: 'effect', arguments: {} },
+        {
+          signal: signal.signal,
+        },
+      );
       void called.catch(() => {});
       await until(() => existsSync(join(f.root, `${state.leader}.called`)));
       signal.abort();
@@ -775,7 +778,7 @@ macTest(
       const script = join(f.root, 'parent.ts');
       writeFileSync(
         script,
-        `import{createMcpStdioTransportPort}from${JSON.stringify(join(import.meta.dir, '../../../src/mcp/stdio-port.ts'))};import{Client}from${JSON.stringify(import.meta.resolve('@modelcontextprotocol/sdk/client/index.js'))};const port=createMcpStdioTransportPort({servers:[{id:'local',configuration:${JSON.stringify(f.configuration)}}],guardianPath:${JSON.stringify(join(f.root, 'stdio-guardian.js'))},controlBase:${JSON.stringify(f.root)},bunExecutable:${JSON.stringify(process.execPath)},allowedEnvNames:['LEDGER','MODE','FIXTURE_VISIBLE'],admit:async()=>{}});const owned=await port.open(${JSON.stringify(f.binding())},{signal:new AbortController().signal});const client=new Client({name:'parent',version:'1'});await client.connect(owned.transport);process.stdout.write('owned-broker '+JSON.stringify(owned.readProcessEvidence().broker)+'\\nready\\n');process.stdin.resume();process.stdin.once('end',()=>process.exit(0));`,
+        `import{createMcpStdioTransportPort}from${JSON.stringify(join(import.meta.dir, '../../../src/mcp/stdio-port.ts'))};import{Client}from${JSON.stringify(import.meta.resolve('@modelcontextprotocol/client'))};const port=createMcpStdioTransportPort({servers:[{id:'local',configuration:${JSON.stringify(f.configuration)}}],guardianPath:${JSON.stringify(join(f.root, 'stdio-guardian.js'))},controlBase:${JSON.stringify(f.root)},bunExecutable:${JSON.stringify(process.execPath)},allowedEnvNames:['LEDGER','MODE','FIXTURE_VISIBLE'],admit:async()=>{}});const owned=await port.open(${JSON.stringify(f.binding())},{signal:new AbortController().signal});const client=new Client({name:'parent',version:'1'});await client.connect(owned.transport);process.stdout.write('owned-broker '+JSON.stringify(owned.readProcessEvidence().broker)+'\\nready\\n');process.stdin.resume();process.stdin.once('end',()=>process.exit(0));`,
       );
       const parent = spawn(process.execPath, [script], {
           env: {},

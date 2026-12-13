@@ -29,9 +29,8 @@ import {
 import {
   extractWWWAuthenticateParams,
   type FetchLike,
-  StreamableHTTPClientTransport as PluginHttpTransport,
+  StreamableHTTPClientTransport,
 } from '@modelcontextprotocol/client';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { McpOAuthGrantRejected } from './mcp-oauth-session';
 import { mcpTestCertificate } from './mcp-test-certificate';
 
@@ -45,7 +44,6 @@ export class McpHttpPortError extends Error {
 }
 type Binding = McpHostTransportBinding;
 export interface McpHttpPortOptions<B extends Binding = McpSessionTransportBinding> {
-  pluginDiscovery?: boolean;
   servers: readonly {
     id: string;
     url: string;
@@ -804,10 +802,7 @@ function createHostMcpHttpTransportPort<B extends Binding>(
         }
         return send();
       };
-      const HttpTransport = options.pluginDiscovery
-        ? PluginHttpTransport
-        : StreamableHTTPClientTransport;
-      const transport = new HttpTransport(server.url, {
+      const transport = new StreamableHTTPClientTransport(server.url, {
         fetch: fetchPinned,
         reconnectionOptions: {
           maxRetries: 0,

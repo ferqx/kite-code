@@ -1,5 +1,5 @@
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { McpServer } from '@modelcontextprotocol/server';
+import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import { z } from 'zod';
 
 const server = new McpServer({ name: 'governance-fixture', version: '1.0.0' });
@@ -8,8 +8,8 @@ server.registerTool(
   'read_fixture',
   {
     description: 'Returns structured fixture data.',
-    inputSchema: { id: z.string() },
-    outputSchema: { id: z.string(), value: z.string() },
+    inputSchema: z.object({ id: z.string() }),
+    outputSchema: z.object({ id: z.string(), value: z.string() }),
     annotations: { readOnlyHint: true },
   },
   async ({ id }) => ({
@@ -21,16 +21,16 @@ server.registerTool(
   }),
 );
 
-server.registerTool('fail_fixture', { inputSchema: {} }, async () => {
+server.registerTool('fail_fixture', { inputSchema: z.object({}) }, async () => {
   throw new Error('fixture unavailable');
 });
 
-server.registerTool('exit_fixture', { inputSchema: {} }, async () => {
+server.registerTool('exit_fixture', { inputSchema: z.object({}) }, async () => {
   process.exit(23);
 });
 
 let retryCalls = 0;
-server.registerTool('retry_fixture', { inputSchema: {} }, async () => {
+server.registerTool('retry_fixture', { inputSchema: z.object({}) }, async () => {
   retryCalls += 1;
   if (retryCalls === 1) throw new Error('transient failure');
   return { content: [{ type: 'text' as const, text: 'ok' }] };

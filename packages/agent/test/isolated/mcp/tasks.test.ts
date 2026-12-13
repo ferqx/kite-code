@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { InMemoryTransport } from '@modelcontextprotocol/client';
 import type {
   JobContext,
   JobDefinition,

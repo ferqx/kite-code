@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 
 import { writeFileSync } from 'node:fs';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { McpServer } from '@modelcontextprotocol/server';
+import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import { z } from 'zod';
 
 if (process.env.MCP_STARTUP_MARKER) {
@@ -24,8 +24,8 @@ server.registerTool(
   'authenticated_echo',
   {
     description: 'Returns data only after stdio environment authentication succeeds.',
-    inputSchema: { message: z.string() },
-    outputSchema: { scope: z.string(), message: z.string(), transport: z.string() },
+    inputSchema: z.object({ message: z.string() }),
+    outputSchema: z.object({ scope: z.string(), message: z.string(), transport: z.string() }),
     annotations: { readOnlyHint: true },
   },
   async ({ message }) => ({

@@ -16,5 +16,8 @@
   },
   "dependencies": {
     "@kite-ai/trajectory": "workspace:*"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/core": "2.5.0"
   }
 }

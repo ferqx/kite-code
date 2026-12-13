@@ -7,7 +7,7 @@ import { createRuntime } from '@kite-ai/agent';
 import { createCredentialVault, createTemporaryCredentialBackend } from '@kite-ai/agent/config';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
-import { ToolSchema } from '@modelcontextprotocol/sdk/types.js';
+import { ToolSchema } from '@modelcontextprotocol/core';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import type { UserMcpSettingsOperation } from '../../src/http/schema/user-mcp';
 import { createUserMcpManagement } from '../../src/user-mcp-management';

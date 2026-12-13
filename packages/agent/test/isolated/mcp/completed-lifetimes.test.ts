@@ -3,7 +3,7 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import type { Json, OperationRef } from '../../../src/extensions';
 import { createMcpLifecycle, type McpReconnectionInput } from '../../../src/mcp';
 import { createRuntime } from '../../../src/runtime';

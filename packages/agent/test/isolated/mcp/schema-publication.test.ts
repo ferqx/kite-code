@@ -1,7 +1,6 @@
 import { afterAll, expect, mock, test } from 'bun:test';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { InMemoryTransport } from '@modelcontextprotocol/client';
+import { Server } from '@modelcontextprotocol/server';
 import type { JobContext, Json, ToolContext } from '../../../src/extensions';
 import * as workerModule from '../../../src/platform/process/owned-worker';
 
@@ -89,7 +88,7 @@ async function fixture() {
   let invalidSchema = false;
   let fresh = true;
   let calls = 0;
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({
+  server.setRequestHandler('tools/list', async () => ({
     tools: [
       {
         name: 'echo',
@@ -101,7 +100,7 @@ async function fixture() {
       },
     ],
   }));
-  server.setRequestHandler(CallToolRequestSchema, async () => {
+  server.setRequestHandler('tools/call', async () => {
     calls++;
     return { content: [{ type: 'text', text: 'original result' }] };
   });

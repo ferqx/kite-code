@@ -14,7 +14,7 @@ import {
 } from '@kite-ai/agent/mcp';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createFixedModel } from '@kite-ai/ai';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { Client } from '@modelcontextprotocol/client';
 import { createMcpHttpTransportPort } from '../../src/mcp-http-port';
 
 async function until(read: () => boolean | Promise<boolean>) {

@@ -1,12 +1,11 @@
 import { createHash } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import {
-  Client as PluginClient,
-  StreamableHTTPClientTransport as PluginHttpTransport,
+  Client,
+  StreamableHTTPClientTransport,
+  type Tool,
+  type Transport,
 } from '@modelcontextprotocol/client';
-import { Client as LegacyClient } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import {
   CallToolResultSchema,
   GetPromptResultSchema,
@@ -14,8 +13,7 @@ import {
   ListResourcesResultSchema,
   ListToolsResultSchema,
   ReadResourceResultSchema,
-  type Tool,
-} from '@modelcontextprotocol/sdk/types.js';
+} from '@modelcontextprotocol/core';
 import type { JobDefinition, Json, ToolContext, ToolDefinition, ToolResult } from '../extensions';
 import { isWorkerCleanupFailure } from '../platform/process/owned-worker';
 import { bindToolInputValidator } from '../tool-behavior';
@@ -25,19 +23,6 @@ import { mcpToolResultContent, mcpUnconfirmedContent } from './result-feedback';
 import { createMcpSchemaValidation } from './schema-validation';
 import { createTaskBinding } from './tasks';
 import { BoundedStdioTransport, boundedFetch } from './transport';
-
-type Client = Pick<
-  LegacyClient,
-  | 'request'
-  | 'getServerCapabilities'
-  | 'close'
-  | 'connect'
-  | 'onclose'
-  | 'listResources'
-  | 'readResource'
-  | 'listPrompts'
-  | 'getPrompt'
->;
 
 export type {
   PluginCatalogueQuery,
@@ -168,11 +153,7 @@ function managedStdioChannel(transport: Transport) {
 }
 
 function supportsToolDiscovery(client: Client) {
-  return !(
-    client instanceof PluginClient &&
-    client.getProtocolEra() === 'modern' &&
-    !client.getServerCapabilities()?.tools
-  );
+  return !(client.getProtocolEra() === 'modern' && !client.getServerCapabilities()?.tools);
 }
 
 /** Explicit optional adapter. Import/factory does not spawn or connect. */
@@ -182,9 +163,6 @@ export function createMcpAdapter(options: McpAdapterOptions) {
   const assertSourceFresh = options.assertFresh;
   const assertToolResultFresh = options.assertToolResultFresh;
   const createTransport = options.createTransport;
-  const HttpTransport = options.pluginDiscovery
-    ? PluginHttpTransport
-    : StreamableHTTPClientTransport;
   const configuration = structuredClone(options.transport);
   const maximum = options.limits?.maxFrameBytes ?? 1024 * 1024;
   const items = options.limits?.maxItems ?? 1024;
@@ -379,11 +357,11 @@ export function createMcpAdapter(options: McpAdapterOptions) {
     const ticket = ++generation;
     clientTask = (async () => {
       const info = { name: 'kite-agent-mcp', version: '1' };
-      const client: Client = options.pluginDiscovery
-        ? new PluginClient(info, {
-            capabilities: {},
-            listMaxPages: pages,
-            versionNegotiation: {
+      const client = new Client(info, {
+        capabilities: {},
+        listMaxPages: pages,
+        versionNegotiation: options.pluginDiscovery
+          ? {
               mode: 'auto',
               probe: {
                 maxRetries: 0,
@@ -392,9 +370,9 @@ export function createMcpAdapter(options: McpAdapterOptions) {
                   configuration.type === 'stdio' ? 1500 : 10000,
                 ),
               },
-            },
-          })
-        : new LegacyClient(info, { capabilities: {} });
+            }
+          : { mode: 'legacy' },
+      });
       current = client;
       client.onclose = () => {
         if (current === client) {
@@ -410,7 +388,7 @@ export function createMcpAdapter(options: McpAdapterOptions) {
                 { ...configuration, args: [...configuration.args], env: { ...configuration.env } },
                 maximum,
               )
-            : new HttpTransport(new URL(configuration.url), {
+            : new StreamableHTTPClientTransport(new URL(configuration.url), {
                 requestInit: { headers: { ...configuration.headers } },
                 fetch: boundedFetch(maximum),
                 reconnectionOptions: {
@@ -502,7 +480,7 @@ export function createMcpAdapter(options: McpAdapterOptions) {
       assertCurrent: () => void,
     ) {
       const captured = cache;
-      if (!captured || !options.pluginDiscovery || !(captured.client instanceof PluginClient))
+      if (!captured || !options.pluginDiscovery)
         throw new McpAdapterError('mcp_plugin_catalogue_unavailable');
       const client = captured.client;
       const check = () => {
@@ -1098,7 +1076,11 @@ export function createMcpAdapter(options: McpAdapterOptions) {
           check();
           return catalogue(async (cursor) => {
             const value = await request(() =>
-              client.listResources(cursor ? { cursor } : {}, { timeout }),
+              client.request(
+                { method: 'resources/list', params: cursor ? { cursor } : {} },
+                ListResourcesResultSchema,
+                { timeout },
+              ),
             );
             return {
               values: value.resources,
@@ -1119,7 +1101,11 @@ export function createMcpAdapter(options: McpAdapterOptions) {
           check();
           return catalogue(async (cursor) => {
             const value = await request(() =>
-              client.listPrompts(cursor ? { cursor } : {}, { timeout }),
+              client.request(
+                { method: 'prompts/list', params: cursor ? { cursor } : {} },
+                ListPromptsResultSchema,
+                { timeout },
+              ),
             );
             return {
               values: value.prompts,

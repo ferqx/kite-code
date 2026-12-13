@@ -5,12 +5,12 @@ import type { Socket } from 'node:net';
 import { dirname, join } from 'node:path';
 import { createMcpAdapter } from '@kite-ai/agent/mcp';
 import {
+  Client,
   discoverAuthorizationServerMetadata,
   exchangeAuthorization,
   refreshAuthorization,
   registerClient,
 } from '@modelcontextprotocol/client';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createMcpHttpTransportPort } from '../../src/mcp-http-port';
 import { createMcpOAuthNetwork } from '../../src/mcp-oauth-network';

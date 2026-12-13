@@ -234,7 +234,6 @@ export function createResolver(
           : null;
       port = createMcpHttpTransportPort({
         ...options.http,
-        pluginDiscovery: !!entry.managedPlugin,
         servers: [
           {
             id: input.serverId,

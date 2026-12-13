@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { Tool } from '@modelcontextprotocol/sdk/types.js';
+import type { Tool } from '@modelcontextprotocol/client';
 import type { ActionContext, ArtifactRef, Json, ReadContext } from '../extensions';
 import { canonicalJson } from '../json';
 import {
