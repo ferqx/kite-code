@@ -1,0 +1,160 @@
+.kite-client .message.assistant:has(> .turn-diff) > .message-meta {
+  float: left;
+  margin-inline-end: 12px;
+}
+.kite-client .turn-diff {
+  padding-block-start: var(--conversation-block-gap);
+  color: var(--foreground);
+  font-size: var(--conversation-text-size);
+  line-height: 1.5;
+}
+.kite-client .turn-diff button:where(:not(.file-diff button)) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  &:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 1px;
+  }
+  &:disabled {
+    cursor: default;
+  }
+}
+
+.kite-client .turn-diff > button.turn-diff-toggle {
+  display: flex;
+  width: fit-content;
+  padding-inline: 10px 6px;
+  border-radius: 999px;
+  background: var(--control-hover);
+  font-size: 13px;
+  white-space: nowrap;
+  &:hover,
+  &[aria-expanded="true"] {
+    background: var(--control-selected);
+  }
+}
+
+.kite-client .turn-diff .turn-diff-chevron {
+  width: var(--ui-icon-size);
+  height: var(--ui-icon-size);
+  color: var(--muted-foreground);
+  transition: transform var(--collapsible-collapse-duration) var(--collapsible-collapse-easing);
+}
+.kite-client .turn-diff button[aria-expanded="true"] .turn-diff-chevron {
+  transform: rotate(90deg);
+}
+.kite-client .turn-diff button:is(:hover, :focus-visible) .turn-diff-chevron {
+  color: var(--foreground);
+}
+
+.kite-client .turn-diff .turn-diff-list {
+  clear: both;
+  margin-block-start: var(--conversation-block-gap);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--background);
+}
+.kite-client .turn-diff .turn-diff-file + .turn-diff-file {
+  border-top: 1px solid var(--border);
+}
+.kite-client .turn-diff .turn-diff-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding-inline: 6px 14px;
+  background: color-mix(in oklch, var(--foreground) 5%, var(--background));
+}
+.kite-client .turn-diff .turn-diff-heading > button:first-child {
+  flex: none;
+  justify-content: center;
+  width: 28px;
+  margin-right: -4px;
+  &:hover {
+    background: var(--control-hover);
+  }
+}
+.kite-client .turn-diff .turn-diff-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-inline-end: auto;
+}
+.kite-client .turn-diff .turn-diff-basename,
+.kite-client .turn-diff .turn-diff-directory {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.kite-client .turn-diff .turn-diff-basename {
+  font-weight: 500;
+}
+.kite-client .turn-diff .turn-diff-directory {
+  max-width: 45%;
+  direction: rtl;
+  text-align: left;
+}
+.kite-client .turn-diff small,
+.kite-client .turn-diff .turn-diff-directory {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.kite-client .turn-diff small {
+  flex: none;
+}
+.kite-client .turn-diff .turn-diff-file > small,
+.kite-client .turn-diff .turn-diff-list > button {
+  display: block;
+  padding: 8px 14px;
+}
+.kite-client
+  .turn-diff
+  button.turn-diff-name:enabled:is(:hover, :focus-visible)
+  .turn-diff-basename {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.kite-client .turn-diff .turn-diff-counts {
+  display: inline-flex;
+  flex: none;
+  gap: 0.5em;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  & [data-delta="added"] {
+    color: var(--diff-added-foreground);
+  }
+  & [data-delta="removed"] {
+    color: var(--diff-removed-foreground);
+  }
+}
+
+.kite-client .turn-diff .file-diff[data-inline] {
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  & .tool-diff-viewport {
+    border-inline-end: 0;
+    scrollbar-gutter: auto;
+  }
+  & .file-diff-toolbar {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kite-client .turn-diff .turn-diff-chevron {
+    transition: none;
+  }
+}

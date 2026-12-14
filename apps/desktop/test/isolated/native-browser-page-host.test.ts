@@ -1089,6 +1089,27 @@ test('typing paints only fresh focused coordinates after actual dispatch; absent
   expect(f.paints.at(-1).cursor).toBeNull();
 });
 
+test('document-bound inputs cannot land on a new navigation even with the same lease', async () => {
+  const f = await activeFixture();
+  const request = {
+    op: 'cdp',
+    leaseId: f.lease.leaseId,
+    method: 'Input.dispatchMouseEvent',
+    params: { type: 'mousePressed', x: 12, y: 18, button: 'left' },
+    expectedNavigation: 0,
+  };
+  f.host.navigate('page-a');
+  const failure = await f.host.request(request).then(
+    () => null,
+    (error: unknown) => serializeBrowserPageFailure(error, request),
+  );
+  expect(failure).toMatchObject({ op: 'cdp', method: request.method, kind: 'not_dispatched' });
+  expect(f.calls).toHaveLength(0);
+  expect(f.paints.at(-1)?.cursor).toBeNull();
+  await f.host.request({ ...request, expectedNavigation: 1 });
+  expect(f.calls).toEqual([{ method: request.method, params: request.params }]);
+});
+
 test('navigation during typing focus read refuses the input and late coordinates', async () => {
   const f = await activeFixture();
   let finish!: (point: { x: number; y: number }) => void;
@@ -1549,4 +1570,79 @@ test('navigation rejects an old in-flight frame without leaking its read reserva
       channelRevoked: true,
     }),
   ).toEqual({ confirmed: true, detached: true });
+});
+
+test('revocation proves only the original negative dialog decision before releasing the lease', async () => {
+  for (const mode of ['dismissed', 'missing', 'navigation', 'replaced', 'press']) {
+    const f = await activeFixture();
+    if (mode === 'press')
+      await f.cdp('Input.dispatchMouseEvent', {
+        type: 'mousePressed',
+        x: 20,
+        y: 20,
+        button: 'left',
+      });
+    const fire = f.listeners.at(-1)!;
+    fire('Page.javascriptDialogOpening', { type: 'confirm' });
+    const { dialogs } = (await f.host.request({ op: 'dialogs', leaseId: f.lease.leaseId })) as {
+      dialogs: { dialogRef: string }[];
+    };
+    expect(dialogs).toHaveLength(1);
+    let attempts = 0;
+    f.port.dismissOnRevoke = async () => {
+      attempts++;
+      expect(f.host.state(f.port.id)?.phase).toBe('revoking');
+      fire('Page.javascriptDialogClosed', { result: false });
+      if (mode === 'navigation') f.host.navigate(f.port.id);
+      if (mode === 'replaced') fire('Page.javascriptDialogOpening', { type: 'confirm' });
+      return mode !== 'missing';
+    };
+    const reply = await f.host.request({ op: 'revoke', leaseId: f.lease.leaseId });
+    expect(attempts).toBe(1);
+    expect(reply).toEqual(
+      mode === 'dismissed'
+        ? { revoked: true, dismissedDialogRef: dialogs[0]!.dialogRef }
+        : { revoked: true },
+    );
+    expect(f.calls).toHaveLength(mode === 'press' ? 1 : 0);
+  }
+});
+
+test('the pointer operation owns exactly one mouse release after a confirm interrupts its press', async () => {
+  const f = await activeFixture(),
+    pointer = visualProof(f);
+  const entered = Promise.withResolvers<void>();
+  const input = Promise.withResolvers<void>();
+  const events: string[] = [];
+  const event = f.listeners.at(-1)!;
+  f.port.send = async (method, params) => {
+    if (method === 'Page.handleJavaScriptDialog') {
+      expect(params.accept).toBe(true);
+      event('Page.javascriptDialogClosed', { result: true });
+    } else if (method === 'Input.dispatchMouseEvent') {
+      events.push(String(params.type));
+      if (params.type === 'mousePressed') {
+        event('Page.javascriptDialogOpening', { type: 'confirm' });
+        entered.resolve();
+        await input.promise;
+      }
+    }
+    return {};
+  };
+  const receipt = pointer();
+  await entered.promise;
+  const leaseId = f.lease.leaseId;
+  const { dialogs } = (await f.host.request({ op: 'dialogs', leaseId })) as {
+    dialogs: { dialogRef: string }[];
+  };
+  await f.host.request({
+    op: 'dialog',
+    leaseId,
+    dialogRef: dialogs[0]!.dialogRef,
+    response: 'accept',
+  });
+  input.resolve();
+  expect(await receipt).toEqual({ dispatched: true });
+  expect(events).toEqual(['mouseMoved', 'mousePressed', 'mouseReleased']);
+  await expect(pointer()).rejects.toThrow('pointer_stale');
 });

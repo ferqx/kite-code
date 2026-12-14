@@ -295,8 +295,8 @@ export function listSessions(this: AgentRuntime, options?: Parameters<Store['lis
   return this.options.store.listSessions(options);
 }
 
-export async function getCommand(this: AgentRuntime, id: string) {
-  const command = await this.options.store.getCommand(id);
+export async function getCommand(this: AgentRuntime, id: string, mode?: 'wait') {
+  const command = await this.options.store.getCommand(id, mode);
   const dispatchFailure =
     command?.status === 'accepted' ? this.dispatchFailures.get(command.sessionId) : undefined;
   return command && dispatchFailure ? { ...command, dispatchFailure } : command;

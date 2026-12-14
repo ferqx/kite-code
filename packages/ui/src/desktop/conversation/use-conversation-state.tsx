@@ -27,12 +27,7 @@ import {
 import { useDesktopDiagnostics } from '../diagnostics';
 import { pruneReadingState } from '../reading-state';
 import type { Message, TurnActivity } from '../types';
-import {
-  latestReplyStore,
-  type ReadingState,
-  type RetainedEntry,
-  type ToolActivityState,
-} from './messages';
+import type { ReadingState, RetainedEntry, ToolActivityState } from './messages';
 
 export function useConversationState({
   messages: incomingMessages,
@@ -65,6 +60,7 @@ export function useConversationState({
   renderMessageContent,
   renderMessageAttachments,
   renderMessageActions,
+  renderTurnDiff,
   renderTurnOutputs,
   renderTurnDetails,
   focusMessage,
@@ -124,6 +120,7 @@ export function useConversationState({
   /** Attachment presentation outside the user text bubble, sharing the same message identity. */
   renderMessageAttachments?: (message: Message) => ReactNode;
   renderMessageActions?: (message: Message) => ReactNode;
+  renderTurnDiff?: (turnId: string, conversationTurnId?: string) => ReactNode;
   renderTurnOutputs?: (target: {
     turnId: string;
     finalMessageId?: string;
@@ -159,7 +156,6 @@ export function useConversationState({
   plainHistoryFacts?: readonly unknown[];
 }) {
   const traceContentId = useId();
-  const [latestReply] = useState(latestReplyStore);
   const presented = useRef(false);
   const [openingViewportReady, setOpeningViewportReady] = useState(false);
   const missingEarlierHistory = historyStart === 'unconfirmed';
@@ -776,6 +772,7 @@ export function useConversationState({
     renderMessageAttachments,
     renderMessageActions,
     restore,
+    renderTurnDiff,
     renderTurnOutputs,
     windowHistory,
     committedOpenTurns,
@@ -813,7 +810,6 @@ export function useConversationState({
     restoreRows,
     setRestoreRows,
     setWindowPosition,
-    latestReply,
     messageNavigation,
     plainHistoryFacts,
     activeTurnId,

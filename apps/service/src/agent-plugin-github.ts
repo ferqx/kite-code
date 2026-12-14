@@ -15,11 +15,6 @@ import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import { createGunzip } from 'node:zlib';
 import {
-  marketplaceGitProxyEnv,
-  marketplaceGitRef,
-  normalizeMarketplaceRepository,
-} from './agent-marketplace-git';
-import {
   type AgentPluginFiles,
   assertAgentPluginFilePath,
   diskPluginFiles,
@@ -341,14 +336,14 @@ type StagedGitPlugin = {
 };
 
 /** Clone the exact Git commit without checkout filters or submodules. */
-async function stageGitClone(
-  source: string,
-  url: string,
-  archiveRoot: string,
+async function stageGithubClone(
+  repository: string,
   ref: string | undefined,
   options: PluginAcquisition,
-  proxyEnv?: ReturnType<typeof marketplaceGitProxyEnv>,
 ): Promise<StagedGitPlugin> {
+  const source = parseGithubSource(repository);
+  const url = `https://github.com/${source}.git`;
+  const archiveRoot = source.slice(source.indexOf('/') + 1);
   const refValue = ref?.trim();
   if (refValue) checkRef(refValue);
   const { signal } = options;
@@ -381,7 +376,6 @@ async function stageGitClone(
           maxBuffer: 64 * 1024,
           windowsHide: true,
           env: {
-            ...proxyEnv,
             PATH: process.env.PATH ?? '/usr/bin:/bin',
             SystemRoot: process.env.SystemRoot,
             TEMP: process.env.TEMP,
@@ -465,23 +459,6 @@ async function stageGitClone(
   }
 }
 
-function stageGithubClone(
-  repository: string,
-  ref: string | undefined,
-  options: PluginAcquisition,
-  proxyEnv?: ReturnType<typeof marketplaceGitProxyEnv>,
-) {
-  const source = parseGithubSource(repository);
-  return stageGitClone(
-    source,
-    `https://github.com/${source}.git`,
-    source.slice(source.indexOf('/') + 1),
-    ref,
-    options,
-    proxyEnv,
-  );
-}
-
 export async function stageGithubPlugin(
   repository: string,
   ref: string | undefined,
@@ -550,25 +527,6 @@ export async function stageGithubPlugin(
     await dispose().catch(() => {});
     throw error;
   }
-}
-
-/** Stage a catalogue distribution at the same pinned identity used by its index adapter. */
-export async function stageMarketplaceGitPlugin(
-  repository: string,
-  ref: string | undefined,
-  options: PluginAcquisition,
-): Promise<StagedGitPlugin> {
-  const source = normalizeMarketplaceRepository(repository);
-  const revision = ref === undefined ? undefined : marketplaceGitRef(ref);
-  const proxyEnv = marketplaceGitProxyEnv();
-  if (new URL(source).hostname === 'github.com') {
-    // An archive fallback can use a different network route from the configured Git proxy.
-    const stage = proxyEnv.https_proxy
-      ? await stageGithubClone(source, revision, options, proxyEnv)
-      : await stageGithubPlugin(source, revision, options);
-    return { ...stage, source };
-  }
-  return stageGitClone(source, source, 'marketplace', revision, options, proxyEnv);
 }
 
 async function openStagedPlugin(
@@ -767,7 +725,7 @@ export async function acquireGithubSkillDirectory(
     for (const entry of await tree(sha)) {
       const path = relative + entry.path;
       if (!registerSkillSnapshotPath(paths, path, entry.type !== 'tree')) return githubSkillError();
-      if (entry.mode === '040000') await scan(entry.sha, path + '/', depth + 1);
+      if (entry.mode === '040000') await scan(entry.sha, `${path}/`, depth + 1);
       else {
         if (entry.mode !== '100644' && entry.mode !== '100755') return githubSkillError();
         const expectedSize = entry.size!;
@@ -803,7 +761,7 @@ export async function acquireGithubSkillDirectory(
       gitObjectSha('blob', bytes) !== entry.sha
     )
       return githubSkillError();
-    files.set(directory ? directory + '/' + entry.path : entry.path, bytes);
+    files.set(directory ? `${directory}/${entry.path}` : entry.path, bytes);
   }
   signal.throwIfAborted();
   return { source, revision, files };

@@ -29,6 +29,7 @@ async function fixture(withPlugin = false) {
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'owned' });
   privateDirectory(profile.profilePath);
   const wire: string[] = [];
+  let browserLaunches = 0;
   let credentialReads = 0,
     posts = 0,
     gets = 0,
@@ -38,6 +39,27 @@ async function fixture(withPlugin = false) {
     hostname: '127.0.0.1',
     port: 0,
     async fetch(request) {
+      const { origin, pathname } = new URL(request.url);
+      if (pathname.startsWith('/.well-known/oauth-protected-resource')) {
+        return Response.json({ resource: `${origin}/oauth-mcp`, authorization_servers: [origin] });
+      }
+      if (pathname.startsWith('/.well-known/')) {
+        return Response.json({
+          issuer: origin,
+          authorization_endpoint: 'https://login.example.test/authorize',
+          token_endpoint: `${origin}/token`,
+          registration_endpoint: `${origin}/register`,
+          response_types_supported: ['code'],
+          grant_types_supported: ['authorization_code'],
+          token_endpoint_auth_methods_supported: ['none'],
+          code_challenge_methods_supported: ['S256'],
+        });
+      }
+      if (pathname === '/register')
+        return Response.json({
+          client_id: 'owned-launcher',
+          ...((await request.json()) as object),
+        });
       if (request.method !== 'POST') return new Response(null, { status: 405 });
       const rpc = (await request.json()) as { method: string; id?: number; params?: unknown };
       if (rpc.id === undefined) return new Response(null, { status: 202 });
@@ -136,7 +158,17 @@ async function fixture(withPlugin = false) {
         return backend.resolve(id);
       },
     },
-    mcpSources: { http: { allowLoopbackForTests: true } },
+    mcpSources: {
+      http: { allowLoopbackForTests: true },
+      oauth: {
+        network: { allowLoopbackForTests: true },
+        async openBrowser(url) {
+          browserLaunches++;
+          expect(url.origin).toBe('https://login.example.test');
+          throw Error('fixture-external-browser-unavailable');
+        },
+      },
+    },
     permissions: {
       async authorize(request) {
         authorizations.push(`${request.kind}:${request.definitionId}`);
@@ -299,6 +331,9 @@ async function fixture(withPlugin = false) {
     config,
     remote,
     wire,
+    get browserLaunches() {
+      return browserLaunches;
+    },
     authorizations,
     get credentialReads() {
       return credentialReads;
@@ -426,6 +461,14 @@ test('Native Main preserves verified authentication and runtime connection failu
       fact: { phase: 'failed' },
     });
     expect((await f.manager.lookup(connected.commandId)).error).toBe('mcp_oauth_login_required');
+    expect(f.wire).toEqual(['initialize']);
+    expect(f.browserLaunches).toBe(0);
+    const login = await operate(f, { kind: 'login', serverId: source.id });
+    expect(login).toMatchObject({ phase: 'failed', error: 'mcp_oauth_browser_unavailable' });
+    expect(f.browserLaunches).toBe(1);
+    expect(JSON.stringify(login)).not.toContain('login.example.test');
+    expect((await f.manager.lookup(login.commandId)).error).toBe('mcp_oauth_browser_unavailable');
+    expect(f.browserLaunches).toBe(1);
     expect(f.wire).toEqual(['initialize']);
 
     await operate(f, {

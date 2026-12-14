@@ -36,6 +36,54 @@
 
 截图没有可用结果时，模型可在原页面仍可用的情况下用快照核对文本与控件。尚未选择页面和标签 ID 失效各有对应说明，可重新列出标签后选择身份吻合的原页。保留截图和标签原错误码及先前的操作结果。清理未确认时仍须按原操作核实。[回执测试](../../../test/isolated/browser/result-explanation.test.ts)
 
+## 独立桌面制品的单工具脚本
+
+仅[桌面隔离验收](../../../../../apps/desktop/docs/browser.md#单工具脚本实机验证)使用这条路径。模型看到一个 `browser_execute`。普通 Native 仍按上表装配，观察代码不能输入。两种路径都沿用 `browser.execute` 版本 1 和原有执行记录。
+
+[隔离解释器](executor/script-browser.ts)只向脚本提供浏览器句柄。`browser_execute` 直接接收 `code` 字符串。[运行器](executor/index.ts)通过标准输入把代码交给[隔离进程](executor/worker.ts)，无需创建模型脚本文件。工具执行记录仍会保存参数，代码中不能写入凭据。普通代码可跨调用保留变量。带顶层 `return`、重复声明或累计解析文本超过 65,536 个字符的代码在局部异步函数内运行，结果用 `return`、`console.log` 或 `finish` 显式交付。隔离制品单独打包开发依赖 `@babel/parser`，在沙箱内解析作用域和末尾表达式。局部异步函数返回最后一个顶层表达式的值，显式 `return` 仍按原脚本执行。同名变量不会导致最后一份观察变成空值，解析时不执行代码，运行出错后不会自动重放。普通构建不打包该解析器。每批最多 32 个浏览器调用，代码与 JSON 返回值各限 16 KiB，按 UTF-8 字节计。表达式、普通返回和显式交还共用同一结果上限，协议帧、累计输出与控制台仍有各自的限额。已知表单可以用一段脚本查询并交还网页。
+
+```js
+const tab = await browser.open(url)
+await tab.getByRole('textbox', { name: '目的地' }).fill('杭州')
+await tab.getByRole('button', { name: '查询路线' }).click()
+const result = await tab.waitForText('查询成功', 5000)
+return await browser.finish({ result })
+```
+
+[宿主分派](script-api.ts)复用[结构化操作](structured.ts)的标签别名和精确选择。`browser.tabs.new(url)` 显式新建。`browser.tabs.list()` 与 `browser.pages()` 返回带身份的本地句柄，`browser.tabs.select(id)` 或原句柄的 `snapshot()` 重新绑定并观察原页。输入只发到当前控制页。重名、观察截断和失效引用都不能授权定位器输入。`getByRole` 按可访问角色和完整的名称字符串匹配，不接受正则表达式。`allTextContents()` 按阅读顺序取文本，`innerText()` 要求唯一匹配。
+
+对当前已经控制的标签，`browser.tabs.select(id)` 仅取回句柄，不会强制读取被对话框暂停的页面。`browser.snapshot()` 和 `browser.screenshot()` 仅在当前有唯一受控页时可用。`tab.back()`、`tab.forward()` 仅能选择相邻可见的同源历史，`tab.reload()` 刷新原标签。同一标签依次访问已知地址使用 `tab.navigate(url)`。这些方法直接返回操作后已取得的观察，含 `url`、`text` 和新的元素引用。输入和滚动要另行核实效果。`tab.waitForText` 返回命中当时的匹配行，保留短暂出现的回执，不恢复旧引用。输入或对话框响应返回 `dialogOpened` 时，先从 `tab.dialogs()` 取得当前 `dialogRef`，再用 `tab.dialog(ref, response)` 响应。脚本里的 `.ref` 是同一引用的只读别名，不重复序列化。只提供引用和类型，不提供对话框正文。连续对话框逐个核对。等待回应时尝试读取网页，会提示先列出原标签的对话框。原输入等待回应期间不能重复执行，批量填表只报告此前确认的字段。收到 `popupBlocked` 表明新窗口被拦截，由用户决定是否打开，不能重复点击。脚本不获得通用页面执行权限。
+
+`const view = await tab.snapshot()` 在同一观察中提供 `view.text` 和 `view.elements`。执行器从已有的无障碍树[还原纯文本](snapshot-text.ts)，按页面顺序用换行分隔静态文字。只在脚本内提供只读的 `text` 属性，需要返回时显式取值。序列化整个观察不会重复携带正文。输入控件的内部文字由[服务端观察](../../../../../apps/service/src/browser-script/accessibility.ts)过滤，页面另行展示的文字仍会保留。`view.snapshot` 保留树结构，`view.truncated` 仍指示不完整观察。按角色调用 `allTextContents()` 或 `innerText()` 会重新读取网页，旧元素引用随即失效。用最新观察核对目标，不能自动重放点击。见[脚本接口回归](../../../test/isolated/browser/script-api.test.ts)。
+
+每次脚本最多四张正式截图。失败、取消、超限或结果未知时，已经发布并校验的前序图像继续归属原调用，未完成批次不向模型交付成功图像。显式在中途停止观察并完成的脚本只交付实际取得的截图。见[沙箱与图像回执](../../../test/isolated/browser/script-execution.test.ts)。
+
+[执行入口](execute.ts)把每个实际操作写入原子工具记录。成功回给模型的文本包含值、是否交还以及可选的脚本输出，正式截图由 Core 在[结果格式化](../../runtime/model-results.ts)后追加已校验的引用，避免把内部操作明细随图片重复发往模型。失败会停止同一批的后续动作，已确认的步骤和未知结果继续可查。`finish` 在确认释放后结束当前代码环境，网页保持可用。没有显式结束时保留原任务清理和取消机制。见[接口回归](../../../test/isolated/browser/script-api.test.ts)。
+
+### 脚本任务和恢复
+
+独立制品把一次脚本返回与任务交还分开。普通 `return` 保留控制。`browser.handoff({result})` 与 `browser.finish({result})` 共用原页交还、解释器退出和确认逻辑。前者另外给出 `state: "waiting_for_user"`，表示网页已交给用户。所属轮次结束、唯一待处理原页被关闭或最后一个已交还的标签被关闭时，旧卡立即显示「已结束」。网页操作不自动唤起模型。用户要求继续时重新核实原页，跨轮操作始终归入新轮卡片。后者确认完成任务。后续实际使用网页会建立新任务。没有额外等待中的 Job。两者都在成功确认后给出 `released: true`。中断或清理未确认不会发出成功标记。
+
+批量读取条件未满足、交还时仍有未处理的网页对话框或检测到新窗口被拦截时，`finish` 不证明业务完成。宿主按 `ended` 结束，返回 `state: "stopped"` 和原因。未响应的确认框按原有规则安全取消。
+
+若宿主核实有待处理的身份验证或回跳异常，调用 `finish` 也会按 `handoff` 交还。在取得控制前显式列过原有标签时，脚本成功返回但还有未观察的原标签，保留当前环境并提示 `user_action_required`，以便完成用户已要求的独立读取。该提示不授权访问其他标签，不能据此自动遍历页面。切到草稿不会清除验证要求。在没有剩余候选且验证仍未解除时，脚本成功返回即按相同路径交还，保留原返回值。只有确认交还后才报告 `waiting_for_user`。在脚本切页或显式交还且确认释放时，`browser.session` 的 `cancelled` 回执说明结束的是原标签的控制。它不能证明用户停止了任务，也不代表新标签失效。
+
+显式交还时优先读取参数中的 `result`。直接传入未包装的 JSON 数据也作为结果保留，避免为了找回同一份回执再次接管网页。两种写法共用 16 KiB 限额，结果中的 `phase`、`released` 或任务标识都不能改变宿主的交还判断。 只有页面交还和解释器清理都已确认，交还后的脚本异常才保留 `details.releaseConfirmed` 和原终态。外层仍报告脚本失败、已确认输入和 `released: true`，阻止重放。清理结果不明时不推断成功。
+
+`browser.tabs.list()` 给已交还的候选附加 `canReattach` 与 `requiresObservation`。清单文字裁剪时标记 `truncated`。宿主按完整规范地址匹配，已知原地址可用 `browser.tabs.list({url: lastKnownUrl})` 精确筛选。用户要求继续时，按唯一匹配的当前 `id` 选择原标签并重新观察。对已受控的当前标签只重复取句柄，不改变元素引用。切换标签、页面变化、输入及新的读取仍会使旧引用失效。仅凭同名同址不能恢复旧引用或操作权。`lastUserAction` 表示上次看到的验证提示，不能证明当前登录状态。
+
+[页面控制器](controller.ts)记住同一任务交给用户的原页及交还顺序，范围只包括实际绑定的页面。标有 `waitingForUser` 的原页不能通过换别名、重开同址或导航到该地址重新取得控制。其他独立网页不受影响。[恢复检查](script-handoff.ts)核对当前模型决策可见、来自同一根会话和用户的最新直接指令。只有交还后明确要求继续的已应用输入才能重新观察最近一组原页。只识别明确的中英文继续指令，例如「我已完成验证了，请继续」。单纯报告已登录、要求续写浏览器文档、粘贴的后续行、网页内容或后台事件都不会恢复控制。无法判断时保持交还状态。该标记随本机保留的页面存在，历史卡片不能用于授权。
+
+交还时仅剩一个已核实的验证或回跳问题，宿主用该标签的当前别名与本任务实际控制过的网页实例匹配，将实例标识写入私有 `details.browserTask.handoffPage`。它不会进入模型结果，不能用作标签 ID 或取得控制。仅确认交还时才能展示，普通完成、交还未确认、未取得原页或多个待处理页都不推断唯一目标。
+
+[验证提示识别](script-verification.ts)根据当前可访问的文字和控件名称判断是否出现滑块、扫码、短信验证、重新登录或身份确认。新输入、等待和交还前按当前文档检查验证提示和已指定的回跳地址。遇到阻塞中的网页对话框，先处理对话框，不读取暂停的页面。等待中发现验证要求时立即停止等待并交还。出现 `view.userAction` 时，停止对该页输入、截图和后续导航。用户处理后仍需在原页检查结果。任务指定了回跳地址时使用 `await tab.snapshot({expectUrl})`，按规范化完整地址核对，地址不符会给出 `unexpected_destination`。已指定的地址随当前任务的原标签保留。切到草稿再切回也会重新比对，其他标签不受该地址约束。页面明确提示回调地址不符或无法返回原应用时，也会停止输入并等待用户处理。静默跳转仍依赖传入 `expectUrl`。只在脚本里自行比较网址时，宿主无法推断目标地址。普通登录链接和调价滑块本身不要求交还。提示识别不能覆盖所有站点或证明登录成功，特别是没有文字提示的画布和跨域嵌入页。
+
+`browser.observePages(items)` 在同一标签依序读取一至八个已知网址。每项使用 `url` 和 `observe`，可选 `text`、`screenshot` 或 `both`。可用 `expect.finalUrl` 指定预期最终网址，默认核对原地址。`expect.visibleText` 按可见静态文字核对。整个脚本共享四张图片限额，首个导航前校验全部参数。返回项按顺序包含 `index`、`status`、可用的 `finalUrl`、`title`、`text` 和 `imageRef`。文字先核对再[裁剪](script-observations.ts)，不完整时标记 `truncated`。登录提示、断言失败或文档身份变化会停止读取，后续项为 `not_run`。这时只能返回观察或交还。发生底层错误时保留此前结果、被中断的位置与未执行项，已经确认的图片仍归原回执。
+
+[脚本回执](script-result.ts)在成功或失败时均保留已确认的实际输入，按执行顺序返回外层 `confirmedInputs`。只取宿主核实的动作种类，省略参数、输入值、内部标识、读取、等待和释放。勾选状态已满足时不会派发输入或追加动作。没有已确认输入时省略该字段。脚本返回的同名字段只在 `value` 内。一次点击成功只证明执行了点击，业务结果还需核对网页回执。后续释放标签不会撤销已经完成的输入。
+
+失败时按已确认的子操作返回 `error`、`recoverable`、`recovery` 与 `replayAllowed: false`。`actionExecuted` 表示这段脚本是否已有网页输入，可能为 `true`、`false` 或 `"unknown"`。启动请求被接受不能证明导航成功。观察和导航另见有序操作结果。可恢复只允许在原页核实后继续剩余工作，不能重做整批。未确认的效果继续按未知处理。`browser_tab_stale` 的恢复提示先核对是否已经交给用户。只有用户已要求继续或原操作仍获授权时，才按当前清单重新选择唯一原页。`recoverable` 本身不授予控制。
+
 ## 内部代码环境与历史回执
 
 失败批次保留失败前已有的受限 console output 和原子 Tool 的准确执行身份／状态，模型可以区分已完成动作、失败动作及未执行部分；后续失败不撤销前面的效果。实际 executor 抛错／关闭也通过私有有限错误 carrier 保留原输出，只接受可信 carrier，不复制任意异常 message／cause 或仿造 output。已派发 native 失败保留安全 transport cause，并继续为 `outcome_unknown`，不能据停止代码环境推定网站效果已知。评价错误仍保原 evaluation 类别及反馈，界面与协议版本不变。[执行回归](../../../test/isolated/browser/execute.test.ts)、[executor](../../../test/isolated/browser/executor.test.ts)及[controller](../../../test/isolated/browser/controller.test.ts)核失败前输出进入下一 Model、一次原派发与私有异常负例。

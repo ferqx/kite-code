@@ -41,10 +41,10 @@ function Settings({
       state={state}
       retentionKey={port}
       onClose={() => port.action(instanceId, { type: 'close' })}
+      onUsePlugin={(scope) => port.action(instanceId, { type: 'use-plugin', scope })}
       onReturnToSession={(scope) =>
         port.action(instanceId, { type: 'return-to-plugin-session', scope })
       }
-      onBrowsePlugins={() => port.action(instanceId, { type: 'browse-plugins' })}
       onEditorChange={(editor) => port.action(instanceId, { type: 'editor', editor })}
       onThemeChange={(theme) => port.action(instanceId, { type: 'theme', theme })}
       onSaved={() => port.action(instanceId, { type: 'saved' })}

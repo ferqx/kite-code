@@ -11,6 +11,7 @@ import {
   managedServer,
   mcpFacts,
   plugin,
+  pluginActions,
   press,
   remotePlugin,
   repo,
@@ -19,20 +20,20 @@ import {
 } from './fixture';
 
 export function registerRegistryTests() {
-  test('Plugins settings confirms a GitHub install and presents its Profile-wide components', () =>
-    settingsFixture(async ({ render, send, button, menu, type, doc }) => {
+  test('The plugin page confirms a GitHub install and presents its Profile-wide components', () =>
+    settingsFixture(async ({ render, back, backLink, send, button, menu, type, doc }) => {
       await render('workspace-a');
       expect(button('MCP')).toBeUndefined();
-      expect(button('技能')).toBeUndefined();
+      expect(button('技能')).toBeDefined();
       await press(button('插件'));
       expect(settingsTab(doc, '插件').getAttribute('aria-selected')).toBe('true');
       expect(
         [...doc.querySelectorAll('[aria-label="插件分类"] button')].map(
           (entry) => entry.textContent,
         ),
-      ).toEqual(['插件', 'MCP', '技能']);
+      ).toEqual(['插件', '技能']);
       await menu('从 GitHub 添加插件');
-      const editor = doc.querySelector('.settings-editor-panel')!;
+      const editor = doc.querySelector('.plugin-page-editor')!;
       expect(editor.querySelector('form')).not.toBeNull();
       expect(editor.querySelector('h2')?.textContent).toBe('从 GitHub 添加插件');
       const repoInput = editor.querySelector<HTMLInputElement>('input[placeholder="组织/仓库"]')!;
@@ -86,19 +87,25 @@ export function registerRegistryTests() {
       const mcp = () => button('管理 fixture（来自 modern-web-guidance）');
       await press(button('技能'));
       expect(skill()).toBeDefined();
-      await press(skill());
+      const skillCard = skill();
+      await press(skillCard);
+      expect(doc.querySelector('[role="dialog"]')).toBeNull();
+      expect(doc.activeElement).toBe(editor.querySelector('h2'));
       expect(editor.textContent).toContain('modern-web-guidance');
+      expect(backLink()?.label).toBe('返回技能');
+      await back();
+      expect(doc.activeElement).toBe(skillCard);
       expect(send.some(({ method }) => method === 'settings.plugins.mcp.read')).toBe(false);
-      await press(button('MCP'));
+      await press(settingsTab(doc, '插件'));
       expect(mcp()?.textContent).toContain('来源：modern-web-guidance');
       await press(settingsTab(doc, '插件'));
-      const row = button('管理插件 modern-web-guidance');
+      const row = button('查看 modern-web-guidance 详情');
       expect(row.querySelector('strong')?.textContent).toBe('modern-web-guidance');
       await press(row);
       expect(editor.querySelector('h2')?.textContent).toBe('modern-web-guidance');
       expect(doc.activeElement).toBe(editor.querySelector('h2'));
       expect(editor.querySelector('[role="switch"]')).toBeNull();
-      await press(button('移除插件', editor));
+      await pluginActions(doc, '移除插件');
       expect(send.at(-1)).toMatchObject({
         method: 'settings.plugins.remove',
         pluginId: 'package',
@@ -107,11 +114,11 @@ export function registerRegistryTests() {
       expect(editor.childElementCount).toBe(0);
       expect(doc.querySelector('[aria-label="已安装插件"]')).toBeNull();
       expect(doc.querySelector('.plugin-market-picks')).toBeNull();
-      await press(button('MCP'));
+      await press(settingsTab(doc, '插件'));
       expect(mcp()).toBeUndefined();
       await press(button('技能'));
       expect(skill()).toBeUndefined();
-      await menu('添加自定义技能');
+      await press(button('添加技能'));
       expect(send.find(({ method }) => method === 'settings.plugins.skill.register')).toMatchObject(
         {
           generation: 1,
@@ -137,15 +144,15 @@ export function registerRegistryTests() {
         await act(async () => {
           delayed.resolve({ kind: 'settings.plugins.inspection', inspection });
         });
-        expect(doc.querySelector('.settings-editor-panel')?.childElementCount).toBe(0);
-        expect(button('添加插件')).toBeUndefined();
+        expect(doc.querySelector('.plugin-page-editor')?.childElementCount).toBe(0);
+        expect(doc.querySelector('.plugin-page-editor form')).toBeNull();
         expect(send.some(({ method }) => method === 'settings.plugins.install')).toBe(false);
-        expect(send.at(-1)).toMatchObject({
+        expect(send.filter((r) => r.method === 'settings.plugins.list').at(-1)).toMatchObject({
           method: 'settings.plugins.list',
           workspaceId: 'workspace-b',
         });
         await render('workspace-a');
-        expect(doc.querySelector('.settings-editor-panel')?.childElementCount).toBe(0);
+        expect(doc.querySelector('.plugin-page-editor')?.childElementCount).toBe(0);
         expect(send.filter(({ method }) => method === 'settings.plugins.inspect')).toHaveLength(1);
       },
       (input) =>
@@ -158,16 +165,13 @@ export function registerRegistryTests() {
       Promise.withResolvers<Awaited<ReturnType<NativeSettingsRequestPort['request']>>>();
     let inspecting = 0;
     await settingsFixture(
-      async ({ render, send, button, menu, type, doc }) => {
+      async ({ render, back, send, button, menu, type, doc }) => {
         await render();
         await press(button('插件'));
         await menu('从 GitHub 添加插件');
         await type(repo);
         await press(button('检查仓库'));
-        const back = doc.querySelector<HTMLButtonElement>(
-          '.native-settings-topbar [data-back-to="list"]',
-        )!;
-        await press(back);
+        await back();
         expect(send.at(-1)).toMatchObject({
           method: 'settings.plugins.close',
           generation: 1,
@@ -176,20 +180,23 @@ export function registerRegistryTests() {
         await act(async () => {
           delayed.resolve({ kind: 'settings.plugins.inspection', inspection });
         });
-        expect(button('添加插件')).toBeUndefined();
+        expect(doc.querySelector('.plugin-page-editor form')).toBeNull();
         await menu('从 GitHub 添加插件');
         await type(repo);
         await press(button('检查仓库'));
-        expectInstallScope(button('添加插件'), '添加到所有工作区');
-        await press(button('添加插件'));
+        expectInstallScope(
+          button('添加插件', doc.querySelector('.plugin-page-editor')!),
+          '添加到所有工作区',
+        );
+        await press(button('添加插件', doc.querySelector('.plugin-page-editor')!));
         expect(send.at(-1)).toMatchObject({
           method: 'settings.plugins.install',
           workspaceId: undefined,
         });
-        await press(button('管理插件 modern-web-guidance'));
-        expect(doc.querySelector('.settings-editor-panel [role="switch"]')).toBeNull();
+        await press(button('管理 modern-web-guidance'));
+        expect(doc.querySelector('.plugin-page-editor [role="switch"]')).toBeNull();
         await render('workspace-b');
-        expect(button('管理插件 modern-web-guidance')).toBeDefined();
+        expect(button('管理 modern-web-guidance')).toBeDefined();
       },
       (input) =>
         input.method === 'settings.plugins.inspect' && ++inspecting === 1
@@ -198,12 +205,15 @@ export function registerRegistryTests() {
     );
   });
 
-  test('adding MCP from skills opens only the MCP form and preserves its Profile-scoped draft', () =>
+  test('only the plugin tab offers custom MCP and preserves its Profile-scoped draft', () =>
     settingsFixture(
       async ({ render, button, menu, doc, send }) => {
         await render('workspace-a');
         await press(button('插件'));
         await press(settingsTab(doc, '技能'));
+        expect(button('添加插件')).toBeUndefined();
+        expect(button('添加技能')).toBeDefined();
+        await press(settingsTab(doc, '插件'));
         await menu('添加自定义 MCP');
         expect(send.filter(({ method }) => method === 'settings.plugins.skill.register')).toEqual(
           [],
@@ -223,7 +233,7 @@ export function registerRegistryTests() {
         expect(doc.querySelector('input[aria-label="Name"]')).toBe(name);
         expect(name.value).toBe('test-mcp');
         expect(send.filter(({ method }) => method === 'settings.userMcp.read')).toHaveLength(reads);
-        expect(button('MCP').getAttribute('aria-selected')).toBe('true');
+        expect(settingsTab(doc, '插件').getAttribute('aria-selected')).toBe('true');
       },
       async (input) =>
         input.method === 'settings.userMcp.read'
@@ -257,9 +267,9 @@ export function registerRegistryTests() {
       async ({ render, send, button, doc }) => {
         await render('workspace-a', 'session-a');
         await press(button('插件'));
-        await press(button('管理插件 modern-web-guidance'));
+        await press(button('管理 modern-web-guidance'));
         expect(button('恢复上一版本')).toBeUndefined();
-        expect(button('回退版本')).toBeDefined();
+        expect(await pluginActions(doc)).toContain('回退版本');
         await press(button('连接 MCP'));
         expect(doc.body.textContent).toContain('该服务地址不符合网络访问要求');
         expect(send.filter(({ method }) => method === 'settings.plugins.rollback')).toHaveLength(0);
@@ -324,7 +334,7 @@ export function registerRegistryTests() {
         await render('workspace-a', 'session-a');
         await press(button('插件'));
         await menu('从 GitHub 添加插件');
-        const editor = doc.querySelector('.settings-editor-panel')!;
+        const editor = doc.querySelector('.plugin-page-editor')!;
         await type(repo);
         await press(button('检查仓库', editor));
         expect(editor.textContent).toContain('添加后可在插件详情连接 MCP');
@@ -356,10 +366,10 @@ export function registerRegistryTests() {
     const later = Promise.withResolvers<NativeResult>();
     let workspaceVisits = 0;
     await settingsFixture(
-      async ({ render, send, button }) => {
+      async ({ render, send, button, doc }) => {
         await render('workspace-a');
         await press(button('插件'));
-        await press(button('MCP'));
+        await press(settingsTab(doc, '插件'));
         const mcp = () => button('管理 Docs（来自 modern-web-guidance）');
         const skill = () => button('查看 chrome-extensions 详情，来源：modern-web-guidance');
         expect(mcp()).toBeDefined();
@@ -380,7 +390,7 @@ export function registerRegistryTests() {
           }),
         );
         expect(skill()).toBeDefined();
-        await press(button('MCP'));
+        await press(settingsTab(doc, '插件'));
         expect(mcp()).toBeDefined();
         expect(send.filter(({ method }) => method === 'settings.plugins.list')).toHaveLength(3);
         expect(send.some(({ method }) => method.startsWith('settings.plugins.mcp.'))).toBe(false);
@@ -400,7 +410,7 @@ export function registerRegistryTests() {
       async ({ render, send, button, doc, closes }) => {
         await render('workspace-a');
         await press(button('插件'));
-        await press(button('MCP'));
+        await press(settingsTab(doc, '插件'));
         await press(button('管理 Docs（来自 modern-web-guidance）'));
         expect(doc.body.textContent).toContain('打开一条会话后，即可连接外部服务。');
         expect(send.some(({ method }) => method.startsWith('settings.plugins.mcp.'))).toBe(false);
@@ -450,7 +460,7 @@ export function registerRegistryTests() {
       async ({ render, send, button, doc }) => {
         await render('workspace-a', 'session-a');
         await press(button('插件'));
-        await press(button('MCP'));
+        await press(settingsTab(doc, '插件'));
         await press(button('管理 Docs（来自 modern-web-guidance）'));
         const input = doc.querySelector<HTMLInputElement>(
           '.plugin-settings-mcp-controls input[type="password"]',
@@ -541,7 +551,7 @@ export function registerRegistryTests() {
       async ({ render, send, button, doc }) => {
         await render('workspace-a', 'session-a');
         await press(button('插件'));
-        await press(button('MCP'));
+        await press(settingsTab(doc, '插件'));
         await press(button('管理 Docs（来自 modern-web-guidance）'));
         const fields = () => [
           ...doc.querySelectorAll<HTMLInputElement>('fieldset input[type="password"]'),
@@ -655,7 +665,7 @@ export function registerRegistryTests() {
       async ({ render, send, button, doc }) => {
         await render('workspace-a', 'registry-session');
         await press(button('插件'));
-        await press(button('MCP'));
+        await press(settingsTab(doc, '插件'));
         await press(button('管理 Docs（来自 modern-web-guidance）'));
         const fields = () =>
           doc.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[name^="argument-"]');
@@ -774,7 +784,7 @@ export function registerRegistryTests() {
       async ({ render, send, button, doc }) => {
         await render('workspace-a', 'session-a');
         await press(button('插件'));
-        await press(button('MCP'));
+        await press(settingsTab(doc, '插件'));
         await press(button('管理 Docs（来自 modern-web-guidance）'));
         const field = (name: string) =>
           doc.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
@@ -900,7 +910,7 @@ export function registerRegistryTests() {
         const confirmations = () => doc.querySelector('form[aria-label="确认准备 Python"]')!;
         await render('workspace-a', 'registry-session');
         await press(button('插件'));
-        await press(button('MCP'));
+        await press(settingsTab(doc, '插件'));
         await press(button('管理 Docs（来自 modern-web-guidance）'));
         expect(button('连接 MCP')).toBeUndefined();
         expect(operations()).toHaveLength(0);
@@ -978,7 +988,7 @@ export function registerRegistryTests() {
       async ({ render, send, button, doc }) => {
         await render('workspace-a', 'registry-session');
         await press(button('插件'));
-        await press(button('MCP'));
+        await press(settingsTab(doc, '插件'));
         await press(button('管理 Docs（来自 modern-web-guidance）'));
         await press(button('取消准备 Python'));
         expect(doc.body.textContent).toContain('尚未确认 Python 准备结果');
@@ -1020,7 +1030,7 @@ export function registerRegistryTests() {
       async ({ render, send, button, doc, closes }) => {
         await render('workspace-a');
         await press(button('插件'));
-        await press(button('MCP'));
+        await press(settingsTab(doc, '插件'));
         await press(button('管理 Docs（来自 modern-web-guidance）'));
         expect(doc.body.textContent).toContain('打开一条会话后，即可连接本地 STDIO 服务。');
         await render('workspace-a', 'pending-approval');

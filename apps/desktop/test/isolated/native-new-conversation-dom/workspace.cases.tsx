@@ -112,6 +112,9 @@ export function registerWorkspaceTests() {
         entries: [
           { kind: 'skill', id: 'office.xlsx', name: 'xlsx', source: 'builtin' },
           { kind: 'skill', id: 'user-review', name: 'review', source: 'user' },
+          ...(!input.workspaceId
+            ? [{ kind: 'plugin' as const, id: 'plugin-global', name: 'Notion' }]
+            : []),
           ...(input.workspaceId
             ? [
                 {
@@ -153,8 +156,12 @@ export function registerWorkspaceTests() {
       fail = false;
       await typeReference('');
       await typeReference('@');
-      await f.until(() => options().length === 2);
-      expect(options().map((option) => option.textContent)).toEqual(['xlsx内置', 'review用户']);
+      await f.until(() => options().length === 3);
+      expect(options().map((option) => option.textContent)).toEqual([
+        'xlsx内置',
+        'review用户',
+        'Notion',
+      ]);
       await act(async () => options()[1]!.click());
       expect(f.host.querySelector('.prompt-editor-ink [data-prompt-mention]')?.textContent).toBe(
         '@review',

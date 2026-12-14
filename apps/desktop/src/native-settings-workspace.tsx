@@ -1,5 +1,4 @@
 import {
-  Button,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -12,10 +11,15 @@ import type { NativeSettingsEditorControl, NativeSettingsRequestPort } from './n
 import { useNativeErrorFeedback } from './native-error-feedback';
 import { NativeGeneralSettings } from './native-general-settings';
 import { NativeToast } from './native-message';
-import { NativePluginsSettings } from './native-plugins-settings';
+import { NativePluginConnectionDialog } from './native-plugin-connections';
+import { NativePluginDirectory } from './native-plugins-settings';
 import { NativeProviderModelSettings } from './native-provider-model-settings';
-import type { NativeSettingsPluginSession, NativeSettingsState } from './native-settings-bridge';
-import { NativeSettingsHeading } from './native-settings-heading';
+import {
+  isNativePluginDialog,
+  type NativeSettingsPluginSession,
+  type NativeSettingsState,
+} from './native-settings-bridge';
+import { NativeSettingsDiscard, NativeSettingsHeading } from './native-settings-heading';
 import { NativeSettingsLayout, type NativeSettingsPage } from './native-settings-layout';
 import type { ThemePreference } from './native-theme';
 import { NativeBoundWebSearchSettings } from './native-web-search-settings';
@@ -62,48 +66,62 @@ function ThemePreview({ theme }: { theme: ThemePreference }) {
   );
 }
 
-export function NativeSettingsWorkspace({
-  bridge,
-  state,
-  onClose,
-  onReturnToSession,
-  onBrowsePlugins,
-  onEditorChange,
-  onThemeChange,
-  onSaved,
-  retentionKey,
-}: {
+type SettingsProps = {
   bridge: NativeSettingsRequestPort;
   state: NativeSettingsState;
   onClose(): void;
   onReturnToSession(scope: NativeSettingsPluginSession): void;
-  onBrowsePlugins?(): void;
   onEditorChange(editor: DesktopEditor): void;
   onThemeChange(theme: ThemePreference): void;
   onSaved(): void;
   retentionKey?: object;
-}) {
-  const [page, setPage] = useState<NativeSettingsPage>(() =>
-    state.pluginRoute ? 'plugins' : 'general',
-  );
-  const route = useRef(state.pluginRoute);
+  onUsePlugin?(scope: NativeSettingsPluginSession): void;
+};
+
+export function NativeSettingsWorkspace(props: SettingsProps) {
+  const { state } = props;
+  const route = state.pluginRoute;
+  const original = useRef(route?.target).current;
+  const dismissed =
+    isNativePluginDialog(original) &&
+    (route?.target.kind !== original.kind || route.target.id !== original.id);
+  const close = props.onClose;
+  useLayoutEffect(() => {
+    if (dismissed) close();
+  }, [dismissed, close]);
+  if (dismissed) return null;
+  if (route && isNativePluginDialog(route.target)) {
+    return (
+      <NativePluginConnectionDialog
+        key={route.target.id}
+        target={route.target}
+        bridge={props.bridge}
+        scope={state}
+        onClose={props.onClose}
+        onUse={props.onUsePlugin}
+        onReturnToSession={props.onReturnToSession}
+      />
+    );
+  }
+  return <SettingsWorkspace {...props} />;
+}
+
+function SettingsWorkspace({
+  bridge,
+  state,
+  onClose,
+  onEditorChange,
+  onThemeChange,
+  onSaved,
+  retentionKey,
+}: SettingsProps) {
+  const [page, setPage] = useState<NativeSettingsPage>('general');
   const [editorHost, setEditorHost] = useState<HTMLDivElement | null>(null);
   const [toastHost, setToastHost] = useState<HTMLDivElement | null>(null);
   const [discard, setDiscard] = useState<(() => void) | null>(null);
   const editorControl = useRef<NativeSettingsEditorControl | null>(null);
-  const discardCancel = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const { generation, storeId, selection } = state;
-  useLayoutEffect(() => {
-    if (
-      route.current &&
-      (!state.pluginRoute ||
-        route.current.generation !== generation ||
-        route.current.storeId !== storeId ||
-        route.current.workspaceId !== state.workspaceId)
-    )
-      route.current = undefined;
-  }, [generation, state.pluginRoute, state.workspaceId, storeId]);
   const feedback = useNativeErrorFeedback(
     JSON.stringify([state.instanceId, generation, storeId, page]),
   );
@@ -148,19 +166,9 @@ export function NativeSettingsWorkspace({
   };
   const closeEditor = () => guard(() => editorControl.current?.close());
   const closeSettings = () => guard(onClose);
-  const returnToSession = () => {
-    const { workspaceId, pluginMcpSessionId: sessionId } = state;
-    if (!storeId || !workspaceId || !sessionId) return;
-    guard(() =>
-      onReturnToSession({ generation, expectedStoreId: storeId, workspaceId, sessionId }),
-    );
-  };
   const changePage = (value: NativeSettingsPage) =>
     guard(() => {
-      // A route switch unmounts the Plugins draft. Do not issue a late close
-      // request that could retire a newer explicit inspection in the same scope.
-      if (page !== 'plugins') editorControl.current?.close();
-      route.current = undefined;
+      editorControl.current?.close();
       setPage(value);
     });
   return (
@@ -269,30 +277,15 @@ export function NativeSettingsWorkspace({
                 </section>
               )
             ) : page === 'plugins' ? (
-              <NativePluginsSettings
+              <NativePluginDirectory
                 key={JSON.stringify([generation, storeId])}
-                panelHost={editorHost}
-                menuHost={toastHost}
-                editorControl={editorControl}
-                onRequestEditorClose={closeEditor}
-                onReturnToSession={returnToSession}
-                onBrowsePlugins={onBrowsePlugins}
-                onNavigate={guard}
-                onWritingChange={setPluginWriting}
                 bridge={bridge}
                 generation={generation}
                 storeId={storeId}
                 workspaceId={state.workspaceId}
                 pluginMcpSessionId={state.pluginMcpSessionId}
-                initialRoute={
-                  route.current &&
-                  route.current.generation === generation &&
-                  route.current.storeId === storeId &&
-                  route.current.workspaceId === state.workspaceId
-                    ? route.current
-                    : undefined
-                }
                 submissions={state.userMcpSubmissions ?? []}
+                onWritingChange={setPluginWriting}
               />
             ) : (
               <NativeProviderModelSettings
@@ -323,40 +316,7 @@ export function NativeSettingsWorkspace({
             message={feedback.message}
             onDismiss={feedback.dismiss}
           />
-          <Dialog
-            open={!!discard}
-            onOpenChange={(open) => {
-              if (!open) setDiscard(null);
-            }}
-          >
-            <DialogContent
-              className="kite-client native-settings-discard"
-              showCloseButton={false}
-              onOpenAutoFocus={(event) => {
-                event.preventDefault();
-                discardCancel.current?.focus();
-              }}
-              onInteractOutside={(event) => event.preventDefault()}
-            >
-              <DialogTitle>放弃未保存的修改？</DialogTitle>
-              <DialogDescription>当前表单的更改还没有保存。</DialogDescription>
-              <div className="native-settings-discard-actions">
-                <Button ref={discardCancel} variant="outline" onClick={() => setDiscard(null)}>
-                  继续编辑
-                </Button>
-                <Button
-                  variant="destructive"
-                  onClick={() => {
-                    const proceed = discard;
-                    setDiscard(null);
-                    proceed?.();
-                  }}
-                >
-                  放弃更改
-                </Button>
-              </div>
-            </DialogContent>
-          </Dialog>
+          <NativeSettingsDiscard discard={discard} onClose={() => setDiscard(null)} />
         </DialogContent>
       </Dialog>
     </ErrorFeedbackContext.Provider>

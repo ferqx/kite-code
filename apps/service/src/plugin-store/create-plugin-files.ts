@@ -11,8 +11,15 @@ import {
   unlinkSync,
 } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { AgentError } from '@kite-ai/agent';
 import { managedPluginMcpServerId } from '@kite-ai/agent/mcp-entry';
+import {
+  isMarketplaceAppEntry,
+  isNewerAppRelease,
+  matchesMarketplaceAppContext,
+  previewAppVersion,
+} from '../agent-marketplace-apps';
 import type { AgentPluginFiles } from '../agent-plugin-files';
 import {
   type AgentPluginMcp,
@@ -162,6 +169,10 @@ export function createPluginFiles(
     return completeVerification(provenanceSteps(entry));
   }
   function marketplaceMcp(entry: RecordEntry): readonly AgentPluginMcp[] {
+    const result = readMarketplaceMcp(entry);
+    return result === 'unsupported' ? [] : result;
+  }
+  function readMarketplaceMcp(entry: RecordEntry): readonly AgentPluginMcp[] | 'unsupported' {
     if (!entry.mcp.length) return [];
     try {
       const digests = provenanceFiles(entry);
@@ -176,8 +187,24 @@ export function createPluginFiles(
       );
       if (entry.packageFormat === 'registry') {
         const registry = registryInspection(context);
-        if (registry.revision !== entry.revision || registry.context.registryUrl !== entry.source)
+        if (
+          registry.revision !== entry.revision ||
+          registry.context.registryUrl !== entry.source ||
+          (isMarketplaceAppEntry(entry.marketplaceEntryId) &&
+            !isDeepStrictEqual(entry.manifest, registry.manifest))
+        )
           return [];
+        if (
+          !previewAppVersion(entry.marketplaceEntryId, registry.revision) &&
+          !matchesMarketplaceAppContext(entry.marketplaceEntryId, registry.context)
+        ) {
+          if (
+            isNewerAppRelease(entry.marketplaceEntryId, registry.context) &&
+            isDeepStrictEqual(entry.mcp, registry.mcp)
+          )
+            return 'unsupported';
+          return [];
+        }
         return registry.mcp.map((component) =>
           component.stdio
             ? {
@@ -225,7 +252,14 @@ export function createPluginFiles(
   }
   function installed(entry: RecordEntry): AgentPluginInstallation {
     const current = project(entry);
-    if (entry.marketplaceEntryId) return { ...current, mcp: marketplaceMcp(entry) };
+    if (entry.marketplaceEntryId) {
+      const version = previewAppVersion(entry.marketplaceEntryId, entry.revision);
+      return {
+        ...current,
+        ...(version && { manifest: { ...current.manifest, version } }),
+        mcp: marketplaceMcp(entry),
+      };
+    }
     const stdio = new Map(installedStdio(entry).map((part) => [part.name, part]));
     return {
       ...current,
@@ -296,7 +330,7 @@ export function createPluginFiles(
     }
   }
 
-  function sourceRevision(entry: RecordEntry, workspaceId: string) {
+  function sourceRevision(entry: RecordEntry, workspaceId?: string) {
     let identity =
       entry.credentialInstance && entry.mcp.some(({ registryCredential }) => registryCredential)
         ? sha256(JSON.stringify([entry.content, entry.credentialInstance]))
@@ -354,7 +388,10 @@ export function createPluginFiles(
         identity = sha256(JSON.stringify([identity, 'invalid-registry-mirror']));
       }
     }
-    return `${entry.revision}:${identity}:${activationFor(entry, workspaceId)}`;
+    const activation =
+      workspaceId === undefined ? entry.activation : activationFor(entry, workspaceId);
+    if (!activation) return fail('plugin_mcp_source_unavailable');
+    return `${entry.revision}:${identity}:${activation}`;
   }
 
   function packageConfigurationTarget(workspaceId: string, pluginId: string, serverId: string) {
@@ -543,6 +580,18 @@ export function createPluginFiles(
         !hasSnapshot(value, retired)
       )
         return { kind: 'damaged' };
+      if (isMarketplaceAppEntry(value.marketplaceEntryId)) {
+        if (
+          value.packageFormat !== 'registry' ||
+          value.skills.length !== 0 ||
+          value.mcp.length !== 1 ||
+          !value.credentialInstance
+        )
+          return { kind: 'damaged' };
+        const components = readMarketplaceMcp(value);
+        if (components === 'unsupported') return { kind: 'unsupported' };
+        if (!isDeepStrictEqual(components, value.mcp)) return { kind: 'damaged' };
+      }
       return { kind: 'ready', entry: value };
     } catch {
       return { kind: 'damaged' };

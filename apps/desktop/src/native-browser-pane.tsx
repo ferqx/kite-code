@@ -1,13 +1,5 @@
 import { type SessionBrowserPageProps, Spinner } from '@kite-ai/ui/desktop';
-import {
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type {
   NativeBrowserBounds,
   NativeBrowserLayout,
@@ -15,6 +7,7 @@ import type {
   NativeBrowserRestoreScope,
   NativeBrowserState,
 } from './native-browser-bridge';
+import { browserInputBlocked } from './native-browser-bridge';
 import { rememberNativeBrowserState } from './native-browser-display-state';
 import { NativeBrowserError } from './native-browser-error';
 import { useNativeBrowserPopup } from './native-browser-menu';
@@ -77,7 +70,7 @@ function requestError(cause: unknown): string | undefined {
   const code = cause instanceof Error ? cause.message : '';
   if (code === 'unsupported_browser_protocol') return errors.unsupported_navigation;
   if (code === 'invalid_browser_address') return '请输入有效的网址或搜索内容。';
-  if (code === 'browser_page_control_required') return 'Agent 正在控制此页，请先明确暂停并接管。';
+  if (code === 'browser_page_control_required') return '网页控制状态尚未确认，暂时无法导航。';
   if (code === 'browser_page_scope_denied') return;
   if (code === 'browser_page_grant_denied' || code === 'browser_session_page_already_bound')
     return '已有页面正在接管或保留控制，请先核对原任务。';
@@ -87,7 +80,7 @@ function requestError(cause: unknown): string | undefined {
 }
 
 function hasPageSurface(state: NativeBrowserState): boolean {
-  // The control menu needs the selected pane before the first document commits.
+  // A selected background tab can still be awaiting its first document.
   return !!state.url || (state.loading && !!state.control?.browserId);
 }
 
@@ -95,8 +88,6 @@ export function NativeBrowserPane({
   id,
   visible,
   onTitleChange,
-  controlTools,
-  annotate,
   initialHint,
   scope,
   draft,
@@ -104,12 +95,6 @@ export function NativeBrowserPane({
   scope?: NativeBrowserRestoreScope;
   draft?: string;
   initialHint?: NativeBrowserState;
-  controlTools?: (state: NativeBrowserState) => ReactNode;
-  annotate?: (
-    state: NativeBrowserState,
-    visible: boolean,
-    toolbarHost: HTMLElement | null,
-  ) => ReactNode;
 }) {
   const host = typeof window === 'undefined' ? undefined : window.kiteNative;
   const scopeKey = JSON.stringify(scope);
@@ -122,19 +107,19 @@ export function NativeBrowserPane({
   if (identity.current.key !== ownerKey || identity.current.host !== host)
     identity.current = { key: ownerKey, host, token: {} };
   const owner = identity.current.token;
-  const blank = (): NativeBrowserState =>
-    initialHint?.id === id
-      ? initialHint
-      : {
-          id,
-          url: '',
-          title: '新标签页',
-          loading: false,
-          canGoBack: false,
-          canGoForward: false,
-        };
-  const [savedState, setState] = useState(() => ({ owner, value: blank() }));
-  const state = savedState.owner === owner ? savedState.value : blank();
+  const [savedState, setState] = useState<{ owner: object; value: NativeBrowserState | null }>();
+  // A state read can return no page while this tab is hidden. The matching
+  // restore inventory still owns its placement until a newer state arrives.
+  const observed = savedState?.owner === owner ? savedState.value : undefined;
+  const reported = observed ?? (initialHint?.id === id ? initialHint : observed);
+  const state: NativeBrowserState = reported ?? {
+    id,
+    url: '',
+    title: '新标签页',
+    loading: false,
+    canGoBack: false,
+    canGoForward: false,
+  };
   const [address, setAddress] = useState(state.url);
   const [addressHistory, setAddressHistory] = useState<readonly string[]>([]);
   const historyRead = useRef(0);
@@ -143,23 +128,22 @@ export function NativeBrowserPane({
   const [issue, setIssue] = useState<string>();
   const [presentationIssue, setPresentationIssue] = useState<string>();
   const [menuIssue, setMenuIssue] = useState<string>();
-  const [notesOpen, setNotesOpen] = useState(false);
-  const [annotationToolbarHost, setAnnotationToolbarHost] = useState<HTMLSpanElement | null>(null);
   const mounted = useRef(false);
   const focused = useRef(false);
   const toolbar = useRef<HTMLDivElement>(null);
   const viewport = useRef<HTMLElement>(null);
   const placement = useRef<{ owner: object; commit(key: string): void } | undefined>(undefined);
-  const annotating = notesOpen && !!annotate && !!state.control?.browserId;
-  const current = useRef({ owner, visible, state, annotating });
-  current.current = { owner, visible, state, annotating };
+  const current = useRef({ owner, visible, state });
+  current.current = { owner, visible, state };
   const stateSequence = useRef(0);
   const apply = useCallback(
     (next: NativeBrowserState | null) => {
-      if (!mounted.current || identity.current.token !== owner || next?.id !== id) return;
+      if (!mounted.current || identity.current.token !== owner || (next && next.id !== id)) return;
       stateSequence.current++;
-      current.current = { ...current.current, state: next };
-      rememberNativeBrowserState(next, presentationScope, draft);
+      if (next) {
+        current.current = { ...current.current, state: next };
+        rememberNativeBrowserState(next, presentationScope, draft);
+      }
       setState({ owner, value: next });
     },
     [id, owner, presentationScope, draft],
@@ -169,8 +153,7 @@ export function NativeBrowserPane({
     if (identity.current.token !== owner) return;
     mounted.current = true;
     // Fast Refresh reexecutes effects even for unchanged dependencies. The
-    // retained owner keeps its editor and notes; a real target/Host change
-    // retires them before the replacement can accept UI actions.
+    // retained owner keeps its address edit until the target or host changes.
     if (previousOwner.current !== owner) {
       previousOwner.current = owner;
       focused.current = false;
@@ -181,7 +164,6 @@ export function NativeBrowserPane({
       setIssue(undefined);
       setPresentationIssue(undefined);
       setMenuIssue(undefined);
-      setNotesOpen(false);
     }
     return () => {
       mounted.current = false;
@@ -201,9 +183,59 @@ export function NativeBrowserPane({
       unwatch?.();
     };
   }, [id, host, draft, apply]);
-  useEffect(() => {
-    onTitleChange(state.title || '新标签页');
-  }, [state.title, onTitleChange]);
+  const { control, title, siteIconPixels, pageToken, url } = state;
+  const sequence = control?.task?.sequence;
+  const readFrame = useMemo(() => {
+    if (state.error || !host?.browserTaskFrame || !presentationScope || !pageToken || !sequence)
+      return;
+    const request = { id, pageToken, sequence, scope: presentationScope };
+    return () => host.browserTaskFrame!(request);
+  }, [host, presentationScope, id, pageToken, sequence, state.error]);
+  useLayoutEffect(() => {
+    if (reported === undefined) return;
+    const task = control?.task;
+    onTitleChange(title || '新标签页', {
+      controlled: control?.phase === 'acquiring' || control?.phase === 'agent',
+      siteIconPixels,
+      task:
+        task &&
+        presentationScope &&
+        control.sessionId === presentationScope.sessionId &&
+        /^https?:\/\//i.test(url)
+          ? {
+              turnId: JSON.stringify([
+                'native-run',
+                presentationScope.storeId,
+                presentationScope.sessionId,
+                task.runId,
+              ]),
+              sequence: task.sequence,
+              pageIdentity: control.incarnation,
+              pageToken,
+              // A paused lease can still resume. Only a confirmed release ends it.
+              control:
+                control.phase === 'unknown'
+                  ? 'unknown'
+                  : control.phase === 'armed' || (control.phase === 'human' && !control.browserId)
+                    ? 'released'
+                    : control.phase === 'human'
+                      ? 'paused'
+                      : 'active',
+              readFrame,
+            }
+          : undefined,
+    });
+  }, [
+    reported,
+    title,
+    control,
+    siteIconPixels,
+    pageToken,
+    url,
+    readFrame,
+    onTitleChange,
+    presentationScope,
+  ]);
   useEffect(() => {
     if (!focused.current && !addressIssue) setAddress(state.url);
   }, [state.url, addressIssue]);
@@ -293,7 +325,6 @@ export function NativeBrowserPane({
       if (
         !owned() ||
         !current.current.visible ||
-        current.current.annotating ||
         !hasPageSurface(current.current.state) ||
         !pageToken ||
         current.current.state.error ||
@@ -466,7 +497,6 @@ export function NativeBrowserPane({
     state.error,
     state.display === 'failed',
     state.pageToken,
-    annotating,
   ]);
   useLayoutEffect(() => {
     if (placement.current?.owner === owner) placement.current.commit(displayIntent);
@@ -495,7 +525,7 @@ export function NativeBrowserPane({
     try {
       const next = await host.browserRequest(draft ? { ...input, draft } : input);
       // State events can be newer than an IPC reply from the same document.
-      if (stateSequence.current === sequence) apply(next);
+      if (next && stateSequence.current === sequence) apply(next);
       if (submittedAddress !== undefined && identity.current.token === owner && mounted.current) {
         refreshHistory();
         if (submittedAddress === addressRevision.current) setAddressIssue(undefined);
@@ -518,20 +548,20 @@ export function NativeBrowserPane({
     issue ||
     presentationIssue ||
     (state.error === 'process_gone' && state.control?.phase === 'unknown'
-      ? '浏览页面已停止，控制权尚未确认，请先停止原浏览器任务。'
+      ? '浏览页面已停止，控制权尚未确认。请在会话中停止当前任务。'
       : state.error && state.error !== 'load_failed' && errors[state.error]) ||
     (state.display === 'failed' && state.error !== 'load_failed'
       ? '网页显示尚未确认，请刷新或重新输入地址。'
       : undefined);
   const phase = state.control?.phase ?? 'human';
-  const canNavigate = phase === 'human' || phase === 'armed';
+  const canNavigate = !browserInputBlocked(phase);
   const controlNotice = {
     human: undefined,
     armed: '网页正等待 Agent 接管。',
     acquiring: 'Agent 正在接管网页。',
-    agent: '网页由 Agent 控制，接管后可手动操作。',
+    agent: '请等 Agent 结束操作后再选择打开方式。',
     revoking: '正在交还网页控制，请稍候。',
-    unknown: '网页控制状态待核实，请查看浏览器控制。',
+    unknown: '网页控制状态待核实，暂时无法导航。',
   }[phase];
   const pendingPopup = state.popup === 'choice' || state.popup === 'blocked';
   const popupIssue = pendingPopup
@@ -592,7 +622,6 @@ export function NativeBrowserPane({
       );
     },
   });
-  const notesAvailable = !!annotate && !!state.control?.browserId;
   const data: NativeBrowserToolbarPresentation = {
     address,
     addressIssue,
@@ -604,8 +633,6 @@ export function NativeBrowserPane({
     canNavigate,
     error,
     optionsIssue: menuIssue || popupIssue,
-    notesAvailable,
-    notesOpen,
     optionsAvailable: !!state.url || !!error,
   };
   const handleToolbarAction = (action: NativeBrowserToolbarAction) => {
@@ -642,9 +669,6 @@ export function NativeBrowserPane({
         if (canNavigate && state.url)
           void request({ action: state.loading ? 'stop' : 'reload', id });
         return;
-      case 'toggle-notes':
-        if (notesAvailable) setNotesOpen((open) => !open);
-        return;
       case 'show-options':
         if (data.optionsAvailable) {
           setMenuIssue(undefined);
@@ -661,14 +685,6 @@ export function NativeBrowserPane({
           addressPopup={host?.browserSuggestions}
           data={data}
           dispatch={handleToolbarAction}
-          tools={state.control?.browserId ? controlTools?.(state) : undefined}
-          annotationTools={
-            <span
-              className="native-browser-annotation-tools"
-              ref={setAnnotationToolbarHost}
-              hidden={!notesOpen}
-            />
-          }
         />
       </div>
       <div className="native-browser-surface">
@@ -695,15 +711,6 @@ export function NativeBrowserPane({
               )}
             </section>
           )}
-        {annotate && state.control?.browserId && (
-          <section
-            className="native-browser-annotations"
-            hidden={!notesOpen || !visible}
-            aria-label="网页快照注释"
-          >
-            {annotate(state, notesOpen && visible, annotationToolbarHost)}
-          </section>
-        )}
         <section
           className="native-browser-viewport"
           ref={viewport}

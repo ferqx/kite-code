@@ -12,6 +12,11 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { managedPluginMcpServerId } from '@kite-ai/agent/mcp-entry';
+import {
+  canSwitchAppRelease,
+  matchesMarketplaceAppContext,
+  previewAppVersion,
+} from '../agent-marketplace-apps';
 import { digestPluginFile } from '../agent-plugin-files';
 import {
   inspectAgentPluginPackage,
@@ -130,8 +135,24 @@ export function createPublication(pluginFiles: ReturnType<typeof createPluginFil
       fail('plugin_update_requires_confirmation');
 
     const registry = marketplace?.registry && registryInspection(marketplace.registry);
+    if (!matchesMarketplaceAppContext(marketplace?.entryId, registry?.context))
+      fail('plugin_source_invalid');
+    if (
+      update &&
+      previous &&
+      registry &&
+      !canSwitchAppRelease(marketplace?.entryId, previous, registry, 'update')
+    )
+      fail('plugin_update_changed');
     if (registry && (registry.revision !== input.revision || input.files.size > 0))
       fail('plugin_source_invalid');
+    if (
+      update &&
+      previous &&
+      registry &&
+      previewAppVersion(marketplace?.entryId, previous.revision) === registry.context.version
+    )
+      return installed(previous);
     const marketOptions =
       marketplace?.options && marketplacePluginPackageOptions(marketplace.options);
     const marketPackage =
@@ -495,6 +516,8 @@ export function createPublication(pluginFiles: ReturnType<typeof createPluginFil
     )
       return fail(code);
     const candidate = marketplacePublicationCandidate(current, object, code);
+    if (!canSwitchAppRelease(current.marketplaceEntryId, current, candidate, publication.kind))
+      return fail(code);
     const witness = new Map<string, BigIntStats>();
     let digests: ReturnType<typeof provenanceFiles>;
     try {

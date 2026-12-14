@@ -1,22 +1,25 @@
 import { randomUUID } from 'node:crypto';
 import { setImmediate as yieldToHost } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
+import type { PluginCatalogueResult, PluginCatalogueScope } from '@kite-ai/agent/mcp';
 import { isMcpRegistryCredentialSecrets, managedPluginMcpServerId } from '@kite-ai/agent/mcp-entry';
 import { ClientError } from '@kite-ai/client';
 import {
   type AgentPluginFiles,
+  appVersionForRevision,
   availableMcp,
+  bundledAppVersions,
+  managedPluginSkillId,
+  type PluginAuthorizationPort,
   registryHostLaunch,
   registryHostMirrors,
   type registryInspection,
 } from '@kite-ai/service/agent-plugins';
 import type { NativeMcpSubmission } from '../src/mcp-bridge';
+import { pluginApp } from '../src/plugin-apps';
 import type {
   NativeInstalledPlugin,
-  NativeMarketplaceDetail,
-  NativeMarketplaceOption,
-  NativeMarketplaceQuery,
-  NativeMarketplaceResult,
+  NativePluginAccountRequest,
   NativePluginDetails,
   NativePluginMcpChange,
   NativePluginMcpOperation,
@@ -30,8 +33,10 @@ import type {
   NativeRegistryPackageArgumentField,
   NativeRegistryPackageConfiguration,
   NativeRegistryPackageUpdate,
+  PluginAccountState,
   PluginProgress,
 } from '../src/plugin-bridge';
+import { GlobalPluginTools } from './global-plugin-tools';
 import type { NativeMcpSettings } from './mcp-settings';
 
 type PackageView = Omit<NativePluginDetails, 'mcp'> & {
@@ -53,12 +58,9 @@ export type NativeAgentPluginPackage = {
   revision: string;
   ref?: string | null;
   files?: AgentPluginFiles;
+  previewSkill?(name: string): Promise<Uint8Array | undefined>;
   marketplaceEntryId?: string;
-  marketplaceVersion?: string;
-  marketplaceOptions?: readonly NativeMarketplaceOption[];
-  marketplaceOptionId?: string;
   registry?: ReturnType<typeof registryInspection>;
-  registryPreview?: Omit<PackageView, 'source' | 'revision'>;
   dispose?(): void | Promise<void>;
 };
 type Package = NativeAgentPluginPackage;
@@ -123,10 +125,26 @@ export type NativeAgentPluginPorts = {
   acquire(repository: string, ref: string | undefined, signal: AbortSignal): Promise<Package>;
   inspect(packed: Package): Omit<PackageView, 'source' | 'revision'>;
   registryCredentials?: NativeRegistryCredentialPort;
+  pluginAuthorization?: PluginAuthorizationPort;
+  pluginCatalogue?(
+    input: PluginCatalogueScope,
+    signal: AbortSignal,
+  ): Promise<PluginCatalogueResult>;
   registryPackageConfiguration?: NativeRegistryPackagePort;
   registryPython?: NativeRegistryPythonPort;
   store: {
     list(workspaceId?: string): readonly StoredPlugin[];
+    pluginAccountBinding?(
+      pluginId: string,
+      serverId: string,
+    ):
+      | {
+          installation: string;
+          revision: string;
+          header?: NativePluginDetails['mcp'][number]['registryCredential'];
+        }
+      | undefined;
+    skillDocument?(pluginId: string, revision: string, name: string): string;
     registration?(source: string, workspaceId?: string): Registration;
     marketplaceRegistration?(entryId: string, workspaceId?: string): Registration;
     setEnabled?(pluginId: string, enabled: boolean): unknown;
@@ -155,26 +173,7 @@ export type NativeAgentPluginPorts = {
     remove(pluginId: string, keepData?: boolean): unknown;
   };
   marketplace?: {
-    list(
-      query: NativeMarketplaceQuery,
-      installed: () => readonly StoredPlugin[],
-      signal: AbortSignal,
-    ): Promise<NativeMarketplaceResult>;
-    refresh(sourceId: string | undefined, force: boolean, signal: AbortSignal): Promise<unknown>;
-    describe(entryId: string, signal: AbortSignal): Promise<NativeMarketplaceDetail>;
-    add(
-      repository: string,
-      options: { ref?: string; indexPath?: string; registry?: boolean; signal: AbortSignal },
-    ): Promise<unknown>;
-    remove(sourceId: string, signal: AbortSignal): unknown;
-    setSourceEnabled(sourceId: string, enabled: boolean, signal: AbortSignal): unknown;
-    close?(): Promise<void>;
-    acquire(
-      entryId: string,
-      optionId: string | undefined,
-      signal: AbortSignal,
-      update?: StoredPlugin,
-    ): Promise<Package>;
+    acquire(entryId: string, signal: AbortSignal, update?: StoredPlugin): Promise<Package>;
   };
   registerSkill?(check: () => void, signal: AbortSignal): Promise<string | undefined>;
 };
@@ -215,17 +214,19 @@ function equal(left: Scope, right: Scope) {
   );
 }
 
-function display(view: PackageView, pluginId?: string): NativePluginDetails {
+function display(view: PackageView, pluginId?: string, entryId?: string): NativePluginDetails {
+  const app = pluginApp(entryId);
   return {
     source: view.source,
     revision: view.revision,
     manifest: {
-      name: view.manifest.name,
+      name: app?.name ?? view.manifest.name,
       version: view.manifest.version,
-      description: view.manifest.description?.slice(0, 4096),
+      description: app?.description ?? view.manifest.description?.slice(0, 4096),
       author: view.manifest.author ? { name: view.manifest.author.name } : undefined,
     },
     skills: view.skills.map(({ name, path, description }) => ({
+      ...(pluginId && { skillId: managedPluginSkillId(pluginId, name) }),
       name,
       path,
       description: description.slice(0, 512),
@@ -281,6 +282,10 @@ const pluginOperation = (actionId: string): NativePluginMcpOperation | undefined
       return 'connect';
     case 'mcp.auth.login':
       return 'login';
+    case 'mcp.auth.clear':
+      return 'clear';
+    case 'mcp.auth.revoke':
+      return 'revoke';
     default:
       return undefined;
   }
@@ -303,24 +308,46 @@ function submission(
     commandId: state.commandId,
     phase: state.phase,
     operation,
+    ...(state.phase === 'pending' &&
+    state.executionId &&
+    (operation === 'login' || operation === 'connect')
+      ? { cancellable: true as const }
+      : {}),
+    ...(operation === 'revoke' &&
+    state.phase === 'completed' &&
+    state.fact &&
+    'authStatus' in state.fact &&
+    state.fact.authStatus === 'not_supported'
+      ? { revocationUnsupported: true as const }
+      : {}),
     ...(state.error ? { error: state.error } : {}),
     ...(state.summary ? { summary: state.summary } : {}),
   };
 }
 
 export class NativeAgentPlugins {
+  private closed = false;
+  private readonly globalTools = new GlobalPluginTools();
   private inspection?: Inspection;
   private expiryTimer?: ReturnType<typeof setTimeout>;
   private pending?: AbortController;
   private registrationSource?: string;
   private registrationEntry?: string;
-  private readonly marketplaceAbort = new AbortController();
   private skillPending?: AbortController;
+  private readonly catalogueReads = new Set<AbortController>();
   private readonly operations = new Set<Promise<NativePluginResult | null>>();
   private readonly retirements = new Set<Promise<void>>();
+  private accountSequence = 0;
+  private accountObservation?: {
+    key: string;
+    id: number;
+    value: string;
+    allowed: Set<NativePluginAccountRequest['operation']>;
+  };
   private mcpRead = 0;
   private observedMcp?: {
     scope: Scope;
+    revision: string | undefined;
     pluginId: string;
     serverId: string;
     observationId: number;
@@ -368,22 +395,174 @@ export class NativeAgentPlugins {
     this.pending?.abort();
     this.pending = undefined;
     this.skillPending?.abort();
+    for (const read of this.catalogueReads) read.abort();
     this.mcpRead++;
     this.observedMcp = undefined;
+    this.accountSequence++;
+    this.accountObservation = undefined;
   }
 
   async close() {
-    this.marketplaceAbort.abort();
+    this.closed = true;
+    this.globalTools.reset();
     this.release();
-    const marketplace = this.ports.marketplace?.close?.();
     await Promise.allSettled(this.operations);
     await Promise.allSettled(this.retirements);
-    await marketplace;
+  }
+
+  // Summaries never consume or replace the one-use observation held by a detail panel.
+  private async accountSummary(
+    plugin: NativeInstalledPlugin,
+    expectedStoreId: string,
+  ): Promise<PluginAccountState | undefined> {
+    const port = this.ports.pluginAuthorization;
+    const server = plugin.mcp[0];
+    if (
+      !port ||
+      !pluginApp(plugin.marketplaceEntryId) ||
+      !plugin.enabled ||
+      !server?.available ||
+      !server.serverId ||
+      plugin.disabledComponents?.mcp?.includes(server.name)
+    )
+      return;
+    const { pluginId, revision } = plugin;
+    const { serverId } = server;
+    try {
+      const binding = this.ports.store.pluginAccountBinding?.(pluginId, serverId);
+      if (!binding || binding.revision !== revision) return 'unavailable';
+      const result = await port({
+        expectedStoreId,
+        pluginId,
+        serverId,
+        revision,
+        installation: binding.installation,
+        operation: 'status',
+      });
+      if (
+        result.kind !== 'status' ||
+        this.ports.store.pluginAccountBinding?.(pluginId, serverId)?.installation !==
+          binding.installation
+      )
+        return 'unavailable';
+      if (result.submission?.phase === 'pending') return 'pending';
+      if (result.submission?.phase === 'outcome_unknown') return 'unavailable';
+      if (!result.credentialPresent) return 'missing';
+      return result.requiresLogin ? 'reauth' : 'authorized';
+    } catch {
+      return 'unavailable';
+    }
+  }
+
+  private async account(request: NativePluginAccountRequest): Promise<NativePluginResult> {
+    const port = this.ports.pluginAuthorization;
+    if (!port) throw new ClientError('native_host_operation_unavailable');
+    const { generation, expectedStoreId, pluginId, serverId, revision, operation } = request;
+    const check = () => {
+      const current = this.current();
+      if (!current || current.generation !== generation || current.storeId !== expectedStoreId)
+        throw new ClientError('plugin_mcp_scope_changed');
+      const binding = this.ports.store.pluginAccountBinding?.(pluginId, serverId);
+      if (!binding || binding.revision !== revision)
+        throw new ClientError('plugin_mcp_source_unavailable');
+      return binding;
+    };
+    const { installation, header } = check();
+    const scope = { expectedStoreId, pluginId, serverId, revision, installation };
+    const checkInstallation = () => {
+      if (this.closed || check().installation !== installation)
+        throw new ClientError('plugin_mcp_scope_changed');
+    };
+    const discover = () => this.globalTools.read(port, scope, checkInstallation);
+    if (request.operation === 'tools') {
+      const result = await discover();
+      checkInstallation();
+      return {
+        kind: 'settings.plugins.mcp.tools',
+        serverId,
+        revision,
+        snapshot: result.snapshot,
+        protocol: result.protocol,
+        ...(result.credentialRefreshed && { credentialRefreshed: true }),
+        supportsSkills: false,
+        tools: result.tools,
+        total: result.tools.length,
+        next: null,
+      };
+    }
+    const key = JSON.stringify([
+      generation,
+      expectedStoreId,
+      pluginId,
+      serverId,
+      revision,
+      installation,
+    ]);
+    const send = async () => {
+      if ('commandId' in request)
+        return port({ ...scope, operation: request.operation, commandId: request.commandId });
+      if (request.operation === 'status') {
+        this.accountObservation = undefined;
+        return port({ ...scope, operation: 'status' });
+      }
+      const previous = this.accountObservation;
+      if (
+        !previous ||
+        key !== previous.key ||
+        previous.id !== request.observationId ||
+        !previous.allowed.has(operation)
+      )
+        throw new ClientError('plugin_mcp_observation_changed');
+      this.accountObservation = undefined;
+      this.globalTools.invalidate(serverId);
+      const observation = previous.value;
+      return request.operation === 'save'
+        ? port({ ...scope, operation: 'save', observation, secret: request.secret })
+        : port({ ...scope, operation: request.operation, observation });
+    };
+    const sequence = ++this.accountSequence;
+    const result = await send();
+    if (check().installation !== installation) throw new ClientError('plugin_mcp_scope_changed');
+    if (result.kind === 'submission') {
+      if (
+        operation === 'status' ||
+        operation === 'save' ||
+        ('commandId' in request
+          ? result.submission.commandId !== request.commandId
+          : result.submission.operation !== operation)
+      )
+        throw new ClientError('plugin_mcp_submission_unavailable');
+      return { kind: 'settings.plugins.mcp.submission', submission: result.submission };
+    }
+    if (result.kind !== 'status' || sequence !== this.accountSequence)
+      throw new ClientError('plugin_mcp_observation_changed');
+    const allowed = new Set<NativePluginAccountRequest['operation']>();
+    if (!result.submission || !unresolvedMcp.has(result.submission.phase)) {
+      if (header) allowed.add('save');
+      else if (result.requiresLogin) allowed.add('login');
+      if (result.credentialPresent) {
+        allowed.add('clear');
+        if (!header) allowed.add('revoke');
+      }
+    }
+    this.accountObservation = { id: sequence, key, value: result.observation, allowed };
+    return {
+      kind: 'settings.plugins.account',
+      serverId,
+      observationId: sequence,
+      credentialPresent: result.credentialPresent,
+      requiresLogin: result.requiresLogin,
+      ...(result.submission && { submission: result.submission }),
+    };
   }
 
   async invokeMcp(
     request: NativePluginMcpRequest,
-    mcp: Pick<NativeMcpSettings, 'read' | 'sources' | 'auth' | 'submit' | 'lookup' | 'submissions'>,
+    mcp: Pick<
+      NativeMcpSettings,
+      'read' | 'sources' | 'auth' | 'submit' | 'lookup' | 'submissions'
+    > &
+      Partial<Pick<NativeMcpSettings, 'cancel'>>,
   ): Promise<NativePluginMcpResult> {
     const credentials = this.ports.registryCredentials;
     const packageConfiguration = this.ports.registryPackageConfiguration;
@@ -400,6 +579,7 @@ export class NativeAgentPlugins {
     )
       throw new ClientError('plugin_mcp_session_unavailable');
     let boundRevision: string | undefined;
+    let application = false;
     const check = () => {
       const current = this.current(request.workspaceId);
       if (!current || !equal(original, current))
@@ -416,6 +596,7 @@ export class NativeAgentPlugins {
       if (!plugin || !component || (boundRevision && boundRevision !== plugin.revision))
         throw new ClientError('plugin_mcp_source_unavailable');
       boundRevision = plugin.revision;
+      application = !!pluginApp(plugin.marketplaceEntryId);
       return component;
     };
     const initial = check();
@@ -426,6 +607,70 @@ export class NativeAgentPlugins {
       pluginId: request.pluginId,
       serverId: request.serverId,
     };
+    if (
+      request.method === 'settings.plugins.mcp.tools' ||
+      request.method === 'settings.plugins.mcp.skills' ||
+      request.method === 'settings.plugins.mcp.skill'
+    ) {
+      const { serverId, revision, snapshot } = request;
+      if (
+        !this.ports.pluginCatalogue ||
+        boundRevision !== revision ||
+        this.catalogueReads.size >= 8
+      )
+        throw new ClientError('plugin_mcp_source_unavailable');
+      const query: PluginCatalogueScope['query'] =
+        request.method === 'settings.plugins.mcp.tools'
+          ? { operation: 'tools', ...(snapshot && { snapshot, start: request.start }) }
+          : request.method === 'settings.plugins.mcp.skills'
+            ? { operation: 'skills', snapshot: request.snapshot }
+            : { operation: 'skill', snapshot: request.snapshot, skillId: request.skillId };
+      const reader = new AbortController();
+      this.catalogueReads.add(reader);
+      try {
+        const result = await this.ports
+          .pluginCatalogue({ ...credentialScope, query }, reader.signal)
+          .catch((error: unknown) => {
+            // No first page yet. Let the detail use its authorized account path.
+            if (
+              !application ||
+              query.operation !== 'tools' ||
+              snapshot !== undefined ||
+              !(error instanceof Error) ||
+              error.message !== 'mcp_plugin_catalogue_unavailable'
+            )
+              throw error;
+            return {
+              kind: 'tools' as const,
+              snapshot: null,
+              tools: [],
+              total: 0,
+              next: null,
+              supportsSkills: false as const,
+            };
+          });
+        reader.signal.throwIfAborted();
+        check();
+        if (
+          result.kind !== query.operation ||
+          (snapshot !== undefined && result.snapshot !== snapshot) ||
+          (result.kind === 'skill' &&
+            query.operation === 'skill' &&
+            result.skillId !== query.skillId)
+        )
+          throw new ClientError('plugin_mcp_scope_changed');
+        switch (result.kind) {
+          case 'tools':
+            return { ...result, kind: 'settings.plugins.mcp.tools', serverId, revision };
+          case 'skills':
+            return { ...result, kind: 'settings.plugins.mcp.skills', serverId, revision };
+          case 'skill':
+            return { ...result, kind: 'settings.plugins.mcp.skill', serverId, revision };
+        }
+      } finally {
+        this.catalogueReads.delete(reader);
+      }
+    }
     if (request.method === 'settings.plugins.mcp.packageConfiguration') {
       const observed = this.observedMcp;
       if (
@@ -506,6 +751,7 @@ export class NativeAgentPlugins {
         !declared ||
         !credentials ||
         !observed?.credentialObservation ||
+        observed.revision !== boundRevision ||
         !equal(original, observed.scope) ||
         request.observationId !== observed.observationId ||
         request.pluginId !== observed.pluginId ||
@@ -556,7 +802,10 @@ export class NativeAgentPlugins {
         request.observationId !== observed.observationId ||
         request.pluginId !== observed.pluginId ||
         request.serverId !== observed.serverId ||
-        !observed.allow.has(request.operation)
+        observed.revision !== boundRevision ||
+        !observed.allow.has(request.operation) ||
+        ((request.operation === 'clear' || request.operation === 'revoke') &&
+          (!application || initial.registryCredential))
       )
         throw new ClientError('plugin_mcp_observation_changed');
       const value = submission(
@@ -568,6 +817,20 @@ export class NativeAgentPlugins {
         request,
       );
       if (!value) throw new ClientError('plugin_mcp_source_unavailable');
+      return { kind: 'settings.plugins.mcp.submission', submission: value };
+    }
+    if (request.method === 'settings.plugins.mcp.cancel') {
+      const pending = mcp.submissions.find((row) => row.commandId === request.commandId);
+      if (!application || !mcp.cancel || !pending || !submission(pending, request)?.cancellable)
+        throw new ClientError('plugin_mcp_submission_unavailable');
+      const value = submission(await mcp.cancel(request.commandId), request);
+      check();
+      if (
+        !value ||
+        value.commandId !== pending.commandId ||
+        value.operation !== pluginOperation(pending.actionId)
+      )
+        throw new ClientError('plugin_mcp_submission_unavailable');
       return { kind: 'settings.plugins.mcp.submission', submission: value };
     }
     if (request.method === 'settings.plugins.mcp.lookup') {
@@ -701,8 +964,18 @@ export class NativeAgentPlugins {
       allow.add('approve');
     if (canConnect) allow.add('connect');
     if (loginAllowed) allow.add('login');
+    const canClearAuthorization =
+      application &&
+      facts.canWrite &&
+      auth?.status.status === 'available' &&
+      auth.status.credentialPresent;
+    if (canClearAuthorization) {
+      allow.add('clear');
+      allow.add('revoke');
+    }
     this.observedMcp = {
       scope: original,
+      revision: boundRevision,
       pluginId: request.pluginId,
       serverId: request.serverId,
       observationId: observedId,
@@ -719,6 +992,7 @@ export class NativeAgentPlugins {
       canWrite: facts.canWrite,
       canConnect,
       loginAllowed,
+      ...(canClearAuthorization ? { canClearAuthorization: true } : {}),
       credentialPresent: component.registryCredential
         ? registryStatus?.credentialPresent === true
         : auth?.status.credentialPresent === true,
@@ -772,9 +1046,29 @@ export class NativeAgentPlugins {
   invoke(
     request: NativePluginRequest,
     observe?: (value: PluginProgress) => void,
+    options?: { includeAccounts: true },
   ): Promise<NativePluginResult | null> {
-    const operation = this.run(request, observe);
+    const operation = this.run(request, observe).then(async (result) => {
+      if (
+        !options?.includeAccounts ||
+        result?.kind !== 'settings.plugins.list' ||
+        !this.ports.pluginAuthorization
+      )
+        return result;
+      const plugins = await Promise.all(
+        result.plugins.map(async (plugin) => {
+          const account = await this.accountSummary(plugin, request.expectedStoreId);
+          return account ? { ...plugin, account } : plugin;
+        }),
+      );
+      const current = this.current();
+      if (current?.generation !== request.generation || current.storeId !== request.expectedStoreId)
+        throw new ClientError('plugin_mcp_scope_changed');
+      return { ...result, plugins };
+    });
     if (
+      request.method === 'settings.plugins.publicTools' ||
+      request.method === 'settings.plugins.account' ||
       request.method.startsWith('settings.plugins.marketplace.') ||
       request.method === 'settings.plugins.setEnabled' ||
       request.method === 'settings.plugins.setComponentEnabled' ||
@@ -796,6 +1090,48 @@ export class NativeAgentPlugins {
     request: NativePluginRequest,
     observe?: (value: PluginProgress) => void,
   ): Promise<NativePluginResult | null> {
+    if (request.method === 'settings.plugins.publicTools') {
+      const { entryId, expectedStoreId, generation } = request;
+      const port = this.ports.pluginAuthorization;
+      const check = () => {
+        const current = this.current();
+        if (
+          current?.generation !== generation ||
+          current.storeId !== expectedStoreId ||
+          !pluginApp(entryId)
+        )
+          throw new ClientError('plugin_mcp_scope_changed');
+      };
+      check();
+      if (!port || this.catalogueReads.size >= 8)
+        throw new ClientError('mcp_plugin_catalogue_unavailable');
+      const reader = new AbortController();
+      this.catalogueReads.add(reader);
+      try {
+        const result = await port(
+          { operation: 'publicTools', entryId, expectedStoreId },
+          reader.signal,
+        );
+        reader.signal.throwIfAborted();
+        check();
+        if (result.kind !== 'tools' && result.kind !== 'authorizationRequired')
+          throw new ClientError('plugin_mcp_scope_changed');
+        const tools = result.kind === 'tools' ? result.tools : [];
+        return {
+          kind: 'settings.plugins.mcp.tools',
+          serverId: entryId,
+          revision: bundledAppVersions[entryId]!,
+          snapshot: result.kind === 'tools' ? result.snapshot : null,
+          supportsSkills: false,
+          tools,
+          total: tools.length,
+          next: null,
+        };
+      } finally {
+        this.catalogueReads.delete(reader);
+      }
+    }
+    if (request.method === 'settings.plugins.account') return this.account(request);
     const scope = this.current(request.workspaceId);
     if (!scope || scope.generation !== request.generation)
       throw new ClientError('native_generation_changed');
@@ -847,60 +1183,6 @@ export class NativeAgentPlugins {
       return plugin ? { state: 'installed', plugin } : { state: 'absent' };
     };
     const marketplace = this.ports.marketplace;
-    const marketplaceSignal = this.marketplaceAbort.signal;
-    if (
-      request.method === 'settings.plugins.marketplace.list' ||
-      request.method === 'settings.plugins.marketplace.describe' ||
-      request.method === 'settings.plugins.marketplace.refresh' ||
-      request.method === 'settings.plugins.marketplace.add' ||
-      request.method === 'settings.plugins.marketplace.remove' ||
-      request.method === 'settings.plugins.marketplace.setSourceEnabled'
-    ) {
-      if (!marketplace) throw new ClientError('native_host_operation_unavailable');
-      const verifyProfile = () => {
-        const latest = this.current();
-        if (!latest || latest.generation !== scope.generation || latest.storeId !== scope.storeId)
-          throw new ClientError('native_generation_changed');
-      };
-      let sourceId = 'sourceId' in request ? request.sourceId : undefined;
-      switch (request.method) {
-        case 'settings.plugins.marketplace.describe': {
-          const detail = await marketplace.describe(request.entryId, marketplaceSignal);
-          verifyProfile();
-          return { kind: 'settings.plugins.marketplace.detail', detail };
-        }
-        case 'settings.plugins.marketplace.refresh':
-          await marketplace.refresh(request.sourceId, !request.background, marketplaceSignal);
-          break;
-        case 'settings.plugins.marketplace.add': {
-          const added = await marketplace.add(request.repository, {
-            ref: request.ref,
-            indexPath: request.indexPath,
-            registry: request.registry,
-            signal: marketplaceSignal,
-          });
-          if (typeof added === 'string') sourceId = added;
-          break;
-        }
-        case 'settings.plugins.marketplace.remove':
-          await marketplace.remove(request.sourceId, marketplaceSignal);
-          break;
-        case 'settings.plugins.marketplace.setSourceEnabled':
-          await marketplace.setSourceEnabled(request.sourceId, request.enabled, marketplaceSignal);
-          break;
-      }
-      verifyProfile();
-      const page = await marketplace.list(
-        request.method === 'settings.plugins.marketplace.list' ? request : { sourceId },
-        () => {
-          verifyProfile();
-          return this.ports.store.list();
-        },
-        marketplaceSignal,
-      );
-      verifyProfile();
-      return page;
-    }
     if (
       request.method === 'settings.plugins.registration' ||
       request.method === 'settings.plugins.marketplace.registration'
@@ -919,6 +1201,42 @@ export class NativeAgentPlugins {
       if (fact.state === 'installed')
         return { kind, state: 'installed', plugin: this.displayInstalled(fact.plugin) };
       return { kind, state: fact.state };
+    }
+    if (request.method === 'settings.plugins.skill.preview') {
+      const { inspectionId, revision, name } = request;
+      const selected = this.inspection;
+      if (
+        !selected ||
+        selected.id !== inspectionId ||
+        selected.packed.revision !== revision ||
+        !equal(scope, selected.scope) ||
+        selected.expiry < Date.now()
+      )
+        throw new ClientError('plugin_inspection_expired');
+      const { packed } = selected;
+      const skill = this.ports.inspect(packed).skills.find((item) => item.name === name);
+      if (!skill || skill.path !== `skills/${name}/SKILL.md`)
+        throw new ClientError('plugin_skill_unavailable');
+      const bytes = packed.previewSkill
+        ? await packed.previewSkill(name)
+        : packed.files?.get(skill.path);
+      current();
+      if (this.inspection !== selected || selected.expiry < Date.now())
+        throw new ClientError('plugin_inspection_expired');
+      if (!bytes || bytes.byteLength > 1024 * 1024)
+        throw new ClientError('plugin_skill_unavailable');
+      const body = new TextDecoder('utf-8', { fatal: true })
+        .decode(bytes)
+        .replace(/^---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/u, '')
+        .trim();
+      return { kind: 'settings.plugins.skill.preview', inspectionId, revision, name, body };
+    }
+    if (request.method === 'settings.plugins.skill.document') {
+      const { pluginId, revision, name } = request;
+      const body = this.ports.store.skillDocument?.(pluginId, revision, name);
+      if (body === undefined) throw new ClientError('plugin_skill_unavailable');
+      current();
+      return { kind: 'settings.plugins.skill.document', pluginId, revision, name, body };
     }
     if (request.method === 'settings.plugins.skill.register') {
       if (!this.ports.registerSkill) throw new ClientError('native_host_operation_unavailable');
@@ -969,14 +1287,7 @@ export class NativeAgentPlugins {
         report({ phase: 'fetch' });
         if (entryId) {
           if (!marketplace) throw new ClientError('native_host_operation_unavailable');
-          packed = await marketplace.acquire(
-            entryId,
-            request.method === 'settings.plugins.marketplace.inspect'
-              ? request.optionId
-              : undefined,
-            abort.signal,
-            installed,
-          );
+          packed = await marketplace.acquire(entryId, abort.signal, installed);
         } else {
           if (!repository) throw new ClientError('plugin_source_invalid');
           const acquired = await this.ports.acquire(repository, ref, abort.signal);
@@ -995,11 +1306,24 @@ export class NativeAgentPlugins {
         report({ phase: 'verify' });
         const checked = this.ports.inspect(packed);
         const id = randomUUID();
-        const projection = display({
-          ...checked,
-          source: packed.source,
-          revision: packed.revision,
-        });
+        // Initial preview records have a different receipt for the same
+        // bundled release. Checking them must not publish a no-op update.
+        const currentApp =
+          installed &&
+          packed.registry &&
+          pluginApp(entryId) &&
+          installed.manifest.version === checked.manifest.version;
+        const projection = display(
+          currentApp
+            ? installed
+            : {
+                ...checked,
+                source: packed.source,
+                revision: packed.revision,
+              },
+          undefined,
+          packed.marketplaceEntryId,
+        );
         // Store readback applies trusted local Registry mirrors. Compare the candidate on the same terms.
         const registryMcp =
           installed &&
@@ -1011,7 +1335,7 @@ export class NativeAgentPlugins {
         const marketplaceInstallable = packed.marketplaceEntryId
           ? !!checked.skills.length || checked.mcp.some(availableMcp)
           : undefined;
-        if (!packed.registryPreview && marketplaceInstallable !== false) {
+        if (marketplaceInstallable !== false && !currentApp) {
           this.inspection = {
             id,
             scope,
@@ -1029,11 +1353,6 @@ export class NativeAgentPlugins {
           inspection: {
             inspectionId: id,
             ...projection,
-            ...(packed.marketplaceVersion ? { marketplaceVersion: packed.marketplaceVersion } : {}),
-            ...(packed.marketplaceOptions ? { marketplaceOptions: packed.marketplaceOptions } : {}),
-            ...(packed.marketplaceOptionId
-              ? { marketplaceOptionId: packed.marketplaceOptionId }
-              : {}),
             ...(marketplaceInstallable === undefined ? {} : { marketplaceInstallable }),
             ...(installed ? { mcpChanges: mcpChanges(installed, registryMcp ?? checked.mcp) } : {}),
           },
@@ -1172,6 +1491,7 @@ export class NativeAgentPlugins {
     }
     return {
       kind: 'settings.plugins.list',
+      ...(marketplace && { bundledVersions: bundledAppVersions }),
       plugins: this.ports.store
         .list(scope.workspaceId)
         .map((value) => this.displayInstalled(value)),
@@ -1179,6 +1499,10 @@ export class NativeAgentPlugins {
   }
 
   private displayInstalled(value: StoredPlugin) {
+    const rollbackVersion =
+      value.marketplaceEntryId && value.rollbackRevision
+        ? appVersionForRevision(value.marketplaceEntryId, value.rollbackRevision)
+        : undefined;
     return {
       pluginId: value.id,
       enabled: value.enabled,
@@ -1187,7 +1511,8 @@ export class NativeAgentPlugins {
       ...(value.rollbackAvailable ? { rollbackAvailable: value.rollbackAvailable } : {}),
       ...(value.rollbackRevision ? { rollbackRevision: value.rollbackRevision } : {}),
       ...(value.ref !== undefined ? { ref: value.ref } : {}),
-      ...display(value, value.id),
+      ...(rollbackVersion && { rollbackVersion }),
+      ...display(value, value.id, value.marketplaceEntryId),
     };
   }
 }

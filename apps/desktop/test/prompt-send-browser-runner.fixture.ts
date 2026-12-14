@@ -878,7 +878,15 @@ async function verifyQueuedGuidance(mode: 'active' | 'finishing') {
 }
 
 try {
-  if (process.argv.includes('--guidance')) {
+  if (process.argv.includes('--plugin-connections')) {
+    const { verifyPluginConnections, verifyGlobalPluginAccounts } = await import(
+      './plugin-connections-browser.fixture'
+    );
+    await verifyGlobalPluginAccounts();
+    await verifyPluginConnections('light', 1280);
+    await verifyPluginConnections('dark', 640);
+    console.log(JSON.stringify({ pluginConnectionCases: 3, artifact }));
+  } else if (process.argv.includes('--guidance')) {
     await verifyQueuedGuidance('active');
     await verifyQueuedGuidance('finishing');
     console.log(JSON.stringify({ guidanceCases: 2, artifact }));

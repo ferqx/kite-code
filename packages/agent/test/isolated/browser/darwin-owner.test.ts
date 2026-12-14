@@ -17,6 +17,7 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { readFileSync,writeFileSync,mkdtempSync,rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { dirname,resolve } from 'node:path';
 let child;
 const realTimeout=globalThis.setTimeout;
 globalThis.setTimeout=(callback,ms,...args)=>realTimeout(callback,ms===5001?20:ms,...args);
@@ -29,7 +30,9 @@ const directory=mkdtempSync(tmpdir()+'/kite-owner-control-');
 const original=readFileSync(${JSON.stringify(owner)},'utf8');
 assert.ok(original.includes("import { spawn } from 'node:child_process';"));
 assert.ok(original.includes("'../../platform/process/owned-process-observation'"));
-const instrumented=original.replace("import { spawn } from 'node:child_process';",'const spawn = globalThis.fixtureSpawn;').replace("'../../platform/process/owned-process-observation'",JSON.stringify(${JSON.stringify(observation)}));
+const instrumented=original
+  .replace("import { spawn } from 'node:child_process';",'const spawn = globalThis.fixtureSpawn;')
+  .replace(/from '(\.\.?\/[^']+)'/g,(_,path)=>'from '+JSON.stringify(resolve(dirname(${JSON.stringify(owner)}),path)));
 assert.notEqual(original,instrumented);
 writeFileSync(directory+'/owner.ts',instrumented);
 const {startDarwinBrowserOwner}=await import(directory+'/owner.ts');

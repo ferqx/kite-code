@@ -25,14 +25,14 @@ import {
 } from '@kite-ai/agent/mcp';
 import type { ProfileSelection } from '@kite-ai/agent/profile';
 import type { HostMutationRecord } from '@kite-ai/agent/storage';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPError } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import {
-  ErrorCode,
-  ListToolsResultSchema,
-  McpError,
+  Client,
+  SdkError,
+  SdkErrorCode,
+  SdkHttpError,
   type Tool,
-} from '@modelcontextprotocol/sdk/types.js';
+} from '@modelcontextprotocol/client';
+import { ListToolsResultSchema } from '@modelcontextprotocol/core';
 import {
   type UserMcpOperationResult,
   UserMcpOperationResultSchema,
@@ -120,18 +120,18 @@ const disconnected = (): ConnectionState => ({
   toolCount: null,
 });
 function safeCode(error: unknown, fallback = 'mcp_settings_unavailable'): string {
-  if (error instanceof McpError && error.code === ErrorCode.RequestTimeout)
+  if (error instanceof SdkError && error.code === SdkErrorCode.RequestTimeout)
     return 'mcp_connection_timeout';
   // Preserve only finite HTTP categories, never the remote response body or SDK message.
-  if (error instanceof StreamableHTTPError) {
-    if (error.code === 404) return 'mcp_http_not_found';
-    if ([400, 405, 406, 415].includes(error.code ?? 0)) return 'mcp_http_endpoint_unsupported';
-    if (error.code === 401) return 'mcp_http_unauthorized';
-    if (error.code === 403) return 'mcp_http_forbidden';
-    if (error.code === 408 || error.code === 504) return 'mcp_http_timeout';
-    if (error.code === 429) return 'mcp_http_rate_limited';
-    if (error.code !== undefined && error.code >= 500 && error.code < 600)
-      return 'mcp_http_server_error';
+  if (error instanceof SdkHttpError) {
+    const { status } = error;
+    if (status === 404) return 'mcp_http_not_found';
+    if ([400, 405, 406, 415].includes(status)) return 'mcp_http_endpoint_unsupported';
+    if (status === 401) return 'mcp_http_unauthorized';
+    if (status === 403) return 'mcp_http_forbidden';
+    if (status === 408 || status === 504) return 'mcp_http_timeout';
+    if (status === 429) return 'mcp_http_rate_limited';
+    if (status >= 500 && status < 600) return 'mcp_http_server_error';
     return 'mcp_http_response_failed';
   }
   const value = error && typeof error === 'object' && 'code' in error ? error.code : null;
@@ -676,7 +676,7 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
       owned = await port.open(binding, { signal: lifetimeSignal });
       const client = new Client(
         { name: 'kite-user-mcp-settings', version: '1' },
-        { capabilities: {} },
+        { capabilities: {}, versionNegotiation: { mode: 'legacy' } },
       );
       connection = {
         client,

@@ -186,38 +186,166 @@ export function registerNavigationTests() {
     }
   });
 
-  test('marketplace trial opens a new conversation with the exact plugin reference and waits for Send', async () => {
+  test('the plugin catalogue reads a global account and uses only the newly selected session for its connection', async () => {
+    const f = fixture(true);
+    const bridge = f.dom.window.kiteNative! as NativeBridge;
+    const request = bridge.request;
+    const app = {
+      pluginId: 'notion-id',
+      marketplaceEntryId: 'kite-apps:notion',
+      source: 'https://github.com/ferqx/kite-code',
+      revision: 'a'.repeat(40),
+      manifest: { name: 'Notion' },
+      skills: [],
+      diagnostics: [],
+      enabled: true,
+      mcp: [
+        {
+          name: 'notion',
+          serverId: 'notion-server',
+          transport: 'streamable-http' as const,
+          available: true,
+          ready: false,
+        },
+      ],
+    };
+    bridge.request = async (input) => {
+      const result = await request(input);
+      if (input.method === 'settings.plugins.list')
+        return { kind: 'settings.plugins.list', plugins: [app] };
+      if (input.method === 'settings.plugins.account' && input.operation === 'tools')
+        return {
+          kind: 'settings.plugins.mcp.tools',
+          serverId: input.serverId,
+          revision: input.revision,
+          supportsSkills: false,
+          total: 1,
+          snapshot: 'd'.repeat(64),
+          next: null,
+          tools: [{ name: 'read_live_page', description: '当前账号工具', access: 'read' }],
+        };
+      if (input.method === 'settings.plugins.account')
+        return {
+          kind: 'settings.plugins.account',
+          serverId: input.serverId,
+          observationId: 2,
+          credentialPresent: true,
+          requiresLogin: false,
+        };
+      if (input.method === 'settings.plugins.mcp.submit')
+        return {
+          kind: 'settings.plugins.mcp.submission',
+          submission: {
+            commandId: 'session-b-connect',
+            operation: 'connect',
+            phase: 'outcome_unknown',
+          },
+        };
+      if (input.method === 'settings.plugins.mcp.read')
+        return {
+          kind: 'settings.plugins.mcp',
+          observationId: 3,
+          serverId: input.serverId,
+          canWrite: true,
+          admitted: true,
+          canConnect: true,
+          ready: false,
+          loginAllowed: false,
+          credentialPresent: true,
+          submissions: [],
+        };
+      return result;
+    };
+    try {
+      await act(async () => f.root.render(<NativeDesktop />));
+      await f.until(() => !!f.input('当前会话私有草稿'));
+      f.holdSelection();
+      await f.click('Other B');
+      await f.until(() =>
+        f.calls.some((call) => call.method === 'select' && call.sessionId === 'b'),
+      );
+      await f.click('插件');
+      await f.until(() => !!f.host.querySelector('.kite-plugin-storefront'));
+      expect(f.calls.filter((call) => call.method === 'settings.plugins.list')).toHaveLength(0);
+      expect(
+        f.host
+          .querySelector('.kite-plugin-storefront [role="tabpanel"][data-state=active]')
+          ?.getAttribute('aria-busy'),
+      ).toBe('true');
+      await f.releaseSelection();
+      await f.until(() => !!f.host.querySelector('[aria-label="连接 Notion"]'));
+      await f.click('连接 Notion');
+      await f.until(() => f.calls.some((call) => call.method === 'settings.plugins.mcp.read'));
+      await f.until(
+        () =>
+          !!f.dom.window.document
+            .querySelector('.plugin-contents')
+            ?.textContent?.includes('read_live_page'),
+      );
+      const accounts = f.calls.filter((call) => call.method === 'settings.plugins.account');
+      expect(accounts).toMatchObject([
+        { operation: 'status', pluginId: app.pluginId, revision: app.revision },
+        {
+          operation: 'tools',
+          pluginId: app.pluginId,
+          serverId: 'notion-server',
+          revision: app.revision,
+        },
+      ]);
+      for (const entry of accounts)
+        expect('workspaceId' in entry || 'sessionId' in entry).toBeFalse();
+      expect(f.calls.filter((call) => call.method === 'settings.plugins.mcp.read')).toMatchObject([
+        { workspaceId: 'w', sessionId: 'b', pluginId: 'notion-id' },
+      ]);
+      expect(f.dom.window.document.querySelector('.kite-connection-dialog')).toBeNull();
+      expect(f.dom.window.document.querySelector('.plugin-page-editor')?.textContent).toContain(
+        '核对原操作',
+      );
+      expect(f.calls.filter((call) => call.method === 'settings.plugins.mcp.submit')).toMatchObject(
+        [
+          {
+            workspaceId: 'w',
+            sessionId: 'b',
+            pluginId: 'notion-id',
+            observationId: 3,
+            operation: 'connect',
+          },
+        ],
+      );
+      expect(f.calls.some((call) => call.method === 'settings.plugins.mcp.lookup')).toBeFalse();
+    } finally {
+      await f.releaseSelection();
+      await f.close();
+    }
+  });
+
+  test('plugin trial opens a new conversation with the exact plugin reference and waits for Send', async () => {
     const f = fixture(true, true, 'accept_edits', { withoutSelection: true });
     const bridge = f.dom.window.kiteNative! as NativeBridge & Partial<NativeModelPreferenceBridge>;
     bridge.readRecommendedModel = async () => ({ modelId: 'model' });
     const request = bridge.request;
-    const entry = {
-      id: 'mcp-registry:io.example/calendar',
-      sourceId: 'mcp-registry',
-      name: 'Calendar',
-      installedPluginId: 'installed-calendar',
-    };
     const registered = {
-      pluginId: entry.installedPluginId,
-      marketplaceEntryId: entry.id,
-      source: 'https://example.test/calendar',
+      pluginId: 'installed-notion',
+      account: 'authorized' as const,
+      marketplaceEntryId: 'kite-apps:notion',
+      source: 'https://github.com/ferqx/kite-code',
       revision: 'a'.repeat(40),
-      manifest: { name: 'Calendar Assistant' },
-      skills: [{ name: 'organize-calendar', description: 'Calendar planning', path: 'skill' }],
-      mcp: [{ name: 'calendar', transport: 'streamable-http' as const, available: true }],
+      manifest: { name: 'Notion' },
+      skills: [],
+      mcp: [
+        {
+          name: 'notion',
+          transport: 'streamable-http' as const,
+          available: true,
+          serverId: 'server',
+          ready: true,
+        },
+      ],
       diagnostics: [],
       enabled: true,
     };
     bridge.request = async (input) => {
       const result = await request(input);
-      if (input.method === 'settings.plugins.marketplace.list')
-        return {
-          kind: 'settings.plugins.marketplace',
-          entries: [entry],
-          sources: [{ id: 'mcp-registry', name: 'MCP Registry', enabled: true, builtin: true }],
-          failures: [],
-          total: 1,
-        };
       if (input.method === 'settings.plugins.list')
         return { kind: 'settings.plugins.list', plugins: [registered] };
       if (input.method === 'input.references.resolve')
@@ -227,26 +355,18 @@ export function registerNavigationTests() {
         };
       return result;
     };
-    const draft =
-      '请使用 @"Calendar Assistant" 演示一个适合它的任务，按需调用该插件提供的 MCP 服务或技能。';
+    const draft = '@Notion 查找最近更新的产品需求文档，汇总关键变化。';
     try {
       await act(async () => f.root.render(<NativeDesktop />));
       await f.until(() => !!f.input());
       await f.click('插件');
-      const trigger = () =>
-        f.host.querySelector<HTMLButtonElement>('[aria-label="Calendar 更多操作"]');
-      await f.until(() => !!trigger());
-      await act(async () => {
-        trigger()!.focus();
-        trigger()!.dispatchEvent(
-          new f.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
-        );
-      });
-      await f.click('试用');
+      await f.until(() => !!f.host.querySelector('[aria-label="试用 Notion"]'));
+      expect(
+        f.host.querySelector('[data-marketplace-entry="kite-apps:notion"]')?.textContent,
+      ).toContain('已连接');
+      await f.click('试用 Notion');
       await f.until(
-        () =>
-          f.host.querySelector('[data-prompt-mention="plugin"]')?.textContent ===
-          '@"Calendar Assistant"',
+        () => f.host.querySelector('[data-prompt-mention="plugin"]')?.textContent === '@Notion',
       );
       expect(f.host.querySelector('.kite-marketplace')).toBeNull();
       expect(promptValue(f.input())).toBe(draft);

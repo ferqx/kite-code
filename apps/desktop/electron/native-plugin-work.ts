@@ -1,17 +1,10 @@
 import { Worker } from 'node:worker_threads';
 import {
-  type ClawSkillArchive,
   createAgentPluginStore,
   type MarketplacePluginWithdrawal,
   stageGithubPlugin,
-  stageMarketplaceGitPlugin,
 } from '@kite-ai/service/agent-plugins';
-import type {
-  MarketplaceGitPluginSpec,
-  PluginPublication,
-  PluginWorkerData,
-  PluginWorkerReply,
-} from './agent-plugin-worker';
+import type { PluginPublication, PluginWorkerData, PluginWorkerReply } from './agent-plugin-worker';
 import type { NativeAgentPluginPackage, NativeAgentPluginPorts } from './native-agent-plugins';
 
 type Prepared = Extract<PluginWorkerReply, { kind: 'prepared' }>;
@@ -76,6 +69,7 @@ export function createNativePluginWork(
     inspect: (packed) => work(packed).inspection,
     store: {
       list: store.list,
+      skillDocument: store.skillDocument,
       registration: store.registration,
       remove: (pluginId: string, keepData?: boolean) =>
         runPluginMutation(workerPath, { profilePath, kind: 'remove', pluginId, keepData }),
@@ -89,21 +83,6 @@ export function createNativePluginWork(
         ),
     },
   };
-}
-
-export async function stageMarketplaceGitUpdate(
-  packed: NativeAgentPluginPackage,
-  pluginId: string,
-  revision: string,
-  workspaceId?: string,
-  report?: ReportFiles,
-) {
-  const result = await work(packed).publish(
-    { ref: packed.ref, workspaceId, update: { pluginId, revision }, stageUpdate: true },
-    report,
-  );
-  if (result.kind !== 'staged') throw Error('plugin_worker_unavailable');
-  return result.publication;
 }
 
 export async function stageMarketplaceRollback(
@@ -128,22 +107,6 @@ export async function finishMarketplaceRemoval(
   withdrawal: Extract<MarketplacePluginWithdrawal, { kind: 'remove' }>,
 ) {
   await runPluginMutation(workerPath, { kind: 'finish-remove', profilePath, withdrawal });
-}
-
-export async function prepareMarketplaceGitPlugin(
-  repository: string,
-  ref: string | undefined,
-  marketplace: MarketplaceGitPluginSpec,
-  options: WorkOptions & { signal: AbortSignal },
-): Promise<BackgroundPackage> {
-  const stage = await stageMarketplaceGitPlugin(repository, ref, options);
-  return preparePluginArchive(
-    stage,
-    options.workerPath,
-    options.profilePath,
-    options.signal,
-    marketplace,
-  );
 }
 
 async function runPluginMutation(
@@ -173,38 +136,18 @@ export async function preparePluginArchive(
   workerPath: string,
   profilePath: string,
   signal: AbortSignal,
-  marketplace?: MarketplaceGitPluginSpec,
 ): Promise<BackgroundPackage> {
   const { archive, archiveRoot, source, revision } = stage;
   return prepareWorker(
-    { kind: 'prepare', profilePath, archive, archiveRoot, source, revision, marketplace },
+    { kind: 'prepare', profilePath, archive, archiveRoot, source, revision },
     workerPath,
     signal,
     stage.dispose,
   );
 }
 
-export function prepareClawSkill(
-  archive: ClawSkillArchive,
-  entryId: string,
-  options: WorkOptions,
-  signal: AbortSignal,
-) {
-  return prepareWorker(
-    {
-      kind: 'claw-skill',
-      entryId,
-      profilePath: options.profilePath,
-      source: archive.source,
-      archive,
-    },
-    options.workerPath,
-    signal,
-  );
-}
-
 async function prepareWorker(
-  data: Extract<PluginWorkerData, { kind: 'prepare' | 'claw-skill' }>,
+  data: Extract<PluginWorkerData, { kind: 'prepare' }>,
   workerPath: string,
   signal: AbortSignal,
   disposeStage?: () => Promise<void>,
@@ -220,6 +163,7 @@ async function prepareWorker(
     throw error;
   }
   const prepared = Promise.withResolvers<Prepared>();
+  let preview: ReturnType<typeof Promise.withResolvers<Uint8Array | undefined>> | undefined;
   const exited = Promise.withResolvers<void>();
   let publication: ReturnType<typeof Promise.withResolvers<PublicationResult>> | undefined;
   let reportFiles: ReportFiles | undefined;
@@ -227,6 +171,7 @@ async function prepareWorker(
   let retirement: Promise<void> | undefined;
   let stopped = false;
   const fail = (error: unknown) => {
+    preview?.reject(error);
     prepared.reject(error);
     publication?.reject(error);
   };
@@ -240,6 +185,9 @@ async function prepareWorker(
     switch (reply.kind) {
       case 'error':
         fail(gate?.failure() ?? workerError(reply));
+        break;
+      case 'skillPreview':
+        preview?.resolve(reply.bytes);
         break;
       case 'prepared':
         prepared.resolve(reply);
@@ -274,6 +222,17 @@ async function prepareWorker(
     return {
       source: data.source,
       revision: ready.revision,
+      async previewSkill(name) {
+        if (preview || publication || retirement || stopped)
+          throw Error('plugin_skill_unavailable');
+        preview = Promise.withResolvers<Uint8Array | undefined>();
+        try {
+          worker.postMessage({ previewSkill: name });
+          return await preview.promise;
+        } finally {
+          preview = undefined;
+        }
+      },
       dispose,
       [pluginWork]: {
         inspection: ready.inspection,

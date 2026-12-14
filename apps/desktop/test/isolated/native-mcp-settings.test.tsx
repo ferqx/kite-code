@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { JSDOM } from 'jsdom';
-import { act, createRef } from 'react';
+import { act, type ComponentProps, createRef, useState } from 'react';
 import type {
   NativeUserMcpFacts,
   NativeUserMcpRequest,
@@ -24,6 +24,24 @@ Object.assign(globalThis, {
 const { createRoot } = await import('react-dom/client');
 const { ErrorFeedbackContext } = await import('@kite-ai/ui/desktop');
 const { NativeMcpSettings } = await import('../../src/native-mcp-settings');
+function ConnectionsFixture(props: ComponentProps<typeof NativeMcpSettings>) {
+  const [directory, setDirectory] = useState<{ empty: boolean; writable: boolean }>();
+  const [addFrom, setAddFrom] = useState<{ trigger: HTMLElement }>();
+  return (
+    <>
+      <button
+        type="button"
+        disabled={!directory?.writable}
+        onClick={(event) => setAddFrom({ trigger: event.currentTarget })}
+      >
+        添加自定义 MCP
+      </button>
+      <NativeMcpSettings {...props} onDirectory={setDirectory} addFrom={addFrom} />
+      {directory?.empty && <span>还没有安装插件。</span>}
+    </>
+  );
+}
+
 Object.assign(globalThis, priorBootstrap);
 bootstrap.window.close();
 const serverId = `mcp-${'1'.repeat(64)}`;
@@ -64,6 +82,7 @@ async function fixture(
     render: (options?: {
       storeId?: string;
       generation?: number;
+      switchesOnly?: boolean;
       submissions?: readonly NativeUserMcpSubmission[];
       bridge?: NativeBridge;
       onError?: (message: string) => void;
@@ -132,6 +151,7 @@ async function fixture(
     options: {
       storeId?: string;
       generation?: number;
+      switchesOnly?: boolean;
       submissions?: readonly NativeUserMcpSubmission[];
       bridge?: NativeBridge;
       onError?: (message: string) => void;
@@ -140,11 +160,12 @@ async function fixture(
     await act(async () =>
       root.render(
         <ErrorFeedbackContext.Provider value={options.onError}>
-          <NativeMcpSettings
+          <ConnectionsFixture
             panelHost={panel}
             bridge={options.bridge ?? bridge}
             generation={options.generation ?? 1}
             storeId={options.storeId ?? 'store'}
+            switchesOnly={options.switchesOnly}
             submissions={options.submissions ?? []}
           />
         </ErrorFeedbackContext.Provider>,
@@ -208,7 +229,7 @@ test('a failed configuration change reports once without inserting an error into
       },
     } as NativeBridge;
     await render({ bridge: controlled, onError });
-    await act(async () => button(host, '新增 MCP').click());
+    await act(async () => button(host, '添加自定义 MCP').click());
     await act(async () => {
       type(panel, 'Name', 'Knowledge');
       type(panel, 'URL or command', 'https://example.com/mcp');
@@ -226,7 +247,7 @@ test('a failed configuration change reports once without inserting an error into
 test('STDIO form submits ordered arguments, explicit environment names and a working directory', async () =>
   fixture(async ({ host, panel, calls, render }) => {
     await render();
-    await act(async () => button(host, '新增 MCP').click());
+    await act(async () => button(host, '添加自定义 MCP').click());
     await act(async () =>
       button(panel, 'Transport').dispatchEvent(
         new panel.ownerDocument.defaultView!.KeyboardEvent('keydown', {
@@ -278,7 +299,7 @@ test('STDIO form submits ordered arguments, explicit environment names and a wor
 test('HTTP form submits static headers and environment references without accepting a literal credential', async () =>
   fixture(async ({ host, panel, calls, render }) => {
     await render();
-    await act(async () => button(host, '新增 MCP').click());
+    await act(async () => button(host, '添加自定义 MCP').click());
     await act(async () => {
       type(panel, 'Name', 'custom-http');
       type(panel, 'URL or command', 'https://tools.example.test/mcp');
@@ -357,7 +378,7 @@ test('repeated endpoint failures show the latest HTTP failure and dismiss only c
     expect(panel.textContent).toBe('');
     expect(host.querySelectorAll('[aria-label="MCP 操作结果"]')).toHaveLength(0);
     expect(calls.some((input) => input.method === 'settings.userMcp.clear')).toBe(false);
-    await act(async () => button(host, '新增 MCP').click());
+    await act(async () => button(host, '添加自定义 MCP').click());
     expect(panel.textContent).not.toContain('HTTP 404');
     expect(host.textContent).not.toContain('HTTP 404');
     await act(async () => button(panel, '关闭').click());
@@ -598,8 +619,8 @@ test('live browser login exposes cancellation in its service detail without a re
       submissions: [{ ...original, phase: 'pending', operation: { kind: 'login', serverId } }],
     });
     await act(async () => button(host, '管理 Knowledge').click());
-    expect(panel.textContent).toContain('请在浏览器中完成登录');
-    expect(host.textContent).not.toContain('请在浏览器中完成登录');
+    expect(panel.textContent).toContain('请在外部浏览器中完成登录');
+    expect(host.textContent).not.toContain('请在外部浏览器中完成登录');
     expect(button(panel, '查看结果')).toBeUndefined();
     expect(panel.querySelector('[aria-label="MCP 操作结果"]')).toBeNull();
     await act(async () => button(panel, '取消登录').click());
@@ -750,7 +771,7 @@ test('global MCP reads and edits without any Session and exposes no project scop
 test('add reuses the right sidebar, validates fields and directly submits the exact user-only operation', async () =>
   fixture(async ({ host, panel, calls, render }) => {
     await render();
-    await act(async () => button(host, '新增 MCP').click());
+    await act(async () => button(host, '添加自定义 MCP').click());
     expect(panel.ownerDocument.activeElement?.getAttribute('aria-label')).toBe('Name');
     expect(panel.querySelector('select[aria-label="Scope"]')).toBeNull();
     await act(async () => button(panel, '添加').click());
@@ -777,7 +798,7 @@ test('add reuses the right sidebar, validates fields and directly submits the ex
       },
     });
     expect(panel.textContent).toBe('');
-    expect(host.ownerDocument.activeElement === button(host, '新增 MCP')).toBe(true);
+    expect(host.ownerDocument.activeElement === button(host, '添加自定义 MCP')).toBe(true);
   }));
 
 test('an accepted asynchronous add freezes its draft and closes only after the original completes', async () =>
@@ -804,7 +825,7 @@ test('an accepted asynchronous add freezes its draft and closes only after the o
       },
     } as unknown as NativeBridge;
     await render({ bridge: controlled });
-    await act(async () => button(host, '新增 MCP').click());
+    await act(async () => button(host, '添加自定义 MCP').click());
     await act(async () => type(panel, 'Name', 'new-server'));
     await act(async () => type(panel, 'URL or command', 'https://example.com/new'));
     await act(async () => button(panel, '添加').click());
@@ -815,7 +836,7 @@ test('an accepted asynchronous add freezes its draft and closes only after the o
     expect(button(panel, '取消添加')).not.toBeUndefined();
     await act(async () => Bun.sleep(800));
     expect(panel.textContent).toBe('');
-    expect(host.ownerDocument.activeElement).toBe(button(host, '新增 MCP'));
+    expect(host.ownerDocument.activeElement).toBe(button(host, '添加自定义 MCP'));
     expect(calls.filter((input) => input.method === 'settings.userMcp.submit')).toHaveLength(1);
   }));
 
@@ -879,7 +900,7 @@ test('a delayed deletion result cannot close a different service opened while it
 test('rerendering after Session changes keeps the global list, open editor and read lease', async () =>
   fixture(async ({ host, panel, calls, render }) => {
     await render();
-    await act(async () => button(host, '新增 MCP').click());
+    await act(async () => button(host, '添加自定义 MCP').click());
     await act(async () => type(panel, 'Name', 'preserved'));
     await render();
     expect(panel.querySelector<HTMLInputElement>('input[aria-label="Name"]')?.value).toBe(
@@ -887,13 +908,31 @@ test('rerendering after Session changes keeps the global list, open editor and r
     );
     expect(calls.map((c) => c.method)).toEqual(['settings.userMcp.read']);
   }));
+test('legacy MCP results stay out of the plugin gallery and can be checked explicitly in settings', async () =>
+  fixture(async ({ host, calls, render }) => {
+    const submissions = [{ ...original, legacy: true as const, legacyUser: true as const }];
+    await render({ submissions });
+    expect(host.textContent).not.toContain('此前的 MCP 操作');
+    expect(button(host, '查看结果')).toBeUndefined();
+    expect(button(host, '添加自定义 MCP').disabled).toBeTrue();
+    await render({ submissions, switchesOnly: true });
+    const history = host.querySelector('details')!;
+    expect(history.open).toBeFalse();
+    await act(async () => history.querySelector('summary')!.click());
+    expect(calls.some((c) => c.method.includes('lookup'))).toBeFalse();
+    await act(async () => button(host, '查看结果').click());
+    expect(calls.at(-1)).toMatchObject({
+      method: 'settings.userMcp.lookup',
+      commandId: original.commandId,
+    });
+  }));
 test('unknown originals require explicit lookup or cancel and never show internal metadata', async () =>
   fixture(async ({ host, calls, render }) => {
     await render({ submissions: [original] });
     expect(host.textContent).toContain('操作结果待确认');
     expect(host.textContent).not.toContain(original.commandId);
     expect(host.textContent).not.toContain(serverId);
-    expect(button(host, '新增 MCP').disabled).toBe(true);
+    expect(button(host, '添加自定义 MCP').disabled).toBe(true);
     expect(calls.some((c) => c.method.includes('lookup'))).toBe(false);
     await act(async () => button(host, '查看结果').click());
     expect(calls.at(-1)).toEqual({
@@ -962,7 +1001,7 @@ test('a live connection challenge settles automatically, exposes login and then 
     expect(panel.textContent).toContain('此服务需要登录');
     expect(button(panel, '登录').disabled).toBe(false);
     await act(async () => button(panel, '登录').click());
-    expect(panel.textContent).toContain('请在浏览器中完成登录');
+    expect(panel.textContent).toContain('请在外部浏览器中完成登录');
     await act(async () => Bun.sleep(800));
     expect(panel.textContent).toContain('已登录');
     expect(panel.textContent).not.toContain('此服务需要登录');
@@ -1031,7 +1070,7 @@ test('successive immediate pending replies keep observing the same original unti
     for (let i = 1; i <= 3; i++) {
       await act(async () => Bun.sleep(800));
       expect(lookups).toBe(i);
-      if (i < 3) expect(panel.textContent).toContain('请在浏览器中完成登录');
+      if (i < 3) expect(panel.textContent).toContain('请在外部浏览器中完成登录');
     }
     expect(panel.textContent).toContain('已登录');
     expect(button(panel, '建立连接').disabled).toBe(false);
@@ -1110,16 +1149,16 @@ test('a failed refresh retires the prior edit and automatic tool observation unt
     await render({ bridge: controlled });
     await act(async () => button(host, '管理 Knowledge').click());
     expect(calls.filter((input) => input.method === 'settings.userMcp.tools')).toHaveLength(1);
-    await act(async () => button(host, 'Refresh MCP settings').click());
+    await act(async () => button(host, '刷新自定义连接').click());
     expect(panel.textContent).toContain('暂时无法读取配置');
-    expect(button(host, '新增 MCP').disabled).toBe(true);
+    expect(button(host, '添加自定义 MCP').disabled).toBe(true);
     expect(button(panel, '启用 Knowledge').disabled).toBe(true);
     expect(calls.filter((input) => input.method === 'settings.userMcp.tools')).toHaveLength(1);
     expect(panel.querySelector('[aria-label="正在加载工具"]')).toBeNull();
     await act(async () => button(panel, '重试').click());
     expect(panel.textContent).toContain('Search knowledge.');
     expect(panel.querySelector('[role="alert"]')).toBeNull();
-    expect(button(host, '新增 MCP').disabled).toBe(false);
+    expect(button(host, '添加自定义 MCP').disabled).toBe(false);
     expect(calls.filter((input) => input.method === 'settings.userMcp.tools')).toHaveLength(2);
   }));
 test('tools display names and descriptions and closing the editor never cancels a business operation', async () =>
@@ -1127,7 +1166,7 @@ test('tools display names and descriptions and closing the editor never cancels 
     const editorControl = createRef<{ close: () => void }>();
     await act(async () =>
       root.render(
-        <NativeMcpSettings
+        <ConnectionsFixture
           panelHost={panel}
           bridge={bridge}
           generation={1}
@@ -1151,7 +1190,7 @@ test('MCP Add publishes a stable dirty guard and delegates only explicit dismiss
     const requested: boolean[] = [];
     await act(async () =>
       root.render(
-        <NativeMcpSettings
+        <ConnectionsFixture
           panelHost={panel}
           bridge={bridge}
           generation={1}
@@ -1164,7 +1203,7 @@ test('MCP Add publishes a stable dirty guard and delegates only explicit dismiss
         />,
       ),
     );
-    const origin = button(host, '新增 MCP');
+    const origin = button(host, '添加自定义 MCP');
     await act(async () => origin.click());
     const guard = editorControl.current!;
     expect(guard.hasUnsavedChanges?.()).toBe(false);
@@ -1205,7 +1244,7 @@ test('late reads from a previous Store cannot replace the current global view', 
     await render({ bridge: controlled, storeId: 'other-store', generation: 2 });
     await act(async () => resolveOld(facts));
     expect(host.textContent).not.toContain('Knowledge');
-    expect(host.textContent).toContain('暂无 MCP');
+    expect(host.textContent).toContain('还没有安装插件。');
     expect(calls.filter((c) => c.method === 'settings.userMcp.close')).toEqual([
       { method: 'settings.userMcp.close', generation: 1 },
     ]);
@@ -1247,7 +1286,7 @@ test.each([
       },
     } as unknown as NativeBridge;
     await render({ bridge: controlled, submissions: [original] });
-    expect(button(host, '新增 MCP').disabled).toBe(true);
+    expect(button(host, '添加自定义 MCP').disabled).toBe(true);
     await act(async () => button(host, '管理 Knowledge').click());
     expect(panel.textContent).toContain('配置已不可用');
     expect(host.textContent).toContain(configured ? '已连接' : '待清理');
@@ -1402,8 +1441,8 @@ test.each([
     } as unknown as NativeBridge;
     await render({ bridge: controlled });
     await act(async () => button(host, '管理 Knowledge').click());
-    expect(button(host, 'Refresh MCP settings').disabled).toBe(false);
-    await act(async () => button(host, 'Refresh MCP settings').click());
+    expect(button(host, '刷新自定义连接').disabled).toBe(false);
+    await act(async () => button(host, '刷新自定义连接').click());
     expect(
       panel.querySelector(
         '[aria-label="可用工具"] [data-slot="spinner"][aria-label="正在加载工具"]',

@@ -58,7 +58,7 @@ function Harness({
     scope: scoped ? { ...scope, generation } : undefined,
     draft,
     page: { id: 'page', control: { incarnation: 'inc', navigation: 2 } },
-    items: [{ action: draft ? 'reload' : 'close', enabled }],
+    items: [{ action: draft ? 'reload' : 'back', enabled }],
     details: ['Original reason and error'],
     onAction: (action) => actions.push(action),
     onError: (cause) => errors.push(cause),
@@ -131,12 +131,12 @@ test('one native popup returns one finite action without reading or replacing pa
     scope,
     incarnation: 'inc',
     navigation: 2,
-    items: [{ action: 'close', enabled: true }],
+    items: [{ action: 'back', enabled: true }],
     details: ['Original reason and error'],
   });
   expect(document.querySelector('img, [role="menu"], [role="dialog"]')).toBeNull();
-  await flush(() => resolve('close'));
-  expect(actions).toEqual(['close']);
+  await flush(() => resolve('back'));
+  expect(actions).toEqual(['back']);
 });
 test('identity changes cancel the old native popup and reject its late selection', async () => {
   await render();
@@ -144,7 +144,7 @@ test('identity changes cancel the old native popup and reject its late selection
   const first = requests[0]!;
   await render({ identity: 'b' });
   expect(cancels).toEqual([first.requestId]);
-  await flush(() => resolve('close'));
+  await flush(() => resolve('back'));
   expect(actions).toHaveLength(0);
 });
 test('hiding cancels without reopening a menu on return', async () => {
@@ -152,7 +152,7 @@ test('hiding cancels without reopening a menu on return', async () => {
   await open();
   await render({ visible: false });
   expect(cancels).toEqual([requests[0]!.requestId]);
-  await flush(() => resolve('close'));
+  await flush(() => resolve('back'));
   await render();
   expect(actions).toHaveLength(0);
   expect(requests).toHaveLength(1);
@@ -161,7 +161,7 @@ test('a newly disabled action cannot use an earlier enabled native result', asyn
   await render();
   await open();
   await render({ enabled: false });
-  await flush(() => resolve('close'));
+  await flush(() => resolve('back'));
   expect(actions).toHaveLength(0);
   expect(errors).toHaveLength(1);
   expect(errors[0]).toEqual(Error('browser_menu_state_changed'));
@@ -175,8 +175,8 @@ test('a native failure retains its error and allows an explicit retry', async ()
   expect(actions).toHaveLength(0);
   await open();
   expect(requests).toHaveLength(2);
-  await flush(() => resolve('close'));
-  expect(actions).toEqual(['close']);
+  await flush(() => resolve('back'));
+  expect(actions).toEqual(['back']);
 });
 for (const boundary of ['hide', 'host', 'owner'] as const)
   test(`a ${boundary} commit retires the old popup before passive cleanup and its late rejection cannot affect the next explicit menu`, async () => {
@@ -237,8 +237,8 @@ for (const boundary of ['hide', 'host', 'owner'] as const)
     expect(requests).toHaveLength(2);
     expect(requests[1]!.requestId).not.toBe(first.requestId);
     expect(replies).toHaveLength(2);
-    await flush(() => replies[1]!.accept('close'));
-    expect(actions).toEqual(['close']);
+    await flush(() => replies[1]!.accept('back'));
+    expect(actions).toEqual(['back']);
     expect(errors).toEqual([]);
   });
 test('late failures from an obsolete identity do not appear in the selected page', async () => {
@@ -273,20 +273,20 @@ test('a verified Chrome rectangle preserves CSS anchor coordinates without a DOM
   await render({ anchor: { x: 410, y: 48, width: 32, height: 28 } });
   await open();
   expect(requests[0]).toMatchObject({ x: 442, y: 76, scope });
-  await flush(() => resolve('close'));
-  expect(actions).toEqual(['close']);
+  await flush(() => resolve('back'));
+  expect(actions).toEqual(['back']);
 });
 test('scope or presentation host replacement cancels an outstanding menu even with the same identity', async () => {
   await render({ hostKey: 'chrome' });
   await open();
   await render({ hostKey: 'root' });
   expect(cancels).toEqual([requests[0]!.requestId]);
-  await flush(() => resolve('close'));
+  await flush(() => resolve('back'));
   expect(actions).toHaveLength(0);
   await open();
   await render({ hostKey: 'root', generation: 2 });
   expect(cancels).toEqual(requests.map((request) => request.requestId));
-  await flush(() => resolve('close'));
+  await flush(() => resolve('back'));
   expect(actions).toHaveLength(0);
 });
 test('invalid rectangle coordinates dispatch no native menu', async () => {
@@ -307,7 +307,7 @@ test('unmount cancels exactly the pending native menu', async () => {
   await act(() => root!.unmount());
   root = undefined;
   expect(cancels).toEqual([requests[0]!.requestId]);
-  await flush(() => resolve('close'));
+  await flush(() => resolve('back'));
   expect(actions).toHaveLength(0);
 });
 

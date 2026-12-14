@@ -12,8 +12,8 @@
  * Used by e2e tests to verify the full MCP integration path:
  * McpManager → StdioClientTransport → MCP protocol → real tool execution.
  */
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { McpServer } from '@modelcontextprotocol/server';
+import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import { z } from 'zod';
 
 const server = new McpServer(
@@ -27,7 +27,7 @@ server.registerTool(
   'echo',
   {
     description: 'Echoes back the input message',
-    inputSchema: { message: z.string().describe('The message to echo') },
+    inputSchema: z.object({ message: z.string().describe('The message to echo') }),
   },
   async ({ message }) => ({
     content: [{ type: 'text' as const, text: `Echo: ${message}` }],
@@ -38,10 +38,10 @@ server.registerTool(
   'add',
   {
     description: 'Add two numbers together',
-    inputSchema: {
+    inputSchema: z.object({
       a: z.number().describe('First number'),
       b: z.number().describe('Second number'),
-    },
+    }),
   },
   async ({ a, b }) => ({
     content: [{ type: 'text' as const, text: `${a} + ${b} = ${a + b}` }],
@@ -52,7 +52,7 @@ server.registerTool(
   'get_info',
   {
     description: 'Returns metadata about this MCP server',
-    inputSchema: {},
+    inputSchema: z.object({}),
   },
   async () => ({
     content: [
@@ -74,7 +74,7 @@ server.registerPrompt(
   'greet',
   {
     description: 'Generate a greeting for a user',
-    argsSchema: { name: z.string().describe('Name to greet') },
+    argsSchema: z.object({ name: z.string().describe('Name to greet') }),
   },
   async ({ name }) => ({
     messages: [

@@ -61,7 +61,7 @@ export function NativeBrowserError({
           >
             重新加载
           </Button>
-          {!canReload && <p>请先接管页面，再重新加载。</p>}
+          {!canReload && <p>网页控制状态确认后可以重新加载。</p>}
         </div>
       </div>
     </section>

@@ -10,6 +10,7 @@ import {
 } from '../src/native-mcp-auth-status';
 import { desktopShell, desktopShellFailure } from '../src/native-shell-receipt';
 import {
+  mcpSnapshotLabel,
   type NativeShellInput,
   type NativeShellOutputPosition,
   type NativeToolMessageFact,
@@ -45,6 +46,85 @@ const object = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
+
+// A script can run without a page, and a tab listing can succeed with no
+// tabs. Use the host's operation receipts, never model output or a URL.
+const pageOperations = new Set([
+  'browser.open',
+  'browser.navigate',
+  'browser.snapshot',
+  'browser.image',
+  'browser.click',
+  'browser.fill',
+  'browser.scroll',
+  'browser.control',
+]);
+
+function usedBrowserPage(execution: Execution, details: Record<string, unknown> | undefined) {
+  if (
+    execution.definitionVersion !== '1' ||
+    (execution.definitionId !== 'browser.execute' &&
+      !execution.definitionId.startsWith('browser.structured.')) ||
+    !Array.isArray(details?.operations)
+  )
+    return false;
+  return details.operations.some((item) => {
+    const operation = object(item);
+    return (
+      operation?.outcome === 'succeeded' &&
+      typeof operation.executionId === 'string' &&
+      !!operation.executionId &&
+      typeof operation.definitionId === 'string' &&
+      pageOperations.has(operation.definitionId)
+    );
+  });
+}
+
+// Only the execution owner can supply this top-level field. Script values,
+// console output, page text and the operation purpose are untrusted data.
+function browserTaskReceipt(
+  execution: Execution,
+  details: Record<string, unknown> | undefined,
+): NativeToolMessageFact['browserTask'] {
+  if (execution.definitionId !== 'browser.execute' || execution.definitionVersion !== '1') return;
+  const task = object(details?.browserTask);
+  const uuid = (s: unknown): s is string =>
+    typeof s === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(s);
+  if (
+    !task ||
+    !uuid(task.id) ||
+    !Array.isArray(task.pages) ||
+    task.pages.length > 32 ||
+    !task.pages.every(uuid) ||
+    !Array.isArray(details?.operations)
+  )
+    return;
+  const { phase } = task;
+  if (phase !== 'active') {
+    if (phase !== 'handoff' && phase !== 'finish' && phase !== 'ended') return;
+    const last = object(details.operations.at(-1));
+    const outcome = object(execution.result)?.outcome;
+    // A script can fail after the host has already released the exact tab.
+    // Only the host's cleanup confirmation plus the final close can prove it.
+    const confirmed =
+      (execution.status === 'succeeded' && outcome === 'succeeded') ||
+      (execution.status === 'failed' && outcome === 'failed' && details.releaseConfirmed === true);
+    if (
+      !confirmed ||
+      last?.definitionId !== 'browser.close' ||
+      last.outcome !== 'succeeded' ||
+      typeof last.executionId !== 'string' ||
+      !last.executionId
+    )
+      return;
+  }
+  const { handoffPage } = task;
+  if (handoffPage !== undefined) {
+    if (phase !== 'handoff' || !uuid(handoffPage) || !task.pages.includes(handoffPage)) return;
+    return { id: task.id, pages: task.pages, phase, handoffPage };
+  }
+  return { id: task.id, pages: task.pages, phase };
+}
 
 export function nativePlanWriteFile(execution: Execution) {
   const receipt = object(execution.result);
@@ -1465,14 +1545,27 @@ export function nativeToolMessageFact({
                 details?.code === 'browser_native_request_timeout'
               ? 'timeout'
               : undefined;
+  const browserTask = browserTaskReceipt(execution, details);
   const fact: NativeToolMessageFact = {
     messageId: message.id,
+    ...(browserTask
+      ? { browserTask }
+      : execution.definitionId === 'browser.execute' &&
+          execution.definitionVersion === '1' &&
+          (execution.status === 'succeeded' || execution.status === 'failed') &&
+          result.outcome === execution.status &&
+          Array.isArray(details?.operations) &&
+          details.operations.length === 0
+        ? { browserNoPage: true }
+        : {}),
     ...(failureOperation ? { failureOperation } : {}),
     executionId: execution.id,
+    ...mcpSnapshotLabel(execution),
     definitionId: execution.definitionId,
     definitionVersion: execution.definitionVersion,
     status: execution.status,
     resultRevision: execution.resultRevision,
+    ...(usedBrowserPage(execution, details) ? { browserPageReceipt: true } : {}),
     ...(planReadFile ? { planReadFile: true } : {}),
     ...(planWriteTarget ? { planWriteFile: true } : {}),
     ...(planReviewSkipped ? { planReviewSkipped: true } : {}),

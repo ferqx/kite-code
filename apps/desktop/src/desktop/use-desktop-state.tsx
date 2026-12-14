@@ -54,7 +54,12 @@ import {
   type NativePreparedModels,
 } from '../native-model-picker';
 import type { LibraryView } from '../native-output-library';
-import type { NativeMarketplaceBrowseState } from '../native-plugin-marketplace';
+import type { PluginConnectionRequest } from '../native-plugin-connections';
+import type {
+  NativeMarketplaceBrowseState,
+  PluginBackLink,
+  PluginPageNavigation,
+} from '../native-plugins-page';
 import { NativeDirectoryProjection } from '../native-presentation';
 import { isProjectlessWorkspace, projectlessDraftWorkspace } from '../native-projectless';
 import { NativeReasoningCache } from '../native-reasoning';
@@ -128,6 +133,7 @@ export function useDesktopState(
   const theme = useNativeTheme();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pluginSettingsRoute, setPluginSettingsRoute] = useState<NativePluginSettingsRoute>();
+  const [pluginConnection, setPluginConnection] = useState<PluginConnectionRequest>();
   const pluginSettingsOrigin = useRef<HTMLElement>(null);
   const [sidebarHost, setSidebarHost] = useState<HTMLDivElement | null>(null);
   const [searchHost, setSearchHost] = useState<HTMLDivElement | null>(null);
@@ -148,7 +154,6 @@ export function useDesktopState(
     };
   }, [settingsPort, startup]);
   const [toolsOpen, setToolsOpen] = useState(false);
-  const [agentBrowserOpen, setAgentBrowserOpen] = useState(false);
   const [agentBrowserRequest, setAgentBrowserRequest] = useState(0);
   const webLinkSequence = useRef(0);
   const [webLinkRequest, setWebLinkRequest] = useState<{
@@ -164,7 +169,8 @@ export function useDesktopState(
   const [primaryUtility, setPrimaryUtility] = useState<'scheduled' | 'plugins' | 'outputLibrary'>();
   const [scheduledDetail, setScheduledDetail] = useState<{ storeId: string; taskId: string }>();
   const marketplaceBrowse = useRef<NativeMarketplaceBrowseState>(undefined);
-  const focusMarketplaceSearch = useRef(false);
+  const pluginNavigation = useRef<PluginPageNavigation | null>(null);
+  const [pluginBackLink, setPluginBackLink] = useState<PluginBackLink>();
   const [libraryView, setLibraryView] = useState<LibraryView>({
     search: '',
     category: 'all',
@@ -1100,7 +1106,6 @@ export function useDesktopState(
     state,
     grantFacts,
     setGrantFacts,
-    setAgentBrowserOpen,
     preparing,
     noteSaveQueue,
     directory,
@@ -1233,6 +1238,8 @@ export function useDesktopState(
     searchStore,
     setLibraryOpen,
     setPluginSettingsRoute,
+    pluginConnection,
+    setPluginConnection,
     pluginSettingsOrigin,
     setSettingsOpen,
     searchAvailable,
@@ -1361,7 +1368,9 @@ export function useDesktopState(
     libraryView,
     setLibraryView,
     marketplaceBrowse,
-    focusMarketplaceSearch,
+    pluginNavigation,
+    pluginBackLink,
+    setPluginBackLink,
     worktreeExitPending,
     toolsOpen,
     worktreeExitNotice,
@@ -1375,7 +1384,6 @@ export function useDesktopState(
     choiceChanged,
     setResolvedChoice,
     webLinkRequest,
-    agentBrowserOpen,
     pluginSettingsRoute,
     setEditor,
     setSettingsRevision,

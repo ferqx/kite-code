@@ -10,7 +10,7 @@ import type { Json } from '@kite-ai/agent/extensions';
 import { createMcpLifecycle } from '@kite-ai/agent/mcp';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
-import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
+import type { Transport } from '@modelcontextprotocol/client';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createMcpSourceConfiguration } from '../../src/mcp-source-configuration';
 

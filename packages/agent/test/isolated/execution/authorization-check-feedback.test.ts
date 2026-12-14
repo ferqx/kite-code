@@ -8,6 +8,18 @@ import {
 // These contracts verify the guidance, not live-model semantic adherence.
 const guidanceCases = [
   [
+    'MCP task scope, read exploration and side effects',
+    [
+      'language of the current user request',
+      'mutually exclusive options does not select all',
+      'Do not require the user to supply exact resource IDs',
+      'No hint, including readOnlyHint=true, proves safety',
+      'They do not establish relevance, ownership, intent or permission',
+      'A read request does not authorize edits',
+      'sensitive collections, broad exports or cross-service disclosure',
+    ],
+  ],
+  [
     'ordinary authorized readback',
     [
       'Creating or editing a file normally includes reading that same file',

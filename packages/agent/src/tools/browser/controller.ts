@@ -17,6 +17,8 @@ import {
   type NativeBrowserTransportOptions,
 } from './native';
 import { browserPressKeyPattern } from './page-api';
+import { continuationSequence } from './script-handoff';
+import { verificationPrompt } from './script-verification';
 import {
   asJson,
   type BrowserAnnotation,
@@ -141,6 +143,8 @@ export function createBrowserController(options: {
     binding: { browserId: string; generation: string; url: string },
   ): NativeBrowserTransport;
   sharedPage?: true;
+  /** Dedicated script assembly, including human control of retained pages. */
+  scripted?: boolean;
   /** Passive description from the trusted paired Main for an exact released page. */
   readReleasedPage?: NonNullable<BrowserController['refreshReleasedPage']>;
   captureIntervalMs?: number;
@@ -148,7 +152,7 @@ export function createBrowserController(options: {
   observationMode?: (context: JobContext) => Promise<'preview' | 'on-demand'>;
   /** Trusted assembly only. The original Browser Job owns its Run-bound lease. */
   runtime?: () => Pick<AgentRuntime, 'getExecution' | 'getRun' | 'getCommand'> &
-    Partial<Pick<AgentRuntime, 'cancelRun'>>;
+    Partial<Pick<AgentRuntime, 'cancelRun' | 'getSession' | 'listMessages'>>;
 }): BrowserController {
   const sessions = new Map<string, Session>();
   const closedViews = new Map<
@@ -182,6 +186,8 @@ export function createBrowserController(options: {
     title: page.title,
     ...(page.identity ? { identity: { ...page.identity } } : {}),
     ...(page.observationRequired ? { observationRequired: true } : {}),
+    ...(page.handoffAfter ? { handoffAfter: page.handoffAfter } : {}),
+    ...(page.lastUserAction ? { lastUserAction: page.lastUserAction } : {}),
   });
   const rememberPage = (sessionId: string, page: BrowserReleasedPage) => {
     const identity = page.identity;
@@ -367,7 +373,12 @@ export function createBrowserController(options: {
               ? failed(state.startupFailure)
               : {
                   outcome: 'cancelled',
-                  content: 'Managed browser stopped; owned process-tree cleanup confirmed.',
+                  // Tab switches retire one background job. The model also
+                  // sees this result, sometimes after the next tab is active.
+                  content:
+                    options.scripted && state.sharedPageBound && switchPage
+                      ? 'browser_execute released control of one tab for a switch or handoff. The cancelled job represents that tab control only, not a user stop. The browser_execute receipt reports the current task state.'
+                      : 'Managed browser stopped; owned process-tree cleanup confirmed.',
                 },
           confirmed,
         );
@@ -1025,7 +1036,10 @@ export function createBrowserController(options: {
     return {
       elements,
       snapshot: data.snapshot.slice(0, 65536),
-      truncated: data.snapshot.length > 65536 || Object.keys(data.refs).length > 200,
+      truncated:
+        data.truncated === true ||
+        data.snapshot.length > 65536 ||
+        Object.keys(data.refs).length > 200,
     };
   };
   const recoveredObservation = (state: Session) => {
@@ -1105,7 +1119,8 @@ export function createBrowserController(options: {
             return failed('browser_observation_stale');
           return succeeded(asJson({ dialogs }));
         }
-        if (element && state.semanticRefs.has(element)) {
+        const checkInput = options.scripted && !human && !reading && command.action !== 'dialog';
+        if ((element && state.semanticRefs.has(element)) || checkInput) {
           // Refresh the fixed backend's ref map before it can apply its role/name
           // fallback to a replaced node. Never map an old host reference to a new id.
           const refreshed = await response(
@@ -1114,11 +1129,18 @@ export function createBrowserController(options: {
             combined,
           );
           const latest = semanticSnapshot(refreshed);
+          if (checkInput && verificationPrompt(latest.snapshot, String(refreshed.title ?? ''))) {
+            invalidate(state);
+            return failed('browser_user_action_required');
+          }
           const actual = latest.elements.find((value) => value.ref === `@${element}`);
           if (
-            (typeof refreshed.origin === 'string' && refreshed.origin !== state.view.url) ||
-            !actual ||
-            canonicalJson(asJson(actual)) !== canonicalJson(asJson(state.semanticRefs.get(element)))
+            element &&
+            state.semanticRefs.has(element) &&
+            ((typeof refreshed.origin === 'string' && refreshed.origin !== state.view.url) ||
+              !actual ||
+              canonicalJson(asJson(actual)) !==
+                canonicalJson(asJson(state.semanticRefs.get(element))))
           ) {
             invalidate(state);
             state.view.frame = null;
@@ -1182,16 +1204,16 @@ export function createBrowserController(options: {
           if (!state.transport?.pointer) return failed('browser_pointer_unavailable');
           const { action: _, ...input } = command;
           effectRequested = true;
-          await state.transport.pointer(input, combined);
-          data = {};
+          const reply = await state.transport.pointer(input, combined);
+          data = reply?.dialogOpened ? { dialogOpened: true } : {};
         } else if (command.action === 'dialog') {
           if (!state.transport?.dialog) return failed('browser_dialog_unavailable');
           effectRequested = true;
-          await state.transport.dialog(
+          const reply = await state.transport.dialog(
             { dialogRef: command.dialogRef, response: command.response },
             combined,
           );
-          data = {};
+          data = reply?.dialogOpened ? { dialogOpened: true } : {};
         } else {
           effectRequested = !reading;
           data = await response(state, native, combined);
@@ -1208,6 +1230,8 @@ export function createBrowserController(options: {
         invalidate(state);
         if (state.observationMode === 'on-demand') state.view.frame = null;
         if (command.action === 'navigate') state.view.url = command.url;
+        if (options.scripted && command.action === 'wait' && typeof data.origin === 'string')
+          state.view.url = data.origin.slice(0, 8192);
         if (typeof data.url === 'string') state.view.url = data.url.slice(0, 8192);
         if (typeof data.title === 'string') state.view.title = data.title.slice(0, 512);
         if (command.action === 'snapshot' && (semantic || state.observationMode === 'on-demand')) {
@@ -1219,7 +1243,13 @@ export function createBrowserController(options: {
             state.semanticRefs.set(ref, entry);
           }
           recoveredObservation(state);
-          return succeeded(asJson({ ...publicStatus(state.view), ...snapshot }));
+          return succeeded(
+            asJson({
+              ...publicStatus(state.view),
+              ...snapshot,
+              ...(options.scripted && data.popupBlocked === true ? { popupBlocked: true } : {}),
+            }),
+          );
         }
         if (command.action === 'snapshot' && state.recoveryObservationRequired) {
           if (typeof data.snapshot !== 'string') throw Error('browser_snapshot_invalid');
@@ -1232,6 +1262,10 @@ export function createBrowserController(options: {
           asJson({
             ...publicStatus(state.view),
             ...(data.dialogOpened === true ? { dialogOpened: true } : {}),
+            ...(options.scripted && data.inputDispatched === false
+              ? { inputDispatched: false }
+              : {}),
+            ...(options.scripted && data.popupBlocked === true ? { popupBlocked: true } : {}),
             ...(snapshot
               ? { snapshot, truncated: snapshot.length !== String(data.snapshot).length }
               : {}),
@@ -1360,6 +1394,33 @@ export function createBrowserController(options: {
       return undefined;
     },
     releasedPage,
+    async holdForUser(sessionId, identities) {
+      if (!options.scripted || !identities.length) return;
+      // Keep the fence on the retained identity. Fresh aliases, a new Run,
+      // or a changed URL alone cannot make it available again.
+      const after = await options
+        .runtime?.()
+        .getSession?.(sessionId)
+        .catch(() => null);
+      const pages = releasedPages.get(sessionId);
+      if (!pages) return;
+      const handoffAfter = after?.nextSeq ?? '9223372036854775807';
+      releasedPages.set(
+        sessionId,
+        pages.map((page) => {
+          const held = identities.find(
+            ({ identity: id }) =>
+              id.pageId === page.identity?.pageId && id.incarnation === page.identity.incarnation,
+          );
+          return held ? { ...page, handoffAfter, lastUserAction: held.reason } : page;
+        }),
+      );
+    },
+    async continuationSequence(sessionId, executionId, afterSeq) {
+      return continuationSequence(options.runtime?.(), sessionId, executionId, afterSeq).catch(
+        () => 0n,
+      );
+    },
     async refreshReleasedPage(scope, identity, signal) {
       const pages = knownReleased(scope.sessionId);
       const prior = pages.find(

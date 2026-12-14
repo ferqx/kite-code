@@ -1,6 +1,8 @@
 import { Link01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { Fragment, type ReactNode, useMemo } from 'react';
+import { Fragment, type ReactNode, useContext, useMemo } from 'react';
+import { BrowserTaskCard, BrowserTasksContext } from '../BrowserTaskCard';
+import { indexBrowserTasks } from '../browser-task-groups';
 import {
   ConversationTrace,
   isConversationTraceStep,
@@ -19,6 +21,7 @@ import { GeneratedImageSwitcher } from '../GeneratedImageSwitcher';
 import { cn } from '../lib/utils';
 import { mcpLoginTraceOutcome } from '../mcp-login-presentation';
 import { completedToolActions, ToolActivity, toolTraceTitle } from '../ToolActivity';
+import { completedBrowserTrace, usedBrowserLabel } from '../tool-activity-labels';
 import type { Message } from '../types';
 import {
   AgentMailNotice,
@@ -68,6 +71,7 @@ export function useConversationProjection(
     renderMessageAttachments,
     renderMessageActions,
     restore,
+    renderTurnDiff,
     renderTurnOutputs,
     windowHistory,
     committedOpenTurns,
@@ -85,8 +89,21 @@ export function useConversationProjection(
     restoredMarkerSignature,
   } = conversationState;
 
+  // Titles, controls and readers update through the card's own subscription.
+  const browserTurnIds = JSON.stringify(
+    [...useContext(BrowserTasksContext)].map(([turnId, page]) => [
+      turnId,
+      !!page.archived,
+      page.route,
+    ]),
+  );
   // biome-ignore lint/correctness/useExhaustiveDependencies: Marker ref contents and the loading-driven restore lifecycle both invalidate the retained projection.
   const projection = useMemo(() => {
+    const { byTurn: browserTasks, owner: browserOwner } = indexBrowserTasks(
+      JSON.parse(browserTurnIds),
+      messages,
+      isOngoingTurn(turnActivity) ? turnActivity?.turnId : undefined,
+    );
     const visibleToolIds = new Set(
       messages.filter(isVisibleTool).map((message) => message.id.slice(5)),
     );
@@ -294,7 +311,6 @@ export function useConversationProjection(
       if (message.role === 'tool') runningToolTurns.add(message.turnId);
     }
     const finalReplyByTurn = new Map<string, Message>();
-    let latestFinalReply: Message | undefined;
     const timingByTurn = new Map(
       messages
         .filter((message) => message.systemKind === 'turn_timing' && message.turnId)
@@ -323,7 +339,6 @@ export function useConversationProjection(
         (message.text || message.copyText)
       ) {
         finalReplyByTurn.set(message.turnId, message);
-        latestFinalReply = message;
       }
     }
     const assistantTurnCopies = new Map(
@@ -446,6 +461,16 @@ export function useConversationProjection(
     }
     const lastEntryByTurn = new Map(
       entries.filter((entry) => entry.turnId).map((entry) => [entry.turnId, entry]),
+    );
+    const lastByOwner = new Map(
+      entries
+        .filter((entry) => entry.turnId && entry.conversationTurnId)
+        .map((entry) => [entry.conversationTurnId, entry]),
+    );
+    const contiguousOwners = new Set(
+      [...conversationTurnsByUserRun]
+        .filter(([run]) => contiguousInputTurns.has(run))
+        .map(([, owner]) => owner),
     );
     const chainLinkTargets = new Set<string>();
     const visibleEntries: (typeof entries)[] = [];
@@ -616,12 +641,14 @@ export function useConversationProjection(
         parentDisclosureOpen = true,
         defaultImageOpen,
         showReplyMetadata = true,
+        turnDiff,
         turnOutputs,
       }: {
         traceSummaryTitle?: string;
         parentDisclosureOpen?: boolean;
         defaultImageOpen?: boolean;
         showReplyMetadata?: boolean;
+        turnDiff?: ReactNode;
         turnOutputs?: ReactNode;
       } = {},
     ) => {
@@ -746,6 +773,7 @@ export function useConversationProjection(
       ) : (
         <div key={message.presentationKey ?? message.id} className="message-group">
           <MessageItem
+            turnDiff={turnDiff}
             turnOutputs={turnOutputs}
             message={childWithUniqueSteps(message)}
             childDetail={childDetail(message)}
@@ -765,7 +793,6 @@ export function useConversationProjection(
               message.role === 'user' ||
               (placement !== 'process' && (message.role !== 'assistant' || showReplyMetadata))
             }
-            latestReplyCandidate={placement === 'result' && message.finalReply === true}
             copyText={
               message.role === 'user' && message.settled && !message.delivery && message.text
                 ? message.copyText === null
@@ -887,6 +914,17 @@ export function useConversationProjection(
         openTurns.push(id);
         if (restore.current) restoredExpanded.current.add(id);
       };
+      const turnDiff =
+        lastTurnEntry &&
+        ended &&
+        !entry.intermediateReply &&
+        (!entry.conversationTurnId || lastByOwner.get(entry.conversationTurnId) === entry) &&
+        !retainingReply &&
+        !pendingTraceToolTurns?.has(entry.turnId) &&
+        (!missingEarlierHistory ||
+          contiguousInputTurns.has(entry.turnId) ||
+          (!!entry.conversationTurnId && contiguousOwners.has(entry.conversationTurnId))) &&
+        renderTurnDiff?.(entry.turnId, entry.conversationTurnId);
       const turnOutputs =
         ((finalGroup && finalGroup[0]?.id === finalReplyByTurn.get(entry.turnId)?.id) ||
           (!finalReplyByTurn.has(entry.turnId) &&
@@ -938,12 +976,54 @@ export function useConversationProjection(
           ((!showElapsed || completed) && lastMessage?.role === 'assistant'
             ? lastMessage
             : undefined);
-        const blocks: Message[][] = [];
+        const hasBrowserTask = browserTasks.has(entry.turnId);
+        const cards = [...(browserTasks.get(entry.turnId) ?? [])];
+        const firstActions = new Map(
+          cards.map((card) => [card, card.steps.find((step) => visible.has(step))]),
+        );
+        // The card separates the traces on its two sides. Later actions update
+        // that card without interrupting consecutive visible reasoning steps.
+        type Block = Message[] | { browser: Message | undefined; card?: (typeof cards)[number] };
+        const blocks: Block[] = [];
+        let browserUpdate: Message | undefined;
         for (const group of processGroups) {
           const message = group[0]!;
+          const card = browserOwner.get(message.id);
+          if (card && group.length === 1) {
+            const firstAction = firstActions.get(card);
+            // An action belongs to the card even while waiting for dispatch.
+            // Decisions, errors and recovery keep their own positions.
+            const ordinary =
+              !message.approval &&
+              !message.toolStopping &&
+              !message.decisionRefresh &&
+              (message.status === 'queued' ||
+                message.status === 'running' ||
+                (message.status === 'completed' && message.dispatchCommitted !== false));
+            if (ordinary && message !== firstAction) {
+              browserUpdate = message;
+              continue;
+            }
+            browserUpdate = undefined;
+            if (!ordinary && !message.tracePending) blocks.push(group);
+            blocks.push({ browser: message, card: message === firstAction ? card : undefined });
+            continue;
+          }
+          if (browserUpdate) {
+            if (message.tracePending) continue;
+            const prior = blocks.at(-1);
+            if (
+              message.role !== 'thinking' ||
+              !Array.isArray(prior) ||
+              prior.at(-1)?.role !== 'thinking'
+            )
+              blocks.push({ browser: browserUpdate });
+            browserUpdate = undefined;
+          }
           const previous = blocks.at(-1);
           if (
-            previous?.[0] &&
+            Array.isArray(previous) &&
+            previous[0] &&
             ((isConversationTraceStep(message) && isConversationTraceStep(previous[0])) ||
               (isImageGenerationTool(message) &&
                 isImageGenerationTool(previous[0]) &&
@@ -953,10 +1033,21 @@ export function useConversationProjection(
             previous.push(...group);
           else if (!message.tracePending) blocks.push([...group]);
         }
-        const segments: { start: number; blocks: Message[][]; collapsible: boolean }[] = [];
+        // A trailing browser action ends the active thinking indicator.
+        if (browserUpdate) blocks.push({ browser: browserUpdate });
+        // The native page can be reported before the first tool row arrives.
+        if (lastTurnEntry)
+          for (const card of cards)
+            if (!firstActions.get(card)) blocks.push({ browser: undefined, card });
+        const precedingMessage = (index: number) => {
+          const previous = blocks[index - 1];
+          return Array.isArray(previous) ? previous[0] : previous?.browser;
+        };
+        const segments: { start: number; blocks: Block[]; collapsible: boolean }[] = [];
         for (const [index, block] of blocks.entries()) {
-          const message = block[0]!;
+          const message = Array.isArray(block) ? block[0] : undefined;
           const collapsible =
+            message !== undefined &&
             message.role !== 'assistant' &&
             message.systemKind !== 'model_connection' &&
             !isImageGenerationTool(message);
@@ -987,6 +1078,7 @@ export function useConversationProjection(
                         ? '正在等待'
                         : !reply &&
                             blocks.length === 0 &&
+                            !hasBrowserTask &&
                             !activity?.executionUnconfirmed &&
                             !activity?.unavailable
                           ? preparationLabel
@@ -1002,7 +1094,9 @@ export function useConversationProjection(
           (sealed || showElapsed || ongoing) &&
           segments.some((segment) => segment.collapsible);
         const canToggleProcess = hasProcess && !unsuccessful;
-        const pendingChildren = blocks.some((block) => block[0]?.agentWorkPending);
+        const pendingChildren = blocks.some(
+          (block) => Array.isArray(block) && block[0]?.agentWorkPending,
+        );
         const open =
           unsuccessful ||
           (expanded[turnKey] ??
@@ -1083,12 +1177,40 @@ export function useConversationProjection(
                   !entry.intermediateReply &&
                   (!agentSummaryContinuation ||
                     (message === finalGroup?.[0] && !!assistantTurnCopies.get(message.id))),
+                turnDiff: message.id === finalGroup?.[0]?.id ? turnDiff : undefined,
                 turnOutputs: message.id === finalGroup?.[0]?.id ? turnOutputs : undefined,
               })}
             </div>
           );
         };
-        const renderBlock = (block: Message[], index: number) => {
+        const renderBlock = (block: Block, index: number) => {
+          if (!Array.isArray(block)) {
+            const { card } = block;
+            if (!card) return null;
+            // A terminal turn can arrive one read before the last browser
+            // receipt. Do not treat an intermediate observation as cleanup.
+            const awaitingReceipt =
+              completed &&
+              !card.ended &&
+              pendingTraceToolTurns?.has(entry.turnId!) &&
+              card.steps.at(-1)?.browserTask?.phase === 'active';
+            const outcome =
+              terminalStatus ??
+              (cancelled ? 'cancelled' : failed ? 'failed' : completed ? 'completed' : undefined);
+            return (
+              <BrowserTaskCard
+                key={card.key}
+                turnId={card.key}
+                messages={card.steps}
+                cancelling={activity?.status === 'cancelling'}
+                ended={
+                  !awaitingReceipt &&
+                  (card.ended || !!sealed || timing?.turnFinishedAtMs !== undefined)
+                }
+                outcome={awaitingReceipt ? undefined : outcome}
+              />
+            );
+          }
           const first = block[0]!;
           if (isImageGenerationTool(first))
             return (
@@ -1123,18 +1245,25 @@ export function useConversationProjection(
             steps.length > 1 && latestTool?.settled && latestTool.toolName?.startsWith('planning.');
           const completedSummary =
             !interaction && !runningTool && !activeReasoning && !currentTrace;
+          const headingTool =
+            runningTool ?? (activeReasoning || repeatPlanTool ? undefined : latestTool);
+          const browserSummary =
+            !interaction &&
+            (headingTool
+              ? headingTool.toolName === 'browser_execute'
+              : !hasBrowserTask && !activeReasoning && completedBrowserTrace(tools));
           const summary =
             mcpLoginTraceOutcome(tools, interaction) ??
-            (runningTool
-              ? toolTraceTitle(runningTool)
+            (headingTool
+              ? toolTraceTitle(headingTool)
               : activeReasoning
                 ? '思考中'
-                : latestTool && !repeatPlanTool
-                  ? toolTraceTitle(latestTool)
-                  : tools.length
-                    ? completedToolActions(tools) || '工具执行'
-                    : '已思考');
-          const boundary = blocks[index - 1]?.[0];
+                : tools.length
+                  ? browserSummary
+                    ? usedBrowserLabel
+                    : completedToolActions(tools) || '工具执行'
+                  : '已思考');
+          const boundary = precedingMessage(index);
           const id = boundary ? traceKey(boundary) : `trace-turn:${entry.key}`;
           const running = !interaction && (!!runningTool || !!activeReasoning);
           const showProgress =
@@ -1148,6 +1277,7 @@ export function useConversationProjection(
               id={id}
               steps={steps}
               label={summary}
+              browserSummary={browserSummary}
               running={running}
               showProgress={showProgress}
               activeReasoning={activeReasoning}
@@ -1206,7 +1336,7 @@ export function useConversationProjection(
               ? null
               : section.map((block, index) => renderBlock(block, start + index));
           if (!hasProcess || !collapsible) return renderSection();
-          const boundary = blocks[start - 1]?.[0];
+          const boundary = precedingMessage(start);
           return [
             <DeferredProcessContent
               key={boundary ? `process:${traceKey(boundary)}` : turnKey}
@@ -1268,6 +1398,7 @@ export function useConversationProjection(
               {process}
               {content}
               {!finalGroup && turnOutputs}
+              {!finalGroup && turnDiff}
               {separateWaitingLabel && !waitingInSummary && (
                 <small className="conversation-turn-notice" role="status">
                   {separateWaitingLabel}
@@ -1491,6 +1622,14 @@ export function useConversationProjection(
       const childRows = [...rows, ...related].filter((row) => row.role === 'subagent');
       return [
         diagnostics,
+        !!turnId && browserTasks.has(turnId),
+        ...(turnId
+          ? [...(browserTasks.get(turnId) ?? [])].flatMap((card) => [
+              card.key,
+              card.ended,
+              ...card.steps.map(messageSignature),
+            ])
+          : []),
         openFile,
         writeClipboardText,
         onOpenChildSession,
@@ -1501,6 +1640,8 @@ export function useConversationProjection(
         entry.continuation?.kind,
         entry.continuation?.kind === 'linked' ? entry.continuation.previousEntryKey : undefined,
         entry.intermediateReply,
+        !!entry.conversationTurnId && lastByOwner.get(entry.conversationTurnId) === entry,
+        !!entry.conversationTurnId && contiguousOwners.has(entry.conversationTurnId),
         entry.anchorWithinTurn,
         JSON.stringify(sharedTurnSummaries.get(entry.key)),
         chainLinkTargets.has(entry.key),
@@ -1535,11 +1676,12 @@ export function useConversationProjection(
       visibleEntries,
       entryFacts,
       renderEntry,
-      latestReplyId: latestFinalReply?.id,
+      browserTurnIds,
       empty: entries.length === 0 && awaitingOpeningTurn === undefined,
       busy,
     };
   }, [
+    browserTurnIds,
     messages,
     turnActivity,
     expanded,
@@ -1548,6 +1690,7 @@ export function useConversationProjection(
     renderMessageContent,
     renderMessageAttachments,
     renderMessageActions,
+    renderTurnDiff,
     renderTurnOutputs,
     renderTurnDetails,
     renderToolActivity,

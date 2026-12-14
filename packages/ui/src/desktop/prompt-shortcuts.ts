@@ -3,7 +3,7 @@ export type PromptShortcut = {
   trigger: '@' | '/';
   label: string;
   search?: string;
-  group?: 'file' | 'skill' | 'plugin';
+  group?: 'file' | 'skill' | 'plugin' | 'plugin-connection';
   tag?: string;
   detail?: string;
   standalone?: boolean;
@@ -11,6 +11,7 @@ export type PromptShortcut = {
   commit?: (draft: string) => boolean;
   insert?: string;
   action?: () => void;
+  open?: (origin: HTMLElement, insert: () => boolean) => void;
 };
 
 export type PromptShortcutToken = {

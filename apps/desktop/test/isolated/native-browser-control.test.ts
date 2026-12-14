@@ -131,6 +131,8 @@ test('decoration is inside actual-page DOM, does not steal focus, and has no ele
   const host = document.getElementById(id)!;
   expect(host.style.pointerEvents).toBe('none');
   expect(host.getAttribute('aria-hidden')).toBe('true');
+  expect(host.style.width).toBe('0px');
+  expect(host.shadowRoot!.querySelector('div')).toBeNull();
   expect(host.shadowRoot!.querySelector('svg')!.style.left).toBe('100px');
   expect(host.shadowRoot!.querySelectorAll('rect')).toHaveLength(0);
   expect(document.activeElement!.id).toBe('text');

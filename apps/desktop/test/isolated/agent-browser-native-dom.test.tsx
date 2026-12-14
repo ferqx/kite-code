@@ -16,7 +16,7 @@ import { sessionSwitchBridge } from '../session-switch-bridge.fixture';
 
 const { createRoot, NativeDesktop } = await loadNativeDesktop();
 
-test('Native reveals the ordinary retained page for an owned browser Job and annotates a frozen frame without a second Agent workspace', async () => {
+test('Native discovers owned pages in the background and the task card reveals only the existing tab without replacing a draft', async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
     url: 'http://localhost',
     pretendToBeVisual: true,
@@ -39,11 +39,13 @@ test('Native reveals the ordinary retained page for an owned browser Job and ann
     cancelledMenus: string[] = [];
   let resolveMenu!: (action: NativeBrowserMenuAction | null) => void;
   let executions: Execution[] = [];
+  const requests: string[] = [];
   const page = (id: string): NativeBrowserState => ({
     id,
     title: id === 'ordinary-a' ? 'Example page' : '新标签页',
     url: id === 'ordinary-a' ? 'http://localhost/fixture' : '',
     loading: false,
+    pageToken: `token-${id}`,
     canGoBack: false,
     canGoForward: false,
     ...(id === 'ordinary-a'
@@ -53,6 +55,7 @@ test('Native reveals the ordinary retained page for an owned browser Job and ann
             sessionId: 'a',
             incarnation: 'page-a',
             browserId: 'browser',
+            task: { runId: 'run-a', sequence: 1 },
             navigation: 0,
           },
         }
@@ -80,6 +83,7 @@ test('Native reveals the ordinary retained page for an owned browser Job and ann
       };
     },
     async browserRequest(request) {
+      requests.push(request.action);
       return request.action === 'state' ? page(request.id) : null;
     },
     watchBrowser() {
@@ -131,39 +135,9 @@ test('Native reveals the ordinary retained page for an owned browser Job and ann
     [...dom.window.document.querySelectorAll('button')].find(
       (button) => button.textContent === text || button.getAttribute('aria-label') === text,
     )!;
-  const openControlMenu = async (handoff = true) => {
-    const end = Date.now() + 3000,
-      submitted = browser.submitted.length;
-    for (;;) {
-      const count = menus.length;
-      await flush(() => button('浏览器控制').click());
-      expect(menus).toHaveLength(count + 1);
-      const menu = menus.at(-1)!;
-      expect(menu).toMatchObject({
-        id: 'ordinary-a',
-        incarnation: 'page-a',
-        navigation: 0,
-        scope: { storeId: 'store', sessionId: 'a' },
-      });
-      if (menu.items.some((item) => item.enabled)) {
-        expect(menu.items).toEqual([
-          { action: 'handoff', enabled: handoff },
-          { action: 'close', enabled: true },
-        ]);
-        return menu;
-      }
-      // Native menus capture their opening state. Dismiss an unqualified menu
-      // and reopen after observation rather than treating a stale item as enabled.
-      expect(menu.items).toEqual([
-        { action: 'handoff', enabled: false },
-        { action: 'close', enabled: false },
-      ]);
-      await flush(() => resolveMenu(null));
-      expect(browser.submitted).toHaveLength(submitted);
-      if (Date.now() > end) throw Error('Native control menu qualification timeout');
-    }
-  };
-  const panel = () => host.querySelector('section[aria-label="冻结快照注释"]');
+  const card = () => host.querySelector<HTMLButtonElement>('.browser-task-card');
+  const active = () => host.querySelector('[role="tab"][data-state="active"]')?.textContent;
+  const expanded = () => button('浏览面板').getAttribute('aria-expanded');
   const job = (id: string, sessionId = 'a', originStoreId = 'store') =>
     ({
       id,
@@ -193,12 +167,12 @@ test('Native reveals the ordinary retained page for an owned browser Job and ann
         !!host.querySelector('.composer [role="textbox"]') &&
         !host.querySelector<HTMLButtonElement>('[data-model-trigger]')?.disabled,
     );
-    expect(panel()).toBeNull();
+    expect(card()).toBeNull();
     await flush(() => {
       executions = [job('foreign-session', 'b'), job('foreign-store', 'a', 'foreign')];
       control.publish();
     }, 80);
-    expect(panel()).toBeNull();
+    expect(card()).toBeNull();
     expect(browser.calls.filter((call) => call.method === 'extensions.open')).toHaveLength(0);
     await act(async () =>
       setPromptText(host.querySelector('.composer [role="textbox"]')!, 'Keep my draft'),
@@ -207,110 +181,56 @@ test('Native reveals the ordinary retained page for an owned browser Job and ann
       executions = [job('owned-browser')];
       control.publish();
     });
-    await until(() => !!button('浏览器控制'));
-    await openControlMenu();
-    expect(button('暂停并接管')).toBeUndefined();
-    await flush(() => resolveMenu(null));
-    expect(host.querySelectorAll('[aria-label="浏览面板标签页"]')).toHaveLength(1);
-    expect([...host.querySelectorAll('[role="tab"]')].map((row) => row.textContent)).toContain(
-      'Example page',
-    );
-    expect(
-      [...host.querySelectorAll('[role="tab"]')].some((row) => row.textContent === 'Agent 浏览器'),
-    ).toBe(false);
-    expect(host.querySelector('section[aria-label="Agent 浏览器"]')).toBeNull();
+    await until(() => !!card() && !card()!.disabled);
+    expect(expanded()).toBe('false');
+    expect(host.querySelectorAll('.browser-task-card')).toHaveLength(1);
+    expect(card()!.textContent).toContain('Example page');
+    expect(card()!.textContent).toContain('内置浏览器');
+    expect(button('浏览器控制')).toBeUndefined();
+    expect(button('指向注释')).toBeUndefined();
+    expect(browser.calls).toHaveLength(0);
+    await flush(() => card()!.click());
+    await until(() => expanded() === 'true' && active() === 'Example page');
+    const original = host.querySelector('.native-browser-page');
+    expect(original).not.toBeNull();
     expect(host.querySelectorAll('.native-browser-page')).toHaveLength(1);
+    expect(host.querySelectorAll('.session-tab-control-icon')).toHaveLength(1);
     expect(promptValue(host.querySelector('.composer [role="textbox"]'))).toBe('Keep my draft');
-    const openedBeforeNotes = browser.calls.filter(
-      (call) => call.method === 'extensions.open',
-    ).length;
-    await flush(() => button('指向注释').click());
-    await until(() => !!panel()?.querySelector('img'));
-    expect(host.querySelector('.native-browser-annotations')?.hasAttribute('hidden')).toBe(false);
-    expect(panel()!.querySelector('[data-control="handoff"]')).toBeNull();
-    expect(panel()!.querySelector('[aria-label="打开网址"]')).toBeNull();
-    const annotationTools = button('网页注释工具');
-    expect(annotationTools?.closest('.native-browser-toolbar')).not.toBeNull();
-    expect(panel()!.querySelector('.agent-browser-toolbar, header, form')).toBeNull();
-    expect(panel()!.querySelector('.agent-browser-hint, [role="status"]')).toBeNull();
-    expect(browser.calls.filter((call) => call.method === 'extensions.open')).toHaveLength(
-      openedBeforeNotes,
-    );
-    const image = panel()!.querySelector('img')!;
-    image.getBoundingClientRect = () => new dom.window.DOMRect(0, 0, 400, 300);
-    await flush(() => image.dispatchEvent(new dom.window.Event('load')));
-    await until(() => !!panel()?.querySelector('.is-pointing'));
-    await flush(() =>
-      panel()!
-        .querySelector('.agent-browser-frame')!
-        .dispatchEvent(
-          new dom.window.MouseEvent('click', { bubbles: true, clientX: 80, clientY: 70 }),
-        ),
-    );
-    await until(() => !!button('加入提示词'));
-    expect(button('加入提示词').closest('.native-browser-surface')).toBeNull();
-    expect(dom.window.document.querySelector('form form')).toBeNull();
-    await flush(() => button('加入提示词').click());
-    expect(
-      [...dom.window.document.querySelectorAll('[role="status"]')].map((node) => node.textContent),
-    ).toContain('已加入注释草稿，将随下一次提示词发送。');
-    expect(promptValue(host.querySelector('.composer [role="textbox"]'))).toBe('Keep my draft');
-    expect(host.querySelector('.browser-note-context')?.textContent).toContain('1 条网页注释');
-    expect(browser.submitted).toHaveLength(0);
-    expect(
-      control.requests.some((request) =>
-        ['input.prepare', 'caller.prepare', 'input.submit'].includes(request.method),
-      ),
-    ).toBe(false);
-    await flush(() => button('返回网页').click());
-    expect(host.querySelector('.native-browser-annotations')?.hasAttribute('hidden')).toBe(true);
-    await flush(() => host.querySelector<HTMLButtonElement>('[aria-label="新建标签页"]')!.click());
-    await until(
-      () => host.querySelector('[role="tab"][data-state="active"]')?.textContent === '新标签页',
-    );
+    await flush(() => button('新建标签页').click());
+    await until(() => active() === '新标签页');
     expect(host.querySelectorAll('.native-browser-page')).toHaveLength(2);
-    const choosePage = () =>
-      [...host.querySelectorAll<HTMLElement>('[role="tab"]')]
-        .find((row) => row.textContent === 'Example page')!
-        .dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true, button: 0 }));
-    await flush(choosePage);
-    await until(() => !!button('浏览器控制'));
-    await openControlMenu();
-    await flush(() => resolveMenu(null));
-    await flush(() =>
-      host.querySelector<HTMLButtonElement>('button[aria-label="浏览面板"]')!.click(),
-    );
-    await until(() => host.querySelector('#session-tabs')?.getAttribute('aria-hidden') === 'true');
-    await flush(() => control.publish(), 380);
-    expect(host.querySelector('#session-tabs')?.getAttribute('aria-hidden')).toBe('true');
+    expect(
+      host.querySelector('[role="tab"][data-state="active"] .session-tab-control-icon'),
+    ).toBeNull();
     executions = [job('second-owned-browser')];
-    await flush(() => control.publish());
-    await until(() => host.querySelector('#session-tabs')?.getAttribute('aria-hidden') === 'false');
-    expect(host.querySelectorAll('.native-browser-page')).toHaveLength(2);
-    expect(host.querySelectorAll('[role="tab"][data-state="active"]')).toHaveLength(1);
-    expect(host.querySelector('[role="tab"][data-state="active"]')?.textContent).toBe(
-      'Example page',
-    );
+    await flush(() => control.publish(), 140);
+    expect(active()).toBe('新标签页');
+    await flush(() => button('浏览面板').click());
+    await until(() => expanded() === 'false');
+    executions = [job('third-owned-browser')];
+    await flush(() => control.publish(), 380);
+    expect(expanded()).toBe('false');
+    expect(active()).toBe('新标签页');
+    await until(() => !!card() && !card()!.disabled);
+    await flush(() => card()!.click());
+    await until(() => expanded() === 'true' && active() === 'Example page');
+    expect(host.querySelector('.native-browser-page')).toBe(original);
+    expect(
+      requests.some((action) => ['grant', 'navigate', 'reload', 'close'].includes(action)),
+    ).toBe(false);
     expect(browser.submitted).toHaveLength(0);
-    await flush(() => button('指向注释').click());
-    await openControlMenu();
-    await flush(() => resolveMenu('handoff'));
-    await until(() => browser.submitted.length === 1);
-    expect(browser.submitted[0]?.actionId).toBe('browser.handoff');
-    await flush(() => button('返回网页').click());
-    await flush(() => button('指向注释').click());
-    expect(browser.submitted).toHaveLength(1);
-    expect(host.textContent).not.toContain('正在核实原操作；不会重复提交');
-    const retiringMenu = await openControlMenu(false);
+    await flush(() => button('页面选项').click());
+    const menu = menus.at(-1)!;
+    expect(menu.items.map(({ action }) => action)).toEqual(['back', 'forward', 'reload']);
     await flush(() => button('Session B').click());
     await until(() => host.querySelector('.breadcrumb strong')?.textContent === 'Session B');
     await until(() => promptValue(host.querySelector('.composer [role="textbox"]')) === 'Draft B');
-    expect(panel()).toBeNull();
+    expect(card()).toBeNull();
     expect(host.querySelector('.browser-note-context')).toBeNull();
-    expect(cancelledMenus).toContain(retiringMenu.requestId);
-    await flush(() => resolveMenu('close'));
-    expect(browser.submitted).toHaveLength(1);
-    expect(browser.submitted.some((request) => request.actionId === 'browser.close')).toBe(false);
+    expect(cancelledMenus).toContain(menu.requestId);
+    await flush(() => resolveMenu('reload'));
+    expect(requests).not.toContain('reload');
+    expect(browser.submitted).toHaveLength(0);
   } finally {
     await act(async () => root.unmount());
     dom.window.close();

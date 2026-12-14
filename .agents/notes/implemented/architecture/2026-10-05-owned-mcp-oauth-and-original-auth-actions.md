@@ -32,7 +32,7 @@ Remove 先在原 owned 域预检 availability 和实际 presence，声明发布�
 
 - 继续导入旧 McpCredentialStore/Manager：会承接旧身份、独立材料介质和自动连接语义；沿已有 Vault/Broker 与普通 Action，由当前 owner 明确派生 owned 域。
 - 用 URL、Server name 或 Session 单独作为 account：不能区分同名来源、原 Store 和换根，或阻止同 Workspace 后续 Session 的准确复用；采用完整 owned identity，并保执行的独立 Session 核验。
-- 直接调用 SDK 高层 auth/finishAuth：会把失败 RPC、browser 和恢复重试合成隐式流程；采用低层 protocol 与受控网络，普通 401 只产生新的 Login 资格。
+- 官方 MCP SDK v2 的 `auth()` 遇到 `invalid_grant` 时会请求作废令牌并重试。受控端点验证了同一授权码可能提交两次。Kite 使用 SDK 的分步接口，将签发方、客户端注册和令牌一起提交。失败不覆盖原账号，刷新被拒也不会转为交互式登录。普通 401 只产生申请登录的资格。
 - 为 Auth 新建 journal/backup 资产或扩大所有旧 manifest：会重复现有 Caller 原意图和改变旧语法；复用实际 Caller，只有含 Auth 的资产选择 v13。
 - 独立 Auth mutex 或 timeout 后脱离原 promise：无法覆盖两个实际 Service 与仍可 publication 的原操作；注入现有 coordinator 并等待实际结算。
 - callback freshness 异常交 Bun server 处理、finally 立即 stop(true)：前者实际出现未处理异常，后者实际使有限回复变成502；将异常归有限 flow 结果，先 flush 再按 owned deadline 收尾。

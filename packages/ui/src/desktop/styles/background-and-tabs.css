@@ -1414,7 +1414,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.kite-client .session-tab .session-tab-site-icon,
+.kite-client .session-tab .session-tab-site-icon canvas,
 .kite-client .session-tab [data-slot="tabs-trigger"] svg {
+  display: block;
   flex: none;
   width: var(--ui-icon-size);
   height: var(--ui-icon-size);

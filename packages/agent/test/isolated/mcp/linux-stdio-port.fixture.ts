@@ -2,7 +2,7 @@ import { mock } from 'bun:test';
 import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { Client } from '@modelcontextprotocol/client';
 import type { McpStdioLinuxEvidence } from '../../../src/mcp/stdio-process-evidence';
 import type {
   LinuxOwnedProgram,

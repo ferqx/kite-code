@@ -1,8 +1,6 @@
 import type { SessionPageProps } from '@kite-ai/ui/desktop';
 import { SessionSummaryOverview } from '@kite-ai/ui/desktop';
 import { startTransition } from 'react';
-import { AgentBrowserPanel } from '../agent-browser-panel';
-import { NativeBrowserLeaseControls } from '../native-browser-lease-controls';
 import { NativeBrowserPane } from '../native-browser-pane';
 import {
   nativeBrowserDisplayHint,
@@ -16,7 +14,7 @@ import { NativeExecutionResultRead } from '../native-result';
 import { NativeTrajectory } from '../native-trajectory';
 import { NativeWorkspaceChanges, NativeWorkspaceChangesPreview } from '../native-workspace-changes';
 import { VisualTurn } from '../visualize/session';
-import { imageScope, planReadDocument } from './shared';
+import { planReadDocument } from './shared';
 import type { useConversationSummary } from './use-conversation-summary';
 import type { useDesktopState } from './use-desktop-state';
 import type { useDesktopWorkspace } from './use-desktop-workspace';
@@ -39,9 +37,6 @@ export function sessionPanelProps(
     cachedComposer,
     bridge,
     generation,
-    draftOwner,
-    noteDraftStates,
-    browserNotes,
     agentBrowserRequest,
     browserLeaseRestore,
     childTabRequest,
@@ -104,70 +99,6 @@ export function sessionPanelProps(
         scope={browserRestoreScope}
         draft={browserDraft}
         initialHint={nativeBrowserDisplayHint(props.id, browserRestoreScope, browserDraft)}
-        annotate={
-          !browserDraft && state && selection
-            ? (page, noteVisible, annotationToolbarHost) => (
-                <AgentBrowserPanel
-                  key={JSON.stringify([
-                    state.generation,
-                    selection.storeId,
-                    selection.session.id,
-                    page.id,
-                  ])}
-                  annotationOnly
-                  annotationToolbarHost={annotationToolbarHost}
-                  expectedBrowserId={page.control?.browserId}
-                  bridge={bridge}
-                  scope={{
-                    generation: state.generation,
-                    viewSelection: selection.viewSelection ?? selection.viewGeneration,
-                    historyEpoch: state.historyEpoch ?? 0,
-                    storeId: selection.storeId,
-                    sessionId: selection.session.id,
-                    workspaceId: selection.session.workspaceId,
-                    contextSelectionId: selection.session.contextSelectionId,
-                  }}
-                  visible={noteVisible}
-                  canRead={selection.canReadExtensions === true}
-                  canInvoke={selection.canInvokeExtensions === true}
-                  submissions={state.callerSubmissions}
-                  onAnnotate={(capture) => {
-                    if (
-                      generation.current !== state.generation ||
-                      selected.current !== selection.session.id ||
-                      capture.source.browserId !== page.control?.browserId
-                    )
-                      return;
-                    const key = imageScope(selection.storeId, selection.session.id);
-                    if (draftOwner.current !== key) return;
-                    if (!noteDraftStates.current.has(key)) throw Error('browser_draft_not_loaded');
-                    browserNotes.add(key, capture);
-                  }}
-                />
-              )
-            : undefined
-        }
-        controlTools={(page) =>
-          !browserDraft && state && selection ? (
-            <NativeBrowserLeaseControls
-              bridge={bridge}
-              scope={{
-                generation: state.generation,
-                viewSelection: selection.viewSelection ?? selection.viewGeneration,
-                historyEpoch: state.historyEpoch ?? 0,
-                storeId: selection.storeId,
-                sessionId: selection.session.id,
-                workspaceId: selection.session.workspaceId,
-                contextSelectionId: selection.session.contextSelectionId,
-              }}
-              page={page}
-              visible={props.visible}
-              canRead={selection.canReadExtensions === true}
-              canInvoke={selection.canInvokeExtensions === true}
-              submissions={state.callerSubmissions}
-            />
-          ) : null
-        }
       />
     ),
     closeBrowser: browserHandlers.close,
@@ -330,8 +261,9 @@ export function sessionPanelProps(
           />
         )
       : !preparing && !utilityView && selection
-        ? (closeButton) => (
+        ? (closeButton, request) => (
             <NativeWorkspaceChanges
+              requestedFile={request}
               bridge={bridge}
               closeButton={closeButton}
               generation={state?.generation ?? generation.current}

@@ -35,7 +35,6 @@ import {
   ConversationTurnEntry,
   initialHistoryRows,
   isNavigationMessage,
-  LatestReplyContext,
   olderHistoryRowsPerCommit,
   type RetainedEntry,
   sameEntryFacts,
@@ -75,7 +74,6 @@ export function useConversationViewport(
     restore,
     setRestoreRows,
     setWindowPosition,
-    latestReply,
     messageNavigation,
     plainHistoryFacts,
     traceTurns,
@@ -476,10 +474,6 @@ export function useConversationViewport(
     },
     [setRestoreRows, setWindowPosition, windowed],
   );
-  useLayoutEffect(
-    () => latestReply.set(projection.latestReplyId),
-    [latestReply, projection.latestReplyId],
-  );
   const markers = useMemo(() => {
     const values: ConversationMessageMarker[] = [];
     if (!messageNavigation || loading) return values;
@@ -504,6 +498,7 @@ export function useConversationViewport(
         ? {
             facts: [
               ...plainHistoryFacts,
+              projection.browserTurnIds,
               diagnostics,
               openFile,
               writeClipboardText,
@@ -1009,7 +1004,7 @@ export function useConversationViewport(
                         </p>
                       </div>
                     ) : (
-                      <LatestReplyContext.Provider value={latestReply}>
+                      <>
                         {!!stagedRows?.from && (
                           <div
                             aria-hidden="true"
@@ -1054,7 +1049,7 @@ export function useConversationViewport(
                             }}
                           />
                         )}
-                      </LatestReplyContext.Provider>
+                      </>
                     ))}
                 </div>
                 <div ref={previewTail} aria-hidden="true" />

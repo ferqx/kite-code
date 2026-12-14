@@ -4,6 +4,7 @@ import type {
   NativeBrowserLayout,
   NativeBrowserRestoreScope,
   NativeBrowserState,
+  NativeBrowserTaskFrame,
 } from '../../src/native-browser-bridge';
 import type { BrowserPageScope } from '../browser-lease';
 import type { VisitedSiteIcons } from '../visited-site-icons';
@@ -14,6 +15,7 @@ export type BrowserTab = {
   generation: number;
   documentNavigation: number;
   documentGeneration: number;
+  readTaskFrame?: () => Promise<NativeBrowserTaskFrame | null>;
   stoppedDocument?: number;
   pendingPopup?: { document: string; url?: string };
   popupAllowance?: { token: string; target?: string };

@@ -95,6 +95,129 @@ const errors: string[] = [],
   stages: unknown[] = [];
 page.on('pageerror', (error) => errors.push(error.message));
 try {
+  await page.goto(`${server.url.toString()}#turn`);
+  const finish = page.getByText('切换轮次状态');
+  await finish.waitFor();
+  const summary = page.locator('.turn-diff-toggle');
+  assert.equal(await summary.count(), 0);
+  await finish.click();
+  await summary.waitFor({ timeout: 4000 });
+  assert.equal(await summary.count(), 1);
+  assert.equal(await summary.getAttribute('aria-expanded'), 'false');
+  assert.match(await summary.innerText(), /2 个文件/);
+  assert.match(await summary.innerText(), /差异不完整/);
+  assert.equal(await page.locator('.turn-diff-file').count(), 0);
+  await summary.click();
+  await page.getByText('无法读取历史快照。').waitFor();
+  await page.locator('.turn-diff-file .file-diff').waitFor();
+  assert.equal(await page.getByText('仅显示部分差异').count(), 0);
+  await page.getByRole('button', { name: 'search.test.ts', exact: true }).click();
+  await page
+    .locator('#session-changes-panel .workspace-change-file-heading[title="search.test.ts"]')
+    .waitFor({ timeout: 4000 });
+  await page.getByRole('button', { name: '关闭变更' }).click();
+  await page.locator('#session-changes-panel').waitFor({ state: 'detached' });
+  assert.equal(await summary.getAttribute('aria-expanded'), 'true');
+  await page.getByText('重新读取差异').click();
+  await summary.getByText('+31').waitFor();
+  assert.equal(await summary.count(), 1);
+  assert.equal(await summary.getAttribute('aria-expanded'), 'true');
+  await page.getByText('useSearch.ts', { exact: true }).first().waitFor();
+  await page.waitForTimeout(350);
+  await page.screenshot({ path: join(artifact, 'turn.png') });
+  const turnCard = page.locator('.turn-diff-list');
+  assert.equal(await turnCard.locator('[data-slot="file-tree-icon"]').count(), 2);
+  assert.equal(await turnCard.getByText('−0', { exact: true }).count(), 0);
+  assert.equal(await turnCard.getByText('新建', { exact: true }).count(), 0);
+  assert.equal(await turnCard.getByText('+23', { exact: true }).count(), 1);
+  await turnCard.screenshot({ path: join(artifact, 'card-dark.png') });
+  const initialBounds = await turnCard.boundingBox();
+  await turnCard.locator('.turn-diff-name').first().hover();
+  assert.deepEqual(await turnCard.boundingBox(), initialBounds);
+  await page.mouse.move(0, 0);
+  const theme = page.locator('.kite-client').first();
+  await theme.evaluate((node) => {
+    node.classList.remove('dark');
+    node.setAttribute('data-theme', 'light');
+  });
+  await page.waitForTimeout(250);
+  await turnCard.screenshot({ path: join(artifact, 'card-light.png') });
+  await page.setViewportSize({ width: 640, height: 850 });
+  await page.waitForTimeout(300);
+  await turnCard.screenshot({ path: join(artifact, 'card-narrow.png') });
+  const ends = await turnCard
+    .locator('.turn-diff-counts')
+    .evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().right));
+  assert.equal(ends[0], ends[1]);
+  assert.equal(await turnCard.evaluate((node) => node.scrollWidth <= node.clientWidth), true);
+  await page.setViewportSize({ width: 1600, height: 950 });
+  await theme.evaluate((node) => {
+    node.classList.add('dark');
+    node.setAttribute('data-theme', 'dark');
+  });
+  assert.equal(await page.locator('.turn-diff-file').count(), 2);
+  assert.equal(await page.locator('.turn-diff-file .file-diff-toolbar:visible').count(), 0);
+  assert.equal(await page.getByText('查看完整差异').count(), 0);
+  const filenames = page.locator('.turn-diff-name');
+  const panel = page.locator('#session-changes-panel .workspace-changes');
+  await filenames.first().click();
+  await panel
+    .locator('.workspace-change-file-heading[title="useSearch.ts"]')
+    .waitFor({ timeout: 4000 });
+  assert.equal(await page.locator('.turn-diff-file .file-diff').count(), 2);
+  await filenames.first().click();
+  assert.equal(await page.locator('#session-changes-panel').count(), 1);
+  assert.equal(await page.getByRole('tab', { name: /useSearch.ts/ }).count(), 0);
+  assert.equal(
+    await page.getByRole('button', { name: '变更', exact: true }).getAttribute('aria-expanded'),
+    'true',
+  );
+  await page.waitForTimeout(350);
+  await page.screenshot({ path: join(artifact, 'turn-detail.png') });
+  await filenames.last().click();
+  await panel
+    .locator('.workspace-change-file-heading[title="search.test.ts"]')
+    .waitFor({ timeout: 4000 });
+  assert.equal(
+    await panel.locator('.workspace-change-file-heading[title="useSearch.ts"]').count(),
+    0,
+  );
+  await page.getByRole('button', { name: '收起 useSearch.ts 预览' }).click();
+  assert.equal(await page.locator('.turn-diff-file .file-diff').count(), 1);
+  await filenames.first().click();
+  await panel
+    .locator('.workspace-change-file-heading[title="useSearch.ts"]')
+    .waitFor({ timeout: 4000 });
+  assert.equal(await page.locator('.turn-diff-file .file-diff').count(), 1);
+  assert.equal(await panel.getByText('本轮差异').count(), 0);
+  assert.equal(await panel.getByText('工作区变更').count(), 0);
+  await page.getByRole('button', { name: '关闭变更' }).click();
+  await panel.waitFor({ state: 'detached', timeout: 4000 });
+  assert.equal(await summary.getAttribute('aria-expanded'), 'true');
+  await finish.click();
+  await summary.waitFor({ state: 'detached' });
+  await finish.click();
+  await summary.getByText('+31').waitFor({ timeout: 4000 });
+  assert.equal(await summary.count(), 1);
+  assert.equal(await page.getByText(/已修复。现在/).count(), 0);
+  assert.equal(await summary.getAttribute('aria-expanded'), 'false');
+  assert.equal(await turnCard.count(), 0);
+  await page.screenshot({ path: join(artifact, 'cancelled.png') });
+  assert.equal(await page.locator('textarea.prompt-editor').inputValue(), '保留草稿');
+  assert.deepEqual(errors, []);
+  await page.goto(`${server.url.toString()}?history#turn`);
+  await summary.waitFor({ timeout: 4000 });
+  assert.equal(await summary.getAttribute('aria-expanded'), 'false');
+  assert.equal(await turnCard.count(), 0);
+  await page.screenshot({ path: join(artifact, 'history.png') });
+  assert.deepEqual(errors, []);
+  if (process.argv.includes('--turn-only')) {
+    console.log(JSON.stringify({ stage: 'turn-diff', passed: true, artifact }));
+    await browser.close();
+    server.stop(true);
+    process.exit(0);
+  }
+  await page.goto('about:blank');
   await page.goto(server.url.toString());
   await page.waitForFunction(() => !!window.fileDiffFixture);
   const pending = async (method: string, count = 1) =>

@@ -124,6 +124,7 @@ export async function createWorkspaceAssembly(options: {
   workingEnvironment?: WorkingEnvironment;
   profile: ProfileSelection;
   toolIds: readonly string[];
+  browserSkill?: 'script';
   toolConfigurations?: readonly JsonObject[];
   skills?: readonly JsonObject[];
   installedUserSkills?: readonly InstalledUserSkill[];

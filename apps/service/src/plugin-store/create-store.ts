@@ -7,6 +7,7 @@ import {
   type ManagedPluginMcpApprovalProof,
   managedPluginMcpServerId,
 } from '@kite-ai/agent/mcp-entry';
+import { appVersionForRevision } from '../agent-marketplace-apps';
 import { resolveRegistryPackageArguments } from '../agent-plugin-registry';
 import { pluginStdioEntry } from '../agent-plugin-stdio';
 import {
@@ -20,6 +21,7 @@ import type {
   RegistryEnvironmentHead,
   RegistryEnvironmentTarget,
 } from '../registry-package-environment';
+import { documentBytes } from '../skill-snapshot-limits';
 import type { createPluginFiles } from './create-plugin-files';
 import type { createPublication } from './create-publication';
 import {
@@ -50,9 +52,11 @@ import {
   privateDirectory,
   repositoryMetadata,
   repositoryPattern,
+  safePath,
   sha256,
   storeJSON,
   validMarketplaceId,
+  verifiedBytes,
   withPublicationTimes,
 } from './shared';
 
@@ -85,6 +89,7 @@ export function createStore(
     removeFiles,
     pathFor,
     provenancePath,
+    provenanceFiles,
     sourceRevision,
     installedStdio,
     stdioLaunch,
@@ -160,6 +165,26 @@ export function createStore(
       directory(statePath(pluginId));
       directory(checksPath(pluginId));
       storeJSON(file, { binding, status });
+    },
+    // The caller selects a declared skill, never a filesystem path. Inspecting
+    // an installed document does not enable the skill or run its instructions.
+    skillDocument(pluginId: string, revision: string, name: string) {
+      const record = read(pluginId);
+      if (record.kind !== 'ready' || record.entry.revision !== revision)
+        return fail('plugin_skill_unavailable');
+      const { entry } = record;
+      const skill = entry.skills.find((item) => item.name === name);
+      if (!skill || skill.path !== `skills/${name}/SKILL.md`)
+        return fail('plugin_skill_unavailable');
+      const path = safePath(skill.path);
+      const digest = provenanceFiles(entry).get(skill.path);
+      if (!digest || digest !== entry.skillDigests[name]) return fail('plugin_skill_unavailable');
+      const bytes = verifiedBytes(join(pathFor(entry), ...path), documentBytes);
+      if (sha256(bytes) !== digest) return fail('plugin_skill_unavailable');
+      return new TextDecoder('utf-8', { fatal: true })
+        .decode(bytes)
+        .replace(/^---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/u, '')
+        .trim();
     },
     list(workspaceId?: string) {
       assertWorkspace(workspaceId);
@@ -677,6 +702,39 @@ export function createStore(
       return sha256(
         JSON.stringify([entry.revision, entry.content, activationFor(entry, workspaceId)]),
       );
+    },
+    /** Only the verified built-in installation defines an app account. */
+    pluginAccountBinding(pluginId: string, serverId: string) {
+      const record = read(pluginId);
+      if (record.kind !== 'ready') return;
+      const entry = record.entry;
+      if (
+        entry.enabled === false ||
+        entry.packageFormat !== 'registry' ||
+        !entry.marketplaceEntryId ||
+        !entry.activation ||
+        !entry.credentialInstance ||
+        !appVersionForRevision(entry.marketplaceEntryId, entry.revision)
+      )
+        return;
+      const component = marketplaceMcp(entry).find(
+        (part) => managedPluginMcpServerId(entry.id, part.name) === serverId,
+      );
+      if (
+        component?.transport !== 'streamable-http' ||
+        !component.endpoint ||
+        componentDisabled(entry, 'mcp', component.name)
+      )
+        return;
+      const binding = sourceRevision(entry);
+      return {
+        endpoint: component.endpoint,
+        header: component.registryCredential,
+        installInstance: entry.credentialInstance,
+        sourceRevision: binding,
+        revision: entry.revision,
+        installation: sha256(JSON.stringify([entry.credentialInstance, binding])),
+      };
     },
     registryCredential(
       workspaceId: string,

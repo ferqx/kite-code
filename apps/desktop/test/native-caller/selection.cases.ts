@@ -13,6 +13,7 @@ import type {
   UserSkillCataloguePage,
 } from '@kite-ai/client';
 import { ClientError, canonicalCallerCommandRequest } from '@kite-ai/client';
+import { managedPluginSkillId } from '@kite-ai/service/agent-plugins';
 import { callerDigest, callerTextDigest } from '../../electron/caller-journal';
 import { nativeDisplayPreferences } from '../../electron/model-preference';
 import type { NativeAgentPluginPorts, StoredPlugin } from '../../electron/native-agent-plugins';
@@ -184,15 +185,29 @@ export function registerSelectionTests() {
       };
       expect(await search('')).toEqual({
         kind: 'input.references.search',
-        entries: [],
+        entries: expected.filter(({ source }) => source === 'user' || source === 'builtin'),
         cacheable: false,
       });
+      expect(await search('commit')).toMatchObject({ entries: [], cacheable: false });
+      const resolve = (ids: string[]) =>
+        caller.invoke({
+          method: 'input.references.resolve',
+          generation: 1,
+          expectedStoreId: 'store',
+          workspaceId: 'w',
+          sessionId: 's',
+          ids,
+        });
+      expect(await resolve(['skill:office.xlsx'])).toMatchObject({ unavailableIds: [] });
+      await expect(resolve(['skill:document-before-commit'])).rejects.toThrow(
+        'prompt_references_unavailable',
+      );
     } finally {
       await caller.close();
     }
   });
 
-  test('empty prompt searches list every ready plugin while keyword searches limit matches', async () => {
+  test('prompt searches separate ready plugin capabilities from connection actions', async () => {
     const connection = client();
     const workspace = { id: 'w', name: 'Workspace', rootUri: 'file:///workspace' };
     connection.listAllWorkspaces = async () => [workspace];
@@ -203,25 +218,65 @@ export function registerSelectionTests() {
       revision: 'a'.repeat(64),
       availability: 'available',
       reason: null,
-      entries: [],
+      entries: [
+        {
+          id: managedPluginSkillId('calendar', 'overview'),
+          name: 'overview',
+          description: null,
+          version: 'a'.repeat(64),
+          enabled: true,
+          state: 'available',
+          reason: null,
+          requiredCapabilities: [],
+          missingCapabilities: [],
+        },
+      ],
       nextAfterId: null,
       complete: true,
     });
     const ready = ['alpha', 'bravo', 'charlie', 'delta', 'echo'].map((name) => `docs-${name}`);
-    const plugins: StoredPlugin[] = [...ready, 'docs-waiting', 'docs-disabled'].map((id) => ({
+    const supported = {
+      name: 'docs',
+      transport: 'streamable-http' as const,
+      endpoint: 'https://example.test/mcp',
+    };
+    const unsupported = { name: 'legacy', transport: 'sse' as const };
+    const plugins: StoredPlugin[] = [
+      ...ready,
+      'docs-waiting',
+      'docs-disabled',
+      'docs-disabled-component',
+      'docs-unsupported',
+      'calendar',
+    ].map((id) => ({
       id,
       source: 'fixture',
       revision: 'a'.repeat(64),
       enabled: id !== 'docs-disabled',
+      ...(id === 'docs-disabled-component' ? { disabledComponents: { mcp: ['docs'] } } : {}),
       manifest: { name: id },
-      mcp: [{ name: 'docs', transport: 'streamable-http', endpoint: 'https://example.test/mcp' }],
-      skills: [],
+      mcp:
+        id === 'docs-unsupported'
+          ? [unsupported]
+          : id === 'docs-alpha'
+            ? [supported, unsupported, { ...supported, name: 'extra' }]
+            : [supported],
+      skills:
+        id === 'calendar'
+          ? [{ name: 'overview', description: 'Overview', path: 'skills/overview/SKILL.md' }]
+          : [],
       diagnostics: [],
     }));
+    const readyServerIds = [
+      ...ready.map((id) => managedPluginMcpServerId(id, 'docs')),
+      managedPluginMcpServerId('docs-disabled', 'docs'),
+      managedPluginMcpServerId('docs-disabled-component', 'docs'),
+      managedPluginMcpServerId('docs-unsupported', 'legacy'),
+    ];
     connection.getPluginReadiness = async (workspaceId, storeId) => ({
       workspaceId,
       storeId,
-      readyServerIds: [...ready, 'docs-disabled'].map((id) => managedPluginMcpServerId(id, 'docs')),
+      readyServerIds,
     });
     const ports: NativeAgentPluginPorts = {
       acquire: async () => {
@@ -230,7 +285,21 @@ export function registerSelectionTests() {
       inspect: () => {
         throw Error('unexpected plugin inspection');
       },
-      store: { list: () => plugins, install() {}, remove() {} },
+      pluginAuthorization: async (input) => {
+        if (input.operation !== 'status') throw Error('unexpected operation');
+        return {
+          kind: 'status',
+          observation: 'd'.repeat(64),
+          credentialPresent: true,
+          requiresLogin: false,
+        };
+      },
+      store: {
+        list: () => plugins,
+        install() {},
+        remove() {},
+        pluginAccountBinding: () => ({ installation: 'e'.repeat(64), revision: 'a'.repeat(64) }),
+      },
     };
     const caller = new NativeCaller(
       connection,
@@ -266,14 +335,98 @@ export function registerSelectionTests() {
           !('entries' in result)
         )
           throw Error('missing reference results');
-        return result.entries.filter((entry) => entry.kind === 'plugin').map(({ id }) => id);
+        return {
+          ready: result.entries.filter(({ kind }) => kind === 'plugin').map(({ id }) => id),
+          connect: result.entries
+            .filter(({ kind }) => kind === 'plugin-connection')
+            .map(({ id }) => id),
+          cacheable: result.cacheable,
+        };
       };
-      expect(await search('')).toEqual(ready);
-      expect(await search('  ')).toEqual(ready);
-      expect(await search('docs')).toEqual(ready.slice(0, 4));
-      expect(await search('ECHO')).toEqual(['docs-echo']);
-      expect(await search('waiting')).toEqual([]);
-      expect(await search('disabled')).toEqual([]);
+      const empty = {
+        ready: [...ready, 'calendar'],
+        connect: ['docs-waiting'],
+        cacheable: false,
+      };
+      expect(await search('')).toEqual(empty);
+      expect(await search('  ')).toEqual(empty);
+      expect(await search('docs')).toEqual({
+        ready: ready.slice(0, 4),
+        connect: ['docs-waiting'],
+        cacheable: false,
+      });
+      expect(await search('ECHO')).toEqual({
+        ready: ['docs-echo'],
+        connect: [],
+        cacheable: undefined,
+      });
+      expect(await search('waiting')).toEqual({
+        ready: [],
+        connect: ['docs-waiting'],
+        cacheable: false,
+      });
+      for (const query of ['disabled', 'unsupported'])
+        expect(await search(query)).toEqual({ ready: [], connect: [], cacheable: undefined });
+      readyServerIds.push(managedPluginMcpServerId('docs-waiting', 'docs'));
+      expect(await search('waiting')).toEqual({
+        ready: ['docs-waiting'],
+        connect: [],
+        cacheable: undefined,
+      });
+      connection.getPluginReadiness = async () => {
+        throw new ClientError('plugin_readiness_unavailable');
+      };
+      expect(await search('calendar')).toEqual({
+        ready: ['calendar'],
+        connect: [],
+        cacheable: false,
+      });
+      plugins.push({ ...plugins[0]!, id: 'notion', marketplaceEntryId: 'kite-apps:notion' });
+      expect(await search('notion')).toEqual({ ready: ['notion'], connect: [], cacheable: false });
+      expect(await search('docs-waiting')).toEqual({ ready: [], connect: [], cacheable: false });
+      caller.pluginDraftWorkspaceId = workspace.id;
+      const draft = await caller.invoke({
+        method: 'input.references.search',
+        generation: 1,
+        expectedStoreId: 'store',
+        workspaceId: workspace.id,
+        sessionId: 'new-conversation',
+        query: 'notion',
+      });
+      expect(draft).toMatchObject({
+        entries: [{ kind: 'plugin', id: 'notion', detail: '已授权，使用时核对连接' }],
+        cacheable: false,
+      });
+      const projectless = {
+        generation: 1,
+        expectedStoreId: 'store',
+        sessionId: 'new-conversation',
+      } as const;
+      const readiness = spyOn(connection, 'getPluginReadiness');
+      const workspaceSkills = spyOn(connection, 'listAllSkills');
+      const result = await caller.invoke(
+        decodeNativeRequest({ ...projectless, method: 'input.references.search', query: 'notion' }),
+      );
+      expect(result).toMatchObject({ entries: [{ kind: 'plugin', id: 'notion' }] });
+      expect(
+        await caller.invoke(
+          decodeNativeRequest({
+            ...projectless,
+            method: 'input.references.resolve',
+            ids: ['plugin:notion', 'plugin:docs-echo'],
+          }),
+        ),
+      ).toMatchObject({ unavailableIds: ['plugin:docs-echo'] });
+      expect(readiness).not.toHaveBeenCalled();
+      expect(workspaceSkills).not.toHaveBeenCalled();
+      plugins.pop();
+      expect(
+        await caller.invoke({
+          ...projectless,
+          method: 'input.references.resolve',
+          ids: ['plugin:notion'],
+        }),
+      ).toMatchObject({ unavailableIds: ['plugin:notion'] });
     } finally {
       await caller.close();
     }

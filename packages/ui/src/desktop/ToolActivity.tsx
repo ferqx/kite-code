@@ -33,6 +33,8 @@ import {
 import { DeferredProcessContent, deferredProcessPreheat } from './DeferredProcessContent';
 import { useDesktopDiagnostics } from './diagnostics';
 import { imageGenerationIssue } from './image-generation-issue';
+import { McpResultDetail } from './McpResultDetail';
+import { PluginIdentity } from './PluginIdentity';
 import {
   activityLabel,
   approvalLabel,
@@ -304,7 +306,11 @@ export function ToolRow({
         data-agent-message-send={message.toolName === 'send_agent_message' || undefined}
       >
         <TraceIcon>
-          <HugeiconsIcon className="tool-step-icon" icon={toolIcon(message)} />
+          {message.mcpAppId ? (
+            <PluginIdentity id={message.mcpAppId} name={message.title ?? ''} />
+          ) : (
+            <HugeiconsIcon className="tool-step-icon" icon={toolIcon(message)} />
+          )}
         </TraceIcon>
         <TraceTitle className="tool-step-content" aria-live={label ? 'polite' : undefined}>
           <span className="tool-step-heading">
@@ -739,6 +745,8 @@ export function ToolActivity({
       <TraceIcon className="tool-activity-marker-icon">
         {!grouped && !followUp && !unverified && childIconIdentity ? (
           <ChildAgentIcon identity={childIconIdentity} />
+        ) : !grouped && message.mcpAppId ? (
+          <PluginIdentity id={message.mcpAppId} name={label} />
         ) : (
           <HugeiconsIcon
             className="tool-activity-kind-icon"
@@ -1086,7 +1094,14 @@ export function ToolActivity({
                       ) : null}
                     </>
                   )}
-                  {resultText && <ToolTextDetail label={detailLabel} text={resultText} />}
+                  {resultText &&
+                    (message.toolSummaryCategory === 'mcp' &&
+                    message.status === 'completed' &&
+                    !itemIssue ? (
+                      <McpResultDetail label={detailLabel} text={resultText} />
+                    ) : (
+                      <ToolTextDetail label={detailLabel} text={resultText} />
+                    ))}
                   {!shell && Boolean(children) && (
                     <div className="tool-activity-children">
                       {unverified || !message.toolName ? (

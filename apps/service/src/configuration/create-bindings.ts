@@ -506,6 +506,23 @@ export function createBindings(
     },
     credentialVault: vault,
     pluginMcpSources: (workspaceId) => plugins.mcpSources(workspaceId),
+    profileApps: () =>
+      plugins.list().flatMap((plugin) =>
+        plugin.mcp.flatMap((component) => {
+          const serverId = managedPluginMcpServerId(plugin.id, component.name);
+          return plugins.pluginAccountBinding(plugin.id, serverId)
+            ? [
+                {
+                  pluginId: plugin.id,
+                  appId: plugin.marketplaceEntryId,
+                  serverId,
+                  name: component.name,
+                },
+              ]
+            : [];
+        }),
+      ),
+    pluginAccountBinding: plugins.pluginAccountBinding,
     registryPluginCredential: plugins.registryCredential,
     registryPackageConfiguration: plugins.registryPackageConfiguration,
     writeRegistryPackageConfiguration: plugins.writeRegistryPackageConfiguration,
@@ -749,7 +766,6 @@ export function createBindings(
     selected: ModelConfiguration,
     transport: Awaited<ReturnType<typeof resolveModelTransport>>,
     sessionId: string,
-    defaultShellReview: boolean,
     models: readonly ModelConfiguration[] = [],
   ) => {
     if (selected.provider === 'codex') {
@@ -774,7 +790,6 @@ export function createBindings(
         modelId: selected.id,
         models: new Map([[selected.id, binding]]),
         preset,
-        limitCheckOutput: false,
         supportsCheckReasoning: true,
       });
       return { ...adapters, generateImage };
@@ -815,7 +830,6 @@ export function createBindings(
       modelId: selected.id,
       models: new Map([[selected.id, binding]]),
       preset,
-      limitCheckOutput: !defaultShellReview,
       supportsCheckReasoning: preset.reasoningEffort !== undefined,
     });
     if (

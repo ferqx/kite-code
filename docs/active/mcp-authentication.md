@@ -15,7 +15,7 @@ Run 中的 Login 仍是同一个普通 Action：Agent 的 nested Action 端口�
 
 手工 secret 继续使用 `credential:<uuid>`。OAuth 使用同 Vault 的闭合 `mcp.oauth` owned scope，account 是 domain-separated SHA-256；普通 UUID 接口不能访问它。Service 从真实 Profile access key、原 Store、Workspace/physical identity、Source identity、Server、raw/transport digest 和 auth profile 导出 owned 身份。同 Workspace 后续 Session 可复用准确材料，Session/Execution/当前权限仍独立核验；新 Store、同路径换根或 Source 漂移不自动承接旧材料。
 
-[OAuth provider](../../packages/agent/src/mcp/oauth-provider.ts) 只把 tokens、dynamic client information、discovery state、时间及 tokenRevision 写入 owned account。PKCE verifier 和随机 state 仅在当前 flow 内存中。完整材料最多 64KiB；保存与读取共同验证实际 HTTP 可消费的 Bearer token，沿已有 Broker 的 8000 字符上限。原生 put 已开始后的取消或错误保持 publication unknown，不能据取消推断零写入。
+[OAuth provider](../../packages/agent/src/mcp/oauth-provider.ts) 只把 tokens、dynamic client information、discovery state、时间及 tokenRevision 写入 owned account。PKCE verifier 和随机 state 仅在当前 flow 内存中。完整材料最多 64KiB。保存和读取都检查 Bearer 类型与 8000 字符上限。除原有的 [Bearer 格式](https://www.rfc-editor.org/rfc/rfc6750.html#section-2.1)外，兼容 [Workers OAuth Provider](https://github.com/cloudflare/workers-oauth-provider/blob/main/storage-schema.md) 的三段式访问令牌。仅允许两个冒号分隔的三个非空段，每段仅含 ASCII 字母、数字和 `-._~`。令牌作为整体原样发送，不解码、不拆取身份、不放宽其他标头规则。原生 put 已开始后的取消或错误保持 publication unknown，不能据取消推断零写入。
 
 Windows owned 材料在同一 OS 后端内使用有界分段，解决单项 UTF-16 的2560字节限制；格式、固定槽清理与完整性核对归[配置 owner](../../packages/agent/src/config/README.md#同-vault-的-owned-oauth-材料)。中断／混合写入仍拒绝读取并保持原未知语义，不形成文件回退、第二套Vault或跨项原子性承诺。
 
@@ -33,7 +33,7 @@ Windows owned 材料在同一 OS 后端内使用有界分段，解决单项 UTF-
 
 HTTP raw auth 接受 none、有限手工 Bearer credential 或 oauth。OAuth 只保存 profile label `credentialRef`、可选 scopes/clientId 和 opaque `clientSecretRef:credential:<uuid>`；拒绝 inline clientSecret。metadata 私人保留，不成为批准、Vault 或浏览器许可。stdio 不接受 auth。
 
-显式 oauth 的 enabled/admitted Source 可经新的普通 Login Action 请求认证。省略 auth 的 HTTP 是 auto 候选，只有当前进程、同一 owned 域的实际 401 才允许 Login，并可使用响应中经校验的 resource metadata URL/scopes；资格不持久化。显式 none 或 manual credential 不升级。普通 401 只记录有限 login/reauth required，零 browser、callback、DCR 或原 RPC 重发。
+显式 oauth 的 enabled/admitted Source 可经新的普通 Login Action 请求认证。在普通认证 Action 中，省略 auth 的 HTTP 是 auto 候选，只有当前进程、同一 owned 域的实际 401 才允许 Login，并可使用响应中经校验的 resource metadata URL/scopes；资格不持久化。显式 none 或 manual credential 不升级。普通 401 只记录有限 login/reauth required，零 browser、callback、DCR 或原 RPC 重发。
 
 用户设置的其他 HTTP 失败只发布有限错误类别供客户端解释原因，不携 SDK message、远端响应体或响应头；404、403、限流与服务端错误不取得 Login 资格，也不自动打开浏览器、重新认证或重发原 RPC。认证资格继续只取决于上述 policy 和实际401观察。
 
@@ -41,9 +41,13 @@ HTTP raw auth 接受 none、有限手工 Bearer credential 或 oauth。OAuth 只
 
 `builtin.mcp.sources` 注册 `mcp.auth.login/refresh/clear/revoke@1`，输入恰 `{serverId,expectedReadSet}`。每次核真实 Command、subject、Store、Session、原 runless Execution、完整 input digest、当前 Source 和 Workspace；普通执行许可与来源批准分别检查。四动作与后台恢复/刷新共享实际 Service 的 WorkspaceSerialLocks，lease 保持到原 owned 操作结算。
 
-- Login 先确认 Vault 可用，再在 127.0.0.1 随机端口创建 callback。低层 SDK discovery、可选 Login-only DCR 与 PKCE 后，才以固定 argv 调用系统 opener。callback 只接受精确 GET/host/path、两个唯一 code/state、当前 constant-time state 及仍有效 Source。成功只证明 tokens 已保存。
+桌面内置账号、用户设置和来源认证共用[授权会话](../../apps/service/src/mcp-oauth-session.ts)。协议步骤和 401 质询解析使用官方 `@modelcontextprotocol/client` v2，凭据格式由 `@modelcontextprotocol/core` v2 校验。只消费 Bearer 质询的元数据和权限范围。传输协商、工具定义和本机凭据记录版本保持不变。
+
+- Login 确认 Vault 可用后，在 127.0.0.1 随机端口监听回调。记录本次发现的 `issuer` 与 `authorization_response_iss_parameter_supported`，拒绝格式错误的声明。已配置的 `clientId` 或同一签发方的已保存注册可以复用。需要注册时使用 SDK 的原生客户端元数据，注册与浏览器申请使用相同权限范围。准备好 PKCE 后才调用系统浏览器。
+- [回调](../../apps/service/src/mcp-oauth-session.ts)核对 GET、Host、路径、参数唯一性、当前一次性 `state` 和来源有效性。按 [MCP 授权响应校验](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization#authorization-response-validation)与 [RFC 9207 §2.4](https://www.rfc-editor.org/rfc/rfc9207.html#section-2.4)，成功和拒绝授权的回调都须校验 `iss`。声明支持时必须返回，未声明时可以省略。只要返回，就将表单解码后的值与本次记录的签发方逐字比较，保留大小写、端口和尾斜杠差异。若缺少必需的 `iss` 或值不符，已匹配的登录以 `mcp_oauth_issuer_mismatch` 结束，不换码、不保存凭据、不采信远端拒绝原因。无关请求不消耗本次登录。
 - TLS保持原URL身份与证书验证；IP literal不发送IP-valued SNI，域名保原SNI。单张公开测试证书只在可信host显式loopback选项下接纳，不进入source配置/环境或系统证书库；该测试网络必须在制品构建前固定并计入摘要。
-- 连接凭据恢复只读取已有材料；临近过期才主动 refresh。无 callback、browser 或 DCR fallback，失效 refresh 返回有限 reauth required。显式 Refresh 不升级为 Login。
+- 连接时只在凭据临近过期时主动刷新。刷新和撤销先核对已记录的签发方，变更后不发送原有授权材料。显式登录可以在新的签发方重新注册，原有固定客户端配置不能随签发方变化而迁移。未提供授权元数据的旧服务沿用资源声明中的授权服务器地址，无依据的 `iss` 仍会被拒绝。
+- 登录或刷新得到有效凭据后才一次写入令牌及其发现信息。服务端拒绝换码或刷新时不清除旧凭据，不重发授权码，也不自动打开浏览器。若内置应用的刷新授权已失效，[账号状态](../../apps/service/src/plugin-accounts.ts)只对当前凭据版本提示重新登录。该状态只在本次服务运行期间有效，不能代替普通来源所需的真实 401。
 - Clear 只删除准确本地 owned account。Revoke 仅在明确请求且 AS 有 revocation endpoint 时以 POST body 撤销，再本地清理；不支持时保留 tokens/client information 并报告 not supported。
 - timeout/cancel 清当前 verifier、listener、owned network sockets 和 opener helper，不重试。native put/remove、远端 revoke 请求已开始，或 helper/lock/network 清理未确认时保留原 outcome unknown；取消不能反推零效果。
 
@@ -58,6 +62,13 @@ Remove 对准确 owned 域先检查后端可用性，声明发布后才本地清
 全局用户 Remove 沿同一原则清理准确 user owned 域，与真实 Run 共用认证串行锁；原 HostMutation 的 `configuration:published` 与操作 `outcome_unknown` 分别保留文件成功和凭据清理未确认事实。旧 ID 只查询原结果，不重做清理；具体用户选择与合成回归归 [Service owner](../../apps/service/README.md#http-oauth-与原认证结果)。
 
 共享 TUI 的 HTTP Source 详情提供 Authentication；四动作先 Review，再独立 Enter Confirm。只显示安全状态和原 IDs，成功提示另行申请重连。原申请复用 `ui/caller-intents.json`，冷列表和选择零 GET，明确 Check 才查原 Caller 与有限结果；未知先核原申请，不重 POST。关闭、Esc、Ctrl+C 和切 Session 仅结束 Reader，取消业务需准确原 execution.cancel 独立申请。
+桌面内置应用的账号授权在当前 Profile 和 Store 内全局生效。已验证安装绑定的内置应用由客户端自动连接，同一 Store 内可跨工作区复用。就绪检查要求当前传输、安装来源和账号凭据仍有效。调用方独立验证工作区来源选择、配置与工具权限，不同工作区不共享审批结果。安装飞书、Linear 或 Notion 或明确选择登录后，[桌面配对服务](../../apps/service/src/plugin-authorization-handler.ts)核对内置身份、安装实例、版本、服务和 HTTPS 端点，调用[系统默认浏览器](../../apps/service/src/mcp-oauth-browser.ts)。账号入口无需工作区、会话、连接 Job 或 401，不能传入地址、调用工具或批准会话请求。授权 URL 不进入 Renderer，打开失败时不回退到内置网页。有效回调只通知客户端已收到授权码。换码和本机凭据写入成功后，[结果页](../../apps/service/src/plugin-authorization-page.ts)才确认保存。页面禁止缓存、外部资源和来源转发，只显示固定文案，并在原页面移除地址栏的回调参数。换码失败、凭据格式无效及保存结果未知分别处理，原始响应和凭据不进入回执。GitHub 使用同一安装的 Registry Bearer，只有保存动作接收令牌，读取不回显。
+
+[配对 Service](../../apps/service/src/profile-app-connections.ts)独立持有内置应用的账户传输。服务启动、授权完成及保存令牌后按 Store、安装实例与服务标识合并建连。该传输仅使用经核实的内置 HTTPS 端点，不持有任何工作区或会话上下文。插件列表仅读取本机账号摘要，不消耗登录、清除和撤销操作的回执。未授权的内置应用详情直接使用按版本随附的本地目录，不请求匿名接口。独立的 `publicTools` 接口只接收 Store 和内置条目 ID，由 Service 从内置目录解析固定 HTTPS 地址，匿名握手并读取工具清单。此操作无需安装，不读取凭据、不调用工具，也不改变连接状态。服务返回 401 或 403 时标记需要授权。[桌面详情和快捷连接](../../apps/desktop/src/native-plugin-mcp-settings.tsx)只观察后台连接状态，不提交会话连接申请。账号回执不能替代会话准入、来源确认或审批。已有待处理或结果未知的申请时不重复提交。已授权的内置应用在详情中优先展示当前工作区可复用的活动工具目录。没有活动目录时，[账号工具预览](../../apps/service/src/plugin-account-tools.ts)仅用已保存的账号访问该安装固定的 HTTPS 端点。凭据仅供这次读取，允许按原规则刷新。预览不发起交互登录，不读取技能或资源，不授予工作区或会话权限。读取工具时自动续期成功或服务拒绝 OAuth 凭据后，详情重新核对授权状态。后续清除或撤销使用新读取的一次性回执。账号变更中止旧读取，过期结果不得交给新安装或新凭据使用。
+
+[内置账号凭据](../../apps/service/src/plugin-accounts.ts)跨工作区使用同一串行锁和凭据所有者。工作区旧 OAuth 记录不自动共享。兼容版本保留安装实例，停用、版本变化和重装会使在途回调失效。重装不能读取上次安装的凭据。取消绑定原安装和操作标识。服务关闭时停止等待。「解除授权」针对全部项目共用的账号。内置应用在同一账号锁内先请求撤销，只有明确不支持远程撤销时才改用本机清除。失败和结果未知不按不支持处理。普通 MCP 认证 Action 仍按原资格和审批执行。
+
+打开插件详情或会话中的快捷连接弹层时可只读核对已保存的原操作。仅对确认在途的操作继续查询，不重发连接、登录、清除或撤销请求。结果未知保留原操作和手动核对入口。取消须绑定同一已知操作。确认解除前说明本机清除范围，远端不支持时提示用户到服务商处取消访问。只有当前会话就绪检查通过才可引用。见[桌面连接](../../apps/desktop/docs/preview-and-plugins.md#native-插件设置)。
 
 Native MCP 设置通过有限 Main manager封存完整非秘密原申请；四Auth先Review/Confirm再走独立普通Job Ask，原结果沿正式Query核C/E/binding，连接另行申请。冷列表零GET/POST、明确Check只查原ID；未知在当前Store阻止另一次写入。Native来源发表已确认但cleanup失败/未知时保原声明证据和总体unknown。[Desktop owner](../../apps/desktop/docs/planning-and-settings.md#native-mcp-完整设置)负责实际窗口资格，DB7/manifest15原字节备份恢复由独立maintenance codec验证。
 

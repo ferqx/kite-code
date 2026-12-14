@@ -324,11 +324,26 @@ export function PromptEditor(props: PromptEditorProps) {
     )
       return;
     if (choice.commit) {
-      const next = element.value.slice(0, at.start) + value + element.value.slice(at.end);
-      if (!choice.commit(next)) return;
-      element.setRangeText(value, at.start, at.end, 'end');
-      source.current = next;
-      setText(next);
+      const original = element.value;
+      const commit = choice.commit;
+      const insert = () => {
+        if (
+          !admitted(element) ||
+          composition.current !== undefined ||
+          element.value !== original ||
+          element.selectionStart !== at.end ||
+          element.selectionEnd !== at.end
+        )
+          return false;
+        const next = original.slice(0, at.start) + value + original.slice(at.end);
+        if (!commit(next)) return false;
+        element.setRangeText(value, at.start, at.end, 'end');
+        source.current = next;
+        setText(next);
+        return true;
+      };
+      if (choice.open) choice.open(element, insert);
+      else insert();
       return;
     }
     element.setRangeText(value, at.start, at.end, 'end');
@@ -594,11 +609,16 @@ export function PromptEditor(props: PromptEditorProps) {
                   role="option"
                   tabIndex={-1}
                   id={`${menuId}-${index}`}
+                  aria-label={choice.open ? `连接 ${choice.label}` : undefined}
                   aria-selected={index === highlighted}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => root.current && chooseShortcut(root.current, choice)}
                 >
-                  {choice.group && <PromptReferenceIcon kind={choice.group} />}
+                  {choice.group && (
+                    <PromptReferenceIcon
+                      kind={choice.group === 'plugin-connection' ? 'plugin' : choice.group}
+                    />
+                  )}
                   <span className="prompt-reference-label">
                     <span className="prompt-reference-name" title={choice.label}>
                       {choice.label}
@@ -620,7 +640,12 @@ export function PromptEditor(props: PromptEditorProps) {
   );
 }
 
-const referenceLabels = { file: '文件', skill: '技能', plugin: '插件' };
+const referenceLabels = {
+  file: '文件',
+  skill: '技能',
+  plugin: '插件',
+  'plugin-connection': '待连接的插件',
+};
 const referencePlaceholderRows = Array.from({ length: 12 }, (_, index) => `row-${index}`);
 const referenceIcons = {
   file: (

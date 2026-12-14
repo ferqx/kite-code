@@ -942,3 +942,115 @@ test('the real Main HTTP host and Service driver retain one original page throug
     await channel.close();
   }
 });
+
+test('an early daemon reply cannot finish an input paused by a second page confirm', async () => {
+  const owner = new AbortController();
+  const acquired = { leaseId: 'original', pageId: 'tab', incarnation: 'guest', navigation: 0 };
+  const firstNotice = deferred<void>(),
+    completed = deferred<void>();
+  const decisions: string[] = [];
+  let dispatches = 0,
+    cursor = 0,
+    afterFirst = 0,
+    dialog: string | undefined;
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(request) {
+      const input = (await request.json()) as Record<string, unknown>;
+      if (input.op === 'acquire' || input.op === 'confirm') return ok(acquired);
+      if (input.op === 'revoke') return ok({ revoked: true });
+      if (input.op === 'release') return ok({ confirmed: true, detached: true });
+      if (input.op === 'cdp' && input.method === 'Input.dispatchMouseEvent') {
+        dispatches++;
+        await completed.promise;
+        return ok({});
+      }
+      if (input.op === 'events') {
+        // First decision has returned, but the renderer is still executing
+        // the original click handler. Even a fresh dialog list is empty
+        // until it raises the next confirm on a later event poll.
+        if (
+          (dispatches && cursor === 0) ||
+          (decisions.length === 1 && cursor === 1 && ++afterFirst >= 2)
+        ) {
+          dialog = cursor === 0 ? 'one' : 'two';
+          return ok({
+            cursor: ++cursor,
+            events: [{ method: 'Page.javascriptDialogOpening', params: { type: 'confirm' } }],
+          });
+        }
+        return ok({ events: [], cursor });
+      }
+      if (input.op === 'dialogs')
+        return ok({ dialogs: dialog ? [{ dialogRef: dialog, type: 'confirm' }] : [] });
+      if (input.op === 'dialog' && dialog && input.dialogRef === dialog) {
+        decisions.push(dialog + '-' + input.response);
+        dialog = undefined;
+        if (decisions.length === 2) completed.resolve();
+        return ok({ handled: true });
+      }
+      throw Error('unexpected_dialog_fixture_operation');
+    },
+  });
+  const transport = createDesktopBrowserTransport(
+    { executable: '/fixture/not-spawned', browserPath: '/fixture/not-spawned' },
+    endpoint(server.port!),
+    { sessionId: 'session', executionId: 'job', signal: owner.signal },
+    { browserId: 'browser', storeId: async () => 'store', manualDialogs: async () => true },
+  );
+  let socket: WebSocket | undefined;
+  try {
+    await transport.ready;
+    await transport.request({ action: 'launch' }, owner.signal);
+    const ws = new WebSocket(innerOptions.at(-1)!.attachment!.cdpUrl);
+    socket = ws;
+    await new Promise<void>((resolve, reject) => {
+      ws.addEventListener('open', () => resolve(), { once: true });
+      ws.addEventListener('error', reject, { once: true });
+    });
+    ws.addEventListener('message', ({ data }) => {
+      if (JSON.parse(String(data)).method === 'Page.javascriptDialogOpening') firstNotice.resolve();
+    });
+    inner.request = async (command) => {
+      expect(command.action).toBe('click');
+      ws.send(
+        JSON.stringify({
+          id: 1,
+          method: 'Input.dispatchMouseEvent',
+          params: { type: 'mouseReleased' },
+        }),
+      );
+      await firstNotice.promise;
+      return { success: true, data: { dialogOpened: true } };
+    };
+    const signal = AbortSignal.timeout(3000);
+    expect(await transport.request({ action: 'click', selector: '@e1' }, signal)).toMatchObject({
+      data: { dialogOpened: true },
+    });
+    expect(await transport.dialog!({ dialogRef: 'one', response: 'accept' }, signal)).toEqual({
+      dialogOpened: true,
+    });
+    expect(decisions).toEqual(['one-accept']);
+    await expect(transport.request({ action: 'snapshot' }, signal)).rejects.toThrow(
+      'browser_page_dialog_pending',
+    );
+    await expect(
+      transport.dialog!({ dialogRef: 'one', response: 'accept' }, signal),
+    ).rejects.toThrow('browser_page_dialog_stale');
+    expect(await transport.dialogs!(signal)).toEqual([{ dialogRef: 'two', type: 'confirm' }]);
+    expect(
+      await transport.dialog!({ dialogRef: 'two', response: 'dismiss' }, signal),
+    ).toBeUndefined();
+    expect(dispatches).toBe(1);
+    expect(decisions).toEqual(['one-accept', 'two-dismiss']);
+  } finally {
+    inner.request = undefined;
+    completed.resolve();
+    firstNotice.resolve();
+    owner.abort();
+    socket?.close();
+    await transport.close();
+    await server.stop(true);
+  }
+}, 10000);

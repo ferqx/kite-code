@@ -45,7 +45,7 @@ export function NativeMcpLoginDialog({
         }}
       >
         <DialogTitle>登录 {prompt.name}</DialogTitle>
-        <DialogDescription>在系统浏览器中登录并授权，完成后 Kite 会继续连接。</DialogDescription>
+        <DialogDescription>Kite 将打开系统默认浏览器，登录并授权后继续连接。</DialogDescription>
         {error && (
           <p role="alert" className="text-destructive">
             {error}
@@ -75,7 +75,7 @@ export function NativeMcpLoginDialog({
               }
             }}
           >
-            {busy ? '等待登录…' : '在浏览器中登录'}
+            {busy ? '等待登录…' : '在外部浏览器登录'}
           </Button>
         </footer>
       </DialogContent>

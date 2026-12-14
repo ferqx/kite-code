@@ -236,7 +236,7 @@ for (const mode of modes)
         expect(reviewerRequests).toHaveLength(mode === 'auto' ? 2 : 0);
         for (const body of reviewerRequests) {
           expect(body.reasoning_effort).toBe('low');
-          expect(body.max_completion_tokens ?? body.max_tokens).toBe(256);
+          expect(body.max_completion_tokens ?? body.max_tokens).toBeUndefined();
         }
         // The only on-disk test config is empty; connection details remain in memory.
         expect(readFileSync(join(root, 'case', 'configuration', 'empty-user.jsonc'), 'utf8')).toBe(

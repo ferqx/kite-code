@@ -34,6 +34,7 @@ export function createRegistry(options: McpLifecycleOptions) {
       name: string;
       description?: string;
       inputSchema: Json;
+      annotations?: unknown;
     }
   >();
   const port = options.transportPort;

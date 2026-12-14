@@ -813,22 +813,27 @@
   }
 }
 .kite-client .desktop-settings .mcp-settings .mcp-detail-heading,
+.kite-client .desktop-settings .mcp-settings .mcp-detail-status,
 .kite-client .desktop-settings .mcp-settings .mcp-detail-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  gap: 0.75rem;
+}
+.kite-client .desktop-settings .mcp-settings .mcp-detail-heading {
   justify-content: space-between;
-  gap: 16px;
 }
 .kite-client .desktop-settings .mcp-settings .mcp-detail-status {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--ui-text-size);
 }
-.kite-client .desktop-settings .mcp-settings .mcp-detail-actions {
-  flex-wrap: wrap;
+.kite-client .desktop-settings .mcp-detail-status .provider-badge {
+  border: 0;
+  padding: 0;
+  font-size: inherit;
+}
+.kite-client .desktop-settings .mcp-detail-status .provider-badge.is-configured {
+  color: var(--success);
 }
 .kite-client .desktop-settings .mcp-settings .mcp-enable {
   display: flex;
@@ -838,6 +843,11 @@
   color: var(--muted-foreground);
   font-size: 12px;
 }
+.kite-client .desktop-settings .mcp-settings .mcp-tool-catalogue > h4 {
+  font-size: 0.875rem;
+  font-weight: var(--font-weight-semibold);
+}
+
 .kite-client .desktop-settings .mcp-settings .mcp-tool-count {
   margin-left: 8px;
   color: var(--muted-foreground);
@@ -876,6 +886,8 @@
   white-space: normal;
 }
 .kite-client .desktop-settings .mcp-settings .mcp-tool-list p {
+  font-size: var(--ui-text-size);
+  color: var(--muted-foreground);
   margin: 6px 0 0;
   white-space: pre-wrap;
 }

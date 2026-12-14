@@ -491,22 +491,15 @@ test('the settings host returns only to the exact current plugin session', () =>
   }
 });
 
-test('browsing the plugin catalogue releases the settings surface before navigating', () => {
+test('settings ignores the retired catalogue navigation intent', () => {
   const f = fixture();
   try {
     f.open();
     f.ready();
     f.intent({ type: 'browse-plugins' });
-    expect(f.host.active()).toBe(false);
-    expect(f.layer.visible).toBe(false);
-    const action = { instanceId: 'first', type: 'browse-plugins' };
-    expect(f.root.webContents.messages.slice(-2)).toEqual([
-      { channel: nativeSettingsActiveChannel, value: false },
-      { channel: nativeSettingsActionChannel, value: action },
-    ]);
-    f.close();
-    f.intent({ type: 'browse-plugins' });
-    expect(f.actions()).toEqual([action]);
+    expect(f.host.active()).toBe(true);
+    expect(f.layer.visible).toBe(true);
+    expect(f.actions()).toEqual([]);
   } finally {
     f.host.dispose();
   }
@@ -558,41 +551,77 @@ test('only the admitted exact frame and instance relay allowlisted settings call
   }
 });
 
-test('settings routes admit storefront management in the original scope without a catalogue editor', () => {
+test('settings relay profile accounts inside a project without accepting a foreign Store or session scope', async () => {
+  const f = fixture();
+  try {
+    f.open({ ...state, workspaceId: 'w', pluginMcpSessionId: 'session' });
+    f.ready();
+    const read = {
+      method: 'settings.plugins.account',
+      generation: state.generation,
+      expectedStoreId: state.storeId,
+      pluginId: `plugin-${'a'.repeat(64)}`,
+      serverId: `mcp-${'b'.repeat(64)}`,
+      revision: 'c'.repeat(40),
+      operation: 'status',
+    };
+    for (const fields of [
+      { expectedStoreId: 'other' },
+      { generation: 13 },
+      { workspaceId: 'w' },
+      { sessionId: 'session' },
+      { url: 'https://other.invalid' },
+      { secret: 'unexpected' },
+    ])
+      expect(f.request({ ...read, ...fields })).toEqual({
+        ok: false,
+        code: 'native_settings_not_dispatched',
+      });
+    expect(f.actions()).toEqual([]);
+    const pending = f.request(read);
+    const action = f.actions()[0] as { requestId: string };
+    expect(action).toMatchObject({ type: 'request', instanceId: 'first', request: read });
+    const value = {
+      kind: 'settings.plugins.account',
+      serverId: read.serverId,
+      observationId: 1,
+      credentialPresent: false,
+      requiresLogin: true,
+    };
+    f.reply(action, { ok: true, value });
+    expect(await pending).toEqual({ ok: true, value });
+  } finally {
+    f.host.dispose();
+  }
+});
+
+test('the settings host only admits a scoped conversation connection, never a directory or editor', () => {
+  const target = { kind: 'connect', id: 'kite-apps:feishu' } as const;
   const pluginRoute = {
     generation: state.generation,
     storeId: state.storeId,
     workspaceId: 'workspace',
-    target: { kind: 'mcp-list' },
-  } as const;
+    target,
+  };
   const input = { ...state, workspaceId: 'workspace', pluginRoute };
   expect(isNativeSettingsState(input)).toBeTrue();
   expect(projectNativeSettingsState(input).pluginRoute).toEqual(pluginRoute);
   expect(isNativeSettingsState({ ...input, workspaceId: 'other' })).toBeFalse();
-  expect(
-    isNativeSettingsState({
-      ...input,
-      pluginRoute: { ...pluginRoute, target: { kind: 'catalog', id: 'github:mcp:penpot' } },
-    }),
-  ).toBeFalse();
-  expect(
-    isNativeSettingsState({
-      ...input,
-      pluginRoute: { ...pluginRoute, target: { ...pluginRoute.target, id: 'github:mcp:dify' } },
-    }),
-  ).toBeFalse();
-  expect(
-    isNativeSettingsState({
-      ...input,
-      pluginRoute: { ...pluginRoute, target: { ...pluginRoute.target, id: 'github:mcp:crawl4ai' } },
-    }),
-  ).toBeFalse();
-  expect(
-    isNativeSettingsState({
-      ...input,
-      pluginRoute: { ...pluginRoute, target: { ...pluginRoute.target, command: 'arbitrary' } },
-    }),
-  ).toBeFalse();
+  for (const invalid of [
+    { kind: 'plugin-list' },
+    { kind: 'skills' },
+    { kind: 'skill', id: 'test' },
+    { kind: 'app', id: target.id },
+    { kind: 'catalog', id: 'github:mcp:penpot' },
+    { kind: 'connect' },
+    { ...target, id: '' },
+    { ...target, command: 'arbitrary' },
+    { ...target, signIn: { revision: 'b'.repeat(40) } },
+    { ...target, url: 'https://example.com' },
+  ])
+    expect(
+      isNativeSettingsState({ ...input, pluginRoute: { ...pluginRoute, target: invalid } }),
+    ).toBeFalse();
 });
 
 test('settings projection drops other stores, raw MCP add secrets and arbitrary application state', () => {
@@ -675,6 +704,64 @@ test('the active Settings surface hands only a GitHub repository web link to the
     f.close();
     await new Promise(setImmediate);
     expect(f.external).toEqual([repo]);
+  } finally {
+    f.host.dispose();
+  }
+});
+
+test('conversation plugin connection stays above late browser views and returns to Root only after release', () => {
+  const f = fixture();
+  try {
+    const scope = {
+      generation: 12,
+      expectedStoreId: 'store',
+      workspaceId: 'w',
+      sessionId: 'session',
+    };
+    const pluginRoute = {
+      generation: 12,
+      storeId: 'store',
+      workspaceId: 'w',
+      target: { kind: 'connect', id: 'plugin-id' },
+    };
+    const opened = { ...state, workspaceId: 'w', pluginMcpSessionId: 'session', pluginRoute };
+    const focus: string[] = [];
+    f.browser.webContents.isFocused = () => true;
+    f.browser.webContents.focus = () => focus.push('browser');
+    f.root.webContents.focus = () => focus.push('root');
+    f.layer.webContents.focus = () => focus.push('modal');
+    f.open(opened);
+    f.ready();
+    expect(f.layer.visible).toBeTrue();
+    expect(f.layer.webContents.sent(nativeSettingsStateChannel).at(-1)).toEqual(opened);
+    const late = new Surface('https://another.test');
+    addNativeWindowView(
+      f.window as unknown as NativeRootWindow,
+      late as unknown as WebContentsView,
+    );
+    f.window.getContentSize = () => [740, 560];
+    f.window.emit('resize');
+    expect(f.window.contentView.children.at(-1)).toBe(f.layer);
+    expect(f.layer.bounds).toEqual({ x: 0, y: 0, width: 740, height: 560 });
+    expect(late.visible).toBeTrue();
+    expect(f.browser.visible).toBeTrue();
+    f.intent({ type: 'use-plugin', scope: { ...scope, sessionId: 'wrong' } });
+    f.intent({ type: 'use-plugin', scope, text: 'forged' });
+    expect(f.actions()).toHaveLength(0);
+    expect(f.host.active()).toBeTrue();
+    f.intent({ type: 'use-plugin', scope });
+    expect(f.host.active()).toBeFalse();
+    expect(f.layer.visible).toBeFalse();
+    expect(focus.at(-1)).toBe('root');
+    expect(f.root.webContents.messages.slice(-2)).toEqual([
+      { channel: nativeSettingsActiveChannel, value: false },
+      {
+        channel: nativeSettingsActionChannel,
+        value: { type: 'use-plugin', scope, instanceId: 'first' },
+      },
+    ]);
+    f.intent({ type: 'use-plugin', scope });
+    expect(f.actions()).toHaveLength(1);
   } finally {
     f.host.dispose();
   }

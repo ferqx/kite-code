@@ -30,6 +30,13 @@ function deferred() {
 }
 let initialization: ReturnType<typeof deferred> | undefined;
 class Contents extends EventEmitter {
+  constructor() {
+    super();
+    // A new Electron guest owns a single MessageBox listener before attach.
+    this.on('-run-dialog', () => {
+      throw Error('unexpected_native_dialog');
+    });
+  }
   destroyed = false;
   loads = 0;
   url = '';
@@ -269,7 +276,7 @@ function fixture(
     selectedScope: selectedScope ?? (() => scope),
     ...(grantScope ? { grantScope } : {}),
   });
-  const prepare = async () => {
+  const prepare = async (taskRunId?: string) => {
     const requestId = createBrowserGrantRequestId();
     await host.request({
       op: 'prepareGrant',
@@ -278,6 +285,7 @@ function fixture(
       sessionId: scope.sessionId,
       executionId: 'tool',
       browserId: 'open',
+      ...(taskRunId ? { taskRunId } : {}),
       url: 'https://example.test/target',
     });
     return requestId;
@@ -790,7 +798,47 @@ test('released pages survive selection changes and renderer replacement with the
   }
 });
 
-test('explicit tab X destroys its exact page in every control phase; hiding and release still preserve it', async () => {
+test('a stale tab close cannot destroy the same document after a browser task has acquired it', async () => {
+  const f = fixture();
+  const invoke = (request: unknown) =>
+    f.handlers.get(nativeBrowserChannel)!(
+      { sender: f.owner, senderFrame: f.owner.mainFrame } as unknown as IpcMainInvokeEvent,
+      request,
+    );
+  try {
+    const requestId = await f.prepare('run');
+    const {
+      page: { id },
+    } = await f.commit(requestId);
+    const pageToken = readPageToken(invoke, id);
+    const contents = views[0]!.webContents;
+    const lease = (await f.host.request({
+      op: 'acquire',
+      storeId: f.scope.storeId,
+      sessionId: f.scope.sessionId,
+      executionId: 'job',
+      browserId: 'open',
+      grantId: requestId,
+      grantExecutionId: 'tool',
+    })) as { leaseId: string };
+    const close = () => invoke({ action: 'close', id, pageToken });
+    expect(f.host.state(id)?.task?.runId).toBe('run');
+    expect(close()).toEqual({ ok: false, code: 'browser_session_page_already_bound' });
+    await f.host.request({ op: 'confirm', leaseId: lease.leaseId });
+    expect(close()).toEqual({ ok: false, code: 'browser_session_page_already_bound' });
+    expect(contents.destroyed).toBe(false);
+    expect(f.host.state(id)?.phase).toBe('agent');
+    await f.host.request({ op: 'revoke', leaseId: lease.leaseId });
+    expect(close()).toEqual({ ok: false, code: 'browser_session_page_already_bound' });
+    await f.host.request({ op: 'release', leaseId: lease.leaseId, channelRevoked: true });
+    expect(close()).toMatchObject({ ok: true });
+    expect(contents.destroyed).toBe(true);
+  } finally {
+    f.dispose();
+  }
+});
+
+test('without a task binding, explicit close still destroys the exact page in every control phase', async () => {
   for (const phase of ['acquiring', 'agent', 'unknown', 'human'] as const) {
     const f = fixture();
     let presentationRevision = 0;

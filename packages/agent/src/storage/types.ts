@@ -397,6 +397,8 @@ export interface ExecutionAuthorizationObservation {
   };
 }
 export interface ExecutionRecord {
+  /** Read-only projection of the original Run. Never used for dispatch. */
+  mcpDisplay?: { server: string; tool: string; appId?: string };
   /** Private Store fact for Model execution. Tool authorization has its own observation. */
   modelDispatched?: boolean;
   authorization?: ExecutionAuthorizationObservation;
@@ -685,6 +687,7 @@ export interface SessionView {
 }
 export type SessionStateExecution = Pick<
   ExecutionRecord,
+  | 'mcpDisplay'
   | 'id'
   | 'sessionId'
   | 'runId'

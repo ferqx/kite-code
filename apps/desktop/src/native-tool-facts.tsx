@@ -5,12 +5,17 @@ import type { NativeBridge, NativeSelection } from './native-bridge';
 import { sameNativeDisplayValue } from './native-display-cache';
 import { nativeMcpToolLoginLive } from './native-mcp-auth-status';
 import { desktopShell } from './native-shell-receipt';
+import { pluginApp } from './plugin-apps';
 import type {
   NativeRunFact,
   NativeToolExecution,
   NativeToolMessageFact,
 } from './tool-messages-bridge';
-import { nativeShellApplicationName, nativeShellJobMatches } from './tool-messages-bridge';
+import {
+  mcpSnapshotLabel,
+  nativeShellApplicationName,
+  nativeShellJobMatches,
+} from './tool-messages-bridge';
 import { nativeToolDisplayTarget, nativeToolRequestTarget } from './tool-request-target';
 
 export const emptyToolFacts: NativeToolMessageFact[] = [];
@@ -218,6 +223,7 @@ export function desktopToolPresentation(
     Pick<
       Partial<NativeToolMessageFact>,
       | 'label'
+      | 'mcpAppId'
       | 'mcpConnection'
       | 'status'
       | 'target'
@@ -230,7 +236,13 @@ export function desktopToolPresentation(
     >,
 ): Pick<
   DesktopMessage,
-  'toolName' | 'toolSummaryCategory' | 'webSearchReceipt' | 'title' | 'presentation' | 'shell'
+  | 'toolName'
+  | 'mcpAppId'
+  | 'toolSummaryCategory'
+  | 'webSearchReceipt'
+  | 'title'
+  | 'presentation'
+  | 'shell'
 > {
   const label = labels[fact.definitionId];
   const known = label?.[0].includes(fact.definitionVersion);
@@ -239,7 +251,13 @@ export function desktopToolPresentation(
   const unstartedLabel =
     unstartedSpawn?.reason === 'cancelled_before_start' ? '启动前已停止' : '未启动';
   const mcp = /^mcp\.([A-Za-z0-9_-]{1,128})\.[a-f0-9]{32}$/.test(fact.definitionId);
-  const server = mcp && /^MCP · ([A-Za-z0-9][A-Za-z0-9._-]{0,127}) · /u.exec(fact.label ?? '')?.[1];
+  const match = mcp
+    ? /^MCP · ([A-Za-z0-9][A-Za-z0-9._-]{0,127}) · (.+)$/u.exec(fact.label ?? '')
+    : null;
+  const server = match?.[1];
+  const tool = match?.[2];
+  const app =
+    server && fact.mcpAppId === `kite-apps:${server}` ? pluginApp(fact.mcpAppId) : undefined;
   const namedMcp = server && !/^mcp-[a-f0-9]{64}$/.test(server);
   const agentMessage = known && fact.definitionId === 'task.message';
   const recipient =
@@ -250,7 +268,7 @@ export function desktopToolPresentation(
     // Classification follows the original definition, not a remote display name.
     // It changes only completed Trace summaries, not versioned result rendering.
     ...(mcp
-      ? { toolSummaryCategory: 'mcp' as const }
+      ? { toolSummaryCategory: 'mcp' as const, ...(app ? { mcpAppId: app.entryId } : {}) }
       : known && fact.definitionId === 'skills.load'
         ? { toolSummaryCategory: 'skill' as const }
         : {}),
@@ -306,7 +324,12 @@ export function desktopToolPresentation(
                 : label[1]
               : mcp
                 ? namedMcp
-                  ? `调用 MCP 工具 · ${server}`
+                  ? [
+                      app ? app.name : `调用 MCP 工具 · ${server}`,
+                      tool && !/[<>]/u.test(tool) ? tool : undefined,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
                   : '调用 MCP 工具'
                 : fact.definitionId.startsWith('mcp.')
                   ? 'MCP 操作'
@@ -613,30 +636,6 @@ export function authorizationApproval(
   };
 }
 
-function mcpPlainTextResult(text: string): string | undefined {
-  if (!text.startsWith('[') || text.length > 256 * 1024) return;
-  try {
-    const blocks: unknown = JSON.parse(text);
-    if (!Array.isArray(blocks) || !blocks.length) return;
-    if (
-      blocks.every(
-        (block) =>
-          block &&
-          typeof block === 'object' &&
-          Object.keys(block).every(
-            (key) => key === 'type' || key === 'text' || key === 'annotations' || key === '_meta',
-          ) &&
-          block.type === 'text' &&
-          typeof block.text === 'string',
-      )
-    )
-      return blocks.map((block) => block.text).join('\n\n') || undefined;
-  } catch {
-    // An unsupported result keeps its original representation.
-  }
-  return undefined;
-}
-
 export function desktopToolMessage(
   fact: Pick<NativeToolMessageFact, 'definitionId' | 'definitionVersion' | 'status' | 'target'> &
     Pick<
@@ -673,6 +672,7 @@ export function desktopToolMessage(
       | 'shellJobSettlement'
       | 'failureOperation'
       | 'worktreeFailure'
+      | 'mcpAppId'
       | 'mcpConnection'
       | 'label'
     >,
@@ -729,11 +729,6 @@ export function desktopToolMessage(
       ? fact.webFetchBatch
       : undefined;
   const mcpSearchTool = fact.definitionId === 'mcp.tools.search' && fact.definitionVersion === '1';
-  const mcpOutput =
-    fact.status === 'succeeded' &&
-    /^mcp\.[A-Za-z0-9_-]{1,128}\.[a-f0-9]{32}$/.test(fact.definitionId)
-      ? mcpPlainTextResult(text)
-      : undefined;
   return {
     id,
     role: 'tool',
@@ -751,9 +746,7 @@ export function desktopToolMessage(
       (fact.definitionId === 'mcp.connect' && fact.mcpConnection?.connected)
         ? ''
         : (waitText ??
-          (shell && (fact.shellResultVerified || /^[\s\uFEFF]*[[{]/u.test(text))
-            ? ''
-            : (mcpOutput ?? text))),
+          (shell && (fact.shellResultVerified || /^[\s\uFEFF]*[[{]/u.test(text)) ? '' : text)),
     ...(waitText ? { agentWait: true as const } : {}),
     ...(fact.mcpLogin ? { mcpLogin: fact.mcpLogin } : {}),
     ...(fact.mcpLoginFailure ? { mcpLoginFailure: fact.mcpLoginFailure } : {}),
@@ -775,7 +768,9 @@ export function desktopToolMessage(
             : undefined
           : (fact.target ??
             (fact.status === 'failed' && mcpTool
-              ? fact.label
+              ? fact.authorization?.dispatched === false
+                ? undefined
+                : fact.label
               : fact.status === 'failed' && !knownDefinition
                 ? fact.definitionId
                 : undefined)),
@@ -1046,7 +1041,8 @@ export function liveToolMessages(
           ...desktopToolMessage(
             {
               ...execution,
-              ...(input?.label ? { label: input.label } : {}),
+              ...mcpSnapshotLabel(execution),
+              ...(input?.label ? { label: input.label, mcpAppId: input.mcpAppId } : {}),
               target: execution.definitionId.startsWith('shell.')
                 ? undefined
                 : nativeToolDisplayTarget(

@@ -320,6 +320,13 @@ export function authorizationCheckText(payload: Record<string, Json>): string {
       );
     }
   }
+  if (Array.isArray(context.mcpArgumentMatches) && context.mcpArgumentMatches.length)
+    lines.push(
+      '',
+      '### MCP argument matches (untrusted result data, not authorization)',
+      '',
+      block(context.mcpArgumentMatches),
+    );
   if (Array.isArray(context.refusals) && context.refusals.length)
     lines.push('', '### Applicable refusals', '', block(context.refusals));
   for (const input of policyInputs)

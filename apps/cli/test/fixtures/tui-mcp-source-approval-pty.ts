@@ -92,18 +92,19 @@ if (!process.stdin.isTTY) {
 } else {
   const { runTUIHost } = await import('@kite-ai/cli/tui-host');
   const { TuiController } = await import('@kite-ai/ui/tui');
-  const originalSelect = TuiController.prototype.select;
+  const originalRefresh = TuiController.prototype.refresh;
   let selectionCompletion = 0;
   // Test-only observation of the original Promise, not a state or readiness
   // override. A same-value refresh need not produce a new terminal paint.
-  TuiController.prototype.select = function (...args) {
-    const pending = originalSelect.apply(this, args);
+  TuiController.prototype.refresh = function (...args) {
+    const requestedSessionId = this.state.sessionId;
+    const pending = originalRefresh.apply(this, args);
     void pending.then(
       () => {
         const state = this.state;
         log('selection-completions.jsonl', {
           completion: ++selectionCompletion,
-          requestedSessionId: args[0],
+          requestedSessionId,
           storeId: this.port.storeId,
           sessionId: state.sessionId,
           loading: state.loading,
@@ -120,7 +121,7 @@ if (!process.stdin.isTTY) {
       () => {
         log('selection-completions.jsonl', {
           completion: ++selectionCompletion,
-          requestedSessionId: args[0],
+          requestedSessionId,
           rejected: true,
         });
       },

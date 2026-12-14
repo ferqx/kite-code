@@ -80,11 +80,18 @@ void app.whenReady().then(async () => {
       const title = `Fixture Tab ${url.pathname.slice(5)}`;
       response.setHeader('content-type', 'text/html; charset=utf-8');
       response.end(`<!doctype html><title>${title}</title><h1>${title}</h1><input id="retained">`);
+    } else if (url.pathname === '/favicon.ico' || url.pathname === '/two.svg') {
+      const fill = url.pathname === '/favicon.ico' ? '#226644' : '#cc7733';
+      response.setHeader('content-type', 'image/svg+xml');
+      response.end(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="${fill}"/></svg>`,
+      );
     } else if (['/one', '/two', '/message-one', '/message-two'].includes(url.pathname)) {
       const title = url.pathname.endsWith('one') ? 'Page One' : 'Page Two';
+      const icon = url.pathname === '/two' ? '<link rel="icon" href="/two.svg">' : '';
       response.setHeader('content-type', 'text/html');
       response.end(
-        `<html><head><title>${title}</title></head><body><h1>${title}</h1><input id="retained" aria-label="Retained form"><a id="next" href="/two">Next</a><a id="file" href="file:///C:/private.txt">File</a><a id="popup" href="/two" target="_blank">Popup</a><a id="download" href="/download">Download</a><div style="height:1000px">Reading content</div><h2 id="reading">Retained reading position</h2><div style="height:1000px">More content</div></body></html>`,
+        `<html><head><title>${title}</title>${icon}</head><body><h1>${title}</h1><input id="retained" aria-label="Retained form"><a id="next" href="/two">Next</a><a id="file" href="file:///C:/private.txt">File</a><a id="popup" href="/two" target="_blank">Popup</a><a id="download" href="/download">Download</a><div style="height:1000px">Reading content</div><h2 id="reading">Retained reading position</h2><div style="height:1000px">More content</div></body></html>`,
       );
     } else if (
       url.pathname === '/engine-failure' &&

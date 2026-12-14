@@ -153,6 +153,8 @@ const explanations: Readonly<Record<string, string>> = {
     'A usable browser page binding could not be established. The page or its browser connection may be unavailable; no confirmed current page handle was returned.',
   browser_page_control_unknown:
     'The browser page control state is unknown. The page or browser connection may have ended or become unavailable.',
+  browser_page_dialog_pending:
+    'A web dialog has paused this tab. List its pending dialogs before reading the page. Only the type and current dialogRef are available. Use that reference only for a decision authorized by the user. Do not repeat the original input.',
   browser_page_dialog_cleanup_unknown:
     'The page may already have received the dialog decision, but closing the native dialog interface was not confirmed. Do not use the old dialog reference to act on a newer dialog.',
   browser_page_dialog_outcome_unknown:
@@ -193,6 +195,8 @@ const record = (value: Json | undefined): Record<string, Json> | undefined =>
 const known = (value: Json | undefined): string | undefined =>
   typeof value === 'string' && Object.hasOwn(explanations, value) ? value : undefined;
 const structuredExplanations: Readonly<Record<string, string>> = {
+  browser_page_dialog_pending:
+    'A web dialog has paused this tab. If browser_dialog is available, use action "list" before reading the page. Only the type and current dialogRef are available. Use that reference only for a decision authorized by the user. Do not repeat the original input.',
   browser_page_selection_required:
     'No page is selected in the current task. If browser_tabs is available, list the tabs and select the intended tab by its current tab_id before reading or capturing it. Otherwise report that the tab cannot be selected.',
   browser_tab_stale:

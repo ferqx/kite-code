@@ -3,13 +3,16 @@ import type { IpcMainEvent, IpcMainInvokeEvent, WebContentsView } from 'electron
 import { type NativeReply, nativeEventChannel } from '../src/native-bridge';
 import { isNativeMarketRepositoryUrl } from '../src/native-market-repository-url';
 import {
+  isNativePluginDialog,
   isNativeSettingsIntent,
   isNativeSettingsRelease,
   isNativeSettingsReply,
   isNativeSettingsRequest,
   isNativeSettingsState,
+  isProfilePluginRequest,
   matchesNativeSettingsPluginSession,
   type NativeSettingsAction,
+  type NativeSettingsPluginSession,
   type NativeSettingsRequest,
   type NativeSettingsState,
   nativeSettingsActionChannel,
@@ -56,7 +59,14 @@ export function createNativeSettingsHost(options: {
   const action = (value: NativeSettingsAction) => {
     if (!root.isDestroyed()) root.send(nativeSettingsActionChannel, value);
   };
-  const finish = (type: 'retired' | 'unavailable' | 'browse-plugins' = 'retired') => {
+  const pluginDialog = (value: NativeSettingsState) =>
+    isNativePluginDialog(value.pluginRoute?.target);
+  const presentation = (value: NativeSettingsState) =>
+    pluginDialog(value) ? value : { ...value, theme: options.theme() };
+  const finish = (
+    type: 'retired' | 'unavailable' = 'retired',
+    usePlugin?: NativeSettingsPluginSession,
+  ) => {
     if (!state) return;
     const { instanceId } = state;
     state = null;
@@ -66,7 +76,7 @@ export function createNativeSettingsHost(options: {
     progressIds.clear();
     surface.setActive(false);
     send();
-    action({ instanceId, type });
+    action(usePlugin ? { instanceId, type: 'use-plugin', scope: usePlugin } : { instanceId, type });
   };
   const surface = createNativeModalSurface({
     ...options,
@@ -99,7 +109,7 @@ export function createNativeSettingsHost(options: {
         finish();
         return;
       }
-      state = { ...value, theme: options.theme() };
+      state = presentation(value);
       send();
       return;
     }
@@ -109,9 +119,10 @@ export function createNativeSettingsHost(options: {
       return;
     }
     options.onOpen?.();
-    state = { ...value, theme: options.theme() };
+    state = presentation(value);
     // Reserve input before the overlay's first frame. Do not resize or hide underlying views.
-    surface.setActive(true);
+    // Plugin triggers live in Root even when a browser view had native focus.
+    surface.setActive(true, pluginDialog(value));
     void surface
       .prepare()
       .then(() => {
@@ -165,13 +176,17 @@ export function createNativeSettingsHost(options: {
     )
       return;
     if (
-      intent.type === 'return-to-plugin-session' &&
+      (intent.type === 'return-to-plugin-session' || intent.type === 'use-plugin') &&
       !matchesNativeSettingsPluginSession(intent.scope, state)
     )
       return;
-    if (intent.type === 'browse-plugins') {
-      // Release the native input reservation before the catalogue takes focus.
-      finish('browse-plugins');
+    if (intent.type === 'use-plugin') {
+      if (state.pluginRoute?.target.kind === 'connect') finish('retired', intent.scope);
+      return;
+    }
+    if (intent.type === 'close' && pluginDialog(state)) {
+      // Release Root's inert flag before its renderer tries to focus the original input.
+      finish();
       return;
     }
     if (intent.type === 'close') closing = true;
@@ -185,6 +200,7 @@ export function createNativeSettingsHost(options: {
       (!('sessionId' in request) || request.sessionId !== current.pluginMcpSessionId)
     )
       return false;
+    if (isProfilePluginRequest(request)) return true;
     if (request.method.startsWith('settings.plugins.'))
       return 'workspaceId' in request
         ? request.workspaceId === current.workspaceId

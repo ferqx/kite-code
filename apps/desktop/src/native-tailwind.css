@@ -905,20 +905,20 @@ html[data-native-window][data-platform="macos"]
 
 html[data-native-window][data-platform="macos"]
   .kite-client
-  .client-main-panel:has(> .scheduled-tasks-page)
+  .client-main-panel:has(> :is(.scheduled-tasks-page, .plugins-page))
   > .session-header {
   box-shadow: none;
 }
 
 html[data-native-window][data-platform="macos"]
   .kite-client
-  :is(.output-library-page, .plugins-page) {
+  :is(.output-library-page, .plugins-page:not(.session-header ~ *)) {
   padding-block-start: var(--native-macos-header-height);
 }
 
 html[data-native-window][data-platform="macos"]
   .kite-client
-  :is(.new-conversation-page, .output-library-page, .plugins-page) {
+  :is(.new-conversation-page, .output-library-page, .plugins-page:not(.session-header ~ *)) {
   position: relative;
   &::before {
     position: absolute;
@@ -1387,24 +1387,6 @@ html[data-native-window][data-platform="macos"]
   overflow: hidden;
   container: native-browser / inline-size;
 }
-.native-browser-annotations {
-  position: absolute;
-  inset: 0;
-  z-index: 20;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  min-width: 0;
-  background: var(--background);
-  border-top: 1px solid var(--border);
-}
-.native-browser-annotations[hidden] {
-  display: none;
-}
-.native-browser-annotations > .agent-browser-panel {
-  flex: 1;
-  height: auto;
-}
 .native-browser-toolbar {
   display: grid;
   grid-template-columns: 28px 28px 28px minmax(0, 1fr) max-content;
@@ -1426,25 +1408,12 @@ html[data-native-window][data-platform="macos"]
   min-height: 30px;
   padding: 5px;
 }
-.native-browser-tools,
-.native-browser-annotation-tools {
+.native-browser-tools {
   display: flex;
   align-items: center;
   gap: 3px;
   min-width: 0;
   flex: none;
-  white-space: nowrap;
-}
-.native-browser-annotation-tools[hidden] {
-  display: none;
-}
-.kite-client .native-browser-control-trigger {
-  width: 56px;
-  min-width: 56px;
-  max-width: 56px;
-  height: 30px;
-  padding-inline: 6px;
-  overflow: hidden;
   white-space: nowrap;
 }
 .native-browser-tools-popover,

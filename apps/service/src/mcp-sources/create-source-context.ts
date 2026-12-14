@@ -25,6 +25,7 @@ import type { PluginConnectionCheck } from '../agent-plugin-store';
 import type { McpOAuthTarget } from '../mcp-oauth-actions';
 import { openMcpOAuthBrowser } from '../mcp-oauth-browser';
 import { createMcpOAuthSession, McpOAuthSessionError } from '../mcp-oauth-session';
+import { pluginOAuthScope } from '../plugin-accounts';
 import {
   createRegistryMcpCredentials,
   type RegistryMcpCredentialPort,
@@ -392,24 +393,32 @@ export function createSourceContext(options: McpSourceConfigurationOptions) {
       },
     );
   };
-  function connectionCheck(
-    source: ReturnType<typeof workspaceScope>,
-    entry: SourceEntry,
-    registryMaterialRevision?: string,
-  ) {
+  function connectionCheck(source: ReturnType<typeof workspaceScope>, entry: SourceEntry) {
     if (!entry.managedPlugin || !entry.binding || !options.pluginConnectionChecks) return;
     const { pluginId } = entry.managedPlugin;
-    const slot = hash([source.workspace.id, entry.server.id]);
-    const binding = hash(
-      registryMaterialRevision ? [entry.binding, registryMaterialRevision] : entry.binding,
-    );
+    const app = options.pluginAccountBinding?.(pluginId, entry.server.id);
+    if (
+      app &&
+      (app.sourceRevision !== entry.managedPlugin.revision || app.endpoint !== entry.transport?.url)
+    )
+      return;
+    // Only presentation evidence is shared. Each use still verifies the selected
+    // workspace source, and each transport still belongs to its opening execution.
+    const slot = app
+      ? hash(['bundled-app', source.sourceScope.storeId, entry.server.id])
+      : hash([source.workspace.id, entry.server.id]);
+    const binding = (revision?: string) =>
+      app
+        ? hash([app.installation, app.endpoint, revision ?? null])
+        : hash(revision ? [entry.binding, revision] : entry.binding);
     const checks = options.pluginConnectionChecks;
     return {
       slot,
-      read: () => checks.readConnectionCheck(pluginId, slot, binding),
-      record: (status: PluginConnectionCheck) => {
+      app: !!app,
+      read: (revision?: string) => checks.readConnectionCheck(pluginId, slot, binding(revision)),
+      record: (status: PluginConnectionCheck, revision?: string) => {
         try {
-          checks.recordConnectionCheck(pluginId, slot, binding, status);
+          checks.recordConnectionCheck(pluginId, slot, binding(revision), status);
         } catch {
           // Source authorization and execution must not depend on presentation evidence.
         }
@@ -418,6 +427,9 @@ export function createSourceContext(options: McpSourceConfigurationOptions) {
   }
   // The latest opening owns the result for a local slot; no unbounded attempt history.
   const openingChecks = new Map<string, symbol>();
+  // A rejected refresh of an installed app is not an HTTP 401. It must never
+  // confer login eligibility on an auto-detected source.
+  const rejectedAppGrants = new Map<string, string>();
   // Real 401 observations only. Cold resume reads the owned material and never opens a browser.
   const oauthChallenges = new Map<
     string,
@@ -443,7 +455,7 @@ export function createSourceContext(options: McpSourceConfigurationOptions) {
   ): McpOAuthTarget & {
     ownedScope: OwnedCredentialScope;
     provider(signal: AbortSignal): ReturnType<typeof createMcpOAuthProvider>;
-    credentialUsable(signal: AbortSignal): Promise<boolean>;
+    usableRevision(signal: AbortSignal): Promise<string | undefined>;
   } {
     const policy = oauthPolicy(entry),
       auth = object(entry.transport?.auth);
@@ -457,24 +469,41 @@ export function createSourceContext(options: McpSourceConfigurationOptions) {
     )
       throw new McpOAuthSessionError('mcp_credential_store_unavailable');
     const vault = selectedVault as McpOAuthVault;
+    const plugin = entry.managedPlugin;
+    const app = plugin && options.pluginAccountBinding?.(plugin.pluginId, entry.server.id);
+    if (
+      app &&
+      (app.sourceRevision !== plugin?.revision ||
+        app.endpoint !== entry.transport.url ||
+        app.header)
+    )
+      throw new McpOAuthSessionError('mcp_oauth_scope_changed');
     const ownedScope: OwnedCredentialScope = Object.freeze(
-      owner === 'user'
-        ? userMcpOAuthScope(profile.profileAccessKey, source.sourceScope.storeId, entry)
-        : {
-            namespace: 'mcp.oauth',
-            ownerDigest: hash({
-              domain: 'kite-mcp-oauth-owner-v1',
-              profile: profile.profileAccessKey,
-              originalStoreId: source.sourceScope.storeId,
-              workspaceId: source.workspace.id,
-              workspaceIdentity: source.identity,
-              source: entry.server.source,
-              serverId: entry.server.id,
-              rawEntryDigest: entry.server.rawEntryDigest,
-              transportDigest: entry.server.transportDigest,
-              authProfile: auth.profile ?? 'oauth',
-            }),
-          },
+      app && plugin
+        ? pluginOAuthScope(
+            profile.profileAccessKey,
+            source.sourceScope.storeId,
+            plugin.pluginId,
+            entry.server.id,
+            app,
+          )
+        : owner === 'user'
+          ? userMcpOAuthScope(profile.profileAccessKey, source.sourceScope.storeId, entry)
+          : {
+              namespace: 'mcp.oauth',
+              ownerDigest: hash({
+                domain: 'kite-mcp-oauth-owner-v1',
+                profile: profile.profileAccessKey,
+                originalStoreId: source.sourceScope.storeId,
+                workspaceId: source.workspace.id,
+                workspaceIdentity: source.identity,
+                source: entry.server.source,
+                serverId: entry.server.id,
+                rawEntryDigest: entry.server.rawEntryDigest,
+                transportDigest: entry.server.transportDigest,
+                authProfile: auth.profile ?? 'oauth',
+              }),
+            },
     );
     const assertFresh = (signal: AbortSignal) => {
       signal.throwIfAborted();
@@ -498,7 +527,11 @@ export function createSourceContext(options: McpSourceConfigurationOptions) {
         mcpCanonical(current.capture.readSet) !== mcpCanonical(readSet) ||
         !actual ||
         mcpCanonical(actual.binding) !== mcpCanonical(entry.binding) ||
-        oauthPolicy(actual) !== policy
+        oauthPolicy(actual) !== policy ||
+        (app &&
+          plugin &&
+          options.pluginAccountBinding?.(plugin.pluginId, entry.server.id)?.installation !==
+            app.installation)
       )
         throw new McpOAuthSessionError('mcp_oauth_scope_changed');
     };
@@ -529,7 +562,7 @@ export function createSourceContext(options: McpSourceConfigurationOptions) {
       assertFresh,
       async acquire(signal) {
         assertFresh(signal);
-        if (owner === 'user') {
+        if (owner === 'user' || app) {
           const release = await acquireUserMcpOAuth(ownedScope, signal);
           try {
             assertFresh(signal);
@@ -560,6 +593,15 @@ export function createSourceContext(options: McpSourceConfigurationOptions) {
           scope: ownedScope,
           serverUrl: String(entry.transport!.url),
           signal,
+          onRefreshRejected: app
+            ? (revision) => {
+                assertFresh(signal);
+                rejectedAppGrants.delete(ownedScope.ownerDigest);
+                if (rejectedAppGrants.size >= 512)
+                  rejectedAppGrants.delete(rejectedAppGrants.keys().next().value!);
+                rejectedAppGrants.set(ownedScope.ownerDigest, revision);
+              }
+            : undefined,
           assertFresh: () => assertFresh(signal),
           openBrowser: options.oauth?.openBrowser ?? openMcpOAuthBrowser,
           ...(Array.isArray(auth.scopes) && auth.scopes.length
@@ -581,14 +623,16 @@ export function createSourceContext(options: McpSourceConfigurationOptions) {
           ...(options.oauth?.now ? { now: options.oauth.now } : {}),
         });
       },
-      async credentialUsable(signal) {
+      async usableRevision(signal) {
         assertFresh(signal);
-        if ((await vault.statusOwned(ownedScope)) !== 'available') return false;
+        if ((await vault.statusOwned(ownedScope)) !== 'available') return;
         const current = provider(signal);
         try {
-          const usable = await current.hasUsableToken();
+          if (!(await current.hasUsableToken())) return;
+          const state = await current.getTokenState();
           assertFresh(signal);
-          return usable;
+          if (app && rejectedAppGrants.get(ownedScope.ownerDigest) === state.tokenRevision) return;
+          return state.tokenRevision ?? undefined;
         } finally {
           current.cancel();
         }
@@ -630,6 +674,7 @@ export function createSourceContext(options: McpSourceConfigurationOptions) {
     oauthTarget,
     broker,
     oauthChallenges,
+    rejectedAppGrants,
     assertLinuxAssets,
     registryEnvironment,
     replacements,

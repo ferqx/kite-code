@@ -452,7 +452,9 @@ test.each([
   [404, 'mcp_http_not_found'],
   [405, 'mcp_http_endpoint_unsupported'],
   [403, 'mcp_http_forbidden'],
+  [408, 'mcp_http_timeout'],
   [429, 'mcp_http_rate_limited'],
+  [504, 'mcp_http_timeout'],
   [503, 'mcp_http_server_error'],
 ] as const)('HTTP %s produces a safe specific failure and releases the failed connection', async (status, code) => {
   const f = await fixture();

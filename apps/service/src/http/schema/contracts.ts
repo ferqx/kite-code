@@ -1287,6 +1287,13 @@ export const schemas = {
     cancelWithParent: z.boolean().optional(),
     toolCallId: z.string().min(1).max(512).optional(),
     toolInput: json.optional(),
+    mcpDisplay: z
+      .object({
+        server: z.string().max(128),
+        tool: z.string().max(1024),
+        appId: z.string().max(160).optional(),
+      })
+      .optional(),
     sessionId: id,
     runId: id.nullable(),
     kind: z.enum(['model', 'tool', 'job']),

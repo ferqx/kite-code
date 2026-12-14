@@ -331,7 +331,7 @@
     margin-block: 0;
   }
 
-  & > * + :is(.agent-turn-body, .conversation-trace, .conversation-turn-notice) {
+  & > * + :is(.agent-turn-body, .conversation-trace, .browser-task, .conversation-turn-notice) {
     margin-block-start: var(--conversation-block-gap);
   }
 }
@@ -1274,4 +1274,197 @@
 }
 .kite-client .tool-activity-aggregate .tool-diff-scroll {
   max-height: calc(var(--tool-aggregate-max-height) - 64px);
+}
+
+.kite-client .browser-task {
+  width: min(100%, 320px);
+  min-width: 0;
+}
+.kite-client .browser-task-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted-foreground);
+  font-size: var(--conversation-text-size);
+  line-height: var(--conversation-line-height);
+}
+.kite-client .browser-task-icon {
+  width: var(--ui-icon-size, 14px);
+  height: var(--ui-icon-size, 14px);
+}
+.kite-client .browser-task-card {
+  display: flex;
+  box-sizing: border-box;
+  margin-block-start: var(--conversation-block-gap);
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 12px 8px 8px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  overflow: hidden;
+  text-align: start;
+  background: var(--control-hover);
+  color: var(--foreground);
+  container-type: inline-size;
+}
+.kite-client .browser-task-card:hover:not(:disabled) {
+  background: var(--control-selected);
+}
+.kite-client .browser-task-card:focus-visible {
+  outline: 2px solid var(--ring, var(--foreground));
+  outline-offset: 2px;
+}
+.kite-client .browser-task-details {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.kite-client .browser-task-bar,
+.kite-client .browser-task-surface {
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+  min-width: 0;
+}
+.kite-client .browser-task-bar {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 16px;
+  gap: 6px;
+}
+.kite-client .browser-task-surface {
+  gap: 5px;
+  margin-inline-end: auto;
+}
+.kite-client .browser-task-screen {
+  position: relative;
+  /* Leave room for the browser label, expand icon and column gap. */
+  flex: 0 0 clamp(42%, 100% - 114px, 160px);
+  aspect-ratio: 16 / 9;
+  min-width: 0;
+  border-radius: 7px;
+  overflow: hidden;
+}
+.kite-client .browser-task-viewport {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  inset: 0;
+  container-type: size;
+  overflow: hidden;
+  background: var(--background);
+  color: var(--muted-foreground);
+  pointer-events: none;
+  isolation: isolate;
+}
+/* The pointer is relative to the actual image, excluding any letterboxing. */
+.kite-client .browser-task-frame {
+  position: relative;
+}
+.kite-client .browser-task-viewport img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100cqw;
+  max-height: 100cqh;
+}
+.kite-client .browser-task-pointer {
+  position: absolute;
+  display: flex;
+  transform-origin: top left;
+  transform: scale(0.8);
+  color: #007aff;
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 55%)) drop-shadow(0 2px 3px rgb(0 0 0 / 32%));
+}
+.kite-client .browser-task-pointer-shape {
+  /* Align the arrow's tip at (1, 1) with the page action in every quadrant. */
+  transform: translate(-1px, -1px);
+}
+.kite-client .browser-task-pointer[data-phase="type"] .browser-task-pointer-shape {
+  transform: translate(-50%, -50%);
+  filter: drop-shadow(0 0 1px white);
+}
+.kite-client .browser-task-caption {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: var(--font-weight-medium);
+}
+.kite-client .browser-task-caption bdi {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.kite-client .browser-task-status {
+  line-height: 16px;
+  min-height: 1lh;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: normal;
+  color: var(--muted-foreground);
+}
+@container (width < 256px) {
+  .kite-client .browser-task-caption bdi {
+    display: block;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+}
+@container (width < 136px) {
+  .kite-client .browser-task-pointer {
+    transform: scale(0.6);
+  }
+}
+.kite-client .browser-task-card[data-live][data-state="running"] .browser-task-status {
+  color: var(--markdown-link-color);
+}
+.kite-client
+  .browser-task-card:is([data-state="failed"], [data-state="partial"], [data-state="unknown"])
+  .browser-task-status {
+  color: var(--attention-foreground);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .kite-client .browser-task-pointer {
+    transition:
+      left 160ms ease-out,
+      top 160ms ease-out;
+  }
+  .kite-client .browser-task-pointer[data-phase="press"]::before {
+    content: "";
+    position: absolute;
+    inset: -13px auto auto -13px;
+    width: 26px;
+    height: 26px;
+    border: 2px solid currentColor;
+    border-radius: 50%;
+    background: color-mix(in srgb, currentColor 20%, transparent);
+    animation: browser-task-press 380ms ease-out both;
+  }
+}
+@keyframes browser-task-press {
+  from {
+    transform: scale(0.3);
+  }
+  to {
+    transform: scale(1.3);
+    opacity: 0;
+  }
+}
+
+.kite-client .tool-mcp-result.shell-output {
+  min-width: 0;
+  margin-inline-end: 8px;
+}
+.kite-client .tool-mcp-result pre {
+  padding-block: 8px;
 }

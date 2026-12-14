@@ -11,6 +11,7 @@ import {
   browserUrl,
   sameObservationPage,
 } from './page-api';
+import { scriptObservation, scriptPageMetadata } from './script-observations';
 import type { BrowserObservationPage } from './types';
 
 const text = (maxLength: number) => ({ type: 'string', minLength: 1, maxLength });
@@ -151,6 +152,17 @@ export function structuredBrowserTools(
   }));
 }
 
+// A synchronous dialog pauses the page. A snapshot or next form field must
+// wait for an explicit decision, even if the input already has a receipt.
+export function openedDialog(reply: Json) {
+  return (
+    reply !== null &&
+    typeof reply === 'object' &&
+    !Array.isArray(reply) &&
+    reply.dialogOpened === true
+  );
+}
+
 type Element = { ref: string; backendRef: string; role: string; name: string };
 type Snapshot = {
   elements: Element[];
@@ -168,6 +180,8 @@ type Tab = {
   identity?: string;
   state?: string;
   observationRequired?: true;
+  waitingForUser?: true;
+  lastUserAction?: string;
   url: string;
   title: string;
 };
@@ -175,6 +189,13 @@ export type StructuredBrowserState = {
   prefix: string;
   next: number;
   active?: string;
+  verification?: { page: string; reason: string };
+  pendingChecks?: Map<string, string>;
+  unreadCandidates?: Set<string>;
+  expectedUrls?: Map<string, string>;
+  checkAfterInput?: boolean;
+  dialogPending?: boolean;
+  stoppedReason?: string;
   elements: Map<string, Element>;
   tabIds: Map<string, string>;
 };
@@ -187,6 +208,7 @@ export async function runStructuredBrowser(input: {
   id: BrowserStructuredToolId;
   input: Json;
   state: StructuredBrowserState;
+  scriptObservation?: boolean;
   call(method: string, args: Json): Promise<Json>;
 }): Promise<BrowserCodeResult> {
   const { id, state, call } = input;
@@ -232,6 +254,7 @@ export async function runStructuredBrowser(input: {
   const element = (target: Json) =>
     requireValue(state.elements.get(String(target)), 'browser_stale_element');
   const bind = async (tab: Tab) => {
+    if (tab.waitingForUser) throw Error('browser_waiting_for_user');
     if (state.active && state.active !== tab.id) await action('switchAway');
     state.active = tab.id;
     return fresh();
@@ -251,6 +274,8 @@ export async function runStructuredBrowser(input: {
               tab_id: tabId(tab),
               state: tab.state ?? 'active',
               ...(tab.observationRequired ? { observation_required: true } : {}),
+              ...(tab.waitingForUser ? { waitingForUser: true } : {}),
+              ...(tab.lastUserAction ? { lastUserAction: tab.lastUserAction } : {}),
               url: tab.url,
               title: tab.title,
             })),
@@ -286,6 +311,10 @@ export async function runStructuredBrowser(input: {
           url: browserUrl(item.url),
           expectedUrl: item.expect?.final_url ? browserUrl(item.expect.final_url) : undefined,
         }));
+        const metadata = (page: BrowserObservationPage) =>
+          input.scriptObservation
+            ? scriptPageMetadata(page)
+            : { final_url: page.url, title: page.title };
         const observationPage = async () =>
           (await action('observationPage')) as unknown as BrowserObservationPage;
         let previous: BrowserObservationPage | undefined;
@@ -319,7 +348,7 @@ export async function runStructuredBrowser(input: {
                 index,
                 status: 'not_run',
                 reason: 'observation_page_changed',
-                ...(changed ? { final_url: changed.url, title: changed.title } : {}),
+                ...(changed ? metadata(changed) : {}),
               });
               stopped = true;
               continue;
@@ -331,21 +360,29 @@ export async function runStructuredBrowser(input: {
           const after = snapshot ? await observationPage() : before;
           const samePage = sameObservationPage(before, after);
           const visibleText = item.expect?.visible_text;
-          const reason = !samePage
+          let reason = !samePage
             ? 'observation_page_changed'
             : item.expectedUrl && after.url !== item.expectedUrl
               ? 'unexpected_final_url'
-              : visibleText && !snapshot?.snapshot.includes(visibleText)
+              : !input.scriptObservation && visibleText && !snapshot?.snapshot.includes(visibleText)
                 ? snapshot?.truncated
                   ? 'observation_truncated'
                   : 'expected_text_missing'
                 : undefined;
           const observed: Record<string, Json> = {
             index,
-            final_url: after.url,
-            title: after.title,
+            ...metadata(after),
           };
-          if (samePage && snapshot && (item.observe !== 'screenshot' || reason)) {
+          if (input.scriptObservation && samePage && snapshot) {
+            reason = scriptObservation(
+              observed,
+              items.length,
+              snapshot,
+              visibleText,
+              item.observe === 'screenshot',
+              reason,
+            );
+          } else if (samePage && snapshot && (item.observe !== 'screenshot' || reason)) {
             const text = Buffer.from(
               snapshot.snapshot.replace(/\bref=e\d+(?=[,\]])/g, 'historical'),
             );
@@ -365,15 +402,15 @@ export async function runStructuredBrowser(input: {
             if ('changedPage' in image) {
               observations.push({
                 index,
-                final_url: image.changedPage.url,
-                title: image.changedPage.title,
+                ...metadata(image.changedPage),
                 status: 'stopped',
                 reason: 'observation_page_changed',
               });
               stopped = true;
               continue;
             }
-            observed.image_ref = image.imageRef;
+            if (input.scriptObservation) observed.imageRef = image.imageRef;
+            else observed.image_ref = image.imageRef;
           }
           observations.push({ ...observed, status: 'completed' });
           previous = after;
@@ -388,9 +425,11 @@ export async function runStructuredBrowser(input: {
       case 'type': {
         const selected = element(args.target!);
         state.elements.clear();
-        if (name === 'click') await action('click', selected.ref);
-        else await action('fill', selected.ref, args.text!);
-        result = await fresh();
+        const reply =
+          name === 'click'
+            ? await action('click', selected.ref)
+            : await action('fill', selected.ref, args.text!);
+        result = openedDialog(reply) ? { dialogOpened: true } : await fresh();
         break;
       }
       case 'fill_form': {
@@ -423,11 +462,18 @@ export async function runStructuredBrowser(input: {
               entry.name === field.selected.name,
           );
           if (!current || latest.url !== origin) throw Error('browser_stale_element');
-          if (field.type === 'combobox') await action('select', current.ref, [field.value!]);
-          else if (field.type === 'radio' || field.type === 'checkbox')
-            await action(field.value === 'true' ? 'check' : 'uncheck', current.ref);
-          else
-            await action(field.type === 'slider' ? 'setvalue' : 'fill', current.ref, field.value!);
+          const reply =
+            field.type === 'combobox'
+              ? await action('select', current.ref, [field.value!])
+              : field.type === 'radio' || field.type === 'checkbox'
+                ? await action(field.value === 'true' ? 'check' : 'uncheck', current.ref)
+                : await action(
+                    field.type === 'slider' ? 'setvalue' : 'fill',
+                    current.ref,
+                    field.value!,
+                  );
+          if (openedDialog(reply))
+            return { value: { dialogOpened: true, completed_fields: completed }, output: '' };
           completed.push(String(field.name));
           latest = await capture();
         }
@@ -439,8 +485,9 @@ export async function runStructuredBrowser(input: {
         break;
       case 'press':
         state.elements.clear();
-        await action('press', args.key!);
-        result = await fresh();
+        result = openedDialog(await action('press', args.key!))
+          ? { dialogOpened: true }
+          : await fresh();
         break;
       case 'wait':
         await action('wait', args.text!, args.timeout_ms ?? 5000);
@@ -457,16 +504,17 @@ export async function runStructuredBrowser(input: {
         await action(String(args.action));
         result = await fresh();
         break;
-      case 'pointer':
+      case 'pointer': {
         state.elements.clear();
-        await action('pointer', {
+        const receipt = await action('pointer', {
           imageRef: args.image_ref!,
           kind: args.action!,
           from: args.from!,
           ...(args.to ? { to: args.to } : {}),
         });
-        result = await fresh();
+        result = openedDialog(receipt) ? { dialogOpened: true } : await fresh();
         break;
+      }
       default:
         throw Error('browser_api_unavailable');
     }

@@ -8,6 +8,7 @@ import { act } from 'react';
 import { nativeDraftProof } from '../../../electron/caller-journal';
 import { NativeInputImages } from '../../../electron/input-images';
 import type { BrowserSavedAnnotation } from '../../../src/browser-annotation-content';
+import { BrowserAnnotationDrafts } from '../../../src/browser-annotation-drafts';
 import type {
   NativeCallerMetadata,
   NativeDraft,
@@ -15,8 +16,6 @@ import type {
   NativeResult,
   NativeState,
 } from '../../../src/native-bridge';
-import type { NativeBrowserBridge, NativeBrowserState } from '../../../src/native-browser-bridge';
-import { browserFixture } from '../../agent-browser.fixture';
 import { annotationFixture } from '../../browser-annotation.fixture';
 import { promptValue, setPromptText } from '../../native-page-dom.fixture';
 import { deferred, fixture, until } from './fixture';
@@ -753,16 +752,13 @@ export function registerObservationTests() {
     }
   });
 
-  test('actual Native page keeps prompt separate, saves annotation metadata, scopes cards across sessions and seals one unknown send', async () => {
-    const browser = browserFixture();
-    browser.scope = {
-      generation: 1,
-      viewSelection: 1,
-      historyEpoch: 0,
-      storeId: 'store',
-      workspaceId: 'w',
-      sessionId: 'a',
-      contextSelectionId: 'context-a',
+  test('an existing window annotation stays separate from prompt text, scoped across sessions and sealed on unknown send', async () => {
+    // Seed a pre-existing in-memory draft without reintroducing the retired browser picker.
+    const restore = BrowserAnnotationDrafts.prototype.restore;
+    let owner: BrowserAnnotationDrafts | undefined;
+    BrowserAnnotationDrafts.prototype.restore = function (key, saved) {
+      restore.call(this, key, saved);
+      if (key === JSON.stringify(['store', 'a'])) owner = this;
     };
     const images = new NativeInputImages();
     const drafts = new Map<
@@ -779,7 +775,6 @@ export function registerObservationTests() {
     ]);
     const submitted: Extract<NativeRequest, { method: 'submit' }>[] = [];
     const f = fixture((request) => {
-      if (request.method.startsWith('extensions.')) return browser.bridge.request(request);
       if (request.method === 'input.images.begin') {
         images.begin(request);
         return null;
@@ -836,63 +831,15 @@ export function registerObservationTests() {
       }
       return undefined;
     }, true);
-    const page: NativeBrowserState = {
-      id: 'ordinary-a',
-      title: 'Example page',
-      url: 'https://example.test/',
-      loading: false,
-      canGoBack: false,
-      canGoForward: false,
-      control: {
-        phase: 'agent',
-        sessionId: 'a',
-        incarnation: 'page-a',
-        browserId: 'browser',
-        navigation: 0,
-      },
-    };
-    Object.assign(f.dom.window.kiteNative!, {
-      async restoreBrowser(scope) {
-        return { scope: { ...scope }, page: scope.sessionId === 'a' ? page : null };
-      },
-      async browserRequest(request) {
-        return request.action === 'state' ? page : null;
-      },
-      watchBrowser() {
-        return () => {};
-      },
-    } satisfies NativeBrowserBridge);
     try {
       await f.render();
       await f.click('Original A');
       await f.chooseModel();
-      await f.click('浏览面板');
-      await until(() => !!f.dom.window.document.querySelector('[aria-label="指向注释"]'));
-      await f.click('指向注释');
-      await until(() => !!f.dom.window.document.querySelector('.agent-browser-frame img'));
-      const image = f.dom.window.document.querySelector<HTMLImageElement>(
-        '.agent-browser-frame img',
-      )!;
-      image.getBoundingClientRect = () => new f.dom.window.DOMRect(0, 0, 400, 300);
-      await act(async () => image.dispatchEvent(new f.dom.window.Event('load')));
-      await until(() => !!f.dom.window.document.querySelector('.agent-browser-frame.is-pointing'));
-      await act(async () =>
-        f.dom.window.document
-          .querySelector('.agent-browser-frame')!
-          .dispatchEvent(
-            new f.dom.window.MouseEvent('click', { bubbles: true, clientX: 100, clientY: 70 }),
-          ),
-      );
-      const note =
-        f.dom.window.document.querySelector<HTMLTextAreaElement>('[aria-label="注释说明"]')!;
+      await until(() => !!owner);
+      const { input } = annotationFixture();
       await act(async () => {
-        Object.getOwnPropertyDescriptor(
-          f.dom.window.HTMLTextAreaElement.prototype,
-          'value',
-        )!.set!.call(note, '关注按钮的具体说明');
-        note.dispatchEvent(new f.dom.window.Event('input', { bubbles: true }));
+        owner!.add(JSON.stringify(['store', 'a']), input);
       });
-      await f.click('加入提示词');
       await until(() => !!drafts.get('a')?.browserAnnotations?.length);
       expect(
         promptValue(
@@ -902,7 +849,7 @@ export function registerObservationTests() {
       expect(f.dom.window.document.querySelector('.browser-note-context')?.textContent).toContain(
         '1 条网页注释',
       );
-      expect(JSON.stringify(drafts.get('a'))).not.toContain('/9j/2Q==');
+      expect(JSON.stringify(drafts.get('a'))).not.toContain(input.frame.data);
       const prepares = f.calls.filter((request) => request.method === 'input.images.begin').length;
       await f.click('编辑');
       const editor =
@@ -961,11 +908,12 @@ export function registerObservationTests() {
       expect(send.disabled).toBe(true);
       send.click();
       expect(submitted).toHaveLength(2);
-      expect(browser.submitted).toHaveLength(0); // Pointer never pauses or clicks the webpage.
+      expect(f.calls.some((request) => request.method === 'extensions.invoke')).toBe(false);
       expect(f.dom.window.document.querySelector('.browser-note-context')?.textContent).toContain(
         '编辑后注释全文',
       );
     } finally {
+      BrowserAnnotationDrafts.prototype.restore = restore;
       await f.close();
       images.close();
     }

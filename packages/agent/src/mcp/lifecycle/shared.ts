@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
+import type { Transport } from '@modelcontextprotocol/client';
 import type { McpSourceReadSet } from '../../config/mcp-sources';
 import type {
   Json,
@@ -194,6 +194,8 @@ export interface McpScopedSourceResolution {
   snapshotDigest?: string;
   /** Scoped source identity supplied by the trusted managed plugin resolver. */
   managedPublicationSource?: McpManagedPublicationSource;
+  /** Exact installed source selected by the host, independent of the opening session. */
+  managedSourceDigest?: string;
   transportPort: McpLifecycleTransportPort;
   /** Optional budget for an admitted STDIO opening, including its SDK handshake. */
   startupTimeoutMs?: number;

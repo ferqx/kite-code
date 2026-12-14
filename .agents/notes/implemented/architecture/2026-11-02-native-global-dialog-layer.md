@@ -38,7 +38,7 @@ Full 的有效确认继续交给原 Composer／权限控制器，新对话只修
 
 ## 与既有决定的关系
 
-本决定部分替代[固定 Renderer Note](2026-11-02-browser-fixed-renderer-layout.md)的通用弹层撤页方案。其 Root／Page 单一 owner、准确原页身份、受控输入屏障、首文档绘制准入、取消与页面保留继续适用。本 view 仅承载应用确认，未恢复旧浏览器 Chrome Renderer、工具栏副本或浏览器布局交接。
+本决定部分替代[固定 Renderer Note](2026-11-02-browser-fixed-renderer-layout.md)的通用弹层撤页方案。其 Root／Page 单一 owner、准确原页身份、[交还及状态未知期间的输入屏障](../feature/2026-12-12-background-browser-tabs.md)、首文档绘制准入、取消与页面保留继续适用。本 view 仅承载应用确认，未恢复旧浏览器 Chrome Renderer、工具栏副本或浏览器布局交接。
 
 ## Alternatives considered
 

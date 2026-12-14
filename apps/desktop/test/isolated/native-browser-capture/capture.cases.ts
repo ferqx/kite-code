@@ -317,13 +317,15 @@ export function registerCaptureTests() {
       }
     });
 
-  test('an exact accepted or dismissed dialog clears only its native UI after the CDP decision', async () => {
+  test('an exact accepted or dismissed controlled dialog never opens the native UI or answers twice', async () => {
     for (const accept of [true, false]) {
       const f = fixture();
       try {
         const decision = deferred<unknown>();
         const events: string[] = [];
-        f.contents.emit('-run-dialog');
+        f.contents.emit('-run-dialog', { dialogType: 'confirm' }, (accepted: boolean) =>
+          expect(accepted).toBe(false),
+        );
         f.contents.on('-cancel-dialogs', () => events.push('native-ui-cancelled'));
         f.contents.screenshot = async (params) => {
           expect(params).toEqual({ accept });
@@ -334,7 +336,8 @@ export function registerCaptureTests() {
         expect(events).toEqual(['cdp-decision']);
         decision.resolve({});
         expect(await handling).toEqual({});
-        expect(events).toEqual(['cdp-decision', 'native-ui-cancelled']);
+        expect(events).toEqual(['cdp-decision']);
+        expect(f.contents.nativeDialogs).toBe(0);
         expect(f.view.visible).toBe(false);
         expect(windowOwners.get(f.contents)).toBe(f.window);
       } finally {
@@ -360,7 +363,9 @@ export function registerCaptureTests() {
         const decision = deferred<unknown>();
         let decisions = 0,
           nativeCancellations = 0;
-        f.contents.emit('-run-dialog');
+        f.contents.emit('-run-dialog', { dialogType: 'confirm' }, (accepted: boolean) =>
+          expect(accepted).toBe(false),
+        );
         f.contents.on('-cancel-dialogs', () => ++nativeCancellations);
         f.contents.screenshot = async () => {
           ++decisions;
@@ -376,7 +381,10 @@ export function registerCaptureTests() {
           await f.page.detach();
           f.contents.attached = true;
         }
-        if (change === 'dialog') f.contents.emit('-run-dialog');
+        if (change === 'dialog')
+          f.contents.emit('-run-dialog', { dialogType: 'confirm' }, (accepted: boolean) =>
+            expect(accepted).toBe(false),
+          );
         if (change === 'owner') windowOwners.delete(f.contents);
         if (change === 'closed') f.contents.destroyed = true;
         decision.resolve({});
@@ -409,7 +417,7 @@ export function registerCaptureTests() {
     }
   });
 
-  test('dialog UI cleanup needs the original owner and a native cancellation listener', async () => {
+  test('only the original owner may decide a dialog, without a native cancellation listener', async () => {
     for (const owned of [true, false]) {
       const f = fixture();
       try {
@@ -418,10 +426,13 @@ export function registerCaptureTests() {
           ++decisions;
           return {};
         };
+        f.contents.emit('-run-dialog', { dialogType: 'confirm' }, () => {
+          throw Error('unexpected native response');
+        });
         if (!owned) windowOwners.delete(f.contents);
-        await expect(f.page.send('Page.handleJavaScriptDialog', { accept: true })).rejects.toThrow(
-          owned ? 'browser_page_dialog_cleanup_unknown' : 'browser_page_dialog_stale',
-        );
+        const decision = f.page.send('Page.handleJavaScriptDialog', { accept: true });
+        if (owned) await expect(decision).resolves.toEqual({});
+        else await expect(decision).rejects.toThrow('browser_page_dialog_stale');
         expect(decisions).toBe(owned ? 1 : 0);
       } finally {
         f.close();
@@ -441,6 +452,35 @@ export function registerCaptureTests() {
       const capture = await f.page.send('Page.captureScreenshot', { format: 'png' });
       expect(capture).toMatchObject({ data: expect.any(String) });
       expect(f.view.getVisible()).toBe(false);
+    } finally {
+      f.close();
+    }
+  });
+
+  test('a redundant hidden layout does not retire a background screenshot, but a real withdrawal still does', async () => {
+    const f = fixture();
+    try {
+      f.contents.readMetrics = async () => ({ ...metrics, ...f.view.getBounds() });
+      f.contents.screenshot = async () => ({
+        data: Buffer.from(
+          JSON.stringify({
+            width: f.view.getBounds().width * 2,
+            height: f.view.getBounds().height * 2,
+          }),
+        ).toString('base64'),
+      });
+      await f.page.send('Page.captureScreenshot', { format: 'png' });
+      const proof = f.page.captureMeta();
+      expect(proof).toMatchObject({ metadata: { captureId: expect.any(String) } });
+      expect(f.present(null)).toMatchObject({ ok: true });
+      expect(f.page.captureMeta()).toEqual(proof);
+      expect(f.present(null)).toMatchObject({ ok: true });
+      expect(f.page.captureMeta()).toEqual(proof);
+      await f.show({ x: 10, y: 20, width: 800, height: 600, radius: 8 });
+      await f.page.send('Page.captureScreenshot', { format: 'png' });
+      expect(f.page.captureMeta()).toMatchObject({ metadata: { captureId: expect.any(String) } });
+      expect(f.present(null)).toMatchObject({ ok: true });
+      expect(f.page.captureMeta()).toEqual({ metadata: null, navigation: 0 });
     } finally {
       f.close();
     }
@@ -473,7 +513,7 @@ export function registerCaptureTests() {
     }
   });
 
-  test('a resized viewport invalidates published proof while movement preserves it and shield loss still hides', async () => {
+  test('a resized viewport invalidates published proof while movement preserves it and an unresolved handoff still fails closed', async () => {
     const f = fixture();
     try {
       f.state.phase = 'acquiring';
@@ -487,6 +527,9 @@ export function registerCaptureTests() {
       await f.show({ x: 30, y: 40, width: 800, height: 601, radius: 8 });
       expect(f.page.captureMeta()).toEqual({ metadata: null, navigation: 0 });
       views.at(-1)!.webContents.destroyed = true;
+      f.window.emit('resize');
+      expect(f.view.getVisible()).toBe(true);
+      f.state.phase = 'unknown';
       f.window.emit('resize');
       expect(f.view.getVisible()).toBe(false);
       expect(views.at(-1)!.getVisible()).toBe(false);
@@ -989,8 +1032,8 @@ export function registerCaptureTests() {
         y: 60,
         details: ['Preserved manual reason', 'Preserved error detail'],
         items: [
-          { action: 'handoff', enabled: true },
-          { action: 'close', enabled: false },
+          { action: 'back', enabled: true },
+          { action: 'forward', enabled: false },
         ],
       };
       const original = f.view.getBounds(),
@@ -999,22 +1042,22 @@ export function registerCaptureTests() {
       expect(popupTemplate.map((row) => row.label).filter(Boolean)).toEqual([
         'Preserved manual reason',
         'Preserved error detail',
-        '暂停并接管',
-        '停止浏览器任务',
+        '后退',
+        '前进',
       ]);
       expect(f.view.getVisible()).toBe(true);
       expect(f.view.getBounds()).toEqual(original);
       expect(f.contents.captureCalls).toBe(captures);
-      popupTemplate.find((row) => row.label === '暂停并接管')!.click!(
+      popupTemplate.find((row) => row.label === '后退')!.click!(
         {} as Electron.MenuItem,
         f.window,
         {} as Electron.KeyboardEvent,
       );
       popupOptions!.callback!();
-      expect(await response).toBe('handoff');
+      expect(await response).toBe('back');
       const old = f.menu({ ...request, requestId: 'menu-old' });
       f.scope.viewSelection++;
-      popupTemplate.find((row) => row.label === '暂停并接管')!.click!(
+      popupTemplate.find((row) => row.label === '后退')!.click!(
         {} as Electron.MenuItem,
         f.window,
         {} as Electron.KeyboardEvent,
@@ -1049,7 +1092,7 @@ export function registerCaptureTests() {
         x: 850,
         y: 60,
         details: [],
-        items: [{ action: 'close', enabled: true }],
+        items: [{ action: 'forward', enabled: true }],
       };
       const response = f.menu(request);
       let settled = false;
@@ -1084,7 +1127,7 @@ export function registerCaptureTests() {
       expect(nextSettled).toBe(false);
       popupTemplate[0]!.click!({} as Electron.MenuItem, f.window, {} as Electron.KeyboardEvent);
       popupOptions!.callback!();
-      expect(await next).toBe('close');
+      expect(await next).toBe('forward');
       expect(f.view.getVisible()).toBe(true);
     } finally {
       popup.deferClose = false;
@@ -1107,7 +1150,7 @@ export function registerCaptureTests() {
         x: 850,
         y: 60,
         details: [],
-        items: [{ action: 'close', enabled: true }],
+        items: [{ action: 'forward', enabled: true }],
       };
       const input = (type: string, target = f.owner, key = 'Escape') => {
         let prevented = false;

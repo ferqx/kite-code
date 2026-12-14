@@ -112,6 +112,16 @@ try {
             );
             assert.ok(execution);
             if (entry.operation !== 'read') {
+              if (entry.operation === 'edit') {
+                const { turn } = await manager.detail(entry.changeId, 'historical-turn', 0, 'turn');
+                assert.ok(turn?.status === 'changed');
+                assert.equal(turn.added, 1);
+                assert.equal(turn.removed, 1);
+                assert.ok(turn.text.includes('-old 雪🙂'));
+                assert.ok(turn.text.includes('+edited 原🌿'));
+                assert.ok(!turn.text.includes('written α🙂'));
+                assert.ok(!turn.text.includes(input.currentContent));
+              }
               const saved = execution.result.details.fileChange;
               assert.equal(entry.preview, 'available');
               const detail = await manager.detail(entry.changeId, `detail-${entry.changeId}`);

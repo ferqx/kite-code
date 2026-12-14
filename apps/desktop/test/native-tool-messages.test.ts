@@ -5,6 +5,8 @@ import { decodeNativeRequest } from '../electron/native-ipc';
 import { nativeLiveShellInputFact, nativeToolMessageFact } from '../electron/tool-message-fact';
 import { NativeToolMessages } from '../electron/tool-messages';
 import { desktopToolMessage, desktopToolPresentation } from '../src/native-tool-messages';
+import { desktopTranscript } from '../src/native-transcript';
+import type { NativeToolMessageFact } from '../src/tool-messages-bridge';
 import { registerAgentsTests } from './native-tool-messages/agents.cases';
 import { registerContextTests } from './native-tool-messages/context.cases';
 import { registerFilesTests } from './native-tool-messages/files.cases';
@@ -13,6 +15,153 @@ import { fixture } from './native-tool-messages/fixture';
 registerAgentsTests();
 registerFilesTests();
 registerContextTests();
+
+test('only a verified page operation can restore a browser card from a settled local turn', () => {
+  const f = fixture();
+  f.add('browser', 'succeeded', 'run', 'browser.execute');
+  const message = f.messages.get('browser')!;
+  const execution = f.executions.get('execution-browser')!;
+  const operation = {
+    definitionId: 'browser.open',
+    commandId: 'command',
+    executionId: 'operation',
+    outcome: 'succeeded',
+  };
+  const factFor = (
+    operations: (typeof operation)[],
+    definitionId = 'browser.execute',
+    outcome: 'succeeded' | 'failed' = 'succeeded',
+    evidence: Record<string, unknown> = {},
+  ) =>
+    nativeToolMessageFact({
+      execution: {
+        ...execution,
+        definitionId,
+        status: outcome,
+        result: {
+          outcome,
+          content: message.content,
+          details: { operations, ...evidence },
+        } as Execution['result'],
+      },
+      message,
+      messages: f.messages.values(),
+      sessionId: 's',
+    })!;
+  const rowFor = (fact: NativeToolMessageFact, active = false, storeId = 'store') =>
+    desktopTranscript({
+      storeId,
+      sessionId: 's',
+      messages: [message],
+      tools: [fact],
+      runs: [
+        {
+          id: 'run',
+          sessionId: 's',
+          originStoreId: 'store',
+          status: active ? 'running' : 'completed',
+          isActive: active,
+          createdAt: 1,
+          finishedAt: active ? null : 2,
+          reason: null,
+        },
+      ],
+      traceTurns: true,
+    }).messages.find((item) => item.id === message.id);
+  const project = (fact: NativeToolMessageFact, active = false, storeId = 'store') =>
+    rowFor(fact, active, storeId)?.browserPageReceipt;
+  const fact = factFor([operation]);
+  const browserTask = {
+    id: crypto.randomUUID(),
+    pages: [crypto.randomUUID()],
+    phase: 'handoff' as const,
+  };
+  const close = { ...operation, definitionId: 'browser.close' };
+  const receipt = factFor([operation, close], 'browser.execute', 'succeeded', { browserTask });
+  expect(rowFor(receipt, true)?.browserTask).toEqual(browserTask);
+  expect(rowFor(receipt, false)?.browserTask).toEqual(browserTask);
+  const handoff = { ...browserTask, handoffPage: browserTask.pages[0]! };
+  for (const phase of ['finish', 'ended', 'handoff'] as const) {
+    const task = { ...browserTask, phase };
+    const confirmed = factFor([operation, close], 'browser.execute', 'failed', {
+      browserTask: task,
+      releaseConfirmed: true,
+    });
+    expect(rowFor(confirmed)?.browserTask).toEqual(task);
+    expect(
+      factFor([operation], 'browser.execute', 'failed', {
+        browserTask: task,
+        releaseConfirmed: true,
+      }).browserTask,
+    ).toBeUndefined();
+    expect(
+      factFor([operation, close], 'browser.execute', 'failed', {
+        browserTask: task,
+        value: { releaseConfirmed: true },
+      }).browserTask,
+    ).toBeUndefined();
+  }
+  expect(
+    factFor([operation, close], 'browser.execute', 'succeeded', { browserTask: handoff })
+      .browserTask,
+  ).toEqual(handoff);
+  expect(rowFor(receipt, false, 'other-store')?.browserTask).toBeUndefined();
+  expect(rowFor({ ...receipt, authorization: { dispatched: false } })?.browserTask).toBeUndefined();
+  for (const unsafe of [
+    factFor([operation], 'browser.execute', 'succeeded', { browserTask }),
+    factFor([operation, close], 'browser.execute', 'succeeded', {
+      browserTask: { ...handoff, handoffPage: crypto.randomUUID() },
+    }),
+    factFor([operation, close], 'browser.execute', 'succeeded', {
+      browserTask: { ...handoff, phase: 'finish' },
+    }),
+    factFor([close], 'browser.execute', 'succeeded', { value: { browserTask } }),
+    factFor([close], 'browser.structured.tabs', 'succeeded', { browserTask }),
+    factFor([close], 'browser.execute', 'failed', { browserTask }),
+    factFor([{ ...close, outcome: 'failed' }], 'browser.execute', 'succeeded', { browserTask }),
+    factFor([close], 'browser.execute', 'succeeded', {
+      browserTask: { ...browserTask, pages: ['https://example.test'] },
+    }),
+  ])
+    expect(unsafe.browserTask).toBeUndefined();
+  expect(project(fact)).toBe(true);
+  expect(project({ ...fact, authorization: { dispatched: false } })).toBeUndefined();
+  expect(project(fact, true)).toBeUndefined();
+  expect(project(fact, false, 'other-store')).toBeUndefined();
+  expect(project({ ...fact, executionId: 'other-execution' })).toBeUndefined();
+  expect(project(factFor([]))).toBeUndefined();
+  const listOnly = factFor([]);
+  expect(rowFor(listOnly, true)?.browserNoPage).toBe(true);
+  expect(rowFor(listOnly, false)?.browserNoPage).toBe(true);
+  expect(rowFor(listOnly, false, 'other-store')?.browserNoPage).toBeUndefined();
+  expect(rowFor(factFor([], 'browser.execute', 'failed'))?.browserNoPage).toBe(true);
+  expect(rowFor(factFor([operation], 'browser.execute', 'failed'))?.browserNoPage).toBeUndefined();
+  expect(rowFor(fact)?.browserNoPage).toBeUndefined();
+  expect(rowFor(receipt)?.browserNoPage).toBeUndefined();
+  expect(project(factFor([], 'browser.structured.tabs'))).toBeUndefined();
+  expect(project(factFor([{ ...operation, outcome: 'failed' }]))).toBeUndefined();
+  expect(project(factFor([{ ...operation, executionId: '' }]))).toBeUndefined();
+  expect(
+    project(factFor([{ ...operation, definitionId: 'browser.code_session' }])),
+  ).toBeUndefined();
+  expect(factFor([operation], 'files.read').browserPageReceipt).toBeUndefined();
+  const deferred = { ...factFor([]), deferredReceipt: true as const };
+  expect(project(deferred)).toBeUndefined();
+  expect(project({ ...deferred, definitionId: 'browser.structured.tabs' })).toBeUndefined();
+  expect(project({ ...deferred, definitionId: 'browser.structured.navigate' })).toBe(true);
+  expect(
+    project({ ...deferred, definitionId: 'browser.structured.navigate', definitionVersion: '2' }),
+  ).toBeUndefined();
+  expect(
+    project({ ...deferred, definitionId: 'browser.structured.navigate', status: 'failed' }),
+  ).toBeUndefined();
+  const partial = factFor(
+    [operation, { ...operation, definitionId: 'browser.click', outcome: 'failed' }],
+    'browser.execute',
+    'failed',
+  );
+  expect(project(partial)).toBe(true);
+});
 
 test('large Shell input belongs to the exact saved Tool even before Model history completes; visible conflicts remain disqualifying', async () => {
   const f = fixture();
@@ -297,7 +446,7 @@ test('MCP operation headers hide internal routing data without changing real ret
       definitionVersion: 'digest',
       label: 'MCP · Docs · snake_case',
     }).title,
-  ).toBe('调用 MCP 工具 · Docs');
+  ).toBe('调用 MCP 工具 · Docs · snake_case');
 });
 
 test('MCP connection hides the opaque target and reports only a verified completion and name', () => {

@@ -166,6 +166,69 @@ export function registerFilesTests() {
     ]);
   });
 
+  test('profile app execution names and icon come from the exact Run without a session catalogue', async () => {
+    const f = fixture(),
+      serverId = `mcp-${'a'.repeat(64)}`,
+      configDigest = 'd'.repeat(64),
+      version = 'e'.repeat(64);
+    const name = 'notion-search';
+    const definitionId =
+      'mcp.' +
+      serverId +
+      '.' +
+      createHash('sha256').update(JSON.stringify(name)).digest('hex').slice(0, 32);
+    f.add('app', 'succeeded', 'run', definitionId);
+    const execution = f.executions.get('execution-app')!;
+    execution.definitionVersion = version;
+    execution.toolCallId = 'repeated';
+    const tool = { name, version };
+    const snapshot = {
+      mcp: {
+        servers: [{ id: serverId, configDigest }],
+        sources: {
+          version: 1,
+          selection: { serverIds: [serverId] },
+          servers: [{ id: serverId, name: 'notion', configDigest }],
+        },
+        toolLabels: [{ serverId, configDigest, appId: 'kite-apps:notion', tools: [tool] }],
+      },
+    };
+    f.client.getRun = async () =>
+      ({
+        id: 'run',
+        originStoreId: 'store',
+        sessionId: 's',
+        configuration: { snapshot },
+      }) as unknown as Run;
+    let queries = 0;
+    f.client.queryExtension = async () => {
+      queries++;
+      throw Error('no session catalogue');
+    };
+    try {
+      const identity = { label: 'MCP · notion · notion-search', mcpAppId: 'kite-apps:notion' };
+      expect((await f.list(['app'])).entries[0]).toMatchObject(identity);
+      const live = await f.manager.list({
+        method: 'toolMessages.list',
+        generation: 1,
+        viewSelection: 2,
+        historyEpoch: 0,
+        readId: 'app-live',
+        messageIds: [],
+        executionIds: [execution.id],
+      });
+      expect(live.entries[0]).toMatchObject(identity);
+      expect(queries).toBe(0);
+      tool.name = 'wrong';
+      expect((await f.list(['app'])).entries[0]?.label).toBeUndefined();
+      tool.name = name;
+      tool.version = 'wrong';
+      expect((await f.list(['app'])).entries[0]?.mcpAppId).toBeUndefined();
+    } finally {
+      f.manager.release();
+    }
+  });
+
   test('Native MCP names come only from exact saved metadata; failed metadata never withdraws an original tool outcome', async () => {
     const f = fixture();
     const hash = 'a'.repeat(64),

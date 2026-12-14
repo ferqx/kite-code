@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { CallToolRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { InMemoryTransport } from '@modelcontextprotocol/client';
+import { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { ToolContext } from '../../../src/extensions';
 import { createMcpAdapter } from '../../../src/mcp';
@@ -14,8 +13,8 @@ async function fixture(output = false) {
   server.registerTool(
     'bounded',
     {
-      inputSchema: { text: output ? z.string() : z.string().regex(/^(a+)+$/) },
-      ...(output ? { outputSchema: { text: z.string().regex(/^(a+)+$/) } } : {}),
+      inputSchema: z.object({ text: output ? z.string() : z.string().regex(/^(a+)+$/) }),
+      ...(output ? { outputSchema: z.object({ text: z.string().regex(/^(a+)+$/) }) } : {}),
     },
     async () => {
       calls++;
@@ -26,7 +25,7 @@ async function fixture(output = false) {
     },
   );
   if (output)
-    server.server.setRequestHandler(CallToolRequestSchema, async () => {
+    server.server.setRequestHandler('tools/call', async () => {
       calls++;
       return {
         content: [{ type: 'text', text: 'owned response' }],
@@ -69,7 +68,11 @@ for (const length of [24, 26]) {
       const result = await f.tool.execute({ text: `${'a'.repeat(length)}!` }, context());
       expect(timer).toBe(true);
       await heartbeat;
-      expect(result).toEqual({ outcome: 'failed', content: 'mcp_arguments_invalid' });
+      expect(result).toEqual({
+        outcome: 'failed',
+        content: 'mcp_arguments_invalid',
+        details: { adapterAttempted: false },
+      });
       expect(f.calls()).toBe(0);
       expect((await f.tool.execute({ text: 'aaa' }, context())).outcome).toBe('succeeded');
       expect(f.calls()).toBe(1);
@@ -303,5 +306,72 @@ test('complete asynchronous schema validation cannot turn a rejected Promise int
     ).toBe(true);
   } finally {
     await validation.close();
+  }
+});
+
+test('schema-valid falsy structured output survives, while missing or invalid output stays unknown without replay', async () => {
+  const [client, peer] = InMemoryTransport.createLinkedPair();
+  const values = [false, 0, '', null, undefined, {}];
+  let calls = 0;
+  peer.onmessage = (message) => {
+    if (!('method' in message) || !('id' in message)) return;
+    let result: Record<string, unknown>;
+    if (message.method === 'initialize')
+      result = {
+        protocolVersion: '2025-11-25',
+        capabilities: { tools: {} },
+        serverInfo: { name: 'scalars', version: '1' },
+      };
+    else if (message.method === 'tools/list')
+      result = {
+        tools: [
+          {
+            name: 'scalar',
+            inputSchema: { type: 'object' },
+            outputSchema: {
+              anyOf: [
+                { type: 'boolean' },
+                { type: 'number' },
+                { type: 'string' },
+                { type: 'null' },
+              ],
+            },
+          },
+        ],
+      };
+    else if (message.method === 'tools/call') {
+      const value = values[calls++];
+      result = { content: [], ...(value === undefined ? {} : { structuredContent: value }) };
+    } else throw Error('unexpected_rpc');
+    void peer.send({ jsonrpc: '2.0', id: message.id!, result });
+  };
+  await peer.start();
+  const adapter = createMcpAdapter({
+    id: 'scalars',
+    transport: { type: 'http', url: 'http://unused.invalid/mcp' },
+    createTransport: async () => client,
+  });
+  const scope = adapter.scope('original');
+  try {
+    const [tool] = await scope.snapshotTools();
+    for (const [index, value] of values.entries()) {
+      const result = await tool!.execute({}, context());
+      expect(calls).toBe(index + 1);
+      if (index < 4) {
+        expect(result).toMatchObject({
+          outcome: 'succeeded',
+          details: { structuredContent: value },
+        });
+        expect(result.content).toContain(JSON.stringify({ structuredContent: value }).slice(1, -1));
+      } else
+        expect(result).toMatchObject({
+          outcome: 'outcome_unknown',
+          details: { code: 'mcp_output_invalid' },
+        });
+    }
+  } finally {
+    await scope.release();
+    await adapter.close();
+    await peer.close();
   }
 });

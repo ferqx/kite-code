@@ -7,12 +7,17 @@ import {
 import {
   discoverOAuthServerInfo,
   exchangeAuthorization,
+  type OAuthClientInformationMixed,
+  OAuthError,
+  OAuthErrorCode,
+  type OAuthServerInfo,
   refreshAuthorization,
   registerClient,
+  resolveClientMetadata,
   selectResourceURL,
   startAuthorization,
-} from '@modelcontextprotocol/sdk/client/auth.js';
-import type { OAuthClientInformationMixed } from '@modelcontextprotocol/sdk/shared/auth.js';
+  validateAuthorizationResponseIssuer,
+} from '@modelcontextprotocol/client';
 import { type FetchListener, listenFetch } from './fetch-listener';
 import type { McpOAuthLauncherObserver } from './mcp-oauth-browser';
 import {
@@ -20,12 +25,56 @@ import {
   type McpOAuthLauncherObservation,
 } from './mcp-oauth-launcher-evidence';
 import { createMcpOAuthNetwork, type McpOAuthNetworkOptions } from './mcp-oauth-network';
+import {
+  type PluginAuthorizationOutcome,
+  pluginAuthorizationPage,
+} from './plugin-authorization-page';
 
 export class McpOAuthSessionError extends McpCredentialError {
   constructor(code: string) {
     super(code);
     this.name = 'McpOAuthSessionError';
   }
+}
+
+/** An unusable grant, distinct from a failed network request or an unknown vault write. */
+export class McpOAuthGrantRejected extends McpOAuthSessionError {
+  constructor() {
+    super('mcp_oauth_reauth_required');
+  }
+}
+
+// The SDK validates the metadata issuer. Keep the host's stricter URL policy
+// and exact advertised spelling, including any explicit trailing slash.
+function checkIssuer(info: OAuthServerInfo, allowLoopbackForTests: boolean) {
+  const metadata = info.authorizationServerMetadata;
+  if (!metadata) return;
+  const { issuer } = metadata;
+  const selected = info.resourceMetadata?.authorization_servers?.[0];
+  const url = URL.canParse(issuer) ? new URL(issuer) : undefined;
+  if (
+    !url ||
+    (url.protocol !== 'https:' &&
+      !(allowLoopbackForTests && url.protocol === 'http:' && url.hostname === '127.0.0.1')) ||
+    url.username ||
+    url.password ||
+    /[?#\s\\]/u.test(issuer) ||
+    // SDK v2 keeps the key but coerces a malformed RFC 9207 flag to undefined.
+    (Object.hasOwn(metadata, 'authorization_response_iss_parameter_supported') &&
+      typeof metadata.authorization_response_iss_parameter_supported !== 'boolean') ||
+    (selected !== undefined && issuer !== selected)
+  )
+    throw new McpOAuthSessionError('mcp_oauth_discovery_failed');
+}
+
+function issuerOf(info: OAuthServerInfo) {
+  // Old vault records serialize authorizationServerUrl as a URL (adding a
+  // slash at the root). The original resource declaration retains its spelling.
+  return (
+    info.authorizationServerMetadata?.issuer ??
+    info.resourceMetadata?.authorization_servers?.[0] ??
+    info.authorizationServerUrl
+  );
 }
 
 export interface McpOAuthSessionOptions {
@@ -50,6 +99,11 @@ export interface McpOAuthSessionOptions {
   >;
   readonly callbackTimeoutMs?: number;
   readonly now?: () => number;
+  readonly onRefreshRejected?: (tokenRevision: string) => void;
+  readonly desktopLogin?: {
+    verify(): Promise<void>;
+    progress(stage: 'browser' | 'callback'): void;
+  };
   readonly onPhase?: (phase: 'authorizing' | 'refreshing') => Promise<void>;
 }
 
@@ -94,11 +148,10 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
         status === 'locked' ? 'mcp_credential_store_locked' : 'mcp_credential_store_unavailable',
       );
   };
-  const metadata = async (
+  const discover = async (
     provider: ReturnType<typeof makeProvider>,
     network: ReturnType<typeof createMcpOAuthNetwork>,
     fresh = assertFresh,
-    persist = true,
   ) => {
     fresh();
     const cached = await provider.discoveryState();
@@ -117,23 +170,30 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
           throw error;
         }
       },
+    }).catch(() => {
+      fresh();
+      return fail('mcp_oauth_discovery_failed');
     });
     if (fetchFailure) fail('mcp_oauth_discovery_failed');
     fresh();
+    checkIssuer(info, options.network?.allowLoopbackForTests === true);
+    const issuerChanged = cached !== undefined && issuerOf(cached) !== issuerOf(info);
     const resource = await selectResourceURL(
       new URL(options.serverUrl),
       provider,
       info.resourceMetadata,
-    );
+    ).catch(() => fail('mcp_oauth_discovery_failed'));
     fresh();
     const discoveryState = {
-      authorizationServerUrl: String(info.authorizationServerUrl),
-      resourceMetadata: info.resourceMetadata,
-      authorizationServerMetadata: info.authorizationServerMetadata,
+      ...info,
       ...(resourceMetadataUrl ? { resourceMetadataUrl } : {}),
     };
-    if (persist) await provider.saveDiscoveryState(discoveryState);
-    return { ...info, resource, discoveryState };
+    return {
+      ...info,
+      resource: resource && info.resourceMetadata ? info.resourceMetadata.resource : resource,
+      discoveryState,
+      issuerChanged,
+    };
   };
   const client = async (
     provider: ReturnType<typeof makeProvider>,
@@ -163,13 +223,19 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
     let listener: FetchListener | undefined;
     let browser: Promise<void> | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let accept!: (code: string) => void;
-    let reject!: (error: Error) => void;
+    const {
+      promise: callback,
+      resolve: accept,
+      reject,
+    } = Promise.withResolvers<{
+      code: string;
+      iss?: string;
+    }>();
     let claimed = false;
-    const callback = new Promise<string>((resolve, fail) => {
-      accept = resolve;
-      reject = fail;
-    });
+    let authorization: OAuthServerInfo | undefined;
+    const desktopResult =
+      options.desktopLogin && Promise.withResolvers<PluginAuthorizationOutcome>();
+    let outcome: PluginAuthorizationOutcome = 'failed';
     // Register immediately: opener/discovery failure must not leave a rejected callback unobserved.
     void callback.catch(() => {});
     const aborted = () => reject(new McpOAuthSessionError('mcp_oauth_cancelled'));
@@ -183,20 +249,23 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
       listener = await listenFetch({
         fetch(request) {
           const url = new URL(request.url);
+          const headers = {
+            'content-type': 'text/plain; charset=utf-8',
+            'cache-control': 'no-store',
+            'referrer-policy': 'no-referrer',
+          };
           const values = [...url.searchParams.keys()];
           const code = url.searchParams.get('code');
           const state = url.searchParams.get('state');
+          const iss = url.searchParams.get('iss') ?? undefined;
           const denied = url.searchParams.get('error') === 'access_denied';
-          const denialKeys = ['state', 'error', 'error_description'];
+          const denialKeys = ['state', 'iss', 'error', 'error_description'];
           const validDenial =
             denied &&
-            values.length >= 2 &&
-            values.length <= denialKeys.length &&
             values.every((key) => denialKeys.includes(key)) &&
             (url.searchParams.get('error_description')?.length ?? 0) <= 8192;
           const validCode =
-            values.length === 2 &&
-            values.includes('code') &&
+            values.every((key) => key === 'code' || key === 'state' || key === 'iss') &&
             code &&
             code.length <= 8192 &&
             ![...code].some((character) => {
@@ -205,6 +274,7 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
             });
           if (
             claimed ||
+            !authorization ||
             flowSignal.aborted ||
             request.method !== 'GET' ||
             request.headers.get('host') !== `127.0.0.1:${listener?.port}` ||
@@ -215,26 +285,49 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
             !state ||
             state.length > 256
           )
-            return new Response('Invalid authorization callback.', { status: 400 });
+            return new Response('Invalid authorization callback.', { status: 400, headers });
           try {
             if (!provider?.verifyState(state))
-              return new Response('Invalid authorization callback.', { status: 400 });
+              return new Response('Invalid authorization callback.', { status: 400, headers });
             flowFresh();
           } catch {
             reject(new McpOAuthSessionError('mcp_oauth_scope_changed'));
-            return new Response('Authorization is no longer available.', { status: 409 });
+            if (desktopResult) return pluginAuthorizationPage('stale');
+            return new Response('Authorization is no longer available.', { status: 409, headers });
           }
           claimed = true;
-          const headers = {
-            'content-type': 'text/plain; charset=utf-8',
-            'cache-control': 'no-store',
-          };
+          // Only a response carrying this login's state can end its wait. Check
+          // the decoded issuer before accepting a code or trusting a denial.
+          const metadata = authorization.authorizationServerMetadata;
+          try {
+            // With no metadata, the SDK has no baseline for an unsolicited iss.
+            if (!metadata && iss !== undefined) fail('mcp_oauth_issuer_mismatch');
+            validateAuthorizationResponseIssuer({
+              iss,
+              expectedIssuer: metadata?.issuer,
+              issParameterSupported:
+                metadata?.authorization_response_iss_parameter_supported === true,
+            });
+          } catch {
+            reject(new McpOAuthSessionError('mcp_oauth_issuer_mismatch'));
+            if (desktopResult) return pluginAuthorizationPage('mismatch');
+            return new Response('无法验证授权来源。请返回 Kite 重新授权。', {
+              status: 400,
+              headers,
+            });
+          }
           if (validDenial) {
             reject(new McpOAuthSessionError('mcp_oauth_cancelled'));
+            if (desktopResult) return pluginAuthorizationPage('cancelled');
             return new Response('Authorization cancelled. You may close this page.', { headers });
           }
           // validCode is the only other way through the grammar above.
-          accept(code!);
+          // The login deadline owns this wait, including a slow credential store.
+          if (desktopResult) listener?.noIdleTimeout(request);
+          accept({ code: code!, iss });
+          // Let the exchange proceed even if the opener is waiting for this
+          // response. Only confirm a plugin sign-in after the vault has saved it.
+          if (desktopResult) return desktopResult.promise.then(pluginAuthorizationPage);
           return new Response('Authorization received. You may close this page.', { headers });
         },
       });
@@ -244,34 +337,45 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
         flowFresh,
       );
       await options.onPhase?.('authorizing');
+      await options.desktopLogin?.verify();
+      flowFresh();
       // A cancelled explicit login must not publish newly discovered/registered material.
-      const discovered = await metadata(provider, network, flowFresh, false);
+      const discovered = await discover(provider, network, flowFresh);
+      const scope =
+        options.scopes?.join(' ') || discovered.resourceMetadata?.scopes_supported?.join(' ');
+      if (discovered.issuerChanged && options.clientId) fail('mcp_oauth_discovery_failed');
       let registeredClient: OAuthClientInformationMixed | undefined;
-      let information = await provider.clientInformation();
+      let information = discovered.issuerChanged ? undefined : await provider.clientInformation();
       flowFresh();
       if (!information) {
         // Only explicit login may register; the resume/refresh path never falls back to registration.
+        await options.desktopLogin?.verify();
+        flowFresh();
         information = await registerClient(discovered.authorizationServerUrl, {
           metadata: discovered.authorizationServerMetadata,
-          clientMetadata: provider.clientMetadata,
-          scope: options.scopes?.join(' '),
+          clientMetadata: resolveClientMetadata(provider),
+          scope,
           fetchFn: network.fetch,
+        }).catch(() => {
+          flowFresh();
+          return fail('mcp_oauth_registration_failed');
         });
         flowFresh();
         registeredClient = information;
       }
-      const authorization = await startAuthorization(discovered.authorizationServerUrl, {
-        metadata: discovered.authorizationServerMetadata,
-        clientInformation: information,
-        redirectUrl: provider.redirectUrl!,
-        scope:
-          options.scopes?.join(' ') || discovered.resourceMetadata?.scopes_supported?.join(' '),
-        state: provider.state(),
-        resource: discovered.resource,
-      });
+      const { authorizationUrl: url, codeVerifier } = await startAuthorization(
+        discovered.authorizationServerUrl,
+        {
+          metadata: discovered.authorizationServerMetadata,
+          clientInformation: information,
+          redirectUrl: provider.redirectUrl!,
+          scope,
+          state: provider.state(),
+          resource: discovered.resource,
+        },
+      );
       flowFresh();
-      await provider.saveCodeVerifier(authorization.codeVerifier);
-      const url = authorization.authorizationUrl;
+      await provider.saveCodeVerifier(codeVerifier);
       if (
         url.username ||
         url.password ||
@@ -286,6 +390,9 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
         fail('mcp_oauth_authorization_url_invalid');
       flowFresh();
       try {
+        await options.desktopLogin?.verify();
+        flowFresh();
+        authorization = discovered;
         browser = Promise.resolve().then(() =>
           options.openBrowser(new URL(url), flowSignal, (evidence) => {
             launcherEvidence = decodeMcpOAuthLauncherObservation(evidence, process.pid);
@@ -306,28 +413,50 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
         if (error instanceof McpOAuthSessionError) throw error;
         fail('mcp_oauth_browser_unavailable');
       }
-      const code = await callback;
+      options.desktopLogin?.progress('browser');
+      const { code, iss } = await callback;
+      flowFresh();
+      options.desktopLogin?.progress('callback');
+      await options.desktopLogin?.verify();
       flowFresh();
       const tokens = await exchangeAuthorization(discovered.authorizationServerUrl, {
         metadata: discovered.authorizationServerMetadata,
         clientInformation: information,
         authorizationCode: code,
+        iss,
         codeVerifier: await provider.codeVerifier(),
         redirectUri: provider.redirectUrl!,
         resource: discovered.resource,
         fetchFn: network.fetch,
+      }).catch((error: unknown) => {
+        if (!desktopResult || flowSignal.aborted || error instanceof McpOAuthSessionError)
+          throw error;
+        // An SDK error can include the provider's raw response. Keep it private.
+        return fail('mcp_oauth_token_exchange_failed');
       });
+      flowFresh();
+      await options.desktopLogin?.verify();
       flowFresh();
       await provider.saveTokens(tokens, {
         discoveryState: discovered.discoveryState,
         ...(registeredClient ? { clientInformation: registeredClient } : {}),
       });
+      outcome = 'saved';
     } catch (error) {
+      if (error instanceof McpOAuthError && error.code === 'mcp_oauth_publication_unknown')
+        outcome = 'unknown';
+      else if (signal.aborted) outcome = 'cancelled';
+      else if (desktopResult && local.signal.aborted) {
+        // Once the code is accepted the deadline can no longer reject callback.
+        outcome = 'timeout';
+        fail('mcp_oauth_timeout');
+      }
       if (error instanceof McpOAuthSessionError) throw error;
       if (error instanceof McpOAuthError) throw new McpOAuthSessionError(error.code);
       if (flowSignal.aborted) await callback;
       fail(signal.aborted ? 'mcp_oauth_cancelled' : 'mcp_oauth_login_failed');
     } finally {
+      desktopResult?.resolve(outcome);
       if (timer) clearTimeout(timer);
       flowSignal.removeEventListener('abort', aborted);
       local.abort();
@@ -367,9 +496,10 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
     try {
       const tokens = await provider.tokens();
       assertFresh();
-      if (!tokens?.refresh_token) return fail('mcp_oauth_reauth_required');
+      if (!tokens?.refresh_token) throw new McpOAuthGrantRejected();
       await options.onPhase?.('refreshing');
-      const discovered = await metadata(provider, network);
+      const discovered = await discover(provider, network);
+      if (discovered.issuerChanged) throw new McpOAuthGrantRejected();
       const next = await refreshAuthorization(discovered.authorizationServerUrl, {
         metadata: discovered.authorizationServerMetadata,
         clientInformation: await client(provider),
@@ -378,10 +508,16 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
         fetchFn: network.fetch,
       });
       assertFresh();
-      await provider.saveTokens(next);
+      await provider.saveTokens(next, { discoveryState: discovered.discoveryState });
     } catch (error) {
       if (error instanceof McpOAuthSessionError) throw error;
       if (error instanceof McpOAuthError) throw new McpOAuthSessionError(error.code);
+      if (
+        !signal.aborted &&
+        error instanceof OAuthError &&
+        error.code === OAuthErrorCode.InvalidGrant
+      )
+        throw new McpOAuthGrantRejected();
       fail(signal.aborted ? 'mcp_oauth_cancelled' : 'mcp_oauth_reauth_required');
     } finally {
       provider.cancel();
@@ -400,7 +536,15 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
       const state = await provider.getTokenState();
       assertFresh();
       if (!state.present) return null;
-      if (state.expiresAt !== null && state.expiresAt <= now() + 5000) await refresh();
+      if (state.expiresAt !== null && state.expiresAt <= now() + 5000) {
+        try {
+          await refresh();
+        } catch (error) {
+          if (error instanceof McpOAuthGrantRejected && state.tokenRevision)
+            options.onRefreshRejected?.(state.tokenRevision);
+          throw error;
+        }
+      }
       const current = await provider.getTokenState();
       const tokens = await provider.tokens();
       assertFresh();
@@ -432,11 +576,12 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
     let localRemovalStarted = false;
     try {
       const tokens = await provider.tokens();
+      const discovered = await discover(provider, network);
+      if (discovered.issuerChanged) fail('mcp_oauth_reauth_required');
       const information = await client(provider);
-      const discovered = await metadata(provider, network);
-      const endpoint = (
-        discovered.authorizationServerMetadata as unknown as Record<string, unknown>
-      )?.revocation_endpoint;
+      const metadata = discovered.authorizationServerMetadata;
+      const endpoint =
+        metadata && 'revocation_endpoint' in metadata ? metadata.revocation_endpoint : undefined;
       if (typeof endpoint !== 'string') return 'not_supported';
       if (!tokens) return fail('mcp_oauth_reauth_required');
       const body = new URLSearchParams({

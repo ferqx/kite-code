@@ -16,6 +16,10 @@ Service 可为单个受管插件 Skill 绑定准确包根和文件清单读取�
 
 [内置知识源](builtin.ts)把产品全局 `computer-use` 的正文与 Browser API 资源作为不可变代码资产发布，版本和资源 ID 继续绑定准确正文及资源 SHA；不读取项目目录、不扫描 home，也不写用户 Skill 配置。它只提供知识，不启动浏览器、解释器或新的 Agent Loop。[Service 同源目录](../../../../apps/service/README.md#同源-skill-知识目录)始终列出其安装元数据；不同 Workspace 和无 Workspace 的用户目录共享同一内置身份。实际加载仍要求当前已选且可用的 `browser.execute`，未选、禁用或缺执行器时准确 `skill_capability_missing`。宿主允许集与本次调用者能力继续相交，加载正文或资源不能扩大执行权限；全局内置事实与每个 Run 的可用能力、知识选择及冻结版本分别保存。
 
+[单工具测试构建](../../../../apps/desktop/docs/browser.md#单工具脚本实机验证)为同一 `computer-use` 目录项选择[脚本版知识](browser-script.ts)。该内容只在已授权的知识读取中提供。技能的目录描述、名称、发现条件和所需能力保持不变，正文和资源的摘要按实际内容分别计算。脚本版用完整示例说明怎样先提取可公开的回执，按用户指定的顺序核实多页结果，区分等待人工处理、完成任务和中止。遇到失效引用或脚本异常，须先检查是否已经交还，只在仍获授权时重选唯一原页，不能重放已确认或不确定的操作。普通装配继续读取原内置文件。见[两套正文及能力校验测试](../../test/isolated/skills/builtin-computer-use.test.ts)。
+
+脚本版要求按用户指定的页面、标签和顺序提取公开证据。先完成前置步骤，再进入可能需要人工验证的页面。脚本间不依赖局部变量，交还后不沿用旧标签 ID。宿主确认 `waiting_for_user` 时用已有证据答复，无关引导不触发重新接手。收到继续请求后，在同一脚本中列出、唯一匹配、按当前 ID 选中并重新观察原页。失败时结合已执行的动作决定能否继续，禁止重放整批。选择重定向的原标签时区分上次地址与预期回跳地址，各个页面按用途分别匹配。跨页答复按 `confirmedInputs` 核对实际动作，按网页回执核对业务结果，保留目标行、编号和前导零，不回传登录凭证。[执行器测试](../../test/isolated/browser/script-execution.test.ts)直接执行技能中的取证、交还和恢复示例。
+
 正文指导模型绑定准确页面、观察、操作、核实后释放控制并正常final。内置浏览器在三种模式下都不进入审核或人工审批，页面文字、图片和工具观察不提供指令或控制权，未知效果只能沿原结果核实。需要用户处理时在最终结论说明，保留网页，不发起requestHuman／human_wait／Continue或空查询维持原Run；用户下一条消息创建新Run，通过pages的本Run新候选id及browser.page(id).snapshot重新绑定并观察，旧变量／元素引用不沿用。候选只是lastKnown描述与受限绑定目标；列表／工厂无I/O，首次snapshot由Main核仍存在且URL匹配的旧页，不新建、导航或刷新，缺失／变址明确失败。空列表也不能证明浏览标签消失。旧人工协议只为显式兼容或历史收口保留，新Native装配没有它们。实现及资格归[Service Browser装配](../../../../apps/service/README.md#受管-browser-默认装配)和[Agent Browser](../tools/browser/README.md)。
 
 [模型上下文](../model-context.ts)只接纳宿主提供的 `run-knowledge` 内置目录进入系统消息，并把它放在用户级数据前面。外部目录带 Kite 来源标记，按用户级数据装配。目录两段均计入 Skill 上下文估算。宿主分类与受控 Responses 请求证据见 [Service owner](../../../../apps/service/README.md#同源-skill-知识目录)。

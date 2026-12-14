@@ -23,8 +23,11 @@ import type {
   NativeSkillsScope,
 } from './native-bridge';
 import { nativeMarketSourceLabels } from './native-market-source-labels';
-import { NativeSettingsDetail, NativeSettingsHeading } from './native-settings-heading';
+import { useRefreshAfterSettings } from './native-plugin-catalogue';
+import { PluginSkillBody } from './native-plugin-reading';
+import { CatalogueCard, CatalogueDetail, StoreIcon } from './native-plugin-storefront';
 import { NativeSettingsListRow } from './native-settings-list-row';
+import { SkillMenu, TrySkill } from './native-skill-actions';
 import { notifyNativeSkillMutation, watchNativeSkillMutations } from './native-skill-mutations';
 import { readNativeSkillCatalogue, readNativeSkillDocument } from './native-skills';
 import type { NativeInstalledPlugin, NativePluginComponentToggle } from './plugin-bridge';
@@ -56,7 +59,7 @@ type MarketSkillPanel = {
   workspaceId?: string;
   id: string;
 };
-const marketSkillKey = (plugin: NativeInstalledPlugin, name: string) =>
+export const marketSkillKey = (plugin: NativeInstalledPlugin, name: string) =>
   JSON.stringify([plugin.pluginId, plugin.revision, name]);
 type SkillUninstall = {
   panel: SkillDetailPanel;
@@ -81,13 +84,14 @@ function uninstallError(code: string) {
   }
 }
 
+function skillStatusLabel(entry: SkillEntry) {
+  if (entry.state === 'disabled') return '已禁用';
+  if (entry.state === 'unavailable' && entry.reason !== 'skill_capability_missing') return '需处理';
+  return undefined;
+}
+
 function SkillStatus({ entry }: { entry: SkillEntry }) {
-  const label =
-    entry.state === 'disabled'
-      ? '已禁用'
-      : entry.state === 'unavailable' && entry.reason !== 'skill_capability_missing'
-        ? '需处理'
-        : undefined;
+  const label = skillStatusLabel(entry);
   return label ? (
     <span className="provider-badge">
       <span className="provider-status-dot" />
@@ -140,9 +144,7 @@ export function NativeSkillsSettings({
   panelHost,
   editorControl,
   onError: errorHandler,
-  embedded,
-  grouped,
-  onOpenEditor,
+  settingsOpen = false,
   addFrom,
   workspaceId,
   marketplaces,
@@ -152,7 +154,8 @@ export function NativeSkillsSettings({
   componentPending,
   query = '',
   listFocus,
-  initialSkillId,
+  surface,
+  onTry,
 }: {
   bridge: NativeSettingsRequestPort;
   generation: number;
@@ -161,9 +164,7 @@ export function NativeSkillsSettings({
   panelHost: HTMLElement | null;
   editorControl?: RefObject<NativeSettingsEditorControl | null>;
   onError?: (message: string) => void;
-  embedded?: boolean;
-  grouped?: boolean;
-  onOpenEditor?: (open: () => void) => void;
+  settingsOpen?: boolean;
   addFrom?: { readonly trigger: HTMLElement };
   workspaceId?: string;
   marketplaces?: readonly NativeInstalledPlugin[];
@@ -173,7 +174,8 @@ export function NativeSkillsSettings({
   componentPending?: boolean;
   query?: string;
   listFocus?: RefObject<HTMLElement | null>;
-  initialSkillId?: string;
+  onTry?(draft: string): void;
+  surface: 'catalogue' | 'switches';
 }) {
   const onError = useErrorFeedback(errorHandler);
   const panelId = useId();
@@ -211,8 +213,12 @@ export function NativeSkillsSettings({
       mounted.current = false;
     };
   }, []);
-  const origin = useRef<HTMLButtonElement | null>(null);
-  const refreshButton = useRef<HTMLButtonElement>(null);
+  const origin = useRef<HTMLElement | null>(null);
+  const skillMark = (
+    <span className="kite-skill-icon">
+      <StoreIcon name="BookOpen" size={20} />
+    </span>
+  );
   const detailHeading = useRef<HTMLHeadingElement>(null);
   const uninstallButton = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
@@ -229,8 +235,8 @@ export function NativeSkillsSettings({
   factsSnapshot.current = facts;
   const knownMarketplaces = marketplaces ?? retained?.marketplaces;
   const waitingForMarketplaces =
-    embedded && canRead && knownMarketplaces === undefined && !marketplaceUnavailable;
-  const waitingForFirstList = embedded && canRead && !facts && !error;
+    canRead && knownMarketplaces === undefined && !marketplaceUnavailable;
+  const waitingForFirstList = canRead && !facts && !error;
   useLayoutEffect(() => {
     if (!rememberedList) return;
     rememberedList.current = canRead
@@ -246,15 +252,6 @@ export function NativeSkillsSettings({
   const detail = selectedPanel?.kind === 'detail' ? selectedPanel : undefined;
   const detailId = detail?.id;
   const userEntries = available && facts?.availability === 'available' ? facts.entries : undefined;
-  const openedSkill = useRef<string>(undefined);
-  useEffect(() => {
-    if (!panelHost || !initialSkillId || openedSkill.current === initialSkillId || !userEntries)
-      return;
-    openedSkill.current = initialSkillId;
-    if (userEntries.some(({ id }) => id === initialSkillId)) {
-      setPanel({ identity, kind: 'detail', id: initialSkillId });
-    }
-  }, [identity, initialSkillId, panelHost, userEntries]);
   const marketSources = nativeMarketSourceLabels(knownMarketplaces);
   const marketEntries =
     knownMarketplaces?.flatMap((plugin) =>
@@ -267,6 +264,15 @@ export function NativeSkillsSettings({
     panel.workspaceId === workspaceId
       ? marketEntries.find(({ id }) => id === panel.id)
       : undefined;
+  const [marketDocument, setMarketDocument] = useState<{ key: string; body: string }>();
+  const marketKey = JSON.stringify([identity, marketEntry?.id, marketEntry?.plugin.revision]);
+  const receiveBody = useMemo(
+    () => (body: string) => setMarketDocument({ key: marketKey, body }),
+    [marketKey],
+  );
+  const marketEnabled =
+    !!marketEntry?.plugin.enabled &&
+    !marketEntry.plugin.disabledComponents?.skill?.includes(marketEntry.item.name);
   const marketDetailId = marketEntry?.id;
   const entryCount = (userEntries?.length ?? 0) + marketEntries.length;
   const matchingSkills = userEntries?.filter((item) =>
@@ -280,9 +286,16 @@ export function NativeSkillsSettings({
     ),
   );
   const hasMatches = !!matchingSkills?.length || matchingProvided.length > 0;
-  const showEmpty = !!userEntries && !hasMatches && (!embedded || knownMarketplaces !== undefined);
+  const showEmpty = !!userEntries && !hasMatches && knownMarketplaces !== undefined;
   const active = useRef({ bridge, scope: canRead ? scope : undefined, panel: selectedPanel });
   active.current = { bridge, scope: canRead ? scope : undefined, panel: selectedPanel };
+  function openSkill(trigger: HTMLElement, id: string, provided = false) {
+    setMarketDocument(undefined);
+    origin.current = trigger;
+    if (provided) setPanel({ identity, kind: 'market', workspaceId, id });
+    else setPanel({ identity, kind: 'detail', id });
+  }
+  useRefreshAfterSettings(settingsOpen, () => setRefresh((value) => value + 1));
   const registration = useRef<typeof addFrom>(undefined);
   const registering = useRef(false);
   const currentWorkspace = useRef(workspaceId);
@@ -384,6 +397,8 @@ export function NativeSkillsSettings({
     busy: boolean;
   }>();
   const currentDocument = document?.key === documentKey ? document : undefined;
+  const documentReporter = useRef(errorHandler);
+  documentReporter.current = errorHandler;
   const documentSnapshot = useRef(document);
   documentSnapshot.current = document;
   // biome-ignore lint/correctness/useExhaustiveDependencies: Explicit refresh retries a failed read even when its versioned identity has not changed.
@@ -398,7 +413,7 @@ export function NativeSkillsSettings({
     )
       return;
     const abort = new AbortController();
-    const report = reportError.current;
+    const report = documentReporter.current;
     setDocument({ key: documentKey, busy: true });
     void readNativeSkillDocument({
       bridge,
@@ -575,7 +590,7 @@ export function NativeSkillsSettings({
         origin.current = null;
         close();
       } else if (!active.current.panel && opener?.ownerDocument.activeElement === opener) {
-        (listFocus?.current ?? refreshButton.current)?.focus();
+        listFocus?.current?.focus();
       }
     } catch (cause) {
       if (!mounted.current || active.current.scope !== scope || active.current.bridge !== bridge)
@@ -599,10 +614,9 @@ export function NativeSkillsSettings({
       detailHeading.current?.focus({ preventScroll: true });
     if (!detailId && !marketDetailId && restoreFocus.current) {
       restoreFocus.current = false;
-      (origin.current?.isConnected
-        ? origin.current
-        : (listFocus?.current ?? refreshButton.current)
-      )?.focus({ preventScroll: true });
+      (origin.current?.isConnected ? origin.current : listFocus?.current)?.focus({
+        preventScroll: true,
+      });
     }
     return () => {
       if (editorControl) editorControl.current = null;
@@ -615,7 +629,7 @@ export function NativeSkillsSettings({
       aria-label="Skills 目录"
       aria-busy={busy || waitingForMarketplaces || undefined}
     >
-      {embedded && (error || facts?.availability === 'unavailable') && (
+      {(error || facts?.availability === 'unavailable') && (
         <Button
           type="button"
           variant="ghost"
@@ -625,25 +639,6 @@ export function NativeSkillsSettings({
         >
           重试读取技能
         </Button>
-      )}
-      {!grouped && !embedded && (
-        <NativeSettingsHeading
-          title="Skills"
-          description="查看内置和个人技能。"
-          actions={
-            <div className="provider-page-actions">
-              <Button
-                ref={refreshButton}
-                className="provider-button provider-refresh"
-                type="button"
-                disabled={!canRead || busy}
-                onClick={() => setRefresh((value) => value + 1)}
-              >
-                刷新 Skills 目录
-              </Button>
-            </div>
-          }
-        />
       )}
       {!available ? (
         <p className="provider-notice" role="status">
@@ -667,97 +662,110 @@ export function NativeSkillsSettings({
       {!waitingForFirstList && !waitingForMarketplaces && (entryCount > 0 || showEmpty) && (
         <div className="provider-workspace">
           <div className="provider-directory">
-            <ul className="provider-instance-list" aria-label="Skills 条目">
-              {matchingSkills?.map((item) => (
-                <NativeSettingsListRow
-                  key={item.id}
-                  label={`查看 ${item.name || item.id} 详情`}
-                  title={item.name || item.id}
-                  description={descriptionLabel(item)}
-                  metadata={`来源：${sourceLabel(item)}`}
-                  selected={detailId === item.id}
-                  controls={detailId === item.id ? panelId : undefined}
-                  disabled={!panelHost}
-                  onOpen={(event) => {
-                    const trigger = event.currentTarget;
-                    const open = () => {
-                      origin.current = trigger;
-                      setPanel({ identity, kind: 'detail', id: item.id });
-                    };
-                    if (onOpenEditor) onOpenEditor(open);
-                    else open();
-                  }}
-                  status={<SkillStatus entry={item} />}
-                  actions={
-                    embedded && (
+            <ul
+              className={
+                surface === 'catalogue' ? 'kite-marketplace-grid' : 'provider-instance-list'
+              }
+              aria-label="Skills 条目"
+            >
+              {matchingSkills?.map((item) => {
+                const name = item.name || item.id;
+                const open = (element: HTMLElement) => openSkill(element, item.id);
+                return surface === 'catalogue' ? (
+                  <CatalogueCard
+                    key={item.id}
+                    id={item.id}
+                    skill
+                    name={name}
+                    description={descriptionLabel(item)}
+                    meta={[
+                      isNativeBuiltinSkill(item) ? '内置技能' : '个人技能',
+                      skillStatusLabel(item),
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                    open={open}
+                    disabled={!panelHost}
+                  />
+                ) : (
+                  <NativeSettingsListRow
+                    key={item.id}
+                    label={`查看 ${name} 详情`}
+                    title={name}
+                    description={descriptionLabel(item)}
+                    metadata={isNativeBuiltinSkill(item) ? '内置技能' : '个人技能'}
+                    mark={skillMark}
+                    selected={false}
+                    status={<SkillStatus entry={item} />}
+                    actions={
                       <Switch
-                        aria-label={`启用 ${item.name || item.id}`}
+                        aria-label={`启用 ${name}`}
                         checked={item.enabled}
                         disabled={skillSwitchLocked}
                         onCheckedChange={(enabled) => void changeSkill(item, enabled)}
                       />
-                    )
-                  }
-                />
-              ))}
-              {matchingProvided.map(({ id, item, plugin }) => (
-                <NativeSettingsListRow
-                  key={id}
-                  label={`查看 ${item.name} 详情，来源：${marketSources.label(plugin)}`}
-                  title={item.name}
-                  status={
-                    (!plugin.enabled || plugin.disabledComponents?.skill?.includes(item.name)) && (
-                      <span className="provider-badge">
-                        {plugin.enabled ? '已停用' : '所属插件已停用'}
-                      </span>
-                    )
-                  }
-                  metadata={`来源：${marketSources.label(plugin)}`}
-                  selected={marketDetailId === id}
-                  controls={marketDetailId === id ? panelId : undefined}
-                  disabled={!scope || !panelHost}
-                  actions={
-                    onComponentChange && (
-                      <Switch
-                        aria-label={`启用 ${item.name}（来自 ${marketSources.label(plugin)}）`}
-                        checked={
-                          plugin.enabled && !plugin.disabledComponents?.skill?.includes(item.name)
-                        }
-                        disabled={componentPending || !plugin.enabled}
-                        onCheckedChange={(enabled) =>
-                          onComponentChange({
-                            pluginId: plugin.pluginId,
-                            revision: plugin.revision,
-                            component: 'skill',
-                            name: item.name,
-                            enabled,
-                          })
-                        }
-                      />
-                    )
-                  }
-                  onOpen={(event) => {
-                    const trigger = event.currentTarget;
-                    const open = () => {
-                      origin.current = trigger;
-                      setPanel({ identity, kind: 'market', workspaceId, id });
-                    };
-                    if (onOpenEditor) onOpenEditor(open);
-                    else open();
-                  }}
-                />
-              ))}
+                    }
+                  />
+                );
+              })}
+              {matchingProvided.map(({ id, item, plugin }) => {
+                const source = marketSources.label(plugin);
+                const enabled =
+                  plugin.enabled && !plugin.disabledComponents?.skill?.includes(item.name);
+                const label = `查看 ${item.name} 详情，来源：${source}`;
+                const open = (element: HTMLElement) => openSkill(element, id, true);
+                return surface === 'catalogue' ? (
+                  <CatalogueCard
+                    key={id}
+                    id={id}
+                    name={item.name}
+                    label={label}
+                    skill
+                    meta={enabled ? source : `${source} · 已停用`}
+                    description={item.description}
+                    disabled={!scope || !panelHost}
+                    open={open}
+                  />
+                ) : (
+                  <NativeSettingsListRow
+                    key={id}
+                    label={label}
+                    title={item.name}
+                    mark={skillMark}
+                    status={
+                      !enabled && (
+                        <span className="provider-badge">
+                          {plugin.enabled ? '已停用' : '所属插件已停用'}
+                        </span>
+                      )
+                    }
+                    metadata={`来源：${source}`}
+                    selected={false}
+                    actions={
+                      onComponentChange && (
+                        <Switch
+                          aria-label={`启用 ${item.name}（来自 ${source}）`}
+                          checked={enabled}
+                          disabled={componentPending || !plugin.enabled}
+                          onCheckedChange={(enabled) =>
+                            onComponentChange({
+                              pluginId: plugin.pluginId,
+                              revision: plugin.revision,
+                              component: 'skill',
+                              name: item.name,
+                              enabled,
+                            })
+                          }
+                        />
+                      )
+                    }
+                  />
+                );
+              })}
             </ul>
             {showEmpty && (
               <div className="provider-empty">
-                <h3>
-                  {query && entryCount > 0
-                    ? '没有匹配的技能。'
-                    : embedded
-                      ? '暂无技能'
-                      : '暂无 Skills'}
-                </h3>
-                {!embedded && <p>尚未配置用户 Skill。</p>}
+                <h3>{query && entryCount > 0 ? '没有匹配的技能。' : '暂无技能'}</h3>
               </div>
             )}
           </div>
@@ -766,7 +774,7 @@ export function NativeSkillsSettings({
       {marketEntry &&
         panelHost &&
         createPortal(
-          <NativeSettingsDetail
+          <CatalogueDetail
             id={panelId}
             label={`${marketEntry.item.name} 详情${
               marketSources.repository(marketEntry.plugin)
@@ -774,152 +782,243 @@ export function NativeSkillsSettings({
                 : ''
             }`}
             title={marketEntry.item.name}
+            description={marketEntry.item.description}
+            cover="skill"
+            source={
+              <span className="skill-detail-source">
+                来源：{marketSources.label(marketEntry.plugin)}
+              </span>
+            }
             detailFocus={detailHeading}
-            onClose={close}
+            extra={
+              <>
+                {onComponentChange && (
+                  <Switch
+                    aria-label={`启用 ${marketEntry.item.name}`}
+                    checked={marketEnabled}
+                    disabled={componentPending || !marketEntry.plugin.enabled}
+                    onCheckedChange={(enabled) =>
+                      onComponentChange({
+                        pluginId: marketEntry.plugin.pluginId,
+                        revision: marketEntry.plugin.revision,
+                        component: 'skill',
+                        name: marketEntry.item.name,
+                        enabled,
+                      })
+                    }
+                  />
+                )}
+                <SkillMenu
+                  body={marketDocument?.key === marketKey ? marketDocument.body : undefined}
+                />
+              </>
+            }
+            footer={
+              <footer className="skill-actions">
+                <TrySkill
+                  id={marketEntry.item.skillId}
+                  name={marketEntry.item.name}
+                  onTry={onTry}
+                  disabled={!marketEnabled || !!componentPending}
+                />
+              </footer>
+            }
           >
-            <div className="catalogue-settings skills-settings provider-panel-content">
-              <div className="provider-editor right-sidebar-editor">
-                <div className="provider-editor-body right-sidebar-editor-body skill-detail-content">
-                  {marketEntry.item.description.trim() && (
-                    <p className="skill-detail-description">{marketEntry.item.description}</p>
-                  )}
-                  <p className="skill-detail-source">
-                    来源：{marketSources.label(marketEntry.plugin)}
-                  </p>
-                </div>
-              </div>
+            <div className="skill-detail-content">
+              {storeId && (
+                <PluginSkillBody
+                  key={marketKey}
+                  onBody={receiveBody}
+                  bridge={bridge}
+                  request={{
+                    method: 'settings.plugins.skill.document',
+                    generation,
+                    expectedStoreId: storeId,
+                    workspaceId,
+                    pluginId: marketEntry.plugin.pluginId,
+                    revision: marketEntry.plugin.revision,
+                    name: marketEntry.item.name,
+                  }}
+                />
+              )}
             </div>
-          </NativeSettingsDetail>,
+          </CatalogueDetail>,
           panelHost,
         )}
       {detailId &&
         panelHost &&
         createPortal(
-          <NativeSettingsDetail
+          <CatalogueDetail
             id={panelId}
             label={`${entry?.name || entry?.id || 'Skill'} 详情`}
-            title="Skill 详情"
-            description={entry?.name || entry?.id || 'Skill 详情'}
+            title={entry?.name || entry?.id || '技能详情'}
+            description={entry ? descriptionLabel(entry) : undefined}
+            cover="skill"
+            source={
+              entry && <span className="skill-detail-source">来源：{sourceLabel(entry)}</span>
+            }
             detailFocus={detailHeading}
-            extra={entry && <SkillStatus entry={entry} />}
-            onClose={close}
-          >
-            <div
-              className="catalogue-settings skills-settings provider-panel-content"
-              aria-busy={busy || undefined}
-            >
-              <div className="provider-editor right-sidebar-editor">
-                <div className="provider-editor-body right-sidebar-editor-body">
-                  {error && !onError && (
-                    <p className="provider-notice provider-notice-error" role="alert">
-                      详情尚未确认最新状态：{error}。保留上次完整目录。
-                    </p>
+            extra={
+              entry && (
+                <>
+                  <Switch
+                    aria-label={`启用 ${entry.name || entry.id}`}
+                    checked={entry.enabled}
+                    disabled={skillSwitchLocked}
+                    onCheckedChange={(enabled) => void changeSkill(entry, enabled)}
+                  />
+                  <SkillMenu
+                    body={currentDocument?.body}
+                    showFile={
+                      uninstallSelection && scope
+                        ? async (reveal) => {
+                            try {
+                              const result = await bridge.request({
+                                method: reveal
+                                  ? 'settings.skills.reveal'
+                                  : 'settings.skills.openFile',
+                                generation: scope.generation,
+                                selection: uninstallSelection,
+                              });
+                              if (result !== null) throw Error('skill_open_failed');
+                            } catch {
+                              onError?.('无法打开技能文件，请检查文件是否已移动或更改。');
+                            }
+                          }
+                        : undefined
+                    }
+                  />
+                </>
+              )
+            }
+            footer={
+              entry && (
+                <footer className="skill-actions">
+                  {uninstallSelection && (
+                    <>
+                      {detailUninstall?.error && !onError && (
+                        <p
+                          className="provider-notice provider-notice-error skill-uninstall-error"
+                          role="alert"
+                        >
+                          {uninstallError(detailUninstall.error)}
+                        </p>
+                      )}
+                      {detailUninstall?.error === 'skill_marketplace_version_changed' ? (
+                        <Button
+                          className="provider-button"
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            setUninstall(undefined);
+                            setRefresh((value) => value + 1);
+                            detailHeading.current?.focus();
+                          }}
+                        >
+                          刷新目录
+                        </Button>
+                      ) : (
+                        detail && (
+                          <Button
+                            ref={uninstallButton}
+                            className="provider-button provider-delete-link"
+                            type="button"
+                            disabled={busy || !!error || uninstall?.busy || changingSkill}
+                            aria-busy={detailUninstall?.busy || undefined}
+                            onClick={() =>
+                              setUninstall({
+                                panel: detail,
+                                selection: uninstallSelection,
+                                busy: false,
+                              })
+                            }
+                          >
+                            <ButtonSpinner active={!!detailUninstall?.busy} />
+                            卸载
+                          </Button>
+                        )
+                      )}
+                    </>
                   )}
-                  {entry ? (
-                    <div className="skill-detail-content">
-                      <section>
-                        <p className="skill-detail-description">{descriptionLabel(entry)}</p>
-                      </section>
-                      <section
-                        key={`${identity}/${entry.id}/${entry.version}`}
-                        className="skill-document"
-                        aria-label="技能正文"
-                        aria-busy={currentDocument?.busy || undefined}
-                        // biome-ignore lint/a11y/noNoninteractiveTabindex: The bounded document viewport needs keyboard scrolling without invoking any action.
-                        tabIndex={0}
-                      >
-                        {currentDocument?.body !== undefined ? (
-                          <MessageContent text={markdownBody(currentDocument.body)} />
-                        ) : currentDocument?.error ? (
-                          onError ? null : (
-                            <p role="status">{currentDocument.error}</p>
-                          )
-                        ) : !currentDocument?.busy ? (
-                          <p>此技能的正文当前不可读取。</p>
-                        ) : null}
-                      </section>
-                      <section className="skill-detail-metadata">
-                        <p className="skill-detail-source">来源：{sourceLabel(entry)}</p>
-                        {entry.reason && entry.reason !== 'skill_capability_missing' && (
-                          <p className="skill-detail-notice">{reasonLabel[entry.reason]}</p>
-                        )}
-                      </section>
-                    </div>
-                  ) : (
-                    <p className="provider-notice" role="status">
-                      {facts?.availability === 'unavailable'
-                        ? `Skills 目录当前不可用：${facts.reason}。`
-                        : '此 Skill 已不在最新目录中，请关闭详情后重新选择。'}
-                    </p>
-                  )}
-                </div>
-                <footer className="provider-editor-footer right-sidebar-editor-footer">
-                  {detailUninstall?.error && !onError && (
-                    <p
-                      className="provider-notice provider-notice-error skill-uninstall-error"
-                      role="alert"
-                    >
-                      {uninstallError(detailUninstall.error)}
-                    </p>
-                  )}
-                  {detailUninstall?.error === 'skill_marketplace_version_changed' ? (
-                    <Button
-                      className="provider-button"
-                      type="button"
-                      disabled={busy}
-                      onClick={() => {
-                        setUninstall(undefined);
-                        setRefresh((value) => value + 1);
-                        detailHeading.current?.focus();
-                      }}
-                    >
-                      刷新目录
-                    </Button>
-                  ) : (
-                    detail &&
-                    uninstallSelection && (
-                      <Button
-                        ref={uninstallButton}
-                        className="provider-button provider-delete-link"
-                        type="button"
-                        disabled={busy || !!error || uninstall?.busy || changingSkill}
-                        aria-busy={detailUninstall?.busy || undefined}
-                        onClick={() =>
-                          setUninstall({
-                            panel: detail,
-                            selection: uninstallSelection,
-                            busy: false,
-                          })
-                        }
-                      >
-                        <ButtonSpinner active={!!detailUninstall?.busy} />
-                        卸载
-                      </Button>
-                    )
-                  )}
-                  <Button className="provider-button" type="button" onClick={close}>
-                    关闭
-                  </Button>
+
+                  <TrySkill
+                    id={entry.id}
+                    name={entry.name || entry.id}
+                    onTry={onTry}
+                    disabled={
+                      !entry.enabled ||
+                      (entry.state !== 'available' &&
+                        entry.reason !== 'skill_capability_missing') ||
+                      !!skillSwitchLocked
+                    }
+                  />
                 </footer>
-                <ApplicationConfirmationDialog
-                  kind="skill-uninstall"
-                  label={entry?.name || detailId}
-                  open={!!confirmation}
-                  confirmDisabled={busy || !!error || uninstall?.busy}
-                  onConfirm={() => void uninstallSkill()}
-                  onOpenChange={(open) => {
-                    if (!open) setUninstall((old) => (old === confirmation ? undefined : old));
-                  }}
-                  onCloseAutoFocus={(event) => {
-                    event.preventDefault();
-                    if (active.current.panel !== detail) return;
-                    const trigger = uninstallButton.current;
-                    (trigger?.disabled ? detailHeading.current : trigger)?.focus();
-                  }}
-                />
-              </div>
+              )
+            }
+          >
+            <div className="skill-detail-content" aria-busy={busy || undefined}>
+              {error && !onError && (
+                <p className="provider-notice provider-notice-error" role="alert">
+                  暂时无法更新技能，保留上次读取的内容。
+                </p>
+              )}
+              {entry ? (
+                <>
+                  <section
+                    key={`${identity}/${entry.id}/${entry.version}`}
+                    className="skill-document"
+                    aria-label="技能正文"
+                    aria-busy={currentDocument?.busy || undefined}
+                  >
+                    {currentDocument?.body !== undefined ? (
+                      <MessageContent text={markdownBody(currentDocument.body)} />
+                    ) : currentDocument?.error ? (
+                      <div className="skill-read-failure">
+                        {!errorHandler && <p role="alert">{currentDocument.error}</p>}
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => setRefresh((value) => value + 1)}
+                        >
+                          重试读取正文
+                        </Button>
+                      </div>
+                    ) : !currentDocument?.busy ? (
+                      <p>此技能的正文当前不可读取。</p>
+                    ) : null}
+                  </section>
+                  <SkillStatus entry={entry} />
+                  {entry.reason && entry.reason !== 'skill_capability_missing' && (
+                    <p className="skill-detail-notice">{reasonLabel[entry.reason]}</p>
+                  )}
+                </>
+              ) : (
+                <p className="provider-notice" role="status">
+                  {facts?.availability === 'unavailable'
+                    ? `Skills 目录当前不可用：${facts.reason}。`
+                    : '该技能已移除，请返回列表重新选择。'}
+                </p>
+              )}
+              <ApplicationConfirmationDialog
+                kind="skill-uninstall"
+                label={entry?.name || detailId}
+                open={!!confirmation}
+                confirmDisabled={busy || !!error || uninstall?.busy}
+                onConfirm={() => void uninstallSkill()}
+                onOpenChange={(open) => {
+                  if (!open) setUninstall((old) => (old === confirmation ? undefined : old));
+                }}
+                onCloseAutoFocus={(event) => {
+                  event.preventDefault();
+                  if (active.current.panel !== detail) return;
+                  const trigger = uninstallButton.current;
+                  (trigger?.disabled ? detailHeading.current : trigger)?.focus();
+                }}
+              />
             </div>
-          </NativeSettingsDetail>,
+          </CatalogueDetail>,
           panelHost,
         )}
     </section>

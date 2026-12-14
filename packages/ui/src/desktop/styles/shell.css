@@ -227,6 +227,30 @@ body {
 .kite-plugin-identity[data-tone="5"] {
   color: var(--success);
 }
+.kite-plugin-identity[data-app="github"] {
+  color: white;
+  background: #24292f;
+}
+.kite-plugin-identity[data-app="notion"] {
+  color: #161616;
+  background: white;
+}
+.kite-plugin-identity[data-app="linear"] {
+  color: white;
+  background: #5e6ad2;
+}
+.kite-linear-mark {
+  inline-size: 58%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background:
+    linear-gradient(45deg, transparent 47%, currentColor 47%),
+    repeating-linear-gradient(45deg, currentColor 0 3px, transparent 3px 5px);
+}
+.kite-plugin-identity[data-app="feishu"] {
+  color: white;
+  background: linear-gradient(135deg, #05bba9, #1674ed 68%);
+}
 
 [data-slot="select-viewport"][data-radix-select-viewport] {
   scrollbar-width: auto;
@@ -1160,6 +1184,13 @@ body {
     color: var(--muted-foreground);
     transition: background-color 120ms;
   }
+  .message-meta[data-default-visible]
+    > .message-copy:is([data-copy-state="idle"], [data-message-fork]):not([aria-busy="true"]) {
+    color: color-mix(in srgb, var(--muted-foreground) 75%, var(--background));
+    &:enabled:is(:hover, :focus-visible) {
+      color: var(--foreground);
+    }
+  }
   .message.user:has(.message-edit-form) {
     width: 100%;
     max-width: 100%;
@@ -1350,4 +1381,14 @@ body {
   .conversation-footer:has(> .bottom-controls:empty) {
     display: none;
   }
+}
+
+.kite-client [data-slot="trace-icon"] > .kite-plugin-identity {
+  inline-size: var(--ui-icon-size, 14px);
+  block-size: var(--ui-icon-size, 14px);
+  border-radius: 25%;
+}
+.kite-client [data-slot="trace-icon"] > .kite-plugin-identity > svg {
+  inline-size: 82%;
+  block-size: 82%;
 }

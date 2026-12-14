@@ -19,7 +19,10 @@ import { createSkillMarketplace } from '../electron/skill-marketplace';
 import { installedSkillIdPrefix } from '../src/skill-marketplace-contract';
 
 const selection = { source: 'example/skills', skillId: 'first-skill' };
-const document = { path: 'SKILL.md', contents: '---\nname: First Skill\n---\n# Instructions\n' };
+const document = {
+  path: 'SKILL.md',
+  contents: '---\nname: first-skill\ndescription: An example skill.\n---\n# Instructions\n',
+};
 const script = { path: 'scripts/setup.sh', contents: 'exit 1\n' };
 const snapshot = { files: [script, document], hash: 'a'.repeat(64) };
 const removal = {
@@ -39,61 +42,25 @@ afterEach(async () => {
   temporary.clear();
 });
 
-test('search sends a bounded query to Skills.sh and projects only valid public GitHub rows', async () => {
-  const userSkillRoot = await root();
-  const row = { ...selection, id: 'example/skills/first-skill', name: 'First Skill', installs: 35 };
-  const market = createSkillMarketplace({
-    userSkillRoot,
-    fetch: async (url, init) => {
-      expect(url.origin).toBe('https://www.skills.sh');
-      expect(url.pathname).toBe('/api/search');
-      expect(url.searchParams.get('q')).toBe('React & UI');
-      expect(url.searchParams.get('limit')).toBe('30');
-      expect(init.credentials).toBe('omit');
-      expect(init.redirect).toBe('error');
-      return Response.json({
-        skills: [
-          { ...row, installUrl: 'https://ignored.test', metadata: { secret: 1 } },
-          row,
-          { ...row, source: 'https://example.test/skills' },
-          {
-            ...row,
-            source: 'other/skills',
-            id: 'other/skills/first-skill',
-            sourceType: 'well-known',
-          },
-          { ...row, skillId: '../../bad' },
-          { ...row, skillId: 'other', id: 'example/skills/other', installs: -1 },
-        ],
-      });
-    },
-  });
-  expect(await market.search('React & UI')).toEqual([
-    { ...selection, name: 'First Skill', installs: 35 },
-  ]);
-  await expect(market.search('a')).rejects.toThrow('invalid_skill_marketplace_query');
-  await expect(lstat(userSkillRoot)).rejects.toMatchObject({ code: 'ENOENT' });
-});
+function register(
+  market: ReturnType<typeof createSkillMarketplace>,
+  files = snapshot.files,
+  approve: () => Promise<boolean> = async () => true,
+  signal?: AbortSignal,
+) {
+  return market.registerPrepared(
+    { name: selection.skillId, files, evidence: {} },
+    approve,
+    () => {},
+    signal,
+  );
+}
 
-test('installs only the selected snapshot as private data and does not replace an existing skill', async () => {
+test('publishes only the verified snapshot and never replaces an existing skill', async () => {
   const userSkillRoot = await root();
-  let downloads = 0;
-  const market = createSkillMarketplace({
-    userSkillRoot,
-    fetch: async (url, init) => {
-      downloads++;
-      expect(url.href).toBe('https://www.skills.sh/api/download/example/skills/first-skill');
-      expect(init.redirect).toBe('error');
-      return Response.json(snapshot);
-    },
-  });
-  const [first, second] = await Promise.all([
-    market.install(selection),
-    market.install({ ...selection, source: 'another/skills' }),
-  ]);
-  expect(first).toEqual({ status: 'installed', name: selection.skillId });
-  expect(second).toEqual({ status: 'already-installed', name: selection.skillId });
-  expect(downloads).toBe(1);
+  const market = createSkillMarketplace({ userSkillRoot });
+  expect(await register(market)).toMatchObject({ status: 'installed', name: selection.skillId });
+  await expect(register(market)).rejects.toThrow('skill_marketplace_target_occupied');
   expect(await readdir(userSkillRoot)).toEqual([selection.skillId]);
   const target = join(userSkillRoot, selection.skillId);
   expect(await readFile(join(target, document.path), 'utf8')).toBe(document.contents);
@@ -102,17 +69,16 @@ test('installs only the selected snapshot as private data and does not replace a
     expect((await lstat(join(target, script.path))).mode & 0o777).toBe(0o600);
 });
 
-test('an unrelated empty directory created during download survives publication unchanged', async () => {
+test('an unrelated empty directory created during approval survives publication unchanged', async () => {
   const userSkillRoot = await root();
   const target = join(userSkillRoot, selection.skillId);
-  const market = createSkillMarketplace({
-    userSkillRoot,
-    fetch: async () => {
-      await mkdir(target);
-      return Response.json(snapshot);
-    },
-  });
-  await expect(market.install(selection)).rejects.toThrow('skill_marketplace_target_occupied');
+  const market = createSkillMarketplace({ userSkillRoot });
+  await expect(
+    register(market, snapshot.files, async () => {
+      await mkdir(target, { recursive: true });
+      return true;
+    }),
+  ).rejects.toThrow('skill_marketplace_target_occupied');
   expect(await readdir(target)).toEqual([]);
   expect(await readdir(userSkillRoot)).toEqual([selection.skillId]);
 });
@@ -126,37 +92,34 @@ test('rejects linked configuration, skill roots and occupied linked skill direct
   await writeFile(join(foreign, 'SKILL.md'), 'local data');
   const market = createSkillMarketplace({
     userSkillRoot,
-    fetch: async () => {
-      throw new Error('unexpected fetch');
-    },
   });
   await symlink(foreign, parent, 'junction');
-  await expect(market.install(selection)).rejects.toThrow('skill_marketplace_unsafe_directory');
+  await expect(register(market)).rejects.toThrow('skill_marketplace_unsafe_directory');
   await rm(parent);
   await mkdir(parent);
   await symlink(foreign, userSkillRoot, 'junction');
-  await expect(market.install(selection)).rejects.toThrow('skill_marketplace_unsafe_directory');
+  await expect(register(market)).rejects.toThrow('skill_marketplace_unsafe_directory');
   await rm(userSkillRoot);
   await mkdir(userSkillRoot);
   await symlink(foreign, target, 'junction');
-  await expect(market.install(selection)).rejects.toThrow('skill_marketplace_target_occupied');
+  await expect(register(market)).rejects.toThrow('skill_marketplace_target_occupied');
   expect(await readFile(join(foreign, 'SKILL.md'), 'utf8')).toBe('local data');
 });
 
-test('refuses to publish if the skill root was replaced during download', async () => {
+test('refuses to publish if the skill root was replaced during approval', async () => {
   const userSkillRoot = await root();
   const moved = `${userSkillRoot}-moved`;
   const foreign = join(dirname(userSkillRoot), 'foreign');
   await mkdir(foreign, { recursive: true });
-  const market = createSkillMarketplace({
-    userSkillRoot,
-    fetch: async () => {
+  await mkdir(userSkillRoot, { recursive: true });
+  const market = createSkillMarketplace({ userSkillRoot });
+  await expect(
+    register(market, snapshot.files, async () => {
       await rename(userSkillRoot, moved);
       await symlink(foreign, userSkillRoot, 'junction');
-      return Response.json(snapshot);
-    },
-  });
-  await expect(market.install(selection)).rejects.toThrow('skill_marketplace_unsafe_directory');
+      return true;
+    }),
+  ).rejects.toThrow('skill_marketplace_unsafe_directory');
   expect(await readdir(foreign)).toEqual([]);
   expect(await readdir(moved)).toEqual([]);
 });
@@ -180,55 +143,54 @@ test('rejects unsafe or ambiguous snapshot paths before creating any skill', asy
     'SCRIPTS/other',
     'scripts/setup.sh/child',
   ];
+  const market = createSkillMarketplace({ userSkillRoot });
   for (const path of invalidPaths) {
-    const market = createSkillMarketplace({
-      userSkillRoot,
-      fetch: async () => Response.json({ files: [...snapshot.files, { path, contents: 'bad' }] }),
-    });
-    await expect(market.install(selection)).rejects.toThrow('skill_marketplace_invalid_snapshot');
-    expect(await readdir(userSkillRoot)).toEqual([]);
+    await expect(register(market, [...snapshot.files, { path, contents: 'bad' }])).rejects.toThrow(
+      'skill_marketplace_invalid_snapshot',
+    );
+    await expect(lstat(userSkillRoot)).rejects.toMatchObject({ code: 'ENOENT' });
   }
 });
 
-test('keeps failed downloads distinct from an empty search and retries without leftover skills', async () => {
+test('cancellation during approval publishes no files', async () => {
   const userSkillRoot = await root();
-  let status = 404;
-  const market = createSkillMarketplace({
-    userSkillRoot,
-    fetch: async (url) => {
-      if (url.pathname === '/api/search') return Response.json({ skills: [] });
-      if (status === 200) return Response.json(snapshot);
-      return new Response('external error', { status });
-    },
-  });
-  expect(await market.search('unlisted')).toEqual([]);
-  await expect(market.install(selection)).rejects.toThrow('skill_marketplace_snapshot_unavailable');
-  status = 429;
-  await expect(market.install(selection)).rejects.toThrow('skill_marketplace_rate_limited');
-  expect(await readdir(userSkillRoot)).toEqual([]);
-  status = 200;
-  expect(await market.install(selection)).toEqual({ status: 'installed', name: selection.skillId });
+  const market = createSkillMarketplace({ userSkillRoot });
+  const controller = new AbortController();
+  await expect(
+    register(
+      market,
+      snapshot.files,
+      async () => {
+        controller.abort();
+        return true;
+      },
+      controller.signal,
+    ),
+  ).rejects.toMatchObject({ name: 'AbortError' });
+  await expect(lstat(userSkillRoot)).rejects.toMatchObject({ code: 'ENOENT' });
 });
 
-test('enforces the actual response byte limit and cancels a pending installation on shutdown', async () => {
+test('open and reveal resolve only the selected unchanged managed document', async () => {
   const userSkillRoot = await root();
+  const shown: [string, boolean][] = [];
   const market = createSkillMarketplace({
     userSkillRoot,
-    fetch: async () => new Response(new Uint8Array(256 * 1024 + 1)),
-  });
-  await expect(market.search('large')).rejects.toThrow('skill_marketplace_invalid_response');
-  const controller = new AbortController();
-  const pending = createSkillMarketplace({
-    userSkillRoot,
-    fetch: async () => {
-      controller.abort();
-      return Response.json(snapshot);
+    showDocument: async (path, reveal) => {
+      shown.push([path, reveal]);
     },
   });
-  await expect(pending.install(selection, controller.signal)).rejects.toMatchObject({
-    name: 'AbortError',
-  });
-  expect(await readdir(userSkillRoot)).toEqual([]);
+  await register(market);
+  const path = await realpath(join(userSkillRoot, selection.skillId, document.path));
+  await market.showDocument(removal, false);
+  await market.showDocument(removal, true);
+  await writeFile(path, 'changed');
+  await expect(market.showDocument(removal, false)).rejects.toThrow(
+    'skill_marketplace_version_changed',
+  );
+  expect(shown).toEqual([
+    [path, false],
+    [path, true],
+  ]);
 });
 
 test('uninstall moves the selected skill and assets to Trash, with an idempotent retry', async () => {
@@ -236,13 +198,8 @@ test('uninstall moves the selected skill and assets to Trash, with an idempotent
   const target = join(userSkillRoot, selection.skillId);
   const trashed = join(dirname(dirname(userSkillRoot)), 'trashed');
   const bomDocument = { ...document, contents: `\uFEFF${document.contents}` };
-  let downloads = 0;
   const market = createSkillMarketplace({
     userSkillRoot,
-    fetch: async () => {
-      downloads++;
-      return Response.json({ ...snapshot, files: [script, bomDocument] });
-    },
     trashItem: async (path) => {
       expect(path).toBe(await realpath(target));
       await rename(path, trashed);
@@ -253,7 +210,7 @@ test('uninstall moves the selected skill and assets to Trash, with an idempotent
     skillId: removal.skillId,
   });
   await expect(lstat(dirname(userSkillRoot))).rejects.toMatchObject({ code: 'ENOENT' });
-  await market.install(selection);
+  await register(market, [script, bomDocument]);
   await mkdir(join(userSkillRoot, 'other-skill'));
   expect(await market.uninstall(removal)).toEqual({
     status: 'uninstalled',
@@ -266,7 +223,6 @@ test('uninstall moves the selected skill and assets to Trash, with an idempotent
     status: 'already-uninstalled',
     skillId: removal.skillId,
   });
-  expect(downloads).toBe(1);
 });
 
 test('uninstall rejects built-in IDs, path inputs, stale versions and occupied targets', async () => {
@@ -336,13 +292,8 @@ test('failed Trash operation retains the installation and reinstall waits for a 
   const enteredTrash = Promise.withResolvers<void>();
   const allowTrash = Promise.withResolvers<void>();
   let fail = true;
-  let downloads = 0;
   const market = createSkillMarketplace({
     userSkillRoot,
-    fetch: async () => {
-      downloads++;
-      return Response.json(snapshot);
-    },
     trashItem: async (path) => {
       if (fail) throw Error('Trash unavailable');
       enteredTrash.resolve();
@@ -350,19 +301,17 @@ test('failed Trash operation retains the installation and reinstall waits for a 
       await rename(path, trashed);
     },
   });
-  await market.install(selection);
+  await register(market);
   await expect(market.uninstall(removal)).rejects.toThrow('skill_marketplace_uninstall_failed');
   expect(await readFile(join(target, document.path), 'utf8')).toBe(document.contents);
   fail = false;
   const uninstalling = market.uninstall(removal);
   await enteredTrash.promise;
-  const reinstalling = market.install(selection);
-  expect(downloads).toBe(1);
+  const reinstalling = register(market);
   allowTrash.resolve();
   expect(await uninstalling).toEqual({ status: 'uninstalled', skillId: removal.skillId });
-  expect(await reinstalling).toEqual({ status: 'installed', name: selection.skillId });
+  expect(await reinstalling).toMatchObject({ status: 'installed', name: selection.skillId });
   expect(await readFile(join(target, document.path), 'utf8')).toBe(document.contents);
-  expect(downloads).toBe(2);
 });
 
 const githubSource = {

@@ -136,7 +136,6 @@ export function useDesktopNavigation(
     setNewModelRevision,
     rememberDraft,
     setToolsOpen,
-    setAgentBrowserOpen,
     setPreparing,
     newPermission,
     setNewPermission,
@@ -151,6 +150,8 @@ export function useDesktopNavigation(
     setLibraryOpen,
     setPluginSettingsRoute,
     pluginSettingsOrigin,
+    pluginNavigation,
+    pluginBackLink,
     setSettingsOpen,
     frame,
     searchAvailable,
@@ -865,7 +866,9 @@ export function useDesktopNavigation(
     }
   }
   function guardPluginNavigation(proceed: () => void) {
-    proceed();
+    if (primaryUtility === 'plugins' && pluginNavigation.current)
+      pluginNavigation.current.guard(proceed);
+    else proceed();
   }
   function prepareConversation(workspaceId?: string) {
     guardPluginNavigation(() => beginConversation(workspaceId));
@@ -920,7 +923,6 @@ export function useDesktopNavigation(
     viewIntent.current++;
     setPrimaryUtility(undefined);
     setToolsOpen(false);
-    setAgentBrowserOpen(false);
     setPreparing(true);
     if (newPermission === undefined && selection?.permissions)
       setNewPermission(selection.permissions.mode.mode);
@@ -975,17 +977,18 @@ export function useDesktopNavigation(
     pageIntent.current++;
     setPreparedModels(undefined);
     setToolsOpen(false);
-    setAgentBrowserOpen(false);
     setScheduledDetail(
       taskId !== undefined && searchStore ? { storeId: searchStore, taskId } : undefined,
     );
     setPrimaryUtility('scheduled');
   }
   function openPlugins() {
-    if (primaryUtility === 'plugins') return;
+    if (primaryUtility === 'plugins') {
+      pluginNavigation.current?.back();
+      return;
+    }
     pageIntent.current++;
     setToolsOpen(false);
-    setAgentBrowserOpen(false);
     setPrimaryUtility('plugins');
   }
   function openOutputLibrary() {
@@ -993,7 +996,6 @@ export function useDesktopNavigation(
     guardPluginNavigation(() => {
       pageIntent.current++;
       setToolsOpen(false);
-      setAgentBrowserOpen(false);
       setPrimaryUtility('outputLibrary');
     });
   }
@@ -1129,6 +1131,8 @@ export function useDesktopNavigation(
       readLifecycle.current.quitting
     )
       return;
+    if (direction === -1 && primaryUtility === 'plugins' && pluginBackLink)
+      return () => pluginNavigation.current?.back();
     const destination = getMessagePresentation().pageHistory.destination(direction, (route) => {
       if (route.kind === 'conversation')
         return directory.sessions.some(
@@ -1193,7 +1197,6 @@ export function useDesktopNavigation(
       setPreparing(true);
       setPrimaryUtility(undefined);
       setToolsOpen(false);
-      setAgentBrowserOpen(false);
       setWorkspaceChoice(undefined);
       setNewBranch(undefined);
       setTargetBranch(undefined);
@@ -1682,7 +1685,6 @@ export function useDesktopNavigation(
         setPreparing(true);
         setPrimaryUtility(undefined);
         setToolsOpen(false);
-        setAgentBrowserOpen(false);
         // Registration has succeeded; optional branch reads must not report that add as failed.
         void chooseWorkspace(picked.workspaceId, observedDirectory).catch(() => {});
       },

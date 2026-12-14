@@ -16,6 +16,16 @@ export class NativeMcpToolLabelBudget {
   private readonly forwardAbort = () => this.abort.abort(this.parent.reason);
   private timer: ReturnType<typeof setTimeout> | undefined;
   private reads = 0;
+  private readonly runs = new Map<string, Promise<Run>>();
+  run(client: AgentClient, runId: string) {
+    this.signal.throwIfAborted();
+    let reading = this.runs.get(runId);
+    if (!reading) {
+      reading = this.read((signal) => client.getRun(runId, { signal }));
+      this.runs.set(runId, reading);
+    }
+    return reading;
+  }
   private descriptorBytes = 256 * 1024;
   constructor(parent: AbortSignal) {
     this.parent = parent;
@@ -53,12 +63,7 @@ const object = (value: unknown): Record<string, unknown> | undefined =>
     : undefined;
 
 /** Frozen display declarations only. Never inspect transport, credentials or today's settings. */
-export function nativeMcpServerName(
-  run: Run | undefined,
-  execution: Execution,
-  serverId: string,
-  configDigest: string,
-): string | undefined {
+function originalMcp(run: Run | undefined, execution: Execution) {
   if (
     !run ||
     run.id !== execution.runId ||
@@ -94,7 +99,16 @@ export function nativeMcpServerName(
       return;
     snapshot = object(snapshot.configuration);
   }
-  const mcp = object(snapshot?.mcp),
+  return object(snapshot?.mcp);
+}
+
+export function nativeMcpServerName(
+  run: Run | undefined,
+  execution: Execution,
+  serverId: string,
+  configDigest: string,
+): string | undefined {
+  const mcp = originalMcp(run, execution),
     sources = object(mcp?.sources);
   if (mcp && 'sources' in mcp && (sources?.version !== 1 || !Array.isArray(sources.servers)))
     return;
@@ -145,24 +159,50 @@ export async function nativeMcpToolLabel(
   storeId: string,
   sessionId: string,
   budget: NativeMcpToolLabelBudget,
-): Promise<string | undefined> {
+): Promise<{ label: string; mcpAppId?: string } | undefined> {
   const signal = budget.signal;
   const proxy = /^mcp\.([A-Za-z0-9_-]{1,128})\.([a-f0-9]{32})$/.exec(execution.definitionId);
   if (
     !proxy ||
     execution.kind !== 'tool' ||
     execution.originStoreId !== storeId ||
-    execution.sessionId !== sessionId ||
-    typeof client.queryExtension !== 'function'
+    execution.sessionId !== sessionId
   )
     return;
   let run: Run | undefined;
   try {
     if (execution.runId && typeof client.getRun === 'function')
-      run = await budget.read((signal) => client.getRun(execution.runId!, { signal }));
+      run = await budget.run(client, execution.runId);
   } catch {
     signal.throwIfAborted();
   }
+  signal.throwIfAborted();
+  const labels = originalMcp(run, execution)?.toolLabels;
+  if (Array.isArray(labels)) {
+    const servers = labels.map(object).filter((row) => row?.serverId === proxy[1]);
+    const server = servers.length === 1 ? servers[0] : undefined;
+    if (typeof server?.configDigest === 'string' && Array.isArray(server.tools)) {
+      const service = nativeMcpServerName(run, execution, proxy[1]!, server.configDigest);
+      const tools = server.tools
+        .map(object)
+        .filter((item) => item?.version === execution.definitionVersion);
+      const name = tools.length === 1 ? tools[0]?.name : undefined;
+      if (
+        service &&
+        typeof name === 'string' &&
+        createHash('sha256').update(JSON.stringify(name)).digest('hex').slice(0, 32) === proxy[2]
+      ) {
+        const tool = nativeMcpToolName(name);
+        if (tool)
+          return {
+            label: `MCP · ${service} · ${tool}`,
+            ...(typeof server.appId === 'string' &&
+              server.appId === `kite-apps:${service}` && { mcpAppId: server.appId }),
+          };
+      }
+    }
+  }
+  if (typeof client.queryExtension !== 'function') return;
   let afterKey: string | undefined;
   do {
     signal.throwIfAborted();
@@ -255,7 +295,7 @@ export async function nativeMcpToolLabel(
             proxy[1]!,
             snapshot.origin.configDigest,
           );
-          return `MCP · ${serverName ?? '未知服务'} · ${toolName}`;
+          return { label: `MCP · ${serverName ?? '未知服务'} · ${toolName}` };
         }
         if (page.nextIndex === null) break;
         afterIndex = page.nextIndex;

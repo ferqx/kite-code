@@ -4,9 +4,9 @@ import { builtinComputerUseSkillId, createBuiltinComputerUseSkillSource } from '
 import { createBuiltinMarkdownSkill } from './builtin-markdown';
 import { createPackagedOfficeSkillSources } from './office-source';
 /** Packaged immutable knowledge. This registry grants no runtime or filesystem authority. */
-export function createBuiltinSkillSources() {
+export function createBuiltinSkillSources(browserProfile?: 'script') {
   return [
-    { id: builtinComputerUseSkillId, source: createBuiltinComputerUseSkillSource() },
+    { id: builtinComputerUseSkillId, source: createBuiltinComputerUseSkillSource(browserProfile) },
     createBuiltinMarkdownSkill(
       'skill-creator',
       'Create, revise, or evaluate a reusable agent skill from a workflow, examples, or feedback.',

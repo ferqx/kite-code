@@ -135,7 +135,7 @@ async function fixture() {
         connecting && step === 0
           ? {
               name: 'connect_mcp_server',
-              input: { server_id: 'local', key: marker.includes('-b') ? 'first-b' : 'first-a' },
+              input: { server_id: 'local' },
             }
           : (connecting ? step === 1 : step === 0) && remote
             ? { name: remote.function.name, input: {} }

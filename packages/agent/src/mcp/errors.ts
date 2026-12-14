@@ -12,10 +12,16 @@ export const registryLocalStartupFailure = {
   entry: { exit: 72, code: 'mcp_registry_entry_invalid' },
 } as const;
 
-/** Trusted HTTP port proof that DNS or destination admission failed before any transport was created. */
+/** Trusted HTTP port proof of a settled refusal before creating an MCP transport. */
 export class McpHttpPreWireError extends McpAdapterError {
-  constructor(code: 'mcp_http_dns_unavailable' | 'mcp_http_destination_denied') {
-    if (code !== 'mcp_http_dns_unavailable' && code !== 'mcp_http_destination_denied')
+  constructor(
+    code: 'mcp_http_dns_unavailable' | 'mcp_http_destination_denied' | 'mcp_oauth_reauth_required',
+  ) {
+    if (
+      code !== 'mcp_http_dns_unavailable' &&
+      code !== 'mcp_http_destination_denied' &&
+      code !== 'mcp_oauth_reauth_required'
+    )
       throw new McpAdapterError('mcp_http_configuration_invalid');
     super(code);
   }

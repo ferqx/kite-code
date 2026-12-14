@@ -9,9 +9,6 @@ import type {
   NativeSettingsSelection,
   NativeThemePreference,
 } from './native-bridge';
-
-import { nativeMcpMarketPreset } from './native-mcp-market-picks';
-import type { PluginStoreDestination } from './native-plugin-storefront';
 import {
   isNativePluginPythonPreparation,
   isNativePluginRequest,
@@ -36,8 +33,15 @@ export type NativePluginSettingsRoute = {
   readonly storeId: string;
   readonly generation: number;
   readonly workspaceId?: string;
-  readonly target: PluginStoreDestination;
+  readonly target: NativePluginDialogTarget;
 };
+
+export type NativePluginDialogTarget = { kind: 'connect'; id: string };
+export function isNativePluginDialog(
+  target?: NativePluginDialogTarget,
+): target is NativePluginDialogTarget {
+  return target?.kind === 'connect';
+}
 
 export type NativeSettingsState = {
   readonly instanceId: string;
@@ -80,9 +84,22 @@ export function matchesNativeSettingsPluginSession(
   );
 }
 
+// Built-in installation is pinned by the Main-owned inspection. The app's
+// credentials are pinned by installation, never by the selected project.
+export function isProfilePluginRequest(request: NativeSettingsRequest) {
+  return (
+    request.method === 'settings.plugins.publicTools' ||
+    request.method === 'settings.plugins.account' ||
+    ((request.method === 'settings.plugins.marketplace.inspect' ||
+      request.method === 'settings.plugins.marketplace.registration' ||
+      request.method === 'settings.plugins.install') &&
+      request.workspaceId === undefined)
+  );
+}
+
 export type NativeSettingsIntent =
-  | { type: 'close' | 'saved' | 'browse-plugins' }
-  | { type: 'return-to-plugin-session'; scope: NativeSettingsPluginSession }
+  | { type: 'close' | 'saved' }
+  | { type: 'return-to-plugin-session' | 'use-plugin'; scope: NativeSettingsPluginSession }
   | { type: 'editor'; editor: DesktopEditor }
   | { type: 'theme'; theme: NativeThemePreference };
 export type NativeSettingsAction = { instanceId: string } & (
@@ -143,14 +160,24 @@ const methodNames = [
   'settings.userMcp.cancel',
   'settings.userMcp.clear',
   'settings.userMcp.tools',
+  'settings.plugins.publicTools',
+  'settings.plugins.account',
   'settings.plugins.mcp.read',
+  'settings.plugins.mcp.tools',
+  'settings.plugins.mcp.skills',
+  'settings.plugins.mcp.skill',
+  'settings.plugins.skill.preview',
+  'settings.plugins.skill.document',
   'settings.plugins.mcp.submit',
   'settings.plugins.mcp.credential',
   'settings.plugins.mcp.packageConfiguration',
   'settings.plugins.mcp.python',
   'settings.plugins.mcp.lookup',
+  'settings.plugins.mcp.cancel',
   'settings.plugins.list',
   'settings.plugins.registration',
+  'settings.plugins.marketplace.inspect',
+  'settings.plugins.marketplace.registration',
   'settings.plugins.close',
   'settings.plugins.inspect',
   'settings.plugins.install',
@@ -167,6 +194,8 @@ const methodNames = [
   'settings.skills.document',
   'settings.skills.document.close',
   'settings.skills.setEnabled',
+  'settings.skills.openFile',
+  'settings.skills.reveal',
   'settings.skills.uninstall',
   'webSearch.settings.read',
   'webSearch.settings.save',
@@ -200,7 +229,13 @@ const resultKinds: ReadonlySet<string> = new Set([
   'settings.plugins.list',
   'settings.plugins.registration',
   'settings.plugins.inspection',
+  'settings.plugins.account',
   'settings.plugins.mcp',
+  'settings.plugins.mcp.tools',
+  'settings.plugins.mcp.skills',
+  'settings.plugins.mcp.skill',
+  'settings.plugins.skill.preview',
+  'settings.plugins.skill.document',
   'settings.plugins.mcp.credential',
   'settings.plugins.mcp.packageConfiguration',
   'settings.plugins.mcp.python',
@@ -351,19 +386,12 @@ function pluginRoute(
   )
     return false;
   const target = value.target;
-  switch (target.kind) {
-    case 'register':
-    case 'mcp-list':
-      return keys(target, ['kind']);
-    case 'preset':
-      return keys(target, ['kind', 'id']) && text(target.id) && !!nativeMcpMarketPreset(target.id);
-    case 'mcp':
-    case 'skill':
-    case 'plugin':
-      return keys(target, ['kind', 'id']) && text(target.id) && target.id.length <= 1024;
-    default:
-      return false;
-  }
+  return (
+    target.kind === 'connect' &&
+    keys(target, ['kind', 'id']) &&
+    text(target.id) &&
+    target.id.length <= 1024
+  );
 }
 
 export function isNativeSettingsState(v: unknown): v is NativeSettingsState {
@@ -438,10 +466,9 @@ export const isNativeSettingsRelease = (request: NativeRequest) =>
 export function isNativeSettingsIntent(v: unknown): v is NativeSettingsIntent {
   return (
     record(v) &&
-    ((keys(v, ['type']) &&
-      (v.type === 'close' || v.type === 'saved' || v.type === 'browse-plugins')) ||
+    ((keys(v, ['type']) && (v.type === 'close' || v.type === 'saved')) ||
       (keys(v, ['type', 'scope']) &&
-        v.type === 'return-to-plugin-session' &&
+        (v.type === 'return-to-plugin-session' || v.type === 'use-plugin') &&
         record(v.scope) &&
         keys(v.scope, ['generation', 'expectedStoreId', 'workspaceId', 'sessionId']) &&
         count(v.scope.generation) &&

@@ -9,6 +9,8 @@
 | 终端 | [控制器](src/tui/controller.ts)保留调用接口，[会话操作](src/tui/controller/session.ts)与[偏好](src/tui/controller/preferences.ts)分开维护。见[控制器回归](test/tui/controller.test.tsx) |
 | 生成图片 | 桌面[消息投影](src/desktop/conversation/use-conversation-projection.tsx)将生成中的卡片、原图及[异常说明](src/desktop/image-generation-issue.ts)保留在处理过程折叠之外。连续的多张图片通过[右侧可滚动的缩略图列表](src/desktop/GeneratedImageSwitcher.tsx)切换主图。放大时将同组可读图片交给[共享预览](src/desktop/ImageGallery.tsx)，切图同步正文选择。[桌面宿主](../../apps/desktop/docs/conversation.md#生成图片)负责派发核对、进度估算、原图准入和预览，[终端](src/tui/README.md)显示精确导出命令。 |
 
+桌面会话的 `renderTurnDiff` 由[轮次投影](src/desktop/conversation/use-conversation-projection.tsx)在已结束的用户轮次末尾提供。输入历史尚不连续或汇总正在接续时不挂载。宿主负责文件归属和快照读取，消息复制和附件保留各自入口。[会话停靠栏](src/desktop/session-page/use-session-layout.tsx)向原「变更」面板传递本次点击的文件路径，宿主在当前比较列表中定位。
+
 ## 浏览器入口
 
 终端输入的模型选择与恢复提交由 [TUI controller](src/tui/README.md) 维护。
@@ -21,13 +23,25 @@
 
 [Sidebar](src/desktop/Sidebar.tsx)通过宿主提供的 `sessionSearch` 范围和可用性接入[SessionSearch](src/desktop/SessionSearch.tsx)，搜索材料来自完整会话／项目展示目录。数量不完整或来源失效与无匹配分别展示；同名项目使用可选登记位置辨识。搜索框为空时只显示最近 7 天更新的会话，关键词搜索覆盖完整目录。结果在同一列表中展示，滚动到底部附近或用方向键可继续浏览。行间距为 4px，悬停和选中复用侧栏导航底色，悬停底色即时切换。面板高度随可用视口确定。异步宿主等待新查询时可保留上一次查询的结果和滚动位置或空结果提示。空结果提示取决于已确认的查询。收到新查询结果后替换列表并回到顶部，等待期间暂停打开结果。搜索期间原侧栏目录隐藏但保留挂载，取消恢复折叠状态与焦点，打开沿原宿主回调。[DOM回归](test/isolated/desktop-session-search.test.tsx)覆盖旧会话、重名、键盘／输入法、排序刷新后选中项滚动、范围变化、空结果交接、失效及恢复。当前 Native 数据边界和验证限制见[Desktop owner](../../apps/desktop/docs/window-and-navigation.md#侧栏会话搜索)。
 
+普通内置网页沿 [SessionTabs](src/desktop/SessionTabs.tsx) 回报标题、网站图标和任务关联。浏览器工具行和受控标签共用[窗口与指针图标](src/desktop/browser-control-icon.ts)，平时标签显示[网站图标](src/desktop/SiteMark.tsx)。[卡片](src/desktop/BrowserTaskCard.tsx)左侧预览网页，右侧信息区顶部显示浏览器图标和「内置浏览器」，仅为仍存活的网页显示展开箭头。[会话投影](src/desktop/conversation/use-conversation-projection.tsx)在该轮首次浏览器调用处显示一组独立的「已使用浏览器」标题和实时预览。标题没有展开开关，卡片与标题一起位于可折叠的思考过程之外。间距沿用会话内容块。
+
+首次浏览器调用在卡片处分隔思维链。后续普通调用只更新卡片内容。若前后都是思考，沿用卡片下方同一组的展开状态和步骤顺序。后续调用仍分隔工具组和图片组，审批、失败及恢复行各自保留原位置。卡片右侧显示最近已确认的操作说明。后续工具可单独成行或形成新分组，收展状态按边界分别保存。技能加载保留在原位置。同一张卡的浏览器回执共同决定状态。若用户在两次调用之间停止任务，交还页面时不会因上一次读取成功而短暂显示「已完成」。会话已取消但浏览器的原始执行仍在等待持久回执时，卡片保留「进行中」。回执确认停止才显示「已停止」，效果未知则直接显示「待确认」。后续成功不会掩盖先前的失败或待确认结果。未显示过卡片时，沿用[工具摘要](src/desktop/tool-activity-labels.tsx)，成功的浏览器操作可与同组完成的 `computer-use` 技能准备步骤汇总为「已使用浏览器」。多页任务选用当前清单中本轮最近关联的存活页。页面状态变化不改变面板开合或选中项。显式点击卡片才选择对应标签并展开浏览面板。恢复未定或阅读失效期间不执行点击。
+
+独立脚本制品使用[任务分组](src/desktop/browser-task-groups.ts)。同一脚本环境的多次调用更新同一张卡。交给用户后，只有所属轮次仍在进行且原页仍在时显示「等待用户操作」。本轮结束、唯一待处理原页被关闭或用户关闭最后一个已交还的标签时立即显示「已结束」。本轮只清理未完成的操作也显示「已结束」。若本轮完成信号先到、最后一条工具记录尚未读出，[消息投影](src/desktop/conversation/use-conversation-projection.tsx)让仍在进行的卡片保留原状态，避免先显示「已结束」再改成「已完成」。已交给用户、已停止、失败或结果未知的卡片按已有回执及时更新。读取条件未满足、确认框未处理或新窗口被拦截时，宿主返回 `ended`，卡片显示「已结束」。只有宿主确认完成后才显示「已完成」。完成后脚本再报错显示「部分失败」，交给用户后脚本报错在本轮结束时显示「未完成」。不确定的效果优先显示「待确认」。重查页面时只沿用同一任务、同一页面绑定已确认的状态。新一轮的网页操作仅在本轮消息下成卡，即使仍然使用原标签。同一轮里连续接手的网页任务共用一张卡。即使中间交还过控制，原卡也会随新操作更新预览、说明和状态。遇到可见的其他工具、回复正文或已送达的引导消息，下一项独立的网页任务才在新位置另起一张。思考、隐藏步骤和投递占位不分卡。无关引导和读取文件本身不会结束仍在执行的原任务，也不会恢复等待人工操作的网页。仅列出标签、接手前发现引用失效等没有实际网页操作的调用不建卡。失败记录留在原位置，不提前显示下一张操作卡。卡片可恢复这一组仍在的标签。交还时若有唯一已核实的 `handoffPage`，卡片定位到该原页。该页不存在时保留只读记录，不能用同组的其他页面替代。其他情况选中最近使用的原页。跨组复用的网页只归最新一组，旧组没有其他原页时保留只读记录。分组只使用宿主确认的任务和网页标识，不匹配网址或标题。后续分组用首条操作的稳定展示标识衔接实时消息和持久记录。没有脚本任务回执的会话沿用普通规则。见[跨轮及同轮回归](test/desktop-browser-tasks.test.tsx)。
+
+[卡片记录](src/desktop/browser-task-records.ts)按会话在本机记录实际显示过卡片的轮次标识。本机标记必须匹配同轮浏览器工具记录。新窗口没有标记时，[浏览器卡片](src/desktop/BrowserTaskCard.tsx)也可根据桌面传入的 `browserPageReceipt` 恢复已结束轮次的只读记录。优先匹配当前存活的原页，普通制品同轮只显示一张卡片。页面全部关闭后，原卡片保留任务状态，撤掉取帧和打开入口。预览、站点、标题和页面令牌不随标记保存。没有缓存画面的只读记录沿用等待首帧时的[窗口与指针图标](src/desktop/browser-control-icon.ts)，在预览区居中显示，不附加提示文字。
+
+[浏览器卡片](src/desktop/BrowserTaskCard.tsx)最大宽度 320 CSS px。左侧的 16∶9 [预览区](src/desktop/BrowserTaskPreview.tsx)最多为 160×90 CSS px。完整视口按原比例居中缩放，指针相对实际图像定位，排除留白。右侧的「内置浏览器」和任务状态分别对齐预览区的上沿和下沿。中间的操作说明或网页标题使用 14px 字号，最多两行，超出时显示省略号。窄栏仅能容纳一行时使用单行省略。没有描述时保留中间空位。交还时只撤下指针，保持原文档最后的画面。当前会话可阅读、卡片进入可视区且网页受控时，取完一帧后至少等待 280 毫秒再读取，隐藏、切出或交还后停止连续刷新。图片和指针的更新只发生在预览内，标签清单、会话正文和阅读位置不随每帧重建。点击反馈与输入光标来自宿主上报的位置。蓝色箭头不附带文字，靠近右侧和下边缘时仍朝左上，尖端对准真实落点。减少动态效果时关闭指针过渡和点击扩散。[会话缓存](src/desktop/ConversationCache.tsx)的每个会话各自保留标签清单和最后的预览，计入原有内存限额。切回时，新的读取函数沿用同一轮、同一任务序号和同一文档已显示的画面。重新核实前不发起读取，核实后已完成的卡片无需重复读取末帧。替换标签、文档或任务时丢弃旧画面。数据来源与实窗验证归 [Desktop](../../apps/desktop/docs/browser.md#后台网页与会话卡片)。
+
 `SessionPage.workspaceTab` 让宿主的受管网页内容进入原 `SessionTabs`：共用标签栏、标签模型和原可拖动分栏，不新增详情壳或放大／还原按钮。明确请求按scope／requestId去重并选择已有workspace标签；含该标签时首次调宽62%，后续tab切换保留用户拖动宽度。workspace内容保持挂载，只接收当前可见性；收起／切tab不赋予UI取消任务的权限。同一次提交中的各个打开请求依次更新最新标签状态；普通browser释放、child与变更读取仍遵循原owner。
+
+插件、技能和定时任务的详情共用标题栏左侧的[返回链接](src/desktop/UtilityBackLink.tsx)。桌面宿主通过 `pluginBackLink` 提供当前标签的名称、禁用状态和返回动作。
 
 [SessionPage](src/desktop/SessionPage.tsx) 的项目目录在会话和定时任务之间沿用同一原生滚动容器。切换右栏范围时，在绘制前取消旧宽度操作并应用目标收展状态。会话右栏在当前窗口共用手动调整后的像素宽度，重新分栏时按可用空间和面板上限恢复。只有用户调整会更新这一宽度。浏览工作区和轨迹沿用首次宽栏布局的 62% 默认值。「变更」位于右栏前台且窗口尚无手动设置时，独立展开取可用宽度的 62% 并限制在 960px 内。同一停靠区还显示浏览标签时，仅在自动分配超过 960px 时收窄。[SessionTabs](src/desktop/SessionTabs.tsx) 按宿主范围在窗口内保留最近八个范围的收展、标签及选择。缓存保存展示数据，离开的标签内容卸载。返回时宿主可在目标选择准备阶段给「变更」与「执行轨迹」提供只读预览，恢复原分栏和展示数据。读取资格与内容更新由各面板在目标会话确认后恢复。
 
 ## 操作错误反馈
 
-[桌面工具行](src/desktop/ToolActivity.tsx)保留文件读取和方案写入的目标按钮。宿主确认读取资格前按钮处于只读状态，回执接管时复用原按钮。批量网页的逐页结果和子 Agent 续派的指令共用原工具行的展开控件。父会话中的续派使用消息图标，宿主提供精确子工作时可从展开详情打开。
+[桌面工具行](src/desktop/ToolActivity.tsx)在单行和聚合内的明细行中使用宿主核实的内置应用 ID 显示[插件图标](src/desktop/PluginIdentity.tsx)，没有应用 ID 时沿用通用工具图标。工具行保留文件读取和方案写入的目标按钮。[MCP 结果预览](src/desktop/McpResultDetail.tsx)在展开时读取成功回执的文本块数组或带结构化数据的成功结果，在一个可滚动的终端样式文本框中显示完整 JSON。只移除 Kite 的成功提示前缀，文本块保留原始字符串类型，混合块与结构化字段一并保留。仅对可无损往返的紧凑 JSON 添加缩进。超大整数、重复键、深度超过 64 层或超出排版预算的结果保留原文。已核实未派发的 MCP 自动审核拒绝仅在原文完整匹配时将模型指引替换为未执行提示，保留原审核原因。MCP 工具行直接显示审核等待状态，确认未派发时区分超时、技术失败和被阻止的重复送审。宿主确认读取资格前按钮处于只读状态，回执接管时复用原按钮。批量网页的逐页结果和子 Agent 续派的指令共用原工具行的展开控件。父会话中的续派使用消息图标，宿主提供精确子工作时可从展开详情打开。
 
 桌面窗口通过 `CommittedErrorFeedback` 发布已提交页面的错误回调。使用 `useErrorFeedback` 的控件优先使用自身的 `onError`，其次使用局部 `ErrorFeedbackContext`，两者均未设置时才订阅窗口。异步操作持有启动时取得的回调，切页后仍由原宿主判断是否可展示该错误。
 
@@ -53,7 +67,7 @@ Windows x64 的 Electron 隔离窗口核对了文件操作菜单和设置 Select
 
 ## 输出文件展示
 
-桌面会话复用已提交的历史条目。共享 Conversation 按条目核对消息、终态与展开状态，接入的宿主补齐该条目的读取事实。最新回复变化只交接自动显示的复制与时间栏，旧条目的正文、工具与附件可复用原树。[Desktop 接入](../../apps/desktop/docs/trajectory.md#执行观察与操作准入)
+桌面会话复用已提交的历史条目。共享 Conversation 按条目核对消息、终态与展开状态，接入的宿主补齐该条目的读取事实。每轮已确认最终回复的复制与时间栏常显。新一轮完成时，旧条目的信息栏、正文、工具与附件可复用原树。[Desktop 接入](../../apps/desktop/docs/trajectory.md#执行观察与操作准入)
 
 `renderMessageActions` 让桌面宿主在消息的复制和时间栏加入操作。宿主提供消息资格，并将会改变正文或操作栏的编辑状态纳入历史条目的缓存事实。编辑器在对话列内横向展开，以公共 `Textarea` 和 `Button` 承载正文与下方操作，原时间及复制操作收起。消息操作按钮复用公共尺寸和悬停、键盘焦点行为。编辑操作受限时保留按钮焦点及禁用语义，由宿主在点击或键盘激活时反馈原因。 [编辑重发接入](../../apps/desktop/docs/input-and-startup.md#真实输入消息的唯一展示)
 
@@ -184,11 +198,11 @@ Desktop 入口导出公共 shadcn Input、Textarea、Select 和 Switch 供 Nativ
 
 Desktop入口导出现有[Popover](src/desktop/components/ui/popover.tsx)的 Root、Content 与 Trigger，供宿主组合按钮锚定浮层；Content可选 `container` 转交原Radix Portal，未指定时仍沿原body目标。Native设置将浮层挂在当前设置Dialog内，保留主题和焦点范围并避开卡片／滚动区裁剪；浮层状态和配置操作仍归宿主。
 
-[MessageCopyButton](src/desktop/MessageCopyButton.tsx)沿公共 `icon-sm` 使用28px按钮、14px图标及统一8px圆角，默认、成功和失败状态保持相同尺寸；不再单独指定按钮宽高。`--control-gap: 4px` 统一控制按钮与时间的横向间距，`--message-meta-offset: 2px` 保留用户气泡／Agent正文到信息栏的垂直间距；含信息栏的消息保留 `28 + 2 + 8 = 38px` 底部空间，确保工具栏与下一条消息至少间隔8px。最新一轮已确认最终回复的信息栏直接显示。共享全文阅读器在绘制前交付当前已核实正文，复制按钮与完整正文同帧出现。用户消息和较早回复在悬停或键盘聚焦时显示。复制仍使用原文及现有准入条件。
+[MessageCopyButton](src/desktop/MessageCopyButton.tsx)沿公共 `icon-sm` 使用28px按钮、14px图标及统一8px圆角，默认、成功和失败状态保持相同尺寸；不再单独指定按钮宽高。`--control-gap: 4px` 统一控制按钮与时间的横向间距，`--message-meta-offset: 2px` 保留用户气泡／Agent正文到信息栏的垂直间距；含信息栏的消息保留 `28 + 2 + 8 = 38px` 底部空间，确保工具栏与下一条消息至少间隔8px。已确认最终回复的信息栏直接显示，空闲的复制和分叉按钮用较淡的主题色，悬停和键盘聚焦时使用前景色。共享全文阅读器在绘制前交付当前已核实正文，复制按钮与完整正文同帧出现。用户消息的信息栏在悬停或键盘聚焦时显示。复制仍使用原文及现有准入条件。
 
 [Conversation](src/desktop/Conversation.tsx)的 `.message-meta` 将复制与时间放在正文下方同一行，用户消息反向排列为时间在左、复制在右。渲染按真实位置区分独立消息、Turn 过程和轮次结果。首条输入、用户引导及符合复制资格的最终回复使用信息栏。过程内的非用户正文和子 Agent 结果通知没有信息栏，也不为它留空。点击复制直接写入原文。信息栏使用 `user-select: none`，聊天全选寻找正文端点时同样排除它。[时间格式](src/desktop/message-time.ts)只接宿主 `Message.createdAtMs`，按本地日历区分当天、昨天、本年日期和其他年份；不以24小时差推断昨天，完整 `time` 语义保留 ISO instant、秒与原时刻 UTC 偏移。悬停／聚焦消息重新计算日期标签；缺失或无效时间保持未知，不调用当前时间补造来源。格式回归见[日期边界](test/desktop-message-time.test.ts)，复制与全选回归沿原[消息复制文件](test/isolated/desktop-message-copy.test.tsx)。
 
-桌面轮次的正文可先于 Run 终态保存。回复的信息栏随最终回复资格一起显示，正文先保存时悬停也不会提前出现单独的时间。最新最终回复的信息栏默认可见。[浏览器回归](../../apps/desktop/test/history-isolation-browser.fixture.ts)分开投递这两个状态，并在新一轮输出期间核对旧消息、工具和附件列表的渲染次数。编辑按钮独立更新禁用状态，迟到的文件只更新所属轮次。
+桌面轮次的正文可先于 Run 终态保存。回复的信息栏随最终回复资格一起显示，正文先保存时悬停也不会提前出现单独的时间。历史最终回复的信息栏也保持可见。[浏览器回归](../../apps/desktop/test/history-isolation-browser.fixture.ts)分开投递这两个状态，并在新一轮输出期间核对旧消息、工具和附件列表的渲染次数。编辑按钮独立更新禁用状态，迟到的文件只更新所属轮次。
 
 2026-10-23，macOS／Bun1.4.2：消息复制、轮次过程、Agent 邮件与 Native transcript DOM 四个完整文件31项／1800断言通过，UI／Desktop typecheck、格式及边界检查通过。实际 SessionPage／Conversation 与生产编译 CSS 在隔离浏览器的深浅主题、1280／390px四组场景中逐步核悬停、聚焦、流式到完成、折叠展开及冷重挂；原信息栏28px高度与38px预留可复现，修复后过程中间正文和 Agent 邮件不生成信息栏，首条输入、引导及最终回复通过浏览器 Clipboard API 写入和读回的原文一致。268条布局／复制观察和补充长历史136条观察没有额外信息栏误现、横向溢出或页面错误；上翻阅读期间追加和完成均保持400px位置。夹具不读取用户 Store、不启用生产诊断；未重验完整安装版 Electron 或 Native 系统剪贴板。本机原始证据已缺失。
 
@@ -443,7 +457,7 @@ Composer 的图片卡片保持固定预览区域，接受宿主交付的小尺�
 
 `SessionPage`手动动画收起准确已展示浏览器时，关闭意图立即更新，同scope原页仅保持到既有布局rAF开始，再同批撤页与折叠。立即重开、scope／active tab／host panel替换和无布局都退休pending；不为保画面恢复旧owner或延迟真正覆盖／隐藏。普通详情、导航及已有网页直接展开时序保持。[同提交与退休回归](test/isolated/desktop-session-page-render.test.tsx)只证明状态与面板目标，真实原生过程归上述Desktop owner。
 
-`useSessionTabs`把明确关闭浏览器标签与scope变化／组件卸载分开。关闭回执失败时只合并回准确原标签，保留后来选择、标题及其他标签改动；同 scope 往返也不能接纳旧 owner 回执。关闭结果未确认时恢复原标签和关闭控件。最后一页因关闭而收起时，只为同一次失败恢复展开一次。后续新开标签和其他页面的选择一起保留。后两者只结束界面观察，由Native Pane撤下呈现，Main继续持有网页；私有restore可交付同scope的全部存活页及activeId，保留旧单page消费形式。恢复清单不授控制权，迟到或错误scope不发布。不同网址的Agent新页保留已有标签，后台会话不因恢复清单抢占当前选择；明确Tab X交宿主核准确当前scope并关闭原页，活动操作的结果与资源清理另核，不把控制权移给替代页。实现和真实资格归[Desktop owner](../../apps/desktop/docs/browser.md#统一浏览器入口候选2026-10-28)。
+`useSessionTabs`把明确关闭浏览器标签与scope变化／组件卸载分开。关闭回执失败时只合并回准确原标签，保留后来选择、标题及其他标签改动；同 scope 往返也不能接纳旧 owner 回执。关闭结果未确认时恢复原标签和关闭控件。最后一页因关闭而收起时，只为同一次失败恢复展开一次。后续新开标签和其他页面的选择一起保留。后两者只结束界面观察，由Native Pane撤下呈现，Main继续持有网页；私有restore可交付同scope的全部存活页及activeId，保留旧单page消费形式。恢复清单不授控制权，迟到或错误scope不发布。不同网址的Agent新页保留已有标签，后台会话不因恢复清单抢占当前选择；任务持有的标签点 × 只移到后台，普通页或已交还页面的关闭请求才交宿主核验当前 scope 和原页。实现和真实资格归[Desktop owner](../../apps/desktop/docs/browser.md#统一浏览器入口候选2026-10-28)。
 
 [SessionPage](src/desktop/SessionPage.tsx)的可选`tabsScopeKey`独立持有标签model、选中页、展开意图及已处理请求的展示身份，缺省沿原readingKey。Native以已知Store／当前选择意图提供稳定scope；正文读取、Caller generation或暂时缺少selection不应重建同一会话的标签，实际Store／会话变化仍重置展示。正文Conversation与历史readingKey、恢复准入browserRestoreKey和宿主权限均保持独立，稳定tab scope不恢复旧reader或操作资格。
 
@@ -603,14 +617,16 @@ Web 目录从轻量浏览器入口复用 [Badge](src/desktop/components/ui/badge
 
 有限 renderMessage、Composer 控件/输入标签/发送门禁 slot 和 detailPanel 让宿主接入已验证公共正文 reader、准确 controller 与原右侧栏；缺省保持原展示契约。侧栏开关不卸载 Conversation，宿主 detailPanel 关闭则卸载所属工具内容以释放原读取，不沿旧动画缓存保留隐藏 reader。Sidebar 在连接标签为空且未提供 connection action 时不生成连接行，宿主提供设置回调时在侧栏底部展示「设置」。Native 的测试辅助入口显示规则归 [Desktop owner](../../apps/desktop/docs/input-and-startup.md#普通客户端与测试诊断)。UI 不读文件、发请求或取消业务。缺少真实操作回调时不从 view model 推造能力；Message completion 不能提升为 final reply 或旧 Tool grouping。
 
-[SessionTabs](src/desktop/SessionTabs.tsx)由 SessionPage 标题栏的「浏览面板」图标打开。受控 Radix Tabs 展示网页、文件预览和子 Agent 详情。浏览面板的新增按钮、执行轨迹的更多菜单以及变更面板的文件工具与各自的关闭按钮之间使用同一款短竖分隔线。SessionPage 的浏览器图标按钮负责侧栏收展，并根据 `aria-expanded` 切换底色高亮。标签选中态使用底色，键盘聚焦时显示内侧焦点框。标签超出栏宽时横向滚动，滚动区两端按剩余内容使用横向渐隐，选中项会滚入可见范围。新增和关闭面板按钮位于滚动区外。同一个会话的标签栏、变更和执行轨迹按打开顺序保存在 `useSessionTabs` 的范围缓存内。打开的面板从上到下分配右栏，接纳各自的交互和读取。[SessionDockTitle](src/desktop/RightSidebar.tsx)统一提供面板图标和固定名称。三块面板共用同高的透明标题栏，固定名称与各自的上下文控件放在同一行。上下分栏复用横向调高把手绘制标题栏上缘的 2px 边线。单独收起一个面板后，其余可见面板继续读取。变更和执行轨迹的面板头使用共享关闭按钮，复用顶栏收起并归还焦点的逻辑。会话摘要仅停靠时渲染关闭按钮。按钮与第一组摘要标题同排，点击后归还顶栏焦点。关闭最后一个标签通过 `onClose` 收起标签栏并将焦点返回顶栏按钮，释放原网页或详情 reader；再次从顶栏打开且没有现存标签时显示新空白页。宿主可通过 `childTabRequest` 打开子 Agent 详情，以准确 Session／Execution 去重并选择标签，并在同一右侧栏显示。标签模型初始为空，关闭最后一个标签后也保持为空；仅主动点击顶栏「浏览面板」且没有现存标签时创建空白网页。子详情首次打开、关闭后重开均不预建无关网页，已有网页仍保留。子标签只在当前可见时读取。启用 `childConversationCache` 时，有界缓存可保留正文树或其可视区，非当前子标签暂停效果。`onChildSessionChange` 将准确目标或关闭状态交还宿主；标题更新不重新打开已收起的侧栏。主会话的 `readingKey`、正文、输入区与环境卡不因子标签切换而改变。`useSessionTabs` 位于响应式 Group 之上，调宽、窗口缩放与收起保留当前会话标签；独立展示 scope 变化或页面卸载只结束界面观察，明确关闭标签才调用宿主 `closeBrowser`，网页是否销毁及原任务如何收束由宿主核实。`renderBrowser` 接收稳定 ID、可见性和标题回调；共享 `SessionBrowserToolbar` 只交付导航事件，不接触宿主接口。空白新标签页模式只显示地址输入，导航开始后在同一表单内恢复网页控件。宿主提供地址历史时，输入框用 combobox 语义显示最近建议，方向键移动选择并保持输入焦点，Esc 收起建议。浏览器控制入口统一放入 `.native-browser-tools`，`canNavigate=false` 时保留可选取的只读地址并禁用导航，宿主仍负责控制权校验。工具浮层的 Portal 表单提交不触发外层地址导航；Native 的固定行高、窄栏收纳与页面几何由[Desktop owner](../../apps/desktop/docs/browser.md#普通页面控制租约候选2026-10-27未发布)维护。标签栏以 `visible` 控制交互、原生网页可见性和工具 reader。标签页由 `changeTabsOpen` 同步保存 `tabsKey`。内置网页在等待分栏提交时保留当前展示，右栏宽度到达关闭位置后，网页隐藏和读者释放随之提交。阅读区与右栏直接更新宽度，外框继续裁切越界内容。`present` 仅在实际展开或退出动画期间保留外壳，结束、覆盖页面或让位其他详情面板时设置 `hidden`；空间不足导致实际折叠时也隐藏网页并卸载工具 reader，展开意图仍可在拉宽后恢复。外层 `#details` 使用不占布局空间的裁切，避免面板库的外层 `overflow: visible` 让300px最小内容宽度越界；减少动画和直接调宽继续遵循原规则。
+[SessionTabs](src/desktop/SessionTabs.tsx)由 SessionPage 标题栏的「浏览面板」图标打开。受控 Radix Tabs 展示网页、文件预览和子 Agent 详情。浏览面板的新增按钮、执行轨迹的更多菜单以及变更面板的文件工具与各自的关闭按钮之间使用同一款短竖分隔线。SessionPage 的浏览器图标按钮负责侧栏收展，并根据 `aria-expanded` 切换底色高亮。标签选中态使用底色，键盘聚焦时显示内侧焦点框。标签超出栏宽时横向滚动，滚动区两端按剩余内容使用横向渐隐，选中项会滚入可见范围。新增和关闭面板按钮位于滚动区外。同一个会话的标签栏、变更和执行轨迹按打开顺序保存在 `useSessionTabs` 的范围缓存内。打开的面板从上到下分配右栏，接纳各自的交互和读取。[SessionDockTitle](src/desktop/RightSidebar.tsx)统一提供面板图标和固定名称。三块面板共用同高的透明标题栏，固定名称与各自的上下文控件放在同一行。上下分栏复用横向调高把手绘制标题栏上缘的 2px 边线。单独收起一个面板后，其余可见面板继续读取。变更和执行轨迹的面板头使用共享关闭按钮，复用顶栏收起并归还焦点的逻辑。会话摘要仅停靠时渲染关闭按钮。按钮与第一组摘要标题同排，点击后归还顶栏焦点。关闭最后一个标签通过 `onClose` 收起标签栏并将焦点返回顶栏按钮，释放原网页或详情 reader；再次从顶栏打开且没有现存标签时显示新空白页。宿主可通过 `childTabRequest` 打开子 Agent 详情，以准确 Session／Execution 去重并选择标签，并在同一右侧栏显示。标签模型初始为空，关闭最后一个标签后也保持为空；仅主动点击顶栏「浏览面板」且没有现存标签时创建空白网页。子详情首次打开、关闭后重开均不预建无关网页，已有网页仍保留。子标签只在当前可见时读取。启用 `childConversationCache` 时，有界缓存可保留正文树或其可视区，非当前子标签暂停效果。`onChildSessionChange` 将准确目标或关闭状态交还宿主；标题更新不重新打开已收起的侧栏。主会话的 `readingKey`、正文、输入区与环境卡不因子标签切换而改变。`useSessionTabs` 位于响应式 Group 之上，调宽、窗口缩放与收起保留当前会话标签；独立展示 scope 变化或页面卸载只结束界面观察，关闭普通或已交还的网页才调用宿主 `closeBrowser`。任务持有的网页可以移出标签栏，由会话卡片恢复。`renderBrowser` 接收稳定 ID、可见性和标题回调；共享 `SessionBrowserToolbar` 只交付导航事件，不接触宿主接口。空白新标签页模式只显示地址输入，导航开始后在同一表单内恢复网页控件。宿主提供地址历史时，输入框用 combobox 语义显示最近建议，方向键移动选择并保持输入焦点，Esc 收起建议。浏览器控制入口统一放入 `.native-browser-tools`，`canNavigate=false` 时保留可选取的只读地址并禁用导航，宿主仍负责控制权校验。工具浮层的 Portal 表单提交不触发外层地址导航；Native 的固定行高、窄栏收纳与页面几何由[Desktop owner](../../apps/desktop/docs/browser.md#普通页面控制租约候选2026-10-27未发布)维护。标签栏以 `visible` 控制交互、原生网页可见性和工具 reader。标签页由 `changeTabsOpen` 同步保存 `tabsKey`。内置网页在等待分栏提交时保留当前展示，右栏宽度到达关闭位置后，网页隐藏和读者释放随之提交。阅读区与右栏直接更新宽度，外框继续裁切越界内容。`present` 仅在实际展开或退出动画期间保留外壳，结束、覆盖页面或让位其他详情面板时设置 `hidden`；空间不足导致实际折叠时也隐藏网页并卸载工具 reader，展开意图仍可在拉宽后恢复。外层 `#details` 使用不占布局空间的裁切，避免面板库的外层 `overflow: visible` 让300px最小内容宽度越界；减少动画和直接调宽继续遵循原规则。
 
 
 拖动分隔线时，[SessionPage](src/desktop/SessionPage.tsx)通过 Group 的实时 `onLayoutChange` 投影实际折叠状态，及时撤下右栏的 `visible`／`present`；`onLayoutChanged` 只在交互完成后确认用户关闭意图。窄窗口自动折叠只暂撤呈现，不等于用户关闭文件：保留同一有效预览实例及拉宽后恢复的意图。显式关闭或预览归属变化仍沿原有关闭边界。 会话工具／文件预览展开后的最小宽度为 320px，分栏和原生几何约束共用同一个尺寸来源；设置表单维持独立宽度规则。折叠布尔值相同直接返回，不为稳定正宽通知逐像素读取布局。[页面展示回归](test/isolated/desktop-session-page-render.test.tsx)6项83断言通过，核完成通知前隐藏、原页节点保留、显式关闭与自动折叠的恢复差异，以及同值通知不追加几何读取；测试受控发送布局通知，不替代实际指针拖动。真实开发客户端的边框收起、隐藏时缩窗、原页展开及连续画面限制归[Desktop owner](../../apps/desktop/docs/browser.md#macos-原生分栏与浏览器工具栏2026-10-31)。
 
 Native 浏览器的标签 header 与地址栏持续由同一主 Renderer 绘制。[地址栏](src/desktop/SessionTabs.tsx)聚焦时显示最近记录，输入后最多提供六条匹配项。macOS 和 Windows 宿主通过[地址建议接口](src/desktop/use-browser-address-popup.ts)在原生窗口中展示列表。输入框保留焦点，键盘高亮和无障碍选项使用同一组结果。筛选和尺寸更新复用窗口，失焦、隐藏、输入法组词或 Esc 收起列表，早期请求的返回值失效。其他平台或原生弹层不可用时由 Chromium 的 `datalist` 提供建议。原生弹层暂时无法显示时，本次编辑使用回退列表，下次聚焦时重新尝试。两种路径都保留工具栏和网页尺寸，只有明确选中建议或提交表单才导航。共享 UI 不再提供远端 Chrome 展示 ports、hosted 隐藏或跨 Renderer 动作转发。[SessionTabs](src/desktop/SessionTabs.tsx) 保留唯一8项模型，浏览器 Pane 保持挂载并接收可见性；切标签、收起、换 scope 与页面卸载只撤展示，真正网页寿命由宿主 Main 负责。Native 的单一网页矩形、首文档可绘制及弹层恢复归[Desktop owner](../../apps/desktop/docs/browser.md#固定-renderer-布局收敛2026-11-02)。
 
-`useSessionTabs` 在用户点击 X 的同一调用栈发起一次宿主 `closeBrowser`，让宿主在 UI 模型变化前捕获准确原页 token；不再预备旧 Root／Chrome 交接或等待显示画布。邻页选择与最后一项收栏仍在同次更新完成。原 scope 和准入仍有效时，关闭失败会合并回准确原标签。原意图仍有效时恢复原选中项，结果未知时由用户决定是否再次关闭。切标签不预读目标截图；已有浏览器原页展开使用最终栏宽。共享组件只交付准确 ID 与有限交互，页面、Run 与租约是否结束由宿主核实。[标签回归](test/isolated/desktop-session-tabs.test.tsx)核第九个及后续标签、真实关闭一次、邻居选择、scope、迟到失败、清单恢复与 reader 释放。
+`useSessionTabs` 将仍由任务持有的网页保留在 `mountedTabs` 中。点击 × 只从可见标签清单移除该页并撤下呈现。窗口的 `sessionStorage` 按会话和标签记住隐藏状态，切回或重载时仍由宿主核实页面。卡片按轮次、页面 ID 和关联序号恢复同轮隐藏标签，选中最近操作的一页。停止任务沿用会话入口。
+
+普通网页和已交还网页的 × 在用户点击的同一调用栈发起一次宿主 `closeBrowser`，让宿主在 UI 模型变化前捕获准确原页 token；不再预备旧 Root／Chrome 交接或等待显示画布。邻页选择与最后一项收栏仍在同次更新完成。原 scope 和准入仍有效时，关闭失败会合并回准确原标签。原意图仍有效时恢复原选中项，结果未知时由用户决定是否再次关闭。切标签不预读目标截图；已有浏览器原页展开使用最终栏宽。共享组件只交付准确 ID 与有限交互，页面、Run 与租约是否结束由宿主核实。[标签回归](test/isolated/desktop-session-tabs.test.tsx)核第九个及后续标签、真实关闭一次、邻居选择、scope、迟到失败、清单恢复与 reader 释放。
 
 共享 `SessionBrowserToolbar` 继续交付地址、前进／后退和刷新／停止事件，`canNavigate=false` 保留可选取的只读地址并阻止导航。地址聚焦时保编辑、选区与 IME，失焦同步最后确认 URL；同一 owner 的 React Refresh 不清未提交地址，真正 scope／页面／Host／文档变化退休旧编辑。新对话的手动网页由 Desktop 的 Root-local 草稿 owner 绑定，不为展示创建 Session 或授 Agent 控制。首个网址的 loading／错误层持续在 Root 中，Main 自行证明准确新文档可绘制后显示真实页；普通显示成功不成为观察或输入证明。首次／恢复的布局在当前Root layout commit同步准入，稳定resize继续单在途异步校准；这不证明原生surface与Root像素同帧提交。冻结制品已观察到单帧暗空、重开空底及灰带，整体体验验收尚未通过，准确过程、范围与未完成工作仍归Desktop owner。
 
@@ -1008,4 +1024,6 @@ Trace 沿原提交身份显示首条输入的「正在创建会话…」和创�
 
 站点图标来自本次应用运行中同一会话手动打开的 HTTPS 页面所内嵌的 PNG；缺失时显示地球，不为图标访问网站。普通网页搜索的工具行复用同一来源列表。宿主确认执行身份后用 `receiptDetails` 提供展开内容，不渲染原始传输文本；展开时来源标题按自然宽度排列，不显示序号；域名和已有摘要通过“来源详情”查看，较多来源可以继续展开。普通搜索使用自己的单个折叠行，混合工具轨迹保留分组。工具来源不成为模型正文的引用。
 
-原生 Desktop 可通过 [SessionPage](src/desktop/SessionPage.tsx) 注入插件中心和侧栏动作。共享 UI 负责导航、布局和隐藏会话输入区；插件目录和管理授权仍由 Desktop 宿主负责。
+原生 Desktop 通过 [SessionPage](src/desktop/SessionPage.tsx) 注入插件和技能页面。共享 UI 负责导航、布局和隐藏会话输入区。插件声明、安装和授权由 Desktop 宿主管理。
+
+[Composer](src/desktop/Composer.tsx) 与 [PromptEditor](src/desktop/PromptEditor.tsx) 将 `plugin-connection` 作为临时菜单动作。选择时保存输入元素、文本、引用位置和选区，交给宿主打开连接弹层。只有原编辑状态仍匹配，并且宿主明确请求插入时，才生成普通插件引用。关闭或迟到的结果不会发消息或写入其他草稿。

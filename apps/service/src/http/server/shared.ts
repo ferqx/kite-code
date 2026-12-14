@@ -35,6 +35,10 @@ export interface ServiceOptions {
   desktopWorktreeSettings?: DesktopWorktreeSettingsPort;
   /** Paired Desktop only. Registry secrets do not enter public configuration or actions. */
   registryMcpCredential?: RegistryMcpCredentialPort;
+  pluginCatalogue?: import('../../plugin-catalogue').PluginCataloguePort;
+  pluginAuthorization?: ReturnType<
+    typeof import('../../plugin-authorization-handler').createPluginAuthorization
+  >;
   registryPackageConfiguration?: RegistryPackageConfigurationPort;
   registryPython?: RegistryPythonPort;
   marketplacePublication?: MarketplacePublicationPort;

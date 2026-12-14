@@ -123,7 +123,7 @@ export function nativeMcpLoginFailureCopy(
     case 'mcp_oauth_timeout':
       return '授权超时';
     case 'mcp_oauth_browser_unavailable':
-      return '无法打开浏览器';
+      return '无法打开外部浏览器';
     case 'mcp_credential_store_locked':
       return '系统凭据库已锁定';
     case 'mcp_credential_store_unavailable':
@@ -194,7 +194,7 @@ export function nativeMcpLoginQuestionCopy(
               {
                 const: 'login',
                 title: '去登录',
-                description: '在浏览器中完成授权，不自动重试本次调用。',
+                description: '在外部浏览器中完成授权，不自动重试本次调用。',
               },
               { const: 'later', title: '稍后', description: '不登录，继续当前对话。' },
             ],

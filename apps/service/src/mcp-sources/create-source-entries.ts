@@ -23,6 +23,7 @@ import type {
   ToolResult,
 } from '@kite-ai/agent/extensions';
 import { McpAdapterError, type McpOAuthVault, mcpSourceConnectionJobId } from '@kite-ai/agent/mcp';
+import { managedPluginMcpServerId } from '@kite-ai/agent/mcp-entry';
 import { createMcpSourceCapabilityDescription } from '@kite-ai/agent/permissions';
 import type { WorkspaceRecord } from '@kite-ai/agent/storage';
 import {
@@ -35,6 +36,7 @@ import { openMcpOAuthBrowser } from '../mcp-oauth-browser';
 import { createMcpOAuthSession, McpOAuthSessionError } from '../mcp-oauth-session';
 import { createMcpSourceEntryMutations } from '../mcp-source-entry-mutations';
 import { createMcpSourceResultQuery } from '../mcp-source-result';
+import { createPluginAuthorization } from '../plugin-authorization-handler';
 import type { createResolver } from './create-resolver';
 import type { createSelection } from './create-selection';
 import type { createSourceContext } from './create-source-context';
@@ -81,6 +83,17 @@ export function createSourceEntries(
     unboundSelection,
   } = selectionContext;
   const { page, sourcePort } = resolver;
+
+  function clientApps(workspaceId: string) {
+    const ids = new Map<string, string>();
+    for (const app of options.pluginMcpSources?.(workspaceId) ?? []) {
+      const id = managedPluginMcpServerId(app.pluginId, app.name);
+      const binding = options.pluginAccountBinding?.(app.pluginId, id);
+      if (binding && binding.sourceRevision === app.revision && binding.endpoint === app.url)
+        ids.set(id, binding.installation);
+    }
+    return ids;
+  }
 
   async function directory(input: Json, context: ActionContext): Promise<ToolResult> {
     try {
@@ -131,8 +144,11 @@ export function createSourceEntries(
               ...(afterId ? { afterId } : {}),
               ...(request.limit === undefined ? {} : { limit: request.limit }),
             });
+            const apps = clientApps(source.workspace.id);
             return {
-              items,
+              items: items.map((item) =>
+                apps.has(item.id) ? { ...item, connection: 'client_managed' } : item,
+              ),
               next_cursor:
                 nextAfterId === null
                   ? null
@@ -782,6 +798,9 @@ export function createSourceEntries(
       };
     },
   });
+  // Only the consumer selection and execution policy belong to a workspace.
+  const pluginAuthorization = createPluginAuthorization(sourceContext);
+
   const oauthActions = createMcpOAuthActions({
     runtime,
     observerSubjectId: options.observerSubjectId,
@@ -826,7 +845,7 @@ export function createSourceEntries(
         version: '1',
         model: { name: 'list_mcp_sources', snakeCase: true, resultVersion: '1' },
         description:
-          'List selected MCP servers before connecting. Copy the exact server_id into connect_mcp_server; name is only a display name. This read does not connect or authorize tools.',
+          'List selected MCP servers. Kite manages app connections automatically. Use available tools or search_mcp_tools directly. Only for disconnected manually managed servers, use the exact server_id with connect_mcp_server. Listing grants no permissions.',
         formatModelResult({ result, body }) {
           if (result.outcome !== 'succeeded' || body !== undefined) return;
           const value = object(JSON.parse(result.content));
@@ -979,6 +998,8 @@ export function createSourceEntries(
     manageRegistryMcpCredential,
     manageRegistryPackageConfiguration,
     manageRegistryPython,
+    pluginAuthorization,
+    clientApps,
     /** Local workspace projection; no Jobs, transport calls, journal writes or browser login. */
     async readyPluginMcp(storeId: string, workspace: WorkspaceRecord, signal: AbortSignal) {
       const source = workspaceScope(runtime(), workspace, storeId, 'plugin-readiness');
@@ -996,15 +1017,30 @@ export function createSourceEntries(
             registry &&
             (await registryCredentials.readRevision(registry.identity, registry.target));
           if (registry && !credential) continue;
-          const check = connectionCheck(source, entry, credential?.revision);
-          const observed = check?.read();
-          if (!observed || observed === 'blocked') continue;
+          const check = connectionCheck(source, entry);
+          if (!check) continue;
           await acceptedMetadata(source, state, entry);
-          if (observed === 'authenticated' && !registry) {
-            if (!(await oauthTarget(source, entry, capture.readSet).credentialUsable(signal)))
-              continue;
+          if (check.app) {
+            if (
+              pluginAuthorization.connections.ready(
+                storeId,
+                entry.managedPlugin.pluginId,
+                entry.server.id,
+              )
+            )
+              ready.push({ id: entry.server.id, assertCurrent: credential?.assertStoredCurrent });
+            continue;
           }
-          if (check?.read() === observed)
+          const revision = credential?.revision;
+          const observed = check.read(revision);
+          if (!observed || observed === 'blocked') continue;
+          if (
+            observed === 'authenticated' &&
+            !registry &&
+            !(await oauthTarget(source, entry, capture.readSet).usableRevision(signal))
+          )
+            continue;
+          if (check.read(revision) === observed)
             ready.push({ id: entry.server.id, assertCurrent: credential?.assertStoredCurrent });
         } catch {
           // One stale/unavailable source never blocks other candidates.

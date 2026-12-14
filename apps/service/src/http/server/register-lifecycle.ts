@@ -22,6 +22,17 @@ import {
 } from '../../marketplace-publication';
 import { nativeFileCheckpointResponse } from '../../native-file-checkpoint-response';
 import {
+  pluginAuthorizationError,
+  pluginAuthorizationPath,
+  pluginAuthorizationRequest,
+  pluginAuthorizationResult,
+} from '../../plugin-authorization';
+import {
+  pluginCataloguePath,
+  pluginCatalogueRequest,
+  pluginCatalogueResponse,
+} from '../../plugin-catalogue';
+import {
   registryMcpCredentialPath,
   registryMcpCredentialRequestSchema,
   registryMcpCredentialResponseSchema,
@@ -143,6 +154,7 @@ export function registerLifecycle(
         for (const reader of bodyReaders) void reader.cancel().catch(() => {});
       },
       async () => {
+        await options.pluginAuthorization?.close();
         await Promise.allSettled([...streaming, serviceHost.eventFeedDrain]);
         if (artifactCleanupErrors.size)
           throw new AggregateError(
@@ -301,6 +313,86 @@ export function registerLifecycle(
         options.maxBodyBytes ?? 8 * 1024 * 1024,
       );
       return context.json(startupWorktreeReceiptSchema.parse(await startupWorktree(input)));
+    });
+  }
+  if (options.desktopPaired && options.pluginAuthorization) {
+    const authorization = options.pluginAuthorization;
+    void runtime
+      .getMetadata()
+      .then((meta) => authorization.connections.start(meta.storeId))
+      .catch(() => {});
+    app.post(pluginAuthorizationPath, async (context) => {
+      context.header('cache-control', 'no-store');
+      context.header('x-content-type-options', 'nosniff');
+      if (context.req.header('origin') !== undefined) throw new HttpFailure('invalid_origin', 403);
+      if (Object.keys(context.req.queries()).length) throw new HttpFailure('invalid_request', 400);
+      const input = await readBusinessBody(context.req.raw, pluginAuthorizationRequest, 8192);
+      const verify = async () => {
+        if (serviceHost.closing || (await runtime.getMetadata()).storeId !== input.expectedStoreId)
+          throw new HttpFailure('mcp_oauth_scope_changed', 409);
+      };
+      await verify();
+      context.req.raw.signal.throwIfAborted();
+      try {
+        const result = await authorization.handle(input, verify, context.req.raw.signal);
+        return context.json(pluginAuthorizationResult.parse(result));
+      } catch (error) {
+        const code = pluginAuthorizationError.safeParse(
+          error instanceof Error && 'code' in error ? error.code : undefined,
+        );
+        throw new HttpFailure(code.success ? code.data : 'mcp_credential_store_unavailable', 409);
+      }
+    });
+  }
+  if (options.pluginCatalogue) {
+    const read = options.pluginCatalogue;
+    app.post(pluginCataloguePath, async (context) => {
+      context.header('cache-control', 'no-store');
+      context.header('x-content-type-options', 'nosniff');
+      if (context.req.header('origin') !== undefined) throw new HttpFailure('invalid_origin', 403);
+      if (Object.keys(context.req.queries()).length) throw new HttpFailure('invalid_request', 400);
+      const input = await readBusinessBody(context.req.raw, pluginCatalogueRequest, 4096);
+      const { expectedStoreId, workspaceId, sessionId, serverId } = input;
+      const signal = AbortSignal.any([context.req.raw.signal, AbortSignal.timeout(16000)]);
+      const check = async () => {
+        signal.throwIfAborted();
+        const [metadata, session, workspace] = await Promise.all([
+          runtime.getMetadata(),
+          runtime.getSession(sessionId),
+          runtime.getWorkspace(workspaceId),
+        ]);
+        if (
+          metadata.storeId !== expectedStoreId ||
+          !session ||
+          session.deletedAt !== null ||
+          session.workspaceId !== workspaceId ||
+          !workspace ||
+          !options.permissionManagement ||
+          !options.readyPluginMcp ||
+          !(
+            await options.permissionManagement.readTrust({
+              expectedStoreId,
+              subjectId,
+              workspaceId,
+            })
+          ).trusted ||
+          !(await options.readyPluginMcp(expectedStoreId, workspace, signal)).includes(serverId)
+        )
+          throw new HttpFailure('mcp_plugin_catalogue_unavailable', 409);
+      };
+      try {
+        await check();
+        const result = pluginCatalogueResponse.parse(await read(input, signal));
+        await check();
+        return context.json(result);
+      } catch (error) {
+        throw new HttpFailure(
+          error instanceof Error && error.message === 'mcp_plugin_skill_changed'
+            ? 'mcp_plugin_skill_changed'
+            : 'mcp_plugin_catalogue_unavailable',
+          409,
+        );
+      }
     });
   }
   if (options.registryMcpCredential) {

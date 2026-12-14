@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createFixedModel } from '@kite-ai/ai';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { InMemoryTransport } from '@modelcontextprotocol/client';
 import type { JobContext, Json, ToolContext, ToolResult } from '../../../src/extensions';
 import { defineExtension } from '../../../src/extensions';
 import { createMcpAdapter } from '../../../src/mcp';

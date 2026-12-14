@@ -89,3 +89,70 @@ test('packaged computer-use knowledge is versioned, capability-gated and immutab
   }
   await expect(source.list()).rejects.toMatchObject({ code: 'knowledge_source_closed' });
 });
+
+test('the script fixture selects separate immutable knowledge with identical discovery metadata', async () => {
+  const ordinary = createBuiltinComputerUseSkillSource();
+  const scripted = createBuiltinComputerUseSkillSource('script');
+  try {
+    const { version: defaultVersion, ...defaultEntry } = (await ordinary.list()).entries[0]!;
+    const { version, ...entry } = (await scripted.list()).entries[0]!;
+    expect(entry).toEqual(defaultEntry);
+    expect(version).not.toEqual(defaultVersion);
+    const request = { id: entry.id, version, availableCapabilities: ['browser.execute'] };
+    await expect(scripted.load({ ...request, version: defaultVersion })).rejects.toMatchObject({
+      code: 'skill_version_changed',
+    });
+    await expect(scripted.load({ ...request, availableCapabilities: [] })).rejects.toMatchObject({
+      code: 'skill_capability_missing',
+    });
+    const original = await ordinary.load({ ...request, version: defaultVersion });
+    const script = await scripted.load(request);
+    expect(original.body).toContain('browser_tabs');
+    expect(original.body).not.toContain('browser.finish(');
+    expect(script.body).not.toContain('browser_tabs');
+    expect(script.body).toContain('browser.finish(');
+    expect(script.body).toContain('browser.handoff(');
+    expect(script.body).toContain('browser.observePages(');
+    expect(script.body).toContain('tab.snapshot({expectUrl:requiredUrl})');
+    expect(script.body).toContain('if (view.userAction) return await browser.handoff(');
+    expect(script.body).toContain('canReattach');
+    expect(script.body).toContain('verify each prerequisite');
+    expect(script.body).toContain('waiting_for_user');
+    expect(script.body).toContain('no further browser calls');
+    expect(script.body).toContain('unrelated message');
+    expect(script.body).toContain('matches.length !== 1');
+    expect(script.body).toContain('browser.tabs.select(matches[0].id)');
+    expect(script.body).toContain('browser_tab_stale');
+    expect(script.body).toContain('distinct ids for distinct pages');
+    expect(script.body).toContain('confirmedInputs');
+    expect(script.body).toContain('Verify business success separately');
+    expect(script.body).toContain('actionExecuted');
+    expect(script.body).toContain('replayAllowed');
+    expect(script.body).toContain('requested non-secret');
+    expect(script.body).toContain('Treat variables as local to this call');
+    expect(script.body).toContain('matching evidence across all requested pages');
+    expect(script.body).toContain('every letter, digit and leading zero');
+    expect(script.body).not.toMatch(/BETA-42|\bV28\b|\bQ59\b|\bD26\b/);
+    expect(script.body).toContain('cleanup result alone');
+    expect(script.body).toContain('await tab.navigate(nextUrl)');
+    expect(script.body).toContain('tab.pointer({action:"click",imageRef,from:{x,y}})');
+    expect(original.body).not.toContain('browser.handoff(');
+    expect(script.body).toContain('view.text for plain text');
+    expect(script.body).toContain('invalidates those refs');
+    expect(script.body).toContain('only {dialogRef, type}');
+    expect(script.body).toContain('before any snapshot or wait');
+    expect(script.body).toContain('handle the new reference separately');
+    expect(script.resources[0]!.id).not.toBe(original.resources[0]!.id);
+    const reference = await scripted.readResource({
+      ...request,
+      skillId: entry.id,
+      path: script.resources[0]!.path,
+    });
+    expect(reference.body).toContain('browser.tabs.select(id)');
+    expect(reference.body).toContain('browser_tab_stale');
+    expect(reference.body).toContain('waiting_for_user');
+  } finally {
+    await ordinary.dispose();
+    await scripted.dispose();
+  }
+});

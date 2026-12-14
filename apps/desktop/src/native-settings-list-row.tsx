@@ -25,28 +25,37 @@ export function NativeSettingsListRow({
   selected: boolean;
   controls?: string;
   disabled?: boolean;
-  onOpen: MouseEventHandler<HTMLButtonElement>;
+  onOpen?: MouseEventHandler<HTMLButtonElement>;
 }) {
+  const copy = (
+    <>
+      {mark}
+      <span className="provider-instance-info">
+        <strong>{title}</strong>
+        {description && <span className="settings-catalogue-summary">{description}</span>}
+        {metadata && <span>{metadata}</span>}
+      </span>
+      {status && <span className="settings-list-row-status">{status}</span>}
+    </>
+  );
   return (
     <li className="settings-list-row" data-selected={selected || undefined}>
-      <Button
-        type="button"
-        className="settings-list-row-trigger"
-        variant="ghost"
-        aria-label={label}
-        aria-expanded={selected}
-        aria-controls={controls}
-        disabled={disabled}
-        onClick={onOpen}
-      >
-        {mark}
-        <span className="provider-instance-info">
-          <strong>{title}</strong>
-          {description && <span className="settings-catalogue-summary">{description}</span>}
-          {metadata && <span>{metadata}</span>}
-        </span>
-        <span className="settings-list-row-status">{status}</span>
-      </Button>
+      {onOpen ? (
+        <Button
+          type="button"
+          className="settings-list-row-trigger"
+          variant="ghost"
+          aria-label={label}
+          aria-expanded={selected}
+          aria-controls={controls}
+          disabled={disabled}
+          onClick={onOpen}
+        >
+          {copy}
+        </Button>
+      ) : (
+        <div className="settings-list-row-content">{copy}</div>
+      )}
       {actions && <div className="settings-list-row-actions">{actions}</div>}
     </li>
   );

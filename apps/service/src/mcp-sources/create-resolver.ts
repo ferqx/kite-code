@@ -188,6 +188,8 @@ export function createResolver(
     };
     const registry = registryCredential(source, entry);
     const check = connectionCheck(source, entry);
+    if (check?.app) throw new McpAdapterError('mcp_connection_client_managed');
+    let oauthRevision: string | undefined;
     let authenticated = false;
     let authorizationRevision = 0;
     let observeOpening: McpScopedSourceResolution['observeOpening'];
@@ -200,11 +202,9 @@ export function createResolver(
           if (openingChecks.get(check.slot) !== token) return;
           openingChecks.delete(check.slot);
           if (result === 'cancelled') return;
-          const actualCheck = pinnedRegistry
-            ? connectionCheck(source, entry, pinnedRegistry.revision)
-            : check;
-          actualCheck?.record(
+          check.record(
             result === 'ready' ? (authenticated ? 'authenticated' : 'public') : 'blocked',
+            pinnedRegistry?.revision ?? oauthRevision,
           );
         };
       };
@@ -249,8 +249,7 @@ export function createResolver(
                       return pinnedRegistry.use(consume);
                     },
                     onUnauthorized() {
-                      if (pinnedRegistry)
-                        connectionCheck(source, entry, pinnedRegistry.revision)?.record('blocked');
+                      if (pinnedRegistry) check?.record('blocked', pinnedRegistry.revision);
                     },
                   },
                 }
@@ -336,6 +335,7 @@ export function createResolver(
                         if (!credential) return null;
                         fresh({ signal });
                         authenticated = true;
+                        if (check?.app) oauthRevision = credential.tokenRevision;
                         const identity: McpCredentialIdentity = {
                           profileId: profile.profileAccessKey,
                           originalStoreId: source.sourceScope.storeId,
@@ -390,7 +390,7 @@ export function createResolver(
                       oauthChallenges.size >= 512
                     )
                       throw new McpAdapterError('mcp_scope_limit');
-                    check?.record('blocked');
+                    check?.record('blocked', oauthRevision);
                     oauthChallenges.set(oauth.ownedScope.ownerDigest, {
                       status: authenticated ? 'reauth_required' : 'login_required',
                       ...(resourceMetadataUrl ? { resourceMetadataUrl } : {}),
@@ -545,6 +545,7 @@ export function createResolver(
       label: entry.server.name,
       ...(entry.managedPlugin
         ? {
+            managedSourceDigest: entry.server.rawEntryDigest,
             managedPublicationSource: Object.freeze({
               pluginId: entry.managedPlugin.pluginId,
               workspaceId: source.workspace.id,

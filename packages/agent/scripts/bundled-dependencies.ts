@@ -2,7 +2,8 @@
  * Native modules, WASM and jsdom's runtime resources remain external.
  */
 export const agentBundledDependencies: readonly string[] = Object.freeze([
-  '@modelcontextprotocol/sdk',
+  '@modelcontextprotocol/client',
+  '@modelcontextprotocol/core',
   'ajv',
   'drizzle-orm',
   'gpt-tokenizer',

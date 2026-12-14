@@ -509,7 +509,7 @@ test.each([
 test('legacy browser and Skill rows keep readable names without inventing a purpose or exposing code', async () => {
   await fixture(async ({ host, render }) => {
     for (const [id, input, label, target] of [
-      ['browser.execute', { code: 'PRIVATE CODE' }, '已完成浏览器操作', '操作浏览器'],
+      ['browser.execute', { code: 'PRIVATE CODE' }, '已使用浏览器', undefined],
       ['skills.load', { id: 'computer-use' }, '已加载技能', 'computer-use'],
       [
         'skills.resource',
@@ -629,7 +629,8 @@ test('completed browser observation batches keep page results out of the tool di
     const message = desktopToolMessage(fact, receipt.id, receipt.content);
     expect(message.toolName).toBe('browser_execute');
     await render(message, false, true);
-    expect(host.querySelector('.tool-activity-title')?.textContent).toBe('已完成浏览器操作');
+    expect(host.querySelector('.tool-activity-title')?.textContent).toBe('已使用浏览器');
+    expect(host.querySelector('.tool-step-target')).toBeNull();
     expect(host.querySelector('button.tool-activity-summary')).toBeNull();
     expect(host.textContent).not.toContain('PRIVATE PAGE SNAPSHOT');
     expect(readerCalls).toEqual([]);

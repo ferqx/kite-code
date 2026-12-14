@@ -123,7 +123,15 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
   function select(
     configurations: readonly NamedConfiguration[] = [],
     toolIds: readonly string[] = [],
-    sourceServers: readonly { id: string; configDigest: string | null }[] = [],
+    sourceServers: readonly {
+      id: string;
+      configDigest: string | null;
+      rawEntryDigest?: string;
+    }[] = [],
+    clientApps: ReadonlyMap<string, string> = new Map(),
+    connections?: ReturnType<
+      typeof import('./plugin-authorization-handler').createPluginAuthorization
+    >['connections'],
   ) {
     const selected = new Map<string, { configDigest: string }>();
     for (const configuration of configurations) {
@@ -146,10 +154,16 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
       selected.set(configuration.id, server);
     }
     if (selected.size && !options?.transportPort) throw new AgentError('mcp_transport_unavailable');
+    const selectedSources = new Map<string, { rawEntryDigest: string; configDigest: string }>();
     for (const source of sourceServers) {
       if (!options?.scopedSources || !source.configDigest || servers.has(source.id))
         throw new AgentError('mcp_source_selection_unavailable');
       selected.set(source.id, { configDigest: source.configDigest });
+      if (source.rawEntryDigest)
+        selectedSources.set(source.id, {
+          rawEntryDigest: source.rawEntryDigest,
+          configDigest: source.configDigest,
+        });
     }
     if (toolIds.some((id) => tools.has(id)) && !selected.size)
       throw new AgentError('mcp_selection_required');
@@ -169,6 +183,7 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
       const points = Array.from(clean);
       return points.length > 200 ? `${points.slice(0, 199).join('')}…` : clean;
     };
+    const projectedTools = new WeakMap<object, ReturnType<typeof createUntrustedMcpTool>>();
     const registeredNames = new Map<string, { serverName: string; toolName: string }>();
     let registryOwner: { sessionId: string; runId: string } | undefined;
     const readStepCapabilities: StepCapabilitiesReader = async (input) => {
@@ -176,13 +191,16 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
         ? await lifecycle.readStepCapabilities({
             ...input,
             selectedServerIds: [...selected.keys()],
+            selectedSources,
+            profileApps: await connections?.selected(
+              input.command.originStoreId,
+              [...selectedSources.keys()].filter((id) => clientApps.has(id)),
+              clientApps,
+            ),
           })
         : { extensions: [], toolIds: [], snapshot: { mcp: [] } };
       const facts = cached.snapshot as { mcp: Json[] };
-      const toolMetadata = new Map<
-        string,
-        NonNullable<ReturnType<NonNullable<typeof lifecycle>['readToolReviewMetadata']>>
-      >();
+      const toolMetadata = new Map<string, ReturnType<typeof createUntrustedMcpTool>>();
       registeredNames.clear();
       registryOwner = { sessionId: input.session.id, runId: input.run.id };
       const extensions = cached.extensions.flatMap((extension) => {
@@ -204,9 +222,15 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
         const serverName =
           servers.length === 1 ? displayName(object(servers[0]!).serverName) : undefined;
         const tools = (extension.tools ?? []).filter((tool) => {
-          const metadata = lifecycle?.readToolReviewMetadata(tool);
-          const toolName = displayName(metadata?.name);
-          if (!metadata || !serverName || !toolName) return false;
+          let metadata = projectedTools.get(tool);
+          if (!metadata) {
+            const descriptor = lifecycle?.readToolReviewMetadata(tool);
+            if (!descriptor) return false;
+            metadata = createUntrustedMcpTool(descriptor);
+            projectedTools.set(tool, metadata);
+          }
+          const toolName = displayName(metadata.name);
+          if (!serverName || !toolName) return false;
           const exact = key('tool', tool.id, tool.version);
           toolMetadata.set(exact, metadata);
           registeredNames.set(exact, { serverName, toolName });
@@ -228,9 +252,9 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
                 ...(kind === 'tool' &&
                 toolMetadata.has(key(kind, definition.id, definition.version))
                   ? {
-                      untrustedMcpTool: createUntrustedMcpTool(
-                        toolMetadata.get(key(kind, definition.id, definition.version))!,
-                      ),
+                      untrustedMcpTool: toolMetadata.get(
+                        key(kind, definition.id, definition.version),
+                      )!,
                     }
                   : {}),
                 definitionId: definition.id,
@@ -274,10 +298,14 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
           ...dynamic.values(),
         ]);
       },
-      approvalNames(request: AuthorizationRequest) {
+      approvalNames(
+        request: AuthorizationRequest,
+        policyRun?: { sessionId: string; runId: string },
+      ) {
+        const owner = policyRun && policyRun.sessionId !== request.sessionId ? policyRun : request;
         return request.kind === 'tool' &&
-          request.sessionId === registryOwner?.sessionId &&
-          request.runId === registryOwner.runId
+          owner.sessionId === registryOwner?.sessionId &&
+          owner.runId === registryOwner.runId
           ? (registeredNames.get(
               key(request.kind, request.definitionId, request.definitionVersion),
             ) ?? null)
@@ -294,6 +322,12 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
           const input = object(resolvedInput);
           if (typeof input.serverId !== 'string' || !selected.has(input.serverId))
             return 'mcp_server_not_selected';
+          if (
+            request.kind === 'tool' &&
+            request.definitionId === 'mcp.connect' &&
+            clientApps.has(input.serverId)
+          )
+            return 'mcp_connection_client_managed';
           const reconnect =
             request.kind === 'job' &&
             ['mcp.reconnect', 'builtin.mcp/mcp.reconnect'].includes(request.definitionId) &&
@@ -373,6 +407,8 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
   return {
     extension: lifecycle?.extension,
     reserveManagedPublication: lifecycle?.reserveManagedPublication,
+    pluginCatalogue: lifecycle?.readPluginCatalogue,
+
     tools,
     describe,
     select,

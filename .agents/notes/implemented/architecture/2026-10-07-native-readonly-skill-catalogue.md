@@ -6,7 +6,7 @@ Status: implemented
 
 人的正文查看另采用[独立版本绑定预览](../feature/2026-11-04-native-skill-document-preview.md)；目录本身仍仅传元数据，本文的完整分页、只读、有限来源和独立执行权限取舍保持。
 
-[Skills.sh 搜索与安装](../feature/2026-11-12-native-skills-marketplace.md)增加 Kite 专用用户目录的发现。目录读取继续沿本决定的有界分页方式。
+[桌面用户技能](../feature/2026-11-12-native-user-skill-installation.md)沿用同一有界分页方式发现。
 
 ## Problem
 

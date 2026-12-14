@@ -656,7 +656,9 @@ export async function verifyPageNavigation(
             );
             if (taskTitles.length !== 1) taskViewIssues.push(`Task views: ${taskTitles.length}`);
             const hasTaskDetail = !!document.querySelector('.scheduled-detail');
-            const returnLinks = document.querySelectorAll('.scheduled-back-link');
+            const returnLinks = document.querySelectorAll(
+              '.scheduled-tasks-page .utility-back-link, .session-header .utility-back-link',
+            );
             if (
               returnLinks.length !== Number(hasTaskDetail) ||
               (hasTaskDetail && !returnLinks[0]?.closest('.session-header'))
@@ -1400,63 +1402,74 @@ export async function verifyPageNavigation(
         await expect.poll(titlebarSidebarSeam).toBe(true);
       }
       assert.deepEqual(await utilityControlSizes(marketplace), scheduledSizes);
-      await marketplace.getByPlaceholder('搜索 MCP Registry').fill('reports');
-      const installedCard = marketplace.locator(
-        '[data-marketplace-entry="registry:io.example/summary-notes"]',
-      );
-      const catalogueCard = marketplace.locator(
-        '[data-marketplace-entry="registry:io.example/file-catalogue"]',
-      );
-      await expect(installedCard.getByRole('button', { name: /更多操作/u })).toBeVisible();
-      await expect(catalogueCard.locator('.kite-marketplace-card-meta')).toHaveText('MCP');
+      const categories = marketplace.getByRole('tablist', { name: '插件分类' });
+      await expect(categories.getByRole('tab')).toHaveText(['插件', '技能']);
+      const linear = marketplace.locator('[data-marketplace-entry="kite-apps:linear"]');
+      const searchPlugins = marketplace.getByPlaceholder('搜索插件');
+      await searchPlugins.fill('Linear');
+      await expect(marketplace.locator('.kite-marketplace-card')).toHaveCount(1);
+      await expect(linear.getByRole('button', { name: '安装 Linear' })).toBeVisible();
+      const verifyPluginHeader = async (label: string) => {
+        const link = taskHeader.getByRole('link', { name: label, exact: true });
+        await expect(link).toBeVisible();
+        await expect(page.locator('main .utility-back-link')).toHaveCount(0);
+        await expect(link).toHaveCSS('-webkit-app-region', 'no-drag');
+        await expect(link).toHaveCSS('text-decoration-line', 'none');
+        const bounds = (await link.boundingBox())!;
+        assert.equal(bounds.x, returnEdges.left);
+        assert.equal(bounds.y + bounds.height / 2, rowY);
+        assert.equal((await horizontalBounds(link.locator('svg'))).left, returnEdges.left);
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+        return link;
+      };
+      const linearDetails = linear.getByRole('button', { name: '查看 Linear 详情', exact: true });
+      await linearDetails.click();
+      const toPlugins = await verifyPluginHeader('返回插件');
+      await page.screenshot({ path: path.join(artifact, `plugin-detail-${platform}.png`) });
+      await toPlugins.click();
+      await expect(linearDetails).toBeFocused();
+      await expect(searchPlugins).toHaveValue('Linear');
+      await expect(taskHeader).toHaveCount(0);
+      await linearDetails.click();
+      await verifyPluginHeader('返回插件');
+      await back.click();
+      await expect(linearDetails).toBeFocused();
+      await categories.getByRole('tab', { name: '技能' }).click();
+      await expect(marketplace.getByRole('button', { name: '查看 示例 Skill 详情' })).toBeVisible();
+      await expect(marketplace.getByPlaceholder('搜索技能')).toHaveValue('');
+      const skillDetails = marketplace.getByRole('button', { name: '查看 示例 Skill 详情' });
+      await skillDetails.click();
+      const toSkills = await verifyPluginHeader('返回技能');
+      await toSkills.click();
+      await expect(skillDetails).toBeFocused();
+      await expect(taskHeader).toHaveCount(0);
+      await categories.getByRole('tab', { name: '插件' }).click();
+      await expect(searchPlugins).toHaveValue('Linear');
       for (const width of [800, 1440]) {
         await page.setViewportSize({ width, height: 730 });
-        for (const card of [installedCard, catalogueCard]) {
-          const { height, offsets } = await card.evaluate((element) => {
-            const center = (node: Element) => {
-              const bounds = node.getBoundingClientRect();
-              return bounds.top + bounds.height / 2;
-            };
-            return {
-              height: element.getBoundingClientRect().height,
-              offsets: [
-                '.kite-plugin-identity',
-                '.kite-marketplace-card-copy',
-                '.kite-marketplace-card-actions',
-              ].map((selector) => center(element.querySelector(selector)!) - center(element)),
-            };
-          });
-          assert.ok(
-            offsets.every((offset) => Math.abs(offset) < 0.5),
-            JSON.stringify({ width, offsets }),
-          );
-          if (width === 800 && card === installedCard) assert.ok(height < 76);
-        }
+        const measure = await linear.evaluate((element) => {
+          const center = (selector: string) => {
+            const rect = element.querySelector(selector)!.getBoundingClientRect();
+            return rect.top + rect.height / 2;
+          };
+          return [
+            '.kite-plugin-identity',
+            '.kite-marketplace-card-copy',
+            ':scope > button:not(.kite-marketplace-card-entry)',
+          ].map(center);
+        });
+        assert.ok(Math.max(...measure) - Math.min(...measure) < 1);
       }
-      await page.setViewportSize({ width: 800, height: 730 });
-      const more = installedCard.getByRole('button', { name: /更多操作/u });
-      await more.press('Enter');
-      await expect(page.getByRole('menuitem', { name: '卸载', exact: true })).toBeVisible();
-      await page.keyboard.press('Escape');
-      await expect(more).toBeFocused();
-      await installedCard.hover();
-      await installedCard.screenshot({
-        path: path.join(artifact, `marketplace-card-${platform}.png`),
-      });
-      const clawHub = marketplace.getByRole('button', { name: 'ClawHub', exact: true });
-      await clawHub.click();
-      await expect(clawHub).toHaveAttribute('aria-pressed', 'true');
-      await expect(clawHub).toHaveCSS(
-        'background-color',
-        scheduledFilterAppearance.selectedBackground,
-      );
-      await expect(marketplace.getByPlaceholder('搜索 ClawHub')).toBeVisible();
+      await linear.hover();
+      await linear.screenshot({ path: path.join(artifact, `marketplace-card-${platform}.png`) });
       await page.mouse.move(600, 350);
       assert.deepEqual(await utilityFilterAppearance(marketplace), scheduledFilterAppearance);
+      await searchPlugins.fill('');
+      await page.mouse.move(600, 350);
       await page.screenshot({ path: path.join(artifact, `plugins-${platform}.png`) });
       await page.setViewportSize({ width: 650, height: 650 });
       const marketplaceSearch = marketplace.getByRole('searchbox', { name: '搜索' });
-      const sources = marketplace.getByRole('group', { name: '市场来源' });
+      const sources = categories;
       const [marketplaceBox, searchBox, sourceBox] = await Promise.all([
         marketplace.boundingBox(),
         marketplaceSearch.boundingBox(),
@@ -1473,7 +1486,7 @@ export async function verifyPageNavigation(
         for (const [navigation, heading, searchName] of [
           ['定时任务', '定时任务', '搜索定时任务'],
           ['资料空间', '全部资料', '搜索资料'],
-          ['插件', '插件', '搜索'],
+          ['插件', '插件', '搜索插件'],
         ]) {
           await page.getByRole('button', { name: navigation, exact: true }).click();
           await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();

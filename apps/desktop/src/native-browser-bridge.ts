@@ -11,6 +11,7 @@ export type {
 export { projectNativeBrowserBounds, projectNativeBrowserLayout } from './native-content-geometry';
 export const nativeBrowserChannel = 'kite:native:browser';
 export const nativeBrowserEventChannel = 'kite:native:browser-state';
+export const nativeBrowserTaskFrameChannel = 'kite:native:browser-task-frame';
 export const nativeBrowserHistoryChannel = 'kite:native:browser-history';
 export const nativeBrowserHistoryLimit = 50;
 export const nativeBrowserSuggestionsChannel = 'kite:native:browser-suggestions';
@@ -71,12 +72,15 @@ export interface NativeBrowserState {
   /** Opaque Main page/document and display-generation fence; never inferred from its URL. */
   readonly pageToken?: string;
   readonly display?: 'loading' | 'ready' | 'stopped' | 'failed';
+  /** Fixed 16 by 16 RGBA pixels. An untrusted page cannot supply a URL to Root. */
+  readonly siteIconPixels?: string;
   readonly control?: {
     readonly phase: 'human' | 'armed' | 'acquiring' | 'agent' | 'revoking' | 'unknown';
     readonly incarnation: string;
     readonly navigation: number;
     readonly browserId?: string;
     readonly sessionId: string;
+    readonly task?: { readonly runId: string; readonly sequence: number };
   };
 
   readonly id: string;
@@ -92,6 +96,11 @@ export interface NativeBrowserState {
     | 'unsupported_navigation'
     | 'download_unsupported'
     | 'process_gone';
+}
+
+/** Dispatch authority stays with the lease. Only unresolved release blocks direct user input. */
+export function browserInputBlocked(phase?: NonNullable<NativeBrowserState['control']>['phase']) {
+  return phase === 'revoking' || phase === 'unknown';
 }
 
 export interface NativeBrowserRestoreScope {
@@ -147,9 +156,6 @@ export type NativeBrowserMenuAction =
   | 'forward'
   | 'reload'
   | 'stop'
-  | 'handoff'
-  | 'close'
-  | 'checkOriginal'
   | 'openPopupHere'
   | 'allowPopup';
 export interface NativeBrowserMenuRequest {
@@ -170,17 +176,7 @@ export interface NativeBrowserMenuRequest {
 export function isNativeBrowserMenuAction(value: unknown): value is NativeBrowserMenuAction {
   return (
     typeof value === 'string' &&
-    [
-      'back',
-      'forward',
-      'reload',
-      'stop',
-      'handoff',
-      'close',
-      'checkOriginal',
-      'openPopupHere',
-      'allowPopup',
-    ].includes(value)
+    ['back', 'forward', 'reload', 'stop', 'openPopupHere', 'allowPopup'].includes(value)
   );
 }
 export function parseNativeBrowserMenuRequest(value: unknown): NativeBrowserMenuRequest {
@@ -234,6 +230,7 @@ export function parseNativeBrowserMenuRequest(value: unknown): NativeBrowserMenu
 
 export interface NativeBrowserBridge {
   browserRequest(request: NativeBrowserRequest): Promise<NativeBrowserState | null>;
+  browserTaskFrame?(request: NativeBrowserTaskFrameRequest): Promise<NativeBrowserTaskFrame | null>;
   browserHistory?(): Promise<readonly string[]>;
   browserSuggestions?(
     request: NativeBrowserSuggestionsRequest,
@@ -479,6 +476,63 @@ export function parseNativeBrowserRequest(
   return structuredClone(input) as NativeBrowserRequest;
 }
 
+export interface NativeBrowserTaskFrameRequest {
+  readonly id: string;
+  readonly scope: NativeBrowserRestoreScope;
+  readonly pageToken: string;
+  readonly sequence: number;
+}
+
+/** Display only. The pointer is a fraction of this preview, never an input reference. */
+export interface NativeBrowserTaskFrame {
+  readonly jpeg: string;
+  readonly cursor?: {
+    readonly x: number;
+    readonly y: number;
+    readonly phase: 'move' | 'press' | 'type';
+  };
+}
+export const browserTaskFrameLimit = 96 * 1024;
+
+export function isNativeBrowserTaskFrameRequest(
+  value: unknown,
+): value is NativeBrowserTaskFrameRequest {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const request = value as Record<string, unknown>;
+  return (
+    Object.keys(request).length === 4 &&
+    typeof request.id === 'string' &&
+    /^[A-Za-z0-9_-]{1,64}$/.test(request.id) &&
+    isNativeBrowserRestoreScope(request.scope) &&
+    typeof request.pageToken === 'string' &&
+    request.pageToken.length > 0 &&
+    request.pageToken.length <= 1024 &&
+    Number.isSafeInteger(request.sequence) &&
+    Number(request.sequence) > 0
+  );
+}
+
+export function isNativeBrowserTaskFrame(value: unknown): value is NativeBrowserTaskFrame {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const frame = value as Record<string, unknown>;
+  const cursor = frame.cursor as Record<string, unknown> | undefined;
+  return (
+    Object.keys(frame).every((key) => key === 'jpeg' || key === 'cursor') &&
+    typeof frame.jpeg === 'string' &&
+    frame.jpeg.length <= browserTaskFrameLimit &&
+    frame.jpeg.length % 4 === 0 &&
+    /^\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(frame.jpeg) &&
+    (cursor === undefined ||
+      (!!cursor &&
+        typeof cursor === 'object' &&
+        !Array.isArray(cursor) &&
+        Object.keys(cursor).length === 3 &&
+        typeof cursor.phase === 'string' &&
+        ['move', 'press', 'type'].includes(cursor.phase) &&
+        [cursor.x, cursor.y].every((n) => typeof n === 'number' && n >= 0 && n <= 1)))
+  );
+}
+
 export function isNativeBrowserState(value: unknown): value is NativeBrowserState {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const state = value as Record<string, unknown>;
@@ -496,12 +550,17 @@ export function isNativeBrowserState(value: unknown): value is NativeBrowserStat
         'control',
         'display',
         'pageToken',
+        'siteIconPixels',
         'popup',
       ].includes(key),
     ) &&
     (state.failure === undefined ||
       (state.error === 'load_failed' && isNativeBrowserLoadFailure(state.failure))) &&
     (state.control === undefined || isBrowserControl(state.control)) &&
+    (state.siteIconPixels === undefined ||
+      (typeof state.siteIconPixels === 'string' &&
+        state.siteIconPixels.length === 1368 &&
+        /^[A-Za-z0-9+/]{1366}==$/.test(state.siteIconPixels))) &&
     (state.popup === undefined ||
       state.popup === 'blocked' ||
       state.popup === 'choice' ||
@@ -548,13 +607,24 @@ function isNativeBrowserLoadFailure(value: unknown): value is NativeBrowserLoadF
   );
 }
 
-function isBrowserControl(value: unknown): boolean {
+function isBrowserControl(value: unknown): value is NonNullable<NativeBrowserState['control']> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const c = value as Record<string, unknown>;
+  const task = c.task as Record<string, unknown> | undefined;
   return (
     Object.keys(c).every((key) =>
-      ['phase', 'incarnation', 'navigation', 'browserId', 'sessionId'].includes(key),
+      ['phase', 'incarnation', 'navigation', 'browserId', 'sessionId', 'task'].includes(key),
     ) &&
+    (task === undefined ||
+      (!!task &&
+        typeof task === 'object' &&
+        !Array.isArray(task) &&
+        Object.keys(task).length === 2 &&
+        typeof task.runId === 'string' &&
+        task.runId.length > 0 &&
+        task.runId.length <= 128 &&
+        Number.isSafeInteger(task.sequence) &&
+        Number(task.sequence) > 0)) &&
     ['human', 'armed', 'acquiring', 'agent', 'revoking', 'unknown'].includes(String(c.phase)) &&
     typeof c.incarnation === 'string' &&
     c.incarnation.length <= 128 &&

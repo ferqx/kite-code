@@ -464,7 +464,8 @@ function useNativeLiveToolInputs({
   const targets = liveToolMessages(selection, messages).filter(
     (item) =>
       !!item.message.shell ||
-      /^mcp\.([A-Za-z0-9_-]{1,128})\.[a-f0-9]{32}$/.test(item.execution.definitionId),
+      (!item.execution.mcpDisplay &&
+        /^mcp\.([A-Za-z0-9_-]{1,128})\.[a-f0-9]{32}$/.test(item.execution.definitionId)),
   );
   const identity = JSON.stringify(
     targets.map(({ execution }) => [
@@ -932,6 +933,8 @@ export function useNativeToolMessages({
         !previous &&
         inWindow &&
         inWindow.status !== 'outcome_unknown' &&
+        (inWindow.label ||
+          !/^mcp\.[A-Za-z0-9_-]{1,128}\.[a-f0-9]{32}$/.test(inWindow.definitionId)) &&
         !inWindow.shellJobExecutionId &&
         (!inWindow.shellInput?.commandNextOffset || !!message.deferredText)
       ) {

@@ -38,6 +38,17 @@ import {
   marketplacePublicationPath,
 } from './marketplace-publication';
 import {
+  type PluginAuthorizationPort,
+  pluginAuthorizationError,
+  pluginAuthorizationPath,
+  pluginAuthorizationResult,
+} from './plugin-authorization';
+import {
+  type PluginCataloguePort,
+  pluginCataloguePath,
+  pluginCatalogueResponse,
+} from './plugin-catalogue';
+import {
   type RegistryMcpCredentialRequest,
   registryMcpCredentialPath,
   registryMcpCredentialResponseSchema,
@@ -616,6 +627,58 @@ export async function launchPairedService(options: PairedServiceOptions) {
           return result;
         }
       : undefined;
+    const pluginAuthorization: PluginAuthorizationPort | undefined =
+      isDesktopPairedStartup(startup) && bootstrap.storeId
+        ? async (input, signal) => {
+            if (closing || input.expectedStoreId !== bootstrap.storeId)
+              throw new PairedServiceError('mcp_oauth_scope_changed');
+            const response = await fetch(new URL(pluginAuthorizationPath, endpoint), {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+              body: JSON.stringify(input),
+              redirect: 'error',
+              signal: signal
+                ? AbortSignal.any([signal, AbortSignal.timeout(18000)])
+                : AbortSignal.timeout(15000),
+            });
+            const body = await response.json();
+            if (!response.ok) {
+              const code = pluginAuthorizationError.safeParse(
+                body && typeof body === 'object' && 'code' in body ? body.code : undefined,
+              );
+              throw new PairedServiceError(
+                code.success ? code.data : 'mcp_credential_store_unavailable',
+              );
+            }
+            return pluginAuthorizationResult.parse(body);
+          }
+        : undefined;
+    const pluginCatalogue: PluginCataloguePort | undefined =
+      isDesktopPairedStartup(startup) && bootstrap.storeId
+        ? async (input, signal) => {
+            if (closing || input.expectedStoreId !== bootstrap.storeId)
+              throw new PairedServiceError('mcp_plugin_catalogue_unavailable');
+            const response = await fetch(new URL(pluginCataloguePath, endpoint), {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+              body: JSON.stringify(input),
+              redirect: 'error',
+              signal: AbortSignal.any([signal, AbortSignal.timeout(18000)]),
+            });
+            const body = await response.json();
+            if (!response.ok) {
+              if (
+                body &&
+                typeof body === 'object' &&
+                'code' in body &&
+                body.code === 'mcp_plugin_skill_changed'
+              )
+                throw new PairedServiceError('mcp_plugin_skill_changed');
+              throw new PairedServiceError('mcp_plugin_catalogue_unavailable');
+            }
+            return pluginCatalogueResponse.parse(body);
+          }
+        : undefined;
     const registryMcpCredential =
       isDesktopPairedStartup(startup) && bootstrap.storeId
         ? async (input: RegistryMcpCredentialRequest, options: { signal?: AbortSignal } = {}) => {
@@ -804,6 +867,8 @@ export async function launchPairedService(options: PairedServiceOptions) {
       desktopWorktreeSettings,
       startupWorktree,
       registryMcpCredential,
+      pluginCatalogue,
+      pluginAuthorization,
       registryPackageConfiguration,
       registryPython,
       publishMarketplace,

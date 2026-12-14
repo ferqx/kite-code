@@ -62,6 +62,19 @@ export type RegistryMcpCredentialLookup = (
   expectedSourceRevision?: string,
 ) => RegistryMcpCredentialTarget | undefined;
 
+// The private app endpoint has no session. Its inputs are reconstructed from the
+// verified built-in installation. Public registry requests still require both IDs.
+type AppCredentialRequest = {
+  expectedStoreId: string;
+  pluginId: string;
+  serverId: string;
+  workspaceId?: never;
+  sessionId?: never;
+} & (
+  | { operation: 'status' }
+  | { operation: 'save'; observation: string; secret: string }
+  | { operation: 'clear'; observation: string }
+);
 type RegistryMcpCredentialVault = Partial<
   Pick<ReturnType<typeof createCredentialVault>, 'withOwnedValue' | 'writeOwned'>
 >;
@@ -174,10 +187,10 @@ export function createRegistryMcpCredentials(profileId: string, vault: RegistryM
 
   return {
     async manage(
-      input: RegistryMcpCredentialRequest,
+      input: RegistryMcpCredentialRequest | AppCredentialRequest,
       target: RegistryMcpCredentialTarget,
       context: {
-        workspaceIdentity: string;
+        workspaceIdentity?: string;
         confirmSession(): Promise<void>;
         assertCurrent(): void;
         signal: AbortSignal;

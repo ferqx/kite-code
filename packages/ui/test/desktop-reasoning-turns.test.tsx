@@ -3,6 +3,7 @@ import { JSDOM } from 'jsdom';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { BrowserTasksContext } from '../src/desktop/BrowserTaskCard';
 import { Conversation } from '../src/desktop/Conversation';
 import { ToolActivity } from '../src/desktop/ToolActivity';
 import type { Message } from '../src/desktop/types';
@@ -16,6 +17,396 @@ import {
 import { registerRenderingTests } from './desktop-reasoning-turns/rendering.cases';
 
 registerRenderingTests();
+
+test('a bound browser card breaks the trace at the first action and keeps subsequent groups in order', async () => {
+  await withConversationRoot(async (host, root) => {
+    const tool = (id: string, toolName = 'read_file'): Message => ({
+      id,
+      turnId: 'run',
+      role: 'tool',
+      text: '',
+      toolName,
+      target: id,
+      settled: true,
+      status: 'completed',
+    });
+    const first = tool('查看页面', 'browser_execute');
+    const again = tool('检查路线', 'browser_execute');
+    const before = [tool('before.md'), tool('another.md')];
+    const after = [tool('after.md'), tool('next.md')];
+    const page = { title: 'Example', sequence: 1, controlled: true, control: 'active' as const };
+    const draw = (messages: Message[], bound = true) =>
+      act(async () => {
+        root.render(
+          <BrowserTasksContext.Provider value={new Map(bound ? [['run', page]] : [])}>
+            <Conversation
+              traceTurns
+              selected
+              connected
+              loading={false}
+              messages={messages}
+              saveReading={() => {}}
+              turnActivity={{ turnId: 'run', status: 'running' }}
+            />
+          </BrowserTasksContext.Provider>,
+        );
+      });
+    const rows = () => [...host.querySelectorAll('.conversation-trace, .browser-task')];
+    const toggle = (item: Element) =>
+      item.querySelector<HTMLButtonElement>(':scope > .conversation-trace-trigger');
+    const start = [...before, first, after[0]!];
+    await draw(start, false);
+    expect(rows()).toHaveLength(1);
+    await draw(start);
+    const [preceding, card, following] = rows();
+    expect(rows()).toHaveLength(3);
+    expect(card?.querySelector('.browser-task-heading')?.textContent).toBe('已使用浏览器');
+    expect(card?.closest('.agent-turn-content,.conversation-trace')).toBeNull();
+    expect(toggle(preceding!)?.getAttribute('aria-expanded')).toBe('false');
+    expect(toggle(following!)).toBeNull();
+    expect(following?.querySelector('[data-direct-step]')).not.toBeNull();
+    await act(async () => toggle(preceding!)!.click());
+    expect(preceding?.textContent).toContain('before.md');
+    expect(preceding?.textContent).not.toContain('after.md');
+    await draw([...before, first, ...after]);
+    expect(rows()[1]).toBe(card);
+    expect(toggle(preceding!)?.getAttribute('aria-expanded')).toBe('true');
+    expect(toggle(rows()[2]!)?.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => toggle(rows()[2]!)!.click());
+    expect(rows()[2]?.textContent).toContain('after.md');
+    expect(rows()[2]?.textContent).not.toContain('before.md');
+    const interleaved = [...before, first, ...after, again, tool('last.md')];
+    await draw(interleaved);
+    expect(rows()).toHaveLength(4);
+    expect(rows()[1]).toBe(card);
+    expect(card?.querySelector('.browser-task-caption bdi')?.textContent).toBe('检查路线');
+    expect(host.querySelectorAll('.browser-task')).toHaveLength(1);
+    expect(host.querySelectorAll('.conversation-trace-process .browser-task')).toHaveLength(0);
+    expect(host.textContent?.match(/已使用浏览器/g)).toHaveLength(1);
+    expect(toggle(rows()[3]!)).toBeNull();
+    await draw(
+      interleaved.map((item) =>
+        item.toolName === 'browser_execute' ? { ...item, executionUnconfirmed: true } : item,
+      ),
+    );
+    expect(rows()).toHaveLength(4);
+    expect(rows()[1]).toBe(card);
+    expect(card?.querySelector('.browser-task-caption bdi')?.textContent).toBe('检查路线');
+    for (const exception of [
+      { status: 'failed', settled: true },
+      { status: 'unknown', settled: true },
+      {
+        status: 'queued',
+        settled: false,
+        dispatchCommitted: false,
+        approval: { state: 'awaiting_user', source: 'user' },
+      },
+    ] as const) {
+      await draw([...start, { ...again, ...exception }]);
+      expect(rows()[1]).toBe(card);
+      expect(rows()).toHaveLength(4);
+      expect(rows()[3]?.textContent).toContain(
+        exception.status === 'queued' ? '等待审批' : '检查路线',
+      );
+    }
+    await draw(interleaved, false);
+    expect(host.querySelector('.browser-task')).toBeNull();
+    expect(rows()).toHaveLength(1);
+  });
+});
+
+test('each browser action separates image galleries while the turn keeps one browser card', async () => {
+  await withConversationRoot(async (host, root) => {
+    const tool = (id: string, toolName = 'generate_image'): Message => ({
+      id,
+      role: 'tool',
+      turnId: 'run',
+      toolName,
+      text: id,
+      settled: true,
+      status: 'completed',
+    });
+    const page = { title: 'Example', sequence: 1, controlled: false, control: 'released' as const };
+    await act(async () => {
+      root.render(
+        <BrowserTasksContext value={new Map([['run', page]])}>
+          <Conversation
+            traceTurns
+            selected
+            connected
+            loading={false}
+            messages={[
+              tool('first'),
+              tool('second'),
+              tool('open', 'browser_execute'),
+              tool('third'),
+              tool('fourth'),
+              tool('check', 'browser_execute'),
+              tool('last'),
+            ]}
+            saveReading={() => {}}
+            renderMessage={(message) => message.id}
+          />
+        </BrowserTasksContext>,
+      );
+    });
+    const rows = host.querySelectorAll('.generated-images, .browser-task');
+    expect([...rows].map((row) => row.querySelectorAll('.generated-image-slide').length)).toEqual([
+      2, 0, 2, 1,
+    ]);
+    expect(rows[1]?.querySelector('.browser-task-heading')?.textContent).toBe('已使用浏览器');
+    expect(host.querySelector('.agent-turn-content .generated-images')).toBeNull();
+    expect(host.querySelectorAll('.generated-image-rail')).toHaveLength(2);
+  });
+});
+
+test('thoughts between updates of one browser card form a separate disclosure below it', async () => {
+  await withConversationRoot(async (host, root) => {
+    const browser = (id: string): Message => ({
+      id,
+      role: 'tool',
+      toolName: 'browser_execute',
+      turnId: 'run',
+      text: '',
+      status: 'completed',
+      settled: true,
+    });
+    const thought = (id: string, settled = true): Message => ({
+      ...thinking('run'),
+      id,
+      reasoningSource: id,
+      settled,
+    });
+    const page = { title: 'Example', sequence: 1, controlled: true, control: 'active' as const };
+    const draw = (steps: Message[]) =>
+      act(async () => {
+        root.render(
+          <BrowserTasksContext value={new Map([['run', page]])}>
+            <Conversation
+              traceTurns
+              selected
+              connected
+              loading={false}
+              messages={steps}
+              saveReading={() => {}}
+              renderReasoning={(message) => <p>{message.id}</p>}
+              turnActivity={{ turnId: 'run', status: 'running' }}
+            />
+          </BrowserTasksContext>,
+        );
+      });
+    const rows = () => [...host.querySelectorAll('.conversation-trace, .browser-task')];
+    const start = [
+      thought('before'),
+      { ...browser('skill'), toolName: 'load_skill', target: 'computer-use' },
+      browser('open'),
+      thought('one'),
+      browser('read'),
+      thought('two'),
+      browser('click'),
+      browser('observe'),
+    ];
+    await draw([...start, thought('three', false)]);
+    expect(rows()).toHaveLength(3);
+    const [before, card, after] = rows();
+    const heading = after!.querySelector<HTMLButtonElement>(
+      ':scope > .conversation-trace-trigger',
+    )!;
+    expect(heading.textContent).toBe('思考中');
+    expect(heading.getAttribute('aria-expanded')).toBe('false');
+    expect(card?.querySelector('.browser-task-card')).not.toBeNull();
+    for (const status of ['queued', 'running'] as const) {
+      await draw([
+        ...start,
+        thought('three'),
+        { ...browser('wait'), status, settled: false, dispatchCommitted: false },
+      ]);
+      expect(rows()).toHaveLength(3);
+      expect(rows()[2]).toBe(after!);
+      expect(heading.textContent).toBe('已思考');
+    }
+    await draw([...start, thought('three'), browser('wait')]);
+    expect(rows()).toHaveLength(3);
+    expect(rows()[0]).toBe(before!);
+    expect(rows()[1]).toBe(card!);
+    expect(rows()[2]).toBe(after!);
+    expect(heading.textContent).toBe('已思考');
+    await act(async () => heading.click());
+    expect(after!.querySelectorAll('.conversation-reasoning')).toHaveLength(3);
+    expect(before!.querySelector('button')?.getAttribute('aria-expanded')).toBe('false');
+    expect(host.textContent?.match(/已使用浏览器/g)).toHaveLength(1);
+    await draw([...start, thought('three'), browser('wait'), thought('four')]);
+    expect(heading.getAttribute('aria-expanded')).toBe('true');
+    expect(after!.querySelectorAll('.conversation-reasoning')).toHaveLength(4);
+    expect(host.textContent).not.toContain('PRIVATE REASONING');
+    expect(rows()).toHaveLength(3);
+  });
+});
+
+test('archived browser cards need a matching tool row and keep the real outcome without an open action', async () => {
+  await withConversationRoot(async (host, root) => {
+    const task = {
+      title: '网页记录',
+      sequence: 0,
+      controlled: false,
+      control: 'released' as const,
+    };
+    const read: Message = {
+      id: 'file',
+      role: 'tool',
+      turnId: 'run',
+      toolName: 'read_file',
+      text: '',
+      status: 'completed',
+      settled: true,
+    };
+    const browser: Message = {
+      ...read,
+      id: 'browser',
+      toolName: 'browser_execute',
+      status: 'failed',
+      target: '检查路线',
+    };
+    const draw = (messages: Message[], archived: 'closed' | 'checking' | 'unavailable') =>
+      act(async () => {
+        root.render(
+          <BrowserTasksContext value={new Map([['run', { ...task, archived }]])}>
+            <Conversation
+              traceTurns
+              selected
+              connected
+              loading={false}
+              messages={messages}
+              saveReading={() => {}}
+            />
+          </BrowserTasksContext>,
+        );
+      });
+    await draw([read], 'closed');
+    expect(host.querySelector('.browser-task')).toBeNull();
+    const partial = [read, { ...browser, status: 'completed' as const }];
+    await draw(partial, 'checking');
+    const card = host.querySelector<HTMLButtonElement>('.browser-task-card')!;
+    expect(card.disabled).toBe(true);
+    const source = () => card.querySelector('.browser-task-surface')?.textContent;
+    expect(source()).toBe('内置浏览器');
+    expect(card.textContent).not.toContain('已关闭');
+    expect(card.textContent).not.toContain('已完成');
+    expect(card.textContent).not.toContain('未保留网页预览');
+    await draw(partial, 'unavailable');
+    expect(source()).toBe('内置浏览器');
+    expect(card.textContent).toContain('暂不可用');
+    expect(card.textContent).not.toContain('已关闭');
+    const messages = [read, browser];
+    await draw(messages, 'closed');
+    expect(host.querySelector('.browser-task-card')).toBe(card);
+    expect(card.querySelector('.browser-task-bar')?.textContent).toBe('内置浏览器');
+    expect(card.querySelectorAll('.browser-task-bar svg')).toHaveLength(1);
+    expect(source()).toBe('内置浏览器');
+    expect(card.textContent).not.toContain('已关闭');
+    expect(card.title).toBe('网页已关闭');
+    const viewport = card.querySelector('.browser-task-viewport')!;
+    expect(viewport?.getAttribute('aria-hidden')).toBe('true');
+    expect(viewport.children).toHaveLength(1);
+    expect(viewport.querySelector('svg')?.innerHTML).toBe(
+      host.querySelector('.browser-task-heading svg')!.innerHTML,
+    );
+    expect(card.textContent).not.toContain('未保留网页预览');
+    expect(card.querySelector('.browser-task-caption')?.textContent).toBe('');
+    expect(card.querySelector('.browser-task-status')?.textContent).toBe('未完成');
+    expect(card.hasAttribute('aria-controls')).toBe(false);
+    expect(card.querySelector('img')).toBeNull();
+    expect(host.textContent).toContain('检查路线');
+    await draw(messages, 'checking');
+    expect(source()).toBe('内置浏览器');
+    expect(card.title).toBe('网页已关闭');
+    expect(card.querySelector('.browser-task-status')?.textContent).toBe('未完成');
+    const observed: Message = {
+      ...browser,
+      id: 'observation',
+      target: '读取当前页面',
+      status: 'completed',
+    };
+    await draw([...messages, observed], 'closed');
+    expect(host.querySelectorAll('.browser-task-card')).toHaveLength(1);
+    expect(card.querySelector('.browser-task-status')?.textContent).toBe('部分失败');
+    expect(card.querySelector('.browser-task-caption bdi')?.textContent).toBe('读取当前页面');
+    expect(host.textContent).toContain('检查路线');
+    await draw([{ ...browser, status: 'unknown' }, observed], 'closed');
+    expect(card.querySelector('.browser-task-status')?.textContent).toBe('待确认');
+    await draw([{ ...browser, status: 'completed' }, observed], 'closed');
+    expect(card.querySelector('.browser-task-status')?.textContent).toBe('已完成');
+  });
+});
+
+test('a real computer-use trace keeps the browser heading through dispatch and settlement, with setup receipts inside', async () => {
+  await withConversationRoot(async (host, root) => {
+    const skill: Message = {
+      id: 'skill',
+      role: 'tool',
+      turnId: 'run',
+      toolName: 'load_skill',
+      toolSummaryCategory: 'skill',
+      text: '',
+      target: 'computer-use',
+      status: 'completed',
+      settled: true,
+    };
+    const resource: Message = {
+      ...skill,
+      id: 'resource',
+      toolName: 'read_skill_resource',
+      toolSummaryCategory: undefined,
+      target: 'computer-use · references/browser-api.md',
+    };
+    const action: Message = {
+      ...skill,
+      id: 'navigate',
+      toolName: 'browser_execute',
+      toolSummaryCategory: undefined,
+      target: undefined,
+    };
+    const draw = (messages: Message[], running = false) =>
+      act(async () => {
+        root.render(
+          <Conversation
+            traceTurns
+            selected
+            connected
+            loading={false}
+            messages={messages}
+            saveReading={() => {}}
+            turnActivity={{ turnId: 'run', status: running ? 'running' : 'completed' }}
+            initialReading={{ top: 0, follow: false, expanded: { 'turn:run:complete': true } }}
+          />,
+        );
+      });
+    const heading = () => host.querySelector<HTMLButtonElement>('.conversation-trace > button')!;
+    await draw([skill, { ...action, status: 'running', settled: false }], true);
+    expect(heading().querySelector('.conversation-trace-progress')).toBeNull();
+    const icon = heading().querySelector('svg')!.innerHTML;
+    await draw([skill, action], true);
+    expect(heading().textContent).toBe('已使用浏览器');
+    expect(heading().querySelector('svg')!.innerHTML).toBe(icon);
+    await draw([skill, resource, action]);
+    expect(heading().textContent).toBe('已使用浏览器');
+    expect(heading().querySelector('svg')!.innerHTML).toBe(icon);
+    await act(async () => heading().click());
+    expect(host.querySelector('.conversation-trace-steps')?.textContent).toContain('computer-use');
+    expect(host.querySelector('.conversation-trace-steps')?.textContent).toContain(
+      'references/browser-api.md',
+    );
+    expect(
+      host.querySelectorAll('.conversation-trace-steps .tool-activity-kind-icon')[2]?.innerHTML,
+    ).toBe(icon);
+    await draw([{ ...skill, target: 'another-skill' }, action]);
+    expect(heading().textContent).toBe('加载了技能');
+    await draw([skill, { ...action, executionUnconfirmed: true }]);
+    expect(heading().textContent).not.toBe('已使用浏览器');
+    await draw([skill, { ...action, status: 'failed' }]);
+    expect(heading().textContent).not.toBe('已使用浏览器');
+  });
+});
 
 test('each live Native turn shows its process immediately and retains the reading choice through settlement', async () => {
   for (const manuallyClose of [false, true]) {
@@ -1249,7 +1640,7 @@ test('completed Trace summaries preserve original single-step disclosure and det
   noDiffEdit.window.close();
   for (const [toolName, label] of [
     [undefined, '原工具标题'],
-    ['browser_execute', '已完成浏览器操作'],
+    ['browser_execute', '已使用浏览器'],
     ['git.worktree', '原工具标题'],
     ['planning.write', '已写入方案'],
     ['wait_agent_events', '原工具标题'],

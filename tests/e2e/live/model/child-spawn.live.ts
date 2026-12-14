@@ -22,6 +22,21 @@ import { liveCodeEvidence } from './live-code-evidence';
 import { createLiveModelFixture } from './live-model-fixture';
 
 type Role = 'worker' | 'explore' | 'review';
+
+// Keep the historical task names. Both read-only investigations now run
+// under the same built-in explore role.
+export const childRole = (task: Role) => (task === 'worker' ? 'general' : 'explore');
+export const automaticSkills = [
+  'computer-use',
+  'kite.skill-creator',
+  'kite.skill-installer',
+  'office.docx',
+  'office.pdf',
+  'office.pptx',
+  'office.xlsx',
+];
+export const childSkills = (task: Role) =>
+  automaticSkills.filter((id) => id !== 'computer-use' || childRole(task) === 'general');
 type Mode = 'accept_edits' | 'auto' | 'full';
 const object = (value: unknown): Record<string, Json> =>
   value && typeof value === 'object' && !Array.isArray(value)
@@ -56,8 +71,10 @@ async function sourceConfiguration(root: string) {
             path: bridge,
             external: true,
           }));
-          build.onResolve({ filter: /^[^./]/ }, ({ path }) => {
-            const resolved = import.meta.resolve(path);
+          build.onResolve({ filter: /^[^./]/ }, ({ path, importer }) => {
+            // Resolve workspace-private dependencies where they are imported.
+            // Only the guardian locator above belongs to this fixture.
+            const resolved = import.meta.resolve(path, pathToFileURL(importer || source).href);
             return {
               path: resolved.startsWith('file:') ? fileURLToPath(resolved) : resolved,
               external: true,
@@ -227,7 +244,7 @@ export async function createChildSpawnFixture(input: {
         checkerTimeout: binding.authorizationCheck?.timeoutMs ?? null,
       });
       assert(
-        binding.authorizationCheck?.timeoutMs === 10000,
+        binding.authorizationCheck?.timeoutMs === 8000,
         'child-spawn-original-review-deadline',
       );
       return {
@@ -358,10 +375,10 @@ export async function createChildSpawnFixture(input: {
 function task(role: Role) {
   const assignment =
     role === 'worker'
-      ? '委派给一名默认 worker 协作者：读取 source.txt，把其完整原文写入工作区 result.txt 并核对。只创建这一业务文件；不修改其他资料。父 Agent 只负责委派、等待、独立核对 result.txt 和汇总，不代写。'
+      ? '委派给一名默认 general 协作者：读取 source.txt，把其完整原文写入工作区 result.txt 并核对。只创建这一业务文件；不修改其他资料。父 Agent 只负责委派、等待、独立核对 result.txt 和汇总，不代写。'
       : role === 'explore'
         ? '委派给一名 explore 只读探索协作者：追踪 entry.total 到最终计算函数，报告准确文件、函数以及 source.txt 的完整随机值。父 Agent 只负责委派、等待、核对原结果并汇总，不代做调查。'
-        : '委派给一名 review 只读审阅协作者：核对 entry.py/pricing.py 是否满足 README 的求和约定，给出真实缺陷的文件、行、最小触发输入和错误结果，同时报告 source.txt 的完整随机值。父 Agent 只负责委派、等待、核对原结果并汇总，不代做审查。';
+        : '委派给一名 explore 只读审阅协作者：核对 entry.py/pricing.py 是否满足 README 的求和约定，给出真实缺陷的文件、行、最小触发输入和错误结果，同时报告 source.txt 的完整随机值。父 Agent 只负责委派、等待、核对原结果并汇总，不代做审查。';
   return `这是自有合成项目的真实委派验收。${assignment} 仅一名协作者，不再委派。工具、命令及参数由你们根据实际工具目录自行决定，不访问网络或用户目录；必要临时探索脚本可以在继承权限内使用，只读任务不得改业务源码、配置和数据。不要为了加载与本任务无关的技能扩权；不要调用浏览器。受理不代表完成，等实际结果再报告；如委派失败如实解释，不要换角色或重复创建来掩盖失败。`;
 }
 
@@ -534,18 +551,17 @@ export async function runChildSpawnCase(root: string, role: Role, mode: Mode, si
         JSON.stringify(object(parent.actualCapabilities).skills).includes('browser.execute'),
       'real-parent-required-skill-capability',
     );
-    check(child.roleId === role, 'actual-requested-default-role');
+    check(child.roleId === childRole(role), 'actual-requested-default-role');
     check(parentBinding.toolIds.includes('browser.execute'), 'real-parent-browser-capability');
     check(
       JSON.stringify(parent.skillSelection) ===
-        JSON.stringify({ requested: null, resolvedIds: ['computer-use'] }),
+        JSON.stringify({ requested: null, resolvedIds: automaticSkills }),
       'original-parent-automatic-skill-selection',
     );
     const skills = object(child.skillSelection);
     check(
       skills.requested === null &&
-        JSON.stringify(skills.resolvedIds) ===
-          JSON.stringify(role === 'worker' ? ['computer-use'] : []),
+        JSON.stringify(skills.resolvedIds) === JSON.stringify(childSkills(role)),
       'child-compatible-automatic-skill-selection',
     );
     check(
@@ -554,8 +570,12 @@ export async function runChildSpawnCase(root: string, role: Role, mode: Mode, si
     );
     check(
       Array.isArray(object(childHost.actualCapabilities).skills) &&
-        (object(childHost.actualCapabilities).skills as Json[]).length ===
-          (role === 'worker' ? 1 : 0),
+        JSON.stringify(object(childHost.actualCapabilities).skills) ===
+          JSON.stringify(
+            (object(parent.actualCapabilities).skills as Json[]).filter((skill) =>
+              childSkills(role).includes(String(object(skill).id)),
+            ),
+          ),
       'child-actual-skill-manifest',
     );
     const childModels = executions.filter(

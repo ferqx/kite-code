@@ -21,6 +21,7 @@ import {
   type NativeFileTargetPage,
 } from '../src/file-changes-bridge';
 import { editorFileTarget, messageFileTarget } from './editor';
+import { turnFileDiff } from './turn-diff';
 
 type Root = { path: string; device: string; inode: string; rootUri: string; managed?: true };
 type Entry = {
@@ -128,7 +129,21 @@ export function nativeFileReceiptFacts(execution: Execution) {
           storeId: execution.originStoreId,
         }
       : undefined;
-  return { path, preview, snapshot };
+  const original = baseline(change?.before);
+  const identity = (b: Record<string, unknown>) =>
+    JSON.stringify([b.hash, b.size, b.device, b.inode]);
+  const before =
+    preview && original
+      ? { identity: identity(original), hash: String(original.hash), size: String(original.size) }
+      : preview && change?.before === null
+        ? null
+        : undefined;
+  return {
+    path,
+    preview,
+    snapshot,
+    ...(preview && after ? { before, after: identity(after) } : {}),
+  };
 }
 
 export function nativeFileOperationMetadata(
@@ -173,6 +188,7 @@ function sourceIdentity(execution: Execution, run: Run) {
       sessionId: run.sessionId,
       originStoreId: run.originStoreId,
       originCommandId: run.originCommandId,
+      conversationTurnId: run.conversationTurnId,
     },
   });
 }
@@ -312,7 +328,11 @@ export class NativeFileChanges {
       execution.status === 'succeeded' &&
       result?.outcome === 'succeeded' &&
       result.content === message.content
-      ? { execution, source: sourceIdentity(execution, run) }
+      ? {
+          execution,
+          source: sourceIdentity(execution, run),
+          turnOwner: run.conversationTurnId ?? run.id,
+        }
       : undefined;
   }
   private async root(lease: Lease): Promise<Root | undefined> {
@@ -454,6 +474,21 @@ export class NativeFileChanges {
           public: {
             changeId,
             messageId: message.id,
+            ...(operation !== 'read' && facts.path
+              ? {
+                  turnOwner: message.originMessage
+                    ? JSON.stringify([
+                        'sealed-run',
+                        scope.storeId,
+                        scope.sessionId,
+                        message.originMessage.storeId,
+                        message.originMessage.sessionId,
+                        message.originMessage.runId,
+                      ])
+                    : receipt.turnOwner,
+                  turnSeq: message.seq,
+                }
+              : {}),
             ...(facts.path ? { path: facts.path } : {}),
             preview: facts.preview || facts.snapshot ? 'available' : 'unavailable',
             ...(facts.snapshot ? { snapshot: true } : {}),
@@ -547,11 +582,35 @@ export class NativeFileChanges {
     changeId: string,
     readId: string,
     offset = 0,
-    view?: 'diff' | 'snapshot',
+    view?: 'diff' | 'snapshot' | 'turn',
   ): Promise<NativeFileChangeDetail> {
     const entry = this.entry(changeId),
       lease = this.begin(readId, entry.scope);
     try {
+      if (view === 'turn') {
+        if (!entry.public.turnOwner) throw new ClientError('file_change_observation_unavailable');
+        const entries = [...this.entries.values()]
+          .filter(
+            (item) =>
+              item.public.turnOwner === entry.public.turnOwner &&
+              item.public.path === entry.public.path &&
+              JSON.stringify(item.scope) === JSON.stringify(entry.scope),
+          )
+          .sort((a, b) => Number(BigInt(a.message.seq) - BigInt(b.message.seq)));
+        if (entries.at(-1) !== entry) throw new ClientError('file_change_observation_unavailable');
+        const chain = [];
+        for (const item of entries) chain.push(await this.original(lease, item));
+        const turn = await turnFileDiff(
+          this.client,
+          lease.scope.storeId,
+          lease.abort.signal,
+          chain,
+        );
+        await this.client.verifyConnection({ signal: lease.abort.signal });
+        this.check(lease);
+        for (const item of entries) this.entry(item.public.changeId);
+        return { kind: 'fileChanges.detail', changeId, turn };
+      }
       const facts = await this.original(lease, entry);
       return await nativeFileReceiptDetail(this.client, {
         facts,

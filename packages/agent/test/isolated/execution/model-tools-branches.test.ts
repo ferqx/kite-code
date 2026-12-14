@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { ModelRequest } from '@kite-ai/ai';
-import { ListToolsResultSchema } from '@modelcontextprotocol/sdk/types.js';
+import { ListToolsResultSchema } from '@modelcontextprotocol/core';
 import Ajv from 'ajv';
 import { createPlanningValidation } from '../../../src/business/planning';
 import type { ToolDefinition } from '../../../src/extensions';

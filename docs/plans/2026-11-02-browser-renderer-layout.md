@@ -20,9 +20,9 @@
 
 045 冻结运行验证隐藏新页 DOM ready 后仍没有可供 capturePage 读取的原生 surface。Electron 44.3.0 在增加 capturer 之前即拒绝无 surface 的复制，因此改变 stayHidden 或延时重试不能消除前提。既有显式 Root 工厂扩至所有平台，使 Main 可以通过公开 View API 将新页准确置于 Root 下方；BrowserWindow 隐式主视图不在 contentView 子列表，无法提供这一层序。平台菜单、标题栏、材质与托盘分支保留；Windows／Linux 实机资格不由工厂统一自动取得。
 
-稳定层序为完整 Root ＜ 当前网页 ＜ 受控输入屏障 ＜ 应用确认Overlay。工具栏、标签和网页以外区域始终属于同一 Root。输入屏障仅约束真实网页控制，不阻挡应用 UI；应用确认的全content遮罩才阻止背景Root与Page输入。页面、展示绑定、Run/任务和控制租约各自退休。
+稳定层序为完整 Root ＜ 当前网页 ＜ 受控输入屏障 ＜ 应用确认Overlay。工具栏、标签和网页以外区域始终属于同一 Root。按[后台网页决定](../../.agents/notes/implemented/feature/2026-12-12-background-browser-tabs.md)，只在交还控制或状态未知时显示网页输入屏障。正常 Agent 操作期间用户可以直接操作网页。应用确认的全content遮罩才阻止背景Root与Page输入。页面、展示绑定、Run/任务和控制租约各自退休。
 
-DOM 弹层不能凭 CSS z-index 盖住原生网页。用户随后明确撤销通用浮层触发网页隐藏的策略：移除dialog/menu/popover/sheet相交扫描，aria-hidden／inert不再被视为视觉隐藏。切页、收栏、真正hidden／display／opacity隐藏、owner退休及明确进入冻结注释仍沿各自生命周期；不增加截图替身。普通自定义下拉的跨原生层覆盖暂不迁移。用户进一步要求全局对话框采用主窗口专用Overlay WebContentsView自绘，使Full与移除空间复用同一组件、CSS与主题；退出应用按用户最新要求保留系统原生弹窗。透明全content承载共享遮罩，层序高于真实网页与shield，保留原网页并阻止背景人工输入，已获授权的Page工具输入保留原控制门禁；窄preload只收固定kind并返回决定，不拥有Service或浏览器控制。取消、上下文变化、Root导航／崩溃和窗口生命周期退休确认，只有当前明确true回到原Controller，决定本身不授权限。操作失败原全局AlertDialog已移除，改为内容页内可关闭、6秒且hover／focus暂停的可读非模态消息；未知结果继续核对原操作。目录／文件选择和退出确认仍使用系统原生入口，Full与移除空间使用应用自绘确认。新对话本地选择与已有会话命令保持原边界，工具／协议／依赖版本不变。
+DOM 弹层不能凭 CSS z-index 盖住原生网页。用户随后明确撤销通用浮层触发网页隐藏的策略：移除dialog/menu/popover/sheet相交扫描，aria-hidden／inert不再被视为视觉隐藏。切页、收栏、真正hidden／display／opacity隐藏、owner 退休仍沿各自生命周期；不增加截图替身。普通自定义下拉的跨原生层覆盖暂不迁移。用户进一步要求全局对话框采用主窗口专用Overlay WebContentsView自绘，使Full与移除空间复用同一组件、CSS与主题；退出应用按用户最新要求保留系统原生弹窗。透明全content承载共享遮罩，层序高于真实网页与shield，保留原网页并阻止背景人工输入，已获授权的Page工具输入保留原控制门禁；窄preload只收固定kind并返回决定，不拥有Service或浏览器控制。取消、上下文变化、Root导航／崩溃和窗口生命周期退休确认，只有当前明确true回到原Controller，决定本身不授权限。操作失败原全局AlertDialog已移除，改为内容页内可关闭、6秒且hover／focus暂停的可读非模态消息；未知结果继续核对原操作。目录／文件选择和退出确认仍使用系统原生入口，Full与移除空间使用应用自绘确认。新对话本地选择与已有会话命令保持原边界，工具／协议／依赖版本不变。
 
 ## 参考与取舍
 

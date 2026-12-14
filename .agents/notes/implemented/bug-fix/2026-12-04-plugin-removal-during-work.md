@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-卸载按 Store 与插件 ID 隔离新连接，再在写锁外停止该插件持有的连接并读回其原 Job 的停止证明。原安装摘要在登记隔离及撤下注册时分别核对，临时写锁竞争原地等待。其他任务照常受理与执行。停止无法核实时保留原安装及受影响连接的隔离。此决定部分替代 [Marketplace V1 生命周期](../../proposed/architecture/2026-12-02-marketplace-v1-plugin-lifecycle.md) 和 [任务运行期间的插件启停](2026-12-03-plugin-enablement-during-work.md) 中卸载沿用全局空闲检查的选择。更新与回退的空闲检查继续适用。
+卸载按 Store 与插件 ID 隔离新连接，再在写锁外停止该插件持有的连接并读回其原 Job 的停止证明。原安装摘要在登记隔离及撤下注册时分别核对，临时写锁竞争原地等待。其他任务照常受理与执行。停止无法核实时保留原安装及受影响连接的隔离。[更新与回退](../architecture/2026-12-02-plugin-publication.md)的空闲检查继续适用。[插件启停](2026-12-03-plugin-enablement-during-work.md)保持独立边界。
 
 ## Alternatives considered
 

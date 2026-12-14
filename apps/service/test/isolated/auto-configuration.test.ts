@@ -42,7 +42,6 @@ test('an opaque SDK binding without reasoning support omits the checker effort a
     modelId: 'opaque',
     models: new Map([['opaque', opaque]]),
     preset,
-    limitCheckOutput: false,
     supportsCheckReasoning: false,
   });
   const request = { modelId: 'opaque', requestId: 'fixture', messages: [], tools: [] };
@@ -497,7 +496,7 @@ test('a custom task policy retains the selected SDK reviewer, durable check and 
     expect(f.checks[0]!.route).toBe('a');
     expect(f.checks[0]!.body.model).toBe('remote-a');
     expect(f.checks[0]!.body.temperature).toBe(0.25);
-    expect(f.checks[0]!.body.max_tokens).toBe(256);
+    expect(f.checks[0]!.body.max_tokens).toBeUndefined();
     expect(f.normalRequests.every(({ body }) => body.max_tokens === undefined)).toBe(true);
     expect(f.checks[0]!.body.tools ?? []).toEqual([]);
     expect(f.checks[0]!.body.messages).toContainEqual({
@@ -637,14 +636,15 @@ test('an unconfigured reasoning parameter is not injected into a compatible prov
 });
 
 for (const maxOutputTokens of [32, 4096])
-  test(`the selected checker uses low reasoning and caps its output independently of the original ${maxOutputTokens} token preset`, async () => {
+  test(`the selected checker uses low reasoning and omits the output limit despite the business ${maxOutputTokens} token preset`, async () => {
     const f = await fixture('approve_once', { maxOutputTokens, reasoningEffort: 'high' });
     try {
       await f.run();
       await f.done();
       expect(f.checks).toHaveLength(1);
+      for (const field of ['max_tokens', 'max_completion_tokens', 'max_output_tokens'])
+        expect(f.checks[0]!.body).not.toHaveProperty(field);
       expect(f.checks[0]!.body).toMatchObject({
-        max_tokens: Math.min(maxOutputTokens, 256),
         temperature: 0.25,
         reasoning_effort: 'low',
       });
@@ -660,7 +660,7 @@ for (const maxOutputTokens of [32, 4096])
         (execution) => execution.kind === 'model' && execution.runId === null,
       )!;
       const original = f.configuration.models[0]!;
-      const uncappedVersion = createHash('sha256')
+      const businessVersion = createHash('sha256')
         .update(
           JSON.stringify({
             provider: original.provider,
@@ -676,7 +676,7 @@ for (const maxOutputTokens of [32, 4096])
       const { version } = (command.request as { input: { checker: { version: string } } }).input
         .checker;
       // Changed actual reviewer settings must not retain an old cold-Run identity.
-      expect(version).not.toBe(uncappedVersion);
+      expect(version).not.toBe(businessVersion);
       const snapshot = await f.runtime.readModelInput({
         expectedStoreId: f.expectedStoreId,
         subjectId: 'owner',
@@ -685,8 +685,9 @@ for (const maxOutputTokens of [32, 4096])
       });
       expect(snapshot.metadata.adapter).toMatchObject({
         availability: 'available',
-        settings: { maxOutputTokens: Math.min(maxOutputTokens, 256), reasoningEffort: 'low' },
+        settings: { reasoningEffort: 'low' },
       });
+      expect(snapshot.metadata.adapter).not.toHaveProperty('settings.maxOutputTokens');
       expect(readFileSync(join(f.workspace, 'work.txt'), 'utf8')).toBe('actual work');
     } finally {
       await f.close();

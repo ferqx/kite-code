@@ -494,6 +494,12 @@ function fixture(mode: Mode, testDiagnostics = false) {
                     ? diffIds.map((messageId) => ({
                         messageId,
                         changeId: `change-${messageId}`,
+                        ...(groupedDiff
+                          ? {
+                              turnOwner: 'grouped-run',
+                              turnSeq: messageId === 'receipt' ? '2' : '3',
+                            }
+                          : {}),
                         path: 'same.txt',
                         preview: mode.includes('unavailable') ? 'unavailable' : 'available',
                         openable: fileOpenable,
@@ -680,6 +686,19 @@ function fixture(mode: Mode, testDiagnostics = false) {
             done: true,
           };
         case 'fileChanges.detail':
+          if (groupedDiff && request.view === 'turn')
+            return {
+              kind: 'fileChanges.detail',
+              changeId: request.changeId,
+              turn: {
+                status: 'changed',
+                created: false,
+                added: 2,
+                removed: 1,
+                truncated: false,
+                text: '@@ -1 +1,2 @@\n-previous\n+current\n+extra',
+              },
+            };
           if (isDiff)
             return new Promise<NativeResult>((resolve, reject) =>
               pendingBodies.push(() => {
@@ -1535,7 +1554,12 @@ test('Native grouped edits on the same path retain one file row per verified rec
         .filter((request) => request.method === 'fileChanges.open')
         .map((request) => request.changeId),
     ).toEqual(['change-receipt', 'change-receipt-edit']);
-    expect(f.requests.some((request) => request.method === 'fileChanges.detail')).toBe(false);
+    expect(f.requests.filter((request) => request.method === 'fileChanges.detail')).toEqual([
+      expect.objectContaining({ view: 'turn', changeId: 'change-receipt-edit' }),
+    ]);
+    expect(f.host.querySelectorAll('.turn-diff-toggle')).toHaveLength(1);
+    expect(f.host.querySelector('.turn-diff-toggle')?.textContent).toContain('1 个文件');
+    expect(f.host.querySelector('.turn-diff-file')).toBeNull();
   } finally {
     await f.close();
   }

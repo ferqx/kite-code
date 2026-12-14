@@ -198,6 +198,15 @@ export async function verifyHistoryIsolation(browser: Browser, url: URL, artifac
         '[data-message-id="old-reply-4"] > .message-meta[data-default-visible]',
       );
       await oldLatest.waitFor({ state: 'attached' });
+      const historyFooter = oldReply.locator('.message-meta[data-default-visible]');
+      await page.mouse.move(0, 0);
+      assert.equal(await historyFooter.evaluate((row) => getComputedStyle(row).opacity), '1');
+      const copy = historyFooter.locator('[data-copy-state="idle"]');
+      const idleColor = await copy.evaluate((node) => getComputedStyle(node).color);
+      await copy.hover();
+      assert.notEqual(await copy.evaluate((node) => getComputedStyle(node).color), idleColor);
+      await page.mouse.move(0, 0);
+      assert.equal(await copy.evaluate((node) => getComputedStyle(node).color), idleColor);
       const disclosure = oldTurn.locator('button.agent-turn-summary');
       if ((await disclosure.getAttribute('aria-expanded')) === 'false') await disclosure.click();
       await oldTurn.locator('.conversation-trace-process').waitFor();
@@ -309,7 +318,8 @@ export async function verifyHistoryIsolation(browser: Browser, url: URL, artifac
       await newReply.waitFor({ state: 'attached' });
       await newReply.locator('.message-meta[data-default-visible]').waitFor({ state: 'attached' });
       await oldEdit.and(page.locator(':not([aria-disabled])')).waitFor({ state: 'attached' });
-      assert.equal(await oldLatest.count(), 0);
+      assert.equal(await oldLatest.count(), 1);
+      assert.equal(await oldLatest.evaluate((row) => getComputedStyle(row).opacity), '1');
       const normal = await observed.evaluate(async (state) => {
         for (let frame = 0; frame < 6; frame++) await new Promise(requestAnimationFrame);
         return { initial: state.initial, mounted: state.mounted, ...state.read() };

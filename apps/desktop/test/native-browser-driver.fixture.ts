@@ -322,18 +322,25 @@ try {
   assert.equal(first.url, `${origin}/one`);
   assert.equal((await inspect()).length, 1);
   assert.ok(first.bounds.width > 100 && first.bounds.height > 100);
-  phase = 'native-address-suggestions';
+  phase = 'native-address-focus';
   const toolbar = rail.locator('.native-browser-toolbar');
   const toolbarBounds = await toolbar.boundingBox();
   const nativeAddressList = process.platform === 'win32' || process.platform === 'darwin';
-  // CDP targets a renderer directly and bypasses the native activation
-  // of the Root view when the page previously owned keyboard focus.
+  // A CDP click can focus the DOM field while the native window is inactive.
+  // The platform picker requires both the window and its Root view to own focus.
   if (nativeAddressList)
-    await electron.evaluate(() => {
+    await electron.evaluate(async ({ app }) => {
       const { window, rootView } = globalThis.browserTabsHostFixture;
+      if (process.platform === 'darwin' && !window.isFocused()) app.focus({ steal: true });
       window.focus();
       rootView.webContents.focus();
+      const deadline = Date.now() + 2000;
+      while (!window.isFocused() || !rootView.webContents.isFocused()) {
+        if (Date.now() >= deadline) throw Error('browser_fixture_native_focus_missing');
+        await new Promise((resolve) => setTimeout(resolve, 16));
+      }
     });
+  phase = 'native-address-suggestions';
   const recent = await page.evaluate(async () =>
     (await window.kiteNative?.browserHistory?.())?.slice(0, 6),
   );
@@ -655,12 +662,29 @@ try {
       },
       { id: first.id, selector },
     );
+  phase = 'native-tab-favicons';
+  const expectTabIcon = (red: number) =>
+    page.waitForFunction(
+      (value) => {
+        const canvas = document.querySelector<HTMLCanvasElement>(
+          '[role="tab"][data-state="active"] .session-tab-site-icon canvas',
+        );
+        return canvas?.getContext('2d')?.getImageData(8, 8, 1, 1).data[0] === value;
+      },
+      red,
+      { timeout: 4000 },
+    );
+  await expectTabIcon(0x22);
   await clickGuest('#next');
   await rail.getByRole('tab', { name: 'Page Two', exact: true }).waitFor();
+  await expectTabIcon(0xcc);
   await rail.getByRole('button', { name: '后退', exact: true }).click();
   await rail.getByRole('tab', { name: 'Page One', exact: true }).waitFor();
+  await expectTabIcon(0x22);
   await rail.getByRole('button', { name: '前进', exact: true }).click();
   await rail.getByRole('tab', { name: 'Page Two', exact: true }).waitFor();
+  await expectTabIcon(0xcc);
+  phase = 'native-history-reload';
   const beforeReload = await electron.evaluate(
     () => globalThis.browserTabsHostFixture.hits['/two']!,
   );

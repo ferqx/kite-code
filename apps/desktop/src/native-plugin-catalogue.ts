@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import type { NativeSettingsRequestPort } from './native-bridge';
 import { nativeMarketRepositoryUrl } from './native-market-repository-url';
+import type { NativeSettingsState } from './native-settings-bridge';
 import type { NativeInstalledPlugin, PluginProgress } from './plugin-bridge';
 
 export type PluginMarketAction =
@@ -220,15 +221,15 @@ export function pluginError(cause: unknown, action: PluginMarketAction | 'list')
     case 'plugin_rollback_unavailable':
       return '找不到可恢复的上一版本，请查看当前版本。';
     case 'marketplace_entry_missing':
-      return '原市场中的插件条目已不可用。';
+      return '原安装来源已不可用，当前版本仍可管理。';
+    case 'plugin_app_connection_changed':
+      return '新版的服务地址或授权方式已变化，无法直接升级。已保留当前版本。';
     case 'marketplace_option_unavailable':
       return action === 'checkUpdate'
         ? '新版中找不到可唯一确认的原安装方式。当前版本已保留。'
         : '安装方式已变化，请重新检查此插件。';
     case 'plugin_install_pending':
       return '已有插件操作正在进行，请稍后重试。';
-    case 'plugin_preset_unavailable':
-      return '此插件预设已不可用，请刷新插件页。';
     case 'plugin_github_unavailable':
       return '暂时无法读取这个 GitHub 版本，请稍后重试。也可以在「指定版本」填写完整提交编号。';
     case 'plugin_manifest_missing':
@@ -243,21 +244,21 @@ export function pluginError(cause: unknown, action: PluginMarketAction | 'list')
     case 'plugin_inspection_unavailable':
       return '检查结果已失效，请重新检查。';
     case 'plugin_update_requires_confirmation':
-      return '此插件已安装，请在「设置 → 插件」打开详情检查更新。';
+      return '此插件已安装，请在插件详情的「更多操作」里检查更新。';
     case 'plugin_store_current_damaged':
-      return '此市场的本地记录无法读取。原数据已保留，请从备份恢复后重试。';
+      return '此插件的本地记录无法读取。原数据已保留，请从备份恢复后重试。';
     case 'plugin_store_current_unsupported':
-      return '此市场的本地记录需要更新版本的 Kite，原数据未改动。';
+      return '此插件的本地记录需要更新版本的 Kite，原数据未改动。';
     case 'plugin_component_unavailable':
     case 'plugin_update_changed':
       if (action === 'remove' || action === 'setEnabled')
         return '插件状态已变化，请查看刷新后的插件。';
-      return '此市场的版本已变化，请重新检查更新。';
+      return '此插件的版本已变化，请重新检查更新。';
     default:
       return {
-        list: '暂时无法读取插件市场，请重试。',
+        list: '暂时无法读取插件列表，请重试。',
         inspect: '无法检查此插件。请确认仓库为公开仓库，且地址和版本正确。',
-        install: '未能确认注册结果，请先查看插件市场。',
+        install: '未能确认注册结果，请先查看插件列表。',
         remove: '未能确认插件是否已移除，请查看刷新后的列表。',
         checkUpdate: '暂时无法检查更新，当前版本未变。',
         update: '未能确认更新结果，请查看刷新后的版本。',
@@ -270,6 +271,7 @@ export function pluginError(cause: unknown, action: PluginMarketAction | 'list')
 type MarketSnapshot = {
   identity: string;
   plugins?: readonly NativeInstalledPlugin[];
+  bundledVersions?: Readonly<Record<string, string>>;
   error?: string;
 };
 
@@ -295,11 +297,24 @@ export async function removePluginAndData(
   return result;
 }
 
+// The native settings view has a separate renderer. Revalidate on return
+// without remounting the open form, dropping a draft or changing focus.
+export function useRefreshAfterSettings(covered: boolean, refresh: () => void) {
+  const previous = useRef(covered);
+  const resume = useEffectEvent(refresh);
+  useEffect(() => {
+    if (previous.current && !covered) resume();
+    previous.current = covered;
+  }, [covered]);
+}
+
 export function useMarketCatalogue(
   bridge: NativeSettingsRequestPort,
-  generation: number,
-  storeId?: string,
-  workspaceId?: string,
+  {
+    generation,
+    storeId,
+    workspaceId,
+  }: Pick<NativeSettingsState, 'generation' | 'storeId' | 'workspaceId'>,
   paused = false,
   registrationRevision?: number,
 ) {
@@ -314,10 +329,42 @@ export function useMarketCatalogue(
   const [snapshot, setSnapshot] = useState<MarketSnapshot>();
   const [revision, setRevision] = useState(0);
   const active = snapshot?.identity === identity ? snapshot : undefined;
+  const observeConnection = (
+    plugin: NativeInstalledPlugin,
+    serverId: string,
+    ready: boolean | undefined,
+    account: NativeInstalledPlugin['account'],
+  ) => {
+    if (current.current !== identity) return;
+    const server = plugin.mcp.find((item) => item.serverId === serverId);
+    if (!server || (plugin.account === account && server.ready === ready)) return;
+    epoch.current++;
+    setSnapshot((prior) => {
+      if (prior?.identity !== identity || !prior.plugins) return prior;
+      return {
+        ...prior,
+        plugins: prior.plugins.map((row) =>
+          row.pluginId !== plugin.pluginId || row.revision !== plugin.revision
+            ? row
+            : {
+                ...row,
+                account,
+                mcp: row.mcp.map((item) =>
+                  item.serverId === serverId ? { ...item, ready } : item,
+                ),
+              },
+        ),
+      };
+    });
+  };
   const replace = (plugins: readonly NativeInstalledPlugin[]) => {
     if (current.current !== identity) return;
     epoch.current++;
-    setSnapshot({ identity, plugins });
+    setSnapshot((prior) => ({
+      identity,
+      plugins,
+      bundledVersions: prior?.identity === identity ? prior.bundledVersions : undefined,
+    }));
   };
   const refresh = () => {
     if (current.current !== identity) return;
@@ -329,6 +376,7 @@ export function useMarketCatalogue(
     epoch.current++;
     setSnapshot((prior) => ({
       identity,
+      bundledVersions: prior?.identity === identity ? prior.bundledVersions : undefined,
       plugins: [
         ...(prior?.identity === identity ? (prior.plugins ?? []) : []).filter(
           ({ pluginId }) => pluginId !== plugin.pluginId,
@@ -337,8 +385,8 @@ export function useMarketCatalogue(
       ],
     }));
   };
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Revision explicitly triggers a new read.
-  useEffect(() => {
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Revisions explicitly trigger a new read.
+  useLayoutEffect(() => {
     if (!storeId || paused) return;
     const read = ++epoch.current;
     const live = () => epoch.current === read && current.current === identity;
@@ -347,6 +395,7 @@ export function useMarketCatalogue(
         setSnapshot((value) => ({
           identity,
           plugins: value?.identity === identity ? value.plugins : undefined,
+          bundledVersions: value?.identity === identity ? value.bundledVersions : undefined,
           error: pluginError(cause, 'list'),
         }));
     };
@@ -365,7 +414,11 @@ export function useMarketCatalogue(
           result.kind === 'settings.plugins.list' &&
           'plugins' in result
         )
-          setSnapshot({ identity, plugins: result.plugins });
+          setSnapshot({
+            identity,
+            plugins: result.plugins,
+            bundledVersions: result.bundledVersions,
+          });
         else fail(undefined);
       })
       .catch(fail);
@@ -374,5 +427,21 @@ export function useMarketCatalogue(
       if (epoch.current === read) epoch.current++;
     };
   }, [bridge, generation, identity, paused, registrationRevision, revision, storeId, workspaceId]);
-  return { identity, error: active?.error, plugins: active?.plugins, replace, include, refresh };
+  // A login may finish in the system browser after the detail has been dismissed.
+  useEffect(() => {
+    if (paused || active?.error || !active?.plugins?.some((plugin) => plugin.account === 'pending'))
+      return;
+    const timer = setTimeout(() => setRevision((value) => value + 1), 1200);
+    return () => clearTimeout(timer);
+  }, [active, paused]);
+  return {
+    identity,
+    observeConnection,
+    error: active?.error,
+    plugins: active?.plugins,
+    bundledVersions: active?.bundledVersions,
+    replace,
+    include,
+    refresh,
+  };
 }

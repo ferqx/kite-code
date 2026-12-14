@@ -1,8 +1,11 @@
 import { expect, test } from 'bun:test';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { createMcpAdapter } from '../../../src/mcp';
 
-async function fixture(limits?: Parameters<typeof createMcpAdapter>[0]['limits']) {
+async function fixture(
+  limits?: Parameters<typeof createMcpAdapter>[0]['limits'],
+  nextCursor?: string,
+) {
   const wire: { method: string; params?: Record<string, unknown> }[] = [];
   let opens = 0,
     large = false;
@@ -30,6 +33,7 @@ async function fixture(limits?: Parameters<typeof createMcpAdapter>[0]['limits']
             ? { tools }
             : rpc.method === 'resources/list'
               ? {
+                  nextCursor,
                   resources: [
                     { uri: 'fixture://one', name: 'one' },
                     { uri: 'fixture://two', name: 'two' },
@@ -38,7 +42,7 @@ async function fixture(limits?: Parameters<typeof createMcpAdapter>[0]['limits']
               : rpc.method === 'resources/read'
                 ? { contents: [{ uri: rpc.params!.uri, text: 'original' }] }
                 : rpc.method === 'prompts/list'
-                  ? { prompts: [{ name: 'guidance' }] }
+                  ? { nextCursor, prompts: [{ name: 'guidance' }] }
                   : {
                       messages: [
                         {
@@ -81,6 +85,27 @@ async function fixture(limits?: Parameters<typeof createMcpAdapter>[0]['limits']
       server.stop(true);
     },
   };
+}
+
+for (const [maxPages, reason] of [
+  [1, 'mcp_catalogue_limit'],
+  [3, 'mcp_cursor_repeated'],
+] as const) {
+  test(`direct resource and prompt reads stop at ${reason} before SDK aggregation`, async () => {
+    const f = await fixture({ maxPages }, 'repeat');
+    try {
+      await expect(f.scope.listResources()).rejects.toThrow(reason);
+      await expect(f.scope.listPrompts()).rejects.toThrow(reason);
+      for (const method of ['resources/list', 'prompts/list']) {
+        expect(
+          f.wire.filter((rpc) => rpc.method === method).map((rpc) => rpc.params?.cursor),
+        ).toEqual(maxPages === 1 ? [undefined] : [undefined, 'repeat']);
+      }
+      expect(f.opens).toBe(1);
+    } finally {
+      await f.close();
+    }
+  });
 }
 
 test('read capture is live-only, generation exact and signal aware; invalidation cannot reconnect or switch client', async () => {

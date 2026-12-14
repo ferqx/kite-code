@@ -1,6 +1,7 @@
 import * as electron from 'electron';
 import {
   browserAddress,
+  isNativeBrowserTaskFrameRequest,
   type NativeBrowserMenuAction,
   type NativeBrowserReply,
   type NativeBrowserRequest,
@@ -12,6 +13,7 @@ import {
   nativeBrowserMenuChannel,
   nativeBrowserPresentationChannel,
   nativeBrowserSuggestionsChannel,
+  nativeBrowserTaskFrameChannel,
   parseNativeBrowserMenuRequest,
   parseNativeBrowserRequest,
   parseNativeBrowserSuggestions,
@@ -53,6 +55,7 @@ export function registerPages(
     pageToken,
     rootView,
     publish,
+    rendererState,
     lastPresented,
     scopeKey,
     replacedPresentation,
@@ -108,6 +111,9 @@ export function registerPages(
         electron.BrowserWindow.fromWebContents(tab.view.webContents) === window
         ? {
             title: tab.view.webContents.getTitle().slice(0, 128),
+            ...(tab.pendingPopup?.document === popupDocument(tab)
+              ? { popupBlocked: true as const }
+              : {}),
             url:
               tab.state.url === '' && tab.view.webContents.getURL() === 'about:blank'
                 ? ''
@@ -426,8 +432,8 @@ export function registerPages(
     if (!request.bounds) {
       if (tab.scope && replacedPresentation.get(scopeKey(tab.scope)) === request.id)
         replacedPresentation.delete(scopeKey(tab.scope));
-      withdraw(tab);
-      return tab.state;
+      withdraw(tab, 'layout');
+      return rendererState(tab);
     }
     const presentation = {
       bounds: request.bounds,
@@ -456,10 +462,10 @@ export function registerPages(
       };
       automation?.present(tab.state.id, false);
       inputShield.hide();
-      return tab.state;
+      return rendererState(tab);
     }
     present(tab, presentation);
-    return tab.state;
+    return rendererState(tab);
   };
   const applyLayout = (
     event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent,
@@ -571,9 +577,6 @@ export function registerPages(
         forward: '前进',
         reload: '刷新网页',
         stop: '停止加载',
-        handoff: '暂停并接管',
-        close: '停止浏览器任务',
-        checkOriginal: '查询原操作',
         allowPopup: '允许网页打开一个窗口',
         openPopupHere: '在当前标签打开',
       };
@@ -681,6 +684,26 @@ export function registerPages(
     assertNativeSender(event, pageContext.disposed ? undefined : window, rendererUrl);
     return options.addressHistory?.read() ?? [];
   });
+  ipcMain.handle(nativeBrowserTaskFrameChannel, async (event, input: unknown) => {
+    assertNativeSender(event, pageContext.disposed ? undefined : window, rendererUrl);
+    if (!isNativeBrowserTaskFrameRequest(input)) throw Error('invalid_browser_request');
+    const tab = tabs.get(input.id);
+    if (!tab?.readTaskFrame || !tab.scope) return null;
+    const current = () =>
+      !pageContext.disposed &&
+      !window.isDestroyed() &&
+      window.isVisible() &&
+      !window.isMinimized() &&
+      !owner.isDestroyed() &&
+      event.senderFrame === owner.mainFrame &&
+      tabs.get(input.id) === tab &&
+      scopeCurrent(tab, input.scope) &&
+      pageToken(tab) === input.pageToken &&
+      tab.state.control?.task?.sequence === input.sequence;
+    if (!current()) return null;
+    const frame = await tab.readTaskFrame();
+    return current() ? frame : null;
+  });
   ipcMain.handle(
     nativeBrowserChannel,
     (event, value): NativeBrowserReply | Promise<NativeBrowserReply> => {
@@ -769,8 +792,11 @@ export function registerPages(
               selected.sessionId !== tab.scope.sessionId)
           )
             throw Error('browser_page_scope_denied');
-          // This request comes only from the user's tab X. Pane unmount and
-          // session changes publish presentation hide and preserve the page.
+          // An X from an older render can race acquisition of this same document.
+          // A live task may only lose its presentation, never its native page.
+          const control = automation?.state(request.id);
+          if (control?.task && control.phase !== 'armed' && automation?.retained(request.id))
+            throw Error('browser_session_page_already_bound');
           close(request.id, true);
           return { ok: true, value: null };
         }
@@ -809,8 +835,7 @@ export function registerPages(
         const phase = automation?.state(request.id)?.phase;
         if (
           ['navigate', 'back', 'forward', 'reload', 'stop'].includes(request.action) &&
-          phase &&
-          !['human', 'armed'].includes(phase)
+          inputBlocked(request.id)
         )
           throw Error('browser_page_control_required');
         if (request.action === 'navigate') {
@@ -869,7 +894,7 @@ export function registerPages(
           }
           publish(tab);
         }
-        return { ok: true, value: tab?.state ?? null };
+        return { ok: true, value: tab ? rendererState(tab) : null };
       } catch (cause) {
         const code = cause instanceof Error ? cause.message : '';
         return {
@@ -974,7 +999,7 @@ export function registerPages(
     if (tab?.presentation) applyCurrentLayout(tab);
     for (const tab of tabs.values()) {
       publish(tab);
-      owner.send(nativeBrowserEventChannel, tab.state);
+      owner.send(nativeBrowserEventChannel, rendererState(tab));
     }
     owner.send(nativeBrowserPresentationChannel, true);
   };
@@ -995,6 +1020,7 @@ export function registerPages(
     inputShield.dispose();
     paneFrame.dispose();
     ipcMain.removeHandler(nativeBrowserChannel);
+    ipcMain.removeHandler(nativeBrowserTaskFrameChannel);
     addressPopup?.dismiss();
     ipcMain.removeHandler(nativeBrowserSuggestionsChannel);
     ipcMain.removeHandler(nativeBrowserHistoryChannel);

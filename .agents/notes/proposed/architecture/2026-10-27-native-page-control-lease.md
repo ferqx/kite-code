@@ -2,6 +2,8 @@
 
 Status: proposed
 
+普通 Native 当前采用[后台网页与会话卡片](../../implemented/feature/2026-12-12-background-browser-tabs.md)。下文独占人工输入、蓝光与页内控制入口的方案已被部分替代，原页授权、撤权、任务归属和未知结果核验仍适用。
+
 2026-10-28接续：模型默认入口、技能组织与持续代码执行方向现由[统一执行入口决定](2026-10-28-browser-computer-use-execution.md)和[实施方案](../../../../docs/plans/2026-10-28-browser-computer-use.md)部分取代。本文的Main页面owner、准确页面授权、输入互斥、原Runtime/Job、撤权及unknown边界仍适用；下文旧原子Tool升级表和“不新建REPL”属于此前方案范围，不能据此否定新确认的最小受控执行能力。此前具体工具升级已在原任务获批，仅按原清单保留，不要求把所有原子Tool作为新默认模型入口交付。
 
 ## Problem

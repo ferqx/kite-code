@@ -25,6 +25,7 @@ import type { JobContext, Json, ReadContext } from '@kite-ai/agent/extensions';
 import { linuxShellInitAsset } from '@kite-ai/agent/jobs/shell';
 import { mcpStdioGuardianAsset } from '@kite-ai/agent/mcp';
 import { builtinCapability, type CapabilityDescription } from '@kite-ai/agent/permissions';
+import { createPageDriver } from './browser-script/page-driver';
 import {
   createDesktopBrowserClient,
   createDesktopBrowserTransport,
@@ -33,6 +34,7 @@ import {
 } from './desktop-browser';
 import { createDesktopBrowserAuthorization } from './desktop-browser-authorization';
 
+declare const __KITE_DESKTOP_BROWSER_SCRIPT_FIXTURE__: boolean;
 declare const __KITE_DEVELOPMENT_AGENT_BROWSER_MANIFEST__: string | undefined;
 
 const developmentBrowserManifest =
@@ -85,11 +87,30 @@ export function createBrowserConfiguration(options: {
   readonly privateDirectory: string;
 }) {
   const enabled = options.configuration !== false;
+  const scripted =
+    typeof __KITE_DESKTOP_BROWSER_SCRIPT_FIXTURE__ !== 'undefined' &&
+    __KITE_DESKTOP_BROWSER_SCRIPT_FIXTURE__ &&
+    process.platform === 'darwin' &&
+    !!options.desktopBrowser &&
+    options.configuration === undefined;
   let transport: NativeBrowserTransportOptions | undefined;
   let unavailableReason: string | undefined;
   let runtimeAssets: readonly string[] = [];
   if (!enabled) unavailableReason = 'browser_disabled_by_host';
-  else if (options.configuration) {
+  else if (scripted) {
+    try {
+      const assets = [
+        executable(mcpStdioGuardianAsset(), false),
+        executable(browserExecutorWorkerAsset(), false),
+        executable(process.execPath),
+      ];
+      runtimeAssets = assets.filter((path): path is string => path !== null);
+      if (runtimeAssets.length !== assets.length)
+        unavailableReason = 'browser_executor_unavailable';
+    } catch {
+      unavailableReason = 'browser_executor_unavailable';
+    }
+  } else if (options.configuration) {
     const configured = structuredClone(options.configuration);
     const platformAssets = process.platform === 'darwin' ? configured.darwin : configured.linux;
     const paths = [
@@ -189,7 +210,7 @@ export function createBrowserConfiguration(options: {
   }
   // The same passive guard is repeated at actual native dispatch. It never launches a probe.
   if (!unavailableReason) unavailableReason = nativeBrowserUnavailableReason();
-  const available = transport !== undefined && unavailableReason === undefined;
+  const available = (scripted || transport !== undefined) && unavailableReason === undefined;
   let controller: BrowserController | undefined;
   const desktopPageClient =
     options.desktopBrowser && options.runtime
@@ -226,20 +247,24 @@ export function createBrowserConfiguration(options: {
       code.rootWorkSeq === job?.rootWorkSeq
     );
   }
-  controller =
-    transport && !unavailableReason
-      ? options.desktopBrowser
-        ? createBrowserController({
-            sharedPage: true,
-            ...(desktopPageClient
-              ? { readReleasedPage: readDesktopRetainedPage.bind(undefined, desktopPageClient) }
-              : {}),
-            ...(options.runtime ? { runtime: options.runtime } : {}),
-            async observationMode(context) {
-              return (await unifiedJob(context)) ? 'on-demand' : 'preview';
-            },
-            createTransport: (context, binding) =>
-              createDesktopBrowserTransport(transport!, options.desktopBrowser!, context, {
+  controller = available
+    ? options.desktopBrowser
+      ? createBrowserController({
+          sharedPage: true,
+          scripted,
+          ...(desktopPageClient
+            ? { readReleasedPage: readDesktopRetainedPage.bind(undefined, desktopPageClient) }
+            : {}),
+          ...(options.runtime ? { runtime: options.runtime } : {}),
+          async observationMode(context) {
+            return (await unifiedJob(context)) ? 'on-demand' : 'preview';
+          },
+          createTransport: (context, binding) =>
+            createDesktopBrowserTransport(
+              scripted ? { driver: createPageDriver } : transport!,
+              options.desktopBrowser!,
+              context,
+              {
                 ...binding,
                 manualDialogs: () => unifiedJob(context),
                 grant: () => {
@@ -250,10 +275,11 @@ export function createBrowserConfiguration(options: {
                   if (!options.resolveDesktopStoreId) throw Error('desktop_browser_store_unbound');
                   return options.resolveDesktopStoreId(context);
                 },
-              }),
-          })
-        : createAgentBrowserController(transport)
-      : createUnavailableBrowserController(unavailableReason ?? 'browser_runtime_unavailable');
+              },
+            ),
+        })
+      : createAgentBrowserController(transport!)
+    : createUnavailableBrowserController(unavailableReason ?? 'browser_runtime_unavailable');
   const baseExtension = createBrowserExtension({
     controller,
     ...(authorization
@@ -274,7 +300,8 @@ export function createBrowserConfiguration(options: {
   const executionAvailable = structuredAvailable && !!workerPath && !!guardianPath;
   const execution = createBrowserExecution({
     controller,
-    observationCodeOnly: !!options.desktopBrowser,
+    observationCodeOnly: !!options.desktopBrowser && !scripted,
+    scripted,
     createExecutor(scope) {
       let pending: ReturnType<typeof createBrowserExecutor> | undefined;
       const obtain = () => {
@@ -383,6 +410,7 @@ export function createBrowserConfiguration(options: {
     extension,
     available,
     structuredAvailable,
+    scripted,
     executionAvailable,
     capabilities,
     toolIds: extension.tools.map((tool) => tool.id),
@@ -397,7 +425,7 @@ export function createBrowserConfiguration(options: {
       definition: { id: extension.id, version: extension.version },
       enabled,
       available,
-      runtime: 'agent-browser-0.39.4',
+      runtime: scripted ? 'electron-page-script-fixture' : 'agent-browser-0.39.4',
       ownership: 'browser.session-job',
       configurationDigest: createHash('sha256')
         .update(JSON.stringify(transport ?? null))

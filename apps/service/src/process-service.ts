@@ -342,6 +342,8 @@ export async function assembleProcessService(
     registryPackageConfiguration,
     registryPython,
     reserveManagedMcpPublication,
+    pluginCatalogue,
+    pluginAuthorization,
     bindWorkspaceSerialLocks,
     ...runtimeConfiguration
   } = configuration;
@@ -513,7 +515,13 @@ export async function assembleProcessService(
         ...(desktopPair ? { userSkillEnablement: skillCatalogue?.setUserEnabled } : {}),
         userMcpManagement: userMcpManagement?.(runtime),
         ...(desktopPair
-          ? { registryMcpCredential, registryPackageConfiguration, registryPython }
+          ? {
+              registryMcpCredential,
+              registryPackageConfiguration,
+              registryPython,
+              pluginCatalogue,
+              pluginAuthorization,
+            }
           : {}),
         ...(marketplaceStore
           ? {
@@ -635,6 +643,7 @@ export async function assembleProcessService(
                   if (removal) reservation?.release();
                 }
                 if (!removal) await retirePrevious();
+                await pluginAuthorization?.connections.reconcile(publication.pluginId);
               },
             }
           : {}),

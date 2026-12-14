@@ -46,7 +46,7 @@
 
 ## 会话标签页与内置浏览器
 
-会话标题栏的「浏览面板」图标打开[共享 SessionTabs](../../../packages/ui/src/desktop/SessionTabs.tsx)。「变更」和「执行轨迹」图标各自打开独立面板。三者由共享 [SessionPage](../../../packages/ui/src/desktop/SessionPage.tsx) 按打开顺序在右栏排列。变更、执行轨迹和浏览面板共用透明标题栏以及固定的图标和名称。相邻面板之间由横向高度调节分隔线标出标题栏上缘。变更范围下拉保留在「变更」旁边，关闭仍位于同一行的右端。面板组合变化时默认均分可用高度，组合不变时保留手动调整的比例。收起任一面板后其余面板保留；打开、关闭及拖动分隔线时，原生浏览视图沿对应分栏的可见范围更新边界。关闭最后一个标签将焦点返回顶栏按钮。用户在标签清单恢复期间主动打开浏览面板时，恢复完成后仅在当前会话仍为空且面板仍展开时创建空白新标签页。标签模型在响应式 Group 之外，侧栏收起与窗口缩放不销毁网页；明确关闭网页或退出 Main 才销毁相应 WebContents；换阅读 scope、页面卸载及 Root renderer 导航／崩溃只退休展示，重建后先按 Main 清单恢复准确 ID 的原页。Main 重启不宣称原文档存活。文件和子详情 reader 仅在可见活动标签挂载。变更和执行轨迹各自在可见时读取。收起相应面板、覆盖或切换会话时释放所属读取。环境卡打开子 Agent 时选择原 Session／Execution 的详情标签，重复打开复用原项。共享标签模型、Main 创建、页授权准备和 Renderer 恢复清单使用同一无固定标签数量上限的行为。关闭网页未获确认时，恢复准确原标签及其页面身份，浏览器工具栏和视口不因反馈增加文案行。每次明确点击的单调请求 ID 只消费一次，等待实际阅读 scope 就绪后才打开；切会话、临时选择状态或返回原父会话不重放旧导航，不据此关闭当前任务面板。主会话始终保持显示与自身读取，子详情的准确目标、正文与操作门禁见[环境与子详情 owner](background.md#native-当前会话环境信息与子详情)。
+会话标题栏的「浏览面板」图标打开[共享 SessionTabs](../../../packages/ui/src/desktop/SessionTabs.tsx)。「变更」和「执行轨迹」图标各自打开独立面板。三者由共享 [SessionPage](../../../packages/ui/src/desktop/SessionPage.tsx) 按打开顺序在右栏排列。变更、执行轨迹和浏览面板共用透明标题栏以及固定的图标和名称。相邻面板之间由横向高度调节分隔线标出标题栏上缘。变更范围下拉保留在「变更」旁边，关闭仍位于同一行的右端。面板组合变化时默认均分可用高度，组合不变时保留手动调整的比例。收起任一面板后其余面板保留；打开、关闭及拖动分隔线时，原生浏览视图沿对应分栏的可见范围更新边界。关闭最后一个标签将焦点返回顶栏按钮。用户在标签清单恢复期间主动打开浏览面板时，恢复完成后仅在当前会话仍为空且面板仍展开时创建空白新标签页。标签模型在响应式 Group 之外，侧栏收起与窗口缩放不销毁网页；操作中点 × 只把标签移到后台，关闭已交还的网页或退出 Main 才销毁相应 WebContents；换阅读 scope、页面卸载及 Root renderer 导航／崩溃只退休展示，重建后先按 Main 清单恢复准确 ID 的原页。Main 重启不宣称原文档存活。文件和子详情 reader 仅在可见活动标签挂载。变更和执行轨迹各自在可见时读取。收起相应面板、覆盖或切换会话时释放所属读取。环境卡打开子 Agent 时选择原 Session／Execution 的详情标签，重复打开复用原项。共享标签模型、Main 创建、页授权准备和 Renderer 恢复清单使用同一无固定标签数量上限的行为。关闭网页未获确认时，恢复准确原标签及其页面身份，浏览器工具栏和视口不因反馈增加文案行。每次明确点击的单调请求 ID 只消费一次，等待实际阅读 scope 就绪后才打开；切会话、临时选择状态或返回原父会话不重放旧导航，不据此关闭当前任务面板。主会话始终保持显示与自身读取，子详情的准确目标、正文与操作门禁见[环境与子详情 owner](background.md#native-当前会话环境信息与子详情)。
 
 [renderer adapter](../src/native-browser-pane.tsx)通过[封闭浏览器 port](../src/native-browser-bridge.ts)发送导航与可见 viewport，preload 只交付有限操作与有界显示 metadata。[Main controller](../electron/native-browser.ts)复用当前主窗口、准确 mainFrame 和 renderer URL 的 sender 校验，校验地址后才为新网页分配 WebContentsView。顶层导航只支持 HTTP／HTTPS；网页的 WebSocket 子资源可使用无凭据的 ws／wss，不开放对应的顶层或子框架导航。纯文本交 Bing 搜索，localhost 默认 HTTP，普通域名默认 HTTPS。正常失焦同步最后确认的页面地址，包含重定向结果。地址验证失败时保留当前输入，在字段旁关联错误，输入改变后撤下旧错误。历史操作使用 Electron navigationHistory；网页弹窗的 HTTP 链接在当前标签打开，下载与外部协议拒绝并保留必要错误。
 
@@ -66,11 +66,11 @@
 
 ## Agent 浏览器观察与人工操作
 
-普通 Native 的「停止浏览器任务」先按当前页面租约找到原 Run，并用操作人的权限提交原 Run 取消。随后收束浏览器代码和页面控制 Job，普通网页与表单留在原标签。模型主动释放页面仍可继续输出最终回复。菜单代次变化、原租约无法核实或取消回执未知时沿原控制反馈，不能以浏览器 Job 结束推断整轮已停止。执行归属见 [Browser owner](../../../packages/agent/src/tools/browser/README.md)。
+普通 Native 的网页操作沿用「浏览面板」。[会话面板](../src/desktop/session-panel-props.tsx)把已核实的页面状态交给普通 [NativePane](../src/native-browser-pane.tsx)，不挂载 Agent 菜单或注释编辑器。结束本轮使用会话停止。主动释放网页后仍能输出最终回复，不能以浏览器 Job 结束推断整轮已停止。执行归属见 [Browser owner](../../../packages/agent/src/tools/browser/README.md)。
 
-首次导航等待网页提交期间，[NativePane](../src/native-browser-pane.tsx)仍按当前受控页提交所选标签的布局，Main 可以核对该页的控制菜单。此时内容区显示加载指示，网页显示继续等待自身文档就绪及原生首帧。切换标签、离开会话或收起侧栏沿当前布局撤销流程。
+[任务发现](../src/agent-browser-presentation.ts)只接受当前已核实 Store／Session 的活动 Job，通知用于刷新标签清单。任务首次取得可显示的网页后，[会话投影](../../../packages/ui/src/desktop/conversation/use-conversation-projection.tsx)在首次调用处显示一张独立卡片。连续思考之间如果只有更新卡片的浏览器调用，卡片下方使用同一条可收展的思维链。工具组、图片组与需处理的失败信息保留各自的位置。切回已缓存的会话时先显示原预览，待当前选择确认后再恢复点击和读取。点卡片可恢复同轮移到后台的页面。所有原页关闭后，卡片随同轮工具记录保留，只能查看。重启后，[会话映射](../src/native-transcript.ts)从已结束的本轮浏览器执行记录恢复卡片，不依赖原窗口的缓存。卡片绑定、可交互阶段与验证范围见[后台网页与会话卡片](browser.md#后台网页与会话卡片)。首次导航期间选中的网页仍等文档就绪和原生首帧。切换标签、离开会话或收起侧栏沿当前布局撤销流程。
 
-[注释面板](../src/agent-browser-panel.tsx)在自身确认可见后，才使用工具栏共享的当前浏览器状态请求首次冻结。这样可在工具栏已经读到新鲜状态、注释面板稍后进入可见区时完成原请求。历史注释仍需重新选取画面才能在冷开后发送。
+旧独立面板的[注释面板](../src/agent-browser-panel.tsx)在自身确认可见后，才使用工具栏共享的当前浏览器状态请求首次冻结。这样可在工具栏已经读到新鲜状态、注释面板稍后进入可见区时完成原请求。历史注释仍需重新选取画面才能在冷开后发送。
 
 macOS 和 Linux 的桌面开发制品从锁定的依赖复制原生 Browser 程序到每次构建的私有 Service 目录，并赋予独立副本执行权限。Service 在接纳 Browser 能力前校验程序可执行。已打包的 Native 程序继续由发行构建准备。
 
@@ -88,7 +88,7 @@ macOS 和 Linux 的桌面开发制品从锁定的依赖复制原生 Browser 程�
 
 这是独立于上节手动网页标签的受管浏览器观察面板，不接管 WebContentsView，也不添加另一套 Agent Loop。产品操作见[桌面手册](../../../docs/handbook/clients/desktop/README.md#agent-浏览器)，能力装配与真实资源分别由 [Service](../../service/README.md#受管-browser-默认装配)和 [Agent Browser](../../../packages/agent/src/tools/browser/README.md)负责。当前 Linux PID namespace 与 macOS launchd coalition 监督适配已实现；macOS本轮真实Host／Runtime范围见[Browser owner](../../../packages/agent/src/tools/browser/README.md)，Linux真实Chrome与正式安装制品仍未取得资格，Windows明确不可用。
 
-[Native 主页面](../src/native.tsx)在普通主会话提供“Agent 浏览器”入口，不受测试诊断开关控制。[自动呈现](../src/agent-browser-presentation.ts)只接受当前已核实 Store／Session 内 `browser.session@1` 的 dispatching／running Job，排除 child、foreign、取消中和未完成选择的记录。每个准确 Job 在当前 renderer 生命周期内最多自动打开一次；用户关闭面板不因同一记录重读而重新打开。换会话、准备新会话或进入定时任务收起面板，不改变浏览器 Job。
+旧观察面板的以下记录只说明兼容组件及当时的验收范围。当前普通主会话不提供单独的「Agent 浏览器」按钮，也不根据 Job 自动展开面板。
 
 [Observer](../src/agent-browser-observer.ts)沿原 Main Extension 读取身份调用 `browser.view`，只持一份最新帧；隐藏、设置覆盖、不可见或卸载时释放观察句柄并撤销旧操作资格。[View decoder](../src/agent-browser-view.ts)核 envelope、generation／seq、帧和选取引用；页面内容不能提供新的读取或执行权。人工 handoff／resume／input／select／close 仍走原 Action 和持久 Command，未知只查原 commandId；原提交跨面板重开继续查询，不重发输入。主进程和公开 HTTP 协议未增加浏览器专用旁路。
 
@@ -110,11 +110,19 @@ macOS 和 Linux 的桌面开发制品从锁定的依赖复制原生 Browser 程�
 
 冷启动后，若 Main 消费了 Renderer 刚读到的原草稿版本，下一次保存冲突时会读取同一草稿。只有确认该版本被原命令准确消费、当前为空且修订只前进一次，才以新修订保存本窗口的新内容。 采纳该清空凭据时同步更新已保存的内容基线；后续改回与原文相同的内容，仍认作新草稿并保存。
 
-[Observer 回归](../test/agent-browser-observer.test.ts)、[View 回归](../test/agent-browser-view.test.ts)和[呈现回归](../test/agent-browser-presentation.test.ts)核读身份、未知结果、换代、引用与自动打开；[面板 DOM](../test/isolated/agent-browser-dom.test.tsx)、[自动呈现 DOM](../test/isolated/agent-browser-native-dom.test.tsx)和[实际 Native 页面](../test/isolated/native-read-ownership-dom.test.tsx)核冻结选择、Agent不中断、原正文、卡片、跨会话、失败／unknown和notes-only发送；[注释 owner](../test/isolated/browser-annotation-drafts.test.ts)核数量／字节限制、冷恢复与消费版本，[ModelInput／Provider](../test/isolated/browser-annotation-input.test.ts)核首请求文字＋原像素及运行中 steer，无预先 read_file。[Node 私有文件](../test/isolated/private-data.test.ts)沿真实SQLite核metadata冷恢复、CAS、notes-only、unknown保留与旧回执保护新编辑。UI验证使用静态帧／本地模拟Provider和独立Electron，不授予新浏览器、真实模型或安装制品资格；上文最终v1真实后台轮是本次UI修改前的独立检查点。
+[Observer 回归](../test/agent-browser-observer.test.ts)、[View 回归](../test/agent-browser-view.test.ts)和[呈现回归](../test/agent-browser-presentation.test.ts)核读身份、未知结果、换代、引用与任务发现；[面板 DOM](../test/isolated/agent-browser-dom.test.tsx)、[自动呈现 DOM](../test/isolated/agent-browser-native-dom.test.tsx)和[实际 Native 页面](../test/isolated/native-read-ownership-dom.test.tsx)核冻结选择、Agent不中断、原正文、卡片、跨会话、失败／unknown和notes-only发送；[注释 owner](../test/isolated/browser-annotation-drafts.test.ts)核数量／字节限制、冷恢复与消费版本，[ModelInput／Provider](../test/isolated/browser-annotation-input.test.ts)核首请求文字＋原像素及运行中 steer，无预先 read_file。[Node 私有文件](../test/isolated/private-data.test.ts)沿真实SQLite核metadata冷恢复、CAS、notes-only、unknown保留与旧回执保护新编辑。UI验证使用静态帧／本地模拟Provider和独立Electron，不授予新浏览器、真实模型或安装制品资格；上文最终v1真实后台轮是本次UI修改前的独立检查点。
 
 2026-10-27在上述macOS隔离工作树（基准982db30e加本轮未提交UI diff）实跑：16个相关文件按独立进程合计94项／897个Bun断言通过，真实Node私有SQLite／原Caller恢复另7项／162断言通过；Desktop与UI类型、定向Biome、API／边界／测试归属、文档检查通过。同进程直接组合16文件曾88通过／5失败，保留日志，不将该组合称绿。新增ModelInput／SDK测试由本地模拟transport记录实际请求格式，首请求与运行中steer均包含原文、完整说明和原JPEG，无read_file；不代表再次调用真实Luna。隔离Electron44.3.0加载真实Native renderer／样式及原preload，Main为静态无凭据测试端口；逐步核hover、选取、就地备注、卡片编辑、切B隔离、回A保留、820px卡片布局无横向溢出、深浅主题与删除。像素仅留本机；初次夹具executable未找到、会话读取前过早断言及构建原keyframes warning均保留。本轮没有新Browser owner／模型请求，旧unknown和先前v1资格边界不变。
 
 Cookie导入仍未实现，也没有假可用菜单。本轮未读取、解密或复制任何浏览器Cookie、密码或Profile。后续需先明确来源、站点范围和目标浏览器，单次明确授权后仅把选中Cookie交给准确owner，原值不进模型、提示词或日志；手动网页标签与Agent浏览器不能互相默认继承。单独方案见[Cookie导入提案](../../../.agents/notes/proposed/feature/2026-10-27-browser-cookie-import.md)。
+
+## 本轮文件变更
+
+[Native 主进程](../electron/file-changes.ts)在已核实的文件观察内按原用户轮次和路径汇总，按消息序号核对相邻写入的 hash、字节数和文件身份。历史分叉沿封存的原会话和原 Run 隔离。批量编辑只计有实际文件回执的操作。工作区外文件缺少检查点时不能推算前像。未确认的写入、独立子会话、Shell 与 Git 工作区状态都不能补造该轮结果。
+
+[净差异](../electron/turn-diff.ts)用原执行的检查点前像与最后交付的快照，沿原 Store、作用域和摘要读取。首次新建按不存在处理。任一端超过 1 MiB、超过 40000 个换行或 jsdiff 超过 60 ms／12000 编辑距离预算时不提供总行数。统一差异保留三行上下文。[桌面汇总](../src/native-turn-diff.tsx)按会话选择和最近已结束轮次区分手动展开状态，切回会话或新轮结束时收起，已有统计仍可复用。同一选择和历史版本内，待核实的文件记录只阻止所属轮次展示未确认的汇总。在轮次接近可见区时，每轮最多并发读取三个文件，按原顺序展示已返回的差异，全部返回后再显示统计。重试只读取失败项。每个文件预览最多 12 行、64 KiB、单行 2048 个 UTF-16 单元。截断后若只剩上下文则提示无法预览。快照不可用时仍可点击已核实的文件名，通过[停靠栏](../../../packages/ui/src/desktop/session-page/use-session-layout.tsx)打开原[工作区变更](../src/native-workspace-changes.tsx)。当前 Git 比较列表就绪后按完整路径选中匹配项，沿用原 Git 详情读取。没有匹配时清空选中项，保留面板原有状态。箭头只切换原预览。未核实的版本不计作零行。
+
+[主进程回归](../test/native-file-changes.test.ts)覆盖多处编辑、接续、改回原样与版本断裂。[恢复消费者](../test/native-restored-file-changes-node.fixture.ts)核对冷启动和分叉的历史净差异。执行 `bun apps/desktop/test/file-diff-browser-runner.fixture.ts --turn-only` 验证结束、重试、展开、折叠、文件名定位与切换、关闭变更和输入保留。
 
 ## 原文件变更面板与编辑器
 
@@ -302,7 +310,7 @@ Windows 的[集成终端 Shell](../src/native-shell-settings.tsx)复用设置下
 
 已支持格式的浏览器普通操作只保留静态工具行和短说明，不展开原 JSON／AX 快照／脚本输出，也不调用原正文 reader；真实失败、拒绝和结果未知保原异常展开。完整 Tool 输入与结果仍按原通道保存并交给模型，未知格式及未核实记录保原 reader，不改变执行或恢复语义。外层 Turn 执行期间保持展开且无折叠入口，准确终态后恢复原默认折叠与手动阅读；工具异常自身仍可开合。
 
-其余工具结果沿用户确认的原位展开方案：保留轻量工具行、连续工具聚合与原阅读身份，点击对应项在原位置阅读结果，不新增右侧工具详情页。计划、验证与 MCP 发现／资源工具按稳定 ID 显示可读动作名，结构化解释和对应图标仍需支持的准确版本；未知普通定义保原名称，未知 MCP 定义回落为“MCP 操作”。连接、刷新和资源等工具标题不展示路由 ID 或 URI；连接只有核对原调用的完成回执后才显示“已连接”。正式 MCP 代理显示“调用 MCP 工具”；实时执行和已保存回执共用 [本地名称 reader](../electron/mcp-tool-label.ts)，读取原 `mcp.tools.snapshots`／`mcp.tools`，核 Store、Session、定义版本、快照绑定及原名称 hash，再从原 Run 冻结的 `snapshot.mcp.sources`（角色包装仅取原 `snapshot.configuration`）核唯一服务声明、选择与 configDigest，显示“调用 MCP 工具 · 服务名称”。静态声明没有独立显示名时使用原公开 ID，不把来源生成的内部哈希当名称；服务声明或原工具身份无法核实时保持通用标题。名称预览不完整时沿公共 descriptor reader 读取原完整材料；不读今天的配置、私有传输配置或凭据，也不借当前远端目录给历史改名。外部名称按纯文本呈现，清除终端转义、控制和方向字符；工具名预览最多256个Unicode码点，不拆分字符，名称本身仍是外部声明而非机密脱敏保证。名称缓存包含原 Run，重连及同名工具不合并执行身份。每页工具回执的可选名称共用最多32次原Run／元数据／制品读取、从首次名称读取起250ms期限及256KiB完整descriptor预算；超限或超时仅降级名称，不撤回原结果或取消同页／并行回执读取。实时通道只新增名称与原调用归属，不复制MCP参数或结果；读取关闭及换会话继续取消所属 GET，迟到名称不得发布到新会话。所有查询只读本地保存事实，不连接或调用 MCP。[元数据回归](../test/native-tool-messages.test.ts)核冻结身份、角色、静态声明、重复／缺失／恶意名字、原共享上限及取消；[DOM回归](../test/isolated/native-tool-messages-dom.test.tsx)核实时名称原位更新、回执接管与冷历史、单行身份和原结果阅读。
+其余工具结果沿用户确认的原位展开方案：保留轻量工具行、连续工具聚合与原阅读身份，点击对应项在原位置阅读结果，不新增右侧工具详情页。计划、验证与 MCP 发现／资源工具按稳定 ID 显示可读动作名，结构化解释和对应图标仍需支持的准确版本；未知普通定义保原名称，未知 MCP 定义回落为“MCP 操作”。连接、刷新和资源等工具标题不展示路由 ID 或 URI；连接只有核对原调用的完成回执后才显示“已连接”。成功的 MCP 代理结果保留原文，交给[公共结果组件](../../../packages/ui/src/desktop/McpResultDetail.tsx)在展开时以单个终端样式文本框显示完整 JSON，保留所有内容块和结构化字段，不按字段拆分。代理工具失败时不重复追加工具名称。自动审核明确拒绝且确认未派发时，按原回执核对并显示未执行提示和审核原因。其他失败与结果未知沿原有展示。MCP 自动审核期间工具名旁显示「审核中」。对确认未派发的审核超时、技术失败和未变化的重复拒绝，工具详情区分原因与恢复方式，保留原回执。实时执行与会话窗口（含延迟读取的回执）优先用 Execution 的 `mcpDisplay` 同步呈现工具名称和本地图标，无需等待后续事件。缺失时通过[本地名称 reader](../electron/mcp-tool-label.ts)读取原 Run 的 `snapshot.mcp.toolLabels`，同页复用 Run 读取。内置应用标识经核实后用[插件目录图标](../../../packages/ui/src/desktop/PluginIdentity.tsx)和应用名称显示具体工具，例如“Notion · notion-search”。缺少匹配项时读取原 `mcp.tools.snapshots`／`mcp.tools`，核 Store、Session、定义版本、快照绑定及原名称 hash，再从原 Run 冻结的 `snapshot.mcp.sources`（角色包装仅取原 `snapshot.configuration`）核唯一服务声明、选择与 configDigest，显示“调用 MCP 工具 · 服务名称 · 工具名称”。静态声明没有独立显示名时使用原公开 ID，不把来源生成的内部哈希当名称；服务声明或原工具身份无法核实时保持通用标题。名称预览不完整时沿公共 descriptor reader 读取原完整材料；不读今天的配置、私有传输配置或凭据，也不借当前远端目录给历史改名。外部名称按纯文本呈现，清除终端转义、控制和方向字符；工具名预览最多256个Unicode码点，不拆分字符，名称本身仍是外部声明而非机密脱敏保证。名称缓存包含原 Run，重连及同名工具不合并执行身份。每页工具回执的可选名称共用最多32次原Run／元数据／制品读取、从首次名称读取起250ms期限及256KiB完整descriptor预算；超限或超时仅降级名称，不撤回原结果或取消同页／并行回执读取。实时通道只新增名称与原调用归属，不复制MCP参数或结果；读取关闭及换会话继续取消所属 GET，迟到名称不得发布到新会话。所有查询只读本地保存事实，不连接或调用 MCP。[元数据回归](../test/native-tool-messages.test.ts)核冻结身份、角色、静态声明、重复／缺失／恶意名字、原共享上限及取消；[DOM回归](../test/isolated/native-tool-messages-dom.test.tsx)核实时名称原位更新、回执接管与冷历史、单行身份和原结果阅读。
 
 2026-11-16，macOS arm64／Bun 1.4.4，基于 `2e6490f4` 的 MCP 消息名称差量：上述元数据与DOM、[邻接Transcript](../test/isolated/native-transcript-dom.test.tsx)三个完整文件94项／2395断言通过，Desktop类型检查1621文件通过。此为本地持久事实读取与真实组件的受控验证，不代表真实模型、外部MCP、正式安装或其他平台资格；普通客户端全过程验收须以整合候选另核。
 

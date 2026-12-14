@@ -331,6 +331,21 @@ export async function buildDevelopmentService(
   outdir: string,
   electron?: string,
 ): Promise<DevelopmentServiceReload & { readonly sourceSha256: string }> {
+  return buildService(root, outdir, electron, false);
+}
+
+/** Separate, isolated acceptance artifact. Neither dev reload nor packaged
+ * desktop can select this worker/Service pair through launch arguments. */
+export function buildBrowserScriptFixtureService(root: string, outdir: string) {
+  return buildService(root, outdir, undefined, true);
+}
+
+async function buildService(
+  root: string,
+  outdir: string,
+  electron: string | undefined,
+  scripted: boolean,
+) {
   const sourceSha256 = developmentSourceSha256(root);
   const id = randomUUID().replaceAll('-', ''),
     services = join(outdir, 'services'),
@@ -339,7 +354,7 @@ export async function buildDevelopmentService(
   privateDirectory(services);
   privateDirectory(directory);
   try {
-    const sha256 = await buildDevelopmentServiceGeneration(root, directory, electron);
+    const sha256 = await buildDevelopmentServiceGeneration(root, directory, electron, scripted);
     if (developmentSourceSha256(root) !== sourceSha256)
       throw Error('development_service_source_changed');
     return { id, sourceSha256, sha256 };
@@ -356,9 +371,11 @@ export async function buildDevelopmentService(
 async function buildDevelopmentServiceGeneration(
   root: string,
   directory: string,
-  electron?: string,
+  electron: string | undefined,
+  scripted: boolean,
 ) {
   const loader = join(directory, 'workspace-loader.js');
+  const browserDefine = { __KITE_DESKTOP_BROWSER_SCRIPT_FIXTURE__: JSON.stringify(scripted) };
   const generations: Record<string, string> = electron
     ? {
         ...(await buildDevelopmentWorkspaceGeneration(root, directory, pathToFileURL(loader).href)),
@@ -390,9 +407,11 @@ async function buildDevelopmentServiceGeneration(
         external: ['koffi', 'bun:ffi'],
         outdir: join(directory, 'tools/browser/executor'),
         naming: 'worker.js',
+        define: browserDefine,
       });
       if (!executor.success) throw new AggregateError(executor.logs);
       const browserAssets = (() => {
+        if (scripted) return undefined;
         if (process.platform !== 'darwin' && process.platform !== 'linux') return undefined;
         try {
           const require = createRequire(join(root, 'packages/agent/package.json'));
@@ -427,6 +446,7 @@ async function buildDevelopmentServiceGeneration(
       packages: 'bundle',
       external: ['@kite-ai/*', 'undici', 'ws', 'koffi'],
       define: {
+        ...browserDefine,
         __KITE_SERVICE_STARTUP_TIMING__: 'true',
         ...(browserManifest
           ? { __KITE_DEVELOPMENT_AGENT_BROWSER_MANIFEST__: JSON.stringify(browserManifest) }

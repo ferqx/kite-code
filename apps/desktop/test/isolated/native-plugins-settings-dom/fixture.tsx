@@ -1,22 +1,22 @@
 import { expect } from 'bun:test';
 import { JSDOM } from 'jsdom';
-import { act, useRef, useState } from 'react';
+import { act, useRef } from 'react';
 import type {
   NativeEvent,
   NativeRequest,
   NativeResult,
   NativeSettingsRequestPort,
 } from '../../../src/native-bridge';
-import type { NativeMarketplaceBrowseState } from '../../../src/native-plugin-marketplace';
 import type {
-  NativePluginSettingsRoute,
+  NativeMarketplaceBrowseState,
+  PluginBackLink,
+  PluginPageNavigation,
+} from '../../../src/native-plugins-page';
+import type {
+  NativeSettingsPluginSession,
   NativeSettingsState,
 } from '../../../src/native-settings-bridge';
-import type {
-  NativeInstalledPlugin,
-  NativeMarketplaceResult,
-  NativePluginInspection,
-} from '../../../src/plugin-bridge';
+import type { NativeInstalledPlugin, NativePluginInspection } from '../../../src/plugin-bridge';
 import { prepareDesktopDom } from '../../native-page-dom.fixture';
 
 export const repo = 'GoogleChrome/modern-web-guidance';
@@ -47,33 +47,38 @@ export const plugin: NativeInstalledPlugin = {
   enabled: true,
 };
 
-export const shopEntry = {
-  id: 'registry:io.example/weather',
-  sourceId: 'registry',
-  name: 'Weather',
-  description: 'Weather forecasts',
-  componentTypes: ['mcp'],
-} as const;
-export const shopFacts: NativeMarketplaceResult = {
-  kind: 'settings.plugins.marketplace',
-  sources: [{ id: 'registry', name: 'MCP Registry', builtin: true, enabled: true }],
-  entries: [shopEntry],
-  failures: [],
-  total: 1,
-};
-
-export const marketplaceCard = (button: HTMLButtonElement) => button.closest('li')!;
+export async function pluginActions(doc: Document, select?: string) {
+  const trigger = doc.querySelector<HTMLButtonElement>('.plugin-entry [aria-label="更多操作"]')!;
+  const KeyboardEvent = doc.defaultView!.KeyboardEvent;
+  await act(async () => {
+    trigger.focus();
+    trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  });
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  const actions = [...doc.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  const names = actions.map((action) => action.textContent);
+  await act(async () => {
+    if (select) {
+      const target = actions.find((item) => item.textContent === select);
+      expect(target).toBeDefined();
+      target!.click();
+    } else {
+      doc.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
+    }
+  });
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  return names;
+}
 
 export async function settingsFixture(
   run: (fixture: {
-    render(
-      workspaceId?: string,
-      pluginMcpSessionId?: string,
-      language?: 'zh' | 'en',
-      storeId?: string,
-    ): Promise<void>;
+    render(workspaceId?: string, pluginMcpSessionId?: string, storeId?: string): Promise<void>;
     hide(): Promise<void>;
     closes(): number;
+    back(): Promise<void>;
+    backLink(): PluginBackLink | undefined;
     send: NativeRequest[];
     button(name: string, scope?: ParentNode): HTMLButtonElement;
     menu(name: string): Promise<void>;
@@ -84,7 +89,7 @@ export async function settingsFixture(
   }) => Promise<void>,
   middleware?: (input: NativeRequest) => Promise<NativeResult | undefined>,
   seed: NativeInstalledPlugin[] = [],
-  inline = false,
+  inline = true,
   onTryExample?: (text: string) => void,
   observeProgress = false,
 ) {
@@ -109,7 +114,13 @@ export async function settingsFixture(
   const root = createRoot(doc.querySelector('#root')!);
   const send: NativeRequest[] = [];
   let installed = seed;
+  let activeStore = 'store';
   let closes = 0;
+  let link: PluginBackLink | undefined;
+  const navigation: { current: PluginPageNavigation | null } = { current: null };
+  const onDetailChange = (next?: PluginBackLink) => {
+    link = next;
+  };
   const watchers = new Set<(event: NativeEvent) => void>();
   const bridge: NativeSettingsRequestPort = {
     ...(observeProgress
@@ -127,6 +138,34 @@ export async function settingsFixture(
         if (result !== undefined) return result;
       }
       switch (input.method) {
+        case 'settings.skills.open': {
+          const storeId = activeStore;
+          return {
+            kind: 'settings.skills.page',
+            readId: input.readId,
+            scope: { generation: input.generation, storeId },
+            page: {
+              version: 1,
+              storeId,
+              scope: 'user',
+              revision: 'b'.repeat(64),
+              availability: 'available',
+              reason: null,
+              entries: [],
+              nextAfterId: null,
+              complete: true,
+            },
+          };
+        }
+        case 'settings.userMcp.read':
+          return {
+            kind: 'settings.userMcp',
+            storeId: activeStore,
+            observationId: 1,
+            canWrite: true,
+            errors: [],
+            sources: [],
+          };
         case 'settings.plugins.list':
           return { kind: 'settings.plugins.list', plugins: installed };
         case 'settings.plugins.inspect':
@@ -159,10 +198,7 @@ export async function settingsFixture(
       (b) => b.textContent === name || b.getAttribute('aria-label') === name,
     )!;
   const menu = async (name: string) => {
-    const trigger = button(
-      '添加',
-      doc.querySelector('.plugin-settings > .native-settings-heading')!,
-    );
+    const trigger = button('添加插件', doc.querySelector('.kite-marketplace-controls')!);
     await act(async () => {
       trigger.focus();
       trigger.dispatchEvent(
@@ -186,63 +222,47 @@ export async function settingsFixture(
     });
   function Harness({
     snapshot,
-    language,
     showPlugins = true,
   }: {
     snapshot: NativeSettingsState;
-    language?: 'zh' | 'en';
     showPlugins?: boolean;
   }) {
-    const [route, setRoute] = useState<NativePluginSettingsRoute>();
     const marketplaceBrowse = useRef<NativeMarketplaceBrowseState>(undefined);
     const close = () => {
       closes++;
-      setRoute(undefined);
     };
-    const settings = (
+    const onReturnToSession = (scope: NativeSettingsPluginSession) => {
+      expect(scope).toEqual({
+        generation: snapshot.generation,
+        expectedStoreId: snapshot.storeId!,
+        workspaceId: snapshot.workspaceId!,
+        sessionId: snapshot.pluginMcpSessionId!,
+      });
+      close();
+    };
+    if (!showPlugins) return null;
+    return inline ? (
+      <NativePluginsPage
+        key={JSON.stringify([snapshot.generation, snapshot.storeId])}
+        bridge={bridge}
+        state={snapshot}
+        marketplaceBrowse={marketplaceBrowse}
+        navigation={navigation}
+        onDetailChange={onDetailChange}
+        settingsOpen={false}
+        onReturnToSession={onReturnToSession}
+        onTryExample={onTryExample}
+      />
+    ) : (
       <NativeSettingsWorkspace
         bridge={bridge}
-        state={{ ...snapshot, pluginRoute: route }}
+        state={snapshot}
         onClose={close}
-        onReturnToSession={(scope) => {
-          expect(scope).toEqual({
-            generation: snapshot.generation,
-            expectedStoreId: snapshot.storeId!,
-            workspaceId: snapshot.workspaceId!,
-            sessionId: snapshot.pluginMcpSessionId!,
-          });
-          close();
-        }}
+        onReturnToSession={onReturnToSession}
         onThemeChange={() => {}}
         onEditorChange={() => {}}
         onSaved={() => {}}
       />
-    );
-    return inline ? (
-      <>
-        {showPlugins && (
-          <NativePluginsPage
-            key={JSON.stringify([snapshot.generation, snapshot.storeId])}
-            bridge={bridge}
-            state={snapshot}
-            marketplaceBrowse={marketplaceBrowse}
-            language={language}
-            settingsOpen={!!route}
-            onOpenSettings={(target) =>
-              setRoute({
-                generation: snapshot.generation,
-                storeId: snapshot.storeId!,
-                workspaceId: snapshot.workspaceId,
-                target,
-              })
-            }
-            onTryExample={onTryExample}
-          />
-        )}
-        {route && settings}
-      </>
-    ) : (
-      settings
     );
   }
   try {
@@ -258,9 +278,16 @@ export async function settingsFixture(
           for (const listener of watchers) listener(event);
         }),
       closes: () => closes,
-      hide: () => act(async () => root.render(<Harness snapshot={state} showPlugins={false} />)),
-      render: (workspaceId, pluginMcpSessionId, language, storeId = state.storeId) =>
+      back: () =>
         act(async () => {
+          expect(link?.disabled).toBe(false);
+          navigation.current!.back();
+        }),
+      backLink: () => link,
+      hide: () => act(async () => root.render(<Harness snapshot={state} showPlugins={false} />)),
+      render: (workspaceId, pluginMcpSessionId, storeId = state.storeId) =>
+        act(async () => {
+          activeStore = storeId!;
           root.render(
             <Harness
               snapshot={{
@@ -269,7 +296,6 @@ export async function settingsFixture(
                 workspaceId,
                 pluginMcpSessionId,
               }}
-              language={language}
             />,
           );
         }),
@@ -292,9 +318,11 @@ export const press = (button: HTMLButtonElement) =>
   button.getAttribute('role') === 'tab' ? activateTab(button) : act(async () => button.click());
 
 export function settingsTab(doc: Document, name: string) {
-  return [...doc.querySelectorAll<HTMLButtonElement>('[aria-label="插件分类"] [role="tab"]')].find(
-    (tab) => tab.textContent === name,
-  )!;
+  return [
+    ...doc.querySelectorAll<HTMLButtonElement>(
+      '.plugin-settings [aria-label="插件分类"] [role="tab"]',
+    ),
+  ].find((tab) => tab.textContent === name)!;
 }
 
 export function searchMarketplace(doc: Document, value: string) {

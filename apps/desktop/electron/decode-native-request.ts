@@ -30,11 +30,7 @@ import {
 } from '../src/output-files-bridge';
 import { isNativePluginRequest } from '../src/plugin-bridge';
 import { promptTextForSend } from '../src/prompt-text';
-import {
-  isSkillMarketplaceQuery,
-  isSkillMarketplaceSelection,
-  isSkillMarketplaceUninstallSelection,
-} from '../src/skill-marketplace-contract';
+import { isSkillMarketplaceUninstallSelection } from '../src/skill-marketplace-contract';
 import { WORKSPACE_HISTORY_LIMIT, WORKSPACE_HISTORY_PAGE } from '../src/workspace-changes-bridge';
 import { parseNativeMcpOperation, parseNativeUserMcpOperation } from './mcp-input';
 import { fields, requestBytes } from './native-request-fields';
@@ -310,8 +306,6 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     input.preference !== 'powershell-7'
   )
     throw Error('invalid_native_request');
-  if (method === 'settings.skills.search' && !isSkillMarketplaceQuery(input.query))
-    throw Error('invalid_skill_marketplace_query');
   if (
     method === 'settings.general.worktree.save' &&
     input.directory !== null &&
@@ -320,10 +314,10 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
       input.directory.length > 4096)
   )
     throw Error('invalid_native_request');
-  if (method === 'settings.skills.install' && !isSkillMarketplaceSelection(input.selection))
-    throw Error('invalid_skill_marketplace_selection');
   if (
-    method === 'settings.skills.uninstall' &&
+    (method === 'settings.skills.uninstall' ||
+      method === 'settings.skills.openFile' ||
+      method === 'settings.skills.reveal') &&
     !isSkillMarketplaceUninstallSelection(input.selection)
   )
     throw Error('invalid_skill_marketplace_selection');
@@ -1017,7 +1011,7 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
   if (
     method === 'fileChanges.detail' &&
     input.view !== undefined &&
-    !['diff', 'snapshot'].includes(String(input.view))
+    (typeof input.view !== 'string' || !['diff', 'snapshot', 'turn'].includes(input.view))
   )
     throw Error('invalid_native_request');
   if (

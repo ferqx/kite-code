@@ -2,13 +2,113 @@
 
 [Desktop 开发入口](../README.md) · [历史验证记录](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/apps/desktop/README.md#L3633-L4584)
 
+## 后台网页与会话卡片
+
+普通 Native 的入口和交互见[桌面手册](../../../docs/handbook/clients/desktop/README.md#agent-浏览器)。自 2026-12-12 起，以下历史阶段中的自动展开、独占人工输入、蓝色内阴影、控制菜单和指向注释已由[后台网页决定](../../../.agents/notes/implemented/feature/2026-12-12-background-browser-tabs.md)替代。独立旧面板的回执和已有注释草稿仍可读取。
+
+[Service 授权适配器](../../service/src/desktop-browser-authorization.ts)在原私有申请中附带核实的任务 Run 身份。[Main 页面宿主](../electron/browser-page-host.ts)仅在准确页面成功绑定时记录该任务及本宿主内递增的序号。解除控制后，同一存活页面保留最近一次关联，后续绑定更新关联，销毁后随页移除。[当前会话](../src/desktop/use-desktop-workspace.tsx)观察到 Job 或页面变化时只重读标签清单。即使通知合并到交还之后，仍能发现对应页。切换会话和收起面板不替后台任务选择标签。显式点击卡片由[共享 UI](../../../packages/ui/src/desktop/BrowserTaskCard.tsx)选中本轮最近绑定的存活页并展开原面板。
+
+任务持有网页时，[标签栏](../../../packages/ui/src/desktop/SessionTabs.tsx)上的 × 撤下原生呈现，移除标签入口，保留后台页面及其观察。人工暂接或释放结果待确认时也保留原页。点击卡片恢复同轮隐藏的标签，停止任务由会话负责。[主进程](../electron/browser/register-pages.ts)拒绝在任务取得页面后迟到的销毁请求。普通网页和释放已确认的网页仍按准确页面令牌关闭。最后一页关闭后，卡片停用并保留任务结果。本机只记录已显示卡片的会话和轮次标识。窗口内另按会话和页面 ID 记录隐藏状态。两者都不能授权、重建或重新导航网页。
+
+重新打开旧会话时，[主进程](../electron/tool-message-fact.ts)从已核实的浏览器工具回执识别实际成功的网页操作，只向界面投影一个使用标记。[会话映射](../src/native-transcript.ts)核对原工具和已结束的本地轮次。大回执尚未展开时，成功且必须使用网页的结构化操作也能建立记录。仅列出标签、单独启动脚本环境或未派发的请求不能据此生成卡片。存活页优先，缺少原页时只显示历史结果。
+
+[网页标签](../src/native-browser-pane.tsx)把网页标题和控制状态随页面关联交给卡片。站点图标用于标签栏。卡片不再接收站点域名。卡片左侧是 16∶9 预览区，右侧显示浏览器图标和「内置浏览器」、操作说明及任务结果。只有原页仍存在时才在右上角显示展开箭头。已绑定的网页显示「Agent 正在操作」，交还时保持状态文字稳定，立即撤下指针。仍能恢复的人工交接和等待操作结果期间显示「进行中」。控制状态未知时显示「待确认」。确认释放后，卡片结合该轮浏览器回执显示完成、停止、未完成、部分失败或待确认。若会话取消先于原工具的持久回执，仍未核实的执行保留「进行中」，避免在「待确认」前闪现「已停止」。两次工具调用之间取消时，交还页面也不会将上次读取成功误报为本次任务已完成。见[卡片交接回归](../test/isolated/native-browser-human-control-dom.test.tsx)。后续成功的网页读取无法确认先前点击的结果。已有明确失败的操作时，后续成功显示部分失败。存在结果未知的操作时，仍显示待确认。切回仍在缓存中的会话时，保留该会话的页面关联、上次画面和已确认的结果。恢复前的空白标签和待核实的工具记录不能清空原画面或重启已完成状态。当前选择确认后才允许取帧和点击。文档令牌或关联序号变化时丢弃旧预览。[卡片回归](../test/isolated/native-browser-human-control-dom.test.tsx)覆盖状态变化、多标签、延迟画面和两种状态下的点击。切换标签的交接期间，重新核实清单只影响点击资格。已交还的页面不会因卡片暂时禁用而重新显示为正在操作。
+
+[页面媒体](../electron/browser/page-media.ts)在网页隔离环境中按浏览器图像策略解码网站图标，未声明图标时尝试同源 `/favicon.ico`。Root 只接收固定 16×16 RGBA。[展示投影](../electron/browser/create-page-context.ts)在会话不匹配时去掉任务和图标。浏览器状态广播不携带预览像素。
+
+[预览](../electron/browser/task-preview.ts)在受控网页首次就绪和实际输入后取样。连续刷新仅由当前会话中可见的[网页卡片](../../../packages/ui/src/desktop/BrowserTaskPreview.tsx)触发。[私有读取](../electron/browser/register-pages.ts)在异步返回前后都核对窗口、Root 主帧、Store／Session 和选择代次、标签、页面令牌与任务序号。同一标签只同时取一帧，同一文档和任务内的两次取样至少相隔 220 毫秒。取样使用原生网页的 `capturePage` 并保持原有可见性、视口和滚动位置。完整视口按原比例缩放至 768×432 以内，必要时降至 512×288 以内，JPEG 的 Base64 不超过 96 KiB。指针按原视口和缩放计算相对位置，界面以等比缩放后的图像为参照，排除预览区的留白。缺少坐标时不生成指针，页面尺寸已改变时丢弃不适用的坐标。实际网页只短暂绘制发生在可见期间的手势，卡片单独绘制指针，保留帧避开网页手势绘制期间。
+
+[取帧回归](../test/isolated/native-browser-capture.test.ts)覆盖被替换的任务和文档、尺寸与缩放、隐藏页面、输入合并以及交还后的只读行为。交还后只返回原任务和文档最后成功取得的本机画面，不再取样。预览不写会话或链接来源缓存，不传给模型，不提供正式截图证明、坐标引用或重放资格。暂时取不到画面时保留同一来源的上次画面。等待实时首帧或只读卡片没有缓存画面时，[预览区](../../../packages/ui/src/desktop/BrowserTaskPreview.tsx)中央只显示窗口与指针图标。已有操作说明和任务结果仍留在卡片右侧。
+
+[原生网页](../src/native-browser-pane.tsx)和 Main 共用[输入规则](../src/native-browser-bridge.ts)。普通操作时允许人工输入，手动导航仍使旧文档观察失效。正在撤销或状态未知时继续保护输入。全局模态、首帧展示、开窗许可及已有取消回执的约束不变。工具栏只保留网页操作，停止本轮走会话入口。
+
+2026-12-13 在 macOS 27.2.1 arm64、Electron 44.3.0 和 Bun 1.4.4 上，以 `9abbe749d` 加本次改动运行[后台动作验收](#统一浏览器入口候选2026-10-28)。隔离回环模型和配套 Service 下，首次导航时侧栏保持收起，卡片由零变一。后台展开路线后，预览显示同一文档中的新内容和点击位置。工具行和受控标签的图标一致。点击卡片后原页位于可见原生层顶部，Electron 输入事件完成一次人工点击和滚动。收起重开、切到 B 后 A 在隐藏页收藏一次，原轮次按序完成。返回 A 的文档身份不变，标签恢复网站图标，预览停在收藏结果。状态从「Agent 正在操作」直接切到「已完成」。完成后点击仍能显示原页。明暗主题及 240 CSS px 窄栏下没有横向溢出，两种状态下卡片尺寸一致，默认字号下工具行到卡片的间距约 11.2 CSS px。[普通浏览器实窗回归](../test/isolated/native-browser.test.ts)还在两个不同图标的页面之间核对导航、后退和前进后的图标像素，包括网站只提供同源默认图标的情况。验证限于本机测试页和程序化输入。
+
+同日另用现有 Codex 登录、`gpt-6-luna` 和中等思考档运行隔离的真实桌面窗口。首次实测发现折叠摘要只显示准备技能，已调整[会话投影](../../../packages/ui/src/desktop/conversation/use-conversation-projection.tsx)并补充[混合步骤回归](../../../packages/ui/test/desktop-reasoning-turns.test.tsx)。按用户确认的最终布局，「已使用浏览器」和下方的卡片独立于思维链。标题不可展开。首次调用确定卡片位置。后续浏览器调用更新原卡片和操作说明，重复调用保留工具分组的边界，连续思考共用一个可展开的分组。技能、审批和异常仍在原处。没有对应标签时仍可读原工具记录和已显示过的卡片。
+
+首次收起过程的实测逐一核对保存的五次业务模型请求，均为 Codex、`gpt-6-luna`、Responses 和 medium。模型加载 `computer-use` 后导航，在思考过程已收起时点击两次。右栏保持收起，页面依次显示初始路线、四个停靠点和已收藏，卡片记录到两个对应的指针落点。完成后展开和收起思考过程，独立标题和卡片始终各一份。切换会话再点卡片，原标签和文档身份不变，收藏请求仍为一次。测试使用本机合成网页，未核验外部网站或其他平台。
+
+缩小卡片并调整分组后，[实窗回归](../test/native-browser-background-driver.fixture.ts)在四次浏览器调用前后各读取一份本地文件。前一次读取留在卡片上方，后一次读取单独显示在卡片下方，随后才出现回复。进行中和完成后分别切出再返回，逐帧检查原卡片、已解码图片、标题、状态、尺寸、工具行数和相对位置。修复前会依次看到缺失、占位和重新出现的画面，工具核实期间还会插入一条约 36 CSS px 的重复消息。修复后两种状态都保持同一画面和相对位置，横排卡片常规尺寸为 320×108 CSS px，窄栏为 240×76.5 CSS px。左侧预览区分别为 160×90 和 104×58.5 CSS px。实窗验证图片完整放入预览区、实际页面比例不变，纵向页面在两侧留白。实测右下方操作的蓝色箭头完整可见，始终朝左上，尖端与点击坐标对齐，旁边没有文字标签。
+
+用 Codex 的 `gpt-6-luna` 和 medium 在本机复查。模型依次加载技能、导航、点击两次并读取行程备注。浏览器前后工具顺序与保存的执行记录一致。完成后连续切换三次，卡片、已解码图片和完成状态保持不变。点击打开原标签，收藏请求仍只有一次。
+
+同日用 Codex 的 `gpt-6-luna` 在两个本地行程页实测。第一张标签移到后台后，Agent 继续点击，打开第二页并切回第一页。九次模型请求均使用 Responses 和 medium。会话始终只有一张预览卡片。点击卡片恢复两张标签，第一页的 WebContents 和文档加载时间不变。操作结束后依次关闭两页，卡片先指向剩下的一页，最后保留为只读记录。再次实测依次将两张操作中的标签都移到后台，Agent 仍能选择第一页。卡片从第一页切到第二页再回到第一页。点击卡片同时恢复两张标签，两个文档的加载时间都没有变化。
+
+[桌面验收](../test/native-browser-background-driver.fixture.ts)另核连续两次移出标签栏、切到另一会话后收藏一次、恢复原页、实际关闭及重载后保留卡片。隔离回环测试中，在表单请求已发出且仍等回执时点 ×，服务只收到一次提交。另一次在下一步点击前用会话停止，提交次数为零。重载时曾在收到页面清单前短暂显示完成，现已等待核实原页。再次逐帧检查只出现正在操作和已停止。退出并以同一隔离配置启动新进程后，网页数为零，保留一张无预览的已停止记录，没有新增模型请求。
+
+同一环境下复核本地异常页面。原页已建立但导航结果不明时显示待确认。等待超时和目标失效在控制释放后显示未完成。已出现的卡片始终只有一张。点击失败后成功读取页面的样本原先显示已完成，修正后显示部分失败，原失败行留在对应位置。等待时移出操作页后仍能从卡片回到同一个 WebContents，单页和多页样本都只提交一次。
+
+在 `0cc2a2985` 上复现并修复两处问题。四次连续浏览器调用之间的三段思考原先各占一行。现在[实窗回归](../test/native-browser-background-driver.fixture.ts)验证卡片下方只有一个可单独收展的分组，前后文件读取仍在原位。另在运行中逐帧检查，普通操作等待派发时没有重复行，第四步到达时已展开的分组保持展开。清掉隔离窗口的卡片标记并完全退出后，新进程从会话记录恢复一张已完成的只读卡片和四步思考。停止样本仍显示已停止。用修复前的 Codex `gpt-6-luna` 双页测试会话复核，新窗口没有原标记，仍只有一张卡片。九次模型请求和七次浏览器调用均未增加，没有重建标签。
+
+2026-12-13 在 macOS 桌面用 Codex 的 `gpt-6-luna`、Responses 和 medium 复核顶栏和只读占位。模型打开两张本地行程页，分别查看路线后回到第一页。卡片始终只有一张，右栏没有自动展开。清除隔离窗口的卡片标记并退出进程，重新启动后原位置显示只读卡片和「已完成」，没有重建标签。九次模型请求和七次浏览器调用均未增加。[桌面回归](../test/native-browser-background-driver.fixture.ts)另核 320 和 240 CSS px 宽度下的左右排版和展开入口。关页后保留内存画面，重载后显示居中图标和操作说明。两次切换均保持原卡片尺寸。
+
+## 单工具脚本实机验证
+
+2026-12-13 在 Apple Silicon 的独立 Electron 制品验证[自研驱动](../../service/README.md#单工具脚本的测试装配)。[脚本 API](../../../packages/agent/src/tools/browser/README.md#独立桌面制品的单工具脚本)由既有隔离 Worker 执行，页面归原 Main 所有。开发版和发行版保持原有工具、技能及驱动，不提供运行时切换开关。
+
+在仓库根完成依赖和 Agent 构建后，运行 `NODE_ENV=production bun apps/desktop/test/native-browser-script-runner.fixture.ts`。[运行器](../test/native-browser-script-runner.fixture.ts)创建独立数据目录和本地回环页面，使用确定性模型响应，不需要真实模型凭据。专用构建函数选择脚本装配，`NODE_ENV` 只用于常规桌面构建。对照入口为 `NODE_ENV=production bun apps/desktop/test/native-browser-background-runner.fixture.ts`。
+
+[实窗检查](../test/native-browser-script-driver.fixture.ts)从真实输入框发起。脚本填写文本、切换复选框、选择下拉选项、悬停并点击提交。网页核对实际选项后只收到一次提交。模型收到一份经过校验的 PNG 引用和精简结果，回传内容不带内部操作列表。最终回答仍被阻塞时就能看到「已完成」，点击卡片返回同一文档。下一轮跨脚本调用打开第二个标签、读取展开列表并选回原标签。后续调用故意重名声明变量，仍可核对第一次的查询结果。重名控件拒绝输入，后续批次可重新观察。用户在等待中点「停止任务」后，等待与 Run 均取消，没有追加提交。原有会话卡片仍按轮次归组，多标签只展示最近绑定页。
+
+需要复核真实模型时，单独运行 `NODE_ENV=production bun apps/desktop/test/native-browser-script-codex-runner.fixture.ts`。[Codex 验收入口](../test/native-browser-script-codex-runner.fixture.ts)使用本机已有登录和真实模型额度，通过临时工作区发送预设的中文双页任务。测试页在本机，问题和模型所需的页面内容会随模型请求发送给 Codex。该入口提示模型在一次脚本调用内读取两份路线列表的末项并核对展开状态，断言只调用一次、各点击一次、返回原页、两份答案正确且控制已交还。模型可能自行分批，未满足该断言时应按实际调用记录判断。
+
+另在独立配置中用 Codex 的 `gpt-6-luna`、Responses、medium 发出自然语言双页请求。模型加载技能后用一次 `browser_execute` 完成两次展开、回到第一页、核对和交还。两个本地页面各加载一次，应用重启后保留一张已完成的归档卡片，未触发额外网页加载或模型请求。此结果只覆盖本次本地任务，模型选择的调用次数和回传文本量会随任务变化。
+
+双页实测中，模型曾经在取得按钮引用后又单独读取文字，导致原引用失效。隔离制品现在允许直接取同一份观察的 `view.text` 和 `view.elements`。正文由执行器在本地还原，不重复访问网页。新观察仍使旧元素引用失效。[跨轮次回归](../test/native-browser-boundary-model.fixture.ts)用同一份观察核实预约开放状态和唯一可用按钮。
+
+### 交还和任务卡片
+
+独立制品的[脚本执行](../../../packages/agent/src/tools/browser/execute.ts)在取得网页控制后产生任务标识。脚本结束一次调用可以保留当前控制。显式交给用户与完成任务分别由宿主确认 `browser.close` 成功和执行环境退出。[主进程](../electron/tool-message-fact.ts)提取原始回执，[会话转换](../src/native-transcript.ts)核对本地来源，在最终答复之前就能显示「等待用户操作」或「已完成」。脚本中的同名返回值无效。若脚本成功返回时仍有可确认的验证要求或回跳异常，宿主阻止该页输入。已列出的原标签中仍有未核实的页面时，可先完成其他已授权的读取。没有剩余候选时，宿主主动交还并显示「等待用户操作」。输入前、等待中和结束时会复核人工验证和回跳结果。网页确认框已经弹出时，先检查对话框，避免读取暂停的页面。会话停止与未知效果仍按原结果呈现。
+
+[任务卡](../../../packages/ui/src/desktop/BrowserTaskCard.tsx)分别核对任务回执、所属轮次和原页是否仍在。交还不会挂起模型请求或订阅后续网页变化。
+
+| 触发条件 | 显示和后续处理 |
+| --- | --- |
+| 仅列出标签或接手前失败 | 不建卡。失败留在工具行。 |
+| 已取得网页，脚本返回中间结果 | 操作中显示「Agent 正在操作」，暂时没有网页动作时显示「进行中」。此时用 × 隐藏受控标签，任务仍可在后台继续。 |
+| 宿主确认交给用户 | 仅在本轮仍进行且保留原页时显示「等待用户操作」。暂时重查同一页时沿用核实过的回执。唯一待处理原页或最后一个已交还的标签被关闭后显示「已结束」。 |
+| 本轮结束，已交给用户或只做了清理 | 已交给用户的卡片当即显示「已结束」，无须等新消息。若只收到中间观察，尚有工具回执在读取，待回执到达后再区分任务完成和仅清理网页。保留的网页仍可打开。人工操作和页面跳转不会自行唤起任务。用户明确要求继续后，重新选择原标签并读取当前页面，再判断能否操作。 |
+| 批量读取未达到目标、确认框未处理或新窗口被拦截后结束 | 显示「已结束」。未处理的确认框取消，新窗口仍由用户决定是否打开。 |
+| 宿主确认完成 | 立即显示「已完成」。本轮其他工作随后停止，不改写已确认的完成结果。 |
+| 操作失败、停止或结果不明 | 已确认停止显示「已停止」，失败显示「未完成」。确认交还后即使脚本报错，仍保留交还事实。完成后报错或同组失败后又成功显示「部分失败」，交给用户后报错在轮次结束时显示「未完成」。仍有不确定的操作优先显示「待确认」，恢复时不重放。 |
+
+[分组](../../../packages/ui/src/desktop/browser-task-groups.ts)以会话轮次为界。重新绑定同一原页时，操作也只更新新轮次中的卡片。同一轮内连续使用浏览器时，每次接手和交还仍分别记录，界面按连续的一组操作显示一张卡片，更新为最近操作的页面、说明和状态。中间只有思考或内部状态变化时不分卡。若已交还控制，且中间出现正文、已送达的引导或其他工具，下一项独立的浏览器任务在该次操作位置另起一张。仍在执行的同一任务收到无关引导后继续沿用原卡。「等待用户操作」不会因为读文件或收到引导而自动结束或恢复操作。仅列出标签等没有网页操作的调用不占用卡片的位置。原页实例标识用于匹配本轮的实际标签，不跨轮合并卡片。卡片的打开和取帧仍校验当下的会话、标签、绑定序号和文档。历史回执和展示标识不能复活丢失的原页。普通制品仍按轮次展示。
+
+交还时只有一个网页仍待用户处理，宿主将该页的实例标识留在本任务的私有回执中。即使脚本最后读了另一个草稿标签，点击卡片也会打开待处理的原页。已关闭或被其他任务接手时，旧卡保留为只读记录。没有唯一目标时沿用最近操作的原标签。此选择只决定用户点击后显示哪一页，不让脚本重新接手。 [控制器](../../../packages/agent/src/tools/browser/controller.ts)保留本任务实际使用过的原页及交还顺序。换用刚列出的新标签标识、重开同址或插入无关消息都不能替代用户明确要求继续。新指令应用后仍需重新核对原页和当前内容。
+
+[隔离站点](../test/native-browser-continuation-pages.fixture.ts)只模拟身份步骤，滑块与短信页面的交互会记为意外输入。二维码可在不换文档的情况下过期。错误回跳与预期页面使用同一路径及同名按钮，但站点不同。该场景在确认错误回跳后还会切回草稿，刻意让最后读取页与待处理页不同。点卡片后核对实际可见网页实例仍是原来的待处理页。检查两轮的实际访问、输入、截图、提交数和未提交草稿。`steer` 在原任务完成后先列出标签，再通过输入区发送同轮引导消息。新操作的卡片必须排在消息之后，切换会话和冷启动时也核对相同顺序。`reselect` 检查重选当前标签后只填写一次。`repeat` 在同轮同页用四批脚本独立交还三次，核对从头到尾复用同一张卡。第三站回执到达前检查当前说明、指针和可见位置。`repeat-read` 在第一次交还后插入文件读取，检查文件行前后各有一张卡，只有后者可以打开复用的原页。`steer-active` 和 `steer-wait` 在网页仍受控和已经交给用户时发送同一条文件读取引导，核对网页任务标识、实际操作及文件行位置。`before-bind` 在接手前被拒绝，`run-cleanup` 只靠本轮清理释放网页，`close-handoff` 由用户关闭已交还的最后一页。三者分别检查不新建卡片、不误报成功、没有原页时不保留等待。与其他场景一起运行时，`close-handoff` 还在原轮尚未结束时切换到另一空会话再返回，核对卡片不能再操作且没有发出新的请求。
+
+### 网页对话框与边界回归
+
+自动化持有标签时，[Main](../electron/browser/create-tab-factory.ts) 在该网页自己的 [Electron 对话框入口](https://github.com/electron/electron/blob/v44.3.0/lib/browser/api/web-contents.ts#L730-L782)接管 `alert` 和 `confirm`。网页仍等待真实决定，桌面不用显示原生确认窗。人工浏览的标签继续调用原处理器，应用审批保持原路径。[逐页处理](../electron/browser/page-dialogs.ts)依赖锁定版本的内部事件。原处理器缺失或不唯一时拒绝接管。释放或断开后不代替用户确认。此版本的文本 `prompt` 在测试页抛出不支持错误，没有输入或提交。
+
+点击、按键、编辑、勾选、选择和坐标输入可能同步唤起网页对话框。默认工具和脚本工具都先返回 `dialogOpened`，让调用方能列出当前对话框。此时强行读取被暂停的页面会卡住。批量填表只报告此前已确认的字段。一次输入若先清空再填入，或一次点击在网页里连续调用两次 `confirm`，后一个框都需要重新取得引用并作决定。旧驱动会在鼠标松开的回执到来前返回第一个弹框。服务跟踪原输入，等待该输入真正结束或下一个弹框出现，避免先读取仍被暂停的页面。停止时先撤销该页控制，只有 Chromium 报告原框已拒绝、控制与文档未更换且没有仍按下的鼠标键，Main 才在撤权回执中带回对应的 `dismissedDialogRef`。两套驱动都要处理对话框先出现、原始输入回执尚未到达的顺序。[服务](../../service/src/browser-script/input-dialog.ts)匹配控制租约和准确引用，回应后等待新的对话框或原输入回执。原回执丢失时保留结果未知。按下鼠标就弹框时，语义点击由页面 Host 补发一次对应的松开。坐标点击和拖拽仍由原坐标操作在核实后松开，不追加第二次松开。详见[页面处理器测试](../test/isolated/native-browser-page-dialogs.test.ts)和[输入回执测试](../../service/test/isolated/browser-input-dialog.test.ts)。
+
+在后台对已经隐藏、没有绑定的网页再次收到空布局通知时，[页面上下文](../electron/browser/create-page-context.ts)保留尺寸代次。窗口重新布局、有效投影消失、导航和控制变化仍会使旧读取或坐标失效。[窗口回归](../test/isolated/native-browser-capture/capture.cases.ts)覆盖重复隐藏与真实变更。
+
+在仓库根运行 `NODE_ENV=production bun apps/desktop/test/native-browser-boundary-runner.fixture.ts`，可追加 `--case=dialog,dismiss,pressed,dialog-resume,dialog-stop,dialog-late,dialog-pair,alert,prompt` 选择场景。加 `--default` 改用默认工具目录。默认对照使用真实结构化点击和对话框调用，多页观察使用原有只读的 `browser_execute`。[固定模型](../test/native-browser-boundary-model.fixture.ts)只生成脚本，网页返回值来自独立回环站点。[实窗驱动](../test/native-browser-boundary-driver.fixture.ts)核对任务状态变化、停止输入、原生窗口调用次数、实际网页事件、页面请求、提交次数、工具回执和正式截图。切换会话及用新 Chromium 目录重开时，复核卡片顺序和终态、只读占位以及没有新增网页或模型调用。正常开发和发行制品均不开启测试入口。
+
+[跨轮次回归](../test/native-browser-continuation-driver.fixture.ts)在两个原始标签间切换，另用独立的业务站和身份站模拟原址刷新、跳转、跨站返回、尚未确认、滑块验证、扫码过期、短信验证、会话过期和错误回跳。人工步骤由驱动在原测试页触发，不使用真实登录或业务权限。核对草稿原文、文档身份、确认前零提交、确认并正确返回后一次提交，以及两轮之间卡片的归属。仅固定模型制品为三种权限模式预置隔离会话。真实模型调用方式和判定范围见[浏览器 live 回归](../../../tests/e2e/live/model/README.md#内置浏览器实机回归)。
+
+慢导航测试在站点收到第二页请求、尚未返回内容时点「停止任务」。等原轮次取消后才放行迟到的响应，核对已确认的第一张截图、未确认的第二页导航、没有继续读取或提交，以及重开后没有新增操作。服务器若始终不回答，空闲连接断开后 Chromium 可能自行重发同一 GET。缩短空闲期限的实窗对照在应用退出前观察到额外一次 GET，持久记录只有一次导航。停止任务不能撤回已经发出的网络请求。
+
+2026-12-14 在 macOS arm64 实机新增 9 个[固定场景](../test/native-browser-boundary-cases.fixture.ts)后，自研版 81 项与默认版 19 项均通过，包含切换会话和冷启动。`verify-finish`、`verify-key`、`verify-wait` 在点击后才出现人工验证时检查停止输入和交还。`steer-resume` 检查同轮明确恢复后新卡的位置。`stopped-read`、`unanswered`、`blocked-window` 检查任务中止和未完成的网页操作。`retained-address` 核对八个标签中的长地址没有重复访问。`editable-panel` 覆盖富文本编辑、空值选项与内层列表滚动。
+
+2026-12-14 在 macOS arm64 的隔离桌面复核，自研脚本的 72 个固定场景和默认工具的 19 个场景均通过切换会话和冷启动检查。其中有 9 个自研跨轮场景。首轮交还后，在模拟人工操作与第二条消息之间核对没有新请求、浏览器动作或提交。第二轮首次调用前再次核对旧卡「已结束」。在 `repeat` 的第三次接管期间，原卡显示第三站、指针和操作状态，原测试页只访问一次。重启后保留一张只读记录。中间读取文件时则保留两张，文件行按实际顺序排在中间。上述结果仅覆盖固定场景。真实模型的分批选择和历史复测结果见[实机回归](../../../tests/e2e/live/model/README.md#内置浏览器实机回归)。
+
+2026-12-13 在 macOS arm64 的隔离桌面复核，自研工具 58 个固定场景、默认工具 19 个对照场景全部通过，包含预期失败、取消和结果未知。两组都未调用应用的系统确认窗口。`fields` 保留六个预填控件的原值。工具记录中没有这些测试值，输入框外的回执仍可读取。该检查只覆盖文字观察。`dialog-late` 在点击回执返回后才放行网页弹框，`dialog-pair` 在同一次点击中连续请求两次确认，网页分别收到确认和取消，预约提交次数为零。`dialog-stop` 在等候决定时停止，网页收到取消。切换会话和重启应用后再次核对每个场景的卡片状态及原始操作数。以上为固定模型验证，真实模型的独立结果见[实机回归](../../../tests/e2e/live/model/README.md#内置浏览器实机回归)。
+
 ## 普通页面控制租约候选（2026-10-27，未发布）
 
-统一代码执行入口与内置 `computer-use` 技能为已确认设计，尚未实现，后续按[实施方案](../../../docs/plans/2026-10-28-browser-computer-use.md)接续。现有页面owner、租约/授权、输入互斥、撤权与未知结果不因模型入口收敛退役；本节保留已取得证据和历史失败。新方案不把旧原子工具升级清单作为最终默认入口，也不以设计文档代替最新停止修复的实机验收或文档归位。
+统一代码执行入口与内置 `computer-use` 技能为已确认设计，尚未实现，后续按[实施方案](../../../docs/plans/2026-10-28-browser-computer-use.md)接续。现有页面owner、租约/授权、撤权与未知结果不因模型入口收敛退役；本节保留已取得证据和历史失败。新方案不把旧原子工具升级清单作为最终默认入口，也不以设计文档代替最新停止修复的实机验收或文档归位。
 
-普通网页统一使用会话标题栏已有的“标签页”图标开合，移除重复的“浏览器”文字按钮及其手动创建请求状态。Main范围核验与保留页恢复不变；自动发现准确Browser Job仍只揭示已有页面，不为缺失恢复页分配新页。全根异步Runtime回归改为从原标签页图标创建／重开，四场景120断言通过，涵盖同一page/incarnation恢复、A／B切换、人工回应、取消与一次通知；每场景确认不存在独立“浏览器”按钮。该验证为原内存传输／Electron替身，没有新实机或模型调用。
+普通网页统一使用会话标题栏已有的“标签页”图标开合，移除重复的“浏览器”文字按钮及其手动创建请求状态。Main范围核验与保留页恢复不变；发现准确 Browser Job 现在只刷新已有页面清单，不为缺失恢复页分配新页。全根异步Runtime回归改为从原标签页图标创建／重开，四场景120断言通过，涵盖同一page/incarnation恢复、A／B切换、人工回应、取消与一次通知；每场景确认不存在独立“浏览器”按钮。该验证为原内存传输／Electron替身，没有新实机或模型调用。
 
-2026-10-28按用户实测反馈修正统一页面布局：原窄栏换行方案会在接管按钮、状态或错误增减时改变工具栏高度，`ResizeObserver` 再将变化的原生视口交给 Main；这给页面响应式重排提供了实际触发路径，不能把此前静态六组无重叠当作动态稳定性证明。[NativePane](../src/native-browser-pane.tsx)现在仅在44px固定单行工具栏提供导航、短控制状态、注释及页面选项；授权／暂停／继续／停止、等待原因、未知／错误与查询归各自菜单，注释通过稳定toolbar host的Portal展示指向及备注编辑。内容surface仅保留稳定viewport和网页／冻结画面、引用选区；错误重试、重复注释header及表单不再插入已打开网页的内容区；空白新标签页在内容区只显示同一个地址表单，输入框带有放大镜图标。导航开始后恢复顶部工具栏及原视口。[地址历史](../electron/browser-history.ts)由 Main 在接受手动导航后保存在当前桌面配置中，复用原子偏好存储，只向准确 Root 交付最多 50 条。搜索词保留原输入，重复目的地重新排到首位。新标签页和普通网页的[地址栏](../../../packages/ui/src/desktop/SessionTabs.tsx)共用历史筛选。[主进程](../electron/browser-address-popup.ts)在网页上方展示原生建议。Windows 使用 [Win32 列表](../native/windows-access/README.md#地址建议)，macOS 使用 [AppKit 非激活面板](../native/macos/address-popup.m)，系统菜单字体和材质跟随外观。Main 仅接受获得焦点的当前 Root 和本配置已保存的候选项，按窗口缩放转换地址栏坐标。macOS 用所属内容视图将输入框位置换算到屏幕坐标，在当前屏幕可用区域内向下或向上展开。更新时旧选择失效，失焦、隐藏、离开文档或关闭时撤回。其他平台或弹层不可用时沿用 Chromium 原生 `datalist`。输入焦点和网页视口不变，显式选择继续走手动导航入口，键入、粘贴和输入法确认只更新草稿。[独立样式](../src/native-browser-new-tab.css)随 Pane 模块加载，避免开发窗口在更新组件时继续套用全局样式的普通工具栏网格。[新标签页回归](../test/isolated/native-output-files-dom.test.tsx)核对有已发送附件和产出的会话。打开浏览面板或新建标签页都不读取会话级文件列表。会话摘要仍按需读取「输出」，消息中的附件仍可打开预览。359px及以下将前进／后退收进页面选项，279px及以下也收纳刷新／停止，保留地址空间；菜单中的导航继续核同一控制权，Agent／交接中／unknown的地址只读。各菜单隐藏时关闭且不把焦点拉回旧标签，Portal备注提交不触发地址导航。菜单与页面相交时仍由原遮盖检测暂时隐藏Native View，关闭后按原bounds恢复，不移除该合成保护。此布局替代下文历史“窄栏换行”的实现说明，不改变租约、Action或unknown语义。
+2026-10-28按用户实测反馈修正统一页面布局：原窄栏换行方案会在接管按钮、状态或错误增减时改变工具栏高度，`ResizeObserver` 再将变化的原生视口交给 Main；这给页面响应式重排提供了实际触发路径，不能把此前静态六组无重叠当作动态稳定性证明。[NativePane](../src/native-browser-pane.tsx) 使用 44px 固定单行工具栏。当前布局仅保留导航、地址和页面选项。错误详情和重试放在菜单中，避免改变已打开网页的视口。
+
+空白新标签页在内容区只显示同一个地址表单，输入框带有放大镜图标。导航开始后恢复顶部工具栏及原视口。[地址历史](../electron/browser-history.ts)由 Main 在接受手动导航后保存在当前桌面配置中，复用原子偏好存储，只向准确 Root 交付最多 50 条。搜索词保留原输入，重复目的地重新排到首位。新标签页和普通网页的[地址栏](../../../packages/ui/src/desktop/SessionTabs.tsx)共用历史筛选。[主进程](../electron/browser-address-popup.ts)在网页上方展示原生建议。Windows 使用 [Win32 列表](../native/windows-access/README.md#地址建议)，macOS 使用 [AppKit 非激活面板](../native/macos/address-popup.m)，系统菜单字体和材质跟随外观。Main 仅接受获得焦点的当前 Root 和本配置已保存的候选项，按窗口缩放转换地址栏坐标。macOS 用所属内容视图将输入框位置换算到屏幕坐标，在当前屏幕可用区域内向下或向上展开。更新时旧选择失效，失焦、隐藏、离开文档或关闭时撤回。其他平台或弹层不可用时沿用 Chromium 原生 `datalist`。输入焦点和网页视口不变，显式选择继续走手动导航入口，键入、粘贴和输入法确认只更新草稿。[独立样式](../src/native-browser-new-tab.css)随 Pane 模块加载，避免开发窗口在更新组件时继续套用全局样式的普通工具栏网格。[新标签页回归](../test/isolated/native-output-files-dom.test.tsx)核对有已发送附件和产出的会话。打开浏览面板或新建标签页都不读取会话级文件列表。会话摘要仍按需读取「输出」，消息中的附件仍可打开预览。
+
+宽度不超过 359px 时，前进和后退收入页面选项。不超过 279px 时，刷新和停止加载也收入菜单。常规自动化允许人工导航，撤权中或状态未知时地址只读。菜单隐藏后不把焦点拉回旧标签。页面选项由原生菜单呈现，保留已打开网页的视口。
 
 浏览器严格过程检查另复现了隐藏注释面板预先解码同一JPEG、随后打开却没有第二次load事件时未自动冻结的入口问题。[Panel](../src/agent-browser-panel.tsx)改为由可见性、当前scope的新鲜观察和已解码的相同帧共同准入首次冻结；已经保留的冻结和备注不覆盖，明确退出后不会被下一次轮询重新拉回指向。这个修正不调用网页Action，也不把旧scope的解码状态当作新页面的引用资格。
 
@@ -22,17 +122,17 @@
 
 当前隔离分支包含待审的[页面租约](../electron/browser-lease.ts)、[Main页面registry](../electron/browser-page-host.ts)、[私有通道](../electron/browser-page-channel.ts)与[实际页装饰](../electron/browser-decoration.ts)。普通WebContentsView仍是页面owner；明确页面授权后，原Browser Job只拥有daemon/provider和租约，不拥有共享renderer。确认租约后才显示蓝色内阴影，虚拟光标只来自实际派发的同页/同导航坐标，不显示Agent目标框。
 
-这是部分接线：跨会话保留页恢复、Main原生输入屏障、普通页工具栏和冻结注释已有代码及mock。NativeDesktop不再创建独立Agent workspace；原Job只揭示准确恢复的普通网页Tab，该页内的指向注释只展示冻结快照，保留原prompt与独立注释卡。当前mock不证明最终Native合成、真实后台任务或模型资格；此前单页spike也不等于此实现通过。设计、剩余条件与替代范围见[提案](../../../.agents/notes/proposed/architecture/2026-10-27-native-page-control-lease.md)。
+当时的部分接线：跨会话保留页恢复、Main原生输入屏障、普通页工具栏和冻结注释已有代码及mock。NativeDesktop不再创建独立Agent workspace；原Job只揭示准确恢复的普通网页Tab，该页内的指向注释只展示冻结快照，保留原prompt与独立注释卡。当前mock不证明最终Native合成、真实后台任务或模型资格；此前单页spike也不等于此实现通过。设计、剩余条件与替代范围见[提案](../../../.agents/notes/proposed/architecture/2026-10-27-native-page-control-lease.md)。
 
 保留页恢复使用私有的明确目标 `storeId/sessionId/generation/viewSelection`。根组件可先展示新会话的缓存正文，但必须等待 Main 选中确认才发恢复；Main 比较全部四字段，并连同空结果回传相同范围，renderer 再校验后才能合入普通 Tab。恢复期间禁止分配新页，迟到或错误范围不得消费新会话的恢复机会。[真实根组件 DOM 回归](../test/isolated/native-browser-restore-root-dom.test.tsx)覆盖 Main 仍选 A 时先呈现 B、随后只恢复 B 的时序；这修复标题/页记录错绑，不宣称此前有输入越权或网页像素泄露。
 
 截图候选使用固定上游0.39.4 annotation容器的USER CSS与同次JPEG hash/导航绑定的CSS尺寸映射；不替换上游脚本文本，不将旧box贴到新图。样式由[准确key owner](../electron/browser-annotation-style.ts)在导航和交还时撤销，异步插入/删除的范围见下述回归；固定上游合同及DPR缩放尚未实机核实，不能声称已获得干净截图资格。
 
-本阶段复核发现并修正两处接缝：acquire的storeId现在从Runtime保存的准确Job Execution读取，与Main页面scope共同核验，不能由renderer声称；响应逐块读取，超过512KiB即取消。跨Store拒绝和超限取消有内存回归，但尚无正式Native启动链实机资格。普通tab统一、输入互斥的真实Native资格等缺口仍阻止发布。
+本阶段复核发现并修正两处接缝：acquire的storeId现在从Runtime保存的准确Job Execution读取，与Main页面scope共同核验，不能由renderer声称；响应逐块读取，超过512KiB即取消。跨Store拒绝和超限取消有内存回归，但尚无正式Native启动链实机资格。当时普通 tab 统一和输入互斥的真实 Native 资格仍未取得。
 
 2026-10-27 待审v1修正了私有截图读取：准确human保留租约仍可截图，capture/captureMeta计入同一在途计数；unknown/撤销拒绝，导航或撤销后的迟到像素不返回，release等待排空。新增负例先在v0复现，再由[Main回归](../test/isolated/native-browser-page-host.test.ts)验证；没有据此宣称公开链路发生跨会话泄露或取得真实Native资格。
 
-当前输入互斥候选使用[一个Main持有的透明原生输入面](../electron/browser-input-shield.ts)，不是网页DOM遮罩，也不依赖每次CDP调用时临时放行实体输入。它没有脚本/preload，sandbox开启，固定CSP无外部内容；只覆盖当前网页的原生bounds，保留工具栏/Tab/会话操作。该控制面额外占一个有界Main renderer，最多一个，不计作Job拥有的进程，也不增加可浏览页面/Browser Job限额；真实退出资格尚未取得。虚拟光标/蓝光仍在原页，pointer-events:none。焦点转移不能确认或屏障/页面renderer失效时转unknown并隐藏页，随后present也不能绕过失效屏障重新开放原页。准确交还后才移开屏障；恢复由用户现有Action发起。
+当时的输入互斥候选使用[一个Main持有的透明原生输入面](../electron/browser-input-shield.ts)，不是网页DOM遮罩，也不依赖每次CDP调用时临时放行实体输入。它没有脚本/preload，sandbox开启，固定CSP无外部内容；只覆盖当前网页的原生bounds，保留工具栏/Tab/会话操作。该控制面额外占一个有界Main renderer，最多一个，不计作Job拥有的进程，也不增加可浏览页面/Browser Job限额；真实退出资格尚未取得。虚拟光标/蓝光仍在原页，pointer-events:none。焦点转移不能确认或屏障/页面renderer失效时转unknown并隐藏页，随后present也不能绕过失效屏障重新开放原页。准确交还后才移开屏障；恢复由用户现有Action发起。
 
 [跨层mock](../test/isolated/native-browser-unified-flow.test.tsx)使用实际NativePane/工具栏/SessionTabs hook、Main IPC、Main租约、NativeExtensions reader/journal边界与Service transport；底层Electron、daemon和网络为mock。3项80断言覆盖鼠标/键盘/滚动的模拟命中路由、在途操作排空、重复按钮、A后台派发、回A原页零重导航、停止后页面仍由Main拥有、unknown不交还、屏障失败、跨Store恢复拒绝、A-B-A迟到/超时读取与显式重查。另一个真实NativeDesktop根组件DOM回归核普通Tab揭示、无独立Agent页、冻结备注加入原草稿及跨会话隔离（1项26断言）。这些仍不是真实硬件输入、Electron合成或真实模型验收。
 
@@ -132,7 +232,7 @@ Main针对同选择刷新增设私有grantScope，只沿NativeCaller已保存且
 
 ## 统一浏览器入口候选2026-10-28
 
-[后台动作验收入口](../test/native-browser-background-runner.fixture.ts)是 Apple Silicon 的本机可选检查。安装锁定的 Electron、准备可执行的原生浏览器依赖并完成 Agent 构建后，在仓库根运行 `NODE_ENV=production bun apps/desktop/test/native-browser-background-runner.fixture.ts`。它使用隔离 Profile、固定回环模型和实际 Electron／Service。当前入口由结构化导航取得元素，在 B 已选中且 A 原页已隐藏后放行结构化点击，再由观察代码批次核对同一原页。验收记录一次实际页面效果、有序工具回执和原 Run 终态，切回时核对同一页面身份和唯一回复。证据为程序输出目录下的 `browser-background-evidence.json`。原两个代码工具回执的版本于 2026-11-21 在 `c7c9c4b2`、macOS 27.2.1／Electron 44.3.0 通过。
+[后台动作验收入口](../test/native-browser-background-runner.fixture.ts)是 Apple Silicon 的本机可选检查。安装锁定的 Electron、准备可执行的原生浏览器依赖并完成 Agent 构建后，在仓库根运行 `NODE_ENV=production bun apps/desktop/test/native-browser-background-runner.fixture.ts`。它使用隔离 Profile、固定回环模型和实际 Electron／Service。当前入口通过结构化导航取得[本地行程页](../test/native-browser-task-page.fixture.ts)上的元素，第一次点击展开路线。在 B 已选中且 A 原页隐藏后放行第二次点击，再由观察代码批次核对同一原页。[窗口驱动](../test/native-browser-background-driver.fixture.ts)核对默认收起、卡片间距、标题与状态对齐、长描述的两行截断、实际指针位置、同页展开和人工输入、操作完成后的结果区域与站点图标像素。验收记录一次收藏效果、有序工具回执和原 Run 终态，切回时核对同一页面身份和唯一回复。证据为程序输出目录下的 `browser-background-evidence.json`。原两个代码工具回执的版本于 2026-11-21 在 `c7c9c4b2`、macOS 27.2.1／Electron 44.3.0 通过。
 
 2026-12-01，macOS arm64 的隔离 Native 制品在 `612daee36` 加本轮实现上使用回环网页和受控模型对照。四页逐步观察收到 9 次业务模型请求，同页结构化导航、代码批次和结构化复查收到 4 次，均计入最终回复请求。第三页出现登录提示的批次交付了前两张截图，原页复查成功，第四页零导航。实窗观察到三组页面按序切换且最终回复各一次。关闭重开后历史可见，模型请求和网页访问均未增加。同次后台动作验收核 A 原页隐藏期间效果一次、三个工具回执依序成功，以及切回 A 后原页面和文档身份一致。工作流的四图顺序和代码输入拒绝由[真实隔离执行器回归](../../../packages/agent/test/isolated/browser/execute.test.ts)复验。
 
@@ -285,7 +385,7 @@ Windows／44.3.0／150%缩放以真实Main、preload、生产SessionPage／Pane�
 
 2026-11-03历史右栏展开动画修正归[共享SessionPage](../../../packages/ui/README.md#选中与重连的后端状态核实)：标题栏重开保留页、已有页请求恢复180ms缓出，首个提交先启用过渡，避免分隔线重新注册早于RAF改宽；scope恢复与减少动态效果保持直接布局。088在同一44.3.0配套引擎、独立Profile、真实Main／preload／Pane和loopback原页做源码前后对照，不启动Service或模型。旧SessionPage三次保留页打开均为0个中间宽度／0个运行中过渡样本；当前深浅主题标题栏、已有页请求及首次空页、普通详情各为20／21，减少动态为0／0，导航宽度保持。主Agent审看Window全部43表339帧（动作0–5.491667秒及7.616667–8秒尾），独立复核Display全部22表174帧（动作0–4.708333秒及7.916667秒尾），另核关键原图；展开连续，未见网页越出右栏、旧页闪回、重复工具栏或异常残片。原生页与Root边缘仍有短暂位置差，不授跨surface物理同帧资格；未导出的稳定中段不称逐帧目视。准确WebContents2／主frame／timeOrigin、一次导航、输入、scrollY950与阅读锚点在前后及最终均一致，八项源码hash无漂移，两臂driver与录像退出0，准确Main90899／90967均absent。UI相关回归65项999断言、UI／Desktop类型和定向Biome通过；仅覆盖本次展开动画。本机原始证据已缺失。
 
-2026-11-03按用户要求移除浏览器刷新及状态交接的临时文字。[Pane](../src/native-browser-pane.tsx)对`browser_page_scope_denied`不再生成“会话已变化／原页面操作未发送”提示；异步布局遇到同类过期拒绝时沿现有stale路径等待新的真实通知，不由自身渲染重试。页面选项与[控制菜单](../src/native-browser-lease-controls.tsx)不再把`browser_menu_state_changed`显示成临时错误；[Popup](../src/native-browser-menu.tsx)仍拒绝派发过期结果。真实加载失败、页面进程结束、显示失败、控制冲突和菜单故障继续使用原可读提示；Main的页面标识、scope和控制校验保持，未增加导航重试或新权限。
+2026-11-03按用户要求移除浏览器刷新及状态交接的临时文字。[Pane](../src/native-browser-pane.tsx)对`browser_page_scope_denied`不再生成“会话已变化／原页面操作未发送”提示；异步布局遇到同类过期拒绝时沿现有stale路径等待新的真实通知，不由自身渲染重试。页面选项与当时的控制菜单不再把`browser_menu_state_changed`显示成临时错误；[Popup](../src/native-browser-menu.tsx)仍拒绝派发过期结果。真实加载失败、页面进程结束、显示失败、控制冲突和菜单故障继续使用原可读提示；Main的页面标识、scope和控制校验保持，未增加导航重试或新权限。
 
 [Pane DOM](../test/isolated/native-browser-pane-dom.test.tsx)、[人工控制DOM](../test/isolated/native-browser-human-control-dom.test.tsx)和[Popup](../test/isolated/native-browser-menu.test.tsx)共67项422断言通过，新增刷新操作／同步放置／异步校准拒绝不显示文字、等待新状态、原工具栏保持与零额外派发回归，并保留真实加载及菜单故障断言。090在同一macOS arm64／44.3.0配套引擎、独立Profile和loopback页中各执行一次受控显示拒绝与一次普通刷新：私有preload仅在Main已完成真实刷新后的首次放置后注入一次拒绝，不是自然竞态的原因实录。旧Renderer的118条Root帧／DOM变更样本中40条含旧提示，当前118条均无；两臂各5张Root过程图片另核，工具栏始终一个，准确WebContents2保持，服务端命中1→2→3，每次刷新只增加一次。两臂driver退出0，八项相关源码hash无漂移；原系统录像及额外不可达地址探针超时未计通过；Root图片不包含独立原生网页的最终合成像素，不授Native连续画面或自然竞态复现资格。此前089的8次自然刷新未复现旧提示，原记录保留。本机原始证据已缺失。
 
@@ -721,9 +821,9 @@ Service重启验证已换为隔离driver在本进程观察原正式认证父通�
 
 [页面 Host](../electron/browser-page-host.ts)在已有私有页通道中提供有限对话框和坐标操作。对话框只返回当前准确 dialogRef/type，不把 prompt 内容作为任意输入入口；具备自动化 Host 的普通页允许 CDP 处理对话框，保留 sandbox／禁 nodeIntegration／safeDialogs。坐标来自同一正式截图的私有 capture proof，核页面、租约、导航、尺寸、DPR、滚动和单次消费；漂移在派发前拒绝，部分派发后不能确认保持 unknown。正式 PNG 的私有响应限额仅提升截图路径，不放大其他通道；模型只见 Artifact 中立图片和不透明 imageRef，不见 CDP 或 Main 身份。实现与限制见 [Browser owner](../../../packages/agent/src/tools/browser/README.md)。
 
-固定Electron44.3.0的[dialog helper](https://github.com/electron/electron/blob/v44.3.0/shell/browser/api/electron_api_web_contents.cc#L2030-L2061)未实现Chromium的原生UI清理回调，而固定[CDP处理](https://github.com/chromium/chromium/blob/152.0.7977.78/content/browser/devtools/protocol/page_handler.cc#L1645-L1675)即使这步失败仍返回成功，这解释了005的Accepted与残留窗口并存。当前Main只在准确dialog决策的CDP成功后，复核原WebContents、父窗口、attachment、页面／控制身份、导航及该contents的原生dialog序列，再调用[该固定版本单contents的取消事件](https://github.com/electron/electron/blob/v44.3.0/lib/browser/api/web-contents.ts#L730-L782)中止残留MessageBox；默认已中止回调不会再次决定网页结果。隐藏child view仍属于原BrowserWindow，macOS的[AbortSignal父窗口条件](https://github.com/electron/electron/blob/v44.3.0/docs/api/dialog.md#L331-L335)必须实际匹配。连续新框、导航、控制或owner改变时拒绝清理并保unknown，不能用旧回应关闭新框；普通人工页的dialog handler不替换，网页confirm语义不改。受影响Main／Host两文件55项553断言、Desktop类型与Biome通过，含确认／拒绝、首次未呈现的后台页、九类迟到变化、丢失ACK和零旧mouseup。此为固定Electron内部兼容接缝，不是模型能力或通用公开API，修后原生画面仍须真实重验。
+固定Electron44.3.0的[dialog helper](https://github.com/electron/electron/blob/v44.3.0/shell/browser/api/electron_api_web_contents.cc#L2030-L2061)未实现Chromium的原生UI清理回调，而固定[CDP处理](https://github.com/chromium/chromium/blob/152.0.7977.78/content/browser/devtools/protocol/page_handler.cc#L1645-L1675)即使这步失败仍返回成功，这解释了005的Accepted与残留窗口并存。当时的 Main 只在准确 dialog 决策的CDP成功后，复核原WebContents、父窗口、attachment、页面／控制身份、导航及该contents的原生dialog序列，再调用[该固定版本单contents的取消事件](https://github.com/electron/electron/blob/v44.3.0/lib/browser/api/web-contents.ts#L730-L782)中止残留MessageBox；默认已中止回调不会再次决定网页结果。隐藏child view仍属于原BrowserWindow，macOS的[AbortSignal父窗口条件](https://github.com/electron/electron/blob/v44.3.0/docs/api/dialog.md#L331-L335)必须实际匹配。连续新框、导航、控制或owner改变时拒绝清理并保unknown，不能用旧回应关闭新框；普通人工页的dialog handler不替换，网页confirm语义不改。受影响Main／Host两文件55项553断言、Desktop类型与Biome通过，含确认／拒绝、首次未呈现的后台页、九类迟到变化、丢失ACK和零旧mouseup。此为固定Electron内部兼容接缝，不是模型能力或通用公开API，当时修后原生画面仍须真实重验。当前接线和实窗回归见[网页对话框与边界回归](#网页对话框与边界回归)。
 
-Native 统一路径关闭默认轮询截图和动作后自动截图。控制装饰由真实租约／输入事件驱动；模型需要视觉时才取正式 PNG，语义快照包含可见普通文字和有效元素。用户进入“指向元素”时，通过原 `browser.capture` Action 取一次当前注释帧，冻结选区和草稿后继续编辑；隐藏／换 scope 时迟到帧不能覆盖其他页面。兼容旧独立浏览器仍使用原预览路径。验证入口为[需求捕获 DOM](../test/isolated/agent-browser-demand-capture.test.tsx)、[截图](../test/isolated/native-browser-capture.test.ts)、[页面 Host](../test/isolated/native-browser-page-host.test.ts)与[共享通道](../test/isolated/native-browser-shared-transport.test.ts)。
+Native 统一路径关闭默认轮询截图和动作后自动截图。控制装饰由真实租约／输入事件驱动；模型需要视觉时才取正式 PNG，语义快照包含可见普通文字和有效元素。普通网页不再提供指向注释入口。[会话卡片](#后台网页与会话卡片)的本地预览独立于正式截图和 `browser.capture` Action。兼容旧独立浏览器仍使用原预览路径。验证入口为[需求捕获 DOM](../test/isolated/agent-browser-demand-capture.test.tsx)、[截图](../test/isolated/native-browser-capture.test.ts)、[页面 Host](../test/isolated/native-browser-page-host.test.ts)与[共享通道](../test/isolated/native-browser-shared-transport.test.ts)。
 
 ### 历史阶段与准确资格
 

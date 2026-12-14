@@ -9,8 +9,7 @@ import type { NativeRootWindow as BrowserWindow } from './native-root-window';
 
 const document = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><style>html,body{margin:0;width:100%;height:100%;background:transparent;overflow:hidden}</style><body aria-hidden="true"></body>`;
 
-/** One Main-owned native hit surface above the page. It never forwards human input to CDP.
- * The virtual cursor/glow remain pointer-events:none in the actual page, separately. */
+/** Guard the unresolved handoff only. Ordinary automation leaves the page interactive. */
 export function createBrowserInputShield(window: BrowserWindow, onFailure: () => void) {
   let shield: WebContentsView | undefined;
   let contents: WebContents | undefined;

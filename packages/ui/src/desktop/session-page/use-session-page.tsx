@@ -1,6 +1,6 @@
 import { BrowserIcon, FileDiffIcon, Flowchart01Icon, ListIcon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
-import type { CSSProperties } from 'react';
+import type { ComponentProps, CSSProperties } from 'react';
 import {
   Fragment,
   useCallback,
@@ -11,6 +11,7 @@ import {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { BrowserTasksContext, useBrowserTasks } from '../BrowserTaskCard';
 import { Composer } from '../Composer';
 import { Conversation } from '../Conversation';
 import { ConversationCache, type ConversationCacheAdmission } from '../ConversationCache';
@@ -30,6 +31,7 @@ import {
 import { ReadingStateCache } from '../reading-state';
 import { ScheduledTasks } from '../ScheduledTasks';
 import { SessionTabs } from '../SessionTabs';
+import { UtilityBackLink } from '../UtilityBackLink';
 import { Button } from '../ui';
 import { Workbench } from '../Workbench';
 import {
@@ -50,6 +52,19 @@ import {
   useNavigationCallbacks,
 } from './shared';
 import type { useSessionLayout } from './use-session-layout';
+
+// Keep each retained conversation under its own tab inventory. A switch to
+// another session must not remove the first session's card from its paused tree.
+function SessionConversation({
+  browserTasks,
+  ...props
+}: ComponentProps<typeof Conversation> & { browserTasks: ReturnType<typeof useBrowserTasks> }) {
+  return (
+    <BrowserTasksContext value={browserTasks}>
+      <Conversation {...props} />
+    </BrowserTasksContext>
+  );
+}
 
 export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout>) {
   const {
@@ -425,7 +440,9 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
   const sessionHeaderHost = props.windowNavigationHosts?.sessionHeader;
   const [scheduledBackLinkHost, setScheduledBackLinkHost] = useState<HTMLDivElement | null>(null);
   const headerInWindow = sessionHeaderHost !== undefined;
-  const showSessionHeader = !standalonePage && (!preparingConversation || !!props.sidebarSelected);
+  const pluginBackLink = props.pluginsPage ? props.pluginBackLink : undefined;
+  const showSessionHeader =
+    !!pluginBackLink || (!standalonePage && (!preparingConversation || !!props.sidebarSelected));
   const headerOverlay = showSessionHeader && historyVisible && !props.beforeConversation;
   // Update the measurements when the preparation page switches to a session.
   // ResizeObserver also covers a new title wrapping or a changed composer height before paint.
@@ -471,12 +488,24 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
     alignSummaryToComposer,
   ]);
   const keepAlive = !!props.conversationCache && typeof document !== 'undefined';
+  const browserTasks = useBrowserTasks(
+    tabModel,
+    hasTabs && !props.covered && !props.loading && !tabModel.restoring && !tabModel.restoreIssue,
+    () => {
+      detailClose.current?.();
+      changeTabsOpen(true);
+    },
+    props.tabsScopeKey ?? props.readingKey,
+    messages,
+  );
   const conversation = (
-    <Conversation
+    <SessionConversation
       key={props.readingKey}
+      browserTasks={browserTasks}
       messages={messages}
       renderMessage={props.renderMessage}
       renderMessageContent={props.renderMessageContent}
+      renderTurnDiff={props.renderTurnDiff}
       renderTurnOutputs={props.renderTurnOutputs}
       renderTurnDetails={props.renderTurnDetails}
       historyEntryFacts={props.historyEntryFacts}
@@ -552,7 +581,9 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
           className="breadcrumb"
           ref={props.scheduledTasks ? setScheduledBackLinkHost : undefined}
         >
-          {props.scheduledTasks ? null : props.workbench ? (
+          {pluginBackLink ? (
+            <UtilityBackLink {...pluginBackLink} href="#plugin-directory" />
+          ) : props.scheduledTasks ? null : props.workbench ? (
             <strong>工作台</strong>
           ) : headerSessionLabel === props.sessionLabel ? (
             <strong>{props.sessionLabel}</strong>
@@ -1056,7 +1087,10 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
                               )}
                               <div className="session-changes-content">
                                 {typeof props.fileChangesContent === 'function'
-                                  ? props.fileChangesContent(changesCloseButton)
+                                  ? props.fileChangesContent(
+                                      changesCloseButton,
+                                      sessionLayout.changeRequest,
+                                    )
                                   : (props.fileChangesContent ?? (
                                       <FileChanges
                                         messages={fileChanges ?? []}

@@ -16,6 +16,7 @@ import {
   PLAN_PROGRESS_TOOL,
 } from './native-tool-messages';
 import {
+  mcpSnapshotLabel,
   type NativeRunFact,
   type NativeToolExecution,
   type NativeToolMessageFact,
@@ -569,6 +570,19 @@ function foldShellPages(
   return hidden;
 }
 
+function hasSavedBrowserPage(fact: NativeToolMessageFact) {
+  if (fact.authorization?.dispatched === false) return false;
+  if (fact.browserPageReceipt) return true;
+  // A large receipt may initially carry only the verified tool kind and
+  // outcome. A script or tab listing can succeed without acquiring a page.
+  return (
+    fact.deferredReceipt &&
+    fact.status === 'succeeded' &&
+    fact.definitionId.startsWith('browser.structured.') &&
+    fact.definitionId !== 'browser.structured.tabs'
+  );
+}
+
 export function desktopTranscript({
   messages: history,
   runs,
@@ -1082,6 +1096,24 @@ export function desktopTranscript({
     }
     const result: DesktopMessage = {
       ...(factMessage ?? model),
+      ...(factMessage?.toolName === 'browser_execute' &&
+      (fact?.browserTask || fact?.browserNoPage) &&
+      fact.authorization?.dispatched !== false &&
+      localRunId &&
+      run
+        ? fact.browserTask
+          ? { browserTask: fact.browserTask }
+          : { browserNoPage: true as const }
+        : {}),
+      ...(factMessage?.toolName === 'browser_execute' &&
+      fact &&
+      hasSavedBrowserPage(fact) &&
+      localRunId &&
+      run &&
+      !run.isActive &&
+      ['completed', 'failed', 'cancelled', 'interrupted'].includes(run.status)
+        ? { browserPageReceipt: true as const }
+        : {}),
       ...(manualCompression && compressionTitle
         ? {
             title: compressionFailure
@@ -1092,7 +1124,8 @@ export function desktopTranscript({
       ...(displayTool && !(factMessage && fact?.definitionId === 'task.message')
         ? desktopToolPresentation({
             ...displayTool,
-            ...(liveInput?.label ? { label: liveInput.label } : {}),
+            ...(execution && mcpSnapshotLabel(execution)),
+            ...(liveInput?.label ? { label: liveInput.label, mcpAppId: liveInput.mcpAppId } : {}),
           })
         : {}),
       ...(displayTool?.definitionVersion === '1' &&

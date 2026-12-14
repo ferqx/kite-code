@@ -28,6 +28,7 @@ export {
   ConversationTurnElementContext,
 } from './Conversation';
 export { ConversationCache } from './ConversationCache';
+export { useTextCopy } from './clipboard';
 export { Alert, AlertDescription, AlertTitle } from './components/ui/alert';
 export {
   AlertDialog,
@@ -202,6 +203,7 @@ export {
 export {
   InitialConversationPresentationContext,
   NAVIGATION_MIN_WIDTH,
+  OpenWorkspaceChangeContext,
   SessionPage,
   type SessionPageProps,
 } from './SessionPage';

@@ -11,7 +11,7 @@ import {
 } from './mcp-oauth-launcher-evidence';
 import { McpOAuthSessionError } from './mcp-oauth-session';
 
-/** Explicit Login only. The authorization URL is an argv element, never shell text or output. */
+/** Explicit login only. The OS opens the external default browser. The authorization URL stays out of Kite views, shell text and logs. */
 export type McpOAuthLauncherObserver = (evidence: McpOAuthLauncherObservation) => void;
 /** Trusted host seam only. Raw source configuration cannot select an executable or spawner. */
 export interface McpOAuthLauncherChild {

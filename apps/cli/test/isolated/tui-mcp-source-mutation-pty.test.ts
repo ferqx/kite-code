@@ -159,9 +159,7 @@ test('80x24 basic source Add and exact Remove retain independent approval, cold 
     build = Bun.spawn(
       [
         process.execPath,
-        join(repo, 'scripts/release/terminal.ts'),
-        'build',
-        '--directory',
+        join(repo, 'apps/cli/test/fixtures/mcp-bun-bundle.ts'),
         join(root, 'candidate'),
       ],
       { stdout: 'pipe', stderr: 'pipe' },

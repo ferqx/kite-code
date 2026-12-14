@@ -4,9 +4,32 @@ import { start } from 'node:repl';
 import { PassThrough } from 'node:stream';
 import { stripVTControlCharacters } from 'node:util';
 
+import { scriptResultBytes } from '../script-result';
+import { scriptBrowser, scriptCells } from './script-browser';
+
+declare const __KITE_DESKTOP_BROWSER_SCRIPT_FIXTURE__: boolean;
+
 // This interpreter runs only inside the OS sandbox. REPL is a language facility,
 // not the security boundary. No host credential, endpoint or session token enters it.
-const send = (frame: object) => process.stdout.write(JSON.stringify(frame) + '\n');
+function send(frame: object) {
+  let encoded = JSON.stringify(frame);
+  // The guardian also limits cumulative stdout. Never spend it forwarding
+  // known oversized results. Inspect the wire copy so user toJSON() runs once.
+  // The host independently enforces the bound on accepted values.
+  if (prepareScript && Buffer.byteLength(encoded) > scriptResultBytes) {
+    const { type, batch, id, method, pending, value, args } = JSON.parse(encoded);
+    if (type === 'done' && Buffer.byteLength(JSON.stringify(value ?? null)) > scriptResultBytes) {
+      encoded = JSON.stringify({ type, batch, pending, error: 'browser_script_result_limit' });
+    } else if (
+      type === 'call' &&
+      (method === 'handoff' || method === 'finish') &&
+      Buffer.byteLength(JSON.stringify(args?.result ?? null)) > scriptResultBytes
+    ) {
+      encoded = JSON.stringify({ type, batch, id, method, args: { resultTooLarge: true } });
+    }
+  }
+  process.stdout.write(`${encoded}\n`);
+}
 const diagnostics = new PassThrough();
 const interpreter = start({
   input: new PassThrough(),
@@ -121,16 +144,25 @@ function page(id: unknown) {
     handle[method] = (...args: unknown[]) => call(method, { page: id, args });
   return Object.freeze(handle);
 }
-interpreter.context.browser = Object.freeze({
-  call,
-  page,
-  async open(url: string) {
-    return page(await call('open', { url }));
-  },
-  pages() {
-    return call('pages');
-  },
-});
+// The parser is bundled only for the dedicated script fixture. No package
+// lookup or source parsing runs in the page owner.
+const prepareScript =
+  typeof __KITE_DESKTOP_BROWSER_SCRIPT_FIXTURE__ !== 'undefined' &&
+  __KITE_DESKTOP_BROWSER_SCRIPT_FIXTURE__
+    ? scriptCells((require('@babel/parser') as typeof import('@babel/parser')).parse)
+    : undefined;
+interpreter.context.browser = prepareScript
+  ? scriptBrowser(call)
+  : Object.freeze({
+      call,
+      page,
+      async open(url: string) {
+        return page(await call('open', { url }));
+      },
+      pages() {
+        return call('pages');
+      },
+    });
 interpreter.context.console = Object.freeze({
   log: (...values: unknown[]) => {
     const origin = evaluations.getStore();
@@ -167,8 +199,9 @@ lines.on('line', (line) => {
       batch = frame.batch;
       const origin: Evaluation = { id: batch, open: true };
       active = origin;
+      const code = prepareScript ? prepareScript(frame.code) : frame.code;
       evaluations.run(origin, () =>
-        interpreter.eval(frame.code + '\n', interpreter.context, 'computer-use', (error, value) => {
+        interpreter.eval(`${code}\n`, interpreter.context, 'computer-use', (error, value) => {
           if (!origin.open || active !== origin) return;
           // Unawaited effects cannot leak into the next batch.
           if (pending.size) error = Error('browser_executor_unawaited_calls');

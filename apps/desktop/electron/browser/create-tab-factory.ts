@@ -12,6 +12,8 @@ import { browserTypingCursorScript } from '../browser-typing-cursor';
 import { addNativeWindowView } from '../native-overlay-layer';
 import { isSiteIconPixels, readVisitedIcon, sourceIconOrigin } from '../visited-site-icons';
 import type { createPageContext } from './create-page-context';
+import { pageDialogs } from './page-dialogs';
+import { createPageMedia } from './page-media';
 import type { registerPages } from './register-pages';
 import { type BrowserTab, httpUrl, popupTarget } from './shared';
 
@@ -91,6 +93,12 @@ export function createTabFactory(
     };
     tabs.set(id, tab);
     const contents = view.webContents;
+    const preview = createPageMedia(
+      tab,
+      () => !pageContext.disposed && tabs.get(id) === tab && !contents.isDestroyed(),
+      () => publish(tab),
+    );
+    tab.readTaskFrame = preview.read;
     contents.on('did-start-navigation', (_event, url, inPlace, mainFrame) => {
       if (!mainFrame || inPlace) return;
       resetPopup(tab);
@@ -110,6 +118,7 @@ export function createTabFactory(
       tab.state = {
         ...tab.state,
         loading: true,
+        siteIconPixels: undefined,
         error: undefined,
         failure: undefined,
         display: 'loading',
@@ -123,11 +132,9 @@ export function createTabFactory(
       tab.sizeEpoch++;
       publish(tab);
     });
-    // Electron 44.3's native dialog manager does not implement Chromium's
-    // HandleJavaScriptDialog UI cleanup. Count its per-contents native openings
-    // without replacing the ordinary human dialog handler.
-    let nativeDialogSequence = 0;
-    contents.on('-run-dialog' as never, () => ++nativeDialogSequence);
+    const dialogs = automation
+      ? pageDialogs(contents, () => automation.state(id)?.phase)
+      : undefined;
     contents.on('before-input-event', menuInput);
     tab.unprotect = inputShield.protect(contents, () => inputBlocked(id) || !!tab.paint);
     const documentReady = createBrowserDocumentReady();
@@ -152,7 +159,10 @@ export function createTabFactory(
         /^https?:/.test(contents.getURL())
       );
     };
-    tab.disposeDocument = () => documentReady.dispose();
+    tab.disposeDocument = () => {
+      preview.dispose();
+      documentReady.dispose();
+    };
     contents.on('did-start-navigation', (_event, url, inPlace, mainFrame) => {
       if (mainFrame && !inPlace) {
         committedFrame = undefined;
@@ -254,7 +264,10 @@ export function createTabFactory(
     contents.on('destroyed', () => documentReady.dispose());
     if (automation && tab.scope) {
       const navigation = createBrowserNavigation();
+      let pointerTimer: ReturnType<typeof setTimeout> | undefined;
       tab.disposeDocument = () => {
+        clearTimeout(pointerTimer);
+        preview.dispose();
         documentReady.dispose();
         navigation.dispose();
       };
@@ -297,9 +310,12 @@ export function createTabFactory(
         void (async () => {
           while (dirty && !contents.isDestroyed()) {
             dirty = false;
+            const current = pointerTimer ? decoration : { ...decoration, cursor: null };
+            if (current.cursor) preview.paintingPointer(true);
             await contents.executeJavaScriptInIsolatedWorld(1004, [
-              { code: browserDecorationScript(decorationId, decoration) },
+              { code: browserDecorationScript(decorationId, current) },
             ]);
+            if (!current.cursor) preview.paintingPointer(false);
           }
         })()
           .catch(() => {})
@@ -315,6 +331,7 @@ export function createTabFactory(
         scope: tab.scope,
         alive: () => !contents.isDestroyed(),
         async attach() {
+          if (!dialogs?.ready) throw Error('browser_page_dialog_guard_unavailable');
           ++attachment;
           captureMeta = null;
           if (automation.state(id)?.phase !== 'acquiring')
@@ -328,7 +345,9 @@ export function createTabFactory(
             throw Error('browser_input_shield_unavailable');
           if (!contents.debugger.isAttached()) contents.debugger.attach('1.3');
         },
+        dismissOnRevoke: dialogs?.dismissOnRevoke,
         async detach() {
+          dialogs?.cancel();
           navigation.cancel();
           ++attachment;
           documentReady.check();
@@ -415,7 +434,7 @@ export function createTabFactory(
           if (method === 'Page.handleJavaScriptDialog') {
             const binding = automation.state(id),
               attached = attachment,
-              dialogSequence = nativeDialogSequence;
+              dialogSequence = dialogs?.sequence;
             const current = () => {
               const now = automation.state(id);
               return (
@@ -426,7 +445,7 @@ export function createTabFactory(
                 electron.BrowserWindow.fromWebContents(contents) === window &&
                 contents.debugger.isAttached() &&
                 attached === attachment &&
-                dialogSequence === nativeDialogSequence &&
+                dialogSequence === dialogs?.sequence &&
                 binding?.phase === 'agent' &&
                 now?.phase === 'agent' &&
                 now.sessionId === binding.sessionId &&
@@ -438,12 +457,7 @@ export function createTabFactory(
             if (!current()) throw Error('browser_page_dialog_stale');
             const result = await contents.debugger.sendCommand(method, params);
             if (!current()) throw Error('browser_page_dialog_cleanup_unknown');
-            // Pinned Electron's own listener aborts only this WebContents' native
-            // MessageBoxes; its aborted callback cannot decide the webpage twice.
-            // A hidden child view still belongs to the same BrowserWindow, which
-            // is required for AbortSignal to close a macOS native MessageBox.
-            if (!contents.emit('-cancel-dialogs'))
-              throw Error('browser_page_dialog_cleanup_unknown');
+            dialogs?.closed();
             return result;
           }
           if (method === 'Runtime.evaluate' || method === 'Runtime.callFunctionOn') {
@@ -623,12 +637,26 @@ export function createTabFactory(
           );
         },
         onEvent(listener) {
-          const event = (_e: unknown, method: string, params: unknown, sessionId?: string) =>
+          const event = (_e: unknown, method: string, params: unknown, sessionId?: string) => {
+            if (!sessionId && method === 'Page.javascriptDialogClosed')
+              dialogs?.closed((params as { result?: unknown } | undefined)?.result);
             listener(method, params, sessionId);
+          };
           contents.debugger.on('message', event);
           return () => contents.debugger.off('message', event);
         },
         decorate(value) {
+          // Only show a gesture that actually happened on this visible surface.
+          // Reopening a tab must not replay the last click from the background.
+          if (!value.visible || !value.agent || value.cursor !== decoration.cursor) {
+            clearTimeout(pointerTimer);
+            pointerTimer = undefined;
+            if (value.visible && value.agent && value.cursor && value.cursor !== decoration.cursor)
+              pointerTimer = setTimeout(() => {
+                pointerTimer = undefined;
+                paint();
+              }, 320);
+          }
           decoration = value;
           paint();
         },
@@ -636,6 +664,7 @@ export function createTabFactory(
           documentReady.check();
           navigation.check();
           publish(tab);
+          preview.changed(decoration);
         },
         async capture() {
           const image = await contents.capturePage();
@@ -708,6 +737,7 @@ export function createTabFactory(
         navigation.dispose();
       });
       contents.debugger.on?.('detach', () => {
+        dialogs?.cancel();
         ++attachment;
         documentReady.check();
         navigation.cancel();
@@ -868,7 +898,12 @@ export function createTabFactory(
     });
     const location = () => {
       const url = contents.getURL();
-      if (httpUrl(url)) tab.state = { ...tab.state, url: url.slice(0, 8192) };
+      if (httpUrl(url))
+        tab.state = {
+          ...tab.state,
+          url: url.slice(0, 8192),
+          title: tab.state.url ? tab.state.title : new URL(url).hostname,
+        };
       publish(tab);
     };
     contents.on('did-navigate', location);

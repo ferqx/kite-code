@@ -220,9 +220,7 @@ test('80x24 Source Review independently confirms Action and original Question de
     build = Bun.spawn(
       [
         process.execPath,
-        join(repo, 'scripts/release/terminal.ts'),
-        'build',
-        '--directory',
+        join(repo, 'apps/cli/test/fixtures/mcp-bun-bundle.ts'),
         join(root, 'build/candidate'),
       ],
       { stdout: 'pipe', stderr: 'pipe' },

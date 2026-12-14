@@ -67,9 +67,7 @@ test('source-free original MCP prepare and physical first GET loss survive calle
     const build = Bun.spawn(
       [
         process.execPath,
-        join(repo, 'scripts/release/terminal.ts'),
-        'build',
-        '--directory',
+        join(repo, 'apps/cli/test/fixtures/mcp-bun-bundle.ts'),
         join(root, 'candidate'),
       ],
       { stdout: 'pipe', stderr: 'pipe' },

@@ -492,6 +492,7 @@ for (const mode of ['full', 'auto', 'accept_edits'])
     expect(f.mutations).toBe(1);
     expect(f.calls.map((call) => call.op)).toEqual(['prepareGrant', 'commitGrant']);
     expect(f.calls[0]).toMatchObject({
+      taskRunId: 'run',
       executionId: 'tool',
       browserId: intent.key,
       url: intent.url,

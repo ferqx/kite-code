@@ -6,6 +6,22 @@ import {
   type StructuredBrowserState,
 } from '../../../src/tools/browser/structured';
 
+test('a paused page directs the caller to the current dialog without replaying the original input', () => {
+  const code = 'browser_page_dialog_pending';
+  for (const surface of [undefined, 'structured'] as const) {
+    const original: ToolResult = { outcome: 'failed', content: code };
+    const result = explainBrowserExecutionResult(original, surface);
+    expect(result.outcome).toBe('failed');
+    expect(result.content).toContain('before reading the page');
+    expect(result.content).toContain('current dialogRef');
+    expect(result.content).toContain('authorized by the user');
+    expect(result.content).toContain('Do not repeat the original input');
+    expect(result.content.includes('browser_dialog')).toBe(surface === 'structured');
+    expect(result.details).toMatchObject({ code, diagnostic: { originalContent: code } });
+    expect(original).toEqual({ outcome: 'failed', content: code });
+  }
+});
+
 test('structured recovery names only the current browser tools and preserves the original failure', () => {
   for (const code of ['browser_page_existing_missing', 'browser_page_recovery_required']) {
     const result = explainBrowserExecutionResult(

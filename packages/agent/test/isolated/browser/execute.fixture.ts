@@ -100,6 +100,7 @@ export async function fixture(
     beforeFinal?: () => Promise<void>;
     timeoutCode?: string;
     observationCodeOnly?: boolean;
+    scripted?: boolean;
   } = {},
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-browser-execute-')));
@@ -114,6 +115,11 @@ export async function fixture(
       target: 'bun',
       outdir: root,
       naming: '[name].js',
+      define: {
+        __KITE_DESKTOP_BROWSER_SCRIPT_FIXTURE__: JSON.stringify(
+          options.scripted === true && !options.observationCodeOnly,
+        ),
+      },
     });
     if (!built.success) throw Error('fixture_build_failed');
     // Match the development Source facade: Host callback identity and result
@@ -273,9 +279,11 @@ export async function fixture(
           data: {
             url: page.url,
             snapshot:
-              options.observationCodeOnly && page.url.endsWith('/sign-in')
-                ? 'Sign in to continue'
-                : `textbox Name ${page.value}; Clicks: ${page.clicks}`,
+              options.scripted && page.url.endsWith('/sign-in')
+                ? '- statictext "请先完成身份验证"'
+                : options.observationCodeOnly && page.url.endsWith('/sign-in')
+                  ? 'Sign in to continue'
+                  : `textbox Name ${page.value}; Clicks: ${page.clicks}`,
             title: 'Local form',
             refs: { e1: { role: 'textbox', name: 'Name' } },
           },
@@ -319,7 +327,10 @@ export async function fixture(
       if (options.observationChange === 'screenshot_reload' && page.url.endsWith('/two'))
         observationNavigation++;
       return {
-        data: (options.observationCodeOnly && observationPngs[screenshotUrls.length - 1]) || png,
+        data:
+          ((options.observationCodeOnly || options.scripted) &&
+            observationPngs[screenshotUrls.length - 1]) ||
+          png,
         width: 1,
         height: 1,
         viewport: { width: 640, height: 480 },
@@ -338,6 +349,7 @@ export async function fixture(
   const transport = pageTransport();
   const controller = createBrowserController({
     runtime: () => runtime,
+    scripted: options.scripted,
     ...(options.sharedPage ? { sharedPage: true as const } : {}),
     createTransport(_context, binding) {
       owners++;
@@ -375,8 +387,9 @@ export async function fixture(
               !_context.signal.aborted
             )
               released = { url: mainPage.url, title: 'Local form', identity: { ...mainIdentity } };
-            ended({ confirmed: true });
-            return { confirmed: true };
+            const confirmed = !options.unconfirmedTransportClose;
+            ended({ confirmed });
+            return { confirmed };
           },
           async dispose() {
             await selected.dispose();
@@ -397,6 +410,7 @@ export async function fixture(
   });
   const execution = createBrowserExecution({
     observationCodeOnly: options.observationCodeOnly,
+    scripted: options.scripted,
     controller: {
       ...controller,
       ...(options.legacyReleasedPage
@@ -777,7 +791,10 @@ export async function fixture(
     setCode(index: number, code: string) {
       calls[index]!.arguments = JSON.stringify({ code, description: '执行浏览器操作' });
     },
-    async startNewRun(commandId = 'next-work') {
+    async startNewRun(
+      commandId = 'next-work',
+      content = 'Continue on the retained page with fresh observations',
+    ) {
       return runtime.submitCommand({
         expectedStoreId,
         sessionId: 'session',
@@ -785,7 +802,7 @@ export async function fixture(
         subjectId: 'owner',
         request: {
           kind: 'run.start',
-          content: 'Continue on the retained page with fresh observations',
+          content,
         },
       });
     },
@@ -817,17 +834,26 @@ export async function fixture(
     },
     async close() {
       releaseProcessSlot();
+      const unconfirmed =
+        options.endBeforeSnapshot ||
+        options.unconfirmedTransportClose ||
+        options.unconfirmedExecutorClose;
+      if (unconfirmed) {
+        // The Run receipt can precede the final cancellation dispatch. Let
+        // that owner drain before exercising the failed-cleanup shutdown.
+        const deadline = Date.now() + 5000;
+        while (runtime.getLifecycleState().reasons.includes('dispatch')) {
+          if (Date.now() >= deadline) throw Error('browser_cancellation_dispatch_timeout');
+          await Bun.sleep(5);
+        }
+      }
       if (options.unconfirmedExecutorClose)
         await expect(execution.disposeCommand('session', 'work')).rejects.toThrow(
           'browser_executor_cleanup_unknown',
         );
       else await execution.disposeCommand('session', 'work');
       if (options.additionalSession) await execution.disposeCommand('second', 'second-work');
-      if (
-        options.unconfirmedExecutorClose ||
-        options.unconfirmedTransportClose ||
-        options.endBeforeSnapshot
-      ) {
+      if (unconfirmed) {
         await expect(runtime.close()).rejects.toThrow('shutdown_cleanup_unconfirmed');
         expect(runtime.getLifecycleState().state).toBe('drain_failed');
         // This fixture owns no OS interpreter. Direct Store teardown is not

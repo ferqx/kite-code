@@ -5,9 +5,30 @@ import type { NativeRequest, NativeResult } from '../../src/native-bridge';
 import { nativeHasUnsettledWork } from '../../src/native-execution-observation';
 import { previousSessionEffort } from '../../src/native-model-preference-bridge';
 import { isWorkspaceDisplayName } from '../../src/native-workspace-name-policy';
+import type { NativeInstalledPlugin } from '../../src/plugin-bridge';
 import type { NativeCaller } from './core';
 import { invokeMessages } from './messages';
 import type { RequestContext } from './request';
+
+/** The same local evidence as the composer. A failed read leaves status unknown. */
+async function readyPluginServers(
+  caller: NativeCaller,
+  scope: { generation: number; expectedStoreId: string; workspaceId: string; sessionId?: string },
+) {
+  const result = await caller.client
+    .getPluginReadiness(scope.workspaceId, scope.expectedStoreId, {
+      signal: AbortSignal.timeout(3200),
+    })
+    .catch(() => undefined);
+  if (
+    caller.closed ||
+    caller.generation !== scope.generation ||
+    caller.client.serverInfo?.storeId !== scope.expectedStoreId ||
+    (scope.sessionId && caller.selected !== scope.sessionId)
+  )
+    throw new ClientError('plugin_mcp_scope_changed');
+  return result && new Set(result.readyServerIds);
+}
 
 export async function invokeSettings(
   this: NativeCaller,
@@ -17,16 +38,42 @@ export async function invokeSettings(
   const { generation } = context;
   let result: NativeResult;
   switch (request.method) {
+    case 'settings.plugins.publicTools':
+      if (!this.agentPlugins) throw new ClientError('native_host_operation_unavailable');
+      return this.agentPlugins.invoke(request);
+    case 'settings.plugins.account':
+      if (!this.agentPlugins) throw new ClientError('native_host_operation_unavailable');
+      result = await this.agentPlugins.invoke(request);
+      if (
+        request.operation !== 'status' &&
+        request.operation !== 'tools' &&
+        (result?.kind !== 'settings.plugins.mcp.submission' ||
+          result.submission.phase !== 'pending')
+      )
+        this.invalidatePromptReferences();
+      return result;
+    case 'settings.plugins.mcp.tools':
+    case 'settings.plugins.mcp.skills':
+    case 'settings.plugins.mcp.skill':
     case 'settings.plugins.mcp.read':
     case 'settings.plugins.mcp.submit':
     case 'settings.plugins.mcp.lookup':
+    case 'settings.plugins.mcp.cancel':
     case 'settings.plugins.mcp.credential':
     case 'settings.plugins.mcp.packageConfiguration':
     case 'settings.plugins.mcp.python':
       if (!this.agentPlugins) throw new ClientError('native_host_operation_unavailable');
       result = await this.agentPlugins.invokeMcp(request, this.mcp);
       if (
+        request.method === 'settings.plugins.mcp.read' &&
+        result.kind === 'settings.plugins.mcp'
+      ) {
+        const ready = await readyPluginServers(this, request);
+        if (ready) return { ...result, ready: result.admitted && ready.has(result.serverId) };
+      }
+      if (
         request.method === 'settings.plugins.mcp.submit' ||
+        request.method === 'settings.plugins.mcp.cancel' ||
         request.method === 'settings.plugins.mcp.credential' ||
         request.method === 'settings.plugins.mcp.packageConfiguration' ||
         request.method === 'settings.plugins.mcp.python'
@@ -35,12 +82,6 @@ export async function invokeSettings(
       return result;
     case 'settings.plugins.list':
     case 'settings.plugins.registration':
-    case 'settings.plugins.marketplace.list':
-    case 'settings.plugins.marketplace.describe':
-    case 'settings.plugins.marketplace.refresh':
-    case 'settings.plugins.marketplace.add':
-    case 'settings.plugins.marketplace.remove':
-    case 'settings.plugins.marketplace.setSourceEnabled':
     case 'settings.plugins.marketplace.registration':
     case 'settings.plugins.marketplace.inspect':
     case 'settings.plugins.setEnabled':
@@ -52,6 +93,8 @@ export async function invokeSettings(
     case 'settings.plugins.checkUpdate':
     case 'settings.plugins.update':
     case 'settings.plugins.remove':
+    case 'settings.plugins.skill.preview':
+    case 'settings.plugins.skill.document':
     case 'settings.plugins.skill.register':
       if (!this.agentPlugins) throw new ClientError('native_host_operation_unavailable');
       if (request.method === 'settings.plugins.close') {
@@ -75,6 +118,7 @@ export async function invokeSettings(
                   });
               }
             : undefined,
+          { includeAccounts: true },
         )
         .catch((error: unknown) => {
           if (request.method === 'settings.plugins.remove') this.invalidatePromptReferences();
@@ -90,6 +134,37 @@ export async function invokeSettings(
         request.method === 'settings.plugins.skill.register'
       )
         this.invalidatePromptReferences();
+      if (
+        request.workspaceId &&
+        result?.kind === 'settings.plugins.list' &&
+        result.plugins.some(
+          (plugin) =>
+            plugin.enabled && plugin.mcp.some((server) => server.available && server.serverId),
+        )
+      ) {
+        const scope = {
+          generation: request.generation,
+          expectedStoreId: request.expectedStoreId,
+          workspaceId: request.workspaceId,
+        };
+        const ready = await readyPluginServers(this, scope);
+        if (ready)
+          return {
+            ...result,
+            plugins: result.plugins.map((plugin: NativeInstalledPlugin) => ({
+              ...plugin,
+              mcp: plugin.mcp.map((server) => ({
+                ...server,
+                ready:
+                  plugin.enabled &&
+                  server.available &&
+                  !plugin.disabledComponents?.mcp?.includes(server.name) &&
+                  !!server.serverId &&
+                  ready.has(server.serverId),
+              })),
+            })),
+          };
+      }
       return result;
     case 'settings.skills.setEnabled': {
       const setEnabled = this.setUserSkillEnabled;
@@ -126,39 +201,23 @@ export async function invokeSettings(
       this.skills.close(request.readId);
       result = null;
       break;
-    case 'settings.skills.search': {
+    case 'settings.skills.openFile':
+    case 'settings.skills.reveal':
       if (!this.skillMarketplace) throw new ClientError('skill_marketplace_unavailable');
-      this.skillSearch?.abort();
-      const search = new AbortController();
-      this.skillSearch = search;
-      try {
-        const results = await this.skillMarketplace.search(request.query, search.signal);
-        if (search.signal.aborted) throw new ClientError('skill_marketplace_unavailable');
-        result = { kind: 'settings.skills.search', results };
-      } finally {
-        if (this.skillSearch === search) this.skillSearch = undefined;
-      }
+      await this.skillMarketplace.showDocument(
+        request.selection,
+        request.method === 'settings.skills.reveal',
+      );
+      result = null;
       break;
-    }
-    case 'settings.skills.install':
     case 'settings.skills.uninstall': {
       if (!this.skillMarketplace) throw new ClientError('skill_marketplace_unavailable');
-      const installing = request.method === 'settings.skills.install';
-      if (this.skillMutation)
-        throw new ClientError(
-          installing ? 'skill_marketplace_install_busy' : 'skill_marketplace_mutation_busy',
-        );
-      const abort = new AbortController();
-      const promise = installing
-        ? this.skillMarketplace.install(request.selection, abort.signal).then((result) => ({
-            kind: 'settings.skills.install' as const,
-            result,
-          }))
-        : this.skillMarketplace.uninstall(request.selection).then((result) => ({
-            kind: 'settings.skills.uninstall' as const,
-            result,
-          }));
-      this.skillMutation = { abort, promise };
+      if (this.skillMutation) throw new ClientError('skill_marketplace_mutation_busy');
+      const promise = this.skillMarketplace.uninstall(request.selection).then((result) => ({
+        kind: 'settings.skills.uninstall' as const,
+        result,
+      }));
+      this.skillMutation = promise;
       try {
         result = await promise;
         this.invalidatePromptReferences();

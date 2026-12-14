@@ -95,14 +95,23 @@ function measured(tokens: number): CompressionInput {
   return value;
 }
 
-for (const tokens of [7499, 7500, 7501]) {
-  test(`automatic maintenance uses 75 percent of the total window at ${tokens} measured tokens`, async () => {
+for (const tokens of [7500, 7999, 8000, 8001]) {
+  test(`automatic maintenance uses 80 percent of the total window at ${tokens} measured tokens`, async () => {
     const compressor = createSummaryCompressor({
-      automatic: { contextWindowTokens: 10000, maxOutputTokens: 1000 },
+      automatic: { contextWindowTokens: 10000, maxOutputTokens: 512 },
     });
-    expect(await compressor.shouldCompress!(measured(tokens))).toBe(tokens >= 7500);
+    expect(await compressor.shouldCompress!(measured(tokens))).toBe(tokens >= 8000);
   });
 }
+
+test('a million-token window respects the actual output reserve before the default trigger', async () => {
+  const automatic = { contextWindowTokens: 1_000_000, requestMaxOutputTokens: 250_000 };
+  const compressor = createSummaryCompressor({ automatic });
+  const usable = modelInputCapacity(automatic, automatic.requestMaxOutputTokens).usableInputTokens!;
+  expect(usable).toBe(730_000);
+  expect(await compressor.shouldCompress!(measured(usable - 1))).toBe(false);
+  expect(await compressor.shouldCompress!(measured(usable))).toBe(true);
+});
 
 test('automatic maintenance clamps an explicit trigger to the usable request input', async () => {
   const capabilities = { contextWindowTokens: 128000, maxOutputTokens: 16000 };
@@ -118,10 +127,10 @@ test('automatic maintenance clamps an explicit trigger to the usable request inp
   expect((await compressor.prepare(measured(usable)))?.measurement?.thresholdTokens).toBe(usable);
 });
 
-for (const tokens of [32768, 196607, 196608]) {
-  test(`undeclared windows default to 256K with a 75 percent trigger at ${tokens}`, async () => {
+for (const tokens of [32768, 209715, 209716]) {
+  test(`undeclared windows default to 256K with a 80 percent trigger at ${tokens}`, async () => {
     const compressor = createSummaryCompressor({ automatic: {} });
-    expect(await compressor.shouldCompress!(measured(tokens))).toBe(tokens >= 196608);
+    expect(await compressor.shouldCompress!(measured(tokens))).toBe(tokens >= 209716);
   });
 }
 
@@ -131,8 +140,8 @@ test('an output reservation does not turn an undeclared window into a hard budge
   });
   expect(compressor.windowBudget?.usableInputTokens).toBeUndefined();
   expect(compressor.validateExpanded).toBeUndefined();
-  expect(await compressor.shouldCompress!(measured(196607))).toBe(false);
-  expect(await compressor.shouldCompress!(measured(196608))).toBe(true);
+  expect(await compressor.shouldCompress!(measured(209715))).toBe(false);
+  expect(await compressor.shouldCompress!(measured(209716))).toBe(true);
 });
 
 test('hard capacity can accept a reduced window still above the maintenance target', async () => {
@@ -153,7 +162,7 @@ test('hard capacity can accept a reduced window still above the maintenance targ
 });
 
 for (const contextWindowTokens of [undefined, 1048576])
-  test(`an explicit token threshold overrides 75 percent for window ${contextWindowTokens ?? 'default'}`, async () => {
+  test(`an explicit token threshold overrides 80 percent for window ${contextWindowTokens ?? 'default'}`, async () => {
     const compressor = createSummaryCompressor({
       automatic: { contextWindowTokens, thresholdTokens: 60000 },
     });
@@ -330,7 +339,7 @@ test('fixed context above the old 32768 fallback remains below the default 256K 
   expect(await compressor.shouldCompress!(input(messages))).toBe(false);
 });
 
-test('the default window accepts a reducing summary above 32768 and below its 75 percent waterline', async () => {
+test('the default window accepts a reducing summary above 32768 and below its 80 percent waterline', async () => {
   const messages: ModelMessage[] = [
     { role: 'assistant', content: 'Complete recorded source evidence. '.repeat(30000) },
   ];

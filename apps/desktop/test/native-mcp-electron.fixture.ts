@@ -2,11 +2,10 @@ import { strict as assert } from 'node:assert';
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Page } from 'playwright';
 import { _electron } from 'playwright';
 import type { NativeState, NativeUserMcpSubmission } from '../src/native-bridge';
 import { nativeRootPage } from './native-root-page.fixture';
-import { openNativeSettingsPage, reopenPluginTab } from './native-settings-page.fixture';
+import { reopenPluginTab } from './native-settings-page.fixture';
 
 type Physical = { path: string; method: string };
 type FixtureGlobals = typeof globalThis & { mcpPhysical: Physical[]; mcpDropNext?: boolean };
@@ -82,44 +81,37 @@ async function close(trace: string) {
 }
 try {
   let page = await launch();
-  let settingsUi: Page = page;
   const state = () =>
     page.evaluate(
       async () =>
         (await window.kiteNative!.request({ method: 'state', generation: 1 })) as NativeState,
     );
-  const panel = () => settingsUi.getByRole('region', { name: 'MCP settings', exact: true });
-  const editor = () => settingsUi.locator('.settings-editor-panel').getByRole('complementary');
-  const addMenu = () =>
-    settingsUi
-      .locator('.plugin-settings > .native-settings-heading')
-      .getByRole('button', { name: '添加', exact: true });
+  const panel = () => page.getByRole('region', { name: 'MCP settings', exact: true });
+  const editor = () => page.locator('.plugin-page-editor').getByRole('complementary');
+  const addMenu = () => page.getByRole('button', { name: '添加插件', exact: true });
   async function addMcp() {
     await addMenu().click();
-    await settingsUi.getByRole('menuitem', { name: '添加自定义 MCP', exact: true }).click();
+    await page.getByRole('menuitem', { name: '添加自定义 MCP', exact: true }).click();
   }
-  async function settings() {
-    settingsUi = await openNativeSettingsPage(app!, page);
-    await settingsUi.getByRole('button', { name: '插件', exact: true }).click();
-    await settingsUi.getByRole('tab', { name: 'MCP', exact: true }).click();
+  async function openPlugins() {
+    await page.getByRole('button', { name: '插件', exact: true }).click();
+    await page.getByRole('tab', { name: '插件', exact: true }).click();
     await panel().getByRole('region', { name: 'MCP sources', exact: true }).waitFor();
     await addMenu().waitFor({ state: 'visible' });
   }
   async function ready() {
-    await settingsUi
+    await page
       .locator('[aria-label="MCP settings"]:not([aria-busy="true"])')
       .waitFor({ state: 'attached' });
   }
   async function returnToList() {
-    const back = settingsUi
-      .locator('.native-settings-topbar')
-      .getByRole('button', { name: '插件', exact: true });
+    const back = page.getByRole('link', { name: '返回插件', exact: true });
     if (await back.isVisible()) await back.click();
   }
   async function refresh() {
     await returnToList();
     await ready();
-    await reopenPluginTab(settingsUi, 'MCP');
+    await reopenPluginTab(page, '插件');
     await ready();
   }
   async function manage(name: string) {
@@ -145,7 +137,7 @@ try {
         return row;
       }
       if (row) {
-        const button = settingsUi.getByRole('button', { name: '查看结果', exact: true }).last();
+        const button = page.getByRole('button', { name: '查看结果', exact: true }).last();
         if (await button.count()) await button.click({ timeout: 500 }).catch(() => {});
       }
       assert.ok(Date.now() < deadline, `global operation did not settle: ${JSON.stringify(row)}`);
@@ -158,7 +150,7 @@ try {
     assert.equal(await editor().getByRole('combobox', { name: 'Scope', exact: true }).count(), 0);
     await editor().getByRole('textbox', { name: 'Name', exact: true }).fill(name);
     await editor().getByRole('combobox', { name: 'Transport', exact: true }).click();
-    await settingsUi
+    await page
       .getByRole('option', {
         name: transport === 'http' ? '流式 HTTP' : 'STDIO 本地命令',
         exact: true,
@@ -187,7 +179,7 @@ try {
         .click();
     } else {
       await editor().getByRole('button', { name: '更多操作', exact: true }).click();
-      await settingsUi.getByRole('menuitem', { name: label, exact: true }).click();
+      await page.getByRole('menuitem', { name: label, exact: true }).click();
     }
     if (confirm)
       await editor()
@@ -197,7 +189,7 @@ try {
     if (kind === 'enabled') {
       await enabledSwitch.waitFor();
       const expected = String(label === '启用');
-      await settingsUi.waitForFunction(
+      await page.waitForFunction(
         ({ name, expected }) =>
           [...document.querySelectorAll('[role="switch"]')].some(
             (control) =>
@@ -212,11 +204,11 @@ try {
     return original;
   }
   assert.equal((await state()).selection, undefined);
-  await settings();
+  await openPlugins();
   await ready();
   assert.ok(!(await panel().innerText()).includes('选择会话'));
   assert.ok(!(await panel().innerText()).includes('window-project'));
-  await settingsUi.screenshot({ path: join(home, 'global-no-session.png'), fullPage: true });
+  await page.screenshot({ path: join(home, 'global-no-session.png'), fullPage: true });
   stage('global_without_session');
   await add('window-http', 'http', `${control}/mcp`);
   await operation('window-http', '停用', 'enabled');
@@ -231,11 +223,11 @@ try {
   assert.equal(schema.properties.value.type, 'string');
   assert.deepEqual(schema.required, ['value']);
   await editor().locator('[data-mcp-schema="input"]').scrollIntoViewIfNeeded();
-  await settingsUi.screenshot({ path: join(home, 'global-tools-schema.png'), fullPage: true });
+  await page.screenshot({ path: join(home, 'global-tools-schema.png'), fullPage: true });
   await editor().getByRole('button', { name: '加载更多', exact: true }).click();
   await editor().getByText('owned_tool_33', { exact: true }).waitFor();
   assert.ok((await editor().innerText()).includes('owned_effect'));
-  await settingsUi.screenshot({ path: join(home, 'global-tools-pages.png'), fullPage: true });
+  await page.screenshot({ path: join(home, 'global-tools-pages.png'), fullPage: true });
   stage('global_tools_schema_and_continuous_pages');
   await operation('window-http', '刷新工具', 'refresh');
   await operation('window-http', '重新连接', 'reconnect');
@@ -281,26 +273,24 @@ try {
     beforeSelection,
   );
   await panel().waitFor({ state: 'hidden' });
-  const retainedList = settingsUi.getByRole('region', {
+  const retainedList = page.getByRole('region', {
     name: 'MCP settings',
     exact: true,
     includeHidden: true,
   });
   assert.ok(!(await retainedList.innerText()).includes('window-project'));
   stage('settings_mcp_dirty_draft_survives_session_selection');
-  await settingsUi.screenshot({ path: join(home, 'global-selection-stable.png'), fullPage: true });
-  await settingsUi.keyboard.press('Escape');
-  await settingsUi.getByRole('button', { name: '继续编辑', exact: true }).click();
+  await page.screenshot({ path: join(home, 'global-selection-stable.png'), fullPage: true });
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: '继续编辑', exact: true }).click();
   assert.equal(
     await editor().getByRole('textbox', { name: 'Name', exact: true }).inputValue(),
     'unsaved-preserved',
   );
-  await settingsUi.keyboard.press('Escape');
-  await settingsUi.getByRole('button', { name: '放弃更改', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: '放弃更改', exact: true }).click();
   await editor().waitFor({ state: 'detached' });
-  await settingsUi.keyboard.press('Escape');
-  await settingsUi.locator('.desktop-settings-dialog').waitFor({ state: 'hidden' });
-  await settings();
+  await panel().waitFor({ state: 'visible' });
   await refresh();
   await manage('window-http');
   await app!.evaluate(() => {
@@ -336,8 +326,8 @@ try {
   }
   await close('global-window-trace.zip');
   page = await launch();
-  await settings();
-  await settingsUi.screenshot({ path: join(home, 'global-cold-originals.png'), fullPage: true });
+  await openPlugins();
+  await page.screenshot({ path: join(home, 'global-cold-originals.png'), fullPage: true });
   assert.equal(await panel().getByText('操作结果待确认。', { exact: false }).count(), 0);
   const before = await app!.evaluate(() => (globalThis as FixtureGlobals).mcpPhysical);
   assert.equal(before.filter((r) => r.method === 'POST').length, 0);

@@ -6,11 +6,7 @@ import { nativeServicePids } from '../../../tests/fixtures/unified-agent/native-
 import type { NativeState } from '../src/native-bridge';
 import { isNativeRead, type ObservedNativeRequest } from './native-request-observation.fixture';
 import { nativeRootPage, selectNativeFixtureSession } from './native-root-page.fixture';
-import {
-  closeNativeSettingsPage,
-  openNativeSettingsPage,
-  reopenPluginTab,
-} from './native-settings-page.fixture';
+import { reopenPluginTab } from './native-settings-page.fixture';
 
 type Physical = ObservedNativeRequest & {
   query: string;
@@ -26,7 +22,7 @@ const started = Date.now(),
   pids: number[] = [],
   physical: Physical[] = [];
 let app: Awaited<ReturnType<typeof _electron.launch>> | undefined, childPid: number | undefined;
-let observedSettings: import('playwright').Page | undefined;
+let observedPage: import('playwright').Page | undefined;
 const stage = (name: string, facts = {}) =>
   console.log(JSON.stringify({ stage: name, elapsedMs: Date.now() - started, ...facts }));
 const workspace = join(home!, 'workspace');
@@ -108,23 +104,14 @@ try {
         (await window.kiteNative!.request({ method: 'state', generation: 1 })) as NativeState,
     );
   async function skills() {
-    const settings = await openNativeSettingsPage(app!, page);
-    observedSettings = settings;
-    await settings
-      .getByRole('navigation', { name: '设置分类', exact: true })
-      .getByRole('button', { name: '插件', exact: true })
-      .click();
-    await settings
-      .getByRole('region', { name: '插件设置', exact: true })
-      .getByRole('tab', { name: '技能', exact: true })
-      .click();
-    return settings;
+    observedPage = page;
+    await page.getByRole('button', { name: '插件', exact: true }).click();
+    await page.getByRole('tab', { name: '技能', exact: true }).click();
   }
   assert.equal((await state()).selection, undefined);
-  let settingsPage = await skills();
-  const panel = () => settingsPage.getByRole('region', { name: 'Skills 目录', exact: true });
+  await skills();
+  const panel = () => page.getByRole('region', { name: 'Skills 目录', exact: true });
   async function select(name: string, sessionId: string, workspaceId: string) {
-    await closeNativeSettingsPage(app!);
     const workspace = page.getByRole('button', {
       name: workspaceId === 'w' ? 'Skills' : 'Second Skills',
       exact: true,
@@ -140,11 +127,11 @@ try {
     assert.equal(observed.selection?.runs.length, 0);
     assert.equal(observed.selection?.executions.length, 0);
   }
-  const builtinSource = '来源：内置技能';
+  const builtinSource = '内置技能';
   const builtinRows = () => panel().locator('li').filter({ hasText: builtinSource });
   const userRows = () => panel().locator('li').filter({ hasNotText: builtinSource });
   async function complete(count: number) {
-    await settingsPage.waitForFunction(
+    await page.waitForFunction(
       ({ expected, builtinSource }) => {
         const catalogue = document.querySelector('[aria-label="Skills 目录"]');
         const rows = [...(catalogue?.querySelectorAll('li') ?? [])];
@@ -159,7 +146,7 @@ try {
     assert.equal(await userRows().count(), count);
   }
   async function refresh(count: number) {
-    await reopenPluginTab(settingsPage, '技能');
+    await reopenPluginTab(page, '技能');
     await complete(count);
   }
   async function details(name: string, expected: string[], status?: '已禁用' | '需处理') {
@@ -167,11 +154,11 @@ try {
     assert.equal(await row.count(), 1);
     assert.equal(await row.getByText('可用', { exact: true }).count(), 0);
     assert.equal(await row.getByText('不可用', { exact: true }).count(), 0);
-    if (status) await row.getByText(status, { exact: true }).waitFor();
+    if (status) await row.getByText(status).waitFor();
     await row.click();
-    const entry = settingsPage
-      .locator('.settings-editor-panel')
-      .getByRole('complementary', { name: `${name} 详情`, exact: true });
+    const entry = page
+      .locator('.plugin-page-editor')
+      .getByRole('article', { name: `${name} 详情`, exact: true });
     await entry.waitFor();
     assert.equal(await entry.locator('details').count(), 0);
     if (!status)
@@ -186,7 +173,7 @@ try {
     for (const hidden of ['技术详情', '配置 ID：', '版本：', '只读目录信息'])
       assert.ok(!text.includes(hidden), JSON.stringify({ name, hidden, text }));
     assert.ok(!text.includes(home!));
-    await entry.locator('footer').getByRole('button', { name: '关闭', exact: true }).click();
+    await page.getByRole('link', { name: '返回技能', exact: true }).click();
     await entry.waitFor({ state: 'hidden' });
   }
   await complete(306);
@@ -234,10 +221,10 @@ try {
   await details('config-refresh', ['config-refresh'], '需处理');
   stage('owned_file_and_configuration_refresh');
   writeFileSync(userConfiguration, '{ malformed');
-  await reopenPluginTab(settingsPage, '技能');
+  await reopenPluginTab(page, '技能');
   const retry = panel().getByRole('button', { name: '重试读取技能', exact: true });
   await retry.waitFor();
-  await settingsPage
+  await page
     .getByText(/暂时无法读取 Skills 目录|Skills 目录读取失败/)
     .first()
     .waitFor();
@@ -270,7 +257,7 @@ try {
   );
   stage('global_settings_gets_only', { requests: beforeSelection.length });
   await select('Second Skills Window', 'second-skills-window', 'w2');
-  settingsPage = await skills();
+  await skills();
   await complete(306);
   await details('Refreshed metadata', ['OWNED_FILE_REFRESH_TAIL']);
   assert.equal(
@@ -278,14 +265,14 @@ try {
     0,
   );
   await select('Skills Window', 'skills-window', 'w');
-  settingsPage = await skills();
+  await skills();
   await complete(306);
   await panel()
     .getByRole('button', { name: '查看 Refreshed metadata 详情', exact: true })
     .waitFor();
-  await settingsPage.getByRole('button', { name: '提供商与模型', exact: true }).click();
+  await page.getByRole('tab', { name: '插件', exact: true }).click();
   assert.equal(await panel().count(), 0);
-  settingsPage = await skills();
+  await skills();
   await complete(306);
   stage('user_scope_survives_session_and_workspace_switches');
   physical.push(...(await app!.evaluate(() => (globalThis as FixtureGlobals).skillsPhysical)));
@@ -299,7 +286,7 @@ try {
   await page.context().tracing.stop({ path: join(home!, 'window-trace.zip') });
   await close();
   page = await launch();
-  settingsPage = await skills();
+  await skills();
   await complete(306);
   await panel()
     .getByRole('button', { name: '查看 Refreshed metadata 详情', exact: true })
@@ -362,13 +349,13 @@ try {
   });
 } catch (error) {
   if (app) {
-    if (observedSettings && !observedSettings.isClosed()) {
-      await observedSettings
+    if (observedPage && !observedPage.isClosed()) {
+      await observedPage
         .locator('body')
         .innerText({ timeout: 1000 })
         .then((text) => writeFileSync(join(home!, 'settings-window-failure.txt'), text))
         .catch(() => {});
-      await observedSettings
+      await observedPage
         .screenshot({ path: join(home!, 'settings-window-failure.png'), timeout: 1000 })
         .catch(() => {});
     }

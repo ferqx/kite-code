@@ -12,12 +12,10 @@ import {
   memo,
   type ReactNode,
   type RefObject,
-  useContext,
   useEffect,
   useId,
   useRef,
   useState,
-  useSyncExternalStore,
 } from 'react';
 import { useConversationActivity } from '../../conversation-activity';
 import { ChildAgentIcon } from '../ApprovalHeader';
@@ -271,45 +269,6 @@ export function TurnSummary({
         </Button>
       </CollapsibleTrigger>
     </div>
-  );
-}
-
-export function latestReplyStore() {
-  let current: string | undefined;
-  const listeners = new Set<() => void>();
-  return {
-    get: () => current,
-    set(next: string | undefined) {
-      if (next === current) return;
-      current = next;
-      for (const notify of listeners) notify();
-    },
-    subscribe(notify: () => void) {
-      listeners.add(notify);
-      return () => {
-        listeners.delete(notify);
-      };
-    },
-  };
-}
-
-export const LatestReplyContext = createContext<ReturnType<typeof latestReplyStore> | undefined>(
-  undefined,
-);
-const noReplySubscription = () => () => {};
-
-function MessageMetadata({ replyId, children }: { replyId?: string; children: ReactNode }) {
-  const latestReply = useContext(LatestReplyContext);
-  const defaultVisible = () => !!replyId && replyId === latestReply?.get();
-  const visible = useSyncExternalStore(
-    replyId && latestReply ? latestReply.subscribe : noReplySubscription,
-    defaultVisible,
-    defaultVisible,
-  );
-  return (
-    <footer className="message-meta" data-default-visible={visible || undefined}>
-      {children}
-    </footer>
   );
 }
 
@@ -574,7 +533,7 @@ export const MessageItem = memo(function MessageItem({
   renderAttachments,
   renderActions,
   showMetadata = true,
-  latestReplyCandidate = false,
+  turnDiff,
   turnOutputs,
 }: {
   message: Message;
@@ -594,7 +553,7 @@ export const MessageItem = memo(function MessageItem({
   renderAttachments?: (message: Message) => ReactNode;
   renderActions?: (message: Message) => ReactNode;
   showMetadata?: boolean;
-  latestReplyCandidate?: boolean;
+  turnDiff?: ReactNode;
   turnOutputs?: ReactNode;
 }) {
   const [metadataNow, setMetadataNow] = useState(() => Date.now());
@@ -868,7 +827,10 @@ export const MessageItem = memo(function MessageItem({
       </CodeCopyEligibilityContext.Provider>
       {turnOutputs}
       {hasMetadata && (
-        <MessageMetadata replyId={latestReplyCandidate ? message.id : undefined}>
+        <footer
+          className="message-meta"
+          data-default-visible={(message.role === 'assistant' && message.finalReply) || undefined}
+        >
           {message.role !== 'assistant' && actions}
           {copyText !== undefined && (
             <MessageCopyButton
@@ -888,8 +850,9 @@ export const MessageItem = memo(function MessageItem({
               时间未知
             </span>
           )}
-        </MessageMetadata>
+        </footer>
       )}
+      {turnDiff}
     </article>
   );
 });

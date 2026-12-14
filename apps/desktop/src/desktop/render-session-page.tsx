@@ -20,10 +20,10 @@ import { NativeToast } from '../native-message';
 import { readNativeReasoning } from '../native-model-output';
 import { NativeModelPicker } from '../native-model-picker';
 import { NativeOutputLibrary } from '../native-output-library';
-import type { PluginStoreDestination } from '../native-plugin-storefront';
 import { NativePluginsPage } from '../native-plugins-page';
 import { isProjectlessWorkspace } from '../native-projectless';
 import { renderNativeReasoning } from '../native-reasoning';
+import { NativeTurnDiff, TurnDiffSource } from '../native-turn-diff';
 import { NativeWebSearchActivity } from '../native-web-search-evidence';
 import { VisualSession } from '../visualize/session';
 import type { createPageOptions } from './create-page-options';
@@ -96,7 +96,6 @@ export function renderSessionPage(
     draftOwner,
     noteDraftStates,
     browserNotes,
-    agentBrowserRequest,
     imageDrafts,
     pending,
     removingWorkspace,
@@ -130,13 +129,14 @@ export function renderSessionPage(
     setLibraryView,
     setLibraryOpen,
     marketplaceBrowse,
-    focusMarketplaceSearch,
+    pluginNavigation,
+    pluginBackLink,
+    setPluginBackLink,
     pluginSettingsOrigin,
     setPluginSettingsRoute,
     setSettingsOpen,
     worktreeExitPending,
     toolsOpen,
-    setAgentBrowserOpen,
     setToolsOpen,
     worktreeExitNotice,
     draftCache,
@@ -172,7 +172,6 @@ export function renderSessionPage(
     consumedDraft,
     webLinkRequest,
     setWebLinkRequest,
-    agentBrowserOpen,
   } = desktopState;
   const { report, isCurrentRead, refresh, readDirectory, exitWorktree } = sessionSelection;
   const {
@@ -256,6 +255,7 @@ export function renderSessionPage(
     changeScheduledDetail,
     openLibraryFile,
     tryPluginExample,
+    showConversationPage,
     write,
     stopCurrentRun,
     promptReferenceCache,
@@ -360,9 +360,28 @@ export function renderSessionPage(
     sendContentBlocked,
   } = pageOptions;
 
+  const connectPlugin = (pluginId: string, origin: HTMLElement, insert: () => boolean) => {
+    const { generation, storeId, workspaceId, pluginMcpSessionId } = settingsSnapshot;
+    if (!storeId || settingsOpen) return;
+    pluginSettingsOrigin.current = origin;
+    desktopState.setPluginConnection({
+      pluginId,
+      insert,
+      scope: { generation, storeId, workspaceId, pluginMcpSessionId },
+    });
+    setPluginSettingsRoute({
+      storeId,
+      generation,
+      workspaceId,
+      target: { kind: 'connect', id: pluginId },
+    });
+    setSettingsOpen(true);
+  };
+
   const sessionPage = (
     <SessionPage
       key={directory?.storeId ?? 'connecting'}
+      renderTurnDiff={(turnId, owner) => <NativeTurnDiff turnId={turnId} owner={owner} />}
       writeClipboardText={window.kiteNative?.writeClipboardText}
       onHeaderMouseDown={(clickCount) => {
         if (clickCount === 2)
@@ -930,22 +949,29 @@ export function renderSessionPage(
           />
         ) : undefined
       }
+      pluginBackLink={
+        pluginBackLink && { ...pluginBackLink, onBack: () => pluginNavigation.current?.back() }
+      }
       pluginsPage={
         primaryUtility === 'plugins' ? (
           <NativePluginsPage
             key={JSON.stringify([settingsSnapshot.generation, settingsSnapshot.storeId])}
             bridge={bridge}
             state={settingsSnapshot}
+            selectingSession={
+              workspaceView.selectionHandoff &&
+              !preparing &&
+              !sessionUnavailable &&
+              !directory?.unavailable
+            }
             settingsOpen={settingsOpen}
             registrationRevision={state?.promptReferenceRevision}
             marketplaceBrowse={marketplaceBrowse}
-            focusSearchOnBrowse={focusMarketplaceSearch}
-            onOpenSettings={(target: PluginStoreDestination, origin: HTMLElement) => {
-              const { storeId, generation, workspaceId } = settingsSnapshot;
-              if (!storeId || settingsOpen) return;
-              pluginSettingsOrigin.current = origin;
-              setPluginSettingsRoute({ storeId, generation, workspaceId, target });
-              setSettingsOpen(true);
+            navigation={pluginNavigation}
+            onDetailChange={setPluginBackLink}
+            onReturnToSession={(scope) => {
+              if (scope.sessionId === selected.current && !readLifecycle.current.quitting)
+                showConversationPage();
             }}
             onTryExample={tryPluginExample}
           />
@@ -981,7 +1007,6 @@ export function renderSessionPage(
                 variant="ghost"
                 aria-expanded={toolsOpen}
                 onClick={() => {
-                  setAgentBrowserOpen(false);
                   setToolsOpen(!toolsOpen);
                 }}
               >
@@ -1374,6 +1399,7 @@ export function renderSessionPage(
                     selection.workspaceGit?.count,
                   ]),
                   unavailablePromptReferenceKeys: unavailableDraftReferences,
+                  onConnectPlugin: connectPlugin,
                   promptReferences: (query) =>
                     searchPromptReferences(
                       selection.session.workspaceId,
@@ -1664,12 +1690,7 @@ export function renderSessionPage(
                 });
               },
             }
-          : agentBrowserOpen && selection && !preparing && !utilityView
-            ? {
-                requestId: agentBrowserRequest,
-                createIfMissing: false,
-              }
-            : undefined
+          : undefined
       }
       detailPanel={
         libraryPreview
@@ -1735,19 +1756,41 @@ export function renderSessionPage(
   );
   return {
     sessionPage: (
-      <EditBlockReason.Provider value={editBlockReason}>
-        <VisualSession
-          bridge={bridge}
-          selection={displayedSelection ? state?.selection : undefined}
-          restoring={restoreInteractiveConversation ? pendingReading : undefined}
-          generation={state?.generation ?? generation.current}
-          historyEpoch={state?.historyEpoch ?? 0}
-          facts={toolMessages.entries}
-          messages={messagesById}
-        >
-          {sessionPage}
-        </VisualSession>
-      </EditBlockReason.Provider>
+      <TurnDiffSource
+        value={
+          bridge &&
+          state &&
+          selection &&
+          selection === displayedSelection &&
+          !selection.permissionUnavailable
+            ? {
+                bridge,
+                generation: state.generation,
+                storeId: selection.storeId,
+                sessionId: selection.session.id,
+                entries: fileTargets.entries,
+                pendingRuns: fileTargets.pendingRuns,
+                viewSelection: selection.viewSelection ?? selection.viewGeneration,
+                messages: transcript.messages,
+                loading: !messagePresentation.toolFileReadAvailable,
+              }
+            : undefined
+        }
+      >
+        <EditBlockReason.Provider value={editBlockReason}>
+          <VisualSession
+            bridge={bridge}
+            selection={displayedSelection ? state?.selection : undefined}
+            restoring={restoreInteractiveConversation ? pendingReading : undefined}
+            generation={state?.generation ?? generation.current}
+            historyEpoch={state?.historyEpoch ?? 0}
+            facts={toolMessages.entries}
+            messages={messagesById}
+          >
+            {sessionPage}
+          </VisualSession>
+        </EditBlockReason.Provider>
+      </TurnDiffSource>
     ),
   };
 }

@@ -3,6 +3,9 @@ import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ModelAdapter, ModelEvent } from '@kite-ai/ai';
 import {
+  automaticSkills,
+  childRole,
+  childSkills,
   childSpawnReportChecks,
   createChildSpawnFixture,
 } from '../../e2e/live/model/child-spawn.live';
@@ -94,8 +97,9 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
                       id: 'original-spawn',
                       name: 'spawn_agent',
                       arguments: JSON.stringify({
-                        prompt: 'Read source.txt without modifying business files.',
-                        ...(role === 'worker' ? {} : { preset: role }),
+                        task_name: 'Read fixture source',
+                        message: 'Read source.txt without modifying business files.',
+                        ...(role === 'worker' ? {} : { agent_type: childRole(role) }),
                       }),
                     },
                     { ...finish, reason: 'tool_calls' },
@@ -104,13 +108,8 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
                     {
                       type: 'tool_call',
                       id: `wait-${request.requestId}`,
-                      name: 'wait_agent_events',
-                      arguments: JSON.stringify({
-                        after_seq: last.toolCallId?.startsWith('wait-')
-                          ? JSON.parse(last.content).next_seq
-                          : '0',
-                        wait_ms: 10000,
-                      }),
+                      name: 'wait_agent',
+                      arguments: JSON.stringify({ timeout_ms: 5000 }),
                     },
                     { ...finish, reason: 'tool_calls' },
                   ];
@@ -129,6 +128,7 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
           await f.runtime.waitForCommand('work', { timeoutMs: 10000 });
           const directory = await f.directory();
           const child = directory.executions.filter((row) => row.childSessionId);
+          expect((await f.store.getCommand('work'))?.status).toBe('applied');
           expect(child).toHaveLength(1);
           expect(child[0]!.status).toBe('succeeded');
           const parent = f.bindings.find((binding) => binding.actor === 'root')!;
@@ -138,12 +138,12 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
           expect(parent.toolIds).toContain('browser.execute');
           expect(parentSnapshot.skillSelection).toEqual({
             requested: null,
-            resolvedIds: ['computer-use'],
+            resolvedIds: automaticSkills,
           });
-          expect(childSnapshot.roleId).toBe(role);
+          expect(childSnapshot.roleId).toBe(childRole(role));
           expect(childSnapshot.skillSelection).toEqual({
             requested: null,
-            resolvedIds: role === 'worker' ? ['computer-use'] : [],
+            resolvedIds: childSkills(role),
           });
           expect(childBinding.toolIds.includes('browser.execute')).toBe(role === 'worker');
           expect(
@@ -161,7 +161,7 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
             ),
           ).toBe(true);
           expect(f.browserRequests).toEqual([]);
-          expect(f.bindings.every((binding) => binding.checkerTimeout === 10000)).toBe(true);
+          expect(f.bindings.every((binding) => binding.checkerTimeout === 8000)).toBe(true);
         } finally {
           await f?.close();
           rmSync(root, { recursive: true, force: true });

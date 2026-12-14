@@ -65,21 +65,17 @@ const selected: Record<string, Json> = selectedModel
 const businessPreset = selectedModel
   ? parseModelPreset({ reasoningEffort: selectedEffort ?? 'medium' })
   : parseModelPreset(selected.options);
-// The signed-in Codex channel does not accept an output-token limit.
-const outputLimit =
-  selected.provider === 'codex'
-    ? {}
-    : { maxOutputTokens: Math.min(businessPreset.maxOutputTokens ?? 256, 256) };
+const { maxOutputTokens: _businessOutputTokens, ...reviewPreset } = businessPreset;
 const variants = [
   {
     id: 'controlled-prior-settings',
-    preset: { ...businessPreset, ...outputLimit },
+    preset: { ...reviewPreset },
     budgetMs: 10000,
     prior: true,
   },
   {
     id: 'new-default-settings',
-    preset: { ...businessPreset, ...outputLimit, reasoningEffort: 'low' as const },
+    preset: { ...reviewPreset, reasoningEffort: 'low' as const },
     budgetMs: 5000,
     prior: false,
   },

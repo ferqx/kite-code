@@ -123,8 +123,6 @@ test('the installed React refresh runtime preserves the real Pane while acceptin
           initialHint: page,
           scope: { storeId: 'store', sessionId: 'session', generation: 1, viewSelection: 1 },
           onTitleChange() {},
-          annotate: (_state, showing) =>
-            createElement('p', { 'data-notes-showing': showing }, 'Original notes'),
         }),
       );
       await Bun.sleep(25);
@@ -132,8 +130,7 @@ test('the installed React refresh runtime preserves the real Pane while acceptin
     const input = host.querySelector<HTMLInputElement>('.native-browser-address')!;
     const pane = host.querySelector('.native-browser-page');
     const viewport = host.querySelector('.native-browser-viewport');
-    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="指向注释"]')!.click());
-    expect(host.querySelector('[data-notes-showing="true"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="指向注释"], [aria-label="浏览器控制"]')).toBeNull();
     await act(() => {
       input.focus();
       Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!.call(
@@ -170,7 +167,7 @@ test('the installed React refresh runtime preserves the real Pane while acceptin
     expect(input.value).toBe('https://example.test/unsent-draft');
     expect(document.activeElement).toBe(input);
     expect([input.selectionStart, input.selectionEnd]).toEqual([8, 15]);
-    expect(host.querySelector('[data-notes-showing="true"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="指向注释"], [aria-label="浏览器控制"]')).toBeNull();
     expect(
       requests.filter((request) =>
         ['navigate', 'reload', 'close', 'grant'].includes(request.action),
@@ -185,7 +182,7 @@ test('the installed React refresh runtime preserves the real Pane while acceptin
 });
 
 for (const boundary of ['scope', 'page', 'host', 'document'] as const) {
-  test(`a real ${boundary} replacement retires the previous editor and notes instead of retaining HMR state`, async () => {
+  test(`a real ${boundary} replacement retires the previous editor instead of retaining HMR state`, async () => {
     const dom = new JSDOM('<!doctype html><div id="root"></div>', {
       url: 'http://localhost/',
       pretendToBeVisual: true,
@@ -252,15 +249,12 @@ for (const boundary of ['scope', 'page', 'host', 'document'] as const) {
               initialHint: state,
               scope,
               onTitleChange() {},
-              annotate: (_page, showing) =>
-                createElement('p', { 'data-notes-showing': showing }, 'Notes'),
             }),
           );
           await Bun.sleep(25);
         });
       await render();
       const originalInput = host.querySelector<HTMLInputElement>('.native-browser-address')!;
-      await act(() => host.querySelector<HTMLButtonElement>('[aria-label="指向注释"]')!.click());
       await act(() => {
         originalInput.focus();
         Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!.call(
@@ -270,7 +264,7 @@ for (const boundary of ['scope', 'page', 'host', 'document'] as const) {
         originalInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
       });
       expect(originalInput.value).toBe('https://example.test/retired-draft');
-      expect(host.querySelector('[data-notes-showing="true"]')).not.toBeNull();
+      expect(host.querySelector('[aria-label="指向注释"], [aria-label="浏览器控制"]')).toBeNull();
       if (boundary === 'scope') scope.generation++;
       if (boundary === 'page')
         state = {
@@ -300,7 +294,7 @@ for (const boundary of ['scope', 'page', 'host', 'document'] as const) {
       const input = host.querySelector<HTMLInputElement>('.native-browser-address')!;
       expect(input.value).toBe(state.url);
       expect(document.activeElement).not.toBe(input);
-      expect(host.querySelector('[data-notes-showing="true"]')).toBeNull();
+      expect(host.querySelector('[aria-label="指向注释"], [aria-label="浏览器控制"]')).toBeNull();
       if (boundary === 'document') expect(input).not.toBe(originalInput);
       else expect(input).toBe(originalInput);
     } finally {

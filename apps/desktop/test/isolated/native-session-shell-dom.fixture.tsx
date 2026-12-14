@@ -53,6 +53,25 @@ export function fixture(
     content: '',
   };
   control.bridge.request = async (input) => {
+    if (input.method === 'settings.plugins.list') {
+      control.requests.push(input);
+      return { kind: 'settings.plugins.list', plugins: [] };
+    }
+    if (input.method === 'settings.userMcp.read') {
+      control.requests.push(input);
+      return {
+        kind: 'settings.userMcp',
+        observationId: 1,
+        storeId: 'store',
+        canWrite: true,
+        errors: [],
+        sources: [],
+      };
+    }
+    if (input.method === 'settings.userMcp.close') {
+      control.requests.push(input);
+      return null;
+    }
     if (
       (input.method === 'draft.read' || input.method === 'draft.write') &&
       input.sessionId === 'new-conversation'

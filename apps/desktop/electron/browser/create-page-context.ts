@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { type IpcMain, session, type WebContentsView } from 'electron';
 import {
+  browserInputBlocked,
   type NativeBrowserState,
   nativeBrowserEventChannel,
 } from '../../src/native-browser-bridge';
@@ -88,10 +89,7 @@ export function createPageContext(options: {
       matchesSelection(selected, scope)
     );
   };
-  const inputBlocked = (id: string) => {
-    const phase = automation?.state(id)?.phase;
-    return phase !== undefined && !['human', 'armed'].includes(phase);
-  };
+  const inputBlocked = (id: string) => browserInputBlocked(automation?.state(id)?.phase);
   const popupContext = (tab: BrowserTab) =>
     !disposed &&
     tabs.get(tab.state.id) === tab &&
@@ -207,6 +205,19 @@ export function createPageContext(options: {
       /^(?:data:|blob:|about:blank$)/i.test(details.url);
     complete({ cancel: !allowed });
   });
+  // State lookups and late layout replies may outlive the selected session.
+  // Preview pixels never travel on this shared state channel.
+  const rendererState = (tab: BrowserTab): NativeBrowserState => {
+    const state = tab.state;
+    if (!tab.scope || (!state.siteIconPixels && !state.control?.task)) return state;
+    const selected = (options.grantScope ?? options.selectedScope)?.();
+    if (selected?.storeId === tab.scope.storeId && selected.sessionId === tab.scope.sessionId)
+      return state;
+    const { siteIconPixels: _icon, control, ...rest } = state;
+    if (!control) return rest;
+    const { task: _task, ...publicControl } = control;
+    return { ...rest, control: publicControl };
+  };
   const publish = (tab: BrowserTab) => {
     if (
       disposed ||
@@ -223,12 +234,11 @@ export function createPageContext(options: {
       (tab.popupAllowance && tab.popupAllowance.token !== token)
     )
       revokePopup(tab);
+    const control = tab.scope && automation?.state(tab.state.id);
     tab.state = {
       ...tab.state,
       pageToken: token,
-      ...(tab.scope && automation?.state(tab.state.id)
-        ? { control: automation.state(tab.state.id) }
-        : {}),
+      ...(control ? { control } : {}),
       canGoBack: tab.view.webContents.navigationHistory.canGoBack(),
       canGoForward: tab.view.webContents.navigationHistory.canGoForward(),
     };
@@ -243,7 +253,7 @@ export function createPageContext(options: {
     tab.notification = setTimeout(() => {
       tab.notification = undefined;
       if (!disposed && tabs.get(tab.state.id) === tab && !window.isDestroyed())
-        owner.send(nativeBrowserEventChannel, tab.state);
+        owner.send(nativeBrowserEventChannel, rendererState(tab));
     }, 16);
   };
   const cancelPaint = (tab: BrowserTab) => {
@@ -253,14 +263,24 @@ export function createPageContext(options: {
     job?.stopFrame?.();
     job?.restoreThrottling?.();
   };
-  const withdraw = (tab: BrowserTab) => {
+  const withdraw = (tab: BrowserTab, source: 'owner' | 'layout' = 'owner') => {
     cancelPaint(tab);
     cancelMenu(tab.state.id);
     if (tab.popupAllowance || tab.popupWindow) {
       revokePopup(tab);
       publish(tab);
     }
-    tab.sizeEpoch++;
+    // A new renderer measurement may repeat a null layout for an already
+    // hidden tab. No viewport changed. Owner/scope retirements, and any
+    // transition from a real binding, still invalidate the capture proof.
+    if (
+      source === 'owner' ||
+      tab.presentation ||
+      tab.resume ||
+      tab.nativeProjection ||
+      tab.view.getVisible()
+    )
+      tab.sizeEpoch++;
     delete tab.presentation;
     delete tab.nativeProjection;
     delete tab.resume;
@@ -321,7 +341,7 @@ export function createPageContext(options: {
     // never grant a live display or revive the old observation/capture basis.
     for (const tab of tabs.values()) {
       publish(tab);
-      if (!owner.isDestroyed()) owner.send(nativeBrowserEventChannel, tab.state);
+      if (!owner.isDestroyed()) owner.send(nativeBrowserEventChannel, rendererState(tab));
     }
   };
   const hide = () => {
@@ -365,6 +385,7 @@ export function createPageContext(options: {
       ...tab.state,
       url,
       title: new URL(url).hostname,
+      siteIconPixels: undefined,
       loading: true,
       error: undefined,
       failure: undefined,
@@ -454,6 +475,7 @@ export function createPageContext(options: {
     resetPopup,
     cancelPaint,
     publish,
+    rendererState,
     menuInput,
     inputShield,
     inputBlocked,

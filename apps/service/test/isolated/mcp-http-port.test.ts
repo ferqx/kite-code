@@ -14,8 +14,8 @@ import {
 } from '@kite-ai/agent/mcp';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createFixedModel } from '@kite-ai/ai';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { createMcpHttpTransportPort } from '../../src/mcp-http-port';
+import { Client } from '@modelcontextprotocol/client';
+import { createMcpHttpTransportPort, openAppCatalogueTransport } from '../../src/mcp-http-port';
 
 async function until(read: () => boolean | Promise<boolean>) {
   const deadline = Date.now() + 5000;
@@ -24,7 +24,7 @@ async function until(read: () => boolean | Promise<boolean>) {
     await Bun.sleep(5);
   }
 }
-async function network() {
+async function network(challenge = 'Bearer') {
   const sockets = new Set<Socket>(),
     headers: { host?: string; authorization?: string }[] = [];
   let requestCount = 0,
@@ -66,7 +66,7 @@ async function network() {
     else {
       calls++;
       if (mode === 'oauth' && req.headers.authorization !== 'Bearer owned-test-oauth-token') {
-        res.writeHead(401, { 'www-authenticate': 'Bearer' }).end();
+        res.writeHead(401, { 'www-authenticate': challenge }).end();
         return;
       }
       if (mode === 'wait') await new Promise<void>((resolve) => (release = resolve));
@@ -123,6 +123,100 @@ function binding(url: string, executionId = 'actual-job') {
       .configDigest,
   };
 }
+
+test('paired app tool discovery rejects execution, task and resource requests before credentials or network', async () => {
+  const n = await network();
+  const controller = new AbortController();
+  let secrets = 0;
+  const transport = await openAppCatalogueTransport(
+    {
+      server: {
+        id: `mcp-${'a'.repeat(64)}`,
+        url: n.url,
+        managementCredential: async () => {
+          secrets++;
+          return 'fixture-only';
+        },
+      },
+      allowLoopbackForTests: true,
+      resolveAddresses: async () => [{ address: '127.0.0.1', family: 4 }],
+      admit: async () => {},
+    },
+    {
+      originalStoreId: 'store',
+      pluginId: `plugin-${'b'.repeat(64)}`,
+      installation: 'c'.repeat(64),
+    },
+    controller.signal,
+  );
+  try {
+    await transport.transport.start();
+    for (const method of [
+      'tools/call',
+      'tasks/get',
+      'tasks/cancel',
+      'skills/list',
+      'resources/read',
+      'prompts/get',
+    ]) {
+      await expect(
+        transport.transport.send({ id: 1, jsonrpc: '2.0', method, params: {} }),
+      ).rejects.toThrow('mcp_settings_method_denied');
+    }
+    expect(n.requestCount).toBe(0);
+    expect(secrets).toBe(0);
+    await transport.transport.send({ id: 2, jsonrpc: '2.0', method: 'tools/list', params: {} });
+    expect(n.rpcCount).toBe(1);
+    expect(n.headers[0]?.authorization).toBe('Bearer fixture-only');
+    expect(secrets).toBe(1);
+  } finally {
+    controller.abort();
+    try {
+      expect((await transport.stop()).status).toBe('stopped');
+    } finally {
+      await n.close();
+    }
+  }
+});
+
+test('v2 extracts only Bearer challenge metadata and scopes without replaying a denied call', async () => {
+  const metadata = 'https://auth.example.test/resource';
+  for (const scheme of ['bEaReR', 'DPoP']) {
+    const n = await network(`${scheme} resource_metadata="${metadata}", scope="read write"`);
+    n.mode = 'oauth';
+    const observed: unknown[] = [];
+    const port = createMcpHttpTransportPort({
+      servers: [
+        {
+          id: 'local',
+          url: n.url,
+          onUnauthorized(_binding, { resourceMetadataUrl, scopes }) {
+            observed.push({ resourceMetadataUrl, scopes });
+          },
+        },
+      ],
+      allowLoopbackForTests: true,
+      admit: async () => {},
+      assertFresh() {},
+      resolveAddresses: async () => [{ address: '127.0.0.1', family: 4 }],
+    });
+    const owned = await port.open(binding(n.url), { signal: new AbortController().signal });
+    try {
+      const client = new Client({ name: 'test', version: '1' });
+      await client.connect(owned.transport);
+      await expect(client.callTool({ name: 'effect' })).rejects.toThrow();
+      expect(n.calls).toBe(1);
+      expect(observed).toEqual([
+        scheme === 'DPoP'
+          ? { resourceMetadataUrl: undefined, scopes: undefined }
+          : { resourceMetadataUrl: metadata, scopes: ['read', 'write'] },
+      ]);
+    } finally {
+      await owned.stop();
+      await n.close();
+    }
+  }
+});
 
 test('a new owned OAuth revision binds before the next admitted call without replaying the 401', async () => {
   const n = await network();

@@ -4,6 +4,8 @@ Shell交付的原子终态、私有索引、collector恢复与Fork只读来源�
 
 当前未投产版本按用户确认统一为 Store `formatMajor=1`、内部自动审核回执 `version=1`，公开 API 保持 `/v1`。当前 reviewed schema 与新版审批完整合同保持；既有 Tool／Job、Native 私库和备份清单版本不属于本次重编号。Profile 的 `schemaChecksum` 在打开 SQLite 前区分历史同编号旧结构，实际数据库仍完整核 schema/checksum。`0001-baseline` 保持原字节；新增的受支持迁移及只读／写入准入见下节。
 
+[命令读取](sqlite/operations/commands.ts)在 `waitForCommand` 等待尚未启动的根会话扩展操作时核对未知效果。即使原 owner 仍在监督其他工作，受阻操作也返回 `recovery_required`。普通读取保留原 accepted 事实，取消中的命令、已启动执行和有独立证明的输出收集不走该分支。
+
 ## 桌面会话读队列
 
 配套桌面的 Runtime 在 Service 启动时初始化主会话与子会话的只读 WAL 连接。两个连接各有 SQLite Worker 和队列。会话状态、历史页和变更按已核实的 Session 层级分流。窗口请求按有无子派发选择队列，所属层级、父子关系、派发、消息水位和上下文选择由窗口事务核实。窗口成功后，有界路由缓存保留当前 Store 内不可变的 Session 层级，游标读可直接进入对应只读 Worker。未识别的 Session 由原 Store 核对，实际读取仍验证原会话和水位。带父会话和准确执行 ID 的子详情来源查询进入子会话队列。窗口事务批量取得可用于公开正文投影的输入解释来源，Runtime 仍核对原命令摘要、会话与 Store 身份以及回执。SQLite 写入、归档登记和执行受理使用配套 Service 的原 Store。两条只读队列在 Service 退出时排空并关闭。 [读队列](../sqlite.ts) · [窗口事务](sqlite/operations.ts)
@@ -13,6 +15,8 @@ Shell交付的原子终态、私有索引、collector恢复与Fork只读来源�
 主、子模型历史准备各有一条按需创建的只读队列，沿同一可信会话层级路由，统计和已提交事件各自使用独立读连接。事件重放、水位检查和子会话状态读取可随客户端断线或宿主关停取消。已投递的任务保留队列槽位至回执或确认退出，关停确认来自读连接实际关闭。 [事件读宿主](../../../../apps/service/src/desktop-event-host.ts) · [读队列隔离回归](../../test/isolated/storage/message-changes.test.ts)
 
 Host 发送队列分别为普通和控制任务保留 128／32 条等待容量及 14／16 MiB。已投递队列保留普通 224 条／14 MiB 与总量 256 条／16 MiB。每次只准入可投递的请求，等待的参数固定，投递前复核 owner 或 lease。窗口与增量取消会移除 Host 侧等待，已投递的读取收到取消后跳过未开始的 SQL。正在运行的事务正常结束，其回执释放队列槽位。计时分别报告 Host 等待、投递至回执以及 Worker 查询时间。 [线程退出回归](../../test/isolated/storage/worker-exit.test.ts) · [消息游标回归](../../test/isolated/storage/message-changes.test.ts)
+
+会话窗口（含延迟回执）与会话状态在同一次读取中从可用的原 Run 配置[提取 MCP 显示信息](sqlite/mcp-display.ts)。只给匹配的工具执行附加服务名、工具名与可选应用标识。轻量状态沿用首尾 Run 配置的读取范围。投影不回写执行、修改授权材料或查询远端。
 
 ## 当前会话执行根
 

@@ -11,10 +11,10 @@ import {
 } from '@kite-ai/agent/mcp';
 import {
   exchangeAuthorization,
+  type FetchLike,
   refreshAuthorization,
   startAuthorization,
-} from '@modelcontextprotocol/sdk/client/auth.js';
-import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
+} from '@modelcontextprotocol/client';
 
 const scope = { namespace: 'mcp.oauth' as const, ownerDigest: 'a'.repeat(64) };
 const metadata = {
@@ -150,6 +150,13 @@ const unusableAccessTokens = [
   { label: 'wide Unicode', access_token: 'owned-😀', token_type: 'Bearer' },
   { label: 'embedded whitespace', access_token: 'owned invalid', token_type: 'Bearer' },
   { label: 'invalid padding', access_token: 'owned=invalid', token_type: 'Bearer' },
+  { label: 'empty opaque segment', access_token: 'user::secret', token_type: 'Bearer' },
+  { label: 'incomplete opaque value', access_token: 'user:grant', token_type: 'Bearer' },
+  { label: 'extra opaque segment', access_token: 'user:g:s:x', token_type: 'Bearer' },
+  { label: 'opaque whitespace', access_token: 'user:g:s o', token_type: 'Bearer' },
+  { label: 'opaque line break', access_token: 'user:g:s\r\nX:body', token_type: 'Bearer' },
+  { label: 'opaque non-ASCII', access_token: 'user:g:é', token_type: 'Bearer' },
+  { label: 'overlong opaque value', access_token: `u:g:${'x'.repeat(7997)}`, token_type: 'Bearer' },
 ];
 for (const invalid of unusableAccessTokens)
   test(`unusable OAuth ${invalid.label} refuses save and cold material without changing original bytes`, async () => {
@@ -206,6 +213,24 @@ for (const invalid of unusableAccessTokens)
       f.provider.cancel();
     }
   });
+
+test('colon-delimited OAuth access tokens survive cold reads and rotation without changing their bytes', async () => {
+  const f = fixture();
+  const cold = createMcpOAuthProvider(f.options);
+  try {
+    const first = 'test-user_1:grant-id:secret_1';
+    await f.provider.saveTokens({ token_type: 'bearer', access_token: first });
+    const revision = (await f.provider.getTokenState()).tokenRevision!;
+    expect(await cold.readAccessToken(revision)).toBe(first);
+    const rotated = `u:g:${'x'.repeat(7996)}`;
+    await cold.saveTokens({ token_type: 'Bearer', access_token: rotated });
+    expect(await f.provider.readAccessToken(revision)).toBeNull();
+    expect((await f.provider.tokens())?.access_token === rotated).toBeTrue();
+  } finally {
+    cold.cancel();
+    f.provider.cancel();
+  }
+});
 
 test('Bearer 8000-character boundary preserves SDK refresh material and reaches the actual Broker header consumer', async () => {
   const f = fixture();

@@ -1,3 +1,5 @@
+import { executionArtifactId } from './extensions/artifact-id';
+
 /** Explicit Workspace file capabilities; importing this entry does not open files. */
 
 export {
@@ -58,3 +60,13 @@ export {
   type SessionOutput,
   withSessionOutputHistory,
 } from './tools/session-outputs';
+
+export function filePreimageId(storeId: string, sessionId: string, executionId: string) {
+  return executionArtifactId(
+    storeId,
+    sessionId,
+    executionId,
+    'builtin.files',
+    'files.checkpoint.preimage',
+  );
+}

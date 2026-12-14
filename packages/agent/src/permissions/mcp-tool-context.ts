@@ -1,10 +1,14 @@
 import type { Json } from '../storage/types';
 
+const hintKeys = ['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint'] as const;
+type Hints = Partial<Record<(typeof hintKeys)[number], boolean>>;
+
 /** Selected remote declarations, never a registration, policy, grant or instruction. */
 export interface UntrustedMcpTool {
   readonly source: 'mcp_tool_metadata';
   readonly trustedAsAuthority: false;
   readonly name: string;
+  readonly annotations?: Readonly<Hints>;
   readonly description: {
     readonly text: string;
     readonly status: 'complete' | 'truncated' | 'absent';
@@ -68,7 +72,18 @@ function validStructure(schema: unknown): boolean {
 export function validUntrustedMcpTool(value: unknown): value is UntrustedMcpTool {
   if (
     !record(value) ||
-    !keys(value, ['source', 'trustedAsAuthority', 'name', 'description', 'inputSchema']) ||
+    !keys(value, [
+      'source',
+      'trustedAsAuthority',
+      'name',
+      'description',
+      'inputSchema',
+      'annotations',
+    ]) ||
+    (value.annotations !== undefined &&
+      (!record(value.annotations) ||
+        !keys(value.annotations, hintKeys) ||
+        !Object.values(value.annotations).every((hint) => typeof hint === 'boolean'))) ||
     value.source !== 'mcp_tool_metadata' ||
     value.trustedAsAuthority !== false ||
     typeof value.name !== 'string' ||
@@ -96,6 +111,7 @@ export function createUntrustedMcpTool(input: {
   name: string;
   description?: string;
   inputSchema: unknown;
+  annotations?: unknown;
 }): UntrustedMcpTool {
   let nodes = 0;
   function project(value: unknown, depth: number): Json {
@@ -148,7 +164,15 @@ export function createUntrustedMcpTool(input: {
     }
     return value;
   }
+  const annotations: Hints = {};
+  if (record(input.annotations)) {
+    for (const key of hintKeys) {
+      const hint = input.annotations[key];
+      if (typeof hint === 'boolean') annotations[key] = hint;
+    }
+  }
   return freeze({
+    ...(Object.keys(annotations).length ? { annotations } : {}),
     source: 'mcp_tool_metadata',
     trustedAsAuthority: false,
     name: input.name,

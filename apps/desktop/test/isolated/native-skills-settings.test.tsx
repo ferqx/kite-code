@@ -12,6 +12,7 @@ import type {
 import { prepareDesktopDom } from '../native-page-dom.fixture';
 
 type GlobalView = {
+  onTry?(draft: string): void;
   storeId?: string;
   canRead?: boolean;
   generation?: number;
@@ -64,9 +65,12 @@ async function fixture(
     editorControl: RefObject<{ close: () => void } | null>,
   ) => Promise<void>,
 ) {
-  const dom = new JSDOM('<!doctype html><main id="root"></main><div id="panel"></div>', {
-    pretendToBeVisual: true,
-  });
+  const dom = new JSDOM(
+    '<!doctype html><input id="search" type="search" aria-label="搜索技能"><main id="root"></main><div id="panel"></div>',
+    {
+      pretendToBeVisual: true,
+    },
+  );
   const restoreLayout = prepareDesktopDom(dom);
   Object.assign(dom.window.HTMLElement.prototype, { attachEvent() {}, detachEvent() {} });
   const prior = new Map<string, PropertyDescriptor | undefined>();
@@ -85,6 +89,7 @@ async function fixture(
   const host = dom.window.document.getElementById('root')!,
     panelHost = dom.window.document.getElementById('panel')!,
     root = createRoot(host);
+  const listFocus = { current: dom.window.document.getElementById('search') };
   const editorControl: RefObject<{ close: () => void } | null> = { current: null };
   try {
     await run(
@@ -94,6 +99,10 @@ async function fixture(
         await act(async () =>
           root.render(
             <NativeSkillsSettings
+              surface="catalogue"
+              onTry={view.onTry}
+              marketplaces={[]}
+              listFocus={listFocus}
               bridge={bridge}
               generation={view.generation ?? 1}
               storeId={view.storeId ?? 'store'}
@@ -130,12 +139,30 @@ const bridgeOf = (request: (request: NativeSkillsRequest) => Promise<NativeSkill
     },
     watch: () => () => undefined,
   }) as NativeBridge;
-const refresh = async (host: HTMLElement) =>
-  act(async () =>
-    [...host.querySelectorAll('button')]
-      .find((value) => value.textContent === '刷新 Skills 目录')!
-      .click(),
-  );
+const refresh = async (bridge: NativeBridge) => {
+  const { notifyNativeSkillMutation } = await import('../../src/native-skill-mutations');
+  await act(async () => notifyNativeSkillMutation(bridge, { generation: 1, storeId: 'store' }));
+};
+
+test('skill trial preserves the selected id and detail actions stay outside the reading area', async () => {
+  await fixture(async (host, _root, render, panel) => {
+    const drafts: string[] = [];
+    await render(
+      bridgeOf(async (request) =>
+        request.method === 'settings.skills.open' ? result(request, entries.slice(0, 1)) : null,
+      ),
+      { onTry: (draft) => drafts.push(draft) },
+    );
+    await openDetail(host, 'Skill 0');
+    const viewport = panel.querySelector('.skill-reading-viewport')!;
+    expect(viewport.querySelector('.skill-document')).toBeTruthy();
+    expect(viewport.contains(button(panel, '启用 Skill 0'))).toBe(false);
+    expect(button(panel, '启用 Skill 0').getAttribute('aria-checked')).toBe('true');
+    await act(async () => button(panel, '立即试用').click());
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0]).toContain('（skill-000）');
+  });
+});
 
 const openDetail = async (host: HTMLElement, name: string) =>
   act(async () =>
@@ -254,7 +281,7 @@ test('only an installed Skill can be uninstalled, and the directory refreshes af
     await act(async () => finishUninstall());
     expect(refreshes).toBe(3);
     expect(host.textContent).not.toContain('Example');
-    expect(panel.querySelector('aside')?.getAttribute('aria-label')).toBe('computer-use 详情');
+    expect(panel.querySelector('article')?.getAttribute('aria-label')).toBe('computer-use 详情');
 
     installed = true;
     await act(async () => notifyNativeSkillMutation(bridge, { generation: 1, storeId: 'store' }));
@@ -262,8 +289,8 @@ test('only an installed Skill can be uninstalled, and the directory refreshes af
     await act(async () => button(panel, '卸载').click());
     await act(async () => button(dialog()!, '确认卸载').click());
     await act(async () => finishUninstall());
-    expect(panel.querySelector('aside')).toBeNull();
-    expect(host.ownerDocument.activeElement).toBe(button(host, '刷新 Skills 目录'));
+    expect(panel.querySelector('article')).toBeNull();
+    expect(host.ownerDocument.activeElement).toBe(host.ownerDocument.getElementById('search'));
     expect(host.textContent).not.toContain('Example');
   }));
 
@@ -322,7 +349,7 @@ test('uninstall completion refreshes only the matching remounted Skills reader',
       const dialog = host.ownerDocument.querySelector<HTMLElement>('[role="alertdialog"]')!;
       await act(async () => button(dialog, '确认卸载').click());
       expect(mutations).toBe(1);
-      // Settings-category navigation destroys the page, without cancelling the Main mutation.
+      // Leaving the directory unmounts the reader without cancelling the Main mutation.
       await act(async () => root.render(null));
       storeId = replacement === 'store' ? 'other-store' : 'store';
       const nextBridge = replacement === 'bridge' ? { ...bridge } : bridge;
@@ -334,7 +361,7 @@ test('uninstall completion refreshes only the matching remounted Skills reader',
           canRead: replacement !== 'unavailable',
         });
       const before = reads;
-      const focus = replacement === 'same' ? button(host, '刷新 Skills 目录') : null;
+      const focus = replacement === 'same' ? host.ownerDocument.getElementById('search') : null;
       await act(async () => focus?.focus());
       const previousErrors = errors.length;
       await act(async () => finish());
@@ -397,7 +424,7 @@ test('Skills with empty or missing descriptions use the same fallback in the lis
       const expected = row.description?.trim() || '无描述';
       expect(button(host, `查看 ${row.name} 详情`).textContent).toContain(expected);
       await openDetail(host, row.name!);
-      expect(panel.querySelector('.skill-detail-description')?.textContent).toBe(expected);
+      expect(panel.querySelector('.plugin-entry-summary')?.textContent).toBe(expected);
     }
   }));
 
@@ -473,7 +500,7 @@ test('Skill details prioritize versioned Markdown, identify the builtin, and ret
     expect(panelHost.querySelector('.skill-document h1')?.textContent).toBe('computer-use');
     const document = panelHost.querySelector('.skill-document');
     rows[0] = { ...rows[0]!, state: 'available', reason: null, missingCapabilities: [] };
-    await refresh(host);
+    await refresh(bridge);
     expect(host.querySelector('.provider-badge')).toBeNull();
     expect(panelHost.querySelector('.provider-badge')).toBeNull();
     expect(panelHost.textContent).not.toContain('所需功能');
@@ -492,7 +519,7 @@ test('Skill details prioritize versioned Markdown, identify the builtin, and ret
   }));
 
 test('Skills DOM publishes all fixed-revision pages with useful details and no internal identifiers', async () =>
-  fixture(async (host, _root, render, panelHost) => {
+  fixture(async (host, _root, render, panelHost, editorControl) => {
     const rows = structuredClone(entries);
     rows[299]!.source = undefined;
     rows[300]!.source = { scope: 'user', origin: '.kite-code' };
@@ -533,11 +560,18 @@ test('Skills DOM publishes all fixed-revision pages with useful details and no i
       expect(host.textContent).not.toContain(hidden);
     expect(host.querySelectorAll('li')).toHaveLength(303);
     expect(host.textContent).toContain('摘要 302 保留全文\n尾部🙂');
-    expect(host.textContent).toContain('来源：个人 · .agents');
-    expect(host.textContent).toContain('来源：个人 · .kite-code');
-    expect(host.textContent).toContain('来源：个人 · Profile Skills');
-    expect(host.textContent).toContain('未提供来源信息');
-    expect(host.textContent).toContain('来源：未记录');
+    expect(host.textContent).toContain('个人技能');
+    for (const [name, source] of [
+      ['Skill 0', '个人 · .agents'],
+      ['Skill 299', '未记录'],
+      ['Skill 300', '个人 · .kite-code'],
+      ['skill-301', '未提供来源信息'],
+      ['Skill 302', '个人 · Profile Skills'],
+    ] as const) {
+      await openDetail(host, name);
+      expect(panelHost.textContent).toContain(`来源：${source}`);
+    }
+    await act(async () => editorControl.current!.close());
     expect(host.querySelectorAll('summary')).toHaveLength(0);
     expect(host.querySelectorAll('input, textarea, select')).toHaveLength(0);
     expect(host.querySelector('[aria-label="查看 skill-301 详情"]')?.textContent).toContain(
@@ -551,7 +585,7 @@ test('Skills DOM publishes all fixed-revision pages with useful details and no i
     expect(panelHost.textContent).toBe('');
     expect(host.textContent).not.toContain('缺少能力：files.write');
     await openDetail(host, 'Skill 302');
-    expect(panelHost.querySelector('aside')?.getAttribute('aria-label')).toBe('Skill 302 详情');
+    expect(panelHost.querySelector('article')?.getAttribute('aria-label')).toBe('Skill 302 详情');
     expect(panelHost.textContent).toContain('摘要 302 保留全文\n尾部🙂');
     expect(panelHost.textContent).not.toContain('所需功能');
     expect(panelHost.textContent).not.toContain('files.read');
@@ -612,11 +646,11 @@ test('same scope refresh failure retains the complete directory and detail witho
     await render(bridge);
     expect(host.querySelectorAll('li')).toHaveLength(1);
     await openDetail(host, 'Skill 0');
-    await refresh(host);
+    await refresh(bridge);
     expect(host.textContent).toContain('保留上次完整目录，尚未确认最新状态');
     expect(host.querySelector('li button')?.textContent).toContain('Skill 0');
-    expect(panelHost.textContent).toContain('详情尚未确认最新状态：skill_catalogue_changed');
-    expect(panelHost.querySelector('h3')?.textContent).toBe('Skill 0');
+    expect(panelHost.textContent).toContain('暂时无法更新技能，保留上次读取的内容。');
+    expect(panelHost.querySelector('h2')?.textContent).toBe('Skill 0');
     expect(host.textContent).not.toContain('摘要 1 保留全文');
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('skill_catalogue_changed');
   }));
@@ -647,12 +681,12 @@ test('refresh retries a failed document at the same revision and does not reread
     await render(bridge);
     await openDetail(host, 'Skill 0');
     expect(panelHost.textContent).toContain('暂时无法读取技能正文');
-    await refresh(host);
+    await act(async () => button(panelHost, '重试读取正文').click());
     expect(panelHost.querySelector('.skill-document h1')?.textContent).toBe('完整正文');
     expect(reads).toBe(2);
     const document = panelHost.querySelector<HTMLElement>('.skill-document')!;
     document.scrollTop = 120;
-    await refresh(host);
+    await refresh(bridge);
     expect(panelHost.querySelector('.skill-document')).toBe(document);
     expect(document.scrollTop).toBe(120);
     expect(reads).toBe(2);
@@ -674,17 +708,17 @@ test('malformed user configuration retains the complete directory and selected d
     });
     await render(bridge);
     await openDetail(host, 'Skill 0');
-    await refresh(host);
+    await refresh(bridge);
     expect(host.querySelectorAll('li')).toHaveLength(1);
     expect(host.textContent).toContain('保留上次完整目录，尚未确认最新状态');
     expect(host.querySelector('[role="alert"]')?.textContent).toContain(
       'configuration_unavailable',
     );
-    expect(panelHost.querySelector('h3')?.textContent).toBe('Skill 0');
-    expect(panelHost.textContent).toContain('详情尚未确认最新状态：configuration_unavailable');
-    await refresh(host);
+    expect(panelHost.querySelector('h2')?.textContent).toBe('Skill 0');
+    expect(panelHost.textContent).toContain('暂时无法更新技能，保留上次读取的内容。');
+    await refresh(bridge);
     expect(host.querySelectorAll('li')).toHaveLength(0);
-    expect(host.textContent).toContain('尚未配置用户 Skill。');
+    expect(host.textContent).toContain('暂无技能');
     expect(host.querySelector('[role="alert"]')).toBeNull();
   }));
 
@@ -705,8 +739,8 @@ test('available empty, unavailable source and missing capability have distinct r
     expect(host.textContent).toContain('Skills 目录当前不可用：configuration_unavailable');
     expect(host.textContent).not.toContain('没有可发现');
     unavailable = false;
-    await refresh(host);
-    expect(host.textContent).toContain('尚未配置用户 Skill。');
+    await refresh(bridge);
+    expect(host.textContent).toContain('暂无技能');
     expect(host.textContent).not.toContain('目录当前不可用');
     await render(bridge, { canRead: false });
     expect(host.textContent).toContain('当前服务未提供 Skills 目录');
@@ -787,28 +821,23 @@ test('Skill details open in the content pane and restore the selected row focus 
     await openDetail(host, 'Skill 0');
     expect(host.querySelector('aside')).toBeNull();
     expect(panelHost.querySelector('[role="dialog"]')).toBeNull();
-    const detail = panelHost.querySelector('aside.native-settings-detail')!;
-    expect(first.getAttribute('aria-expanded')).toBe('true');
-    expect(first.getAttribute('aria-controls')).toBe(detail.id);
-    expect(host.ownerDocument.activeElement).toBe(panelHost.querySelector('h3'));
+    expect(panelHost.querySelector('article')?.getAttribute('aria-label')).toBe('Skill 0 详情');
+    expect(panelHost.querySelector('aside')).toBeNull();
+    expect(button(panelHost, '关闭')).toBeUndefined();
+    expect(host.ownerDocument.activeElement).toBe(panelHost.querySelector('h2'));
     const count = calls.length;
     await openDetail(host, 'Skill 1');
-    expect(panelHost.querySelector('h3')?.textContent).toBe('Skill 1');
+    expect(panelHost.querySelector('h2')?.textContent).toBe('Skill 1');
     expect(panelHost.textContent).not.toContain('摘要 0 保留全文');
-    expect(first.getAttribute('aria-expanded')).toBe('false');
-    expect(second.getAttribute('aria-expanded')).toBe('true');
-    await act(async () =>
-      panelHost.querySelector<HTMLButtonElement>('[aria-label="关闭"]')!.click(),
-    );
+    expect(panelHost.querySelectorAll('article')).toHaveLength(1);
+    expect(panelHost.querySelector('article')?.getAttribute('aria-label')).toBe('Skill 1 详情');
+    expect(host.ownerDocument.activeElement).toBe(panelHost.querySelector('h2'));
+    await act(async () => editorControl.current!.close());
     expect(panelHost.textContent).toBe('');
     expect(editorControl.current).toBeNull();
     expect(host.ownerDocument.activeElement).toBe(second);
     await openDetail(host, 'Skill 0');
-    await act(async () =>
-      [...panelHost.querySelectorAll('button')]
-        .find((button) => button.textContent === '关闭')!
-        .click(),
-    );
+    await act(async () => editorControl.current!.close());
     expect(host.ownerDocument.activeElement).toBe(first);
     await openDetail(host, 'Skill 1');
     await act(async () => editorControl.current!.close());
@@ -837,21 +866,21 @@ test('refresh keeps selected details busy without loading text and removes missi
     });
     await render(bridge);
     await openDetail(host, 'Skill 0');
-    await refresh(host);
+    await refresh(bridge);
     expect(host.querySelector('[aria-label="Skills 目录"]')?.getAttribute('aria-busy')).toBe(
       'true',
     );
     expect(host.textContent).not.toContain('正在读取');
     expect(panelHost.textContent).not.toContain('正在刷新');
     expect(panelHost.querySelector('[aria-busy="true"]')).not.toBeNull();
-    expect(panelHost.querySelector('h3')?.textContent).toBe('Skill 0');
-    expect(host.querySelector<HTMLButtonElement>('.provider-refresh')!.disabled).toBe(true);
+    expect(panelHost.querySelector('h2')?.textContent).toBe('Skill 0');
+    expect(button(host, '重试读取技能')).toBeUndefined();
     await act(async () => resolve(result(pending, [])));
-    expect(host.textContent).toContain('尚未配置用户 Skill。');
+    expect(host.textContent).toContain('暂无技能');
     expect(panelHost.textContent).not.toContain('摘要 0 保留全文');
-    expect(panelHost.textContent).toContain('此 Skill 已不在最新目录中');
+    expect(panelHost.textContent).toContain('该技能已移除，请返回列表重新选择。');
     await act(async () => editorControl.current!.close());
-    expect(host.ownerDocument.activeElement).toBe(host.querySelector('.provider-refresh'));
+    expect(host.ownerDocument.activeElement).toBe(host.ownerDocument.getElementById('search'));
   }));
 
 test.each([
@@ -873,9 +902,9 @@ test.each([
     });
     await render(bridge);
     await openDetail(host, 'Skill 0');
-    await refresh(host);
+    await refresh(bridge);
     const old = held[0]!;
-    expect(panelHost.querySelector('h3')?.textContent).toBe('Skill 0');
+    expect(panelHost.querySelector('h2')?.textContent).toBe('Skill 0');
     await render(bridge, {
       storeId: change === 'store' ? 'other-store' : 'store',
       generation: change === 'generation' ? 2 : 1,
@@ -918,7 +947,7 @@ test('global Skills loads without any selection and never shows a Session prereq
     expect(host.querySelectorAll('li')).toHaveLength(1);
     expect(host.textContent).toContain('Skill 0');
     expect(host.textContent).not.toMatch(/选择会话|工作区/);
-    expect(host.querySelector<HTMLButtonElement>('.provider-refresh')!.disabled).toBe(false);
+    expect(button(host, '查看 Skill 0 详情').disabled).toBe(false);
     expect(panelHost.textContent).toBe('');
     expect(calls.map((request) => request.method)).toEqual([
       'settings.skills.open',
@@ -948,9 +977,9 @@ test('initial read failure is distinct from an empty catalogue and hides unsafe 
     expect(host.textContent).not.toContain('没有可发现');
     expect(panelHost.textContent).toBe('');
     fail = false;
-    await refresh(host);
+    await act(async () => button(host, '重试读取技能').click());
     expect(host.querySelector('[role="alert"]')).toBeNull();
-    expect(host.textContent).toContain('尚未配置用户 Skill。');
+    expect(host.textContent).toContain('暂无技能');
   }));
 
 test('the workbook skill appears as an installed builtin', async () => {
@@ -1001,7 +1030,7 @@ test('Skills reports read failures through the shared error callback and keeps t
     expect(errors.at(-1)).toContain('正文较大');
     expect(panel.textContent).not.toContain('正文较大');
     failCatalogue = true;
-    await refresh(host);
+    await refresh(bridge);
     expect(errors.some((message) => message.includes('已保留上次完整目录'))).toBe(true);
     expect(host.querySelectorAll('li')).toHaveLength(1);
     expect(host.querySelector('[role="alert"]')).toBeNull();
@@ -1078,7 +1107,7 @@ test.each([
     await act(async () => reject(Error('old_presentation_failure')));
     expect(oldCalls).toBe(1);
     expect(delivered).toEqual([]);
-    if (operation === 'catalogue' || operation === 'document') await refresh(host);
+    if (operation === 'catalogue' || operation === 'document') await refresh(bridge);
     else await uninstall();
     expect(pendingCalls).toBe(2);
     expect(delivered).toHaveLength(1);

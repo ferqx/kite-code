@@ -7,7 +7,10 @@ const built = await Bun.build({
   entrypoints: [resolve(import.meta.dir, 'worker.ts')],
   target: 'node',
   outdir: destination,
-  ...(process.argv.includes('--desktop') ? { define: { __KITE_DESKTOP_ASSETS__: 'true' } } : {}),
+  define: {
+    __KITE_DESKTOP_BROWSER_SCRIPT_FIXTURE__: 'false',
+    ...(process.argv.includes('--desktop') ? { __KITE_DESKTOP_ASSETS__: 'true' } : {}),
+  },
   naming: 'worker.js',
 });
 if (!built.success) throw Error('browser_executor_asset_build_failed');

@@ -1,7 +1,6 @@
 import {
   AlarmClockIcon,
   ArrowDown01Icon,
-  ArrowLeft01Icon,
   Calendar03Icon,
   ComputerIcon,
   Folder01Icon,
@@ -14,6 +13,7 @@ import { createPortal } from 'react-dom';
 import { ScrollArea } from './components/ui/scroll-area';
 import { ScheduledTaskHistory } from './ScheduledTaskHistory';
 import type { ScheduledTaskSummary, ScheduledTasksProps } from './scheduled-task-types';
+import { UtilityBackLink } from './UtilityBackLink';
 import { Button } from './ui';
 
 export function ScheduledTaskDetails({
@@ -38,19 +38,7 @@ export function ScheduledTaskDetails({
   useLayoutEffect(() => {
     heading.current?.focus({ preventScroll: true });
   }, []);
-  const backLink = (
-    <a
-      className="scheduled-back-link"
-      href={backHref}
-      onClick={(event) => {
-        event.preventDefault();
-        onBack();
-      }}
-    >
-      <HugeiconsIcon icon={ArrowLeft01Icon} size={14} aria-hidden="true" />
-      返回定时任务
-    </a>
-  );
+  const backLink = <UtilityBackLink href={backHref} onBack={onBack} label="返回定时任务" />;
   return (
     <ScrollArea
       className="scheduled-scroll"

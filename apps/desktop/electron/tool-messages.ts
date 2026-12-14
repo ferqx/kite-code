@@ -619,7 +619,7 @@ export class NativeToolMessages {
       await this.client.verifyConnection({ signal: lease.abort.signal });
       this.check(lease);
       const entries: NativeToolMessagePage['entries'] = [];
-      const labels = new Map<string, Promise<string | undefined>>();
+      const labels = new Map<string, ReturnType<typeof nativeMcpToolLabel>>();
       const receiptRuns = new Map<string, Run | undefined>();
       const childNames = new Map<string, string | undefined>();
       const labelFor = (execution: Execution) => {
@@ -700,7 +700,7 @@ export class NativeToolMessages {
             definitionVersion: execution.definitionVersion,
             status: execution.status,
             resultRevision: execution.resultRevision,
-            ...(label ? { label } : {}),
+            ...label,
             inputSource: {
               storeId: scope.storeId,
               sessionId: scope.sessionId,
@@ -861,7 +861,7 @@ export class NativeToolMessages {
           }
           const label = await labelFor(execution);
           this.check(lease);
-          entries.push(label ? { ...fact, label } : fact);
+          entries.push(label ? { ...fact, ...label } : fact);
         }
       }
       await this.client.verifyConnection({ signal: lease.abort.signal });

@@ -303,6 +303,8 @@ export interface AuthorizationCheckIdentity {
   modelId: string;
 }
 export interface EnsureAuthorizationCheckInput extends OwnedWrite {
+  /** Negative deduplication only. Never used as permission or a dispatch key. */
+  mcpRefusalScope?: string;
   targetExecutionId: string;
   policyRevision: string;
   request: Json;
@@ -898,7 +900,7 @@ export interface Store {
   acceptNestedAction(
     input: AcceptCommandInput & { owner: OwnerRef; parentExecutionId: string },
   ): Promise<CommandRecord>;
-  getCommand(id: string): Promise<CommandRecord | null>;
+  getCommand(id: string, mode?: 'wait'): Promise<CommandRecord | null>;
   /** Held root owners may also discover proven internal child output collectors. */
   listAcceptedCommands(
     sessionId: string,

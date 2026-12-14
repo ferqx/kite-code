@@ -22,7 +22,7 @@ export interface SummaryCompressionOptions {
     readonly contextWindowTokens?: number;
     readonly maxOutputTokens?: number;
     readonly requestMaxOutputTokens?: number;
-    /** Explicit input-token trigger overrides the default 75 percent waterline. */
+    /** Explicit input-token trigger overrides the default 80 percent waterline. */
     readonly thresholdTokens?: number;
     readonly tools?: readonly ModelTool[];
   };
@@ -60,7 +60,7 @@ export function createSummaryCompressor(
   const window =
     estimateModelContext({ messages: [], tools: [] }, options.automatic).contextWindowTokens ??
     DEFAULT_CONTEXT_WINDOW_TOKENS;
-  const waterline = options.automatic?.thresholdTokens ?? Math.max(1, Math.ceil(window * 0.75));
+  const waterline = options.automatic?.thresholdTokens ?? Math.max(1, Math.ceil(window * 0.8));
   if (!Number.isSafeInteger(waterline) || waterline <= 0)
     throw new AgentError('invalid_compression_threshold');
   const { usableInputTokens, reservedOutputTokens } = modelInputCapacity(

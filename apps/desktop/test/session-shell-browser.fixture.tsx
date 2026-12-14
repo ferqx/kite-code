@@ -132,6 +132,68 @@ if (new URL(location.href).searchParams.has('visualize')) {
   if (new URL(location.href).searchParams.has('fail')) fail();
 }
 window.sessionShellFixture = control;
+if (
+  new URL(location.href).searchParams.has('utility-layout') ||
+  new URL(location.href).searchParams.has('settings-geometry')
+) {
+  const request = control.bridge.request.bind(control.bridge);
+  control.bridge.request = async (input) => {
+    if (input.method === 'settings.skills.open')
+      return {
+        kind: 'settings.skills.page',
+        readId: input.readId,
+        scope: { generation: input.generation, storeId: 'store' },
+        page: {
+          version: 1,
+          storeId: 'store',
+          scope: 'user',
+          revision: 'b'.repeat(64),
+          availability: 'available',
+          reason: null,
+          entries: [
+            {
+              id: 'sample-skill',
+              name: '示例 Skill',
+              description:
+                '用于整理跨团队评审会议。将各组意见按议题归类，区分已经达成的共识、仍待确认的问题和需要跟进的任务。保留发言人的原意和相关文档的引用，标出每项任务的负责人和截止日期。没有明确时间或负责人时，留待下次会议确认。输出包含会议摘要、讨论要点和行动清单，便于参会者快速回顾。',
+              source: { scope: 'user', origin: '.agents' },
+              version: 'a'.repeat(64),
+              enabled: true,
+              state: 'available',
+              reason: null,
+              requiredCapabilities: [],
+              missingCapabilities: [],
+            },
+          ],
+          nextAfterId: null,
+          complete: true,
+        },
+      };
+    if (input.method === 'settings.skills.document')
+      return {
+        kind: 'settings.skills.document',
+        readId: input.readId,
+        scope: { generation: input.generation, storeId: 'store' },
+        document: {
+          storeId: 'store',
+          skillId: input.skillId,
+          skillVersion: input.skillVersion,
+          revision: input.revision,
+          body: [
+            '按议程整理会议结论。',
+            ['```text', '会议记录'.repeat(40), '```'].join('\n'),
+            ...Array.from({ length: 24 }, (_, i) => `${i + 1}. 记录决策、负责人和时间。`),
+          ].join('\n\n'),
+        },
+      };
+    if (
+      input.method === 'settings.skills.close' ||
+      input.method === 'settings.skills.document.close'
+    )
+      return null;
+    return request(input);
+  };
+}
 if (new URL(location.href).searchParams.has('utility-layout')) {
   const request = control.bridge.request.bind(control.bridge);
   const scheduledLayout = new URL(location.href).searchParams.has('scheduled-layout');
@@ -187,6 +249,16 @@ if (new URL(location.href).searchParams.has('utility-layout')) {
         },
       };
     }
+    if (input.method === 'settings.userMcp.read')
+      return {
+        kind: 'settings.userMcp',
+        observationId: 1,
+        storeId: 'store',
+        canWrite: true,
+        errors: [],
+        sources: [],
+      };
+    if (input.method === 'settings.userMcp.close') return null;
     if (input.method === 'settings.plugins.list') {
       return {
         kind: 'settings.plugins.list',
@@ -203,37 +275,6 @@ if (new URL(location.href).searchParams.has('utility-layout')) {
             diagnostics: [],
           },
         ],
-      };
-    }
-    if (input.method === 'settings.plugins.marketplace.list') {
-      const entries =
-        input.sourceId === 'clawhub'
-          ? []
-          : [
-              {
-                id: 'registry:io.example/summary-notes',
-                sourceId: 'registry',
-                name: 'summary-notes-for-weekly-reports',
-                description:
-                  'Collect and organize weekly notes into a single running log with references to previous reports, decisions, follow-up items, and key dates.',
-              },
-              {
-                id: 'registry:io.example/file-catalogue',
-                sourceId: 'registry',
-                name: 'file-catalogue',
-                description: 'Browse saved reports and templates.',
-                componentTypes: ['mcp'] as const,
-              },
-            ];
-      return {
-        kind: 'settings.plugins.marketplace',
-        sources: [
-          { id: 'registry', name: 'MCP Registry', builtin: true, enabled: true },
-          { id: 'clawhub', name: 'ClawHub', builtin: true, enabled: true },
-        ],
-        entries,
-        failures: [],
-        total: entries.length,
       };
     }
     if (
@@ -326,6 +367,8 @@ if (settingsGeometry) {
       const result = await request(input);
       return result && 'workspaces' in result ? { ...result, canConfigureWorktrees: true } : result;
     }
+    if (input.method === 'settings.plugins.list')
+      return { kind: 'settings.plugins.list', plugins: [] };
     if (input.method === 'settings.general.worktree.read') {
       return {
         kind: 'settings.general.worktree',
@@ -378,36 +421,6 @@ if (settingsGeometry) {
         (await mcpRequest(input as import('../src/mcp-bridge').NativeUserMcpRequest)) ??
         request(input)
       );
-    if (input.method === 'settings.skills.open')
-      return {
-        kind: 'settings.skills.page',
-        readId: input.readId,
-        scope: { generation: input.generation, storeId: 'store' },
-        page: {
-          version: 1,
-          storeId: 'store',
-          scope: 'user',
-          revision: 'b'.repeat(64),
-          availability: 'available',
-          reason: null,
-          entries: [
-            {
-              id: 'sample-skill',
-              name: '示例 Skill',
-              description: '布局验证',
-              source: { scope: 'user', origin: '.agents' },
-              version: 'a'.repeat(64),
-              enabled: true,
-              state: 'available',
-              reason: null,
-              requiredCapabilities: [],
-              missingCapabilities: [],
-            },
-          ],
-          nextAfterId: null,
-          complete: true,
-        },
-      };
     if (input.method === 'settings.providers.read')
       return {
         kind: 'settings.providers',

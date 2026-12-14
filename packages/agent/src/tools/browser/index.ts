@@ -54,7 +54,6 @@ export { createBrowserExecution } from './execute';
 export { browserHumanQuestion, createBrowserHumanRequest } from './human';
 export { createBrowserHumanCoordinator } from './human-async';
 export { browserPageReference } from './model-reference';
-
 export {
   BrowserTransportError,
   createNativeBrowserTransport,
@@ -62,6 +61,7 @@ export {
   type NativeBrowserTransportOptions,
   nativeBrowserUnavailableReason,
 } from './native';
+export { verificationPrompt } from './script-verification';
 export {
   type BrowserAnnotation,
   type BrowserCommand,

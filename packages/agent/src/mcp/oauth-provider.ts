@@ -1,19 +1,20 @@
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import type {
+  OAuthClientInformationContext,
+  OAuthClientInformationMixed,
+  OAuthClientMetadata,
   OAuthClientProvider,
   OAuthDiscoveryState,
-} from '@modelcontextprotocol/sdk/client/auth.js';
+  OAuthTokens,
+} from '@modelcontextprotocol/client';
 import {
   OAuthClientInformationFullSchema,
-  type OAuthClientInformationMixed,
   OAuthClientInformationSchema,
-  type OAuthClientMetadata,
   OAuthMetadataSchema,
   OAuthProtectedResourceMetadataSchema,
-  type OAuthTokens,
   OAuthTokensSchema,
   OpenIdProviderMetadataSchema,
-} from '@modelcontextprotocol/sdk/shared/auth.js';
+} from '@modelcontextprotocol/core';
 import type { OwnedCredentialScope, OwnedCredentialStatus } from '../config/credentials';
 import { McpCredentialError } from './credentials';
 
@@ -119,15 +120,19 @@ function client(value: unknown): OAuthClientInformationMixed {
     return fail('mcp_oauth_material_invalid');
   }
 }
+// Workers OAuth providers can issue an opaque user:grant:secret credential.
+// Keep it intact for the Authorization header and allow only nonempty URL-safe segments.
+function usableBearer(value: string) {
+  return (
+    value.length <= 8000 &&
+    (/^[A-Za-z0-9._~+/-]+=*$/.test(value) ||
+      /^[A-Za-z0-9._~-]+:[A-Za-z0-9._~-]+:[A-Za-z0-9._~-]+$/.test(value))
+  );
+}
 function token(value: unknown): OAuthTokens {
   try {
     const parsed = OAuthTokensSchema.parse(value);
-    // This authority supplies the existing Broker's Bearer HTTP header consumer.
-    if (
-      parsed.token_type.toLowerCase() !== 'bearer' ||
-      parsed.access_token.length > 8000 ||
-      !/^[A-Za-z0-9._~+/-]+=*$/.test(parsed.access_token)
-    )
+    if (parsed.token_type.toLowerCase() !== 'bearer' || !usableBearer(parsed.access_token))
       fail('mcp_oauth_material_invalid');
     return parsed;
   } catch {
@@ -368,11 +373,16 @@ export function createMcpOAuthProvider(input: McpOAuthProviderOptions) {
     },
     saveTokens(
       value: OAuthTokens,
-      login?: {
-        discoveryState: OAuthDiscoveryState;
-        clientInformation?: OAuthClientInformationMixed;
-      },
+      context?:
+        | OAuthClientInformationContext
+        | {
+            discoveryState: OAuthDiscoveryState;
+            clientInformation?: OAuthClientInformationMixed;
+          },
     ) {
+      // The SDK's optional issuer context is not a new registration. Kite's
+      // explicit exchange can publish discovery and client data in the same put.
+      const login = context && 'discoveryState' in context ? context : undefined;
       const captured = token(clone(value));
       const loginDiscovery = login ? discovery(clone(login.discoveryState)) : undefined;
       const registeredClient = login?.clientInformation

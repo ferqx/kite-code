@@ -738,9 +738,7 @@ export class SqliteOperations {
       reason: row.reason === null ? null : String(row.reason),
     };
   }
-  runModelConfiguration(value: Row[string] | undefined): Json {
-    if (typeof value !== 'string') return null;
-    const manifest = parse(value);
+  runModelConfiguration(manifest: Json): Json {
     if (
       !manifest ||
       typeof manifest !== 'object' ||

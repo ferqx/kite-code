@@ -1,12 +1,11 @@
 import { isDeepStrictEqual } from 'node:util';
-import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import type { Client, Tool } from '@modelcontextprotocol/client';
 import {
   CallToolResultSchema,
   CancelTaskResultSchema,
   CreateTaskResultSchema,
   GetTaskResultSchema,
-  type Tool,
-} from '@modelcontextprotocol/sdk/types.js';
+} from '@modelcontextprotocol/core';
 import type {
   JobDefinition,
   JobHandle,
@@ -28,7 +27,7 @@ export function createTaskBinding(options: {
   descriptor: Tool;
   tool: Pick<ToolDefinition, 'id' | 'version' | 'description' | 'inputSchema'>;
   identity: Json;
-  client: Client;
+  client: Pick<Client, 'request'>;
   timeout: number;
   validateInput(input: Json, signal: AbortSignal): Promise<boolean>;
   validateOutput(input: unknown, signal: AbortSignal): Promise<boolean>;
@@ -49,18 +48,18 @@ export function createTaskBinding(options: {
     }
   >();
   const jobId = `${options.tool.id}.task`;
-  const wire = <T>(
-    method: string,
-    params: Record<string, unknown>,
-    schema: Parameters<Client['request']>[1],
-    signal?: AbortSignal,
-  ) =>
+  const replies = {
+    'tasks/get': GetTaskResultSchema,
+    'tasks/result': CallToolResultSchema,
+    'tasks/cancel': CancelTaskResultSchema,
+  };
+  const wire = <M extends keyof typeof replies>(method: M, taskId: string, signal?: AbortSignal) =>
     options.request(() =>
-      options.client.request({ method, params }, schema, {
+      options.client.request({ method, params: { taskId } }, replies[method], {
         timeout: options.timeout,
         ...(signal ? { signal } : {}),
       }),
-    ) as Promise<T>;
+    );
   const unknown = (code: string): ToolResult => ({
     outcome: 'outcome_unknown',
     content: mcpUnconfirmedContent(code),
@@ -93,23 +92,23 @@ export function createTaskBinding(options: {
       if (
         !admitted ||
         admitted.sessionId !== context.sessionId ||
-        JSON.stringify((input as Record<string, Json>).arguments) !==
-          JSON.stringify(admitted.input) ||
+        !isDeepStrictEqual((input as Record<string, Json>).arguments, admitted.input) ||
         !isDeepStrictEqual((input as Record<string, Json>).binding, options.identity)
       )
         throw new Error('mcp_task_binding_unavailable');
       tickets.delete(ticket as string);
       await options.beforeStart(context.signal);
+      context.signal.throwIfAborted();
       const release = options.retain();
       try {
         const created = await options.request(() =>
           options.client.request(
             {
               method: 'tools/call',
-              params: { name: options.descriptor.name, arguments: admitted.input },
+              params: { name: options.descriptor.name, arguments: admitted.input, task: {} },
             },
             CreateTaskResultSchema,
-            { task: {}, timeout: options.timeout, signal: context.signal },
+            { timeout: options.timeout, signal: context.signal },
           ),
         );
         const handle: JobHandle = {
@@ -145,19 +144,10 @@ export function createTaskBinding(options: {
             break;
           }
           active.signal.throwIfAborted();
-          const task = await wire<{
-            taskId: string;
-            status: string;
-            pollInterval?: number;
-            statusMessage?: string;
-          }>('tasks/get', { taskId: active.taskId }, GetTaskResultSchema, active.signal);
+          const task = await wire('tasks/get', active.taskId, active.signal);
           if (task.taskId !== active.taskId) throw new Error('mcp_task_identity_invalid');
           if (task.status === 'completed') {
-            const value = await wire<{
-              content: unknown;
-              structuredContent?: unknown;
-              isError?: boolean;
-            }>('tasks/result', { taskId: active.taskId }, CallToolResultSchema, active.signal);
+            const value = await wire('tasks/result', active.taskId, active.signal);
             active.ended = true;
             result =
               !value.isError &&
@@ -224,11 +214,7 @@ export function createTaskBinding(options: {
       if (active.cancellation) return active.cancellation;
       active.cancellation = (async (): Promise<StopConfirmation> => {
         try {
-          const value = await wire<{ taskId: string; status: string; statusMessage?: string }>(
-            'tasks/cancel',
-            { taskId: active.taskId },
-            CancelTaskResultSchema,
-          );
+          const value = await wire('tasks/cancel', active.taskId);
           if (value.taskId !== active.taskId) return { status: 'unknown' };
           if (value.status === 'cancelled') {
             active.ended = true;
@@ -270,24 +256,26 @@ export function createTaskBinding(options: {
   const tool: ToolDefinition = {
     ...options.tool,
     async execute(input, context) {
-      const captured = structuredClone(input);
+      const skipped = (content: string): ToolResult => ({
+        outcome: context.signal.aborted ? 'cancelled' : 'failed',
+        content: context.signal.aborted ? 'mcp_cancelled_before_call' : content,
+        details: { adapterAttempted: false },
+      });
+      if (context.signal.aborted) return skipped('mcp_cancelled_before_call');
+      let captured: Json;
       try {
+        captured = structuredClone(input);
         if (!(await options.validateInput(captured, context.signal)))
-          return { outcome: 'failed', content: 'mcp_arguments_invalid' };
+          return skipped('mcp_arguments_invalid');
       } catch (error) {
         if (isWorkerCleanupFailure(error)) throw error;
-        if (context.signal.aborted)
-          return { outcome: 'cancelled', content: 'mcp_cancelled_before_call' };
-        return {
-          outcome: 'failed',
-          content: error instanceof McpAdapterError ? error.code : 'mcp_payload_limit',
-        };
+        return skipped(error instanceof McpAdapterError ? error.code : 'mcp_payload_limit');
       }
-      context.signal.throwIfAborted();
+      if (context.signal.aborted) return skipped('mcp_cancelled_before_call');
       const own = await context.getExecution(context.executionId);
-      if (!own?.originStoreId)
-        return { outcome: 'failed', content: 'mcp_task_binding_unavailable' };
-      if (tickets.size >= 512) return { outcome: 'failed', content: 'mcp_task_capacity' };
+      if (context.signal.aborted || !own?.originStoreId)
+        return skipped('mcp_task_binding_unavailable');
+      if (tickets.size >= 512) return skipped('mcp_task_capacity');
       const ticket = context.executionId;
       if (!tickets.has(ticket))
         tickets.set(ticket, {
@@ -303,7 +291,11 @@ export function createTaskBinding(options: {
             kind: 'job',
             definitionId: job.id,
             definitionVersion: job.version,
-            input: { ticket, arguments: captured, binding: options.identity },
+            input: {
+              ticket,
+              arguments: structuredClone(captured),
+              binding: structuredClone(options.identity),
+            },
           },
         });
         return {

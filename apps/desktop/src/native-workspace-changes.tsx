@@ -73,6 +73,7 @@ type WorkspaceChangesProps = {
   generation: number;
   selection: NativeSelection;
   refreshKey?: string;
+  requestedFile?: { path: string };
   fileSelection?: { current: WorkspaceChangeSelection | undefined };
   observation?: WorkspaceChangeObservation;
   related?: {
@@ -1121,6 +1122,7 @@ function WorkspaceChangesView({
   generation,
   scope,
   fileSelection,
+  requestedFile,
   observation: current,
   closeButton,
   preview,
@@ -1158,6 +1160,7 @@ function WorkspaceChangesView({
   const [layout, setLayout] = useState<'split' | 'unified'>(() => presentation?.layout ?? 'split');
   const [preferredBaseRef, setPreferredBaseRef] = useState<string>();
   const selectFirst = useRef(false);
+  const handledFile = useRef<typeof requestedFile>(undefined);
   const previousReset = useRef(current.resetId);
   useLayoutEffect(() => {
     if (previousReset.current === current.resetId) return;
@@ -1182,6 +1185,18 @@ function WorkspaceChangesView({
   useLayoutEffect(() => {
     if (!page || !displayPage) return;
     const { entries } = displayPage;
+    if (requestedFile && requestedFile !== handledFile.current) {
+      if (current.retained || current.loading) return;
+      handledFile.current = requestedFile;
+      selectFirst.current = false;
+      const match = entries.find((entry) => entry.path === requestedFile.path);
+      setSelectedFile(
+        match
+          ? { scope, repositoryIdentity: page.repositoryIdentity, path: match.path }
+          : undefined,
+      );
+      return;
+    }
     if (selectFirst.current) {
       selectFirst.current = false;
       const first = entries[0];
@@ -1196,7 +1211,7 @@ function WorkspaceChangesView({
         ? previous
         : undefined,
     );
-  }, [displayPage, page, scope]);
+  }, [displayPage, page, scope, requestedFile, current.retained, current.loading]);
   useLayoutEffect(() => {
     if (fileSelection) fileSelection.current = selectedFile;
   }, [fileSelection, selectedFile]);

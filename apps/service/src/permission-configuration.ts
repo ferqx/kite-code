@@ -1115,7 +1115,9 @@ export function createDefaultPermissionConfiguration(options: {
           selectedSources.admissionError(request, admissionInput) ??
           selectedMcp.admissionError(request, admissionInput);
         if (error) return { allowed: false, revision: 'mcp-selected-server-1', reason: error };
-        const names = selectedMcp.approvalNames(request);
+        // Each policy checks its own catalogue. A delegated execution is still
+        // checked against both policies and the original Store-bound task lineage.
+        const names = selectedMcp.approvalNames(request, planningRun);
         // Prefix form can identify what to reject, not what to classify or permit.
         // A remote-shaped Tool must still have the original scoped registry fact.
         if (

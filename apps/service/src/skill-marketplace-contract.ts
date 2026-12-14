@@ -3,11 +3,6 @@ export type SkillMarketplaceSelection = {
   skillId: string;
 };
 
-export type SkillMarketplaceResult = SkillMarketplaceSelection & {
-  name: string;
-  installs: number;
-};
-
 export type SkillMarketplaceInstallResult = {
   status: 'installed' | 'already-installed';
   name: string;
@@ -24,37 +19,6 @@ export type SkillMarketplaceUninstallResult = {
   status: 'uninstalled' | 'already-uninstalled';
   skillId: string;
 };
-
-export type NativeSkillMarketplaceRequest =
-  | { method: 'settings.skills.search'; generation: number; query: string }
-  | {
-      method: 'settings.skills.install';
-      generation: number;
-      selection: SkillMarketplaceSelection;
-    }
-  | {
-      method: 'settings.skills.uninstall';
-      generation: number;
-      selection: SkillMarketplaceUninstallSelection;
-    };
-
-export type NativeSkillMarketplaceResult =
-  | { kind: 'settings.skills.search'; results: readonly SkillMarketplaceResult[] }
-  | { kind: 'settings.skills.install'; result: SkillMarketplaceInstallResult }
-  | { kind: 'settings.skills.uninstall'; result: SkillMarketplaceUninstallResult };
-
-export function isSkillMarketplaceQuery(value: unknown): value is string {
-  return (
-    typeof value === 'string' &&
-    value.length >= 2 &&
-    value.length <= 100 &&
-    value === value.trim() &&
-    !Array.from(value).some((character) => {
-      const code = character.charCodeAt(0);
-      return code < 32 || code === 127;
-    })
-  );
-}
 
 function validSkillSlug(value: string) {
   return (
