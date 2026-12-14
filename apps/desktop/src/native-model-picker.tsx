@@ -54,16 +54,6 @@ function modelRoleModelIds(facts: NativeModelSettingsFacts | undefined) {
     ].filter((id): id is string => typeof id === 'string'),
   );
 }
-function modelRoleSummary(facts: NativeModelSettingsFacts) {
-  const fast = facts.modelRoles?.fast;
-  if (!fast) return '快速模型 · 会话标题、自动审批；未配置时跟随默认模型';
-  const nameOf = (id: string) => facts.models.find((model) => model.id === id)?.model ?? id;
-  if (!fast.purposes?.sessionTitle && !fast.purposes?.autoApproval)
-    return `快速模型 · 会话标题、自动审批：${nameOf(fast.model)}`;
-  const title = fast.purposes?.sessionTitle ?? fast;
-  const approval = fast.purposes?.autoApproval ?? fast;
-  return `快速模型 · 标题：${nameOf(title.model)} · 审批：${nameOf(approval.model)}`;
-}
 
 type ModelProtocol = 'chat-completions' | 'responses';
 function modelProtocol(model: {
@@ -597,7 +587,6 @@ export function NativeModelPicker({
           }}
           onReasoningEffortChange={(effort) => setEffort(effort)}
           modelSelectionHint={protocol.protocol ? '仅显示当前对话可用的模型' : undefined}
-          roleSummary={!preview && facts ? modelRoleSummary(facts) : undefined}
         />
       </ReadGate>
       {!reportError && !preview && protocol.unavailable && (

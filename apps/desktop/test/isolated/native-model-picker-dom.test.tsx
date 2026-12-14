@@ -963,7 +963,7 @@ test('model read failure deduplication ends on session revisit but not a backgro
   }
 });
 
-test('the model picker shows fast role badges and the resolved purpose summary', async () => {
+test('the model picker shows fast role badges without the purpose summary', async () => {
   const f = fixture();
   const catalogue: NativeModelSettingsFacts = {
     ...facts,
@@ -997,9 +997,7 @@ test('the model picker shows fast role badges and the resolved purpose summary',
       trigger.click();
     });
     await f.click('选择模型，当前 openai / remote-a');
-    expect(f.element.querySelector('.model-role-summary')?.textContent).toBe(
-      '快速模型 · 标题：remote-a · 审批：remote-b',
-    );
+    expect(f.element.querySelector('.model-role-summary')).toBeNull();
     const badges = [...f.element.querySelectorAll('.model-role-badge')].map(
       (entry) => entry.textContent,
     );
