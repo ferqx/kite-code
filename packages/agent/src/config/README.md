@@ -22,7 +22,7 @@ An external editor need not respect the lock. A second byte-digest check immedia
 
 `createConfigurationSnapshot` produces a deeply frozen, independently cloned `{version:1,digest,configuration}`. It projects the supported assembly contract, including model/provider identity, endpoint and complete non-secret options; tool definition versions/options; Skill path/digest/options; MCP transport/command/args/endpoint/options; enabled/disabled state; and credential references. The digest covers this full canonical projection, not just selected IDs. Unsupported fields stay in the original/effective configuration but are not invented execution inputs. A host must use this same supported projection for assembly and save it with the Run, rather than copying arbitrary raw config into history. Changing later configuration cannot mutate an old snapshot. There is no Agent category field or extra execution Loop.
 
-模型可选 `models[].protocol` 为 `chat-completions` 或 `responses`，OpenAI 和兼容连接可显式选择 Responses；错误值和不支持的组合在快照封存前拒绝。显式协议完整冻结并参与 digest；普通 family 缺省仍使用 Chat Completions，本机只读来源固定为 Responses，不能封存其它协议。快照不补字段以保持既有 hash。协议独立于模型名称和 endpoint，不自动探测或回退。验证见[配置测试](../../test/isolated/config/config.test.ts)。
+模型可选 `models[].protocol` 为 `chat-completions` 或 `responses`，OpenAI、兼容连接、DeepSeek 和 Ollama 均可封存 Responses；错误值和不支持的组合在快照封存前拒绝。显式协议完整冻结并参与 digest；普通 family 缺省仍使用 Chat Completions，本机只读来源固定为 Responses，不能封存其它协议。快照不补字段以保持既有 hash。协议独立于模型名称和 endpoint，不自动探测或回退。验证见[配置测试](../../test/isolated/config/config.test.ts)。每个模型的用户上下文偏好进入 `modelCapabilities.contextWindowTokens`。桌面对话可选强度按连接统一保存，由设置投影单独读取。`providerEfforts` 不进入运行快照。
 
 模型可选 `models[].modelCapabilities` 是闭合的显式元数据对象，仅允许 `contextWindowTokens` 和 `maxOutputTokens`，每个已提供值必须为正安全整数；未知字段、无效类型或数值在快照封存时拒绝，凭据正文仍先受原过滤约束。实际配置读取、四层合并后，这两字段随所选模型完整克隆、冻结并参与原 canonical digest。未提供该对象时不注入默认字段，原快照与 hash 保持。Service 沿同一 `createConfigurationSnapshot` 封存，TUI 从准确原 Run 的模型配置读取容量；不能因原文件允许保留 unknown 字段就绕过快照白名单。
 
@@ -90,4 +90,4 @@ Focused [raw-source tests](../../test/isolated/config/mcp-sources.test.ts) 使�
 
 默认 Service 的产品模型来源是 `~/.kite-code/kite-code.jsonc`，由其[私有用户源](../../../../apps/service/src/user-configuration.ts)把 provider/model/disabledModels 适配为中立装配值，并剔除项目模型覆盖。本模块继续接受可信宿主明确指定的文件与合并层，不承担用户目录发现或 Profile 路径回退；通用合并能力不授予客户端项目模型配置入口。可信宿主可提供同步 `adaptEdits`，在同一目标短锁内把已校验的操作转成文件格式，转换结果再次核路径、预算和凭据限制；即使转换后无字段变化，也在原锁内核候选和发布条件。该回调不经 JSONC、HTTP 或客户端开放。
 
-Provider实例编辑不改变模型路由身份：用户文件的provider alias与显示name分离；显式assembly模型可保存connectionId/providerLabel，保留原id。其设置投影与JSONC适配由[Service user configuration](../../../../apps/service/src/user-configuration.ts)负责；读取不持久化迁移，删除不自动替换默认模型或撤销Vault秘密。
+Provider实例编辑不改变模型路由身份：用户文件的provider alias与显示name分离；显式assembly模型可保存connectionId/providerLabel，保留原id。其设置投影与JSONC适配由[Service user configuration](../../../../apps/service/src/user-configuration.ts)负责；读取不持久化迁移，删除不自动替换默认模型或撤销Vault秘密。 创建连接时的可选初始模型设置由[模型设置校验](model-settings.ts)核对，持久化日志和桌面备份共用该规则。

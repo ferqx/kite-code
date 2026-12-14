@@ -10,8 +10,11 @@ import {
 } from '@kite-ai/agent/config';
 import type { Json } from '@kite-ai/agent/extensions';
 import type { createCodexLocalSource } from './codex-auth';
+import type { ProviderParameterSource } from './model-parameters';
 import { providerConnectionId } from './model-providers';
 import { userConfigurationPath } from './user-configuration-path';
+import { searchCredentialHint } from './web-search-configuration';
+import type { SearchCredentialHint } from './web-search-services';
 
 const object = (value: Json | undefined): JsonObject => {
   if (!value || typeof value !== 'object' || Array.isArray(value))
@@ -90,7 +93,7 @@ export function createUserConfiguration(
     return {
       provider: family,
       providerName: alias,
-      ...(family === 'deepseek' && provider.enabled === false ? { enabled: false } : {}),
+      ...(provider.enabled === false ? { enabled: false } : {}),
       ...(typeof provider.name === 'string' ? { providerLabel: provider.name } : {}),
       ...(provider.protocol === undefined ? {} : { protocol: provider.protocol }),
       ...(endpoint === undefined ? {} : { baseURL: endpoint }),
@@ -114,7 +117,7 @@ export function createUserConfiguration(
       ),
     );
   }
-  function normalize(raw: JsonObject): JsonObject {
+  function normalize(raw: JsonObject, sources?: Map<string, ProviderParameterSource>): JsonObject {
     // The assembly form remains valid in this same file for explicitly configured hosts.
     if (assemblyForm(raw))
       return {
@@ -134,7 +137,27 @@ export function createUserConfiguration(
     for (const [alias, value] of Object.entries(providers)) {
       const provider = object(value);
       const metadataConnection = connection(alias, provider);
-      connections.push(metadataConnection);
+      const hint =
+        provider.credentialRef === undefined && typeof metadataConnection.credentialRef === 'string'
+          ? searchCredentialHint(
+              metadataConnection.baseURL,
+              metadataConnection.credentialRef,
+              provider.apiKey,
+            )
+          : provider.searchCredential;
+      const kind =
+        hint &&
+        typeof hint === 'object' &&
+        !Array.isArray(hint) &&
+        hint.credentialRef === metadataConnection.credentialRef
+          ? hint.kind
+          : undefined;
+      // Search metadata is deliberately absent from model rows and their SDK options.
+      connections.push({
+        ...metadataConnection,
+        ...(kind === 'unavailable' ? { searchUnavailable: true } : {}),
+        ...(kind === 'minimax-plan' ? { miniMaxPlan: true } : {}),
+      });
       const entries =
         provider.models ?? (typeof provider.model === 'string' ? [provider.model] : []);
       if (!Array.isArray(entries)) throw new ConfigurationError('invalid_user_configuration');
@@ -147,15 +170,19 @@ export function createUserConfiguration(
         names.add(name);
         const id = routeId(alias, name);
         const metadata = typeof entry === 'string' ? {} : object(entry);
-        const contextWindowTokens =
+        const inheritedWindow =
           metadata.contextWindowTokens === undefined
             ? metadata.contextWindow
             : metadata.contextWindowTokens;
+        // Keep route preferences separate from the provider's catalogue (including local Codex).
+        // A window is a local capacity fact and must never enter the SDK request options.
+        const override = overrides[id] === undefined ? {} : object(overrides[id]);
+        const { contextWindowTokens = inheritedWindow, ...requestOptions } = override;
         const enabled = !disabled.some((item) => {
           const selected = route(item);
           return selected?.provider === alias && selected.name === name;
         });
-        const options: JsonObject = {
+        const defaults: JsonObject = {
           ...(typeof provider.effort === 'string' ? { reasoningEffort: provider.effort } : {}),
           ...(typeof metadata.maxOutputTokens === 'number'
             ? { maxOutputTokens: metadata.maxOutputTokens }
@@ -166,8 +193,9 @@ export function createUserConfiguration(
               kwargs[key] === undefined ? [] : [[key, kwargs[key]!]],
             ),
           ),
-          ...(overrides[id] === undefined ? {} : object(overrides[id])),
         };
+        sources?.set(id, { inheritedWindow });
+        const options: JsonObject = { ...defaults, ...requestOptions };
         models.push({
           id,
           ...metadataConnection,
@@ -211,9 +239,9 @@ export function createUserConfiguration(
         null,
     };
   }
-  const read = (): ConfigurationDocument => {
+  const read = (sources?: Map<string, ProviderParameterSource>): ConfigurationDocument => {
     const document = readRaw();
-    return { ...document, value: normalize(document.value) };
+    return { ...document, value: normalize(document.value, sources) };
   };
   function createModels(
     provider: string,
@@ -240,6 +268,7 @@ export function createUserConfiguration(
     raw: JsonObject,
     operations: readonly ConfigurationEdit[],
     removeProviderConnection?: string,
+    searchCredential?: SearchCredentialHint,
   ) {
     const createsAssemblyModels =
       raw.provider === undefined &&
@@ -312,9 +341,27 @@ export function createUserConfiguration(
         )
           disabled.push({ provider: model.providerName, name: model.model! });
         const before = (original.models as JsonObject[]).find((entry) => entry.id === model.id);
+        // A new route gets its ID during provider creation. Publish its window with
+        // the same JSONC edit so returning to the catalogue default remains possible.
+        if (!before && model.modelCapabilities) {
+          const { contextWindowTokens } = object(model.modelCapabilities);
+          if (contextWindowTokens !== undefined) {
+            const id = String(model.id);
+            modelOptions[id] = { ...object(modelOptions[id] ?? {}), contextWindowTokens };
+          }
+        }
         if (JSON.stringify(before?.options) !== JSON.stringify(model.options)) {
-          if (model.options === undefined) delete modelOptions[String(model.id)];
-          else modelOptions[String(model.id)] = model.options;
+          const id = String(model.id);
+          const prior = object(modelOptions[id] ?? {});
+          const next = object(model.options ?? {});
+          const preferences = {
+            ...(prior.contextWindowTokens === undefined
+              ? {}
+              : { contextWindowTokens: prior.contextWindowTokens }),
+          };
+          if (!Object.keys(preferences).length && model.options === undefined)
+            delete modelOptions[id];
+          else modelOptions[id] = { ...next, ...preferences };
         }
       }
       for (const [alias, entries] of grouped) {
@@ -396,6 +443,15 @@ export function createUserConfiguration(
           );
           if (rawProvider.apiKey !== undefined)
             edits.push({ kind: 'remove', path: ['provider', alias, 'apiKey'] });
+          if (searchCredential && searchCredential.credentialRef === model.credentialRef) {
+            edits.push({
+              kind: 'set',
+              path: ['provider', alias, 'searchCredential'],
+              value: searchCredential,
+            });
+          } else if (rawProvider.searchCredential !== undefined) {
+            edits.push({ kind: 'remove', path: ['provider', alias, 'searchCredential'] });
+          }
         }
       }
       for (const alias of Object.keys(providers)) {
@@ -446,13 +502,20 @@ export function createUserConfiguration(
     options: Omit<Parameters<typeof updateConfigurationFile>[0], 'path' | 'adaptEdits'> & {
       path?: string;
       removeProviderConnection?: string;
+      searchCredential?: SearchCredentialHint;
     },
   ) {
     const result = updateConfigurationFile({
       ...options,
       path,
       windowsPathPolicy: 'private',
-      adaptEdits: (raw) => adaptEdits(raw, options.operations, options.removeProviderConnection),
+      adaptEdits: (raw) =>
+        adaptEdits(
+          raw,
+          options.operations,
+          options.removeProviderConnection,
+          options.searchCredential,
+        ),
       validateCandidate: (candidate) => options.validateCandidate?.(normalize(candidate)),
     });
     return { ...result, value: normalize(result.value) };

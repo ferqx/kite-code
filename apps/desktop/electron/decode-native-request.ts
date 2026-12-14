@@ -85,8 +85,12 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     throw Error('native_request_too_large');
   const input = record(value),
     method = input.method;
-  const skillCatalogueRevision =
-    method === 'settings.skills.document' || method === 'settings.skills.setEnabled';
+  // These operations validate their own string revisions before the shared integer checks.
+  const stringRevision =
+    method === 'settings.skills.document' ||
+    method === 'settings.skills.setEnabled' ||
+    method === 'webSearch.settings.save' ||
+    method === 'webSearch.settings.test';
   if (
     method === 'session.markRead' &&
     (typeof input.runId !== 'string' ||
@@ -689,6 +693,22 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     throw Error('invalid_native_request');
   if (method === 'settings.models.enabled' && typeof input.enabled !== 'boolean')
     throw Error('invalid_native_request');
+  if (method === 'settings.models.contextWindow' || method === 'settings.models.providerEfforts') {
+    try {
+      validateRequest(
+        'ModelSettingsOperation',
+        method === 'settings.models.contextWindow'
+          ? {
+              kind: 'contextWindow',
+              modelId: input.modelId,
+              contextWindowTokens: input.contextWindowTokens,
+            }
+          : { kind: 'providerEfforts', connectionId: input.connectionId, choices: input.choices },
+      );
+    } catch {
+      throw Error('invalid_native_request');
+    }
+  }
   if (
     method === 'settings.models.read' &&
     (input.scope !== 'user' ||
@@ -708,13 +728,20 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     const operation = record(input.operation);
     const save = method === 'settings.providers.save';
     exact(operation, [
-      ...(save ? ['kind', 'name', 'modelNames'] : []),
+      ...(save ? ['kind', 'name', 'modelNames', 'initialModelSettings'] : []),
       'provider',
       'protocol',
       'connectionId',
       'baseURL',
       'credential',
     ]);
+    if (operation.initialModelSettings !== undefined) {
+      try {
+        validateRequest('ProviderSettingsOperation', operation);
+      } catch {
+        throw Error('invalid_native_request');
+      }
+    }
     if (
       (operation.kind !== undefined &&
         operation.kind !== 'upsert' &&
@@ -738,10 +765,6 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
       (operation.protocol !== undefined &&
         operation.protocol !== 'chat-completions' &&
         operation.protocol !== 'responses') ||
-      (operation.protocol === 'responses' &&
-        operation.provider !== 'openai' &&
-        operation.provider !== 'compatible' &&
-        operation.provider !== 'codex') ||
       (operation.provider === 'codex' && operation.protocol !== 'responses') ||
       !(
         operation.connectionId === null ||
@@ -873,7 +896,7 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
       method !== 'interaction.answer' &&
       method !== 'grants.read' &&
       method !== 'background.child.open' &&
-      !(skillCatalogueRevision && key === 'revision') &&
+      !(stringRevision && key === 'revision') &&
       fields[method as NativeRequest['method']].includes(key) &&
       (!Number.isSafeInteger(input[key]) || Number(input[key]) < 0)
     )

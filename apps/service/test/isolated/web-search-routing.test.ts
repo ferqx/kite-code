@@ -17,6 +17,7 @@ import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { createPermissionManagement } from '../../src/permission-management';
 import { createSearchBindings } from '../../src/web-search-bindings';
+import { registeredSearchBindings } from '../../src/web-search-configuration';
 import {
   inheritedSearchRoute,
   nativeSearchIdentity,
@@ -51,7 +52,16 @@ test('search freezes exactly one route before dispatch, observes policy and narr
   expect(selectSearchRoute({ ...options, native: undefined })).toEqual(provider);
   expect(
     selectSearchRoute({ ...options, settings: { mode: 'provider', providerId: 'papers' } }),
-  ).toEqual(native);
+  ).toEqual(provider);
+  for (const adapter of ['codex-search', 'responses-search', 'openai-search'] as const) {
+    expect(
+      selectSearchRoute({
+        ...options,
+        settings: { mode: 'provider', providerId: 'papers' },
+        provider: { ...provider, adapter },
+      }),
+    ).toEqual({ kind: 'none', reason: 'unavailable' });
+  }
   expect(
     selectSearchRoute({
       ...options,
@@ -113,7 +123,10 @@ test('native eligibility and parent reconstruction keep official account binding
   expect(JSON.stringify(native)).not.toContain(credentialRef);
 });
 
-async function runSearchWithWorkspace(state: 'available' | 'missing' | 'moved during approval') {
+async function runSearchWithWorkspace(
+  state: 'available' | 'missing' | 'moved during approval',
+  manual = false,
+) {
   const missing = state === 'missing';
   const pending = state === 'moved during approval';
   const root = temporaryDirectory('kite-search-default-');
@@ -171,9 +184,9 @@ async function runSearchWithWorkspace(state: 'available' | 'missing' | 'moved du
           baseURL: `http://127.0.0.1:${main.port}/v1`,
         },
         research: {
-          type: 'deepseek',
+          type: manual ? 'openai-compatible' : 'deepseek',
           name: 'Research',
-          baseURL: 'https://api.deepseek.com',
+          baseURL: manual ? 'https://qianfan.baidubce.com/v2' : 'https://api.deepseek.com',
           credentialRef: credential.id,
         },
       },
@@ -189,7 +202,7 @@ async function runSearchWithWorkspace(state: 'available' | 'missing' | 'moved du
       authorized: new Headers(options?.headers).get('authorization') === `Bearer ${secret}`,
     });
     return Response.json({
-      results: [
+      [manual ? 'references' : 'results']: [
         {
           url: 'https://research.example/result',
           title: 'Verified result',
@@ -275,6 +288,21 @@ async function runSearchWithWorkspace(state: 'available' | 'missing' | 'moved du
       canonicalIdentity: trust.canonicalIdentity,
       externalReadScopeDigest: trust.externalReadScopeDigest,
     });
+    if (manual) {
+      const manager = host.configurationManagement!(runtime);
+      const settings = await manager.readWebSearch!({ expectedStoreId });
+      expect(settings.bindingChoices).toEqual([
+        { id: expect.stringMatching(/^bind-/), name: 'Research' },
+      ]);
+      await manager.updateWebSearch!({
+        expectedStoreId,
+        subjectId: 'owner',
+        commandId: 'bind-search',
+        expectedReadSet: settings.readSet!,
+        searchProviders: [],
+        webSearch: { mode: 'provider', providerId: settings.bindingChoices![0]!.id },
+      });
+    }
     if (missing) renameSync(workspace, join(root, 'moved-workspace'));
     await client.startRun('s', {
       expectedStoreId,
@@ -310,8 +338,16 @@ async function runSearchWithWorkspace(state: 'available' | 'missing' | 'moved du
     expect(tool).toMatchObject({ definitionId: 'web.search', status: 'succeeded' });
     expect(wire).toEqual([
       {
-        url: 'https://api.deepseek.com/v1/tools/search',
-        body: { query: 'local integration', count: 5, need_content: false },
+        url: manual
+          ? 'https://qianfan.baidubce.com/v2/ai_search/web_search'
+          : 'https://api.deepseek.com/v1/tools/search',
+        body: manual
+          ? {
+              messages: [{ role: 'user', content: 'local integration' }],
+              search_source: 'baidu_search_v2',
+              resource_type_filter: [{ type: 'web', top_k: 5 }],
+            }
+          : { query: 'local integration', count: 5, need_content: false },
         authorized: true,
       },
     ]);
@@ -349,9 +385,87 @@ async function runSearchWithWorkspace(state: 'available' | 'missing' | 'moved du
 
 test.each(['available', 'missing', 'moved during approval'] as const)(
   'default Service routes DeepSeek with the workspace %s',
-  runSearchWithWorkspace,
+  (state) => runSearchWithWorkspace(state),
   25000,
 );
+
+test(
+  'manual Qianfan search runs from a local chat model and publishes sources without a search account',
+  () => runSearchWithWorkspace('available', true),
+  25000,
+);
+
+test('manual binding overrides qualified native search, stays frozen for children and recovery, and fails closed on account changes', async () => {
+  const account = {
+    provider: 'deepseek',
+    providerName: 'team',
+    id: 'team',
+    model: 'deepseek-flash',
+    baseURL: 'https://api.deepseek.com',
+    credentialRef: `credential:${crypto.randomUUID()}`,
+  };
+  const main = { ...model, providerName: 'official' };
+  const user = { models: [account, main] };
+  const choice = registeredSearchBindings(user).find(
+    ({ choice }) => choice.name === 'team',
+  )!.choice;
+  const bound = { ...user, webSearch: { mode: 'provider', bindingId: choice.id } };
+  const binding = createSearchBindings({
+    profileAccessKey: 'test',
+    modelVault: {
+      resolve: async () => {
+        throw Error('unexpected key read');
+      },
+    },
+    allowNative: async () => true,
+    qualified: async () => true,
+    runtime: () => {
+      throw Error('unexpected runtime call');
+    },
+  });
+  const scope = { expectedStoreId: 'store', subjectId: 'owner', sessionId: 's', workspaceId: 'w' };
+  const args = { model: main, user: bound, scope, enabled: true, nativeAllowed: true };
+  const manual = await binding.bind(args);
+  expect(manual.route).toMatchObject({
+    kind: 'provider',
+    adapter: 'deepseek-search',
+    providerId: 'team',
+  });
+  expect(manual.nativeWebSearch).toBeUndefined();
+  expect(manual.extension?.tools?.[0]?.model?.name).toBe('web_search');
+  expect((await binding.test(bound, main, scope)).provider).toBe('team');
+  const restored = savedSearchRoute(manual.route);
+  expect(restored).toEqual(manual.route);
+  const restore = { route: restored! };
+  expect((await binding.bind({ ...args, user, restore })).route).toEqual(manual.route);
+  expect((await binding.bind({ ...args, user, parent: restored })).route).toEqual(manual.route);
+  expect((await binding.bind({ ...args, parent: null })).route).toEqual({
+    kind: 'none',
+    reason: 'parent',
+  });
+  expect((await binding.bind({ ...args, enabled: false })).route).toEqual({
+    kind: 'none',
+    reason: 'policy',
+  });
+  const changed = {
+    ...bound,
+    models: [main, { ...account, credentialRef: `credential:${crypto.randomUUID()}` }],
+  };
+  expect((await binding.bind({ ...args, user: changed })).route).toEqual({
+    kind: 'none',
+    reason: 'unavailable',
+  });
+  await expect(binding.test(changed, main, scope)).rejects.toThrow('web_search_route_unavailable');
+  await expect(binding.bind({ ...args, user: changed, restore })).rejects.toThrow(
+    'Original binding changed',
+  );
+  const ordinary = await binding.bind({ ...args, user, nativeAllowed: false });
+  expect(ordinary.route).toMatchObject({ kind: 'provider', adapter: 'responses-search' });
+  expect((await binding.bind({ ...args, restore: { route: ordinary.route } })).route).toEqual(
+    ordinary.route,
+  );
+  expect(JSON.stringify(manual.extension?.tools)).toBe(JSON.stringify(ordinary.extension?.tools));
+});
 
 test('derived routes bind without probing, and a changed credential or disabled account cannot reopen a frozen Run', async () => {
   const vault = createCredentialVault({ backend: createTemporaryCredentialBackend() });
@@ -588,6 +702,21 @@ for (const order of [
         registered: true,
       });
       expect(override.route).not.toEqual(defaultRun.route);
+      const manager = host.configurationManagement!(runtime);
+      const settings = await manager.readWebSearch!({ expectedStoreId });
+      const primary = settings.bindingChoices!.find((option) => option.name === 'primary')!;
+      await manager.updateWebSearch!({
+        expectedStoreId,
+        subjectId: 'owner',
+        commandId: 'pick-primary',
+        expectedReadSet: settings.readSet!,
+        searchProviders: [],
+        webSearch: { mode: 'provider', providerId: primary.id },
+      });
+      expect(await resolve('secondary-with-primary-search', ids.get('secondary')!)).toEqual({
+        ...override,
+        route: defaultRun.route,
+      });
       expect(await store.listExecutions('session')).toEqual([]);
       expect(sent).toBe(0);
     } finally {

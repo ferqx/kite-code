@@ -5,8 +5,10 @@ import {
   automaticWebSearchConfiguration,
   freezeWebSearchProvider,
   parseWebSearchConfiguration,
+  registeredSearchBindings,
   type SearchProviderConfig,
   webSearchCredentialScope,
+  webSearchPreference,
 } from '../../src/web-search-configuration';
 
 const dedicated = {
@@ -19,6 +21,113 @@ const dedicated = {
     credentialRef: `credential:${crypto.randomUUID()}`,
   },
 } as const;
+
+test('only configured direct search providers appear once, excluding OpenAI, local Codex and compatible gateways', () => {
+  const config = createUserConfiguration('unused', {
+    discover: () => ({
+      alias: 'codex-local',
+      name: 'Local login',
+      models: [{ name: 'gpt-6.3-astra' }],
+    }),
+  });
+  const research = {
+    type: 'deepseek',
+    apiKey: 'private-research-key',
+    name: 'Research',
+    models: ['flash', 'pro'],
+  };
+  const user = config.normalize({
+    provider: {
+      research,
+      empty: { type: 'deepseek' },
+      placeholder: { ...research, apiKey: 'dummy' },
+      dormant: { ...research, enabled: false },
+      disabled: { ...research, models: ['pro'] },
+      lookalike: { ...research, baseURL: 'https://api.deepseek.com.invalid' },
+      openai: {
+        type: 'openai',
+        protocol: 'responses',
+        apiKey: 'private-openai-key',
+        models: ['gpt-5', 'gpt-6.3-astra'],
+      },
+      compatible: {
+        type: 'openai-compatible',
+        baseURL: 'https://api.deepseek.com/v1',
+        apiKey: 'private-gateway',
+      },
+      ollama: { type: 'ollama', models: ['local'] },
+    },
+    disabledModels: ['disabled:pro'],
+    searchProviders: [dedicated],
+    webSearch: { mode: 'provider', providerId: dedicated.id },
+  });
+  const choices = registeredSearchBindings(user).map(({ choice }) => choice);
+  expect(choices).toEqual([{ id: expect.stringMatching(/^bind-[a-f0-9]{64}$/), name: 'Research' }]);
+  expect(webSearchPreference(user)).toEqual({ mode: 'auto' });
+  expect(
+    webSearchPreference({ webSearch: { mode: 'provider', providerId: choices[0]!.id } }),
+  ).toEqual({ mode: 'auto' });
+  expect(() =>
+    webSearchPreference({ webSearch: { mode: 'provider', bindingId: 'fake' } }),
+  ).toThrow();
+  const target = (settings: typeof research) =>
+    registeredSearchBindings(config.normalize({ provider: { research: settings } }))[0]!.choice.id;
+  expect(target({ ...research, name: 'New label', models: ['another-model'] })).toBe(
+    choices[0]!.id,
+  );
+  expect(target({ ...research, apiKey: 'another-account' })).not.toBe(choices[0]!.id);
+  expect(registeredSearchBindings(withoutProjectModels(user))).toEqual([]);
+  const sameName = config.normalize({
+    provider: {
+      research,
+      other: { ...research, apiKey: 'another-account' },
+      third: { ...research, name: '自动', apiKey: 'third-account' },
+    },
+  });
+  const names = registeredSearchBindings(sameName).map(({ choice }) => choice);
+  expect(names.map(({ name }) => name)).toEqual([
+    'Research（research）',
+    'Research（other）',
+    '自动（third）',
+  ]);
+  expect(names[0]!.id).toEqual(choices[0]!.id);
+});
+test('search choices stay distinct after disambiguation and full aliases still bind', () => {
+  const config = createUserConfiguration('unused');
+  const account = (key: string, name?: string) => ({
+    type: 'deepseek',
+    apiKey: key,
+    models: ['chat'],
+    ...(name ? { name } : {}),
+  });
+  const prefix = 'a'.repeat(120);
+  const long = `${prefix}12345678`;
+  const rows = {
+    a: account('account-a', 'Team'),
+    b: account('account-b', 'Team'),
+    c: account('account-c', 'Team（a）'),
+    [long]: account('account-long'),
+    [`${prefix}87654321`]: account('account-other'),
+  };
+  for (const provider of [rows, Object.fromEntries(Object.entries(rows).reverse())]) {
+    const user = config.normalize({ provider, model: `${long}:chat` });
+    const bindings = registeredSearchBindings(user);
+    expect(new Set(bindings.map(({ choice }) => choice.name)).size).toBe(5);
+    expect(bindings.find(({ provider }) => provider.id === 'c')!.choice.name).toBe(
+      'Team（a）（c）',
+    );
+    const selected = bindings.find(({ provider }) => provider.id === long)!;
+    expect(selected.choice.name).toBe(long);
+    expect(automaticWebSearchConfiguration(user).derivedDeepSeek).toEqual({
+      status: 'configured',
+      label: prefix,
+    });
+    expect(freezeWebSearchProvider(selected.provider, { ...owned(), user }).adapter).toBe(
+      'deepseek-search',
+    );
+  }
+});
+
 function owned() {
   return {
     profileAccessKey: 'isolated-owner',

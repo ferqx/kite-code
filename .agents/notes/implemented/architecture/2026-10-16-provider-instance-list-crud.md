@@ -8,11 +8,11 @@ Status: implemented
 
 ## Decision
 
-设置主区仅按用户声明的连接平铺列表，新增最右栏表单通过下拉框提供四类快捷模板；显示名与配置身份分离。既有用户provider alias保持原样，新增实例分配不复用的随机alias；用户模型路由仍由其alias和模型名决定。旧assembly模型第一次编辑时把原连接摘要持久化为共享connectionId，新增实例取得随机ID；名称、端点、协议和凭据更改保留模型ID。读取只做安全投影，空声明可见，不执行磁盘迁移。
+列表呈现和编辑入口现由[提供商详情与路由级模型偏好](../feature/2026-12-13-provider-model-settings.md)接替。这里保留显示名与配置身份分离的决定。既有用户provider alias保持原样，新增实例分配不复用的随机alias；用户模型路由仍由其alias和模型名决定。旧assembly模型第一次编辑时把原连接摘要持久化为共享connectionId，新增实例取得随机ID；名称、端点、协议和凭据更改保留模型ID。读取只做安全投影，空声明可见，不执行磁盘迁移。
 
 Provider update沿原command/read-set/CAS与两介质回执链新增有限upsert/remove意图。删除准确连接及相关本地配置，默认引用在Service拒绝；Native在首次POST前重读本机全部定时任务与非终态运行引用并拒绝删除。Native任务保存/启用与Provider写入串行，unknown删除未明确查回前禁止新增任务引用。删除不撤销Vault秘密，也不替换会话模型或默认模型。旧会话引用缺失时应明确选择可用路由，不能由新增同名实例复活旧绑定。
 
-所有新增/编辑/确认沿既有RightSidebar与最右host。新增不另开模板列表，列表和表单均不展示历史回执内容或内部ID；仅未知更改显示简短提示和原提交查询，内部账本及未知锁保留。草稿与其读入连接事实绑定；异步结果不能覆盖后来的表单，外部刷新不能把旧字段与新read-set拼接成有效写入。保存失败保留草稿，直接提交或查询原提交确认成功后都先刷新再关闭原面板，删除后焦点返回新增入口；身份、编辑代次与原目标核验防止晚到回执关闭后来编辑器。
+新增和编辑沿用设置内容区的详情容器。列表和表单均不展示历史回执内容或内部ID；仅未知更改显示简短提示和原提交查询，内部账本及未知锁保留。草稿与其读入连接事实绑定；异步结果不能覆盖后来的表单，外部刷新不能把旧字段与新read-set拼接成有效写入。保存失败保留草稿，直接提交或查询原提交确认成功后都先刷新再关闭原面板，删除后焦点返回新增入口；身份、编辑代次与原目标核验防止晚到回执关闭后来编辑器。
 
 本决定补充[原Provider原意图与下一次选择](2026-10-06-native-provider-intents-and-next-run-selection.md)：原Vault/JSONC事实、冷GET、活动运行冻结和权限边界继续有效。当前产品行为归[模型配置手册](../../../../docs/handbook/features/models-and-configuration.md)，实现与测试归[Desktop owner](../../../../apps/desktop/docs/planning-and-settings.md#native-provider-与下一次模型选择)及[Service owner](../../../../apps/service/README.md#native-provider-与下一次模型绑定)。
 

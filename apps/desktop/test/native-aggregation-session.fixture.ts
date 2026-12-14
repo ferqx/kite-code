@@ -79,7 +79,7 @@ export type Sample = {
     readOnly: boolean;
     busy: boolean;
     navigation: string[];
-    focus: { tag: string | null; label: string | null; body: boolean; inPopup: boolean };
+    focus: { tag: string | null; label: string | null; body: boolean; inModelList: boolean };
   } | null;
 };
 declare global {
@@ -185,6 +185,15 @@ function settingsBackend() {
       diagnostics: [],
     })),
   ];
+  for (const model of models) {
+    model.contextWindowEditable = true;
+    model.contextWindowTokens = 262144;
+    model.contextWindowDefaultTokens = 262144;
+  }
+  const providerEfforts: NonNullable<ModelSettingsView['providerEfforts']> = [
+    { connectionId: 'e'.repeat(64), choices: null },
+    { connectionId: 'f'.repeat(64), choices: null },
+  ];
   let defaultModelId = 'model-a';
   const connection = {
     id: 'e'.repeat(64),
@@ -265,9 +274,16 @@ function settingsBackend() {
         }
       } else {
         const operation = (input as ModelSettingsRequest).operation;
-        const model = models.find((entry) => entry.id === operation.modelId)!;
-        if (operation.kind === 'default') defaultModelId = model.id;
-        else if (operation.kind === 'enabled') model.enabled = operation.enabled;
+        if (operation.kind === 'providerEfforts')
+          providerEfforts.find((row) => row.connectionId === operation.connectionId)!.choices =
+            operation.choices;
+        else {
+          const model = models.find((entry) => entry.id === operation.modelId)!;
+          if (operation.kind === 'default') defaultModelId = model.id;
+          else if (operation.kind === 'enabled') model.enabled = operation.enabled;
+          else if (operation.kind === 'contextWindow')
+            model.contextWindowTokens = operation.contextWindowTokens ?? 262144;
+        }
       }
       revision++;
       const publishedReadSet = structuredClone(readSet());
@@ -370,6 +386,7 @@ function settingsBackend() {
         scope: 'user',
         readSet: readSet(),
         defaultModelId,
+        providerEfforts,
         models,
         errors: [],
       } satisfies ModelSettingsView);
@@ -501,6 +518,20 @@ function settingsBackend() {
             value = await configuration.submit(input.observationId, {
               kind: 'default',
               modelId: input.modelId,
+            });
+            break;
+          case 'settings.models.providerEfforts':
+            value = await configuration.submit(input.observationId, {
+              kind: 'providerEfforts',
+              connectionId: input.connectionId,
+              choices: input.choices,
+            });
+            break;
+          case 'settings.models.contextWindow':
+            value = await configuration.submit(input.observationId, {
+              kind: 'contextWindow',
+              modelId: input.modelId,
+              contextWindowTokens: input.contextWindowTokens,
             });
             break;
           case 'settings.models.enabled':

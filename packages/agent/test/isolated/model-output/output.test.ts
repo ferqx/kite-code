@@ -1,6 +1,14 @@
 import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
-import { chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -9,6 +17,7 @@ import { createCompatibleModelBinding, createSdkModelAdapter } from '@kite-ai/ai
 import { createArtifactStore } from '../../../src/artifacts';
 import { artifactPath } from '../../../src/artifacts-files';
 import { canonicalJson, semanticDigest } from '../../../src/json';
+import { shouldCheckpointModel } from '../../../src/model-checkpoint';
 import { readModelOutput } from '../../../src/model-output';
 import { createRuntime } from '../../../src/runtime';
 import { openSqliteStore } from '../../../src/sqlite';
@@ -97,7 +106,10 @@ test('seventeen MiB actual output survives history and enters the next actual Mo
       commandId: 'start',
       request: { kind: 'run.start', content: 'local fixture' },
     });
-    const settled = await runtime.waitForCommand('start', { timeoutMs: 20000 });
+    // Windows verifies private file ACLs for each of the 544 output segments.
+    const settled = await runtime.waitForCommand('start', {
+      timeoutMs: process.platform === 'win32' ? 150000 : 20000,
+    });
     const run = await runtime.getRun((settled.receipt as { runId: string }).runId);
     expect(run?.status).toBe('completed');
     expect(model.requests).toHaveLength(2);
@@ -193,7 +205,7 @@ test('seventeen MiB actual output survives history and enters the next actual Mo
     await runtime.close();
     rmSync(root, { recursive: true, force: true });
   }
-}, 30000);
+}, 180000);
 
 async function smallFixture(
   model: ModelAdapter,
@@ -265,11 +277,11 @@ async function smallFixture(
     get effects() {
       return effects;
     },
-    async start() {
+    async start(content = 'fixture') {
       await runtime.submitCommand({
         ...scope,
         commandId: 'work',
-        request: { kind: 'run.start', content: 'fixture' },
+        request: { kind: 'run.start', content },
       });
     },
     async output() {
@@ -282,6 +294,60 @@ async function smallFixture(
     },
   };
 }
+
+test('inline checkpoint cost stays bounded for a slowly growing prefix', () => {
+  let length = 0,
+    at = 0,
+    writes = 0,
+    total = 0;
+  for (let i = 1; i <= 100; i++) {
+    if (!shouldCheckpointModel(i * 200, length, i * 110 - at)) continue;
+    length = i * 200;
+    at = i * 110;
+    writes++;
+    total += length;
+  }
+  expect(writes).toBeLessThan(25);
+  expect(total).toBeLessThan(200000);
+  expect(shouldCheckpointModel(20000, 20000, 2000)).toBe(false);
+  expect(shouldCheckpointModel(20001, 20000, 1, true)).toBe(true);
+  expect(shouldCheckpointModel(20001, 20000, 1000)).toBe(true);
+  expect(shouldCheckpointModel(52768, 20000, 1)).toBe(true);
+});
+
+test('medium input is archived once and small deltas after the inline limit share segments', async () => {
+  const prefix = 'x'.repeat(66000);
+  const input = 'y'.repeat(20000);
+  const model = createFixedModel([
+    [
+      { type: 'text_delta', text: prefix },
+      ...Array.from({ length: 100 }, () => ({ type: 'text_delta' as const, text: '雪' })),
+      finish,
+    ],
+  ]);
+  let writes = 0;
+  const f = await smallFixture(model, (method) => {
+    if (method === 'persistModelPartial') writes++;
+  });
+  try {
+    await f.start(input);
+    await f.runtime.waitForCommand('work', { timeoutMs: 30000 });
+    const saved = await f.output();
+    expect(saved.output.complete).toBe(true);
+    expect(saved.output.content).toBe(prefix + '雪'.repeat(100));
+    expect(writes).toBeLessThan(10);
+    expect(JSON.stringify(model.requests[0])).toContain(input);
+    const execution = (await f.store.listExecutions('s')).find((entry) => entry.kind === 'model')!;
+    expect(execution.result).toHaveProperty(
+      'modelInputBodyHash',
+      await semanticDigest(model.requests[0]! as unknown as Json),
+    );
+    const inspected = await f.runtime.readModelInput({ ...f.scope, executionId: execution.id });
+    expect(JSON.stringify(inspected.request)).toContain(input);
+  } finally {
+    await f.close();
+  }
+});
 
 test('Unicode split between deltas keeps exact full content/reasoning UTF8 bytes and complete call arguments', async () => {
   const text = `${'x'.repeat(66000)}🚀`,
@@ -450,7 +516,11 @@ test('wrong scope and corrupted immutable head stop next Provider; cancelled rea
         snapshot.output!.head.hash,
       ),
       bytes = readFileSync(path);
-    chmodSync(path, 0o600);
+    // Published Windows blobs deny in-place writes. Substitute a corrupt file
+    // in this fixture's private directory without relaxing the original ACL.
+    const held = `${path}.held`;
+    if (process.platform === 'win32') renameSync(path, held);
+    else chmodSync(path, 0o600);
     try {
       writeFileSync(path, 'corrupt');
       let rejected: unknown;
@@ -476,8 +546,13 @@ test('wrong scope and corrupted immutable head stop next Provider; cancelled rea
       expect(model.requests).toHaveLength(1);
       expect(f.effects).toBe(0);
     } finally {
-      writeFileSync(path, bytes);
-      chmodSync(path, 0o444);
+      if (process.platform === 'win32') {
+        rmSync(path, { force: true });
+        renameSync(held, path);
+      } else {
+        writeFileSync(path, bytes);
+        chmodSync(path, 0o444);
+      }
     }
   } finally {
     await f.close();
@@ -602,7 +677,9 @@ test('stale checkpoint cannot replace current immutable head; retry preserves or
     expect(
       (await f.store.getModelOutputSnapshot({ ...f.scope, executionId: last.executionId })).output,
     ).toEqual(before.output);
+    const cursor = (await f.store.getMetadata()).lastChangeCursor;
     await f.store.persistModelPartial(last);
+    expect((await f.store.getMetadata()).lastChangeCursor).toBe(cursor);
     release();
     await f.runtime.waitForCommand('work');
     expect((await f.output()).output.content).toBe(prefix);

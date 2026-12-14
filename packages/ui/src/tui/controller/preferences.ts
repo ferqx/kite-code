@@ -138,6 +138,7 @@ export async function chooseModel(
     this.publish({ error: 'model_settings_original_outcome_required' });
     return;
   }
+  if (operation.kind === 'providerEfforts' || operation.kind === 'contextWindow') return;
   const model = observed.models.find((m) => m.id === operation.modelId);
   if (
     !model ||

@@ -67,7 +67,14 @@ export function validateSearchOperation(
   if (
     (draft.mode === 'provider' && !draft.providerId) ||
     (draft.mode === 'disabled' && draft.providerId !== undefined) ||
-    (draft.providerId !== undefined && !ids.has(String(draft.providerId)))
+    (draft.providerId !== undefined &&
+      !ids.has(String(draft.providerId)) &&
+      !(
+        draft.mode === 'provider' &&
+        !ids.size &&
+        typeof draft.providerId === 'string' &&
+        /^bind-[0-9a-f]{64}$/.test(draft.providerId)
+      ))
   )
     fail();
   if (input.credential !== undefined) {

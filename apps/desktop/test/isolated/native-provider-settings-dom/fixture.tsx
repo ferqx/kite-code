@@ -98,7 +98,7 @@ export function fixture() {
         'API 协议': { 'chat-completions': 'Chat Completions', responses: 'Responses' },
         '凭据处理': { keep: '保留已保存凭据', replace: '保存新 API key', none: '不使用凭据' },
       };
-      const label = labels[name]?.[value];
+      const label = name.endsWith('的上下文长度') ? value : labels[name]?.[value];
       expect(label).toBeDefined();
       const item = (await openOptions(name)).find((item) => item.textContent === label);
       expect(item).toBeDefined();
@@ -129,6 +129,15 @@ export function fixture() {
     field,
     edit,
     optionLabels,
+    async addModels(value: string) {
+      await act(async () => button('添加模型').click());
+      await edit('模型名称', value);
+      await act(async () => button('添加模型').click());
+    },
+    draftNames: () =>
+      [...element.querySelectorAll('.provider-create-body .connection-model-name strong')].map(
+        (entry) => entry.textContent,
+      ),
     toast: () => dom.window.document.querySelector<HTMLElement>('.native-toast-card'),
     pending: () => main.querySelector<HTMLElement>('[aria-label="待确认的提供商更改"]'),
     requestRemoval: () => {

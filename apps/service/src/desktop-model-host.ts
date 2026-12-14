@@ -1,7 +1,7 @@
 import { type MessagePort, Worker } from 'node:worker_threads';
 import { AgentError, type RuntimeOptions } from '@kite-ai/agent';
 import { developmentWorkspaceLoader } from '@kite-ai/agent/platform-runtime';
-import { openModelPartialLane } from '@kite-ai/agent/sqlite';
+import { openModelPartialLane, shouldCheckpointModel } from '@kite-ai/agent/sqlite';
 import type { Store } from '@kite-ai/agent/storage';
 import {
   ModelAccessError,
@@ -318,13 +318,8 @@ export async function streamDesktopModel(port: MessagePort, data: DesktopModelWo
         if (Buffer.byteLength(content) + Buffer.byteLength(reasoning) + callBytes > 64 * 1024) {
           useLocalPartials();
         } else if (
-          length &&
-          (length !== savedLength || firstText) &&
-          (firstText ||
-            !savedLength ||
-            length - savedLength >= 32768 ||
-            Date.now() - lastSavedAt >= 100 ||
-            event.type === 'finish')
+          shouldCheckpointModel(length, savedLength, Date.now() - lastSavedAt, firstText) ||
+          (event.type === 'finish' && length > savedLength)
         ) {
           if (!(await checkpoint())) useLocalPartials();
           else {

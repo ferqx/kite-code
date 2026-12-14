@@ -8,10 +8,33 @@ import type {
   NativeSelection,
   NativeSettingsEditorControl,
 } from '../../../src/native-bridge';
-import { compatibleProviderPresets } from '../../../src/native-provider-presets';
-import { facts, fixture, NativeProviderSettings } from './fixture';
+import {
+  compatibleProviderBrands,
+  compatibleProviderPresets,
+} from '../../../src/native-provider-presets';
+import { facts, fixture, NativeProviderSettings, providerRecoveryClock } from './fixture';
 
 export function registerConnectionsTests() {
+  test('model templates have one directory brand, stable IDs and safe defaults for keys and account-specific URLs', () => {
+    const brands = compatibleProviderBrands.map(([brand]) => brand);
+    const ids = compatibleProviderPresets.map(({ id }) => id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(new Set(brands).size).toBe(brands.length);
+    for (const brand of brands) expect(ids.some((id) => id.startsWith(`${brand}-`))).toBe(true);
+    for (const preset of compatibleProviderPresets) {
+      expect(brands.filter((brand) => preset.id.startsWith(`${brand}-`))).toHaveLength(1);
+      if (!preset.baseURL) {
+        expect(preset.addressExample).toStartWith('https://');
+        expect(preset.manualModel).toBe(true);
+        continue;
+      }
+      const url = new URL(preset.baseURL);
+      expect(url.username + url.password + url.search + url.hash).toBe('');
+      expect(url.protocol).toBe(preset.optionalCredential ? 'http:' : 'https:');
+      if (preset.optionalCredential) expect(url.hostname).toBe('localhost');
+    }
+  });
+
   test('Provider settings show the automatic local Codex source without manual connection controls or a Codex preset', async () => {
     const f = fixture(),
       calls: NativeRequest[] = [];
@@ -78,6 +101,8 @@ export function registerConnectionsTests() {
   test('Provider form validates inline with focus, clears switched drafts and sends secret once; unknown locks across close and refresh', async () => {
     const f = fixture(),
       calls: NativeRequest[] = [];
+    // Only the explicit lookup settles this scenario, even if the DOM takes over 250 ms.
+    const recovery = providerRecoveryClock();
     let original: NativeProviderSubmission | undefined;
     let applied = 0;
     const bridge: NativeBridge = {
@@ -131,17 +156,18 @@ export function registerConnectionsTests() {
       await f.click('保存提供商配置');
       expect(f.dom.window.document.activeElement).toBe(f.field('API key'));
       await f.edit('API key', 'unsaved-secret');
-      await f.edit('模型名称', 'unsaved-model');
-      await f.edit('API 协议', 'responses');
+      await f.addModels('unsaved-model');
+      expect(f.field('API 协议').tagName).toBe('OUTPUT');
       await f.edit('服务商预设', 'deepseek');
       expect(f.field('API key').value).toBe('');
-      expect(f.field('模型名称').value).toBe('');
+      expect(f.draftNames()).toEqual([]);
       expect(f.field('服务地址').value).toBe('https://api.deepseek.com');
-      expect(f.field('API 协议')).toBeNull();
-      await f.edit('服务商预设', 'openai');
       expect(f.field('API 协议').textContent).toBe('Chat Completions');
+      await f.edit('API 协议', 'responses');
+      await f.edit('服务商预设', 'openai');
+      expect(f.field('API 协议').textContent).toBe('Responses');
       await f.edit('API key', 'saved-secret');
-      await f.edit('模型名称', 'exact-a\nexact-b');
+      await f.addModels('exact-a\nexact-b');
       await f.click('保存提供商配置');
       expect(f.field('API key').value).toBe('');
       expect(calls.filter((input) => input.method === 'settings.providers.save')).toEqual([
@@ -153,7 +179,7 @@ export function registerConnectionsTests() {
             kind: 'upsert',
             name: 'OpenAI',
             provider: 'openai',
-            protocol: 'chat-completions',
+            protocol: 'responses',
             connectionId: null,
             baseURL: 'https://api.openai.com/v1',
             modelNames: ['exact-a', 'exact-b'],
@@ -185,6 +211,7 @@ export function registerConnectionsTests() {
       expect(f.element.textContent).not.toContain('已保存提供商配置。');
       expect(calls.filter((input) => input.method === 'settings.providers.save')).toHaveLength(1);
     } finally {
+      recovery.close();
       await f.close();
     }
   });
@@ -409,7 +436,7 @@ export function registerConnectionsTests() {
       expect(f.field('API 协议').textContent).toBe('Chat Completions');
       await f.edit('API 协议', 'responses');
       await f.edit('服务地址', 'https://new.invalid/v1');
-      await f.edit('模型名称', 'new-model');
+      await f.addModels('new-model');
       await f.click('保存提供商配置');
       expect(saved.at(-1)!.operation.protocol).toBe('responses');
       expect(f.panelHost.querySelector('form')).toBeNull();
@@ -417,15 +444,17 @@ export function registerConnectionsTests() {
       await f.click('编辑 自定义服务商');
       expect(f.field('提供商名称').value).toBe('自定义服务商');
       await f.addPreset('DeepSeek');
-      expect(f.field('API 协议')).toBeNull();
-      await f.addPreset('Ollama');
-      expect(f.field('API 协议')).toBeNull();
-      await f.edit('模型名称', 'local-model');
-      await f.click('保存提供商配置');
-      expect(saved.at(-1)!.operation.protocol).toBeUndefined();
-      await f.addPreset('OpenAI');
       expect(f.field('API 协议').textContent).toBe('Chat Completions');
       await f.edit('API 协议', 'responses');
+      await f.addPreset('Ollama');
+      expect(f.field('API 协议').textContent).toBe('Chat Completions');
+      await f.edit('API 协议', 'responses');
+      await f.addModels('local-model');
+      await f.click('保存提供商配置');
+      expect(saved.at(-1)!.operation.protocol).toBe('responses');
+      await f.addPreset('OpenAI');
+      expect(f.field('API 协议').textContent).toBe('Responses');
+      expect(f.field('API 协议').tagName).toBe('OUTPUT');
       await f.edit('服务地址', 'invalid');
       await f.click('保存提供商配置');
       expect(saved).toHaveLength(4);
@@ -469,7 +498,9 @@ export function registerConnectionsTests() {
       expect(f.element.querySelector('form')).toBeNull();
       await f.click('编辑 OpenAI-compatible 1');
       expect(f.button('编辑 OpenAI-compatible 1').getAttribute('aria-expanded')).toBe('true');
-      expect(f.element.querySelectorAll('form section[aria-labelledby]')).toHaveLength(3);
+      expect(f.element.querySelectorAll('form section[aria-labelledby]')).toHaveLength(2);
+      expect(f.element.querySelector('form section[aria-label="提供商连接"]')).not.toBeNull();
+      expect(f.element.textContent).not.toContain('连接设置');
       for (const section of f.element.querySelectorAll('form section[aria-labelledby]')) {
         expect(
           f.dom.window.document.getElementById(section.getAttribute('aria-labelledby')!)
@@ -497,7 +528,7 @@ export function registerConnectionsTests() {
       await f.addPreset('Ollama');
       expect(f.button('编辑 OpenAI-compatible 1').getAttribute('aria-expanded')).toBe('false');
       expect(f.button('新增提供商').getAttribute('aria-expanded')).toBe('true');
-      expect(f.field('API 协议')).toBeNull();
+      expect(f.field('API 协议').getAttribute('role')).toBe('combobox');
       expect(f.field('凭据处理').textContent).toBe('不使用凭据');
       await f.click('关闭');
       expect(f.dom.window.document.activeElement === f.button('新增提供商')).toBe(true);
@@ -545,9 +576,9 @@ export function registerConnectionsTests() {
         expect([...f.main.querySelectorAll('.provider-instance')]).toEqual(cards);
         expect(f.dom.window.document.activeElement).toBe(f.field('服务商预设'));
         expect(f.field('API key').value).toBe('');
-        expect(f.field('模型名称').value).toBe('');
+        expect(f.draftNames()).toEqual([]);
         await f.edit('API key', `unsaved-${dismiss}`);
-        await f.edit('模型名称', 'unsaved-model');
+        await f.addModels('unsaved-model');
         await f.edit('服务地址', 'https://draft.invalid/v1');
         await f.click(dismiss);
         expect(f.panelHost.childElementCount).toBe(0);
@@ -558,7 +589,7 @@ export function registerConnectionsTests() {
       }
       await f.addPreset('OpenAI');
       expect(f.field('API key').value).toBe('');
-      expect(f.field('模型名称').value).toBe('');
+      expect(f.draftNames()).toEqual([]);
       expect(f.field('服务地址').value).toBe('https://api.openai.com/v1');
       expect(calls.filter((call) => call.method === 'settings.providers.close')).toHaveLength(2);
       expect(calls.filter((call) => call.method === 'settings.providers.read')).toHaveLength(1);
@@ -597,13 +628,13 @@ export function registerConnectionsTests() {
       await f.addPreset('OpenAI');
       const guard = editorControl.current!;
       expect(guard.hasUnsavedChanges?.()).toBe(false);
-      await f.edit('模型名称', 'draft-model');
+      await f.addModels('draft-model');
       expect(editorControl.current).toBe(guard);
       expect(guard.hasUnsavedChanges?.()).toBe(true);
       await f.click('取消');
       expect(requested).toEqual([true]);
-      expect(f.field('模型名称').value).toBe('draft-model');
-      await f.edit('模型名称', '');
+      expect(f.draftNames()).toEqual(['draft-model']);
+      await f.click('移除模型 draft-model');
       expect(guard.hasUnsavedChanges?.()).toBe(false);
       await act(async () => guard.close());
       expect(editorControl.current).toBeNull();
@@ -650,14 +681,14 @@ export function registerConnectionsTests() {
       await f.addPreset('OpenAI');
       await f.edit('服务地址', 'https://failed.invalid/v1');
       await f.edit('API key', 'one-attempt-secret');
-      await f.edit('模型名称', 'draft-model');
+      await f.addModels('draft-model');
       const form = f.panelHost.querySelector('form');
       await f.click('保存提供商配置');
       expect(f.panelHost.querySelector('form')).toBe(form);
       expect(f.toast()?.textContent).toContain('保存未能完成，请检查当前配置后重试。');
       expect(f.main.querySelector('[role="alert"]')).toBeNull();
       expect(f.field('服务地址').value).toBe('https://failed.invalid/v1');
-      expect(f.field('模型名称').value).toBe('draft-model');
+      expect(f.draftNames()).toEqual(['draft-model']);
       expect(f.field('API key').value).toBe('');
       expect(f.button('保存提供商配置').disabled).toBe(true);
       expect(f.toast()?.getAttribute('role')).toBe('alert');
@@ -722,7 +753,7 @@ export function registerConnectionsTests() {
       const origin = f.button('新增提供商');
       await f.addPreset('OpenAI');
       await f.edit('API key', 'saved-once-secret');
-      await f.edit('模型名称', 'saved-model');
+      await f.addModels('saved-model');
       await f.click('保存提供商配置');
       expect(applied).toBe(1);
       expect(calls.filter((call) => call.method === 'settings.providers.save')).toHaveLength(1);
@@ -1152,34 +1183,42 @@ export function registerConnectionsTests() {
       expect(f.dom.window.document.activeElement).toBe(select);
       expect(f.field('提供商名称').value).toBe('OpenAI');
       expect(f.field('服务地址').value).toBe('https://api.openai.com/v1');
-      expect(f.field('API 协议').textContent).toBe('Chat Completions');
+      expect(f.field('API 协议').textContent).toBe('Responses');
       for (const [id, label, url, credential] of [
         ['deepseek', 'DeepSeek', 'https://api.deepseek.com', 'replace'],
         ['openai', 'OpenAI', 'https://api.openai.com/v1', 'replace'],
         ['ollama', 'Ollama', 'http://localhost:11434/v1', 'none'],
+        ['qianfan-api', '百度千帆（文心）', 'https://qianfan.baidubce.com/v2', 'replace'],
+        ['lmstudio-local', 'LM Studio', 'http://localhost:1234/v1', 'none'],
+        ['perplexity-api', 'Perplexity', 'https://api.perplexity.ai/v1', 'replace'],
+        ['vllm-local', 'vLLM', 'http://localhost:8000/v1', 'none'],
+        ['cloudflare-api', 'Cloudflare Workers AI', '', 'replace'],
         ['compatible', '自定义服务商', '', 'none'],
         ['openai', 'OpenAI', 'https://api.openai.com/v1', 'replace'],
       ]) {
         await f.edit('提供商名称', 'unsaved-name');
         await f.edit('服务地址', 'https://unsaved.invalid/v1');
-        await f.edit('凭据处理', 'replace');
+        if (f.field('凭据处理')) await f.edit('凭据处理', 'replace');
         await f.edit('API key', 'unsaved-secret');
-        await f.edit('模型名称', 'unsaved-model');
-        if (f.field('API 协议')) await f.edit('API 协议', 'responses');
+        await f.addModels('unsaved-model');
+        if (f.field('API 协议')?.getAttribute('role') === 'combobox')
+          await f.edit('API 协议', 'responses');
         await f.edit('服务商预设', id!);
         expect(f.panelHost.querySelector('form')).toBe(form);
         expect(f.field('服务商预设')).toBe(select);
         expect(f.dom.window.document.activeElement).toBe(select);
         expect(f.field('提供商名称').value).toBe(label!);
         expect(f.field('服务地址').value).toBe(url!);
-        expect(f.field('凭据处理').textContent).toBe(
-          credential === 'replace' ? '保存新 API key' : '不使用凭据',
-        );
+        if (credential === 'replace') {
+          expect(f.field('凭据处理')).toBeNull();
+          expect(f.field<HTMLInputElement>('API key').type).toBe('password');
+        } else expect(f.field('凭据处理').textContent).toBe('不使用凭据');
         expect(f.field('API key')?.value ?? '').toBe('');
-        expect(f.field('模型名称').value).toBe('');
-        if (id === 'openai' || id === 'compatible')
-          expect(f.field('API 协议').textContent).toBe('Chat Completions');
-        else expect(f.field('API 协议')).toBeNull();
+        expect(f.draftNames()).toEqual([]);
+        expect(f.field('API 协议').textContent).toBe(
+          id === 'openai' || id === 'perplexity-api' ? 'Responses' : 'Chat Completions',
+        );
+        expect(f.field('API 协议').tagName).toBe(id === 'openai' ? 'OUTPUT' : 'BUTTON');
         expect(f.main.querySelectorAll('.provider-instance')).toHaveLength(0);
       }
       await f.click('取消');
@@ -1230,14 +1269,14 @@ export function registerConnectionsTests() {
       expect(f.field('API 协议').textContent).toBe('Responses');
       expect(f.panelHost.textContent).toContain('按量 API key（sk-）');
       await f.edit('API key', 'sk-fixture');
-      await f.edit('模型名称', 'mimo-v2.6-pro');
+      await f.addModels('mimo-v2.6-pro');
       await f.edit('服务商预设', 'mimo-token-plan');
       expect(f.field('提供商名称').value).toBe('小米 MiMo · Token Plan');
       expect(f.field('服务地址').value).toBe('https://token-plan-cn.xiaomimimo.com/v1');
       expect(f.field('API 协议').textContent).toBe('Responses');
       expect(f.panelHost.textContent).toContain('个人（tp-）或团队（ttp-）');
       expect(f.field('API key').value).toBe('');
-      expect(f.field('模型名称').value).toBe('');
+      expect(f.draftNames()).toEqual([]);
       await f.edit('服务商预设', 'minimax-api');
       expect(f.field('服务地址').value).toBe('https://api.minimax.cn/v1');
       expect(f.panelHost.textContent).toContain('留空时保存会查询');
@@ -1249,13 +1288,14 @@ export function registerConnectionsTests() {
       expect(f.field('服务地址').value).toBe('https://api.moonshot.cn/v1');
       expect(f.field('API 协议').textContent).toBe('Chat Completions');
       await f.edit('API key', 'api-fixture');
-      await f.edit('模型名称', 'kimi-open-model');
+      await f.addModels('kimi-open-model');
       await f.edit('服务商预设', 'kimi-code');
       expect(f.field('服务地址').value).toBe('https://api.kimi.com/coding/v1');
       expect(f.field('API 协议').textContent).toBe('Responses');
       expect(f.field('API key').value).toBe('');
-      expect(f.field('模型名称').value).toBe('');
-      expect(await f.optionLabels('凭据处理')).toEqual(['保存新 API key']);
+      expect(f.draftNames()).toEqual([]);
+      expect(f.field('凭据处理')).toBeNull();
+      expect(f.field<HTMLInputElement>('API key').type).toBe('password');
       await f.edit('API key', 'plan-fixture');
       await f.click('保存提供商配置');
       expect(calls).toHaveLength(0);
@@ -1264,6 +1304,7 @@ export function registerConnectionsTests() {
       );
       expect(f.dom.window.document.activeElement).toBe(f.field('模型名称'));
       await f.edit('模型名称', 'k3');
+      await f.click('添加模型');
       await f.click('保存提供商配置');
       expect(calls.filter(({ method }) => method === 'settings.providers.save')).toEqual([
         {
@@ -1328,6 +1369,7 @@ export function registerConnectionsTests() {
         ),
       );
       await f.click('新增提供商');
+      await f.click('添加模型');
       await f.click('获取模型目录');
       expect(f.dom.window.document.activeElement).toBe(f.field('API key'));
       expect(calls).toEqual([]);
@@ -1335,7 +1377,8 @@ export function registerConnectionsTests() {
       await f.edit('模型名称', 'manual-id');
       await f.click('获取模型目录');
       expect(f.button('保存提供商配置').disabled).toBe(true);
-      await f.click('正在获取…');
+      expect(f.button('获取模型目录').getAttribute('aria-busy')).toBe('true');
+      await f.click('获取模型目录');
       expect(calls).toHaveLength(1);
       await act(async () =>
         fail(Object.assign(Error(), { code: 'provider_discovery_auth_failed' })),
@@ -1369,6 +1412,21 @@ export function registerConnectionsTests() {
       await act(async () => boxes[1]!.click());
       expect(f.field('模型名称').value).toBe('manual-id\nbeta');
       expect(f.panelHost.querySelector('[aria-label="服务商模型目录"]')).toBe(list);
+      await f.edit('筛选服务商模型目录', 'ALP');
+      expect(list.querySelectorAll('input')).toHaveLength(1);
+      await f.click('全选匹配项');
+      expect(f.field('模型名称').value).toBe('manual-id\nbeta\nalpha');
+      await f.click('取消全选');
+      expect(f.field('模型名称').value).toBe('manual-id\nbeta');
+      await f.edit('筛选服务商模型目录', 'unmatched');
+      expect(list.textContent).toContain('没有匹配的模型');
+      await f.click('清空筛选');
+      expect(list.querySelectorAll('input')).toHaveLength(2);
+      expect(f.dom.window.document.activeElement === f.field('筛选服务商模型目录')).toBe(true);
+      expect(f.field('模型名称').value).toBe('manual-id\nbeta');
+      expect(f.button('保存提供商配置').disabled).toBe(true);
+      await f.click('添加模型');
+      expect(f.draftNames()).toEqual(['manual-id', 'beta']);
       await f.click('保存提供商配置');
       expect(calls.filter(({ method }) => method === 'settings.providers.save')).toEqual([
         expect.objectContaining({
@@ -1437,7 +1495,7 @@ export function registerConnectionsTests() {
         expect(f.dom.window.document.activeElement).toBe(f.field('提供商名称'));
         await f.edit('提供商名称', name);
         await f.edit('API key', `fixture-secret-${name}`);
-        await f.edit('模型名称', 'deepseek-chat');
+        await f.addModels('deepseek-chat');
         await f.click('保存提供商配置');
       }
       expect(f.main.querySelectorAll('.provider-instance')).toHaveLength(2);

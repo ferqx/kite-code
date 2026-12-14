@@ -19,9 +19,76 @@ import {
 
 registerChoicesTests();
 
+test('a provider restricts thinking for all of its models to the checked levels, including after a previous run outside that set', async () => {
+  const f = fixture();
+  const catalogue = structuredClone(facts);
+  catalogue.selectedModelId = 'a';
+  const connectionId = 'a'.repeat(64);
+  catalogue.models[0]!.connectionId = connectionId;
+  catalogue.models[1]!.connectionId = 'b'.repeat(64);
+  catalogue.models.push({ ...catalogue.models[0]!, id: 'another', model: 'another' });
+  catalogue.providerEfforts = [
+    { connectionId, choices: ['medium', 'xhigh'] },
+    { connectionId: 'b'.repeat(64), choices: null },
+  ];
+  const bridge: NativeBridge = { watch: () => () => {}, request: async () => catalogue };
+  const prior = previousRun('max');
+  const selection = { ...selected('s'), runs: [prior] };
+  let resolved: NativeModelChoice | undefined;
+  const chosen: NativeModelChoice[] = [];
+  function Host() {
+    const [value, setValue] = useState<NativeModelChoice>({});
+    return (
+      <NativeModelPicker
+        bridge={bridge}
+        generation={1}
+        selection={selection}
+        value={value}
+        onChange={(choice) => {
+          chosen.push(choice);
+          setValue(choice);
+        }}
+        onReady={(_ready, choice) => {
+          resolved = choice;
+        }}
+      />
+    );
+  }
+  try {
+    await act(async () => f.root.render(<Host />));
+    expect(resolved).toEqual({ modelId: 'a', reasoningEffort: 'medium' });
+    expect(chosen).toHaveLength(0);
+    expect(prior).toEqual(previousRun('max'));
+    await f.click('模型：remote-a，思考程度：中');
+    const slider = f.element.querySelector<HTMLElement>('[role="slider"]')!;
+    expect(slider.getAttribute('aria-valuemax')).toBe('1');
+    await act(async () => {
+      slider.dispatchEvent(
+        new f.dom.window.KeyboardEvent('keydown', { key: 'End', bubbles: true }),
+      );
+    });
+    expect(chosen).toEqual([{ modelId: 'a', reasoningEffort: 'xhigh' }]);
+    expect(resolved).toEqual(chosen[0]);
+    expect(f.element.querySelector('.effort-value')?.textContent).toBe('极高');
+    await f.click('选择模型，当前 openai / remote-a');
+    await f.click('选择模型 another');
+    expect(resolved).toEqual({ modelId: 'another', reasoningEffort: 'medium' });
+    expect(f.element.querySelector('[role="slider"]')?.getAttribute('aria-valuemax')).toBe('1');
+    await f.click('选择模型，当前 openai / another');
+    await f.click('deepseek');
+    await f.click('选择模型 b');
+    expect(resolved).toEqual({ modelId: 'b', reasoningEffort: 'medium' });
+    expect(f.element.querySelector('[role="slider"]')?.getAttribute('aria-valuemax')).toBe('5');
+  } finally {
+    await f.close();
+  }
+});
+
 for (const source of [
   { protocol: 'chat-completions', provider: 'compatible', expected: 'Chat Completions' },
   { protocol: 'responses', provider: 'openai', expected: 'Responses' },
+  { protocol: 'responses', provider: 'deepseek', expected: 'Responses' },
+  { protocol: 'responses', provider: 'ollama', expected: 'Responses' },
   { protocol: undefined, provider: 'codex', expected: 'Responses' },
 ] as const)
   test(`the first actual Run limits only protocol family while same-family model and effort remain selectable (${source.expected}/${source.provider})`, async () => {
@@ -319,7 +386,7 @@ test('an unverified first Run blocks sending and does not infer its protocol fro
         snapshot: {
           version: 1,
           digest: 'a',
-          configuration: { models: [{ id: 'a', provider: 'deepseek', protocol: 'responses' }] },
+          configuration: { models: [{ id: 'a', provider: 'deepseek', protocol: 'unsupported' }] },
         },
       },
     },

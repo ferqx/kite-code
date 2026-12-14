@@ -1,5 +1,10 @@
 import { createHash } from 'node:crypto';
 import { validateMcpSourceEntry } from '../../config/mcp-entry';
+import {
+  modelEfforts,
+  validInitialModelSettings,
+  validUserModelSetting,
+} from '../../config/model-settings';
 import { canonicalJson } from '../../json';
 import type { Store } from '../port';
 import { AgentError, type HostMutationRecord, type Json } from '../types';
@@ -372,6 +377,7 @@ function safe(db: SqliteOperations, input: Parameters<Store['beginHostMutation']
                 'connectionId',
                 'credential',
                 'modelNames',
+                'initialModelSettings',
                 'provider',
                 'protocol',
                 'kind',
@@ -405,6 +411,7 @@ function safe(db: SqliteOperations, input: Parameters<Store['beginHostMutation']
           typeof operation.baseURL !== 'string' ||
           !operation.baseURL ||
           operation.baseURL.length > 4096 ||
+          !validInitialModelSettings(operation) ||
           !Array.isArray(operation.modelNames) ||
           operation.modelNames.some(
             (name) =>
@@ -435,20 +442,20 @@ function safe(db: SqliteOperations, input: Parameters<Store['beginHostMutation']
         !operation ||
         typeof operation !== 'object' ||
         Array.isArray(operation) ||
-        typeof operation.modelId !== 'string' ||
-        !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(operation.modelId) ||
-        (operation.kind === 'enabled'
-          ? typeof operation.enabled !== 'boolean' ||
-            Object.keys(operation).sort().join(',') !== 'enabled,kind,modelId'
-          : operation.kind === 'effort'
-            ? Object.keys(operation).sort().join(',') !== 'kind,modelId,reasoningEffort' ||
-              (operation.reasoningEffort !== null &&
-                (typeof operation.reasoningEffort !== 'string' ||
-                  !['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultar'].includes(
-                    operation.reasoningEffort,
-                  )))
-            : operation.kind !== 'default' ||
-              Object.keys(operation).sort().join(',') !== 'kind,modelId')
+        (operation.kind === 'providerEfforts' || operation.kind === 'contextWindow'
+          ? value.scope !== 'user' || !validUserModelSetting(operation)
+          : typeof operation.modelId !== 'string' ||
+            !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(operation.modelId) ||
+            (operation.kind === 'enabled'
+              ? typeof operation.enabled !== 'boolean' ||
+                Object.keys(operation).sort().join(',') !== 'enabled,kind,modelId'
+              : operation.kind === 'effort'
+                ? Object.keys(operation).sort().join(',') !== 'kind,modelId,reasoningEffort' ||
+                  (operation.reasoningEffort !== null &&
+                    (typeof operation.reasoningEffort !== 'string' ||
+                      !modelEfforts.has(operation.reasoningEffort)))
+                : operation.kind !== 'default' ||
+                  Object.keys(operation).sort().join(',') !== 'kind,modelId'))
       )
         throw new AgentError('invalid_host_mutation');
     }

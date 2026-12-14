@@ -372,7 +372,7 @@ for (const peer of ['own-submitting', 'foreign-submitting', 'provider-submitting
     }
   });
 
-test('a large connection popover filters by name and retains focus, results, and position through one save', async () => {
+test('a provider detail with a large model list filters by name and retains focus, results, and position through one save', async () => {
   const many = Array.from({ length: 60 }, (_, index) => ({
     ...facts.models[0]!,
     id: `route-${String(index).padStart(3, '0')}`,
@@ -393,8 +393,9 @@ test('a large connection popover filters by name and retains focus, results, and
   try {
     await f.render();
     const trigger = f.button('管理 服务一 的模型');
-    expect(trigger.getAttribute('aria-expanded')).toBe('false');
-    expect(trigger.textContent).toContain('60 个模型 · 已启用 30 个');
+    expect(trigger.hasAttribute('aria-expanded')).toBe(false);
+    expect(trigger.querySelector('.connection-models-action')).toBeNull();
+    expect(trigger.textContent).toContain('30 / 60 个模型已启用');
     expect(f.element.querySelectorAll('[role="switch"]')).toHaveLength(0);
     await act(async () => trigger.click());
     const popup = f.element.querySelector('[aria-label="服务一 的模型管理"]')!;
@@ -412,7 +413,7 @@ test('a large connection popover filters by name and retains focus, results, and
     expect(popup.querySelectorAll('[role="switch"]')).toHaveLength(0);
     expect(popup.querySelector('[role="status"]')?.textContent).toBe('没有匹配的模型');
     expect(viewport.scrollTop).toBe(0);
-    expect(trigger.textContent).toContain('60 个模型 · 已启用 30 个');
+    expect(trigger.textContent).toContain('30 / 60 个模型已启用');
     await act(async () => setField(f, '搜索 服务一 的模型', '  ReMoTe-5  '));
     expect(
       [...popup.querySelectorAll('[role="switch"]')].map((node) => node.getAttribute('aria-label')),
@@ -432,7 +433,7 @@ test('a large connection popover filters by name and retains focus, results, and
     expect(f.element.querySelector('.connection-models-viewport') === viewport).toBe(true);
     expect(viewport.scrollTop).toBe(180);
     expect(popup.querySelectorAll('[role="switch"]')).toHaveLength(11);
-    expect(trigger.textContent).toContain('60 个模型 · 已启用 31 个');
+    expect(trigger.textContent).toContain('31 / 60 个模型已启用');
     expect(f.calls.filter((input) => input.method === 'settings.models.enabled')).toEqual([
       {
         method: 'settings.models.enabled',
@@ -577,19 +578,19 @@ test('connection summary waits for first facts and refresh retains the complete 
     expect(trigger.textContent).not.toContain('0 个模型');
     await act(async () => initial.resolve(structuredClone(facts)));
     expect(trigger.disabled).toBe(false);
-    expect(trigger.textContent).toContain('4 个模型 · 已启用 3 个');
+    expect(trigger.textContent).toContain('3 / 4 个模型已启用');
     await act(async () => trigger.click());
     const viewport = f.element.querySelector<HTMLDivElement>('.connection-models-viewport')!;
     viewport.scrollTop = 180;
     await f.render(selected('old'), [], { revision: 1 });
-    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(trigger.getAttribute('aria-current')).toBe('page');
     expect(trigger.disabled).toBe(false);
     expect(f.element.querySelector('.connection-models-viewport') === viewport).toBe(true);
     expect(viewport.scrollTop).toBe(180);
     await act(async () => refreshing.resolve({ ...facts, observationId: 8 }));
     expect(viewport.scrollTop).toBe(180);
     expect(f.element.querySelectorAll('[role="switch"]')).toHaveLength(4);
-    expect(trigger.textContent).toContain('4 个模型 · 已启用 3 个');
+    expect(trigger.textContent).toContain('3 / 4 个模型已启用');
     expect(reads).toBe(2);
     expect(f.calls.every((input) => input.method === 'settings.models.read')).toBe(true);
   } finally {
@@ -622,7 +623,8 @@ test('connection manager portals inside its settings dialog, closes only itself 
     const settings = f.element.querySelector('.desktop-settings')!;
     await act(async () => trigger.click());
     const popup = f.element.querySelector('[aria-label="服务一 的模型管理"]')!;
-    expect(popup.getAttribute('role')).toBe('dialog');
+    expect(popup.tagName).toBe('ASIDE');
+    expect(popup.querySelector('.connection-models-page')).not.toBeNull();
     expect(popup.closest('.desktop-settings') === settings).toBe(true);
     expect(popup.closest('.fixture-provider-card')).toBeNull();
     expect(popup.closest('.connection-models')).toBeNull();
@@ -651,7 +653,7 @@ test('connection manager portals inside its settings dialog, closes only itself 
     await act(async () => trigger.click());
     expect(f.element.querySelectorAll('[role="switch"]')).toHaveLength(4);
     await act(async () => f.toggle('b').click());
-    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(trigger.getAttribute('aria-current')).toBe('page');
     expect(f.element.querySelector('[aria-label="服务一 的模型管理"]')).not.toBeNull();
     expect(f.toggle('b').disabled).toBe(true);
     expect(f.element.textContent).toContain('模型禁用更改结果待确认');
@@ -678,7 +680,7 @@ test('connection manager portals inside its settings dialog, closes only itself 
   }
 });
 
-test('pointer dismissal of model popover leaves the outside settings control focused and never saves', async () => {
+test('a provider detail stays open when an unrelated control is clicked and never saves', async () => {
   const f = fixture(
     async (input) => (input.method === 'settings.models.read' ? structuredClone(facts) : null),
     ['a', 'b'],
@@ -701,9 +703,13 @@ test('pointer dismissal of model popover leaves the outside settings control foc
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(f.element.querySelector('[aria-label="服务一 的模型管理"]')).toBeNull();
+    expect(f.element.querySelector('[aria-label="服务一 的模型管理"]')).not.toBeNull();
     expect(f.element.querySelector('.desktop-settings')).not.toBeNull();
     expect(f.dom.window.document.activeElement === outside).toBe(true);
+    await act(async () =>
+      f.element.querySelector<HTMLButtonElement>('aside .right-sidebar-close')!.click(),
+    );
+    expect(f.element.querySelector('[aria-label="服务一 的模型管理"]')).toBeNull();
     expect(f.calls).toEqual([{ method: 'settings.models.read', generation: 1, scope: 'user' }]);
   } finally {
     await f.close();

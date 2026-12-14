@@ -1,3 +1,4 @@
+import { validInitialModelSettings, validUserModelSetting } from '../config/model-settings';
 import { canonicalJson } from '../json';
 import type { Database } from '../storage/sqlite/driver';
 import type { Json } from '../storage/types';
@@ -54,9 +55,13 @@ function validate(raw: unknown, commandId: string): void {
     ? object(
         input.operation,
         ['provider', 'connectionId', 'baseURL', 'modelNames', 'credential'],
-        ['protocol', 'kind', 'name'],
+        ['protocol', 'kind', 'name', 'initialModelSettings'],
       )
-    : object(input.operation, ['kind', 'modelId'], ['enabled']);
+    : object(
+        input.operation,
+        ['kind'],
+        ['modelId', 'enabled', 'contextWindowTokens', 'connectionId', 'choices'],
+      );
   if (provider) {
     if (
       (operation.kind !== undefined && !oneOf(operation.kind, ['upsert', 'remove'])) ||
@@ -78,6 +83,7 @@ function validate(raw: unknown, commandId: string): void {
       (operation.connectionId !== null && !hash(operation.connectionId)) ||
       typeof operation.baseURL !== 'string' ||
       operation.baseURL.length > 4096 ||
+      !validInitialModelSettings(operation) ||
       !Array.isArray(operation.modelNames) ||
       operation.modelNames.some(
         (name) => typeof name !== 'string' || name.length < 1 || name.length > 256,
@@ -95,11 +101,13 @@ function validate(raw: unknown, commandId: string): void {
       url.hash
     )
       throw Error();
+  } else if (operation.kind === 'providerEfforts' || operation.kind === 'contextWindow') {
+    if (readSet.workspaceEtag !== null || !validUserModelSetting(operation)) throw Error();
   } else if (
     !modelId(operation.modelId) ||
     (operation.kind === 'enabled'
-      ? typeof operation.enabled !== 'boolean'
-      : operation.kind !== 'default' || Object.hasOwn(operation, 'enabled'))
+      ? Object.keys(operation).length !== 3 || typeof operation.enabled !== 'boolean'
+      : operation.kind !== 'default' || Object.keys(operation).length !== 2)
   )
     throw Error();
   const state = object(

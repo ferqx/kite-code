@@ -9,7 +9,11 @@ import type { JsonObject } from '@kite-ai/agent/config';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { privateDirectory } from '@kite-ai/agent/windows-path-security';
-import { createClient, type ProviderSettingsRequest } from '@kite-ai/client';
+import {
+  createClient,
+  type ModelSettingsRequest,
+  type ProviderSettingsRequest,
+} from '@kite-ai/client';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { startService } from '../../src/index';
 
@@ -122,6 +126,415 @@ const manual = (
   baseURL,
   modelNames: [`actual-${provider}`],
   credential: provider === 'openai' || provider === 'deepseek' ? 'replace' : 'none',
+});
+
+test('a model connection supplies the search choice without a second secret and a plan does not survive key rotation', async () => {
+  const f = await fixture();
+  const { client, storeId } = f;
+  try {
+    writeFileSync(f.file, '{"provider":{}}');
+    const operation: ProviderSettingsRequest['operation'] = {
+      ...manual('compatible', 'https://api.minimax.cn/v1'),
+      kind: 'upsert',
+      name: 'Same endpoint',
+      credential: 'replace',
+      modelNames: ['chat', 'fast'],
+      initialModelSettings: [{ name: 'chat', enabled: true }],
+    };
+    await client.updateProviderSettings(
+      await f.input('subscribe', operation, 'sk-cp-subscription'),
+    );
+    const settings = await client.getWebSearchSettings({ storeId });
+    expect(settings.bindingChoices).toEqual([
+      { name: 'Same endpoint', id: expect.stringMatching(/^bind-/) },
+    ]);
+    const binding = { mode: 'provider' as const, providerId: settings.bindingChoices![0]!.id };
+    expect(
+      (
+        await client.saveWebSearchSettings({
+          commandId: 'select-plan',
+          expectedStoreId: storeId,
+          expectedReadSet: settings.readSet!,
+          searchProviders: [],
+          webSearch: binding,
+        })
+      ).state,
+    ).toBe('applied');
+    expect(f.puts).toBe(1);
+    expect(readFileSync(f.file, 'utf8')).not.toContain('sk-cp-subscription');
+    expect(JSON.stringify(settings)).not.toContain('credential:');
+    const provider = (await client.getProviderSettings({ storeId })).providers.find(
+      (entry) => entry.id === 'compatible',
+    )!;
+    const connectionId = provider.connections[0]!.id;
+    const edit = {
+      ...manual('compatible', operation.baseURL),
+      kind: 'upsert' as const,
+      modelNames: ['chat', 'fast'],
+      connectionId,
+      name: 'Renamed',
+    };
+    await client.updateProviderSettings(await f.input('rename', { ...edit, credential: 'keep' }));
+    const renamed = await client.getWebSearchSettings({ storeId });
+    expect(renamed.bindingChoices).toEqual([{ name: 'Renamed', id: binding.providerId }]);
+    expect(renamed.webSearch).toEqual(binding);
+    await client.updateProviderSettings(
+      await f.input('metered', { ...edit, credential: 'replace' }, 'metered-only'),
+    );
+    const rotated = await client.getWebSearchSettings({ storeId });
+    expect(rotated.bindingChoices).toEqual([]);
+    expect(rotated.webSearch).toEqual(binding);
+    expect(f.puts).toBe(2);
+    expect(readFileSync(f.file, 'utf8')).not.toContain('searchCredential');
+    expect(readFileSync(f.file, 'utf8')).not.toContain('metered-only');
+  } finally {
+    await f.close();
+  }
+}, 25000);
+
+for (const format of ['provider', 'assembly'] as const) {
+  test(`a new ${format} connection publishes draft switches and windows in one write without changing the default`, async () => {
+    const f = await fixture();
+    try {
+      if (format === 'provider')
+        writeFileSync(
+          f.file,
+          '// preserve this comment\n{"provider":{"local":{"type":"openai-compatible","baseURL":"http://127.0.0.1:9900/v1","models":["prior"]}},"model":"local:prior","unknown":"preserved"}',
+        );
+      const before = await f.client.getModelSettings('user', { storeId: f.storeId });
+      const initial = [
+        { name: 'explicit', enabled: true, contextWindowTokens: 131072 },
+        { name: 'custom', enabled: false, contextWindowTokens: 213777 },
+        { name: 'active', enabled: true },
+      ];
+      const operation: ProviderSettingsRequest['operation'] = {
+        ...manual('deepseek'),
+        name: 'Draft',
+        kind: 'upsert',
+        modelNames: ['custom', 'untouched', 'active', 'explicit'],
+        initialModelSettings: initial,
+      };
+      const request = await f.input('new-draft', operation, 'draft-secret');
+      const original = readFileSync(f.file, 'utf8');
+      for (const invalid of [
+        [{ ...initial[0]!, name: 'missing' }],
+        [initial[1]!, initial[1]!],
+        [{ ...initial[0]!, contextWindowTokens: 0 }],
+        [{ ...initial[0]!, secret: 'private' }],
+      ]) {
+        await expect(
+          f.client.updateProviderSettings({
+            ...request,
+            commandId: crypto.randomUUID(),
+            operation: { ...operation, initialModelSettings: invalid },
+          }),
+        ).rejects.toMatchObject({ code: 'invalid_request' });
+      }
+      expect(readFileSync(f.file, 'utf8')).toBe(original);
+      expect(f.puts).toBe(0);
+      const receipt = await f.client.updateProviderSettings(request);
+      expect(receipt).toMatchObject({ state: 'applied', providerSettings: { operation } });
+      expect(await f.client.updateProviderSettings(request)).toEqual(receipt);
+      expect(await f.client.getHostMutation(request.commandId, { storeId: f.storeId })).toEqual(
+        receipt,
+      );
+      expect(f.puts).toBe(1);
+      const view = await f.client.getModelSettings('user', { storeId: f.storeId });
+      expect(view.defaultModelId).toBe(before.defaultModelId);
+      const byName = (name: string) => view.models.find((row) => row.model === name)!;
+      expect(byName('active')).toMatchObject({ enabled: true, contextWindowTokens: 262144 });
+      expect(byName('untouched')).toMatchObject({ enabled: false, contextWindowTokens: 262144 });
+      expect(byName('explicit')).toMatchObject({
+        enabled: true,
+        contextWindowTokens: 131072,
+        contextWindowDefaultTokens: 262144,
+      });
+      expect(byName('custom')).toMatchObject({
+        enabled: false,
+        contextWindowTokens: 213777,
+        contextWindowDefaultTokens: 262144,
+      });
+      expect(readFileSync(f.file, 'utf8')).toContain('// preserve this comment');
+      expect(readFileSync(f.file, 'utf8')).not.toContain('draft-secret');
+      expect(JSON.stringify(receipt)).not.toContain('draft-secret');
+      await expect(
+        f.client.updateProviderSettings({
+          ...request,
+          operation: { ...operation, connectionId: byName('active').connectionId! },
+        }),
+      ).rejects.toMatchObject({ code: 'invalid_request' });
+      expect(f.puts).toBe(1);
+      expect(
+        (
+          await f.client.updateModelSettings('user', {
+            commandId: 'reset-draft-window',
+            expectedStoreId: f.storeId,
+            expectedReadSet: view.readSet!,
+            operation: {
+              kind: 'contextWindow',
+              modelId: byName('custom').id,
+              contextWindowTokens: null,
+            },
+          })
+        ).state,
+      ).toBe('applied');
+      const reset = await f.client.getModelSettings('user', { storeId: f.storeId });
+      expect(reset.models.find((row) => row.model === 'custom')).toMatchObject({
+        enabled: false,
+        contextWindowTokens: 262144,
+      });
+    } finally {
+      await f.close();
+    }
+  });
+}
+
+test('context is route-specific and effort choices are isolated between same-address connections', async () => {
+  const f = await fixture();
+  try {
+    const provider = {
+      type: 'openai-compatible',
+      baseURL: 'http://127.0.0.1:1234/v1',
+      apiKey: 'private-fixture-only',
+      effort: 'low',
+      modelKwargs: { temperature: 0.7 },
+      models: [
+        { name: 'same', contextWindow: 128000, maxOutputTokens: 8192, extra: true },
+        'sibling',
+      ],
+    };
+    const raw = {
+      provider: { one: provider, two: provider },
+      model: 'one:same',
+      disabledModels: ['two:same'],
+    };
+    writeFileSync(f.file, `// retain provider metadata\n${JSON.stringify(raw)}`);
+    const read = () => f.client.getModelSettings('user', { storeId: f.storeId });
+    const before = await read();
+    const model = before.models.find(
+      (entry) => entry.provider === 'two' && entry.model === 'same',
+    )!;
+    const connectionId = model.connectionId!;
+    expect(model).toMatchObject({
+      enabled: false,
+      contextWindowDefaultTokens: 128000,
+      contextWindowEditable: true,
+    });
+    const request: ModelSettingsRequest = {
+      commandId: 'route-context',
+      expectedStoreId: f.storeId,
+      expectedReadSet: before.readSet!,
+      operation: { kind: 'contextWindow', modelId: model.id, contextWindowTokens: 1048576 },
+    };
+    const saved = await f.client.updateModelSettings('user', request);
+    const after = await read();
+    expect(saved.receipt).toMatchObject({ status: 'applied', postReadSet: after.readSet });
+    expect(await f.client.getHostMutation(request.commandId, { storeId: f.storeId })).toEqual(
+      saved,
+    );
+    expect(await f.client.updateModelSettings('user', request)).toEqual(saved);
+    expect(after.defaultModelId).toBe(before.defaultModelId);
+    expect(after.models.find((entry) => entry.id === model.id)).toMatchObject({
+      enabled: false,
+      contextWindowTokens: 1048576,
+      reasoningEffort: 'low',
+      usableInputTokens: 1048576 - 8192 - Math.floor(1048576 * 0.02),
+    });
+    expect(after.models.filter((entry) => entry.id !== model.id)).toEqual(
+      before.models.filter((entry) => entry.id !== model.id),
+    );
+    const shared: ModelSettingsRequest = {
+      ...request,
+      commandId: 'provider-efforts',
+      expectedReadSet: after.readSet!,
+      operation: { kind: 'providerEfforts', connectionId, choices: ['high', 'medium'] },
+    };
+    const receipt = await f.client.updateModelSettings('user', shared);
+    expect(receipt.state).toBe('applied');
+    expect(await f.client.getHostMutation(shared.commandId, { storeId: f.storeId })).toEqual(
+      receipt,
+    );
+    const updated = await read();
+    expect(
+      updated.providerEfforts?.find((item) => item.connectionId === connectionId)?.choices,
+    ).toEqual(['medium', 'high']);
+    expect(
+      updated.providerEfforts?.find((item) => item.connectionId !== connectionId)?.choices,
+    ).toBeNull();
+    expect(updated.models).toEqual(after.models);
+    expect(JSON.stringify([updated, saved])).not.toContain(provider.apiKey);
+    const savedText = readFileSync(f.file, 'utf8');
+    expect(savedText).toContain('// retain provider metadata');
+    expect(JSON.parse(savedText.slice(savedText.indexOf('{')))).toEqual({
+      ...raw,
+      modelOptions: { [model.id]: { contextWindowTokens: 1048576 } },
+      providerEfforts: { [connectionId]: ['medium', 'high'] },
+    });
+    await expect(
+      f.client.updateModelSettings('user', { ...request, commandId: 'stale-context' }),
+    ).rejects.toMatchObject({ code: 'configuration_read_set_conflict' });
+    expect(readFileSync(f.file, 'utf8')).toBe(savedText);
+    for (const operation of [
+      { kind: 'contextWindow', modelId: model.id, contextWindowTokens: null },
+      { kind: 'providerEfforts', connectionId, choices: null },
+    ] as const) {
+      const cleared = await f.client.updateModelSettings('user', {
+        ...request,
+        commandId: crypto.randomUUID(),
+        expectedReadSet: (await read()).readSet!,
+        operation,
+      });
+      expect(cleared.state).toBe('applied');
+    }
+    expect((await read()).models).toEqual(before.models);
+    expect((await read()).providerEfforts).toEqual(before.providerEfforts);
+    expect(f.puts).toBe(0);
+  } finally {
+    await f.close();
+  }
+});
+
+test('adding models and changing the protocol preserve the connection choice until removal', async () => {
+  const f = await fixture();
+  try {
+    const endpoint = 'https://local.invalid/v1';
+    const conn = manual('compatible', endpoint);
+    const create = await f.input('new-compatible', {
+      ...conn,
+      name: 'Primary',
+      modelNames: ['one'],
+    });
+    expect((await f.client.updateProviderSettings(create)).state).toBe('applied');
+    const read = () => f.client.getModelSettings('user', { storeId: f.storeId });
+    const before = await read();
+    const first = before.models.find((model) => model.model === 'one')!;
+    const connectionId = first.connectionId!;
+    const write = await f.client.updateModelSettings('user', {
+      commandId: 'allow-medium-high',
+      expectedStoreId: f.storeId,
+      expectedReadSet: before.readSet!,
+      operation: { kind: 'providerEfforts', connectionId, choices: ['medium', 'high'] },
+    });
+    expect(write.state).toBe('applied');
+    const update = await f.input('rename-and-append', {
+      ...conn,
+      connectionId,
+      name: 'Renamed',
+      protocol: 'responses',
+      modelNames: ['new', 'one'],
+    });
+    expect((await f.client.updateProviderSettings(update)).state).toBe('applied');
+    const current = await read();
+    expect(
+      current.models
+        .filter((entry) => entry.connectionId === connectionId)
+        .map((entry) => entry.model)
+        .sort(),
+    ).toEqual(['new', 'one']);
+    expect(current.models.find((entry) => entry.id === first.id)).toMatchObject({
+      connectionId,
+      protocol: 'responses',
+      enabled: first.enabled,
+    });
+    expect(current.models.find((entry) => entry.model === 'new')).toMatchObject({
+      connectionId,
+      protocol: 'responses',
+      enabled: false,
+    });
+    expect(current.providerEfforts?.filter((entry) => entry.connectionId === connectionId)).toEqual(
+      [{ connectionId, choices: ['medium', 'high'] }],
+    );
+    expect(current.defaultModelId).toBe(before.defaultModelId);
+    expect(readFileSync(f.file, 'utf8')).toContain(connectionId);
+    const remove = await f.input('remove-with-choice', {
+      ...conn,
+      connectionId,
+      kind: 'remove',
+      protocol: 'responses',
+      modelNames: [],
+    });
+    expect((await f.client.updateProviderSettings(remove)).state).toBe('applied');
+    expect(
+      (await read()).providerEfforts?.some((entry) => entry.connectionId === connectionId),
+    ).toBe(false);
+    expect(readFileSync(f.file, 'utf8')).not.toContain(connectionId);
+    expect(f.puts).toBe(0);
+  } finally {
+    await f.close();
+  }
+});
+
+test('context and connection choices are separate closed operations, reject unusable budgets and preserve host overrides', async () => {
+  const f = await fixture({
+    models: [{ id: 'locked', modelCapabilities: { contextWindowTokens: 64000 } }],
+  });
+  try {
+    const model = {
+      provider: 'compatible',
+      model: 'test',
+      baseURL: 'https://fixture.invalid/v1',
+      options: { topP: 0.75 },
+      modelCapabilities: { maxOutputTokens: 4096 },
+    };
+    const source = JSON.stringify({
+      modelId: 'open',
+      models: [
+        { ...model, id: 'open' },
+        { ...model, id: 'locked' },
+      ],
+    }).replace('"topP"', '/* preserve setting */ "topP"');
+    writeFileSync(f.file, source);
+    const view = await f.client.getModelSettings('user', { storeId: f.storeId });
+    expect(view.models.find((entry) => entry.id === 'locked')?.contextWindowEditable).toBe(false);
+    const submit = (operation: unknown) =>
+      f.client.updateModelSettings('user', {
+        commandId: crypto.randomUUID(),
+        expectedStoreId: f.storeId,
+        expectedReadSet: view.readSet!,
+        operation: operation as ModelSettingsRequest['operation'],
+      });
+    const context = { kind: 'contextWindow', modelId: 'open', contextWindowTokens: 64000 };
+    const prefs = {
+      kind: 'providerEfforts',
+      connectionId: view.models[0]!.connectionId!,
+      choices: ['medium'],
+    };
+    for (const invalid of [
+      { ...context, choices: ['low'] },
+      { ...prefs, modelId: 'open' },
+      { ...context, apiKey: 'private' },
+      { ...context, maxOutputTokens: 4096 },
+      { ...context, temperature: 1 },
+      { ...context, topP: 1 },
+      ...[0, 1.5, Number.MAX_SAFE_INTEGER + 1].map((contextWindowTokens) => ({
+        ...context,
+        contextWindowTokens,
+      })),
+      ...[[], ['low', 'low'], ['other'], ['none']].map((choices) => ({ ...prefs, choices })),
+    ]) {
+      await expect(submit(invalid)).rejects.toMatchObject({ code: 'invalid_request' });
+    }
+    await expect(submit({ ...prefs, connectionId: 'f'.repeat(64) })).rejects.toMatchObject({
+      code: 'provider_settings_override',
+    });
+    await expect(submit({ ...context, contextWindowTokens: 5120 })).rejects.toMatchObject({
+      code: 'model_input_budget_empty',
+      status: 400,
+    });
+    await expect(submit({ ...context, modelId: 'locked' })).rejects.toMatchObject({
+      code: 'model_settings_override',
+    });
+    expect(readFileSync(f.file, 'utf8')).toBe(source);
+    expect((await submit(context)).state).toBe('applied');
+    expect(readFileSync(f.file, 'utf8')).toContain('/* preserve setting */');
+    const stored = JSON.parse(readFileSync(f.file, 'utf8').replace('/* preserve setting */', ''));
+    expect(stored.models[0]).toMatchObject({
+      options: { topP: 0.75 },
+      modelCapabilities: { maxOutputTokens: 4096, contextWindowTokens: 64000 },
+    });
+  } finally {
+    await f.close();
+  }
 });
 
 test('four explicit provider families save actual names, protect default and retain other endpoint connections without read effects', async () => {
@@ -518,7 +931,7 @@ test('public read-only discovery returns accurate HTTP classes, cancels its sour
   }
 }, 10_000);
 
-test('explicit protocol separates connections, survives settings reads and rejects unsupported families before credentials', async () => {
+test('explicit protocol round-trips on compatible, DeepSeek and Ollama connections', async () => {
   const f = await fixture();
   try {
     const chat = await f.input('protocol-chat', manual('compatible'));
@@ -548,23 +961,34 @@ test('explicit protocol separates connections, survives settings reads and rejec
       ).every((entry) => entry.protocol === 'chat-completions'),
     ).toBe(true);
     for (const provider of ['deepseek', 'ollama'] as const) {
-      const invalid = await f.input(
-        `protocol-invalid-${provider}`,
-        {
-          ...manual(provider),
-          protocol: 'responses',
-        },
-        provider === 'deepseek' ? 'owned-key-must-not-be-stored' : undefined,
+      const before = await f.input(
+        `protocol-create-${provider}`,
+        manual(provider),
+        provider === 'deepseek' ? 'test-only-key' : undefined,
       );
-      const result = await f.client.updateProviderSettings(invalid);
-      expect(result.state).toBe('failed');
-      expect(result.receipt).toMatchObject({
-        code: 'model_protocol_unsupported',
-        credentialState: 'unchanged',
-        configurationState: 'not_attempted',
-      });
+      expect((await f.client.updateProviderSettings(before)).state).toBe('applied');
+      const read = async () =>
+        (await f.client.getProviderSettings({ storeId: f.storeId })).providers.find(
+          (item) => item.id === provider,
+        )!.connections[0]!;
+      const initial = await read();
+      expect(initial.protocol).toBe('chat-completions');
+      for (const protocol of ['responses', 'chat-completions'] as const) {
+        const update = await f.input(`protocol-${protocol}-${provider}`, {
+          ...manual(provider),
+          connectionId: initial.id,
+          protocol,
+          credential: initial.hasCredential ? 'keep' : 'none',
+        });
+        expect((await f.client.updateProviderSettings(update)).state).toBe('applied');
+        expect(await read()).toMatchObject({
+          id: initial.id,
+          modelIds: initial.modelIds,
+          protocol,
+        });
+      }
     }
-    expect(f.puts).toBe(0);
+    expect(f.puts).toBe(1);
   } finally {
     await f.close();
   }
@@ -581,7 +1005,7 @@ test('connection CRUD keeps identical endpoints separate, survives edits, protec
       const result = await f.client.updateProviderSettings(
         await f.input(
           name.startsWith('Work') ? 'create-work' : 'create-personal',
-          { ...manual('openai'), kind: 'upsert', name },
+          { ...manual('openai'), kind: 'upsert', protocol: 'responses', name },
           `owned-${name}`,
         ),
       );
@@ -591,6 +1015,23 @@ test('connection CRUD keeps identical endpoints separate, survives edits, protec
     expect(before.map((entry) => entry.name)).toEqual(['Work account', 'Personal account']);
     expect(before[0]!.id).not.toBe(before[1]!.id);
     expect(before[0]!.modelIds![0]).not.toBe(before[1]!.modelIds![0]);
+    const blocked = await f.input(
+      'edit-protocol',
+      {
+        ...manual('openai'),
+        connectionId: before[0]!.id,
+        kind: 'upsert',
+        protocol: 'chat-completions',
+      },
+      'never-stored',
+    );
+    expect((await f.client.updateProviderSettings(blocked)).receipt).toMatchObject({
+      code: 'provider_protocol_locked',
+      credentialState: 'unchanged',
+      configurationState: 'not_attempted',
+    });
+    expect(await connections()).toEqual(before);
+    expect(f.puts).toBe(2);
     const edit = await f.input(
       'edit-work',
       {

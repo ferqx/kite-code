@@ -20,6 +20,7 @@
     "@kite-ai/service": "workspace:*",
     "@kite-ai/trajectory": "workspace:*",
     "@kite-ai/ui": "workspace:*",
+    "@lobehub/icons-static-svg": "1.107.0",
     "@tanstack/react-virtual": "3.14.26",
     "diff": "8.0.4",
     "docx-preview": "0.4.1",

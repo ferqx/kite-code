@@ -398,9 +398,26 @@ export const modelSettingsReadSet = z.strictObject({
   explicitDigest: etag,
   effectiveDigest: etag,
 });
+const providerEffortSelection = z
+  .array(z.enum(['low', 'medium', 'high', 'xhigh', 'max', 'ultar']))
+  .min(1)
+  .max(6)
+  .refine((values) => new Set(values).size === values.length)
+  .meta({ uniqueItems: true })
+  .nullable();
 const modelSettingsOperation = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('enabled'), modelId: definitionId, enabled: z.boolean() }),
   z.strictObject({ kind: z.literal('default'), modelId: definitionId }),
+  z.strictObject({
+    kind: z.literal('contextWindow'),
+    modelId: definitionId,
+    contextWindowTokens: z.number().int().positive().nullable(),
+  }),
+  z.strictObject({
+    kind: z.literal('providerEfforts'),
+    connectionId: etag,
+    choices: providerEffortSelection,
+  }),
   z.strictObject({
     kind: z.literal('effort'),
     modelId: definitionId,
@@ -427,6 +444,16 @@ const providerSettingsOperation = z.strictObject({
   connectionId: etag.nullable(),
   baseURL: z.string().min(1).max(4096),
   modelNames: z.array(z.string().min(1).max(256)),
+  initialModelSettings: z
+    .array(
+      z.strictObject({
+        name: z.string().min(1).max(256),
+        enabled: z.boolean(),
+        contextWindowTokens: z.number().int().positive().optional(),
+      }),
+    )
+    .min(1)
+    .optional(),
   credential: z.enum(['keep', 'replace', 'none']),
 });
 const providerSettingsMarker = z.strictObject({
@@ -965,6 +992,9 @@ export const schemas = {
     workspaceId: id.optional(),
     readSet: modelSettingsReadSet.nullable(),
     defaultModelId: definitionId.nullable(),
+    providerEfforts: z
+      .array(z.strictObject({ connectionId: etag, choices: providerEffortSelection }))
+      .optional(),
     models: z.array(
       z.object({
         id: definitionId,
@@ -977,6 +1007,8 @@ export const schemas = {
         modelBindingDigest: etag.optional(),
         contextWindowTokens: z.number().int().positive().optional(),
         usableInputTokens: z.number().int().nonnegative().optional(),
+        contextWindowDefaultTokens: z.number().int().positive().optional(),
+        contextWindowEditable: z.boolean().optional(),
         reasoningEffort: z
           .enum(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultar'])
           .nullable()
@@ -995,6 +1027,7 @@ export const schemas = {
     ),
     errors: z.array(z.string().regex(/^[a-z0-9_]{1,128}$/)),
   }),
+  ModelSettingsOperation: modelSettingsOperation,
   ModelSettingsRequest: z.strictObject({
     expectedStoreId: id,
     commandId: id,
@@ -1033,15 +1066,24 @@ export const schemas = {
   ProviderDiscoveryRequest: z.strictObject({
     expectedStoreId: id,
     expectedReadSet: modelSettingsReadSet,
-    operation: providerSettingsOperation.omit({ modelNames: true, kind: true }),
+    operation: providerSettingsOperation.omit({
+      modelNames: true,
+      initialModelSettings: true,
+      kind: true,
+    }),
     secret: z.string().min(1).max(65536).optional(),
   }),
   ProviderDiscoveryView: z.object({
     storeId: id,
     readSet: modelSettingsReadSet,
-    operation: providerSettingsOperation.omit({ modelNames: true, kind: true }),
+    operation: providerSettingsOperation.omit({
+      modelNames: true,
+      initialModelSettings: true,
+      kind: true,
+    }),
     modelNames: z.array(z.string().min(1).max(256)).min(1),
   }),
+  ProviderSettingsOperation: providerSettingsOperation,
   ProviderSettingsRequest: z.strictObject({
     expectedStoreId: id,
     commandId: id,

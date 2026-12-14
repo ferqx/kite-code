@@ -89,7 +89,7 @@ function fixture() {
     },
     updateModelSettings: async (_scope: string, request: ModelSettingsRequest) => {
       expect(request.expectedReadSet).toEqual(readSet);
-      expect(request.operation.modelId).toBe('new-model');
+      expect(request.operation).toMatchObject({ modelId: 'new-model' });
       writes.push(request.operation.kind);
       if (request.operation.kind === 'enabled') enabled = true;
       else defaultModelId = 'new-model';

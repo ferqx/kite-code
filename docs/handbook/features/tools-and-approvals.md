@@ -70,11 +70,29 @@ remove 只接受同仓库的 linked worktree，保护主树、当前来源、已
 
 ## 网页搜索
 
-Responses 会话使用本次选定的提供商、模型和账户的 `web_search`。本机 ChatGPT / Codex 模型沿用本机登录。官方 OpenAI 连接通过资格验证并获得模型内搜索权限时，搜索可直接在模型请求中执行。其他 Responses 搜索按当前权限逐次审核，只向同一连接提交当前查询。兼容 Responses 的服务可能没有实现 `web_search`。服务拒绝或未确认搜索时，原工具行反馈结果，查询不会转给其他提供商。
+在桌面「设置 → 网页搜索」中，用「搜索提供商」选择「自动」或直接选择一个已配置的搜索连接。选择后自动保存，对所有会话的新任务生效。「管理提供商」打开「提供商与模型」。打开页面和保存选择都不会发起搜索。
 
-Chat Completions 会话的普通搜索沿用模型设置里已启用的官方 DeepSeek 提供商。无需为搜索再次输入密钥。若有多个 DeepSeek 提供商，优先使用本次明确选用的模型所属的提供商，其次使用明确配置的默认模型所属的提供商。仍不能唯一确定时，普通搜索不可用。模型列表的排列顺序不会决定使用哪个提供商。
+**自动**优先使用当前模型连接的网页搜索。切换会话模型时，新任务随所选连接切换。若同一服务有多个账号，请明确选择模型或设置默认模型。Kite 不会按列表顺序猜测付费账号。
 
-桌面“设置 → 网页搜索”只显示搜索来源和备用状态。“管理提供商”打开已有的“提供商与模型”；无需另建搜索账户。打开此页不会发起搜索。Service 的显式测试使用固定查询 `Kite web search connectivity test`，成功但没有结果也可能计费。每次 Run 启动时固定搜索路线；切换提供商、轮换密钥或停用配置不改变已接受的执行。普通搜索工具按当前权限审核，Kite 不设每轮搜索次数上限，搜索仍受提供方配额和限流约束。搜索超时、取消或断流后不会自动换账户重发。关闭搜索后仍可用 `web_fetch` 读取已知网址。
+| 可以直接搜索的模型连接 | 适用条件 |
+| --- | --- |
+| [DeepSeek](https://api-docs.deepseek.com/api/search/) | 官方 DeepSeek 连接使用 Chat Completions。 |
+| [智谱 GLM](https://docs.bigmodel.cn/api-reference/工具-api/网络搜索) 和 [Z.AI](https://docs.z.ai/api-reference/tools/web-search) | 使用各自站点的标准 API key。智谱每次查询最多 70 个字符。 |
+| [Kimi 开放平台中国站和 Kimi Code](https://www.kimi.com/code/docs/kimi-code-cli/configuration/config-files.html) | 分别使用对应连接的密钥，账户需获准调用该站点的搜索接口。 |
+| [阿里云百炼北京地域](https://help.aliyun.com/zh/model-studio/mcp-introduction) | 复用北京地域通用 API key 调用联网搜索。Token Plan 和 Coding Plan 的套餐密钥不能用于该服务。[套餐说明](https://help.aliyun.com/zh/model-studio/token-plan-harness-benefits) |
+| [百度千帆](https://cloud.baidu.com/doc/qianfan-api/s/wmwbk70bv) | 模型密钥还需有百度搜索权限。 |
+| [MiniMax 中国站](https://platform.minimax.cn/docs/guides/token-plan-mcp-guide) 和 [国际站](https://platform.minimax.io/docs/guides/token-plan-mcp-guide) | 仅限可识别的 M Plan 订阅密钥。旧连接若缺少套餐信息，可在「提供商与模型」重新保存订阅密钥。 |
+| [Perplexity](https://docs.perplexity.ai/api-reference/search-post) | 使用同一账号的 Search API。 |
+| [Ollama Cloud](https://docs.ollama.com/capabilities/web-search) | 适用于配置密钥的 `https://ollama.com/v1`。本机 Ollama 不会向云端发送凭据。 |
+| [Jina AI DeepSearch](https://jina.ai/deepsearch/) | 同一把 Jina 密钥调用[网页搜索](https://jina.ai/reader/)，只取检索结果和摘要。 |
+
+其他 Responses 会话沿用所选模型连接的 `web_search`。本机 ChatGPT / Codex 沿用本机登录。官方 OpenAI 连接通过资格验证并获得模型内搜索权限时，搜索可直接在模型请求中执行。其他 Responses 搜索按当前权限逐次审核。兼容接口可能没有实现 `web_search`。其他 Chat Completions 会话沿用已配置的官方 DeepSeek 备用搜索，优先使用明确的默认账号，否则需有唯一可用的 DeepSeek 连接。
+
+**手动绑定**可让其他模型使用表中的连接搜索。例如，选择「百度千帆」后，本地模型也可向该连接提交搜索词，再用返回的资料回答。下拉框只列已配置凭据、可用的官方连接。每个连接只显示一次，同名连接用配置别名区分。无需指定模型或另填搜索密钥。OpenAI 和本机 Codex 只在自动模式下使用各自的搜索能力。
+
+连接被删除、停用、全部模型被禁用或凭据被更换后，若无法核实原绑定，搜索会暂停。请选择可用连接或「自动」。可选表示本地配置符合条件，远端授权、额度和收费以服务商为准。搜索被拒绝或未获确认时，原工具行反馈结果，查询不会转给其他提供商。
+
+每次 Run 启动时固定搜索路线。切换提供商不会改变已接受的执行或待审批的查询。普通搜索工具按当前权限审核，Kite 不设每轮搜索次数上限，搜索仍受提供方配额和限流约束。搜索超时、取消或断流后不会自动换账户重发。关闭搜索后仍可用 `web_fetch` 读取已知网址。Service 的显式测试使用固定查询 `Kite web search connectivity test`，成功但没有结果也可能计费。
 
 桌面会话中，展开普通搜索行可按顺序浏览来源标题。等待来源或没有可展示的来源时，来源区域留空。读取失败时在展开区提示。站点图标来自本次应用运行中同一会话手动打开的 HTTPS 页面所内嵌的 PNG；缺失时显示地球，不为图标访问网站。点击标题在内置浏览器打开；“来源详情”展示域名和已保存的摘要，超过八个来源时可以继续展开。收起、展开或重开会话不会重新发起搜索。
 

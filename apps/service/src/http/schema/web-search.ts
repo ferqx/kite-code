@@ -107,6 +107,14 @@ export function webSearchSchemas<I extends z.ZodType, R extends z.ZodType>(id: I
       readSet: readSet.nullable(),
       webSearch: settings,
       searchProviders: providers(z.union([providerConnection, dedicatedConnection])),
+      bindingChoices: z
+        .array(
+          z.strictObject({
+            id: z.string().regex(/^bind-[0-9a-f]{64}$/),
+            name: z.string().min(1).max(128),
+          }),
+        )
+        .optional(),
       derivedDeepSeek: z
         .strictObject({
           status: z.enum(['configured', 'unavailable', 'ambiguous']),

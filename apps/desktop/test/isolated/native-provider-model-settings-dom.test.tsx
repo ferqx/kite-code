@@ -185,9 +185,27 @@ function fixture(
         />,
       ),
     );
+  async function openMenu(index = 0) {
+    const trigger = element.querySelectorAll<HTMLButtonElement>(
+      '.provider-instance .provider-more',
+    )[index]!;
+    await act(async () => {
+      trigger.dispatchEvent(
+        new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }),
+      );
+    });
+    const menu = element.querySelector<HTMLElement>('.provider-action-menu')!;
+    expect(menu).not.toBeNull();
+    return menu;
+  }
   return {
     dom,
     element,
+    openMenu,
+    editConnection: async (index = 0) => {
+      const menu = await openMenu(index);
+      await act(async () => menu.querySelector<HTMLElement>('[aria-label^="编辑 "]')!.click());
+    },
     panelHost,
     calls,
     bridge,
@@ -201,7 +219,7 @@ function fixture(
         (entry) => entry.getAttribute('aria-label') === `管理 ${label} 的模型`,
       )[index]!;
       expect(catalog.disabled).toBe(false);
-      if (catalog.getAttribute('aria-expanded') !== 'true')
+      if (catalog.getAttribute('aria-current') !== 'page')
         await act(async () => {
           catalog.dispatchEvent(
             new dom.window.MouseEvent('pointerdown', { bubbles: true, button: 0 }),
@@ -209,11 +227,10 @@ function fixture(
           catalog.click();
           await new Promise((resolve) => setTimeout(resolve, 0));
         });
-      const popup = element.querySelector<HTMLElement>(
-        `[role="dialog"][aria-label="${label} 的模型管理"]`,
-      )!;
+      const popup = element.querySelector<HTMLElement>(`aside[aria-label="${label} 的模型管理"]`)!;
       expect(popup).not.toBeNull();
-      expect(element.querySelectorAll('.connection-models-popover[role="dialog"]')).toHaveLength(1);
+      expect(panelHost.querySelectorAll('.connection-models-page')).toHaveLength(1);
+      expect(popup.querySelector('[role="dialog"]')).toBeNull();
       return popup;
     },
     get saved() {
@@ -299,6 +316,503 @@ test('one settings surface assigns same-name same-endpoint connections by exact 
   }
 });
 
+test('one searchable directory puts configured connections first and opens a matching plan without saving or discovering', async () => {
+  const { providers, models } = configuration();
+  const [first, second] = providers.providers[0]!.connections;
+  first!.name = '只读连接';
+  first!.canWrite = false;
+  second!.name = '工作连接';
+  second!.modelNames = ['solo-model'];
+  models.models[1]!.model = 'solo-model';
+  const f = fixture(async (input) =>
+    input.method === 'settings.providers.read'
+      ? structuredClone(providers)
+      : input.method === 'settings.models.read'
+        ? structuredClone(models)
+        : null,
+  );
+  try {
+    await f.render();
+    expect(f.element.querySelector('[role=tablist]')).toBeNull();
+    expect(
+      [...f.element.querySelectorAll('.provider-instance .provider-card-name')].map(
+        (n) => n.textContent,
+      ),
+    ).toEqual(['工作连接', '只读连接']);
+    expect(f.element.querySelectorAll('[aria-label="添加 Kimi"]')).toHaveLength(1);
+    await f.edit('搜索提供商或模型', 'Kimi Code');
+    expect(f.element.querySelectorAll('.provider-instance')).toHaveLength(0);
+    await f.click('添加 Kimi');
+    expect(f.field('服务商预设').textContent).toBe('Kimi Code · 会员套餐');
+    expect(f.field('服务地址').value).toBe('https://api.kimi.com/coding/v1');
+    expect(f.field('API key').value).toBe('');
+    await f.click('取消');
+    expect(f.field('搜索提供商或模型').value).toBe('Kimi Code');
+    expect(f.dom.window.document.activeElement).toBe(f.button('添加 Kimi'));
+    await f.edit('搜索提供商或模型', ' SOlO-Model ');
+    expect(f.element.querySelectorAll('.provider-instance')).toHaveLength(1);
+    const popup = await f.openModels('工作连接');
+    expect(popup.querySelectorAll('[role=switch]')).toHaveLength(1);
+    expect(f.toggle('b')).not.toBeNull();
+    expect(f.field('搜索 工作连接 的模型').value).toBe(' SOlO-Model ');
+    expect(
+      f.calls
+        .map(({ method }) => method)
+        .filter((method) => !method.endsWith('.close'))
+        .sort(),
+    ).toEqual(['settings.models.read', 'settings.providers.read']);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a single-model card opens its provider first and imports only new IDs without asking for credentials', async () => {
+  const { models, providers } = configuration();
+  const connection = providers.providers[0]!.connections[1]!;
+  const f = fixture(async (input) => {
+    if (input.method === 'settings.providers.read') return structuredClone(providers);
+    if (input.method === 'settings.models.read') return structuredClone(models);
+    if (input.method === 'settings.providers.discover')
+      return { kind: 'settings.providers.directory', modelNames: ['same-model', 'new-model'] };
+    if (input.method === 'settings.providers.save') {
+      connection.modelIds!.push('new');
+      connection.modelNames.push('new-model');
+      models.models.push({ ...models.models[1]!, id: 'new', model: 'new-model', enabled: false });
+      providers.observationId++;
+      models.observationId++;
+      return {
+        kind: 'settings.providers.submission',
+        commandId: 'added',
+        storeId: 'store',
+        observationId: input.observationId,
+        phase: 'applied',
+        operation: input.operation,
+      };
+    }
+    return null;
+  });
+  try {
+    await f.render();
+    const page = await f.openModels('Same service', 1);
+    expect(page.querySelectorAll('.settings-model-option')).toHaveLength(1);
+    expect(page.querySelectorAll('form')).toHaveLength(1);
+    expect(f.field('服务地址').value).toBe('https://same.invalid/v1');
+    expect(f.field('提供商名称').value).toBe('Same service');
+    expect(page.textContent).not.toContain('编辑连接');
+    expect(page.querySelector('.provider-save')).toBeNull();
+    await f.edit('搜索 Same service 的模型', 'same');
+    await f.click('添加模型');
+    expect(f.field('API key')).toBeNull();
+    expect(f.field('服务地址').matches(':disabled')).toBe(true);
+    expect(f.field('模型名称').value).toBe('');
+    await f.click('获取模型目录');
+    const checks = [...f.panelHost.querySelectorAll<HTMLInputElement>('input[type=checkbox]')];
+    expect(checks[0]!.disabled && checks[0]!.checked).toBe(true);
+    await f.click('全选');
+    expect(f.field('模型名称').value).toBe('new-model');
+    await f.click('添加模型');
+    const saves = f.calls.filter((r) => r.method === 'settings.providers.save');
+    expect(saves).toHaveLength(1);
+    expect(saves[0]!.operation).toMatchObject({
+      connectionId: 'connection-b',
+      credential: 'keep',
+      modelNames: ['new-model'],
+    });
+    expect(f.field('搜索 Same service 的模型').value).toBe('');
+    expect(f.toggle('new').getAttribute('aria-checked')).toBe('false');
+    expect(f.toggle('b').getAttribute('aria-checked')).toBe('true');
+    expect(f.toggle('a')).toBeNull();
+  } finally {
+    await f.close();
+  }
+});
+
+test('refresh discovers once per explicit click, appends only unseen IDs, leaves missing and manual models alone, and cancels on back', async () => {
+  const { providers, models } = configuration();
+  const item = providers.providers[0]!.connections[1]!;
+  item.protocol = 'responses';
+  const { id, enabled, model } = models.models[1]!;
+  const waiting = deferred<void>();
+  const late = deferred<void>();
+  let calls = 0;
+  const f = fixture(async (input) => {
+    if (input.method === 'settings.providers.read') return structuredClone(providers);
+    if (input.method === 'settings.models.read') return structuredClone(models);
+    if (input.method === 'settings.providers.discover') {
+      calls++;
+      if (calls === 1) {
+        await waiting.promise;
+        throw Object.assign(Error(), { code: 'provider_discovery_auth_failed' });
+      }
+      if (calls === 4) await late.promise;
+      return {
+        kind: 'settings.providers.directory',
+        modelNames: calls === 4 ? ['late-model'] : ['new-1', 'new-1'],
+      };
+    }
+    if (input.method === 'settings.providers.save') {
+      item.modelIds!.push('route-new');
+      item.modelNames.push('new-1');
+      models.models.push({ ...models.models[1]!, id: 'route-new', model: 'new-1', enabled: false });
+      providers.observationId++;
+      models.observationId++;
+      return {
+        kind: 'settings.providers.submission',
+        commandId: 'refresh',
+        storeId: 'store',
+        observationId: input.observationId,
+        phase: 'applied',
+        operation: input.operation,
+      };
+    }
+    return null;
+  });
+  const saves = () => f.calls.filter((input) => input.method === 'settings.providers.save');
+  try {
+    await f.render();
+    const detail = await f.openModels('Same service', 1);
+    const viewport = detail.querySelector('.connection-models-viewport')!;
+    expect(calls).toBe(0);
+    expect(detail.querySelectorAll('form')).toHaveLength(1);
+    const field = f.field('提供商名称');
+    await f.edit('提供商名称', '临时名称');
+    expect(f.button('更新模型列表').disabled).toBe(true);
+    expect(f.button('添加模型').disabled).toBe(true);
+    expect(f.button('保存提供商配置').disabled).toBe(false);
+    expect(f.panelHost.querySelectorAll('aside')).toHaveLength(1);
+    expect(viewport.isConnected).toBe(true);
+    await f.click('取消');
+    expect(f.field('提供商名称') === field).toBe(true);
+    expect(field.value).toBe('Same service');
+    expect(f.button('更新模型列表').disabled).toBe(false);
+    expect(saves()).toHaveLength(0);
+    await f.edit('搜索 Same service 的模型', 'same');
+    await f.click('更新模型列表');
+    await f.click('更新模型列表');
+    expect(calls).toBe(1);
+    expect(f.button('更新模型列表').getAttribute('aria-busy')).toBe('true');
+    await act(async () => waiting.resolve());
+    expect(detail.querySelector('[role=alert]')?.textContent).toContain('检查 API key');
+    expect(saves()).toHaveLength(0);
+    await f.click('更新模型列表');
+    expect(saves()).toHaveLength(1);
+    expect(saves()[0]!.operation).toEqual({
+      kind: 'upsert',
+      provider: 'compatible',
+      connectionId: 'connection-b',
+      baseURL: item.baseURL,
+      protocol: 'responses',
+      credential: 'keep',
+      modelNames: ['new-1'],
+    });
+    expect(saves()[0]).not.toHaveProperty('secret');
+    expect(detail.textContent).toContain('新增 1 个模型');
+    expect(detail.querySelector('[role=alert]')).toBeNull();
+    expect(f.field('搜索 Same service 的模型').value).toBe('same');
+    expect(viewport.isConnected).toBe(true);
+    await f.click('清空模型搜索');
+    expect(f.toggle('route-new').getAttribute('aria-checked')).toBe('false');
+    expect(f.toggle(id).getAttribute('aria-checked')).toBe(String(enabled));
+    expect(detail.textContent).toContain(model!);
+    await f.click('更新模型列表');
+    expect(detail.textContent).toContain('已是最新');
+    expect(saves()).toHaveLength(1);
+    await f.click('更新模型列表');
+    await f.click('关闭');
+    const read = f.calls.filter((input) => input.method === 'settings.providers.discover').at(-1)!;
+    expect(f.calls.at(-1)).toMatchObject({
+      method: 'settings.providers.discover.cancel',
+      readId: read.readId,
+    });
+    await act(async () => late.resolve());
+    expect(saves()).toHaveLength(1);
+    expect(detail.isConnected).toBe(false);
+  } finally {
+    waiting.resolve();
+    late.resolve();
+    await f.close();
+  }
+});
+
+type Mounted = ReturnType<typeof fixture>;
+async function press(f: Mounted, node: Element, key: string) {
+  await act(async () => {
+    node.dispatchEvent(
+      new f.dom.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }),
+    );
+  });
+}
+async function windowOption(f: Mounted, label: string) {
+  const select = f.panelHost.querySelector('.settings-model-option [role=combobox]')!;
+  await press(f, select, 'ArrowDown');
+  const option = [...f.dom.window.document.querySelectorAll<HTMLElement>('[role=option]')].find(
+    (node) => node.textContent?.startsWith(label),
+  );
+  expect(option).toBeDefined();
+  await press(f, option!, 'Enter');
+}
+async function effortOptions(f: Mounted) {
+  await press(f, f.panelHost.querySelector('.model-effort-select')!, 'ArrowDown');
+  return (label: string) =>
+    [...f.element.querySelectorAll<HTMLElement>('[role=menuitemcheckbox]')].find(
+      (n) => n.textContent === label,
+    )!;
+}
+
+test('the provider table edits an exact disabled route, coalesces checked levels and preserves filter, scroll and focus', async () => {
+  const { providers, models } = configuration();
+  const model = models.models[1]!;
+  model.enabled = false;
+  models.providerEfforts = [
+    { connectionId: 'connection-a', choices: null },
+    { connectionId: 'connection-b', choices: null },
+  ];
+  model.contextWindowTokens = 262144;
+  model.contextWindowEditable = true;
+  model.contextWindowDefaultTokens = 262144;
+  model.reasoningEffortChoices = ['low', 'medium', 'high', 'xhigh', 'max', 'ultar'];
+  const held = deferred<void>();
+  let writes = 0;
+  const f = fixture(async (input) => {
+    if (input.method === 'settings.providers.read') return structuredClone(providers);
+    if (input.method === 'settings.models.read') return structuredClone(models);
+    if (
+      input.method === 'settings.models.contextWindow' ||
+      input.method === 'settings.models.providerEfforts'
+    ) {
+      writes++;
+      await held.promise;
+      if (input.method === 'settings.models.contextWindow')
+        model.contextWindowTokens = input.contextWindowTokens ?? 262144;
+      else
+        models.providerEfforts!.find(
+          (entry) => entry.connectionId === input.connectionId,
+        )!.choices = input.choices;
+      models.observationId++;
+      providers.observationId++;
+      return {
+        kind: 'settings.models.submission',
+        commandId: `save-settings-${writes}`,
+        scope: 'user',
+        storeId: 'store',
+        observationId: input.observationId,
+        phase: 'applied',
+        operation:
+          input.method === 'settings.models.contextWindow'
+            ? {
+                kind: 'contextWindow',
+                modelId: input.modelId,
+                contextWindowTokens: input.contextWindowTokens,
+              }
+            : { kind: 'providerEfforts', connectionId: input.connectionId, choices: input.choices },
+      };
+    }
+    return null;
+  });
+  const saves = () =>
+    f.calls.filter(
+      (r) =>
+        r.method === 'settings.models.contextWindow' ||
+        r.method === 'settings.models.providerEfforts',
+    );
+  try {
+    await f.render();
+    const page = await f.openModels('Same service', 1);
+    expect(page.textContent).toContain('256K');
+    expect(page.textContent).not.toMatch(/最大输出|温度|Top P|全局默认|采样/);
+    expect(page.querySelectorAll('form')).toHaveLength(1);
+    await f.edit('搜索 Same service 的模型', 'same-');
+    const viewport = page.querySelector<HTMLElement>('.connection-models-viewport')!;
+    viewport.scrollTop = 315;
+    await windowOption(f, '128K');
+    expect(saves()).toHaveLength(1);
+    expect(page.querySelector('.model-capacity')?.textContent).toBe('128K');
+    const option = await effortOptions(f);
+    for (const label of ['轻度', '极高', 'Max', 'Ultar'])
+      await act(async () => option(label).click());
+    expect(page.querySelectorAll('.model-effort-select')).toHaveLength(1);
+    expect(viewport.querySelector('.model-effort-select')).toBeNull();
+    expect(page.querySelector('.model-effort-select')!.textContent).toBe('思考强度中、高');
+    expect(option('高').getAttribute('aria-checked')).toBe('true');
+    expect(option('极高').getAttribute('aria-checked')).toBe('false');
+    expect(writes).toBe(1);
+    expect(f.toggle('b').disabled).toBe(false);
+    await act(async () => held.resolve());
+    expect(f.field('搜索 Same service 的模型').value).toBe('same-');
+    expect(viewport.isConnected && viewport.scrollTop === 315).toBe(true);
+    expect(f.toggle('b').getAttribute('aria-checked')).toBe('false');
+    expect(saves()).toEqual([
+      {
+        method: 'settings.models.contextWindow',
+        generation: 1,
+        observationId: 11,
+        modelId: 'b',
+        contextWindowTokens: 131072,
+      },
+      {
+        method: 'settings.models.providerEfforts',
+        generation: 1,
+        observationId: 12,
+        connectionId: 'connection-b',
+        choices: ['medium', 'high'],
+      },
+    ]);
+    expect(f.calls.filter((input) => input.method === 'settings.models.read').slice(1)).toEqual([
+      {
+        method: 'settings.models.read',
+        generation: 1,
+        scope: 'user',
+        afterCommandId: 'save-settings-1',
+      },
+      {
+        method: 'settings.models.read',
+        generation: 1,
+        scope: 'user',
+        afterCommandId: 'save-settings-2',
+      },
+    ]);
+    await act(async () => option('中').click());
+    expect(option('高').getAttribute('aria-disabled')).toBe('true');
+    await act(async () =>
+      f.element.querySelector<HTMLElement>('.model-effort-menu [role=menuitem]')!.click(),
+    );
+    expect(saves().at(-1)).toMatchObject({ connectionId: 'connection-b', choices: null });
+    await press(f, option('高'), 'Escape');
+    await windowOption(f, '256K');
+    expect(saves().at(-1)).toMatchObject({ modelId: 'b', contextWindowTokens: null });
+    expect(page.isConnected).toBe(true);
+    expect(
+      f.calls.some(
+        (input) =>
+          input.method === 'settings.models.default' || input.method === 'settings.models.enabled',
+      ),
+    ).toBe(false);
+  } finally {
+    held.resolve();
+    await f.close();
+  }
+});
+
+test('a custom window validates in the row, keeps the rejected value for correction, and supports Enter and Escape', async () => {
+  const { models, providers } = configuration();
+  const model = models.models[0]!;
+  model.reasoningEffortChoices = ['medium', 'high'];
+  model.contextWindowEditable = true;
+  model.contextWindowDefaultTokens = 131072;
+  const f = fixture(async (input) => {
+    if (input.method === 'settings.providers.read') return structuredClone(providers);
+    if (input.method === 'settings.models.read') return structuredClone(models);
+    if (input.method === 'settings.models.contextWindow') {
+      if (input.contextWindowTokens === 1024)
+        throw Object.assign(new Error('model_input_budget_empty'), {
+          code: 'model_input_budget_empty',
+        });
+      model.contextWindowTokens = 200000;
+      models.observationId++;
+      return {
+        kind: 'settings.models.submission',
+        commandId: 'fixed-window',
+        storeId: 'store',
+        scope: 'user',
+        observationId: input.observationId,
+        phase: 'applied',
+        operation: {
+          kind: 'contextWindow',
+          modelId: 'a',
+          contextWindowTokens: input.contextWindowTokens,
+        },
+      };
+    }
+    return null;
+  });
+  const custom = '自定义 same-model 的上下文长度';
+  const saves = () => f.calls.filter((r) => r.method === 'settings.models.contextWindow');
+  try {
+    await f.render();
+    const detail = await f.openModels('Same service');
+    await windowOption(f, '自定义');
+    await f.edit(custom, '1234');
+    await press(f, f.field(custom), 'Escape');
+    expect(f.field(custom)).toBeNull();
+    expect(saves()).toHaveLength(0);
+    await windowOption(f, '自定义');
+    await f.edit(custom, '0');
+    await press(f, f.field(custom), 'Enter');
+    expect(f.field(custom).getAttribute('aria-invalid')).toBe('true');
+    expect(saves()).toHaveLength(0);
+    await f.edit(custom, '1K');
+    await press(f, f.field(custom), 'Enter');
+    expect(detail.querySelector('[role=alert]')?.textContent).toContain('上下文太短');
+    expect(saves()).toHaveLength(1);
+    await windowOption(f, '自定义');
+    expect(f.field(custom).value).toBe('1024');
+    await f.edit(custom, '200000');
+    await press(f, f.field(custom), 'Enter');
+    expect(detail.querySelector('[role=alert]')).toBeNull();
+    expect(saves().at(-1)).toMatchObject({ contextWindowTokens: 200000 });
+    expect(detail.querySelector('.model-capacity')?.textContent).toBe('200,000');
+    expect(detail.isConnected).toBe(true);
+  } finally {
+    await f.close();
+  }
+});
+
+test('model parameters awaiting an original result block re-submission and only query the existing command', async () => {
+  const { providers, models } = configuration();
+  const model = models.models[0]!;
+  model.contextWindowEditable = true;
+  model.contextWindowDefaultTokens = 262144;
+  const clock = providerSyncClock();
+  let original: NativeModelSettingsSubmission | undefined;
+  const f = fixture(async (input) => {
+    if (input.method === 'settings.providers.read') return structuredClone(providers);
+    if (input.method === 'settings.models.read') return structuredClone(models);
+    if (input.method === 'settings.models.contextWindow') {
+      original = {
+        kind: 'settings.models.submission',
+        storeId: 'store',
+        scope: 'user',
+        observationId: input.observationId,
+        commandId: 'original-parameters',
+        phase: 'unknown',
+        operation: {
+          kind: 'contextWindow',
+          modelId: input.modelId,
+          contextWindowTokens: input.contextWindowTokens,
+        },
+      };
+      return original;
+    }
+    if (input.method === 'settings.models.lookup') {
+      models.observationId++;
+      model.contextWindowTokens = 1048576;
+      return { ...original!, phase: 'applied' };
+    }
+    return null;
+  });
+  try {
+    await f.render();
+    const popup = await f.openModels('Same service');
+    expect(f.field('温度')).toBeNull();
+    await windowOption(f, '1M');
+    expect(f.panelHost.textContent).toContain('上下文长度更改结果待确认');
+    expect(popup.querySelector('.model-capacity')?.textContent).toBe('1M');
+    expect(popup.querySelector<HTMLButtonElement>('.model-capacity')?.disabled).toBe(true);
+    await clock.fire();
+    expect(f.calls.filter((input) => input.method === 'settings.models.lookup')).toEqual([
+      { method: 'settings.models.lookup', commandId: 'original-parameters', generation: 1 },
+    ]);
+    expect(
+      f.calls.filter((input) => input.method === 'settings.models.contextWindow'),
+    ).toHaveLength(1);
+    expect(f.panelHost.querySelectorAll('form')).toHaveLength(1);
+    expect(f.element.querySelector('.model-capacity')?.textContent).toBe('1M');
+  } finally {
+    await f.close();
+    clock.close();
+  }
+});
+
 test('models arriving before connection facts do not flash as unassigned rows', async () => {
   const state = configuration();
   const reading = deferred<NativeProviderSettingsFacts>();
@@ -366,24 +880,19 @@ test('a provider save synchronously excludes a peer model write and each applied
   });
   try {
     await f.render();
-    await f.openModels('其他模型');
-    await act(async () =>
-      f.element
-        .querySelector<HTMLButtonElement>('.provider-instance button[aria-label^="编辑 "]')!
-        .click(),
-    );
-    await f.edit('模型名称', 'same-model\nnew-route');
-    await f.openModels('其他模型');
+    const detail = await f.openModels('Same service');
+    const viewport = detail.querySelector('.connection-models-viewport')!;
+    await f.click('添加模型');
+    await f.edit('模型名称', 'new-route');
+    expect(detail.isConnected && viewport.isConnected).toBe(true);
     await act(async () => {
-      f.button('保存提供商配置').click();
-      f.toggle('unmapped').click();
+      f.button('添加模型').click();
+      f.toggle('a').click();
     });
     expect(f.calls.filter((input) => input.method === 'settings.providers.save')).toHaveLength(1);
     expect(f.calls.filter((input) => input.method === 'settings.models.enabled')).toHaveLength(0);
-    expect(f.toggle('unmapped').disabled).toBe(true);
-    const deleteButton = f.element.querySelector<HTMLButtonElement>(
-      '.provider-instance button[aria-label^="删除 "]',
-    )!;
+    expect(f.toggle('a').disabled).toBe(true);
+    const deleteButton = (await f.openMenu()).querySelector<HTMLElement>('[aria-label^="删除 "]')!;
     expect(deleteButton.getAttribute('aria-disabled')).toBe('true');
     await act(async () => deleteButton.click());
     expect(f.calls.some((input) => input.method === 'settings.providers.remove.confirm')).toBe(
@@ -404,20 +913,17 @@ test('a provider save synchronously excludes a peer model write and each applied
     await act(async () => saving.resolve(savedProvider!));
     await f.openModels('Same service', 0);
     expect(f.toggle('new-route')).not.toBeNull();
-    expect(f.panelHost.querySelector('form')).toBeNull();
+    expect(f.panelHost.querySelectorAll('form')).toHaveLength(1);
     expect(f.calls.filter((input) => input.method === 'settings.models.read')).toHaveLength(2);
     expect(f.calls.filter((input) => input.method === 'settings.providers.read')).toHaveLength(2);
-    await act(async () =>
-      f.element
-        .querySelector<HTMLButtonElement>('.provider-instance button[aria-label^="编辑 "]')!
-        .click(),
-    );
     await f.openModels('Same service', 1);
     await act(async () => {
       f.toggle('b').click();
-      f.button('保存提供商配置').click();
+      f.panelHost
+        .querySelector('form')!
+        .dispatchEvent(new f.dom.window.Event('submit', { bubbles: true, cancelable: true }));
     });
-    expect(f.button('保存提供商配置').disabled).toBe(true);
+    expect(f.panelHost.querySelector('.provider-save')).toBeNull();
     await f.openModels('Same service', 1);
     expect(f.toggle('b').getAttribute('aria-checked') === 'true').toBe(false);
     await f.openModels('Same service', 0);
@@ -444,67 +950,72 @@ test('a provider save synchronously excludes a peer model write and each applied
 for (const owner of ['provider', 'model'] as const) {
   test(`an unknown ${owner} change locks both settings areas until its original lookup applies without a second mutation`, async () => {
     const state = configuration();
+    const clock = providerSyncClock();
+    state.models.models[0]!.enabled = false;
     let providerSubmission: NativeProviderSubmission | undefined;
     let modelSubmission: NativeModelSettingsSubmission | undefined;
-    const f = fixture(async (input) => {
-      if (input.method === 'settings.providers.read') return structuredClone(state.providers);
-      if (input.method === 'settings.models.read') return structuredClone(state.models);
-      if (input.method === 'settings.providers.save') {
-        providerSubmission = {
-          kind: 'settings.providers.submission',
-          commandId: 'original-provider',
-          storeId: 'store',
-          observationId: input.observationId,
-          operation: input.operation,
-          phase: 'unknown',
-          credentialState: 'outcome_unknown',
-          configurationState: 'outcome_unknown',
-        };
-        return providerSubmission;
-      }
-      if (input.method === 'settings.models.enabled') {
-        modelSubmission = {
-          kind: 'settings.models.submission',
-          commandId: 'original-model',
-          storeId: 'store',
-          scope: 'user',
-          observationId: input.observationId,
-          operation: { kind: 'enabled', modelId: input.modelId, enabled: input.enabled },
-          phase: 'unknown',
-        };
-        return modelSubmission;
-      }
-      if (input.method === 'settings.providers.lookup') {
-        state.providers.observationId++;
-        state.models.observationId++;
-        return { ...providerSubmission!, phase: 'applied', configurationState: 'published' };
-      }
-      if (input.method === 'settings.models.lookup') {
-        state.models.models.find((model) => model.id === 'unmapped')!.enabled = true;
-        state.providers.observationId++;
-        state.models.observationId++;
-        return { ...modelSubmission!, phase: 'applied' };
-      }
-      return null;
-    });
-    const editFirst = () =>
-      act(async () =>
-        f.element
-          .querySelector<HTMLButtonElement>('.provider-instance button[aria-label^="编辑 "]')!
-          .click(),
-      );
+    const writing: boolean[] = [];
+    const query = deferred<void>();
+    const f = fixture(
+      async (input) => {
+        if (input.method === 'settings.providers.read') return structuredClone(state.providers);
+        if (input.method === 'settings.models.read') return structuredClone(state.models);
+        if (input.method === 'settings.providers.save') {
+          providerSubmission = {
+            kind: 'settings.providers.submission',
+            commandId: 'original-provider',
+            storeId: 'store',
+            observationId: input.observationId,
+            operation: input.operation,
+            phase: 'unknown',
+            credentialState: 'outcome_unknown',
+            configurationState: 'outcome_unknown',
+          };
+          return providerSubmission;
+        }
+        if (input.method === 'settings.models.enabled') {
+          modelSubmission = {
+            kind: 'settings.models.submission',
+            commandId: 'original-model',
+            storeId: 'store',
+            scope: 'user',
+            observationId: input.observationId,
+            operation: { kind: 'enabled', modelId: input.modelId, enabled: input.enabled },
+            phase: 'unknown',
+          };
+          return modelSubmission;
+        }
+        if (input.method === 'settings.providers.lookup') {
+          state.providers.observationId++;
+          state.models.observationId++;
+          return { ...providerSubmission!, phase: 'applied', configurationState: 'published' };
+        }
+        if (input.method === 'settings.models.lookup') {
+          await query.promise;
+          state.models.models.find((model) => model.id === 'a')!.enabled = true;
+          state.providers.observationId++;
+          state.models.observationId++;
+          return { ...modelSubmission!, phase: 'applied' };
+        }
+        return null;
+      },
+      (busy) => {
+        writing.push(busy);
+      },
+    );
+    const editFirst = () => f.edit('提供商名称', 'Connection draft');
     try {
       await f.render();
-      await f.openModels('其他模型');
+      await f.openModels('Same service');
       if (owner === 'provider') {
         await editFirst();
-        await f.openModels('其他模型');
+        await f.openModels('Same service');
         await f.click('保存提供商配置');
-      } else await act(async () => f.toggle('unmapped').click());
-      // Reopening this read-only popup must not authorize a peer write.
-      await f.openModels('其他模型');
+      } else await act(async () => f.toggle('a').click());
+      // Keeping this detail open must not authorize a peer write.
+      await f.openModels('Same service');
       // The local response must lock peers before a later Native state observation arrives.
-      expect(f.toggle('unmapped').disabled).toBe(true);
+      expect(f.toggle('a').disabled).toBe(true);
       // Main may still publish the original unknown observation after a terminal local lookup.
       await f.render(
         providerSubmission ? [providerSubmission] : [],
@@ -513,6 +1024,7 @@ for (const owner of ['provider', 'model'] as const) {
       if (owner === 'model') await editFirst();
       expect(f.button('保存提供商配置').disabled).toBe(true);
       await f.click('关闭');
+      await f.openModels('Same service');
       await editFirst();
       expect(f.button('保存提供商配置').disabled).toBe(true);
       const pendingNotice = () =>
@@ -522,7 +1034,14 @@ for (const owner of ['provider', 'model'] as const) {
       const notice = pendingNotice()!;
       expect(notice).not.toBeNull();
       expect(f.calls.some((input) => input.method.endsWith('.lookup'))).toBe(false);
+      const writesBeforeLookup = writing.length;
       await act(async () => notice.querySelector<HTMLButtonElement>('button')!.click());
+      if (owner === 'model') {
+        expect(writing.length).toBe(writesBeforeLookup);
+        expect(writing.at(-1)).toBe(false);
+        expect(f.toggle('a').disabled).toBe(true);
+        await act(async () => query.resolve());
+      }
       const lookups = f.calls.filter(
         (input) =>
           input.method === `settings.${owner === 'provider' ? 'providers' : 'models'}.lookup`,
@@ -534,8 +1053,8 @@ for (const owner of ['provider', 'model'] as const) {
           commandId: owner === 'provider' ? 'original-provider' : 'original-model',
         },
       ]);
-      await f.openModels('其他模型');
-      expect(f.toggle('unmapped').disabled).toBe(false);
+      await f.openModels('Same service');
+      expect(f.toggle('a').disabled).toBe(false);
       expect(pendingNotice()).toBeNull();
       expect(
         f.calls.filter(
@@ -549,6 +1068,7 @@ for (const owner of ['provider', 'model'] as const) {
       expect(f.saved).toBe(1);
     } finally {
       await f.close();
+      clock.close();
     }
   });
 }
@@ -578,13 +1098,10 @@ test('a failed peer refresh has no recovery button and reopening settings reads 
   try {
     await f.render();
     await f.openModels('其他模型');
-    await act(async () =>
-      f.element
-        .querySelector<HTMLButtonElement>('.provider-instance button[aria-label^="编辑 "]')!
-        .click(),
-    );
+    await f.editConnection();
+    await f.edit('提供商名称', 'Connection edit');
     await f.click('保存提供商配置');
-    expect(f.panelHost.querySelector('form')).toBeNull();
+    expect(f.panelHost.querySelectorAll('form')).toHaveLength(1);
     await f.openModels('其他模型');
     expect(f.toggle('unmapped').disabled).toBe(true);
     expect(f.element.textContent).toContain('peer_model_read_unavailable');
@@ -677,11 +1194,7 @@ test('continuous toggles keep peer rows interactive through model continuation a
   try {
     await f.render();
     expect(writing).toEqual([false]);
-    await act(async () =>
-      f.element
-        .querySelectorAll<HTMLButtonElement>('.provider-instance button[aria-label^="编辑 "]')[1]!
-        .click(),
-    );
+    await f.editConnection(1);
     const popup = await f.openModels('Same service', 1);
     const b = f.toggle('b'),
       c = f.toggle('c');
@@ -696,7 +1209,7 @@ test('continuous toggles keep peer rows interactive through model continuation a
     expect(b.getAttribute('aria-checked') === 'true').toBe(true);
     expect(c.getAttribute('aria-checked') === 'true').toBe(true);
     expect(posts).toBe(1);
-    expect(f.button('保存提供商配置').disabled).toBe(true);
+    expect(f.button('更新模型列表').disabled).toBe(true);
     await act(async () => releaseFirst());
     expect(continuations).toBe(1);
     expect(b.getAttribute('aria-checked') === 'true').toBe(true); // Old confirmed false must not cover the newer intent.
@@ -712,7 +1225,7 @@ test('continuous toggles keep peer rows interactive through model continuation a
     expect(c.getAttribute('aria-checked') === 'true').toBe(true);
     expect(b.disabled).toBe(false);
     expect(c.disabled).toBe(false);
-    expect(f.button('保存提供商配置').disabled).toBe(true);
+    expect(f.button('更新模型列表').disabled).toBe(true);
     await act(async () => b.click()); // The peer GET must not interrupt a new intent.
     expect(b.getAttribute('aria-checked') === 'true').toBe(true);
     expect(posts).toBe(2);
@@ -774,8 +1287,10 @@ test('continuous toggles keep peer rows interactive through model continuation a
     expect(state.models.models.find((model) => model.id === 'c')!.enabled).toBe(true);
     expect(f.saved).toBe(2);
     expect(writing).toEqual([false, true, false]);
-    // Refresh revoked the open editor's old basis; it must not borrow the new read-set.
-    expect(f.button('保存提供商配置').disabled).toBe(true);
+    // An untouched connection follows the new observation, ready for its first edit.
+    expect(f.panelHost.querySelector('[role="alert"]')).toBeNull();
+    await f.edit('提供商名称', 'Fresh name');
+    expect(f.button('保存提供商配置').disabled).toBe(false);
     expect(f.calls.some((input) => input.method === 'settings.providers.save')).toBe(false);
   } finally {
     peer.resolve(structuredClone(state.providers));
@@ -835,12 +1350,13 @@ test('a sixty-model connection retains its reading state and submits the exact o
   try {
     await f.render();
     const trigger = f.button('管理 Catalog service 的模型');
-    expect(trigger.getAttribute('aria-expanded')).toBe('false');
-    expect(trigger.textContent).toContain('60 个模型 · 已启用 30 个');
+    expect(trigger.hasAttribute('aria-expanded')).toBe(false);
+    expect(trigger.querySelector('.connection-models-action')).toBeNull();
+    expect(trigger.textContent).toContain('30 / 60 个模型已启用');
     expect(switches()).toHaveLength(0);
     const popup = await f.openModels('Catalog service');
     expect(switches()).toHaveLength(60);
-    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(trigger.getAttribute('aria-current')).toBe('page');
     const search = popup.querySelector('[aria-label="搜索 Catalog service 的模型"]');
     expect(popup.querySelector('[aria-label="筛选 Catalog service 的模型"]')).toBeNull();
     const viewport = popup.querySelector<HTMLElement>(
@@ -887,7 +1403,7 @@ test('a sixty-model connection retains its reading state and submits the exact o
     expect(f.calls.filter((input) => input.method === 'settings.models.read')).toHaveLength(1);
     expect(f.calls.filter((input) => input.method === 'settings.providers.read')).toHaveLength(1);
     expect(f.button('管理 Catalog service 的模型') === trigger).toBe(true);
-    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(trigger.getAttribute('aria-current')).toBe('page');
     expect(popup.querySelector('[data-slot="scroll-area-viewport"]') === viewport).toBe(true);
     expect(viewport.scrollTop).toBe(1440);
     expect(switches()).toHaveLength(60);
@@ -904,11 +1420,11 @@ test('a sixty-model connection retains its reading state and submits the exact o
     expect(popup.querySelector('[data-slot="scroll-area-viewport"]') === viewport).toBe(true);
     expect(viewport.scrollTop).toBe(1440);
     expect(switches()).toHaveLength(60);
-    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(trigger.getAttribute('aria-current')).toBe('page');
     expect(f.toggle('route-059') === route).toBe(true);
     expect(f.toggle('route-059').getAttribute('aria-checked') === 'true').toBe(true);
     expect(f.toggle('route-059').disabled).toBe(false);
-    expect(trigger.textContent).toContain('60 个模型 · 已启用 31 个');
+    expect(trigger.textContent).toContain('31 / 60 个模型已启用');
     expect(f.saved).toBe(1);
   } finally {
     await f.close();
@@ -1080,7 +1596,7 @@ test('a model publication forces a newer Provider GET instead of borrowing an ol
     ).not.toContain('peer_model_read_unavailable');
     expect(f.element.textContent).toContain('Newest snapshot');
     expect(f.saved).toBe(2);
-    await act(async () => f.button('编辑 Newest snapshot').click());
+    await f.editConnection();
     await f.edit('提供商名称', 'Keep latest draft');
     expect(f.button('保存提供商配置').disabled).toBe(false);
     await act(async () => stale.resolve(captured));
@@ -1135,11 +1651,7 @@ test('a retained Provider request without an original ID hard-blocks ready model
   });
   try {
     await f.render();
-    await act(async () =>
-      f.element
-        .querySelector<HTMLButtonElement>('.provider-instance button[aria-label^="编辑 "]')!
-        .click(),
-    );
+    await f.editConnection();
     await f.edit('提供商名称', 'Original request');
     await f.click('保存提供商配置');
     await f.hide();
@@ -1195,15 +1707,12 @@ test('a model mutation without a result or watcher blocks peer provider writes u
   });
   try {
     await f.render();
-    await act(async () =>
-      f.element
-        .querySelector<HTMLButtonElement>('.provider-instance button[aria-label^="编辑 "]')!
-        .click(),
-    );
-    expect(f.button('保存提供商配置').disabled).toBe(false);
-    await f.openModels('其他模型');
-    await act(async () => f.toggle('unmapped').click());
-    expect(f.toggle('unmapped').disabled).toBe(true);
+    await f.editConnection();
+    expect(f.panelHost.querySelector('.provider-save')).toBeNull();
+    await f.openModels('Same service');
+    await act(async () => f.toggle('a').click());
+    expect(f.toggle('a').disabled).toBe(true);
+    await f.edit('提供商名称', 'Draft while waiting');
     expect(f.button('保存提供商配置').disabled).toBe(true);
     await f.click('保存提供商配置');
     expect(f.calls.filter((input) => input.method === 'settings.providers.save')).toHaveLength(0);
@@ -1247,11 +1756,7 @@ for (const terminal of ['applied', 'failed'] as const) {
       await clock.fire();
       await f.hide();
       await f.render([original]);
-      await act(async () =>
-        f.element
-          .querySelector<HTMLButtonElement>('.provider-instance button[aria-label^="编辑 "]')!
-          .click(),
-      );
+      await f.editConnection();
       await f.edit('提供商名称', 'Keep this newer draft');
       expect(f.button('保存提供商配置').disabled).toBe(true);
       expect(f.calls.filter((call) => call.method === 'settings.providers.read')).toHaveLength(2);

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { JSDOM } from 'jsdom';
 import { act } from 'react';
-import type { SearchView } from '../../src/web-search-settings-model';
+import type { SearchDraft, SearchView } from '../../src/web-search-settings-model';
 import { searchDraftIssue } from '../../src/web-search-settings-model';
 import { prepareDesktopDom } from '../native-page-dom.fixture';
 
@@ -24,12 +24,18 @@ const view: SearchView = {
   revision: 'rev1',
   canWrite: true,
   accounts: [],
+  bindingChoices: [
+    { id: `bind-${'1'.repeat(64)}`, name: '我的 DeepSeek' },
+    { id: `bind-${'2'.repeat(64)}`, name: '团队 DeepSeek' },
+  ],
   draft: { mode: 'auto', providers: [] },
   derivedDeepSeek: { status: 'configured', label: '我的 DeepSeek' },
   route: { available: true, label: '自动（待核实）' },
 };
-test('passive settings follow reported selection, ambiguity, disablement and legacy; opening never searches or writes', async () => {
-  const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });
+test('one provider selector uses only Service choices and reconciles pending, stale, failed, disabled and legacy settings without probing', async () => {
+  const dom = new JSDOM('<!DOCTYPE html><div class="kite-client"><div id="root"></div></div>', {
+    pretendToBeVisual: true,
+  });
   const restore = prepareDesktopDom(dom);
   const previous = {
     window: globalThis.window,
@@ -48,17 +54,21 @@ test('passive settings follow reported selection, ambiguity, disablement and leg
     root = createRoot(host);
   let navigations = 0,
     reads = 0,
-    writes = 0,
     tests = 0;
+  const writes: SearchDraft[] = [];
+  let save = async (_draft: SearchDraft): Promise<SearchView> => {
+    throw Error('unexpected save');
+  };
   const present = async (key: string, read: () => Promise<SearchView>) => {
     const port = {
       read: () => {
         reads++;
         return read();
       },
-      save: () => {
-        writes++;
-        throw Error('never save');
+      save: async (_revision: string, draft: SearchDraft, credentials: readonly unknown[]) => {
+        expect(credentials).toEqual([]);
+        writes.push(draft);
+        return save(draft);
       },
       test: () => {
         tests++;
@@ -85,59 +95,107 @@ test('passive settings follow reported selection, ambiguity, disablement and leg
     await act(async () =>
       late({ ...view, derivedDeepSeek: { status: 'configured', label: 'STALE' } }),
     );
-    expect(text()).toContain('默认备用提供商为「我的 DeepSeek」');
-    expect(text()).toContain('Responses 会话使用当前提供商支持的网页搜索。');
-    expect(text()).toContain('本次明确选择的模型有可用的 DeepSeek 提供商时优先使用');
-    expect(text()).toContain('已配置');
-    expect(text()).toContain('优先');
+    const picker = () => host.querySelector<HTMLButtonElement>('[role="combobox"]')!;
+    const press = async (element: HTMLElement, key: string) => {
+      await act(async () => {
+        element.dispatchEvent(
+          new dom.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }),
+        );
+      });
+    };
+    async function choose(label: string) {
+      await press(picker(), 'ArrowDown');
+      const items = [...dom.window.document.querySelectorAll<HTMLElement>('[role="option"]')];
+      expect(items.map((option) => option.textContent)).toEqual([
+        '自动',
+        '我的 DeepSeek',
+        '团队 DeepSeek',
+      ]);
+      await press(items.find((item) => item.textContent === label)!, 'Enter');
+      await act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+    }
+    expect(host.querySelectorAll('[role="combobox"]')).toHaveLength(1);
+    expect(picker().getAttribute('aria-label')).toBe('搜索提供商');
+    expect(picker().textContent).toBe('自动');
     expect(text()).not.toContain('STALE');
-    expect(text()).not.toContain('已执行');
-    expect(host.querySelector('input,select,[role=combobox],fieldset')).toBeNull();
-    expect([...host.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['管理提供商']);
-    await act(async () => host.querySelector('button')?.click());
+    expect(text()).not.toContain('备用搜索');
+    expect(host.querySelector('input,fieldset')).toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>('.search-manage')?.click());
     expect(navigations).toBe(1);
-    await present('ambiguous', async () => ({ ...view, derivedDeepSeek: { status: 'ambiguous' } }));
-    expect(text()).toContain('按模型选择');
-    expect(text()).not.toContain('未配置');
-    await present('unavailable', async () => ({
-      ...view,
-      derivedDeepSeek: { status: 'unavailable' },
-    }));
-    expect(text()).toContain('未配置');
-    expect(text()).not.toContain('已配置');
+    expect(writes).toHaveLength(0);
+
+    const pending = Promise.withResolvers<SearchView>();
+    save = () => pending.promise;
+    const original = picker();
+    await choose('团队 DeepSeek');
+    const draft: SearchDraft = {
+      mode: 'provider',
+      providerId: view.bindingChoices![1]!.id,
+      providers: [],
+    };
+    expect(writes).toEqual([draft]);
+    expect(picker()).toBe(original);
+    expect(picker().disabled).toBe(true);
+    expect(picker().textContent).toContain('团队 DeepSeek');
+    await act(async () => pending.resolve({ ...view, revision: 'rev2', draft }));
+    expect(picker().disabled).toBe(false);
+    expect(picker().textContent).toContain('团队 DeepSeek');
+    save = async () => view;
+    await choose('自动');
+    expect(writes[1]).toEqual({ mode: 'auto', providers: [] });
+    expect(picker().textContent).toBe('自动');
+
+    save = async () => {
+      throw Error('lost');
+    };
+    await choose('我的 DeepSeek');
+    expect(writes).toHaveLength(3);
+    expect(picker().textContent).toBe('自动');
+    expect(host.querySelector('[role=alert]')?.textContent).toContain('未能保存');
+    let latest = view;
+    await present('unknown', async () => latest);
+    latest = { ...view, draft };
+    await choose('团队 DeepSeek');
+    expect(picker().textContent).toContain('团队 DeepSeek');
+    expect(host.querySelector('[role=alert]')).toBeNull();
+    expect(writes).toHaveLength(4);
+    await present('stale', async () => ({ ...view, draft, bindingChoices: [] }));
+    expect(picker().textContent).toBe('绑定不可用');
+    expect(picker().disabled).toBe(false);
+    expect(text()).not.toContain('团队 DeepSeek');
+    await present('empty', async () => ({ ...view, bindingChoices: [] }));
+    expect(picker().disabled).toBe(true);
+    expect(text()).toContain('暂无可手动绑定');
     await present('disabled', async () => ({
       ...view,
       draft: { mode: 'disabled', providers: [] },
+      canWrite: false,
     }));
-    expect(text()).toContain('已关闭');
-    expect(text()).not.toContain('我的 DeepSeek');
-    expect(text()).not.toContain('已配置');
+    expect(picker().textContent).toBe('已关闭');
+    expect(picker().disabled).toBe(true);
     await present('legacy', async () => ({
       ...view,
-      derivedDeepSeek: undefined,
+      bindingChoices: undefined,
       accounts: [{ alias: 'old', name: 'NOT-PROOF', adapter: 'deepseek-search' }],
     }));
-    expect(text()).toContain('未报告');
+    expect(picker().disabled).toBe(true);
+    expect(text()).toContain('仅支持查看');
     expect(text()).not.toContain('NOT-PROOF');
-    await present('legacy-provider', async () => ({
-      ...view,
-      draft: { mode: 'provider', providers: [] },
-      derivedDeepSeek: undefined,
-    }));
-    expect(text()).toContain('未选用');
-    expect(text()).toContain('未报告');
     let fail = true;
+    const readBefore = reads;
     await present('error', async () => {
       if (fail) throw Error('private');
       return view;
     });
     expect(host.querySelector('[role=alert]')?.textContent).toContain('无法读取');
-    expect(text()).not.toContain('未配置');
+    expect(text()).not.toContain('private');
     fail = false;
-    await act(async () => host.querySelector('button')?.click());
-    expect(text()).toContain('我的 DeepSeek');
-    expect(reads).toBe(9);
-    expect(writes).toBe(0);
+    await act(async () =>
+      [...host.querySelectorAll('button')].find((b) => b.textContent === '重新读取')?.click(),
+    );
+    expect(picker().textContent).toBe('自动');
+    expect(reads).toBe(readBefore + 2);
+    expect(writes).toHaveLength(4);
     expect(tests).toBe(0);
   } finally {
     await act(async () => root.unmount());

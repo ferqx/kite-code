@@ -45,7 +45,7 @@ export function modelProtocol(provider: unknown, protocol: unknown): ModelProtoc
   if (protocol === undefined) return 'chat-completions';
   if (protocol !== 'chat-completions' && protocol !== 'responses')
     throw new AgentError('invalid_model_protocol');
-  if (protocol === 'responses' && provider !== 'openai' && provider !== 'compatible')
+  if (protocol === 'responses' && !isSupportedModelProvider(provider))
     throw new AgentError('model_protocol_unsupported');
   return protocol;
 }
@@ -58,9 +58,13 @@ export type ProviderSettingsOperation = {
   connectionId: string | null;
   baseURL: string;
   modelNames: string[];
+  initialModelSettings?: { name: string; enabled: boolean; contextWindowTokens?: number }[];
   credential: 'keep' | 'replace' | 'none';
 };
-export type ProviderDiscoveryOperation = Omit<ProviderSettingsOperation, 'modelNames' | 'kind'>;
+export type ProviderDiscoveryOperation = Omit<
+  ProviderSettingsOperation,
+  'modelNames' | 'initialModelSettings' | 'kind'
+>;
 export type ProviderSettingsConnection = {
   protocol: ModelProtocol;
   id: string;

@@ -339,9 +339,12 @@ export async function sealModelInput(
   const input = JSON.parse(JSON.stringify(request)) as Json;
   // Projection may shrink an artifact-backed history below the transport threshold.
   // Keep its existing body proof: SQL cannot expand the original private modelInput.
+  // Each execution phase seals the input again. Reuse one immutable body
+  // earlier on hosts with the full archive, retaining the legacy inline limit elsewhere.
+  const inlineLimit = this.options.artifacts?.publishModelBody ? 16 * 1024 : 64 * 1024;
   if (
     !request.messages.some(sealedModelHistory) &&
-    Buffer.byteLength(canonicalJson(input)) <= 64 * 1024
+    Buffer.byteLength(canonicalJson(input)) <= inlineLimit
   )
     return input;
   const body = await this.publishBody(scope, input);

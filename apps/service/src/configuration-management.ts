@@ -14,6 +14,7 @@ import {
   repairConfigurationFile,
   resolveConfiguration,
   updateConfigurationFile,
+  validInitialModelSettings,
 } from '@kite-ai/agent/config';
 import { modelInputCapacity } from '@kite-ai/agent/context-estimate';
 import type { Json } from '@kite-ai/agent/extensions';
@@ -21,6 +22,16 @@ import type { ProfileSelection } from '@kite-ai/agent/profile';
 import { type ReasoningEffort, reasoningEffortLevels, reasoningEfforts } from '@kite-ai/ai';
 import { DEFAULT_CONTEXT_WINDOW_TOKENS } from './compression-configuration';
 import { modelBindingDigest, parseModelPreset } from './model-options';
+import {
+  contextSettings,
+  contextWindowEdit,
+  type ProviderEfforts,
+  type ProviderParameterSource,
+  providerEffortEdit,
+  providerEfforts,
+  verifyContextWindow,
+  verifyProviderEfforts,
+} from './model-parameters';
 import {
   discoverProviderModels,
   isSupportedModelProvider,
@@ -38,7 +49,12 @@ import {
 import { type UserConfiguration, withoutProjectModels } from './user-configuration';
 import {
   automaticWebSearchConfiguration,
+  isSearchBindingId,
+  registeredSearchBindings,
+  type SearchBindingChoice,
+  searchCredentialHint,
   type WebSearchConfiguration,
+  webSearchPreference,
 } from './web-search-configuration';
 
 export type ConfigurationScope = 'user' | 'workspace';
@@ -86,11 +102,14 @@ export interface ModelSettingsReadSet {
 export type ModelSettingsOperation =
   | { kind: 'enabled'; modelId: string; enabled: boolean }
   | { kind: 'default'; modelId: string }
+  | { kind: 'contextWindow'; modelId: string; contextWindowTokens: number | null }
+  | ({ kind: 'providerEfforts' } & ProviderEfforts)
   | { kind: 'effort'; modelId: string; reasoningEffort: ReasoningEffort | null };
 export interface ModelSettingsView extends ConfigurationLocation {
   storeId: string;
   readSet: ModelSettingsReadSet | null;
   defaultModelId: string | null;
+  providerEfforts?: ProviderEfforts[];
   models: {
     id: string;
     enabled: boolean;
@@ -102,6 +121,8 @@ export interface ModelSettingsView extends ConfigurationLocation {
     modelBindingDigest?: string;
     contextWindowTokens?: number;
     usableInputTokens?: number;
+    contextWindowDefaultTokens?: number;
+    contextWindowEditable?: boolean;
     reasoningEffort?: ReasoningEffort | null;
     reasoningEffortChoices?: ReasoningEffort[];
     reasoningEffortSupport?: 'compatible_wire' | 'unsupported';
@@ -119,6 +140,8 @@ interface MutationIdentity {
   subjectId: string;
 }
 export type WebSearchSettingsView = WebSearchConfiguration & {
+  /** Omitted by older Services and when the host controls this preference. */
+  bindingChoices?: SearchBindingChoice[];
   /** Previous Services may still return this list. New reads report derivedDeepSeek. */
   eligibleConnections?: {
     providerAlias: string;
@@ -359,19 +382,29 @@ function publicError(error: unknown): AgentError {
 function writableWebSearchMode(
   settings: unknown,
   providers: unknown,
-): { mode: 'auto' | 'disabled' } {
+  allowBinding = false,
+): { mode: 'auto' | 'disabled' } | { mode: 'provider'; bindingId: string } {
   if (
     !settings ||
     typeof settings !== 'object' ||
     Array.isArray(settings) ||
-    Object.keys(settings).length !== 1 ||
     !('mode' in settings) ||
-    (settings.mode !== 'auto' && settings.mode !== 'disabled') ||
     !Array.isArray(providers) ||
     providers.length !== 0
   )
     throw new AgentError('web_search_configuration_invalid');
-  return { mode: settings.mode };
+  const keys = Object.keys(settings).sort().join(',');
+  if (keys === 'mode' && (settings.mode === 'auto' || settings.mode === 'disabled'))
+    return { mode: settings.mode };
+  if (
+    allowBinding &&
+    keys === 'mode,providerId' &&
+    settings.mode === 'provider' &&
+    'providerId' in settings &&
+    isSearchBindingId(settings.providerId)
+  )
+    return { mode: 'provider', bindingId: settings.providerId };
+  throw new AgentError('web_search_configuration_invalid');
 }
 function stableKey(profile: ProfileSelection): Buffer {
   const path = join(profile.coordinationPath, 'host-mutation-key.jsonc');
@@ -466,7 +499,8 @@ export function createConfigurationManagement(options: {
     }
   }
   function rawModels() {
-    const user = userConfiguration.read();
+    const sources = new Map<string, ProviderParameterSource>();
+    const user = userConfiguration.read(sources);
     const explicit = structuredClone(options.explicit());
     const effective = resolveConfiguration({
       defaults: { modelId: null, models: [], tools: [], skills: [], mcp: [] },
@@ -480,7 +514,14 @@ export function createConfigurationManagement(options: {
       explicitDigest: createHash('sha256').update(canonical(explicit)).digest('hex'),
       effectiveDigest: sealed.digest,
     };
-    return { user, explicit, effective, readSet };
+    const explicitModels = new Map<string, JsonObject>();
+    if (Array.isArray(explicit.models)) {
+      for (const item of explicit.models) {
+        if (item && typeof item === 'object' && !Array.isArray(item) && typeof item.id === 'string')
+          explicitModels.set(item.id, item);
+      }
+    }
+    return { user, explicit, effective, readSet, sources, explicitModels };
   }
   function assertReadSet(expected: ModelSettingsReadSet) {
     const observed = rawModels();
@@ -699,25 +740,21 @@ export function createConfigurationManagement(options: {
       await pathFor(input);
       try {
         const state = rawModels();
+        const localIds = new Set(
+          (state.user.value.models as JsonObject[] | undefined)?.map((m) => m.id),
+        );
         return {
           storeId: input.expectedStoreId,
           scope: input.scope,
           ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
           readSet: state.readSet,
           defaultModelId: state.effective.modelId ?? null,
+          providerEfforts: providerEfforts(state.user.value),
           models: (state.effective.models ?? []).map((model) => {
             const diagnostics = configured(model);
             const preset = diagnostics.length ? undefined : parseModelPreset(model.options);
             const capacity = modelInputCapacity(model.modelCapabilities, preset?.maxOutputTokens);
-            const explicitModel = Array.isArray(state.explicit.models)
-              ? (state.explicit.models.find(
-                  (item) =>
-                    item &&
-                    typeof item === 'object' &&
-                    !Array.isArray(item) &&
-                    item.id === model.id,
-                ) as JsonObject | undefined)
-              : undefined;
+            const explicitModel = state.explicitModels.get(model.id);
             return {
               id: model.id,
               protocol: modelProtocol(model.provider, model.protocol),
@@ -744,6 +781,12 @@ export function createConfigurationManagement(options: {
                       : {}),
                     contextWindowTokens:
                       capacity.contextWindowTokens ?? DEFAULT_CONTEXT_WINDOW_TOKENS,
+                    ...contextSettings(
+                      model,
+                      explicitModel,
+                      state.sources.get(model.id),
+                      localIds.has(model.id),
+                    ),
                     ...(capacity.usableInputTokens === undefined
                       ? {}
                       : { usableInputTokens: capacity.usableInputTokens }),
@@ -785,7 +828,8 @@ export function createConfigurationManagement(options: {
       try {
         const state = rawModels();
         readSet = state.readSet;
-        const { webSearch, derivedDeepSeek } = automaticWebSearchConfiguration(state.user.value);
+        const { derivedDeepSeek } = automaticWebSearchConfiguration(state.user.value);
+        const webSearch = webSearchPreference(state.user.value);
         const policy = state.explicit.webSearch;
         const disabled =
           webSearch.mode === 'disabled' ||
@@ -797,7 +841,14 @@ export function createConfigurationManagement(options: {
         return {
           storeId: input.expectedStoreId,
           readSet,
-          webSearch: { mode: disabled ? 'disabled' : 'auto' },
+          webSearch: disabled ? { mode: 'disabled' } : webSearch,
+          ...(policy === undefined
+            ? {
+                bindingChoices: registeredSearchBindings(state.user.value).map(
+                  ({ choice }) => choice,
+                ),
+              }
+            : {}),
           searchProviders: [],
           derivedDeepSeek,
           errors: [],
@@ -838,7 +889,7 @@ export function createConfigurationManagement(options: {
         ].every((digest) => typeof digest === 'string' && /^[a-f0-9]{64}$/.test(digest))
       )
         throw new AgentError('web_search_configuration_invalid');
-      const setting = writableWebSearchMode(webSearch, searchProviders);
+      const setting = writableWebSearchMode(webSearch, searchProviders, true);
       const ifMatch = expectedReadSet.userEtag;
       const prior = await options.runtime?.getHostMutation(input);
       // Existing mode-only Commands also recorded a write of the empty provider list.
@@ -860,6 +911,13 @@ export function createConfigurationManagement(options: {
             canonical(state.explicit.webSearch) !== canonical(setting)
           )
             throw new AgentError('web_search_settings_override');
+          if (
+            setting.mode === 'provider' &&
+            !registeredSearchBindings(state.user.value).some(
+              ({ choice }) => choice.id === setting.bindingId,
+            )
+          )
+            throw new AgentError('web_search_configuration_invalid');
           const result = userConfiguration.update({
             ifMatch,
             // Old search provider declarations and vault entries remain dormant.
@@ -951,6 +1009,7 @@ export function createConfigurationManagement(options: {
     async updateProviders(input) {
       const ifMatch = input.expectedReadSet.userEtag;
       const operation = structuredClone(input.operation);
+      if (!validInitialModelSettings(operation)) throw new AgentError('invalid_request');
       return mutate(
         input,
         'provider_settings.update',
@@ -974,11 +1033,19 @@ export function createConfigurationManagement(options: {
           let configurationState: ConfigurationState = 'not_attempted';
           let storedRef: string | undefined;
           try {
-            const { state, provider, baseURL, raw, existing, originalRef, declaration } =
-              prepareProvider({
-                ...input,
-                operation,
-              });
+            const {
+              state,
+              provider,
+              baseURL,
+              raw,
+              existing,
+              originalRef,
+              declaration,
+              connection,
+            } = prepareProvider({
+              ...input,
+              operation,
+            });
             if (operation.kind === 'remove') {
               const removedIds = new Set(existing.map((model) => model.id));
               const models = raw.filter((model) => !removedIds.has(model.id));
@@ -1001,7 +1068,20 @@ export function createConfigurationManagement(options: {
               try {
                 result = userConfiguration.update({
                   ifMatch,
-                  operations: [{ kind: 'set', path: ['models'], value: models }],
+                  operations: [
+                    { kind: 'set', path: ['models'], value: models },
+                    ...(operation.connectionId &&
+                    providerEfforts(state.user.value).some(
+                      (p) => p.connectionId === operation.connectionId && p.choices,
+                    )
+                      ? [
+                          {
+                            kind: 'remove' as const,
+                            path: ['providerEfforts', operation.connectionId],
+                          },
+                        ]
+                      : []),
+                  ],
                   ...(declaration ? { removeProviderConnection: operation.connectionId! } : {}),
                   validateCandidate: validateRemoval,
                   validatePublication() {
@@ -1019,6 +1099,10 @@ export function createConfigurationManagement(options: {
               configurationState = 'published';
               return { etag: result.etag, credentialState, configurationState };
             }
+            // A directory refresh never changes an existing protocol implicitly.
+            const protocol = modelProtocol(provider.id, operation.protocol ?? connection?.protocol);
+            if (connection && provider.id === 'openai' && protocol !== connection.protocol)
+              throw new AgentError('provider_protocol_locked');
             let names = providerModelNames(operation.modelNames);
             if (!names.length) {
               const secret =
@@ -1047,7 +1131,7 @@ export function createConfigurationManagement(options: {
               model.connectionId = connectionId;
               if (name !== undefined) model.providerLabel = name;
               model.baseURL = baseURL;
-              model.protocol = modelProtocol(provider.id, operation.protocol);
+              model.protocol = protocol;
               if (opaqueRef) model.credentialRef = opaqueRef;
               else delete model.credentialRef;
               changed.push(model);
@@ -1058,7 +1142,9 @@ export function createConfigurationManagement(options: {
               names.filter((name) => !existingNames.has(name)),
               changed.length ? changed : declaration ? [declaration] : [],
             );
+            const initial = new Map(operation.initialModelSettings?.map((row) => [row.name, row]));
             for (const identity of additions) {
+              const preference = initial.get(identity.model);
               const model: JsonObject = {
                 ...identity,
                 provider: provider.id,
@@ -1074,9 +1160,12 @@ export function createConfigurationManagement(options: {
                           typeof identity.providerName === 'string'
                         ? { providerLabel: provider.label }
                         : {}),
-                protocol: modelProtocol(provider.id, operation.protocol),
+                protocol,
                 baseURL,
-                enabled: false,
+                enabled: preference?.enabled ?? false,
+                ...(preference?.contextWindowTokens === undefined
+                  ? {}
+                  : { modelCapabilities: { contextWindowTokens: preference.contextWindowTokens } }),
                 ...(opaqueRef ? { credentialRef: opaqueRef } : {}),
               };
               models.push(model);
@@ -1100,6 +1189,11 @@ export function createConfigurationManagement(options: {
                   configured(actual).length
                 )
                   throw new AgentError('provider_settings_override');
+                const preference = initial.get(String(model.model));
+                if (preference && (actual.enabled !== false) !== preference.enabled)
+                  throw new AgentError('provider_settings_override');
+                if (preference?.contextWindowTokens !== undefined)
+                  verifyContextWindow(actual, preference.contextWindowTokens);
               }
               const defaultModel = effective.models?.find(
                 (model) => model.id === effective.modelId,
@@ -1122,6 +1216,10 @@ export function createConfigurationManagement(options: {
             try {
               result = userConfiguration.update({
                 ifMatch,
+                searchCredential:
+                  storedRef && input.secret
+                    ? searchCredentialHint(baseURL, storedRef, input.secret)
+                    : undefined,
                 operations: [{ kind: 'set', path: ['models'], value: models }],
                 validateCandidate: validate,
                 validatePublication() {
@@ -1180,125 +1278,122 @@ export function createConfigurationManagement(options: {
         },
         async () => {
           const state = assertReadSet(input.expectedReadSet);
-          const selected = state.effective.models?.find(
-            (model) => model.id === input.operation.modelId,
-          );
-          if (!selected) throw new AgentError('model_settings_model_missing');
-          if (
-            (input.operation.kind === 'default' ||
-              (input.operation.kind === 'enabled' && input.operation.enabled)) &&
-            configured(selected).length
-          )
-            throw new AgentError('model_settings_model_unconfigured');
-          if (input.operation.kind === 'default' && selected.enabled === false)
-            throw new AgentError('model_settings_model_disabled');
-          const target = state.user.value;
-          const index = Array.isArray(target.models)
-            ? target.models.findIndex(
-                (model) =>
-                  !!model &&
-                  typeof model === 'object' &&
-                  !Array.isArray(model) &&
-                  model.id === selected.id,
-              )
-            : -1;
-          let edit: ConfigurationEdit =
-            input.operation.kind === 'default'
-              ? { kind: 'set', path: ['modelId'], value: selected.id }
-              : index >= 0
-                ? {
-                    kind: 'set',
-                    path: ['models', index, 'enabled'],
-                    value: input.operation.kind === 'enabled' ? input.operation.enabled : false,
-                  }
-                : Array.isArray(target.models)
-                  ? {
-                      kind: 'set',
-                      path: ['models', target.models.length],
-                      value: {
-                        id: selected.id,
-                        enabled:
-                          input.operation.kind === 'enabled' ? input.operation.enabled : false,
-                      },
-                    }
-                  : {
-                      kind: 'set',
-                      path: ['models'],
-                      value: [
-                        {
-                          id: selected.id,
-                          enabled:
-                            input.operation.kind === 'enabled' ? input.operation.enabled : false,
-                        },
-                      ],
-                    };
-          if (input.operation.kind === 'effort') {
-            if (configured(selected).length)
-              throw new AgentError('model_reasoning_effort_unsupported');
+          const operation = input.operation;
+          let operations: ConfigurationEdit[];
+          if (operation.kind === 'providerEfforts') {
+            operations = [providerEffortEdit(state.user.value, operation)];
+          } else {
+            const selected = state.effective.models?.find(
+              (model) => model.id === operation.modelId,
+            );
+            if (!selected) throw new AgentError('model_settings_model_missing');
             if (
-              input.operation.reasoningEffort !== null &&
-              !reasoningEfforts.includes(input.operation.reasoningEffort)
+              (operation.kind === 'default' ||
+                operation.kind === 'contextWindow' ||
+                (operation.kind === 'enabled' && operation.enabled)) &&
+              configured(selected).length
             )
-              throw new AgentError('invalid_model_options');
-            const explicitModel = Array.isArray(state.explicit.models)
-              ? (state.explicit.models.find(
-                  (m) => m && typeof m === 'object' && !Array.isArray(m) && m.id === selected.id,
-                ) as JsonObject | undefined)
-              : undefined;
-            if (explicitModel && Object.hasOwn(explicitModel, 'options'))
-              throw new ConfigurationError('model_settings_override');
-            const localModel = index >= 0 ? (target.models as JsonObject[])[index]! : undefined;
-            if (input.operation.reasoningEffort === null) {
-              const localOptions = localModel?.options;
-              if (
-                localOptions &&
-                typeof localOptions === 'object' &&
-                !Array.isArray(localOptions) &&
-                Object.hasOwn(localOptions, 'reasoningEffort')
-              ) {
-                const remaining = { ...localOptions };
-                delete remaining.reasoningEffort;
-                edit = Object.keys(remaining).length
-                  ? { kind: 'set', path: ['models', index, 'options'], value: remaining }
-                  : { kind: 'remove', path: ['models', index, 'options'] };
-              } else {
-                // A clear without a local override is an idempotent metadata intent.
-                edit = {
-                  kind: 'set',
-                  path: [
-                    'models',
-                    index >= 0 ? index : Array.isArray(target.models) ? target.models.length : 0,
-                  ],
-                  value: localModel ?? { id: selected.id },
-                };
-                if (!Array.isArray(target.models))
-                  edit = { kind: 'set', path: ['models'], value: [{ id: selected.id }] };
-              }
-            } else {
-              const value = {
-                ...(selected.options as JsonObject | undefined),
-                reasoningEffort: input.operation.reasoningEffort,
-              };
-              edit =
+              throw new AgentError('model_settings_model_unconfigured');
+            if (operation.kind === 'default' && selected.enabled === false)
+              throw new AgentError('model_settings_model_disabled');
+            const target = state.user.value;
+            const index = Array.isArray(target.models)
+              ? target.models.findIndex(
+                  (model) =>
+                    !!model &&
+                    typeof model === 'object' &&
+                    !Array.isArray(model) &&
+                    model.id === selected.id,
+                )
+              : -1;
+            const explicitModel = state.explicitModels.get(selected.id);
+            if (operation.kind === 'contextWindow') {
+              operations = [
+                contextWindowEdit(
+                  selected,
+                  index,
+                  state.sources.get(selected.id),
+                  explicitModel,
+                  operation.contextWindowTokens,
+                ),
+              ];
+            } else if (operation.kind === 'default') {
+              operations = [{ kind: 'set', path: ['modelId'], value: selected.id }];
+            } else if (operation.kind === 'enabled') {
+              const { enabled } = operation;
+              const entry = { id: selected.id, enabled };
+              operations = [
                 index >= 0
-                  ? { kind: 'set', path: ['models', index, 'options'], value }
+                  ? { kind: 'set', path: ['models', index, 'enabled'], value: enabled }
                   : Array.isArray(target.models)
-                    ? {
-                        kind: 'set',
-                        path: ['models', target.models.length],
-                        value: { id: selected.id, options: value },
-                      }
-                    : {
-                        kind: 'set',
-                        path: ['models'],
-                        value: [{ id: selected.id, options: value }],
-                      };
+                    ? { kind: 'set', path: ['models', target.models.length], value: entry }
+                    : { kind: 'set', path: ['models'], value: [entry] },
+              ];
+            } else {
+              let edit: ConfigurationEdit;
+              if (configured(selected).length)
+                throw new AgentError('model_reasoning_effort_unsupported');
+              if (
+                operation.reasoningEffort !== null &&
+                !reasoningEfforts.includes(operation.reasoningEffort)
+              )
+                throw new AgentError('invalid_model_options');
+              if (explicitModel && Object.hasOwn(explicitModel, 'options'))
+                throw new ConfigurationError('model_settings_override');
+              const localModel = index >= 0 ? (target.models as JsonObject[])[index]! : undefined;
+              if (operation.reasoningEffort === null) {
+                const localOptions = localModel?.options;
+                if (
+                  localOptions &&
+                  typeof localOptions === 'object' &&
+                  !Array.isArray(localOptions) &&
+                  Object.hasOwn(localOptions, 'reasoningEffort')
+                ) {
+                  const remaining = { ...localOptions };
+                  delete remaining.reasoningEffort;
+                  edit = Object.keys(remaining).length
+                    ? { kind: 'set', path: ['models', index, 'options'], value: remaining }
+                    : { kind: 'remove', path: ['models', index, 'options'] };
+                } else {
+                  // A clear without a local override is an idempotent metadata intent.
+                  edit = {
+                    kind: 'set',
+                    path: [
+                      'models',
+                      index >= 0 ? index : Array.isArray(target.models) ? target.models.length : 0,
+                    ],
+                    value: localModel ?? { id: selected.id },
+                  };
+                  if (!Array.isArray(target.models))
+                    edit = { kind: 'set', path: ['models'], value: [{ id: selected.id }] };
+                }
+              } else {
+                const value = {
+                  ...(selected.options as JsonObject | undefined),
+                  reasoningEffort: operation.reasoningEffort,
+                };
+                edit =
+                  index >= 0
+                    ? { kind: 'set', path: ['models', index, 'options'], value }
+                    : Array.isArray(target.models)
+                      ? {
+                          kind: 'set',
+                          path: ['models', target.models.length],
+                          value: { id: selected.id, options: value },
+                        }
+                      : {
+                          kind: 'set',
+                          path: ['models'],
+                          value: [{ id: selected.id, options: value }],
+                        };
+              }
+              operations = [edit];
             }
           }
           let candidateDigest: string | undefined;
           const result = userConfiguration.update({
             ifMatch,
-            operations: [edit],
+            operations,
             validateCandidate(candidate) {
               const fresh = assertReadSet(input.expectedReadSet);
               const effective = resolveConfiguration({
@@ -1307,19 +1402,26 @@ export function createConfigurationManagement(options: {
                 explicit: fresh.explicit,
               });
               const candidateSnapshot = createConfigurationSnapshot(effective);
-              const actual = effective.models?.find((model) => model.id === selected.id);
-              if (
-                !actual ||
-                (input.operation.kind === 'default'
-                  ? effective.modelId !== selected.id
-                  : input.operation.kind === 'effort'
-                    ? input.operation.reasoningEffort !== null &&
-                      parseModelPreset(actual.options).reasoningEffort !==
-                        input.operation.reasoningEffort
-                    : actual.enabled !== input.operation.enabled &&
-                      !(input.operation.enabled && actual.enabled === undefined))
-              )
-                throw new ConfigurationError('model_settings_override');
+              if (operation.kind === 'providerEfforts') verifyProviderEfforts(candidate, operation);
+              else {
+                const actual = effective.models?.find((model) => model.id === operation.modelId);
+                if (operation.kind === 'contextWindow') {
+                  if (!actual || configured(actual).length)
+                    throw new ConfigurationError('model_settings_model_unconfigured');
+                  verifyContextWindow(actual, operation.contextWindowTokens);
+                } else if (
+                  !actual ||
+                  (operation.kind === 'default'
+                    ? effective.modelId !== operation.modelId
+                    : operation.kind === 'effort'
+                      ? operation.reasoningEffort !== null &&
+                        parseModelPreset(actual.options).reasoningEffort !==
+                          operation.reasoningEffort
+                      : actual.enabled !== operation.enabled &&
+                        !(operation.enabled && actual.enabled === undefined))
+                )
+                  throw new ConfigurationError('model_settings_override');
+              }
               const defaultModel = effective.models?.find(
                 (model) => model.id === effective.modelId,
               );

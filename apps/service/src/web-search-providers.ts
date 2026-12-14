@@ -1,10 +1,29 @@
 import { CODEX_BASE_URL } from './codex-auth';
 import { providerModelNames, safeProviderEndpoint } from './model-providers';
 
+import { searchBailian } from './web-search-bailian';
+import {
+  boundedJson,
+  invalidResponse,
+  type SearchTransport,
+  statusError,
+  WebSearchProviderError,
+} from './web-search-http';
+import {
+  type DirectSearchAdapter,
+  directSearchBody,
+  directSearchFields,
+  directSearchQueryLimits,
+  directSearchService,
+  matchesSearchPlan,
+} from './web-search-services';
+
+export { WebSearchProviderError };
+
 /** Service-only transports. The configuration owner verifies the chosen credential's service,
  * account and authentication kind, then supplies a resolver bound to that exact reference.
  * No process environment, current model, history, workspace or ambient account fallback. */
-export type SearchAdapter = 'deepseek-search' | 'perplexity-search' | 'openai-search';
+export type SearchAdapter = DirectSearchAdapter | 'openai-search';
 type PortAdapter = SearchAdapter | 'codex-search' | 'responses-search';
 
 type WebSource = {
@@ -46,8 +65,6 @@ type OpenAISearch = (input: {
   signal: AbortSignal;
 }) => Promise<SearchAnswer & { usage?: TokenUsage }>;
 
-type SearchTransport = (url: string, init: RequestInit) => Promise<Response>;
-
 export type WebSearchProviderOptions = {
   readonly adapter: PortAdapter;
   readonly baseURL: string;
@@ -62,57 +79,20 @@ export type WebSearchProviderOptions = {
   readonly timeoutMs?: number;
 };
 
-const maxResponseBytes = 2 * 1024 * 1024;
 const maxModelBytes = 16 * 1024;
-const origins = {
-  'deepseek-search': 'https://api.deepseek.com',
-  'perplexity-search': 'https://api.perplexity.ai',
-  'openai-search': 'https://api.openai.com',
-} as const;
-
-type SearchErrorCode =
-  | 'search_provider_invalid'
-  | 'search_credential_unavailable'
-  | 'search_query_invalid'
-  | 'search_query_too_long'
-  | 'search_auth_failed'
-  | 'search_payment_required'
-  | 'search_forbidden'
-  | 'search_rate_limited'
-  | 'search_bad_request'
-  | 'search_provider_unavailable'
-  | 'search_redirect_refused'
-  | 'search_invalid_response'
-  | 'search_response_too_large'
-  | 'search_network_error'
-  | 'search_cancelled'
-  | 'search_timeout'
-  | 'search_not_performed'
-  | 'search_failed'
-  | 'search_incomplete';
-
-export class WebSearchProviderError extends Error {
-  readonly code: SearchErrorCode;
-  readonly retrySafety: 'safe' | 'unknown' | 'unsafe';
-
-  constructor(code: SearchErrorCode, retrySafety: 'safe' | 'unknown' | 'unsafe' = 'safe') {
-    super(code);
-    this.name = 'WebSearchProviderError';
-    this.code = code;
-    this.retrySafety = retrySafety;
-  }
-}
 
 /** Accept only literal first-party bases (not a gateway with a similar name or normalized path).
  * Return constants, not a URL derived from untrusted path/query/fragment text. */
 export function webSearchProviderBaseURL(adapter: SearchAdapter, baseURL: string): string {
-  if (!Object.hasOwn(origins, adapter) || typeof baseURL !== 'string')
-    throw new WebSearchProviderError('search_provider_invalid');
-  const origin = origins[adapter];
-  const bases: string[] = [origin, `${origin}/`];
-  if (adapter !== 'perplexity-search') bases.push(`${origin}/v1`, `${origin}/v1/`);
-  if (!bases.includes(baseURL)) throw new WebSearchProviderError('search_provider_invalid');
-  return adapter === 'openai-search' ? `${origin}/v1` : origin;
+  if (adapter === 'openai-search') {
+    const origin = 'https://api.openai.com';
+    if ([origin, `${origin}/`, `${origin}/v1`, `${origin}/v1/`].includes(baseURL))
+      return `${origin}/v1`;
+  } else {
+    const service = directSearchService(baseURL);
+    if (service && service.adapter === adapter) return service.baseURL;
+  }
+  throw new WebSearchProviderError('search_provider_invalid');
 }
 
 export function isWebSearchApiKey(key: unknown): key is string {
@@ -123,7 +103,7 @@ export function isWebSearchApiKey(key: unknown): key is string {
     key.length > 0 &&
     key.length <= 4096 &&
     /^[A-Za-z0-9._~+/=-]+$/.test(key) &&
-    !/^(?:none|null|undefined|no[-_]?key|not[-_]?(?:required|configured)|not[-_]?needed|missing|dummy(?:[-_]key)?|placeholder|redacted|changeme|your[-_].*key|(?:deepseek|perplexity|openai)_api_key|x{3,}|\.{3,})$/i.test(
+    !/^(?:none|null|undefined|no[-_]?key|not[-_]?(?:required|configured)|not[-_]?needed|missing|dummy(?:[-_]key)?|placeholder|redacted|changeme|your[-_].*key|[a-z0-9_]+_api_key|x{3,}|\.{3,})$/i.test(
       key,
     )
   );
@@ -138,60 +118,6 @@ function normalizeQuery(value: unknown, maxChars: number): string {
   if (Array.from(query).length > maxChars)
     throw new WebSearchProviderError('search_query_too_long');
   return query;
-}
-
-function statusError(
-  status: number,
-  safety: 'unknown' | 'unsafe' = 'unknown',
-): WebSearchProviderError {
-  const codes: Partial<Record<number, SearchErrorCode>> = {
-    400: 'search_bad_request',
-    401: 'search_auth_failed',
-    402: 'search_payment_required',
-    403: 'search_forbidden',
-    408: 'search_timeout',
-    422: 'search_bad_request',
-    429: 'search_rate_limited',
-    504: 'search_timeout',
-  };
-  const code =
-    status >= 300 && status < 400
-      ? 'search_redirect_refused'
-      : (codes[status] ?? 'search_provider_unavailable');
-  return new WebSearchProviderError(code, safety);
-}
-
-function invalidResponse(): never {
-  throw new WebSearchProviderError('search_invalid_response', 'unknown');
-}
-
-async function boundedJson(response: Response): Promise<unknown> {
-  if (response.status !== 200) throw statusError(response.status);
-  const length = response.headers.get('content-length');
-  if (length !== null && Number(length) > maxResponseBytes)
-    throw new WebSearchProviderError('search_response_too_large', 'unknown');
-  if (!response.body) return invalidResponse();
-  const reader = response.body.getReader();
-  // A single bounded allocation also caps metadata if the server sends tiny chunks.
-  const bytes = new Uint8Array(maxResponseBytes);
-  let size = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (size + value.byteLength > maxResponseBytes)
-        throw new WebSearchProviderError('search_response_too_large', 'unknown');
-      bytes.set(value, size);
-      size += value.byteLength;
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  try {
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, size)));
-  } catch {
-    return invalidResponse();
-  }
 }
 
 function record(raw: unknown): Record<string, unknown> {
@@ -241,10 +167,19 @@ function limitedText(raw: unknown, max: number, state: { truncated: boolean }): 
 function directResult(
   raw: unknown,
   query: string,
-  deepseek: boolean,
+  adapter: DirectSearchAdapter,
   maxResults: number,
 ): SearchResult {
-  const rows = record(raw).results;
+  const body = record(raw);
+  if (adapter === 'minimax-search') {
+    const status = record(body.base_resp).status_code;
+    if (status === 1004) throw new WebSearchProviderError('search_auth_failed', 'unknown');
+    if (status === 2038) throw new WebSearchProviderError('search_forbidden', 'unknown');
+    if (status !== 0) throw new WebSearchProviderError('search_failed', 'unknown');
+  }
+  if (body.error || body.error_code) throw new WebSearchProviderError('search_failed', 'unknown');
+  const fields = directSearchFields[adapter];
+  const rows = body[fields.rows];
   if (!Array.isArray(rows)) return invalidResponse();
   const result: Extract<SearchResult, { kind: 'results' }> = {
     kind: 'results',
@@ -254,18 +189,20 @@ function directResult(
   };
   for (const item of rows.slice(0, maxResults)) {
     const row = record(item);
-    if (typeof row.url !== 'string' || typeof row.title !== 'string') return invalidResponse();
-    const url = link(row.url);
+    if (typeof row[fields.link] !== 'string' || typeof row.title !== 'string')
+      return invalidResponse();
+    const url = link(row[fields.link]);
     if (!url) {
       result.truncated = true;
       continue;
     }
     const title = limitedText(row.title, 512, result) ?? url;
-    const summary =
-      deepseek && typeof row.summary === 'string' && row.summary.trim() ? row.summary : row.snippet;
-    const snippet = limitedText(summary, 2048, result);
-    const publishedAt = limitedText(row.date, 64, result);
-    const updatedAt = !deepseek ? limitedText(row.last_updated, 64, result) : undefined;
+    const snippet =
+      limitedText(row[fields.text], 2048, result) ??
+      (adapter === 'deepseek-search' ? limitedText(row.snippet, 2048, result) : undefined);
+    const publishedAt = limitedText(row[fields.date], 64, result);
+    const updatedAt =
+      adapter === 'perplexity-search' ? limitedText(row.last_updated, 64, result) : undefined;
     const source: WebSource = {
       title,
       url,
@@ -383,6 +320,7 @@ export function createWebSearchProviderPort(options: WebSearchProviderOptions) {
       ? CODEX_BASE_URL
       : webSearchProviderBaseURL(adapter, options.baseURL);
   const openAI = responses || codex || adapter === 'openai-search';
+  const direct = openAI ? undefined : directSearchService(baseURL);
   const validModel =
     modelId &&
     (responses || codex
@@ -407,7 +345,8 @@ export function createWebSearchProviderPort(options: WebSearchProviderOptions) {
       input: { readonly query: string },
       context: { readonly signal: AbortSignal; readonly executionId: string },
     ): Promise<SearchResult> {
-      const query = normalizeQuery(input?.query, adapter === 'deepseek-search' ? 128 : 1024);
+      const maxChars = direct ? (directSearchQueryLimits[direct.adapter] ?? 1024) : 1024;
+      const query = normalizeQuery(input?.query, maxChars);
       const callerSignal = context.signal;
       if (callerSignal.aborted) throw new WebSearchProviderError('search_cancelled');
       const controller = new AbortController();
@@ -436,6 +375,8 @@ export function createWebSearchProviderPort(options: WebSearchProviderOptions) {
         controller.signal.throwIfAborted();
         const apiKey = isWebSearchApiKey(secret) ? secret : undefined;
         if (apiKey === undefined && (!responses || secret !== undefined))
+          throw new WebSearchProviderError('search_credential_unavailable');
+        if (direct && !matchesSearchPlan(direct.adapter, apiKey))
           throw new WebSearchProviderError('search_credential_unavailable');
         if (apiKey && query.includes(apiKey))
           throw new WebSearchProviderError('search_query_invalid');
@@ -467,10 +408,19 @@ export function createWebSearchProviderPort(options: WebSearchProviderOptions) {
           return apiKey === undefined ? result : withoutCredential(result, apiKey);
         }
         if (apiKey === undefined) throw new WebSearchProviderError('search_credential_unavailable');
-        const deepseek = adapter === 'deepseek-search';
-        // First-party contracts: https://api-docs.deepseek.com/api/search/
-        // and https://docs.perplexity.ai/api-reference/search-post. No redirect, retry or fallback.
-        const response = await transport(baseURL + (deepseek ? '/v1/tools/search' : '/search'), {
+        if (!direct || direct.adapter !== adapter)
+          throw new WebSearchProviderError('search_provider_invalid');
+        if (adapter === 'bailian-search') {
+          const result = await searchBailian({
+            fetch: transport,
+            apiKey,
+            query,
+            maxResults,
+            signal: controller.signal,
+          });
+          return withoutCredential(directResult(result, query, adapter, maxResults), apiKey);
+        }
+        const response = await transport(direct.url, {
           method: 'POST',
           redirect: 'manual',
           credentials: 'omit',
@@ -479,16 +429,13 @@ export function createWebSearchProviderPort(options: WebSearchProviderOptions) {
             Authorization: `Bearer ${apiKey}`,
             'Content-Type': 'application/json',
             Accept: 'application/json',
+            ...(adapter === 'jina-search' ? { 'X-Respond-With': 'no-content' } : {}),
           },
-          body: JSON.stringify(
-            deepseek
-              ? { query, count: maxResults, need_content: false }
-              : { query, max_results: maxResults },
-          ),
+          body: JSON.stringify(directSearchBody(adapter, query, maxResults)),
         });
         try {
           return withoutCredential(
-            directResult(await boundedJson(response), query, deepseek, maxResults),
+            directResult(await boundedJson(response), query, adapter, maxResults),
             apiKey,
           );
         } finally {

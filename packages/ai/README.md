@@ -75,7 +75,7 @@ HTTP 400 或兼容供应商的流内拒绝在尚无模型输出、未使用供�
 
 ## Responses 协议
 
-`createCompatibleModelBinding({ protocol: 'responses', ... })` 显式使用官方 `@ai-sdk/openai` 的 `.responses(modelId)`；省略协议继续走既有 Chat Completions。SDK 固定 `4.0.19`，匹配现有 `ai@7.0.19` 的 Provider v4 契约，避免无关 SDK 升级。它复用原 Adapter 和 Agent Loop，不手写 SSE、不引入第二执行循环，也不回退其他协议。OpenAI/compatible 可选择 Responses，只读本机凭据绑定固定使用 Responses；DeepSeek/Ollama 的该选项在配置和绑定边界拒绝。
+`createCompatibleModelBinding({ protocol: 'responses', ... })` 显式使用官方 `@ai-sdk/openai` 的 `.responses(modelId)`；省略协议继续走既有 Chat Completions。SDK 固定 `4.0.19`，匹配现有 `ai@7.0.19` 的 Provider v4 契约，避免无关 SDK 升级。它复用原 Adapter 和 Agent Loop，不手写 SSE、不引入第二执行循环，也不回退其他协议。OpenAI、compatible、DeepSeek 和 Ollama 的显式 Responses 绑定均使用相同协议适配器。本机 Codex 凭据绑定固定为 Responses。切换协议不会自动开启官方专属能力，远端是否接受由实际端点决定。
 
 每次请求保持 `maxRetries:0`、一个 SDK step 和真实 AbortSignal；Responses 设 `store:false` 并请求 `reasoning.encrypted_content`。显式 effort 同时启用 SDK `forceReasoning`，使第三方模型别名不被 SDK 名称推断静默忽略。公开 settings 保存实际协议，Responses 消息转换版本为 6。缺失 API key 不读取环境中的 OpenAI key。Provider 错误保留有限公开错误码；可能包含历史内容的 Responses SDK warning details 只保留通用诊断。
 

@@ -86,9 +86,15 @@ Preview 初次呈现须有当前身份的几何准入与有效原生帧；恢复
 
 ## 网页搜索（可选 Service 能力）
 
-配对 Service 宣告 `web_search_settings` 时，状态页显示模型原生搜索的优先级，以及 Service 从模型配置派生的 DeepSeek 备用状态。已配置时显示默认备用提供商；实际执行优先使用本次明确选用的模型所属的可用 DeepSeek 提供商。多个提供商无法唯一确定时提示按当前或默认模型选择；旧 Service 缺少派生信息时显示未报告。打开状态页只读取本地配置，不探测网络、不创建搜索账户，也不接收或保存密钥。管理入口跳到已有的“提供商与模型”。
+配对 Service 宣告 `web_search_settings` 时，[网页搜索设置](../src/native-web-search-settings.tsx)只提供「搜索提供商」一个选择框。选项为「自动」及 Service 返回的 `bindingChoices`，不由 Renderer 根据模型、名称或历史账户推断。空列表没有手动选项，已失效的选择提示重新绑定，旧 Service 缺少列表时只读。「管理提供商」仍打开「提供商与模型」。搜索账户和自动选择规则见[产品手册](../../../docs/handbook/features/tools-and-approvals.md#网页搜索)。
 
-Responses 会话使用当前连接的网页搜索，DeepSeek 备用状态反映 Chat Completions 的配置。展开普通搜索的来源详情时，搜索服务显示该次执行证据中的提供商，例如 `Codex`。
+选择后按原观察修订立即保存，等待期间禁用重复选择并延后离开页面。保存与显式测试使用主进程读取时生成的字符串 `revision`。[请求解码](../electron/decode-native-request.ts)沿用[搜索专用校验](../electron/web-search-ipc.ts)，[主进程](../electron/web-search.ts)再核对修订、作用域和已观察的绑定标识。网络回执丢失时先查原命令，界面再读当前选择，不补发保存。配置冲突或读取失败在原字段处理。打开页面及保存选择均不探测提供商、不创建账户、不接收密钥。会话中展开来源详情仍显示原执行证据中的提供商。[IPC 测试](../test/native-web-search.test.ts) · [选择、冲突与恢复](../test/isolated/native-web-search-settings-dom.test.tsx)
+
+2026-12-13，Windows、Bun 1.4.4，基于 `d01e74dea` 的本轮改动。最初的浏览器夹具直接调用搜索处理器，漏掉了通用整数校验。经 [Native IPC](../electron/native-ipc.ts) 复现保存被拒绝并回到「自动」。修复后用 `bun test` 运行上面的 IPC 与渲染器测试。Chrome 通过注册的 IPC 处理器、NativeCaller、本地 Service、临时配置和 SQLite 复验深浅色、1240 与 800 像素宽窗口的键鼠选择、保存期间切页、回执丢失、冲突回读、失效重选和重开。菜单中每个有效 DeepSeek 连接只出现一次，未出现模型、OpenAI 或本机 Codex。
+
+同一轮 Windows 隔离 Electron 窗口通过真实 Main、Preload、配对服务和临时凭据库复验多账号。切换到 LM Studio 清空原密钥，新建并启用百度千帆模型后，原页面只多出一个千帆连接。加入了两个模型的智谱连接只出现一次，百炼北京通用连接可选，百炼 Token Plan、本机 Ollama 和按量 MiniMax 均未列出。逐帧核对选择、等待及确定后的焦点和单一控件，关闭再开和重启后保留原绑定，切回自动后按原模式保存。未调用真实付费服务。
+
+另用 Electron 44.3.0 隔离窗口，沿 [Native 设置入口](../src/native-settings-main.tsx)、[设置转发](../src/native-settings-root.tsx)、两侧 preload 和主进程 IPC 保存 `deepseek`。逐帧核对选择和保存结束时的焦点，关闭再打开设置、重启 Electron 进程后仍为 `deepseek`，切回「自动」后配置文件与界面一致。测试使用独立的本地 Service 和模拟账户，未发起付费查询，未覆盖发行安装包。
 
 历史回答附带的模型搜索来源在对应正文进入视口后读取。移出视口期间保留已核实的来源，回到视口仍按原会话及 Execution 核实。当前模型在正文出现前的搜索状态继续更新。[正文来源读取](../src/native-model-output-message.tsx)
 

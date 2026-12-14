@@ -7,8 +7,13 @@ import {
   type ModelSettingsView,
 } from '@kite-ai/client';
 import { NativeConfiguration } from '../electron/configuration';
+import {
+  type NativeConfigurationRecord,
+  parseConfigurationRecord,
+} from '../electron/configuration-journal';
 import { decodeNativeRequest } from '../electron/native-ipc';
 import { NativeModelToggleQueue } from '../src/native-model-toggle-queue';
+import { isNativeSettingsRequest } from '../src/native-settings-bridge';
 
 const base: ModelSettingsView = {
   storeId: 'store',
@@ -134,6 +139,110 @@ test('Native model settings always read user facts and closed IPC denies project
   reader.release();
 });
 
+test('model parameter IPC is finite, respects the observed controls, and verifies the full original on cold lookup', async () => {
+  const source = structuredClone(base);
+  source.models[0]!.contextWindowEditable = true;
+  source.models[1]!.contextWindowEditable = false;
+  const connectionId = 'a'.repeat(64);
+  source.providerEfforts = [{ connectionId, choices: null }];
+  const operation = {
+    kind: 'providerEfforts' as const,
+    connectionId,
+    choices: ['medium' as const],
+  };
+  const request = {
+    method: 'settings.models.providerEfforts' as const,
+    generation: 1,
+    observationId: 1,
+    connectionId,
+    choices: operation.choices,
+  };
+  expect(isNativeSettingsRequest(request)).toBe(true);
+  expect(decodeNativeRequest(request)).toEqual(request);
+  for (const choices of [[], ['medium', 'medium'], ['unknown'], ['none'], 'high'])
+    expect(() => decodeNativeRequest({ ...request, choices })).toThrow('invalid_native_request');
+  for (const extra of [
+    { modelId: 'model-a' },
+    { workspaceId: 'injected' },
+    { temperature: 1 },
+    { maxOutputTokens: 1 },
+  ])
+    expect(() => decodeNativeRequest({ ...request, ...extra })).toThrow('invalid_native_request');
+  const context = {
+    method: 'settings.models.contextWindow' as const,
+    generation: 1,
+    observationId: 1,
+    modelId: 'model-a',
+    contextWindowTokens: 131072,
+  };
+  expect(decodeNativeRequest(context)).toEqual(context);
+  for (const contextWindowTokens of [-1, 0, 1.5, '128K', Number.MAX_SAFE_INTEGER + 1])
+    expect(() => decodeNativeRequest({ ...context, contextWindowTokens })).toThrow(
+      'invalid_native_request',
+    );
+  expect(() => decodeNativeRequest({ ...context, choices: ['medium'] })).toThrow(
+    'invalid_native_request',
+  );
+  const journal = new Map<string, NativeConfigurationRecord>();
+  const data = {
+    configurations: () => [...journal.values()],
+    saveConfiguration(record: NativeConfigurationRecord) {
+      const saved = parseConfigurationRecord(record);
+      if (saved.state.phase === 'applied') journal.delete(saved.state.commandId);
+      else journal.set(saved.state.commandId, saved);
+    },
+    modelRoute: () => undefined,
+    rememberModelRoute: () => {},
+  };
+  const writes: ModelSettingsRequest[] = [];
+  let lookups = 0;
+  const client = {
+    serverInfo: { capabilities: ['configuration_management'] },
+    getModelSettings: async () => structuredClone(source),
+    updateModelSettings: async (_scope: string, input: ModelSettingsRequest) => {
+      expect(journal.get(input.commandId)?.state.phase).toBe('submitting');
+      writes.push(input);
+      return receipt({
+        ...input,
+        operation: { ...operation, choices: ['high'] },
+      });
+    },
+    getHostMutation: async (commandId: string) => {
+      expect(commandId).toBe(writes[0]!.commandId);
+      lookups++;
+      return receipt(writes[0]!);
+    },
+  } as unknown as AgentClient;
+  const scope = () => ({ generation: 1, selection: 1, storeId: 'store', sessionId: 's' });
+  const main = new NativeConfiguration(client, scope, () => {}, data);
+  const facts = await main.read();
+  expect(facts.providerEfforts).toEqual(source.providerEfforts);
+  facts.providerEfforts!.push({ connectionId: 'b'.repeat(64), choices: null });
+  expect(() =>
+    main.submit(facts.observationId, { ...operation, connectionId: 'b'.repeat(64) }),
+  ).toThrow('provider_settings_override');
+  expect(() =>
+    main.submit(facts.observationId, {
+      kind: 'contextWindow',
+      modelId: 'model-b',
+      contextWindowTokens: 65536,
+    }),
+  ).toThrow('model_settings_override');
+  expect(() => main.submit(facts.observationId + 1, operation)).toThrow(
+    'configuration_observation_changed',
+  );
+  expect(writes).toHaveLength(0);
+  await expect(main.submit(facts.observationId, operation)).rejects.toMatchObject({
+    code: 'network_outcome_unknown',
+  });
+  expect([...journal.values()][0]?.state).toMatchObject({ phase: 'unknown', operation });
+  const cold = new NativeConfiguration(client, scope, () => {}, data);
+  expect((await cold.lookup(writes[0]!.commandId)).phase).toBe('applied');
+  expect(journal.size).toBe(0);
+  expect(writes).toHaveLength(1);
+  expect(lookups).toBe(1);
+});
+
 test('Native model configuration close aborts GET and late selection cannot publish old facts', async () => {
   let release!: () => void, entered!: () => void, signal!: AbortSignal;
   const gate = new Promise<void>((resolve) => {
@@ -207,7 +316,7 @@ test('Native settings lost receipt keeps original read set and command across se
   expect(reader.submit(facts.observationId, operation)).toBe(first);
   operation.modelId = 'mutated';
   expect(writes).toHaveLength(1);
-  expect(writes[0]?.operation.modelId).toBe('model-b');
+  expect(writes[0]?.operation).toEqual({ kind: 'default', modelId: 'model-b' });
   expect(writes[0]?.expectedReadSet).toEqual(base.readSet!);
   scope = { ...scope, storeId: 'other-store', sessionId: 'other', selection: 2 };
   reader.release();
@@ -730,9 +839,9 @@ test('Native model settings can disable the configured default and every model, 
       updateModelSettings: async (_scope: string, input: ModelSettingsRequest) => {
         expect(input.expectedReadSet).toEqual(current.readSet!);
         writes.push(structuredClone(input));
-        if (input.operation.kind !== 'enabled') throw Error('unexpected_default_rewrite');
-        current.models.find((model) => model.id === input.operation.modelId)!.enabled =
-          input.operation.enabled;
+        const { operation } = input;
+        if (operation.kind !== 'enabled') throw Error('unexpected_default_rewrite');
+        current.models.find((model) => model.id === operation.modelId)!.enabled = operation.enabled;
         return receipt(input);
       },
     } as unknown as AgentClient,

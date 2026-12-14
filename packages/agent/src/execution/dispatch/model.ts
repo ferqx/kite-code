@@ -10,6 +10,7 @@ import {
 import { canonicalJson, semanticDigest } from '../../json';
 import { canRetryRejectedImageRequest } from '../../model-attempt';
 import { bodyReference } from '../../model-body';
+import { shouldCheckpointModel } from '../../model-checkpoint';
 import { type ModelOutputReference, ModelOutputWriter } from '../../model-output';
 import { captureModelRequestMetadata, modelMetadataJson } from '../../model-snapshot';
 import { createModelToolSurface } from '../../model-tools';
@@ -388,11 +389,11 @@ export async function performModel(
       } else if (event.type === 'text_delta') {
         if (event.text.length) firstOutput ??= 'content';
         content += event.text;
-        if (output) await output.text('text', event.text);
+        if (output) await output.delta('text', event.text);
       } else if (event.type === 'reasoning_delta') {
         if (event.text.length) firstOutput ??= 'reasoning';
         reasoning += event.text;
-        if (output) await output.text('reasoning', event.text);
+        if (output) await output.delta('reasoning', event.text);
       } else if (event.type === 'tool_call') {
         if (observation) throw new AgentError('image_observation_tool_forbidden');
         firstOutput ??= 'tool_calls';
@@ -421,10 +422,12 @@ export async function performModel(
       if (
         !output &&
         !remote?.writesInline() &&
-        (contentStarted ||
-          (savedLength === 0 && content.length + reasoning.length > 0) ||
-          content.length + reasoning.length - savedLength >= 32768 ||
-          Date.now() - savedAt >= 100)
+        shouldCheckpointModel(
+          content.length + reasoning.length,
+          savedLength,
+          Date.now() - savedAt,
+          contentStarted,
+        )
       ) {
         localPartialsStarted = true;
         await this.options.store.persistModelPartial({
@@ -439,6 +442,7 @@ export async function performModel(
         savedAt = Date.now();
       }
     }
+    await output?.flush();
     if (
       observation &&
       (!finish ||
@@ -563,6 +567,7 @@ export async function performModel(
       finishReason: finish.reason,
     };
   } catch (error) {
+    if (!scope.signal.aborted) await output?.flush().catch(() => {});
     const desktopParentLost =
       (scope.signal.reason as AgentError | undefined)?.code === 'desktop_parent_lost';
     const attemptFailure = ModelAttemptError.isInstance(error) ? error : undefined;

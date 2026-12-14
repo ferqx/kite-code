@@ -26,6 +26,7 @@ import { deserializeStorageError, isStorageTransactionUnconfirmed } from './stor
 import { storeMethods } from './storage/worker/protocol';
 import type { DbTiming } from './storage/worker/timing';
 
+export { shouldCheckpointModel } from './model-checkpoint';
 export type { StorePublicationIdleMcpCarrier } from './storage/sqlite/store-publication';
 export { storeEventNotificationName } from './storage/worker/event-notification';
 export type { DbTiming } from './storage/worker/timing';

@@ -240,7 +240,11 @@ export class NativeWebSearch {
       name: a.name,
       adapter: a.adapter,
     }));
-    const selected = draft.providers.find((p) => p.id === draft.providerId);
+    const bindingChoices = settings.bindingChoices?.map(({ id, name }) => ({
+      id,
+      name: clean(name, 128),
+    }));
+    const selected = (bindingChoices ?? draft.providers).find((p) => p.id === draft.providerId);
     const routeLabel =
       saved.mode === 'disabled'
         ? '已关闭'
@@ -253,6 +257,7 @@ export class NativeWebSearch {
       revision,
       draft,
       accounts,
+      ...(bindingChoices && { bindingChoices }),
       ...(settings.derivedDeepSeek && {
         derivedDeepSeek: {
           status: settings.derivedDeepSeek.status,
@@ -322,6 +327,18 @@ export class NativeWebSearch {
       if (req.method === 'webSearch.settings.save') {
         assertStore(this.client, scope, 'web_search_settings');
         if (!o.facts.canWrite) throw new ClientError('configuration_unavailable');
+        const choices = o.settings.bindingChoices;
+        if (
+          choices !== undefined &&
+          (req.draft.providers.length ||
+            req.credential !== undefined ||
+            (req.draft.mode === 'provider'
+              ? !choices.some(({ id }) => id === req.draft.providerId)
+              : req.draft.providerId !== undefined))
+        )
+          throw new ClientError('configuration_changed');
+        if (!choices && req.draft.mode === 'provider' && !req.draft.providers.length)
+          throw new ClientError('web_search_unavailable');
         const material = (p: SearchService): WireProvider => {
           const prior = o.settings.searchProviders.find(
             (x) => x.id === p.id && x.adapter === p.adapter,

@@ -158,6 +158,55 @@ test('automatic and disabled preferences survive cold replay and preserve dorman
   }
 });
 
+test('a manual connection survives restart and label or model edits, but a replacement account is never silently bound', async () => {
+  const f = await fixture();
+  try {
+    const connection = {
+      type: 'deepseek',
+      name: 'Research',
+      credentialRef: `credential:${randomUUID()}`,
+      models: ['a', 'b'],
+    };
+    writeFileSync(f.file, JSON.stringify({ provider: { research: connection } }));
+    const before = await f.read();
+    expect(before.bindingChoices).toHaveLength(1);
+    const providerId = before.bindingChoices![0]!.id;
+    const input = {
+      ...f.identity('manual'),
+      expectedReadSet: before.readSet!,
+      searchProviders: [],
+      webSearch: { mode: 'provider' as const, providerId },
+    };
+    const saved = await f.manager().updateWebSearch(input);
+    expect(saved.state).toBe('applied');
+    await f.reopen();
+    expect(await f.manager().updateWebSearch(input)).toEqual(saved);
+    const after = await f.read();
+    expect(after.webSearch).toEqual(input.webSearch);
+    expect(JSON.stringify(after)).not.toContain('credential:');
+    const raw = JSON.parse(readFileSync(f.file, 'utf8'));
+    expect(raw.webSearch).toEqual({ mode: 'provider', bindingId: providerId });
+    raw.provider.research.name = 'Renamed';
+    raw.provider.research.models = ['c'];
+    writeFileSync(f.file, JSON.stringify(raw));
+    expect((await f.read()).bindingChoices).toEqual([{ id: providerId, name: 'Renamed' }]);
+    raw.provider.research.credentialRef = `credential:${randomUUID()}`;
+    writeFileSync(f.file, JSON.stringify(raw));
+    const changed = await f.read();
+    expect(changed.webSearch).toEqual(input.webSearch);
+    expect(changed.bindingChoices![0]!.id).not.toBe(providerId);
+    await rejected(
+      f
+        .manager()
+        .updateWebSearch({ ...input, ...f.identity('stale'), expectedReadSet: changed.readSet! }),
+      'web_search_configuration_invalid',
+    );
+    expect(f.counts).toEqual({ writes: 0, reads: 0, removes: 0 });
+  } finally {
+    await f.close();
+  }
+});
+
 test('new search account, copied secrets, foreign references and legacy provider selectors are rejected before journaling', async () => {
   const f = await fixture();
   try {

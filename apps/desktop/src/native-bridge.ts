@@ -12,8 +12,11 @@ import type {
   InteractionAttachment,
   Message,
   ModelInputPage,
+  ModelSettingsOperation,
+  ModelSettingsView,
   PermissionGrantPage,
   PermissionMutation,
+  ProviderSettingsRequest,
   Run,
   SelectContextRequest,
   SelectedContextPage,
@@ -397,6 +400,10 @@ export type NativeShellSettingsFacts = {
   powerShell7Version: string | null;
 };
 
+export type NativeProviderEfforts = Extract<
+  ModelSettingsOperation,
+  { kind: 'providerEfforts' }
+>['choices'];
 export type NativeModelSettingsFacts = {
   kind: 'settings.models';
   observationId: number;
@@ -406,6 +413,7 @@ export type NativeModelSettingsFacts = {
   canWrite: boolean;
   errors: string[];
   defaultModelId: string | null;
+  providerEfforts?: ModelSettingsView['providerEfforts'];
   selectedModelId?: string;
   recommendedModel?: NativeRecommendedModel;
   models: {
@@ -415,6 +423,9 @@ export type NativeModelSettingsFacts = {
     model?: string;
     modelBindingDigest?: string;
     contextWindowTokens?: number;
+    connectionId?: string;
+    contextWindowDefaultTokens?: number;
+    contextWindowEditable?: boolean;
     enabled: boolean;
     configured: boolean;
     reasoningEffort?: NativeReasoningEffort | null;
@@ -432,19 +443,10 @@ export type NativeReasoningEffort =
   | 'max'
   | 'ultar';
 export type NativeProvider = 'openai' | 'deepseek' | 'compatible' | 'ollama' | 'codex';
-export type NativeProviderOperation = {
-  kind?: 'upsert' | 'remove';
-  name?: string;
-  provider: NativeProvider;
-  protocol?: 'chat-completions' | 'responses';
-  connectionId: string | null;
-  baseURL: string;
-  modelNames: string[];
-  credential: 'keep' | 'replace' | 'none';
-};
+export type NativeProviderOperation = ProviderSettingsRequest['operation'];
 export type NativeProviderDiscoveryOperation = Omit<
   NativeProviderOperation,
-  'kind' | 'name' | 'modelNames'
+  'kind' | 'name' | 'modelNames' | 'initialModelSettings'
 >;
 export type NativeProviderDirectory = {
   kind: 'settings.providers.directory';
@@ -493,9 +495,10 @@ export type NativeModelSettingsSubmission = {
   scope: 'user' | 'workspace';
   workspaceId?: string;
   observationId: number;
-  operation:
-    | { kind: 'enabled'; modelId: string; enabled: boolean }
-    | { kind: 'default'; modelId: string };
+  operation: Extract<
+    ModelSettingsOperation,
+    { kind: 'enabled' | 'default' | 'contextWindow' | 'providerEfforts' }
+  >;
   phase: 'submitting' | 'unknown' | 'applied' | 'failed';
   error?: string;
 };
@@ -1042,6 +1045,20 @@ export type NativeRequest =
       commandId: string;
     }
   | { method: 'settings.models.close'; generation: number }
+  | {
+      method: 'settings.models.contextWindow';
+      generation: number;
+      observationId: number;
+      modelId: string;
+      contextWindowTokens: number | null;
+    }
+  | {
+      method: 'settings.models.providerEfforts';
+      generation: number;
+      observationId: number;
+      connectionId: string;
+      choices: NativeProviderEfforts;
+    }
   | {
       method: 'settings.models.enabled';
       generation: number;

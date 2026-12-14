@@ -4,13 +4,16 @@ import { createCompatibleModelBinding, createSdkModelAdapter } from '../src/sdk'
 
 for (const [protocol, families] of [
   ['chat-completions', ['openai', 'deepseek', 'kimi', 'glm', 'qwen', 'openai-compatible']],
-  ['responses', ['openai', 'openai-compatible']],
+  ['responses', ['openai', 'deepseek', 'ollama', 'openai-compatible']],
 ] as const)
   for (const name of families)
     test(`${name}/${protocol} sends exact image parts and rejects image URLs`, async () => {
       const bodies: unknown[] = [];
       const transport = Object.assign(
         async (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+          expect(String(_input)).toBe(
+            `https://fixture.invalid/v1/${protocol === 'responses' ? 'responses' : 'chat/completions'}`,
+          );
           bodies.push(JSON.parse(String(init?.body)));
           return new Response(
             protocol === 'responses'

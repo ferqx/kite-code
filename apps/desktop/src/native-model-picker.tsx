@@ -17,7 +17,11 @@ import {
   readNativeRecommendedModel,
   rememberNativeRecommendedModel,
 } from './native-model-preference';
-import { previousSessionEffort } from './native-model-preference-bridge';
+import {
+  chatEffortChoices,
+  configuredProviderEfforts,
+  previousSessionEffort,
+} from './native-model-preference-bridge';
 import { nativeReadDeadline } from './native-read-deadline';
 
 export type NativeModelChoice = { modelId?: string; reasoningEffort?: NativeReasoningEffort };
@@ -48,11 +52,6 @@ function modelProtocol(model: {
     return model.provider === 'codex' ? 'responses' : 'chat-completions';
   if (model.protocol !== 'responses' && model.protocol !== 'chat-completions') return;
   if (model.provider === 'codex' && model.protocol !== 'responses') return;
-  if (
-    (model.provider === 'deepseek' || model.provider === 'ollama') &&
-    model.protocol !== 'chat-completions'
-  )
-    return;
   return model.protocol;
 }
 
@@ -238,6 +237,18 @@ function scheduledSessionModel(
   return typeof modelId === 'string' ? modelId : undefined;
 }
 
+function allowedPreference(
+  facts: NativeModelSettingsFacts | undefined,
+  model: NativeModelSettingsFacts['models'][number],
+  value: NativeReasoningEffort | null | undefined,
+) {
+  return value &&
+    configuredProviderEfforts(model, facts) &&
+    !chatEffortChoices(model, facts).includes(value)
+    ? undefined
+    : (value ?? undefined);
+}
+
 export function resolveNativeModelChoice(
   facts: NativeModelSettingsFacts | undefined,
   selection: Pick<NativeSelection, 'storeId' | 'session' | 'runs' | 'forkModel'> | undefined,
@@ -262,16 +273,22 @@ export function resolveNativeModelChoice(
       : (facts?.selectedModelId ?? forkModel?.modelId ?? scheduledSessionModel(selection)));
   const selectedId = requestedId ?? recommended?.id;
   const selected = models.find((model) => model.id === selectedId);
-  const supported = selected?.reasoningEffortChoices ?? [];
+  const supported = selected ? chatEffortChoices(selected, facts) : [];
   const previousEffort = preparing ? undefined : previousSessionEffort(selection, selected?.id);
   const recommendedEffort =
     preparing && value.modelId === undefined && recommended?.id === selected?.id
       ? recommendation?.reasoningEffort
       : undefined;
   const forkEffort = forkModel?.modelId === selected?.id ? forkModel?.reasoningEffort : undefined;
-  const requestEffort = value.reasoningEffort ?? previousEffort ?? forkEffort ?? recommendedEffort;
+  const requestEffort = selected
+    ? allowedPreference(
+        facts,
+        selected,
+        value.reasoningEffort ?? previousEffort ?? forkEffort ?? recommendedEffort,
+      )
+    : undefined;
   const modelEffort = selected
-    ? resolveThinkingEffort(selected.reasoningEffort, selected.reasoningEffortChoices)
+    ? resolveThinkingEffort(allowedPreference(facts, selected, selected.reasoningEffort), supported)
     : undefined;
   const effort = requestEffort ?? modelEffort;
   const allowedEffort =
@@ -377,12 +394,12 @@ export function NativeModelPicker({
             id: selected.id,
             provider: selected.provider ?? '其他',
             name: selected.model ?? selected.id,
-            reasoningEffortChoices: selected.reasoningEffortChoices ?? [],
+            reasoningEffortChoices: chatEffortChoices(selected, facts),
           }
         : undefined,
       reasoningEffort: effort ?? undefined,
     };
-  }, [reading, error, protocol.unavailable, requestedId, selected, allowedEffort, effort]);
+  }, [reading, error, protocol.unavailable, requestedId, selected, allowedEffort, effort, facts]);
   useLayoutEffect(() => {
     if (current.current !== readKey) return;
     readyCallback.current(
@@ -488,9 +505,12 @@ export function NativeModelPicker({
       remember(
         { modelId },
         resolveThinkingEffort(
-          (preparing ? undefined : previousSessionEffort(selection, modelId)) ??
-            model.reasoningEffort,
-          model.reasoningEffortChoices,
+          allowedPreference(
+            facts,
+            model,
+            preparing ? undefined : previousSessionEffort(selection, modelId),
+          ) ?? allowedPreference(facts, model, model.reasoningEffort),
+          chatEffortChoices(model, facts),
         ),
       );
   }
@@ -543,7 +563,7 @@ export function NativeModelPicker({
                   provider: model.provider ?? '其他',
                   name: model.model ?? model.id,
                   reasoningEffort: model.reasoningEffort ?? undefined,
-                  reasoningEffortChoices: model.reasoningEffortChoices ?? [],
+                  reasoningEffortChoices: chatEffortChoices(model, facts),
                 }))
           }
           disabled={!preview && protocol.unavailable}

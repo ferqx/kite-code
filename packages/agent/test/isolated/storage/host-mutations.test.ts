@@ -362,7 +362,41 @@ test('model Settings journal marker is closed data, original read set and operat
         'host_mutation_conflict',
       );
     }
+    const capacity = { kind: 'contextWindow', modelId: 'model-a', contextWindowTokens: 262144 };
+    const efforts = {
+      kind: 'providerEfforts',
+      connectionId: 'd'.repeat(64),
+      choices: ['medium', 'high'],
+    };
+    for (const operation of [capacity, efforts]) {
+      const parameterMarker = { ...marker, operation };
+      const parameters = {
+        ...input,
+        commandId: operation.kind,
+        requestDigest: f.digest(parameterMarker),
+        safeRequest: { ...input.safeRequest, modelSettings: parameterMarker },
+      };
+      expect((await f.store.beginHostMutation(parameters)).created).toBe(true);
+      expect((await f.store.beginHostMutation(parameters)).created).toBe(false);
+    }
+    const invalidChanges: import('../../../src/storage/types').Json[] = [
+      { ...capacity, contextWindowTokens: 0 },
+      { ...capacity, contextWindowTokens: 1.2 },
+      { ...capacity, choices: ['medium'] },
+      { ...capacity, maxOutputTokens: 10 },
+      { ...capacity, apiKey: null },
+      { ...capacity, temperature: 1 },
+      { ...efforts, choices: [] },
+      { ...efforts, choices: ['high', 'high'] },
+      { ...efforts, choices: ['other'] },
+      { ...efforts, modelId: 'model-a' },
+      { ...efforts, connectionId: 'not-a-connection' },
+    ];
     const bads: import('../../../src/storage/types').Json[] = [
+      ...invalidChanges.map((operation) => ({
+        ...input.safeRequest,
+        modelSettings: { ...marker, operation },
+      })),
       {
         ...input.safeRequest,
         modelSettings: { ...marker, operation: { kind: 'effort', modelId: 'model-a' } },
@@ -489,8 +523,20 @@ test('Provider journal preserves the original family, endpoint and read set; clo
         }),
         'host_mutation_conflict',
       );
+    const invalidPreferences: Json[] = [
+      { name: 'outside-list', enabled: true },
+      { name: 'actual-雪🙂', enabled: false, contextWindowTokens: 1.5 },
+      { name: 'actual-雪🙂', enabled: true, apiKey: 'never-store' },
+    ];
     const bads = [
       { ...input.safeRequest, providerSettings: { ...marker, secret: 'never-store' } },
+      ...invalidPreferences.map((row) => ({
+        ...input.safeRequest,
+        providerSettings: {
+          ...marker,
+          operation: { ...marker.operation, initialModelSettings: [row] },
+        },
+      })),
       {
         ...input.safeRequest,
         providerSettings: {

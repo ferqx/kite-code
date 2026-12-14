@@ -164,6 +164,38 @@ test('Native directory discovery uses the observed Store and cancels only the ma
   expect(reader.submissions).toEqual([]);
 });
 
+test('only new provider saves can carry preferences for exact, distinct draft model names', () => {
+  const row = { name: operation.modelNames[0]!, enabled: true, contextWindowTokens: 204800 };
+  const save = {
+    method: 'settings.providers.save' as const,
+    generation: 1,
+    observationId: 1,
+    secret: 'test-only',
+    operation: { ...operation, initialModelSettings: [row] },
+  };
+  expect(decodeNativeRequest(save)).toEqual(save);
+  for (const op of [
+    { ...save.operation, connectionId: 'c'.repeat(64) },
+    ...[
+      [],
+      [row, row],
+      [{ ...row, name: 'absent' }],
+      [{ ...row, enabled: 1 }],
+      [{ ...row, contextWindowTokens: -1 }],
+      [{ ...row, reasoningEffort: 'high' }],
+      [{ ...row, opaqueRef: 'private' }],
+    ].map((initialModelSettings) => ({ ...operation, initialModelSettings })),
+  ])
+    expect(() => decodeNativeRequest({ ...save, operation: op })).toThrow('invalid_native_request');
+  expect(() =>
+    decodeNativeRequest({
+      ...save,
+      method: 'settings.providers.discover',
+      readId: crypto.randomUUID(),
+    }),
+  ).toThrow('invalid_native_request');
+});
+
 test('Native Provider exposes only safe facts and its closed IPC cannot inject vault, file or Store authority', async () => {
   const reader = new NativeProviderSettings(
     {
@@ -201,7 +233,7 @@ test('Native Provider exposes only safe facts and its closed IPC cannot inject v
       }),
     ).toThrow('invalid_native_request');
   for (const provider of ['deepseek', 'ollama'])
-    expect(() =>
+    expect(
       decodeNativeRequest({
         method: 'settings.providers.save',
         generation: 1,
@@ -209,7 +241,7 @@ test('Native Provider exposes only safe facts and its closed IPC cannot inject v
         operation: { ...operation, provider },
         secret: 'hot-key',
       }),
-    ).toThrow('invalid_native_request');
+    ).toMatchObject({ operation: { provider, protocol: 'responses' } });
   expect(JSON.stringify(facts)).not.toContain('never-render');
   expect(JSON.stringify(facts)).not.toContain('explicitDigest');
   reader.cancelRead();

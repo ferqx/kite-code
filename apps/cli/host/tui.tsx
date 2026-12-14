@@ -2,7 +2,7 @@ import { homedir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { type acquireProfileAccess, acquireProfileDataLock } from '@kite-ai/agent/profile-access';
-import { ClientError } from '@kite-ai/client';
+import { ClientError, canonicalModelBody } from '@kite-ai/client';
 import { launchPairedService } from '@kite-ai/service/paired';
 import {
   TuiController,
@@ -185,14 +185,7 @@ export function createTuiModelPort(
             marker.expectedReadSet[key as keyof typeof marker.expectedReadSet] !==
             expected.expectedReadSet[key as keyof typeof expected.expectedReadSet],
         ) ||
-        marker.operation.kind !== expected.operation.kind ||
-        marker.operation.modelId !== expected.operation.modelId ||
-        (marker.operation.kind === 'enabled' &&
-          (expected.operation.kind !== 'enabled' ||
-            marker.operation.enabled !== expected.operation.enabled)) ||
-        (marker.operation.kind === 'effort' &&
-          (expected.operation.kind !== 'effort' ||
-            marker.operation.reasoningEffort !== expected.operation.reasoningEffort))
+        canonicalModelBody(marker.operation) !== canonicalModelBody(expected.operation)
       )
         throw new CLIHostError('model_settings_scope_mismatch');
       return { intent, status: mutation.state, mutation };

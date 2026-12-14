@@ -247,6 +247,8 @@ export const fields: Record<NativeRequest['method'], readonly string[]> = {
   'settings.models.close': [],
   'settings.models.enabled': ['observationId', 'modelId', 'enabled'],
   'settings.models.default': ['observationId', 'modelId'],
+  'settings.models.contextWindow': ['observationId', 'modelId', 'contextWindowTokens'],
+  'settings.models.providerEfforts': ['observationId', 'connectionId', 'choices'],
   'settings.models.lookup': ['commandId'],
   'fileRecovery.list': ['readId', 'afterKey'],
   'fileRecovery.detail': ['readId', 'pointId', 'inputRevision'],

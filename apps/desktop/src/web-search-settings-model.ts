@@ -12,6 +12,8 @@ export type SearchService = {
 export type SearchDraft = { mode: SearchMode; providerId?: string; providers: SearchService[] };
 export type SearchView = {
   revision: string;
+  /** The Service owns this filtered list. Older Services do not support binding. */
+  bindingChoices?: readonly { id: string; name: string }[];
   /** Service-derived status; older Services do not report it. Never infer it from accounts. */
   derivedDeepSeek?: { status: 'configured' | 'unavailable' | 'ambiguous'; label?: string };
   canWrite: boolean;
@@ -44,7 +46,15 @@ export function searchDraftIssue(
   hasSecret: (id: string) => boolean,
 ): string | undefined {
   if (draft.mode === 'provider' && !draft.providerId) return '请选择搜索服务。';
-  if (draft.providerId && !draft.providers.some((p) => p.id === draft.providerId))
+  if (
+    draft.providerId &&
+    !draft.providers.some((p) => p.id === draft.providerId) &&
+    !(
+      draft.mode === 'provider' &&
+      !draft.providers.length &&
+      /^bind-[0-9a-f]{64}$/.test(draft.providerId)
+    )
+  )
     return '所选搜索服务不存在。';
   if (
     draft.providers.length > 16 ||
