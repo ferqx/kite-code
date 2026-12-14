@@ -65,17 +65,28 @@ macTest(
     );
     const filesystem = new URL('../../../../../tests/fixtures/test-filesystem.ts', import.meta.url)
       .href;
+    const platform = fileURLToPath(new URL('../../../src/platform/native-ffi.ts', import.meta.url));
     const source = `
- import assert from 'node:assert/strict';import {mock} from 'bun:test';import * as ffi from 'bun:ffi';
+ import assert from 'node:assert/strict';import {mock} from 'bun:test';
+ const ffi = { ...await import(${JSON.stringify(platform)}) };
  import {lstatSync,rmSync} from 'node:fs';
  import {temporaryDirectory} from ${JSON.stringify(filesystem)};
  const original=ffi.dlopen;let fail=true,closed=0,unknown=false,retained=0;
- mock.module('bun:ffi',()=>({...ffi,dlopen(path,symbols){const library=original(path,symbols);const closeDirectory=library.symbols.closedir;return {...library,close(){closed++;library.close();},symbols:{...library.symbols,closedir(directory){const result=closeDirectory(directory);return fail?-1:result;}}};}}));
+ const opened=[],released=[];
+ mock.module(${JSON.stringify(platform)},()=>({...ffi,dlopen(path,symbols){
+   const library=original(path,symbols);
+   const handle={...library,close(){closed++;released.push(handle);library.close();},symbols:{
+     ...library.symbols,closedir(directory){const result=library.symbols.closedir(directory);return fail?-1:result;}
+   }};
+   opened.push(handle);
+   return handle;
+ }}));
  const {scanDarwinBrowserDirectory}=await import(${JSON.stringify(module)});
  const directory=temporaryDirectory('kite-bscan-close-'),identity=lstatSync(directory);
- const scan=()=>scanDarwinBrowserDirectory({directory,identity,closing:()=>false,closeUnknown(){unknown=true;retained++;}});
+ const scan=()=>scanDarwinBrowserDirectory({directory,identity,closing:()=>false,closeUnknown(value){unknown=true;retained++;assert.equal(value.library,opened[0]);}});
  await scan();assert.equal(unknown,true);assert.equal(retained,1);assert.equal(closed,0);
  fail=false;await scan();assert.equal(unknown,true);assert.equal(retained,1);assert.equal(closed,1);
+ assert.equal(opened.length,2);assert.equal(released[0],opened[1]);
  rmSync(directory,{recursive:true});console.log('darwin-close-unknown-retained');
  `;
     const result = spawnSync(process.execPath, ['--eval', source], {

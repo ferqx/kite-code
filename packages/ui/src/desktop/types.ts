@@ -267,6 +267,16 @@ export interface Message {
   readonly webSearchReceipt?: true;
   /** An original, settled Native turn has verified page use. Display only. */
   readonly browserPageReceipt?: true;
+  /** Host confirmed no page was used. This step cannot anchor a later card. */
+  readonly browserNoPage?: true;
+  /** Verified script task and opaque original-page identities. Display only. */
+  readonly browserTask?: {
+    readonly id: string;
+    readonly pages: readonly string[];
+    readonly phase: 'active' | 'handoff' | 'finish' | 'ended';
+    /** Exact task page needing attention, if unambiguous. Grants no access. */
+    readonly handoffPage?: string;
+  };
   /** Desktop tool-specific title, displayed only for a confirmed failure. */
   readonly failureTitle?: string;
   /** Host-verified batch page outcomes only, without addresses, bodies or action authority. */

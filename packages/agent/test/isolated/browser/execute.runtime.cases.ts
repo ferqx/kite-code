@@ -716,7 +716,7 @@ export function registerRuntimeTests() {
     }
   });
 
-  test('an explicit read stays a known failure while its already bound Browser Job retains the exact original unknown', async () => {
+  test('an interrupted read never dispatches and the bound Browser Job retains its exact original unknown', async () => {
     const f = await fixture([open], { endBeforeSnapshot: true });
     try {
       const rows = await f.store.listExecutions('session');
@@ -724,7 +724,23 @@ export function registerRuntimeTests() {
         outer = rows.find((row) => row.definitionId === 'browser.execute')!,
         opened = rows.find((row) => row.definitionId === 'browser.open')!,
         snapshot = rows.find((row) => row.definitionId === 'browser.snapshot')!;
-      expect(snapshot.status).toBe('failed');
+      // Cancellation of the attached read races the dispatch check after
+      // the Browser Job exits. Both paths must preserve the original child
+      // evidence and the batch must report the exact read outcome.
+      const read = snapshot.result as unknown as ToolResult;
+      expect(snapshot.status).toBe(read.outcome);
+      if (read.outcome === 'cancelled') {
+        expect(['cancelled_before_dispatch', 'cancel_requested']).toContain(read.content);
+        expect(obj((outer.result as unknown as ToolResult).details!).original).toEqual(
+          read.details,
+        );
+      } else {
+        expect(read.outcome).toBe('failed');
+        expect(read.content).toBe('cancelled_before_dispatch');
+        expect((outer.result as unknown as ToolResult).details).toMatchObject({
+          executorStopped: true,
+        });
+      }
       expect(original.status).toBe('outcome_unknown');
       expect({
         id: original.id,
@@ -737,28 +753,33 @@ export function registerRuntimeTests() {
       expect(obj(obj((opened.result as unknown as ToolResult).details!).ref!).executionId).toBe(
         original.id,
       );
-      expect(outer.status).toBe('failed');
-      expect(snapshot.result).toMatchObject({
-        outcome: 'failed',
-        content: 'cancelled_before_dispatch',
-        details: { adapterAttempted: false, dispatchCommitted: false },
+      expect(outer.status).toBe(read.outcome);
+      expect(read.details).toMatchObject({
+        code: read.content,
+        adapterAttempted: false,
+        dispatchCommitted: false,
       });
       expect(structuredClone(outer.result)).toMatchObject({
-        outcome: 'failed',
+        outcome: read.outcome,
         content: expect.any(String),
-        details: { executorStopped: true },
       });
       expect((outer.result as unknown as ToolResult).content).not.toBe(
         (original.result as unknown as ToolResult).content,
       );
       expect(snapshot.parentExecutionId).toBe(outer.id);
       const operations = obj((outer.result as unknown as ToolResult).details!).operations as Json[];
-      expect(
-        operations.some(
-          (operation) =>
-            obj(operation).executionId === snapshot.id && obj(operation).outcome === 'failed',
-        ),
-      ).toBe(true);
+      expect(operations).toEqual([
+        expect.objectContaining({
+          executionId: opened.id,
+          definitionId: 'browser.open',
+          outcome: 'succeeded',
+        }),
+        expect.objectContaining({
+          executionId: snapshot.id,
+          definitionId: 'browser.snapshot',
+          outcome: read.outcome,
+        }),
+      ]);
       expect(f.model.requests).toHaveLength(2);
       expect(
         f.model.requests[1]!.messages.find((row) => row.toolCallId === 'batch-0'),

@@ -1,8 +1,19 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import type { NativeBrowserTransport } from '@kite-ai/agent/browser';
+import {
+  BrowserTransportError,
+  type NativeBrowserTransport,
+  verificationPrompt,
+} from '@kite-ai/agent/browser';
 import type { Json } from '@kite-ai/agent/extensions';
 import { AccessibleDocument, type DocumentState } from './accessibility';
-import { denied, operateElement, pressKey, type SendCommand } from './inputs';
+import {
+  denied,
+  inputContext,
+  operateElement,
+  pressKey,
+  type SendCommand,
+  scrollPoint,
+} from './inputs';
 
 /** An internal port for one exact Main-owned document. Never serialized to the worker. */
 export interface OwnedDocumentPort {
@@ -19,6 +30,18 @@ function unchanged(before: DocumentState, after: DocumentState) {
   if (before.navigation !== after.navigation || before.url !== after.url)
     denied('browser_page_observation_changed');
 }
+
+// Use only the current document's same-origin Navigation entries. The host
+// supplies a direction, never an arbitrary URL, protocol command or history key.
+const traverse = `function (delta) {
+  const current=navigation.currentEntry;
+  const target=current && navigation.entries()[current.index+delta];
+  if (!target || !target.url) return null;
+  const url=new URL(target.url);
+  if (!/^https?:$/.test(url.protocol) || url.origin!==location.origin || url.username || url.password) return null;
+  navigation.traverseTo(target.key);
+  return target.url;
+}`;
 
 export function createPageDriver(port: OwnedDocumentPort): NativeBrowserTransport {
   const document = new AccessibleDocument();
@@ -45,7 +68,7 @@ export function createPageDriver(port: OwnedDocumentPort): NativeBrowserTranspor
     try {
       for (;;) {
         const data = await snapshot(watching);
-        if (document.hasText(text)) return data;
+        if (document.hasText(text) || verificationPrompt(data.snapshot, data.title)) return data;
         await delay(100, undefined, { signal: watching });
       }
     } catch (error) {
@@ -74,6 +97,47 @@ export function createPageDriver(port: OwnedDocumentPort): NativeBrowserTranspor
     if (!width || !height || width > 1920 || height > 1080) denied('browser_capture_image_invalid');
     return { data: response.data, width, height };
   }
+  async function history(
+    action: 'back' | 'forward' | 'reload',
+    before: DocumentState,
+    signal: AbortSignal,
+  ) {
+    const send = commands(signal, before.navigation);
+    let expected = before.url;
+    if (action === 'reload') await send('Page.reload', {});
+    else {
+      const executionContextId = await inputContext(send);
+      const response = (await send('Runtime.callFunctionOn', {
+        executionContextId,
+        functionDeclaration: traverse,
+        returnByValue: true,
+        arguments: [{ value: action === 'back' ? -1 : 1 }],
+      })) as { exceptionDetails?: unknown; result?: { value?: unknown } };
+      if (!response?.exceptionDetails && response?.result?.value === null)
+        denied('browser_history_unavailable');
+      if (response?.exceptionDetails || typeof response?.result?.value !== 'string')
+        throw new BrowserTransportError('browser_action_interrupted', true);
+      expected = response.result.value;
+    }
+    document.clear();
+    // After dispatch neither a stale read nor a timeout proves no traversal.
+    // A new navigation, a ready document and the destination must all agree.
+    try {
+      const waiting = AbortSignal.any([signal, AbortSignal.timeout(10000)]);
+      for (;;) {
+        const next = await port.read(waiting);
+        if (next.navigation > before.navigation) {
+          await commands(waiting, next.navigation)('Page.getFrameTree', {});
+          const ready = await port.read(waiting);
+          if (ready.navigation !== next.navigation || ready.url !== expected) throw Error();
+          return { url: ready.url, title: ready.title };
+        }
+        await delay(25, undefined, { signal: waiting });
+      }
+    } catch {
+      throw new BrowserTransportError('browser_action_interrupted', true);
+    }
+  }
   async function perform(command: Record<string, Json>, signal: AbortSignal): Promise<Json> {
     const action = command.action;
     signal.throwIfAborted();
@@ -100,15 +164,28 @@ export function createPageDriver(port: OwnedDocumentPort): NativeBrowserTranspor
         denied('browser_control_arguments_invalid');
       const deltaX = direction === 'left' ? -amount : direction === 'right' ? amount : 0;
       const deltaY = direction === 'up' ? -amount : direction === 'down' ? amount : 0;
-      await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 1, y: 1, deltaX, deltaY });
-    } else if (action === 'reload') await send('Page.reload', {});
+      const point = await scrollPoint(send, deltaX !== 0);
+      await send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...point, deltaX, deltaY });
+    } else if (action === 'reload' || action === 'back' || action === 'forward')
+      return history(action, before, signal);
     else if (
       ['click', 'hover', 'fill', 'check', 'uncheck', 'select', 'setvalue'].includes(String(action))
     ) {
       const node = document.target(command.selector, before.navigation);
-      await operateElement(send, node, command);
+      const sent = await operateElement(send, node, command);
+      if (!sent) {
+        document.clear();
+        return { inputDispatched: false };
+      }
     } else denied('browser_api_unavailable');
     document.clear();
+    if ((action === 'click' || action === 'press') && !before.popupBlocked) {
+      // A notification is advisory only. Failure to read it after a confirmed
+      // input cannot turn that input into a retryable action.
+      const after = await port.read(signal).catch(() => undefined);
+      if (after?.navigation === before.navigation && after.popupBlocked)
+        return { popupBlocked: true };
+    }
     return {};
   }
   return {

@@ -5,6 +5,7 @@ import { JSDOM } from 'jsdom';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { BrowserTasksContext } from '../../src/desktop/BrowserTaskCard';
 import { Conversation } from '../../src/desktop/Conversation';
 import { MessageContent } from '../../src/desktop/MessageContent';
 import type { Message } from '../../src/desktop/types';
@@ -1762,5 +1763,58 @@ export function registerRenderingTests() {
       expect(heading.querySelector('.conversation-trace-progress') !== null).toBe(showProgress);
       dom.window.close();
     }
+  });
+
+  test('cancelling after a successful observation cannot flash completed between handoff and the stop receipt', async () => {
+    await withConversationRoot(async (host, root) => {
+      const messages: Message[] = [
+        {
+          id: 'browser',
+          role: 'tool',
+          turnId: 'run',
+          toolName: 'browser_execute',
+          text: '',
+          status: 'completed',
+          settled: true,
+        },
+      ];
+      const draw = (
+        control: 'active' | 'released',
+        status: 'running' | 'cancelling' | 'cancelled',
+      ) =>
+        act(async () => {
+          root.render(
+            <BrowserTasksContext
+              value={
+                new Map([
+                  [
+                    'run',
+                    { title: 'Original', sequence: 1, controlled: control === 'active', control },
+                  ],
+                ])
+              }
+            >
+              <Conversation
+                traceTurns
+                selected
+                connected
+                loading={false}
+                messages={messages}
+                saveReading={() => {}}
+                turnActivity={{ turnId: 'run', status }}
+              />
+            </BrowserTasksContext>,
+          );
+        });
+      await draw('active', 'running');
+      const card = host.querySelector('.browser-task-card')!;
+      const label = () => card.querySelector('.browser-task-status')!.textContent;
+      expect(label()).toBe('Agent 正在操作');
+      await draw('released', 'cancelling');
+      expect(label()).toBe('进行中');
+      await draw('released', 'cancelled');
+      expect(label()).toBe('已停止');
+      expect(host.querySelector('.browser-task-card')).toBe(card);
+    });
   });
 }

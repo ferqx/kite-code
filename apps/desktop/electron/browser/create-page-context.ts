@@ -263,14 +263,24 @@ export function createPageContext(options: {
     job?.stopFrame?.();
     job?.restoreThrottling?.();
   };
-  const withdraw = (tab: BrowserTab) => {
+  const withdraw = (tab: BrowserTab, source: 'owner' | 'layout' = 'owner') => {
     cancelPaint(tab);
     cancelMenu(tab.state.id);
     if (tab.popupAllowance || tab.popupWindow) {
       revokePopup(tab);
       publish(tab);
     }
-    tab.sizeEpoch++;
+    // A new renderer measurement may repeat a null layout for an already
+    // hidden tab. No viewport changed. Owner/scope retirements, and any
+    // transition from a real binding, still invalidate the capture proof.
+    if (
+      source === 'owner' ||
+      tab.presentation ||
+      tab.resume ||
+      tab.nativeProjection ||
+      tab.view.getVisible()
+    )
+      tab.sizeEpoch++;
     delete tab.presentation;
     delete tab.nativeProjection;
     delete tab.resume;

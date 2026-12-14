@@ -2,6 +2,7 @@ import { Link01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { Fragment, type ReactNode, useContext, useMemo } from 'react';
 import { BrowserTaskCard, BrowserTasksContext } from '../BrowserTaskCard';
+import { indexBrowserTasks } from '../browser-task-groups';
 import {
   ConversationTrace,
   isConversationTraceStep,
@@ -90,12 +91,19 @@ export function useConversationProjection(
 
   // Titles, controls and readers update through the card's own subscription.
   const browserTurnIds = JSON.stringify(
-    [...useContext(BrowserTasksContext)].map(([turnId, page]) => [turnId, !!page.archived]),
+    [...useContext(BrowserTasksContext)].map(([turnId, page]) => [
+      turnId,
+      !!page.archived,
+      page.route,
+    ]),
   );
   // biome-ignore lint/correctness/useExhaustiveDependencies: Marker ref contents and the loading-driven restore lifecycle both invalidate the retained projection.
   const projection = useMemo(() => {
-    const browserTasks = new Map<string, boolean>(JSON.parse(browserTurnIds));
-    const browserSteps = new Map<string, Message[]>();
+    const { byTurn: browserTasks, owner: browserOwner } = indexBrowserTasks(
+      JSON.parse(browserTurnIds),
+      messages,
+      isOngoingTurn(turnActivity) ? turnActivity?.turnId : undefined,
+    );
     const visibleToolIds = new Set(
       messages.filter(isVisibleTool).map((message) => message.id.slice(5)),
     );
@@ -106,17 +114,6 @@ export function useConversationProjection(
     const childTools = new Map<string, Message[]>();
     const groupedTools = new Map<string, Message[]>();
     for (const message of messages) {
-      if (
-        message.role === 'tool' &&
-        message.toolName === 'browser_execute' &&
-        message.turnId &&
-        !message.presentationOwner &&
-        browserTasks.has(message.turnId)
-      ) {
-        const steps = browserSteps.get(message.turnId) ?? [];
-        steps.push(message);
-        browserSteps.set(message.turnId, steps);
-      }
       if (message.role !== 'tool' || !message.presentationOwner) continue;
       const owner = message.presentationOwner;
       const [index, key] =
@@ -125,10 +122,6 @@ export function useConversationProjection(
       if (group) group.push(message);
       else index.set(key, [message]);
     }
-    // A live page may precede its first tool row. A stored display marker alone
-    // must never insert a new browser step into unrelated or partial history.
-    for (const [turnId, archived] of browserTasks)
-      if (archived && !browserSteps.has(turnId)) browserTasks.delete(turnId);
     const childWithUniqueSteps = (child: Message): Message => {
       if (child.role !== 'subagent') return child;
       const toolIds = new Set(childTools.get(child.id.slice(9))?.map((tool) => tool.id));
@@ -984,22 +977,20 @@ export function useConversationProjection(
             ? lastMessage
             : undefined);
         const hasBrowserTask = browserTasks.has(entry.turnId);
-        const actions = browserSteps.get(entry.turnId) ?? [];
-        const firstAction = actions.find((step) => visible.has(step));
+        const cards = [...(browserTasks.get(entry.turnId) ?? [])];
+        const firstActions = new Map(
+          cards.map((card) => [card, card.steps.find((step) => visible.has(step))]),
+        );
         // The card separates the traces on its two sides. Later actions update
         // that card without interrupting consecutive visible reasoning steps.
-        type Block = Message[] | { browser: Message | undefined; showCard: boolean };
+        type Block = Message[] | { browser: Message | undefined; card?: (typeof cards)[number] };
         const blocks: Block[] = [];
         let browserUpdate: Message | undefined;
         for (const group of processGroups) {
           const message = group[0]!;
-          if (
-            hasBrowserTask &&
-            group.length === 1 &&
-            message.role === 'tool' &&
-            message.toolName === 'browser_execute' &&
-            !message.presentationOwner
-          ) {
+          const card = browserOwner.get(message.id);
+          if (card && group.length === 1) {
+            const firstAction = firstActions.get(card);
             // An action belongs to the card even while waiting for dispatch.
             // Decisions, errors and recovery keep their own positions.
             const ordinary =
@@ -1015,7 +1006,7 @@ export function useConversationProjection(
             }
             browserUpdate = undefined;
             if (!ordinary && !message.tracePending) blocks.push(group);
-            blocks.push({ browser: message, showCard: message === firstAction });
+            blocks.push({ browser: message, card: message === firstAction ? card : undefined });
             continue;
           }
           if (browserUpdate) {
@@ -1026,7 +1017,7 @@ export function useConversationProjection(
               !Array.isArray(prior) ||
               prior.at(-1)?.role !== 'thinking'
             )
-              blocks.push({ browser: browserUpdate, showCard: false });
+              blocks.push({ browser: browserUpdate });
             browserUpdate = undefined;
           }
           const previous = blocks.at(-1);
@@ -1043,10 +1034,11 @@ export function useConversationProjection(
           else if (!message.tracePending) blocks.push([...group]);
         }
         // A trailing browser action ends the active thinking indicator.
-        if (browserUpdate) blocks.push({ browser: browserUpdate, showCard: false });
+        if (browserUpdate) blocks.push({ browser: browserUpdate });
         // The native page can be reported before the first tool row arrives.
-        if (hasBrowserTask && !firstAction && lastTurnEntry)
-          blocks.push({ browser: undefined, showCard: true });
+        if (lastTurnEntry)
+          for (const card of cards)
+            if (!firstActions.get(card)) blocks.push({ browser: undefined, card });
         const precedingMessage = (index: number) => {
           const previous = blocks[index - 1];
           return Array.isArray(previous) ? previous[0] : previous?.browser;
@@ -1193,11 +1185,13 @@ export function useConversationProjection(
         };
         const renderBlock = (block: Block, index: number) => {
           if (!Array.isArray(block))
-            return block.showCard ? (
+            return block.card ? (
               <BrowserTaskCard
-                key="browser-task"
-                turnId={entry.turnId!}
-                messages={actions}
+                key={block.card.key}
+                turnId={block.card.key}
+                messages={block.card.steps}
+                cancelling={activity?.status === 'cancelling'}
+                ended={block.card.ended || !!sealed || timing?.turnFinishedAtMs !== undefined}
                 outcome={
                   terminalStatus ??
                   (cancelled
@@ -1622,7 +1616,13 @@ export function useConversationProjection(
       return [
         diagnostics,
         !!turnId && browserTasks.has(turnId),
-        ...(turnId ? (browserSteps.get(turnId)?.map(messageSignature) ?? []) : []),
+        ...(turnId
+          ? [...(browserTasks.get(turnId) ?? [])].flatMap((card) => [
+              card.key,
+              card.ended,
+              ...card.steps.map(messageSignature),
+            ])
+          : []),
         openFile,
         writeClipboardText,
         onOpenChildSession,

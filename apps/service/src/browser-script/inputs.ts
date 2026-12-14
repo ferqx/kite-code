@@ -10,12 +10,22 @@ export function denied(message: string): never {
 
 // Fixed functions in a Chromium isolated world. No page source or selector is
 // supplied by generated code. Arguments are data, never interpolated into JS.
+const editable = `(field) => {
+  const editor=field instanceof HTMLElement && field.isContentEditable &&
+    !field.parentElement?.isContentEditable && field.hasAttribute('contenteditable');
+  if (!field.isConnected || field.ownerDocument!==document ||
+    !(editor || field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement &&
+      ['text','email','tel','search','url','number'].includes(field.type)) ||
+    field.readOnly || field.closest(':disabled,[aria-disabled=true],[aria-readonly=true],[inert]') ||
+    ['disc','circle','square'].includes(getComputedStyle(field).webkitTextSecurity)) return false;
+  const hints=(field.getAttribute('autocomplete')||'').toLowerCase().split(/\\s+/);
+  return !hints.some(token=>['one-time-code','current-password','new-password','webauthn'].includes(token));
+}`;
 const prepareElement = `function (action) {
+  const editable=${editable};
   if (!(this instanceof Element) || !this.isConnected || this.ownerDocument !== document) return null;
   if (this.matches(':disabled,[aria-disabled=true]')) return null;
-  if (action === 'fill' && (!(this instanceof HTMLTextAreaElement ||
-    this instanceof HTMLInputElement && ['text','email','tel','search','url','number'].includes(this.type)) ||
-    this.readOnly || this.autocomplete === 'one-time-code')) return null;
+  if (action === 'fill' && !editable(this)) return null;
   this.scrollIntoView({block:'center',inline:'center',behavior:'instant'});
   const box = this.getBoundingClientRect();
   const x=(Math.max(0,box.left)+Math.min(innerWidth,box.right))/2;
@@ -26,19 +36,34 @@ const prepareElement = `function (action) {
 }`;
 
 const selectInput = `function () {
-  if (!this.isConnected || this.matches(':disabled,[readonly],[aria-disabled=true]')) return false;
+  const editable=${editable};
+  const focused=()=>editable(this) && this.getRootNode().activeElement===this;
+  if (!editable(this)) return false;
   this.focus({preventScroll:true});
-  if(!this.isConnected || this.getRootNode().activeElement !== this) return false;
-  this.select();
-  return this.isConnected && this.getRootNode().activeElement === this;
+  if(!focused())return false;
+  if (!this.isContentEditable) {
+    this.select();
+    return focused();
+  }
+  const selection=this.ownerDocument.getSelection();
+  if (!selection) return false;
+  const range=this.ownerDocument.createRange();
+  range.selectNodeContents(this);
+  selection.removeAllRanges();
+  selection.addRange(range);
+  return focused() && selection.rangeCount===1 && selection.containsNode(this,true) &&
+    this.contains(selection.anchorNode) && this.contains(selection.focusNode);
 }`;
 
 const setSelection = `function (values) {
   if(!this.isConnected || !(this instanceof HTMLSelectElement) ||
      this.matches(':disabled,[aria-disabled=true]') || (!this.multiple && values.length !== 1)) return false;
   const options=Array.from(this.options);
-  if(!values.every(v=>options.filter(o=>o.value===v && !o.matches(':disabled')).length===1))return false;
-  for(const option of options) option.selected=values.includes(option.value);
+  const selected=options.filter(o=>values.includes(o.value));
+  if(new Set(values).size!==values.length ||
+    selected.some(o=>o.matches(':disabled,[aria-disabled=true]')) ||
+    !values.every(v=>selected.filter(o=>o.value===v).length===1))return false;
+  for(const option of options) option.selected=selected.includes(option);
   this.dispatchEvent(new Event('input',{bubbles:true}));
   this.dispatchEvent(new Event('change',{bubbles:true}));
   return true;
@@ -53,7 +78,7 @@ const setRange = `function (value) {
   return true;
 }`;
 
-async function resolveNode(send: SendCommand, backendNodeId: number) {
+export async function inputContext(send: SendCommand) {
   const tree = (await send('Page.getFrameTree', {})) as { frameTree?: { frame?: { id?: string } } };
   const frameId = tree.frameTree?.frame?.id;
   if (!frameId) denied('browser_page_document_not_ready');
@@ -61,10 +86,83 @@ async function resolveNode(send: SendCommand, backendNodeId: number) {
     frameId,
     worldName: 'kite.page.input',
   })) as { executionContextId?: number };
-  if (!Number.isSafeInteger(world.executionContextId)) denied('browser_page_document_not_ready');
+  const id = world.executionContextId;
+  if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0)
+    denied('browser_page_document_not_ready');
+  return id;
+}
+
+// Pick a point belonging to the document or to its only visible scrollable
+// pane. Prefer the focused pane if several are visible. Do not steer a wheel
+// at an arbitrary panel merely because it is the first in DOM order.
+const scrollTarget = `function (horizontal) {
+  const root=document.scrollingElement;
+  if (!root) return null;
+  const moves=el=>horizontal ? el.scrollWidth>el.clientWidth : el.scrollHeight>el.clientHeight;
+  const scrollable=el=> {
+    if(el===root || !moves(el))return false;
+    const css=getComputedStyle(el);
+    return ['auto','scroll','overlay'].includes(horizontal ? css.overflowX : css.overflowY);
+  };
+  const point=(x,y)=>{
+    const hit=document.elementFromPoint(x,y);
+    if(!hit)return null;
+    let owner=hit;
+    while(owner && owner!==root && !scrollable(owner))owner=owner.parentElement;
+    return {owner:owner||root,x,y};
+  };
+  if(moves(root)){
+    for(const [x,y] of [[.5,.5],[.25,.5],[.75,.5],[.5,.75],[.05,.5],[.95,.5]]){
+      const p=point(innerWidth*x,innerHeight*y);
+      if(p?.owner===root)return {x:p.x,y:p.y};
+    }
+  }
+  let selected=null, count=0;
+  const all=document.getElementsByTagName('*');
+  if(all.length>10000)return null;
+  for(const el of all){
+    if(!scrollable(el))continue;
+    const box=el.getBoundingClientRect();
+    const left=Math.max(0,box.left), right=Math.min(innerWidth,box.right);
+    const top=Math.max(0,box.top), bottom=Math.min(innerHeight,box.bottom);
+    if(left>=right || top>=bottom)continue;
+    const p=point((left+right)/2,(top+bottom)/2);
+    if(p?.owner!==el)continue;
+    selected={x:p.x,y:p.y};
+    if(el.contains(document.activeElement))return selected;
+    count++;
+  }
+  return count===1 ? selected : null;
+}`;
+
+export async function scrollPoint(send: SendCommand, horizontal: boolean) {
+  const executionContextId = await inputContext(send);
+  const value = (await send('Runtime.callFunctionOn', {
+    executionContextId,
+    functionDeclaration: scrollTarget,
+    returnByValue: true,
+    arguments: [{ value: horizontal }],
+  })) as { exceptionDetails?: unknown; result?: { value?: { x: number; y: number } } };
+  const point = value.result?.value;
+  if (
+    value.exceptionDetails ||
+    !point ||
+    !Number.isFinite(point.x) ||
+    !Number.isFinite(point.y) ||
+    point.x < 0 ||
+    point.y < 0 ||
+    point.x > 1920 ||
+    point.y > 1080
+  )
+    denied('browser_scroll_target_unavailable');
+  return { x: point.x, y: point.y };
+}
+
+async function resolveNode(send: SendCommand, backendNodeId: number) {
+  const executionContextId = await inputContext(send);
   const result = (await send('DOM.resolveNode', {
     backendNodeId,
-    executionContextId: world.executionContextId,
+    executionContextId,
   })) as { object?: { objectId?: string } };
   if (!result.object?.objectId) denied('browser_stale_element');
   return result.object.objectId;
@@ -89,7 +187,8 @@ export async function operateElement(
       (node.role === 'radio' && action === 'uncheck'))
   )
     denied('browser_element_not_checkable');
-  if ((action === 'check' || action === 'uncheck') && node.checked === (action === 'check')) return;
+  if ((action === 'check' || action === 'uncheck') && node.checked === (action === 'check'))
+    return false;
   let objectId: string;
   try {
     objectId = await resolveNode(send, node.backendNodeId);
@@ -116,7 +215,7 @@ export async function operateElement(
       if ((await onNode(selectInput)) !== true) denied('browser_element_not_editable');
       dispatched = true;
       await send('Input.insertText', { text: command.value });
-      return;
+      return true;
     }
     if (action === 'select' || action === 'setvalue') {
       if (action === 'select' && !Array.isArray(command.values))
@@ -127,19 +226,25 @@ export async function operateElement(
           ? await onNode(setSelection, command.values!)
           : await onNode(setRange, command.value!);
       if (applied !== true) denied('browser_element_unavailable');
-      return;
+      return true;
     }
     if (!['hover', 'click', 'check', 'uncheck'].includes(action)) denied('browser_api_unavailable');
     const { x, y } = point;
     if (action === 'hover') {
       dispatched = true;
       await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
-      return;
+      return true;
     }
     const mouse = { x, y, button: 'left', clickCount: 1 };
-    await send('Input.dispatchMouseEvent', { ...mouse, type: 'mousePressed', buttons: 1 });
+    const press = (await send('Input.dispatchMouseEvent', {
+      ...mouse,
+      type: 'mousePressed',
+      buttons: 1,
+    })) as { dialogOpened?: boolean };
+    if (press?.dialogOpened) return true;
     dispatched = true;
     await send('Input.dispatchMouseEvent', { ...mouse, type: 'mouseReleased', buttons: 0 });
+    return true;
   } catch (error) {
     if (
       dispatched &&

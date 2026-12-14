@@ -79,6 +79,52 @@ function usedBrowserPage(execution: Execution, details: Record<string, unknown> 
   });
 }
 
+// Only the execution owner can supply this top-level field. Script values,
+// console output, page text and the operation purpose are untrusted data.
+function browserTaskReceipt(
+  execution: Execution,
+  details: Record<string, unknown> | undefined,
+): NativeToolMessageFact['browserTask'] {
+  if (execution.definitionId !== 'browser.execute' || execution.definitionVersion !== '1') return;
+  const task = object(details?.browserTask);
+  const uuid = (s: unknown): s is string =>
+    typeof s === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(s);
+  if (
+    !task ||
+    !uuid(task.id) ||
+    !Array.isArray(task.pages) ||
+    task.pages.length > 32 ||
+    !task.pages.every(uuid) ||
+    !Array.isArray(details?.operations)
+  )
+    return;
+  const { phase } = task;
+  if (phase !== 'active') {
+    if (phase !== 'handoff' && phase !== 'finish' && phase !== 'ended') return;
+    const last = object(details.operations.at(-1));
+    const outcome = object(execution.result)?.outcome;
+    // A script can fail after the host has already released the exact tab.
+    // Only the host's cleanup confirmation plus the final close can prove it.
+    const confirmed =
+      (execution.status === 'succeeded' && outcome === 'succeeded') ||
+      (execution.status === 'failed' && outcome === 'failed' && details.releaseConfirmed === true);
+    if (
+      !confirmed ||
+      last?.definitionId !== 'browser.close' ||
+      last.outcome !== 'succeeded' ||
+      typeof last.executionId !== 'string' ||
+      !last.executionId
+    )
+      return;
+  }
+  const { handoffPage } = task;
+  if (handoffPage !== undefined) {
+    if (phase !== 'handoff' || !uuid(handoffPage) || !task.pages.includes(handoffPage)) return;
+    return { id: task.id, pages: task.pages, phase, handoffPage };
+  }
+  return { id: task.id, pages: task.pages, phase };
+}
+
 export function nativePlanWriteFile(execution: Execution) {
   const receipt = object(execution.result);
   const path = object(receipt?.details)?.filePath;
@@ -1498,8 +1544,19 @@ export function nativeToolMessageFact({
                 details?.code === 'browser_native_request_timeout'
               ? 'timeout'
               : undefined;
+  const browserTask = browserTaskReceipt(execution, details);
   const fact: NativeToolMessageFact = {
     messageId: message.id,
+    ...(browserTask
+      ? { browserTask }
+      : execution.definitionId === 'browser.execute' &&
+          execution.definitionVersion === '1' &&
+          (execution.status === 'succeeded' || execution.status === 'failed') &&
+          result.outcome === execution.status &&
+          Array.isArray(details?.operations) &&
+          details.operations.length === 0
+        ? { browserNoPage: true }
+        : {}),
     ...(failureOperation ? { failureOperation } : {}),
     executionId: execution.id,
     definitionId: execution.definitionId,

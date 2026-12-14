@@ -1571,3 +1571,78 @@ test('navigation rejects an old in-flight frame without leaking its read reserva
     }),
   ).toEqual({ confirmed: true, detached: true });
 });
+
+test('revocation proves only the original negative dialog decision before releasing the lease', async () => {
+  for (const mode of ['dismissed', 'missing', 'navigation', 'replaced', 'press']) {
+    const f = await activeFixture();
+    if (mode === 'press')
+      await f.cdp('Input.dispatchMouseEvent', {
+        type: 'mousePressed',
+        x: 20,
+        y: 20,
+        button: 'left',
+      });
+    const fire = f.listeners.at(-1)!;
+    fire('Page.javascriptDialogOpening', { type: 'confirm' });
+    const { dialogs } = (await f.host.request({ op: 'dialogs', leaseId: f.lease.leaseId })) as {
+      dialogs: { dialogRef: string }[];
+    };
+    expect(dialogs).toHaveLength(1);
+    let attempts = 0;
+    f.port.dismissOnRevoke = async () => {
+      attempts++;
+      expect(f.host.state(f.port.id)?.phase).toBe('revoking');
+      fire('Page.javascriptDialogClosed', { result: false });
+      if (mode === 'navigation') f.host.navigate(f.port.id);
+      if (mode === 'replaced') fire('Page.javascriptDialogOpening', { type: 'confirm' });
+      return mode !== 'missing';
+    };
+    const reply = await f.host.request({ op: 'revoke', leaseId: f.lease.leaseId });
+    expect(attempts).toBe(1);
+    expect(reply).toEqual(
+      mode === 'dismissed'
+        ? { revoked: true, dismissedDialogRef: dialogs[0]!.dialogRef }
+        : { revoked: true },
+    );
+    expect(f.calls).toHaveLength(mode === 'press' ? 1 : 0);
+  }
+});
+
+test('the pointer operation owns exactly one mouse release after a confirm interrupts its press', async () => {
+  const f = await activeFixture(),
+    pointer = visualProof(f);
+  const entered = Promise.withResolvers<void>();
+  const input = Promise.withResolvers<void>();
+  const events: string[] = [];
+  const event = f.listeners.at(-1)!;
+  f.port.send = async (method, params) => {
+    if (method === 'Page.handleJavaScriptDialog') {
+      expect(params.accept).toBe(true);
+      event('Page.javascriptDialogClosed', { result: true });
+    } else if (method === 'Input.dispatchMouseEvent') {
+      events.push(String(params.type));
+      if (params.type === 'mousePressed') {
+        event('Page.javascriptDialogOpening', { type: 'confirm' });
+        entered.resolve();
+        await input.promise;
+      }
+    }
+    return {};
+  };
+  const receipt = pointer();
+  await entered.promise;
+  const leaseId = f.lease.leaseId;
+  const { dialogs } = (await f.host.request({ op: 'dialogs', leaseId })) as {
+    dialogs: { dialogRef: string }[];
+  };
+  await f.host.request({
+    op: 'dialog',
+    leaseId,
+    dialogRef: dialogs[0]!.dialogRef,
+    response: 'accept',
+  });
+  input.resolve();
+  expect(await receipt).toEqual({ dispatched: true });
+  expect(events).toEqual(['mouseMoved', 'mousePressed', 'mouseReleased']);
+  await expect(pointer()).rejects.toThrow('pointer_stale');
+});

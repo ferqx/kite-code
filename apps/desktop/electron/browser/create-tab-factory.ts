@@ -12,6 +12,7 @@ import { browserTypingCursorScript } from '../browser-typing-cursor';
 import { addNativeWindowView } from '../native-overlay-layer';
 import { isSiteIconPixels, readVisitedIcon, sourceIconOrigin } from '../visited-site-icons';
 import type { createPageContext } from './create-page-context';
+import { pageDialogs } from './page-dialogs';
 import { createPageMedia } from './page-media';
 import type { registerPages } from './register-pages';
 import { type BrowserTab, httpUrl, popupTarget } from './shared';
@@ -131,11 +132,9 @@ export function createTabFactory(
       tab.sizeEpoch++;
       publish(tab);
     });
-    // Electron 44.3's native dialog manager does not implement Chromium's
-    // HandleJavaScriptDialog UI cleanup. Count its per-contents native openings
-    // without replacing the ordinary human dialog handler.
-    let nativeDialogSequence = 0;
-    contents.on('-run-dialog' as never, () => ++nativeDialogSequence);
+    const dialogs = automation
+      ? pageDialogs(contents, () => automation.state(id)?.phase)
+      : undefined;
     contents.on('before-input-event', menuInput);
     tab.unprotect = inputShield.protect(contents, () => inputBlocked(id) || !!tab.paint);
     const documentReady = createBrowserDocumentReady();
@@ -332,6 +331,7 @@ export function createTabFactory(
         scope: tab.scope,
         alive: () => !contents.isDestroyed(),
         async attach() {
+          if (!dialogs?.ready) throw Error('browser_page_dialog_guard_unavailable');
           ++attachment;
           captureMeta = null;
           if (automation.state(id)?.phase !== 'acquiring')
@@ -345,7 +345,9 @@ export function createTabFactory(
             throw Error('browser_input_shield_unavailable');
           if (!contents.debugger.isAttached()) contents.debugger.attach('1.3');
         },
+        dismissOnRevoke: dialogs?.dismissOnRevoke,
         async detach() {
+          dialogs?.cancel();
           navigation.cancel();
           ++attachment;
           documentReady.check();
@@ -432,7 +434,7 @@ export function createTabFactory(
           if (method === 'Page.handleJavaScriptDialog') {
             const binding = automation.state(id),
               attached = attachment,
-              dialogSequence = nativeDialogSequence;
+              dialogSequence = dialogs?.sequence;
             const current = () => {
               const now = automation.state(id);
               return (
@@ -443,7 +445,7 @@ export function createTabFactory(
                 electron.BrowserWindow.fromWebContents(contents) === window &&
                 contents.debugger.isAttached() &&
                 attached === attachment &&
-                dialogSequence === nativeDialogSequence &&
+                dialogSequence === dialogs?.sequence &&
                 binding?.phase === 'agent' &&
                 now?.phase === 'agent' &&
                 now.sessionId === binding.sessionId &&
@@ -455,12 +457,7 @@ export function createTabFactory(
             if (!current()) throw Error('browser_page_dialog_stale');
             const result = await contents.debugger.sendCommand(method, params);
             if (!current()) throw Error('browser_page_dialog_cleanup_unknown');
-            // Pinned Electron's own listener aborts only this WebContents' native
-            // MessageBoxes; its aborted callback cannot decide the webpage twice.
-            // A hidden child view still belongs to the same BrowserWindow, which
-            // is required for AbortSignal to close a macOS native MessageBox.
-            if (!contents.emit('-cancel-dialogs'))
-              throw Error('browser_page_dialog_cleanup_unknown');
+            dialogs?.closed();
             return result;
           }
           if (method === 'Runtime.evaluate' || method === 'Runtime.callFunctionOn') {
@@ -640,8 +637,11 @@ export function createTabFactory(
           );
         },
         onEvent(listener) {
-          const event = (_e: unknown, method: string, params: unknown, sessionId?: string) =>
+          const event = (_e: unknown, method: string, params: unknown, sessionId?: string) => {
+            if (!sessionId && method === 'Page.javascriptDialogClosed')
+              dialogs?.closed((params as { result?: unknown } | undefined)?.result);
             listener(method, params, sessionId);
+          };
           contents.debugger.on('message', event);
           return () => contents.debugger.off('message', event);
         },
@@ -737,6 +737,7 @@ export function createTabFactory(
         navigation.dispose();
       });
       contents.debugger.on?.('detach', () => {
+        dialogs?.cancel();
         ++attachment;
         documentReady.check();
         navigation.cancel();

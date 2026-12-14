@@ -251,6 +251,7 @@ export function createBrowserConfiguration(options: {
     ? options.desktopBrowser
       ? createBrowserController({
           sharedPage: true,
+          scripted,
           ...(desktopPageClient
             ? { readReleasedPage: readDesktopRetainedPage.bind(undefined, desktopPageClient) }
             : {}),

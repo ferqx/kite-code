@@ -41,6 +41,8 @@ export interface SessionBrowserTabInfo {
     readonly sequence: number;
     /** Stable across selection changes, invalidated by a replacement or navigation. */
     readonly pageToken?: string;
+    /** Main-issued tab incarnation, stable across same-tab redirects. */
+    readonly pageIdentity?: string;
     readonly control: 'active' | 'paused' | 'released' | 'unknown';
     readonly readFrame?: () => Promise<SessionBrowserPreview | null>;
   };
@@ -54,6 +56,7 @@ function sameBrowserInfo(a?: SessionBrowserTabInfo, b?: SessionBrowserTabInfo) {
       a?.task?.turnId === b?.task?.turnId &&
       a?.task?.sequence === b?.task?.sequence &&
       a?.task?.pageToken === b?.task?.pageToken &&
+      a?.task?.pageIdentity === b?.task?.pageIdentity &&
       a?.task?.control === b?.task?.control &&
       a?.task?.readFrame === b?.task?.readFrame)
   );
@@ -218,7 +221,12 @@ export interface SessionTabsModel {
   readonly tabs: readonly SessionTab[];
   /** Includes task pages whose tab was dismissed. Keep their readers mounted. */
   readonly mountedTabs?: readonly SessionTab[];
-  readonly revealTask?: (id: string, turnId: string, sequence: number) => boolean;
+  readonly revealTask?: (
+    id: string,
+    turnId: string,
+    sequence: number,
+    relatedPages?: readonly string[],
+  ) => boolean;
   readonly active: string;
   readonly select: (id: string) => void;
   readonly title: (id: string, title: string, info?: SessionBrowserTabInfo) => void;
@@ -750,7 +758,12 @@ export function useSessionTabs(
     intent.current++;
     update((value) => ({ ...value, selected: id }));
   };
-  const revealTask = (id: string, turnId: string, sequence: number) => {
+  const revealTask = (
+    id: string,
+    turnId: string,
+    sequence: number,
+    relatedPages?: readonly string[],
+  ) => {
     const current = latest.current;
     if (current.scope !== scope || pending.current || current.restoring || current.restoreIssue)
       return false;
@@ -765,6 +778,14 @@ export function useSessionTabs(
     // moves to a second page. Only the exact card target becomes selected.
     const restored = current.tabs.map((tab) => {
       if (tab.kind !== 'browser' || !tab.background || tab.browser?.task?.turnId !== turnId)
+        return tab;
+      // Independent script tasks can share a turn. Do not restore hidden
+      // tabs belonging to another task when revealing a completed record.
+      if (
+        tab.id !== id &&
+        relatedPages &&
+        (!tab.browser.task.pageIdentity || !relatedPages.includes(tab.browser.task.pageIdentity))
+      )
         return tab;
       backgroundTab(scope, tab.id, false);
       return { ...tab, background: false };

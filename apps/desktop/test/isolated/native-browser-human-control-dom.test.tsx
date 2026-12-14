@@ -646,3 +646,23 @@ for (const phase of ['armed', 'acquiring', 'agent', 'revoking', 'human', 'unknow
       await f.dispose();
     }
   });
+
+test('a cancelled turn waits for the original browser receipt before showing a stopped or uncertain result', async () => {
+  for (const [result, label] of [
+    ['unknown', '待确认'],
+    ['cancelled', '已停止'],
+  ] as const) {
+    const f = await fixture(result, 'cancelled');
+    try {
+      await f.render(false, true);
+      const card = f.card();
+      await f.update(page('target', 'human', 2));
+      expect(card.querySelector('.browser-task-status')?.textContent).toBe('进行中');
+      await f.render();
+      expect(f.card()).toBe(card);
+      expect(card.querySelector('.browser-task-status')?.textContent).toBe(label);
+    } finally {
+      await f.dispose();
+    }
+  }
+});

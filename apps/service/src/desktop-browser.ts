@@ -10,6 +10,7 @@ import {
   nativeBrowserUnavailableReason,
 } from '@kite-ai/agent/browser';
 import type { JobContext } from '@kite-ai/agent/extensions';
+import { InputDialog } from './browser-script/input-dialog';
 import type { OwnedDocumentPort } from './browser-script/page-driver';
 import { type BridgeSocket, listenWebSocket } from './websocket-listener';
 
@@ -18,7 +19,7 @@ export interface DesktopBrowserEndpoint {
   readonly token: string;
 }
 type Lease = { leaseId: string; pageId: string; incarnation: string; navigation: number };
-type OwnedPageState = Lease & { url: string; title: string };
+type OwnedPageState = Lease & { url: string; title: string; popupBlocked?: true };
 type ExpectedPage = Pick<OwnedPageState, 'url' | 'navigation'>;
 function isExpectedPage(value: unknown): value is ExpectedPage {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -49,7 +50,10 @@ function ownedPageState(value: unknown, lease: Lease, minimumNavigation: number)
     throw new BrowserTransportError('desktop_browser_page_state_invalid', true);
   const page = value as Record<string, unknown>;
   if (
-    Object.keys(page).sort().join(',') !== 'incarnation,leaseId,navigation,pageId,title,url' ||
+    Object.keys(page).sort().join(',') !==
+      (page.popupBlocked === true
+        ? 'incarnation,leaseId,navigation,pageId,popupBlocked,title,url'
+        : 'incarnation,leaseId,navigation,pageId,title,url') ||
     page.leaseId !== lease.leaseId ||
     page.pageId !== lease.pageId ||
     page.incarnation !== lease.incarnation ||
@@ -71,7 +75,13 @@ function ownedPageState(value: unknown, lease: Lease, minimumNavigation: number)
   } catch {
     throw new BrowserTransportError('desktop_browser_page_state_invalid', true);
   }
-  return { ...lease, navigation: Number(page.navigation), url: page.url, title: page.title };
+  return {
+    ...lease,
+    navigation: Number(page.navigation),
+    url: page.url,
+    title: page.title,
+    ...(page.popupBlocked === true ? { popupBlocked: true } : {}),
+  };
 }
 function retainedPage(value: unknown, lease: Lease): BrowserReleasedPage | null {
   if (!completeLease(lease) || !value || typeof value !== 'object' || Array.isArray(value))
@@ -302,8 +312,10 @@ export function createDesktopBrowserTransport(
   });
   const inflight = new Set<Promise<unknown>>();
   const ownedStop = new AbortController();
+  let inputDialog: InputDialog | undefined;
   type NativeCommand = {
     pending: number;
+    inputTail?: Promise<unknown>;
     possibleEffects: number;
     optionalWebMcp: boolean;
     strictElement: boolean;
@@ -358,6 +370,12 @@ export function createDesktopBrowserTransport(
         rejected = true;
         cause = error;
       }
+      // The daemon can return dialogOpened while Chromium still holds the
+      // triggering input. Preserve that exact input's lifetime across every
+      // decision. A second synchronous confirm can then interrupt the same
+      // operation instead of racing a snapshot of a still-paused page.
+      if (!rejected && current.inputTail && lease && inputDialog?.pending(lease.leaseId))
+        await current.inputTail;
       // The fixed daemon flattens CDP errors. Retain the paired Host's original
       // proof beside this one outstanding native command instead of parsing its
       // diagnostic string. Earlier possible page effects forbid a downgrade.
@@ -527,6 +545,8 @@ export function createDesktopBrowserTransport(
               }
             });
             cdpTail = operation.catch(() => {});
+            if (evidence && inputDialog && request.method.startsWith('Input.'))
+              evidence.inputTail = cdpTail;
             let result: unknown;
             try {
               result = await retain(operation);
@@ -564,18 +584,20 @@ export function createDesktopBrowserTransport(
     pollStop = new AbortController();
     const signal = pollStop.signal;
     const direct = 'driver' in options;
+    const manualDialogs = await binding.manualDialogs?.();
+    inputDialog = manualDialogs ? new InputDialog() : undefined;
     if (direct) {
       const reason = nativeBrowserUnavailableReason();
       if (reason) throw new BrowserTransportError(reason, false);
-      if (!(await binding.manualDialogs?.())) throw Error('desktop_browser_script_owner_required');
+      if (!manualDialogs) throw Error('desktop_browser_script_owner_required');
       inner = options.driver({
         read: (request) => readOwnedPage(current, { op: 'pageState' }, request),
-        send(method, params, request, expectedNavigation) {
+        async send(method, params, request, expectedNavigation) {
           const active = AbortSignal.any([request, signal, context.signal, ownedStop.signal]);
           active.throwIfAborted();
           if (lease !== current || stopping || unknown)
             throw new BrowserTransportError('browser_control_not_owned', false);
-          return retain(
+          const result = await retain(
             call(
               {
                 op: 'cdp',
@@ -587,6 +609,15 @@ export function createDesktopBrowserTransport(
               active,
             ),
           );
+          // Main releases a held mouse button itself when answering a
+          // dialog that was opened by mousedown.
+          if (
+            method === 'Input.dispatchMouseEvent' &&
+            params.type === 'mousePressed' &&
+            inputDialog?.pending(current.leaseId)
+          )
+            return { dialogOpened: true };
+          return result;
         },
       });
     } else {
@@ -595,7 +626,7 @@ export function createDesktopBrowserTransport(
       inner = createNativeBrowserTransport(
         {
           ...options,
-          ...((await binding.manualDialogs?.()) ? { manualDialogs: true as const } : {}),
+          ...(manualDialogs ? { manualDialogs: true as const } : {}),
           attachment: {
             cdpUrl: `ws://127.0.0.1:${server!.port}/kite-native/${token}`,
             async readPageState(signal) {
@@ -624,6 +655,11 @@ export function createDesktopBrowserTransport(
         for (const event of result.events) {
           if (event.sessionId !== undefined && event.sessionId !== '')
             throw Error('desktop_browser_events_invalid');
+          if (inputDialog && event.method === 'Page.javascriptDialogOpening')
+            await inputDialog.opening(
+              current.leaseId,
+              async () => (await call({ op: 'dialogs', leaseId: current.leaseId }, signal)).dialogs,
+            );
           if (socket?.readyState === 1)
             // The fixed provider represents its sole direct-page session as "".
             // Unlike outgoing commands, its lifecycle reader requires Some("").
@@ -667,7 +703,11 @@ export function createDesktopBrowserTransport(
     let retained: BrowserReleasedPage | null = null;
     if (lease)
       try {
-        await call({ op: 'revoke', leaseId: lease.leaseId });
+        const result = await call({ op: 'revoke', leaseId: lease.leaseId });
+        if (inputDialog?.pending(lease.leaseId))
+          confirmed =
+            result?.revoked === true &&
+            inputDialog.revoked(lease.leaseId, result.dismissedDialogRef);
       } catch {
         confirmed = false;
       }
@@ -812,6 +852,8 @@ export function createDesktopBrowserTransport(
       await ready;
       if (!inner || paused || stopping)
         throw new BrowserTransportError('browser_control_not_owned', false);
+      if (lease && inputDialog?.pending(lease.leaseId))
+        throw new BrowserTransportError('browser_page_dialog_pending', false);
       if (command.action === 'url' || command.action === 'title') {
         if (Object.keys(command).length !== 1 || !Object.hasOwn(command, 'action'))
           throw new BrowserTransportError('desktop_browser_metadata_arguments_invalid', false);
@@ -853,28 +895,43 @@ export function createDesktopBrowserTransport(
           return { success: true, data: { url: state.url, title: state.title } };
         });
       }
-      const answer = await nativeResult(
-        () =>
-          'driver' in options
-            ? retain(
-                inner!.request(
-                  command,
-                  AbortSignal.any([
-                    signal,
-                    context.signal,
-                    ownedStop.signal,
-                    AbortSignal.timeout(options.requestTimeoutMs ?? 35000),
-                  ]),
-                ),
-              )
-            : inner!.request(command, signal),
-        ['snapshot', 'url', 'title', 'wait'].includes(String(command.action)),
-        command.action === 'launch' &&
-          command.headless === true &&
-          command.engine === 'chrome' &&
-          command.webmcp === false,
-        typeof command.selector === 'string' && /^@e[1-9][0-9]*$/.test(command.selector),
-      );
+      const operation = () =>
+        nativeResult(
+          () =>
+            'driver' in options
+              ? retain(
+                  inner!.request(
+                    command,
+                    AbortSignal.any([
+                      signal,
+                      context.signal,
+                      ownedStop.signal,
+                      AbortSignal.timeout(options.requestTimeoutMs ?? 35000),
+                    ]),
+                  ),
+                )
+              : inner!.request(command, signal),
+          ['snapshot', 'url', 'title', 'wait'].includes(String(command.action)),
+          command.action === 'launch' &&
+            command.headless === true &&
+            command.engine === 'chrome' &&
+            command.webmcp === false,
+          typeof command.selector === 'string' && /^@e[1-9][0-9]*$/.test(command.selector),
+        );
+      const input = [
+        'click',
+        'press',
+        'fill',
+        'check',
+        'uncheck',
+        'select',
+        'setvalue',
+        'hover',
+        'scroll',
+      ].includes(String(command.action));
+      const answer = await (input && inputDialog && lease
+        ? inputDialog.track(lease.leaseId, operation)
+        : operation());
       if (command.action === 'launch' && (answer as any)?.success === true)
         await call({ op: 'confirm', leaseId: lease!.leaseId }, signal);
       return answer;
@@ -965,18 +1022,29 @@ export function createDesktopBrowserTransport(
       assertOpen(signal);
       if (paused || changing || unknown || !lease)
         throw new BrowserTransportError('browser_control_not_owned', false);
-      await call(
-        {
-          op: 'pointer',
-          leaseId: lease.leaseId,
-          captureId: input.imageRef,
-          kind: input.kind,
-          from: input.from,
-          ...(input.to ? { to: input.to } : {}),
-        },
-        signal,
-      );
+      const id = lease.leaseId;
+      const dispatch = async () => {
+        const receipt = await retain(
+          call(
+            {
+              op: 'pointer',
+              leaseId: id,
+              captureId: input.imageRef,
+              kind: input.kind,
+              from: input.from,
+              ...(input.to ? { to: input.to } : {}),
+            },
+            signal,
+          ),
+        );
+        if (receipt?.dispatched !== true)
+          throw new BrowserTransportError('browser_page_pointer_outcome_unknown', true);
+        return { success: true };
+      };
+      if (inputDialog) await inputDialog.track(id, dispatch);
+      else await dispatch();
       assertOpen(signal);
+      return inputDialog?.pending(id) ? { dialogOpened: true } : undefined;
     },
     async dialogs(signal) {
       await ready;
@@ -992,8 +1060,21 @@ export function createDesktopBrowserTransport(
       assertOpen(signal);
       if (paused || changing || unknown || !lease)
         throw new BrowserTransportError('browser_control_not_owned', false);
-      await call({ op: 'dialog', leaseId: lease.leaseId, ...input }, signal);
+      const id = lease.leaseId;
+      const respond = () => call({ op: 'dialog', leaseId: id, ...input }, signal);
+      if (!inputDialog) {
+        await respond();
+        assertOpen(signal);
+        return;
+      }
+      const next = await inputDialog.respond(
+        id,
+        input.dialogRef,
+        respond,
+        async () => (await call({ op: 'dialogs', leaseId: id }, signal)).dialogs,
+      );
       assertOpen(signal);
+      return next;
     },
     handoff(signal) {
       return change(async () => {

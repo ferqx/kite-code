@@ -111,6 +111,9 @@ export function registerPages(
         electron.BrowserWindow.fromWebContents(tab.view.webContents) === window
         ? {
             title: tab.view.webContents.getTitle().slice(0, 128),
+            ...(tab.pendingPopup?.document === popupDocument(tab)
+              ? { popupBlocked: true as const }
+              : {}),
             url:
               tab.state.url === '' && tab.view.webContents.getURL() === 'about:blank'
                 ? ''
@@ -429,7 +432,7 @@ export function registerPages(
     if (!request.bounds) {
       if (tab.scope && replacedPresentation.get(scopeKey(tab.scope)) === request.id)
         replacedPresentation.delete(scopeKey(tab.scope));
-      withdraw(tab);
+      withdraw(tab, 'layout');
       return rendererState(tab);
     }
     const presentation = {

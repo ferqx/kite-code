@@ -12,7 +12,7 @@ type Node = {
   childIds?: string[];
 };
 
-export type DocumentState = { navigation: number; url: string; title: string };
+export type DocumentState = { navigation: number; url: string; title: string; popupBlocked?: true };
 export type PageNode = {
   backendNodeId: number;
   navigation: number;
@@ -21,6 +21,8 @@ export type PageNode = {
   disabled: boolean;
   checked?: boolean;
 };
+
+const textControls = new Set(['textbox', 'searchbox', 'spinbutton', 'textfieldwithcombobox']);
 
 const interactive = new Set([
   'button',
@@ -80,6 +82,8 @@ export class AccessibleDocument {
     if (!Array.isArray(raw) || !raw.length || !raw.every((n) => typeof n?.nodeId === 'string'))
       throw new BrowserTransportError('browser_snapshot_invalid', false);
     const tree = new Map(raw.map((node) => [node.nodeId, node]));
+    if (tree.size !== raw.length)
+      throw new BrowserTransportError('browser_snapshot_invalid', false);
     const seen = new Set<string>();
     const records = new Map<string, PageNode>();
     const byBackend = new Map<number, string>();
@@ -91,12 +95,26 @@ export class AccessibleDocument {
     const root = raw.find((n) => text(n.role).toLowerCase() === 'rootwebarea') ?? raw[0]!;
     const stack = [{ node: root, depth: 0 }];
     let length = 0;
+    let incomplete = false;
     while (stack.length) {
       const { node, depth } = stack.pop()!;
-      if (seen.has(node.nodeId)) continue;
+      if (seen.has(node.nodeId)) {
+        incomplete = true;
+        continue;
+      }
       seen.add(node.nodeId);
-      const role = text(node.role).toLowerCase();
-      const name = text(node.name);
+      const rawRole = text(node.role).toLowerCase();
+      const editor =
+        rawRole === 'generic' &&
+        node.properties?.some(
+          (p) =>
+            p.name === 'editable' &&
+            (p.value?.value === 'richtext' || p.value?.value === 'plaintext'),
+        );
+      // Chromium can expose a contenteditable root as a generic AX node.
+      // Treat its children as private text even when no explicit role is set.
+      const role = editor ? 'textbox' : rawRole;
+      const name = editor && text(node.name) === text(node.value) ? '' : text(node.name);
       const visible = !node.ignored && role && !['none', 'generic', 'inlinetextbox'].includes(role);
       if (visible) {
         if (role === 'statictext' && name) textNodes.push(name);
@@ -111,7 +129,10 @@ export class AccessibleDocument {
             : marked === true || marked === 'true';
         const backendNodeId = node.backendDOMNodeId;
         let ref: string | undefined;
-        if (
+        // The public element label is bounded at 1000 UTF-16 units. Its
+        // prefix must never become an exact match for the longer name.
+        if (interactive.has(role) && name.length > 1000) incomplete = true;
+        else if (
           interactive.has(role) &&
           backendNodeId &&
           Number.isSafeInteger(backendNodeId) &&
@@ -151,14 +172,30 @@ export class AccessibleDocument {
         // entry so a partial tree can never be mistaken for a unique match.
         if (records.size > 200 || length > 65537) break;
       }
+      // Chromium may repeat an input value as StaticText below an ignored
+      // inner editor. Keep the labelled field itself, but never collect its
+      // contents as document text, wait matches or actionable descendants.
+      if (
+        textControls.has(role) ||
+        node.properties?.some((p) => p.name === 'editable' && !!p.value?.value)
+      )
+        continue;
       for (let i = (node.childIds?.length ?? 0) - 1; i >= 0; i--) {
         const child = tree.get(node.childIds![i]!);
         if (child) stack.push({ node: child, depth: depth + (visible ? 1 : 0) });
+        else incomplete = true;
       }
     }
     this.textNodes = textNodes;
     this.nodes = records;
     this.byBackend = byBackend;
-    return { origin: document.url, title: document.title, snapshot: lines.join('\n'), refs };
+    return {
+      origin: document.url,
+      title: document.title,
+      ...(document.popupBlocked ? { popupBlocked: true } : {}),
+      snapshot: lines.join('\n'),
+      refs,
+      ...(incomplete ? { truncated: true } : {}),
+    };
   }
 }

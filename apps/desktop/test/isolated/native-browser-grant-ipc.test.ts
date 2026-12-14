@@ -30,6 +30,13 @@ function deferred() {
 }
 let initialization: ReturnType<typeof deferred> | undefined;
 class Contents extends EventEmitter {
+  constructor() {
+    super();
+    // A new Electron guest owns a single MessageBox listener before attach.
+    this.on('-run-dialog', () => {
+      throw Error('unexpected_native_dialog');
+    });
+  }
   destroyed = false;
   loads = 0;
   url = '';

@@ -210,6 +210,7 @@ export function NativeBrowserPane({
                 task.runId,
               ]),
               sequence: task.sequence,
+              pageIdentity: control.incarnation,
               pageToken,
               // A paused lease can still resume. Only a confirmed release ends it.
               control:

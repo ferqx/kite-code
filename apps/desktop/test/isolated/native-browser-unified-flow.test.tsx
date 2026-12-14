@@ -27,6 +27,13 @@ let focused: FakeContents | undefined;
 let debuggerGate: Promise<void> | undefined;
 let commandStarted = false;
 class FakeContents extends EventEmitter {
+  constructor() {
+    super();
+    // A new Electron guest owns a single MessageBox listener before attach.
+    this.on('-run-dialog', () => {
+      throw Error('unexpected_native_dialog');
+    });
+  }
   destroyed = false;
   url = '';
   clicks = 0;
@@ -226,6 +233,9 @@ let websocket: any,
   nativeCreated = 0,
   serverStopped = 0;
 mock.module('@kite-ai/agent/browser', () => ({
+  nativeBrowserUnavailableReason() {
+    throw Error('unexpected_script_driver');
+  },
   BrowserTransportError: class extends Error {},
   createNativeBrowserTransport() {
     nativeCreated++;

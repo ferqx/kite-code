@@ -184,3 +184,218 @@ test('raw page execution, out-of-range input and malformed PNGs are rejected', a
     message: 'browser_capture_image_invalid',
   });
 });
+
+test('history waits for an actual navigation and a ready owned document before acknowledging', async () => {
+  for (const action of ['back', 'forward', 'reload'] as const) {
+    const expected = action === 'reload' ? page.url : page.url + action;
+    const f = fixture(async (method, params, _, navigation) => {
+      if (method === 'Runtime.callFunctionOn' || method === 'Page.reload') {
+        expect(navigation).toBe(1);
+        if (action !== 'reload')
+          expect(params).toMatchObject({
+            executionContextId: 23,
+            arguments: [{ value: action === 'back' ? -1 : 1 }],
+          });
+        f.state.navigation++;
+        f.state.url = expected;
+        return { result: { value: expected } };
+      }
+      return undefined;
+    });
+    await f.request({ action: 'snapshot' });
+    expect(await f.request({ action })).toEqual({
+      success: true,
+      data: { url: expected, title: page.title },
+    });
+    expect(f.calls.at(-1)).toMatchObject({ method: 'Page.getFrameTree', navigation: 2 });
+    expect(f.calls.some((c) => c.method === 'Page.navigate')).toBe(false);
+    await expect(f.request({ action: 'click', selector: '@e2' })).rejects.toMatchObject({
+      message: 'browser_stale_element',
+      dispatched: false,
+    });
+  }
+});
+
+test('history distinguishes a missing adjacent entry from an uncertain destination or interruption', async () => {
+  for (const mode of ['missing', 'redirect', 'cancel', 'exception'] as const) {
+    const controller = new AbortController();
+    const f = fixture(async (method) => {
+      if (method !== 'Runtime.callFunctionOn') return;
+      if (mode === 'missing') return { result: { value: null } };
+      if (mode === 'exception') return { exceptionDetails: {}, result: { value: null } };
+      if (mode === 'cancel') controller.abort();
+      else f.state.navigation++;
+      return { result: { value: 'https://example.test/other' } };
+    });
+    await expect(f.request({ action: 'forward' }, controller.signal)).rejects.toMatchObject({
+      message: mode === 'missing' ? 'browser_history_unavailable' : 'browser_action_interrupted',
+      dispatched: mode !== 'missing',
+    });
+    expect(f.calls.filter((c) => c.method === 'Runtime.callFunctionOn')).toHaveLength(1);
+    expect(f.inputs()).toHaveLength(0);
+  }
+});
+
+test('the host completes a held mousedown when it handles its modal, without a second release', async () => {
+  const f = fixture(async (_method, params) =>
+    params.type === 'mousePressed' ? { dialogOpened: true } : undefined,
+  );
+  await f.request({ action: 'snapshot' });
+  await f.request({ action: 'click', selector: '@e2' });
+  expect(f.inputs().map((c) => c.params.type)).toEqual(['mousePressed']);
+  expect(f.calls.at(-1)?.method).toBe('Runtime.releaseObject');
+});
+
+test('accelerators omit text, wheel axes have signs and an interrupted key pair cannot replay', async () => {
+  const f = fixture();
+  await f.request({ action: 'press', key: 'Meta+Shift+A' });
+  expect(
+    f.inputs().map((c) => [c.params.type, c.params.modifiers, c.params.code, c.params.text]),
+  ).toEqual([
+    ['rawKeyDown', 12, 'KeyA', undefined],
+    ['keyUp', 12, 'KeyA', undefined],
+  ]);
+  for (const [direction, deltaX, deltaY] of [
+    ['left', -1, 0],
+    ['right', 1, 0],
+    ['up', 0, -1],
+    ['down', 0, 1],
+  ] as const) {
+    await f.request({ action: 'scroll', direction, amount: 1 });
+    expect(f.inputs().at(-1)).toMatchObject({
+      navigation: 1,
+      params: { type: 'mouseWheel', deltaX, deltaY },
+    });
+  }
+  const g = fixture(async (_method, params) => {
+    if (params.type === 'keyUp') throw new BrowserTransportError('stale', false);
+  });
+  await expect(g.request({ action: 'press', key: 'Enter' })).rejects.toMatchObject({
+    dispatched: true,
+  });
+  expect(g.inputs().map((c) => c.params.type)).toEqual(['keyDown', 'keyUp']);
+});
+
+test('disabled and mixed controls reject writes, checked boxes are idempotent and radios cannot be unchecked', async () => {
+  for (const [role, attr, value, action, expected] of [
+    ['checkbox', 'checked', 'true', 'check', 'noop'],
+    ['checkbox', 'checked', 'false', 'uncheck', 'noop'],
+    ['checkbox', 'checked', 'true', 'uncheck', 'click'],
+    ['checkbox', 'checked', 'mixed', 'check', 'browser_element_not_checkable'],
+    ['radio', 'checked', 'true', 'uncheck', 'browser_element_not_checkable'],
+    ['button', 'disabled', true, 'click', 'browser_element_disabled'],
+    ['button', 'disabled', false, 'fill', 'browser_element_not_editable'],
+  ] as const) {
+    const f = fixture(async (method) => {
+      if (method === 'Accessibility.getFullAXTree')
+        return {
+          nodes: [
+            { nodeId: '1', role: text('RootWebArea'), childIds: ['2'] },
+            {
+              nodeId: '2',
+              backendDOMNodeId: 42,
+              role: text(role),
+              properties: [{ name: attr, value: { value } }],
+            },
+          ],
+        };
+      return undefined;
+    });
+    await f.request({ action: 'snapshot' });
+    const input = f.request({ action, selector: '@e1', value: 'test' });
+    if (expected === 'noop' || expected === 'click')
+      expect(await input).toEqual({
+        success: true,
+        data: expected === 'noop' ? { inputDispatched: false } : {},
+      });
+    else await expect(input).rejects.toMatchObject({ message: expected, dispatched: false });
+    expect(f.inputs().length).toBe(expected === 'click' ? 2 : 0);
+  }
+});
+
+test('text control descendants never become page text, wait matches or additional targets', () => {
+  for (const role of ['textbox', 'searchbox', 'spinbutton', 'combobox', 'generic']) {
+    const doc = new AccessibleDocument();
+    const observed = doc.observe(
+      {
+        nodes: [
+          { nodeId: 'root', role: text('RootWebArea'), childIds: ['field', 'status'] },
+          {
+            nodeId: 'field',
+            role: text(role),
+            name: text('行程'),
+            backendDOMNodeId: 20,
+            properties: ['combobox', 'generic'].includes(role)
+              ? [{ name: 'editable', value: text('plaintext') }]
+              : [],
+            value: text('private-field'),
+            childIds: ['inner'],
+          },
+          { nodeId: 'inner', ignored: true, childIds: ['actual', 'link'] },
+          { nodeId: 'actual', role: text('StaticText'), name: text('private-field') },
+          { nodeId: 'link', role: text('link'), name: text('private-link'), backendDOMNodeId: 21 },
+          { nodeId: 'status', role: text('status'), childIds: ['visible'] },
+          { nodeId: 'visible', role: text('StaticText'), name: text('页面回执') },
+        ],
+      },
+      page,
+    );
+    expect(JSON.stringify(observed)).not.toContain('private-');
+    expect(doc.hasText('private-field')).toBe(false);
+    expect(doc.hasText('页面回执')).toBe(true);
+    expect(observed.snapshot).toContain('行程');
+    if (role === 'generic') expect(doc.target('@e1', page.navigation).role).toBe('textbox');
+  }
+});
+
+test('waiting returns the first verified human prompt instead of polling for business success', async () => {
+  let reads = 0;
+  const f = fixture(async (method) => {
+    if (method !== 'Accessibility.getFullAXTree') return;
+    const label = ++reads === 1 ? '等待中' : '请拖动滑块完成安全验证';
+    return {
+      nodes: [
+        { nodeId: '1', role: text('RootWebArea'), childIds: ['2'] },
+        { nodeId: '2', role: text('StaticText'), name: text(label) },
+      ],
+    };
+  });
+  const result = await f.request({ action: 'wait', text: '预约结果', timeout: 1500 });
+  expect(result).toMatchObject({
+    success: true,
+    data: { snapshot: expect.stringContaining('滑块') },
+  });
+  expect(reads).toBe(2);
+  expect(f.inputs()).toEqual([]);
+});
+test('a scroll uses the measured point, and an ambiguous target receives no wheel event', async () => {
+  const f = fixture();
+  await f.request({ action: 'scroll', direction: 'down', amount: 120 });
+  expect(f.inputs().at(-1)).toMatchObject({
+    params: { type: 'mouseWheel', x: 75, y: 20, deltaY: 120 },
+  });
+  const ambiguous = fixture(async (method) =>
+    method === 'Runtime.callFunctionOn' ? { result: { value: null } } : undefined,
+  );
+  await expect(
+    ambiguous.request({ action: 'scroll', direction: 'down', amount: 120 }),
+  ).rejects.toMatchObject({
+    message: 'browser_scroll_target_unavailable',
+    dispatched: false,
+  });
+  expect(ambiguous.inputs()).toEqual([]);
+});
+test('a blocked popup is signalled without exposing or following its destination', async () => {
+  const f = fixture(async (method, params) => {
+    if (method === 'Input.dispatchMouseEvent' && params.type === 'mouseReleased')
+      Object.assign(f.state, { popupBlocked: true });
+  });
+  await f.request({ action: 'snapshot' });
+  expect(await f.request({ action: 'click', selector: '@e2' })).toEqual({
+    success: true,
+    data: { popupBlocked: true },
+  });
+  expect(await f.request({ action: 'snapshot' })).toMatchObject({ data: { popupBlocked: true } });
+  expect(f.inputs()).toHaveLength(2);
+  expect(f.calls.some((c) => c.method === 'Page.navigate')).toBe(false);
+});

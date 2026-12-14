@@ -99,6 +99,27 @@ try {
     );
   const card = page.locator('.browser-task-card:visible');
   const preview = card.locator('.browser-task-viewport img');
+  const decodePreview = () =>
+    preview.evaluate(async (node) => {
+      const image = node as HTMLImageElement;
+      const source = image.src;
+      try {
+        await image.decode();
+      } catch (error) {
+        // Revealing the dock resizes the page. A new live frame can interrupt
+        // decode on this same element. Verify both JPEGs in that case.
+        if (
+          !(error instanceof DOMException && error.name === 'EncodingError') ||
+          !image.isConnected ||
+          image.src === source
+        )
+          throw error;
+        const previous = new Image();
+        previous.src = source;
+        await previous.decode();
+        await image.decode();
+      }
+    });
   const checkDetails = async () => {
     const details = await card.evaluate((node) => {
       const screen = node.querySelector('.browser-task-screen')!.getBoundingClientRect();
@@ -121,7 +142,7 @@ try {
     assert.equal(details.font, '14px');
   };
   const checkCardLayout = async (expected: 'running' | 'completed') => {
-    await preview.evaluate((img) => (img as HTMLImageElement).decode());
+    await decodePreview();
     await checkDetails();
     const layout = await card.evaluate((node) => {
       const viewport = node.querySelector('.browser-task-viewport')!.getBoundingClientRect();
@@ -220,7 +241,7 @@ try {
     });
     await select('Browser A', 'browser-a');
     await preview.waitFor();
-    await preview.evaluate((image) => (image as HTMLImageElement).decode());
+    await decodePreview();
     await page.waitForFunction(
       () => !document.querySelector<HTMLButtonElement>('.browser-task-card')?.disabled,
     );
@@ -295,7 +316,7 @@ try {
   assert.equal(await dock.getAttribute('aria-expanded'), 'false');
   const initial = await watched.evaluate(({ samples }) => samples);
   assert.deepEqual(initial, ['false,0,0', 'false,1,0']);
-  await preview.evaluate((image) => (image as HTMLImageElement).decode());
+  await decodePreview();
   assert.equal(await card.locator('.browser-task-pointer').count(), 0);
   const firstFrame = await preview.getAttribute('src');
   await card.screenshot({ path: join(root, 'before-click.png') });
@@ -629,7 +650,7 @@ try {
   assert.equal(await page.locator('.session-tab').count(), 0);
   assert.equal(await dock.getAttribute('aria-expanded'), 'false');
   await checkCardLayout('completed');
-  await preview.evaluate((image) => (image as HTMLImageElement).decode());
+  await decodePreview();
   assert.equal(await card.locator('.browser-task-pointer').count(), 0);
   await card.click();
   const icon = page.locator('[role="tab"][data-state="active"] .session-tab-site-icon canvas');

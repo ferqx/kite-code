@@ -129,6 +129,13 @@ const views: FakeView[] = [];
 const windowOwners = new WeakMap<FakeContents, BrowserWindow>();
 let focused: FakeContents | undefined;
 class FakeContents extends EventEmitter {
+  constructor() {
+    super();
+    // A new Electron guest owns a single MessageBox listener before attach.
+    this.on('-run-dialog', () => {
+      throw Error('unexpected_native_dialog');
+    });
+  }
   destroyed = false;
   url = '';
   clicks = 0;

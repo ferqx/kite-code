@@ -56,6 +56,13 @@ let contentsSequence = 0;
 export const views: FakeView[] = [];
 export const windowOwners = new WeakMap<FakeContents, BrowserWindow>();
 class FakeContents extends EventEmitter {
+  nativeDialogs = 0;
+  constructor() {
+    super();
+    this.on('-run-dialog', () => {
+      this.nativeDialogs++;
+    });
+  }
   readonly id = ++contentsSequence;
   actualUrl = 'http://localhost/page';
   destroyed = false;

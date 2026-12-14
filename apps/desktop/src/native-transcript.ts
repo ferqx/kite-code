@@ -1096,6 +1096,15 @@ export function desktopTranscript({
     const result: DesktopMessage = {
       ...(factMessage ?? model),
       ...(factMessage?.toolName === 'browser_execute' &&
+      (fact?.browserTask || fact?.browserNoPage) &&
+      fact.authorization?.dispatched !== false &&
+      localRunId &&
+      run
+        ? fact.browserTask
+          ? { browserTask: fact.browserTask }
+          : { browserNoPage: true as const }
+        : {}),
+      ...(factMessage?.toolName === 'browser_execute' &&
       fact &&
       hasSavedBrowserPage(fact) &&
       localRunId &&

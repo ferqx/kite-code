@@ -60,6 +60,10 @@ export interface NativeBrowserTransportOptions {
   /** Trusted unified Native API only; dialogs require a current host-issued identity. */
   manualDialogs?: true;
 }
+// Existing transports may complete without a return value. A desktop
+// transport can also signal that the page is waiting for a decision.
+type BrowserInputCompletion = Promise<void> | Promise<{ dialogOpened: true } | undefined>;
+
 export interface NativeBrowserTransport {
   /** Trusted host diagnostics only; never part of the browser view or Tool result. */
   readProcessEvidence?(): LinuxOwnedProgramEvidence | DarwinBrowserEvidence;
@@ -98,14 +102,14 @@ export interface NativeBrowserTransport {
       to?: { x: number; y: number };
     },
     signal: AbortSignal,
-  ): Promise<void>;
+  ): BrowserInputCompletion;
   dialogs?(
     signal: AbortSignal,
   ): Promise<{ dialogRef: string; type: 'alert' | 'confirm' | 'prompt' | 'beforeunload' }[]>;
   dialog?(
     input: { dialogRef: string; response: 'accept' | 'dismiss' },
     signal: AbortSignal,
-  ): Promise<void>;
+  ): BrowserInputCompletion;
   close(): Promise<{ confirmed: boolean }>;
   dispose(): Promise<void>;
 }

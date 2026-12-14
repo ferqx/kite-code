@@ -106,6 +106,9 @@ export interface BrowserReleasedPage {
   readonly identity?: BrowserSharedPageIdentity;
   /** Initial navigation is still unknown; no new page or input before a fresh original-page snapshot. */
   readonly observationRequired?: true;
+  /** Internal only. A handoff survives an interpreter or Run change on this page. */
+  readonly handoffAfter?: string;
+  readonly lastUserAction?: string;
 }
 /** A trusted Service-scoped controller. It owns no resource before its ordinary Job starts. */
 export interface BrowserController {
@@ -114,6 +117,11 @@ export interface BrowserController {
   prepareRun?(sessionId: string, runId: string): Promise<void>;
   /** Confirmed released shared-page metadata only; no current existence or control proof. */
   releasedPages?(sessionId: string): readonly BrowserReleasedPage[];
+  holdForUser?(
+    sessionId: string,
+    pages: readonly { identity: BrowserSharedPageIdentity; reason?: string }[],
+  ): Promise<void>;
+  continuationSequence?(sessionId: string, executionId: string, afterSeq: string): Promise<bigint>;
   /** For an explicit retained-tab selection, refresh only the known released identity. */
   refreshReleasedPage?(
     scope: { storeId: string; sessionId: string },

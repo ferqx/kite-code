@@ -4,13 +4,12 @@ import { CODEX_BASE_URL, createCodexLocalSource } from '../../service/src/codex-
 import { runNativeBrowserFixture } from './native-browser-background-runner.fixture';
 import { browserTaskPage } from './native-browser-task-page.fixture';
 
-// Explicit opt-in only. Never copy a credential into the fixture profile.
-if (import.meta.main) {
+export function browserCodexProvider() {
   const codexHome = process.env.CODEX_HOME || join(homedir(), '.codex');
   const codex = createCodexLocalSource({ codexHome }).discover();
   if (!codex) throw Error('existing_codex_login_required');
   const model = 'gpt-6-luna';
-  await runNativeBrowserFixture({
+  return {
     codexHome,
     configuration: {
       modelId: model,
@@ -26,6 +25,13 @@ if (import.meta.main) {
         },
       ],
     },
+  };
+}
+
+// Explicit opt-in only. Never copy a credential into the fixture profile.
+if (import.meta.main) {
+  await runNativeBrowserFixture({
+    ...browserCodexProvider(),
     secondPage: browserTaskPage
       .replaceAll('西湖漫步', '西溪秋色')
       .replaceAll('杭州一日游路线', '湿地半日游路线')

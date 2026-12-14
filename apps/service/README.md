@@ -221,7 +221,13 @@ HTTP `SteerCommandRequest` 的可选 `queuedInputCommandId` 原样进入 Core �
 
 [独立构建](../../scripts/development/desktop-reload.ts)将测试 Service 与脚本 Worker 配对，跳过 `agent-browser` 二进制复制。仅此构建的 macOS 桌面配对且未显式覆盖宿主配置时，[装配](src/browser-configuration.ts)选择[自研驱动](src/browser-script/page-driver.ts)。[Run 绑定](src/configuration/create-run-binding.ts)向模型隐藏分步工具，原子操作继续登记、校验和结算。正式客户端、开发热更新、禁用配置和旧执行的工具选择不变。
 
-[私有页面通道](src/desktop-browser.ts)核实原 Job 属于统一执行入口，沿确切租约读取文档和派发受限命令。此路径不建立外部浏览器进程或调试 WebSocket。[可访问性树](src/browser-script/accessibility.ts)按文档顺序生成引用和控件状态。仅在同一文档内底层节点、角色和名称仍相符时复用引用。[输入驱动](src/browser-script/inputs.ts)使用固定的隔离世界函数检查元素和焦点，脚本参数作为数据传递。鼠标按下后的中断按可能已生效处理。原 Main 继续负责导航、对话框、截图凭证、交还和页面销毁。见[驱动回归](test/isolated/browser-script.test.ts)与[桌面实测](../desktop/docs/browser.md#单工具脚本实机验证)。
+该制品将脚本装配标识传给[页面控制器](../../packages/agent/src/tools/browser/controller.ts)。脚本切换标签或主动交还时，旧页的后台控制任务会结束。经宿主确认释放后，回执说明取消只涉及该页控制，原始任务状态仍保留。真实停止、启动失败和未确认的结果继续按原路径记录。 交给用户后，控制器给本任务实际绑定的保留页记录交还顺序。恢复时由 Agent 核对新的用户指令和原页身份，网页自行跳转不构成恢复信号。
+
+[私有页面通道](src/desktop-browser.ts)核实原 Job 属于统一执行入口，沿确切租约读取文档和派发受限命令。此路径不建立外部浏览器进程或调试 WebSocket。[可访问性树](src/browser-script/accessibility.ts)按文档顺序生成引用和控件状态。仅在同一文档内底层节点、角色和名称仍相符时复用引用。[输入驱动](src/browser-script/inputs.ts)使用固定的隔离世界函数检查元素和焦点，脚本参数作为数据传递。普通文本框与可编辑的富文本区域均支持填写，观察时屏蔽控件内部文字。选择框允许页面存在的空值选项。已满足的勾选状态不发出输入。滚轮按可见范围和焦点确定页面或滚动容器中的坐标，目标不明确时拒绝派发。鼠标按下后的中断按可能已生效处理。原 Main 继续负责导航、对话框、截图凭证、交还和页面销毁。[页面驱动](src/browser-script/page-driver.ts)保留等待命中时的观察，遇到人工验证即停止等待。新窗口被拦截时只向脚本传递 `popupBlocked` 标记，由用户决定是否打开。见[驱动回归](test/isolated/browser-script.test.ts)与[桌面实测](../desktop/docs/browser.md#单工具脚本实机验证)。
+
+脚本驱动只沿当前文档可见的相邻同源历史记录前进和后退。刷新和历史操作需要新导航代次、就绪文档及一致的目标，已经派发后的中断保留未知结果。名称超长或树不完整时，按名称定位不能当作唯一匹配。Chromium 可能把输入框内容再次作为子节点文字返回。保留控件的名称和引用，跳过文本框和可编辑区域的内部节点，避免将表单值当成页面正文或等待结果。输入框外由网站主动展示的内容仍可观察，正式截图不经过此处的文字过滤。输入前、聚焦后和选中文本后再次检查输入类型、敏感字段和实际焦点。同值选项存在歧义时不修改表单。
+
+同步确认框可能阻塞网页输入。[输入与弹框](src/browser-script/input-dialog.ts)从现有页面事件读取当前租约的准确引用。默认工具和脚本可以分次作答，原输入在此期间保持唯一。回答后等原输入回执或下一个对话框。默认驱动可能在 Chromium 的输入还被暂停时先返回弹框状态，所以服务保留触发本次输入的命令，不能用一次空清单推断已结束。后继框必须有独立引用和决定。见[连续确认回归](test/isolated/desktop-browser-transport.test.ts)。鼠标按下时出现弹框，语义输入和坐标操作各自由原路径完成一次松开。撤权时，只对仍未回答、引用一致且 Main 已收到原页取消事件的对话框接受取消回执。已经尝试作答但回执缺失的操作继续保留未知。迟到、异页和重复决定不能用于后继操作。参见[输入与历史](test/isolated/browser-script.test.ts)和[确认框回归](test/isolated/browser-input-dialog.test.ts)。
 
 ## 默认装配与业务规则归属
 

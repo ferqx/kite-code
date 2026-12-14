@@ -31,19 +31,24 @@ test('only a verified page operation can restore a browser card from a settled l
     operations: (typeof operation)[],
     definitionId = 'browser.execute',
     outcome: 'succeeded' | 'failed' = 'succeeded',
+    evidence: Record<string, unknown> = {},
   ) =>
     nativeToolMessageFact({
       execution: {
         ...execution,
         definitionId,
         status: outcome,
-        result: { outcome, content: message.content, details: { operations } },
+        result: {
+          outcome,
+          content: message.content,
+          details: { operations, ...evidence },
+        } as Execution['result'],
       },
       message,
       messages: f.messages.values(),
       sessionId: 's',
     })!;
-  const project = (fact: NativeToolMessageFact, active = false, storeId = 'store') =>
+  const rowFor = (fact: NativeToolMessageFact, active = false, storeId = 'store') =>
     desktopTranscript({
       storeId,
       sessionId: 's',
@@ -62,14 +67,77 @@ test('only a verified page operation can restore a browser card from a settled l
         },
       ],
       traceTurns: true,
-    }).messages.find((item) => item.id === message.id)?.browserPageReceipt;
+    }).messages.find((item) => item.id === message.id);
+  const project = (fact: NativeToolMessageFact, active = false, storeId = 'store') =>
+    rowFor(fact, active, storeId)?.browserPageReceipt;
   const fact = factFor([operation]);
+  const browserTask = {
+    id: crypto.randomUUID(),
+    pages: [crypto.randomUUID()],
+    phase: 'handoff' as const,
+  };
+  const close = { ...operation, definitionId: 'browser.close' };
+  const receipt = factFor([operation, close], 'browser.execute', 'succeeded', { browserTask });
+  expect(rowFor(receipt, true)?.browserTask).toEqual(browserTask);
+  expect(rowFor(receipt, false)?.browserTask).toEqual(browserTask);
+  const handoff = { ...browserTask, handoffPage: browserTask.pages[0]! };
+  for (const phase of ['finish', 'ended', 'handoff'] as const) {
+    const task = { ...browserTask, phase };
+    const confirmed = factFor([operation, close], 'browser.execute', 'failed', {
+      browserTask: task,
+      releaseConfirmed: true,
+    });
+    expect(rowFor(confirmed)?.browserTask).toEqual(task);
+    expect(
+      factFor([operation], 'browser.execute', 'failed', {
+        browserTask: task,
+        releaseConfirmed: true,
+      }).browserTask,
+    ).toBeUndefined();
+    expect(
+      factFor([operation, close], 'browser.execute', 'failed', {
+        browserTask: task,
+        value: { releaseConfirmed: true },
+      }).browserTask,
+    ).toBeUndefined();
+  }
+  expect(
+    factFor([operation, close], 'browser.execute', 'succeeded', { browserTask: handoff })
+      .browserTask,
+  ).toEqual(handoff);
+  expect(rowFor(receipt, false, 'other-store')?.browserTask).toBeUndefined();
+  expect(rowFor({ ...receipt, authorization: { dispatched: false } })?.browserTask).toBeUndefined();
+  for (const unsafe of [
+    factFor([operation], 'browser.execute', 'succeeded', { browserTask }),
+    factFor([operation, close], 'browser.execute', 'succeeded', {
+      browserTask: { ...handoff, handoffPage: crypto.randomUUID() },
+    }),
+    factFor([operation, close], 'browser.execute', 'succeeded', {
+      browserTask: { ...handoff, phase: 'finish' },
+    }),
+    factFor([close], 'browser.execute', 'succeeded', { value: { browserTask } }),
+    factFor([close], 'browser.structured.tabs', 'succeeded', { browserTask }),
+    factFor([close], 'browser.execute', 'failed', { browserTask }),
+    factFor([{ ...close, outcome: 'failed' }], 'browser.execute', 'succeeded', { browserTask }),
+    factFor([close], 'browser.execute', 'succeeded', {
+      browserTask: { ...browserTask, pages: ['https://example.test'] },
+    }),
+  ])
+    expect(unsafe.browserTask).toBeUndefined();
   expect(project(fact)).toBe(true);
   expect(project({ ...fact, authorization: { dispatched: false } })).toBeUndefined();
   expect(project(fact, true)).toBeUndefined();
   expect(project(fact, false, 'other-store')).toBeUndefined();
   expect(project({ ...fact, executionId: 'other-execution' })).toBeUndefined();
   expect(project(factFor([]))).toBeUndefined();
+  const listOnly = factFor([]);
+  expect(rowFor(listOnly, true)?.browserNoPage).toBe(true);
+  expect(rowFor(listOnly, false)?.browserNoPage).toBe(true);
+  expect(rowFor(listOnly, false, 'other-store')?.browserNoPage).toBeUndefined();
+  expect(rowFor(factFor([], 'browser.execute', 'failed'))?.browserNoPage).toBe(true);
+  expect(rowFor(factFor([operation], 'browser.execute', 'failed'))?.browserNoPage).toBeUndefined();
+  expect(rowFor(fact)?.browserNoPage).toBeUndefined();
+  expect(rowFor(receipt)?.browserNoPage).toBeUndefined();
   expect(project(factFor([], 'browser.structured.tabs'))).toBeUndefined();
   expect(project(factFor([{ ...operation, outcome: 'failed' }]))).toBeUndefined();
   expect(project(factFor([{ ...operation, executionId: '' }]))).toBeUndefined();

@@ -90,6 +90,7 @@ export interface BrowserPagePort {
   readonly scope: BrowserPageScope;
   attach(): void | Promise<void>;
   detach(): boolean | Promise<boolean>;
+  dismissOnRevoke?(): Promise<boolean>;
   alive(): boolean;
   waitForDocument?(signal?: AbortSignal): Promise<boolean>;
   navigate?(
@@ -136,7 +137,7 @@ export interface BrowserGrantScope extends BrowserPageScope {
 export interface BrowserGrantContext {
   selectedScope(): BrowserGrantScope | undefined;
   create(id: string, scope: BrowserPageScope): void | Promise<void>;
-  describe(id: string): { title: string; url: string } | undefined;
+  describe(id: string): { title: string; url: string; popupBlocked?: true } | undefined;
   close(id: string): void;
 }
 type GrantState = 'question' | 'ready' | 'committed' | 'cancelled' | 'expired';
@@ -802,7 +803,7 @@ export class NativeBrowserPageHost {
       throw hostError('browser_page_state_invalid');
     const url = detail.url === '' ? 'about:blank' : detail.url;
     if (url !== 'about:blank' && !http(url)) throw hostError('browser_page_state_invalid');
-    return { url, title: detail.title };
+    return { url, title: detail.title, ...(detail.popupBlocked ? { popupBlocked: true } : {}) };
   }
   private retainedPageState(input: Record<string, unknown>) {
     if (!id(input.storeId) || !id(input.sessionId) || !id(input.pageId) || !uuid(input.incarnation))
@@ -1014,8 +1015,9 @@ export class NativeBrowserPageHost {
         throw hostError('browser_page_dialog_stale');
       // A semantic click can have opened its dialog on mousedown. Complete that
       // exact held button only while this lease/document still owns the page.
+      // A coordinate action has its own remaining moves and guarded release.
       const pressed = page.pressed;
-      if (pressed && !page.dialog) {
+      if (pressed && !page.dialog && !page.pointerBusy) {
         if (
           pressed.lease !== lease ||
           pressed.navigation !== page.control.navigation ||
@@ -1331,9 +1333,27 @@ export class NativeBrowserPageHost {
     }
     if (input.op === 'revoke') {
       boundary.kind = 'effect_unknown';
+      const dialog = page.dialog;
       page.dialog = undefined;
       page.control.revoke(lease);
       this.paint(page);
+      // An unanswered prompt can hold Input.dispatchMouseEvent open. Cancel
+      // it before waiting for idle. Never synthesize a release or an answer
+      // for a different dialog, a successor document or a retired lease.
+      if (
+        dialog?.lease === lease &&
+        dialog.navigation === page.control.navigation &&
+        (dialog.type === 'confirm' || dialog.type === 'alert') &&
+        (await page.port.dismissOnRevoke?.()) &&
+        this.pages.get(page.port.id) === page &&
+        page.port.alive() &&
+        page.lease === lease &&
+        page.control.phase === 'revoking' &&
+        dialog.navigation === page.control.navigation &&
+        !page.dialog &&
+        !page.pressed
+      )
+        return { revoked: true, dismissedDialogRef: dialog.dialogRef };
       return { revoked: true };
     }
     if (input.op === 'resume') {

@@ -117,6 +117,9 @@ export type NativeToolMessageFact = Pick<
   deferredReceipt?: true;
   /** The saved browser execution used a page. No URL, preview or handle. */
   browserPageReceipt?: true;
+  /** Settled script with an empty host operation log and no acquired page. */
+  browserNoPage?: true;
+  browserTask?: NonNullable<import('@kite-ai/ui/desktop').Message['browserTask']>;
   /** Allowlisted action or timeout from the original execution, for the failure title. */
   failureOperation?: string;
   planReadFile?: true;

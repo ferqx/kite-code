@@ -40,9 +40,20 @@ const app = await _electron.launch({
 type Facts = {
   effects: { at: number; receipt: string }[];
   requests: string[];
-  children: { id: string; state: string }[];
+  children: {
+    id: string;
+    state: string;
+    owner: string | null;
+    existing: number;
+    url: string | null;
+  }[];
   runs: { id: string; status: string; completedCursor: number | null }[];
-  tools: { adapterId: string; state: string; completedCursor: number | null }[];
+  tools: {
+    adapterId: string;
+    state: string;
+    completedCursor: number | null;
+    released: number | null;
+  }[];
 };
 const facts = () => fetch(`${origin}/facts`).then((reply) => reply.json()) as Promise<Facts>;
 async function until<T>(read: () => Promise<T>, ready: (value: T) => boolean, name: string) {
@@ -154,9 +165,30 @@ try {
       ['true', 'true'],
     );
     assert.equal(completed.effects.length, 0);
-    assert.equal(
-      completed.children.filter((c) => c.id === 'browser.close' && c.state === 'succeeded').length,
-      3,
+    // The model can open both tabs first or finish reading A before opening B.
+    // Every selection still needs a matching release and may only rebind an existing page.
+    const leases = completed.children.filter((c) =>
+      ['browser.open', 'browser.close'].includes(c.id),
+    );
+    const opened = leases.filter((c) => c.id === 'browser.open');
+    assert.deepEqual(
+      opened
+        .filter((c) => !c.existing)
+        .map((c) => c.url)
+        .sort(),
+      [origin + '/page', origin + '/park'],
+    );
+    assert.ok(opened.length >= 3);
+    assert.equal(opened.at(-1)?.url, origin + '/page');
+    assert.equal(opened.at(-1)?.existing, 1);
+    assert.equal(new Set(opened.map((c) => c.owner)).size, opened.length);
+    assert.ok(opened.every((c) => c.owner));
+    assert.deepEqual(
+      leases.map((c) => [c.id, c.owner, c.state]),
+      opened.flatMap((c) => [
+        ['browser.open', c.owner, 'succeeded'],
+        ['browser.close', c.owner, 'succeeded'],
+      ]),
     );
     await cards.getByText(/西湖漫步/).waitFor();
     const clicks = completed.children.filter((c) => c.id === 'browser.click');
@@ -173,6 +205,7 @@ try {
       attempts.map((t) => t.state),
       ['succeeded'],
     );
+    assert.equal(attempts[0]?.released, 1);
     await cards.getByText('已完成', { exact: true }).waitFor();
     assert.equal(await cards.count(), 1);
     await page
