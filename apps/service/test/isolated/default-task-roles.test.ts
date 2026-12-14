@@ -101,7 +101,7 @@ test('default general and explore bind only actual parent definitions', async ()
   });
 });
 
-test('default children exclude the exact root clarification tool while retaining qualified parent planning reads', async () => {
+test('default children exclude root clarification and visualization tools while retaining qualified parent planning reads', async () => {
   const configured = createChildConfiguration({
     roles: defaultTaskRoles,
     async resolve(_input, selection) {
@@ -109,11 +109,19 @@ test('default children exclude the exact root clarification tool while retaining
     },
   });
   for (const role of ['general', 'explore']) {
-    const request = input(role, ['ask_user', 'planning.read', 'files.read', 'shell.launch']);
+    const request = input(role, [
+      'ask_user',
+      'visualize',
+      'planning.read',
+      'files.read',
+      'shell.launch',
+    ]);
     const tools = (request.parentRun!.configuration as { tools: { extensionId: string }[] }).tools;
     tools[0]!.extensionId = 'builtin.ask-user';
+    tools[1]!.extensionId = 'builtin.visualize';
     const result = await configured.resolveChildRunConfiguration!(request);
     expect(result.toolIds).not.toContain('ask_user');
+    expect(result.toolIds).not.toContain('visualize');
     expect(result.toolIds).toContain('planning.read');
     expect(result.toolIds).toContain('files.read');
     expect(result.toolIds).toContain('shell.launch');

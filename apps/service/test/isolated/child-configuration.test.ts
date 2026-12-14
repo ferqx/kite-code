@@ -3,7 +3,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { type ContextCompressor, createRuntime, estimateModelContext } from '@kite-ai/agent';
+import {
+  type ContextCompressor,
+  createRuntime,
+  estimateModelContext,
+  type RunConfiguration,
+} from '@kite-ai/agent';
 import type { Extension, OperationRef, Permissions } from '@kite-ai/agent/extensions';
 import type { PermissionPolicyOptions } from '@kite-ai/agent/permissions';
 import { selectProfile } from '@kite-ai/agent/profile';
@@ -108,6 +113,7 @@ function provider() {
 async function fixture(
   options: {
     roles?: ChildRole[];
+    desktopVisuals?: boolean;
     permissions?: Permissions;
     tools?: string[];
     sharedKey?: boolean;
@@ -151,6 +157,7 @@ async function fixture(
     userConfigurationPath: profile.profilePath + '/config.jsonc',
     profile,
     child: roles,
+    desktopVisuals: options.desktopVisuals,
     knownToolIds: ['fixture.delegate', ...(options.extra?.tools?.map((tool) => tool.id) ?? [])],
     permissions,
     permissionPolicy: options.permissionPolicy,
@@ -219,6 +226,25 @@ async function fixture(
       },
     };
   }
+  // A Step can refresh its permissions after the initial Run binding. Keep
+  // the same test-only adapters on both surfaces and delegate real tools.
+  function withFixtureBinding(binding: RunConfiguration): RunConfiguration {
+    const readStep = binding.readStepCapabilities;
+    return {
+      ...binding,
+      permissions: withFixtureCapabilities(binding.permissions!),
+      ...(readStep
+        ? {
+            async readStepCapabilities(input) {
+              const step = await readStep(input);
+              return step.permissions
+                ? { ...step, permissions: withFixtureCapabilities(step.permissions) }
+                : step;
+            },
+          }
+        : {}),
+    };
+  }
   const runtime = createRuntime({
     ...host,
     store,
@@ -228,15 +254,14 @@ async function fixture(
       input: Parameters<NonNullable<typeof host.resolveRunConfiguration>>[0],
     ) => {
       const binding = await host.resolveRunConfiguration!(input);
-      return { ...binding, permissions: withFixtureCapabilities(binding.permissions!) };
+      return withFixtureBinding(binding);
     },
     extensions: [...host.extensions!, delegate, ...(options.extra ? [options.extra] : [])],
     resolveChildRunConfiguration: async (input) => {
       resolutions++;
       const result = await host.resolveChildRunConfiguration!(input);
       return {
-        ...result,
-        permissions: withFixtureCapabilities(result.permissions!),
+        ...withFixtureBinding(result),
         dispose: async () => {
           disposals++;
           await result.dispose?.();
@@ -378,9 +403,11 @@ test('one Model slot uses fresh SDK child binding and Workspace sources; a detac
     expect(f.a.requests.filter((request) => request.model === 'child-old').length).toBeGreaterThan(
       1,
     );
-    expect(
-      JSON.stringify(f.a.requests.filter((request) => request.model === 'child-old')),
-    ).toContain('actual new Workspace instruction');
+    const originalRequests = f.a.requests.filter((request) => request.model === 'child-old');
+    for (const request of originalRequests) {
+      expect(JSON.stringify(request.messages)).toContain('actual old Workspace instruction');
+      expect(JSON.stringify(request.messages)).not.toContain('actual new Workspace instruction');
+    }
     expect(f.b.requests).toHaveLength(0);
     expect(readFileSync(join(f.workspace, 'input.txt'), 'utf8')).toBe('full private input');
     await until(async () => (f.disposals === 1 ? true : undefined));
@@ -394,6 +421,10 @@ test('one Model slot uses fresh SDK child binding and Workspace sources; a detac
     expect((await f.childDone(second.id)).status).toBe('succeeded');
     expect(f.b.requests.every((request) => request.model === 'child-new')).toBe(true);
     expect(f.b.requests.length).toBeGreaterThan(0);
+    for (const request of f.b.requests) {
+      expect(JSON.stringify(request.messages)).toContain('actual new Workspace instruction');
+      expect(JSON.stringify(request.messages)).not.toContain('actual old Workspace instruction');
+    }
     expect(f.resolutions).toBe(2);
     expect(
       JSON.stringify((await f.store.getView(first.childSessionId!)).runs[0]!.configuration),
@@ -411,6 +442,31 @@ test('one Model slot uses fresh SDK child binding and Workspace sources; a detac
     await f.close();
   }
 }, 20000);
+
+test('desktop visualization stays on the parent when delegated roles inherit tools or omit a tool list', async () => {
+  for (const toolPolicy of ['parent', undefined] as const) {
+    const f = await fixture({
+      desktopVisuals: true,
+      roles: [{ id: 'worker', version: '7', modelId: 'child', toolPolicy }],
+    });
+    try {
+      await f.submit();
+      const child = await f.child();
+      expect((await f.childDone(child.id)).status).toBe('succeeded');
+      const names = (model: string) =>
+        f.a.requests
+          .filter((r) => r.model === model)
+          .flatMap((r) =>
+            (r.tools as { function: { name: string } }[]).map((t) => t.function.name),
+          );
+      expect(names('parent')).toContain('visualize');
+      expect(names('child-old')).toContain('read_file');
+      expect(names('child-old')).not.toContain('visualize');
+    } finally {
+      await f.close();
+    }
+  }
+}, 30000);
 
 test('each child Loop budgets its own actual tools and forecasts from unchanged saved model input', async () => {
   const observations: {
@@ -730,7 +786,13 @@ test('trusted role carrier is an independent exact unknown-effect Job: Ask appro
           definitionId: 'agent/worker',
           definitionVersion: '7',
           input: { content: 'actual child input' },
-          policy: { effects: ['unknown'], mode: 'accept_edits' },
+          policy: {
+            kind: 'parent_child_permission_intersection',
+            policies: ['parent', 'child'].map((scope) => ({
+              scope,
+              request: { effects: ['unknown'], mode: 'accept_edits', reason: 'approval_required' },
+            })),
+          },
         });
         expect(f.a.requests.filter((request) => request.model !== 'parent')).toHaveLength(0);
         await f.runtime.answerInteraction({

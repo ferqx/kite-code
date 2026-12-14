@@ -38,6 +38,7 @@ const TOOL_LABELS: Record<string, string> = {
   read_file: '读取文件',
   view_images: '查看图像',
   generate_image: '生成图片',
+  visualize: '可视化设计',
   read_mcp_resource: '读取 MCP 资源',
   read_skill_resource: '读取技能资料',
   request_plan_review: '请求计划审阅',
@@ -568,6 +569,7 @@ export function toolIcon(message: Message) {
   if (isShellMessage(message)) return TerminalIcon;
   switch (message.toolName) {
     case 'generate_image':
+    case 'visualize':
     case 'view_images':
       return Image02Icon;
     case 'read_file':

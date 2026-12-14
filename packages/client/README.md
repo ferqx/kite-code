@@ -4,6 +4,10 @@
 
 修改传输契约从 [Service schema](../../apps/service/src/http/schema/index.ts) 开始，用[生成器](../../scripts/generate-unified-api.ts)同步类型、校验器和 OpenAPI。验证见[浏览器](test/browser.test.ts)与 [SSE](test/sse.test.ts) 回归。
 
+## 设计稿数据
+
+[`@kite-ai/client/visualize`](src/visualize.ts)提供服务与桌面共用的纯数据校验和模板参数。版本包含对象、直接基稿、可选参考稿和所属轮次。读取通过现有扩展查询，预览中的临时调整不进入用户消息。见[服务回归](../../apps/service/test/isolated/visualize.test.ts)。
+
 ## 轨迹读取与离线回放
 
 2026-11-09输出存在性传输／离线补充：`bun test packages/client/test/trajectory-replay.test.ts`整文件8项60断言通过，Client371文件类型检查通过；同源生成一致性检查通过，不代替实际材料或Native过程资格。

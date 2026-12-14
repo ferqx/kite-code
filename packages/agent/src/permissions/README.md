@@ -1,5 +1,7 @@
 # 权限策略与 Shell 授权
 
+[能力映射](capabilities.ts)将 `builtin.visualize` 的 `visualize` 首版限定为会话内部记录写入。它不授予文件写入或网络访问，也不作为通用只读工具下放给子任务。[交互计划中的使用范围](../business/planning/README.md)由原登记身份和本轮约束共同决定。
+
 2026-11-07 先前单次执行确认差量：[确认](../../test/isolated/execution/execution-confirmation.test.ts)、[嵌套委托](../../test/isolated/extensions/nested-actions.test.ts)、[Auto等待](../../test/isolated/execution/auto-policy-waits.test.ts)、[计时](../../test/isolated/execution/authorization-timing.test.ts)及[运行中模式](../../test/isolated/execution/live-permission-mode.test.ts)五个整文件57项／405断言通过。默认 FileRestore 与信息回归25项／316断言通过；最后仅排队 Job 的成功父状态与 ToolContext 祖先事实透传变化，不进入 FileRestore 自身 Action 的证明分支，按差量复用其1项／80断言。证据核三模式 owner 人批、独立策略不支持时零卡、有限步骤及一次消费、跨 scope 拒借、取消、硬拒绝、原 SQL 篡改、真实单槽排队与两层持槽 failfast。不新增表、Store 方法、执行循环或版本。
 
 统一新版授权使用[工具行为注册](../tool-behavior.ts)、[结构化范围合同](../permission-grants.ts)和通用审核回执；当前接纳、消费与撤销合同归[grant owner](../storage/sqlite/permission-grants.README.md)，用户行为归[授权手册](../../../../docs/handbook/features/tools-and-approvals.md)。Shell、Files、Worktree 的领域范围由工具 owner 提供，权限、Interaction 和通用 SQL 不根据工具名计算范围。

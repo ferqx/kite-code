@@ -542,7 +542,11 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     if (method === 'scheduled.toggle' && typeof input.enabled !== 'boolean')
       throw Error('invalid_native_request');
   }
-  if (method === 'extensions.open' || method === 'planning.progress') {
+  if (
+    method === 'extensions.open' ||
+    method === 'planning.progress' ||
+    method === 'visualize.history'
+  ) {
     for (const key of ['viewSelection', 'historyEpoch'])
       if (!Number.isSafeInteger(input[key]) || Number(input[key]) < 0)
         throw Error('invalid_native_request');
@@ -550,6 +554,12 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
   if (
     method === 'planning.progress' &&
     (!resourceId(input.runId) || typeof input.history !== 'boolean')
+  )
+    throw Error('invalid_native_request');
+  if (
+    method === 'visualize.history' &&
+    input.afterKey !== undefined &&
+    (typeof input.afterKey !== 'string' || !/^revision-[a-f0-9]{64}$/.test(input.afterKey))
   )
     throw Error('invalid_native_request');
   if (method === 'extensions.read') {

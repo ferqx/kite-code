@@ -24,6 +24,7 @@ function fixture(
   const frame = { url: rendererUrl },
     contents = { mainFrame: frame },
     copied: string[] = [],
+    images: { width: number; height: number; bgra: Uint8Array }[] = [],
     zooms: boolean[] = [];
   let maximized = false,
     destroyed = false,
@@ -68,6 +69,10 @@ function fixture(
       if (fail) throw Error('unrelated OS details /private/original');
       copied.push(text);
     },
+    writeClipboardImage: async (width, height, bgra) => {
+      if (fail) throw Error('unrelated OS details /private/original');
+      images.push({ width, height, bgra });
+    },
     getAppearance: () => ({ backgroundMaterial }),
   });
   return {
@@ -75,6 +80,7 @@ function fixture(
     frame,
     event,
     copied,
+    images,
     zooms,
     handlers,
     close,
@@ -182,6 +188,48 @@ test('original 1 MiB UTF-8 clipboard boundary and closed payloads reject without
   expect(f.copied).toEqual([atLimit]);
   expect(f.zooms).toEqual([]);
   expect(f.callerOpens).toBe(0);
+});
+
+test('the trusted window can copy only a bounded, complete bitmap without reading a file or session', async () => {
+  const f = fixture();
+  const bitmap = { width: 2, height: 1, bgra: new Uint8Array([3, 2, 1, 255, 6, 5, 4, 255]) };
+  expect(await f.send(nativeClipboardChannel, bitmap)).toEqual({ ok: true, value: null });
+  for (const patch of [
+    { width: 0 },
+    { width: 1.5 },
+    { width: -1 },
+    { height: NaN },
+    { height: Infinity },
+    { width: 8193, bgra: new Uint8Array(8193 * 4) },
+    { height: 8193, bgra: new Uint8Array(8193 * 8) },
+    { width: 4096, height: 2049, bgra: new Uint8Array(4096 * 2049 * 4) },
+    { bgra: [3, 2, 1, 255, 6, 5, 4, 255] },
+    { bgra: new Uint8Array(7) },
+    { bgra: new Uint8Array(9) },
+  ])
+    expect(await f.send(nativeClipboardChannel, { ...bitmap, ...patch })).toEqual({
+      ok: false,
+      code: 'invalid_native_clipboard_image',
+    });
+  for (const patch of [{ text: 'x' }, { path: 'x.png' }, { x: 0, y: 0 }])
+    expect(await f.send(nativeClipboardChannel, { ...bitmap, ...patch })).toEqual({
+      ok: false,
+      code: 'invalid_native_request',
+    });
+  const subframe = { ...f.event, senderFrame: { url: f.frame.url } } as IpcMainInvokeEvent;
+  expect(await f.send(nativeClipboardChannel, bitmap, subframe)).toEqual({
+    ok: false,
+    code: 'native_sender_denied',
+  });
+  f.fail();
+  expect(await f.send(nativeClipboardChannel, bitmap)).toEqual({
+    ok: false,
+    code: 'native_clipboard_failed',
+  });
+  expect(f.images).toEqual([bitmap]);
+  expect(f.copied).toEqual([]);
+  expect(f.callerOpens).toBe(0);
+  f.close();
 });
 
 test('foreign documents, subframes and closed windows cannot act; OS failures return safe failure replies', async () => {

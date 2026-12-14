@@ -28,6 +28,7 @@ export {
   type ModelContextEstimate,
   projectModelContext,
 } from './context-estimate';
+export { readExecutionToolOwner } from './execution/definition-owner';
 export type { WorkspaceSerialLocks } from './execution/resource-port';
 export type { ModelBodyReference } from './model-body';
 export { modelHistory } from './model-context';

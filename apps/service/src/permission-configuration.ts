@@ -69,6 +69,7 @@ type ResolveInput = Parameters<NonNullable<RuntimeOptions['resolveRunConfigurati
 export function directoryIndependentTool(id: string) {
   return [
     'ask_user',
+    'visualize',
     'files.read',
     'files.view_images',
     'web_fetch',
@@ -1054,6 +1055,10 @@ export function createDefaultPermissionConfiguration(options: {
           state,
           identity,
           planFileEdit: await files.isPlanFileEdit(request),
+          interactiveVisual:
+            input.interactivePlan === true &&
+            description?.internalRecordOnly === true &&
+            description.revision === 'builtin.visualize:1:1',
           capability: description,
         });
       },

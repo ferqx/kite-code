@@ -198,6 +198,8 @@ export function builtinCapability(
     ['planning.write', 'planning.review', 'planning.update'].includes(toolId)
   )
     return { effects: ['record_write'], safeRead: false, internalRecordOnly: true };
+  if (extensionId === 'builtin.visualize' && toolId === 'visualize' && definitionVersion === '1')
+    return { effects: ['record_write'], safeRead: false, internalRecordOnly: true };
   if (extensionId === 'builtin.task') return taskToolCapability(toolId);
   if (
     extensionId === imageGenerationExtensionId &&

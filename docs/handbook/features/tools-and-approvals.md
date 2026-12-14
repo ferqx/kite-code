@@ -2,6 +2,10 @@
 
 工具可以读取、执行命令、修改文件或访问外部系统。可发现、可请求、获准执行和执行成功是不同状态。
 
+## 可视化设计
+
+桌面主会话通过 `visualize` [生成和比较交互设计稿](../clients/desktop/README.md#会话中的交互设计稿)。普通模式和计划模式使用同一个视觉工具。设计稿保存在当前会话，生成预览不修改项目文件。修改旧稿时，Kite 从已保存的版本读取参数。预览里的临时调整不会随消息发送。
+
 ## 生成图片
 
 [支持的连接](models-and-configuration.md#生成图片)会在基础工具之外提供 `generate_image`。原权限模式和工作区信任继续生效。手动模式逐次确认发送给提供商的描述，Auto 审核原调用，Full 沿用已有授权范围。拒绝时不会发送生图请求。需要关闭时，可在配置的 `tools` 中设置 `{"id":"image.generate","enabled":false}`，对后续新轮次生效。
@@ -106,6 +110,7 @@ remove 只接受同仓库的 linked worktree，保护主树、当前来源、已
 | 历史图片复看 | `reinspect_images` | 先用 `{list:true}` 列来源，再用该来源的 `locator` 与递增的 `ordinals` 精确复看 |
 | 本地图片 | `view_images` | `paths` 按序指定1至10张本地图片；也兼容单图 `path`，两者互斥 |
 | 生成图片 | `generate_image` | `prompt` 提供完整文字描述，每次交付一张 PNG |
+| 桌面交互设计稿和图表 | `visualize` | `create` 新建对象，`revise` 基于指定稿修改，`compare` 只读比较。工具按需查找基稿与参考稿 |
 | 文件修改 | `write_file`、`edit_file` | `path,content` 写完整文本。`path,old_string,new_string,replace_all?` 做精确替换。覆盖或编辑前读取同一路径，宿主从模型已见的记录选用完整基线 |
 | Git 工作树 | `git_worktree` | `action:list/create/remove/observe/use/exit`；create 不切换，use 明确路径，exit 回原工作区且不删除 |
 | Shell | `exec_command`、`poll_command`、`terminate_session` | 以 `cmd` 启动，耗时任务或持续服务可显式使用 `background:true`，按 `wait_ms` 返回当前输出或原会话状态。使用返回的整数 `session_id` 续读或停止 |

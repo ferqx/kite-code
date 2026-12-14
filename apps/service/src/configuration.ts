@@ -87,6 +87,8 @@ export function createDefaultProcessConfiguration(options: {
   /** Trusted browser assets and host ceiling; JSONC may only select existing Tool IDs. */
   browser?: BrowserConfigurationOptions | false;
   desktopBrowser?: DesktopBrowserEndpoint;
+  /** Paired desktop renderer with a sandboxed visual surface. */
+  desktopVisuals?: boolean;
   knownToolIds?: readonly string[];
   allowedToolCapabilities?: readonly string[];
 }): ProcessHostConfiguration {

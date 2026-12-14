@@ -1,4 +1,5 @@
 import { ClientError } from '@kite-ai/client';
+import { visualHistory, visualOwner } from '@kite-ai/client/visualize';
 import type { StartupWorktreeChanges } from '@kite-ai/service/paired';
 import type { DesktopSnapshot } from '../../src/controller';
 import type { NativeRequest, NativeResult } from '../../src/native-bridge';
@@ -6,6 +7,7 @@ import { nativePlanProgress } from '../../src/native-plan-progress-bridge';
 import { nativeReadDeadline } from '../../src/native-read-deadline';
 import { sessionSidebarTerminalTurn } from '../../src/native-session-sidebar-bridge';
 import { activeContextModel } from '../../src/tool-messages-bridge';
+import { visualHistoryPage } from '../../src/visualize/bridge';
 import type { NativeWorkspaceChangeRoot } from '../../src/workspace-changes-bridge';
 import type { StoredPendingAttachment } from '../pending-attachments';
 import { invokeNativeTrace } from '../trace-extensions';
@@ -739,6 +741,25 @@ export async function invoke(
     case 'extensions.open':
       result = await this.extensions.open(request);
       break;
+    case 'visualize.history': {
+      const scope = this.messagePreviewScope(generation, request);
+      const subjectId = this.client.serverInfo?.subjectId;
+      const views = await this.client.queryExtension(
+        scope.sessionId,
+        visualOwner,
+        visualHistory,
+        request.afterKey ? { afterKey: request.afterKey } : {},
+      );
+      const current = this.messagePreviewScope(generation, request);
+      if (
+        current.storeId !== scope.storeId ||
+        current.sessionId !== scope.sessionId ||
+        this.client.serverInfo?.subjectId !== subjectId
+      )
+        throw new ClientError('native_selection_changed');
+      result = visualHistoryPage(views, scope);
+      break;
+    }
     case 'planning.progress': {
       const scope = this.messagePreviewScope(generation, request);
       const subjectId = this.client.serverInfo?.subjectId;

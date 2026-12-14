@@ -6,7 +6,7 @@ import type { NativeBridge, NativeResult, NativeSelection } from './native-bridg
 import { compressionFailureReason } from './native-compression-status';
 import { nativeImageFailure } from './native-image-failure';
 import { modelReconnectInProgress, nativeModelConnections } from './native-model-connections';
-import { desktopMessages, nativeReasoningSource } from './native-presentation';
+import { desktopMessages, desktopUserText, nativeReasoningSource } from './native-presentation';
 import { nativeReadDeadline } from './native-read-deadline';
 import {
   desktopToolMessage,
@@ -57,7 +57,7 @@ export function nativePendingInputMessage(
       ? { inputKind: 'input.steer' as const }
       : {}),
     role: 'user',
-    text: input.text,
+    text: desktopUserText(input.text),
     settled: phase === 'accepted',
     copyText: null,
     delivery: phase === 'accepted' ? undefined : phase,

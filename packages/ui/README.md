@@ -2,6 +2,7 @@
 
 | 界面 | 入口与验证 |
 | --- | --- |
+| 交互设计稿 | [查看器](src/desktop/visualize/viewer.tsx)保留每条回复的选稿、分栏和试用状态。[预览布局](src/desktop/styles/visualize.css)按会话可用宽度居中外扩，画布包含工具栏与独立滚动的透明预览。[导出菜单](src/desktop/visualize/export-menu.tsx)使用公共下拉菜单，复制时按选中的一侧[生成位图](src/desktop/visualize/bitmap.ts)，仅将像素和尺寸交给宿主。预览不修改输入框草稿，会话重新挂入时在绘制前恢复预览文档。[受限预览](src/desktop/visualize/frame.tsx)的[画布](src/desktop/visualize/frame-style.ts)跟随客户端主题和滚动条，[工具行](src/desktop/ToolActivity.tsx)只展示调用名称和状态，单稿渲染失败仍保留该行。[参数控件](src/desktop/visualize/controls.tsx)所在的[浮层](src/desktop/visualize/inspector-popup.tsx)在会话内独立拖动、贴边，放大时使用当前画布的边界。[离线导出](src/desktop/visualize/export.ts)仅使用已验证的数据。[桌面回归](../../apps/desktop/test/isolated/visualize-browser.test.ts) |
 | 共享会话页 | [SessionPage](src/desktop/SessionPage.tsx)装配[布局](src/desktop/session-page/use-session-layout.tsx)、停靠行为和[页面](src/desktop/session-page/use-session-page.tsx) |
 | 消息与工具 | [Conversation](src/desktop/Conversation.tsx)管理[状态](src/desktop/conversation/use-conversation-state.tsx)、[阅读位置](src/desktop/conversation/use-conversation-viewport.tsx)和[消息投影](src/desktop/conversation/use-conversation-projection.tsx)。见[轮次回归](test/desktop-reasoning-turns.test.tsx) |
 | 样式 | [样式入口](src/desktop/style.css)按层叠顺序引入专题文件。[样式测试](test/desktop-styles.fixture.ts)从同一入口读取 |

@@ -6,6 +6,7 @@
 
 | 场景 | 入口与职责 | 回归 |
 | --- | --- | --- |
+| [交互设计稿](docs/conversation.md#交互设计稿) | [会话读取](src/visualize/session.tsx)将当前选择下的版本挂在各自的回复下，[主进程](electron/caller/request.ts)核验读取前后身份 | [预览、对比、草稿隔离和导出](test/isolated/visualize-browser.test.ts)与[复制图片](test/native-window-ipc.test.ts) |
 | 启动、重连、切换会话 | [窗口装配](src/native.tsx)保持 Hook 顺序。[页面状态](src/desktop/use-desktop-state.tsx)持有实例，[会话选择](src/desktop/use-session-selection.tsx)按代次接收快照 | [切换与草稿](test/isolated/native-session-shell-dom.test.tsx) |
 | 首次发送与后续输入 | [首发](src/desktop/use-first-submission.tsx)保留原命令身份。[输入](src/desktop/use-conversation-input.tsx)核对待处理消息与交互 | [新对话](test/isolated/native-new-conversation-dom.test.tsx) |
 | 阅读历史与工具回执 | [消息投影](src/desktop/use-transcript.tsx)、[展示](src/desktop/use-message-presentation.tsx)和[会话页面](src/desktop/render-session-page.tsx)交给[共享 UI](../../packages/ui/README.md) | [消息接管](test/isolated/native-transcript-dom.test.tsx) |

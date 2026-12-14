@@ -98,6 +98,7 @@ export function registerMarketplaceTests() {
       rollbackVersion: '0.1.0',
     };
     let installed = current;
+    let updatedReady = false;
     const list = () => ({
       kind: 'settings.plugins.list' as const,
       plugins: [installed],
@@ -128,16 +129,22 @@ export function registerMarketplaceTests() {
         expect(send.filter((req) => req.method === 'settings.plugins.mcp.submit')).toHaveLength(0);
         await press(button('确认更新', panel()));
         expect(panel().textContent).toContain('v0.10.0');
-        expect(button('恢复上一版本', panel())).toBeDefined();
-        expect(send.filter((req) => req.method === 'settings.plugins.mcp.submit')).toHaveLength(1);
-        expect(button('重新连接 GitHub', panel())).toBeDefined();
-        expect(panel().querySelector('[role="alert"]')).not.toBeNull();
-        await press(button('恢复上一版本', panel()));
+        // The paired service owns the connection. A pending readiness read
+        // is not a failed Session command and must not initiate another one.
+        expect(button('恢复上一版本', panel())).toBeUndefined();
+        expect(button('重新连接 GitHub', panel())).toBeUndefined();
+        expect(panel().textContent).toContain('已保存令牌');
+        updatedReady = true;
+        await press(button('刷新连接状态', panel()));
+        expect(panel().textContent).toContain('已连接 GitHub');
+        expect(send.filter((req) => req.method === 'settings.plugins.mcp.submit')).toHaveLength(0);
+        await pluginActions(doc, '回退版本');
         expect(doc.activeElement).toBe(button('取消', panel()));
         expect(panel().textContent).toContain('所有工作区将从 0.10.0 回退到 0.1.0');
         expect(panel().textContent).not.toContain('插件已更新。');
         expect(send.some((req) => req.method === 'settings.plugins.rollback')).toBe(false);
         await press(button('恢复上一版本', panel()));
+        expect(send.filter((req) => req.method === 'settings.plugins.rollback')).toHaveLength(1);
         expect(panel().textContent).toContain(versions);
         expect(panel().textContent).toContain('已恢复上一版本。');
       },
@@ -158,20 +165,10 @@ export function registerMarketplaceTests() {
           return {
             ...mcpFacts,
             canConnect: true,
-            ready: installed.revision === updated.revision ? false : undefined,
+            ready: installed.revision === updated.revision ? updatedReady : undefined,
             admitted: true,
             reason: undefined,
             credentialPresent: true,
-          };
-        if (req.method === 'settings.plugins.mcp.submit')
-          return {
-            kind: 'settings.plugins.mcp.submission',
-            submission: {
-              commandId: 'new-connection',
-              operation: 'connect',
-              phase: 'failed',
-              error: 'mcp_connection_failed',
-            },
           };
         if (req.method === 'settings.plugins.checkUpdate')
           return {

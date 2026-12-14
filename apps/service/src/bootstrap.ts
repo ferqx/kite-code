@@ -84,6 +84,7 @@ export interface ProcessHostConfiguration {
   /** Trusted same-Session input metadata only; absent from startup JSON and Model configuration. */
   sessionInputMetadata?: RuntimeOptions['sessionInputMetadata'];
   extensions?: RuntimeOptions['extensions'];
+  queryExtensions?: RuntimeOptions['queryExtensions'];
   sources?: RuntimeOptions['sources'];
   /** Trusted preparation for the host's own Shell output staging. */
   outputCollections?: RuntimeOptions['outputCollections'];

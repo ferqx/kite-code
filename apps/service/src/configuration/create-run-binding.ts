@@ -36,6 +36,7 @@ import { KnowledgeReadCleanupError, skillKnowledgeSourceId } from '@kite-ai/agen
 import type { RunRecord } from '@kite-ai/agent/storage';
 import { WebFetchError } from '@kite-ai/agent/web-fetch';
 import type { ReasoningEffort } from '@kite-ai/ai/sdk';
+import { visualOwner, visualTool } from '@kite-ai/client/visualize';
 import { PluginSkillSnapshotUnavailable } from '../agent-plugin-store';
 import { createWorkspaceAssembly, legacySkillResourceToolId } from '../assembly';
 import type { SkillSelection } from '../child-configuration';
@@ -603,7 +604,23 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         : keepFrozenSkillInstall || canStartSkillInstallation
           ? builtinSkillInstallToolId
           : undefined;
+      // Keep the original tool set on resume. Delegated work and maintenance have no visual surface.
+      const visualExtension =
+        !session.parentSessionId &&
+        // A new child is bound against its parent's Session, even if a
+        // custom role omitted toolIds. Only child bindings carry parentTools.
+        !selection?.parentTools &&
+        !selection?.readOnlyTask &&
+        !selection?.modelOnly &&
+        !selection?.toolIds &&
+        !command.kind.startsWith('context.') &&
+        !recovery?.pendingWebApprovalTools &&
+        !effective.tools?.some((tool) => tool.id === visualTool && tool.enabled === false) &&
+        (!existingRunIdentity || hasFrozenTool(visualTool, visualOwner))
+          ? processBindings.visuals
+          : undefined;
       const currentTool = (id: string) =>
+        id !== visualTool &&
         (id !== legacySkillResourceToolId || keepLegacySkillResource) &&
         ((id !== conversationSkillToolId && id !== builtinSkillInstallToolId) ||
           id === skillToolId) &&
@@ -639,6 +656,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         .map((tool) => tool.id);
       if (searchBinding.extension) toolIds.push('web.search');
       if (imageExtension) toolIds.push(imageGenerationToolId);
+      if (visualExtension) toolIds.push(visualTool);
       if (selection?.toolIds) {
         const parentTools = selection.parentTools ?? [];
         assertSelectedToolVersions(selection.toolIds, effective.tools, [parentTools]);
@@ -929,6 +947,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         shellTools.values(),
         webTools.values(),
         imageExtension?.tools ?? [],
+        visualExtension?.tools ?? [],
         browserTools.values(),
         mcp.tools.values(),
       ]);
@@ -991,6 +1010,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             browser.extension,
             ...(searchBinding.extension ? [searchBinding.extension] : []),
             ...(imageExtension ? [imageExtension] : []),
+            ...(visualExtension ? [visualExtension] : []),
           ],
           toolIds,
           toolConfigurations: effective.tools,
@@ -1057,6 +1077,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         assembly.extensions.push(...shell.extensions);
         if (searchBinding.extension) assembly.extensions.push(searchBinding.extension);
         if (imageExtension) assembly.extensions.push(imageExtension);
+        if (visualExtension) assembly.extensions.push(visualExtension);
         if (toolIds.some((id) => webTools.has(id))) {
           if (!options.webFetch) {
             const { unavailableReason, ...transport } = await resolveWebTransport(user.webFetch);
@@ -1364,6 +1385,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               nextAssembly.extensions.push(...nextShell.extensions);
               if (searchBinding.extension) nextAssembly.extensions.push(searchBinding.extension);
               if (imageExtension) nextAssembly.extensions.push(imageExtension);
+              if (visualExtension) nextAssembly.extensions.push(visualExtension);
               if (webBinding) nextAssembly.extensions.push(webBinding.extension);
               const extensions = [...builtinExtensions, ...nextAssembly.extensions];
               const permissions = permissionConfiguration.forRun({

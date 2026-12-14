@@ -758,35 +758,43 @@ for (const outcome of ['reject', 'hold'] as const)
     }
   }, 15000);
 
-test('Auto MCP reviews the original conversation with archived model sources', async () => {
-  const f = await fixture(false, true, 'local', true, 'approve_once', 'timeout', false, 180);
-  try {
-    await f.run();
-    await f.runtime.waitForCommand('connect-a', { timeoutMs: 8000 });
-    const executions = await f.store.listExecutions('a');
-    const target = executions.find((e) => e.definitionId.startsWith('mcp.local.'));
-    expect(target).toBeDefined();
-    const source = executions.find(
-      (e) => e.id === (target!.decisionSource as { modelExecutionId: string }).modelExecutionId,
-    );
-    expect(source?.decisionSource).toHaveProperty('sourceBody');
-    const { request } = await f.runtime.readModelInput({
-      expectedStoreId: f.expectedStoreId,
-      subjectId: 'user',
-      sessionId: 'a',
-      executionId: source!.id,
-    });
-    const ids = request.messages.flatMap((message) => message.sourceIds ?? []);
-    expect(ids.length).toBeGreaterThan(0);
-    expect(source?.decisionSource).toMatchObject({ sourceIds: ids });
-    expect(target?.status).toBe('succeeded');
-    const review = f.reviews.find((row) => JSON.stringify(row).includes('"name":"effect"'));
-    expect(String(review?.markdown)).toContain('新任务：connect-a');
-    expect(f.calls).toBe(1);
-  } finally {
-    await f.close();
-  }
-}, 15000);
+// Keep all 180 extra definitions so the source body is actually archived.
+// On Windows the full catalogue takes longer to validate than a small fixture.
+const archiveWaitMs = process.platform === 'win32' ? 65000 : 8000;
+const archiveTestMs = archiveWaitMs + 7000;
+test(
+  'Auto MCP reviews the original conversation with archived model sources',
+  async () => {
+    const f = await fixture(false, true, 'local', true, 'approve_once', 'timeout', false, 180);
+    try {
+      await f.run();
+      await f.runtime.waitForCommand('connect-a', { timeoutMs: archiveWaitMs });
+      const executions = await f.store.listExecutions('a');
+      const target = executions.find((e) => e.definitionId.startsWith('mcp.local.'));
+      expect(target).toBeDefined();
+      const source = executions.find(
+        (e) => e.id === (target!.decisionSource as { modelExecutionId: string }).modelExecutionId,
+      );
+      expect(source?.decisionSource).toHaveProperty('sourceBody');
+      const { request } = await f.runtime.readModelInput({
+        expectedStoreId: f.expectedStoreId,
+        subjectId: 'user',
+        sessionId: 'a',
+        executionId: source!.id,
+      });
+      const ids = request.messages.flatMap((message) => message.sourceIds ?? []);
+      expect(ids.length).toBeGreaterThan(0);
+      expect(source?.decisionSource).toMatchObject({ sourceIds: ids });
+      expect(target?.status).toBe('succeeded');
+      const review = f.reviews.find((row) => JSON.stringify(row).includes('"name":"effect"'));
+      expect(String(review?.markdown)).toContain('新任务：connect-a');
+      expect(f.calls).toBe(1);
+    } finally {
+      await f.close();
+    }
+  },
+  archiveTestMs,
+);
 
 test('Auto shows a selected MCP result reference on the next call without copying the remote body', async () => {
   const f = await fixture(false, true, 'local', true, 'approve_once', 'timeout', false, 0, true);

@@ -182,6 +182,22 @@ export function createPlanExtension(
               }
               const boundary = context.boundary;
               let exemptFromProgressCheck = false;
+              // A paired desktop preview is part of the interactive conversation.
+              // Only the original, sealed owner may publish a session-local revision.
+              if (
+                phase === 'dispatch' &&
+                obligation.interactivePlan === true &&
+                !inheritedPlanContinuation &&
+                boundary.kind === 'tool' &&
+                boundary.definitionId === 'visualize' &&
+                boundary.definitionVersion === '1' &&
+                boundary.executionId &&
+                (await read.getExecution(boundary.executionId))?.extensionId === 'builtin.visualize'
+              ) {
+                outcome = 'satisfied';
+                reason = 'planning_conversation_visual';
+                exemptFromProgressCheck = true;
+              }
               if (
                 phase === 'dispatch' &&
                 !inheritedPlanContinuation &&

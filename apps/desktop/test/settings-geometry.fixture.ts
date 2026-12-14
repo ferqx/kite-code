@@ -127,10 +127,16 @@ export async function verifySettingsGeometry(browser: Browser, url: string, arti
         await page.getByRole('textbox', { name: '提供商名称', exact: true }).dblclick();
         const focused = await read();
         assert.equal(focused.rail.scrollTop, 0, 'focus cannot scroll the outer rail');
+        await page.getByRole('button', { name: '添加模型', exact: true }).click();
         await page.getByRole('textbox', { name: '模型名称', exact: true }).click();
+        // At wider sizes the textbox itself fits. Scroll through the remaining
+        // help text before checking which of the nested panes actually moved.
+        await page.mouse.wheel(0, 160);
+        await page.waitForFunction(() => window.settingsGeometry.read().body!.scrollTop > 0);
         const scrolled = await read();
         assert(scrolled.body!.scrollTop > 0, 'long forms scroll inside the body');
         assert.equal(scrolled.footer!.y, opened.footer!.y, 'footer stays visible while reading');
+        await page.getByRole('button', { name: '取消添加模型', exact: true }).click();
         const providerName = page.getByRole('textbox', { name: '提供商名称', exact: true });
         await providerName.fill('保留提供商草稿');
         const providerNode = await providerName.elementHandle();

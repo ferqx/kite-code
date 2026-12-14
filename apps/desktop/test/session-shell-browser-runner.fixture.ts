@@ -5,6 +5,7 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { chromium } from 'playwright';
 import { build } from 'vite';
+import { desktopContentSecurityPolicy } from '../electron/development';
 import type { NativeState } from '../src/native-bridge';
 import type {} from './session-shell-browser.fixture';
 import {
@@ -27,6 +28,7 @@ import {
   verifySessionRowActions,
   verifySidebarActions,
 } from './sidebar-actions-browser.fixture';
+import { verifyVisualize } from './visualize-browser.fixture';
 
 // Explicit standalone fixture; it never loads Service, user data or the production diagnostics.
 const directory = import.meta.dir;
@@ -38,9 +40,11 @@ const sessionActionsOnly = process.argv.includes('--session-actions');
 const windowHeaderOnly = process.argv.includes('--window-header');
 const shellDetailsOnly = process.argv.includes('--shell-details');
 const permissionSwitchOnly = process.argv.includes('--permission-switch');
+const visualizeOnly = process.argv.includes('--visualize');
 const pageNavigationOnly = windowHeaderOnly || process.argv.includes('--page-navigation');
 const scheduledLayoutOnly = process.argv.includes('--scheduled-layout');
 const externalValidator =
+  visualizeOnly ||
   sessionActionsOnly ||
   pageNavigationOnly ||
   scheduledLayoutOnly ||
@@ -94,7 +98,14 @@ const server = Bun.serve({
     if (pathname === '/')
       return new Response(
         '<!doctype html><html><head><link rel="stylesheet" href="/fixture.css"></head><body style="margin:0"><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>',
-        { headers: { 'content-type': 'text/html' } },
+        {
+          headers: {
+            'content-type': 'text/html',
+            ...(visualizeOnly
+              ? { 'content-security-policy': desktopContentSecurityPolicy(null, true) }
+              : {}),
+          },
+        },
       );
     const file = path.resolve(output, `.${pathname}`);
     if (!file.startsWith(output + path.sep)) return new Response(null, { status: 404 });
@@ -196,6 +207,7 @@ try {
   const auditOnly = process.argv.includes('--session-audit');
   const sidebarOnly = process.argv.includes('--sidebar-actions');
   const focused =
+    visualizeOnly ||
     worktreeOnly ||
     navigationOnly ||
     modelsOnly ||
@@ -209,6 +221,7 @@ try {
     scheduledLayoutOnly ||
     sessionActionsOnly ||
     shellDetailsOnly;
+  if (visualizeOnly) report.cases.push(await verifyVisualize(browser, server.url, artifact));
   if (shellDetailsOnly) {
     const page = await browser.newPage({
       viewport: { width: 1680, height: 980 },
@@ -1491,32 +1504,34 @@ try {
     JSON.stringify({
       browser: report.browser,
       themes: 2,
-      ...(shellDetailsOnly
-        ? { shellDetailCases: report.cases.length }
-        : pageNavigationOnly || scheduledLayoutOnly
-          ? {
-              [scheduledLayoutOnly ? 'scheduledLayoutCases' : 'pageNavigationCases']:
-                report.cases.length,
-            }
-          : sessionActionsOnly
-            ? { sessionActionCases: report.cases.length }
-            : sidebarOnly
-              ? { sidebarActionCases: report.cases.length }
-              : layoutOnly
-                ? { composerLayoutCases: report.cases.length }
-                : pluginSettingsOnly
-                  ? { pluginSettingsCases: report.cases.length }
-                  : menuOnly
-                    ? { permissionMenuCases: report.cases.length }
-                    : auditOnly
-                      ? { sessionAuditCases: report.cases.length }
-                      : composerOnly
-                        ? { composerHandoffCases: report.cases.length }
-                        : modelsOnly
-                          ? { modelNavigationCases: report.cases.length }
-                          : focused
-                            ? { worktreeCases: report.cases.length }
-                            : { switches: 200, heldFrames: 192 }),
+      ...(visualizeOnly
+        ? { visualizeCases: report.cases.length }
+        : shellDetailsOnly
+          ? { shellDetailCases: report.cases.length }
+          : pageNavigationOnly || scheduledLayoutOnly
+            ? {
+                [scheduledLayoutOnly ? 'scheduledLayoutCases' : 'pageNavigationCases']:
+                  report.cases.length,
+              }
+            : sessionActionsOnly
+              ? { sessionActionCases: report.cases.length }
+              : sidebarOnly
+                ? { sidebarActionCases: report.cases.length }
+                : layoutOnly
+                  ? { composerLayoutCases: report.cases.length }
+                  : pluginSettingsOnly
+                    ? { pluginSettingsCases: report.cases.length }
+                    : menuOnly
+                      ? { permissionMenuCases: report.cases.length }
+                      : auditOnly
+                        ? { sessionAuditCases: report.cases.length }
+                        : composerOnly
+                          ? { composerHandoffCases: report.cases.length }
+                          : modelsOnly
+                            ? { modelNavigationCases: report.cases.length }
+                            : focused
+                              ? { worktreeCases: report.cases.length }
+                              : { switches: 200, heldFrames: 192 }),
       artifact,
     }),
   );

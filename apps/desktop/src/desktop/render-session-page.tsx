@@ -25,6 +25,7 @@ import { isProjectlessWorkspace } from '../native-projectless';
 import { renderNativeReasoning } from '../native-reasoning';
 import { NativeTurnDiff, TurnDiffSource } from '../native-turn-diff';
 import { NativeWebSearchActivity } from '../native-web-search-evidence';
+import { VisualSession } from '../visualize/session';
 import type { createPageOptions } from './create-page-options';
 import { sessionPanelProps } from './session-panel-props';
 import { imageScope, NativePlanReviewMessage, pendingModelDisplay } from './shared';
@@ -1776,7 +1777,19 @@ export function renderSessionPage(
             : undefined
         }
       >
-        <EditBlockReason.Provider value={editBlockReason}>{sessionPage}</EditBlockReason.Provider>
+        <EditBlockReason.Provider value={editBlockReason}>
+          <VisualSession
+            bridge={bridge}
+            selection={displayedSelection ? state?.selection : undefined}
+            restoring={restoreInteractiveConversation ? pendingReading : undefined}
+            generation={state?.generation ?? generation.current}
+            historyEpoch={state?.historyEpoch ?? 0}
+            facts={toolMessages.entries}
+            messages={messagesById}
+          >
+            {sessionPage}
+          </VisualSession>
+        </EditBlockReason.Provider>
       </TurnDiffSource>
     ),
   };

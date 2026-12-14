@@ -328,6 +328,8 @@ export interface ForkSourceProjection {
 }
 export interface ReadContext {
   readonly sessionId: string;
+  /** Current caller identity for the built-in visual history reader. Never a source selector. */
+  readonly visualHistoryScope?: Readonly<{ storeId: string; subjectId: string }>;
   openForkSourceProjection?(localKey: string): Promise<ForkSourceProjection>;
   readExecutionGroupSafety?(): Promise<import('../storage/types').ExecutionGroupSafety>;
   /** Registers a current dispatch predicate only in an actual Host preparation boundary. */

@@ -152,6 +152,20 @@ Fork HTTP 接口接受消息边界的可选 `before: true`，将排除该消息�
 公开后台目录查询可显式带 `includeSourceTool:true`；HTTP 仅将严格的 true／false 字符串转为布尔值，其他值及重复参数仍拒绝。默认／false 保留原响应结构；true 可返回可选 `sourceTool:{id,definitionId,definitionVersion,background?,continued?,agentTarget?}`，字段来源和作用域归[Store owner](../../packages/agent/src/storage/README.md#跨会话原-job-目录)。同一[生成 schema](src/http/schema/index.ts)同步 OpenAPI、Client 类型与闭合 validator；可选 `agentTarget` 传递原创建命令的稳定协作者目标。来源不含工具正文，不增加路由、执行权限或恢复资格。Cookie Browser Gateway 接受同一 `includeSourceTool` 参数并沿用严格布尔解析、重复参数与自报 Store／主体拒绝；[实际 Gateway 回归](test/isolated/development-web.test.ts)核省略／false 的原响应、true 的真实父 Tool 投影及只读零执行。
 
 
+## 会话交互设计稿
+
+[配套服务](src/process-service.ts)只为桌面启用视觉能力。[单轮装配](src/configuration/create-run-binding.ts)给普通和交互计划根会话提供同一个 `visualize`，上下文维护和只读委托不新增此工具。[子任务装配](src/child-configuration.ts)从继承清单排除该内置工具。即使自定义角色省略工具列表，也根据委派身份限制它。恢复和运行中重绑先核原清单。历史由[进程级只读查询](src/configuration/create-configuration.ts)提供，查询注册不向新旧 Run 注入能力。
+
+[视觉工具](src/visualize/index.ts)按 Run 唯一键创建一条扩展记录。同一次模型回复并列请求多个 `visualize` 时，只处理原始调用顺序中的第一个。后续回复按已确认的工具结果检查比较、歧义和重试限制。发布的受管 JSON 只用于还原设计稿，原工具结果保留材料身份和摘要。读取以会话可见轮次、实际工具所有者、派发与成功状态、作用域、大小和摘要为准。取消、失败、未完成和被编辑切点排除的轮次不产生可用版本。桌面查询每页最多 64 条，重新选会话不会重新调用模型。
+
+[分支读取](src/visualize/fork.ts)从当前请求绑定的主体、Store 与分支可见消息出发，按原会话和原轮次配对工具回执与已完成的最终回复。只核对符合切点的原始派发、工具所有者与不可变材料，不遍历来源会话的版本列表，也不从工具文本构建设计。继承稿和本地稿共用分页游标。新稿仍写在当前分支，分支无需重新创建。材料校验失败时查询仍可返回其他完整稿件。模型查找前使用已验证的原调用排除无关模板和可确定不匹配的名称。目标或参考稿的材料无法核实时拒绝出稿。
+
+[来源解析](src/visualize/resolve.ts)在一次工具调用内按模板、名称、稿号及属性筛选。基稿决定对象和未变参数，参考稿只贡献明确指定的同名字段。版本沿同一对象递增，从任意稿分支都不覆盖旧稿。修改和比较均由工具参数明确指定基稿，服务不从用户消息中解析旧版引用行。多份匹配时停下澄清，未命中时只允许保留原目标并减少筛选。比较只读。模型历史使用精简回执，版本索引、受管引用、HTML 和截图均不作为提示词或附件回放。
+
+[集成回归](test/isolated/visualize.test.ts)经过本机模型接口、实际 Runtime、SQLite、受管材料和 HTTP 查询，验证两次压缩、指定切点、多层 Fork、跨页回执、主体隔离、计划模式、同批调用和重试。[委派回归](test/isolated/child-configuration.test.ts)检查根会话和子会话实际发送的工具清单。分支用例同时核对旧消息中的调整值不会覆盖指定基稿的参数。[桌面入口与交互验证](../desktop/docs/conversation.md#交互设计稿)负责显示和导出。
+
+2026-12-14 移除设计稿引用功能前，在 Windows x64、Bun 1.4.4 的隔离服务会话中，使用 Codex 的 `gpt-6-luna` 交替制作输入框与侧边栏。两次显式压缩后，输入框第 2 稿保留了独立的基稿和侧边栏参考稿，侧边栏第 2 稿延续原项目分组。引用输入框第 1 稿并保留手调内边距后生成第 3 稿。最终一次完整复测的 6 次调用均成功，比较返回模型位置和内边距两项差异，版本数仍为 5。受控损坏测试核对了其他完好稿件仍可读，续改损坏稿被拒绝，原件恢复后可再次读取。
+
 ## 图片生成
 
 2026-12-13，Windows x64、Bun 1.4.4，基于 `9abbe749d` 的本次工作树运行 `bun test apps/service/test/isolated/image-generation.test.ts`，24 项通过，覆盖两种提供商等待期间的会话状态、目录超时、候选禁用和错误分类。使用本地 HTTP 和合成登录，无真实生图费用。[账户轮换](test/isolated/codex-auth.test.ts)与[连接回归](test/isolated/codex-connection.test.ts)核对原账户、传输限制和工具审核，27 项通过，3 项平台条件不适用。原 Codex 写入审核夹具发送了公开参数中已移除的 `base`，在审批前即收到 `invalid_tool_arguments`，已改用现行 `path` 和 `content` 并精确断言审核输入。另用[轮内引导](test/isolated/run-model-selection.test.ts)核对切换至普通 compatible 后撤下生图能力。

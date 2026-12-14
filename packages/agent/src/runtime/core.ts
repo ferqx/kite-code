@@ -420,10 +420,18 @@ export class AgentRuntime {
         };
       },
     });
+    const queryExtensions = (options.queryExtensions ?? []).map(
+      ({ id, version, apiMajor, queries }) => {
+        if (apiMajor !== 1 || !queries?.length || extensions.has(id))
+          throw new AgentError('extension_definition_conflict');
+        extensions.add(id);
+        return sealExtension({ id, version, apiMajor, queries });
+      },
+    );
     this.extensionHost = new ExtensionHost({
       store: options.store,
       execution: this.execution,
-      extensions: this.extensions,
+      extensions: [...this.extensions, ...queryExtensions],
       tools: this.tools,
       sources: sealSources(options.sources),
       artifacts: options.artifacts,

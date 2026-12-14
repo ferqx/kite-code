@@ -180,7 +180,8 @@ export function registerNativeWindowIpc(options: {
   ipcMain: IpcMain;
   window: () => BrowserWindow | undefined;
   rendererUrl: string;
-  writeClipboardText: (text: string) => void;
+  writeClipboardText: (text: string) => void | Promise<void>;
+  writeClipboardImage: (width: number, height: number, bgra: Uint8Array) => void | Promise<void>;
   getAppearance: () => NativeWindowAppearance;
 }) {
   options.ipcMain.handle(
@@ -199,23 +200,47 @@ export function registerNativeWindowIpc(options: {
       }
     },
   );
-  options.ipcMain.handle(nativeClipboardChannel, (event, payload: unknown): NativeReply => {
-    try {
-      assertNativeSender(event, options.window(), options.rendererUrl);
-      const input = record(payload);
-      exact(input, ['text']);
-      if (typeof input.text !== 'string' || Buffer.byteLength(input.text, 'utf8') > 1048576)
-        throw Error('invalid_native_clipboard_text');
-      options.writeClipboardText(input.text);
-      return { ok: true, value: null };
-    } catch (error) {
-      const code = error instanceof Error ? error.message : '';
-      return {
-        ok: false,
-        code: /^[a-z][a-z0-9_]{0,80}$/.test(code) ? code : 'native_clipboard_failed',
-      };
-    }
-  });
+  options.ipcMain.handle(
+    nativeClipboardChannel,
+    async (event, payload: unknown): Promise<NativeReply> => {
+      try {
+        assertNativeSender(event, options.window(), options.rendererUrl);
+        const input = record(payload);
+        if (Object.hasOwn(input, 'bgra')) {
+          // A bounded bitmap only. Never accept a path, document or screen rectangle.
+          exact(input, ['width', 'height', 'bgra']);
+          const { width, height, bgra } = input;
+          if (
+            typeof width !== 'number' ||
+            !Number.isInteger(width) ||
+            width < 1 ||
+            width > 8192 ||
+            typeof height !== 'number' ||
+            !Number.isInteger(height) ||
+            height < 1 ||
+            height > 8192 ||
+            width * height > 8 * 1024 * 1024 ||
+            !(bgra instanceof Uint8Array) ||
+            bgra.byteLength !== width * height * 4
+          )
+            throw Error('invalid_native_clipboard_image');
+          await options.writeClipboardImage(width, height, bgra);
+          return { ok: true, value: null };
+        }
+        exact(input, ['text']);
+        if (typeof input.text !== 'string' || Buffer.byteLength(input.text, 'utf8') > 1048576)
+          throw Error('invalid_native_clipboard_text');
+        await options.writeClipboardText(input.text);
+        return { ok: true, value: null };
+      } catch (error) {
+        const code = error instanceof Error ? error.message : '';
+        return {
+          ok: false,
+          code: /^[a-z][a-z0-9_]{0,80}$/.test(code) ? code : 'native_clipboard_failed',
+        };
+      }
+    },
+  );
   options.ipcMain.handle(nativeWindowMaximizeChannel, (event, payload: unknown): NativeReply => {
     try {
       const window = options.window();
