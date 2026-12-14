@@ -1184,26 +1184,33 @@ export function useConversationProjection(
           );
         };
         const renderBlock = (block: Block, index: number) => {
-          if (!Array.isArray(block))
-            return block.card ? (
+          if (!Array.isArray(block)) {
+            const { card } = block;
+            if (!card) return null;
+            // A terminal turn can arrive one read before the last browser
+            // receipt. Do not treat an intermediate observation as cleanup.
+            const awaitingReceipt =
+              completed &&
+              !card.ended &&
+              pendingTraceToolTurns?.has(entry.turnId!) &&
+              card.steps.at(-1)?.browserTask?.phase === 'active';
+            const outcome =
+              terminalStatus ??
+              (cancelled ? 'cancelled' : failed ? 'failed' : completed ? 'completed' : undefined);
+            return (
               <BrowserTaskCard
-                key={block.card.key}
-                turnId={block.card.key}
-                messages={block.card.steps}
+                key={card.key}
+                turnId={card.key}
+                messages={card.steps}
                 cancelling={activity?.status === 'cancelling'}
-                ended={block.card.ended || !!sealed || timing?.turnFinishedAtMs !== undefined}
-                outcome={
-                  terminalStatus ??
-                  (cancelled
-                    ? 'cancelled'
-                    : failed
-                      ? 'failed'
-                      : completed
-                        ? 'completed'
-                        : undefined)
+                ended={
+                  !awaitingReceipt &&
+                  (card.ended || !!sealed || timing?.turnFinishedAtMs !== undefined)
                 }
+                outcome={awaitingReceipt ? undefined : outcome}
               />
-            ) : null;
+            );
+          }
           const first = block[0]!;
           if (isImageGenerationTool(first))
             return (

@@ -408,6 +408,19 @@ try {
               );
             assert.deepEqual(order, ['card', 'guide', 'file']);
             await page.screenshot({ path: join(root, 'during-' + name + '.png'), scale: 'css' });
+            if (name === 'steer-active') {
+              const text = await cards.first().evaluate((card) => {
+                const guide = Array.from(
+                  document.querySelectorAll('article[data-input-kind="input.steer"]'),
+                ).find((node) => node.checkVisibility());
+                if (!guide) throw Error('missing_steer_guide');
+                const between = document.createRange();
+                between.setStartAfter(card.closest('.browser-task')!);
+                between.setEndBefore(guide);
+                return between.toString().trim();
+              });
+              assert.equal(text, '', 'unexpected_intermediate_browser_reply');
+            }
           } finally {
             await advance(name);
           }
@@ -694,6 +707,8 @@ try {
     )
       error ??= 'consecutive_browser_card_replaced:' + nodeCount;
     if (isUnrelatedSteer(name) && nodeCount !== 1) error ??= 'guide_replaced_browser_card';
+    if (name === 'steer-active' && (frames.includes('已结束') || frames.at(-1) !== '已完成'))
+      error ??= 'premature_browser_task_end';
     if (name === 'steer-wait' || name === 'close-handoff') {
       const waiting = frames.indexOf('等待用户操作');
       if (waiting < 0 || frames.slice(waiting).join('|') !== '等待用户操作|已结束')

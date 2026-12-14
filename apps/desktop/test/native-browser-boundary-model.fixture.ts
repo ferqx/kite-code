@@ -662,10 +662,9 @@ export async function controlledModel(
   if (unrelated && index === 1) {
     // Keep this model request open until the user steers this same Run.
     await log.barrier.promise;
-    return response(
-      { content: name === 'steer-active' ? '已打开原页。' : '网页需要你确认。' },
-      'stop',
-    );
+    // The active page is already visible on the card. Only an actual
+    // handoff needs a message explaining what the user must do.
+    return response(name === 'steer-wait' ? { content: '网页需要你确认。' } : {}, 'stop');
   }
   if (unrelated && index === 2)
     assert.ok(

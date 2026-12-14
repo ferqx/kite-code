@@ -67,6 +67,7 @@ function drawTask(
     pages: ReturnType<typeof live>[] = [],
     pageTurn = turn,
     archived?: Parameters<typeof missing>[0],
+    pendingTraceToolTurns?: ReadonlySet<string>,
   ) =>
     act(async () => {
       root.render(
@@ -80,6 +81,7 @@ function drawTask(
             saveReading={() => {}}
             renderMessage={(m) => m.id}
             turnActivity={{ turnId: turn, status: 'running' }}
+            pendingTraceToolTurns={pendingTraceToolTurns}
           />
         </BrowserTasksContext>,
       );
@@ -326,6 +328,42 @@ test('unrelated guidance and file reads neither release a held task nor resume a
       }
     });
   }
+});
+
+test('a turn ending before the final tool receipt does not briefly end a continuing browser task', async () => {
+  await withConversationRoot(async (host, root) => {
+    const { draw, labels, cards } = drawTask(host, root);
+    const pages = [live('a', 1, false)];
+    const active = step('run', 'booking', 'active');
+    const done = terminal('run', 'completed');
+    const inFlight = [active, instruction, otherTool];
+    const pending = new Set(['run']);
+    await draw(inFlight, 'run', pages);
+    const first = cards()[0];
+    expect(labels()).toEqual(['进行中']);
+    await draw([...inFlight, done], 'run', pages, 'run', undefined, pending);
+    expect(labels()).toEqual(['进行中']);
+    const finish = step('run', 'receipt', 'finish', ['a'], 'booking');
+    await draw([...inFlight, finish, done], 'run', pages);
+    expect(labels()).toEqual(['已完成']);
+    expect(cards()[0]).toBe(first);
+    // Plain cleanup without a later finish still ends once all receipts have arrived.
+    await draw([...inFlight, done], 'run', pages);
+    expect(labels()).toEqual(['已结束']);
+    await draw(
+      [...inFlight, terminal('run', 'cancelled')],
+      'run',
+      pages,
+      'run',
+      undefined,
+      pending,
+    );
+    expect(labels()).toEqual(['已停止']);
+    // An explicit handoff settles with its turn even if another tool is pending.
+    const handoff = step('run', 'verification', 'handoff');
+    await draw([handoff, done], 'run', pages, 'run', undefined, pending);
+    expect(labels()).toEqual(['已结束']);
+  });
 });
 
 test('a released page and a same-title replacement have no shared reveal authority', () => {
