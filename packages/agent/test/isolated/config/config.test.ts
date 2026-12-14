@@ -738,3 +738,37 @@ test('Auto review timeout is an optional positive frozen configuration value', (
       'invalid_authorization_check_timeout',
     );
 });
+
+test('model roles freeze a closed fast role with optional effort and purpose overrides', () => {
+  const fast = {
+    model: 'fast-model',
+    reasoningEffort: 'low' as const,
+    purposes: {
+      sessionTitle: { model: 'title-model' },
+      autoApproval: { model: 'approval-model', reasoningEffort: 'high' as const },
+    },
+  };
+  const snapshot = createConfigurationSnapshot(
+    resolveConfiguration({
+      defaults: { modelRoles: { fast } },
+    }),
+  );
+  expect(snapshot.configuration.modelRoles).toEqual({ fast });
+  expect(Object.isFrozen(snapshot.configuration.modelRoles?.fast)).toBe(true);
+  expect(Object.isFrozen(snapshot.configuration.modelRoles?.fast?.purposes)).toBe(true);
+  const baseline = createConfigurationSnapshot({ tools: [] });
+  expect(createConfigurationSnapshot({ tools: [], modelRoles: {} }).digest).toBe(baseline.digest);
+  for (const modelRoles of [
+    { fast: 'fast-model' },
+    { slow: { model: 'm' } },
+    { fast: { model: 'm', extra: true } },
+    { fast: { model: 'm', reasoningEffort: 'unsupported' } },
+    { fast: { model: '' } },
+    { fast: { model: 'm', purposes: { other: { model: 'm' } } } },
+    { fast: { model: 'm', purposes: { autoApproval: { model: '' } } } },
+    { fast: { model: 'm', purposes: { sessionTitle: { model: 'm', temperature: 1 } } } },
+  ])
+    expect(() => createConfigurationSnapshot({ modelRoles } as never)).toThrow(
+      'invalid_configuration',
+    );
+});

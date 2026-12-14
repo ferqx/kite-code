@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { AgentError } from '@kite-ai/agent';
 import type { JsonObject, ModelConfiguration } from '@kite-ai/agent/config';
+import { modelRoleModelIds } from './model-roles';
 import { resolveModelTransport } from './model-transport';
 
 /** Explicit protocol families; a discovered model name never chooses a Provider. */
@@ -71,6 +72,7 @@ export type ProviderSettingsConnection = {
   name?: string;
   modelIds?: string[];
   defaultModelIds?: string[];
+  roleModelIds?: string[];
   baseURL: string;
   hasCredential: boolean;
   modelNames: string[];
@@ -116,6 +118,9 @@ export function providerSettingsFacts(
   const declarations = Array.isArray(raw._providerConnections)
     ? (raw._providerConnections as JsonObject[])
     : [];
+  const roleModelIds = new Set(
+    modelRoleModelIds(raw.modelRoles as Parameters<typeof modelRoleModelIds>[0]),
+  );
   const localModels = Array.isArray(raw.models)
     ? (raw.models as ModelConfiguration[]).filter((model) => model.remove !== true)
     : [];
@@ -173,6 +178,7 @@ export function providerSettingsFacts(
         modelNames: [],
         modelIds: [],
         defaultModelIds: [],
+        roleModelIds: [],
         canWrite,
       };
       groups.set(id, connection);
@@ -188,6 +194,7 @@ export function providerSettingsFacts(
       connection.modelIds!.push(model.id);
       if (model.id === defaultModelId || model.id === raw.modelId)
         connection.defaultModelIds!.push(model.id);
+      if (roleModelIds.has(model.id)) connection.roleModelIds!.push(model.id);
       const actual = models.find((entry) => entry.id === model.id);
       if (
         !actual ||

@@ -58,3 +58,42 @@ export function validUserModelSetting(operation: Record<string, unknown>): boole
         choices.every((value) => typeof value === 'string' && selectableEfforts.has(value))))
   );
 }
+
+/** Fast-role settings operation with a closed target and purpose override shape. */
+export function validModelRoleOperation(operation: Record<string, unknown>): boolean {
+  if (operation.kind !== 'modelRole' || operation.role !== 'fast') return false;
+  if (Object.keys(operation).sort().join(',') !== 'kind,role,value') return false;
+  const modelId = (value: unknown) =>
+    typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(value);
+  const effort = (value: unknown) =>
+    value === undefined ||
+    (typeof value === 'string' && value !== undefined && modelEfforts.has(value));
+  const target = (value: unknown): boolean => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+    const entry = value as Record<string, unknown>;
+    const keys = Object.keys(entry).sort().join(',');
+    return (
+      (keys === 'model' || keys === 'model,reasoningEffort') &&
+      modelId(entry.model) &&
+      effort(entry.reasoningEffort)
+    );
+  };
+  if (operation.value === null) return true;
+  if (!operation.value || typeof operation.value !== 'object' || Array.isArray(operation.value))
+    return false;
+  const fast = operation.value as Record<string, unknown>;
+  if (
+    Object.keys(fast).some((key) => !['model', 'reasoningEffort', 'purposes'].includes(key)) ||
+    !modelId(fast.model) ||
+    !effort(fast.reasoningEffort)
+  )
+    return false;
+  if (fast.purposes === undefined) return true;
+  if (!fast.purposes || typeof fast.purposes !== 'object' || Array.isArray(fast.purposes))
+    return false;
+  const purposes = fast.purposes as Record<string, unknown>;
+  return (
+    Object.keys(purposes).every((key) => ['sessionTitle', 'autoApproval'].includes(key)) &&
+    Object.values(purposes).every(target)
+  );
+}

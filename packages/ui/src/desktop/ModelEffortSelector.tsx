@@ -1,6 +1,7 @@
 import { Tick02Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Badge } from './components/ui/badge';
 import { Button } from './components/ui/button';
 import { Command, CommandGroup, CommandItem, CommandList } from './components/ui/command';
 import { PillSelectTrigger } from './components/ui/pill-select-trigger';
@@ -32,6 +33,7 @@ export interface ModelOption {
   readonly name: string;
   readonly reasoningEffort?: string;
   readonly reasoningEffortChoices?: readonly (ThinkingEffort | 'none' | 'minimal')[];
+  readonly roleBadges?: readonly string[];
 }
 export interface ModelEffortSelectorProps {
   mode?: 'combined' | 'model' | 'effort';
@@ -41,6 +43,19 @@ export interface ModelEffortSelectorProps {
   reasoningEffort?: string;
   onReasoningEffortChange?: (effort: ThinkingEffort) => void;
   modelSelectionHint?: string;
+  roleSummary?: string;
+  /** Optional inherited target selectable in the model column to clear an explicit choice. */
+  inherit?: {
+    readonly label: string;
+    readonly selected?: boolean;
+    readonly onSelect: () => void;
+  };
+  /** Portal container for hosts that keep menus inside their own dialog boundary. */
+  container?: HTMLElement | null;
+  /** Accessible name prefix when several selectors share a page. */
+  label?: string;
+  /** Preferred popover side; collisions may still flip it. */
+  side?: 'top' | 'bottom';
   disabled?: boolean;
   scopeKey?: string;
 }
@@ -107,6 +122,8 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
   const allowedPositions = choices.map((value) => effortValues.indexOf(value));
   const disabled = props.disabled || (mode === 'effort' && (!canAdjustEffort || !choices.length));
   const provider = providers.includes(activeProvider) ? activeProvider : providers[0];
+  const modelLabel =
+    props.model?.name ?? (mode !== 'effort' && props.inherit ? props.inherit.label : '选择模型');
 
   function changeView(next: 'effort' | 'models') {
     if (next === view) return;
@@ -165,7 +182,9 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
         if (next && (disabled || readGate)) return;
         setOpen(next);
         if (next) {
-          setView(mode === 'model' ? 'models' : 'effort');
+          setView(
+            mode === 'model' || (!selected && !props.model && props.inherit) ? 'models' : 'effort',
+          );
           setActiveProvider(props.model?.provider ?? providers[0] ?? '');
         }
       }}
@@ -178,7 +197,7 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
           aria-label={
             mode === 'effort'
               ? `思考程度：${effortLabel}`
-              : `模型：${props.model?.name ?? '选择模型'}${mode === 'combined' && canAdjustEffort && effortLabel ? `，思考程度：${effortLabel}` : ''}`
+              : `${props.label ? `${props.label}：` : '模型：'}${modelLabel}${mode === 'combined' && canAdjustEffort && effortLabel ? `，思考程度：${effortLabel}` : ''}`
           }
           title={
             mode !== 'effort' && props.model
@@ -192,23 +211,29 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
             ) : undefined
           }
         >
-          {mode === 'effort' ? effortLabel : (props.model?.name ?? '选择模型')}
+          {mode === 'effort' ? effortLabel : modelLabel}
         </PillSelectTrigger>
       </PopoverTrigger>
       <PopoverContent
         ref={popover}
         variant="selection"
-        side="top"
+        side={props.side ?? 'top'}
         align="center"
         sideOffset={6}
         collisionPadding={12}
+        collisionBoundary={props.container ?? undefined}
+        container={props.container}
         className={cn('model-effort-popover', view === 'models' && 'model-effort-popover-models')}
         aria-label={mode === 'combined' ? '模型与思考程度' : mode === 'model' ? '模型' : '思考程度'}
         onOpenAutoFocus={(event) => {
-          if (mode === 'model' && focusProviderTab(modelView.current)) event.preventDefault();
+          if (
+            (mode === 'model' || (!selected && !props.model && props.inherit)) &&
+            focusProviderTab(modelView.current)
+          )
+            event.preventDefault();
         }}
         onEscapeKeyDown={(event) => {
-          if (mode === 'combined' && view === 'models') {
+          if (mode === 'combined' && view === 'models' && (props.model || !props.inherit)) {
             event.preventDefault();
             changeView('effort');
             focusModelSwitch();
@@ -238,7 +263,7 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
                   }}
                   aria-label={`选择模型，当前 ${props.model ? `${props.model.provider} / ${props.model.name}` : '未选择'}`}
                 >
-                  {props.model ? `${props.model.provider} / ${props.model.name}` : '选择模型'}
+                  {props.model ? `${props.model.provider} / ${props.model.name}` : modelLabel}
                 </PillSelectTrigger>
               )}
             </div>
@@ -303,6 +328,34 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
                   <span className="model-selection-hint">{props.modelSelectionHint}</span>
                 )}
               </div>
+              {props.roleSummary && (
+                <p className="model-role-summary" role="note">
+                  {props.roleSummary}
+                </p>
+              )}
+              {props.inherit && (
+                <button
+                  type="button"
+                  className="model-effort-option model-effort-inherit"
+                  data-current={props.inherit.selected || undefined}
+                  aria-pressed={props.inherit.selected ?? false}
+                  disabled={disabled}
+                  onClick={() => {
+                    if (disabled || readGate) return;
+                    if (!props.inherit!.selected) props.inherit!.onSelect();
+                    setOpen(false);
+                  }}
+                >
+                  <span className="model-effort-option-name">
+                    <span className="truncate" title={props.inherit.label}>
+                      {props.inherit.label}
+                    </span>
+                  </span>
+                  {props.inherit.selected && (
+                    <HugeiconsIcon icon={Tick02Icon} aria-label="当前选择" />
+                  )}
+                </button>
+              )}
               {providers.map((item) => (
                 <TabsContent key={item} value={item} tabIndex={-1} className="m-0 min-h-0 flex-1">
                   <Command
@@ -343,16 +396,26 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
                                 className="model-effort-option"
                                 data-current={selected === model || undefined}
                               >
-                                <span className="truncate" title={model.name}>
-                                  {model.name}
-                                  {model.id &&
-                                    props.models.filter(
-                                      (entry) =>
-                                        entry.provider === model.provider &&
-                                        entry.name === model.name,
-                                    ).length > 1 && (
-                                      <small className="text-muted-foreground"> · {model.id}</small>
-                                    )}
+                                <span className="model-effort-option-name">
+                                  <span className="truncate" title={model.name}>
+                                    {model.name}
+                                    {model.id &&
+                                      props.models.filter(
+                                        (entry) =>
+                                          entry.provider === model.provider &&
+                                          entry.name === model.name,
+                                      ).length > 1 && (
+                                        <small className="text-muted-foreground">
+                                          {' '}
+                                          · {model.id}
+                                        </small>
+                                      )}
+                                  </span>
+                                  {model.roleBadges?.map((badge) => (
+                                    <Badge className="model-role-badge" key={badge}>
+                                      {badge}
+                                    </Badge>
+                                  ))}
                                 </span>
                                 {selected === model && (
                                   <HugeiconsIcon icon={Tick02Icon} aria-label="当前模型" />

@@ -42,7 +42,7 @@ import type { ProfileSelection } from '@kite-ai/agent/profile';
 import { createSessionTitleExtension } from '@kite-ai/agent/session-title';
 import { sqliteStorageAssets } from '@kite-ai/agent/sqlite';
 import { WebFetchError, webExtractorAssets } from '@kite-ai/agent/web-fetch';
-import { createCompatibleModelBinding } from '@kite-ai/ai/sdk';
+import { createCompatibleModelBinding, type ReasoningEffort } from '@kite-ai/ai/sdk';
 import { createAgentPluginStore } from '../agent-plugin-store';
 import type { createWorkspaceAssembly } from '../assembly';
 import { createRunModelAdapters } from '../authorization-check-model';
@@ -759,6 +759,7 @@ export function createBindings(
     transport: Awaited<ReturnType<typeof resolveModelTransport>>,
     sessionId: string,
     models: readonly ModelConfiguration[] = [],
+    checkReasoningEffort?: ReasoningEffort,
   ) => {
     if (selected.provider === 'codex') {
       if (!localCodex) throw new ConfigurationError('codex_auth_required');
@@ -783,6 +784,7 @@ export function createBindings(
         models: new Map([[selected.id, binding]]),
         preset,
         supportsCheckReasoning: true,
+        ...(checkReasoningEffort === undefined ? {} : { checkReasoningEffort }),
       });
       return { ...adapters, generateImage };
     }
@@ -823,6 +825,7 @@ export function createBindings(
       models: new Map([[selected.id, binding]]),
       preset,
       supportsCheckReasoning: preset.reasoningEffort !== undefined,
+      ...(checkReasoningEffort === undefined ? {} : { checkReasoningEffort }),
     });
     if (
       !(

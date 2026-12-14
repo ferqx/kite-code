@@ -325,3 +325,118 @@ test('absent candidate evidence does not turn an applied write into failure and 
     await f.close();
   }
 });
+
+test('model role settings resolve provider-form routes, guard referenced connections and clear cleanly', async () => {
+  const f = await fixture();
+  try {
+    const read = () => f.client.getModelSettings('user', { storeId: f.storeId });
+    let view = await read();
+    expect(view.modelRoles).toBeUndefined();
+    const a = view.models.find((entry) => entry.model === 'remote-a')!;
+    const b = view.models.find((entry) => entry.model === 'remote-b')!;
+    const local = view.models.find((entry) => entry.model === 'actual-local')!;
+    await f.client
+      .updateModelSettings('user', {
+        commandId: 'role-disabled',
+        expectedStoreId: f.storeId,
+        expectedReadSet: view.readSet!,
+        operation: { kind: 'modelRole', role: 'fast', value: { model: b.id } },
+      })
+      .then(
+        () => {
+          throw Error('expected disabled target rejection');
+        },
+        (error: unknown) =>
+          expect((error as { code?: string }).code).toBe('model_settings_model_disabled'),
+      );
+    await f.client.updateModelSettings('user', {
+      commandId: 'enable-b',
+      expectedStoreId: f.storeId,
+      expectedReadSet: view.readSet!,
+      operation: { kind: 'enabled', modelId: b.id, enabled: true },
+    });
+    view = await read();
+    await f.client.updateModelSettings('user', {
+      commandId: 'role-set',
+      expectedStoreId: f.storeId,
+      expectedReadSet: view.readSet!,
+      operation: {
+        kind: 'modelRole',
+        role: 'fast',
+        value: {
+          model: b.id,
+          reasoningEffort: 'low',
+          purposes: {
+            sessionTitle: { model: a.id },
+            autoApproval: { model: b.id, reasoningEffort: 'high' },
+          },
+        },
+      },
+    });
+    view = await read();
+    expect(view.modelRoles).toEqual({
+      fast: {
+        model: b.id,
+        reasoningEffort: 'low',
+        purposes: {
+          sessionTitle: { model: a.id },
+          autoApproval: { model: b.id, reasoningEffort: 'high' },
+        },
+      },
+    });
+    const saved = JSON.parse(readFileSync(f.file, 'utf8').replace('// retain private bytes\n', ''));
+    expect(saved.modelRoles).toEqual({
+      fast: {
+        model: { provider: 'service', name: 'remote-b' },
+        reasoningEffort: 'low',
+        purposes: {
+          sessionTitle: { model: { provider: 'service', name: 'remote-a' } },
+          autoApproval: {
+            model: { provider: 'service', name: 'remote-b' },
+            reasoningEffort: 'high',
+          },
+        },
+      },
+    });
+    await f.client.updateModelSettings('user', {
+      commandId: 'default-local',
+      expectedStoreId: f.storeId,
+      expectedReadSet: view.readSet!,
+      operation: { kind: 'default', modelId: local.id },
+    });
+    const providers = await f.client.getProviderSettings({ storeId: f.storeId });
+    const provider = providers.providers.find((entry) =>
+      entry.connections.some((connection) => connection.modelIds?.includes(a.id)),
+    )!;
+    const connection = provider.connections.find((entry) => entry.modelIds?.includes(a.id))!;
+    expect([...(connection.roleModelIds ?? [])].sort()).toEqual([a.id, b.id].sort());
+    const refused = await f.client.updateProviderSettings({
+      commandId: 'remove-role-connection',
+      expectedStoreId: f.storeId,
+      expectedReadSet: providers.readSet!,
+      operation: {
+        kind: 'remove',
+        provider: provider.id,
+        connectionId: connection.id,
+        baseURL: connection.baseURL,
+        modelNames: [],
+        credential: 'none',
+      },
+    });
+    expect(refused.receipt).toMatchObject({
+      code: 'provider_model_role_in_use',
+      configurationState: 'not_attempted',
+      credentialState: 'unchanged',
+    });
+    view = await read();
+    await f.client.updateModelSettings('user', {
+      commandId: 'role-clear',
+      expectedStoreId: f.storeId,
+      expectedReadSet: view.readSet!,
+      operation: { kind: 'modelRole', role: 'fast', value: null },
+    });
+    expect((await read()).modelRoles).toBeUndefined();
+  } finally {
+    await f.close();
+  }
+});

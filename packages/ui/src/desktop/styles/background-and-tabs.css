@@ -878,6 +878,19 @@
   font-size: 11px;
   overflow-wrap: anywhere;
 }
+.model-role-summary {
+  margin: 0 8px 4px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.model-effort-option-name {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
 .model-effort-columns [data-radix-scroll-area-viewport] > div {
   width: 100%;
   table-layout: fixed;
@@ -921,6 +934,22 @@
   color: var(--muted-foreground);
   font-weight: inherit;
   line-height: inherit;
+}
+.model-effort-popover .model-effort-inherit {
+  display: flex;
+  align-items: center;
+  border: 0;
+  border-radius: var(--selection-option-radius, 8px);
+  text-align: start;
+}
+.model-effort-popover .model-effort-inherit > svg {
+  width: var(--select-icon-size);
+  height: var(--select-icon-size);
+  flex: none;
+}
+.model-effort-popover .model-effort-inherit:focus-visible {
+  outline: 1px solid var(--ring, var(--input));
+  outline-offset: -1px;
 }
 .model-effort-popover .model-effort-option[data-current="true"] {
   color: var(--foreground);

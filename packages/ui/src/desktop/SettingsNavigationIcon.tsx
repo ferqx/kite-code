@@ -5,6 +5,7 @@ import {
   PlugSocketIcon,
   Search01Icon,
   Settings02Icon,
+  UserCogIcon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 
@@ -12,6 +13,7 @@ const icons = {
   back: ArrowLeft02Icon,
   general: Settings02Icon,
   providers: Link01Icon,
+  roles: UserCogIcon,
   webSearch: Search01Icon,
   mcp: PlugSocketIcon,
   skills: BookOpen01Icon,

@@ -506,3 +506,29 @@ test('original effort ordering retains every actual adapter choice and clear wit
   expect(orderedTuiEfforts(['high', 'low'])).toEqual(['low', 'high', null]);
   expect(orderedTuiEfforts([])).toEqual([null]);
 });
+
+test('model panel shows the fast role purpose summary and row badges', async () => {
+  const f = fixture();
+  f.port.models!.read = async () => ({
+    ...observed(),
+    modelRoles: {
+      fast: {
+        model: 'two',
+        purposes: { sessionTitle: { model: 'one' } },
+      },
+    },
+  });
+  await f.controller.select('a');
+  await f.controller.openModels();
+  const ui = render(<TuiModelPanel controller={f.controller} />);
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 25));
+  try {
+    await tick();
+    const frame = ui.lastFrame() ?? '';
+    expect(frame).toContain('Fast model · titles: same · approval: same');
+    expect(frame).toContain('Fast');
+  } finally {
+    ui.unmount();
+    f.controller.dispose();
+  }
+});

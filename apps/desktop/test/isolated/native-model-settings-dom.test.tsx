@@ -16,6 +16,130 @@ import { registerRecoveryTests } from './native-model-settings-dom/recovery.case
 
 registerRecoveryTests();
 
+test('role settings save fast model, effort and purpose overrides through original model role operations', async () => {
+  const current = structuredClone(facts);
+  for (const model of current.models) {
+    if (model.id === 'a' || model.id === 'b')
+      model.reasoningEffortChoices = ['low', 'medium', 'high'];
+  }
+  current.modelRoles = {};
+  const calls: import('../../src/native-bridge').NativeRequest[] = [];
+  let submit = 0;
+  const f = fixture(async (input) => {
+    calls.push(input);
+    if (input.method === 'settings.models.read') return structuredClone(current);
+    if (input.method === 'settings.models.role') {
+      submit++;
+      current.modelRoles = input.value ? { fast: structuredClone(input.value) } : {};
+      return {
+        kind: 'settings.models.submission',
+        commandId: `role-${submit}`,
+        storeId: 'store',
+        scope: 'user',
+        observationId: 7,
+        operation: { kind: 'modelRole', role: 'fast', value: structuredClone(input.value) },
+        phase: 'applied',
+      };
+    }
+    return null;
+  });
+  const roleRequests = () => calls.filter((call) => call.method === 'settings.models.role');
+  const modelTrigger = (label: string) => {
+    const trigger = [...f.element.querySelectorAll<HTMLButtonElement>('[data-model-trigger]')].find(
+      (entry) => entry.getAttribute('aria-label')?.startsWith(`${label}：`),
+    );
+    expect(trigger).toBeDefined();
+    return trigger!;
+  };
+  const click = async (element: HTMLElement) => {
+    await act(async () => element.click());
+  };
+  const settle = () =>
+    act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  const openModels = async (label: string, configured: boolean) => {
+    await click(modelTrigger(label));
+    if (configured) await click(f.element.querySelector<HTMLElement>('.model-effort-switch')!);
+  };
+  const chooseModel = async (label: string, provider: string, id: string) => {
+    const configured =
+      modelTrigger(label).getAttribute('aria-label') !== `${label}：跟随默认模型` &&
+      modelTrigger(label).getAttribute('aria-label') !== `${label}：跟随快速模型`;
+    await openModels(label, configured);
+    const tab = [...f.element.querySelectorAll<HTMLElement>('[role="tab"]')].find(
+      (entry) => entry.textContent === provider,
+    );
+    expect(tab).toBeDefined();
+    await act(async () =>
+      tab!.dispatchEvent(new f.dom.window.MouseEvent('mousedown', { bubbles: true, button: 0 })),
+    );
+    const option = f.element.querySelector<HTMLElement>(`[aria-label="选择模型 ${id}"]`);
+    expect(option).not.toBeNull();
+    await click(option!);
+  };
+  try {
+    await f.renderRole(selected('old'));
+    expect(f.element.textContent).toContain('快速模型');
+    expect(f.element.textContent).toContain(
+      '用于会话标题与默认自动审批；未配置时跟随会话所选默认模型',
+    );
+    expect(f.element.querySelectorAll('[data-model-trigger]')).toHaveLength(3);
+    expect(f.element.querySelector('[data-slot="select-trigger"]')).toBeNull();
+    expect(modelTrigger('快速模型').textContent).toBe('跟随默认模型');
+    expect(modelTrigger('自动审批模型').textContent).toBe('跟随默认模型');
+    await chooseModel('快速模型', 'deepseek', 'b');
+    expect(roleRequests().at(-1)).toEqual({
+      method: 'settings.models.role',
+      generation: 1,
+      observationId: 7,
+      role: 'fast',
+      value: { model: 'b' },
+    });
+    const slider = f.element.querySelector<HTMLElement>('[role="slider"]');
+    expect(slider).not.toBeNull();
+    await act(async () =>
+      slider!.dispatchEvent(
+        new f.dom.window.KeyboardEvent('keydown', { key: 'End', bubbles: true }),
+      ),
+    );
+    expect(roleRequests().at(-1)).toEqual({
+      method: 'settings.models.role',
+      generation: 1,
+      observationId: 7,
+      role: 'fast',
+      value: { model: 'b', reasoningEffort: 'high' },
+    });
+    await click(modelTrigger('快速模型'));
+    await settle();
+    await chooseModel('自动审批模型', 'openai', 'a');
+    expect(roleRequests().at(-1)).toEqual({
+      method: 'settings.models.role',
+      generation: 1,
+      observationId: 7,
+      role: 'fast',
+      value: { model: 'b', reasoningEffort: 'high', purposes: { autoApproval: { model: 'a' } } },
+    });
+    await click(modelTrigger('自动审批模型'));
+    await settle();
+    await openModels('快速模型', true);
+    const follow = [...f.element.querySelectorAll<HTMLButtonElement>('.model-effort-inherit')].find(
+      (entry) => entry.textContent === '跟随默认模型',
+    );
+    expect(follow).toBeDefined();
+    await click(follow!);
+    expect(roleRequests().at(-1)).toEqual({
+      method: 'settings.models.role',
+      generation: 1,
+      observationId: 7,
+      role: 'fast',
+      value: null,
+    });
+  } finally {
+    await f.close();
+  }
+});
+
 for (const outcome of ['failed', 'unknown', 'continuation-conflict'] as const)
   test(`${outcome} clears unsent toggles without replay and preserves the original lookup or explicit read recovery`, async () => {
     const current = structuredClone(facts);

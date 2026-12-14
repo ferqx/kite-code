@@ -85,6 +85,7 @@ async function fixture(
     /** Legacy task authorization is an explicit custom policy, not the new builtin default. */
     defaultBuiltinPolicy?: true;
     rejectReasoningParameter?: true;
+    modelRoles?: Record<string, unknown>;
   } = {},
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-default-auto-')));
@@ -192,6 +193,7 @@ async function fixture(
     ...(options.autoApprovalTimeoutMs === undefined
       ? {}
       : { autoApproval: { timeoutMs: options.autoApprovalTimeoutMs } }),
+    ...(options.modelRoles === undefined ? {} : { modelRoles: options.modelRoles }),
     models: providers.map((provider, index) => ({
       id: ['a', 'b'][index],
       provider: 'compatible',
@@ -855,6 +857,95 @@ test('Auto rejection preserves the denied tool result and allows the Model to fi
     expect(
       (await f.client.listInteractions('s', { storeId: f.expectedStoreId })).interactions,
     ).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
+
+test('fast role routes default auto approval and its effort override while business stays on the default model', async () => {
+  const f = await fixture('approve_once', {
+    maxOutputTokens: 32,
+    reasoningEffort: 'high',
+    modelRoles: { fast: { model: 'b', reasoningEffort: 'medium' } },
+  });
+  try {
+    await f.run();
+    await f.done();
+    expect(f.normalRequests).toHaveLength(2);
+    for (const { route, body } of f.normalRequests) {
+      expect(route).toBe('a');
+      expect(body).toMatchObject({
+        model: 'remote-a',
+        reasoning_effort: 'high',
+        temperature: 0.25,
+        max_tokens: 32,
+      });
+    }
+    expect(f.checks).toHaveLength(1);
+    expect(f.checks[0]).toMatchObject({ route: 'b' });
+    expect(f.checks[0]!.body).toMatchObject({
+      model: 'remote-b',
+      reasoning_effort: 'medium',
+      temperature: 0.25,
+    });
+    for (const field of ['max_tokens', 'max_completion_tokens', 'max_output_tokens'])
+      expect(f.checks[0]!.body).not.toHaveProperty(field);
+    const check = (await f.store.listExecutions('s')).find(
+      (execution) => execution.kind === 'model' && execution.runId === null,
+    )!;
+    expect(check.definitionId).toBe('b');
+    const command = (await f.store.getCommand(check.originCommandId))!;
+    expect(
+      (command.request as { input: { checker: { modelId: string } } }).input.checker,
+    ).toMatchObject({ id: 'builtin.auto', modelId: 'b' });
+    expect(readFileSync(join(f.workspace, 'work.txt'), 'utf8')).toBe('actual work');
+  } finally {
+    await f.close();
+  }
+});
+
+test('fast role purpose override wins over its base model and keeps the default low review effort when unset', async () => {
+  const f = await fixture('approve_once', {
+    reasoningEffort: 'high',
+    modelRoles: {
+      fast: {
+        model: 'a',
+        purposes: { autoApproval: { model: 'b' } },
+      },
+    },
+  });
+  try {
+    await f.run();
+    await f.done();
+    expect(f.checks).toHaveLength(1);
+    expect(f.checks[0]).toMatchObject({ route: 'b' });
+    expect(f.checks[0]!.body).toMatchObject({
+      model: 'remote-b',
+      reasoning_effort: 'low',
+    });
+    expect(f.checks[0]!.body).not.toHaveProperty('max_tokens');
+    expect(readFileSync(join(f.workspace, 'work.txt'), 'utf8')).toBe('actual work');
+  } finally {
+    await f.close();
+  }
+});
+
+test('unavailable fast auto-approval target rejects the new Run without model dispatch', async () => {
+  const f = await fixture('approve_once', {
+    modelRoles: { fast: { model: 'b' } },
+  });
+  try {
+    Object.assign(f.configuration.models[1]!, { enabled: false });
+    f.writeConfiguration();
+    await f.run('unavailable-role', 'exact harmless file task');
+    const rejected = await f.done('unavailable-role');
+    expect(rejected).toMatchObject({
+      status: 'rejected',
+      receipt: { reason: 'model_role_unavailable' },
+    });
+    expect(f.checks).toHaveLength(0);
+    expect(f.normalRequests).toHaveLength(0);
+    expect((await f.runtime.getView('s')).runs).toHaveLength(0);
   } finally {
     await f.close();
   }

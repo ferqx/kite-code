@@ -39,7 +39,7 @@
 | --- | --- | --- |
 | 提交任务、运行中引导或排队后续输入 | [执行与结果](../handbook/features/execution.md) | [Agent](../../packages/agent/README.md)、[Service](../../apps/service/README.md)、[CLI/TUI](../../apps/cli/README.md)；核原 Command/Run 与真实终态 |
 | 切换会话、历史串入后来选择 | [会话与历史](../handbook/features/sessions.md) | [Client](../../packages/client/README.md)、[UI TUI](../../packages/ui/src/tui/README.md)、[Desktop](../../apps/desktop/README.md)；核 scope、观察 generation 和读取取消 |
-| 模型选择、权限或配置与实际请求不同 | [模型与配置](../handbook/features/models-and-configuration.md)、[工具和授权](../handbook/features/tools-and-approvals.md) | [Service configuration](../../apps/service/src/configuration.ts)、[AI](../../packages/ai/README.md)；活动配置与保存偏好分别核对 |
+| 模型选择、权限或配置与实际请求不同 | [模型与配置](../handbook/features/models-and-configuration.md)、[工具和授权](../handbook/features/tools-and-approvals.md) | [Service configuration](../../apps/service/src/configuration.ts)、[配置契约](../../packages/agent/src/config/README.md)、[AI](../../packages/ai/README.md)；活动配置与保存偏好分别核对，模型角色见模型与配置手册 |
 | 审批、问题或计划答复没有继续原工作 | [工具和授权](../handbook/features/tools-and-approvals.md)、[计划](../handbook/features/planning-and-tasks.md) | [Agent](../../packages/agent/README.md)、[Client](../../packages/client/README.md)、对应客户端 owner；核原 Interaction/attempt/决定版本 |
 | 取消后仍运行、未知结果或冷恢复 | [取消与恢复](../handbook/features/recovery.md) | [新执行边界](../active/unified-agent-boundary.md)、Agent/Service owner；核实际资源、取消域、原申请与零重放 |
 | Context 压缩、Fork 或 Files 三范围恢复 | [模型与配置](../handbook/features/models-and-configuration.md)、[会话](../handbook/features/sessions.md)、[恢复](../handbook/features/recovery.md) | [Agent](../../packages/agent/README.md)、[Files](../../packages/agent/src/business/file-checkpoints/README.md)、[CLI/TUI](../../apps/cli/README.md)；受理与实际 publication/Job 完成分开 |

@@ -5,10 +5,14 @@ import {
   type ConfigurationEdit,
   ConfigurationError,
   type JsonObject,
+  type ModelRoleConfiguration,
+  type ModelRoleMapConfiguration,
+  type ModelRoleTargetConfiguration,
   readConfigurationFile,
   updateConfigurationFile,
 } from '@kite-ai/agent/config';
 import type { Json } from '@kite-ai/agent/extensions';
+import { type ReasoningEffort, reasoningEfforts } from '@kite-ai/ai';
 import type { createCodexLocalSource } from './codex-auth';
 import type { ProviderParameterSource } from './model-parameters';
 import { providerConnectionId } from './model-providers';
@@ -35,6 +39,113 @@ const secretReference = (provider: string, secret: string) => {
 const nameOf = (entry: Json) => (typeof entry === 'string' ? entry : object(entry).name);
 const assemblyForm = (raw: JsonObject) =>
   raw.provider === undefined && (raw.models !== undefined || raw.modelId !== undefined);
+const roleObject = (value: Json | undefined): JsonObject | undefined =>
+  value && typeof value === 'object' && !Array.isArray(value) ? (value as JsonObject) : undefined;
+function roleEffort(value: Json | undefined): ReasoningEffort | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !reasoningEfforts.includes(value as ReasoningEffort))
+    throw new ConfigurationError('invalid_user_model_role');
+  return value as ReasoningEffort;
+}
+function parseModelRoleTarget(
+  value: Json | undefined,
+  resolveModel: (value: Json | undefined) => string | undefined,
+): ModelRoleTargetConfiguration {
+  if (typeof value === 'string') {
+    const model = resolveModel(value);
+    if (!model) throw new ConfigurationError('invalid_user_model_role');
+    return { model };
+  }
+  const target = roleObject(value);
+  if (!target || Object.keys(target).some((key) => !['model', 'reasoningEffort'].includes(key)))
+    throw new ConfigurationError('invalid_user_model_role');
+  const model = resolveModel(target.model);
+  if (!model) throw new ConfigurationError('invalid_user_model_role');
+  const reasoningEffort = roleEffort(target.reasoningEffort);
+  return { model, ...(reasoningEffort === undefined ? {} : { reasoningEffort }) };
+}
+function roleEffortAllowed(
+  raw: JsonObject,
+  models: readonly JsonObject[],
+  target: ModelRoleTargetConfiguration | undefined,
+) {
+  if (!target?.reasoningEffort) return true;
+  const choices = roleObject(raw.providerEfforts);
+  if (!choices) return true;
+  const model = models.find((entry) => entry.id === target.model);
+  if (!model) return false;
+  let connection: string;
+  try {
+    connection = providerConnectionId(model);
+  } catch {
+    return false;
+  }
+  const allowed = choices[connection];
+  return !Array.isArray(allowed) || allowed.includes(target.reasoningEffort);
+}
+function assertRoleEfforts(
+  raw: JsonObject,
+  models: readonly JsonObject[],
+  roles: ModelRoleMapConfiguration | undefined,
+) {
+  const fast = roles?.fast;
+  if (!fast) return;
+  if (
+    !roleEffortAllowed(raw, models, fast) ||
+    !roleEffortAllowed(raw, models, fast.purposes?.sessionTitle) ||
+    !roleEffortAllowed(raw, models, fast.purposes?.autoApproval)
+  )
+    throw new ConfigurationError('invalid_user_model_role');
+}
+function parseModelRoles(
+  value: Json | undefined,
+  resolveModel: (value: Json | undefined) => string | undefined,
+): ModelRoleMapConfiguration | undefined {
+  if (value === undefined) return undefined;
+  const roles = roleObject(value);
+  if (!roles || Object.keys(roles).some((key) => key !== 'fast'))
+    throw new ConfigurationError('invalid_user_model_role');
+  const rawFast = roles.fast;
+  if (rawFast === undefined) return undefined;
+  if (typeof rawFast === 'string') {
+    const model = resolveModel(rawFast);
+    if (!model) throw new ConfigurationError('invalid_user_model_role');
+    return { fast: { model } };
+  }
+  const fast = roleObject(rawFast);
+  if (
+    !fast ||
+    Object.keys(fast).some((key) => !['model', 'reasoningEffort', 'purposes'].includes(key))
+  )
+    throw new ConfigurationError('invalid_user_model_role');
+  const model = resolveModel(fast.model);
+  if (!model) throw new ConfigurationError('invalid_user_model_role');
+  const reasoningEffort = roleEffort(fast.reasoningEffort);
+  let purposes: ModelRoleConfiguration['purposes'];
+  if (fast.purposes !== undefined) {
+    const rawPurposes = roleObject(fast.purposes);
+    if (
+      !rawPurposes ||
+      Object.keys(rawPurposes).some((key) => !['sessionTitle', 'autoApproval'].includes(key))
+    )
+      throw new ConfigurationError('invalid_user_model_role');
+    purposes = {
+      ...(rawPurposes.sessionTitle === undefined
+        ? {}
+        : { sessionTitle: parseModelRoleTarget(rawPurposes.sessionTitle, resolveModel) }),
+      ...(rawPurposes.autoApproval === undefined
+        ? {}
+        : { autoApproval: parseModelRoleTarget(rawPurposes.autoApproval, resolveModel) }),
+    };
+  }
+  return {
+    fast: {
+      model,
+      ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+      ...(purposes && Object.keys(purposes).length ? { purposes } : {}),
+    },
+  };
+}
 function route(value: Json | undefined): { provider: string; name: string } | undefined {
   if (value === undefined || value === null) return;
   if (typeof value === 'string') {
@@ -119,12 +230,37 @@ export function createUserConfiguration(
   }
   function normalize(raw: JsonObject, sources?: Map<string, ProviderParameterSource>): JsonObject {
     // The assembly form remains valid in this same file for explicitly configured hosts.
-    if (assemblyForm(raw))
-      return {
+    if (assemblyForm(raw)) {
+      const ids = new Set(
+        Array.isArray(raw.models)
+          ? raw.models.flatMap((entry) => {
+              const model = roleObject(entry);
+              return model && model.remove !== true && typeof model.id === 'string'
+                ? [model.id]
+                : [];
+            })
+          : [],
+      );
+      const roles = parseModelRoles(raw.modelRoles, (value) =>
+        typeof value === 'string' && ids.has(value) ? value : undefined,
+      );
+      const result = {
         ...structuredClone(raw),
         _providerConnections: [],
         _declaredDefaultModelIds: typeof raw.modelId === 'string' ? [raw.modelId] : [],
-      };
+      } as JsonObject;
+      if (roles) {
+        const assemblyModels = Array.isArray(raw.models)
+          ? raw.models.flatMap((entry) => {
+              const model = roleObject(entry);
+              return model && model.remove !== true ? [model] : [];
+            })
+          : [];
+        assertRoleEfforts(raw, assemblyModels, roles);
+        result.modelRoles = roles as unknown as Json;
+      } else delete result.modelRoles;
+      return result;
+    }
     const providers = localProviders(raw);
     const disabled = raw.disabledModels ?? [];
     if (!Array.isArray(disabled)) throw new ConfigurationError('invalid_user_configuration');
@@ -222,8 +358,24 @@ export function createUserConfiguration(
     }
     const selection = route(raw.model);
     const selectedId = selection && routeId(selection.provider, selection.name);
+    const modelIds = new Set(models.map((model) => String(model.id)));
+    const roles = parseModelRoles(raw.modelRoles, (value) => {
+      if (value === undefined) return;
+      try {
+        const selected = route(value);
+        if (!selected) return;
+        const id = routeId(selected.provider, selected.name);
+        return modelIds.has(id) ? id : undefined;
+      } catch {
+        return undefined;
+      }
+    });
     const result = structuredClone(raw);
     for (const key of ['provider', 'model', 'disabledModels', 'modelOptions']) delete result[key];
+    if (roles) {
+      assertRoleEfforts(raw, models, roles);
+      result.modelRoles = roles as unknown as Json;
+    } else delete result.modelRoles;
     return {
       ...result,
       models,
@@ -306,7 +458,7 @@ export function createUserConfiguration(
       } else (parent as Record<string | number, Json>)[key] = structuredClone(edit.value);
     }
     const edits: ConfigurationEdit[] = operations.filter(
-      (edit) => !['models', 'modelId'].includes(String(edit.path[0])),
+      (edit) => !['models', 'modelId', 'modelRoles'].includes(String(edit.path[0])),
     );
     if (operations.some((edit) => edit.path[0] === 'models' || edit.path[0] === 'modelId')) {
       const models = (desired.models ?? []) as JsonObject[];
@@ -496,6 +648,62 @@ export function createUserConfiguration(
       if (JSON.stringify(raw.modelOptions ?? {}) !== JSON.stringify(modelOptions))
         edits.push({ kind: 'set', path: ['modelOptions'], value: modelOptions });
     }
+    if (
+      JSON.stringify(desired.modelRoles ?? null) !== JSON.stringify(original.modelRoles ?? null)
+    ) {
+      if (desired.modelRoles === undefined) {
+        if (raw.modelRoles !== undefined) edits.push({ kind: 'remove', path: ['modelRoles'] });
+      } else {
+        const desiredModels = new Map(
+          ((desired.models ?? []) as JsonObject[]).map((model) => [String(model.id), model]),
+        );
+        const modelRef = (id: Json | undefined) => {
+          const model = typeof id === 'string' ? desiredModels.get(id) : undefined;
+          if (!model || typeof model.providerName !== 'string' || typeof model.model !== 'string')
+            throw new ConfigurationError('invalid_user_model_role');
+          return { provider: model.providerName, name: model.model };
+        };
+        const rawTarget = (value: Json | undefined) => {
+          const target = roleObject(value);
+          if (!target) throw new ConfigurationError('invalid_user_model_role');
+          return {
+            model: modelRef(target.model),
+            ...(target.reasoningEffort === undefined
+              ? {}
+              : { reasoningEffort: target.reasoningEffort }),
+          };
+        };
+        const roles = roleObject(desired.modelRoles);
+        const fast = roles && roleObject(roles.fast);
+        if (fast) {
+          const purposes = roleObject(fast.purposes);
+          edits.push({
+            kind: 'set',
+            path: ['modelRoles'],
+            value: {
+              fast: {
+                model: modelRef(fast.model),
+                ...(fast.reasoningEffort === undefined
+                  ? {}
+                  : { reasoningEffort: fast.reasoningEffort }),
+                ...(purposes && Object.keys(purposes).length
+                  ? {
+                      purposes: {
+                        ...(purposes.sessionTitle === undefined
+                          ? {}
+                          : { sessionTitle: rawTarget(purposes.sessionTitle) }),
+                        ...(purposes.autoApproval === undefined
+                          ? {}
+                          : { autoApproval: rawTarget(purposes.autoApproval) }),
+                      },
+                    }
+                  : {}),
+              },
+            },
+          });
+        }
+      }
+    }
     return edits;
   }
   function update(
@@ -552,6 +760,7 @@ export function withoutProjectModels(value: JsonObject): JsonObject {
   const result = { ...value };
   delete result.models;
   delete result.modelId;
+  delete result.modelRoles;
   delete result.provider;
   delete result.model;
   delete result.webSearch;

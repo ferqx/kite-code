@@ -656,6 +656,13 @@ export async function invokeSettings(
         choices: request.choices,
       });
       break;
+    case 'settings.models.role':
+      result = await this.configuration.submit(request.observationId, {
+        kind: 'modelRole',
+        role: request.role,
+        value: request.value,
+      });
+      break;
     case 'settings.models.enabled':
     case 'settings.models.default':
       result = await this.configuration.submit(

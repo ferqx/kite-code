@@ -7,7 +7,7 @@ import type { CompressionInput } from '@kite-ai/agent';
 import { createConfigurationSnapshot, type JsonObject } from '@kite-ai/agent/config';
 import { privateDirectory } from '@kite-ai/agent/windows-path-security';
 import { createSummaryCompressor } from '../../src/compression-configuration';
-import { providerSettingsFacts } from '../../src/model-providers';
+import { providerConnectionId, providerSettingsFacts } from '../../src/model-providers';
 import { createUserConfiguration } from '../../src/user-configuration';
 import { ownedUserConfiguration } from '../fixtures/user-configuration-fixture';
 
@@ -560,5 +560,176 @@ test('provider protocol round-trips through normalized edits without changing si
     expect(saved.provider.deepseek).toEqual(raw.provider.deepseek);
   } finally {
     f.close();
+  }
+});
+
+test('provider-form model roles resolve routes, effort and purpose overrides to model IDs', () => {
+  const f = fixture();
+  try {
+    const raw = JSON.parse(readFileSync(f.path, 'utf8').replace('// keep user comment\n', ''));
+    raw.modelRoles = {
+      fast: {
+        model: 'deepseek:second',
+        reasoningEffort: 'low',
+        purposes: {
+          sessionTitle: 'deepseek:first',
+          autoApproval: { model: { provider: 'qwen', name: 'other' }, reasoningEffort: 'high' },
+        },
+      },
+    };
+    writeFileSync(f.path, `// keep user comment\n${JSON.stringify(raw, null, 2)}`, {
+      mode: 0o600,
+    });
+    const view = f.source.read().value;
+    const models = view.models as JsonObject[];
+    const firstId = String(models[0]!.id);
+    const secondId = String(models[1]!.id);
+    const otherId = String(models[2]!.id);
+    expect(view.modelRoles).toEqual({
+      fast: {
+        model: secondId,
+        reasoningEffort: 'low',
+        purposes: {
+          sessionTitle: { model: firstId },
+          autoApproval: { model: otherId, reasoningEffort: 'high' },
+        },
+      },
+    });
+    expect(createConfigurationSnapshot(view).configuration.modelRoles).toEqual(
+      view.modelRoles as never,
+    );
+    raw.modelRoles = { fast: { model: 'deepseek:second', reasoningEffort: 'low' } };
+    raw.providerEfforts = { [providerConnectionId(models[1]!)]: ['medium'] };
+    writeFileSync(f.path, `// keep user comment\n${JSON.stringify(raw, null, 2)}`, {
+      mode: 0o600,
+    });
+    expect(() => f.source.read()).toThrow('invalid_user_model_role');
+  } finally {
+    f.close();
+  }
+});
+
+test('provider-form role edits write raw route references while reads remain normalized IDs', () => {
+  const f = fixture();
+  try {
+    const before = f.source.read();
+    const models = before.value.models as JsonObject[];
+    const firstId = String(models[1]!.id);
+    const otherId = String(models[2]!.id);
+    const updated = f.source.update({
+      ifMatch: before.etag,
+      operations: [
+        {
+          kind: 'set',
+          path: ['modelRoles'],
+          value: {
+            fast: {
+              model: firstId,
+              reasoningEffort: 'low',
+              purposes: { autoApproval: { model: otherId } },
+            },
+          },
+        },
+      ],
+    });
+    const saved = JSON.parse(readFileSync(f.path, 'utf8').replace('// keep user comment\n', ''));
+    expect(saved.modelRoles).toEqual({
+      fast: {
+        model: { provider: 'deepseek', name: 'second' },
+        reasoningEffort: 'low',
+        purposes: { autoApproval: { model: { provider: 'qwen', name: 'other' } } },
+      },
+    });
+    expect(updated.value.modelRoles).toEqual({
+      fast: {
+        model: firstId,
+        reasoningEffort: 'low',
+        purposes: { autoApproval: { model: otherId } },
+      },
+    });
+    const cleared = f.source.update({
+      ifMatch: updated.etag,
+      operations: [{ kind: 'remove', path: ['modelRoles'] }],
+    });
+    expect(cleared.value.modelRoles).toBeUndefined();
+    expect(
+      JSON.parse(readFileSync(f.path, 'utf8').replace('// keep user comment\n', '')).modelRoles,
+    ).toBeUndefined();
+  } finally {
+    f.close();
+  }
+});
+
+test('assembly-form model roles use exact model IDs and reject unknown references or efforts', () => {
+  const root = mkdtempSync(join(tmpdir(), 'kite-model-roles-assembly-'));
+  try {
+    const { path } = ownedUserConfiguration(root);
+    const base = {
+      modelId: 'main',
+      models: [
+        {
+          id: 'main',
+          provider: 'compatible',
+          model: 'actual-main',
+          baseURL: 'http://127.0.0.1:1234/v1',
+        },
+        {
+          id: 'fast',
+          provider: 'compatible',
+          model: 'actual-fast',
+          baseURL: 'http://127.0.0.1:1234/v1',
+        },
+      ],
+    };
+    writeFileSync(
+      path,
+      JSON.stringify({
+        ...base,
+        modelRoles: {
+          fast: {
+            model: 'fast',
+            reasoningEffort: 'medium',
+            purposes: { sessionTitle: 'main', autoApproval: { model: 'fast' } },
+          },
+        },
+      }),
+      { mode: 0o600 },
+    );
+    const source = createUserConfiguration(path);
+    const view = source.read();
+    expect(view.value.modelRoles).toEqual({
+      fast: {
+        model: 'fast',
+        reasoningEffort: 'medium',
+        purposes: { sessionTitle: { model: 'main' }, autoApproval: { model: 'fast' } },
+      },
+    });
+    expect(createConfigurationSnapshot(view.value).configuration.modelRoles).toEqual(
+      view.value.modelRoles as never,
+    );
+    const updated = source.update({
+      ifMatch: view.etag,
+      operations: [
+        {
+          kind: 'set',
+          path: ['modelRoles'],
+          value: { fast: { model: 'main', purposes: { autoApproval: 'fast' } } },
+        },
+      ],
+    });
+    expect(updated.value.modelRoles).toEqual({
+      fast: { model: 'main', purposes: { autoApproval: { model: 'fast' } } },
+    });
+    for (const modelRoles of [
+      { fast: 'missing' },
+      { fast: { model: 'fast', reasoningEffort: 'unsupported' } },
+      { fast: { model: 'fast', purposes: { other: 'fast' } } },
+      { fast: { model: 'fast', extra: true } },
+    ]) {
+      writeFileSync(path, JSON.stringify({ ...base, modelRoles }), { mode: 0o600 });
+      expect(() => source.read()).toThrow('invalid_user_model_role');
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

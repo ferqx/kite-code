@@ -10,6 +10,8 @@ import {
   createConfigurationSnapshot,
   inspectConfigurationFile,
   type JsonObject,
+  type ModelRoleConfiguration,
+  type ModelRoleTargetConfiguration,
   readConfigurationFile,
   repairConfigurationFile,
   resolveConfiguration,
@@ -46,6 +48,7 @@ import {
   providerSettingsFacts,
   safeProviderEndpoint,
 } from './model-providers';
+import { modelRoleModelIds } from './model-roles';
 import { type UserConfiguration, withoutProjectModels } from './user-configuration';
 import {
   automaticWebSearchConfiguration,
@@ -104,12 +107,14 @@ export type ModelSettingsOperation =
   | { kind: 'default'; modelId: string }
   | { kind: 'contextWindow'; modelId: string; contextWindowTokens: number | null }
   | ({ kind: 'providerEfforts' } & ProviderEfforts)
-  | { kind: 'effort'; modelId: string; reasoningEffort: ReasoningEffort | null };
+  | { kind: 'effort'; modelId: string; reasoningEffort: ReasoningEffort | null }
+  | { kind: 'modelRole'; role: 'fast'; value: ModelRoleConfiguration | null };
 export interface ModelSettingsView extends ConfigurationLocation {
   storeId: string;
   readSet: ModelSettingsReadSet | null;
   defaultModelId: string | null;
   providerEfforts?: ProviderEfforts[];
+  modelRoles?: { fast?: ModelRoleConfiguration };
   models: {
     id: string;
     enabled: boolean;
@@ -379,6 +384,59 @@ function publicError(error: unknown): AgentError {
         error instanceof ConfigurationError ? error.code : 'configuration_unavailable',
       );
 }
+function modelRoleTargetValue(value: unknown): ModelRoleTargetConfiguration | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const entry = value as Record<string, unknown>;
+  if (
+    Object.keys(entry).some((key) => !['model', 'reasoningEffort'].includes(key)) ||
+    typeof entry.model !== 'string' ||
+    !entry.model ||
+    (entry.reasoningEffort !== undefined &&
+      (typeof entry.reasoningEffort !== 'string' ||
+        !reasoningEfforts.includes(entry.reasoningEffort as ReasoningEffort)))
+  )
+    return undefined;
+  return {
+    model: entry.model,
+    ...(entry.reasoningEffort === undefined
+      ? {}
+      : { reasoningEffort: entry.reasoningEffort as ReasoningEffort }),
+  };
+}
+function normalizeModelRoleValue(value: unknown): ModelRoleConfiguration {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new ConfigurationError('invalid_user_model_role');
+  const entry = value as Record<string, unknown>;
+  if (Object.keys(entry).some((key) => !['model', 'reasoningEffort', 'purposes'].includes(key)))
+    throw new ConfigurationError('invalid_user_model_role');
+  const base = modelRoleTargetValue({
+    model: entry.model,
+    ...(entry.reasoningEffort === undefined ? {} : { reasoningEffort: entry.reasoningEffort }),
+  });
+  if (!base) throw new ConfigurationError('invalid_user_model_role');
+  let purposes: ModelRoleConfiguration['purposes'];
+  if (entry.purposes !== undefined) {
+    if (!entry.purposes || typeof entry.purposes !== 'object' || Array.isArray(entry.purposes))
+      throw new ConfigurationError('invalid_user_model_role');
+    const raw = entry.purposes as Record<string, unknown>;
+    if (Object.keys(raw).some((key) => !['sessionTitle', 'autoApproval'].includes(key)))
+      throw new ConfigurationError('invalid_user_model_role');
+    const sessionTitle =
+      raw.sessionTitle === undefined ? undefined : modelRoleTargetValue(raw.sessionTitle);
+    const autoApproval =
+      raw.autoApproval === undefined ? undefined : modelRoleTargetValue(raw.autoApproval);
+    if (
+      (raw.sessionTitle !== undefined && !sessionTitle) ||
+      (raw.autoApproval !== undefined && !autoApproval)
+    )
+      throw new ConfigurationError('invalid_user_model_role');
+    purposes = {
+      ...(sessionTitle ? { sessionTitle } : {}),
+      ...(autoApproval ? { autoApproval } : {}),
+    };
+  }
+  return { ...base, ...(purposes && Object.keys(purposes).length ? { purposes } : {}) };
+}
 function writableWebSearchMode(
   settings: unknown,
   providers: unknown,
@@ -577,6 +635,9 @@ export function createConfigurationManagement(options: {
         )
       )
         throw new AgentError('provider_default_model_in_use');
+      const roleIds = new Set(modelRoleModelIds(state.effective.modelRoles));
+      if (existing.some((model) => typeof model.id === 'string' && roleIds.has(model.id)))
+        throw new AgentError('provider_model_role_in_use');
     } else if (
       (operation.credential === 'replace') !== (input.secret !== undefined) ||
       (operation.credential === 'replace' && !input.secret?.trim()) ||
@@ -750,6 +811,7 @@ export function createConfigurationManagement(options: {
           readSet: state.readSet,
           defaultModelId: state.effective.modelId ?? null,
           providerEfforts: providerEfforts(state.user.value),
+          ...(state.effective.modelRoles ? { modelRoles: state.effective.modelRoles } : {}),
           models: (state.effective.models ?? []).map((model) => {
             const diagnostics = configured(model);
             const preset = diagnostics.length ? undefined : parseModelPreset(model.options);
@@ -1061,6 +1123,8 @@ export function createConfigurationManagement(options: {
                   throw new AgentError('provider_settings_override');
                 if (effective.modelId !== fresh.effective.modelId)
                   throw new AgentError('provider_default_model_in_use');
+                if (modelRoleModelIds(effective.modelRoles).some((id) => removedIds.has(id)))
+                  throw new AgentError('provider_model_role_in_use');
               };
               validateRemoval({ ...state.user.value, models });
               configurationState = 'outcome_unknown';
@@ -1280,8 +1344,50 @@ export function createConfigurationManagement(options: {
           const state = assertReadSet(input.expectedReadSet);
           const operation = input.operation;
           let operations: ConfigurationEdit[];
+          let roleValue: ModelRoleConfiguration | null | undefined;
           if (operation.kind === 'providerEfforts') {
             operations = [providerEffortEdit(state.user.value, operation)];
+          } else if (operation.kind === 'modelRole') {
+            if (operation.role !== 'fast') throw new ConfigurationError('invalid_user_model_role');
+            if (operation.value === null) {
+              roleValue = null;
+              operations =
+                state.user.value.modelRoles === undefined
+                  ? []
+                  : [{ kind: 'remove', path: ['modelRoles'] }];
+            } else {
+              const normalized = normalizeModelRoleValue(operation.value);
+              const validateTarget = (target: ModelRoleTargetConfiguration) => {
+                const model = state.effective.models?.find((entry) => entry.id === target.model);
+                if (!model) throw new AgentError('model_settings_model_missing');
+                if (model.enabled === false) throw new AgentError('model_settings_model_disabled');
+                if (configured(model).length)
+                  throw new AgentError('model_settings_model_unconfigured');
+                if (target.reasoningEffort !== undefined) {
+                  const connection = providerEfforts(state.user.value).find(
+                    (entry) => entry.connectionId === providerConnectionId(model),
+                  );
+                  if (
+                    connection?.choices &&
+                    !connection.choices.some((choice) => choice === target.reasoningEffort)
+                  )
+                    throw new ConfigurationError('invalid_user_model_role');
+                }
+              };
+              validateTarget(normalized);
+              if (normalized.purposes?.sessionTitle)
+                validateTarget(normalized.purposes.sessionTitle);
+              if (normalized.purposes?.autoApproval)
+                validateTarget(normalized.purposes.autoApproval);
+              roleValue = normalized;
+              operations = [
+                {
+                  kind: 'set',
+                  path: ['modelRoles'],
+                  value: { fast: normalized as unknown as Json },
+                },
+              ];
+            }
           } else {
             const selected = state.effective.models?.find(
               (model) => model.id === operation.modelId,
@@ -1403,7 +1509,10 @@ export function createConfigurationManagement(options: {
               });
               const candidateSnapshot = createConfigurationSnapshot(effective);
               if (operation.kind === 'providerEfforts') verifyProviderEfforts(candidate, operation);
-              else {
+              else if (operation.kind === 'modelRole') {
+                if (canonical(effective.modelRoles?.fast ?? null) !== canonical(roleValue ?? null))
+                  throw new ConfigurationError('model_settings_override');
+              } else {
                 const actual = effective.models?.find((model) => model.id === operation.modelId);
                 if (operation.kind === 'contextWindow') {
                   if (!actual || configured(actual).length)
@@ -1458,7 +1567,7 @@ export function createConfigurationManagement(options: {
       if (
         input.scope === 'workspace' &&
         input.operations.some((operation) =>
-          ['modelId', 'models'].includes(String(operation.path[0])),
+          ['modelId', 'models', 'modelRoles'].includes(String(operation.path[0])),
         )
       )
         throw new AgentError('model_settings_user_scope_required');
@@ -1508,9 +1617,15 @@ export function createConfigurationManagement(options: {
         );
       if (
         input.scope === 'workspace' &&
-        ['models', 'modelId', 'provider', 'model', 'disabledModels', 'modelOptions'].some((key) =>
-          Object.hasOwn(input.value, key),
-        )
+        [
+          'models',
+          'modelId',
+          'modelRoles',
+          'provider',
+          'model',
+          'disabledModels',
+          'modelOptions',
+        ].some((key) => Object.hasOwn(input.value, key))
       )
         throw new AgentError('model_settings_user_scope_required');
       const path = await pathFor(input);

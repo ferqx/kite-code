@@ -277,7 +277,7 @@ function settingsBackend() {
         if (operation.kind === 'providerEfforts')
           providerEfforts.find((row) => row.connectionId === operation.connectionId)!.choices =
             operation.choices;
-        else {
+        else if (operation.kind !== 'modelRole') {
           const model = models.find((entry) => entry.id === operation.modelId)!;
           if (operation.kind === 'default') defaultModelId = model.id;
           else if (operation.kind === 'enabled') model.enabled = operation.enabled;

@@ -68,6 +68,7 @@ test('all Settings categories render a consistent heading and detail retains its
       ['常规', '常规'],
       ['外观', '外观'],
       ['提供商与模型', '提供商与模型'],
+      ['模型角色', '模型角色'],
       ['插件', '插件'],
       ['网页搜索', '网页搜索'],
     ] as const;

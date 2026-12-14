@@ -13,7 +13,8 @@ type Mutation = Extract<
       | 'settings.models.enabled'
       | 'settings.models.default'
       | 'settings.models.contextWindow'
-      | 'settings.models.providerEfforts';
+      | 'settings.models.providerEfforts'
+      | 'settings.models.role';
   }
 >;
 type RowEdit = Exclude<Mutation, { method: 'settings.models.default' }>;
@@ -28,6 +29,12 @@ function matchesModelOperation(
         operation.kind === 'providerEfforts' &&
         operation.connectionId === input.connectionId &&
         canonicalModelBody(input.choices) === canonicalModelBody(operation.choices)
+      );
+    case 'settings.models.role':
+      return (
+        operation.kind === 'modelRole' &&
+        operation.role === input.role &&
+        canonicalModelBody(input.value) === canonicalModelBody(operation.value)
       );
     case 'settings.models.contextWindow':
       return (
@@ -58,6 +65,8 @@ function project(
     string,
     Extract<RowEdit, { method: 'settings.models.providerEfforts' }>['choices']
   >();
+  let role: Extract<RowEdit, { method: 'settings.models.role' }>['value'] | undefined;
+  let roleChanged = false;
   function add(edit: RowEdit) {
     switch (edit.method) {
       case 'settings.models.enabled':
@@ -69,6 +78,10 @@ function project(
       case 'settings.models.providerEfforts':
         providers.set(edit.connectionId, edit.choices);
         break;
+      case 'settings.models.role':
+        role = edit.value;
+        roleChanged = true;
+        break;
     }
   }
   if (head && head.method !== 'settings.models.default') add(head);
@@ -76,6 +89,7 @@ function project(
   return {
     ...facts,
     ...(head?.method === 'settings.models.default' ? { defaultModelId: head.modelId } : {}),
+    ...(roleChanged ? { modelRoles: role ? { fast: role } : {} } : {}),
     ...(providers.size
       ? {
           providerEfforts: facts.providerEfforts?.map((item) =>
@@ -103,6 +117,8 @@ function project(
   };
 }
 function hasChange(facts: NativeModelSettingsFacts, edit: RowEdit) {
+  if (edit.method === 'settings.models.role')
+    return canonicalModelBody(facts.modelRoles?.fast ?? null) !== canonicalModelBody(edit.value);
   if (edit.method === 'settings.models.providerEfforts') {
     const current = facts.providerEfforts?.find((item) => item.connectionId === edit.connectionId);
     return current && current.choices?.join() !== edit.choices?.join();
@@ -245,13 +261,17 @@ export class NativeModelToggleQueue {
       (value.operation.kind === 'providerEfforts'
         ? typeof value.operation.connectionId === 'string' &&
           (value.operation.choices === null || Array.isArray(value.operation.choices))
-        : typeof value.operation.modelId === 'string' &&
-          value.operation.modelId.length > 0 &&
-          (value.operation.kind === 'default' ||
-            (value.operation.kind === 'contextWindow' &&
-              (value.operation.contextWindowTokens === null ||
-                Number.isSafeInteger(value.operation.contextWindowTokens))) ||
-            (value.operation.kind === 'enabled' && typeof value.operation.enabled === 'boolean')))
+        : value.operation.kind === 'modelRole'
+          ? value.operation.role === 'fast' &&
+            (value.operation.value === null ||
+              (typeof value.operation.value === 'object' && value.operation.value !== null))
+          : typeof value.operation.modelId === 'string' &&
+            value.operation.modelId.length > 0 &&
+            (value.operation.kind === 'default' ||
+              (value.operation.kind === 'contextWindow' &&
+                (value.operation.contextWindowTokens === null ||
+                  Number.isSafeInteger(value.operation.contextWindowTokens))) ||
+              (value.operation.kind === 'enabled' && typeof value.operation.enabled === 'boolean')))
     );
   }
   private matches(input: Mutation | undefined, entry: NativeModelSettingsSubmission) {
@@ -706,7 +726,11 @@ export class NativeModelToggleQueue {
         return false;
     } else if (!this.begin()) return false;
     const target =
-      input.method === 'settings.models.providerEfforts' ? input.connectionId : input.modelId;
+      input.method === 'settings.models.providerEfforts'
+        ? input.connectionId
+        : input.method === 'settings.models.role'
+          ? input.role
+          : input.modelId;
     this.queued.set(`${input.method}:${target}`, input);
     this.publish(
       input.method === 'settings.models.contextWindow' &&
@@ -870,7 +894,8 @@ export class NativeModelToggleQueue {
     if (input.method === 'settings.models.enabled') return this.toggle(input);
     if (
       input.method === 'settings.models.contextWindow' ||
-      input.method === 'settings.models.providerEfforts'
+      input.method === 'settings.models.providerEfforts' ||
+      input.method === 'settings.models.role'
     )
       return this.enqueue(input);
     if (input.method === 'settings.models.default') {

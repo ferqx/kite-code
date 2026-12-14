@@ -149,6 +149,23 @@ export function TuiModelPanel({ controller }: { controller: TuiController }) {
     none: 'Turn reasoning off.',
   };
   const displayModel = (id: string) => facts?.models.find((model) => model.id === id)?.model ?? id;
+  const fast = facts?.modelRoles?.fast;
+  const fastIds = new Set<string>();
+  if (fast) {
+    fastIds.add(fast.model);
+    if (fast.purposes?.sessionTitle) fastIds.add(fast.purposes.sessionTitle.model);
+    if (fast.purposes?.autoApproval) fastIds.add(fast.purposes.autoApproval.model);
+  }
+  const roleSummary = !facts
+    ? undefined
+    : !fast
+      ? originalLabel('model.roleSummary')
+      : !fast.purposes?.sessionTitle && !fast.purposes?.autoApproval
+        ? originalLabel('model.roleSummaryConfigured', { model: displayModel(fast.model) })
+        : originalLabel('model.roleSummaryPurposes', {
+            title: displayModel((fast.purposes?.sessionTitle ?? fast).model),
+            approval: displayModel((fast.purposes?.autoApproval ?? fast).model),
+          });
   return (
     <TuiOverlayFrame
       compact={compact}
@@ -239,6 +256,11 @@ export function TuiModelPanel({ controller }: { controller: TuiController }) {
             </>
           ) : (
             <Box flexDirection="column">
+              {roleSummary && (
+                <Box paddingX={1}>
+                  <Text dimColor>{roleSummary}</Text>
+                </Box>
+              )}
               {rows.slice(offset, offset + page).map((model, i) => {
                 const rowIndex = offset + i;
                 const duplicate = rows.some(
@@ -247,6 +269,18 @@ export function TuiModelPanel({ controller }: { controller: TuiController }) {
                     other.provider === model.provider &&
                     other.model === model.model,
                 );
+                const secondary = [
+                  !model.configured
+                    ? t('Model configuration incomplete')
+                    : !model.enabled
+                      ? t('Disabled')
+                      : duplicate
+                        ? terminalText(model.id)
+                        : '',
+                  fastIds.has(model.id) ? originalLabel('model.fastRole') : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ');
                 return (
                   <Box key={model.id} flexDirection="column">
                     {(i === 0 || rows[rowIndex - 1]?.provider !== model.provider) &&
@@ -260,15 +294,7 @@ export function TuiModelPanel({ controller }: { controller: TuiController }) {
                     <OverlayListRow
                       selected={index === rowIndex}
                       primary={terminalText(model.model ?? model.id)}
-                      secondary={
-                        !model.configured
-                          ? t('Model configuration incomplete')
-                          : !model.enabled
-                            ? t('Disabled')
-                            : duplicate
-                              ? terminalText(model.id)
-                              : undefined
-                      }
+                      secondary={secondary || undefined}
                       trailing={
                         <OverlayStatusColumn
                           active={model.id === facts.defaultModelId}

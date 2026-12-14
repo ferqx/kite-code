@@ -147,6 +147,7 @@ export class NativeProviderSettings {
             ...(connection.name === undefined ? {} : { name: connection.name }),
             modelIds: [...(connection.modelIds ?? [])],
             defaultModelIds: [...(connection.defaultModelIds ?? [])],
+            roleModelIds: [...(connection.roleModelIds ?? [])],
             scheduledTaskNames: this.scheduledReferences(view.storeId, connection.modelIds ?? []),
             baseURL: connection.baseURL,
             protocol: connection.protocol,
@@ -194,6 +195,7 @@ export class NativeProviderSettings {
     connection: NativeProviderSettingsFacts['providers'][number]['connections'][number],
   ) {
     if (connection.defaultModelIds?.length) throw new ClientError('provider_default_model_in_use');
+    if (connection.roleModelIds?.length) throw new ClientError('provider_model_role_in_use');
     if (!this.data?.scheduledTasks || !this.data?.scheduledTaskRuns)
       throw new ClientError('configuration_storage_unavailable');
     if (this.scheduledReferences(storeId, connection.modelIds ?? []).length)

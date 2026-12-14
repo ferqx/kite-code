@@ -373,9 +373,11 @@ export function NativeModelSettingsFeedback({ state }: { state: NativeModelSetti
                     ? '上下文长度'
                     : submission.operation.kind === 'providerEfforts'
                       ? '提供商思考强度'
-                      : submission.operation.enabled
-                        ? '模型启用'
-                        : '模型禁用'}
+                      : submission.operation.kind === 'modelRole'
+                        ? '模型角色'
+                        : submission.operation.enabled
+                          ? '模型启用'
+                          : '模型禁用'}
                 更改结果待确认。
               </p>
               <Button

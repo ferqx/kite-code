@@ -405,6 +405,30 @@ const providerEffortSelection = z
   .refine((values) => new Set(values).size === values.length)
   .meta({ uniqueItems: true })
   .nullable();
+const reasoningEffortValue = z.enum([
+  'none',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+  'ultar',
+]);
+const modelRoleTarget = z.strictObject({
+  model: definitionId,
+  reasoningEffort: reasoningEffortValue.optional(),
+});
+const modelRoleConfiguration = z.strictObject({
+  model: definitionId,
+  reasoningEffort: reasoningEffortValue.optional(),
+  purposes: z
+    .strictObject({
+      sessionTitle: modelRoleTarget.optional(),
+      autoApproval: modelRoleTarget.optional(),
+    })
+    .optional(),
+});
 const modelSettingsOperation = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('enabled'), modelId: definitionId, enabled: z.boolean() }),
   z.strictObject({ kind: z.literal('default'), modelId: definitionId }),
@@ -421,9 +445,12 @@ const modelSettingsOperation = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('effort'),
     modelId: definitionId,
-    reasoningEffort: z
-      .enum(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultar'])
-      .nullable(),
+    reasoningEffort: reasoningEffortValue.nullable(),
+  }),
+  z.strictObject({
+    kind: z.literal('modelRole'),
+    role: z.literal('fast'),
+    value: modelRoleConfiguration.nullable(),
   }),
 ]);
 const modelSettingsMarker = z.strictObject({
@@ -995,6 +1022,11 @@ export const schemas = {
     providerEfforts: z
       .array(z.strictObject({ connectionId: etag, choices: providerEffortSelection }))
       .optional(),
+    modelRoles: z
+      .object({
+        fast: modelRoleConfiguration.optional(),
+      })
+      .optional(),
     models: z.array(
       z.object({
         id: definitionId,
@@ -1051,6 +1083,7 @@ export const schemas = {
               name: z.string().optional(),
               modelIds: z.array(definitionId).optional(),
               defaultModelIds: z.array(definitionId).optional(),
+              roleModelIds: z.array(definitionId).optional(),
               baseURL: z.string(),
               hasCredential: z.boolean(),
               protocol: z.enum(['chat-completions', 'responses']),

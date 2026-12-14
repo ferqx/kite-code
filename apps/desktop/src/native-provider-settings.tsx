@@ -114,12 +114,15 @@ function rejectedBeforeProviderDispatch(code: string) {
     'model_protocol_unsupported',
     'provider_protocol_locked',
     'provider_default_model_in_use',
+    'provider_model_role_in_use',
     'provider_scheduled_model_in_use',
     'provider_credential_required',
   ].includes(code);
 }
 function removalBlockedMessage(code: string) {
   if (code === 'provider_default_model_in_use') return '请先在配置文件中改用其他默认模型。';
+  if (code === 'provider_model_role_in_use')
+    return '快速模型仍引用此连接，请先在模型角色中改选或清除。';
   if (code === 'provider_scheduled_model_in_use')
     return '仍有定时任务使用此连接，请先改用其他模型或等待运行结束。';
   if (code === 'configuration_observation_changed') return '配置已更新，请重新确认删除。';
@@ -141,6 +144,7 @@ function connectionFingerprint(provider: Provider, connection?: Connection) {
           modelNames: connection.modelNames,
           modelIds: connection.modelIds ?? [],
           defaultModelIds: connection.defaultModelIds ?? [],
+          roleModelIds: connection.roleModelIds ?? [],
         }
       : {}),
   });

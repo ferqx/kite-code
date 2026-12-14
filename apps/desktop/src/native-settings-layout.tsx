@@ -10,19 +10,26 @@ import { flushSync } from 'react-dom';
 import { NativeSettingsDetailNavigation } from './native-settings-heading';
 import './native-settings-layout.css';
 
-export type NativeSettingsPage = 'general' | 'appearance' | 'providers' | 'plugins' | 'webSearch';
+export type NativeSettingsPage =
+  | 'general'
+  | 'appearance'
+  | 'providers'
+  | 'modelRoles'
+  | 'plugins'
+  | 'webSearch';
 
 const categories = {
   general: { label: '常规', icon: 'general' },
   appearance: { label: '外观', icon: 'appearance' },
   providers: { label: '提供商与模型', icon: 'providers' },
+  modelRoles: { label: '模型角色', icon: 'roles' },
   plugins: { label: '插件', icon: 'mcp' },
   webSearch: { label: '网页搜索', icon: 'webSearch' },
 } as const;
 
 const groups = [
   { label: '应用', pages: ['general', 'appearance'] },
-  { label: '模型与扩展', pages: ['providers', 'plugins', 'webSearch'] },
+  { label: '模型与扩展', pages: ['providers', 'modelRoles', 'plugins', 'webSearch'] },
 ] as const;
 
 const listNames: Partial<Record<NativeSettingsPage, string>> = {

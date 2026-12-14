@@ -43,6 +43,28 @@ function object(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
+function modelRoleModelIds(facts: NativeModelSettingsFacts | undefined) {
+  const fast = facts?.modelRoles?.fast;
+  if (!fast) return new Set<string>();
+  return new Set(
+    [
+      fast.model,
+      ...(fast.purposes?.sessionTitle ? [fast.purposes.sessionTitle.model] : []),
+      ...(fast.purposes?.autoApproval ? [fast.purposes.autoApproval.model] : []),
+    ].filter((id): id is string => typeof id === 'string'),
+  );
+}
+function modelRoleSummary(facts: NativeModelSettingsFacts) {
+  const fast = facts.modelRoles?.fast;
+  if (!fast) return '快速模型 · 会话标题、自动审批；未配置时跟随默认模型';
+  const nameOf = (id: string) => facts.models.find((model) => model.id === id)?.model ?? id;
+  if (!fast.purposes?.sessionTitle && !fast.purposes?.autoApproval)
+    return `快速模型 · 会话标题、自动审批：${nameOf(fast.model)}`;
+  const title = fast.purposes?.sessionTitle ?? fast;
+  const approval = fast.purposes?.autoApproval ?? fast;
+  return `快速模型 · 标题：${nameOf(title.model)} · 审批：${nameOf(approval.model)}`;
+}
+
 type ModelProtocol = 'chat-completions' | 'responses';
 function modelProtocol(model: {
   provider?: unknown;
@@ -533,6 +555,7 @@ export function NativeModelPicker({
       reasoningEffort,
     );
   }
+  const fastIds = modelRoleModelIds(facts);
   return (
     <section
       data-model-picker
@@ -564,6 +587,7 @@ export function NativeModelPicker({
                   name: model.model ?? model.id,
                   reasoningEffort: model.reasoningEffort ?? undefined,
                   reasoningEffortChoices: chatEffortChoices(model, facts),
+                  ...(fastIds.has(model.id) ? { roleBadges: ['快速'] } : {}),
                 }))
           }
           disabled={!preview && protocol.unavailable}
@@ -573,6 +597,7 @@ export function NativeModelPicker({
           }}
           onReasoningEffortChange={(effort) => setEffort(effort)}
           modelSelectionHint={protocol.protocol ? '仅显示当前对话可用的模型' : undefined}
+          roleSummary={!preview && facts ? modelRoleSummary(facts) : undefined}
         />
       </ReadGate>
       {!reportError && !preview && protocol.unavailable && (

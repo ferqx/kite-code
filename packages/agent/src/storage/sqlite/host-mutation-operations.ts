@@ -3,6 +3,7 @@ import { validateMcpSourceEntry } from '../../config/mcp-entry';
 import {
   modelEfforts,
   validInitialModelSettings,
+  validModelRoleOperation,
   validUserModelSetting,
 } from '../../config/model-settings';
 import { canonicalJson } from '../../json';
@@ -442,8 +443,13 @@ function safe(db: SqliteOperations, input: Parameters<Store['beginHostMutation']
         !operation ||
         typeof operation !== 'object' ||
         Array.isArray(operation) ||
-        (operation.kind === 'providerEfforts' || operation.kind === 'contextWindow'
-          ? value.scope !== 'user' || !validUserModelSetting(operation)
+        (operation.kind === 'providerEfforts' ||
+        operation.kind === 'contextWindow' ||
+        operation.kind === 'modelRole'
+          ? value.scope !== 'user' ||
+            !(operation.kind === 'modelRole'
+              ? validModelRoleOperation(operation)
+              : validUserModelSetting(operation))
           : typeof operation.modelId !== 'string' ||
             !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(operation.modelId) ||
             (operation.kind === 'enabled'

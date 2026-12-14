@@ -35,6 +35,7 @@ const {
   useNativeModelSettings,
 } = await import('../../../src/native-model-settings');
 const { NativeConnectionModels } = await import('../../../src/native-connection-models');
+const { NativeModelRoleSettings } = await import('../../../src/native-model-role-settings');
 Object.assign(globalThis, priorBootstrap);
 bootstrap.window.close();
 
@@ -154,6 +155,10 @@ function ManagedModelDialog(props: NativeModelSettingsProps & { modelIds: readon
     </Dialog>
   );
 }
+function RolePart(props: NativeModelSettingsProps) {
+  const state = useNativeModelSettings(props);
+  return <NativeModelRoleSettings state={state} />;
+}
 export function fixture(
   request: NativeBridge['request'],
   modelIds?: readonly string[],
@@ -170,6 +175,9 @@ export function fixture(
   };
   const restoreLayout = prepareDesktopDom(dom);
   Object.defineProperty(dom.window.HTMLElement.prototype, 'scrollIntoView', { value: () => {} });
+  Object.defineProperty(dom.window.HTMLCanvasElement.prototype, 'getContext', {
+    value: () => null,
+  });
   Object.assign(globalThis, {
     window: dom.window,
     document: dom.window.document,
@@ -239,6 +247,22 @@ export function fixture(
       act(async () => {
         button('默认模型').dispatchEvent(
           new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }),
+        );
+      }),
+    renderRole: (
+      selection?: NativeSelection,
+      submissions: NativeModelSettingsSubmission[] = [],
+      options: Partial<NativeModelSettingsProps> = {},
+    ) =>
+      act(async () => {
+        root.render(
+          <RolePart
+            bridge={bridge}
+            generation={1}
+            selection={selection}
+            submissions={submissions}
+            {...options}
+          />,
         );
       }),
     choose: (id: string) =>

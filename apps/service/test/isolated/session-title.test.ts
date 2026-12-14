@@ -544,3 +544,150 @@ test.each([
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('a fast role sessionTitle purpose override routes naming with its own effort while the business Run stays on the default model', async () => {
+  const root = temporaryDirectory('kite-service-title-fast-role-');
+  const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'test' });
+  const requests: Record<string, unknown>[] = [];
+  const title = '快速模型生成会话标题';
+  const provider = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(request) {
+      const body = (await request.json()) as Record<string, unknown>;
+      requests.push(body);
+      const messages = body.messages as { role: string; content: string }[];
+      const naming = messages[0]?.content.includes('readable conversation title');
+      const chunk = (delta: unknown, finishReason: string | null = null) =>
+        `data: ${JSON.stringify({ id: 'title-fast-fixture', object: 'chat.completion.chunk', created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
+      return new Response(
+        `${chunk({ role: 'assistant', content: naming ? `“${title}”` : '任务已完成。' })}${chunk({}, 'stop')}data: [DONE]\n\n`,
+        { headers: { 'content-type': 'text/event-stream' } },
+      );
+    },
+  });
+  const config = join(root, 'user.jsonc');
+  writeFileSync(
+    config,
+    JSON.stringify({
+      modelId: 'main',
+      tools: [],
+      models: [
+        {
+          id: 'main',
+          provider: 'compatible',
+          model: 'actual-main',
+          baseURL: `http://127.0.0.1:${provider.port}/v1`,
+          options: { temperature: 0.2, maxOutputTokens: 512, reasoningEffort: 'high' },
+        },
+        {
+          id: 'fast',
+          provider: 'compatible',
+          model: 'actual-fast',
+          baseURL: `http://127.0.0.1:${provider.port}/v1`,
+          options: { temperature: 0.3, maxOutputTokens: 256, reasoningEffort: 'low' },
+        },
+        {
+          id: 'title',
+          provider: 'compatible',
+          model: 'actual-title',
+          baseURL: `http://127.0.0.1:${provider.port}/v1`,
+          options: { temperature: 0.4, maxOutputTokens: 128, reasoningEffort: 'low' },
+        },
+      ],
+      modelRoles: {
+        fast: {
+          model: 'fast',
+          reasoningEffort: 'medium',
+          purposes: { sessionTitle: { model: 'title', reasoningEffort: 'high' } },
+        },
+      },
+    }),
+  );
+  privateDirectory(profile.profilePath);
+  const host = createDefaultProcessConfiguration({
+    profile,
+    userConfigurationPath: config,
+    credentialBackend: {
+      kind: 'temporary',
+      put: async () => {},
+      remove: async () => {},
+      resolve: async () => null,
+    },
+  });
+  const store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
+  const runtime = createRuntime({ ...host, store, permissions: host.permissions! });
+  host.permissionManagement?.(runtime);
+  const expectedStoreId = (await store.getMetadata()).storeId;
+  await runtime.createWorkspace({
+    expectedStoreId,
+    id: 'w',
+    rootUri: pathToFileURL(root).href,
+    name: 'Fixture',
+  });
+  const service = await startService({
+    runtime,
+    subjectId: 'owner',
+    buildId: 'title-fast-role-fixture',
+    profile: {
+      dataRoot: profile.dataRoot,
+      name: profile.profile,
+      accessKey: profile.profileAccessKey,
+    },
+  });
+  const client = createClient({
+    endpoint: service.endpoint,
+    token: service.bootstrap.token,
+    expected: {
+      profile: service.bootstrap.profile,
+      apiMajor: 1,
+      requiredCapabilities: ['commands', 'sessions'],
+    },
+  });
+  try {
+    await client.connect();
+    await client.createSession({
+      expectedStoreId,
+      commandId: 'create',
+      sessionId: 's',
+      workspaceId: 'w',
+      title: '',
+    });
+    await client.startRun('s', {
+      expectedStoreId,
+      commandId: 'work',
+      kind: 'run.start',
+      content: '请帮我验证快速模型负责生成会话标题。',
+    });
+    await runtime.waitForCommand('work');
+    await namingSettled(store, 's');
+    const view = await client.getView('s');
+    expect(view.session).toMatchObject({ title });
+    expect(requests).toHaveLength(2);
+    const naming = requests.find((body) =>
+      (body.messages as { content: string }[])[0]?.content.includes('readable conversation title'),
+    )!;
+    expect(naming).toMatchObject({
+      model: 'actual-title',
+      temperature: 0.4,
+      max_tokens: 128,
+      reasoning_effort: 'high',
+    });
+    const business = requests.find((body) => body !== naming)!;
+    expect(business).toMatchObject({
+      model: 'actual-main',
+      temperature: 0.2,
+      max_tokens: 512,
+      reasoning_effort: 'high',
+    });
+    const namingExecution = view.executions.find(
+      (execution) => execution.kind === 'model' && execution.runId === null,
+    )!;
+    expect(namingExecution.definitionId).toBe('title');
+  } finally {
+    client.disposeNetwork();
+    await service.close();
+    provider.stop(true);
+    rmSync(root, { recursive: true, force: true });
+  }
+});

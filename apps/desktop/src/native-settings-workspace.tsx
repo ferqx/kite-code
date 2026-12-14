@@ -11,6 +11,7 @@ import type { NativeSettingsEditorControl, NativeSettingsRequestPort } from './n
 import { useNativeErrorFeedback } from './native-error-feedback';
 import { NativeGeneralSettings } from './native-general-settings';
 import { NativeToast } from './native-message';
+import { NativeModelRoleSettingsPage } from './native-model-role-settings';
 import { NativePluginConnectionDialog } from './native-plugin-connections';
 import { NativePluginDirectory } from './native-plugins-settings';
 import { NativeProviderModelSettings } from './native-provider-model-settings';
@@ -276,6 +277,18 @@ function SettingsWorkspace({
                   <p role="status">当前连接不支持网页搜索设置。</p>
                 </section>
               )
+            ) : page === 'modelRoles' ? (
+              <NativeModelRoleSettingsPage
+                key={JSON.stringify([generation, storeId, selection?.session.id])}
+                bridge={bridge}
+                generation={generation}
+                selection={selection}
+                storeId={storeId}
+                modelSubmissions={state.modelSubmissions ?? []}
+                providerSubmissions={state.providerSubmissions ?? []}
+                onSaved={onSaved}
+                onModelWritingChange={onModelWritingChange}
+              />
             ) : page === 'plugins' ? (
               <NativePluginDirectory
                 key={JSON.stringify([generation, storeId])}

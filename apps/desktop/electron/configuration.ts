@@ -151,6 +151,9 @@ export class NativeConfiguration {
         ...(configuration.providerEfforts
           ? { providerEfforts: structuredClone(configuration.providerEfforts) }
           : {}),
+        ...(configuration.modelRoles
+          ? { modelRoles: structuredClone(configuration.modelRoles) }
+          : {}),
         models: configuration.models.map((model) => ({
           id: model.id,
           enabled: model.enabled,
@@ -205,6 +208,25 @@ export class NativeConfiguration {
         )
       )
         throw new ClientError('provider_settings_override');
+    } else if (operation.kind === 'modelRole') {
+      validateRequest('ModelSettingsOperation', operation);
+      if (operation.value) {
+        const targets = [
+          operation.value,
+          ...(operation.value.purposes?.sessionTitle
+            ? [operation.value.purposes.sessionTitle]
+            : []),
+          ...(operation.value.purposes?.autoApproval
+            ? [operation.value.purposes.autoApproval]
+            : []),
+        ];
+        for (const target of targets) {
+          const model = observed.facts.models.find((model) => model.id === target.model);
+          if (!model) throw new ClientError('model_settings_model_missing');
+          if (!model.enabled) throw new ClientError('model_settings_model_disabled');
+          if (!model.configured) throw new ClientError('model_settings_model_unconfigured');
+        }
+      }
     } else {
       const model = observed.facts.models.find((model) => model.id === operation.modelId);
       if (!model) throw new ClientError('model_settings_model_missing');

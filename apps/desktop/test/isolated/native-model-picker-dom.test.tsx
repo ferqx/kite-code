@@ -962,3 +962,53 @@ test('model read failure deduplication ends on session revisit but not a backgro
     await f.close();
   }
 });
+
+test('the model picker shows fast role badges and the resolved purpose summary', async () => {
+  const f = fixture();
+  const catalogue: NativeModelSettingsFacts = {
+    ...facts,
+    selectedModelId: 'a',
+    modelRoles: {
+      fast: {
+        model: 'b',
+        purposes: { sessionTitle: { model: 'a' } },
+      },
+    },
+  };
+  const bridge: NativeBridge = { watch: () => () => {}, request: async () => catalogue };
+  const selection = selected('s');
+  const scope = nativeModelScope(1, selection);
+  try {
+    await act(async () => {
+      f.root.render(
+        <NativeModelPicker
+          bridge={bridge}
+          generation={1}
+          selection={selection}
+          value={{}}
+          onChange={() => {}}
+          onReady={() => {}}
+          prepared={{ key: scope.readKey, facts: catalogue, error: '' }}
+        />,
+      );
+    });
+    const trigger = f.element.querySelector<HTMLElement>('[data-model-trigger]')!;
+    await act(async () => {
+      trigger.click();
+    });
+    await f.click('选择模型，当前 openai / remote-a');
+    expect(f.element.querySelector('.model-role-summary')?.textContent).toBe(
+      '快速模型 · 标题：remote-a · 审批：remote-b',
+    );
+    const badges = [...f.element.querySelectorAll('.model-role-badge')].map(
+      (entry) => entry.textContent,
+    );
+    expect(badges.filter((entry) => entry === '快速')).toHaveLength(1);
+    await f.click('deepseek');
+    expect(
+      f.element.querySelector('[aria-label="选择模型 b"] .model-role-badge')?.textContent,
+    ).toBe('快速');
+  } finally {
+    await f.close();
+  }
+});

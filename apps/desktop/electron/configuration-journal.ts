@@ -66,7 +66,8 @@ export function parseConfigurationRecord(value: unknown): NativeConfigurationRec
     if (
       row.input.operation.kind === 'effort' ||
       ((row.input.operation.kind === 'contextWindow' ||
-        row.input.operation.kind === 'providerEfforts') &&
+        row.input.operation.kind === 'providerEfforts' ||
+        row.input.operation.kind === 'modelRole') &&
         (model.scope !== 'user' || model.workspaceId !== undefined)) ||
       !['user', 'workspace'].includes(model.scope) ||
       model.workspaceId !== row.input.workspaceId ||

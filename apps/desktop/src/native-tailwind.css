@@ -594,6 +594,18 @@ html[data-platform="macos"] .kite-client.shell {
 .kite-client .desktop-settings .settings-model-diagnostic {
   border-top: 1px solid var(--border);
 }
+.kite-client .desktop-settings .settings-model-role-controls {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+  max-inline-size: 100%;
+}
+.kite-client .desktop-settings .settings-model-role-controls .model-effort-trigger {
+  color: var(--foreground);
+}
 @media (max-width: 760px) {
   .kite-client .desktop-settings .settings-models-title {
     align-items: flex-start;

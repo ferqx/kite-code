@@ -693,7 +693,11 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     throw Error('invalid_native_request');
   if (method === 'settings.models.enabled' && typeof input.enabled !== 'boolean')
     throw Error('invalid_native_request');
-  if (method === 'settings.models.contextWindow' || method === 'settings.models.providerEfforts') {
+  if (
+    method === 'settings.models.contextWindow' ||
+    method === 'settings.models.providerEfforts' ||
+    method === 'settings.models.role'
+  ) {
     try {
       validateRequest(
         'ModelSettingsOperation',
@@ -703,7 +707,9 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
               modelId: input.modelId,
               contextWindowTokens: input.contextWindowTokens,
             }
-          : { kind: 'providerEfforts', connectionId: input.connectionId, choices: input.choices },
+          : method === 'settings.models.providerEfforts'
+            ? { kind: 'providerEfforts', connectionId: input.connectionId, choices: input.choices }
+            : { kind: 'modelRole', role: input.role, value: input.value },
       );
     } catch {
       throw Error('invalid_native_request');

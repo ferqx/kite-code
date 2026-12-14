@@ -152,6 +152,7 @@ const methodNames = [
   'settings.models.default',
   'settings.models.contextWindow',
   'settings.models.providerEfforts',
+  'settings.models.role',
   'settings.models.lookup',
   'settings.userMcp.read',
   'settings.userMcp.close',

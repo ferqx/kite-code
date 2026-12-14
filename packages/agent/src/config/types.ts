@@ -1,3 +1,4 @@
+import type { ReasoningEffort } from '@kite-ai/ai';
 import type { Json } from '../storage/types';
 
 export type { Json } from '../storage/types';
@@ -25,9 +26,23 @@ export type ModelConfiguration = NamedConfiguration & {
     maxOutputTokens?: number;
   };
 };
+export type ModelRoleTargetConfiguration = {
+  model: string;
+  reasoningEffort?: ReasoningEffort;
+};
+export type ModelRoleConfiguration = ModelRoleTargetConfiguration & {
+  purposes?: {
+    sessionTitle?: ModelRoleTargetConfiguration;
+    autoApproval?: ModelRoleTargetConfiguration;
+  };
+};
+export type ModelRoleMapConfiguration = {
+  fast?: ModelRoleConfiguration;
+};
 export type EffectiveConfiguration = JsonObject & {
   modelId?: string | null;
   models?: ModelConfiguration[];
+  modelRoles?: ModelRoleMapConfiguration;
   tools?: NamedConfiguration[];
   skills?: NamedConfiguration[];
   mcp?: NamedConfiguration[];

@@ -109,6 +109,7 @@ test('settings routes share a retained list and a separate editor host in one wo
       '常规',
       '外观',
       '提供商与模型',
+      '模型角色',
       '插件',
       '网页搜索',
     ]);

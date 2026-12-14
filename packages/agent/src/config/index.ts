@@ -70,5 +70,8 @@ export {
   type EffectiveConfiguration,
   type JsonObject,
   type ModelConfiguration,
+  type ModelRoleConfiguration,
+  type ModelRoleMapConfiguration,
+  type ModelRoleTargetConfiguration,
   type NamedConfiguration,
 } from './types';

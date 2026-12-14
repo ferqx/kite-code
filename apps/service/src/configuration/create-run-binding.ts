@@ -57,6 +57,12 @@ import {
 import { mcpSourceRegistrationToolId, mcpSourcesExtensionId } from '../mcp-source-configuration';
 import { modelBindingDigest, parseModelPreset } from '../model-options';
 import { isSupportedModelProvider, modelProtocol } from '../model-providers';
+import {
+  resolveModelRoleTarget,
+  roleTargetModel,
+  sealedRoleModel,
+  sealedTitleRoleTarget,
+} from '../model-roles';
 import { resolveModelTransport } from '../model-transport';
 import { directoryIndependentTool } from '../permission-configuration';
 import {
@@ -328,6 +334,10 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       if (user.browser !== undefined || project.browser !== undefined)
         throw new ConfigurationError('browser_configuration_host_owned');
       const current = explicitConfiguration(explicit);
+      const titleRole =
+        selection?.modelOnly && selection.titleSource
+          ? sealedTitleRoleTarget(selection.titleSource)
+          : undefined;
       const request =
         modelSelection ??
         (command.request as { modelId?: string; reasoningEffort?: ReasoningEffort });
@@ -359,7 +369,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         }
       }
       if (modelSelection) current.modelId = modelSelection.modelId;
-      else if (selection) current.modelId = selection.modelId;
+      else if (selection) current.modelId = titleRole?.target.model ?? selection.modelId;
       else if (request.modelId !== undefined) current.modelId = request.modelId;
       const explicitBrowser = [user, project, current]
         .flatMap((layer) => (Array.isArray(layer.tools) ? layer.tools : []))
@@ -424,7 +434,13 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         if (selection.inheritedModelPreset.options === undefined) delete selected.options;
         else selected.options = structuredClone(selection.inheritedModelPreset.options);
       }
-      if (
+      if (titleRole) {
+        if (titleRole.target.reasoningEffort !== undefined)
+          selected.options = {
+            ...selected.options,
+            reasoningEffort: titleRole.target.reasoningEffort,
+          };
+      } else if (
         (!selection || workspaceUnavailable || recovery?.runIdentity || selection.titleSource) &&
         request.reasoningEffort !== undefined
       ) {
@@ -459,30 +475,48 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           let saved = manifest.snapshot as Record<string, Json> | undefined;
           if (saved?.kind === 'human_input_processing')
             saved = saved.originalConfiguration as Record<string, Json>;
-          const digest = modelBindingDigest(selected);
-          // Older seals included the maintenance estimate when the model declared no window.
-          if (
-            manifest.modelId !== selected.id ||
-            !saved ||
-            saved.version !== 1 ||
-            !saved.configuration ||
-            typeof saved.configuration !== 'object' ||
-            Array.isArray(saved.configuration) ||
-            createConfigurationSnapshot(saved.configuration).digest !== saved.digest ||
-            (saved.modelBindingDigest !== digest &&
-              (selected.modelCapabilities?.contextWindowTokens !== undefined ||
-                saved.modelBindingDigest !==
-                  modelBindingDigest({
-                    ...selected,
-                    modelCapabilities: {
-                      ...selected.modelCapabilities,
-                      contextWindowTokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
-                    },
-                  }))) ||
-            planningSnapshotDigest(saved.modelTransport ?? null) !==
-              planningSnapshotDigest(modelTransport.snapshot)
-          )
-            throw new AgentError('session_title_configuration_changed');
+          const savedValid =
+            !!saved &&
+            saved.version === 1 &&
+            typeof saved.digest === 'string' &&
+            !!saved.configuration &&
+            typeof saved.configuration === 'object' &&
+            !Array.isArray(saved.configuration) &&
+            createConfigurationSnapshot(saved.configuration).digest === saved.digest;
+          const transportMatches =
+            planningSnapshotDigest(saved?.modelTransport ?? null) ===
+            planningSnapshotDigest(modelTransport.snapshot);
+          if (titleRole) {
+            const sealed = savedValid ? sealedRoleModel(saved!, titleRole.target) : undefined;
+            if (
+              !sealed ||
+              modelBindingDigest(selected) !==
+                modelBindingDigest(
+                  roleTargetModel(sealed, titleRole.target.reasoningEffort as ReasoningEffort),
+                ) ||
+              !transportMatches
+            )
+              throw new AgentError('session_title_configuration_changed');
+          } else {
+            const digest = modelBindingDigest(selected);
+            // Older seals included the maintenance estimate when the model declared no window.
+            if (
+              manifest.modelId !== selected.id ||
+              !savedValid ||
+              (saved!.modelBindingDigest !== digest &&
+                (selected.modelCapabilities?.contextWindowTokens !== undefined ||
+                  saved!.modelBindingDigest !==
+                    modelBindingDigest({
+                      ...selected,
+                      modelCapabilities: {
+                        ...selected.modelCapabilities,
+                        contextWindowTokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
+                      },
+                    }))) ||
+              !transportMatches
+            )
+              throw new AgentError('session_title_configuration_changed');
+          }
         }
         const snapshot = {
           ...createConfigurationSnapshot({ ...effective, tools: [], skills: [] }),
@@ -1162,19 +1196,51 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             );
         }
         const resolved = await resolveModel(selected, modelTransport, session.id, effective.models);
-        const { model, checkModel, checkOptions } = resolved;
+        const { model, checkOptions: primaryCheckOptions } = resolved;
         generateImage = resolved.generateImage;
+        const autoApprovalRole = options.authorizationCheck
+          ? undefined
+          : resolveModelRoleTarget(effective.modelRoles, 'autoApproval');
+        let autoApprovalModel = selected;
+        if (autoApprovalRole) {
+          const candidate = effective.models?.find((model) => model.id === autoApprovalRole.model);
+          if (
+            !candidate ||
+            candidate.enabled === false ||
+            !isSupportedModelProvider(candidate.provider) ||
+            !candidate.baseURL ||
+            !candidate.model
+          )
+            throw new ConfigurationError('model_role_unavailable');
+          autoApprovalModel = candidate;
+        }
+        let checkModel = resolved.checkModel;
+        let checkOptions = primaryCheckOptions;
+        if (
+          autoApprovalRole &&
+          (autoApprovalModel.id !== selected.id || autoApprovalRole.reasoningEffort !== undefined)
+        ) {
+          const roleResolved = await resolveModel(
+            autoApprovalModel,
+            modelTransport,
+            session.id,
+            effective.models,
+            autoApprovalRole.reasoningEffort,
+          );
+          checkModel = roleResolved.checkModel;
+          checkOptions = roleResolved.checkOptions;
+        }
         const authorizationCheck = {
           ...(options.authorizationCheck ?? {
             id: 'builtin.auto',
             version: createHash('sha256')
               .update(
                 JSON.stringify({
-                  provider: selected.provider,
-                  id: selected.id,
-                  model: selected.model,
-                  baseURL: selected.baseURL,
-                  credentialRef: selected.credentialRef ?? null,
+                  provider: autoApprovalModel.provider,
+                  id: autoApprovalModel.id,
+                  model: autoApprovalModel.model,
+                  baseURL: autoApprovalModel.baseURL,
+                  credentialRef: autoApprovalModel.credentialRef ?? null,
                   options: checkOptions,
                   ...(defaultAutoReview
                     ? { defaultAutoReview, defaultAutoReviewDigest: shellRiskReviewContractDigest }
@@ -1182,7 +1248,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                 }),
               )
               .digest('hex'),
-            modelId: selected.id,
+            modelId: autoApprovalModel.id,
             model: checkModel,
           }),
           timeoutMs:

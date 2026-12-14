@@ -315,3 +315,64 @@ test('the model availability hint appears beside the model heading and preserves
   expect(changes).toEqual(['another-model']);
   expect(document.querySelector('.model-selection-hint')).toBeNull();
 });
+
+test('an inherited target opens the model columns, ports into its container and can clear an explicit choice', async () => {
+  const host = document.createElement('div');
+  const inherited: string[] = [];
+  const modelChanges: string[] = [];
+  const models = [{ id: 'a', provider: 'OpenAI', name: 'model-a' }];
+  function Host() {
+    const [model, setModel] = useState<{ id: string; provider: string; name: string }>();
+    return (
+      <ModelEffortSelector
+        label="快速模型"
+        container={host}
+        side="bottom"
+        model={model}
+        models={models}
+        inherit={{
+          label: '跟随默认模型',
+          selected: !model,
+          onSelect: () => {
+            inherited.push('follow');
+            setModel(undefined);
+          },
+        }}
+        onModelChange={(_provider, _name, id) => {
+          modelChanges.push(id!);
+          setModel(models[0]);
+        }}
+        onReasoningEffortChange={() => {}}
+      />
+    );
+  }
+  try {
+    await render(<Host />);
+    document.body.appendChild(host);
+    const trigger = document.querySelector('[data-model-trigger]')!;
+    expect(trigger.getAttribute('aria-label')).toBe('快速模型：跟随默认模型');
+    await openSelector();
+    expect(host.querySelector('.model-effort-popover')).not.toBeNull();
+    expect(document.querySelector('.model-effort-popover')?.getAttribute('data-side')).toBe(
+      'bottom',
+    );
+    expect(document.body.querySelector(':scope > .model-effort-popover')).toBeNull();
+    expect(document.querySelector('.model-effort-panel')).toBeNull();
+    const inherit = host.querySelector<HTMLButtonElement>('.model-effort-inherit')!;
+    expect(inherit.textContent).toBe('跟随默认模型');
+    expect(inherit.getAttribute('aria-pressed')).toBe('true');
+    expect(host.querySelectorAll('[role="tab"]')).toHaveLength(1);
+    await click(host.querySelector('[aria-label="选择模型 a"]'));
+    expect(modelChanges).toEqual(['a']);
+    expect(document.querySelector('.model-effort-panel')).not.toBeNull();
+    await click(document.querySelector('.model-effort-switch'));
+    const clear = host.querySelector<HTMLButtonElement>('.model-effort-inherit')!;
+    expect(clear.getAttribute('aria-pressed')).toBe('false');
+    await click(clear);
+    expect(inherited).toEqual(['follow']);
+    expect(document.querySelector('.model-effort-popover')).toBeNull();
+    expect(trigger.getAttribute('aria-label')).toBe('快速模型：跟随默认模型');
+  } finally {
+    host.remove();
+  }
+});

@@ -414,6 +414,7 @@ export type NativeModelSettingsFacts = {
   errors: string[];
   defaultModelId: string | null;
   providerEfforts?: ModelSettingsView['providerEfforts'];
+  modelRoles?: ModelSettingsView['modelRoles'];
   selectedModelId?: string;
   recommendedModel?: NativeRecommendedModel;
   models: {
@@ -468,6 +469,7 @@ export type NativeProviderSettingsFacts = {
       name?: string;
       modelIds?: string[];
       defaultModelIds?: string[];
+      roleModelIds?: string[];
       scheduledTaskNames?: string[];
       protocol?: 'chat-completions' | 'responses';
       baseURL: string;
@@ -497,7 +499,7 @@ export type NativeModelSettingsSubmission = {
   observationId: number;
   operation: Extract<
     ModelSettingsOperation,
-    { kind: 'enabled' | 'default' | 'contextWindow' | 'providerEfforts' }
+    { kind: 'enabled' | 'default' | 'contextWindow' | 'providerEfforts' | 'modelRole' }
   >;
   phase: 'submitting' | 'unknown' | 'applied' | 'failed';
   error?: string;
@@ -1058,6 +1060,13 @@ export type NativeRequest =
       observationId: number;
       connectionId: string;
       choices: NativeProviderEfforts;
+    }
+  | {
+      method: 'settings.models.role';
+      generation: number;
+      observationId: number;
+      role: 'fast';
+      value: Extract<ModelSettingsOperation, { kind: 'modelRole' }>['value'];
     }
   | {
       method: 'settings.models.enabled';
