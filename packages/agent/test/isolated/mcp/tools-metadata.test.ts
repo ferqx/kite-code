@@ -539,6 +539,7 @@ test(
       await scope.snapshotTools();
       const before = [...f.wire],
         old = adapter.getToolsMetadata();
+      expect(adapter.getToolsMetadata().tools).toBe(old.tools);
       expect(Object.isFrozen(old)).toBe(true);
       expect(Object.isFrozen(old.tools[64]!.descriptor.inputSchema)).toBe(true);
       expect(old.tools.map((t) => ({ id: t.definitionId, version: t.definitionVersion }))).toEqual(
@@ -552,6 +553,7 @@ test(
       const capture = scope.captureRefresh(old.generation);
       await capture.execute({ signal: new AbortController().signal });
       expect(capture.getToolsMetadata()!.generation).toBe(2);
+      expect(adapter.getToolsMetadata().tools).not.toBe(old.tools);
       expect(old.generation).toBe(1);
       expect(old.tools).toHaveLength(65);
     } finally {

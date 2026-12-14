@@ -35,12 +35,18 @@
   align-items: center;
   gap: 0.5rem;
 }
-.kite-client .plugin-cover .plugin-entry-actions > :is(button, .provider-badge) {
+.kite-client
+  .plugin-cover
+  .plugin-entry-actions
+  > :is(button:not([role="switch"]), .provider-badge) {
   color: var(--foreground);
   background: color-mix(in srgb, var(--page-background) 82%, transparent);
   border-radius: var(--button-radius);
 }
-.kite-client .plugin-cover .plugin-entry-actions > button:is(:hover, [aria-expanded="true"]) {
+.kite-client
+  .plugin-cover
+  .plugin-entry-actions
+  > button:not([role="switch"]):is(:hover, [aria-expanded="true"]) {
   background: var(--page-background);
 }
 .plugin-cover .provider-badge {

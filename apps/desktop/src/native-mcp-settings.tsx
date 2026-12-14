@@ -198,6 +198,7 @@ export function NativeMcpSettings({
   const pendingOperation = [...records.values()].some(
     (row) => row.storeId === storeId && pending(row) && (!row.legacy || row.legacyUser),
   );
+  const historical = switchesOnly ? notices.filter(({ row }) => row.legacy && pending(row)) : [];
   const livePendingId = [...records.values()].find(
     (row) =>
       row.storeId === storeId &&
@@ -977,15 +978,26 @@ export function NativeMcpSettings({
             )}
           </section>
         )}
-        {switchesOnly
-          ? pendingOperation && (
-              <p role="status" className="plugin-settings-detail-note">
-                有待确认的连接操作，请在插件页查看。
-              </p>
+        {historical.length > 0 && (
+          <details>
+            <summary className="plugin-disclosure-row">历史 MCP 操作</summary>
+            {historical.map(operationNotice)}
+          </details>
+        )}
+        {switchesOnly &&
+          [...records.values()].some(
+            (row) => row.storeId === storeId && !row.legacy && pending(row),
+          ) && (
+            <p role="status" className="plugin-settings-detail-note">
+              有待确认的连接操作，请在插件页查看。
+            </p>
+          )}
+        {!switchesOnly &&
+          notices
+            .filter(
+              (notice) => !notice.row.legacy && pending(notice.row) && !belongsToPanel(notice),
             )
-          : notices
-              .filter((notice) => pending(notice.row) && !belongsToPanel(notice))
-              .map(operationNotice)}
+            .map(operationNotice)}
       </div>
       {marketRow &&
         panelHost &&

@@ -252,7 +252,7 @@ export function authorizationTaskContext(
     assignment !== null &&
     taskInputs.some((input) => object(input)?.commandId === assignment);
   const markdown = checkRequest !== undefined && usesMarkdownAuthorizationInput(checkRequest);
-  const conversation =
+  const history =
     markdown &&
     complete &&
     authorizationCheckContexts(checkRequest).every(
@@ -373,7 +373,10 @@ export function authorizationTaskContext(
       ...(typeof result?.exitCode === 'number' ? { exitCode: result.exitCode } : {}),
     });
   }
+  const conversation = history?.conversation ?? null;
+  const matches = history?.matches ?? [];
   return {
+    ...(matches.length ? { mcpArgumentMatches: matches } : {}),
     availability: complete ? 'available' : 'unknown',
     ...(!complete ? { reason: 'task_input_unverifiable' } : {}),
     workspaceRoot,

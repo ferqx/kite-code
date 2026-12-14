@@ -727,41 +727,46 @@ export async function performTool(
               ? 'cancelled'
               : 'failed',
       content:
-        !attempted && !dispatched && error instanceof AuthorizationCheckUnavailableError
-          ? error.message
-          : !attempted &&
-              !dispatched &&
-              isPublicAuthorizationDeniedError(error) &&
-              error instanceof AuthorizationCheckRejectedError
-            ? `Automatic approval did not authorize this tool; it was not executed. Reason: ${error.reason}\nContinue only the originally authorized work. Do not bypass this refusal through another tool or path.`
+        !attempted &&
+        !dispatched &&
+        error instanceof AgentError &&
+        error.code === 'mcp_unchanged_review_refusal'
+          ? 'An identical MCP request was previously rejected. No new evidence was supplied. This tool was not executed. Do not resubmit the unchanged request.'
+          : !attempted && !dispatched && error instanceof AuthorizationCheckUnavailableError
+            ? error.message
             : !attempted &&
                 !dispatched &&
                 isPublicAuthorizationDeniedError(error) &&
-                error.reason === 'plan_approval_required'
-              ? `Plan mode is read-only. This Tool was not dispatched. No file was written by this call. Reason: ${error.reason}`
-              : !attempted && !dispatched && isPublicAuthorizationDeniedError(error)
-                ? authorizationDeniedContent(
-                    'tool',
-                    error.reason,
-                    error.code === 'permission_denied' &&
-                      error.reason === 'file_full_access_required' &&
-                      ((definition.id === 'files.write' && definition.version === '3') ||
-                        (definition.id === 'files.edit' && definition.version === '2')) &&
-                      scope.bindings?.extensions.some(
-                        (extension) =>
-                          extension.id === 'builtin.files' &&
-                          extension.version === '1' &&
-                          extension.tools?.some(
-                            (tool) =>
-                              tool.id === definition.id && tool.version === definition.version,
-                          ),
-                      ) === true,
-                  )
-                : error instanceof ToolDispatchCancelledError
-                  ? error.code
-                  : error instanceof AgentError
+                error instanceof AuthorizationCheckRejectedError
+              ? `Automatic approval did not authorize this tool; it was not executed. Reason: ${error.reason}\nContinue only the originally authorized work. Do not bypass this refusal through another tool or path.`
+              : !attempted &&
+                  !dispatched &&
+                  isPublicAuthorizationDeniedError(error) &&
+                  error.reason === 'plan_approval_required'
+                ? `Plan mode is read-only. This Tool was not dispatched. No file was written by this call. Reason: ${error.reason}`
+                : !attempted && !dispatched && isPublicAuthorizationDeniedError(error)
+                  ? authorizationDeniedContent(
+                      'tool',
+                      error.reason,
+                      error.code === 'permission_denied' &&
+                        error.reason === 'file_full_access_required' &&
+                        ((definition.id === 'files.write' && definition.version === '3') ||
+                          (definition.id === 'files.edit' && definition.version === '2')) &&
+                        scope.bindings?.extensions.some(
+                          (extension) =>
+                            extension.id === 'builtin.files' &&
+                            extension.version === '1' &&
+                            extension.tools?.some(
+                              (tool) =>
+                                tool.id === definition.id && tool.version === definition.version,
+                            ),
+                        ) === true,
+                    )
+                  : error instanceof ToolDispatchCancelledError
                     ? error.code
-                    : 'tool_failed',
+                    : error instanceof AgentError
+                      ? error.code
+                      : 'tool_failed',
       details: {
         code:
           error instanceof AgentError || error instanceof ToolDispatchCancelledError

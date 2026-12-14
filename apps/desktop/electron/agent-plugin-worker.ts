@@ -41,6 +41,7 @@ export type PluginWorkerReply =
       revision: string;
       inspection: ReturnType<typeof inspectAgentPluginPackage>;
     }
+  | { kind: 'skillPreview'; bytes?: Uint8Array }
   | { kind: 'progress'; completed: number; total: number }
   | { kind: 'commitReady' }
   | { kind: 'published' }
@@ -118,7 +119,21 @@ async function run(data: PluginWorkerData) {
       fail(error);
     }
   };
-  port.once('message', publish);
+  // Preview requests leave the inspected archive available for installation.
+  function receive(input: PluginPublication | { previewSkill: string }) {
+    if ('previewSkill' in input) {
+      const skill = inspection.skills.find((item) => item.name === input.previewSkill);
+      try {
+        send({ kind: 'skillPreview', bytes: skill ? packed.files.get(skill.path) : undefined });
+      } catch {
+        send({ kind: 'skillPreview' });
+      }
+      return;
+    }
+    port.off('message', receive);
+    publish(input);
+  }
+  port.on('message', receive);
   send({
     kind: 'prepared',
     revision: packed.revision,

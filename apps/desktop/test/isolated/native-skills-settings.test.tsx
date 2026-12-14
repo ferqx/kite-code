@@ -12,6 +12,7 @@ import type {
 import { prepareDesktopDom } from '../native-page-dom.fixture';
 
 type GlobalView = {
+  onTry?(draft: string): void;
   storeId?: string;
   canRead?: boolean;
   generation?: number;
@@ -99,6 +100,7 @@ async function fixture(
           root.render(
             <NativeSkillsSettings
               surface="catalogue"
+              onTry={view.onTry}
               marketplaces={[]}
               listFocus={listFocus}
               bridge={bridge}
@@ -141,6 +143,26 @@ const refresh = async (bridge: NativeBridge) => {
   const { notifyNativeSkillMutation } = await import('../../src/native-skill-mutations');
   await act(async () => notifyNativeSkillMutation(bridge, { generation: 1, storeId: 'store' }));
 };
+
+test('skill trial preserves the selected id and detail actions stay outside the reading area', async () => {
+  await fixture(async (host, _root, render, panel) => {
+    const drafts: string[] = [];
+    await render(
+      bridgeOf(async (request) =>
+        request.method === 'settings.skills.open' ? result(request, entries.slice(0, 1)) : null,
+      ),
+      { onTry: (draft) => drafts.push(draft) },
+    );
+    await openDetail(host, 'Skill 0');
+    const viewport = panel.querySelector('.skill-reading-viewport')!;
+    expect(viewport.querySelector('.skill-document')).toBeTruthy();
+    expect(viewport.contains(button(panel, '启用 Skill 0'))).toBe(false);
+    expect(button(panel, '启用 Skill 0').getAttribute('aria-checked')).toBe('true');
+    await act(async () => button(panel, '立即试用').click());
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0]).toContain('（skill-000）');
+  });
+});
 
 const openDetail = async (host: HTMLElement, name: string) =>
   act(async () =>

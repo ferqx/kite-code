@@ -18,12 +18,10 @@ import type {
 } from './plugin-bridge';
 
 type Facts = Extract<NativePluginMcpResult, { kind: 'settings.plugins.mcp' }>;
-type AuthChange = 'clear' | 'revoke';
 
 export function NativeAppControls({
   name,
   hasSession,
-  needsSessionConnection,
   loginDuringConnect,
   origin,
   facts,
@@ -50,7 +48,6 @@ export function NativeAppControls({
 }: {
   name: string;
   hasSession: boolean;
-  needsSessionConnection?: boolean;
   loginDuringConnect?: boolean;
   onUse?(): void;
   origin?: string;
@@ -75,7 +72,7 @@ export function NativeAppControls({
   onDismissCredentialError(): void;
   onCredential(operation: 'save' | 'clear'): Promise<boolean>;
 }) {
-  const [confirm, setConfirm] = useState<AuthChange | 'token'>();
+  const [confirm, setConfirm] = useState<'revoke' | 'token'>();
   const [editing, setEditing] = useState(false);
   const blocked = reading || !!busy || pending || !facts?.canWrite;
   const token = facts?.registryCredential;
@@ -89,11 +86,13 @@ export function NativeAppControls({
     ((recent.operation === 'login' && busy === 'login') ||
       (recent.operation === 'connect' && (reading || busy === 'login')));
   const transition =
-    facts?.directLogin &&
-    !ready &&
+    facts &&
+    ((facts.directLogin && !ready && (starting || connecting)) ||
+      (configured &&
+        (busy === 'connect' ||
+          (reading && recent?.operation === 'connect' && recent.phase === 'completed')))) &&
     !error &&
-    (!pending || (receipt?.operation === 'connect' && loginDuringConnect)) &&
-    (starting || connecting);
+    (!pending || (receipt?.operation === 'connect' && loginDuringConnect));
   // An earlier Session login may still be awaiting approval after an upgrade.
   const browserLogin = receipt?.operation === 'login' && receipt.browserOpened !== undefined;
   const browserPrompt = receipt?.callbackReceived
@@ -115,7 +114,9 @@ export function NativeAppControls({
         : '在外部浏览器授权'
       : next === 'approve'
         ? '确认来源'
-        : `连接 ${name}`;
+        : configured || (failed && observed.operation === 'connect')
+          ? `重新连接 ${name}`
+          : `连接 ${name}`;
   if (!facts && reading) return <Spinner aria-label="读取连接状态" />;
   return (
     <div className="kite-app-controls" aria-busy={reading || !!busy || cancelling}>
@@ -133,7 +134,7 @@ export function NativeAppControls({
           {starting
             ? '正在打开系统默认浏览器…'
             : facts.canConnect && facts.ready !== undefined
-              ? `已授权。正在连接 ${name}…`
+              ? `${token ? '已保存令牌' : '已授权'}。正在连接 ${name}…`
               : `已授权 ${name}`}
         </p>
       )}
@@ -142,11 +143,7 @@ export function NativeAppControls({
           {!confirm && (ready || (configured && !failed && !showForm && next !== 'login')) && (
             <div className="kite-app-summary">
               <p className="kite-app-ready" role="status">
-                {ready && !needsSessionConnection
-                  ? `已连接 ${name}`
-                  : token
-                    ? '已保存令牌'
-                    : `已授权 ${name}`}
+                {ready ? `已连接 ${name}` : token ? '已保存令牌' : `已授权 ${name}`}
               </p>
               {configured && !showForm && next !== 'login' && !failed && (
                 <span className="plugin-settings-detail-note">
@@ -209,7 +206,9 @@ export function NativeAppControls({
             </>
           )}
           {!error && observed?.revocationUnsupported && (
-            <p role="alert">服务不支持远程撤销。可以清除本机授权，再到应用的账号设置中撤销访问。</p>
+            <p role="alert">
+              已清除本机授权。{name} 不支持远程撤销，请到其账号设置中取消 Kite 的访问权限。
+            </p>
           )}
           {!error && observed?.phase === 'cancelled' && <p role="status">操作已取消。</p>}
           {confirm && configured ? (
@@ -217,9 +216,7 @@ export function NativeAppControls({
               <p>
                 {confirm === 'token'
                   ? '清除后，所有工作区都需要重新填写令牌。GitHub 上的令牌仍然有效。'
-                  : confirm === 'revoke'
-                    ? '向服务商申请撤销此次授权。撤销成功后，所有工作区都需要重新登录。'
-                    : '清除后，所有工作区都需要重新登录。服务商处的授权会保留。'}
+                  : `解除 ${name} 授权后，所有工作区都需要重新登录。如果服务商不支持远程撤销，Kite 只会清除本机授权。`}
               </p>
               <div className="plugin-settings-mcp-actions">
                 <Button
@@ -233,7 +230,7 @@ export function NativeAppControls({
                     else onAction(confirm, event.currentTarget);
                   }}
                 >
-                  {confirm === 'revoke' ? '确认撤销' : '确认清除'}
+                  {confirm === 'revoke' ? '确认解除' : '确认清除'}
                 </Button>
                 <Button
                   type="button"
@@ -266,7 +263,7 @@ export function NativeAppControls({
                       引用到对话
                     </Button>
                   )}
-                  {next && (!ready || (needsSessionConnection && next === 'connect')) && (
+                  {next && !ready && (
                     <Button
                       className="primary"
                       type="button"
@@ -275,43 +272,40 @@ export function NativeAppControls({
                       onClick={(event) => onAction(next, event.currentTarget)}
                     >
                       <ButtonSpinner active={busy === next} />
-                      {ready && needsSessionConnection ? '在当前会话连接' : message}
+                      {message}
                     </Button>
                   )}
-                  {(!ready || !onUse) && ((configured && token) || facts.canClearAuthorization) && (
+                  {(!ready || !onUse) && facts.canClearAuthorization && !token && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      disabled={blocked}
+                      onClick={() => setConfirm('revoke')}
+                    >
+                      解除授权
+                    </Button>
+                  )}
+                  {(!ready || !onUse) && configured && token && (
                     <DropdownMenu modal={false}>
                       <DropdownMenuTrigger asChild>
                         <Button
                           type="button"
                           size="sm"
                           variant="ghost"
-                          disabled={token ? !credentialWritable : blocked}
+                          disabled={!credentialWritable}
                         >
-                          {token ? '管理令牌' : '管理授权'}
+                          管理令牌
                           <SettingsActionIcon name="expand" />
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
-                        {configured && token && (
-                          <>
-                            <DropdownMenuItem onSelect={() => setEditing(true)}>
-                              更换令牌
-                            </DropdownMenuItem>
-                            <DropdownMenuItem onSelect={() => setConfirm('token')}>
-                              清除令牌
-                            </DropdownMenuItem>
-                          </>
-                        )}
-                        {facts.canClearAuthorization && (
-                          <>
-                            <DropdownMenuItem onSelect={() => setConfirm('clear')}>
-                              清除本机授权
-                            </DropdownMenuItem>
-                            <DropdownMenuItem onSelect={() => setConfirm('revoke')}>
-                              撤销授权
-                            </DropdownMenuItem>
-                          </>
-                        )}
+                        <DropdownMenuItem onSelect={() => setEditing(true)}>
+                          更换令牌
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => setConfirm('token')}>
+                          清除令牌
+                        </DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
                   )}
@@ -337,7 +331,7 @@ export function NativeAppControls({
                   : receipt.operation === 'clear'
                     ? '正在清除本机授权…'
                     : receipt.operation === 'revoke'
-                      ? '正在撤销授权…'
+                      ? '正在解除授权…'
                       : '操作尚未完成，请核对原操作。'}
           </p>
           <div className="plugin-settings-mcp-actions">
@@ -390,7 +384,11 @@ export function NativeAppControls({
         !pending &&
         (!facts ||
           (token && !token.canWrite) ||
-          (hasSession && !next && facts.ready === false && !showForm) ||
+          (hasSession &&
+            !next &&
+            !showForm &&
+            (facts.ready === false ||
+              (configured && facts.ready === undefined && facts.canConnect))) ||
           error ||
           (hasSession &&
             facts.ready === undefined &&

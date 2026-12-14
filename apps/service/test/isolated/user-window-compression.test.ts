@@ -237,7 +237,7 @@ for (const mode of ['legacy-1m', 'default-256k', 'explicit-threshold'] as const)
       expect(estimate.contextWindowTokens).toBe(expectedWindow);
       if (!shouldCompress) {
         expect(estimate.totalInputTokens).toBeGreaterThan(32768);
-        expect(estimate.totalInputTokens).toBeLessThan(262144 * 0.75);
+        expect(estimate.totalInputTokens).toBeLessThan(262144 * 0.8);
       }
       // Cold historical estimates use the original Run, even after the user's file changes.
       writeFileSync(

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '../../json';
 import type { Json } from '../types';
+import { mcpArgumentMatches } from './authorization-mcp-matches';
 import { originalCompressionInput } from './compression-inputs';
 import { historyOnlyCompression } from './compression-operations';
 import { messageOriginRow } from './context-lineage';
@@ -194,7 +195,7 @@ function acceptedQuestions(db: SqliteOperations, model: Row, sources?: string): 
 }
 
 /** Freeze visible conversation at the issuing Model's output, outside its compressed input window. */
-export function authorizationConversation(db: SqliteOperations, target: Row): Json | null {
+export function authorizationConversation(db: SqliteOperations, target: Row) {
   const issuing = selectedSources(db, target);
   if (!issuing) return null;
   const { model } = issuing;
@@ -336,9 +337,10 @@ export function authorizationConversation(db: SqliteOperations, target: Row): Js
       );
     }
   }
-  return entries
+  const conversation = entries
     .sort((a, b) => (a.sequence < b.sequence ? -1 : a.sequence > b.sequence ? 1 : 0))
     .map(({ material }) => material);
+  return { conversation, matches: mcpArgumentMatches(db, target, model, issuing.sources) };
 }
 
 /** A cached task approval may not predate or omit an accepted clarification seen by the actor. */

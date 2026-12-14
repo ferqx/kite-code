@@ -122,7 +122,7 @@
 }
 .plugin-sample:focus-visible,
 .plugin-content-row:focus-visible,
-.plugin-tool-list summary:focus-visible {
+.plugin-tool-list .plugin-tool-toggle:focus-visible {
   outline: 2px solid var(--ring, currentColor);
   outline-offset: 2px;
 }
@@ -144,7 +144,7 @@
   margin-block-start: 1.5rem;
 }
 .kite-client .plugin-contents > section > h3,
-.kite-client .plugin-contents .plugin-disclosure-row,
+.kite-client .plugin-contents .plugin-detail-info > summary,
 .plugin-content-row,
 .plugin-tools-empty {
   display: flex;
@@ -161,7 +161,6 @@
   border-block-end: 1px solid var(--border);
 }
 .plugin-contents > :where(section) > :where(h3) span,
-.plugin-tool-list :where(summary) span,
 .plugin-content-row small {
   font-weight: 400;
   color: var(--muted-foreground);
@@ -241,8 +240,7 @@
   background: none;
   cursor: pointer;
 }
-.plugin-content-row:not(:disabled):hover,
-.kite-client .plugin-contents .plugin-disclosure-row:hover {
+.plugin-content-row:not(:disabled):hover {
   background: var(--control-hover);
 }
 .plugin-content-row > span:nth-child(2) {
@@ -294,34 +292,61 @@
 .plugin-skill-section > h3 + .plugin-skill-row {
   margin-block-start: 0.35rem;
 }
-.plugin-skill-section:has(.plugin-skill-row) + .plugin-detail-info {
-  border-block-start: 1px solid var(--border);
-  margin-block-start: 0.35rem;
+.plugin-contents > section + .plugin-detail-info {
+  margin-block-start: 1.25rem;
+}
+.kite-client .plugin-contents .plugin-detail-info > summary {
+  cursor: pointer;
+  list-style: none;
+  min-block-size: 2rem;
+}
+.plugin-detail-info > summary::-webkit-details-marker {
+  display: none;
 }
 .plugin-detail-info > summary span {
-  margin-inline-start: auto;
-  font-size: var(--ui-text-size);
-  font-weight: 400;
   color: var(--muted-foreground);
+  font-size: 0.8rem;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
-.kite-client .plugin-detail-info > summary.plugin-disclosure-row {
-  justify-content: flex-start;
-  min-block-size: 3.5rem;
-  color: var(--foreground);
-}
 .plugin-detail-info > summary svg {
+  margin-inline-start: auto;
   color: var(--muted-foreground);
 }
-.plugin-detail-info > summary svg:only-child {
-  margin-inline-start: auto;
+.plugin-detail-info > summary:hover svg {
+  color: var(--foreground);
+}
+.plugin-detail-info:not([open]) > summary svg {
+  rotate: -90deg;
 }
 .plugin-detail-info dl {
   display: grid;
-  grid-template-columns: minmax(5rem, 18%) minmax(0, 1fr);
-  margin: 1rem 0 0;
-  gap: 0.85rem 1rem;
-  font-size: 0.89rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 0.75rem 1rem;
+  margin: 0.45rem 0 0;
+  font-size: var(--ui-text-size);
+  line-height: 1.55;
+}
+.plugin-detail-info dl > div {
+  min-width: 0;
+}
+.plugin-detail-info dt {
+  font-size: 0.8rem;
+  margin-block-end: 0.15rem;
+}
+@container plugin-page (max-width: 40rem) {
+  .plugin-detail-info dl {
+    grid-template-columns: 1fr;
+    row-gap: 0.35rem;
+  }
+  .plugin-detail-info dl > div {
+    display: grid;
+    grid-template-columns: 5rem minmax(0, 1fr);
+    align-items: baseline;
+  }
+  .plugin-detail-info dt {
+    margin: 0;
+  }
 }
 .plugin-detail-info dt,
 .plugin-catalogue-note {
@@ -358,63 +383,152 @@
   background: var(--page-background);
   line-height: 1.65;
 }
-.plugin-skill-row .plugin-skill-body {
-  margin-block: 0.35rem 0.7rem;
-  background: color-mix(in srgb, var(--foreground) 2%, var(--page-background));
+.kite-client.plugin-skill-dialog {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: min(42rem, calc(100vw - 2rem));
+  min-width: 0;
+  border-color: var(--border);
+  height: min(44rem, calc(100dvh - 2rem));
+  border-radius: 1.25rem;
+  padding: 0 1rem;
+  overflow: hidden;
+  background: var(--page-background);
+  color: var(--foreground);
+}
+.plugin-skill-dialog .plugin-entry:has(> .skill-reading) .plugin-entry-source {
+  padding-inline-end: 8.5rem;
 }
 .plugin-skill-body p:first-child {
   margin-block-start: 0;
 }
-.plugin-tool-list summary {
-  position: sticky;
-  top: 0;
+.plugin-tool-toolbar,
+.plugin-tool-filters,
+.plugin-tool-empty {
   display: flex;
   align-items: center;
-  gap: 0.6rem;
-  font-size: 0.88rem;
-  font-weight: 550;
-  padding: 0.76rem 0.94rem;
-  background: color-mix(in srgb, var(--foreground) 5%, var(--card));
-  cursor: pointer;
-  list-style: none;
+  flex-wrap: wrap;
+  gap: 0.5rem;
 }
-.plugin-tool-list summary::-webkit-details-marker {
-  display: none;
+.plugin-tool-toolbar .plugin-settings-search {
+  flex: 1 1 14rem;
 }
-.plugin-tool-list summary svg {
-  margin-left: auto;
-}
-.plugin-tool-list details:not([open]) svg {
-  transform: rotate(-90deg);
-}
-.plugin-tool-list dl {
+.plugin-tool-filters {
   margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  gap: 0.15rem;
 }
-.plugin-tool-list dl > div {
-  display: grid;
-  grid-template-columns: minmax(0, 38fr) minmax(0, 62fr);
-  gap: 1rem;
-  padding: 0.85rem 0.94rem;
-  line-height: 1.56;
-  font-size: 0.88rem;
+.kite-client .plugin-tool-filters button[aria-pressed] {
+  padding-inline: 0.6rem;
+  gap: 0.4rem;
+  color: var(--muted-foreground);
+  font-size: 0.82rem;
+}
+.kite-client .plugin-tool-filters button[aria-pressed="true"] {
+  color: var(--foreground);
+  background: var(--control-selected);
+}
+.plugin-tool-filters span {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+}
+.plugin-tool-list ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.plugin-tool-list li + li {
   border-top: 1px solid var(--border);
 }
-.plugin-tool-list dt {
+.kite-client .plugin-tool-list button.plugin-tool-toggle[data-slot="button"] {
+  display: grid;
+  width: 100%;
+  height: auto;
+  grid-template-columns: minmax(0, 32fr) minmax(0, 68fr) auto auto;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.8rem 1rem;
+  border: 0;
+  border-radius: 0;
+  color: var(--foreground);
+  font-size: var(--ui-text-size);
+  font-weight: 400;
+  text-align: start;
+  line-height: 1.55;
+}
+.kite-client .plugin-tool-list li:has([aria-expanded="true"]),
+.kite-client .plugin-tool-list button.plugin-tool-toggle:hover {
+  background: color-mix(in srgb, var(--foreground) 4%, transparent);
+}
+.plugin-tool-name,
+.plugin-tool-summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.plugin-tool-name {
   font-family: var(--font-mono, monospace);
-  font-size: 0.81rem;
+  font-size: 0.82rem;
   font-weight: 500;
 }
-.plugin-tool-list dd {
-  margin: 0;
+.plugin-tool-summary,
+.plugin-tool-access,
+.plugin-tool-toggle svg,
+.plugin-tool-empty {
   color: var(--muted-foreground);
+}
+.plugin-tool-access {
+  font-size: 0.78rem;
+}
+.plugin-tool-toggle[aria-expanded="true"] .plugin-tool-name {
+  grid-column: 1 / 3;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.plugin-tool-toggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.plugin-tool-description {
+  padding: 0 1rem 0.75rem;
+  font-size: var(--ui-text-size);
+  line-height: 1.7;
+  overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
-.plugin-tool-list > p {
-  margin: 0.85rem;
+.plugin-tool-description button {
+  margin-top: 0.5rem;
+  margin-inline-start: -0.5rem;
 }
-@container plugin-page (max-width: 36rem) {
-  .plugin-tool-list dl > div {
-    grid-template-columns: 1fr;
-    gap: 0.28rem;
+.plugin-tool-empty {
+  justify-content: center;
+  padding: 1.5rem 0.75rem;
+}
+@container plugin-page (max-width: 40rem) {
+  .kite-client .plugin-tool-list button.plugin-tool-toggle[data-slot="button"] {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 0.2rem 0.65rem;
   }
+  .plugin-tool-summary {
+    grid-area: 2 / 1 / 3 / -1;
+  }
+  .plugin-tool-toggle[aria-expanded="true"] .plugin-tool-name {
+    grid-column: 1;
+  }
+}
+
+.plugin-tool-list {
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  user-select: text;
+}
+.plugin-tool-viewport {
+  max-block-size: min(46dvh, 27rem);
+  overscroll-behavior: contain;
+}
+.plugin-tool-viewport > div {
+  table-layout: fixed;
+  width: 100%;
 }

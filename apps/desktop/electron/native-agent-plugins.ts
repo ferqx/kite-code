@@ -9,6 +9,7 @@ import {
   appVersionForRevision,
   availableMcp,
   bundledAppVersions,
+  managedPluginSkillId,
   type PluginAuthorizationPort,
   registryHostLaunch,
   registryHostMirrors,
@@ -35,6 +36,7 @@ import type {
   PluginAccountState,
   PluginProgress,
 } from '../src/plugin-bridge';
+import { GlobalPluginTools } from './global-plugin-tools';
 import type { NativeMcpSettings } from './mcp-settings';
 
 type PackageView = Omit<NativePluginDetails, 'mcp'> & {
@@ -56,6 +58,7 @@ export type NativeAgentPluginPackage = {
   revision: string;
   ref?: string | null;
   files?: AgentPluginFiles;
+  previewSkill?(name: string): Promise<Uint8Array | undefined>;
   marketplaceEntryId?: string;
   registry?: ReturnType<typeof registryInspection>;
   dispose?(): void | Promise<void>;
@@ -223,6 +226,7 @@ function display(view: PackageView, pluginId?: string, entryId?: string): Native
       author: view.manifest.author ? { name: view.manifest.author.name } : undefined,
     },
     skills: view.skills.map(({ name, path, description }) => ({
+      ...(pluginId && { skillId: managedPluginSkillId(pluginId, name) }),
       name,
       path,
       description: description.slice(0, 512),
@@ -322,6 +326,8 @@ function submission(
 }
 
 export class NativeAgentPlugins {
+  private closed = false;
+  private readonly globalTools = new GlobalPluginTools();
   private inspection?: Inspection;
   private expiryTimer?: ReturnType<typeof setTimeout>;
   private pending?: AbortController;
@@ -397,6 +403,8 @@ export class NativeAgentPlugins {
   }
 
   async close() {
+    this.closed = true;
+    this.globalTools.reset();
     this.release();
     await Promise.allSettled(this.operations);
     await Promise.allSettled(this.retirements);
@@ -461,30 +469,26 @@ export class NativeAgentPlugins {
     };
     const { installation, header } = check();
     const scope = { expectedStoreId, pluginId, serverId, revision, installation };
+    const checkInstallation = () => {
+      if (this.closed || check().installation !== installation)
+        throw new ClientError('plugin_mcp_scope_changed');
+    };
+    const discover = () => this.globalTools.read(port, scope, checkInstallation);
     if (request.operation === 'tools') {
-      if (this.catalogueReads.size >= 8) throw new ClientError('mcp_plugin_catalogue_unavailable');
-      const reader = new AbortController();
-      this.catalogueReads.add(reader);
-      try {
-        const result = await port({ ...scope, operation: 'tools' }, reader.signal);
-        reader.signal.throwIfAborted();
-        if (result.kind !== 'tools' || check().installation !== installation)
-          throw new ClientError('plugin_mcp_scope_changed');
-        return {
-          kind: 'settings.plugins.mcp.tools',
-          serverId,
-          revision,
-          snapshot: result.snapshot,
-          protocol: result.protocol,
-          ...(result.credentialRefreshed && { credentialRefreshed: true }),
-          supportsSkills: false,
-          tools: result.tools,
-          total: result.tools.length,
-          next: null,
-        };
-      } finally {
-        this.catalogueReads.delete(reader);
-      }
+      const result = await discover();
+      checkInstallation();
+      return {
+        kind: 'settings.plugins.mcp.tools',
+        serverId,
+        revision,
+        snapshot: result.snapshot,
+        protocol: result.protocol,
+        ...(result.credentialRefreshed && { credentialRefreshed: true }),
+        supportsSkills: false,
+        tools: result.tools,
+        total: result.tools.length,
+        next: null,
+      };
     }
     const key = JSON.stringify([
       generation,
@@ -510,6 +514,7 @@ export class NativeAgentPlugins {
       )
         throw new ClientError('plugin_mcp_observation_changed');
       this.accountObservation = undefined;
+      this.globalTools.invalidate(serverId);
       const observation = previous.value;
       return request.operation === 'save'
         ? port({ ...scope, operation: 'save', observation, secret: request.secret })
@@ -623,10 +628,27 @@ export class NativeAgentPlugins {
       const reader = new AbortController();
       this.catalogueReads.add(reader);
       try {
-        const result = await this.ports.pluginCatalogue(
-          { ...credentialScope, query },
-          reader.signal,
-        );
+        const result = await this.ports
+          .pluginCatalogue({ ...credentialScope, query }, reader.signal)
+          .catch((error: unknown) => {
+            // No first page yet. Let the detail use its authorized account path.
+            if (
+              !application ||
+              query.operation !== 'tools' ||
+              snapshot !== undefined ||
+              !(error instanceof Error) ||
+              error.message !== 'mcp_plugin_catalogue_unavailable'
+            )
+              throw error;
+            return {
+              kind: 'tools' as const,
+              snapshot: null,
+              tools: [],
+              total: 0,
+              next: null,
+              supportsSkills: false as const,
+            };
+          });
         reader.signal.throwIfAborted();
         check();
         if (
@@ -1045,6 +1067,7 @@ export class NativeAgentPlugins {
       return { ...result, plugins };
     });
     if (
+      request.method === 'settings.plugins.publicTools' ||
       request.method === 'settings.plugins.account' ||
       request.method.startsWith('settings.plugins.marketplace.') ||
       request.method === 'settings.plugins.setEnabled' ||
@@ -1067,6 +1090,47 @@ export class NativeAgentPlugins {
     request: NativePluginRequest,
     observe?: (value: PluginProgress) => void,
   ): Promise<NativePluginResult | null> {
+    if (request.method === 'settings.plugins.publicTools') {
+      const { entryId, expectedStoreId, generation } = request;
+      const port = this.ports.pluginAuthorization;
+      const check = () => {
+        const current = this.current();
+        if (
+          current?.generation !== generation ||
+          current.storeId !== expectedStoreId ||
+          !pluginApp(entryId)
+        )
+          throw new ClientError('plugin_mcp_scope_changed');
+      };
+      check();
+      if (!port || this.catalogueReads.size >= 8)
+        throw new ClientError('mcp_plugin_catalogue_unavailable');
+      const reader = new AbortController();
+      this.catalogueReads.add(reader);
+      try {
+        const result = await port(
+          { operation: 'publicTools', entryId, expectedStoreId },
+          reader.signal,
+        );
+        reader.signal.throwIfAborted();
+        check();
+        if (result.kind !== 'tools' && result.kind !== 'authorizationRequired')
+          throw new ClientError('plugin_mcp_scope_changed');
+        const tools = result.kind === 'tools' ? result.tools : [];
+        return {
+          kind: 'settings.plugins.mcp.tools',
+          serverId: entryId,
+          revision: bundledAppVersions[entryId]!,
+          snapshot: result.kind === 'tools' ? result.snapshot : null,
+          supportsSkills: false,
+          tools,
+          total: tools.length,
+          next: null,
+        };
+      } finally {
+        this.catalogueReads.delete(reader);
+      }
+    }
     if (request.method === 'settings.plugins.account') return this.account(request);
     const scope = this.current(request.workspaceId);
     if (!scope || scope.generation !== request.generation)
@@ -1137,6 +1201,35 @@ export class NativeAgentPlugins {
       if (fact.state === 'installed')
         return { kind, state: 'installed', plugin: this.displayInstalled(fact.plugin) };
       return { kind, state: fact.state };
+    }
+    if (request.method === 'settings.plugins.skill.preview') {
+      const { inspectionId, revision, name } = request;
+      const selected = this.inspection;
+      if (
+        !selected ||
+        selected.id !== inspectionId ||
+        selected.packed.revision !== revision ||
+        !equal(scope, selected.scope) ||
+        selected.expiry < Date.now()
+      )
+        throw new ClientError('plugin_inspection_expired');
+      const { packed } = selected;
+      const skill = this.ports.inspect(packed).skills.find((item) => item.name === name);
+      if (!skill || skill.path !== `skills/${name}/SKILL.md`)
+        throw new ClientError('plugin_skill_unavailable');
+      const bytes = packed.previewSkill
+        ? await packed.previewSkill(name)
+        : packed.files?.get(skill.path);
+      current();
+      if (this.inspection !== selected || selected.expiry < Date.now())
+        throw new ClientError('plugin_inspection_expired');
+      if (!bytes || bytes.byteLength > 1024 * 1024)
+        throw new ClientError('plugin_skill_unavailable');
+      const body = new TextDecoder('utf-8', { fatal: true })
+        .decode(bytes)
+        .replace(/^---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/u, '')
+        .trim();
+      return { kind: 'settings.plugins.skill.preview', inspectionId, revision, name, body };
     }
     if (request.method === 'settings.plugins.skill.document') {
       const { pluginId, revision, name } = request;

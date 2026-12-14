@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { OwnedCredentialScope } from '@kite-ai/agent/config';
 import { createMcpOAuthProvider, type McpOAuthVault } from '@kite-ai/agent/mcp';
+import type { openProfileAppTransport } from './mcp-http-port';
 import { openMcpOAuthBrowser } from './mcp-oauth-browser';
 import { createMcpOAuthSession, McpOAuthSessionError } from './mcp-oauth-session';
 import type { createSourceContext } from './mcp-sources/create-source-context';
@@ -9,6 +10,10 @@ import { readAppTools } from './plugin-account-tools';
 import type { AppAccountInput } from './plugin-authorization';
 import { acquireUserMcpOAuth } from './user-mcp-credentials';
 
+type Connection = {
+  server: Parameters<typeof openProfileAppTransport>[0]['server'];
+  assertCurrent(): void;
+};
 type Binding = NonNullable<
   ReturnType<NonNullable<McpSourceConfigurationOptions['pluginAccountBinding']>>
 >;
@@ -100,6 +105,26 @@ export function createPluginAccounts({
       return {
         identity,
         bearer: true as const,
+        async connection(): Promise<Connection> {
+          const pin = await registryCredentials.pin(
+            { storeId: expectedStoreId, pluginId, serverId },
+            target,
+            assertCurrent,
+          );
+          return {
+            server: {
+              ...server,
+              registryCredential: {
+                header: 'authorization',
+                withHeaders: async (consume) => pin.use(consume),
+              },
+            },
+            assertCurrent() {
+              assertCurrent();
+              pin.assertStoredCurrent();
+            },
+          };
+        },
         async tools(signal: AbortSignal) {
           const pin = await registryCredentials.pin(
             { storeId: expectedStoreId, pluginId, serverId },
@@ -192,6 +217,48 @@ export function createPluginAccounts({
     return {
       identity,
       bearer: false as const,
+      async connection(): Promise<Connection> {
+        let revision: string | undefined;
+        const check = () => {
+          assertCurrent();
+          if (revision && rejectedAppGrants.get(scope.ownerDigest) === revision) denied();
+        };
+        return {
+          assertCurrent: check,
+          server: {
+            ...server,
+            async managementCredential(_binding, { signal }) {
+              const release = await acquireUserMcpOAuth(scope, signal);
+              const provider = providerFor(signal);
+              try {
+                check();
+                if (revision && (await provider.getTokenState()).tokenRevision !== revision)
+                  return denied();
+                const grant = await createMcpOAuthSession({
+                  vault,
+                  scope,
+                  signal,
+                  serverUrl: binding.endpoint,
+                  assertFresh: assertCurrent,
+                  network: oauth?.network,
+                  now: oauth?.now,
+                  openBrowser: async () => denied(),
+                  onRefreshRejected: (value) => rejectedAppGrants.set(scope.ownerDigest, value),
+                }).credential();
+                if (!grant) return denied();
+                revision = grant.tokenRevision;
+                return await provider.readAccessToken(grant.tokenRevision);
+              } finally {
+                provider.cancel();
+                release();
+              }
+            },
+            onUnauthorized() {
+              if (revision) rejectedAppGrants.set(scope.ownerDigest, revision);
+            },
+          },
+        };
+      },
       read,
       async tools(signal: AbortSignal) {
         const provider = providerFor(signal);
@@ -273,14 +340,19 @@ export function createPluginAccounts({
             scopes: challenge?.scopes,
             desktopLogin: { verify, progress },
           });
+          let unsupported = false;
           if (request.operation === 'login') {
             if (status.requiresLogin) await session.login();
           } else if (request.operation === 'clear') {
             await session.clear();
-          } else if ((await session.revoke()) === 'not_supported') return 'not_supported';
+          } else if ((await session.revoke()) === 'not_supported') {
+            // Keep the same installation and grant locked through local removal.
+            await session.clear();
+            unsupported = true;
+          }
           oauthChallenges.delete(scope.ownerDigest);
           rejectedAppGrants.delete(scope.ownerDigest);
-          return 'completed';
+          return unsupported ? 'not_supported' : 'completed';
         } finally {
           release();
         }

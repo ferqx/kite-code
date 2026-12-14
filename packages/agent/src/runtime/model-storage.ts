@@ -444,7 +444,11 @@ export async function sealSource(
   const { continuation: _continuation, ...metadata } = source;
   return {
     ...metadata,
-    ...(Array.isArray(source.sourceIds) ? { sourceIds: [] } : {}),
+    // SQLite binds Auto review to the issuing model's exact source IDs before
+    // the archived payload can be opened. Keep that index with the request.
+    ...(source.kind !== 'model_request' && Array.isArray(source.sourceIds)
+      ? { sourceIds: [] }
+      : {}),
     sources,
     sourceBody: body as unknown as Json,
   };

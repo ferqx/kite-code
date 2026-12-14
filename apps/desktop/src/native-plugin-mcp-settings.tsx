@@ -47,7 +47,6 @@ type Props = {
   appName?: string;
   onUse?(): void;
   takeSignIn?(): HTMLElement | undefined;
-  needsSessionConnection?: boolean;
   accountCheck?: number;
   onConnectionChange?: ReturnType<typeof usePluginContentsState>['onConnectionChange'];
   onReturnToSession(): void;
@@ -62,7 +61,6 @@ export function NativePluginMcpSettings({
   serverId,
   appName,
   onUse,
-  needsSessionConnection,
   accountCheck,
   takeSignIn,
   onConnectionChange,
@@ -144,7 +142,6 @@ export function NativePluginMcpSettings({
         serverId={active.serverId}
         appName={appName}
         onUse={onUse}
-        needsSessionConnection={needsSessionConnection}
         accountCheck={accountCheck}
         onConnectionChange={onConnectionChange}
         takeSignIn={takeSignIn}
@@ -187,7 +184,6 @@ function SourceControls({
   serverId,
   appName,
   onUse,
-  needsSessionConnection,
   accountCheck,
   takeSignIn,
   onConnectionChange,
@@ -202,7 +198,6 @@ function SourceControls({
     appName?: string;
     onUse?(): void;
     takeSignIn?(): HTMLElement | undefined;
-    needsSessionConnection?: boolean;
     accountCheck?: number;
     onConnectionChange?: ReturnType<typeof usePluginContentsState>['onConnectionChange'];
     onReturnToSession(): void;
@@ -421,6 +416,27 @@ function SourceControls({
     (!facts.credentialPresent ||
       facts.directLogin ||
       (appName && receipt?.error === 'mcp_oauth_reauth_required'));
+  // A missing readiness response is not evidence of disconnection. Recheck
+  // once after the grant settles, without resubmitting a connection.
+  const retriedReadiness = useRef(false);
+  useEffect(() => {
+    if (account !== 'authorized' || ready === true) retriedReadiness.current = false;
+    if (
+      !actions.hasSession ||
+      account !== 'authorized' ||
+      ready === true ||
+      !writable ||
+      !canConnect ||
+      error ||
+      retriedReadiness.current
+    )
+      return;
+    const timer = setTimeout(() => {
+      retriedReadiness.current = true;
+      setRefresh((value) => value + 1);
+    }, 750);
+    return () => clearTimeout(timer);
+  }, [account, ready, actions.hasSession, writable, canConnect, error]);
   const takeInitialLogin = useEffectEvent(() => {
     const origin = takeSignIn?.();
     if (
@@ -663,7 +679,11 @@ function SourceControls({
         appName,
         appObservation: appName && action === 'login' ? facts : undefined,
         onAuthorized: setFacts,
-        onSubmission: appName ? setRecent : undefined,
+        onSubmission: appName
+          ? (submission) => {
+              setRecent(submission);
+            }
+          : undefined,
       });
       if (!current()) return;
       if (appName && prompt) {
@@ -685,7 +705,9 @@ function SourceControls({
     inFlight.current = true;
     setBusy(action);
     setError('');
-    if (action === 'connect') requestedConnection.current = undefined;
+    if (action === 'connect') {
+      requestedConnection.current = undefined;
+    }
     if (action !== 'lookup') setRecent(undefined);
     try {
       if (action === 'login') {
@@ -828,7 +850,6 @@ function SourceControls({
         recovery={recovery}
         name={appName}
         onUse={onUse}
-        needsSessionConnection={needsSessionConnection}
         origin={credentialOrigin}
         facts={facts}
         reading={reading}
@@ -837,7 +858,7 @@ function SourceControls({
         pending={pending}
         receipt={receipt}
         recent={recent}
-        next={canLogin ? 'login' : connectionOperation}
+        next={canLogin ? 'login' : canApprove ? 'approve' : undefined}
         loginDuringConnect={loginDuringConnect}
         cancelling={cancelling}
         onAction={(operation, trigger) => void attempt(operation, trigger)}

@@ -1104,6 +1104,17 @@ for (const modern of [false, true])
       const tools = pluginCatalogueResponse.parse(await response.json());
       if (tools.kind !== 'tools' || !tools.snapshot) throw Error('no live tools');
       expect(tools.supportsSkills).toBe(modern);
+      await client.createSession({
+        expectedStoreId,
+        commandId: 'create-second',
+        sessionId: 'second',
+        workspaceId: 'w',
+        title: 'Second',
+      });
+      const reused = await inspect({ operation: 'tools' }, { sessionId: 'second' });
+      expect(reused.status).toBe(200);
+      expect(pluginCatalogueResponse.parse(await reused.json())).toEqual(tools);
+      expect(await store.listExecutions('second')).toEqual([]);
       expect(wire).toEqual(discovery);
       const { snapshot } = tools;
       expect((await inspect({ operation: 'skills', snapshot: 'f'.repeat(64) })).status).toBe(409);

@@ -642,6 +642,7 @@ export async function assembleProcessService(
                   if (removal) reservation?.release();
                 }
                 if (!removal) await retirePrevious();
+                await pluginAuthorization?.connections.reconcile(publication.pluginId);
               },
             }
           : {}),

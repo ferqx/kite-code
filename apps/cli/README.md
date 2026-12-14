@@ -37,6 +37,8 @@ EOF 夹具保留真实管道关闭，Windows 由测试子进程通过 IPC 触发
 
 历史 Kite Store9/11、State26 不作导入来源；原 Store9/11 旧格式转换按 D08 不适用，对应旅程改验当前 Core 的历史重开／维护，State26 保实际旧文件保留与新 Profile 隔离反例，不宣称旧格式兼容。当前新 Store 的校验、历史分页、重启恢复、维护及版本切换照常沿公共接口。三端 PTY／ConPTY 接线与[实际执行范围](../../docs/plans/unified-agent-refactor-v1-progress.md)分别记录，Win／Linux 实测仍后置。
 
+MCP 终端隔离测试通过 [Bun 构建夹具](test/fixtures/mcp-bun-bundle.ts)匹配测试宿主的 Bun 入口和 SQLite 驱动。该路径只验证测试宿主，正式 Electron 制品需独立验证。
+
 Source 审批 Host、完整安全分页和跨 Session 原申请 journal 已接入；新申请与历史读取的当前边界见[Source owner](#tui-mcp-项目来源决定与原申请)。同 Store 与错 Store 源码外键盘及当前完整默认图已通过，本片取舍和有限资格见[Source 决定](../../.agents/notes/implemented/architecture/2026-10-05-original-mcp-source-approval-intent-assets.md)。
 
 新 `@kite-ai/cli` 的业务调用依赖 Client；宿主离线维护直接调用 Agent maintenance leaf。根 `agent` / `tui` / `prod:tui` 已固定选择新 Terminal 候选，开发入口仍显式使用 development profile。旧源码不参与正式/default/CI 调度；能力保真与三平台资格按手册和当前进度分别核对。

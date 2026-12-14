@@ -8,6 +8,7 @@ import {
 } from '@kite-ai/service/agent-plugins';
 import { NativeAgentPlugins } from '../electron/native-agent-plugins';
 import { createNativeMarketplace } from '../electron/native-marketplace';
+import { preparePluginArchive } from '../electron/native-plugin-work';
 import type { NativeMcpSubmission } from '../src/mcp-bridge';
 import { isNativeSettingsReply } from '../src/native-settings-bridge';
 import {
@@ -15,6 +16,26 @@ import {
   type NativePluginRequest,
   type NativePluginResult,
 } from '../src/plugin-bridge';
+
+function tarRecord(path: string, type: string, content: string | Buffer = '', link = '') {
+  const body = typeof content === 'string' ? Buffer.from(content) : content;
+  const head = Buffer.alloc(512);
+  head.write(path, 0, 100);
+  head.write('0000644\0', 100);
+  head.write(`${body.length.toString(8).padStart(11, '0')}\0`, 124);
+  head.write('00000000000\0', 136);
+  head.fill(32, 148, 156);
+  head.write(type, 156);
+  head.write(link, 157, 100);
+  head.write('ustar\0', 257);
+  head.write('00', 263);
+  const checksum = head
+    .reduce((a, b) => a + b, 0)
+    .toString(8)
+    .padStart(6, '0');
+  head.write(`${checksum}\0 `, 148);
+  return Buffer.concat([head, body, Buffer.alloc((512 - (body.length % 512)) % 512)]);
+}
 
 export const pluginScope = { generation: 1, expectedStoreId: 'store', workspaceId: 'w' };
 const session = { storeId: 'store', sessionId: 'a', workspaceId: 'w' };
@@ -54,7 +75,12 @@ export async function pluginConnectionsFixture(direct = false) {
     },
   ];
   const tools = [
-    { name: 'list_issues', description: '按优先级、团队和状态查找任务。', access: 'read' },
+    {
+      name: 'list_issues',
+      description:
+        '按优先级、团队和状态查找任务。可以按项目、负责人、标签或截止日期进一步缩小范围。未指定负责人时会返回当前团队中符合条件的全部任务。',
+      access: 'read',
+    },
     { name: 'get_issue', description: '查看任务详情、关联项目和负责人。', access: 'read' },
     {
       name: 'save_issue',
@@ -71,7 +97,7 @@ export async function pluginConnectionsFixture(direct = false) {
     },
     { name: 'last_page_tool', description: '上一页未收录的工具。', access: 'read' },
   ] as const;
-  function installBundle() {
+  function bundleFiles() {
     const files = new Map<string, Uint8Array>([
       [
         'plugin.json',
@@ -97,6 +123,10 @@ export async function pluginConnectionsFixture(direct = false) {
         ),
       );
     }
+    return files;
+  }
+  function installBundle() {
+    const files = bundleFiles();
     return createAgentPluginStore(profilePath).install(
       { source: 'kite-test/team-notes', revision: '5'.repeat(40), files },
       'w',
@@ -138,7 +168,11 @@ export async function pluginConnectionsFixture(direct = false) {
     launchFailed: false,
     authScopeUnavailable: false,
     sessionUnavailable: false,
+    unknownReadyReads: 0,
     toolsFailure: false,
+    credentialRevision: 0,
+    failFirstRead: false,
+    catalogueUnavailable: false,
     rejectCatalogue: false,
     refreshOnRead: false,
     emptyTools: false,
@@ -151,6 +185,11 @@ export async function pluginConnectionsFixture(direct = false) {
   const refreshed = new Set<string>();
   const authorize: PluginAuthorizationPort = async (input) => {
     assert.ok(!('workspaceId' in input) && !('sessionId' in input));
+    if (input.operation === 'publicTools') {
+      assert.deepEqual(Object.keys(input).sort(), ['entryId', 'expectedStoreId', 'operation']);
+      if (input.entryId === 'kite-apps:github') return { kind: 'authorizationRequired' };
+      return { kind: 'tools', snapshot, protocol: '2025-11-25', tools: [...tools] };
+    }
     const id = input.serverId;
     const binding = ports.store.pluginAccountBinding!(input.pluginId, id);
     assert.equal(input.installation, binding?.installation);
@@ -160,7 +199,7 @@ export async function pluginConnectionsFixture(direct = false) {
     let value = attempts.get(id);
     const status = () => ({
       kind: 'status' as const,
-      observation: (refreshed.has(id) ? 'e' : 'd').repeat(64),
+      observation: (refreshed.has(id) ? 'e' : 'd').repeat(63) + String(state.credentialRevision),
       credentialPresent: loggedIn.has(id),
       requiresLogin: !binding?.header && (!loggedIn.has(id) || state.refreshRejected),
       ...(value && value.phase !== 'completed' && { submission: value }),
@@ -174,7 +213,10 @@ export async function pluginConnectionsFixture(direct = false) {
         state.refreshRejected = true;
         throw Error('mcp_plugin_catalogue_unavailable');
       }
-      if (state.toolsFailure) throw Error('mcp_plugin_catalogue_unavailable');
+      if (state.toolsFailure || state.failFirstRead) {
+        state.failFirstRead = false;
+        throw Error('mcp_plugin_catalogue_unavailable');
+      }
       const rotate = state.refreshOnRead && !refreshed.has(id);
       if (rotate) refreshed.add(id);
       return {
@@ -195,7 +237,8 @@ export async function pluginConnectionsFixture(direct = false) {
         loggedIn.add(id);
       } else if (input.operation === 'clear') loggedIn.delete(id);
       else throw Error('invalid_token_operation');
-      ready.delete(id);
+      if (loggedIn.has(id)) ready.add(id);
+      else ready.delete(id);
       return status();
     }
     if ('commandId' in input) {
@@ -222,6 +265,7 @@ export async function pluginConnectionsFixture(direct = false) {
             };
           } else if (state.loginComplete) {
             loggedIn.add(id);
+            ready.add(id);
             state.refreshRejected = false;
             value = {
               operation: 'login',
@@ -255,10 +299,8 @@ export async function pluginConnectionsFixture(direct = false) {
         };
       } else {
         const unsupported = input.operation === 'revoke' && !state.supportsRevocation;
-        if (!unsupported) {
-          loggedIn.delete(id);
-          ready.delete(id);
-        }
+        loggedIn.delete(id);
+        ready.delete(id);
         value = {
           commandId,
           operation: input.operation,
@@ -274,6 +316,29 @@ export async function pluginConnectionsFixture(direct = false) {
   const owner = new NativeAgentPlugins(
     {
       ...ports,
+      async acquire(repository, _ref, signal) {
+        assert.equal(repository, 'kite-test/team-notes');
+        const revision = '5'.repeat(40);
+        const root = `team-notes-${revision}`;
+        const archive = path.join(profilePath, 'test.tar');
+        await Bun.write(
+          archive,
+          Buffer.concat([
+            tarRecord('pax_global_header', 'g', `52 comment=${revision}\n`),
+            tarRecord(root + '/', '5'),
+            ...[...bundleFiles()].map(([name, bytes]) =>
+              tarRecord(`${root}/${name}`, '0', Buffer.from(bytes)),
+            ),
+            Buffer.alloc(1024),
+          ]),
+        );
+        return preparePluginArchive(
+          { archive, archiveRoot: 'team-notes', source: repository, revision, async dispose() {} },
+          path.join(import.meta.dir, '../electron/agent-plugin-worker.ts'),
+          profilePath,
+          signal,
+        );
+      },
       ...(direct ? { pluginAuthorization: authorize } : {}),
       async pluginCatalogue(input, signal) {
         signal.throwIfAborted();
@@ -286,6 +351,7 @@ export async function pluginConnectionsFixture(direct = false) {
         }
         if (query.snapshot && query.snapshot !== snapshot) throw Error('stale');
         if (query.operation === 'tools') {
+          if (state.catalogueUnavailable) throw Error('mcp_plugin_catalogue_unavailable');
           if (state.away)
             return {
               kind: 'tools',
@@ -344,7 +410,10 @@ export async function pluginConnectionsFixture(direct = false) {
   );
   async function respond(request: NativePluginRequest): Promise<NativePluginResult | null> {
     assert.ok(isNativePluginRequest(request));
-    if (request.method === 'settings.plugins.account') {
+    if (
+      request.method === 'settings.plugins.account' ||
+      request.method === 'settings.plugins.publicTools'
+    ) {
       const result = await owner.invoke(request);
       assert.ok(isNativeSettingsReply({ ok: true, value: result }));
       return result;
@@ -358,11 +427,10 @@ export async function pluginConnectionsFixture(direct = false) {
           ...reply,
           plugins: reply.plugins.map((p) => ({
             ...p,
-            ...(ready.has(p.mcp[0]?.serverId ?? '') &&
-              p.account === 'authorized' && {
-                sessionConnected: !!request.workspaceId && !state.away && !state.sessionUnavailable,
-              }),
-            mcp: p.mcp.map((server) => ({ ...server, ready: ready.has(server.serverId!) })),
+            mcp: p.mcp.map((server) => ({
+              ...server,
+              ready: !state.sessionUnavailable && ready.has(server.serverId!),
+            })),
           })),
         };
       return reply;
@@ -499,7 +567,12 @@ export async function pluginConnectionsFixture(direct = false) {
       },
     });
     assert.ok(isNativeSettingsReply({ ok: true, value: result }));
-    return result.kind === 'settings.plugins.mcp' ? { ...result, ready: ready.has(id) } : result;
+    if (result.kind !== 'settings.plugins.mcp') return result;
+    if (loggedIn.has(id) && state.unknownReadyReads > 0) {
+      state.unknownReadyReads--;
+      return { ...result, ready: undefined };
+    }
+    return { ...result, ready: ready.has(id) };
   }
   async function close() {
     await owner.close();

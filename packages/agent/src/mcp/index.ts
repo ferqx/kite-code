@@ -237,18 +237,30 @@ export function createMcpAdapter(options: McpAdapterOptions) {
       : digest({ identity, descriptor });
   }
   let cache: Cache | undefined;
+  function metadataFor(captured: Cache) {
+    return freeze(
+      captured.tools.map((descriptor) => ({
+        definitionId: `mcp.${serverId}.${digest(descriptor.name).slice(0, 32)}`,
+        definitionVersion: definitionVersion(captured, descriptor),
+        descriptor,
+      })),
+    );
+  }
+  // Bound to the published catalogue object, never to a server name across refreshes.
+  const metadataByCatalogue = new WeakMap<Cache, ReturnType<typeof metadataFor>>();
   function getToolsMetadata() {
     const captured = cache;
-    return freeze({
+    let tools = captured && metadataByCatalogue.get(captured);
+    if (captured && !tools) {
+      tools = metadataFor(captured);
+      metadataByCatalogue.set(captured, tools);
+    }
+    return Object.freeze({
       serverId,
       configDigest: identity,
       generation: catalogueGeneration,
       available: !!captured && !closed && !dead,
-      tools: (captured?.tools ?? []).map((descriptor) => ({
-        definitionId: `mcp.${serverId}.${digest(descriptor.name).slice(0, 32)}`,
-        definitionVersion: definitionVersion(captured!, descriptor),
-        descriptor,
-      })),
+      tools: tools ?? Object.freeze([]),
     });
   }
 
@@ -527,10 +539,9 @@ export function createMcpAdapter(options: McpAdapterOptions) {
         configDigest: identity,
         generation: catalogueGeneration,
         available: !!cache && !closed && !dead,
-        definitions: (cache?.tools ?? []).map((descriptor) => ({
-          id: `mcp.${serverId}.${digest(descriptor.name).slice(0, 32)}`,
-          version: definitionVersion(cache!, descriptor),
-        })),
+        definitions: getToolsMetadata().tools.map(
+          ({ definitionId: id, definitionVersion: version }) => ({ id, version }),
+        ),
       });
     },
     scope(scopeId: string) {
@@ -734,7 +745,11 @@ export function createMcpAdapter(options: McpAdapterOptions) {
                 }
                 try {
                   if (!(await validateArguments(argumentsSnapshot, context.signal)))
-                    return { outcome: 'failed', content: 'mcp_arguments_invalid' };
+                    return {
+                      outcome: 'failed',
+                      content: 'mcp_arguments_invalid',
+                      details: { adapterAttempted: false },
+                    };
                 } catch (error) {
                   if (isWorkerCleanupFailure(error)) throw error;
                   return {
@@ -793,7 +808,7 @@ export function createMcpAdapter(options: McpAdapterOptions) {
                   if (
                     descriptor.outputSchema &&
                     !result.isError &&
-                    (!result.structuredContent ||
+                    (result.structuredContent === undefined ||
                       !(await validation.validate(
                         'output',
                         schemaIndex,

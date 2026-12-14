@@ -136,7 +136,6 @@ export function NativePluginConnectionDialog({
               session={session}
               bridge={bridge}
               onConnectionChange={catalogue.refresh}
-              needsSessionConnection={plugin.sessionConnected === false && !!plugin.mcp[0]?.ready}
               onReturnToSession={() => session && onReturnToSession(session)}
               onUse={onUse && session ? () => onUse(session) : undefined}
             />

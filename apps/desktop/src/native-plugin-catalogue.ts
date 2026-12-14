@@ -314,8 +314,7 @@ export function useMarketCatalogue(
     generation,
     storeId,
     workspaceId,
-    pluginMcpSessionId,
-  }: Pick<NativeSettingsState, 'generation' | 'storeId' | 'workspaceId' | 'pluginMcpSessionId'>,
+  }: Pick<NativeSettingsState, 'generation' | 'storeId' | 'workspaceId'>,
   paused = false,
   registrationRevision?: number,
 ) {
@@ -335,17 +334,10 @@ export function useMarketCatalogue(
     serverId: string,
     ready: boolean | undefined,
     account: NativeInstalledPlugin['account'],
-    sessionConnected: boolean | undefined,
   ) => {
     if (current.current !== identity) return;
     const server = plugin.mcp.find((item) => item.serverId === serverId);
-    if (
-      !server ||
-      (plugin.account === account &&
-        server.ready === ready &&
-        plugin.sessionConnected === sessionConnected)
-    )
-      return;
+    if (!server || (plugin.account === account && server.ready === ready)) return;
     epoch.current++;
     setSnapshot((prior) => {
       if (prior?.identity !== identity || !prior.plugins) return prior;
@@ -357,7 +349,6 @@ export function useMarketCatalogue(
             : {
                 ...row,
                 account,
-                sessionConnected,
                 mcp: row.mcp.map((item) =>
                   item.serverId === serverId ? { ...item, ready } : item,
                 ),
@@ -394,9 +385,7 @@ export function useMarketCatalogue(
       ],
     }));
   };
-  // Keep the settings editor and list mounted when only the selected session
-  // changes. Retire its former connection check before the next paint.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Revisions and selection explicitly trigger a new read.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Revisions explicitly trigger a new read.
   useLayoutEffect(() => {
     if (!storeId || paused) return;
     const read = ++epoch.current;
@@ -437,17 +426,7 @@ export function useMarketCatalogue(
       // Cleanup may run after an explicit mutation has already retired this read.
       if (epoch.current === read) epoch.current++;
     };
-  }, [
-    bridge,
-    generation,
-    identity,
-    paused,
-    pluginMcpSessionId,
-    registrationRevision,
-    revision,
-    storeId,
-    workspaceId,
-  ]);
+  }, [bridge, generation, identity, paused, registrationRevision, revision, storeId, workspaceId]);
   // A login may finish in the system browser after the detail has been dismissed.
   useEffect(() => {
     if (paused || active?.error || !active?.plugins?.some((plugin) => plugin.account === 'pending'))

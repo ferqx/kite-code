@@ -15,6 +15,11 @@ const scope = {
   installation: digest,
 };
 export const pluginAuthorizationRequest = z.discriminatedUnion('operation', [
+  z.strictObject({
+    expectedStoreId: id,
+    operation: z.literal('publicTools'),
+    entryId: z.string().regex(/^kite-apps:[a-z][a-z0-9-]{0,63}$/),
+  }),
   z.strictObject({ ...scope, operation: z.literal('status') }),
   z.strictObject({ ...scope, operation: z.literal('tools') }),
   z.strictObject({
@@ -70,6 +75,7 @@ const submission = z.strictObject({
   error: pluginAuthorizationError.optional(),
 });
 export const pluginAuthorizationResult = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('authorizationRequired') }),
   z.strictObject({
     kind: z.literal('status'),
     credentialPresent: z.boolean(),
@@ -86,9 +92,12 @@ export const pluginAuthorizationResult = z.discriminatedUnion('kind', [
     credentialRefreshed: z.literal(true).optional(),
   }),
 ]);
-export type AppAccountInput = z.infer<typeof pluginAuthorizationRequest>;
+export type AppAccountInput = Exclude<
+  z.infer<typeof pluginAuthorizationRequest>,
+  { operation: 'publicTools' }
+>;
 export type PluginAuthorizationReceipt = z.infer<typeof submission>;
 export type PluginAuthorizationPort = (
-  input: AppAccountInput,
+  input: z.infer<typeof pluginAuthorizationRequest>,
   signal?: AbortSignal,
 ) => Promise<z.infer<typeof pluginAuthorizationResult>>;

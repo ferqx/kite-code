@@ -170,6 +170,29 @@ test('cancellation during approval publishes no files', async () => {
   await expect(lstat(userSkillRoot)).rejects.toMatchObject({ code: 'ENOENT' });
 });
 
+test('open and reveal resolve only the selected unchanged managed document', async () => {
+  const userSkillRoot = await root();
+  const shown: [string, boolean][] = [];
+  const market = createSkillMarketplace({
+    userSkillRoot,
+    showDocument: async (path, reveal) => {
+      shown.push([path, reveal]);
+    },
+  });
+  await register(market);
+  const path = await realpath(join(userSkillRoot, selection.skillId, document.path));
+  await market.showDocument(removal, false);
+  await market.showDocument(removal, true);
+  await writeFile(path, 'changed');
+  await expect(market.showDocument(removal, false)).rejects.toThrow(
+    'skill_marketplace_version_changed',
+  );
+  expect(shown).toEqual([
+    [path, false],
+    [path, true],
+  ]);
+});
+
 test('uninstall moves the selected skill and assets to Trash, with an idempotent retry', async () => {
   const userSkillRoot = await root();
   const target = join(userSkillRoot, selection.skillId);

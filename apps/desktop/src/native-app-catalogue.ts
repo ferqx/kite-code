@@ -39,7 +39,7 @@ export function appStatus(plugin: NativeInstalledPlugin): AppStatus {
   if (plugin.account === 'unavailable') return 'unknown';
   if (plugin.account === 'pending' || plugin.account === 'reauth') return plugin.account;
   if (plugin.account === 'missing') return 'disconnected';
-  if (plugin.account === 'authorized' && (!service.ready || !plugin.sessionConnected))
+  if (plugin.account === 'authorized' && !service.ready)
     return service.registryCredential ? 'token' : 'authorized';
   if (service.ready === undefined) return 'installed';
   return service.ready ? 'connected' : 'disconnected';
@@ -51,9 +51,8 @@ export function appHasAccount(status: AppStatus | undefined) {
 
 export function trialDraft(plugin: NativeInstalledPlugin) {
   const example = pluginApp(plugin.marketplaceEntryId)?.examples[0]?.text;
-  // A trial fills a new draft. It uses workspace readiness, independent of
-  // whether the previously selected session still has an open catalogue.
-  if (!example || !plugin.mcp[0]?.ready || !appHasAccount(appStatus(plugin))) return;
+  // A draft can reference an authorized account without a selected workspace.
+  if (!example || !appHasAccount(appStatus(plugin))) return;
   const reference = { kind: 'plugin', id: plugin.pluginId, name: plugin.manifest.name } as const;
   const references = addPromptReference([], reference);
   if (!references) return;

@@ -8,9 +8,9 @@ Status: implemented
 
 ## Decision
 
-用户确认总上下文窗口 75% 触发及默认 200 行分页。页基线仍验证完整文件，显式范围与低层完整 IO 保留。正常 Native 显示准确压缩状态，公共 Message 的压缩身份来自真实 Model 与 snapshot；Model succeeded 不等于摘要已发布，压缩摘要永不成为最终回复或复制内容。正常模型完整文本仍只是候选，实际 Run completed 才建立最终资格。
+最初确认总上下文窗口 75% 触发及默认 200 行分页。2026-12-14 起默认压缩比例调整为 80%，为后续工具结果和输出预留空间。实际可用输入更低时仍按较低值触发，来源存储的 64 KiB 转存阈值与模型窗口独立。页基线仍验证完整文件，显式范围与低层完整 IO 保留。正常 Native 显示准确压缩状态，公共 Message 的压缩身份来自真实 Model 与 snapshot；Model succeeded 不等于摘要已发布，压缩摘要永不成为最终回复或复制内容。正常模型完整文本仍只是候选，实际 Run completed 才建立最终资格。
 
-默认自动摘要须真实缩小；固定来源与工具或摘要后仍达到实际阈值时，以明确失败结束原 Run。后续验收发现用户配置的 `contextWindow: 1048576` 曾被归一化遗漏，错误走 32768 回退路径；现兼容该字段，并优先采用 `contextWindowTokens`。用户进一步确认：未声明窗口默认 256K（262144 token），75% 默认阈值为 196608；显式 `compression.thresholdTokens` 覆盖比例并随 Run 冻结，摘要后也按同一阈值验证。默认容量仍是配置声明，不构成 Provider 实际容量证明。摘要保原用户目标和真实未完成义务，不将未读资料扩写成待办。当前责任与验证见[Service](../../../../apps/service/README.md)、[Native](../../../../apps/desktop/README.md)及[文件 Tools](../../../../packages/agent/src/tools/files/README.md)。
+默认自动摘要须真实缩小；固定来源与工具或摘要后仍达到实际阈值时，以明确失败结束原 Run。后续验收发现用户配置的 `contextWindow: 1048576` 曾被归一化遗漏，错误走 32768 回退路径；现兼容该字段，并优先采用 `contextWindowTokens`。用户进一步确认：未声明窗口默认 256K（262144 token），当前 80% 默认阈值向上取整为 209716；显式 `compression.thresholdTokens` 覆盖比例并随 Run 冻结，摘要后也按同一阈值验证。默认容量仍是配置声明，不构成 Provider 实际容量证明。摘要保原用户目标和真实未完成义务，不将未读资料扩写成待办。当前责任与验证见[Service](../../../../apps/service/README.md)、[Native](../../../../apps/desktop/README.md)及[文件 Tools](../../../../packages/agent/src/tools/files/README.md)。
 
 ## Alternatives considered
 

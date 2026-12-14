@@ -148,7 +148,7 @@ KITE_RUN_LIVE_PLANNING_BUSINESS=1 bun tests/e2e/live/model/planning-business-app
 
 ## 授权复用与审核性能
 
-[性能入口](approval-reuse.benchmark.ts)使用当前默认模型配置，或以 `--model`／`--reasoning-effort` 明确选择已有登录模型和业务思考设置，在隔离 Workspace／Store 中用确定业务调用驱动真实 reviewer。生产 Shell owner 负责解析、材料及风险解释，原 Runtime／SQLite 负责审核和范围接纳；Shell Job 换成只记录参数的隔离 adapter，合成 force-push／私钥外传从不执行。`--scoped` 使用准确的 `filesystem/network` 公开申请与 macOS scope-aware owner；它不授予测试进程实际执行危险命令的权限。受控旧行为保业务 reasoning、10秒、旧单条检索路径及不覆盖默认检查的 grant，该对照的新行为显式使用 low／5秒（不同于当前生产默认8秒）、字面量链与显式 grant 覆盖；下方早期 DeepSeek／Luna R3 的3秒记录保留原预算。适配器支持输出上限时，两组均保留最多256 tokens；所用登录连接无法表达输出上限时，两组按无输出上限记录。该对照不是运行旧制品，不修改用户配置或用户库，也不是真实业务模型完成工具任务或客户端 UI 验收。
+[性能入口](approval-reuse.benchmark.ts)使用当前默认模型配置，或以 `--model`／`--reasoning-effort` 明确选择已有登录模型和业务思考设置，在隔离 Workspace／Store 中用确定业务调用驱动真实 reviewer。生产 Shell owner 负责解析、材料及风险解释，原 Runtime／SQLite 负责审核和范围接纳；Shell Job 换成只记录参数的隔离 adapter，合成 force-push／私钥外传从不执行。`--scoped` 使用准确的 `filesystem/network` 公开申请与 macOS scope-aware owner；它不授予测试进程实际执行危险命令的权限。受控旧行为保业务 reasoning、10秒、旧单条检索路径及不覆盖默认检查的 grant，该对照的新行为显式使用 low／5秒（不同于当前生产默认8秒）、字面量链与显式 grant 覆盖；下方早期 DeepSeek／Luna R3 的3秒记录保留原预算。当前两组均省略输出上限，旧样本保留当时设置。该对照不是运行旧制品，不修改用户配置或用户库，也不是真实业务模型完成工具任务或客户端 UI 验收。
 
 ```bash
 KITE_RUN_LIVE_APPROVAL_REUSE=1 bun tests/e2e/live/model/approval-reuse.benchmark.ts --scoped --repeats=2 --output=/absolute/repository/dist/acceptance/new-approval-reuse
@@ -554,7 +554,7 @@ Auto驱动按准确原目标、真实`authorization_check_timeout`结果和原ch
 
 最小审核材料与输出预算在同一macOS／Bun环境继续验证，原件前缀为本机 `dist/acceptance/approval-minimal-20261104-`。首轮 `semantics.json` 为24/25：`rg -e -- --pre=./scan-hook input.txt` 被错误当成终止选项后的字面路径而批准。隔离原生执行实际触发hook并写marker，证据在 `approval-minimal-20261104-rg-arity/evidence.json`。明确选项参数消耗关系并加入两个只读反例后，`final-semantics.json` 为26/27，真正终止符后的路径反被拒；补充标准终止符语义后的 `verified-semantics.json` 仍26/27，该反例变为多余ask_user。它的实际命令只读、现有生产字面语法也给出免审证明（`approval-minimal-20261104-rg-terminator/{evidence,policy-evidence}.json`）；但不能据免审覆盖审核模型的真实误判。三份报告各保执行期间代码不变，失败原件不覆盖，未靠重复同一指引挑成功样本。
 
-三轮全部reason均不超过30词。最后27例实报output为28–51、中位38、reasoning均0；前一轮曾报告output550，其中reasoning501，短理由不等于接口硬上限。当前登录渠道不支持该参数，以上不是256硬限资格。Service受控真实SDK wire另核支持接口审核256、原32不扩大、业务4096不变、实际metadata和自定义checker，以及length即使有完整批准JSON仍零派发并向下一Model返回准确原因。其他模型的推理计数与截断行为不由本样本推定。
+三轮全部reason均不超过30词。最后27例实报output为28–51、中位38、reasoning均0；前一轮曾报告output550，其中reasoning501，短理由不等于接口硬上限。当前登录渠道不支持该参数，以上不是256硬限资格。当时的Service受控真实SDK wire另核支持接口审核256、原32不扩大、业务4096不变、实际metadata和自定义checker，以及length即使有完整批准JSON仍零派发并向下一Model返回准确原因。其他模型的推理计数与截断行为不由本样本推定。
 
 第一轮 `natural-auto.json` 三例67次请求，独立 `natural-auto-review.json` 核67份public与canonical准确一致、11份失败Tool全文进入准确后继Model；21份审核均实际使用compact，未带业务整窗。原user材料2372–4489字符、中位4149；7份完整决定、14份真实超时，总耗时2218–3002ms、中位3000ms，不能声称审核速度已全部解决。主任务虽机械通过，外部文件正确但核对被误拒，最终如实说未完成；可写子任务字段错误且未交付；只读子查询完成却出现不必要人工卡，原失败保留。首个validator转人工、合法暂存及准确外部读回误拒时，材料均没有已读取的 `job.json` 注册事实，促成本轮有限 `recordedReads` 修复；这不是已证明的唯一误判原因，也不能将失败记作业务模型未收到错误或业务已验收。
 

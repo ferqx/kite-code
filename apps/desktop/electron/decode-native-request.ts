@@ -311,7 +311,9 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
   )
     throw Error('invalid_native_request');
   if (
-    method === 'settings.skills.uninstall' &&
+    (method === 'settings.skills.uninstall' ||
+      method === 'settings.skills.openFile' ||
+      method === 'settings.skills.reveal') &&
     !isSkillMarketplaceUninstallSelection(input.selection)
   )
     throw Error('invalid_skill_marketplace_selection');

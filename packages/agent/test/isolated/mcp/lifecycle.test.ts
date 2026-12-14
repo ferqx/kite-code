@@ -8,6 +8,7 @@ import { createFixedModel } from '@kite-ai/ai';
 import { createCompatibleModelBinding, createSdkModelAdapter } from '@kite-ai/ai/sdk';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import {
+  createMcpAdapter,
   createMcpLifecycle,
   McpAdapterError,
   type McpLifecycleTransportPort,
@@ -40,6 +41,7 @@ async function fixture(
     readyTimeoutMs?: number;
     jobApproval?: boolean;
     scopedSource?: boolean;
+    sharePlugin?: boolean;
     managedPublicationSources?: Readonly<Record<string, McpManagedPublicationSource>>;
     beforeToolReply?: () => Promise<void>;
     beforeStart?: () => Promise<void>;
@@ -175,6 +177,15 @@ async function fixture(
     },
   };
   const servers = [{ id: 'local', transport: { type: 'http' as const, url: network.url.href } }];
+  const selectedSources = new Map([
+    [
+      'local',
+      {
+        rawEntryDigest: 'e'.repeat(64),
+        configDigest: createMcpAdapter(servers[0]!).getCatalogue().configDigest,
+      },
+    ],
+  ]);
   const lifecycle = createMcpLifecycle({
     servers: options.scopedSource ? [] : servers,
     ...(withPort ? { transportPort: port } : {}),
@@ -198,6 +209,7 @@ async function fixture(
                     }
                   : servers[0]!,
                 captureDigest: 'a'.repeat(64),
+                managedSourceDigest: options.sharePlugin ? 'e'.repeat(64) : undefined,
                 managedPublicationSource: options.managedPublicationSources?.[sessionId],
                 transportPort: port,
                 startupTimeoutMs: options.scopedStdio?.startupTimeoutMs,
@@ -329,7 +341,15 @@ async function fixture(
       toolIds: ['mcp.connect'],
       snapshot: {},
       readStepCapabilities: async (input) => {
-        const value = await lifecycle.readStepCapabilities(input);
+        const value = await lifecycle.readStepCapabilities(
+          options.sharePlugin
+            ? {
+                ...input,
+                selectedServerIds: ['local'],
+                selectedSources,
+              }
+            : input,
+        );
         return { ...value, toolIds: ['mcp.connect', ...value.toolIds] };
       },
     }),
@@ -359,6 +379,7 @@ async function fixture(
     port,
     expectedStoreId,
     modelRequests,
+    selectedSources,
     stops,
     rejectInitialize(value: boolean) {
       rejectInitialize = value;
@@ -1134,6 +1155,7 @@ test('Marketplace keeps the exact old MCP scope fenced when transport stop is un
   const source = { pluginId: 'target-plugin', workspaceId: 'w', revision: 'current-target' };
   const f = await fixture(true, undefined, false, {
     scopedSource: true,
+    sharePlugin: true,
     managedPublicationSources: { a: source },
   });
   const connect = async (commandId: string) => {
@@ -1155,6 +1177,62 @@ test('Marketplace keeps the exact old MCP scope fenced when transport stop is un
   };
   try {
     expect((await connect('original'))?.status).toBe('succeeded');
+    // Session B uses the managed connection owned by A until publication fences it.
+    const query = {
+      expectedStoreId: f.expectedStoreId,
+      workspaceId: 'w',
+      sessionId: 'b',
+      serverId: 'local',
+      pluginId: source.pluginId,
+      query: { operation: 'tools' as const },
+    };
+    const signal = new AbortController().signal;
+    expect((await f.lifecycle.readPluginCatalogue(query, signal)).snapshot).toBeTruthy();
+    expect(
+      (await f.lifecycle.readPluginCatalogue({ ...query, workspaceId: 'other' }, signal)).snapshot,
+    ).toBeNull();
+    const input = {
+      command: { originStoreId: f.expectedStoreId },
+      session: { id: 'b', workspaceId: 'w' },
+      run: { id: 'other' },
+      selectedServerIds: ['local'],
+      selectedSources: f.selectedSources,
+    };
+    expect(
+      (
+        await f.lifecycle.readStepCapabilities({
+          ...input,
+          session: { id: 'b', workspaceId: 'other' },
+        })
+      ).toolIds,
+    ).toEqual([]);
+    expect(
+      (await f.lifecycle.readStepCapabilities({ ...input, selectedServerIds: [] })).toolIds,
+    ).toEqual([]);
+    expect(
+      (await f.lifecycle.readStepCapabilities({ ...input, selectedSources: new Map() })).toolIds,
+    ).toEqual([]);
+    const selection = input.selectedSources.get('local')!;
+    for (const changed of [
+      { ...selection, rawEntryDigest: 'a'.repeat(64) },
+      { ...selection, configDigest: 'b'.repeat(64) },
+    ]) {
+      expect(
+        (
+          await f.lifecycle.readStepCapabilities({
+            ...input,
+            selectedSources: new Map([['local', changed]]),
+          })
+        ).toolIds,
+      ).toEqual([]);
+    }
+    await f.run('b', 'use-b');
+    expect(f.calls).toBe(1);
+    expect(f.connections).toBe(1);
+    expect(f.opens).toBe(1);
+    expect(
+      (await f.store.listExecutions('b')).some((row) => row.definitionId.startsWith('mcp.local.')),
+    ).toBeTrue();
     const reservation = f.lifecycle.reserveManagedPublication({
       storeId: f.expectedStoreId,
       pluginId: source.pluginId,
@@ -1162,6 +1240,7 @@ test('Marketplace keeps the exact old MCP scope fenced when transport stop is un
     });
     const [carrier] = reservation.carriers;
     expect(reservation.carriers).toHaveLength(1);
+    expect((await f.lifecycle.readStepCapabilities(input)).toolIds).toEqual([]);
     f.confirmStop = false;
     expect(await reservation.retire(({ executionId }) => f.store.getExecution(executionId))).toBe(
       'unknown',

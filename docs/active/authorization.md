@@ -221,6 +221,8 @@ Shell invocation；Workspace 外 destructive、提权、关键系统删除、cre
 
 通用 Service 的真实 MCP Tool 注册决定审批分类：工作区模式逐调用人批、Auto 走独立审核、有效 Full 直接执行，父子交集和硬拒绝保持。远端只读 annotation 或 description 不能获得免审、改变策略或登记可信行为；目录可见性不产生授权。
 
+内置自动审核请求不指定最大输出 token 数，业务模型的输出上限仅作用于业务请求。提供商限制、审核期限和完整输出校验仍生效。默认 MCP 自动审核结合任务目的判断必要的有限关联读取，明确区分只读探索、写入和对外影响。工具的四种布尔提示只辅助解释效果。[同一任务的参数匹配](../../packages/agent/src/storage/sqlite/authorization-mcp-matches.ts)不携带历史正文，不扩充授权，随原检查封存。未匹配不推定拒绝或批准。默认 MCP 检查对已核实且无新依据的同轮重复拒绝可返回 `mcp_unchanged_review_refusal`，不新建模型审核，不派发。策略快照摘要只用于判断重复拒绝，不授予任何执行权限。审核请求展开时省略临时副本中不进入 Markdown 的原模型输入和命令，持久材料和复核不变。全局连接不共享任务授权。独立 Shell 风险合同、人工要求与最终派发核验不变。
+
 当前准确动态 Tool 的 `untrustedMcpTool` 是闭合、有限且明确不可信的语义材料。Core 校验结构，将 canonical 字段显式纳入原 policy revision 并封存进 `check.request`，任务投影保留父子各贡献；重试、结果恢复与最终派发继续核同一输入、Session、工具版本和真实目录。描述有界并标完整性，schema 仅保结构且标不完整／省略，不能据此捏造未提供的实际效果或安全结论；名称与描述不是自动脱敏文本，连接配置与凭据不被附带。具体形状、数据边界及验证归[权限 owner](../../packages/agent/src/permissions/README.md)与[MCP owner](../../packages/agent/src/mcp/README.md)。
 
 ## Shell 逐项审批与重叠执行

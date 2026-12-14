@@ -132,6 +132,13 @@ test('only versioned user skills can be removed and no source selection is accep
     selection: { skillId: 'user-skill.find-skills', skillVersion: 'a'.repeat(64) },
   };
   expect(decodeNativeRequest(uninstall)).toEqual(uninstall);
+  for (const method of ['settings.skills.openFile', 'settings.skills.reveal'] as const) {
+    const request = { ...uninstall, method };
+    expect(decodeNativeRequest(request)).toEqual(request);
+    expect(() =>
+      decodeNativeRequest({ ...request, selection: { ...request.selection, path: '/other' } }),
+    ).toThrow();
+  }
   for (const selection of [
     { ...uninstall.selection, skillId: 'computer-use' },
     { ...uninstall.selection, skillId: 'user-skill.computer-use' },
@@ -145,6 +152,32 @@ test('only versioned user skills can be removed and no source selection is accep
   expect(() => decodeNativeRequest({ ...uninstall, workspaceId: 'other' })).toThrow(
     'invalid_native_request',
   );
+});
+
+test('file actions dispatch to the current host without mutating the catalogue', async () => {
+  const calls: unknown[] = [];
+  const caller = Object.assign(Object.create(NativeCaller.prototype), {
+    generation: 2,
+    closed: false,
+    controller: { snapshot: { workspaceUnavailable: true } },
+    refreshing: deferred<void>().promise,
+    skillMarketplace: {
+      showDocument: async (...args: unknown[]) => {
+        calls.push(args);
+      },
+    },
+  }) as NativeCaller;
+  const selection = { skillId: 'user-skill.find-skills', skillVersion: 'a'.repeat(64) };
+  for (const method of ['settings.skills.openFile', 'settings.skills.reveal'] as const) {
+    await expect(caller.invoke({ method, generation: 1, selection })).rejects.toMatchObject({
+      code: 'native_generation_changed',
+    });
+    expect(await caller.invoke({ method, generation: 2, selection })).toBeNull();
+  }
+  expect(calls).toEqual([
+    [selection, false],
+    [selection, true],
+  ]);
 });
 
 test('uninstall remains bound to the attached generation and blocks concurrent writes', async () => {

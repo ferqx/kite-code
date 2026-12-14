@@ -82,6 +82,7 @@ async function fixture(
     render: (options?: {
       storeId?: string;
       generation?: number;
+      switchesOnly?: boolean;
       submissions?: readonly NativeUserMcpSubmission[];
       bridge?: NativeBridge;
       onError?: (message: string) => void;
@@ -150,6 +151,7 @@ async function fixture(
     options: {
       storeId?: string;
       generation?: number;
+      switchesOnly?: boolean;
       submissions?: readonly NativeUserMcpSubmission[];
       bridge?: NativeBridge;
       onError?: (message: string) => void;
@@ -163,6 +165,7 @@ async function fixture(
             bridge={options.bridge ?? bridge}
             generation={options.generation ?? 1}
             storeId={options.storeId ?? 'store'}
+            switchesOnly={options.switchesOnly}
             submissions={options.submissions ?? []}
           />
         </ErrorFeedbackContext.Provider>,
@@ -904,6 +907,24 @@ test('rerendering after Session changes keeps the global list, open editor and r
       'preserved',
     );
     expect(calls.map((c) => c.method)).toEqual(['settings.userMcp.read']);
+  }));
+test('legacy MCP results stay out of the plugin gallery and can be checked explicitly in settings', async () =>
+  fixture(async ({ host, calls, render }) => {
+    const submissions = [{ ...original, legacy: true as const, legacyUser: true as const }];
+    await render({ submissions });
+    expect(host.textContent).not.toContain('此前的 MCP 操作');
+    expect(button(host, '查看结果')).toBeUndefined();
+    expect(button(host, '添加自定义 MCP').disabled).toBeTrue();
+    await render({ submissions, switchesOnly: true });
+    const history = host.querySelector('details')!;
+    expect(history.open).toBeFalse();
+    await act(async () => history.querySelector('summary')!.click());
+    expect(calls.some((c) => c.method.includes('lookup'))).toBeFalse();
+    await act(async () => button(host, '查看结果').click());
+    expect(calls.at(-1)).toMatchObject({
+      method: 'settings.userMcp.lookup',
+      commandId: original.commandId,
+    });
   }));
 test('unknown originals require explicit lookup or cancel and never show internal metadata', async () =>
   fixture(async ({ host, calls, render }) => {

@@ -212,7 +212,7 @@ export async function verifySettingsGeometry(browser: Browser, url: string, arti
         );
         const reading = page.locator('article.plugin-entry');
         assert(
-          (await reading.locator(':scope > .plugin-entry-summary').textContent())?.endsWith(
+          (await reading.locator('.skill-reading .plugin-entry-summary').textContent())?.endsWith(
             '便于参会者快速回顾。',
           ),
           'long descriptions are shown in full below the cover',
@@ -220,15 +220,19 @@ export async function verifySettingsGeometry(browser: Browser, url: string, arti
         await page.screenshot({ path: path.join(artifact, `skill-detail-${theme}-${width}.png`) });
         const returnLink = page.getByRole('link', { name: '返回技能', exact: true });
         const top = await returnLink.boundingBox();
-        await page.keyboard.press('End');
+        const viewport = reading.locator('.skill-reading-viewport');
+        const heading = await reading.locator('header').boundingBox();
+        await viewport.press('End');
         await page.waitForFunction(() => {
-          const entry = document.querySelector('article.plugin-entry');
+          const entry = document.querySelector('.skill-reading-viewport');
           return (
             entry &&
             entry.scrollTop > 0 &&
             entry.scrollTop + entry.clientHeight >= entry.scrollHeight - 1
           );
         });
+        assert.deepEqual(await reading.locator('header').boundingBox(), heading);
+        assert.equal(await reading.evaluate((node) => node.scrollTop), 0);
         assert.deepEqual(await returnLink.boundingBox(), top, 'return link stays in the header');
         assert(
           await reading

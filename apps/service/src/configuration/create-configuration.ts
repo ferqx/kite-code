@@ -321,7 +321,12 @@ export function createConfiguration(
     registryPackageConfiguration: mcpSources.manageRegistryPackageConfiguration,
     registryPython: options.registryRuntime ? mcpSources.manageRegistryPython : undefined,
     reserveManagedMcpPublication: mcp.reserveManagedPublication,
-    pluginCatalogue: mcp.pluginCatalogue,
+    pluginCatalogue:
+      mcp.pluginCatalogue &&
+      ((input, signal) =>
+        processBindings.plugins.pluginAccountBinding(input.pluginId, input.serverId)
+          ? mcpSources.pluginAuthorization.connections.catalogue(input, signal)
+          : mcp.pluginCatalogue!(input, signal)),
     pluginAuthorization: mcpSources.pluginAuthorization,
     userMcpManagement: (runtime) =>
       runtime

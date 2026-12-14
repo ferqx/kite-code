@@ -271,6 +271,16 @@ async function fixture(
       await Bun.sleep(5);
     }
   }
+  async function expectRecovery(commandId: string, action: string, input: Json) {
+    await submit(commandId, action, input, 's');
+    expect(
+      await runtime.waitForCommand(commandId, { timeoutMs: 5000 }).catch((error) => error),
+    ).toMatchObject({ code: 'recovery_required' });
+    expect(await store.getCommand(commandId)).toMatchObject({ status: 'accepted' });
+    expect(
+      (await store.listExecutions('s')).filter((e) => e.originCommandId === commandId),
+    ).toHaveLength(0);
+  }
   async function query(executionId: string, sessionId = 's') {
     const contents = await runtime.queryExtension({
       sessionId,
@@ -413,6 +423,7 @@ async function fixture(
     stops,
     invoke,
     submit,
+    expectRecovery,
     query,
     connection,
     step() {
@@ -611,8 +622,8 @@ test('unknown owned stop quarantines same scope; no new ensure/open and another 
     expect((fact.oldStop as Record<string, Json>).confirmed).toBe(false);
     expect(fact.newOperationRef).toBeNull();
     expect(f.opens).toHaveLength(1);
-    const blocked = await f.invoke('blocked', 'mcp.connect', { serverId: 'local', key: 'blocked' });
-    expect(blocked.status).toBe('failed');
+    await f.expectRecovery('blocked', 'mcp.connect', { serverId: 'local', key: 'blocked' });
+
     expect(f.opens).toHaveLength(1);
     const other = await f.invoke(
       'other',
@@ -1065,23 +1076,18 @@ for (const fault of [
       if (r.status === 'outcome_unknown') {
         expect(fact.phase).toBe('outcome_unknown');
         const before = { opens: [...f.opens], wire: [...f.wire], children: children.length };
-        const blocked = await f.invoke('blocked', 'mcp.connect', {
+        await f.expectRecovery('blocked', 'mcp.connect', {
           serverId: 'local',
           key: 'blocked',
         });
-        expect(blocked.status).toBe('failed');
-        const repeated = await f.invoke('repeat_r', 'mcp.reconnect', {
+
+        await f.expectRecovery('repeat_r', 'mcp.reconnect', {
           ...f.input(warm, 'r1'),
           key: 'repeat-r',
         } as unknown as Json);
-        expect(repeated.status).toBe('failed');
+
         expect(f.opens).toEqual(before.opens);
         expect(f.wire).toEqual(before.wire);
-        expect(
-          (await f.store.listExecutions('s')).filter(
-            (e) => e.parentExecutionId === blocked.id || e.parentExecutionId === repeated.id,
-          ),
-        ).toHaveLength(0);
       }
       f.disarmFault();
     } finally {

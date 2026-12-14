@@ -75,6 +75,10 @@ export function isMarketplaceAppEntry(entryId?: string) {
   return entryId?.startsWith('kite-apps:') === true;
 }
 
+export function publicAppEndpoint(entryId: string) {
+  return catalogue.get(entryId)?.latest.endpoint;
+}
+
 export function resolveMarketplaceApp(entryId: string, version?: string) {
   const app = catalogue.get(entryId);
   const release = version === undefined ? app?.latest : app?.releases.get(version);

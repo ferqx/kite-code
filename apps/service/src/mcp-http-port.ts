@@ -52,12 +52,13 @@ type AppCatalogueBinding = {
   configDigest: string;
   configuration: { type: 'http'; url: string };
 };
-type Binding = McpHostTransportBinding | AppCatalogueBinding;
+type ProfileAppBinding = Omit<AppCatalogueBinding, 'owner'> & { owner: 'profile-app' };
+type Binding = McpHostTransportBinding | AppCatalogueBinding | ProfileAppBinding;
 type HttpPort<B extends Binding> = {
   open(binding: B, options: { signal: AbortSignal }): ReturnType<McpLifecycleTransportPort['open']>;
 };
-function validOwner(binding: Binding, owner: 'session' | 'user' | 'app-catalogue') {
-  if ('owner' in binding && binding.owner === 'app-catalogue')
+function validOwner(binding: Binding, owner: 'session' | 'user' | 'app-catalogue' | 'profile-app') {
+  if ('owner' in binding && (binding.owner === 'app-catalogue' || binding.owner === 'profile-app'))
     return (
       owner === binding.owner &&
       !!binding.originalStoreId &&
@@ -188,6 +189,7 @@ export function createUserMcpHttpTransportPort(
 }
 export function openAppCatalogueTransport(
   options: Omit<McpHttpPortOptions<AppCatalogueBinding>, 'servers'> & {
+    publicAccessDenied?: () => void;
     server: Pick<
       McpHttpPortOptions<AppCatalogueBinding>['servers'][number],
       'id' | 'url' | 'managementCredential' | 'registryCredential' | 'onUnauthorized'
@@ -196,24 +198,56 @@ export function openAppCatalogueTransport(
   scope: Pick<AppCatalogueBinding, 'originalStoreId' | 'pluginId' | 'installation'>,
   signal: AbortSignal,
 ) {
-  const { server, ...rest } = options;
-  if (!server.managementCredential && server.registryCredential?.header !== 'authorization')
+  const { server, publicAccessDenied, ...rest } = options;
+  if (
+    publicAccessDenied
+      ? server.managementCredential || server.registryCredential || server.onUnauthorized
+      : !server.managementCredential && server.registryCredential?.header !== 'authorization'
+  )
     throw new McpHttpPortError('mcp_http_credential_unavailable');
   const configuration = { type: 'http' as const, url: server.url };
   const configDigest = createMcpAdapter({ id: server.id, transport: configuration }).getCatalogue()
     .configDigest;
   const port = createHostMcpHttpTransportPort<AppCatalogueBinding>(
-    { ...rest, servers: [server] },
+    { ...rest, servers: [publicAccessDenied ? { id: server.id, url: server.url } : server] },
     'app-catalogue',
+    publicAccessDenied,
   );
   return port.open(
     { ...scope, owner: 'app-catalogue', serverId: server.id, configDigest, configuration },
     { signal },
   );
 }
+// Only the Service's installed-app owner creates this port. Unlike public and
+// account previews it serves the SDK adapter's approved tool calls.
+export function openProfileAppTransport(
+  options: Omit<McpHttpPortOptions<ProfileAppBinding>, 'servers'> & {
+    server: Pick<
+      McpHttpPortOptions<ProfileAppBinding>['servers'][number],
+      'id' | 'url' | 'managementCredential' | 'registryCredential' | 'onUnauthorized'
+    >;
+  },
+  scope: Pick<ProfileAppBinding, 'originalStoreId' | 'pluginId' | 'installation'>,
+  signal: AbortSignal,
+) {
+  const { server, ...rest } = options;
+  if (!server.managementCredential && server.registryCredential?.header !== 'authorization')
+    throw new McpHttpPortError('mcp_http_credential_unavailable');
+  const configuration = { type: 'http' as const, url: server.url };
+  const configDigest = createMcpAdapter({ id: server.id, transport: configuration }).getCatalogue()
+    .configDigest;
+  return createHostMcpHttpTransportPort<ProfileAppBinding>(
+    { ...rest, servers: [server] },
+    'profile-app',
+  ).open(
+    { ...scope, owner: 'profile-app', serverId: server.id, configDigest, configuration },
+    { signal },
+  );
+}
 function createHostMcpHttpTransportPort<B extends Binding>(
   options: McpHttpPortOptions<B>,
-  owner: 'session' | 'user' | 'app-catalogue',
+  owner: 'session' | 'user' | 'app-catalogue' | 'profile-app',
+  publicAccessDenied?: () => void,
 ): HttpPort<B> {
   const assertFresh = options.assertFresh;
   const requestLimit = options.limits?.requestBytes ?? 1024 * 1024,
@@ -242,7 +276,7 @@ function createHostMcpHttpTransportPort<B extends Binding>(
       if (
         !/^[A-Za-z0-9_-]{1,128}$/.test(server.id) ||
         !['http:', 'https:'].includes(url.protocol) ||
-        (owner === 'app-catalogue' &&
+        ((owner === 'app-catalogue' || owner === 'profile-app') &&
           url.protocol !== 'https:' &&
           !options.allowLoopbackForTests) ||
         url.username ||
@@ -541,7 +575,7 @@ function createHostMcpHttpTransportPort<B extends Binding>(
           else throw new McpHttpPortError('mcp_http_body_unsupported');
           if (bytes.byteLength > requestLimit)
             throw new McpHttpPortError('mcp_http_request_too_large');
-          if ('owner' in binding) {
+          if ('owner' in binding && binding.owner !== 'profile-app') {
             let rpc: unknown;
             try {
               rpc = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
@@ -598,6 +632,16 @@ function createHostMcpHttpTransportPort<B extends Binding>(
                 },
               },
               (incoming) => {
+                if (
+                  publicAccessDenied &&
+                  (incoming.statusCode === 401 || incoming.statusCode === 403)
+                ) {
+                  publicAccessDenied();
+                  incoming.destroy();
+                  request.destroy();
+                  reject(new McpAdapterError('mcp_oauth_login_required'));
+                  return;
+                }
                 if (incoming.statusCode === 401 && server.registryCredential) {
                   let code = 'mcp_registry_credential_rejected';
                   try {
@@ -832,7 +876,7 @@ function createHostMcpHttpTransportPort<B extends Binding>(
         if (server.managementCredential) {
           if (!('owner' in binding)) throw new McpHttpPortError('mcp_http_binding_invalid');
           const secret = await server.managementCredential(binding, { signal: requestSignal });
-          if (owner === 'app-catalogue' && secret === null)
+          if ((owner === 'app-catalogue' || owner === 'profile-app') && secret === null)
             throw new McpHttpPortError('mcp_http_credential_unavailable');
           if (secret !== null) {
             if (

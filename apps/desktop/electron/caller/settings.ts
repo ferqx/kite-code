@@ -30,63 +30,6 @@ async function readyPluginServers(
   return result && new Set(result.readyServerIds);
 }
 
-// Workspace readiness can come from an older session. Check only the local
-// catalogue of the selected session. This never opens a transport or reads
-// through the global account preview endpoint.
-async function pluginListState(
-  caller: NativeCaller,
-  scope: { generation: number; expectedStoreId: string; workspaceId: string },
-  plugins: readonly NativeInstalledPlugin[],
-  ready: ReadonlySet<string>,
-) {
-  const sessionId = caller.selected;
-  const rows = await Promise.all(
-    plugins.map(async (plugin) => {
-      const mcp = plugin.mcp.map((server) => ({
-        ...server,
-        ready:
-          plugin.enabled &&
-          server.available &&
-          !plugin.disabledComponents?.mcp?.includes(server.name) &&
-          !!server.serverId &&
-          ready.has(server.serverId),
-      }));
-      const server = mcp[0];
-      if (plugin.account !== 'authorized' || !server?.ready || !server.serverId)
-        return { ...plugin, mcp };
-      const page =
-        sessionId && caller.agentPlugins
-          ? await caller.agentPlugins
-              .invokeMcp(
-                {
-                  method: 'settings.plugins.mcp.tools',
-                  ...scope,
-                  sessionId,
-                  pluginId: plugin.pluginId,
-                  serverId: server.serverId,
-                  revision: plugin.revision,
-                },
-                caller.mcp,
-              )
-              .catch(() => undefined)
-          : undefined;
-      return {
-        ...plugin,
-        mcp,
-        sessionConnected: page?.kind === 'settings.plugins.mcp.tools' && !!page.snapshot,
-      };
-    }),
-  );
-  if (
-    caller.closed ||
-    caller.generation !== scope.generation ||
-    caller.client.serverInfo?.storeId !== scope.expectedStoreId ||
-    caller.selected !== sessionId
-  )
-    throw new ClientError('plugin_mcp_scope_changed');
-  return rows;
-}
-
 export async function invokeSettings(
   this: NativeCaller,
   request: Exclude<NativeRequest, { method: 'attach' }>,
@@ -95,6 +38,9 @@ export async function invokeSettings(
   const { generation } = context;
   let result: NativeResult;
   switch (request.method) {
+    case 'settings.plugins.publicTools':
+      if (!this.agentPlugins) throw new ClientError('native_host_operation_unavailable');
+      return this.agentPlugins.invoke(request);
     case 'settings.plugins.account':
       if (!this.agentPlugins) throw new ClientError('native_host_operation_unavailable');
       result = await this.agentPlugins.invoke(request);
@@ -147,6 +93,7 @@ export async function invokeSettings(
     case 'settings.plugins.checkUpdate':
     case 'settings.plugins.update':
     case 'settings.plugins.remove':
+    case 'settings.plugins.skill.preview':
     case 'settings.plugins.skill.document':
     case 'settings.plugins.skill.register':
       if (!this.agentPlugins) throw new ClientError('native_host_operation_unavailable');
@@ -202,7 +149,21 @@ export async function invokeSettings(
         };
         const ready = await readyPluginServers(this, scope);
         if (ready)
-          return { ...result, plugins: await pluginListState(this, scope, result.plugins, ready) };
+          return {
+            ...result,
+            plugins: result.plugins.map((plugin: NativeInstalledPlugin) => ({
+              ...plugin,
+              mcp: plugin.mcp.map((server) => ({
+                ...server,
+                ready:
+                  plugin.enabled &&
+                  server.available &&
+                  !plugin.disabledComponents?.mcp?.includes(server.name) &&
+                  !!server.serverId &&
+                  ready.has(server.serverId),
+              })),
+            })),
+          };
       }
       return result;
     case 'settings.skills.setEnabled': {
@@ -238,6 +199,15 @@ export async function invokeSettings(
       break;
     case 'settings.skills.close':
       this.skills.close(request.readId);
+      result = null;
+      break;
+    case 'settings.skills.openFile':
+    case 'settings.skills.reveal':
+      if (!this.skillMarketplace) throw new ClientError('skill_marketplace_unavailable');
+      await this.skillMarketplace.showDocument(
+        request.selection,
+        request.method === 'settings.skills.reveal',
+      );
       result = null;
       break;
     case 'settings.skills.uninstall': {

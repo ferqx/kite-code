@@ -1,12 +1,14 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { publicAppEndpoint } from './agent-marketplace-apps';
 import { McpOAuthSessionError } from './mcp-oauth-session';
+import { readAppTools } from './plugin-account-tools';
 import { createPluginAccounts } from './plugin-accounts';
 import {
-  type AppAccountInput,
   type PluginAuthorizationPort,
   pluginAuthorizationError,
   type PluginAuthorizationReceipt as Receipt,
 } from './plugin-authorization';
+import { createProfileAppConnections } from './profile-app-connections';
 
 type Verify = () => Promise<void>;
 type Attempt = { controller: AbortController; result: Receipt; done: Promise<void> };
@@ -15,6 +17,7 @@ const unresolved = (task: Attempt) =>
 
 export function createPluginAuthorization(...settings: Parameters<typeof createPluginAccounts>) {
   const accounts = createPluginAccounts(...settings);
+  const connections = createProfileAppConnections(settings[0].options, accounts);
   const attempts = new Map<string, Attempt>();
   const reads = new Map<AbortController, { key: string; done: Promise<unknown> }>();
   let closing = false;
@@ -44,12 +47,48 @@ export function createPluginAuthorization(...settings: Parameters<typeof createP
     }
   }
   return {
+    connections,
     async handle(
-      input: AppAccountInput,
+      input: Parameters<PluginAuthorizationPort>[0],
       verify: Verify,
       signal: AbortSignal,
     ): ReturnType<PluginAuthorizationPort> {
       if (closing) throw new McpOAuthSessionError('mcp_oauth_scope_changed');
+      if (input.operation === 'publicTools') {
+        const url = publicAppEndpoint(input.entryId);
+        if (!url || reads.size >= 8)
+          throw new McpOAuthSessionError('mcp_plugin_catalogue_unavailable');
+        // A public read has no installation or account. Bind the short-lived
+        // transport to the trusted release only, outside any credential scope.
+        const key = createHash('sha256')
+          .update(JSON.stringify(['public', input.entryId, url]))
+          .digest('hex');
+        const controller = new AbortController();
+        const reader = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(15000)]);
+        let denied = false;
+        const done = readAppTools(
+          { expectedStoreId: input.expectedStoreId, pluginId: `plugin-${key}`, installation: key },
+          { id: `mcp-${key}`, url },
+          settings[0].options.http,
+          verify,
+          () => reader.throwIfAborted(),
+          reader,
+          () => {
+            denied = true;
+          },
+        );
+        reads.set(controller, { key, done });
+        try {
+          const result = await done;
+          reader.throwIfAborted();
+          return result;
+        } catch {
+          if (denied && !reader.aborted) return { kind: 'authorizationRequired' };
+          throw new McpOAuthSessionError('mcp_plugin_catalogue_unavailable');
+        } finally {
+          reads.delete(controller);
+        }
+      }
       const account = accounts(input, verify);
       const key = account.identity;
       const prior = attempts.get(key);
@@ -81,6 +120,7 @@ export function createPluginAuthorization(...settings: Parameters<typeof createP
         try {
           const result = await done;
           reader.throwIfAborted();
+          if (result.credentialRefreshed) void connections.changed(input.serverId).catch(() => {});
           return result;
         } catch {
           throw new McpOAuthSessionError('mcp_plugin_catalogue_unavailable');
@@ -92,13 +132,13 @@ export function createPluginAuthorization(...settings: Parameters<typeof createP
       if (account.bearer) {
         if (input.operation !== 'save' && input.operation !== 'clear')
           throw new McpOAuthSessionError('mcp_oauth_scope_changed');
-        return {
-          kind: 'status',
-          ...(await account.write(
-            input.operation === 'save' ? input : { ...input, operation: 'clear' },
-            signal,
-          )),
-        };
+        const saved = await account.write(
+          input.operation === 'save' ? input : { ...input, operation: 'clear' },
+          signal,
+        );
+        if (input.operation === 'save') void connections.changed(input.serverId).catch(() => {});
+        else await connections.invalidate(input.serverId);
+        return { kind: 'status', ...saved };
       }
       if (input.operation === 'save') throw new McpOAuthSessionError('mcp_oauth_scope_changed');
       if (attempts.size >= 64 && !prior) {
@@ -117,16 +157,19 @@ export function createPluginAuthorization(...settings: Parameters<typeof createP
         done: Promise.resolve(),
       };
       attempts.set(key, task);
-      task.done = run(task, () =>
-        account.authorize(input, task.controller.signal, (stage) => {
+      task.done = run(task, async () => {
+        const outcome = await account.authorize(input, task.controller.signal, (stage) => {
           if (!task.controller.signal.aborted)
             task.result = {
               ...task.result,
               browserOpened: true,
               ...(stage === 'callback' && { callbackReceived: true }),
             };
-        }),
-      );
+        });
+        if (input.operation === 'login') void connections.changed(input.serverId).catch(() => {});
+        else await connections.invalidate(input.serverId);
+        return outcome;
+      });
       return { kind: 'submission', submission: task.result };
     },
     async close() {
@@ -137,6 +180,7 @@ export function createPluginAuthorization(...settings: Parameters<typeof createP
         if (task.result.phase === 'pending') task.controller.abort();
       await Promise.all([...attempts.values()].map((task) => task.done));
       attempts.clear();
+      await connections.close();
     },
   };
 }

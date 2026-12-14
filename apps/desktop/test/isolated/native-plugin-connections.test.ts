@@ -6,8 +6,32 @@ import { createAgentPluginStore, resolveMarketplaceApp } from '@kite-ai/service/
 import type { NativeCaller } from '../../electron/caller/core';
 import { invokeSettings } from '../../electron/caller/settings';
 import { decodeNativeRequest } from '../../electron/native-ipc';
+import { directory } from '../../scripts/sync-plugin-tools';
 import { isNativeSettingsRequest } from '../../src/native-settings-bridge';
+
+import { pluginPackage } from '../../src/plugin-apps';
 import { pluginConnectionsFixture, pluginScope } from '../plugin-connections.fixture';
+
+test('vendor catalogues are display-only and unknown providers have no fallback', async () => {
+  for (const [id, name] of [
+    ['linear', 'list_issues'],
+    ['feishu', 'search-user'],
+    ['notion', 'notion-search'],
+    ['github', 'actions_get'],
+  ] as const) {
+    const { tools, partial } = pluginPackage(`kite-apps:${id}`, '0.1.0')!;
+    expect(partial).toBe(id === 'linear');
+    expect(pluginPackage(`kite-apps:${id}`, '0.1.0')).not.toHaveProperty('skills');
+    expect(pluginPackage(`kite-apps:${id}`, '0.2.0')).toBeUndefined();
+    expect(tools.some((tool) => tool.name === name)).toBe(true);
+    expect(new Set(tools.map((tool) => tool.name)).size).toBe(tools.length);
+    expect(tools.every((tool) => tool.description && tool.access === 'unknown')).toBe(true);
+  }
+  expect(pluginPackage('kite-apps:other', '0.1.0')).toBeUndefined();
+  await expect(directory(async () => '<html>unavailable</html>')).rejects.toThrow(
+    'Unexpected Notion index',
+  );
+});
 
 type Fixture = Awaited<ReturnType<typeof pluginConnectionsFixture>>;
 
@@ -239,7 +263,7 @@ test('catalogue reads use pinned desktop identities and never accept renderer-se
   }
 }, 30000);
 
-test('settings and cards distinguish the selected session from a previously connected workspace without a remote query', async () => {
+test('plugin readiness survives session changes without probing a session catalogue', async () => {
   const f = await pluginConnectionsFixture(true);
   try {
     const app = await install(f, 'linear');
@@ -270,18 +294,53 @@ test('settings and cards distinguish the selected session from a previously conn
         throw Error('missing_state');
       return reply.plugins[0];
     }
-    expect(await view()).toMatchObject({ account: 'authorized', sessionConnected: true });
+    expect(await view()).toMatchObject({ account: 'authorized', mcp: [{ ready: true }] });
     f.state.away = true;
-    expect(await view()).toMatchObject({ account: 'authorized', sessionConnected: false });
+    expect(await view()).toMatchObject({ account: 'authorized', mcp: [{ ready: true }] });
     caller.selected = 'another';
-    expect(await view()).toMatchObject({ account: 'authorized', sessionConnected: false });
-    expect(f.catalogueReads).toEqual(['tools', 'tools']);
+    expect(await view()).toMatchObject({ account: 'authorized', mcp: [{ ready: true }] });
+    expect(f.catalogueReads).toEqual([]);
     expect(f.accountReads).toEqual([]);
     expect(f.operations).toEqual([]);
   } finally {
     await f.close();
   }
 }, 30000);
+
+test('public tool metadata needs no installation, session or account and accepts no endpoint', async () => {
+  const f = await pluginConnectionsFixture(true);
+  try {
+    const request = {
+      method: 'settings.plugins.publicTools',
+      generation: 1,
+      expectedStoreId: 'store',
+      entryId: 'kite-apps:linear',
+    } as const;
+    expect(decodeNativeRequest(request)).toEqual(request);
+    for (const extra of [
+      { workspaceId: 'w' },
+      { url: 'https://example.test' },
+      { secret: 'private' },
+      { sessionId: 'a' },
+      { operation: 'login' },
+    ])
+      expect(isNativeSettingsRequest({ ...request, ...extra })).toBeFalse();
+    expect(await f.respond(request)).toMatchObject({
+      kind: 'settings.plugins.mcp.tools',
+      total: 8,
+      supportsSkills: false,
+    });
+    expect(await f.respond({ ...request, entryId: 'kite-apps:github' })).toMatchObject({
+      snapshot: null,
+      tools: [],
+    });
+    expect(f.operations).toEqual([]);
+    expect(f.accountReads).toEqual([]);
+    expect(f.catalogueReads).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
 
 test('app cards reflect global accounts without consuming the selected account observation or opening a session', async () => {
   const f = await pluginConnectionsFixture(true);
@@ -549,6 +608,80 @@ test('a GitHub token belongs to the scoped Vault only and never enables OAuth ac
         'plugin_mcp_observation_changed',
       );
     expect(f.operations).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+test('inspected skills are read-only, revision-bound and retired on installation', async () => {
+  const f = await pluginConnectionsFixture();
+  try {
+    const result = await f.respond({
+      ...pluginScope,
+      method: 'settings.plugins.inspect',
+      repository: 'kite-test/team-notes',
+    });
+    if (result?.kind !== 'settings.plugins.inspection') throw Error('missing_inspection');
+    const { inspectionId, revision } = result.inspection;
+    const read = {
+      ...pluginScope,
+      method: 'settings.plugins.skill.preview',
+      inspectionId,
+      revision,
+      name: 'meeting-notes',
+    } as const;
+    expect(decodeNativeRequest(read)).toEqual(read);
+    expect(isNativeSettingsRequest({ ...read, path: '/file' })).toBeFalse();
+    expect(isNativeSettingsRequest({ ...read, name: '../file' })).toBeFalse();
+    await expect(f.respond({ ...read, name: 'missing' })).rejects.toThrow(
+      'plugin_skill_unavailable',
+    );
+    await expect(f.respond({ ...read, revision: '1'.repeat(40) })).rejects.toThrow(
+      'plugin_inspection_expired',
+    );
+    const preview = await f.respond(read);
+    expect(preview).toMatchObject({ kind: read.method, body: expect.stringContaining('整理步骤') });
+    expect(JSON.stringify(preview)).not.toContain('description:');
+    expect(await f.respond({ ...pluginScope, method: 'settings.plugins.list' })).toMatchObject({
+      plugins: [],
+    });
+    await f.respond({ ...pluginScope, method: 'settings.plugins.install', inspectionId });
+    await expect(f.respond(read)).rejects.toThrow('plugin_inspection_expired');
+  } finally {
+    await f.close();
+  }
+}, 30000);
+
+test('account previews share discovery across selections and panels without a startup handshake', async () => {
+  const f = await pluginConnectionsFixture(true);
+  try {
+    const linear = await install(f, 'linear');
+    await install(f, 'notion');
+    f.loggedIn.add(linear.serverId);
+    const scope = { generation: 1, expectedStoreId: 'store' };
+    const list = await f.respond({ ...scope, method: 'settings.plugins.list' });
+    if (list?.kind !== 'settings.plugins.list') throw Error('missing_list');
+    const revision = list.plugins.find((plugin) => plugin.pluginId === linear.pluginId)!.revision;
+    const request = {
+      ...scope,
+      method: 'settings.plugins.account',
+      operation: 'tools',
+      pluginId: linear.pluginId,
+      serverId: linear.serverId,
+      revision,
+    } as const;
+    expect(f.accountReads).toEqual([]);
+    f.owner.release();
+    f.state.selection++;
+    await Promise.all([f.respond(request), f.respond(request)]);
+    expect(f.accountReads).toEqual([linear.serverId]);
+    f.state.credentialRevision++;
+    await Promise.all([f.respond(request), f.respond(request)]);
+    expect(f.accountReads).toEqual([linear.serverId, linear.serverId]);
+    f.loggedIn.clear();
+    await expect(f.respond(request)).rejects.toThrow();
+    expect(f.operations).toEqual([]);
+    expect(f.catalogueReads).toEqual([]);
   } finally {
     await f.close();
   }

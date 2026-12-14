@@ -446,7 +446,7 @@ test('MCP operation headers hide internal routing data without changing real ret
       definitionVersion: 'digest',
       label: 'MCP · Docs · snake_case',
     }).title,
-  ).toBe('调用 MCP 工具 · Docs');
+  ).toBe('调用 MCP 工具 · Docs · snake_case');
 });
 
 test('MCP connection hides the opaque target and reports only a verified completion and name', () => {

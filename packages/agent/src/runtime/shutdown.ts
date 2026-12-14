@@ -233,7 +233,7 @@ export async function waitForCommand(
   while (true) {
     options.signal?.throwIfAborted();
     if (this.closing) throw new AgentError('runtime_draining');
-    const command = await this.getCommand(commandId);
+    const command = await this.getCommand(commandId, 'wait');
     if (!command) throw new AgentError('command_not_found');
     if ('dispatchFailure' in command) throw new AgentError(command.dispatchFailure.code);
     if (command.status === 'rejected' || command.status === 'needs_review') return command;

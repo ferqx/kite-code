@@ -478,6 +478,7 @@ async function publishSnapshot(
 
 export function createSkillMarketplace(options: {
   userSkillRoot: string;
+  showDocument?: (path: string, reveal: boolean) => Promise<void>;
   trashItem?: (path: string) => Promise<void>;
   github?: GithubSkillInstaller;
 }) {
@@ -495,6 +496,23 @@ export function createSkillMarketplace(options: {
     }
   }
 
+  async function verifiedDocument(name: string, skillVersion: string) {
+    const paths = await userDirectoryPaths(options.userSkillRoot);
+    if (!(await statIfPresent(paths.parent))) return undefined;
+    const parent = await checkDirectory(paths.parent);
+    if (!(await statIfPresent(paths.skills))) return undefined;
+    const skills = await checkDirectory(paths.skills);
+    const destination = join(skills.path, name);
+    if (!(await statIfPresent(destination))) return undefined;
+    const target = await checkDirectory(destination);
+    const document = join(target.path, documentName);
+    const expected = await verifyUninstallVersion(document, skillVersion);
+    await checkRoot({ parent, skills });
+    await checkDirectory(target.path, target.stat);
+    verifyUninstallDocument(await statIfPresent(document), expected);
+    return document;
+  }
+
   async function uninstall(
     { skillId, skillVersion }: SkillMarketplaceUninstallSelection,
     name: string,
@@ -502,20 +520,9 @@ export function createSkillMarketplace(options: {
     if (!options.trashItem) throw new SkillMarketplaceError('skill_marketplace_uninstall_failed');
     const absent = { status: 'already-uninstalled', skillId } as const;
     try {
-      const paths = await userDirectoryPaths(options.userSkillRoot);
-      if (!(await statIfPresent(paths.parent))) return absent;
-      const parent = await checkDirectory(paths.parent);
-      if (!(await statIfPresent(paths.skills))) return absent;
-      const skills = await checkDirectory(paths.skills);
-      const destination = join(skills.path, name);
-      if (!(await statIfPresent(destination))) return absent;
-      const target = await checkDirectory(destination);
-      const document = join(target.path, documentName);
-      const expected = await verifyUninstallVersion(document, skillVersion);
-      await checkRoot({ parent, skills });
-      await checkDirectory(target.path, target.stat);
-      verifyUninstallDocument(await statIfPresent(document), expected);
-      await options.trashItem(target.path);
+      const document = await verifiedDocument(name, skillVersion);
+      if (!document) return absent;
+      await options.trashItem(dirname(document));
       return { status: 'uninstalled', skillId };
     } catch (error) {
       if (error instanceof SkillMarketplaceError) throw error;
@@ -673,6 +680,16 @@ export function createSkillMarketplace(options: {
           check();
           throw new SkillMarketplaceError('skill_marketplace_install_failed');
         }
+      });
+    },
+    async showDocument(selection: SkillMarketplaceUninstallSelection, reveal: boolean) {
+      if (!isSkillMarketplaceUninstallSelection(selection))
+        throw new SkillMarketplaceError('invalid_skill_marketplace_selection');
+      const name = selection.skillId.slice(installedSkillIdPrefix.length);
+      return mutate(name, async () => {
+        const document = await verifiedDocument(name, selection.skillVersion);
+        if (!document || !options.showDocument) throw Error('skill_open_failed');
+        await options.showDocument(document, reveal);
       });
     },
     async uninstall(

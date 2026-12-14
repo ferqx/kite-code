@@ -176,6 +176,12 @@ export interface McpSourceConfigurationOptions {
   programmaticServerIds?: readonly string[];
   /** Only enabled exact installed package entries for this real Workspace. */
   pluginMcpSources?: (workspaceId: string) => readonly ManagedPluginMcpSource[];
+  profileApps?: () => readonly {
+    appId?: string;
+    pluginId: string;
+    serverId: string;
+    name: string;
+  }[];
   pluginAccountBinding?: ReturnType<
     typeof import('../agent-plugin-store').createAgentPluginStore
   >['pluginAccountBinding'];

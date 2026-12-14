@@ -317,6 +317,10 @@ export function registerLifecycle(
   }
   if (options.desktopPaired && options.pluginAuthorization) {
     const authorization = options.pluginAuthorization;
+    void runtime
+      .getMetadata()
+      .then((meta) => authorization.connections.start(meta.storeId))
+      .catch(() => {});
     app.post(pluginAuthorizationPath, async (context) => {
       context.header('cache-control', 'no-store');
       context.header('x-content-type-options', 'nosniff');

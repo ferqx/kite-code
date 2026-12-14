@@ -1382,3 +1382,13 @@ body {
     display: none;
   }
 }
+
+.kite-client [data-slot="trace-icon"] > .kite-plugin-identity {
+  inline-size: var(--ui-icon-size, 14px);
+  block-size: var(--ui-icon-size, 14px);
+  border-radius: 25%;
+}
+.kite-client [data-slot="trace-icon"] > .kite-plugin-identity > svg {
+  inline-size: 82%;
+  block-size: 82%;
+}

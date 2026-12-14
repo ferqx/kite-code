@@ -185,9 +185,23 @@ export function registerSelectionTests() {
       };
       expect(await search('')).toEqual({
         kind: 'input.references.search',
-        entries: [],
+        entries: expected.filter(({ source }) => source === 'user' || source === 'builtin'),
         cacheable: false,
       });
+      expect(await search('commit')).toMatchObject({ entries: [], cacheable: false });
+      const resolve = (ids: string[]) =>
+        caller.invoke({
+          method: 'input.references.resolve',
+          generation: 1,
+          expectedStoreId: 'store',
+          workspaceId: 'w',
+          sessionId: 's',
+          ids,
+        });
+      expect(await resolve(['skill:office.xlsx'])).toMatchObject({ unavailableIds: [] });
+      await expect(resolve(['skill:document-before-commit'])).rejects.toThrow(
+        'prompt_references_unavailable',
+      );
     } finally {
       await caller.close();
     }
@@ -271,7 +285,21 @@ export function registerSelectionTests() {
       inspect: () => {
         throw Error('unexpected plugin inspection');
       },
-      store: { list: () => plugins, install() {}, remove() {} },
+      pluginAuthorization: async (input) => {
+        if (input.operation !== 'status') throw Error('unexpected operation');
+        return {
+          kind: 'status',
+          observation: 'd'.repeat(64),
+          credentialPresent: true,
+          requiresLogin: false,
+        };
+      },
+      store: {
+        list: () => plugins,
+        install() {},
+        remove() {},
+        pluginAccountBinding: () => ({ installation: 'e'.repeat(64), revision: 'a'.repeat(64) }),
+      },
     };
     const caller = new NativeCaller(
       connection,
@@ -353,6 +381,52 @@ export function registerSelectionTests() {
         connect: [],
         cacheable: false,
       });
+      plugins.push({ ...plugins[0]!, id: 'notion', marketplaceEntryId: 'kite-apps:notion' });
+      expect(await search('notion')).toEqual({ ready: ['notion'], connect: [], cacheable: false });
+      expect(await search('docs-waiting')).toEqual({ ready: [], connect: [], cacheable: false });
+      caller.pluginDraftWorkspaceId = workspace.id;
+      const draft = await caller.invoke({
+        method: 'input.references.search',
+        generation: 1,
+        expectedStoreId: 'store',
+        workspaceId: workspace.id,
+        sessionId: 'new-conversation',
+        query: 'notion',
+      });
+      expect(draft).toMatchObject({
+        entries: [{ kind: 'plugin', id: 'notion', detail: '已授权，使用时核对连接' }],
+        cacheable: false,
+      });
+      const projectless = {
+        generation: 1,
+        expectedStoreId: 'store',
+        sessionId: 'new-conversation',
+      } as const;
+      const readiness = spyOn(connection, 'getPluginReadiness');
+      const workspaceSkills = spyOn(connection, 'listAllSkills');
+      const result = await caller.invoke(
+        decodeNativeRequest({ ...projectless, method: 'input.references.search', query: 'notion' }),
+      );
+      expect(result).toMatchObject({ entries: [{ kind: 'plugin', id: 'notion' }] });
+      expect(
+        await caller.invoke(
+          decodeNativeRequest({
+            ...projectless,
+            method: 'input.references.resolve',
+            ids: ['plugin:notion', 'plugin:docs-echo'],
+          }),
+        ),
+      ).toMatchObject({ unavailableIds: ['plugin:docs-echo'] });
+      expect(readiness).not.toHaveBeenCalled();
+      expect(workspaceSkills).not.toHaveBeenCalled();
+      plugins.pop();
+      expect(
+        await caller.invoke({
+          ...projectless,
+          method: 'input.references.resolve',
+          ids: ['plugin:notion'],
+        }),
+      ).toMatchObject({ unavailableIds: ['plugin:notion'] });
     } finally {
       await caller.close();
     }

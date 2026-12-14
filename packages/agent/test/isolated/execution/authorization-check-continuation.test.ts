@@ -236,7 +236,7 @@ for (const shape of ['inline', 'artifact-private', 'artifact-semantic'] as const
 test('ordinary user JSON resembling a check envelope stays verbatim in the Inspector', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-review-text-')));
   const store = await openSqliteStore({ dataRoot: join(root, 'data'), profile: 'owned' });
-  const model = createFixedModel([[finish]]);
+  const model = createFixedModel([[{ type: 'text_delta', text: 'Received.' }, finish]]);
   const runtime = createRuntime({
     store,
     model,

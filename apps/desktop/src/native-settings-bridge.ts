@@ -88,6 +88,7 @@ export function matchesNativeSettingsPluginSession(
 // credentials are pinned by installation, never by the selected project.
 export function isProfilePluginRequest(request: NativeSettingsRequest) {
   return (
+    request.method === 'settings.plugins.publicTools' ||
     request.method === 'settings.plugins.account' ||
     ((request.method === 'settings.plugins.marketplace.inspect' ||
       request.method === 'settings.plugins.marketplace.registration' ||
@@ -157,11 +158,13 @@ const methodNames = [
   'settings.userMcp.cancel',
   'settings.userMcp.clear',
   'settings.userMcp.tools',
+  'settings.plugins.publicTools',
   'settings.plugins.account',
   'settings.plugins.mcp.read',
   'settings.plugins.mcp.tools',
   'settings.plugins.mcp.skills',
   'settings.plugins.mcp.skill',
+  'settings.plugins.skill.preview',
   'settings.plugins.skill.document',
   'settings.plugins.mcp.submit',
   'settings.plugins.mcp.credential',
@@ -189,6 +192,8 @@ const methodNames = [
   'settings.skills.document',
   'settings.skills.document.close',
   'settings.skills.setEnabled',
+  'settings.skills.openFile',
+  'settings.skills.reveal',
   'settings.skills.uninstall',
   'webSearch.settings.read',
   'webSearch.settings.save',
@@ -227,6 +232,7 @@ const resultKinds: ReadonlySet<string> = new Set([
   'settings.plugins.mcp.tools',
   'settings.plugins.mcp.skills',
   'settings.plugins.mcp.skill',
+  'settings.plugins.skill.preview',
   'settings.plugins.skill.document',
   'settings.plugins.mcp.credential',
   'settings.plugins.mcp.packageConfiguration',

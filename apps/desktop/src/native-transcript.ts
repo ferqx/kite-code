@@ -16,6 +16,7 @@ import {
   PLAN_PROGRESS_TOOL,
 } from './native-tool-messages';
 import {
+  mcpSnapshotLabel,
   type NativeRunFact,
   type NativeToolExecution,
   type NativeToolMessageFact,
@@ -1123,7 +1124,8 @@ export function desktopTranscript({
       ...(displayTool && !(factMessage && fact?.definitionId === 'task.message')
         ? desktopToolPresentation({
             ...displayTool,
-            ...(liveInput?.label ? { label: liveInput.label } : {}),
+            ...(execution && mcpSnapshotLabel(execution)),
+            ...(liveInput?.label ? { label: liveInput.label, mcpAppId: liveInput.mcpAppId } : {}),
           })
         : {}),
       ...(displayTool?.definitionVersion === '1' &&

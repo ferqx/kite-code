@@ -253,7 +253,7 @@ for (const metadata of [
   { contextWindowTokens: 1048576 },
   { contextWindow: 4096, contextWindowTokens: 1048576 },
 ])
-  test(`declared 1M window survives user normalization and applies its 75 percent trigger: ${JSON.stringify(metadata)}`, async () => {
+  test(`declared 1M window survives user normalization and applies its 80 percent trigger: ${JSON.stringify(metadata)}`, async () => {
     const f = fixture();
     try {
       const raw = JSON.parse(readFileSync(f.path, 'utf8').replace('// keep user comment\n', ''));
@@ -272,7 +272,7 @@ for (const metadata of [
         { role: 'assistant' as const, content: 'Collected actual project evidence' },
       ];
       const request = { modelId: selected.id, messages, tools: [] };
-      for (const inputTokens of [32768, 196608, 786431, 786432])
+      for (const inputTokens of [32768, 196608, 786432, 838860, 838861])
         expect(
           await compressor.shouldCompress!({
             modelId: selected.id,
@@ -281,7 +281,7 @@ for (const metadata of [
             sources: [],
             tokenBaseline: { executionId: 'original', request, inputTokens },
           } as unknown as CompressionInput),
-        ).toBe(inputTokens >= 786432);
+        ).toBe(inputTokens >= 838861);
       f.source.update({
         ifMatch: before.etag,
         operations: [{ kind: 'set', path: ['theme'], value: 'light' }],

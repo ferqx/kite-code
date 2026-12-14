@@ -10,8 +10,11 @@ export type SkillMarketplaceUninstallResult = {
   skillId: string;
 };
 
-export type NativeSkillMarketplaceRequest = {
-  method: 'settings.skills.uninstall';
+export type NativeSkillMarketplaceRequest = (
+  | { method: 'settings.skills.uninstall' }
+  | { method: 'settings.skills.openFile' }
+  | { method: 'settings.skills.reveal' }
+) & {
   generation: number;
   selection: SkillMarketplaceUninstallSelection;
 };

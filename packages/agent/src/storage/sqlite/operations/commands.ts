@@ -58,6 +58,7 @@ import {
   independentOwnerInput,
   listPendingOutputCollectionCommands,
   ordinaryOwnerInput,
+  pendingOutputCollectionCommand,
 } from '../owner-dispatch';
 import { getPendingInputQueue, mutatePendingInputQueue } from '../pending-input-queue';
 import { callPermissionGrant, verifyPermissionGrantDispatch } from '../permission-grants';
@@ -106,6 +107,20 @@ export function callCommands(this: SqliteOperations, method: string, args: unkno
       );
     case 'getCommand': {
       const row = this.row('SELECT * FROM command WHERE id=?', String(args[0]));
+      // An existing owner may still supervise live work while unknown effects
+      // exclude new actions. Waiting cannot depend on another acquisition attempt.
+      if (
+        args[1] === 'wait' &&
+        row?.status === 'accepted' &&
+        row.kind === 'extension.invoke' &&
+        !row.cancelled &&
+        row.cancel_requested_at === null &&
+        this.row('SELECT id FROM session WHERE id=? AND root_id=id', row.session_id!) &&
+        !this.row('SELECT id FROM execution WHERE origin_command_id=? LIMIT 1', row.id!) &&
+        hasUnknownOwnerEffects(this, String(row.session_id), this.metadata().storeId) &&
+        !pendingOutputCollectionCommand(this, row)
+      )
+        throw new AgentError('recovery_required');
       return row ? this.command(row) : null;
     }
     case 'listAcceptedCommands': {

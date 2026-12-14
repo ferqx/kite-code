@@ -13,8 +13,8 @@ import {
 
 export function registerMarketplaceTests() {
   for (const inline of [true, false]) {
-    test(`${inline ? 'storefront' : 'settings'} retains app rows and drops stale session status within one workspace`, async () => {
-      const list = (sessionConnected: boolean) => ({
+    test(`${inline ? 'storefront' : 'settings'} keeps plugin readiness across session changes within one workspace`, async () => {
+      const list = () => ({
         kind: 'settings.plugins.list' as const,
         plugins: [
           {
@@ -22,7 +22,6 @@ export function registerMarketplaceTests() {
             marketplaceEntryId: 'kite-apps:linear',
             manifest: { name: 'Linear' },
             account: 'authorized' as const,
-            sessionConnected,
             mcp: [
               {
                 name: 'linear',
@@ -36,7 +35,6 @@ export function registerMarketplaceTests() {
         ],
       });
       let reads = 0;
-      const retired = Promise.withResolvers<ReturnType<typeof list>>();
       await settingsFixture(
         async ({ render, button, doc, send }) => {
           await render('workspace-a', 'session-a');
@@ -52,10 +50,8 @@ export function registerMarketplaceTests() {
           await render('workspace-a', 'session-b');
           expect(row() === initial).toBeTrue();
           await render('workspace-a', 'session-c');
-          expect(row()?.textContent).toContain('已授权');
-          await act(async () => retired.resolve(list(true)));
-          expect(row()?.textContent).toContain('已授权');
-          expect(reads).toBe(3);
+          expect(row()?.textContent).toContain('已连接');
+          expect(reads).toBe(1);
           expect(
             send.some(
               ({ method }) =>
@@ -65,8 +61,8 @@ export function registerMarketplaceTests() {
         },
         async (request) => {
           if (request.method !== 'settings.plugins.list') return undefined;
-          if (++reads === 2) return retired.promise;
-          return list(reads === 1);
+          reads++;
+          return list();
         },
         [],
         inline,
@@ -113,6 +109,7 @@ export function registerMarketplaceTests() {
         await press(button('插件'));
         await press(button('查看 GitHub 详情'));
         const panel = () => doc.querySelector('.plugin-page-editor')!;
+        expect(button('连接 GitHub', panel())).toBeUndefined();
         const versions = '已安装 0.1.0 · 内置版本 0.10.0';
         expect(panel().textContent).toContain(versions);
         await pluginActions(doc, '检查更新');
@@ -127,10 +124,13 @@ export function registerMarketplaceTests() {
         expect(doc.activeElement === button('更多操作', panel())).toBe(true);
         expect(send.some((req) => req.method === 'settings.plugins.update')).toBe(false);
         await pluginActions(doc, '检查更新');
+        expect(button('恢复上一版本', panel())).toBeUndefined();
+        expect(send.filter((req) => req.method === 'settings.plugins.mcp.submit')).toHaveLength(0);
         await press(button('确认更新', panel()));
         expect(panel().textContent).toContain('v0.10.0');
-        expect(button('恢复上一版本', panel())).toBeUndefined();
-        await press(button('连接 GitHub', panel()));
+        expect(button('恢复上一版本', panel())).toBeDefined();
+        expect(send.filter((req) => req.method === 'settings.plugins.mcp.submit')).toHaveLength(1);
+        expect(button('重新连接 GitHub', panel())).toBeDefined();
         expect(panel().querySelector('[role="alert"]')).not.toBeNull();
         await press(button('恢复上一版本', panel()));
         expect(doc.activeElement).toBe(button('取消', panel()));
@@ -158,6 +158,7 @@ export function registerMarketplaceTests() {
           return {
             ...mcpFacts,
             canConnect: true,
+            ready: installed.revision === updated.revision ? false : undefined,
             admitted: true,
             reason: undefined,
             credentialPresent: true,

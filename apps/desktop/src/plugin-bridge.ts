@@ -48,6 +48,7 @@ export type NativePluginDetails = {
     author?: { name?: string };
   };
   skills: readonly {
+    skillId?: string;
     name: string;
     description: string;
     path: string;
@@ -80,8 +81,6 @@ export type PluginAccountState = 'authorized' | 'missing' | 'reauth' | 'unavaila
 export type NativeInstalledPlugin = NativePluginDetails & {
   /** Account state belongs to this installation, independent of any session readiness. */
   account?: PluginAccountState;
-  /** A previous workspace connection is not proof of a live session catalogue. */
-  sessionConnected?: boolean;
   pluginId: string;
   enabled: boolean;
   disabledComponents?: Partial<Record<'mcp' | 'skill', readonly string[]>>;
@@ -276,6 +275,12 @@ export type NativePluginAccount = {
 };
 
 export type NativePluginRequest =
+  | {
+      method: 'settings.plugins.publicTools';
+      generation: number;
+      expectedStoreId: string;
+      entryId: string;
+    }
   | NativePluginAccountRequest
   | NativePluginMcpRequest
   | (Scope &
@@ -320,6 +325,12 @@ export type NativePluginRequest =
           }
         | { method: 'settings.plugins.skill.register' }
         | {
+            method: 'settings.plugins.skill.preview';
+            inspectionId: string;
+            revision: string;
+            name: string;
+          }
+        | {
             method: 'settings.plugins.skill.document';
             pluginId: string;
             revision: string;
@@ -342,6 +353,13 @@ export type NativePluginResult =
   | { kind: 'settings.plugins.registration'; state: 'installed'; plugin: NativeInstalledPlugin }
   | { kind: 'settings.plugins.skill.registered'; name?: string }
   | {
+      kind: 'settings.plugins.skill.preview';
+      inspectionId: string;
+      revision: string;
+      name: string;
+      body: string;
+    }
+  | {
       kind: 'settings.plugins.skill.document';
       pluginId: string;
       revision: string;
@@ -352,6 +370,7 @@ export type NativePluginResult =
 
 const mcpFields = ['expectedStoreId', 'workspaceId', 'sessionId', 'pluginId', 'serverId'] as const;
 export const nativePluginFields = {
+  'settings.plugins.publicTools': ['expectedStoreId', 'entryId'],
   'settings.plugins.account': [
     'expectedStoreId',
     'pluginId',
@@ -422,6 +441,13 @@ export const nativePluginFields = {
     'keepData',
   ],
   'settings.plugins.skill.register': ['expectedStoreId', 'workspaceId'],
+  'settings.plugins.skill.preview': [
+    'expectedStoreId',
+    'workspaceId',
+    'inspectionId',
+    'revision',
+    'name',
+  ],
   'settings.plugins.skill.document': [
     'expectedStoreId',
     'workspaceId',
@@ -631,6 +657,8 @@ export function isNativePluginRequest(value: unknown): value is NativePluginRequ
   )
     return false;
   switch (method) {
+    case 'settings.plugins.publicTools':
+      return typeof v.entryId === 'string' && /^kite-apps:[a-z][a-z0-9-]{0,63}$/.test(v.entryId);
     case 'settings.plugins.account':
       if (
         typeof v.pluginId !== 'string' ||
@@ -677,9 +705,10 @@ export function isNativePluginRequest(value: unknown): value is NativePluginRequ
         (method === 'settings.plugins.mcp.skills' ||
           (typeof v.skillId === 'string' && /^[a-f0-9]{64}$/u.test(v.skillId)))
       );
+    case 'settings.plugins.skill.preview':
     case 'settings.plugins.skill.document':
       return (
-        id(v.pluginId) &&
+        id(method === 'settings.plugins.skill.preview' ? v.inspectionId : v.pluginId) &&
         typeof v.revision === 'string' &&
         /^[a-f0-9]{40}$/u.test(v.revision) &&
         text(v.name, 128) &&

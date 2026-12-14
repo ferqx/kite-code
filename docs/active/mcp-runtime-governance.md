@@ -8,6 +8,10 @@
 
 相关：[Agent Note 0127](../../.agents/notes/implemented/simplification/2026-08-23-remove-rav1-speculative-authority.md)、[Agent Note 0131](../../.agents/notes/implemented/simplification/2026-08-24-whole-workspace-sandbox-admission.md)、`mcp-control-plane.md`、`mcp-authentication.md`、`mcp-project-approval.md`。
 
+委派调用分别核验父子 Run 的原目录和权限。异步任务按原会话、绑定及参数值一次性派发。根会话存在未知效果时，等待受阻且尚未启动的扩展命令会返回 `recovery_required`，原命令与未知结果均保留。见[任务票据](../../packages/agent/src/mcp/tasks.ts)、[重连故障注入](../../packages/agent/test/isolated/mcp/reconnection.test.ts)和[凭据隔离](../../apps/service/test/isolated/mcp-credentials.test.ts)。
+
+2026-12-14 在 macOS arm64、Bun 1.4.4 上分组验证，Agent 219 项、Service 288 项、桌面与客户端 284 项、存储和输出收集 50 项、CLI 48 项通过。Linux 和 Windows 原生用例共跳过 4 项。Agent 串行复验，CLI 中依赖独立 SQLite 初始化的文件分进程执行。回环协议使用固定模型，未验证第三方线上账号或完整发布制品。
+
 [MCP 协议与认证作业](../../.github/workflows/mcp-conformance.yml)沿用 Bun `1.4.4`。运行 `bun run test:mcp:conformance` 时，本机两个 Streamable HTTP 端点、固定模型和隔离 Store 产生可检查的目录、工具结果、错误及重连证据。作业另运行 stdio／HTTP、资源／提示、Bearer 与 OAuth 测试，使用原生 keyring 的验证仍由独立系统作业负责。详见[验证矩阵](../../tests/agent-ci-coverage.md)。
 
 2026-10-26 已按用户要求删除除 `apps/kite-cli` 外的旧架构模块。当前实现由[现行 workspace 边界](unified-agent-boundary.md)及各现行 owner 定义；本文指向删除前固定 revision 的源码、旧模块机制和旧测试仅供历史追溯，不再是可运行入口。仍适用的授权、未知结果、恢复、数据保护与发布资格约束继续生效，删除源码不表示这些门禁已经通过。

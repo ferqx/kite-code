@@ -261,6 +261,8 @@ export interface Message {
     readonly cancelRequested?: boolean;
   };
   readonly toolName?: string;
+  /** Verified built-in app identity for the local icon. */
+  readonly mcpAppId?: string;
   /** Host-confirmed category for completed Trace summaries only; never inferred from a title. */
   readonly toolSummaryCategory?: 'mcp' | 'skill';
   /** Host has a verified, dedicated results reader for this ordinary search tool. */

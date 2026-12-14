@@ -490,6 +490,65 @@ export function toolDetailText(message: Message): string {
     parts.push(value);
   }
   const content = parts.join('\n');
+  // Only replace the model-facing wrapper of a confirmed, undispatched refusal.
+  const review = message.approval;
+  if (
+    message.toolSummaryCategory === 'mcp' &&
+    message.settled &&
+    !message.executionUnconfirmed &&
+    message.status === 'failed' &&
+    message.dispatchCommitted === false
+  ) {
+    if (
+      !review &&
+      content ===
+        'An identical MCP request was previously rejected. No new evidence was supplied. This tool was not executed. Do not resubmit the unchanged request.'
+    )
+      return '相同请求此前未通过审核。没有新的授权或依据，本次未重复送审，也未执行。';
+    if (
+      review?.source === 'auto' &&
+      review.state === 'unavailable' &&
+      !message.toolResult?.stderr &&
+      !message.toolResult?.stdout
+    ) {
+      if (
+        message.text.startsWith(
+          'Automatic approval timed out without a decision. This operation was not executed',
+        )
+      )
+        return '自动审核超时，本次调用未执行。可以稍后重试。';
+      if (
+        message.text.startsWith('Automatic approval could not complete: ') &&
+        message.text.includes(
+          'This operation was not executed. No approval or rejection decision was made.',
+        )
+      ) {
+        const reason = message.text.includes('verified conversation')
+          ? '未能准备审核所需的对话记录'
+          : message.text.includes('payment issue')
+            ? '审核模型账户需要检查付款状态'
+            : message.text.includes('exceeded the')
+              ? '审核内容超出模型限制'
+              : message.text.includes('invalid decision')
+                ? '审核模型返回的结果无效'
+                : '自动审核未完成';
+        return `${reason}，本次调用未执行。请稍后重试。`;
+      }
+    }
+  }
+  if (
+    message.toolSummaryCategory === 'mcp' &&
+    message.settled &&
+    !message.executionUnconfirmed &&
+    message.status === 'failed' &&
+    message.dispatchCommitted === false &&
+    review?.source === 'auto' &&
+    review.state === 'rejected' &&
+    review.reason &&
+    content ===
+      `Automatic approval did not authorize this tool; it was not executed. Reason: ${review.reason}\nContinue only the originally authorized work. Do not bypass this refusal through another tool or path.`
+  )
+    return `自动审核未通过，本次工具调用未执行。\n${review.reason}`;
   if (message.toolName === 'read_skill_resource' && message.status === 'failed') {
     const explanation = new Map([
       ['skill_resource_not_declared', '技能未声明此资料。请使用技能提供的资料路径。'],
@@ -785,6 +844,12 @@ export function ToolApproval({
   summaryFocused?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  if (message.toolSummaryCategory === 'mcp' && !message.settled && automaticChecking(message))
+    return (
+      <span className="tool-approval" role="status" aria-label={label}>
+        审核中
+      </span>
+    );
   if (confirmedUserRejection(message)) return <span className="tool-approval">{label}</span>;
   const approved = message.approval?.state === 'approved';
   const autoRejected = message.approval?.source === 'auto' && message.approval.state === 'rejected';

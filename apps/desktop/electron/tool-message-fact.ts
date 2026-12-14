@@ -10,6 +10,7 @@ import {
 } from '../src/native-mcp-auth-status';
 import { desktopShell, desktopShellFailure } from '../src/native-shell-receipt';
 import {
+  mcpSnapshotLabel,
   type NativeShellInput,
   type NativeShellOutputPosition,
   type NativeToolMessageFact,
@@ -1559,6 +1560,7 @@ export function nativeToolMessageFact({
         : {}),
     ...(failureOperation ? { failureOperation } : {}),
     executionId: execution.id,
+    ...mcpSnapshotLabel(execution),
     definitionId: execution.definitionId,
     definitionVersion: execution.definitionVersion,
     status: execution.status,

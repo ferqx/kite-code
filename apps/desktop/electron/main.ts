@@ -357,6 +357,10 @@ function makeNativeCaller({
   let admissionAvailable = true;
   const skillMarketplace = createSkillMarketplace({
     userSkillRoot: join(homedir(), '.kite-code', 'skills'),
+    showDocument: async (path, reveal) => {
+      if (reveal) return shell.showItemInFolder(path);
+      if (await shell.openPath(path)) throw Error('skill_open_failed');
+    },
     trashItem: (path) => shell.trashItem(path),
   });
   return new NativeCaller(

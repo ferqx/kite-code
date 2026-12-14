@@ -46,7 +46,7 @@ async function fixture() {
             inputSchema: {
               type: 'object',
               required: ['value'],
-              properties: { value: { type: 'string' } },
+              properties: { value: { type: 'string' }, nested: { type: 'object' } },
               additionalProperties: false,
             },
           },
@@ -122,6 +122,9 @@ async function fixture() {
     argumentsSeen,
     context,
     jobContext,
+    get queued() {
+      return jobInput as Record<string, Json>;
+    },
     get calls() {
       return calls;
     },
@@ -212,6 +215,70 @@ test('queued Task captures arguments once; missing live handle never reconnects 
     expect(await job.cancel(handle)).toEqual({ status: 'stopped' });
     await job.dispose(handle);
     expect(f.calls).toBe(1);
+  } finally {
+    await f.close();
+  }
+});
+
+test('task ticket binds the session, identity and JSON values once, independent of object key order', async () => {
+  const f = await fixture();
+  try {
+    f.gate = false;
+    const tool = (await f.scope.snapshotTools())[0]!;
+    const job = f.scope.getCachedJobs()[0]!;
+    const args = { value: 'ok', nested: { z: 1, a: [1, 2] } };
+    expect((await tool.execute(args, f.context)).outcome).toBe('succeeded');
+    const queued = f.queued;
+    const rejected = async (input: Json, sessionId = 'a') => {
+      const error = await job.start(input, { ...f.jobContext, sessionId }).catch((error) => error);
+      expect(error).toMatchObject({ message: 'mcp_task_binding_unavailable' });
+    };
+    await rejected(queued, 'another');
+    await rejected({ ...queued, binding: {} });
+    queued.arguments = { value: 'ok', nested: { a: [2, 1], z: 1 } };
+    await rejected(queued);
+    expect(f.calls).toBe(0);
+    queued.arguments = { nested: { a: [1, 2], z: 1 }, value: 'ok' };
+    const handle = await f.start(job);
+    await rejected(queued);
+    expect(f.argumentsSeen).toEqual([args]);
+    await job.cancel(handle);
+    await job.dispose?.(handle);
+  } finally {
+    await f.close();
+  }
+});
+
+test('invalid and cancelled task requests never enqueue a job or make a remote call', async () => {
+  const f = await fixture();
+  try {
+    const tool = (await f.scope.snapshotTools())[0]!;
+    expect(await tool.execute({ value: 42 }, f.context)).toMatchObject({
+      outcome: 'failed',
+      content: 'mcp_arguments_invalid',
+      details: { adapterAttempted: false },
+    });
+    for (const early of [true, false]) {
+      const controller = new AbortController();
+      if (early) controller.abort();
+      let reads = 0;
+      const context = {
+        ...f.context,
+        signal: controller.signal,
+        getExecution: async () => {
+          reads++;
+          controller.abort();
+          return { originStoreId: 'original' };
+        },
+      } as unknown as ToolContext;
+      expect(await tool.execute({ value: 'ok' }, context)).toMatchObject({
+        outcome: 'cancelled',
+        details: { adapterAttempted: false },
+      });
+      expect(reads).toBe(early ? 0 : 1);
+    }
+    expect(f.queued).toBeUndefined();
+    expect(f.calls).toBe(0);
   } finally {
     await f.close();
   }

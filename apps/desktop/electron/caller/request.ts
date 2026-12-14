@@ -136,6 +136,8 @@ export async function invoke(
       'settings.skills.document',
       'settings.skills.document.close',
       'settings.skills.setEnabled',
+      'settings.skills.openFile',
+      'settings.skills.reveal',
       'settings.skills.uninstall',
       'jobOutput.open',
       'jobOutput.next',

@@ -16,6 +16,7 @@ import { conversationHistoryWhere } from '../context-selection-operations';
 import { readConversationOutputs } from '../conversation-outputs';
 import { readConversationOrigins } from '../fork-operations';
 import { interactionRecord } from '../interaction-operations';
+import { projectMcpDisplay } from '../mcp-display';
 import { readMessageChanges } from '../message-changes';
 import { outputChangeRunId } from '../output-file-index';
 import { getSessionLogs, messageChangePayload, unwrapChangePayload } from '../session-logs';
@@ -167,6 +168,7 @@ export function callObservations(this: SqliteOperations, method: string, args: u
               ...runIds,
             ).map((row) => this.runRecord(row))
           : [];
+        projectMcpDisplay([...tools, ...deferredTools], runs);
         const reviewIds = toolRows
           .filter((row) => row.adapter_id === 'planning.review' && row.definition_version === '1')
           .map((row) => row.id!);
@@ -275,6 +277,12 @@ export function callObservations(this: SqliteOperations, method: string, args: u
           String(session.context_selection_id),
           String(session.next_seq),
         );
+        const displayRuns: {
+          id: string;
+          sessionId: string;
+          originStoreId: string;
+          configuration: Json;
+        }[] = [];
         const value = {
           session: this.session(session),
           forkOrigin: readForkOrigin(this, session),
@@ -331,14 +339,14 @@ export function callObservations(this: SqliteOperations, method: string, args: u
             id,
             id,
             id,
-          ).map((row) =>
-            lightweight
-              ? {
-                  ...this.runState(row),
-                  configuration: this.runModelConfiguration(row.model_config),
-                }
-              : this.runRecord(row),
-          ),
+          ).map((row) => {
+            if (!lightweight) return this.runRecord(row);
+            const run = this.runState(row);
+            const configuration =
+              typeof row.model_config === 'string' ? parse(row.model_config) : null;
+            if (configuration) displayRuns.push({ ...run, configuration });
+            return { ...run, configuration: this.runModelConfiguration(configuration) };
+          }),
           executions: this.rows(
             `SELECT ${
               lightweight
@@ -441,6 +449,7 @@ export function callObservations(this: SqliteOperations, method: string, args: u
           snapshotCursor: meta.lastChangeCursor,
           storeId: meta.storeId,
         };
+        projectMcpDisplay(value.executions, lightweight ? displayRuns : value.runs);
         this.db.run('COMMIT');
         return value;
       } catch (error) {

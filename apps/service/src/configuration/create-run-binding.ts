@@ -501,12 +501,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           !isDeepStrictEqual(snapshot, selection.unavailableWorkspaceSnapshot)
         )
           throw new AgentError('recovery_configuration_changed');
-        const resolved = await resolveModel(
-          selected,
-          modelTransport,
-          session.id,
-          defaultAutoReview === 'shell_risk',
-        );
+        const resolved = await resolveModel(selected, modelTransport, session.id);
         signal?.throwIfAborted();
         return {
           model: resolved.model,
@@ -807,6 +802,9 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         !toolIds.includes(skillToolId)
       )
         toolIds.push(skillToolId);
+      const appIds = selectedSources.servers.length
+        ? mcpSources.clientApps(workspace.id)
+        : new Map<string, string>();
       const selectedMcp = mcp.select(
         workspaceUnavailable
           ? []
@@ -817,7 +815,20 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             ),
         toolIds,
         selectedSources.servers,
+        appIds,
+        mcpSources.pluginAuthorization.connections,
       );
+      const toolLabels =
+        recovery || !appIds.size
+          ? []
+          : await mcpSources.pluginAuthorization.connections.displayNames(
+              command.originStoreId,
+              selectedMcp.snapshot.servers.map(({ id }) => id),
+              appIds,
+            );
+      const clientManagedOnly =
+        selectedMcp.snapshot.servers.length > 0 &&
+        selectedMcp.snapshot.servers.every(({ id }) => appIds.has(id));
       const worktreeHost = createWorktreeHost(() => processBindings.policyRuntime);
       const makeShell = (workspaceRoot: string) =>
         createShellConfiguration({
@@ -1150,13 +1161,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               `Original binding changed: ${changed.join(', ')}.`,
             );
         }
-        const resolved = await resolveModel(
-          selected,
-          modelTransport,
-          session.id,
-          defaultAutoReview === 'shell_risk',
-          effective.models,
-        );
+        const resolved = await resolveModel(selected, modelTransport, session.id, effective.models);
         const { model, checkModel, checkOptions } = resolved;
         generateImage = resolved.generateImage;
         const authorizationCheck = {
@@ -1512,7 +1517,9 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             return {
               extensions: [...bundle.assembly.extensions, ...(step.extensions ?? [])],
               toolIds: [
-                ...bundle.assembly.toolIds,
+                ...bundle.assembly.toolIds.filter(
+                  (id) => !clientManagedOnly || id !== 'mcp.connect',
+                ),
                 ...(mcpResourceSource
                   ? mcpResourceModelToolIds.filter(
                       (id) =>
@@ -1574,7 +1581,11 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             ...(modelHiddenToolIds.length ? { modelHiddenToolIds } : {}),
             ...(agentCompletionWake ? { agentCompletionWake } : {}),
             ...(agentCompletionBatchStatus ? { agentCompletionBatchStatus: true } : {}),
-            mcp: { ...selectedMcp.snapshot, sources: selectedSources.snapshot },
+            mcp: {
+              ...selectedMcp.snapshot,
+              sources: selectedSources.snapshot,
+              ...(toolLabels.length ? { toolLabels } : {}),
+            },
             shell: shell.snapshot,
             web: assembly.toolIds.includes('web_fetch') ? runWeb.snapshotFor(batchFetch) : null,
             ...(recovery && !recovery.browserSnapshotPresent

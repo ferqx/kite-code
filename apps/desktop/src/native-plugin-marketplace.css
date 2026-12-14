@@ -188,8 +188,16 @@
 }
 
 .plugin-page-detail {
-  inline-size: min(52rem, calc(100% - clamp(32px, 8%, 80px)));
+  --detail-gutter: max(calc(50% - 26rem), clamp(16px, 4%, 40px));
+  inline-size: calc(100% - 2 * var(--detail-gutter));
   margin-inline: auto;
+}
+/* The article scrolls to the page edge. Skills scroll inside their reading pane. */
+.plugin-page-detail:has(.plugin-entry):not(:has(.skill-reading)) {
+  inline-size: 100%;
+}
+.plugin-page-editor > .plugin-entry:not(:has(> .skill-reading)) {
+  padding-inline: calc(var(--detail-gutter) + 0.25rem);
 }
 .kite-client .kite-plugin-page .plugin-page-editor > .native-settings-detail {
   border: 0;

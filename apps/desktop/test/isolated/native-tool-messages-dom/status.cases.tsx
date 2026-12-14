@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { AgentClient, Execution, Message } from '@kite-ai/client';
 import { act } from 'react';
+import { nativeConversationWindow } from '../../../electron/conversation-window';
 import { NativeToolMessages } from '../../../electron/tool-messages';
 import type { NativeBridge, NativeRequest, NativeSelection } from '../../../src/native-bridge';
 import type {
@@ -705,7 +706,13 @@ export function registerStatusTests() {
     }
   });
 
-  test('MCP live metadata, original receipt and cold history keep one named row without leaking request input', async () => {
+  test('MCP live metadata, original receipt and cold history keep one named row without leaking request input', () =>
+    verifyMcpRow(false));
+  test('profile app icon and tool name survive the transition to saved and cold history', () =>
+    verifyMcpRow(true));
+  test('snapshot identity renders before any tool metadata read, including cold history', () =>
+    verifyMcpRow(true, true));
+  async function verifyMcpRow(app: boolean, snapshot = false) {
     const f = fixture(),
       requests: NativeRequest[] = [],
       retained = new NativeToolPresentation();
@@ -721,6 +728,9 @@ export function registerStatusTests() {
       reason: null,
     };
     const execution: Execution = {
+      ...(snapshot
+        ? { mcpDisplay: { server: 'notion', tool: 'notion-search', appId: 'kite-apps:notion' } }
+        : {}),
       id: 'e-mcp',
       originStoreId: 'store',
       sessionId: 's',
@@ -742,7 +752,9 @@ export function registerStatusTests() {
       release = resolve;
     });
     let first = true;
-    const label = 'MCP · Docs-Service · <img src=x onerror=alert(1)>';
+    const label = app
+      ? 'MCP · notion · notion-search'
+      : 'MCP · Docs-Service · <img src=x onerror=alert(1)>';
     const bridge = {
       request: async (request: NativeRequest) => {
         requests.push(request);
@@ -762,6 +774,7 @@ export function registerStatusTests() {
               status: request.executionIds ? 'running' : 'succeeded',
               resultRevision: '1',
               label,
+              ...(app && { mcpAppId: 'kite-apps:notion' }),
               ...(request.executionIds
                 ? {
                     inputSource: {
@@ -777,6 +790,34 @@ export function registerStatusTests() {
         } as NativeToolMessagePage;
       },
     } as NativeBridge;
+    const saved = [{ ...message('mcp', 'ORIGINAL_MCP_RESULT'), toolCallId: 'call' }];
+    const historyWindow = snapshot
+      ? {
+          messages: saved,
+          ...nativeConversationWindow({
+            storeId: 'store',
+            session: selected.session,
+            messages: saved,
+            runs: [],
+            models: [],
+            reviews: [],
+            tools: [
+              {
+                messageId: 'mcp',
+                execution: {
+                  ...execution,
+                  status: 'succeeded',
+                  resultRevision: '1',
+                  result: { outcome: 'succeeded', content: 'ORIGINAL_MCP_RESULT' },
+                },
+              },
+            ],
+            snapshotCursor: '1',
+            highWaterSeq: '1',
+            nextBeforeSeq: null,
+          }),
+        }
+      : undefined;
     function LiveHarness() {
       const facts = useNativeToolMessages({
         bridge,
@@ -784,6 +825,7 @@ export function registerStatusTests() {
         selection: selected,
         historyEpoch: 0,
         messages,
+        window: historyWindow,
         observationRevision: selected.viewGeneration,
       });
       const transcript = desktopTranscript({
@@ -818,14 +860,22 @@ export function registerStatusTests() {
           (request) =>
             request.method === 'toolMessages.list' && request.executionIds?.[0] === 'e-mcp',
         ),
-      ).toBe(true);
-      expect(f.host.textContent).toContain('MCP 工具');
+      ).toBe(!snapshot);
+      expect(f.host.textContent).toContain(snapshot ? 'Notion · notion-search' : 'MCP 工具');
+      if (snapshot) expect(f.host.querySelector('[data-app="notion"]')).not.toBeNull();
       expect(f.host.textContent).not.toContain('DO_NOT_RENDER_ARGUMENT');
       const summary = f.host.querySelector('.tool-activity-summary');
       const row = f.host.querySelector('.tool-activity');
       await act(async () => release());
       await render();
-      expect(f.host.textContent).toContain('调用 MCP 工具 · Docs-Service');
+      expect(f.host.textContent).toContain(
+        app ? 'Notion · notion-search' : '调用 MCP 工具 · Docs-Service',
+      );
+      expect(
+        f.host.querySelectorAll(
+          '[data-slot="trace-icon"] > .kite-plugin-identity[data-app="notion"]',
+        ).length,
+      ).toBe(app ? 1 : 0);
       expect(f.host.textContent).not.toContain('<img src=x onerror=alert(1)>');
       expect(f.host.querySelector('img')).toBeNull();
       expect(f.host.querySelector('.tool-activity-summary') === summary).toBe(true);
@@ -836,7 +886,14 @@ export function registerStatusTests() {
         executions: [{ ...execution, status: 'succeeded' }],
       };
       await render();
-      expect(f.host.textContent).toContain('调用 MCP 工具 · Docs-Service');
+      expect(f.host.textContent).toContain(
+        app ? 'Notion · notion-search' : '调用 MCP 工具 · Docs-Service',
+      );
+      expect(
+        f.host.querySelectorAll(
+          '[data-slot="trace-icon"] > .kite-plugin-identity[data-app="notion"]',
+        ).length,
+      ).toBe(app ? 1 : 0);
       expect(f.host.textContent).not.toContain('<img src=x onerror=alert(1)>');
       expect(f.host.querySelector('.tool-activity') === row).toBe(true);
       expect(f.host.querySelectorAll('.tool-activity-summary').length).toBe(1);
@@ -852,21 +909,39 @@ export function registerStatusTests() {
         runs: [{ ...run, isActive: false }],
       };
       await render();
-      expect(f.host.textContent).toContain('调用 MCP 工具 · Docs-Service');
+      expect(f.host.textContent).toContain(
+        app ? 'Notion · notion-search' : '调用 MCP 工具 · Docs-Service',
+      );
+      expect(
+        f.host.querySelectorAll(
+          '[data-slot="trace-icon"] > .kite-plugin-identity[data-app="notion"]',
+        ).length,
+      ).toBe(app ? 1 : 0);
       expect(f.host.textContent).not.toContain('<img src=x onerror=alert(1)>');
       expect(f.host.querySelector('.tool-detail-viewport')).toBe(viewport);
       expect(f.host.textContent).not.toContain('DO_NOT_RENDER_ARGUMENT');
       // Fresh hook/cache, with only a saved receipt and no current live catalogue.
       await act(async () => f.root.render(<div />));
       await render();
-      expect(f.host.textContent).toContain('调用 MCP 工具 · Docs-Service');
+      expect(f.host.textContent).toContain(
+        app ? 'Notion · notion-search' : '调用 MCP 工具 · Docs-Service',
+      );
+      expect(
+        f.host.querySelectorAll(
+          '[data-slot="trace-icon"] > .kite-plugin-identity[data-app="notion"]',
+        ).length,
+      ).toBe(app ? 1 : 0);
       expect(f.host.textContent).not.toContain('<img src=x onerror=alert(1)>');
       expect(f.host.querySelectorAll('.tool-activity-summary').length).toBe(1);
+      if (snapshot)
+        expect(requests.filter((request) => request.method === 'toolMessages.list')).toHaveLength(
+          0,
+        );
     } finally {
       release();
       await f.close();
     }
-  });
+  }
 
   test('a single Agent send in a completed turn has its own disclosure for the original body', async () => {
     const f = fixture();

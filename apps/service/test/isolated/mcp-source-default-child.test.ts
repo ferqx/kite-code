@@ -245,21 +245,7 @@ async function fixture(scenario: Scenario) {
         call = { name: tool!.function.name, input: { value: 'exact' } };
       }
       if (call?.name === 'connect_mcp_server') expect(safeId).toBeDefined();
-      // Current spawn is asynchronous; the ordinary event wait keeps the parent at its safe
-      // result-adoption boundary without an extra Provider turn or a legacy required obligation.
-      const calls = call
-        ? [
-            call,
-            ...(scenario === 'completion' && call.name === 'spawn_agent'
-              ? [
-                  {
-                    name: 'wait_agent',
-                    input: { timeout_ms: process.platform === 'win32' ? 180000 : 30000 },
-                  },
-                ]
-              : []),
-          ]
-        : [];
+      const calls = call ? [call] : [];
       const frame = (delta: unknown, finishReason: string | null) =>
         `data: ${JSON.stringify({ id: `fixed-${bodies.length}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
       return new Response(
@@ -292,7 +278,6 @@ async function fixture(scenario: Scenario) {
       tools: [
         { id: 'task.spawn', definitionVersion: '1' },
         ...(scenario === 'followup' ? [{ id: 'task.follow_up', definitionVersion: '1' }] : []),
-        ...(scenario === 'completion' ? [{ id: 'task.events', definitionVersion: '1' }] : []),
       ],
     }),
   );
@@ -485,7 +470,19 @@ async function fixture(scenario: Scenario) {
             if (execution.childSessionId) sessions.add(execution.childSessionId);
         }
         // Ordinary parent completion no longer implies its already accepted children settled.
-        if (rootFinished && settled) break;
+        if (rootFinished && settled) {
+          if (scenario !== 'completion') break;
+          const carrier = (await store.listExecutions('parent')).find(
+            (e) => e.definitionId === 'agent/general',
+          );
+          const reportRun = carrier?.resultAcceptance?.runId;
+          if (
+            carrier?.delivery === 'consumed' &&
+            reportRun &&
+            view.runs.some((run) => run.id === reportRun && !run.isActive)
+          )
+            break;
+        }
         let card:
           | Awaited<ReturnType<typeof client.listInteractions>>['interactions'][number]
           | undefined;
@@ -644,7 +641,7 @@ async function fixture(scenario: Scenario) {
       const accepted = JSON.parse((task.result as { content: string }).content);
       expect(accepted.accepted).toBe(true);
       expect(accepted.agent_id).toBe(carrier.childSessionId);
-      expect(accepted.state).toBe('queued');
+      expect(accepted.state).toBe('running');
       expect(accepted.ref).toBeUndefined();
       return { task, carrier };
     },
@@ -712,7 +709,7 @@ test(
 );
 
 test(
-  'default general waits for exact completion results with original source scopes and independent MCP Tool and connection approvals',
+  'default general adopts exact completion results with original source scopes and independent MCP Tool and connection approvals',
   async () => {
     const f = await fixture('completion');
     try {
@@ -724,8 +721,8 @@ test(
       ).toBe(false);
       expect(f.opens).toBe(2);
       expect(f.effects).toBe(1);
-      expect(f.counts).toEqual({ parent: 3, child: 3 });
-      expect(f.bodies).toHaveLength(6);
+      expect(f.counts).toEqual({ parent: 4, child: 3 });
+      expect(f.bodies).toHaveLength(7);
       expect(cards.filter((card) => card.definitionId === 'mcp.connect')).toHaveLength(2);
       expect(cards.filter((card) => card.definitionId === 'mcp.source.connection')).toHaveLength(2);
       for (const definitionId of ['mcp.connect', 'mcp.source.connection'])
@@ -763,13 +760,9 @@ test(
         (executions) => executions.find((execution) => execution.definitionId === 'task.spawn')!,
       );
       for (const [index, executions] of [parentExecutions].entries()) {
-        const wait = executions.find((execution) => execution.definitionId === 'task.events')!;
-        expect(wait).toMatchObject({
-          status: 'succeeded',
-          input: { waitMs: process.platform === 'win32' ? 180000 : 30000 },
-        });
+        expect(executions.some((e) => e.definitionId === 'task.events')).toBe(false);
         const final = f.providerTimeline.findIndex(
-          (entry) => entry.role === (index === 0 ? 'parent' : 'child') && entry.index === 2,
+          (entry) => entry.role === (index === 0 ? 'parent' : 'child') && entry.index === 3,
         );
         expect(final).toBeGreaterThanOrEqual(0);
         expect(JSON.stringify(f.bodies[final]!.messages)).toContain('CHILD_DONE_FULL_RESULT');
@@ -781,7 +774,9 @@ test(
         expect(accepted!.sessionId).toBe(originalCarrier.sessionId);
         expect(accepted!.rootWorkCommandId).toBe(runs[index]!.rootWorkCommandId);
         expect(accepted!.rootWorkSeq).toBe(runs[index]!.rootWorkSeq);
-        expect(originalCarrier.resultAcceptance!.runId).toBe(runs[index]!.id);
+        expect(accepted!.id).toBe(
+          (await f.store.getView(originalCarrier.sessionId)).runs.at(-1)!.id,
+        );
         expect(originalCarrier.resultAcceptance!.resultRevision).toBe(
           originalCarrier.resultRevision,
         );
@@ -805,7 +800,7 @@ test(
         });
         const acceptedModel = [parentExecutions, childExecutions]
           [index]!.filter(
-            (execution) => execution.kind === 'model' && execution.runId === runs[index]!.id,
+            (execution) => execution.kind === 'model' && execution.runId === accepted!.id,
           )
           .at(-1)!;
         const prepared = await f.runtime.readModelInput({
@@ -814,7 +809,7 @@ test(
           subjectId: 'user',
           executionId: acceptedModel.id,
         });
-        expect(prepared.runId).toBe(runs[index]!.id);
+        expect(prepared.runId).toBe(accepted!.id);
         const acceptedSources = prepared.request.messages.filter((message) =>
           message.sourceIds?.includes(originalCarrier.resultAcceptance!.sourceId),
         );
@@ -846,7 +841,7 @@ test(
         };
         expect(result.details.accepted).toBe(true);
         expect(result.details.agent_id).toBe([carrier][index]!.childSessionId!);
-        expect(result.details.state).toBe('queued');
+        expect(result.details.state).toBe('running');
         expect(result.details).not.toHaveProperty('ref');
       }
       expect(sources[1]!.inheritance!.parentSnapshot).toEqual(sources[0]!);

@@ -1,5 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
 import { semanticDigest } from '../../../src/json';
@@ -396,6 +397,84 @@ test('Store mismatch, expired/ahead cursors and collected history cannot masquer
     );
     f.db.run('UPDATE storage_meta SET replay_floor=?', [after.snapshotCursor]);
     await rejects(f.store.listMessageChanges(input), 'cursor_expired');
+  } finally {
+    await f.close();
+  }
+});
+
+test('state and windows project the original MCP identity without requiring full Run configuration', async () => {
+  const f = await fixture();
+  try {
+    const name = 'read_note',
+      version = 'e'.repeat(64),
+      id = 'mcp-' + 'a'.repeat(64),
+      configDigest = 'd'.repeat(64);
+    const server = { id, configDigest };
+    const snapshot = {
+      mcp: {
+        servers: [server],
+        sources: {
+          version: 1,
+          selection: { serverIds: [id] },
+          servers: [{ ...server, name: 'notion' }],
+        },
+        toolLabels: [
+          { serverId: id, configDigest, appId: 'kite-apps:notion', tools: [{ name, version }] },
+        ],
+      },
+    };
+    f.db.run('UPDATE run SET config_json=? WHERE id=?', [
+      JSON.stringify({ modelId: 'test', snapshot, other: 'x'.repeat(50000) }),
+      f.run.id,
+    ]);
+    const definitionId =
+      'mcp.' +
+      id +
+      '.' +
+      createHash('sha256').update(JSON.stringify(name)).digest('hex').slice(0, 32);
+    await f.store.planExecution({
+      expectedStoreId: f.expectedStoreId,
+      owner: f.owner,
+      sessionId: 's',
+      runId: f.run.id,
+      executionId: 'proxy',
+      originCommandId: 'work',
+      stepId: 'proxy',
+      callId: 'call',
+      kind: 'tool',
+      definitionId,
+      definitionVersion: version,
+      input: {},
+      decisionSource: {},
+    });
+    const state = await f.store.getSessionState('s');
+    const expected = { server: 'notion', tool: name, appId: 'kite-apps:notion' };
+    expect(state.executions.find((e) => e.id === 'proxy')?.mcpDisplay).toEqual(expected);
+    expect(JSON.stringify(state.runs)).not.toContain('toolLabels');
+    f.ops.tx(() =>
+      f.ops.appendMessage(
+        's',
+        f.run.id,
+        { content: 'ok', sourceIds: ['proxy'], toolCallId: 'call' },
+        'tool',
+      ),
+    );
+    const read = () =>
+      f.store.readConversationWindow({
+        expectedStoreId: f.expectedStoreId,
+        sessionId: 's',
+        contextSelectionId: state.session.contextSelectionId,
+        limit: 24,
+      });
+    expect((await read()).tools[0]?.mcpDisplay).toEqual(expected);
+    f.db.run("UPDATE execution SET intent_json=? WHERE id='proxy'", [
+      JSON.stringify({ body: 'x'.repeat(100000) }),
+    ]);
+    expect((await read()).deferredTools[0]?.mcpDisplay).toEqual(expected);
+    f.db.run("UPDATE execution SET definition_version='stale' WHERE id='proxy'");
+    expect(
+      (await f.store.getSessionState('s')).executions.find((e) => e.id === 'proxy')?.mcpDisplay,
+    ).toBeUndefined();
   } finally {
     await f.close();
   }

@@ -188,6 +188,7 @@ export function createResolver(
     };
     const registry = registryCredential(source, entry);
     const check = connectionCheck(source, entry);
+    if (check?.app) throw new McpAdapterError('mcp_connection_client_managed');
     let oauthRevision: string | undefined;
     let authenticated = false;
     let authorizationRevision = 0;
@@ -544,6 +545,7 @@ export function createResolver(
       label: entry.server.name,
       ...(entry.managedPlugin
         ? {
+            managedSourceDigest: entry.server.rawEntryDigest,
             managedPublicationSource: Object.freeze({
               pluginId: entry.managedPlugin.pluginId,
               workspaceId: source.workspace.id,

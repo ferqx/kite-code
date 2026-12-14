@@ -355,7 +355,7 @@ export function createMcpExtension(
         version: '1',
         model: { name: 'connect_mcp_server', snakeCase: true },
         description:
-          'Connect one selected MCP server before using its tools or resources; the connection has its own permission check',
+          'Connect a disconnected, manually managed MCP server only. Never connect a Kite-managed app or an already connected server. This operation has its own permission check.',
         inputSchema: {
           type: 'object',
           properties: { serverId: bindingProperties.serverId },

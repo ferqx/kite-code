@@ -12,12 +12,13 @@ const unavailable = () => new McpOAuthSessionError('mcp_plugin_catalogue_unavail
 // A short-lived, metadata-only view of the installed account. This client is
 // never published to the Agent, a workspace, or the session readiness index.
 export async function readAppTools(
-  input: AppAccountInput,
+  input: Pick<AppAccountInput, 'expectedStoreId' | 'pluginId' | 'installation'>,
   server: Parameters<typeof openAppCatalogueTransport>[0]['server'],
   http: McpSourceConfigurationOptions['http'],
   verify: () => Promise<void>,
   assertCurrent: () => void,
   signal: AbortSignal,
+  publicAccessDenied?: () => void,
 ) {
   const check = () => {
     signal.throwIfAborted();
@@ -31,7 +32,7 @@ export async function readAppTools(
     },
   );
   const channel = await openAppCatalogueTransport(
-    { ...http, server, admit: verify, assertFresh: check },
+    { ...http, server, admit: verify, assertFresh: check, publicAccessDenied },
     {
       originalStoreId: input.expectedStoreId,
       pluginId: input.pluginId,

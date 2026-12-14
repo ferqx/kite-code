@@ -195,19 +195,11 @@ export async function pluginMcpLoginPrompt(
         if (!ready?.directLogin || !ready.credentialPresent)
           throw new AppConnectionFailure('暂时无法确认授权结果，请刷新连接状态。');
         options?.onAuthorized?.(ready);
-        // If project readiness could not be verified, the account is still
-        // authorized. Don't submit a connection on the user's behalf.
-        if (!ready.canConnect || ready.ready === undefined) return;
       }
-      if (appName && (ready?.ready === true || ready?.submissions.some(pending))) return;
+      if (appName) return;
       if (!ready?.canConnect)
-        throw new AppConnectionFailure(
-          appName
-            ? '授权已完成，当前会话暂时无法连接该应用。请重试。'
-            : '已登录。当前会话暂时无法连接此 MCP，请在设置中查看。',
-        );
+        throw new AppConnectionFailure('已登录。当前会话暂时无法连接此 MCP，请在设置中查看。');
       const connected = await run('connect', ready.observationId);
-      if (appName && connected && pending(connected)) return;
       if (connected && connected.phase !== 'completed')
         throw new AppConnectionFailure(failure(connected, 'connect'));
     },

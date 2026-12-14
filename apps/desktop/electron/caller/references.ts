@@ -2,6 +2,7 @@ import { ClientError } from '@kite-ai/client';
 import { managedPluginSkillId } from '@kite-ai/service/agent-plugins';
 import type { DesktopEditor } from '../../src/file-changes-bridge';
 import type { NativeCreation, NativeRequest, NativeResult } from '../../src/native-bridge';
+import { pluginApp } from '../../src/plugin-apps';
 import type { NativeInstalledPlugin } from '../../src/plugin-bridge';
 import {
   type NativeDraftReferencesRequest,
@@ -109,28 +110,51 @@ export async function readDraftReferences(
       return (await this.readGlobalPromptSkills(request.expectedStoreId, signal, assertScope)).map(
         (entry) => `skill:${entry.id}`,
       );
-    const catalogue = await this.client.listAllSkills(request.workspaceId, {
-      storeId: request.expectedStoreId,
-      signal,
-    });
-    if (catalogue.availability !== 'available')
-      throw new ClientError('prompt_references_unavailable');
+    const catalogue = await this.client
+      .listAllSkills(request.workspaceId, {
+        storeId: request.expectedStoreId,
+        signal,
+      })
+      .catch(() => undefined);
+    assertScope();
+    if (catalogue?.availability !== 'available') {
+      const globalIds = (
+        await this.readGlobalPromptSkills(
+          request.expectedStoreId,
+          AbortSignal.timeout(3200),
+          assertScope,
+        )
+      ).map((entry) => `skill:${entry.id}`);
+      // A missing project catalogue cannot invalidate existing project references.
+      if (request.ids.some((id) => id.startsWith('skill:') && !globalIds.includes(id)))
+        throw new ClientError('prompt_references_unavailable');
+      return globalIds;
+    }
     return catalogue.entries
       .filter((entry) => entry.enabled && entry.state === 'available')
       .map((entry) => `skill:${entry.id}`);
   };
   const readPlugins = async () => {
-    if (!request.workspaceId || !request.ids.some((id) => id.startsWith('plugin:'))) return [];
-    const catalogue = await this.agentPlugins?.invoke({
-      method: 'settings.plugins.list',
-      generation: request.generation,
-      expectedStoreId: request.expectedStoreId,
-      workspaceId: request.workspaceId,
-    });
+    if (!request.ids.some((id) => id.startsWith('plugin:'))) return [];
+    const catalogue = await this.agentPlugins?.invoke(
+      {
+        method: 'settings.plugins.list',
+        generation: request.generation,
+        expectedStoreId: request.expectedStoreId,
+      },
+      undefined,
+      { includeAccounts: true },
+    );
     if (catalogue?.kind !== 'settings.plugins.list')
       throw new ClientError('prompt_references_unavailable');
     return catalogue.plugins
-      .filter((entry) => entry.enabled)
+      .filter((entry) => {
+        if (!entry.enabled) return false;
+        if (!pluginApp(entry.marketplaceEntryId)) return !!request.workspaceId;
+        if (entry.account === 'unavailable' && request.ids.includes(`plugin:${entry.pluginId}`))
+          throw new ClientError('prompt_references_unavailable');
+        return entry.account === 'authorized' && connectablePluginServers(entry).length > 0;
+      })
       .map((entry) => `plugin:${entry.pluginId}`);
   };
   const [skills, plugins] = await Promise.all([readSkills(), readPlugins()]);
@@ -153,8 +177,9 @@ export async function readPromptReferences(
   this.referenceRead?.abort();
   const abort = new AbortController();
   this.referenceRead = abort;
-  const timer = setTimeout(() => abort.abort(), 3200);
+  const timer = setTimeout(() => abort.abort(), 6400);
   const signal = abort.signal;
+  const projectSignal = AbortSignal.any([signal, AbortSignal.timeout(3200)]);
   const hasQuery = Boolean(query.trim());
   const previewLimit = hasQuery ? 4 : 1;
   try {
@@ -180,19 +205,22 @@ export async function readPromptReferences(
       );
       return matches.slice(0, previewLimit);
     };
-    const pluginMatches = async () => {
-      if (!workspaceId) return [];
-      const result = await this.agentPlugins?.invoke({
-        method: 'settings.plugins.list',
-        generation,
-        expectedStoreId: storeId,
-        workspaceId,
-      });
+    const pluginMatches = async (includeAccounts = false) => {
+      const result = await this.agentPlugins?.invoke(
+        {
+          method: 'settings.plugins.list',
+          generation,
+          expectedStoreId: storeId,
+        },
+        undefined,
+        includeAccounts ? { includeAccounts: true } : undefined,
+      );
       assertScope();
       return result?.kind === 'settings.plugins.list'
         ? result.plugins.filter(
             (plugin) =>
               plugin.enabled &&
+              (!!workspaceId || !!pluginApp(plugin.marketplaceEntryId)) &&
               nativeReferenceMatches(
                 query,
                 plugin.pluginId,
@@ -203,19 +231,22 @@ export async function readPromptReferences(
         : [];
     };
     let cacheable = true;
-    const matchingPlugins = await pluginMatches().catch(() => {
+    const matching = pluginMatches().catch(() => {
       cacheable = false;
       return [];
     });
     const availableSkills = (async () => {
       if (workspaceId) {
-        const catalogue = await this.client.listAllSkills(workspaceId, { storeId, signal });
+        const catalogue = await this.client
+          .listAllSkills(workspaceId, { storeId, signal: projectSignal })
+          .catch(() => undefined);
         assertScope();
-        if (catalogue.availability !== 'available') {
-          cacheable = false;
-          return [];
-        }
-        return catalogue.entries.filter((entry) => entry.enabled && entry.state === 'available');
+        if (catalogue?.availability === 'available')
+          return catalogue.entries.filter((entry) => entry.enabled && entry.state === 'available');
+        // A project may still require access preparation. Never read its files
+        // or infer project skills from a failed catalogue.
+        cacheable = false;
+        signal.throwIfAborted();
       }
       return this.readGlobalPromptSkills(storeId, signal, assertScope);
     })();
@@ -240,21 +271,31 @@ export async function readPromptReferences(
       ),
     );
     const plugins = async () => {
-      if (!workspaceId || !matchingPlugins.length) return [];
-      const needsMcp = matchingPlugins.some((plugin) => connectablePluginServers(plugin).length);
-      const readiness = needsMcp
-        ? await this.client.getPluginReadiness(workspaceId, storeId, { signal }).catch(() => {
-            cacheable = false;
-            return undefined;
-          })
-        : undefined;
+      const matchingPlugins = await matching;
+      if (!matchingPlugins.length) return [];
+      const needsMcp =
+        workspaceId &&
+        matchingPlugins.some(
+          (plugin) =>
+            !pluginApp(plugin.marketplaceEntryId) && connectablePluginServers(plugin).length,
+        );
+      const needsAccounts = matchingPlugins.some((plugin) => pluginApp(plugin.marketplaceEntryId));
+      const readiness =
+        workspaceId && needsMcp
+          ? await this.client
+              .getPluginReadiness(workspaceId, storeId, { signal: projectSignal })
+              .catch(() => {
+                cacheable = false;
+                return undefined;
+              })
+          : undefined;
       const availableSkillIds = new Set(
         matchingPlugins.some((plugin) => plugin.skills.length)
           ? (await availableSkills.catch(() => [])).map((entry) => entry.id)
           : [],
       );
       const observed = new Map(matchingPlugins.map((plugin) => [plugin.pluginId, plugin.revision]));
-      const current = await pluginMatches();
+      const current = await pluginMatches(needsAccounts);
       assertScope();
       signal.throwIfAborted();
       const ready = new Set(readiness?.readyServerIds);
@@ -273,7 +314,15 @@ export async function readPromptReferences(
             !plugin.disabledComponents?.skill?.includes(name) &&
             availableSkillIds.has(managedPluginSkillId(plugin.pluginId, name)),
         );
-        if (readySkill || serverIds.some((id) => ready.has(id)))
+        if (pluginApp(plugin.marketplaceEntryId)) {
+          // Referencing a global app does not select it for a workspace or grant execution.
+          cacheable = false;
+          if (!serverIds.length) continue;
+          if (plugin.account === 'authorized')
+            readyPlugins.push({ kind: 'plugin', ...detail, detail: '已授权，使用时核对连接' });
+          else if (!preparing && (plugin.account === 'missing' || plugin.account === 'reauth'))
+            connectionActions.push({ kind: 'plugin-connection', ...detail });
+        } else if (readySkill || serverIds.some((id) => ready.has(id)))
           readyPlugins.push({ kind: 'plugin', ...detail });
         else if (!preparing && readiness && serverIds.length)
           connectionActions.push({ kind: 'plugin-connection', ...detail });

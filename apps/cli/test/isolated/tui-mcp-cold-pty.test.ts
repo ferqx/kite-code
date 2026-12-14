@@ -83,9 +83,7 @@ test('80x24 cold TUI selects the second real original MCP intent from an empty c
     const build = Bun.spawn(
       [
         process.execPath,
-        join(repo, 'scripts/release/terminal.ts'),
-        'build',
-        '--directory',
+        join(repo, 'apps/cli/test/fixtures/mcp-bun-bundle.ts'),
         join(root, 'candidate'),
       ],
       { stdout: 'pipe', stderr: 'pipe' },

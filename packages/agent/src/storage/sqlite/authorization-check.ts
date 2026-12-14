@@ -229,6 +229,99 @@ function owned(
   const value = bound(db, check, observation);
   return { check, ...value };
 }
+function sameMcpRequest(before: Json, after: Json) {
+  // Only the new execution identity and the original rejection itself can differ.
+  const comparable = (request: Json) => {
+    const copy = structuredClone(object(request));
+    if (!copy.untrustedMcpTool) return null;
+    delete object(copy.invocation).executionId;
+    const context = object(copy.context);
+    delete context.rejectionReasons;
+    delete object(context.task).rejectionReasonsAvailability;
+    return canonicalJson(copy);
+  };
+  const previous = comparable(before);
+  return previous !== null && previous === comparable(after);
+}
+
+// A prior rejection can suppress an unchanged submission, never grant dispatch.
+// Use the same sealed review evidence as the conversation, not remote error text.
+function unchangedMcpRefusal(db: SqliteOperations, payload: Record<string, Json>) {
+  const target = object(payload.target);
+  if (
+    target.kind !== 'tool' ||
+    !/^mcp\.[A-Za-z0-9_-]{1,128}\.[a-f0-9]{32}$/.test(String(target.definitionId)) ||
+    !payload.mcpRefusalScope ||
+    !payload.operationKey ||
+    payload.requireApproval ||
+    !payload.authorizationContext
+  )
+    return false;
+  const context = object(payload.authorizationContext);
+  if (
+    context.availability !== 'available' ||
+    !Array.isArray(context.conversation) ||
+    !Array.isArray(context.refusals)
+  )
+    return false;
+  const refusal = context.refusals.at(-1);
+  if (!refusal) return false;
+  const last = object(refusal);
+  if (
+    last.decision !== 'reject' ||
+    last.sessionId !== target.sessionId ||
+    last.definitionId !== target.definitionId ||
+    last.definitionVersion !== target.definitionVersion ||
+    canonicalJson(last.input!) !== canonicalJson(target.input!)
+  )
+    return false;
+  const check = db.row(
+    `SELECT e.id,json_extract(c.request_json,'$.input.policyRevision') revision
+    FROM execution e JOIN execution t ON e.parent_execution_id=t.id JOIN command c ON c.id=e.origin_command_id
+    WHERE e.id=? AND t.id=? AND t.run_id=? AND t.dispatched=0 AND t.cancel_requested=0
+    AND NOT EXISTS (SELECT 1 FROM command WHERE kind='authorization.invalidate' AND status='applied'
+      AND cancelled=0 AND json_extract(receipt_json,'$.checkExecutionId')=e.id)
+    AND NOT EXISTS (SELECT 1 FROM execution x WHERE x.run_id=t.run_id AND x.kind IN ('tool','job')
+      AND x.dispatched=1 AND (x.completed_cursor IS NULL OR x.completed_cursor>e.completed_cursor))`,
+    String(last.sourceId),
+    String(last.executionId),
+    String(target.runId),
+  );
+  if (!check) return false;
+  try {
+    const previous = authorizationCheckFact(
+      db,
+      String(last.executionId),
+      String(check.id),
+      String(check.revision),
+    );
+    const saved = previous.payload;
+    if (
+      saved.mcpRefusalScope !== payload.mcpRefusalScope ||
+      previous.result.decision !== 'reject' ||
+      saved.requireApproval ||
+      saved.operationKey !== payload.operationKey ||
+      !saved.authorizationContext ||
+      !saved.request ||
+      !payload.request
+    )
+      return false;
+    const original = object(saved.authorizationContext);
+    // A changed user instruction, question answer, plan, policy or matched resource gets fresh review.
+    return (
+      ['checker', 'behavior'].every(
+        (key) => canonicalJson(saved[key]!) === canonicalJson(payload[key]!),
+      ) &&
+      sameMcpRequest(saved.request, payload.request) &&
+      ['taskInputs', 'actor', 'role', 'conversation', 'mcpArgumentMatches'].every(
+        (key) => canonicalJson(original[key] ?? null) === canonicalJson(context[key] ?? null),
+      )
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function ensureAuthorizationCheck(
   db: SqliteOperations,
   input: Parameters<Store['ensureAuthorizationCheck']>[0],
@@ -327,6 +420,7 @@ export function ensureAuthorizationCheck(
       requireApproval: input.requireApproval === true,
       checker: { ...checker },
       policyRevision: input.policyRevision,
+      ...(input.mcpRefusalScope ? { mcpRefusalScope: input.mcpRefusalScope } : {}),
       ...(input.operationKey
         ? { operationKey: input.operationKey, autoContext: autoAuthorizationContext(db, target) }
         : {}),
@@ -396,6 +490,7 @@ export function ensureAuthorizationCheck(
         const currentContext = { ...object(current.authorizationContext) };
         // Keep the exact context that was available when this target's check was sealed.
         for (const field of [
+          'mcpArgumentMatches',
           'recordedReads',
           'priorEffects',
           'priorUserInputs',
@@ -417,6 +512,8 @@ export function ensureAuthorizationCheck(
         created: false,
       };
     }
+    if (!candidates.length && unchangedMcpRefusal(db, payload))
+      throw new AgentError('mcp_unchanged_review_refusal');
     const key = `check/${hash(payload)}`;
     const prior = db.row(
       "SELECT * FROM command WHERE kind='authorization.check' AND session_id=? AND operation_key=?",

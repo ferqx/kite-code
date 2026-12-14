@@ -232,6 +232,15 @@ export function registerNavigationTests() {
           credentialPresent: true,
           requiresLogin: false,
         };
+      if (input.method === 'settings.plugins.mcp.submit')
+        return {
+          kind: 'settings.plugins.mcp.submission',
+          submission: {
+            commandId: 'session-b-connect',
+            operation: 'connect',
+            phase: 'outcome_unknown',
+          },
+        };
       if (input.method === 'settings.plugins.mcp.read')
         return {
           kind: 'settings.plugins.mcp',
@@ -290,9 +299,20 @@ export function registerNavigationTests() {
       ]);
       expect(f.dom.window.document.querySelector('.kite-connection-dialog')).toBeNull();
       expect(f.dom.window.document.querySelector('.plugin-page-editor')?.textContent).toContain(
-        '连接 Notion',
+        '核对原操作',
       );
-      expect(f.calls.some((call) => call.method === 'settings.plugins.mcp.submit')).toBeFalse();
+      expect(f.calls.filter((call) => call.method === 'settings.plugins.mcp.submit')).toMatchObject(
+        [
+          {
+            workspaceId: 'w',
+            sessionId: 'b',
+            pluginId: 'notion-id',
+            observationId: 3,
+            operation: 'connect',
+          },
+        ],
+      );
+      expect(f.calls.some((call) => call.method === 'settings.plugins.mcp.lookup')).toBeFalse();
     } finally {
       await f.releaseSelection();
       await f.close();
@@ -307,7 +327,6 @@ export function registerNavigationTests() {
     const registered = {
       pluginId: 'installed-notion',
       account: 'authorized' as const,
-      sessionConnected: false,
       marketplaceEntryId: 'kite-apps:notion',
       source: 'https://github.com/ferqx/kite-code',
       revision: 'a'.repeat(40),
@@ -344,7 +363,7 @@ export function registerNavigationTests() {
       await f.until(() => !!f.host.querySelector('[aria-label="试用 Notion"]'));
       expect(
         f.host.querySelector('[data-marketplace-entry="kite-apps:notion"]')?.textContent,
-      ).toContain('已授权');
+      ).toContain('已连接');
       await f.click('试用 Notion');
       await f.until(
         () => f.host.querySelector('[data-prompt-mention="plugin"]')?.textContent === '@Notion',

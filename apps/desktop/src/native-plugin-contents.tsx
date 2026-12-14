@@ -1,5 +1,22 @@
-import { Button, Spinner } from '@kite-ai/ui/desktop';
-import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react';
+import {
+  Button,
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogTitle,
+  DialogTrigger,
+  Spinner,
+  Switch,
+} from '@kite-ai/ui/desktop';
+import {
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import type { NativeSettingsRequestPort } from './native-bridge';
 import type { useMarketCatalogue } from './native-plugin-catalogue';
 import type { PluginSession } from './native-plugin-mcp-settings';
@@ -9,12 +26,15 @@ import {
   PluginToolReader,
   type SkillReadRequest,
 } from './native-plugin-reading';
-import { StoreIcon } from './native-plugin-storefront';
+import { CatalogueDetail, StoreIcon } from './native-plugin-storefront';
 import type { NativeSettingsState } from './native-settings-bridge';
-import { type PluginApp, pluginApp } from './plugin-apps';
+import { SkillMenu, TrySkill } from './native-skill-actions';
+import { type PluginApp, pluginApp, pluginPackage } from './plugin-apps';
 import type {
   NativeInstalledPlugin,
+  NativePluginComponentToggle,
   NativePluginRemoteSkill,
+  NativePluginTool,
   NativePluginToolsPage,
 } from './plugin-bridge';
 import './native-plugin-contents.css';
@@ -23,9 +43,12 @@ type Base = {
   bridge: NativeSettingsRequestPort;
   plugin?: NativeInstalledPlugin;
   app?: PluginApp;
+  bundledVersion?: string;
+  onComponentChange?(change: NativePluginComponentToggle): void;
+  componentPending?: boolean;
+  onTry?(draft: string): void;
   information?: { version?: string };
   session?: PluginSession;
-  onLiveChange?(live: boolean): void;
   onAccountChange?(): void;
   scope: Pick<NativeSettingsState, 'generation' | 'storeId' | 'workspaceId'>;
 };
@@ -33,13 +56,11 @@ type Service = NativeInstalledPlugin['mcp'][number];
 type ServerScope = PluginSession & { pluginId: string; revision: string; serverId: string };
 type AccountScope = Omit<ServerScope, 'workspaceId' | 'sessionId'>;
 
-// An installed account can outlive the active session's MCP connection.
 export function usePluginContentsState(
   plugin: NativeInstalledPlugin | undefined,
   session: PluginSession | undefined,
   catalogue: ReturnType<typeof useMarketCatalogue>,
 ) {
-  const [missing, setMissing] = useState<string>();
   const [reload, setReload] = useState(0);
   const [accountCheck, setAccountCheck] = useState(0);
   const context = JSON.stringify([
@@ -48,22 +69,13 @@ export function usePluginContentsState(
     plugin?.revision,
     plugin?.enabled,
     plugin?.account,
-    plugin?.disabledComponents,
+    plugin?.disabledComponents?.mcp,
     plugin?.mcp.map((server) => [server.serverId, server.ready, server.available]),
   ]);
   return {
     key: `${context}/${reload}`,
     accountCheck,
     onAccountChange: () => setAccountCheck((value) => value + 1),
-    needsSessionConnection:
-      missing === context ||
-      (plugin?.account === 'authorized' && !plugin.sessionConnected && !!plugin.mcp[0]?.ready),
-    onLiveChange(live: boolean) {
-      setMissing(live ? undefined : context);
-      const server = plugin?.mcp[0];
-      if (plugin?.account === 'authorized' && server?.serverId)
-        catalogue.observeConnection(plugin, server.serverId, server.ready, plugin.account, live);
-    },
     onConnectionChange(
       ready: boolean | undefined,
       serverId: string,
@@ -71,15 +83,7 @@ export function usePluginContentsState(
       account = plugin?.account,
     ) {
       if (opened) setReload((value) => value + 1);
-      if (plugin) {
-        catalogue.observeConnection(
-          plugin,
-          serverId,
-          ready,
-          account,
-          account && (account === 'authorized' && ready ? plugin.sessionConnected : false),
-        );
-      }
+      if (plugin) catalogue.observeConnection(plugin, serverId, ready, account);
     },
   };
 }
@@ -88,15 +92,20 @@ export function PluginContents({
   bridge,
   plugin,
   app = pluginApp(plugin?.marketplaceEntryId),
+  bundledVersion,
+  onComponentChange,
+  componentPending,
+  onTry,
   information,
   scope,
   session,
-  onLiveChange,
   onAccountChange,
 }: Base) {
   const servers: readonly Service[] =
     plugin?.mcp ?? (app ? [{ name: app.name, available: true, transport: 'streamable-http' }] : []);
   const disclosure = useContentDisclosure();
+  const bundled =
+    app && pluginPackage(app.entryId, plugin ? plugin.manifest.version : bundledVersion);
   const localSkills = plugin?.skills ?? [];
   const revision = plugin?.revision;
   return (
@@ -134,20 +143,28 @@ export function PluginContents({
                 revision: plugin.revision,
               }
             : undefined;
+        const preview = !target && plugin?.account !== 'authorized' ? bundled : undefined;
         return (
           <ServerContents
-            key={JSON.stringify([item.name, revision, item.ready, disabled, target, account])}
+            key={JSON.stringify([
+              item.name,
+              revision,
+              item.ready,
+              disabled,
+              target,
+              account,
+              bundledVersion,
+            ])}
             account={account}
+            catalogue={preview?.tools}
+            partial={preview?.partial}
             app={app}
             item={item}
             target={target}
             bridge={bridge}
-            disabled={disabled}
             autoRead={index < 4}
-            installed={!!plugin}
             multiple={servers.length > 1}
             disclosure={disclosure}
-            onLiveChange={app ? onLiveChange : undefined}
             onAccountChange={onAccountChange}
           />
         );
@@ -161,13 +178,44 @@ export function PluginContents({
             const disabled =
               !plugin.enabled || plugin.disabledComponents?.skill?.includes(item.name);
             return (
-              <SkillRow
+              <PluginSkillRow
                 key={item.name}
                 name={item.name}
                 description={item.description}
                 tag={disabled ? '已停用' : undefined}
                 bridge={bridge}
-                disclosure={disclosure}
+                source={plugin.manifest.name}
+                actions={
+                  onComponentChange && (
+                    <Switch
+                      aria-label={`启用 ${item.name}`}
+                      checked={!disabled}
+                      disabled={componentPending || !plugin.enabled}
+                      onCheckedChange={(enabled) =>
+                        onComponentChange({
+                          pluginId: plugin.pluginId,
+                          revision: plugin.revision,
+                          component: 'skill',
+                          name: item.name,
+                          enabled,
+                        })
+                      }
+                    />
+                  )
+                }
+                footer={
+                  onTry &&
+                  item.skillId && (
+                    <footer className="skill-actions">
+                      <TrySkill
+                        id={item.skillId}
+                        name={item.name}
+                        onTry={onTry}
+                        disabled={!!disabled || !!componentPending}
+                      />
+                    </footer>
+                  )
+                }
                 request={
                   scope.storeId
                     ? {
@@ -187,34 +235,40 @@ export function PluginContents({
         </section>
       )}
       {information && (
-        <details className="plugin-detail-info">
-          <summary className="plugin-disclosure-row">
+        <details className="plugin-detail-info" open>
+          <summary>
             插件信息
             {information.version && <span>{information.version}</span>}
             <StoreIcon name="ChevronDown" size={14} />
           </summary>
           <dl>
-            <dt>来源</dt>
-            <dd dir="auto">{app ? 'Kite 内置' : plugin?.source}</dd>
+            <div>
+              <dt>来源</dt>
+              <dd dir="auto">{app ? 'Kite 内置' : plugin?.source}</dd>
+            </div>
             {app && (
               <>
-                <dt>类别</dt>
-                <dd>{app.category}</dd>
-                <dt>授权方式</dt>
-                <dd>{app.bearer ? '个人访问令牌' : '外部浏览器授权'}</dd>
+                <div>
+                  <dt>类别</dt>
+                  <dd>{app.category}</dd>
+                </div>
+                <div>
+                  <dt>授权方式</dt>
+                  <dd>{app.bearer ? '个人访问令牌' : '外部浏览器授权'}</dd>
+                </div>
               </>
             )}
             {plugin?.manifest.author?.name && (
-              <>
+              <div>
                 <dt>开发者</dt>
                 <dd dir="auto">{plugin.manifest.author.name}</dd>
-              </>
+              </div>
             )}
             {!information.version && plugin && (
-              <>
+              <div>
                 <dt>提交编号</dt>
                 <dd>{plugin.revision.slice(0, 8)}</dd>
-              </>
+              </div>
             )}
           </dl>
         </details>
@@ -270,12 +324,14 @@ function useContentDisclosure() {
 }
 type Disclosure = ReturnType<typeof useContentDisclosure>;
 
-function SkillRow({
+export function PluginSkillRow({
   name,
   description,
   tag,
   bridge,
-  disclosure,
+  source,
+  actions,
+  footer,
   request,
   dynamic,
 }: {
@@ -283,36 +339,86 @@ function SkillRow({
   description: string;
   tag?: string;
   bridge: NativeSettingsRequestPort;
-  disclosure: Disclosure;
+  source: string;
+  actions?: ReactNode;
+  footer?: ReactNode;
   request?: SkillReadRequest;
   dynamic?: boolean;
 }) {
   const id = useId();
-  const expanded = disclosure.expanded === id;
+  const installed = request?.method === 'settings.plugins.skill.document';
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [body, setBody] = useState<string>();
   return (
     <div className="plugin-skill-row">
-      <button
-        id={id}
-        type="button"
-        data-slot="plugin-content"
-        className="plugin-content-row"
-        onClick={() => disclosure.toggle(id)}
-        aria-expanded={expanded}
-        aria-label={`查看技能 ${name}${tag ? `，${tag}` : ''}`}
+      <Dialog
+        onOpenChange={(open) => {
+          if (!open) setBody(undefined);
+        }}
       >
-        <span className="kite-skill-icon">
-          <StoreIcon name="BookOpen" size={18} />
-        </span>
-        <span>
-          <strong dir="auto">{name}</strong>
-          {tag && <small>{tag}</small>}
-          <span dir="auto">{description || '未提供技能说明。'}</span>
-        </span>
-        <StoreIcon name="ChevronRight" size={15} />
-      </button>
-      {expanded && request && (
-        <PluginSkillBody bridge={bridge} request={request} dynamic={dynamic} />
-      )}
+        <DialogTrigger asChild>
+          <button
+            type="button"
+            data-slot="plugin-content"
+            className="plugin-content-row"
+            disabled={!request}
+            aria-label={`查看技能 ${name}${tag ? `，${tag}` : ''}`}
+          >
+            <span className="kite-skill-icon">
+              <StoreIcon name="BookOpen" size={18} />
+            </span>
+            <span>
+              <strong dir="auto">{name}</strong>
+              {tag && <small>{tag}</small>}
+              <span dir="auto">{description || '未提供技能说明。'}</span>
+            </span>
+            <StoreIcon name="ChevronRight" size={15} />
+          </button>
+        </DialogTrigger>
+        <DialogContent
+          className="plugin-skill-dialog kite-client"
+          showCloseButton={false}
+          aria-describedby={undefined}
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            heading.current?.focus({ preventScroll: true });
+          }}
+        >
+          <DialogTitle className="sr-only">{name} 详情</DialogTitle>
+          <CatalogueDetail
+            id={id}
+            label={`${name} 详情`}
+            title={name}
+            description={description}
+            cover="skill"
+            source={<span className="skill-detail-source">来源：{source}</span>}
+            detailFocus={heading}
+            extra={
+              <>
+                {installed && actions}
+                <SkillMenu body={body} />
+                <DialogClose asChild>
+                  <Button type="button" size="icon" variant="ghost" aria-label="关闭技能详情">
+                    <StoreIcon name="X" size={16} />
+                  </Button>
+                </DialogClose>
+              </>
+            }
+            footer={installed ? footer : undefined}
+          >
+            <div className="skill-detail-content">
+              {request && (
+                <PluginSkillBody
+                  bridge={bridge}
+                  request={request}
+                  dynamic={dynamic}
+                  onBody={setBody}
+                />
+              )}
+            </div>
+          </CatalogueDetail>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
@@ -321,26 +427,24 @@ function ServerContents({
   bridge,
   app,
   item,
-  disabled,
-  installed,
   multiple,
   target,
   account,
+  catalogue,
+  partial,
   autoRead,
   disclosure,
-  onLiveChange,
   onAccountChange,
 }: {
   bridge: NativeSettingsRequestPort;
   app?: PluginApp;
   item: Service;
-  disabled: boolean;
-  installed: boolean;
   multiple: boolean;
   target?: ServerScope;
   account?: AccountScope;
+  catalogue?: readonly NativePluginTool[];
+  partial?: boolean;
   autoRead: boolean;
-  onLiveChange?(live: boolean): void;
   onAccountChange?(): void;
   disclosure: Disclosure;
 }) {
@@ -384,7 +488,6 @@ function ServerContents({
         result.revision === target.revision &&
         result.serverId === target.serverId
       ) {
-        onLiveChange?.(!!result.snapshot);
         if (result.snapshot === null && account) result = undefined;
       }
       if (account && !append && result === undefined) {
@@ -481,38 +584,23 @@ function ServerContents({
       }
     }
   }
-  const sample = !page?.snapshot;
-  const tools = sample ? (app?.samples ?? []) : page!.tools;
-  const total = sample ? tools.length : page!.total;
+  const tools = catalogue ?? page?.tools ?? [];
+  const total = catalogue?.length ?? page?.total ?? 0;
   const noPage = source && !page;
   const waiting = !!noPage && loading;
-  const note = disabled
-    ? '已停用'
-    : !item.available
-      ? '当前服务不可用'
-      : !installed
-        ? '安装并连接后可查看实际工具。'
-        : page?.snapshot === null
-          ? '当前会话没有可用的工具清单。'
-          : !source
-            ? '连接此服务后可查看实际工具。'
-            : undefined;
   return (
     <>
       <section className="plugin-tools" aria-label={`${name} 的 MCP 工具`}>
-        {noPage && !loading ? (
-          <div className="plugin-tools-empty">
-            <h3>MCP 工具{multiple && ` · ${name}`}</h3>
-            {failed && <span role="alert">暂时无法读取工具清单。</span>}
-            <Button variant="ghost" size="sm" type="button" onClick={() => void readTools()}>
-              {failed ? '重试' : '查看工具'}
-            </Button>
-          </div>
-        ) : waiting || tools.length ? (
+        {waiting || tools.length ? (
           <>
             <h3 className="plugin-tools-heading">
               MCP 工具{multiple && ` · ${name}`}
-              {!waiting && <span>{sample ? '示例' : total}</span>}
+              {!waiting && <span>{total}</span>}
+              {catalogue && (
+                <span title="来自厂商公开文档，实际可用工具以授权后的列表为准">
+                  {partial ? '部分目录' : '公开目录'}
+                </span>
+              )}
               {waiting ? (
                 <Spinner aria-label="读取工具清单" />
               ) : (
@@ -531,26 +619,33 @@ function ServerContents({
                 </Button>
               )}
             </h3>
-            {sample && (disabled || !item.available) && (
-              <p className="plugin-catalogue-note">{note}</p>
-            )}
             {!expanded && <PluginToolPreview loading={waiting} tools={tools} />}
           </>
         ) : (
           <div className="plugin-tools-empty">
             <h3>MCP 工具{multiple && ` · ${name}`}</h3>
-            <span className="plugin-catalogue-note">{note ?? '服务尚未提供工具。'}</span>
+            {(!noPage || failed) && (
+              <span className="plugin-catalogue-note" role={failed ? 'alert' : undefined}>
+                暂时无法获取工具列表
+              </span>
+            )}
+            {noPage && (
+              <Button variant="ghost" size="sm" type="button" onClick={() => void readTools()}>
+                {failed ? '重试' : '查看工具'}
+              </Button>
+            )}
           </div>
         )}
         {expanded && tools.length > 0 && (
           <PluginToolReader
             tools={tools}
             total={total}
-            sample={sample}
             loading={loading}
-            failed={failed}
+            failed={failed && !catalogue}
             onMore={
-              page?.next != null ? () => void readTools(failed ? undefined : page) : undefined
+              !catalogue && page?.next != null
+                ? () => void readTools(failed ? undefined : page)
+                : undefined
             }
           />
         )}
@@ -558,7 +653,7 @@ function ServerContents({
       {page?.supportsSkills && page.snapshot && target && (
         <section className="plugin-skill-section" aria-label={`${name} 的 MCP 技能`}>
           <h3>
-            MCP 技能 {remote && <span>{remote.skills.length}</span>}
+            MCP 技能 {!!remote?.skills.length && <span>{remote.skills.length}</span>}
             {multiple && <span>· {name}</span>}
             <Button
               type="button"
@@ -576,11 +671,15 @@ function ServerContents({
                     : '查看服务技能'}
             </Button>
           </h3>
-          {skillState === 'failed' && <p role="alert">服务技能读取失败，请检查连接后重试。</p>}
-          {remote?.skills.length === 0 && !remote.invalid && (
-            <p className="plugin-catalogue-note">服务未发布技能。</p>
+          {(skillState === 'failed' || remote?.skills.length === 0) && (
+            <p
+              className="plugin-catalogue-note"
+              role={skillState === 'failed' ? 'alert' : undefined}
+            >
+              暂时无法获取技能列表
+            </p>
           )}
-          {!!remote?.invalid && (
+          {!!remote?.skills.length && !!remote.invalid && (
             <p className="plugin-catalogue-note">{remote.invalid} 项技能未通过校验。</p>
           )}
           {remote?.skills.map((entry) => {
@@ -589,13 +688,13 @@ function ServerContents({
             );
             const source = duplicate ? `${name} · ${entry.id.slice(0, 8)}` : name;
             return (
-              <SkillRow
+              <PluginSkillRow
                 key={entry.id}
                 name={entry.name}
                 description={entry.description}
                 tag={duplicate ? source : entry.dynamic ? '动态' : undefined}
                 bridge={bridge}
-                disclosure={disclosure}
+                source={source}
                 dynamic={entry.dynamic}
                 request={{
                   method: 'settings.plugins.mcp.skill',

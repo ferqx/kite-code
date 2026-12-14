@@ -1,0 +1,292 @@
+import { randomUUID } from 'node:crypto';
+import { createMcpAdapter, McpAdapterError, type PluginCatalogueScope } from '@kite-ai/agent/mcp';
+import { openProfileAppTransport } from './mcp-http-port';
+import type { McpSourceConfigurationOptions } from './mcp-sources/shared';
+import type { createPluginAccounts } from './plugin-accounts';
+
+type Accounts = ReturnType<typeof createPluginAccounts>;
+type Channel = Awaited<ReturnType<typeof openProfileAppTransport>>;
+type Adapter = ReturnType<typeof createMcpAdapter>;
+type Active = {
+  serverId: string;
+  label: string;
+  adapter: Adapter;
+  scope: ReturnType<Adapter['scope']>;
+  assertFresh: () => void;
+  identity: string;
+};
+type Slot = {
+  pluginId: string;
+  installation: string;
+  controller: AbortController;
+  opening: Promise<Active>;
+  active?: Active;
+  channel?: Channel;
+  adapter?: Adapter;
+  closing?: Promise<void>;
+};
+const unavailable = () => new McpAdapterError('mcp_plugin_catalogue_unavailable');
+
+// The Service owns one slot per installation/server. Nothing retained here
+// references a Session, Workspace, Run, client observation or caller signal.
+export function createProfileAppConnections(
+  options: McpSourceConfigurationOptions,
+  accounts: Accounts,
+) {
+  const slots = new Map<string, Slot>();
+  let storeId: string | undefined;
+  let closed = false;
+
+  function retire(id: string, slot: Slot) {
+    if (slot.closing) return slot.closing;
+    slot.controller.abort();
+    slot.closing = (async () => {
+      await slot.opening.catch(() => undefined);
+      await slot.adapter?.close();
+      if (slot.channel && (await slot.channel.stop()).status === 'unknown') throw unavailable();
+      if (slots.get(id) === slot) slots.delete(id);
+    })();
+    return slot.closing;
+  }
+
+  async function open(id: string, label: string, slot: Slot): Promise<Active> {
+    const signal = slot.controller.signal;
+    const { pluginId, installation } = slot;
+    const binding = options.pluginAccountBinding?.(pluginId, id);
+    if (!storeId || !binding || installation !== binding.installation) throw unavailable();
+    const originalStoreId = storeId;
+    const verify = () => {
+      signal.throwIfAborted();
+      if (
+        closed ||
+        slots.get(id) !== slot ||
+        options.pluginAccountBinding?.(pluginId, id)?.installation !== installation
+      )
+        throw unavailable();
+    };
+    const account = accounts(
+      {
+        operation: 'status',
+        expectedStoreId: storeId,
+        pluginId,
+        serverId: id,
+        revision: binding.revision,
+        installation,
+      },
+      async () => verify(),
+    );
+    const status = await account.read(signal);
+    if (!status.credentialPresent || status.requiresLogin) throw unavailable();
+    const connection = await account.connection();
+    const assertFresh = () => {
+      verify();
+      connection.assertCurrent();
+    };
+    assertFresh();
+    const identity = randomUUID();
+    const adapter = createMcpAdapter({
+      id,
+      transport: { type: 'http', url: binding.endpoint },
+      pluginDiscovery: true,
+      assertFresh,
+      admitToolCall: async () => assertFresh(),
+      async createTransport() {
+        assertFresh();
+        if (slot.channel) throw unavailable();
+        const channel = await openProfileAppTransport(
+          {
+            ...options.http,
+            server: connection.server,
+            admit: async () => assertFresh(),
+            assertFresh,
+          },
+          { originalStoreId, pluginId, installation },
+          signal,
+        );
+        slot.channel = channel;
+        const ended = () => {
+          if (!signal.aborted) void retire(id, slot).catch(() => {});
+        };
+        void channel.stopped.then(ended, ended);
+        assertFresh();
+        return channel.transport;
+      },
+    });
+    slot.adapter = adapter;
+    const scope = adapter.scope(identity);
+    await scope.snapshotTools();
+    assertFresh();
+    return { serverId: id, label, adapter, scope, identity, assertFresh };
+  }
+  async function ensure(id: string) {
+    if (closed || !storeId) throw unavailable();
+    const app = options.profileApps?.().find((item) => item.serverId === id);
+    const binding = app && options.pluginAccountBinding?.(app.pluginId, id);
+    const old = slots.get(id);
+    if (old) {
+      if (binding && old.installation === binding.installation && !old.closing) {
+        if (!old.active) return old.opening;
+        try {
+          old.active.assertFresh();
+          if (old.active.adapter.getCatalogue().available) return old.active;
+        } catch {
+          /* Retire a replaced credential before allowing another opening. */
+        }
+      }
+      await retire(id, old);
+      return ensure(id);
+    }
+    if (!app || !binding) throw unavailable();
+    const slot: Slot = {
+      pluginId: app.pluginId,
+      installation: binding.installation,
+      controller: new AbortController(),
+      opening: Promise.resolve().then(() => open(id, app.name, slot)),
+    };
+    slots.set(id, slot);
+    void slot.opening
+      .then(
+        (active) => {
+          slot.active = active;
+        },
+        () => retire(id, slot),
+      )
+      .catch(() => {});
+    return slot.opening;
+  }
+  return {
+    async start(id: string) {
+      if (closed || (storeId && storeId !== id)) throw unavailable();
+      storeId = id;
+      await Promise.allSettled((options.profileApps?.() ?? []).map((app) => ensure(app.serverId)));
+    },
+    async reconcile(pluginId: string) {
+      for (const [id, slot] of slots) {
+        if (
+          slot.pluginId === pluginId &&
+          options.pluginAccountBinding?.(pluginId, id)?.installation !== slot.installation
+        )
+          await retire(id, slot);
+      }
+      for (const app of options.profileApps?.() ?? [])
+        if (app.pluginId === pluginId && !slots.has(app.serverId))
+          void ensure(app.serverId).catch(() => {});
+    },
+    async changed(id: string) {
+      const slot = slots.get(id);
+      if (slot) await retire(id, slot);
+      if (!closed && storeId) await ensure(id);
+    },
+    async invalidate(id: string) {
+      const slot = slots.get(id);
+      if (slot) await retire(id, slot);
+    },
+    ready(expectedStoreId: string, pluginId: string, id: string) {
+      const slot = slots.get(id);
+      if (
+        storeId !== expectedStoreId ||
+        slot?.pluginId !== pluginId ||
+        !slot.active ||
+        slot.closing
+      )
+        return false;
+      try {
+        slot.active.assertFresh();
+        return slot.active.adapter.getCatalogue().available;
+      } catch {
+        return false;
+      }
+    },
+    // Freeze display-only identities for history. This never initiates a connection.
+    async displayNames(
+      expectedStoreId: string,
+      ids: readonly string[],
+      installed: ReadonlyMap<string, string>,
+    ) {
+      const labels: {
+        serverId: string;
+        configDigest: string;
+        appId: string;
+        tools: { name: string; version: string }[];
+      }[] = [];
+      if (closed || storeId !== expectedStoreId) return labels;
+      const active = await this.selected(expectedStoreId, ids, installed, true);
+      if (!active.length) return labels;
+      let remaining = 256 * 1024;
+      const apps = options.profileApps?.() ?? [];
+      for (const app of active) {
+        const appId = apps.find((item) => item.serverId === app.serverId)?.appId;
+        if (!appId) continue;
+        try {
+          app.assertFresh();
+          const { available, configDigest, tools } = app.adapter.getToolsMetadata();
+          if (!available) continue;
+          const names = tools.flatMap(({ descriptor, definitionVersion }) => {
+            const item = { name: descriptor.name, version: definitionVersion };
+            const size = Buffer.byteLength(JSON.stringify(item)) + 1;
+            if (size > remaining) return [];
+            remaining -= size;
+            return [item];
+          });
+          if (names.length)
+            labels.push({ serverId: app.serverId, configDigest, appId, tools: names });
+        } catch {
+          /* A retired connection has no current display facts. */
+        }
+      }
+      return labels;
+    },
+    async selected(
+      expectedStoreId: string,
+      ids: readonly string[],
+      installed?: ReadonlyMap<string, string>,
+      existingOnly = false,
+    ) {
+      if (!storeId || expectedStoreId !== storeId || closed || !ids.length) return [];
+      // A slow application cannot hold up every other tool. The Service retains
+      // the handshake even when the requesting step stops waiting.
+      const result = new Map<string, Active>();
+      const pending = ids.map(async (id) => {
+        const active = await (existingOnly ? slots.get(id)?.opening : ensure(id));
+        if (!active) return;
+        const slot = slots.get(id);
+        if (
+          slot?.active === active &&
+          !slot.closing &&
+          (!installed || installed.get(id) === slot.installation)
+        )
+          result.set(id, active);
+      });
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          Promise.allSettled(pending),
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, 3000);
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+      return ids.flatMap((id) => result.get(id) ?? []);
+    },
+    async catalogue(input: PluginCatalogueScope, signal: AbortSignal) {
+      const slot = slots.get(input.serverId);
+      if (input.expectedStoreId !== storeId || !slot?.active || slot.pluginId !== input.pluginId)
+        throw unavailable();
+      const { adapter, identity, assertFresh } = slot.active;
+      const check = () => {
+        signal.throwIfAborted();
+        assertFresh();
+      };
+      check();
+      const result = await adapter.readPluginCatalogue(input.query, identity, signal, check);
+      check();
+      return result;
+    },
+    async close() {
+      closed = true;
+      await Promise.all([...slots].map(([id, slot]) => retire(id, slot)));
+    },
+  };
+}

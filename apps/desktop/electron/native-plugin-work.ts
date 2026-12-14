@@ -163,6 +163,7 @@ async function prepareWorker(
     throw error;
   }
   const prepared = Promise.withResolvers<Prepared>();
+  let preview: ReturnType<typeof Promise.withResolvers<Uint8Array | undefined>> | undefined;
   const exited = Promise.withResolvers<void>();
   let publication: ReturnType<typeof Promise.withResolvers<PublicationResult>> | undefined;
   let reportFiles: ReportFiles | undefined;
@@ -170,6 +171,7 @@ async function prepareWorker(
   let retirement: Promise<void> | undefined;
   let stopped = false;
   const fail = (error: unknown) => {
+    preview?.reject(error);
     prepared.reject(error);
     publication?.reject(error);
   };
@@ -183,6 +185,9 @@ async function prepareWorker(
     switch (reply.kind) {
       case 'error':
         fail(gate?.failure() ?? workerError(reply));
+        break;
+      case 'skillPreview':
+        preview?.resolve(reply.bytes);
         break;
       case 'prepared':
         prepared.resolve(reply);
@@ -217,6 +222,17 @@ async function prepareWorker(
     return {
       source: data.source,
       revision: ready.revision,
+      async previewSkill(name) {
+        if (preview || publication || retirement || stopped)
+          throw Error('plugin_skill_unavailable');
+        preview = Promise.withResolvers<Uint8Array | undefined>();
+        try {
+          worker.postMessage({ previewSkill: name });
+          return await preview.promise;
+        } finally {
+          preview = undefined;
+        }
+      },
       dispose,
       [pluginWork]: {
         inspection: ready.inspection,

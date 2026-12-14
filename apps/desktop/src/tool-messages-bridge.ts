@@ -194,6 +194,7 @@ export type NativeToolMessageFact = Pick<
   /** Original request presentation is still being verified; never publish a partial tool row. */
   inputPending?: boolean;
   /** Display-only proof from the original completed connection. */
+  mcpAppId?: string;
   mcpConnection?: { connected: true; name?: string };
   /** Name verified against original saved MCP metadata; display only. */
   label?: string;
@@ -374,6 +375,19 @@ export type NativeRunFact = Pick<
   >;
 
 /** Display facts only; no result body, request payload, or control capability. */
+export function mcpSnapshotLabel(
+  execution: Pick<Execution, 'kind' | 'definitionId' | 'mcpDisplay'>,
+) {
+  const display = execution.mcpDisplay;
+  if (
+    !display ||
+    execution.kind !== 'tool' ||
+    !/^mcp\.[A-Za-z0-9_-]{1,128}\.[a-f0-9]{32}$/.test(execution.definitionId)
+  )
+    return;
+  return { label: `MCP · ${display.server} · ${display.tool}`, mcpAppId: display.appId };
+}
+
 export type NativeToolExecution = Pick<
   Execution,
   | 'id'
@@ -389,8 +403,9 @@ export type NativeToolExecution = Pick<
   | 'cancelRequestedAt'
   | 'parentExecutionId'
 > & {
-  target?: string;
+  mcpDisplay?: Execution['mcpDisplay'];
   inputReady?: boolean;
+  target?: string;
   planReviewSkipped?: boolean;
   modelRetry?: Execution['modelRetry'];
   result?: Execution['result'];
@@ -519,6 +534,7 @@ export function nativeToolExecution(
     authorization,
     cancelRequestedAt,
     parentExecutionId,
+    ...(execution.mcpDisplay ? { mcpDisplay: execution.mcpDisplay } : {}),
     shellExitCode: nativeShellExitCode(execution),
     target: definitionId.startsWith('shell.')
       ? undefined

@@ -37,13 +37,16 @@
   max-inline-size: 46rem;
 }
 
-.kite-client .client-main-panel .plugin-entry .typeset-chat {
+:is(.kite-client .client-main-panel, .plugin-skill-dialog) .plugin-entry .typeset-chat {
   color: var(--foreground);
   font-size: 0.925rem;
   font-weight: 400;
   line-height: 1.8;
 }
-.kite-client .client-main-panel .plugin-entry .typeset-chat :is(h1, h2, h3) {
+:is(.kite-client .client-main-panel, .plugin-skill-dialog)
+  .plugin-entry
+  .typeset-chat
+  :is(h1, h2, h3) {
   margin: 1.4em 0 0.55em;
   padding: 0;
   border: 0;
@@ -51,24 +54,27 @@
   line-height: 1.38;
   text-wrap: balance;
 }
-.kite-client .client-main-panel .plugin-skill-row .typeset-chat h1 {
+.plugin-skill-dialog .typeset-chat h1 {
   font-size: 1.12rem;
 }
-.kite-client .client-main-panel .plugin-skill-row .typeset-chat h2 {
+.plugin-skill-dialog .typeset-chat h2 {
   font-size: 1rem;
 }
-.kite-client .client-main-panel .plugin-entry .typeset-chat > :first-child {
+:is(.kite-client .client-main-panel, .plugin-skill-dialog)
+  .plugin-entry
+  .typeset-chat
+  > :first-child {
   margin-block-start: 0;
 }
-.kite-client .client-main-panel .plugin-entry .typeset-chat :is(p, li) {
+:is(.kite-client .client-main-panel, .plugin-skill-dialog) .plugin-entry .typeset-chat :is(p, li) {
   font-size: inherit;
   font-weight: inherit;
   line-height: inherit;
 }
-.kite-client .client-main-panel .plugin-entry .typeset-chat li::marker {
+:is(.kite-client .client-main-panel, .plugin-skill-dialog) .plugin-entry .typeset-chat li::marker {
   color: var(--muted-foreground);
 }
-.kite-client .client-main-panel .plugin-entry .typeset-chat p {
+:is(.kite-client .client-main-panel, .plugin-skill-dialog) .plugin-entry .typeset-chat p {
   margin-block: 0.5em;
 }
 
@@ -87,4 +93,60 @@
   flex-basis: 100%;
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+.plugin-entry:has(> .skill-reading) {
+  padding-block: 1rem;
+  gap: 1rem;
+  overflow: hidden;
+}
+.plugin-entry:has(> .skill-reading) .plugin-entry-heading.plugin-cover {
+  min-block-size: 0;
+  padding: 1rem 1.25rem;
+  background: transparent;
+}
+.plugin-entry:has(> .skill-reading) .plugin-cover::before {
+  opacity: 0.4;
+}
+.plugin-entry:has(> .skill-reading) .plugin-entry-source {
+  padding-inline-end: 7rem;
+  min-height: 2rem;
+}
+.plugin-entry > .skill-reading {
+  flex: 1;
+  min-height: 0;
+  border-radius: 0.9rem;
+  background: color-mix(in srgb, var(--foreground) 4%, var(--page-background));
+}
+.skill-reading-viewport {
+  padding: 1.1rem 1.25rem;
+  overscroll-behavior: contain;
+}
+.skill-reading-viewport > div {
+  table-layout: fixed;
+  width: 100%;
+}
+.skill-reading .plugin-entry-summary {
+  margin: 0 0 1.25rem;
+}
+.skill-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+.skill-actions .skill-try {
+  margin-inline-start: auto;
+}
+.skill-actions:empty {
+  display: none;
+}
+.kite-client .skill-actions .skill-try {
+  background: var(--foreground);
+  color: var(--page-background);
+  border-radius: 999px;
+}
+.kite-client .skill-actions .provider-delete-link {
+  background: color-mix(in srgb, var(--destructive) 12%, transparent);
+  color: var(--destructive);
+  border-radius: 999px;
 }

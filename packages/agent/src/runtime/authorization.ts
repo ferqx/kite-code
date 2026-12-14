@@ -373,6 +373,19 @@ export async function performAuthorizationCheck(
     requireApproval: decision.check.requireApproval === true,
     checker: identity,
     operationKey: timing.operationKey,
+    ...(!usesBehavior &&
+    request.kind === 'tool' &&
+    /^mcp\.[A-Za-z0-9_-]{1,128}\.[a-f0-9]{32}$/.test(request.definitionId) &&
+    decision.snapshot &&
+    usesMarkdownAuthorizationInput(checkRequest)
+      ? {
+          mcpRefusalScope: await semanticDigest({
+            snapshot: decision.snapshot as unknown as Json,
+            controls: (decision.controlReads ?? []) as unknown as Json,
+            instructions: authorizationCheckInstructions,
+          }),
+        }
+      : {}),
     behavior: this.reviewBinding(timing.behavior),
     ...(usesBehavior ? { review: timing.review ?? null } : {}),
     ...(timing.parentProof ? { parentProof: timing.parentProof } : {}),
@@ -431,6 +444,16 @@ export async function performAuthorizationCheck(
     };
     task = (async () => {
       try {
+        // The compact task projection never reads the original model transcript.
+        // Keep the complete sealed input for verification, omit it only from this temporary copy.
+        const sealedInput = fact.input as Record<string, Json>;
+        const task = sealedInput.authorizationContext;
+        const compact =
+          task &&
+          typeof task === 'object' &&
+          !Array.isArray(task) &&
+          task.availability === 'available' &&
+          Array.isArray(task.conversation);
         const actual = await this.expandAuthorizationCheckRequest(
           {
             requestId: fact.execution.id,
@@ -443,7 +466,16 @@ export async function performAuthorizationCheck(
               },
               {
                 role: 'user',
-                content: canonicalJson(fact.input),
+                content: canonicalJson(
+                  compact
+                    ? {
+                        ...sealedInput,
+                        decisionContext: null,
+                        originCommandRequest: null,
+                        rootWorkRequest: null,
+                      }
+                    : fact.input,
+                ),
                 sourceIds: [command.id, fact.execution.id],
               },
             ],

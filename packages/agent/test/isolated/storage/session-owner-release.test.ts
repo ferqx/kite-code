@@ -195,7 +195,7 @@ for (const persistent of [false, true])
       reason: 'stop',
       usage: { inputTokens: 1, outputTokens: 1 },
     };
-    const model = createFixedModel([[finish]]);
+    const model = createFixedModel([[{ type: 'text_delta', text: 'Done.' }, finish]]);
     let disposals = 0;
     const runtime = createRuntime({
       store: f.store,

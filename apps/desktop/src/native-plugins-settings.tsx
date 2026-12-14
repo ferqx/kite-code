@@ -41,7 +41,7 @@ import {
   usePluginProgress,
 } from './native-plugin-catalogue';
 import { pluginSession } from './native-plugin-connections';
-import { PluginContents, usePluginContentsState } from './native-plugin-contents';
+import { PluginContents, PluginSkillRow, usePluginContentsState } from './native-plugin-contents';
 import { NativePluginMcpSettings, type PluginSession } from './native-plugin-mcp-settings';
 import { PluginExamples } from './native-plugin-reading';
 import { NativePluginRegistrationProgress } from './native-plugin-registration-progress';
@@ -119,7 +119,7 @@ export function NativePluginDirectory({
   const searchField = useRef<HTMLInputElement>(null);
   const catalogue = useMarketCatalogue(
     bridge,
-    { generation, storeId, workspaceId, pluginMcpSessionId },
+    { generation, storeId, workspaceId },
     page?.paused,
     page?.registrationRevision,
   );
@@ -310,6 +310,7 @@ export function NativePluginDirectory({
         )}
         <TabsContent value="skills" className="m-0">
           <NativeSkillsSettings
+            onTry={page?.onTryExample}
             settingsOpen={page?.settingsOpen}
             surface={page ? 'catalogue' : 'switches'}
             bridge={bridge}
@@ -1098,6 +1099,7 @@ function Marketplaces({
               )}
               <PluginContents
                 app={panel.app}
+                bundledVersion={catalogue.bundledVersions?.[panel.app.entryId]}
                 bridge={bridge}
                 scope={{ generation, storeId, workspaceId }}
                 information={{
@@ -1163,7 +1165,12 @@ function Marketplaces({
                     />
                   </label>
                 </details>
-                {inspection && <PluginDescription facts={inspection} preview />}
+                {inspection && (
+                  <PluginDescription
+                    facts={inspection}
+                    preview={{ bridge, generation, storeId, workspaceId }}
+                  />
+                )}
               </div>
               <footer className="right-sidebar-editor-footer">
                 <PluginRegistrationFeedback error={error} progress={registrationProgress} />
@@ -1335,7 +1342,11 @@ function Marketplaces({
                       ))}
                     </ul>
                   )}
-                  <PluginDescription facts={inspection} preview updatePreview />
+                  <PluginDescription
+                    facts={inspection}
+                    preview={{ bridge, generation, storeId, workspaceId }}
+                    updatePreview
+                  />
                   {inspection.marketplaceInstallable === false && (
                     <p>此版本没有 Kite 可用的 MCP 或技能。</p>
                   )}
@@ -1369,7 +1380,6 @@ function Marketplaces({
                   plugin={detail}
                   appName={app ? detail.manifest.name : undefined}
                   onConnectionChange={contents.onConnectionChange}
-                  needsSessionConnection={contents.needsSessionConnection}
                   accountCheck={contents.accountCheck}
                   onReturnToSession={onReturnToSession!}
                   takeSignIn={
@@ -1396,8 +1406,10 @@ function Marketplaces({
               {!previewingUpdate && !removalResult && (
                 <PluginContents
                   key={contents.key}
-                  onLiveChange={contents.onLiveChange}
                   onAccountChange={contents.onAccountChange}
+                  onComponentChange={onComponentChange}
+                  componentPending={componentPending}
+                  onTry={page?.onTryExample}
                   plugin={detail}
                   app={app}
                   bridge={bridge}
@@ -1495,11 +1507,16 @@ function mcpChangeLabel({ before, after }: NativePluginMcpChange) {
 
 function PluginDescription({
   facts,
-  preview = false,
+  preview,
   updatePreview = false,
 }: {
   facts: NativePluginInspection | NativeInstalledPlugin;
-  preview?: boolean;
+  preview?: {
+    bridge: NativeSettingsRequestPort;
+    generation: number;
+    storeId?: string;
+    workspaceId?: string;
+  };
   updatePreview?: boolean;
 }) {
   const unavailable = facts.mcp.filter(({ available }) => !available);
@@ -1539,16 +1556,29 @@ function PluginDescription({
           {facts.skills.length > 0 && (
             <div>
               <h3>技能</h3>
-              <ul>
-                {facts.skills.map((skill) => (
-                  <li key={skill.name}>
-                    <strong>{skill.name}</strong>
-                    {skill.description && (
-                      <p className="plugin-settings-detail-note">{skill.description}</p>
-                    )}
-                  </li>
+              {'inspectionId' in facts &&
+                facts.skills.map((skill) => (
+                  <PluginSkillRow
+                    key={`${facts.inspectionId}/${skill.name}`}
+                    name={skill.name}
+                    description={skill.description}
+                    source={facts.manifest.name}
+                    bridge={preview.bridge}
+                    request={
+                      preview.storeId
+                        ? {
+                            method: 'settings.plugins.skill.preview',
+                            generation: preview.generation,
+                            expectedStoreId: preview.storeId,
+                            workspaceId: preview.workspaceId,
+                            inspectionId: facts.inspectionId,
+                            revision: facts.revision,
+                            name: skill.name,
+                          }
+                        : undefined
+                    }
+                  />
                 ))}
-              </ul>
             </div>
           )}
           {services.length > 0 && (

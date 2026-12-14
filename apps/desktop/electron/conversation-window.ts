@@ -6,6 +6,7 @@ import {
 } from '@kite-ai/client';
 import { recentConversationWindowRows } from '../src/native-bridge';
 import {
+  mcpSnapshotLabel,
   type NativeToolMessageFact,
   nativeRunFact,
   nativeToolExecution,
@@ -69,6 +70,7 @@ export function nativeConversationWindow(window: ConversationWindow) {
         definitionVersion: execution.definitionVersion,
         status: execution.status,
         resultRevision: execution.resultRevision,
+        ...mcpSnapshotLabel(execution),
         deferredReceipt: true,
       });
     }

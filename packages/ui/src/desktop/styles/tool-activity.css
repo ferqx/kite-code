@@ -1460,3 +1460,11 @@
     opacity: 0;
   }
 }
+
+.kite-client .tool-mcp-result.shell-output {
+  min-width: 0;
+  margin-inline-end: 8px;
+}
+.kite-client .tool-mcp-result pre {
+  padding-block: 8px;
+}

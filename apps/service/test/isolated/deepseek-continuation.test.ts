@@ -133,7 +133,6 @@ test('DeepSeek Chat reasoning is readable in its original output and continues a
       modelId,
       models: new Map([[modelId, binding]]),
       preset: {},
-      limitCheckOutput: true,
       supportsCheckReasoning: false,
     });
     const web = createWebFetchExtension({

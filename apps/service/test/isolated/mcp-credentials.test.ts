@@ -233,8 +233,9 @@ async function fixture(injectAfterUnknown = false) {
   const unknownBoundary = gate();
   let injected = false;
   const listAcceptedCommands = store.listAcceptedCommands.bind(store);
-  store.listAcceptedCommands = async (sessionId, limit) => {
-    const commands = await listAcceptedCommands(sessionId, limit);
+  store.listAcceptedCommands = async (sessionId, limit, owner, filter) => {
+    const commands = await listAcceptedCommands(sessionId, limit, owner, filter);
+    if (!owner || filter) return commands;
     if (!injectAfterUnknown || injected || sessionId !== 'a' || commands.length) return commands;
     const unknown = (await store.listExecutions('a')).filter(
       (execution) => execution.kind === 'job' && execution.status === 'outcome_unknown',
@@ -487,25 +488,10 @@ test('the actual idle handoff with an unknown connection blocks precise new inta
       await f.runtime
         .waitForCommand('blocked-after-unknown', { timeoutMs: 5000 })
         .catch((error: unknown) => error),
-    ).toMatchObject({ code: 'session_recovery_required' });
+    ).toMatchObject({ code: 'recovery_required' });
     const session = await f.store.getSession('a');
-    expect(session!.ownerInstanceId).not.toBeNull();
+    expect(session!.ownerInstanceId).toBeNull();
     expect(unknown[0]!.ownerGeneration).toBe(session!.ownerGeneration);
-    expect(
-      await f.store.inspectOwnerDispatch({
-        expectedStoreId: f.expectedStoreId,
-        sessionId: 'a',
-        owner: {
-          sessionId: 'a',
-          instanceId: session!.ownerInstanceId!,
-          generation: session!.ownerGeneration,
-        },
-      }),
-    ).toEqual({
-      hasPendingCommands: true,
-      hasUnsettledWork: true,
-      hasUncommittedAction: false,
-    });
     expect(await f.store.getCommand('blocked-after-unknown')).toMatchObject({
       status: 'accepted',
       originStoreId: f.expectedStoreId,

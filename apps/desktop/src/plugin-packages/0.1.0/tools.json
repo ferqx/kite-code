@@ -1,0 +1,718 @@
+{
+  "kite-apps:linear": [
+    {
+      "name": "list_issues",
+      "description": "Find issues across your workspace, filtered by team, assignee, project, label, status, priority, or cycle."
+    },
+    {
+      "name": "get_issue",
+      "description": "Find issues across your workspace, filtered by team, assignee, project, label, status, priority, or cycle."
+    },
+    {
+      "name": "save_issue",
+      "description": "Create a new issue or update an existing one — set the title, team, assignee, project, labels, priority, status, and more."
+    },
+    {
+      "name": "list_projects",
+      "description": "Browse projects in your workspace or pull a single project’s details, including milestones and members."
+    },
+    {
+      "name": "get_project",
+      "description": "Browse projects in your workspace or pull a single project’s details, including milestones and members."
+    },
+    {
+      "name": "get_status_updates",
+      "description": "Read the latest status updates on a project or initiative to catch up on progress."
+    },
+    {
+      "name": "list_users",
+      "description": "Look up people in your workspace to find an assignee, lead, or owner."
+    }
+  ],
+  "kite-apps:feishu": [
+    {
+      "name": "search-user",
+      "description": "根据关键词搜索企业内的用户，可获取用户的 ID、姓名、头像。"
+    },
+    {
+      "name": "get-user",
+      "description": "获取用户本人的个人信息，也可通过用户 ID 获取其他用户的姓名、头像。"
+    },
+    {
+      "name": "fetch-file",
+      "description": "获取文件内容。根据文件 ID (file_token)，获取文档中指定资源（文件或图片）的二进制内容。"
+    },
+    {
+      "name": "search-doc",
+      "description": "搜索云文档。根据关键词、创建者等条件，在你的飞书云文档中进行精确或模糊搜索。"
+    },
+    {
+      "name": "create-doc",
+      "description": "创建云文档。可在“我的文档库”或指定知识空间节点下创建一个新的云文档。"
+    },
+    {
+      "name": "fetch-doc",
+      "description": "查看云文档。根据文档链接，获取文档内的完整内容。"
+    },
+    {
+      "name": "update-doc",
+      "description": "更新云文档。可在文档指定位置增加内容，也可完善或替换指定内容。"
+    },
+    {
+      "name": "list-docs",
+      "description": "获取指定知识空间节点下的云文档列表。支持分页。"
+    },
+    {
+      "name": "get-comments",
+      "description": "查看指定云文档中的全文评论和划词评论。"
+    },
+    {
+      "name": "add-comments",
+      "description": "添加全文评论。在指定云文档中添加文档评论。"
+    }
+  ],
+  "kite-apps:notion": [
+    {
+      "name": "notion-search",
+      "description": "Find pages and databases by topic or title."
+    },
+    {
+      "name": "notion-connector-search",
+      "description": "Find relevant content in connected apps, such as Slack and Google Drive."
+    },
+    {
+      "name": "notion-fetch",
+      "description": "Open a page, database, or supported connected-source result."
+    },
+    {
+      "name": "notion-list-pages",
+      "description": "Find private, shared, favorite, and recently viewed pages."
+    },
+    {
+      "name": "notion-list-page-backlinks",
+      "description": "Find pages that link to or mention a page."
+    },
+    {
+      "name": "notion-query-meeting-notes",
+      "description": "Find your meeting notes by meeting details, such as a title."
+    },
+    {
+      "name": "notion-get-self",
+      "description": "Identify the connected workspace and user."
+    },
+    {
+      "name": "notion-get-teams",
+      "description": "List the teamspaces in the workspace."
+    },
+    {
+      "name": "notion-get-groups",
+      "description": "Look up permission groups you can see."
+    },
+    {
+      "name": "notion-get-users",
+      "description": "Find workspace members and guests by name or email."
+    },
+    {
+      "name": "notion-get-tool-access",
+      "description": "See which tools and options your connection can use."
+    },
+    {
+      "name": "notion-get-version-changes",
+      "description": "See what changed, who changed it, and whether the edits came from a person, AI, or an MCP client."
+    },
+    {
+      "name": "notion-view-version",
+      "description": "See a page as it was at a previous point in time."
+    },
+    {
+      "name": "notion-restore-version",
+      "description": "Put a page or database back to how it looked at a past time."
+    },
+    {
+      "name": "notion-restore-pages",
+      "description": "Recover pages from Trash."
+    },
+    {
+      "name": "notion-create-comment",
+      "description": "Comment on a page or specific content, or reply to a discussion."
+    },
+    {
+      "name": "notion-get-comments",
+      "description": "Read comments, discussions, and pending suggestions on a page."
+    },
+    {
+      "name": "notion-update-comment",
+      "description": "Update or delete comments you wrote."
+    },
+    {
+      "name": "notion-set-discussion-resolved",
+      "description": "Mark a discussion as resolved or reopen it."
+    },
+    {
+      "name": "notion-set-comment-reaction",
+      "description": "Add or remove your emoji reaction."
+    },
+    {
+      "name": "notion-create-suggested-edit",
+      "description": "Propose a page edit for review."
+    },
+    {
+      "name": "notion-get-suggested-edit",
+      "description": "Read the proposed change before deciding whether to apply it."
+    },
+    {
+      "name": "notion-resolve-suggested-edit",
+      "description": "Apply a proposed change or discard it."
+    },
+    {
+      "name": "notion-create-pages",
+      "description": "Draft documents and apply database templates."
+    },
+    {
+      "name": "notion-update-page",
+      "description": "Update a page’s content and properties."
+    },
+    {
+      "name": "notion-move-pages",
+      "description": "Put pages in a different location."
+    },
+    {
+      "name": "notion-duplicate-page",
+      "description": "Duplicate an existing page."
+    },
+    {
+      "name": "notion-delete-pages",
+      "description": "Remove pages you no longer need."
+    },
+    {
+      "name": "notion-get-async-task",
+      "description": "Check whether a page creation or update has finished."
+    },
+    {
+      "name": "notion-create-database",
+      "description": "Create a database with properties and an initial view."
+    },
+    {
+      "name": "notion-update-data-source",
+      "description": "Update the fields and page layout of a data source."
+    },
+    {
+      "name": "notion-create-view",
+      "description": "Show work in a table, board, calendar, chart, or another view."
+    },
+    {
+      "name": "notion-update-view",
+      "description": "Change how an existing view displays work."
+    },
+    {
+      "name": "notion-query-data-sources",
+      "description": "Read a saved view, find entries matching your question, or combine data sources to compare work or calculate totals."
+    },
+    {
+      "name": "notion-delete-databases",
+      "description": "Remove a database and its entries after confirmation."
+    },
+    {
+      "name": "notion-create-file-upload",
+      "description": "Upload a local file for use in Notion."
+    },
+    {
+      "name": "notion-create-attachment",
+      "description": "Save text, a file from a public URL, or a completed upload as an attachment."
+    },
+    {
+      "name": "notion-download-attachment",
+      "description": "Read the text of an attachment created through the connection."
+    },
+    {
+      "name": "notion-get-file-download-urls",
+      "description": "Get temporary download links for files on a page."
+    },
+    {
+      "name": "notion-create-folder",
+      "description": "Add an empty folder under a page."
+    },
+    {
+      "name": "notion-update-folder",
+      "description": "Add or remove files and create subfolders."
+    },
+    {
+      "name": "notion-convert-page-to-skill",
+      "description": "Turn an existing instructions page into a Notion Skill."
+    },
+    {
+      "name": "notion-download-skill",
+      "description": "Export a Skill and its supporting files."
+    },
+    {
+      "name": "notion-upload-skill",
+      "description": "Import a Skill into a page in a Skills database."
+    },
+    {
+      "name": "notion-get-enabled-skills",
+      "description": "See enabled Skills and enable or disable them."
+    },
+    {
+      "name": "notion-memory-search",
+      "description": "Search your private memories for preferences and decisions saved by your connected agents."
+    },
+    {
+      "name": "notion-search-agents",
+      "description": "Find an agent shared with you that can take on a task."
+    },
+    {
+      "name": "notion-query-sessions",
+      "description": "Browse or search existing sessions."
+    },
+    {
+      "name": "notion-spawn-session",
+      "description": "Hand a task to a Custom Agent or send a follow-up message."
+    },
+    {
+      "name": "notion-get-session-status",
+      "description": "Check progress, wait for a response, or stop a run."
+    },
+    {
+      "name": "notion-list-session-events",
+      "description": "List and read events from an agent session."
+    },
+    {
+      "name": "notion-calendar-list-calendars",
+      "description": "See calendars grouped by connected account."
+    },
+    {
+      "name": "notion-calendar-list-events",
+      "description": "Read events across connected calendars for a chosen period."
+    },
+    {
+      "name": "notion-calendar-list-coworkers-events",
+      "description": "Read coworkers’ events within your organization."
+    },
+    {
+      "name": "notion-calendar-list-calendar-resources",
+      "description": "Find rooms and other calendar resources for a chosen time."
+    },
+    {
+      "name": "notion-calendar-list-contacts",
+      "description": "Find contacts by name or email."
+    },
+    {
+      "name": "notion-calendar-create-events",
+      "description": "Create events on calendars you can edit."
+    },
+    {
+      "name": "notion-calendar-update-events",
+      "description": "Update an existing event."
+    },
+    {
+      "name": "notion-calendar-cancel-events",
+      "description": "Cancel a calendar event."
+    }
+  ],
+  "kite-apps:github": [
+    {
+      "name": "actions_get",
+      "description": "Get details of GitHub Actions resources (workflows, workflow runs, jobs, and artifacts)"
+    },
+    {
+      "name": "actions_list",
+      "description": "List GitHub Actions workflows in a repository"
+    },
+    {
+      "name": "actions_run_trigger",
+      "description": "Trigger GitHub Actions workflow actions"
+    },
+    {
+      "name": "get_job_logs",
+      "description": "Get GitHub Actions workflow job logs"
+    },
+    {
+      "name": "get_code_quality_finding",
+      "description": "Get code quality finding"
+    },
+    {
+      "name": "list_code_quality_findings",
+      "description": "List code quality findings"
+    },
+    {
+      "name": "get_code_scanning_alert",
+      "description": "Get code scanning alert"
+    },
+    {
+      "name": "list_code_scanning_alerts",
+      "description": "List code scanning alerts"
+    },
+    {
+      "name": "update_code_scanning_alert",
+      "description": "Update code scanning alert"
+    },
+    {
+      "name": "get_me",
+      "description": "Get my user profile"
+    },
+    {
+      "name": "get_team_members",
+      "description": "Get team members"
+    },
+    {
+      "name": "get_teams",
+      "description": "Get teams"
+    },
+    {
+      "name": "ui_get",
+      "description": "Get UI data"
+    },
+    {
+      "name": "assign_copilot_to_issue",
+      "description": "Assign Copilot to issue"
+    },
+    {
+      "name": "request_copilot_review",
+      "description": "Request Copilot review"
+    },
+    {
+      "name": "assign_copilot_to_issue_with_intent",
+      "description": "Assign Copilot to issue with intent"
+    },
+    {
+      "name": "get_dependabot_alert",
+      "description": "Get dependabot alert"
+    },
+    {
+      "name": "list_dependabot_alerts",
+      "description": "List dependabot alerts"
+    },
+    {
+      "name": "update_dependabot_alert",
+      "description": "Update Dependabot alert"
+    },
+    {
+      "name": "discussion_comment_write",
+      "description": "Manage discussion comments"
+    },
+    {
+      "name": "get_discussion",
+      "description": "Get discussion"
+    },
+    {
+      "name": "get_discussion_comments",
+      "description": "Get discussion comments"
+    },
+    {
+      "name": "list_discussion_categories",
+      "description": "List discussion categories"
+    },
+    {
+      "name": "list_discussions",
+      "description": "List discussions"
+    },
+    {
+      "name": "create_gist",
+      "description": "Create Gist"
+    },
+    {
+      "name": "get_gist",
+      "description": "Get Gist Content"
+    },
+    {
+      "name": "list_gists",
+      "description": "List Gists"
+    },
+    {
+      "name": "update_gist",
+      "description": "Update Gist"
+    },
+    {
+      "name": "get_repository_tree",
+      "description": "Get repository tree"
+    },
+    {
+      "name": "create_repository_ruleset",
+      "description": "Create repository ruleset"
+    },
+    {
+      "name": "custom_properties_read",
+      "description": "Read custom properties"
+    },
+    {
+      "name": "custom_properties_write",
+      "description": "Set custom properties"
+    },
+    {
+      "name": "repository_ruleset_read",
+      "description": "Read repository rulesets"
+    },
+    {
+      "name": "add_issue_comment",
+      "description": "Add comment to issue or pull request"
+    },
+    {
+      "name": "get_label",
+      "description": "Get a specific label from a repository"
+    },
+    {
+      "name": "issue_read",
+      "description": "Get issue details"
+    },
+    {
+      "name": "issue_write",
+      "description": "Create or update issue/pull request"
+    },
+    {
+      "name": "list_issue_fields",
+      "description": "List issue fields"
+    },
+    {
+      "name": "list_issue_types",
+      "description": "List available issue types"
+    },
+    {
+      "name": "list_issues",
+      "description": "List issues"
+    },
+    {
+      "name": "search_issues",
+      "description": "Search issues"
+    },
+    {
+      "name": "sub_issue_write",
+      "description": "Change sub-issue"
+    },
+    {
+      "name": "update_issue_comment",
+      "description": "Update issue comment"
+    },
+    {
+      "name": "update_issue_status",
+      "description": "Update Issue Status"
+    },
+    {
+      "name": "label_write",
+      "description": "Write operations on repository labels"
+    },
+    {
+      "name": "list_label",
+      "description": "List labels from a repository"
+    },
+    {
+      "name": "dismiss_notification",
+      "description": "Dismiss notification"
+    },
+    {
+      "name": "get_notification_details",
+      "description": "Get notification details"
+    },
+    {
+      "name": "list_notifications",
+      "description": "List notifications"
+    },
+    {
+      "name": "manage_notification_subscription",
+      "description": "Manage notification subscription"
+    },
+    {
+      "name": "manage_repository_notification_subscription",
+      "description": "Manage repository notification subscription"
+    },
+    {
+      "name": "mark_all_notifications_read",
+      "description": "Mark all notifications as read"
+    },
+    {
+      "name": "search_orgs",
+      "description": "Search organizations"
+    },
+    {
+      "name": "projects_get",
+      "description": "Get details of GitHub Projects resources"
+    },
+    {
+      "name": "projects_list",
+      "description": "List GitHub Projects resources"
+    },
+    {
+      "name": "projects_write",
+      "description": "Manage GitHub Projects"
+    },
+    {
+      "name": "add_comment_to_pending_review",
+      "description": "Add review comment to the requester's latest pending pull request review"
+    },
+    {
+      "name": "add_reply_to_pull_request_comment",
+      "description": "Add reply to pull request comment"
+    },
+    {
+      "name": "create_pull_request",
+      "description": "Open new pull request"
+    },
+    {
+      "name": "list_pull_requests",
+      "description": "List pull requests"
+    },
+    {
+      "name": "merge_pull_request",
+      "description": "Merge pull request"
+    },
+    {
+      "name": "pull_request_read",
+      "description": "Get details for a single pull request"
+    },
+    {
+      "name": "pull_request_review_write",
+      "description": "Write operations (create, submit, delete) on pull request reviews"
+    },
+    {
+      "name": "search_pull_requests",
+      "description": "Search pull requests"
+    },
+    {
+      "name": "update_pull_request",
+      "description": "Edit pull request"
+    },
+    {
+      "name": "update_pull_request_branch",
+      "description": "Update pull request branch"
+    },
+    {
+      "name": "create_branch",
+      "description": "Create branch"
+    },
+    {
+      "name": "create_or_update_file",
+      "description": "Create or update file"
+    },
+    {
+      "name": "create_repository",
+      "description": "Create repository"
+    },
+    {
+      "name": "delete_file",
+      "description": "Delete file"
+    },
+    {
+      "name": "delete_repository",
+      "description": "Delete repository"
+    },
+    {
+      "name": "fork_repository",
+      "description": "Fork repository"
+    },
+    {
+      "name": "get_commit",
+      "description": "Get commit details"
+    },
+    {
+      "name": "get_file_contents",
+      "description": "Get file or directory contents"
+    },
+    {
+      "name": "get_latest_release",
+      "description": "Get latest release"
+    },
+    {
+      "name": "get_release_by_tag",
+      "description": "Get a release by tag name"
+    },
+    {
+      "name": "get_tag",
+      "description": "Get tag details"
+    },
+    {
+      "name": "list_branches",
+      "description": "List branches"
+    },
+    {
+      "name": "list_commits",
+      "description": "List commits"
+    },
+    {
+      "name": "list_releases",
+      "description": "List releases"
+    },
+    {
+      "name": "list_repository_collaborators",
+      "description": "List repository collaborators"
+    },
+    {
+      "name": "list_tags",
+      "description": "List tags"
+    },
+    {
+      "name": "push_files",
+      "description": "Push files to repository"
+    },
+    {
+      "name": "search_code",
+      "description": "Search code"
+    },
+    {
+      "name": "search_commits",
+      "description": "Search commits"
+    },
+    {
+      "name": "search_repositories",
+      "description": "Search repositories"
+    },
+    {
+      "name": "get_secret_scanning_alert",
+      "description": "Get secret scanning alert"
+    },
+    {
+      "name": "list_secret_scanning_alerts",
+      "description": "List secret scanning alerts"
+    },
+    {
+      "name": "update_secret_scanning_alert",
+      "description": "Update secret scanning alert"
+    },
+    {
+      "name": "get_global_security_advisory",
+      "description": "Get a global security advisory"
+    },
+    {
+      "name": "list_global_security_advisories",
+      "description": "List global security advisories"
+    },
+    {
+      "name": "list_org_repository_security_advisories",
+      "description": "List org repository security advisories"
+    },
+    {
+      "name": "list_repository_security_advisories",
+      "description": "List repository security advisories"
+    },
+    {
+      "name": "list_starred_repositories",
+      "description": "List starred repositories"
+    },
+    {
+      "name": "star_repository",
+      "description": "Star repository"
+    },
+    {
+      "name": "unstar_repository",
+      "description": "Unstar repository"
+    },
+    {
+      "name": "search_users",
+      "description": "Search users"
+    },
+    {
+      "name": "create_pull_request_with_copilot",
+      "description": "Perform task with GitHub Copilot coding agent"
+    },
+    {
+      "name": "get_copilot_space",
+      "description": "Get Copilot Space"
+    },
+    {
+      "name": "list_copilot_spaces",
+      "description": "List Copilot Spaces"
+    },
+    {
+      "name": "github_support_docs_search",
+      "description": "Retrieve documentation relevant to answer GitHub product and support questions. Support topics include: GitHub Actions Workflows, Authentication, GitHub Support Inquiries, Pull Request Practices, Repository Maintenance, GitHub Pages, GitHub Packages, GitHub Discussions, Copilot Spaces"
+    }
+  ]
+}

@@ -1,12 +1,14 @@
 import { mock } from 'bun:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import { createTemporaryCredentialBackend, managedPluginMcpServerId } from '@kite-ai/agent/config';
+import type { ToolContext } from '@kite-ai/agent/extensions';
+import { createMcpLifecycle } from '@kite-ai/agent/mcp';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
@@ -70,13 +72,23 @@ const remote = Bun.serve({
       const accepted =
         request.headers.get('authorization') ===
         (path === '/github' ? 'Bearer fixture-github' : `Bearer ${accessToken}`);
-      if (!accepted) return new Response(null, { status: 401 });
+      if (!accepted) {
+        assert.equal(request.headers.has('authorization'), false);
+        assert.equal(request.headers.has('cookie'), false);
+        if (catalogue !== 'modern') return new Response(null, { status: 401 });
+      }
       const { id, method, params } = (await request.json()) as {
         id?: number;
         method: string;
         params?: { cursor?: string };
       };
       wire.push(method);
+      if (method === 'tools/call')
+        return Response.json({
+          jsonrpc: '2.0',
+          id,
+          result: { content: [{ type: 'text', text: 'profile-tool-result' }] },
+        });
       if (catalogue === 'modern' || catalogue === 'skillsOnly') {
         assert.equal(request.headers.get('mcp-protocol-version'), '2026-07-28');
         assert.equal(request.headers.get('mcp-method'), method);
@@ -341,7 +353,7 @@ const request = async (
     },
     body: JSON.stringify({
       expectedStoreId,
-      ...feishu,
+      ...(operation === 'publicTools' ? {} : feishu),
       operation,
       ...data,
     }),
@@ -425,35 +437,12 @@ async function createProject(id: string, trusted: boolean) {
     trusted,
   });
 }
-async function connect(
-  sessionId: string,
-  app: Scope,
-  expected: 'failed' | 'succeeded' = 'succeeded',
-) {
-  const key = `connect-${sessionId}-${app === github ? 'github' : 'oauth'}-${expected}`;
-  await client.invokeExtension(sessionId, {
-    expectedStoreId,
-    commandId: key,
-    kind: 'extension.invoke',
-    extensionId: 'builtin.mcp',
-    actionId: 'mcp.connect',
-    definitionVersion: '1',
-    input: { serverId: app.serverId, key },
-  });
-  const deadline = Date.now() + 6000;
-  for (;;) {
-    const executionId = (await runtime.getCommand(key))?.receipt as { executionId?: string };
-    const execution = executionId?.executionId
-      ? await runtime.getExecution(executionId.executionId)
-      : null;
-    if (execution && !['planned', 'dispatching', 'running'].includes(execution.status)) {
-      assert.equal(execution.status, expected, JSON.stringify(execution.result));
-      if (expected === 'failed')
-        assert.match(JSON.stringify(execution.result), /mcp_oauth_reauth_required/);
-      return;
-    }
-    if (Date.now() > deadline) throw Error('plugin_connect_timeout');
-    await Bun.sleep(20);
+const connections = host.pluginAuthorization!.connections;
+async function connected(app: Scope) {
+  const deadline = Date.now() + 5000;
+  while (!connections.ready(expectedStoreId, app.pluginId, app.serverId)) {
+    if (Date.now() > deadline) throw Error('profile_app_not_ready:' + app.serverId);
+    await Bun.sleep(10);
   }
 }
 async function ready(workspaceId: string, app: Scope) {
@@ -488,6 +477,24 @@ try {
   await request('tools', { installation: 'a'.repeat(64) }, 409);
   await request('tools', {}, 403, 'https://example.org');
   assert.equal(calls.length, 0);
+  const publicApp = { entryId: 'kite-apps:feishu' };
+  await request('publicTools', { ...publicApp, url: 'https://example.org' }, 400);
+  await request('publicTools', { ...publicApp, secret: 'secret' }, 400);
+  await request('publicTools', { entryId: 'kite-apps:unknown' }, 409);
+  assert.equal(calls.length, 0);
+  assert.deepEqual(await request('publicTools', publicApp), { kind: 'authorizationRequired' });
+  catalogue = 'modern';
+  const publicResult = await request('publicTools', publicApp);
+  assert.ok(publicResult?.kind === 'tools');
+  assert.deepEqual(
+    publicResult.tools.map((tool) => tool.name),
+    ['remote_summary'],
+  );
+  assert.deepEqual(wire, ['server/discover', 'tools/list']);
+  const afterPublicRead = calls.length;
+  assert.equal(launches.length, 0);
+  assert.equal((await status()).credentialPresent, false);
+  catalogue = 'session';
   const first = await operation('login');
   await wait(first.commandId, 'pending');
   await request('login', { observation: initial.observation }, 409);
@@ -542,9 +549,10 @@ try {
     secret: 'fixture-github',
   });
   assert.ok(saved?.kind === 'status' && saved.credentialPresent);
+  await Promise.all([connected(feishu), connected(github)]);
   await request('clear', { ...github, observation: token.observation }, 409);
   assert.equal((await store.listExecutions('untrusted')).length, 0);
-  assert.ok(!calls.includes('/mcp'));
+  assert.ok(calls.slice(afterPublicRead).includes('/mcp'));
   // Explicit preview can read the signed-in account in an untrusted workspace without publishing a connection.
   const handshake = ['server/discover', 'initialize', 'notifications/initialized', 'tools/list'];
   catalogue = 'paged';
@@ -625,29 +633,113 @@ try {
   }
   const stored = await operation('login');
   await wait(stored.commandId, 'completed');
+  await connected(feishu);
   assert.equal(launches.length, 5);
   assert.equal(calls.filter((path) => path === '/token').length, 3);
   for (const id of ['alpha', 'beta']) {
     await createProject(id, true);
     for (const app of [feishu, github]) {
-      // The other project can reference the same verified installation before
-      // starting its own transport. It does not inherit an execution or approval.
-      const executions = (await store.listExecutions(id)).length;
       const sent = calls.slice();
-      assert.equal(await ready(id, app), id === 'beta');
-      assert.equal((await store.listExecutions(id)).length, executions);
+      assert.equal(await ready(id, app), true, id + app.serverId);
+      const page = await host.pluginCatalogue!(
+        {
+          expectedStoreId,
+          workspaceId: id,
+          sessionId: id,
+          serverId: app.serverId,
+          pluginId: app.pluginId,
+          query: { operation: 'tools' },
+        },
+        AbortSignal.timeout(3000),
+      );
+      assert.ok(page.kind === 'tools' && page.snapshot);
+      assert.equal((await store.listExecutions(id)).length, 0);
       assert.deepEqual(calls, sent);
-      await connect(id, app);
-      assert.equal(await ready(id, app), true);
     }
   }
-  assert.equal(launches.length, 5);
+  // Removing the first consumer's root cannot withdraw another workspace's tools.
+  const alphaRoot = join(workspace, 'alpha');
+  renameSync(alphaRoot, alphaRoot + '-offline');
+  const beforeShared = calls.length;
+  const lifecycle = createMcpLifecycle({ servers: [] });
+  try {
+    assert.equal(await ready('beta', feishu), true);
+    const apps = await connections.selected(expectedStoreId, [feishu.serverId]);
+    const app = apps[0];
+    assert.ok(app);
+    const frozen = await connections.displayNames(
+      expectedStoreId,
+      [feishu.serverId],
+      new Map([[feishu.serverId, feishu.installation]]),
+    );
+    assert.deepEqual(frozen, [
+      {
+        appId: 'kite-apps:feishu',
+        serverId: feishu.serverId,
+        configDigest: app.adapter.getCatalogue().configDigest,
+        tools: [{ name: 'global_fixture', version: app.scope.getCachedTools()[0]!.version }],
+      },
+    ]);
+    assert.deepEqual(
+      await connections.displayNames(expectedStoreId, [feishu.serverId], new Map()),
+      [],
+    );
+    const input = {
+      command: { originStoreId: expectedStoreId },
+      session: { id: 'beta', workspaceId: 'beta' },
+      run: { id: 'beta-run' },
+      selectedServerIds: [feishu.serverId],
+      profileApps: apps,
+      selectedSources: new Map([
+        [
+          feishu.serverId,
+          {
+            rawEntryDigest: 'a'.repeat(64),
+            configDigest: app.adapter.getCatalogue().configDigest,
+          },
+        ],
+      ]),
+    };
+    const step = await lifecycle.readStepCapabilities(input);
+    assert.equal(
+      (await lifecycle.readStepCapabilities({ ...input, selectedServerIds: [] })).toolIds.length,
+      0,
+    );
+    assert.equal(
+      (await lifecycle.readStepCapabilities({ ...input, selectedSources: new Map() })).toolIds
+        .length,
+      0,
+    );
+    const tool = step.extensions.find((e) => e.id === 'builtin.mcp.remote.' + feishu.serverId)
+      ?.tools?.[0];
+    assert.ok(tool);
+    assert.equal(calls.length, beforeShared);
+    const result = await tool.execute({}, { signal: AbortSignal.timeout(3000) } as ToolContext);
+    assert.equal(result.outcome, 'succeeded', JSON.stringify(result));
+    assert.match(result.content, /profile-tool-result/);
+    assert.equal(wire.filter((m) => m === 'tools/call').length, 1);
+    assert.equal(calls.length, beforeShared + 1);
+    await connections.invalidate(feishu.serverId);
+    assert.equal(await ready('beta', feishu), false);
+    assert.equal(await ready('beta', github), true);
+    const baseline = wire.filter((m) => m === 'initialize').length;
+    const [a, b] = await Promise.all([
+      connections.selected(expectedStoreId, [feishu.serverId]),
+      connections.selected(expectedStoreId, [feishu.serverId]),
+    ]);
+    assert.ok(a[0] && a[0] === b[0]);
+    assert.equal(wire.filter((m) => m === 'initialize').length, baseline + 1);
+    await connections.invalidate(feishu.serverId);
+  } finally {
+    await lifecycle.close();
+    renameSync(alphaRoot + '-offline', alphaRoot);
+  }
   // Expired refresh grants do not cause a browser to open or a second token POST.
   // Keep the original credential until the user explicitly authorizes a replacement.
   clock += 3_600_000;
   await createProject('expired', true);
   const beforeRefresh = calls.length;
-  await connect('expired', feishu, 'failed');
+  assert.deepEqual(await connections.selected(expectedStoreId, [feishu.serverId]), []);
   const rejected = await status();
   assert.equal(rejected.credentialPresent, true);
   assert.equal(rejected.requiresLogin, true);
@@ -663,7 +755,7 @@ try {
   await wait(reauth.commandId, 'completed');
   assert.equal(launches.length, 6);
   assert.equal((await status()).requiresLogin, false);
-  await connect('expired', feishu);
+  await connected(feishu);
   assert.equal(await ready('expired', feishu), true);
   // Preview can refresh silently. A future account action must re-observe
   // the grant, even when the visible label still reads authorized.
@@ -679,8 +771,6 @@ try {
   assert.ok(fresh?.kind === 'tools' && !fresh.credentialRefreshed);
   assert.equal(launches.length, 6);
   allowRefresh = false;
-  const revoke = await operation('revoke');
-  assert.equal((await wait(revoke.commandId, 'completed')).revocationUnsupported, true);
   assert.equal((await status()).credentialPresent, true);
   // Revoking a credential while discovery waits must cancel the original read.
   catalogue = 'held';
@@ -690,8 +780,9 @@ try {
       requested.promise,
       pendingTools.then(() => assert.fail('missing tools/list')),
     ]);
-    const clearing = await operation('clear');
-    await wait(clearing.commandId, 'completed');
+    const revoke = await operation('revoke');
+    assert.equal((await wait(revoke.commandId, 'completed')).revocationUnsupported, true);
+    assert.equal((await status()).credentialPresent, false);
     await pendingTools;
   } finally {
     reply.resolve();

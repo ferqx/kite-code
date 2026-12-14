@@ -208,7 +208,7 @@ async function fixture() {
         connect && step === 0
           ? {
               name: 'connect_mcp_server',
-              arguments: JSON.stringify({ server_id: 'local', key: marker }),
+              arguments: JSON.stringify({ server_id: 'local' }),
             }
           : step === (connect ? 1 : 0) && remote
             ? { name: remote.function.name, arguments: '{}' }

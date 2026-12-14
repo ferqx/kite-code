@@ -1,4 +1,10 @@
-import { Button, ButtonSpinner, NativeButton, PluginIdentity } from '@kite-ai/ui/desktop';
+import {
+  Button,
+  ButtonSpinner,
+  NativeButton,
+  PluginIdentity,
+  ScrollArea,
+} from '@kite-ai/ui/desktop';
 import type { ReactNode, Ref } from 'react';
 import {
   appHasAccount,
@@ -66,6 +72,7 @@ export function CatalogueDetail({
   extra,
   children,
   viewport,
+  footer,
 }: {
   id: string;
   title: string;
@@ -77,6 +84,7 @@ export function CatalogueDetail({
   description?: ReactNode;
   extra?: ReactNode;
   children: ReactNode;
+  footer?: ReactNode;
   viewport?: Ref<HTMLElement>;
 }) {
   // A full manifest paragraph belongs in the reading column, not on the illustration.
@@ -104,8 +112,24 @@ export function CatalogueDetail({
         </div>
         {extra && <div className="plugin-entry-actions">{extra}</div>}
       </header>
-      {separate && summary}
-      {children}
+      {cover === 'skill' ? (
+        <>
+          <ScrollArea
+            className="skill-reading"
+            viewportProps={{ tabIndex: 0, 'aria-label': '技能内容' }}
+            viewportClassName="skill-reading-viewport"
+          >
+            {separate && summary}
+            {children}
+          </ScrollArea>
+          {footer}
+        </>
+      ) : (
+        <>
+          {separate && summary}
+          {children}
+        </>
+      )}
     </article>
   );
 }
