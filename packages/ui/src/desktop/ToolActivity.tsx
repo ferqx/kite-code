@@ -564,10 +564,11 @@ export function ToolActivity({
   const mcpSearch = !grouped && !unverified ? message.mcpSearch : undefined;
   const summaryOnly =
     !grouped &&
-    !itemIssue &&
-    !webFetchBatch &&
-    ((message.toolName === 'web_fetch' && message.status === 'completed') ||
-      (message.toolName === 'browser_execute' && !unverified));
+    ((!unverified && message.toolName === 'visualize') ||
+      (!itemIssue &&
+        !webFetchBatch &&
+        ((message.toolName === 'web_fetch' && message.status === 'completed') ||
+          (message.toolName === 'browser_execute' && !unverified))));
   const detailLabel = itemIssue ? '工具异常详情' : '工具详情';
   // A failed original Tool receipt always keeps its own failure presentation.
   const agent = !grouped && !itemIssue && message.status !== 'cancelled' ? childAgent : undefined;

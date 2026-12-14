@@ -36,7 +36,7 @@ import { NativeInteractionHistory } from '../native-interaction-history';
 import { NativeJobOutputPanel } from '../native-job-output-panel';
 import { nativeMcpLoginQuestionCopy } from '../native-mcp-auth-status';
 import { nativeMcpRegistrationQuestionCopy } from '../native-mcp-registration-question';
-import { desktopMessages } from '../native-presentation';
+import { desktopMessages, desktopUserText } from '../native-presentation';
 import {
   isProjectlessWorkspace,
   preparationWorkspaceId,
@@ -406,7 +406,7 @@ export function useTranscript(
     const rows = retained.some((row) => row.id === source.id)
       ? retained
       : [...retained, desktopMessages([{ ...source, content: text, deferredText: undefined }])[0]!];
-    const prefix = visibleEditPrefix(rows, source.id, text);
+    const prefix = visibleEditPrefix(rows, source.id, desktopUserText(text));
     return groupNativeToolMessages(
       prefix.map((row) =>
         row.id === source.id ? { ...row, presentationKey: editCommandId } : row,

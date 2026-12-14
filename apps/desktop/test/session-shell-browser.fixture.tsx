@@ -26,6 +26,7 @@ import type {
 import type { ScheduledTask } from '../src/scheduled-task-types';
 import { mcpSettingsBridgeFixture } from './mcp-settings-bridge.fixture';
 import { sessionSwitchBridge } from './session-switch-bridge.fixture';
+import { visualFixture } from './visualize-session.fixture';
 import '../src/native-tailwind.css';
 import '@kite-ai/ui/desktop/style.css';
 
@@ -55,13 +56,21 @@ if (pageNavigation) {
   };
 }
 export const control = sessionSwitchBridge({
+  ...(new URL(location.href).searchParams.has('visualize')
+    ? {
+        active: false,
+        drafts: {
+          a: '〔引用输入框 · "消息输入框" · 第1稿 · 1111111111111111〕 调整 {"radius":21}\n已写的草稿',
+        },
+      }
+    : {}),
   unselectedModel: new URL(location.href).searchParams.has('unselected-model'),
   withoutPermissions: new URL(location.href).searchParams.has('without-permissions'),
   modelEfforts: new URL(location.href).searchParams.has('distinct-efforts')
     ? { a: 'high', b: 'low' }
     : undefined,
   holdDraft: new URL(location.href).searchParams.has('model-navigation'),
-  saveDrafts: pageNavigation,
+  saveDrafts: pageNavigation || new URL(location.href).searchParams.has('visualize'),
   protocol: 'chat-completions',
   modelNames: { b: 'Model B Extended Reasoning Route' },
   replyParagraphs:
@@ -118,6 +127,10 @@ if (platform === 'windows') {
   window.fixtureWindowMenu = menu;
 }
 Object.defineProperty(window, 'kiteNative', { value: control.bridge });
+if (new URL(location.href).searchParams.has('visualize')) {
+  const fail = visualFixture(control.bridge);
+  if (new URL(location.href).searchParams.has('fail')) fail();
+}
 window.sessionShellFixture = control;
 if (new URL(location.href).searchParams.has('utility-layout')) {
   const request = control.bridge.request.bind(control.bridge);

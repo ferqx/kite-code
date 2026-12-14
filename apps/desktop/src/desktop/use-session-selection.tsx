@@ -8,6 +8,7 @@ import { nativeReadDeadline } from '../native-read-deadline';
 import { resolveNativeWorktreeExit } from '../native-worktree-navigation';
 import { isCommittedPlainDraftClear } from '../note-draft-revision';
 import { outputDraftLabel, outputDraftUri } from '../output-files-bridge';
+import { visualPlainText } from '../visualize/legacy';
 import {
   firstConversationPublished,
   idleDraftQueue,
@@ -768,7 +769,7 @@ export function useSessionSelection(
             'content' in saved &&
             'storeId' in saved &&
             saved.storeId === targetSelection.storeId
-              ? saved.content
+              ? visualPlainText(saved.content, 'draft')
               : ''),
           models: targetModels,
         };
@@ -794,6 +795,9 @@ export function useSessionSelection(
         if (!isCurrentRead(current, epoch, nonce)) return;
         if (saved && 'content' in saved && 'revision' in saved) {
           const key = imageScope(saved.storeId, sessionId);
+          // Preserve the persisted signature and revision for normal conflict
+          // checks. Only the editable copy drops retired preview metadata.
+          const content = visualPlainText(saved.content, 'draft');
           const known = noteDraftStates.current.get(key);
           const submitted = submittedWorktreeDrafts.current.get(key);
           if (
@@ -830,12 +834,12 @@ export function useSessionSelection(
             (!cached ||
               (known?.restoredPlain?.snapshot === cached && known.revision === saved.revision))
           ) {
-            const snapshot = cached ?? { content: saved.content };
+            const snapshot = cached ?? { content };
             draftCache.current.set(key, snapshot);
             restoredPlain = { snapshot, reading: false };
           }
           getNavigationActions().rememberRestoredWorktreeDraft(key, saved);
-          setDraft(draftCache.current.get(key)?.content ?? saved.content);
+          setDraft(draftCache.current.get(key)?.content ?? content);
           browserNotesRef.current.restore(key, saved.browserAnnotations);
           imageDrafts.addFiles(
             key,
@@ -877,14 +881,12 @@ export function useSessionSelection(
               JSON.stringify(caller.draft.browserAnnotations) ===
                 JSON.stringify(annotationReceiptRefs(saved))
             ) {
-              const restored = draftCache.current.get(key) ?? {
-                content: saved.content,
-              };
+              const restored = draftCache.current.get(key) ?? { content };
               if (!draftCache.current.has(key)) draftCache.current.set(key, restored);
               submittedDrafts.current.set(caller.request.commandId, {
                 storeId: saved.storeId,
                 sessionId,
-                draft: restored.content === saved.content ? restored : { content: saved.content },
+                draft: restored.content === content ? restored : { content },
               });
               signature = JSON.stringify({
                 content: saved.content,

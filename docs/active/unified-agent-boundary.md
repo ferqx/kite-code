@@ -1,5 +1,7 @@
 # 通用 Agent 新执行边界
 
+桌面主会话的[交互设计稿](../../apps/service/README.md#会话交互设计稿)由服务绑定单个 `visualize` 工具。Agent 的[常驻查询](../../packages/agent/README.md#会话内设计稿的能力边界)只暴露查询身份与定义，不把工具追加到旧 Run。版本索引、产物和执行证据随会话保存，检索使用可见历史，独立于模型压缩摘要。[分支设计稿](../../apps/service/src/visualize/fork.ts)按当前主体核验已复制的工具消息和已完成回复，沿原执行的实际授权读取不可变材料。分支不继承原执行权限，续稿始终写在当前会话。[数据契约](../../packages/client/src/visualize.ts)不包含模型生成的代码，桌面以[受限 iframe](../../apps/desktop/docs/conversation.md#交互设计稿)呈现。[设计稿图片复制](../../apps/desktop/docs/input-and-startup.md#原消息复制与标题栏缩放)仅经当前主帧的本机剪贴板端口交付有界位图，不引入屏幕读取或新的模型能力。计划讨论只产生会话内记录，项目写入仍需原有授权。
+
 [图片生成](../../apps/service/README.md#图片生成)通过当前 OpenAI 或 Codex 连接发起独立的受权网络工具调用。提供商、凭据、请求路径由宿主绑定，主模型只提交文字描述。获准后 OpenAI 按同一连接的目录选择最新生图型号，目录查询不携带提示词，Codex 沿用登录通道的专用标识。拒绝零派发，每次最多一次生图 POST，未知结果不重放。[原图交付](../../packages/agent/src/business/output-collection.README.md#生成的图片)在工具成功事务中登记原 Execution 的不可变 PNG，沿既有 HTTP 文件和 Artifact 范围提供给[桌面](../../apps/desktop/docs/conversation.md#生成图片)及[终端](../../apps/cli/README.md#生成图片的导出)。生成图片归入文件库，在会话正文直接展示。首屏和后续普通文件列表均在分页前排除该类交付，图片导出使用单独的查询条件，沿用相同准入与原图引用。图片不自动成为后续视觉输入。原工具和协议版本保持。
 
 配套 Desktop 以 Run 为单位持有独立 Agent Loop Worker。模型上下文留在原 Service 所有者，Worker 通过作用域内事件推进模型、工具、检查点和取消。Windows 已授权的存档文件工作由所属 Run Worker 执行，登记仍由原 Store 核实并提交。主、子会话沿各自的只读 SQLite 队列读取，已核对的 Session 层级可直接路由后续游标。参与展示的 Agent 使用各自的 Web Worker 准备消息和 Markdown，主、子消息树由同一窗口 Renderer 提交布局和交互。子详情的已读正文、分组和锚点沿原会话身份展示。 [Service 调度](../../apps/service/README.md#配套桌面的会话执行与读取) · [Desktop 接入](../../apps/desktop/docs/background.md#native-当前会话环境信息与子详情)

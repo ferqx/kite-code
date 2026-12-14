@@ -473,9 +473,13 @@ export class ExtensionHost {
       source,
     );
     if (
-      !['builtin.files', 'builtin.skills', 'builtin.shell', 'builtin.planning'].includes(
-        extension.id,
-      ) ||
+      ![
+        'builtin.files',
+        'builtin.skills',
+        'builtin.shell',
+        'builtin.planning',
+        'builtin.visualize',
+      ].includes(extension.id) ||
       !('run' in scope) ||
       !source ||
       typeof source !== 'object' ||
@@ -540,6 +544,14 @@ export class ExtensionHost {
         const id = message.sourceIds[0]!;
         if (seen.has(id)) continue;
         seen.add(id);
+        // A visual retry guard only concerns decisions in this Run. A Fork
+        // includes older Tool messages whose executions belong to its source.
+        // Never pass their IDs to the current Session's receipt reader.
+        if (extension.id === 'builtin.visualize') {
+          const original = await this.options.store.getExecution(id);
+          if (original?.sessionId !== command.sessionId || original.runId !== scope.run.id)
+            continue;
+        }
         const execution = await read.getExecution(id);
         if (
           execution?.kind !== 'tool' ||

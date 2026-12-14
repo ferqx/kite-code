@@ -15,6 +15,7 @@ import { NativeMessageText } from '../native-message-text';
 import { NativeExecutionResultRead } from '../native-result';
 import { NativeTrajectory } from '../native-trajectory';
 import { NativeWorkspaceChanges, NativeWorkspaceChangesPreview } from '../native-workspace-changes';
+import { VisualTurn } from '../visualize/session';
 import { imageScope, planReadDocument } from './shared';
 import type { useConversationSummary } from './use-conversation-summary';
 import type { useDesktopState } from './use-desktop-state';
@@ -396,7 +397,12 @@ export function sessionPanelProps(
       );
     },
     closeFile: outputFiles.closeFile,
-    renderTurnOutputs: outputFiles.renderTurnOutputs,
+    renderTurnOutputs: (turn) => (
+      <>
+        <VisualTurn turnId={turn.turnId} />
+        {outputFiles.renderTurnOutputs(turn)}
+      </>
+    ),
     environmentInformation: environment.hasCard
       ? (openChanges, closeButton) =>
           environment.card(

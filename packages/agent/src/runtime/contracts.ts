@@ -450,6 +450,9 @@ export interface RuntimeOptions {
   conditions?: NecessaryConditions;
   initializeRunRequirements?: RunRequirementInitializer;
   extensions?: readonly Extension[];
+  /** Read surfaces of run-scoped extensions. They never add a tool, hook or
+   * permission to a different Run's frozen registration. */
+  queryExtensions?: readonly Pick<Extension, 'id' | 'version' | 'apiMajor' | 'queries'>[];
   instanceId?: string;
   modelConcurrency?: number;
   processConcurrency?: number;

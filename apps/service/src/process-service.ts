@@ -300,6 +300,7 @@ export async function assembleProcessService(
             observerSubjectId: subjectId,
             hostConfiguration: startup.hostConfiguration,
             desktopBrowser: startup.desktopBrowser,
+            desktopVisuals: isDesktopPairedStartup(startup),
             mcpSources: { ...packagedMcpSourceAssets(), ...options.mcpSources },
             ...(options.credentialBackend ? { credentialBackend: options.credentialBackend } : {}),
             runtimeAssets,

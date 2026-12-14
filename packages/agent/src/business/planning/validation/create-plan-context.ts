@@ -583,12 +583,18 @@ export function createPlanContext(
     identity: { runId: string; sessionId: string } | undefined;
     capability: { safeRead: boolean; effects: readonly string[] } | null;
     planFileEdit: boolean;
+    interactiveVisual?: boolean;
   }): PermissionDecision {
     const { request, state, identity } = input;
     const allowed =
       state.status === 'disabled' ||
       state.status === 'approved' ||
       request.kind === 'model' ||
+      (input.interactiveVisual === true &&
+        options.requirePlan !== true &&
+        request.kind === 'tool' &&
+        request.definitionId === 'visualize' &&
+        request.definitionVersion === '1') ||
       (request.kind === 'job' &&
         request.definitionId === `${planningExtensionId}/planning.write` &&
         request.definitionVersion === '1') ||

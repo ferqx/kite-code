@@ -769,6 +769,57 @@ test('retired tools retain original titles, targets, states and results through 
   }
 });
 
+test('visualize keeps its label without opening saved or deferred JSON, including a restored disclosure', async () => {
+  const receipt = {
+    ...tool('canvas', 'completed'),
+    toolName: 'visualize',
+    target: undefined,
+    title: '可视化设计',
+    text: '{"saved":true,"version":2}',
+  };
+  for (const directTraceDetails of [false, true]) {
+    const html = renderToStaticMarkup(
+      <ToolActivity
+        messages={[receipt]}
+        expanded
+        inTrace
+        directTraceDetails={directTraceDetails}
+        onToggle={() => {
+          throw Error('unexpected_disclosure');
+        }}
+        hasChildren={() => true}
+        renderChildren={() => {
+          throw Error('unexpected_result_read');
+        }}
+      />,
+    );
+    const doc = new JSDOM(html).window.document;
+    expect(doc.querySelector('.tool-label')?.textContent).toBe('可视化设计');
+    expect(
+      doc.querySelector('button, .tool-activity-chevron, .tool-detail, [aria-expanded]'),
+    ).toBeNull();
+    expect(doc.body.textContent).not.toContain('saved');
+    doc.defaultView?.close();
+  }
+  await withConversation(async ({ host, render, click }) => {
+    const other = {
+      ...tool('other', 'completed'),
+      toolName: 'custom',
+      target: undefined,
+      text: '独立结果',
+    };
+    await render([receipt, other]);
+    await click(summary(host));
+    const items = host.querySelectorAll('.tool-activity-steps > .tool-activity');
+    expect(items.length).toBe(2);
+    expect(items[0]?.querySelector('.tool-label')?.textContent).toBe('可视化设计');
+    expect(items[0]?.querySelector('button, .tool-activity-chevron')).toBeNull();
+    await click(items[1]!.querySelector('button.tool-activity-summary')!);
+    expect(host.textContent).toContain('独立结果');
+    expect(host.textContent).not.toContain('saved');
+  });
+});
+
 test('completed action summaries include only allowlisted actions without rewriting data', () => {
   const matrix: readonly [string | undefined, string][] = [
     ['read_file', '读取了文件'],

@@ -480,6 +480,14 @@ const bridge: NativeBridge &
     const reply = (await ipcRenderer.invoke(nativeClipboardChannel, { text })) as NativeReply;
     if (!reply.ok) throw Object.assign(Error(reply.code), { code: reply.code });
   },
+  async writeClipboardImage(width, height, bgra) {
+    const reply = (await ipcRenderer.invoke(nativeClipboardChannel, {
+      width,
+      height,
+      bgra,
+    })) as NativeReply;
+    if (!reply.ok) throw Object.assign(Error(reply.code), { code: reply.code });
+  },
   getPageZoomFactor: () => webFrame.getZoomFactor(),
   async toggleWindowMaximize() {
     const reply = (await ipcRenderer.invoke(nativeWindowMaximizeChannel)) as NativeReply;

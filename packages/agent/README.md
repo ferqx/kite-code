@@ -77,6 +77,12 @@ Planning 只表示计划模式，不定义 Agent 的 planning/building 阶段。
 
 [Worktree owner](src/tools/git-worktree/README.md)维护 `builtin.shell/git.worktree@1` 的 `list/create/remove/use/exit`、原 `shell.command` 可信 worker、冻结意图/原 ref 观察、保守删除和平台限制。创建本身不迁移 Session 执行根，显式 `use/exit` 仅在成功 Tool 终态提交时切换当前 Session 的可信根 epoch；同 key 不重发已接纳变更。工具、Runtime 和协议既有版本保持。[隔离验证](test/isolated/tools/git-worktree/README.md)与[Service链路](../../apps/service/test/isolated/git-worktree-configuration.test.ts)分别核故障边界和实际装配，完整平台/发行资格单独判断。
 
+## 会话内设计稿的能力边界
+
+[RuntimeOptions](src/runtime/contracts.ts)允许宿主为单轮注册的工具单独提供常驻查询。[Runtime](src/runtime/core.ts)只复制身份和查询定义，拒绝重复的常驻扩展身份。查询不改变原有 Run 的扩展、工具、权限或恢复清单。工具的实际注册和版本仍需通过 Run 绑定。
+
+[桌面可视化](../../apps/service/README.md#会话交互设计稿)的历史读取从当前会话的 ReadContext 开始。[宿主](src/extensions/host/read.ts)只给内置可视化扩展绑定本次请求的 Store 与主体，分支材料由服务沿已封存的来源核验。[工具所有者](src/execution/definition-owner.ts)沿原始派发时的绑定确认。工具重试仅检查[当前轮次同一所有者的回执](src/extensions/host/core.ts)，受管材料不作为通用附件向模型回放。权限和计划分别由[能力映射](src/permissions/capabilities.ts)与[计划校验](src/business/planning/README.md)约束。
+
 ## 生成图片
 
 [生图工具与原图交付](src/business/output-collection.README.md#生成的图片)使用原有执行级 Artifact 和会话交付记录，生成图保留在文件库并独立列给图片导出入口，模型侧只收简短回执。授权与连接选择归[默认 Service](../../apps/service/README.md#图片生成)。选择独立工具和原始字节交付的原因见[生图决定](../../.agents/notes/implemented/feature/2026-12-12-provider-image-generation.md)。

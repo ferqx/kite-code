@@ -7,6 +7,7 @@ import type {
   NativeRecommendedModel,
   NativeSelection,
 } from './native-bridge';
+import { desktopUserText } from './native-presentation';
 
 type GuidanceDelivery = {
   id: string;
@@ -323,6 +324,7 @@ export function useNativeInputQueue({
     ? {
         items: visibleEntries.map((item) => ({
           ...item,
+          text: desktopUserText(item.text),
           steerable: item.steerable && steeringAvailable && !deferredIds.includes(item.id),
           steerDeferred: deferredIds.includes(item.id),
         })),

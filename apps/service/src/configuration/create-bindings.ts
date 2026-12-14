@@ -79,6 +79,7 @@ import { acquireRemoteSkillDocument } from '../remote-skill-document';
 import { createTaskConfiguration, defaultTaskRoles } from '../task-configuration';
 import { createUserConfiguration, withoutProjectModels } from '../user-configuration';
 import { disabledUserMcpSources } from '../user-mcp-selection';
+import { createVisualizeExtension } from '../visualize';
 import {
   createWebFetchConfiguration,
   type WebFetchConfigurationOptions,
@@ -137,6 +138,7 @@ export function createBindings(
     /** Trusted browser assets and host ceiling; JSONC may only select existing Tool IDs. */
     browser?: BrowserConfigurationOptions | false;
     desktopBrowser?: DesktopBrowserEndpoint;
+    desktopVisuals?: boolean;
     knownToolIds?: readonly string[];
     allowedToolCapabilities?: readonly string[];
   },
@@ -472,6 +474,12 @@ export function createBindings(
       })
     : undefined;
   const fileTools = new Map(files.tools.map((tool) => [tool.id, tool]));
+  const visuals = options.desktopVisuals
+    ? createVisualizeExtension(() => {
+        if (!policyRuntime) throw new AgentError('execution_scope_unavailable');
+        return policyRuntime;
+      })
+    : undefined;
   const builtinExtensions = [
     askUser,
     ...(conversationSkillRegistration ? [conversationSkillRegistration] : []),
@@ -887,6 +895,7 @@ export function createBindings(
       automaticWeb = value;
     },
     builtinExtensions,
+    visuals,
     compressor,
     skillInstallCompletion,
     childRoles,

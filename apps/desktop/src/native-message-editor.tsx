@@ -6,6 +6,7 @@ import { readNativeBodyChunks } from './native-body-chunks';
 import type { NativeBridge } from './native-bridge';
 import type { NativeModelChoice } from './native-model-picker';
 import { nativeReadDeadline } from './native-read-deadline';
+import { visualPlainText } from './visualize/legacy';
 
 type Scope = {
   generation: number;
@@ -164,7 +165,7 @@ export function useNativeMessageEditor(
       storeId: scope.storeId,
       editorId: commandId,
       commandId,
-      text: message.deferredText ? '' : message.content,
+      text: message.deferredText ? '' : visualPlainText(message.content, 'draft'),
       loading: !!message.deferredText,
       hasAttachments: !!(message.images?.length || message.files?.length),
     });
@@ -174,7 +175,9 @@ export function useNativeMessageEditor(
       }).then(
         (text) =>
           setDraft((value) =>
-            value?.commandId === commandId ? { ...value, text, loading: false } : value,
+            value?.commandId === commandId
+              ? { ...value, text: visualPlainText(text, 'draft'), loading: false }
+              : value,
           ),
         () => {
           if (opening.current.get(key) === commandId)

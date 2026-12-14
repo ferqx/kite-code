@@ -91,6 +91,7 @@ export const fields: Record<NativeRequest['method'], readonly string[]> = {
   'scheduled.runNow': ['id'],
   'extensions.open': ['readId', 'viewSelection', 'historyEpoch'],
   'planning.progress': ['viewSelection', 'historyEpoch', 'runId', 'history'],
+  'visualize.history': ['viewSelection', 'historyEpoch', 'afterKey'],
   'extensions.query': ['readId', 'observationId', 'extensionId', 'queryId', 'input'],
   'extensions.read': ['readId', 'offset', 'limit'],
   'extensions.close': ['readId'],

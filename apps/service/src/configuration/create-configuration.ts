@@ -301,6 +301,7 @@ export function createConfiguration(
     }),
     supportsSelectedSkills: true,
     supportsExtensionInputs: true,
+    queryExtensions: processBindings.visuals ? [processBindings.visuals] : [],
     extensions: [
       ...builtinExtensions,
       titles.extension,

@@ -16,10 +16,12 @@ import {
 import {
   app,
   type BrowserWindowConstructorOptions,
+  ClipboardItem,
   clipboard,
   dialog,
   ipcMain,
   Menu,
+  nativeImage,
   nativeTheme,
   session,
   shell,
@@ -1375,6 +1377,12 @@ function createDesktopRoot(
       rendererUrl,
       getAppearance: () => ({ backgroundMaterial: windowMaterial }),
       writeClipboardText: (text) => clipboard.writeText(text),
+      writeClipboardImage(width, height, bgra) {
+        const image = nativeImage.createFromBitmap(Buffer.from(bgra), { width, height });
+        if (image.isEmpty()) throw Error('invalid_native_clipboard_image');
+        const png = new Blob([Uint8Array.from(image.toPNG())], { type: 'image/png' });
+        return clipboard.write([new ClipboardItem({ 'image/png': png })]);
+      },
     });
     registerNativeStartupIpc({
       ipcMain,

@@ -9,6 +9,7 @@ import { imageGenerationExtensionId, imageGenerationToolId } from '@kite-ai/agen
 import { builtinSkillInstallToolId } from '@kite-ai/agent/permissions';
 import { isReadOnlyTaskTool, isRootOnlyTaskTool } from '@kite-ai/agent/task';
 import { webSearchExtensionId, webSearchToolId } from '@kite-ai/agent/tools/web-search';
+import { visualOwner, visualTool } from '@kite-ai/client/visualize';
 import {
   conversationSkillRegistrationExtensionId,
   conversationSkillToolId,
@@ -87,7 +88,8 @@ function isRootOnlyTool(tool: ChildInput['parentTools'][number]): boolean {
   return (
     isRootOnlyTaskTool(tool) ||
     (tool.version === '1' &&
-      ((tool.extensionId === mcpSourcesExtensionId && tool.id === mcpSourceRegistrationToolId) ||
+      ((tool.extensionId === visualOwner && tool.id === visualTool) ||
+        (tool.extensionId === mcpSourcesExtensionId && tool.id === mcpSourceRegistrationToolId) ||
         (tool.extensionId === conversationSkillRegistrationExtensionId &&
           (tool.id === conversationSkillToolId || tool.id === builtinSkillInstallToolId))))
   );

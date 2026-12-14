@@ -117,6 +117,9 @@ test('actual Native page retains window actions and connects Windows menus to th
     writeClipboardText: async () => {
       throw Error('clipboard_not_used_by_header');
     },
+    writeClipboardImage: async () => {
+      throw Error('clipboard_not_used_by_header');
+    },
     toggleWindowMaximize: async () => {
       zooms++;
       if (pendingZoom) return pendingZoom;

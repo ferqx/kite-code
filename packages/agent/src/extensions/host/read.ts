@@ -63,6 +63,9 @@ export async function readContext(
   };
   const context: ReadContext = {
     sessionId,
+    ...(extensionId === 'builtin.visualize' && subjectId && expectedStoreId
+      ? { visualHistoryScope: Object.freeze({ storeId: expectedStoreId, subjectId }) }
+      : {}),
     readExecutionGroupSafety: async () => {
       if (!subjectId || !expectedStoreId) throw new AgentError('execution_group_scope_denied');
       return this.options.store.readExecutionGroupSafety({

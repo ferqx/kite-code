@@ -127,6 +127,7 @@ import type {
   NativeToolMessageRequest,
   NativeToolRunPage,
 } from './tool-messages-bridge';
+import type { VisualHistoryPage, VisualHistoryRequest } from './visualize/bridge';
 import type {
   NativeWorkspaceChangeDetail,
   NativeWorkspaceChangeEvent,
@@ -199,6 +200,7 @@ export interface NativeThemeBridge {
 export interface NativeWindowBridge {
   getPageZoomFactor?(): number;
   writeClipboardText(text: string): Promise<void>;
+  writeClipboardImage(width: number, height: number, bgra: Uint8Array): Promise<void>;
   toggleWindowMaximize(): Promise<void>;
   getWindowAppearance(): Promise<NativeWindowAppearance>;
   confirmFullPermission(input: NativeFullPermissionConfirmationRequest): Promise<boolean>;
@@ -952,6 +954,7 @@ export type NativeRequest =
   | NativeScheduledRequest
   | NativeExtensionsRequest
   | NativePlanProgressRequest
+  | VisualHistoryRequest
   | NativeInteractionHistoryRequest
   | NativeToolMessageRequest
   | NativeWorkspaceChangeRequest
@@ -1451,6 +1454,7 @@ export type NativeResult =
   | NativeScheduledResult
   | NativeExtensionsResult
   | NativePlanProgressResult
+  | VisualHistoryPage
   | NativeInteractionHistoryPage
   | NativeToolMessagePage
   | NativeToolRunPage

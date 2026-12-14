@@ -1,6 +1,7 @@
 import type { Message } from '@kite-ai/client';
 import type { Message as DesktopMessage, WorkspaceSummary } from '@kite-ai/ui/desktop';
 import type { NativeDirectory, NativeSelection, NativeState } from './native-bridge';
+import { visualPlainText } from './visualize/legacy';
 
 type SessionSummary = WorkspaceSummary['sessions'][number];
 type WorktreeRows = NonNullable<NativeState['conversationWorktrees']>;
@@ -329,6 +330,11 @@ export function nativeReasoningSource(message: Message): string | undefined {
 
 const preparedHistoryMessages = new WeakMap<Message, DesktopMessage>();
 
+/** The queued, pending and stored representations must agree during handoff. */
+export function desktopUserText(content: string) {
+  return visualPlainText(content, 'history');
+}
+
 export function rememberDesktopHistoryMessages(
   messages: readonly Message[],
   projected: readonly DesktopMessage[],
@@ -427,7 +433,12 @@ export function desktopMessages(messages: readonly Message[]): DesktopMessage[] 
                 : message.compression.status,
           }
         : {}),
-      text: message.compression || thinking ? '' : message.content,
+      text:
+        message.compression || thinking
+          ? ''
+          : message.role === 'user'
+            ? desktopUserText(message.content)
+            : message.content,
       ...((message.files?.length ?? 0) + (message.images?.length ?? 0) > 0
         ? { hasAttachments: true }
         : {}),
