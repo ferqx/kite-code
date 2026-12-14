@@ -1330,7 +1330,7 @@ export function registerConnectionsTests() {
     }
   });
 
-  test('Provider directory keeps the draft across failure and selects exact IDs without replaying stale reads', async () => {
+  test('Provider directory keeps the draft across failure and ignores stale reads without replaying', async () => {
     const f = fixture();
     const calls: NativeRequest[] = [];
     let finish!: (value: { kind: 'settings.providers.directory'; modelNames: string[] }) => void;
@@ -1370,23 +1370,25 @@ export function registerConnectionsTests() {
       );
       await f.click('新增提供商');
       await f.click('添加模型');
-      await f.click('获取模型目录');
-      expect(f.dom.window.document.activeElement).toBe(f.field('API key'));
+      expect(f.dom.window.document.activeElement).toBe(f.field('模型名称'));
+      expect(calls).toEqual([]);
+      await f.edit('模型名称', 'manual-id');
+      await f.click('添加模型');
+      expect(f.draftNames()).toEqual(['manual-id']);
       expect(calls).toEqual([]);
       await f.edit('API key', 'fixture-key');
-      await f.edit('模型名称', 'manual-id');
-      await f.click('获取模型目录');
+      await f.click('更新模型列表');
       expect(f.button('保存提供商配置').disabled).toBe(true);
-      expect(f.button('获取模型目录').getAttribute('aria-busy')).toBe('true');
-      await f.click('获取模型目录');
+      expect(f.button('更新模型列表').getAttribute('aria-busy')).toBe('true');
+      await f.click('更新模型列表');
       expect(calls).toHaveLength(1);
       await act(async () =>
         fail(Object.assign(Error(), { code: 'provider_discovery_auth_failed' })),
       );
       expect(f.panelHost.querySelector('[role="alert"]')?.textContent).toContain('检查 API key');
-      expect(f.field('模型名称').value).toBe('manual-id');
+      expect(f.draftNames()).toEqual(['manual-id']);
       expect(f.field('API key').value).toBe('fixture-key');
-      await f.click('获取模型目录');
+      await f.click('更新模型列表');
       await f.edit('服务地址', 'https://example.invalid/v1');
       expect(calls.at(-1)).toMatchObject({
         method: 'settings.providers.discover.cancel',
@@ -1395,42 +1397,25 @@ export function registerConnectionsTests() {
       await act(async () =>
         finish({ kind: 'settings.providers.directory', modelNames: ['stale-id'] }),
       );
-      expect(f.panelHost.textContent).not.toContain('stale-id');
-      await f.click('获取模型目录');
+      expect(f.draftNames()).toEqual(['manual-id']);
+      await f.click('更新模型列表');
       expect(calls.at(-1)).toMatchObject({
         method: 'settings.providers.discover',
         operation: { baseURL: 'https://example.invalid/v1' },
         secret: 'fixture-key',
       });
       await act(async () =>
-        finish({ kind: 'settings.providers.directory', modelNames: ['alpha', 'beta'] }),
+        finish({
+          kind: 'settings.providers.directory',
+          modelNames: ['manual-id', 'alpha', 'beta'],
+        }),
       );
-      expect(f.panelHost.textContent).toContain('获取到 2 个模型');
-      const list = f.panelHost.querySelector('[aria-label="服务商模型目录"]')!;
-      const boxes = [...list.querySelectorAll<HTMLInputElement>('input')];
-      expect(boxes.map((box) => box.checked)).toEqual([false, false]);
-      await act(async () => boxes[1]!.click());
-      expect(f.field('模型名称').value).toBe('manual-id\nbeta');
-      expect(f.panelHost.querySelector('[aria-label="服务商模型目录"]')).toBe(list);
-      await f.edit('筛选服务商模型目录', 'ALP');
-      expect(list.querySelectorAll('input')).toHaveLength(1);
-      await f.click('全选匹配项');
-      expect(f.field('模型名称').value).toBe('manual-id\nbeta\nalpha');
-      await f.click('取消全选');
-      expect(f.field('模型名称').value).toBe('manual-id\nbeta');
-      await f.edit('筛选服务商模型目录', 'unmatched');
-      expect(list.textContent).toContain('没有匹配的模型');
-      await f.click('清空筛选');
-      expect(list.querySelectorAll('input')).toHaveLength(2);
-      expect(f.dom.window.document.activeElement === f.field('筛选服务商模型目录')).toBe(true);
-      expect(f.field('模型名称').value).toBe('manual-id\nbeta');
-      expect(f.button('保存提供商配置').disabled).toBe(true);
-      await f.click('添加模型');
-      expect(f.draftNames()).toEqual(['manual-id', 'beta']);
+      expect(f.draftNames()).toEqual(['manual-id', 'alpha', 'beta']);
+      expect(f.button('保存提供商配置').disabled).toBe(false);
       await f.click('保存提供商配置');
       expect(calls.filter(({ method }) => method === 'settings.providers.save')).toEqual([
         expect.objectContaining({
-          operation: expect.objectContaining({ modelNames: ['manual-id', 'beta'] }),
+          operation: expect.objectContaining({ modelNames: ['manual-id', 'alpha', 'beta'] }),
         }),
       ]);
       expect(f.panelHost.querySelector('form')).toBeNull();

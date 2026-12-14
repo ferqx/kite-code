@@ -1,21 +1,15 @@
 import { Button, Switch } from '@kite-ai/ui/desktop';
-import {
-  memo,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { NativeProviderOperation } from './native-bridge';
 import { NativeContextWindowSelect } from './native-model-selectors';
+import {
+  defaultModelWindow,
+  NativeProviderModelAddRow,
+  useModelAddBatch,
+} from './native-provider-model-add';
 import { NativeProviderModelList } from './native-provider-model-list';
 
 type DraftModel = NonNullable<NativeProviderOperation['initialModelSettings']>[number];
-// Discovery currently returns names only. The service applies this same fallback
-// when there is no override, so selecting it must not freeze a catalogue value.
-const defaultWindow = 256 * 1024;
 
 export function useProviderModelDraft() {
   const [rows, setRows] = useState<DraftModel[]>([]);
@@ -23,6 +17,7 @@ export function useProviderModelDraft() {
   const [manualRevision, setManualRevision] = useState(0);
   const [message, setMessage] = useState('');
   const [edited, setEdited] = useState(false);
+  const addForm = useModelAddBatch();
   useEffect(() => {
     if (!message) return;
     const timeout = setTimeout(() => setMessage(''), 3500);
@@ -40,6 +35,26 @@ export function useProviderModelDraft() {
     setAdding(false);
     setMessage('');
     setManualRevision(0);
+    addForm.reset();
+  }
+  function beginAdding(initialError = '') {
+    addForm.reset(initialError);
+    setAdding(true);
+  }
+  function cancelAdding() {
+    addForm.reset();
+    setAdding(false);
+  }
+  function confirmAdding(): { invalidKey?: number } | undefined {
+    const result = addForm.validate(new Set(names));
+    if (!result.settings) return { invalidKey: result.invalidKey };
+    setRows((previous) => [...previous, ...result.settings!]);
+    setEdited(true);
+    setManualRevision((value) => value + 1);
+    setMessage('');
+    addForm.reset();
+    setAdding(false);
+    return undefined;
   }
   function include(ids: readonly string[], manual = false) {
     const known = new Set(names);
@@ -63,15 +78,20 @@ export function useProviderModelDraft() {
     rows,
     names,
     adding,
-    setAdding,
     manualRevision,
     message,
     setMessage,
     edited,
+    addForm,
+    addRow: addForm.addRow,
+    pendingDirty: addForm.dirty,
     include,
     change,
     remove,
     reset,
+    beginAdding,
+    cancelAdding,
+    confirmAdding,
     settings: overrides.length ? { initialModelSettings: overrides } : {},
   };
 }
@@ -88,8 +108,8 @@ const DraftContext = memo(function DraftContext({ row, writing, change }: DraftF
   return (
     <NativeContextWindowSelect
       name={row.name}
-      amount={row.contextWindowTokens ?? defaultWindow}
-      inherited={defaultWindow}
+      amount={row.contextWindowTokens ?? defaultModelWindow}
+      inherited={defaultModelWindow}
       editable
       disabled={writing}
       onSave={(value) => {
@@ -121,10 +141,8 @@ export function NativeProviderModelDraft({
   writing,
   error,
   onQuery,
-  importPanel,
   onBegin,
   onCancel,
-  onConfirm,
 }: {
   draft: ReturnType<typeof useProviderModelDraft>;
   needsModel: boolean;
@@ -134,12 +152,10 @@ export function NativeProviderModelDraft({
   writing: boolean;
   error?: string;
   onQuery: () => void;
-  importPanel: ReactNode;
   onBegin: () => void;
   onCancel: () => void;
-  onConfirm: () => void;
 }) {
-  const { rows, adding, manualRevision, message, change } = draft;
+  const { rows, adding, manualRevision, message, change, addForm } = draft;
   const addOrigin = useRef<HTMLElement | null>(null);
   const previouslyAdding = useRef(false);
   useLayoutEffect(() => {
@@ -151,6 +167,23 @@ export function NativeProviderModelDraft({
     }
     previouslyAdding.current = adding;
   }, [adding]);
+  function confirm() {
+    const invalid = document.querySelector<HTMLInputElement>(
+      '.connection-models-page .provider-model-add-row [data-model-window-input][aria-invalid="true"]',
+    );
+    if (invalid) {
+      invalid.focus();
+      return;
+    }
+    const result = draft.confirmAdding();
+    if (result) {
+      const selector =
+        result.invalidKey === undefined
+          ? '.connection-models-page .provider-model-add-row input[aria-label^="模型名称"]'
+          : `.connection-models-page .provider-model-add-row[data-added-key="${result.invalidKey}"] input[aria-label^="模型名称"]`;
+      document.querySelector<HTMLInputElement>(selector)?.focus({ preventScroll: true });
+    }
+  }
   return (
     <NativeProviderModelList
       label={label}
@@ -196,15 +229,36 @@ export function NativeProviderModelDraft({
                   </Button>
                   <Button
                     type="button"
+                    variant="ghost"
+                    className="provider-button"
+                    onClick={draft.addRow}
+                  >
+                    添加一行
+                  </Button>
+                  <Button
+                    type="button"
                     className="provider-button provider-save"
                     disabled={loading || writing}
-                    onClick={onConfirm}
+                    onClick={confirm}
                   >
                     添加模型
                   </Button>
                 </>
               ),
-              content: importPanel,
+              row: (
+                <>
+                  {addForm.rows.map((row, index) => (
+                    <NativeProviderModelAddRow
+                      key={row.key}
+                      form={addForm}
+                      rowKey={row.key}
+                      index={index}
+                      disabled={writing}
+                      onSubmit={confirm}
+                    />
+                  ))}
+                </>
+              ),
             }
           : undefined
       }

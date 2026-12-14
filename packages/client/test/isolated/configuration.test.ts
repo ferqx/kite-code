@@ -1,6 +1,30 @@
 import { expect, test } from 'bun:test';
-import { createClient, type HostMutation } from '../../src';
+import { createClient, type HostMutation, validateRequest } from '../../src';
 import { createBrowserClient } from '../../src/browser';
+
+test('provider operations admit exact model route removals and reject ambiguous removal intent', () => {
+  const operation = {
+    kind: 'upsert' as const,
+    provider: 'compatible' as const,
+    connectionId: 'a'.repeat(64),
+    baseURL: 'https://local.invalid/v1',
+    modelNames: ['added'],
+    removeModelNames: ['dropped'],
+    initialModelSettings: [{ name: 'added', enabled: true }],
+    credential: 'none' as const,
+  };
+  expect(() => validateRequest('ProviderSettingsOperation', operation)).not.toThrow();
+  for (const invalid of [
+    { ...operation, kind: 'remove' as const, modelNames: [], initialModelSettings: undefined },
+    { ...operation, connectionId: null },
+    { ...operation, modelNames: ['dropped'] },
+    { ...operation, removeModelNames: ['dropped', 'dropped'] },
+    { ...operation, removeModelNames: [' dropped '] },
+    { ...operation, removeModelNames: [] },
+    { ...operation, removeModelNames: ['line\nbreak'] },
+  ])
+    expect(() => validateRequest('ProviderSettingsOperation', invalid)).toThrow();
+});
 
 test('Provider settings admit the local Codex family and reject missing or duplicate families', async () => {
   const profile = { dataRoot: '/private-fixture', name: 'new', accessKey: 'fixed' };

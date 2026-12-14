@@ -247,10 +247,26 @@ export function validateRequest(
       name === 'ProviderSettingsRequest'
         ? (value as API.ProviderSettingsRequest).operation
         : (value as API.ProviderSettingsRequest['operation']);
+    if (operation.removeModelNames) {
+      const added = new Set(operation.modelNames.map((name) => name.trim()));
+      const removals = operation.removeModelNames;
+      if (
+        operation.kind === 'remove' ||
+        operation.connectionId === null ||
+        new Set(removals).size !== removals.length ||
+        removals.some(
+          (name) =>
+            name.trim() !== name ||
+            /[\r\n]/.test(name) ||
+            name.includes(String.fromCharCode(0)) ||
+            added.has(name),
+        )
+      )
+        throw new ClientError('invalid_request');
+    }
     if (operation.initialModelSettings) {
       const names = new Set(operation.modelNames);
       if (
-        operation.connectionId !== null ||
         operation.kind === 'remove' ||
         operation.provider === 'codex' ||
         operation.initialModelSettings.some(

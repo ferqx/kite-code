@@ -508,6 +508,26 @@ test('Provider journal preserves the original family, endpoint and read set; clo
       expect((await f.store.beginHostMutation(request)).created).toBe(false);
     }
     await f.store.beginHostMutation(input);
+    const removalMarker = {
+      expectedReadSet: readSet,
+      operation: {
+        ...marker.operation,
+        kind: 'upsert' as const,
+        connectionId: 'a'.repeat(64),
+        modelNames: [],
+        removeModelNames: [marker.operation.modelNames[0]!],
+      },
+    };
+    const removalInput = {
+      ...input,
+      commandId: 'provider-remove',
+      requestDigest: f.digest(removalMarker),
+      safeRequest: {
+        ...input.safeRequest,
+        providerSettings: removalMarker,
+      },
+    };
+    expect((await f.store.beginHostMutation(removalInput)).created).toBe(true);
     await rejected(
       f.store.beginHostMutation({ ...input, expectedStoreId: 'foreign' }),
       'store_identity_mismatch',
@@ -536,6 +556,37 @@ test('Provider journal preserves the original family, endpoint and read set; clo
           ...marker,
           operation: { ...marker.operation, initialModelSettings: [row] },
         },
+      })),
+      ...[
+        {
+          ...marker.operation,
+          kind: 'remove',
+          connectionId: 'a'.repeat(64),
+          modelNames: [],
+          removeModelNames: ['actual-雪🙂'],
+        },
+        { ...marker.operation, connectionId: 'a'.repeat(64), modelNames: [], removeModelNames: [] },
+        {
+          ...marker.operation,
+          connectionId: null,
+          modelNames: [],
+          removeModelNames: ['actual-雪🙂'],
+        },
+        {
+          ...marker.operation,
+          connectionId: 'a'.repeat(64),
+          modelNames: ['actual-雪🙂'],
+          removeModelNames: ['actual-雪🙂'],
+        },
+        {
+          ...marker.operation,
+          connectionId: 'a'.repeat(64),
+          modelNames: [],
+          removeModelNames: ['actual-雪🙂', 'actual-雪🙂'],
+        },
+      ].map((operation) => ({
+        ...input.safeRequest,
+        providerSettings: { ...marker, operation },
       })),
       {
         ...input.safeRequest,

@@ -449,7 +449,7 @@ export type NativeProvider = 'openai' | 'deepseek' | 'compatible' | 'ollama' | '
 export type NativeProviderOperation = ProviderSettingsRequest['operation'];
 export type NativeProviderDiscoveryOperation = Omit<
   NativeProviderOperation,
-  'kind' | 'name' | 'modelNames' | 'initialModelSettings'
+  'kind' | 'name' | 'modelNames' | 'removeModelNames' | 'initialModelSettings'
 >;
 export type NativeProviderDirectory = {
   kind: 'settings.providers.directory';

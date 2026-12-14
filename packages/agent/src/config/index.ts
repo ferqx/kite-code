@@ -58,7 +58,7 @@ export {
   writeMcpSourceMetadata,
   writeUserMcpSourceCredentialBinding,
 } from './mcp-sources';
-export { validInitialModelSettings } from './model-settings';
+export { validInitialModelSettings, validRemovedModelNames } from './model-settings';
 export {
   createOsCredentialBackend,
   type NativeCredentialEntry,

@@ -1,12 +1,11 @@
 const selectableEfforts = new Set(['low', 'medium', 'high', 'xhigh', 'max', 'ultar']);
 export const modelEfforts: ReadonlySet<string> = new Set(['none', 'minimal', ...selectableEfforts]);
 
-/** Only the exact model names in a new connection can receive initial preferences. */
+/** Only the exact model names added by this upsert can receive initial preferences. */
 export function validInitialModelSettings(operation: Record<string, unknown>): boolean {
   const settings = operation.initialModelSettings;
   if (settings === undefined) return true;
   if (
-    operation.connectionId !== null ||
     operation.kind === 'remove' ||
     operation.provider === 'codex' ||
     !Array.isArray(operation.modelNames) ||
@@ -30,6 +29,40 @@ export function validInitialModelSettings(operation: Record<string, unknown>): b
         (Number.isSafeInteger(contextWindowTokens) && contextWindowTokens > 0))
     );
   });
+}
+
+/** Existing connection routes removed by this upsert must be explicit, distinct and not re-added. */
+export function validRemovedModelNames(operation: Record<string, unknown>): boolean {
+  const removals = operation.removeModelNames;
+  if (removals === undefined) return true;
+  if (
+    operation.kind === 'remove' ||
+    operation.connectionId === null ||
+    !Array.isArray(operation.modelNames) ||
+    !Array.isArray(removals) ||
+    !removals.length
+  )
+    return false;
+  const seen = new Set<string>();
+  for (const name of removals) {
+    if (
+      typeof name !== 'string' ||
+      !name ||
+      name.trim() !== name ||
+      name.length > 256 ||
+      /[\r\n]/.test(name) ||
+      name.includes(String.fromCharCode(0)) ||
+      seen.has(name)
+    )
+      return false;
+    seen.add(name);
+  }
+  const added = new Set(
+    operation.modelNames
+      .filter((name): name is string => typeof name === 'string')
+      .map((name) => name.trim()),
+  );
+  return ![...seen].some((name) => added.has(name));
 }
 
 /** Finite settings-only intents shared by the durable service journal and desktop backup. */

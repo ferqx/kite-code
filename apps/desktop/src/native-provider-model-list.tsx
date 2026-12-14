@@ -19,7 +19,7 @@ type Props = {
   disabledReason?: string;
   refresh?: { run: () => void; disabled: boolean; pending: boolean; result: CatalogUpdateResult };
   onAdd?: (origin: HTMLButtonElement) => void;
-  adding?: { actions: ReactNode; content: ReactNode };
+  adding?: { actions: ReactNode; row?: ReactNode };
   onRemove?: (id: string) => void;
   initialQuery?: string;
   searchRef?: RefObject<HTMLInputElement | null>;
@@ -58,14 +58,17 @@ export function NativeProviderModelList({
         (model.filterName ?? model.name).toLocaleLowerCase().includes(needle),
       )
     : models;
+  const addingActive = !!adding;
   const lastImport = useRef(importedRevision);
   useLayoutEffect(() => {
     if (importedRevision !== lastImport.current && importedRevision !== undefined) setQuery('');
     lastImport.current = importedRevision;
   }, [importedRevision]);
   useLayoutEffect(() => {
-    if (adding) focusedRow.current = null;
-  }, [adding]);
+    if (!addingActive) return;
+    focusedRow.current = null;
+    if (viewportRef.current) viewportRef.current.scrollTop = 0;
+  }, [addingActive]);
   // After a protected result, keep the keyboard anchor in the same list.
   useLayoutEffect(() => {
     const previous = focusedRow.current;
@@ -86,7 +89,7 @@ export function NativeProviderModelList({
               : `${enabled} / ${models.length} 已启用`}
           </span>
         </h3>
-        {refresh && !adding && (
+        {refresh && !addingActive && (
           <Button
             type="button"
             variant="ghost"
@@ -128,105 +131,100 @@ export function NativeProviderModelList({
           {updateResult.error}
         </p>
       )}
-      {adding?.content}
-      {(!adding || models.length > 0) && (
-        <>
-          <div className="connection-models-columns">
-            <div className="provider-search">
-              <SettingsActionIcon name="search" />
-              <Input
-                ref={searchRef}
-                className="connection-models-search"
-                type="search"
-                aria-label={`搜索 ${label} 的模型`}
-                placeholder="搜索模型名称"
-                value={query}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' && !event.nativeEvent.isComposing)
-                    event.preventDefault();
-                }}
-                onInput={(event) => {
-                  setQuery(event.currentTarget.value);
-                  if (viewportRef.current) viewportRef.current.scrollTop = 0;
-                }}
-              />
-              {query && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="清空模型搜索"
-                  onClick={() => {
-                    setQuery('');
-                    searchRef.current?.focus();
-                    if (viewportRef.current) viewportRef.current.scrollTop = 0;
-                  }}
-                >
-                  <SettingsActionIcon name="clear" />
-                </Button>
-              )}
-            </div>
-            <span aria-hidden="true">上下文长度</span>
-            <span aria-hidden="true">启用</span>
-          </div>
-          <ScrollArea
-            nativeScrollbars
-            className="connection-models-scroll"
-            fade="y"
-            viewportClassName="connection-models-viewport"
-            viewportRef={viewportRef}
-            viewportProps={{
-              role: 'region',
-              'aria-label': `${label} 的模型列表`,
-              tabIndex: 0,
+      <div className="connection-models-columns">
+        <div className="provider-search">
+          <SettingsActionIcon name="search" />
+          <Input
+            ref={searchRef}
+            className="connection-models-search"
+            type="search"
+            aria-label={`搜索 ${label} 的模型`}
+            placeholder="搜索模型名称"
+            value={query}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.preventDefault();
             }}
-          >
-            <div
-              className="settings-model-options"
-              aria-busy={busy || updating}
-              onFocusCapture={(event) => {
-                focusedRow.current = event.target;
+            onInput={(event) => {
+              setQuery(event.currentTarget.value);
+              if (viewportRef.current) viewportRef.current.scrollTop = 0;
+            }}
+          />
+          {query && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="清空模型搜索"
+              onClick={() => {
+                setQuery('');
+                searchRef.current?.focus();
+                if (viewportRef.current) viewportRef.current.scrollTop = 0;
               }}
             >
-              {visible.map((model) => (
-                <fieldset
-                  key={model.id}
-                  className="settings-model-option"
-                  aria-label={model.name}
-                  data-enabled={model.enabled}
-                  disabled={disabled || updating || !!adding}
-                  title={disabledReason}
-                >
-                  <div className="connection-model-name">
-                    <strong>{model.name}</strong>
-                    {model.details}
-                    {onRemove && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        className="draft-model-remove"
-                        aria-label={`移除模型 ${model.name}`}
-                        title="从列表移除"
-                        onClick={() => onRemove(model.id)}
-                      >
-                        <SettingsActionIcon name="clear" />
-                      </Button>
-                    )}
-                  </div>
-                  <div className="model-context">{model.context}</div>
-                  {model.toggle}
-                </fieldset>
-              ))}
-            </div>
-            {!visible.length && (
-              <div className="connection-models-empty" role="status">
-                {models.length ? '没有匹配的模型' : emptyText}
+              <SettingsActionIcon name="clear" />
+            </Button>
+          )}
+        </div>
+        <span aria-hidden="true">上下文长度</span>
+        <span aria-hidden="true">启用</span>
+      </div>
+      <ScrollArea
+        nativeScrollbars
+        className="connection-models-scroll"
+        fade="y"
+        viewportClassName="connection-models-viewport"
+        viewportRef={viewportRef}
+        viewportProps={{
+          role: 'region',
+          'aria-label': `${label} 的模型列表`,
+          tabIndex: 0,
+        }}
+      >
+        <div
+          className="settings-model-options"
+          aria-busy={busy || updating}
+          onFocusCapture={(event) => {
+            focusedRow.current = event.target;
+          }}
+        >
+          {adding?.row}
+          {visible.map((model) => (
+            <fieldset
+              key={model.id}
+              className="settings-model-option"
+              aria-label={model.name}
+              data-enabled={model.enabled}
+              disabled={disabled || updating || addingActive}
+              title={disabledReason}
+            >
+              <div className="connection-model-name">
+                <strong>{model.name}</strong>
+                {model.details}
+                {onRemove && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    className="draft-model-remove"
+                    aria-label={`移除模型 ${model.name}`}
+                    title="从列表移除"
+                    onClick={() => onRemove(model.id)}
+                  >
+                    <SettingsActionIcon name="clear" />
+                  </Button>
+                )}
               </div>
-            )}
-          </ScrollArea>
-        </>
-      )}
+              <div className="model-context">{model.context}</div>
+              {model.toggle}
+            </fieldset>
+          ))}
+        </div>
+        {!visible.length && (!addingActive || models.length > 0) && (
+          <div className="connection-models-empty" role="status">
+            {models.length ? '没有匹配的模型' : emptyText}
+          </div>
+        )}
+      </ScrollArea>
     </>
   );
 }

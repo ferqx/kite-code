@@ -4,6 +4,7 @@ import {
   modelEfforts,
   validInitialModelSettings,
   validModelRoleOperation,
+  validRemovedModelNames,
   validUserModelSetting,
 } from '../../config/model-settings';
 import { canonicalJson } from '../../json';
@@ -378,6 +379,7 @@ function safe(db: SqliteOperations, input: Parameters<Store['beginHostMutation']
                 'connectionId',
                 'credential',
                 'modelNames',
+                'removeModelNames',
                 'initialModelSettings',
                 'provider',
                 'protocol',
@@ -413,6 +415,7 @@ function safe(db: SqliteOperations, input: Parameters<Store['beginHostMutation']
           !operation.baseURL ||
           operation.baseURL.length > 4096 ||
           !validInitialModelSettings(operation) ||
+          !validRemovedModelNames(operation) ||
           !Array.isArray(operation.modelNames) ||
           operation.modelNames.some(
             (name) =>

@@ -164,7 +164,7 @@ test('Native directory discovery uses the observed Store and cancels only the ma
   expect(reader.submissions).toEqual([]);
 });
 
-test('only new provider saves can carry preferences for exact, distinct draft model names', () => {
+test('provider saves can carry preferences for exact, distinct added model names', () => {
   const row = { name: operation.modelNames[0]!, enabled: true, contextWindowTokens: 204800 };
   const save = {
     method: 'settings.providers.save' as const,
@@ -174,19 +174,58 @@ test('only new provider saves can carry preferences for exact, distinct draft mo
     operation: { ...operation, initialModelSettings: [row] },
   };
   expect(decodeNativeRequest(save)).toEqual(save);
+  const existing = {
+    ...save,
+    operation: { ...save.operation, connectionId: 'c'.repeat(64) },
+  };
+  expect(decodeNativeRequest(existing)).toEqual(existing);
   for (const op of [
-    { ...save.operation, connectionId: 'c'.repeat(64) },
-    ...[
-      [],
-      [row, row],
-      [{ ...row, name: 'absent' }],
-      [{ ...row, enabled: 1 }],
-      [{ ...row, contextWindowTokens: -1 }],
-      [{ ...row, reasoningEffort: 'high' }],
-      [{ ...row, opaqueRef: 'private' }],
-    ].map((initialModelSettings) => ({ ...operation, initialModelSettings })),
-  ])
+    [],
+    [row, row],
+    [{ ...row, name: 'absent' }],
+    [{ ...row, enabled: 1 }],
+    [{ ...row, contextWindowTokens: -1 }],
+    [{ ...row, reasoningEffort: 'high' }],
+    [{ ...row, opaqueRef: 'private' }],
+  ].map((initialModelSettings) => ({ ...operation, initialModelSettings })))
     expect(() => decodeNativeRequest({ ...save, operation: op })).toThrow('invalid_native_request');
+  expect(() =>
+    decodeNativeRequest({
+      ...save,
+      method: 'settings.providers.discover',
+      readId: crypto.randomUUID(),
+    }),
+  ).toThrow('invalid_native_request');
+});
+
+test('provider saves can remove exact existing model names without re-adding them', () => {
+  const remove: ProviderSettingsRequest['operation'] = {
+    ...operation,
+    connectionId: 'c'.repeat(64),
+    modelNames: [],
+    removeModelNames: [operation.modelNames[0]!],
+    credential: 'none',
+  };
+  const save = {
+    method: 'settings.providers.save' as const,
+    generation: 1,
+    observationId: 1,
+    operation: remove,
+  };
+  expect(decodeNativeRequest(save)).toEqual(save);
+  for (const invalid of [
+    { ...remove, kind: 'remove' as const },
+    { ...remove, connectionId: null },
+    { ...remove, removeModelNames: [] },
+    { ...remove, removeModelNames: [remove.modelNames[0]!, remove.modelNames[0]!] },
+    { ...remove, modelNames: [remove.modelNames[0]!] },
+    { ...remove, removeModelNames: ['  padded  '] },
+    { ...remove, removeModelNames: ['line\nbreak'] },
+    { ...remove, removeModelNames: [1] },
+  ] as unknown as ProviderSettingsRequest['operation'][])
+    expect(() => decodeNativeRequest({ ...save, operation: invalid })).toThrow(
+      'invalid_native_request',
+    );
   expect(() =>
     decodeNativeRequest({
       ...save,
@@ -505,6 +544,98 @@ test('Native Provider retains separate known credential/config outcomes and refu
     'configuration_storage_unavailable',
   );
   expect(writes).toBe(1);
+});
+
+test('Native Provider model deletion protects defaults, scheduled references and unknown names before removing one route', async () => {
+  const data = memoryPrivateData();
+  const currentView = structuredClone(view);
+  const connection = {
+    id: 'e'.repeat(64),
+    name: 'Local daily models',
+    baseURL: 'http://localhost:11434/v1',
+    protocol: 'chat-completions' as const,
+    hasCredential: false,
+    modelNames: ['local', 'other'],
+    modelIds: ['local-model', 'other-model'],
+    defaultModelIds: [] as string[],
+    roleModelIds: [] as string[],
+    canWrite: true,
+  };
+  currentView.providers.find((p) => p.id === 'ollama')!.connections.push(connection);
+  const writes: ProviderSettingsRequest[] = [];
+  const manager = new NativeProviderSettings(
+    {
+      getProviderSettings: async () => structuredClone(currentView),
+      updateProviderSettings: async (input: ProviderSettingsRequest) => {
+        writes.push(input);
+        return {
+          ...receipt(input),
+          receipt: {
+            status: 'applied',
+            credentialState: 'unchanged',
+            configurationState: 'published',
+          },
+        };
+      },
+    } as unknown as AgentClient,
+    () => ({ generation: 1, selection: 1, storeId: 'store' }),
+    () => {},
+    data,
+  );
+  const remove: ProviderSettingsRequest['operation'] = {
+    kind: 'upsert',
+    provider: 'ollama',
+    connectionId: connection.id,
+    baseURL: connection.baseURL,
+    protocol: 'chat-completions',
+    modelNames: [],
+    removeModelNames: ['local'],
+    credential: 'none',
+  };
+  let facts = await manager.read();
+  expect(() =>
+    manager.submit(facts.observationId, { ...remove, removeModelNames: ['missing'] }),
+  ).toThrow('provider_settings_override');
+  for (const invalid of [
+    { ...remove, kind: 'remove' as const },
+    { ...remove, modelNames: ['local'] },
+    { ...remove, removeModelNames: ['local', 'local'] },
+    { ...remove, removeModelNames: [' local '] },
+  ])
+    expect(() => manager.submit(facts.observationId, invalid)).toThrow('invalid_request');
+  connection.defaultModelIds = ['local-model'];
+  facts = await manager.read();
+  expect(() => manager.submit(facts.observationId, remove)).toThrow(
+    'provider_default_model_in_use',
+  );
+  connection.defaultModelIds = [];
+  const roleTask = data.saveScheduledTask({
+    name: 'Morning report',
+    storeId: 'store',
+    workspaceId: 'work',
+    modelId: 'local-model',
+    prompt: 'test-only',
+    enabled: false,
+    schedule: { frequency: 'daily', time: '09:00', timeZone: 'UTC' },
+  });
+  connection.roleModelIds = ['local-model'];
+  facts = await manager.read();
+  expect(() => manager.submit(facts.observationId, remove)).toThrow('provider_model_role_in_use');
+  connection.roleModelIds = [];
+  facts = await manager.read();
+  expect(() => manager.submit(facts.observationId, remove)).toThrow(
+    'provider_scheduled_model_in_use',
+  );
+  const removeOther = { ...remove, removeModelNames: ['other'] };
+  expect(await manager.submit(facts.observationId, removeOther)).toMatchObject({
+    phase: 'applied',
+    credentialState: 'unchanged',
+    configurationState: 'published',
+  });
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).not.toHaveProperty('secret');
+  expect(writes[0]?.operation).toEqual(removeOther);
+  expect(data.scheduledTasks().map((entry) => entry.id)).toEqual([roleTask.id]);
 });
 
 test('Native Provider deletion protects fresh default, scheduled and unfinished-run references and never includes a secret', async () => {

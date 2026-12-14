@@ -17,6 +17,7 @@ import {
   resolveConfiguration,
   updateConfigurationFile,
   validInitialModelSettings,
+  validRemovedModelNames,
 } from '@kite-ai/agent/config';
 import { modelInputCapacity } from '@kite-ai/agent/context-estimate';
 import type { Json } from '@kite-ai/agent/extensions';
@@ -1071,7 +1072,19 @@ export function createConfigurationManagement(options: {
     async updateProviders(input) {
       const ifMatch = input.expectedReadSet.userEtag;
       const operation = structuredClone(input.operation);
-      if (!validInitialModelSettings(operation)) throw new AgentError('invalid_request');
+      if (!validInitialModelSettings(operation) || !validRemovedModelNames(operation))
+        throw new AgentError('invalid_request');
+      if (operation.initialModelSettings && options.runtime) {
+        if ((await options.runtime.getMetadata()).storeId !== input.expectedStoreId)
+          throw new AgentError('store_mismatch');
+        const existingNames = new Set(
+          ((rawModels().user.value.models ?? []) as JsonObject[])
+            .filter((entry) => providerConnectionId(entry) === operation.connectionId)
+            .map((entry) => entry.model),
+        );
+        if (operation.initialModelSettings.some((row) => existingNames.has(row.name)))
+          throw new AgentError('invalid_request');
+      }
       return mutate(
         input,
         'provider_settings.update',
@@ -1163,12 +1176,35 @@ export function createConfigurationManagement(options: {
               configurationState = 'published';
               return { etag: result.etag, credentialState, configurationState };
             }
+            const removeNames = operation.removeModelNames
+              ? providerModelNames(operation.removeModelNames)
+              : [];
+            const removedModels =
+              removeNames.length > 0
+                ? existing.filter((model) => removeNames.includes(String(model.model)))
+                : [];
+            const removedIds = new Set(removedModels.map((model) => String(model.id)));
+            if (removeNames.length) {
+              if (!connection || operation.connectionId === null)
+                throw new AgentError('provider_settings_override');
+              if (removedModels.length !== removeNames.length)
+                throw new AgentError('provider_settings_override');
+              if (
+                removedModels.some(
+                  (model) =>
+                    model.id === state.effective.modelId || model.id === state.user.value.modelId,
+                )
+              )
+                throw new AgentError('provider_default_model_in_use');
+              if (modelRoleModelIds(state.effective.modelRoles).some((id) => removedIds.has(id)))
+                throw new AgentError('provider_model_role_in_use');
+            }
             // A directory refresh never changes an existing protocol implicitly.
             const protocol = modelProtocol(provider.id, operation.protocol ?? connection?.protocol);
             if (connection && provider.id === 'openai' && protocol !== connection.protocol)
               throw new AgentError('provider_protocol_locked');
             let names = providerModelNames(operation.modelNames);
-            if (!names.length) {
+            if (!names.length && !removeNames.length) {
               const secret =
                 operation.credential === 'replace'
                   ? input.secret
@@ -1188,7 +1224,9 @@ export function createConfigurationManagement(options: {
             const connectionId = operation.connectionId ?? randomBytes(32).toString('hex');
             const name =
               operation.name === undefined ? undefined : providerConnectionName(operation.name);
-            const models = structuredClone(raw);
+            const models = structuredClone(raw).filter(
+              (model) => !removedIds.has(String(model.id)),
+            );
             const changed: JsonObject[] = [];
             for (const model of models) {
               if (!existing.some((entry) => entry.id === model.id)) continue;
@@ -1201,6 +1239,8 @@ export function createConfigurationManagement(options: {
               changed.push(model);
             }
             const existingNames = new Set(changed.map((model) => model.model));
+            if (operation.initialModelSettings?.some((row) => existingNames.has(row.name)))
+              throw new AgentError('invalid_request');
             const additions = userConfiguration.createModels(
               provider.id,
               names.filter((name) => !existingNames.has(name)),
@@ -1243,6 +1283,10 @@ export function createConfigurationManagement(options: {
                 explicit: fresh.explicit,
               });
               createConfigurationSnapshot(effective);
+              if (effective.models?.some((model) => removedIds.has(String(model.id))))
+                throw new AgentError('provider_settings_override');
+              if (modelRoleModelIds(effective.modelRoles).some((id) => removedIds.has(id)))
+                throw new AgentError('provider_model_role_in_use');
               for (const model of changed) {
                 const actual = effective.models?.find((entry) => entry.id === model.id);
                 if (

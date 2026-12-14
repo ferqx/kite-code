@@ -138,6 +138,116 @@
   color: var(--muted-foreground);
   font-size: 13px;
 }
+.kite-client .desktop-settings .provider-model-add-row > * {
+  min-width: 0;
+}
+.kite-client .desktop-settings .connection-model-name:has(.draft-model-remove) {
+  position: relative;
+  padding-inline-end: 32px;
+}
+.kite-client .desktop-settings .connection-model-name .draft-model-remove {
+  position: absolute;
+  inset-inline-end: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  opacity: 0;
+  color: var(--muted-foreground);
+}
+.kite-client
+  .desktop-settings
+  .connection-model-name:is(:hover, :focus-within)
+  .draft-model-remove,
+.kite-client .desktop-settings .connection-model-name .draft-model-remove:focus-visible {
+  opacity: 1;
+}
+@media (hover: none) {
+  .kite-client .desktop-settings .connection-model-name .draft-model-remove {
+    opacity: 1;
+  }
+}
+.kite-client .desktop-settings .provider-model-add-name {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 3px;
+}
+.kite-client .desktop-settings .provider-model-add-name:has(.provider-model-add-remove) input {
+  padding-inline-end: 34px;
+}
+.kite-client .desktop-settings .provider-model-add-remove {
+  position: absolute;
+  inset-inline-end: 0;
+  top: 0;
+  width: 30px;
+  height: 32px;
+  opacity: 0;
+  color: var(--muted-foreground);
+}
+.kite-client .desktop-settings .provider-model-add-name:is(:hover, :focus-within) .provider-model-add-remove,
+.kite-client .desktop-settings .provider-model-add-remove:focus-visible {
+  opacity: 1;
+}
+@media (hover: none) {
+  .kite-client .desktop-settings .provider-model-add-remove {
+    opacity: 1;
+  }
+}
+.kite-client
+  .desktop-settings
+  .connection-models-page
+  .provider-model-add-name
+  input[data-slot="input"] {
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  padding-inline: 10px;
+  font-size: 13px;
+  font-weight: 400;
+  border: 1px solid var(--border);
+  color: var(--foreground);
+  background: transparent;
+  border-radius: 8px;
+  box-shadow: none;
+}
+.kite-client
+  .desktop-settings
+  .connection-models-page
+  .provider-model-add-name
+  input[data-slot="input"]:enabled:is(:hover, :focus) {
+  border-color: var(--input);
+  background: var(--control-hover);
+}
+.kite-client
+  .desktop-settings
+  .connection-models-page
+  .provider-model-add-name
+  input[data-slot="input"]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.kite-client
+  .desktop-settings
+  .connection-models-page
+  .provider-model-add-name
+  input[data-slot="input"]::placeholder {
+  color: var(--muted-foreground);
+  opacity: 1;
+}
+.kite-client
+  .desktop-settings
+  .connection-models-page
+  .provider-model-add-name
+  input[data-slot="input"][aria-invalid="true"] {
+  border-color: var(--destructive);
+}
+.kite-client .desktop-settings .provider-model-add-row .model-setting-error {
+  display: block;
+  margin-block-start: 0;
+  color: var(--destructive);
+  font-size: 12px;
+  line-height: 17px;
+}
 .kite-client .desktop-settings .settings-model-option > [role="switch"] {
   justify-self: center;
 }

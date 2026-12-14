@@ -471,6 +471,7 @@ const providerSettingsOperation = z.strictObject({
   connectionId: etag.nullable(),
   baseURL: z.string().min(1).max(4096),
   modelNames: z.array(z.string().min(1).max(256)),
+  removeModelNames: z.array(z.string().min(1).max(256)).min(1).optional(),
   initialModelSettings: z
     .array(
       z.strictObject({
@@ -1101,6 +1102,7 @@ export const schemas = {
     expectedReadSet: modelSettingsReadSet,
     operation: providerSettingsOperation.omit({
       modelNames: true,
+      removeModelNames: true,
       initialModelSettings: true,
       kind: true,
     }),
@@ -1111,6 +1113,7 @@ export const schemas = {
     readSet: modelSettingsReadSet,
     operation: providerSettingsOperation.omit({
       modelNames: true,
+      removeModelNames: true,
       initialModelSettings: true,
       kind: true,
     }),

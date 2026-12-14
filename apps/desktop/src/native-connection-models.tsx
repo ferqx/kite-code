@@ -17,7 +17,7 @@ export type ConnectionAction = 'edit' | 'add-models';
 export type ConnectionEditor = {
   action: ConnectionAction;
   content: ReactNode;
-  modelImport?: ReactNode;
+  addRow?: ReactNode;
   actions: ReactNode;
   dirty: boolean;
   close: () => void;
@@ -29,6 +29,7 @@ interface ConnectionNavigation {
   panelHost: HTMLElement | null;
   editorControl?: RefObject<NativeSettingsEditorControl | null>;
   editor?: ConnectionEditor;
+  onRemoveModel?: (modelName: string) => void;
   updateCatalog?: (signal: AbortSignal) => Promise<CatalogUpdateResult>;
   refreshBlocked?: boolean;
   notices?: ReactNode;
@@ -262,7 +263,9 @@ export function NativeConnectionModels({
                 importedRevision={management?.importedRevision}
                 searchRef={searchRef}
                 disabled={editing}
-                disabledReason={editor?.dirty ? '请先保存或取消上方的更改' : undefined}
+                disabledReason={
+                  adding ? undefined : editor?.dirty ? '请先保存或取消上方的更改' : undefined
+                }
                 busy={state.reading || state.writing}
                 refresh={
                   management?.updateCatalog
@@ -275,9 +278,15 @@ export function NativeConnectionModels({
                     : undefined
                 }
                 onAdd={management?.canImport ? addModels : undefined}
-                adding={
-                  adding ? { actions: editor.actions, content: editor.modelImport } : undefined
+                onRemove={
+                  management?.onRemoveModel
+                    ? (id) => {
+                        const model = models.find((entry) => entry.id === id);
+                        if (model) management.onRemoveModel!(model.model ?? model.id);
+                      }
+                    : undefined
                 }
+                adding={adding ? { actions: editor.actions, row: editor.addRow } : undefined}
               />
             </section>
           </NativeSettingsDetail>,

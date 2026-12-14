@@ -1,8 +1,6 @@
 import { expect, test } from 'bun:test';
-import { JSDOM } from 'jsdom';
 import { act } from 'react';
 import type {
-  NativeBridge,
   NativeModelSettingsFacts,
   NativeModelSettingsSubmission,
   NativeProviderSettingsFacts,
@@ -11,255 +9,14 @@ import type {
   NativeSelection,
 } from '../../src/native-bridge';
 import { nativeModelToggleQueue } from '../../src/native-model-toggle-queue';
-import { prepareDesktopDom } from '../native-page-dom.fixture';
-
-// Import the real dropdown in a browser environment, as in the model settings tests.
-const bootstrap = new JSDOM('<!doctype html><div></div>', { pretendToBeVisual: true });
-const bootstrapPrior = {
-  window: globalThis.window,
-  document: globalThis.document,
-  navigator: globalThis.navigator,
-};
-Object.assign(globalThis, {
-  window: bootstrap.window,
-  document: bootstrap.window.document,
-  navigator: bootstrap.window.navigator,
-});
-const { createRoot } = await import('react-dom/client');
-const { NativeProviderModelSettings } = await import('../../src/native-provider-model-settings');
-Object.assign(globalThis, bootstrapPrior);
-bootstrap.window.close();
-
-function configuration() {
-  const providers: NativeProviderSettingsFacts = {
-    kind: 'settings.providers',
-    observationId: 7,
-    storeId: 'store',
-    canWrite: true,
-    errors: [],
-    providers: [
-      {
-        id: 'compatible',
-        label: 'Compatible',
-        defaultBaseURL: 'https://same.invalid/v1',
-        requiresCredential: false,
-        connections: [
-          {
-            id: 'connection-a',
-            name: 'Same service',
-            baseURL: 'https://same.invalid/v1',
-            hasCredential: true,
-            modelNames: ['same-model'],
-            modelIds: ['a'],
-            defaultModelIds: ['a'],
-            canWrite: true,
-          },
-          {
-            id: 'connection-b',
-            name: 'Same service',
-            baseURL: 'https://same.invalid/v1',
-            hasCredential: true,
-            modelNames: ['same-model'],
-            modelIds: ['b', 'a'],
-            defaultModelIds: [],
-            canWrite: true,
-          },
-        ],
-      },
-    ],
-  };
-  const models: NativeModelSettingsFacts = {
-    kind: 'settings.models',
-    observationId: 11,
-    storeId: 'store',
-    scope: 'user',
-    canWrite: true,
-    errors: [],
-    defaultModelId: 'a',
-    models: [
-      {
-        id: 'a',
-        provider: 'compatible',
-        model: 'same-model',
-        enabled: true,
-        configured: true,
-        diagnostics: [],
-      },
-      {
-        id: 'b',
-        provider: 'compatible',
-        model: 'same-model',
-        enabled: true,
-        configured: true,
-        diagnostics: [],
-      },
-      {
-        id: 'unmapped',
-        provider: 'compatible',
-        model: 'unmapped-model',
-        enabled: false,
-        configured: true,
-        diagnostics: [],
-      },
-    ],
-  };
-  return { providers, models };
-}
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  return {
-    promise: new Promise<T>((done) => {
-      resolve = done;
-    }),
-    resolve: (value: T) => resolve(value),
-  };
-}
-function fixture(
-  request: NativeBridge['request'],
-  onModelWritingChange?: (writing: boolean) => void,
-) {
-  const dom = new JSDOM(
-    '<!doctype html><div id="settings" class="desktop-settings"><main id="root" class="settings-content"></main><div id="panel"></div></div>',
-    {
-      url: 'http://localhost',
-      pretendToBeVisual: true,
-    },
-  );
-  const prior = {
-    window: globalThis.window,
-    document: globalThis.document,
-    navigator: globalThis.navigator,
-  };
-  const restoreLayout = prepareDesktopDom(dom);
-  Object.assign(dom.window.HTMLElement.prototype, { attachEvent() {}, detachEvent() {} });
-  Object.assign(globalThis, {
-    window: dom.window,
-    document: dom.window.document,
-    navigator: dom.window.navigator,
-    IS_REACT_ACT_ENVIRONMENT: true,
-  });
-  const element = dom.window.document.getElementById('settings')!;
-  const panelHost = dom.window.document.getElementById('panel')!;
-  const root = createRoot(dom.window.document.getElementById('root')!);
-  const calls: NativeRequest[] = [];
-  const bridge: NativeBridge = {
-    watch: () => () => {},
-    request: async (input) => {
-      calls.push(input);
-      return request(input);
-    },
-  };
-  let saved = 0;
-  const selection = {
-    storeId: 'store',
-    session: { id: 'selected', workspaceId: 'w' },
-    viewSelection: 1,
-  } as NativeSelection;
-  const button = (name: string) =>
-    [...element.querySelectorAll<HTMLButtonElement>('button')].find(
-      (node) => node.getAttribute('aria-label') === name || node.textContent === name,
-    )!;
-  const toggle = (id: string) =>
-    element.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="启用模型 ${id}"]`)!;
-  const field = (name: string) =>
-    element.querySelector<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
-      `[aria-label="${name}"]`,
-    )!;
-  const render = (
-    providerSubmissions: NativeProviderSubmission[] = [],
-    modelSubmissions: NativeModelSettingsSubmission[] = [],
-    selected = selection,
-  ) =>
-    act(async () =>
-      root.render(
-        <NativeProviderModelSettings
-          bridge={bridge}
-          generation={1}
-          selection={selected}
-          storeId="store"
-          providerSubmissions={providerSubmissions}
-          modelSubmissions={modelSubmissions}
-          onSaved={() => saved++}
-          onModelWritingChange={onModelWritingChange}
-          panelHost={panelHost}
-        />,
-      ),
-    );
-  async function openMenu(index = 0) {
-    const trigger = element.querySelectorAll<HTMLButtonElement>(
-      '.provider-instance .provider-more',
-    )[index]!;
-    await act(async () => {
-      trigger.dispatchEvent(
-        new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }),
-      );
-    });
-    const menu = element.querySelector<HTMLElement>('.provider-action-menu')!;
-    expect(menu).not.toBeNull();
-    return menu;
-  }
-  return {
-    dom,
-    element,
-    openMenu,
-    editConnection: async (index = 0) => {
-      const menu = await openMenu(index);
-      await act(async () => menu.querySelector<HTMLElement>('[aria-label^="编辑 "]')!.click());
-    },
-    panelHost,
-    calls,
-    bridge,
-    button,
-    toggle,
-    field,
-    render,
-    hide: () => act(async () => root.render(null)),
-    openModels: async (label: string, index = 0) => {
-      const catalog = [...element.querySelectorAll<HTMLButtonElement>('button')].filter(
-        (entry) => entry.getAttribute('aria-label') === `管理 ${label} 的模型`,
-      )[index]!;
-      expect(catalog.disabled).toBe(false);
-      if (catalog.getAttribute('aria-current') !== 'page')
-        await act(async () => {
-          catalog.dispatchEvent(
-            new dom.window.MouseEvent('pointerdown', { bubbles: true, button: 0 }),
-          );
-          catalog.click();
-          await new Promise((resolve) => setTimeout(resolve, 0));
-        });
-      const popup = element.querySelector<HTMLElement>(`aside[aria-label="${label} 的模型管理"]`)!;
-      expect(popup).not.toBeNull();
-      expect(panelHost.querySelectorAll('.connection-models-page')).toHaveLength(1);
-      expect(popup.querySelector('[role="dialog"]')).toBeNull();
-      return popup;
-    },
-    get saved() {
-      return saved;
-    },
-    click: (name: string) => act(async () => button(name).click()),
-    edit: (name: string, value: string) =>
-      act(async () => {
-        const input = field(name);
-        const prototype =
-          input.tagName === 'TEXTAREA'
-            ? dom.window.HTMLTextAreaElement.prototype
-            : input.tagName === 'SELECT'
-              ? dom.window.HTMLSelectElement.prototype
-              : dom.window.HTMLInputElement.prototype;
-        Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(input, value);
-        input.dispatchEvent(
-          new dom.window.Event(input.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }),
-        );
-      }),
-    async close() {
-      await act(async () => root.unmount());
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      restoreLayout();
-      Object.assign(globalThis, prior);
-      dom.window.close();
-    },
-  };
-}
+import {
+  configuration,
+  deferred,
+  effortOptions,
+  fixture,
+  press,
+  windowOption,
+} from './native-provider-model-settings-dom.fixture';
 
 test('one settings surface assigns same-name same-endpoint connections by exact model IDs once and retains unmapped models', async () => {
   const state = configuration();
@@ -366,18 +123,24 @@ test('one searchable directory puts configured connections first and opens a mat
   }
 });
 
-test('a single-model card opens its provider first and imports only new IDs without asking for credentials', async () => {
+test('a single-model card adds one editable row with name, context and enable state without asking for credentials', async () => {
   const { models, providers } = configuration();
   const connection = providers.providers[0]!.connections[1]!;
   const f = fixture(async (input) => {
     if (input.method === 'settings.providers.read') return structuredClone(providers);
     if (input.method === 'settings.models.read') return structuredClone(models);
-    if (input.method === 'settings.providers.discover')
-      return { kind: 'settings.providers.directory', modelNames: ['same-model', 'new-model'] };
     if (input.method === 'settings.providers.save') {
       connection.modelIds!.push('new');
       connection.modelNames.push('new-model');
-      models.models.push({ ...models.models[1]!, id: 'new', model: 'new-model', enabled: false });
+      models.models.push({
+        ...models.models[1]!,
+        id: 'new',
+        model: 'new-model',
+        enabled: true,
+        contextWindowTokens: 131072,
+        contextWindowDefaultTokens: 131072,
+        contextWindowEditable: true,
+      });
       providers.observationId++;
       models.observationId++;
       return {
@@ -405,23 +168,281 @@ test('a single-model card opens its provider first and imports only new IDs with
     expect(f.field('API key')).toBeNull();
     expect(f.field('服务地址').matches(':disabled')).toBe(true);
     expect(f.field('模型名称').value).toBe('');
-    await f.click('获取模型目录');
-    const checks = [...f.panelHost.querySelectorAll<HTMLInputElement>('input[type=checkbox]')];
-    expect(checks[0]!.disabled && checks[0]!.checked).toBe(true);
-    await f.click('全选');
-    expect(f.field('模型名称').value).toBe('new-model');
-    await f.click('添加模型');
+    const rows = [...page.querySelectorAll('.settings-model-option')];
+    expect(rows).toHaveLength(2);
+    expect(rows[0]!.getAttribute('aria-label')).toBe('新模型');
+    expect(f.dom.window.document.activeElement).toBe(f.field('模型名称'));
+    expect(rows[0]!.textContent).toContain('256K');
+    expect(page.querySelector('[aria-label="启用新模型"]')!.getAttribute('aria-checked')).toBe(
+      'false',
+    );
+    expect(f.toggle('b').matches(':disabled')).toBe(true);
+    await windowOption(f, '128K');
+    await f.edit('模型名称', 'new-model');
+    await act(async () => {
+      page.querySelector<HTMLElement>('[role=switch][aria-label="启用新模型"]')!.click();
+    });
+    await press(f, f.field('模型名称'), 'Enter');
     const saves = f.calls.filter((r) => r.method === 'settings.providers.save');
     expect(saves).toHaveLength(1);
-    expect(saves[0]!.operation).toMatchObject({
+    expect(saves[0]!.operation).toEqual({
+      kind: 'upsert',
+      name: 'Same service',
+      provider: 'compatible',
       connectionId: 'connection-b',
+      baseURL: 'https://same.invalid/v1',
+      protocol: 'chat-completions',
       credential: 'keep',
       modelNames: ['new-model'],
+      initialModelSettings: [{ name: 'new-model', enabled: true, contextWindowTokens: 131072 }],
     });
+    expect(f.calls.some((input) => input.method === 'settings.providers.discover')).toBe(false);
     expect(f.field('搜索 Same service 的模型').value).toBe('');
-    expect(f.toggle('new').getAttribute('aria-checked')).toBe('false');
+    expect(f.toggle('new').getAttribute('aria-checked')).toBe('true');
     expect(f.toggle('b').getAttribute('aria-checked')).toBe('true');
     expect(f.toggle('a')).toBeNull();
+  } finally {
+    await f.close();
+  }
+});
+
+test('the new model row validates empty, duplicate and invalid window values before saving and cancels cleanly', async () => {
+  const { models, providers } = configuration();
+  const f = fixture(async (input) => {
+    if (input.method === 'settings.providers.read') return structuredClone(providers);
+    if (input.method === 'settings.models.read') return structuredClone(models);
+    return null;
+  });
+  try {
+    await f.render();
+    const page = await f.openModels('Same service');
+    const originalName = f.field('提供商名称').value;
+    await f.click('添加模型');
+    expect(page.querySelectorAll('.provider-model-add-row')).toHaveLength(1);
+    await f.click('添加模型');
+    expect(page.querySelector('.provider-model-add-row [role="alert"]')?.textContent).toBe(
+      '请输入模型名称。',
+    );
+    expect(f.dom.window.document.activeElement).toBe(f.field('模型名称'));
+    await f.edit('模型名称', '   ');
+    await f.click('添加模型');
+    expect(page.querySelector('.provider-model-add-row [role="alert"]')?.textContent).toBe(
+      '请输入模型名称。',
+    );
+    await f.edit('模型名称', 'same-model');
+    await f.click('添加模型');
+    expect(page.querySelector('.provider-model-add-row [role="alert"]')?.textContent).toBe(
+      '该模型已存在。',
+    );
+    expect(f.calls.some((input) => input.method === 'settings.providers.save')).toBe(false);
+    await f.edit('模型名称', 'valid-model');
+    await f.edit('提供商名称', 'Unsaved name');
+    await windowOption(f, '自定义');
+    await f.edit('自定义 新模型 的上下文长度', '0');
+    await press(f, f.field('自定义 新模型 的上下文长度'), 'Enter');
+    await f.click('添加模型');
+    expect(f.field('自定义 新模型 的上下文长度').getAttribute('aria-invalid')).toBe('true');
+    expect(f.calls.some((input) => input.method === 'settings.providers.save')).toBe(false);
+    expect(f.field('提供商名称').value).toBe('Unsaved name');
+    await f.click('取消');
+    expect(page.querySelector('.provider-model-add-row')).toBeNull();
+    expect(f.field('模型名称')).toBeNull();
+    expect(f.field('提供商名称').value).toBe(originalName);
+    expect(f.toggle('a').matches(':disabled')).toBe(false);
+  } finally {
+    await f.close();
+  }
+});
+
+test('the new model rows stage multiple distinct names and preferences into one connection save', async () => {
+  const { models, providers } = configuration();
+  const f = fixture(async (input) => {
+    if (input.method === 'settings.providers.read') return structuredClone(providers);
+    if (input.method === 'settings.models.read') return structuredClone(models);
+    if (input.method === 'settings.providers.save')
+      return {
+        kind: 'settings.providers.submission',
+        commandId: 'batch-added',
+        storeId: 'store',
+        observationId: input.observationId,
+        phase: 'applied',
+        operation: input.operation,
+      };
+    return null;
+  });
+  try {
+    await f.render();
+    const page = await f.openModels('Same service', 1);
+    await f.click('添加模型');
+    await f.edit('模型名称', 'first-new');
+    await windowOption(f, '128K');
+    await act(async () => {
+      page.querySelector<HTMLElement>('[role=switch][aria-label="启用新模型"]')!.click();
+    });
+    await f.click('添加一行');
+    expect(page.querySelectorAll('.provider-model-add-row')).toHaveLength(2);
+    expect(f.dom.window.document.activeElement).toBe(f.field('模型名称 2'));
+    await f.edit('模型名称 2', 'first-new');
+    await f.click('添加模型');
+    expect(f.calls.some((input) => input.method === 'settings.providers.save')).toBe(false);
+    const second = page.querySelector<HTMLElement>(
+      '.provider-model-add-row[aria-label="新模型 2"]',
+    )!;
+    expect(second.querySelector('[role="alert"]')?.textContent).toBe('该模型已存在。');
+    expect(f.dom.window.document.activeElement).toBe(f.field('模型名称 2'));
+    await f.edit('模型名称 2', 'second-new');
+    await act(async () => {
+      page.querySelector<HTMLElement>('[role=switch][aria-label="启用新模型 2"]')!.click();
+    });
+    await f.click('添加模型');
+    const saves = f.calls.filter((input) => input.method === 'settings.providers.save');
+    expect(saves).toHaveLength(1);
+    expect(saves[0]!.operation).toEqual({
+      kind: 'upsert',
+      name: 'Same service',
+      provider: 'compatible',
+      connectionId: 'connection-b',
+      baseURL: 'https://same.invalid/v1',
+      protocol: 'chat-completions',
+      credential: 'keep',
+      modelNames: ['first-new', 'second-new'],
+      initialModelSettings: [
+        { name: 'first-new', enabled: true, contextWindowTokens: 131072 },
+        { name: 'second-new', enabled: true },
+      ],
+    });
+    expect(page.querySelector('.provider-model-add-row')).toBeNull();
+  } finally {
+    await f.close();
+  }
+});
+
+test('an existing connection removes a model row through one exact upsert without closing the list', async () => {
+  const { models, providers } = configuration();
+  const connection = providers.providers[0]!.connections[0]!;
+  connection.modelNames = ['alpha', 'beta'];
+  connection.modelIds = ['a', 'b'];
+  connection.defaultModelIds = ['a'];
+  providers.providers[0]!.connections = [connection];
+  models.models = [
+    {
+      id: 'a',
+      provider: 'compatible',
+      model: 'alpha',
+      enabled: true,
+      configured: true,
+      diagnostics: [],
+    },
+    {
+      id: 'b',
+      provider: 'compatible',
+      model: 'beta',
+      enabled: false,
+      configured: true,
+      diagnostics: [],
+    },
+  ];
+  const f = fixture(async (input) => {
+    if (input.method === 'settings.providers.read') return structuredClone(providers);
+    if (input.method === 'settings.models.read') return structuredClone(models);
+    if (input.method === 'settings.providers.save') {
+      connection.modelNames = ['alpha'];
+      connection.modelIds = ['a'];
+      models.models = models.models.filter((model) => model.id !== 'b');
+      providers.observationId++;
+      models.observationId++;
+      return {
+        kind: 'settings.providers.submission',
+        commandId: 'removed-beta',
+        storeId: 'store',
+        observationId: input.observationId,
+        phase: 'applied',
+        operation: input.operation,
+      };
+    }
+    return null;
+  });
+  try {
+    await f.render();
+    const page = await f.openModels('Same service');
+    expect(f.toggle('a')).not.toBeNull();
+    expect(f.toggle('b')).not.toBeNull();
+    await f.click('移除模型 beta');
+    const saves = f.calls.filter((input) => input.method === 'settings.providers.save');
+    expect(saves).toEqual([
+      {
+        method: 'settings.providers.save',
+        generation: 1,
+        observationId: 7,
+        operation: {
+          kind: 'upsert',
+          provider: 'compatible',
+          connectionId: 'connection-a',
+          baseURL: 'https://same.invalid/v1',
+          modelNames: [],
+          removeModelNames: ['beta'],
+          credential: 'keep',
+        },
+      },
+    ]);
+    expect(page.isConnected).toBe(true);
+    expect(f.toggle('a')).not.toBeNull();
+    expect(f.toggle('b')).toBeNull();
+    expect(page.querySelector('[role="alert"]')).toBeNull();
+  } finally {
+    await f.close();
+  }
+});
+
+test('a rejected model removal keeps the row and shows an actionable message', async () => {
+  const { models, providers } = configuration();
+  const connection = providers.providers[0]!.connections[0]!;
+  connection.modelNames = ['alpha', 'beta'];
+  connection.modelIds = ['a', 'b'];
+  connection.defaultModelIds = ['a'];
+  providers.providers[0]!.connections = [connection];
+  models.models = [
+    {
+      id: 'a',
+      provider: 'compatible',
+      model: 'alpha',
+      enabled: true,
+      configured: true,
+      diagnostics: [],
+    },
+    {
+      id: 'b',
+      provider: 'compatible',
+      model: 'beta',
+      enabled: false,
+      configured: true,
+      diagnostics: [],
+    },
+  ];
+  const f = fixture(async (input) => {
+    if (input.method === 'settings.providers.read') return structuredClone(providers);
+    if (input.method === 'settings.models.read') return structuredClone(models);
+    if (input.method === 'settings.providers.save')
+      return {
+        kind: 'settings.providers.submission',
+        commandId: 'blocked-alpha',
+        storeId: 'store',
+        observationId: input.observationId,
+        phase: 'failed',
+        operation: input.operation,
+        error: 'provider_default_model_in_use',
+      };
+    return null;
+  });
+  try {
+    await f.render();
+    await f.openModels('Same service');
+    await f.click('移除模型 alpha');
+    expect(f.toggle('a')).not.toBeNull();
+    expect(f.toggle('b')).not.toBeNull();
+    expect(f.dom.window.document.querySelector('.native-toast-card')?.textContent).toContain(
+      '该模型是当前默认模型，请先切换默认模型后再删除。',
+    );
   } finally {
     await f.close();
   }
@@ -533,31 +554,6 @@ test('refresh discovers once per explicit click, appends only unseen IDs, leaves
     await f.close();
   }
 });
-
-type Mounted = ReturnType<typeof fixture>;
-async function press(f: Mounted, node: Element, key: string) {
-  await act(async () => {
-    node.dispatchEvent(
-      new f.dom.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }),
-    );
-  });
-}
-async function windowOption(f: Mounted, label: string) {
-  const select = f.panelHost.querySelector('.settings-model-option [role=combobox]')!;
-  await press(f, select, 'ArrowDown');
-  const option = [...f.dom.window.document.querySelectorAll<HTMLElement>('[role=option]')].find(
-    (node) => node.textContent?.startsWith(label),
-  );
-  expect(option).toBeDefined();
-  await press(f, option!, 'Enter');
-}
-async function effortOptions(f: Mounted) {
-  await press(f, f.panelHost.querySelector('.model-effort-select')!, 'ArrowDown');
-  return (label: string) =>
-    [...f.element.querySelectorAll<HTMLElement>('[role=menuitemcheckbox]')].find(
-      (n) => n.textContent === label,
-    )!;
-}
 
 test('the provider table edits an exact disabled route, coalesces checked levels and preserves filter, scroll and focus', async () => {
   const { providers, models } = configuration();

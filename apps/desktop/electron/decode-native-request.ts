@@ -744,14 +744,14 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     const operation = record(input.operation);
     const save = method === 'settings.providers.save';
     exact(operation, [
-      ...(save ? ['kind', 'name', 'modelNames', 'initialModelSettings'] : []),
+      ...(save ? ['kind', 'name', 'modelNames', 'removeModelNames', 'initialModelSettings'] : []),
       'provider',
       'protocol',
       'connectionId',
       'baseURL',
       'credential',
     ]);
-    if (operation.initialModelSettings !== undefined) {
+    if (operation.initialModelSettings !== undefined || operation.removeModelNames !== undefined) {
       try {
         validateRequest('ProviderSettingsOperation', operation);
       } catch {
@@ -773,8 +773,29 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
         (operation.connectionId === null ||
           operation.credential !== 'none' ||
           input.secret !== undefined ||
+          operation.removeModelNames !== undefined ||
           !Array.isArray(operation.modelNames) ||
           operation.modelNames.length !== 0)) ||
+      (operation.removeModelNames !== undefined &&
+        (!Array.isArray(operation.removeModelNames) ||
+          !operation.removeModelNames.length ||
+          operation.connectionId === null ||
+          new Set(operation.removeModelNames).size !== operation.removeModelNames.length ||
+          operation.removeModelNames.some(
+            (name) =>
+              typeof name !== 'string' ||
+              !name ||
+              name.trim() !== name ||
+              name.length > 256 ||
+              /[\r\n]/.test(name) ||
+              name.includes(String.fromCharCode(0)),
+          ) ||
+          (Array.isArray(operation.modelNames) &&
+            operation.modelNames.some(
+              (name) =>
+                typeof name === 'string' &&
+                (operation.removeModelNames as string[]).includes(name.trim()),
+            )))) ||
       !['openai', 'deepseek', 'compatible', 'ollama', 'codex'].includes(
         String(operation.provider),
       ) ||

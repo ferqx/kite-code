@@ -289,6 +289,199 @@ for (const format of ['provider', 'assembly'] as const) {
   });
 }
 
+test('an existing connection save applies draft preferences only to newly added model names', async () => {
+  const f = await fixture();
+  try {
+    const endpoint = 'https://local.invalid/v1';
+    const conn = manual('compatible', endpoint);
+    const create = await f.input('existing-create', {
+      ...conn,
+      kind: 'upsert',
+      name: 'Existing',
+      modelNames: ['prior'],
+    });
+    expect((await f.client.updateProviderSettings(create)).state).toBe('applied');
+    const read = () => f.client.getModelSettings('user', { storeId: f.storeId });
+    const before = await read();
+    const prior = before.models.find((model) => model.model === 'prior')!;
+    const operation = {
+      ...conn,
+      kind: 'upsert' as const,
+      connectionId: prior.connectionId!,
+      name: 'Existing',
+      modelNames: ['prior', 'added'],
+      initialModelSettings: [{ name: 'added', enabled: true, contextWindowTokens: 131072 }],
+    };
+    const original = readFileSync(f.file, 'utf8');
+    await expect(
+      f.client.updateProviderSettings(
+        await f.input('existing-prior-preference', {
+          ...operation,
+          initialModelSettings: [{ name: 'prior', enabled: false }],
+        }),
+      ),
+    ).rejects.toMatchObject({ code: 'invalid_request' });
+    expect(readFileSync(f.file, 'utf8')).toBe(original);
+    expect(f.puts).toBe(0);
+    const receipt = await f.client.updateProviderSettings(await f.input('existing-add', operation));
+    expect(receipt).toMatchObject({ state: 'applied', providerSettings: { operation } });
+    const after = await read();
+    expect(after.models.find((model) => model.model === 'added')).toMatchObject({
+      connectionId: prior.connectionId,
+      enabled: true,
+      contextWindowTokens: 131072,
+    });
+    expect(after.models.find((model) => model.id === prior.id)).toMatchObject({
+      enabled: prior.enabled,
+      contextWindowTokens: prior.contextWindowTokens,
+    });
+    expect(after.defaultModelId).toBe(before.defaultModelId);
+    expect(f.puts).toBe(0);
+  } finally {
+    await f.close();
+  }
+}, 25000);
+
+for (const format of ['provider', 'assembly'] as const) {
+  test(`an existing ${format} connection removes only named model routes and their cleanup metadata`, async () => {
+    const f = await fixture();
+    try {
+      if (format === 'provider')
+        writeFileSync(f.file, '// preserve this comment\n{"unknown":"preserved","provider":{}}\n');
+      const endpoint = 'https://local.invalid/v1';
+      const conn = manual('compatible', endpoint);
+      const create = await f.input('removal-create', {
+        ...conn,
+        kind: 'upsert',
+        name: 'Removable',
+        modelNames: ['keep', 'drop'],
+        initialModelSettings: [
+          { name: 'keep', enabled: true, contextWindowTokens: 131072 },
+          { name: 'drop', enabled: false, contextWindowTokens: 65536 },
+        ],
+      });
+      expect((await f.client.updateProviderSettings(create)).state).toBe('applied');
+      const read = () => f.client.getModelSettings('user', { storeId: f.storeId });
+      let view = await read();
+      const keep = view.models.find((model) => model.model === 'keep')!;
+      const drop = view.models.find((model) => model.model === 'drop')!;
+      const connectionId = String(keep.connectionId);
+      expect(drop.connectionId).toBe(connectionId);
+      const receipt = await f.client.updateModelSettings('user', {
+        commandId: 'removal-default',
+        expectedStoreId: f.storeId,
+        expectedReadSet: view.readSet!,
+        operation: { kind: 'default', modelId: keep.id },
+      });
+      expect(receipt.state).toBe('applied');
+      const text = readFileSync(f.file, 'utf8');
+      const saved = JSON.parse(text.slice(text.indexOf('{'))) as Record<string, unknown>;
+      saved.disabledModels = [
+        ...((saved.disabledModels ?? []) as unknown[]),
+        { provider: 'unrelated', name: 'retained' },
+      ];
+      saved.modelOptions = {
+        ...((saved.modelOptions ?? {}) as Record<string, unknown>),
+        [drop.id]: { contextWindowTokens: 65536 },
+        'unrelated-route': { contextWindowTokens: 12345 },
+      };
+      writeFileSync(f.file, `${text.slice(0, text.indexOf('{'))}${JSON.stringify(saved)}\n`);
+      view = await read();
+      const removeBase = {
+        ...conn,
+        kind: 'upsert' as const,
+        connectionId,
+        modelNames: [],
+      };
+      if (format === 'provider') {
+        const alias = Object.keys(saved.provider as Record<string, unknown>)[0]!;
+        saved.modelRoles = { fast: { model: { provider: alias, name: 'drop' } } };
+      } else saved.modelRoles = { fast: { model: String(drop.id) } };
+      writeFileSync(f.file, `${text.slice(0, text.indexOf('{'))}${JSON.stringify(saved)}\n`);
+      const roleBaseline = readFileSync(f.file, 'utf8');
+      const roleRefused = await f.client.updateProviderSettings(
+        await f.input('removal-role-model', { ...removeBase, removeModelNames: ['drop'] }),
+      );
+      expect(roleRefused.state).toBe('failed');
+      expect(roleRefused.receipt).toMatchObject({ code: 'provider_model_role_in_use' });
+      expect(readFileSync(f.file, 'utf8')).toBe(roleBaseline);
+      delete saved.modelRoles;
+      writeFileSync(f.file, `${text.slice(0, text.indexOf('{'))}${JSON.stringify(saved)}\n`);
+      const baseline = readFileSync(f.file, 'utf8');
+      view = await read();
+      const refused = await f.client.updateProviderSettings(
+        await f.input('removal-default-model', { ...removeBase, removeModelNames: ['keep'] }),
+      );
+      expect(refused.state).toBe('failed');
+      expect(refused.receipt).toMatchObject({ code: 'provider_default_model_in_use' });
+      expect(readFileSync(f.file, 'utf8')).toBe(baseline);
+      const unknown = await f.client.updateProviderSettings(
+        await f.input('removal-unknown-model', { ...removeBase, removeModelNames: ['missing'] }),
+      );
+      expect(unknown.state).toBe('failed');
+      expect(unknown.receipt).toMatchObject({ code: 'provider_settings_override' });
+      expect(readFileSync(f.file, 'utf8')).toBe(baseline);
+      for (const invalid of [
+        { ...removeBase, modelNames: ['drop'], removeModelNames: ['drop'] },
+        { ...removeBase, removeModelNames: ['drop', 'drop'] },
+        {
+          ...removeBase,
+          kind: 'remove' as const,
+          credential: 'none' as const,
+          removeModelNames: ['drop'],
+        },
+        { ...conn, connectionId: null, kind: 'upsert' as const, removeModelNames: ['drop'] },
+      ] as ProviderSettingsRequest['operation'][])
+        await expect(
+          f.client.updateProviderSettings(
+            await f.input(`removal-invalid-${crypto.randomUUID()}`, invalid),
+          ),
+        ).rejects.toMatchObject({ code: 'invalid_request' });
+      expect(readFileSync(f.file, 'utf8')).toBe(baseline);
+      const removeDrop = { ...removeBase, removeModelNames: ['drop'] };
+      const applied = await f.client.updateProviderSettings(
+        await f.input('removal-drop', removeDrop),
+      );
+      expect(applied).toMatchObject({
+        state: 'applied',
+        receipt: { status: 'applied', configurationState: 'published' },
+        providerSettings: { operation: removeDrop },
+      });
+      const after = await read();
+      expect(after.models.map((model) => model.id)).toEqual([keep.id]);
+      expect(after.defaultModelId).toBe(keep.id);
+      expect(after.models[0]).toMatchObject({
+        enabled: true,
+        contextWindowTokens: 131072,
+      });
+      const output = JSON.parse(
+        readFileSync(f.file, 'utf8').slice(readFileSync(f.file, 'utf8').indexOf('{')),
+      ) as Record<string, unknown>;
+      expect(JSON.stringify(output)).not.toContain(String(drop.id));
+      expect(output.disabledModels).toContainEqual({ provider: 'unrelated', name: 'retained' });
+      expect(output.disabledModels).not.toContainEqual(expect.objectContaining({ name: 'drop' }));
+      expect(output.modelOptions).toMatchObject({
+        'unrelated-route': { contextWindowTokens: 12345 },
+      });
+      expect((output.modelOptions as Record<string, unknown>)[String(drop.id)]).toBeUndefined();
+      if (format === 'provider') {
+        expect((output.modelOptions as Record<string, unknown>)[String(keep.id)]).toEqual({
+          contextWindowTokens: 131072,
+        });
+        const alias = Object.keys(output.provider as Record<string, unknown>)[0]!;
+        expect((output.provider as Record<string, { models: unknown[] }>)[alias]!.models).toEqual([
+          'keep',
+        ]);
+      } else
+        expect((output.models as { model: string }[]).map((model) => model.model)).toEqual([
+          'keep',
+        ]);
+    } finally {
+      await f.close();
+    }
+  }, 25000);
+}
+
 test('context is route-specific and effort choices are isolated between same-address connections', async () => {
   const f = await fixture();
   try {

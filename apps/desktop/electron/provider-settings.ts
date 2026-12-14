@@ -193,12 +193,28 @@ export class NativeProviderSettings {
   private requireUnreferencedRemoval(
     storeId: string,
     connection: NativeProviderSettingsFacts['providers'][number]['connections'][number],
+    removeModelNames?: readonly string[],
   ) {
-    if (connection.defaultModelIds?.length) throw new ClientError('provider_default_model_in_use');
-    if (connection.roleModelIds?.length) throw new ClientError('provider_model_role_in_use');
+    const removedIds = removeModelNames
+      ? (connection.modelIds ?? []).filter((_, index) =>
+          removeModelNames.includes(connection.modelNames[index] ?? ''),
+        )
+      : (connection.modelIds ?? []);
+    if (
+      removeModelNames
+        ? removedIds.some((id) => connection.defaultModelIds?.includes(id))
+        : connection.defaultModelIds?.length
+    )
+      throw new ClientError('provider_default_model_in_use');
+    if (
+      removeModelNames
+        ? removedIds.some((id) => connection.roleModelIds?.includes(id))
+        : connection.roleModelIds?.length
+    )
+      throw new ClientError('provider_model_role_in_use');
     if (!this.data?.scheduledTasks || !this.data?.scheduledTaskRuns)
       throw new ClientError('configuration_storage_unavailable');
-    if (this.scheduledReferences(storeId, connection.modelIds ?? []).length)
+    if (this.scheduledReferences(storeId, removedIds).length)
       throw new ClientError('provider_scheduled_model_in_use');
   }
   private requireConnection(
@@ -297,11 +313,36 @@ export class NativeProviderSettings {
         !connection ||
         operation.credential !== 'none' ||
         secret !== undefined ||
-        operation.modelNames.length
+        operation.modelNames.length ||
+        operation.removeModelNames !== undefined
       )
         throw new ClientError('invalid_request');
       this.requireUnreferencedRemoval(observed.scope.storeId, connection);
     } else {
+      if (operation.removeModelNames !== undefined) {
+        if (
+          !connection ||
+          operation.connectionId === null ||
+          !operation.removeModelNames.length ||
+          new Set(operation.removeModelNames).size !== operation.removeModelNames.length ||
+          operation.removeModelNames.some(
+            (name) =>
+              !name.trim() ||
+              name.trim() !== name ||
+              /[\r\n]/.test(name) ||
+              name.includes(String.fromCharCode(0)) ||
+              operation.modelNames.some((added) => added.trim() === name),
+          )
+        )
+          throw new ClientError('invalid_request');
+        if (operation.removeModelNames.some((name) => !connection.modelNames.includes(name)))
+          throw new ClientError('provider_settings_override');
+        this.requireUnreferencedRemoval(
+          observed.scope.storeId,
+          connection,
+          operation.removeModelNames,
+        );
+      }
       if (
         operation.provider === 'openai' &&
         operation.protocol !== undefined &&

@@ -130,9 +130,14 @@ export function fixture() {
     edit,
     optionLabels,
     async addModels(value: string) {
-      await act(async () => button('添加模型').click());
-      await edit('模型名称', value);
-      await act(async () => button('添加模型').click());
+      for (const name of value
+        .split(/\r?\n/)
+        .map((entry) => entry.trim())
+        .filter(Boolean)) {
+        await act(async () => button('添加模型').click());
+        await edit('模型名称', name);
+        await act(async () => button('添加模型').click());
+      }
     },
     draftNames: () =>
       [...element.querySelectorAll('.provider-create-body .connection-model-name strong')].map(

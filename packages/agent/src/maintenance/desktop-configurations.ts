@@ -1,4 +1,8 @@
-import { validInitialModelSettings, validUserModelSetting } from '../config/model-settings';
+import {
+  validInitialModelSettings,
+  validRemovedModelNames,
+  validUserModelSetting,
+} from '../config/model-settings';
 import { canonicalJson } from '../json';
 import type { Database } from '../storage/sqlite/driver';
 import type { Json } from '../storage/types';
@@ -55,7 +59,7 @@ function validate(raw: unknown, commandId: string): void {
     ? object(
         input.operation,
         ['provider', 'connectionId', 'baseURL', 'modelNames', 'credential'],
-        ['protocol', 'kind', 'name', 'initialModelSettings'],
+        ['protocol', 'kind', 'name', 'removeModelNames', 'initialModelSettings'],
       )
     : object(
         input.operation,
@@ -84,6 +88,7 @@ function validate(raw: unknown, commandId: string): void {
       typeof operation.baseURL !== 'string' ||
       operation.baseURL.length > 4096 ||
       !validInitialModelSettings(operation) ||
+      !validRemovedModelNames(operation) ||
       !Array.isArray(operation.modelNames) ||
       operation.modelNames.some(
         (name) => typeof name !== 'string' || name.length < 1 || name.length > 256,

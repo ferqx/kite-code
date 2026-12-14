@@ -281,6 +281,7 @@ export function NativeProviderDirectory({
   editorId,
   onAdd,
   onEdit,
+  onRemoveModel,
   onRemove,
   imported,
   panelHost,
@@ -301,6 +302,7 @@ export function NativeProviderDirectory({
     preset?: CompatibleProviderPreset,
   ) => void;
   onEdit: Edit;
+  onRemoveModel?: (provider: Provider, connection: Connection, modelName: string) => void;
   onRemove: Action;
   imported?: ImportedConnection;
   panelHost: HTMLElement | null;
@@ -370,6 +372,10 @@ export function NativeProviderDirectory({
       mark: <ProviderMark provider={entry?.provider.id} baseURL={entry?.item.baseURL} />,
       connectionId: entry?.item.id,
       canImport: entry?.ready && entry.item.canWrite && entry.provider.id !== 'codex',
+      onRemoveModel:
+        !removeBlocked && entry?.item.canWrite && entry.provider.id !== 'codex' && onRemoveModel
+          ? (modelName: string) => onRemoveModel(entry.provider, entry.item, modelName)
+          : undefined,
       refreshBlocked: removeBlocked && entry?.provider.id !== 'codex',
       updateCatalog:
         entry?.ready && (entry.item.canWrite || entry.provider.id === 'codex')

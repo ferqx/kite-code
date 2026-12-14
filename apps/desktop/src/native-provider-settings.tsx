@@ -37,11 +37,24 @@ import {
   providerPresetOptions,
 } from './native-provider-directory';
 import { NativeProviderImportPanel, type ProviderDirectoryState } from './native-provider-import';
+import { NativeProviderModelAddRow, useModelAddBatch } from './native-provider-model-add';
 import { NativeProviderModelDraft, useProviderModelDraft } from './native-provider-model-draft';
 import {
   type CompatibleProviderPreset,
   compatibleProviderPresets,
 } from './native-provider-presets';
+import {
+  connectionFingerprint,
+  directoryError,
+  matchesProviderChange,
+  modelIds,
+  rejectedBeforeProviderDispatch,
+  removalBlockedMessage,
+  type SentProviderChange,
+  safeError,
+  sentProviderChanges,
+  validEndpoint,
+} from './native-provider-settings-support';
 import { useNativeSettingsFeedback } from './native-settings-feedback';
 import {
   focusSettingsOrigin,
@@ -62,136 +75,6 @@ function editableProtocol(provider: NativeProvider) {
   return provider !== 'openai' && provider !== 'codex';
 }
 type PanelMode = 'add' | 'edit' | 'remove';
-type SentProviderChange = {
-  storeId: string;
-  observationId: number;
-  operation: NativeProviderOperation;
-};
-// Closing settings cancels readers and timers, not an already sent intent. Retain
-// only its non-secret correlation facts so reopening the same view can query Main.
-const sentProviderChanges = new WeakMap<object, Map<string, SentProviderChange>>();
-function matchesProviderChange(sent: SentProviderChange, entry: NativeProviderSubmission) {
-  const operation = (value: NativeProviderOperation) =>
-    JSON.stringify([
-      value.kind,
-      value.provider,
-      value.connectionId,
-      value.name,
-      value.baseURL,
-      value.protocol,
-      value.modelNames,
-      value.initialModelSettings?.map(({ name, enabled, contextWindowTokens }) => [
-        name,
-        enabled,
-        contextWindowTokens,
-      ]),
-      value.credential,
-    ]);
-  return (
-    entry.kind === 'settings.providers.submission' &&
-    typeof entry.commandId === 'string' &&
-    entry.commandId.length > 0 &&
-    ['submitting', 'unknown', 'applied', 'failed'].includes(entry.phase) &&
-    entry.storeId === sent.storeId &&
-    entry.observationId === sent.observationId &&
-    operation(entry.operation) === operation(sent.operation)
-  );
-}
-// These Main errors occur before creating an intent or attempting its mutation.
-// An unavailable/invalid response is deliberately not evidence of non-dispatch.
-function rejectedBeforeProviderDispatch(code: string) {
-  return [
-    'configuration_observation_changed',
-    'configuration_mutation_pending',
-    'configuration_intent_consumed',
-    'configuration_intent_limit',
-    'provider_settings_override',
-    'invalid_request',
-    'native_settings_not_dispatched',
-    'invalid_provider_name',
-    'invalid_provider_endpoint',
-    'invalid_model_protocol',
-    'model_protocol_unsupported',
-    'provider_protocol_locked',
-    'provider_default_model_in_use',
-    'provider_model_role_in_use',
-    'provider_scheduled_model_in_use',
-    'provider_credential_required',
-  ].includes(code);
-}
-function removalBlockedMessage(code: string) {
-  if (code === 'provider_default_model_in_use') return '请先在配置文件中改用其他默认模型。';
-  if (code === 'provider_model_role_in_use')
-    return '快速模型仍引用此连接，请先在模型角色中改选或清除。';
-  if (code === 'provider_scheduled_model_in_use')
-    return '仍有定时任务使用此连接，请先改用其他模型或等待运行结束。';
-  if (code === 'configuration_observation_changed') return '配置已更新，请重新确认删除。';
-  return undefined;
-}
-function connectionFingerprint(provider: Provider, connection?: Connection) {
-  // The observation ID also binds credentials that are intentionally absent from these public facts.
-  // This snapshot additionally guards changed facts when an observation ID is reused by a fixture.
-  return JSON.stringify({
-    provider: provider.id,
-    requiresCredential: provider.requiresCredential,
-    ...(connection
-      ? {
-          id: connection.id,
-          name: connection.name ?? '',
-          baseURL: connection.baseURL,
-          protocol: connection.protocol ?? 'chat-completions',
-          hasCredential: connection.hasCredential,
-          modelNames: connection.modelNames,
-          modelIds: connection.modelIds ?? [],
-          defaultModelIds: connection.defaultModelIds ?? [],
-          roleModelIds: connection.roleModelIds ?? [],
-        }
-      : {}),
-  });
-}
-function safeError(cause: unknown) {
-  const code = (cause as { code?: string })?.code ?? (cause as Error)?.message;
-  return /^[a-z][a-z0-9_]{0,80}$/.test(code ?? '') ? code : 'configuration_unavailable';
-}
-function validEndpoint(value: string) {
-  try {
-    const url = new URL(value);
-    return (
-      ['http:', 'https:'].includes(url.protocol) &&
-      !url.username &&
-      !url.password &&
-      !url.search &&
-      !url.hash
-    );
-  } catch {
-    return false;
-  }
-}
-function modelIds(text: string) {
-  return [
-    ...new Set(
-      text
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter(Boolean),
-    ),
-  ];
-}
-function directoryError(code: string) {
-  switch (code) {
-    case 'provider_discovery_auth_failed':
-      return '服务商拒绝访问模型目录，请检查 API key 和服务地址。';
-    case 'provider_discovery_endpoint_mismatch':
-      return '服务地址已修改。请填写该地址对应的新 API key，再获取目录。';
-    case 'provider_discovery_empty':
-      return '服务商返回的模型目录为空，可以手动填写模型 ID。';
-    case 'configuration_read_set_conflict':
-    case 'configuration_observation_changed':
-      return '配置已变化，请重新打开设置后再试。';
-    default:
-      return '暂时无法获取模型目录，可重试或手动填写模型 ID。';
-  }
-}
 
 export function NativeProviderSettings({
   bridge,
@@ -269,6 +152,7 @@ export function NativeProviderSettings({
   >(undefined);
   const [directory, setDirectory] = useState<ProviderDirectoryState>({});
   const draft = useProviderModelDraft();
+  const pendingModel = useModelAddBatch();
   const creating = panelMode === 'add';
   const needsModel = !!compatiblePreset?.manualModel || draft.edited;
   const directoryRead = useRef<string | undefined>(undefined);
@@ -623,6 +507,7 @@ export function NativeProviderSettings({
     setFacts(undefined);
     setImported(undefined);
     draft.reset();
+    pendingModel.reset();
     setProviderId(undefined);
     setCompatiblePreset(undefined);
     setPanelMode(undefined);
@@ -727,6 +612,7 @@ export function NativeProviderSettings({
   ) {
     detailAction.current = action;
     draft.reset();
+    pendingModel.reset();
     invalidateDirectory();
     editorVersion.current++;
     if (button) origin.current = button;
@@ -828,6 +714,7 @@ export function NativeProviderSettings({
   }
   function close() {
     draft.reset();
+    pendingModel.reset();
     invalidateDirectory();
     restoreFocus.current = true;
     editorVersion.current++;
@@ -861,6 +748,8 @@ export function NativeProviderSettings({
     (panelMode === 'add' || panelMode === 'edit') &&
     !!initial &&
     (draft.rows.length > 0 ||
+      draft.pendingDirty ||
+      pendingModel.dirty ||
       name !== initial.name ||
       protocol !== initial.protocol ||
       baseURL !== initial.baseURL ||
@@ -903,7 +792,6 @@ export function NativeProviderSettings({
     }
     if (panelMode && panelHost) {
       if (panelMode === 'add') presetField.current?.focus();
-      else if (addingModels) modelsField.current?.focus();
       else if (
         panelMode === 'edit' &&
         (!inline || origin.current?.classList.contains('provider-more'))
@@ -913,19 +801,7 @@ export function NativeProviderSettings({
     return () => {
       if (editorControl?.current === control) editorControl.current = null;
     };
-  }, [
-    providerId,
-    compatiblePreset,
-    connectionId,
-    panelMode,
-    panelHost,
-    editorControl,
-    inline,
-    addingModels,
-  ]);
-  useLayoutEffect(() => {
-    if (creating && draft.adding) modelsField.current?.focus();
-  }, [creating, draft.adding]);
+  }, [providerId, compatiblePreset, connectionId, panelMode, panelHost, editorControl, inline]);
   function validConnectionDraft() {
     if (!validEndpoint(baseURL.trim())) {
       setFieldError({ field: 'url', message: '请输入有效的 HTTP 或 HTTPS 服务地址。' });
@@ -990,12 +866,19 @@ export function NativeProviderSettings({
       if (currentRead()) directoryRead.current = undefined;
     }
   }
-  function toggleImport(open: boolean) {
+  function beginAddModel(initialError = '') {
     invalidateDirectory();
     setModelNames('');
     setFieldError(undefined);
     draft.setMessage('');
-    draft.setAdding(open);
+    draft.beginAdding(initialError);
+  }
+  function cancelAddModel() {
+    invalidateDirectory();
+    setModelNames('');
+    setFieldError(undefined);
+    draft.setMessage('');
+    draft.cancelAdding();
   }
   function validNames() {
     if (
@@ -1009,34 +892,32 @@ export function NativeProviderSettings({
     }
     return true;
   }
-  function addToDraft() {
-    if (directoryRead.current || writing || !draft.adding || !validNames()) return;
-    if (!additions) {
-      setFieldError({ field: 'models', message: '请填写或勾选尚未添加的模型 ID。' });
-      modelsField.current?.focus();
-      return;
-    }
-    draft.include([...selectedModels], true);
-    toggleImport(false);
-  }
   async function save() {
     if (creating && draft.adding) return;
     if (inline && !addingModels && !dirty.current) return;
     if (!facts || !provider || !writable || directoryRead.current || flight.current) return;
+    let pendingRows: ReturnType<typeof pendingModel.validate>['settings'];
+    if (addingModels) {
+      const result = pendingModel.validate(savedNames);
+      if (!result.settings) {
+        const selector =
+          result.invalidKey === undefined
+            ? '.provider-model-add-row input[aria-label^="模型名称"]'
+            : `.provider-model-add-row[data-added-key="${result.invalidKey}"] input[aria-label^="模型名称"]`;
+        document.querySelector<HTMLInputElement>(selector)?.focus({ preventScroll: true });
+        return;
+      }
+      pendingRows = result.settings;
+    }
     if (!name.trim()) {
       setFieldError({ field: 'name', message: '请输入提供商名称。' });
       nameField.current?.focus();
       return;
     }
     if (!validConnectionDraft()) return;
-    if (addingModels && !additions) {
-      setFieldError({ field: 'models', message: '请填写或勾选尚未添加的模型 ID。' });
-      modelsField.current?.focus();
-      return;
-    }
     if (creating && !draft.rows.length && needsModel) {
-      toggleImport(true);
-      setFieldError({ field: 'models', message: '请输入至少一个模型 ID。' });
+      setFieldError(undefined);
+      beginAddModel('请输入至少一个模型 ID。');
       return;
     }
     if (!creating && directory.names && !selectedModels.size) {
@@ -1045,6 +926,9 @@ export function NativeProviderSettings({
       return;
     }
     if (!validNames()) return;
+    const initialSettings = pendingRows?.filter(
+      (row) => row.enabled || row.contextWindowTokens !== undefined,
+    );
     const operation: NativeProviderOperation = {
       kind: 'upsert',
       name: name.trim(),
@@ -1052,11 +936,47 @@ export function NativeProviderSettings({
       connectionId,
       baseURL: baseURL.trim(),
       protocol,
-      modelNames: creating ? draft.names : [...selectedModels],
-      ...(creating ? draft.settings : {}),
+      modelNames: creating
+        ? draft.names
+        : addingModels
+          ? pendingRows!.map((row) => row.name)
+          : [...selectedModels],
+      ...(creating
+        ? draft.settings
+        : initialSettings?.length
+          ? { initialModelSettings: initialSettings }
+          : {}),
       credential,
     };
     await submit(operation, credential === 'replace' ? secret : undefined);
+  }
+  async function removeModel(entry: Provider, item: Connection, modelName: string) {
+    if (
+      !inline ||
+      panelMode !== 'edit' ||
+      addingModels ||
+      dirty.current ||
+      !facts ||
+      !provider ||
+      !connection ||
+      connection.id !== item.id ||
+      !writable
+    )
+      return;
+    await submit(
+      {
+        kind: 'upsert',
+        provider: entry.id,
+        connectionId: item.id,
+        baseURL: item.baseURL,
+        ...(item.protocol ? { protocol: item.protocol } : {}),
+        modelNames: [],
+        removeModelNames: [modelName],
+        credential: item.hasCredential ? 'keep' : 'none',
+      },
+      undefined,
+      true,
+    );
   }
   async function updateCatalog(entry: Provider, item: Connection, signal: AbortSignal) {
     if (
@@ -1144,7 +1064,7 @@ export function NativeProviderSettings({
   async function submit(
     operation: NativeProviderOperation,
     key?: string,
-    updatingCatalog = false,
+    stayOpen = false,
   ): Promise<boolean | undefined> {
     if (!facts || flight.current || models?.reading || models?.writing || models?.pending) return;
     const release = acquireWrite?.();
@@ -1153,7 +1073,9 @@ export function NativeProviderSettings({
       request = ++sequence.current,
       editing = editorVersion.current;
     feedback.reset('operation');
-    const action = operation.kind === 'remove' ? '删除' : '保存';
+    const removesModels = !!operation.removeModelNames?.length;
+    const removes = operation.kind === 'remove' || removesModels;
+    const action = removes ? '删除' : '保存';
     const sent: SentProviderChange = {
       storeId: facts.storeId,
       observationId: facts.observationId,
@@ -1196,7 +1118,7 @@ export function NativeProviderSettings({
       )
         return;
       if (response.phase === 'applied') {
-        if (updatingCatalog) return await read('upsert');
+        if (stayOpen) return await read('upsert');
         if (editorVersion.current !== editing || panelCurrent.current !== operation.provider)
           return;
         await refreshApplied(operation, editing);
@@ -1206,8 +1128,11 @@ export function NativeProviderSettings({
         requireRecovery(response.error ?? 'configuration_unavailable');
         setFacts((previous) => (previous ? { ...previous, canWrite: false } : undefined));
         setError(
-          (operation.kind === 'remove' && removalBlockedMessage(response.error ?? '')) ||
-            `${action}未能完成，请检查当前配置后重试。`,
+          (removesModels
+            ? removalBlockedMessage(response.error ?? '', true)
+            : operation.kind === 'remove'
+              ? removalBlockedMessage(response.error ?? '')
+              : undefined) || `${action}未能完成，请检查当前配置后重试。`,
         );
       }
     } catch (cause) {
@@ -1225,8 +1150,11 @@ export function NativeProviderSettings({
         if (editorVersion.current === editing)
           setError(
             rejected
-              ? (operation.kind === 'remove' && removalBlockedMessage(code)) ||
-                  `${action}未能完成，请检查当前配置后重试。`
+              ? (removesModels
+                  ? removalBlockedMessage(code, true)
+                  : operation.kind === 'remove'
+                    ? removalBlockedMessage(code)
+                    : undefined) || `${action}未能完成，请检查当前配置后重试。`
               : `${action}结果未确认，请查看原操作结果，不要重复提交。`,
           );
       }
@@ -1491,6 +1419,17 @@ export function NativeProviderSettings({
       >
         取消
       </Button>
+      {addingModels && (
+        <Button
+          className="provider-button"
+          type="button"
+          variant="ghost"
+          disabled={writing}
+          onClick={pendingModel.addRow}
+        >
+          添加一行
+        </Button>
+      )}
       <Button
         className="provider-button provider-save"
         type="submit"
@@ -1500,10 +1439,37 @@ export function NativeProviderSettings({
         aria-busy={writingOperation === 'save' || undefined}
       >
         <ButtonSpinner active={writingOperation === 'save'} />
-        {addingModels ? '添加模型' : inline ? '保存' : '保存提供商配置'}
+        {addingModels
+          ? pendingModel.rows.length > 1
+            ? `添加 ${pendingModel.rows.length} 个模型`
+            : '添加模型'
+          : inline
+            ? '保存'
+            : '保存提供商配置'}
       </Button>
     </>
   );
+  const addRow = addingModels
+    ? pendingModel.rows.map((row, index) => (
+        <NativeProviderModelAddRow
+          key={row.key}
+          form={pendingModel}
+          rowKey={row.key}
+          index={index}
+          disabled={writing}
+          onSubmit={() => {
+            const invalid = document.querySelector<HTMLInputElement>(
+              '.provider-model-add-row [data-model-window-input][aria-invalid="true"]',
+            );
+            if (invalid) {
+              invalid.focus();
+              return;
+            }
+            void save();
+          }}
+        />
+      ))
+    : undefined;
   const form =
     panelMode && panelMode !== 'remove' ? (
       <div
@@ -1545,10 +1511,14 @@ export function NativeProviderSettings({
                 noValidate
                 onSubmit={(event) => {
                   event.preventDefault();
-                  const invalid =
-                    event.currentTarget.parentElement?.querySelector<HTMLInputElement>(
-                      '[data-model-window-input][aria-invalid="true"]',
-                    );
+                  const scope =
+                    event.currentTarget.closest<HTMLElement>('.connection-models-page') ??
+                    event.currentTarget.parentElement;
+                  const invalid = scope?.querySelector<HTMLInputElement>(
+                    addingModels
+                      ? '.provider-model-add-row [data-model-window-input][aria-invalid="true"]'
+                      : '[data-model-window-input][aria-invalid="true"]',
+                  );
                   if (invalid) {
                     invalid.focus();
                     return;
@@ -1783,12 +1753,10 @@ export function NativeProviderSettings({
                   blocked={!writable}
                   loading={!!directory.loading}
                   writing={writing}
-                  error={draft.adding ? undefined : directory.error}
+                  error={directory.error}
                   onQuery={discover}
-                  importPanel={modelImport}
-                  onBegin={() => toggleImport(true)}
-                  onCancel={() => toggleImport(false)}
-                  onConfirm={addToDraft}
+                  onBegin={() => beginAddModel()}
+                  onCancel={cancelAddModel}
                 />
               )}
             </div>
@@ -1861,14 +1829,7 @@ export function NativeProviderSettings({
               ? {
                   action: addingModels ? 'add-models' : 'edit',
                   content: form,
-                  modelImport: addingModels && (
-                    <div
-                      className="provider-settings provider-panel-content provider-inline-editor"
-                      data-adding-models=""
-                    >
-                      {modelImport}
-                    </div>
-                  ),
+                  addRow,
                   actions,
                   dirty: dirty.current,
                   close,
@@ -1894,6 +1855,7 @@ export function NativeProviderSettings({
           onEdit={(entry, item, button, action) =>
             choose(entry, item, 'edit', button, undefined, action)
           }
+          onRemoveModel={removeModel}
           onRemove={remove}
           panelHost={panelHost}
           editorControl={editorControl}

@@ -432,7 +432,68 @@ export function createUserConfiguration(
           Array.isArray(edit.value) &&
           edit.value.every((model) => object(model).providerName === undefined),
       );
-    if (assemblyForm(raw) || createsAssemblyModels) return operations;
+    if (assemblyForm(raw) || createsAssemblyModels) {
+      let modelEdit: Extract<ConfigurationEdit, { kind: 'set' }> | undefined;
+      for (const edit of operations)
+        if (
+          edit.kind === 'set' &&
+          edit.path.length === 1 &&
+          edit.path[0] === 'models' &&
+          Array.isArray(edit.value)
+        ) {
+          modelEdit = edit;
+          break;
+        }
+      if (!modelEdit) return operations;
+      const before = Array.isArray(raw.models) ? (raw.models as JsonObject[]) : [];
+      const after = modelEdit.value as Json[];
+      const afterIds = new Set(
+        after.map((entry) =>
+          entry && typeof entry === 'object' && !Array.isArray(entry)
+            ? String((entry as JsonObject).id)
+            : typeof entry === 'string'
+              ? entry
+              : '',
+        ),
+      );
+      const removed = before.filter((model) => !afterIds.has(String(model.id)));
+      if (!removed.length) return operations;
+      const edits = [...operations];
+      const removedKeys = new Set<string>();
+      for (const model of removed) {
+        if (typeof model.model === 'string') {
+          if (typeof model.provider === 'string')
+            removedKeys.add(JSON.stringify([model.provider, model.model]));
+          if (typeof model.providerName === 'string')
+            removedKeys.add(JSON.stringify([model.providerName, model.model]));
+        }
+      }
+      if (Array.isArray(raw.disabledModels)) {
+        const disabled = raw.disabledModels.filter((item) => {
+          const selected = route(item);
+          return !selected || !removedKeys.has(JSON.stringify([selected.provider, selected.name]));
+        });
+        if (JSON.stringify(disabled) !== JSON.stringify(raw.disabledModels))
+          edits.push({ kind: 'set', path: ['disabledModels'], value: disabled });
+      }
+      if (
+        raw.modelOptions &&
+        typeof raw.modelOptions === 'object' &&
+        !Array.isArray(raw.modelOptions)
+      ) {
+        const modelOptions = structuredClone(raw.modelOptions);
+        let changed = false;
+        for (const model of removed) {
+          const id = String(model.id);
+          if (id in modelOptions) {
+            delete modelOptions[id];
+            changed = true;
+          }
+        }
+        if (changed) edits.push({ kind: 'set', path: ['modelOptions'], value: modelOptions });
+      }
+      return edits;
+    }
     const original = normalize(raw);
     const removedAlias =
       removeProviderConnection === undefined
@@ -463,9 +524,18 @@ export function createUserConfiguration(
     if (operations.some((edit) => edit.path[0] === 'models' || edit.path[0] === 'modelId')) {
       const models = (desired.models ?? []) as JsonObject[];
       const providers = raw.provider === undefined ? {} : object(raw.provider);
+      const originalModels = original.models as JsonObject[];
+      const removedModels = originalModels.filter(
+        (model) => !models.some((entry) => entry.id === model.id),
+      );
+      const removedRoutes = new Set(
+        removedModels.map((model) => JSON.stringify([model.providerName, model.model])),
+      );
       const disabled = ((raw.disabledModels ?? []) as Json[]).filter((item) => {
         const selected = route(item);
         if (selected?.provider === removedAlias) return false;
+        if (selected && removedRoutes.has(JSON.stringify([selected.provider, selected.name])))
+          return false;
         const model = models.find(
           (entry) => entry.providerName === selected?.provider && entry.model === selected?.name,
         );
@@ -473,8 +543,10 @@ export function createUserConfiguration(
       });
       const modelOptions: JsonObject =
         raw.modelOptions === undefined ? {} : structuredClone(object(raw.modelOptions));
-      for (const removed of (original.models as JsonObject[]).filter(
-        (model) => model.providerName === removedAlias,
+      for (const removed of originalModels.filter(
+        (model) =>
+          model.providerName === removedAlias ||
+          removedRoutes.has(JSON.stringify([model.providerName, model.model])),
       ))
         delete modelOptions[String(removed.id)];
       const grouped = new Map<string, JsonObject[]>();
@@ -616,6 +688,14 @@ export function createUserConfiguration(
           (original.models as JsonObject[]).some((model) => model.providerName === alias)
         )
           edits.push({ kind: 'set', path: ['provider', alias, 'models'], value: [] });
+        const rawProvider = object(providers[alias]);
+        if (
+          typeof rawProvider.model === 'string' &&
+          removedModels.some(
+            (model) => model.providerName === alias && model.model === rawProvider.model,
+          )
+        )
+          edits.push({ kind: 'remove', path: ['provider', alias, 'model'] });
       }
       const selected = models.find((model) => model.id === desired.modelId);
       if (desired.modelId && !selected) throw new ConfigurationError('user_model_route_missing');

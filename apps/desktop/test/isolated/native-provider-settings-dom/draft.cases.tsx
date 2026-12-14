@@ -65,7 +65,7 @@ export function registerDraftTests() {
         '上下文长度',
       );
       await f.edit('API key', 'fixture-key');
-      await f.addModels('alpha\nbeta\nalpha\nwrong');
+      await f.addModels('alpha\nbeta\nwrong');
       expect(f.draftNames()).toEqual(['alpha', 'beta', 'wrong']);
       expect(f.dom.window.document.activeElement).toBe(f.button('添加模型'));
       expect(f.button('启用模型 alpha').getAttribute('aria-checked')).toBe('false');
@@ -114,6 +114,102 @@ export function registerDraftTests() {
         }),
       ]);
       expect(requests.some(({ method }) => method.startsWith('settings.models.'))).toBe(false);
+    } finally {
+      await f.close();
+    }
+  });
+
+  test('New provider add row captures context and enable state and rejects duplicate names inline', async () => {
+    const f = fixture();
+    try {
+      const { requests } = await openDraft(f);
+      await f.edit('API key', 'fixture-key');
+      await f.click('添加模型');
+      expect(f.dom.window.document.activeElement).toBe(f.field('模型名称'));
+      await f.click('添加模型');
+      expect(f.panelHost.querySelector('.provider-model-add-row [role="alert"]')?.textContent).toBe(
+        '请输入模型名称。',
+      );
+      expect(f.draftNames()).toEqual([]);
+      await f.edit('模型名称', 'custom-draft');
+      await f.click('启用新模型');
+      await f.edit('新模型 的上下文长度', '128K');
+      expect(f.field('新模型 的上下文长度').textContent).toBe('128K');
+      await f.click('添加模型');
+      expect(f.draftNames()).toEqual(['custom-draft']);
+      expect(f.button('启用模型 custom-draft').getAttribute('aria-checked')).toBe('true');
+      expect(f.field('custom-draft 的上下文长度').textContent).toBe('128K');
+      expect(f.dom.window.document.activeElement).toBe(f.button('添加模型'));
+      await f.click('添加模型');
+      await f.edit('模型名称', 'custom-draft');
+      await f.click('添加模型');
+      expect(f.panelHost.querySelector('.provider-model-add-row [role="alert"]')?.textContent).toBe(
+        '该模型已存在。',
+      );
+      expect(f.draftNames()).toEqual(['custom-draft']);
+      expect(f.dom.window.document.activeElement).toBe(f.field('模型名称'));
+      await f.click('取消添加模型');
+      expect(f.panelHost.querySelector('.provider-model-add-row')).toBeNull();
+      await f.click('保存提供商配置');
+      expect(requests.filter(({ method }) => method === 'settings.providers.save')).toEqual([
+        expect.objectContaining({
+          secret: 'fixture-key',
+          operation: expect.objectContaining({
+            connectionId: null,
+            modelNames: ['custom-draft'],
+            initialModelSettings: [
+              { name: 'custom-draft', enabled: true, contextWindowTokens: 131072 },
+            ],
+          }),
+        }),
+      ]);
+    } finally {
+      await f.close();
+    }
+  });
+
+  test('New provider add rows stage multiple models with distinct preferences in one draft', async () => {
+    const f = fixture();
+    try {
+      const { requests } = await openDraft(f);
+      await f.edit('API key', 'fixture-key');
+      await f.click('添加模型');
+      await f.edit('模型名称', 'batch-a');
+      await f.click('启用新模型');
+      await f.edit('新模型 的上下文长度', '128K');
+      await f.click('添加一行');
+      expect(f.panelHost.querySelectorAll('.provider-model-add-row')).toHaveLength(2);
+      expect(f.dom.window.document.activeElement).toBe(f.field('模型名称 2'));
+      await f.edit('模型名称 2', 'batch-a');
+      await f.click('添加模型');
+      const second = f.panelHost.querySelector<HTMLElement>(
+        '.provider-model-add-row[aria-label="新模型 2"]',
+      )!;
+      expect(second.querySelector('[role="alert"]')?.textContent).toBe('该模型已存在。');
+      expect(f.dom.window.document.activeElement).toBe(f.field('模型名称 2'));
+      expect(f.draftNames()).toEqual([]);
+      await f.edit('模型名称 2', 'batch-b');
+      await f.click('启用新模型 2');
+      await f.click('添加模型');
+      expect(f.panelHost.querySelector('.provider-model-add-row')).toBeNull();
+      expect(f.draftNames()).toEqual(['batch-a', 'batch-b']);
+      expect(f.button('启用模型 batch-a').getAttribute('aria-checked')).toBe('true');
+      expect(f.button('启用模型 batch-b').getAttribute('aria-checked')).toBe('true');
+      expect(f.field('batch-a 的上下文长度').textContent).toBe('128K');
+      await f.click('保存提供商配置');
+      expect(requests.filter(({ method }) => method === 'settings.providers.save')).toEqual([
+        expect.objectContaining({
+          secret: 'fixture-key',
+          operation: expect.objectContaining({
+            connectionId: null,
+            modelNames: ['batch-a', 'batch-b'],
+            initialModelSettings: [
+              { name: 'batch-a', enabled: true, contextWindowTokens: 131072 },
+              { name: 'batch-b', enabled: true },
+            ],
+          }),
+        }),
+      ]);
     } finally {
       await f.close();
     }
