@@ -103,8 +103,9 @@ export function NativeSettingsLayout({
       data-narrow-screen={showCategories ? 'categories' : 'page'}
     >
       <header className="native-settings-titlebar">
+        <span className="native-settings-title">设置</span>
         <div className="native-settings-titlebar-start">
-          <span className="native-settings-title">设置</span>
+          {!editorBack && <h2 className="native-settings-page-title">{categories[page].label}</h2>}
           <div className="native-settings-topbar">
             <Button
               type="button"

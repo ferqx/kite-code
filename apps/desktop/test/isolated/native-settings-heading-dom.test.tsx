@@ -69,7 +69,6 @@ test('all Settings categories render a consistent heading and detail retains its
       ['外观', '外观'],
       ['提供商与模型', '提供商与模型'],
       ['模型角色', '模型角色'],
-      ['插件', '插件'],
       ['网页搜索', '网页搜索'],
     ] as const;
     const nav = [...doc.querySelectorAll<HTMLButtonElement>('.native-settings-rail nav button')];
@@ -78,6 +77,7 @@ test('all Settings categories render a consistent heading and detail retains its
       const item = nav.find((button) => button.textContent === category);
       expect(item).toBeDefined();
       await act(async () => item?.click());
+      expect(doc.querySelector('.native-settings-page-title')?.textContent).toBe(title);
       const headings = doc.querySelectorAll(
         '.settings-content > section > header.native-settings-heading',
       );

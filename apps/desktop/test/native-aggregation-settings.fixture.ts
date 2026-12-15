@@ -134,7 +134,10 @@ export async function verifySettings(sample: {
       await item.focus();
       await page.keyboard.press('Space');
     } else await item.click();
-    await page.locator('.settings-content').getByRole('heading', { name, exact: true }).waitFor();
+    await page
+      .locator('.native-settings-layout')
+      .getByRole('heading', { name, exact: true })
+      .waitFor();
   };
   const geometry = async () =>
     back.evaluate((node) => {

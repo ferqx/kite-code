@@ -299,7 +299,9 @@ async function verifyMarkdownEdges(theme: 'light' | 'dark', width: number) {
     const settings = page.getByRole('button', { name: '打开设置', exact: true });
     assert.equal(await settings.evaluate((node) => getComputedStyle(node).fontFamily), sans);
     await settings.click();
-    const settingsHeading = page.locator('.desktop-settings-dialog .settings-page-heading').first();
+    const settingsHeading = page
+      .locator('.desktop-settings-dialog .native-settings-titlebar')
+      .first();
     await settingsHeading.waitFor();
     assert.equal(await settingsHeading.evaluate((node) => getComputedStyle(node).fontFamily), sans);
     const settingsNavigation = page.getByRole('navigation', { name: '设置分类', exact: true });
