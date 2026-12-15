@@ -491,7 +491,10 @@ test('skill installer writes a project skill and a fresh session discovers and l
     const installed = Bun.spawnSync(
       [
         process.execPath,
-        join(import.meta.dir, '../../src/skill-cli-main.ts'),
+        join(
+          import.meta.dir,
+          '../../../../packages/agent/assets/skills/skill-installer/scripts/main.ts',
+        ),
         'install',
         'inbox',
         '--scope',

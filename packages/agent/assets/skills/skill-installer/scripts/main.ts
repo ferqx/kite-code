@@ -1,4 +1,4 @@
-import { reason, runSkillCli } from './skill-cli';
+import { reason, runSkillCli } from './commands';
 
 try {
   const result = await runSkillCli(process.argv.slice(2));

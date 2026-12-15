@@ -88,6 +88,12 @@ test('runtime workspace exports are checked before publishing a development Serv
     writeFileSync(plugin, 'export const revision = 2;');
     expect(isDevelopmentServiceSourceEvent(root, 'change', plugin)).toBe(true);
     expect(developmentSourceSha256(root)).not.toBe(firstPluginRevision);
+    const installer = join(root, 'packages/agent/assets/skills/skill-installer/scripts/main.ts');
+    mkdirSync(dirname(installer), { recursive: true });
+    const beforeInstaller = developmentSourceSha256(root);
+    writeFileSync(installer, 'export const revision = 1;');
+    expect(isDevelopmentServiceSourceEvent(root, 'change', installer)).toBe(true);
+    expect(developmentSourceSha256(root)).not.toBe(beforeInstaller);
     for (const path of [
       'packages/agent/src/tools/files-tools.ts',
       'packages/agent/src/tools/git-worktree/empty-bunfig.toml',

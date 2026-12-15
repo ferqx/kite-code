@@ -5,19 +5,18 @@ import { tmpdir } from 'node:os';
 import { basename, join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { crc32, gunzipSync, inflateRawSync } from 'node:zlib';
-import { portableSkillMetadata } from './agent-plugin-package';
-import {
-  acquireRemoteSkillDocument,
-  normalizeRemoteSkillDocumentUrl,
-} from './remote-skill-document';
 import {
   documentBytes,
   fileLimit,
   registerSkillSnapshotPath,
   safeSegment,
   snapshotBytes,
-} from './skill-snapshot-limits';
-
+} from './limits';
+import { portableSkillMetadata } from './metadata';
+import {
+  acquireRemoteSkillDocument,
+  normalizeRemoteSkillDocumentUrl,
+} from './remote-skill-document';
 export type SkillSourceSnapshot = {
   name: string;
   files: { path: string; bytes: Uint8Array }[];

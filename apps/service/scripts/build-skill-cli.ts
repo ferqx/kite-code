@@ -2,12 +2,15 @@ import { createHash } from 'node:crypto';
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
+export const skillInstallerScripts = 'packages/agent/assets/skills/skill-installer/scripts';
+
 /** Bundle once per service generation. The launcher uses the host runtime, never PATH. */
 export async function buildSkillCli(output: string, service = resolve(import.meta.dir, '..')) {
+  const scripts = resolve(service, '../..', skillInstallerScripts);
   const directory = resolve(output, 'skill-cli');
   mkdirSync(directory, { recursive: true });
   const build = await Bun.build({
-    entrypoints: [join(service, 'src/skill-cli-main.ts')],
+    entrypoints: [join(scripts, 'main.ts')],
     outdir: directory,
     naming: 'main.mjs',
     target: 'node',
@@ -17,7 +20,7 @@ export async function buildSkillCli(output: string, service = resolve(import.met
         name: 'skill-cli-jsonc',
         setup(builder) {
           builder.onResolve({ filter: /^jsonc-parser$/ }, () => ({
-            path: Bun.resolveSync('jsonc-parser/lib/esm/main.js', service),
+            path: Bun.resolveSync('jsonc-parser/lib/esm/main.js', scripts),
           }));
         },
       },
@@ -40,8 +43,8 @@ export async function buildSkillCli(output: string, service = resolve(import.met
         '-C',
         target === 'msvc' ? 'link-arg=/timestamp:0' : 'link-arg=--no-insert-timestamp',
         '--remap-path-prefix',
-        `${service}=C:\\kite-source`,
-        join(service, 'scripts/skill-cli-launcher.rs'),
+        `${scripts}=C:\\kite-source`,
+        join(scripts, 'launcher.rs'),
         '-o',
         launcher,
       ],

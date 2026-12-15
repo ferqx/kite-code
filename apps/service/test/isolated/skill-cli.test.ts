@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -11,7 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 function fixture() {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'cli-skill-')));
@@ -30,7 +31,14 @@ function fixture() {
   }
   function run(...args: string[]) {
     const result = Bun.spawnSync(
-      [process.execPath, join(import.meta.dir, '../../src/skill-cli-main.ts'), ...args],
+      [
+        process.execPath,
+        join(
+          import.meta.dir,
+          '../../../../packages/agent/assets/skills/skill-installer/scripts/main.ts',
+        ),
+        ...args,
+      ],
       {
         cwd: dir,
         env: { ...process.env, KITE_SKILL_USER_ROOT: userRoot },
@@ -52,6 +60,50 @@ function fixture() {
     close: () => rmSync(dir, { recursive: true, force: true }),
   };
 }
+
+test('installer runs outside the workspace with only its declared dependencies', () => {
+  const f = fixture();
+  try {
+    const scripts = join(f.dir, 'scripts');
+    cpSync(
+      join(import.meta.dir, '../../../../packages/agent/assets/skills/skill-installer/scripts'),
+      scripts,
+      {
+        recursive: true,
+        filter: (path) => !path.endsWith('node_modules'),
+      },
+    );
+    const { dependencies } = JSON.parse(readFileSync(join(scripts, 'package.json'), 'utf8'));
+    expect(Object.keys(dependencies).sort()).toEqual(['jsonc-parser', 'yaml']);
+    for (const name of Object.keys(dependencies)) {
+      const root = dirname(Bun.resolveSync(`${name}/package.json`, import.meta.dir));
+      cpSync(root, join(scripts, 'node_modules', name), {
+        recursive: true,
+        filter: (path) => !path.endsWith('node_modules'),
+      });
+    }
+    const result = Bun.spawnSync(
+      [
+        process.execPath,
+        '--no-install',
+        join(scripts, 'main.ts'),
+        'install',
+        f.skill('one', 'Independent'),
+        '--scope',
+        'project',
+      ],
+      { cwd: f.dir, env: { ...process.env, KITE_SKILL_USER_ROOT: f.userRoot } },
+    );
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout.toString()).results[0]).toMatchObject({
+      status: 'installed',
+      verified: true,
+    });
+    expect(existsSync(join(f.projectRoot, 'one', 'SKILL.md'))).toBe(true);
+  } finally {
+    f.close();
+  }
+});
 
 test('CLI requires an exact choice, binds inspected bytes and reports partial batch outcomes', () => {
   const f = fixture();

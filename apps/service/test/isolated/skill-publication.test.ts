@@ -15,7 +15,10 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { publishSkill, readProjectSkills } from '../../src/skill-publication';
+import {
+  publishSkill,
+  readProjectSkills,
+} from '../../../../packages/agent/assets/skills/skill-installer/scripts/publication';
 
 const fixture = () => {
   const project = realpathSync(mkdtempSync(join(tmpdir(), 'kite-skill-publication-')));

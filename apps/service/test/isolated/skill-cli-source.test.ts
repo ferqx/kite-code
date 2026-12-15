@@ -3,7 +3,10 @@ import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync }
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { crc32, deflateRawSync, gzipSync } from 'node:zlib';
-import { readSkillDirectory, resolveSkillSource } from '../../src/skill-cli-source';
+import {
+  readSkillDirectory,
+  resolveSkillSource,
+} from '../../../../packages/agent/assets/skills/skill-installer/scripts/source';
 
 const roots: string[] = [];
 function fixture() {

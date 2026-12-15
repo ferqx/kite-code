@@ -1,8 +1,10 @@
 import { readdir, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
-import { resolveSkillSource } from './skill-cli-source';
+import { installedSkillIdPrefix, validSkillSlug } from './metadata';
+import { publishSkill, readProjectSkills } from './publication';
+import { resolveSkillSource } from './source';
 import {
   checkBackup,
   fingerprint,
@@ -13,10 +15,7 @@ import {
   type Target,
   upgrade,
   verified,
-} from './skill-cli-state';
-import { installedSkillIdPrefix, validSkillSlug } from './skill-marketplace-contract';
-import { publishSkill, readProjectSkills } from './skill-publication';
-import { userConfigurationPath } from './user-configuration-path';
+} from './state';
 
 const usage = {
   commands: [
@@ -120,8 +119,7 @@ export async function runSkillCli(argv: string[]) {
   )
     throw Error('invalid_arguments');
   const project = await realpath(process.cwd());
-  const userRoot =
-    process.env.KITE_SKILL_USER_ROOT ?? join(dirname(userConfigurationPath(homedir())), 'skills');
+  const userRoot = process.env.KITE_SKILL_USER_ROOT ?? join(homedir(), '.kite-code', 'skills');
   if (!isAbsolute(userRoot)) throw Error('invalid_user_root');
   const target: Target =
     scope === 'project'

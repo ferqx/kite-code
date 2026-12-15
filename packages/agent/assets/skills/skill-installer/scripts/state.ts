@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
-import { readSkillDirectory } from './skill-cli-source';
-import { validSkillSlug } from './skill-marketplace-contract';
-import { moveOwnedDirectory } from './skill-owned-directory';
-import { publishSkill, readProjectSkills } from './skill-publication';
+import { validSkillSlug } from './metadata';
+import { moveOwnedDirectory } from './owned-directory';
+import { publishSkill, readProjectSkills } from './publication';
+import { readSkillDirectory } from './source';
 
 export type Package = {
   name: string;
