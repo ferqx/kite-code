@@ -493,7 +493,7 @@ try {
     );
     await page
       .locator('.conversation-footer')
-      .getByRole('region', { name: '计划审阅', exact: true })
+      .locator('.plan-review-composer, .plan-review-placeholder')
       .waitFor();
     stage('plan_wait_complete', {
       sessionId: current.selection!.session.id,
@@ -792,14 +792,15 @@ try {
   const review = page
     .locator('.conversation-footer')
     .getByRole('region', { name: '计划审阅', exact: true });
-  await review.waitFor();
+  await page.locator('.plan-review-placeholder').waitFor();
+  assert.equal(await review.count(), 0);
   assert.equal(await livePlan.getByRole('region', { name: '计划审阅', exact: true }).count(), 0);
   await composer.waitFor({ state: 'hidden' });
   assert.ok(Number(firstRequest.policy.review.reference.size) > 32768);
   assert.equal(firstRequest.policy.review.originStoreId, storeId);
   assert.equal(firstRequest.policy.review.executionId, first.executionId);
   assert.ok((await approve.count()) === 0 || (await approve.isDisabled()));
-  assert.equal(await skip.isDisabled(), true);
+  assert.equal(await skip.count(), 0);
   assert.equal(await posts(), management.length);
   await livePlan.getByRole('button', { name: '读取完整计划', exact: true }).click();
   await livePlan.getByText('展开完整计划', { exact: true }).click();
@@ -823,20 +824,26 @@ try {
     /Write the approved file/,
   );
   const reviewInput = review.getByRole('textbox', { name: '审阅意见', exact: true });
+  const panel = page.locator('.plan-review-composer');
+  assert.equal(await panel.evaluate((el) => el.getBoundingClientRect().height), 124);
   await reviewInput.fill(metadata.feedback);
+  assert.equal(await panel.evaluate((el) => el.getBoundingClientRect().height), 124);
+  const revise = review.getByRole('button', { name: '发送修改建议', exact: true });
+  await revise.waitFor();
+  assert.equal(await approve.count(), 0);
   await select('b');
   assert.equal(await page.getByRole('region', { name: '计划审阅', exact: true }).count(), 0);
   await select('a');
   // Selection invalidates the original complete-read proof; explicitly read again.
   if (await livePlan.getByRole('button', { name: '读取完整计划', exact: true }).count())
     await livePlan.getByRole('button', { name: '读取完整计划', exact: true }).click();
-  await approve.waitFor();
+  await revise.waitFor();
   assert.equal(
     await page.getByRole('combobox', { name: 'Plan review mode', exact: true }).count(),
     0,
   );
   assert.equal(await promptText(reviewInput), metadata.feedback);
-  await review.getByRole('button', { name: '发送审阅意见', exact: true }).click();
+  await revise.click();
   await capture(first, 'revise');
   const secondState = await waitForPlan(first.runId, first.id);
   const second = secondState.selection!.interactions.find(

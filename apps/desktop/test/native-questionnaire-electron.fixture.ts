@@ -258,6 +258,9 @@ try {
     const action = page.locator('.composer-actions button');
     assert.equal(await action.count(), 1);
     assert.equal(await action.getAttribute('aria-label'), '停止任务');
+    const composer = page.locator('form.composer');
+    assert.equal(await composer.evaluate((el) => el.getBoundingClientRect().height), 44);
+    assert.equal(await input.evaluate((el) => el.getBoundingClientRect().height), 20);
     const choices = page.locator('.questionnaire-content');
     await choices.locator('.questionnaire-choice').last().waitFor();
     assert.ok(await choices.evaluate((list) => list.scrollHeight <= list.clientHeight + 1));
@@ -326,6 +329,10 @@ try {
   await page.getByRole('form', { name: 'Questionnaire' }).waitFor({ state: 'detached' });
   await page.getByText('轮次：completed', { exact: true }).waitFor();
   await completed(first.runId!);
+  assert.equal(
+    await page.locator('form.composer').evaluate((el) => el.getBoundingClientRect().height),
+    124,
+  );
   await page.getByRole('textbox', { name: '当前会话私有草稿' }).waitFor();
   assert.equal(
     await promptText(page.getByRole('textbox', { name: '当前会话私有草稿' })),

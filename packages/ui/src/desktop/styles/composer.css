@@ -428,6 +428,49 @@
     display: block;
     margin-top: 8px;
   }
+  .bottom-controls:has(> .interaction-area .question-interaction) > form.composer {
+    flex-flow: row wrap;
+    align-items: center;
+    gap: 4px;
+    min-height: 44px;
+    padding: 6px 8px;
+    border-radius: 22px;
+
+    > :not(.prompt-editor-shell, .composer-bottom) {
+      flex-basis: 100%;
+    }
+    .composer-bottom,
+    .composer-options {
+      display: contents;
+    }
+    .composer-attach {
+      order: 1;
+    }
+    .prompt-editor-shell {
+      order: 2;
+      flex: 1 1 0;
+      min-width: 0;
+      min-height: 0;
+      margin: 0;
+    }
+    .prompt-editor {
+      min-height: 20px;
+      max-height: 20px;
+      padding: 0 2px;
+      line-height: 20px;
+      scrollbar-width: none;
+    }
+    .permission-trigger,
+    .composer-plan,
+    .composer-trailing {
+      order: 3;
+    }
+    .permission-trigger-label,
+    .composer-metrics,
+    [data-model-picker] {
+      display: none;
+    }
+  }
   .ask-questionnaire {
     padding: 12px;
   }
