@@ -14,7 +14,9 @@ export const inner: {
   cleanup: { confirmed?: boolean; dispose?: () => Promise<void> } | undefined;
 } = { request: undefined, cleanup: undefined };
 
+const actualBrowser = await import('@kite-ai/agent/browser');
 mock.module('@kite-ai/agent/browser', () => ({
+  ...actualBrowser,
   nativeBrowserUnavailableReason() {
     throw Error('unexpected_script_driver');
   },

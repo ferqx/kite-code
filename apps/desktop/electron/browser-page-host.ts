@@ -100,6 +100,7 @@ export interface BrowserPagePort {
   ): Promise<{ navigation: number; current(): boolean }>;
   send(method: string, params: Record<string, unknown>): Promise<unknown>;
   typingCursor(): Promise<{ x: number; y: number } | null>;
+  watchText?(changed: () => void): () => void;
   onEvent(listener: (method: string, params: unknown, sessionId?: string) => void): () => void;
   decorate(value: BrowserDecoration): void;
   capture(): Promise<unknown>;
@@ -111,6 +112,9 @@ type Page = {
   port: BrowserPagePort;
   control: BrowserPageLease;
   lease: BrowserControlLease | null;
+  waitingNavigation?: number;
+  stopTextWatch?: () => void;
+  textChanged?: boolean;
   events: { seq: number; method: string; params: unknown }[];
   sequence: number;
   unwatch?: () => void;
@@ -666,7 +670,18 @@ export class NativeBrowserPageHost {
   private watch(page: Page) {
     const lease = page.lease;
     page.unwatch?.();
-    page.unwatch = page.port.onEvent((method, params, sessionId) => {
+    page.textChanged = false;
+    const detach = page.port.onEvent((method, params, sessionId) => {
+      // AX notifications can include page data and arrive in bursts. Only
+      // forward a coalesced hint, never the nodes or their field values.
+      if (
+        page.lease === lease &&
+        !sessionId &&
+        (method === 'Accessibility.nodesUpdated' || method === 'Accessibility.loadComplete')
+      ) {
+        page.textChanged = true;
+        return;
+      }
       if (
         page.lease !== lease ||
         sessionId ||
@@ -701,6 +716,12 @@ export class NativeBrowserPageHost {
       }
       page.events.push(event);
     });
+    page.unwatch = () => {
+      page.waitingNavigation = undefined;
+      page.stopTextWatch?.();
+      page.stopTextWatch = undefined;
+      detach();
+    };
   }
   state(id: string) {
     const page = this.pages.get(id);
@@ -708,6 +729,9 @@ export class NativeBrowserPageHost {
       ? {
           sessionId: page.port.scope.sessionId,
           phase: page.control.phase,
+          ...(page.control.phase === 'agent' && page.waitingNavigation === page.control.navigation
+            ? { waitingForText: true as const }
+            : {}),
           incarnation: page.control.binding.incarnation,
           navigation: page.control.navigation,
           ...(page.lease ? { browserId: page.lease.browserId } : {}),
@@ -1114,7 +1138,7 @@ export class NativeBrowserPageHost {
       revoke: ['leaseId'],
       resume: ['leaseId'],
       release: ['leaseId', 'pause', 'channelRevoked'],
-      events: ['leaseId', 'after'],
+      events: ['leaseId', 'after', 'watchNavigation'],
       capture: ['leaseId'],
       captureMeta: ['leaseId'],
       pointer: ['leaseId', 'captureId', 'kind', 'from', 'to'],
@@ -1335,6 +1359,9 @@ export class NativeBrowserPageHost {
       boundary.kind = 'effect_unknown';
       const dialog = page.dialog;
       page.dialog = undefined;
+      page.waitingNavigation = undefined;
+      page.stopTextWatch?.();
+      page.stopTextWatch = undefined;
       page.control.revoke(lease);
       this.paint(page);
       // An unanswered prompt can hold Input.dispatchMouseEvent open. Cancel
@@ -1452,9 +1479,29 @@ export class NativeBrowserPageHost {
       if (!Number.isSafeInteger(input.after) || Number(input.after) < 0)
         throw hostError('page_request_invalid');
       if (page.control.phase === 'unknown') throw hostError('browser_page_control_unknown');
+      if (input.watchNavigation !== undefined && !Number.isSafeInteger(input.watchNavigation))
+        throw hostError('page_request_invalid');
+      const watching =
+        page.control.phase === 'agent' && input.watchNavigation === page.control.navigation
+          ? page.control.navigation
+          : undefined;
+      if (page.waitingNavigation !== watching) {
+        page.stopTextWatch?.();
+        page.waitingNavigation = watching;
+        page.stopTextWatch =
+          watching === undefined
+            ? undefined
+            : page.port.watchText?.(() => {
+                if (page.lease === lease && page.control.navigation === watching)
+                  page.textChanged = true;
+              });
+        page.port.changed();
+      }
       const events = page.events.filter((event) => event.seq > Number(input.after));
       page.events = page.events.filter((event) => event.seq > Number(input.after));
-      return { events, cursor: page.sequence };
+      const textChanged = page.textChanged;
+      page.textChanged = false;
+      return { events, cursor: page.sequence, ...(textChanged ? { textChanged: true } : {}) };
     }
     if (
       input.op !== 'cdp' ||

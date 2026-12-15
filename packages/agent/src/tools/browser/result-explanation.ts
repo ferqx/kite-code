@@ -7,6 +7,12 @@ const explanations: Readonly<Record<string, string>> = {
     'Approval was not obtained for a page operation. Respect a verified refusal and do not bypass it; inspect the original page result before continuing.',
   browser_execution_run_required:
     'The current task context is unavailable. Browser code cannot be started from this request.',
+  browser_admission_exhausted:
+    'All browser execution slots are held by earlier environments whose shutdown could not be confirmed. This request did not start. Do not retry in this runtime or repeat earlier actions.',
+  browser_executor_unavailable:
+    'The isolated browser executor could not start. No page action ran in this batch. Earlier operations keep their recorded outcomes.',
+  browser_executor_configuration:
+    'The browser executor configuration is unavailable. This batch did not start.',
   browser_resource_capacity_unavailable:
     'Browser automation requires more execution capacity than is available. This request cannot start a browser code environment under the current limits.',
   browser_executor_code_limit:

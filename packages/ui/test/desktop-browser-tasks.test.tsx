@@ -127,7 +127,7 @@ test('a handoff settles with its own turn while a later turn can still reuse the
     await draw(done, 'next');
     expect(labels()).toEqual(['已结束', '已完成']);
     expect(cards()[0]?.disabled).toBe(true);
-    expect(host.textContent?.match(/已使用浏览器/g)).toHaveLength(2);
+    expect(host.querySelectorAll('.browser-task-heading')).toHaveLength(2);
   });
 });
 
@@ -434,6 +434,9 @@ test('plain returns keep a task running through a temporary release, failures an
     const next = step('run', 'two', 'active', ['b']);
     await draw([completed, instruction, next, terminal('run', 'cancelled')]);
     expect(labels()).toEqual(['已完成', '已停止']);
+    expect(host.textContent).not.toContain('你已停止');
+    await draw([completed, terminal('run', 'cancelled')]);
+    expect(host.textContent).toContain('你已停止');
     await draw([completed, instruction, { ...next, status: 'unknown' }, terminal('run', 'failed')]);
     expect(labels()).toEqual(['已完成', '待确认']);
   });
@@ -621,7 +624,7 @@ test('listing tabs before unrelated work cannot anchor the next card above that 
     await draw([...finished, terminal('run', 'completed')]);
     expect(labels()).toEqual(['已完成', '已完成']);
     expect(host.textContent!.indexOf(progress.id)).toBeLessThan(
-      host.textContent!.lastIndexOf('已使用浏览器'),
+      host.textContent!.lastIndexOf('next'),
     );
   });
 });
@@ -666,9 +669,7 @@ test('a rejected stale handle stays on its own row and does not change the next 
     await draw([...started, otherTool, finished], 'run', [live('a', 2, false)]);
     expect(labels()).toEqual(['已完成', '已完成']);
     expect(host.textContent).toContain(stale.id);
-    expect(host.textContent!.indexOf(stale.id)).toBeLessThan(
-      host.textContent!.lastIndexOf('已使用浏览器'),
-    );
+    expect(host.textContent!.indexOf(stale.id)).toBeLessThan(host.textContent!.lastIndexOf('new'));
   });
 });
 
@@ -689,5 +690,127 @@ test('a stopped batch retains its released page and failure stays distinct from 
     expect(labels()).toEqual(['部分失败']);
     await draw([{ ...stopped, status: 'unknown' }, end], 'run', [page]);
     expect(labels()).toEqual(['待确认']);
+  });
+});
+
+test('idle observations keep the task open until finish and history expands without replay', async () => {
+  await withConversationRoot(async (host, root) => {
+    const { draw, cards } = drawTask(host, root);
+    const first = step('run', '生成第二镜', 'active');
+    const wait = step('run', '等待生成', 'active', ['a'], '生成第二镜');
+    const page = live('a', 1, false);
+    await draw([first], 'run', [page]);
+    const heading = host.querySelector<HTMLButtonElement>('.browser-task-heading')!;
+    await act(async () => heading.click());
+    const record = cards()[0]!.parentElement!;
+    const steps = () => [...record.querySelectorAll('li')].map((row) => row.textContent);
+    const command: Message = {
+      id: 'code',
+      role: 'tool',
+      turnId: 'run',
+      toolName: 'shell_execute',
+      status: 'completed',
+      settled: true,
+      text: 'private output',
+    };
+    const history = [first, command, wait];
+    for (let n = 0; n < 3; n++) {
+      await draw(history, 'run', [page]);
+      expect(record.dataset.compact).toBeUndefined();
+      expect(heading.textContent).toBe('生成第二镜');
+      expect(steps()).toEqual([
+        '使用了浏览器 · 生成第二镜',
+        '已运行命令',
+        '使用了浏览器 · 等待生成',
+      ]);
+      expect(record.textContent).not.toContain('private output');
+    }
+    await draw([...history, step('run', '下载成片', 'finish')], 'run', [page]);
+    expect(record.dataset.result).toBe('true');
+    expect(heading.getAttribute('aria-expanded')).toBe('true');
+    expect(steps()).toHaveLength(4);
+    await act(async () => heading.click());
+    expect(steps()).toHaveLength(0);
+    await act(async () => heading.click());
+    expect(steps()).toHaveLength(4);
+  });
+});
+
+test('ordinary browser operations after a reply start a new activity with exclusive page access', async () => {
+  await withConversationRoot(async (host, root) => {
+    const { draw, cards } = drawTask(host, root);
+    const first: Message = { ...step('run', 'first'), settled: true, status: 'completed' };
+    await draw(
+      [
+        first,
+        { role: 'assistant', text: '第一段完成', id: 'reply', turnId: 'run', settled: true },
+        step('run', 'second'),
+      ],
+      'run',
+      [live('a')],
+    );
+    expect(cards().map((card) => card.disabled)).toEqual([true, false]);
+    expect(cards()[0]?.parentElement?.dataset.compact).toBe('true');
+    expect(cards()[1]?.parentElement?.dataset.compact).toBeUndefined();
+  });
+});
+
+test('a dispatched wait shows ongoing work until cancelled, with no synthetic completion', async () => {
+  await withConversationRoot(async (host, root) => {
+    const { draw, cards, labels } = drawTask(host, root);
+    const wait = { ...step('run', 'waiting'), title: '等待网页状态', dispatchCommitted: true };
+    await draw([wait], 'run', [live('a')]);
+    expect(labels()).toEqual(['进行中']);
+    expect(cards()[0]?.querySelector('.browser-task-caption')?.textContent).toBe('等待网页状态');
+    expect(cards()[0]?.parentElement?.dataset.compact).toBeUndefined();
+    await draw(
+      [{ ...wait, settled: true, status: 'cancelled' }, terminal('run', 'cancelled')],
+      'run',
+      [live('a', 1, false)],
+    );
+    expect(labels()).toEqual(['已停止']);
+    expect(host.textContent).not.toContain('你已停止');
+    expect(host.textContent?.match(/已停止/g)).toHaveLength(1);
+    expect(cards()[0]?.parentElement?.dataset.compact).toBe('true');
+  });
+});
+
+test('an expired observation alone does not claim browser success or failure', async () => {
+  await withConversationRoot(async (host, root) => {
+    const { draw, labels } = drawTask(host, root);
+    const expired: Message = {
+      ...step('run', 'wait'),
+      settled: true,
+      status: 'completed',
+      browserWaitExpired: true,
+    };
+    await draw([expired, terminal('run', 'completed')], 'run', [live('a', 1, false)]);
+    expect(labels()).toEqual(['已结束']);
+    await act(async () => host.querySelector<HTMLButtonElement>('.browser-task-heading')!.click());
+    expect(host.querySelector('.browser-task-steps')?.textContent).toContain('等待到期');
+  });
+});
+
+test('nested script waits update in place and finish without a stale waiting title', async () => {
+  await withConversationRoot(async (host, root) => {
+    const { draw, cards, labels } = drawTask(host, root);
+    const first = step('run', '等待取件结果页面更新', 'active');
+    const next = { ...step('run', '继续等待页面显示取件结果'), title: '浏览器操作' };
+    const page = live('a');
+    await draw([first, next], 'run', [page]);
+    const card = cards()[0]!;
+    const watching = { ...page, waitingForText: true as const };
+    await draw([first, next], 'run', [watching]);
+    expect(labels()).toEqual(['进行中']);
+    expect(card.textContent).toContain(next.target!);
+    await draw([first, next], 'run', [page]);
+    expect(labels()).toEqual(['Agent 正在操作']);
+    const done = step('run', next.target!, 'finish', ['a'], first.target);
+    await draw([first, done], 'run', [live('a', 1, false)]);
+    expect(cards()[0]).toBe(card);
+    expect(labels()).toEqual(['已完成']);
+    expect(card.textContent).not.toContain('等待');
+    await act(async () => host.querySelector<HTMLButtonElement>('.browser-task-heading')!.click());
+    expect(host.querySelectorAll('.browser-task-steps li')).toHaveLength(2);
   });
 });

@@ -1565,6 +1565,15 @@ export function nativeToolMessageFact({
     definitionVersion: execution.definitionVersion,
     status: execution.status,
     resultRevision: execution.resultRevision,
+    ...(execution.definitionVersion === '1' &&
+    execution.status === 'succeeded' &&
+    result.outcome === 'succeeded' &&
+    usedBrowserPage(execution, details) &&
+    ((execution.definitionId === 'browser.structured.wait' &&
+      object(details?.value)?.state === 'pending') ||
+      (execution.definitionId === 'browser.execute' && details?.waitExpired === true))
+      ? { browserWaitExpired: true }
+      : {}),
     ...(usedBrowserPage(execution, details) ? { browserPageReceipt: true } : {}),
     ...(planReadFile ? { planReadFile: true } : {}),
     ...(planWriteTarget ? { planWriteFile: true } : {}),

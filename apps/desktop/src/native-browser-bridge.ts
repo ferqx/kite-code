@@ -76,6 +76,7 @@ export interface NativeBrowserState {
   readonly siteIconPixels?: string;
   readonly control?: {
     readonly phase: 'human' | 'armed' | 'acquiring' | 'agent' | 'revoking' | 'unknown';
+    readonly waitingForText?: true;
     readonly incarnation: string;
     readonly navigation: number;
     readonly browserId?: string;
@@ -613,8 +614,17 @@ function isBrowserControl(value: unknown): value is NonNullable<NativeBrowserSta
   const task = c.task as Record<string, unknown> | undefined;
   return (
     Object.keys(c).every((key) =>
-      ['phase', 'incarnation', 'navigation', 'browserId', 'sessionId', 'task'].includes(key),
+      [
+        'phase',
+        'incarnation',
+        'navigation',
+        'browserId',
+        'sessionId',
+        'task',
+        'waitingForText',
+      ].includes(key),
     ) &&
+    (c.waitingForText === undefined || (c.waitingForText === true && c.phase === 'agent')) &&
     (task === undefined ||
       (!!task &&
         typeof task === 'object' &&

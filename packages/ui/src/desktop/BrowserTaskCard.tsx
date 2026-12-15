@@ -1,6 +1,6 @@
-import { ArrowExpand01Icon, BrowserIcon } from '@hugeicons/core-free-icons';
+import { ArrowDown01Icon, BrowserIcon, TerminalIcon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { createContext, useContext, useLayoutEffect, useMemo, useRef } from 'react';
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useConversationReadActive } from '../conversation-activity';
 import { BrowserTaskPreview } from './BrowserTaskPreview';
 import { browserControlIcon } from './browser-control-icon';
@@ -20,6 +20,7 @@ type TaskPage = Omit<NonNullable<SessionBrowserTabInfo['task']>, 'turnId'> & {
   remember?: (id: string) => void;
   archived?: 'checking' | 'unavailable' | 'closed';
   background?: boolean;
+  inPanel?: boolean;
 };
 
 export const BrowserTasksContext = createContext<ReadonlyMap<string, TaskPage>>(new Map());
@@ -31,6 +32,7 @@ export function useBrowserTasks(
   reveal: () => void,
   scope: string | undefined,
   messages: readonly Message[],
+  presented: boolean,
 ) {
   const current = useRef({ model, enabled, reveal });
   current.current = { model, enabled, reveal };
@@ -40,6 +42,7 @@ export function useBrowserTasks(
   const displayed = useRef<{ scope?: string; sequences: Map<string, number> } | undefined>(
     undefined,
   );
+  const selected = presented ? model.active : undefined;
   const tasks = useMemo(() => {
     const pages = new Map<string, TaskPage>();
     const siblings = new Map<string, TaskPage[]>();
@@ -66,6 +69,7 @@ export function useBrowserTasks(
         controlled: tab.browser.controlled,
         title: tab.title,
         background: tab.background,
+        inPanel: !tab.background && selected === tab.id,
         remember: () => records.remember(turnId),
         open: enabled ? open : undefined,
       };
@@ -99,7 +103,7 @@ export function useBrowserTasks(
       missing,
       displayed.current?.scope === scope ? displayed.current?.sequences : undefined,
     );
-  }, [tabs, enabled, records, missingPage, messages, scope]);
+  }, [tabs, enabled, records, missingPage, messages, scope, selected]);
   useLayoutEffect(() => {
     // Retain only the displayed binding sequence across the short interval
     // between native release and the persisted tool receipt.
@@ -167,6 +171,7 @@ function browserTaskStatus(
     last?.status === 'interrupted'
   )
     return 'stopped';
+  if (last?.browserWaitExpired) return issue ? 'partial' : 'ended';
   // A later successful observation does not prove that an earlier action
   // succeeded. Each card summarizes only the receipts for its own task.
   if (last ? completedBrowserTool(last) : outcome === 'completed')
@@ -179,6 +184,32 @@ function browserTaskStatus(
   )
     return 'failed';
   return 'running';
+}
+
+function stepLabel(item: Message) {
+  if (item.browserWaitExpired) return '等待到期，网页尚未出现目标文字';
+  if (item.toolName === 'shell_execute') return '已运行命令';
+  if (completedBrowserTool(item)) {
+    const action = item.target || (item.title !== '浏览器操作' && item.title);
+    return action ? `使用了浏览器 · ${action}` : '使用了浏览器';
+  }
+  switch (item.status) {
+    case 'failed':
+      return '浏览器操作失败';
+    case 'rejected':
+      return '已拒绝';
+    case 'cancelled':
+    case 'interrupted':
+      return '已停止';
+    case 'not_executed':
+      return '未执行';
+    case 'running':
+      return item.title || '正在使用浏览器';
+    case 'queued':
+      return '等待执行';
+    default:
+      return '待确认';
+  }
 }
 
 export function BrowserTaskCard({
@@ -194,6 +225,7 @@ export function BrowserTaskCard({
   cancelling?: boolean;
   ended?: boolean;
 }) {
+  const [expanded, setExpanded] = useState(false);
   const page = useContext(BrowserTasksContext).get(turnId);
   const active = useConversationReadActive();
   const lastPage = useRef<{ turnId: string; identity: string; title: string } | undefined>(
@@ -228,7 +260,7 @@ export function BrowserTaskCard({
     hasScriptReceipt ||= !!item.browserTask;
     if (item.status === 'unknown' || item.status === 'recovery_required') issue = 'unknown';
     else if (item.status === 'failed') issue ??= 'failed';
-    if (completedBrowserTool(item) && item.target) purpose = item.target;
+    if (completedBrowserTool(item)) purpose = item.target;
   }
   // During selection restore the same released page can temporarily lose its
   // receipt. Do not restart a finished task while waiting for that receipt.
@@ -310,9 +342,29 @@ export function BrowserTaskCard({
       : undefined;
   }, [identity, status, archived, operating, purpose, receipt]);
   if (!page) return null;
+  const settled = !!status && status !== 'running' && status !== 'handoff';
+  const result = status === 'completed' && !archived;
+  const compact = settled && !result;
+  const inPanel = !settled && !archived && page.inPanel;
+  const waitDescription = /^(?:正在|继续)?等待|^(?:waiting|wait)\b/iu;
+  const title =
+    messages.find(
+      (item) => completedBrowserTool(item) && item.target && !waitDescription.test(item.target),
+    )?.target ?? (status === 'running' ? '正在使用浏览器' : usedBrowserLabel);
   const live = status === 'running' && page.controlled && page.control === 'active';
   const closed = archived === 'closed';
-  const caption = purpose || (archived ? saved?.title : page.title);
+  const waiting =
+    status === 'running' &&
+    ((live && page.waitingForText) ||
+      (last?.status === 'running' &&
+        last.title === '等待网页状态' &&
+        last.dispatchCommitted !== false));
+  const pageTitle = archived ? saved?.title : page.title;
+  const caption = waiting
+    ? (page.waitingForText && last?.target) || '等待网页状态'
+    : settled && purpose && waitDescription.test(purpose)
+      ? pageTitle || usedBrowserLabel
+      : purpose || pageTitle;
   const statusText = status
     ? statusLabels[status]
     : archived === 'unavailable'
@@ -326,11 +378,11 @@ export function BrowserTaskCard({
       ? '恢复后台网页'
       : '在内置浏览器中查看';
   return (
-    <div className="browser-task">
-      <div className="browser-task-heading">
-        <HugeiconsIcon icon={browserControlIcon} className="browser-task-icon" aria-hidden="true" />
-        {usedBrowserLabel}
-      </div>
+    <div
+      className="browser-task"
+      data-result={result || undefined}
+      data-compact={compact || undefined}
+    >
       <NativeButton
         type="button"
         className="browser-task-card"
@@ -345,30 +397,60 @@ export function BrowserTaskCard({
         disabled={!page.open || !active}
         onClick={() => page.open?.(page.relatedPages)}
       >
+        <span className="browser-task-details">
+          <span className="browser-task-bar">
+            <span className="browser-task-surface">
+              <HugeiconsIcon icon={browserControlIcon} size={20} aria-hidden="true" />
+              {browserName}
+            </span>
+          </span>
+          <span className="browser-task-caption">{caption && <bdi>{caption}</bdi>}</span>
+          <span className="browser-task-status" aria-live="polite">
+            {operating && !waiting ? 'Agent 正在操作' : statusText}
+          </span>
+        </span>
         <span className="browser-task-screen">
+          {inPanel && (
+            <span className="browser-panel-notice">
+              <HugeiconsIcon icon={BrowserIcon} size={22} aria-hidden="true" />
+              浏览器已在侧边面板中打开
+            </span>
+          )}
           <BrowserTaskPreview
             key={identity}
             readFrame={page.readFrame}
-            active={active && !!page.open}
+            active={active && !!page.open && !inPanel && !compact}
             live={live}
             archived={!!archived}
             released={page.control === 'released'}
           />
         </span>
-        <span className="browser-task-details">
-          <span className="browser-task-bar">
-            <span className="browser-task-surface">
-              <HugeiconsIcon icon={BrowserIcon} size={14} aria-hidden="true" />
-              {browserName}
-            </span>
-            {!archived && <HugeiconsIcon icon={ArrowExpand01Icon} size={15} aria-hidden="true" />}
-          </span>
-          <span className="browser-task-caption">{caption && <bdi>{caption}</bdi>}</span>
-          <span className="browser-task-status" aria-live="polite">
-            {operating ? 'Agent 正在操作' : statusText}
-          </span>
-        </span>
       </NativeButton>
+      <NativeButton
+        type="button"
+        className="browser-task-heading"
+        aria-expanded={expanded}
+        disabled={!messages.length}
+        onClick={() => setExpanded(!expanded)}
+      >
+        <HugeiconsIcon icon={browserControlIcon} className="browser-task-icon" aria-hidden="true" />
+        <bdi>{title}</bdi>
+        {!!messages.length && <HugeiconsIcon icon={ArrowDown01Icon} size={14} aria-hidden="true" />}
+      </NativeButton>
+      {expanded && (
+        <ol className="browser-task-steps">
+          {messages.map((item) => (
+            <li key={item.presentationKey ?? item.id}>
+              <HugeiconsIcon
+                icon={item.toolName === 'shell_execute' ? TerminalIcon : browserControlIcon}
+                size={14}
+                aria-hidden="true"
+              />
+              <bdi>{stepLabel(item)}</bdi>
+            </li>
+          ))}
+        </ol>
+      )}
     </div>
   );
 }

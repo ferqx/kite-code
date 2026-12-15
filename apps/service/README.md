@@ -206,6 +206,8 @@ HTTP `SteerCommandRequest` 的可选 `queuedInputCommandId` 原样进入 Core �
 
 显式重选已知保留标签时，Service 经 [Main 私有通道](src/desktop-browser.ts)按原 Store、Session、pageId 和 incarnation 读取当前网址，再以同一身份与已核实网址进入原发放流程。原页缺失仍沿既有缺失回执处理。已派发结果未知的恢复候选沿原专用观察门禁。
 
+桌面普通版和脚本版在原浏览器调用内[等待网页文字](src/browser-script/page-driver.ts)。[私有通道](src/desktop-browser.ts)沿原事件流请求当前导航代次的变化提示。先读取一次，后续提示合并后最多每 250 毫秒检查一次，安静时每 2 秒兜底，截止时复核。每次核实文档代次和网址，取消、失去控制及真实读取失败不折算为等待到期。网页出现验证提示时交回现有判断路径，不等待用户完成验证。
+
 结构化观察批次沿同一私有通道读取已控制任务页的当前网址和导航代次。已有观察的后续导航携带该网址和代次，Main 在实际派发位置比对。变化时返回与原请求配对的未派发回执。截图失败后仍须取得准确受控页的状态，才能将该失败归因于文档变化。 [Native transport 回归](test/isolated/desktop-browser-transport.test.ts)
 
 授权期间再次跳转时，只有 Main 配对回执证明既有标签授权失败且未派发，Service 同时确认没有残留的授权预约，才允许重新读取原标签的最新地址并在地址实际改变时再试一次。原拒绝仍保留在原工具记录中。

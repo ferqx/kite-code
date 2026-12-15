@@ -63,6 +63,7 @@ export async function fixture(
     unknownFill?: boolean;
     parallel?: boolean;
     failSnapshot?: boolean;
+    expireWait?: boolean;
     failImage?: boolean;
     failImageAt?: number;
     observationChange?:
@@ -252,6 +253,8 @@ export async function fixture(
         });
         throw Error('synthetic_cancelled_dispatched_input');
       }
+      if (obj(command).action === 'wait' && options.expireWait)
+        return { success: true, data: { waitExpired: true } };
       if (obj(command).action === 'snapshot' && options.failSnapshot)
         return { success: false, error: 'synthetic_initial_snapshot_failure' };
       if (obj(command).action === 'fill' && options.unknownFill)

@@ -60,7 +60,7 @@ test('a bound browser card breaks the trace at the first action and keeps subseq
     await draw(start);
     const [preceding, card, following] = rows();
     expect(rows()).toHaveLength(3);
-    expect(card?.querySelector('.browser-task-heading')?.textContent).toBe('已使用浏览器');
+    expect(card?.querySelector('.browser-task-heading')?.textContent).toBe('查看页面');
     expect(card?.closest('.agent-turn-content,.conversation-trace')).toBeNull();
     expect(toggle(preceding!)?.getAttribute('aria-expanded')).toBe('false');
     expect(toggle(following!)).toBeNull();
@@ -82,7 +82,7 @@ test('a bound browser card breaks the trace at the first action and keeps subseq
     expect(card?.querySelector('.browser-task-caption bdi')?.textContent).toBe('检查路线');
     expect(host.querySelectorAll('.browser-task')).toHaveLength(1);
     expect(host.querySelectorAll('.conversation-trace-process .browser-task')).toHaveLength(0);
-    expect(host.textContent?.match(/已使用浏览器/g)).toHaveLength(1);
+    expect(host.querySelectorAll('.browser-task-heading')).toHaveLength(1);
     expect(toggle(rows()[3]!)).toBeNull();
     await draw(
       interleaved.map((item) =>
@@ -234,7 +234,7 @@ test('thoughts between updates of one browser card form a separate disclosure be
     await act(async () => heading.click());
     expect(after!.querySelectorAll('.conversation-reasoning')).toHaveLength(3);
     expect(before!.querySelector('button')?.getAttribute('aria-expanded')).toBe('false');
-    expect(host.textContent?.match(/已使用浏览器/g)).toHaveLength(1);
+    expect(host.querySelectorAll('.browser-task-heading')).toHaveLength(1);
     await draw([...start, thought('three'), browser('wait'), thought('four')]);
     expect(heading.getAttribute('aria-expanded')).toBe('true');
     expect(after!.querySelectorAll('.conversation-reasoning')).toHaveLength(4);

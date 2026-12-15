@@ -227,7 +227,7 @@ test('malformed inputs never start an action or consume the current page referen
     ['scroll', { direction: 'right', amount: 2001 }],
     ['scroll', { direction: 'side' }],
     ['waitForText', { text: '杭州', timeoutMs: 0 }],
-    ['waitForText', { text: '杭州', timeoutMs: 10001 }],
+    ['waitForText', { text: '杭州', timeoutMs: 300001 }],
     ['waitForText', { text: '杭州', timeoutMs: '200' }],
     ['dialog', { response: 'ignore', target: 'current' }],
     ['dialog', { response: 'dismiss', target: 'not a valid id' }],
@@ -541,6 +541,8 @@ test('released metadata indicates reattachment, but listing or stale selection g
     state: 'released',
     canReattach: true,
     requiresObservation: true,
+    lastKnown: true,
+    urlUsage: expect.stringContaining('tab matching only'),
   });
   expect(f.state.active).toBeUndefined();
   present = false;

@@ -12,7 +12,9 @@ const frame = {
   width: 500,
   height: 250,
 };
+const actualBrowser = await import('@kite-ai/agent/browser');
 mock.module('@kite-ai/agent/browser', () => ({
+  ...actualBrowser,
   nativeBrowserUnavailableReason() {
     throw Error('unexpected_script_driver');
   },

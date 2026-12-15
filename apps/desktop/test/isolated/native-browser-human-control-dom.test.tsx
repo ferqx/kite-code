@@ -324,6 +324,7 @@ test('the visible mini browser follows verified frames and ignores late images f
     await f.visible(true);
     expect(reads[5]!.input.pageToken).toBe('different-document');
     await f.flush(() => reads[5]!.resolve(null));
+    expect(card.parentElement?.dataset.result).toBe('true');
     await f.flush(() => card.click());
     expect(f.tab('earlier').getAttribute('aria-selected')).toBe('true');
   } finally {
@@ -382,9 +383,9 @@ test('one card follows the newest exact task tab across progress and release, wi
     expect(card.getAttribute('aria-label')).toBe('在内置浏览器中查看 Page target');
     expect(f.tab('manual').getAttribute('aria-selected')).toBe('true');
     expect(f.tab('target').getAttribute('aria-description')).toBe('Agent 正在操作');
-    const heading = card.previousElementSibling!;
+    const heading = card.nextElementSibling!;
     expect(heading.matches('.browser-task-heading')).toBe(true);
-    expect(heading.closest('button,[aria-expanded]')).toBeNull();
+    expect(heading.getAttribute('aria-expanded')).toBe('false');
     expect(
       card.closest(
         '.conversation-trace,.agent-turn-content,.conversation-trace-process,[data-slot="trace"]',
@@ -393,7 +394,7 @@ test('one card follows the newest exact task tab across progress and release, wi
     const tool = heading.querySelector('svg')!;
     expect(tool).not.toBeNull();
     expect(tool.innerHTML).toBe(f.tab('target').querySelector('svg')!.innerHTML);
-    expect(heading.textContent).toBe('已使用浏览器');
+    expect(heading.textContent).toBe('正在使用浏览器');
     const summary = document.querySelector<HTMLButtonElement>('button.agent-turn-summary')!;
     expect(summary).not.toBeNull();
     for (const expanded of [false, true, false]) {
@@ -401,13 +402,16 @@ test('one card follows the newest exact task tab across progress and release, wi
         await f.flush(() => summary.click());
       expect(summary.getAttribute('aria-expanded')).toBe(String(expanded));
       expect(f.card()).toBe(card);
-      expect(f.card().previousElementSibling).toBe(heading);
-      expect(document.body.textContent?.match(/已使用浏览器/g)).toHaveLength(1);
+      expect(f.card().nextElementSibling).toBe(heading);
+      expect(document.querySelectorAll('.browser-task-heading')).toHaveLength(1);
       expect(document.querySelectorAll('.browser-task-card')).toHaveLength(1);
     }
     await f.flush(() => card.click());
     expect(f.tab('target').getAttribute('aria-selected')).toBe('true');
     expect(document.getElementById('session-tabs')?.getAttribute('aria-hidden')).toBe('false');
+    expect(card.querySelector('.browser-panel-notice')?.textContent).toBe(
+      '浏览器已在侧边面板中打开',
+    );
     const original = f.tab('target');
     const icon = Buffer.alloc(1024, 24).toString('base64');
     await f.update({ ...page('target', 'agent', 2), siteIconPixels: icon });

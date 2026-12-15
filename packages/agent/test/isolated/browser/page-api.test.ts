@@ -393,7 +393,7 @@ test('legacy preview remains periodic, and hidden control schema excludes script
     { action: 'evaluate', script: 'alert(1)' },
     { action: 'pointer', kind: 'click', from: { x: 2, y: 3 } },
     { action: 'press', key: 'credential text' },
-    { action: 'wait', text: 'ready', timeoutMs: 10001 },
+    { action: 'wait', text: 'ready', timeoutMs: 300001 },
   ])
     expect(validate({ browserId: 'browser', generation: f.target.generation, operation })).toBe(
       false,

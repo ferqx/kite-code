@@ -237,6 +237,8 @@ Shell 归档仅沿宿主持久确认的成功 producer、暂存目录登记和�
 
 根与 child 使用同一个 Loop 与执行器，根执行组拥有一个 OS owner/generation；child 配置只能选择固定宿主绑定及父允许的工具。每 Run 的定义与来源封存，后台 operation 保留该绑定 lease 直到真实监督终止。Skills/MCP 内容不授予权限；默认 MCP 连接须在普通持久派发之后，不能在配置解析时提前启动。
 
+浏览器脚本执行器停止未确认时继续占用原名额。当前 Runtime 所有脚本名额均因此不可回收时，唤醒并拒绝尚未启动的请求，不释放进程许可，不重放原操作。
+
 Core 使用内置 Shell Job 持久保存的原 Session ID 选择资源队列。每个主会话和每个子会话各有 4 个 Shell 槽，浏览器和其他通用进程任务使用 Runtime 的通用 `process` 槽。工作区或模型传入值不可指定槽位。已派发的 Job 持原槽至资源收尾，排队取消只撤所属等待。权限等待可以复用 Runtime 从 Store 读取的原变更页，收到控制变化后仍按当前原事实重新核对授权。[执行资源与 Shell](../../packages/agent/src/jobs/README.md)
 
 数字 Shell 续读由扩展宿主在原 Store、会话、主体和操作引用范围内观察。持久变更用于唤醒读端，输出页、结算状态及进程停止证明来自原持久记录。读端等待到期只结算这次读取，Job 生命周期继续由原进程 owner 负责。 [Shell 续读契约](../../packages/agent/src/tools/shell.README.md)
@@ -280,6 +282,8 @@ QueueOnly 邮件以原 `agent.message` Command 和 sender Execution scope 的完
 可信 `readStepCapabilities` 在安全 Step 只选择缓存定义，Model 的实际工具版本与非秘密目录事实独立保存。旧未派发调用在目录变化后失效，下一模型请求同时更新 schema；已派发任务保留原 scope 和 lease。新版本 Tool 的自有 namespace 从准确成功 Model 的实际请求/绑定与原工作身份核实，不能靠调用者声明或替换旧 Run manifest 获得；真正执行仍走独立权限和最终派发事务。
 
 Agent Browser 沿原 Tool／browser.session Job／Query／Action 保持所属Session与未知操作合同。原生所有权按平台由Linux PID namespace或macOS独占launchd coalition提供；Native侧栏只观察最新帧，切会话不取消Job。平台、资产、预算、准确停止及本轮真实证据归[Browser owner](../../packages/agent/src/tools/browser/README.md)，不改变公开API或Tool版本，也不把手动网页标签变成Agent执行权。
+
+Native 网页条件等待沿原浏览器 Tool、Action 和页面 Job 保持执行。页面变化仅提示宿主重新观察，不能创建新轮次、扩大授权、重放输入或替用户确认。等待条件、截止与停止归 [Browser](../../packages/agent/src/tools/browser/README.md) 和 [Service](../../apps/service/README.md#受管-browser-默认装配)。
 
 Native 结构化 Browser 的进程槽归实际页面 Job，模型操作沿活动 Run 保管观察与元素身份。固定地址观察批次经原 Tool Host 依序派发，具备导航能力，使用原导航约束且只恢复已封存的工具目录。准确任务页的网址和导航代次用于核对快照及截图，并作为下一项导航的内部输入，由 Main 在实际派发前核对。相同租约内经配对确认未派发的页面变化可以结束批次，原子操作回执仍照常记录。任务终态沿 `browser.session` Job 释放控制。macOS Desktop 的导航和观察代码批次另以 `browser.code_session` Job 保管代码 worker 和它的进程槽。两种批次共用准确页面准入、租约和原操作回执，代码允许派发的方法由宿主校验。
 

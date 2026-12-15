@@ -120,56 +120,27 @@ try {
         await image.decode();
       }
     });
-  const checkDetails = async () => {
-    const details = await card.evaluate((node) => {
-      const screen = node.querySelector('.browser-task-screen')!.getBoundingClientRect();
-      const bar = node.querySelector('.browser-task-bar')!.getBoundingClientRect();
-      const status = node.querySelector('.browser-task-status')!.getBoundingClientRect();
-      const caption = node.querySelector('.browser-task-caption')!;
-      const middle = caption.getBoundingClientRect();
-      return {
-        top: bar.top - screen.top,
-        bottom: status.bottom - screen.bottom,
-        center: (middle.top + middle.bottom - screen.top - screen.bottom) / 2,
-        aligned: bar.left === middle.left && middle.left === status.left,
-        font: getComputedStyle(caption).fontSize,
-      };
-    });
-    assert.equal(details.top, 0);
-    assert.equal(details.bottom, 0);
-    assert.ok(Math.abs(details.center) < 0.5);
-    assert.ok(details.aligned);
-    assert.equal(details.font, '14px');
-  };
-  const checkCardLayout = async (expected: 'running' | 'completed') => {
+  const checkCardLayout = async (expected: 'running') => {
     await decodePreview();
-    await checkDetails();
+
     const layout = await card.evaluate((node) => {
       const viewport = node.querySelector('.browser-task-viewport')!.getBoundingClientRect();
       const screen = node.querySelector('.browser-task-screen')!.getBoundingClientRect();
       const image = node.querySelector('img')!;
       const frame = image.getBoundingClientRect();
-      const header = node.querySelector('.browser-task-bar')!;
-      const surface = header.querySelector<HTMLElement>('.browser-task-surface')!;
-      const bar = header.getBoundingClientRect();
-      const stripe = getComputedStyle(header, '::after');
+      const header = node.querySelector('.browser-task-details')!.getBoundingClientRect();
       const bounds = node.getBoundingClientRect();
       const source = node.querySelector('.browser-task-caption')!;
       return {
         state: node.getAttribute('data-state'),
-        surface: surface.offsetWidth ? header.textContent : null,
-        left: surface.querySelector('svg')!.getBoundingClientRect().left - screen.right,
-        right: bounds.right - header.querySelector(':scope > svg')!.getBoundingClientRect().right,
-        headerOverflow: header.scrollWidth - header.clientWidth,
-        headerContent: stripe.content,
-        headerAnimation: stripe.animationName,
+        above: header.bottom < screen.top && Math.abs(header.left - screen.left) < 1,
         overflow: source.scrollWidth - source.clientWidth,
         aspect: viewport.width / viewport.height,
         screenHeight: screen.height,
         screenWidth: screen.width,
         frameWidth: frame.width,
         frameHeight: frame.height,
-        beside: screen.right < bar.left && screen.right < source.getBoundingClientRect().left,
+
         contained:
           frame.width <= viewport.width + 0.1 &&
           frame.height <= viewport.height + 0.1 &&
@@ -182,14 +153,8 @@ try {
       };
     });
     assert.equal(layout.state, expected);
-    assert.equal(layout.surface, '内置浏览器');
-    assert.equal(layout.left, 12);
-    assert.equal(layout.right, 13);
-    assert.ok(layout.headerOverflow <= 1);
-    assert.equal(layout.headerContent, 'none');
-    assert.equal(layout.headerAnimation, 'none');
-    assert.ok(layout.overflow <= 1 && Math.abs(layout.aspect - 16 / 9) < 0.01);
-    assert.ok(layout.screenHeight > 0 && layout.beside && layout.contained, JSON.stringify(layout));
+    assert.ok(layout.overflow <= 1 && Math.abs(layout.aspect - 3 / 2) < 0.01);
+    assert.ok(layout.screenHeight > 0 && layout.above && layout.contained, JSON.stringify(layout));
     return layout;
   };
   const dock = page.getByRole('button', { name: '浏览面板', exact: true });
@@ -303,21 +268,26 @@ try {
   assert.equal(await card.locator('.browser-task-status').innerText(), 'Agent 正在操作');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   const initialLayout = await checkCardLayout('running');
-  assert.equal(initialLayout.width, 320);
-  assert.equal(initialLayout.screenWidth, 160);
-  assert.equal(initialLayout.height, 108);
-  const longTitle = await card.locator('.browser-task-caption bdi').evaluate((title) => ({
-    lines: title.clientHeight / parseFloat(getComputedStyle(title).lineHeight),
-    clamp: getComputedStyle(title).webkitLineClamp,
-    overflows: title.scrollHeight > title.clientHeight,
-  }));
-  assert.deepEqual(longTitle, { lines: 2, clamp: '2', overflows: true });
-  await page.getByText('已使用浏览器', { exact: true }).waitFor();
+  assert.equal(initialLayout.width, 360);
+  assert.equal(initialLayout.screenWidth, 334);
+  assert.ok(initialLayout.height > initialLayout.screenHeight);
+  await page.locator('.browser-task-heading').waitFor();
   assert.equal(await dock.getAttribute('aria-expanded'), 'false');
   const initial = await watched.evaluate(({ samples }) => samples);
   assert.deepEqual(initial, ['false,0,0', 'false,1,0']);
   await decodePreview();
   assert.equal(await card.locator('.browser-task-pointer').count(), 0);
+  // Keep the model response gated longer than one structured wait. No
+  // activity timeout may turn a quiet page into a completed result.
+  const idle = await facts();
+  for (let i = 0; i < 11; i++) {
+    await page.waitForTimeout(1000);
+    assert.equal(await card.getAttribute('data-state'), 'running');
+    assert.equal(await page.locator('.browser-task-screen:visible').count(), 1);
+    assert.deepEqual((await facts()).requests, idle.requests);
+    assert.equal((await facts()).effects.length, 0);
+  }
+  phase('quiet_page_still_running');
   const firstFrame = await preview.getAttribute('src');
   await card.screenshot({ path: join(root, 'before-click.png') });
   const runningReturn = await checkReturn('running');
@@ -395,17 +365,17 @@ try {
   await page.screenshot({ path: join(root, 'background-dark.png'), scale: 'css' });
   const browserRow = page.locator('.browser-task-heading:visible');
   assert.equal(await browserRow.count(), 1);
-  assert.equal(await page.getByText('已使用浏览器', { exact: true }).count(), 1);
+  assert.equal(await browserRow.getAttribute('aria-expanded'), 'false');
   assert.ok(
     await card.evaluate(
       (node) =>
-        node.previousElementSibling?.matches('.browser-task-heading') &&
+        node.nextElementSibling?.matches('.browser-task-heading') &&
         !node.closest(
           '.agent-turn-content, .conversation-trace, .conversation-trace-process, [data-slot="trace"]',
         ),
     ),
   );
-  assert.equal((await browserRow.innerText()).trim(), '已使用浏览器');
+  assert.ok((await browserRow.innerText()).trim());
   assert.equal(
     await browserRow.locator('.tool-step-target, .conversation-trace-progress').count(),
     0,
@@ -422,13 +392,17 @@ try {
   const narrow = await checkCardLayout('running');
   await checkPointer();
   assert.equal(narrow.width, 240);
-  assert.equal(narrow.screenWidth, 104);
-  assert.equal(narrow.height, 76.5);
+  assert.equal(narrow.screenWidth, 214);
+  assert.ok(narrow.height > narrow.screenHeight);
   assert.ok(narrow.height < initialLayout.height);
   assert.ok(
     await card
       .locator('.browser-task-caption bdi')
-      .evaluate((title) => title.scrollWidth > title.clientWidth),
+      .evaluate(
+        (title) =>
+          getComputedStyle(title).textOverflow === 'ellipsis' &&
+          title.scrollWidth >= title.clientWidth,
+      ),
   );
   assert.equal(await pointer.evaluate((node) => getComputedStyle(node).transitionDuration), '0s');
   await card.screenshot({ path: join(root, 'narrow.png') });
@@ -436,21 +410,15 @@ try {
     node.style.removeProperty('max-width');
   });
   await page.emulateMedia({ reducedMotion: null });
-  const gap = cardBounds.y - rowBounds.y - rowBounds.height;
-  const expectedGap = await card.evaluate((node) =>
-    parseFloat(getComputedStyle(node).marginBlockStart),
-  );
-  assert.ok(
-    expectedGap > 0 && Math.abs(gap - expectedGap) < 1,
-    `browser_card_gap:${gap}/${expectedGap}`,
-  );
+  const gap = rowBounds.y - cardBounds.y - cardBounds.height;
+  assert.ok(gap > 0);
   await page.screenshot({
     path: join(root, 'task.png'),
     clip: {
       x: cardBounds.x - 12,
-      y: rowBounds.y - 10,
+      y: cardBounds.y - 10,
       width: cardBounds.width + 24,
-      height: cardBounds.y + cardBounds.height - rowBounds.y + 22,
+      height: rowBounds.y + rowBounds.height - cardBounds.y + 22,
     },
   });
   await card.click();
@@ -463,7 +431,8 @@ try {
   assert.deepEqual(opened, { ...original, visible: true });
   assert.equal(await page.locator('.native-browser-address').isEnabled(), true);
   await page.locator('.native-browser-viewport[aria-busy="false"]:visible').waitFor();
-  await checkCardLayout('running');
+  await card.locator('.browser-panel-notice').waitFor();
+  assert.equal(await preview.isVisible(), false);
   await page.screenshot({ path: join(root, 'agent.png'), scale: 'css' });
   await page
     .locator('[role="tab"][data-state="active"]')
@@ -539,6 +508,8 @@ try {
   );
   assert.deepEqual(resumed, { ...original, visible: true });
   await dismiss();
+  await browserRow.click();
+  await page.locator('.browser-task-steps li').first().waitFor();
   phase('same_live_page_dismissed_again');
   await select('Browser B', 'browser-b');
   const hidden = await until(
@@ -649,9 +620,17 @@ try {
   assert.equal(await card.getAttribute('data-background'), 'true');
   assert.equal(await page.locator('.session-tab').count(), 0);
   assert.equal(await dock.getAttribute('aria-expanded'), 'false');
-  await checkCardLayout('completed');
   await decodePreview();
+  assert.equal(await card.locator('.browser-task-screen').isVisible(), true);
   assert.equal(await card.locator('.browser-task-pointer').count(), 0);
+  assert.equal(await browserRow.getAttribute('aria-expanded'), 'true');
+  assert.ok(await browserRow.locator('bdi').isVisible());
+  assert.ok((await page.locator('.browser-task-steps li').count()) >= 2);
+  await page
+    .locator('.browser-task')
+    .screenshot({ path: join(root, 'completed-steps.png'), scale: 'css' });
+  await browserRow.click();
+  assert.equal((await facts()).effects.length, 1);
   await card.click();
   const icon = page.locator('[role="tab"][data-state="active"] .session-tab-site-icon canvas');
   const favicon = await icon.evaluate((canvas) =>
@@ -705,10 +684,13 @@ try {
     return count;
   }, marker);
   assert.ok(completedPixels > 60, `missing_final_mark:${completedPixels}`);
-  const finalLayout = await checkCardLayout('completed');
-  assert.equal(finalLayout.height, initialLayout.height);
-  assert.equal(finalLayout.width, initialLayout.width);
+  const finalLayout = await card.boundingBox();
+  assert.ok(finalLayout && finalLayout.height < initialLayout.height);
   const completedReturn = await checkReturn('completed');
+  await card.getByText('已完成', { exact: true }).waitFor();
+  await decodePreview();
+  assert.equal(await card.locator('.browser-task-screen').isVisible(), true);
+  assert.equal(await card.locator('.browser-task-pointer').count(), 0);
   const summary = page.locator('button.agent-turn-summary:visible').last();
   if ((await summary.getAttribute('aria-expanded')) !== 'true') await summary.click();
   const turn = page.locator('.conversation-trace-turn').filter({ has: card });
@@ -717,7 +699,7 @@ try {
   const order = await rows.allTextContents();
   assert.equal(order.length, 5);
   assert.equal(order[0], '读取了文件');
-  assert.ok(order[1]?.startsWith('已使用浏览器'));
+  assert.ok(order[1]?.includes('已完成'));
   assert.equal(order[2], '已思考');
   assert.ok(order[3]?.includes('行程备注.txt'));
   assert.ok(order[4]?.includes('BACKGROUND MARKER COMPLETE'));
@@ -731,50 +713,17 @@ try {
     await thoughts.nth(2).waitFor();
     assert.equal(await thoughts.count(), 3);
     assert.equal(await thoughtGroup.locator('.browser-task').count(), 0);
-    assert.equal(await turn.getByText('已使用浏览器', { exact: true }).count(), 1);
+    assert.equal(await turn.locator('.browser-task-heading').count(), 1);
     await thoughtToggle.click();
     await thoughts.last().waitFor({ state: 'hidden' });
   };
   await checkThoughts();
   phase('tool_order_verified');
-  const lastImage = await preview.getAttribute('src');
-  const lastPosition = await preview.boundingBox();
-  const checkArchived = async (retained: boolean) => {
+  const checkArchived = async () => {
     await page.locator('.browser-task-card[data-archived="closed"]').waitFor();
-    await checkDetails();
-    const bounds = await card.boundingBox();
-    assert.equal(bounds?.width, initialLayout.width);
-    assert.equal(bounds?.height, initialLayout.height);
-    const placeholder = card.locator('.browser-task-viewport > svg');
-    if (retained) {
-      assert.equal(await placeholder.count(), 0);
-      assert.equal(await preview.getAttribute('src'), lastImage);
-      const image = await preview.boundingBox();
-      assert.equal(image?.width, lastPosition?.width);
-      assert.equal(image?.height, lastPosition?.height);
-    } else {
-      await placeholder.waitFor();
-      const centered = await placeholder.evaluate((icon) => {
-        const box = icon.getBoundingClientRect();
-        const screen = icon.closest('.browser-task-screen')!.getBoundingClientRect();
-        return (
-          Math.abs(box.left + box.width / 2 - screen.left - screen.width / 2) < 1 &&
-          Math.abs(box.top + box.height / 2 - screen.top - screen.height / 2) < 1
-        );
-      });
-      assert.ok(centered);
-      assert.equal(await card.locator('img, image').count(), 0);
-      assert.equal(
-        await card.locator('.browser-task-caption bdi').textContent(),
-        '核对行程收藏状态',
-      );
-      assert.equal(await card.getByText('未保留网页预览', { exact: true }).count(), 0);
-    }
-    assert.equal(await card.locator('.browser-task-bar').textContent(), '内置浏览器');
-    assert.equal(await card.locator('.browser-task-bar svg').count(), 1);
-    assert.ok(await card.locator('.browser-task-surface svg').isVisible());
-    assert.equal(await card.getByText('已关闭', { exact: true }).count(), 0);
-    assert.equal(await card.locator('.browser-task-pointer').count(), 0);
+    assert.equal(await card.locator('.browser-task-screen').isVisible(), false);
+    assert.equal(await browserRow.getAttribute('aria-expanded'), 'false');
+    assert.equal(await card.locator('.browser-task-caption bdi').textContent(), '核对行程收藏状态');
     assert.equal(await card.getAttribute('title'), '网页已关闭');
     assert.equal(await card.getAttribute('aria-controls'), null);
     assert.equal(await card.isDisabled(), true);
@@ -783,12 +732,12 @@ try {
   await until(observePage, (value) => !!value?.visible, 'released_page_not_revealed');
   await page.getByRole('button', { name: /^关闭标签页：/ }).click();
   await until(observePage, (value) => value === null, 'released_page_not_closed');
-  await checkArchived(true);
+  await checkArchived();
   assert.equal(await card.getAttribute('data-state'), 'completed');
   await card.screenshot({ path: join(root, 'archived.png') });
   await select('Browser B', 'browser-b');
   await select('Browser A', 'browser-a');
-  await checkArchived(true);
+  await checkArchived();
   assert.equal(await card.count(), 1);
   assert.equal(await observePage(), null);
   assert.equal((await facts()).effects.length, 1);
@@ -805,7 +754,7 @@ try {
   await page.getByRole('button', { name: 'Browser A', exact: true }).click();
   await page.locator('.session-header').getByText('Browser A', { exact: true }).waitFor();
   await page.getByText('BACKGROUND MARKER COMPLETE', { exact: true }).waitFor();
-  await checkArchived(false);
+  await checkArchived();
   assert.equal(await card.count(), 1);
   assert.equal(await card.getAttribute('data-state'), 'completed');
   if ((await summary.getAttribute('aria-expanded')) !== 'true') await summary.click();
@@ -829,6 +778,8 @@ try {
         finalLayout,
         runningReturn,
         completedReturn,
+        completedPixels,
+
         order,
         terminal,
         original,
@@ -843,7 +794,7 @@ try {
         manual,
         actionPoint,
         location,
-        completedPixels,
+
         favicon,
         gap,
       },

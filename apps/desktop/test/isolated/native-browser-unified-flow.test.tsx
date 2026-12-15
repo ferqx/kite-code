@@ -232,7 +232,9 @@ let websocket: any,
   nativeClosed = 0,
   nativeCreated = 0,
   serverStopped = 0;
+const actualBrowser = await import('@kite-ai/agent/browser');
 mock.module('@kite-ai/agent/browser', () => ({
+  ...actualBrowser,
   nativeBrowserUnavailableReason() {
     throw Error('unexpected_script_driver');
   },

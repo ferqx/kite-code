@@ -7,6 +7,7 @@ type Segment = {
   receipt?: Message['browserTask'];
   pages: Set<string>;
   interrupted: boolean;
+  dialogue: boolean;
   pending: boolean;
   key: string;
 };
@@ -61,7 +62,10 @@ export function browserTaskGroups<T extends Source>(
     const turn = browserStep(step);
     if (!turn) {
       const current = step.turnId && turns.get(step.turnId)?.at(-1);
-      if (current && interruptsBrowserWork(step)) current.interrupted = true;
+      if (current && interruptsBrowserWork(step)) {
+        current.interrupted = true;
+        current.dialogue ||= step.role === 'assistant' || step.role === 'user';
+      }
       continue;
     }
     const segments = turns.get(turn) ?? [];
@@ -75,6 +79,7 @@ export function browserTaskGroups<T extends Source>(
     const previous = segment?.receipt;
     if (
       !segment ||
+      (!previous && !step.browserTask && segment.dialogue && !segment.pending) ||
       (segment.interrupted &&
         previous &&
         (previous.phase !== 'active' || (step.browserTask && previous.id !== step.browserTask.id)))
@@ -83,11 +88,19 @@ export function browserTaskGroups<T extends Source>(
       const key = segments.length
         ? JSON.stringify(['browser-task', turn, step.presentationKey ?? step.id])
         : turn;
-      segment = { steps: [], key, pages: new Set(), interrupted: false, pending: false };
+      segment = {
+        steps: [],
+        key,
+        pages: new Set(),
+        interrupted: false,
+        dialogue: false,
+        pending: false,
+      };
       segments.push(segment);
     }
     segment.steps.push(step.id);
     segment.interrupted = false;
+    segment.dialogue = false;
     segment.pending = !step.browserTask && !step.settled;
     if (step.browserTask) {
       segment.receipt = step.browserTask;
@@ -99,7 +112,20 @@ export function browserTaskGroups<T extends Source>(
   // existing turn-based mapping. A list-only call cannot create another card.
   const result = new Map<string, Routed<T>>(latest);
   for (const [turnId, segments] of turns) {
-    if (!segments.some((s) => s.receipt)) continue;
+    if (!segments.some((s) => s.receipt)) {
+      // Ordinary tools lack per-task page identities. Only the latest
+      // activity may reveal the turn's page, even after history restore.
+      const page = latest.get(turnId);
+      if (page && segments.length > 1) {
+        for (const segment of segments) {
+          result.set(segment.key, {
+            ...(segment === segments.at(-1) ? page : missing()),
+            route: { turnId, steps: segment.steps },
+          });
+        }
+      }
+      continue;
+    }
     const candidates = siblings.get(turnId) ?? [];
     if (segments.length === 1) {
       result.set(turnId, taskPage(segments[0]!, candidates) ?? missing());
@@ -151,7 +177,7 @@ export function browserTaskGroups<T extends Source>(
   return result;
 }
 
-type Card = { key: string; turnId: string; steps: Message[]; ended: boolean };
+type Card = { key: string; turnId: string; steps: Message[]; history: Message[]; ended: boolean };
 
 // Keep the projection independent of preview frames and page titles.
 export function indexBrowserTasks(
@@ -168,12 +194,13 @@ export function indexBrowserTasks(
     byTurn.set(card.turnId, cards);
   };
   for (const [key, archived, route] of descriptors) {
-    const card: Card = { key, turnId: route?.turnId ?? key, steps: [], ended: false };
+    const card: Card = { key, turnId: route?.turnId ?? key, steps: [], history: [], ended: false };
     if (route) for (const id of route.steps) owner.set(id, card);
     else fallback.set(key, card);
     if (!archived) attach(card);
   }
   const latestTask = new Map<string, Card>();
+  const commands = new Map<string, Message[]>();
   let lastTurn: string | undefined;
   let latestTiming: Message | undefined;
   for (const message of messages) {
@@ -187,13 +214,32 @@ export function indexBrowserTasks(
         latestTiming = message;
     }
     const turn = browserStep(message);
-    if (!turn) continue;
+    if (!turn) {
+      const id = message.turnId;
+      if (id && latestTask.has(id) && interruptsBrowserWork(message)) {
+        if (
+          message.toolName === 'shell_execute' &&
+          message.status === 'completed' &&
+          !message.executionUnconfirmed &&
+          message.dispatchCommitted !== false &&
+          !message.presentationOwner
+        ) {
+          const list = commands.get(id) ?? [];
+          list.push(message);
+          commands.set(id, list);
+        } else commands.delete(id);
+      }
+      continue;
+    }
     const card = owner.get(message.id) ?? fallback.get(turn);
     if (!card || card.turnId !== turn) continue;
     owner.set(message.id, card);
     // A preliminary list or rejected stale handle cannot anchor a card.
     // Failed tools still render separately at the point of failure.
     if (message.browserNoPage) continue;
+    if (latestTask.get(turn) === card) card.history.push(...(commands.get(turn) ?? []));
+    commands.delete(turn);
+    card.history.push(message);
     card.steps.push(message);
     latestTask.set(turn, card);
     attach(card);
@@ -202,7 +248,7 @@ export function indexBrowserTasks(
   for (const [turn, cards] of byTurn) {
     const last = latestTask.get(turn);
     for (const card of cards) {
-      if (card.steps.at(-1)?.browserTask)
+      if (card.steps.at(-1)?.browserTask || cards.size > 1)
         card.ended = (!!latest && latest !== turn) || card !== last;
     }
   }

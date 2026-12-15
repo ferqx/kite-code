@@ -420,9 +420,9 @@ test('generic Skill arguments retain identity and resource path without the call
 test.each([
   [
     'browser.execute',
-    { code: 'PRIVATE CODE', description: '读取北京天气' },
+    { code: 'PRIVATE CODE', description: '继续等待页面显示取件结果' },
     '浏览器操作',
-    '读取北京天气',
+    '继续等待页面显示取件结果',
     '已完成浏览器操作',
   ],
   [
@@ -1190,4 +1190,33 @@ test('presentation retains only a previously complete exact tool through receipt
     await render(conflict);
     expect(host.querySelectorAll('.tool-activity')).toHaveLength(0);
   });
+});
+
+test('only a host wait receipt can mark the text condition pending', () => {
+  for (const id of ['browser.structured.wait', 'browser.execute']) {
+    const { model, receipt, saved } = history(
+      execution(id, '1', id === 'browser.execute' ? { code: 'return null' } : { text: 'ready' }),
+    );
+    const details = {
+      value: { state: 'pending' },
+      operations: [
+        { outcome: 'succeeded', executionId: 'controlled', definitionId: 'browser.control' },
+      ],
+    };
+    const read = () =>
+      nativeToolMessageFact({
+        execution: saved,
+        message: receipt,
+        messages: [model, receipt],
+        sessionId: 'child',
+      })!;
+    saved.result = { outcome: 'succeeded', content: receipt.content, details };
+    expect(read().browserWaitExpired).toBe(id === 'browser.structured.wait' ? true : undefined);
+    saved.result = {
+      outcome: 'succeeded',
+      content: receipt.content,
+      details: { ...details, waitExpired: true },
+    };
+    expect(read().browserWaitExpired).toBe(true);
+  }
 });

@@ -272,6 +272,7 @@ export interface Message {
   readonly browserPageReceipt?: true;
   /** Host confirmed no page was used. This step cannot anchor a later card. */
   readonly browserNoPage?: true;
+  readonly browserWaitExpired?: true;
   /** Verified script task and opaque original-page identities. Display only. */
   readonly browserTask?: {
     readonly id: string;

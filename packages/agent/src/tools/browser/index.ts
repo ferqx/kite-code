@@ -61,6 +61,7 @@ export {
   type NativeBrowserTransportOptions,
   nativeBrowserUnavailableReason,
 } from './native';
+export { browserWaitMaximumMs } from './page-api';
 export { verificationPrompt } from './script-verification';
 export {
   type BrowserAnnotation,

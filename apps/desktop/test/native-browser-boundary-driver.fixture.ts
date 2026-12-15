@@ -480,7 +480,13 @@ try {
                     ),
           live ? 100000 : 18000,
         );
-        await cards.getByText('Agent 正在操作', { exact: true }).waitFor();
+        await cards
+          .locator('.browser-task-status')
+          .filter({
+            hasText:
+              name === 'stop' && scripted && !live ? /^进行中$/ : /^(Agent 正在操作|进行中)$/,
+          })
+          .waitFor();
         const auditClick = await page.evaluateHandle(() => {
           const events: string[] = [];
           for (const type of ['pointerdown', 'pointerup', 'click']) {
@@ -497,7 +503,14 @@ try {
           return events;
         });
         await stop.click();
+        // Electron can deliver click after the input dispatch acknowledgement.
+        await page.waitForFunction(
+          (events) => events.some((e) => e.startsWith('click ')),
+          auditClick,
+          { timeout: 2000 },
+        );
         const events = await auditClick.jsonValue();
+        await auditClick.dispose();
         console.error('browser_stop_input', name, events);
         assert.ok(events.includes('click 停止任务'), 'stop_click_not_received');
         await waitFor(name, (f) => !!f.run?.cancelling || f.run?.status === 'cancelled', 5000);
@@ -740,6 +753,11 @@ try {
       error ??= 'cleanup_marked_success';
     if (['stop', 'stop-between', 'slow', 'dialog-stop'].includes(name) && frames.includes('已完成'))
       error ??= 'premature_completed_status';
+    if (
+      frames.at(-1) === '已停止' &&
+      (await page.getByText('你已停止', { exact: true }).isVisible())
+    )
+      error ??= 'duplicate_browser_stop';
     if (name === 'slow' && frames.includes('已停止')) error ??= 'premature_stopped_status';
     // Preserve the task outcome and always run history checks on a successful
     // task even if it relied on cleanup. Score release equally on both builds.
@@ -821,12 +839,15 @@ try {
       assert.equal(await card.nth(index).isDisabled(), true);
     }
     assert.equal(await card.count(), states.length);
+    if (states.at(-1) === '已停止')
+      assert.equal(await cold.getByText('你已停止', { exact: true }).isVisible(), false);
     if (name === 'steer') await verifySteerOrder(cold, 'cold');
     assert.equal(await card.locator('.browser-task-screen img').count(), 0);
-    assert.deepEqual(
-      await cold.locator('.browser-task-heading:visible').allInnerTexts(),
-      states.map(() => '已使用浏览器'),
+    assert.equal(
+      await cold.locator('.browser-task-heading[aria-expanded="false"]:visible').count(),
+      states.length,
     );
+    assert.equal(await card.locator('.browser-task-screen:visible').count(), 0);
     assert.deepEqual(await read(name), record.facts, `cold_replayed_${name}`);
     record.cold = true;
     save();

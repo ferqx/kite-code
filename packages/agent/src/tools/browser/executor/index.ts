@@ -21,10 +21,14 @@ import { createExecutorCpuBudget } from './cpu-budget';
 export { browserExecutorWorkerAsset } from './assets';
 
 /** Startup always reports whether its exact owned resources were confirmed closed. */
-export class BrowserExecutorStartupError extends Error {
+export class BrowserExecutorStartupError extends BrowserExecutorFailure {
   readonly cleanupConfirmed: boolean;
-  constructor(code: string, cleanupConfirmed: boolean) {
-    super(code);
+  constructor(
+    code: string,
+    cleanupConfirmed: boolean,
+    stage: BrowserExecutorFailure['startupStage'] = 'assets',
+  ) {
+    super(Error(code), '', stage);
     this.name = 'BrowserExecutorStartupError';
     this.cleanupConfirmed = cleanupConfirmed;
   }
@@ -335,6 +339,7 @@ export async function createBrowserExecutor(options: {
   void owner.completion.then(() => {
     if (!closed) fail(Error('browser_executor_ended'));
   });
+  let stage: BrowserExecutorFailure['startupStage'] = 'ready';
   try {
     await Promise.all([
       owner.ready,
@@ -346,16 +351,20 @@ export async function createBrowserExecutor(options: {
         }),
       ]),
     ]);
+    stage = 'identity';
     const identity = owner.readProcessEvidence().root;
     if (!identity) throw Error('browser_executor_budget_unavailable');
+    stage = 'budget';
     cpu = createExecutorCpuBudget(identity);
     cpu.read();
+    stage = 'suspend';
     await cpu.suspend();
   } catch {
     const stopped = await close();
     throw new BrowserExecutorStartupError(
       stopped.confirmed ? 'browser_executor_unavailable' : 'browser_executor_cleanup_unknown',
       stopped.confirmed,
+      stage,
     );
   }
   return {

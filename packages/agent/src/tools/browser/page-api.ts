@@ -14,6 +14,8 @@ const object = (properties: Record<string, Json>, required = Object.keys(propert
 });
 export const browserPressKeyPattern =
   '^(?:(?:Control|Meta|Alt|Shift)\\+){0,3}(?:Enter|Tab|Escape|Backspace|Delete|ArrowUp|ArrowDown|ArrowLeft|ArrowRight|Home|End|PageUp|PageDown|Space|[a-zA-Z0-9])$';
+export const browserWaitDefaultMs = 180_000;
+export const browserWaitMaximumMs = 300_000;
 export const browserBatchImageLimit = 4;
 
 export function sameObservationPage(before: BrowserObservationPage, after: BrowserObservationPage) {
@@ -76,7 +78,7 @@ export function createBrowserControlTool(controller: BrowserController): ToolDef
           object({
             action: { const: 'wait' },
             text: text(1024),
-            timeoutMs: { type: 'integer', minimum: 1, maximum: 10000 },
+            timeoutMs: { type: 'integer', minimum: 1, maximum: browserWaitMaximumMs },
           }),
           object({
             action: { const: 'dialog' },

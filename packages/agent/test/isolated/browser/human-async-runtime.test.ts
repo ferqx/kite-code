@@ -3,6 +3,16 @@ import { rmSync } from 'node:fs';
 import type { Json } from '../../../src/extensions';
 import { fixture, holdAuthorization, until } from './human-async-runtime.fixture';
 
+async function expectBlockedDuplicate(f: Awaited<ReturnType<typeof fixture>>, id: string) {
+  const blocked = await f.runtime.waitForCommand(id, { timeoutMs: 5000 }).then(
+    () => null,
+    (error: unknown) => error,
+  );
+  expect(blocked).toMatchObject({ code: 'recovery_required' });
+  expect((await f.runtime.getCommand(id))?.status).toBe('accepted');
+  expect((await f.store.listExecutions('s')).some((row) => row.originCommandId === id)).toBe(false);
+}
+
 for (const nested of [false, true])
   for (const afterContinue of ['close', 'navigate'] as const)
     test(`legacy Auto handoff/wait and ${afterContinue} use no reviewer (unified=${nested})`, async () => {
@@ -809,7 +819,11 @@ test('notification eligibility loss relinquishes only the resumed lease; unknown
       expect(f.resumes).toBe(1);
       expect(((await f.readRequest())!.value as Record<string, Json>).state).toBe('unknown');
       await f.respond('duplicate-after-notification-failure');
-      await f.runtime.waitForCommand('duplicate-after-notification-failure', { timeoutMs: 5000 });
+      if (failure === 'known')
+        await f.runtime.waitForCommand('duplicate-after-notification-failure', { timeoutMs: 5000 });
+      else {
+        await expectBlockedDuplicate(f, 'duplicate-after-notification-failure');
+      }
       expect(f.notifications).toBe(1);
       expect(f.resumes).toBe(1);
     } finally {
@@ -877,7 +891,7 @@ for (const failure of ['record-write', 'return-unknown'] as const)
       });
       expect(view[0]?.payload).toMatchObject({ humanPending: { state: 'unknown' } });
       await f.respond('repeat-recheck-cleanup-failure');
-      await f.runtime.waitForCommand('repeat-recheck-cleanup-failure', { timeoutMs: 5000 });
+      await expectBlockedDuplicate(f, 'repeat-recheck-cleanup-failure');
       expect(f.resumes).toBe(1);
       expect(f.handoffs).toBe(2);
     } finally {
@@ -915,7 +929,7 @@ for (const failure of ['known', 'unknown'] as const)
       });
       expect(views[0]?.payload).toMatchObject({ humanPending: { state: 'unknown' } });
       await f.respond('repeat-notification-record-failure');
-      await f.runtime.waitForCommand('repeat-notification-record-failure', { timeoutMs: 5000 });
+      await expectBlockedDuplicate(f, 'repeat-notification-record-failure');
       f.releaseWork();
       await f.runtime.waitForCommand('original-run', { timeoutMs: 5000 });
       expect(f.notifications).toBe(1);
@@ -946,7 +960,7 @@ test('committed inclusion with a lost resolved-record receipt remains unknown wi
     )!;
     expect(response.status).toBe('outcome_unknown');
     await f.respond('repeat-resolved-record-ack-lost');
-    await f.runtime.waitForCommand('repeat-resolved-record-ack-lost', { timeoutMs: 5000 });
+    await expectBlockedDuplicate(f, 'repeat-resolved-record-ack-lost');
     expect(f.resumes).toBe(1);
   } finally {
     f.releaseWork();

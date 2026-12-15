@@ -16,7 +16,7 @@ import {
   type NativeBrowserTransport,
   type NativeBrowserTransportOptions,
 } from './native';
-import { browserPressKeyPattern } from './page-api';
+import { browserPressKeyPattern, browserWaitMaximumMs } from './page-api';
 import { continuationSequence } from './script-handoff';
 import { verificationPrompt } from './script-verification';
 import {
@@ -1071,7 +1071,7 @@ export function createBrowserController(options: {
       (command.action === 'wait' &&
         (!Number.isInteger(command.timeoutMs) ||
           command.timeoutMs < 1 ||
-          command.timeoutMs > 10000 ||
+          command.timeoutMs > browserWaitMaximumMs ||
           !command.text ||
           command.text.length > 1024)) ||
       (command.action === 'select' &&
@@ -1266,6 +1266,9 @@ export function createBrowserController(options: {
               ? { inputDispatched: false }
               : {}),
             ...(options.scripted && data.popupBlocked === true ? { popupBlocked: true } : {}),
+            ...(command.action === 'wait' && data.waitExpired === true
+              ? { waitExpired: true }
+              : {}),
             ...(snapshot
               ? { snapshot, truncated: snapshot.length !== String(data.snapshot).length }
               : {}),

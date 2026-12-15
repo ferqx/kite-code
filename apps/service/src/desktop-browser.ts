@@ -4,6 +4,7 @@ import {
   type BrowserReleasedPage,
   type BrowserSharedPageIdentity,
   BrowserTransportError,
+  browserWaitMaximumMs,
   createNativeBrowserTransport,
   type NativeBrowserTransport,
   type NativeBrowserTransportOptions,
@@ -11,7 +12,7 @@ import {
 } from '@kite-ai/agent/browser';
 import type { JobContext } from '@kite-ai/agent/extensions';
 import { InputDialog } from './browser-script/input-dialog';
-import type { OwnedDocumentPort } from './browser-script/page-driver';
+import { type OwnedDocumentPort, waitForPageText } from './browser-script/page-driver';
 import { type BridgeSocket, listenWebSocket } from './websocket-listener';
 
 export interface DesktopBrowserEndpoint {
@@ -304,6 +305,8 @@ export function createDesktopBrowserTransport(
   let stopPromise: Promise<{ confirmed: boolean }> | undefined;
   let releasedPage: BrowserReleasedPage | null = null,
     disposed = false;
+  let watchingPage: { lease: Lease; navigation: number } | undefined;
+  let documentPort: OwnedDocumentPort | undefined;
   let lastPageState: { lease: Lease; navigation: number } | undefined;
   let transition: Promise<void> | undefined;
   let resolveEnd!: (value: { confirmed: boolean }) => void;
@@ -586,40 +589,52 @@ export function createDesktopBrowserTransport(
     const direct = 'driver' in options;
     const manualDialogs = await binding.manualDialogs?.();
     inputDialog = manualDialogs ? new InputDialog() : undefined;
+    const changes = new EventTarget();
+    documentPort = {
+      changes,
+      watch(navigation) {
+        const watch = { lease: current, navigation };
+        watchingPage = watch;
+        return () => {
+          if (watchingPage === watch) watchingPage = undefined;
+        };
+      },
+      read: (request) => readOwnedPage(current, { op: 'pageState' }, request),
+      async send(method, params, request, expectedNavigation) {
+        const active = AbortSignal.any([request, signal, context.signal, ownedStop.signal]);
+        active.throwIfAborted();
+        if (inputDialog?.pending(current.leaseId) && method === 'Accessibility.getFullAXTree')
+          throw new BrowserTransportError('browser_page_dialog_pending', false);
+        if (lease !== current || stopping || unknown)
+          throw new BrowserTransportError('browser_control_not_owned', false);
+        const result = await retain(
+          call(
+            {
+              op: 'cdp',
+              leaseId: current.leaseId,
+              method,
+              params,
+              ...(expectedNavigation === undefined ? {} : { expectedNavigation }),
+            },
+            active,
+          ),
+        );
+        // Main releases a held mouse button itself when answering a
+        // dialog that was opened by mousedown.
+        if (
+          method === 'Input.dispatchMouseEvent' &&
+          params.type === 'mousePressed' &&
+          inputDialog?.pending(current.leaseId)
+        )
+          return { dialogOpened: true };
+        return result;
+      },
+    };
     if (direct) {
       const reason = nativeBrowserUnavailableReason();
       if (reason) throw new BrowserTransportError(reason, false);
       if (!manualDialogs) throw Error('desktop_browser_script_owner_required');
-      inner = options.driver({
-        read: (request) => readOwnedPage(current, { op: 'pageState' }, request),
-        async send(method, params, request, expectedNavigation) {
-          const active = AbortSignal.any([request, signal, context.signal, ownedStop.signal]);
-          active.throwIfAborted();
-          if (lease !== current || stopping || unknown)
-            throw new BrowserTransportError('browser_control_not_owned', false);
-          const result = await retain(
-            call(
-              {
-                op: 'cdp',
-                leaseId: current.leaseId,
-                method,
-                params,
-                ...(expectedNavigation === undefined ? {} : { expectedNavigation }),
-              },
-              active,
-            ),
-          );
-          // Main releases a held mouse button itself when answering a
-          // dialog that was opened by mousedown.
-          if (
-            method === 'Input.dispatchMouseEvent' &&
-            params.type === 'mousePressed' &&
-            inputDialog?.pending(current.leaseId)
-          )
-            return { dialogOpened: true };
-          return result;
-        },
-      });
+      inner = options.driver(documentPort);
     } else {
       const token = randomUUID() + randomUUID();
       await startBridge(current, token, signal);
@@ -645,14 +660,31 @@ export function createDesktopBrowserTransport(
           await delay(50);
           continue;
         }
-        const result = await call({ op: 'events', leaseId: current.leaseId, after }, signal);
+        const result = await call(
+          {
+            op: 'events',
+            leaseId: current.leaseId,
+            after,
+            ...(watchingPage?.lease === current
+              ? { watchNavigation: watchingPage.navigation }
+              : {}),
+          },
+          signal,
+        );
         if (
           !Array.isArray(result.events) ||
           !Number.isSafeInteger(result.cursor) ||
           result.events.length > 128
         )
           throw Error('desktop_browser_events_invalid');
+        if (result.textChanged === true) changes.dispatchEvent(new Event('change'));
         for (const event of result.events) {
+          if (
+            ['DOM.documentUpdated', 'Page.frameNavigated', 'Page.javascriptDialogOpening'].includes(
+              event.method,
+            )
+          )
+            changes.dispatchEvent(new Event('change'));
           if (event.sessionId !== undefined && event.sessionId !== '')
             throw Error('desktop_browser_events_invalid');
           if (inputDialog && event.method === 'Page.javascriptDialogOpening')
@@ -864,6 +896,33 @@ export function createDesktopBrowserTransport(
             command.action === 'url'
               ? { url: state.url, title: state.title }
               : { title: state.title };
+          return { success: true, data };
+        }, true);
+      }
+      if (command.action === 'wait' && documentPort) {
+        const port = documentPort;
+        const timeout = command.timeout;
+        if (
+          typeof timeout !== 'number' ||
+          !Number.isInteger(timeout) ||
+          timeout < 1 ||
+          timeout > browserWaitMaximumMs ||
+          typeof command.text !== 'string' ||
+          Object.keys(command).sort().join(',') !== 'action,text,timeout'
+        )
+          throw new BrowserTransportError('browser_control_arguments_invalid', false);
+        const text = command.text;
+        const watching = AbortSignal.any([
+          signal,
+          context.signal,
+          ownedStop.signal,
+          pollStop!.signal,
+          AbortSignal.timeout(timeout + (options.requestTimeoutMs ?? 35000)),
+        ]);
+        return nativeResult(async () => {
+          if ('driver' in options) return retain(inner!.request(command, watching));
+          await port.send('Accessibility.enable', {}, watching);
+          const data = await waitForPageText(port, text, timeout, watching);
           return { success: true, data };
         }, true);
       }

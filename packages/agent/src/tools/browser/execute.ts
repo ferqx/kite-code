@@ -18,7 +18,12 @@ import type {
 import { AgentError } from '../../storage/types';
 import { toolImageByteLimit } from '../../tool-images';
 import { BrowserExecutorFailure } from './executor-failure';
-import { browserBatchImageLimit, createBrowserControlTool, sameObservationPage } from './page-api';
+import {
+  browserBatchImageLimit,
+  browserWaitDefaultMs,
+  createBrowserControlTool,
+  sameObservationPage,
+} from './page-api';
 import { explainBrowserExecutionResult } from './result-explanation';
 import {
   BrowserScriptInputError,
@@ -71,7 +76,7 @@ const pageIdentityKey = (identity: BrowserSharedPageIdentity) =>
   JSON.stringify([identity.pageId, identity.incarnation]);
 type Page = BoundPage | PendingPage;
 type CodeEnvironment = {
-  releaseAdmission(): void;
+  releaseAdmission(confirmed: boolean): void;
   executor: BrowserCodeExecutor;
   admit(): void;
   completion: Promise<boolean>;
@@ -96,7 +101,28 @@ type Environment = {
 };
 // A Core resource manager owns this frozen identity. Separate bindings in the
 // same Runtime share admission without borrowing or releasing its process permits.
-const environmentAdmissions = new WeakMap<ResourceCapacity, Semaphore>();
+class BrowserAdmissions {
+  private readonly slots: Semaphore;
+  private readonly exhausted = new AbortController();
+  private remaining: number;
+
+  constructor(processes: number) {
+    this.remaining = Math.floor(processes / 2);
+    this.slots = new Semaphore(this.remaining);
+  }
+
+  async acquire(signal: AbortSignal) {
+    const release = await this.slots.acquire(AbortSignal.any([signal, this.exhausted.signal]));
+    return (confirmed: boolean) => {
+      if (confirmed) release();
+      // Unknown processes still own their permits. Once no permit can ever
+      // return, wake queued callers without starting another executor.
+      else if (--this.remaining === 0)
+        this.exhausted.abort(new AgentError('browser_admission_exhausted'));
+    };
+  }
+}
+const environmentAdmissions = new WeakMap<ResourceCapacity, BrowserAdmissions>();
 const validationFailures = new WeakSet<Error>();
 const observationMethods = new Set(['pages', 'open', 'navigate', 'snapshot', 'screenshot', 'wait']);
 function invalid(code: string) {
@@ -162,7 +188,7 @@ export function createBrowserExecution(options: {
       const result = await stopping;
       const confirmed = (result?.confirmed ?? true) && cancelled.every(Boolean);
       code?.finish(confirmed);
-      if (confirmed) code?.releaseAdmission();
+      code?.releaseAdmission(confirmed);
       return { confirmed };
     })();
     return environment.closing;
@@ -291,7 +317,7 @@ export function createBrowserExecution(options: {
     // references. Keep the full operation chain in the durable receipt.
     ...(scriptProfile ? { formatModelResult: ({ result }) => result.content } : {}),
     description: options.observationCodeOnly
-      ? 'Batch a known sequence of browser navigation and observations using isolated JavaScript. Use structured browser tools for input and release. Use browser.pages() and browser.page(id) for the exact current task page, or browser.open(url) to start on a known address. Take a snapshot to bind a retained page before using it. Available page methods: navigate, snapshot, screenshot and wait. Return when new evidence changes what to do next. Screenshot images arrive with the result in capture order. See computer-use for examples. A failed, cancelled or unknown operation stops later dispatches. Never replay an unknown effect.'
+      ? 'Batch a known sequence of browser navigation and observations using isolated JavaScript. Use structured browser tools for input and release. Use browser.pages() and browser.page(id) for the exact current task page, or browser.open(url) to start on a known address. Take a snapshot to bind a retained page before using it. Available page methods: navigate, snapshot, screenshot and wait(text,timeoutMs). Omit timeoutMs for 180000 ms (maximum 300000 ms). Pending stops the batch without replay. Return when new evidence changes what to do next. Screenshot images arrive with the result in capture order. See computer-use for examples. A failed, cancelled or unknown operation stops later dispatches. Never replay an unknown effect.'
       : scriptProfile
         ? scriptDescription
         : 'Execute bounded JavaScript in an isolated persistent browser environment for this Run. Load the built-in computer-use skill first for the exact API. Top-level await and variables persist. Browser operations need no approval or reviewer; the host still enforces exact task/page ownership, current control and cancellation. A failed, cancelled or unknown call stops this batch, including calls attempted after catch. Observe before acting and verify the actual result; never replay unknown effects. No filesystem, direct network, process, shell, CDP or credentials. Screenshots return formal model images at the end of this call. For a later user message continuing a released Native page, list browser.pages(), choose the unique candidate whose canonical URL matches the intended task page, use browser.page(candidate.id), then await page.snapshot(). Never select the first or most recent candidate by position. pages() offers all known released candidates with fresh task-scoped ids and bindingRequired:true, not existing control. Listing and browser.page(id) perform no I/O. The first snapshot binds only the retained existing page through Main and obtains new refs; a missing or changed target fails without creating, refreshing or navigating a page. After a confirmed browser_page_existing_missing result, the old candidate is invalid; when the current task clearly requests a known URL without depending on old page state, make a separate browser.open(theActualUrl) call and take a new snapshot. Do not replay completed or unknown actions. Mismatch, connection loss and unconfirmed cleanup do not permit this recovery. Multiple candidates for the same canonical URL are ambiguous and refuse binding before dispatch. Before a successful snapshot no input is allowed. Ordinary browser.open for a unique released URL also uses existing-only binding. An empty pages list means no known control or retained-page metadata, not proof that a browser tab is absent. Stop/handoff invalidates this code environment without destroying the retained page.',
@@ -423,18 +449,21 @@ export function createBrowserExecution(options: {
       if (!structured && !environment.code) {
         let admission = environmentAdmissions.get(context.resourceCapacity);
         if (!admission) {
-          admission = new Semaphore(Math.floor(context.resourceCapacity.process / 2));
+          admission = new BrowserAdmissions(context.resourceCapacity.process);
           environmentAdmissions.set(context.resourceCapacity, admission);
         }
         const signal = AbortSignal.any([context.signal, environment.abort.signal]);
-        let releaseAdmission: () => void;
+        let releaseAdmission: (confirmed: boolean) => void;
         try {
           releaseAdmission = await admission.acquire(signal);
         } catch (error) {
+          const stopped = signal.aborted;
           await close(environment);
           if (context.signal.aborted)
             return { outcome: 'cancelled', content: 'browser_execution_cancelled' };
-          if (signal.aborted) return failed('browser_execution_stopped');
+          if (stopped) return failed('browser_execution_stopped');
+          if (error instanceof AgentError && error.code === 'browser_admission_exhausted')
+            return failed(error.code);
           throw error;
         }
         let admit!: () => void, finish!: (confirmed: boolean) => void;
@@ -454,7 +483,7 @@ export function createBrowserExecution(options: {
             finish,
           };
         } catch (error) {
-          releaseAdmission();
+          releaseAdmission(true);
           await close(environment);
           throw error;
         }
@@ -789,7 +818,9 @@ export function createBrowserExecution(options: {
           throw error;
         }
       };
+      let pendingWait = false;
       const call = async (method: string, raw: Json): Promise<Json> => {
+        if (pendingWait) throw invalid('browser_wait_pending');
         if (blocked || current.stopped) throw Error('browser_batch_stopped');
         try {
           if (observationCode && !observationMethods.has(method))
@@ -1100,7 +1131,7 @@ export function createBrowserExecution(options: {
               if (method === 'setvalue') operation.value = positional[1]!;
             } else if (method === 'wait') {
               operation.text = inputString(positional[0], 1024);
-              operation.timeoutMs = positional[1] ?? 5000;
+              operation.timeoutMs = positional[1] ?? browserWaitDefaultMs;
             } else if (method === 'dialog') {
               operation.dialogRef = inputString(positional[0], 128);
               operation.response = positional[1]!;
@@ -1122,7 +1153,17 @@ export function createBrowserExecution(options: {
               page.images!.delete(String(value.imageRef));
             }
             const result = await child('browser.control', { ...page.target, operation });
-            if (method !== 'dialogs' && method !== 'wait') page.refs.clear();
+            if (method !== 'dialogs') page.refs.clear();
+            if (
+              method === 'wait' &&
+              !structured &&
+              result.details &&
+              object(result.details).waitExpired === true
+            ) {
+              // A deadline is not permission to run the next line of a script.
+              pendingWait = true;
+              throw invalid('browser_wait_pending');
+            }
             return result.details ?? { content: result.content };
           }
           const parameters: Record<string, Json> = { key: randomUUID(), ...page.target };
@@ -1187,6 +1228,7 @@ export function createBrowserExecution(options: {
           return result.details ?? { content: result.content };
         } catch (error) {
           if (
+            !pendingWait &&
             !current.abort.signal.aborted &&
             !context.signal.aborted &&
             !(scripted && error instanceof BrowserScriptInputError)
@@ -1321,6 +1363,23 @@ export function createBrowserExecution(options: {
               ...(structured === browserObservePagesToolId ? { output: batchOutput } : {}),
             },
           });
+        if (
+          pendingWait &&
+          result.failure?.kind === 'api' &&
+          result.failure.message === 'browser_wait_pending'
+        )
+          return retainConfirmedImages({
+            outcome: 'succeeded',
+            content: JSON.stringify({
+              state: 'pending',
+              matched: false,
+              released: false,
+              replayAllowed: false,
+              stoppedAt: 'wait',
+              ...scriptInputReceipt(operations),
+            }),
+            details: { operations, output: batchOutput, waitExpired: true },
+          });
         // A successful last read may be followed directly by a model answer.
         // Preserve a multi-tab continuation while other listed originals have
         // not yet been observed. The blocked tab still refuses input.
@@ -1437,6 +1496,9 @@ export function createBrowserExecution(options: {
           details: {
             operations,
             executorStopped: end.confirmed,
+            ...(BrowserExecutorFailure.isInstance(error) && error.startupStage
+              ? { startupStage: error.startupStage }
+              : {}),
             ...(batchOutput === undefined ? {} : { output: batchOutput }),
           },
         });

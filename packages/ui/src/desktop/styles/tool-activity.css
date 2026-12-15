@@ -1270,7 +1270,7 @@
 }
 
 .kite-client .browser-task {
-  width: min(100%, 320px);
+  width: 100%;
   min-width: 0;
 }
 .kite-client .browser-task-heading {
@@ -1287,15 +1287,14 @@
 }
 .kite-client .browser-task-card {
   display: flex;
+  flex-direction: column;
   box-sizing: border-box;
-  margin-block-start: var(--conversation-block-gap);
-  align-items: center;
   gap: 12px;
-  width: 100%;
+  width: min(100%, 360px);
   min-width: 0;
-  padding: 8px 12px 8px 8px;
+  padding: 12px;
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: 16px;
   overflow: hidden;
   text-align: start;
   background: var(--control-hover);
@@ -1305,42 +1304,38 @@
 .kite-client .browser-task-card:hover:not(:disabled) {
   background: var(--control-selected);
 }
-.kite-client .browser-task-card:focus-visible {
+.kite-client :is(.browser-task-heading, .browser-task-card):focus-visible {
   outline: 2px solid var(--ring, var(--foreground));
   outline-offset: 2px;
 }
 .kite-client .browser-task-details {
-  display: flex;
-  flex: 1;
+  display: grid;
+  grid-template-columns: 32px auto minmax(0, 1fr);
+  align-items: center;
   min-width: 0;
-  align-self: stretch;
-  flex-direction: column;
-  justify-content: space-between;
+  color: var(--muted-foreground);
 }
 .kite-client .browser-task-bar,
 .kite-client .browser-task-surface {
-  display: flex;
-  align-items: center;
-  white-space: nowrap;
-  min-width: 0;
-}
-.kite-client .browser-task-bar {
-  color: var(--muted-foreground);
+  display: contents;
   font-size: 12px;
   line-height: 16px;
-  gap: 6px;
 }
-.kite-client .browser-task-surface {
-  gap: 5px;
-  margin-inline-end: auto;
+.kite-client .browser-task-surface svg {
+  grid-area: 1 / 1 / 3 / 2;
+  margin-inline-end: 8px;
+  justify-self: center;
+}
+.kite-client .browser-task-caption {
+  grid-area: 1 / 2 / 2 / -1;
+  color: var(--foreground);
+  min-height: 20px;
 }
 .kite-client .browser-task-screen {
   position: relative;
-  /* Leave room for the browser label, expand icon and column gap. */
-  flex: 0 0 clamp(42%, 100% - 114px, 160px);
-  aspect-ratio: 16 / 9;
-  min-width: 0;
-  border-radius: 7px;
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  border-radius: 12px;
   overflow: hidden;
 }
 .kite-client .browser-task-viewport {
@@ -1419,7 +1414,7 @@
   }
 }
 .kite-client .browser-task-card[data-live][data-state="running"] .browser-task-status {
-  color: var(--markdown-link-color);
+  color: var(--muted-foreground);
 }
 .kite-client
   .browser-task-card:is([data-state="failed"], [data-state="partial"], [data-state="unknown"])
@@ -1460,4 +1455,118 @@
 }
 .kite-client .tool-mcp-result pre {
   padding-block: 8px;
+}
+
+.kite-client .browser-task {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--conversation-block-gap) 6px;
+}
+.kite-client .browser-task-heading {
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: start;
+  min-width: 0;
+  max-width: 100%;
+  flex-basis: 100%;
+  cursor: pointer;
+}
+.kite-client .browser-task-heading:hover {
+  color: var(--foreground);
+}
+.kite-client .browser-task-heading bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kite-client .browser-task-heading svg {
+  flex-shrink: 0;
+}
+.kite-client .browser-task-heading[aria-expanded="false"] svg:last-child {
+  transform: rotate(-90deg);
+}
+.kite-client .browser-task[data-compact] .browser-task-card {
+  width: auto;
+  padding: 0;
+  border: none;
+  background: none;
+  container-type: normal;
+  font: inherit;
+}
+.kite-client .browser-task[data-compact] .browser-task-heading {
+  flex: 1;
+}
+.kite-client
+  .browser-task[data-compact]
+  :is(.browser-task-screen, .browser-task-bar, .browser-task-caption),
+.kite-client .browser-task-screen:has(.browser-panel-notice) .browser-task-viewport {
+  display: none;
+}
+.kite-client .browser-task[data-compact] .browser-task-details {
+  display: block;
+}
+.kite-client .browser-panel-notice {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  padding: 4px;
+  text-align: center;
+  color: var(--muted-foreground);
+  background: var(--background);
+  font-size: 12px;
+}
+.kite-client .browser-task-steps {
+  flex-basis: 100%;
+  margin: 0 0 0 7px;
+  padding: 0 0 0 14px;
+  border-left: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: var(--conversation-text-size);
+  line-height: var(--conversation-line-height);
+}
+.kite-client .browser-task-steps li {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+.kite-client .browser-task-steps li + li {
+  margin-top: 6px;
+}
+
+.kite-client .browser-task[data-result] .browser-task-card {
+  width: 100%;
+  flex-direction: row-reverse;
+  align-items: center;
+  padding: 12px;
+  border-radius: 10px;
+}
+.kite-client .browser-task[data-result] .browser-task-screen {
+  width: min(58px, 28%);
+  flex-shrink: 0;
+  border-radius: 6px;
+}
+.kite-client .browser-task[data-result] .browser-task-details {
+  flex: 1;
+  grid-template-columns: 19px auto minmax(0, 1fr);
+}
+.kite-client .browser-task[data-result] .browser-task-caption {
+  grid-column: 1 / -1;
+}
+.kite-client .browser-task[data-result] .browser-task-caption bdi {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.kite-client .browser-task[data-result] .browser-task-surface svg {
+  grid-row: 2;
+  margin-inline-end: 5px;
+  width: 14px;
+  height: 14px;
 }

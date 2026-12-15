@@ -9,6 +9,8 @@ import {
   browserBatchImageLimit,
   browserPressKeyPattern,
   browserUrl,
+  browserWaitDefaultMs,
+  browserWaitMaximumMs,
   sameObservationPage,
 } from './page-api';
 import { scriptObservation, scriptPageMetadata } from './script-observations';
@@ -107,9 +109,13 @@ const schemas: Record<
     schema: object({ key: { ...text(96), pattern: browserPressKeyPattern } }),
   },
   'browser.structured.wait': {
-    description: 'Wait up to the given time for visible text in the selected tab.',
+    description:
+      'Wait for visible text in the selected tab without refreshing. For long-running tasks omit timeout_ms (180000 ms default, 300000 ms maximum). If still pending, check the same page without repeating inputs.',
     schema: object(
-      { text: text(1024), timeout_ms: { type: 'integer', minimum: 1, maximum: 10000 } },
+      {
+        text: text(1024),
+        timeout_ms: { type: 'integer', minimum: 1, maximum: browserWaitMaximumMs },
+      },
       ['text'],
     ),
   },
@@ -489,10 +495,22 @@ export async function runStructuredBrowser(input: {
           ? { dialogOpened: true }
           : await fresh();
         break;
-      case 'wait':
-        await action('wait', args.text!, args.timeout_ms ?? 5000);
-        result = await fresh();
+      case 'wait': {
+        state.elements.clear();
+        const observation = await action(
+          'wait',
+          args.text!,
+          args.timeout_ms ?? browserWaitDefaultMs,
+        );
+        result =
+          observation &&
+          typeof observation === 'object' &&
+          'waitExpired' in observation &&
+          observation.waitExpired === true
+            ? { state: 'pending', matched: false, replayAllowed: false }
+            : await fresh();
         break;
+      }
       case 'dialog':
         result =
           args.action === 'list'

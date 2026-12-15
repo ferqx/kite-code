@@ -1,6 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import {
   BrowserTransportError,
+  browserWaitMaximumMs,
   type NativeBrowserTransport,
   verificationPrompt,
 } from '@kite-ai/agent/browser';
@@ -17,6 +18,8 @@ import {
 
 /** An internal port for one exact Main-owned document. Never serialized to the worker. */
 export interface OwnedDocumentPort {
+  readonly changes?: EventTarget;
+  watch?(navigation: number): () => void;
   read(signal: AbortSignal): Promise<DocumentState>;
   send(
     method: string,
@@ -43,6 +46,63 @@ const traverse = `function (delta) {
   return target.url;
 }`;
 
+/** An AX update is only a reason to read again. Bind every observation to
+ * the original lease and navigation, including across missed notifications. */
+export async function waitForPageText(
+  port: OwnedDocumentPort,
+  text: string,
+  timeout: number,
+  signal: AbortSignal,
+) {
+  if (
+    typeof text !== 'string' ||
+    !text ||
+    text.length > 1024 ||
+    !Number.isInteger(timeout) ||
+    timeout < 1 ||
+    timeout > browserWaitMaximumMs
+  )
+    denied('browser_control_arguments_invalid');
+  const document = new AccessibleDocument();
+  const deadline = performance.now() + timeout;
+  const original = await port.read(signal);
+  const stopWatching = port.watch?.(original.navigation);
+  let changed = Promise.withResolvers<void>();
+  const notify = () => changed.resolve();
+  port.changes?.addEventListener('change', notify);
+  try {
+    for (;;) {
+      signal.throwIfAborted();
+      const start = performance.now();
+      const raw = await port.send('Accessibility.getFullAXTree', {}, signal, original.navigation);
+      const current = await port.read(signal);
+      signal.throwIfAborted();
+      unchanged(original, current);
+      const data = document.observe(raw, current);
+      if (verificationPrompt(data.snapshot, data.title) || document.hasText(text)) return data;
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) return { ...data, waitExpired: true };
+      // Arm before the read so a change racing a snapshot is never lost.
+      // A quiet or unsupported page gets a periodic read and one at expiry.
+      const timer = setTimeout(notify, Math.min(remaining, 2000));
+      signal.addEventListener('abort', notify, { once: true });
+      try {
+        await changed.promise;
+      } finally {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', notify);
+      }
+      signal.throwIfAborted();
+      const throttle = Math.min(deadline, start + 250) - performance.now();
+      if (throttle > 0) await delay(throttle, undefined, { signal });
+      changed = Promise.withResolvers<void>();
+    }
+  } finally {
+    port.changes?.removeEventListener('change', notify);
+    stopWatching?.();
+  }
+}
+
 export function createPageDriver(port: OwnedDocumentPort): NativeBrowserTransport {
   const document = new AccessibleDocument();
   const stop = new AbortController();
@@ -59,23 +119,6 @@ export function createPageDriver(port: OwnedDocumentPort): NativeBrowserTranspor
     const result = await commands(signal, before.navigation)('Accessibility.getFullAXTree', {});
     unchanged(before, await port.read(signal));
     return document.observe(result, before);
-  }
-  async function waitForText(text: string, timeout: number, signal: AbortSignal) {
-    if (!text || !Number.isInteger(timeout) || timeout < 1 || timeout > 10000)
-      denied('browser_control_arguments_invalid');
-    const timer = AbortSignal.timeout(timeout);
-    const watching = AbortSignal.any([signal, timer]);
-    try {
-      for (;;) {
-        const data = await snapshot(watching);
-        if (document.hasText(text) || verificationPrompt(data.snapshot, data.title)) return data;
-        await delay(100, undefined, { signal: watching });
-      }
-    } catch (error) {
-      signal.throwIfAborted();
-      if (timer.aborted) denied('browser_wait_failed');
-      throw error;
-    }
   }
   async function capturePng(signal: AbortSignal) {
     const before = await port.read(signal);
@@ -148,7 +191,7 @@ export function createPageDriver(port: OwnedDocumentPort): NativeBrowserTranspor
     }
     if (action === 'snapshot') return snapshot(signal);
     if (action === 'wait')
-      return waitForText(String(command.text), Number(command.timeout), signal);
+      return waitForPageText(port, command.text as string, command.timeout as number, signal);
     const before = await port.read(signal);
     const send = commands(signal, before.navigation);
     if (action === 'press') await pressKey(send, String(command.key));

@@ -1097,6 +1097,13 @@ export function desktopTranscript({
     const result: DesktopMessage = {
       ...(factMessage ?? model),
       ...(factMessage?.toolName === 'browser_execute' &&
+      fact?.browserWaitExpired &&
+      fact.authorization?.dispatched !== false &&
+      localRunId &&
+      run
+        ? { browserWaitExpired: true as const }
+        : {}),
+      ...(factMessage?.toolName === 'browser_execute' &&
       (fact?.browserTask || fact?.browserNoPage) &&
       fact.authorization?.dispatched !== false &&
       localRunId &&

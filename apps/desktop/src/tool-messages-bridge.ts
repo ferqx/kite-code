@@ -119,6 +119,7 @@ export type NativeToolMessageFact = Pick<
   browserPageReceipt?: true;
   /** Settled script with an empty host operation log and no acquired page. */
   browserNoPage?: true;
+  browserWaitExpired?: true;
   browserTask?: NonNullable<import('@kite-ai/ui/desktop').Message['browserTask']>;
   /** Allowlisted action or timeout from the original execution, for the failure title. */
   failureOperation?: string;

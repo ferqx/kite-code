@@ -13,6 +13,10 @@
 
 可选原子模型入口只使用 `page_ref/element_ref`：open 返回页面引用；snapshot 返回当前页面及元素引用；navigate/scroll/close/request_human 复制 page_ref，click/fill 复制 element_ref。引用封装当前 Store/Session/Run、准确 browserId/代次和元素 seq，原 controller 继续核新鲜度及控制权；跨范围或无效引用在原生输入前明确失败，不改投最新页面。人工继续的原结果提供新代次 page_ref，必须重新 snapshot。Native 新 Run 的模型默认使用下节的结构化目录。内部脚本和依赖工具仍使用显式 key 与代次，模型参数由各自公开 Schema 决定。
 
+脚本列出已交还标签时，用 `lastKnown` 和 `urlUsage` 标记历史 URL 的用途。按历史地址找回原标签后读取实时快照，只有明确要求目标地址时才传 `expectUrl`。已指定的目标仍严格校验。上一次人工回复结果未知时，重复命令等待返回 `recovery_required`，不再次取得控制或发送通知。
+
+脚本执行器按 Runtime 共享准入名额。确认停止才归还名额。全部名额均因停止未确认而无法归还时，排队和后续调用返回 `browser_admission_exhausted`，不创建新 Job。正常占用仍排队。启动异常只记录受限阶段（资产、就绪、进程身份、预算或挂起）与清理确认状态，不传递原始异常。
+
 ## 模型入口
 
 | 操作 | 参数 |
@@ -51,6 +55,8 @@ return await browser.finish({ result })
 ```
 
 [宿主分派](script-api.ts)复用[结构化操作](structured.ts)的标签别名和精确选择。`browser.tabs.new(url)` 显式新建。`browser.tabs.list()` 与 `browser.pages()` 返回带身份的本地句柄，`browser.tabs.select(id)` 或原句柄的 `snapshot()` 重新绑定并观察原页。输入只发到当前控制页。重名、观察截断和失效引用都不能授权定位器输入。`getByRole` 按可访问角色和完整的名称字符串匹配，不接受正则表达式。`allTextContents()` 按阅读顺序取文本，`innerText()` 要求唯一匹配。
+
+桌面等待指定文字时，`browser_wait`、`page.wait` 和脚本版 `tab.waitForText` 默认 180000 毫秒，允许 1 至 300000 毫秒。等待沿原 `browser.control` 和 Job 执行，内部等待回执的分段期限不导致重新派发。宿主确认到期仍未匹配时，以 `state: pending` 和 `matched: false` 返回，脚本本批在等待处停止，后续输入不派发。真实传输失败、页面失效、取消和人工交接保留各自语义。不能据到期推断先前提交未成功。
 
 对当前已经控制的标签，`browser.tabs.select(id)` 仅取回句柄，不会强制读取被对话框暂停的页面。`browser.snapshot()` 和 `browser.screenshot()` 仅在当前有唯一受控页时可用。`tab.back()`、`tab.forward()` 仅能选择相邻可见的同源历史，`tab.reload()` 刷新原标签。同一标签依次访问已知地址使用 `tab.navigate(url)`。这些方法直接返回操作后已取得的观察，含 `url`、`text` 和新的元素引用。输入和滚动要另行核实效果。`tab.waitForText` 返回命中当时的匹配行，保留短暂出现的回执，不恢复旧引用。输入或对话框响应返回 `dialogOpened` 时，先从 `tab.dialogs()` 取得当前 `dialogRef`，再用 `tab.dialog(ref, response)` 响应。脚本里的 `.ref` 是同一引用的只读别名，不重复序列化。只提供引用和类型，不提供对话框正文。连续对话框逐个核对。等待回应时尝试读取网页，会提示先列出原标签的对话框。原输入等待回应期间不能重复执行，批量填表只报告此前确认的字段。收到 `popupBlocked` 表明新窗口被拦截，由用户决定是否打开，不能重复点击。脚本不获得通用页面执行权限。
 

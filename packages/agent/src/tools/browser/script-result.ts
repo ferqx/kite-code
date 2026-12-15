@@ -12,7 +12,7 @@ const recoveries: Record<string, string> = {
   browser_scroll_target_unavailable:
     'No unique visible scroll target. Inspect the page and focus the intended pane only if authorized. Do not repeat the same scroll.',
   browser_wait_timeout_invalid:
-    'tab.waitForText(text, timeoutMs) takes 1 to 10000 ms. Recheck the original page and wait only if still needed.',
+    'tab.waitForText(text, timeoutMs) takes 1 to 300000 ms. Recheck the original page and wait only if still needed.',
   browser_locator_name_invalid:
     'Use the exact accessible name as a string (1 to 1000 characters), never a regex. For a user-provided next URL use tab.navigate(url) on the original tab.',
   browser_locator_not_found:
