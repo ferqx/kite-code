@@ -681,6 +681,7 @@ export type NativeState = {
   readonly workspaceRemovalUnavailable?: boolean;
   readonly environmentRevision?: number;
   readonly promptReferenceRevision?: number;
+  readonly pluginCatalogueRevision?: number;
   /** Invalidations within the selected root, independent of unrelated background sessions. */
   readonly selectedEnvironmentRevision?: number;
   readonly outputFilesRevision?: number;
@@ -894,6 +895,7 @@ export type NativeAttachmentChunk = {
 export type NativeModelInputOpen = NativeModelBodyOpen<'modelInput'>;
 export type NativeModelInputChunk = NativeModelBodyChunk<'modelInput'>;
 export type NativeRequest =
+  | import('./google-workspace-bridge').NativeGoogleWorkspaceRequest
   | import('./message-edit').MessageEditRequest
   | import('./message-edit').MessageEditLookupRequest
   | import('./message-edit').MessageEditCancelRequest
@@ -1444,6 +1446,7 @@ export type NativeRequest =
       answer: import('@kite-ai/client').AnswerInteractionRequest['answer'];
     };
 export type NativeResult =
+  | import('./google-workspace-bridge').NativeGoogleWorkspaceResult
   | import('./message-edit').MessageEditResult
   | NativePromptReferencesResult
   | NativeDraftReferencesResult

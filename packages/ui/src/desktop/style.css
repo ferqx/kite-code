@@ -5,6 +5,7 @@
 @import "./native-select.css";
 @import "./fonts.css";
 @import "./styles/shell.css";
+@import "../../../plugins/src/brand/brand-identities.css";
 @import "./styles/composer.css";
 @import "./styles/sidebar-and-schedules.css";
 @import "./styles/markdown-and-panels.css";

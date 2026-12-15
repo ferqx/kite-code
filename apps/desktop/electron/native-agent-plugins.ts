@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { PluginCatalogueResult, PluginCatalogueScope } from '@kite-ai/agent/mcp';
 import { isMcpRegistryCredentialSecrets, managedPluginMcpServerId } from '@kite-ai/agent/mcp-entry';
 import { ClientError } from '@kite-ai/client';
+import { pluginApp } from '@kite-ai/plugins';
 import {
   type AgentPluginFiles,
   appVersionForRevision,
@@ -16,7 +17,6 @@ import {
   type registryInspection,
 } from '@kite-ai/service/agent-plugins';
 import type { NativeMcpSubmission } from '../src/mcp-bridge';
-import { pluginApp } from '../src/plugin-apps';
 import type {
   NativeInstalledPlugin,
   NativePluginAccountRequest,
@@ -33,7 +33,6 @@ import type {
   NativeRegistryPackageArgumentField,
   NativeRegistryPackageConfiguration,
   NativeRegistryPackageUpdate,
-  PluginAccountState,
   PluginProgress,
 } from '../src/plugin-bridge';
 import { GlobalPluginTools } from './global-plugin-tools';
@@ -122,6 +121,11 @@ function registrationError(error: unknown): never {
   throw error;
 }
 export type NativeAgentPluginPorts = {
+  googleWorkspace?(
+    request: import('../src/google-workspace-bridge').NativeGoogleWorkspaceRequest,
+    scope: { generation: number; storeId: string },
+    assertCurrent: () => void,
+  ): Promise<import('../src/google-workspace-bridge').NativeGoogleWorkspaceResult>;
   acquire(repository: string, ref: string | undefined, signal: AbortSignal): Promise<Package>;
   inspect(packed: Package): Omit<PackageView, 'source' | 'revision'>;
   registryCredentials?: NativeRegistryCredentialPort;
@@ -144,6 +148,7 @@ export type NativeAgentPluginPorts = {
           header?: NativePluginDetails['mcp'][number]['registryCredential'];
         }
       | undefined;
+    appInstallationConnected?(pluginId: string, serverId: string): boolean;
     skillDocument?(pluginId: string, revision: string, name: string): string;
     registration?(source: string, workspaceId?: string): Registration;
     marketplaceRegistration?(entryId: string, workspaceId?: string): Registration;
@@ -414,7 +419,7 @@ export class NativeAgentPlugins {
   private async accountSummary(
     plugin: NativeInstalledPlugin,
     expectedStoreId: string,
-  ): Promise<PluginAccountState | undefined> {
+  ): Promise<Pick<NativeInstalledPlugin, 'account'> | undefined> {
     const port = this.ports.pluginAuthorization;
     const server = plugin.mcp[0];
     if (
@@ -430,7 +435,7 @@ export class NativeAgentPlugins {
     const { serverId } = server;
     try {
       const binding = this.ports.store.pluginAccountBinding?.(pluginId, serverId);
-      if (!binding || binding.revision !== revision) return 'unavailable';
+      if (!binding || binding.revision !== revision) return { account: 'unavailable' };
       const result = await port({
         expectedStoreId,
         pluginId,
@@ -444,13 +449,21 @@ export class NativeAgentPlugins {
         this.ports.store.pluginAccountBinding?.(pluginId, serverId)?.installation !==
           binding.installation
       )
-        return 'unavailable';
-      if (result.submission?.phase === 'pending') return 'pending';
-      if (result.submission?.phase === 'outcome_unknown') return 'unavailable';
-      if (!result.credentialPresent) return 'missing';
-      return result.requiresLogin ? 'reauth' : 'authorized';
+        return { account: 'unavailable' };
+      return {
+        account:
+          result.submission?.phase === 'pending'
+            ? 'pending'
+            : result.submission?.phase === 'outcome_unknown'
+              ? 'unavailable'
+              : !result.credentialPresent
+                ? 'missing'
+                : result.requiresLogin
+                  ? 'reauth'
+                  : 'authorized',
+      };
     } catch {
-      return 'unavailable';
+      return { account: 'unavailable' };
     }
   }
 
@@ -1043,6 +1056,22 @@ export class NativeAgentPlugins {
     };
   }
 
+  async invokeGoogleWorkspace(
+    request: import('../src/google-workspace-bridge').NativeGoogleWorkspaceRequest,
+  ) {
+    const scope = this.current();
+    if (!scope || scope.generation !== request.generation || !this.ports.googleWorkspace)
+      throw new ClientError('google_workspace_scope_changed');
+    const assertCurrent = () => {
+      const current = this.current();
+      if (!current || current.generation !== scope.generation || current.storeId !== scope.storeId)
+        throw new ClientError('google_workspace_scope_changed');
+    };
+    const result = await this.ports.googleWorkspace(request, scope, assertCurrent);
+    assertCurrent();
+    return result;
+  }
+
   invoke(
     request: NativePluginRequest,
     observe?: (value: PluginProgress) => void,
@@ -1058,7 +1087,7 @@ export class NativeAgentPlugins {
       const plugins = await Promise.all(
         result.plugins.map(async (plugin) => {
           const account = await this.accountSummary(plugin, request.expectedStoreId);
-          return account ? { ...plugin, account } : plugin;
+          return account ? { ...plugin, ...account } : plugin;
         }),
       );
       const current = this.current();
@@ -1494,6 +1523,12 @@ export class NativeAgentPlugins {
       ...(marketplace && { bundledVersions: bundledAppVersions }),
       plugins: this.ports.store
         .list(scope.workspaceId)
+        .filter(
+          (value) =>
+            (request.method !== 'settings.plugins.setEnabled' &&
+              request.method !== 'settings.plugins.setComponentEnabled') ||
+            value.id === request.pluginId,
+        )
         .map((value) => this.displayInstalled(value)),
     };
   }
@@ -1503,9 +1538,15 @@ export class NativeAgentPlugins {
       value.marketplaceEntryId && value.rollbackRevision
         ? appVersionForRevision(value.marketplaceEntryId, value.rollbackRevision)
         : undefined;
+    const app = pluginApp(value.marketplaceEntryId);
+    const server = value.mcp[0];
+    const serverId = app && server && managedPluginMcpServerId(value.id, server.name);
+    const installationComplete =
+      !!serverId && this.ports.store.appInstallationConnected?.(value.id, serverId);
     return {
       pluginId: value.id,
       enabled: value.enabled,
+      ...(app && { installationComplete: !!installationComplete }),
       ...(value.disabledComponents ? { disabledComponents: value.disabledComponents } : {}),
       ...(value.marketplaceEntryId ? { marketplaceEntryId: value.marketplaceEntryId } : {}),
       ...(value.rollbackAvailable ? { rollbackAvailable: value.rollbackAvailable } : {}),

@@ -65,6 +65,7 @@ import {
   sealedTitleRoleTarget,
 } from '../model-roles';
 import { resolveModelTransport } from '../model-transport';
+import { readDesktopNetworkPolicy } from '../network-policy';
 import { directoryIndependentTool } from '../permission-configuration';
 import {
   planningSnapshotDigest,
@@ -465,7 +466,11 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       // adapters. Skill rows are validated locally by discovery, then the exact
       // selected subset is included in the final immutable snapshot below.
       createConfigurationSnapshot({ ...effective, skills: [] });
-      modelTransport = await resolveModelTransport();
+      modelTransport = await resolveModelTransport(
+        options.desktopVisuals === true
+          ? { networkPolicy: await readDesktopNetworkPolicy(userConfiguration.path) }
+          : undefined,
+      );
       signal?.throwIfAborted();
       if (selection?.modelOnly || legacyUnavailableRun) {
         if (selection?.titleSource) {

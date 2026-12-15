@@ -27,8 +27,8 @@ test('managed MCP rejects a mismatched source and stale Session; only queries th
   await settingsFixture(
     async ({ render, send, button, doc }) => {
       await render('workspace-a', 'session-a');
-      await press(button('插件'));
-      await press(settingsTab(doc, '插件'));
+      await press(button('应用'));
+      await press(settingsTab(doc, 'MCP'));
       await press(button('管理 Docs（来自 modern-web-guidance）'));
       expect(send.at(-1)).toMatchObject({
         method: 'settings.plugins.mcp.read',
@@ -119,8 +119,8 @@ test('reopening managed MCP details shows verified history without hiding an unr
   return settingsFixture(
     async ({ render, back, send, button, doc }) => {
       await render('workspace-a', 'session-a');
-      await press(button('插件'));
-      await press(settingsTab(doc, '插件'));
+      await press(button('应用'));
+      await press(settingsTab(doc, 'MCP'));
       const editor = doc.querySelector('.plugin-page-editor')!;
       const open = () => press(button('管理 Docs（来自 modern-web-guidance）'));
       await open();
@@ -181,10 +181,10 @@ test('same-name markets expose their exact origin without changing standalone en
   };
   let installed = [remotePlugin, fork, standalone];
   await settingsFixture(
-    async ({ render, send, button, doc }) => {
+    async ({ render, back, send, button, doc }) => {
       await render('workspace-a', 'session-a');
-      await press(button('插件'));
-      await press(settingsTab(doc, '插件'));
+      await press(button('应用'));
+      await press(settingsTab(doc, 'MCP'));
       const originalMcp =
         '管理 Docs（来自 modern-web-guidance · GoogleChrome/modern-web-guidance）';
       const forkMcp = '管理 Docs（来自 modern-web-guidance · example-fork/modern-web-guidance）';
@@ -202,13 +202,15 @@ test('same-name markets expose their exact origin without changing standalone en
       const editor = doc.querySelector('.plugin-page-editor')!;
       expect(editor.textContent).toContain('example-fork/modern-web-guidance');
       expect(send.some(({ method }) => method === 'settings.plugins.mcp.submit')).toBe(false);
+      await back();
       await press(button('技能'));
       expect(
         button(
           '查看 chrome-extensions 详情，来源：modern-web-guidance · example-fork/modern-web-guidance',
         )?.textContent,
       ).toContain('example-fork/modern-web-guidance');
-      await press(settingsTab(doc, '插件'));
+      await press(settingsTab(doc, 'MCP'));
+      await press(settingsTab(doc, '应用'));
       expect(button('管理 Distinct')?.textContent).not.toContain('example-org/distinct');
       await press(button('管理 modern-web-guidance · GoogleChrome/modern-web-guidance'));
       expect(editor.textContent).toContain('GoogleChrome/modern-web-guidance');
@@ -220,7 +222,7 @@ test('same-name markets expose their exact origin without changing standalone en
       });
       expect(button('管理 modern-web-guidance')).toBeDefined();
       expect(button('管理 Distinct')).toBeDefined();
-      await press(settingsTab(doc, '插件'));
+      await press(settingsTab(doc, 'MCP'));
       expect(button('管理 Docs')).toBeDefined();
       await press(button('管理 Docs（来自 modern-web-guidance）'));
       expect(send.at(-1)).toMatchObject({
@@ -228,6 +230,7 @@ test('same-name markets expose their exact origin without changing standalone en
         pluginId: 'fork-package',
         serverId: 'fork-server',
       });
+      await back();
       await press(button('技能'));
       expect(button('查看 chrome-extensions 详情，来源：modern-web-guidance')).toBeDefined();
     },
@@ -278,7 +281,7 @@ test('market checks explicitly, previews without writing, and publishes only on 
   await settingsFixture(
     async ({ render, button, doc, send }) => {
       await render('workspace');
-      await press(button('插件'));
+      await press(button('应用'));
       await act(async () => button(`管理 ${plugin.manifest.name}`).click());
       const entry = doc.querySelector('.plugin-entry')!;
       const checkUpdate = button('更多操作');
@@ -294,7 +297,7 @@ test('market checks explicitly, previews without writing, and publishes only on 
         `${inspection.revision.slice(0, 8)} → ${next.revision.slice(0, 8)}`,
       );
       expect(doc.querySelector('.plugin-settings-facts details[open]')).not.toBeNull();
-      expect(doc.querySelector('.plugin-preview-summary')).toBeNull();
+      expect(doc.querySelector('.plugin-add-dialog')).toBeNull();
       expect(doc.querySelector('[aria-label="MCP 变更"]')?.textContent).toContain(
         'switching-service · 远程连接改为本地进程，连接后以本机账户运行',
       );
@@ -340,7 +343,7 @@ test('a pending market update keeps the preview and offers only recovery on the 
   await settingsFixture(
     async ({ render, button, doc, send }) => {
       await render('workspace');
-      await press(button('插件'));
+      await press(button('应用'));
       await press(button(`管理 ${plugin.manifest.name}`));
       const entry = doc.querySelector('.plugin-entry')!;
       await pluginActions(doc, '检查更新');
@@ -428,7 +431,7 @@ test('an installed market exposes its exact GitHub repository in its detail only
   await settingsFixture(
     async ({ render, button, doc }) => {
       await render('workspace');
-      await press(button('插件'));
+      await press(button('应用'));
       expect(doc.querySelector('.plugin-settings-repository')).toBeNull();
       await press(button(`管理 ${plugin.manifest.name}`));
       const link = doc.querySelector<HTMLAnchorElement>('a.plugin-settings-repository')!;
@@ -452,14 +455,14 @@ test.each([
   ['plugin_store_current_unsupported', '此插件的本地记录需要更新版本的 Kite，原数据未改动。'],
 ])('market install reports %s without treating it as a successful install', (code, message) =>
   settingsFixture(
-    async ({ render, button, menu, type, doc, send }) => {
+    async ({ render, button, type, doc, send }) => {
       await render('workspace-a');
-      await press(button('插件'));
-      await menu('从 GitHub 添加插件');
+      await press(button('应用'));
+      await press(button('添加插件'));
       await type(repo);
       await press(button('检查仓库'));
-      await press(button('添加插件', doc.querySelector('.plugin-page-editor')!));
-      expect(doc.querySelector('.plugin-page-editor [role="alert"]')?.textContent).toBe(message);
+      await press(button('添加插件', doc.querySelector('.plugin-add-dialog')!));
+      expect(doc.querySelector('.plugin-add-dialog [role="alert"]')?.textContent).toBe(message);
       expect(button('管理 modern-web-guidance')).toBeUndefined();
       expect(send.filter(({ method }) => method === 'settings.plugins.install')).toHaveLength(1);
     },
@@ -469,17 +472,21 @@ test.each([
     },
   ));
 
-test('installed only filters the catalogue in place without opening settings or a form', () =>
+test('the plugin page defaults to discovery and can filter to installed apps', () =>
   settingsFixture(
     async ({ render, button, doc, send }) => {
       await render('workspace-a');
-      await press(button('已安装'));
-      expect(button('已安装').getAttribute('aria-pressed')).toBe('true');
-      expect(doc.querySelector('[data-marketplace-entry]')).toBeNull();
+      expect(button('已安装').getAttribute('aria-pressed')).toBe('false');
+      expect(doc.querySelector('[data-marketplace-entry]')).not.toBeNull();
       expect(doc.querySelector('[role="dialog"]')).toBeNull();
       expect(button('关闭设置')).toBeUndefined();
+      expect(button('连接 Linear')).toBeDefined();
       await press(button('已安装'));
-      expect(button('安装 Linear')).toBeDefined();
+      expect(button('连接 Linear')).toBeUndefined();
+      expect(button('已安装').getAttribute('aria-pressed')).toBe('true');
+      expect(doc.body.textContent).toContain('还没有安装应用');
+      await press(button('已安装'));
+      expect(button('连接 Linear')).toBeDefined();
       expect(doc.querySelector('.plugin-page-editor form') === null).toBeTrue();
       expect(
         send.some(
@@ -493,18 +500,150 @@ test('installed only filters the catalogue in place without opening settings or 
     true,
   ));
 
+test('the application directory omits guide-only entries and keeps the native Google cards', () =>
+  settingsFixture(async ({ render, button, doc, send }) => {
+    await render();
+    const card = (id: string) => doc.querySelector(`[data-marketplace-entry="${id}"]`)!;
+    expect(card('kite-apps:context7').querySelector('[data-brand="context7"]')).not.toBeNull();
+    expect(doc.querySelector('[data-marketplace-entry="guide:figma"]')).toBeNull();
+    expect(doc.querySelector('[data-marketplace-entry="guide:canva"]')).toBeNull();
+    expect(doc.querySelector('[data-marketplace-entry="guide:hugging-face"]')).toBeNull();
+    expect(card('kite-apps:hugging-face').textContent).not.toContain('需令牌');
+    expect(card('kite-apps:zhihu').textContent).not.toContain('需令牌');
+    expect(card('kite-apps:zhihu').textContent).toContain('不提供内容发布');
+    expect(card('kite-apps:zhihu').querySelector('[data-brand="zhihu"]')).not.toBeNull();
+    for (const id of ['intercom', 'intercom-eu', 'zread', 'guance-hangzhou', 'bailian-search']) {
+      expect(card(`kite-apps:${id}`)).toBeNull();
+    }
+    expect(doc.querySelectorAll('[data-marketplace-entry^="guide:"]')).toHaveLength(3);
+    const install = button('连接 Google Drive');
+    const standardInstall = button('连接 Context7');
+    expect(install.textContent).toBe(standardInstall.textContent);
+    expect(install.className).toBe(standardInstall.className);
+    expect(install.querySelector('svg')).not.toBeNull();
+    expect(install.querySelector('svg')?.outerHTML).toBe(
+      standardInstall.querySelector('svg')?.outerHTML,
+    );
+    expect(button('地图与出行')).toBeUndefined();
+    await press(button('开发工具'));
+    expect(button('连接 Context7')).toBeDefined();
+    expect(button('连接 智谱 ZRead')).toBeUndefined();
+    expect(button('连接 阿里云百炼联网搜索')).toBeUndefined();
+    expect(send.some(({ method }) => method === 'settings.plugins.install')).toBe(false);
+  }));
+
+test('the office catalogue retires two recommendations and distinguishes creator connection modes', () =>
+  settingsFixture(async ({ render, button, doc }) => {
+    await render();
+    const catalogue = doc.querySelectorAll(
+      '[data-marketplace-entry^="kite-apps:"], [data-marketplace-entry^="guide:"]',
+    );
+    expect(catalogue.length).toBeGreaterThan(30);
+    for (const card of catalogue) {
+      const mark = card.querySelector('.kite-plugin-identity[data-brand]');
+      expect(mark, card.getAttribute('data-marketplace-entry') ?? '').not.toBeNull();
+      expect(mark?.textContent).toBe('');
+    }
+    expect(button('连接 阿里云云效')).toBeUndefined();
+    expect(button('连接 腾讯云开发')).toBeUndefined();
+    expect(doc.querySelector('[data-marketplace-entry="guide:minimax-coding-plan"]')).toBeNull();
+    await press(button('文档与知识库'));
+    expect(button('连接 GitBook')).toBeDefined();
+    expect(button('连接 PandaDoc（全球站）')).toBeDefined();
+    expect(button('连接 腾讯文档')).toBeDefined();
+    expect(
+      doc.querySelector('[data-marketplace-entry="kite-apps:tencent-docs"]')?.textContent,
+    ).not.toContain('需令牌');
+    expect(button('查看 腾讯文档 接入指南')).toBeUndefined();
+    await press(button('设计与内容创作'));
+    expect(button('连接 Buffer')).toBeDefined();
+    expect(button('连接 Pixso')).toBeDefined();
+    expect(button('连接 墨刀')).toBeDefined();
+    expect(button('连接 稿定设计')).toBeUndefined();
+    expect(button('查看 Canva 接入指南')).toBeUndefined();
+    expect(button('查看 Gamma 接入指南')).toBeUndefined();
+    expect(button('连接 Canva')).toBeUndefined();
+    expect(button('连接 Gamma')).toBeUndefined();
+  }));
+
+test('Yuque can be installed as a real token app rather than a guide or an installed placeholder', () =>
+  settingsFixture(async ({ render, button, doc }) => {
+    await render();
+    await press(button('文档与知识库'));
+    const card = doc.querySelector('[data-marketplace-entry="kite-apps:yuque"]');
+    expect(card?.textContent).not.toContain('需令牌');
+    expect(card?.querySelector('[data-brand="yuque"]')).not.toBeNull();
+    expect(button('连接 语雀')).toBeDefined();
+    expect(doc.querySelector('[data-marketplace-entry="guide:yuque"]')).toBeNull();
+    await press(button('已安装'));
+    expect(button('管理应用 语雀')).toBeUndefined();
+  }));
+
+test('retired Yunxiao cannot surface as a pending connection', () =>
+  settingsFixture(
+    async ({ render, button, doc, send }) => {
+      await render();
+      const card = '[data-marketplace-entry="kite-apps:yunxiao"]';
+      expect(doc.querySelector(card)).toBeNull();
+      expect(button('连接 阿里云云效')).toBeUndefined();
+      await press(button('已安装'));
+      expect(button('管理应用 阿里云云效')).toBeUndefined();
+      expect(send.some(({ method }) => method === 'settings.plugins.install')).toBe(false);
+    },
+    undefined,
+    [
+      {
+        ...plugin,
+        marketplaceEntryId: 'kite-apps:yunxiao',
+        manifest: { name: '阿里云云效' },
+        installationComplete: false,
+        account: 'missing',
+        mcp: [
+          {
+            name: 'yunxiao',
+            serverId: 'test-yunxiao',
+            transport: 'streamable-http',
+            available: true,
+          },
+        ],
+      },
+    ],
+  ));
+
+test('retiring a catalogue recommendation keeps existing Yunxiao management', () =>
+  settingsFixture(
+    async ({ render, button }) => {
+      await render();
+      await press(button('已安装'));
+      expect(button('管理应用 阿里云云效')).toBeDefined();
+      expect(button('连接 阿里云云效')).toBeUndefined();
+    },
+    undefined,
+    [
+      {
+        ...plugin,
+        marketplaceEntryId: 'kite-apps:yunxiao',
+        manifest: { name: '阿里云云效' },
+        installationComplete: true,
+        account: 'authorized',
+        mcp: [{ name: 'yunxiao', transport: 'streamable-http', available: true, ready: true }],
+      },
+    ],
+  ));
+
 test('custom registration preserves the checked version until the original result can be read', () => {
   let available = false;
   return settingsFixture(
-    async ({ render, button, doc, menu, type, send }) => {
+    async ({ render, button, doc, type, send }) => {
       await render('workspace-a');
-      await press(button('插件'));
-      await menu('从 GitHub 添加插件');
+      await press(button('应用'));
+      await press(button('添加插件'));
       await type(repo);
-      const editor = doc.querySelector('.plugin-page-editor')!;
+      const editor = doc.querySelector('.plugin-add-dialog')!;
       await press(button('检查仓库', editor));
       await press(button('添加插件', editor));
       expect(button('核对注册结果', editor)).toBeDefined();
+      expect(button('修改来源', editor)).toBeUndefined();
       expect(button('添加插件', editor)).toBeUndefined();
       expect(send.find(({ method }) => method === 'settings.plugins.registration')).toMatchObject({
         repository: repo,
@@ -528,21 +667,21 @@ test('custom registration preserves the checked version until the original resul
 test('the combined directory keeps a single empty state and returns from custom connection setup', async () => {
   const listing = Promise.withResolvers<void>();
   await settingsFixture(
-    async ({ render, back, doc, menu, button, send }) => {
+    async ({ render, back, doc, button, send }) => {
       await render();
-      await press(button('插件'));
+      await press(button('应用'));
       expect(button('添加 MCP')).toBeUndefined();
       expect(doc.querySelector('.mcp-settings-empty')).toBeNull();
       await act(async () => listing.resolve());
       expect(doc.querySelector('.mcp-settings-empty')).toBeNull();
       expect(doc.querySelector('.mcp-settings-embedded .provider-directory-heading')).toBeNull();
       expect(button('Refresh MCP settings')).toBeUndefined();
-      const add = button('添加插件');
-      await menu('添加自定义 MCP');
+      await press(settingsTab(doc, 'MCP'));
+      await press(button('添加 MCP'));
       expect(doc.querySelector('.plugin-page-editor h2')?.textContent).toBe('新增 MCP');
       await back();
       expect(doc.querySelector('.plugin-page-editor h2')).toBeNull();
-      expect(doc.activeElement).toBe(add);
+      expect(doc.activeElement).toBe(button('添加 MCP'));
       expect(send.some(({ method }) => method === 'settings.userMcp.submit')).toBe(false);
     },
     async (request) => {
@@ -568,7 +707,7 @@ test('Skills joins the initial sources and retains the validated list while reop
   await settingsFixture(
     async ({ render, doc, button }) => {
       await render('workspace-a');
-      await press(button('插件'));
+      await press(button('应用'));
       const packaged = () => button('查看 chrome-extensions 详情，来源：modern-web-guidance');
       const original = () => button('查看 Personal notes 详情');
       const directory = () => doc.querySelector('[aria-label="Skills 目录"]');
@@ -580,7 +719,7 @@ test('Skills joins the initial sources and retains the validated list while reop
       expect(original()).toBeDefined();
       expect(packaged()).toBeDefined();
 
-      await press(settingsTab(doc, '插件'));
+      await press(settingsTab(doc, '应用'));
       expect(directory()).toBeNull();
       await press(settingsTab(doc, '技能'));
       expect(directory()?.getAttribute('aria-busy')).toBe('true');
@@ -639,10 +778,121 @@ test('Skills joins the initial sources and retains the validated list while reop
   );
 });
 
-test('Plugin settings filters and manages Profile-wide components without reading a workspace directory', async () => {
+test('The plugin page requires connection proof and keeps previously connected apps when disabled', async () => {
+  const installed: NativeInstalledPlugin = {
+    ...remotePlugin,
+    pluginId: 'linear',
+    marketplaceEntryId: 'kite-apps:linear',
+    manifest: { name: 'Linear' },
+    account: 'authorized',
+    installationComplete: true,
+    enabled: false,
+  };
+  await settingsFixture(
+    async ({ render, doc, button }) => {
+      await render();
+      await press(button('已安装'));
+      const list = doc.querySelector('[aria-label="已安装应用"]');
+      expect(list?.textContent).toContain('Linear');
+      expect(list?.textContent).toContain('已停用');
+      expect(list?.textContent).not.toContain('Notion');
+      expect(list?.textContent).not.toContain('GitHub');
+      expect(list?.textContent).not.toContain('飞书');
+      expect(button('启用应用 Linear').getAttribute('aria-checked')).toBe('false');
+    },
+    undefined,
+    [
+      installed,
+      {
+        ...installed,
+        pluginId: 'github',
+        marketplaceEntryId: 'kite-apps:github',
+        manifest: { name: 'GitHub' },
+        account: 'authorized',
+        installationComplete: false,
+        enabled: true,
+      },
+      {
+        ...installed,
+        pluginId: 'feishu',
+        marketplaceEntryId: 'kite-apps:feishu',
+        manifest: { name: '飞书' },
+        account: 'pending',
+        installationComplete: false,
+        enabled: true,
+      },
+    ],
+  );
+});
+
+test('toggling a plugin updates its row and ignores unrelated entries in the mutation reply', async () => {
+  const other = {
+    ...plugin,
+    pluginId: 'other-package',
+    source: 'https://github.com/example/other',
+    manifest: { name: 'Other plugin' },
+  };
+  await settingsFixture(
+    async ({ render, button, send }) => {
+      await render();
+      await press(button('应用'));
+      await press(button('已安装'));
+      const target = button('启用应用 modern-web-guidance');
+      const sibling = button('启用应用 Other plugin');
+      const reads = () => send.filter(({ method }) => method === 'settings.plugins.list').length;
+      const initialReads = reads();
+      expect(sibling.getAttribute('aria-checked')).toBe('true');
+      await press(target);
+      expect(target.getAttribute('aria-checked')).toBe('false');
+      expect(button('启用应用 Other plugin')).toBe(sibling);
+      expect(sibling.getAttribute('aria-checked')).toBe('true');
+      expect(reads()).toBe(initialReads);
+    },
+    async (request) =>
+      request.method === 'settings.plugins.setEnabled'
+        ? {
+            kind: 'settings.plugins.list',
+            plugins: [
+              { ...remotePlugin, enabled: request.enabled },
+              { ...other, enabled: false },
+            ],
+          }
+        : undefined,
+    [remotePlugin, other],
+  );
+});
+
+test('The plugin page offers the existing custom MCP form even when there are no connections', async () =>
+  settingsFixture(
+    async ({ render, doc, send, button }) => {
+      await render();
+      await press(button('应用'));
+      expect(button('添加 MCP')).toBeUndefined();
+      await press(settingsTab(doc, '技能'));
+      expect(button('添加 MCP')).toBeUndefined();
+      await press(settingsTab(doc, 'MCP'));
+      const mcpList = doc.querySelector('[role="tabpanel"]:not([hidden])');
+      expect(mcpList?.querySelector('h3')).toBeNull();
+      expect(mcpList?.querySelector('[role="status"]')?.textContent).toBe('暂无 MCP 服务。');
+      const searchActions = doc.querySelector('.plugin-settings-search-actions')!;
+      expect(searchActions.querySelector('input')?.getAttribute('aria-label')).toBe('搜索 MCP');
+      expect(button('添加 MCP', searchActions)).toBeUndefined();
+      const trigger = button('添加 MCP', doc.querySelector('.utility-page-heading')!);
+      expect(trigger.disabled).toBe(false);
+      await press(trigger);
+      const editor = doc.querySelector('.plugin-page-editor');
+      expect(editor?.textContent).toContain('新增 MCP');
+      expect(editor?.querySelector('[aria-label="Name"]')).not.toBeNull();
+      expect(send.some(({ method }) => method === 'settings.userMcp.submit')).toBe(false);
+    },
+    undefined,
+    [],
+  ));
+
+test('The plugin page filters and manages Profile-wide components without reading a workspace directory', async () => {
   let installed = remotePlugin;
   const search = async (doc: Document, value: string) => {
-    const input = doc.querySelector<HTMLInputElement>('.plugin-settings-search input')!;
+    const input = doc.querySelector<HTMLInputElement>('.kite-marketplace-search input')!;
     const dom = doc.defaultView!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value')!.set!.call(
@@ -655,85 +905,65 @@ test('Plugin settings filters and manages Profile-wide components without readin
   return settingsFixture(
     async ({ render, doc, send, button }) => {
       await render();
-      await press(button('插件'));
-      expect(settingsTab(doc, '插件').getAttribute('aria-selected')).toBe('true');
-      const assertListOnly = () => {
-        const settings = doc.querySelector('.plugin-settings')!;
-        expect(settings.querySelectorAll('.settings-list-row-content').length).toBeGreaterThan(0);
-        expect(
-          settings.querySelector(
-            '.settings-list-row-trigger, [aria-haspopup], .native-settings-detail',
-          ),
-        ).toBeNull();
-        expect(
-          [...settings.querySelectorAll('button')].filter(
-            (button) => !['switch', 'tab'].includes(button.getAttribute('role') ?? ''),
-          ),
-        ).toHaveLength(0);
-        expect(doc.querySelector('.settings-editor-panel')?.childElementCount).toBe(0);
-      };
-      assertListOnly();
-      const pluginRow = () => button('启用插件 modern-web-guidance');
+      await press(button('应用'));
+      expect(settingsTab(doc, '应用').getAttribute('aria-selected')).toBe('true');
+      await press(button('已安装'));
+      expect(doc.querySelector('.kite-plugin-page h1')?.textContent).toBe('插件');
+      expect(doc.querySelector('.kite-marketplace-search input')?.getAttribute('placeholder')).toBe(
+        '搜索应用',
+      );
+      const pluginRow = () => button('启用应用 modern-web-guidance');
       await search(doc, 'absent');
       expect(pluginRow()).toBeUndefined();
       expect(doc.querySelector('[role="tabpanel"]:not([hidden])')?.textContent).toContain(
-        '没有匹配的插件',
+        '没有匹配的应用',
       );
       await search(doc, 'MODERN');
       expect(pluginRow()).toBeDefined();
-      const toggle = () => button('启用插件 modern-web-guidance');
+      const toggle = () => button('启用应用 modern-web-guidance');
       expect(toggle().getAttribute('aria-checked')).toBe('true');
       await press(toggle());
       expect(toggle().getAttribute('aria-checked')).toBe('false');
-      expect(doc.querySelector('.settings-editor-panel')?.childElementCount).toBe(0);
+      expect(doc.querySelector('.plugin-page-editor')?.childElementCount).toBe(0);
       await render('a', 'session-a');
       expect(toggle().getAttribute('aria-checked')).toBe('false');
       await press(toggle());
       expect(toggle().getAttribute('aria-checked')).toBe('true');
       await search(doc, '');
-      const mcp = () => button('启用 Docs（来自 modern-web-guidance）');
-      expect(mcp().closest('[aria-label="来自插件"]')).not.toBeNull();
-      assertListOnly();
-      const mcpToggle = () => button('启用 Docs（来自 modern-web-guidance）');
-      expect(mcpToggle().getAttribute('aria-checked')).toBe('true');
-      await press(mcpToggle());
-      expect(mcpToggle().getAttribute('aria-checked')).toBe('false');
-      expect(button('启用 Personal Tool').getAttribute('aria-checked')).toBe('true');
-      expect(doc.querySelector('.settings-editor-panel')?.childElementCount).toBe(0);
-      await search(doc, 'docs');
-      expect(mcp()).toBeDefined();
+      expect(button('启用 Docs（来自 modern-web-guidance）')).toBeUndefined();
       expect(button('启用 Personal Tool')).toBeUndefined();
+      await press(settingsTab(doc, 'MCP'));
+      expect(button('启用 Personal Tool').getAttribute('aria-checked')).toBe('true');
+      await search(doc, 'personal');
+      expect(button('启用 Personal Tool')).toBeDefined();
       await render('b', 'session-b');
-      expect(mcp()).toBeDefined();
-      expect(doc.querySelector<HTMLInputElement>('.plugin-settings-search input')?.value).toBe(
-        'docs',
+      expect(button('启用 Personal Tool')).toBeDefined();
+      expect(doc.querySelector<HTMLInputElement>('.kite-marketplace-search input')?.value).toBe(
+        'personal',
       );
       await search(doc, 'no such server');
-      expect(doc.querySelector('.plugin-settings-empty')?.textContent).toContain('没有匹配的插件');
-      await press(button('清除搜索'));
+      expect(doc.querySelector('[role="tabpanel"]:not([hidden])')?.textContent).toContain(
+        '未找到匹配的 MCP 服务',
+      );
+      await search(doc, '');
       expect(button('启用 Personal Tool')).toBeDefined();
-      expect(doc.activeElement).toBe(doc.querySelector('.plugin-settings-search input'));
       await press(button('技能'));
-      assertListOnly();
       const skill = () => button('启用 chrome-extensions（来自 modern-web-guidance）');
       const skillToggle = () => button('启用 chrome-extensions（来自 modern-web-guidance）');
       expect(skillToggle().getAttribute('aria-checked')).toBe('true');
       await press(skillToggle());
       expect(skillToggle().getAttribute('aria-checked')).toBe('false');
-      expect(doc.querySelector('.settings-editor-panel')?.childElementCount).toBe(0);
+      expect(doc.querySelector('.plugin-page-editor')?.childElementCount).toBe(0);
       expect(button('搜索公开技能')).toBeUndefined();
       expect(button('搜索 Skills')).toBeUndefined();
       expect(button('刷新 Skills 目录')).toBeUndefined();
       await search(doc, 'modern-web-guidance');
       expect(skill()).toBeDefined();
-      await press(settingsTab(doc, '插件'));
-      expect(mcpToggle().getAttribute('aria-checked')).toBe('false');
-      await press(mcpToggle());
-      expect(mcpToggle().getAttribute('aria-checked')).toBe('true');
-      await press(settingsTab(doc, '插件'));
+      await press(settingsTab(doc, '应用'));
+      expect(button('启用 Personal Tool')).toBeUndefined();
       expect(pluginRow()).toBeDefined();
       expect(toggle().getAttribute('aria-checked')).toBe('true');
-      expect(doc.querySelector<HTMLInputElement>('.plugin-settings-search input')?.value).toBe('');
+      expect(doc.querySelector<HTMLInputElement>('.kite-marketplace-search input')?.value).toBe('');
       expect(doc.querySelector('[aria-label="工作区 MCP"]')).toBeNull();
       expect(send.some(({ method }) => method === 'settings.workspaceMcp.read')).toBe(false);
       expect(send.filter(({ method }) => method === 'settings.plugins.setEnabled')).toEqual([
@@ -743,9 +973,7 @@ test('Plugin settings filters and manages Profile-wide components without readin
       expect(
         send.filter(({ method }) => method === 'settings.plugins.setComponentEnabled'),
       ).toEqual([
-        expect.objectContaining({ component: 'mcp', name: 'Docs', enabled: false }),
         expect.objectContaining({ component: 'skill', name: 'chrome-extensions', enabled: false }),
-        expect.objectContaining({ component: 'mcp', name: 'Docs', enabled: true }),
       ]);
       expect(
         isNativeSettingsRequest({
@@ -799,6 +1027,138 @@ test('Plugin settings filters and manages Profile-wide components without readin
       return undefined;
     },
     [],
-    false,
   );
 });
+
+test('token apps validate before registration, connect from one install, and wait for a receipt', async () => {
+  const connected = Promise.withResolvers<void>();
+  let saved = false;
+  let registered = false;
+  const entryId = 'kite-apps:yuque';
+  const staged: NativeInstalledPlugin = {
+    ...plugin,
+    pluginId: 'plugin-fixture-yuque',
+    marketplaceEntryId: entryId,
+    installationComplete: false,
+    manifest: { name: '语雀', version: '0.1.0' },
+    mcp: [
+      {
+        name: 'yuque',
+        transport: 'streamable-http',
+        available: true,
+        registryCredential: 'authorization',
+        serverId: 'server-fixture-yuque',
+      },
+    ],
+  };
+  await settingsFixture(
+    async ({ render, button, doc, send }) => {
+      await render();
+      await press(button('连接 语雀'));
+      const form = doc.querySelector<HTMLFormElement>('.plugin-page-editor form')!;
+      const field = form.querySelector('input')!;
+      const install = button(
+        '连接',
+        doc.querySelector('.plugin-entry-heading .plugin-entry-actions')!,
+      );
+      expect(install.form).toBe(form);
+      expect(form.contains(install)).toBeFalse();
+      expect(install.disabled).toBeTrue();
+      expect(send.some(({ method }) => method === 'settings.plugins.install')).toBeFalse();
+      const input = async (value: string) => {
+        await act(async () => {
+          const win = doc.defaultView!;
+          Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, 'value')!.set!.call(
+            field,
+            value,
+          );
+          field.dispatchEvent(new win.Event('input', { bubbles: true }));
+        });
+      };
+      await input('not a token');
+      expect(install.disabled).toBeTrue();
+      await input('fixture-token');
+      expect(install.disabled).toBeFalse();
+      await press(install);
+      expect(saved).toBeTrue();
+      expect(doc.querySelector('.plugin-page-editor form')).not.toBeNull();
+      expect(doc.body.textContent).not.toContain('已连接 语雀');
+      await act(async () => connected.resolve());
+      expect(doc.querySelector('.plugin-page-editor form')).toBeNull();
+      expect(send.filter(({ method }) => method === 'settings.plugins.install')).toHaveLength(1);
+      expect(
+        send.filter(
+          (item) => item.method === 'settings.plugins.account' && item.operation === 'save',
+        ),
+      ).toHaveLength(1);
+      expect(send.some(({ method }) => method === 'settings.plugins.mcp.submit')).toBeFalse();
+      expect(doc.body.textContent).not.toContain('fixture-token');
+    },
+    async (request) => {
+      if (request.method === 'settings.plugins.marketplace.inspect')
+        return {
+          kind: 'settings.plugins.inspection',
+          inspection: {
+            ...inspection,
+            manifest: staged.manifest,
+            mcp: staged.mcp,
+            marketplaceInstallable: true,
+          },
+        };
+      if (request.method === 'settings.plugins.install') {
+        registered = true;
+        return { kind: 'settings.plugins.list', plugins: [staged] };
+      }
+      if (request.method === 'settings.plugins.account') {
+        if (request.operation === 'save') {
+          expect(request.secret).toBe('fixture-token');
+          saved = true;
+        }
+        return {
+          kind: 'settings.plugins.account',
+          serverId: request.serverId,
+          observationId: 1,
+          credentialPresent: saved,
+          requiresLogin: false,
+        };
+      }
+      if (request.method === 'settings.plugins.list')
+        return { kind: 'settings.plugins.list', plugins: registered ? [staged] : [] };
+      if (request.method === 'settings.plugins.marketplace.registration') {
+        await connected.promise;
+        return {
+          kind: 'settings.plugins.registration',
+          state: 'installed',
+          plugin: { ...staged, account: 'authorized', installationComplete: true },
+        };
+      }
+      return undefined;
+    },
+  );
+});
+
+test('staged OAuth and new OAuth apps share an install-only card without exposing setup states', () =>
+  settingsFixture(
+    async ({ render, button, doc }) => {
+      await render();
+      for (const [id, name] of [
+        ['monday', 'monday.com'],
+        ['atlassian', 'Atlassian Rovo'],
+      ]) {
+        const card = doc.querySelector(`[data-marketplace-entry="kite-apps:${id}"]`)!;
+        expect(button(`连接 ${name}`, card)).toBeDefined();
+        expect(card.textContent).not.toMatch(/浏览器授权|待连接|配置/);
+        expect(card.querySelectorAll('button')).toHaveLength(2);
+      }
+    },
+    undefined,
+    [
+      {
+        ...remotePlugin,
+        marketplaceEntryId: 'kite-apps:monday',
+        manifest: { name: 'monday.com' },
+        installationComplete: false,
+        account: 'missing',
+      },
+    ],
+  ));

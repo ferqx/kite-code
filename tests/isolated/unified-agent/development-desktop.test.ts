@@ -10,6 +10,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -22,6 +23,7 @@ import { ownedUserConfiguration } from '../../../apps/service/test/fixtures/user
 import { repairDevelopmentWindowsPermissions } from '../../../scripts/development/development-profile-permissions';
 import {
   createDevelopmentDesktopDirectory,
+  parseDesktopDevelopmentDataRoot,
   prepareDevelopmentDesktopProfile,
 } from '../../../scripts/development/unified-desktop';
 import {
@@ -29,6 +31,17 @@ import {
   type WindowsDesktopBuildTools,
 } from '../../../scripts/development/windows-desktop-environment';
 import { fixturePermissions, temporaryDirectory } from '../../fixtures/test-filesystem';
+
+test('an isolated workspace root is opt-in and never replaces the operating system home', () => {
+  const home = tmpdir();
+  const target = join(home, 'isolated-kite-test');
+  expect(parseDesktopDevelopmentDataRoot([], home)).toBe(join(home, '.kite-code'));
+  expect(parseDesktopDevelopmentDataRoot(['--data-root', target], home)).toBe(target);
+  for (const args of [['--data-root', 'relative'], ['--data-root'], ['--other', target]])
+    expect(() => parseDesktopDevelopmentDataRoot(args, home)).toThrow(
+      'desktop_development_arguments_invalid',
+    );
+});
 
 const visualStudio = 'C:\\Program Files\\开发工具\\Visual Studio',
   compilerEnvironment = {
@@ -635,6 +648,11 @@ test.skipIf(process.platform !== 'darwin')(
       join(root, 'apps/service/dist'),
     ])
       mkdirSync(directory, { recursive: true });
+    symlinkSync(
+      join(repository, 'packages/plugins'),
+      join(root, 'node_modules/@kite-ai/plugins'),
+      'dir',
+    );
     writeFileSync(join(dependency, 'package.json'), '{"type":"module","main":"index.ts"}');
     writeFileSync(
       join(dependency, 'index.ts'),

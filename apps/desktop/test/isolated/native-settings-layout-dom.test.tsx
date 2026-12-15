@@ -110,7 +110,6 @@ test('settings routes share a retained list and a separate editor host in one wo
       '外观',
       '提供商与模型',
       '模型角色',
-      '插件',
       '网页搜索',
     ]);
     for (const category of categories) {
@@ -119,7 +118,7 @@ test('settings routes share a retained list and a separate editor host in one wo
       expect(category.className).not.toContain('hover:');
     }
 
-    await press(button('插件'));
+    await press(button('模型角色'));
     const list = target.querySelector('.settings-content');
     const editor = target.querySelector('.settings-editor-panel');
     expect(list?.parentElement).toBe(editor?.parentElement);
@@ -127,14 +126,14 @@ test('settings routes share a retained list and a separate editor host in one wo
     expect(target.querySelector('.settings-content')).toBe(list);
     expect(editor?.querySelector('.right-sidebar h2')?.textContent).toBe('Editor');
     expect(editor?.querySelector('.right-sidebar-close')).toBeNull();
-    expect(expectBack('list', '插件')).toBe(back);
+    expect(expectBack('list', '模型角色')).toBe(back);
     expect(closeButtons()).toEqual([close]);
     await press(back);
     expect(editor?.childElementCount).toBe(0);
     expect(target.querySelector('.settings-content')).toBe(list);
     expect(expectBack('categories', '设置')).toBe(back);
     await press(button('Open editor'));
-    expect(expectBack('list', '插件')).toBe(back);
+    expect(expectBack('list', '模型角色')).toBe(back);
     await press(button('提供商与模型'));
     expect(expectBack('categories', '设置')).toBe(back);
     await press(button('Open editor'));

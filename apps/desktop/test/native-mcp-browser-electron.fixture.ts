@@ -93,7 +93,7 @@ try {
   }
   async function openPlugins() {
     await page.getByRole('button', { name: '插件', exact: true }).click();
-    await page.getByRole('tab', { name: '插件', exact: true }).click();
+    await page.getByRole('tab', { name: '应用', exact: true }).click();
     await panel().getByRole('region', { name: 'MCP sources', exact: true }).waitFor();
     await ready();
   }
@@ -104,7 +104,7 @@ try {
   async function refresh() {
     await returnToList();
     await ready();
-    await reopenPluginTab(page, '插件');
+    await reopenPluginTab(page, '应用');
     await ready();
   }
   async function manage() {

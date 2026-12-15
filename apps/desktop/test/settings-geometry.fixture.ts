@@ -11,9 +11,12 @@ export async function openSettingsCategory(page: Page, name: string) {
   await rail.getByRole('button', { name, exact: true }).click();
 }
 
-async function openPluginMcpAdd(page: import('playwright').Page) {
-  await page.getByRole('button', { name: '添加插件', exact: true }).click();
-  await page.getByRole('menuitem', { name: '添加自定义 MCP', exact: true }).click();
+async function openPluginMcpAdd(page: Page) {
+  await page.getByRole('tab', { name: 'MCP', exact: true }).click();
+  await page
+    .locator('.utility-page-heading')
+    .getByRole('button', { name: '添加 MCP', exact: true })
+    .click();
 }
 
 export async function verifySettingsSelectPlacement(page: Page) {
@@ -172,16 +175,13 @@ export async function verifySettingsGeometry(browser: Browser, url: string, arti
           );
           assert(frame.body.y + frame.body.height <= frame.footer.y + 1, 'body stays above footer');
         }
-        await openSettingsCategory(page, '插件');
-        const options = page.locator('.native-settings-layout .plugin-settings');
-        await options.getByRole('switch', { name: '启用 Knowledge' }).waitFor();
         assert.equal(
-          await options.locator('.settings-list-row-trigger,[aria-haspopup]').count(),
+          await page
+            .locator('.native-settings-rail')
+            .getByRole('button', { name: '应用', exact: true })
+            .count(),
           0,
         );
-        await options.getByRole('tab', { name: '技能', exact: true }).click();
-        await options.getByRole('switch', { name: '启用 示例 Skill' }).waitFor();
-        assert.equal(await options.getByRole('button').count(), 0);
         await page.getByRole('button', { name: '关闭设置', exact: true }).click();
         await page.getByRole('button', { name: '插件', exact: true }).click();
         const detailWidth = (selector: string) =>
@@ -207,7 +207,7 @@ export async function verifySettingsGeometry(browser: Browser, url: string, arti
         assert.equal(await mcpName.inputValue(), '保留MCP草稿');
         assert(await mcpName.evaluate((node, original) => node === original, mcpNode));
         await mcpName.fill('');
-        await page.getByRole('link', { name: '返回插件', exact: true }).click();
+        await page.getByRole('link', { name: '返回 MCP', exact: true }).click();
         await page.getByRole('tab', { name: '技能', exact: true }).click();
         await page.getByRole('button', { name: '查看 示例 Skill 详情', exact: true }).click();
         await page.getByText('按议程整理会议结论。', { exact: true }).waitFor();
@@ -348,6 +348,23 @@ export async function verifyMcpSettingsProduct(browser: Browser, url: string, ar
                 markerHeight: marker.height,
               };
             });
+        const toolbarAction = page.locator(
+          '.utility-page-heading .kite-marketplace-toolbar-actions button',
+        );
+        const styleOfAction = () =>
+          toolbarAction.evaluate((node) => {
+            const style = getComputedStyle(node);
+            return [
+              style.height,
+              style.backgroundColor,
+              style.borderRadius,
+              node.getBoundingClientRect().right,
+            ];
+          });
+        const appActionStyle = await styleOfAction();
+        await page.getByRole('tab', { name: 'MCP', exact: true }).click();
+        await page.getByRole('button', { name: '添加 MCP', exact: true }).waitFor();
+        assert.deepEqual(await styleOfAction(), appActionStyle);
         await page.getByRole('button', { name: '管理 Knowledge', exact: true }).click();
         const mcpRow = await readListRow('.mcp-settings .settings-list-row');
         assert.equal(
@@ -389,7 +406,7 @@ export async function verifyMcpSettingsProduct(browser: Browser, url: string, ar
         await panel.getByRole('menuitem', { name: '删除 MCP', exact: true }).click();
         await panel.getByText('删除 MCP？', { exact: true }).waitFor();
         await panel.getByRole('button', { name: '取消', exact: true }).click();
-        await page.getByRole('link', { name: '返回插件', exact: true }).click();
+        await page.getByRole('link', { name: '返回 MCP', exact: true }).click();
         await page.getByRole('button', { name: '管理 Research', exact: true }).click();
         await panel.getByRole('button', { name: '登录', exact: true }).click();
         await panel.getByRole('button', { name: '取消登录', exact: true }).waitFor();
@@ -455,7 +472,7 @@ export async function verifyMcpSettingsProduct(browser: Browser, url: string, ar
         assert(Math.abs(geometry.width - frameWidth) < 1);
         await page.screenshot({ path: path.join(artifact, `mcp-${theme}-${width}-connected.png`) });
         if (width === 1280) {
-          await page.getByRole('link', { name: '返回插件', exact: true }).click();
+          await page.getByRole('link', { name: '返回 MCP', exact: true }).click();
           await openPluginMcpAdd(page);
           await panel.getByRole('textbox', { name: 'Name', exact: true }).fill('fixture-server');
           await panel
@@ -489,7 +506,7 @@ export async function verifyMcpSettingsProduct(browser: Browser, url: string, ar
           assert.equal(await panel.locator('[aria-label="MCP 操作结果"]').count(), 0);
           // The list is hidden behind the editor until the deletion completes.
           await panel.locator('.native-settings-detail').waitFor({ state: 'detached' });
-          await page.getByRole('tab', { name: '插件', exact: true }).waitFor();
+          await page.getByRole('tab', { name: 'MCP', exact: true }).waitFor();
           await page
             .getByRole('button', { name: '管理 fixture-server', exact: true })
             .waitFor({ state: 'detached' });
@@ -499,39 +516,21 @@ export async function verifyMcpSettingsProduct(browser: Browser, url: string, ar
             'completed delete closes its detail',
           );
         }
-        const back = page.getByRole('link', { name: '返回插件', exact: true });
+        const back = page.getByRole('link', { name: '返回 MCP', exact: true });
         if (await back.isVisible()) await back.click();
-        await page.getByRole('button', { name: '打开设置', exact: true }).click();
-        await openSettingsCategory(page, '插件');
-        const options = page.locator('.native-settings-layout .plugin-settings');
+        const options = page.locator('.kite-plugin-page .plugin-settings');
+        await options.getByRole('tab', { name: 'MCP', exact: true }).click();
         await options.getByRole('switch', { name: '启用 Knowledge' }).waitFor();
-        const mcpOption = await readListRow(
-          '.native-settings-layout .mcp-settings .settings-list-row',
-        );
-        assert.equal(mcpOption.overflow, false);
-        assert.equal(
-          await options.locator('.settings-list-row-trigger,[aria-haspopup]').count(),
-          0,
-        );
+        assert.equal((await readListRow('.mcp-settings .settings-list-row')).overflow, false);
         await options.getByRole('tab', { name: '技能', exact: true }).click();
         await options.getByRole('switch', { name: '启用 示例 Skill' }).waitFor();
-        assert.equal(await options.getByRole('tab', { selected: true }).innerText(), '技能');
-        assert.equal(
-          await options
-            .getByRole('tablist')
-            .evaluate((node) => node.getAnimations({ subtree: true }).length),
-          0,
-          'the active tab is painted with its list',
-        );
-        const skillRow = await readListRow(
-          '.native-settings-layout .skills-settings .settings-list-row',
-        );
-        assert.deepEqual(
-          skillRow,
-          mcpOption,
-          'MCP and skill switches share the same list appearance',
-        );
-        assert.equal(await options.getByRole('button').count(), 0);
+        const skillRow = await options
+          .locator('.kite-marketplace-card')
+          .first()
+          .evaluate((row) => ({
+            overflow: row.scrollWidth > row.clientWidth,
+          }));
+        assert.equal(skillRow.overflow, false);
         await page.screenshot({ path: path.join(artifact, `skills-${theme}-${width}-list.png`) });
         assert.deepEqual(errors, []);
         cases.push({ theme, width, geometry, menu, mcpRow, skillRow, errors });
@@ -553,6 +552,7 @@ export async function verifyMcpFailureFeedback(browser: Browser, url: string, ar
       try {
         await page.goto(`${url}?settings-geometry=1&mcp-errors=1`);
         await page.getByRole('button', { name: '插件', exact: true }).click();
+        await page.getByRole('tab', { name: 'MCP', exact: true }).click();
         const panel = page.locator('.plugin-page-editor');
         for (const [name, message] of [
           ['Knowledge', 'HTTP 404'],
@@ -600,7 +600,7 @@ export async function verifyMcpFailureFeedback(browser: Browser, url: string, ar
             await panel.getByRole('button', { name: '关闭提示', exact: true }).count(),
             1,
           );
-          await page.getByRole('link', { name: '返回插件', exact: true }).click();
+          await page.getByRole('link', { name: '返回 MCP', exact: true }).click();
           assert.equal(
             await page.locator('[aria-label="MCP 操作结果"]').count(),
             0,
@@ -617,7 +617,7 @@ export async function verifyMcpFailureFeedback(browser: Browser, url: string, ar
             0,
             'another source does not inherit the error',
           );
-          await page.getByRole('link', { name: '返回插件', exact: true }).click();
+          await page.getByRole('link', { name: '返回 MCP', exact: true }).click();
           await page.getByRole('button', { name: `管理 ${name}`, exact: true }).click();
           await panel.getByText(new RegExp(message!)).waitFor();
           await panel.getByRole('button', { name: '更多操作', exact: true }).click();
@@ -642,7 +642,7 @@ export async function verifyMcpFailureFeedback(browser: Browser, url: string, ar
             'dismissing failure keeps the service heading in place',
           );
           assert.equal(await panel.evaluate((node) => node.scrollWidth > node.clientWidth), false);
-          await page.getByRole('link', { name: '返回插件', exact: true }).click();
+          await page.getByRole('link', { name: '返回 MCP', exact: true }).click();
         }
         assert.deepEqual(errors, []);
         cases.push({ theme, width, errors });

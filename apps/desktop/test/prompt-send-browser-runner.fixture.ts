@@ -878,7 +878,20 @@ async function verifyQueuedGuidance(mode: 'active' | 'finishing') {
 }
 
 try {
-  if (process.argv.includes('--plugin-connections')) {
+  if (process.argv.includes('--token-install-ui')) {
+    const { verifyTokenInstallationForm } = await import('./plugin-connections-browser.fixture');
+    await verifyTokenInstallationForm();
+    console.log(JSON.stringify({ tokenInstallCases: 1, artifact }));
+  } else if (process.argv.includes('--google-connect-ui')) {
+    const { verifyPluginConnections } = await import('./plugin-connections-browser.fixture');
+    await verifyPluginConnections('dark', 1280, 'google-connect');
+    console.log(JSON.stringify({ googleConnectCases: 1, artifact }));
+  } else if (process.argv.includes('--catalogue-icons')) {
+    const { verifyPluginConnections } = await import('./plugin-connections-browser.fixture');
+    await verifyPluginConnections('light', 1280, 'catalogue-icons');
+    await verifyPluginConnections('dark', 1280, 'catalogue-icons');
+    console.log(JSON.stringify({ catalogueIconCases: 2, artifact }));
+  } else if (process.argv.includes('--plugin-connections')) {
     const { verifyPluginConnections, verifyGlobalPluginAccounts } = await import(
       './plugin-connections-browser.fixture'
     );

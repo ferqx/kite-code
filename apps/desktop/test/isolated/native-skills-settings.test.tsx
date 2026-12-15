@@ -1113,3 +1113,92 @@ test.each([
     expect(delivered).toHaveLength(1);
     expect(oldCalls).toBe(1);
   }));
+
+test('confirmed personal skill toggle reconciles quietly without replacing rows or detail', async () => {
+  await fixture(async (host, _root, render, panel) => {
+    let reads = 0;
+    let resolveRead!: (value: NativeSkillsPage) => void;
+    let pendingRead!: NativeSkillsRequest;
+    const revisions: string[] = [];
+    const bridge = {
+      request: async (request: NativeRequest) => {
+        if (request.method === 'settings.skills.setEnabled') {
+          revisions.push(request.revision);
+          return null;
+        }
+        if (request.method === 'settings.skills.open') {
+          reads++;
+          if (reads === 1) return result(request, entries.slice(0, 2));
+          pendingRead = request;
+          return new Promise<NativeSkillsPage>((resolve) => {
+            resolveRead = resolve;
+          });
+        }
+        if (request.method === 'settings.skills.document') throw Error('capability_unavailable');
+        return null;
+      },
+      watch: () => () => undefined,
+    } as NativeBridge;
+    await render(bridge);
+    await openDetail(host, 'Skill 0');
+    const row = host.querySelector('[aria-label="查看 Skill 0 详情"]');
+    const toggle = button(panel, '启用 Skill 0');
+    const detail = panel.firstElementChild;
+    await act(async () => toggle.click());
+    expect(reads).toBe(2);
+    expect(host.querySelector('section')?.getAttribute('aria-busy')).toBeNull();
+    expect(host.querySelector('[aria-label="查看 Skill 0 详情"]')).toBe(row);
+    expect(panel.firstElementChild).toBe(detail);
+    expect(button(panel, '启用 Skill 0')).toBe(toggle);
+    // Keep the old authoritative state until the versioned read completes.
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    await act(async () =>
+      resolveRead(
+        result(pendingRead, [{ ...entries[0]!, enabled: false, state: 'disabled' }, entries[1]!], {
+          revision: 'c'.repeat(64),
+        }),
+      ),
+    );
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    expect(host.querySelector('[aria-label="查看 Skill 0 详情"]')).toBe(row);
+    await act(async () => toggle.click());
+    expect(revisions).toEqual(['b'.repeat(64), 'c'.repeat(64)]);
+    await act(async () =>
+      resolveRead(
+        result(pendingRead, entries.slice(0, 2), {
+          revision: 'd'.repeat(64),
+        }),
+      ),
+    );
+  });
+});
+
+test('quiet enablement reconciliation failure retains rows and blocks stale revision writes', async () => {
+  await fixture(async (host, _root, render, panel) => {
+    let reads = 0;
+    const errors: string[] = [];
+    const bridge = bridgeOf(async (request) => {
+      if (request.method !== 'settings.skills.open') return null;
+      if (++reads === 1) return result(request, entries.slice(0, 1));
+      throw Error('skill_catalogue_changed');
+    });
+    await render(bridge, { onError: (message) => errors.push(message) });
+    await openDetail(host, 'Skill 0');
+    const row = host.querySelector('[aria-label="查看 Skill 0 详情"]');
+    const { notifyNativeSkillMutation } = await import('../../src/native-skill-mutations');
+    await act(async () =>
+      notifyNativeSkillMutation(
+        bridge,
+        {
+          generation: 1,
+          storeId: 'store',
+        },
+        'enablement',
+      ),
+    );
+    expect(host.querySelector('[aria-label="查看 Skill 0 详情"]')).toBe(row);
+    expect(button(panel, '启用 Skill 0').disabled).toBe(true);
+    expect(errors.some((message) => message.includes('目录读取失败'))).toBe(true);
+    expect(button(host, '重试读取技能')).toBeTruthy();
+  });
+});

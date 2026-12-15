@@ -35,6 +35,7 @@ import {
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { build as buildRenderer } from 'vite';
+import { copyPluginBrandNotices } from '../../../packages/plugins/scripts/copy-brand-notices';
 import { copyDesktopFileIconAssets } from '../../../packages/ui/scripts/desktop-file-icon-assets';
 import { type DesktopDevelopment, parseDesktopDevelopment } from '../electron/development';
 import type { MacosElectronResize } from '../electron/macos-electron-resize';
@@ -44,6 +45,10 @@ import { buildMacosAddressPopup } from './build-macos-address-popup';
 import { buildMacosMenuIcons } from './build-macos-menu-icons';
 import { buildOfficePreviews } from './build-office-previews';
 import { buildWindowsAccess } from './build-windows-access';
+import {
+  loadGoogleOAuthForDesktopPackage,
+  verifyPackagedGoogleOAuth,
+} from './google-oauth-package';
 import {
   fingerprintPatchedMacosElectron,
   patchMacosElectronRuntime,
@@ -114,6 +119,10 @@ async function buildNativeApp(
   nodeService = false,
   macosSignCode?: (file: string) => void,
 ) {
+  const googleClient = await loadGoogleOAuthForDesktopPackage(
+    process.env,
+    assets.kind === 'candidate' && !testDiagnostics,
+  );
   if (process.platform === 'win32') privateDirectory(outdir);
   else await mkdir(outdir, { recursive: true });
   const root = resolve(import.meta.dir, '..');
@@ -177,7 +186,10 @@ async function buildNativeApp(
       outdir,
       naming: `${entry}.cjs`,
       define: {
-        ...(entry === 'main' && (await buildMacosMenuIcons())),
+        ...(entry === 'main' && {
+          ...(await buildMacosMenuIcons()),
+          __KITE_GOOGLE_DESKTOP_OAUTH__: JSON.stringify(googleClient),
+        }),
         __KITE_DESKTOP_NATIVE_ASSETS__: JSON.stringify(runtimeAssets),
         __KITE_DESKTOP_IMAGE_DISPLAY__: JSON.stringify(imageDisplayAsset),
         __KITE_DESKTOP_DEVELOPMENT__: JSON.stringify(development),
@@ -189,6 +201,7 @@ async function buildNativeApp(
     });
     if (!result.success) throw new AggregateError(result.logs, 'native_build_failed');
   }
+  await verifyPackagedGoogleOAuth(outdir, process.env);
   // Development loads Root and the fixed modal renderers from its Vite server.
   // Only fixed renderers need production HTML, CSS/fonts and JavaScript here.
   if (process.platform === 'win32') privateDirectory(join(outdir, 'assets'));
@@ -229,7 +242,7 @@ async function buildNativeApp(
         },
       },
     });
-    await copyDesktopFileIconAssets(outdir);
+    await Promise.all([copyDesktopFileIconAssets(outdir), copyPluginBrandNotices(outdir)]);
   }
   await writeFile(
     join(outdir, 'package.json'),

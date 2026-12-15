@@ -1,5 +1,5 @@
 import type { PluginProgress } from './plugin-bridge';
-import './native-plugin-registration-progress.css';
+import '../../../packages/plugins/assets/styles/native-plugin-registration-progress.css';
 
 const phaseLabels = {
   fetch: '正在获取插件文件',

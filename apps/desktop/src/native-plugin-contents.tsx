@@ -1,3 +1,4 @@
+import { appCategoryLabels, type PluginApp, pluginApp, pluginPackage } from '@kite-ai/plugins';
 import {
   Button,
   Dialog,
@@ -29,7 +30,6 @@ import {
 import { CatalogueDetail, StoreIcon } from './native-plugin-storefront';
 import type { NativeSettingsState } from './native-settings-bridge';
 import { SkillMenu, TrySkill } from './native-skill-actions';
-import { type PluginApp, pluginApp, pluginPackage } from './plugin-apps';
 import type {
   NativeInstalledPlugin,
   NativePluginComponentToggle,
@@ -37,7 +37,7 @@ import type {
   NativePluginTool,
   NativePluginToolsPage,
 } from './plugin-bridge';
-import './native-plugin-contents.css';
+import '../../../packages/plugins/assets/styles/native-plugin-contents.css';
 
 type Base = {
   bridge: NativeSettingsRequestPort;
@@ -250,11 +250,15 @@ export function PluginContents({
               <>
                 <div>
                   <dt>类别</dt>
-                  <dd>{app.category}</dd>
+                  <dd>{appCategoryLabels[app.category]}</dd>
                 </div>
                 <div>
                   <dt>授权方式</dt>
-                  <dd>{app.bearer ? '个人访问令牌' : '外部浏览器授权'}</dd>
+                  <dd>
+                    {app.personalToken
+                      ? (app.credentialGuide?.label ?? '个人访问令牌')
+                      : '外部浏览器授权'}
+                  </dd>
                 </div>
               </>
             )}

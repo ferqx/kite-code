@@ -31,6 +31,7 @@
     "@kite-ai/agent": "workspace:*",
     "@kite-ai/ai": "workspace:*",
     "@kite-ai/client": "workspace:*",
+    "@kite-ai/plugins": "workspace:*",
     "@modelcontextprotocol/client": "2.5.0",
     "@modelcontextprotocol/core": "2.5.0",
     "hono": "4.13.12",

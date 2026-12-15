@@ -105,6 +105,7 @@ export async function invoke(
     !request.method.startsWith('trajectory.') &&
     request.method !== 'trace.manage' &&
     !request.method.startsWith('settings.userMcp.') &&
+    !request.method.startsWith('settings.googleWorkspace.') &&
     ![
       // These reads use the exact retained selection and report unavailable
       // permissions while metadata refreshes; they must not wait for that GET.

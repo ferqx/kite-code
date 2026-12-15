@@ -52,6 +52,7 @@ export interface ServiceOptions {
       },
     ): Promise<NonNullable<Awaited<ReturnType<AgentRuntime['getCommand']>>>>;
   };
+  googleWorkspace?: import('../../google-workspace-contract').GoogleWorkspacePort;
   userMcpManagement?: UserMcpManagementPort;
   permissionManagement?: PermissionManagementPort;
   diagnosticSource?: HostStatusSource;

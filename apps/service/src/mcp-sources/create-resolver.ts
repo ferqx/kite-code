@@ -243,6 +243,8 @@ export function createResolver(
               ? {
                   registryCredential: {
                     header: registry.target.header,
+                    tencentDocsAuthorization: registry.target.tencentDocsAuthorization,
+                    yuqueReadOnlyAdapter: registry.target.yuqueReadOnlyAdapter,
                     async withHeaders(consume) {
                       if (!pinnedRegistry)
                         throw new McpAdapterError('mcp_registry_credential_required');

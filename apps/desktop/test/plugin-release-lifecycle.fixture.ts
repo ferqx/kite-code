@@ -3,11 +3,14 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { isMainThread } from 'node:worker_threads';
 import { managedPluginMcpServerId } from '@kite-ai/agent/mcp-entry';
+import * as releases from '@kite-ai/plugins/releases';
 
 // This process and its rollback worker see several releases. The real catalogue,
 // app entry points and other tests never load this replacement.
+const realReleaseExports = { ...releases };
 const github = { endpoint: 'https://api.githubcopilot.com/mcp/', bearer: true };
-mock.module(join(import.meta.dir, '../../service/src/plugin-app-releases.ts'), () => ({
+mock.module(join(import.meta.dir, '../../../packages/plugins/src/releases.ts'), () => ({
+  ...realReleaseExports,
   pluginApps: [
     {
       id: 'github',

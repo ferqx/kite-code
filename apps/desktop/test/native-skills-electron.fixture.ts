@@ -270,7 +270,7 @@ try {
   await panel()
     .getByRole('button', { name: '查看 Refreshed metadata 详情', exact: true })
     .waitFor();
-  await page.getByRole('tab', { name: '插件', exact: true }).click();
+  await page.getByRole('tab', { name: '应用', exact: true }).click();
   assert.equal(await panel().count(), 0);
   await skills();
   await complete(306);

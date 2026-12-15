@@ -5,6 +5,7 @@ export const UNIFIED_WORKSPACES = Object.freeze([
   'packages/ai',
   'packages/agent',
   'packages/client',
+  'packages/plugins',
   'packages/ui',
   'apps/service',
   'apps/cli',

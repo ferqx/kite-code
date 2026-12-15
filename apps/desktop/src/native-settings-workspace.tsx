@@ -13,7 +13,6 @@ import { NativeGeneralSettings } from './native-general-settings';
 import { NativeToast } from './native-message';
 import { NativeModelRoleSettingsPage } from './native-model-role-settings';
 import { NativePluginConnectionDialog } from './native-plugin-connections';
-import { NativePluginDirectory } from './native-plugins-settings';
 import { NativeProviderModelSettings } from './native-provider-model-settings';
 import {
   isNativePluginDialog,
@@ -127,7 +126,6 @@ function SettingsWorkspace({
     JSON.stringify([state.instanceId, generation, storeId, page]),
   );
   const scope = JSON.stringify([state.instanceId, generation, storeId, page]);
-  const [pluginWriting, setPluginWriting] = useState(false);
   const modelWriting = useRef(false);
   const deferredNavigation = useRef<(() => void) | null>(null);
   const onModelWritingChange = useCallback((writing: boolean) => {
@@ -226,7 +224,6 @@ function SettingsWorkspace({
             page={page}
             onPageChange={changePage}
             canReadWebSearch={state.canReadWebSearch}
-            navigationDisabled={pluginWriting}
             onClose={closeSettings}
             onEditorBack={closeEditor}
             setEditorHost={setEditorHost}
@@ -288,17 +285,6 @@ function SettingsWorkspace({
                 providerSubmissions={state.providerSubmissions ?? []}
                 onSaved={onSaved}
                 onModelWritingChange={onModelWritingChange}
-              />
-            ) : page === 'plugins' ? (
-              <NativePluginDirectory
-                key={JSON.stringify([generation, storeId])}
-                bridge={bridge}
-                generation={generation}
-                storeId={storeId}
-                workspaceId={state.workspaceId}
-                pluginMcpSessionId={state.pluginMcpSessionId}
-                submissions={state.userMcpSubmissions ?? []}
-                onWritingChange={setPluginWriting}
               />
             ) : (
               <NativeProviderModelSettings

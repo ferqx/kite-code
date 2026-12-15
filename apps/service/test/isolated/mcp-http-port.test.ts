@@ -696,3 +696,72 @@ test('DNS wait abort prevents any late socket/RPC even when the trusted resolver
     await n.close();
   }
 }, 15000);
+
+test('raw Tencent Docs credentials cannot be forwarded to another service or path', () => {
+  let credentialReads = 0;
+  for (const url of [
+    'https://wrong.example/openapi/mcp',
+    'https://docs.qq.com/openapi/mcp/',
+    'https://docs.qq.com/openapi/mcp?other=1',
+  ]) {
+    expect(() =>
+      openAppCatalogueTransport(
+        {
+          server: {
+            id: 'tencent-docs',
+            url,
+            registryCredential: {
+              header: 'authorization',
+              tencentDocsAuthorization: true,
+              async withHeaders(consume) {
+                credentialReads++;
+                return consume({ authorization: 'fixture-only' });
+              },
+            },
+          },
+          admit: async () => {},
+        },
+        { originalStoreId: 'store', pluginId: 'plugin', installation: 'install' },
+        new AbortController().signal,
+      ),
+    ).toThrow('mcp_http_configuration_invalid');
+  }
+  expect(credentialReads).toBe(0);
+});
+
+test('the Yuque read-only adapter cannot be selected for another site or path', () => {
+  let leaseReads = 0;
+  for (const url of [
+    'https://team.yuque.com/api/v2',
+    'https://www.yuque.com/api/v2/',
+    'https://www.yuque.com/api/v2/user',
+    'https://www.yuque.com/api/v2?other=1',
+  ]) {
+    expect(() =>
+      openAppCatalogueTransport(
+        {
+          server: {
+            id: `mcp-${'a'.repeat(64)}`,
+            url,
+            registryCredential: {
+              header: 'authorization',
+              yuqueReadOnlyAdapter: true,
+              async withHeaders(consume) {
+                leaseReads++;
+                return consume({ authorization: 'Bearer fixture-token' });
+              },
+            },
+          },
+          admit: async () => {},
+        },
+        {
+          originalStoreId: 'store',
+          pluginId: `plugin-${'b'.repeat(64)}`,
+          installation: 'c'.repeat(64),
+        },
+        new AbortController().signal,
+      ),
+    ).toThrow('mcp_http_configuration_invalid');
+  }
+  expect(leaseReads).toBe(0);
+});

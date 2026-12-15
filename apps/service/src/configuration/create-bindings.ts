@@ -73,6 +73,7 @@ import { parseModelPreset } from '../model-options';
 import { modelProtocol, providerConnectionId, providerModelFetch } from '../model-providers';
 import { modelRequestCompression } from '../model-request-compression';
 import type { resolveModelTransport } from '../model-transport';
+import { readDesktopNetworkPolicy } from '../network-policy';
 import { createDefaultPermissionConfiguration } from '../permission-configuration';
 import type { RegistryRuntime } from '../registry-python-runtime';
 import { acquireRemoteSkillDocument } from '../remote-skill-document';
@@ -489,6 +490,19 @@ export function createBindings(
     ...(task.extension ? [task.extension] : []),
   ];
   const sourceOptions = options.mcpSources;
+  const desktopMcpPolicy = options.desktopVisuals
+    ? () => readDesktopNetworkPolicy(userConfiguration.path)
+    : undefined;
+  const mcpNetworkOptions = desktopMcpPolicy
+    ? {
+        ...sourceOptions,
+        http: { ...sourceOptions?.http, networkPolicy: desktopMcpPolicy },
+        oauth: {
+          ...sourceOptions?.oauth,
+          network: { ...sourceOptions?.oauth?.network, networkPolicy: desktopMcpPolicy },
+        },
+      }
+    : sourceOptions;
   const plugins = createAgentPluginStore(
     options.profile.profilePath,
     undefined,
@@ -534,9 +548,9 @@ export function createBindings(
     isRegistryStdioSource: plugins.isRegistryStdioSource,
     pluginConnectionChecks: plugins,
     ...(sourceOptions?.variables ? { variables: sourceOptions.variables.bind(sourceOptions) } : {}),
-    ...(sourceOptions?.http ? { http: sourceOptions.http } : {}),
+    ...(mcpNetworkOptions?.http ? { http: mcpNetworkOptions.http } : {}),
     ...(sourceOptions?.stdio ? { stdio: sourceOptions.stdio } : {}),
-    oauth: { ...sourceOptions?.oauth, serialLocks: () => oauthSerialLocks },
+    oauth: { ...mcpNetworkOptions?.oauth, serialLocks: () => oauthSerialLocks },
     programmaticServerIds: (mcpOptions?.servers ?? []).map((server) => server.id),
     selection: (_scope, workspaceRoot) => {
       const user = userConfiguration.read().value;
@@ -639,6 +653,9 @@ export function createBindings(
       runtime,
       vault: modelVault,
       persistence: options.credentialBackend?.kind ?? 'os',
+      ...(options.desktopVisuals === true
+        ? { networkPolicy: () => readDesktopNetworkPolicy(userConfiguration.path) }
+        : {}),
       explicit: () => explicitConfiguration(explicit),
     });
   const search = createSearchBindings({
@@ -873,6 +890,7 @@ export function createBindings(
   };
   return {
     mcpSources,
+    mcpNetworkOptions,
     options,
     conversationSkillRegistration,
     planningOptions,

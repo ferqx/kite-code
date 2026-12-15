@@ -223,11 +223,15 @@ export interface McpSourceConfigurationOptions {
   >['isRegistryStdioSource'];
   pluginConnectionChecks?: Pick<
     ReturnType<typeof import('../agent-plugin-store').createAgentPluginStore>,
-    'readConnectionCheck' | 'recordConnectionCheck'
+    'readConnectionCheck' | 'recordConnectionCheck' | 'recordAppInstallationConnected'
   >;
   http?: Pick<
     McpHttpPortOptions,
-    'resolveAddresses' | 'allowLoopbackForTests' | 'trustedTestCertificate' | 'limits'
+    | 'resolveAddresses'
+    | 'allowLoopbackForTests'
+    | 'trustedTestCertificate'
+    | 'limits'
+    | 'networkPolicy'
   >;
   /** Trusted packaged manifest assets supplied by the host; never source fallback. */
   stdio?: Pick<

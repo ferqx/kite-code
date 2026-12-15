@@ -274,6 +274,7 @@ export async function streamDesktopModel(port: MessagePort, data: DesktopModelWo
   try {
     const { provider, preset } = binding;
     transport = await resolveModelTransport({
+      networkPolicy: binding.transport.networkPolicy,
       env: binding.transport.environment,
       systemProxy: async () => binding.transport.proxy,
     });

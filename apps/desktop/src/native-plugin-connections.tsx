@@ -1,3 +1,4 @@
+import { pluginApp } from '@kite-ai/plugins';
 import {
   Button,
   Dialog,
@@ -13,8 +14,7 @@ import { useMarketCatalogue } from './native-plugin-catalogue';
 import { NativePluginMcpSettings, type PluginSession } from './native-plugin-mcp-settings';
 import { StoreIcon } from './native-plugin-storefront';
 import type { NativePluginDialogTarget, NativeSettingsState } from './native-settings-bridge';
-import { pluginApp } from './plugin-apps';
-import './native-plugin-connections.css';
+import '../../../packages/plugins/assets/styles/native-plugin-connections.css';
 
 type ConnectionScope = Pick<
   NativeSettingsState,

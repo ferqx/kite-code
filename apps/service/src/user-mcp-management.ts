@@ -77,7 +77,11 @@ export interface UserMcpManagementOptions {
   environment?: McpEnvironmentReader;
   http?: Pick<
     McpHttpPortOptions,
-    'resolveAddresses' | 'allowLoopbackForTests' | 'trustedTestCertificate' | 'limits'
+    | 'resolveAddresses'
+    | 'allowLoopbackForTests'
+    | 'trustedTestCertificate'
+    | 'limits'
+    | 'networkPolicy'
   >;
   stdio?: Pick<
     McpStdioPortOptions,

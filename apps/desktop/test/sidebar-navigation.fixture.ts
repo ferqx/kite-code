@@ -1403,9 +1403,9 @@ export async function verifyPageNavigation(
       }
       assert.deepEqual(await utilityControlSizes(marketplace), scheduledSizes);
       const categories = marketplace.getByRole('tablist', { name: '插件分类' });
-      await expect(categories.getByRole('tab')).toHaveText(['插件', '技能']);
+      await expect(categories.getByRole('tab')).toHaveText(['应用', '技能', 'MCP']);
       const linear = marketplace.locator('[data-marketplace-entry="kite-apps:linear"]');
-      const searchPlugins = marketplace.getByPlaceholder('搜索插件');
+      const searchPlugins = marketplace.getByPlaceholder('搜索应用');
       await searchPlugins.fill('Linear');
       await expect(marketplace.locator('.kite-marketplace-card')).toHaveCount(1);
       await expect(linear.getByRole('button', { name: '安装 Linear' })).toBeVisible();
@@ -1443,7 +1443,7 @@ export async function verifyPageNavigation(
       await toSkills.click();
       await expect(skillDetails).toBeFocused();
       await expect(taskHeader).toHaveCount(0);
-      await categories.getByRole('tab', { name: '插件' }).click();
+      await categories.getByRole('tab', { name: '应用', exact: true }).click();
       await expect(searchPlugins).toHaveValue('Linear');
       for (const width of [800, 1440]) {
         await page.setViewportSize({ width, height: 730 });
@@ -1486,7 +1486,7 @@ export async function verifyPageNavigation(
         for (const [navigation, heading, searchName] of [
           ['定时任务', '定时任务', '搜索定时任务'],
           ['资料空间', '全部资料', '搜索资料'],
-          ['插件', '插件', '搜索插件'],
+          ['插件', '插件', '搜索应用'],
         ]) {
           await page.getByRole('button', { name: navigation, exact: true }).click();
           await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();

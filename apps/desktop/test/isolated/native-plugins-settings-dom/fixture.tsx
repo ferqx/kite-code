@@ -81,7 +81,6 @@ export async function settingsFixture(
     backLink(): PluginBackLink | undefined;
     send: NativeRequest[];
     button(name: string, scope?: ParentNode): HTMLButtonElement;
-    menu(name: string): Promise<void>;
     input(): HTMLInputElement;
     type(value: string): Promise<void>;
     doc: Document;
@@ -89,7 +88,7 @@ export async function settingsFixture(
   }) => Promise<void>,
   middleware?: (input: NativeRequest) => Promise<NativeResult | undefined>,
   seed: NativeInstalledPlugin[] = [],
-  inline = true,
+  _inline = true,
   onTryExample?: (text: string) => void,
   observeProgress = false,
 ) {
@@ -108,7 +107,6 @@ export async function settingsFixture(
     IS_REACT_ACT_ENVIRONMENT: true,
   });
   const { createRoot } = await import('react-dom/client');
-  const { NativeSettingsWorkspace } = await import('../../../src/native-settings-workspace');
   const { NativePluginsPage } = await import('../../../src/native-plugins-page');
   const doc = dom.window.document;
   const root = createRoot(doc.querySelector('#root')!);
@@ -195,23 +193,10 @@ export async function settingsFixture(
   };
   const button = (name: string, scope = doc as ParentNode) =>
     [...scope.querySelectorAll('button')].find(
-      (b) => b.textContent === name || b.getAttribute('aria-label') === name,
+      (b) =>
+        !b.closest('[hidden]') && (b.textContent === name || b.getAttribute('aria-label') === name),
     )!;
-  const menu = async (name: string) => {
-    const trigger = button('添加插件', doc.querySelector('.kite-marketplace-controls')!);
-    await act(async () => {
-      trigger.focus();
-      trigger.dispatchEvent(
-        new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
-      );
-    });
-    await act(async () =>
-      [...doc.querySelectorAll<HTMLElement>('[role="menuitem"]')]
-        .find((item) => item.textContent === name)!
-        .click(),
-    );
-  };
-  const input = () => doc.querySelector<HTMLInputElement>('input[placeholder="组织/仓库"]')!;
+  const input = () => doc.querySelector<HTMLInputElement>('input[id$="-repo"]')!;
   const type = async (value: string) =>
     act(async () => {
       Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!.call(
@@ -241,7 +226,7 @@ export async function settingsFixture(
       close();
     };
     if (!showPlugins) return null;
-    return inline ? (
+    return (
       <NativePluginsPage
         key={JSON.stringify([snapshot.generation, snapshot.storeId])}
         bridge={bridge}
@@ -253,23 +238,12 @@ export async function settingsFixture(
         onReturnToSession={onReturnToSession}
         onTryExample={onTryExample}
       />
-    ) : (
-      <NativeSettingsWorkspace
-        bridge={bridge}
-        state={snapshot}
-        onClose={close}
-        onReturnToSession={onReturnToSession}
-        onThemeChange={() => {}}
-        onEditorChange={() => {}}
-        onSaved={() => {}}
-      />
     );
   }
   try {
     await run({
       send,
       button,
-      menu,
       input,
       type,
       doc,
@@ -341,13 +315,12 @@ export const expectInstallScope = (button: HTMLButtonElement, text: string) => {
   const document = button.ownerDocument;
   const scope = document.getElementById(button.getAttribute('aria-describedby')!);
   expect(scope?.textContent).toBe(text);
-  const footer = button.closest<HTMLElement>('footer.right-sidebar-editor-footer');
-  const body = footer?.previousElementSibling;
-  expect(scope?.closest('footer')).toBe(footer);
-  expect(body?.classList.contains('right-sidebar-editor-body')).toBe(true);
-  expect(body?.querySelector('input')).not.toBeNull();
-  expect(footer?.querySelectorAll('button')).toHaveLength(1);
-  expect(button.form).toBe(footer?.closest('form.right-sidebar-editor') ?? null);
+  const form = button.closest('form');
+  expect(form?.closest('.native-management-dialog[role="dialog"]')).not.toBeNull();
+  expect(scope?.closest('form')).toBe(form);
+  expect(form?.querySelector('input')).toBeNull();
+  expect(button.parentElement?.querySelectorAll('button')).toHaveLength(2);
+  expect(button.form).toBe(form);
 
   expect(
     (scope!.compareDocumentPosition(button) &

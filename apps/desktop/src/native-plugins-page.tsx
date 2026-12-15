@@ -1,17 +1,19 @@
+import type { AppCategoryFilter } from '@kite-ai/plugins';
 import { type RefObject, useLayoutEffect, useRef, useState } from 'react';
 import type { NativeSettingsEditorControl, NativeSettingsRequestPort } from './native-bridge';
 import { NativePluginDirectory } from './native-plugins-settings';
 import type { NativeSettingsPluginSession, NativeSettingsState } from './native-settings-bridge';
 import { NativeSettingsDetailNavigation, NativeSettingsDiscard } from './native-settings-heading';
-import './native-plugin-marketplace.css';
+import '../../../packages/plugins/assets/styles/native-plugin-marketplace.css';
 
-export type PluginCategory = 'marketplace' | 'skills';
+export type PluginCategory = 'marketplace' | 'skills' | 'mcp';
 export type NativeMarketplaceBrowseState = {
   identity: string;
   tab: PluginCategory;
   searches: Partial<Record<PluginCategory, string>>;
   scroll: Record<PluginCategory, number>;
-  installedOnly: boolean;
+  installedOnly?: boolean;
+  appCategory?: AppCategoryFilter;
 };
 export type PluginBackLink = { label: string; disabled: boolean };
 export type PluginPageNavigation = {
@@ -95,7 +97,12 @@ export function NativePluginsPage({
       onDetailChange(
         panelHost.firstElementChild
           ? {
-              label: marketplaceBrowse?.current?.tab === 'skills' ? '返回技能' : '返回插件',
+              label:
+                marketplaceBrowse?.current?.tab === 'skills'
+                  ? '返回技能'
+                  : marketplaceBrowse?.current?.tab === 'mcp'
+                    ? '返回 MCP'
+                    : '返回插件',
               disabled: writing,
             }
           : undefined,
@@ -115,12 +122,19 @@ export function NativePluginsPage({
     const update = () => {
       // A detail hides the catalogue. Keep the last inset until it is laid out again.
       const height = header.offsetHeight;
-      if (height) list.style.scrollPaddingBlockStart = `${height + 4}px`;
+      if (height) {
+        list.style.scrollPaddingBlockStart = `${height + 4}px`;
+        list.style.setProperty('--plugin-controls-height', `${height}px`);
+      }
+      if (list.clientHeight) {
+        list.style.setProperty('--plugin-list-height', `${list.clientHeight}px`);
+      }
     };
     update();
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(update);
     observer.observe(header);
+    observer.observe(list);
     return () => observer.disconnect();
   }, []);
   useLayoutEffect(() => {

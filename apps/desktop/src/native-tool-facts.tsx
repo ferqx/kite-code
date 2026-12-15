@@ -1,11 +1,11 @@
 import type { Execution, Message } from '@kite-ai/client';
+import { pluginApp } from '@kite-ai/plugins';
 import { type Message as DesktopMessage, ToolActivity } from '@kite-ai/ui/desktop';
 import { useState } from 'react';
 import type { NativeBridge, NativeSelection } from './native-bridge';
 import { sameNativeDisplayValue } from './native-display-cache';
 import { nativeMcpToolLoginLive } from './native-mcp-auth-status';
 import { desktopShell } from './native-shell-receipt';
-import { pluginApp } from './plugin-apps';
 import type {
   NativeRunFact,
   NativeToolExecution,

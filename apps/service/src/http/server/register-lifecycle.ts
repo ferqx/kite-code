@@ -14,6 +14,11 @@ import {
   desktopWorktreeSettingsPath,
   desktopWorktreeSettingsSchema,
 } from '../../desktop-worktree-settings';
+import {
+  googleWorkspacePath,
+  googleWorkspaceRequest,
+  googleWorkspaceResponse,
+} from '../../google-workspace-contract';
 import { unavailableHostStatus } from '../../host-status';
 import {
   marketplacePublicationErrors,
@@ -453,6 +458,26 @@ export function registerLifecycle(
             : 'mcp_registry_package_config_outcome_unknown',
           503,
         );
+      }
+    });
+  }
+  if (options.desktopPaired && options.googleWorkspace) {
+    const manageGoogleWorkspace = options.googleWorkspace;
+    app.post(googleWorkspacePath, async (context) => {
+      context.header('cache-control', 'no-store');
+      context.header('x-content-type-options', 'nosniff');
+      if (context.req.header('origin') !== undefined) throw new HttpFailure('invalid_origin', 403);
+      if (Object.keys(context.req.queries()).length) throw new HttpFailure('invalid_request', 400);
+      const input = await readBusinessBody(context.req.raw, googleWorkspaceRequest, 12 * 1024);
+      try {
+        return context.json(
+          googleWorkspaceResponse.parse(await manageGoogleWorkspace(input, context.req.raw.signal)),
+        );
+      } catch (error) {
+        const code = error instanceof AgentError ? error.code : '';
+        if (code === 'store_identity_mismatch' || /^google_workspace_[a-z_]+$/.test(code))
+          throw new HttpFailure(code, 409);
+        throw new HttpFailure('google_workspace_unavailable', 503);
       }
     });
   }

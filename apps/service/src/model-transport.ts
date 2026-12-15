@@ -1,52 +1,23 @@
 import { createHash } from 'node:crypto';
-import { BlockList, isIP } from 'node:net';
 import { AgentError } from '@kite-ai/agent';
 import { WebFetchError } from '@kite-ai/agent/web-fetch';
 import { Agent, type Dispatcher, ProxyAgent } from 'undici';
+import { bypassed, type NetworkPolicy, proxyForNetworkPolicy } from './network-policy';
 import { systemWebProxy } from './web-fetch-proxy';
 
 type Proxy = Awaited<ReturnType<typeof systemWebProxy>>;
 type Environment = Readonly<Record<string, string | undefined>>;
 
-/** Windows/macOS bypass entries also permit host wildcards and <local>. */
-function bypassed(target: URL, entries: string | undefined): boolean {
-  const host = target.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-  const port = target.port || (target.protocol === 'https:' ? '443' : '80');
-  return (entries ?? '').split(/[;,\s]+/).some((raw) => {
-    const entry = raw.toLowerCase();
-    if (!entry) return false;
-    if (entry === '*' || (entry === '<local>' && !/[.:]/.test(host))) return true;
-    if (entry.includes('/')) {
-      const [network, bits, rest] = entry.split('/');
-      const family = isIP(host);
-      if (!network || !bits || rest || (family !== 4 && family !== 6) || isIP(network) !== family)
-        return false;
-      const addressType = family === 4 ? 'ipv4' : 'ipv6';
-      const block = new BlockList();
-      try {
-        block.addSubnet(network, Number(bits), addressType);
-        return block.check(host, addressType);
-      } catch {
-        return false;
-      }
-    }
-    const match = /^(\[[^\]]+\]|[^:]+)(?::(\d+))?$/.exec(entry);
-    if (!match || (match[2] && match[2] !== port)) return false;
-    const name = match[1]!.replace(/^\[|\]$/g, '');
-    if (name.startsWith('.')) return host === name.slice(1) || host.endsWith(name);
-    const pattern = name
-      .split('*')
-      .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-      .join('.*');
-    return new RegExp(`^${pattern}$`).test(host);
-  });
-}
-
 /** A trusted model binding owns its network choice; never mutate process.env. */
 export async function resolveModelTransport(
-  inputs: { env?: Environment; systemProxy?: () => Promise<Proxy>; fetch?: typeof fetch } = {},
+  inputs: {
+    env?: Environment;
+    systemProxy?: () => Promise<Proxy>;
+    fetch?: typeof fetch;
+    networkPolicy?: NetworkPolicy;
+  } = {},
 ) {
-  const env = inputs.env ?? { ...process.env };
+  const env = inputs.networkPolicy ? {} : (inputs.env ?? { ...process.env });
   const environment = Object.fromEntries(
     [
       'http_proxy',
@@ -69,8 +40,8 @@ export async function resolveModelTransport(
     'all_proxy',
     'ALL_PROXY',
   ].some((key) => !!env[key]);
-  let proxy: Proxy = {};
-  if (!explicit)
+  let proxy: Proxy = inputs.networkPolicy ? { ...inputs.networkPolicy.proxy } : {};
+  if (!explicit && !inputs.networkPolicy)
     try {
       proxy = { ...(await (inputs.systemProxy ?? systemWebProxy)()) };
     } catch (error) {
@@ -104,6 +75,7 @@ export async function resolveModelTransport(
   return {
     snapshot,
     workerBinding: {
+      ...(inputs.networkPolicy ? { networkPolicy: inputs.networkPolicy } : {}),
       environment: Object.fromEntries(
         Object.entries(environment).map(([key, value]) => [key, value ?? undefined]),
       ),
@@ -130,13 +102,15 @@ export async function resolveModelTransport(
         const target = new URL(input instanceof Request ? input.url : String(input));
         const https = target.protocol === 'https:';
         if (!transportFetch && !process.versions.bun) {
-          const endpoint = bypassed(target, bypass)
-            ? undefined
-            : explicit
-              ? proxyFromEnv(https)
-              : https
-                ? proxy.https
-                : proxy.http;
+          const endpoint = inputs.networkPolicy
+            ? proxyForNetworkPolicy(inputs.networkPolicy, target)
+            : bypassed(target, bypass)
+              ? undefined
+              : explicit
+                ? proxyFromEnv(https)
+                : https
+                  ? proxy.https
+                  : proxy.http;
           return globalThis.fetch(input, {
             ...init,
             dispatcher: dispatch(endpoint),
@@ -150,11 +124,13 @@ export async function resolveModelTransport(
         }
         // An explicit environment keeps Bun's original proxy/NO_PROXY interpretation.
         if (explicit) return transportFetch(input, init);
-        const endpoint = bypassed(target, bypass)
-          ? undefined
-          : target.protocol === 'https:'
-            ? proxy.https
-            : proxy.http;
+        const endpoint = inputs.networkPolicy
+          ? proxyForNetworkPolicy(inputs.networkPolicy, target)
+          : bypassed(target, bypass)
+            ? undefined
+            : target.protocol === 'https:'
+              ? proxy.https
+              : proxy.http;
         return transportFetch(input, { ...init, proxy: endpoint ?? false } as RequestInit);
       },
       { preconnect: (inputs.fetch ?? globalThis.fetch).preconnect },

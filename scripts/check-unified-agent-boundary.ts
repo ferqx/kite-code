@@ -32,6 +32,7 @@ const workspacePaths: Readonly<Record<string, string>> = {
   ai: 'packages/ai',
   agent: 'packages/agent',
   client: 'packages/client',
+  plugins: 'packages/plugins',
   ui: 'packages/ui',
   service: 'apps/service',
   cli: 'apps/cli',
@@ -153,10 +154,12 @@ export function checkUnifiedAgentBoundary(
   // File/manifest results belong to this invocation; later checks must observe edits and links.
   const localModules = createLocalModuleResolver(normalizedRoot);
   const targets = [
-    ...['trajectory', 'trace-extension-sdk', 'ai', 'agent', 'client', 'ui'].map((owner) => ({
-      owner,
-      directory: `packages/${owner}/src`,
-    })),
+    ...['trajectory', 'trace-extension-sdk', 'ai', 'agent', 'client', 'plugins', 'ui'].map(
+      (owner) => ({
+        owner,
+        directory: `packages/${owner}/src`,
+      }),
+    ),
     { owner: 'cli', directory: 'apps/cli/src' },
     { owner: 'desktop', directory: 'apps/desktop/src' },
     { owner: 'web', directory: 'apps/web/src' },
@@ -369,7 +372,9 @@ export function checkUnifiedAgentBoundary(
                           /packages\/(?:agent|client|ui)\//.test(targetPath) ||
                           /(?:^|\/)session(?:\/|$)/.test(targetPath)
                         : (/^@kite-ai\//.test(ref.specifier) &&
-                            !/^@kite-ai\/(?:trajectory|client|ui)(?:\/|$)/.test(ref.specifier)) ||
+                            !/^@kite-ai\/(?:trajectory|client|plugins|ui)(?:\/|$)/.test(
+                              ref.specifier,
+                            )) ||
                           serverDependency.test(ref.specifier) ||
                           (nativeDependency.test(ref.specifier) &&
                             !(
@@ -403,7 +408,9 @@ export function checkUnifiedAgentBoundary(
     else if (path.startsWith('packages/trajectory/')) closure(file, 'trajectory');
     else if (path === 'packages/trace-extension-sdk/src/index.ts') closure(file, 'trace-sdk');
     else if (path.startsWith('packages/ai/')) closure(file, 'ai');
-    else if (/^(?:packages\/(?:client|ui)\/src\/|apps\/(?:cli|desktop|web)\/src\/)/.test(path))
+    else if (
+      /^(?:packages\/(?:client|plugins|ui)\/src\/|apps\/(?:cli|desktop|web)\/src\/)/.test(path)
+    )
       closure(file, 'portable');
     else closure(file, 'host');
   }

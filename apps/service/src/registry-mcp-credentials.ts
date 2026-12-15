@@ -7,6 +7,7 @@ import {
   isMcpRegistryCredentialSecrets,
   type McpRegistryCredential,
 } from '@kite-ai/agent/mcp-entry';
+import { tencentDocsMcpEndpoint, yuqueApiEndpoint } from '@kite-ai/plugins/releases';
 import { z } from 'zod';
 
 const opaqueId = z
@@ -51,6 +52,8 @@ export type RegistryMcpCredentialPort = (
 export interface RegistryMcpCredentialTarget {
   endpoint: string;
   header: McpRegistryCredential;
+  tencentDocsAuthorization?: true;
+  yuqueReadOnlyAdapter?: true;
   installInstance: string;
   revision: string;
 }
@@ -106,11 +109,11 @@ function matchesCredential(header: McpRegistryCredential, material: CredentialVa
 }
 
 function wireHeaders(
-  header: McpRegistryCredential,
+  { header, tencentDocsAuthorization }: RegistryMcpCredentialTarget,
   material: SavedMaterial,
 ): Record<string, string> {
   const format = (name: string, value: string) =>
-    name === 'authorization' ? `Bearer ${value}` : value;
+    name === 'authorization' && !tencentDocsAuthorization ? `Bearer ${value}` : value;
   if ('secrets' in material)
     return Object.fromEntries(
       Object.entries(material.secrets).map(([name, value]) => [name, format(name, value)]),
@@ -121,6 +124,16 @@ function wireHeaders(
 
 function validEndpoint(target: RegistryMcpCredentialTarget) {
   if (!isMcpRegistryCredential(target.header)) return false;
+  if (
+    target.tencentDocsAuthorization &&
+    (target.header !== 'authorization' || target.endpoint !== tencentDocsMcpEndpoint)
+  )
+    return false;
+  if (
+    target.yuqueReadOnlyAdapter &&
+    (target.header !== 'authorization' || target.endpoint !== yuqueApiEndpoint)
+  )
+    return false;
   try {
     const url = new URL(target.endpoint);
     return (
@@ -158,6 +171,8 @@ export function createRegistryMcpCredentials(profileId: string, vault: RegistryM
             target.installInstance,
             target.endpoint,
             target.header,
+            ...(target.tencentDocsAuthorization ? ['tencent-docs-raw-authorization'] : []),
+            ...(target.yuqueReadOnlyAdapter ? ['yuque-read-only-adapter'] : []),
           ]),
         )
         .digest('hex'),
@@ -293,7 +308,7 @@ export function createRegistryMcpCredentials(profileId: string, vault: RegistryM
             assertCurrent();
             if (material?.revision !== pinned.revision || 'cleared' in material)
               throw new McpAdapterError('mcp_registry_credential_changed');
-            return consume(wireHeaders(target.header, material));
+            return consume(wireHeaders(target, material));
           });
         },
       };

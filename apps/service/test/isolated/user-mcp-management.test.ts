@@ -51,7 +51,7 @@ async function until<T>(read: () => Promise<T | null>): Promise<T> {
   }
 }
 async function fixture(
-  auth: 'none' | 'oauth' | 'credential' = 'none',
+  auth: 'none' | 'oauth' | 'static-oauth' | 'credential' = 'none',
   actualRuntimeMcp = false,
   environment: Record<string, string> = {},
 ) {
@@ -64,6 +64,8 @@ async function fixture(
   const identity = { expectedStoreId, subjectId: 'owner' };
   const vault = createCredentialVault({ backend: createTemporaryCredentialBackend() });
   const credential = await vault.put('synthetic-manual-bearer');
+  const staticSecret =
+    auth === 'static-oauth' ? await vault.put('synthetic-static-client-secret') : undefined;
   let hold: { entered: boolean; wait: Promise<void>; release(): void } | undefined;
   let descriptors = Array.from({ length: 35 }, (_, i) => ({
     name: `tool-${i}`,
@@ -106,7 +108,7 @@ async function fixture(
           revocation_endpoint: `${base}/revoke`,
           response_types_supported: ['code'],
           grant_types_supported: ['authorization_code', 'refresh_token'],
-          token_endpoint_auth_methods_supported: ['none'],
+          token_endpoint_auth_methods_supported: [staticSecret ? 'client_secret_post' : 'none'],
           code_challenge_methods_supported: ['S256'],
         });
       }
@@ -120,6 +122,10 @@ async function fixture(
       if (url.pathname === '/token') {
         oauthWire.push('token');
         const body = new URLSearchParams(await request.text());
+        if (staticSecret) {
+          expect(body.get('client_id')).toBe('synthetic-static-client');
+          expect(body.get('client_secret')).toBe('synthetic-static-client-secret');
+        }
         if (body.get('grant_type') === 'authorization_code')
           expect(createHash('sha256').update(body.get('code_verifier')!).digest('base64url')).toBe(
             challenge!,
@@ -177,8 +183,16 @@ async function fixture(
           url: new URL('/mcp', peer.url).href,
           ...(auth === 'none'
             ? { auth: { type: 'none' } }
-            : auth === 'oauth'
-              ? { auth: { type: 'oauth', scopes: ['tools'] } }
+            : auth === 'oauth' || staticSecret
+              ? {
+                  auth: {
+                    type: 'oauth',
+                    scopes: ['tools'],
+                    ...(staticSecret
+                      ? { clientId: 'synthetic-static-client', clientSecretRef: staticSecret.id }
+                      : {}),
+                  },
+                }
               : { auth: { type: 'credential', profile: 'manual', credentialRef: credential.id } }),
         },
       },
@@ -259,6 +273,11 @@ async function fixture(
         async openBrowser(url, signal) {
           browserCalls++;
           challenge = url.searchParams.get('code_challenge')!;
+          if (staticSecret) {
+            expect(url.searchParams.get('client_id')).toBe('synthetic-static-client');
+            expect(url.searchParams.get('scope')).toBe('tools');
+            expect(url.searchParams.get('client_secret')).toBeNull();
+          }
           if (holdBrowser) {
             await new Promise<void>((_resolve, reject) => {
               const cancel = () => reject(Error('cancelled'));
@@ -884,6 +903,28 @@ test('global bind publishes an original HostMutation grant shared by real user s
     ).not.toContain(f.credential.id);
     expect(JSON.stringify(await f.manager().read(f.identity))).not.toContain(
       'synthetic-manual-bearer',
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test('a static OAuth client uses the vault and never attempts dynamic registration', async () => {
+  const f = await fixture('static-oauth');
+  try {
+    const initial = await f.manager().read(f.identity);
+    const serverId = initial.sources[0]!.id;
+    expect(initial.sources[0]!.authentication.loginAllowed).toBe(true);
+    expect(f.oauthWire).toEqual([]);
+    const login = await f.mutate('static-login', { kind: 'login', serverId });
+    expect(login.state).toBe('applied');
+    expect(login.receipt.code).toBeNull();
+    expect(f.oauthWire).not.toContain('register');
+    expect(f.oauthWire).toContain('token');
+    expect((await f.mutate('static-connect', { kind: 'connect', serverId })).state).toBe('applied');
+    expect(f.wire[0]!.authorization).toBe('Bearer synthetic-oauth-access');
+    expect(JSON.stringify([login, await f.manager().read(f.identity)])).not.toContain(
+      'synthetic-static-client-secret',
     );
   } finally {
     await f.close();

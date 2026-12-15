@@ -338,6 +338,7 @@ export async function assembleProcessService(
     readyPluginMcp,
     skillCatalogue,
     userMcpManagement,
+    googleWorkspace,
     registryMcpCredential,
     registryPackageConfiguration,
     registryPython,
@@ -483,6 +484,7 @@ export async function assembleProcessService(
           createDesktopStartupWorktreeWorker({ ...input, options: qualifiedShell }),
       });
     }
+    const userMcpOwner = userMcpManagement?.(runtime);
     const marketplaceStore = desktopPair ? createAgentPluginStore(selected.profilePath) : undefined;
     const service = await measureServiceStartup('http', () =>
       startService({
@@ -513,7 +515,11 @@ export async function assembleProcessService(
         readyPluginMcp,
         skillCatalogue,
         ...(desktopPair ? { userSkillEnablement: skillCatalogue?.setUserEnabled } : {}),
-        userMcpManagement: userMcpManagement?.(runtime),
+        userMcpManagement: userMcpOwner,
+        googleWorkspace:
+          desktopPair && runtime && userMcpOwner
+            ? googleWorkspace?.(runtime, userMcpOwner)
+            : undefined,
         ...(desktopPair
           ? {
               registryMcpCredential,

@@ -39,6 +39,7 @@ export function NativeAppControls({
   cancelling,
   onRefresh,
   onReturnToSession,
+  credentialGuide,
   credentialFields,
   credentialId,
   credentialError,
@@ -65,6 +66,7 @@ export function NativeAppControls({
   cancelling: boolean;
   onRefresh(): void;
   onReturnToSession(): void;
+  credentialGuide?: { label: string; url: string };
   credentialFields: ReactNode;
   credentialId: string;
   credentialError?: string;
@@ -170,7 +172,22 @@ export function NativeAppControls({
             >
               {credentialFields}
               <p id={`${credentialId}-hint`}>
-                只填写令牌本身。令牌保存在系统凭据库，仅用于上方服务。
+                {credentialGuide
+                  ? `只填写 ${credentialGuide.label} 本身。凭据保存在系统凭据库，仅用于上方服务。`
+                  : '只填写令牌本身。令牌保存在系统凭据库，仅用于上方服务。'}
+                {credentialGuide && (
+                  <>
+                    {' '}
+                    <a
+                      className="underline"
+                      href={credentialGuide.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      查看获取方式
+                    </a>
+                  </>
+                )}
               </p>
               <div className="plugin-settings-mcp-actions">
                 <Button type="submit" className="primary" disabled={!credentialWritable} size="sm">
@@ -215,7 +232,7 @@ export function NativeAppControls({
             <>
               <p>
                 {confirm === 'token'
-                  ? '清除后，所有工作区都需要重新填写令牌。GitHub 上的令牌仍然有效。'
+                  ? `清除后，所有工作区都需要重新填写凭据。此操作不会在 ${name} 撤销凭据。`
                   : `解除 ${name} 授权后，所有工作区都需要重新登录。如果服务商不支持远程撤销，Kite 只会清除本机授权。`}
               </p>
               <div className="plugin-settings-mcp-actions">

@@ -1,10 +1,11 @@
 // Isolated renderer with the real installation store. Authentication and provider replies are local fixtures.
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import { appConnectionGuides, apps as bundledApps } from '@kite-ai/plugins';
+import type { NativeGoogleWorkspaceRequest } from '../src/google-workspace-bridge';
 import { pluginConnectionsFixture } from './plugin-connections.fixture';
 import { artifact, browser, server } from './prompt-browser-session.fixture';
 import type {} from './prompt-send-browser.fixture';
-import { openSettingsCategory } from './settings-geometry.fixture';
 
 // Run with an empty directory first, then reopen the same installation with a
 // selected project whose MCP directory is unavailable.
@@ -25,16 +26,16 @@ export async function verifyGlobalPluginAccounts() {
   const close = () => page.getByRole('link', { name: '返回插件', exact: true }).click();
   const openSwitches = async () => {
     await button('打开设置').click();
-    await openSettingsCategory(page, '插件');
-    const settings = page.locator('.native-settings-layout .plugin-settings');
-    await settings.getByRole('switch', { name: '启用插件 Linear' }).waitFor();
     assert.equal(
-      await settings
-        .locator('.settings-list-row-trigger,[aria-haspopup],.native-settings-detail')
+      await page
+        .locator('.native-settings-rail')
+        .getByRole('button', { name: '应用', exact: true })
         .count(),
       0,
     );
-    assert.deepEqual(await settings.getByRole('button').allTextContents(), []);
+    await button('关闭设置').click();
+    await button('已安装').click();
+    await page.getByRole('switch', { name: '启用应用 Linear' }).waitFor();
   };
   const errors: string[] = [];
   const calls: string[] = [];
@@ -62,7 +63,7 @@ export async function verifyGlobalPluginAccounts() {
     await button('查看 Linear 详情').click();
     assert.equal(await page.getByRole('dialog').count(), 0);
     await detail.getByText(/授权适用于所有工作区/).waitFor();
-    await button('安装插件').click();
+    await button('连接').click();
     await detail.getByText('请在系统默认浏览器中完成 Linear 授权。').waitFor();
     assert.deepEqual(f.operations, ['login']);
     await page.screenshot({ path: path.join(artifact, 'plugins-global-browser.png') });
@@ -116,30 +117,28 @@ export async function verifyGlobalPluginAccounts() {
     await page.locator('.plugin-tool-reader').waitFor({ state: 'detached' });
     await close();
     const appCard = (slug: string) => page.locator(`[data-marketplace-entry="kite-apps:${slug}"]`);
-    await appCard('linear').getByText('已授权', { exact: true }).waitFor();
+    await appCard('linear').getByText('已安装', { exact: true }).waitFor();
     await button('试用 Linear').waitFor();
     assert.equal(await button('连接 Linear').count(), 0);
     await page.screenshot({ path: path.join(artifact, 'plugins-global-cards.png') });
     assert.equal(f.accountReads.length, 2);
-    await button('安装 GitHub').click();
+    await button('连接 GitHub').click();
     await detail.getByLabel('个人访问令牌').fill('fixture-token');
-    await button('保存令牌').click();
+    await button('连接').click();
     await detail.getByText('已保存令牌', { exact: true }).waitFor();
     assert.equal((await detail.innerText()).includes('fixture-token'), false);
     await detail.locator('.plugin-tools-heading').getByText('8', { exact: true }).waitFor();
     await close();
-    await appCard('github').getByText('已保存令牌', { exact: true }).waitFor();
-    await button('已安装').click();
-    assert.equal(await page.locator('.kite-marketplace-card').count(), 2);
+    await appCard('github').getByText('已安装', { exact: true }).waitFor();
+    assert.equal(await button('已安装').getAttribute('aria-pressed'), 'false');
     assert.equal(await page.getByRole('dialog').count(), 0);
-    await button('已安装').click();
     await openSwitches();
-    const settings = page.locator('.native-settings-layout .plugin-settings-installed');
+    const settings = page.locator('.kite-plugin-page .plugin-settings-installed');
     await settings.getByText('已授权', { exact: true }).waitFor();
     await settings.getByText('已保存令牌', { exact: true }).waitFor();
     await page.screenshot({ path: path.join(artifact, 'plugins-global-settings.png') });
     assert.equal(f.accountReads.length, 3);
-    await button('关闭设置').click();
+    await button('已安装').click();
     await button('查看 Linear 详情').click();
     await detail.getByText('已授权 Linear', { exact: true }).waitFor();
     await detail.locator('.plugin-tools-heading').getByText('8', { exact: true }).waitFor();
@@ -227,8 +226,8 @@ export async function verifyGlobalPluginAccounts() {
       .waitFor();
     assert.equal(await detail.getByText('示例', { exact: true }).count(), 0);
     await close();
-    await appCard('linear').getByText('待连接', { exact: true }).waitFor();
-    await appCard('github').getByText('已保存令牌', { exact: true }).waitFor();
+    await appCard('linear').getByText('已安装', { exact: true }).waitFor();
+    await appCard('github').getByText('已安装', { exact: true }).waitFor();
     await button('查看 GitHub 详情').click();
     await detail.getByText('已保存令牌', { exact: true }).waitFor();
     await clearToken(page);
@@ -237,15 +236,16 @@ export async function verifyGlobalPluginAccounts() {
     assert.equal(f.loggedIn.size, 0);
     assert.deepEqual(f.operations, [...attempts, 'login', 'login', 'revoke']);
     await close();
-    await appCard('github').getByText('待连接', { exact: true }).waitFor();
+    await appCard('github').getByText('已安装', { exact: true }).waitFor();
     f.state.loginComplete = false;
-    await button('连接 Linear').click();
+    await button('管理 Linear').click();
+    await button('在外部浏览器授权').click();
     await detail.getByText('请在系统默认浏览器中完成 Linear 授权。').waitFor();
     await close();
-    await appCard('linear').getByText('授权处理中', { exact: true }).waitFor();
+    await appCard('linear').getByText('已安装', { exact: true }).waitFor();
     const reads = f.accountReads.length;
     f.completeBrowserLogin();
-    await appCard('linear').getByText('已授权', { exact: true }).waitFor();
+    await appCard('linear').getByText('已安装', { exact: true }).waitFor();
     assert.equal(f.accountReads.length, reads);
     f.state.credentialRevision++;
     f.state.rejectCatalogue = true;
@@ -256,48 +256,45 @@ export async function verifyGlobalPluginAccounts() {
     await appCard('linear').getByText('需重新授权', { exact: true }).waitFor();
     assert.equal(f.accountReads.length, reads + 1);
     assert.deepEqual(f.operations, [...attempts, 'login', 'login', 'revoke', 'login']);
-    // An account can settle while only the installed settings list is open.
+    // An account can settle while the installed view is active.
     f.state.rejectCatalogue = false;
     await button('查看 Linear 详情').click();
     await button('在外部浏览器重新授权').click();
     await page.getByText('请在系统默认浏览器中完成 Linear 授权。').waitFor();
     await page.keyboard.press('Escape');
-    await appCard('linear').getByText('授权处理中', { exact: true }).waitFor();
+    await appCard('linear').getByText('已安装', { exact: true }).waitFor();
     await openSwitches();
     await settings.getByText('授权处理中', { exact: true }).waitFor();
     f.completeBrowserLogin();
     await settings.getByText('已授权', { exact: true }).waitFor();
-    await page.keyboard.press('Escape');
-    await appCard('linear').getByText('已授权', { exact: true }).waitFor();
+    await button('已安装').click();
+    await appCard('linear').getByText('已安装', { exact: true }).waitFor();
     assert.equal(f.accountReads.length, reads + 1);
     assert.deepEqual(f.operations, [...attempts, 'login', 'login', 'revoke', 'login', 'login']);
     assert.deepEqual(errors, []);
-    // Toggling from the switches-only surface updates both kinds of directory entries.
+    // Toggling inside the installed view updates the discovery cards as well.
     for (const [enabled, status] of [
       [false, '已停用'],
       [true, '已授权'],
     ] as const) {
       await openSwitches();
-      const enable = settings.getByRole('switch', { name: '启用插件 Linear', exact: true });
+      const enable = settings.getByRole('switch', { name: '启用应用 Linear', exact: true });
       assert.equal(await enable.isChecked(), !enabled);
       await enable.click();
       await settings.getByText(status, { exact: true }).first().waitFor();
       assert.equal(await enable.isChecked(), enabled);
-      await button('关闭设置').click();
+      await button('已安装').click();
       await appCard('linear').getByText(status, { exact: true }).waitFor();
     }
     await page.getByRole('tab', { name: '技能', exact: true }).click();
     const skill = page.getByRole('button', { name: '查看 整理会议纪要 详情', exact: true });
     await skill.waitFor();
     for (const enabled of [false, true]) {
-      await openSwitches();
-      const pane = page.locator('.native-settings-layout .plugin-settings');
-      await pane.getByRole('tab', { name: '技能', exact: true }).click();
-      assert.equal(await pane.getByRole('button').count(), 0);
-      const toggle = pane.getByRole('switch', { name: '启用 整理会议纪要', exact: true });
+      const toggle = page.getByRole('switch', { name: '启用 整理会议纪要', exact: true });
       await toggle.click();
-      await pane.locator(`[role=switch][aria-checked="${enabled}"]`).waitFor();
-      await button('关闭设置').click();
+      await page
+        .locator(`[role=switch][aria-label="启用 整理会议纪要"][aria-checked="${enabled}"]`)
+        .waitFor();
       await skill.getByText(enabled ? '个人技能' : '个人技能 · 已禁用', { exact: true }).waitFor();
     }
     assert.deepEqual(errors, []);
@@ -318,7 +315,11 @@ export async function verifyGlobalPluginAccounts() {
   }
 }
 
-export async function verifyPluginConnections(theme: 'light' | 'dark', width: number) {
+export async function verifyPluginConnections(
+  theme: 'light' | 'dark',
+  width: number,
+  focus?: 'catalogue-icons' | 'google-connect',
+) {
   const {
     respond,
     state,
@@ -371,10 +372,35 @@ export async function verifyPluginConnections(theme: 'light' | 'dark', width: nu
   const close = () => page.getByRole('link', { name: '返回插件', exact: true }).click();
   const readGrant = Promise.withResolvers<void>();
   let holdGrant = false;
+  let googleConfigured = focus === 'google-connect';
+  const googleConnected = new Set<string>();
   try {
     await page.exposeFunction(
       'pluginBrowserRequest',
-      async (request: Parameters<typeof respond>[0]) => {
+      async (request: Parameters<typeof respond>[0] | NativeGoogleWorkspaceRequest) => {
+        if (
+          request.method === 'settings.googleWorkspace.read' ||
+          request.method === 'settings.googleWorkspace.import' ||
+          request.method === 'settings.googleWorkspace.connect' ||
+          request.method === 'settings.googleWorkspace.disconnect'
+        ) {
+          if (request.method === 'settings.googleWorkspace.import') googleConfigured = true;
+          if (request.method === 'settings.googleWorkspace.connect')
+            googleConnected.add(request.service);
+          if (request.method === 'settings.googleWorkspace.disconnect')
+            googleConnected.delete(request.service);
+          return {
+            kind: 'settings.googleWorkspace',
+            configured: googleConfigured,
+            clientMode: focus === 'google-connect' ? 'kite' : 'personal',
+            ...(focus !== 'google-connect' && { canImportClient: true }),
+            services: ['drive', 'calendar', 'docs', 'sheets', 'gmail'].map((service) => ({
+              service,
+              state: googleConnected.has(service) ? 'connected' : 'not_connected',
+              ...(googleConnected.has(service) ? { toolCount: 2 } : {}),
+            })),
+          };
+        }
         if (request.method === 'settings.plugins.publicTools')
           errors.push('Unexpected anonymous request');
         if (
@@ -393,14 +419,232 @@ export async function verifyPluginConnections(theme: 'light' | 'dark', width: nu
     await byName('Session A').click();
     await input.fill('待整理的需求');
     await byName('插件').click();
-    await byName('安装 Linear').waitFor();
-    assert.equal(await page.locator('.kite-marketplace-card').count(), 4);
+    await byName('连接 Linear').waitFor();
+    assert.equal(
+      await page.locator('.kite-marketplace-card').count(),
+      bundledApps.filter(({ retired }) => !retired).length +
+        appConnectionGuides.filter((entry) => entry.googleServices?.length).length,
+    );
+    const identity = (id: string) =>
+      page.locator(`[data-marketplace-entry="kite-apps:${id}"] .kite-plugin-identity`);
+    for (const id of [
+      'zhihu',
+      'tencent-docs',
+      'feishu',
+      'buffer',
+      'zhipu-search',
+      'maxcompute-cn',
+    ]) {
+      assert.equal(await identity(id).getAttribute('data-brand'), id);
+      const icon = identity(id).locator('.kite-plugin-brand-icon');
+      await icon.waitFor();
+      assert.ok(await icon.evaluate((element) => element.getBoundingClientRect().width >= 16));
+      assert.equal(await identity(id).textContent(), '');
+      assert.notEqual(
+        await icon.evaluate((element) => getComputedStyle(element).backgroundImage),
+        'none',
+      );
+    }
+    const panda = identity('pandadoc').locator('.kite-plugin-brand-icon');
+    await panda.waitFor();
+    assert.notEqual(
+      await panda.evaluate((element) => getComputedStyle(element).backgroundImage),
+      'none',
+    );
+    assert.equal(
+      await identity('firecrawl').evaluate((element) => getComputedStyle(element).backgroundColor),
+      'rgb(38, 38, 38)',
+    );
+    for (const name of ['Hugging Face', 'Pixso', '墨刀']) await byName(`连接 ${name}`).waitFor();
+    for (const id of ['pixso', 'modao']) {
+      const mark = identity(id).locator('.kite-plugin-brand-icon');
+      await mark.waitFor();
+      assert.notEqual(
+        await mark.evaluate((element) => getComputedStyle(element).backgroundImage),
+        'none',
+      );
+    }
+    for (const name of [
+      '腾讯云开发',
+      'Intercom（美国站）',
+      'Intercom（欧洲站）',
+      '阿里云百炼联网搜索',
+      '智谱 ZRead',
+      '观测云 OWL（杭州）',
+      '稿定设计',
+    ]) {
+      assert.equal(await byName(`连接 ${name}`).count(), 0);
+    }
+    assert.equal(await page.getByText('需手动接入', { exact: true }).count(), 0);
+    await screenshot('catalogue-icons');
+    if (focus === 'catalogue-icons') return;
+    if (focus === 'google-connect') {
+      await byName('连接 Google Drive').click();
+      const google = detail.getByRole('region', { name: 'Google Drive 连接' });
+      await google.getByRole('button', { name: '连接 Google Drive' }).waitFor();
+      assert.equal(await google.getByRole('listitem').count(), 3);
+      assert.equal(await google.getByRole('button', { name: '导入客户端配置' }).count(), 0);
+      assert.equal(await google.getByRole('button', { name: '检查状态' }).count(), 0);
+      assert.ok(!(await google.innerText()).includes('OAuth JSON'));
+      await google.getByRole('button', { name: '连接 Google Docs' }).click();
+      await google.getByRole('button', { name: '断开 Google Docs' }).waitFor();
+      assert.equal(await google.getByRole('button', { name: '连接 Google Drive' }).count(), 1);
+      assert.equal(await google.getByRole('button', { name: '连接 Google Sheets' }).count(), 1);
+      assert.deepEqual(errors, []);
+      await screenshot('google-connect');
+      return;
+    }
+    for (const [slug, name] of [
+      ['linear', 'Linear'],
+      ['gitee', 'Gitee'],
+    ]) {
+      const card = page.locator(`[data-marketplace-entry="kite-apps:${slug}"]`);
+      await card.getByRole('button', { name: `连接 ${name}`, exact: true }).waitFor();
+      assert.doesNotMatch(await card.innerText(), /浏览器授权|需令牌|待连接/);
+    }
+    await page.getByPlaceholder('搜索应用').fill('GLM Coding Plan API Key');
+    await byName('连接 智谱联网搜索').waitFor();
+    assert.equal(await byName('连接 智谱 ZRead').count(), 0);
+    assert.equal(await page.locator('.kite-marketplace-card').count(), 1);
+    await page.getByPlaceholder('搜索应用').fill('');
+    const brandedGitLab = page.locator(
+      '[data-marketplace-entry="kite-apps:gitlab"] [data-brand="gitlab"] .kite-plugin-brand-icon',
+    );
+    assert.notEqual(
+      await brandedGitLab.evaluate((icon) => getComputedStyle(icon).maskImage),
+      'none',
+    );
+    const figmaCard = page.locator('[data-marketplace-entry="guide:figma"] [data-brand="figma"]');
+    assert.equal(await figmaCard.count(), 0);
+    const category = page.getByRole('navigation', { name: '应用分类' });
+    const all = category.getByRole('button', { name: '全部分类', exact: true });
+    assert.equal(
+      await category.getByRole('button', { name: '地图与出行', exact: true }).count(),
+      0,
+    );
+    const creator = category.getByRole('button', { name: '设计与内容创作', exact: true });
+    const rail = await category.boundingBox();
+    const grid = await page.locator('.kite-marketplace-grid').boundingBox();
+    assert.ok(rail && grid);
+    if (width === 640) assert.ok(rail.y + rail.height <= grid.y);
+    else assert.ok(rail.x + rail.width <= grid.x && rail.y < grid.y + grid.height);
+    const viewport = page.locator('#plugin-directory');
+    await viewport.hover({ position: { x: 310, y: 440 } });
+    await page.mouse.wheel(0, 660);
+    await page.waitForFunction(() => {
+      const scroll = document.querySelector('#plugin-directory');
+      const header = document.querySelector('.kite-marketplace-controls')?.getBoundingClientRect();
+      const navigation = document.querySelector('.plugin-app-categories')?.getBoundingClientRect();
+      return (
+        !!scroll &&
+        scroll.scrollTop >= 500 &&
+        !!header &&
+        !!navigation &&
+        navigation.top >= header.bottom - 1 &&
+        navigation.top <= header.bottom + 25
+      );
+    });
+    await screenshot('category-pinned');
+    assert.equal(await all.getAttribute('aria-pressed'), 'true');
+    assert.notEqual(
+      await all.evaluate((button) => getComputedStyle(button).backgroundColor),
+      await creator.evaluate((button) => getComputedStyle(button).backgroundColor),
+    );
+    assert.ok((await creator.locator('svg[aria-hidden="true"]').count()) >= 1);
+    await creator.focus();
+    await creator.press('Enter');
+    assert.equal(await creator.getAttribute('aria-pressed'), 'true');
+    assert.equal(await all.getAttribute('aria-pressed'), 'false');
+    await byName('连接 Buffer').waitFor();
+    assert.equal(await byName('查看 Canva 接入指南').count(), 0);
+    await byName('已安装').click();
+    await page.getByText('这个分类还没有安装应用。').waitFor();
+    await byName('已安装').click();
+    await byName('连接 Buffer').waitFor();
+    await all.click();
+    await page.getByPlaceholder('搜索应用').fill('国内');
+    assert.equal(await byName('查看 阿里云云效 详情').count(), 0);
+    assert.equal(await byName('查看 MiniMax Coding Plan 接入指南').count(), 0);
+    await byName('连接 腾讯文档').waitFor();
+    assert.equal(await byName('查看 GitLab.com 详情').count(), 0);
+    await page.getByPlaceholder('搜索应用').fill('');
     await screenshot('home');
+    for (const name of ['Google Workspace', 'Google Docs', 'Google Sheets'])
+      assert.equal(await byName(`连接 ${name}`).count(), 0);
+    for (const name of ['Google Drive', 'Google Calendar', 'Gmail'])
+      await byName(`连接 ${name}`).waitFor();
+    await byName('连接 Google Drive').click();
+    const googlePanel = detail.getByRole('region', { name: 'Google Drive 连接' });
+    await googlePanel.getByRole('button', { name: '导入客户端配置' }).waitFor();
+    assert.equal(await googlePanel.getByRole('listitem').count(), 0);
+    assert.equal(await googlePanel.getByRole('button', { name: '检查状态' }).count(), 0);
+    await googlePanel.getByRole('button', { name: '导入客户端配置' }).click();
+    await googlePanel.getByText('各项服务单独授权，可分别断开。').waitFor();
+    assert.equal(await googlePanel.getByRole('listitem').count(), 3);
+    const googleRow = googlePanel.getByRole('listitem').first();
+    assert.equal(await googleRow.evaluate((row) => getComputedStyle(row).display), 'flex');
+    assert.equal(
+      await googlePanel.getByRole('list').evaluate((list) => getComputedStyle(list).listStyleType),
+      'none',
+    );
+    assert.equal(await googlePanel.getByText('未连接', { exact: true }).count(), 3);
+    await googlePanel.getByRole('button', { name: '连接 Google Docs' }).click();
+    await googlePanel.getByRole('button', { name: '断开 Google Docs' }).waitFor();
+    await googlePanel.getByRole('button', { name: '连接 Google Sheets' }).click();
+    await googlePanel.getByRole('button', { name: '断开 Google Sheets' }).waitFor();
+    await googlePanel.getByRole('button', { name: '断开 Google Docs' }).click();
+    await googlePanel.getByRole('button', { name: '连接 Google Docs' }).waitFor();
+    assert.equal(await googlePanel.getByRole('button', { name: '断开 Google Sheets' }).count(), 1);
+    await screenshot('google-drive-connection');
+    await close();
+    await byName('连接 Gmail').click();
+    const gmailPanel = detail.getByRole('region', { name: 'Gmail 连接' });
+    await gmailPanel.getByText('未连接', { exact: true }).waitFor();
+    assert.equal(await gmailPanel.getByRole('listitem').count(), 1);
+    assert.equal(await gmailPanel.getByRole('button', { name: '导入客户端配置' }).count(), 0);
+    await gmailPanel.getByRole('button', { name: '连接 Gmail' }).click();
+    await gmailPanel.getByRole('button', { name: '断开 Gmail' }).waitFor();
+    await screenshot('gmail-connection');
+    await close();
+    await byName('连接 Google Calendar').click();
+    const calendarPanel = detail.getByRole('region', { name: 'Google Calendar 连接' });
+    await calendarPanel.getByText('未连接', { exact: true }).waitFor();
+    assert.equal(await calendarPanel.getByRole('listitem').count(), 1);
+    assert.deepEqual([...googleConnected].sort(), ['gmail', 'sheets']);
+    await close();
     await byName('添加插件').click();
-    await page.getByRole('menuitem', { name: '从 GitHub 添加插件' }).click();
-    await page.getByPlaceholder('组织/仓库').fill('kite-test/team-notes');
-    await byName('检查仓库').click();
-    await detail.getByText('包含的内容', { exact: true }).click();
+    assert.equal(await page.getByRole('menu').count(), 0);
+    const addDialog = page.locator('.plugin-add-dialog');
+    await addDialog.waitFor();
+    assert.equal(await detail.locator('form').count(), 0);
+    assert.equal(
+      await addDialog
+        .getByRole('textbox', { name: '仓库地址', exact: true })
+        .evaluate((field) => field.ownerDocument.activeElement === field),
+      true,
+    );
+    assert.equal(
+      await addDialog
+        .getByRole('textbox', { name: '仓库地址', exact: true })
+        .getAttribute('placeholder'),
+      'owner/repo 或 https://github.com/owner/repo',
+    );
+    await screenshot('github-plugin-placeholder');
+    await addDialog.getByText('指定版本（可选）', { exact: true }).click();
+    await addDialog.getByText(/留空使用默认分支/).waitFor();
+    await addDialog.getByText('指定版本（可选）', { exact: true }).click();
+    await addDialog
+      .getByRole('textbox', { name: '仓库地址', exact: true })
+      .fill('kite-test/team-notes');
+    await screenshot('github-plugin-source');
+    await addDialog.getByRole('button', { name: '检查仓库' }).click();
+    await addDialog.getByRole('heading', { name: 'team-notes' }).waitFor();
+    assert.equal(
+      await addDialog.getByRole('textbox', { name: '仓库地址', exact: true }).count(),
+      0,
+    );
+    await screenshot('github-plugin-preview');
+    await addDialog.getByText('包含的内容', { exact: true }).click();
     await byName('查看技能 meeting-notes').click();
     const previewDialog = page.getByRole('dialog', { name: 'meeting-notes 详情' });
     await previewDialog.getByText('整理步骤', { exact: true }).waitFor();
@@ -409,18 +653,28 @@ export async function verifyPluginConnections(theme: 'light' | 'dark', width: nu
     await screenshot('preview-skill');
     await byName('关闭技能详情').click();
     await previewDialog.waitFor({ state: 'detached' });
-    await close();
+    await addDialog.getByRole('button', { name: '取消', exact: true }).click();
+    await byName('继续编辑').click();
+    await addDialog.getByRole('button', { name: '修改来源' }).click();
+    assert.equal(
+      await addDialog.getByRole('textbox', { name: '仓库地址', exact: true }).inputValue(),
+      'kite-test/team-notes',
+    );
+    await page.keyboard.press('Escape');
     await byName('放弃更改').click();
+    await addDialog.waitFor({ state: 'detached' });
+    assert.equal(
+      await byName('添加插件').evaluate((button) => button.ownerDocument.activeElement === button),
+      true,
+    );
     await byName('查看 Notion 详情').waitFor();
     if (width === 640) {
       await page.setViewportSize({ width, height: 540 });
       const catalogue = page.locator('.kite-storefront-scroll');
       const github = byName('查看 GitHub 详情');
-      const listTop = await catalogue.evaluate((node) => {
-        node.scrollTop = node.scrollHeight;
-        return node.scrollTop;
-      });
-      assert(listTop > 0, 'catalogue scrolls on short windows');
+      assert(await catalogue.evaluate((node) => node.scrollHeight > node.clientHeight));
+      await github.scrollIntoViewIfNeeded();
+      const listTop = await catalogue.evaluate((node) => node.scrollTop);
       await github.click();
       await detail.getByRole('heading', { name: 'GitHub', exact: true }).waitFor();
       await close();
@@ -428,7 +682,7 @@ export async function verifyPluginConnections(theme: 'light' | 'dark', width: nu
         () => document.activeElement?.getAttribute('aria-label') === '查看 GitHub 详情',
       );
       assert.equal(await catalogue.evaluate((node) => node.scrollTop), listTop);
-      await byName('安装 GitHub').focus();
+      await byName('连接 GitHub').focus();
       for (let index = 0; index < 7; index++) {
         await page.keyboard.press('Shift+Tab');
         const covered = await page.evaluate(() => {
@@ -442,14 +696,16 @@ export async function verifyPluginConnections(theme: 'light' | 'dark', width: nu
       }
       await page.setViewportSize({ width, height: 850 });
     }
-    const search = page.getByPlaceholder('搜索插件');
+    const search = page.getByPlaceholder('搜索应用');
     await search.fill('GitHub');
-    await byName('安装 Linear').waitFor({ state: 'detached' });
+    await byName('连接 Linear').waitFor({ state: 'detached' });
     assert.equal(await page.locator('.kite-marketplace-card').count(), 1);
     const tabs = page.getByRole('tablist', { name: '插件分类' });
-    assert.deepEqual(await tabs.getByRole('tab').allTextContents(), ['插件', '技能']);
-    await tabs.getByRole('tab', { name: '插件', exact: true }).press('ArrowRight');
+    assert.deepEqual(await tabs.getByRole('tab').allTextContents(), ['应用', '技能', 'MCP']);
+    await tabs.getByRole('tab', { name: '应用', exact: true }).press('ArrowRight');
     await byName('查看 整理会议纪要 详情').waitFor();
+    const addSkill = byName('添加技能');
+    assert.equal(await addSkill.locator('svg').count(), 1, 'skill action has no hidden chevron');
     await page.getByPlaceholder('搜索技能').fill('纪要');
     await screenshot('skills');
     const skill = byName('查看 整理会议纪要 详情');
@@ -496,9 +752,9 @@ export async function verifyPluginConnections(theme: 'light' | 'dark', width: nu
     assert.equal(await skill.evaluate((node) => node === document.activeElement), true);
     assert.equal(await page.getByPlaceholder('搜索技能').inputValue(), '纪要');
     await tabs.getByRole('tab', { name: '技能', exact: true }).press('ArrowLeft');
-    assert.equal(await page.getByPlaceholder('搜索插件').inputValue(), 'GitHub');
+    assert.equal(await page.getByPlaceholder('搜索应用').inputValue(), 'GitHub');
     await search.fill('');
-    await byName('安装 Linear').waitFor();
+    await byName('连接 Linear').waitFor();
     const before = await byName('查看 Linear 详情').boundingBox();
     await byName('查看 Linear 详情').hover();
     assert.deepEqual(await byName('查看 Linear 详情').boundingBox(), before);
@@ -573,7 +829,7 @@ export async function verifyPluginConnections(theme: 'light' | 'dark', width: nu
       () => document.activeElement?.getAttribute('aria-label') === '查看 Notion 的 MCP 工具',
     );
     await close();
-    await byName('安装 Linear').click();
+    await byName('连接 Linear').click();
     await detail.getByText('正在打开系统默认浏览器…').waitFor();
     await detail.getByText('v0.1.0', { exact: true }).waitFor();
     await detail.getByText('请在系统默认浏览器中完成 Linear 授权。').waitFor();
@@ -591,7 +847,7 @@ export async function verifyPluginConnections(theme: 'light' | 'dark', width: nu
     await byName('在外部浏览器授权').waitFor();
     assert.deepEqual(operations, ['login', 'cancel']);
     await close();
-    await byName('安装 GitHub').click();
+    await byName('连接 GitHub').click();
     const field = detail.getByLabel('个人访问令牌');
     await field.waitFor();
     await detail.getByText('公开目录', { exact: true }).waitFor();
@@ -600,9 +856,10 @@ export async function verifyPluginConnections(theme: 'light' | 'dark', width: nu
     await detail.getByText('actions_get', { exact: true }).waitFor();
     await byName('查看 GitHub 的 MCP 工具').click();
     await screenshot('github');
+    assert.equal(await byName('连接').isEnabled(), false);
     await field.fill('fixture-token');
     assert.equal(await field.getAttribute('type'), 'password');
-    await byName('保存令牌').click();
+    await byName('连接').click();
     await detail.getByText('已连接 GitHub', { exact: true }).waitFor();
     assert.equal(await byName('连接 GitHub').count(), 0);
     await detail.locator('.plugin-tools-heading').getByText('8', { exact: true }).waitFor();
@@ -614,22 +871,18 @@ export async function verifyPluginConnections(theme: 'light' | 'dark', width: nu
     assert.equal(await field.inputValue(), '');
     assert.deepEqual(operations, ['login', 'cancel']);
     await close();
-    await byName('已安装').click();
     await byName('查看 Linear 详情').waitFor();
     assert.equal(await page.getByRole('alert').count(), 0);
     assert.deepEqual(await page.locator('.plugin-settings [role=tab]').allTextContents(), [
-      '插件',
+      '应用',
       '技能',
+      'MCP',
     ]);
-    await screenshot('installed-only');
+    await screenshot('storefront-after-install');
     await byName('查看 Linear 详情').click();
     await byName('在外部浏览器授权').waitFor();
     await page.getByText('v0.1.0', { exact: true }).waitFor();
-    await byName('更多操作').click();
-    await page.getByRole('menuitem', { name: '检查更新', exact: true }).click();
-    await page.getByText('已是当前 Kite 内置的最新插件版本。').waitFor();
-    assert.equal(await page.getByText(/未记录更新来源/).count(), 0);
-    await screenshot('update-status');
+    assert.equal(await byName('更多操作').count(), 0);
     const panel = detail;
     const samples = panel.locator('.plugin-examples');
     assert.deepEqual(
@@ -659,8 +912,7 @@ export async function verifyPluginConnections(theme: 'light' | 'dark', width: nu
     await panel.getByText('v0.1.0', { exact: true }).waitFor();
     await page.keyboard.press('Escape');
     await byName('查看 Linear 详情').waitFor();
-    assert.equal(await byName('已安装').getAttribute('aria-pressed'), 'true');
-    await byName('已安装').click();
+    assert.equal(await byName('已安装').getAttribute('aria-pressed'), 'false');
     await byName('Session A').click();
     assert.equal(await input.inputValue(), '待整理的需求');
     const draft = '待整理的需求 @Linear';
@@ -887,7 +1139,7 @@ export async function verifyPluginConnections(theme: 'light' | 'dark', width: nu
     state.catalogueUnavailable = width !== 640;
     await close();
     const linearCard = page.locator('[data-marketplace-entry="kite-apps:linear"]');
-    await linearCard.getByText('已连接', { exact: true }).waitFor();
+    await linearCard.getByText('已安装', { exact: true }).waitFor();
     const beforeSwitch = operations.slice();
     state.credentialRevision++;
     const previews = accountReads.length;
@@ -902,13 +1154,13 @@ export async function verifyPluginConnections(theme: 'light' | 'dark', width: nu
     await screenshot('other-session');
     assert.deepEqual(operations, beforeSwitch);
     await close();
-    await linearCard.getByText('已连接', { exact: true }).waitFor();
+    await linearCard.getByText('已安装', { exact: true }).waitFor();
     state.away = false;
     state.catalogueUnavailable = false;
     await byName('查看 Notion 详情').click();
     state.loginComplete = false;
     const beforeNotion = operations.slice();
-    await byName('安装插件').click();
+    await byName('连接').click();
     await detail.getByText('请在系统默认浏览器中完成 Notion 授权。').waitFor();
     assert.deepEqual(operations, [...beforeNotion, 'login']);
     const started = operations.slice();
@@ -963,7 +1215,7 @@ export async function verifyPluginConnections(theme: 'light' | 'dark', width: nu
     state.loginComplete = false;
     const beforeFeishu = operations.slice();
     await byName('查看 飞书 详情').click();
-    await byName('安装插件').click();
+    await byName('连接').click();
     await detail.getByText('请在系统默认浏览器中完成 飞书 授权。').waitFor();
     assert.deepEqual(operations, [...beforeFeishu, 'login']);
     await screenshot('feishu-authorize');
@@ -993,6 +1245,74 @@ export async function verifyPluginConnections(theme: 'light' | 'dark', width: nu
     );
     assert.equal(state.lookups, observed + 1);
     assert.deepEqual(operations, unknown);
+    await close();
+    await category.getByRole('button', { name: '项目管理', exact: true }).click();
+    const todoistCard = page.locator('[data-marketplace-entry="kite-apps:todoist"]');
+    assert.equal(await todoistCard.getByText('浏览器授权', { exact: true }).count(), 0);
+    const todoistMark = todoistCard.locator('[data-brand="todoist"] .kite-plugin-brand-icon');
+    assert.match(await todoistMark.evaluate((node) => getComputedStyle(node).maskImage), /^url\(/);
+    await todoistCard.getByText(/官方授权包含任务读写权限/).waitFor();
+    await category.getByRole('button', { name: '开发工具', exact: true }).click();
+    await byName('连接 Gitee').waitFor();
+    await category.getByRole('button', { name: '云服务与运维', exact: true }).click();
+    const renderCard = page.locator('.kite-marketplace-card').filter({
+      has: byName('连接 Render'),
+    });
+    const renderIcon = renderCard.locator('[data-brand="render"] .kite-plugin-brand-icon');
+    await renderIcon.waitFor();
+    assert.match(await renderIcon.evaluate((node) => getComputedStyle(node).maskImage), /^url\(/);
+    await byName('连接 Render').click();
+    const renderKey = detail.getByLabel('Render 工作空间 API Key', { exact: true });
+    await renderKey.waitFor();
+    assert.equal(await renderKey.getAttribute('type'), 'password');
+    assert.equal(await byName('连接').isEnabled(), false);
+    await close();
+    assert.equal(await byName('配置 观测云 OWL（杭州）').count(), 0);
+    const research = category.getByRole('button', { name: '搜索与调研', exact: true });
+    await research.click();
+    await byName('连接 智谱联网搜索').waitFor();
+    await byName('连接 Perplexity').waitFor();
+    assert.equal(await byName('配置 阿里云百炼联网搜索').count(), 0);
+    await byName('连接 Tavily').click();
+    const tavilyKey = detail.getByLabel('Tavily API Key', { exact: true });
+    await tavilyKey.waitFor();
+    assert.equal(await tavilyKey.getAttribute('type'), 'password');
+    assert.equal(await byName('连接').isEnabled(), false);
+    await close();
+    await byName('连接 Firecrawl').click();
+    const firecrawlKey = detail.getByLabel('API Key', { exact: true });
+    await firecrawlKey.waitFor();
+    assert.equal(await firecrawlKey.getAttribute('type'), 'password');
+    assert.equal(
+      await detail.getByRole('link', { name: '获取令牌' }).getAttribute('href'),
+      'https://docs.firecrawl.dev/mcp-server',
+    );
+    assert.equal(await byName('连接').isEnabled(), false);
+    await screenshot('firecrawl-api-key');
+    state.rejectTokenSave = true;
+    await firecrawlKey.fill('fixture-token');
+    await byName('连接').click();
+    await detail
+      .getByRole('alert')
+      .filter({ hasText: /系统凭据/ })
+      .waitFor();
+    assert.equal(await firecrawlKey.inputValue(), 'fixture-token');
+    await close();
+    await byName('已安装').click();
+    assert.equal(await byName('管理应用 Firecrawl').count(), 0);
+    await byName('已安装').click();
+    await byName('连接 Firecrawl').click();
+    state.rejectTokenSave = false;
+    await firecrawlKey.fill('fixture-token');
+    await byName('连接').click();
+    await detail.getByText('已连接 Firecrawl', { exact: true }).waitFor();
+    assert.ok(!(await detail.innerText()).includes('fixture-token'));
+    await close();
+    await byName('已安装').click();
+    await byName('管理应用 Firecrawl').waitFor();
+    await byName('已安装').click();
+    await all.click();
+    assert.deepEqual(operations, unknown);
     assert.equal(await page.evaluate(() => window.promptSendFixture.posts.length), 0);
     assert.deepEqual(popups, []);
     assert.deepEqual(errors, []);
@@ -1009,5 +1329,64 @@ export async function verifyPluginConnections(theme: 'light' | 'dark', width: nu
     readGrant.resolve();
     await page.close();
     await dispose();
+  }
+}
+
+export async function verifyTokenInstallationForm() {
+  const f = await pluginConnectionsFixture(true);
+  f.state.sessionUnavailable = true;
+  const page = await browser.newPage({ viewport: { width: 1100, height: 780 } });
+  const detail = page.locator('.plugin-page-editor');
+  const operations: string[] = [];
+  page.setDefaultTimeout(8000);
+  try {
+    await page.exposeFunction(
+      'pluginBrowserRequest',
+      async (request: Parameters<typeof f.respond>[0]) => {
+        operations.push(request.method);
+        return f.respond(request);
+      },
+    );
+    await page.goto(
+      new URL('?references&plugin-connections&empty-plugin-profile', server.url).toString(),
+    );
+    await page.getByRole('button', { name: '插件', exact: true }).click();
+    await page.getByRole('button', { name: '连接 语雀', exact: true }).click();
+    const field = detail.getByLabel('语雀 API Token', { exact: true });
+    const install = detail
+      .locator('.plugin-entry-heading .plugin-entry-actions')
+      .getByRole('button', { name: '连接', exact: true });
+    await field.waitFor();
+    assert.equal(await detail.locator('form button[type=submit]').count(), 0);
+    await page.screenshot({ path: path.join(artifact, 'yuque-token-install-heading.png') });
+    assert.equal(await install.isEnabled(), false);
+    await field.fill('bad value');
+    assert.equal(await install.isEnabled(), false);
+    assert.equal(operations.includes('settings.plugins.install'), false);
+    await field.fill('fixture-token');
+    f.state.rejectTokenSave = true;
+    await install.click();
+    await detail
+      .getByRole('alert')
+      .filter({ hasText: /系统凭据/ })
+      .waitFor();
+    assert.equal(await field.inputValue(), 'fixture-token');
+    assert.equal(await detail.getByRole('button', { name: '保存令牌' }).count(), 0);
+    f.state.rejectTokenSave = false;
+    await install.click();
+    await field.waitFor({ state: 'detached' });
+    await detail.getByRole('heading', { name: '语雀', exact: true }).waitFor();
+    assert.equal(operations.filter((method) => method === 'settings.plugins.install').length, 1);
+    assert.equal(operations.includes('settings.plugins.mcp.submit'), false);
+    await page.getByRole('link', { name: '返回插件', exact: true }).click();
+    await page.getByRole('button', { name: '已安装', exact: true }).click();
+    await page.getByRole('button', { name: '管理应用 语雀', exact: true }).waitFor();
+    await page.screenshot({ path: path.join(artifact, 'yuque-token-install-done.png') });
+  } catch (error) {
+    console.error(await detail.innerText().catch(() => ''), operations);
+    throw error;
+  } finally {
+    await page.close();
+    await f.close();
   }
 }

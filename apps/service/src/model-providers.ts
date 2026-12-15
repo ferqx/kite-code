@@ -3,6 +3,7 @@ import { AgentError } from '@kite-ai/agent';
 import type { JsonObject, ModelConfiguration } from '@kite-ai/agent/config';
 import { modelRoleModelIds } from './model-roles';
 import { resolveModelTransport } from './model-transport';
+import type { NetworkPolicy } from './network-policy';
 
 /** Explicit protocol families; a discovered model name never chooses a Provider. */
 export const modelProviders = [
@@ -277,6 +278,7 @@ export async function discoverProviderModels(
   apiKey?: string,
   signal?: AbortSignal,
   boundFetch?: typeof fetch,
+  networkPolicy?: NetworkPolicy,
 ): Promise<string[]> {
   const endpoint = `${safeProviderEndpoint(baseURL)}/models`;
   const controller = new AbortController();
@@ -285,7 +287,7 @@ export async function discoverProviderModels(
   if (signal?.aborted) abort();
   const timer = setTimeout(() => controller.abort(), 15000);
   try {
-    const ownedTransport = boundFetch ? undefined : await resolveModelTransport();
+    const ownedTransport = boundFetch ? undefined : await resolveModelTransport({ networkPolicy });
     try {
       const send = boundFetch ?? ownedTransport!.fetch;
       const response = await send(endpoint, {

@@ -29,6 +29,7 @@ export {
   type WebNetworkPolicy,
   type WebNetworkPort,
 } from './network';
+export { openProxyTunnel, selectedProxy } from './proxy';
 export const webFetchExtensionId = 'builtin.web';
 const defaultTimeoutMs = 60_000;
 class WebHttpError extends WebFetchError {

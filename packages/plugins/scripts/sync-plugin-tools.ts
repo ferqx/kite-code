@@ -71,7 +71,7 @@ export async function directory(read = download) {
 if (import.meta.main) {
   const result = await directory();
   await Bun.write(
-    new URL('../src/plugin-packages/0.1.0/tools.json', import.meta.url),
+    new URL('../src/catalogue/tool-previews/0.1.0/tools.json', import.meta.url),
     `${JSON.stringify(result, null, 2)}\n`,
   );
   for (const [id, tools] of Object.entries(result)) console.log(id, tools.length);

@@ -7,7 +7,11 @@ import {
   type ManagedPluginMcpApprovalProof,
   managedPluginMcpServerId,
 } from '@kite-ai/agent/mcp-entry';
-import { appVersionForRevision } from '../agent-marketplace-apps';
+import {
+  appVersionForRevision,
+  usesTencentDocsAuthorization,
+  usesYuqueReadOnlyAdapter,
+} from '../agent-marketplace-apps';
 import { resolveRegistryPackageArguments } from '../agent-plugin-registry';
 import { pluginStdioEntry } from '../agent-plugin-stdio';
 import {
@@ -703,13 +707,28 @@ export function createStore(
         JSON.stringify([entry.revision, entry.content, activationFor(entry, workspaceId)]),
       );
     },
-    /** Only the verified built-in installation defines an app account. */
-    pluginAccountBinding(pluginId: string, serverId: string) {
+    appInstallationConnected(pluginId: string, serverId: string) {
+      const binding = this.pluginAccountBinding(pluginId, serverId, 'completion');
+      if (!binding) return false;
+      const slot = sha256(JSON.stringify(['app-installation-completion', serverId]));
+      const identity = sha256(JSON.stringify([binding.installInstance, binding.endpoint]));
+      return this.readConnectionCheck(pluginId, slot, identity) === 'authenticated';
+    },
+    recordAppInstallationConnected(pluginId: string, serverId: string, installation: string) {
+      const binding = this.pluginAccountBinding(pluginId, serverId);
+      if (!binding || binding.installation !== installation) return;
+      const slot = sha256(JSON.stringify(['app-installation-completion', serverId]));
+      const identity = sha256(JSON.stringify([binding.installInstance, binding.endpoint]));
+      if (this.readConnectionCheck(pluginId, slot, identity) !== 'authenticated')
+        this.recordConnectionCheck(pluginId, slot, identity, 'authenticated');
+    },
+    /** Completion reads a local receipt only; connection and credential operations require enablement. */
+    pluginAccountBinding(pluginId: string, serverId: string, purpose?: 'completion') {
       const record = read(pluginId);
       if (record.kind !== 'ready') return;
       const entry = record.entry;
       if (
-        entry.enabled === false ||
+        (purpose !== 'completion' && entry.enabled === false) ||
         entry.packageFormat !== 'registry' ||
         !entry.marketplaceEntryId ||
         !entry.activation ||
@@ -723,13 +742,19 @@ export function createStore(
       if (
         component?.transport !== 'streamable-http' ||
         !component.endpoint ||
-        componentDisabled(entry, 'mcp', component.name)
+        (purpose !== 'completion' && componentDisabled(entry, 'mcp', component.name))
       )
         return;
       const binding = sourceRevision(entry);
       return {
         endpoint: component.endpoint,
         header: component.registryCredential,
+        ...(usesTencentDocsAuthorization(entry.marketplaceEntryId, component.endpoint) && {
+          tencentDocsAuthorization: true as const,
+        }),
+        ...(usesYuqueReadOnlyAdapter(entry.marketplaceEntryId, component.endpoint) && {
+          yuqueReadOnlyAdapter: true as const,
+        }),
         installInstance: entry.credentialInstance,
         sourceRevision: binding,
         revision: entry.revision,
@@ -768,6 +793,12 @@ export function createStore(
       return {
         endpoint: component.endpoint,
         header: component.registryCredential,
+        ...(usesTencentDocsAuthorization(entry.marketplaceEntryId, component.endpoint) && {
+          tencentDocsAuthorization: true as const,
+        }),
+        ...(usesYuqueReadOnlyAdapter(entry.marketplaceEntryId, component.endpoint) && {
+          yuqueReadOnlyAdapter: true as const,
+        }),
         installInstance: record.entry.credentialInstance,
         revision,
       };

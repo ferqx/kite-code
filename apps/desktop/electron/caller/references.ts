@@ -1,8 +1,8 @@
 import { ClientError } from '@kite-ai/client';
+import { pluginApp } from '@kite-ai/plugins';
 import { managedPluginSkillId } from '@kite-ai/service/agent-plugins';
 import type { DesktopEditor } from '../../src/file-changes-bridge';
 import type { NativeCreation, NativeRequest, NativeResult } from '../../src/native-bridge';
-import { pluginApp } from '../../src/plugin-apps';
 import type { NativeInstalledPlugin } from '../../src/plugin-bridge';
 import {
   type NativeDraftReferencesRequest,
@@ -349,8 +349,9 @@ export async function readPromptReferences(
   }
 }
 
-export function invalidatePromptReferences(this: NativeCaller) {
+export function invalidatePromptReferences(this: NativeCaller, refreshPluginCatalogue = true) {
   this.promptReferenceRevision++;
+  if (refreshPluginCatalogue) this.pluginCatalogueRevision++;
   this.changed();
 }
 

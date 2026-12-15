@@ -135,6 +135,14 @@ export async function pluginConnectionsFixture(direct = false) {
   const loggedIn = new Set<string>();
   const challenged = new Set<string>();
   const ready = new Set<string>();
+  function completeConnection(serverId: string) {
+    ready.add(serverId);
+    const store = createAgentPluginStore(profilePath);
+    for (const plugin of store.list()) {
+      const binding = store.pluginAccountBinding(plugin.id, serverId);
+      if (binding) store.recordAppInstallationConnected(plugin.id, serverId, binding.installation);
+    }
+  }
   const journal = new Map<string, NativeMcpSubmission>();
   function holdSessionRequest(serverId: string, actionId: 'mcp.connect' | 'mcp.auth.login') {
     const original: NativeMcpSubmission = {
@@ -164,6 +172,7 @@ export async function pluginConnectionsFixture(direct = false) {
     callbackError: undefined as Submission['error'],
     supportsRevocation: true,
     vaultLocked: false,
+    rejectTokenSave: false,
     loginUnknown: false,
     launchFailed: false,
     authScopeUnavailable: false,
@@ -187,7 +196,8 @@ export async function pluginConnectionsFixture(direct = false) {
     assert.ok(!('workspaceId' in input) && !('sessionId' in input));
     if (input.operation === 'publicTools') {
       assert.deepEqual(Object.keys(input).sort(), ['entryId', 'expectedStoreId', 'operation']);
-      if (input.entryId === 'kite-apps:github') return { kind: 'authorizationRequired' };
+      if (input.entryId === 'kite-apps:github' || input.entryId === 'kite-apps:firecrawl')
+        return { kind: 'authorizationRequired' };
       return { kind: 'tools', snapshot, protocol: '2025-11-25', tools: [...tools] };
     }
     const id = input.serverId;
@@ -234,10 +244,11 @@ export async function pluginConnectionsFixture(direct = false) {
     if (binding?.header) {
       if (input.operation === 'save') {
         assert.equal(input.secret, 'fixture-token');
+        if (state.rejectTokenSave) throw Error('mcp_credential_store_unavailable');
         loggedIn.add(id);
       } else if (input.operation === 'clear') loggedIn.delete(id);
       else throw Error('invalid_token_operation');
-      if (loggedIn.has(id)) ready.add(id);
+      if (loggedIn.has(id)) completeConnection(id);
       else ready.delete(id);
       return status();
     }
@@ -265,7 +276,7 @@ export async function pluginConnectionsFixture(direct = false) {
             };
           } else if (state.loginComplete) {
             loggedIn.add(id);
-            ready.add(id);
+            completeConnection(id);
             state.refreshRejected = false;
             value = {
               operation: 'login',
@@ -525,7 +536,7 @@ export async function pluginConnectionsFixture(direct = false) {
           row.phase = state.loginUnknown ? 'outcome_unknown' : 'pending';
           row.executionId = `job-${operations.length}`;
         } else if (kind === 'connect') {
-          ready.add(id);
+          completeConnection(id);
           state.away = false;
         } else if (kind === 'revoke' && !state.supportsRevocation) {
           row.fact = {
@@ -592,6 +603,7 @@ export async function pluginConnectionsFixture(direct = false) {
       );
       assert.ok(entry);
       loggedIn.add(entry[0]);
+      completeConnection(entry[0]);
       state.refreshRejected = false;
       attempts.set(entry[0], { ...entry[1], phase: 'completed' });
     },

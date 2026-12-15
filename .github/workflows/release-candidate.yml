@@ -9,6 +9,9 @@ on:
 permissions:
   contents: read
 
+env:
+  KITE_GOOGLE_DESKTOP_OAUTH_CHANNEL: disabled
+
 jobs:
   candidate:
     name: candidate-${{ matrix.target }}

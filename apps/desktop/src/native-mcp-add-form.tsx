@@ -238,7 +238,7 @@ export function NativeMcpAddFields({
     <>
       <section className="provider-form-section">
         <h4>连接信息</h4>
-        <div className="provider-form-grid">
+        <div className="provider-form-grid mcp-connection-fields">
           <label className="provider-field" htmlFor={`${fieldId}-name`}>
             名称
             <Input

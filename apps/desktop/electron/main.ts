@@ -6,6 +6,7 @@ import { homedir, release } from 'node:os';
 import { basename, isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { selectProfile } from '@kite-ai/agent/profile';
+import { privateDirectory } from '@kite-ai/agent/windows-path-security';
 import { type AgentClient, createClient } from '@kite-ai/client';
 import {
   formatServiceStartupReport,
@@ -48,6 +49,10 @@ import {
   serveDevelopmentReload,
 } from './development';
 import { registerNativeExternalLinks } from './external-links';
+import {
+  createNativeGoogleWorkspacePort,
+  readDevelopmentGoogleDesktopClient,
+} from './google-workspace';
 import { createNativeImageDisplayHost } from './image-display-host';
 import { disposeImageDisplay } from './image-display-service';
 import { macosAddressPopup } from './macos-address-popup';
@@ -181,6 +186,20 @@ const development = parseDesktopDevelopment(
   typeof __KITE_DESKTOP_DEVELOPMENT__ === 'undefined' ? null : __KITE_DESKTOP_DEVELOPMENT__,
   !candidate && assets.kind === 'development',
 );
+if (
+  development &&
+  assets.kind === 'development' &&
+  assets.profile &&
+  assets.profile.dataRoot !== join(homedir(), '.kite-code')
+) {
+  const userData = join(assets.profile.dataRoot, 'desktop-user-data');
+  privateDirectory(userData);
+  app.setPath('userData', userData);
+  app.setPath('sessionData', userData);
+}
+declare const __KITE_GOOGLE_DESKTOP_OAUTH__: string | null | undefined;
+const kiteGoogleClient =
+  typeof __KITE_GOOGLE_DESKTOP_OAUTH__ === 'string' ? __KITE_GOOGLE_DESKTOP_OAUTH__ : undefined;
 if (development) guardDevelopmentLogPipes(process.stdout, process.stderr);
 let activeAssets = assets;
 const nextCallerGeneration = createNativeCallerGenerationOwner();
@@ -417,6 +436,44 @@ function makeNativeCaller({
       }),
       pluginCatalogue: admittedService.pluginCatalogue,
       pluginAuthorization: admittedService.pluginAuthorization,
+      ...(admittedService.googleWorkspace
+        ? {
+            googleWorkspace: createNativeGoogleWorkspacePort({
+              operate: admittedService.googleWorkspace,
+              assertAttached() {
+                if (quitting || switchingService || admittedService !== paired)
+                  throw Error('google_workspace_scope_changed');
+              },
+              kiteClient: kiteGoogleClient,
+              allowDevelopmentProfile: !!development,
+              ...(development && assets.kind === 'development' && assets.profile
+                ? {
+                    loadDevelopmentClient: () =>
+                      readDevelopmentGoogleDesktopClient(assets.profile!.dataRoot),
+                  }
+                : {}),
+              allowPersonalImport:
+                !!development &&
+                !kiteGoogleClient &&
+                process.env.KITE_GOOGLE_DESKTOP_ALLOW_PERSONAL_IMPORT === '1',
+              async chooseCredentialFile(check) {
+                const owner = currentWindow();
+                if (!owner || owner.isDestroyed()) throw Error('google_workspace_scope_changed');
+                const selected = await dialog.showOpenDialog(owner, {
+                  title: '导入 Google 桌面 OAuth 客户端',
+                  properties: ['openFile'],
+                  filters: [{ name: 'Google OAuth JSON', extensions: ['json'] }],
+                });
+                check();
+                if (owner !== currentWindow() || owner.isDestroyed())
+                  throw Error('google_workspace_scope_changed');
+                return selected.canceled || selected.filePaths.length !== 1
+                  ? undefined
+                  : selected.filePaths[0];
+              },
+            }),
+          }
+        : {}),
       ...(admittedService.registryMcpCredential
         ? {
             registryCredentials: {

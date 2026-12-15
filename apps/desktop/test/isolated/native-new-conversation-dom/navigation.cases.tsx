@@ -326,6 +326,7 @@ export function registerNavigationTests() {
     const request = bridge.request;
     const registered = {
       pluginId: 'installed-notion',
+      installationComplete: true,
       account: 'authorized' as const,
       marketplaceEntryId: 'kite-apps:notion',
       source: 'https://github.com/ferqx/kite-code',

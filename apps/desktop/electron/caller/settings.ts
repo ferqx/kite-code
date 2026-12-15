@@ -38,6 +38,15 @@ export async function invokeSettings(
   const { generation } = context;
   let result: NativeResult;
   switch (request.method) {
+    case 'settings.googleWorkspace.read':
+    case 'settings.googleWorkspace.import':
+    case 'settings.googleWorkspace.connect':
+    case 'settings.googleWorkspace.disconnect':
+      if (!this.agentPlugins) throw new ClientError('native_host_operation_unavailable');
+      result = await this.agentPlugins.invokeGoogleWorkspace(request);
+      if (request.method !== 'settings.googleWorkspace.read')
+        this.invalidatePromptReferences(false);
+      return result;
     case 'settings.plugins.publicTools':
       if (!this.agentPlugins) throw new ClientError('native_host_operation_unavailable');
       return this.agentPlugins.invoke(request);
@@ -128,12 +137,15 @@ export async function invokeSettings(
         request.method === 'settings.plugins.install' ||
         request.method === 'settings.plugins.update' ||
         request.method === 'settings.plugins.remove' ||
-        request.method === 'settings.plugins.setEnabled' ||
-        request.method === 'settings.plugins.setComponentEnabled' ||
         request.method === 'settings.plugins.rollback' ||
         request.method === 'settings.plugins.skill.register'
       )
         this.invalidatePromptReferences();
+      else if (
+        request.method === 'settings.plugins.setEnabled' ||
+        request.method === 'settings.plugins.setComponentEnabled'
+      )
+        this.invalidatePromptReferences(false);
       if (
         request.workspaceId &&
         result?.kind === 'settings.plugins.list' &&
@@ -151,9 +163,8 @@ export async function invokeSettings(
         if (ready)
           return {
             ...result,
-            plugins: result.plugins.map((plugin: NativeInstalledPlugin) => ({
-              ...plugin,
-              mcp: plugin.mcp.map((server) => ({
+            plugins: result.plugins.map((plugin: NativeInstalledPlugin) => {
+              const mcp = plugin.mcp.map((server) => ({
                 ...server,
                 ready:
                   plugin.enabled &&
@@ -161,8 +172,11 @@ export async function invokeSettings(
                   !plugin.disabledComponents?.mcp?.includes(server.name) &&
                   !!server.serverId &&
                   ready.has(server.serverId),
-              })),
-            })),
+              }));
+              // This list was projected before the authenticated live check could repair the receipt.
+              const completedNow = plugin.installationComplete === false && mcp[0]?.ready;
+              return { ...plugin, ...(completedNow && { installationComplete: true }), mcp };
+            }),
           };
       }
       return result;
@@ -180,7 +194,7 @@ export async function invokeSettings(
           revision: request.revision,
           enabled: request.enabled,
         });
-        this.invalidatePromptReferences();
+        this.invalidatePromptReferences(false);
         return null;
       });
     }

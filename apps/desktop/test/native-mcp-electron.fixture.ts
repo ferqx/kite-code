@@ -88,16 +88,15 @@ try {
     );
   const panel = () => page.getByRole('region', { name: 'MCP settings', exact: true });
   const editor = () => page.locator('.plugin-page-editor').getByRole('complementary');
-  const addMenu = () => page.getByRole('button', { name: '添加插件', exact: true });
+  const addButton = () => page.getByRole('button', { name: '添加 MCP', exact: true });
   async function addMcp() {
-    await addMenu().click();
-    await page.getByRole('menuitem', { name: '添加自定义 MCP', exact: true }).click();
+    await addButton().click();
   }
   async function openPlugins() {
     await page.getByRole('button', { name: '插件', exact: true }).click();
-    await page.getByRole('tab', { name: '插件', exact: true }).click();
+    await page.getByRole('tab', { name: 'MCP', exact: true }).click();
     await panel().getByRole('region', { name: 'MCP sources', exact: true }).waitFor();
-    await addMenu().waitFor({ state: 'visible' });
+    await addButton().waitFor({ state: 'visible' });
   }
   async function ready() {
     await page
@@ -105,13 +104,13 @@ try {
       .waitFor({ state: 'attached' });
   }
   async function returnToList() {
-    const back = page.getByRole('link', { name: '返回插件', exact: true });
+    const back = page.getByRole('link', { name: '返回 MCP', exact: true });
     if (await back.isVisible()) await back.click();
   }
   async function refresh() {
     await returnToList();
     await ready();
-    await reopenPluginTab(page, '插件');
+    await reopenPluginTab(page, '应用');
     await ready();
   }
   async function manage(name: string) {

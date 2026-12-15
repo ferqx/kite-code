@@ -20,6 +20,19 @@
   },
   "overrides": [
     {
+      "includes": ["packages/plugins/src/brand/plugin-brand-icons/*.svg"],
+      "formatter": {
+        "enabled": false
+      },
+      "linter": {
+        "rules": {
+          "a11y": {
+            "noSvgWithoutTitle": "off"
+          }
+        }
+      }
+    },
+    {
       "includes": ["tests/fixtures/extensions/unseen-compat-prior/counted-tool-v1.js"],
       "formatter": {
         "enabled": false

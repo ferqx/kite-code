@@ -1000,7 +1000,7 @@ export function createSourceEntries(
     manageRegistryPython,
     pluginAuthorization,
     clientApps,
-    /** Local workspace projection; no Jobs, transport calls, journal writes or browser login. */
+    /** Local projection; an active authenticated app can repair its own receipt. No new transport or login. */
     async readyPluginMcp(storeId: string, workspace: WorkspaceRecord, signal: AbortSignal) {
       const source = workspaceScope(runtime(), workspace, storeId, 'plugin-readiness');
       const { state, capture } = observe(source);

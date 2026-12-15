@@ -3,6 +3,7 @@ import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { retainWindowsCandidateFiles } from '@kite-ai/agent/artifact-access';
 import { privateDirectory } from '@kite-ai/agent/windows-path-security';
+import { verifyPackagedGoogleOAuth } from '../../../apps/desktop/scripts/google-oauth-package';
 import { windowsSystemDirectory } from '../../../packages/agent/src/jobs/windows-powershell';
 import type { WindowsInstallationInventoryEntry } from '../../../packages/agent/src/platform/windows-installation-removal';
 import { initializeDesktopBuildEnvironment } from '../../development/windows-desktop-environment';
@@ -112,6 +113,7 @@ export async function buildWindowsSetup(
       { cwd: root, env, stdout: 'inherit', stderr: 'inherit' },
     );
     if ((await native.exited) !== 0) throw Error('windows_setup_native_build_failed');
+    await verifyPackagedGoogleOAuth(join(bundle, 'app'), env);
     const archive = await packNativeBundle({
       bundleRoot: bundle,
       archivePath: join(output, 'KiteDesktop.tar.zst'),

@@ -584,7 +584,7 @@ export function registerHandoffTests() {
     }
   });
 
-  test('settings only switches MCP and skills, plugin page opens inline details and preserves the conversation draft', async () => {
+  test('plugin page owns extension management and preserves the conversation draft', async () => {
     const f = fixture();
     const bridge = f.dom.window.kiteNative! as NativeBridge;
     const originalRequest = bridge.request;
@@ -680,67 +680,30 @@ export function registerHandoffTests() {
         sessionId: 'a',
         afterSeq: '0',
       });
-      const dialog = () => f.host.querySelector('.desktop-settings-dialog')!;
-      const shell = () => dialog().querySelector('.desktop-settings')!;
-      const main = () => shell().querySelector('.settings-content')!;
-      const rail = () => shell().querySelector('.settings-editor-panel')!;
-      const clickSetting = (group: '设置分类' | '插件分类', label: string) =>
+      const tab = (title: string) =>
         act(async () => {
-          const buttons = dialog().querySelectorAll<HTMLButtonElement>(
-            `[aria-label="${group}"] button`,
-          );
-          const button = [...buttons].find((item) => item.textContent === label);
-          expect(button).toBeDefined();
-          if (button!.getAttribute('role') === 'tab') {
-            button!.dispatchEvent(
-              new f.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
-            );
-          } else button!.click();
+          const button = [
+            ...f.host.querySelectorAll<HTMLButtonElement>('.kite-plugin-storefront [role=tab]'),
+          ].find((node) => node.textContent === title)!;
+          button.dispatchEvent(new f.dom.window.MouseEvent('mousedown', { bubbles: true }));
         });
-      const openAddMcp = async () => {
-        const trigger = f.host.querySelector<HTMLButtonElement>(
-          '.kite-marketplace-controls button[aria-haspopup="menu"]',
-        )!;
-        expect(trigger.textContent).toBe('添加插件');
-        await act(async () => {
-          trigger!.focus();
-          trigger!.dispatchEvent(
-            new f.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
-          );
-        });
-        await act(async () => {
-          const add = [
-            ...f.dom.window.document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
-          ].find((item) => item.textContent === '添加自定义 MCP')!;
-          add.focus();
-          add.dispatchEvent(
-            new f.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
-          );
-        });
-        return trigger;
-      };
       await openSettings();
-      await clickSetting('设置分类', '插件');
-      await clickSetting('插件分类', '插件');
-      expect(main().parentElement?.classList.contains('native-settings-workspace')).toBe(true);
-      expect(rail()).toBe(main().parentElement!.lastElementChild!);
-      expect(rail().parentElement === main().parentElement).toBe(true);
-      expect(main().querySelector('form, .right-sidebar')).toBeNull();
-      expect(rail().childElementCount).toBe(0);
-      expect(main().querySelector('[aria-haspopup="menu"],.settings-list-row-trigger')).toBeNull();
-      expect(main().querySelector('[aria-label="启用 server"]')).not.toBeNull();
-      await clickSetting('插件分类', '技能');
-      expect(main().querySelector('[aria-label="启用 Shell Skill"]')).not.toBeNull();
-      expect(
-        main().querySelector('[aria-label="查看 Shell Skill 详情"],[aria-haspopup="menu"]'),
-      ).toBeNull();
+      const dialog = f.host.querySelector('.desktop-settings-dialog')!;
+      expect(dialog.querySelector('[aria-label="插件分类"], .plugin-settings')).toBeNull();
+      const categories = dialog.querySelectorAll('[aria-label="设置分类"] button');
+      expect([...categories].some((entry) => entry.textContent === '应用')).toBe(false);
       await pressEscape();
       expect(f.host.querySelector('.desktop-settings-dialog')).toBeNull();
       expect(f.input('当前会话私有草稿') === draft).toBe(true);
       expect(conversationReads()).toEqual([...reads, catchUp]);
       await f.click('插件');
       const editor = () => f.host.querySelector('.plugin-page-editor')!;
-      const addTrigger = await openAddMcp();
+      await tab('MCP');
+      const addTrigger = f.host.querySelector<HTMLButtonElement>(
+        '.kite-marketplace-toolbar-actions button',
+      )!;
+      expect(addTrigger.textContent).toBe('添加 MCP');
+      await f.click('添加 MCP');
       const name = editor().querySelector<HTMLInputElement>(
         'form[aria-label="Add MCP source"] input[aria-label="Name"]',
       )!;
@@ -749,13 +712,6 @@ export function registerHandoffTests() {
       await pressEscape();
       expect(editor().childElementCount).toBe(0);
       expect(f.host.activeElement === addTrigger).toBe(true);
-      const tab = (title: string) =>
-        act(async () => {
-          const button = [
-            ...f.host.querySelectorAll<HTMLButtonElement>('.kite-plugin-storefront [role=tab]'),
-          ].find((node) => node.textContent === title)!;
-          button.dispatchEvent(new f.dom.window.MouseEvent('mousedown', { bubbles: true }));
-        });
       await tab('技能');
       await f.click('查看 Shell Skill 详情');
       expect(editor().querySelector('.plugin-entry h2')?.textContent).toBe('Shell Skill');
@@ -766,7 +722,7 @@ export function registerHandoffTests() {
       await pressEscape();
       expect(editor().childElementCount).toBe(0);
       expect(f.host.activeElement?.getAttribute('aria-label')).toBe('查看 Shell Skill 详情');
-      await tab('插件');
+      await tab('MCP');
       await f.click('管理 server');
       expect(editor().querySelector('.right-sidebar[aria-label="server"]')).not.toBeNull();
       await pressEscape();
@@ -785,8 +741,8 @@ export function registerHandoffTests() {
         ),
       ).toBe(false);
       expect(f.calls.some((input) => input.method === 'settings.userMcp.close')).toBe(true);
-      expect(f.calls.filter((input) => input.method === 'settings.skills.open')).toHaveLength(2);
-      expect(f.calls.filter((input) => input.method === 'settings.skills.close')).toHaveLength(2);
+      expect(f.calls.filter((input) => input.method === 'settings.skills.open')).toHaveLength(1);
+      expect(f.calls.filter((input) => input.method === 'settings.skills.close')).toHaveLength(1);
     } finally {
       await f.close();
     }

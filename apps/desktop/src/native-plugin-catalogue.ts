@@ -366,6 +366,32 @@ export function useMarketCatalogue(
       bundledVersions: prior?.identity === identity ? prior.bundledVersions : undefined,
     }));
   };
+  const applyToggle = (plugin: NativeInstalledPlugin) => {
+    if (current.current !== identity) return;
+    epoch.current++;
+    setSnapshot((prior) => {
+      const plugins = prior?.identity === identity ? prior.plugins : undefined;
+      if (
+        !plugins?.some(
+          (row) => row.pluginId === plugin.pluginId && row.revision === plugin.revision,
+        )
+      )
+        return prior;
+      return {
+        ...prior,
+        identity,
+        plugins: plugins.map((row) =>
+          row.pluginId === plugin.pluginId
+            ? {
+                ...plugin,
+                account: plugin.account ?? row.account,
+                installationComplete: plugin.installationComplete ?? row.installationComplete,
+              }
+            : row,
+        ),
+      };
+    });
+  };
   const refresh = () => {
     if (current.current !== identity) return;
     epoch.current++;
@@ -427,13 +453,24 @@ export function useMarketCatalogue(
       if (epoch.current === read) epoch.current++;
     };
   }, [bridge, generation, identity, paused, registrationRevision, revision, storeId, workspaceId]);
-  // A login may finish in the system browser after the detail has been dismissed.
+  const connectionWatch = useRef({ identity, attempts: 0 });
+  // Authorization can finish before the Service confirms its first authenticated handshake.
   useEffect(() => {
-    if (paused || active?.error || !active?.plugins?.some((plugin) => plugin.account === 'pending'))
-      return;
-    const timer = setTimeout(() => setRevision((value) => value + 1), 1200);
+    if (connectionWatch.current.identity !== identity)
+      connectionWatch.current = { identity, attempts: 0 };
+    if (paused || active?.error || !active?.plugins) return;
+    const pending = active.plugins.some((plugin) => plugin.account === 'pending');
+    const connecting = active.plugins.some(
+      (plugin) => plugin.account === 'authorized' && plugin.installationComplete === false,
+    );
+    if (!connecting) connectionWatch.current.attempts = 0;
+    if (!pending && (!connecting || connectionWatch.current.attempts >= 25)) return;
+    const timer = setTimeout(() => {
+      if (connecting) connectionWatch.current.attempts++;
+      setRevision((value) => value + 1);
+    }, 1200);
     return () => clearTimeout(timer);
-  }, [active, paused]);
+  }, [active, identity, paused]);
   return {
     identity,
     observeConnection,
@@ -441,6 +478,7 @@ export function useMarketCatalogue(
     plugins: active?.plugins,
     bundledVersions: active?.bundledVersions,
     replace,
+    applyToggle,
     include,
     refresh,
   };

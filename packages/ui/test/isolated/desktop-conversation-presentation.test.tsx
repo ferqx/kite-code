@@ -837,25 +837,28 @@ test('late outputs keep the historical reply and the settling live reply mounted
   }
 });
 
-test('final reply metadata stays in flow with or without output files', () => {
+test('final reply metadata uses reserved turn padding with or without output files', () => {
   const css = desktopStyles();
+  expect(css).toMatch(
+    /\.agent-turn-final:has\([^{}]+,\s*\.kite-client \[data-reply-actions-pending\] \{\s*padding-block-end: calc\(\s*var\(--conversation-block-gap\) \+ var\(--icon-button-size-sm\)/,
+  );
   const rule = css.match(
     /\.kite-client \.agent-turn-final \.message\.assistant > \.message-meta \{[^}]*\}/,
   )?.[0];
   expect(rule).toBeDefined();
   const dom = new JSDOM(
-    `<!doctype html><style>.message-meta {position:absolute;top:100%} ${rule}</style><div class="kite-client"><div class="agent-turn-final"><article class="message assistant"><p>Done</p><section class="turn-output-files">Files</section><footer class="message-meta"><button>Copy</button></footer></article></div><article class="message user"><footer class="message-meta">User metadata</footer></article></div>`,
+    `<!doctype html><style>.message-meta {position:relative;top:auto} ${rule}</style><div class="kite-client"><div class="agent-turn-final"><article class="message assistant"><p>Done</p><section class="turn-output-files">Files</section><footer class="message-meta"><button>Copy</button></footer></article></div><article class="message user"><footer class="message-meta">User metadata</footer></article></div>`,
   );
   try {
     const footer = dom.window.document.querySelector('.assistant > .message-meta')!;
-    expect(dom.window.getComputedStyle(footer).position).toBe('relative');
-    expect(dom.window.getComputedStyle(footer).top).toBe('auto');
+    expect(dom.window.getComputedStyle(footer).position).toBe('absolute');
+    expect(dom.window.getComputedStyle(footer).top).toBe('100%');
     expect(
       dom.window.getComputedStyle(dom.window.document.querySelector('.user > .message-meta')!)
         .position,
-    ).toBe('absolute');
+    ).toBe('relative');
     dom.window.document.querySelector('.turn-output-files')!.remove();
-    expect(dom.window.getComputedStyle(footer).position).toBe('relative');
+    expect(dom.window.getComputedStyle(footer).position).toBe('absolute');
   } finally {
     dom.window.close();
   }

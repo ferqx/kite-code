@@ -371,3 +371,10 @@ macOS arm64 已核新版完整 Native 的归档安装、运行中版本选择、
 当前 macOS arm64 有 Electron Node 制品的本地窗口、配套 Service、安装生命周期和离线维护实测。迁移前的 Linux arm64 安装与 Windows x64 向导、使用锁和 Shell 证据只适用于当时的候选。新版 Linux 与 Windows Native 生命周期、最终签名制品及完整 T001—T114/E01—E14 仍需各自的实际证据。版本 smoke 只核 executable 和引擎，报告 `mainLifecycleQualified:false`。归档 SHA 和 manifest 提供完整性校验，发布者认证由签名和适用的平台流程核验。
 
 完整闭包、双 prefix nonce CAS 和父 shell cache 的持久理由见[Native 登记决定](../../../.agents/notes/implemented/architecture/2026-10-04-native-complete-closure-and-cli-registration.md)；Node/Bun 引擎独立测量见[SQLite 选择决定](../../../.agents/notes/implemented/architecture/2026-10-04-selected-sqlite-engine-and-worker-identity.md)。Note 状态不能替代上述平台和发布证据。
+
+
+### Google 连接的首发与内测制品
+
+公开首发不携带 Google 桌面 OAuth 配置；公开包和现有内部候选 CI 均显式关闭注入。Mac DMG 和 Windows Setup 在封装前校验候选的 Electron Main，避免把已携带测试配置的候选误当公开包；拒绝配置错误，不降级为其他凭据。正式 Google 连接另行配置并验收，此时不支持以生产名义注入。
+
+专用 Google 内测制品由可信构建机显式设置 `KITE_GOOGLE_DESKTOP_OAUTH_CHANNEL=internal`、`KITE_GOOGLE_DESKTOP_OAUTH_EXPECTED_CLIENT_ID`（独立固定的测试客户端 ID）和 `KITE_GOOGLE_DESKTOP_OAUTH_FILE`（私有 Desktop JSON 绝对路径）。只接受通过校验且与固定 ID 完全一致的客户端；OAuth 元数据只打入 Electron Main。Desktop 客户端的静态值可从安装包提取，不能用作后台密钥。用户授权令牌、Web 客户端密钥和服务账号密钥不进入制品。内测制品不要上传到公共发行渠道，是否可授权仍由 Google 测试名单控制。

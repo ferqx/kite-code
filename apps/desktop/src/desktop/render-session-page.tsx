@@ -965,7 +965,7 @@ export function renderSessionPage(
               !directory?.unavailable
             }
             settingsOpen={settingsOpen}
-            registrationRevision={state?.promptReferenceRevision}
+            registrationRevision={state?.pluginCatalogueRevision}
             marketplaceBrowse={marketplaceBrowse}
             navigation={pluginNavigation}
             onDetailChange={setPluginBackLink}

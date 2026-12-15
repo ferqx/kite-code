@@ -4,6 +4,7 @@ import {
   McpOAuthError,
   type McpOAuthProviderOptions,
 } from '@kite-ai/agent/mcp';
+import { googleWorkspaceReadOnlyScopes } from '@kite-ai/plugins/google-workspace';
 import {
   discoverOAuthServerInfo,
   exchangeAuthorization,
@@ -24,7 +25,11 @@ import {
   decodeMcpOAuthLauncherObservation,
   type McpOAuthLauncherObservation,
 } from './mcp-oauth-launcher-evidence';
-import { createMcpOAuthNetwork, type McpOAuthNetworkOptions } from './mcp-oauth-network';
+import {
+  createMcpOAuthNetwork,
+  McpOAuthNetworkError,
+  type McpOAuthNetworkOptions,
+} from './mcp-oauth-network';
 import {
   type PluginAuthorizationOutcome,
   pluginAuthorizationPage,
@@ -46,12 +51,27 @@ export class McpOAuthGrantRejected extends McpOAuthSessionError {
 
 // The SDK validates the metadata issuer. Keep the host's stricter URL policy
 // and exact advertised spelling, including any explicit trailing slash.
-function checkIssuer(info: OAuthServerInfo, allowLoopbackForTests: boolean) {
+export function checkMcpOAuthIssuer(
+  info: OAuthServerInfo,
+  serverUrl: string,
+  allowLoopbackForTests: boolean,
+) {
   const metadata = info.authorizationServerMetadata;
   if (!metadata) return;
   const { issuer } = metadata;
   const selected = info.resourceMetadata?.authorization_servers?.[0];
   const url = URL.canParse(issuer) ? new URL(issuer) : undefined;
+  // Google Workspace MCP metadata advertises the root with a slash while its
+  // authorization server returns the canonical issuer without one. Preserve
+  // that canonical value for RFC 9207; never normalize arbitrary issuers.
+  const knownGoogleIssuer =
+    googleWorkspaceReadOnlyScopes.has(serverUrl) &&
+    info.resourceMetadata?.resource === serverUrl &&
+    selected === 'https://accounts.google.com/' &&
+    info.resourceMetadata.authorization_servers?.length === 1 &&
+    issuer === 'https://accounts.google.com' &&
+    metadata.authorization_endpoint === 'https://accounts.google.com/o/oauth2/v2/auth' &&
+    metadata.token_endpoint === 'https://oauth2.googleapis.com/token';
   if (
     !url ||
     (url.protocol !== 'https:' &&
@@ -62,7 +82,7 @@ function checkIssuer(info: OAuthServerInfo, allowLoopbackForTests: boolean) {
     // SDK v2 keeps the key but coerces a malformed RFC 9207 flag to undefined.
     (Object.hasOwn(metadata, 'authorization_response_iss_parameter_supported') &&
       typeof metadata.authorization_response_iss_parameter_supported !== 'boolean') ||
-    (selected !== undefined && issuer !== selected)
+    (selected !== undefined && issuer !== selected && !knownGoogleIssuer)
   )
     throw new McpOAuthSessionError('mcp_oauth_discovery_failed');
 }
@@ -95,7 +115,11 @@ export interface McpOAuthSessionOptions {
   ) => Promise<void>;
   readonly network?: Pick<
     McpOAuthNetworkOptions,
-    'resolveAddresses' | 'allowLoopbackForTests' | 'trustedTestCertificate' | 'limits'
+    | 'resolveAddresses'
+    | 'allowLoopbackForTests'
+    | 'trustedTestCertificate'
+    | 'limits'
+    | 'networkPolicy'
   >;
   readonly callbackTimeoutMs?: number;
   readonly now?: () => number;
@@ -105,6 +129,27 @@ export interface McpOAuthSessionOptions {
     progress(stage: 'browser' | 'callback'): void;
   };
   readonly onPhase?: (phase: 'authorizing' | 'refreshing') => Promise<void>;
+}
+
+function exactGoogleReadOnlyScope(serverUrl: string, scopes?: readonly string[]) {
+  const expected = googleWorkspaceReadOnlyScopes.get(serverUrl);
+  return expected && scopes?.length === 1 && scopes[0] === expected ? expected : undefined;
+}
+
+/** Google includes the granted scope alongside its code. It is not a new source of authority. */
+export function mcpOAuthCodeFieldsAllowed(
+  fields: URLSearchParams,
+  serverUrl: string,
+  scopes?: readonly string[],
+) {
+  const expected = exactGoogleReadOnlyScope(serverUrl, scopes);
+  return [...fields.keys()].every(
+    (key) =>
+      key === 'code' ||
+      key === 'state' ||
+      key === 'iss' ||
+      (key === 'scope' && !!expected && fields.get(key) === expected),
+  );
 }
 
 /** One admitted operation's private protocol state. It is not an MCP transport or execution owner. */
@@ -158,6 +203,16 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
     fresh();
     const resourceMetadataUrl = options.resourceMetadataUrl ?? cached?.resourceMetadataUrl;
     let fetchFailure: unknown;
+    const discoveryFailure = () => {
+      if (
+        fetchFailure instanceof McpOAuthNetworkError &&
+        ['mcp_oauth_network_policy_unavailable', 'mcp_oauth_proxy_connect_failed'].includes(
+          fetchFailure.code,
+        )
+      )
+        return fail(fetchFailure.code);
+      return fail('mcp_oauth_discovery_failed');
+    };
     const info = await discoverOAuthServerInfo(new URL(options.serverUrl), {
       ...(resourceMetadataUrl ? { resourceMetadataUrl: new URL(resourceMetadataUrl) } : {}),
       async fetchFn(input, init) {
@@ -172,11 +227,11 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
       },
     }).catch(() => {
       fresh();
-      return fail('mcp_oauth_discovery_failed');
+      return discoveryFailure();
     });
-    if (fetchFailure) fail('mcp_oauth_discovery_failed');
+    if (fetchFailure) discoveryFailure();
     fresh();
-    checkIssuer(info, options.network?.allowLoopbackForTests === true);
+    checkMcpOAuthIssuer(info, options.serverUrl, options.network?.allowLoopbackForTests === true);
     const issuerChanged = cached !== undefined && issuerOf(cached) !== issuerOf(info);
     const resource = await selectResourceURL(
       new URL(options.serverUrl),
@@ -265,7 +320,7 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
             values.every((key) => denialKeys.includes(key)) &&
             (url.searchParams.get('error_description')?.length ?? 0) <= 8192;
           const validCode =
-            values.every((key) => key === 'code' || key === 'state' || key === 'iss') &&
+            mcpOAuthCodeFieldsAllowed(url.searchParams, options.serverUrl, options.scopes) &&
             code &&
             code.length <= 8192 &&
             ![...code].some((character) => {
@@ -437,6 +492,8 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
       flowFresh();
       await options.desktopLogin?.verify();
       flowFresh();
+      const exactScope = exactGoogleReadOnlyScope(options.serverUrl, options.scopes);
+      if (exactScope && tokens.scope !== exactScope) fail('mcp_oauth_material_invalid');
       await provider.saveTokens(tokens, {
         discoveryState: discovered.discoveryState,
         ...(registeredClient ? { clientInformation: registeredClient } : {}),
@@ -508,7 +565,15 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
         fetchFn: network.fetch,
       });
       assertFresh();
-      await provider.saveTokens(next, { discoveryState: discovered.discoveryState });
+      const exactScope = exactGoogleReadOnlyScope(options.serverUrl, options.scopes);
+      if (
+        exactScope &&
+        (tokens.scope !== exactScope || (next.scope ?? tokens.scope) !== exactScope)
+      )
+        fail('mcp_oauth_material_invalid');
+      await provider.saveTokens(exactScope ? { ...next, scope: exactScope } : next, {
+        discoveryState: discovered.discoveryState,
+      });
     } catch (error) {
       if (error instanceof McpOAuthSessionError) throw error;
       if (error instanceof McpOAuthError) throw new McpOAuthSessionError(error.code);

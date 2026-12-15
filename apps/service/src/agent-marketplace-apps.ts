@@ -1,10 +1,16 @@
 import { isDeepStrictEqual } from 'node:util';
+import { pluginApp } from '@kite-ai/plugins';
+import {
+  type MarketplaceAppRelease,
+  pluginApps,
+  tencentDocsMcpEndpoint,
+  yuqueApiEndpoint,
+} from '@kite-ai/plugins/releases';
 import {
   type RegistryPluginContext,
   registryInspection,
   resolveRegistryMcpOptions,
 } from './agent-plugin-registry';
-import { type MarketplaceAppRelease, pluginApps } from './plugin-app-releases';
 
 // Only stable, numeric X.Y.Z releases are bundled. Git refs and MCP protocol
 // versions do not participate in this ordering.
@@ -76,7 +82,21 @@ export function isMarketplaceAppEntry(entryId?: string) {
 }
 
 export function publicAppEndpoint(entryId: string) {
-  return catalogue.get(entryId)?.latest.endpoint;
+  const endpoint = catalogue.get(entryId)?.latest.endpoint;
+  // Yuque is an authenticated REST adapter. Its previews are bundled, not fetched over MCP.
+  return pluginApp(entryId)?.retired || (endpoint && usesYuqueReadOnlyAdapter(entryId, endpoint))
+    ? undefined
+    : endpoint;
+}
+
+/** The official bundled Tencent Docs URL is the sole raw Authorization exception. */
+export function usesTencentDocsAuthorization(entryId: string | undefined, endpoint: string) {
+  return entryId === 'kite-apps:tencent-docs' && endpoint === tencentDocsMcpEndpoint;
+}
+
+/** Only the bundled Yuque install may route its credential through the read-only adapter. */
+export function usesYuqueReadOnlyAdapter(entryId: string | undefined, endpoint: string) {
+  return entryId === 'kite-apps:yuque' && endpoint === yuqueApiEndpoint;
 }
 
 export function resolveMarketplaceApp(entryId: string, version?: string) {
@@ -93,7 +113,8 @@ export function resolveMarketplaceApp(entryId: string, version?: string) {
         {
           type: 'streamable-http',
           url: release.endpoint,
-          ...(release.bearer && {
+          ...((release.bearer || usesTencentDocsAuthorization(entryId, release.endpoint)) && {
+            // Reuse the existing secret slot; the verified installation selects wire encoding.
             headers: [
               { name: 'Authorization', value: 'Bearer {token}', isRequired: true, isSecret: true },
             ],

@@ -198,7 +198,6 @@ export function NativeMcpSettings({
   const pendingOperation = [...records.values()].some(
     (row) => row.storeId === storeId && pending(row) && (!row.legacy || row.legacyUser),
   );
-  const historical = switchesOnly ? notices.filter(({ row }) => row.legacy && pending(row)) : [];
   const livePendingId = [...records.values()].find(
     (row) =>
       row.storeId === storeId &&
@@ -853,56 +852,68 @@ export function NativeMcpSettings({
             重试读取 MCP
           </Button>
         )}
-        {hasMatches && (
-          <section className="catalogue-section" aria-label="MCP sources">
-            {!!matchingSources?.length && (
+        {(hasMatches || switchesOnly) && (
+          <section
+            className="catalogue-section"
+            aria-label={switchesOnly ? '自定义 MCP' : 'MCP sources'}
+          >
+            {(switchesOnly || !!matchingSources?.length) && (
               <>
-                <div className="provider-directory-heading">
-                  <h3>自定义连接</h3>
-                  {!switchesOnly && !readFailed && refreshAction}
-                </div>
-                <ul className="provider-instance-list">
-                  {matchingSources?.map((row) => (
-                    <NativeSettingsListRow
-                      key={row.id}
-                      label={`管理 ${row.name}`}
-                      title={row.name}
-                      mark={serviceMark}
-                      description={`${row.transport?.toUpperCase() ?? '配置需要检查'}${row.address ? ` · ${row.address}` : ''}`}
-                      selected={source?.id === row.id}
-                      controls={source?.id === row.id ? `${fieldId}-editor` : undefined}
-                      disabled={!panelHost}
-                      onOpen={
-                        switchesOnly
-                          ? undefined
-                          : (event) => {
-                              openPanel({ kind: 'source', id: row.id }, event.currentTarget);
+                {!switchesOnly && (
+                  <div className="provider-directory-heading">
+                    <h3>自定义连接</h3>
+                    {!readFailed && refreshAction}
+                  </div>
+                )}
+                {facts && !readFailed && !matchingSources?.length && switchesOnly && (
+                  <p className="plugin-settings-empty" role="status">
+                    {facts.sources.length ? '未找到匹配的 MCP 服务。' : '暂无 MCP 服务。'}
+                  </p>
+                )}
+                {!!matchingSources?.length && (
+                  <ul className="provider-instance-list">
+                    {matchingSources?.map((row) => (
+                      <NativeSettingsListRow
+                        key={row.id}
+                        label={`管理 ${row.name}`}
+                        title={row.name}
+                        mark={serviceMark}
+                        description={`${row.transport?.toUpperCase() ?? '配置需要检查'}${row.address ? ` · ${row.address}` : ''}`}
+                        selected={source?.id === row.id}
+                        controls={source?.id === row.id ? `${fieldId}-editor` : undefined}
+                        disabled={!panelHost}
+                        onOpen={
+                          switchesOnly
+                            ? undefined
+                            : (event) => {
+                                openPanel({ kind: 'source', id: row.id }, event.currentTarget);
+                              }
+                        }
+                        status={
+                          <>
+                            <span
+                              className={`provider-badge${row.connection.state === 'ready' ? ' is-configured' : ''}`}
+                            >
+                              <span className="provider-status-dot" />
+                              {statusLabel(row)}
+                            </span>
+                            {!switchesOnly && <StoreIcon name="ChevronRight" size={14} />}
+                          </>
+                        }
+                        actions={
+                          <Switch
+                            aria-label={`启用 ${row.name}`}
+                            checked={row.enabled}
+                            disabled={!writable || !row.configured}
+                            onCheckedChange={(enabled) =>
+                              void submit({ kind: 'enabled', serverId: row.id, enabled })
                             }
-                      }
-                      status={
-                        <>
-                          <span
-                            className={`provider-badge${row.connection.state === 'ready' ? ' is-configured' : ''}`}
-                          >
-                            <span className="provider-status-dot" />
-                            {statusLabel(row)}
-                          </span>
-                          {!switchesOnly && <StoreIcon name="ChevronRight" size={14} />}
-                        </>
-                      }
-                      actions={
-                        <Switch
-                          aria-label={`启用 ${row.name}`}
-                          checked={row.enabled}
-                          disabled={!writable || !row.configured}
-                          onCheckedChange={(enabled) =>
-                            void submit({ kind: 'enabled', serverId: row.id, enabled })
-                          }
-                        />
-                      }
-                    />
-                  ))}
-                </ul>
+                          />
+                        }
+                      />
+                    ))}
+                  </ul>
+                )}
               </>
             )}
             {matchingPlugins.length > 0 && (
@@ -977,12 +988,6 @@ export function NativeMcpSettings({
               </section>
             )}
           </section>
-        )}
-        {historical.length > 0 && (
-          <details>
-            <summary className="plugin-disclosure-row">历史 MCP 操作</summary>
-            {historical.map(operationNotice)}
-          </details>
         )}
         {switchesOnly &&
           [...records.values()].some(

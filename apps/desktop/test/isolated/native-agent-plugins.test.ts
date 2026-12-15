@@ -786,6 +786,57 @@ test('a missing historical selector does not silently track HEAD; a blank new se
   expect(refs).toEqual([revision, undefined, undefined]);
 });
 
+test('plugin toggle returns the affected installation without replacing the catalogue', async () => {
+  const profile = await realpath(await mkdtemp(join(tmpdir(), 'kite-native-toggle-')));
+  try {
+    const store = createAgentPluginStore(profile);
+    const files = new Map([
+      [
+        'plugin.json',
+        Buffer.from(
+          JSON.stringify({
+            $schema: 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json',
+            name: 'toggle-fixture',
+          }),
+        ),
+      ],
+    ]);
+    const first = store.install(
+      { source: 'first/toggle-fixture', revision: 'a'.repeat(40), files },
+      'workspace',
+    );
+    const other = store.install(
+      { source: 'second/other-fixture', revision: 'b'.repeat(40), files },
+      'workspace',
+    );
+    const owner = new NativeAgentPlugins(
+      {
+        acquire: async () => {
+          throw Error('unexpected_remote_fetch');
+        },
+        inspect: () => {
+          throw Error('unexpected_inspect');
+        },
+        store,
+      },
+      () => ({ generation: 1, storeId: 'store', workspaceId: 'workspace', selection: 3 }),
+    );
+    const result = await owner.invoke({
+      ...identity,
+      method: 'settings.plugins.setEnabled',
+      pluginId: first.id,
+      enabled: false,
+    });
+    if (result?.kind !== 'settings.plugins.list') throw Error('expected_list');
+    expect(result.plugins.map(({ pluginId, enabled }) => [pluginId, enabled])).toEqual([
+      [first.id, false],
+    ]);
+    expect(store.list('workspace').find(({ id }) => id === other.id)?.enabled).toBe(true);
+  } finally {
+    await rm(profile, { recursive: true, force: true });
+  }
+});
+
 test('real local store loss does not produce a market row, remote request, or repair', async () => {
   const profile = await realpath(await mkdtemp(join(tmpdir(), 'kite-native-filter-')));
   try {

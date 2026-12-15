@@ -1,3 +1,4 @@
+import type { PluginApp } from '@kite-ai/plugins';
 import {
   Button,
   ButtonSpinner,
@@ -10,7 +11,6 @@ import {
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { NativeSettingsRequestPort } from './native-bridge';
 import { StoreIcon } from './native-plugin-storefront';
-import type { PluginApp } from './plugin-apps';
 import type { NativePluginRequest, NativePluginTool } from './plugin-bridge';
 
 function PromptSample({ text, icon }: PluginApp['examples'][number]) {

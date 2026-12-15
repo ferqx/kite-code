@@ -7,19 +7,21 @@ import {
   plugin,
   pluginActions,
   press,
+  remotePlugin,
   settingsFixture,
   settingsTab,
 } from './fixture';
 
 export function registerMarketplaceTests() {
   for (const inline of [true, false]) {
-    test(`${inline ? 'storefront' : 'settings'} keeps plugin readiness across session changes within one workspace`, async () => {
+    test(`${inline ? 'discovery' : 'installed view'} keeps plugin readiness across session changes within one workspace`, async () => {
       const list = () => ({
         kind: 'settings.plugins.list' as const,
         plugins: [
           {
             ...plugin,
             marketplaceEntryId: 'kite-apps:linear',
+            installationComplete: true,
             manifest: { name: 'Linear' },
             account: 'authorized' as const,
             mcp: [
@@ -38,7 +40,7 @@ export function registerMarketplaceTests() {
       await settingsFixture(
         async ({ render, button, doc, send }) => {
           await render('workspace-a', 'session-a');
-          if (!inline) await press(button('插件'));
+          if (!inline) await press(button('已安装'));
           const row = () =>
             doc.querySelector(
               inline
@@ -46,11 +48,11 @@ export function registerMarketplaceTests() {
                 : '.plugin-settings-installed .kite-app-status',
             );
           const initial = row();
-          expect(initial?.textContent).toContain('已连接');
+          expect(initial?.textContent).toContain(inline ? '已安装' : '已连接');
           await render('workspace-a', 'session-b');
           expect(row() === initial).toBeTrue();
           await render('workspace-a', 'session-c');
-          expect(row()?.textContent).toContain('已连接');
+          expect(row()?.textContent).toContain(inline ? '已安装' : '已连接');
           expect(reads).toBe(1);
           expect(
             send.some(
@@ -70,11 +72,31 @@ export function registerMarketplaceTests() {
     });
   }
 
+  test('a staged app does not offer installed management before a verified connection', async () => {
+    const staged: NativeInstalledPlugin = {
+      ...remotePlugin,
+      marketplaceEntryId: 'kite-apps:github',
+      manifest: { name: 'GitHub', version: '0.1.0' },
+      installationComplete: false,
+    };
+    await settingsFixture(
+      async ({ render, button }) => {
+        await render('workspace-a', 'session-a');
+        await press(button('应用'));
+        await press(button('查看 GitHub 详情'));
+        expect(button('更多操作')).toBeUndefined();
+      },
+      undefined,
+      [staged],
+    );
+  });
+
   test('a bundled app shows the installed release, update preview and actual rollback target', async () => {
     const entryId = 'kite-apps:github';
     const current: NativeInstalledPlugin = {
       ...plugin,
       marketplaceEntryId: entryId,
+      installationComplete: true,
       source: 'https://github.com/ferqx/kite-code',
       manifest: { name: 'GitHub', version: '0.1.0' },
       skills: [],
@@ -107,7 +129,7 @@ export function registerMarketplaceTests() {
     await settingsFixture(
       async ({ render, button, doc, send }) => {
         await render('workspace-a', 'session-a');
-        await press(button('插件'));
+        await press(button('应用'));
         await press(button('查看 GitHub 详情'));
         const panel = () => doc.querySelector('.plugin-page-editor')!;
         expect(button('连接 GitHub', panel())).toBeUndefined();
@@ -194,7 +216,7 @@ export function registerMarketplaceTests() {
     await settingsFixture(
       async ({ render, button, doc, send }) => {
         await render('workspace-a');
-        await press(button('插件'));
+        await press(button('应用'));
         await press(button(`管理 ${plugin.manifest.name}`));
         const panel = doc.querySelector('.plugin-page-editor')!;
         await pluginActions(doc, '检查更新');
@@ -223,8 +245,8 @@ export function registerMarketplaceTests() {
         await back();
         await press(settingsTab(doc, '技能'));
         expect(settingsTab(doc, '技能').getAttribute('aria-selected')).toBe('true');
-        await press(settingsTab(doc, '插件'));
-        expect(settingsTab(doc, '插件').getAttribute('aria-selected')).toBe('true');
+        await press(settingsTab(doc, '应用'));
+        expect(settingsTab(doc, '应用').getAttribute('aria-selected')).toBe('true');
         expect(doc.querySelector('.plugin-page-editor h2')?.textContent).toBeUndefined();
         expect(button('管理 modern-web-guidance')).toBeDefined();
       },

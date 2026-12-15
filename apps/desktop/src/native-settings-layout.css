@@ -115,6 +115,13 @@
   padding: var(--settings-title-inset) var(--settings-page-gutter) 15px;
   border-block-end: 1px solid var(--border);
 }
+.kite-client
+  .native-settings-layout.desktop-settings
+  .native-settings-detail:has(.mcp-connection-fields)
+  > .native-settings-detail-header {
+  border-block-end: none;
+  box-shadow: none;
+}
 .kite-client .native-settings-layout.desktop-settings .native-settings-heading-copy {
   display: flex;
   min-width: 0;

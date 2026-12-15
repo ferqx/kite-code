@@ -50,6 +50,7 @@ import {
   safeProviderEndpoint,
 } from './model-providers';
 import { modelRoleModelIds } from './model-roles';
+import type { NetworkPolicy } from './network-policy';
 import { type UserConfiguration, withoutProjectModels } from './user-configuration';
 import {
   automaticWebSearchConfiguration,
@@ -516,6 +517,8 @@ export function createConfigurationManagement(options: {
   vault: ReturnType<typeof createCredentialVault>;
   persistence: 'os' | 'temporary';
   explicit: () => JsonObject;
+  /** Paired desktop user-only transport snapshot; never from workspace input. */
+  networkPolicy?: () => Promise<NetworkPolicy>;
 }): ConfigurationManagementPort &
   Required<Pick<ConfigurationManagementPort, 'readWebSearch' | 'updateWebSearch'>> {
   const userConfiguration = options.userConfiguration;
@@ -1055,7 +1058,13 @@ export function createConfigurationManagement(options: {
               : undefined;
         input.signal?.throwIfAborted();
         assertReadSet(input.expectedReadSet);
-        const modelNames = await discoverProviderModels(baseURL, secret, input.signal);
+        const modelNames = await discoverProviderModels(
+          baseURL,
+          secret,
+          input.signal,
+          undefined,
+          await options.networkPolicy?.(),
+        );
         input.signal?.throwIfAborted();
         const actual = assertReadSet(input.expectedReadSet);
         return {
@@ -1211,7 +1220,13 @@ export function createConfigurationManagement(options: {
                   : operation.credential === 'keep'
                     ? await options.vault.resolve(originalRef as string)
                     : undefined;
-              names = await discoverProviderModels(baseURL, secret);
+              names = await discoverProviderModels(
+                baseURL,
+                secret,
+                undefined,
+                undefined,
+                await options.networkPolicy?.(),
+              );
             }
             // Discovery may take time. A stale read never consumes a new credential.
             assertReadSet(input.expectedReadSet);

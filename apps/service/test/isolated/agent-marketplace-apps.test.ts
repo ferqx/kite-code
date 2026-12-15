@@ -25,6 +25,18 @@ const expectedApps = [
   ['linear', 'https://mcp.linear.app/mcp'],
   ['notion', 'https://mcp.notion.com/mcp'],
   ['github', 'https://api.githubcopilot.com/mcp/'],
+  ['cloudbase-cn', 'https://tcb-api.cloud.tencent.com/mcp/v1'],
+  ['yunxiao', 'https://openapi-rdc.aliyuncs.com/ai/mcp'],
+  ['maxcompute-cn', 'https://mcp.maxcompute.aliyun.com/mcp'],
+  ['atlassian', 'https://mcp.atlassian.com/v2/mcp'],
+  ['clickup', 'https://mcp.clickup.com/mcp'],
+  ['monday', 'https://mcp.monday.com/mcp'],
+  ['gitlab', 'https://gitlab.com/api/v4/mcp'],
+  ['sentry', 'https://mcp.sentry.dev/mcp'],
+  ['cloudflare', 'https://mcp.cloudflare.com/mcp'],
+  ['posthog', 'https://mcp.posthog.com/mcp'],
+  ['airtable', 'https://mcp.airtable.com/mcp'],
+  ['miro', 'https://mcp.miro.com/'],
 ] as const;
 const profiles: string[] = [];
 
@@ -105,7 +117,7 @@ test('the displayed installed version must agree with the trusted release after 
 test('only shipped declarations resolve to a fixed version and HTTPS service', () => {
   // Already-installed releases rely on this exact normalization. Append a new
   // release when the declaration changes, keeping these prior receipts valid.
-  const original = {
+  const original: Partial<Record<string, string>> = {
     feishu: '4477a9f45964e68d58f8a87cfe427a13f73b355d',
     linear: '69673b0637b4f49c1c98eb41d79fd8166e85d768',
     notion: 'a064146b06e104d0094fdbabdf7df2a62641b2eb',
@@ -114,7 +126,8 @@ test('only shipped declarations resolve to a fixed version and HTTPS service', (
   for (const [slug, endpoint] of expectedApps) {
     const entryId = `kite-apps:${slug}`;
     const resolved = resolveMarketplaceApp(entryId, '0.1.0');
-    expect(resolved.revision).toBe(original[slug]);
+    expect(resolved.revision).toMatch(/^[a-f0-9]{40}$/);
+    if (original[slug]) expect(resolved.revision).toBe(original[slug]);
     expect(resolved.mcp).toEqual([
       {
         name: slug,
@@ -232,7 +245,7 @@ function placeSnapshot(profilePath: string, oldId: string, entryId: string) {
 test('exact initial desktop preview receipts retain registration and credentials at 0.1.0', () => {
   const profilePath = profile();
   const store = createAgentPluginStore(profilePath);
-  for (const [slug, endpoint] of expectedApps) {
+  for (const [slug, endpoint] of expectedApps.slice(0, 4)) {
     const entryId = `kite-apps:${slug}`;
     const released = resolveMarketplaceApp(entryId, '0.1.0');
     const version = '1.0.0';
@@ -309,4 +322,66 @@ test('exact initial desktop preview receipts retain registration and credentials
     ).toEqual({ kind: 'unchanged' });
     expect(readFileSync(file)).toEqual(before);
   }
+});
+
+test('raw authorization is derived only from the verified Tencent Docs installation', () => {
+  const entryId = 'kite-apps:tencent-docs';
+  const { context, revision } = resolveMarketplaceApp(entryId);
+  const store = createAgentPluginStore(profile());
+  const installed = store.install({
+    source: context.registryUrl,
+    revision,
+    files: new Map(),
+    marketplace: { entryId, registry: context },
+  });
+  const id = managedPluginMcpServerId(installed.id, 'tencent-docs');
+  const declared = {
+    endpoint: 'https://docs.qq.com/openapi/mcp',
+    header: 'authorization',
+    tencentDocsAuthorization: true,
+  };
+  expect(store.pluginAccountBinding(installed.id, id)).toMatchObject(declared);
+  expect(store.registryCredential('workspace', installed.id, id)).toMatchObject(declared);
+  expect(store.appInstallationConnected(installed.id, id)).toBe(false);
+  const external = {
+    registryUrl: 'https://registry.example',
+    serverName: 'example/tencent-docs',
+    version: '1.0.0',
+  };
+  const [option] = resolveRegistryMcpOptions(
+    {
+      name: external.serverName,
+      version: external.version,
+      remotes: [
+        {
+          type: 'streamable-http',
+          url: declared.endpoint,
+          headers: [{ name: 'Authorization', isSecret: true, isRequired: true, value: '{token}' }],
+        },
+      ],
+    },
+    external,
+  );
+  expect(option?.status).not.toBe('ready');
+});
+
+test('a fresh Yuque application receives the same fixed read-only adapter in both connection paths', () => {
+  const entryId = 'kite-apps:yuque';
+  const { context, revision } = resolveMarketplaceApp(entryId);
+  const store = createAgentPluginStore(profile());
+  const installed = store.install({
+    source: context.registryUrl,
+    revision,
+    files: new Map(),
+    marketplace: { entryId, registry: context },
+  });
+  const id = managedPluginMcpServerId(installed.id, 'yuque');
+  const expected = {
+    endpoint: 'https://www.yuque.com/api/v2',
+    header: 'authorization',
+    yuqueReadOnlyAdapter: true,
+  };
+  expect(store.pluginAccountBinding(installed.id, id)).toMatchObject(expected);
+  expect(store.registryCredential('workspace', installed.id, id)).toMatchObject(expected);
+  expect(store.appInstallationConnected(installed.id, id)).toBe(false);
 });

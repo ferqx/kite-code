@@ -61,6 +61,10 @@ export interface ProcessHostConfiguration {
   diagnosticSource?: HostStatusSource;
   readyPluginMcp?: ServiceOptions['readyPluginMcp'];
   skillCatalogue?: SkillCatalogueSource;
+  googleWorkspace?: (
+    runtime: AgentRuntime,
+    userMcp: UserMcpManagementPort,
+  ) => import('./google-workspace-contract').GoogleWorkspacePort;
   userMcpManagement?: (runtime?: AgentRuntime) => UserMcpManagementPort | undefined;
   registryMcpCredential?: RegistryMcpCredentialPort;
   pluginCatalogue?: ServiceOptions['pluginCatalogue'];

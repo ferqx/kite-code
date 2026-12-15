@@ -42,7 +42,7 @@
   background: var(--page-background);
   border-block-end: 1px solid var(--border);
 }
-.kite-client .kite-marketplace-toolbar-actions > button {
+.kite-client .kite-marketplace-toolbar-actions button {
   min-height: 36px;
 }
 .kite-marketplace-controls .utility-page-filters {
@@ -54,10 +54,6 @@
   align-items: center;
   gap: 0.5rem;
   flex-wrap: wrap;
-}
-.kite-marketplace-toolbar-actions [aria-pressed="true"] {
-  background: var(--control-selected);
-  color: var(--foreground);
 }
 .kite-marketplace-grid {
   display: grid;
@@ -121,6 +117,10 @@
   position: relative;
   border-radius: 99px;
   min-inline-size: 3.5rem;
+}
+/* Trailing controls must sit above the card button's full-row hit area. */
+.kite-marketplace-card > [data-slot="switch"] {
+  position: relative;
 }
 .kite-marketplace-card-copy {
   display: grid;

@@ -219,7 +219,7 @@ const remote = Bun.serve({
   },
 });
 issuer = `https://owned.fixture.invalid:${remote.port}`;
-mock.module(join(import.meta.dir, '../../src/plugin-app-releases.ts'), () => ({
+mock.module(join(import.meta.dir, '../../../../packages/plugins/src/releases.ts'), () => ({
   pluginApps: [
     { id: 'feishu', releases: [{ version: '0.1.0', endpoint: `${issuer}/mcp` }] },
     { id: 'github', releases: [{ version: '0.1.0', endpoint: `${issuer}/github`, bearer: true }] },
@@ -454,6 +454,8 @@ async function ready(workspaceId: string, app: Scope) {
 try {
   // No Workspace, Session, directory permission or model invocation exists at installation.
   await client.connect();
+  assert.equal(plugins.appInstallationConnected(github.pluginId, github.serverId), false);
+  assert.equal(plugins.appInstallationConnected(feishu.pluginId, feishu.serverId), false);
   const initial = await status();
   assert.equal(initial.credentialPresent, false);
   assert.equal(initial.requiresLogin, true);
@@ -550,6 +552,18 @@ try {
   });
   assert.ok(saved?.kind === 'status' && saved.credentialPresent);
   await Promise.all([connected(feishu), connected(github)]);
+  assert.equal(plugins.appInstallationConnected(feishu.pluginId, feishu.serverId), true);
+  assert.equal(plugins.appInstallationConnected(github.pluginId, github.serverId), true);
+  // Mimic a previously active app whose old installation has no matching receipt.
+  const slot = createHash('sha256')
+    .update(JSON.stringify(['app-installation-completion', github.serverId]))
+    .digest('hex');
+  plugins.recordConnectionCheck(github.pluginId, slot, '0'.repeat(64), 'blocked');
+  assert.equal(plugins.appInstallationConnected(github.pluginId, github.serverId), false);
+  const beforeReceiptRepair = wire.length;
+  assert.equal(connections.ready(expectedStoreId, github.pluginId, github.serverId), true);
+  assert.equal(plugins.appInstallationConnected(github.pluginId, github.serverId), true);
+  assert.equal(wire.length, beforeReceiptRepair, 'receipt repair does not open another transport');
   await request('clear', { ...github, observation: token.observation }, 409);
   assert.equal((await store.listExecutions('untrusted')).length, 0);
   assert.ok(calls.slice(afterPublicRead).includes('/mcp'));
@@ -795,6 +809,23 @@ try {
   await request('clear', { ...github, observation: saved.observation });
   for (const id of ['alpha', 'beta'])
     for (const app of [feishu, github]) assert.equal(await ready(id, app), false);
+  // A completed installation survives credential changes and disable; a reinstall starts fresh.
+  assert.equal(plugins.appInstallationConnected(github.pluginId, github.serverId), true);
+  plugins.setEnabled(github.pluginId, false);
+  assert.equal(plugins.appInstallationConnected(github.pluginId, github.serverId), true);
+  assert.equal(plugins.pluginAccountBinding(github.pluginId, github.serverId), undefined);
+  await request('status', github, 409);
+  plugins.remove(github.pluginId);
+  const reinstalledGithub = install('github');
+  assert.equal(
+    plugins.appInstallationConnected(reinstalledGithub.pluginId, reinstalledGithub.serverId),
+    false,
+  );
+  plugins.recordAppInstallationConnected(github.pluginId, github.serverId, github.installation);
+  assert.equal(
+    plugins.appInstallationConnected(reinstalledGithub.pluginId, reinstalledGithub.serverId),
+    false,
+  );
   for (const action of ['disable', 'reinstall']) {
     plugins.remove(feishu.pluginId);
     const active = install('feishu');

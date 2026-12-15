@@ -1,6 +1,10 @@
 // Isolated Native renderer artifact. Transport barriers and controls are test-only.
 import type { Execution, Message, Run } from '@kite-ai/client';
 import { createRoot } from 'react-dom/client';
+import type {
+  NativeGoogleWorkspaceRequest,
+  NativeGoogleWorkspaceResult,
+} from '../src/google-workspace-bridge';
 import type { InputMetadata } from '../src/input';
 import type { NativePendingAttachments } from '../src/input-images-bridge';
 import { NativeDesktop } from '../src/native';
@@ -785,6 +789,14 @@ const bridge: NativeBridge = {
           body: '## 会议纪要\n\n先整理会议结论，再按负责人列出待办。',
         },
       };
+    if (
+      withPluginConnections &&
+      (request.method === 'settings.googleWorkspace.read' ||
+        request.method === 'settings.googleWorkspace.import' ||
+        request.method === 'settings.googleWorkspace.connect' ||
+        request.method === 'settings.googleWorkspace.disconnect')
+    )
+      return window.pluginBrowserRequest(request);
     if (withPluginConnections && request.method.startsWith('settings.plugins.')) {
       if (
         request.method === 'settings.plugins.mcp.read' ||
@@ -1650,5 +1662,8 @@ declare global {
   interface Window {
     promptSendFixture: typeof control;
     pluginBrowserRequest(request: NativePluginRequest): Promise<NativePluginResult | null>;
+    pluginBrowserRequest(
+      request: NativeGoogleWorkspaceRequest,
+    ): Promise<NativeGoogleWorkspaceResult>;
   }
 }

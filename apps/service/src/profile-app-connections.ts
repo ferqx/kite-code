@@ -116,7 +116,15 @@ export function createProfileAppConnections(
     const scope = adapter.scope(identity);
     await scope.snapshotTools();
     assertFresh();
+    recordCompletion(pluginId, id, installation);
     return { serverId: id, label, adapter, scope, identity, assertFresh };
+  }
+  function recordCompletion(pluginId: string, id: string, installation: string) {
+    try {
+      options.pluginConnectionChecks?.recordAppInstallationConnected(pluginId, id, installation);
+    } catch {
+      // A receipt is presentation evidence, never permission to use an app.
+    }
   }
   async function ensure(id: string) {
     if (closed || !storeId) throw unavailable();
@@ -192,7 +200,9 @@ export function createProfileAppConnections(
         return false;
       try {
         slot.active.assertFresh();
-        return slot.active.adapter.getCatalogue().available;
+        if (!slot.active.adapter.getCatalogue().available) return false;
+        recordCompletion(pluginId, id, slot.installation);
+        return true;
       } catch {
         return false;
       }

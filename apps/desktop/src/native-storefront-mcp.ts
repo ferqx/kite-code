@@ -75,7 +75,13 @@ export function appConnectionError(code?: string, operation?: NativePluginMcpOpe
         : '无法读取本机授权，凭据格式不受支持。';
     case 'mcp_oauth_credential_unavailable':
       return '无法读取本机授权，请检查系统凭据库后重试。';
+    case 'mcp_oauth_network_policy_unavailable':
+    case 'mcp_oauth_proxy_connect_failed':
+    case 'mcp_http_network_policy_unavailable':
+    case 'mcp_http_proxy_connect_failed':
+    case 'mcp_http_proxy_requires_https':
     case 'mcp_oauth_discovery_failed':
+      return mcpSettingsError(code);
     case 'mcp_oauth_registration_failed':
     case 'mcp_oauth_login_failed':
       return '无法完成应用授权，请检查网络和服务状态后重试。';

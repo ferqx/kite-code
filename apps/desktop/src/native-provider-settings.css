@@ -787,8 +787,11 @@
   width: 100%;
   min-width: 0;
 }
-.kite-client .desktop-settings .mcp-form-add {
-  width: 100%;
+.kite-client .desktop-settings .mcp-settings .provider-form-grid.mcp-connection-fields {
+  grid-template-columns: minmax(0, 1fr);
+}
+.kite-client .desktop-settings .mcp-settings .mcp-form-add {
+  width: fit-content;
 }
 .kite-client .desktop-settings .mcp-settings .mcp-inline-notice p {
   margin: 0;

@@ -743,6 +743,7 @@ export function state(this: NativeCaller): NativeState {
     pendingAttachmentDrafts: !!this.privateData?.attachments,
     environmentRevision: this.environmentRevision,
     promptReferenceRevision: this.promptReferenceRevision,
+    pluginCatalogueRevision: this.pluginCatalogueRevision,
     selectedEnvironmentRevision: this.selectedEnvironmentRevision,
     outputFilesRevision: this.outputFilesRevision,
     outputLibraryRevision: this.outputLibraryRevision,

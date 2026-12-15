@@ -16,7 +16,7 @@ import {
 } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { privateDirectory } from '@kite-ai/agent/windows-path-security';
 import { releaseErrorCode } from '../release/release-arguments';
 import { confirmInTerminal } from './development-profile-permissions';
@@ -27,10 +27,11 @@ import { ensureWindowsElectronPermissions } from './windows-electron-permissions
 const repositoryRoot = resolve(import.meta.dir, '../..');
 const help = `Kite desktop development
   npm run desktop:dev
+  npm run desktop:dev -- --data-root /absolute/test-directory
   npm run desktop:dev -- --help
 Uses local Service sources, built workspace assets, and installed Electron.
 UI changes use Vite HMR; Service source changes rebuild and restart the paired Service.
-Development data stays in ~/.kite-code/development.
+Development data stays in ~/.kite-code/development unless --data-root is set.
 Incompatible development data can be backed up and replaced after interactive confirmation (default: No).
 `;
 
@@ -164,6 +165,13 @@ export function createDevelopmentDesktopDirectory(root: string): string {
   return outdir;
 }
 
+export function parseDesktopDevelopmentDataRoot(argv: readonly string[], home = homedir()): string {
+  if (!argv.length) return join(home, '.kite-code');
+  if (argv.length !== 2 || argv[0] !== '--data-root' || !argv[1] || !isAbsolute(argv[1]))
+    throw Error('desktop_development_arguments_invalid');
+  return resolve(argv[1]);
+}
+
 export async function runDevelopmentDesktop(
   input: {
     readonly argv?: readonly string[];
@@ -181,7 +189,7 @@ export async function runDevelopmentDesktop(
     process.stdout.write(help);
     return 0;
   }
-  if (argv.length) throw Error('desktop_development_arguments_invalid');
+  const dataRoot = parseDesktopDevelopmentDataRoot(argv);
   const startedAt = performance.now();
   const reportTiming = (step: string, since: number) =>
     process.stdout.write(
@@ -190,7 +198,7 @@ export async function runDevelopmentDesktop(
   const root = input.root ?? repositoryRoot;
   const artifact = selectDevelopmentServiceArtifact(root, input.executable);
   const profile = {
-    dataRoot: join(homedir(), '.kite-code'),
+    dataRoot,
     profile: 'development',
   };
   const prepareProfile = async () => {

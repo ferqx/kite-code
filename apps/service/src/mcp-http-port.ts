@@ -25,13 +25,18 @@ import {
   isMcpRegistryCredentialHeader,
   type McpRegistryCredential,
 } from '@kite-ai/agent/mcp-entry';
+import { openProxyTunnel } from '@kite-ai/agent/web-fetch';
+import { tencentDocsMcpEndpoint, yuqueApiEndpoint } from '@kite-ai/plugins/releases';
 import {
   extractWWWAuthenticateParams,
   type FetchLike,
   StreamableHTTPClientTransport,
 } from '@modelcontextprotocol/client';
 import { McpOAuthGrantRejected } from './mcp-oauth-session';
+import { allowedMcpDestinationAddress } from './mcp-public-address';
 import { mcpTestCertificate } from './mcp-test-certificate';
+import { type NetworkPolicy, proxyForNetworkPolicy } from './network-policy';
+import { handleYuqueMcpRequest } from './yuque-readonly';
 
 export class McpHttpPortError extends Error {
   readonly code: string;
@@ -120,6 +125,8 @@ export interface McpHttpPortOptions<B extends Binding = McpSessionTransportBindi
     /** Registry material is pinned to the original Job or to the verified app installation. */
     registryCredential?: {
       header: McpRegistryCredential;
+      tencentDocsAuthorization?: true;
+      yuqueReadOnlyAdapter?: true;
       withHeaders(
         request: (headers: Record<string, string>) => Promise<Response>,
       ): Promise<Response>;
@@ -130,6 +137,8 @@ export interface McpHttpPortOptions<B extends Binding = McpSessionTransportBindi
   admit(binding: B, options: { signal: AbortSignal }): Promise<void>;
   /** Host-only synchronous check after async admission/lookup and immediately before socket IO. */
   assertFresh?(binding: B, options: { signal: AbortSignal }): void;
+  /** Trusted Desktop host option; never selected by the source or its server. */
+  networkPolicy?: () => Promise<NetworkPolicy>;
   resolveAddresses?: (hostname: string) => Promise<readonly { address: string; family: 4 | 6 }[]>;
   /** Explicit localhost test qualification, never read from configuration/environment. */
   allowLoopbackForTests?: boolean;
@@ -141,42 +150,6 @@ export interface McpHttpPortOptions<B extends Binding = McpSessionTransportBindi
     timeoutMs?: number;
     maxSockets?: number;
   };
-}
-function allowedAddress(address: string, allowLoopback: boolean) {
-  const family = isIP(address);
-  if (family === 4) {
-    const octets = address.split('.').map(Number);
-    const n =
-      (octets[0]! * 0x1000000 + octets[1]! * 0x10000 + octets[2]! * 0x100 + octets[3]!) >>> 0;
-    const range = (base: number, bits: number) =>
-      Math.floor(n / 2 ** (32 - bits)) === Math.floor(base / 2 ** (32 - bits));
-    if (range(0x7f000000, 8)) return allowLoopback;
-    return ![
-      [0, 8],
-      [0x0a000000, 8],
-      [0x64400000, 10],
-      [0xa9fe0000, 16],
-      [0xac100000, 12],
-      [0xc0000000, 24],
-      [0xc0000200, 24],
-      [0xc0586300, 24],
-      [0xc0a80000, 16],
-      [0xc6120000, 15],
-      [0xc6336400, 24],
-      [0xcb007100, 24],
-      [0xe0000000, 3],
-    ].some(([base, bits]) => range(base!, bits!));
-  }
-  if (family === 6) {
-    const canonical = new URL(`http://[${address}]/`).hostname.slice(1, -1).toLowerCase();
-    if (canonical === '::1') return allowLoopback;
-    // Only ordinary global unicast. Exclude transition, documentation, benchmark and special-use ranges.
-    return (
-      /^[23][0-9a-f]{3}:/.test(canonical) &&
-      !/^2002:|^2001:(?:[0-9a-f]{0,2}:|1[0-9a-f]{2}:|db8:)|^3fff:[0-9a-f]{0,3}:/.test(canonical)
-    );
-  }
-  return false;
 }
 /** Explicit host port. Factory/import does no DNS/network; owned Job open is the only admission point. */
 export function createMcpHttpTransportPort(options: McpHttpPortOptions): McpLifecycleTransportPort {
@@ -321,6 +294,12 @@ function createHostMcpHttpTransportPort<B extends Binding>(
         (owner === 'user' ||
           url.protocol !== 'https:' ||
           !isMcpRegistryCredential(server.registryCredential.header) ||
+          (server.registryCredential.tencentDocsAuthorization &&
+            (server.registryCredential.header !== 'authorization' ||
+              server.url !== tencentDocsMcpEndpoint)) ||
+          (server.registryCredential.yuqueReadOnlyAdapter &&
+            (server.registryCredential.header !== 'authorization' ||
+              server.url !== yuqueApiEndpoint)) ||
           server.credential ||
           server.resolveHeaders ||
           server.managementCredential ||
@@ -513,10 +492,20 @@ function createHostMcpHttpTransportPort<B extends Binding>(
         !addresses.length ||
         addresses.length > 64 ||
         addresses.some(
-          (x) => isIP(x.address) !== x.family || !allowedAddress(x.address, allowLoopback),
+          (x) =>
+            isIP(x.address) !== x.family || !allowedMcpDestinationAddress(x.address, allowLoopback),
         )
       )
         throw destinationFailure('mcp_http_destination_denied');
+      const policy = options.networkPolicy
+        ? await bounded(options.networkPolicy, signal).catch(() => {
+            throw new McpHttpPortError('mcp_http_network_policy_unavailable');
+          })
+        : undefined;
+      assertFresh?.(binding, { signal });
+      const gateway = proxyForNetworkPolicy(policy, server.url);
+      if (gateway && server.url.protocol !== 'https:')
+        throw new McpHttpPortError('mcp_http_proxy_requires_https');
       const agentOptions = { keepAlive: true, maxSockets, proxyEnv: {} };
       const pinned = Object.freeze({ ...addresses[0]! }),
         agent =
@@ -526,11 +515,13 @@ function createHostMcpHttpTransportPort<B extends Binding>(
       const sockets = new Set<Socket>(),
         requests = new Set<ClientRequest>();
       let closed = false;
+      let connecting = 0;
       const lifetime = new AbortController();
       let ended!: (x: { supervision: 'ended' }) => void;
       const stopped = new Promise<{ supervision: 'ended' }>((resolve) => (ended = resolve));
       const endIfClosed = () => {
-        if (closed && !sockets.size && !requests.size) ended({ supervision: 'ended' });
+        if (closed && !sockets.size && !requests.size && !connecting)
+          ended({ supervision: 'ended' });
       };
       const fetchPinned: FetchLike = async (input, init) => {
         if (closed) throw new McpHttpPortError('mcp_http_transport_closed');
@@ -609,15 +600,63 @@ function createHostMcpHttpTransportPort<B extends Binding>(
         headers.set('host', server.url.host);
         let authorizationFailure: string | undefined,
           managementAuthenticated = false;
-        const send = () =>
-          new Promise<Response>((resolve, reject) => {
-            assertFresh?.(binding, { signal: requestSignal });
+        const send = async (
+          requestUrl = server.url,
+          method = init?.method ?? 'GET',
+          requestHeaders = headers,
+          requestBody = bytes,
+        ) => {
+          let proxySocket: Socket | undefined;
+          let proxyAgent: HttpsAgent | undefined;
+          if (gateway) {
+            if (sockets.size + connecting >= maxSockets)
+              throw new McpHttpPortError('mcp_http_proxy_connection_limit');
+            connecting++;
+            try {
+              requestSignal.throwIfAborted();
+              assertFresh?.(binding, { signal: requestSignal });
+              proxySocket = await openProxyTunnel(
+                gateway,
+                server.url,
+                pinned.address,
+                requestSignal,
+                testCertificate,
+              ).catch(() => {
+                throw new McpHttpPortError('mcp_http_proxy_connect_failed');
+              });
+              sockets.add(proxySocket);
+              proxySocket.once('close', () => {
+                sockets.delete(proxySocket!);
+                endIfClosed();
+              });
+              requestSignal.throwIfAborted();
+              assertFresh?.(binding, { signal: requestSignal });
+              proxyAgent = new HttpsAgent({ keepAlive: false, maxSockets: 1, proxyEnv: {} });
+              proxyAgent.createConnection = () => proxySocket!;
+            } catch (error) {
+              proxySocket?.destroy();
+              throw error;
+            } finally {
+              connecting--;
+              endIfClosed();
+            }
+          }
+          return new Promise<Response>((resolve, reject) => {
+            try {
+              requestSignal.throwIfAborted();
+              assertFresh?.(binding, { signal: requestSignal });
+            } catch (error) {
+              proxySocket?.destroy();
+              proxyAgent?.destroy();
+              reject(error);
+              return;
+            }
             const request = (server.url.protocol === 'https:' ? httpsRequest : httpRequest)(
-              server.url,
+              requestUrl,
               {
-                agent,
-                method: init?.method ?? 'GET',
-                headers: Object.fromEntries(headers),
+                agent: proxyAgent ?? agent,
+                method,
+                headers: Object.fromEntries(requestHeaders),
                 servername: isIP(hostname) ? undefined : hostname,
                 rejectUnauthorized: true,
                 lookup: (_host, lookupOptions, callback) => {
@@ -815,11 +854,13 @@ function createHostMcpHttpTransportPort<B extends Binding>(
               clearTimeout(timer);
               requestSignal?.removeEventListener('abort', abort);
               requests.delete(request);
+              proxyAgent?.destroy();
               endIfClosed();
             });
             if (closed || requestSignal?.aborted) abort();
-            else request.end(bytes);
+            else request.end(requestBody);
           });
+        };
         if (server.registryCredential) {
           const scope = server.registryCredential;
           const expected = typeof scope.header === 'string' ? [scope.header] : scope.header;
@@ -831,7 +872,9 @@ function createHostMcpHttpTransportPort<B extends Binding>(
                 values.length !== expected.length ||
                 values.some(([name, value]) => {
                   const format =
-                    name === 'authorization' ? /^Bearer [!-~]{1,4096}$/u : /^[!-~]{1,4096}$/u;
+                    name === 'authorization' && !scope.tencentDocsAuthorization
+                      ? /^Bearer [!-~]{1,4096}$/u
+                      : /^[!-~]{1,4096}$/u;
                   return (
                     !isMcpRegistryCredentialHeader(name) ||
                     !expected.includes(name) ||
@@ -842,6 +885,27 @@ function createHostMcpHttpTransportPort<B extends Binding>(
                 })
               )
                 throw new McpHttpPortError('mcp_http_credential_unavailable');
+              if (scope.yuqueReadOnlyAdapter) {
+                const token = material.authorization!.slice('Bearer '.length);
+                return handleYuqueMcpRequest({
+                  method: init?.method,
+                  body: bytes,
+                  allowToolCalls: owner !== 'app-catalogue',
+                  async read(url) {
+                    if (url.origin !== server.url.origin || !url.pathname.startsWith('/api/v2/'))
+                      throw new McpHttpPortError('mcp_http_endpoint_changed');
+                    const yuqueHeaders = new Headers({
+                      accept: 'application/json',
+                      host: server.url.host,
+                      'user-agent': 'Kite',
+                      'x-auth-token': token,
+                    });
+                    assertFresh?.(binding, { signal: requestSignal });
+                    requestStarted = true;
+                    return send(url, 'GET', yuqueHeaders, new Uint8Array());
+                  },
+                });
+              }
               for (const [name, value] of values) headers.set(name, value);
               assertFresh?.(binding, { signal: requestSignal });
               const pending = send();
@@ -913,8 +977,14 @@ function createHostMcpHttpTransportPort<B extends Binding>(
                 return send();
               },
             );
-          } catch {
+          } catch (error) {
             if (authorizationFailure) throw new McpAdapterError(authorizationFailure);
+            if (
+              error instanceof McpHttpPortError &&
+              (error.code === 'mcp_http_proxy_connect_failed' ||
+                error.code === 'mcp_http_proxy_connection_limit')
+            )
+              throw error;
             if (!requestStarted && !requestSignal.aborted)
               throw new McpCredentialUnavailableBeforeRequest();
             throw new McpHttpPortError('mcp_http_credential_unavailable');

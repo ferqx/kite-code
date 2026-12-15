@@ -2,14 +2,17 @@ import { expect, test } from 'bun:test';
 import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createAgentPluginStore, resolveMarketplaceApp } from '@kite-ai/service/agent-plugins';
+import { pluginPackage } from '@kite-ai/plugins';
+import {
+  bundledAppVersions,
+  createAgentPluginStore,
+  resolveMarketplaceApp,
+} from '@kite-ai/service/agent-plugins';
+import { directory } from '../../../../packages/plugins/scripts/sync-plugin-tools';
 import type { NativeCaller } from '../../electron/caller/core';
 import { invokeSettings } from '../../electron/caller/settings';
 import { decodeNativeRequest } from '../../electron/native-ipc';
-import { directory } from '../../scripts/sync-plugin-tools';
 import { isNativeSettingsRequest } from '../../src/native-settings-bridge';
-
-import { pluginPackage } from '../../src/plugin-apps';
 import { pluginConnectionsFixture, pluginScope } from '../plugin-connections.fixture';
 
 test('vendor catalogues are display-only and unknown providers have no fallback', async () => {
@@ -156,12 +159,7 @@ test('the native install bridge takes only a released app ID and rejects caller-
     expect(await f.respond({ ...pluginScope, method: 'settings.plugins.list' })).toEqual({
       kind: 'settings.plugins.list',
       plugins: [],
-      bundledVersions: {
-        'kite-apps:feishu': '0.1.0',
-        'kite-apps:github': '0.1.0',
-        'kite-apps:notion': '0.1.0',
-        'kite-apps:linear': '0.1.0',
-      },
+      bundledVersions: bundledAppVersions,
     });
     for (const slug of ['feishu', 'linear', 'notion', 'github']) await install(f, slug);
     const list = await f.respond({ ...pluginScope, method: 'settings.plugins.list' });

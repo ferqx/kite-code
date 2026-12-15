@@ -10,6 +10,7 @@ import { reasoningEfforts } from '@kite-ai/ai';
 import type { ReasoningEffort } from '@kite-ai/ai/sdk';
 import type { ProcessHostConfiguration } from '../bootstrap';
 import { createChildConfiguration, readSkillSelection } from '../child-configuration';
+import { createGoogleWorkspace } from '../google-workspace';
 import { createDefaultHostStatusSource } from '../host-status';
 import { parentAutoReviewContract } from '../permission-configuration';
 import { executionRootUnavailable } from '../session-execution-root';
@@ -329,6 +330,17 @@ export function createConfiguration(
           ? mcpSources.pluginAuthorization.connections.catalogue(input, signal)
           : mcp.pluginCatalogue!(input, signal)),
     pluginAuthorization: mcpSources.pluginAuthorization,
+    googleWorkspace: (runtime, userMcp) =>
+      createGoogleWorkspace(
+        {
+          profile: options.profile,
+          runtime: () => runtime,
+          credentialVault: vault,
+          subjectId: options.observerSubjectId,
+          userConfigurationPath: userConfiguration.path,
+        },
+        userMcp,
+      ),
     userMcpManagement: (runtime) =>
       runtime
         ? createUserMcpManagement({
@@ -337,7 +349,7 @@ export function createConfiguration(
             credentialVault: vault,
             ...(options.observerSubjectId ? { subjectId: options.observerSubjectId } : {}),
             userConfigurationPath: userConfiguration.path,
-            ...options.mcpSources,
+            ...processBindings.mcpNetworkOptions,
           })
         : undefined,
     configurationManagement,

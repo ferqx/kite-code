@@ -17,6 +17,97 @@
   min-inline-size: min(100%, 12rem);
 }
 
+.plugin-settings-search-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.375rem 0.5rem;
+  min-inline-size: 0;
+}
+
+.plugin-settings-search-actions .utility-page-search {
+  flex: 1 1 8rem;
+  min-inline-size: min(8rem, 100%);
+  max-inline-size: 16rem;
+}
+
+.plugin-settings-search-actions > button {
+  flex: none;
+}
+
+.plugin-app-directory {
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 1fr);
+  align-items: start;
+  gap: 1.25rem;
+  margin-block-start: 1.25rem;
+}
+
+.plugin-app-categories {
+  display: grid;
+  gap: 4px;
+  min-inline-size: 0;
+  position: sticky;
+  inset-block-start: calc(var(--plugin-controls-height, 0px) + 1.25rem);
+  max-block-size: max(
+    3rem,
+    calc(var(--plugin-list-height, 100dvh) - var(--plugin-controls-height, 0px) - 2rem)
+  );
+  overflow-y: auto;
+}
+
+.kite-client .plugin-app-categories > button {
+  justify-content: flex-start;
+  gap: 8px;
+  padding-inline: 10px;
+  white-space: nowrap;
+  color: var(--muted-foreground);
+  transition: none;
+}
+
+.plugin-app-results {
+  min-inline-size: 0;
+  container: plugin-app-results / inline-size;
+}
+
+.plugin-app-results > :is(.kite-marketplace-grid, .provider-instance-list) {
+  margin-block-start: 0;
+}
+
+@container plugin-app-results (max-width: 42rem) {
+  .plugin-app-results > .kite-marketplace-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container kite-storefront (max-width: 42rem) {
+  .plugin-app-directory {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.75rem;
+    margin-block-start: 0.75rem;
+  }
+
+  .plugin-app-categories {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    inset-block-start: var(--plugin-controls-height, 0px);
+    padding-block: 0.375rem;
+    scroll-padding-inline: 4px;
+    background: var(--page-background);
+    z-index: 1;
+  }
+
+  .plugin-app-categories > button {
+    flex: none;
+  }
+
+  .plugin-app-results :is(.kite-marketplace-card, .settings-list-row, button) {
+    scroll-margin-block-start: 3rem;
+  }
+}
+
 .plugin-settings-search > svg {
   position: absolute;
   inset-inline-start: 10px;
@@ -113,11 +204,6 @@
   color: var(--muted-foreground);
 }
 
-.plugin-preview-summary p {
-  margin: 0.15rem 0 0;
-  color: var(--muted-foreground);
-}
-
 .plugin-settings-form details[open] summary {
   margin-bottom: 0.5rem;
 }
@@ -210,6 +296,11 @@
 .plugin-settings-filters button[aria-pressed="true"] {
   background: var(--control-selected);
   color: var(--foreground);
+}
+
+.kite-client .plugin-app-categories > button[aria-pressed="true"] {
+  color: var(--foreground);
+  background: var(--control-selected);
 }
 
 .plugin-settings-mcp,

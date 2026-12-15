@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import type { Socket } from 'node:net';
+import { connect, type Socket } from 'node:net';
 import { dirname, join } from 'node:path';
 import { createMcpAdapter } from '@kite-ai/agent/mcp';
 import {
@@ -14,6 +14,8 @@ import {
 import { temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createMcpHttpTransportPort } from '../../src/mcp-http-port';
 import { createMcpOAuthNetwork } from '../../src/mcp-oauth-network';
+import { checkMcpOAuthIssuer, mcpOAuthCodeFieldsAllowed } from '../../src/mcp-oauth-session';
+import { resolveNetworkPolicy } from '../../src/network-policy';
 
 function opensslExecutable() {
   const available = Bun.which('openssl');
@@ -455,7 +457,10 @@ server.listen(0,'127.0.0.1',()=>emit({port:server.address().port}));process.stdi
   }
 }, 10000);
 
-test('baked fixture certificate permits actual OAuth and MCP TLS while retaining hostname verification and owned shutdown', async () => {
+test.each([
+  false,
+  true,
+])('owned OAuth and MCP enforce TLS and close correctly (system proxy=%s)', async (proxied) => {
   const root = temporaryDirectory('kite-mcp-trusted-fixture-tls-');
   const key = join(root, 'key.pem'),
     cert = join(root, 'cert.pem'),
@@ -489,6 +494,10 @@ test('baked fixture certificate permits actual OAuth and MCP TLS while retaining
     owned: Awaited<ReturnType<ReturnType<typeof createMcpHttpTransportPort>['open']>> | undefined;
   let port: number | undefined, closed: { sockets: number } | undefined;
   const requests: string[] = [];
+  const proxySeen: { authority: string; authorization?: string }[] = [];
+  const proxySockets = new Set<Socket>();
+  let proxy: ReturnType<typeof createServer> | undefined;
+  let denyProxy = false;
   try {
     const certificateOutput = new Response(certificate.stderr).text();
     expect(await certificate.exited).toBe(0);
@@ -545,7 +554,41 @@ server.listen(0,'127.0.0.1',()=>emit({port:server.address().port}));process.stdi
     })();
     await until(() => port !== undefined);
     const resolveAddresses = async () => [{ address: '127.0.0.1', family: 4 as const }];
-    network = createMcpOAuthNetwork({ ...options(), trustedTestCertificate, resolveAddresses });
+    if (proxied) {
+      proxy = createServer();
+      proxy.on('connect', (request, downstream, head) => {
+        proxySeen.push({ authority: request.url!, authorization: request.headers.authorization });
+        if (request.url !== `127.0.0.1:${port}` || head.length || denyProxy) {
+          downstream.end('HTTP/1.1 403 Forbidden\r\n\r\n');
+          return;
+        }
+        const upstream = connect(port!, '127.0.0.1', () => {
+          downstream.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+          downstream.pipe(upstream).pipe(downstream);
+        });
+        proxySockets.add(upstream);
+        upstream.once('close', () => {
+          proxySockets.delete(upstream);
+          downstream.destroy();
+        });
+        upstream.on('error', () => downstream.destroy());
+        downstream.once('close', () => upstream.destroy());
+        downstream.on('error', () => upstream.destroy());
+      });
+      await new Promise<void>((resolve) => proxy!.listen(0, '127.0.0.1', resolve));
+    }
+    const networkPolicy = proxy
+      ? () =>
+          resolveNetworkPolicy('system', async () => ({
+            https: `http://127.0.0.1:${(proxy!.address() as { port: number }).port}`,
+          }))
+      : undefined;
+    network = createMcpOAuthNetwork({
+      ...options(),
+      trustedTestCertificate,
+      resolveAddresses,
+      networkPolicy,
+    });
     const response = await network.fetch(`https://owned.invalid:${port}/metadata`);
     expect(await response.json()).toEqual({ owned: true });
     await until(() => requests.length === 1);
@@ -555,15 +598,28 @@ server.listen(0,'127.0.0.1',()=>emit({port:server.address().port}));process.stdi
     const mismatch = await network
       .fetch(`https://wrong.invalid:${port}/metadata`)
       .catch((error) => error);
-    expect(mismatch.code).toBe('mcp_oauth_request_failed');
-    expect(mismatch.cause).toEqual({ code: 'ERR_TLS_CERT_ALTNAME_INVALID' });
+    expect(mismatch.code).toBe(
+      proxied ? 'mcp_oauth_proxy_connect_failed' : 'mcp_oauth_request_failed',
+    );
+    if (!proxied) expect(mismatch.cause).toEqual({ code: 'ERR_TLS_CERT_ALTNAME_INVALID' });
+    if (proxied) {
+      denyProxy = true;
+      const denied = await network
+        .fetch(`https://owned.invalid:${port}/metadata`)
+        .catch((error) => error);
+      expect(denied.code).toBe('mcp_oauth_proxy_connect_failed');
+      expect(proxySeen).toHaveLength(3);
+      expect(requests).toEqual(['metadata', 'metadata']);
+      denyProxy = false;
+    }
     expect(requests).toEqual(['metadata', 'metadata']);
-    const url = `https://127.0.0.1:${port}/mcp`;
+    const url = `https://owned.invalid:${port}/mcp`;
     const transport = createMcpHttpTransportPort({
       servers: [{ id: 'owned', url }],
       allowLoopbackForTests: true,
       trustedTestCertificate,
       resolveAddresses,
+      networkPolicy,
       admit: async () => {},
     });
     owned = await transport.open(
@@ -600,10 +656,16 @@ server.listen(0,'127.0.0.1',()=>emit({port:server.address().port}));process.stdi
       'tools/list',
     ]);
     expect(closed!.sockets).toBe(0);
+    if (proxied) expect(proxySeen.length).toBeGreaterThanOrEqual(6);
+    else expect(proxySeen).toHaveLength(0);
+    for (const observed of proxySeen)
+      expect(observed).toEqual({ authority: `127.0.0.1:${port}`, authorization: undefined });
     expect(child.exitCode).toBe(0);
   } finally {
     await owned?.stop();
     await network?.close();
+    for (const socket of proxySockets) socket.destroy();
+    if (proxy) await new Promise<void>((resolve) => proxy!.close(() => resolve()));
     if (child) {
       if (child.exitCode === null) child.kill();
       await child.exited;
@@ -667,3 +729,121 @@ test('request endpoint/body/header snapshots survive held DNS and ambient proxie
     }
   }
 }, 10000);
+
+test('Google Workspace discovery accepts the issuer only with exact resource and endpoints', () => {
+  const server = 'https://drivemcp.googleapis.com/mcp/v1self';
+  const issuer = 'https://accounts.google.com';
+  const authorizationServerMetadata = {
+    issuer,
+    authorization_endpoint: 'https://accounts.google.com/o/oauth2/v2/auth',
+    token_endpoint: 'https://oauth2.googleapis.com/token',
+    response_types_supported: ['code'],
+    authorization_response_iss_parameter_supported: true,
+  };
+  const info = {
+    authorizationServerUrl: issuer,
+    resourceMetadata: { resource: server, authorization_servers: ['https://accounts.google.com/'] },
+    authorizationServerMetadata,
+  };
+  expect(() => checkMcpOAuthIssuer(info, server, false)).not.toThrow();
+  expect(() => checkMcpOAuthIssuer(info, 'https://example.invalid/mcp', false)).toThrow(
+    'mcp_oauth_discovery_failed',
+  );
+  expect(() =>
+    checkMcpOAuthIssuer(
+      {
+        ...info,
+        authorizationServerMetadata: {
+          ...authorizationServerMetadata,
+          token_endpoint: 'https://other.invalid/token',
+        },
+      },
+      server,
+      false,
+    ),
+  ).toThrow('mcp_oauth_discovery_failed');
+  expect(() =>
+    checkMcpOAuthIssuer(
+      {
+        ...info,
+        resourceMetadata: {
+          resource: server,
+          authorization_servers: ['https://accounts.google.com/', 'https://other.invalid'],
+        },
+      },
+      server,
+      false,
+    ),
+  ).toThrow('mcp_oauth_discovery_failed');
+});
+
+test('only a known Google read-only login accepts its exact scope field in a callback', () => {
+  const server = 'https://drivemcp.googleapis.com/mcp/v1self';
+  const scope = 'https://www.googleapis.com/auth/drive.readonly';
+  const params = new URLSearchParams({
+    state: 'opaque-state',
+    code: 'opaque-code',
+    iss: 'https://accounts.google.com',
+    scope,
+  });
+  expect(mcpOAuthCodeFieldsAllowed(params, server, [scope])).toBe(true);
+  expect(mcpOAuthCodeFieldsAllowed(params, 'https://elsewhere.invalid/mcp', [scope])).toBe(false);
+  expect(mcpOAuthCodeFieldsAllowed(params, server)).toBe(false);
+  params.set('scope', 'https://www.googleapis.com/auth/drive');
+  expect(mcpOAuthCodeFieldsAllowed(params, server, [scope])).toBe(false);
+  params.set('scope', scope);
+  params.set('redirect_uri', 'https://elsewhere.invalid/');
+  expect(mcpOAuthCodeFieldsAllowed(params, server, [scope])).toBe(false);
+});
+
+test.each([
+  ['https://gmailmcp.googleapis.com/mcp/v1self', 'https://www.googleapis.com/auth/gmail.readonly'],
+  [
+    'https://calendarmcp.googleapis.com/mcp/v1self',
+    'https://www.googleapis.com/auth/calendar.calendarlist.readonly',
+  ],
+  [
+    'https://docsmcp.googleapis.com/mcp/v1self',
+    'https://www.googleapis.com/auth/documents.readonly',
+  ],
+  [
+    'https://sheetsmcp.googleapis.com/mcp/v1self',
+    'https://www.googleapis.com/auth/spreadsheets.readonly',
+  ],
+])('accepts only the configured read-only scope at %s', (server, scope) => {
+  const info = {
+    authorizationServerUrl: 'https://accounts.google.com',
+    resourceMetadata: { resource: server, authorization_servers: ['https://accounts.google.com/'] },
+    authorizationServerMetadata: {
+      issuer: 'https://accounts.google.com',
+      authorization_endpoint: 'https://accounts.google.com/o/oauth2/v2/auth',
+      token_endpoint: 'https://oauth2.googleapis.com/token',
+      response_types_supported: ['code'],
+    },
+  };
+  expect(() => checkMcpOAuthIssuer(info, server, false)).not.toThrow();
+  expect(() => checkMcpOAuthIssuer(info, String(new URL('?other=true', server)), false)).toThrow(
+    'mcp_oauth_discovery_failed',
+  );
+  const callback = new URLSearchParams({ code: 'synthetic', state: 'synthetic', scope });
+  expect(mcpOAuthCodeFieldsAllowed(callback, server, [scope])).toBe(true);
+  const otherScope = 'https://www.googleapis.com/auth/drive.readonly';
+  expect(mcpOAuthCodeFieldsAllowed(callback, server, [otherScope])).toBe(false);
+  callback.set('scope', [scope, otherScope].join(' '));
+  expect(mcpOAuthCodeFieldsAllowed(callback, server, [scope])).toBe(false);
+});
+
+test('Gmail read-only callbacks reject write, compose, full-mail and cross-service grants', () => {
+  const server = 'https://gmailmcp.googleapis.com/mcp/v1self';
+  const scope = 'https://www.googleapis.com/auth/gmail.readonly';
+  for (const granted of [
+    'https://www.googleapis.com/auth/gmail.modify',
+    'https://www.googleapis.com/auth/gmail.compose',
+    'https://mail.google.com/',
+    'https://www.googleapis.com/auth/drive.readonly',
+    `${scope} https://www.googleapis.com/auth/gmail.send`,
+  ]) {
+    const callback = new URLSearchParams({ code: 'synthetic', state: 'synthetic', scope: granted });
+    expect(mcpOAuthCodeFieldsAllowed(callback, server, [scope])).toBe(false);
+  }
+});

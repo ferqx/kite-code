@@ -200,6 +200,7 @@ export function NativeSkillsSettings({
       error?: string;
       busy: boolean;
       mutationRead?: true;
+      quietRead?: true;
     }>(() => ({ owner, facts: retained?.facts, busy: canRead }));
   const [panel, setPanel] = useState<SkillDetailPanel | MarketSkillPanel>();
   const [uninstall, setUninstall] = useState<SkillUninstall>();
@@ -346,10 +347,14 @@ export function NativeSkillsSettings({
   }, [addFrom, bridge, canRead, generation, scope, workspaceId]);
   useEffect(() => {
     if (!canRead || !scope) return;
-    return watchNativeSkillMutations(bridge, scope, () => {
+    return watchNativeSkillMutations(bridge, scope, (kind) => {
       if (active.current.scope !== scope) return;
       current.current = '';
-      setView((old) => (old.owner === owner ? { ...old, mutationRead: true } : old));
+      setView((old) =>
+        old.owner === owner
+          ? { ...old, mutationRead: true, quietRead: kind === 'enablement' ? true : undefined }
+          : old,
+      );
       setRefresh((value) => value + 1);
     });
   }, [bridge, scope, canRead, owner]);
@@ -451,7 +456,9 @@ export function NativeSkillsSettings({
       current.current === readIdentity &&
       active.current.scope === scope &&
       active.current.bridge === bridge;
-    setView((old) => (old.owner === owner ? { ...old, busy: true } : { owner, busy: true }));
+    setView((old) =>
+      old.owner === owner ? { ...old, busy: !old.quietRead } : { owner, busy: true },
+    );
     void readNativeSkillCatalogue({
       bridge,
       scope,
@@ -524,6 +531,7 @@ export function NativeSkillsSettings({
     const report = reportError.current;
     enablementFlight.current = true;
     setChangingSkill(true);
+    let confirmed = false;
     try {
       const reply = await bridge.request({
         method: 'settings.skills.setEnabled',
@@ -534,6 +542,7 @@ export function NativeSkillsSettings({
         enabled,
       });
       if (reply !== null) throw Error('skill_enablement_outcome_unknown');
+      confirmed = true;
     } catch (cause) {
       if (mounted.current && active.current.scope === scope && active.current.bridge === bridge) {
         const code = safeError(cause);
@@ -546,7 +555,7 @@ export function NativeSkillsSettings({
         );
       }
     } finally {
-      notifyNativeSkillMutation(bridge, scope);
+      notifyNativeSkillMutation(bridge, scope, confirmed ? 'enablement' : undefined);
       enablementFlight.current = false;
       if (mounted.current) setChangingSkill(false);
     }
@@ -686,6 +695,14 @@ export function NativeSkillsSettings({
                       .join(' · ')}
                     open={open}
                     disabled={!panelHost}
+                    action={
+                      <Switch
+                        aria-label={`启用 ${name}`}
+                        checked={item.enabled}
+                        disabled={settingsOpen || skillSwitchLocked}
+                        onCheckedChange={(enabled) => void changeSkill(item, enabled)}
+                      />
+                    }
                   />
                 ) : (
                   <NativeSettingsListRow
@@ -725,6 +742,24 @@ export function NativeSkillsSettings({
                     description={item.description}
                     disabled={!scope || !panelHost}
                     open={open}
+                    action={
+                      onComponentChange && (
+                        <Switch
+                          aria-label={`启用 ${item.name}（来自 ${source}）`}
+                          checked={enabled}
+                          disabled={settingsOpen || componentPending || !plugin.enabled}
+                          onCheckedChange={(enabled) =>
+                            onComponentChange({
+                              pluginId: plugin.pluginId,
+                              revision: plugin.revision,
+                              component: 'skill',
+                              name: item.name,
+                              enabled,
+                            })
+                          }
+                        />
+                      )
+                    }
                   />
                 ) : (
                   <NativeSettingsListRow

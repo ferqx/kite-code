@@ -4,6 +4,7 @@ import {
   constants,
   copyFileSync,
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -320,16 +321,19 @@ console.log(initializeSqliteEngine({ root, manifestSha256 }).sourceId);
   }
 }, 60000);
 
-test('a desktop development Service generation replaces stale worktree process assets', async () => {
+test('a desktop development Service generation builds missing plugin exports and replaces stale worktree assets', async () => {
   const cache = join(repository, '.cache');
   mkdirSync(cache, { recursive: true });
   // Keep the fixture under the installed dependencies without modifying the checkout builds.
   const root = mkdtempSync(join(cache, 'kite-electron-worktree-'));
   try {
-    const workspaces = ['agent', 'ai', 'client', 'trajectory'].map((name) => `packages/${name}`);
+    const workspaces = ['agent', 'ai', 'client', 'trajectory', 'plugins'].map(
+      (name) => `packages/${name}`,
+    );
     for (const workspace of workspaces) {
       mkdirSync(join(root, workspace), { recursive: true });
-      const files = ['package.json', 'src', 'dist'];
+      const files = ['package.json', 'src'];
+      if (workspace !== 'packages/plugins') files.push('dist');
       if (workspace === 'packages/agent') files.push('assets');
       for (const file of files)
         cpSync(join(repository, workspace, file), join(root, workspace, file), {
@@ -340,7 +344,10 @@ test('a desktop development Service generation replaces stale worktree process a
     mkdirSync(join(root, 'apps/service/src'), { recursive: true });
     writeFileSync(
       join(root, 'apps/service/src/main.ts'),
-      'export function runServiceProcess() {}\n',
+      `import {googleWorkspaceTargets} from '@kite-ai/plugins/google-workspace';
+if (googleWorkspaceTargets.drive.scope !== 'drive.readonly') throw Error('unexpected Workspace export');
+export function runServiceProcess() {}
+`,
     );
     writeFileSync(join(root, 'package.json'), JSON.stringify({ type: 'module', workspaces }));
     mkdirSync(join(root, 'dist/node-development'), { recursive: true });
@@ -371,7 +378,10 @@ test('a desktop development Service generation replaces stale worktree process a
       output,
       developmentElectronExecutable(repository),
     );
-    const agent = join(output, 'services', generation.id, 'code/@kite-ai/agent');
+    const code = join(output, 'services', generation.id, 'code/@kite-ai');
+    expect(existsSync(join(root, 'packages/plugins/dist'))).toBe(false);
+    expect(existsSync(join(code, 'plugins/google-workspace.js'))).toBe(true);
+    const agent = join(code, 'agent');
     const assets = join(agent, 'tools/git-worktree');
     const worker = readFileSync(join(assets, 'worker.js'), 'utf8');
     const bunfig = readFileSync(join(assets, 'empty-bunfig.toml'), 'utf8');

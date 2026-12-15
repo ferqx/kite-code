@@ -75,7 +75,9 @@ export function createPluginAccounts({
       if (
         current.endpoint !== binding.endpoint ||
         current.installInstance !== binding.installInstance ||
-        current.header !== binding.header
+        current.header !== binding.header ||
+        current.tencentDocsAuthorization !== binding.tencentDocsAuthorization ||
+        current.yuqueReadOnlyAdapter !== binding.yuqueReadOnlyAdapter
       )
         return denied();
     };
@@ -86,6 +88,8 @@ export function createPluginAccounts({
         endpoint: binding.endpoint,
         installInstance: binding.installInstance,
         header: binding.header,
+        tencentDocsAuthorization: binding.tencentDocsAuthorization,
+        yuqueReadOnlyAdapter: binding.yuqueReadOnlyAdapter,
         revision: binding.sourceRevision,
       };
       const manage = async (
@@ -116,6 +120,8 @@ export function createPluginAccounts({
               ...server,
               registryCredential: {
                 header: 'authorization',
+                tencentDocsAuthorization: binding.tencentDocsAuthorization,
+                yuqueReadOnlyAdapter: binding.yuqueReadOnlyAdapter,
                 withHeaders: async (consume) => pin.use(consume),
               },
             },
@@ -137,6 +143,8 @@ export function createPluginAccounts({
               ...server,
               registryCredential: {
                 header: 'authorization',
+                tencentDocsAuthorization: binding.tencentDocsAuthorization,
+                yuqueReadOnlyAdapter: binding.yuqueReadOnlyAdapter,
                 withHeaders: async (consume) => pin.use(consume),
               },
             },

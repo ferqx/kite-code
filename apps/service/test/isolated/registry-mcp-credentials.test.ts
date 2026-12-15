@@ -314,3 +314,39 @@ test('Registry owns each complete group as one scoped value and preserves the le
     'mcp_credential_store_unavailable',
   );
 });
+
+test('Tencent Docs sends the exact personal token in its own credential slot', async () => {
+  const credentials = createRegistryMcpCredentials(
+    'profile',
+    createCredentialVault({ backend: createTemporaryCredentialBackend() }),
+  );
+  const selected = {
+    ...target,
+    endpoint: 'https://docs.qq.com/openapi/mcp',
+    tencentDocsAuthorization: true as const,
+  };
+  const { observation } = await credentials.manage(
+    { ...targetRequest, operation: 'status' },
+    selected,
+    context,
+  );
+  await credentials.manage(
+    { ...targetRequest, operation: 'save', observation, secret: 'fixture-raw-token' },
+    selected,
+    context,
+  );
+  const pin = await credentials.pin(identity, selected, context.assertCurrent);
+  expect(await pin.use((headers) => headers)).toEqual({ authorization: 'fixture-raw-token' });
+  await expect(
+    credentials.pin(
+      identity,
+      { ...selected, tencentDocsAuthorization: undefined },
+      context.assertCurrent,
+    ),
+  ).rejects.toThrow('mcp_registry_credential_required');
+  for (const endpoint of ['https://docs.qq.com/openapi/mcp/', 'https://fixture.example/mcp']) {
+    await expect(
+      credentials.pin(identity, { ...selected, endpoint }, context.assertCurrent),
+    ).rejects.toThrow('mcp_registry_credential_scope_changed');
+  }
+});

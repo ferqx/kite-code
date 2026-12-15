@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { copyFile, cp, mkdir, readdir, readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
+import { copyPluginBrandNotices } from '../../plugins/scripts/copy-brand-notices';
 import { desktopBundledDependencies } from './bundled-dependencies';
 import { copyDesktopFileIconAssets } from './desktop-file-icon-assets';
 
@@ -93,7 +94,7 @@ const result = await Bun.build({
   outdir,
 });
 if (!result.success) throw new AggregateError(result.logs, 'desktop_ui_build_failed');
-await copyDesktopFileIconAssets(outdir);
+await Promise.all([copyDesktopFileIconAssets(outdir), copyPluginBrandNotices(outdir)]);
 await cp(join(source, 'styles'), join(outdir, 'styles'), { recursive: true });
 for (const name of [
   'style.css',

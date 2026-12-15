@@ -1,7 +1,7 @@
 import { Agent as HttpAgent, request as httpRequest } from 'node:http';
 import { Agent as HttpsAgent, request as httpsRequest } from 'node:https';
-import type { Socket } from 'node:net';
-import { connect as tlsConnect } from 'node:tls';
+import { isIP, type Socket } from 'node:net';
+import { checkServerIdentity, connect as tlsConnect } from 'node:tls';
 import { WebFetchError } from './network-errors';
 
 export interface WebProxySettings {
@@ -110,10 +110,13 @@ export async function openProxyTunnel(
     else request.end();
   });
   if (target.protocol !== 'https:') return socket;
+  const hostname = target.hostname.replace(/^\[|\]$/g, '');
   return new Promise<Socket>((resolve, reject) => {
     const secure = tlsConnect({
       socket,
-      servername: target.hostname.replace(/^\[|\]$/g, ''),
+      servername: isIP(hostname) ? undefined : hostname,
+      // A TLS tunnel has no DNS lookup of its own; verify the original target explicitly.
+      checkServerIdentity: (_host, certificate) => checkServerIdentity(hostname, certificate),
       rejectUnauthorized: true,
       ...(ca ? { ca } : {}),
     });

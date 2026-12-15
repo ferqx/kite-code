@@ -484,6 +484,8 @@ paired 环境在原 PATH／LANG／HOME（Windows另含USERPROFILE）之外，只
 
 模型连接由 [model-transport.ts](src/model-transport.ts)补齐系统代理自动发现：有显式代理环境时，Electron Node 由本模块选择协议对应的代理并判断绕过条件，Bun 分支沿用自身解释。无环境代理时复用 [系统设置读取](src/web-fetch-proxy.ts)，选择 Windows HKCU／macOS 手动 HTTP(S) 代理及绕过名单，支持主机通配符、端口、IPv6 与 `<local>`。每个绑定固定所用配置和传输，不改写进程环境、不探测常用端口、不执行 PAC/WPAD、不在失败后直连重发。普通 Chat Completions／Responses、本机认证包装和显式提供商目录查询均消费该传输；`webFetch` 用户配置仍仅属于网页工具，MCP 的网络准入保持原边界。
 
+[桌面网络策略](src/network-policy.ts)从私有用户配置读 `network.proxy`，默认 `system`，可设为 `direct`。模型 Run、Worker、提供商模型目录、应用及远程 MCP/OAuth 连接消费同一规则。仅受信的配对 Desktop 默认启用此规则，不读取 workspace 或环境变量。系统未设置代理或按系统名单绕过时直连；系统发现错误、代理拒绝或代理 TLS 失败不会自动换路。网页工具、独立搜索绑定、外部浏览器及 Shell 不在本轮迁移范围。
+
 [OpenCode Go](https://opencode.ai/docs/console/harnesses) 的现行 `https://opencode.ai/inference/go/openai/v1` 由 [providerModelFetch](src/model-providers.ts)在模型绑定时补齐真实 `Kite-Code` User-Agent 和由当前会话 ID 派生的稳定 `x-opencode-session`。普通执行和标题使用各自绑定的会话；只允许发往该地址的 Chat Completions 或 Responses 路径并拒绝重定向。其他 URL（包括旧 `/zen/go/v1`）沿原传输。[SDK 请求回归](test/isolated/provider-model-fetch.test.ts)核两种协议的实际 URL、原授权头、会话隔离和拒绝转发；不替代公网订阅验证。
 
 ## 模型连接池与原取消恢复边界
@@ -1194,7 +1196,7 @@ HTTP／stdio 的公开 Session 与 user 工厂在运行时固定 owner 分支，
 
 [授权会话](src/mcp-oauth-session.ts)使用官方 MCP SDK v2 的分步接口发现服务、注册原生客户端、生成 PKCE、验证签发方、换码和刷新。系统浏览器、回调监听、操作取消和凭据提交由 Service 控制。每次登录独立保存预期签发方、`state` 和 PKCE 校验信息。收到本机回调时，先核对来源，再换码或处理取消。具体规则见[认证契约](../../docs/active/mcp-authentication.md)。[回调回归](test/isolated/mcp-oauth-session.test.ts)覆盖新旧服务、重复参数、签发方不符和拒绝授权。[插件回归](test/isolated/plugin-authorization.test.ts)覆盖签发方不符、换码失败、令牌格式错误、重新授权和跨工作区使用三段式令牌。桌面内置应用的[浏览器结果页](src/plugin-authorization-page.ts)在凭据写入结束后响应。回调通过校验后由登录时限控制等待时间，换码超时或取消时结束等待。后台处理不依赖浏览器页面先返回，保存结果不明时只提示回到 Kite 核对。
 
-[网络层](src/mcp-oauth-network.ts)核对 HTTPS、全部 DNS 候选和 TLS 证书，固定连接地址，拒绝重定向和环境代理。SDK不能吞掉真实fetch异常后继续fallback，HTTP协议fallback仍沿SDK语义。[系统浏览器启动器](src/mcp-oauth-browser.ts)仅在明确登录时通过 macOS 的 `/usr/bin/open`、Windows 的 URL 处理器或 Linux 的 `xdg-open` 打开默认外部浏览器。HTTPS 地址作为一个独立参数传递，不交给桌面网页面板。系统启动失败即报告失败，没有内置浏览器回退。[启动回归](test/isolated/mcp-oauth-session.test.ts)核对参数和失败行为。启动器受有限退出监督；callback失效即时结算，有限回复完成后关闭listener，finally等待原helper/network/listener结算。 HTTPS URL 为 IP literal 时不发送 IP-valued SNI，证书仍按原 URL 的主机校验；域名继续发送原 SNI。可信 host 的 `trustedTestCertificate` 仅在显式 `allowLoopbackForTests` 下接纳受限单张 X509 PEM，不关闭证书或 hostname 验证，不从来源/环境读取，也不修改系统证书库。[实际 TLS 测试](test/isolated/mcp-oauth-network.test.ts)分别核缺省不信任、错误域名和缺 IP SAN 的拒绝，以及准确 IP SAN 的实际 OAuth/MCP 通信与停止。
+[网络层](src/mcp-oauth-network.ts)核对 HTTPS、全部 DNS 候选和 TLS 证书，固定连接地址，拒绝重定向和环境代理。配对桌面获准走系统代理时，HTTPS CONNECT 只发送已核验的目标 IP，隧道内仍校验目标原始主机名和证书；不会把 OAuth 或 MCP 凭据放进 CONNECT。SDK不能吞掉真实fetch异常后继续fallback，HTTP协议fallback仍沿SDK语义。[系统浏览器启动器](src/mcp-oauth-browser.ts)仅在明确登录时通过 macOS 的 `/usr/bin/open`、Windows 的 URL 处理器或 Linux 的 `xdg-open` 打开默认外部浏览器。HTTPS 地址作为一个独立参数传递，不交给桌面网页面板。系统启动失败即报告失败，没有内置浏览器回退。[启动回归](test/isolated/mcp-oauth-session.test.ts)核对参数和失败行为。启动器受有限退出监督；callback失效即时结算，有限回复完成后关闭listener，finally等待原helper/network/listener结算。 HTTPS URL 为 IP literal 时不发送 IP-valued SNI，证书仍按原 URL 的主机校验；域名继续发送原 SNI。可信 host 的 `trustedTestCertificate` 仅在显式 `allowLoopbackForTests` 下接纳受限单张 X509 PEM，不关闭证书或 hostname 验证，不从来源/环境读取，也不修改系统证书库。[实际 TLS 测试](test/isolated/mcp-oauth-network.test.ts)分别核缺省不信任、错误域名和缺 IP SAN 的拒绝，以及准确 IP SAN 的实际 OAuth/MCP 通信与停止。
 
 连接 Job 获准后才恢复凭据。临近过期时只刷新一次，失败不会自动打开浏览器或重发原 RPC。首次绑定期间若[授权已明确失效](src/mcp-oauth-session.ts)，[HTTP 端口](src/mcp-http-port.ts)在确认清理完成且未创建 MCP 传输时提供明确失败证明。内置应用可以在原项目中重新授权并连接。[绑定回归](test/isolated/mcp-http-oauth-ownership.test.ts)同时验证普通同名错误、取消、写入或清理未确认时不签发这项证明。绑定超时仍等待原操作清理完成，原生写入已开始时保留结果未知。已有连接只读取原凭据版本。
 
@@ -1455,9 +1457,12 @@ MiniMax 两种套餐共用地址。[用户配置](src/user-configuration.ts)保�
 
 ## Agent Plugins 受管来源
 
-[桌面展示清单](../desktop/src/plugin-apps.ts)为飞书、Linear、Notion、GitHub 提供稳定 ID 和界面文案。[发布清单](src/plugin-app-releases.ts)按同一 ID 追加不可改写的连接声明。[受信解析](src/agent-marketplace-apps.ts)只从本机声明重建 HTTPS 候选。每个应用从 `0.1.0` 起步，清单必须保留这一版。版本号由三段非负整数组成，按主版本、次版本、补丁版本的数值依次比较。重复 ID、重复版本、前导零和非稳定版本均不接受。前三项使用 OAuth，GitHub 只接受凭据库提供的 Bearer。应用版本标识 Kite 的连接声明，不代表远端软件版本。清单展示和安装登记都在本机完成。用户确认安装后，即使没有项目或会话，桌面端也可以发起浏览器授权。
+[桌面展示清单](../../packages/plugins/src/catalogue/apps.ts)为飞书、Linear、Notion、GitHub 提供稳定 ID 和界面文案。[发布清单](../../packages/plugins/src/releases.ts)按同一 ID 追加不可改写的连接声明。[受信解析](src/agent-marketplace-apps.ts)只从本机声明重建 HTTPS 候选。每个应用从 `0.1.0` 起步，清单必须保留这一版。版本号由三段非负整数组成，按主版本、次版本、补丁版本的数值依次比较。重复 ID、重复版本、前导零和非稳定版本均不接受。前三项使用 OAuth，GitHub 只接受凭据库提供的 Bearer。应用版本标识 Kite 的连接声明，不代表远端软件版本。清单展示和安装登记都在本机完成。用户确认安装后，即使没有项目或会话，桌面端也可以发起浏览器授权。
 
-[内置应用账号接口](src/plugin-authorization.ts)仅供桌面配对服务使用。桌面 Main 与 Service 共享路径、请求和响应定义。仅 Service 加载[授权处理器](src/plugin-authorization-handler.ts)及其凭据和配置依赖。私有 POST 拒绝网页 Origin、查询参数、工作区、会话和外部地址。Main 固定 Store、插件、版本、安装代次和服务，写入需要当前观察。服务通过[注册记录](src/plugin-store/create-store.ts)复验内置身份、启用状态和准确端点。只有 GitHub 保存令牌时允许输入 Bearer 内容。回执不含凭据或授权地址。
+[Google Workspace 安装入口](src/google-workspace.ts)只向已配对桌面提供私有路由。导入桌面 JSON 后，密钥进入当前 Profile 的 MCP 凭据库，配置只引用不透明凭据 ID。导入不发起授权；各服务在首次连接时按固定地址与范围写入独立用户 MCP 来源，沿原生命周期执行登录及工具清单读取。重启后可读回共用客户端；断开一项只清其本地授权，不影响其余服务或共用凭据。Gmail 使用独立 `kite-google-gmail` 来源，固定 `https://gmailmcp.googleapis.com/mcp/v1self` 和唯一 `https://www.googleapis.com/auth/gmail.readonly` 授权，不申请发送、草稿或修改权限。self-mode 本身并非只读：官方工具表仍列出部分写操作，实际能力受 OAuth 范围及原工具权限校验约束；此入口不承诺发送邮件。Gmail 的隔离测试覆盖固定端点、精确授权、失败状态和独立断开，尚未进行真实账户授权或读取邮件。[官方配置与范围](https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server) · [官方工具表](https://developers.google.com/workspace/guides/mcp-server-tools)。macOS 隔离端到端已验证一次导入、重开恢复、Drive 登录取得 12 个工具及独立断开；未调用账户数据工具。
+
+
+[内置应用账号接口](src/plugin-authorization.ts)仅供桌面配对服务使用。桌面 Main 与 Service 共享路径、请求和响应定义。仅 Service 加载[授权处理器](src/plugin-authorization-handler.ts)及其凭据和配置依赖。私有 POST 拒绝网页 Origin、查询参数、工作区、会话和外部地址。Main 固定 Store、插件、版本、安装代次和服务，写入需要当前观察。服务通过[注册记录](src/plugin-store/create-store.ts)复验内置身份、启用状态和准确端点。需令牌的应用通过该接口把密钥保存到系统凭据库，回执不含凭据或授权地址。腾讯文档是唯一原样发送 `Authorization` 的内置预设：仅在复验该应用的安装来源与固定 HTTPS 端点后启用，独立绑定凭据归属，拒绝重定向。其他应用的 Bearer 编码与外部 Registry 配置规则不变。
 
 [账号凭据](src/plugin-accounts.ts)按 Profile、Store、插件安装实例、服务和固定端点隔离。OAuth 与各项目实际使用时共用凭据锁，GitHub 沿用原 Registry 凭据库。旧工作区 OAuth 凭据不自动提升为共享授权。同一激活代次只接受一次在途操作，查回和取消核对原操作标识。服务关闭时停止等待，回调换码和保存前复验安装代次。范围不符、组件停用或卸载重装均不能接收旧授权。
 
@@ -1524,6 +1529,8 @@ Windows 另用受控 Registry 声明将官方 Time `2026.11.27` 的 `--local-tim
 本轮 Windows 隔离 Service 使用空依赖缓存和排除环境 Node 的配置运行真实 Memory MCP 2.2.2。来源 Job 获准前没有 npm 解包、缓存或 guardian 启动，随后使用制品 Node 和私有 npm CLI，23.5 秒取得 9 个工具。PyPI Time 2026.11.27 的隔离验收从缺少解释器开始。明确确认后准备固定 Python 3.13.18，再由受管 uvx 安装真实依赖。两条路径均在独立工具批准前观察到零 `tools/call`，批准后恰好一次，分别取得空图和 UTC 时间。使用本机模型替身，Python 归档由已核验的官方字节在测试中回放。Python 首次试验的依赖 DLL 路径达 267 字符且加载失败，迁移后对应路径约 167 字符并完成业务调用。
 
 另一次使用同一约 22 MB 官方归档核对 Windows 的落盘和损坏恢复。原已损坏的准确目录保留，约 55 秒完成准备与完整读回核验，未遗留准备目录。此次仅执行 Python 准备，没有连接插件或调用工具。
+
+WordPress 草稿接入目前只有 [Service 侧适配](src/wordpress-host.ts)，未在客户端应用目录开放。连接使用用户选定的公开 HTTPS 站点和应用专用密码；首次保存前验证账号有编辑权、无发布权。凭据按 Profile、Store 和安装身份隔离；重连不改变站点，显式换绑后旧批准失效。网络连接在当前站点解析并校验公开地址，TLS 将连接绑定到已校验地址，不跟随重定向。业务写入唯一支持创建草稿，需核销宿主对准确站点、连接版本和内容的单次批准；网络或回执不明不会自动重试。配对入口和现有审批所有者尚未接入，不将模拟测试视作真实站点验收。[连接回归](test/isolated/wordpress-connector.test.ts) · [网络回归](test/isolated/wordpress-public-network.test.ts)
 
 [Registry 凭据管理](src/registry-mcp-credentials.ts)经配对 Desktop 私有端口核对当前 Store、会话工作区和启用的原受管来源。系统凭据库的专属记录由 Profile、Store、插件和服务器身份、安装实例、完整端点及准确标头集合限定。重新安装使用新实例，单标头安装继续使用原材料格式。多项凭据以一个 Vault 记录整组保存或清除。保存前核对原观察和完整字段，结果未知时以只读状态核对。连接 Job 在原来源和权限准入后冻结凭据版本。每次请求复核当前材料，并向固定 HTTPS 端点注入准确标头集合。换用或清除后旧材料不再用于新的请求，返回 401 时提示检查凭据。[凭据回归](test/isolated/registry-mcp-credentials.test.ts) · [运行链回归](test/isolated/mcp-source-configuration.test.ts)
 

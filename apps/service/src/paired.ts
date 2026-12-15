@@ -26,6 +26,11 @@ import {
   desktopWorktreeSettingsPath,
   desktopWorktreeSettingsSchema,
 } from './desktop-worktree-settings';
+import {
+  type GoogleWorkspacePort,
+  googleWorkspacePath,
+  googleWorkspaceResponse,
+} from './google-workspace-contract';
 import { schemas } from './http/schema';
 import {
   type UserSkillEnablement,
@@ -627,6 +632,33 @@ export async function launchPairedService(options: PairedServiceOptions) {
           return result;
         }
       : undefined;
+    const googleWorkspace: GoogleWorkspacePort | undefined =
+      isDesktopPairedStartup(startup) && bootstrap.storeId
+        ? async (input, signal) => {
+            if (closing || input.expectedStoreId !== bootstrap.storeId)
+              throw new PairedServiceError('google_workspace_scope_changed');
+            const response = await fetch(new URL(googleWorkspacePath, endpoint), {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+              body: JSON.stringify(input),
+              redirect: 'error',
+              signal: AbortSignal.any([
+                signal,
+                AbortSignal.timeout(input.action === 'connect' ? 240000 : 20000),
+              ]),
+            });
+            if (!response.ok) {
+              const body = (await response.json().catch(() => null)) as { code?: unknown } | null;
+              const code = body?.code;
+              throw new PairedServiceError(
+                typeof code === 'string' && /^google_workspace_[a-z_]{1,60}$/.test(code)
+                  ? code
+                  : 'google_workspace_unavailable',
+              );
+            }
+            return googleWorkspaceResponse.parse(await response.json());
+          }
+        : undefined;
     const pluginAuthorization: PluginAuthorizationPort | undefined =
       isDesktopPairedStartup(startup) && bootstrap.storeId
         ? async (input, signal) => {
@@ -869,6 +901,7 @@ export async function launchPairedService(options: PairedServiceOptions) {
       registryMcpCredential,
       pluginCatalogue,
       pluginAuthorization,
+      googleWorkspace,
       registryPackageConfiguration,
       registryPython,
       publishMarketplace,

@@ -101,6 +101,7 @@ const workspaces = [
   'packages/ai',
   'packages/agent',
   'packages/client',
+  'packages/plugins',
   'packages/ui',
   'apps/service',
   'apps/cli',

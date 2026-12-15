@@ -9,6 +9,8 @@ import {
   nativeMcpToolLoginLive,
   nativeMcpToolLoginReceipt,
 } from '../../src/native-mcp-auth-status';
+import { mcpSettingsError } from '../../src/native-mcp-feedback';
+import { appConnectionError } from '../../src/native-storefront-mcp';
 import type { NativeToolExecution } from '../../src/tool-messages-bridge';
 
 const tool = {
@@ -184,4 +186,13 @@ test('only the exact built-in MCP question gets localized without changing answe
   expect(nativeMcpLoginQuestionCopy(owned, 'other', 'session')).toBe(owned);
   const unbound = { ...owned, executionId: 'unbound' };
   expect(nativeMcpLoginQuestionCopy(unbound, 'store', 'session')).toBe(unbound);
+});
+
+test('a discovery failure reports authorization configuration instead of a browser or account failure', () => {
+  const code = 'mcp_oauth_discovery_failed';
+  const message = mcpSettingsError(code, { kind: 'login', serverId: 'test' });
+  expect(message).toContain('授权配置');
+  expect(message).toContain('网络和服务地址');
+  expect(appConnectionError(code, 'login')).toBe(message);
+  expect(mcpSettingsError('mcp_oauth_browser_unavailable')).not.toBe(message);
 });

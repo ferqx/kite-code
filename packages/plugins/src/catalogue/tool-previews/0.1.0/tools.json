@@ -1,4 +1,22 @@
 {
+  "kite-apps:yuque": [
+    {
+      "name": "yuque_get_user",
+      "description": "Read the Yuque account bound to the current connection."
+    },
+    {
+      "name": "yuque_search",
+      "description": "Search Yuque documents or knowledge bases visible to the connected account."
+    },
+    {
+      "name": "yuque_list_docs",
+      "description": "List documents in a Yuque knowledge base by numeric ID or owner/book slug."
+    },
+    {
+      "name": "yuque_get_doc",
+      "description": "Read the detail and content of a Yuque document by repository and document slug."
+    }
+  ],
   "kite-apps:linear": [
     {
       "name": "list_issues",

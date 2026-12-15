@@ -58,6 +58,8 @@ npm run desktop:dev
 
 四个开发入口使用同一 development profile；任务仍需要已配置模型和工作区信任。CLI/TUI 修改代码后退出客户端，重新执行 `npm run build` 并启动。Desktop 每次启动编译 Main/preload，在 checkout 的 `.cache/unified-desktop-*` 临时应用目录运行，由本地 Vite 提供 renderer；退出后清理该次应用目录和开发服务器，会话、设置和显式保存的草稿保留在用户目录的开发 profile。
 
+需要验证 OAuth 或其他系统凭据时，用 `npm run desktop:dev -- --data-root /absolute/test-directory` 隔离桌面资料与 Electron 数据，保留系统的 `HOME`。在 macOS 上改写 `HOME` 会让进程找不到默认钥匙串，不能作为授权验收的隔离方式。
+
 从干净 checkout 用 `bun install --frozen-lockfile` 安装锁定的 Electron，再运行 `bun run build` 和 `bun run desktop:dev`。桌面开发宿主使用 Bun 编译并监听源码，窗口、Service 和 POSIX Profile 助手均使用窗口所选的 Electron。`bun run test:runtime:node` 在已构建 checkout 中测试 Electron Node 的 HTTP 转发、流式回复、SQLite 冷读取与 Desktop 的实际 PDF Worker。部分 Playwright 实窗用例从 `PATH` 查找 `node` 运行测试驱动，驱动再启动被测 Electron。 [运行时测试](../../tests/e2e/electron-node-runtime.test.ts) · [双 Main 实窗驱动](../../apps/desktop/test/isolated/answer-journal-electron.test.ts)
 
 Desktop 在准备 Electron／Vite 前先只读预检这个实际 development Profile。遇到 `store_incompatible` 时取得该 Profile 的独占使用锁并重新核对，在交互终端展示备份位置、历史隔离和全局模型配置保留说明，询问是否备份后新建。只有明确输入 `y`／`yes`（不区分大小写）才将旧目录整体改名保留在同一数据根的 `development-backup-<时间戳>-<随机标识>`，然后继续启动；Service 按原流程创建干净的 development 数据。回车、其他回答、Ctrl+C 或关闭输入均取消；非交互环境返回 `development_profile_confirmation_required`，不自动接受。旧会话、附件和 Profile 内配置保留在备份中，不会出现在新环境；数据根中的全局模型配置保持原位。兼容数据直接复用，不询问或反复备份。其他客户端仍在使用、恢复日志待处理、访问／I/O 失败或无法完整改名备份时停止，不清库、不强杀其他进程；占用时关闭使用同一 Profile 的客户端再重试。此确认后自动处置仅限 `desktop:dev`，不是旧数据迁移能力，正式客户端和其他开发入口的格式检查保持。具体实现与回归归 [Desktop owner](../../apps/desktop/docs/input-and-startup.md#开发热更新与服务重载)。
@@ -74,7 +76,7 @@ Windows 上，预检遇到原生私有权限拒绝时，`desktop:dev` 使用新�
 
 `desktop:dev` 在打开窗口前，用同一 Electron 的独立 Node 进程检查实际 Service 版本、所选的 workspace 导入及其 SQLite 引擎。检查无需打开 Profile 数据库。缺失导出、模块或引擎加载失败会阻止启动，并在终端保留具体诊断。OfficeCLI、rg 或其清单缺失或校验失败时，终端提示用 `bun install` 修复已有构建的工具，或用 `bun run build` 重建。Electron 的父控制连接只有在实际 Service 握手、连接及 Native caller 初始化成功后才报告就绪。初次失败返回非零并等待所属进程退出，再清理应用目录。
 
-页面、组件和样式（包括共享 UI）使用 Vite／React Fast Refresh，保存后即时更新，通常保留组件的页面状态；不能进行 Fast Refresh 的模块由 Vite 重新加载。Service、Agent、AI、Client 和 Trajectory 的 `src` 源码保存后合并连续变更，构建到新的私有 Service 版本并再次检查运行时加载。是否重启由这些源码的内容摘要决定。检查失败保持旧服务，修正保存后可再次检查。在同一 Electron 窗口内关闭并核实旧配套服务实际退出，再按新 SHA／build 身份准入新服务并重载页面。运行中的开发任务会正常取消和收尾，不自动重发或接续；Service 重载会重置页面内存中的未保存状态，持久数据保留。
+页面、组件和样式（包括共享 UI）使用 Vite／React Fast Refresh，保存后即时更新，通常保留组件的页面状态；不能进行 Fast Refresh 的模块由 Vite 重新加载。Service、Agent、AI、Client、Trajectory 和 Plugins 的 `src` 源码保存后合并连续变更，构建到新的私有 Service 版本并再次检查运行时加载。是否重启由这些源码的内容摘要决定。检查失败保持旧服务，修正保存后可再次检查。在同一 Electron 窗口内关闭并核实旧配套服务实际退出，再按新 SHA／build 身份准入新服务并重载页面。运行中的开发任务会正常取消和收尾，不自动重发或接续；Service 重载会重置页面内存中的未保存状态，持久数据保留。
 
 开发 Service 在私有版本目录编译 workspace 的当前导出、SQLite Worker 与迁移，并复用已构建的 Shell 等原生资产。迁移 SQL 的改动也触发服务重建。该版本的 Node Worker 通过生成的预加载器解析其 workspace 依赖。PDF 解析器、Canvas 和 Sharp 由 Agent 已安装依赖提供。开发版本按实际解析的 Sharp 入口确认其包清单，Files 将对应的原生依赖目录纳入保护。相同源码内容不触发构建。新 Service 完成握手、旧服务退出且窗口重载得到确认后，开发宿主清理旧版本目录。编译或加载检查失败会删除未使用的版本，切换结果待确认时保留可能仍被使用的目录。 [Desktop owner](../../apps/desktop/docs/input-and-startup.md#开发热更新与服务重载)
 

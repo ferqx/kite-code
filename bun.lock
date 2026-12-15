@@ -76,6 +76,7 @@
         "@aiden0z/pptx-renderer": "1.4.0",
         "@kite-ai/agent": "workspace:*",
         "@kite-ai/client": "workspace:*",
+        "@kite-ai/plugins": "workspace:*",
         "@kite-ai/service": "workspace:*",
         "@kite-ai/trajectory": "workspace:*",
         "@kite-ai/ui": "workspace:*",
@@ -115,6 +116,7 @@
         "@kite-ai/agent": "workspace:*",
         "@kite-ai/ai": "workspace:*",
         "@kite-ai/client": "workspace:*",
+        "@kite-ai/plugins": "workspace:*",
         "@kite-ai/trajectory": "workspace:*",
         "@modelcontextprotocol/client": "2.5.0",
         "@modelcontextprotocol/core": "2.5.0",
@@ -209,6 +211,10 @@
         "@modelcontextprotocol/core": "2.5.0",
       },
     },
+    "packages/plugins": {
+      "name": "@kite-ai/plugins",
+      "version": "0.0.0",
+    },
     "packages/trace-extension-sdk": {
       "name": "@kite-ai/trace-extension-sdk",
       "version": "0.0.0",
@@ -233,6 +239,7 @@
         "@hugeicons/core-free-icons": "4.3.2",
         "@hugeicons/react": "1.1.10",
         "@kite-ai/client": "workspace:*",
+        "@kite-ai/plugins": "workspace:*",
         "@kite-ai/trajectory": "workspace:*",
         "@phosphor-icons/react": "2.1.10",
         "@radix-ui/react-accordion": "1.3.1",
@@ -593,6 +600,8 @@
     "@kite-ai/client": ["@kite-ai/client@workspace:packages/client"],
 
     "@kite-ai/desktop": ["@kite-ai/desktop@workspace:apps/desktop"],
+
+    "@kite-ai/plugins": ["@kite-ai/plugins@workspace:packages/plugins"],
 
     "@kite-ai/service": ["@kite-ai/service@workspace:apps/service"],
 

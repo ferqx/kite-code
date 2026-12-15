@@ -1,3 +1,4 @@
+import { pluginApp } from '@kite-ai/plugins';
 import {
   addPromptReference,
   inlineCapabilityText,
@@ -6,7 +7,6 @@ import {
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { NativeSettingsRequestPort } from './native-bridge';
 import { checkPluginRegistration, pluginError } from './native-plugin-catalogue';
-import { pluginApp } from './plugin-apps';
 import type { NativeInstalledPlugin } from './plugin-bridge';
 
 export function appVersionLabel(installed?: string, bundled?: string) {
@@ -41,7 +41,8 @@ export function appStatus(plugin: NativeInstalledPlugin): AppStatus {
   if (plugin.account === 'missing') return 'disconnected';
   if (plugin.account === 'authorized' && !service.ready)
     return service.registryCredential ? 'token' : 'authorized';
-  if (service.ready === undefined) return 'installed';
+  if (service.ready === undefined)
+    return plugin.installationComplete ? 'installed' : 'disconnected';
   return service.ready ? 'connected' : 'disconnected';
 }
 
@@ -52,7 +53,7 @@ export function appHasAccount(status: AppStatus | undefined) {
 export function trialDraft(plugin: NativeInstalledPlugin) {
   const example = pluginApp(plugin.marketplaceEntryId)?.examples[0]?.text;
   // A draft can reference an authorized account without a selected workspace.
-  if (!example || !appHasAccount(appStatus(plugin))) return;
+  if (!example || !plugin.installationComplete || !appHasAccount(appStatus(plugin))) return;
   const reference = { kind: 'plugin', id: plugin.pluginId, name: plugin.manifest.name } as const;
   const references = addPromptReference([], reference);
   if (!references) return;
@@ -65,7 +66,7 @@ type InstallScope = {
 };
 export function appSignIn(plugin: NativeInstalledPlugin) {
   const app = pluginApp(plugin.marketplaceEntryId);
-  if (!app || app.bearer || !plugin.enabled) return;
+  if (!app || app.personalToken || !plugin.enabled) return;
   return { revision: plugin.revision };
 }
 type Failure = { entryId: string; message: string; checkRevision?: string };
@@ -113,7 +114,7 @@ export function useAppInstall(bridge: NativeSettingsRequestPort, context: Instal
             !preview.inspection.manifest.version ||
             preview.inspection.mcp.length !== 1 ||
             `kite-apps:${preview.inspection.mcp[0]?.name}` !== app.entryId ||
-            !!preview.inspection.mcp[0]?.registryCredential !== !!app.bearer ||
+            !!preview.inspection.mcp[0]?.registryCredential !== !!app.personalToken ||
             !preview.inspection.marketplaceInstallable
           )
             throw Error('plugin_inspection_expired');

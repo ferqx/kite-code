@@ -1,5 +1,20 @@
 import {
+  type AppCategoryFilter,
+  appCategoryLabels,
+  appEcosystemLabels,
+  apps,
+  matchesAppCategory,
+  type PluginApp,
+  pluginApp,
+} from '@kite-ai/plugins';
+import {
   Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -7,7 +22,6 @@ import {
   DropdownMenuTrigger,
   Input,
   PluginIdentity,
-  SettingsActionIcon,
   Spinner,
   Switch,
   Tabs,
@@ -27,7 +41,13 @@ import {
   appVersionLabel,
   useAppInstall,
 } from './native-app-catalogue';
+import { AppTokenInstallation, installTokenApp } from './native-app-token-installation';
 import type { NativeSettingsEditorControl, NativeSettingsRequestPort } from './native-bridge';
+import {
+  type NativeCatalogueConnection,
+  nativeCatalogueConnections,
+} from './native-catalogue-connections';
+import { NativeGoogleWorkspace } from './native-google-workspace';
 import { nativeMarketRepositoryUrl } from './native-market-repository-url';
 import { nativeMarketSourceLabels } from './native-market-source-labels';
 import { NativeMcpSettings } from './native-mcp-settings';
@@ -45,12 +65,16 @@ import { PluginContents, PluginSkillRow, usePluginContentsState } from './native
 import { NativePluginMcpSettings, type PluginSession } from './native-plugin-mcp-settings';
 import { PluginExamples } from './native-plugin-reading';
 import { NativePluginRegistrationProgress } from './native-plugin-registration-progress';
-import { CatalogueDetail, InstallButton, PluginCards, StoreIcon } from './native-plugin-storefront';
+import {
+  AppCategoryIcon,
+  CatalogueDetail,
+  InstallButton,
+  PluginCards,
+  StoreIcon,
+} from './native-plugin-storefront';
 import type { PluginPageOptions } from './native-plugins-page';
-import { NativeSettingsDetail, NativeSettingsHeading } from './native-settings-heading';
 import { NativeSettingsListRow } from './native-settings-list-row';
 import { type NativeSkillsListSnapshot, NativeSkillsSettings } from './native-skills-settings';
-import { type PluginApp, pluginApp } from './plugin-apps';
 import type {
   NativeInstalledPlugin,
   NativePluginComponentToggle,
@@ -58,10 +82,10 @@ import type {
   NativePluginMcpChange,
   PluginProgress,
 } from './plugin-bridge';
-import './native-plugins-settings.css';
+import '../../../packages/plugins/assets/styles/native-plugins-settings.css';
 
-const labels = { marketplace: '插件', skills: '技能' } as const;
-const searchLabels = { marketplace: '搜索插件', skills: '搜索技能' };
+const labels = { marketplace: '应用', skills: '技能', mcp: 'MCP' } as const;
+const searchLabels = { marketplace: '搜索应用', skills: '搜索技能', mcp: '搜索 MCP' };
 const previousConnectionPending = '版本已切换，上一版的 MCP 连接关闭结果待核对。';
 
 function previousConnectionUnconfirmed(cause: unknown) {
@@ -70,7 +94,7 @@ function previousConnectionUnconfirmed(cause: unknown) {
 }
 
 type Category = keyof typeof labels;
-type AddChoice = Category | 'mcp';
+type AddChoice = Category;
 type AddRequest = {
   readonly choice: AddChoice;
   readonly trigger: HTMLElement;
@@ -98,7 +122,7 @@ export function NativePluginDirectory({
   workspaceId?: string;
   pluginMcpSessionId?: string;
   submissions: readonly NativeUserMcpSubmission[];
-  page?: PluginPageOptions;
+  page: PluginPageOptions;
   panelHost?: HTMLElement | null;
   editorControl?: RefObject<NativeSettingsEditorControl | null>;
   onRequestEditorClose?(): void;
@@ -107,28 +131,37 @@ export function NativePluginDirectory({
   onWritingChange(writing: boolean): void;
 }) {
   const identity = JSON.stringify([generation, storeId]);
-  const saved = page?.browse?.current?.identity === identity ? page.browse.current : undefined;
+  const saved = page.browse?.current?.identity === identity ? page.browse.current : undefined;
   const [tab, setTab] = useState<Category>(saved?.tab ?? 'marketplace');
   const [installedOnly, setInstalledOnly] = useState(saved?.installedOnly ?? false);
+  const [appCategory, setAppCategory] = useState<AppCategoryFilter>(saved?.appCategory ?? 'all');
   const [searches, setSearches] = useState<Partial<Record<Category, string>>>(
     saved?.searches ?? {},
   );
-  const scroll = useRef(saved?.scroll ?? { marketplace: 0, skills: 0 });
+  const scroll = useRef({ marketplace: 0, skills: 0, mcp: 0, ...saved?.scroll });
   const search = searches[tab] ?? '';
   const query = search.trim().toLowerCase();
   const searchField = useRef<HTMLInputElement>(null);
   const catalogue = useMarketCatalogue(
     bridge,
     { generation, storeId, workspaceId },
-    page?.paused,
-    page?.registrationRevision,
+    page.paused,
+    page.registrationRevision,
   );
-  const busy = !!page?.selecting || (!catalogue.plugins && !catalogue.error && !!storeId);
-  const browse = page?.browse;
-  const viewport = page?.viewport;
+  const busy = !!page.selecting || (!catalogue.plugins && !catalogue.error && !!storeId);
+  const browse = page.browse;
+  const viewport = page.viewport;
   useLayoutEffect(() => {
-    if (browse) browse.current = { identity, tab, searches, scroll: scroll.current, installedOnly };
-  }, [browse, identity, tab, searches, installedOnly]);
+    if (browse)
+      browse.current = {
+        identity,
+        tab,
+        searches,
+        scroll: scroll.current,
+        installedOnly,
+        appCategory,
+      };
+  }, [browse, identity, tab, searches, installedOnly, appCategory]);
   useLayoutEffect(() => {
     if (viewport?.current && !busy) viewport.current.scrollTop = scroll.current[tab];
   }, [viewport, busy, tab]);
@@ -163,7 +196,17 @@ export function NativePluginDirectory({
         !('plugins' in reply)
       )
         throw Error('plugin_update_outcome_unknown');
-      catalogue.replace(reply.plugins);
+      const changed = reply.plugins.find(
+        (plugin) =>
+          plugin.pluginId === selection.pluginId && plugin.revision === selection.revision,
+      );
+      if (
+        !changed ||
+        !changed.disabledComponents?.[selection.component]?.includes(selection.name) !==
+          selection.enabled
+      )
+        throw Error('plugin_update_outcome_unknown');
+      catalogue.applyToggle(changed);
     } catch (cause) {
       reportError?.(pluginError(cause, 'setEnabled'));
       catalogue.refresh();
@@ -184,7 +227,7 @@ export function NativePluginDirectory({
   const customPlugins = catalogue.plugins?.filter(
     (plugin) => !pluginApp(plugin.marketplaceEntryId),
   );
-  const inactive = !!page?.paused || !storeId || !panelHost;
+  const inactive = !!page.paused || !storeId || !panelHost;
   const select = (next: Category) => {
     const change = () => {
       setAddFrom(undefined);
@@ -195,108 +238,119 @@ export function NativePluginDirectory({
   };
   const add = (choice: AddChoice) => {
     const trigger = addButton.current;
-    if (page && trigger && !inactive) setAddFrom({ choice, trigger, workspaceId });
+    if (!trigger || inactive) return;
+    setAddFrom({ choice, trigger, workspaceId });
   };
   const placeholder = searchLabels[tab];
+  const shownCategories = new Set<AppCategoryFilter>([
+    'all',
+    ...apps
+      .filter(
+        (app) =>
+          !app.retired ||
+          catalogue.plugins?.some(
+            (item) => item.marketplaceEntryId === app.entryId && item.installationComplete,
+          ),
+      )
+      .map((app) => app.category),
+    ...nativeCatalogueConnections.map((guide) => guide.category),
+  ]);
+  if (customPlugins?.length || appCategory === 'custom') shownCategories.add('custom');
+  function resetApplicationScroll() {
+    scroll.current.marketplace = 0;
+    if (viewport?.current) viewport.current.scrollTop = 0;
+  }
   const toolbar = (
-    <div className={page ? 'utility-page-toolbar' : 'plugin-settings-toolbar'}>
-      <TabsList className={page ? 'utility-page-filters' : 'rounded-full'} aria-label="插件分类">
+    <div className="utility-page-toolbar">
+      <TabsList className="utility-page-filters" aria-label="插件分类">
         {(Object.entries(labels) as [Category, string][]).map(([choice, label]) => (
           <TabsTrigger key={choice} value={choice}>
             {label}
           </TabsTrigger>
         ))}
       </TabsList>
-      <div
-        className={page ? 'kite-marketplace-search utility-page-search' : 'plugin-settings-search'}
-      >
-        <StoreIcon name="Search" size={16} />
-        <Input
-          ref={searchField}
-          type="search"
-          aria-label={placeholder}
-          placeholder={placeholder}
-          maxLength={250}
-          value={search}
-          onChange={(event) => changeSearch(event.currentTarget.value)}
-        />
+      <div className="plugin-settings-search-actions">
+        {tab === 'marketplace' && (
+          <Button
+            type="button"
+            variant={installedOnly ? 'secondary' : 'outline'}
+            size="sm"
+            aria-pressed={installedOnly}
+            disabled={page.paused}
+            onClick={() => {
+              resetApplicationScroll();
+              setInstalledOnly((value) => !value);
+            }}
+          >
+            已安装
+          </Button>
+        )}
+        <div className="kite-marketplace-search utility-page-search">
+          <StoreIcon name="Search" size={16} />
+          <Input
+            ref={searchField}
+            type="search"
+            aria-label={placeholder}
+            placeholder={placeholder}
+            maxLength={250}
+            value={search}
+            onChange={(event) => changeSearch(event.currentTarget.value)}
+          />
+        </div>
       </div>
     </div>
   );
-  const controls = page ? (
+  const controls = (
     <div ref={page.controls} className="kite-marketplace-controls utility-page-top">
       <header className="utility-page-heading">
         <h1>插件</h1>
         <div className="kite-marketplace-toolbar-actions">
-          {tab === 'marketplace' ? (
-            <>
-              <Button
-                type="button"
-                variant={installedOnly ? 'secondary' : 'ghost'}
-                aria-pressed={installedOnly}
-                onClick={() => {
-                  setInstalledOnly(!installedOnly);
-                  scroll.current.marketplace = 0;
-                  if (viewport?.current) viewport.current.scrollTop = 0;
-                }}
-              >
-                <StoreIcon name="Box" size={16} />
-                已安装
-              </Button>
-              <DropdownMenu modal={false}>
-                <DropdownMenuTrigger asChild>
-                  <Button ref={addButton} type="button" className="primary" disabled={inactive}>
-                    <StoreIcon name="Plus" size={15} />
-                    添加插件
-                    <SettingsActionIcon name="expand" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuItem onSelect={() => add('marketplace')}>
-                    从 GitHub 添加插件
-                  </DropdownMenuItem>
-                  <DropdownMenuItem disabled={!connections?.writable} onSelect={() => add('mcp')}>
-                    添加自定义 MCP
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </>
-          ) : (
-            <Button
-              ref={addButton}
-              type="button"
-              className="primary"
-              disabled={inactive}
-              onClick={() => add('skills')}
-            >
-              <StoreIcon name="Plus" size={15} />
-              添加技能
-            </Button>
-          )}
+          <Button
+            ref={addButton}
+            type="button"
+            className="primary"
+            disabled={inactive || (tab === 'mcp' && !connections?.writable)}
+            onClick={() => add(tab)}
+          >
+            <StoreIcon name="Plus" size={15} />
+            {tab === 'marketplace' ? '添加插件' : tab === 'skills' ? '添加技能' : '添加 MCP'}
+          </Button>
         </div>
       </header>
       {toolbar}
     </div>
-  ) : (
-    <>
-      <NativeSettingsHeading title="插件" />
-      {toolbar}
-    </>
+  );
+  const mcpDirectory = (
+    <NativeMcpSettings
+      bridge={bridge}
+      generation={generation}
+      storeId={storeId}
+      panelHost={panelHost}
+      editorControl={editorControl}
+      onRequestEditorClose={onRequestEditorClose}
+      submissions={submissions}
+      settingsOpen={page.settingsOpen}
+      addFrom={addFrom?.choice === 'mcp' ? addFrom : undefined}
+      onDirectory={setConnections}
+      query={tab === 'mcp' ? query : ''}
+      listFocus={searchField}
+      marketplaces={customPlugins}
+      marketSession={marketSession}
+      onComponentChange={changeComponent}
+      componentPending={componentPending}
+      onReturnToSession={onReturnToSession}
+    />
   );
   const directory = (
     <Tabs
       value={tab}
-      activationMode={page ? 'automatic' : 'manual'}
+      activationMode="automatic"
       onValueChange={(value) => select(value as Category)}
       asChild
     >
       <section
-        className={
-          page
-            ? 'kite-plugin-storefront kite-marketplace plugin-settings utility-page-content'
-            : 'catalogue-settings plugin-settings'
-        }
-        aria-label={page ? '插件' : '插件设置'}
+        className="kite-plugin-storefront kite-marketplace plugin-settings utility-page-content"
+        aria-label="插件"
       >
         {controls}
         {!storeId && <p role="alert">暂时无法读取当前配置。</p>}
@@ -310,9 +364,9 @@ export function NativePluginDirectory({
         )}
         <TabsContent value="skills" className="m-0">
           <NativeSkillsSettings
-            onTry={page?.onTryExample}
-            settingsOpen={page?.settingsOpen}
-            surface={page ? 'catalogue' : 'switches'}
+            onTry={page.onTryExample}
+            settingsOpen={page.settingsOpen}
+            surface="catalogue"
             bridge={bridge}
             generation={generation}
             storeId={storeId}
@@ -334,63 +388,77 @@ export function NativePluginDirectory({
           className="m-0 kite-marketplace-list desktop-settings"
           aria-busy={busy}
         >
-          {busy && page && !catalogue.plugins && (
-            <div className="kite-marketplace-loading">
-              <Spinner aria-label="读取插件" />
+          <div className="plugin-app-directory">
+            <nav className="plugin-app-categories" aria-label="应用分类">
+              {(Object.keys(appCategoryLabels) as AppCategoryFilter[])
+                .filter((category) => shownCategories.has(category))
+                .map((category) => (
+                  <Button
+                    key={category}
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    aria-pressed={appCategory === category}
+                    disabled={page.paused}
+                    onClick={() => {
+                      if (category === appCategory) return;
+                      resetApplicationScroll();
+                      setAppCategory(category);
+                    }}
+                  >
+                    <AppCategoryIcon category={category} />
+                    {appCategoryLabels[category]}
+                  </Button>
+                ))}
+            </nav>
+            <div className="plugin-app-results">
+              {busy && !catalogue.plugins && (
+                <div className="kite-marketplace-loading">
+                  <Spinner aria-label="读取插件" />
+                </div>
+              )}
+              <Marketplaces
+                installedOnly={installedOnly}
+                appCategory={appCategory}
+                onClearSearch={clearSearch}
+                key={catalogue.identity}
+                onComponentChange={changeComponent}
+                componentPending={componentPending}
+                page={page}
+                bridge={bridge}
+                generation={generation}
+                storeId={storeId}
+                workspaceId={workspaceId}
+                panelHost={panelHost}
+                editorControl={editorControl}
+                onRequestEditorClose={onRequestEditorClose}
+                catalogue={catalogue}
+                addFrom={
+                  addFrom?.choice === 'marketplace' && workspaceId === addFrom.workspaceId
+                    ? addFrom
+                    : undefined
+                }
+                onWritingChange={onWritingChange}
+                restoreTo={addButton}
+                query={query}
+                marketSession={marketSession}
+                onReturnToSession={onReturnToSession}
+              />
             </div>
+          </div>
+        </TabsContent>
+        <TabsContent value="mcp" forceMount hidden={tab !== 'mcp'} className="m-0 desktop-settings">
+          {mcpDirectory}
+          {tab === 'mcp' && connections?.empty && (
+            <p className="plugin-settings-empty" role="status">
+              {query ? '未找到匹配的 MCP 服务。' : '暂无 MCP 服务。'}
+            </p>
           )}
-          <Marketplaces
-            connectionsEmpty={connections?.empty === true}
-            onClearSearch={clearSearch}
-            key={catalogue.identity}
-            onComponentChange={changeComponent}
-            componentPending={componentPending}
-            page={page}
-            installedOnly={installedOnly}
-            bridge={bridge}
-            generation={generation}
-            storeId={storeId}
-            workspaceId={workspaceId}
-            panelHost={panelHost}
-            editorControl={editorControl}
-            onRequestEditorClose={onRequestEditorClose}
-            catalogue={catalogue}
-            addFrom={
-              addFrom?.choice === 'marketplace' && workspaceId === addFrom.workspaceId
-                ? addFrom
-                : undefined
-            }
-            onWritingChange={onWritingChange}
-            restoreTo={addButton}
-            query={query}
-            marketSession={marketSession}
-            onReturnToSession={onReturnToSession}
-          />
-          <NativeMcpSettings
-            bridge={bridge}
-            generation={generation}
-            storeId={storeId}
-            panelHost={panelHost}
-            editorControl={editorControl}
-            onRequestEditorClose={onRequestEditorClose}
-            submissions={submissions}
-            switchesOnly={!page}
-            settingsOpen={page?.settingsOpen}
-            addFrom={addFrom?.choice === 'mcp' ? addFrom : undefined}
-            onDirectory={setConnections}
-            query={query}
-            listFocus={searchField}
-            marketplaces={customPlugins}
-            marketSession={marketSession}
-            onComponentChange={changeComponent}
-            componentPending={componentPending}
-            onReturnToSession={onReturnToSession}
-          />
         </TabsContent>
       </section>
     </Tabs>
   );
-  return page ? (
+  return (
     <div
       id="plugin-directory"
       ref={viewport}
@@ -401,19 +469,19 @@ export function NativePluginDirectory({
     >
       {directory}
     </div>
-  ) : (
-    directory
   );
 }
 
 type Panel =
   | { kind: 'preview'; app: PluginApp }
+  | { kind: 'guide'; guide: NativeCatalogueConnection }
   | { kind: 'add' }
   | { kind: 'detail'; pluginId: string };
 
 function Marketplaces({
   onClearSearch,
-  connectionsEmpty,
+  installedOnly,
+  appCategory,
   bridge,
   generation,
   storeId,
@@ -429,7 +497,6 @@ function Marketplaces({
   marketSession,
   onReturnToSession,
   page,
-  installedOnly,
   onComponentChange,
   componentPending,
 }: {
@@ -447,24 +514,31 @@ function Marketplaces({
   query: string;
   marketSession?: PluginSession;
   onReturnToSession?(): void;
-  connectionsEmpty: boolean;
-  onClearSearch(): void;
-  page?: PluginPageOptions;
   installedOnly: boolean;
+  appCategory: AppCategoryFilter;
+  onClearSearch(): void;
+  page: PluginPageOptions;
   onComponentChange(selection: NativePluginComponentToggle): void;
   componentPending: boolean;
 }) {
   const panelId = useId();
+  const tokenFormId = `${panelId}-token-install`;
   const { plugins } = catalogue;
   const marketSources = nativeMarketSourceLabels(plugins);
-  const matching = plugins?.filter((plugin) =>
-    [
+  const matching = plugins?.filter((plugin) => {
+    if (!matchesAppCategory(appCategory, plugin.marketplaceEntryId)) return false;
+    // A bundled package is staged before its authenticated MCP handshake.
+    const bundled = pluginApp(plugin.marketplaceEntryId);
+    if (bundled && !plugin.installationComplete) return false;
+    return [
       plugin.manifest.name,
       plugin.manifest.description,
       plugin.manifest.author?.name,
       plugin.source,
-    ].some((value) => value?.toLowerCase().includes(query)),
-  );
+      appCategoryLabels[bundled?.category ?? 'custom'],
+      bundled && appEcosystemLabels[bundled.ecosystem],
+    ].some((value) => value?.toLowerCase().includes(query));
+  });
   const [panel, setPanel] = useState<Panel>();
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -490,6 +564,8 @@ function Marketplaces({
   const confirmRollback = !!rollback;
   const [removedPlugin, setRemovedPlugin] = useState<NativeInstalledPlugin>();
   const sourceInput = useRef<HTMLInputElement>(null);
+  const addPreviewTitle = useRef<HTMLHeadingElement>(null);
+  const wasPreviewingAdd = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const detailBody = useRef<HTMLElement>(null);
   const cancelConfirmation = useRef<HTMLButtonElement>(null);
@@ -499,6 +575,9 @@ function Marketplaces({
   const origin = useRef<HTMLElement>(null);
   const observedAdd = useRef<AddRequest>(undefined);
   const installation = useAppInstall(bridge, { generation, storeId });
+  const [tokenBusy, setTokenBusy] = useState(false);
+  const [validTokenPanel, setValidTokenPanel] = useState<Panel>();
+  const tokenFlight = useRef(false);
   const signIn = useRef<string>(undefined);
   const restoreFocus = useRef(false);
   const flight = useRef(false);
@@ -524,10 +603,22 @@ function Marketplaces({
   const app = detail && pluginApp(detail.marketplaceEntryId);
   const appService = app && detail?.mcp[0];
   const appVersion =
-    app && appVersionLabel(detail?.manifest.version, catalogue.bundledVersions?.[app.entryId]);
+    app &&
+    appVersionLabel(
+      detail?.installationComplete ? detail.manifest.version : undefined,
+      catalogue.bundledVersions?.[app.entryId] ?? detail?.manifest.version,
+    );
+  const addPreview = panel?.kind === 'add' ? inspection : undefined;
+  const previewingAdd = !!addPreview;
+  useLayoutEffect(() => {
+    if (previewingAdd) addPreviewTitle.current?.focus({ preventScroll: true });
+    else if (wasPreviewingAdd.current) sourceInput.current?.focus({ preventScroll: true });
+    wasPreviewingAdd.current = previewingAdd;
+  }, [previewingAdd]);
+
   const previewingUpdate = !!detail && !!inspection;
   const confirmingVersion = previewingUpdate || confirmRollback;
-  const working = checking || !!pending || !!installation.busy;
+  const working = checking || !!pending || !!installation.busy || tokenBusy;
   const registrationProgress: PluginProgress | undefined = checking
     ? { phase: 'confirm' }
     : progress.progress;
@@ -561,7 +652,11 @@ function Marketplaces({
   };
   const close = (dismiss = false) => {
     // Closing a preview cannot initiate a second installation or retire a write's result.
-    if (flight.current && pending !== 'inspect' && pending !== 'checkUpdate') return;
+    if (
+      tokenFlight.current ||
+      (flight.current && pending !== 'inspect' && pending !== 'checkUpdate')
+    )
+      return;
     if (dismiss) {
       retirePreview();
       // A browser login may still be running after leaving the detail page.
@@ -580,7 +675,9 @@ function Marketplaces({
   };
   const protectedWrite = useRef(false);
   const writing =
-    !!installation.busy || (!!pending && pending !== 'inspect' && pending !== 'checkUpdate');
+    tokenBusy ||
+    !!installation.busy ||
+    (!!pending && pending !== 'inspect' && pending !== 'checkUpdate');
   protectedWrite.current = writing;
   useLayoutEffect(() => {
     if (!writing) return;
@@ -622,8 +719,7 @@ function Marketplaces({
       blocksNavigation: () => protectedWrite.current,
     };
     editorControl.current = control;
-    if (panel.kind === 'add') sourceInput.current?.focus();
-    else heading.current?.focus({ preventScroll: true });
+    if (panel.kind !== 'add') heading.current?.focus({ preventScroll: true });
     return () => {
       if (editorControl.current === control) editorControl.current = null;
     };
@@ -796,17 +892,18 @@ function Marketplaces({
                 : request,
             );
       if (request.method === 'settings.plugins.setEnabled') {
-        if (
-          !result ||
-          !('kind' in result) ||
-          result.kind !== 'settings.plugins.list' ||
-          !('plugins' in result) ||
-          !result.plugins.some(
-            ({ pluginId, enabled }) => pluginId === request.pluginId && enabled === request.enabled,
-          )
-        )
-          throw Error('plugin_result_unavailable');
-        catalogue.replace(result.plugins);
+        const changed =
+          result &&
+          'kind' in result &&
+          result.kind === 'settings.plugins.list' &&
+          'plugins' in result
+            ? result.plugins.find(
+                ({ pluginId, enabled }) =>
+                  pluginId === request.pluginId && enabled === request.enabled,
+              )
+            : undefined;
+        if (!changed) throw Error('plugin_result_unavailable');
+        catalogue.applyToggle(changed);
         return;
       }
       if (
@@ -964,22 +1061,70 @@ function Marketplaces({
     target: NativeInstalledPlugin | PluginApp,
     login = false,
   ) {
-    if (!page || !panelHost || page.paused) return;
+    if (!panelHost || page.paused) return;
     if (!panel) origin.current = trigger;
     setError('');
     setNotice('');
     setRemovedPlugin(undefined);
     setConfirmation(undefined);
     if ('pluginId' in target) {
+      const selectedApp = pluginApp(target.marketplaceEntryId);
+      if (selectedApp?.personalToken && !selectedApp.retired && !target.installationComplete) {
+        setPanel({ kind: 'preview', app: selectedApp });
+        return;
+      }
       signIn.current = login ? appSignIn(target)?.revision : undefined;
       setPanel({ kind: 'detail', pluginId: target.pluginId });
     } else setPanel({ kind: 'preview', app: target });
   }
   async function installCard(trigger: HTMLElement, target: PluginApp) {
+    if (target.personalToken) {
+      openCard(trigger, target);
+      return;
+    }
+    const registered = plugins?.find((item) => item.marketplaceEntryId === target.entryId);
+    if (registered && !installation.needsCheck(target.entryId)) {
+      const status = appStatus(registered);
+      openCard(trigger, registered, status === 'disconnected' || status === 'reauth');
+      return;
+    }
     const installed = await installation.install(target.entryId);
     if (!installed || !active.current || !trigger.isConnected) return;
     catalogue.include(installed.plugin);
     openCard(trigger, installed.plugin, !!installed.signIn);
+  }
+  async function submitTokenInstall(target: PluginApp, secret: string) {
+    if (!storeId || tokenFlight.current || page.paused || !target.personalToken) return false;
+    const before = currentPanel.current;
+    const scope = catalogue.identity;
+    const current = () =>
+      active.current && currentPanel.current === before && currentCatalogue.current === scope;
+    tokenFlight.current = true;
+    setTokenBusy(true);
+    try {
+      const registered =
+        plugins?.find((item) => item.marketplaceEntryId === target.entryId) ??
+        (await installation.install(target.entryId))?.plugin;
+      if (!registered || !current()) return false;
+      // Keep the configuration in place. The registration alone is not an installation.
+      catalogue.include(registered);
+      const connected = await installTokenApp(
+        bridge,
+        { generation, expectedStoreId: storeId, workspaceId },
+        registered,
+        secret,
+        current,
+      );
+      if (!connected || !current()) return false;
+      catalogue.include(connected);
+      const next = { kind: 'detail', pluginId: connected.pluginId } as const;
+      currentPanel.current = next;
+      setPanel(next);
+      return true;
+    } finally {
+      tokenFlight.current = false;
+      if (active.current) setTokenBusy(false);
+    }
   }
   const addLabel = check ? '核对注册结果' : inspection ? '添加插件' : '检查仓库';
 
@@ -995,24 +1140,31 @@ function Marketplaces({
           {error}
         </p>
       )}
-      {page ? (
+      {!installedOnly ? (
         plugins && (
           <PluginCards
             plugins={plugins}
+            category={appCategory}
             versions={catalogue.bundledVersions}
             installation={installation}
             query={query}
-            installedOnly={installedOnly}
             disabled={!!catalogue.error || page.paused || !panelHost}
             onOpen={openCard}
+            onOpenGuide={(trigger, guide) => {
+              if (!panelHost || page.paused) return;
+              origin.current = trigger;
+              setError('');
+              setNotice('');
+              setPanel({ kind: 'guide', guide });
+            }}
             onInstall={installCard}
             onTryExample={page.onTryExample}
-            empty={connectionsEmpty}
+            empty
             onClearSearch={onClearSearch}
           />
         )
       ) : matching && matching.length > 0 ? (
-        <ul className="provider-instance-list plugin-settings-installed" aria-label="已安装插件">
+        <ul className="provider-instance-list plugin-settings-installed" aria-label="已安装应用">
           {matching.map((plugin) => (
             <NativeSettingsListRow
               key={plugin.pluginId}
@@ -1033,15 +1185,17 @@ function Marketplaces({
                   </span>
                 )
               }
-              label={`管理插件 ${marketSources.label(plugin)}`}
+              label={`管理应用 ${marketSources.label(plugin)}`}
               description={plugin.manifest.description}
               metadata={marketSources.repository(plugin) ?? plugin.manifest.author?.name}
               selected={false}
+              disabled={page.paused}
+              onOpen={(event) => openCard(event.currentTarget, plugin)}
               actions={
                 <Switch
-                  aria-label={`启用插件 ${marketSources.label(plugin)}`}
+                  aria-label={`启用应用 ${marketSources.label(plugin)}`}
                   checked={plugin.enabled}
-                  disabled={working || !!panel}
+                  disabled={working || !!panel || page.paused}
                   onCheckedChange={(enabled) => {
                     if (enabled !== plugin.enabled) void submit('setEnabled', plugin);
                   }}
@@ -1051,22 +1205,53 @@ function Marketplaces({
           ))}
         </ul>
       ) : (
-        matching &&
-        connectionsEmpty && (
+        matching && (
           <p className="plugin-settings-empty">
             {query ? (
               <>
-                没有匹配的插件。
+                没有匹配的应用。
                 <Button type="button" variant="ghost" onClick={onClearSearch}>
                   清除搜索
                 </Button>
               </>
+            ) : appCategory === 'all' ? (
+              '还没有安装应用。'
             ) : (
-              '还没有安装插件。'
+              '这个分类还没有安装应用。'
             )}
           </p>
         )
       )}
+      {panelHost &&
+        panel?.kind === 'guide' &&
+        createPortal(
+          <CatalogueDetail
+            id={panelId}
+            title={panel.guide.name}
+            label={panel.guide.name}
+            mark={<PluginIdentity id={`guide:${panel.guide.id}`} name={panel.guide.name} />}
+            description={panel.guide.description}
+            detailFocus={heading}
+            extra={
+              <Button asChild variant="outline">
+                <a href={panel.guide.url} target="_blank" rel="noopener noreferrer">
+                  打开官方指南
+                </a>
+              </Button>
+            }
+          >
+            <div className="plugin-detail-body">
+              <NativeGoogleWorkspace
+                key={panel.guide.id}
+                bridge={bridge}
+                generation={generation}
+                capabilities={panel.guide.googleServices}
+                name={panel.guide.name}
+              />
+            </div>
+          </CatalogueDetail>,
+          panelHost,
+        )}
       {panelHost &&
         panel?.kind === 'preview' &&
         createPortal(
@@ -1078,22 +1263,43 @@ function Marketplaces({
             description={panel.app.description}
             detailFocus={heading}
             extra={
-              <InstallButton
-                details
-                app={panel.app}
-                installation={installation}
-                onInstall={(trigger) => installCard(trigger, panel.app)}
-              />
+              panel.app.personalToken ? (
+                <InstallButton
+                  details
+                  app={panel.app}
+                  installation={installation}
+                  form={tokenFormId}
+                  pending={tokenBusy}
+                  disabled={validTokenPanel !== panel || working || page.paused}
+                />
+              ) : (
+                <InstallButton
+                  details
+                  app={panel.app}
+                  installation={installation}
+                  onInstall={(trigger) => installCard(trigger, panel.app)}
+                />
+              )
             }
           >
             <div className="plugin-detail-body">
+              {panel.app.personalToken ? (
+                <AppTokenInstallation
+                  key={panel.app.entryId}
+                  formId={tokenFormId}
+                  app={panel.app}
+                  busy={working}
+                  disabled={page.paused}
+                  onSubmit={(secret) => submitTokenInstall(panel.app, secret)}
+                  onValidityChange={(valid) => setValidTokenPanel(valid ? panel : undefined)}
+                />
+              ) : (
+                <p className="plugin-connection-hint">
+                  <StoreIcon name="Lock" size={15} />
+                  安装后在系统默认浏览器授权，授权适用于所有工作区。
+                </p>
+              )}
               <PluginExamples app={panel.app} />
-              <p className="plugin-connection-hint">
-                <StoreIcon name="Lock" size={15} />
-                {panel.app.bearer
-                  ? '安装后填写个人访问令牌，请仅授予必要权限。'
-                  : '安装后在系统默认浏览器授权，授权适用于所有工作区。'}
-              </p>
               {installation.failure?.entryId === panel.app.entryId && (
                 <p role="alert">{installation.failure.message}</p>
               )}
@@ -1113,95 +1319,156 @@ function Marketplaces({
           </CatalogueDetail>,
           panelHost,
         )}
-      {panelHost &&
-        panel?.kind === 'add' &&
-        createPortal(
-          <NativeSettingsDetail
-            id={panelId}
-            label="从 GitHub 添加插件"
-            onClose={onRequestEditorClose!}
+      {panel?.kind === 'add' && (
+        <Dialog open>
+          <DialogContent
+            className="kite-client native-management-dialog plugin-add-dialog max-w-sm max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)] gap-3 border-border p-5"
+            showCloseButton={false}
+            aria-describedby={`${panelId}-add-description`}
+            onOpenAutoFocus={(event) => {
+              event.preventDefault();
+              sourceInput.current?.focus();
+            }}
+            onCloseAutoFocus={(event) => event.preventDefault()}
+            onEscapeKeyDown={(event) => {
+              event.preventDefault();
+              onRequestEditorClose?.();
+            }}
+            onInteractOutside={(event) => event.preventDefault()}
           >
-            <form
-              className="catalogue-settings right-sidebar-editor"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (!working && !inspection) void submit('inspect');
-              }}
-            >
-              <div className="right-sidebar-editor-body plugin-settings-form">
-                <label htmlFor={`${panelId}-repo`}>
-                  <strong>GitHub 仓库</strong>
-                  <Input
-                    ref={sourceInput}
-                    id={`${panelId}-repo`}
-                    placeholder="组织/仓库"
-                    aria-describedby={`${panelId}-repo-hint`}
-                    value={repository}
-                    disabled={!!pending || !!check || checking}
-                    onChange={(event) => {
-                      setRepository(event.currentTarget.value);
+            <DialogHeader className="gap-1">
+              <DialogTitle
+                ref={addPreviewTitle}
+                tabIndex={addPreview ? -1 : undefined}
+                className="m-0 min-w-0 break-words focus:outline-none"
+              >
+                {addPreview ? addPreview.manifest.name : '从 GitHub 添加插件'}
+              </DialogTitle>
+              <div className="flex min-w-0 items-center justify-between gap-2">
+                <DialogDescription
+                  id={`${panelId}-add-description`}
+                  className={addPreview ? 'm-0 min-w-0 break-words' : 'sr-only'}
+                >
+                  {addPreview ? addPreview.source : '检查仓库并预览插件，再确认添加。'}
+                </DialogDescription>
+                {addPreview && !check && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="shrink-0"
+                    disabled={working}
+                    onClick={() => {
                       setInspection(undefined);
                       setError('');
                     }}
-                  />
-                </label>
-                <p id={`${panelId}-repo-hint`} className="plugin-settings-field-hint">
-                  填写公开 GitHub 仓库的链接，或输入「组织/仓库」。
-                </p>
-                <details className="plugin-disclosure">
-                  <summary>指定版本（可选）</summary>
-                  <label htmlFor={`${panelId}-ref`}>
-                    <strong>分支、标签或完整提交编号</strong>
-                    <Input
-                      id={`${panelId}-ref`}
-                      value={ref}
-                      placeholder="留空使用默认分支"
-                      disabled={!!pending || !!check || checking}
-                      onChange={(event) => {
-                        setRef(event.currentTarget.value);
-                        setInspection(undefined);
-                        setError('');
-                      }}
-                    />
-                  </label>
-                </details>
-                {inspection && (
-                  <PluginDescription
-                    facts={inspection}
-                    preview={{ bridge, generation, storeId, workspaceId }}
-                  />
+                  >
+                    修改来源
+                  </Button>
                 )}
               </div>
-              <footer className="right-sidebar-editor-footer">
+            </DialogHeader>
+            <form
+              className="grid min-h-0 grid-rows-[minmax(0,1fr)_auto] gap-3"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!working && !inspection && !check) void submit('inspect');
+              }}
+            >
+              <div className="grid min-h-0 content-start gap-2 overflow-y-auto overscroll-contain [&_p]:m-0">
+                {addPreview ? (
+                  <PluginDescription
+                    facts={addPreview}
+                    preview={{ bridge, generation, storeId, workspaceId }}
+                  />
+                ) : (
+                  <>
+                    <div className="grid gap-1.5">
+                      <label className="text-sm font-medium" htmlFor={`${panelId}-repo`}>
+                        仓库地址
+                      </label>
+                      <Input
+                        ref={sourceInput}
+                        id={`${panelId}-repo`}
+                        placeholder="owner/repo 或 https://github.com/owner/repo"
+                        aria-describedby={`${panelId}-repo-hint`}
+                        value={repository}
+                        disabled={!!pending || !!check || checking}
+                        onChange={(event) => {
+                          setRepository(event.currentTarget.value);
+                          setError('');
+                        }}
+                      />
+                      <p id={`${panelId}-repo-hint`} className="text-xs text-muted-foreground">
+                        仅支持含 <code>plugin.json</code> 的公开仓库根目录。
+                      </p>
+                    </div>
+                    <details open={ref ? true : undefined}>
+                      <summary className="plugin-disclosure-row">
+                        <span>指定版本（可选）</span>
+                        <StoreIcon name="ChevronDown" size={14} />
+                      </summary>
+                      <div className="mt-1 grid gap-1.5">
+                        <label className="sr-only" htmlFor={`${panelId}-ref`}>
+                          分支、标签或完整提交编号
+                        </label>
+                        <Input
+                          id={`${panelId}-ref`}
+                          value={ref}
+                          aria-describedby={`${panelId}-ref-hint`}
+                          placeholder="分支、标签或 40 位提交编号"
+                          disabled={!!pending || !!check || checking}
+                          onChange={(event) => {
+                            setRef(event.currentTarget.value);
+                            setError('');
+                          }}
+                        />
+                        <p id={`${panelId}-ref-hint`} className="text-xs text-muted-foreground">
+                          留空使用默认分支。
+                        </p>
+                      </div>
+                    </details>
+                  </>
+                )}
                 <PluginRegistrationFeedback error={error} progress={registrationProgress} />
-                {inspection && (
-                  <p
-                    id={`${panelId}-install-scope`}
-                    className="plugin-settings-detail-note plugin-settings-operation-scope"
-                  >
+              </div>
+              <div className="grid gap-2">
+                {addPreview && !check && (
+                  <p id={`${panelId}-install-scope`} className="m-0 text-sm text-muted-foreground">
                     添加到所有工作区
                   </p>
                 )}
-                <Button
-                  type={check || inspection ? 'button' : 'submit'}
-                  className="plugin-settings-operation"
-                  disabled={!check && !inspection && !repository.trim()}
-                  aria-disabled={working || undefined}
-                  aria-busy={working || undefined}
-                  aria-describedby={inspection && !check ? `${panelId}-install-scope` : undefined}
-                  onClick={() => {
-                    if (working) return;
-                    if (check) void lookupRegistration();
-                    else if (inspection) void submit('install');
-                  }}
-                >
-                  {addLabel}
-                </Button>
-              </footer>
+                <DialogFooter>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={writing}
+                    onClick={onRequestEditorClose}
+                  >
+                    取消
+                  </Button>
+                  <Button
+                    type={check || inspection ? 'button' : 'submit'}
+                    variant="default"
+                    className="primary"
+                    disabled={!check && !inspection && !repository.trim()}
+                    aria-disabled={working || undefined}
+                    aria-busy={working || undefined}
+                    aria-describedby={addPreview && !check ? `${panelId}-install-scope` : undefined}
+                    onClick={() => {
+                      if (working) return;
+                      if (check) void lookupRegistration();
+                      else if (inspection) void submit('install');
+                    }}
+                  >
+                    {addLabel}
+                  </Button>
+                </DialogFooter>
+              </div>
             </form>
-          </NativeSettingsDetail>,
-          panelHost,
-        )}
+          </DialogContent>
+        </Dialog>
+      )}
       {panelHost &&
         detail &&
         createPortal(
@@ -1233,6 +1500,7 @@ function Marketplaces({
             detailFocus={heading}
             viewport={detailBody}
             extra={
+              (!app || detail.installationComplete) &&
               !removalResult &&
               !inspection &&
               !confirmation &&
@@ -1409,7 +1677,7 @@ function Marketplaces({
                   onAccountChange={contents.onAccountChange}
                   onComponentChange={onComponentChange}
                   componentPending={componentPending}
-                  onTry={page?.onTryExample}
+                  onTry={page.onTryExample}
                   plugin={detail}
                   app={app}
                   bridge={bridge}
@@ -1530,12 +1798,6 @@ function PluginDescription({
   );
   return (
     <div className="plugin-settings-facts">
-      {preview && !updatePreview && (
-        <div className="plugin-preview-summary">
-          <strong>{facts.manifest.name}</strong>
-          <p>{facts.source}</p>
-        </div>
-      )}
       {preview && facts.manifest.description && (
         <p className="plugin-settings-description">{facts.manifest.description}</p>
       )}
@@ -1552,7 +1814,10 @@ function PluginDescription({
       )}
       {hasContents && preview && (
         <details className="plugin-disclosure" open={updatePreview || undefined}>
-          <summary>包含的内容</summary>
+          <summary className="plugin-disclosure-row">
+            <span>包含的内容</span>
+            <StoreIcon name="ChevronDown" size={14} />
+          </summary>
           {facts.skills.length > 0 && (
             <div>
               <h3>技能</h3>

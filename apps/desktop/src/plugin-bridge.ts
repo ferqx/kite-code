@@ -1,5 +1,5 @@
+import { pluginApp } from '@kite-ai/plugins';
 import type { NativeMcpPhase } from './mcp-bridge';
-import { pluginApp } from './plugin-apps';
 export type NativePluginTransport = 'streamable-http' | 'stdio' | 'sse';
 export type NativeRegistryCredentialHeader =
   | 'authorization'
@@ -81,6 +81,8 @@ export type PluginAccountState = 'authorized' | 'missing' | 'reauth' | 'unavaila
 export type NativeInstalledPlugin = NativePluginDetails & {
   /** Account state belongs to this installation, independent of any session readiness. */
   account?: PluginAccountState;
+  /** An authenticated MCP connection was verified for this app installation. */
+  installationComplete?: boolean;
   pluginId: string;
   enabled: boolean;
   disabledComponents?: Partial<Record<'mcp' | 'skill', readonly string[]>>;

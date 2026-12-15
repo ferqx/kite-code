@@ -193,6 +193,7 @@ export class NativeCaller {
   readonly environment: NativeBackground;
   environmentRevision = 0;
   promptReferenceRevision = 0;
+  pluginCatalogueRevision = 0;
   selectedEnvironmentRevision = 0;
   outputFilesRevision = 0;
   outputLibraryRevision = 0;
@@ -1250,8 +1251,8 @@ export class NativeCaller {
   }
 
   referenceRead?: AbortController;
-  invalidatePromptReferences() {
-    return referencesOps.invalidatePromptReferences.call(this);
+  invalidatePromptReferences(refreshPluginCatalogue = true) {
+    return referencesOps.invalidatePromptReferences.call(this, refreshPluginCatalogue);
   }
 
   lookupCreation(...args: Parameters<typeof referencesOps.lookupCreation>) {

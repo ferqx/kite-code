@@ -4,6 +4,7 @@ import {
   canonicalCallerCommandRequest,
   validateRequest,
 } from '@kite-ai/client';
+import { googleWorkspaceServices } from '@kite-ai/plugins/google-workspace';
 import {
   evidenceCloseRequestSchema,
   evidenceOpenSchema,
@@ -621,6 +622,12 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     method.startsWith('background.') &&
     input.surface !== undefined &&
     input.surface !== 'environment'
+  )
+    throw Error('invalid_native_request');
+  if (
+    (method === 'settings.googleWorkspace.connect' ||
+      method === 'settings.googleWorkspace.disconnect') &&
+    !googleWorkspaceServices.some((service) => service === input.service)
   )
     throw Error('invalid_native_request');
   if (method === 'settings.userMcp.submit') parseNativeUserMcpOperation(input.operation);

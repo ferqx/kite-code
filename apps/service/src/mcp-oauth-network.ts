@@ -2,8 +2,10 @@ import { lookup } from 'node:dns/promises';
 import { type ClientRequest, Agent as HttpAgent, request as httpRequest } from 'node:http';
 import { Agent as HttpsAgent, request as httpsRequest } from 'node:https';
 import { isIP, type Socket } from 'node:net';
+import { openProxyTunnel } from '@kite-ai/agent/web-fetch';
 import type { FetchLike } from '@modelcontextprotocol/client';
 import { mcpTestCertificate } from './mcp-test-certificate';
+import { type NetworkPolicy, proxyForNetworkPolicy } from './network-policy';
 
 export class McpOAuthNetworkError extends Error {
   readonly code: string;
@@ -16,6 +18,8 @@ export class McpOAuthNetworkError extends Error {
 export interface McpOAuthNetworkOptions {
   signal: AbortSignal;
   assertFresh(): void;
+  /** Trusted Desktop owner only. Load lazily on the first admitted request. */
+  networkPolicy?: () => Promise<NetworkPolicy>;
   resolveAddresses?(hostname: string): Promise<readonly { address: string; family: number }[]>;
   /** Trusted fixture option only; never sourced from JSONC or ambient environment. */
   allowLoopbackForTests?: boolean;
@@ -91,6 +95,7 @@ export function createMcpOAuthNetwork(options: McpOAuthNetworkOptions): {
     timeout > 60000
   )
     throw fail('limits_invalid');
+  let policy: Promise<NetworkPolicy> | undefined;
   const lifetime = new AbortController(),
     requests = new Set<ClientRequest>(),
     sockets = new Set<Socket>(),
@@ -235,6 +240,40 @@ export function createMcpOAuthNetwork(options: McpOAuthNetworkOptions): {
           : new HttpAgent({ keepAlive: false, maxSockets: 1, proxyEnv: {} });
       agents.add(agent);
       const activeAgent = agent;
+      if (options.networkPolicy) {
+        policy ??= options.networkPolicy();
+        const route = await bounded(policy, signal).catch(() => {
+          throw fail('network_policy_unavailable');
+        });
+        const gateway = url.protocol === 'https:' ? proxyForNetworkPolicy(route, url) : undefined;
+        if (gateway) {
+          signal.throwIfAborted();
+          options.assertFresh();
+          const socket = await openProxyTunnel(
+            gateway,
+            url,
+            pinned.address,
+            signal,
+            testCertificate,
+          ).catch(() => {
+            throw fail('proxy_connect_failed');
+          });
+          sockets.add(socket);
+          socket.once('close', () => {
+            sockets.delete(socket);
+            settle();
+          });
+          // Freshness may have changed while the CONNECT and TLS handshakes were in flight.
+          try {
+            signal.throwIfAborted();
+            options.assertFresh();
+          } catch (error) {
+            socket.destroy();
+            throw error;
+          }
+          activeAgent.createConnection = () => socket;
+        }
+      }
       return await new Promise<Response>((resolve, reject) => {
         signal.throwIfAborted();
         options.assertFresh();

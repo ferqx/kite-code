@@ -8,7 +8,7 @@
   },
   "scripts": {
     "build": "bun build ./src/index.tsx --target=browser --packages=external --outdir=dist",
-    "sync:plugin-tools": "bun run scripts/sync-plugin-tools.ts",
+    "sync:plugin-tools": "bun run ../../packages/plugins/scripts/sync-plugin-tools.ts",
     "build:native": "bun run scripts/build-native.ts",
     "typecheck": "bun check -p tsconfig.json",
     "test": "bun test ./test"
@@ -17,6 +17,7 @@
     "@aiden0z/pptx-renderer": "1.4.0",
     "@kite-ai/agent": "workspace:*",
     "@kite-ai/client": "workspace:*",
+    "@kite-ai/plugins": "workspace:*",
     "@kite-ai/service": "workspace:*",
     "@kite-ai/trajectory": "workspace:*",
     "@kite-ai/ui": "workspace:*",

@@ -1,15 +1,11 @@
-import { GithubIcon, NotionIcon, SendIcon } from '@hugeicons/core-free-icons';
+import { SlackIcon, WpsOfficeIcon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
-
-const marks = new Map([
-  ['github', GithubIcon],
-  ['notion', NotionIcon],
-  ['feishu', SendIcon],
-]);
+import { pluginBrandIdentity } from '@kite-ai/plugins/brand';
 
 export function PluginIdentity({ id, name }: { id: string; name: string }) {
   const app = id.startsWith('kite-apps:') ? id.slice('kite-apps:'.length) : undefined;
-  const mark = app ? marks.get(app) : undefined;
+  const brand = pluginBrandIdentity(id);
+  const inline = brand === 'slack' ? SlackIcon : brand === 'wps-office' ? WpsOfficeIcon : undefined;
   const words = name
     .trim()
     .split(/[\s_./-]+/u)
@@ -26,11 +22,17 @@ export function PluginIdentity({ id, name }: { id: string; name: string }) {
   ).toUpperCase();
   const tone = Array.from(id).reduce((hash, ch) => (hash * 31 + ch.charCodeAt(0)) >>> 0, 0) % 6;
   return (
-    <span className="kite-plugin-identity" data-tone={tone} data-app={app} aria-hidden="true">
-      {app === 'linear' ? (
-        <span className="kite-linear-mark" />
-      ) : mark ? (
-        <HugeiconsIcon icon={mark} size={23} />
+    <span
+      className="kite-plugin-identity"
+      data-tone={tone}
+      data-app={app}
+      data-brand={brand}
+      aria-hidden="true"
+    >
+      {inline ? (
+        <HugeiconsIcon icon={inline} size={23} />
+      ) : brand ? (
+        <span className="kite-plugin-brand-icon" />
       ) : (
         initials
       )}

@@ -6,16 +6,22 @@ import {
   ScrollArea,
 } from '@kite-ai/ui/desktop';
 import type { ReactNode, Ref } from 'react';
+import { appHasAccount, appStatus, trialDraft, type useAppInstall } from './native-app-catalogue';
 import {
-  appHasAccount,
-  appStatus,
-  appStatusLabels,
-  trialDraft,
-  type useAppInstall,
-} from './native-app-catalogue';
+  type NativeCatalogueConnection,
+  nativeCatalogueConnections,
+} from './native-catalogue-connections';
 import { nativeMarketSourceLabels } from './native-market-source-labels';
-import './native-plugin-artwork.css';
-import { apps, type PluginApp, pluginApp } from './plugin-apps';
+import '../../../packages/plugins/assets/cover/artwork.css';
+import {
+  type AppCategoryFilter,
+  appCategoryLabels,
+  appEcosystemLabels,
+  apps,
+  matchesAppCategory,
+  type PluginApp,
+  pluginApp,
+} from '@kite-ai/plugins';
 import type { NativeInstalledPlugin } from './plugin-bridge';
 
 const iconPaths = {
@@ -39,6 +45,14 @@ const iconPaths = {
   ChevronDown: 'm6 9 6 6 6-6',
   Lock: 'M6 10h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Zm1 0V7a5 5 0 0 1 10 0v3m-5 5v2',
   X: 'm6 6 12 12M18 6 6 18',
+  Grid: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  Code: 'm8 6-6 6 6 6m8-12 6 6-6 6m-2-15-4 18',
+  Cloud: 'M7 18a5 5 0 1 1 1-9.9A6 6 0 0 1 19 11a3.5 3.5 0 0 1-.5 7Z',
+  Palette:
+    'M12 3a9 9 0 1 0 0 18h1.5a1.5 1.5 0 0 0 1-2.6 1.5 1.5 0 0 1 1-2.6H18a3 3 0 0 0 3-3A9 9 0 0 0 12 3ZM7 10h.01M10 7h.01M14 7h.01M17 10h.01',
+  Headset:
+    'M3 13v-1a9 9 0 0 1 18 0v1m-18 0h2a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2H3zm18 0h-2a2 2 0 0 0-2 2v2a2 2 0 0 0 2 2h2zm0 5a3 3 0 0 1-3 3h-4',
+  MapPin: 'M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0ZM15 10a3 3 0 1 0-6 0 3 3 0 0 0 6 0Z',
 } as const;
 
 export function StoreIcon({ name, size }: { name: keyof typeof iconPaths; size: number }) {
@@ -57,6 +71,25 @@ export function StoreIcon({ name, size }: { name: keyof typeof iconPaths; size: 
       <path d={iconPaths[name]} />
     </svg>
   );
+}
+
+const appCategoryIcons = {
+  all: 'Grid',
+  collaboration: 'Comments',
+  projects: 'Checklist',
+  knowledge: 'BookOpen',
+  development: 'Code',
+  research: 'Search',
+  infrastructure: 'Cloud',
+  data: 'Chart',
+  design: 'Palette',
+  support: 'Headset',
+  maps: 'MapPin',
+  custom: 'Box',
+} satisfies Record<AppCategoryFilter, keyof typeof iconPaths>;
+
+export function AppCategoryIcon({ category }: { category: AppCategoryFilter }) {
+  return <StoreIcon name={appCategoryIcons[category]} size={15} />;
 }
 
 // Details share the catalogue column and one reading surface, including the introduction.
@@ -207,63 +240,70 @@ export function InstallButton({
   installation,
   disabled,
   details,
+  setupHint,
+  form,
+  pending,
   onInstall,
 }: {
-  app: PluginApp;
+  app: Pick<PluginApp, 'entryId' | 'name' | 'personalToken' | 'credentialGuide'>;
   installation: ReturnType<typeof useAppInstall>;
   disabled?: boolean;
   details?: boolean;
-  onInstall(trigger: HTMLElement): void;
+  setupHint?: string;
+  form?: string;
+  pending?: boolean;
+  onInstall?(trigger: HTMLElement): void;
 }) {
-  const busy = installation.busy === app.entryId;
-  const failure = installation.failure?.entryId === app.entryId ? installation.failure : undefined;
-  const label = installation.needsCheck(app.entryId)
-    ? '核对安装结果'
-    : failure
-      ? '重试安装'
-      : details
-        ? '安装插件'
-        : '安装';
-  const hint = app.bearer ? '安装后使用个人访问令牌' : '安装后在系统默认浏览器中授权';
+  const busy = pending || installation.busy === app.entryId;
+  const check = !form && details && installation.needsCheck(app.entryId);
+  const label = check ? '核对连接结果' : '连接';
+  const hint =
+    setupHint ??
+    (app.personalToken
+      ? `使用${app.credentialGuide?.label ?? '个人访问令牌'}连接`
+      : '安装后在系统默认浏览器中授权');
   return (
     <Button
-      type="button"
+      type={form ? 'submit' : 'button'}
+      form={form}
       size="sm"
       variant={details ? 'default' : 'secondary'}
-      className={details ? 'primary' : undefined}
+      className={details ? 'primary disabled:opacity-50' : undefined}
       title={hint}
       aria-description={hint}
       aria-label={details ? label : `${label} ${app.name}`}
       aria-busy={busy || undefined}
-      disabled={!!installation.busy || disabled}
-      onClick={(event) => onInstall(event.currentTarget)}
+      disabled={!!installation.busy || busy || disabled}
+      onClick={onInstall ? (event) => onInstall(event.currentTarget) : undefined}
     >
-      {busy ? <ButtonSpinner active /> : !failure && <StoreIcon name="Plus" size={15} />}
-      {label}
+      {busy ? <ButtonSpinner active /> : !check && <StoreIcon name="Plus" size={15} />}
+      {busy && details ? '正在连接…' : label}
     </Button>
   );
 }
 
 export function PluginCards({
   plugins,
+  category = 'all',
   versions,
   installation,
   query,
-  installedOnly,
   disabled,
   onOpen,
+  onOpenGuide,
   onInstall,
   onTryExample,
   empty,
   onClearSearch,
 }: {
   plugins: readonly NativeInstalledPlugin[];
+  category?: AppCategoryFilter;
   versions?: Readonly<Record<string, string>>;
   installation: ReturnType<typeof useAppInstall>;
   query: string;
-  installedOnly: boolean;
   disabled: boolean;
   onOpen(trigger: HTMLElement, plugin: NativeInstalledPlugin | PluginApp, login?: boolean): void;
+  onOpenGuide(trigger: HTMLElement, guide: NativeCatalogueConnection): void;
   onInstall(trigger: HTMLElement, app: PluginApp): void;
   onTryExample?(draft: string): void;
   empty: boolean;
@@ -272,42 +312,50 @@ export function PluginCards({
   const sources = nativeMarketSourceLabels(plugins);
   const entries: (NativeInstalledPlugin | PluginApp)[] = [
     ...apps.map(
-      (app) => plugins.find((plugin) => plugin.marketplaceEntryId === app.entryId) ?? app,
+      (app) =>
+        plugins.find(
+          (plugin) =>
+            plugin.marketplaceEntryId === app.entryId &&
+            (!app.retired || plugin.installationComplete),
+        ) ?? app,
     ),
     ...plugins.filter((plugin) => !pluginApp(plugin.marketplaceEntryId)),
   ];
   const cards = entries.flatMap((entry) => {
     const plugin = 'pluginId' in entry ? entry : undefined;
-    if (!plugin && installedOnly) return [];
     const app = 'entryId' in entry ? entry : pluginApp(entry.marketplaceEntryId);
+    if (app?.retired && !plugin) return [];
+    if (!matchesAppCategory(category, plugin?.marketplaceEntryId ?? app?.entryId)) return [];
     const name = app?.name ?? plugin!.manifest.name;
     const description = app?.description ?? plugin?.manifest.description;
-    const status = plugin && app ? appStatus(plugin) : undefined;
+    const needsInstall = !!app && !plugin?.installationComplete;
+    const status = plugin && app && !needsInstall ? appStatus(plugin) : undefined;
     const hasUpdate =
+      !needsInstall &&
       app &&
       plugin?.manifest.version &&
       versions?.[app.entryId] &&
       plugin.manifest.version !== versions[app.entryId];
-    const state = status
-      ? appStatusLabels[status]
-      : plugin
-        ? plugin.enabled
-          ? '已安装'
-          : '已停用'
-        : undefined;
+    const state = plugin && !needsInstall ? '已安装' : undefined;
     const repository = plugin && !app ? sources.repository(plugin) : undefined;
     const meta = [state, hasUpdate && '有新版本', repository].filter(Boolean).join(' · ');
     if (
       query &&
-      ![name, description, meta, app?.category, plugin?.manifest.author?.name, plugin?.source].some(
-        (value) => value?.toLowerCase().includes(query),
-      )
+      ![
+        name,
+        description,
+        meta,
+        appCategoryLabels[app?.category ?? 'custom'],
+        app && appEcosystemLabels[app.ecosystem],
+        app?.credentialGuide?.label,
+        plugin?.manifest.author?.name,
+        plugin?.source,
+      ].some((value) => value?.toLowerCase().includes(query))
     )
       return [];
     const id = app?.entryId ?? plugin!.pluginId;
     const trial = plugin && onTryExample ? trialDraft(plugin) : undefined;
-    const connect = status === 'disconnected' || status === 'reauth' || status === 'installed';
-    const action = trial ? '试用' : connect ? '连接' : '管理';
+    const action = trial ? '试用' : '管理';
     const label = plugin && !app ? sources.label(plugin) : name;
     const locked = disabled || !!installation.busy;
     return [
@@ -322,7 +370,7 @@ export function PluginCards({
         disabled={locked}
         open={(trigger) => onOpen(trigger, entry)}
         action={
-          plugin ? (
+          plugin && !needsInstall ? (
             <Button
               type="button"
               size="sm"
@@ -330,9 +378,7 @@ export function PluginCards({
               disabled={locked}
               aria-label={`${action} ${label}`}
               onClick={(event) =>
-                trial && onTryExample
-                  ? onTryExample(trial)
-                  : onOpen(event.currentTarget, plugin, connect)
+                trial && onTryExample ? onTryExample(trial) : onOpen(event.currentTarget, plugin)
               }
             >
               {action}
@@ -350,16 +396,50 @@ export function PluginCards({
       />,
     ];
   });
+  for (const guide of nativeCatalogueConnections) {
+    if (
+      (category !== 'all' && category !== guide.category) ||
+      (query &&
+        ![
+          guide.name,
+          guide.description,
+          appCategoryLabels[guide.category],
+          appEcosystemLabels[guide.ecosystem],
+        ].some((value) => value.toLowerCase().includes(query)))
+    )
+      continue;
+    cards.push(
+      <CatalogueCard
+        key={guide.id}
+        id={`guide:${guide.id}`}
+        name={guide.name}
+        description={guide.description}
+        disabled={disabled}
+        open={(trigger) => onOpenGuide(trigger, guide)}
+        action={
+          <InstallButton
+            app={{ entryId: `guide:${guide.id}`, name: guide.name }}
+            installation={installation}
+            disabled={disabled}
+            setupHint="打开应用详情，再选择要授权的服务"
+            onInstall={(trigger) => onOpenGuide(trigger, guide)}
+          />
+        }
+      />,
+    );
+  }
   if (cards.length)
     return (
-      <ul className="kite-marketplace-grid" aria-label={installedOnly ? '已安装插件' : '插件目录'}>
+      <ul className="kite-marketplace-grid" aria-label="插件目录">
         {cards}
       </ul>
     );
   if (!empty) return null;
   return (
     <div className="kite-plugin-empty">
-      <p role="status">{query ? '没有匹配的插件。' : '还没有安装插件。'}</p>
+      <p role="status">
+        {query ? '没有匹配的应用。' : category === 'all' ? '暂无应用。' : '这个分类暂无应用。'}
+      </p>
       {query && (
         <Button type="button" size="sm" variant="ghost" onClick={onClearSearch}>
           清除搜索

@@ -161,6 +161,7 @@ const serviceWorkspaces = [
   'packages/ai',
   'packages/client',
   'packages/trajectory',
+  'packages/plugins',
 ];
 export function developmentServiceSourceRoots(root: string): string[] {
   return serviceWorkspaces.map((workspace) => join(root, workspace, 'src'));
@@ -215,11 +216,14 @@ async function buildDevelopmentWorkspaceGeneration(
           join(dist, 'platform/process/windows-startup-worktree-guardian.js'),
         ])
       : undefined;
-    cpSync(dist, destination, {
-      recursive: true,
-      mode: constants.COPYFILE_FICLONE,
-      ...(generatedAssets ? { filter: (source) => !generatedAssets.has(source) } : {}),
-    });
+    // Plugins' Service exports are source-only; the checkout's dist may be absent or stale.
+    if (manifest.name !== '@kite-ai/plugins') {
+      cpSync(dist, destination, {
+        recursive: true,
+        mode: constants.COPYFILE_FICLONE,
+        ...(generatedAssets ? { filter: (source) => !generatedAssets.has(source) } : {}),
+      });
+    }
     const built = await Bun.build({
       entrypoints: Object.values(manifest.exports).map((entry) => join(packageRoot, entry)),
       root: join(packageRoot, 'src'),

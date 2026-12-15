@@ -1,3 +1,4 @@
+import { pluginApp } from '@kite-ai/plugins';
 import {
   canSwitchAppRelease,
   createAgentPluginStore,
@@ -25,6 +26,7 @@ export function createNativeMarketplace(
   const marketplace: NonNullable<NativeAgentPluginPorts['marketplace']> = {
     async acquire(entryId, signal, update) {
       signal.throwIfAborted();
+      if (!update && pluginApp(entryId)?.retired) throw Error('marketplace_entry_missing');
       const registry = resolveMarketplaceApp(entryId);
       if (
         update &&
@@ -60,6 +62,8 @@ export function createNativeMarketplace(
       ...git.store,
       marketplaceRegistration: storage.marketplaceRegistration,
       pluginAccountBinding: storage.pluginAccountBinding,
+      appInstallationConnected: (pluginId, serverId) =>
+        storage.appInstallationConnected(pluginId, serverId),
       async setComponentEnabled(pluginId, revision, component, name, enabled) {
         const selection = storage.stageComponentToggle(
           pluginId,

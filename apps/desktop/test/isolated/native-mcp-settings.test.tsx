@@ -908,7 +908,7 @@ test('rerendering after Session changes keeps the global list, open editor and r
     );
     expect(calls.map((c) => c.method)).toEqual(['settings.userMcp.read']);
   }));
-test('legacy MCP results stay out of the plugin gallery and can be checked explicitly in settings', async () =>
+test('legacy MCP results are hidden on both surfaces without unblocking writes', async () =>
   fixture(async ({ host, calls, render }) => {
     const submissions = [{ ...original, legacy: true as const, legacyUser: true as const }];
     await render({ submissions });
@@ -916,15 +916,10 @@ test('legacy MCP results stay out of the plugin gallery and can be checked expli
     expect(button(host, '查看结果')).toBeUndefined();
     expect(button(host, '添加自定义 MCP').disabled).toBeTrue();
     await render({ submissions, switchesOnly: true });
-    const history = host.querySelector('details')!;
-    expect(history.open).toBeFalse();
-    await act(async () => history.querySelector('summary')!.click());
-    expect(calls.some((c) => c.method.includes('lookup'))).toBeFalse();
-    await act(async () => button(host, '查看结果').click());
-    expect(calls.at(-1)).toMatchObject({
-      method: 'settings.userMcp.lookup',
-      commandId: original.commandId,
-    });
+    expect(host.textContent).not.toContain('历史 MCP 操作');
+    expect(host.textContent).not.toContain('此前的 MCP 操作');
+    expect(button(host, '查看结果')).toBeUndefined();
+    expect(calls.some((c) => c.method === 'settings.userMcp.lookup')).toBeFalse();
   }));
 test('unknown originals require explicit lookup or cancel and never show internal metadata', async () =>
   fixture(async ({ host, calls, render }) => {

@@ -65,6 +65,16 @@ test('runtime workspace exports are checked before publishing a development Serv
     writeFileSync(migration, 'SELECT 1;');
     expect(isDevelopmentServiceSourceEvent(root, 'change', migration)).toBe(true);
     expect(developmentSourceSha256(root)).not.toBe(repaired.sourceSha256);
+    const plugin = join(root, 'packages/plugins/src/google-workspace.ts');
+    mkdirSync(join(root, 'packages/plugins/src'), { recursive: true });
+    const beforePluginChange = developmentSourceSha256(root);
+    writeFileSync(plugin, 'export const revision = 1;');
+    expect(isDevelopmentServiceSourceEvent(root, 'add', plugin)).toBe(true);
+    expect(developmentSourceSha256(root)).not.toBe(beforePluginChange);
+    const firstPluginRevision = developmentSourceSha256(root);
+    writeFileSync(plugin, 'export const revision = 2;');
+    expect(isDevelopmentServiceSourceEvent(root, 'change', plugin)).toBe(true);
+    expect(developmentSourceSha256(root)).not.toBe(firstPluginRevision);
     for (const path of [
       'packages/agent/src/tools/files-tools.ts',
       'packages/agent/src/tools/git-worktree/empty-bunfig.toml',

@@ -1,3 +1,4 @@
+import { pluginApp } from '@kite-ai/plugins';
 import { Button, Input } from '@kite-ai/ui/desktop';
 import {
   type FormEvent,
@@ -782,6 +783,7 @@ function SourceControls({
       {busy === operation ? '提交中…' : actionLabels[operation]}
     </Button>
   );
+  const credentialGuide = pluginApp(plugin.marketplaceEntryId)?.credentialGuide;
   const credentialFields = credentialHeaders.map((header, index) => {
     const inputId = `${credentialId}-${index}`;
     const invalid = credentialError?.invalidHeader === header;
@@ -791,7 +793,7 @@ function SourceControls({
         ? header
         : header === 'authorization'
           ? appName
-            ? '个人访问令牌'
+            ? (credentialGuide?.label ?? '个人访问令牌')
             : 'Bearer 令牌'
           : header === 'x-api-key' || header === 'api-key'
             ? 'API Key'
@@ -868,6 +870,7 @@ function SourceControls({
           setRefresh((value) => value + 1);
         }}
         onReturnToSession={onReturnToSession}
+        credentialGuide={credentialGuide}
         credentialFields={credentialFields}
         credentialId={credentialId}
         credentialError={credentialError?.message}
