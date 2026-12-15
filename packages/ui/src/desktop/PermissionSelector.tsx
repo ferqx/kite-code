@@ -8,6 +8,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuGroup,
+  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
@@ -92,6 +93,7 @@ interface PermissionSelectorProps {
   mode?: PermissionMode;
   language: 'zh' | 'en';
   onChange: (mode: PermissionMode) => void;
+  onManageGrants?: () => void;
   field?: { onFollowDefault?: () => void };
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -106,6 +108,7 @@ export function PermissionSelector({
   mode,
   language,
   onChange,
+  onManageGrants,
   field,
   open,
   onOpenChange,
@@ -210,6 +213,17 @@ export function PermissionSelector({
             ))}
           </DropdownMenuGroup>
         </DropdownMenuRadioGroup>
+        {onManageGrants && !field && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              onSelect={onManageGrants}
+              disabled={disabled || pending || confirming || readOnly || readGated || !value}
+            >
+              {language === 'zh' ? '管理授权' : 'Manage grants'}
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

@@ -181,7 +181,7 @@ Windows 桌面 [Shell 偏好和会话绑定](src/storage/sqlite/desktop-shell.ts
 
 MCP强制重连的建立失败收尾由[MCP leaf](src/mcp/README.md#强制重连持久发布与原事实)沿原operation有界等待真实Job终态，再核完整停止证明。运行中新holder的发布失败继续隔离；超时或迟到结算不追改原unknown，通用Execution与Query合同保持。
 
-所有实际审批模型调用统一使用[有界重试](src/execution/authorization-retry.ts)，包含 Shell、Files 与 MCP，不改变业务模型或标题模型的重试策略。只有明确超时／断连证据可在同一持久检查内最多重试两次，总计至多三次；单次上限由 `autoApproval.timeoutMs` 配置，默认8秒，含准备、排队与 Provider 的检查总预算为其三倍。取消、明确拒绝、人工决定、非法输出及无法证明为传输故障的异常不重试。各次独立缓冲，只解释完整成功输出，`reviewAttempts` 保留脱敏类别和可得 usage。耗尽或其他技术失败均未派发结束，不产生 `timeout_continue`，也不重放原工具或冷检查。任务、参数、材料、当前策略和原批准证明仍须复核；准确父 Tool→自身 Job 的复用和独立人工上限保持。完整身份、期限及事务边界归[权限 owner](src/permissions/README.md#有界审批模型重试)。
+所有实际审批模型调用统一使用[有界重试](src/execution/authorization-retry.ts)，包含 Shell、Files 与 MCP，不改变业务模型或标题模型的重试策略。只有明确超时／断连证据可在同一持久检查内最多重试一次，总计至多两次；单次上限由 `autoApproval.timeoutMs` 配置，默认30秒，含准备、排队与 Provider 的检查总预算为其两倍。取消、明确拒绝、人工决定、非法输出及无法证明为传输故障的异常不重试。各次独立缓冲，只解释完整成功输出，`reviewAttempts` 保留脱敏类别和可得 usage。耗尽或其他技术失败均未派发结束，不产生 `timeout_continue`，也不重放原工具或冷检查。任务、参数、材料、当前策略和原批准证明仍须复核；准确父 Tool→自身 Job 的复用和独立人工上限保持。完整身份、期限及事务边界归[权限 owner](src/permissions/README.md#有界审批模型重试)。
 
 自动审批定位嵌套扩展 Action 时，原始调用和准备后的参数分别由独立摘要绑定。Runtime 只沿经校验的原父 Tool 查找行为清单，并核对 Store、Session、原命令与派发回执；父子关系或任一摘要不符时仍拒绝。这个关联不替代 Action 本身的审批，也不允许借用其他 Run 的授权。
 
@@ -273,7 +273,7 @@ child 在实际激活时持久保存 `deadlineAt=startedAt+1_800_000`，根 Run 
 
 纯 [ask_user](src/tools/ask-user/index.ts) 区分准确执行取消与整 Run 取消：只认相同本执行 signal.reason 的已定义取消代码，或 [InteractionGate](src/execution/interactions.ts) 从已保存、准确同 Scope 的 cancelled Question 生成的类型化证据。该叶返回真实取消信息并让同 Run 继续；空答案取消和整 Run Ctrl+C 保原行为，foreign／错误 kind／未确认的 abort 不借此变成成功。Core 通用已尝试适配器的 unknown 分类不变，不能将无副作用问答的有限证据推广到文件、Shell 或网络效果。
 
-自动审核属于权限系统，宿主选择 `authorizationCheck` 模型绑定和[可信工具行为](src/tool-behavior.ts)。准确定义对象及 kind／id／version 共同登记，普通 Extension、MCP 或模型参数不能提供可信回调。权限策略返回通用 allowed／approval／check；`check.behavior` 明确所选解释器，AND 只保全体一致的行为。Shell owner 准备风险材料并解释 `risk/reason`，Files／worktree owner 计算有限范围；Loop 与 Interaction 不按工具名选择本次审批算法。原 Tool.execute/resume 与 Job 生命周期继续执行和恢复。
+自动审核属于权限系统，宿主选择 `authorizationCheck` 模型绑定和[可信工具行为](src/tool-behavior.ts)。准确定义对象及 kind／id／version 共同登记，普通 Extension、MCP 或模型参数不能提供可信回调。权限策略返回通用 allowed／approval／check；`check.behavior` 明确所选解释器，AND 只保全体一致的行为。Shell owner 准备命令和受限文件证据，Core 绑定任务与有界对话，Shell owner 解释风险、授权程度、范围匹配和理由，Files／worktree owner 计算有限范围；Loop 与 Interaction 不按工具名选择本次审批算法。原 Tool.execute/resume 与 Job 生命周期继续执行和恢复。
 
 Core 保存原 Session 的 `authorization.check` Command 和无 Run Model，复用原模型槽、取消与总预算。完整 EOF、stop、零 ToolCall 后调用原可信解释器，把原输出及通用 answer 封成[统一回执 v1](src/authorization-check-output.ts)；内联和 Artifact 使用同一绑定合同。Worker 只核原目标／attempt／inputDigest、Run 行为、封存请求、完整输出和私有 owner 来源，不装配回调或重新解析领域风险。新版冷读只读封存结果，缺回执、错绑定、输出不足、取消及迟到结果都不能批准。总预算涵盖等待、准备、排队与全部有界审批尝试，耗尽未派发结束，不产生超时继续、材料批准或会话 grant。准确父 Tool→自身 Job 的复用由 owner 提供通用 parent proof，SQL 核真实父链与两方输入摘要；独立调用、独立 checker 和人工上限保持。新版 grant、撤销与最终消费归[权限 owner](src/permissions/README.md)及[grant SQL](src/storage/sqlite/permission-grants.README.md)，完整行为／冷读证据归[非内置格式回归](test/isolated/execution/tool-behavior-review.test.ts)与[原审核回归](test/isolated/execution/authorization-check.test.ts)。
 

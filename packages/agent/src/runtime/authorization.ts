@@ -14,6 +14,8 @@ import { authorizationCheckInstructions } from '../execution/authorization-check
 import {
   type AuthorizationTimingState,
   authorizationTimingSnapshot,
+  defaultAuthorizationCheckTimeoutMs,
+  maximumAuthorizationCheckAttempts,
   scheduleAuthorizationDeadline,
 } from '../execution/authorization-timing';
 import {
@@ -102,7 +104,9 @@ export async function checkAutoOperation(
 ): Promise<ReadAuthorizationCheckInput | AutoAuthorizationEvidence | null> {
   const checker = scope.bindings?.authorizationCheck ?? this.defaultChecker;
   if (!checker || !decision.check) return null;
-  const deadlineAt = startedAt + (checker.timeoutMs ?? 8000) * 3;
+  const deadlineAt =
+    startedAt +
+    (checker.timeoutMs ?? defaultAuthorizationCheckTimeoutMs) * maximumAuthorizationCheckAttempts;
   const timingState: AuthorizationTimingState = { startedAt, budgetMs: deadlineAt - startedAt };
   const identity = { id: checker.id, version: checker.version, modelId: checker.modelId };
   const behavior = this.reviewBehavior(scope, request, checker, decision);
@@ -573,7 +577,7 @@ export async function performAuthorizationCheck(
             }
           },
           timing: timing.state,
-          transientRetryTimeoutMs: checker.timeoutMs ?? 8000,
+          transientRetryTimeoutMs: checker.timeoutMs ?? defaultAuthorizationCheckTimeoutMs,
           retainReviewCleanup: (pending) => {
             void this.trackInternalModelTask(pending, scope.bindings?.retain()).catch(() => {});
           },

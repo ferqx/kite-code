@@ -1,4 +1,4 @@
-import { type Interaction, readApprovalOptions } from '@kite-ai/client';
+import { approvalPolicy, type Interaction, readApprovalOptions } from '@kite-ai/client';
 import { Box } from 'ink';
 import { terminalText } from './controller';
 import OverlayChoiceList from './ink/OverlayChoiceList';
@@ -42,6 +42,22 @@ export function TuiApprovalPanel({
         )
       : undefined;
   const offered = readApprovalOptions(request);
+  const scope =
+    card.definitionVersion === '1' &&
+    ['shell.execute', 'shell.command', 'shell.launch'].includes(card.definitionId) &&
+    request &&
+    typeof request === 'object' &&
+    !Array.isArray(request)
+      ? approvalPolicy(request.policy, true)
+      : undefined;
+  const scopeText = scope?.nativeWindows
+    ? 'Windows · 可联网、访问工作区外文件'
+    : scope?.ambiguous
+      ? '请核对执行权限范围'
+      : [scope?.scope?.online && '可联网', scope?.scope?.outside && '可写入工作区外文件']
+          .filter(Boolean)
+          .join('、');
+
   const options = choices.map((answer) => {
     const option =
       answer === 'approve'
@@ -83,6 +99,7 @@ export function TuiApprovalPanel({
           <Text dimColor>{terminalText(card.definitionId)}</Text>
         )}
         <Text dimColor>{terminalText(card.sessionId)}</Text>
+        {scopeText && <Text>{scopeText}</Text>}
         {target && <Text>{terminalText(target)}</Text>}
         {typeof summary === 'string' && <Text>{terminalText(summary)}</Text>}
         {selected !== undefined && options[selected] && (

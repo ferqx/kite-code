@@ -8,6 +8,7 @@ import {
   type GrantCandidate,
   type GrantOffer,
   grantDigest,
+  isShellHandoffContract,
   parseGrantCandidate,
   sameCapability,
 } from '../permission-grants';
@@ -272,10 +273,7 @@ function validDescription(description: CapabilityDescription) {
         description.effects.every((effect) => effect === 'read' || effect === 'record_write')))
   );
 }
-function modelOnlyShell(
-  policy: PermissionPolicySnapshot,
-  description: CapabilityDescription | null,
-) {
+function autoShell(policy: PermissionPolicySnapshot, description: CapabilityDescription | null) {
   return (
     policy.mode === 'auto' &&
     (description?.macosGuiShell === true ||
@@ -331,7 +329,9 @@ function revision(policy: PermissionPolicySnapshot, description: CapabilityDescr
           ...(description.macosGuiShell
             ? [policy.mode === 'auto' ? 'macos-gui-shell-model-review' : 'macos-gui-shell']
             : []),
-          ...(modelOnlyShell(policy, description) ? ['shell-model-only'] : []),
+          ...(autoShell(policy, description)
+            ? ['shell-review-with-session-and-prefix-consent']
+            : []),
           ...(description.worktreeAuthorization ? [description.worktreeAuthorization] : []),
         ],
       }),
@@ -352,32 +352,43 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
     decision,
   ) => {
     const facts = decision.snapshot && snapshots.get(decision.snapshot);
+    const handoff = isShellHandoffContract(candidate.contractId);
+    const persistent = candidate.contractId === 'builtin.shell.persistent-prefix';
     if (
       !facts?.policy.workspaceTrust ||
       !facts.description?.hardAllowed ||
       facts.description.requiresApproval ||
       facts.description.requiresTaskAuthorization ||
-      facts.description.windowsNativeUserProcess ||
       facts.description.macosGuiShell ||
-      modelOnlyShell(facts.policy, facts.description) ||
+      (facts.description.windowsNativeUserProcess && !handoff) ||
+      autoShell(facts.policy, facts.description) !== handoff ||
+      (handoff &&
+        (facts.description.reviewBehavior?.contractRef !== 'builtin.shell.risk-and-command' ||
+          facts.description.autoReview !== 'check' ||
+          candidate.ruleId !== 'builtin.shell.command' ||
+          candidate.bindings.length !== 1 ||
+          !sameCapability(request, capability))) ||
       !facts.policy.allowed.some((entry) => sameCapability(entry, capability))
     )
       return null;
     const satisfiesCheck =
+      !handoff &&
       facts.description.grantSatisfiesDefaultCheck === true &&
       facts.description.autoReview === 'check';
     return {
       reuseRevision: grantDigest({
         policy: {
-          identity: facts.policy.revision,
+          identity: persistent ? 'workspace-prefix' : facts.policy.revision,
           mode: facts.policy.mode,
           workspaceTrust: facts.policy.workspaceTrust,
           allowed: [...facts.policy.allowed].sort((a, b) =>
             capabilityKey(a).localeCompare(capabilityKey(b)),
           ) as unknown as Json,
-          controlReads: (facts.policy.controlReads ?? []) as unknown as Json,
+          controlReads: (facts.policy.controlReads ?? []).filter(
+            (read) => !persistent || read.kind === 'workspace.trust',
+          ) as unknown as Json,
         },
-        sessionId: request.sessionId,
+        sessionId: persistent ? null : request.sessionId,
         capability: capability as unknown as Json,
         ruleId: candidate.ruleId,
         contractId: candidate.contractId,
@@ -563,7 +574,11 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
         return { ...controlProof, allowed: true, revision: boundRevision };
       const nativeUserProcessJob =
         description.windowsNativeUserProcess === true && request.kind === 'job';
-      const modelOnly = requiresTaskAuthorization || modelOnlyShell(policy, description);
+      const reviewedShell = autoShell(policy, description);
+      const modelOnly =
+        requiresTaskAuthorization ||
+        (reviewedShell &&
+          description.reviewBehavior?.contractRef !== 'builtin.shell.risk-and-command');
       const safeRead =
         description.safeRead && description.effects.every((effect) => effect === 'read');
       const workspaceEdit = description.effects.every(
@@ -597,16 +612,16 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
           !nativeUserProcessJob
         )
           return { ...offerProof, allowed: true, revision: boundRevision };
-        const riskOnly = !requiresTaskAuthorization && description.autoReview === 'check';
+        const dedicatedReview = !requiresTaskAuthorization && description.autoReview === 'check';
         const context =
-          !riskOnly && options.readCheckContext
+          !dedicatedReview && options.readCheckContext
             ? structuredClone(await options.readCheckContext(request))
             : undefined;
         request.signal.throwIfAborted();
         if (requiresTaskAuthorization && context?.skillRecommendationOnly)
           return deny('skill_install_request_required');
         const { signal: _signal, ...invocation } = request;
-        const behavior = riskOnly ? description.reviewBehavior : undefined;
+        const behavior = dedicatedReview ? description.reviewBehavior : undefined;
         return {
           ...offerProof,
           allowed: false,
@@ -643,6 +658,8 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
                   request: {
                     mode: policy.mode,
                     reason: 'auto_check_unavailable',
+                    ...(nativeUserProcessJob ? { windowsNativeUserProcess: true } : {}),
+                    ...(description.macosGuiShell ? { macosGuiShell: true } : {}),
                     effects: [...description.effects],
                     ...(description.executionScope
                       ? { executionScope: description.executionScope }

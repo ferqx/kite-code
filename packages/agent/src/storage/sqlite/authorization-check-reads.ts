@@ -35,6 +35,7 @@ export function authorizationRecordedReads(
   cwd: string,
   subject: string,
   canonicalWorkspaceRoot?: string,
+  executionRoot?: Record<string, Json>,
 ): Json[] {
   const taskText = taskInputs.flatMap((input) =>
     typeof object(input)?.content === 'string' ? [String(object(input)!.content)] : [],
@@ -51,6 +52,14 @@ export function authorizationRecordedReads(
     target.root_work_seq!,
     subject,
   )) {
+    if (executionRoot) {
+      const observed = object(parse(row.decision_source_json)?.executionRoot);
+      if (
+        observed?.effectiveRootUri !== executionRoot.effectiveRootUri ||
+        observed?.epoch !== executionRoot.epoch
+      )
+        continue;
+    }
     const tools = parse(row.read_config)?.tools;
     if (
       !Array.isArray(tools) ||

@@ -37,3 +37,5 @@ Status: implemented
 当前合同、实现与回归归[权限 owner](../../../../packages/agent/src/permissions/README.md)、[Shell owner](../../../../packages/agent/src/tools/shell.README.md)、[授权合同](../../../../docs/active/authorization.md)及[真实模型入口](../../../../tests/e2e/live/model/README.md)。
 
 2026-11-04 macOS arm64／Bun1.4.2 实测：冻结生产提示词、解析与映射后，42份合成风险输入全部分类、决定和关键理由符合预期，原模型为 gpt-6-luna／low。再用真实 Service 默认策略、原生 Shell 和测试注入的同模型 adapter 跑三模式与主／可写子／只读子9格，共129次真实请求；15次 Auto 风险判断及15个自身 Job 的父依据复用、24个失败 Tool 到准确下一模型的完整回执均独立核对通过。业务目标仅4格完整通过，手动只读格完成查询但范围漂移，其余4格失败，原机械5过4败不改写。这些结果及失败归测试 owner，不扩大为所有任务可完成的资格。语义测试与自然流程分别放宽审核预算以检查正确性，不证明生产3秒期限、默认 SDK transport、完整客户端窗口或长期稳定性。
+
+后续[任务授权审核](2026-12-15-shell-task-authorization.md)调整了任务输入、风险决定与单次人工转交。执行事实、硬边界和自动批准后不重复确认继续适用。

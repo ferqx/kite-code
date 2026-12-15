@@ -23,7 +23,7 @@ import {
   SunIcon,
   UmbrellaIcon,
 } from '@phosphor-icons/react';
-import { createContext, useContext } from 'react';
+import { createContext, type ReactNode, useContext } from 'react';
 import { Button } from './ui';
 
 const childIcons = [
@@ -100,6 +100,7 @@ export function ChildAgentIcon({
 
 export interface ApprovalHeaderProps {
   title?: string;
+  handoffNote?: ReactNode;
   child?: { identity: string; name: string };
   scopeLabel?: string;
   application?: { name?: string; purpose?: string };
@@ -111,6 +112,7 @@ export interface ApprovalHeaderProps {
 
 export function ApprovalHeader({
   title = '需要批准',
+  handoffNote,
   child,
   scopeLabel,
   application,
@@ -120,7 +122,7 @@ export function ApprovalHeader({
   onNext,
 }: ApprovalHeaderProps) {
   return (
-    <header className="approval-heading">
+    <header className="approval-heading" data-handoff={handoffNote ? true : undefined}>
       <div className="approval-heading-label">
         <HugeiconsIcon icon={Shield01Icon} aria-hidden="true" />
         <strong>{title}</strong>
@@ -132,6 +134,7 @@ export function ApprovalHeader({
         )}
         {scopeLabel && <span className="approval-child-name">{scopeLabel}</span>}
       </div>
+      {handoffNote && <span className="approval-handoff-note">{handoffNote}</span>}
       {(application || count > 1) && (
         <div className="approval-heading-end">
           {application && (

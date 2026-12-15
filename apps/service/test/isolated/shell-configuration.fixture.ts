@@ -166,6 +166,8 @@ function endpoint(
                                 : review === 'reject'
                                   ? 'critical'
                                   : 'high',
+                            authorization: 'medium',
+                            scopeMatch: review === 'approve_once' ? 'matched' : 'uncertain',
                             reason: 'scope rejected by reviewer',
                           }
                         : { decision: review, reason: 'scope rejected by reviewer' },

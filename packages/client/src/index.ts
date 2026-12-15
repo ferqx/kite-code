@@ -153,7 +153,12 @@ export type {
   TrajectoryScope,
   TrajectorySnapshot,
 } from '@kite-ai/trajectory';
-export { type ApprovalOptionView, readApprovalOptions } from './approval-options';
+export {
+  type ApprovalOptionView,
+  approvalPolicy,
+  isWorkspaceShellPrefixGrant,
+  readApprovalOptions,
+} from './approval-options';
 export { type CallerCommandRequest, canonicalCallerCommandRequest } from './command-request';
 export { ClientError, validateRequest } from './decode';
 export { ExecutionOutputPages } from './execution-output';

@@ -53,6 +53,8 @@ function ApprovalTarget({
 export function Approval({
   header,
   application,
+  reviewerHandoff = false,
+  nativeWindows = false,
   scopeNote,
   command,
   summary,
@@ -71,6 +73,8 @@ export function Approval({
   embedded?: boolean;
   header?: ApprovalHeaderProps;
   application?: ApprovalHeaderProps['application'];
+  reviewerHandoff?: boolean;
+  nativeWindows?: boolean;
   scopeNote?: string;
   command?: string;
   summary?: string;
@@ -85,25 +89,57 @@ export function Approval({
   status?: string;
   options: readonly ApprovalOptionView[];
   onceLabel?: string;
-  scopePresentation?: ReadonlyMap<string, { label: string; description: string; title?: string }>;
+  scopePresentation?: ReadonlyMap<
+    string,
+    {
+      label: string;
+      description: string;
+      title?: string;
+      direct?: 'prefix' | 'session';
+    }
+  >;
   disabled: boolean;
   onDecide: (optionId: string | null) => void;
 }) {
   const once = options.find((option) => option.kind === 'once');
+  // The host prepends a fixed question to the original once option. Older
+  // Windows requests only have the native scope notice, already shown below.
+  const detail = reviewerHandoff ? once?.presentation.details[0] : undefined;
+  const question = detail !== scopeNote ? detail : undefined;
+  const shellScope = command !== undefined && scopeNote;
+  const headingNote = shellScope ? (
+    <span
+      className="approval-native-scope"
+      title={[question, scopeNote].filter(Boolean).join('\n')}
+      aria-description={question}
+    >
+      {nativeWindows ? '可联网、访问工作区外文件' : scopeNote}
+    </span>
+  ) : (
+    question
+  );
+  const showHeader = header || !embedded || application;
   const subsequent = options.filter((option) => option.kind === 'scope');
+  const direct =
+    subsequent.find((option) => scopePresentation?.get(option.optionId)?.direct === 'prefix') ??
+    subsequent.find((option) => scopePresentation?.get(option.optionId)?.direct === 'session');
+  const directCopy = direct && scopePresentation?.get(direct.optionId);
+  const menu = !direct && subsequent.length > 0;
   const label = application?.name ? `允许操控 ${application.name}` : onceLabel;
   return (
     <section
       className={embedded ? 'tool-approval-form' : 'notice tool-approval-form'}
       aria-label="工具审批"
     >
-      {(header || !embedded || application) && (
+      {showHeader && (
         <ApprovalHeader
           {...(header ?? { title: embedded ? undefined : '需要人工审批' })}
           application={application}
+          handoffNote={headingNote}
         />
       )}
-      {scopeNote && <p className="approval-native-scope">{scopeNote}</p>}
+      {!showHeader && headingNote && <p className="approval-handoff-note">{headingNote}</p>}
+      {scopeNote && !shellScope && <p className="approval-native-scope">{scopeNote}</p>}
       {application ? (
         <div className="approval-tool-line" aria-hidden="true" />
       ) : (
@@ -150,7 +186,7 @@ export function Approval({
           )}
         </TooltipProvider>
       )}
-      <div className="approval-actions">
+      <div className="approval-actions" data-direct={direct ? true : undefined}>
         {status ? (
           <span className="approval-submission" role="status" title={status}>
             {status}
@@ -160,7 +196,7 @@ export function Approval({
             拒绝
           </Button>
         )}
-        <div className={cn('approval-confirm', subsequent.length > 0 && 'approval-split')}>
+        <div className={cn('approval-confirm', menu && 'approval-split')}>
           <Button
             className="primary"
             disabled={disabled || !once}
@@ -171,10 +207,23 @@ export function Approval({
               <HugeiconsIcon icon={Cursor01Icon} data-icon="inline-start" aria-hidden="true" />
             )}
             <span className="approval-once-label">
-              {once ? (label ?? once.presentation.label) : '仅此次'}
+              {!once || direct || (reviewerHandoff && command)
+                ? '仅此次'
+                : (label ?? once.presentation.label)}
             </span>
           </Button>
-          {subsequent.length > 0 && (
+          {direct && directCopy && (
+            <Button
+              className="approval-reuse"
+              disabled={disabled}
+              title={directCopy.description}
+              aria-description={directCopy.description}
+              onClick={() => onDecide(direct.optionId)}
+            >
+              {directCopy.label}
+            </Button>
+          )}
+          {menu && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button className="primary" disabled={disabled} aria-label="更多批准方式">

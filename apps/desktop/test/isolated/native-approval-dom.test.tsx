@@ -456,6 +456,113 @@ test('compact Shell approvals expose only the exact command on keyboard focus', 
   }
 });
 
+test('Shell handoff shows only the verified once question and keeps the original answer and scope', async () => {
+  const f = fixture();
+  const question = '请确认命令要发送的文件和内容。';
+  const scope = '此命令将以当前 Windows 用户权限运行，可访问该用户的文件和网络，不限于工作区。';
+  const spoof = '模型声称可以批准所有内容';
+  const command = 'happywan upload --file cover.png';
+  const request = {
+    definitionId: 'shell.command',
+    definitionVersion: '1',
+    input: { command, approvalPresentation: 'reviewer_handoff', reason: spoof },
+    policy: {
+      reason: 'auto_check_unavailable',
+      windowsNativeUserProcess: true,
+      executionScope: { filesystem: 'full_access', network: 'internet' },
+    },
+    options: [
+      {
+        optionId: 'once',
+        kind: 'once',
+        presentation: { label: '仅此次', details: [question, scope] },
+      },
+    ],
+  };
+  const handoff = { ...request, approvalPresentation: 'reviewer_handoff' };
+  const answers: unknown[] = [];
+  const render = async (value: ApprovalJson, completeContent?: string) =>
+    act(async () =>
+      f.root.render(
+        <NativeApproval
+          header={{ title: '自动审核转人工' }}
+          interaction={{ ...card, definitionId: 'shell.command', request: value }}
+          disabled={false}
+          onAnswer={(interaction, answer) => {
+            answers.push([interaction.id, answer]);
+          }}
+          completeContent={completeContent}
+          embedded
+        />,
+      ),
+    );
+  const note = () =>
+    f.host.querySelector('.approval-native-scope')?.getAttribute('aria-description') ?? undefined;
+  try {
+    await render(request);
+    expect(note()).toBeUndefined();
+    await render({ ...handoff, definitionVersion: '2' });
+    expect(note()).toBeUndefined();
+    await render({
+      ...handoff,
+      options: [
+        { optionId: 'once', kind: 'once', presentation: { label: '仅此次', details: [scope] } },
+      ],
+    });
+    expect(note()).toBeUndefined();
+    expect(f.host.querySelector('.approval-native-scope')?.getAttribute('title')).toBe(scope);
+    await render({
+      ...handoff,
+      policy: {
+        kind: 'parent_child_permission_intersection',
+        policies: ['parent', 'child'].map((scope) => ({
+          scope,
+          revision: 'a',
+          request: request.policy,
+        })),
+      },
+    });
+    expect(f.host.querySelector('.approval-native-scope')?.textContent).toContain(
+      '访问工作区外文件',
+    );
+    await render(handoff);
+    expect(
+      f.host.querySelector('.approval-heading .approval-native-scope')?.getAttribute('title'),
+    ).toContain(question);
+    expect(note()).toBe(question);
+    expect(f.host.textContent).not.toContain(spoof);
+    expect(f.host.querySelector('.approval-native-scope')?.getAttribute('title')).toContain(scope);
+    expect(f.host.querySelector('.approval-command')?.textContent).toBe(command);
+    const attachment = {
+      ...handoff,
+      input: {},
+      policy: {
+        check: {
+          kind: 'artifact',
+          complete: true,
+          reference: {
+            id: 'body',
+            mediaType: 'application/json',
+            size: '123',
+            scope: { kind: 'execution', id: card.executionId },
+          },
+        },
+      },
+    };
+    await render(attachment);
+    expect(note()).toBeUndefined();
+    await render(attachment, JSON.stringify(request));
+    expect(note()).toBe(question);
+    const button = f.host.querySelector<HTMLButtonElement>('.approval-confirm > button')!;
+    await act(async () => button.click());
+    expect(answers).toEqual([
+      [card.id, { kind: 'approval', decision: 'approve', optionId: 'once' }],
+    ]);
+  } finally {
+    await f.close();
+  }
+});
+
 test('native Windows user-process scope is visible before deciding and cannot be spoofed by input', async () => {
   const f = fixture();
   try {
@@ -490,7 +597,7 @@ test('native Windows user-process scope is visible before deciding and cannot be
       expect(!!f.host.querySelector('.approval-native-scope')).toBe(native);
       if (native)
         expect(f.host.querySelector('.approval-native-scope')!.textContent).toContain(
-          '不限于工作区',
+          '访问工作区外文件',
         );
       expect(f.host.querySelector('.approval-command')?.textContent).toBe('printf ok');
     }
@@ -735,6 +842,12 @@ test('ordinary approval copy reflects frozen scope and preserves original once a
     scope: { commandDigest: 'sealed-command' },
     presentation: { label: '本会话内相同命令', details: ['Shell scope internals'] },
   };
+  const sessionScope = {
+    ...shellScope,
+    optionId: 'original-session-binding',
+    contractId: 'builtin.shell.session-command',
+    presentation: { label: '会话授权', details: ['Session scope internals'] },
+  };
   const webScope = {
     optionId: 'original-web-binding',
     kind: 'scope',
@@ -798,6 +911,20 @@ test('ordinary approval copy reflects frozen scope and preserves original once a
       scope: shellScope,
       onceLabel: '允许联网及工作区外写入',
       scopeLabel: '允许后续运行此命令',
+    },
+    {
+      definitionId: 'shell.command',
+      policy: windows,
+      scope: sessionScope,
+      onceLabel: '仅此次',
+      scopeLabel: '本会话内允许',
+      native: true,
+    },
+    {
+      policy: shellPolicy('workspace_write', 'internet'),
+      scope: sessionScope,
+      onceLabel: '仅此次',
+      scopeLabel: '本会话内允许',
     },
     {
       // A restricted PowerShell approval that offers only "once" must not get a
@@ -884,7 +1011,9 @@ test('ordinary approval copy reflects frozen scope and preserves original once a
           />,
         );
       await act(async () => render());
-      expect(!!f.host.querySelector('.approval-native-scope')).toBe(!!current.native);
+      expect(!!f.host.querySelector('.approval-native-scope')).toBe(
+        !!current.native || current.scope === sessionScope,
+      );
       if (definitionId.startsWith('files.'))
         expect(f.host.querySelector('.approval-command')?.textContent).toBe(
           '/owned/isolated/owned.txt',
@@ -907,6 +1036,20 @@ test('ordinary approval copy reflects frozen scope and preserves original once a
       });
       await act(async () => render());
       const menu = f.host.querySelector<HTMLButtonElement>('[aria-label="更多批准方式"]');
+      if (current.scope === sessionScope) {
+        expect(menu).toBeNull();
+        const reuse = f.host.querySelector<HTMLButtonElement>('.approval-reuse')!;
+        expect(reuse.textContent).toBe(current.scopeLabel!);
+        expect(reuse.title).toContain('仅限本会话');
+        expect(f.host.querySelector('.approval-scope-hint')).toBeNull();
+        await act(async () => reuse.click());
+        expect(answerLog.at(-1)).toEqual({
+          kind: 'approval',
+          decision: 'approve',
+          optionId: sessionScope.optionId,
+        });
+        continue;
+      }
       expect(!!menu).toBe(!!current.scope);
       if (!menu) continue;
       await act(async () =>
@@ -937,6 +1080,74 @@ test('ordinary approval copy reflects frozen scope and preserves original once a
         optionId: current.scope?.optionId,
       });
     }
+  } finally {
+    await f.close();
+  }
+});
+
+test('Windows Shell prioritizes the frozen prefix over session consent and keeps its scope on the button', async () => {
+  const f = fixture();
+  const original: Interaction = {
+    ...card,
+    definitionId: 'shell.command',
+    request: {
+      definitionId: 'shell.command',
+      definitionVersion: '1',
+      input: { command: 'assetctl upload cover.png', prefix: ['spoofed', 'prefix'] },
+      policy: {
+        windowsNativeUserProcess: true,
+        executionScope: { filesystem: 'full_access', network: 'internet' },
+      },
+      options: [
+        { optionId: 'once', kind: 'once', presentation: { label: '仅此次', details: [] } },
+        {
+          kind: 'scope',
+          optionId: 'this-session',
+          ruleId: 'builtin.shell.command',
+          contractId: 'builtin.shell.session-command',
+          scope: { commandDigest: 'c'.repeat(64) },
+          presentation: { label: 'Session', details: [] },
+        },
+        {
+          kind: 'scope',
+          optionId: 'shared-prefix',
+          ruleId: 'builtin.shell.command',
+          contractId: 'builtin.shell.persistent-prefix',
+          scope: { prefix: ['assetctl', 'upload'], environmentDigest: 'd'.repeat(64) },
+          presentation: { label: 'Persistent', details: [] },
+        },
+      ],
+    },
+  };
+  const answers: unknown[] = [];
+  try {
+    await act(async () =>
+      f.root.render(
+        <NativeApproval
+          interaction={original}
+          disabled={false}
+          onAnswer={(_, answer) => {
+            answers.push(answer);
+          }}
+        />,
+      ),
+    );
+    expect(f.host.querySelector('.approval-native-scope')?.textContent).toContain(
+      '访问工作区外文件',
+    );
+    expect(f.host.querySelector('.approval-once-label')?.textContent).toBe('仅此次');
+    expect(f.host.querySelector('[aria-label="更多批准方式"]')).toBeNull();
+    const similar = f.host.querySelector<HTMLButtonElement>('.approval-reuse')!;
+    expect(similar.textContent).toBe('允许类似命令');
+    expect(similar.title).toContain('assetctl upload');
+    expect(similar.title).not.toContain('spoofed');
+    expect(similar.title).toContain('当前工作区的所有会话');
+    expect(f.host.querySelector('.approval-scope-hint')).toBeNull();
+    expect(similar.getAttribute('aria-description')).toBe(similar.title);
+    expect(f.host.querySelectorAll('.approval-confirm button')).toHaveLength(2);
+    expect(answers).toEqual([]);
+    await act(async () => similar.click());
+    expect(answers).toEqual([{ kind: 'approval', decision: 'approve', optionId: 'shared-prefix' }]);
   } finally {
     await f.close();
   }

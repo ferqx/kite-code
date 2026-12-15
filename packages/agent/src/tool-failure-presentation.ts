@@ -40,6 +40,10 @@ const explanations: Readonly<Record<string, string>> = {
     'The tool returned an invalid result, so its claimed outcome could not be accepted.',
   approval_denied:
     'Approval was not obtained for this invocation. Check its original approval receipt, respect a verified refusal and do not bypass it using another tool, path or expanded scope.',
+  permission_grant_changed:
+    'The saved approval no longer matches the current permission record. Check the original execution status and current permissions. Do not repeat an operation with an unknown outcome or bypass a revocation.',
+  authorization_refresh_required:
+    'The current approval requires revalidation. Check the original execution status before deciding how to continue. Do not assume approval or repeat an unconfirmed operation.',
   permission_denied:
     'A permission-related error was reported. Use the original approval or policy receipt to identify the restriction; this error code alone does not establish a user refusal or show whether effects occurred.',
   context_refresh_required:

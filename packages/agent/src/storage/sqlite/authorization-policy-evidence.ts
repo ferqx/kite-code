@@ -5,6 +5,7 @@ import {
 } from '../../authorization-check-input';
 import type { PermissionDecision } from '../../extensions';
 import { canonicalJson } from '../../json';
+import { isShellHandoffContract } from '../../permission-grants';
 import { dispatchScopeLeaves } from '../../permissions/dispatch-scope';
 import { isAutoWorktreeDecision } from '../../permissions/worktree-authorization';
 import { shellOperationKey } from '../../shell-input';
@@ -90,6 +91,27 @@ function autoScope(snapshot: Json): boolean {
       ({ namespace, data }) => namespace === 'builtin.permissions' && data.mode === 'auto',
     )
   );
+}
+
+/** A Shell handoff covers this Tool only. Recheck it before the exact attached Job inherits it. */
+function shellHandoff(db: SqliteOperations, parent: Row, accepted: Record<string, Json>) {
+  if (
+    !accepted.grant ||
+    !parent.dispatched ||
+    accepted.allowed !== true ||
+    accepted.materialReviewed !== true ||
+    !autoScope(accepted.snapshot!) ||
+    !isShellHandoffContract(obj(obj(accepted.grant).offer).contractId)
+  )
+    return false;
+  const input = {
+    expectedStoreId: String(parent.origin_store_id),
+    executionId: String(parent.id),
+    authorization: accepted,
+  } as unknown as DispatchInput;
+  verifyPermissionGrantDispatch(db, input);
+  verifyAuthorizationCheckDispatch(db, input);
+  return true;
 }
 
 /** A currently valid human scope grant approves this Tool, not previously inspected code bytes. */
@@ -714,7 +736,13 @@ function evidence(
       )
         throw new AgentError('authorization_policy_changed');
     } else if (
-      checked.result.decision !== 'approve_once' ||
+      (checked.result.decision !== 'approve_once' &&
+        !(
+          payload.reason === 'parent_review' &&
+          checked.result.decision === 'ask_user' &&
+          sourceTarget.dispatch_authorization_json &&
+          shellHandoff(db, sourceTarget, parsed(sourceTarget.dispatch_authorization_json))
+        )) ||
       checked.payload.requireApproval === true
     )
       throw new AgentError('authorization_policy_changed');
@@ -836,6 +864,12 @@ function evidence(
     )
       throw new AgentError('authorization_policy_changed');
     verifyInteractionDispatch(db, parent, { authorization: accepted } as unknown as DispatchInput);
+    if (accepted.grant)
+      verifyPermissionGrantDispatch(db, {
+        expectedStoreId: String(parent.origin_store_id),
+        executionId: String(parent.id),
+        authorization: accepted,
+      } as unknown as DispatchInput);
     materialReviewed = true;
   } else throw new AgentError('authorization_policy_unverifiable');
   return { payload, target, ...(materialReviewed ? { materialReviewed: true as const } : {}) };
@@ -1079,7 +1113,8 @@ export function resolveAutoAuthorization(
           if (typeof accepted.checkExecutionId === 'string') {
             const checked = checkSource(db, parent, accepted.checkExecutionId);
             if (
-              checked.result.decision === 'approve_once' &&
+              (checked.result.decision === 'approve_once' ||
+                (checked.result.decision === 'ask_user' && shellHandoff(db, parent, accepted))) &&
               !checked.payload.requireApproval &&
               checked.payload.operationKey === input.operationKey &&
               checked.payload.autoContext === autoContext &&
@@ -1181,6 +1216,7 @@ export function resolveAutoAuthorization(
       );
       let currentAnswers: string | undefined;
       let currentConversation: string | undefined;
+      let shellContext: string | undefined;
       for (const row of rows) {
         const original =
           row.parent_execution_id &&
@@ -1209,10 +1245,27 @@ export function resolveAutoAuthorization(
             !interveningEffect(db, original, checked.check, target)
           ) {
             const reviewed = checked.payload.authorizationContext;
+            const shell =
+              usesBehavior && input.behavior.contractRef === 'builtin.shell.risk-and-command';
             const markdown =
               !usesBehavior && usesMarkdownAuthorizationInput(decision.check.request);
-            if (markdown !== (reviewed != null && Object.hasOwn(obj(reviewed), 'conversation')))
+            if (
+              (markdown || shell) !==
+              (reviewed != null && Object.hasOwn(obj(reviewed), 'conversation'))
+            )
               continue;
+            if (shell) {
+              if (obj(reviewed!).availability !== 'available') continue;
+              // The original operation's own effects are checked separately by interveningEffect.
+              const comparable = (context: Json) => {
+                const { priorEffects: _priorEffects, ...facts } = obj(context);
+                return canonicalJson(facts);
+              };
+              shellContext ??= comparable(
+                authorizationTaskContext(db, target, undefined, decision.check.request, true),
+              );
+              if (comparable(reviewed!) !== shellContext) continue;
+            }
             if (markdown) {
               const conversation = obj(reviewed!).conversation;
               if (!Array.isArray(conversation)) continue;
@@ -1232,7 +1285,7 @@ export function resolveAutoAuthorization(
                 continue;
             }
             if (reviewed && obj(reviewed).availability === 'available') {
-              if (!markdown) {
+              if (!markdown && !shell) {
                 currentAnswers ??= canonicalJson(authorizationQuestionAnswers(db, target));
                 if (canonicalJson(obj(reviewed).questionAnswers ?? []) !== currentAnswers) continue;
               }

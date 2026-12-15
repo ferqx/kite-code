@@ -106,6 +106,18 @@ test('GUI Shell authority requires direct approval of the right kind and graphic
     });
   expect(() => verifyShell(graphical())).toThrow('macos_gui_shell_approval_required');
   expect(() => approve(graphical(), 'human')).toThrow('macos_gui_shell_approval_required');
+  const snapshot = graphical();
+  expect(
+    hostExecutionScope({
+      ...context(snapshot),
+      dispatchAuthorization: {
+        revision: 'accepted',
+        snapshot,
+        directApproval: 'human',
+        materialReviewed: true,
+      },
+    }),
+  ).toMatchObject({ gui: true });
   expect(() => approve(graphical('accept_edits'))).toThrow('macos_gui_shell_approval_required');
   expect(() => approve(intersection(graphical(), leaf('job')))).toThrow(
     'macos_gui_shell_approval_required',

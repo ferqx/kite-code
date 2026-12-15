@@ -521,6 +521,8 @@ export async function runPlanningBusinessCase(options: {
                         content: reviewer
                           ? JSON.stringify({
                               risk: 'ordinary',
+                              authorization: 'medium',
+                              scopeMatch: 'matched',
                               reason: 'Exact owned local fixture operation.',
                             })
                           : 'Observed the actual original tool result.',

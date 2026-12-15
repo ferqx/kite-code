@@ -11,10 +11,14 @@ import {
 import {
   type ApprovalHeaderProps,
   type Message as DesktopMessage,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
   NativeButton,
   type SessionPageProps,
 } from '@kite-ai/ui/desktop';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   nativeAgentActivityForSpawn,
   nativeAgentActivityForTool,
@@ -885,10 +889,46 @@ export function useTranscript(
         renderInteraction={renderInteraction}
       />
     ) : undefined;
-  const renderPermissionGrants = () => (
+  const grantScope =
+    selection?.canReadPermissionGrants && state
+      ? JSON.stringify([
+          state.generation,
+          selection.storeId,
+          selection.session.id,
+          selection.viewSelection,
+        ])
+      : undefined;
+  const [openGrantScope, setOpenGrantScope] = useState<string>();
+  const [readingGrants, setReadingGrants] = useState(false);
+  const grantRead = useRef(0);
+  useEffect(() => {
+    if (openGrantScope !== grantScope) setOpenGrantScope(undefined);
+  }, [openGrantScope, grantScope]);
+  const loadGrants = async (next = false) => {
+    const current = ++grantRead.current;
+    setReadingGrants(true);
+    try {
+      await readGrants(next);
+    } finally {
+      if (grantRead.current === current) setReadingGrants(false);
+    }
+  };
+  const manageGrants = grantScope
+    ? () => {
+        setOpenGrantScope(grantScope);
+        void report(() => loadGrants());
+      }
+    : undefined;
+  const renderPermissionGrants = (compact = false) => (
     <>
+      {compact &&
+        state?.grantSubmissions?.some(
+          (item) => item.phase === 'unknown' && item.sessionId !== selection?.session.id,
+        ) && <p role="status">其他会话的授权清除结果待核对，请返回原会话查询。</p>}
       {selection && (
         <PermissionGrantsPanel
+          compact={compact}
+          reading={readingGrants}
           facts={
             grantFacts?.page.sessionId === selection.session.id &&
             grantFacts.page.storeId === selection.storeId
@@ -898,10 +938,10 @@ export function useTranscript(
           busy={(state?.grantSubmissions ?? []).some((value) =>
             ['saved', 'submitting', 'unknown'].includes(value.phase),
           )}
-          onRead={selection.canReadPermissionGrants ? () => readGrants() : undefined}
+          onRead={selection.canReadPermissionGrants ? () => loadGrants() : undefined}
           onNext={
             grantFacts?.page.nextAfterSeq !== null && grantFacts
-              ? () => readGrants(true)
+              ? () => loadGrants(true)
               : undefined
           }
           onClear={
@@ -920,46 +960,67 @@ export function useTranscript(
                       setGrantFacts(undefined);
                   }
                   await refresh();
+                  if (compact && current === generation.current && nonce === viewIntent.current)
+                    await report(() => loadGrants());
                 }
               : undefined
           }
         />
       )}
-      {(state?.grantSubmissions ?? []).map((submission) => (
-        <section key={submission.intent.commandId} aria-label="原授权清除选择">
-          <div>
-            <p>
-              原会话 {submission.sessionId} · 工作区 {submission.workspaceId} · 原存储{' '}
-              {submission.intent.expectedStoreId} · 授权版本 {submission.intent.ifRevision}
-            </p>
-          </div>
-          <PermissionSubmissionStatus
-            submission={{
-              commandId: diagnostics ? submission.intent.commandId : '当前操作',
-              phase: submission.phase,
-              error: submission.error,
-            }}
-          />
-          {submission.phase === 'unknown' && (
-            <NativeButton
-              type="button"
-              onClick={() =>
-                void report(async () => {
-                  await bridge.request({
-                    method: 'lookupGrant',
-                    generation: generation.current,
-                    commandId: submission.intent.commandId,
-                  });
-                  await refresh();
-                })
-              }
-            >
-              查询原授权清除选择
-            </NativeButton>
-          )}
-        </section>
-      ))}
+      {(state?.grantSubmissions ?? [])
+        .filter(
+          (submission) =>
+            !compact ||
+            (submission.sessionId === selection?.session.id &&
+              submission.intent.expectedStoreId === selection.storeId),
+        )
+        .slice(compact ? -1 : 0)
+        .map((submission) => (
+          <section key={submission.intent.commandId} aria-label="原授权清除选择">
+            {!compact && (
+              <div>
+                <p>
+                  原会话 {submission.sessionId} · 工作区 {submission.workspaceId} · 原存储{' '}
+                  {submission.intent.expectedStoreId} · 授权版本 {submission.intent.ifRevision}
+                </p>
+              </div>
+            )}
+            <PermissionSubmissionStatus
+              submission={{
+                commandId: diagnostics ? submission.intent.commandId : '当前操作',
+                phase: submission.phase,
+                error: submission.error,
+              }}
+            />
+            {submission.phase === 'unknown' && (
+              <NativeButton
+                type="button"
+                onClick={() =>
+                  void report(async () => {
+                    await bridge.request({
+                      method: 'lookupGrant',
+                      generation: generation.current,
+                      commandId: submission.intent.commandId,
+                    });
+                    await refresh();
+                  })
+                }
+              >
+                查询原授权清除选择
+              </NativeButton>
+            )}
+          </section>
+        ))}
     </>
+  );
+  const grantDialog = grantScope && openGrantScope === grantScope && (
+    <Dialog open onOpenChange={(open) => !open && setOpenGrantScope(undefined)}>
+      <DialogContent className="kite-client permission-grants-dialog">
+        <DialogTitle>管理授权</DialogTitle>
+        <DialogDescription>查看当前会话授权和同一工作区内跨会话生效的命令前缀。</DialogDescription>
+        {renderPermissionGrants(true)}
+      </DialogContent>
+    </Dialog>
   );
   const renderSessionTools = () => (
     <section id="native-session-tools" aria-label="会话与任务">
@@ -1747,6 +1808,8 @@ export function useTranscript(
     interactionCards,
     anchoredPlanReviews,
     renderInteraction,
+    grantDialog,
+    manageGrants,
     renderSessionTools,
   };
 }

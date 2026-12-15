@@ -568,8 +568,11 @@ export const tuiChinese: Readonly<Record<string, string>> = {
     'T 核对信任 / U 核对撤销信任 · 信任不代表批准所有 Tool',
   'Saved Session grants:': '已保存的会话授权：',
   '· frozen upper': '· 固定上界',
-  'C review clear this exact Session only; earlier effects remain · R refresh · K original outcome lookup · Esc close':
-    'C 核对清除此准确会话；已有影响保留 · R 刷新 · K 查询原结果 · Esc 关闭',
+  'Review grant removal': '核对清除范围',
+  'C clear session grants and shared workspace prefixes · R refresh · K original outcome lookup · Esc close':
+    'C 清除会话授权和工作区共享前缀 · R 刷新 · K 查询原结果 · Esc 关闭',
+  'Clear this session’s grants and all command prefixes shared across this workspace':
+    '清除当前会话授权和本工作区所有会话共享的命令前缀授权',
   'Confirm original': '确认原操作',
   '· Enter explicitly submits · Esc leaves unchanged': '· Enter 明确提交 · Esc 保持不变',
   'Original permission': '原权限操作',

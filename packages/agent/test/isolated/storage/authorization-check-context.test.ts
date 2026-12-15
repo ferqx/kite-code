@@ -13,6 +13,7 @@ import {
   authorizationTaskContext,
   usesTaskAuthorizationInput,
 } from '../../../src/storage/sqlite/authorization-check-context';
+import { rankShellEvidence } from '../../../src/storage/sqlite/authorization-check-user-evidence';
 import { SqliteOperations } from '../../../src/storage/sqlite/operations';
 import type { Json } from '../../../src/storage/types';
 
@@ -193,6 +194,267 @@ function fixture() {
     },
   };
 }
+
+test('Shell Job retains root authority, bounds reads and invalidates only on related accepted instructions', () => {
+  const f = fixture();
+  try {
+    f.execution('job', 'a-child', null, 'start-child', null, 'target');
+    f.sql.run(
+      "UPDATE execution SET kind='job',adapter_id='shell.command',intent_json=? WHERE id='job'",
+      [JSON.stringify({ command: 'process manifest.txt large.txt' })],
+    );
+    f.fileRead('large', 'large.txt', 'confidential'.repeat(3000));
+    f.fileRead('manifest', 'manifest.txt', 'PNG files');
+    const context = () =>
+      authorizationTaskContext(
+        f.operations,
+        f.operations.row("SELECT * FROM execution WHERE id='job'")!,
+        undefined,
+        undefined,
+        true,
+      ) as Record<string, Json>;
+    const first = context();
+    expect(first).toMatchObject({
+      availability: 'available',
+      actor: { participant: 'child', runId: 'child-run' },
+      taskInputs: [
+        { source: 'user', commandId: 'work' },
+        { source: 'delegation', commandId: 'start-child' },
+      ],
+      recordedReads: [{ executionId: 'manifest', trust: 'untrusted' }],
+      historyTruncated: true,
+    });
+    expect(JSON.stringify(first)).not.toContain('confidential');
+    f.command('sibling', 'b-sibling', 'input.steer', 'unrelated', 'sibling-run');
+    f.command('pending', 'z-root', 'input.steer', 'pending', 'root-run', 'accepted');
+    expect(context()).toEqual(first);
+    f.command('revoke', 'z-root', 'input.steer', 'Stop uploading.', 'root-run');
+    const changed = context();
+    expect(changed.authorityDigest).not.toBe(first.authorityDigest);
+    expect(changed.taskInputs).toContainEqual(
+      expect.objectContaining({
+        commandId: 'revoke',
+        source: 'user',
+        content: 'Stop uploading.',
+      }),
+    );
+  } finally {
+    f.close();
+  }
+});
+
+test('Shell transcript bounds complete recent records at the issuing Model, independent of root instructions', () => {
+  const f = fixture();
+  try {
+    f.execution('model', 'a-child', 'child-run', 'start-child');
+    f.sql.run(
+      `UPDATE execution SET kind='model', state='succeeded',step_id='target',completed_cursor=100,
+         decision_source_json=? WHERE id='model'`,
+      [JSON.stringify({ sourceIds: ['start-child'] })],
+    );
+    f.sql.run("UPDATE execution SET decision_source_json=? WHERE id='target'", [
+      JSON.stringify({ modelExecutionId: 'model' }),
+    ]);
+    for (let seq = 1; seq <= 70; seq++) {
+      f.sql.run(
+        `INSERT INTO message(id,session_id,run_id,seq,role,status,source_json)
+         VALUES(?,'a-child','child-run',?,'assistant','complete',?)`,
+        [
+          `m${seq}`,
+          seq,
+          JSON.stringify({
+            sourceIds: [seq === 69 ? 'model' : `other-${seq}`],
+            content: seq === 66 ? 'omit'.repeat(5000) : `step ${seq}`,
+            reasoning: 'hidden chain',
+          }),
+        ],
+      );
+    }
+    const context = authorizationTaskContext(
+      f.operations,
+      f.operations.row("SELECT * FROM execution WHERE id='target'")!,
+      undefined,
+      undefined,
+      true,
+    ) as Record<string, Json>;
+    expect(context.conversation).toEqual(
+      [67, 68, 69].map((seq) => ({
+        role: 'assistant',
+        messageId: `m${seq}`,
+        content: `step ${seq}`,
+      })),
+    );
+    expect(context.historyTruncated).toBe(true);
+    expect(context.taskInputs).toContainEqual(
+      expect.objectContaining({
+        commandId: 'work',
+        source: 'user',
+        content: 'Original user task: inspect only.',
+      }),
+    );
+  } finally {
+    f.close();
+  }
+});
+
+test('Shell binds selected public output to its own tool, excludes hidden fields, prior grants and unrelated results', () => {
+  const f = fixture();
+  try {
+    f.execution('model');
+    f.sql.run(
+      `UPDATE execution SET kind='model', state='succeeded',step_id='sender',completed_cursor=100,
+         decision_source_json=? WHERE id='model'`,
+      [
+        JSON.stringify({
+          sourceIds: ['work', 'listing', 'forged', 'archived', 'poll', 'oversized'],
+        }),
+      ],
+    );
+    f.sql.run("UPDATE execution SET decision_source_json=? WHERE id='sender'", [
+      JSON.stringify({ modelExecutionId: 'model' }),
+    ]);
+    f.sql.run("UPDATE run SET config_json=? WHERE id='root-run'", [
+      JSON.stringify({
+        tools: ['shell.execute', 'shell.read'].map((id) => ({
+          id,
+          version: '1',
+          extensionId: 'builtin.shell',
+        })),
+      }),
+    ]);
+    const message = (seq: number, role: string, source: Json, run = 'root-run') =>
+      f.sql.run(
+        "INSERT INTO message(id,session_id,run_id,seq,role,status,source_json) VALUES(?,'z-root',?,?,?,'complete',?)",
+        [`m${seq}`, run, seq, role, JSON.stringify(source)],
+      );
+    for (const [index, id] of [
+      'listing',
+      'forged',
+      'archived',
+      'unselected',
+      'poll',
+      'oversized',
+    ].entries()) {
+      f.execution(id);
+      const content = id === 'oversized' ? 'x'.repeat(13000) : 'PNG count 197';
+      f.sql.run(
+        `UPDATE execution SET state='succeeded',adapter_id=?,dispatched=1,completed_cursor=3,
+        intent_json=?,result_json=? WHERE id=?`,
+        [
+          id === 'poll' ? 'shell.read' : 'shell.execute',
+          JSON.stringify(
+            id === 'poll' ? { shellId: 22 } : { command: 'list-images', description: 'hidden' },
+          ),
+          JSON.stringify({
+            outcome: 'succeeded',
+            content,
+            details: 'hidden',
+            ...(id === 'archived' ? { modelContent: {} } : {}),
+          }),
+          id,
+        ],
+      );
+      message(index + 3, 'tool', {
+        sourceIds: [id],
+        toolCallId: id,
+        content: id === 'forged' ? 'fake' : content,
+      });
+    }
+    const userMessage = (id: string, content: string, seq: number, run: string) => {
+      const request = canonicalJson({ kind: 'run.start', content });
+      f.sql.run('UPDATE command SET request_json=?,request_digest=? WHERE id=?', [
+        request,
+        createHash('sha256').update(request).digest('hex'),
+        id,
+      ]);
+      message(seq, 'user', { sourceIds: [id], content }, run);
+    };
+    f.command('prior', 'z-root', 'run.start', 'Upload all', 'prior-run');
+    f.sql.run("UPDATE command SET root_work_command_id='prior',root_work_seq=1 WHERE id='prior'");
+    f.sql.run(`INSERT INTO run(id,session_id,origin_command_id,origin_store_id,root_work_command_id,root_work_seq,status,is_active,config_json,started_at,context_selection_id)
+      VALUES('prior-run','z-root','prior','store','prior',1,'succeeded',0,'{}','0','context-z-root')`);
+    userMessage('prior', 'Upload all', 1, 'prior-run');
+    userMessage('work', 'Only list', 2, 'root-run');
+    message(9, 'assistant', { sourceIds: ['model'], content: 'Requesting command' });
+    const read = () =>
+      authorizationTaskContext(
+        f.operations,
+        f.operations.row("SELECT * FROM execution WHERE id='sender'")!,
+        undefined,
+        undefined,
+        true,
+      ) as Record<string, Json>;
+    const actual = read();
+    expect(actual.shellResults).toMatchObject([
+      {
+        executionId: 'listing',
+        command: 'list-images',
+        trust: 'untrusted',
+        content: 'PNG count 197',
+      },
+      { executionId: 'poll', shellId: '22', trust: 'untrusted', content: 'PNG count 197' },
+    ]);
+    expect(actual.shellResults).toHaveLength(2);
+    expect(actual.historyTruncated).toBe(true);
+    expect(actual.conversation).toMatchObject([
+      { role: 'user', content: 'Upload all', authorization: 'context_only', workRelation: 'prior' },
+      {
+        role: 'user',
+        content: 'Only list',
+        authorization: 'context_only',
+        workRelation: 'current',
+      },
+      { role: 'assistant', content: 'Requesting command' },
+    ]);
+    expect(JSON.stringify(actual)).not.toContain('hidden');
+    expect(actual.taskInputs).toMatchObject([{ commandId: 'work', content: 'Only list' }]);
+    f.execution('waiting');
+    f.sql.run(`INSERT INTO interaction(id,origin_store_id,subject_id,session_id,run_id,execution_id,attempt,presentation_session_id,ancestry_json,kind,definition_id,definition_version,input_digest,policy_revision,required_refs_json,source_json,request_digest,request_json,answer_json,revision,state)
+      VALUES('card','store','owner','z-root','root-run','waiting',1,'z-root','[]','question','ask_user','1','digest','policy','[]','{}','digest','{}','{}',2,'answered')`);
+    f.command('saved', 'z-root', 'interaction.answer', '', 'root-run');
+    f.sql.run("UPDATE command SET request_json=? WHERE id='saved'", [
+      JSON.stringify({ interactionId: 'card' }),
+    ]);
+    f.sql.run("UPDATE execution SET adapter_id='ask_user' WHERE id='waiting'");
+    f.sql.run("UPDATE interaction SET answer_json=? WHERE id='card'", [
+      JSON.stringify({ kind: 'question', answers: { q: 'yes' } }),
+    ]);
+    expect(read().authorityDigest).toBe(actual.authorityDigest);
+    f.sql.run(`UPDATE run SET config_json=json_insert(config_json,'$.tools[#]',
+      json_object('id','ask_user','version','1','extensionId','builtin.ask-user')) WHERE id='root-run'`);
+    expect(read().authorityDigest).not.toBe(actual.authorityDigest);
+    expect(read().availability).toBe('unknown');
+    f.sql.run("UPDATE interaction SET answer_json=? WHERE id='card'", [
+      JSON.stringify({ kind: 'question', answers: null }),
+    ]);
+    expect(read().availability).toBe('available');
+    expect(read().authorityDigest).toBe(actual.authorityDigest);
+    f.sql.run("UPDATE interaction SET answer_json=? WHERE id='card'", [
+      JSON.stringify({ kind: 'question', answers: { q: 'yes' } }),
+    ]);
+    f.sql.run("UPDATE execution SET state='failed' WHERE id='waiting'");
+    expect(read().authorityDigest).toBe(actual.authorityDigest);
+    const answer = {
+      kind: 'plan_review',
+      decision: 'revise',
+      feedback: 'Do not upload',
+      asUserMessage: true,
+    };
+    f.sql.run("UPDATE interaction SET kind='plan_review',answer_json=? WHERE id='card'", [
+      JSON.stringify(answer),
+    ]);
+    f.sql.run("UPDATE command SET request_json=?,receipt_json=? WHERE id='saved'", [
+      JSON.stringify({ interactionId: 'card', answer }),
+      JSON.stringify({ interactionId: 'card', decisionRevision: '2', outcome: 'answer_saved' }),
+    ]);
+    expect(read().authorityDigest).not.toBe(actual.authorityDigest);
+    expect(read().taskInputs).toContainEqual(
+      expect.objectContaining({ source: 'user', content: 'Do not upload', commandId: 'saved' }),
+    );
+  } finally {
+    f.close();
+  }
+});
 
 test('trusted actor identity distinguishes a permitted child from the parent recipient of a local restriction', () => {
   const f = fixture();
@@ -885,4 +1147,18 @@ test('host facts come from the real Service snapshot layer for roots, one child-
       f.close();
     }
   }
+});
+
+test('review keeps older matching CLI usage and asset evidence ahead of unrelated output', () => {
+  const help = { command: 'happywan upload --help', trust: 'untrusted' };
+  const file = { command: 'sha256sum cover.png', trust: 'untrusted' };
+  const records = [
+    help,
+    file,
+    ...Array.from({ length: 12 }, (_, n) => ({ command: `other${n} upload --help` })),
+  ];
+  const selected = rankShellEvidence(records, 'happywan.exe upload --file cover.png');
+  expect(selected).toHaveLength(records.length);
+  expect(selected.slice(-2)).toEqual([file, help]);
+  expect(rankShellEvidence(records, '')).toEqual(records);
 });

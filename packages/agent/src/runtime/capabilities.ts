@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { ModelMessage } from '@kite-ai/ai';
 import type { ToolScope } from '../execution';
+import { defaultAuthorizationCheckTimeoutMs } from '../execution/authorization-timing';
 import type {
   AuthorizationRequest,
   Extension,
@@ -262,7 +263,7 @@ export function configurationSnapshot(
           id: checker.id,
           version: checker.version,
           modelId: checker.modelId,
-          timeoutMs: checker.timeoutMs ?? 8000,
+          timeoutMs: checker.timeoutMs ?? defaultAuthorizationCheckTimeoutMs,
         }
       : null,
     toolBehaviors: toolBehaviors.map(({ capability, contractRef, configurationDigest }) => ({

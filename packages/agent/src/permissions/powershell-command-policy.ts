@@ -8,6 +8,7 @@ import {
   type WindowsPowerShell,
 } from '../jobs/windows-powershell';
 import { AgentError } from '../storage/types';
+import { reviewFileCandidates } from './shell-file-evidence';
 import { readOnlyRipgrepPaths } from './shell-search';
 import { windowsGitQuery } from './windows-git-read';
 
@@ -26,6 +27,7 @@ $root = [System.Management.Automation.Language.Parser]::ParseInput([Console]::In
 $nodes = $root.FindAll({ param($node) $true }, $true)
 if ($nodes.Count -gt 4096) { throw 'AST node limit' }
 $entryScript = $null
+$singleInvocation = $false
 if ($errors.Count -eq 0 -and $null -eq $root.ScriptRequirements -and
     $null -eq $root.ParamBlock -and $null -eq $root.BeginBlock -and $null -eq $root.ProcessBlock -and
     $root.UsingStatements.Count -eq 0 -and $root.EndBlock.Unnamed -and
@@ -36,6 +38,7 @@ if ($errors.Count -eq 0 -and $null -eq $root.ScriptRequirements -and
         if ($invocation -is [System.Management.Automation.Language.CommandAst] -and $invocation.Redirections.Count -eq 0 -and
             $invocation.InvocationOperator.ToString() -in 'Unknown','Ampersand') {
             $name = $invocation.GetCommandName()
+            $singleInvocation = $true
             if ($name -match '[.]ps1$' -and ($name.Contains('\\') -or $name.Contains('/'))) {
                 $entryScript = $name
             }
@@ -77,6 +80,7 @@ foreach ($node in $nodes) {
 if ($tokens.Text -contains '--%') { $simple = $false }
 [Console]::WriteLine((ConvertTo-Json -Depth 6 -Compress -InputObject @{
     valid = $errors.Count -eq 0; simple = $simple; commands = $commands.ToArray(); redirects = $redirects.ToArray(); entryScript = $entryScript
+    singleInvocation = $singleInvocation
 }))`;
 
 type Argument = { value: string | null; parameter?: string; attached?: boolean };
@@ -92,6 +96,7 @@ type Syntax = {
   commands: Invocation[];
   redirects: Argument[];
   entryScript: string | null;
+  singleInvocation: boolean;
 };
 // Competing parent, child and step policies can assess the same exact command.
 // Share only bounded syntax. Scope and interpreter identity are checked per call.
@@ -447,6 +452,9 @@ export interface PowerShellAssessment {
 
 export interface PowerShellClassification extends PowerShellAssessment {
   readonly entryScript?: string;
+  /** Investigation hints only. Never establish native execution semantics or a safe read. */
+  readonly literalArgv?: readonly string[];
+  readonly reviewFiles?: ReturnType<typeof reviewFileCandidates>;
   readonly pinRipgrep?: 'command' | 'script';
   readonly gitQuery?: readonly string[];
 }
@@ -602,6 +610,11 @@ export function createPowerShellCommandPolicy(
         } else if (!(await ordinaryWorkspacePath(workspace, resolved, signal))) uncertain = true;
       }
       const readOnly = !denial && !uncertain && !network && !writes;
+      const single =
+        syntax.singleInvocation && syntax.commands.length === 1 ? syntax.commands[0] : undefined;
+      const args = single && nativeArguments(single);
+      const reviewFiles =
+        single?.name && args ? reviewFileCandidates([single.name, ...args]) : undefined;
       return {
         uncertain,
         network,
@@ -609,6 +622,8 @@ export function createPowerShellCommandPolicy(
         denial,
         readOnly,
         ...(syntax.entryScript ? { entryScript: syntax.entryScript } : {}),
+        ...(single?.name && args ? { literalArgv: [single.name, ...args] } : {}),
+        ...(reviewFiles ? { reviewFiles } : {}),
         ...(readOnly && pinRipgrep
           ? {
               pinRipgrep:

@@ -43,6 +43,7 @@ async function fixture(
     calls?: number;
     mode?: 'auto' | 'accept_edits' | 'full';
     shellPolicy?: boolean;
+    verifiedUpload?: boolean;
   } = {},
 ) {
   const root = temporaryDirectory('kite-shell-risk-loop-');
@@ -90,13 +91,15 @@ async function fixture(
   const preparationGate = new Promise<void>((resolve) => {
     releasePreparation = resolve;
   });
+  const task = options.verifiedUpload ? '把制作包的 cover.png 上传到 HappyWan' : 'BUSINESS-SECRET';
+  const command = options.verifiedUpload ? 'happywan upload --file cover.png' : 'bounded fixture';
   const model = createFixedModel([
     ...Array.from({ length: options.calls ?? 2 }, (_, i): ModelEvent[] => [
       {
         type: 'tool_call',
         id: `call-${i}`,
         name: 'fixture.effect',
-        arguments: '{"command":"bounded fixture"}',
+        arguments: JSON.stringify({ command }),
       },
       { ...finish, reason: 'tool_calls' },
     ]),
@@ -147,7 +150,7 @@ async function fixture(
       return { material, fingerprint, reusable };
     }
     return {
-      material: { command: 'bounded fixture', cwd: root, revision },
+      material: { command, cwd: root, revision },
       fingerprint: createHash('sha256').update(String(revision)).digest('hex'),
       reusable: options.reusable ?? true,
     };
@@ -211,18 +214,31 @@ async function fixture(
           const payload = JSON.parse(user);
           expect(payload.purpose).toBe('shell_risk');
           expect(payload.operation).toMatchObject({ kind: 'tool', definitionId: 'fixture.effect' });
-          expect(payload.material.command).toBe(nativeReview ? './script.sh' : 'bounded fixture');
+          expect(payload.material.command).toBe(nativeReview ? './script.sh' : command);
           expect(user).not.toContain('PRIVATE-TASK');
           expect(user).not.toContain('PRIVATE-PLAN');
-          expect(user).not.toContain('BUSINESS-SECRET');
-          expect(payload.authorizationContext).toBeUndefined();
+          if (options.shellPolicy) {
+            expect(payload.authorizationContext.availability).toBe('available');
+            expect(payload.authorizationContext.taskInputs).toContainEqual(
+              expect.objectContaining({ commandId: 'work', source: 'user', content: task }),
+            );
+          } else {
+            expect(user).not.toContain('BUSINESS-SECRET');
+            expect(payload.authorizationContext).toBeUndefined();
+          }
           expect(payload.decisionContext).toBeUndefined();
           yield {
             type: 'text_delta',
             text: JSON.stringify(
               options.invalid
                 ? { decision: 'approve_once', reason: 'Wrong output contract.' }
-                : { risk: options.risk ?? 'ordinary', reason: 'Exact bounded fixture effect.' },
+                : {
+                    risk: options.risk ?? 'ordinary',
+                    authorization: options.verifiedUpload ? 'high' : 'medium',
+                    scopeMatch:
+                      options.risk === 'high' && !options.verifiedUpload ? 'uncertain' : 'matched',
+                    reason: 'Exact bounded fixture effect.',
+                  },
             ),
           };
           if (options.replaceScriptAt === 'complete') replaceScript();
@@ -261,7 +277,7 @@ async function fixture(
         commandId: 'work',
         sessionId: 's',
         subjectId: 'owner',
-        request: { kind: 'run.start', content: 'BUSINESS-SECRET' },
+        request: { kind: 'run.start', content: task },
       });
       await runtime.waitForCommand('work', { timeoutMs: 10000 });
       return (await store.getView('s')).runs[0]!;
@@ -284,7 +300,8 @@ test('risk-only Loop seals original risk, derives approval, and omits business m
     expect(f.reviewedExecutions).toEqual([true, true]);
     const check = (await f.store.listExecutions('s')).find((e) => e.definitionId === 'reviewer')!;
     expect(check.result).toMatchObject({
-      content: '{"risk":"ordinary","reason":"Exact bounded fixture effect."}',
+      content:
+        '{"risk":"ordinary","authorization":"medium","scopeMatch":"matched","reason":"Exact bounded fixture effect."}',
       authorizationCheckOutput: {
         version: 1,
         answer: { decision: 'approve_once' },
@@ -356,8 +373,24 @@ test('hung fact preparation times out without a model call or waiting for the re
   }
 });
 
-test('Auto Shell ends a high-risk check without dispatch or a human card', async () => {
-  const f = await fixture({ risk: 'high', shellPolicy: true, calls: 1 });
+test('Auto Shell binds user intent to an explicitly authorized high-risk upload without a second confirmation', async () => {
+  // Only the local fixture counter is dispatched. No CLI or network is involved.
+  const f = await fixture({ risk: 'high', shellPolicy: true, verifiedUpload: true, calls: 1 });
+  try {
+    expect((await f.run()).status).toBe('completed');
+    expect(f.counts()).toMatchObject({ effects: 1, reviews: 1 });
+    expect(f.reviewedExecutions).toEqual([true]);
+    expect(
+      (await f.runtime.listInteractions({ expectedStoreId: f.expectedStoreId, sessionId: 's' }))
+        .interactions,
+    ).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+test('Auto Shell ends a critical check without dispatch or a human card', async () => {
+  const f = await fixture({ risk: 'critical', shellPolicy: true, calls: 1 });
   try {
     const work = f.run();
     const outcome = await Promise.race([work, Bun.sleep(4000).then(() => null)]);
@@ -379,7 +412,7 @@ test('Auto Shell ends a high-risk check without dispatch or a human card', async
 
 for (const mode of ['auto', 'accept_edits'] as const)
   test(`${mode} human approval retains its original exact call and does not add a second review`, async () => {
-    const f = await fixture({ risk: 'high', mode, calls: 1 });
+    const f = await fixture({ risk: 'high', mode, shellPolicy: true, calls: 1 });
     try {
       const work = f.run();
       void work.catch(() => {});
@@ -476,17 +509,17 @@ test('Full bypasses the semantic reviewer and fact preparation under the origina
   }
 });
 
-for (const disconnects of [2, 3])
+for (const disconnects of [1, 2])
   test(`Shell risk reviewer retries disconnected approval only, count ${disconnects}`, async () => {
     const f = await fixture({ disconnects, calls: 1 });
     try {
       await f.run();
-      expect(f.counts()).toMatchObject({ reviews: 3, effects: disconnects === 2 ? 1 : 0 });
+      expect(f.counts()).toMatchObject({ reviews: 2, effects: disconnects === 1 ? 1 : 0 });
       const checks = (await f.store.listExecutions('s')).filter(
         (e) => e.definitionId === 'reviewer',
       );
       expect(checks).toHaveLength(1);
-      expect((checks[0]!.result as { reviewAttempts: unknown[] }).reviewAttempts).toHaveLength(3);
+      expect((checks[0]!.result as { reviewAttempts: unknown[] }).reviewAttempts).toHaveLength(2);
     } finally {
       await f.close();
     }
@@ -507,7 +540,7 @@ test('Shell risk reviewer timeout budget exhausts closed without sandbox continu
   try {
     await f.run();
     expect(f.counts().reviews).toBeGreaterThan(1);
-    expect(f.counts().reviews).toBeLessThanOrEqual(3);
+    expect(f.counts().reviews).toBeLessThanOrEqual(2);
     expect(f.counts().effects).toBe(0);
     expect(f.reviewedExecutions).toEqual([]);
   } finally {
@@ -517,7 +550,7 @@ test('Shell risk reviewer timeout budget exhausts closed without sandbox continu
 
 for (const mode of ['auto', 'accept_edits', 'full'] as const)
   test(`Shell review retries preserve the actual ${mode} policy`, async () => {
-    const f = await fixture({ mode, disconnects: 2, calls: 1 });
+    const f = await fixture({ mode, disconnects: 1, calls: 1 });
     try {
       const work = f.run();
       void work.catch(() => {});
@@ -549,7 +582,7 @@ for (const mode of ['auto', 'accept_edits', 'full'] as const)
         });
       }
       await work;
-      expect(f.counts()).toMatchObject({ reviews: mode === 'auto' ? 3 : 0, effects: 1 });
+      expect(f.counts()).toMatchObject({ reviews: mode === 'auto' ? 2 : 0, effects: 1 });
       if (mode !== 'auto') expect(f.counts().preparations).toBe(0);
     } finally {
       await f.close();

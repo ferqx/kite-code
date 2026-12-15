@@ -454,7 +454,7 @@ test('default Auto performs an ordinary workspace write without a reviewer reque
       (await f.client.listInteractions('s', { storeId: f.expectedStoreId })).interactions,
     ).toHaveLength(0);
     const run = (await f.store.getView('s')).runs[0]!;
-    expect(run.configuration).toMatchObject({ authorizationCheck: { timeoutMs: 8000 } });
+    expect(run.configuration).toMatchObject({ authorizationCheck: { timeoutMs: 30_000 } });
     expect(
       ((run.configuration as Record<string, unknown>).snapshot as Record<string, unknown>)
         .defaultAutoReview,
@@ -464,7 +464,7 @@ test('default Auto performs an ordinary workspace write without a reviewer reque
   }
 });
 
-test('an explicit Auto timeout remains frozen instead of inheriting the eight-second default', async () => {
+test('an explicit Auto timeout remains frozen instead of inheriting the thirty-second default', async () => {
   for (const timeoutMs of [3000, 5000, 8000]) {
     const f = await fixture('approve_once', {
       defaultBuiltinPolicy: true,

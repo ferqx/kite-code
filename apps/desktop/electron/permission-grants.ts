@@ -111,7 +111,8 @@ export class NativePermissionGrants {
     )
       throw new ClientError('permission_observation_changed');
     if (this.pending) throw new ClientError('permission_intent_pending');
-    if (this.entries.size >= 128) throw new ClientError('permission_intent_limit');
+    // Pending and unknown entries are guarded above. Only settled history may expire.
+    if (this.entries.size >= 128) this.entries.delete(this.entries.keys().next().value!);
     const intent: ClearPermissionGrantsRequest = Object.freeze({
       expectedStoreId: observation.scope.storeId,
       commandId: crypto.randomUUID(),

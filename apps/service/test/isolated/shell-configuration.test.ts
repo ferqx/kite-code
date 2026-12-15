@@ -1259,7 +1259,7 @@ for (const expanded of [false, true])
       const f = await fixture({
         mode: 'auto',
         review: 'reject',
-        // Leave time for persisted preparation and HTTP admission within the three-attempt budget.
+        // Leave time for persisted preparation and HTTP admission within the two-attempt budget.
         reviewDelayMs: 1500,
         reviewTimeoutMs: 500,
         hostBoundary: true,
@@ -1290,10 +1290,10 @@ for (const expanded of [false, true])
             },
           },
         });
-        // The overall deadline can expire before the third attempt reaches the Provider.
+        // The overall deadline can expire before the second attempt reaches the Provider.
         const [originalReview, ...reviewRetries] = f.a.reviews;
         expect(originalReview).toBeDefined();
-        expect(f.a.reviews.length).toBeLessThanOrEqual(3);
+        expect(f.a.reviews.length).toBeLessThanOrEqual(2);
         for (const retry of reviewRetries) expect(retry).toEqual(originalReview!);
         const checks = rows.filter(
           (row) => row.kind === 'model' && row.parentExecutionId === launch.id,
@@ -1309,7 +1309,7 @@ for (const expanded of [false, true])
           }
         ).reviewAttempts;
         expect(attempts.length).toBeGreaterThanOrEqual(f.a.reviews.length);
-        expect(attempts.length).toBeLessThanOrEqual(3);
+        expect(attempts.length).toBeLessThanOrEqual(2);
         expect(attempts.map((attempt) => attempt.attempt)).toEqual(
           Array.from({ length: attempts.length }, (_, index) => index + 1),
         );

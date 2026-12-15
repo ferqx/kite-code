@@ -1,5 +1,6 @@
 /** Explicit host-only configuration/credential leaf. Import does not discover or open files. */
 
+export { defaultAuthorizationCheckTimeoutMs } from '../execution/authorization-timing';
 export {
   type CredentialBackend,
   type CredentialReference,

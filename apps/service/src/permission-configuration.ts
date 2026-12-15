@@ -629,6 +629,8 @@ export function createDefaultPermissionConfiguration(options: {
         ...createShellToolBehaviors({
           ...shell,
           enableReview: defaultAutoReview !== undefined,
+          commandPrefix: async (request) =>
+            ((await input.shellForRequest?.(request)) ?? shell).commandPrefix(request),
           commandDigest: async (request) =>
             ((await input.shellForRequest?.(request)) ?? shell).commandDigest(request),
           prepareRiskReview: async (request) =>

@@ -77,6 +77,7 @@ import { dispatchScopeLeaves } from './dispatch-scope';
 import type { CapabilityDescription, PermissionPolicySnapshot } from './index';
 import { powerShellScopeDenial } from './powershell-command-policy';
 import { createShellCommandPolicy } from './shell-command-policy';
+import { literalPrefixArgv, prefixProgramIdentity } from './shell-file-evidence';
 import { shellExplorationPresentation } from './shell-presentation';
 import { createShellRiskPreparer, type ShellRiskSnapshot } from './shell-risk-facts';
 import { readOnlySearchCommand, windowsBashRead } from './shell-search';
@@ -216,8 +217,11 @@ export function hostExecutionScope(
     (!leaves.every(
       (leaf) =>
         leaf.macosGui &&
-        context.dispatchAuthorization?.directApproval ===
-          (leaf.mode === 'auto' ? 'model' : 'human'),
+        (leaf.mode === 'auto'
+          ? context.dispatchAuthorization?.directApproval === 'model' ||
+            (context.dispatchAuthorization?.directApproval === 'human' &&
+              context.dispatchAuthorization.materialReviewed === true)
+          : context.dispatchAuthorization?.directApproval === 'human'),
     ) ||
       filesystem !== 'full_access' ||
       network !== 'internet')
@@ -941,6 +945,7 @@ export async function createShellConfiguration(input: {
         _request: AuthorizationRequest,
         _policy?: Readonly<PermissionPolicySnapshot>,
       ): Promise<Partial<CapabilityDescription> | undefined> => undefined,
+      commandPrefix: async (_request: AuthorizationRequest) => undefined,
       commandDigest: (_request: AuthorizationRequest): string | undefined => undefined,
       prepareRiskReview: async (_request: AuthorizationRequest) => null,
       worktreeRequest: (_request: AuthorizationRequest) =>
@@ -1040,7 +1045,7 @@ export async function createShellConfiguration(input: {
       env: options.env,
       rgPath: searchAsset.path,
       interpreterPaths: [shell.path, bun.path],
-      protectedPaths: host?.protectedRoots ?? [],
+      protectedPaths: [...(host?.protectedRoots ?? []), ...(host?.protectedFiles ?? [])],
       binding: {
         cwd,
         env: Object.entries(options.env).sort(([a], [b]) => a.localeCompare(b)),
@@ -1936,6 +1941,35 @@ export async function createShellConfiguration(input: {
         };
       },
       commandDigest,
+      async commandPrefix(request: AuthorizationRequest) {
+        const value = commandRequest(request, !!host);
+        if (!value || value.gui || value.command.length > 8192) return;
+        const directory = await executionDirectory(value.workdir);
+        const classified = await commandPolicy.classify(
+          value.command,
+          request.signal,
+          directory.path,
+        );
+        if (classified.hardDenied) return;
+        const argv = literalPrefixArgv(
+          value.command,
+          classified.powerShell?.literalArgv ??
+            (classified.plainCommands?.length === 1 ? classified.plainCommands[0] : undefined),
+        );
+        if (!argv) return;
+        return {
+          prefix: argv.slice(0, 2),
+          environmentDigest: digest({
+            execution: digestShellCommand(request, { ...value, command: '' }, directory),
+            program: await prefixProgramIdentity(
+              argv[0]!,
+              directory.path,
+              options.env,
+              request.signal,
+            ),
+          }),
+        };
+      },
     };
   } catch (error) {
     input.signal?.throwIfAborted();

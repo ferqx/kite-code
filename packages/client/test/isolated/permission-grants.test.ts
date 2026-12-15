@@ -6,6 +6,7 @@ import {
   type PermissionMutation,
   type ServerInfo,
 } from '../../src';
+import { backgroundSession } from '../fixtures/background-directory';
 
 const profile = { dataRoot: '/chosen/grants', name: 'new', accessKey: 'fixture-key' };
 const identity: ServerInfo = {
@@ -127,6 +128,51 @@ test('complete grant directory keeps one original epoch and fixed upper through 
     });
   } finally {
     release();
+    f.close();
+  }
+});
+
+test('only a verified workspace prefix may come from a different session in the same workspace', async () => {
+  const prefix = {
+    ...items[0]!.grant,
+    sessionId: 'other',
+    ruleId: 'builtin.shell.command',
+    contractId: 'builtin.shell.persistent-prefix',
+    definitionId: 'shell.execute',
+    bindings: [{ kind: 'tool' as const, definitionId: 'shell.execute', definitionVersion: '1' }],
+    scope: { prefix: ['assetctl', 'upload'], environmentDigest: 'd'.repeat(64) },
+  };
+  let grant: PermissionGrantPage['items'][number]['grant'] = prefix;
+  const f = fixture((request) =>
+    Response.json(
+      new URL(request.url).pathname.includes('/permission-grants')
+        ? { ...page(), items: [{ seq: '1', grant }], nextAfterSeq: null }
+        : {
+            storeId: 'store',
+            session: backgroundSession,
+            snapshotCursor: '2',
+            messages: [],
+            executions: [],
+            runs: [],
+          },
+    ),
+  );
+  try {
+    await f.client.connect();
+    const read = () => f.client.listPermissionGrants('s', { storeId: 'store' });
+    expect((await read()).items[0]!.grant).toEqual(prefix);
+    for (const changed of [
+      { workspaceId: 'other-workspace' },
+      { contractId: 'builtin.shell.session-command' },
+      { ruleId: 'other.rule' },
+      { bindings: items[0]!.grant.bindings },
+      { scope: { ...prefix.scope, prefix: ['assetctl'] } },
+      { scope: { ...prefix.scope, environmentDigest: 'invalid' } },
+    ]) {
+      grant = { ...prefix, ...changed };
+      await rejected(read(), 'permission_scope_mismatch');
+    }
+  } finally {
     f.close();
   }
 });

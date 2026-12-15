@@ -1285,6 +1285,18 @@ export function registerPermissionsTests() {
         try {
           f.a.permissions(permissions);
           await f.submit();
+          if (decision === 'ask_user') {
+            const card = await f.card('shell.command');
+            expect(existsSync(join(f.workspace, 'gui-effect'))).toBe(false);
+            await f.runtime.answerInteraction({
+              ...f.base,
+              presentationSessionId: 's',
+              commandId: 'deny-gui',
+              interactionId: card.id,
+              expectedRevision: card.revision,
+              answer: { kind: 'approval', decision: 'deny' },
+            });
+          }
           await f.done();
           const executions = await f.store.listExecutions('s');
           const [job] = executions.filter((row) => row.definitionId === 'shell.command');

@@ -16,6 +16,7 @@ import {
   type ApprovalOption,
   approvalOptions,
   type GrantUse,
+  isShellHandoffContract,
   parseGrantOffer,
   sameCapability,
   selectedApprovalOption,
@@ -42,6 +43,23 @@ import {
   FileEditBatchRequiresIndependentReview,
   modeControlsChanged,
 } from './authorization-refresh';
+
+function handoffDetail(reason: string | undefined) {
+  switch (reason) {
+    case 'payload':
+      return '请确认命令要发送的文件和内容。';
+    case 'recipient':
+      return '请确认接收数据的服务和账号。';
+    case 'target':
+      return '请确认命令实际操作的目标和范围。';
+    case 'side_effects':
+      return '请确认命令附带的其他操作。';
+    case 'authority':
+      return '请确认本次操作是否在你的授权范围内。';
+    default:
+      return undefined;
+  }
+}
 
 /** Compose only from the trusted policy portion, never from model-supplied tool input.
  * The durable option label is visible on every surface before the choice is made. */
@@ -74,7 +92,18 @@ function presentedApprovalOptions(
             }
           : option,
       );
-    if (Array.isArray(entry.policies)) pending.push(...entry.policies);
+    if (Array.isArray(entry.policies)) {
+      for (const leaf of entry.policies) {
+        if (
+          entry.kind === 'parent_child_permission_intersection' &&
+          leaf &&
+          typeof leaf === 'object' &&
+          !Array.isArray(leaf)
+        )
+          pending.push(leaf.request ?? null);
+        else pending.push(leaf);
+      }
+    }
     if (entry.kind === 'approval_after_check_timeout' && entry.originalRequest)
       pending.push(entry.originalRequest);
   }
@@ -579,6 +608,12 @@ export class InteractionGate {
         await this.refresh(scope, original, decision);
     }
     const previous = scope.previousPolicy as AcceptedAuthorization | undefined;
+    // A Shell handoff grant can replace only a repeated manual handoff, never a fresh risk check.
+    const handoffOffers =
+      decision.grantOffers?.filter((o) => isShellHandoffContract(o.contractId)) ?? [];
+    const ordinaryOffers = decision.grantOffers?.filter(
+      (o) => !isShellHandoffContract(o.contractId),
+    );
     let reusableGrant: GrantUse | null = null;
     let originalRawReview: string | undefined;
     const reviewWithGrant = (current: PermissionDecision, grant: GrantUse): PermissionDecision => {
@@ -601,12 +636,12 @@ export class InteractionGate {
     if (
       (!execution.interactionBinding || previous?.grant) &&
       !decision.allowed &&
-      decision.grantOffers?.length
+      ordinaryOffers?.length
     ) {
       reusableGrant = await this.store.getPermissionGrant({
         expectedStoreId: scope.expectedStoreId,
         executionId: scope.executionId,
-        offers: decision.grantOffers,
+        offers: ordinaryOffers,
       });
       if (reusableGrant) {
         const binding = reusableGrant.offer.policyBindings.find((binding) =>
@@ -647,6 +682,7 @@ export class InteractionGate {
     let policyEvidence: AutoAuthorizationEvidence | undefined;
     let checkedGrant: string | undefined;
     let reviewerHandoff = false;
+    let handoff: string | undefined;
     let materialReviewed = false;
     if (
       reference &&
@@ -871,6 +907,29 @@ export class InteractionGate {
             ...(decision.snapshot === undefined ? {} : { snapshot: decision.snapshot }),
           } satisfies AcceptedAuthorization;
         reviewerHandoff = checked.decision === 'ask_user' && !decision.check?.requireApproval;
+        if (reviewerHandoff) handoff = handoffDetail(checked.handoffReason);
+        if (
+          reviewerHandoff &&
+          materialReviewed &&
+          !execution.interactionBinding &&
+          !decision.check?.modelOnly &&
+          decision.check?.behavior?.contractRef === 'builtin.shell.risk-and-command' &&
+          handoffOffers.length
+        ) {
+          const grant = await this.store.getPermissionGrant({
+            expectedStoreId: scope.expectedStoreId,
+            executionId: scope.executionId,
+            offers: handoffOffers,
+          });
+          if (grant)
+            return {
+              ...decision,
+              allowed: true,
+              grant,
+              checkExecutionId: checked.checkExecutionId,
+              materialReviewed: true as const,
+            };
+        }
         if (checked.decision === 'approve_once') checkedGrant = checked.checkExecutionId;
         if (
           checked.decision === 'reject' ||
@@ -942,7 +1001,24 @@ export class InteractionGate {
         : presentedApprovalOptions(
             request,
             decision.approval!.request,
-            decision.approval!.options ?? approvalOptions(decision.grantOffers),
+            (decision.approval!.options ?? approvalOptions(decision.grantOffers)).filter(
+              (o) =>
+                o.kind === 'once' ||
+                !isShellHandoffContract(o.contractId) ||
+                (reviewerHandoff &&
+                  materialReviewed &&
+                  decision.check?.behavior?.contractRef === 'builtin.shell.risk-and-command'),
+            ),
+          ).map((option) =>
+            handoff && option.kind === 'once'
+              ? {
+                  ...option,
+                  presentation: {
+                    ...option.presentation,
+                    details: [handoff, ...option.presentation.details],
+                  },
+                }
+              : option,
           )) as unknown as Json,
       ...(batchRequest ? { fileEditBatch: batchRequest } : {}),
       definitionId: request.definitionId,

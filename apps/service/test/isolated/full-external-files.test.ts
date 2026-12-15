@@ -1139,7 +1139,7 @@ test('Auto reviewer timeout does not publish an external file or replay the writ
     expect(writes[0]?.authorization?.check?.decision).toBe('unavailable');
     // Preparation and queueing share the deadline with the recorded attempts.
     expect(f.reviewRequests()).toBeGreaterThan(0);
-    expect(f.reviewRequests()).toBeLessThanOrEqual(3);
+    expect(f.reviewRequests()).toBeLessThanOrEqual(2);
   } finally {
     await f.close();
   }
@@ -1681,7 +1681,7 @@ for (const format of ['fenced', 'quoted'] as const)
       }
     }, 30000);
 
-for (const retryTimeouts of [2, 3])
+for (const retryTimeouts of [1, 2])
   test(`Auto actual Files retries only the review request, not the write: ${retryTimeouts}`, async () => {
     const f = await fixture({
       mode: 'auto',
@@ -1700,10 +1700,10 @@ for (const retryTimeouts of [2, 3])
         (e) => e.definitionId === 'files.write',
       );
       expect(writes).toHaveLength(1);
-      expect(f.reviewRequests()).toBe(3);
-      expect(writes[0]?.authorization?.dispatched).toBe(retryTimeouts === 2);
-      expect(existsSync(f.target)).toBe(retryTimeouts === 2);
-      if (retryTimeouts === 2)
+      expect(f.reviewRequests()).toBe(2);
+      expect(writes[0]?.authorization?.dispatched).toBe(retryTimeouts === 1);
+      expect(existsSync(f.target)).toBe(retryTimeouts === 1);
+      if (retryTimeouts === 1)
         expect(readFileSync(f.target, 'utf8')).toBe('exactly one approved write');
       const checks = (await f.store.listExecutions('s')).filter(
         (e) => e.kind === 'model' && e.runId === null,

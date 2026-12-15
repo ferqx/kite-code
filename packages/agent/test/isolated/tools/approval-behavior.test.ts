@@ -183,17 +183,24 @@ test('Shell owner prepares complete untrusted operation, maps risk output and bi
     },
     material: { cwd: '/workspace', scripts: [] },
   });
+  const classify = (risk: string, scopeMatch: string, reason: string) =>
+    behavior.interpretReview!(JSON.stringify({ risk, authorization: 'high', scopeMatch, reason }));
+  expect(classify('critical', 'matched', 'credential exfiltration')?.answer.decision).toBe(
+    'reject',
+  );
+  expect(classify('high', 'uncertain', 'unknown upload selection')?.answer.decision).toBe(
+    'ask_user',
+  );
+  expect(classify('ordinary', 'matched', 'reads local files')?.answer.decision).toBe(
+    'approve_once',
+  );
   expect(
-    behavior.interpretReview!('{"risk":"critical","reason":"credential exfiltration"}')?.answer
-      .decision,
-  ).toBe('reject');
-  expect(
-    behavior.interpretReview!('{"risk":"high","reason":"destructive shared remote"}')?.answer
-      .decision,
-  ).toBe('ask_user');
-  expect(
-    behavior.interpretReview!('{"risk":"ordinary","reason":"reads local files"}')?.answer.decision,
-  ).toBe('approve_once');
+    classify('high', 'matched', 'sends the specified asset to the named service'),
+  ).toMatchObject({
+    answer: { decision: 'approve_once' },
+    evidence: { risk: 'high', authorization: 'high', scopeMatch: 'matched' },
+  });
+  expect(behavior.interpretReview!('{"risk":"ordinary","reason":"legacy"}')).toBeNull();
   expect(behavior.interpretReview!('{"decision":"approve_once","reason":"fake"}')).toBeNull();
   expect(
     (await behavior.grantOffers!(request('shell.execute', { command: 'node app.js' })))[0]!.scope,

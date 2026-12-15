@@ -243,7 +243,7 @@ test('ordinary preferences and three permission choices retain useful descriptio
     const pages = [ui.lastFrame()!];
     for (let page = 0; page < 3; page++) {
       expect(ui.lastFrame()!.split('\n').length).toBeLessThanOrEqual(24);
-      expect(ui.lastFrame()).toContain('Clear Session grants');
+      expect(ui.lastFrame()).toContain('Review grant removal');
       ui.stdin.write('\u001b[6~');
       await tick();
       pages.push(ui.lastFrame()!);
@@ -259,6 +259,7 @@ test('ordinary preferences and three permission choices retain useful descriptio
     await tick();
     expect(ui.lastFrame()!.split('\n').length).toBeLessThanOrEqual(24);
     expect(ui.lastFrame()).toContain('Confirm original');
+    expect(ui.lastFrame()).toContain('command prefixes shared across this workspace');
     expect(ui.lastFrame()).toContain('Enter explicitly submits');
   } finally {
     ui.unmount();

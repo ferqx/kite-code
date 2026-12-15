@@ -366,6 +366,7 @@ export interface ReadAuthorizationCheckInput extends WriteContext {
   checker: AuthorizationCheckIdentity;
 }
 export interface AuthorizationCheckResult {
+  handoffReason?: string;
   decision: 'approve_once' | 'reject' | 'ask_user' | 'unavailable';
   reason: string;
   checkExecutionId: string;

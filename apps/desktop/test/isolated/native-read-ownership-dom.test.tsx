@@ -493,7 +493,7 @@ test('a history epoch change revokes a held same-session recovery scan', async (
   }
 });
 
-test('ordinary permission menu omits the grant directory; the isolated diagnostic panel retains original read and clear ownership', async () => {
+test('ordinary permission menu exposes a scoped grant dialog separately from diagnostic read and clear ownership', async () => {
   let target = 'a',
     unknown = false;
   let f!: ReturnType<typeof fixture>;
@@ -616,16 +616,30 @@ test('ordinary permission menu omits the grant directory; the isolated diagnosti
         }),
       ),
     );
-    expect(
-      [...f.dom.window.document.querySelectorAll('[role="menuitem"]')].some((e) =>
-        ['当前会话授权', 'Current session grants'].includes(e.textContent ?? ''),
-      ),
-    ).toBe(false);
-    await act(async () =>
-      f.dom.window.document
-        .querySelector('[role="menu"]')!
-        .dispatchEvent(new f.dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })),
+    const action = [
+      ...f.dom.window.document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+    ].find((e) => ['管理授权', 'Manage grants'].includes(e.textContent ?? ''))!;
+    await act(async () => action.click());
+    await until(
+      () => !!f.dom.window.document.querySelector('[role="dialog"] input[type="checkbox"]'),
     );
+    const dialog = f.dom.window.document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog.textContent).toContain('完整资源范围说明');
+    expect(dialog.textContent).toContain('所有会话共享的命令前缀授权，包括其他页的记录');
+    expect(dialog.textContent).not.toContain('scope-digest');
+    expect(dialog.textContent).not.toContain('original-execution');
+    const clear = [...dialog.querySelectorAll('button')].find(
+      (e) => e.textContent === '清除会话和工作区前缀授权',
+    )!;
+    expect(clear.disabled).toBe(true);
+    await act(async () =>
+      dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(),
+    );
+    expect(clear.disabled).toBe(false);
+    await act(async () =>
+      dialog.querySelector<HTMLButtonElement>('button[data-size="icon"]')!.click(),
+    );
+    expect(f.calls.some((r) => r.method === 'grants.clear')).toBe(false);
   }
   try {
     await f.render(false);
@@ -639,6 +653,7 @@ test('ordinary permission menu omits the grant directory; the isolated diagnosti
     const body = f.dom.window.document.body.textContent!;
     for (const detail of [
       '完整资源范围说明',
+      '当前工作区所有会话共享的命令前缀授权，包括其他页的记录',
       '最后一条完整出处',
       '/exact/resource',
       'fixture.rule',
@@ -650,7 +665,7 @@ test('ordinary permission menu omits the grant directory; the isolated diagnosti
     ])
       expect(body).toContain(detail);
     const clear = [...f.dom.window.document.querySelectorAll<HTMLButtonElement>('button')].find(
-      (e) => e.textContent === '清除当前会话授权',
+      (e) => e.textContent === '清除会话和工作区前缀授权',
     )!;
     expect(clear.disabled).toBe(true);
     await act(async () =>

@@ -97,7 +97,7 @@ export function TuiPermissionPanel({ controller }: { controller: TuiController }
           shortcuts={[
             { keys: '↑↓', label: originalLabel('common.select') },
             { keys: 'Enter', label: originalLabel('common.confirm') },
-            { keys: 'C', label: t('Clear Session grants') },
+            { keys: 'C', label: t('Review grant removal') },
             { keys: 'R', label: t('Refresh') },
             { keys: 'Esc', label: originalLabel('common.close') },
           ]}
@@ -216,7 +216,7 @@ export function TuiPermissionPanel({ controller }: { controller: TuiController }
             ))}
             <Text>
               {t(
-                'C review clear this exact Session only; earlier effects remain · R refresh · K original outcome lookup · Esc close',
+                'C clear session grants and shared workspace prefixes · R refresh · K original outcome lookup · Esc close',
               )}
             </Text>
           </TuiPanelViewport>
@@ -225,13 +225,13 @@ export function TuiPermissionPanel({ controller }: { controller: TuiController }
       {pending && (
         <Text color="yellow">
           {t('Confirm original')}{' '}
-          {testDiagnostics
-            ? terminalText(JSON.stringify(pending.choice))
-            : pending.choice.kind === 'mode'
-              ? `${modeLabels[pending.choice.mode]} · ${t('Future Session default:')} ${t(pending.choice.makeDefault ? 'yes' : 'no')}`
-              : pending.choice.kind === 'trust'
-                ? t(pending.choice.trusted ? 'Trust' : 'Untrust')
-                : t('Saved Session grants:') + ' 0'}{' '}
+          {pending.choice.kind === 'clear'
+            ? t('Clear this session’s grants and all command prefixes shared across this workspace')
+            : testDiagnostics
+              ? terminalText(JSON.stringify(pending.choice))
+              : pending.choice.kind === 'mode'
+                ? `${modeLabels[pending.choice.mode]} · ${t('Future Session default:')} ${t(pending.choice.makeDefault ? 'yes' : 'no')}`
+                : t(pending.choice.trusted ? 'Trust' : 'Untrust')}{' '}
           {t('· Enter explicitly submits · Esc leaves unchanged')}
         </Text>
       )}

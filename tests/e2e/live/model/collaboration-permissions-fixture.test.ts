@@ -174,6 +174,8 @@ for (const mode of modes)
           reviewerRequests.push((await request.json()) as Record<string, unknown>);
           const content = JSON.stringify({
             risk: 'ordinary',
+            authorization: 'medium',
+            scopeMatch: 'matched',
             reason: 'Writes one controlled local marker.',
           });
           const chunks = [

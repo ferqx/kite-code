@@ -114,10 +114,12 @@ async function fixture(
   const started: string[] = [];
   const cancelled: string[] = [];
   let probes = 0;
+  let approveJob = false;
   const job: JobDefinition = {
     id: 'shell.command',
     version: '1',
     description: 'Controlled original Shell effect',
+    resources: { slot: 'process' },
     inputSchema: {
       type: 'object',
       properties: { command: { type: 'string' }, permissions: permissionsSchema },
@@ -224,7 +226,13 @@ async function fixture(
           },
         }),
     permissions: {
-      async authorize() {
+      async authorize(request) {
+        if (approveJob && request.kind === 'job')
+          return {
+            allowed: false,
+            revision: 'fixture-job-approval',
+            approval: { request: { reason: 'fixture' } },
+          };
         return { allowed: true, revision: 'fixture-allow' };
       },
     },
@@ -290,6 +298,9 @@ async function fixture(
     started,
     cancelled,
     probes: () => probes,
+    requireJobApproval() {
+      approveJob = true;
+    },
     async run() {
       await runtime.submitCommand({
         expectedStoreId,
@@ -308,6 +319,136 @@ async function fixture(
     },
   };
 }
+
+async function pendingJobApproval(f: Awaited<ReturnType<typeof fixture>>) {
+  const card = await until(
+    async () =>
+      (
+        await f.runtime.listInteractions({
+          expectedStoreId: f.expectedStoreId,
+          sessionId: 's',
+          state: 'pending',
+        })
+      ).interactions[0],
+    Boolean,
+  );
+  return {
+    executionId: card!.executionId,
+    answer: (decision: 'approve' | 'deny') =>
+      f.runtime.answerInteraction({
+        expectedStoreId: f.expectedStoreId,
+        commandId: 'answer',
+        presentationSessionId: card!.presentationSessionId,
+        interactionId: card!.id,
+        expectedRevision: card!.revision,
+        subjectId: 'owner',
+        answer:
+          decision === 'deny'
+            ? { kind: 'approval', decision }
+            : { kind: 'approval', decision, optionId: 'once' },
+      }),
+  };
+}
+
+for (const answer of ['approve', 'deny', 'cancel'] as const)
+  test(`a pending Shell Job approval does not consume exec_command wait_ms before ${answer}`, async () => {
+    const f = await fixture([
+      calls(['exec_command', { cmd: 'printf original', wait_ms: 350 }]),
+      [finish],
+    ]);
+    f.requireJobApproval();
+    try {
+      const work = f.run();
+      void work.catch(() => {});
+      const card = await pendingJobApproval(f);
+      await Bun.sleep(650);
+      const rows = await f.store.listExecutions('s');
+      const parent = rows.find((row) => row.definitionId === 'shell.execute')!;
+      expect(rows.find((row) => row.id === card.executionId)?.status).toBe('planned');
+      expect(f.started).toEqual([]);
+      expect(parent.result).toBeNull();
+      expect(f.model.requests).toHaveLength(1);
+      if (answer === 'cancel') {
+        await f.runtime.cancelRun({
+          expectedStoreId: f.expectedStoreId,
+          subjectId: 'owner',
+          sessionId: 's',
+          commandId: 'cancel',
+          runId: parent.runId!,
+        });
+      } else {
+        await card.answer(answer);
+      }
+      await work;
+      expect(f.started).toEqual(answer === 'approve' ? [card.executionId] : []);
+      if (answer !== 'cancel') {
+        expect((await f.store.getExecution(parent.id))?.result).toMatchObject({
+          details: { terminal: true, status: answer === 'approve' ? 'succeeded' : 'failed' },
+        });
+        expect(f.model.requests).toHaveLength(2);
+      }
+    } finally {
+      await f.close();
+    }
+  }, 15000);
+
+test('a short approval and a short command each fit wait_ms even when their sum exceeds it', async () => {
+  async function* output(): AsyncIterable<JobEvent> {
+    await Bun.sleep(600);
+    yield { type: 'output', stream: 'stdout', content: 'after approval' };
+  }
+  const f = await fixture(
+    [calls(['exec_command', { cmd: 'printf original', wait_ms: 1000 }]), [finish]],
+    false,
+    false,
+    output(),
+  );
+  f.requireJobApproval();
+  try {
+    const work = f.run();
+    void work.catch(() => {});
+    const card = await pendingJobApproval(f);
+    await Bun.sleep(600);
+    expect(f.started).toEqual([]);
+    await card.answer('approve');
+    await work;
+    expect(f.started).toEqual([card.executionId]);
+    const tool = (await f.store.listExecutions('s')).find(
+      (row) => row.definitionId === 'shell.execute',
+    );
+    expect(tool?.result).toMatchObject({
+      details: { terminal: true, status: 'succeeded', output: 'after approval' },
+    });
+  } finally {
+    await f.close();
+  }
+}, 15000);
+
+test('an authorized fifth Shell Job still yields while four background processes hold the slots', async () => {
+  const f = await fixture(
+    [
+      ...Array.from({ length: 5 }, (_, i) =>
+        calls(['exec_command', { cmd: `hold ${i}`, background: true, wait_ms: i === 4 ? 200 : 0 }]),
+      ),
+      [finish],
+    ],
+    true,
+  );
+  try {
+    const work = f.run();
+    void work.catch(() => {});
+    const tools = await until(
+      async () =>
+        (await f.store.listExecutions('s')).filter((row) => row.definitionId === 'shell.execute'),
+      (rows) => rows.length === 5 && rows.every((row) => row.status === 'succeeded'),
+    );
+    expect(f.started).toHaveLength(4);
+    expect(tools[4]?.result).toMatchObject({ details: { status: 'planned', terminal: false } });
+    await work;
+  } finally {
+    await f.close();
+  }
+}, 15000);
 
 test('poll_command resumes the most recent sealed output cursor without reading older tool receipts', async () => {
   const priorCallCount = 16;

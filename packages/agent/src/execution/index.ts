@@ -3,6 +3,7 @@ import { UnifiedExecution as UnifiedExecutionCore } from './dispatch/core';
 export type UnifiedExecution = Pick<
   UnifiedExecutionCore,
   | 'interactionRequesterWithReceipt'
+  | 'jobAuthorizationTime'
   | 'requirements'
   | 'requirementEvaluation'
   | 'requirementsChanged'

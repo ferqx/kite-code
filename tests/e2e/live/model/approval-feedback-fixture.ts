@@ -43,12 +43,16 @@ export function liveModelSelection(
   throw Error('live_approval_execution_model_invalid');
 }
 
-/** Shell review receives owner material only; generic policy/authorization fields stay sealed. */
+/** The Shell owner receives verified task evidence but not the whole execution or policy envelope. */
 export function hasMinimalShellRiskInput(value: unknown): boolean {
   const input = object(value);
+  const context = object(input.authorizationContext);
   return (
     input.purpose === 'shell_risk' &&
-    Object.keys(input).sort().join(',') === 'material,operation,purpose'
+    Object.keys(input).sort().join(',') === 'authorizationContext,material,operation,purpose' &&
+    context.availability === 'available' &&
+    Array.isArray(context.taskInputs) &&
+    context.taskInputs.length > 0
   );
 }
 

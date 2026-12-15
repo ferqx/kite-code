@@ -299,7 +299,9 @@ export function actionContext(
       ? await this.options.store.getRun(originExecution.runId)
       : null;
     const current = run;
-    const deadline = Math.min(Date.now() + timeout, current?.deadlineAt ?? Number.MAX_SAFE_INTEGER);
+    const runDeadline = current?.deadlineAt ?? Number.MAX_SAFE_INTEGER;
+    const startedAt = Date.now();
+    let deadline = Math.min(startedAt + timeout, runDeadline);
     const signal = options.signal ? AbortSignal.any([scope.signal, options.signal]) : scope.signal;
     const terminalShellTargets =
       !observeUpdates && extension.id === 'builtin.shell'
@@ -311,6 +313,9 @@ export function actionContext(
             ),
           ])
         : undefined;
+    const initialShellWait =
+      terminalShellTargets && definition.id === 'shell.execute' && timeout > 0;
+    let awaitingAuthorization = false;
     let cursor = (await this.options.store.getMetadata()).lastChangeCursor;
     for (;;) {
       signal.throwIfAborted();
@@ -326,6 +331,16 @@ export function actionContext(
       );
       if (executions.some((item) => terminal.has(item.status)))
         return { reason: 'terminal' as const, executions };
+      const job = executions[0]!;
+      if (initialShellWait && job.kind === 'job' && job.parentExecutionId === executionId) {
+        // The Job may remain planned while queued behind another process. Count
+        // that queue against wait_ms once authorization has actually settled.
+        const settledAt = this.options.execution.jobAuthorizationTime(job.id);
+        awaitingAuthorization = job.status === 'planned' && settledAt === null;
+        deadline = awaitingAuthorization
+          ? runDeadline
+          : Math.min(Math.max(startedAt, settledAt ?? startedAt) + timeout, runDeadline);
+      }
       for (const ref of observeUpdates ? refs : []) {
         if (ref.childSessionId) {
           const summary = await this.options.store.getAgentSummary({
@@ -380,7 +395,14 @@ export function actionContext(
       if (!this.options.waitForChange) throw new AgentError('wait_unavailable');
       let events: Awaited<ReturnType<NonNullable<ExtensionHostOptions['waitForChange']>>>;
       do {
-        events = await this.options.waitForChange(cursor, signal, deadline - Date.now());
+        // Admission to a resource queue may change only in memory, without a
+        // durable dispatch event. Keep the Run deadline and cancellation active.
+        const remaining = Math.max(0, deadline - Date.now());
+        events = await this.options.waitForChange(
+          cursor,
+          signal,
+          awaitingAuthorization ? Math.min(250, remaining) : remaining,
+        );
         if (events.length) cursor = events.at(-1)!.cursor;
         else cursor = (await this.options.store.getMetadata()).lastChangeCursor;
         // A Shell yield waits for the original terminal receipt. Output-only or
@@ -388,6 +410,7 @@ export function actionContext(
         // a fresh Store read for the deadline or a trimmed notification range.
       } while (
         terminalShellTargets &&
+        !awaitingAuthorization &&
         events.length &&
         Date.now() < deadline &&
         !events.some(

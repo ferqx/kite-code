@@ -10,7 +10,10 @@ import {
 } from '../context';
 import type { readSkillReceipts, SkillReceiptCursor } from '../context-skill-receipts';
 import type { ScopedBindings } from '../execution';
-import { maximumAuthorizationCheckTimeoutMs } from '../execution/authorization-timing';
+import {
+  defaultAuthorizationCheckTimeoutMs,
+  maximumAuthorizationCheckTimeoutMs,
+} from '../execution/authorization-timing';
 import { inheritHostRevocation } from '../execution/host-control';
 import type { WorkspaceSerialLocks } from '../execution/resource-port';
 import type {
@@ -241,7 +244,7 @@ export function sealAuthorizationCheck(
     version: binding.version,
     modelId: binding.modelId,
     model: binding.model,
-    timeoutMs: binding.timeoutMs ?? 8000,
+    timeoutMs: binding.timeoutMs ?? defaultAuthorizationCheckTimeoutMs,
   });
 }
 export interface AfterTurnPolicy {

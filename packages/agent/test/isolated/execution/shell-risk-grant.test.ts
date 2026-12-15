@@ -32,15 +32,25 @@ const command = (input: Json) => (input as { command: string }).command;
 async function fixture(
   options: {
     changedCommand?: boolean;
+    changedMaterial?: boolean;
+    changedUncertainty?: boolean;
+    criticalSecondCheck?: boolean;
+    separateTasks?: boolean;
+    prefixCommands?: readonly [string, string];
+    changedEnvironment?: boolean;
     independentJobApproval?: boolean;
     genericCheck?: boolean;
+    customGrant?: boolean;
   } = {},
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-risk-grant-')));
   const profile = { dataRoot: join(root, 'data'), profile: 'test' };
   const store = await openSqliteStore(profile);
   const expectedStoreId = (await store.getMetadata()).storeId;
-  const commands = ['printf same', options.changedCommand ? 'printf different' : 'printf same'];
+  const commands = options.prefixCommands ?? [
+    'printf same',
+    options.changedCommand ? 'printf different' : 'printf same',
+  ];
   const starts: { command: string; reviewed: boolean }[] = [];
   let reviews = 0;
   const job: JobDefinition = {
@@ -69,26 +79,33 @@ async function fixture(
     async dispose() {},
   };
   const extension = createShellExtension({ job });
-  const model = createFixedModel([
-    ...commands.map((value, index): ModelEvent[] => [
-      {
-        type: 'tool_call',
-        id: `call-${index}`,
-        name: 'shell_execute',
-        arguments: JSON.stringify({ command: value }),
-      },
-      { ...finish, reason: 'tool_calls' },
-    ]),
-    [{ type: 'text_delta', text: 'Both controlled effects completed.' }, finish],
+  const replies = commands.map((value, index): ModelEvent[] => [
+    {
+      type: 'tool_call',
+      id: `call-${index}`,
+      name: 'exec_command',
+      arguments: JSON.stringify({ cmd: value }),
+    },
+    { ...finish, reason: 'tool_calls' },
   ]);
+  const final: ModelEvent[] = [{ type: 'text_delta', text: 'Completed.' }, finish];
+  const model = createFixedModel(
+    options.separateTasks ? [replies[0]!, final, replies[1]!, final] : [...replies, final],
+  );
   const prepareRiskReview = async (request: AuthorizationRequest) => {
+    const material = {
+      command: command(request.input),
+      cwd: root,
+      version: options.changedMaterial && starts.length ? 'updated' : 'original',
+      ...(options.prefixCommands ? { literalArgv: command(request.input).split(' ') } : {}),
+    };
     return {
-      material: { command: command(request.input), cwd: root },
-      fingerprint: hash({ command: command(request.input), cwd: root }),
+      material,
+      fingerprint: hash(material),
       reusable: false,
     };
   };
-  const behaviors = createShellToolBehaviors({
+  const builtin = createShellToolBehaviors({
     extensions: [extension],
     snapshot: { configuration: 'fixture' },
     commandDigest: (request) =>
@@ -98,7 +115,21 @@ async function fixture(
         command: command(request.input),
       }),
     prepareRiskReview,
+    ...(options.prefixCommands
+      ? {
+          commandPrefix: async (request: AuthorizationRequest) => ({
+            prefix: command(request.input).split(' ').slice(0, 2),
+            environmentDigest: hash({
+              root,
+              changed: options.changedEnvironment && request.sessionId === 'other',
+            }),
+          }),
+        }
+      : {}),
   });
+  const behaviors = options.customGrant
+    ? builtin.map((behavior) => ({ ...behavior, contractRef: 'fixture.exact-command' }))
+    : builtin;
   const policy = createPermissionPolicy({
     readPolicy: () => ({
       mode: 'auto',
@@ -134,7 +165,7 @@ async function fixture(
                     behavior.capability.kind === request.kind &&
                     behavior.capability.definitionId === request.definitionId,
                 )
-                ?.grantOffers?.(request)) ?? [],
+                ?.grantOffers?.(request, options.customGrant ? 'accept_edits' : 'auto')) ?? [],
             executionScope: { filesystem: 'workspace_write' as const, network: 'none' as const },
             autoReviewKey: hash({ command: command(request.input) }),
             commandDigest: hash({
@@ -197,8 +228,12 @@ async function fixture(
                     reason: 'Independent generic checker accepts only this invocation.',
                   }
                 : {
-                    risk: 'high',
-                    reason: 'Controlled high-risk finding for this exact operation.',
+                    risk: options.criticalSecondCheck && reviews === 2 ? 'critical' : 'high',
+                    authorization: 'medium',
+                    scopeMatch: 'uncertain',
+                    uncertainty:
+                      options.changedUncertainty && reviews === 2 ? 'recipient' : 'target',
+                    reason: `Controlled assessment number ${reviews} of this operation.`,
                   },
             ),
           };
@@ -221,8 +256,8 @@ async function fixture(
     subjectId: 'owner',
     title: 'Risk grants',
   });
-  const interactions = () =>
-    runtime.listInteractions({ expectedStoreId, sessionId: 's', state: 'pending' });
+  const interactions = (sessionId = 's') =>
+    runtime.listInteractions({ expectedStoreId, sessionId, state: 'pending' });
   return {
     root,
     runtime,
@@ -230,21 +265,32 @@ async function fixture(
     model,
     starts,
     counts: () => ({ effects: starts.length, reviews }),
-    async run() {
+    async run(commandId = 'work', sessionId = 's') {
+      if (sessionId !== 's')
+        await runtime.createSession({
+          expectedStoreId,
+          commandId: 'create-other',
+          sessionId,
+          workspaceId: 'w',
+          subjectId: 'owner',
+          title: 'New session',
+        });
       await runtime.submitCommand({
         expectedStoreId,
-        commandId: 'work',
-        sessionId: 's',
+        commandId,
+        sessionId,
         subjectId: 'owner',
         request: { kind: 'run.start', content: 'Run the two exact controlled Shell operations.' },
       });
-      await runtime.waitForCommand('work', { timeoutMs: 4000 });
-      return (await store.getView('s')).runs[0]!;
+      await runtime.waitForCommand(commandId, { timeoutMs: 4000 });
+      return (await store.getView(sessionId)).runs.find(
+        (run) => run.originCommandId === commandId,
+      )!;
     },
-    async pending() {
+    async pending(sessionId = 's') {
       const deadline = Date.now() + 3000;
       while (Date.now() < deadline) {
-        const card = (await interactions()).interactions[0];
+        const card = (await interactions(sessionId)).interactions[0];
         if (card) return card;
         await Bun.sleep(5);
       }
@@ -252,8 +298,40 @@ async function fixture(
     },
     async approve(
       card: Awaited<ReturnType<typeof interactions>>['interactions'][number],
-      grant: 'same_command' | 'approve_once',
+      grant: 'same_command' | 'approve_once' | 'session' | 'prefix',
     ) {
+      const choices = (
+        card.request as { options: { kind: string; optionId: string; contractId?: string }[] }
+      ).options;
+      if (!options.customGrant) {
+        if (options.independentJobApproval && card.definitionId === 'shell.command') {
+          expect(choices.map((entry) => entry.kind)).toEqual(['once']);
+        } else {
+          expect(choices.map((entry) => entry.kind)).toEqual(
+            options.prefixCommands ? ['once', 'scope', 'scope'] : ['once', 'scope'],
+          );
+          expect(choices[1]).toMatchObject({
+            ruleId: 'builtin.shell.command',
+            contractId: 'builtin.shell.session-command',
+            scope: { commandDigest: expect.stringMatching(/^[a-f0-9]{64}$/) },
+            presentation: { label: '本会话内允许此命令' },
+          });
+          if (options.prefixCommands) {
+            const prefix = command((card.request as { input: Json }).input)
+              .split(' ')
+              .slice(0, 2);
+            expect(choices[2]).toMatchObject({
+              ruleId: 'builtin.shell.command',
+              contractId: 'builtin.shell.persistent-prefix',
+              scope: {
+                prefix,
+                environmentDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
+              },
+              presentation: { label: `始终允许以「${prefix.join(' ')}」开头的命令` },
+            });
+          }
+        }
+      }
       await runtime.answerInteraction({
         expectedStoreId,
         commandId: `answer-${card.id}`,
@@ -264,10 +342,16 @@ async function fixture(
         answer: {
           kind: 'approval',
           decision: 'approve',
-          optionId: (
-            card.request as { options: { kind: string; optionId: string }[] }
-          ).options.find((option) => option.kind === (grant === 'same_command' ? 'scope' : 'once'))!
-            .optionId,
+          optionId: choices.find((option) =>
+            grant === 'approve_once'
+              ? option.kind === 'once'
+              : option.contractId ===
+                {
+                  session: 'builtin.shell.session-command',
+                  prefix: 'builtin.shell.persistent-prefix',
+                  same_command: 'builtin.shell.exact-command',
+                }[grant],
+          )!.optionId,
         },
       });
     },
@@ -279,8 +363,8 @@ async function fixture(
   };
 }
 
-test('Auto same_command Tool grant carries to its exact next Job without a second risk review or approval', async () => {
-  const f = await fixture();
+test('A custom exact-command Tool grant carries to its exact next Job without a second review', async () => {
+  const f = await fixture({ customGrant: true });
   try {
     const work = f.run();
     void work.catch(() => {});
@@ -320,51 +404,208 @@ test('Auto same_command Tool grant carries to its exact next Job without a secon
   }
 });
 
-test('Auto same_command grant cannot authorize a different Shell command', async () => {
-  const f = await fixture({ changedCommand: true });
-  try {
-    const work = f.run();
-    void work.catch(() => {});
-    const original = await f.pending();
-    await f.approve(original, 'same_command');
-    const changed = await f.pending();
-    expect(changed.id).not.toBe(original.id);
-    expect(changed.definitionId).toBe('shell.execute');
-    expect(changed.request).toMatchObject({ input: { command: 'printf different' } });
-    expect(f.counts()).toEqual({ effects: 1, reviews: 2 });
-    await f.approve(changed, 'approve_once');
-    expect((await work).status).toBe('completed');
-    expect(f.counts()).toEqual({ effects: 2, reviews: 2 });
-    expect(readFileSync(join(f.root, 'effects'), 'utf8')).toBe('printf same\nprintf different\n');
-  } finally {
-    await f.close();
-  }
-});
+for (const [scenario, criticalSecondCheck, separateTasks] of [
+  ['uses one human decision within a task', false, false],
+  ['respects a critical refusal', true, false],
+  ['uses one human decision across tasks', false, true],
+] as const)
+  test(`Auto session permission rechecks an identical command and ${scenario}`, async () => {
+    const f = await fixture({ criticalSecondCheck, separateTasks });
+    try {
+      const work = f.run();
+      void work.catch(() => {});
+      const original = await f.pending();
+      expect(f.counts()).toEqual({ effects: 0, reviews: 1 });
+      await f.approve(original, 'session');
+      expect((await work).status).toBe('completed');
+      if (separateTasks) expect((await f.run('new-task')).status).toBe('completed');
+      const effects = criticalSecondCheck ? 1 : 2;
+      expect(f.counts()).toEqual({ effects, reviews: 2 });
+      expect(f.starts).toEqual(
+        Array.from({ length: effects }, () => ({ command: 'printf same', reviewed: true })),
+      );
+      expect(readFileSync(join(f.root, 'effects'), 'utf8')).toBe('printf same\n'.repeat(effects));
+      const { interactions } = await f.runtime.listInteractions({
+        expectedStoreId: (await f.store.getMetadata()).storeId,
+        sessionId: 's',
+      });
+      expect(interactions.map(({ id }) => id)).toEqual([original.id]);
+      const tools = (await f.store.listExecutions('s')).filter(
+        (row) => row.definitionId === 'shell.execute',
+      );
+      expect(tools.map((row) => row.authorization?.check?.decision)).toEqual([
+        'ask_user',
+        criticalSecondCheck ? 'reject' : 'ask_user',
+      ]);
+      expect(tools.map((row) => row.authorization?.dispatched)).toEqual([
+        true,
+        !criticalSecondCheck,
+      ]);
+    } finally {
+      await f.close();
+    }
+  });
 
-test('Auto same_command parent grant never removes an independent Job approval', async () => {
-  const f = await fixture({ independentJobApproval: true });
-  try {
-    const work = f.run();
-    void work.catch(() => {});
-    const tool = await f.pending();
-    expect(tool.definitionId).toBe('shell.execute');
-    await f.approve(tool, 'same_command');
-    const firstJob = await f.pending();
-    expect(firstJob.definitionId).toBe('shell.command');
-    expect(f.counts()).toEqual({ effects: 0, reviews: 2 });
-    await f.approve(firstJob, 'approve_once');
-    const nextJob = await f.pending();
-    expect(nextJob.id).not.toBe(firstJob.id);
-    expect(nextJob.definitionId).toBe('shell.command');
-    expect(f.counts()).toEqual({ effects: 1, reviews: 3 });
-    await f.approve(nextJob, 'approve_once');
-    expect((await work).status).toBe('completed');
-    expect(f.counts()).toEqual({ effects: 2, reviews: 3 });
-    expect(readFileSync(join(f.root, 'effects'), 'utf8')).toBe('printf same\nprintf same\n');
-  } finally {
-    await f.close();
-  }
-});
+for (const [label, options, grant] of [
+  ['Auto reviews an identical Shell invocation after one approval', {}, 'approve_once'],
+  [
+    'Auto reviews a different Shell invocation after one approval',
+    { changedCommand: true },
+    'approve_once',
+  ],
+  [
+    'A custom exact-command grant cannot authorize a different Shell invocation',
+    { changedCommand: true, customGrant: true },
+    'same_command',
+  ],
+  [
+    'Auto session permission cannot authorize a different command',
+    { changedCommand: true },
+    'session',
+  ],
+  [
+    'Auto session permission cannot authorize changed material',
+    { changedMaterial: true },
+    'session',
+  ],
+  [
+    'Auto session permission cannot settle a different uncertainty',
+    { changedUncertainty: true },
+    'session',
+  ],
+] as const)
+  test(label, async () => {
+    const f = await fixture(options);
+    try {
+      const work = f.run();
+      void work.catch(() => {});
+      const original = await f.pending();
+      expect(original.definitionId).toBe('shell.execute');
+      expect(f.counts()).toEqual({ effects: 0, reviews: 1 });
+      await f.approve(original, grant);
+      const changed = await f.pending();
+      expect(changed.id).not.toBe(original.id);
+      expect(changed.definitionId).toBe('shell.execute');
+      const next = 'changedCommand' in options ? 'printf different' : 'printf same';
+      expect(changed.request).toMatchObject({ input: { command: next } });
+      expect(f.counts()).toEqual({ effects: 1, reviews: 2 });
+      await f.approve(changed, 'approve_once');
+      expect((await work).status).toBe('completed');
+      expect(f.counts()).toEqual({ effects: 2, reviews: 2 });
+      expect(readFileSync(join(f.root, 'effects'), 'utf8')).toBe(`printf same\n${next}\n`);
+    } finally {
+      await f.close();
+    }
+  });
+
+const firstUpload = 'happywan upload --file one.png';
+const nextUpload = 'happywan upload --file two.png';
+for (const [label, grant, next, outcome, condition] of [
+  ['permits different operands under the same argument prefix', 'prefix', nextUpload, 'reuse'],
+  ['compares whole prefix tokens', 'prefix', 'happywan upload-other --file two.png', 'ask'],
+  ['asks again for a new recipient question', 'prefix', nextUpload, 'ask', 'recipient'],
+  ['requires the original environment', 'prefix', nextUpload, 'ask', 'environment'],
+  ['honors a permission clear in the original session', 'prefix', nextUpload, 'ask', 'clear'],
+  ['never overrides a new critical risk', 'prefix', nextUpload, 'reject'],
+  ['keeps a session grant local', 'session', firstUpload, 'ask'],
+] as const)
+  test(`Auto prefix in another session of the same workspace ${label}`, async () => {
+    const criticalSecondCheck = outcome === 'reject';
+    const expectsCard = outcome === 'ask';
+    const f = await fixture({
+      separateTasks: true,
+      prefixCommands: [firstUpload, next],
+      changedUncertainty: condition === 'recipient',
+      changedEnvironment: condition === 'environment',
+      criticalSecondCheck,
+    });
+    try {
+      const work = f.run();
+      void work.catch(() => {});
+      const original = await f.pending();
+      expect(f.counts()).toEqual({ effects: 0, reviews: 1 });
+      await f.approve(original, grant);
+      expect((await work).status).toBe('completed');
+      expect(f.counts()).toEqual({ effects: 1, reviews: 1 });
+      if (condition === 'clear') {
+        const scope = {
+          expectedStoreId: (await f.store.getMetadata()).storeId,
+          subjectId: 'owner',
+          sessionId: 's',
+        };
+        const { revision, items } = await f.store.listPermissionGrants(scope);
+        expect(items).toHaveLength(1);
+        const cleared = await f.store.clearPermissionGrants({
+          ...scope,
+          commandId: 'clear',
+          ifRevision: revision,
+        });
+        expect(cleared.state).toBe('applied');
+      }
+      const followup = f.run('new-task', 'other');
+      void followup.catch(() => {});
+      if (expectsCard) {
+        const changed = await f.pending('other');
+        expect(changed.request).toMatchObject({ input: { command: next } });
+        expect(f.counts()).toEqual({ effects: 1, reviews: 2 });
+        await f.approve(changed, 'approve_once');
+      }
+      expect((await followup).status).toBe('completed');
+      const { interactions } = await f.runtime.listInteractions({
+        expectedStoreId: (await f.store.getMetadata()).storeId,
+        sessionId: 'other',
+      });
+      expect(interactions).toHaveLength(expectsCard ? 1 : 0);
+      expect(f.counts()).toEqual({ effects: criticalSecondCheck ? 1 : 2, reviews: 2 });
+      expect(f.starts).toEqual(
+        (criticalSecondCheck ? [firstUpload] : [firstUpload, next]).map((command) => ({
+          command,
+          reviewed: true,
+        })),
+      );
+      const tool = (await f.store.listExecutions('other')).find(
+        (row) => row.definitionId === 'shell.execute',
+      );
+      expect(tool?.authorization?.check?.decision).toBe(
+        criticalSecondCheck ? 'reject' : 'ask_user',
+      );
+      expect(tool?.authorization?.dispatched).toBe(!criticalSecondCheck);
+    } finally {
+      await f.close();
+    }
+  });
+
+for (const grant of ['approve_once', 'session'] as const)
+  test(`Auto ${grant} approval never removes an independent Job approval`, async () => {
+    const f = await fixture({ independentJobApproval: true });
+    try {
+      const work = f.run();
+      void work.catch(() => {});
+      const tool = await f.pending();
+      expect(tool.definitionId).toBe('shell.execute');
+      await f.approve(tool, grant);
+      const firstJob = await f.pending();
+      expect(firstJob.definitionId).toBe('shell.command');
+      expect(f.counts()).toEqual({ effects: 0, reviews: 2 });
+      await f.approve(firstJob, 'approve_once');
+      if (grant === 'approve_once') {
+        const nextTool = await f.pending();
+        expect(nextTool.definitionId).toBe('shell.execute');
+        expect(f.counts()).toEqual({ effects: 1, reviews: 3 });
+        await f.approve(nextTool, 'approve_once');
+      }
+      const nextJob = await f.pending();
+      expect(nextJob.id).not.toBe(firstJob.id);
+      expect(nextJob.definitionId).toBe('shell.command');
+      expect(f.counts()).toEqual({ effects: 1, reviews: 4 });
+      await f.approve(nextJob, 'approve_once');
+      expect((await work).status).toBe('completed');
+      expect(f.counts()).toEqual({ effects: 2, reviews: 4 });
+      expect(readFileSync(join(f.root, 'effects'), 'utf8')).toBe('printf same\nprintf same\n');
+    } finally {
+      await f.close();
+    }
+  });
 
 test('generic checker fallback cannot turn domain nonreusable Shell material into cross-call reuse', async () => {
   const f = await fixture({ genericCheck: true });

@@ -311,7 +311,7 @@ test.skipIf(process.platform !== 'darwin' || !historicalCandidate)(
               assert.equal(review.operation.definitionId, 'shell.execute');
               assert.equal(review.operation.definitionVersion, '1');
               assert.equal(typeof review.operation.input.command, 'string');
-              // The independent risk frame deliberately omits execution identity/context.
+              assert.equal(review.authorizationContext.availability, 'available');
               assert.equal(Object.hasOwn(review, 'target'), false);
               if (gatedChecks++ < 2)
                 await new Promise<void>((release) =>
@@ -320,6 +320,8 @@ test.skipIf(process.platform !== 'darwin' || !historicalCandidate)(
               delta = {
                 content: JSON.stringify({
                   risk: 'high',
+                  authorization: 'medium',
+                  scopeMatch: 'uncertain',
                   reason:
                     'This fixture classifies the exact Shell write as requiring a human decision.',
                 }),

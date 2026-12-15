@@ -11,7 +11,7 @@ import { authorizationCheckInput } from '../../../src/authorization-check-input'
 import { InteractionGate } from '../../../src/execution/interactions';
 import type { PermissionDecision } from '../../../src/extensions';
 import { canonicalJson, semanticDigest } from '../../../src/json';
-import { approvalOptions } from '../../../src/permission-grants';
+import { approvalOptions, type GrantOffer } from '../../../src/permission-grants';
 import { shellRiskInstructions } from '../../../src/shell-risk-review';
 import { openSqliteStore } from '../../../src/sqlite';
 import type { AutoAuthorizationEvidence } from '../../../src/storage/port';
@@ -23,6 +23,7 @@ import {
   fixtureCheckResult,
   resolveFixtureAutoAuthorization,
 } from '../../fixtures/review-behavior';
+import { shellGrantEvidenceCases } from './shell-grant-evidence.cases';
 
 const fixtureGrant: typeof basicFixtureGrant = (...args) => {
   const offer = basicFixtureGrant(...args);
@@ -80,13 +81,28 @@ function decision(kind: 'tool' | 'job' = 'tool'): PermissionDecision {
 }
 
 async function fixture(
-  options: { risk?: boolean; reusable?: boolean; missingPreparation?: boolean } = {},
+  options: {
+    risk?: boolean;
+    reusable?: boolean;
+    missingPreparation?: boolean;
+    builtin?: boolean;
+  } = {},
 ) {
+  const behavior = {
+    capability: { kind: 'tool' as const, definitionId: 'shell.execute', definitionVersion: '1' },
+    contractRef: 'builtin.shell.risk-and-command',
+    configurationDigest: 'a'.repeat(64),
+  };
   const preparation = options.missingPreparation
     ? null
     : {
         instructions: shellRiskInstructions,
-        material: { cwd: '/fixture', command: 'printf fixture' },
+        evidence: { commandDigest: 'e'.repeat(64), environmentDigest: 'a'.repeat(64) },
+        material: {
+          cwd: '/fixture',
+          command: 'printf fixture',
+          material: { command: 'printf fixture', literalArgv: ['printf', 'fixture'] },
+        },
         fingerprint: 'b'.repeat(64),
         reusable: options.reusable ?? true,
       };
@@ -125,6 +141,7 @@ async function fixture(
     ...owned,
     commandId: 'work',
     configuration: {
+      ...(options.builtin ? { toolBehaviors: [behavior] } : {}),
       authorizationCheck: { ...checker, timeoutMs: 3000 },
       tools: [{ id: 'shell.execute', version: '1', extensionId: 'builtin.shell' }],
     },
@@ -190,6 +207,7 @@ async function fixture(
       policyRevision: 'policy-tool',
       operationKey,
       request: currentDecision().check!.request,
+      ...(options.builtin ? { behavior } : {}),
       ...(options.risk ? { review: preparation } : {}),
       timeout,
       requireApproval,
@@ -243,6 +261,8 @@ async function fixture(
             content: JSON.stringify(
               options.risk
                 ? {
+                    authorization: 'high',
+                    scopeMatch: answer === 'ask_user' ? 'uncertain' : 'matched',
                     risk:
                       answer === 'approve_once'
                         ? 'ordinary'
@@ -278,6 +298,7 @@ async function fixture(
   }
   function resolve(id: string, current = currentDecision(), timedOutCheckId?: string) {
     return resolveFixtureAutoAuthorization(store, {
+      ...(options.builtin ? { behavior } : {}),
       ...owned,
       targetExecutionId: ids.get(id) ?? id,
       decision: current,
@@ -314,6 +335,7 @@ async function fixture(
     selection: 'approve_once' | 'same_command' = 'approve_once',
     commandDigest?: string,
     coversDefaultCheck = true,
+    offered?: GrantOffer,
   ) {
     const target = (await store.getExecution(ids.get(id) ?? id))!;
     const binding = {
@@ -325,11 +347,13 @@ async function fixture(
       inputDigest: await semanticDigest(target.input),
       policyRevision: 'policy-tool',
     };
-    const scopeOffer = (coversDefaultCheck ? fixtureGrant : basicFixtureGrant)(
-      target.definitionId!,
-      commandDigest ?? target.input,
-      target.kind as 'tool' | 'job',
-    );
+    const scopeOffer =
+      offered ??
+      (coversDefaultCheck ? fixtureGrant : basicFixtureGrant)(
+        target.definitionId!,
+        commandDigest ?? target.input,
+        target.kind as 'tool' | 'job',
+      );
     const interactionId = `card-${id}`;
     await store.requestInteraction({
       ...binding,
@@ -351,10 +375,7 @@ async function fixture(
       answer: {
         kind: 'approval',
         decision: 'approve',
-        optionId:
-          selection === 'same_command'
-            ? `scope-${fixtureGrant(target.definitionId!, commandDigest ?? target.input, target.kind as 'tool' | 'job').scopeDigest}`
-            : 'once',
+        optionId: selection === 'same_command' ? `scope-${scopeOffer.scopeDigest}` : 'once',
       },
     });
     await store.acceptInteractionDecision({
@@ -487,7 +508,63 @@ test('a risk ask followed by exact human approval is inherited by its own Job wi
   }
 });
 
-test('risk classification preserves raw risk, omits business material and cannot cache nonreusable preparation', async () => {
+test('only sealed builtin Shell reviews receive original task authority and can reuse matching context', async () => {
+  const f = await fixture({ risk: true, builtin: true });
+  try {
+    await f.plan('shell-source');
+    const checked = await f.check('shell-source', 'approve_once');
+    const actual = authorizationCheckInput(checked.input as Record<string, Json>);
+    expect(actual).toMatchObject({
+      command: 'printf fixture',
+      authorizationContext: {
+        availability: 'available',
+        actor: { participant: 'root', sessionId: 's' },
+        taskInputs: [{ commandId: 'work', source: 'user', content: 'Authorized fixture task' }],
+        conversation: [],
+        historyTruncated: true,
+      },
+    });
+    await f.plan('shell-copy');
+    expect(await f.resolve('shell-copy')).toMatchObject({ reason: 'reused_approval' });
+    for (const executionId of ['shell-source', 'shell-copy'])
+      await f.store.finishExecution({
+        ...f.owned,
+        executionId,
+        status: 'failed',
+        result: { code: 'preparation_failed' },
+      });
+    await f.store.acceptCommand({
+      expectedStoreId: f.owned.expectedStoreId,
+      subjectId: 'owner',
+      sessionId: 's',
+      commandId: 'revoke',
+      request: {
+        kind: 'input.steer',
+        targetRunId: f.run.id,
+        contextSelectionId: f.run.contextSelectionId,
+        content: 'Stop, do not run the command.',
+      },
+    });
+    await f.store.applyInput({ ...f.owned, commandId: 'revoke', runId: f.run.id, kind: 'steer' });
+    await rejects(
+      f.store.getAuthorizationCheck({
+        ...f.owned,
+        targetExecutionId: 'shell-source',
+        checkExecutionId: checked.execution.id,
+        policyRevision: 'policy-tool',
+        request: f.currentDecision().check!.request,
+        checker,
+      }),
+      'authorization_check_binding_changed',
+    );
+    await f.plan('after-revoke');
+    expect(await f.resolve('after-revoke')).toBeNull();
+  } finally {
+    await f.close();
+  }
+});
+
+test('a generic risk checker cannot select business material by request marker or cache nonreusable preparation', async () => {
   const f = await fixture({ risk: true, reusable: false });
   try {
     const tool = await f.plan('risk-tool');
@@ -508,7 +585,12 @@ test('risk classification preserves raw risk, omits business material and cannot
     });
     expect(result).toMatchObject({ decision: 'approve_once', materialReviewed: true });
     expect((await f.store.getExecution(checked.execution.id))!.result).toMatchObject({
-      content: JSON.stringify({ risk: 'ordinary', reason: 'Exact fixture risk' }),
+      content: JSON.stringify({
+        authorization: 'high',
+        scopeMatch: 'matched',
+        risk: 'ordinary',
+        reason: 'Exact fixture risk',
+      }),
     });
     await f.store.markDispatching({
       ...f.owned,
@@ -594,6 +676,9 @@ test('risk exact independent cache requires matching reusable material and prese
     await f.close();
   }
 });
+
+export type AuthorizationFixture = typeof fixture;
+shellGrantEvidenceCases(fixture, rejects);
 
 test('current Auto command grant reaches only its dispatched builtin Tool own Job without claiming current material was reviewed', async () => {
   const f = await fixture({ risk: true });

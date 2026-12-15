@@ -12,6 +12,11 @@ import { AgentError } from '../../../src/storage/types';
 import { toolFailurePresentation } from '../../../src/tool-failure-presentation';
 
 test('model receives scoped recovery advice for Windows and approval failures', () => {
+  for (const content of ['permission_grant_changed', 'authorization_refresh_required']) {
+    expect(toolFailurePresentation({ result: { outcome: 'failed', content } })).toContain(
+      'original execution status',
+    );
+  }
   const result = { outcome: 'failed', content: 'EACCES' };
   expect(toolFailurePresentation({ result, builtinFileRead: true })).toContain('regular file');
   expect(toolFailurePresentation({ result })).not.toContain('directory listing');

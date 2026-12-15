@@ -9,6 +9,7 @@ import {
   type ModelStreamOptions,
 } from '@kite-ai/ai';
 import { AgentError, type Json } from '../storage/types';
+import { maximumAuthorizationCheckAttempts } from './authorization-timing';
 
 export function authorizationModelFailureCode(error: unknown): string {
   if (
@@ -45,7 +46,7 @@ export async function* approvalModelAttempts(options: {
   record(attempt: Json): Promise<void>;
   retainCleanup?(pending: Promise<void>): void;
 }): AsyncGenerator<ModelEvent> {
-  for (let attempt = 1; attempt <= 3; attempt++) {
+  for (let attempt = 1; attempt <= maximumAuthorizationCheckAttempts; attempt++) {
     options.signal.throwIfAborted();
     await options.checkpoint();
     options.signal.throwIfAborted();
@@ -173,7 +174,12 @@ export async function* approvalModelAttempts(options: {
         : {}),
     });
     if (failed) {
-      if (!finished && attempt < 3 && retryableReviewFailure(failure)) continue;
+      if (
+        !finished &&
+        attempt < maximumAuthorizationCheckAttempts &&
+        retryableReviewFailure(failure)
+      )
+        continue;
       throw failure;
     }
     // Never join a failed prefix to a later decision. Only a complete attempt is interpreted.
