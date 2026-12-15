@@ -6,6 +6,7 @@ import { type BrowserDraftDocument, composeBrowserDraft } from '../browser-annot
 import type { BrowserAnnotationDrafts } from '../browser-annotation-drafts';
 import { inputImageCount } from '../input-images-bridge';
 import { NativeAgentCreationHistory, nativeAgentCreationBatches } from '../native-agent-groups';
+import { hasPendingToolApproval } from '../native-approval-priority';
 import type { NativeResult } from '../native-bridge';
 import { manualCompressionFailure } from '../native-compression-status';
 import { isNativeAskUserQuestion, nativeInputErrorText, nativeTextIntent } from '../native-input';
@@ -588,6 +589,7 @@ export function useConversationInput(
     };
   }, [lastPlanDocument, pendingPlan, planDocumentScope]);
   const footerInteractions = visibleInteractions?.filter((card) => !pendingPlanReviews.has(card));
+  const showingToolApproval = hasPendingToolApproval(footerInteractions);
   const hasPendingInteraction = footerInteractions?.some(
     (card) =>
       ['approval', 'question', 'plan_review'].includes(card.kind) && card.state === 'pending',
@@ -649,7 +651,7 @@ export function useConversationInput(
       stopping: activeInputRun?.status === 'cancelling',
       waitingForAskUser,
       available: canCompose,
-      promptHidden: waitingForPlanReview || hasPendingRootInteraction,
+      promptHidden: waitingForPlanReview || hasPendingRootInteraction || showingToolApproval,
       sendLabel: currentSendLabel,
       queueItems: inputQueue.queue?.items,
       cacheMetrics: cacheMetrics.metrics,
@@ -664,6 +666,7 @@ export function useConversationInput(
     selection,
     canCompose,
     hasPendingRootInteraction,
+    showingToolApproval,
     composerPermission,
     sessionUnavailable,
     permissionHistoryReady,
@@ -1697,6 +1700,7 @@ export function useConversationInput(
     approvalReadIntent,
     worktreeExitTarget,
     hasPendingRootInteraction,
+    showingToolApproval,
     cancelCurrentRunDisabled,
     sendLoading,
     sendInput,

@@ -197,6 +197,17 @@ export function Approval({
           </Button>
         )}
         <div className={cn('approval-confirm', menu && 'approval-split')}>
+          {direct && directCopy && (
+            <Button
+              className="approval-reuse"
+              disabled={disabled}
+              title={directCopy.description}
+              aria-description={directCopy.description}
+              onClick={() => onDecide(direct.optionId)}
+            >
+              {directCopy.label}
+            </Button>
+          )}
           <Button
             className="primary"
             disabled={disabled || !once}
@@ -212,17 +223,6 @@ export function Approval({
                 : (label ?? once.presentation.label)}
             </span>
           </Button>
-          {direct && directCopy && (
-            <Button
-              className="approval-reuse"
-              disabled={disabled}
-              title={directCopy.description}
-              aria-description={directCopy.description}
-              onClick={() => onDecide(direct.optionId)}
-            >
-              {directCopy.label}
-            </Button>
-          )}
           {menu && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>

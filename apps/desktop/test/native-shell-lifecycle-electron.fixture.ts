@@ -573,21 +573,19 @@ async function verifyGui() {
           radius: getComputedStyle(node).borderTopLeftRadius,
           height: node.getBoundingClientRect().height,
         }));
-      assert.deepEqual(await shape(approve), { radius: '9999px', height: 32 });
+      assert.deepEqual(await shape(approve), { radius: '9999px', height: 34 });
       assert.deepEqual(await shape(deny), await shape(approve));
-      const draftText = '保持这次 Electron 的草稿';
-      await draft.fill(draftText);
+      assert.equal(await draft.count(), 0);
       const buttonPosition = await approve.boundingBox();
-      const draftPosition = await draft.boundingBox();
       await application.hover();
       assert.equal(await page.locator('.approval-command-tooltip').count(), 0);
       assert.deepEqual(await approve.boundingBox(), buttonPosition);
-      assert.deepEqual(await draft.boundingBox(), draftPosition);
+      assert.equal(await draft.count(), 0);
       await assertNormalUiErrorsAbsent('native_gui_manual_ready');
       stage('native_gui_manual_approval_shared_style', { executionId: manualId });
       await approve.click();
       await approval.waitFor({ state: 'hidden' });
-      assert.equal(await draft.inputValue(), draftText);
+      await draft.waitFor();
     })(),
   ]);
   await page.getByText('HOST_GUI_MANUAL_DONE', { exact: true }).waitFor();

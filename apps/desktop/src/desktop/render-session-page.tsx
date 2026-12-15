@@ -291,6 +291,7 @@ export function renderSessionPage(
     hasPendingInteraction,
     pendingPlanReviews,
     hasPendingRootInteraction,
+    showingToolApproval,
     cancelCurrentRunDisabled,
     worktreeStopCommand,
     sendLoading,
@@ -1110,6 +1111,7 @@ export function renderSessionPage(
           <>
             {hasPendingInteraction && interactionCards}
             {hasPendingRootInteraction &&
+              !showingToolApproval &&
               activeInputRun &&
               activeInputRun.sessionId === selection?.session.id &&
               activeInputRun.originStoreId === selection.storeId && (
@@ -1135,7 +1137,9 @@ export function renderSessionPage(
           </>
         ) : undefined
       }
-      interactionHidesPrompt={!!hasPendingRootInteraction && !selectionHandoff}
+      interactionHidesPrompt={
+        (hasPendingRootInteraction || showingToolApproval) && !selectionHandoff
+      }
       composer={
         composerPreviewScope && !worktreeInSession && cachedComposer?.available !== false
           ? {
@@ -1496,7 +1500,8 @@ export function renderSessionPage(
                   // A routine history scan gates actions without removing the observed label.
                   promptHidden: waitingForPlanReview,
                   permissionWhenPromptHidden:
-                    !waitingForPlanReview && hasPendingRootBusinessInteraction,
+                    !waitingForPlanReview &&
+                    (showingToolApproval ? 'confirmation-only' : hasPendingRootBusinessInteraction),
                   permission: displayedPermission,
                   fullPermissionRequest: permissionRequest,
                   permissionDisabled:

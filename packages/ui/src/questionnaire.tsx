@@ -1,4 +1,4 @@
-import { ArrowLeft01Icon, ArrowRight01Icon } from '@hugeicons/core-free-icons';
+import { ArrowLeft01Icon, ArrowRight01Icon, ArrowUp02Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import type { Interaction, Json } from '@kite-ai/client';
 import { type FormEvent, useId, useRef, useState } from 'react';
@@ -145,6 +145,7 @@ export function Questionnaire({
   const textLabel = field.choices.length ? '自定义输入' : '自由回答';
   const customSelected = input.selected === field.choices.length;
   const lengthError = input.text ? questionLengthError(field, input.text) : undefined;
+  const selectedCount = (input.selectedChoices?.length ?? 0) + Number(customSelected);
   const editor = field.text && (!field.choices.length || customSelected) && (
     <Textarea
       id={`${formId}-text`}
@@ -192,6 +193,22 @@ export function Questionnaire({
         >
           {questionTitle}
         </h3>
+        {field.choices.length > 0 && (
+          <span className="questionnaire-type">
+            {field.multiple ? (
+              selectedCount ? (
+                <>
+                  可多选 · <span className="questionnaire-count-label">已选 </span>
+                  {selectedCount}
+                </>
+              ) : (
+                '可多选'
+              )
+            ) : (
+              '单选'
+            )}
+          </span>
+        )}
         {multiStep && (
           <nav className="questionnaire-progress" aria-label="题目导航">
             <Button
@@ -307,7 +324,7 @@ export function Questionnaire({
               title={cancel ? '跳过这些问题，继续当前任务' : form.alternative.description}
               onClick={() => void send(form.alternative!.value as Json)}
             >
-              {cancel ? '取消回答' : form.alternative.title}
+              {cancel ? '跳过' : form.alternative.title}
             </Button>
             {!cancel && form.alternative.description && (
               <ChoiceInformation
@@ -326,22 +343,26 @@ export function Questionnaire({
           {!lastStep ? (
             <Button
               key="next-question"
+              title="下一题"
               size="sm"
               type="button"
               disabled={submitting}
               onClick={() => goToStep(current.current.step + 1)}
             >
-              下一题
+              <HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" />
+              <span className="sr-only">下一题</span>
             </Button>
           ) : (
             <Button
               key="submit-questionnaire"
+              title="提交回答"
               size="sm"
               type="submit"
               aria-describedby={showRemaining ? `${formId}-incomplete` : undefined}
               disabled={disabled || submitting || remaining > 0}
             >
-              {submitting && !disabled ? '正在提交…' : '提交回答'}
+              <HugeiconsIcon icon={ArrowUp02Icon} strokeWidth={2} aria-hidden="true" />
+              <span className="sr-only">{submitting && !disabled ? '正在提交…' : '提交回答'}</span>
             </Button>
           )}
         </div>

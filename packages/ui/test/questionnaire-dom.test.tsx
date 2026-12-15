@@ -265,7 +265,7 @@ test('multi-select keeps checked choices alongside inline custom text and preser
       host.querySelector<HTMLTextAreaElement>('textarea[aria-label="自定义输入"]');
     expect(host.querySelectorAll('input[type="checkbox"]')).toHaveLength(4);
     expect(host.querySelector('.questionnaire-header h3')?.textContent).toBe('选择路线');
-    expect(host.textContent).not.toContain('可多选');
+    expect(host.querySelector('.questionnaire-type')?.textContent).toBe('可多选');
     expect(host.querySelectorAll('input:checked')).toHaveLength(0);
     expect(customLabel()?.textContent).toBe('自定义输入');
     await click('input[aria-label="Third route"]');
@@ -284,7 +284,9 @@ test('multi-select keeps checked choices alongside inline custom text and preser
     await click('input[aria-label="First route"]');
     expect(editor()?.value).toBe(text);
     expect(host.querySelectorAll('input:checked')).toHaveLength(3);
+    expect(host.querySelector('.questionnaire-type')?.textContent).toBe('可多选 · 已选 3');
     await click(custom);
+    expect(host.querySelector('.questionnaire-type')?.textContent).toBe('可多选 · 已选 2');
     expect(editor()).toBeNull();
     expect(customLabel()?.textContent).toBe('自定义输入');
     expect(host.querySelectorAll('input:checked')).toHaveLength(2);
@@ -419,7 +421,7 @@ test('the explicit original null alternative answers once without completing req
       ),
     );
     const cancel = () =>
-      [...host.querySelectorAll('button')].find((button) => button.textContent === '取消回答')!;
+      [...host.querySelectorAll('button')].find((button) => button.textContent === '跳过')!;
     await act(async () => {
       cancel().click();
       cancel().click();

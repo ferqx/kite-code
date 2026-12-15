@@ -187,8 +187,8 @@ export interface ComposerProps {
   /** The send icon can return before the submission releases the compose guard. */
   sendLoading?: boolean;
   promptHidden?: boolean;
-  /** Keep the original permission control while a business interaction owns the input. */
-  permissionWhenPromptHidden?: boolean;
+  /** Tool approvals retain an existing confirmation without offering another mode change. */
+  permissionWhenPromptHidden?: boolean | 'confirmation-only';
 }
 function canConfirmFull(props: ComposerProps) {
   return (
@@ -201,7 +201,7 @@ function canConfirmFull(props: ComposerProps) {
     !props.permissionDisabled &&
     !props.permissionPending &&
     !props.fullPermissionRequest?.pending &&
-    (!props.promptHidden || props.permissionWhenPromptHidden === true)
+    (!props.promptHidden || !!props.permissionWhenPromptHidden)
   );
 }
 function samePermissionContext(original: ComposerProps, latest: ComposerProps) {
@@ -302,7 +302,7 @@ export function Composer(incoming: ComposerProps) {
     }
     if (
       current.current.scopeKey !== props.scopeKey ||
-      (props.promptHidden && !props.permissionWhenPromptHidden)
+      (props.promptHidden && props.permissionWhenPromptHidden !== true)
     )
       setPermissionMenuOpen(false);
     current.current = props;
@@ -956,9 +956,11 @@ export function Composer(incoming: ComposerProps) {
   if (props.promptHidden) {
     return props.permissionWhenPromptHidden ? (
       <ReadGate blocked={props.readOnly}>
-        <div className="composer-toolbar" data-business-permissions>
-          {permissionControl}
-        </div>
+        {props.permissionWhenPromptHidden === true && (
+          <div className="composer-toolbar" data-business-permissions>
+            {permissionControl}
+          </div>
+        )}
         {permissionError}
         {fullPermissionDialog}
       </ReadGate>

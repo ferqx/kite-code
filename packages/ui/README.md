@@ -94,7 +94,7 @@ Shell 工具行与当前工具的思维链摘要使用原命令或已核实的�
 
 图形 Shell 正在自动审核时，原命令工具行并排显示宿主提供的申请应用名称及原审批状态图标。名称来自原请求，随审核中状态退出。 [桌面显示边界](../../apps/desktop/docs/session-controls.md#原会话输入区权限与停止)
 
-[Approval](src/desktop/Approval.tsx)为普通工具和应用操作共用卡头、圆角主按钮和描边拒绝按钮。Shell 自动审核转交时，面板读取单次选项中的固定确认提示，保留命令和原权限警告。普通工具沿用目标 Tooltip，多种允许方式沿原分体菜单呈现。应用操作在卡头右侧以静态文字显示应用名与原用途，主按钮显示对应应用，卡身保留一行空白以对齐按钮。应用名与用途空间不足时省略。桌面 Shell 自动审核卡优先把持久前缀作为独立的「允许类似命令」按钮，按钮悬停说明展示具体前缀及跨会话范围。仅有会话授权时显示「本会话内允许」。选择时提交宿主给出的准确选项。权限菜单可打开授权目录，清除前说明当前会话和工作区共享规则均受影响。 [桌面审批](../../apps/desktop/docs/session-controls.md#原审批面板与授权观察)
+[Approval](src/desktop/Approval.tsx)为普通工具和应用操作共用卡头、圆角主按钮和描边拒绝按钮。独立的后续授权按钮排在单次授权之前。普通审批与主输入在 footer 内共享固定高度。审批时 Composer 的 `confirmation-only` 模式只保留已发起的权限确认，不显示权限入口。Shell 自动审核转交时，面板读取单次选项中的固定确认提示，保留命令和原权限警告。普通工具沿用目标 Tooltip，多种允许方式沿原分体菜单呈现。应用操作在卡头右侧以静态文字显示应用名与原用途，主按钮显示对应应用，卡身保留一行空白以对齐按钮。应用名与用途空间不足时省略。桌面 Shell 自动审核卡优先把持久前缀作为独立的「允许类似命令」按钮，按钮悬停说明展示具体前缀及跨会话范围。仅有会话授权时显示「本会话内允许」。选择时提交宿主给出的准确选项。权限菜单可打开授权目录，清除前说明当前会话和工作区共享规则均受影响。 [桌面审批](../../apps/desktop/docs/session-controls.md#原审批面板与授权观察)
 
 `ToolActivity` 对准确 failed Job 的失败调用且非零整数退出码显示“已执行 · 非零退出”，仍保 failed 样式、实际退出码与完整诊断，不把输出存在解释为成功；超时、取消与未知优先级不变。[聚合回归](test/isolated/desktop-tool-aggregation.test.tsx)覆盖有输出、无输出、独立错误、未知与超时边界。
 
@@ -766,7 +766,7 @@ Conversation 在调用宿主 `renderMessage` 之前统一排除 thinking、timin
 
 问卷与主输入同时显示时，底部区域保持 [Composer](src/desktop/Composer.tsx) 可用，并按会话高度预留阅读空间。单张普通问卷可收缩选项滚动区，优先为题头和底部操作留出空间。宿主可保持输入框可编辑并暂停发送，当前任务可停止时使用同一个按钮提供停止操作。只有闭合 `{text}` 字段的题目直接显示「自由回答」文本框。带选项且允许自由回答的题目在最后显示“自定义输入”，选中后以「自定义输入」作为行内文本框的占位文字，文本框占满选择控件右侧的可用宽度。空白和已输入时使用同一行高的文字光标，选项轮廓用于聚焦复选框或单选按钮。原 schema 的自定义对象允许 `choices` 时，末项为复选项，与原 ID 数组一起提交。只填自定义答案时仍提交原 `{text}`。TUI 多选题通过方向键移动焦点，空格键变更勾选，Tab 切换行内输入和选项焦点，Enter 继续或提交。桌面与 TUI 从 `request.recommendedOptions` 读取明确的推荐标记。旧 `ask_user` 问卷仅在可作答界面移除曾自动附加到首项的后缀，持久原请求保留。
 
-结构化问题的可作答卡片使用共享选择行、推荐标记、紧凑说明按钮和同一操作栏；已知 `Cancel answering` 展示为“取消回答”，原 null 值保持。可作答卡不显示 kind/state、原请求或执行身份，原文和 choice 值仍用于提交与恢复；只读卡及 JSON fallback 保留原材料。普通问卷使用独立卡片底色和输入区圆角，文本答案区域用底色区分，选择行默认透明，状态底色在卡片底色上合成。对应样式由 [Desktop CSS](src/desktop/style.css)提供，深浅主题与窄窗共用。
+结构化问题的可作答卡片使用共享选择行、推荐标记、紧凑说明按钮和同一操作栏；已知 `Cancel answering` 展示为“跳过”，原 null 值保持。可作答卡不显示 kind/state、原请求或执行身份，原文和 choice 值仍用于提交与恢复；只读卡及 JSON fallback 保留原材料。普通问卷使用独立卡片底色和输入区圆角，自由回答使用随内容增高的无边框输入区，宽度足够时待答提示位于按钮上方，输入和清空不切换布局，题型和多选计数独立于题干显示，原生单选与复选控件在选中行右侧显示对勾，选择行默认透明，状态底色在卡片底色上合成。对应样式由 [Desktop CSS](src/desktop/style.css)提供，深浅主题与窄窗共用。
 
 `InteractionCard.initialQuestionDraft/onQuestionDraftChange` 与 `ActionInputForm.initialDraft/onDraftChange` 将草稿生命周期交给实际宿主，既覆盖步骤也覆盖原 JSON fallback。`questionDraftKey` 固定 Store、source/presentation Session、Interaction ID、revision 与 inputDigest，不以连接 generation 另建草稿。组件自身不从 Promise resolve、卡片缺席或状态查询推导保存成功；Native 宿主按原准确回执清理。只读卡仍显示原完整请求与身份，缺回调没有作答入口。[DOM 验证](test/questionnaire-dom.test.tsx)核完整原值、空白拒绝、翻页零提交和重复抑制；实际 Native 窗口与页面生命周期由 [Desktop owner](../../apps/desktop/docs/planning-and-settings.md#native-普通问题与页面草稿)维护。
 

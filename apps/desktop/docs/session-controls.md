@@ -8,7 +8,7 @@
 
 普通审批与 macOS 应用操作审批共用 [Approval](../../../packages/ui/src/desktop/Approval.tsx)的卡头和圆角按钮。应用审批标题右侧依次显示点击指针图标、「请求操作」、加重的应用名与操作描述。应用名来自冻结请求，描述来自与原 Job 匹配的 Shell Tool 请求。历史布尔请求使用「图形执行」标签。卡头右侧是静态信息，中间保留与普通 Shell 命令行等高的空白。主按钮显示「允许操控 Electron」等具体动作并提交原单次选项。过长的应用名和描述随窗口宽度省略。
 
-[NativeApprovalGroup](../src/native-approval-group.tsx)将当前普通工具审批归入输入组件上方的一张独立浮卡，高度不超过默认 Composer；右上角“‹ 1/3 ›”一次只挂载一项原 `InteractionCard` 与准确 `approval ID` article，翻页不回答其他项，主 Agent 默认先展示当前 Run 的待批项。runless Shell Job 需要以实际父 Tool 和原 Store／Session／根工作身份关联。当前运行有待批证据且首屏缺少对应卡时，Controller 先发布已核实的首屏，再在同一待批快照后台查找，并保留原分页游标。手动翻页、选择变化和读取范围失效会取消原查找。用户主动选择或正在操作的原卡保持，消失后重新选择。已核实的较早轮次标明归属。主 Agent 不显示名称；子 Agent 名称按实际 Store／Session／Run 核实，未匹配时显示“子 Agent”，不将内部 UUID 当名称。[ApprovalHeader](../../../packages/ui/src/desktop/ApprovalHeader.tsx)按准确 Store／Session 的随机身份确定固定池中的图标及语义色槽，翻页、重开或新 Run 不重新随机。附件读取、独立 grant、在途／未知禁用、原答案身份与迟到隔离均沿原链；MCP 来源／凭据授权、问题及计划不进入普通审批组。
+[NativeApprovalGroup](../src/native-approval-group.tsx)将当前普通工具审批归入替代主输入框的一张独立浮卡；右上角“‹ 1/3 ›”一次只挂载一项原 `InteractionCard` 与准确 `approval ID` article，翻页不回答其他项，主 Agent 默认先展示当前 Run 的待批项。runless Shell Job 需要以实际父 Tool 和原 Store／Session／根工作身份关联。当前运行有待批证据且首屏缺少对应卡时，Controller 先发布已核实的首屏，再在同一待批快照后台查找，并保留原分页游标。手动翻页、选择变化和读取范围失效会取消原查找。用户主动选择或正在操作的原卡保持，消失后重新选择。已核实的较早轮次标明归属。主 Agent 不显示名称；子 Agent 名称按实际 Store／Session／Run 核实，未匹配时显示“子 Agent”，不将内部 UUID 当名称。[ApprovalHeader](../../../packages/ui/src/desktop/ApprovalHeader.tsx)按准确 Store／Session 的随机身份确定固定池中的图标及语义色槽，翻页、重开或新 Run 不重新随机。附件读取、独立 grant、在途／未知禁用、原答案身份与迟到隔离均沿原链；MCP 来源／凭据授权、问题及计划不进入普通审批组。
 
 普通审批点击后收起原卡并锁定该答复。只有已核对的原回执才能显示已提交；无回执时超时提供「核对原答复」，只读取原审批和现有回执，不重新提交。仅在确认请求没有提交时恢复原审批卡。 原提交和回执查询同时在途时，已经核实的接受或拒绝不会被另一侧的迟到错误改回未知。
 
@@ -32,7 +32,7 @@
 
 普通审批浮卡的标题默认是「需要批准」。仅当桌面已核对原待批卡，且同一执行的成功自动审核明确请求人工决定时，标题改为「自动审核转人工」；Windows 原生 Shell 的卡头简述联网和工作区外文件访问范围，悬停可看完整权限说明及原卡的固定确认提示。其他 Shell 沿用卡头确认提示。不展示审核模型原文，不把审核超时或独立人工要求标为自动转人工。标题不影响答复权限。自动审核转人工的 Shell 卡片在「仅此次」旁直接显示「允许类似命令」，按钮悬停说明展示实际前缀及工作区范围。没有前缀但支持会话授权时改为「本会话内允许」。没有可复用的选项时只保留单次批准和拒绝。只提交被选中的原始选项，不自行推断范围。只读子会话标题栏及普通会话权限菜单中的「管理授权」沿用当前会话的目录读取与撤销接口，展示当前会话授权和本工作区共享前缀。清除须先确认对所有页及其他会话的影响。普通面板只显示本会话最近的清除结果，其他会话结果未知时提示回原会话查询。
 
-普通 root／child 工具审批都与父 Composer、权限选择器并存，待批时可切 Auto／Full 使原未派发工具重新判断。`nativeRootInteractionBlocksComposer` 为当前会话的 MCP 特殊审批核对原 Store、Session、Execution 与活动 Run，无 Run 的交互核对原执行。共享 SessionPage 的 `interactionHidesPrompt` 缺省保持。普通工具审批和补充问题与主编辑器并存。计划待审时，专用面板占用底部输入位置。实际输入、单轮准入及模式复核继续由原 Runtime 决定。
+普通 root／child 工具审批按当前会话实际展示的待批卡隐藏父编辑器、权限选择器和停止入口。已经发起的 Full 确认仍由原请求处理。`nativeRootInteractionBlocksComposer` 为当前会话的 MCP 特殊审批核对原 Store、Session、Execution 与活动 Run，无 Run 的交互核对原执行。共享 SessionPage 的 `interactionHidesPrompt` 缺省保持。主输入框和普通工具审批在同一 footer 内共用 124px 操作区，超出高度时在区内滚动。最后一张普通审批卡关闭后恢复会话草稿。补充问题与主编辑器并存。计划待审时，专用面板占用底部输入位置。实际输入、单轮准入及模式复核继续由原 Runtime 决定。
 
 2026-11-25，Windows x64／Chrome，在 `6e9e81200` 加本次差量的隔离页面中使用实际审批组件与生产样式。960×620 和 440×420 视口分别测得 Shell 浮层高 160px 和 126px。核对附件失败后重试、悬停滚至命令末尾、移开收起、键盘聚焦与 Esc，以及翻页后原卡拒绝和批准。浮层开合保持审批按钮位置、草稿和会话阅读位置。审批与输入交互的四个 DOM 文件共 16 项通过。本次窗口证据来自隔离浏览器，未运行 macOS 完整 Electron 场景。
 

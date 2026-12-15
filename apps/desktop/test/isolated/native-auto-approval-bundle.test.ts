@@ -16,6 +16,7 @@ import { pathToFileURL } from 'node:url';
 import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
+import { visualTool } from '@kite-ai/client/visualize';
 import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
 import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
@@ -288,6 +289,7 @@ test.skipIf(process.platform !== 'darwin')(
               enabled: id === 'ask_user' || id === 'files.write',
             })),
             { id: conversationSkillToolId, enabled: false },
+            { id: visualTool, enabled: false },
             { id: mcpSourceRegistrationToolId, enabled: false },
           ],
         }),

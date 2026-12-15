@@ -160,7 +160,7 @@ async function receipt(page: import('playwright').Page, original: Message) {
   );
   assert.equal(await page.getByRole('form', { name: 'Questionnaire' }).count(), 0);
   assert.equal(await page.getByRole('button', { name: '提交回答', exact: true }).count(), 0);
-  assert.equal(await page.getByRole('button', { name: '取消回答', exact: true }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: '跳过', exact: true }).count(), 0);
   assert.deepEqual(JSON.parse(original.content).answers, facts.answers);
   assert.equal(await count(), 2);
 }

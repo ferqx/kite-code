@@ -258,6 +258,9 @@ try {
     const action = page.locator('.composer-actions button');
     assert.equal(await action.count(), 1);
     assert.equal(await action.getAttribute('aria-label'), '停止任务');
+    const choices = page.locator('.questionnaire-content');
+    await choices.locator('.questionnaire-choice').last().waitFor();
+    assert.ok(await choices.evaluate((list) => list.scrollHeight <= list.clientHeight + 1));
     return card;
   }
   const mainDraft = '  原主草稿🙂\n保留空格  ';
@@ -275,7 +278,12 @@ try {
   assert.ok(description);
   const descriptionText = page.locator(`[id="${description}"]`);
   assert.equal(await descriptionText.isVisible(), true);
-  assert.match(await descriptionText.innerText(), /Full original description\nUnicode 尾部/);
+  assert.equal(await descriptionText.innerText(), 'Full original description Unicode 尾部');
+  assert.ok(
+    await descriptionText.evaluate(
+      (el) => el.getBoundingClientRect().height <= parseFloat(getComputedStyle(el).lineHeight) + 1,
+    ),
+  );
   await page.getByRole('button', { name: '下一题', exact: true }).click();
   await questionProgress.getByText('2/3', { exact: true }).waitFor();
   await page.getByRole('button', { name: '查看下一题', exact: true }).click();
@@ -332,7 +340,7 @@ try {
     3,
   );
   assert.notEqual(second.runId, first.runId);
-  await page.getByRole('button', { name: '取消回答', exact: true }).click();
+  await page.getByRole('button', { name: '跳过', exact: true }).click();
   await page.getByRole('form', { name: 'Questionnaire' }).waitFor({ state: 'detached' });
   await completed(second.runId!);
   await page.getByRole('textbox', { name: '当前会话私有草稿' }).waitFor();

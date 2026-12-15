@@ -6,12 +6,13 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { nativeRootInteractionBlocksComposer } from '../../src/native';
 import { NativeApproval } from '../../src/native-approval';
+import { hasPendingToolApproval } from '../../src/native-approval-priority';
 import type { NativeSelection } from '../../src/native-bridge';
 import { nativePlanReviewAwaitingAnswer } from '../../src/native-input';
 import { backgroundItem } from '../background-item.fixture';
 import { prepareDesktopDom } from '../native-page-dom.fixture';
 
-test('ordinary approvals and questions retain the prompt while plan reviews and MCP decisions hide it', async () => {
+test('questions retain the prompt while tool approvals, plan reviews and MCP decisions hide it', async () => {
   const dom = new JSDOM('<div id="root"></div>', {
     url: 'http://localhost',
     pretendToBeVisual: true,
@@ -104,7 +105,10 @@ test('ordinary approvals and questions retain the prompt while plan reviews and 
               }}
             />
           }
-          interactionHidesPrompt={nativeRootInteractionBlocksComposer(current)}
+          interactionHidesPrompt={
+            nativeRootInteractionBlocksComposer(current) ||
+            hasPendingToolApproval(current.interactions)
+          }
           composer={{
             draft: 'next parent work',
             promptHidden: nativePlanReviewAwaitingAnswer(current),
@@ -121,13 +125,12 @@ test('ordinary approvals and questions retain the prompt while plan reviews and 
   try {
     expect(nativeRootInteractionBlocksComposer(selection)).toBe(false);
     await render(selection, card);
-    const editor = host.querySelector('[aria-label="parent input"]');
-    expect(editor).not.toBeNull();
+    expect(host.querySelector('[aria-label="parent input"]')).toBeNull();
     const question = { ...card, kind: 'question' as const, definitionId: 'ask_user' };
     const waiting = { ...selection, interactions: [question] };
     expect(nativeRootInteractionBlocksComposer(waiting)).toBe(false);
     await render(waiting, question);
-    expect(host.querySelector('[aria-label="parent input"]') === editor).toBe(true);
+    expect(host.querySelector('[aria-label="parent input"]')).not.toBeNull();
     const plan = { ...card, kind: 'plan_review' as const };
     const reviewing = { ...selection, interactions: [plan] };
     expect(nativeRootInteractionBlocksComposer(reviewing)).toBe(false);
@@ -155,7 +158,7 @@ test('ordinary approvals and questions retain the prompt while plan reviews and 
     const childSelection = { ...selection, interactions: [childCard] };
     expect(nativeRootInteractionBlocksComposer(childSelection)).toBe(false);
     await render(childSelection, childCard);
-    expect(host.querySelector('[aria-label="parent input"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="parent input"]')).toBeNull();
     await act(async () =>
       [...host.querySelectorAll<HTMLButtonElement>('button')]
         .find((button) => button.textContent === '仅此次')!

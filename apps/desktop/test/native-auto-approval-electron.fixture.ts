@@ -258,6 +258,29 @@ try {
       }),
     );
     await page.screenshot({ path: join(home, `auto-${id}-checking.png`) });
+    const prompt = page.getByRole('textbox', { name: '当前会话私有草稿', exact: true });
+    if (id === 'manual') {
+      await prompt.fill('保留待审批草稿');
+      await page.evaluate(() => {
+        const frames: string[] = [];
+        const sample = () => {
+          const footer = document.querySelector('.conversation-footer')!;
+          const { top, height } = footer.getBoundingClientRect();
+          const mode = footer.querySelector('.native-approval-group') ? 'approval' : 'prompt';
+          const frame = JSON.stringify({ mode, top, height });
+          if (frames.at(-1) !== frame) frames.push(frame);
+          request = requestAnimationFrame(sample);
+        };
+        let request = 0;
+        sample();
+        Object.assign(window, {
+          finishFooterSample: () => {
+            cancelAnimationFrame(request);
+            return frames.map((frame) => JSON.parse(frame));
+          },
+        });
+      });
+    }
     if (id === 'stopped') {
       await page.getByRole('button', { name: '停止任务', exact: true }).click();
       await until(
@@ -295,6 +318,15 @@ try {
         assert.equal(existsSync(externalPath), false);
         const approval = page.getByRole('region', { name: '需要人工审批', exact: true });
         await approval.getByText('自动审核转人工', { exact: true }).waitFor();
+        assert.equal(await prompt.count(), 0);
+        const footer = page.locator('.conversation-footer');
+        assert.equal(await footer.locator('.permission-trigger, .composer-toolbar').count(), 0);
+        assert.equal(await footer.getByRole('button', { name: '停止任务' }).count(), 0);
+        assert.ok(
+          await footer
+            .locator('.interaction-area')
+            .evaluate((el) => el.scrollHeight <= el.clientHeight),
+        );
         const approve = approval.getByRole('button', { name: '允许编辑', exact: true });
         const deny = approval.getByRole('button', { name: '拒绝', exact: true });
         const shape = (control: typeof approve) =>
@@ -302,7 +334,7 @@ try {
             radius: getComputedStyle(node).borderTopLeftRadius,
             height: node.getBoundingClientRect().height,
           }));
-        assert.deepEqual(await shape(approve), { radius: '9999px', height: 32 });
+        assert.deepEqual(await shape(approve), { radius: '9999px', height: 34 });
         assert.deepEqual(await shape(deny), await shape(approve));
         assert.equal(await approval.locator('.approval-application').count(), 0);
         await page.screenshot({ path: join(home, `auto-${id}-fallback.png`) });
@@ -312,6 +344,25 @@ try {
         assert.deepEqual(JSON.parse((await request.textContent())!), card.request);
         await page.keyboard.press('Escape');
         await approve.click();
+        await prompt.waitFor();
+        assert.equal(await prompt.textContent(), '保留待审批草稿');
+        const frames = await page.evaluate(async () => {
+          await new Promise(requestAnimationFrame);
+          return (
+            window as Window &
+              typeof globalThis & {
+                finishFooterSample: () => { mode: string; top: number; height: number }[];
+              }
+          ).finishFooterSample();
+        });
+        console.log(JSON.stringify({ frames }));
+        assert.deepEqual(
+          frames.map(({ mode }) => mode),
+          ['prompt', 'approval', 'prompt'],
+        );
+        assert.ok(
+          frames.every(({ top, height }) => top === frames[0]!.top && height === frames[0]!.height),
+        );
       }
       await until(
         state,

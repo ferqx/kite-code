@@ -1094,16 +1094,20 @@ export function registerSettingsTests() {
       await f.refreshFacts();
       if (decision === 'cancel') {
         expect(f.host.querySelectorAll('[aria-label="approval new-approval"]')).toHaveLength(1);
-        expect(permission().getAttribute('aria-busy')).toBe('true');
+        expect(permission()).toBeNull();
         expect(cancelled).toEqual([]);
         await act(async () => beforeUpdate.decide(false));
       }
+      expect(f.host.querySelectorAll('[aria-label="approval new-approval"]')).toHaveLength(1);
+      expect(f.host.querySelector('[aria-label="当前会话私有草稿"]')).toBeNull();
+      expect(permission()).toBeNull();
+      expect(f.host.querySelector('[aria-label="停止任务"]')).toBeNull();
+      phase = 'ready';
+      await f.refreshFacts();
       await f.until(
         () => permission()?.disabled === false && permission().dataset.readGated !== 'true',
       );
-      expect(f.host.querySelectorAll('[aria-label="approval new-approval"]')).toHaveLength(1);
-      expect(f.input('当前会话私有草稿')).toBe(originalDraft);
-      expect(promptValue(originalDraft)).toBe('retained draft');
+      expect(promptValue(f.input('当前会话私有草稿'))).toBe('retained draft');
       expect(requests).toEqual([beforeUpdate]);
       expect(cancelled).toEqual([]);
       if (decision === 'confirm') {

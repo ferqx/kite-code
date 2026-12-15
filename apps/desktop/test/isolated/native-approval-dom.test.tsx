@@ -1144,7 +1144,9 @@ test('Windows Shell prioritizes the frozen prefix over session consent and keeps
     expect(similar.title).toContain('当前工作区的所有会话');
     expect(f.host.querySelector('.approval-scope-hint')).toBeNull();
     expect(similar.getAttribute('aria-description')).toBe(similar.title);
-    expect(f.host.querySelectorAll('.approval-confirm button')).toHaveLength(2);
+    expect(
+      [...f.host.querySelectorAll('.approval-actions button')].map((button) => button.textContent),
+    ).toEqual(['拒绝', '允许类似命令', '仅此次']);
     expect(answers).toEqual([]);
     await act(async () => similar.click());
     expect(answers).toEqual([{ kind: 'approval', decision: 'approve', optionId: 'shared-prefix' }]);

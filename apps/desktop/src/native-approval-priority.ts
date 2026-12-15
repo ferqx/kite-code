@@ -9,6 +9,10 @@ export function isOrdinaryNativeApproval(interaction: Interaction): boolean {
   return kind !== 'mcp_source_approval' && kind !== 'mcp_credential_binding';
 }
 
+export function hasPendingToolApproval(cards: readonly Interaction[] | undefined): boolean {
+  return !!cards?.some((card) => card.state === 'pending' && isOrdinaryNativeApproval(card));
+}
+
 /** A runless Shell approval belongs to a Run only with its original attached parent. */
 export function nativeApprovalPriority({
   storeId,
