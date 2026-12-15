@@ -12,6 +12,7 @@ import {
   press,
   remotePlugin,
   repo,
+  searchMarketplace,
   settingsFixture,
   settingsTab,
 } from './native-plugins-settings-dom/fixture';
@@ -903,7 +904,7 @@ test('The plugin page filters and manages Profile-wide components without readin
     });
   };
   return settingsFixture(
-    async ({ render, doc, send, button }) => {
+    async ({ render, doc, send, button, back }) => {
       await render();
       await press(button('应用'));
       expect(settingsTab(doc, '应用').getAttribute('aria-selected')).toBe('true');
@@ -948,11 +949,14 @@ test('The plugin page filters and manages Profile-wide components without readin
       await search(doc, '');
       expect(button('启用 Personal Tool')).toBeDefined();
       await press(button('技能'));
-      const skill = () => button('启用 chrome-extensions（来自 modern-web-guidance）');
-      const skillToggle = () => button('启用 chrome-extensions（来自 modern-web-guidance）');
+      const skill = () => button('查看 chrome-extensions 详情，来源：modern-web-guidance');
+      expect(doc.querySelector('.kite-marketplace-grid [role=switch]')).toBeNull();
+      await press(skill());
+      const skillToggle = () => button('启用 chrome-extensions');
       expect(skillToggle().getAttribute('aria-checked')).toBe('true');
       await press(skillToggle());
       expect(skillToggle().getAttribute('aria-checked')).toBe('false');
+      await back();
       expect(doc.querySelector('.plugin-page-editor')?.childElementCount).toBe(0);
       expect(button('搜索公开技能')).toBeUndefined();
       expect(button('搜索 Skills')).toBeUndefined();
@@ -1030,6 +1034,62 @@ test('The plugin page filters and manages Profile-wide components without readin
   );
 });
 
+test('MCP excludes application entries from the list and search while preserving manual connections', async () => {
+  const drive = 'https://drivemcp.googleapis.com/mcp/v1self';
+  for (const manual of [false, true]) {
+    await settingsFixture(
+      async ({ render, button, doc, send }) => {
+        await render();
+        await press(settingsTab(doc, 'MCP'));
+        expect(button('启用 kite-google-drive')).toBeUndefined();
+        expect(doc.querySelector('.mcp-settings')?.textContent).not.toContain('kite-google-drive');
+        if (!manual) {
+          expect(doc.querySelector('.mcp-settings .provider-directory-heading')).toBeNull();
+          expect(doc.body.textContent).toContain('暂无 MCP 服务。');
+        } else {
+          expect(button('启用 My Drive')).toBeDefined();
+          expect(button('启用 kite-google-calendar')).toBeDefined();
+          await searchMarketplace(doc, 'kite-google-drive');
+          expect(doc.body.textContent).toContain('未找到匹配的 MCP 服务。');
+        }
+        expect(send.some((request) => request.method === 'settings.userMcp.submit')).toBe(false);
+      },
+      async (request) => {
+        if (request.method !== 'settings.userMcp.read') return undefined;
+        return {
+          kind: 'settings.userMcp',
+          storeId: 'store',
+          observationId: 1,
+          canWrite: true,
+          errors: [],
+          sources: [
+            { name: 'kite-google-drive', address: drive },
+            ...(manual
+              ? [
+                  { name: 'My Drive', address: drive },
+                  { name: 'kite-google-calendar', address: 'https://example.org/custom' },
+                ]
+              : []),
+          ].map((item, i) => ({
+            ...item,
+            id: 'row-' + i,
+            configured: true,
+            enabled: true,
+            transport: 'http' as const,
+            diagnostics: [],
+            authentication: {
+              policy: 'none' as const,
+              status: 'none' as const,
+              loginAllowed: false,
+            },
+            connection: { state: 'disconnected' as const, generation: null, toolCount: null },
+          })),
+        };
+      },
+      [],
+    );
+  }
+});
 test('token apps validate before registration, connect from one install, and wait for a receipt', async () => {
   const connected = Promise.withResolvers<void>();
   let saved = false;

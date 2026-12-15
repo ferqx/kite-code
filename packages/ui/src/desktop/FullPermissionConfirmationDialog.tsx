@@ -49,6 +49,7 @@ export type ApplicationConfirmationDialogProps = ConfirmationProps &
     | { kind: 'workspace-removal'; label: string }
     | { kind: 'provider-removal'; label: string; modelCount: number }
     | { kind: 'skill-uninstall'; label: string }
+    | { kind: 'project-skill-removal'; label: string; folder: string }
   );
 
 /** Fixed presentation only; the caller owns admission and all business actions. */
@@ -103,12 +104,19 @@ function confirmationCopy(props: ApplicationConfirmationDialogProps) {
         cancel: '保留项目',
         confirm: '移除项目',
       };
+    case 'project-skill-removal':
+      return {
+        title: `删除「${props.label}」？`,
+        description: `将从项目配置中移除登记，并将「${props.folder}」目录及其全部文件移到系统废纸篓。`,
+        cancel: '取消',
+        confirm: '确认删除',
+      };
     case 'skill-uninstall':
       return {
-        title: `卸载「${props.label}」？`,
+        title: `删除「${props.label}」？`,
         description: '该 Skill 及其配套文件将移到系统废纸篓。',
         cancel: '取消',
-        confirm: '确认卸载',
+        confirm: '确认删除',
       };
     case 'provider-removal':
       return {

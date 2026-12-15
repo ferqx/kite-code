@@ -1059,6 +1059,8 @@ reconciled 回执只投影原 Store／Session、Command 和公开 RecoveryReport
 
 配置技能的空路径按无效配置处理，不读取根目录的 `SKILL.md`。显式路径 `.` 仍指向配置根目录。项目技能目录将用户安装的插件技能标记为用户来源。该来源供桌面引用菜单显示，技能可用性仍按项目目录的准入条件核验。
 
+配对桌面服务按已登记工作区读取技能摘要，无需先建立会话执行授权。目录版本绑定当前项目身份、外部读取范围和授权修订。工作树切换留下的旧根身份不影响目录读取，显式撤销和外部读取范围变化仍受检查。读取目录不修改授权记录。已禁用项目技能可在配对桌面目录保留名称和说明，但不进入可执行技能集合。
+
 [Workspace 装配](src/assembly.ts)按实际绑定的注册知识源判断内置身份。本轮可用内置摘要作为 `skills.catalogue.builtin` 进入系统上下文。项目、用户和插件摘要作为带 Kite 来源标记的 `skills.catalogue.external` 用户级数据。目录包括模型使用的技能 ID、名称、描述和所需能力。来源摘要按完整目录正文计算，角色和来源身份随当次模型请求封存。
 
 [Windows 受控 Responses 回归](test/isolated/skill-compression-window.test.ts)沿实际 Runtime、SQLite 与 SDK 核对「你好」和 PDF 请求。内置目录编码为 `developer`，项目目录保留 `user`，描述中的标签字面文本保留在 JSON 数据内。问候回合零技能调用，PDF 回合先保存一次成功读取，再向后继模型提供一份正文。目录描述变化与未加载正文变化分别验证派发时的新鲜度。
@@ -1467,7 +1469,7 @@ Service 构建与开发桌面重载通过[构建入口](scripts/build-skill-cli.
 
 [桌面展示清单](../../packages/plugins/src/catalogue/apps.ts)为飞书、Linear、Notion、GitHub 提供稳定 ID 和界面文案。[发布清单](../../packages/plugins/src/releases.ts)按同一 ID 追加不可改写的连接声明。[受信解析](src/agent-marketplace-apps.ts)只从本机声明重建 HTTPS 候选。每个应用从 `0.1.0` 起步，清单必须保留这一版。版本号由三段非负整数组成，按主版本、次版本、补丁版本的数值依次比较。重复 ID、重复版本、前导零和非稳定版本均不接受。前三项使用 OAuth，GitHub 只接受凭据库提供的 Bearer。应用版本标识 Kite 的连接声明，不代表远端软件版本。清单展示和安装登记都在本机完成。用户确认安装后，即使没有项目或会话，桌面端也可以发起浏览器授权。
 
-[Google Workspace 安装入口](src/google-workspace.ts)只向已配对桌面提供私有路由。导入桌面 JSON 后，密钥进入当前 Profile 的 MCP 凭据库，配置只引用不透明凭据 ID。导入不发起授权；各服务在首次连接时按固定地址与范围写入独立用户 MCP 来源，沿原生命周期执行登录及工具清单读取。重启后可读回共用客户端；断开一项只清其本地授权，不影响其余服务或共用凭据。Gmail 使用独立 `kite-google-gmail` 来源，固定 `https://gmailmcp.googleapis.com/mcp/v1self` 和唯一 `https://www.googleapis.com/auth/gmail.readonly` 授权，不申请发送、草稿或修改权限。self-mode 本身并非只读：官方工具表仍列出部分写操作，实际能力受 OAuth 范围及原工具权限校验约束；此入口不承诺发送邮件。Gmail 的隔离测试覆盖固定端点、精确授权、失败状态和独立断开，尚未进行真实账户授权或读取邮件。[官方配置与范围](https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server) · [官方工具表](https://developers.google.com/workspace/guides/mcp-server-tools)。macOS 隔离端到端已验证一次导入、重开恢复、Drive 登录取得 12 个工具及独立断开；未调用账户数据工具。
+[Google Workspace 安装入口](src/google-workspace.ts)只向已配对桌面提供私有路由。导入桌面 JSON 后，密钥进入当前 Profile 的 MCP 凭据库，配置只引用不透明凭据 ID。导入不发起授权；各服务在首次连接时仅向当前操作提供固定地址与范围的临时用户 MCP 来源。登录并读回就绪的工具清单后，核对原配置版本，再写入独立用户 MCP 来源。首次取消或失败不新增来源，写入冲突时释放临时连接。已保存的来源在重连失败时保留。重启后可读回共用客户端；断开一项只清其本地授权，不影响其余服务或共用凭据。Gmail 使用独立 `kite-google-gmail` 来源，固定 `https://gmailmcp.googleapis.com/mcp/v1self` 和唯一 `https://www.googleapis.com/auth/gmail.readonly` 授权，不申请发送、草稿或修改权限。self-mode 本身并非只读：官方工具表仍列出部分写操作，实际能力受 OAuth 范围及原工具权限校验约束；此入口不承诺发送邮件。Gmail 的隔离测试覆盖固定端点、精确授权、失败状态和独立断开，尚未进行真实账户授权或读取邮件。[官方配置与范围](https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server) · [官方工具表](https://developers.google.com/workspace/guides/mcp-server-tools)。macOS 隔离端到端已验证一次导入、重开恢复、Drive 登录取得 12 个工具及独立断开；未调用账户数据工具。
 
 
 [内置应用账号接口](src/plugin-authorization.ts)仅供桌面配对服务使用。桌面 Main 与 Service 共享路径、请求和响应定义。仅 Service 加载[授权处理器](src/plugin-authorization-handler.ts)及其凭据和配置依赖。私有 POST 拒绝网页 Origin、查询参数、工作区、会话和外部地址。Main 固定 Store、插件、版本、安装代次和服务，写入需要当前观察。服务通过[注册记录](src/plugin-store/create-store.ts)复验内置身份、启用状态和准确端点。需令牌的应用通过该接口把密钥保存到系统凭据库，回执不含凭据或授权地址。腾讯文档是唯一原样发送 `Authorization` 的内置预设：仅在复验该应用的安装来源与固定 HTTPS 端点后启用，独立绑定凭据归属，拒绝重定向。其他应用的 Bearer 编码与外部 Registry 配置规则不变。

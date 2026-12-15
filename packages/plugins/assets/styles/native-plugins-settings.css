@@ -367,10 +367,12 @@
 .kite-client .desktop-settings .mcp-settings-embedded .provider-directory-heading {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   min-block-size: 32px;
+  margin-block-end: 0.5rem;
   gap: 8px;
   color: var(--muted-foreground);
-  font-size: var(--ui-text-size);
+  font-size: 0.9375rem;
 }
 
 .kite-client .desktop-settings .mcp-settings-embedded .provider-directory-heading h3 {

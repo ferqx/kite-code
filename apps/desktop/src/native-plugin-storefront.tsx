@@ -120,13 +120,17 @@ export function CatalogueDetail({
   footer?: ReactNode;
   viewport?: Ref<HTMLElement>;
 }) {
-  // A full manifest paragraph belongs in the reading column, not on the illustration.
   const summary = description && (
-    <p className="plugin-entry-summary" dir="auto">
+    <p
+      className="plugin-entry-summary"
+      dir="auto"
+      title={cover === 'skill' && typeof description === 'string' ? description : undefined}
+    >
       {description}
     </p>
   );
-  const separate = cover && typeof description === 'string' && description.length > 120;
+  const separate =
+    cover === 'package' && typeof description === 'string' && description.length > 120;
   return (
     <article ref={viewport} className="plugin-entry" id={id} aria-label={label}>
       <header className={cover ? 'plugin-entry-heading plugin-cover' : 'plugin-entry-heading'}>
@@ -152,7 +156,6 @@ export function CatalogueDetail({
             viewportProps={{ tabIndex: 0, 'aria-label': '技能内容' }}
             viewportClassName="skill-reading-viewport"
           >
-            {separate && summary}
             {children}
           </ScrollArea>
           {footer}

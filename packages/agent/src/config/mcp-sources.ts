@@ -776,7 +776,10 @@ function managedPlugins(options: McpSourceOptions): ManagedPluginMcpSource[] {
 }
 
 /** Pure filesystem/catalogue observation: no connection, Model or vault API exists here. */
-export function readMcpSources(options: McpSourceOptions) {
+export function readMcpSources(
+  options: McpSourceOptions,
+  pendingUserEntry?: { name: string; raw: JsonObject },
+) {
   options = {
     ...options,
     windowsPathSecurity: options.windowsPathSecurity ?? defaultWindowsPathSecurity(),
@@ -877,7 +880,13 @@ export function readMcpSources(options: McpSourceOptions) {
     const servers = document.value?.mcpServers;
     return servers === undefined ? {} : record(servers) ? servers : null;
   };
-  const userServers = names(user);
+  let userServers = names(user);
+  // Preview against the real profile identity without publishing a source or changing its file etag.
+  if (pendingUserEntry) {
+    if (!globalUser || !userServers || Object.hasOwn(userServers, pendingUserEntry.name))
+      fail('mcp_source_entry_conflict');
+    userServers = { ...userServers, [pendingUserEntry.name]: pendingUserEntry.raw };
+  }
   const projectServers = names(project);
   const entries: McpPrivateSourceEntry[] = [];
   const allNames = new Set([

@@ -49,6 +49,10 @@ export const plugin: NativeInstalledPlugin = {
 
 export async function pluginActions(doc: Document, select?: string) {
   const trigger = doc.querySelector<HTMLButtonElement>('.plugin-entry [aria-label="更多操作"]')!;
+  return selectAction(trigger, select);
+}
+export async function selectAction(trigger: HTMLButtonElement, select?: string) {
+  const doc = trigger.ownerDocument;
   const KeyboardEvent = doc.defaultView!.KeyboardEvent;
   await act(async () => {
     trigger.focus();
@@ -136,12 +140,23 @@ export async function settingsFixture(
         if (result !== undefined) return result;
       }
       switch (input.method) {
-        case 'input.references.search':
+        case 'settings.skills.projects':
           return {
             kind: input.method,
-            entries: [
-              { kind: 'skill', source: 'workspace', id: 'local', name: 'project-guide' },
-              { kind: 'skill', source: 'user', id: 'global', name: 'global-reference' },
+            projects: [
+              {
+                id: 'a',
+                name: 'kite-code',
+                revision: 'a'.repeat(64),
+                entries: [{ id: 'local', name: 'project-guide', enabled: true }],
+              },
+              { id: 'empty', name: 'empty', revision: 'a'.repeat(64), entries: [] },
+              {
+                id: 'b',
+                name: 'demo',
+                revision: 'a'.repeat(64),
+                entries: [{ id: 'local', name: 'project-guide', enabled: true }],
+              },
             ],
           };
         case 'settings.skills.open': {

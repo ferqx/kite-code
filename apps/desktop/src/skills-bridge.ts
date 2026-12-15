@@ -31,6 +31,16 @@ export type NativeSkillEnablementRequest = {
   enabled: boolean;
 };
 
+export type ProjectSkills = {
+  id: string;
+  name: string;
+  revision: string;
+  entries: { id: string; name: string; detail?: string; enabled: boolean }[];
+};
+export type NativeProjectSkills = {
+  kind: 'settings.skills.projects';
+  projects: ProjectSkills[];
+};
 export type NativeSkillsRequest =
   | {
       method: 'settings.skills.document';

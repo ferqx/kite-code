@@ -183,8 +183,8 @@
   grid-column: 1 / -1;
   overflow-wrap: anywhere;
 }
-.kite-marketplace-list .mcp-settings-embedded:not(:empty) {
-  margin-block-start: 1.5rem;
+.kite-plugin-page .mcp-settings-embedded .catalogue-section {
+  padding-block-start: 1.25rem;
 }
 
 .plugin-page-detail {

@@ -965,6 +965,25 @@ export type NativeRequest =
   | { method: 'workspaceChanges.worktrees'; generation: number; viewSelection: number }
   | NativeFileChangeRequest
   | NativeBackgroundRequest
+  | {
+      method: 'settings.skills.project.change';
+      generation: number;
+      expectedStoreId: string;
+      workspaceId: string;
+      skillId: string;
+      revision: string;
+      operation: 'enable' | 'disable' | 'remove';
+      target?: string;
+    }
+  | {
+      method: 'settings.skills.project.document';
+      generation: number;
+      expectedStoreId: string;
+      workspaceId: string;
+      skillId: string;
+      revision: string;
+    }
+  | { method: 'settings.skills.projects'; generation: number; expectedStoreId: string }
   | NativeSkillsRequest
   | NativeSkillEnablementRequest
   | NativePluginRequest
@@ -1484,6 +1503,9 @@ export type NativeResult =
   | NativeConversationResult
   | { kind: 'workspace.picked'; workspaceId: string }
   | NativeBackgroundResult
+  | { kind: 'settings.skills.project.retained' }
+  | { kind: 'settings.skills.project.document'; body: string; target: string; folderLabel: string }
+  | import('./skills-bridge').NativeProjectSkills
   | NativeSkillsPage
   | NativeSkillDocument
   | NativeSkillMarketplaceResult

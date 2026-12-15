@@ -399,3 +399,147 @@ test('closed global Skills IPC accepts read handles, never Session, Workspace, w
     ).toThrow('invalid_native_request');
   }
 });
+
+test('project skills use registered names, exclude empty and personal entries and isolate failures', async () => {
+  const caller = Object.assign(Object.create(NativeCaller.prototype), {
+    generation: 2,
+    closed: false,
+    controller: {},
+    workspaceDisplayNames: new Map([['one', 'Renamed']]),
+    directory: {
+      storeId: 'store',
+      workspaces: ['one', 'empty', 'broken'].map((id) => ({ id, name: id })),
+    },
+    client: {
+      serverInfo: { storeId: 'store' },
+      listAllSkills: async (id: string) => {
+        if (id === 'broken') throw Error();
+        return {
+          availability: 'available',
+          revision: 'a'.repeat(64),
+          entries: [
+            entries[0],
+            { ...entries[0], source: { scope: 'project' }, enabled: id === 'one' },
+          ],
+        };
+      },
+    },
+  }) as NativeCaller;
+  const request = decodeNativeRequest({
+    method: 'settings.skills.projects',
+    generation: 2,
+    expectedStoreId: 'store',
+  });
+  expect(await caller.invoke(request)).toEqual({
+    kind: 'settings.skills.projects',
+    projects: [
+      {
+        id: 'one',
+        name: 'Renamed',
+        revision: 'a'.repeat(64),
+        entries: [{ enabled: true, id: entries[0]!.id, name: 'Skill 0', detail: '原摘要 0' }],
+      },
+    ],
+  });
+});
+
+test('project removal checks the preview identity, configuration receipt and directory before trash', async () => {
+  const { mkdtempSync, realpathSync, writeFileSync, rmSync, mkdirSync, existsSync, renameSync } =
+    await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const { pathToFileURL } = await import('node:url');
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-skill-remove-')));
+  try {
+    const folder = join(root, 'guide');
+    mkdirSync(folder);
+    const file = join(folder, 'SKILL.md');
+    writeFileSync(file, 'Original');
+    let writes = 0;
+    let version: string | null = null;
+    let failTrash = true;
+    let shared = false;
+    let etag = 'before';
+    const revision = 'a'.repeat(64);
+    const caller = Object.assign(Object.create(NativeCaller.prototype), {
+      generation: 2,
+      closed: false,
+      controller: {},
+      settingsMutations: { tail: Promise.resolve() },
+      directory: { storeId: 'store', workspaces: [{ id: 'w', rootUri: pathToFileURL(root).href }] },
+      invalidatePromptReferences() {},
+      trashProjectSkill: async (path: string) => {
+        if (failTrash) throw Error('trash unavailable');
+        renameSync(path, join(root, 'trash'));
+      },
+      client: {
+        serverInfo: { storeId: 'store' },
+        getConfiguration: async () => ({
+          etag,
+          raw: {
+            skills: [
+              { id: 'guide', path: 'guide' },
+              ...(shared ? [{ id: 'another', path: 'guide/SKILL.md' }] : []),
+            ],
+          },
+        }),
+        listAllSkills: async () => ({
+          availability: 'available',
+          revision,
+          entries: [{ id: 'guide', source: { scope: 'project' }, state: 'disabled', version }],
+        }),
+        patchConfiguration: async (scope: string, input: { operations: unknown }) => {
+          expect(scope).toBe('workspace');
+          expect(input.operations).toEqual([{ kind: 'remove', path: ['skills', 0] }]);
+          writes++;
+          etag = 'after';
+          return { state: 'applied', receipt: { etag } };
+        },
+      },
+    }) as NativeCaller;
+    const base = {
+      generation: 2,
+      expectedStoreId: 'store',
+      workspaceId: 'w',
+      skillId: 'guide',
+      revision,
+    };
+    const preview = async () => {
+      const result = await caller.invoke(
+        decodeNativeRequest({ ...base, method: 'settings.skills.project.document' }),
+      );
+      if (!result || !('folderLabel' in result)) throw Error('no preview');
+      expect(result.folderLabel).toBe('guide');
+      return result.target;
+    };
+    const remove = (target: string) =>
+      caller.invoke(
+        decodeNativeRequest({
+          ...base,
+          method: 'settings.skills.project.change',
+          operation: 'remove',
+          target,
+        }),
+      );
+    await expect(preview()).rejects.toMatchObject({ code: 'skill_catalogue_changed' });
+    version = new Bun.CryptoHasher('sha256').update('Original').digest('hex');
+    const stale = await preview();
+    writeFileSync(file, 'Updated');
+    await expect(remove(stale)).rejects.toMatchObject({ code: 'skill_catalogue_changed' });
+    version = new Bun.CryptoHasher('sha256').update('Updated').digest('hex');
+    shared = true;
+    await expect(remove(await preview())).rejects.toMatchObject({
+      code: 'skill_marketplace_unsafe_directory',
+    });
+    expect(writes).toBe(0);
+    shared = false;
+    expect(await remove(await preview())).toEqual({ kind: 'settings.skills.project.retained' });
+    expect(existsSync(file)).toBe(true);
+    failTrash = false;
+    expect(await remove(await preview())).toBeNull();
+    expect(existsSync(file)).toBe(false);
+    expect(existsSync(join(root, 'trash', 'SKILL.md'))).toBe(true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

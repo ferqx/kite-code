@@ -15,11 +15,90 @@ import {
   press,
   remotePlugin,
   repo,
+  selectAction,
   settingsFixture,
   settingsTab,
 } from './fixture';
 
 export function registerRegistryTests() {
+  test('project skill actions stay in details, preserve matching names and confirm folder removal', async () => {
+    let enabled = true;
+    let removed = false;
+    const changes: string[] = [];
+    await settingsFixture(
+      async ({ render, button, doc, back }) => {
+        await render();
+        await press(button('技能'));
+        const card = () => button('查看 guide 详情，来源：Alpha 项目');
+        expect(doc.querySelectorAll('.skill-section')).toHaveLength(5);
+        expect(card().querySelector('.kite-skill-icon')).not.toBeNull();
+        expect(card().querySelector('.kite-marketplace-description')?.textContent).toBe('Guide');
+        expect(doc.querySelector('.kite-marketplace-grid [role=switch]')).toBeNull();
+        await press(card());
+        expect(doc.querySelector('.skill-document')?.textContent).toContain('Body');
+        await press(button('启用 guide'));
+        expect(button('启用 guide').getAttribute('aria-checked')).toBe('false');
+        await back();
+        expect(card().textContent).toContain('已禁用');
+        expect(button('查看 guide 详情，来源：Beta 项目').textContent).not.toContain('已禁用');
+        await press(card());
+        await press(button('启用 guide'));
+        expect(button('删除')).toBeUndefined();
+        await selectAction(button('更多技能操作'), '删除');
+        expect(doc.querySelector('[role=alertdialog]')?.textContent).toContain('skills/guide');
+        expect(changes).toEqual(['disable', 'enable']);
+        await press(button('取消'));
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+        expect(doc.activeElement).toBe(button('更多技能操作'));
+        expect(changes).toEqual(['disable', 'enable']);
+        expect(button('删除')).toBeUndefined();
+        await selectAction(button('更多技能操作'), '删除');
+        await press(button('确认删除'));
+        expect(changes).toEqual(['disable', 'enable', 'remove']);
+        expect(card()).toBeUndefined();
+        expect(button('查看 guide 详情，来源：Beta 项目')).toBeDefined();
+        expect(doc.querySelectorAll('.skill-section')).toHaveLength(4);
+      },
+      async (input) => {
+        if (input.method === 'settings.skills.projects')
+          return {
+            kind: input.method,
+            projects: ['Alpha', 'Beta']
+              .filter((id) => id !== 'Alpha' || !removed)
+              .map((id) => ({
+                id,
+                name: id,
+                revision: 'a'.repeat(64),
+                entries: [
+                  {
+                    id: 'guide',
+                    name: 'guide',
+                    detail: 'Guide',
+                    enabled: id === 'Beta' || enabled,
+                  },
+                ],
+              })),
+          };
+        if (input.method === 'settings.skills.project.document')
+          return {
+            kind: input.method,
+            body: 'Body',
+            folderLabel: 'skills/guide',
+            target: 'd'.repeat(64),
+          };
+        if (input.method === 'settings.skills.project.change') {
+          expect(input.workspaceId).toBe('Alpha');
+          changes.push(input.operation);
+          enabled = input.operation === 'enable';
+          removed = input.operation === 'remove';
+          if (removed) expect(input.target).toBe('d'.repeat(64));
+          return null;
+        }
+        return undefined;
+      },
+    );
+  });
+
   test('The plugin page confirms a GitHub install and presents its Profile-wide components', () =>
     settingsFixture(async ({ render, back, backLink, send, button, type, doc }) => {
       await render('workspace-a');
@@ -109,10 +188,10 @@ export function registerRegistryTests() {
       expect(skill()).toBeDefined();
       expect(
         Array.from(doc.querySelectorAll('.skill-section h3'), (node) => node.textContent),
-      ).toEqual(['项目', '内置', '个人', '推荐']);
+      ).toEqual(['kite-code 项目', 'demo 项目', '内置', '个人', '推荐']);
       const grid = doc.querySelector('.kite-marketplace-grid');
       expect(grid?.textContent).toContain('project-guide');
-      expect(grid?.textContent).not.toContain('global-reference');
+      expect(grid?.textContent?.match(/project-guide/g)).toHaveLength(2);
       const skillCard = skill();
       await press(skillCard);
       expect(doc.querySelector('[role="dialog"]')).toBeNull();

@@ -102,6 +102,10 @@ Preview 初次呈现须有当前身份的几何准入与有效原生帧；恢复
 
 ## Native 插件设置
 
+主视图技能页通过 `settings.skills.projects` 只读获取项目分组。主进程从当前 Store 已登记的项目中排除无项目环境和不可用根目录，沿 Service 的工作区技能目录读取可用和已禁用的项目技能摘要。按工作区 ID 分组，标题沿用侧栏显示名。仅展示有技能的项目，未取得技能的项目不占位，也不显示重试提示。
+
+项目、内置、个人和插件技能复用同一张技能卡片，只在详情提供操作。[项目技能详情与变更](../electron/caller/project-skill.ts)由 Main 按当前 Store、工作区、技能 ID 和目录修订核实。正文来自项目内已登记的普通技能目录。开关和删除经 Client 的工作区配置接口按原 etag 更新对应数组项。从详情的更多菜单选择删除后，确认弹窗列出相对目录。确认后先移除登记，再次核实配置回执、目录身份和正文后交给系统废纸篓。拒绝共享目录、越界路径和链接目标。若登记已移除但目录未移走，刷新列表并提示部分完成。
+
 会话的 `@` 候选和技能详情把 `skill-creator` 与 `skill-installer` 标为内置技能。明确要求安装时，Service 自动核对原请求，把核实过的独立技能发布到用户级目录。桌面显示该次安装结果，无需确认卡。只问推荐时，会话返回建议。本地目录从主侧栏「插件 → 技能」导入。 [技能候选回归](../test/native-caller.test.ts) · [会话安装](../../service/README.md#桌面技能安装与历史注册)
 
 2026-12-11 在 macOS arm64 的隔离 Electron 开发窗口用受控模型走普通输入框。安装授权检查等待期间没有卡片且保留输入草稿。安装完成后结果仅出现一次，新技能进入 `@` 候选。只请求推荐的会话未写入技能。关闭服务再重开窗口，原安装结果可读且没有重复派发。服务回归另覆盖三种权限模式、来源校验和任务审核未通过的情况。 [会话安装回归](../../service/test/isolated/assembly-http.test.ts)
@@ -152,6 +156,8 @@ Windows 开发制品用一个实际阻止删除的文件句柄复验了该流程
 
 本机验收可将 Kite 测试项目的桌面客户端 JSON 保存到当前 dev 数据根的 `development-google-desktop-oauth.json`（默认 `~/.kite-code`；macOS/Linux 文件权限 `0600`），再运行 `npm run desktop:dev`。开发 Main 按数据根读取，不打包凭据；正式运行不会加载本地文件。本机开发不使用打包变量。已有个人客户端的开发资料不要覆盖，换用独立资料。Kite 自有测试客户端已在 macOS 隔离资料中逐项通过真实 OAuth 与 MCP 握手，以及 Drive（12）、Gmail（25）、Calendar（8）、Docs（2）、Sheets（9）的工具列表读取；未调用数据工具，其他连接未联动。在独立资料且保留系统 HOME 的 Mac 本地 Electron 客户端，五项均从界面独立完成 OAuth 并显示已连接。会话使用真实模型调 Drive `search_files` 精确命中空测试文件夹，禁止返回片段；Docs `get_document` 和 Sheets `get_values` 分别读回测试文档正文和 A1；Gmail `list_drafts` / `get_draft` 只查询并读回唯一测试草稿，未发送邮件。`search_threads` 返回空不能判定草稿不存在。Calendar 使用桌面已保存的同一只读授权，在 Mac 本地回放 `list_calendars`，核对空测试日历出现，不向模型转发原始日历列表，也不读取日程。Gmail 首次连接在系统代理建立隧道阶段失败，复用原授权重连成功；Calendar 首次 OAuth 失败，重新授权成功，首次失败的具体原因未证实。这些结果不是正式制品或生产 OAuth 验收。
 
+
+MCP 列表和搜索只展示手动连接和自定义插件的 MCP。应用插件按目录身份排除，Google Workspace 连接按[共享定义](../../../packages/plugins/src/google-workspace.ts)中的保留名称与 HTTP 地址共同识别。仅同名或仅同地址的手动项仍可管理。
 
 设置列表行只提供启停开关。手动 MCP 沿用户配置入口写入。包内开关绑定准确安装的插件、版本、组件类型和名称，经配对 Service 发布后读回注册。插件停用时仍可查看组件行和停用原因，重新启用后按原组件偏好显示。个人及内置技能使用用户目录的原 revision 通过私有 Native 请求写入，在读回前保留当前开关值。切回技能页已有完整目录时可在后台读取期间操作。新写入触发同一代次和 Store 的完整读回，失效 revision 由 Service 拒绝。[IPC 回归](../test/native-skills-reads.test.ts) · [设置 DOM 回归](../test/isolated/native-plugins-settings-dom.test.tsx)
 

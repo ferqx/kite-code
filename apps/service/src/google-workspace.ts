@@ -8,6 +8,7 @@ import {
   readMcpSources,
   updateConfigurationFile,
 } from '@kite-ai/agent/config';
+import { googleWorkspaceMcpName, googleWorkspaceMcpUrl } from '@kite-ai/plugins/google-workspace';
 import { z } from 'zod';
 import type {
   GoogleWorkspacePort,
@@ -59,10 +60,9 @@ export function createGoogleWorkspace(
     },
     variables: options.variables?.() ?? {},
   });
-  const name = (service: GoogleWorkspaceService) => `kite-google-${service}`;
   const entry = (service: GoogleWorkspaceService, saved: z.infer<typeof savedCredential>) => ({
     type: 'http' as const,
-    url: `https://${googleWorkspaceTargets[service].host}.googleapis.com/mcp/v1self`,
+    url: googleWorkspaceMcpUrl(service),
     auth: {
       type: 'oauth',
       clientId: saved.clientId,
@@ -87,7 +87,9 @@ export function createGoogleWorkspace(
     const observed = readMcpSources(source(storeId));
     if (Object.values(observed.registry.errors).some(Boolean))
       fail('google_workspace_configuration_unavailable');
-    const matches = observed.entries.filter((row) => row.server.name === name(service));
+    const matches = observed.entries.filter(
+      (row) => row.server.name === googleWorkspaceMcpName(service),
+    );
     if (matches.length > 1) fail('google_workspace_entry_conflict');
     const selected = matches[0];
     if (selected) {
@@ -112,7 +114,7 @@ export function createGoogleWorkspace(
         } catch {
           conflict = true;
         }
-        const row = view.sources.find((value) => value.name === name(service));
+        const row = view.sources.find((value) => value.name === googleWorkspaceMcpName(service));
         if (!saved && row) conflict = true;
         const connection = !conflict && saved ? row?.connection : undefined;
         const failure = conflict ? 'google_workspace_entry_conflict' : failures.get(service);
@@ -204,58 +206,72 @@ export function createGoogleWorkspace(
         if (!saved) fail('google_workspace_not_configured');
         await vault.resolve(saved!.secretRef);
         const found = owned(input.expectedStoreId, service, saved!);
-        let selected = found.selected;
+        const selected = found.selected;
         failures.delete(service);
         if (input.action === 'connect') {
           pending.add(service);
-          if (!selected) {
-            await verify(input.expectedStoreId, signal);
-            const document = readConfigurationFile({
-              path: found.observed.user.path,
-              windowsPathPolicy: 'private',
-            });
-            updateConfigurationFile({
-              path: document.path,
-              windowsPathPolicy: 'private',
-              ifMatch: document.etag,
-              operations: [
-                { kind: 'set', path: ['mcpServers', name(service)], value: entry(service, saved!) },
-              ],
-              validatePublication: () => {
-                signal.throwIfAborted();
-                if (
-                  mcpCanonical(readMcpSources(source(input.expectedStoreId)).readSet) !==
-                  mcpCanonical(found.observed.readSet)
-                )
-                  fail('google_workspace_entry_conflict');
-              },
-            });
-            selected = owned(input.expectedStoreId, service, saved!).selected;
-          }
-          if (!selected) return fail('google_workspace_entry_conflict');
-          const before = await userMcp.read({
+          const identity = {
             expectedStoreId: input.expectedStoreId,
             subjectId: options.subjectId!,
-          });
-          const row = before.sources.find((value) => value.id === selected!.server.id);
-          if (row && !row.enabled)
-            await mutate(
-              input.expectedStoreId,
-              { kind: 'enabled', serverId: selected.server.id, enabled: true },
-              signal,
-            );
-          if (row?.connection.state !== 'ready') {
-            if (row?.authentication.status !== 'present')
+          };
+          const connect = async (serverId: string) => {
+            const before = await userMcp.read(identity);
+            const row = before.sources.find((value) => value.id === serverId);
+            if (selected && row && !row.enabled)
               await mutate(
                 input.expectedStoreId,
-                { kind: 'login', serverId: selected.server.id },
+                { kind: 'enabled', serverId, enabled: true },
                 signal,
               );
-            await mutate(
-              input.expectedStoreId,
-              { kind: 'connect', serverId: selected.server.id },
-              signal,
-            );
+            if (row?.connection.state !== 'ready') {
+              if (row?.authentication.status !== 'present')
+                await mutate(input.expectedStoreId, { kind: 'login', serverId }, signal);
+              await mutate(input.expectedStoreId, { kind: 'connect', serverId }, signal);
+            }
+          };
+          if (selected) await connect(selected.server.id);
+          else {
+            if (!userMcp.withPendingSource)
+              return fail('google_workspace_configuration_unavailable');
+            const draft = { name: googleWorkspaceMcpName(service), raw: entry(service, saved!) };
+            await userMcp.withPendingSource(identity, draft, async (serverId) => {
+              await connect(serverId);
+              const view = await userMcp.read(identity);
+              const ready = view.sources.find((row) => row.id === serverId);
+              if (ready?.connection.state !== 'ready' || ready.connection.toolCount === null)
+                fail('google_workspace_operation_failed');
+              if (!ready?.enabled)
+                await mutate(
+                  input.expectedStoreId,
+                  { kind: 'enabled', serverId, enabled: true },
+                  signal,
+                );
+              await verify(input.expectedStoreId, signal);
+              const document = readConfigurationFile({
+                path: found.observed.user.path,
+                windowsPathPolicy: 'private',
+              });
+              updateConfigurationFile({
+                path: document.path,
+                windowsPathPolicy: 'private',
+                ifMatch: document.etag,
+                operations: [
+                  {
+                    kind: 'set',
+                    path: ['mcpServers', googleWorkspaceMcpName(service)],
+                    value: draft.raw,
+                  },
+                ],
+                validatePublication: () => {
+                  signal.throwIfAborted();
+                  if (
+                    mcpCanonical(readMcpSources(source(input.expectedStoreId)).readSet) !==
+                    mcpCanonical(found.observed.readSet)
+                  )
+                    fail('google_workspace_entry_conflict');
+                },
+              });
+            });
           }
         } else if (selected) {
           const view = await userMcp.read({

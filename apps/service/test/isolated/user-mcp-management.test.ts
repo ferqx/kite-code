@@ -498,6 +498,48 @@ test.each([
   }
 });
 
+test('a pending application source is private until publication and failed publication releases the transport', async () => {
+  const f = await fixture();
+  try {
+    const original = readFileSync(f.path, 'utf8');
+    const raw = JSON.parse(original).mcpServers.global;
+    const draft = { name: 'pending-app', raw };
+    const manager = f.manager();
+    const run = async (publish: boolean) => {
+      const entered = Promise.withResolvers<void>(),
+        resume = Promise.withResolvers<void>();
+      const work = manager.withPendingSource!(f.identity, draft, async (serverId) => {
+        const result = await f.mutate(publish ? 'second' : 'first', { kind: 'connect', serverId });
+        expect(result.state).toBe('applied');
+        expect(
+          (await manager.read(f.identity)).sources.find((row) => row.id === serverId)?.connection
+            .toolCount,
+        ).toBe(35);
+        entered.resolve();
+        await resume.promise;
+        if (!publish) throw Error('publication conflict');
+        writeFileSync(f.path, JSON.stringify({ mcpServers: { global: raw, [draft.name]: raw } }));
+      });
+      await Promise.race([entered.promise, work]);
+      try {
+        expect(readFileSync(f.path, 'utf8')).toBe(original);
+        expect((await manager.read(f.identity)).sources.map((row) => row.name)).toEqual(['global']);
+      } finally {
+        resume.resolve();
+      }
+      await work;
+    };
+    expect(await run(false).catch((error) => error.message)).toBe('publication conflict');
+    expect((await manager.read(f.identity)).sources).toHaveLength(1);
+    await run(true);
+    const published = (await manager.read(f.identity)).sources.find(
+      (row) => row.name === draft.name,
+    )!;
+    expect(published.connection).toMatchObject({ state: 'ready', toolCount: 35 });
+  } finally {
+    await f.close();
+  }
+});
 test('user owner initializes and reads full live metadata without any Session, Workspace or tools/call authority', async () => {
   const f = await fixture();
   try {

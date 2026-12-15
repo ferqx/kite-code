@@ -373,7 +373,6 @@ export function NativePluginDirectory({
             panelHost={panelHost}
             editorControl={editorControl}
             workspaceId={workspaceId}
-            sessionId={pluginMcpSessionId}
             addFrom={addFrom?.choice === 'skills' ? addFrom : undefined}
             query={query}
             listFocus={searchField}

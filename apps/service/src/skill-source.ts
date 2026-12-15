@@ -70,6 +70,7 @@ export function createConfiguredSkillSource(
     skills?: readonly JsonObject[];
     installedUserSkills?: readonly InstalledUserSkill[];
     disabledSkills?: ReadonlySet<string>;
+    includeDisabledProjectMetadata?: boolean;
     toolIds: readonly string[];
     allowedCapabilities?: readonly string[];
     /** One trusted owner, independent of the replaceable catalogue metadata. */
@@ -286,7 +287,11 @@ export function createConfiguredSkillSource(
             locations
               .slice(offset, offset + 4)
               .map(async ({ skill, state, path, roots, installed }) => {
-                if (skill.enabled === false) return;
+                if (
+                  skill.enabled === false &&
+                  !(options.includeDisabledProjectMetadata && state.source?.scope === 'project')
+                )
+                  return;
                 try {
                   if (!path) throw new AgentError('invalid_skill_configuration');
                   if (!roots.some((trusted) => inside(trusted, path)))
@@ -358,6 +363,7 @@ export function createConfiguredSkillSource(
                   if (error instanceof KnowledgeReadCleanupError) throw error;
                   if (error instanceof AgentError && error.code === 'skill_path_denied')
                     state.source = null;
+                  if (!state.enabled) return;
                   state.reason =
                     error instanceof AgentError || error instanceof SkillError
                       ? error.code

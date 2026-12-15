@@ -276,6 +276,7 @@ export class NativeCaller {
   readonly processes: NativeProcessOwner;
   readonly fileApplications: DesktopFileApplications;
   readonly nextGeneration: () => number;
+  readonly trashProjectSkill?: (path: string) => Promise<void>;
   readonly setUserSkillEnabled?: (input: {
     expectedStoreId: string;
     revision: string;
@@ -304,7 +305,9 @@ export class NativeCaller {
     sharedWorktreesFrom?: NativeCaller,
     worktreesChanged?: () => void,
     projectlessRoot?: string,
+    trashProjectSkill?: NativeCaller['trashProjectSkill'],
   ) {
+    this.trashProjectSkill = trashProjectSkill;
     this.projectlessRoot = projectlessRoot;
     this.setUserSkillEnabled = setUserSkillEnabled;
     this.settingsMutations = sharedWorktreesFrom?.settingsMutations ?? { tail: Promise.resolve() };

@@ -126,8 +126,13 @@
   table-layout: fixed;
   width: 100%;
 }
-.skill-reading .plugin-entry-summary {
-  margin: 0 0 1.25rem;
+.plugin-entry:has(> .skill-reading) .plugin-cover .plugin-entry-summary {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  margin-block-start: 0.5rem;
 }
 .skill-actions {
   display: flex;
@@ -169,4 +174,15 @@
   margin: 0;
   font-size: 0.9375rem;
   color: var(--foreground);
+}
+
+.skills-settings .kite-marketplace-card-title {
+  flex-wrap: nowrap;
+}
+.skills-settings .kite-marketplace-card-meta {
+  flex-shrink: 0;
+  max-inline-size: 48%;
+}
+.skills-settings .kite-marketplace-description {
+  block-size: 2lh;
 }

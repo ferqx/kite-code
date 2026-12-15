@@ -11,9 +11,13 @@ export const googleWorkspaceServices = ['drive', 'calendar', 'docs', 'sheets', '
 
 export type GoogleWorkspaceService = (typeof googleWorkspaceServices)[number];
 
+export const googleWorkspaceMcpName = (service: GoogleWorkspaceService) => `kite-google-${service}`;
+export const googleWorkspaceMcpUrl = (service: GoogleWorkspaceService) =>
+  `https://${googleWorkspaceTargets[service].host}.googleapis.com/mcp/v1self`;
+
 export const googleWorkspaceReadOnlyScopes: ReadonlyMap<string, string> = new Map(
-  Object.values(googleWorkspaceTargets).map(({ host, scope }) => [
-    `https://${host}.googleapis.com/mcp/v1self`,
-    `https://www.googleapis.com/auth/${scope}`,
+  googleWorkspaceServices.map((service) => [
+    googleWorkspaceMcpUrl(service),
+    `https://www.googleapis.com/auth/${googleWorkspaceTargets[service].scope}`,
   ]),
 );
