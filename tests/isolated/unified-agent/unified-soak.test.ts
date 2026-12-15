@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { McpStdioProcessEvidence } from '@kite-ai/agent/mcp';
 import {
+  DESKTOP_CI_SOAK_WALL_MS,
   parseUnifiedSoakArgs,
   prepareUnifiedSoakReportPath,
   readSoakCaseProgress,
@@ -371,7 +372,7 @@ test.skipIf(process.platform === 'win32')(
       rmSync(root, { recursive: true, force: true });
     }
   },
-  180_000,
+  requiredDesktopScope ? DESKTOP_CI_SOAK_WALL_MS + 30_000 : 180_000,
 );
 
 test('report fields are closed; unrelated payload is not accepted as versioned evidence', () => {

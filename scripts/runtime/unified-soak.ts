@@ -47,6 +47,10 @@ import {
   verifyUnifiedSoakReport,
 } from './unified-soak-report';
 
+// Two desktop CI reconnect rounds can take over 70s on their own. Leave time
+// for the rest of the matrix and cleanup without changing per-operation limits.
+export const DESKTOP_CI_SOAK_WALL_MS = 225_000;
+
 export function parseUnifiedSoakArgs(args: readonly string[]) {
   const values = new Map<string, string>();
   for (const arg of args) {
@@ -432,7 +436,11 @@ export async function runUnifiedSoak(args: readonly string[]): Promise<UnifiedSo
       dirty: status.status !== 0 || !!status.stdout.trim(),
     };
   };
-  const maximumMs = formalWorkload ? GLOBAL_DEADLINE_MS : 180_000;
+  const maximumMs = formalWorkload
+    ? GLOBAL_DEADLINE_MS
+    : desktop
+      ? DESKTOP_CI_SOAK_WALL_MS
+      : 180_000;
   try {
     const candidate = options.candidate
       ? verifyTerminalBundle(resolve(options.candidate))
