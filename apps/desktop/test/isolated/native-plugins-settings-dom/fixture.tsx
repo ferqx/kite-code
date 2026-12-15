@@ -136,6 +136,14 @@ export async function settingsFixture(
         if (result !== undefined) return result;
       }
       switch (input.method) {
+        case 'input.references.search':
+          return {
+            kind: input.method,
+            entries: [
+              { kind: 'skill', source: 'workspace', id: 'local', name: 'project-guide' },
+              { kind: 'skill', source: 'user', id: 'global', name: 'global-reference' },
+            ],
+          };
         case 'settings.skills.open': {
           const storeId = activeStore;
           return {

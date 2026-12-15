@@ -147,6 +147,7 @@ export function NativeSkillsSettings({
   settingsOpen = false,
   addFrom,
   workspaceId,
+  sessionId = 'new-conversation',
   marketplaces,
   marketplaceUnavailable = false,
   rememberedList,
@@ -167,6 +168,7 @@ export function NativeSkillsSettings({
   settingsOpen?: boolean;
   addFrom?: { readonly trigger: HTMLElement };
   workspaceId?: string;
+  sessionId?: string;
   marketplaces?: readonly NativeInstalledPlugin[];
   marketplaceUnavailable?: boolean;
   rememberedList?: RefObject<NativeSkillsListSnapshot | undefined>;
@@ -275,6 +277,62 @@ export function NativeSkillsSettings({
     !!marketEntry?.plugin.enabled &&
     !marketEntry.plugin.disabledComponents?.skill?.includes(marketEntry.item.name);
   const marketDetailId = marketEntry?.id;
+  const catalogue = surface === 'catalogue';
+  const [retryProject, setRetryProject] = useState(0);
+  const project = useMemo(
+    () =>
+      catalogue && canRead && workspaceId && storeId
+        ? { bridge, workspaceId, storeId, generation, sessionId, retryProject }
+        : undefined,
+    [bridge, catalogue, canRead, workspaceId, storeId, generation, sessionId, retryProject],
+  );
+  const [projectList, setProjectList] = useState<{
+    owner: NonNullable<typeof project>;
+    entries?: { id: string; name: string; detail?: string }[];
+  }>();
+  useEffect(() => {
+    if (!project) return;
+    let live = true;
+    const { bridge, storeId, sessionId, generation, workspaceId } = project;
+    void bridge
+      .request({
+        method: 'input.references.search',
+        expectedStoreId: storeId,
+        sessionId,
+        generation,
+        workspaceId,
+        query: '',
+      })
+      .then((result) => {
+        if (!live) return;
+        if (
+          !result ||
+          !('kind' in result) ||
+          result.kind !== 'input.references.search' ||
+          !('entries' in result)
+        )
+          throw Error();
+        setProjectList({
+          owner: project,
+          entries: result.entries.flatMap((item) =>
+            item.kind === 'skill' && item.source === 'workspace'
+              ? [{ id: item.id, name: item.name, detail: item.detail }]
+              : [],
+          ),
+        });
+      })
+      .catch(() => {
+        if (live) setProjectList({ owner: project });
+      });
+    return () => {
+      live = false;
+    };
+  }, [project]);
+  const currentProject = projectList?.owner === project ? projectList : undefined;
+  const projects =
+    currentProject?.entries?.filter((item) =>
+      [item.name, item.detail, item.id].some((value) => value?.toLowerCase().includes(query)),
+    ) ?? [];
   const entryCount = (userEntries?.length ?? 0) + marketEntries.length;
   const matchingSkills = userEntries?.filter((item) =>
     [item.name, item.id, descriptionLabel(item)].some((value) =>
@@ -286,7 +344,7 @@ export function NativeSkillsSettings({
       value?.toLowerCase().includes(query),
     ),
   );
-  const hasMatches = !!matchingSkills?.length || matchingProvided.length > 0;
+  const hasMatches = projects.length > 0 || !!matchingSkills?.length || matchingProvided.length > 0;
   const showEmpty = !!userEntries && !hasMatches && knownMarketplaces !== undefined;
   const active = useRef({ bridge, scope: canRead ? scope : undefined, panel: selectedPanel });
   active.current = { bridge, scope: canRead ? scope : undefined, panel: selectedPanel };
@@ -632,6 +690,61 @@ export function NativeSkillsSettings({
     };
   }, [detailId, marketDetailId, panelHost, editorControl, listFocus]);
 
+  const builtins = catalogue ? (matchingSkills?.filter(isNativeBuiltinSkill) ?? []) : [];
+  const personal =
+    matchingSkills?.filter((item) => !catalogue || !isNativeBuiltinSkill(item)) ?? [];
+  const heading = (name: string, note?: React.ReactNode) => (
+    <li className="skill-section">
+      <h3>{name}</h3>
+      {note}
+    </li>
+  );
+  const renderSkills = (items: SkillEntry[]) =>
+    items.map((item) => {
+      const name = item.name || item.id;
+      const open = (element: HTMLElement) => openSkill(element, item.id);
+      return surface === 'catalogue' ? (
+        <CatalogueCard
+          key={item.id}
+          id={item.id}
+          skill
+          name={name}
+          description={descriptionLabel(item)}
+          meta={[isNativeBuiltinSkill(item) ? '内置技能' : '个人技能', skillStatusLabel(item)]
+            .filter(Boolean)
+            .join(' · ')}
+          open={open}
+          disabled={!panelHost}
+          action={
+            <Switch
+              aria-label={`启用 ${name}`}
+              checked={item.enabled}
+              disabled={settingsOpen || skillSwitchLocked}
+              onCheckedChange={(enabled) => void changeSkill(item, enabled)}
+            />
+          }
+        />
+      ) : (
+        <NativeSettingsListRow
+          key={item.id}
+          label={`查看 ${name} 详情`}
+          title={name}
+          description={descriptionLabel(item)}
+          metadata={isNativeBuiltinSkill(item) ? '内置技能' : '个人技能'}
+          mark={skillMark}
+          selected={false}
+          status={<SkillStatus entry={item} />}
+          actions={
+            <Switch
+              aria-label={`启用 ${name}`}
+              checked={item.enabled}
+              disabled={skillSwitchLocked}
+              onCheckedChange={(enabled) => void changeSkill(item, enabled)}
+            />
+          }
+        />
+      );
+    });
   return (
     <section
       className="catalogue-settings skills-settings"
@@ -677,54 +790,43 @@ export function NativeSkillsSettings({
               }
               aria-label="Skills 条目"
             >
-              {matchingSkills?.map((item) => {
-                const name = item.name || item.id;
-                const open = (element: HTMLElement) => openSkill(element, item.id);
-                return surface === 'catalogue' ? (
-                  <CatalogueCard
-                    key={item.id}
-                    id={item.id}
-                    skill
-                    name={name}
-                    description={descriptionLabel(item)}
-                    meta={[
-                      isNativeBuiltinSkill(item) ? '内置技能' : '个人技能',
-                      skillStatusLabel(item),
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                    open={open}
-                    disabled={!panelHost}
-                    action={
-                      <Switch
-                        aria-label={`启用 ${name}`}
-                        checked={item.enabled}
-                        disabled={settingsOpen || skillSwitchLocked}
-                        onCheckedChange={(enabled) => void changeSkill(item, enabled)}
-                      />
-                    }
-                  />
-                ) : (
-                  <NativeSettingsListRow
-                    key={item.id}
-                    label={`查看 ${name} 详情`}
-                    title={name}
-                    description={descriptionLabel(item)}
-                    metadata={isNativeBuiltinSkill(item) ? '内置技能' : '个人技能'}
-                    mark={skillMark}
-                    selected={false}
-                    status={<SkillStatus entry={item} />}
-                    actions={
-                      <Switch
-                        aria-label={`启用 ${name}`}
-                        checked={item.enabled}
-                        disabled={skillSwitchLocked}
-                        onCheckedChange={(enabled) => void changeSkill(item, enabled)}
-                      />
-                    }
-                  />
-                );
-              })}
+              {catalogue &&
+                (!query || projects.length > 0) &&
+                heading(
+                  '项目',
+                  !project ? (
+                    '未选择项目'
+                  ) : !currentProject ? (
+                    '读取中…'
+                  ) : !currentProject.entries ? (
+                    <button type="button" onClick={() => setRetryProject((n) => n + 1)}>
+                      读取失败，重试
+                    </button>
+                  ) : !projects.length ? (
+                    '暂无可用项目技能'
+                  ) : null,
+                )}
+              {projects.map((item) => (
+                <li className="kite-marketplace-card" key={item.id}>
+                  <div>
+                    <strong>{item.name}</strong>
+                    <p>{item.detail}</p>
+                  </div>
+                </li>
+              ))}
+              {catalogue &&
+                (!query || builtins.length > 0) &&
+                heading('内置', !builtins.length && userEntries ? '暂无内置技能' : null)}
+              {renderSkills(builtins)}
+              {catalogue &&
+                (!query || personal.length + matchingProvided.length > 0) &&
+                heading(
+                  '个人',
+                  !personal.length && !matchingProvided.length && userEntries
+                    ? '暂无个人技能'
+                    : null,
+                )}
+              {renderSkills(personal)}
               {matchingProvided.map(({ id, item, plugin }) => {
                 const source = marketSources.label(plugin);
                 const enabled =
@@ -797,8 +899,25 @@ export function NativeSkillsSettings({
                   />
                 );
               })}
+              {catalogue && !query && heading('推荐')}
+              {catalogue && !query && (
+                <li className="skill-suggestions">
+                  {onTry ? (
+                    <Button
+                      variant="outline"
+                      onClick={() =>
+                        onTry('请根据我的需求推荐几个技能，并说明用途和来源。我的需求是：')
+                      }
+                    >
+                      按需求推荐技能
+                    </Button>
+                  ) : (
+                    '在会话中描述需求，获取技能推荐。'
+                  )}
+                </li>
+              )}
             </ul>
-            {showEmpty && (
+            {(query || !catalogue) && showEmpty && (
               <div className="provider-empty">
                 <h3>{query && entryCount > 0 ? '没有匹配的技能。' : '暂无技能'}</h3>
               </div>

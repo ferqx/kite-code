@@ -107,6 +107,12 @@ export function registerRegistryTests() {
       const mcp = () => button('管理 fixture（来自 modern-web-guidance）');
       await press(button('技能'));
       expect(skill()).toBeDefined();
+      expect(
+        Array.from(doc.querySelectorAll('.skill-section h3'), (node) => node.textContent),
+      ).toEqual(['项目', '内置', '个人', '推荐']);
+      const grid = doc.querySelector('.kite-marketplace-grid');
+      expect(grid?.textContent).toContain('project-guide');
+      expect(grid?.textContent).not.toContain('global-reference');
       const skillCard = skill();
       await press(skillCard);
       expect(doc.querySelector('[role="dialog"]')).toBeNull();

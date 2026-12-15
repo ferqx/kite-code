@@ -150,3 +150,23 @@
   color: var(--destructive);
   border-radius: 999px;
 }
+
+.skill-section,
+.skill-suggestions {
+  grid-column: 1 / -1;
+}
+.skill-section {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  font-size: 0.8125rem;
+  color: var(--muted-foreground);
+}
+.skill-section:not(:first-child) {
+  margin-top: 0.75rem;
+}
+.skill-section h3 {
+  margin: 0;
+  font-size: 0.9375rem;
+  color: var(--foreground);
+}
