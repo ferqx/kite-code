@@ -460,6 +460,7 @@ export async function formatModelResult(
         ...(execution.authorization?.dispatched === false && typeof details?.reason === 'string'
           ? { reason: details.reason }
           : {}),
+        builtinFileRead: owner === 'builtin.files' && execution.definitionId === 'files.read',
         builtinFiles:
           owner === 'builtin.files' &&
           ((execution.definitionId === 'files.write' && execution.definitionVersion === '3') ||

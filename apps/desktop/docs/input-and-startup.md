@@ -249,7 +249,7 @@ Agent输出图片与消息本地图片链接在[右侧预览](../electron/output
 
 2026-11-03 提交前衔接远端 `cf5b5c587`：保留远端活动过程固定展开、终态才可折叠及工具结果交回模型解释的产品规则。AI、Agent 重连／长度／标题／冷恢复／工具结果、Service HTTP/SSE、Native 轮次及 UI 过程／响应／滚动／复制／诊断共14个完整文件218项／4279断言通过，AI／Agent／UI／Desktop／Service 类型检查通过。旧 Responses unknown 夹具连续返回同一调用而超时，现按现行[工具结果合同](../../../docs/handbook/features/tools-and-approvals.md)只提供一次模型解释，核原 unknown、原效果一次及冷读零重放；额外工具结果整文件的普通 Windows 临时根不满足私有 Profile ACL，改为独立新建数据子目录，并同步原终态 SQL 故障注入路径，16项原断言全部保留。新基线的生产组件页面再次观察活动过程无折叠按钮、失败展开内容位于原过程内、后续最终回复与冷重挂无过程外失败副本；入口当时的临时探针。原真实 DeepSeek 窗口证据保留原代码基线和范围，本次未重新执行外部模型或安装包资格。本机原始证据已缺失。
 
-[模型恢复投影](../src/native-model-connections.ts)消费同 Store／Session／Run 的公开 Model Execution。每次可重试的传输失败结算后由 Runtime 等待 5 秒，再在原轮次派发。Desktop 根据已派发事实按实际 Model Execution 生成一条「正在尝试重连」，在该请求输出之前呈现。实时更新和历史回读都沿原轮次保留正文和工具结果。空回复的有限重试继续使用 `model_connection`。Run 已以 `model_reconnect_exhausted` 结束的旧传输失败在原轮次以 `turn_failure` 显示一次，采用已公开的可读原因及建议，最近执行尚未读到时使用连接失败说明。[原轮次 DOM 回归](../test/isolated/native-transcript-dom.test.tsx)覆盖等待、派发、恢复、取消、实际失败、历史读取和正文节点保持。
+[模型恢复投影](../src/native-model-connections.ts)消费同 Store／Session／Run 的公开 Model Execution。每次可重试的传输失败结算后由 Runtime 等待 5 秒，再在原轮次派发。Desktop 根据已派发事实按实际 Model Execution 生成一条「正在尝试重连」，在该请求输出之前呈现。展开内容按 previousExecutionId 读取同轮前一次失败的已清理服务消息或分类说明，不读取当前重试的结果。实时更新和历史回读都沿原轮次保留正文和工具结果。空回复的有限重试继续使用 `model_connection`。Run 已以 `model_reconnect_exhausted` 结束的旧传输失败在原轮次以 `turn_failure` 显示一次，采用已公开的可读原因及建议，最近执行尚未读到时使用连接失败说明。[原轮次 DOM 回归](../test/isolated/native-transcript-dom.test.tsx)覆盖等待、派发、恢复、取消、实际失败、历史读取和正文节点保持。
 
 轮次摘要沿[共享 Conversation](../../../packages/ui/src/desktop/Conversation.tsx)使用中性进度和耗时。每轮开始执行后，过程首次可显示时默认展开，无展开动画。成功轮次可通过「用时」开合，并沿用原阅读状态。失败、异常中断或主动停止的轮次在结算与重开后始终展开，用时保持为静态文本。结束后显示已核实用时，无可靠时间时显示「用时未知」。重开后仍可在原处理过程中阅读旧轮次已保存的连接终态失败原因。普通异常说明卡随当次会话阅读显示。
 

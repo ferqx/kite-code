@@ -21,7 +21,7 @@ export function ModelConnection({
   onToggle: (open: boolean) => void;
   restoredExpanded?: boolean;
 }) {
-  const failure = message.modelConnectionFailure;
+  const failure = message.modelReconnectCause ?? message.modelConnectionFailure;
   const failureDetailsLabel = `${message.title ?? '重连失败'}详情`;
   const running = !message.settled && message.status === 'running' && !message.executionUnconfirmed;
   const content = (

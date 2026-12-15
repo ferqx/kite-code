@@ -263,6 +263,7 @@ export function nativeModelConnections(
   };
   const positioned: { row: DesktopMessage; turnId: string; firstFollowing: number }[] = [];
   for (const execution of reconnects.values()) {
+    const previous = byId.get(execution.modelRetry!.previousExecutionId);
     const turnId = identity(execution.runId!);
     positioned.push({
       row: {
@@ -271,6 +272,9 @@ export function nativeModelConnections(
         role: 'system',
         systemKind: 'model_connection',
         title: '正在尝试重连',
+        ...(previous && retryable(previous)
+          ? { modelReconnectCause: readableFailure(previous) }
+          : {}),
         text: '',
         settled: true,
       },
