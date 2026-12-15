@@ -153,10 +153,7 @@
   opacity: 0;
   color: var(--muted-foreground);
 }
-.kite-client
-  .desktop-settings
-  .connection-model-name:is(:hover, :focus-within)
-  .draft-model-remove,
+.kite-client .desktop-settings .connection-model-name:is(:hover, :focus-within) .draft-model-remove,
 .kite-client .desktop-settings .connection-model-name .draft-model-remove:focus-visible {
   opacity: 1;
 }
@@ -184,7 +181,10 @@
   opacity: 0;
   color: var(--muted-foreground);
 }
-.kite-client .desktop-settings .provider-model-add-name:is(:hover, :focus-within) .provider-model-add-remove,
+.kite-client
+  .desktop-settings
+  .provider-model-add-name:is(:hover, :focus-within)
+  .provider-model-add-remove,
 .kite-client .desktop-settings .provider-model-add-remove:focus-visible {
   opacity: 1;
 }
