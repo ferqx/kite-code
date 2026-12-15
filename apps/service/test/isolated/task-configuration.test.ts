@@ -122,10 +122,11 @@ function endpoint(
       }
       if (child && !call) {
         await (secondChild ? secondChildFinal : childFinal);
+        // An access denial settles the child; a generic 400 enters provider reconnect.
         if (rejectFirstChild && !secondChild)
           return Response.json(
-            { error: { message: 'Fixture rejected this model request', code: 'bad_request' } },
-            { status: 400 },
+            { error: { message: 'Fixture denied model access', code: 'permission_denied' } },
+            { status: 403 },
           );
       }
       const toolCalls = probeCalls ?? (call ? [call] : []);
@@ -1322,7 +1323,7 @@ test('default explore completes after the parent and its complete report automat
           messages(request).filter((message) => message.content?.includes(projectRules)),
         ).toEqual([
           {
-            role: 'user',
+            role: 'system',
             content: `<project-instructions role="workspace-context">\nAGENTS.md\n${projectRules}\n</project-instructions>`,
           },
         ]);
