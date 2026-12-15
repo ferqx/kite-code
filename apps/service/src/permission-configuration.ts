@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { unescape as decodeQuery } from 'node:querystring';
 import { isDeepStrictEqual } from 'node:util';
 import {
   type AfterTurnPolicy,
@@ -65,6 +66,37 @@ type SelectedSources =
   | ReturnType<McpSources['unboundSelection']>
   | Awaited<ReturnType<McpSources['deriveChildSelection']>>;
 type ResolveInput = Parameters<NonNullable<RuntimeOptions['resolveRunConfiguration']>>[0];
+
+// Keep recognizable credentials out of both the search provider and the review model.
+// This is a local heuristic, not a general classifier for private data.
+function webAutoDecision(request: AuthorizationRequest): Partial<CapabilityDescription> {
+  const input = request.input;
+  if (!input || typeof input !== 'object' || Array.isArray(input))
+    return { requiresApproval: true };
+  const search = request.definitionId === webSearchToolId;
+  const values = search ? [input.query] : Array.isArray(input.urls) ? input.urls : [input.url];
+  for (const value of values) {
+    if (typeof value !== 'string') return { requiresApproval: true };
+    // Decode valid escapes even when a query also contains a literal percent sign.
+    const text = decodeQuery(value);
+    if (
+      /(?:api[_-]?key|password|passwd|secret|token|signature|authorization|cookie)["']?\s*[:=]\s*\S/i.test(
+        text,
+      ) ||
+      /\bbearer\s+[\w.-]{12,}|-----BEGIN [\w ]*PRIVATE KEY-----/i.test(text) ||
+      /\b(?:sk-|ghp_|github_pat_)[\w-]{16,}|https?:\/\/[^/\s?#]+@/i.test(text)
+    )
+      return { requiresApproval: true };
+    if (
+      search &&
+      /\x60\x60\x60|(?:^|\n)\s*(?:import |export |def |class |function |const |private )[^\n]+\n|公司机密|仅限内部|confidential\s*:/i.test(
+        text,
+      )
+    )
+      return {};
+  }
+  return { autoReview: 'none' };
+}
 
 export function directoryIndependentTool(id: string) {
   return [
@@ -823,7 +855,7 @@ export function createDefaultPermissionConfiguration(options: {
           ['files.read', 'files.write', 'files.edit'].includes(definitionId)
         )
           return { autoTimeoutScope: 'stop' };
-        // The query or image prompt is sent to an external account. Review the actual input.
+        // Searches that still need review use the original fail-closed timeout policy.
         if (
           ((extension.id === webSearchExtensionId && definitionId === webSearchToolId) ||
             (extension.id === imageGenerationExtensionId &&
@@ -867,6 +899,13 @@ export function createDefaultPermissionConfiguration(options: {
             : undefined;
       for (const tool of extension.tools ?? []) {
         if (!toolIds.includes(tool.id)) continue;
+        const defaultWebTool =
+          trusted &&
+          defaultAutoReview &&
+          extension.version === '1' &&
+          tool.version === '1' &&
+          ((extension.id === webSearchExtensionId && tool.id === webSearchToolId) ||
+            (extension.id === web.extension.id && tool.id === 'web_fetch'));
         const hostCapability =
           extension.id === web.extension.id
             ? web.capabilities.find(
@@ -901,7 +940,10 @@ export function createDefaultPermissionConfiguration(options: {
             }),
             ...autoReview('tool', tool.id, tool.version),
           },
-          refine,
+          defaultWebTool
+            ? (request, _view, policy) =>
+                policy?.mode === 'auto' ? webAutoDecision(request) : null
+            : refine,
         );
       }
       for (const job of extension.jobs ?? []) {

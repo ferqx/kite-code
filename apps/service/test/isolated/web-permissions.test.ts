@@ -21,6 +21,7 @@ async function fixture(
   guard?: 'off' | 'ssrf',
   trusted = true,
   batch = false,
+  suffix = '',
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-web-permission-')));
   const workspace = join(root, 'workspace');
@@ -45,7 +46,9 @@ async function fixture(
     },
   });
   const url = `http://fixture.test:${web.port}/page`;
-  const input = batch ? { urls: [url, `${url}?second`], max_chars: 8, timeout_ms: 4000 } : { url };
+  const input = batch
+    ? { urls: [url, `${url}?second${suffix}`], max_chars: 8, timeout_ms: 4000 }
+    : { url: url + suffix };
   const wireTools: { function?: { name?: string; parameters?: object } }[] = [];
   const provider = Bun.serve({
     hostname: '127.0.0.1',
@@ -299,6 +302,29 @@ test('default Auto web_fetch skips risk review while actual fetch and network gu
     }
   }
 }, 20000);
+
+test.each([
+  false,
+  true,
+])('Auto holds a credential-bearing fetch before DNS (batch: %p)', async (batch) => {
+  const f = await fixture(
+    'auto',
+    'reject',
+    undefined,
+    true,
+    batch,
+    batch ? '&token=fixture' : '?token=fixture',
+  );
+  try {
+    await f.run();
+    const card = await f.pending();
+    expect(card.definitionId).toBe('web_fetch');
+    expect(f.reviews).toHaveLength(0);
+    expect(f.counts()).toEqual({ dns: 0, sockets: 0, normal: 1 });
+  } finally {
+    await f.close();
+  }
+}, 15000);
 
 test('default Auto cannot bypass untrusted workspace admission to reach Web DNS or sockets', async () => {
   const f = await fixture('auto', 'approve_once', undefined, false);

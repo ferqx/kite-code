@@ -1305,6 +1305,8 @@ Session closed query 新增可选 `snapshotCursor`；续页元数据变化返回
 
 公开只读 `GET /v1/background-executions` 使用 closed 查询和有限 `BackgroundExecutionPage`：subject 仅由当前宿主准入填入，页面 Store必须匹配当前连接；root所有权、恢复根内旧来源、未删除状态、真实来源／root-work／child-start 与 Workspace/root/Execution过滤由Store在分页前核对。完整 Job目录包含 child/task carrier及其后代，原 originStoreId 不改成新 Store；读取资格不授予历史取消或重放许可。`snapshotCursor`冲突返回409 `directory_changed`，不产生新Command或业务效果。正文和输出沿原接口按需读取；Cookie Gateway 的具名 `GET /browser/v1/background-executions` 沿同一目录公开有限 metadata：当前 Store 由原准入连接注入，closed query 只接受 Workspace/root Session/Execution 和原分页条件，不接受 subject、Store 或任意路径。沿原 `sessions` 能力和宿主主体核真实根范围；没有新增控制能力或业务写入。Browser 的准确 child 导航与 Job output 继续沿原只读 Session/Execution 接口，不改变历史取消或恢复资格。[真实 Cookie 测试](test/isolated/development-web.test.ts)核原 Job/child、输出、authority/重复查询拒绝和观察前后 cursor/Model/Job 效果不变。原身份、父/child Run、取消守卫和分页契约见[Store owner](../../packages/agent/src/storage/README.md#跨会话原-job-目录)，实际协议见[测试](../../tests/isolated/unified-agent/background-directory.test.ts)。
 
+默认 Auto 在[权限装配](src/permission-configuration.ts)按实际可信注册的普通 `web.search` 和 `web_fetch` v1 输入决定是否跳过模型审核。凭据特征要求人工批准，部分代码和内部资料搜索沿用原审核与超时策略。自定义审核和模型内原生搜索保持独立。参见[搜索权限回归](test/isolated/permission-configuration.test.ts)。
+
 [web-permissions](test/isolated/web-permissions.test.ts)实际验证默认 Auto 的可信 Web fetch 零审核／零审批卡且取得实际正文；请求批准的人工卡前零 DNS/socket，Full 常规 fetch，网络关闭与未信任 Workspace 在 DNS/socket 前拒绝，SSRF 检查拒绝危险解析结果且不建立 socket，不因模式放宽。局部与完整 macOS 证据归[权限 owner](../../packages/agent/src/permissions/README.md)，Linux/Windows 原生资格与 RSS/完整观测门禁保留。
 
 
@@ -1432,7 +1434,7 @@ MCP Agent 工具权限由 `permission-configuration.ts` 在准确宿主注册或
 
 自动模式优先匹配当前用户模型的独立搜索服务，核对别名、协议、地址、模型和凭据引用。多个同类账号需要明确选用或唯一声明的默认账号。其他 OpenAI API Run 优先选择有资格且获准的原生路由。其余 Chat Completions 的 DeepSeek 备用搜索从用户层官方 DeepSeek 配置派生，只接受明确选用的模型连接、明确声明的默认连接或唯一可用连接。普通模型的列表顺序回退不作为搜索账户选择。[选择规则](src/web-search-configuration.ts) · [路由与恢复验证](test/isolated/web-search-routing.test.ts)
 
-没有匹配的独立接口时，自动模式下的 Responses Run 使用已选用户模型的服务端搜索，Codex 沿用可信本机绑定。Service 封存端点、模型、配置及凭据来源的摘要，逐查询走现有 `web.search` 审核。独立请求只带查询与既有搜索指令，结果保存在原工具执行中供主模型续轮。端点拒绝 `web_search` 或未确认搜索时，原工具反馈相应结果。[绑定](src/web-search-bindings.ts) · [OpenAI 与兼容端点](test/isolated/web-search-native-binding.test.ts) · [Codex 请求与证据](test/isolated/codex-connection.test.ts) · [自动选择取舍](../../.agents/notes/implemented/bug-fix/2026-12-06-codex-web-search-account.md)
+没有匹配的独立接口时，自动模式下的 Responses Run 使用已选用户模型的服务端搜索，Codex 沿用可信本机绑定。Service 封存端点、模型、配置及凭据来源的摘要，逐查询走现有 `web.search` 权限判定。独立请求只带查询与既有搜索指令，结果保存在原工具执行中供主模型续轮。端点拒绝 `web_search` 或未确认搜索时，原工具反馈相应结果。[绑定](src/web-search-bindings.ts) · [OpenAI 与兼容端点](test/isolated/web-search-native-binding.test.ts) · [Codex 请求与证据](test/isolated/codex-connection.test.ts) · [自动选择取舍](../../.agents/notes/implemented/bug-fix/2026-12-06-codex-web-search-account.md)
 
 [搜索服务表](src/web-search-services.ts)按提供商类型和完整官方地址匹配模型连接，集中定义搜索目的地址、请求和结果字段。[传输层](src/web-search-providers.ts)只使用表中固定地址，禁重定向，限制查询及回传材料大小，不向聚合网关推断搜索能力。Jina 的搜索地址为同一凭据所属的 `s.jina.ai`。[百炼](src/web-search-bailian.ts)只使用北京通用连接，通过已有 MCP SDK 在官方固定地址初始化并调用一次 `bailian_web_search`。不注册额外工具，不连接服务端主动事件通道，不复用计划专用密钥。一次调用的响应合计受相同的容量限制。[HTTP 约束](src/web-search-http.ts) · [百炼测试](test/isolated/web-search-bailian.test.ts)
 

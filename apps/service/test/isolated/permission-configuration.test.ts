@@ -47,6 +47,7 @@ async function fixture(
     customTaskReview?: true;
     reviewDecision?: 'approve_once' | 'ask_user';
     ordinarySearch?: true;
+    query?: string;
     externalWrite?: true;
   } = {},
 ) {
@@ -150,7 +151,7 @@ async function fixture(
     calls.splice(
       0,
       calls.length,
-      { name: 'web_search', input: { query: 'owned public query' } },
+      { name: 'web_search', input: { query: options.query ?? 'owned public query' } },
       undefined,
     );
   const configurationPath = join(profile.profilePath, 'config.jsonc');
@@ -722,33 +723,59 @@ async function setManaged(
   return identity;
 }
 
-test('ordinary Web Search reviews the exact query in Auto and Ask before its sole authorized send', async () => {
+test('ordinary Web Search sends once without default Auto review and retains Ask and Full', async () => {
   for (const mode of ['auto', 'accept_edits', 'full'] as const) {
     const f = await fixture(null, true, false, undefined, undefined, undefined, {
       ordinarySearch: true,
-      reviewDecision: 'ask_user',
     });
     try {
       await setManaged(f, mode);
       await f.run('search', 'Find sources for the owned public query');
-      if (mode !== 'full') {
+      if (mode === 'accept_edits') {
         const card = await f.pending();
         expect(card.definitionId).toBe('web.search');
         expect(f.searchQueries).toEqual([]);
-        if (mode === 'auto') {
-          expect(f.authReviews).toHaveLength(1);
-          expect(JSON.stringify(f.authReviews[0]).includes('owned public query')).toBe(true);
-        }
         await f.approve(card);
       }
       await f.runtime.waitForCommand('search', { timeoutMs: 5000 });
-      expect(f.authReviews).toHaveLength(mode === 'auto' ? 1 : 0);
+      expect(f.authReviews).toHaveLength(0);
       expect(f.searchQueries).toEqual(['owned public query']);
     } finally {
       await f.close();
     }
   }
 }, 20000);
+
+test.each([
+  ['token=synthetic-fixture-only', 0],
+  ['{"api_key":"synthetic-fixture-only"}', 0],
+  ['100% complete token%3Dsynthetic-fixture-only', 0],
+  ['仅限内部：项目进度', 1],
+] as const)(
+  'Auto holds sensitive search before dispatch: %s',
+  async (query, reviews) => {
+    const f = await fixture(null, true, false, undefined, undefined, undefined, {
+      ordinarySearch: true,
+      query,
+      reviewDecision: 'ask_user',
+    });
+    try {
+      await setManaged(f, 'auto');
+      await f.run('search', 'Find sources');
+      const card = await f.pending();
+      expect(card.definitionId).toBe('web.search');
+      expect(f.searchQueries).toEqual([]);
+      expect(f.authReviews).toHaveLength(reviews);
+      if (reviews) expect(JSON.stringify(f.authReviews[0])).toContain(query);
+      await f.approve(card);
+      await f.runtime.waitForCommand('search', { timeoutMs: 5000 });
+      expect(f.searchQueries).toEqual([query]);
+    } finally {
+      await f.close();
+    }
+  },
+  15000,
+);
 
 test('native search requires live full mode, matching session and trusted workspace before dispatch', async () => {
   const f = await fixture(null);
