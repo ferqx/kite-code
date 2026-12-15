@@ -1622,7 +1622,7 @@ test('Plugins is a main view and back returns to the retained session draft with
       [...f.host.querySelectorAll('.kite-plugin-storefront [role="tab"]')].map(
         (node) => node.textContent,
       ),
-    ).toEqual(['插件', '技能']);
+    ).toEqual(['应用', '技能', 'MCP']);
     expect(f.query('.kite-plugin-storefront')?.textContent).toContain('Linear');
     expect(f.query('.kite-plugin-storefront [role="alert"]')).toBeNull();
     expect(f.query('.kite-plugin-storefront [aria-label="精选"]')).toBeNull();

@@ -220,6 +220,12 @@ nativeTest(
       const servicePath = join(modules, '@kite-ai/service');
       mkdirSync(servicePath, { recursive: true });
       await buildManifest(service, join(repository, 'apps/service'), servicePath);
+      const plugins = JSON.parse(
+        readFileSync(join(repository, 'packages/plugins/package.json'), 'utf8'),
+      ) as Manifest;
+      const pluginsPath = join(modules, '@kite-ai/plugins');
+      mkdirSync(pluginsPath, { recursive: true });
+      await buildManifest(plugins, join(repository, 'packages/plugins'), pluginsPath);
       const dependencyOwners = new Map<string, string[]>();
       for (const [manifest, source] of [
         [agent, 'packages/agent'],
@@ -227,6 +233,7 @@ nativeTest(
         [client, 'packages/client'],
         [trajectory, 'packages/trajectory'],
         [service, 'apps/service'],
+        [plugins, 'packages/plugins'],
       ] as const) {
         for (const dependency of Object.keys(manifest.dependencies ?? {})) {
           const owners = dependencyOwners.get(dependency) ?? [];
@@ -236,7 +243,9 @@ nativeTest(
       }
       for (const [dependency, owners] of dependencyOwners) {
         if (dependency.startsWith('@kite-ai/')) {
-          expect([agent.name, ai.name, client.name, trajectory.name]).toContain(dependency);
+          expect([agent.name, ai.name, client.name, trajectory.name, plugins.name]).toContain(
+            dependency,
+          );
           continue;
         }
         const target = join(modules, dependency);
