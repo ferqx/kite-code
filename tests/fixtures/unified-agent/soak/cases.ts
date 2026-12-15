@@ -529,6 +529,8 @@ async function modelFault(root: string, e: CaseEvidence) {
     const observed = attempts.filter((attempt) =>
       executions.some((execution) => execution.id === attempt.id),
     );
+    const label = reason === 'stream_incomplete' ? 'partial' : sessionId;
+    let uncappedReconnect = true;
     let proved =
       executions.length === failedCount + 1 &&
       observed.length === failedCount + 1 &&
@@ -539,6 +541,7 @@ async function modelFault(root: string, e: CaseEvidence) {
       const result = execution.result as Record<string, unknown> | null;
       const source = execution.decisionSource as Record<string, unknown> | null;
       const retry = source?.retry as Record<string, unknown> | undefined;
+      if (index > 0) uncappedReconnect &&= retry?.maxAttempts === null;
       proved &&=
         execution.originStoreId === f.storeId &&
         execution.sessionId === sessionId &&
@@ -550,7 +553,6 @@ async function modelFault(root: string, e: CaseEvidence) {
           ? retry === undefined
           : retry?.previousExecutionId === observed[index - 1]!.id &&
             retry.attempt === index + 1 &&
-            retry.maxAttempts === 6 &&
             retry.reason === reason);
       if (index < failedCount) {
         proved &&=
@@ -571,12 +573,10 @@ async function modelFault(root: string, e: CaseEvidence) {
           attempt.text === `actual recovered provider-${attempt.http[0]}` &&
           result?.content === attempt.text;
     }
-    check(
-      e.assertions,
-      `${reason === 'stream_incomplete' ? 'partial' : sessionId}_provider_execution_proof`,
-      proved,
-      true,
-    );
+    // Interrupted streams and transient HTTP failures reconnect without an attempt cap.
+    // Empty responses have their own bounded retry policy and are not exercised here.
+    check(e.assertions, `${label}_provider_reconnect_uncapped`, uncappedReconnect, true);
+    check(e.assertions, `${label}_provider_execution_proof`, proved, true);
     return observed.every((attempt) => attempt.http.length === 1) ? 1 : 0;
   };
   try {
