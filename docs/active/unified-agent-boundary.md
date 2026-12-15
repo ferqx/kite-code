@@ -37,7 +37,7 @@ Native 会话完成提醒的已读记录由[桌面私有 SQLite](../../apps/desk
 
 Responses 成功结束时的正文核对在 AI 适配器完成。验证过的流式缺口沿原 `text_delta` 补齐，冲突沿原不完整传输失败进入 Agent 恢复。Core 和客户端按既有消息身份保存和展示同一条回复。[AI owner](../../packages/ai/README.md#responses-协议) · [恢复手册](../handbook/features/recovery.md)
 
-Windows Electron Node 配套 Service 持有模型上下文估算线程，并在就绪回执后启动。Core 使用同一估算算法，执行 Loop 的依赖边界保持纯计算。待处理输入和 Job 结果的首次读取只生成候选，Store 在原消费位置复核 Job 水位，原消费和派发事务保持权威。 [Service 生命周期](../../apps/service/README.md#生命周期性能测量) · [Store 检查点](../../packages/agent/src/storage/sqlite/context/README.md)
+Windows Electron Node 配套 Service 持有模型上下文估算线程，并在就绪回执后启动。启动自检分别核实统计和压缩计算。自检失败后注销后台计算，后续请求使用 Core 本地估算，关闭服务时可取消自检。Core 使用同一估算算法，执行 Loop 的依赖边界保持纯计算。待处理输入和 Job 结果的首次读取只生成候选，Store 在原消费位置复核 Job 水位，原消费和派发事务保持权威。 [Service 生命周期](../../apps/service/README.md#生命周期性能测量) · [Store 检查点](../../packages/agent/src/storage/sqlite/context/README.md)
 
 批量 `web_fetch` 共享一个原 Tool Execution，每项使用独立请求 scope、输入下标审计和正文 Artifact。历史绑定恢复的版本边界见[默认 Web Fetch 装配](../../apps/service/README.md#默认-web-fetch-装配)。 同源范围授权经过既有 Store 核验，由 Core 只向已派发 Tool 传实际采用的范围或明确无范围授权；不作为 Job、Model 或输入身份。受范围约束的 Web 跳转在 DNS 前禁止越过精确来源，宿主的地址、准入和审计继续独立生效。
 

@@ -39,7 +39,7 @@ Run Worker 退出会取消所属模型和工具效果。由 Service 等待已派
 
 Windows 配套 Node Service 的普通、可搬移 SDK 模型连接把已封存请求交给独立 Worker。原 owner 完成授权与派发事务后，Worker 才可开始请求。内联部分正文与本地执行共用[保存条件](../../packages/agent/src/model-checkpoint.ts)，首段正文立即提交，后续按已保存长度合并，结束时提交剩余正文。检查点通过专用端口提交到唯一 SQLite writer，每次复核原 Run、会话、执行和 owner，验证正文前缀与停止状态。Worker 开始网络请求前失败时可沿原 Provider 入口执行。开始后由原尝试处理错误，终态与工具执行仍由原 owner 结算。大正文归档、Codex OAuth、注入式传输、压缩、图片观察与原生搜索继续沿原效果路径。 [模型流宿主](src/desktop-model-host.ts) · [原模型执行](../../packages/agent/src/execution/index.ts)
 
-Windows 配套 Run 的可选用量估算在终态之后生成。读取同一版本的估算请求共享后台工作。Service 核对快照并组装输入后，把纯分词及分类交给有界计算 Worker。压缩计算优先取得下一执行位置，统计取消或失败保留待估算事实，供后续读取或重启恢复。已准入请求的统计快照、分块索引和文件引用沿各自的只读队列核实。 [计算调度](src/context-projection-worker.ts) · [凭据事务及重放条件](../../packages/agent/src/storage/sqlite/turn-context-estimates.ts) · [设计剩余范围](../../docs/plans/2026-12-11-desktop-conversation-critical-path.md)
+Windows 配套 Run 的可选用量估算在终态之后生成。就绪回执发出后，Service 直接向估算 Worker 投递固定输入，核对统计分项和压缩计算结果。启动验证失败时注销计算回调，记录 `context_projection_worker_failed`，后续请求沿用 Core 本地计算。正常运行期间的队列饱和、取消与待重试估算仍遵守原有边界。读取同一版本的估算请求共享后台工作。Service 核对快照并组装输入后，把纯分词及分类交给有界计算 Worker。压缩计算优先取得下一执行位置，统计取消或失败保留待估算事实，供后续读取或重启恢复。已准入请求的统计快照、分块索引和文件引用沿各自的只读队列核实。 [计算调度](src/context-projection-worker.ts) · [凭据事务及重放条件](../../packages/agent/src/storage/sqlite/turn-context-estimates.ts) · [设计剩余范围](../../docs/plans/2026-12-11-desktop-conversation-critical-path.md)
 
 统计 Worker 同时运行一项工作。活跃任务取消或超过 15 秒后，宿主等原 Worker 退出，再接续等待的请求。压缩在 Worker 饱和或不可用时保留同步估算。Windows Node 24 的隔离对照使用约 698 KB 历史，统计结果一致，主线程定时器实际等待为 65.75 → 2.01 ms。这组数据只覆盖纯计算和线程往返。 [估算回归](test/isolated/context-token-estimate.test.ts)
 

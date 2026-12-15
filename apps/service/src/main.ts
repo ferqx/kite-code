@@ -8,7 +8,7 @@ import {
   privateStartupSchema,
   startupLimitBytes,
 } from './bootstrap';
-import { startBackgroundContextProjection } from './context-projection-worker';
+import { startVerifiedContextProjection } from './context-projection-worker';
 import {
   type DesktopEventWorkerData,
   openDesktopEventHost,
@@ -21,6 +21,8 @@ import {
   ProcessServiceCleanupError,
   type ProcessServiceOptions,
 } from './process-service';
+
+export { startVerifiedContextProjection };
 
 /** stdin is startup once, then only the parent's liveness channel; never business RPC. */
 async function startupChannel(signal: AbortSignal): Promise<{
@@ -143,11 +145,18 @@ export async function runServiceProcess(options: ProcessServiceOptions = {}): Pr
         isDesktopPairedStartup(startup) &&
         service.bootstrap.dataAvailability === 'available'
       ) {
-        try {
-          closeContextProjection = startBackgroundContextProjection();
-        } catch {
-          // The ordinary on-demand estimate keeps its original error path.
-        }
+        // Verification must not hold the readiness receipt or the parent shutdown channel.
+        const controller = new AbortController();
+        const ready = startVerifiedContextProjection(controller.signal).catch(() => {
+          if (!controller.signal.aborted)
+            process.stderr.write('{"code":"context_projection_worker_failed"}\n');
+          // The failed worker has unregistered. Subsequent requests use local computation.
+        });
+        closeContextProjection = async () => {
+          controller.abort();
+          const close = await ready;
+          if (close) await close();
+        };
       }
     }
     const parentLost = await Promise.race([

@@ -14,7 +14,7 @@ import {
 import { createRequire } from 'node:module';
 import { createServer, type Socket } from 'node:net';
 import { homedir } from 'node:os';
-import { basename, join, relative } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { privateDirectory } from '@kite-ai/agent/windows-path-security';
@@ -272,6 +272,14 @@ try {
 `
     : '';
   const loadService = `await import(${JSON.stringify(pathToFileURL(entrypoint).href)});`;
+  const checkContext =
+    process.platform === 'win32'
+      ? `
+const { startVerifiedContextProjection } = await import(${JSON.stringify(pathToFileURL(join(dirname(entrypoint), 'service.js')).href)});
+const closeProjection = await startVerifiedContextProjection();
+await closeProjection();
+`
+      : '';
   const checkSqlite = `
 const { initializeDefaultSqliteEngine, SqliteEngineError } = await import('@kite-ai/agent/sqlite-engine');
 try {
@@ -283,7 +291,12 @@ try {
 }
 `;
   const command = electron
-    ? [electron, '--input-type=module', '--eval', loadService + checkShell + checkSqlite]
+    ? [
+        electron,
+        '--input-type=module',
+        '--eval',
+        loadService + checkContext + checkShell + checkSqlite,
+      ]
     : [process.execPath, '--no-install', '--eval', checkShell + loadService];
   const child = Bun.spawn(command, {
     cwd: root,
