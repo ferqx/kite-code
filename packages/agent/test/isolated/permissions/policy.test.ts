@@ -53,7 +53,10 @@ test('an explicit per-call human requirement remains binding in every mode', asy
   }
 });
 
-test('only the admitted PowerShell parent may schedule the independently approved Job', async () => {
+test.each([
+  'powershell',
+  'git-bash',
+] as const)('only the admitted %s parent may schedule the independently approved Job', async (backend) => {
   const parent = { kind: 'tool', definitionId: 'shell.execute', definitionVersion: '1' } as const;
   const job = { kind: 'job', definitionId: 'shell.command', definitionVersion: '1' } as const;
   const parentRequest = {
@@ -71,7 +74,10 @@ test('only the admitted PowerShell parent may schedule the independently approve
     revision: 'workspace',
     allowed: [parent, job],
   };
-  const exactScope = { filesystem: 'workspace_write', network: 'none' } as const;
+  const exactScope =
+    backend === 'powershell'
+      ? ({ filesystem: 'workspace_write', network: 'none' } as const)
+      : ({ filesystem: 'workspace_write', network: 'internet' } as const);
   const describe = (request: AuthorizationRequest): CapabilityDescription => ({
     kind: request.kind,
     definitionId: request.definitionId,
@@ -81,8 +87,8 @@ test('only the admitted PowerShell parent may schedule the independently approve
     safeRead: false,
     effects: ['process', 'unknown'],
     executionScope: exactScope,
-    requiresApproval: true,
-    ...(request.kind === 'tool' ? { schedulesPowerShellJob: true } : {}),
+    ...(backend === 'powershell' ? { requiresApproval: true as const } : {}),
+    ...(request.kind === 'tool' ? { schedulesWindowsShellJob: backend } : {}),
   });
   const permissions = createPermissionPolicy({
     readPolicy: () => selection,

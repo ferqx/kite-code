@@ -283,12 +283,11 @@ async function defaultScenario(selectedSkills?: string[], childBrowserAvailable 
       expect(parents.get(role)!.requests.length).toBeGreaterThanOrEqual(2);
       const parentToolNames = parents.get(role)!.requests[0]!.tools.map((tool) => tool.id);
       expect(parentToolNames).not.toContain('propose_mcp_source');
-      const installerSelected = parentSkillIds.includes('kite.skill-installer');
       expect(parentToolNames).not.toContain('register_skill');
-      expect(parentToolNames.includes('install_skill')).toBe(installerSelected);
+      expect(parentToolNames).not.toContain('install_skill');
       expect(
         (parentFacts.tools as { id: string }[]).some(({ id }) => id === 'skills.install'),
-      ).toBe(installerSelected);
+      ).toBe(false);
       expect(
         (await store.listExecutions(role)).filter(
           (execution) => execution.definitionId === 'task.spawn',

@@ -1057,7 +1057,7 @@ reconciled 回执只投影原 Store／Session、Command 和公开 RecoveryReport
 
 受管包的共享资料沿原插件安装快照读取。[Skill 装配](src/skill-source.ts)把单个已安装技能绑定到准确包根及文件清单，[清单读取器](src/installed-user-skills.ts)在知识读取作用域内复核包内容摘要。共享资料清单读取上限为 16 MiB；超限只让共享资料不可用，技能正文仍可加载。技能声明的包内父相对引用经 Agent 核对文件路径和原始字节摘要后才交付。已验证的原路径随知识正文在工具结果及后继请求中提供，保留正文版本和资源回执各自的身份。冷恢复只重绑原快照。安装后缺失、替换、链接、清单异常及越界用隔离包验证。[受管包与恢复回归](test/isolated/agent-plugin-portable-skill.test.ts)
 
-项目技能目录将用户安装的插件技能标记为用户来源。该来源供桌面引用菜单显示，技能可用性仍按项目目录的准入条件核验。
+配置技能的空路径按无效配置处理，不读取根目录的 `SKILL.md`。显式路径 `.` 仍指向配置根目录。项目技能目录将用户安装的插件技能标记为用户来源。该来源供桌面引用菜单显示，技能可用性仍按项目目录的准入条件核验。
 
 [Workspace 装配](src/assembly.ts)按实际绑定的注册知识源判断内置身份。本轮可用内置摘要作为 `skills.catalogue.builtin` 进入系统上下文。项目、用户和插件摘要作为带 Kite 来源标记的 `skills.catalogue.external` 用户级数据。目录包括模型使用的技能 ID、名称、描述和所需能力。来源摘要按完整目录正文计算，角色和来源身份随当次模型请求封存。
 
@@ -1449,11 +1449,15 @@ MiniMax 两种套餐共用地址。[用户配置](src/user-configuration.ts)保�
 
 ### 桌面技能安装与历史注册
 
-桌面根会话的新 Run 能加载内置 `skill-installer` 时，[默认装配](src/configuration.ts)选择 `builtin.skills.registration` 下的 `skills.install` v1，模型名称为 `install_skill`。显式选择其他技能、禁用安装能力、方案模式或执行目录不可用时不为新 Run 加入它。接续与恢复按原 Run 的封存工具身份装配。已经封存 `skills.register.github` v1 的历史 Run 继续匹配 `register_skill` 及原确认、快照和回执。
+新 Run 通过 [内置安装技能](../../packages/agent/assets/skills/skill-installer/SKILL.md)了解来源核验与安装步骤，通过已有 Shell 工具执行[固定入口](src/skill-cli-main.ts)。加载技能不会增加工具或登记安装收尾义务。显式工具配置也不能启用旧安装工具。[会话装配回归](test/isolated/assembly-http.test.ts)
 
-内置 `skill-installer` 以 `kite.skill-installer` 身份进入同源目录。用户明确要求安装时，模型核实来源并调用安装工具，纯推荐仅提供建议。[权限策略](../../packages/agent/src/permissions/README.md)逐次核对原任务和准确调用。通过后，[安装适配器](src/conversation-skill-registration.ts)核对本次派发回执，取得 GitHub 目录、可读的工作区目录或单份公开 HTTPS 文档快照，发布前复核原 Run、工具尝试和取消状态。公开文档的联网读取绑定到准确 URL 和本次审核执行。两种工具共用受管发布流程，保护同名目录。直接安装回执带技能身份及摘要，不运行包内脚本或内联已安装的正文。 [技能正文](../../packages/agent/assets/skills/skill-installer/SKILL.md) · [会话安装回归](test/isolated/assembly-http.test.ts) · [安装与注册生命周期回归](test/isolated/conversation-skill-registration-lifecycle.test.ts)
+Service 构建与开发桌面重载通过[构建入口](scripts/build-skill-cli.ts)生成同代启动器、脚本和摘要清单。[运行时](src/skill-cli-runtime.ts)核验它们后向 Shell 提供 `KITE_SKILL_CLI`、`KITE_SKILL_NODE` 与 `KITE_SKILL_USER_ROOT`，复用随包运行时，沿用终端审批。宿主未提供该制品时不从工作区寻找替代程序。[制品检查](test/isolated/skill-cli-runtime.test.ts)
 
-对「我想安装一些……技能，你给我推荐一下」类明确委托选择和安装的原始用户输入，[收尾检查](src/conversation-skill-install-completion.ts)为所选桌面根 Run 登记一次性义务。模型只给出建议且未尝试安装时，沿已有 completion governance 继续一次模型工作。后续用户引导、已有安装尝试或原继续提示已由业务模型处理时结束检查。原义务也为具体 `skills.install` 的审核提供绑定到原 Command 的选装意图证据。审核依据用户指令和当前约束核对准确的安装范围及候选来源。纯推荐或明确暂缓安装的输入不登记义务。若已核对的当前请求是「推荐一下」等明确的纯推荐，误发的安装调用会在开始自动审核前被拒绝。后续用户指令沿原任务审核流程处理。恢复沿原 Run 义务和继续提示的持久出处处理。 [会话安装回归](test/isolated/assembly-http.test.ts)
+[命令](src/skill-cli.ts)支持 list、inspect、install、verify、update 和 recover。个人目录由宿主指定，项目以命令工作目录为根。[来源解析](src/skill-cli-source.ts)读取本地目录、文档、ZIP32、tar/tgz 或公开 GitHub 和独立 HTTPS 文档，限制容器 64 MiB、单技能 8 MiB 和 256 个文件。文件内容摘要绑定已检查的候选。批量发布逐项报告，部分成功以非零退出码和 partial 返回。[来源测试](test/isolated/skill-cli-source.test.ts)
+
+[共享发布核心](src/skill-publication.ts)和桌面市场复用目标独占创建与入口文件最后发布。项目技能核对身份、配置版本和目录内容，以保留注释的 JSONC 登记。配置冲突时仅撤回可确认归属的目录。Windows x64 随包程序通过[目录移动](src/skill-owned-directory.ts)调用[启动器](scripts/skill-cli-launcher.rs)，固定祖先和目录句柄后核对卷标识和文件标识，按句柄独占移动原目录。其他环境以同步路径复核和事后身份检查保护移动，不能推导相同的并发保证。强制终止可能留下隐藏的暂存目录或 `.skill-registration-*/original.jsonc`，目录与配置不构成跨文件原子事务。[更新与恢复](src/skill-cli-state.ts)在 `.kite-install-history` 保存来源及内容哈希回执和升级前备份。无匹配回执需提供独立原版，发现本地修改拒绝升级。回执仅证明文件和登记，不保证已启用、依赖可用或当前模型已读取。[发布测试](test/isolated/skill-publication.test.ts) · [命令测试](test/isolated/skill-cli.test.ts)
+
+仅已封存对应身份的桌面 Run 接续或恢复时保留原工具。历史 `skills.install` v1 继续核对原任务授权、[收尾义务](src/conversation-skill-install-completion.ts)及派发回执，`skills.register.github` v1 沿用原确认流程。两者均由[历史安装适配器](src/conversation-skill-registration.ts)核验快照、取消状态及同名冲突。[生命周期回归](test/isolated/conversation-skill-registration-lifecycle.test.ts)
 
 内置 `skill-creator` 以 `kite.skill-creator` 身份进入同源目录。Service 在模型请求中提供摘要，正文经 `load_skill` 按需读取。模型通过本轮已授权的文件工具写入或修改技能文件。 [技能正文](../../packages/agent/assets/skills/skill-creator/SKILL.md) · [加载与写入回归](test/isolated/assembly-http.test.ts)
 

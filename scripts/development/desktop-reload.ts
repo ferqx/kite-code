@@ -19,6 +19,7 @@ import { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { privateDirectory } from '@kite-ai/agent/windows-path-security';
 import type { DevelopmentServiceReload } from '../../apps/desktop/electron/development';
+import { buildSkillCli } from '../../apps/service/scripts/build-skill-cli';
 import { buildShellSupervisor } from '../../packages/agent/src/jobs/build-shell-supervisor';
 import { buildWindowsStartupWorktreeGuardian } from '../../packages/agent/src/jobs/build-windows-startup-worktree-guardian';
 import { buildStorageAssets } from '../../packages/agent/src/storage/worker/build-assets';
@@ -461,7 +462,8 @@ async function buildDevelopmentServiceGeneration(
       entrypoints: [join(root, 'apps/service/src/main.ts')],
       target: electron ? 'node' : 'bun',
       packages: 'bundle',
-      external: ['@kite-ai/*', 'undici', 'ws', 'koffi'],
+      // Keep jsonc-parser's UMD relative imports beside the installed package.
+      external: ['@kite-ai/*', 'undici', 'ws', 'koffi', 'jsonc-parser'],
       define: {
         ...browserDefine,
         __KITE_SERVICE_STARTUP_TIMING__: 'true',
@@ -507,6 +509,9 @@ async function buildDevelopmentServiceGeneration(
     throw new AggregateError([error], 'development_service_build_failed');
   }
   if (!result.success) throw new AggregateError(result.logs, 'development_service_build_failed');
+  // Minimal watcher fixtures omit the actual Service workspace.
+  if (existsSync(join(root, 'apps/service/src/skill-cli-main.ts')))
+    await buildSkillCli(directory, join(root, 'apps/service'));
   if (electron) {
     const resolver = pathToFileURL(
       join(root, 'dist/node-development/node-workspace-resolution.js'),

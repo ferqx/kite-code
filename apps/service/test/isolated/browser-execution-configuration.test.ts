@@ -273,8 +273,7 @@ async function scenario(kind: string) {
     const snapshot = manifest.snapshot;
     const names = model.requests[0]!.tools.map((tool) => tool.id);
     expect(names).not.toContain('register_skill');
-    if (kind === 'legacy' || retiredSkills) expect(names).not.toContain('install_skill');
-    else expect(names).toContain('install_skill');
+    expect(names).not.toContain('install_skill');
     const preserved = JSON.stringify(run.configuration);
     const cursor = (await store.getMetadata()).lastChangeCursor;
     const recoveryInput = {

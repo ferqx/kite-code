@@ -1,0 +1,78 @@
+import { createHash } from 'node:crypto';
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+
+/** Bundle once per service generation. The launcher uses the host runtime, never PATH. */
+export async function buildSkillCli(output: string, service = resolve(import.meta.dir, '..')) {
+  const directory = resolve(output, 'skill-cli');
+  mkdirSync(directory, { recursive: true });
+  const build = await Bun.build({
+    entrypoints: [join(service, 'src/skill-cli-main.ts')],
+    outdir: directory,
+    naming: 'main.mjs',
+    target: 'node',
+    packages: 'bundle',
+    plugins: [
+      {
+        name: 'skill-cli-jsonc',
+        setup(builder) {
+          builder.onResolve({ filter: /^jsonc-parser$/ }, () => ({
+            path: Bun.resolveSync('jsonc-parser/lib/esm/main.js', service),
+          }));
+        },
+      },
+    ],
+  });
+  if (!build.success) throw new AggregateError(build.logs, 'skill_cli_build_failed');
+  const windows = process.platform === 'win32';
+  const launcher = join(directory, windows ? 'kite-skill-cli.exe' : 'kite-skill-cli');
+  if (windows) {
+    const cfg = Bun.spawnSync(['rustc', '--print', 'cfg']);
+    const target = cfg.stdout.toString().match(/^target_env="(gnu|msvc)"\r?$/m)?.[1];
+    if (!target) throw Error('skill_cli_linker_unsupported');
+    const result = Bun.spawnSync(
+      [
+        'rustc',
+        '--edition=2021',
+        '-O',
+        '-C',
+        'linker=rust-lld',
+        '-C',
+        target === 'msvc' ? 'link-arg=/timestamp:0' : 'link-arg=--no-insert-timestamp',
+        '--remap-path-prefix',
+        `${service}=C:\\kite-source`,
+        join(service, 'scripts/skill-cli-launcher.rs'),
+        '-o',
+        launcher,
+      ],
+      { stderr: 'inherit' },
+    );
+    if (result.exitCode !== 0) throw Error('skill_cli_launcher_build_failed');
+  } else {
+    writeFileSync(
+      launcher,
+      `#!/bin/sh
+set -eu
+unset NODE_PATH NODE_OPTIONS NODE_COMPILE_CACHE BUN_OPTIONS
+script="\${0%/*}/main.mjs"
+case "$KITE_SKILL_NODE" in
+  /*/bun) exec "$KITE_SKILL_NODE" --no-install --no-env-file "$script" "$@" ;;
+  /*) export ELECTRON_RUN_AS_NODE=1 ;;
+  *) exit 2 ;;
+esac
+exec "$KITE_SKILL_NODE" --no-global-search-paths "$script" "$@"
+`,
+    );
+    chmodSync(launcher, 0o755);
+  }
+  const digest = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
+  writeFileSync(
+    join(directory, 'manifest.json'),
+    JSON.stringify({
+      launcher: digest(launcher),
+      script: digest(join(directory, 'main.mjs')),
+    }),
+  );
+}
+
+if (import.meta.main) await buildSkillCli(process.argv[2] ?? 'dist');

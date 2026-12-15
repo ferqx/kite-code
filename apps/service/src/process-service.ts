@@ -70,6 +70,7 @@ import {
   runtimeProtectionRoots,
   verifyRuntimeProtection,
 } from './runtime-protection';
+import { skillCliRuntime } from './skill-cli-runtime';
 import { encodeServiceStartupDiagnostic } from './startup-diagnostic';
 import { measureServiceStartup } from './startup-timing';
 import {
@@ -768,6 +769,7 @@ async function packagedShellAssets(
     : process.execPath;
   const officeSkills = bundledOfficeSkillDirectory();
   const officeCli = bundledOfficeCliAsset();
+  const skillCli = skillCliRuntime();
   const frameworks = electronFrameworks(process.execPath);
   const ownedKeys = new Set([
     'KITE_DOCUMENTS_BUN',
@@ -775,6 +777,9 @@ async function packagedShellAssets(
     'KITE_DOCUMENTS_NODE',
     'KITE_OFFICE_SKILLS_DIR',
     'KITE_OFFICE_CLI',
+    'KITE_SKILL_CLI',
+    'KITE_SKILL_NODE',
+    'KITE_SKILL_USER_ROOT',
     'ELECTRON_RUN_AS_NODE',
   ]);
   const ripgrep = withBundledRipgrep(
@@ -805,6 +810,7 @@ async function packagedShellAssets(
         : {}),
       ...(officeSkills ? { KITE_OFFICE_SKILLS_DIR: officeSkills } : {}),
       ...(officeCli ? { KITE_OFFICE_CLI: officeCli } : {}),
+      ...skillCli?.env,
     },
     supervisorPath,
     bunExecutable: process.execPath,
@@ -821,6 +827,7 @@ async function packagedShellAssets(
       runtimeReadOnlyRoots: [
         ...(frameworks ? [frameworks] : []),
         ...(officeCli ? [dirname(officeCli)] : []),
+        ...(skillCli ? [skillCli.root] : []),
         ...(helper ? [dirname(helper)] : []),
         ...(officeSkills ? [officeSkills] : []),
       ],

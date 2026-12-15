@@ -50,9 +50,9 @@ API中的close只缩减当前准确页面控制；固定浏览器能力均免审
 
 [内置 Office 来源](office-source.ts)按固定清单核对正文和声明资源的字节。内置目录包含 OfficeCLI 的 Word、Excel 和 PPT 基础技能以及独立的 PDF 技能。知识资源接口返回清单中声明的文本。 [Office 资产和执行条件](../tools/documents/README.md#内置-office-skills)
 
-[内置 `skill-installer`](../../assets/skills/skill-installer/SKILL.md)以 `kite.skill-installer` 发布正文 SHA-256。模型按正文区分推荐和安装请求。明确要求安装时使用桌面宿主提供的 `install_skill`，自动核对授权并报告结果。 [Service 安装职责](../../../../apps/service/README.md#桌面技能安装与历史注册)
+[内置 `skill-installer`](../../assets/skills/skill-installer/SKILL.md)以 `kite.skill-installer` 发布正文 SHA-256。模型按正文区分推荐和安装请求。明确要求安装时用现有 Shell 调用宿主提供的 `KITE_SKILL_CLI`，核对逐项 JSON 结果。新请求仅表达安装意愿并询问推荐时不写入，明确委托挑选并安装才执行。正文按用户目标比较已可用技能和候选，区分推荐、委托选装、示例和实际试用。新技能尚未进入本轮目录时，已授权的纯文本任务可明确说明后按已核实文件处理，不声称已加载。正文涵盖来源解析、批量选择、归档与依赖检查、更新和中断恢复。个人技能按用户目录规则验证，项目技能还需登记项目配置。固定程序负责写入、登记和校验；模型不自行拼装文件发布命令，不自动运行下载的代码。 [Service 安装职责](../../../../apps/service/README.md#桌面技能安装与历史注册)
 
-[内置 `skill-creator`](../../assets/skills/skill-creator/SKILL.md)以 `kite.skill-creator` 发布。模型按正文使用本轮文件工具创建或更新技能，按实际任务验证正文、相对资源和代表性用例。两个技能共用[单文件 Markdown 知识源](builtin-markdown.ts)，以准确正文的 SHA-256 作为版本。
+[内置 `skill-creator`](../../assets/skills/skill-creator/SKILL.md)以 `kite.skill-creator` 发布。目录摘要将创作和内容编辑交给创作技能，按已有来源升级、修复或处理冲突交给安装技能。模型按正文使用本轮文件工具创建或修改技能，按实际任务验证正文、相对资源和代表性用例。两个技能共用[单文件 Markdown 知识源](builtin-markdown.ts)，以准确正文的 SHA-256 作为版本。
 
 实际文件资源由 Agent 的[知识读取作用域](../platform/knowledge-reads.ts)保有，factory 本身仍无 I/O。具体 Skill／项目 factory 提供 `dispose()`，可信宿主可显式传入同一 `knowledgeScope`；关闭封新操作、等待已准入的完整正文／资源读取，并缓存同一次结果。只有原 FileHandle／fd 关闭确认成功才释放，失败保原读取错误、关闭错误和全部原资源；`KnowledgeReadCleanupError` 不能降为目录局部错误或取消成功，不自动重试关闭。普通坏文本等错误在关闭成功后仍按原合同局部不可用。`ContextSources` 和持久来源身份不增加生命周期或取消字段。
 

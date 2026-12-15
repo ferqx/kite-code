@@ -218,14 +218,13 @@ export function createConfiguredSkillSource(
           states.set(skill.id, state);
           // Classify configured locations before reading their metadata.
           const path =
-            typeof skill.path === 'string'
+            typeof skill.path === 'string' && skill.path.length > 0
               ? isAbsolute(skill.path)
                 ? resolve(skill.path)
                 : resolve(root, skill.path)
               : undefined;
           if (
             path &&
-            skill.path !== '' &&
             !path.includes('\0') &&
             trustedRoots.some((trusted) => inside(trusted, path))
           ) {

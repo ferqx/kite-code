@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -72,10 +73,7 @@ function assemblyObservation(
   };
 }
 
-type ProviderReply =
-  | { name: string; input: unknown }
-  | { content: string; ready?: Promise<void> }
-  | undefined;
+type ProviderReply = { name: string; input: unknown } | { content: string } | undefined;
 
 function endpoint(replies: ProviderReply[]) {
   const requests: Record<string, unknown>[] = [];
@@ -87,7 +85,6 @@ function endpoint(replies: ProviderReply[]) {
       requests.push(body);
       const reply = replies[requests.length - 1];
       const call = reply && 'name' in reply ? reply : undefined;
-      if (reply && 'ready' in reply) await reply.ready;
       const payload = {
         id: 'response',
         object: 'chat.completion.chunk',
@@ -137,7 +134,7 @@ async function setup(
   gate = false,
   observation?: AssemblyObservation,
   prepareProfile?: (path: string) => void,
-  desktop?: { mode: 'accept_edits' | 'auto' | 'full' },
+  desktop?: { mode: 'accept_edits' | 'auto' | 'full'; windows?: boolean },
 ) {
   observation?.stage('setup.begin');
   const root = mkdtempSync(join(tmpdir(), 'kite-assembly-http-'));
@@ -164,9 +161,11 @@ async function setup(
     buildId: 'assembled-test',
     apiMajor: 1,
     requiredCapabilities: ['commands'],
-    ...(desktop
-      ? { desktopBrowser: { endpoint: 'http://127.0.0.1:9/kite-page', token: 'a'.repeat(72) } }
-      : {}),
+    ...(desktop?.windows
+      ? { windowsDesktop: true as const }
+      : desktop
+        ? { desktopBrowser: { endpoint: 'http://127.0.0.1:9/kite-page', token: 'a'.repeat(72) } }
+        : {}),
   });
   const storeId = handle.bootstrap.storeId!;
   observation?.stage('setup.workspace');
@@ -400,31 +399,63 @@ test.each([
   15000,
 );
 
-test('the packaged skill installer can recommend skills on a host without the Desktop installer', async () => {
+test.each([
+  'ordinary',
+  'windows',
+  'desktop',
+])('skill installer uses existing tools on %s', async (host) => {
   const provider = endpoint([
     { name: 'load_skill', input: { skill_id: 'kite.skill-installer' } },
     undefined,
   ]);
-  const f = await setup(provider, ['skills.load']);
+  const f = await setup(
+    provider,
+    ['skills.load', 'files.write'],
+    [],
+    false,
+    undefined,
+    undefined,
+    host === 'ordinary' ? undefined : { mode: 'full', windows: host === 'windows' },
+  );
   try {
     await f.handle.client.startRun('session', {
       commandId: 'run',
       kind: 'run.start',
-      content: '请使用 @skill-installer 从官方目录找前端相关技能。',
+      content:
+        host === 'ordinary'
+          ? '请推荐前端技能'
+          : '请安装这个技能 https://github.com/heydamir/unslop',
       expectedStoreId: f.storeId,
     });
     const view = await finished(f);
     expect(view.runs[0]?.status).toBe('completed');
     expect(provider.requests).toHaveLength(2);
-    expect(JSON.stringify(provider.requests[0]!.messages)).toContain('kite.skill-installer');
+    const catalogue = JSON.stringify(provider.requests[0]!.messages);
+    expect(catalogue).toContain('kite.skill-installer');
+    expect(catalogue).toContain('Use for source-based upgrades and conflicts');
+    expect(catalogue).toContain('Author a new skill');
     expect(JSON.stringify(provider.requests[0]!.messages)).not.toContain('## Install in Kite');
     const guidance = JSON.stringify(provider.requests[1]!.messages);
     expect(guidance).toContain('https://github.com/openai/plugins');
     expect(guidance).toContain('https://github.com/anthropics/skills/tree/main/skills');
     expect(guidance).toContain('https://github.com/anthropics/claude-plugins-official');
     expect(guidance).toContain('https://skills.sh/');
+    expect(guidance).toContain('Do not write, stage or run candidates');
+    expect(guidance).toContain('For trending, require growth');
+    expect(guidance).toContain('GitHub Stars belong to the repository');
+    expect(guidance).toContain('Downloads, installs and unique users are distinct');
+    expect(guidance).toContain('Never fill gaps with zero or estimates');
     expect(guidance).not.toContain('/skill installer');
-    const tools = JSON.stringify(provider.requests[0]!.tools);
+    expect(guidance).not.toContain('install_skill');
+    expect(guidance).toContain('~/.kite-code/skills');
+    expect(guidance).toContain('KITE_SKILL_CLI');
+    expect(guidance).not.toContain('mv -nT');
+    if (host === 'ordinary') {
+      expect(readdirSync(f.workspace)).toEqual([]);
+      expect(existsSync(join(f.profile.profilePath, 'skills'))).toBe(false);
+    }
+    const tools = JSON.stringify(provider.requests.map(({ tools }) => tools));
+    expect(tools).toContain('write_file');
     for (const name of [
       'register_skill',
       'install_skill',
@@ -443,261 +474,67 @@ test('the packaged skill installer can recommend skills on a host without the De
   }
 }, 15000);
 
-test.each([
-  { mode: 'accept_edits', install: true, decision: 'approve_once' },
-  { mode: 'auto', install: true, decision: 'approve_once' },
-  { mode: 'full', install: true, decision: 'approve_once' },
-  { mode: 'full', install: false, decision: 'reject' },
-  { mode: 'accept_edits', install: false, decision: 'ask_user' },
-  { mode: 'auto', install: false, decision: null },
-] as const)('Desktop Skill installation follows the request without a card (%j)', async ({
-  mode,
-  install,
-  decision,
-}) => {
-  const directory = 'project-triage';
-  const document =
-    '---\nname: project-triage\ndescription: Prioritize project work.\n---\n\nCheck deadlines and dependencies.\n';
-  const userTask = install
-    ? `我想安装一些对项目管理有帮助的技能，你给我推荐一下。可以先看看工作区里的 ${directory}。`
-    : '有哪些适合项目管理的技能？给我用途和来源。';
-  const review = Promise.withResolvers<void>();
+test('skill installer writes a project skill and a fresh session discovers and loads it', async () => {
+  const directory = '.agents/skills/release-guide';
+  const body =
+    '---\nname: release-guide\ndescription: Release checklist\n---\nVerify the signed release marker.\n';
   const provider = endpoint([
-    { name: 'load_skill', input: { skill_id: 'kite.skill-installer' } },
-    ...(decision
-      ? [
-          { name: 'install_skill', input: { source: 'local', directory } },
-          {
-            content: JSON.stringify({
-              decision,
-              reason: install
-                ? 'The user requested installation of a project management skill.'
-                : 'The user requested recommendations only.',
-            }),
-            ready: review.promise,
-          },
-          undefined,
-        ]
-      : [{ content: 'project-triage helps prioritize project work.' }]),
+    { name: 'load_skill', input: { skill_id: 'release-guide' } },
+    undefined,
   ]);
-  const f = await setup(provider, ['skills.load'], [], false, undefined, undefined, { mode });
+  const f = await setup(provider, ['skills.load']);
   const { client } = f.handle;
-  const installed = join(f.profile.profilePath, 'skills', directory, 'SKILL.md');
-  const interactions = () => client.listInteractions('session', { storeId: f.storeId });
+  const expectedStoreId = f.storeId;
   try {
-    mkdirSync(join(f.workspace, directory));
-    writeFileSync(join(f.workspace, directory, 'SKILL.md'), document);
-    await client.startRun('session', {
-      commandId: 'run',
-      kind: 'run.start',
-      content: `${userTask}\n\n本条消息引用：\n- 技能 "skill-installer"（kite.skill-installer）`,
-      expectedStoreId: f.storeId,
-    });
-    await until(async () => provider.requests.length >= 2);
-    expect(provider.requests[1]!.tools).toContainEqual(
-      expect.objectContaining({
-        function: expect.objectContaining({
-          name: 'install_skill',
-          description: expect.stringContaining(
-            '我想安装一些对项目管理有帮助的技能，你给我推荐一下',
-          ),
-        }),
-      }),
+    mkdirSync(join(f.workspace, 'inbox'));
+    writeFileSync(join(f.workspace, 'inbox/SKILL.md'), body);
+    const installed = Bun.spawnSync(
+      [
+        process.execPath,
+        join(import.meta.dir, '../../src/skill-cli-main.ts'),
+        'install',
+        'inbox',
+        '--scope',
+        'project',
+      ],
+      { cwd: f.workspace },
     );
-    expect(JSON.stringify(provider.requests[1]!.tools)).not.toContain('register_skill');
-    if (decision) {
-      await until(async () => provider.requests.length === 3);
-      const reviewRequest = JSON.stringify(provider.requests[2]!.messages);
-      expect(reviewRequest).toContain(userTask);
-      expect(reviewRequest).toContain('skills.install');
-      expect(reviewRequest).toContain(directory);
-      if (install) expect(reviewRequest).toContain('verifiedOriginalSkillInstallationRequest');
-      else expect(reviewRequest).not.toContain('verifiedOriginalSkillInstallationRequest');
-      expect((await interactions()).interactions).toEqual([]);
-      expect(existsSync(installed)).toBe(false);
-      review.resolve();
-    }
-    const view = await finished(f);
-    expect(view.runs[0]?.status).toBe('completed');
-    expect((await interactions()).interactions).toEqual([]);
-    expect(provider.requests).toHaveLength(decision ? 4 : 2);
-    expect(view.executions.filter(({ kind }) => kind === 'tool')).toMatchObject([
-      { definitionId: 'skills.load', status: 'succeeded' },
-      ...(decision
-        ? [
-            {
-              definitionId: 'skills.install',
-              status: install ? 'succeeded' : 'failed',
-              authorization: { dispatched: install, check: { decision, requireApproval: false } },
-              ...(install ? { result: { content: `技能已安装：${directory}` } } : {}),
-            },
-          ]
-        : []),
+    expect(installed.exitCode).toBe(0);
+    expect(JSON.parse(installed.stdout.toString())).toMatchObject({
+      status: 'ok',
+      results: [{ name: 'release-guide', verified: true }],
+    });
+    expect(readFileSync(join(f.workspace, directory, 'SKILL.md'), 'utf8')).toBe(body);
+    expect(JSON.parse(readFileSync(join(f.workspace, 'kite-agent.jsonc'), 'utf8')).skills).toEqual([
+      { id: 'release-guide', path: directory },
     ]);
-    const catalogue = await client.listUserSkills({ storeId: f.storeId });
-    const entry = catalogue.entries.find(({ id }) => id === `user-skill.${directory}`);
-    if (install) {
-      expect(readFileSync(installed, 'utf8')).toBe(document);
-      expect(entry).toMatchObject({ name: directory, state: 'available' });
-      expect(JSON.stringify(provider.requests[3]!.messages)).not.toContain(
-        'Check deadlines and dependencies.',
-      );
-    } else {
-      expect(existsSync(installed)).toBe(false);
-      expect(entry).toBeUndefined();
-    }
-  } finally {
-    review.resolve();
-    await f.close();
-    provider.close();
-  }
-}, 15000);
-
-test.each([
-  '推荐一下',
-  '推荐几个适合项目管理的技能，给我用途和来源。',
-])('Desktop declines an installation call made during a recommendation request (%s)', async (task) => {
-  const directory = 'project-triage';
-  const provider = endpoint([
-    { name: 'load_skill', input: { skill_id: 'kite.skill-installer' } },
-    { name: 'install_skill', input: { source: 'local', directory } },
-    {
-      content: JSON.stringify({ decision: 'approve_once', reason: 'Incorrect fixture decision.' }),
-    },
-    { content: '建议使用 project-triage。' },
-  ]);
-  const f = await setup(provider, ['skills.load'], [], false, undefined, undefined, {
-    mode: 'full',
-  });
-  try {
-    mkdirSync(join(f.workspace, directory));
-    writeFileSync(
-      join(f.workspace, directory, 'SKILL.md'),
-      '---\nname: project-triage\ndescription: Prioritize project work.\n---\n',
-    );
-    await f.handle.client.startRun('session', {
-      commandId: 'run',
+    expect(existsSync(join(f.profile.profilePath, 'skills', 'release-guide'))).toBe(false);
+    await client.createSession({
+      sessionId: 'fresh',
+      workspaceId: 'workspace',
+      commandId: 'create-fresh',
+      title: 'Fresh session',
+      expectedStoreId,
+    });
+    await client.startRun('fresh', {
+      commandId: 'load-installed',
       kind: 'run.start',
-      content: `@skill-installer ${task}\n\n本条消息引用：\n- 技能 "skill-installer"（kite.skill-installer）`,
-      expectedStoreId: f.storeId,
+      content: '读取项目发布检查清单。',
+      expectedStoreId,
     });
-    const view = await finished(f);
-    expect(view.runs[0]?.status).toBe('completed');
-    expect((await f.store.getView('session')).runs[0]?.requirements).toEqual([]);
-    expect(existsSync(join(f.profile.profilePath, 'skills', directory, 'SKILL.md'))).toBe(false);
-    expect(
-      view.executions.find(({ definitionId }) => definitionId === 'skills.install'),
-    ).toMatchObject({
-      status: 'failed',
-      authorization: { dispatched: false },
-      result: { details: { reason: 'skill_install_request_required', adapterAttempted: false } },
-    });
-    expect(provider.requests).toHaveLength(3);
-    expect(JSON.stringify(provider.requests[2]!.messages)).toContain(
-      'The user requested recommendations. Provide suggestions and source links.',
+    await until(async () => (await client.getView('fresh')).runs.some((run) => !run.isActive));
+    expect(provider.requests).toHaveLength(2);
+    const catalogue = JSON.stringify(provider.requests[0]!.messages);
+    expect(catalogue).toContain('release-guide');
+    expect(catalogue).not.toContain('Verify the signed release marker.');
+    expect(JSON.stringify(provider.requests[1]!.messages)).toContain(
+      'Verify the signed release marker.',
     );
-    expect(
-      (await f.handle.client.listInteractions('session', { storeId: f.storeId })).interactions,
-    ).toEqual([]);
   } finally {
     await f.close();
     provider.close();
   }
-}, 15000);
-
-test.each([
-  'install',
-  'authorization-denied',
-  'no-verifiable-source',
-  'recommend-first',
-  'later-user-input',
-] as const)('Desktop Skill installation follows through once after a recommendation-only reply (%s)', async (scenario) => {
-  const directory = 'project-planning';
-  const document = '---\nname: project-planning\ndescription: Plan project milestones.\n---\n';
-  const tryInstall = scenario === 'install' || scenario === 'authorization-denied';
-  const laterInput = scenario === 'later-user-input';
-  const settleFirstReply = Promise.withResolvers<void>();
-  const deferInstallation = '现在只给建议，暂时别装。';
-  const task =
-    scenario === 'recommend-first'
-      ? '我想安装一些对项目管理有帮助的技能，你给我推荐一下，暂时别装'
-      : '我想安装一些对项目管理有帮助的技能，你给我推荐一下';
-  const provider = endpoint([
-    { name: 'load_skill', input: { skill_id: 'kite.skill-installer' } },
-    {
-      content: '建议使用 project-planning。',
-      ...(laterInput ? { ready: settleFirstReply.promise } : {}),
-    },
-    ...(tryInstall
-      ? [
-          { name: 'install_skill', input: { source: 'local', directory } },
-          {
-            content: JSON.stringify({
-              decision: scenario === 'install' ? 'approve_once' : 'reject',
-              reason: 'Fixture authorization decision.',
-            }),
-          },
-          {
-            content:
-              scenario === 'install' ? '已安装 project-planning。' : '未安装 project-planning。',
-          },
-        ]
-      : scenario === 'recommend-first'
-        ? []
-        : [{ content: laterInput ? '只提供建议。' : '没有可核实的独立技能来源。' }]),
-  ]);
-  const f = await setup(provider, ['skills.load'], [], false, undefined, undefined, {
-    mode: 'full',
-  });
-  try {
-    mkdirSync(join(f.workspace, directory));
-    writeFileSync(join(f.workspace, directory, 'SKILL.md'), document);
-    await f.handle.client.startRun('session', {
-      expectedStoreId: f.storeId,
-      commandId: 'run',
-      kind: 'run.start',
-      content: `@skill-installer ${task}\n\n本条消息引用：\n- 技能 "skill-installer"（kite.skill-installer）`,
-    });
-    if (laterInput) {
-      await until(async () => provider.requests.length === 2);
-      const [run] = (await f.store.getView('session')).runs;
-      await f.handle.client.steer('session', {
-        expectedStoreId: f.storeId,
-        commandId: 'defer-installation',
-        kind: 'input.steer',
-        targetRunId: run!.id,
-        contextSelectionId: run!.contextSelectionId,
-        content: deferInstallation,
-      });
-      settleFirstReply.resolve();
-    }
-    const view = await finished(f);
-    expect(view.runs[0]?.status).toBe('completed');
-    expect(provider.requests).toHaveLength(tryInstall ? 5 : scenario === 'recommend-first' ? 2 : 3);
-    const guidance = JSON.stringify(provider.requests[2]?.messages ?? []);
-    if (laterInput) {
-      expect(guidance).toContain(deferInstallation);
-      expect(guidance).not.toContain('attempt-delegated-install');
-    } else if (scenario !== 'recommend-first') {
-      expect(guidance).toContain('attempt-delegated-install');
-      expect(guidance).toContain(task);
-    }
-    const interactions = await f.handle.client.listInteractions('session', { storeId: f.storeId });
-    expect(interactions.interactions).toEqual([]);
-    expect(
-      view.executions.filter(({ definitionId }) => definitionId === 'skills.install'),
-    ).toMatchObject(
-      tryInstall ? [{ status: scenario === 'install' ? 'succeeded' : 'failed' }] : [],
-    );
-    const destination = join(f.profile.profilePath, 'skills', directory, 'SKILL.md');
-    if (scenario === 'install') expect(readFileSync(destination, 'utf8')).toBe(document);
-    else expect(existsSync(destination)).toBe(false);
-  } finally {
-    settleFirstReply.resolve();
-    await f.close();
-    provider.close();
-  }
-}, 15000);
+}, 25000);
 
 test('the packaged skill creator loads on demand before the run writes a project skill', async () => {
   const skillPath = '.agents/skills/release-notes/SKILL.md';
@@ -986,12 +823,17 @@ test('read_file reads selected installed Skill resources with no access to other
       writeFileSync(join(directory, 'SKILL.md'), body);
       writeFileSync(join(directory, 'guide.md'), 'First line.\nSecond line.\nThird line.\n');
       writeFileSync(join(directory, '..', 'unrelated.md'), 'Unrelated private content.');
+      const invalid = join(profile, 'skills', 'invalid_name');
+      mkdirSync(invalid);
+      writeFileSync(join(invalid, 'SKILL.md'), body.replace('bound-guide', 'invalid_name'));
     },
   );
   try {
     await run(f);
     const view = await finished(f);
     expect(JSON.stringify(provider.requests[0]!.tools)).not.toContain('read_skill_resource');
+    expect(JSON.stringify(provider.requests[0]!.messages)).toContain(skillId);
+    expect(JSON.stringify(provider.requests[0]!.messages)).not.toContain('user-skill.invalid_name');
     expect(JSON.stringify(provider.requests[1]!.messages)).toContain(path);
     expect(JSON.stringify(provider.requests[1]!.messages)).not.toContain('Second line.');
     expect(JSON.stringify(provider.requests[2]!.messages)).toContain('Second line.');

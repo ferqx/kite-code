@@ -1,6 +1,6 @@
 ---
 name: skill-creator
-description: Create, revise, or evaluate a reusable agent skill from a workflow, examples, or feedback.
+description: Author a new skill or edit and evaluate its instructions from examples, workflows or feedback. Use skill-installer for installing or updating from an existing source.
 ---
 
 # Create skills in Kite

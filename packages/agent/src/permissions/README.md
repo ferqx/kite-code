@@ -6,7 +6,7 @@
 
 统一新版授权使用[工具行为注册](../tool-behavior.ts)、[结构化范围合同](../permission-grants.ts)和通用审核回执；当前接纳、消费与撤销合同归[grant owner](../storage/sqlite/permission-grants.README.md)，用户行为归[授权手册](../../../../docs/handbook/features/tools-and-approvals.md)。Shell、Files、Worktree 的领域范围由工具 owner 提供，权限、Interaction 和通用 SQL 不根据工具名计算范围。
 
-内置桌面 `skills.install` v1 的能力声明带 `requiresTaskAuthorization`，按扩展、定义及版本核对。三种模式均在权限与信任约束之后走现有任务审核，使用原用户任务和准确工具输入。仅接受本次明确的模型批准，审核要求人工、拒绝或技术失败时结束此次调用，不生成确认卡或会话内复用授权。[权限策略](index.ts) · [派发回归](../../../../apps/service/test/isolated/assembly-http.test.ts)
+仅历史桌面 Run 封存的 `skills.install` v1 的能力声明带 `requiresTaskAuthorization`，按扩展、定义及版本核对。三种模式均在权限与信任约束之后走现有任务审核，使用原用户任务和准确工具输入。仅接受本次明确的模型批准，审核要求人工、拒绝或技术失败时结束此次调用，不生成确认卡或会话内复用授权。[权限策略](index.ts) · [历史安装回归](../../../../apps/service/test/isolated/conversation-skill-registration-lifecycle.test.ts)
 
 经核对的桌面原请求或最新用户引导为明确的纯推荐时，该安装调用在自动审核前被拒绝。其他输入继续核对准确调用和当前约束。原桌面根 Run 保存了委托选择并安装的收尾义务且没有后续用户引导时，审核还收到该请求的原 Command ID 和用户已委托选装的结构化证据。这类审核按用户指令、已提交答复、适用的拒绝记录和本次调用取证，排除助手普通回复中的进度描述。审核输入保存所用投影的标记，旧证据按原形状读取。 [审核上下文](check-context.ts) · [审核请求投影](../authorization-check-input.ts) · [Service 安装职责](../../../../apps/service/README.md#桌面技能安装与历史注册)
 
@@ -184,7 +184,7 @@ Windows 桌面 PowerShell 使用[所选安装的 AST 解析器](powershell-comma
 
 [真实 pending approval SIGKILL 回归](../../test/isolated/recovery/live-approval-crash.test.ts)在审批卡和原 planned Tool 已耐久后杀死自有进程（核 SIGKILL/137），只读重开保持原卡/Run/执行和 cursor、模型 ledger 不增长。随后持久根模式由请求批准改为 Full，冷 Runtime 观察仍不准备 Provider；错误主体显式恢复被拒，准确原 Run 显式恢复才读取当前 applied control revision、同事务失效旧卡并派发原 Tool。外置 ledger 核原效果一次、已成功原 Model 不重放、重复同一恢复不增效果；原 request/source 不变、answer 仍 null，唯一失效回执保准确原revision/当前controls。该 fixture只验证这一实际进程丢失与模式变化边界，不替代其他平台或所有自动审核崩溃场景。
 
-`accept_edits` 的受限 PowerShell 在可信父 Tool 只调度同一附着 `shell.command`、且当前策略包含该 Job 时，将默认审批交给 Job。父 Tool 先通过自身能力与硬限制核验，Job 原批准及派发分别核当前策略和原回执。与其他权限合成时，各方继续核各自要求。Windows x64／Bun 1.4.4 源码 Service 回归使用本机真实受限进程及受控模型，覆盖同命令两轮各一张 Job 卡、首轮一次效果、次轮拒绝零派发，以及两个 Windows 后端的 Auto。 [默认策略](index.ts) · [可信分类](shell.ts) · [原生回归](../../../../apps/service/test/isolated/windows-shell-auto.test.ts)
+`accept_edits` 的受限 PowerShell 与受限 Git Bash 在可信父 Tool 只调度同一附着 `shell.command`、且当前策略包含该 Job 时，将默认审批交给 Job。父 Tool 先通过自身能力与硬限制核验，Job 原批准及派发分别核当前策略和原回执。与其他权限合成时，各方继续核各自要求。Windows x64／Bun 1.4.4 源码 Service 回归使用本机真实受限进程及受控模型，覆盖同命令两轮各一张 Job 卡、首轮一次效果、次轮拒绝零派发，以及两个 Windows 后端的 Auto。 [默认策略](index.ts) · [可信分类](shell.ts) · [原生回归](../../../../apps/service/test/isolated/windows-shell-auto.test.ts)
 
 macOS 正式宿主的请求批准模式保留父 Tool 的精确人工批准，在可信 Shell 行为与 Store 双重核验后，仅对其准确附着的 Job 共用默认人工决定。Job 核自己的真实定义、当前模式和批准范围，最后仍检查此次父批准或未撤销的精确命令授权；不继承独立自定义审批。父 Tool 的期限和生命周期仍属于授权摘要。与受限 PowerShell 由实际 Job 拥有批准的既有选择不同，不改变 Windows、Auto 或 Full。实现与限制见 [Shell owner](../tools/shell.README.md)。
 

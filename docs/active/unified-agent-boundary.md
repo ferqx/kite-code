@@ -667,7 +667,7 @@ Service 依据实际注册的知识源资格签发系统级内置 Skill 目录�
 
 新模型请求用 `load_skill` 加载正文。`read_file` 读取技能资料时沿本次 Run 选择的准确来源、技能版本及声明路径核验，内置与受管资料地址只提供单文件只读访问。原 Run 封存的 `skills.resource` 继续按原目录恢复，读取回执沿原归属。[Service 知识目录](../../apps/service/README.md#同源-skill-知识目录)
 
-桌面根会话在可用的 `skill-installer` 范围内选择 `skills.install` v1。权限层核对原任务和准确调用，对经核实的纯推荐请求在自动审核前拒绝安装。Service 校验派发回执、原工具尝试及技能快照后发布。明确委托安装且同时请 Kite 推荐的原始输入可登记一次性收尾义务，用既有 completion governance 补一次模型工作。恢复使用原义务、继续出处及封存定义，历史 `skills.register.github` v1 继续消费原确认。两项用户级写入能力均不能继承给子任务。 [技能安装与恢复](../../apps/service/README.md#桌面技能安装与历史注册)
+Windows 受限 Git Bash 与 PowerShell 在 accept_edits 下由附着的 shell.command 承担实际进程审批，父工具仍受权限上限约束。新 Run 加载安装技能只取得操作说明，通过现有 Shell 调用同代 Service 的固定安装程序，沿用 Shell 文件及网络权限。安装程序与桌面市场共享快照发布，不增加模型工具。项目登记按原配置内容及目录身份复核；安装回执不代表模型已加载技能。仅历史 Run 接续与恢复可按原封存身份使用 `skills.install` v1 或 `skills.register.github` v1，保留原审核、确认、收尾义务和发布检查。子任务不继承这两项能力。[技能安装与恢复](../../apps/service/README.md#桌面技能安装与历史注册)
 
 新 Run 的模型目录移除 `propose_mcp_source`。桌面端通过「插件」页新增自定义 MCP，项目配置入口不变。已封存 `mcp.source.register` v1 的原 Run 继续使用准确的历史定义，连接和工具调用仍独立核验。[MCP 来源装配](../../apps/service/README.md#自定义-mcp-表单与启动配置)
 

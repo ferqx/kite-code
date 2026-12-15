@@ -1884,11 +1884,15 @@ export async function createShellConfiguration(input: {
         return {
           commandDigest: digestShellCommand(request, value, directory, classified),
           ...(host &&
-          options.windows?.kind === 'powershell' &&
+          windows &&
+          !native &&
           policy?.mode === 'accept_edits' &&
           request.kind === 'tool' &&
           value.cancellation !== 'detached'
-            ? { schedulesPowerShellJob: true as const }
+            ? {
+                schedulesWindowsShellJob:
+                  windows.kind === 'powershell' ? ('powershell' as const) : ('git-bash' as const),
+              }
             : {}),
           ...(verifiedRead ? { safeRead: true, effects: ['read'] as const } : {}),
           ...(ps && !ps.readOnly

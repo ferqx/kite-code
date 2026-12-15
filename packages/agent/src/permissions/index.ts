@@ -58,8 +58,8 @@ export interface CapabilityDescription extends CapabilityIdentity {
   readonly requiresApproval?: true;
   /** A managed Skill install requires its original user task to authorize the write. */
   readonly requiresTaskAuthorization?: true;
-  /** Trusted confined PowerShell Tool whose attached Job owns the process approval. */
-  readonly schedulesPowerShellJob?: true;
+  /** Trusted confined Windows Shell Tool whose attached Job owns the process approval. */
+  readonly schedulesWindowsShellJob?: 'powershell' | 'git-bash';
   /** Only the registered Windows native Git Bash contract; parents schedule, Jobs execute. */
   readonly windowsNativeUserProcess?: true;
   /** Trusted macOS graphical Shell contract. Only the exact Job can receive approval. */
@@ -192,8 +192,9 @@ function validDescription(description: CapabilityDescription) {
     (description.autoReview === undefined ||
       description.autoReview === 'check' ||
       description.autoReview === 'none') &&
-    (description.schedulesPowerShellJob === undefined ||
-      (description.schedulesPowerShellJob === true &&
+    (description.schedulesWindowsShellJob === undefined ||
+      ((description.schedulesWindowsShellJob === 'powershell' ||
+        description.schedulesWindowsShellJob === 'git-bash') &&
         description.kind === 'tool' &&
         description.definitionVersion === '1' &&
         ['shell.execute', 'shell.launch'].includes(description.definitionId) &&
@@ -234,7 +235,7 @@ function validDescription(description: CapabilityDescription) {
         description.executionScope.network === 'internet' &&
         !description.safeRead &&
         !description.windowsNativeUserProcess &&
-        !description.schedulesPowerShellJob &&
+        !description.schedulesWindowsShellJob &&
         !description.worktreeAuthorization &&
         !description.approvalExempt)) &&
     (description.reviewBehavior === undefined ||
@@ -324,7 +325,9 @@ function revision(policy: PermissionPolicySnapshot, description: CapabilityDescr
             : []),
           ...(description.requiresApproval ? ['requires_approval'] : []),
           ...(description.requiresTaskAuthorization ? ['requires_task_authorization'] : []),
-          ...(description.schedulesPowerShellJob ? ['schedules-powershell-job'] : []),
+          ...(description.schedulesWindowsShellJob
+            ? [`schedules-${description.schedulesWindowsShellJob}-job`]
+            : []),
           ...(description.windowsNativeUserProcess ? ['windows-native-user-process'] : []),
           ...(description.macosGuiShell
             ? [policy.mode === 'auto' ? 'macos-gui-shell-model-review' : 'macos-gui-shell']
@@ -565,7 +568,7 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
         return { ...controlProof, allowed: true, revision: boundRevision };
       if (
         policy.mode === 'accept_edits' &&
-        description.schedulesPowerShellJob &&
+        description.schedulesWindowsShellJob &&
         policy.allowed.some(
           ({ kind, definitionId, definitionVersion }) =>
             kind === 'job' && definitionId === 'shell.command' && definitionVersion === '1',

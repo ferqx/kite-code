@@ -20,7 +20,7 @@ export type SkillMarketplaceUninstallResult = {
   skillId: string;
 };
 
-function validSkillSlug(value: string) {
+export function validSkillSlug(value: string) {
   return (
     /^[a-z\d](?:[a-z\d-]{0,62}[a-z\d])?$/.test(value) &&
     !/^(?:con|prn|aux|nul|com[0-9]|lpt[0-9]|computer-use)$/.test(value)

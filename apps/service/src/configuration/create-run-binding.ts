@@ -589,25 +589,10 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           ? { restore: { route: recovery.searchRoute } }
           : {}),
       });
-      const installerSelected =
-        skillSelection === undefined ||
-        skillSelection.some((id) => id === 'kite.skill-installer' || id === 'skill-installer');
-      const canStartSkillInstallation =
-        !!conversationSkillRegistration &&
-        !existingRunIdentity &&
-        !selection &&
-        !session.parentSessionId &&
-        !workspaceUnavailable &&
-        !requirePlan &&
-        effective.tools?.some((tool) => tool.id === 'skills.load' && tool.enabled !== false) &&
-        !effective.tools?.some(
-          ({ id, enabled }) => id === conversationSkillToolId && enabled === false,
-        ) &&
-        installerSelected &&
-        !disabledSkills?.has('kite.skill-installer');
+      // Only resume installation tools sealed into an older run.
       const skillToolId = keepFrozenSkillRegistration
         ? conversationSkillToolId
-        : keepFrozenSkillInstall || canStartSkillInstallation
+        : keepFrozenSkillInstall
           ? builtinSkillInstallToolId
           : undefined;
       // Keep the original tool set on resume. Delegated work and maintenance have no visual surface.
