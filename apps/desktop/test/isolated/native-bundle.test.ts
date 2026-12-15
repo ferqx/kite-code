@@ -175,7 +175,9 @@ test.skipIf(process.platform !== 'darwin')(
             expect(reviews).toHaveLength(1);
             expect(body.tools ?? []).toEqual([]);
             const [review] = reviews;
-            let answer: { risk: string; reason: string } | { decision: string; reason: string };
+            let answer:
+              | { risk: string; authorization: string; scopeMatch: string; reason: string }
+              | { decision: string; reason: string };
             if (review.purpose === 'shell_risk') {
               expect(review.operation).toMatchObject({
                 definitionId: 'shell.execute',
@@ -188,7 +190,9 @@ test.skipIf(process.platform !== 'darwin')(
               });
               answer = {
                 risk: 'high',
-                reason: 'Simulated high risk must stop the original Shell call.',
+                authorization: 'low',
+                scopeMatch: 'exceeded',
+                reason: 'The simulated Shell call exceeds the authorized scope.',
               };
             } else {
               expect(fileReview).toBeUndefined();
@@ -404,7 +408,7 @@ test.skipIf(process.platform !== 'darwin')(
             status: 'failed',
             authorization: {
               dispatched: false,
-              check: { status: 'succeeded', decision: 'ask_user' },
+              check: { status: 'succeeded', decision: 'reject' },
             },
             result: { details: { code: 'permission_denied' } },
           });

@@ -16,7 +16,7 @@ MCP 动态 Tool 的审批材料通过 [untrustedMcpTool](mcp-tool-context.ts) �
 
 Shell 的模型启动入口统一为 `shell_execute`，顶层 filesystem/network 由[共享输入解析](../shell-input.ts)解释为独立请求，省略默认工作区写入／离线；原 Job 仍使用既有 command/permissions 合同。新 description 只用于展示，从风险模型输入移除，命令摘要与批准复用不使用它；完整原 Tool 输入及派发完整性摘要不删字段。前后台使用同一路径，background:true 纳入执行语义摘要，默认前台与旧 shell.launch 摘要保持原算法。运行时派生 key 不参与命令权限摘要，新调用仍有独立执行身份。工具集合、父子交集、最终范围、硬限制及超时规则保持。
 
-默认 `explore` 的只读要求由可信任务指导和收窄工具集合表达，允许原权限内必要的临时脚本和探索产物，保持业务源码、配置和数据不变。当前版本同身份续作和冷恢复仍核原冻结指导与工具。Shell 继承父会话当前模式、权限交集和普通沙箱，不增加角色专属命令表或 OS 禁写。有限 safeRead 只决定普通策略免审，不等于角色允许列表。默认 Shell 的 Auto 合同只审操作风险、不核任务合规；需要审核的 Files 和 MCP 仍按自身任务授权合同评估，请求批准和 Full 沿各自普通策略，原 Planning 业务门禁、硬拒绝和最终派发证明保持。
+默认 `explore` 的只读要求由可信任务指导和收窄工具集合表达，允许原权限内必要的临时脚本和探索产物，保持业务源码、配置和数据不变。当前版本同身份续作和冷恢复仍核原冻结指导与工具。Shell 继承父会话当前模式、权限交集和普通沙箱，不增加角色专属命令表或 OS 禁写。有限 safeRead 只决定普通策略免审，不等于角色允许列表。默认 Shell 的 Auto 合同同时核对操作风险和任务授权；需要审核的 Files 和 MCP 仍按自身任务授权合同评估，请求批准和 Full 沿各自普通策略，原 Planning 业务门禁、硬拒绝和最终派发证明保持。
 
 [Task 分类](task-request.ts)只细化当前准确可信角色，默认目录为 `general／explore`；不为升级前旧角色或退役 carrier 提供后备分类。Service 的[权限装配](../../../../apps/service/src/permission-configuration.ts)使用当前注册定义，完整父子 Tool／Job 身份、当前 mode／trust／allowlist 与最终派发证明保持独立核验。当前版本续作和冷恢复仍核真实 carrier 与冻结配置，历史记录或同名角色不授予执行资格；默认装配与验证范围归 [Service owner](../../../../apps/service/README.md)。
 
@@ -30,13 +30,13 @@ AND 与真实子 Agent 组合按本次返回的完整 `PermissionDecision` 对�
 
 [Shell 事实](shell-risk-facts.ts)复用原字面 argv 解析；仅匹配实际冻结 bundled rg 身份、已支持参数及可核实环境时输出 option/value 消费关系、独立终止符与配置的 preprocessor。未知语法、同名程序和 ambient 配置保持 unavailable，保完整 raw 命令，不推成无 hook。直接入口仅从工作区严格普通文件读取、受原保护路径约束，单入口最多64KiB；外部、链接、超限或无法读取的正文明确缺失。语法事实不读取脚本危险程度，同 argv 的低危／高危脚本事实相同；正文 hash 另参与 fingerprint。输入不递归扫描依赖，也不为取证执行命令。
 
-[风险合同](../shell-risk-review.ts)只接收完整 operation、实际 cwd／scope 和 material，不读取任务／计划／委派／历史模型窗口。模型严格输出 risk／reason，Shell owner 的可信解释器映射 ordinary→approve_once、high→ask_user、critical→reject，原始风险文本与派生决定分别保真。已识别的私钥、认证 token、密码或会话凭据外发优先归 critical，不能落入 high 的非凭据私有数据上传；公钥不等于私密凭据。只有缺少未知程序正文而没有其他具体高危迹象时为 ordinary；已知删除目标或外发载荷的重要不确定性为 high。已识别的本地文件外发在缺少载荷正文且没有非敏感证据时仍属载荷未核明，不要求另证私密性质；这不等于只有未知程序正文、且未识别外发效果的 ordinary 例外。普通本地窄写、接收 GET 及能力上限标签本身不构成高危。critical 不能借人工 interaction 绕过。输入准备、JSON／finish、完整输出和材料绑定失败分别保原技术错误，不冒充风险拒绝。
+[风险合同](../shell-risk-review.ts)接收完整 operation、实际 cwd／scope、材料和 Core 核实的任务证据。授权来源与对话、工具结果分列，截断不推定同意。仅内置行为读取这份上下文。根任务、已核实的计划修订和有效补充单独保留。Shell 拒绝记录限 12 条及 8 KiB，省略时标记截断。读取证据时同时排除宿主保护目录和单文件。近期对话限 64 个位置和 16 KiB，在最近 33 条所选同任务公开 Shell 结果中优先保留与命令或文件名相关的帮助、版本和普通结果，最多 8 条、12 KiB，文件读取证据另限 12 KiB。对话保留连续尾部，工具证据跳过超限条目并标明缺失。切换工作树后，审核使用当前调用绑定的执行根，同名文件的读取证据还须匹配该根与 epoch。历史答复和工具输出不能独立授权。新指令或已核实的问答改变授权摘要，派发前重新核验。单条字面量 upload 命令最多核对 192 个明确文件，其他受支持的删除和 curl 命令最多四个。单文件上限 2 MiB，每批保守预留读取量，总计最多 32 MiB，只提供工作区普通文件的路径、大小和哈希。整条命令接受一次审核，派发复核已捕获的文件，不从命令前缀推断后续传输的接收方和账户。关键不确定性即使伴随 matched 也转人工，未知内部实现本身不推翻已核实范围。强制拒绝仍优先。模型严格输出 risk、authorization、scopeMatch 和 reason。critical 或越权拒绝。范围匹配且授权 high，或普通风险且范围匹配、授权 medium 时批准，其余按原调用核验人工授权。已识别的私钥、认证 token、密码或会话凭据外发优先归 critical，不能落入 high 的非凭据私有数据上传；公钥不等于私密凭据。只有缺少未知程序正文而没有其他具体高危迹象时为 ordinary；已知删除目标或外发载荷的重要不确定性为 high。已识别的本地文件外发在缺少载荷正文且没有非敏感证据时仍属载荷未核明，不要求另证私密性质；这不等于只有未知程序正文、且未识别外发效果的 ordinary 例外。普通本地窄写、接收 GET 及能力上限标签本身不构成高危。critical 不能借人工 interaction 绕过。输入准备、JSON／finish、完整输出和材料绑定失败分别保原技术错误，不冒充风险拒绝。
 
 Auto 材料指纹进入原 operation key 和批准证据。脚本及其他依赖未确认的程序不扩大跨独立调用缓存。准确自身 Job 可沿实际模型／人工／有效 grant 依据避免重复审核。Job 启动对真实材料批准标记及本 Job 已捕获入口做 hash／对象身份复核，变化在启动前失败。该检查与 OS 最终打开文件之间仍有竞态。
 
 Windows [Shell 权限装配](shell.ts)从实际 PowerShell AST 或 Bash 字面量命令、管道和 `&&` 组合识别可执行的只读调用。`rg` 复用同一有界 argv 语法，预处理、外部解压、未知参数和重定向退出免审路径。PowerShell 用固定 `rg` 别名和清理后的配置环境执行，Git Bash 固定读取程序并保留管道运算。有限 [Git 查询](windows-git-read.ts)使用原生只读令牌和进程上限，详见 [Jobs owner](../jobs/README.md#默认-windows-git-bash)。判定参与命令派发摘要，工作目录、资产或范围漂移在启动前失败。显式指定工作目录时，重建 Windows Job 的资产校验同时响应本次 Job 与配置恢复的取消信号，在途读取收尾后才结束准备。
 
-Auto 的内置 Shell 在安全分类器未直接放行时仅消费明确的模型批准。通用执行层用策略 check 的 modelOnly 约束终止 ask_user，不创建人工 Interaction。组合权限保留该约束，并在另有必需人工条件时停止，避免绕过任一约束。实际 Job 的范围、当前权限和最终派发证明都需核验。旧同命令人工授权不满足 Auto Shell 审核。原装 Git Bash 保留真实当前用户文件和网络范围。源码见 [权限决策](index.ts)和[执行审批](../execution/interactions.ts)。
+Auto 的内置 Shell 由安全分类器直放或进入审核。模型批准不再二次确认，ask_user 默认单次审批，普通内置 Shell 可选会话同命令授权。单条字面量 CLI 调用还可选择工作区持久前缀，按两个完整参数匹配。会话及前缀复用均核对疑问类别，命令材料指纹包含可观察的程序身份。环境摘要绑定执行目录、Shell 资产、权限、时限和可观察的 PATH 程序候选路径及文件身份。无法据此证明解释器别名或启动脚本内的替换。两者均不跳过默认检查，只在再次转人工时核对原授权与当前证据。独立人审和 macOS 图形操作不提供该范围。组合权限仍遵守其他策略的 modelOnly 限制。实际 Job 的范围、当前权限和最终派发证明都需核验。旧同命令人工授权不满足 Auto Shell 审核。原装 Git Bash 保留真实当前用户文件和网络范围。源码见 [权限决策](index.ts)和[执行审批](../execution/interactions.ts)。
 
 原装 Git Bash 配置同时捕获安装文件，并在启用 `git.worktree` 时探测工作树 worker 使用的 PowerShell。两项准备结算后封存配置，PowerShell 不可用时沿原工作树不可用结果处理。探测关闭结果未知时，装配按原错误结束。 [Windows Job](../jobs/README.md#默认-windows-git-bash)
 
@@ -46,7 +46,7 @@ Windows Auto 将未能静态确认效果的 PowerShell 交给同一 Shell 风险
 
 后续在 Shell 类型统一后的隔离 Kite Native 开发制品，真实 OpenAI `gpt-6-luna`／high 的 PowerShell 7.6.9 与 Git Shell PPT 任务均在提交前通过普通 UI 确认 Full。12 个原 Shell Job 的持久派发权限叶均为 `full`，工具审批记录和待批卡为零；两份 PPT 均完成交付。Git 的未保存驻留状态失败及 PowerShell 复合脚本退出码误判由 [Shell owner](../jobs/README.md#类型统一后的真实模型复测)定位，均非审批等待。范围、模型快照限制及客户端首开问题保持各自事实；本轮未修改权限决定或审批实现。
 
-2026-11-18 的补充检查曾记录两组失败。`windows-shell-auto.test.ts` 的两种后端仍按旧断言预期超时审核只调用一次，当前会执行三次有界重试；修复前代码对照同样失败，修复后首轮 PowerShell 另受 40 秒等待窗口影响。`shell-risk-review.test.ts` 的 20 个用例在 Windows Profile 初始化阶段被 `windows_path_security_denied` 拒绝，修复前也全部复现，尚未进入待审 Shell。原断言、时限和 ACL 均未修改。
+2026-11-18 的补充检查曾记录两组失败。`windows-shell-auto.test.ts` 的两种后端仍按旧断言预期超时审核只调用一次，当时最多发出三次请求；修复前代码对照同样失败，修复后首轮 PowerShell 另受 40 秒等待窗口影响。`shell-risk-review.test.ts` 的 20 个用例在 Windows Profile 初始化阶段被 `windows_path_security_denied` 拒绝，修复前也全部复现，尚未进入待审 Shell。原断言、时限和 ACL 均未修改。
 
 AND 合成后若领域解释器未被共同选择，沿独立 generic checker 的合同检查；注册工具原有领域材料限制仍保留，不能因此取得跨调用 `reused_approval` 资格。准确 Auto 父链与历史超时继续按各自原证明核验；新审批模型检查技术失败一律停止，不用风险解释器替代独立 checker。
 
@@ -64,7 +64,7 @@ AND 合成后若领域解释器未被共同选择，沿独立 generic checker �
 
 默认 Shell 风险合同在可信策略选择实际审核行为时要求超时停止。父子和独立策略取交集时，任何一方要求停止即保留此要求。超时终止原调用，原检查保存失败，Tool、Job 或 Action 向调用者返回超时和未派发事实。SQLite 拒绝超过封存期限的审核结果及超时派发依据。所有新审批模型检查统一超时停止，技术失败不产生执行依据；已有 `timeout_continue` 记录仍按原证明读回，不重启审核请求。
 
-[交集选项](auto-check.ts)仍按有限范围字段核验历史超时继续能力，不按 JSON 属性顺序区分相同范围；任一策略缺省或范围不同仍不继承。配置和 Runtime 宿主绑定共用[审核期限上限](../execution/authorization-timing.ts)，在启动审核前拒绝单次定时器无法兑现的期限；三倍总预算按原期限分段调度，避免宿主 timer 溢出，实际范围见[配置手册](../../../../docs/handbook/features/models-and-configuration.md#生效与限制)。
+[交集选项](auto-check.ts)仍按有限范围字段核验历史超时继续能力，不按 JSON 属性顺序区分相同范围；任一策略缺省或范围不同仍不继承。配置和 Runtime 宿主绑定共用[审核期限上限](../execution/authorization-timing.ts)，在启动审核前拒绝单次定时器无法兑现的期限；两倍总预算按原期限分段调度，避免宿主 timer 溢出，实际范围见[配置手册](../../../../docs/handbook/features/models-and-configuration.md#生效与限制)。
 
 原调用的拒绝终态不能被迟到输出改写。新调用独立判断权限。缓存中的拒绝上下文用于使旧批准失效，跨工具的等效操作仍由业务模型遵守原任务限制及明确拒绝。
 
@@ -154,7 +154,7 @@ Auto 模式的桌面图形 Shell 仅对准确 Job 准备风险材料，包括原
 
 [shell-search](shell-search.ts) 只为固定 rg 的已知参数形式提供只读证明，按长选项、短选项组和取值消费 argv，只有未作为参数值消费的 `--` 才终止选项。执行 hooks、外部解压 `-z/--search-zip`、未知／缩写参数均退出 safeRead，不新增普通 Shell hard deny；真正终止符后的内容仍按字面量处理。固定二进制和 no-config 重写保持，不能据命令名授予更大权限。该证明依赖有限参数识别，真实执行范围仍由原最终授权与平台后端决定。
 
-当前回归沿[解析](../../test/isolated/permissions/shell-command-policy.test.ts)核 bundled rg 的安全查询、选项值、hooks 与解压器副作用；[Service Shell](../../../../apps/service/test/isolated/shell-configuration.test.ts)和[检索集成](../../../../apps/service/test/isolated/shell-search-configuration.test.ts)核只读任务的复合查询进入继承的三模式、普通平台保护及新审核超时不派发。该组显式注入的自定义审核器仍按旧合同接收任务上下文并可拒绝实际写入，不代表新默认风险合同核任务授权；后者由上文 risk 回归与[真实模型入口](../../../../tests/e2e/live/model/README.md#审批策略与原生-shell-执行)分别验证。[同名模型](../../../../apps/service/test/isolated/shell-model-identity.test.ts)核能力身份隔离；[指导输入](../../../../apps/service/test/isolated/child-readonly-guidance.test.ts)核角色的实际模型 Source 与冻结。下段2026-11-03早先回归中的角色命令硬拒结果属于替换前行为，不能证明当前角色禁写。[前台](../../test/isolated/tools/shell/foreground.test.ts)的期限与取消语义保持。受控模型及本机效果不扩为真实模型判断、客户端界面或其他平台原生资格。
+当前回归沿[解析](../../test/isolated/permissions/shell-command-policy.test.ts)核 bundled rg 的安全查询、选项值、hooks 与解压器副作用；[Service Shell](../../../../apps/service/test/isolated/shell-configuration.test.ts)和[检索集成](../../../../apps/service/test/isolated/shell-search-configuration.test.ts)核只读任务的复合查询进入继承的三模式、普通平台保护及新审核超时不派发。该组显式注入的自定义审核器仍按旧合同接收任务上下文并可拒绝实际写入，不作为当前默认审核合同的证据；后者由上文 risk 回归与[真实模型入口](../../../../tests/e2e/live/model/README.md#审批策略与原生-shell-执行)分别验证。[同名模型](../../../../apps/service/test/isolated/shell-model-identity.test.ts)核能力身份隔离；[指导输入](../../../../apps/service/test/isolated/child-readonly-guidance.test.ts)核角色的实际模型 Source 与冻结。下段2026-11-03早先回归中的角色命令硬拒结果属于替换前行为，不能证明当前角色禁写。[前台](../../test/isolated/tools/shell/foreground.test.ts)的期限与取消语义保持。受控模型及本机效果不扩为真实模型判断、客户端界面或其他平台原生资格。
 
 Windows Git Shell 的原装进程以当前 Windows 用户身份执行并逐次核对实际权限。Auto 下实际 Job 审核默认工作区范围内的调用。最终授权保留本次受限范围，普通工作区写入可以直接派发，Bash 分类器核实的读取使用只读文件范围。具体范围见下文 Windows 当前实现。
 
@@ -320,7 +320,7 @@ Worktree create省略path时，可信Host默认根为homedir()下`.kite-code/wor
 
 ### 有界审批模型重试
 
-所有实际调用审批模型的检查仅在有明确超时／断连证据时最多内部重试两次（总计最多三次 Provider 请求），包括普通工具审核与 Shell 独立风险审核；不再按 Files／MCP 能力 opt-in。此规则只作用审批请求，不改变业务模型、标题模型或工具重放策略。每次请求使用原封存输入，单次以原审核 timeout 为上限，整个检查（含准备、排队）以三倍 timeout 为上限。每次前后核取消、有效权限 revision 与审核材料 fingerprint；文件／工具执行不会随审核重试。复用持久范围授权时，InteractionGate 以当前原始策略重新读取并核对同一授权，再与原始及生效后的检查分别比对；已撤销或变化的授权不会进入下一次审核或派发。范围授权不替代独立审核或必须的人工决定。耗尽必须停止，不产生 `timeout_continue`；旧 `governed` 超时继续路径不再用于新审批模型检查，显式拒绝和人工审批要求仍不可绕过。
+所有实际调用审批模型的检查仅在有明确超时／断连证据时最多内部重试一次（总计最多两次 Provider 请求），包括普通工具审核与 Shell 独立风险审核；不再按 Files／MCP 能力 opt-in。此规则只作用审批请求，不改变业务模型、标题模型或工具重放策略。每次请求使用原封存输入，单次以原审核 timeout 为上限，整个检查（含准备、排队）以两倍 timeout 为上限。每次前后核取消、有效权限 revision 与审核材料 fingerprint；文件／工具执行不会随审核重试。复用持久范围授权时，InteractionGate 以当前原始策略重新读取并核对同一授权，再与原始及生效后的检查分别比对；已撤销或变化的授权不会进入下一次审核或派发。范围授权不替代独立审核或必须的人工决定。耗尽必须停止，不产生 `timeout_continue`；旧 `governed` 超时继续路径不再用于新审批模型检查，显式拒绝和人工审批要求仍不可绕过。
 
 同一持久化检查保存 `reviewAttempts` 的开始、结束、脱敏失败类别及已观察 usage；Trajectory 仅对全部实际尝试均已报告的 token 字段求和，不重复加入成功末次的顶层 usage；缺失字段不展示为全检查总数，逐次已观察值仍留在审计中。只解释完整成功尝试的输出，失败半截文本不拼接到后次决定。显式拒绝、人工询问、非法输出、配置错误、限流、通用服务不可用以及裸 `stream_incomplete`／未分类异常不重试；未知结束原因和无 finish 不能自行解释为断连。取消和重试不等待旧请求返回，也不接收迟到决定；旧请求的 next/return 实际退出前仍保留配置、Store 和该检查模型许可，不能提前释放。冷恢复只观察原检查，不重新启动 Provider；结果未知不获得执行权。原执行最终仍受权限、输入、来源与目标身份检查。回归见 [模型重试](../../test/isolated/execution/authorization-retry.test.ts) 和 [持久审批检查](../../test/isolated/execution/authorization-check.test.ts)。
 

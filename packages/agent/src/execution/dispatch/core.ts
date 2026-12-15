@@ -37,6 +37,7 @@ export class UnifiedExecution {
   readonly interactions: InteractionGate;
   readonly authorizationChecks = new Map<string, ReadAuthorizationCheckInput>();
   readonly authorizationDecisions = new Map<string, AcceptedAuthorization>();
+  private readonly jobAuthorizationTimes = new Map<string, number | null>();
   readonly unconfirmedJobs = new Map<
     string,
     { definition: JobDefinition; handle?: JobHandle; release: () => void | Promise<void> }
@@ -105,6 +106,11 @@ export class UnifiedExecution {
       ),
     });
   }
+  /** Timing only. Undefined before admission, null during review, then the time
+   * it settled. A Job waiting for a resource may still be planned afterwards. */
+  jobAuthorizationTime(executionId: string) {
+    return this.jobAuthorizationTimes.get(executionId);
+  }
   async authorize(
     scope: ToolScope,
     request: AuthorizationRequest,
@@ -120,6 +126,8 @@ export class UnifiedExecution {
       : this.interactions;
     const previousPolicy = this.authorizationDecisions.get(request.executionId);
     const executionConfirmation = previousPolicy?.executionConfirmation;
+    const jobAdmission = request.kind === 'job' && !final;
+    if (jobAdmission) this.jobAuthorizationTimes.set(request.executionId, null);
     return gate
       .authorize(
         {
@@ -171,6 +179,9 @@ export class UnifiedExecution {
         )
           this.authorizationChecks.delete(request.executionId);
         return decision;
+      })
+      .finally(() => {
+        if (jobAdmission) this.jobAuthorizationTimes.set(request.executionId, Date.now());
       });
   }
   resetAuthorizationForRefresh(executionId: string): void {
@@ -194,6 +205,7 @@ export class UnifiedExecution {
     try {
       return await work(bound);
     } finally {
+      this.jobAuthorizationTimes.delete(executionId);
       this.authorizationChecks.delete(executionId);
       this.authorizationDecisions.delete(executionId);
       release?.();

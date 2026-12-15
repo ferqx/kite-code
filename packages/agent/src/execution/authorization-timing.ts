@@ -1,5 +1,8 @@
 import { AgentError } from '../storage/types';
 
+export const defaultAuthorizationCheckTimeoutMs = 30_000;
+export const maximumAuthorizationCheckAttempts = 2;
+
 /** Larger delays overflow the host timer and can fire immediately. */
 export const maximumAuthorizationCheckTimeoutMs = 2_147_483_647;
 

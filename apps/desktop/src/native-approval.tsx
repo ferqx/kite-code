@@ -1,4 +1,4 @@
-import { type Interaction, readApprovalOptions } from '@kite-ai/client';
+import { approvalPolicy, type Interaction, readApprovalOptions } from '@kite-ai/client';
 import {
   type InteractionAnswer,
   type InteractionSubmission,
@@ -77,61 +77,6 @@ function mcpApprovalSummary(policy: unknown): string | undefined {
   }
   return undefined;
 }
-// These are the frozen host policy wrappers, not fields in the model's tool arguments.
-function approvalPolicy(policy: unknown, followFileReadIntersections: boolean) {
-  const pending = [policy];
-  let scope: { outside: boolean; online: boolean } | undefined;
-  let ambiguous = false;
-  let nativeWindows = false;
-  let macosGui = false;
-  let external = false;
-  let network = false;
-  while (pending.length) {
-    const entry = object(pending.pop());
-    if (!entry) continue;
-    if (followFileReadIntersections && entry.kind === 'parent_child_permission_intersection') {
-      // The intersection carries each frozen policy inside its contribution's request.
-      const contributions = Array.isArray(entry.policies) ? entry.policies.map(object) : [];
-      if (
-        Object.keys(entry).length === 2 &&
-        contributions.length > 0 &&
-        contributions.length <= 2 &&
-        contributions.every(
-          (contribution, index) =>
-            contribution?.scope === (index === 0 ? 'parent' : 'child') &&
-            Object.keys(contribution).length === 3 &&
-            typeof contribution.revision === 'string' &&
-            contribution.revision.length > 0 &&
-            (contribution.request === null || object(contribution.request) !== undefined),
-        )
-      )
-        pending.push(...contributions.map((contribution) => contribution!.request));
-      continue;
-    }
-    if (Array.isArray(entry.policies)) pending.push(...entry.policies);
-    if (entry.kind === 'approval_after_check_timeout') pending.push(entry.originalRequest);
-    if (entry.windowsNativeUserProcess === true) nativeWindows = true;
-    if (entry.macosGuiShell === true) macosGui = true;
-    if (Array.isArray(entry.effects)) {
-      if (entry.effects.includes('external')) external = true;
-      if (entry.effects.includes('network')) network = true;
-    }
-    if (entry.executionScope === undefined) continue;
-    const { filesystem, network: networkScope } = object(entry.executionScope) ?? {};
-    if (
-      (filesystem !== 'workspace_write' && filesystem !== 'full_access') ||
-      (networkScope !== 'none' && networkScope !== 'internet')
-    ) {
-      ambiguous = true;
-      continue;
-    }
-    const next = { outside: filesystem === 'full_access', online: networkScope === 'internet' };
-    if (scope && (scope.outside !== next.outside || scope.online !== next.online)) ambiguous = true;
-    scope = next;
-  }
-  return { scope, ambiguous, nativeWindows, macosGui, external, network };
-}
-
 function shellOnceLabel(policy: ReturnType<typeof approvalPolicy>) {
   if (policy.macosGui) return '仅此次允许图形执行';
   if (policy.nativeWindows) return '仅此次';
@@ -167,7 +112,15 @@ function scopePresentation(
     policy: ReturnType<typeof approvalPolicy>;
   },
 ) {
-  const descriptions = new Map<string, { label: string; description: string; title?: string }>();
+  const descriptions = new Map<
+    string,
+    {
+      label: string;
+      description: string;
+      title?: string;
+      direct?: 'prefix' | 'session';
+    }
+  >();
   if (!Array.isArray(request?.options) || !options.some((option) => option.kind === 'scope'))
     return descriptions;
   for (const value of request.options) {
@@ -183,6 +136,34 @@ function scopePresentation(
       descriptions.set(option.optionId, {
         label: '允许后续编辑',
         description: '仅限当前会话、此文件位置，不包含其他文件。',
+      });
+    } else if (
+      shell &&
+      option.ruleId === 'builtin.shell.command' &&
+      option.contractId === 'builtin.shell.session-command' &&
+      typeof scope?.commandDigest === 'string'
+    ) {
+      descriptions.set(option.optionId, {
+        label: '本会话内允许',
+        direct: 'session',
+        description: '仅限本会话内相同的命令、执行环境和权限范围。',
+      });
+    } else if (
+      shell &&
+      option.ruleId === 'builtin.shell.command' &&
+      option.contractId === 'builtin.shell.persistent-prefix' &&
+      typeof scope?.environmentDigest === 'string' &&
+      Array.isArray(scope.prefix) &&
+      scope.prefix.length === 2 &&
+      scope.prefix.every((arg) => typeof arg === 'string' && arg.length > 0)
+    ) {
+      const prefix = scope.prefix
+        .map((arg) => (/^[\p{L}\p{N}_.:/@+-]+$/u.test(arg) ? arg : JSON.stringify(arg)))
+        .join(' ');
+      descriptions.set(option.optionId, {
+        label: '允许类似命令',
+        direct: 'prefix',
+        description: `「${prefix}」可使用不同参数，授权适用于当前工作区的所有会话。`,
       });
     } else if (
       shell &&
@@ -282,7 +263,10 @@ export function NativeApproval({
     exact && tool === 'shell.command@1' ? nativeShellApplicationName(input?.gui) : undefined;
   const graphicalRequest =
     tool === 'shell.command@1' && (input?.gui === true || guiApplicationName !== undefined);
-  const verifiedPolicy = approvalPolicy(exact ? policy : undefined, fileRead || graphicalRequest);
+  const verifiedPolicy = approvalPolicy(
+    exact ? policy : undefined,
+    fileRead || graphicalRequest || command !== undefined,
+  );
   const application =
     command !== undefined && graphicalRequest && verifiedPolicy.macosGui
       ? { name: guiApplicationName, purpose: applicationPurpose }
@@ -350,6 +334,19 @@ export function NativeApproval({
               : verifiedPolicy.external && fileRead
                 ? '允许读取'
                 : undefined);
+  const elevated =
+    command !== undefined &&
+    !application &&
+    !verifiedPolicy.nativeWindows &&
+    (verifiedPolicy.scope?.outside || verifiedPolicy.scope?.online || verifiedPolicy.ambiguous) &&
+    (object(interaction.request)?.approvalPresentation === 'reviewer_handoff' ||
+      (request &&
+        Array.isArray(request.options) &&
+        request.options.some((item) =>
+          ['builtin.shell.session-command', 'builtin.shell.persistent-prefix'].includes(
+            String(object(item)?.contractId),
+          ),
+        )));
   const summary =
     imagePrompt ??
     (search
@@ -405,12 +402,19 @@ export function NativeApproval({
         embedded={embedded}
         header={header}
         application={application}
+        nativeWindows={verifiedPolicy.nativeWindows}
+        reviewerHandoff={
+          command !== undefined &&
+          object(interaction.request)?.approvalPresentation === 'reviewer_handoff'
+        }
         scopeNote={
           generation
             ? '将图片描述发送给当前提供商，可能消耗生图额度或产生费用。'
             : command !== undefined && verifiedPolicy.nativeWindows
               ? '此命令将以当前 Windows 用户权限运行，可访问该用户的文件和网络，不限于工作区。'
-              : undefined
+              : elevated
+                ? shellOnceLabel(verifiedPolicy)
+                : undefined
         }
         command={application ? undefined : command}
         summary={batch ? undefined : summary}

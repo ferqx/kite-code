@@ -186,7 +186,9 @@ export function withFullAccessFiles(options: {
         ? `${code}: The file changed, but its result could not be confirmed. Do not repeat the write. ${error instanceof Error ? error.message : ''}`
         : code === 'file_full_access_required'
           ? `${code}: This file is outside the workspace. Direct external file mutation requires effective Full access from every inherited policy; this invocation did not modify the file.`
-          : `${code}${error instanceof Error && error.message !== code ? `: ${error.message}` : ''}${advice ? `: ${advice}` : ''}`,
+          : code === 'unsupported_file_type' && error instanceof Error
+            ? error.message
+            : `${code}${error instanceof Error && error.message !== code ? `: ${error.message}` : ''}${advice ? `: ${advice}` : ''}`,
       details: {
         code,
         ...(advice ? { next_action: advice } : {}),
@@ -210,7 +212,7 @@ export function withFullAccessFiles(options: {
         selected.binding.file &&
         (!isEngineeringTextPath(selected.path) || !isEngineeringTextPath(selected.binding.actual))
       )
-        throw unsupportedFileRead(selected.path, { name: selected.binding.actual });
+        throw unsupportedFileRead();
       files = createWorkspaceFiles({ root: selected.anchor, strictReads: true });
       if (
         canonicalJson({
@@ -560,7 +562,7 @@ export function withFullAccessFiles(options: {
                       (!isEngineeringTextPath(selected.path) ||
                         !isEngineeringTextPath(selected.binding.actual))
                     )
-                      throw unsupportedFileRead(selected.path, { name: selected.binding.actual });
+                      throw unsupportedFileRead();
                     const parameters = input as Record<string, Json>;
                     let snapshot: FileSnapshot | undefined;
                     try {

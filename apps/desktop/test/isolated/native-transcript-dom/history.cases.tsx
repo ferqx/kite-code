@@ -125,7 +125,7 @@ export function registerHistoryTests() {
     }
   });
 
-  test('private provider diagnostics remain private in live and restored retry rows', async () => {
+  test('live and restored retry rows disclose only the preceding sanitized failure', async () => {
     const { removeTemporaryDirectory, temporaryDirectory } = await import(
       '../../../../../tests/fixtures/test-filesystem'
     );
@@ -257,9 +257,24 @@ export function registerHistoryTests() {
           throw Error('Retry did not start');
         }),
       ]);
+      async function checkCause() {
+        const button = f.host.querySelector<HTMLButtonElement>('.model-connection button')!;
+        expect(button.getAttribute('aria-expanded')).toBe('false');
+        await act(async () => button.click());
+        expect(button.getAttribute('aria-expanded')).toBe('true');
+        const row = f.host.querySelector('.model-connection')!;
+        expect(row.textContent).toContain(
+          'HTTP 422 · PRIVATE_WORKER_LIMIT · The request was rejected by this worker.',
+        );
+        expect(row.textContent).not.toContain(diagnostic);
+        expect(row.textContent).not.toContain('local-provider-test-credential');
+        await act(async () => button.click());
+        expect(button.getAttribute('aria-expanded')).toBe('false');
+      }
       const pending = await draw();
       expect(pending.runs[0]?.isActive).toBe(true);
       expect(f.host.querySelector('.model-connection')?.textContent).toBe('正在尝试重连');
+      await checkCause();
       releaseRetry.resolve();
       const firstPhaseDeadline = Date.now() + 7000;
       for (;;) {
@@ -348,6 +363,7 @@ export function registerHistoryTests() {
       expect(f.host.querySelector('.model-connection')?.textContent).toBe('正在尝试重连');
       expect(f.host.textContent).not.toContain(diagnostic);
       expect(f.host.textContent).not.toContain('本轮异常结束');
+      await checkCause();
       expect(calls).toBe(2);
     } finally {
       releaseRetry.resolve();

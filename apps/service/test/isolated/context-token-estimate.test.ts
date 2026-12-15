@@ -19,7 +19,10 @@ import {
 } from '../../../../tests/fixtures/test-filesystem';
 import { startService } from '../../src';
 import { createSummaryCompressor } from '../../src/compression-configuration';
-import { startBackgroundContextProjection } from '../../src/context-projection-worker';
+import {
+  startBackgroundContextProjection,
+  startVerifiedContextProjection,
+} from '../../src/context-projection-worker';
 import { apiSchemas } from '../../src/http/schema';
 
 for (const mode of ['high', 'zero', 'missing', 'many'] as const)
@@ -544,6 +547,50 @@ test('the context endpoint can estimate a dispatched request before its first re
     removeTemporaryDirectory(root);
   }
 }, 15000);
+
+test('startup verifies actual observation and compression messages and closes the worker', async () => {
+  const close = await startVerifiedContextProjection();
+  await close();
+});
+
+for (const failed of ['observation', 'compression'] as const)
+  test(`startup reports a broken ${failed} queue and releases the local estimator`, async () => {
+    const post = Worker.prototype.postMessage;
+    const intercepted = spyOn(Worker.prototype, 'postMessage').mockImplementation(function (
+      this: Worker,
+      message,
+    ) {
+      if (Boolean(message.input.breakdown) === (failed === 'observation'))
+        throw Error('injected_worker_failure');
+      post.call(this, message);
+    });
+    try {
+      await expect(startVerifiedContextProjection()).rejects.toThrow(
+        `context_worker_${failed}_failed`,
+      );
+      const request = {
+        modelId: 'probe',
+        messages: [{ role: 'user' as const, content: 'hello' }],
+        tools: [],
+      };
+      const local = await projectContextObservationAsync({ request }, () => 1);
+      expect(local?.projection.totalInputTokens).toBeGreaterThan(0);
+    } finally {
+      intercepted.mockRestore();
+    }
+  });
+
+test('shutdown can cancel worker verification without blocking on a silent worker', async () => {
+  const intercepted = spyOn(Worker.prototype, 'postMessage').mockImplementation(() => {});
+  try {
+    const controller = new AbortController();
+    const ready = startVerifiedContextProjection(controller.signal);
+    controller.abort();
+    await expect(ready).rejects.toThrow('context_worker_observation_failed');
+  } finally {
+    intercepted.mockRestore();
+  }
+});
 
 test('the estimator cancels queued observations and gives the next slot to model work', async () => {
   const request = {

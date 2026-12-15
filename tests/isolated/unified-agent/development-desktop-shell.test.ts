@@ -63,7 +63,14 @@ nativeTest(
         if (review?.purpose === 'shell_risk') {
           guiReviews.push(review);
           return response(
-            { content: JSON.stringify({ risk: 'ordinary', reason: 'Local GUI fixture.' }) },
+            {
+              content: JSON.stringify({
+                risk: 'ordinary',
+                authorization: 'high',
+                scopeMatch: 'matched',
+                reason: 'Local GUI fixture.',
+              }),
+            },
             false,
           );
         }

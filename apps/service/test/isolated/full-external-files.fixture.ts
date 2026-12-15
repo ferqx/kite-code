@@ -140,7 +140,7 @@ export async function fixture(options: {
           !options.decisionTool || review?.target?.definitionId === options.decisionTool
             ? options.decision
             : 'approve';
-        if (decision === 'timeout') await Bun.sleep(options.decisionTool ? 1800 : 300);
+        if (decision === 'timeout') await Bun.sleep(1800);
         if (decision === 'cancel') await Bun.sleep(300);
         if (decision === 'unavailable')
           return new Response('controlled unavailable reviewer', { status: 503 });
@@ -209,7 +209,7 @@ export async function fixture(options: {
       // A targeted timeout still needs enough budget for its independently
       // approved prerequisite read. Only the exact target's response is delayed.
       autoApproval: {
-        timeoutMs: options.decision === 'timeout' ? (options.decisionTool ? 600 : 50) : 8000,
+        timeoutMs: options.decision === 'timeout' ? 600 : 8000,
       },
       modelId: 'fixed',
       models: [

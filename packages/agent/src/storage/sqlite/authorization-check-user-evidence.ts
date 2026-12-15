@@ -90,7 +90,12 @@ function questionSelections(
   return result.length ? result : undefined;
 }
 
-function acceptedQuestions(db: SqliteOperations, model: Row, sources?: string): Json[] {
+function acceptedQuestions(
+  db: SqliteOperations,
+  model: Row,
+  sources?: string,
+  taskOnly = false,
+): Json[] {
   const evidence: Json[] = [];
   const seen = new Set<string>();
   for (const row of db.rows(
@@ -123,7 +128,8 @@ function acceptedQuestions(db: SqliteOperations, model: Row, sources?: string): 
      LEFT JOIN message q ON ${sources === undefined ? '1' : '0'} AND q.session_id=e.session_id
        AND q.run_id=e.run_id AND q.role='assistant' AND q.status='complete' AND q.seq<m.seq
        AND json_extract(q.source_json,'$.sourceIds')=json_array(json_extract(e.decision_source_json,'$.modelExecutionId'))
-     WHERE e.session_id=? AND e.root_session_id=? AND e.origin_store_id=? AND e.completed_cursor<?
+     WHERE e.session_id=? AND e.root_session_id=? AND e.origin_store_id=?
+       AND ${taskOnly ? 'e.root_work_command_id=? AND e.root_work_seq=?' : 'e.completed_cursor<?'}
        AND ${sources === undefined ? '1' : "e.id IN (SELECT value FROM json_each(?) WHERE type='text')"}
        AND e.kind='tool' AND e.adapter_id='ask_user' AND e.definition_version='1'
        AND e.state='succeeded' AND e.dispatched=1 AND e.cancel_requested=0
@@ -137,7 +143,7 @@ function acceptedQuestions(db: SqliteOperations, model: Row, sources?: string): 
     model.session_id!,
     model.root_session_id!,
     model.origin_store_id!,
-    model.completed_cursor!,
+    ...(taskOnly ? [model.root_work_command_id!, model.root_work_seq!] : [model.completed_cursor!]),
     ...(sources === undefined ? [] : [sources]),
   )) {
     const id = String(row.id);
@@ -194,8 +200,116 @@ function acceptedQuestions(db: SqliteOperations, model: Row, sources?: string): 
   return evidence;
 }
 
+/** Prefer selected same-program usage and exact operands. Ranking never establishes permission. */
+export function rankShellEvidence(results: Json[], command: string) {
+  const tokens = (text: string) =>
+    text
+      .slice(0, 8192)
+      .toLowerCase()
+      .match(/[\p{L}\p{N}_.-]+/gu) ?? [];
+  const program = (line: string) => {
+    const first = line.trim().match(/^(?:"([^"]+)"|'([^']+)'|([^\s]+))/u);
+    return (first?.[1] ?? first?.[2] ?? first?.[3] ?? '')
+      .split(/[\\/]/u)
+      .at(-1)
+      ?.toLowerCase()
+      .replace(/\.exe$/u, '');
+  };
+  const executable = program(command);
+  const wanted = new Set(tokens(command).filter((t) => t.includes('.') && !t.startsWith('-')));
+  const priority = (record: Json) => {
+    const value = object(record);
+    if (typeof value?.command !== 'string') return 0;
+    const words = tokens(value.command);
+    const sameProgram = executable && program(value.command) === executable;
+    if (
+      sameProgram &&
+      words.some((word) => ['--help', 'help', '--version', 'version'].includes(word))
+    )
+      return 3;
+    return words.some((word) => wanted.has(word)) ? 2 : sameProgram ? 1 : 0;
+  };
+  // recentEvidence consumes from the end. Ties retain their chronological order.
+  return results
+    .map((record) => ({ record, score: priority(record) }))
+    .sort((a, b) => a.score - b.score)
+    .map(({ record }) => record);
+}
+
+/** Only echo results already selected for this Model, never raw Job streams or private details. */
+function selectedShellResults(
+  db: SqliteOperations,
+  model: Row,
+  sources: string,
+  anchor: Row,
+  selection: ReturnType<typeof filter>,
+): Json[] {
+  const results: Json[] = [];
+  for (const row of db.rows(
+    `SELECT m.id AS message_id,e.id,e.adapter_id,e.run_id,e.call_id,e.result_revision,
+       json_extract(e.intent_json,'$.command') AS command,
+       json_extract(e.intent_json,'$.shellId') AS shell_id,
+       json_extract(e.decision_source_json,'$.executionRoot.effectiveRootUri') AS root_uri,
+       json_extract(m.source_json,'$.content') AS content
+     FROM execution e
+     JOIN run r ON r.id=e.run_id AND r.origin_store_id=e.origin_store_id AND r.session_id=e.session_id
+       AND r.root_work_command_id=e.root_work_command_id AND r.root_work_seq=e.root_work_seq
+     JOIN command c ON c.id=e.origin_command_id AND c.id=r.origin_command_id
+       AND c.origin_store_id=e.origin_store_id AND c.session_id=e.session_id AND c.subject_id=?
+     JOIN message m ON m.run_id=e.run_id AND m.session_id=e.session_id AND m.role='tool'
+       AND m.status='complete' AND m.fork_source_message_id IS NULL
+       AND json_extract(m.source_json,'$.sourceIds')=json_array(e.id)
+       AND json_extract(m.source_json,'$.toolCallId')=e.call_id
+       AND json_extract(m.source_json,'$.content')=json_extract(e.result_json,'$.content')
+     WHERE e.session_id=? AND e.root_session_id=? AND e.origin_store_id=?
+       AND e.root_work_command_id=? AND e.root_work_seq=? AND e.completed_cursor<?
+       AND e.id IN (SELECT value FROM json_each(?) WHERE type='text')
+       AND e.kind='tool' AND e.adapter_id IN ('shell.execute','shell.read') AND e.definition_version='1'
+       AND e.state='succeeded' AND e.dispatched=1 AND e.cancel_requested=0
+       AND json_extract(e.result_json,'$.outcome')='succeeded'
+       AND json_type(e.result_json,'$.modelContent') IS NULL
+       AND EXISTS (SELECT 1 FROM json_each(r.config_json,'$.tools') binding
+         WHERE json_extract(binding.value,'$.extensionId')='builtin.shell'
+           AND json_extract(binding.value,'$.id')=e.adapter_id
+           AND json_extract(binding.value,'$.version')=e.definition_version)
+       AND m.seq<? AND ${selection.sql}
+     ORDER BY m.seq DESC LIMIT 33`,
+    model.subject_id!,
+    model.session_id!,
+    model.root_session_id!,
+    model.origin_store_id!,
+    model.root_work_command_id!,
+    model.root_work_seq!,
+    model.completed_cursor!,
+    sources,
+    anchor.seq!,
+    ...selection.args,
+  )) {
+    if (typeof row.content !== 'string') continue;
+    const input = row.adapter_id === 'shell.execute' ? row.command : row.shell_id;
+    if (typeof input !== 'string' && typeof input !== 'bigint' && typeof input !== 'number')
+      continue;
+    results.push({
+      messageId: String(row.message_id),
+      executionId: String(row.id),
+      runId: String(row.run_id),
+      toolCallId: String(row.call_id),
+      resultRevision: String(row.result_revision),
+      definitionId: String(row.adapter_id),
+      trust: 'untrusted',
+      historical: true,
+      ...(typeof row.root_uri === 'string' ? { executionRootUri: row.root_uri } : {}),
+      ...(row.adapter_id === 'shell.execute'
+        ? { command: String(input) }
+        : { shellId: String(input) }),
+      content: row.content,
+    });
+  }
+  return results.reverse();
+}
+
 /** Freeze visible conversation at the issuing Model's output, outside its compressed input window. */
-export function authorizationConversation(db: SqliteOperations, target: Row) {
+export function authorizationConversation(db: SqliteOperations, target: Row, recentOnly = false) {
   const issuing = selectedSources(db, target);
   if (!issuing) return null;
   const { model } = issuing;
@@ -218,14 +332,15 @@ export function authorizationConversation(db: SqliteOperations, target: Row) {
   const subjectId = String(model.subject_id);
   const positions = new Map<string, bigint>();
   const rootSessions = new Set([String(model.root_session_id)]);
-  for (const row of db.rows(
+  const rows = db.rows(
     `SELECT m.*,json_extract(reply.result_json,'$.finishReason') AS finish_reason,
-         origin_run.status AS input_run_status
+         CASE WHEN origin_run.is_active=0 THEN origin_run.status END AS input_run_status,
+         origin_run.root_work_command_id AS input_work_id
        FROM message m
        LEFT JOIN message original ON original.id=m.fork_source_message_id
        LEFT JOIN run origin_run ON m.role='user' AND origin_run.id=coalesce(original.run_id,m.run_id)
          AND origin_run.session_id=coalesce(original.session_id,m.session_id)
-         AND origin_run.origin_store_id=? AND origin_run.is_active=0
+         AND origin_run.origin_store_id=?
        LEFT JOIN execution reply ON m.role='assistant' AND reply.kind='model' AND reply.state='succeeded'
          AND reply.session_id=coalesce(original.session_id,m.session_id)
          AND reply.run_id=coalesce(original.run_id,m.run_id) AND reply.origin_store_id=?
@@ -233,13 +348,16 @@ export function authorizationConversation(db: SqliteOperations, target: Row) {
          AND json_array_length(m.source_json,'$.sourceIds')=1
        WHERE m.session_id=? AND m.seq<=? AND m.role IN ('user','assistant','tool')
        AND m.status IN ('complete','incomplete') AND ${sql} AND ${historyOnlyCompression('m')}
-       ORDER BY m.seq`,
+       ORDER BY m.seq DESC ${recentOnly ? 'LIMIT 65' : ''}`,
     model.origin_store_id!,
     model.origin_store_id!,
     model.session_id!,
     anchor.seq!,
     ...args,
-  )) {
+  );
+  const truncated = recentOnly && rows.length > 64;
+  if (truncated) rows.pop();
+  for (const row of rows.reverse()) {
     // Historical tool bodies stay private. Only a confirmed questionnaire below uses their positions.
     if (row.role === 'tool') {
       positions.set(String(row.fork_source_message_id ?? row.id), BigInt(row.seq!));
@@ -259,6 +377,16 @@ export function authorizationConversation(db: SqliteOperations, target: Row) {
         sequence,
         material: {
           messageId: String(row.id),
+          ...(recentOnly
+            ? {
+                authorization: 'context_only',
+                workRelation: row.fork_source_message_id
+                  ? 'inherited'
+                  : row.input_work_id === model.root_work_command_id
+                    ? 'current'
+                    : 'prior',
+              }
+            : {}),
           role: row.fork_source_message_id
             ? 'inherited_user'
             : session.parent_id
@@ -327,7 +455,16 @@ export function authorizationConversation(db: SqliteOperations, target: Row) {
         if (!copiedAnswer) return null;
         messageOriginRow(db, copiedAnswer, subjectId);
       }
-      const material = { interactionId: question.interactionId!, questions: question.questions! };
+      const material = {
+        interactionId: question.interactionId!,
+        questions: question.questions!,
+        ...(recentOnly
+          ? {
+              authorization: 'context_only',
+              workRelation: inherited ? 'inherited' : question.workRelation!,
+            }
+          : {}),
+      };
       entries.push(
         { sequence: questionPosition, material: { ...material, role: 'structured_question' } },
         {
@@ -340,7 +477,33 @@ export function authorizationConversation(db: SqliteOperations, target: Row) {
   const conversation = entries
     .sort((a, b) => (a.sequence < b.sequence ? -1 : a.sequence > b.sequence ? 1 : 0))
     .map(({ material }) => material);
-  return { conversation, matches: mcpArgumentMatches(db, target, model, issuing.sources) };
+  const results = recentOnly
+    ? selectedShellResults(db, model, issuing.sources, anchor, { sql, args })
+    : [];
+  const command = recentOnly ? object(parse(target.intent_json))?.command : undefined;
+  return {
+    conversation,
+    shellResults: rankShellEvidence(results, typeof command === 'string' ? command : ''),
+    truncated: truncated || results.length > 8,
+    matches: recentOnly ? [] : mcpArgumentMatches(db, target, model, issuing.sources),
+  };
+}
+
+/** Keep same-work clarifications independently of the optional recent transcript window. */
+export function taskClarifications(
+  db: SqliteOperations,
+  target: Row,
+  sessionIds: string[],
+  subject: string,
+) {
+  return sessionIds.flatMap((sessionId) =>
+    acceptedQuestions(
+      db,
+      { ...target, session_id: sessionId, subject_id: subject },
+      undefined,
+      true,
+    ),
+  );
 }
 
 /** A cached task approval may not predate or omit an accepted clarification seen by the actor. */

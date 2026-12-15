@@ -668,7 +668,7 @@ for (const outcome of ['approve_once', 'deny', 'exhausted'] as const)
       {
         async *stream() {
           reviews++;
-          if (reviews < 3 || outcome === 'exhausted') {
+          if (reviews < 2 || outcome === 'exhausted') {
             yield { type: 'text_delta', text: '{"decision":"approve' };
             throw new ModelAttemptError('connection_failed', 'connection_interrupted');
           }
@@ -697,14 +697,14 @@ for (const outcome of ['approve_once', 'deny', 'exhausted'] as const)
     );
     try {
       await f.runtime.waitForCommand('work');
-      expect(reviews).toBe(3);
+      expect(reviews).toBe(2);
       expect(f.effects()).toBe(outcome === 'approve_once' ? 1 : 0);
       const checks = (await f.store.listExecutions('s')).filter(
         (value) => value.kind === 'model' && value.runId === null,
       );
       expect(checks).toHaveLength(1);
-      expect(checks[0]?.result).toHaveProperty('reviewAttempts');
-      expect((checks[0]?.result as { reviewAttempts: unknown[] }).reviewAttempts).toHaveLength(3);
+      expect(checks[0]?.result).toMatchObject({ timing: { budgetMs: 60_000 } });
+      expect((checks[0]?.result as { reviewAttempts: unknown[] }).reviewAttempts).toHaveLength(2);
       await f.runtime.submitCommand({
         expectedStoreId: f.expectedStoreId,
         commandId: 'work',
@@ -712,7 +712,7 @@ for (const outcome of ['approve_once', 'deny', 'exhausted'] as const)
         subjectId: 'owner',
         request: { kind: 'run.start', content: 'perform exact harmless effect' },
       });
-      expect(reviews).toBe(3);
+      expect(reviews).toBe(2);
       expect(f.effects()).toBe(outcome === 'approve_once' ? 1 : 0);
     } finally {
       await f.close();
@@ -858,14 +858,14 @@ test('bounded approval timeouts stop without timeout continuation or file dispat
         version: '1',
         modelId: 'check-model',
         model: checker,
-        timeoutMs: 70,
+        // The total window includes SQLite preparation and both attempt admissions.
+        timeoutMs: 500,
       },
     },
   );
   try {
     await f.runtime.waitForCommand('work');
-    expect(reviews).toBeGreaterThan(1);
-    expect(reviews).toBeLessThanOrEqual(3);
+    expect(reviews).toBe(2);
     expect(f.effects()).toBe(0);
     const check = (await f.store.listExecutions('s')).find(
       (value) => value.kind === 'model' && value.runId === null,
@@ -1022,7 +1022,7 @@ test('Files scope guidance cannot bypass a protected-resource policy denial', as
   }
 });
 
-test('the largest per-attempt timeout retains its full three-attempt deadline without timer overflow', async () => {
+test('the largest per-attempt timeout retains its full two-attempt deadline without timer overflow', async () => {
   let reviews = 0;
   const checker: ModelAdapter = {
     async *stream() {
@@ -1048,7 +1048,7 @@ test('the largest per-attempt timeout retains its full three-attempt deadline wi
     const check = (await f.store.listExecutions('s')).find(
       (value) => value.kind === 'model' && value.runId === null,
     )!;
-    expect(check.result).toMatchObject({ timing: { budgetMs: 6_442_450_941 } });
+    expect(check.result).toMatchObject({ timing: { budgetMs: 4_294_967_294 } });
   } finally {
     await f.close();
   }
@@ -1084,11 +1084,11 @@ for (const failure of [
               async () => {
                 requests++;
                 if (failure === 'unknown_error') throw new Error('PRIVATE_UNKNOWN_FAILURE');
-                if (failure === 'disconnect' && requests < 3)
+                if (failure === 'disconnect' && requests < 2)
                   throw Object.assign(new Error('PRIVATE_CONNECTION_FAILURE'), {
                     code: 'ECONNRESET',
                   });
-                if (failure === 'http_timeout' && requests < 3)
+                if (failure === 'http_timeout' && requests < 2)
                   return new Response(JSON.stringify({ error: { message: 'PRIVATE_TIMEOUT' } }), {
                     status: 408,
                     headers: { 'content-type': 'application/json' },
@@ -1114,7 +1114,7 @@ for (const failure of [
     try {
       await f.runtime.waitForCommand('work');
       const retryable = failure === 'disconnect' || failure === 'http_timeout';
-      expect(requests).toBe(retryable ? 3 : 1);
+      expect(requests).toBe(retryable ? 2 : 1);
       expect(f.effects()).toBe(retryable ? 1 : 0);
       const check = (await f.store.listExecutions('s')).find(
         (value) => value.kind === 'model' && value.runId === null,
@@ -1148,7 +1148,7 @@ for (const outcome of ['success', 'complete_usage', 'exhausted', 'cancelled'] as
             ...(outcome === 'complete_usage' ? { totalTokens: 12 } : {}),
           },
         };
-        if (reviews < 3) throw new ModelAttemptError('connection_failed', 'connection_interrupted');
+        if (reviews < 2) throw new ModelAttemptError('connection_failed', 'connection_interrupted');
         if (outcome === 'exhausted')
           throw new ModelAttemptError('connection_failed', 'connection_interrupted');
         if (outcome === 'cancelled') {
@@ -1202,11 +1202,11 @@ for (const outcome of ['success', 'complete_usage', 'exhausted', 'cancelled'] as
         if (page.exhausted) break;
         afterCursor = page.scannedThrough;
       }
-      expect(reviews).toBe(3);
+      expect(reviews).toBe(2);
       expect(lastUsage).toEqual(
         outcome === 'complete_usage'
-          ? { inputTokens: '32', outputTokens: '7', cachedInputTokens: '6', totalTokens: '39' }
-          : { inputTokens: successful ? '32' : '30', cachedInputTokens: '6' },
+          ? { inputTokens: '22', outputTokens: '5', cachedInputTokens: '4', totalTokens: '27' }
+          : { inputTokens: successful ? '22' : '20', cachedInputTokens: '4' },
       );
       expect(f.effects()).toBe(successful ? 1 : 0);
       if (successful)

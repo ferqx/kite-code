@@ -11,6 +11,33 @@ import { openSqliteStore } from '../../../src/sqlite';
 import { AgentError } from '../../../src/storage/types';
 import { toolFailurePresentation } from '../../../src/tool-failure-presentation';
 
+test('model receives scoped recovery advice for Windows and approval failures', () => {
+  for (const content of ['permission_grant_changed', 'authorization_refresh_required']) {
+    expect(toolFailurePresentation({ result: { outcome: 'failed', content } })).toContain(
+      'original execution status',
+    );
+  }
+  const result = { outcome: 'failed', content: 'EACCES' };
+  expect(toolFailurePresentation({ result, builtinFileRead: true })).toContain('regular file');
+  expect(toolFailurePresentation({ result })).not.toContain('directory listing');
+  const syntax = toolFailurePresentation({
+    result: { outcome: 'failed', content: 'permission_denied' },
+    reason: 'shell_command_syntax_invalid',
+    notDispatched: true,
+  });
+  expect(syntax).toContain('Get-ChildItem -Name');
+  expect(syntax).toContain('not executed');
+  const timeout = {
+    outcome: 'failed',
+    content: 'Original timeout receipt',
+    details: { code: 'authorization_check_timeout', adapterAttempted: false },
+  };
+  const feedback = toolFailurePresentation({ result: timeout, notDispatched: true });
+  expect(feedback).toContain('automatic approval check timed out');
+  expect(feedback).toContain(timeout.content);
+  expect(toolFailurePresentation({ result: timeout })).not.toContain('not executed');
+});
+
 const finish: ModelEvent = {
   type: 'finish',
   reason: 'stop',

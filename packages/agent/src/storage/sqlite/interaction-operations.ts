@@ -3,7 +3,7 @@ import Ajv from 'ajv';
 import { and, eq, or } from 'drizzle-orm';
 import { executionConfirmationBinding } from '../../execution-confirmation';
 import { canonicalJson } from '../../json';
-import { selectedApprovalOption } from '../../permission-grants';
+import { isShellHandoffContract, selectedApprovalOption } from '../../permission-grants';
 import type { DispatchInput, Store } from '../port';
 import {
   AgentError,
@@ -601,6 +601,19 @@ export function verifyInteractionDispatch(
   const decision = decode<InteractionAnswer>(row.answer_json);
   if (!('decision' in decision) || decision.decision !== 'approve')
     throw new AgentError('permission_denied');
+  if (decision.kind === 'approval') {
+    const selected = selectedApprovalOption(
+      decode<Record<string, Json>>(row.request_json),
+      decision.optionId,
+    );
+    if (
+      selected.kind === 'scope' &&
+      isShellHandoffContract(selected.contractId) &&
+      (input.authorization.grant?.grantId !== row.id ||
+        input.authorization.grant?.offer.scopeDigest !== selected.scopeDigest)
+    )
+      throw new AgentError('permission_grant_changed');
+  }
   if (
     canonicalJson(required(db, execution) as unknown as Json) !== row.required_refs_json ||
     execution.decision_source_json !== row.source_json

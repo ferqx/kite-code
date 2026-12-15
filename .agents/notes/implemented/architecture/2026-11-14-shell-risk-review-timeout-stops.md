@@ -21,3 +21,5 @@ Windows Kite 使用本机 OpenAI Responses 的 gpt-6-luna 时，审核可在返�
 ## Consequences
 
 审核总预算内未完成分类的脚本会报告超时，业务会话可以继续其他工作。旧超时和模型结果可按原证据读取。需要重建活动 Run 时，审核合同或实际 preset 失配会明确拒绝旧绑定。当前实现及验证归 [权限](../../../../packages/agent/src/permissions/README.md)和 [SQLite](../../../../packages/agent/src/storage/README.md#只读授权观察)。
+
+默认期限和授权判断后续由[任务授权审核](2026-12-15-shell-task-authorization.md)调整，超时停止与材料绑定要求继续适用。

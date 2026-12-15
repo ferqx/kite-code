@@ -83,7 +83,12 @@ export async function buildDesktopWorkspace(
     packages,
     external,
     splitting,
-    define: { __KITE_DESKTOP_ASSETS__: 'true' },
+    define: {
+      __KITE_DESKTOP_ASSETS__: 'true',
+      __KITE_CONTEXT_MODULE__: JSON.stringify(
+        desktopModuleSpecifier('@kite-ai/agent/context-estimate'),
+      ),
+    },
     plugins: [desktopModulePlugin(imports)],
   });
   if (!built.success)
@@ -121,16 +126,19 @@ function verifyDesktopImports(
       const visit = (node: ts.Node) => {
         if (ts.isCallExpression(node)) {
           const fn = node.expression;
-          const metaRequire =
+          const meta =
             ts.isPropertyAccessExpression(fn) &&
-            fn.name.text === 'require' &&
             ts.isMetaProperty(fn.expression) &&
             fn.expression.keywordToken === ts.SyntaxKind.ImportKeyword;
           const specifier = node.arguments[0];
           if (
             specifier &&
             ts.isStringLiteralLike(specifier) &&
-            (metaRequire || (ts.isIdentifier(fn) && /^(?:__)?require\d*$/u.test(fn.text)))
+            ((meta &&
+              (fn.name.text === 'require' ||
+                (fn.name.text === 'resolve' &&
+                  /^(?:#kite-runtime\/)?@kite-ai\//.test(specifier.text)))) ||
+              (ts.isIdentifier(fn) && /^(?:__)?require\d*$/u.test(fn.text)))
           )
             verify(specifier.text);
         }

@@ -1,5 +1,6 @@
 import { sealCompressor } from '../context';
 import type { StandaloneScope } from '../execution';
+import { defaultAuthorizationCheckTimeoutMs } from '../execution/authorization-timing';
 import type { Extension } from '../extensions';
 import { canonicalJson } from '../json';
 import {
@@ -149,7 +150,7 @@ export async function resumeRun(
                 id: checker.id,
                 version: checker.version,
                 modelId: checker.modelId,
-                timeoutMs: checker.timeoutMs ?? 8000,
+                timeoutMs: checker.timeoutMs ?? defaultAuthorizationCheckTimeoutMs,
               }
             : null,
         },
@@ -933,7 +934,7 @@ export async function resumeJobReport(
                 id: checker.id,
                 version: checker.version,
                 modelId: checker.modelId,
-                timeoutMs: checker.timeoutMs ?? 8000,
+                timeoutMs: checker.timeoutMs ?? defaultAuthorizationCheckTimeoutMs,
               }
             : null,
         },

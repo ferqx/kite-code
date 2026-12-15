@@ -458,7 +458,7 @@ export function createFileTools(
     edit: 'edit_file',
   };
   const descriptions: Record<string, string> = {
-    read: 'Read UTF-8 source, scripts, project configuration and engineering documentation. Use one-based offset and limit (default 200); pass next_line as offset to continue. Read document and data formats with their skills or exec_command, and use view_images for images. A missing ordinary file returns exists:false. The runtime retains the exact editable file baseline for later writes.',
+    read: 'Read UTF-8 source, scripts, project configuration, engineering documentation and raw CSV/TSV text. Offsets count physical lines, not records. Use one-based offset and limit (default 200 lines); pass next_line as offset to continue. Read other document and data formats with their skills or exec_command, and use view_images for images. A missing ordinary file returns exists:false. The runtime retains the exact editable file baseline for later writes.',
     write:
       'Create a UTF-8 file or replace its complete content. To replace an existing file, read the same path first. Missing parent directories within the allowed file scope can be created. The runtime checks for concurrent changes before writing. Verify the original result before proceeding after a write with unknown outcome.',
     edit: 'Replace literal old_string with new_string after reading the same path. Use replace_all only when every exact match should change. Otherwise old_string must match exactly once. The runtime checks for concurrent changes before publishing. After a confirmed conflict, read the current file before deciding on a new edit.',
@@ -548,7 +548,7 @@ export function createFileTools(
             const identity = await files.inspectIdentity(selected.path);
             context.signal.throwIfAborted();
             if (!identity.file) throw new AgentError('ENOENT');
-            throw unsupportedFileRead(string(parameters.path));
+            throw unsupportedFileRead();
           }
           value = await d.call(selected, context);
         } catch (error) {

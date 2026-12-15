@@ -21,7 +21,7 @@ const finish: Extract<ModelEvent, { type: 'finish' }> = {
   usage: { inputTokens: 1, outputTokens: 1 },
 };
 test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
-  'Git Shell Auto reviews the exact sandboxed or native Job without human approval',
+  'Git Shell Auto reviews the exact sandboxed or native Job and hands uncertain effects to the owner',
   async () => {
     const root = temporaryDirectory('kite-bash-consent-');
     const cwd = join(root, 'workspace'),
@@ -158,7 +158,12 @@ server.stop(true);
           });
         yield {
           type: 'text_delta',
-          text: JSON.stringify({ risk, reason: 'Controlled fixture classification.' }),
+          text: JSON.stringify({
+            risk,
+            authorization: 'medium',
+            scopeMatch: risk === 'high' ? 'uncertain' : 'matched',
+            reason: 'Controlled fixture classification.',
+          }),
         };
         yield finish;
       },
@@ -267,26 +272,43 @@ server.stop(true);
               if (cards.has(item.id)) continue;
               cards.add(item.id);
               answered++;
-              expect(mode).toBe('accept_edits');
+              if (mode === 'auto') expect(risk).toBe('high');
               expect(item.definitionId).toBe('shell.command');
-              const [choiceView] = readApprovalOptions(item.request);
+              if (mode === 'auto')
+                expect(item.request).toMatchObject({
+                  approvalPresentation: 'reviewer_handoff',
+                  input: { command },
+                });
+              const [choiceView, sessionOption] = readApprovalOptions(item.request);
+              if (mode === 'auto')
+                expect(sessionOption).toMatchObject({
+                  kind: 'scope',
+                  presentation: { label: '本会话内允许此命令' },
+                });
+              else expect(sessionOption).toBeUndefined();
               expect(choiceView?.kind).toBe('once');
-              expect(structuredClone(item.request)).toMatchObject({
-                input: { command },
-                policy: {
-                  windowsNativeUserProcess: true,
-                  executionScope: { filesystem: 'full_access', network: 'internet' },
-                },
-                options: [
-                  {
-                    kind: 'once',
-                    presentation: {
-                      label: expect.stringContaining('当前 Windows 用户文件和网络（不限工作区）'),
-                      details: [expect.stringContaining('不限于工作区')],
-                    },
+              if (mode === 'auto')
+                expect(choiceView?.presentation.details).toContain(
+                  '请确认命令实际操作的目标和范围。',
+                );
+              if (fullAccess || mode === 'accept_edits')
+                expect(structuredClone(item.request)).toMatchObject({
+                  input: { command },
+                  policy: {
+                    windowsNativeUserProcess: true,
+                    executionScope: { filesystem: 'full_access', network: 'internet' },
                   },
-                ],
-              });
+                  options: [
+                    {
+                      kind: 'once',
+                      presentation: {
+                        label: expect.stringContaining('当前 Windows 用户文件和网络（不限工作区）'),
+                        details: expect.arrayContaining([expect.stringContaining('不限于工作区')]),
+                      },
+                    },
+                    ...(mode === 'auto' ? [expect.objectContaining({ kind: 'scope' })] : []),
+                  ],
+                });
               expect(actual()).toBe(before);
               await runtime.answerInteraction({
                 ...identity,
@@ -347,7 +369,7 @@ server.stop(true);
             await Bun.sleep(30);
           }
           expect(settled).toBe(true);
-          expect(answered).toBe(mode === 'accept_edits' ? 1 : 0);
+          expect(answered).toBe(mode === 'accept_edits' || risk === 'high' ? 1 : 0);
           expect(actual()).toBe(before + (choice === 'approved' ? 'x' : ''));
           if (mode === 'auto') expect(checks - startChecks).toBe(1);
           if (fullAccess) {
@@ -445,7 +467,7 @@ server.stop(true);
         ).toEqual([]);
         expect(
           (await cold.listInteractions({ expectedStoreId, sessionId })).interactions,
-        ).toHaveLength(sessionId === 'accept_edits' ? 2 : 0);
+        ).toHaveLength(sessionId === 'full' ? 0 : 2);
         expect(readFileSync(join(cwd, `${sessionId}.txt`), 'utf8')).toBe('x');
       }
       expect(existsSync(join(cwd, 'deadline-late'))).toBe(false);

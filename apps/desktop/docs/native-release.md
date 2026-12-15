@@ -161,13 +161,15 @@ Windows 解包前会按大小写不敏感的路径核对归档清单，拒绝同
 bun run release:windows-setup
 ```
 
-命令从已安装的 MSVC x64 Build Tools 准备编译环境，并在 `dist/windows-setup/` 下自动创建带时间戳的新目录，输出 `KiteDesktopSetup.exe`、SHA-256 文件和 Native 归档。
+命令从已安装的 MSVC x64 Build Tools 准备编译环境，并在 `dist/windows-setup/` 下自动创建带时间戳的新目录，输出 `KiteDesktopSetup.exe`、SHA-256 文件和 Native 归档。打包时检查工作区模块的静态 `import.meta.resolve` 引用，并在生成归档前用随包 Node 运行 [Service 上下文计算自检](../../service/src/context-projection-worker.ts)。若出现 `desktop_context_worker_failed`，检查产物内模块映射、分词器和 Worker 两条队列。
 
 本机和 CI 均由同一构建入口准备 Zstandard 1.5.7 源码归档。每次构建都会按固定 SHA-256 校验 `.cache/desktop-win-x64-setup/zstd-1.5.7.tar.gz`。缓存缺失或校验不符时，从 Zstandard 的 GitHub 发行页下载，校验通过后写入缓存。离线构建可以复用已校验的缓存，或用 `--zstd-archive <路径>` 指定同一归档。显式指定的归档缺失或校验不符时，构建直接报错。 [归档准备入口](../../../scripts/release/windows-setup/zstd-source.ts)
 
 源码构建使用 Windows PowerShell 5.1。构建入口向 Windows 查询系统目录以定位 `powershell.exe`，并为构建子进程设置实际的 `SystemRoot` 和 `windir`。运行离线安装包时，安装向导使用包内运行时。 [构建入口](../../../scripts/release/windows-setup/package.ts)
 
 Bun 和 Electron 优先使用 `.cache/desktop-win-x64-setup/inputs/` 下的私有构建输入。Bun 路径为 `bun-<当前 Bun 版本>/bin/bun.exe`，Electron 路径为 `electron-<仓库固定的 Electron 版本>/dist`。缺少对应缓存时，构建将当前 Bun 和项目安装的 Electron 写入本次输出目录下的私有暂存区，再通过原权限与完整性校验。显式提供的 `--bun`、`--electron` 和已准备的缓存直接接受原校验。构建完成后按写入清单回收暂存区。
+
+2026-12-15 在 Windows x64 从安装器提取并逐字节核对内嵌归档，使用解包后的 Electron 和配套 Service、隔离配置及桌面统计读取链路验证。Ollama `qwen3.5:9b-mlx` 在测试阈值 12,000 下自动压缩一次，本地同口径计数从 12,884 降至 8,752。后续回复保留前轮测试代号，冷启动后仍为同一压缩记录，桌面读数为 9,892 / 262,144。受控模型另核对后续请求使用摘要且不再发送被替换的长正文。开发与生产验证进程分别模拟模块解析失败，均报告 `context_worker_observation_failed`。本轮未覆盖安装向导、原位升级及窗口绘制。
 
 刚安装依赖且 Electron 的 Windows 运行时尚未下载时，构建使用 PATH 上的 Node.js 运行锁定 Electron 包的安装脚本，再准备私有副本。
 

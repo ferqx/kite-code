@@ -217,3 +217,8 @@ export async function intersectGrantOffers(
   }
   return result;
 }
+
+/** Human approval scopes that can be applied only after a current Shell review. */
+export function isShellHandoffContract(id: unknown) {
+  return id === 'builtin.shell.session-command' || id === 'builtin.shell.persistent-prefix';
+}

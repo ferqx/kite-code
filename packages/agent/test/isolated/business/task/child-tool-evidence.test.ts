@@ -986,7 +986,7 @@ for (const registration of [
                 Array.from({ length: 2 }, () => [
                   {
                     type: 'text_delta' as const,
-                    text: '{"risk":"ordinary","reason":"Controlled ordinary fixture."}',
+                    text: '{"risk":"ordinary","authorization":"medium","scopeMatch":"matched","reason":"Controlled ordinary fixture."}',
                   },
                   finish,
                 ]),

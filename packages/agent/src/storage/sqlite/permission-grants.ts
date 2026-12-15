@@ -3,14 +3,24 @@ import { canonicalJson } from '../../json';
 import {
   type GrantOffer,
   type GrantUse,
+  isShellHandoffContract,
   parseGrantOffer,
   sameCapability,
   selectedApprovalOption,
 } from '../../permission-grants';
 import type { DispatchInput, Store } from '../port';
 import { AgentError, type InteractionAnswer, type Json, type PermissionGrant } from '../types';
+import { shellGrantReview } from './authorization-check';
 import type { SqliteOperations } from './operations';
 
+const sessionCommand = 'builtin.shell.session-command';
+const persistentPrefix = 'builtin.shell.persistent-prefix';
+// A shared prefix keeps its original Session, interaction and decision. It is
+// visible only to the same owner in the same workspace, even when clearing.
+const visible = `(session_id=? OR
+  (workspace_id=? AND json_extract(payload_json,'$.contractId')='${persistentPrefix}'
+   AND EXISTS (SELECT 1 FROM session origin WHERE origin.id=permission_grant.session_id
+     AND origin.workspace_id=permission_grant.workspace_id AND origin.delete_requested=0)))`;
 type Row = Record<string, string | number | bigint | null | undefined>;
 function decimal(value: string): bigint {
   if (!/^(0|[1-9]\d{0,18})$/.test(value) || BigInt(value) > 9223372036854775807n)
@@ -46,7 +56,15 @@ function epoch(
 ): string {
   return String(
     db.row(
-      'SELECT CAST(MAX(seq) AS TEXT) AS revision FROM permission_grant_change WHERE origin_store_id=? AND subject_id=? AND session_id=?',
+      `SELECT CAST(MAX(seq) AS TEXT) AS revision FROM (
+         SELECT MAX(seq) AS seq FROM permission_grant_change
+         WHERE origin_store_id=?1 AND subject_id=?2 AND session_id=?3
+         UNION ALL
+         SELECT MAX(COALESCE(revoked_seq,seq)) FROM permission_grant
+         WHERE origin_store_id=?1 AND subject_id=?2
+           AND workspace_id=(SELECT workspace_id FROM session WHERE id=?3)
+           AND json_extract(payload_json,'$.contractId')='${persistentPrefix}'
+       )`,
       storeId,
       subjectId,
       sessionId,
@@ -133,7 +151,8 @@ function publicOffer(offer: GrantOffer) {
 function exact(row: Row, value: ReturnType<typeof target>, offer: GrantOffer): boolean {
   return (
     row.subject_id === value.command.subject_id &&
-    row.session_id === value.execution.session_id &&
+    (row.session_id === value.execution.session_id || offer.contractId === persistentPrefix) &&
+    offer.contractId !== 'builtin.shell.task-command' &&
     row.workspace_id === value.session.workspace_id &&
     row.scope_digest === offer.scopeDigest &&
     offer.bindings.some((binding) =>
@@ -144,6 +163,87 @@ function exact(row: Row, value: ReturnType<typeof target>, offer: GrantOffer): b
       }),
     )
   );
+}
+function eligible(offer: GrantOffer, review: ReturnType<typeof shellGrantReview>, execution: Row) {
+  const scope = offer.scope;
+  const binding = offer.policyBindings[0];
+  if (
+    !review ||
+    offer.bindings.length !== 1 ||
+    !binding ||
+    binding.satisfiesCheck ||
+    binding.requireApproval ||
+    !scope ||
+    typeof scope !== 'object' ||
+    Array.isArray(scope) ||
+    typeof review.command !== 'string' ||
+    JSON.parse(String(execution.intent_json)).command !== review.command
+  )
+    return false;
+  if (offer.contractId === sessionCommand)
+    return (
+      offer.ruleId === 'builtin.shell.command' &&
+      typeof scope.commandDigest === 'string' &&
+      scope.commandDigest === review.commandDigest &&
+      /^[a-f0-9]{64}$/.test(scope.commandDigest)
+    );
+  const argv = review.argv;
+  return (
+    offer.ruleId === 'builtin.shell.command' &&
+    typeof scope.environmentDigest === 'string' &&
+    scope.environmentDigest === review.environmentDigest &&
+    /^[a-f0-9]{64}$/.test(scope.environmentDigest) &&
+    Array.isArray(argv) &&
+    argv.every((token) => typeof token === 'string') &&
+    Array.isArray(scope.prefix) &&
+    scope.prefix.length === 2 &&
+    scope.prefix.every(
+      (token, index) => typeof token === 'string' && token.length > 0 && argv[index] === token,
+    )
+  );
+}
+
+/** Both invocations must match the same sealed offer. Only the explicitly
+ * selected prefix may have different trailing arguments and file evidence. */
+function commandGrantProof(db: SqliteOperations, row: Row, current: Row, offer: GrantOffer) {
+  const original = db.row(
+    `SELECT e.*,i.policy_revision FROM execution e JOIN interaction i ON i.execution_id=e.id
+     JOIN session s ON s.id=e.session_id
+     WHERE e.id=? AND i.id=? AND e.kind=? AND e.adapter_id=? AND e.definition_version=?
+       AND s.workspace_id=? AND s.delete_requested=0`,
+    row.execution_id!,
+    row.id!,
+    current.kind!,
+    current.adapter_id!,
+    current.definition_version!,
+    row.workspace_id!,
+  );
+  if (!original) return null;
+  const first = original.id === current.id;
+  if (!first) {
+    if (!original.dispatched || !original.dispatch_authorization_json) return null;
+    const dispatch = JSON.parse(String(original.dispatch_authorization_json));
+    if (
+      dispatch.interactionId !== row.id ||
+      dispatch.grant?.grantId !== row.id ||
+      dispatch.materialReviewed !== true ||
+      dispatch.revision !== original.policy_revision
+    )
+      return null;
+  }
+  const prior = shellGrantReview(db, String(original.id), !first);
+  if (!prior || prior.revision !== original.policy_revision || !eligible(offer, prior, original))
+    return null;
+  const latest = first ? prior : shellGrantReview(db, String(current.id));
+  if (!latest || latest.environment !== prior.environment || !eligible(offer, latest, current))
+    return null;
+  if (
+    latest.uncertainty !== prior.uncertainty ||
+    (offer.contractId === sessionCommand &&
+      (latest.command !== prior.command || latest.fingerprint !== prior.fingerprint))
+  )
+    return null;
+  return { first, revision: latest.revision, checkId: latest.checkId };
 }
 function proof(db: SqliteOperations, row: Row): void {
   const interaction = db.row('SELECT * FROM interaction WHERE id=?', row.id!);
@@ -215,6 +315,17 @@ export function savePermissionGrant(db: SqliteOperations, interaction: Row, exec
   )
     throw new AgentError('interaction_answer_invalid');
   if (db.row('SELECT id FROM permission_grant WHERE id=?', interaction.id!)) return;
+  if (offer.contractId === 'builtin.shell.task-command')
+    throw new AgentError('permission_grant_unverifiable');
+  if (isShellHandoffContract(offer.contractId)) {
+    const check = shellGrantReview(db, String(execution.id));
+    if (
+      !check ||
+      check.revision !== interaction.policy_revision ||
+      !eligible(offer, check, execution)
+    )
+      throw new AgentError('permission_grant_unverifiable');
+  }
   const value = target(db, String(execution.id), String(interaction.origin_store_id));
   const seq = change(
     db,
@@ -241,6 +352,48 @@ export function savePermissionGrant(db: SqliteOperations, interaction: Row, exec
     seq,
   );
   db.event(String(execution.session_id), String(interaction.id), 'permission.granted');
+}
+// A catalog change is not necessarily a change to this specific authorization.
+// Accept only an authentic earlier observation followed exclusively by additions.
+// The caller still verifies the exact live row, decision and current Shell review.
+function dispatchEpochMatches(
+  db: SqliteOperations,
+  value: ReturnType<typeof target>,
+  row: Row,
+  offer: GrantOffer,
+  observed: string,
+) {
+  const store = String(row.origin_store_id);
+  const subject = String(value.command.subject_id);
+  const session = String(value.execution.session_id);
+  const current = epoch(db, store, subject, session);
+  if (observed === current) return true;
+  if (
+    !isShellHandoffContract(offer.contractId) ||
+    decimal(observed) < BigInt(String(row.seq)) ||
+    decimal(observed) > decimal(current)
+  )
+    return false;
+  return !!db.row(
+    `SELECT 1 FROM permission_grant_change c
+     WHERE c.seq=?1 AND c.origin_store_id=?2 AND c.subject_id=?3
+       AND (c.session_id=?4 OR EXISTS (
+         SELECT 1 FROM permission_grant g WHERE g.origin_store_id=?2 AND g.subject_id=?3
+           AND g.workspace_id=?5 AND (g.seq=c.seq OR g.revoked_seq=c.seq)
+           AND json_extract(g.payload_json,'$.contractId')='${persistentPrefix}'))
+       AND NOT EXISTS (
+         SELECT 1 FROM permission_grant_change d WHERE d.origin_store_id=?2 AND d.subject_id=?3
+           AND d.session_id=?4 AND d.seq>?1 AND d.kind<>'grant')
+       AND NOT EXISTS (
+         SELECT 1 FROM permission_grant g WHERE g.origin_store_id=?2 AND g.subject_id=?3
+           AND g.workspace_id=?5 AND g.revoked_seq>?1
+           AND json_extract(g.payload_json,'$.contractId')='${persistentPrefix}')`,
+    decimal(observed),
+    store,
+    subject,
+    session,
+    value.session.workspace_id!,
+  );
 }
 export function verifyPermissionGrantDispatch(db: SqliteOperations, input: DispatchInput): void {
   const reference = input.authorization.grant;
@@ -283,15 +436,25 @@ export function verifyPermissionGrantDispatch(db: SqliteOperations, input: Dispa
       definitionId: String(value.execution.adapter_id),
       definitionVersion: String(value.execution.definition_version),
     }) ||
-    epoch(
-      db,
-      input.expectedStoreId,
-      String(value.command.subject_id),
-      String(value.execution.session_id),
-    ) !== reference.revision
+    !dispatchEpochMatches(db, value, row, offer, reference.revision)
   )
     throw new AgentError('permission_grant_changed');
   proof(db, row);
+  if (isShellHandoffContract(offer.contractId)) {
+    const accepted = commandGrantProof(db, row, value.execution, offer);
+    const auth = input.authorization;
+    if (
+      !accepted ||
+      auth.revision !== accepted.revision ||
+      auth.materialReviewed !== true ||
+      auth.policyEvidenceId ||
+      auth.executionConfirmation ||
+      (accepted.first
+        ? auth.interactionId !== row.id || auth.checkExecutionId !== undefined
+        : auth.interactionId !== undefined || auth.checkExecutionId !== accepted.checkId)
+    )
+      throw new AgentError('permission_grant_changed');
+  }
 }
 export function callPermissionGrant(
   db: SqliteOperations,
@@ -302,7 +465,7 @@ export function callPermissionGrant(
     const input = args[0] as Parameters<Store['clearPermissionGrants']>[0];
     return db.tx(() => {
       db.identity(input.expectedStoreId);
-      scope(db, input.sessionId, input.subjectId);
+      const session = scope(db, input.sessionId, input.subjectId);
       decimal(input.ifRevision);
       if (!/^[A-Za-z0-9_-]{1,128}$/.test(input.commandId))
         throw new AgentError('invalid_host_mutation');
@@ -329,11 +492,12 @@ export function callPermissionGrant(
           'clear',
         );
         db.run(
-          'UPDATE permission_grant SET revoked_seq=? WHERE origin_store_id=? AND subject_id=? AND session_id=? AND revoked_seq IS NULL',
+          `UPDATE permission_grant SET revoked_seq=? WHERE origin_store_id=? AND subject_id=? AND ${visible} AND revoked_seq IS NULL`,
           revision,
           input.expectedStoreId,
           input.subjectId,
           input.sessionId,
+          session.workspace_id!,
         );
         db.run(
           "INSERT INTO host_mutation(id,origin_store_id,subject_id,kind,scope,request_digest,safe_request_json,state,receipt_json) VALUES(?,?,?,'permission.grants.clear',?,?,?,'applied',?)",
@@ -376,7 +540,7 @@ export function callPermissionGrant(
         parseGrantOffer(current);
         const rows = db.db
           .query(
-            'SELECT * FROM permission_grant WHERE origin_store_id=? AND subject_id=? AND session_id=? AND workspace_id=? AND scope_digest=? AND revoked_seq IS NULL ORDER BY seq DESC',
+            `SELECT * FROM permission_grant WHERE origin_store_id=? AND subject_id=? AND ${visible} AND scope_digest=? AND revoked_seq IS NULL ORDER BY seq DESC`,
           )
           .all(
             input.expectedStoreId,
@@ -409,6 +573,19 @@ export function callPermissionGrant(
           )
             continue;
           proof(db, row);
+          if (isShellHandoffContract(offer.contractId)) {
+            try {
+              if (!commandGrantProof(db, row, value.execution, offer)) continue;
+            } catch (error) {
+              // Changes to an earlier review invalidate only that candidate.
+              if (
+                error instanceof AgentError &&
+                error.code === 'authorization_check_binding_changed'
+              )
+                continue;
+              throw error;
+            }
+          }
           result = {
             grantId: String(row.id),
             revision: epoch(
@@ -427,7 +604,7 @@ export function callPermissionGrant(
         if (result) break;
       }
     } else {
-      scope(db, input.sessionId, input.subjectId);
+      const session = scope(db, input.sessionId, input.subjectId);
       const highWaterSeq = String(
         db.row('SELECT CAST(MAX(seq) AS TEXT) AS seq FROM permission_grant_change')?.seq ?? '0',
       );
@@ -444,12 +621,17 @@ export function callPermissionGrant(
         throw new AgentError('invalid_permission_grant_page');
       const rows = db.db
         .query(
-          'SELECT *,CAST(seq AS TEXT) AS page_seq FROM permission_grant WHERE origin_store_id=? AND subject_id=? AND session_id=? AND seq>? AND seq<=? AND revoked_seq IS NULL ORDER BY seq LIMIT ?',
+          `SELECT *,CAST(seq AS TEXT) AS page_seq FROM permission_grant
+            WHERE origin_store_id=? AND subject_id=? AND ${visible}
+             AND seq>? AND seq<=? AND revoked_seq IS NULL
+             AND json_extract(payload_json,'$.contractId')<>'builtin.shell.task-command'
+             ORDER BY seq LIMIT ?`,
         )
         .all(
           input.expectedStoreId,
           input.subjectId,
           input.sessionId,
+          session.workspace_id!,
           after,
           upper,
           limit + 1,

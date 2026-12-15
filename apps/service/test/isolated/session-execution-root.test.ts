@@ -243,6 +243,8 @@ async function exerciseRootSwitch(
                   review.purpose === 'shell_risk'
                     ? {
                         risk: 'ordinary',
+                        authorization: 'medium',
+                        scopeMatch: 'matched',
                         reason: 'Prints the current directory and writes a fixed fixture marker.',
                       }
                     : {
@@ -413,7 +415,7 @@ async function exerciseRootSwitch(
       calls.map(([, input], index) =>
         (protectProfile && index === 4) ||
         input.path === unregistered ||
-        (onWindows && (input.path === 'brief.pdf' || input.path === 'ledger.csv'))
+        (onWindows && input.path === 'brief.pdf')
           ? 'failed'
           : 'succeeded',
       ),
@@ -447,8 +449,9 @@ async function exerciseRootSwitch(
       });
       expect(tools[3]!.result).toMatchObject({ details: { action: 'use', cwdChanged: true } });
       expect(tools[4]!.result).toMatchObject({ content: expect.stringContaining('linked,42') });
+      expect(tools[5]!.result).toMatchObject({ details: { code: 'unsupported_file_type' } });
+      expect(tools[6]!.result).toMatchObject({ content: expect.stringContaining('linked,42') });
       for (const index of [5, 6]) {
-        expect(tools[index]!.result).toMatchObject({ details: { code: 'unsupported_file_type' } });
         expect((tools[index]!.result as { modelImages?: unknown[] }).modelImages).toBeUndefined();
       }
       const textReply = JSON.stringify(requests[8]);
@@ -459,6 +462,17 @@ async function exerciseRootSwitch(
       expect(tools[9]!.result).toMatchObject({ modelImages: [{ mediaType: 'image/png' }] });
       expect(tools[10]!.result).toMatchObject({ details: { action: 'exit', cwdChanged: true } });
       expect(tools[11]!.result).toMatchObject({ content: expect.stringContaining('source,17') });
+      const shellReviews = reviews.filter((review) => review.purpose === 'shell_risk');
+      expect(shellReviews).toHaveLength(2);
+      for (const review of shellReviews) {
+        expect(review).toMatchObject({
+          authorizationContext: {
+            workspaceRoot: target,
+            executionBase: { cwd: target },
+            taskInputs: [expect.objectContaining({ commandId: 'switch-run', source: 'user' })],
+          },
+        });
+      }
       const shell = tools.slice(7, 9);
       expect(shell.every((tool) => tool.authorization?.dispatched)).toBe(true);
       const jobs = rows.filter(

@@ -322,14 +322,16 @@ test('large Tool body requires Artifact capability while the file leaf retains c
   const context = { signal: new AbortController().signal } as ToolContext;
   const write = await tools
     .find((t) => t.id === 'files.write')!
-    .execute({ path: 'large', base: null, content: 'x'.repeat(2 * 1024 * 1024) }, context);
+    .execute({ path: 'large.tsv', base: null, content: 'x'.repeat(2 * 1024 * 1024) }, context);
   expect(write.outcome).toBe('succeeded');
   expect(JSON.parse(write.content).baseline.size).toBe(2 * 1024 * 1024);
   expect(JSON.parse(write.content).content).toBeUndefined();
-  const read = await tools.find((t) => t.id === 'files.read')!.execute({ path: 'large' }, context);
+  const read = await tools
+    .find((t) => t.id === 'files.read')!
+    .execute({ path: 'large.tsv' }, context);
   expect(read.outcome).toBe('failed');
   expect(read.details).toEqual({ code: 'artifact_publication_unavailable' });
-  expect((await files.read('large')).content).toHaveLength(2 * 1024 * 1024);
+  expect((await files.read('large.tsv')).content).toHaveLength(2 * 1024 * 1024);
 });
 
 test('UTF-8 filenames preserve BOM and unpaired path input is never silently replaced', async () => {
@@ -346,11 +348,11 @@ test('read tool defaults to 200-line pages and preserves explicit ranges and ful
     (_, index) => `${index === 0 ? '\ufeff' : ''}line ${index + 1}\r\n`,
   );
   const text = lines.join('');
-  writeFileSync(join(root, 'paged'), text);
+  writeFileSync(join(root, 'paged.csv'), text);
   const read = createFileTools(files).find((tool) => tool.id === 'files.read')!;
   const context = { signal: new AbortController().signal } as ToolContext;
   const page = async (input: Record<string, string | number>) => {
-    const result = await read.execute({ path: 'paged', ...input }, context);
+    const result = await read.execute({ path: 'paged.csv', ...input }, context);
     expect(result.outcome).toBe('succeeded');
     return JSON.parse(result.content);
   };
@@ -385,5 +387,5 @@ test('read tool defaults to 200-line pages and preserves explicit ranges and ful
   const full = await page({ limit: 1000 });
   expect(full.content).toBe(text);
   expect(full.selection.nextOffset).toBeNull();
-  expect((await files.read('paged')).content).toBe(text);
+  expect((await files.read('paged.csv')).content).toBe(text);
 });

@@ -124,3 +124,30 @@ test('failed or drifting pages remove writable facts; absent capability, stale v
   expect(await code(host.read({ sessionId: 'other' }))).toBe('capability_unavailable');
   expect(requests).toBe(prior);
 });
+
+test('settled clear history cannot exhaust the next permission action', async () => {
+  const scope = { generation: 1, selection: 1, storeId: 'store', sessionId: 's', workspaceId: 'w' };
+  let revision = 0;
+  const client = {
+    serverInfo: { capabilities: ['permission_grants'] },
+    listPermissionGrants: async (id: string) => page(id, String(revision)),
+    async clearPermissionGrants(sessionId: string, intent: { commandId: string }) {
+      return {
+        commandId: intent.commandId,
+        kind: 'permission.grants.clear',
+        state: 'applied',
+        receipt: { status: 'applied', sessionId, revision: String(++revision) },
+      };
+    },
+  } as unknown as AgentClient;
+  const host = new NativePermissionGrants(
+    client,
+    () => scope,
+    () => {},
+  );
+  for (let i = 0; i < 129; i++)
+    await host.clear((await host.read({ sessionId: 's' })).observationId);
+  expect(revision).toBe(129);
+  expect(host.submissions).toHaveLength(128);
+  expect(host.submissions.at(-1)?.phase).toBe('applied');
+});

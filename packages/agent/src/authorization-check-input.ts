@@ -107,7 +107,17 @@ function operationPolicy(value: Json): Json {
 /** Only a new Core-sealed task projection changes model material; original bindings stay stored. */
 export function authorizationCheckInput(payload: Record<string, Json>): Record<string, Json> {
   const review = object(payload.review);
-  if (review) return review.material as Record<string, Json>;
+  if (review) {
+    const material = review.material as Record<string, Json>;
+    if (
+      object(payload.behavior)?.contractRef !== 'builtin.shell.risk-and-command' ||
+      !payload.authorizationContext
+    )
+      return material;
+    if (object(payload.authorizationContext)?.availability !== 'available')
+      throw new AgentError('authorization_check_context_unavailable');
+    return { ...material, authorizationContext: payload.authorizationContext };
+  }
   const context = object(payload.authorizationContext);
   if (context?.availability !== 'available')
     return { ...payload, decisionContext: semanticReviewContext(payload.decisionContext!) };
@@ -198,7 +208,7 @@ function planSection(payload: Record<string, Json>, target: Record<string, Json>
 /** Render the frozen user-role request. Dedicated review contracts keep their original format. */
 export function authorizationCheckText(payload: Record<string, Json>): string {
   const context = object(payload.authorizationContext);
-  if (!context || !Object.hasOwn(context, 'conversation'))
+  if (payload.review || !context || !Object.hasOwn(context, 'conversation'))
     return canonicalJson(authorizationCheckInput(payload));
   if (!Array.isArray(context.conversation))
     throw new AgentError('authorization_check_context_unavailable');

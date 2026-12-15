@@ -1,3 +1,4 @@
+import { isWorkspaceShellPrefixGrant } from '../approval-options';
 import { ClientError, type Responses, validateRequest } from '../decode';
 import { collectDirectory, validateDirectoryPage } from '../directory';
 import type {
@@ -271,7 +272,7 @@ export async function listPermissionGrants(
     page.items.some(
       ({ grant }) =>
         grant.originStoreId !== frozen.storeId ||
-        grant.sessionId !== sessionId ||
+        (grant.sessionId !== sessionId && !isWorkspaceShellPrefixGrant(grant)) ||
         grant.id !== grant.interactionId,
     )
   )
@@ -279,6 +280,15 @@ export async function listPermissionGrants(
   for (const { grant } of page.items)
     this.permissionRevision(grant.decisionRevision, 'invalid_response');
   validateDirectoryPage(page, frozen.storeId, frozen);
+  if (page.items.some(({ grant }) => grant.sessionId !== sessionId)) {
+    const current = await this.getSessionState(sessionId, { signal: options.signal });
+    if (
+      current.storeId !== frozen.storeId ||
+      current.session.id !== sessionId ||
+      page.items.some(({ grant }) => grant.workspaceId !== current.session.workspaceId)
+    )
+      throw new ClientError('permission_scope_mismatch');
+  }
   await this.verifyConnection(options);
   if (generation !== this.connectionGeneration) throw new ClientError('connection_superseded');
   return page;

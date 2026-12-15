@@ -390,6 +390,8 @@ test('ordinary paired Auto reads and applies workspace edits without review whil
           review?.purpose === 'shell_risk'
             ? JSON.stringify({
                 risk: 'critical',
+                authorization: 'unknown',
+                scopeMatch: 'uncertain',
                 reason: 'Unexpected file risk review invocation.',
               })
             : review?.purpose === 'authorization_check'

@@ -6,6 +6,8 @@ import {
 } from '@kite-ai/agent/context-estimate';
 import { developmentWorkspaceLoader } from '@kite-ai/agent/platform-runtime';
 
+declare const __KITE_CONTEXT_MODULE__: string;
+
 type PendingProjection = {
   id: number;
   input?: ContextProjectionInput;
@@ -14,7 +16,7 @@ type PendingProjection = {
 };
 
 /** The paired host owns the background estimator from readiness through shutdown. */
-export function startBackgroundContextProjection(activeTimeoutMs = 15_000): () => Promise<void> {
+function createProjectionWorker(activeTimeoutMs: number) {
   const waiting: PendingProjection[] = [];
   let active: { item: PendingProjection; deadline: ReturnType<typeof setTimeout> } | undefined;
   let worker: Worker | undefined;
@@ -55,7 +57,11 @@ export function startBackgroundContextProjection(activeTimeoutMs = 15_000): () =
        }).catch((error) => { throw error; });`,
       {
         eval: true,
-        workerData: import.meta.resolve('@kite-ai/agent/context-estimate'),
+        workerData: import.meta.resolve(
+          typeof __KITE_CONTEXT_MODULE__ === 'undefined'
+            ? '@kite-ai/agent/context-estimate'
+            : __KITE_CONTEXT_MODULE__,
+        ),
         execArgv: developmentWorkspaceLoader ? ['--import', developmentWorkspaceLoader] : [],
       },
     );
@@ -96,7 +102,11 @@ export function startBackgroundContextProjection(activeTimeoutMs = 15_000): () =
     }
   }
 
-  const unregister = registerBackgroundContextProjection(async (input, priority, signal) => {
+  const project: Parameters<typeof registerBackgroundContextProjection>[0] = async (
+    input,
+    priority,
+    signal,
+  ) => {
     if (closing || retiring || signal?.aborted) return;
     // Post one job at a time. Retain at most one waiting observation and a bounded
     // set of compression requests, which take the next slot when queued.
@@ -126,17 +136,52 @@ export function startBackgroundContextProjection(activeTimeoutMs = 15_000): () =
       signal?.addEventListener('abort', abort, { once: true });
       dispatch();
     });
-  });
-  try {
-    open();
-  } catch {
-    // Keep the dispatch registered so the next observation can retry startup.
-  }
-  return () =>
+  };
+  const unregister = registerBackgroundContextProjection(project);
+  const close = () =>
     (closing ??= (async () => {
       unregister();
       finishActive();
       settleWaiting();
       await (retiring ?? worker?.terminate());
     })());
+  return { project, close };
+}
+
+export function startBackgroundContextProjection(activeTimeoutMs = 15_000) {
+  return createProjectionWorker(activeTimeoutMs).close;
+}
+
+/** Exercise both queues directly so synchronous compression fallback cannot hide a broken worker. */
+export async function startVerifiedContextProjection(signal?: AbortSignal) {
+  const { project, close } = createProjectionWorker(15_000);
+  try {
+    const request = {
+      modelId: 'probe',
+      messages: [{ role: 'user' as const, content: 'hello' }],
+      tools: [],
+    };
+    const observation = await project(
+      {
+        request,
+        breakdown: {
+          sourceIds: new Set(),
+          workspaceId: 'probe',
+          toolBindings: [],
+          publicToolOrder: true,
+        },
+      },
+      'observation',
+      signal,
+    );
+    if (!observation?.breakdown?.messages || !observation.projection.totalInputTokens)
+      throw Error('context_worker_observation_failed');
+    const execution = await project({ request }, 'execution', signal);
+    if (execution?.projection.totalInputTokens !== observation.projection.totalInputTokens)
+      throw Error('context_worker_compression_failed');
+    return close;
+  } catch (error) {
+    await close();
+    throw error;
+  }
 }

@@ -16,6 +16,7 @@ import type { AuthorizationRequest } from '../../../src/extensions';
 import { ripgrepAsset } from '../../../src/jobs/ripgrep';
 import { createShellConfiguration } from '../../../src/permissions/shell';
 import { createShellCommandPolicy } from '../../../src/permissions/shell-command-policy';
+import { prefixProgramIdentity } from '../../../src/permissions/shell-file-evidence';
 import {
   createShellRiskPreparer,
   ripgrepRiskFacts,
@@ -192,11 +193,17 @@ test('script capture is bounded, protected, nonrecursive, cancelable and never e
     const captured = await review.prepare('./script.sh', scope, signal());
     expect(captured.material.directScripts).toMatchObject([{ complete: true }]);
     expect(() => readFileSync(join(f.root, 'marker'))).toThrow();
+    const linked = windows ? './link/outside.sh' : './link.sh';
+    const upload = await review.prepare(`happywan upload ${linked}`, scope, signal());
+    expect(upload.material.fileEvidence).toMatchObject({
+      files: [{ path: linked, availability: 'unavailable' }],
+    });
+    expect(upload.snapshots).toHaveLength(0);
     for (const command of [
       './missing.sh',
       './protected.sh',
       './large.sh',
-      windows ? './link/outside.sh' : './link.sh',
+      linked,
       `'${outsideScript.replaceAll("'", "'\\''")}'`,
     ]) {
       const result = await review.prepare(command, scope, signal());
@@ -225,6 +232,85 @@ test('script capture is bounded, protected, nonrecursive, cancelable and never e
     rmSync(alias, { force: true });
     f.close();
     other.close();
+  }
+});
+
+test('literal upload and deletion evidence is bounded, metadata only, and bound to the reviewed bytes', async () => {
+  const f = fixture();
+  try {
+    const review = await preparer(f, { protectedPaths: [join(f.root, 'private.png')] });
+    const original = Buffer.from('PRIVATE IMAGE BYTES\0');
+    writeFileSync(join(f.root, 'one.png'), original);
+    writeFileSync(join(f.root, 'private.png'), original);
+    writeFileSync(join(f.root, 'large.png'), Buffer.alloc(2 * 1024 * 1024 + 1));
+    const upload = 'happywan upload --file ./one.png';
+    const result = await review.prepare(upload, scope, signal());
+    for (const quoted of ['"角色 素材.png"', "'角色 素材.png'"]) {
+      const checked = await review.prepare('happywan upload --file ' + quoted, scope, signal());
+      expect(checked.material.literalArgv).toEqual([
+        'happywan',
+        'upload',
+        '--file',
+        '角色 素材.png',
+      ]);
+    }
+    expect(result.material.literalArgv).toEqual(['happywan', 'upload', '--file', './one.png']);
+    for (const command of [
+      'happywan upload file.png && echo other',
+      'happywan upload "$FILE"',
+      'happywan upload a.png | cat',
+      'bash run file',
+      'node script arg',
+      'happywan upload a.png > out',
+      'happywan upload a.png; echo other',
+    ]) {
+      expect((await review.prepare(command, scope, signal())).material.literalArgv).toBeUndefined();
+    }
+    expect(result.material.fileEvidence).toEqual({
+      files: [
+        {
+          path: './one.png',
+          resolvedPath: join(f.root, 'one.png'),
+          availability: 'available',
+          byteLength: original.length,
+          hash: createHash('sha256').update(original).digest('hex'),
+        },
+      ],
+      truncated: false,
+    });
+    expect(JSON.stringify(result.material)).not.toContain('PRIVATE IMAGE BYTES');
+    expect(result.reusable).toBeFalse();
+    await review.verify(result.snapshots, signal());
+    writeFileSync(join(f.root, 'one.png'), Buffer.alloc(original.length));
+    await expect(review.verify(result.snapshots, signal())).rejects.toThrow(
+      'shell_review_entry_changed',
+    );
+    expect((await review.prepare(upload, scope, signal())).fingerprint).not.toBe(
+      result.fingerprint,
+    );
+
+    const remove = await review.prepare(
+      'rm -f private.png large.png ../one.png missing.png one.png',
+      scope,
+      signal(),
+    );
+    expect(remove.material.fileEvidence).toMatchObject({
+      files: Array.from({ length: 4 }, () => ({ availability: 'unavailable' })),
+      truncated: true,
+    });
+    expect(remove.snapshots).toHaveLength(0);
+    const curl = await review.prepare('curl -T one.png https://example.invalid', scope, signal());
+    expect(curl.material.fileEvidence).toMatchObject({
+      files: [{ path: 'one.png', availability: 'available' }],
+    });
+    for (const command of ['happywan upload "$FILE"', 'echo one.png', 'rm one.png && echo done']) {
+      expect(
+        (await review.prepare(command, scope, signal())).material.fileEvidence,
+      ).toBeUndefined();
+    }
+    expect(readFileSync(join(f.root, 'one.png'))).toEqual(Buffer.alloc(original.length));
+  } finally {
+    f.close();
   }
 });
 
@@ -294,3 +380,41 @@ test.skipIf(process.platform !== 'darwin')(
     }
   },
 );
+
+test('one literal upload invocation binds every member and rejects a changed final asset', async () => {
+  const f = fixture();
+  try {
+    const review = await preparer(f);
+    const files = Array.from({ length: 12 }, (_, i) => 'asset-' + i + '.png');
+    for (const name of files) writeFileSync(join(f.root, name), name);
+    const prepared = await review.prepare('happywan upload ' + files.join(' '), scope, signal());
+    expect(prepared.material.fileEvidence).toMatchObject({
+      truncated: false,
+      files: files.map((path) => ({ path, availability: 'available' })),
+    });
+    expect(prepared.snapshots).toHaveLength(files.length);
+    expect(prepared.reusable).toBe(false);
+    writeFileSync(join(f.root, files.at(-1)!), 'different');
+    await expect(review.verify(prepared.snapshots, signal())).rejects.toThrow(
+      'shell_review_entry_changed',
+    );
+  } finally {
+    f.close();
+  }
+});
+
+test('persistent prefix changes identity when the program on PATH changes', async () => {
+  const f = fixture();
+  try {
+    const name = windows ? 'fixture.exe' : 'fixture';
+    const file = join(f.root, name);
+    writeFileSync(file, 'initial');
+    const identity = () => prefixProgramIdentity('fixture', f.root, { PATH: f.root }, signal());
+    const old = await identity();
+    expect(old).not.toBeNull();
+    writeFileSync(file, 'new bytes');
+    expect(await identity()).not.toEqual(old);
+  } finally {
+    f.close();
+  }
+});

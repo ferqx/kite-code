@@ -1139,7 +1139,7 @@ test('Auto reviewer timeout does not publish an external file or replay the writ
     expect(writes[0]?.authorization?.check?.decision).toBe('unavailable');
     // Preparation and queueing share the deadline with the recorded attempts.
     expect(f.reviewRequests()).toBeGreaterThan(0);
-    expect(f.reviewRequests()).toBeLessThanOrEqual(3);
+    expect(f.reviewRequests()).toBeLessThanOrEqual(2);
   } finally {
     await f.close();
   }
@@ -1681,7 +1681,7 @@ for (const format of ['fenced', 'quoted'] as const)
       }
     }, 30000);
 
-for (const retryTimeouts of [2, 3])
+for (const retryTimeouts of [1, 2])
   test(`Auto actual Files retries only the review request, not the write: ${retryTimeouts}`, async () => {
     const f = await fixture({
       mode: 'auto',
@@ -1700,10 +1700,10 @@ for (const retryTimeouts of [2, 3])
         (e) => e.definitionId === 'files.write',
       );
       expect(writes).toHaveLength(1);
-      expect(f.reviewRequests()).toBe(3);
-      expect(writes[0]?.authorization?.dispatched).toBe(retryTimeouts === 2);
-      expect(existsSync(f.target)).toBe(retryTimeouts === 2);
-      if (retryTimeouts === 2)
+      expect(f.reviewRequests()).toBe(2);
+      expect(writes[0]?.authorization?.dispatched).toBe(retryTimeouts === 1);
+      expect(existsSync(f.target)).toBe(retryTimeouts === 1);
+      if (retryTimeouts === 1)
         expect(readFileSync(f.target, 'utf8')).toBe('exactly one approved write');
       const checks = (await f.store.listExecutions('s')).filter(
         (e) => e.kind === 'model' && e.runId === null,
@@ -1897,8 +1897,7 @@ for (const mode of ['auto', 'full'] as const)
       }, 30000);
 
 for (const mode of ['auto', 'full'] as const)
-  test(mode +
-    ' gives Shell guidance for external document types without opening them for review', async () => {
+  test(mode + ' rejects external document types without opening them for review', async () => {
     const canary = 'PRIVATE_DOCUMENT_BODY_SHOULD_REMAIN_UNREAD';
     const documentPath = (target: string) => join(target, '..', 'scope.pdf');
     const f = await fixture({
@@ -1918,7 +1917,7 @@ for (const mode of ['auto', 'full'] as const)
       expect(read.status).toBe('failed');
       const result = read.result as { content: string; artifactRefs?: unknown[] };
       expect(result).toMatchObject({ details: { code: 'unsupported_file_type' } });
-      expect(result.content).toContain('pdf-text');
+      expect(result.content).toBe('不支持该文件格式读取');
       expect(result.artifactRefs).toBeUndefined();
       expect(f.reviewRequests()).toBe(0);
       assertQuarantined(f, canary);
@@ -1946,7 +1945,7 @@ test('Full read-only external fallback rejects a PDF header after leading bytes'
     )!;
     expect(read.status).toBe('failed');
     expect(read.result).toMatchObject({
-      content: expect.stringContaining('pdf-text'),
+      content: '不支持该文件格式读取',
       details: { code: 'unsupported_file_type' },
     });
     assertQuarantined(f, 'Hello PDF');

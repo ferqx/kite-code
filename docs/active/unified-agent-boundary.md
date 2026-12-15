@@ -37,7 +37,7 @@ Native 会话完成提醒的已读记录由[桌面私有 SQLite](../../apps/desk
 
 Responses 成功结束时的正文核对在 AI 适配器完成。验证过的流式缺口沿原 `text_delta` 补齐，冲突沿原不完整传输失败进入 Agent 恢复。Core 和客户端按既有消息身份保存和展示同一条回复。[AI owner](../../packages/ai/README.md#responses-协议) · [恢复手册](../handbook/features/recovery.md)
 
-Windows Electron Node 配套 Service 持有模型上下文估算线程，并在就绪回执后启动。Core 使用同一估算算法，执行 Loop 的依赖边界保持纯计算。待处理输入和 Job 结果的首次读取只生成候选，Store 在原消费位置复核 Job 水位，原消费和派发事务保持权威。 [Service 生命周期](../../apps/service/README.md#生命周期性能测量) · [Store 检查点](../../packages/agent/src/storage/sqlite/context/README.md)
+Windows Electron Node 配套 Service 持有模型上下文估算线程，并在就绪回执后启动。启动自检分别核实统计和压缩计算。自检失败后注销后台计算，后续请求使用 Core 本地估算，关闭服务时可取消自检。Core 使用同一估算算法，执行 Loop 的依赖边界保持纯计算。待处理输入和 Job 结果的首次读取只生成候选，Store 在原消费位置复核 Job 水位，原消费和派发事务保持权威。 [Service 生命周期](../../apps/service/README.md#生命周期性能测量) · [Store 检查点](../../packages/agent/src/storage/sqlite/context/README.md)
 
 批量 `web_fetch` 共享一个原 Tool Execution，每项使用独立请求 scope、输入下标审计和正文 Artifact。历史绑定恢复的版本边界见[默认 Web Fetch 装配](../../apps/service/README.md#默认-web-fetch-装配)。 同源范围授权经过既有 Store 核验，由 Core 只向已派发 Tool 传实际采用的范围或明确无范围授权；不作为 Job、Model 或输入身份。受范围约束的 Web 跳转在 DNS 前禁止越过精确来源，宿主的地址、准入和审计继续独立生效。
 
@@ -113,7 +113,7 @@ Native 编辑重发在 Main 固定原 Store、Session、上下文选择、历史
 
 自动权限检查沿[权限 owner](../../packages/agent/src/permissions/README.md)与 Core 的 `authorization.check`／`authorizationCheck` 执行，只记录原 Session 内无 Run Model，不创建子 Agent。工具包导出实际执行定义和可信行为，宿主静态登记并封存准确 kind／id／version、contractRef／configurationDigest；Tool.execute/resume 与 Job 生命周期不变。默认 policy 明确选择 check.behavior，独立 checker／人工上限保留，Loop 不按工具名选择审核算法。
 
-[统一 v1 回执](../../packages/agent/src/authorization-check-output.ts)在完整 EOF、stop、零 ToolCall 后由选中解释器产生。Worker 核目标／attempt／inputDigest、Run 冻结行为、sealed input、完整 ModelOutput 和私有 owner 来源，再消费通用 answer。默认 Shell 的超时停止要求进入原检查，截止后禁止成功结算、人工兜底或派发依据。准确父 Tool→自身 Job 复用原审核或有效批准；macOS 请求批准的准确附着 Shell 复核原 Tool 的默认人工批准，不重复出卡，范围与最终派发约束见[授权契约](authorization.md)。旧超时依据仍可按原合同读取。具体边界归 [Store owner](../../packages/agent/src/storage/README.md#只读授权观察)。
+[统一 v1 回执](../../packages/agent/src/authorization-check-output.ts)在完整 EOF、stop、零 ToolCall 后由选中解释器产生。Worker 核目标／attempt／inputDigest、Run 冻结行为、sealed input、完整 ModelOutput 和私有 owner 来源，再消费通用 answer。默认 Shell 复用 Core 任务来源并单独封存有界上下文。仅可信登记的 Shell 审核行为取得这份材料，审核模型请求转交时仍需真实人工决定。同会话精确命令和同用户同工作区持久前缀只免去重复人工确认，须同时核对新的审核依据和原授权。默认 Shell 的超时停止要求进入原检查，截止后禁止成功结算、人工兜底或派发依据。准确父 Tool→自身 Job 复用原审核或有效批准；macOS 请求批准的准确附着 Shell 复核原 Tool 的默认人工批准，不重复出卡，范围与最终派发约束见[授权契约](authorization.md)。旧超时依据仍可按原合同读取。具体边界归 [Store owner](../../packages/agent/src/storage/README.md#只读授权观察)。
 
 统一 options／optionId 和结构化 grant 复用原 Interaction 接纳、Session epoch 和 markDispatching 事务，领域范围由 Shell／Files／worktree owner 提供，所有参与策略精确 AND 稳定绑定。当前硬限制、独立 checker、必要条件、控制、owner 与每次真实文件／Git 条件继续核；worktree 固定 commit／父锚点失配零 mutation且不能降级单次。当前 Store major=1 与本轮独立 reviewed baseline 在 preflight 拒绝不匹配的历史结构，不转换或改写旧用户库；公开 API 保持 `/v1` 原位替换审批字段，旧格式 reader／双答案不进入新版路径。原通用执行、取消和 unknown 零重放合同保持。验证归[非内置格式](../../packages/agent/test/isolated/execution/tool-behavior-review.test.ts)、[grant owner](../../packages/agent/src/storage/sqlite/permission-grants.README.md)与[worktree 实际桥](../../packages/agent/test/isolated/execution/worktree-authorization.test.ts)。
 
@@ -359,7 +359,7 @@ Native 只将涉及目录投影的已知变化交给目录核对。已知 Artifa
 
 工作树仓库发现受已授权执行根约束。切换复核同时使用源与目标的 Git 登记和真实目录身份。普通文件快速读取及实际操作使用同一会话根身份核验，Windows 在原生句柄固定目录期间读取当前 Runtime 使用的目录身份。 [仓库边界](../../packages/agent/src/tools/git-worktree/README.md) [文件身份](../../packages/agent/src/tools/files/README.md#windows-workspace-文件源码)
 
-`read_file` 提供工程文本的分页与基线，范围外格式在读取正文前反馈处理入口。文档的工作副本供原受管 Shell 按权限处理，PDF 页图经显式 `view_images` 进入后续模型。私有原件解析、附件绑定和原生路径校验分别在原 owner 核实。桌面编辑重发只提交原已保存附件对应的新输入标识；Store 以原消息和历史切点核验附件再关联同一原件，Service 按新命令准备受管工作副本。普通输入和上传权限不变。 [文件范围](../../packages/agent/src/tools/files/README.md) [文档读取](../../packages/agent/src/tools/documents/README.md#pdf-读取渲染与交付)
+`read_file` 提供工程文本及 CSV、TSV 原文的分页与基线，范围外格式在读取正文前提示「不支持该文件格式读取」。文档的工作副本供原受管 Shell 按权限处理，PDF 页图经显式 `view_images` 进入后续模型。私有原件解析、附件绑定和原生路径校验分别在原 owner 核实。桌面编辑重发只提交原已保存附件对应的新输入标识；Store 以原消息和历史切点核验附件再关联同一原件，Service 按新命令准备受管工作副本。普通输入和上传权限不变。 [文件范围](../../packages/agent/src/tools/files/README.md) [文档读取](../../packages/agent/src/tools/documents/README.md#pdf-读取渲染与交付)
 
 Worktree 新失败的可选分类由实际失败阶段产生，仍属于原版本1回执，不改变输入、权限或 Job 身份。spawn 失败与明确访问拒绝、Git 非零退出分开，旧 generic 不追溯猜测；清理未确认保主因与原 mutation。Native 仅从准确原消息／Execution／Run 注册投影有限可读说明，完整配置不进入展示 IPC。默认模型指导不得因错误码猜用户拒绝、自动扩权或换 key／参数／工具重放；原稳定记录、未知效果只查原 Job 的恢复合同保持，当前范围与验证归[Worktree owner](../../packages/agent/src/tools/git-worktree/README.md)。
 

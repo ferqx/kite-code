@@ -537,8 +537,7 @@ export function createWorkspaceFiles(options: {
         if (!Number.isSafeInteger(count) || (max !== undefined && count > max))
           fail('file_too_large');
         const bytes = buffer.subarray(0, read);
-        if (count === read && hasPdfHeader(bytes))
-          throw unsupportedFileRead(logical, { name: 'document.pdf' });
+        if (count === read && hasPdfHeader(bytes)) throw unsupportedFileRead();
         digest.update(bytes);
         try {
           accept(decoder.decode(bytes, { stream: true }));

@@ -36,12 +36,12 @@ async function execute(
   }
   return { events, error, attempts };
 }
-test('two disconnected attempts discard partial allow, third independent response succeeds', async () => {
+test('one disconnected attempt discards partial allow, second independent response succeeds', async () => {
   let calls = 0;
   const result = await execute({
     async *stream() {
       calls++;
-      if (calls < 3) {
+      if (calls < 2) {
         yield { type: 'text_delta', text: '{"decision":"approve' };
         throw new ModelAttemptError('stream_incomplete', 'connection_interrupted');
       }
@@ -49,10 +49,10 @@ test('two disconnected attempts discard partial allow, third independent respons
       yield finish;
     },
   });
-  expect(calls).toBe(3);
+  expect(calls).toBe(2);
   expect(result.error).toBeUndefined();
   expect(result.events).toEqual([answer(), finish]);
-  expect(result.attempts).toHaveLength(7);
+  expect(result.attempts).toHaveLength(5);
 });
 
 test('completed review combines adjacent deltas without crossing usage or reasoning events', async () => {
@@ -80,7 +80,7 @@ test('completed review combines adjacent deltas without crossing usage or reason
   ]);
 });
 
-test('transport exhaustion performs exactly three attempts and releases no failed text', async () => {
+test('transport exhaustion performs exactly two attempts and releases no failed text', async () => {
   let calls = 0;
   const result = await execute({
     async *stream() {
@@ -89,7 +89,7 @@ test('transport exhaustion performs exactly three attempts and releases no faile
       throw new ModelAttemptError('connection_failed', 'connection_refused');
     },
   });
-  expect(calls).toBe(3);
+  expect(calls).toBe(2);
   expect(ModelAttemptError.isInstance(result.error)).toBe(true);
   expect(result.events).toEqual([]);
 });
@@ -101,14 +101,14 @@ test('noncooperative timed out attempt is aborted, no late response is accepted'
       async *stream(_request, { signal }) {
         calls++;
         signals.push(signal);
-        if (calls < 3) await new Promise(() => {});
+        if (calls < 2) await new Promise(() => {});
         yield answer();
         yield finish;
       },
     },
     { timeoutMs: 10 },
   );
-  expect(calls).toBe(3);
+  expect(calls).toBe(2);
   expect(signals.every((value) => value.aborted)).toBe(true);
   expect(result.events).toEqual([answer(), finish]);
 });
@@ -282,7 +282,7 @@ test('synchronous provider delay cannot evade a per-attempt deadline before the 
     {
       async *stream() {
         calls++;
-        if (calls < 3) {
+        if (calls < 2) {
           const until = Date.now() + 20;
           while (Date.now() < until) {
             /* deliberately block timer callbacks */
@@ -294,9 +294,9 @@ test('synchronous provider delay cannot evade a per-attempt deadline before the 
     },
     { timeoutMs: 10 },
   );
-  expect(calls).toBe(3);
+  expect(calls).toBe(2);
   expect(result.events).toEqual([answer(), finish]);
   expect(
     result.attempts.filter((entry) => (entry as { detail?: string }).detail === 'request_timeout'),
-  ).toHaveLength(2);
+  ).toHaveLength(1);
 });

@@ -12,10 +12,12 @@ import {
 } from '../../authorization-check-output';
 import { canonicalJson } from '../../json';
 import { bodyReference } from '../../model-body';
+import { isShellHandoffContract } from '../../permission-grants';
 import type { AuthorizationCheckResult, DispatchInput, Store } from '../port';
 import { AgentError, type Json } from '../types';
 import {
   authorizationTaskContext,
+  shellAuthority,
   usesTaskAuthorizationInput,
 } from './authorization-check-context';
 import {
@@ -415,6 +417,8 @@ export function ensureAuthorizationCheck(
     ] as const)
       if (body && !requestMatches(db, body as unknown as Json, String(raw), target))
         throw new AgentError('authorization_check_binding_changed');
+    const shellReview =
+      preparation != null && input.behavior.contractRef === 'builtin.shell.risk-and-command';
     const payload: Json = {
       purpose: 'authorization_check',
       requireApproval: input.requireApproval === true,
@@ -439,13 +443,14 @@ export function ensureAuthorizationCheck(
       ...(usesBehavior
         ? { review: preparation == null ? null : ({ ...preparation } as unknown as Json) }
         : {}),
-      ...(!usesBehavior && usesTaskAuthorizationInput(input.request)
+      ...(shellReview || (!usesBehavior && usesTaskAuthorizationInput(input.request))
         ? {
             authorizationContext: authorizationTaskContext(
               db,
               target,
               input.operationKey,
               input.request,
+              shellReview,
             ),
           }
         : {}),
@@ -813,6 +818,24 @@ function answerFromResult(db: SqliteOperations, check: Row, result: Record<strin
     )
       throw new AgentError('authorization_check_output_invalid');
   }
+  if (
+    receipt.behavior.contractRef === 'builtin.shell.risk-and-command' &&
+    receipt.answer.decision === 'ask_user' &&
+    receipt.evidence &&
+    typeof receipt.evidence === 'object' &&
+    !Array.isArray(receipt.evidence)
+  ) {
+    const { uncertainty, scopeMatch } = receipt.evidence;
+    return {
+      ...receipt.answer,
+      handoffReason:
+        typeof uncertainty === 'string' && uncertainty !== 'implementation_unknown'
+          ? uncertainty
+          : scopeMatch === 'uncertain'
+            ? 'target'
+            : 'authority',
+    };
+  }
   return receipt.answer;
 }
 /** Read-only proof of completed raw transport, independent of whether its JSON grants permission. */
@@ -992,6 +1015,17 @@ export function authorizationCheckFact(
   const check = db.row('SELECT * FROM execution WHERE id=?', checkId);
   if (!check) throw new AgentError('authorization_check_unverifiable');
   const { payload, target, command } = bound(db, check, observation);
+  // A reviewer may still finish recording an older decision; it cannot authorize dispatch.
+  if (
+    !observation &&
+    payload.review &&
+    object(payload.behavior).contractRef === 'builtin.shell.risk-and-command' &&
+    (!payload.authorizationContext ||
+      object(payload.authorizationContext).availability !== 'available' ||
+      object(payload.authorizationContext).authorityDigest !==
+        shellAuthority(db, target).authorityDigest)
+  )
+    throw new AgentError('authorization_check_binding_changed');
   if (target.id !== targetId || payload.policyRevision !== revision)
     throw new AgentError('authorization_check_binding_changed');
   let result: AuthorizationCheckResult = {
@@ -1027,6 +1061,67 @@ export function authorizationCheckFact(
       : { ...result, reason: 'check_output_invalid' };
   }
   return { payload, result, execution: check };
+}
+/** The original consent is historic; the new command always needs a current
+ * handoff under its own authority. No other check may compete for the call. */
+export function shellGrantReview(db: SqliteOperations, executionId: string, historical = false) {
+  const rows = db.rows(
+    `SELECT e.id,json_extract(c.request_json,'$.input.policyRevision') AS revision
+     FROM execution e JOIN command c ON c.id=e.origin_command_id
+     WHERE c.kind='authorization.check' AND e.parent_execution_id=?
+       AND NOT EXISTS (
+         SELECT 1 FROM command i WHERE i.kind='authorization.invalidate'
+           AND i.status='applied' AND i.cancelled=0 AND i.origin_store_id=e.origin_store_id
+           AND json_extract(i.receipt_json,'$.targetExecutionId')=e.parent_execution_id
+           AND json_extract(i.receipt_json,'$.checkExecutionId')=e.id)
+     LIMIT 2`,
+    executionId,
+  );
+  if (rows.length !== 1) return null;
+  const checkId = String(rows[0]!.id);
+  const revision = String(rows[0]!.revision);
+  const { payload, result, execution } = authorizationCheckFact(
+    db,
+    executionId,
+    checkId,
+    revision,
+    historical,
+  );
+  if (
+    result.decision !== 'ask_user' ||
+    !result.materialReviewed ||
+    payload.requireApproval !== false ||
+    object(payload.behavior).contractRef !== 'builtin.shell.risk-and-command'
+  )
+    return null;
+  const review = object(payload.review);
+  const context = object(payload.authorizationContext);
+  if (!review.fingerprint || !context.authorityDigest) return null;
+  const receipt = object(
+    object(JSON.parse(String(execution.result_json))).authorizationCheckOutput,
+  );
+  const evidence = receipt.evidence ? object(receipt.evidence) : {};
+  if (evidence.risk === 'critical' || evidence.scopeMatch === 'exceeded') return null;
+  const material = object(review.material);
+  const facts = material.material ? object(material.material) : undefined;
+  // Only the host seals these digests. Neither the public model input nor the
+  // classifier output may supply a missing scope binding.
+  const binding = review.evidence ? object(review.evidence) : undefined;
+  return {
+    checkId,
+    revision,
+    commandDigest: binding?.commandDigest,
+    environmentDigest: binding?.environmentDigest,
+    fingerprint: review.fingerprint,
+    environment: hash({
+      cwd: facts?.cwd ?? material.cwd ?? null,
+      scope: facts?.scope ?? material.scope ?? null,
+      behavior: payload.behavior!,
+    }),
+    argv: facts?.literalArgv,
+    uncertainty: evidence.uncertainty,
+    command: facts?.command ?? material.command,
+  };
 }
 export function getAuthorizationCheck(
   db: SqliteOperations,
@@ -1079,7 +1174,14 @@ export function verifyAuthorizationCheckDispatch(db: SqliteOperations, input: Di
       input.authorization.revision,
     );
     if (
-      value.result.decision !== 'approve_once' ||
+      (value.result.decision !== 'approve_once' &&
+        !(
+          value.result.decision === 'ask_user' &&
+          isShellHandoffContract(input.authorization.grant?.offer.contractId) &&
+          !input.authorization.interactionId &&
+          value.payload.requireApproval === false &&
+          value.result.materialReviewed
+        )) ||
       (value.result.materialReviewed === true) !==
         (input.authorization.materialReviewed === true) ||
       (value.payload.requireApproval === true && !input.authorization.interactionId) ||

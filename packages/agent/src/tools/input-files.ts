@@ -234,10 +234,7 @@ export function withInputFileReads(options: {
                   verify(context, selected.revision);
                   const name = inputName(selected.imported);
                   if (!selected.savedAttachment || !isEngineeringTextPath(name))
-                    throw unsupportedFileRead(selected.path, {
-                      name,
-                      savedAttachment: selected.savedAttachment,
-                    });
+                    throw unsupportedFileRead();
                   files = createWorkspaceFiles({
                     root: dirname(selected.anchor),
                     strictReads: true,

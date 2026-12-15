@@ -155,3 +155,38 @@ test('actual approval card displays exact canonical tool and target without leak
     ui.unmount();
   }
 });
+
+test('Shell scope hint remains visible when a reusable child approval is selected', () => {
+  const request = {
+    definitionId: 'shell.command',
+    definitionVersion: '1',
+    input: { command: 'example upload file' },
+    policy: {
+      kind: 'parent_child_permission_intersection',
+      policies: ['parent', 'child'].map((scope) => ({
+        scope,
+        revision: 'r',
+        request: { windowsNativeUserProcess: true },
+      })),
+    },
+    options: [
+      { optionId: 'once', kind: 'once', presentation: { label: '仅此次', details: [] } },
+      { kind: 'scope', optionId: 'prefix', presentation: { label: '允许类似命令', details: [] } },
+    ],
+  };
+  const card = {
+    kind: 'approval',
+    sessionId: 's',
+    definitionId: 'shell.command',
+    definitionVersion: '1',
+    request,
+  } as unknown as Interaction;
+  const ui = render(
+    <TuiApprovalPanel card={card} choices={['approve', 'approve prefix', 'deny']} selected={1} />,
+  );
+  try {
+    expect(ui.lastFrame()).toContain('访问工作区外文件');
+  } finally {
+    ui.unmount();
+  }
+});

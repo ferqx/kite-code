@@ -479,6 +479,7 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
           host: {
             controlBase: control,
             protectedRoots: [],
+            protectedFiles: [join(path, 'hidden.png')],
             readonlyAssets: [],
             runtimeReadOnlyRoots: [],
           },
@@ -531,6 +532,51 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
       expect(accepted.allowed).toBeTrue();
 
       const script = join(path, 'entry.ps1');
+      const inspectUpload = (command: string) =>
+        configuration.prepareRiskReview({
+          ...request,
+          kind: 'tool',
+          definitionId: 'shell.execute',
+          executionId: 'powershell-inspect',
+          input: { command, workdir: 'docs' },
+        });
+      writeFileSync(join(path, 'asset.png'), Buffer.from([0, 1, 2]));
+      writeFileSync(join(path, 'hidden.png'), 'protected');
+      expect(
+        (await inspectUpload('happywan upload --file hidden.png'))?.material.fileEvidence,
+      ).toMatchObject({ files: [{ availability: 'unavailable' }] });
+      rmSync(join(path, 'hidden.png'));
+      const simpleUpload = {
+        ...request,
+        kind: 'tool' as const,
+        definitionId: 'shell.execute',
+        input: { command: 'happywan upload --file asset.png', workdir: 'docs' },
+      };
+      expect(await configuration.commandPrefix(simpleUpload)).toMatchObject({
+        prefix: ['happywan', 'upload'],
+      });
+      expect((await inspectUpload(simpleUpload.input.command))?.material.literalArgv).toEqual([
+        'happywan',
+        'upload',
+        '--file',
+        'asset.png',
+      ]);
+      for (const command of [
+        'happywan upload $file',
+        'happywan upload a.png; Get-Content b',
+        'happywan upload a.png > log.txt',
+      ]) {
+        expect(
+          await configuration.commandPrefix({ ...simpleUpload, input: { command } }),
+        ).toBeUndefined();
+      }
+      const upload = await inspectUpload("& 'happywan.exe' upload --file './asset.png'");
+      expect(upload?.material.fileEvidence).toMatchObject({
+        files: [{ path: './asset.png', availability: 'available', byteLength: 3 }],
+        truncated: false,
+      });
+      expect((await inspectUpload('happywan upload $file'))?.material.fileEvidence).toBeUndefined();
+      rmSync(join(path, 'asset.png'));
       const scriptInput = { command: "& './entry.ps1'", workdir: 'docs' };
       const scriptRequest = { ...request, executionId: 'powershell-script', input: scriptInput };
       const scriptText = "Write-Output 'reviewed'\n";

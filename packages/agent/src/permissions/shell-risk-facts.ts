@@ -5,6 +5,11 @@ import { delimiter, isAbsolute, relative, resolve, sep } from 'node:path';
 import type { Json } from '../storage/types';
 import { AgentError } from '../storage/types';
 import { createWorkspaceFiles } from '../tools/files';
+import {
+  literalPrefixArgv,
+  prefixProgramIdentity,
+  reviewFileCandidates,
+} from './shell-file-evidence';
 import { ripgrepRiskFacts } from './shell-rg-facts';
 
 export { ripgrepRiskFacts } from './shell-rg-facts';
@@ -16,6 +21,7 @@ const unavailable = (reason: string): Record<string, Json> => ({
 });
 
 export interface ShellRiskSnapshot {
+  metadataOnly?: true;
   path: string;
   hash: string;
   device: string;
@@ -48,14 +54,28 @@ export function createShellRiskPreparer(input: {
     cwd: string,
   ): Promise<{
     plainCommands: readonly (readonly string[])[] | null;
-    powerShell?: { readonly entryScript?: string };
+    powerShell?: {
+      readonly entryScript?: string;
+      readonly literalArgv?: readonly string[];
+      readonly reviewFiles?: ReturnType<typeof reviewFileCandidates>;
+    };
   }>;
   rewritten(command: string): Promise<boolean>;
 }) {
   const limit = 64 * 1024;
+  const fileLimit = 2 * 1024 * 1024;
   const workspace = input.workspaceRoot;
-  async function read(path: string, signal: AbortSignal) {
+  async function read(path: string, signal: AbortSignal, metadataOnly = false) {
     signal.throwIfAborted();
+    // Reject aliases and expressions before lexical normalization. In particular
+    // "link/../file" need not select the same file as "file" at execution time.
+    if (
+      metadataOnly &&
+      (/^[\\/]{2}|^[a-z]:(?![\\/])|(?:^|[\\/])\.\.(?:[\\/]|$)|[*?[\]{}$%~]/i.test(path) ||
+        Array.from(path).some((character) => character.charCodeAt(0) < 32) ||
+        path.replace(/^[a-z]:[\\/]/i, '').includes(':'))
+    )
+      throw new AgentError('shell_review_ambiguous_path');
     // Host paths and the Workspace may use different filesystem aliases. Keep
     // both spellings, and resolve existing protected paths before any byte read.
     const aliases = await Promise.all(
@@ -82,22 +102,27 @@ export function createShellRiskPreparer(input: {
     });
     try {
       const local = files.relativePath(resolve(input.cwd, path));
-      const value = await files.readBytes(local, { maxBytes: limit });
+      const value = await files.readBytes(local, {
+        maxBytes: metadataOnly ? fileLimit : limit,
+        signal,
+      });
       signal.throwIfAborted();
-      const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(value.bytes);
-      if (text.includes('\0')) throw new AgentError('shell_review_binary_entry');
+      const material: Record<string, Json> = {
+        path,
+        resolvedPath: resolve(workspace, local),
+        availability: 'available',
+        hash: value.baseline.hash,
+        byteLength: value.bytes.byteLength,
+      };
+      if (!metadataOnly) {
+        const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(value.bytes);
+        if (text.includes('\0')) throw new AgentError('shell_review_binary_entry');
+        Object.assign(material, { encoding: 'utf-8', text, complete: true });
+      }
       return {
-        material: {
-          path,
-          resolvedPath: resolve(workspace, local),
-          availability: 'available',
-          hash: value.baseline.hash,
-          byteLength: value.bytes.byteLength,
-          encoding: 'utf-8',
-          text,
-          complete: true,
-        } as Record<string, Json>,
+        material,
         snapshot: {
+          ...(metadataOnly ? { metadataOnly: true as const } : {}),
           path,
           hash: value.baseline.hash,
           device: value.baseline.device,
@@ -130,6 +155,17 @@ export function createShellRiskPreparer(input: {
       const classified = await input.classify(command, signal, input.cwd);
       signal.throwIfAborted();
       const commands = classified.plainCommands;
+      const literalArgv = literalPrefixArgv(
+        command,
+        classified.powerShell?.literalArgv ?? (commands?.length === 1 ? commands[0] : undefined),
+      );
+      const programName =
+        classified.powerShell?.literalArgv?.[0] ??
+        (commands?.length === 1 ? commands[0]?.[0] : undefined);
+      const programIdentity =
+        programName && /^[a-z0-9_.-]+$/iu.test(programName)
+          ? await prefixProgramIdentity(programName, input.cwd, input.env, signal)
+          : null;
       const directScripts: Record<string, Json>[] = [];
       const snapshots: ShellRiskSnapshot[] = [];
       let facts: Record<string, Json> = unavailable('not_single_literal_invocation');
@@ -172,6 +208,7 @@ export function createShellRiskPreparer(input: {
                   : 'program_semantics_unverified',
             ),
             argv: [...argv],
+            ...(resolved ? { executableCandidate: resolved } : {}),
           };
           // Only an unambiguous literal file operand is captured. No imports,
           // wrapper evaluation, PATH script search or recursive dependency scan.
@@ -208,13 +245,38 @@ export function createShellRiskPreparer(input: {
           });
         }
       }
+      const candidates =
+        classified.powerShell?.reviewFiles ??
+        (!bundledRg && commands?.length === 1 ? reviewFileCandidates(commands[0]!) : undefined);
+      const files: Record<string, Json>[] = [];
+      // One fully enumerated invocation may cover many small assets. Keep total reads bounded.
+      let remainingBytes = 32 * 1024 * 1024;
+      let truncated = candidates?.truncated ?? false;
+      for (const path of candidates?.paths ?? []) {
+        if (remainingBytes < fileLimit) {
+          truncated = true;
+          break;
+        }
+        remainingBytes -= fileLimit;
+        try {
+          const captured = await read(path, signal, true);
+          files.push(captured.material);
+          remainingBytes += fileLimit - Number(captured.material.byteLength);
+          snapshots.push(captured.snapshot);
+        } catch {
+          signal.throwIfAborted();
+          files.push({ path, ...unavailable('file_metadata_unavailable') });
+        }
+      }
       signal.throwIfAborted();
       const material: Record<string, Json> = {
         command,
         cwd: input.cwd,
         scope: { ...scope },
         commandFacts: facts,
+        ...(literalArgv ? { literalArgv } : {}),
         directScripts,
+        ...(candidates ? { fileEvidence: { files, truncated } } : {}),
         coverage: {
           dependencies: 'not_scanned',
           environment: input.sanitizedEnvironment ? 'host_sanitized' : 'not_fully_verified',
@@ -224,15 +286,15 @@ export function createShellRiskPreparer(input: {
       };
       return {
         material,
-        fingerprint: digest(JSON.stringify({ binding: input.binding, material })),
-        reusable: !scope.macosGui && reusable,
+        fingerprint: digest(JSON.stringify({ binding: input.binding, material, programIdentity })),
+        reusable: !scope.macosGui && !candidates && reusable,
         snapshots,
       };
     },
     async verify(snapshots: readonly ShellRiskSnapshot[], signal: AbortSignal) {
       for (const snapshot of snapshots) {
         try {
-          const current = await read(snapshot.path, signal);
+          const current = await read(snapshot.path, signal, snapshot.metadataOnly);
           if (JSON.stringify(current.snapshot) !== JSON.stringify(snapshot))
             throw new AgentError('shell_review_entry_changed');
         } catch {

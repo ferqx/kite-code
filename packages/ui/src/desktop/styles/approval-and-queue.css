@@ -163,6 +163,32 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.kite-client .approval-actions[data-direct] {
+  container-type: inline-size;
+}
+@container (max-width: 270px) {
+  .kite-client .approval-actions[data-direct] .button {
+    padding-inline: 7px;
+    font-size: 12px;
+  }
+}
+.kite-client .approval-actions[data-direct],
+.kite-client .approval-actions[data-direct] .approval-confirm {
+  flex-wrap: wrap;
+}
+.kite-client .approval-actions[data-direct] .approval-confirm {
+  gap: 6px;
+  margin-inline-start: auto;
+  justify-content: flex-end;
+}
+.kite-client .approval-actions .approval-reuse {
+  background: transparent;
+  color: var(--foreground);
+  border: 1px solid var(--border);
+}
+.kite-client .approval-actions .approval-reuse:hover:not(:disabled) {
+  background: var(--control-hover);
+}
 .kite-client .approval-split > .button:first-child {
   border-radius: var(--button-radius) 0 0 var(--button-radius);
 }
@@ -217,6 +243,25 @@
 }
 .kite-client .tool-approval-form > .approval-heading {
   margin-block-end: 6px;
+}
+.kite-client .approval-handoff-note {
+  margin: 0 0 4px;
+  overflow-wrap: anywhere;
+}
+.kite-client .approval-heading[data-handoff] {
+  height: auto;
+  min-height: 20px;
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.kite-client .approval-heading .approval-handoff-note {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.kite-client .approval-heading[data-handoff]:has(.approval-heading-end) .approval-handoff-note {
+  order: 1;
+  flex-basis: 100%;
 }
 .kite-client .approval-heading-label {
   gap: 6px;
@@ -443,6 +488,30 @@
 .kite-client .approval-session-option small {
   font-size: 11px;
   color: var(--muted-foreground);
+}
+.kite-client.permission-grants-dialog {
+  max-height: min(680px, 85vh);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.kite-client.permission-grants-dialog :is(section, fieldset, ul) {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  font-size: 13px;
+}
+.kite-client.permission-grants-dialog li {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.kite-client.permission-grants-dialog li p:not(:first-child) {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.kite-client.permission-grants-dialog label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 .kite-client.approval-command-tooltip {
   max-width: min(680px, calc(100vw - 32px));

@@ -213,6 +213,8 @@ export type PermissionGrantFacts = {
 export function PermissionGrantsPanel(props: {
   facts?: PermissionGrantFacts;
   busy?: boolean;
+  compact?: boolean;
+  reading?: boolean;
   onRead?: () => Promise<unknown>;
   onNext?: () => Promise<unknown>;
   onClear?: (observationId: number) => Promise<unknown>;
@@ -225,6 +227,8 @@ export function PermissionGrantsPanel(props: {
 function GrantDirectory({
   facts,
   busy = false,
+  compact = false,
+  reading = false,
   onRead,
   onNext,
   onClear,
@@ -241,7 +245,7 @@ function GrantDirectory({
       alive.current = false;
     };
   }, []);
-  const disabled = busy || pending || submitted;
+  const disabled = busy || pending || submitted || reading;
   async function clear() {
     if (!facts || !onClear || !confirmed || disabled || running.current) return;
     const observed = facts.observationId;
@@ -261,49 +265,59 @@ function GrantDirectory({
     }
   }
   return (
-    <section aria-label="当前会话授权目录">
+    <section aria-label="当前会话授权目录" aria-busy={reading}>
       {facts ? (
         <>
-          <p>
-            原存储：{facts.page.storeId}；实际会话：{facts.page.sessionId}；授权版本：
-            {facts.page.revision}
-          </p>
-          <p>这些是已接受的授权事实，不代替当前策略，也不批准新的工作。子会话有独立目录。</p>
+          {!compact && (
+            <>
+              <p>
+                原存储：{facts.page.storeId}；实际会话：{facts.page.sessionId}；授权版本：
+                {facts.page.revision}
+              </p>
+              <p>目录包含当前会话授权和当前工作区共享的命令前缀授权。实际执行仍需核对权限。</p>
+            </>
+          )}
           {facts.page.items.length === 0 && <p>此页没有授权记录。</p>}
           <ul>
             {facts.page.items.map(({ seq, grant }) => (
               <li key={grant.id}>
                 <p>{grant.presentation.label}</p>
-                {grant.presentation.details.map((detail, index) => (
-                  <p key={index}>{detail}</p>
-                ))}
-                <p>
-                  规则 {grant.ruleId} · 合同 {grant.contractId}
-                </p>
-                <pre>{JSON.stringify(grant.scope, null, 2)}</pre>
-                <p>
-                  {grant.bindings
-                    .map(
-                      (binding) =>
-                        `${binding.kind} ${binding.definitionId}@${binding.definitionVersion}`,
-                    )
-                    .join(' · ')}
-                </p>
-                <p>
-                  {grant.kind} · {grant.definitionId}@{grant.definitionVersion}
-                </p>
-                <p>
-                  会话 {grant.sessionId} · 工作区 {grant.workspaceId} · 原存储 {grant.originStoreId}{' '}
-                  · 序号 {seq}
-                </p>
-                <p>
-                  审批 {grant.interactionId} · 决策版本 {grant.decisionRevision} · 原执行{' '}
-                  {grant.executionId}
-                </p>
-                <p>
-                  输入摘要 {grant.inputDigest}
-                  {` · 范围摘要 ${grant.scopeDigest}`}
-                </p>
+                {grant.presentation.details
+                  .filter((detail) => !compact || !/^(Session|Tools?|Definition):/u.test(detail))
+                  .map((detail, index) => (
+                    <p key={index}>{detail}</p>
+                  ))}
+                {!compact && (
+                  <>
+                    <p>
+                      规则 {grant.ruleId} · 合同 {grant.contractId}
+                    </p>
+                    <pre>{JSON.stringify(grant.scope, null, 2)}</pre>
+                    <p>
+                      {grant.bindings
+                        .map(
+                          (binding) =>
+                            `${binding.kind} ${binding.definitionId}@${binding.definitionVersion}`,
+                        )
+                        .join(' · ')}
+                    </p>
+                    <p>
+                      {grant.kind} · {grant.definitionId}@{grant.definitionVersion}
+                    </p>
+                    <p>
+                      会话 {grant.sessionId} · 工作区 {grant.workspaceId} · 原存储{' '}
+                      {grant.originStoreId} · 序号 {seq}
+                    </p>
+                    <p>
+                      审批 {grant.interactionId} · 决策版本 {grant.decisionRevision} · 原执行{' '}
+                      {grant.executionId}
+                    </p>
+                    <p>
+                      输入摘要 {grant.inputDigest}
+                      {` · 范围摘要 ${grant.scopeDigest}`}
+                    </p>
+                  </>
+                )}
               </li>
             ))}
           </ul>
@@ -312,15 +326,18 @@ function GrantDirectory({
               下一页授权记录
             </Button>
           )}
-          {onClear ? (
+          {onClear && (!compact || facts.page.items.length > 0) ? (
             <fieldset disabled={disabled}>
+              <p>
+                将清除当前会话的全部授权，以及当前工作区所有会话共享的命令前缀授权，包括其他页的记录。已执行的操作不受影响。
+              </p>
               <label>
                 <input
                   type="checkbox"
                   checked={confirmed}
                   onChange={(event) => setConfirmed(event.target.checked)}
                 />
-                我已核对实际会话与授权版本
+                {compact ? '我已核对清除范围' : '我已核对清除范围和授权版本'}
               </label>
               <Button
                 type="button"
@@ -328,16 +345,15 @@ function GrantDirectory({
                 onKeyDown={keyboardClick}
                 onClick={() => void clear()}
               >
-                清除当前会话授权
+                清除会话和工作区前缀授权
               </Button>
-              <p>清除该会话所显示版本的全部授权，不撤回已执行的效果；并发变化会拒绝这次选择。</p>
             </fieldset>
-          ) : (
+          ) : !onClear ? (
             <p>授权目录只读。</p>
-          )}
+          ) : null}
         </>
-      ) : (
-        <p>授权目录尚未核实；当前只读。</p>
+      ) : reading ? null : (
+        <p>{compact ? '无法读取授权，请刷新后重试。' : '授权目录尚未核实；当前只读。'}</p>
       )}
       {pending && <p role="status">正在提交原会话清除选择…</p>}
       {submitted && !error && <p role="status">回执已收到；请重新读取授权事实。</p>}
@@ -345,8 +361,12 @@ function GrantDirectory({
         <p role="alert">清除结果尚未核实。保留原选择，只查询原回执；冲突需重新读取后明确选择。</p>
       )}
       {onRead && (
-        <Button type="button" disabled={pending} onClick={() => void onRead().catch(() => {})}>
-          读取当前会话授权
+        <Button
+          type="button"
+          disabled={pending || reading}
+          onClick={() => void onRead().catch(() => {})}
+        >
+          {compact ? '刷新授权' : '读取当前会话授权'}
         </Button>
       )}
     </section>

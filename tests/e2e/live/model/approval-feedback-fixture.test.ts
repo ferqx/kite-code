@@ -80,10 +80,20 @@ test('live model selection preserves luna by default and independently supports 
 test('Shell risk input requires the exact current owner projection and rejects generic policy fields', () => {
   const input = {
     purpose: 'shell_risk',
+    authorizationContext: {
+      availability: 'available',
+      taskInputs: [{ source: 'user', content: 'Show current directory' }],
+    },
     operation: { kind: 'tool', definitionId: 'shell.execute' },
     material: { command: 'pwd', cwd: '/owned' },
   };
   expect(hasMinimalShellRiskInput(input)).toBe(true);
+  expect(
+    hasMinimalShellRiskInput({
+      ...input,
+      authorizationContext: { availability: 'available', taskInputs: [] },
+    }),
+  ).toBe(false);
   for (const [field, value] of Object.entries({
     policyRevision: 'revision',
     request: {},

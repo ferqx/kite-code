@@ -17,6 +17,9 @@ export function createShellToolBehaviors(options: {
   readonly extensions: readonly Extension[];
   readonly snapshot: unknown;
   readonly enableReview?: boolean;
+  readonly commandPrefix?: (
+    request: AuthorizationRequest,
+  ) => Promise<{ prefix: string[]; environmentDigest: string } | undefined>;
   readonly commandDigest: (
     request: AuthorizationRequest,
   ) => string | undefined | Promise<string | undefined>;
@@ -151,6 +154,8 @@ export function createShellToolBehaviors(options: {
                   async prepareReview(request) {
                     const prepared = await options.prepareRiskReview(request);
                     if (!prepared) return null;
+                    const commandDigest = await options.commandDigest(request);
+                    const prefix = await options.commandPrefix?.(request);
                     const input =
                       request.input &&
                       typeof request.input === 'object' &&
@@ -180,7 +185,11 @@ export function createShellToolBehaviors(options: {
                         material: prepared.material,
                       },
                       instructions: shellRiskInstructions,
-                      evidence: prepared as unknown as Json,
+                      evidence: {
+                        ...prepared,
+                        ...(commandDigest ? { commandDigest } : {}),
+                        ...(prefix ? { environmentDigest: prefix.environmentDigest } : {}),
+                      } as unknown as Json,
                     };
                   },
                   interpretReview(content) {
@@ -191,6 +200,9 @@ export function createShellToolBehaviors(options: {
                             answer: shellRiskDecision(risk),
                             evidence: {
                               risk: risk.risk,
+                              authorization: risk.authorization,
+                              scopeMatch: risk.scopeMatch,
+                              ...(risk.uncertainty ? { uncertainty: risk.uncertainty } : {}),
                               contractDigest: shellRiskReviewContractDigest,
                             },
                           }
@@ -225,21 +237,54 @@ export function createShellToolBehaviors(options: {
                   : {};
               const candidate = {
                 ruleId: 'builtin.shell.command',
-                contractId: 'builtin.shell.exact-command',
+                contractId:
+                  mode === 'auto' ? 'builtin.shell.session-command' : 'builtin.shell.exact-command',
                 scope: { commandDigest },
                 bindings: [capability],
-                presentation: {
-                  label: '本会话内相同命令',
-                  details: [
-                    `Session: ${request.sessionId}`,
-                    // Presentation is bounded; commandDigest and the review request retain full input.
-                    `Command: ${typeof input.command === 'string' ? (input.command.length > 8000 ? `${input.command.slice(0, 8000)}… [truncated]` : input.command) : '(exact frozen invocation)'}`,
-                    `Tool: ${definition.id}@${definition.version}`,
-                    'Only the exact command, execution directory, environment, runner/assets, timeout and filesystem/network scope. Current hard limits remain.',
-                  ],
-                },
+                presentation:
+                  mode === 'auto'
+                    ? {
+                        label: '本会话内允许此命令',
+                        details: [
+                          '仅限本会话中相同的命令、执行环境和权限范围。',
+                          ...(typeof input.command === 'string'
+                            ? [
+                                input.command.length > 8000
+                                  ? input.command.slice(0, 8000) + '…'
+                                  : input.command,
+                              ]
+                            : []),
+                        ],
+                      }
+                    : {
+                        label: '本会话内相同命令',
+                        details: [
+                          `Session: ${request.sessionId}`,
+                          // Presentation is bounded; commandDigest and the review request retain full input.
+                          `Command: ${typeof input.command === 'string' ? (input.command.length > 8000 ? `${input.command.slice(0, 8000)}… [truncated]` : input.command) : '(exact frozen invocation)'}`,
+                          `Tool: ${definition.id}@${definition.version}`,
+                          'Only the exact command, execution directory, environment, runner/assets, timeout and filesystem/network scope. Current hard limits remain.',
+                        ],
+                      },
               };
-              return [{ ...candidate, scopeDigest: grantScopeDigest(candidate) }];
+              const offers: GrantCandidate[] = [
+                { ...candidate, scopeDigest: grantScopeDigest(candidate) },
+              ];
+              const scope = mode === 'auto' ? await options.commandPrefix?.(request) : undefined;
+              if (scope) {
+                const persistent = {
+                  ruleId: candidate.ruleId,
+                  contractId: 'builtin.shell.persistent-prefix',
+                  bindings: [capability],
+                  scope,
+                  presentation: {
+                    label: '始终允许以「' + scope.prefix.join(' ') + '」开头的命令',
+                    details: ['当前工作区所有会话均可使用，后续参数可能不同。可在权限设置中清除。'],
+                  },
+                };
+                offers.push({ ...persistent, scopeDigest: grantScopeDigest(persistent) });
+              }
+              return offers;
             },
           });
         } else if (kind === 'tool' && definition.id === 'git.worktree') {

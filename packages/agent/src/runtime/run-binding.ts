@@ -1,5 +1,6 @@
 import { type ContextSources, sealCompressor } from '../context';
 import type { ScopedBindings } from '../execution';
+import { defaultAuthorizationCheckTimeoutMs } from '../execution/authorization-timing';
 import type { NecessaryConditions, Permissions } from '../extensions';
 import { lifecycleActionCommandId } from '../extensions/lifecycle';
 import { imageGenerationExtensionId, imageGenerationToolId } from '../generated-image';
@@ -272,7 +273,7 @@ export async function run(
               id: authorizationCheck.id,
               version: authorizationCheck.version,
               modelId: authorizationCheck.modelId,
-              timeoutMs: authorizationCheck.timeoutMs ?? 8000,
+              timeoutMs: authorizationCheck.timeoutMs ?? defaultAuthorizationCheckTimeoutMs,
             }
           : null,
       },
@@ -646,7 +647,7 @@ export async function rebuildRunBinding(
               id: checker.id,
               version: checker.version,
               modelId: checker.modelId,
-              timeoutMs: checker.timeoutMs ?? 8000,
+              timeoutMs: checker.timeoutMs ?? defaultAuthorizationCheckTimeoutMs,
             }
           : null,
       },

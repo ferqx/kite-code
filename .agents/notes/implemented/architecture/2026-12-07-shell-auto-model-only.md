@@ -22,3 +22,5 @@ Windows 已安装客户端的一次本地会话有 11 条申请完整文件范�
 原装 Git Bash 仍使用当前用户令牌，自动审核针对该真实范围。受限范围、工作区信任、硬拒绝、组合权限和派发证明仍决定可执行的边界。旧人工同命令授权不能满足 Auto 的审核要求。新策略修订使尚未派发的旧卡失去批准资格。
 
 行为和验证归 [授权手册](../../../../docs/handbook/features/tools-and-approvals.md)、[权限 owner](../../../../packages/agent/src/permissions/README.md)及 [Windows 执行边界](../../../../docs/active/windows-shell-sandbox.md)。
+
+后续[任务授权审核](2026-12-15-shell-task-authorization.md)调整了任务输入、风险决定与单次人工转交。执行事实、硬边界和自动批准后不重复确认继续适用。

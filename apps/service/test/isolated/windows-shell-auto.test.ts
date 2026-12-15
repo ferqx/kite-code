@@ -36,7 +36,7 @@ const finish: Extract<ModelEvent, { type: 'finish' }> = {
 for (const backend of ['powershell', 'git-bash'] as const) {
   test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
     backend +
-      ' Auto skips review for verified reads, executes approved scripts and refuses high risk',
+      ' Auto skips review for verified reads, executes approved scripts and refuses excessive scope or critical risk',
     async () => {
       const root = temporaryDirectory('kite-windows-shell-auto-');
       const workspace = join(root, 'workspace');
@@ -237,7 +237,12 @@ for (const backend of ['powershell', 'git-bash'] as const) {
             }
             yield {
               type: 'text_delta',
-              text: JSON.stringify({ risk: step!.risk, reason: 'Controlled risk classification.' }),
+              text: JSON.stringify({
+                risk: step!.risk,
+                authorization: 'medium',
+                scopeMatch: step!.name === 'denied' ? 'exceeded' : 'matched',
+                reason: 'Controlled risk classification.',
+              }),
             };
             yield finish;
           },
@@ -327,9 +332,9 @@ for (const backend of ['powershell', 'git-bash'] as const) {
           }
           expect((await store.getView(sessionId)).runs.every((run) => !run.isActive)).toBeTrue();
           expect(reviews.slice(0, scripts.length)).toEqual(scripts.map((step) => step.name));
-          // Review preparation shares the deadline, so fewer than two retries may fit.
+          // Review preparation shares the deadline, so the single retry may not fit.
           const retries = reviews.slice(scripts.length);
-          expect(retries.length).toBeLessThanOrEqual(2);
+          expect(retries.length).toBeLessThanOrEqual(1);
           expect(retries.every((name) => name === 'timed-out')).toBeTrue();
           expect(readFileSync(join(workspace, 'ordinary.txt'), 'utf8').trim()).toBe('ordinary');
           expect(existsSync(join(workspace, 'denied.txt'))).toBeFalse();

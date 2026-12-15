@@ -14,6 +14,7 @@ import { browserObservePagesToolId, browserStructuredToolIds } from '@kite-ai/ag
 import {
   ConfigurationError,
   createConfigurationSnapshot,
+  defaultAuthorizationCheckTimeoutMs,
   type JsonObject,
   readConfigurationFile,
   resolveConfiguration,
@@ -1280,7 +1281,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           timeoutMs:
             options.authorizationCheck?.timeoutMs ??
             snapshot.configuration.autoApproval?.timeoutMs ??
-            8000,
+            defaultAuthorizationCheckTimeoutMs,
         };
         const authorizationCheckPreset = {
           checker: {

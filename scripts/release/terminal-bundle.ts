@@ -37,6 +37,7 @@ import {
   type EmbeddedRuntimeManifest,
   electronExecutablePath,
   macosDesktopRuntimeEntries,
+  registryToolPaths,
   requireElectronRuntime,
   terminalEmptyAssetDirectories,
   type VerifiedTerminalRuntimeBundle,
@@ -870,6 +871,20 @@ const {version,sourceId}=initializeDefaultSqliteEngine();process.stdout.write(JS
       cache: registryRuntimeCache(repository),
       ...(input.macosSigning ? { sign: (path) => input.macosSigning!.sign(path, 'code') } : {}),
     });
+    if (desktop && process.platform === 'win32') {
+      const result = await run(
+        join(root, registryToolPaths(process.platform).node),
+        [
+          '--input-type=module',
+          '-e',
+          "import { startVerifiedContextProjection } from './main-implementation.js'; const close = await startVerifiedContextProjection(); await close(); console.log('context_worker_verified');",
+        ],
+        dirname(join(root, entries.service)),
+      ).catch((cause) => {
+        throw Error('desktop_context_worker_failed', { cause });
+      });
+      if (result !== 'context_worker_verified') throw Error('desktop_context_worker_unverified');
+    }
     const source = {
       commit: await run('git', ['rev-parse', 'HEAD'], repository),
       dirty: !!(await run('git', ['status', '--porcelain'], repository)),

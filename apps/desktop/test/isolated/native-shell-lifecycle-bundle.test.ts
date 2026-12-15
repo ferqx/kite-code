@@ -279,7 +279,14 @@ test.skipIf(process.platform !== 'darwin')(
           });
           await guiReviewGate.promise;
           return respond(
-            { content: JSON.stringify({ risk: 'ordinary', reason: 'Local Electron fixture.' }) },
+            {
+              content: JSON.stringify({
+                risk: 'ordinary',
+                authorization: 'high',
+                scopeMatch: 'matched',
+                reason: 'Local Electron fixture.',
+              }),
+            },
             'stop',
           );
         }

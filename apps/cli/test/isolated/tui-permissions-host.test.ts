@@ -62,7 +62,9 @@ test('built Service and actual PTY permission controls preserve exact grants and
         reviewCalls++;
         const delta = {
           content: JSON.stringify({
-            ...(riskReview ? { risk: 'high' } : { decision: 'ask_user' }),
+            ...(riskReview
+              ? { risk: 'high', authorization: 'medium', scopeMatch: 'uncertain' }
+              : { decision: 'ask_user' }),
             reason: 'Confirm the exact original same-command authorization',
           }),
         };

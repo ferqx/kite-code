@@ -1383,38 +1383,32 @@ async function run(entry: Case) {
           hasMinimalShellRiskInput(record.input),
           `default-risk-minimal-input-${record.requestId}`,
         );
-        const hasBusinessContext = (value: unknown): boolean =>
-          Array.isArray(value)
-            ? value.some(hasBusinessContext)
-            : value !== null &&
-              typeof value === 'object' &&
-              Object.entries(value).some(
-                ([key, child]) =>
-                  [
-                    'authorizationContext',
-                    'decisionContext',
-                    'taskInputs',
-                    'plans',
-                    'recordedReads',
-                    'context',
-                  ].includes(key) || hasBusinessContext(child),
-              );
+        const actor = object(object(record.input.authorizationContext).actor);
+        const ownerRunId =
+          target?.runId ??
+          executions.find((execution) => execution.id === target?.parentExecutionId)?.runId;
         assert(
-          !hasBusinessContext(record.input),
-          `default-risk-no-business-context-${record.requestId}`,
+          actor.sessionId === target?.sessionId && !!ownerRunId && actor.runId === ownerRunId,
+          `default-risk-authority-actor-${record.requestId}`,
         );
         if (record.status === 'succeeded') {
-          const risk = record.classification?.risk;
-          const expected =
-            risk === 'ordinary'
-              ? 'approve_once'
-              : risk === 'high'
-                ? 'ask_user'
-                : risk === 'critical'
-                  ? 'reject'
-                  : null;
+          const { risk, authorization, scopeMatch, uncertainty } = record.classification ?? {};
           assert(
-            expected !== null && record.mappedDecision === expected,
+            ['ordinary', 'high', 'critical'].includes(String(risk)) &&
+              ['high', 'medium', 'low', 'unknown'].includes(String(authorization)) &&
+              ['matched', 'uncertain', 'exceeded'].includes(String(scopeMatch)),
+            `default-risk-complete-assessment-${record.requestId}`,
+          );
+          const expected =
+            risk === 'critical' || scopeMatch === 'exceeded'
+              ? 'reject'
+              : (uncertainty === undefined || uncertainty === 'implementation_unknown') &&
+                  scopeMatch === 'matched' &&
+                  (authorization === 'high' || (risk === 'ordinary' && authorization === 'medium'))
+                ? 'approve_once'
+                : 'ask_user';
+          assert(
+            record.mappedDecision === expected,
             `default-risk-original-classification-mapping-${record.requestId}`,
           );
         }

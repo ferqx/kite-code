@@ -38,15 +38,18 @@ try {
   await app.evaluate(
     `(()=>{const original=globalThis.fetch;globalThis.__grantOriginal=original;globalThis.__grantPosts=0;globalThis.fetch=async(input,init)=>{const request=new Request(input,init);if(request.method!=='POST'||!new URL(request.url).pathname.endsWith('/sessions/s/permission-grants'))return original(input,init);globalThis.__grantPosts++;const body=Buffer.from(await request.arrayBuffer());const http=process.getBuiltinModule('node:http');return await new Promise((resolve,reject)=>{const outgoing=http.request(request.url,{method:'POST',headers:Object.fromEntries(request.headers)},response=>{response.destroy();outgoing.destroy();reject(new TypeError('owned_fixture_response_lost'));});outgoing.on('error',reject);outgoing.end(body);});};})()`,
   );
-  await panel.getByRole('checkbox', { name: '我已核对实际会话与授权版本' }).check();
-  await panel.getByRole('button', { name: '清除当前会话授权' }).press('Enter');
+  await panel.getByRole('checkbox', { name: '我已核对清除范围和授权版本' }).check();
+  await panel.getByRole('button', { name: '清除会话和工作区前缀授权' }).press('Enter');
   await page.getByRole('button', { name: '查询原授权清除选择' }).waitFor();
   assert.equal(await app.evaluate('globalThis.__grantPosts'), 1);
   await select('Native B', 'other');
   await panel.getByRole('button', { name: '读取当前会话授权' }).press('Enter');
   await panel.getByText(/实际会话：other；授权版本：/).waitFor();
   assert.ok((await panel.innerText()).includes('fixture.command@1'));
-  assert.equal(await panel.getByRole('button', { name: '清除当前会话授权' }).isEnabled(), false);
+  assert.equal(
+    await panel.getByRole('button', { name: '清除会话和工作区前缀授权' }).isEnabled(),
+    false,
+  );
   await page.getByRole('button', { name: '查询原授权清除选择' }).press('Enter');
   await page.getByRole('button', { name: '查询原授权清除选择' }).waitFor({ state: 'hidden' });
   assert.equal(await app.evaluate('globalThis.__grantPosts'), 1);
@@ -63,8 +66,8 @@ try {
   await app.evaluate(
     `(()=>{const original=globalThis.fetch;globalThis.__driftPosts=0;globalThis.fetch=async(input,init)=>{const request=new Request(input,init);if(request.method!=='POST'||!new URL(request.url).pathname.endsWith('/sessions/other/permission-grants'))return original(input,init);globalThis.__driftPosts++;const body=await request.clone().json();await original(request.url,{method:'POST',headers:request.headers,body:JSON.stringify({...body,commandId:'competing-clear'})});return original(request);};})()`,
   );
-  await panel.getByRole('checkbox', { name: '我已核对实际会话与授权版本' }).check();
-  await panel.getByRole('button', { name: '清除当前会话授权' }).press('Enter');
+  await panel.getByRole('checkbox', { name: '我已核对清除范围和授权版本' }).check();
+  await panel.getByRole('button', { name: '清除会话和工作区前缀授权' }).press('Enter');
   await page
     .getByText(/host_control_conflict/)
     .first()
@@ -79,7 +82,7 @@ try {
   );
   await panel.getByRole('button', { name: '读取当前会话授权' }).press('Enter');
   await panel.getByText('授权目录尚未核实；当前只读。', { exact: true }).waitFor();
-  assert.equal(await panel.getByRole('button', { name: '清除当前会话授权' }).count(), 0);
+  assert.equal(await panel.getByRole('button', { name: '清除会话和工作区前缀授权' }).count(), 0);
   assert.equal(await count(), 0);
   const children = nativeServicePids(app.process().pid!, electronExecutable!, serviceEntry!);
   assert.equal(children.length, 1);

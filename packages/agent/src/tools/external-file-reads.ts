@@ -107,8 +107,7 @@ export function withExternalFileReads(options: {
   ): Promise<{ path: string; value: Omit<FileSnapshot, 'baseline'> | null } | null> {
     const selected = await target(request, input);
     if (!selected) return null;
-    if (selected.exists && !readableText(selected))
-      throw unsupportedFileRead(selected.path, { name: selected.actual });
+    if (selected.exists && !readableText(selected)) throw unsupportedFileRead();
     const parameters = input as Record<string, Json>;
     const offset = parameters.offset ?? 1,
       limit = parameters.limit ?? 200;
@@ -153,8 +152,7 @@ export function withExternalFileReads(options: {
         throw new AgentError('file_changed');
       const signature = Buffer.alloc(pdfHeaderSearchBytes);
       const probe = await file.read(signature, 0, signature.length, 0);
-      if (hasPdfHeader(signature.subarray(0, probe.bytesRead)))
-        throw unsupportedFileRead(selected.path, { name: 'document.pdf' });
+      if (hasPdfHeader(signature.subarray(0, probe.bytesRead))) throw unsupportedFileRead();
       bytes = await file.readFile({ signal: request.signal });
       const after = await file.stat({ bigint: true });
       if (

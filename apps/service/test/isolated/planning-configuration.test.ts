@@ -106,7 +106,7 @@ test('external Plan drift during review rejects late approval and blocks workspa
   }
 }, 15000);
 
-test('a saved PDF read directs the model to its workspace copy without publishing content', async () => {
+test('a saved PDF read reports an unsupported format without publishing content', async () => {
   let path = '';
   const f = await fixture(
     {},
@@ -115,8 +115,7 @@ test('a saved PDF read directs the model to its workspace copy without publishin
       if (step === 0) return { name: 'read_file', input: { path } };
       if (step === 1) {
         const next = JSON.stringify(f.requests.at(-1));
-        expect(next).toContain('pdf-text');
-        expect(next).toContain('workspace copy');
+        expect(next).toContain('不支持该文件格式读取');
         expect(next).not.toContain('Hello PDF');
         expect(next).not.toContain('data:image/png;base64,');
       }
@@ -301,7 +300,7 @@ test('working attachments project only paths and use the authorized explicit Fil
     for (const index of [0, 1, 4]) {
       const result = rows[index]!.result as Record<string, Json>;
       expect(result.details).toMatchObject({ code: 'unsupported_file_type' });
-      expect(result.content).toContain('pdf-text');
+      expect(result.content).toBe('不支持该文件格式读取');
       expect(result.artifactRefs).toBeUndefined();
       expect(result.modelImages).toBeUndefined();
     }
