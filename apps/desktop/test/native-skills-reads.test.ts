@@ -459,6 +459,7 @@ test('project removal checks the preview identity, configuration receipt and dir
     let version: string | null = null;
     let failTrash = true;
     let shared = false;
+    let location = 'guide';
     let etag = 'before';
     const revision = 'a'.repeat(64);
     const caller = Object.assign(Object.create(NativeCaller.prototype), {
@@ -478,7 +479,7 @@ test('project removal checks the preview identity, configuration receipt and dir
           etag,
           raw: {
             skills: [
-              { id: 'guide', path: 'guide' },
+              { id: 'guide', path: location },
               ...(shared ? [{ id: 'another', path: 'guide/SKILL.md' }] : []),
             ],
           },
@@ -509,7 +510,7 @@ test('project removal checks the preview identity, configuration receipt and dir
         decodeNativeRequest({ ...base, method: 'settings.skills.project.document' }),
       );
       if (!result || !('folderLabel' in result)) throw Error('no preview');
-      expect(result.folderLabel).toBe('guide');
+      expect(result.folderLabel).toBe(location);
       return result.target;
     };
     const remove = (target: string) =>
@@ -523,6 +524,13 @@ test('project removal checks the preview identity, configuration receipt and dir
       );
     await expect(preview()).rejects.toMatchObject({ code: 'skill_catalogue_changed' });
     version = new Bun.CryptoHasher('sha256').update('Original').digest('hex');
+    location = '.';
+    writeFileSync(join(root, 'SKILL.md'), 'Original');
+    await expect(remove(await preview())).rejects.toMatchObject({
+      code: 'skill_marketplace_unsafe_directory',
+    });
+    expect(writes).toBe(0);
+    location = 'guide';
     const stale = await preview();
     writeFileSync(file, 'Updated');
     await expect(remove(stale)).rejects.toMatchObject({ code: 'skill_catalogue_changed' });

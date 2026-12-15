@@ -1021,7 +1021,7 @@ export function NativeSkillsSettings({
                   body={projectFile?.body}
                   triggerRef={skillMenuButton}
                   remove={
-                    projectFile
+                    projectFile && projectFile.folderLabel !== '.'
                       ? {
                           busy: projectBusy,
                           disabled: settingsOpen,

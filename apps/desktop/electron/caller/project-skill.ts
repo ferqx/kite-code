@@ -29,7 +29,7 @@ async function inspect(root: string, folder: string, version: string | null, eta
   const directory = relative(root, folder);
   const changed = () => new ClientError('skill_catalogue_changed');
   if (
-    !inside(root, folder) ||
+    (directory !== '' && !inside(root, folder)) ||
     directory.split(sep).some((part) => ['.git', 'node_modules'].includes(part.toLowerCase())) ||
     (await realpath(folder)) !== folder ||
     (await realpath(root)) !== root
@@ -65,7 +65,7 @@ async function inspect(root: string, folder: string, version: string | null, eta
     return {
       kind: 'settings.skills.project.document' as const,
       body,
-      folderLabel: directory,
+      folderLabel: directory || '.',
       target,
     };
   } finally {
@@ -132,6 +132,7 @@ export async function projectSkill(
   const { operation } = request;
   if (operation === 'remove') {
     if (
+      !inside(root, folder) ||
       !caller.trashProjectSkill ||
       skills.some((other, i) => {
         const path = location(root, other);
