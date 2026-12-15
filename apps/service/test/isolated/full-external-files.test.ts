@@ -1897,8 +1897,7 @@ for (const mode of ['auto', 'full'] as const)
       }, 30000);
 
 for (const mode of ['auto', 'full'] as const)
-  test(mode +
-    ' gives Shell guidance for external document types without opening them for review', async () => {
+  test(mode + ' rejects external document types without opening them for review', async () => {
     const canary = 'PRIVATE_DOCUMENT_BODY_SHOULD_REMAIN_UNREAD';
     const documentPath = (target: string) => join(target, '..', 'scope.pdf');
     const f = await fixture({
@@ -1918,7 +1917,7 @@ for (const mode of ['auto', 'full'] as const)
       expect(read.status).toBe('failed');
       const result = read.result as { content: string; artifactRefs?: unknown[] };
       expect(result).toMatchObject({ details: { code: 'unsupported_file_type' } });
-      expect(result.content).toContain('pdf-text');
+      expect(result.content).toBe('不支持该文件格式读取');
       expect(result.artifactRefs).toBeUndefined();
       expect(f.reviewRequests()).toBe(0);
       assertQuarantined(f, canary);
@@ -1946,7 +1945,7 @@ test('Full read-only external fallback rejects a PDF header after leading bytes'
     )!;
     expect(read.status).toBe('failed');
     expect(read.result).toMatchObject({
-      content: expect.stringContaining('pdf-text'),
+      content: '不支持该文件格式读取',
       details: { code: 'unsupported_file_type' },
     });
     assertQuarantined(f, 'Hello PDF');

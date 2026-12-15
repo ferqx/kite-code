@@ -134,7 +134,7 @@ Desktop 开发版的看图进程使用该 Service 构建代的固定模块解析
 
 不支持视觉的端点明确失败、不改为纯文本或切换协议；两协议受控 HTTP 400 的准确请求与错误证据归 [AI 图片消息](../../../../ai/README.md#图片消息)。
 
-Native 发送非图片附件时把名称和工作区副本路径交给模型。工作副本准备和绑定核对原 Session、选区、工作目录以及物理身份。普通文件工具保留工程文本的 UTF-8、分页和基线。执行 `read_file` 时，PDF、Office、CSV 和其他范围外格式在读取正文之前返回 `unsupported_file_type`。已保留的原件及历史执行结果继续按各自的范围复核。 [输入文件](../input-files.ts) · [文件类型范围](read-scope.ts)
+Native 发送非图片附件时把名称和工作区副本路径交给模型。工作副本准备和绑定核对原 Session、选区、工作目录以及物理身份。CSV 和 TSV 与工程文本共用 UTF-8 读取、物理行分页和编辑基线，不解析记录。执行 `read_file` 时，PDF、Office 和其他范围外格式在读取正文之前返回 `unsupported_file_type`。已保留的原件及历史执行结果继续按各自的范围复核。 [输入文件](../input-files.ts) · [文件类型范围](read-scope.ts)
 
 受管 Shell 用按页 `pdf-text` 或 `pdf-render` 处理工作区副本。后者只返回落盘路径，页图通过后续 `view_images` 的准确权限查看。原生 [PDF Worker](../documents/pdf-worker.ts) 由 Shell 助手和 Desktop 分页预览复用，使用固定 PDF.js、Canvas 与本地资产，禁用网络、XFA 和系统字体回退。缓存继续用于 Desktop 预览。页图每边最多 2048 像素，每批结果最多 16 MiB，源文件最多 256 MiB。所提取的文字保留物理页号和页标签。 [文档助手](../documents/README.md#pdf-读取渲染与交付)
 

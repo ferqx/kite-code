@@ -19,7 +19,7 @@ import type { Json } from '../../../src/storage/types';
 import { readCachedPdf, readPdf } from '../../../src/tools/documents/pdf';
 import { readPdfForShell } from '../../../src/tools/documents/pdf-shell';
 
-test('engineering text keeps its baseline and document types are routed without reading their bytes', async () => {
+test('engineering text keeps its baseline and unsupported formats are rejected without reading their bytes', async () => {
   const root = temporaryDirectory('kite-pdf-text-contract-'),
     workspace = join(root, 'workspace'),
     profilePath = join(root, 'profile');
@@ -72,7 +72,20 @@ test('engineering text keeps its baseline and document types are routed without 
     const props = read.inputSchema.properties as Record<string, Json>;
     expect(props.pages).toBeUndefined();
     expect(props.mode).toBeUndefined();
-    writeFileSync(join(workspace, 'table.csv'), 'private,CANARY');
+    for (const [name, separator] of [
+      ['table.csv', ','],
+      ['table.TSV', '\t'],
+    ] as const) {
+      const line = `1${separator}"第一行`;
+      writeFileSync(join(workspace, name), `id${separator}name\n${line}\n第二行"\n`);
+      const result = await read.execute({ path: name, offset: 2, limit: 1 }, context);
+      expect(result.outcome).toBe('succeeded');
+      expect(JSON.parse(result.content)).toMatchObject({
+        content: `${line}\n`,
+        selection: { fromLine: 2, toLine: 2, nextOffset: 3 },
+      });
+    }
+    writeFileSync(join(workspace, 'table.bin'), 'private,CANARY');
     writeFileSync(join(workspace, 'renamed.ts'), simplePdf());
     const prefixed = Buffer.concat([Buffer.from('\r\n'), simplePdf()]);
     writeFileSync(join(workspace, 'prefixed.ts'), prefixed);
@@ -84,17 +97,13 @@ test('engineering text keeps its baseline and document types are routed without 
       outcome: 'succeeded',
       content: expect.stringContaining('%PDF-1.7'),
     });
-    for (const [name, hint] of [
-      ['table.csv', 'exec_command'],
-      ['renamed.ts', 'pdf-text'],
-      ['prefixed.ts', 'pdf-text'],
-    ]) {
-      const refused = await read.execute({ path: name! }, context);
+    for (const name of ['table.bin', 'renamed.ts', 'prefixed.ts']) {
+      const refused = await read.execute({ path: name }, context);
       expect(refused).toMatchObject({
         outcome: 'failed',
         details: { code: 'unsupported_file_type' },
       });
-      expect(refused.content).toContain(hint!);
+      expect(refused.content).toBe('不支持该文件格式读取');
       expect(refused.content).not.toContain('private,CANARY');
       expect(refused.modelImages).toBeUndefined();
     }
@@ -211,8 +220,7 @@ test('a saved PDF read refuses cleanly while the Shell helper delivers text and 
       outcome: 'failed',
       details: { code: 'unsupported_file_type' },
     });
-    expect(refused.content).toContain('pdf-text');
-    expect(refused.content).toContain('workspace copy');
+    expect(refused.content).toBe('不支持该文件格式读取');
     expect(refused.artifactRefs).toBeUndefined();
     expect(refused.modelImages).toBeUndefined();
     const body = JSON.parse(
