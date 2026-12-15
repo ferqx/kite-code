@@ -83,7 +83,8 @@ async function fixture(options: Omit<RuntimeOptions, 'store'>, wrap?: (store: St
       commandId,
       request: { kind: 'run.start', content: 'Private task body' },
     });
-  const done = (commandId = 'work') => runtime.waitForCommand(commandId, { timeoutMs: 4000 });
+  const done = (commandId = 'work', timeoutMs = 4000) =>
+    runtime.waitForCommand(commandId, { timeoutMs });
   return {
     root,
     profile,
@@ -284,7 +285,8 @@ test('each retried Model attempt is observed once while the original Run settles
   });
   try {
     await f.submit();
-    await f.done();
+    // Stream reconnect intentionally waits five seconds before the second attempt.
+    await f.done('work', 9_000);
     await until(() => models.length === 2 && runs.length === 1);
     expect(models.map((event) => event.status)).toEqual(['failed', 'succeeded']);
     expect(new Set(models.map((event) => event.executionId)).size).toBe(2);
@@ -298,7 +300,7 @@ test('each retried Model attempt is observed once while the original Run settles
   } finally {
     await f.close();
   }
-});
+}, 12_000);
 
 test('observers stay bound to the original Run while another Session resolves a later version', async () => {
   const entered = gate(),
