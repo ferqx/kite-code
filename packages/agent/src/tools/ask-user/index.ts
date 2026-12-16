@@ -20,10 +20,14 @@ const inputSchema: ToolDefinition['inputSchema'] = {
           multiple: { type: 'boolean' },
           options: {
             type: 'array',
+            description:
+              'Omit or use [] for free text. Otherwise provide 3–4 distinct choices. The client adds custom input automatically, so omit fallback choices such as "Other".',
             maxItems: maxOptions,
             anyOf: [{ maxItems: 0 }, { minItems: minOptions }],
             items: {
               type: 'object',
+              description:
+                'Use an object with a non-empty label and description, never a string. Example: {"label":"Train","description":"Arrive downtown without a transfer"}',
               properties: {
                 label: nonempty,
                 description: nonempty,
@@ -106,7 +110,11 @@ export function createAskUserExtension(): Extension {
     model: { name: 'ask_user', snakeCase: true },
     version: '1',
     description:
-      'Ask only when a material answer blocks progress. Submit all one to three focused questions in one call. Omit options or pass an empty array for a free-text question. For a choice question, provide three to four label/description options. Choice questions are single-choice by default; set multiple: true to let users combine selected options with each other and with free text. Set recommended: true on at most one option per question. Every question permits a free-text answer. Cancelling the answers returns cancelled information and leaves the task running; do not automatically repeat these questions.',
+      'Ask when a material answer blocks progress or the user explicitly requests interactive questions. Submit 1–3 focused questions in one call. ' +
+      'For free text, omit options or pass []. For choice questions, provide 3–4 distinct, meaningful objects with non-empty label and description fields, never plain strings. ' +
+      'The client provides custom text input for every question. Do not add "Other", "Custom", "None of the above" or similar fallback options. ' +
+      'Choices are single-select by default. Set multiple: true to combine choices with each other and with free text. Set recommended: true on at most one option per question. ' +
+      'If the user cancels, the task keeps running. Continue without automatically repeating the questions.',
     inputSchema,
     async execute(input, context) {
       let parsed: ReturnType<typeof questions>;

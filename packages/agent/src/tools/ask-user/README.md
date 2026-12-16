@@ -1,5 +1,7 @@
 # 普通 ask_user Tool
 
+工具说明引导模型在缺少关键答案无法继续或用户明确要求互动提问时调用。选项题提供 3–4 个含非空 `label` 和 `description` 的对象。客户端已有自定义输入，模型无需追加「其他」等兜底项。这是生成指引，运行时不按选项文案过滤答案。
+
 模型工具名保持 `ask_user`，可信 model 元信息启用声明属性的 snake_case 投影。题目、选项和答案正文保留原值。纯文本、单选和多选使用同一个 question 和回答端口。
 
 整份请求的原 schema 是 `oneOf`：闭合题目 object 或明确的 `const:null` 取消选项。客户端可在未填完问题时提交这个原 null 值；Core 仍保存普通 question answer，公开 `answer_saved.cancelled:false`，不取消 Run。leaf 将 null 解释为成功取得的取消信息 `{cancelled:true}`，交给同一 Run 的后续 Model 请求，不自动重问。该信息取消与原工作 signal 取消分别保留，不增加专用 DTO、Interaction kind 或恢复入口。
