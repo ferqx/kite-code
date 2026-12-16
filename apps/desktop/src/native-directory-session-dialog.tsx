@@ -8,10 +8,9 @@ import {
   DialogHeader,
   DialogTitle,
   Input,
-  SettingsActionIcon,
 } from '@kite-ai/ui/desktop';
 import { useTranslation } from '@kite-ai/ui/desktop/messages';
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import type { NativeSessionFacts } from './native-bridge';
 import { NativeToast, type NativeToastProps } from './native-message';
 
@@ -53,13 +52,16 @@ export function NativeDirectorySessionDialog({
     !!dialog.facts &&
     !dialog.needsObservation &&
     (!rename || (bytes > 0 && bytes <= 4096 && title.trim() !== dialog.facts.session.title));
+  const inputId = useId();
   const cancel = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
   return (
     <Dialog open onOpenChange={(open) => !open && !pending && onClose()}>
       <DialogContent
         layout="prompt"
-        className="native-management-dialog session-management-dialog"
+        className="native-management-dialog session-management-dialog compact-dialog"
+        showCloseButton
+        closeDisabled={pending}
         ref={setToastHost}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
@@ -71,33 +73,44 @@ export function NativeDirectorySessionDialog({
         }}
       >
         <DialogHeader>
-          <DialogTitle>
-            <SettingsActionIcon name={rename ? 'edit' : 'remove'} />
-            {rename ? uiText('renameChat') : uiText('deleteChat')}
-          </DialogTitle>
-          <DialogDescription className={rename ? 'sr-only' : 'break-words'}>
+          <DialogTitle>{rename ? uiText('renameChat') : uiText('deleteChat')}</DialogTitle>
+          <DialogDescription className="break-words">
             {rename ? uiText('enterANewChatName') : uiText('theChatAndItsHistoryWillBe')}
           </DialogDescription>
         </DialogHeader>
         <form
-          className="grid gap-3"
+          className={rename ? 'dialog-form' : 'grid gap-3'}
           onSubmit={(event) => {
             event.preventDefault();
             if (!pending && valid) onSubmit(title.trim());
           }}
         >
-          {rename && (
-            <Input
-              ref={input}
-              aria-label={uiText('chatName')}
-              placeholder={uiText('newChat')}
-              value={title}
-              readOnly={pending}
-              onChange={(event) => setEditedTitle(event.target.value)}
-            />
+          {rename ? (
+            <div className="dialog-body dialog-field">
+              <Input
+                id={inputId}
+                aria-label={uiText('chatName')}
+                placeholder={uiText('chatName')}
+                required
+                ref={input}
+                value={title}
+                readOnly={pending}
+                aria-invalid={bytes > 4096 || undefined}
+                aria-describedby={bytes > 4096 ? `${inputId}-error` : undefined}
+                onChange={(event) => setEditedTitle(event.target.value)}
+              />
+              {bytes > 4096 && (
+                <p id={`${inputId}-error`} role="alert" className="text-destructive">
+                  {uiText('chatNameTooLong')}
+                </p>
+              )}
+              {!observeAvailable && (
+                <p role="status">{uiText('chatUnavailableWaitingToReconnect')}</p>
+              )}
+            </div>
+          ) : (
+            !observeAvailable && <p role="status">{uiText('chatUnavailableWaitingToReconnect')}</p>
           )}
-          {rename && bytes > 4096 && <p role="alert">{uiText('chatNameTooLong')}</p>}
-          {!observeAvailable && <p role="status">{uiText('chatUnavailableWaitingToReconnect')}</p>}
           <DialogFooter>
             <Button ref={cancel} variant="outline" disabled={pending} onClick={onClose}>
               {uiText('cancel')}

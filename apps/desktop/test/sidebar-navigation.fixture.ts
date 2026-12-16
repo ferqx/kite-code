@@ -1013,15 +1013,8 @@ export async function verifyPageNavigation(
         .boundingBox())!;
       await create.click();
       await expect(editorName).toBeFocused();
-      const [dialogTitle, dialogClose] = await Promise.all([
-        dialog.getByRole('heading', { name: '新建定时任务' }).boundingBox(),
-        dialog.getByRole('button', { name: '关闭', exact: true }).boundingBox(),
-      ]);
-      assert.ok(dialogTitle && dialogClose);
-      assert.ok(
-        Math.abs(dialogTitle.y + dialogTitle.height / 2 - dialogClose.y - dialogClose.height / 2) <
-          0.5,
-      );
+      await expect(dialog.getByRole('heading', { name: '新建定时任务' })).toBeVisible();
+      await expect(dialog.getByRole('button', { name: '关闭', exact: true })).toHaveCount(0);
       await editorName.fill('窗口遮罩检查');
       const createLabelOffset = await dialog
         .getByRole('button', { name: '创建', exact: true })

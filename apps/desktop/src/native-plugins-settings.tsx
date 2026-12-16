@@ -61,8 +61,8 @@ import { nativeMarketSourceLabels } from './native-market-source-labels';
 import { NativeMcpSettings } from './native-mcp-settings';
 import {
   checkPluginRegistration,
-  type PluginMarketAction as Pending,
   mcpChangeLabel,
+  type PluginMarketAction as Pending,
   pluginError,
   pluginSourceField,
   removePluginAndData,
@@ -1565,13 +1565,13 @@ function Marketplaces({
               </div>
             </DialogHeader>
             <form
-              className="grid min-h-0 grid-rows-[minmax(0,1fr)_auto] gap-3"
+              className="dialog-form"
               onSubmit={(event) => {
                 event.preventDefault();
                 if (!working && !inspection && !check) void submit('inspect');
               }}
             >
-              <div className="grid min-h-0 content-start gap-2 overflow-y-auto overscroll-contain [&_p]:m-0">
+              <div className="dialog-body grid content-start gap-2 [&_p]:m-0">
                 {addPreview ? (
                   <PluginDescription
                     facts={addPreview}
@@ -1579,12 +1579,13 @@ function Marketplaces({
                   />
                 ) : (
                   <>
-                    <div className="grid gap-1.5">
-                      <label className="sr-only" htmlFor={`${panelId}-repo`}>
-                        {settingsCopy('repositoryURL')}
+                    <div className="dialog-field">
+                      <label htmlFor={`${panelId}-repo`}>
+                        {settingsCopy('repositoryURL')} <span aria-hidden="true">*</span>
                       </label>
                       <Input
                         ref={sourceInput}
+                        required
                         id={`${panelId}-repo`}
                         placeholder={settingsCopy('repositoryURLOrOwnerrepo')}
                         aria-describedby={`${panelId}-repo-hint`}
@@ -1599,8 +1600,8 @@ function Marketplaces({
                       {fieldHint('repo')}
                     </div>
                     <div id={`${panelId}-version`} hidden={!versionOpen}>
-                      <div className="mt-1 grid gap-1.5">
-                        <label className="sr-only" htmlFor={`${panelId}-ref`}>
+                      <div className="dialog-field mt-1">
+                        <label htmlFor={`${panelId}-ref`}>
                           {settingsCopy('branchTagOrFullCommitID')}
                         </label>
                         <Input

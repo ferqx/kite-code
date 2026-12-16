@@ -82,7 +82,8 @@ export function NativePluginConnectionDialog({
       }}
     >
       <DialogContent
-        className="kite-client kite-connection-dialog"
+        layout="prompt"
+        className="kite-connection-dialog"
         showCloseButton={false}
         onOpenAutoFocus={(event) => {
           event.preventDefault();

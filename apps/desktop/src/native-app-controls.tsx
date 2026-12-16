@@ -209,7 +209,7 @@ export function NativeAppControls({
                   </>
                 )}
               </p>
-              <div className="plugin-settings-mcp-actions">
+              <div className="plugin-settings-mcp-actions dialog-footer">
                 <Button type="submit" className="primary" disabled={!credentialWritable} size="sm">
                   <ButtonSpinner active={busy === 'credential-save'} />
                   {localGrant ? settingsCopy('connect') : uiText('saveToken')}

@@ -55,6 +55,7 @@ test('the isolated dialog preload exposes only its fixed decision bridge and rej
   const values: unknown[] = [],
     stop = bridge.watch((value) => values.push(value));
   const state = { requestId: 'one', kind: 'full-permission', language: 'zh', theme: 'light' };
+  const library = { ...state, kind: 'library-removal', label: 'report.pdf' };
   const workspace = { ...state, kind: 'workspace-removal', label: '<img src=x> My space' };
   const provider = { ...state, kind: 'provider-removal', label: 'Fixture', modelCount: 2 };
   const quit = { ...state, kind: 'quit-active-work' };
@@ -62,6 +63,8 @@ test('the isolated dialog preload exposes only its fixed decision bridge and rej
     { ...state, kind: 'remote-html' },
     { ...state, html: '<script>' },
     { ...state, theme: 'system' },
+    { ...library, label: '' },
+    { ...library, path: 'unexpected' },
     { ...workspace, label: '' },
     { ...workspace, label: 'x'.repeat(257) },
     { ...workspace, label: 1 },
@@ -78,10 +81,11 @@ test('the isolated dialog preload exposes only its fixed decision bridge and rej
     ipcRenderer.emit(nativeGlobalDialogStateChannel, {}, value);
   expect(values).toEqual([]);
   ipcRenderer.emit(nativeGlobalDialogStateChannel, {}, state);
+  ipcRenderer.emit(nativeGlobalDialogStateChannel, {}, library);
   ipcRenderer.emit(nativeGlobalDialogStateChannel, {}, workspace);
   ipcRenderer.emit(nativeGlobalDialogStateChannel, {}, provider);
   ipcRenderer.emit(nativeGlobalDialogStateChannel, {}, null);
-  expect(values).toEqual([state, workspace, provider, null]);
+  expect(values).toEqual([state, library, workspace, provider, null]);
   stop();
   expect(ipcRenderer.listenerCount(nativeGlobalDialogStateChannel)).toBe(0);
 });

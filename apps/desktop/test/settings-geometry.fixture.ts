@@ -64,6 +64,84 @@ export async function verifySettingsSelectPlacement(page: Page) {
   assert.equal(await shell.evaluate((node) => node === document.activeElement), true);
 }
 
+export async function verifyPromptLayout(page: Page) {
+  const button = (name: string) => page.getByRole('button', { name, exact: true }).first();
+  const measure = async (section: string, action: string) => {
+    await button(section).click();
+    if (section === '插件') await page.getByRole('tab', { name: '应用', exact: true }).click();
+    await button(action).click();
+    const dialog = page.locator('.dialog-prompt');
+    const draft = dialog.locator('input').first();
+    assert.equal(await dialog.getByRole('button', { name: '关闭', exact: true }).count(), 0);
+    const colors = () =>
+      dialog.locator('.dialog-footer > button').evaluateAll((buttons) =>
+        buttons.map((button) => {
+          const style = getComputedStyle(button);
+          return [style.backgroundColor, style.color, style.borderRadius];
+        }),
+      );
+    const initial = await colors();
+    assert.notEqual(initial[0]![0], initial[1]![0]);
+    await draft.fill('example/repository');
+    if (section === '定时任务') await dialog.locator('textarea').fill('检查项目');
+    await page.mouse.move(0, 0);
+    const sizes = [];
+    for (const width of [1200, 420]) {
+      await page.setViewportSize({ width, height: 520 });
+      assert.equal(await draft.inputValue(), 'example/repository');
+      const metrics = await dialog.evaluate((el) => {
+        const rect = (selector: string) => el.querySelector(selector)!.getBoundingClientRect();
+        const header = rect('.dialog-header');
+        const body = el.querySelector<HTMLElement>('.dialog-body')!;
+        const content = body.getBoundingClientRect();
+        const footer = rect('.dialog-footer');
+        body.scrollTop = body.scrollHeight;
+        return {
+          width: el.getBoundingClientRect().width,
+          title: rect('.dialog-title').height,
+          titleSize: getComputedStyle(el.querySelector('.dialog-title')!).fontSize,
+          icon: rect('.dialog-title > :first-child').width,
+          input: rect('input').height,
+          gaps: [content.top - header.bottom, footer.top - content.bottom],
+          buttons: Array.from(
+            el.querySelectorAll('.dialog-footer > button'),
+            (b) => b.getBoundingClientRect().height,
+          ),
+          fixed:
+            header.top === rect('.dialog-header').top &&
+            footer.bottom === rect('.dialog-footer').bottom,
+          visible:
+            header.top >= 16 &&
+            footer.bottom <= innerHeight - 16 &&
+            el.scrollWidth <= el.clientWidth,
+          scrolled: body.scrollTop > 0,
+        };
+      });
+      const { scrolled, ...layout } = metrics;
+      if (section === '定时任务') assert(scrolled);
+      const gap = width >= 640 ? 20 : 12;
+      assert.deepEqual(layout, {
+        width: Math.min(608, width - 32),
+        title: 32,
+        titleSize: '18px',
+        icon: width >= 640 ? 28 : 24,
+        input: 32,
+        gaps: [gap, gap],
+        buttons: [32, 32],
+        fixed: true,
+        visible: true,
+      });
+      sizes.push({ layout, initial, filled: await colors() });
+    }
+    await draft.clear();
+    await dialog.getByRole('button', { name: '取消', exact: true }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    await page.setViewportSize({ width: 1200, height: 520 });
+    return sizes;
+  };
+  assert.deepEqual(await measure('定时任务', '新建'), await measure('插件', '添加插件'));
+}
+
 export async function verifySettingsGeometry(browser: Browser, url: string, artifact: string) {
   const cases = [];
   for (const theme of ['light', 'dark'] as const) {
@@ -268,7 +346,7 @@ export async function verifySettingsGeometry(browser: Browser, url: string, arti
             scheduledDialog.boundingBox(),
           ]);
           assert(outer && inner);
-          assert(Math.abs(inner.width - Math.min(520, outer.width - 32)) < 1);
+          assert(Math.abs(inner.width - Math.min(608, outer.width - 32)) < 1);
           assert(Math.abs(inner.x + inner.width / 2 - outer.x - outer.width / 2) < 1);
           return inner;
         };
@@ -297,6 +375,10 @@ export async function verifySettingsGeometry(browser: Browser, url: string, arti
         await page.screenshot({
           path: path.join(artifact, `scheduled-width-${theme}-${width}.png`),
         });
+        if (width === 1280) {
+          await scheduledDialog.getByRole('button', { name: '取消', exact: true }).click();
+          await verifyPromptLayout(page);
+        }
         assert.deepEqual(errors, []);
         const result = {
           settings: true,

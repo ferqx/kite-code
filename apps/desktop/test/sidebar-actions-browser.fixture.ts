@@ -5,6 +5,7 @@ import type {} from './session-shell-browser.fixture';
 import {
   verifyLeftDividerResize,
   verifyReadingColors,
+  verifyRequiredNameField,
   verifyRightDividerFeedback,
   verifyWindowsBackdropLayout,
   verifyWorkspaceName,
@@ -114,6 +115,7 @@ export async function verifySessionRowActions(browser: Browser, url: string, art
       const title = rename.getByRole('textbox', { name: '会话名称' });
       await pending('session-observation');
       await sampleDialogOpening(rename);
+      await verifyRequiredNameField(rename, '会话名称');
       const save = rename.getByRole('button', { name: '保存' });
       assert.equal(await title.evaluate((node) => node === document.activeElement), true);
       await title.fill('Renamed B');
@@ -154,6 +156,10 @@ export async function verifySessionRowActions(browser: Browser, url: string, art
         .locator('.native-toast-card[role="status"]')
         .filter({ hasText: '会话已删除' });
       await expect(remove.getByText(/聊天记录将被删除/)).toBeVisible();
+      await expect(remove).toHaveCSS('width', '420px');
+      await expect(remove.locator('.dialog-title svg')).toHaveCount(0);
+      const closeDelete = remove.getByRole('button', { name: '关闭', exact: true });
+      await expect(closeDelete).toBeEnabled();
       assert.equal(
         await remove
           .getByRole('button', { name: '取消' })
@@ -183,6 +189,7 @@ export async function verifySessionRowActions(browser: Browser, url: string, art
       await deleteButton.click();
       await pending('session-mutation');
       await expect(deleteSpinner).toBeVisible();
+      await expect(closeDelete).toBeDisabled();
       await expect(deleteSpinner).toHaveCSS('animation-name', 'loading-ring-rotate');
       await expect(deleteButton).toHaveAttribute('aria-busy', 'true');
       assert.deepEqual(await deleteButton.boundingBox(), idleDeleteBounds);
@@ -551,6 +558,7 @@ async function verifySessionSidebarOrganization(
     await expect(contextMenu.locator('[aria-haspopup="menu"]')).toHaveCount(0);
     await page.screenshot({ path: path.join(artifact, `session-context-menu-${colorScheme}.png`) });
     await menuItem('新建分区…').click();
+    await verifyRequiredNameField(sectionDialog, '分区名称');
     await sectionName.fill('验收记录');
     await sectionDialog.getByRole('button', { name: '取消', exact: true }).click();
     await expect(sectionDialog).toHaveCount(0);
@@ -567,6 +575,7 @@ async function verifySessionSidebarOrganization(
     await saveSection.click();
     await page.waitForFunction(() => window.sessionShellFixture.pending('sidebar-change') === 1);
     await expect(saveSection).toBeDisabled();
+    await expect(sectionDialog.getByRole('button', { name: '关闭', exact: true })).toBeDisabled();
     await expect(section).toHaveCount(0);
     await expect(sessionRow('Session B')).toBeVisible();
     await page.evaluate(() => window.sessionShellFixture.resume());

@@ -509,10 +509,12 @@
     outline-offset: -2px;
   }
 }
+.utility-page-toolbar > :last-child {
+  margin-block-start: 4px;
+}
 .utility-page-search {
   position: relative;
   grid-area: 1 / 2;
-  margin-block-start: 2px;
   color: var(--muted-foreground);
 }
 .utility-page-search svg {
@@ -525,8 +527,6 @@
   pointer-events: none;
 }
 .utility-page-search input {
-  block-size: auto;
-  min-block-size: 2.25rem;
   padding-inline-start: 32px;
 }
 .kite-client .scheduled-page {
@@ -991,32 +991,27 @@
   position: absolute;
   inset: 0;
 }
-.kite-client .scheduled-dialog {
+.kite-client.dialog-prompt.scheduled-dialog {
   position: relative;
   inset: auto;
   translate: none;
-  width: min(100%, 520px);
-  max-width: none;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  max-width: 100%;
   max-height: 100%;
-  grid-template-rows: auto minmax(0, 1fr);
-  gap: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 14px;
-  background: var(--page-background, var(--background));
 }
-.kite-client .scheduled-dialog > h2 {
-  grid-area: 1 / 1;
-  margin: 0;
-  padding-block: 15px;
-  padding-inline: 18px 56px;
-  font-size: 16px;
+.scheduled-dialog-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: calc(var(--dialog-title-icon-size) + 8px);
+  aspect-ratio: 1;
+  border: 1px solid var(--border);
+  border-radius: 50%;
 }
-.kite-client .scheduled-dialog > [data-slot="button"] {
-  position: static;
-  grid-area: 1 / 1;
-  place-self: center end;
-  margin-inline-end: 16px;
+.dialog-title > .scheduled-dialog-icon > svg {
+  width: var(--dialog-title-icon-size);
+  height: var(--dialog-title-icon-size);
 }
 .kite-client .scheduled-history-row {
   position: relative;
@@ -1278,12 +1273,6 @@
   flex-direction: column;
   gap: 8px;
 }
-.kite-client .scheduled-dialog :is(.ui-form-control, button) {
-  border: 0;
-}
-.kite-client .scheduled-editor .scheduled-field .ui-form-control {
-  border-radius: 12px;
-}
 .kite-client .scheduled-setting-row {
   display: flex;
   min-width: 0;
@@ -1319,9 +1308,6 @@
   font-size: 13px;
   line-height: 20px;
 }
-.kite-client .scheduled-field-label > span {
-  color: var(--destructive);
-}
 .kite-client .scheduled-setting-value {
   display: flex;
   flex: 1;
@@ -1333,12 +1319,6 @@
 .kite-client .scheduled-setting-value .context-trigger {
   min-width: 0;
   max-width: 100%;
-}
-.kite-client .scheduled-field {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 7px;
 }
 .kite-client .scheduled-editor .scheduled-prompt-input {
   field-sizing: fixed;
@@ -1354,9 +1334,6 @@
 }
 .kite-client .scheduled-field-hint[role="alert"] {
   color: var(--destructive);
-}
-.kite-client .scheduled-editor-footer .button {
-  height: 28px;
 }
 .kite-client .client-content-frame[data-library-preview="true"] {
   container: details-overlay-frame / inline-size;
@@ -1394,8 +1371,10 @@
     overflow-x: auto;
     scrollbar-width: none;
   }
+  .utility-page-toolbar > :last-child {
+    margin-block-start: 0;
+  }
   .utility-page-search {
     grid-area: auto;
-    margin-block-start: 0;
   }
 }

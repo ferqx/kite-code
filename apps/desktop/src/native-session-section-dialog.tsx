@@ -8,7 +8,6 @@ import {
   DialogHeader,
   DialogTitle,
   Input,
-  SettingsActionIcon,
 } from '@kite-ai/ui/desktop';
 import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useId, useRef, useState } from 'react';
@@ -47,7 +46,9 @@ export function NativeSessionSectionDialog({
     <Dialog open onOpenChange={(open) => !open && !saving.current && onClose()}>
       <DialogContent
         layout="prompt"
-        className="native-management-dialog"
+        className="native-management-dialog compact-dialog"
+        showCloseButton
+        closeDisabled={pending}
         ref={setHost}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
@@ -60,11 +61,8 @@ export function NativeSessionSectionDialog({
         }}
       >
         <DialogHeader>
-          <DialogTitle>
-            <SettingsActionIcon name={rename ? 'edit' : 'plus'} />
-            {rename ? uiText('renameSection') : uiText('newSection')}
-          </DialogTitle>
-          <DialogDescription className="sr-only">
+          <DialogTitle>{rename ? uiText('renameSection') : uiText('newSection')}</DialogTitle>
+          <DialogDescription>
             {rename
               ? uiText('changeTheSectionName')
               : moveSession
@@ -73,7 +71,8 @@ export function NativeSessionSectionDialog({
           </DialogDescription>
         </DialogHeader>
         <form
-          className="grid gap-3"
+          className="dialog-form"
+          noValidate
           onSubmit={async (event) => {
             event.preventDefault();
             if (saving.current || !available) return;
@@ -111,10 +110,12 @@ export function NativeSessionSectionDialog({
             }
           }}
         >
-          <div className="grid gap-1.5">
-            <label htmlFor={inputId}>{uiText('sectionName')}</label>
+          <div className="dialog-body dialog-field">
             <Input
               id={inputId}
+              aria-label={uiText('sectionName')}
+              placeholder={uiText('sectionName')}
+              required
               ref={input}
               value={name}
               readOnly={pending}

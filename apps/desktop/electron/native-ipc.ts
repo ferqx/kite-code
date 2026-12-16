@@ -43,7 +43,6 @@ import { LocalFilePreview } from './local-file-preview';
 import { LocalPreviewSubmissions, localPreviewRequestContent } from './local-preview-submit';
 import type { nativeDisplayPreferences, nativeModelPreferences } from './model-preference';
 import type { NativeCaller } from './native-caller';
-import { nativeText } from './native-copy';
 import { responseBytes } from './native-request-fields';
 import type { NativeRootWindow as BrowserWindow } from './native-root-window';
 import { canOpenOutputInApp } from './output-files';
@@ -328,6 +327,7 @@ export function registerNativeIpc(options: {
   attached?: (result: NativeResult) => void;
   writeSessionMarkdown?: (text: string) => void;
   assertRequestAllowed?: (request: NativeRequest) => void;
+  confirmLibraryRemoval?: (label: string) => Promise<boolean>;
   confirmWorkspaceRemoval?: (label: string) => Promise<boolean>;
   confirmProviderRemoval?: (summary: { label: string; modelCount: number }) => Promise<boolean>;
   openEditor?: (editor: DesktopEditor, path: string, line?: number) => Promise<void>;
@@ -905,23 +905,10 @@ export function registerNativeIpc(options: {
         const { method, generation, target } = request;
         value = await caller.saveOutput({ method, generation, target }, pickSavePath, checkSender);
       } else if (request.method === 'outputs.library.remove') {
+        if (!options.confirmLibraryRemoval) throw Error('native_host_operation_unavailable');
         value = await caller.removeLibraryOutput(
           request,
-          async (name) => {
-            const window = options.window();
-            if (!window) throw Error('native_window_unavailable');
-            const { response } = await (await import('electron')).dialog.showMessageBox(window, {
-              type: 'warning',
-              title: nativeText('deleteFromLibrary'),
-              message: nativeText('deleteFromTheLibrary', { name }),
-              detail: nativeText('originalFileRetention'),
-              buttons: [nativeText('cancel'), nativeText('delete')],
-              defaultId: 0,
-              cancelId: 0,
-              noLink: true,
-            });
-            return response === 1;
-          },
+          options.confirmLibraryRemoval,
           checkSender,
         );
       } else if (request.method === 'settings.general.fileApplications.read') {

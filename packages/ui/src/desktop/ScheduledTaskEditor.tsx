@@ -1,5 +1,6 @@
 import { dialogLanguage } from '@kite-ai/i18n/locale';
 import { type ReactNode, useId, useRef, useState } from 'react';
+import { DialogFooter } from './components/ui/dialog';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -157,7 +158,7 @@ export function ScheduledTaskEditor({
   return (
     <form
       id={formId}
-      className="scheduled-editor right-sidebar-editor"
+      className="scheduled-editor dialog-form"
       aria-busy={pending}
       onSubmit={async (event) => {
         event.preventDefault();
@@ -180,24 +181,23 @@ export function ScheduledTaskEditor({
         }
       }}
     >
-      <div className="scheduled-editor-body right-sidebar-editor-body">
+      <div className="scheduled-editor-body dialog-body">
         <EditorSection title={localize('taskContent')}>
-          <div className="scheduled-field">
-            <label className="scheduled-field-label" htmlFor={nameId}>
+          <div className="dialog-field">
+            <label htmlFor={nameId}>
               {localize('name')} <span aria-hidden="true">*</span>
             </label>
             <Input
               id={nameId}
               name="name"
-              className="h-9"
               value={name}
               disabled={pending}
               onChange={(event) => setName(event.target.value)}
               required
             />
           </div>
-          <div className="scheduled-field">
-            <label className="scheduled-field-label" htmlFor={promptId}>
+          <div className="dialog-field">
+            <label htmlFor={promptId}>
               {localize('instructions')} <span aria-hidden="true">*</span>
             </label>
             <Textarea
@@ -332,8 +332,8 @@ export function ScheduledTaskEditor({
           </p>
         )}
       </div>
-      <footer className="scheduled-editor-footer right-sidebar-editor-footer">
-        <Button variant="ghost" onClick={onClose} disabled={pending}>
+      <DialogFooter>
+        <Button variant="outline" onClick={onClose} disabled={pending}>
           {localize('cancel')}
         </Button>
         <Button
@@ -345,7 +345,7 @@ export function ScheduledTaskEditor({
           <ButtonSpinner active={pending} />
           {task ? localize('save') : localize('create')}
         </Button>
-      </footer>
+      </DialogFooter>
     </form>
   );
 }

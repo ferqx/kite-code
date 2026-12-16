@@ -237,7 +237,6 @@
 }
 .kite-client .desktop-settings .provider-search [data-slot="input"] {
   width: 100%;
-  height: 36px;
   padding-inline: 36px;
   border: 1px solid var(--border);
   background: transparent;

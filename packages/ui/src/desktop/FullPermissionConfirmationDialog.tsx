@@ -1,3 +1,5 @@
+import { Cancel01Icon } from '@hugeicons/core-free-icons';
+import { HugeiconsIcon } from '@hugeicons/react';
 import { translate } from '@kite-ai/i18n';
 import { type DialogLanguage, type Language, normalizeDialogLanguage } from '@kite-ai/i18n/locale';
 import type { ComponentProps } from 'react';
@@ -11,6 +13,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from './components/ui/alert-dialog';
+import { buttonVariants } from './components/ui/button';
 import { ButtonSpinner } from './components/ui/spinner';
 import { useLanguage } from './i18n';
 
@@ -27,6 +30,7 @@ export type ApplicationConfirmationDialogProps = ConfirmationProps & {
   language?: DialogLanguage;
 } & (
     | { kind: 'full-permission'; language: DialogLanguage }
+    | { kind: 'library-removal'; label: string }
     | { kind: 'workspace-removal'; label: string }
     | { kind: 'provider-removal'; label: string; modelCount: number }
     | { kind: 'skill-uninstall'; label: string }
@@ -42,9 +46,14 @@ export function ApplicationConfirmationDialog(props: ApplicationConfirmationDial
   const text = confirmationCopy(props, language);
   return (
     <AlertDialog open={open} onOpenChange={(next) => !confirmPending && onOpenChange(next)}>
-      <AlertDialogContent className="full-permission-dialog" onCloseAutoFocus={onCloseAutoFocus}>
+      <AlertDialogContent
+        className="full-permission-dialog compact-dialog"
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
         <AlertDialogHeader>
-          <AlertDialogTitle className="full-permission-title">{text.title}</AlertDialogTitle>
+          <AlertDialogTitle showIcon={false} className="full-permission-title">
+            {text.title}
+          </AlertDialogTitle>
           <AlertDialogDescription asChild>
             <div>
               <p className="full-permission-intro">{text.description}</p>
@@ -77,6 +86,16 @@ export function ApplicationConfirmationDialog(props: ApplicationConfirmationDial
             {text.confirm}
           </AlertDialogAction>
         </AlertDialogFooter>
+        <button
+          type="button"
+          data-slot="button"
+          className={buttonVariants({ variant: 'ghost', size: 'icon', className: 'absolute' })}
+          aria-label={translate(language, 'activity', 'close')}
+          disabled={confirmPending}
+          onClick={() => onOpenChange(false)}
+        >
+          <HugeiconsIcon icon={Cancel01Icon} aria-hidden="true" />
+        </button>
       </AlertDialogContent>
     </AlertDialog>
   );
@@ -91,6 +110,13 @@ function confirmationCopy(props: ApplicationConfirmationDialogProps, language: L
       confirm: translate(language, 'permissions', 'fullConfirm'),
     };
   const name = props.label;
+  if (props.kind === 'library-removal')
+    return {
+      title: translate(language, 'native', 'deleteFromTheLibrary', { name }),
+      description: translate(language, 'native', 'originalFileRetention'),
+      cancel: translate(language, 'native', 'cancel'),
+      confirm: translate(language, 'native', 'delete'),
+    };
   if (props.kind === 'workspace-removal')
     return {
       title: translate(language, 'permissions', 'remove', { name }),

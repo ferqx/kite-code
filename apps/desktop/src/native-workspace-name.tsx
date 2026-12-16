@@ -8,7 +8,6 @@ import {
   DialogHeader,
   DialogTitle,
   Input,
-  SettingsActionIcon,
 } from '@kite-ai/ui/desktop';
 import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useId, useRef, useState } from 'react';
@@ -42,7 +41,9 @@ export function NativeWorkspaceNameDialog({
     <Dialog open onOpenChange={(open) => !open && !saving.current && onClose()}>
       <DialogContent
         layout="prompt"
-        className="native-management-dialog"
+        className="native-management-dialog compact-dialog"
+        showCloseButton
+        closeDisabled={pending}
         ref={setToastHost}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
@@ -55,16 +56,12 @@ export function NativeWorkspaceNameDialog({
         }}
       >
         <DialogHeader>
-          <DialogTitle>
-            <SettingsActionIcon name="edit" />
-            {uiText('editProjectName')}
-          </DialogTitle>
-          <DialogDescription className="sr-only">
-            {uiText('changeTheLocalProjectDisplayName')}
-          </DialogDescription>
+          <DialogTitle>{uiText('editProjectName')}</DialogTitle>
+          <DialogDescription>{uiText('changeTheLocalProjectDisplayName')}</DialogDescription>
         </DialogHeader>
         <form
-          className="grid gap-3"
+          className="dialog-form"
+          noValidate
           onSubmit={async (event) => {
             event.preventDefault();
             if (saving.current) return;
@@ -88,12 +85,12 @@ export function NativeWorkspaceNameDialog({
             }
           }}
         >
-          <div className="grid gap-1.5">
-            <label className="sr-only" htmlFor={inputId}>
-              {uiText('projectName')}
-            </label>
+          <div className="dialog-body dialog-field">
             <Input
               id={inputId}
+              aria-label={uiText('projectName')}
+              placeholder={uiText('projectName')}
+              required
               ref={input}
               value={value}
               readOnly={pending}

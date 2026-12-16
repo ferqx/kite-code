@@ -99,6 +99,29 @@ const state = (
   theme: 'dark',
 });
 
+test('library removal keeps the original file warning and treats close as cancellation', async () => {
+  const f = await fixture();
+  try {
+    const item = { ...state('library'), kind: 'library-removal' as const, label: 'report.pdf' };
+    await f.show(item);
+    const dialog = document.querySelector('.compact-dialog[role="alertdialog"]')!;
+    expect(dialog.textContent).toContain('从资料空间删除「report.pdf」？');
+    expect(dialog.textContent).toContain('原文件仍可在来源会话中打开。');
+    expect(document.activeElement).toBe(f.button('取消'));
+    await f.frame();
+    await act(async () =>
+      dialog.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!.click(),
+    );
+    expect(f.events.at(-1)).toEqual(['decision', 'library', false]);
+    await f.show({ ...item, requestId: 'delete' });
+    await f.frame();
+    await act(async () => f.button('删除').click());
+    expect(f.events.at(-1)).toEqual(['decision', 'delete', true]);
+  } finally {
+    await f.close();
+  }
+});
+
 test('provider removal shows only the connection and model count in the global confirmation', async () => {
   const f = await fixture();
   try {
@@ -142,7 +165,8 @@ test('the overlay subscribes before ready, paints the shared warning and reports
     expect(f.button('启用完全访问').disabled).toBe(false);
     const dialog = document.querySelector('.full-permission-dialog')!;
     expect(dialog.classList.contains('dialog-prompt')).toBe(true);
-    expect(dialog.querySelector('.dialog-title svg[aria-hidden="true"]')).not.toBeNull();
+    expect(dialog.classList.contains('compact-dialog')).toBe(true);
+    expect(dialog.querySelector('.dialog-title svg')).toBeNull();
     expect(dialog.querySelectorAll('.dialog-footer button')).toHaveLength(2);
     const mask = dialog.previousElementSibling!;
     expect(mask.classList.contains('bg-black/50')).toBe(true);

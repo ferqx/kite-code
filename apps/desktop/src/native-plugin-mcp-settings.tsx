@@ -861,7 +861,7 @@ function SourceControls({
             ? 'API Key'
             : header;
     return (
-      <div key={header} className="plugin-settings-mcp-controls">
+      <div key={header} className="plugin-settings-mcp-controls dialog-field">
         {plugin.marketplaceEntryId === 'kite-apps:obsidian' && (
           <ObsidianAddress disabled={!credentialWritable || confirmClear} />
         )}
@@ -1081,7 +1081,7 @@ function SourceControls({
                     : settingsCopy('afterClearingConfigureCredentialsAgainTo')}
                 </p>
               )}
-              <div className="plugin-settings-mcp-actions">
+              <div className="plugin-settings-mcp-actions dialog-footer">
                 {confirmClear ? (
                   <>
                     <Button
@@ -1262,7 +1262,7 @@ function SourceControls({
                       {openPythonConfirmation.release.version}
                       {settingsCopy('andSaveItInKitesLocal')}
                     </p>
-                    <div className="plugin-settings-mcp-actions">
+                    <div className="plugin-settings-mcp-actions dialog-footer">
                       <Button
                         type="button"
                         size="sm"
@@ -1416,7 +1416,7 @@ function RegistryPackageArgumentForm({
             },
           };
           return (
-            <div className="plugin-settings-mcp-controls" key={field.id}>
+            <div className="plugin-settings-mcp-controls dialog-field" key={field.id}>
               <label htmlFor={controlId}>
                 <code>
                   {field.name ?? settingsCopy('item0Positional', { 0: String(field.valueHint) })}
@@ -1466,7 +1466,7 @@ function RegistryPackageArgumentForm({
         </p>
       )}
       {confirmClear && <p>{settingsCopy('afterClearingEnterArgumentsAgainTo')}</p>}
-      <div className="plugin-settings-mcp-actions">
+      <div className="plugin-settings-mcp-actions dialog-footer">
         {confirmClear ? (
           <>
             <Button
@@ -1583,7 +1583,7 @@ function RegistryPackageEnvironmentForm({
           const inputId = `${id}-${index}`;
           const message = invalid?.name === name ? invalid.message : undefined;
           return (
-            <div className="plugin-settings-mcp-controls" key={name}>
+            <div className="plugin-settings-mcp-controls dialog-field" key={name}>
               <label htmlFor={inputId}>
                 <code>{name}</code>
               </label>
@@ -1621,7 +1621,7 @@ function RegistryPackageEnvironmentForm({
         </p>
       )}
       {confirmClear && <p>{settingsCopy('afterClearingConfigureVariablesAgainTo')}</p>}
-      <div className="plugin-settings-mcp-actions">
+      <div className="plugin-settings-mcp-actions dialog-footer">
         {confirmClear ? (
           <>
             <Button

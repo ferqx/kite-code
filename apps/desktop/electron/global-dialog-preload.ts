@@ -22,6 +22,7 @@ function validState(input: unknown): input is NativeGlobalDialogState {
   switch (value.kind) {
     case 'full-permission':
       return Object.keys(value).length === 4;
+    case 'library-removal':
     case 'workspace-removal':
     case 'provider-removal':
       return (
@@ -29,7 +30,7 @@ function validState(input: unknown): input is NativeGlobalDialogState {
         typeof value.label === 'string' &&
         value.label.length >= 1 &&
         value.label.length <= 256 &&
-        (value.kind === 'workspace-removal' ||
+        (value.kind !== 'provider-removal' ||
           (typeof value.modelCount === 'number' &&
             Number.isSafeInteger(value.modelCount) &&
             value.modelCount >= 0))

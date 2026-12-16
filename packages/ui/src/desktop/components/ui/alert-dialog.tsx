@@ -51,10 +51,10 @@ AlertDialogFooter.displayName = 'AlertDialogFooter';
 
 const AlertDialogTitle = React.forwardRef<
   React.ElementRef<typeof AlertDialogPrimitive.Title>,
-  React.ComponentPropsWithoutRef<typeof AlertDialogPrimitive.Title>
->(({ className, children, ...props }, ref) => (
+  React.ComponentPropsWithoutRef<typeof AlertDialogPrimitive.Title> & { showIcon?: boolean }
+>(({ className, children, showIcon = true, ...props }, ref) => (
   <AlertDialogPrimitive.Title ref={ref} className={cn('dialog-title', className)} {...props}>
-    <HugeiconsIcon icon={TriangleAlertIcon} aria-hidden="true" />
+    {showIcon && <HugeiconsIcon icon={TriangleAlertIcon} aria-hidden="true" />}
     <span>{children}</span>
   </AlertDialogPrimitive.Title>
 ));

@@ -1670,6 +1670,13 @@ function createDesktopRoot(
             },
           }
         : {}),
+      async confirmLibraryRemoval(label) {
+        if (quitting || stoppingNativeProcess || exitAllowed) return false;
+        return globalDialog.confirm(
+          { kind: 'library-removal', language: nativeDialogLanguage(), label },
+          new AbortController().signal,
+        );
+      },
       async confirmWorkspaceRemoval(label) {
         if (quitting || stoppingNativeProcess || exitAllowed) return false;
         return globalDialog.confirm(

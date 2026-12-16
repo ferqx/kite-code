@@ -855,7 +855,7 @@ for (const next of ['different task', 'same task', 'new task'] as const) {
       await chooseTaskAction('编辑');
       await submit();
       expect(saved).toEqual(['t']);
-      await click('关闭');
+      await click('取消');
       expect(editorVisible()).toBe(true);
       expect(document.querySelector('[data-button-spinner][data-active]')).not.toBeNull();
       // Replace the page while its save is still in flight.

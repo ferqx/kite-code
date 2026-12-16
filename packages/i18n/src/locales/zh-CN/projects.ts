@@ -63,7 +63,7 @@ export default {
   'newSection': '新建分区',
   'changeTheSectionName': '修改分区名称。',
   'createASectionAndMoveTheSelected': '创建分区并移入所选会话。',
-  'createAnEmptySection': '创建空分区。',
+  'createAnEmptySection': '随心整理聊天和项目',
   'enterAValidSingleLineSectionName': '请输入有效的单行分区名称。',
   'enterASectionName': '请输入分区名称。',
   'aSectionAlreadyHasThisName': '已有同名分区。',

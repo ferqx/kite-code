@@ -6,7 +6,6 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  SettingsActionIcon,
 } from '@kite-ai/ui/desktop';
 import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { createContext, type ReactNode, type Ref, useContext, useRef } from 'react';
@@ -157,7 +156,8 @@ export function NativeSettingsDiscard({
     >
       <DialogContent
         layout="prompt"
-        className="native-settings-discard"
+        className="native-settings-discard compact-dialog"
+        showCloseButton
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           discardCancel.current?.focus();
@@ -165,10 +165,7 @@ export function NativeSettingsDiscard({
         onInteractOutside={(event) => event.preventDefault()}
       >
         <DialogHeader>
-          <DialogTitle>
-            <SettingsActionIcon name="info" />
-            {settingsCopy('discardUnsavedChanges')}
-          </DialogTitle>
+          <DialogTitle>{settingsCopy('discardUnsavedChanges')}</DialogTitle>
           <DialogDescription>{settingsCopy('thisFormHasUnsavedChanges')}</DialogDescription>
         </DialogHeader>
         <DialogFooter>

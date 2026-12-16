@@ -1,16 +1,23 @@
 .kite-client.kite-connection-dialog {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-  inline-size: min(30rem, calc(100vw - 2rem));
-  max-block-size: calc(100dvh - 3rem);
   overflow-y: auto;
-  overflow-wrap: anywhere;
-  background: var(--page-background);
-  color: var(--foreground);
+}
+.kite-connection-dialog .plugin-settings-mcp-controls > label:has(+ :required)::after {
+  content: " *" / "";
+  color: var(--destructive);
+}
+.kite-connection-dialog .plugin-settings-mcp-controls > label > code {
+  display: inline;
+}
+.kite-connection-dialog .dialog-footer > button[data-variant="ghost"] {
   border: 1px solid var(--border);
-  border-radius: 1.1rem;
-  padding: 1.4rem;
+}
+.kite-connection-dialog .dialog-footer > button[type="submit"] {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  border-color: transparent;
+}
+.kite-connection-dialog .dialog-footer > button[type="submit"]:enabled:hover {
+  background: var(--primary-hover);
 }
 
 .kite-connection-heading {
@@ -21,10 +28,6 @@
 .kite-connection-identity {
   min-inline-size: 0;
   flex: 1;
-}
-.kite-connection-identity h2 {
-  margin: 0;
-  font-size: 1.2rem;
 }
 .kite-connection-dialog .plugin-detail-description {
   margin: 0;
@@ -155,8 +158,5 @@
   }
   .kite-connection-heading .kite-plugin-identity {
     display: none;
-  }
-  .kite-connection-dialog.kite-client {
-    padding: 1rem;
   }
 }

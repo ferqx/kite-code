@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { type Browser, expect, type Page } from 'playwright/test';
+import { type Browser, expect, type Locator, type Page } from 'playwright/test';
 import type {} from './session-shell-browser.fixture';
 
 export async function verifyScheduledTaskLayout(browser: Browser, url: string, artifact: string) {
@@ -676,6 +676,23 @@ export async function verifyWindowsBackdropLayout(
   return results;
 }
 
+export async function verifyRequiredNameField(dialog: Locator, name: string) {
+  const input = dialog.getByRole('textbox', { name, exact: true });
+  await expect(input).toHaveAttribute('required', '');
+  await expect(input).toHaveAttribute('placeholder', name);
+  await expect(dialog.locator('.dialog-field > label, .dialog-title svg')).toHaveCount(0);
+  await expect(dialog.locator('.dialog-description')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: '关闭', exact: true })).toBeVisible();
+  await expect(dialog).toHaveCSS('width', '420px');
+  await expect(dialog.locator('.dialog-title')).toHaveCSS('font-size', '18px');
+  await expect(input).toHaveCSS('height', '32px');
+  const buttons = dialog.locator('.dialog-footer > button');
+  await expect(buttons).toHaveCount(2);
+  await expect(buttons.first()).toHaveAttribute('data-variant', 'outline');
+  await expect(buttons.last()).toHaveAttribute('data-variant', 'default');
+  for (const button of await buttons.all()) await expect(button).toHaveCSS('height', '32px');
+}
+
 export async function verifyWorkspaceName(
   page: Page,
   url: string,
@@ -707,6 +724,7 @@ export async function verifyWorkspaceName(
   await edit.click();
   await expect(input).toBeFocused();
   await expect(input).toHaveValue('Workspace');
+  await verifyRequiredNameField(dialog, '项目名称');
   assert.deepEqual(
     await input.evaluate((node: HTMLInputElement) => [node.selectionStart, node.selectionEnd]),
     [0, 9],

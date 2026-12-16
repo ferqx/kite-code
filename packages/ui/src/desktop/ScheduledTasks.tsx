@@ -4,6 +4,7 @@ import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
 import {
   Dialog,
   DialogContent,
+  DialogHeader,
   DialogOverlay,
   DialogPortal,
   DialogTitle,
@@ -273,9 +274,9 @@ export function ScheduledTasks(props: ScheduledTasksProps & { backLinkHost?: HTM
                 onMouseDown={(event) => event.preventDefault()}
               />
               <DialogContent
+                layout="prompt"
                 portalled={false}
                 showOverlay={false}
-                closeDisabled={editorSaving}
                 className="scheduled-dialog"
                 aria-describedby={undefined}
                 onInteractOutside={(event) => event.preventDefault()}
@@ -286,9 +287,14 @@ export function ScheduledTasks(props: ScheduledTasksProps & { backLinkHost?: HTM
                   restoreFocus(editor.trigger);
                 }}
               >
-                <DialogTitle>
-                  {editor.task ? localize('editScheduledTask') : localize('newScheduledTask')}
-                </DialogTitle>
+                <DialogHeader>
+                  <DialogTitle>
+                    <span className="scheduled-dialog-icon" aria-hidden="true">
+                      <HugeiconsIcon icon={AlarmClockIcon} />
+                    </span>
+                    {editor.task ? localize('editScheduledTask') : localize('newScheduledTask')}
+                  </DialogTitle>
+                </DialogHeader>
                 <ScheduledTaskEditor
                   props={props}
                   task={editor.task}

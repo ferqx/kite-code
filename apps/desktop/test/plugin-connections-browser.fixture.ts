@@ -709,7 +709,13 @@ export async function verifyPluginConnections(
     const previewLayout = await addDialog.evaluate(promptLayout);
     await addDialog.getByRole('button', { name: '取消', exact: true }).click();
     const discard = page.locator('.native-settings-discard');
-    assert.deepEqual(await discard.evaluate(promptLayout), previewLayout);
+    const discardLayout = await discard.evaluate(promptLayout);
+    assert.equal(discardLayout.width, '420px');
+    assert.equal(discardLayout.title, '18px');
+    assert.equal(discardLayout.title, previewLayout.title);
+    assert.equal(discardLayout.button, previewLayout.button);
+    assert.equal(await discard.locator('.dialog-title svg').count(), 0);
+    assert(await discard.getByRole('button', { name: '关闭', exact: true }).isVisible());
     assert(await byName('继续编辑').evaluate((button) => document.activeElement === button));
     await byName('继续编辑').click();
     await addDialog.getByRole('button', { name: '修改来源' }).click();

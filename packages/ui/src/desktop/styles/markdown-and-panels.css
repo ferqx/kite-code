@@ -1136,13 +1136,6 @@
   padding: 8px 12px;
   border-top: 1px solid var(--border);
 }
-.kite-client .scheduled-dialog .scheduled-editor-body {
-  padding: 10px 18px 14px;
-}
-.kite-client .scheduled-dialog .scheduled-editor-footer {
-  padding: 12px 18px;
-  border: 0;
-}
 .kite-client .right-sidebar [data-slot="tabs-content"] {
   margin: 0;
 }

@@ -254,6 +254,11 @@ export function registerRegistryTests() {
       const repoInput = modal.querySelector<HTMLInputElement>('input[id$="-repo"]')!;
       const repoHint = doc.getElementById(repoInput.getAttribute('aria-describedby')!)!;
       expect(repoHint.closest('[hidden], .sr-only')).toBeNull();
+      expect(repoInput.required).toBe(true);
+      const repoLabel = repoInput.labels![0]!;
+      expect(repoLabel.closest('[hidden], .sr-only')).toBeNull();
+      expect(repoLabel.textContent).toBe('仓库地址 *');
+      expect(repoLabel.querySelector('[aria-hidden="true"]')?.textContent).toBe('*');
       expect(repoInput.placeholder).toBe('仓库链接或 owner/repo');
       expect(repoHint.textContent).toBe('公开仓库根目录需包含 plugin.json');
       const toggle = button('指定版本', modal);
@@ -262,6 +267,9 @@ export function registerRegistryTests() {
       await press(toggle);
       expect(version.hidden).toBe(false);
       const versionInput = version.querySelector('input')!;
+      expect(versionInput.required).toBe(false);
+      expect(versionInput.labels![0]!.closest('[hidden], .sr-only')).toBeNull();
+      expect(versionInput.labels![0]!.textContent).toBe('分支、标签或完整提交编号');
       expect(versionInput.placeholder).toBe('分支、标签或 40 位提交编号');
       const versionHint = doc.getElementById(versionInput.getAttribute('aria-describedby')!)!;
       expect(version.contains(versionHint)).toBe(true);
