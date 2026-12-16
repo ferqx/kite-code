@@ -120,10 +120,30 @@ type SectionMenuAction = Parameters<NonNullable<PageActions['manageSessionSectio
 type TrackSessionMove = (sessionId: string, trigger: HTMLButtonElement) => void;
 
 function sortSessions(sessions: readonly SessionSummary[]) {
-  return sessions
-    .map((session) => ({ session, time: updatedTime(session.updatedAt) }))
+  let sorted = sessions
+    .map((session) => ({
+      session,
+      time: session.updatedAt
+        ? updatedTime(session.updatedAt)
+        : (session.localFirstSort?.sentAt ?? Number.NEGATIVE_INFINITY),
+    }))
     .sort((a, b) => b.time - a.time)
     .map(({ session }) => session);
+  // Keep newer sends ahead, moving only earlier turns that crossed the first reply.
+  const protectedRows = sorted.filter((row) => row.localFirstSort);
+  for (const row of protectedRows.reverse()) {
+    const index = sorted.indexOf(row);
+    if (index <= 0) continue;
+    const earlier = row.localFirstSort!.earlierSessions;
+    const ahead = sorted.slice(0, index);
+    sorted = [
+      ...ahead.filter((other) => !earlier.has(other.sessionId)),
+      row,
+      ...ahead.filter((other) => earlier.has(other.sessionId)),
+      ...sorted.slice(index + 1),
+    ];
+  }
+  return sorted;
 }
 
 function navigateSessionRows(event: KeyboardEvent<HTMLElement>) {

@@ -374,6 +374,11 @@ export interface TurnActivity {
 export interface SessionSummary {
   /** A Desktop first send whose Session is not yet in the durable directory. */
   readonly pendingFirstSend?: boolean;
+  /** Fallback send time in milliseconds and earlier turns to keep below this first reply until it ends. */
+  readonly localFirstSort?: {
+    readonly sentAt: number;
+    readonly earlierSessions: ReadonlySet<string>;
+  };
   readonly worktreePreparation?: 'creating' | 'cancelling' | 'continuing';
   /** Host-confirmed successful worktree creation history; not a live path check. */
   readonly hasCreatedWorktree?: boolean;

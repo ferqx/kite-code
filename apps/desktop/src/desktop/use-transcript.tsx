@@ -81,6 +81,7 @@ export function useTranscript(
     directory,
     inputDeliveries,
     firstSubmission,
+    firstSendRows,
     historyState,
     selected,
     historyObservation,
@@ -166,6 +167,8 @@ export function useTranscript(
     footerInteractions,
     hasPendingInteraction,
     firstTitleScope,
+    localFirstSort,
+    firstSortFor,
     initialFirstTitle,
     pendingFirstRow,
     firstSidebarSelection,
@@ -1685,15 +1688,68 @@ export function useTranscript(
       ),
     [workspaceModels],
   );
+  const pendingWorkspaces = useMemo<typeof workspaceModels>(() => {
+    if (
+      !firstSendRows.length ||
+      !directory ||
+      directory.unavailable ||
+      state?.backgroundUnavailable
+    )
+      return workspaceModels;
+    const published = new Map(directory.sessions.map((session) => [session.id, session]));
+    const rows = firstSendRows.filter(
+      ({ creation }) => creation.expectedStoreId === directory.storeId,
+    );
+    return workspaceModels.map((workspace) => {
+      const sends = rows.filter(({ creation }) => creation.workspaceId === workspace.id);
+      if (!sends.length) return workspace;
+      const sessions = [...workspace.sessions];
+      for (const { creation, order, title, runId } of sends) {
+        const id = creation.sessionId;
+        const saved = published.get(id);
+        if (!saved) {
+          if (
+            !runId &&
+            id !== firstSubmission?.creation.sessionId &&
+            id !== firstTitleScope?.sessionId
+          )
+            sessions.unshift({
+              sessionId: id,
+              displayName: title,
+              status: 'idle',
+              pendingFirstSend: true,
+              localFirstSort: firstSortFor(order),
+            });
+          continue;
+        }
+        const run = saved.activity?.run;
+        if (!run?.isActive || (runId && run.id !== runId)) continue;
+        const index = sessions.findIndex((row) => row.sessionId === id);
+        if (index !== -1)
+          sessions[index] = { ...sessions[index]!, localFirstSort: firstSortFor(order) };
+      }
+      return { ...workspace, sessions };
+    });
+  }, [
+    workspaceModels,
+    firstSortFor,
+    firstSendRows,
+    directory,
+    state?.backgroundUnavailable,
+    firstSubmission?.creation.sessionId,
+    firstTitleScope?.sessionId,
+  ]);
   const rawSidebarWorkspaces = useMemo(() => {
-    if (!firstTitleScope || !initialFirstTitle) return workspaceModels;
+    if (!firstTitleScope || !initialFirstTitle) return pendingWorkspaces;
     const saved = directory?.sessions.find(
       (session) =>
         session.id === firstTitleScope.sessionId &&
         session.workspaceId === firstTitleScope.workspaceId,
     );
-    if (saved?.title || saved?.deletedAt) return workspaceModels;
-    return workspaceModels.map((workspace) => {
+    if (saved?.deletedAt) return pendingWorkspaces;
+    const sending =
+      firstSubmission?.result?.phase !== 'failed' && firstSubmission?.result?.phase !== 'unknown';
+    return pendingWorkspaces.map((workspace) => {
       if (workspace.id !== firstTitleScope.workspaceId) return workspace;
       const published = workspace.sessions.some(
         (session) => session.sessionId === firstTitleScope.sessionId,
@@ -1703,7 +1759,13 @@ export function useTranscript(
           ...workspace,
           sessions: workspace.sessions.map((session) =>
             session.sessionId === firstTitleScope.sessionId
-              ? { ...session, displayName: initialFirstTitle }
+              ? {
+                  ...session,
+                  displayName: saved?.title || initialFirstTitle,
+                  localFirstSort: sending
+                    ? (session.localFirstSort ?? (!session.updatedAt ? localFirstSort : undefined))
+                    : undefined,
+                }
               : session,
           ),
         };
@@ -1716,12 +1778,21 @@ export function useTranscript(
             displayName: initialFirstTitle,
             status: 'idle',
             pendingFirstSend: true,
+            localFirstSort,
           },
           ...workspace.sessions,
         ],
       };
     });
-  }, [workspaceModels, pendingFirstRow, firstTitleScope, initialFirstTitle, directory?.sessions]);
+  }, [
+    pendingWorkspaces,
+    pendingFirstRow,
+    firstTitleScope,
+    initialFirstTitle,
+    directory?.sessions,
+    localFirstSort,
+    firstSubmission?.result?.phase,
+  ]);
   const sidebarWorkspaces = useMemo(() => {
     const projects = rawSidebarWorkspaces.filter(({ id }) => !isProjectlessWorkspace(id));
     const sessions = rawSidebarWorkspaces
@@ -1738,6 +1809,7 @@ export function useTranscript(
         displayName: initialFirstTitle,
         status: 'idle',
         pendingFirstSend: true,
+        localFirstSort,
       });
     return sessions.length
       ? [
@@ -1752,7 +1824,7 @@ export function useTranscript(
           },
         ]
       : projects;
-  }, [rawSidebarWorkspaces, pendingFirstRow, initialFirstTitle]);
+  }, [rawSidebarWorkspaces, pendingFirstRow, initialFirstTitle, localFirstSort]);
   const firstHeaderTitle =
     firstTitleScope && (firstVisible || firstSidebarSelection === firstTitleScope.sessionId)
       ? (sidebarWorkspaces

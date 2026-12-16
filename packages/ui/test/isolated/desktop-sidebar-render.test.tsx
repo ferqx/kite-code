@@ -145,6 +145,39 @@ async function fixture(showMenu?: (request: SidebarContextMenuRequest) => Promis
   };
 }
 
+test('overlapping first sends keep their order across an older reply until their own replies finish', async () => {
+  const f = await fixture();
+  const order = () =>
+    Array.from(f.host.querySelectorAll('.session-row'))
+      .map((row) => row.getAttribute('aria-label'))
+      .filter((name) => name?.startsWith('Session a'));
+  try {
+    for (const [id, sentAt] of [
+      ['a1', 1000],
+      ['a2', 2000],
+    ] as const)
+      f.changeSession(id, {
+        pendingFirstSend: true,
+        localFirstSort: { sentAt, earlierSessions: new Set(['a0']) },
+      });
+    f.changeSession('a0', { updatedAt: new Date(3000).toISOString() });
+    await f.render();
+    expect(order().slice(0, 3)).toEqual(['Session a2', 'Session a1', 'Session a0']);
+    f.changeSession('a3', { updatedAt: new Date(4000).toISOString() });
+    await f.render();
+    expect(order().slice(0, 4)).toEqual(['Session a3', 'Session a2', 'Session a1', 'Session a0']);
+    f.changeSession('a1', { pendingFirstSend: false, updatedAt: new Date(1500).toISOString() });
+    f.changeSession('a2', { pendingFirstSend: false, updatedAt: new Date(2200).toISOString() });
+    await f.render();
+    expect(order().slice(0, 4)).toEqual(['Session a3', 'Session a2', 'Session a1', 'Session a0']);
+    f.changeSession('a1', { localFirstSort: undefined });
+    await f.render();
+    expect(order().slice(0, 4)).toEqual(['Session a3', 'Session a2', 'Session a0', 'Session a1']);
+  } finally {
+    await f.close();
+  }
+});
+
 test('confirmed organization displays each session once in top-level pin, section or project order', async () => {
   const f = await fixture();
   const sections = [
