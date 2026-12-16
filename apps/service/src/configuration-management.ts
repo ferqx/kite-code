@@ -304,10 +304,24 @@ function publicMutation(
   };
 }
 /** Unknown data are preserved on disk but are never promoted to HTTP-visible execution inputs. */
-function redacted(value: JsonObject): JsonObject {
+function redacted(value: JsonObject, userSource = false): JsonObject {
   const result: JsonObject = {};
   for (const [key, entry] of Object.entries(value)) {
     if (key === '_declaredDefaultModelIds') continue;
+    // Desktop certificate checks need the same route as the paired transport.
+    // Expose only the selected mode, never proxy addresses or credentials.
+    if (
+      userSource &&
+      key === 'network' &&
+      entry &&
+      typeof entry === 'object' &&
+      !Array.isArray(entry) &&
+      Object.keys(entry).every((k) => k === 'proxy') &&
+      (entry.proxy === undefined || entry.proxy === 'direct' || entry.proxy === 'system')
+    ) {
+      result[key] = { proxy: entry.proxy ?? 'system' };
+      continue;
+    }
     if (key === 'modelId')
       result[key] = typeof entry === 'string' || entry === null ? entry : '[invalid]';
     else if (['models', 'tools', 'skills', 'mcp'].includes(key) && Array.isArray(entry))
@@ -786,7 +800,7 @@ export function createConfigurationManagement(options: {
           ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
           ...(storeId ? { storeId } : {}),
           etag: selected.etag,
-          raw: selected.value === null ? null : redacted(selected.value),
+          raw: selected.value === null ? null : redacted(selected.value, input.scope === 'user'),
           effective,
           snapshot,
           errors: [...new Set(errors)],

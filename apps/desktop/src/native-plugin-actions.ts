@@ -93,10 +93,9 @@ export function createPluginActions(bridge: NativeSettingsRequestPort, scope: Sc
   }
   async function read(skipSession = false): Promise<Facts> {
     if (!app) return readSession();
-    const { observationId, credentialPresent, requiresLogin, submission } = accountStatus(
-      await bridge.request({ ...account, operation: 'status' }),
-    );
-    const usable = credentialPresent && !requiresLogin;
+    const { observationId, credentialPresent, requiresLogin, submission, anonymousReady } =
+      accountStatus(await bridge.request({ ...account, operation: 'status' }));
+    const usable = (credentialPresent || !!anonymousReady) && !requiresLogin;
     // Preserve older pending connection requests, but never make a successful
     // sign-in depend on access to the current project or its MCP directory.
     const source =
@@ -114,7 +113,7 @@ export function createPluginActions(bridge: NativeSettingsRequestPort, scope: Sc
       canWrite: true,
       admitted: usable && source ? source.admitted : true,
       canConnect: !!(usable && source?.canWrite && source.canConnect),
-      ready: !source ? undefined : usable ? source.ready : false,
+      ready: !source ? anonymousReady : usable ? source.ready : false,
       loginAllowed: requiresLogin,
       canClearAuthorization: !token && credentialPresent,
       ...(token

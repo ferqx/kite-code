@@ -41,7 +41,10 @@ export const pluginScope = { generation: 1, expectedStoreId: 'store', workspaceI
 const session = { storeId: 'store', sessionId: 'a', workspaceId: 'w' };
 
 // Exercise the installed plugin store and Main dispatch. Only the MCP and Vault ports are local stand-ins.
-export async function pluginConnectionsFixture(direct = false) {
+export async function pluginConnectionsFixture(
+  direct = false,
+  checkMcpTrust?: import('@kite-ai/service/paired').McpTrustCheck,
+) {
   const profilePath = await realpath(await mkdtemp(path.join(tmpdir(), 'kite-app-view-')));
   const ports = createNativeMarketplace({
     profilePath,
@@ -329,6 +332,7 @@ export async function pluginConnectionsFixture(direct = false) {
   const owner = new NativeAgentPlugins(
     {
       ...ports,
+      checkMcpTrust,
       async acquire(repository, _ref, signal) {
         assert.equal(repository, 'kite-test/team-notes');
         const revision = '5'.repeat(40);

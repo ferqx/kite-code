@@ -331,7 +331,12 @@ export default {
     '在 Obsidian 打开目标库，进入「设置 → 第三方插件」。首次使用时，按提示开启社区插件。',
   'obsidianInstallPlugin': '点击「浏览」，搜索 Local REST API，依次点击「安装」和「启用」。',
   'obsidianCopyKey':
-    '打开 Local REST API 设置，复制 API Key 并粘贴到下方。连接前请按说明信任本地 HTTPS 证书。',
+    '打开 Local REST API 设置，复制 API Key 并粘贴到下方。自动连接优先使用 HTTPS。',
+  'obsidianAddress': '服务地址（可选）',
+  'obsidianAuto': '留空自动连接，或填写 https://127.0.0.1:27124/',
+  'obsidianInvalid':
+    '请填写本机 HTTP 或 HTTPS 地址，包含端口（1024–65535），路径留空或使用 /mcp/。',
+  'obsidianFailed': '连接未确认。请检查密钥、端口和目标库，保持 Obsidian 打开后重试。',
   'obsidianSetupGuide': '插件安装与证书说明',
   'memosSetup':
     '填写 Memos 0.27 或更高版本的公网 HTTPS 地址（以 /mcp 结尾），在个人设置中创建访问令牌。',

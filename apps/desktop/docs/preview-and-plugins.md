@@ -120,7 +120,7 @@ Preview 初次呈现须有当前身份的几何准入与有效原生帧；恢复
 
 以相同的真实模型和思考程度，在同一个隔离桌面会话原样发送「推荐几个项目管理技能」和「就装第一个」。首轮返回三项建议，第一项是 `anthropics/knowledge-work-plugins` 的 `task-management`，技能目录未写入。第二轮只安装了这一项，仓库、分支和目录与首条推荐一致，文件摘要与安装回执一致。两轮均无确认卡。实测记录见 `dist/acceptance/skill-installer-two-turn-lQ8EQC/report.json`。
 
-[主视图插件页](../src/native-plugins-page.tsx)和[应用设置](../src/native-plugins-settings.tsx)共用「应用」「技能」标签；设置另有「MCP」标签。主视图负责浏览、安装和管理。设置的应用列表只显示安装完成的条目。内置应用须完成首次认证连接及工具目录握手。Service 仅在握手后保存与安装实例和服务端点绑定的回执；停用仍保留回执，重新安装不会继承。关闭设置后，主视图重新核对同一配置的目录，保留搜索和未提交的表单。操作见[桌面手册](../../../docs/handbook/clients/desktop/README.md#插件)。
+[主视图插件页](../src/native-plugins-page.tsx)和[应用设置](../src/native-plugins-settings.tsx)共用「应用」「技能」标签；设置另有「MCP」标签。主视图负责浏览、安装和管理。设置的应用列表只显示安装完成的条目。内置应用须完成首次连接及工具目录握手。免登录应用只在实际连接就绪时显示「已连接」，不显示令牌或撤销授权控件。Service 仅在握手后保存与安装实例和服务端点绑定的回执；停用仍保留回执，重新安装不会继承。关闭设置后，主视图重新核对同一配置的目录，保留搜索和未提交的表单。操作见[桌面手册](../../../docs/handbook/clients/desktop/README.md#插件)。
 
 插件注册已撤下而文件或数据仍待清理时，[原详情](../src/native-plugins-settings.tsx)保留标题、阅读位置和操作区错误。设置列表移除已撤下的插件行。返回目录时，目录重新核对安装状态和条目操作。[卸载交互回归](../test/isolated/native-plugins-settings-dom.test.tsx)
 
@@ -145,6 +145,10 @@ Windows 开发制品用一个实际阻止删除的文件句柄复验了该流程
 [Pixso 国内站](https://pixso.cn/developer/zh/mcp/remote-mcp.html)和[墨刀](https://modao.cc/feature/ai-mcp.html)使用各自官方远程浏览器授权。Pixso 按席位和文件授权；墨刀按个人或企业空间授权。连接不自动写入设计稿或云端原型。本地生成草稿与导入墨刀云端是不同操作。 [MasterGo Magic MCP](https://mastergo.com/help/ai-features/magic-mcp.html) 的厂商指引采用本机 Node 与个人令牌；[Vibe MCP](https://mastergo.com/help/ai-features/vibe-mcp.html) 需要打开 MasterGo 桌面客户端及文件，两个都不是当前应用目录内置的浏览器授权连接。蓝湖先不加入内置目录：未核实与蓝湖厂商绑定的通用远程授权方式，不采用要求转交浏览器会话凭据的非官方桥。
 
 [知乎 · 内容调研](https://developer.zhihu.com/docs?key=unified_mcp)使用数据开放平台个人 Access Secret 和固定远程 MCP 地址。公开握手及工具列表已核对，不提供文章发布；真实账号的搜索及原文链接仍需验证。调用受知乎账号额度与计费规则限制。
+
+[标准 MCP 应用](../../../packages/plugins/src/catalogue/standard-mcp.ts)复用应用目录、详情、连接回执和试用入口。自动认证应用在首次连接时不预告浏览器授权，收到服务登录要求后才展示授权进度。公开目录预览不能写入安装回执。
+
+Obsidian 首次连接和更换令牌共用可选的本机服务地址字段，留空时由 Service 选择默认端口。
 
 Memos、思源笔记、Joplin 和 Zotero 使用[内置应用授权表单](../src/native-app-token-installation.tsx)和插件账号生命周期。Memos 实例与令牌一起提交，Zotero 在用户点击详情页「连接」时保存本机访问授权，打开详情不会授权。市场卡片不渲染操作提示、错误或占位行，注册失败与核对操作保留在应用详情。
 
@@ -183,7 +187,7 @@ Main 的 [settings 私有请求](../src/plugin-bridge.ts)通过 `settings.plugin
 
 内置应用按当前配置管理账号。卡片或详情确认安装飞书、Linear、Notion，或用户点击「连接」时，详情可消费一次绑定该版本的授权意图。没有打开项目或会话也可发起登录。Main 核对当前 Store、已安装版本及启用状态，消费一次账号状态读取回执，再由[配对服务](../../service/src/plugin-authorization-handler.ts)通过[系统启动器](../../service/src/mcp-oauth-browser.ts)打开默认外部浏览器。授权 URL 不经过 Kite 网页面板。GitHub 的个人访问令牌也由同一全局账号入口管理，保存后不回显。
 
-Main 的[配对客户端](../../service/src/paired.ts)只导入[账号接口定义](../../service/src/plugin-authorization.ts)。授权处理器和配置解析留在 Service，避免 `jsonc-parser` 的 UMD 相对引用进入 `main.cjs`。[Node 加载回归](../test/isolated/native-mcp-input-node.test.ts)将配对客户端和插件目录一起打包运行，[桌面构建回归](../test/isolated/native-global-dialog-build.test.ts)检查开发和普通构建的主进程产物。
+Main 的[配对客户端](../../service/src/paired.ts)使用[账号接口定义](../../service/src/plugin-authorization.ts)和[证书探测](../../service/src/mcp-certificate-trust.ts)。远端探测从配对客户端的用户配置视图取代理模式，回环探测无需读取配置。授权处理器和配置解析留在 Service，避免 `jsonc-parser` 的 UMD 相对引用进入 `main.cjs`。[Node 加载回归](../test/isolated/native-mcp-input-node.test.ts)将配对客户端和插件目录一起打包运行，[桌面构建回归](../test/isolated/native-global-dialog-build.test.ts)检查开发和普通构建的主进程产物。[桌面构建入口](../scripts/build-native-bundle.ts)对 Main、preload、worker 和辅助进程统一从依赖方解析 `jsonc-parser` 的 ESM 入口，静态打包其内部模块。构建时检查入口与拆分产物，残留 UMD 或内部相对 require 会导致构建失败。Node 回归还会主动引入配置文件读取模块，在独立目录运行产物并解析含注释的 JSONC。
 
 [配对 Service 的连接管理](../../service/src/profile-app-connections.ts)在启动、授权成功和保存令牌后，为安装并启用的内置应用建立连接。Main 和 Renderer 不发起会话连接命令。会话切换和页面关闭不影响后台传输。[账号预览](../electron/global-plugin-tools.ts)按需读取工具摘要，短期复用前检查安装与凭据标识，不能执行 MCP 工具。
 

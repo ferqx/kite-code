@@ -9,14 +9,13 @@ import {
 } from '@kite-ai/agent/mcp-entry';
 import {
   type KnowledgeApp,
-  knowledgeEndpoints,
   memosCredential,
-  obsidianMcpEndpoint,
-  tencentDocsMcpEndpoint,
-  yuqueApiEndpoint,
+  obsidianCredential,
   zoteroLocalGrant,
 } from '@kite-ai/plugins/releases';
 import { z } from 'zod';
+import { validAppAdapter } from './mcp-app-adapters';
+import { serviceCertificate } from './mcp-service-certificate';
 
 const opaqueId = z
   .string()
@@ -134,27 +133,7 @@ function wireHeaders(
 
 function validEndpoint(target: RegistryMcpCredentialTarget) {
   if (!isMcpRegistryCredential(target.header)) return false;
-  if (
-    target.knowledgeApp &&
-    (target.header !== 'authorization' ||
-      target.endpoint !== knowledgeEndpoints[target.knowledgeApp])
-  )
-    return false;
-  if (
-    target.tencentDocsAuthorization &&
-    (target.header !== 'authorization' || target.endpoint !== tencentDocsMcpEndpoint)
-  )
-    return false;
-  if (
-    target.obsidianLocal &&
-    (target.header !== 'authorization' || target.endpoint !== obsidianMcpEndpoint)
-  )
-    return false;
-  if (
-    target.yuqueReadOnlyAdapter &&
-    (target.header !== 'authorization' || target.endpoint !== yuqueApiEndpoint)
-  )
-    return false;
+  if (!validAppAdapter(target.endpoint, target)) return false;
   try {
     const url = new URL(target.endpoint);
     return (
@@ -272,6 +251,14 @@ export function createRegistryMcpCredentials(profileId: string, vault: RegistryM
           (target.knowledgeApp === 'zotero' && saved.secret !== zoteroLocalGrant))
       )
         throw new AgentError('mcp_registry_credential_scope_changed');
+      if (saved && target.obsidianLocal && !obsidianCredential(saved.secret ?? ''))
+        throw new AgentError('mcp_registry_credential_scope_changed');
+      if (saved && (target.obsidianLocal || target.knowledgeApp === 'memos')) {
+        const parsed = (target.obsidianLocal ? obsidianCredential : memosCredential)(
+          saved.secret ?? '',
+        );
+        if (parsed?.certificate) serviceCertificate(parsed.certificate, new URL(parsed.endpoint));
+      }
       if (saved && !matchesCredential(target.header, saved))
         throw new AgentError('mcp_registry_credential_scope_changed');
       // Capture the validated values before awaiting session confirmation or Vault IO.

@@ -225,6 +225,8 @@ export const fields: Record<NativeRequest['method'], readonly string[]> = {
   'settings.mcp.descriptor.close': ['readId'],
   'interactions.next': ['viewGeneration', 'afterId'],
   'interactions.close': ['viewGeneration'],
+  'settings.general.mcpTls.read': ['expectedStoreId'],
+  'settings.general.mcpTls.save': ['expectedStoreId', 'enabled'],
   'settings.general.shell.read': [],
   'settings.general.fileApplications.read': [],
   'settings.general.shell.save': ['preference'],

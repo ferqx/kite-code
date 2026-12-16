@@ -4,6 +4,7 @@ import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { terminalBundledNotices } from '../../../scripts/release/terminal-dependencies';
+import { buildNativeBundle } from './build-native-bundle';
 
 /** Fixed JS bundle and private native assets, with the existing desktop no-node_modules layout. */
 export async function buildImageDisplay(outdir: string) {
@@ -67,7 +68,7 @@ export async function buildImageDisplay(outdir: string) {
   const versions = JSON.parse(await readFile(dependency(versionsPath), 'utf8'));
   const nativeLoader = dependency(join(dirname(sharp), 'sharp.cjs'));
   const utility = dependency(join(dirname(sharp), 'utility.cjs'));
-  const result = await Bun.build({
+  const result = await buildNativeBundle({
     entrypoints: [join(root, 'electron/image-display-child.ts')],
     target: 'node',
     format: 'cjs',

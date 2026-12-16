@@ -355,8 +355,12 @@ export default {
     'Open your vault in Obsidian and go to Settings → Community plugins. Turn on community plugins if prompted.',
   'obsidianInstallPlugin':
     'Select Browse, search for Local REST API, then select Install and Enable.',
-  'obsidianCopyKey':
-    'Copy the API key from Local REST API settings and paste it below. Follow the guide to trust the local HTTPS certificate before connecting.',
+  'obsidianCopyKey': 'Copy the API key from Local REST API settings. Automatic mode prefers HTTPS.',
+  'obsidianAddress': 'Server address (optional)',
+  'obsidianAuto': 'Automatic if blank, e.g. https://127.0.0.1:27124/',
+  'obsidianInvalid':
+    'Enter a loopback HTTP or HTTPS address with port 1024–65535 and either no path or /mcp/.',
+  'obsidianFailed': 'Check the key, port and vault. Keep Obsidian open and retry.',
   'obsidianSetupGuide': 'Plugin installation and certificate guide',
   'memosSetup':
     'Enter the public HTTPS URL of Memos 0.27+ ending in /mcp. Create a personal access token in settings.',

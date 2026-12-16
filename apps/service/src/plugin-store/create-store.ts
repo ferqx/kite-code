@@ -7,12 +7,8 @@ import {
   type ManagedPluginMcpApprovalProof,
   managedPluginMcpServerId,
 } from '@kite-ai/agent/mcp-entry';
-import { knowledgeBinding, obsidianMcpEndpoint } from '@kite-ai/plugins/releases';
-import {
-  appVersionForRevision,
-  usesTencentDocsAuthorization,
-  usesYuqueReadOnlyAdapter,
-} from '../agent-marketplace-apps';
+import { appBinding } from '@kite-ai/plugins/releases';
+import { appVersionForRevision } from '../agent-marketplace-apps';
 import { resolveRegistryPackageArguments } from '../agent-plugin-registry';
 import { pluginStdioEntry } from '../agent-plugin-stdio';
 import {
@@ -750,15 +746,7 @@ export function createStore(
       return {
         endpoint: component.endpoint,
         header: component.registryCredential,
-        ...(usesTencentDocsAuthorization(entry.marketplaceEntryId, component.endpoint) && {
-          tencentDocsAuthorization: true as const,
-        }),
-        ...knowledgeBinding(entry.marketplaceEntryId, component.endpoint),
-        ...(entry.marketplaceEntryId === 'kite-apps:obsidian' &&
-          component.endpoint === obsidianMcpEndpoint && { obsidianLocal: true as const }),
-        ...(usesYuqueReadOnlyAdapter(entry.marketplaceEntryId, component.endpoint) && {
-          yuqueReadOnlyAdapter: true as const,
-        }),
+        ...appBinding(entry.marketplaceEntryId, component.endpoint),
         installInstance: entry.credentialInstance,
         sourceRevision: binding,
         revision: entry.revision,
@@ -797,15 +785,7 @@ export function createStore(
       return {
         endpoint: component.endpoint,
         header: component.registryCredential,
-        ...(usesTencentDocsAuthorization(entry.marketplaceEntryId, component.endpoint) && {
-          tencentDocsAuthorization: true as const,
-        }),
-        ...knowledgeBinding(entry.marketplaceEntryId, component.endpoint),
-        ...(entry.marketplaceEntryId === 'kite-apps:obsidian' &&
-          component.endpoint === obsidianMcpEndpoint && { obsidianLocal: true as const }),
-        ...(usesYuqueReadOnlyAdapter(entry.marketplaceEntryId, component.endpoint) && {
-          yuqueReadOnlyAdapter: true as const,
-        }),
+        ...appBinding(entry.marketplaceEntryId, component.endpoint),
         installInstance: record.entry.credentialInstance,
         revision,
       };

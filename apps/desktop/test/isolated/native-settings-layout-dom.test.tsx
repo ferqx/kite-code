@@ -111,6 +111,9 @@ test('settings routes share a retained list and a separate editor host in one wo
       '提供商与模型',
       '模型角色',
       '网页搜索',
+      '电脑操控',
+      '浏览器',
+      '网络',
     ]);
     for (const category of categories) {
       expect(category.getAttribute('data-variant')).toBe('plain');
@@ -118,6 +121,11 @@ test('settings routes share a retained list and a separate editor host in one wo
       expect(category.className).not.toContain('hover:');
     }
 
+    expect(button('网络').closest('section')?.getAttribute('aria-label')).toBe('数据与隐私');
+    expect(button('外观').closest('section')?.getAttribute('aria-label')).toBe('应用');
+    await press(button('网络'));
+    expect(target.querySelector('[data-current-page]')?.textContent).toBe('network');
+    expect(button('网络').getAttribute('aria-pressed')).toBe('true');
     await press(button('模型角色'));
     const list = target.querySelector('.settings-content');
     const editor = target.querySelector('.settings-editor-panel');

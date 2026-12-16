@@ -355,8 +355,12 @@ export default {
     'Obsidian에서 보관함을 열고 설정 → 커뮤니티 플러그인으로 이동하세요. 안내가 나타나면 커뮤니티 플러그인을 켜세요.',
   'obsidianInstallPlugin':
     '찾아보기에서 Local REST API를 검색한 다음 설치와 활성화를 차례로 선택하세요.',
-  'obsidianCopyKey':
-    'Local REST API 설정에서 API 키를 복사해 아래에 붙여넣으세요. 연결 전에 안내에 따라 로컬 HTTPS 인증서를 신뢰하도록 설정하세요.',
+  'obsidianCopyKey': 'Local REST API 설정에서 API 키를 복사하세요. 자동 연결은 HTTPS를 우선합니다.',
+  'obsidianAddress': '서버 주소(선택)',
+  'obsidianAuto': '비워 두면 자동 연결. 예 https://127.0.0.1:27124/',
+  'obsidianInvalid':
+    '로컬 HTTP 또는 HTTPS 주소와 포트(1024–65535)를 입력하세요. 경로는 비우거나 /mcp/를 사용하세요.',
+  'obsidianFailed': '키, 포트와 보관함을 확인하고 Obsidian을 연 상태에서 다시 시도하세요.',
   'obsidianSetupGuide': '플러그인 설치 및 인증서 안내',
   'memosSetup': 'Memos 0.27 이상의 공개 HTTPS 주소(/mcp)를 입력하고 설정에서 개인 토큰을 만드세요.',
   'siyuanSetup': 'SiYuan 설정에서 API Token을 복사하고 포트 6806으로 실행하세요.',

@@ -22,6 +22,7 @@ import {
 } from '@kite-ai/agent/mcp';
 import type { WorkspaceRecord } from '@kite-ai/agent/storage';
 import type { PluginConnectionCheck } from '../agent-plugin-store';
+import { sourceAuthPolicy } from '../mcp-connection-manager';
 import type { McpOAuthTarget } from '../mcp-oauth-actions';
 import { openMcpOAuthBrowser } from '../mcp-oauth-browser';
 import { createMcpOAuthSession, McpOAuthSessionError } from '../mcp-oauth-session';
@@ -439,14 +440,10 @@ export function createSourceContext(options: McpSourceConfigurationOptions) {
       scopes?: readonly string[];
     }
   >();
-  const oauthPolicy = (entry: ReturnType<typeof readMcpSources>['entries'][number]) =>
-    entry.transport?.type === 'http' &&
-    object(entry.transport.auth).type !== 'environment' &&
-    (object(entry.transport.auth).type === 'oauth' || !Object.hasOwn(object(entry.raw), 'auth'))
-      ? object(entry.transport.auth).type === 'oauth'
-        ? ('oauth' as const)
-        : ('auto' as const)
-      : null;
+  const oauthPolicy = (entry: ReturnType<typeof readMcpSources>['entries'][number]) => {
+    const policy = sourceAuthPolicy(entry);
+    return policy === 'auto' || policy === 'oauth' ? policy : null;
+  };
   function oauthTarget(
     source: ReturnType<typeof workspaceScope>,
     entry: ReturnType<typeof readMcpSources>['entries'][number],

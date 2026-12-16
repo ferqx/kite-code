@@ -1,7 +1,9 @@
+import type { McpAuthMode } from '@kite-ai/plugins/releases';
 import { Button, Input } from '@kite-ai/ui/desktop';
 import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { type RefObject, useRef } from 'react';
 import type { NativeUserMcpOperation } from './mcp-bridge';
+import { McpEndpointField } from './native-mcp-certificate';
 import { NativeSettingsSelect } from './native-settings-select';
 
 type Row = { id: number; key: string; value: string };
@@ -11,6 +13,8 @@ export type McpAddDraft = {
   url: string;
   command: string;
   cwd: string;
+  mode?: McpAuthMode;
+  certificate?: string;
   bearerTokenEnv: string;
   args: Row[];
   env: Row[];
@@ -24,6 +28,7 @@ export const emptyMcpDraft = (): McpAddDraft => ({
   url: '',
   command: '',
   cwd: '',
+  mode: 'auto',
   bearerTokenEnv: '',
   args: [],
   env: [],
@@ -104,9 +109,17 @@ export function mcpDraftEntry(
       ...(draft.cwd.trim() ? { cwd: draft.cwd.trim() } : {}),
     };
   }
+  const mode = draft.mode ?? 'auto';
   const headers = pairs(draft.headers, 'headers'),
     headersFromEnv = pairs(draft.headersFromEnv, 'headersFromEnv');
-  const bearerTokenEnv = draft.bearerTokenEnv.trim();
+  const bearerTokenEnv = mode === 'auto' || mode === 'bearer' ? draft.bearerTokenEnv.trim() : '';
+  if (mode === 'bearer' && !bearerTokenEnv) fail('mcp_environment_invalid');
+  if (
+    (mode === 'apiKey' || mode === 'custom') &&
+    !Object.keys(headersFromEnv).length &&
+    (mode === 'apiKey' || !Object.keys(headers).length)
+  )
+    fail('mcp_headers_invalid');
   if (bearerTokenEnv && (!variable.test(bearerTokenEnv) || reservedKey.test(bearerTokenEnv)))
     fail('mcp_environment_invalid');
   const names = [
@@ -118,6 +131,8 @@ export function mcpDraftEntry(
   return {
     type: 'http',
     url: draft.url.trim(),
+    ...(mode === 'none' || mode === 'oauth' ? { auth: { type: mode } } : {}),
+    ...(draft.certificate ? { certificate: draft.certificate } : {}),
     ...(bearerTokenEnv ? { bearerTokenEnv } : {}),
     ...(Object.keys(headers).length ? { headers } : {}),
     ...(Object.keys(headersFromEnv).length ? { headersFromEnv } : {}),
@@ -237,7 +252,12 @@ export function NativeMcpAddFields({
   const settingsCopy = useTranslation('settings');
 
   const update = <K extends keyof McpAddDraft>(key: K, value: McpAddDraft[K]) =>
-    onChange({ ...draft, [key]: value });
+    onChange({
+      ...draft,
+      ...((key === 'url' || key === 'transport') && { certificate: undefined }),
+      [key]: value,
+    });
+  const mode = draft.mode ?? 'auto';
   return (
     <>
       <section className="provider-form-section">
@@ -270,25 +290,26 @@ export function NativeMcpAddFields({
               ]}
             />
           </label>
-          <label className="provider-field" htmlFor={`${fieldId}-address`}>
-            {draft.transport === 'http' ? 'URL' : settingsCopy('launchCommand')}
-            <Input
-              id={`${fieldId}-address`}
-              ref={addressField}
-              aria-label={settingsCopy('urlOrCommand')}
-              disabled={disabled}
-              value={draft.transport === 'http' ? draft.url : draft.command}
-              aria-invalid={fieldError === 'address'}
-              onChange={(event) =>
-                update(draft.transport === 'http' ? 'url' : 'command', event.target.value)
-              }
-              placeholder={
-                draft.transport === 'http'
-                  ? 'https://mcp.example.com/mcp'
-                  : settingsCopy('npxOrFullExecutablePath')
-              }
-            />
-          </label>
+          <McpEndpointField
+            fieldClass="provider-field"
+            label={draft.transport === 'http' ? 'URL' : settingsCopy('launchCommand')}
+            endpoint={draft.transport === 'http' ? draft.url : undefined}
+            onCertificate={(value) => update('certificate', value)}
+            id={`${fieldId}-address`}
+            ref={addressField}
+            aria-label={settingsCopy('urlOrCommand')}
+            disabled={disabled}
+            value={draft.transport === 'http' ? draft.url : draft.command}
+            aria-invalid={fieldError === 'address'}
+            onChange={(event) =>
+              update(draft.transport === 'http' ? 'url' : 'command', event.target.value)
+            }
+            placeholder={
+              draft.transport === 'http'
+                ? 'https://mcp.example.com/mcp'
+                : settingsCopy('npxOrFullExecutablePath')
+            }
+          />
         </div>
         {draft.transport === 'stdio' && (
           <p className="provider-field-help">{settingsCopy('separateArgumentsForNpxAddY')}</p>
@@ -335,20 +356,48 @@ export function NativeMcpAddFields({
         </>
       ) : (
         <>
-          <section className="provider-form-section">
-            <label className="provider-field" htmlFor={`${fieldId}-bearer`}>
-              {settingsCopy('bearerTokenVariable')}
-              <Input
-                id={`${fieldId}-bearer`}
-                aria-label={settingsCopy('bearerTokenVariable')}
-                placeholder={settingsCopy('mcpbearertokenOptional')}
-                disabled={disabled}
-                value={draft.bearerTokenEnv}
-                onChange={(event) => update('bearerTokenEnv', event.target.value)}
-              />
-            </label>
-            <p className="provider-field-help">{settingsCopy('enterTokenVariableNameReadOn')}</p>
-          </section>
+          <label className="provider-field" htmlFor={`${fieldId}-auth`}>
+            {settingsCopy('mcpAuthMode')}
+            <NativeSettingsSelect
+              id={`${fieldId}-auth`}
+              aria-label={settingsCopy('mcpAuthMode')}
+              disabled={disabled}
+              value={mode}
+              onValueChange={(value) =>
+                onChange({
+                  ...draft,
+                  mode: value as McpAuthMode,
+                  bearerTokenEnv: '',
+                  headersFromEnv:
+                    value === 'apiKey' ? [{ id: 0, key: 'X-API-Key', value: '' }] : [],
+                })
+              }
+              options={[
+                { value: 'auto', label: settingsCopy('mcpAutomatic') },
+                { value: 'none', label: settingsCopy('mcpNoAuth') },
+                { value: 'oauth', label: 'OAuth' },
+                { value: 'bearer', label: 'Bearer' },
+                { value: 'apiKey', label: 'API Key' },
+                { value: 'custom', label: settingsCopy('mcpCustomHeaders') },
+              ]}
+            />
+          </label>
+          {(mode === 'auto' || mode === 'bearer') && (
+            <section className="provider-form-section">
+              <label className="provider-field" htmlFor={`${fieldId}-bearer`}>
+                {settingsCopy('bearerTokenVariable')}
+                <Input
+                  id={`${fieldId}-bearer`}
+                  aria-label={settingsCopy('bearerTokenVariable')}
+                  placeholder={settingsCopy('mcpbearertokenOptional')}
+                  disabled={disabled}
+                  value={draft.bearerTokenEnv}
+                  onChange={(event) => update('bearerTokenEnv', event.target.value)}
+                />
+              </label>
+              <p className="provider-field-help">{settingsCopy('enterTokenVariableNameReadOn')}</p>
+            </section>
+          )}
           <FormRows
             kind="headers"
             rows={draft.headers}
@@ -357,13 +406,15 @@ export function NativeMcpAddFields({
             addLabel={settingsCopy('addHeader')}
             help={settingsCopy('useVariablesBelowForSensitiveHeaders')}
           />
-          <FormRows
-            kind="headerFromEnvironment"
-            rows={draft.headersFromEnv}
-            onChange={(rows) => update('headersFromEnv', rows)}
-            disabled={disabled}
-            addLabel={settingsCopy('mcpAddFormAddVariable')}
-          />
+          {mode !== 'none' && mode !== 'oauth' && (
+            <FormRows
+              kind="headerFromEnvironment"
+              rows={draft.headersFromEnv}
+              onChange={(rows) => update('headersFromEnv', rows)}
+              disabled={disabled}
+              addLabel={settingsCopy('mcpAddFormAddVariable')}
+            />
+          )}
         </>
       )}
     </>

@@ -270,10 +270,12 @@ export function PluginContents({
                 <div>
                   <dt>{settingsCopy('authorization')}</dt>
                   <dd>
-                    {app.personalToken
-                      ? (catalogueText(app.credentialGuide?.label) ??
-                        settingsCopy('personalAccessToken'))
-                      : settingsCopy('browserAuthorization')}
+                    {app.automatic
+                      ? settingsCopy('automatic')
+                      : app.personalToken
+                        ? (catalogueText(app.credentialGuide?.label) ??
+                          settingsCopy('personalAccessToken'))
+                        : settingsCopy('browserAuthorization')}
                   </dd>
                 </div>
               </>

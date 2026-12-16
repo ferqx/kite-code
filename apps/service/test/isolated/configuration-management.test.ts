@@ -584,9 +584,10 @@ test('Native configuration SDK keeps original CAS and cold receipts, with one co
     const file = f.userConfiguration.path;
     writeFileSync(
       file,
-      '// untouched comment\n{"unknown":{"secret":"PRIVATE_UNKNOWN"},"modelId":null,"models":[{"id":"local","provider":"compatible","model":"fixture","baseURL":"http://127.0.0.1/v1","options":{"reasoningEffort":"low","unknownSecret":"PRIVATE_OPTION"}}]}\n',
+      '// untouched comment\n{"network":{"proxy":"direct"},"unknown":{"secret":"PRIVATE_UNKNOWN"},"modelId":null,"models":[{"id":"local","provider":"compatible","model":"fixture","baseURL":"http://127.0.0.1/v1","options":{"reasoningEffort":"low","unknownSecret":"PRIVATE_OPTION"}}]}\n',
     );
     const user = await client.getConfiguration('user', { storeId: f.storeId });
+    expect(user.raw).toMatchObject({ network: { proxy: 'direct' } });
     expect(JSON.stringify(user)).not.toContain('PRIVATE_UNKNOWN');
     expect(JSON.stringify(user)).not.toContain('_declaredDefaultModelIds');
     expect(user.storeId).toBe(f.storeId);

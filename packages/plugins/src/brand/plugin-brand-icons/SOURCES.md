@@ -113,3 +113,4 @@ Original bytes from product sites, the official MCP registry/marketplace, or pub
 - [`zotero.ico`](https://www.zotero.org/favicon.ico)
 - [`memos.png`](https://usememos.com/brand/favicon-192.png)
 - [`siyuan.png`](https://b3log.org/images/brand/siyuan-128.png)
+- [Microsoft Learn](https://learn.microsoft.com/favicon.ico) — `microsoft-learn.ico`

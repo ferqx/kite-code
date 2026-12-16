@@ -563,7 +563,8 @@ function userOnlyFields(raw: unknown) {
     return Array.isArray(raw.envPassthrough) && raw.envPassthrough.length > 0;
   return (
     raw.type === 'http' &&
-    (typeof raw.bearerTokenEnv === 'string' ||
+    (raw.certificate !== undefined ||
+      typeof raw.bearerTokenEnv === 'string' ||
       (record(raw.headersFromEnv) && Object.keys(raw.headersFromEnv).length > 0) ||
       (record(raw.headers) && Object.keys(raw.headers).length > 0))
   );
@@ -601,6 +602,7 @@ function normalize(raw: Json, variables: Readonly<Record<string, string>>) {
     const declaration = {
       type,
       url: url.href,
+      ...(raw.certificate !== undefined ? { certificate: raw.certificate } : {}),
       ...(raw.headers !== undefined ? { headers: raw.headers } : {}),
       ...(raw.headersFromEnv !== undefined ? { headersFromEnv: raw.headersFromEnv } : {}),
       ...(raw.bearerTokenEnv !== undefined ? { bearerTokenEnv: raw.bearerTokenEnv } : {}),

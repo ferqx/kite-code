@@ -1,11 +1,9 @@
 import { isDeepStrictEqual } from 'node:util';
 import { pluginApp } from '@kite-ai/plugins';
 import {
-  knowledgeBinding,
+  appConnectionConfig,
   type MarketplaceAppRelease,
   pluginApps,
-  tencentDocsMcpEndpoint,
-  yuqueApiEndpoint,
 } from '@kite-ai/plugins/releases';
 import {
   type RegistryPluginContext,
@@ -84,22 +82,20 @@ export function isMarketplaceAppEntry(entryId?: string) {
 
 export function publicAppEndpoint(entryId: string) {
   const endpoint = catalogue.get(entryId)?.latest.endpoint;
-  if (entryId === 'kite-apps:obsidian' || knowledgeBinding(entryId, endpoint ?? '').knowledgeApp)
-    return;
-  // Yuque is an authenticated REST adapter. Its previews are bundled, not fetched over MCP.
-  return pluginApp(entryId)?.retired || (endpoint && usesYuqueReadOnlyAdapter(entryId, endpoint))
-    ? undefined
-    : endpoint;
+  const config = appConnectionConfig(entryId, endpoint);
+  if (!config || pluginApp(entryId)?.retired) return;
+  // Only externally hosted MCP services have a public catalogue endpoint.
+  return config.adapter === 'standard' || config.adapter === 'tencentDocs' ? endpoint : undefined;
 }
 
 /** The official bundled Tencent Docs URL is the sole raw Authorization exception. */
 export function usesTencentDocsAuthorization(entryId: string | undefined, endpoint: string) {
-  return entryId === 'kite-apps:tencent-docs' && endpoint === tencentDocsMcpEndpoint;
+  return appConnectionConfig(entryId, endpoint)?.adapter === 'tencentDocs';
 }
 
 /** Only the bundled Yuque install may route its credential through the read-only adapter. */
 export function usesYuqueReadOnlyAdapter(entryId: string | undefined, endpoint: string) {
-  return entryId === 'kite-apps:yuque' && endpoint === yuqueApiEndpoint;
+  return appConnectionConfig(entryId, endpoint)?.adapter === 'yuque';
 }
 
 export function resolveMarketplaceApp(entryId: string, version?: string) {

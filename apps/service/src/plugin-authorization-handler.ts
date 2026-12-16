@@ -112,6 +112,13 @@ export function createPluginAuthorization(...settings: Parameters<typeof createP
         return {
           kind: 'status',
           ...status,
+          ...(!account.bearer &&
+            account.automatic &&
+            !status.credentialPresent &&
+            connections.ready(input.expectedStoreId, input.pluginId, input.serverId) && {
+              anonymousReady: true as const,
+              requiresLogin: false,
+            }),
           ...(latest && latest.phase !== 'completed' && { submission: latest }),
         };
       }
@@ -181,6 +188,34 @@ export function createPluginAuthorization(...settings: Parameters<typeof createP
       };
       attempts.set(key, task);
       task.done = run(task, async () => {
+        // Only an explicit connect may turn a live challenge into browser login.
+        // A failed transport or malformed catalogue must never launch OAuth.
+        if (account.automatic && input.operation === 'login') {
+          const signal = task.controller.signal;
+          const status = await account.read(signal);
+          if (status.observation !== input.observation)
+            throw new McpOAuthSessionError('mcp_oauth_scope_changed');
+          if (!status.credentialPresent && !account.challenged()) {
+            await verify();
+            signal.throwIfAborted();
+            const cancel = () => void connections.invalidate(input.serverId).catch(() => {});
+            signal.addEventListener('abort', cancel, { once: true });
+            try {
+              await connections.changed(input.serverId);
+              signal.throwIfAborted();
+              if (connections.ready(input.expectedStoreId, input.pluginId, input.serverId))
+                return 'completed';
+            } catch {
+              signal.throwIfAborted();
+              if (!account.challenged())
+                throw new McpOAuthSessionError('mcp_plugin_catalogue_unavailable');
+            } finally {
+              signal.removeEventListener('abort', cancel);
+            }
+            if (!account.challenged())
+              throw new McpOAuthSessionError('mcp_plugin_catalogue_unavailable');
+          }
+        }
         const outcome = await account.authorize(input, task.controller.signal, (stage) => {
           if (!task.controller.signal.aborted)
             task.result = {
@@ -189,7 +224,10 @@ export function createPluginAuthorization(...settings: Parameters<typeof createP
               ...(stage === 'callback' && { callbackReceived: true }),
             };
         });
-        if (input.operation === 'login') void connections.changed(input.serverId).catch(() => {});
+        if (input.operation === 'login' && account.automatic)
+          await connections.changed(input.serverId);
+        else if (input.operation === 'login')
+          void connections.changed(input.serverId).catch(() => {});
         else await connections.invalidate(input.serverId);
         return outcome;
       });

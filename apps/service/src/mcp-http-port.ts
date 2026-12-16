@@ -2,7 +2,7 @@ import { lookup } from 'node:dns/promises';
 import { type ClientRequest, Agent as HttpAgent, request as httpRequest } from 'node:http';
 import { Agent as HttpsAgent, request as httpsRequest } from 'node:https';
 import { isIP, type Socket } from 'node:net';
-import * as tls from 'node:tls';
+import { checkServerIdentity } from 'node:tls';
 import {
   createMcpAdapter,
   McpAdapterError,
@@ -21,41 +21,32 @@ import {
   userMcpMessageAllowed,
   validMcpTransportOwner,
 } from '@kite-ai/agent/mcp';
-import {
-  isMcpRegistryCredential,
-  isMcpRegistryCredentialHeader,
-  type McpRegistryCredential,
-} from '@kite-ai/agent/mcp-entry';
+import { isMcpRegistryCredential } from '@kite-ai/agent/mcp-entry';
 import { openProxyTunnel } from '@kite-ai/agent/web-fetch';
-import {
-  type KnowledgeApp,
-  knowledgeEndpoints,
-  memosCredential,
-  obsidianMcpEndpoint,
-  tencentDocsMcpEndpoint,
-  yuqueApiEndpoint,
-  zoteroLocalGrant,
-} from '@kite-ai/plugins/releases';
 import {
   extractWWWAuthenticateParams,
   type FetchLike,
   StreamableHTTPClientTransport,
 } from '@modelcontextprotocol/client';
+import {
+  type AppCredential,
+  McpHttpPortError,
+  openAppAdapter,
+  validAppAdapter,
+} from './mcp-app-adapters';
+import {
+  type McpTrustTarget,
+  readMcpTrust,
+  skipMcpCertificateVerification,
+} from './mcp-certificate-trust';
 import { McpOAuthGrantRejected } from './mcp-oauth-session';
 import { allowedMcpDestinationAddress } from './mcp-public-address';
+import { serviceCertificate } from './mcp-service-certificate';
 import { mcpTestCertificate } from './mcp-test-certificate';
 import { type NetworkPolicy, proxyForNetworkPolicy } from './network-policy';
-import { siyuanRequest } from './siyuan-mcp';
-import { handleYuqueMcpRequest } from './yuque-readonly';
 
-export class McpHttpPortError extends Error {
-  readonly code: string;
-  constructor(code: string) {
-    super(code);
-    this.code = code;
-    this.name = 'McpHttpPortError';
-  }
-}
+export { McpHttpPortError };
+
 // A catalogue read is scoped to the paired desktop installation. It cannot be
 // supplied to a Session or user-settings port, and never owns an execution.
 type AppCatalogueBinding = {
@@ -95,9 +86,12 @@ const catalogueMethods = new Set([
   'tools/list',
 ]);
 export interface McpHttpPortOptions<B extends Binding = McpSessionTransportBinding> {
+  trustProfile?: string;
   servers: readonly {
     id: string;
     url: string;
+    userTrust?: boolean;
+    certificate?: string;
     headers?: Readonly<Record<string, string>>;
     /** Explicit source environment names, resolved only after this original connection is admitted. */
     resolveHeaders?: (
@@ -133,15 +127,7 @@ export interface McpHttpPortOptions<B extends Binding = McpSessionTransportBindi
     /** User settings and paired app catalogue readers only. No Session credential binding. */
     managementCredential?: (binding: B, options: { signal: AbortSignal }) => Promise<string | null>;
     /** Registry material is pinned to the original Job or to the verified app installation. */
-    registryCredential?: {
-      header: McpRegistryCredential;
-      tencentDocsAuthorization?: true;
-      knowledgeApp?: KnowledgeApp;
-      obsidianLocal?: true;
-      yuqueReadOnlyAdapter?: true;
-      withHeaders<T>(request: (headers: Record<string, string>) => Promise<T>): Promise<T>;
-      onUnauthorized?(): void;
-    };
+    registryCredential?: AppCredential;
   }[];
   /** Actual host checks the original durable Job/Store identity; never remote self-report. */
   admit(binding: B, options: { signal: AbortSignal }): Promise<void>;
@@ -205,7 +191,7 @@ export function openAppCatalogueTransport(
 // account previews it serves the SDK adapter's approved tool calls.
 export function openProfileAppTransport(
   options: Omit<McpHttpPortOptions<ProfileAppBinding>, 'servers'> & {
-    server: Pick<
+    server: { anonymous?: true } & Pick<
       McpHttpPortOptions<ProfileAppBinding>['servers'][number],
       'id' | 'url' | 'managementCredential' | 'registryCredential' | 'onUnauthorized'
     >;
@@ -214,7 +200,11 @@ export function openProfileAppTransport(
   signal: AbortSignal,
 ) {
   const { server, ...rest } = options;
-  if (!server.managementCredential && server.registryCredential?.header !== 'authorization')
+  if (
+    server.anonymous
+      ? server.managementCredential || server.registryCredential
+      : !server.managementCredential && server.registryCredential?.header !== 'authorization'
+  )
     throw new McpHttpPortError('mcp_http_credential_unavailable');
   const configuration = { type: 'http' as const, url: server.url };
   const configDigest = createMcpAdapter({ id: server.id, transport: configuration }).getCatalogue()
@@ -304,18 +294,7 @@ function createHostMcpHttpTransportPort<B extends Binding>(
         (owner === 'user' ||
           url.protocol !== 'https:' ||
           !isMcpRegistryCredential(server.registryCredential.header) ||
-          (server.registryCredential.tencentDocsAuthorization &&
-            (server.registryCredential.header !== 'authorization' ||
-              server.url !== tencentDocsMcpEndpoint)) ||
-          (server.registryCredential.knowledgeApp &&
-            (server.registryCredential.header !== 'authorization' ||
-              server.url !== knowledgeEndpoints[server.registryCredential.knowledgeApp])) ||
-          (server.registryCredential.obsidianLocal &&
-            (server.registryCredential.header !== 'authorization' ||
-              server.url !== obsidianMcpEndpoint)) ||
-          (server.registryCredential.yuqueReadOnlyAdapter &&
-            (server.registryCredential.header !== 'authorization' ||
-              server.url !== yuqueApiEndpoint)) ||
+          !validAppAdapter(server.url, server.registryCredential) ||
           server.credential ||
           server.resolveHeaders ||
           server.managementCredential ||
@@ -328,6 +307,8 @@ function createHostMcpHttpTransportPort<B extends Binding>(
         {
           url,
           rawUrl: server.url,
+          userTrust: server.userTrust,
+          certificate: serviceCertificate(server.certificate, url),
           headers,
           resolveHeaders: server.resolveHeaders,
           configDigest,
@@ -488,28 +469,38 @@ function createHostMcpHttpTransportPort<B extends Binding>(
       };
       let boundRevision = server.credential?.authorizationRevision?.();
       let credential = await bindCredential(signal, true);
-      const app = server.registryCredential?.knowledgeApp;
-      const localApp = app && app !== 'memos';
-      let destination = server.url;
-      if (app === 'memos') {
-        const endpoint = await bounded(
-          () =>
-            server.registryCredential!.withHeaders(
-              async (headers) => memosCredential(headers.authorization?.slice(7) ?? '')?.endpoint,
-            ),
-          signal,
-        );
-        if (!endpoint) throw new McpHttpPortError('mcp_http_configuration_invalid');
-        destination = new URL(endpoint);
-      } else if (localApp) {
-        destination = new URL(
-          {
-            joplin: 'http://127.0.0.1:41184/mcp',
-            zotero: 'http://127.0.0.1:23120/mcp',
-            siyuan: 'http://127.0.0.1:6806/',
-          }[app],
-        );
-      }
+      const trustFor = (kind: McpTrustTarget['kind'], endpoint: string) =>
+        options.trustProfile
+          ? readMcpTrust(options.trustProfile, {
+              kind,
+              endpoint,
+              storeId: binding.originalStoreId,
+              serverId: binding.serverId,
+            })
+          : undefined;
+      const skipEnabled = () =>
+        !!options.trustProfile &&
+        skipMcpCertificateVerification(options.trustProfile, binding.originalStoreId);
+      const skip = skipEnabled();
+      const { destination, directLocal, ca, dispatch, appTrust } = await openAppAdapter(
+        server.url,
+        server.registryCredential,
+        signal,
+        timeout,
+        bounded,
+        trustFor,
+        skip,
+      );
+      const skipVerification = skip && destination.protocol === 'https:';
+      const pin = skipVerification
+        ? undefined
+        : (appTrust ??
+          (!server.certificate &&
+          (owner === 'user' || server.userTrust) &&
+          destination.protocol === 'https:'
+            ? trustFor('user', destination.href)
+            : undefined));
+
       const hostname = destination.hostname.replace(/^\[|\]$/g, '');
       const destinationFailure = (
         code: 'mcp_http_dns_unavailable' | 'mcp_http_destination_denied',
@@ -527,8 +518,7 @@ function createHostMcpHttpTransportPort<B extends Binding>(
       if (signal.aborted) throw new McpHttpPortError('mcp_http_request_aborted');
       assertFresh?.(binding, { signal });
       // Only the verified built-in binding can reach this literal loopback endpoint.
-      const obsidianLocal = server.registryCredential?.obsidianLocal === true;
-      const directLocal = obsidianLocal || !!localApp;
+
       if (
         !addresses.length ||
         addresses.length > 64 ||
@@ -555,11 +545,15 @@ function createHostMcpHttpTransportPort<B extends Binding>(
           destination.protocol === 'https:'
             ? new HttpsAgent({
                 ...agentOptions,
-                ca:
-                  testCertificate ??
-                  (obsidianLocal && tls.getCACertificates
-                    ? [...tls.getCACertificates('default'), ...tls.getCACertificates('system')]
-                    : undefined),
+                rejectUnauthorized: !skipVerification,
+                ca: testCertificate ?? server.certificate ?? pin?.ca ?? ca,
+                ...(pin && {
+                  checkServerIdentity: (host: string, cert: import('node:tls').PeerCertificate) =>
+                    checkServerIdentity(host, cert) ??
+                    (cert.fingerprint256 === pin.fingerprint
+                      ? undefined
+                      : Error('mcp_certificate_changed')),
+                }),
               })
             : new HttpAgent(agentOptions);
       const sockets = new Set<Socket>(),
@@ -671,6 +665,12 @@ function createHostMcpHttpTransportPort<B extends Binding>(
                 pinned.address,
                 requestSignal,
                 testCertificate,
+                testCertificate ??
+                  server.certificate ??
+                  pin?.ca ??
+                  (typeof ca === 'string' ? ca : undefined),
+                pin?.fingerprint,
+                skipVerification,
               ).catch(() => {
                 throw new McpHttpPortError('mcp_http_proxy_connect_failed');
               });
@@ -695,6 +695,8 @@ function createHostMcpHttpTransportPort<B extends Binding>(
             try {
               requestSignal.throwIfAborted();
               assertFresh?.(binding, { signal: requestSignal });
+              if (skipVerification && (!skipEnabled() || requestUrl.origin !== destination.origin))
+                throw new McpHttpPortError('mcp_http_configuration_invalid');
             } catch (error) {
               proxySocket?.destroy();
               proxyAgent?.destroy();
@@ -708,7 +710,7 @@ function createHostMcpHttpTransportPort<B extends Binding>(
                 method,
                 headers: Object.fromEntries(requestHeaders),
                 servername: isIP(hostname) ? undefined : hostname,
-                rejectUnauthorized: true,
+                rejectUnauthorized: !skipVerification,
                 lookup: (_host, lookupOptions, callback) => {
                   if (lookupOptions.all)
                     (
@@ -911,102 +913,16 @@ function createHostMcpHttpTransportPort<B extends Binding>(
             else request.end(requestBody);
           });
         };
-        if (server.registryCredential) {
-          const scope = server.registryCredential;
-          const expected = typeof scope.header === 'string' ? [scope.header] : scope.header;
-          let requestStarted = false;
-          try {
-            return await scope.withHeaders((material) => {
-              const values = Object.entries(material);
-              if (
-                values.length !== expected.length ||
-                values.some(([name, value]) => {
-                  const format =
-                    name === 'authorization' && !scope.tencentDocsAuthorization
-                      ? /^Bearer [!-~]{1,4096}$/u
-                      : /^[!-~]{1,4096}$/u;
-                  return (
-                    !isMcpRegistryCredentialHeader(name) ||
-                    !expected.includes(name) ||
-                    headers.has(name) ||
-                    typeof value !== 'string' ||
-                    !format.test(value)
-                  );
-                })
-              )
-                throw new McpHttpPortError('mcp_http_credential_unavailable');
-              if (app) {
-                const secret = material.authorization!.slice(7);
-                const url = new URL(destination);
-                if (app === 'memos') {
-                  const saved = memosCredential(secret);
-                  if (!saved || saved.endpoint !== url.href)
-                    throw new McpHttpPortError('mcp_http_endpoint_changed');
-                  headers.set('authorization', 'Bearer ' + saved.token);
-                } else if (app === 'joplin') {
-                  url.searchParams.set('token', secret);
-                } else if (app === 'zotero' && secret !== zoteroLocalGrant) {
-                  throw new McpHttpPortError('mcp_http_credential_unavailable');
-                }
-                assertFresh?.(binding, { signal: requestSignal });
-                requestStarted = true;
-                if (app === 'siyuan')
-                  return siyuanRequest(
-                    init?.method,
-                    bytes,
-                    owner !== 'app-catalogue',
-                    async (path, args) => {
-                      const target = new URL(path, destination);
-                      if (target.origin !== destination.origin)
-                        throw new McpHttpPortError('mcp_http_endpoint_changed');
-                      const kernelHeaders = new Headers({
-                        host: destination.host,
-                        authorization: 'Token ' + secret,
-                        'content-type': 'application/json',
-                      });
-                      return send(
-                        target,
-                        'POST',
-                        kernelHeaders,
-                        new TextEncoder().encode(JSON.stringify(args)),
-                      );
-                    },
-                  );
-                return send(url);
-              }
-              if (scope.yuqueReadOnlyAdapter) {
-                const token = material.authorization!.slice('Bearer '.length);
-                return handleYuqueMcpRequest({
-                  method: init?.method,
-                  body: bytes,
-                  allowToolCalls: owner !== 'app-catalogue',
-                  async read(url) {
-                    if (url.origin !== destination.origin || !url.pathname.startsWith('/api/v2/'))
-                      throw new McpHttpPortError('mcp_http_endpoint_changed');
-                    const yuqueHeaders = new Headers({
-                      accept: 'application/json',
-                      host: destination.host,
-                      'user-agent': 'Kite',
-                      'x-auth-token': token,
-                    });
-                    assertFresh?.(binding, { signal: requestSignal });
-                    requestStarted = true;
-                    return send(url, 'GET', yuqueHeaders, new Uint8Array());
-                  },
-                });
-              }
-              for (const [name, value] of values) headers.set(name, value);
-              assertFresh?.(binding, { signal: requestSignal });
-              const pending = send();
-              requestStarted = true;
-              return pending;
-            });
-          } catch (error) {
-            if (!requestStarted && !requestSignal.aborted)
-              throw new McpCredentialUnavailableBeforeRequest();
-            throw error;
-          }
-        }
+        if (dispatch)
+          return dispatch(
+            headers,
+            init?.method,
+            bytes,
+            owner !== 'app-catalogue',
+            requestSignal,
+            () => assertFresh?.(binding, { signal: requestSignal }),
+            send,
+          );
         if (server.resolveHeaders) {
           const extra = new Headers(
             await server.resolveHeaders(binding, { signal: requestSignal }),

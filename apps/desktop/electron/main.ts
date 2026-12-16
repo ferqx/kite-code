@@ -9,10 +9,12 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { privateDirectory } from '@kite-ai/agent/windows-path-security';
 import { type AgentClient, createClient } from '@kite-ai/client';
 import {
+  createMcpTrustCheck,
   formatServiceStartupReport,
   launchPairedService,
   PairedServiceError,
   type ServiceStartupDiagnostic,
+  skipMcpCertificateVerification,
 } from '@kite-ai/service/paired';
 import {
   app,
@@ -450,6 +452,37 @@ function makeNativeCaller({
       }),
       pluginCatalogue: admittedService.pluginCatalogue,
       pluginAuthorization: admittedService.pluginAuthorization,
+      mcpTls: (storeId, enabled) => skipMcpCertificateVerification(profilePath, storeId, enabled),
+      checkMcpTrust: createMcpTrustCheck(
+        profilePath,
+        async ({ endpoint, issuer, fingerprint, changed }) => {
+          const owner = currentWindow();
+          if (!owner || owner.isDestroyed() || quitting || paired !== admittedService) return false;
+          const result = await dialog.showMessageBox(owner, {
+            type: 'warning',
+            buttons: [nativeText('cancel'), nativeText('mcpTrustConnect')],
+            defaultId: 0,
+            cancelId: 0,
+            noLink: true,
+            message: nativeText(changed ? 'mcpTrustChanged' : 'mcpTrustFirst'),
+            detail: [
+              endpoint,
+              nativeText('mcpTrustIssuer') + ' ' + issuer,
+              'SHA-256 ' + fingerprint,
+              '',
+              nativeText('mcpTrustVerify'),
+            ].join('\n'),
+          });
+          return (
+            result.response === 1 &&
+            !owner.isDestroyed() &&
+            currentWindow() === owner &&
+            !quitting &&
+            paired === admittedService
+          );
+        },
+        client,
+      ),
       ...(admittedService.googleWorkspace
         ? {
             googleWorkspace: createNativeGoogleWorkspacePort({

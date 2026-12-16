@@ -362,8 +362,12 @@ export default {
     'Obsidian で保管庫を開き、「設定 → コミュニティプラグイン」に進みます。案内が表示されたらコミュニティプラグインを有効にします。',
   'obsidianInstallPlugin':
     '「閲覧」で Local REST API を検索し、「インストール」「有効化」の順に選択します。',
-  'obsidianCopyKey':
-    'Local REST API の設定から API キーをコピーして下に貼り付けます。接続前にガイドに従ってローカル HTTPS 証明書を信頼してください。',
+  'obsidianCopyKey': 'Local REST API 設定の API キーを貼り付けます。自動接続は HTTPS 優先です。',
+  'obsidianAddress': 'サーバーアドレス（任意）',
+  'obsidianAuto': '空欄で自動接続。例 https://127.0.0.1:27124/',
+  'obsidianInvalid':
+    'ローカル HTTP または HTTPS のアドレスとポート（1024–65535）を指定してください。パスは空欄または /mcp/ です。',
+  'obsidianFailed': 'キー、ポート、保管庫を確認し、Obsidian を開いたまま再試行してください。',
   'obsidianSetupGuide': 'プラグインのインストールと証明書のガイド',
   'memosSetup':
     'Memos 0.27 以降の公開 HTTPS URL（末尾 /mcp）を入力し、個人設定でトークンを作成します。',

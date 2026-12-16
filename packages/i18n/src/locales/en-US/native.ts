@@ -1,4 +1,10 @@
 export default {
+  'mcpTrustConnect': 'Trust and connect',
+  'mcpTrustChanged': 'Server certificate changed',
+  'mcpTrustFirst': 'Trust this server certificate?',
+  'mcpTrustIssuer': 'Issuer',
+  'mcpTrustVerify':
+    'Verify this fingerprint with the server. Kite will trust this certificate only for this service address.',
   'webAnnotationSnapshot': 'Web annotation-{id}-snapshot.jpg',
   'pdfSelectionImage': 'PDF selection.png',
   'sending': 'Sending…',

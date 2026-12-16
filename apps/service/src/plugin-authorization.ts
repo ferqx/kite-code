@@ -85,6 +85,7 @@ export const pluginAuthorizationResult = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('authorizationRequired') }),
   z.strictObject({
     kind: z.literal('status'),
+    anonymousReady: z.literal(true).optional(),
     credentialPresent: z.boolean(),
     requiresLogin: z.boolean(),
     observation: digest,

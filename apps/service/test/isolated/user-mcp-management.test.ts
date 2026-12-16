@@ -1528,3 +1528,26 @@ test('explicit MCP allowlists override default user exclusions; empty stays empt
     await f.close();
   }
 });
+
+test('custom HTTP declarations keep automatic, anonymous and OAuth policies separate across reload', async () => {
+  const f = await fixture();
+  try {
+    const url = (await f.manager().read(f.identity)).sources[0]!.address!;
+    for (const mode of ['none', 'oauth', 'auto'] as const) {
+      const name = 'mode-' + mode;
+      const result = await f.mutate('save-' + mode, {
+        kind: 'add',
+        name,
+        entry: { type: 'http', url, ...(mode === 'auto' ? {} : { auth: { type: mode } }) },
+      });
+      expect(result.state).toBe('applied');
+      const source = (await f.manager().read(f.identity)).sources.find((s) => s.name === name)!;
+      expect(source.authentication.policy).toBe(mode);
+      expect(source.authentication.loginAllowed).toBe(mode === 'oauth');
+    }
+    expect(f.browserCalls()).toBe(0);
+    expect(f.wire).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});

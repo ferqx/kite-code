@@ -19,9 +19,17 @@
 
 开发 CLI/TUI、只读 Web 和 Desktop 使用 Electron 内置的 Node.js 运行 Service。Desktop 的 Main 使用当前候选的同一 Electron 启动独立配套 Service。开发 CLI 启动的共享 daemon 使用同一 Node 运行时。Bun 继续负责构建和测试。 [本地开发](../../docs/development/local-development.md)
 
+桌面用户可在网络设置显式跳过应用与 MCP 目标的 TLS 校验。偏好由 Main 写入当前 Profile，按 Store 分开，源配置不能指定。传输只在开启时跳过目标校验，发送前重新检查开关，关闭后旧的未验证连接不能再发送请求。OAuth、代理本身及其他网络调用继续校验证书。默认流程对 Electron 报告 UNSPECIFIED 的 Obsidian 本地证书另验签名、有效期和主机名，确认后仍按完整 TLS 规则连接。
+
+默认的[证书确认](src/mcp-certificate-trust.ts)用于配对桌面显式保存 Obsidian、Memos 凭据及连接或重连自定义 HTTPS。Main 按安装或来源观测取得目标，执行无应用数据的 TLS 探测。系统不信任签发链时才请求首次确认，已记住的叶证书更换时重新确认。记录在 Profile 内按 Store、服务种类、serverId 和完整地址隔离，仅含公开信任锚和叶证书 SHA-256。实际传输仍验证证书链、主机名与叶指纹，代理与 OAuth 不继承。后台连接不弹窗，证书变化时阻断。显式导入 PEM 的来源沿用原配置。
+
+[连接管理器](src/mcp-connection-manager.ts)为每个所有者独立管理连接。应用和用户设置复用认证策略、OAuth 凭据提供器、工具发现前后校验和关闭去重。关闭结果不明时保留原连接，禁止直接替换。应用按安装实例校验，用户设置按原来源和操作校验，只读取目录。具体服务的授权头、地址探测和 REST 转换归[应用适配器](src/mcp-app-adapters.ts)。[服务证书](src/mcp-service-certificate.ts)只在目标 HTTPS 的 TLS 上下文中使用。
+
+标准 MCP 应用由[应用声明](../../packages/plugins/src/catalogue/standard-mcp.ts)生成目录和固定发布记录。[账号层](src/plugin-accounts.ts)按已核验安装绑定选择自动、OAuth 或 Bearer。自动模式下，未保存凭据时由[应用连接](src/profile-app-connections.ts)匿名握手，不构造令牌。服务返回 401 后，[认证处理](src/plugin-authorization-handler.ts)仅在用户的连接操作中使用挑战信息继续 OAuth。后台恢复不打开浏览器。匿名就绪与凭据存在分别报告，工具仍按调用权限执行。回归见[独立账号测试](test/isolated/plugin-authorization.fixture.ts)。
+
 Memos、思源、Joplin 和 Zotero 以[固定安装身份](../../packages/plugins/src/releases.ts)绑定独立凭据。声明中的 .invalid 地址仅作身份标识，禁止公开目录探测。传输在核对安装和凭据版本后选择实际地址。Memos 将 HTTPS 地址与令牌作为同一条凭据保存，走公网地址校验和代理策略，发送前重新比对地址。Joplin 只向本机 41184 的 /mcp 请求附加 token 查询参数。Zotero 只向本机 23120 的 /mcp 发起请求，本机授权标记不发送。[思源适配器](src/siyuan-mcp.ts)只向本机 6806 发起固定内核请求，在初始化时验证笔记本列表，工具调用支持搜索、读取和更新块。三种本机服务均直连，不允许重定向，依赖本机相应端口由目标程序持有。
 
-内置 Obsidian 由 [插件商店](src/plugin-store/create-store.ts)在账号和会话两条路径核验安装身份与固定端点。[MCP HTTP 传输](src/mcp-http-port.ts)仅对带该绑定的 `https://127.0.0.1:27124/mcp/` 放行本机直连，跳过代理并校验 TLS（支持系统 CA 的 Node 运行时同时读取系统信任库）。其他来源不能仅凭相同地址取得此权限。测试见 [市场安装](test/isolated/agent-marketplace-apps.test.ts)和 [传输](test/isolated/mcp-http-port.test.ts)。
+内置 Obsidian 由[插件商店](src/plugin-store/create-store.ts)核验固定安装身份。服务地址与密钥保存在同一凭据版本中。旧密钥仅使用原 HTTPS 地址。[地址选择](src/obsidian-endpoint.ts)在发送凭据前直连回环根地址核对服务 JSON，不跟随重定向。自动模式只在 HTTPS 27124 拒绝连接且无已确认的证书时尝试 HTTP 27123。显式地址只允许本机端口 1024–65535 和固定 MCP 路径，HTTPS 保留证书校验。[传输](src/mcp-http-port.ts)在每次发送前复核凭据中的地址，认证失败不重放。其他来源不能仅凭相同地址取得此权限。测试见 [市场安装](test/isolated/agent-marketplace-apps.test.ts)和 [传输](test/isolated/mcp-http-port.test.ts)。
 
 [Node 监听端](src/fetch-listener.ts)在私有回环地址接收原 HTTP／SSE 请求。[配套入口](src/main.ts)从 stdin 读一次私有启动帧，之后以父通道 EOF 检测所属宿主退出。共享 daemon 只从私有发现端点交付原实例身份和 HTTP 连接信息，脱离启动客户端后继续持有原端点和 Store。回环连接关闭与进程资源收尾分别由各自 owner 确认。 [配套生命周期](../../docs/handbook/server/lifecycle.md#默认客户端与源码入口) · [共享 daemon](#显式-daemon)
 
@@ -490,7 +498,7 @@ paired 环境在原 PATH／LANG／HOME（Windows另含USERPROFILE）之外，只
 
 模型连接由 [model-transport.ts](src/model-transport.ts)补齐系统代理自动发现：有显式代理环境时，Electron Node 由本模块选择协议对应的代理并判断绕过条件，Bun 分支沿用自身解释。无环境代理时复用 [系统设置读取](src/web-fetch-proxy.ts)，选择 Windows HKCU／macOS 手动 HTTP(S) 代理及绕过名单，支持主机通配符、端口、IPv6 与 `<local>`。每个绑定固定所用配置和传输，不改写进程环境、不探测常用端口、不执行 PAC/WPAD、不在失败后直连重发。普通 Chat Completions／Responses、本机认证包装和显式提供商目录查询均消费该传输；`webFetch` 用户配置仍仅属于网页工具，MCP 的网络准入保持原边界。
 
-[桌面网络策略](src/network-policy.ts)从私有用户配置读 `network.proxy`，默认 `system`，可设为 `direct`。模型 Run、Worker、提供商模型目录、应用及远程 MCP/OAuth 连接消费同一规则。仅受信的配对 Desktop 默认启用此规则，不读取 workspace 或环境变量。系统未设置代理或按系统名单绕过时直连；系统发现错误、代理拒绝或代理 TLS 失败不会自动换路。网页工具、独立搜索绑定、外部浏览器及 Shell 不在本轮迁移范围。
+[桌面网络策略](src/network-policy.ts)从私有用户配置读 `network.proxy`，默认 `system`，可设为 `direct`。用户配置视图仅投影有效的代理模式，供 Main 的远端证书探测使用。与 Main 共享的[路由选择](src/network-routing.ts)不导入配置文件解析器。模型 Run、Worker、提供商模型目录、应用及远程 MCP/OAuth 连接消费同一规则。仅受信的配对 Desktop 默认启用此规则，不读取 workspace 或环境变量。系统未设置代理或按系统名单绕过时直连；系统发现错误、代理拒绝或代理 TLS 失败不会自动换路。网页工具、独立搜索绑定、外部浏览器及 Shell 不在本轮迁移范围。
 
 [OpenCode Go](https://opencode.ai/docs/console/harnesses) 的现行 `https://opencode.ai/inference/go/openai/v1` 由 [providerModelFetch](src/model-providers.ts)在模型绑定时补齐真实 `Kite-Code` User-Agent 和由当前会话 ID 派生的稳定 `x-opencode-session`。普通执行和标题使用各自绑定的会话；只允许发往该地址的 Chat Completions 或 Responses 路径并拒绝重定向。其他 URL（包括旧 `/zen/go/v1`）沿原传输。[SDK 请求回归](test/isolated/provider-model-fetch.test.ts)核两种协议的实际 URL、原授权头、会话隔离和拒绝转发；不替代公网订阅验证。
 

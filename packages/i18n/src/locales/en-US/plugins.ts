@@ -1,4 +1,8 @@
 export default {
+  '搜索微软官方文档，阅读技术指南并查找代码示例。':
+    'Search Microsoft documentation, read technical guides and find code samples.',
+  '在 Microsoft Learn 查找 Azure Functions 的 TypeScript 快速入门，列出步骤并附上文档链接。':
+    'Find the Azure Functions TypeScript quickstart on Microsoft Learn. List the steps and link to the documentation.',
   '搜索、记录和更新自托管的碎片笔记。': 'Search, create and update self-hosted memos.',
   '按主题整理最近一周的 Memos 笔记。': 'Group my Memos notes from the last week by topic.',
   '思源笔记 SiYuan': 'SiYuan',

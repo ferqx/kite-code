@@ -404,7 +404,11 @@ export function createBindings(
   const mcpNetworkOptions = desktopMcpPolicy
     ? {
         ...sourceOptions,
-        http: { ...sourceOptions?.http, networkPolicy: desktopMcpPolicy },
+        http: {
+          ...sourceOptions?.http,
+          trustProfile: options.profile.profilePath,
+          networkPolicy: desktopMcpPolicy,
+        },
         oauth: {
           ...sourceOptions?.oauth,
           network: { ...sourceOptions?.oauth?.network, networkPolicy: desktopMcpPolicy },

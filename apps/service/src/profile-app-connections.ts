@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createMcpAdapter, McpAdapterError, type PluginCatalogueScope } from '@kite-ai/agent/mcp';
+import { authenticationPolicy, McpConnectionManager } from './mcp-connection-manager';
 import { openProfileAppTransport } from './mcp-http-port';
 import type { McpSourceConfigurationOptions } from './mcp-sources/shared';
 import type { createPluginAccounts } from './plugin-accounts';
@@ -33,19 +34,17 @@ export function createProfileAppConnections(
   options: McpSourceConfigurationOptions,
   accounts: Accounts,
 ) {
-  const slots = new Map<string, Slot>();
+  const slots = new McpConnectionManager<Slot>();
   let storeId: string | undefined;
   let closed = false;
 
   function retire(id: string, slot: Slot) {
     if (slot.closing) return slot.closing;
-    slot.controller.abort();
-    slot.closing = (async () => {
+    slot.closing = slots.retire(id, slot, async () => {
       await slot.opening.catch(() => undefined);
       await slot.adapter?.close();
       if (slot.channel && (await slot.channel.stop()).status === 'unknown') throw unavailable();
-      if (slots.get(id) === slot) slots.delete(id);
-    })();
+    });
     return slot.closing;
   }
 
@@ -76,8 +75,15 @@ export function createProfileAppConnections(
       async () => verify(),
     );
     const status = await account.read(signal);
-    if (!status.credentialPresent || status.requiresLogin) throw unavailable();
-    const connection = await account.connection();
+    const config = binding.connectionConfig;
+    const anonymous =
+      !account.bearer &&
+      account.automatic &&
+      config &&
+      authenticationPolicy(config) === 'auto' &&
+      !status.credentialPresent;
+    if (!anonymous && (!status.credentialPresent || status.requiresLogin)) throw unavailable();
+    const connection = anonymous ? account.anonymous() : await account.connection();
     const assertFresh = () => {
       verify();
       connection.assertCurrent();
@@ -114,7 +120,7 @@ export function createProfileAppConnections(
     });
     slot.adapter = adapter;
     const scope = adapter.scope(identity);
-    await scope.snapshotTools();
+    await slots.discover(id, slot, () => scope.snapshotTools(), assertFresh);
     assertFresh();
     recordCompletion(pluginId, id, installation);
     return { serverId: id, label, adapter, scope, identity, assertFresh };
@@ -151,7 +157,7 @@ export function createProfileAppConnections(
       controller: new AbortController(),
       opening: Promise.resolve().then(() => open(id, app.name, slot)),
     };
-    slots.set(id, slot);
+    slots.publish(id, slot);
     void slot.opening
       .then(
         (active) => {

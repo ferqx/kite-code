@@ -700,3 +700,62 @@ test('knowledge apps register distinct application accounts through Main without
     await f.close();
   }
 });
+
+test('Obsidian confirms the installed endpoint before saving and cancellation keeps the account unchanged', async () => {
+  let accepted = false;
+  const f = await pluginConnectionsFixture(true, async (target, verify) => {
+    verify();
+    expect(target.kind).toBe('obsidian');
+    expect(target.endpoint).toBe('https://127.0.0.1:27124/mcp/');
+    expect(JSON.stringify(target)).not.toContain('fixture-token');
+    if (!accepted) throw Error('mcp_certificate_cancelled');
+  });
+  try {
+    const { pluginId, serverId } = await install(f, 'obsidian');
+    const scope = { generation: 1, expectedStoreId: 'store' };
+    const list = await f.respond({ ...scope, method: 'settings.plugins.list' });
+    if (list?.kind !== 'settings.plugins.list') throw Error('missing_list');
+    const account = {
+      ...scope,
+      method: 'settings.plugins.account' as const,
+      pluginId,
+      serverId,
+      revision: list.plugins.find((p) => p.pluginId === pluginId)!.revision,
+    };
+    const status = await f.respond({ ...account, operation: 'status' });
+    if (status?.kind !== 'settings.plugins.account') throw Error('missing_status');
+    const save = () =>
+      f.respond({
+        ...account,
+        operation: 'save',
+        observationId: status.observationId,
+        secret: 'fixture-token',
+      });
+    await expect(save()).rejects.toThrow('mcp_certificate_cancelled');
+    expect(f.loggedIn.has(serverId)).toBeFalse();
+    accepted = true;
+    await save();
+    expect(f.loggedIn.has(serverId)).toBeTrue();
+  } finally {
+    await f.close();
+  }
+});
+
+test('the TLS preference accepts only the current store and a boolean, never request trust material', () => {
+  const request = {
+    method: 'settings.general.mcpTls.save' as const,
+    generation: 1,
+    expectedStoreId: 'store',
+    enabled: true,
+  };
+  expect(isNativeSettingsRequest(request)).toBeTrue();
+  expect(decodeNativeRequest(request)).toEqual(request);
+  for (const value of [
+    { ...request, enabled: 'false' },
+    { ...request, certificate: 'test' },
+    { ...request, expectedStoreId: '' },
+  ]) {
+    expect(isNativeSettingsRequest(value)).toBeFalse();
+    expect(() => decodeNativeRequest(value)).toThrow();
+  }
+});

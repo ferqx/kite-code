@@ -14,6 +14,7 @@ const initialGlobals = { window: globalThis.window, document: globalThis.documen
 Object.assign(globalThis, { window: bootstrap.window, document: bootstrap.window.document });
 const { createRoot } = await import('react-dom/client');
 const { ErrorFeedbackContext, MessageContent } = await import('@kite-ai/ui/desktop');
+const { NativeNetworkSettings } = await import('../../src/native-network-settings');
 const { NativeGeneralSettings } = await import('../../src/native-general-settings');
 const { NativeModelOutputMessage } = await import('../../src/native-model-output-message');
 Object.assign(globalThis, initialGlobals);
@@ -414,6 +415,50 @@ test('original Markdown path callbacks apply only to the automatic verified body
     expect(f.host.querySelector('.message-markdown')!.textContent).toBe('PREVIEW');
     expect(reads).toBe(1);
     expect(opened).toHaveLength(2);
+  } finally {
+    await f.close();
+  }
+});
+
+test('network TLS preference reads and saves explicit toggles for the active store', async () => {
+  const f = fixture();
+  let enabled = false;
+  const bridge = {
+    async request(req: NativeRequest) {
+      if (
+        req.method !== 'settings.general.mcpTls.read' &&
+        req.method !== 'settings.general.mcpTls.save'
+      )
+        return null;
+      expect(req.expectedStoreId).toBe('store');
+      if (req.method === 'settings.general.mcpTls.save') enabled = req.enabled;
+      return { kind: 'settings.general.mcpTls', storeId: 'store', enabled };
+    },
+  } as NativeBridge;
+  try {
+    await act(async () =>
+      f.root.render(
+        <NativeGeneralSettings
+          bridge={bridge}
+          generation={1}
+          storeId="store"
+          editor="vscode"
+          onEditorChange={() => {}}
+        />,
+      ),
+    );
+    expect(f.host.querySelector('[aria-label="跳过 SSL 证书校验"]')).toBeNull();
+    await act(async () =>
+      f.root.render(<NativeNetworkSettings bridge={bridge} generation={1} storeId="store" />),
+    );
+    expect(f.host.querySelector('section[aria-label="网络"]')).not.toBeNull();
+    const button = f.host.querySelector<HTMLButtonElement>('[aria-label="跳过 SSL 证书校验"]')!;
+    expect(button.getAttribute('aria-checked')).toBe('false');
+    for (const next of [true, false]) {
+      await act(async () => button.click());
+      expect(enabled).toBe(next);
+      expect(button.getAttribute('aria-checked')).toBe(String(next));
+    }
   } finally {
     await f.close();
   }

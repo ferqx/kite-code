@@ -354,6 +354,7 @@ export function NativeMcpSettings({
   useRefreshAfterSettings(settingsOpen, () => void read());
   function closePanel(restore = true) {
     resetTools();
+    continueLogin.current = undefined;
     setPanel(undefined);
     setReview(undefined);
     setError('');
@@ -369,7 +370,7 @@ export function NativeMcpSettings({
       return (Object.keys(draft) as (keyof McpAddDraft)[]).some((key) => {
         const value = draft[key];
         const original = base[key];
-        if (typeof value === 'string' || typeof original === 'string') return value !== original;
+        if (!Array.isArray(value) || !Array.isArray(original)) return value !== original;
         return (
           value.length !== original.length ||
           value.some(
@@ -504,6 +505,47 @@ export function NativeMcpSettings({
       if (editorControl.current === control) editorControl.current = null;
     };
   }, [editorControl, panel]);
+  // Only a login explicitly started in this live editor may resume a connection.
+  // Never infer consent from a restored receipt or a tool call.
+  const continueLogin = useRef<
+    { commandId: string; panel: typeof panel; address: string | null; serverId: string } | undefined
+  >(undefined);
+  const [resumeLogin, setResumeLogin] = useState<typeof continueLogin.current>();
+  function observeLogin(result: NativeUserMcpSubmission) {
+    const original = continueLogin.current;
+    if (!original || original.commandId !== result.commandId || result.phase === 'pending') return;
+    continueLogin.current = undefined;
+    if (
+      result.phase === 'completed' &&
+      result.storeId === storeId &&
+      result.association === 'current' &&
+      !result.legacy &&
+      result.operation.kind === 'login' &&
+      result.operation.serverId === original.serverId
+    )
+      setResumeLogin(original);
+  }
+  const resumeConnection = useEffectEvent(() => {
+    if (source) void submit({ kind: 'connect', serverId: source.id });
+  });
+  useEffect(() => {
+    if (!resumeLogin || reading || busy) return;
+    setResumeLogin(undefined);
+    if (
+      resumeLogin.panel !== panel ||
+      !writable ||
+      !source?.enabled ||
+      !source.configured ||
+      source.id !== resumeLogin.serverId ||
+      source.address !== resumeLogin.address ||
+      source.authentication.policy !== 'auto' ||
+      source.authentication.status !== 'present' ||
+      source.diagnostics.length ||
+      !['disconnected', 'failed'].includes(source.connection.state)
+    )
+      return;
+    resumeConnection();
+  }, [resumeLogin, reading, busy, panel, writable, source]);
   async function submit(operation: NativeUserMcpOperation) {
     if (!facts || flight.current) return;
     const cleanup = canCleanup(operation);
@@ -524,6 +566,20 @@ export function NativeMcpSettings({
     setBusy(false);
     if (result?.kind !== 'settings.userMcp.submission') return;
     if (operation.kind === 'enabled' && !observedPanel) listSwitches.current.add(result.commandId);
+    if (
+      operation.kind === 'login' &&
+      source?.authentication.policy === 'auto' &&
+      source.id === operation.serverId &&
+      observedPanel === activePanel.current
+    ) {
+      continueLogin.current = {
+        commandId: result.commandId,
+        panel: observedPanel,
+        address: source.address,
+        serverId: source.id,
+      };
+      observeLogin(result);
+    }
     remember(result);
     setReview(undefined);
     if (result.phase === 'completed' && operation.kind === 'bind') setEditingExpiry(false);
@@ -532,6 +588,8 @@ export function NativeMcpSettings({
   }
   async function recover(row: NativeUserMcpSubmission, cancel = false) {
     if (busy || row.association !== 'current' || flight.current) return;
+    if (cancel && continueLogin.current?.commandId === row.commandId)
+      continueLogin.current = undefined;
     const original = identity;
     const observedPanel = activePanel.current;
     flight.current = true;
@@ -547,6 +605,7 @@ export function NativeMcpSettings({
     setBusy(false);
     setPendingObservation((value) => value + 1);
     if (result?.kind === 'settings.userMcp.submission') {
+      observeLogin(result);
       remember(result);
       settlePanel(result, observedPanel);
       if (!pending(result)) await read();

@@ -254,7 +254,7 @@ export function InstallButton({
   deadline,
   onInstall,
 }: {
-  app: Pick<PluginApp, 'entryId' | 'name' | 'personalToken' | 'credentialGuide'>;
+  app: Pick<PluginApp, 'entryId' | 'name' | 'automatic' | 'personalToken' | 'credentialGuide'>;
   installation: ReturnType<typeof useAppInstall>;
   disabled?: boolean;
   details?: boolean;
@@ -270,13 +270,15 @@ export function InstallButton({
   const label = check ? settingsCopy('checkConnectionResult') : settingsCopy('connect');
   const hint =
     setupHint ??
-    (app.personalToken
-      ? settingsCopy('connectUsing0', {
-          0: String(
-            catalogueText(app.credentialGuide?.label) ?? settingsCopy('personalAccessToken'),
-          ),
-        })
-      : settingsCopy('authorizeInYourDefaultBrowserAfter'));
+    (app.automatic
+      ? undefined
+      : app.personalToken
+        ? settingsCopy('connectUsing0', {
+            0: String(
+              catalogueText(app.credentialGuide?.label) ?? settingsCopy('personalAccessToken'),
+            ),
+          })
+        : settingsCopy('authorizeInYourDefaultBrowserAfter'));
   return (
     <Button
       type={form ? 'submit' : 'button'}

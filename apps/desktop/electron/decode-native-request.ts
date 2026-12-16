@@ -327,6 +327,12 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
   const resourceId = (value: unknown) =>
     typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
   if (
+    (method === 'settings.general.mcpTls.save' || method === 'settings.general.mcpTls.read') &&
+    (!resourceId(input.expectedStoreId) ||
+      (method === 'settings.general.mcpTls.save' && typeof input.enabled !== 'boolean'))
+  )
+    throw Error('invalid_native_request');
+  if (
     method === 'settings.skills.projects' &&
     ((input.refreshWorkspace !== undefined && !resourceId(input.refreshWorkspace)) ||
       (input.force !== undefined && typeof input.force !== 'boolean'))

@@ -40,6 +40,7 @@ export function NativeAppControls({
   cancelling,
   onRefresh,
   onReturnToSession,
+  automatic,
   localGrant,
   credentialGuide,
   credentialFields,
@@ -68,6 +69,7 @@ export function NativeAppControls({
   cancelling: boolean;
   onRefresh(): void;
   onReturnToSession(): void;
+  automatic?: boolean;
   localGrant?: boolean;
   credentialGuide?: { label: string; url: string };
   credentialFields: ReactNode;
@@ -116,7 +118,7 @@ export function NativeAppControls({
     loginFailed || (recent && receipt?.commandId === recent.commandId) ? receipt : undefined;
   const failed = observed?.phase === 'failed' && !prompt && !error && !busy;
   const message =
-    next === 'login'
+    next === 'login' && !automatic
       ? configured || receipt?.error === 'mcp_oauth_reauth_required'
         ? uiText('reauthorizeInExternalBrowser')
         : uiText('authorizeInExternalBrowser')
@@ -139,14 +141,16 @@ export function NativeAppControls({
       {error && <p role="alert">{error}</p>}
       {transition && (
         <p className="kite-app-transition" role="status">
-          {starting
-            ? uiText('openingDefaultBrowser')
-            : facts.canConnect && facts.ready !== undefined
-              ? uiText('connectingTo', [
-                  token && !localGrant ? uiText('tokenSaved') : uiText('authorized'),
-                  name,
-                ])
-              : uiText('appControlsAuthorized', [name])}
+          {automatic && !recent?.browserOpened
+            ? settingsCopy('pluginStorefrontConnecting')
+            : starting
+              ? uiText('openingDefaultBrowser')
+              : facts.canConnect && facts.ready !== undefined
+                ? uiText('connectingTo', [
+                    token && !localGrant ? uiText('tokenSaved') : uiText('authorized'),
+                    name,
+                  ])
+                : uiText('appControlsAuthorized', [name])}
         </p>
       )}
       {!transition && !pending && facts && (
@@ -284,7 +288,7 @@ export function NativeAppControls({
                 {configured && facts.reason === 'mcp_server_not_selected' && (
                   <p>{uiText('thisServiceIsNotSelectedForThis')}</p>
                 )}
-                {next === 'login' && !failed && !error && (
+                {next === 'login' && !automatic && !failed && !error && (
                   <p>
                     {uiText('kiteWillOpenYourDefaultBrowser')}
                     {name} {uiText('authorizationAppliesToAllWorkspaces')}
@@ -371,9 +375,11 @@ export function NativeAppControls({
             {receipt.phase === 'outcome_unknown'
               ? uiText('resultUnconfirmedCheckTheOriginalAction')
               : receipt.operation === 'login'
-                ? browserLogin
-                  ? browserPrompt
-                  : uiText('requestingAuthorizationReturnToTheChatIf')
+                ? automatic && !receipt.browserOpened
+                  ? settingsCopy('pluginStorefrontConnecting')
+                  : browserLogin
+                    ? browserPrompt
+                    : uiText('requestingAuthorizationReturnToTheChatIf')
                 : receipt.operation === 'connect'
                   ? loginDuringConnect
                     ? uiText('theConnectionRequestIsStillPendingYou')

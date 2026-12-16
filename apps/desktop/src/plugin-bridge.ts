@@ -270,6 +270,7 @@ export type NativePluginAccountRequest = {
 );
 export type NativePluginAccount = {
   kind: 'settings.plugins.account';
+  anonymousReady?: true;
   serverId: string;
   credentialPresent: boolean;
   requiresLogin: boolean;

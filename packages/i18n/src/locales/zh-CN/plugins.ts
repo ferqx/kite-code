@@ -1,4 +1,8 @@
 export default {
+  '搜索微软官方文档，阅读技术指南并查找代码示例。':
+    '搜索微软官方文档，阅读技术指南并查找代码示例。',
+  '在 Microsoft Learn 查找 Azure Functions 的 TypeScript 快速入门，列出步骤并附上文档链接。':
+    '在 Microsoft Learn 查找 Azure Functions 的 TypeScript 快速入门，列出步骤并附上文档链接。',
   '搜索、记录和更新自托管的碎片笔记。': '搜索、记录和更新自托管的碎片笔记。',
   '按主题整理最近一周的 Memos 笔记。': '按主题整理最近一周的 Memos 笔记。',
   '思源笔记 SiYuan': '思源笔记 SiYuan',

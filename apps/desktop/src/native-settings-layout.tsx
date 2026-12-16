@@ -14,6 +14,7 @@ import './native-settings-layout.css';
 export type NativeSettingsPage =
   | 'general'
   | 'appearance'
+  | 'network'
   | 'providers'
   | 'modelRoles'
   | 'computer'
@@ -44,6 +45,7 @@ export function NativeSettingsLayout({
   const [showCategories, setShowCategories] = useState(false);
   const categories = {
     general: { label: copy('general'), icon: 'general' },
+    network: { label: copy('network'), icon: 'network' },
     appearance: { label: copy('appearance'), icon: 'appearance' },
     providers: { label: copy('providers'), icon: 'providers' },
     modelRoles: { label: copy('roles'), icon: 'roles' },
@@ -56,6 +58,7 @@ export function NativeSettingsLayout({
     { label: copy('app'), pages: ['general', 'appearance'] },
     { label: copy('extensions'), pages: ['providers', 'modelRoles', 'webSearch'] },
     { label: copy('controlIntegrations'), pages: ['computer', 'browser'] },
+    { label: copy('dataAndPrivacy'), pages: ['network'] },
   ] as const;
 
   const listNames: Partial<Record<NativeSettingsPage, string>> = {

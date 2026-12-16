@@ -12,7 +12,7 @@ import {
   useState,
 } from 'react';
 import { NativeAppControls } from './native-app-controls';
-import { appSecret, MemosAddress } from './native-app-token-installation';
+import { appSecret, MemosAddress, ObsidianAddress } from './native-app-token-installation';
 import type { NativeSettingsRequestPort } from './native-bridge';
 import { mcpSettingsError } from './native-mcp-feedback';
 import { type McpLoginPrompt, NativeMcpLoginDialog } from './native-mcp-login-dialog';
@@ -355,7 +355,8 @@ function SourceControls({
   const account =
     !appName || !facts
       ? undefined
-      : !facts.credentialPresent
+      : !facts.credentialPresent &&
+          !(facts.ready && pluginApp(plugin.marketplaceEntryId)?.automatic)
         ? 'missing'
         : facts.loginAllowed
           ? 'reauth'
@@ -529,7 +530,10 @@ function SourceControls({
       : registryCredential.header
     : [];
   const credentialWritable = writable && registryCredential?.canWrite === true;
-  const credentialOrigin = plugin.mcp.find((item) => item.serverId === serverId)?.endpoint;
+  const credentialOrigin =
+    plugin.marketplaceEntryId === 'kite-apps:obsidian'
+      ? undefined
+      : plugin.mcp.find((item) => item.serverId === serverId)?.endpoint;
   const canPreparePython =
     writable &&
     !notSelected &&
@@ -858,6 +862,9 @@ function SourceControls({
             : header;
     return (
       <div key={header} className="plugin-settings-mcp-controls">
+        {plugin.marketplaceEntryId === 'kite-apps:obsidian' && (
+          <ObsidianAddress disabled={!credentialWritable || confirmClear} />
+        )}
         {plugin.marketplaceEntryId === 'kite-apps:memos' && (
           <MemosAddress disabled={!credentialWritable || confirmClear} />
         )}
@@ -912,6 +919,7 @@ function SourceControls({
   if (appName)
     return (
       <NativeAppControls
+        automatic={pluginApp(plugin.marketplaceEntryId)?.automatic}
         localGrant={localGrant}
         hasSession={actions.hasSession}
         recovery={recovery}

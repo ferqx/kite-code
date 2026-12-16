@@ -991,6 +991,13 @@ export type NativeRequest =
       afterId: string;
     }
   | { method: 'interactions.close'; generation: number; viewGeneration: number }
+  | { method: 'settings.general.mcpTls.read'; generation: number; expectedStoreId: string }
+  | {
+      method: 'settings.general.mcpTls.save';
+      generation: number;
+      expectedStoreId: string;
+      enabled: boolean;
+    }
   | { method: 'settings.general.shell.read'; generation: number }
   | { method: 'settings.general.fileApplications.read'; generation: number }
   | { method: 'settings.general.worktree.read'; generation: number }
@@ -1506,6 +1513,7 @@ export type NativeResult =
   | NativeRecoveryFacts
   | NativeRecoverySubmission
   | NativeModelSettingsFacts
+  | { kind: 'settings.general.mcpTls'; storeId: string; enabled: boolean }
   | NativeShellSettingsFacts
   | DesktopFileApplications
   | NativeWorktreeSettingsFacts

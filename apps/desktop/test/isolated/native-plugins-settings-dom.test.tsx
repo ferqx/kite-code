@@ -592,10 +592,34 @@ test('Obsidian shows setup steps before key entry without starting installation'
     await render();
     await press(button('连接 Obsidian'));
     const form = doc.querySelector('form.plugin-settings-mcp-controls');
+    expect(form?.querySelector('details')?.open).toBe(false);
+    expect(form?.querySelector('summary')?.textContent).toBe('高级设置');
     const steps = form?.querySelectorAll('ol li');
     expect(steps?.[0]?.textContent).toContain('设置 → 第三方插件');
     expect(steps?.[1]?.textContent).toContain('Local REST API，依次点击「安装」和「启用」');
     expect(steps?.[2]?.textContent).toContain('复制 API Key');
+    const address = form!.querySelector<HTMLInputElement>('input[name=obsidianEndpoint]')!;
+    const key = form!.querySelector<HTMLInputElement>('input[type=password]')!;
+    const connect = doc.querySelector<HTMLButtonElement>(`button[form="${form!.id}"]`)!;
+    const fill = async (field: HTMLInputElement, value: string) =>
+      act(async () => {
+        const win = doc.defaultView!;
+        Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, 'value')!.set!.call(
+          field,
+          value,
+        );
+        field.dispatchEvent(new win.Event('input', { bubbles: true }));
+      });
+    expect(address.value).toBe('');
+    expect(connect.disabled).toBe(true);
+    await fill(key, 'fixture-only');
+    expect(connect.disabled).toBe(false);
+    await fill(address, 'http://example.org:27123/');
+    expect(connect.disabled).toBe(true);
+    await fill(address, 'http://127.0.0.1:37123/');
+    expect(connect.disabled).toBe(false);
+    await fill(address, '');
+    expect(connect.disabled).toBe(false);
     expect(form?.querySelector('a')?.textContent).toBe('插件安装与证书说明');
     expect(send.some(({ method }) => method === 'settings.plugins.install')).toBe(false);
   }));
@@ -1416,3 +1440,100 @@ test('failed Zotero registration stays in the editor and never adds a card row',
       if (request.method === 'settings.plugins.marketplace.inspect') throw Error('unavailable');
     },
   ));
+
+test('a standard MCP app connects without a token form or a browser prompt', async () => {
+  const name = 'Microsoft Learn';
+  const app: NativeInstalledPlugin = {
+    ...plugin,
+    pluginId: 'plugin-learn',
+    marketplaceEntryId: 'kite-apps:microsoft-learn',
+    installationComplete: false,
+    manifest: { name, version: '0.1.0' },
+    mcp: [
+      {
+        name: 'microsoft-learn',
+        available: true,
+        transport: 'streamable-http',
+        serverId: 'learn-server',
+      },
+    ],
+  };
+  let connected = false;
+  let installed = false;
+  const gate = Promise.withResolvers<void>();
+  await settingsFixture(
+    async ({ render, doc, button, send, back }) => {
+      await render();
+      await press(button('开发工具'));
+      await press(button('查看 Microsoft Learn 详情'));
+      expect(doc.querySelector('.plugin-page-editor input[type=password]')).toBeNull();
+      expect(doc.querySelector('.plugin-page-editor')?.textContent).not.toContain('浏览器授权');
+      expect(send.some((x) => x.method === 'settings.plugins.install')).toBe(false);
+      await press(button('连接', doc.querySelector('.plugin-page-editor')!));
+      expect(doc.querySelector('.plugin-page-editor')?.textContent).not.toContain('打开默认浏览器');
+      await act(async () => gate.resolve());
+      expect(connected).toBe(true);
+      expect(doc.querySelector('.plugin-page-editor')?.textContent).toContain(
+        '已连接 Microsoft Learn',
+      );
+      expect(
+        send.filter((x) => x.method === 'settings.plugins.account' && x.operation === 'login'),
+      ).toHaveLength(1);
+      expect(send.some((x) => x.method === 'settings.userMcp.submit')).toBe(false);
+      await back();
+      expect(
+        doc.querySelector('[data-marketplace-entry="kite-apps:microsoft-learn"]')?.textContent,
+      ).toContain('已连接');
+    },
+    async (input) => {
+      if (input.method === 'settings.plugins.list')
+        return {
+          kind: 'settings.plugins.list',
+          plugins: installed
+            ? [
+                {
+                  ...app,
+                  installationComplete: connected,
+                  mcp: app.mcp.map((item) => ({ ...item, ready: connected })),
+                  account: connected ? ('authorized' as const) : ('missing' as const),
+                },
+              ]
+            : [],
+        };
+      if (input.method === 'settings.plugins.marketplace.inspect')
+        return {
+          kind: 'settings.plugins.inspection',
+          inspection: {
+            ...inspection,
+            manifest: app.manifest,
+            mcp: app.mcp,
+            marketplaceInstallable: true,
+          },
+        };
+      if (input.method === 'settings.plugins.install') {
+        installed = true;
+        return { kind: 'settings.plugins.list', plugins: [app] };
+      }
+      if (input.method === 'settings.plugins.account') {
+        if (input.operation === 'login') {
+          await gate.promise;
+          connected = true;
+          return {
+            kind: 'settings.plugins.mcp.submission',
+            submission: { commandId: 'plugin-oauth-learn', operation: 'login', phase: 'completed' },
+          };
+        }
+        if (input.operation === 'status')
+          return {
+            kind: 'settings.plugins.account',
+            serverId: input.serverId,
+            credentialPresent: false,
+            observationId: 1,
+            requiresLogin: !connected,
+            ...(connected && { anonymousReady: true as const }),
+          };
+      }
+      return undefined;
+    },
+  );
+});

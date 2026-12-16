@@ -31,6 +31,8 @@ export default {
   'providerModels': '{name} のモデル',
   'settings': '設定',
   'general': '一般',
+  'dataAndPrivacy': 'データとプライバシー',
+  'network': 'ネットワーク',
   'appearance': '外観',
   'providers': 'プロバイダとモデル',
   'roles': 'モデルの役割',

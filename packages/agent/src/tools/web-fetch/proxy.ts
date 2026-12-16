@@ -57,6 +57,10 @@ export async function openProxyTunnel(
   address: string,
   signal: AbortSignal,
   ca?: string,
+  // A service-specific trust anchor must never authorize the proxy itself.
+  targetCa: string | undefined = ca,
+  targetFingerprint?: string,
+  skipTargetVerification = false,
 ): Promise<Socket> {
   signal.throwIfAborted();
   const endpoint = new URL(proxy);
@@ -116,9 +120,13 @@ export async function openProxyTunnel(
       socket,
       servername: isIP(hostname) ? undefined : hostname,
       // A TLS tunnel has no DNS lookup of its own; verify the original target explicitly.
-      checkServerIdentity: (_host, certificate) => checkServerIdentity(hostname, certificate),
-      rejectUnauthorized: true,
-      ...(ca ? { ca } : {}),
+      checkServerIdentity: (_host, certificate) =>
+        checkServerIdentity(hostname, certificate) ??
+        (targetFingerprint && certificate.fingerprint256 !== targetFingerprint
+          ? Error('web_tls_failed')
+          : undefined),
+      rejectUnauthorized: !skipTargetVerification,
+      ...(targetCa ? { ca: targetCa } : {}),
     });
     const abort = () => {
       signal.removeEventListener('abort', abort);

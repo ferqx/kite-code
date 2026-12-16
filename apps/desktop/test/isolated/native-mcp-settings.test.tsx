@@ -959,7 +959,7 @@ test('unknown originals require explicit lookup or cancel and never show interna
     expect(calls.some((c) => c.method === 'settings.userMcp.submit')).toBe(false);
   }));
 
-test('a live connection challenge settles automatically, exposes login and then observes browser completion without reconnecting', async () =>
+test('an automatic source resumes only the connection once after explicit browser login', async () =>
   fixture(async ({ host, panel, calls, render }) => {
     let challenge = false;
     let authenticated = false;
@@ -988,6 +988,13 @@ test('a live connection challenge settles automatically, exposes login and then 
           };
         if (input.method === 'settings.userMcp.submit') {
           currentOperation = input.operation;
+          if (authenticated && currentOperation.kind === 'connect')
+            return {
+              ...original,
+              commandId: 'resumed-connect',
+              operation: currentOperation,
+              phase: 'completed',
+            };
           return { ...original, operation: input.operation, phase: 'pending' };
         }
         if (input.method === 'settings.userMcp.lookup') {
@@ -1020,7 +1027,7 @@ test('a live connection challenge settles automatically, exposes login and then 
       calls
         .filter((call) => call.method === 'settings.userMcp.submit')
         .map((call) => call.operation.kind),
-    ).toEqual(['connect', 'login']);
+    ).toEqual(['connect', 'login', 'connect']);
     expect(calls.filter((call) => call.method === 'settings.userMcp.lookup')).toHaveLength(2);
   }));
 
@@ -1520,4 +1527,67 @@ test('MCP retains one read failure and no empty state until the retry succeeds',
     await act(async () => finish({ ...facts, sources: [] }));
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(host.textContent).toContain('还没有安装插件。');
+  }));
+
+test('HTTP modes serialize only the selected authentication and environment names', async () => {
+  const { emptyMcpDraft, mcpDraftEntry } = await import('../../src/native-mcp-add-form');
+  const base = { ...emptyMcpDraft(), url: 'https://example.com/mcp' };
+  for (const mode of ['none', 'oauth'] as const)
+    expect(mcpDraftEntry({ ...base, mode })).toEqual({
+      type: 'http',
+      url: base.url,
+      auth: { type: mode },
+    });
+  expect(mcpDraftEntry({ ...base, mode: 'bearer', bearerTokenEnv: 'TOKEN' })).toEqual({
+    type: 'http',
+    url: base.url,
+    bearerTokenEnv: 'TOKEN',
+  });
+  expect(
+    mcpDraftEntry({
+      ...base,
+      mode: 'apiKey',
+      headersFromEnv: [{ id: 1, key: 'X-API-Key', value: 'API_KEY' }],
+    }),
+  ).toEqual({ type: 'http', url: base.url, headersFromEnv: { 'X-API-Key': 'API_KEY' } });
+  expect(() =>
+    mcpDraftEntry({
+      ...base,
+      mode: 'custom',
+      headers: [{ id: 1, key: 'Authorization', value: 'secret' }],
+    }),
+  ).toThrow();
+});
+
+test('trust confirmation in the add panel is cleared when the service address changes', async () =>
+  fixture(async ({ host, panel, render, calls }) => {
+    const { rootCertificates } = await import('node:tls');
+    await render();
+    await act(async () => button(host, '添加自定义 MCP').click());
+    await act(async () => type(panel, '名称', 'secure'));
+    await act(async () => type(panel, 'URL 或命令', 'https://first.example.com/mcp'));
+    expect(panel.querySelector('[aria-label="认证方式"]')?.textContent).toContain('自动');
+    const area = panel.querySelector('textarea')!;
+    const win = area.ownerDocument.defaultView!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, 'value')!.set!.call(
+        area,
+        rootCertificates[0]!,
+      );
+      area.dispatchEvent(new win.Event('input', { bubbles: true }));
+      await Bun.sleep(20);
+    });
+    expect(area.validity.valid).toBe(false);
+    expect(panel.textContent).toContain('SHA-256');
+    await act(async () => button(panel, '仅对此地址信任此证书').click());
+    expect(area.validity.valid).toBe(true);
+    expect(panel.querySelector('[name="mcpCertificate"]')).not.toBeNull();
+    await act(async () => type(panel, 'URL 或命令', 'https://second.example.com/mcp'));
+    expect(panel.querySelector('[name="mcpCertificate"]')).toBeNull();
+    await act(async () => button(panel, '添加').click());
+    expect(calls.find((c) => c.method === 'settings.userMcp.submit')?.operation).toEqual({
+      kind: 'add',
+      name: 'secure',
+      entry: { type: 'http', url: 'https://second.example.com/mcp' },
+    });
   }));

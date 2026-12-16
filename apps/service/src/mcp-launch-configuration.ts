@@ -134,6 +134,7 @@ export function mcpHttpHeaders(
   read: McpEnvironmentReader = readMcpHostEnvironment,
 ) {
   return {
+    ...(typeof transport.certificate === 'string' && { certificate: transport.certificate }),
     headers: (transport.headers ?? {}) as Record<string, string>,
     resolveHeaders() {
       const headers: Record<string, string> = {};

@@ -83,6 +83,11 @@ export type {
   StartupWorktreeReceipt,
   StartupWorktreeRequest,
 } from './desktop-startup-worktree';
+export {
+  createMcpTrustCheck,
+  type McpTrustCheck,
+  skipMcpCertificateVerification,
+} from './mcp-certificate-trust';
 export { formatServiceStartupReport, type ServiceStartupDiagnostic } from './startup-diagnostic';
 export type { ServiceStartupTiming } from './startup-timing';
 

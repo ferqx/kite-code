@@ -769,40 +769,304 @@ test('the Yuque read-only adapter cannot be selected for another site or path', 
 test('only the installed Obsidian binding opens its exact local destination without proxy discovery', async () => {
   const endpoint = 'https://127.0.0.1:27124/mcp/';
   const controller = new AbortController();
-  const open = (url: string, obsidianLocal?: true) =>
-    openAppCatalogueTransport(
-      {
-        server: {
-          id: `mcp-${'a'.repeat(64)}`,
-          url,
-          registryCredential: {
-            header: 'authorization',
-            obsidianLocal,
-            async withHeaders() {
-              throw Error('unexpected credential read');
+  let probes = 0,
+    requests = 0;
+  const peer = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(request) {
+      if (new URL(request.url).pathname === '/') {
+        if (request.headers.has('authorization')) return new Response(null, { status: 403 });
+        probes++;
+        return Response.json({ service: 'Obsidian Local REST API', authenticated: false });
+      }
+      if (request.method !== 'POST') return new Response(null, { status: 405 });
+      if (
+        new URL(request.url).pathname !== '/mcp/' ||
+        request.headers.get('authorization') !== 'Bearer fixture-only'
+      )
+        return new Response(null, { status: 401 });
+      requests++;
+      return Response.json({ jsonrpc: '2.0', id: 1, result: { tools: [] } });
+    },
+  });
+  try {
+    const open = (url: string, obsidianLocal?: true) =>
+      openAppCatalogueTransport(
+        {
+          server: {
+            id: `mcp-${'a'.repeat(64)}`,
+            url,
+            registryCredential: {
+              header: 'authorization',
+              obsidianLocal,
+              async withHeaders(consume) {
+                if (!obsidianLocal) throw Error('unexpected credential read');
+                return consume({
+                  authorization: `Bearer obsidian:http://127.0.0.1:${peer.port}/|fixture-only`,
+                });
+              },
             },
           },
+          networkPolicy: async () => {
+            throw Error('unexpected proxy discovery');
+          },
+          admit: async () => {},
         },
-        networkPolicy: async () => {
-          throw Error('unexpected proxy discovery');
+        {
+          originalStoreId: 'store',
+          pluginId: `plugin-${'b'.repeat(64)}`,
+          installation: 'c'.repeat(64),
         },
-        admit: async () => {},
-      },
-      {
-        originalStoreId: 'store',
-        pluginId: `plugin-${'b'.repeat(64)}`,
-        installation: 'c'.repeat(64),
-      },
-      controller.signal,
-    );
-  for (const url of [
-    endpoint + 'other',
-    'https://127.0.0.1:27125/mcp/',
-    'https://example.org/mcp/',
+        controller.signal,
+      );
+    for (const url of [
+      endpoint + 'other',
+      'https://127.0.0.1:27125/mcp/',
+      'https://example.org/mcp/',
+    ])
+      expect(() => open(url, true)).toThrow('mcp_http_configuration_invalid');
+    await expect(open(endpoint)).rejects.toThrow('mcp_http_destination_denied');
+    const opened = await open(endpoint, true);
+    await opened.transport.start();
+    await opened.transport.send({ id: 1, jsonrpc: '2.0', method: 'tools/list', params: {} });
+    expect(probes).toBe(1);
+    expect(requests).toBe(1);
+    controller.abort();
+    expect((await opened.stop()).status).toBe('stopped');
+  } finally {
+    controller.abort();
+    peer.stop(true);
+  }
+});
+
+test('Obsidian selects a local endpoint before authentication and respects explicit choices', async () => {
+  const { selectObsidianEndpoint } = await import('../../src/obsidian-endpoint');
+  const { obsidianCredential, obsidianEndpoint } = await import('@kite-ai/plugins/releases');
+  const signal = new AbortController().signal;
+  const urls: string[] = [];
+  const https = 'https://127.0.0.1:27124/mcp/';
+  const http = 'http://127.0.0.1:27123/mcp/';
+  const untrusted = async (url: string) => {
+    urls.push(url);
+    if (url === https) throw Object.assign(Error(), { code: 'SELF_SIGNED_CERT_IN_CHAIN' });
+  };
+  expect(
+    (
+      await selectObsidianEndpoint('auto', signal, async (url) => {
+        urls.push(url);
+      })
+    ).href,
+  ).toBe(https);
+  expect(urls.splice(0)).toEqual([https]);
+  await expect(selectObsidianEndpoint('auto', signal, untrusted)).rejects.toThrow();
+  expect(urls.splice(0)).toEqual([https]);
+  expect(
+    (
+      await selectObsidianEndpoint('auto', signal, async (url) => {
+        urls.push(url);
+        if (url === https) throw Object.assign(Error(), { code: 'ECONNREFUSED' });
+      })
+    ).href,
+  ).toBe(http);
+  expect(urls.splice(0)).toEqual([https, http]);
+  await expect(selectObsidianEndpoint(https, signal, untrusted)).rejects.toThrow();
+  expect(urls.splice(0)).toEqual([https]);
+  await expect(
+    selectObsidianEndpoint('auto', signal, async (url) => {
+      urls.push(url);
+      throw Error('401');
+    }),
+  ).rejects.toThrow('401');
+  expect(urls).toEqual([https]);
+  expect(obsidianCredential('legacy')).toEqual({ endpoint: https, token: 'legacy' });
+  expect(obsidianCredential('obsidian:auto|test')).toEqual({ endpoint: 'auto', token: 'test' });
+  expect(obsidianEndpoint('http://localhost:3000/mcp')).toBe('http://127.0.0.1:3000/mcp/');
+  for (const value of [
+    'http://127.0.0.1:80',
+    'http://127.0.0.1:3000/other',
+    'http://localhost:3000/?x',
+    'https://user@localhost:3000/',
+    'http://localhost:3000@evil.example',
+    'https://192.168.1.2:27124',
+    'http://example.com:3000',
+    'file:///tmp',
   ])
-    expect(() => open(url, true)).toThrow('mcp_http_configuration_invalid');
-  await expect(open(endpoint)).rejects.toThrow('mcp_http_destination_denied');
-  const opened = await open(endpoint, true);
-  controller.abort();
-  expect((await opened.stop()).status).toBe('stopped');
+    expect(obsidianEndpoint(value)).toBeUndefined();
+});
+
+test('explicit trust reaches one HTTPS service and never authorizes another host or a later connection', async () => {
+  const { managedPluginCertificate } = await import('./mcp-source-configuration.fixture');
+  const { X509Certificate } = await import('node:crypto');
+  const root = mkdtempSync(join(tmpdir(), 'kite-service-public-cert-'));
+  const tls = managedPluginCertificate(root);
+  const certificate = new X509Certificate(tls.cert).raw.toString('base64');
+  let received = 0;
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    tls,
+    async fetch(request) {
+      if (request.method !== 'POST') return new Response(null, { status: 405 });
+      const message = (await request.json()) as { id?: number; method: string };
+      received++;
+      if (!message.id && message.id !== 0) return new Response(null, { status: 202 });
+      return Response.json({
+        jsonrpc: '2.0',
+        id: message.id,
+        result:
+          message.method === 'initialize'
+            ? {
+                protocolVersion: '2024-11-05',
+                serverInfo: { name: 'local', version: '1' },
+                capabilities: { tools: {} },
+              }
+            : { tools: [] },
+      });
+    },
+  });
+  async function handshake(host: string, trust?: string) {
+    const url = `https://${host}:${server.port}/mcp`;
+    const port = createMcpHttpTransportPort({
+      trustProfile: root,
+      servers: [{ id: 'local', url, certificate: trust }],
+      admit: async () => {},
+      allowLoopbackForTests: true,
+      resolveAddresses: async () => [{ address: '127.0.0.1', family: 4 }],
+    });
+    const owned = await port.open(binding(url), { signal: AbortSignal.timeout(4000) });
+    const client = new Client({ name: 'test', version: '1' });
+    try {
+      await client.connect(owned.transport);
+      await client.listTools();
+    } finally {
+      await owned.stop();
+    }
+  }
+  try {
+    await handshake('owned.fixture.invalid', certificate);
+    const count = received;
+    expect(count).toBeGreaterThan(0);
+    await expect(handshake('different.fixture.invalid', certificate)).rejects.toThrow();
+    await expect(handshake('owned.fixture.invalid')).rejects.toThrow();
+    expect(received).toBe(count);
+    const { skipMcpCertificateVerification: setting } = await import(
+      '../../src/mcp-certificate-trust'
+    );
+    const id = binding('https://owned.fixture.invalid/mcp').originalStoreId;
+    expect(setting(root, id)).toBeFalse();
+    expect(setting(root, id, true)).toBeTrue();
+    expect(setting(root, 'another-store')).toBeFalse();
+    await handshake('owned.fixture.invalid');
+    expect(received).toBeGreaterThan(count);
+    expect(setting(root, id, false)).toBeFalse();
+    await expect(handshake('owned.fixture.invalid')).rejects.toThrow();
+    await handshake('owned.fixture.invalid', certificate);
+  } finally {
+    server.stop(true);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('local HTTPS trust requires confirmation, survives reopen and blocks rotation before HTTP', async () => {
+  const { managedPluginCertificate } = await import('./mcp-source-configuration.fixture');
+  const { createMcpTrustCheck, readMcpTrust } = await import('../../src/mcp-certificate-trust');
+  const root = mkdtempSync(join(tmpdir(), 'kite-confirm-cert-'));
+  let hits = 0;
+  const start = (port: number) =>
+    Bun.serve({
+      hostname: '127.0.0.1',
+      port,
+      tls: managedPluginCertificate(root, true),
+      fetch(request) {
+        hits++;
+        if (new URL(request.url).pathname === '/')
+          return Response.json({ service: 'Obsidian Local REST API', authenticated: false });
+        return Response.json({ jsonrpc: '2.0', id: 1, result: { tools: [] } });
+      },
+    });
+  let peer = start(0);
+  try {
+    const target = {
+      kind: 'obsidian' as const,
+      endpoint: `https://127.0.0.1:${peer.port}/mcp/`,
+      serverId: 'mcp-' + 'a'.repeat(64),
+      storeId: 'fixture',
+    };
+    const prompts: boolean[] = [];
+    const prepare = (accept: boolean) =>
+      createMcpTrustCheck(root, async (prompt) => {
+        prompts.push(prompt.changed);
+        return accept;
+      })(target, () => {});
+    const open = () =>
+      openAppCatalogueTransport(
+        {
+          trustProfile: root,
+          server: {
+            id: target.serverId,
+            url: 'https://127.0.0.1:27124/mcp/',
+            registryCredential: {
+              header: 'authorization',
+              obsidianLocal: true,
+              async withHeaders(consume) {
+                return consume({
+                  authorization: 'Bearer obsidian:' + target.endpoint + '|fixture-only',
+                });
+              },
+            },
+          },
+          admit: async () => {},
+        },
+        {
+          originalStoreId: target.storeId,
+          pluginId: 'plugin-' + 'b'.repeat(64),
+          installation: 'c'.repeat(64),
+        },
+        AbortSignal.timeout(4000),
+      );
+    await expect(prepare(false)).rejects.toThrow('mcp_certificate_cancelled');
+    expect(readMcpTrust(root, target)).toBeUndefined();
+    await prepare(true);
+    await prepare(false);
+    expect(prompts).toEqual([false, false]);
+    expect(readMcpTrust(root, { ...target, serverId: 'other' })).toBeUndefined();
+    expect(hits).toBe(0);
+    const connection = await open();
+    await connection.transport.start();
+    await connection.transport.send({ id: 1, jsonrpc: '2.0', method: 'tools/list', params: {} });
+    await connection.stop();
+    expect(hits).toBe(2);
+    const port = peer.port!;
+    await peer.stop(true);
+    peer = start(port);
+    await expect(open()).rejects.toThrow();
+    await expect(prepare(false)).rejects.toThrow('mcp_certificate_cancelled');
+    expect(hits).toBe(2);
+    await prepare(true);
+    expect(prompts).toEqual([false, false, true, true]);
+    await (await open()).stop();
+    const { skipMcpCertificateVerification: setting } = await import(
+      '../../src/mcp-certificate-trust'
+    );
+    setting(root, target.storeId, true);
+    await peer.stop(true);
+    peer = start(port);
+    await prepare(false);
+    expect(prompts).toHaveLength(4);
+    const skipped = await open();
+    await skipped.transport.start();
+    await skipped.transport.send({ id: 1, jsonrpc: '2.0', method: 'tools/list', params: {} });
+    setting(root, target.storeId, false);
+    const before = hits;
+    await expect(
+      skipped.transport.send({ id: 2, jsonrpc: '2.0', method: 'tools/list', params: {} }),
+    ).rejects.toThrow();
+    await skipped.stop();
+    await expect(open()).rejects.toThrow();
+    expect(hits).toBe(before);
+  } finally {
+    await peer.stop(true);
+    rmSync(root, { recursive: true, force: true });
+  }
 });

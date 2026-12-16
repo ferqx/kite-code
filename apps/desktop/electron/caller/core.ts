@@ -918,6 +918,7 @@ export class NativeCaller {
           : undefined,
       () => this.changed(),
       privateData,
+      agentPlugins?.checkMcpTrust,
     );
     this.mcp = new NativeMcpSettings(
       client,

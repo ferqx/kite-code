@@ -62,12 +62,15 @@ export class NativeUserMcpSettings {
   private sequence = 0;
   private readEpoch = 0;
   private unavailable = false;
+  private readonly checkTrust?: import('@kite-ai/service/paired').McpTrustCheck;
   constructor(
     client: AgentClient,
     current: () => Scope | undefined,
     notify: () => void,
     data?: NativeUserMcpData,
+    checkTrust?: import('@kite-ai/service/paired').McpTrustCheck,
   ) {
+    this.checkTrust = checkTrust;
     this.client = client;
     this.current = current;
     this.notify = notify;
@@ -260,6 +263,13 @@ export class NativeUserMcpSettings {
     });
   }
   submit(observationId: number, raw: NativeUserMcpOperation): Promise<NativeUserMcpSubmission> {
+    return this.prepare(observationId, raw, false);
+  }
+  private prepare(
+    observationId: number,
+    raw: NativeUserMcpOperation,
+    checked: boolean,
+  ): Promise<NativeUserMcpSubmission> {
     if (this.unavailable || !this.data) throw new ClientError('mcp_storage_unavailable');
     const observed = this.observation(observationId),
       operation = parseNativeUserMcpOperation(raw);
@@ -304,6 +314,28 @@ export class NativeUserMcpSettings {
         ))
     )
       throw new ClientError('mcp_operation_pending');
+    if (
+      !checked &&
+      this.checkTrust &&
+      (operation.kind === 'connect' || operation.kind === 'reconnect') &&
+      source?.enabled &&
+      !source.manualCertificate &&
+      source.transport === 'http' &&
+      source.address?.startsWith('https://')
+    ) {
+      const verify = () => {
+        this.observation(observationId);
+      };
+      return this.checkTrust(
+        {
+          kind: 'user',
+          serverId: source.id,
+          storeId: observed.scope.storeId,
+          endpoint: source.address,
+        },
+        verify,
+      ).then(() => this.prepare(observationId, operation, true));
+    }
     if (this.data.userMcps().length + this.data.mcps().length >= 128) {
       const terminal = [...this.entries.values()].find(
         (entry) =>

@@ -228,6 +228,7 @@ export interface McpSourceConfigurationOptions {
   >;
   http?: Pick<
     McpHttpPortOptions,
+    | 'trustProfile'
     | 'resolveAddresses'
     | 'allowLoopbackForTests'
     | 'trustedTestCertificate'

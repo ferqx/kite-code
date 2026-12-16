@@ -34,7 +34,7 @@ export class GlobalPluginTools {
     check();
     if (
       status.kind !== 'status' ||
-      !status.credentialPresent ||
+      (!status.credentialPresent && !status.anonymousReady) ||
       status.requiresLogin ||
       status.submission?.phase === 'pending' ||
       status.submission?.phase === 'outcome_unknown'
@@ -62,7 +62,7 @@ export class GlobalPluginTools {
         check();
         if (
           next.kind !== 'status' ||
-          !next.credentialPresent ||
+          (!next.credentialPresent && !next.anonymousReady) ||
           next.requiresLogin ||
           next.observation !== status.observation ||
           (next.submission && next.submission.phase !== 'completed')

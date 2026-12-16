@@ -332,8 +332,11 @@ export default {
   'obsidianCommunityPlugins':
     '在 Obsidian 開啟目標儲存庫，前往「設定 → 社群外掛程式」。首次使用時，依提示開啟社群外掛程式。',
   'obsidianInstallPlugin': '點選「瀏覽」，搜尋 Local REST API，依序點選「安裝」和「啟用」。',
-  'obsidianCopyKey':
-    '開啟 Local REST API 設定，複製 API Key 並貼到下方。連線前請依說明信任本機 HTTPS 憑證。',
+  'obsidianCopyKey': '從 Local REST API 設定複製 API Key 並貼到下方。自動連線優先使用 HTTPS。',
+  'obsidianAddress': '服務位址（選填）',
+  'obsidianAuto': '留空自動連線，或填寫 https://127.0.0.1:27124/',
+  'obsidianInvalid': '請輸入本機 HTTP 或 HTTPS 位址及連接埠（1024–65535），路徑留空或使用 /mcp/。',
+  'obsidianFailed': '尚未確認連線。請檢查金鑰、連接埠和目標庫，保持 Obsidian 開啟後重試。',
   'obsidianSetupGuide': '外掛安裝與憑證說明',
   'memosSetup': '輸入 Memos 0.27 以上的公開 HTTPS 網址（以 /mcp 結尾），在個人設定建立權杖。',
   'siyuanSetup': '在思源「設定 → 驗證」複製 API Token，保持思源執行並使用連接埠 6806。',

@@ -44,6 +44,7 @@ const accessToken = 'fixture-user:fixture-grant:fixture-credential';
 let tokenMode: 'normal' | 'rejected' | 'invalid' = 'normal';
 let clock = Date.now();
 let allowRefresh = false;
+let learnMode: 'public' | 'failure' | 'oauth' = 'public';
 let issuer = '';
 const remote = Bun.serve({
   hostname: '127.0.0.1',
@@ -54,7 +55,7 @@ const remote = Bun.serve({
     calls.push(path);
     if (path.startsWith('/.well-known/oauth-protected-resource'))
       return Response.json({
-        resource: `${issuer}/mcp`,
+        resource: learnMode === 'oauth' ? `${issuer}/learn` : `${issuer}/mcp`,
         authorization_servers: [`${issuer}/mcp`],
         scopes_supported: ['docs.read'],
       });
@@ -70,15 +71,19 @@ const remote = Bun.serve({
         token_endpoint_auth_methods_supported: ['none'],
         code_challenge_methods_supported: ['S256'],
       });
-    if (path === '/mcp' || path === '/github' || path === '/notes/mcp') {
+    if (path === '/learn' || path === '/mcp' || path === '/github' || path === '/notes/mcp') {
       if (request.method !== 'POST') return new Response(null, { status: 405 });
+      if (path === '/learn' && learnMode === 'failure') return new Response(null, { status: 503 });
+      if (path === '/learn' && learnMode === 'public')
+        assert.equal(request.headers.has('authorization'), false);
       const accepted =
+        (path === '/learn' && learnMode === 'public') ||
         request.headers.get('authorization') ===
-        (path === '/notes/mcp'
-          ? 'Bearer fixture-memos'
-          : path === '/github'
-            ? 'Bearer fixture-github'
-            : `Bearer ${accessToken}`);
+          (path === '/notes/mcp'
+            ? 'Bearer fixture-memos'
+            : path === '/github'
+              ? 'Bearer fixture-github'
+              : `Bearer ${accessToken}`);
       if (!accepted) {
         assert.equal(request.headers.has('authorization'), false);
         assert.equal(request.headers.has('cookie'), false);
@@ -231,13 +236,38 @@ const remote = Bun.serve({
 });
 issuer = `https://owned.fixture.invalid:${remote.port}`;
 const releases = { ...(await import('@kite-ai/plugins/releases')) };
+// Replace only endpoint data. Both public discovery and installed bindings
+// must resolve the same fixture release without granting any new adapter.
+const fixtureApps: typeof releases.pluginApps = [
+  { id: 'microsoft-learn', releases: [{ version: '0.1.0', endpoint: issuer + '/learn' }] },
+  ...releases.pluginApps.filter((app) => app.id === 'memos'),
+  { id: 'feishu', releases: [{ version: '0.1.0', endpoint: `${issuer}/mcp` }] },
+  { id: 'github', releases: [{ version: '0.1.0', endpoint: `${issuer}/github`, bearer: true }] },
+];
+const fixtureBindings = new Map(
+  fixtureApps.map((app) => {
+    const id = 'kite-apps:' + app.id;
+    const config = releases.appConnectionConfig(id)!;
+    return [
+      id,
+      {
+        ...releases.appBinding(id, config.endpoint),
+        connectionConfig: { ...config, endpoint: app.releases[0].endpoint },
+      },
+    ] as const;
+  }),
+);
+function fixtureConfig(id?: string, endpoint?: string) {
+  const config = fixtureBindings.get(id ?? '')?.connectionConfig;
+  return endpoint === undefined || endpoint === config?.endpoint ? config : undefined;
+}
 mock.module('@kite-ai/plugins/releases', () => ({
   ...releases,
-  pluginApps: [
-    ...releases.pluginApps.filter((app) => app.id === 'memos'),
-    { id: 'feishu', releases: [{ version: '0.1.0', endpoint: `${issuer}/mcp` }] },
-    { id: 'github', releases: [{ version: '0.1.0', endpoint: `${issuer}/github`, bearer: true }] },
-  ],
+  pluginApps: fixtureApps,
+  appConnectionConfig: fixtureConfig,
+  appBinding(id: string | undefined, endpoint: string) {
+    return fixtureConfig(id, endpoint) ? fixtureBindings.get(id ?? '') : {};
+  },
 }));
 const { createAgentPluginStore, resolveMarketplaceApp } = await import('../../src/agent-plugins');
 const { createDefaultProcessConfiguration } = await import('../../src/configuration');
@@ -897,6 +927,35 @@ try {
   await request('clear', { ...memos, observation: savedMemos.observation });
   assert.equal((await status(memos)).credentialPresent, false);
   assert.equal(connections.ready(expectedStoreId, memos.pluginId, memos.serverId), false);
+  const learn = install('microsoft-learn');
+  const browsers = launches.length;
+  const before = calls.length;
+  const initialLearn = await status(learn);
+  assert.equal(initialLearn.credentialPresent, false);
+  assert.equal(calls.length, before);
+  const start = await operation('login', learn);
+  await wait(start.commandId, 'completed', learn);
+  assert.equal(launches.length, browsers);
+  assert.equal(connections.ready(expectedStoreId, learn.pluginId, learn.serverId), true);
+  const live = await status(learn);
+  assert.equal(live.anonymousReady, true);
+  assert.equal(live.requiresLogin, false);
+  assert.equal(live.credentialPresent, false);
+  assert.equal(plugins.appInstallationConnected(learn.pluginId, learn.serverId), true);
+  assert.equal((await request('tools', learn))?.kind, 'tools');
+  await connections.invalidate(learn.serverId);
+  learnMode = 'failure';
+  const failedLearn = await operation('login', learn);
+  await wait(failedLearn.commandId, 'failed', learn);
+  assert.equal(launches.length, browsers);
+  learnMode = 'oauth';
+  const learnAuth = await operation('login', learn);
+  await wait(learnAuth.commandId, 'pending', learn);
+  assert.equal(launches.length, browsers + 1);
+  assert.equal((await callback()).status, 200);
+  await wait(learnAuth.commandId, 'completed', learn);
+  assert.equal((await status(learn)).credentialPresent, true);
+  assert.equal(connections.ready(expectedStoreId, learn.pluginId, learn.serverId), true);
   console.log('verified global plugin account');
 } finally {
   releaseGitHub.resolve();

@@ -253,7 +253,7 @@ export async function pluginMcpLoginPrompt(
       const ready = await read();
       if (!current()) return;
       if (immediate) {
-        if (!ready?.directLogin || !ready.credentialPresent)
+        if (!ready?.directLogin || (!ready.credentialPresent && !ready.ready))
           throw new AppConnectionFailure(
             displayText('settings', 'authorizationUnknownRefreshConnectionStatus'),
           );

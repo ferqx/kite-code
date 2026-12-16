@@ -1,4 +1,9 @@
 export default {
+  'mcpTrustConnect': '信任並連線',
+  'mcpTrustChanged': '服務憑證已更換',
+  'mcpTrustFirst': '要信任此服務的憑證嗎？',
+  'mcpTrustIssuer': '簽發者',
+  'mcpTrustVerify': '請向服務端核對指紋。僅對此服務位址信任這張憑證。',
   'webAnnotationSnapshot': '網頁註解-{id}-快照.jpg',
   'pdfSelectionImage': 'PDF 選取範圍.png',
   'sending': '正在傳送…',

@@ -1,3 +1,4 @@
+import { pluginApp } from '@kite-ai/plugins';
 import { displayText } from '@kite-ai/ui/desktop/messages';
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import type { NativeSettingsRequestPort } from './native-bridge';
@@ -402,6 +403,10 @@ export function useMarketCatalogue(
             : {
                 ...row,
                 account,
+                ...(ready &&
+                  pluginApp(plugin.marketplaceEntryId)?.automatic && {
+                    installationComplete: true,
+                  }),
                 mcp: row.mcp.map((item) =>
                   item.serverId === serverId ? { ...item, ready } : item,
                 ),

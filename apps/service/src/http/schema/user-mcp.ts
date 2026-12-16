@@ -16,6 +16,8 @@ const sourceEntry = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('http'),
     url: z.string().min(1).max(8192),
+    auth: z.strictObject({ type: z.enum(['none', 'oauth']) }).optional(),
+    certificate: z.string().min(1).max(8192).optional(),
     bearerTokenEnv: z
       .string()
       .regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/)
@@ -98,6 +100,7 @@ export const UserMcpSettingsViewSchema = z.strictObject({
       address: z.string().max(8192).nullable(),
       enabled: z.boolean(),
       configured: z.boolean(),
+      manualCertificate: z.literal(true).optional(),
       diagnostics: z.array(code),
       authentication: UserMcpAuthenticationSchema,
       connection: UserMcpConnectionSchema,

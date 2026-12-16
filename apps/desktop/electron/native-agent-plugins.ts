@@ -5,7 +5,12 @@ import type { PluginCatalogueResult, PluginCatalogueScope } from '@kite-ai/agent
 import { isMcpRegistryCredentialSecrets, managedPluginMcpServerId } from '@kite-ai/agent/mcp-entry';
 import { ClientError } from '@kite-ai/client';
 import { pluginApp } from '@kite-ai/plugins';
-import { knowledgeBinding } from '@kite-ai/plugins/releases';
+import {
+  knowledgeBinding,
+  memosCredential,
+  obsidianCredential,
+  obsidianMcpEndpoint,
+} from '@kite-ai/plugins/releases';
 import {
   type AgentPluginFiles,
   appVersionForRevision,
@@ -17,6 +22,7 @@ import {
   registryHostMirrors,
   type registryInspection,
 } from '@kite-ai/service/agent-plugins';
+import type { McpTrustCheck } from '@kite-ai/service/paired';
 import type { NativeMcpSubmission } from '../src/mcp-bridge';
 import type {
   NativeInstalledPlugin,
@@ -123,6 +129,8 @@ function registrationError(error: unknown): never {
   throw error;
 }
 export type NativeAgentPluginPorts = {
+  mcpTls?: (storeId: string, enabled?: boolean) => boolean;
+  checkMcpTrust?: McpTrustCheck;
   googleWorkspace?(
     request: import('../src/google-workspace-bridge').NativeGoogleWorkspaceRequest,
     scope: { generation: number; storeId: string },
@@ -146,6 +154,8 @@ export type NativeAgentPluginPorts = {
     ):
       | {
           installation: string;
+          obsidianLocal?: true;
+          knowledgeApp?: string;
           revision: string;
           header?: NativePluginDetails['mcp'][number]['registryCredential'];
         }
@@ -380,6 +390,21 @@ export class NativeAgentPlugins {
     this.activeWork = activeWork;
   }
 
+  mcpTls(generation: number, storeId: string, enabled?: boolean) {
+    const current = this.current();
+    if (
+      this.closed ||
+      !this.ports.mcpTls ||
+      current?.generation !== generation ||
+      current.storeId !== storeId
+    )
+      throw new ClientError('mcp_scope_mismatch');
+    return {
+      kind: 'settings.general.mcpTls' as const,
+      storeId,
+      enabled: this.ports.mcpTls(storeId, enabled),
+    };
+  }
   private takeInspection() {
     const prior = this.inspection;
     this.inspection = undefined;
@@ -423,7 +448,11 @@ export class NativeAgentPlugins {
   private async accountSummary(
     plugin: NativeInstalledPlugin,
     expectedStoreId: string,
-  ): Promise<Pick<NativeInstalledPlugin, 'account'> | undefined> {
+  ): Promise<
+    | (Pick<NativeInstalledPlugin, 'account'> &
+        Partial<Pick<NativeInstalledPlugin, 'mcp' | 'installationComplete'>>)
+    | undefined
+  > {
     const port = this.ports.pluginAuthorization;
     const server = plugin.mcp[0];
     if (
@@ -454,6 +483,15 @@ export class NativeAgentPlugins {
           binding.installation
       )
         return { account: 'unavailable' };
+      if (result.anonymousReady && !result.submission) {
+        return {
+          account: 'authorized',
+          installationComplete: true,
+          mcp: plugin.mcp.map((item) =>
+            item.serverId === serverId ? { ...item, ready: true } : item,
+          ),
+        };
+      }
       return {
         account:
           result.submission?.phase === 'pending'
@@ -539,6 +577,39 @@ export class NativeAgentPlugins {
         !previous.allowed.has(operation)
       )
         throw new ClientError('plugin_mcp_observation_changed');
+      if (request.operation === 'save' && this.ports.checkMcpTrust) {
+        const binding = check();
+        const kind = binding.obsidianLocal
+          ? 'obsidian'
+          : binding.knowledgeApp === 'memos'
+            ? 'memos'
+            : undefined;
+        if (kind) {
+          const saved = (kind === 'obsidian' ? obsidianCredential : memosCredential)(
+            request.secret,
+          );
+          if (!saved) throw new ClientError('mcp_registry_credential_scope_changed');
+          if (!saved.certificate) {
+            const endpoint = saved.endpoint === 'auto' ? obsidianMcpEndpoint : saved.endpoint;
+            const verify = () => {
+              checkInstallation();
+              if (this.accountObservation !== previous || this.accountSequence !== sequence)
+                throw new ClientError('plugin_mcp_observation_changed');
+            };
+            await this.ports.checkMcpTrust(
+              {
+                storeId: expectedStoreId,
+                serverId,
+                kind,
+                endpoint,
+                automatic: saved.endpoint === 'auto',
+              },
+              verify,
+            );
+            verify();
+          }
+        }
+      }
       this.accountObservation = undefined;
       this.globalTools.invalidate(serverId);
       const observation = previous.value;
@@ -582,6 +653,7 @@ export class NativeAgentPlugins {
       kind: 'settings.plugins.account',
       serverId,
       observationId: sequence,
+      ...(result.anonymousReady && { anonymousReady: true as const }),
       credentialPresent: result.credentialPresent,
       requiresLogin: result.requiresLogin,
       ...(result.submission && { submission: result.submission }),

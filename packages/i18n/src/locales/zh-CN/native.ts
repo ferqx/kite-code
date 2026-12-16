@@ -1,4 +1,9 @@
 export default {
+  'mcpTrustConnect': '信任并连接',
+  'mcpTrustChanged': '服务证书已更换',
+  'mcpTrustFirst': '是否信任此服务的证书？',
+  'mcpTrustIssuer': '颁发者',
+  'mcpTrustVerify': '请与服务端核对指纹。确认后，Kite 只对此服务地址信任这张证书。',
   'webAnnotationSnapshot': '网页注释-{id}-快照.jpg',
   'pdfSelectionImage': 'PDF 选区.png',
   'sending': '正在发送…',

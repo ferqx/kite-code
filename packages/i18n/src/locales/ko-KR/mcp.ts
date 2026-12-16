@@ -1,4 +1,18 @@
 export default {
+  'skipMcpTls': 'SSL 인증서 검증 건너뛰기',
+  'skipMcpTlsHelp':
+    '원격 서비스를 포함한 모든 앱 및 사용자 지정 MCP에 적용됩니다. 사칭 서비스에 키와 데이터가 노출될 수 있습니다. 변경 후 다시 연결하세요.',
+  'skipMcpTlsError': '설정을 확인할 수 없습니다. 다시 시도하세요.',
+  'mcpAdvancedTrust': '고급 설정',
+  'mcpTrustCancelled': '인증서 신뢰를 취소하여 연결하지 않았습니다.',
+  'mcpAuthMode': '인증 방식',
+  'mcpAutomatic': '자동',
+  'mcpNoAuth': '인증 없음',
+  'mcpCustomHeaders': '사용자 지정 헤더',
+  'mcpCertificate': '서버 인증서 (선택, 공개 PEM)',
+  'mcpCertificateInvalid': '인증서와 지문을 확인하세요',
+  'mcpTrust': '이 주소에서만 신뢰',
+
   'addMCP': 'MCP 추가',
   'deleteMCP': 'MCP 삭제',
   'changeEnabledState': '활성 상태 변경',

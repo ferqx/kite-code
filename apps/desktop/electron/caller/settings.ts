@@ -571,6 +571,14 @@ export async function invokeSettings(
     case 'state':
       result = this.state();
       break;
+    case 'settings.general.mcpTls.read':
+    case 'settings.general.mcpTls.save':
+      if (!this.agentPlugins) throw new ClientError('native_host_operation_unavailable');
+      return this.agentPlugins.mcpTls(
+        request.generation,
+        request.expectedStoreId,
+        request.method === 'settings.general.mcpTls.save' ? request.enabled : undefined,
+      );
     case 'settings.general.shell.read':
     case 'settings.general.shell.save':
       throw new ClientError('desktop_shell_settings_unavailable');

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, X509Certificate } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import { ConfigurationError } from './types';
 
@@ -125,6 +125,8 @@ export type McpSourceEntry =
   | {
       type: 'http';
       url: string;
+      auth?: { type: 'none' | 'oauth' };
+      certificate?: string;
       bearerTokenEnv?: string;
       headers?: Record<string, string>;
       headersFromEnv?: Record<string, string>;
@@ -173,7 +175,7 @@ export function validateMcpSourceEntry(
   const keys =
     entry.type === 'stdio'
       ? ['type', 'command', 'args', 'env', 'envPassthrough', 'cwd']
-      : ['type', 'url', 'bearerTokenEnv', 'headers', 'headersFromEnv'];
+      : ['type', 'auth', 'certificate', 'url', 'bearerTokenEnv', 'headers', 'headersFromEnv'];
   if (Object.keys(entry).some((key) => !keys.includes(key))) fail();
   const map = (input: unknown, validate: (key: string, value: unknown) => boolean, max: number) => {
     if (input === undefined) return;
@@ -265,6 +267,36 @@ export function validateMcpSourceEntry(
         fail('mcp_http_url_invalid');
     } catch {
       fail('mcp_http_url_invalid');
+    }
+    if (entry.auth !== undefined) {
+      const auth = entry.auth as Record<string, unknown>;
+      if (
+        !auth ||
+        typeof auth !== 'object' ||
+        Array.isArray(auth) ||
+        Object.keys(auth).length !== 1 ||
+        (auth.type !== 'oauth' && auth.type !== 'none') ||
+        entry.bearerTokenEnv !== undefined ||
+        entry.headersFromEnv !== undefined
+      )
+        fail('mcp_auth_unavailable');
+    }
+    if (entry.certificate !== undefined) {
+      if (
+        typeof entry.certificate !== 'string' ||
+        entry.certificate.length > 8192 ||
+        !(entry.url as string).startsWith('https://')
+      )
+        fail('mcp_certificate_invalid');
+      try {
+        if (
+          new X509Certificate(Buffer.from(entry.certificate, 'base64')).raw.toString('base64') !==
+          entry.certificate
+        )
+          fail('mcp_certificate_invalid');
+      } catch {
+        fail('mcp_certificate_invalid');
+      }
     }
     if (
       entry.bearerTokenEnv !== undefined &&

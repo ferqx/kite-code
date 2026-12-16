@@ -1,5 +1,6 @@
 /** Only declared app and guide namespaces may resolve a brand mark. */
 const bundled = new Set([
+  'microsoft-learn',
   'joplin',
   'zotero',
   'memos',

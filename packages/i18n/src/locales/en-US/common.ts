@@ -31,6 +31,8 @@ export default {
   'providerModels': '{name} models',
   'settings': 'Settings',
   'general': 'General',
+  'dataAndPrivacy': 'Data and privacy',
+  'network': 'Network',
   'appearance': 'Appearance',
   'providers': 'Providers & models',
   'roles': 'Model roles',

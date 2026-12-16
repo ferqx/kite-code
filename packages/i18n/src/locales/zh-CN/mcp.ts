@@ -1,4 +1,18 @@
 export default {
+  'skipMcpTls': '跳过 SSL 证书校验',
+  'skipMcpTlsHelp':
+    '适用于所有应用和自定义 MCP，包括远程服务。开启后，冒充服务的第三方可能获取密钥和数据。更改后请重新连接。',
+  'skipMcpTlsError': '无法确认设置，请重试。',
+  'mcpAdvancedTrust': '高级设置',
+  'mcpTrustCancelled': '已取消证书信任，未连接服务。',
+  'mcpAuthMode': '认证方式',
+  'mcpAutomatic': '自动',
+  'mcpNoAuth': '无需认证',
+  'mcpCustomHeaders': '自定义请求头',
+  'mcpCertificate': '服务证书（可选，粘贴公开 PEM 证书）',
+  'mcpCertificateInvalid': '请检查证书并确认指纹',
+  'mcpTrust': '仅对此地址信任此证书',
+
   'addMCP': '添加 MCP',
   'deleteMCP': '删除 MCP',
   'changeEnabledState': '更改启用状态',

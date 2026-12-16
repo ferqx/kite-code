@@ -211,6 +211,8 @@ Model 输入消息的可选 `images` 保留原 `mediaType/data`，参加完整�
 
 ## 完整目录读取
 
+自定义 HTTP 的 add 请求可包含仅指定 none 或 oauth 的 auth，以及公开证书的 DER Base64 字段 certificate。未设置认证方式时省略 auth。已手动配置证书的来源返回 manualCertificate 标记，供 Main 跳过重复信任提示。客户端不会将密钥值放进请求头配置，敏感值使用环境变量名。
+
 Native 的用户 MCP 设置使用 `getUserMcpSettings({storeId})`、`updateUserMcpSettings(request)`、`getUserMcpOperation(commandId,{storeId})`、`cancelUserMcpOperation(commandId,{storeId})` 和 `listUserMcpTools({storeId,serverId,generation,afterIndex?})`，均支持取消读取。它们单独要求 `user_mcp_settings`，只接闭合 user DTO，不接受 Session、Workspace 或项目 scope。读写前后核连接 generation 与真实 Store；提交结果还核原 command ID、read-set 和完整 operation，网络或结果验证不确定时只报告 unknown，不自动重试。原 ID 查询／取消不创建替代操作；工具分页核同一 generation、连续 index 和准确下页 cursor。原 Session MCP SDK 方法继续服务实际运行时和历史恢复。
 
 Native `listWorkspaceDirectory({storeId,afterSeq?,upperSeq?,limit?},{signal?})` 与 `listSessionDirectory({storeId,workspaceId?,afterSeq?,upperSeq?,snapshotCursor?,limit?},{signal?})` 返回具名页。Browser 同名方法不接受 Store，使用原文档准入身份。每页最多 200 项，序列保留 Decimal64；每次响应核 Store、冻结 upper、递增且不越界的 seq 和下一游标。未传快照约束时 snapshotCursor 是读时水位，可变化。传 Session 首 snapshotCursor 时须已有 `session_directory_activity`，每页另核相同水位，不将不同观察拼接成完整目录。

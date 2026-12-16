@@ -66,6 +66,8 @@ Windows 的[原生适配](os-credentials.ts)对 owned 记录使用[有界分段]
 
 ## Private MCP sources and approval metadata
 
+HTTP Add 允许 auth 仅含 type（none 或 oauth），不得与环境认证字段混用。省略 auth 时沿用自动发现或环境引用。用户级 certificate 只接受 HTTPS 地址和单张公开 X.509 DER 证书的规范 Base64，参与来源与传输摘要。
+
 用户级自定义 Add 的[有限声明语法](mcp-entry.ts)支持 STDIO command／args／非秘密 env／envPassthrough／cwd，以及 HTTP url／非秘密 headers／bearerTokenEnv／headersFromEnv；基本新请求总预算60000字节以内，原高级源文件的8192字符 command／cwd 能力保持。纯校验通过独立公共入口 `@kite-ai/agent/mcp-entry` 供 Electron Main 使用，避免导入整个配置模块及其 JSONC／凭据 I/O 依赖；Agent 构建同时交付该入口。Source 只保存和摘要化引用名字，不读取宿主环境。新标头和环境引用仅限用户来源，项目声明在发布与读取前均拒绝，不能借普通来源批准取得环境权限。原 Session Source Add 工具仍收 basic 字段；桌面命令名解析、环境值 materialization、跨层持久校验和证据归[Service owner](../../../../apps/service/README.md#自定义-mcp-表单与启动配置)。
 
 `readMcpSources({profilePath,workspacePath?,scope,variables?,maxBytes?,now?})` 是独立 host leaf。首次连接时，宿主可通过第二个参数在用户作用域预览一条尚未发布的来源。预览沿用正式来源的身份与规范化，拒绝覆盖已有同名项，不改动文件或磁盘读取版本。用户源固定为选定 Profile 的 `mcp.json`，项目源固定为实际 canonical Workspace 的 `.kite-code/mcp.json`；没有 home 发现、旧数据迁移、连接、Model 或 vault 端口。可信宿主提供准确 `scope {profileId,storeId,sessionId,workspaceId}` 和无 symlink 的 canonical 根目录。读取不创建目录、文件或锁。文件实际字节限额默认 1 MiB、最高 8 MiB，JSON 深度有限；没有整个 Server 目录的累计项数限额。

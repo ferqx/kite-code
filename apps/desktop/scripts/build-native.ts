@@ -43,6 +43,7 @@ import { type NativeAssets, parseNativeAssets, verifyNativeAsset } from '../elec
 import { buildImageDisplay } from './build-image-display';
 import { buildMacosAddressPopup } from './build-macos-address-popup';
 import { buildMacosMenuIcons } from './build-macos-menu-icons';
+import { buildNativeBundle } from './build-native-bundle';
 import { buildOfficePreviews } from './build-office-previews';
 import { buildWindowsAccess } from './build-windows-access';
 import {
@@ -132,7 +133,7 @@ async function buildNativeApp(
   const windowsAccessAsset = process.platform === 'win32' ? await buildWindowsAccess(outdir) : null;
   const macosAddressAsset =
     process.platform === 'darwin' ? buildMacosAddressPopup(outdir, macosSignCode) : null;
-  const helper = await Bun.build({
+  const helper = await buildNativeBundle({
     entrypoints: [join(root, 'electron/profile-access-helper.ts')],
     target: nodeService ? 'node' : 'bun',
     external: ['koffi', 'bun:ffi'],
@@ -145,7 +146,7 @@ async function buildNativeApp(
     naming: 'profile-access.js',
   });
   if (!helper.success) throw new AggregateError(helper.logs, 'native_profile_helper_build_failed');
-  const artifactHelper = await Bun.build({
+  const artifactHelper = await buildNativeBundle({
     entrypoints: [join(root, 'electron/artifact-access-helper.ts')],
     target: nodeService ? 'node' : 'bun',
     external: ['koffi', 'bun:ffi'],
@@ -178,7 +179,7 @@ async function buildNativeApp(
     'settings-preload',
     'trajectory-preload',
   ]) {
-    const result = await Bun.build({
+    const result = await buildNativeBundle({
       entrypoints: [join(root, 'electron', `${entry}.ts`)],
       target: 'node',
       format: 'cjs',

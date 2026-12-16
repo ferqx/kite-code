@@ -26,6 +26,7 @@
   [data-brand="canva"] > .kite-plugin-brand-icon,
   [data-brand="baidu-maps"] > .kite-plugin-brand-icon,
   [data-brand="amap"] > .kite-plugin-brand-icon,
+  [data-brand="microsoft-learn"] > .kite-plugin-brand-icon,
   [data-brand="joplin"] > .kite-plugin-brand-icon,
   [data-brand="zotero"] > .kite-plugin-brand-icon,
   [data-brand="memos"] > .kite-plugin-brand-icon,
@@ -221,6 +222,11 @@
 
 .kite-plugin-identity:has(> .kite-plugin-brand-icon)[data-brand="zhipu-search"] {
   --plugin-brand-image: url("./plugin-brand-icons/zhipu-search.png");
+  background: #fff;
+}
+
+.kite-plugin-identity:has(> .kite-plugin-brand-icon)[data-brand="microsoft-learn"] {
+  --plugin-brand-image: url("./plugin-brand-icons/microsoft-learn.ico");
   background: #fff;
 }
 

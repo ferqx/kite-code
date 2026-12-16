@@ -1,4 +1,18 @@
 export default {
+  'skipMcpTls': 'SSL 証明書の検証をスキップ',
+  'skipMcpTlsHelp':
+    'リモートを含むすべてのアプリとカスタム MCP に適用されます。なりすましによりキーやデータが漏れるおそれがあります。変更後に再接続してください。',
+  'skipMcpTlsError': '設定を確認できません。再試行してください。',
+  'mcpAdvancedTrust': '詳細設定',
+  'mcpTrustCancelled': '信頼をキャンセルしました。接続していません。',
+  'mcpAuthMode': '認証方式',
+  'mcpAutomatic': '自動',
+  'mcpNoAuth': '認証なし',
+  'mcpCustomHeaders': 'カスタムヘッダー',
+  'mcpCertificate': 'サーバー証明書（任意、公開 PEM）',
+  'mcpCertificateInvalid': '証明書と指紋を確認してください',
+  'mcpTrust': 'このアドレスでのみ信頼する',
+
   'addMCP': 'MCP を追加',
   'deleteMCP': 'MCP を削除',
   'changeEnabledState': '有効状態を変更',

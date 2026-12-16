@@ -1,5 +1,13 @@
 import type { PluginApp } from '@kite-ai/plugins';
-import { memosCredential, memosEndpoint, zoteroLocalGrant } from '@kite-ai/plugins/releases';
+import {
+  appConnectionConfig,
+  memosCredential,
+  memosEndpoint,
+  obsidianCredential,
+  obsidianEndpoint,
+  obsidianMcpEndpoint,
+  zoteroLocalGrant,
+} from '@kite-ai/plugins/releases';
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -14,6 +22,7 @@ import {
 import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { NativeSettingsRequestPort } from './native-bridge';
+import { McpEndpointField } from './native-mcp-certificate';
 import { mcpSettingsError } from './native-mcp-feedback';
 import { createPluginActions } from './native-plugin-actions';
 import { appConnectionError } from './native-storefront-mcp';
@@ -25,40 +34,69 @@ const setupKeys = new Map<string, 'memosSetup' | 'joplinSetup' | 'siyuanSetup' |
   ['kite-apps:siyuan', 'siyuanSetup'],
   ['kite-apps:zotero', 'zoteroSetup'],
 ] as const);
+export function ObsidianAddress({ disabled }: { disabled: boolean }) {
+  return <AppAddress disabled={disabled} obsidian />;
+}
 export function MemosAddress({ disabled }: { disabled: boolean }) {
-  const uiText = useTranslation('activity');
+  return <AppAddress disabled={disabled} obsidian={false} />;
+}
+function AppAddress({ disabled, obsidian }: { disabled: boolean; obsidian: boolean }) {
+  const text = useTranslation('activity');
   const id = useId();
   const [invalid, setInvalid] = useState(false);
+  const [url, setUrl] = useState('');
+  const parse = obsidian ? obsidianEndpoint : memosEndpoint;
+  const error = text(obsidian ? 'obsidianInvalid' : 'memosSetup');
   return (
     <>
-      <label htmlFor={id}>Memos HTTPS URL</label>
-      <Input
+      <McpEndpointField
         id={id}
-        type="url"
-        name="memosEndpoint"
-        required
         disabled={disabled}
-        placeholder="https://notes.example.org/mcp"
-        autoComplete="off"
+        endpoint={obsidian && !url ? obsidianMcpEndpoint : parse(url)}
+        label={obsidian ? text('obsidianAddress') : 'Memos HTTPS URL'}
+        name={obsidian ? 'obsidianEndpoint' : 'memosEndpoint'}
+        type={obsidian ? 'text' : 'url'}
+        required={!obsidian}
+        placeholder={obsidian ? text('obsidianAuto') : 'https://notes.example.org/mcp'}
+        aria-invalid={invalid || undefined}
+        aria-describedby={invalid ? `${id}-error` : undefined}
         onChange={(event) => {
-          const bad = !!event.target.value && !memosEndpoint(event.target.value);
-          event.target.setCustomValidity(bad ? uiText('memosSetup') : '');
-          setInvalid(false);
+          const value = event.target.value.trim();
+          setUrl(value);
+          const bad = !!value && !parse(value);
+          event.target.setCustomValidity(bad ? error : '');
+          setInvalid(obsidian && bad);
         }}
-        onBlur={(event) => setInvalid(!!event.target.value && !memosEndpoint(event.target.value))}
+        onBlur={() => setInvalid(!!url && !parse(url))}
       />
-      {invalid && <p role="alert">{uiText('memosSetup')}</p>}
+      {invalid && (
+        <p role="alert" id={`${id}-error`}>
+          {error}
+        </p>
+      )}
     </>
   );
 }
 export function appSecret(entryId: string | undefined, input: HTMLInputElement | null) {
-  if (entryId === 'kite-apps:zotero') return zoteroLocalGrant;
+  const config = appConnectionConfig(entryId);
+  if (config?.adapter === 'zotero') return zoteroLocalGrant;
   if (!input) return;
-  if (entryId !== 'kite-apps:memos') return input.value;
+  const cert = (input.form?.elements.namedItem('mcpCertificate') as HTMLInputElement | null)?.value;
+  if (config?.adapter === 'obsidian') {
+    const field = input.form?.elements.namedItem('obsidianEndpoint') as HTMLInputElement | null;
+    if (!field) return;
+    const address = field.value.trim();
+    const endpoint = address ? obsidianEndpoint(address) : cert ? obsidianMcpEndpoint : 'auto';
+    if (!endpoint) return;
+    const value =
+      (cert ? 'obsidian:tls:' + cert + '|' : '') + `obsidian:${endpoint}|${input.value}`;
+    return obsidianCredential(value) ? value : undefined;
+  }
+  if (config?.adapter !== 'memos') return input.value;
   const address = input.form?.elements.namedItem('memosEndpoint') as HTMLInputElement | null;
   const endpoint = address && memosEndpoint(address.value);
   if (!endpoint) return;
-  const combined = `${endpoint}|${input.value}`;
+  const combined = (cert ? 'tls:' + cert + '|' : '') + `${endpoint}|${input.value}`;
   return memosCredential(combined) ? combined : undefined;
 }
 const validToken = /^[!-~]{1,4096}$/u;
@@ -247,8 +285,9 @@ export function AppTokenInstallation({
   const uiText = useTranslation('activity');
 
   const setup = setupKeys.get(app.entryId);
-  const localGrant = app.entryId === 'kite-apps:zotero';
-  const obsidian = app.entryId === 'kite-apps:obsidian';
+  const config = appConnectionConfig(app.entryId);
+  const localGrant = config?.authentication === 'none';
+  const obsidian = config?.adapter === 'obsidian';
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
   const [error, setError] = useState('');
@@ -269,9 +308,11 @@ export function AppTokenInstallation({
           const code = (cause as Error)?.message;
           setError(
             code === 'mcp_connection_timeout'
-              ? setup
-                ? uiText('knowledgeTimeout')
-                : uiText('connectionUnconfirmedCheckYourTokenAndNetwork')
+              ? obsidian
+                ? uiText('obsidianFailed')
+                : setup
+                  ? uiText('knowledgeTimeout')
+                  : uiText('connectionUnconfirmedCheckYourTokenAndNetwork')
               : code === 'mcp_credential_store_unavailable' ||
                   code === 'mcp_credential_store_locked'
                 ? mcpSettingsError(code)
@@ -287,8 +328,11 @@ export function AppTokenInstallation({
           <li>{uiText('obsidianCopyKey')}</li>
         </ol>
       )}
+      {obsidian && config.editable && <ObsidianAddress disabled={busy || !!disabled} />}
       {setup && <p>{uiText(setup)}</p>}
-      {app.entryId === 'kite-apps:memos' && <MemosAddress disabled={busy || !!disabled} />}
+      {config?.adapter === 'memos' && config.editable && (
+        <MemosAddress disabled={busy || !!disabled} />
+      )}
       {!localGrant && (
         <>
           <label htmlFor={id}>{app.credentialGuide?.label ?? uiText('personalAccessToken')}</label>

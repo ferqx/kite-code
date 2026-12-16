@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import type { OwnedCredentialScope } from '@kite-ai/agent/config';
-import { createMcpOAuthProvider, type McpOAuthVault } from '@kite-ai/agent/mcp';
+import type { McpOAuthVault } from '@kite-ai/agent/mcp';
+import { adapterScope } from './mcp-app-adapters';
+import { connectionProvider } from './mcp-connection-manager';
 import type { openProfileAppTransport } from './mcp-http-port';
 import { openMcpOAuthBrowser } from './mcp-oauth-browser';
 import { createMcpOAuthSession, McpOAuthSessionError } from './mcp-oauth-session';
@@ -89,11 +91,7 @@ export function createPluginAccounts({
       const target = {
         endpoint: binding.endpoint,
         installInstance: binding.installInstance,
-        header: binding.header,
-        tencentDocsAuthorization: binding.tencentDocsAuthorization,
-        knowledgeApp: binding.knowledgeApp,
-        obsidianLocal: binding.obsidianLocal,
-        yuqueReadOnlyAdapter: binding.yuqueReadOnlyAdapter,
+        ...adapterScope({ ...binding, header: binding.header }),
         revision: binding.sourceRevision,
       };
       const manage = async (
@@ -110,58 +108,38 @@ export function createPluginAccounts({
         );
         return { ...result, requiresLogin: false };
       };
+      async function connection(): Promise<Connection> {
+        const pin = await registryCredentials.pin(
+          { storeId: expectedStoreId, pluginId, serverId },
+          target,
+          assertCurrent,
+        );
+        return {
+          server: {
+            ...server,
+            registryCredential: {
+              ...adapterScope(target),
+              withHeaders: async (consume) => pin.use(consume),
+            },
+          },
+          assertCurrent() {
+            assertCurrent();
+            pin.assertStoredCurrent();
+          },
+        };
+      }
       return {
         identity,
         bearer: true as const,
-        async connection(): Promise<Connection> {
-          const pin = await registryCredentials.pin(
-            { storeId: expectedStoreId, pluginId, serverId },
-            target,
-            assertCurrent,
-          );
-          return {
-            server: {
-              ...server,
-              registryCredential: {
-                header: 'authorization',
-                tencentDocsAuthorization: binding.tencentDocsAuthorization,
-                knowledgeApp: binding.knowledgeApp,
-                obsidianLocal: binding.obsidianLocal,
-                yuqueReadOnlyAdapter: binding.yuqueReadOnlyAdapter,
-                withHeaders: async (consume) => pin.use(consume),
-              },
-            },
-            assertCurrent() {
-              assertCurrent();
-              pin.assertStoredCurrent();
-            },
-          };
-        },
+        connection,
         async tools(signal: AbortSignal) {
-          const pin = await registryCredentials.pin(
-            { storeId: expectedStoreId, pluginId, serverId },
-            target,
-            assertCurrent,
-          );
+          const pinned = await connection();
           return readAppTools(
             input,
-            {
-              ...server,
-              registryCredential: {
-                header: 'authorization',
-                tencentDocsAuthorization: binding.tencentDocsAuthorization,
-                knowledgeApp: binding.knowledgeApp,
-                obsidianLocal: binding.obsidianLocal,
-                yuqueReadOnlyAdapter: binding.yuqueReadOnlyAdapter,
-                withHeaders: async (consume) => pin.use(consume),
-              },
-            },
+            { ...server, registryCredential: pinned.server.registryCredential },
             options.http,
             verify,
-            () => {
-              assertCurrent();
-              pin.assertStoredCurrent();
-            },
+            pinned.assertCurrent,
             signal,
           );
         },
@@ -195,10 +173,9 @@ export function createPluginAccounts({
     const observation = (revision: string | null, requiresLogin: boolean) =>
       digest([identity, revision, requiresLogin]);
     const providerFor = (signal: AbortSignal) =>
-      createMcpOAuthProvider({
+      connectionProvider({
         vault,
         scope,
-        redirectUrl: new URL('http://127.0.0.1/oauth/callback'),
         signal,
         assertFresh: assertCurrent,
         now: oauth?.now,
@@ -233,6 +210,26 @@ export function createPluginAccounts({
     return {
       identity,
       bearer: false as const,
+      automatic: binding.automatic,
+      challenged: () => oauthChallenges.get(scope.ownerDigest)?.status === 'login_required',
+      anonymous(): Connection {
+        if (!binding.automatic) return denied();
+        return {
+          assertCurrent,
+          server: {
+            ...server,
+            anonymous: true,
+            onUnauthorized(_binding, { resourceMetadataUrl, scopes }) {
+              assertCurrent();
+              oauthChallenges.set(scope.ownerDigest, {
+                status: 'login_required',
+                resourceMetadataUrl,
+                scopes,
+              });
+            },
+          },
+        };
+      },
       async connection(): Promise<Connection> {
         let revision: string | undefined;
         const check = () => {
@@ -282,6 +279,17 @@ export function createPluginAccounts({
         try {
           release = await acquireUserMcpOAuth(scope, signal);
           const status = await read(signal);
+          if (binding.automatic && !status.credentialPresent) {
+            return await readAppTools(
+              input,
+              server,
+              options.http,
+              verify,
+              assertCurrent,
+              signal,
+              () => {},
+            );
+          }
           if (!status.credentialPresent || status.requiresLogin) return denied();
           await verify();
           const grant = await createMcpOAuthSession({

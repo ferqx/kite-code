@@ -134,6 +134,8 @@ declare global {
 const methodNames = [
   'state',
   'settings.general.fileApplications.read',
+  'settings.general.mcpTls.read',
+  'settings.general.mcpTls.save',
   'settings.general.shell.read',
   'settings.general.shell.save',
   'settings.general.worktree.read',
@@ -216,6 +218,7 @@ const releaseMethods: ReadonlySet<string> = new Set([
 ]);
 const resultKinds: ReadonlySet<string> = new Set([
   'settings.general.fileApplications',
+  'settings.general.mcpTls',
   'settings.general.shell',
   'settings.general.worktree',
   'settings.general.worktree.picked',
@@ -461,6 +464,13 @@ export function isNativeSettingsRequest(value: unknown): value is NativeSettings
       value.method !== 'settings.general.worktree.pick' &&
       value.method !== 'settings.general.fileApplications.read') ||
       keys(value, ['method', 'generation'])) &&
+    (value.method !== 'settings.general.mcpTls.read' ||
+      (keys(value, ['method', 'generation', 'expectedStoreId']) &&
+        scopeId(value.expectedStoreId))) &&
+    (value.method !== 'settings.general.mcpTls.save' ||
+      (keys(value, ['method', 'generation', 'expectedStoreId', 'enabled']) &&
+        scopeId(value.expectedStoreId) &&
+        typeof value.enabled === 'boolean')) &&
     (!value.method.startsWith('settings.plugins.') || isNativePluginRequest(value))
   );
 }

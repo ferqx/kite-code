@@ -17,7 +17,6 @@ import {
 import type { Json } from '@kite-ai/agent/extensions';
 import {
   createMcpAdapter,
-  createMcpOAuthProvider,
   createUserMcpStdioTransportPort,
   type McpHostTransportPort,
   type McpStdioPortOptions,
@@ -44,6 +43,11 @@ import {
   type UserMcpToolsPage,
   UserMcpToolsPageSchema,
 } from './http/schema/user-mcp';
+import {
+  connectionProvider,
+  McpConnectionManager,
+  sourceAuthPolicy as policy,
+} from './mcp-connection-manager';
 import { createUserMcpHttpTransportPort, type McpHttpPortOptions } from './mcp-http-port';
 import {
   type McpEnvironmentReader,
@@ -78,6 +82,7 @@ export interface UserMcpManagementOptions {
   environment?: McpEnvironmentReader;
   http?: Pick<
     McpHttpPortOptions,
+    | 'trustProfile'
     | 'resolveAddresses'
     | 'allowLoopbackForTests'
     | 'trustedTestCertificate'
@@ -169,7 +174,7 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
     subjectId: string;
     requestDigest: string;
   };
-  const connections = new Map<string, Connection>();
+  const connections = new McpConnectionManager<Connection>();
   const previews = new AsyncLocalStorage<PendingSource>();
   const pendingSources = new Map<string, PendingSource>();
   // Transport callbacks may outlive the first connection. Fall back to the published source then.
@@ -343,18 +348,6 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
       hash(original.userCredentialBinding ?? null) === hash(current.userCredentialBinding ?? null)
     );
   }
-  const policy = (entry: McpPrivateSourceEntry): Auth['policy'] =>
-    entry.transport?.type !== 'http'
-      ? 'none'
-      : obj(entry.transport.auth).type === 'environment'
-        ? 'environment'
-        : obj(entry.transport.auth).type === 'credential'
-          ? 'credential'
-          : obj(entry.transport.auth).type === 'oauth'
-            ? 'oauth'
-            : Object.hasOwn(obj(entry.raw), 'auth')
-              ? 'none'
-              : 'auto';
   async function acceptedCredential(entry: McpPrivateSourceEntry) {
     const saved = entry.userCredentialBinding;
     if (!saved || saved.revoked || saved.expiresAt <= Date.now())
@@ -404,10 +397,9 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
     const loginAllowed =
       entry.server.enabled && (kind === 'oauth' || challenges.has(scope.ownerDigest));
     if (status !== 'available') return { policy: kind, status, loginAllowed };
-    const provider = createMcpOAuthProvider({
+    const provider = connectionProvider({
       vault,
       scope,
-      redirectUrl: new URL('http://127.0.0.1/oauth/callback'),
       signal,
       assertFresh: () => signal.throwIfAborted(),
       ...(options.oauth?.now ? { now: options.oauth.now } : {}),
@@ -477,10 +469,9 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
       if (action === 'revoke') return session.revoke();
       const current = await session.credential();
       if (!current) return null;
-      const provider = createMcpOAuthProvider({
+      const provider = connectionProvider({
         vault,
         scope,
-        redirectUrl: new URL('http://127.0.0.1/oauth/callback'),
         signal,
         assertFresh: () => assertEntry(entry, true, signal),
       });
@@ -533,25 +524,42 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
       connectionFacts.set(serverId, disconnected());
       return;
     }
-    connection.controller.abort();
-    const result = await Promise.allSettled([connection.owned.stop(), connection.client.close()]);
-    const proof = result[0];
-    if (
-      proof.status === 'rejected' ||
-      !['stopped', 'already_finished'].includes(proof.value.status)
-    ) {
-      connection.state = 'outcome_unknown';
-      connectionFacts.set(serverId, {
-        state: 'outcome_unknown',
-        generation: null,
-        toolCount: null,
-      });
-      throw new AgentError('mcp_connection_stop_unknown');
-    }
-    connections.delete(serverId);
-    connectionFacts.set(serverId, disconnected());
+    return connections.retire(serverId, connection, async () => {
+      const result = await Promise.allSettled([connection.owned.stop(), connection.client.close()]);
+      const proof = result[0];
+      if (
+        proof.status === 'rejected' ||
+        !['stopped', 'already_finished'].includes(proof.value.status)
+      ) {
+        connection.state = 'outcome_unknown';
+        connectionFacts.set(serverId, {
+          state: 'outcome_unknown',
+          generation: null,
+          toolCount: null,
+        });
+        throw new AgentError('mcp_connection_stop_unknown');
+      }
+      connectionFacts.set(serverId, disconnected());
+    });
   }
   async function readCatalogue(connection: Connection, signal: AbortSignal) {
+    const id = connection.entry.server.id;
+    const tools = await connections.discover(
+      id,
+      connection,
+      () => fetchTools(connection, signal),
+      () => assertEntry(connection.entry, true, signal),
+    );
+    connection.tools = tools;
+    connection.generation = ++generation;
+    connection.state = 'ready';
+    connectionFacts.set(id, {
+      state: 'ready',
+      generation: connection.generation,
+      toolCount: tools.length,
+    });
+  }
+  async function fetchTools(connection: Connection, signal: AbortSignal) {
     const tools: Tool[] = [],
       cursors = new Set<string>();
     let cursor: string | undefined;
@@ -566,17 +574,7 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
       tools.push(...result.tools);
       if (tools.length > 4096 || Buffer.byteLength(JSON.stringify(tools)) > 8 * 1024 * 1024)
         throw new AgentError('mcp_tools_metadata_limit');
-      if (!result.nextCursor) {
-        connection.tools = structuredClone(tools);
-        connection.generation = ++generation;
-        connection.state = 'ready';
-        connectionFacts.set(connection.entry.server.id, {
-          state: 'ready',
-          generation: connection.generation,
-          toolCount: tools.length,
-        });
-        return;
-      }
+      if (!result.nextCursor) return structuredClone(tools);
       if (cursors.has(result.nextCursor)) throw new AgentError('mcp_cursor_repeated');
       cursors.add(result.nextCursor);
       cursor = result.nextCursor;
@@ -724,7 +722,7 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
         subjectId: input.subjectId,
         requestDigest: record.requestDigest,
       };
-      connections.set(entry.server.id, connection);
+      connections.publish(entry.server.id, connection);
       client.onclose = () => {
         if (connections.get(entry.server.id) === connection && connection!.state === 'ready') {
           connection!.state = 'disconnected';
@@ -1128,6 +1126,7 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
                   : null,
             enabled: selected(observed, entry),
             configured: true,
+            ...(entry.transport?.certificate && { manualCertificate: true as const }),
             diagnostics,
             authentication: await authentication(entry),
             connection: stale

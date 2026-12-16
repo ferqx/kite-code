@@ -13,6 +13,7 @@ import { useNativeErrorFeedback } from './native-error-feedback';
 import { NativeGeneralSettings } from './native-general-settings';
 import { NativeToast } from './native-message';
 import { NativeModelRoleSettingsPage } from './native-model-role-settings';
+import { NativeNetworkSettings } from './native-network-settings';
 import { NativePluginConnectionDialog } from './native-plugin-connections';
 import { NativeProviderModelSettings } from './native-provider-model-settings';
 import {
@@ -245,6 +246,8 @@ function SettingsWorkspace({
                 windowsShell={state.windowsShell}
                 canConfigureWorktrees={state.canConfigureWorktrees}
               />
+            ) : page === 'network' ? (
+              <NativeNetworkSettings bridge={bridge} generation={generation} storeId={storeId} />
             ) : page === 'appearance' ? (
               <section className="general-settings" aria-label={copy('appearanceSettings')}>
                 <NativeSettingsHeading title={copy('appearance')} />
@@ -267,7 +270,9 @@ function SettingsWorkspace({
               </section>
             ) : page === 'computer' || page === 'browser' ? (
               <section className="general-settings">
-                <NativeSettingsHeading title={page === 'computer' ? copy('computerControl') : copy('browserControl')} />
+                <NativeSettingsHeading
+                  title={page === 'computer' ? copy('computerControl') : copy('browserControl')}
+                />
                 <NativeSkillsSettings
                   bridge={bridge}
                   generation={generation}

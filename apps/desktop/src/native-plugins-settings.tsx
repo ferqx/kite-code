@@ -1475,7 +1475,7 @@ function Marketplaces({
                   onSubmit={(secret) => submitTokenInstall(panel.app, secret)}
                   onValidityChange={(valid) => setValidTokenPanel(valid ? panel : undefined)}
                 />
-              ) : (
+              ) : panel.app.automatic ? null : (
                 <p className="plugin-connection-hint">
                   <StoreIcon name="Lock" size={15} />
                   {settingsCopy('pluginsSettingsAuthorizeInYourDefaultBrowserAfter')}

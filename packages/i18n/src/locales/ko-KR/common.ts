@@ -31,6 +31,8 @@ export default {
   'providerModels': '{name} 모델',
   'settings': '설정',
   'general': '일반',
+  'dataAndPrivacy': '데이터 및 개인정보 보호',
+  'network': '네트워크',
   'appearance': '모양',
   'providers': '공급자 및 모델',
   'roles': '모델 역할',

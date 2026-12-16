@@ -96,7 +96,7 @@ export async function until<T>(read: () => Promise<T | null>) {
     await Bun.sleep(5);
   }
 }
-export function managedPluginCertificate(root: string) {
+export function managedPluginCertificate(root: string, loopback = false) {
   const git = process.platform === 'win32' ? Bun.which('git') : null;
   const bundled = git ? join(dirname(dirname(realpathSync(git))), 'usr/bin/openssl.exe') : null;
   const openssl = Bun.which('openssl') ?? (bundled && existsSync(bundled) ? bundled : null);
@@ -106,7 +106,9 @@ export function managedPluginCertificate(root: string) {
   const cert = join(root, 'mcp-cert.pem');
   writeFileSync(
     config,
-    '[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=ext\n[dn]\nCN=owned.fixture.invalid\n[ext]\nsubjectAltName=DNS:owned.fixture.invalid\n',
+    '[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=ext\n[dn]\nCN=owned.fixture.invalid\n[ext]\nsubjectAltName=DNS:owned.fixture.invalid' +
+      (loopback ? ',IP:127.0.0.1' : '') +
+      '\n',
   );
   const result = Bun.spawnSync(
     [
