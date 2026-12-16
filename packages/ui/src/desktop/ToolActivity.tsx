@@ -451,8 +451,8 @@ export function ToolActivity({
   openFileForMessage?: (message: Message) => ((path: string) => void) | undefined;
   /** Temporary read admission does not change the verified file target's presentation. */
   fileOpenBlockedForMessage?: (message: Message) => boolean;
-  /** Confirmed receipt replaces generic raw output; only invoke when the owning tool is expanded. */
-  receiptDetails?: (message: Message) => (() => ReactNode) | undefined;
+  /** Confirmed receipt replaces generic raw output; search can retain its inert content through collapse with reads disabled. */
+  receiptDetails?: (message: Message) => ((readOpen: boolean) => ReactNode) | undefined;
   renderChildren: (toolCallId: string, expanded: boolean, messageId: string) => ReactNode;
   /** An authoritative capability lets the summary discover a detail without projecting it. */
   hasChildren?: (message: Message) => boolean | undefined;
@@ -596,8 +596,10 @@ export function ToolActivity({
     if (projectedChildren === undefined)
       projectedChildren = receipt
         ? open && parentDisclosureOpen
-          ? receipt()
-          : null
+          ? receipt(true)
+          : message.webSearchReceipt && parentDisclosureOpen
+            ? receipt(false)
+            : null
         : agent || grouped || summaryOnly || webFetchBatch || mcpSearch || missingFile
           ? null
           : (renderChildren(message.id.slice(5), !shell || open, message.id) ?? null);
@@ -646,6 +648,7 @@ export function ToolActivity({
   );
   const ownSummaryTitle =
     directTraceDetails ||
+    (message.webSearchReceipt && requestTarget) ||
     (fixedFileLabel && !waitingForFileDecision) ||
     multiplePages ||
     (!grouped && message.toolName === 'web_fetch' && message.status === 'completed') ||
@@ -924,6 +927,7 @@ export function ToolActivity({
             trace
             id={panelId}
             className="tool-activity-content"
+            data-search-receipt={message.webSearchReceipt || undefined}
             open={Boolean(open && canExpand)}
             render={() => {
               if (imageOnly && !issues.length && message.status !== 'cancelled')

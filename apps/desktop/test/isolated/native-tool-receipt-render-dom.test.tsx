@@ -144,6 +144,7 @@ function fixture(mode: Mode, testDiagnostics = false) {
     revision = 1,
     published = false;
   let generating = false;
+  const following: Message[] = [];
   const imageRun = { ...backgroundItem().run!, id: 'grouped-run' };
   let fileOpenable = !mode.includes('readonly');
   let shellOutputUnavailable = false;
@@ -307,6 +308,7 @@ function fixture(mode: Mode, testDiagnostics = false) {
                 },
               ] satisfies Message[])
             : []),
+          ...following,
         ];
   const bridge: NativeBridge = {
     watch(listener) {
@@ -340,7 +342,7 @@ function fixture(mode: Mode, testDiagnostics = false) {
                 ? []
                 : generating
                   ? messages().slice(0, 1)
-                  : messages(),
+                  : messages().filter((m) => Number(m.seq) > Number(request.afterSeq ?? 0)),
             nextAfterSeq: null,
             highWaterSeq: request.upperSeq,
           };
@@ -392,7 +394,10 @@ function fixture(mode: Mode, testDiagnostics = false) {
                       { url: 'javascript:alert(1)', title: 'BAD_LINK' },
                       { url: 'https://example.test/source', title: 'duplicate' },
                     ],
-              citations: [],
+              citations:
+                mode === 'web-search-many'
+                  ? [{ url: 'https://safe.example/1', title: '原文标题' }]
+                  : [],
               blocks: [],
             },
           };
@@ -792,6 +797,23 @@ function fixture(mode: Mode, testDiagnostics = false) {
       else if (mode === 'unsupported') await act(async () => nextDesktopPresentation(dom));
       else await until(() => requests.some((request) => request.method === 'toolMessages.list'));
     },
+    appendReply: async () => {
+      await act(async () => {
+        following.push({
+          id: 'reply',
+          role: 'assistant',
+          sessionId: 'root',
+          status: 'complete',
+          runId: null,
+          content: 'Following answer',
+          seq: '3',
+        });
+        session.nextSeq = '4';
+        revision++;
+        for (const listener of listeners) listener({ kind: 'changed', generation: 1 });
+      });
+      await until(() => !!host.textContent?.includes('Following answer'));
+    },
     finishGeneration: async () => {
       await act(async () => {
         generating = false;
@@ -1047,14 +1069,8 @@ for (const mode of ['web-search', 'web-search-legacy', 'web-search-wrong-owner']
         expect(f.host.textContent).not.toContain('仅显示部分搜索材料');
         expect(f.host.querySelector('.web-search-sources img, .tool-activity pre')).toBeNull();
         expect(f.host.querySelector('.web-search-snippet')).toBeNull();
-        const toggle = [...f.host.querySelectorAll('button')].find(
-          (b) => b.textContent === '来源详情',
-        )!;
-        expect(toggle.getAttribute('aria-expanded')).toBe('false');
-        await act(async () => toggle.click());
-        expect(toggle.getAttribute('aria-expanded')).toBe('true');
-        expect(f.host.querySelector('.web-search-snippet')?.textContent).toHaveLength(320);
-        expect(f.host.textContent).toContain('example.test');
+        expect(a.title).toContain('example.test');
+        expect(f.host.querySelector('.web-search-receipt button')).toBeNull();
         expect(f.host.textContent).not.toContain('BAD_LINK');
         expect(f.host.textContent).not.toContain('正文引用');
         expect(f.host.textContent).not.toContain(sentinel);
@@ -1097,7 +1113,8 @@ for (const mode of ['web-search-missing', 'web-search-read-failure', 'web-search
           '.conversation-trace .tool-activity-summary',
         )!;
         expect(f.host.querySelector('.conversation-trace-trigger')).toBeNull();
-        expect(trigger.textContent).toBe('搜索了网页');
+        expect(trigger.textContent).toContain('搜索了');
+        expect(trigger.querySelector('.tool-step-target')?.textContent).toBe('fixture');
         await act(async () => trigger.click());
       } else await f.toggle();
       await f.until(() => reads().length === 1);
@@ -1118,7 +1135,7 @@ for (const mode of ['web-search-missing', 'web-search-read-failure', 'web-search
       if (mode === 'web-search-trace') {
         const trace = f.host.querySelector('.conversation-trace')!;
         expect(trace.querySelectorAll('.tool-activity-summary')).toHaveLength(1);
-        expect(trace.querySelector('.tool-detail-status')?.textContent).toBe('搜索了 fixture');
+        expect(trace.querySelector('.tool-detail-status')).toBeNull();
         expect(trace.querySelector('.web-search-sources a')?.getAttribute('href')).toBe(
           'https://example.test/source',
         );
@@ -1130,7 +1147,7 @@ for (const mode of ['web-search-missing', 'web-search-read-failure', 'web-search
       await f.close();
     }
   });
-test('many verified search results: eight wrapping sources first; showing more or abstracts is local and reversible', async () => {
+test('all verified source links stay visible without extra controls when a reply arrives', async () => {
   const f = fixture('web-search-many');
   try {
     await f.render();
@@ -1138,20 +1155,25 @@ test('many verified search results: eight wrapping sources first; showing more o
     await f.toggle();
     await f.until(() => !!f.host.querySelector('.search-source-link'));
     const sources = () => Array.from(f.host.querySelectorAll('.search-source-link'));
-    const button = (t: string) =>
-      Array.from(f.host.querySelectorAll('button')).find((b) => b.textContent === t)!;
-    expect(sources()).toHaveLength(8);
+    expect(
+      f.host.querySelector('.web-search-receipt button, .web-search-receipt details'),
+    ).toBeNull();
+    expect(f.host.textContent).not.toContain('原文标题');
+    expect(f.host.textContent).not.toContain('摘要 1');
     expect(f.host.querySelector('.search-receipt-list')?.getAttribute('aria-label')).toContain(
       '9 个来源',
     );
     expect(f.host.querySelector('.search-source-index, .search-source-domain')).toBeNull();
-    await act(async () => button('显示其余 1 个来源').click());
     expect(sources()).toHaveLength(9);
     expect(sources().at(-1)?.getAttribute('href')).toBe('https://safe.example/8');
-    await act(async () => button('来源详情').click());
-    expect(f.host.querySelectorAll('.web-search-snippet')).toHaveLength(9);
-    await act(async () => button('收起更多来源').click());
-    expect(f.host.querySelectorAll('.web-search-snippet')).toHaveLength(8);
+    const viewport = f.host.querySelector<HTMLElement>('.search-receipt-viewport')!;
+    expect(viewport.tabIndex).toBe(0);
+    viewport.scrollTop = 32;
+    const first = sources()[0];
+    await f.appendReply();
+    expect(f.host.querySelector('.search-receipt-viewport')?.scrollTop).toBe(32);
+    expect(sources()[0] === first).toBe(true);
+    expect(sources()).toHaveLength(9);
     expect(f.requests.filter((r) => r.method === 'webSearch.evidence')).toHaveLength(1);
     expect(f.requests.some((r) => r.method === 'webSearch.settings.test')).toBe(false);
   } finally {

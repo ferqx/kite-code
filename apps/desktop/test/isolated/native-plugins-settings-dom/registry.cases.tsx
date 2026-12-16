@@ -73,13 +73,13 @@ export function registerRegistryTests() {
         expect(reads).toBe(1);
         await render();
         await press(button('技能'));
-        expect(doc.querySelectorAll('.skill-section')).toHaveLength(3);
+        expect(doc.querySelectorAll('.skill-section')).toHaveLength(2);
         await act(async () => release());
-        expect(doc.querySelectorAll('.skill-section')).toHaveLength(5);
+        expect(doc.querySelectorAll('.skill-section')).toHaveLength(4);
         await hide();
         await render();
         await press(button('技能'));
-        expect(doc.querySelectorAll('.skill-section')).toHaveLength(5);
+        expect(doc.querySelectorAll('.skill-section')).toHaveLength(4);
         expect(reads).toBe(1);
       },
       async (input) => {
@@ -106,7 +106,7 @@ export function registerRegistryTests() {
         await render();
         await press(button('技能'));
         const card = () => button('查看 guide 详情，来源：Alpha 项目');
-        expect(doc.querySelectorAll('.skill-section')).toHaveLength(5);
+        expect(doc.querySelectorAll('.skill-section')).toHaveLength(4);
         expect(card().querySelector('.kite-skill-icon')).not.toBeNull();
         expect(card().querySelector('.kite-marketplace-description')?.textContent).toBe('Guide');
         expect(doc.querySelector('.kite-marketplace-grid [role=switch]')).toBeNull();
@@ -140,7 +140,7 @@ export function registerRegistryTests() {
         expect(changes).toEqual(['disable', 'enable', 'remove']);
         expect(card()).toBeUndefined();
         expect(button('查看 guide 详情，来源：Beta 项目')).toBeDefined();
-        expect(doc.querySelectorAll('.skill-section')).toHaveLength(4);
+        expect(doc.querySelectorAll('.skill-section')).toHaveLength(3);
       },
       async (input) => {
         if (input.method === 'settings.skills.projects') {
@@ -282,7 +282,7 @@ export function registerRegistryTests() {
       expect(skill()).toBeDefined();
       expect(
         Array.from(doc.querySelectorAll('.skill-section h3'), (node) => node.textContent),
-      ).toEqual(['kite-code 项目', 'demo 项目', '内置', '个人', '推荐']);
+      ).toEqual(['kite-code 项目', 'demo 项目', '内置', '个人']);
       const grid = doc.querySelector('.kite-marketplace-grid');
       expect(grid?.textContent).toContain('project-guide');
       expect(grid?.textContent?.match(/project-guide/g)).toHaveLength(2);
@@ -317,7 +317,7 @@ export function registerRegistryTests() {
       expect(mcp()).toBeUndefined();
       await press(button('技能'));
       expect(skill()).toBeUndefined();
-      await press(button('添加技能'));
+      await selectAction(button('添加技能'), '从本地导入');
       expect(send.find(({ method }) => method === 'settings.plugins.skill.register')).toMatchObject(
         {
           generation: 1,
@@ -429,18 +429,37 @@ export function registerRegistryTests() {
     );
   });
 
+  test('Add Skill offers a recommendation draft without importing a directory', async () => {
+    const drafts: string[] = [];
+    await settingsFixture(
+      async ({ render, button, doc, send }) => {
+        await render('workspace-a');
+        await press(settingsTab(doc, '技能'));
+        expect(await selectAction(button('添加技能'), '按需求推荐技能')).toEqual([
+          '从本地导入',
+          '按需求推荐技能',
+        ]);
+        expect(drafts).toEqual(['请根据我的需求推荐几个技能，并说明用途和来源。我的需求是：']);
+        expect(send.some(({ method }) => method === 'settings.plugins.skill.register')).toBe(false);
+      },
+      undefined,
+      [],
+      true,
+      (draft) => drafts.push(draft),
+    );
+  });
+
   test('the MCP tab owns creation and preserves its Profile-scoped draft', () =>
     settingsFixture(
       async ({ render, button, doc, send }) => {
         await render('workspace-a');
         await press(button('应用'));
-        const addButton = button('添加插件');
+        expect(button('添加插件')).toBeDefined();
         await press(settingsTab(doc, '技能'));
         expect(button('添加插件')).toBeUndefined();
-        expect(button('添加技能')).toBe(addButton);
-        expect(addButton.getAttribute('aria-haspopup')).toBeNull();
+        expect(button('添加技能').getAttribute('aria-haspopup')).toBe('menu');
         await press(settingsTab(doc, '应用'));
-        expect(button('添加插件')).toBe(addButton);
+        const addButton = button('添加插件');
         expect(addButton.getAttribute('aria-haspopup')).toBeNull();
         await press(settingsTab(doc, 'MCP'));
         expect(button('添加 MCP')).toBe(addButton);

@@ -918,8 +918,7 @@
   column-gap: 6px;
 }
 /* Turn summary chevrons stay visible. Other disclosure arrows keep their space. */
-.kite-client :is(.conversation-trace-chevron, .tool-activity-chevron, .prompt-markdown-chevron),
-.kite-client .search-receipt-control > svg {
+.kite-client :is(.conversation-trace-chevron, .tool-activity-chevron, .prompt-markdown-chevron) {
   opacity: 0;
 }
 .kite-client
@@ -930,8 +929,7 @@
   .tool-activity-summary:is(:hover, :focus-visible, [aria-expanded="true"])
   .tool-activity-chevron,
 .kite-client .prompt-markdown:is(:hover, [data-expanded]) .prompt-markdown-chevron,
-.kite-client .prompt-markdown-toggle:focus-visible .prompt-markdown-chevron,
-.kite-client .search-receipt-control:is(:hover, :focus-visible, [aria-expanded="true"]) > svg {
+.kite-client .prompt-markdown-toggle:focus-visible .prompt-markdown-chevron {
   opacity: 1;
 }
 .kite-client .conversation details:not([open]) > summary:not(:hover, :focus-visible)::marker {

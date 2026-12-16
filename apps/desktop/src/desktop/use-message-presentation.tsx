@@ -1064,7 +1064,7 @@ export function useMessagePresentation(
           )
         );
       },
-      renderSearch: (model, executionId, live) => {
+      renderSearch: (model, executionId, live, active) => {
         const message = messagesById.get(model.id);
         const exact = message
           ? !message.originMessage &&
@@ -1083,6 +1083,7 @@ export function useMessagePresentation(
         return (
           <NativeWebSearchToolDetails
             key={reader?.scope ?? executionId}
+            active={active}
             headingQuery={model.target}
             reader={reader}
             unsupported={!selection?.canReadWebSearchEvidence}

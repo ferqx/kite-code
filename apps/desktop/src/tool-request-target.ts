@@ -1,4 +1,5 @@
 import type { Execution, Run } from '@kite-ai/client';
+import { nativeBuiltinSkillName } from './skills-bridge';
 
 const versions: Readonly<Record<string, readonly string[]>> = {
   'files.read': ['2', '3', '4', '5'],
@@ -35,15 +36,18 @@ type ToolTargetExecution = Pick<
   'definitionId' | 'definitionVersion' | 'runId' | 'sessionId' | 'originStoreId'
 >;
 
+function isSkillRequest(execution: ToolTargetExecution) {
+  return (
+    execution.definitionVersion === '1' &&
+    (execution.definitionId === 'skills.load' || execution.definitionId === 'skills.resource')
+  );
+}
+
 export function nativePluginSkillTargetId(
   target: string | undefined,
   execution: ToolTargetExecution,
 ) {
-  if (
-    execution.definitionVersion !== '1' ||
-    (execution.definitionId !== 'skills.load' && execution.definitionId !== 'skills.resource')
-  )
-    return;
+  if (!isSkillRequest(execution)) return;
   return /^(plugin-skill-[a-f0-9]{64})(?= · |$)/u.exec(target ?? '')?.[1];
 }
 
@@ -54,7 +58,12 @@ export function nativeToolDisplayTarget(
   run?: Pick<Run, 'id' | 'sessionId' | 'originStoreId' | 'configuration'>,
 ) {
   const id = nativePluginSkillTargetId(target, execution);
-  if (!id) return target;
+  if (!id) {
+    if (!target || !isSkillRequest(execution)) return target;
+    const [skillId = target] = target.split(' · ', 1);
+    const name = nativeBuiltinSkillName(skillId);
+    return name ? name + target.slice(skillId.length) : target;
+  }
   const path = target!.slice(id.length + ' · '.length);
   const object = (value: unknown) =>
     value && typeof value === 'object' && !Array.isArray(value)

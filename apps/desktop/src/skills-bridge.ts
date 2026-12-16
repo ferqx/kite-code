@@ -4,18 +4,27 @@ import type {
   UserSkillDocument,
 } from '@kite-ai/client';
 
+// Activity records retain the ID only. Keep names aligned with the packaged catalogue.
+const builtinNames = new Map([
+  ['browser-use', 'browser-use'],
+  ['computer-use', 'computer-use'],
+  ['kite.skill-creator', 'skill-creator'],
+  ['kite.skill-installer', 'skill-installer'],
+  ['office.docx', 'docx'],
+  ['office.pdf', 'pdf'],
+  ['office.pptx', 'pptx'],
+  ['office.xlsx', 'xlsx'],
+]);
+
+export function nativeBuiltinSkillName(id: string) {
+  return builtinNames.get(id);
+}
+
 export function isNativeBuiltinSkill({
   id,
   source,
 }: Pick<SkillCataloguePage['entries'][number], 'id' | 'source'>) {
-  return (
-    source === null &&
-    (id === 'browser-use' ||
-      id === 'computer-use' ||
-      id === 'kite.skill-creator' ||
-      id === 'kite.skill-installer' ||
-      /^office\.(docx|pdf|pptx|xlsx)$/.test(id))
-  );
+  return source === null && builtinNames.has(id);
 }
 
 export type NativeSkillsScope = {

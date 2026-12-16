@@ -302,21 +302,44 @@ export function NativePluginDirectory({
       </div>
     </div>
   );
+  const addAction = (
+    <Button
+      ref={addButton}
+      type="button"
+      className="primary"
+      disabled={inactive || (tab === 'mcp' && !connections?.writable)}
+      onClick={tab === 'skills' ? undefined : () => add(tab)}
+    >
+      <StoreIcon name="Plus" size={15} />
+      {tab === 'marketplace' ? '添加插件' : tab === 'skills' ? '添加技能' : '添加 MCP'}
+    </Button>
+  );
   const controls = (
     <div ref={page.controls} className="kite-marketplace-controls utility-page-top">
       <header className="utility-page-heading">
         <h1>插件</h1>
         <div className="kite-marketplace-toolbar-actions">
-          <Button
-            ref={addButton}
-            type="button"
-            className="primary"
-            disabled={inactive || (tab === 'mcp' && !connections?.writable)}
-            onClick={() => add(tab)}
-          >
-            <StoreIcon name="Plus" size={15} />
-            {tab === 'marketplace' ? '添加插件' : tab === 'skills' ? '添加技能' : '添加 MCP'}
-          </Button>
+          {tab === 'skills' ? (
+            <DropdownMenu modal={false}>
+              <DropdownMenuTrigger asChild>{addAction}</DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => add('skills')}>从本地导入</DropdownMenuItem>
+                {page.onTryExample && (
+                  <DropdownMenuItem
+                    onSelect={() =>
+                      page.onTryExample?.(
+                        '请根据我的需求推荐几个技能，并说明用途和来源。我的需求是：',
+                      )
+                    }
+                  >
+                    按需求推荐技能
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : (
+            addAction
+          )}
         </div>
       </header>
       {toolbar}

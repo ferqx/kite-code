@@ -37,7 +37,12 @@ type Options = {
   observationUnavailable: boolean;
   diagnostics: boolean;
   metadataPending?: ReadonlySet<string>;
-  renderSearch?: (model: DesktopMessage, executionId: string, live: boolean) => ReactNode;
+  renderSearch?: (
+    model: DesktopMessage,
+    executionId: string,
+    live: boolean,
+    active: boolean,
+  ) => ReactNode;
   readAgentMessageBody?: (fact: NativeToolMessageFact, signal: AbortSignal) => Promise<string>;
   renderOriginal: (message: DesktopMessage, open: boolean) => ReactNode;
   hasOriginal?: (message: DesktopMessage) => boolean;
@@ -705,7 +710,7 @@ export function renderNativeToolGroup(
           if (owner?.definitionId !== 'web.search' || owner.definitionVersion !== '1') return;
           const id = fact?.executionId ?? live?.id;
           if (!id) return;
-          return () =>
+          return (active) =>
             options.renderSearch!(
               model,
               id,
@@ -713,6 +718,7 @@ export function renderNativeToolGroup(
                 live.id === id &&
                 live.status === 'running' &&
                 !options.executionUnconfirmed,
+              active,
             );
         }}
         renderItem={

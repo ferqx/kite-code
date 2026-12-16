@@ -865,6 +865,13 @@
   > .collapsible-motion-reveal:has(> .collapsible-motion-reveal-inner:empty) {
   grid-template-rows: 0fr;
 }
+/* The receipt reader mounts before the asynchronous search evidence arrives. */
+.kite-client .tool-activity-content[data-search-receipt][data-state="open"]
+  > .collapsible-motion-reveal:has(
+    > .collapsible-motion-reveal-inner > .tool-activity-children:only-child:empty
+  ) {
+  grid-template-rows: 0fr;
+}
 .kite-client [data-direct-step][data-state="open"] > .collapsible-motion-reveal {
   transition: none;
 }

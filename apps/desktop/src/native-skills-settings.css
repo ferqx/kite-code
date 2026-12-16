@@ -156,8 +156,7 @@
   border-radius: 999px;
 }
 
-.skill-section,
-.skill-suggestions {
+.skill-section {
   grid-column: 1 / -1;
 }
 .skill-section {

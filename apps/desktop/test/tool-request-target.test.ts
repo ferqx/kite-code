@@ -1,4 +1,6 @@
 import { expect, test } from 'bun:test';
+import { createBuiltinSkillSources } from '@kite-ai/agent/skills';
+import { nativeBuiltinSkillName } from '../src/skills-bridge';
 import { nativeToolRequestTarget } from '../src/tool-request-target';
 
 test.each([
@@ -178,4 +180,15 @@ test('fetch projection retains a single address or the verified count for multip
     { urls: ['请求 2 页'] },
   ])
     expect(nativeToolRequestTarget(input, 'web_fetch', '1')).toBeUndefined();
+});
+
+test('desktop activity names match every packaged skill name', async () => {
+  for (const { id, source } of createBuiltinSkillSources()) {
+    try {
+      const { entries } = await source.list();
+      expect(nativeBuiltinSkillName(id)).toBe(entries[0]!.name);
+    } finally {
+      await source.dispose();
+    }
+  }
 });

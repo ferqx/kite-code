@@ -709,6 +709,14 @@ export async function verifyPluginConnections(
     const addSkill = byName('添加技能');
     assert.equal(await addSkill.locator('svg').count(), 1, 'skill action has no hidden chevron');
     await page.getByPlaceholder('搜索技能').fill('纪要');
+    await addSkill.click();
+    const recommend = page.getByRole('menuitem', { name: '按需求推荐技能' });
+    await recommend.waitFor();
+    await page.getByRole('menuitem', { name: '从本地导入' }).waitFor();
+    await screenshot('skills-add');
+    await page.keyboard.press('Escape');
+    await recommend.waitFor({ state: 'hidden' });
+    assert.equal(await page.getByPlaceholder('搜索技能').inputValue(), '纪要');
     await screenshot('skills');
     const skill = byName('查看 整理会议纪要 详情');
     await skill.click();

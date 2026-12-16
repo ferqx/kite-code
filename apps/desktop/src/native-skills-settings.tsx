@@ -934,25 +934,8 @@ export function NativeSkillsSettings({
                     />
                   );
                 })}
-                {catalogue && !query && heading('推荐')}
-                {catalogue && !query && (
-                  <li className="skill-suggestions">
-                    {onTry ? (
-                      <Button
-                        variant="outline"
-                        onClick={() =>
-                          onTry('请根据我的需求推荐几个技能，并说明用途和来源。我的需求是：')
-                        }
-                      >
-                        按需求推荐技能
-                      </Button>
-                    ) : (
-                      '在会话中描述需求，获取技能推荐。'
-                    )}
-                  </li>
-                )}
               </ul>
-              {(query || !catalogue) && showEmpty && (
+              {showEmpty && (
                 <div className="provider-empty">
                   <h3>{query && entryCount > 0 ? '没有匹配的技能。' : '暂无技能'}</h3>
                 </div>

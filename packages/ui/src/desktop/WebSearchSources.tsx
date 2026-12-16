@@ -1,8 +1,6 @@
-import { ArrowDown01Icon } from '@hugeicons/core-free-icons';
-import { HugeiconsIcon } from '@hugeicons/react';
-import { useContext, useId, useState } from 'react';
+import { useContext } from 'react';
 import { useConversationReadActive } from '../conversation-activity';
-import { NativeButton } from './components/ui/button';
+import { ScrollArea } from './components/ui/scroll-area';
 import { WebLinkContext } from './MessageContent';
 import { SiteMark } from './SiteMark';
 import { type WebSearchDisplay, webSearchLabel, webSearchLinks } from './web-search-citations';
@@ -52,7 +50,6 @@ function SourceList({ links, label }: { links: ReturnType<typeof webSearchLinks>
     </details>
   );
 }
-const initialCount = 8;
 function SearchReceipt({
   evidence,
   headingQuery,
@@ -60,20 +57,14 @@ function SearchReceipt({
   evidence: WebSearchDisplay;
   headingQuery?: string;
 }) {
-  const [details, setDetails] = useState(false),
-    [all, setAll] = useState(false),
-    listId = useId(),
-    visit = useSourceClick();
-  const links = webSearchLinks(evidence.sources),
-    citations = webSearchLinks(evidence.citations),
-    query = webSearchLabel(evidence.query),
-    provider = webSearchLabel(evidence.provider),
-    visible = all ? links : links.slice(0, initialCount);
+  const visit = useSourceClick();
+  const links = webSearchLinks(evidence.sources);
+  const query = webSearchLabel(evidence.query);
   const state =
     evidence.status === 'running' || evidence.status === 'completed'
       ? undefined
       : statusText[evidence.status];
-  if (!state && !links.length && !citations.length) return null;
+  if (!state && !links.length) return null;
   return (
     <section className="web-search-sources web-search-receipt" aria-label="网页搜索来源">
       {query && query !== webSearchLabel(headingQuery) && (
@@ -85,14 +76,14 @@ function SearchReceipt({
         </span>
       )}
       {links.length > 0 && (
-        <>
-          <ul
-            className="search-receipt-list"
-            data-details={details || undefined}
-            id={listId}
-            aria-label={`检索来源（${links.length} 个来源）`}
-          >
-            {visible.map(({ url, title, snippet, siteIconPixels }) => {
+        <ScrollArea
+          nativeScrollbars
+          chainScroll
+          viewportClassName="search-receipt-viewport"
+          viewportProps={{ role: 'region', 'aria-label': '检索来源', tabIndex: 0 }}
+        >
+          <ul className="search-receipt-list" aria-label={`检索来源（${links.length} 个来源）`}>
+            {links.map(({ url, title, siteIconPixels }) => {
               const domain = new URL(url).hostname;
               return (
                 <li key={url}>
@@ -108,42 +99,13 @@ function SearchReceipt({
                   >
                     <SiteMark pixels={siteIconPixels} className="search-source-mark" />
                     <span className="search-source-title">{title}</span>
-                    {details && title !== domain && (
-                      <small className="search-source-domain">{domain}</small>
-                    )}
                   </a>
-                  {details && snippet && <p className="web-search-snippet">{snippet}</p>}
                 </li>
               );
             })}
           </ul>
-          <div className="search-receipt-options">
-            {links.length > initialCount && (
-              <NativeButton
-                type="button"
-                className="search-receipt-control"
-                aria-controls={listId}
-                aria-expanded={all}
-                onClick={() => setAll(!all)}
-              >
-                {all ? '收起更多来源' : `显示其余 ${links.length - initialCount} 个来源`}
-              </NativeButton>
-            )}
-            <NativeButton
-              type="button"
-              className="search-receipt-control"
-              aria-expanded={details}
-              aria-controls={listId}
-              onClick={() => setDetails(!details)}
-            >
-              {details ? '收起详情' : '来源详情'}
-              <HugeiconsIcon icon={ArrowDown01Icon} aria-hidden="true" />
-            </NativeButton>
-            {details && provider && <small>搜索服务：{provider}</small>}
-          </div>
-        </>
+        </ScrollArea>
       )}
-      <SourceList links={citations} label="搜索服务引用" />
     </section>
   );
 }

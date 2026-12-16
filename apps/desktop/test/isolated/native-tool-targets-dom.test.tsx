@@ -534,6 +534,46 @@ test('legacy browser and Skill rows keep readable names without inventing a purp
   });
 });
 
+test('built-in skill names match the catalogue from live activity through history', async () => {
+  await fixture(async ({ host, render }) => {
+    for (const [definition, input, target] of [
+      ['skills.load', { id: 'kite.skill-installer' }, 'skill-installer'],
+      ['skills.load', { id: 'kite.skill-creator' }, 'skill-creator'],
+      [
+        'skills.resource',
+        { id: 'kite.skill-installer', path: 'guide.md' },
+        'skill-installer · guide.md',
+      ],
+      ['skills.load', { id: 'office.docx' }, 'docx'],
+      ['skills.load', { id: 'kite.custom' }, 'kite.custom'],
+    ] as const) {
+      const tool = execution(definition, '1', input);
+      const { model, receipt, saved } = history(tool);
+      for (const status of ['planned', 'running'] as const) {
+        const [live] = liveToolMessages(
+          {
+            storeId: 'store',
+            session: { id: 'child' },
+            runs: [run],
+            executions: [nativeToolExecution({ ...tool, status })],
+          },
+          [model],
+        );
+        await render(live?.message);
+        expect(host.querySelector('.tool-step-target')?.textContent).toBe(target);
+      }
+      const fact = nativeToolMessageFact({
+        execution: saved,
+        message: receipt,
+        messages: [model, receipt],
+        sessionId: 'child',
+      })!;
+      await render(desktopToolMessage(fact, receipt.id, receipt.content));
+      expect(host.querySelector('.tool-step-target')?.textContent).toBe(target);
+    }
+  });
+});
+
 test('plugin Skill rows keep the saved name through live, failure and history', async () => {
   await fixture(async ({ host, render }) => {
     const id = `plugin-skill-${'1'.repeat(64)}`;

@@ -69,17 +69,19 @@ function useNativeSearchReading(reader?: NativeSearchReader, relevant = true) {
 export function useNativeSearchEvidence(reader?: NativeSearchReader, relevant = true) {
   return useNativeSearchReading(reader, relevant).evidence;
 }
-/** Only mounted when the original, verified tool's own disclosure and its parent are open. */
+/** Keep the last verified sources visible during collapse without starting or continuing reads. */
 export function NativeWebSearchToolDetails({
   reader,
   unsupported,
   headingQuery,
+  active = true,
 }: {
   reader?: NativeSearchReader;
   unsupported?: boolean;
   headingQuery?: string;
+  active?: boolean;
 }) {
-  const { evidence, unavailable } = useNativeSearchReading(reader);
+  const { evidence, unavailable } = useNativeSearchReading(reader, active);
   if (evidence?.route === 'provider')
     return <WebSearchSources evidence={evidence} toolReceipt headingQuery={headingQuery} />;
   if (unsupported) return <small>此连接不支持查看搜索来源。</small>;
