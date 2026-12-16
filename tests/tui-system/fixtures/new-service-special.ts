@@ -193,7 +193,7 @@ const options: ProcessServiceOptions = {
         const originalStep = selected.readStepCapabilities;
         const decorateExtensions = (extensions: typeof selected.extensions) =>
           extensions?.map((extension) =>
-            extension.id === 'builtin.shell'
+            extension.id === 'builtin.shell' && !mode?.startsWith('mcp-')
               ? { ...extension, jobs: extension.jobs?.map(decorateJob) }
               : extension,
           );

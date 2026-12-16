@@ -310,6 +310,7 @@ export function sealSources(sources: ContextSources | undefined): ContextSources
   if (!sources) return undefined;
   const capture = sources.capture.bind(sources);
   return Object.freeze({
+    ...(sources.freezeSessionSystem ? { freezeSessionSystem: true as const } : {}),
     capture,
     ...(sources.captureBatch ? { captureBatch: sources.captureBatch.bind(sources) } : {}),
   });

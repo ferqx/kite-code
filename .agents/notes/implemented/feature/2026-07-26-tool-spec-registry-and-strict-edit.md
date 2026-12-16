@@ -49,7 +49,7 @@ Status: implemented
 
 ### 4. 模型可见工具名保持 snake_case
 
-不改名为 Claude Code 风格（Read / Edit / Glob / Grep / Bash 等）。Kite 的权威执行身份是 `capabilityId + revision`，模型名只是 binding 暴露名，治理不键于名字；改名需要 event store 回放别名表、TUI 历史渲染、golden prompt 与全部测试迁移，成本与架构收益不匹配。命名对齐保留为独立可选后续项，如实施须经新 Agent Note 并走别名表。
+保留现有命名，不换用另一套名称（Read / Edit / Glob / Grep / Bash 等）。Kite 的权威执行身份是 `capabilityId + revision`，模型名只是 binding 暴露名，治理不键于名字；改名需要 event store 回放别名表、TUI 历史渲染、golden prompt 与全部测试迁移，成本与架构收益不匹配。命名对齐保留为独立可选后续项，如实施须经新 Agent Note 并走别名表。
 
 ### 5. 一致性不变量由机器校验
 
@@ -71,7 +71,7 @@ MCP 动态工具的 binding/turn/revision/schema 校验与 `callCapability` 复�
 ## Alternatives considered
 - **维持现状 + 强化文档同步纪律**：拒绝。两份在库提案已把多点同步制度化，七类漂移证明人工同步不可靠。
 - **仅 Schema 层单一来源**（保留手写请求解析与 runner 分支）：拒绝。无法消除字段丢弃类 bug，双执行路径依旧。
-- **全面更名对齐 Claude Code**：本阶段拒绝（见 §4），保留为可选后续项。
+- **全面更名**：本阶段拒绝（见 §4），保留为可选后续项。
 - **一次性重写工具层**：拒绝。采用逐工具 feature flag 迁移（`toolSpecRegistryV1`，默认 false，旧路径保留 ≥2 周），任一时刻每个工具单路径生效。
 
 ## Consequences

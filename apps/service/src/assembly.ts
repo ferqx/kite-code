@@ -3,7 +3,6 @@ import { lstat, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, sep } from 'node:path';
 import { AgentError, ConfigurationPreparationCleanupError } from '@kite-ai/agent';
 import type { JsonObject, NamedConfiguration } from '@kite-ai/agent/config';
-import { estimateModelContext } from '@kite-ai/agent/context-estimate';
 import {
   defineExtension,
   type Extension,
@@ -28,7 +27,6 @@ import {
   KnowledgeReadCleanupError,
   skillCatalogueModelContent,
   skillCatalogueSourceIds,
-  skillKnowledgeModelContent,
   skillKnowledgeSourceId,
   type WorkingEnvironment,
 } from '@kite-ai/agent/sources';
@@ -38,19 +36,15 @@ import {
   type SealedPluginSkill,
 } from './installed-user-skills';
 import { skillFilePath, skillFileTarget } from './skill-file-reads';
+import { skillSearch } from './skill-search';
 import { createConfiguredSkillSource } from './skill-source';
 
 const fileIds = ['files.read', 'files.write', 'files.edit'];
 const optionalFileIds = ['files.view_images', 'files.reinspect_images'];
-export const legacySkillResourceToolId = 'skills.resource';
-const skillIds = ['skills.load', legacySkillResourceToolId];
+const skillIds = ['skills.load', 'skills.search'];
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 function source(id: string, kind: string, content: string): ContextSource {
   return { id, kind, scope: 'run-knowledge', digest: digest(content), content };
-}
-function legacySkillBodyContent(skill: SkillBody): string {
-  if (!skill.sharedResourcePaths?.length) return skill.body;
-  return `${skill.body}\n\nKite package resource paths (pass an exact path to read_skill_resource):\n${JSON.stringify(skill.sharedResourcePaths)}`;
 }
 function object(input: Json): JsonObject {
   if (!input || typeof input !== 'object' || Array.isArray(input))
@@ -121,8 +115,10 @@ export async function createWorkspaceAssembly(options: {
     capture: () => Promise<ContextSource[]>,
   ) => Promise<ContextSource[]>;
   disabledSkills?: ReadonlySet<string>;
+  skillRefusal?: (id: string) => Promise<ToolResult | undefined>;
   workingEnvironment?: WorkingEnvironment;
   profile: ProfileSelection;
+  profileSkillsAllowed?: () => Promise<boolean>;
   toolIds: readonly string[];
   browserSkill?: 'script';
   installerResource?: import('@kite-ai/agent/skills').InstallerResource;
@@ -199,6 +195,7 @@ export async function createWorkspaceAssembly(options: {
   };
   if (options.workspaceUnavailable) {
     const sources: ContextSources = {
+      freezeSessionSystem: true,
       capture: (request) => sessionProjectInstructions(request, async () => []),
     };
     const facts = {
@@ -345,6 +342,7 @@ export async function createWorkspaceAssembly(options: {
         const state = states[0]!;
         if (state.state !== 'available')
           throw new AgentError(state.reason ?? 'skill_not_discovered');
+        if (await options.skillRefusal?.(state.id)) throw new AgentError('skill_not_discovered');
         const entry = initial.entries.find((entry) => configuredId(entry) === state.id);
         if (!entry) throw new AgentError('skill_not_discovered');
         selected.add(entry.id);
@@ -359,7 +357,12 @@ export async function createWorkspaceAssembly(options: {
     }));
     const selectedIds = new Set(selectedBindings.map((entry) => entry.id));
     const managedSelectedIds = new Set(
-      selectedBindings.flatMap((entry) => (entry.installed?.plugin ? [entry.id] : [])),
+      selectedBindings.flatMap((entry) =>
+        entry.installed?.plugin ||
+        initial.states.some((state) => state.id === entry.id && state.source?.origin === 'profile')
+          ? [entry.id]
+          : [],
+      ),
     );
     const allowed = [...(options.allowedCapabilities ?? [])].filter((id) =>
       selectedToolIds.includes(id),
@@ -380,9 +383,10 @@ export async function createWorkspaceAssembly(options: {
           throw new AgentError(row.reason ?? 'skill_not_discovered');
         }
       }
+      const byId = new Map(current.entries.map((entry) => [configuredId(entry), entry]));
       for (const original of selectedBindings) {
         if (targetId !== undefined && original.id !== targetId) continue;
-        const entry = current.entries.find((entry) => configuredId(entry) === original.id);
+        const entry = byId.get(original.id);
         if (
           !entry ||
           entry.id !== original.sourceId ||
@@ -437,7 +441,6 @@ export async function createWorkspaceAssembly(options: {
         throw new AgentError(error instanceof SkillError ? error.code : 'skill_unavailable');
       }
     }
-    const legacySkillReads = selectedToolIds.includes(legacySkillResourceToolId);
     const workspaceSkillDirectory = (
       skill: Pick<SkillSummary, 'id' | 'location'>,
     ): string | undefined => {
@@ -448,8 +451,7 @@ export async function createWorkspaceAssembly(options: {
       return undefined;
     };
     function skillBodyContent(id: string, skill: SkillBody) {
-      if (legacySkillReads) return legacySkillBodyContent(skill);
-      const text = skill.fileReadBody ?? skill.body;
+      const text = skill.body;
       if (
         !selectedToolIds.includes('files.read') ||
         workspaceSkillDirectory(skill) ||
@@ -463,6 +465,11 @@ export async function createWorkspaceAssembly(options: {
     }
     async function readSkillFile(path: string) {
       const target = skillFileTarget(path);
+      const refusal = await options.skillRefusal?.(target.id);
+      if (refusal)
+        throw new AgentError(
+          refusal.content === 'skill_disabled' ? 'skill_disabled' : 'skill_resource_denied',
+        );
       const skill = await body(target.id, target.version);
       if (workspaceSkillDirectory(skill)) throw new AgentError('skill_resource_denied');
       try {
@@ -477,51 +484,68 @@ export async function createWorkspaceAssembly(options: {
         throw new AgentError(error instanceof SkillError ? error.code : 'skill_unavailable');
       }
     }
-    const activeSkillTools = legacySkillReads ? skillIds : ['skills.load'];
-    const tools: ToolDefinition[] = activeSkillTools.map((id) => ({
-      id,
-      version: '1',
-      model: {
-        name: id === 'skills.load' ? 'load_skill' : 'read_skill_resource',
-        snakeCase: true,
-        parameterNames: { id: 'skill_id' },
-        omitParameters: ['version'],
-      },
-      description: [
-        id === 'skills.load'
-          ? 'Load selected Skill knowledge on demand; never execute its resources.'
-          : 'Read a declared Skill resource as knowledge; never execute code.',
-        'Reuse the full text if already in context. After compaction, read it again only if it is missing and needed.',
-        'Wait for a successful result and read the returned guidance before planning dependent tool calls. Do not batch dependent commands with this call.',
-      ].join(' '),
-      inputSchema: {
-        type: 'object',
-        additionalProperties: false,
-        required: id === 'skills.load' ? ['id'] : ['id', 'path'],
-        properties: {
-          id: { type: 'string', maxLength: 128 },
-          version: { type: 'string', pattern: '^[a-f0-9]{64}$' },
-          ...(id === 'skills.resource' ? { path: { type: 'string', maxLength: 4096 } } : {}),
+    const tools: ToolDefinition[] = [
+      skillSearch(
+        async () =>
+          (await catalogue())
+            .filter((entry) => !entry.builtin)
+            .map((entry) => {
+              const source = { id: entry.sourceId, location: entry.location };
+              const directory = workspaceSkillDirectory(source);
+              return {
+                ...entry,
+                directory,
+                source: skillSource.installedBinding(source)?.plugin
+                  ? 'plugin'
+                  : directory
+                    ? 'project'
+                    : 'user',
+              };
+            }),
+        async (id) => options.skillRefusal?.(id),
+      ),
+      {
+        id: 'skills.load',
+        version: '1',
+        model: {
+          name: 'load_skill',
+          snakeCase: true,
+          parameterNames: { id: 'skill_id' },
+          omitParameters: ['version'],
         },
-      },
-      async execute(input, context): Promise<ToolResult> {
-        if (context.signal.aborted)
-          return { outcome: 'cancelled', content: 'cancelled_before_skill_read' };
-        try {
-          const value = object(input);
-          if (typeof value.id !== 'string') throw new AgentError('skill_input_invalid');
-          const selected = await body(
-            value.id,
-            typeof value.version === 'string' ? value.version : undefined,
-          );
+        description: [
+          'Load selected Skill knowledge on demand; never execute its resources.',
+          'Reuse the full text if already in context. After compaction, read it again only if it is missing and needed.',
+          'Wait for a successful result and read the returned guidance before planning dependent tool calls. Do not batch dependent commands with this call.',
+        ].join(' '),
+        inputSchema: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['id'],
+          properties: {
+            id: { type: 'string', maxLength: 128 },
+            version: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+          },
+        },
+        async execute(input, context): Promise<ToolResult> {
           if (context.signal.aborted)
-            return { outcome: 'cancelled', content: 'cancelled_after_skill_read' };
-          if (id === 'skills.load') {
+            return { outcome: 'cancelled', content: 'cancelled_before_skill_read' };
+          try {
+            const value = object(input);
+            if (typeof value.id !== 'string') throw new AgentError('skill_input_invalid');
+            const refusal = await options.skillRefusal?.(value.id);
+            if (refusal) return refusal;
+            const selected = await body(
+              value.id,
+              typeof value.version === 'string' ? value.version : undefined,
+            );
+            if (context.signal.aborted)
+              return { outcome: 'cancelled', content: 'cancelled_after_skill_read' };
             const sourceId = skillKnowledgeSourceId(value.id);
             const content = skillBodyContent(value.id, selected);
             const alreadyLoaded = await skillContentAlreadyVisible(
               context,
-              id,
+              'skills.load',
               sourceId,
               selected.version,
               digest(selected.id),
@@ -545,51 +569,19 @@ export async function createWorkspaceAssembly(options: {
                   : {}),
               },
             };
+          } catch (error) {
+            if (error instanceof KnowledgeReadCleanupError) throw error;
+            if (context.signal.aborted)
+              return { outcome: 'cancelled', content: 'cancelled_skill_read' };
+            const code =
+              error instanceof AgentError || error instanceof SkillError
+                ? error.code
+                : 'skill_unavailable';
+            return { outcome: 'failed', content: code, details: { code } };
           }
-          if (typeof value.path !== 'string') throw new AgentError('skill_input_invalid');
-          const resource = await skillSource.readResource({
-            skillId: selected.id,
-            version: selected.version,
-            path: value.path,
-            availableCapabilities: allowed,
-          });
-          const sourceId = skillKnowledgeSourceId(value.id, value.path);
-          const alreadyLoaded = await skillContentAlreadyVisible(
-            context,
-            id,
-            sourceId,
-            resource.version,
-            digest(selected.id),
-            resource.body,
-          );
-          if (context.signal.aborted)
-            return { outcome: 'cancelled', content: 'cancelled_after_skill_read' };
-          return {
-            outcome: 'succeeded',
-            content: alreadyLoaded
-              ? 'already_loaded: The complete Skill resource is already in this request.'
-              : resource.body,
-            details: {
-              version: resource.version,
-              sourceId,
-              catalogueDigest: digest(selected.id),
-              ...(alreadyLoaded
-                ? { alreadyLoaded: true, verifiedModelContentDigest: digest(resource.body) }
-                : {}),
-            },
-          };
-        } catch (error) {
-          if (error instanceof KnowledgeReadCleanupError) throw error;
-          if (context.signal.aborted)
-            return { outcome: 'cancelled', content: 'cancelled_skill_read' };
-          const code =
-            error instanceof AgentError || error instanceof SkillError
-              ? error.code
-              : 'skill_unavailable';
-          return { outcome: 'failed', content: code, details: { code } };
-        }
+        },
       },
-    }));
+    ];
     const projectSource = createProjectSources({ workspaceRoot: async () => root });
     project = projectSource;
     const contract = agentContractSource(
@@ -625,7 +617,7 @@ export async function createWorkspaceAssembly(options: {
       );
       if (selection?.workspaceRead) return result;
       const current = await catalogue();
-      const bodies = new Map<string, Awaited<ReturnType<typeof body>>>();
+      const bodies = new Map<string, Awaited<ReturnType<typeof body>> | undefined>();
       async function optionalManagedRead<T>(id: string, read: () => Promise<T>) {
         try {
           return await read();
@@ -662,69 +654,54 @@ export async function createWorkspaceAssembly(options: {
         }
       }
       const checkpointBody = async (id: string) => {
-        const existing = bodies.get(id);
-        if (existing) return existing;
+        if (bodies.has(id)) return bodies.get(id);
         const value = await optionalManagedRead(id, () => body(id, undefined, current));
-        if (value) bodies.set(id, value);
+        bodies.set(id, value);
         return value;
       };
-      for (const catalogue of ['builtin', 'external'] as const) {
-        const builtin = catalogue === 'builtin';
-        const entries = current
-          .filter((entry) => entry.builtin === builtin)
-          .map(({ id, sourceId, location, name, description, requiredCapabilities }) => {
-            const directory =
-              !legacySkillReads && workspaceSkillDirectory({ id: sourceId, location });
-            return {
-              id,
-              name,
-              description,
-              requiredCapabilities,
-              ...(directory ? { directory } : {}),
-            };
-          });
-        if (entries.length)
-          result.push({
-            ...source(
-              skillCatalogueSourceIds[catalogue],
-              'skill_catalogue',
-              skillCatalogueModelContent(catalogue, JSON.stringify(entries)),
-            ),
-            role: builtin ? 'system' : 'user',
-          });
-      }
+      const builtin = current
+        .filter((entry) => entry.builtin)
+        .map(({ id, sourceId, location, name, description, requiredCapabilities }) => {
+          const directory = workspaceSkillDirectory({ id: sourceId, location });
+          return {
+            id,
+            name,
+            description,
+            requiredCapabilities,
+            ...(directory ? { directory } : {}),
+          };
+        });
+      if (builtin.length)
+        result.push({
+          ...source(
+            skillCatalogueSourceIds.builtin,
+            'skill_catalogue',
+            skillCatalogueModelContent(JSON.stringify(builtin)),
+          ),
+          role: 'system',
+        });
       const entries = new Map(current.map((entry) => [entry.id, entry]));
       const bodyIds = new Set<string>();
-      const resources = new Map<string, { skillId: string; path: string }>();
-      const readResource = (skill: Awaited<ReturnType<typeof body>>, path: string) =>
-        skillSource.readResource({
-          skillId: skill.id,
-          version: skill.version,
-          path,
-          availableCapabilities: allowed,
-        });
-      const legacyResources = new Map<string, Awaited<ReturnType<typeof readResource>>>();
+      const refusals = new Map<string, ToolResult | undefined>();
       for (const read of selection?.skillReads ?? []) {
         const entry = entries.get(read.skillId);
-        const definition = read.path === undefined ? 'skills.load' : 'skills.resource';
-        if (!selectedToolIds.includes(definition) || !entry) continue;
+        if (read.path !== undefined || !selectedToolIds.includes('skills.load') || !entry) continue;
         if (read.catalogueDigest !== undefined) {
           if (read.catalogueDigest !== digest(entry.sourceId)) continue;
-        } else if (read.path === undefined && read.version !== entry.version) {
+        } else if (read.version !== entry.version) {
           continue;
         }
-        if (read.path !== undefined) {
-          const skill = await checkpointBody(read.skillId);
-          if (!skill?.resources.some(({ path }) => path === read.path)) continue;
-          const sourceId = skillKnowledgeSourceId(read.skillId, read.path);
-          if (read.catalogueDigest === undefined || managedSelectedIds.has(read.skillId)) {
-            const resource = await optionalManagedRead(read.skillId, () =>
-              readResource(skill, read.path!),
-            );
-            if (!resource || resource.version !== read.version) continue;
-            legacyResources.set(sourceId, resource);
-          }
-          resources.set(sourceId, { skillId: read.skillId, path: read.path });
+        if (!refusals.has(read.skillId))
+          refusals.set(read.skillId, await options.skillRefusal?.(read.skillId));
+        if (refusals.get(read.skillId)) {
+          // No filesystem refresh. The Core only supplies verified, uncompressed tool text.
+          const sourceId = skillKnowledgeSourceId(read.skillId);
+          if (
+            (!selection?.skillBodyIds || selection.skillBodyIds.has(sourceId)) &&
+            read.retainedContent !== undefined
+          )
+            result.push(source(sourceId, 'skill', read.retainedContent));
+          continue;
         }
         bodyIds.add(read.skillId);
       }
@@ -734,37 +711,10 @@ export async function createWorkspaceAssembly(options: {
         const selected = await checkpointBody(id);
         if (selected) result.push(source(sourceId, 'skill', skillBodyContent(id, selected)));
       }
-      const resourceIds = new Set([
-        ...(selection?.skillResourceIds ?? []),
-        ...(selection?.coveredSkillResources?.ids ?? []),
-      ]);
-      let coveredTokens = selection?.coveredSkillResources?.tokens ?? 0;
-      for (const sourceId of resourceIds) {
-        const selected = resources.get(sourceId);
-        if (!selected) continue;
-        const covered = selection && !selection.skillResourceIds.has(sourceId);
-        if (covered && coveredTokens === 0) break;
-        const skill = await checkpointBody(selected.skillId);
-        if (!skill) continue;
-        const resource =
-          legacyResources.get(sourceId) ??
-          (await optionalManagedRead(selected.skillId, () => readResource(skill, selected.path)));
-        if (!resource) continue;
-        if (covered) {
-          const cost = estimateModelContext({
-            messages: [
-              { role: 'user', content: skillKnowledgeModelContent(sourceId, resource.body) },
-            ],
-            tools: [],
-          }).estimate.totalInputTokens;
-          if (cost > coveredTokens) continue;
-          coveredTokens -= cost;
-        }
-        result.push(source(sourceId, 'skill_resource', resource.body));
-      }
       return result;
     };
     const sources: ContextSources = {
+      freezeSessionSystem: true,
       capture: (request, selection) => captureSources([request], selection),
       captureBatch: captureSources,
     };
@@ -784,7 +734,7 @@ export async function createWorkspaceAssembly(options: {
       unavailablePluginPins.length ||
       selectedToolIds.some((id) => skillIds.includes(id))
     ) {
-      tools.forEach(registerSkillReadTool);
+      registerSkillReadTool(tools.find((tool) => tool.id === 'skills.load')!);
       extensions.push(defineExtension({ id: 'builtin.skills', version: '1', apiMajor: 1, tools }));
     }
     const actualTools = new Map([

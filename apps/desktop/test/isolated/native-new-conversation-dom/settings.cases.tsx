@@ -689,6 +689,8 @@ export function registerSettingsTests() {
         '外观',
         '提供商与模型',
         '模型角色',
+        '电脑操控',
+        '浏览器',
       ]);
       for (const button of navigationButtons) {
         expect(button.querySelectorAll('svg[aria-hidden="true"]')).toHaveLength(1);

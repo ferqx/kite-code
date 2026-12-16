@@ -165,8 +165,15 @@ export async function verifySettings(sample: {
   assert.ok(normal.box[2]! >= 28 && normal.box[3]! >= 28);
   await showCategories();
   const navigationLabels = await settingsNavigation.getByRole('button').allTextContents();
-  assert.deepEqual(navigationLabels.slice(0, 4), ['常规', '外观', '提供商与模型', '插件']);
-  assert.deepEqual(navigationLabels.slice(4), navigationLabels.length === 4 ? [] : ['网页搜索']);
+  assert.deepEqual(navigationLabels, [
+    '常规',
+    '外观',
+    '提供商与模型',
+    '模型角色',
+    ...(navigationLabels.includes('网页搜索') ? ['网页搜索'] : []),
+    '电脑操控',
+    '浏览器',
+  ]);
   const navigationAlignment = await settingsNavigation.getByRole('button').evaluateAll((nodes) =>
     nodes.map((node) => {
       const icon = node.querySelector('svg')!.getBoundingClientRect();

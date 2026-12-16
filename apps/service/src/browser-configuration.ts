@@ -21,7 +21,13 @@ import {
   browserExecutorWorkerAsset,
   createBrowserExecutor,
 } from '@kite-ai/agent/browser/executor';
-import type { JobContext, Json, ReadContext } from '@kite-ai/agent/extensions';
+import type {
+  JobContext,
+  Json,
+  ReadContext,
+  ToolDefinition,
+  ToolResult,
+} from '@kite-ai/agent/extensions';
 import { linuxShellInitAsset } from '@kite-ai/agent/jobs/shell';
 import { mcpStdioGuardianAsset } from '@kite-ai/agent/mcp';
 import { builtinCapability, type CapabilityDescription } from '@kite-ai/agent/permissions';
@@ -80,6 +86,7 @@ function installedBrowser(): string | null {
 
 /** One inert Service-scoped controller; the ordinary browser.session Job owns all live resources. */
 export function createBrowserConfiguration(options: {
+  readonly controlRefusal?: () => Promise<ToolResult | undefined>;
   readonly configuration?: BrowserConfigurationOptions | false;
   readonly desktopBrowser?: DesktopBrowserEndpoint;
   readonly resolveDesktopStoreId?: (context: JobContext) => Promise<string>;
@@ -334,7 +341,15 @@ export function createBrowserConfiguration(options: {
         (tool) => !options.desktopBrowser || tool.id !== 'browser.request_human',
       ),
       ...execution.tools,
-    ],
+    ].map(
+      (tool): ToolDefinition => ({
+        ...tool,
+        async execute(input, context) {
+          const refusal = await options.controlRefusal?.();
+          return refusal ?? tool.execute(input, context);
+        },
+      }),
+    ),
     jobs: [...(baseExtension.jobs ?? []), ...execution.jobs],
     ...(options.desktopBrowser
       ? {

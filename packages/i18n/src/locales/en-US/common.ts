@@ -1,4 +1,7 @@
 export default {
+  'computerControl': 'Computer control',
+  'browserControl': 'Browser',
+  'controlIntegrations': 'Integrations',
   'removeNamed': 'Remove {name}',
   'actions': 'More actions for {name}',
   'newIn': 'New chat in {name}',

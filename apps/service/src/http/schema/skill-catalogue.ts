@@ -30,6 +30,7 @@ export const userSkillEnablementErrors: readonly string[] = [
   'skill_catalogue_changed',
   'skill_unavailable',
   'skill_enablement_overridden',
+  'computer_access_required',
   'configuration_conflict',
   'configuration_busy',
   'configuration_unavailable',

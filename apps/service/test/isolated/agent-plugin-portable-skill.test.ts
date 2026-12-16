@@ -19,6 +19,7 @@ import { skillKnowledgeSourceId } from '@kite-ai/agent/sources';
 import { createAgentPluginStore } from '../../src/agent-plugin-store';
 import { createWorkspaceAssembly } from '../../src/assembly';
 import { readSkillSelection } from '../../src/child-configuration';
+import { controlSettings } from '../../src/control-settings';
 import { inheritEnabledPluginSkills } from '../../src/installed-user-skills';
 import { skillFilePath } from '../../src/skill-file-reads';
 import { createConfiguredSkillSource } from '../../src/skill-source';
@@ -36,7 +37,7 @@ test('an installed plugin exposes its declared shared files from the original ve
   const body = `---\nname: guide\ndescription: A reading guide.\n---\nRead \`${shared}\`. [Second](${linked}) [Missing](${absent}) [Outside](${outside})\n`;
   const store = createAgentPluginStore(profilePath);
   try {
-    store.install(
+    const installed = store.install(
       {
         source: 'https://github.com/example/shared-guide',
         revision: 'a'.repeat(40),
@@ -61,10 +62,14 @@ test('an installed plugin exposes its declared shared files from the original ve
     );
     const binding = store.skills('w')[0]!;
     const { id } = binding;
+    const controls = controlSettings(() => ({}));
+    const skillRefusal = (target: string) =>
+      controls.refusal(target, () => store.skills('w').some((skill) => skill.id === target));
     const assembly = await createWorkspaceAssembly({
       workspaceRoot,
       profile: { profilePath } as Parameters<typeof createConfiguredSkillSource>[0]['profile'],
-      toolIds: ['skills.load', 'skills.resource'],
+      toolIds: ['skills.load', 'skills.search'],
+      skillRefusal,
       installedUserSkills: [binding],
       selectedSkills: [id],
     });
@@ -72,7 +77,6 @@ test('an installed plugin exposes its declared shared files from the original ve
     try {
       const tools = assembly.extensions.flatMap((extension) => extension.tools ?? []);
       const load = tools.find((tool) => tool.id === 'skills.load')!;
-      const resource = tools.find((tool) => tool.id === 'skills.resource')!;
       const context = { signal: new AbortController().signal } as ToolContext;
       const loaded = await load.execute({ id }, context);
       expect(loaded).toMatchObject({
@@ -82,8 +86,16 @@ test('an installed plugin exposes its declared shared files from the original ve
         },
       });
       expect(loaded.content.startsWith(body)).toBe(true);
-      expect(loaded.content).toContain(JSON.stringify([linked, shared]));
-      const read = (path: string) => resource.execute({ id, path }, context);
+      const read = async (path: string) => {
+        try {
+          const resource = await assembly.readSkillFile(
+            skillFilePath(id, (loaded.details as { version: string }).version, path),
+          );
+          return { outcome: 'succeeded', content: resource.body };
+        } catch (error) {
+          return { outcome: 'failed', content: (error as { code: string }).code };
+        }
+      };
       const sharedRead = await read(shared);
       expect(sharedRead).toMatchObject({ outcome: 'succeeded', content: 'Shared first step.' });
       expect(await read(linked)).toMatchObject({
@@ -95,6 +107,7 @@ test('an installed plugin exposes its declared shared files from the original ve
         workspaceRoot,
         profile: { profilePath } as Parameters<typeof createConfiguredSkillSource>[0]['profile'],
         toolIds: ['skills.load', 'files.read'],
+        skillRefusal,
         installedUserSkills: [binding],
         selectedSkills: [id],
       });
@@ -109,7 +122,34 @@ test('an installed plugin exposes its declared shared files from the original ve
       await expect(
         current.readSkillFile(skillFilePath(id, loadedDetails.version, outside)),
       ).rejects.toMatchObject({ code: 'skill_resource_denied' });
-      const resourceDetails = sharedRead.details as { version: string; catalogueDigest: string };
+      const toggle = (enabled: boolean) =>
+        store.prepareMarketplaceWithdrawal(
+          store.stageComponentToggle(installed.id, installed.revision, 'skill', 'guide', enabled)!,
+        )();
+      toggle(false);
+      expect(store.skills('w')).toEqual([]);
+      expect(store.skills('w', 'catalogue')).toEqual([binding]);
+      expect(await load.execute({ id }, context)).toMatchObject({
+        outcome: 'failed',
+        content: 'skill_disabled',
+      });
+      expect(await read(shared)).toMatchObject({ outcome: 'failed', content: 'skill_disabled' });
+      await expect(current.readSkillFile(path)).rejects.toMatchObject({ code: 'skill_disabled' });
+      const retained = await assembly.sources.capture(
+        {
+          sessionId: 's',
+          workspaceId: 'w',
+          definitionId: 'runtime.workspace_context',
+          input: null,
+        },
+        { skillResourceIds: new Set(), skillReads: [{ skillId: id, ...loadedDetails }] },
+      );
+      expect(retained.some((source) => source.kind === 'skill')).toBe(false);
+      expect(
+        retained.some((source) => source.kind === 'skill_catalogue' && source.content.includes(id)),
+      ).toBe(false);
+      toggle(true);
+      expect(await current.readSkillFile(path)).toMatchObject({ body: 'Shared first step.' });
       const knowledge = await assembly.sources.capture(
         {
           sessionId: 's',
@@ -118,19 +158,14 @@ test('an installed plugin exposes its declared shared files from the original ve
           input: null,
         },
         {
-          skillReads: [
-            { skillId: id, ...loadedDetails },
-            { skillId: id, path: shared, ...resourceDetails },
-          ],
+          skillReads: [{ skillId: id, ...loadedDetails }],
           skillResourceIds: new Set([skillKnowledgeSourceId(id, shared)]),
         },
       );
       expect(
         knowledge.find(({ id: sourceId }) => sourceId === skillKnowledgeSourceId(id))?.content,
       ).toBe(loaded.content);
-      expect(knowledge.find(({ kind }) => kind === 'skill_resource')?.content).toBe(
-        sharedRead.content,
-      );
+      expect(knowledge.some(({ kind }) => kind === 'skill_resource')).toBe(false);
       expect(
         store.recoverSkills([{ id, path: binding.pluginSnapshotPath!, digest: binding.digest! }])[0]
           ?.pluginResourceSnapshot,
@@ -236,7 +271,7 @@ test('a sealed Run resolves the old market Skill and knowledge identity after re
   const options = (profilePath: string) => ({
     workspaceRoot,
     profile: { profilePath } as Parameters<typeof createConfiguredSkillSource>[0]['profile'],
-    toolIds: ['skills.load', 'skills.resource'],
+    toolIds: ['skills.load', 'skills.search'],
   });
   const request = {
     sessionId: 'original-session',
@@ -291,11 +326,7 @@ test('a sealed Run resolves the old market Skill and knowledge identity after re
       const originalKnowledge = (await original.sources.capture(request, select)).filter(
         ({ kind }) => kind === 'skill' || kind === 'skill_catalogue',
       );
-      expect(originalKnowledge).toHaveLength(2);
-      expect(originalKnowledge.find(({ kind }) => kind === 'skill_catalogue')).toMatchObject({
-        role: 'user',
-        content: expect.stringContaining('<available_skills source="kite">'),
-      });
+      expect(originalKnowledge).toHaveLength(1);
       expect(originalKnowledge.find(({ kind }) => kind === 'skill')?.content).toBe(oldText);
 
       const legacy = { ...saved, path: binding.path };
@@ -345,29 +376,20 @@ test('a sealed Run resolves the old market Skill and knowledge identity after re
         expect(knowledge).toEqual(originalKnowledge);
         const restoredDirectory = installedUserSkills[0]!.path;
         const auxiliary = join(restoredDirectory, 'data.md');
-        const resource = {
-          skillId: saved.id,
-          version: createHash('sha256').update('Original auxiliary knowledge').digest('hex'),
-          path: 'data.md',
-          catalogueDigest: select.skillReads[0]!.catalogueDigest,
-        };
-        const withResource = {
-          skillReads: [...select.skillReads, resource],
-          skillResourceIds: new Set([skillKnowledgeSourceId(saved.id, resource.path)]),
-        };
-        const resourceCapture = () => restored.sources.capture(request, withResource);
-        expect(
-          (await resourceCapture()).find(({ kind }) => kind === 'skill_resource')?.content,
-        ).toBe('Original auxiliary knowledge');
+        const resourceCapture = () => restored.sources.capture(request, select);
+        const readAuxiliary = () =>
+          restored.readSkillFile(skillFilePath(saved.id, entry.version, 'data.md'));
+        expect((await readAuxiliary()).body).toBe('Original auxiliary knowledge');
         unlinkSync(auxiliary);
-        const withoutResource = await resourceCapture();
-        expect(withoutResource.some(({ kind }) => kind === 'skill_resource')).toBe(false);
+        await expect(readAuxiliary()).rejects.toThrow();
         expect(
-          withoutResource.some(({ kind, content }) => kind === 'skill' && content === oldText),
+          (await resourceCapture()).some(
+            ({ kind, content }) => kind === 'skill' && content === oldText,
+          ),
         ).toBe(true);
         writeFileSync(auxiliary, 'Replaced auxiliary bytes');
+        expect((await readAuxiliary()).body).toBe('Replaced auxiliary bytes');
         expect((await resourceCapture()).some(({ kind }) => kind === 'skill_resource')).toBe(false);
-
         const originalDocument = join(restoredDirectory, 'SKILL.md');
         writeFileSync(originalDocument, newText);
         expect(

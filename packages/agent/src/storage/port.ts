@@ -837,6 +837,17 @@ export interface Store {
     },
     desktopShell?: import('./types').DesktopShellSelection,
   ): Promise<SessionRecord>;
+  readSessionModelAnchors(
+    input: WriteContext & {
+      sessionId: string;
+      workspaceId: string;
+    },
+  ): Promise<{
+    system: import('../context').ContextSource[] | null;
+    firstId: string;
+    nativeSearch: boolean;
+    latestId?: string;
+  } | null>;
   sessionProjectInstructions(
     input: WriteContext & {
       sessionId: string;

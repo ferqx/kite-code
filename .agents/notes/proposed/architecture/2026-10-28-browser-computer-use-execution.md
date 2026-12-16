@@ -10,7 +10,7 @@ Status: proposed
 
 ## Proposal
 
-2026-12-13 确认先在独立桌面制品验证自研网页驱动。复用既有隔离 JavaScript 环境和精确页面授权，以单个脚本入口组织动作，子操作仍分别校验和记录，模型只取显式结果与必要错误。参考 [Codex 的可见工具规划](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/core/src/tools/spec_plan.rs#L1067-L1090)与[嵌套调用取消](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/core/src/tools/code_mode/delegate.rs#L318-L352)。模型调用轮次、脚本批次和网页控制权分别结算。实际范围见[本轮实施方案](../../../../docs/plans/2026-10-28-browser-computer-use.md#2026-12-13-独立制品中的自研执行器)。[观察批次](../../implemented/architecture/2026-12-01-browser-observation-batches.md)中的输入限制仍适用于默认客户端。
+2026-12-13 确认先在独立桌面制品验证自研网页驱动。复用既有隔离 JavaScript 环境和精确页面授权，以单个脚本入口组织动作，子操作仍分别校验和记录，模型只取显式结果与必要错误。模型调用轮次、脚本批次和网页控制权分别结算。实际范围见[本轮实施方案](../../../../docs/plans/2026-10-28-browser-computer-use.md#2026-12-13-独立制品中的自研执行器)。[观察批次](../../implemented/architecture/2026-12-01-browser-observation-batches.md)中的输入限制仍适用于默认客户端。
 
 用户2026-10-28确认后续采用产品内置 `computer-use` 技能、一个统一受控执行入口、持续任务环境及页面句柄/Browser API。具体产品行为、阶段、owner与验收只在[实施方案](../../../../docs/plans/2026-10-28-browser-computer-use.md)完整维护；当前已在耐久工作树实现候选，完整实机资格未完成；准确实现与证据沿各 owner 核对，不作为完整交付证明。
 

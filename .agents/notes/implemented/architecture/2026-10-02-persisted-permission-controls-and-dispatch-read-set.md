@@ -12,7 +12,7 @@ Status: implemented
 
 模式/default 和 trust 复用唯一 Store 中的 HostMutation journal，保存准确原 Store、宿主主体、root Session 或 Workspace、稳定命令 ID 与观察 revision。控制记录和不可变回执在同一短事务提交；用户默认与当前 Session 模式分别保存，不写项目 JSONC。管理入口只读取有限 Session/control 元数据。child 继承根模式但不能独立修改根控制。显式宿主 policy 保留能力／信任、硬拒绝与明确人工要求上限；根审批模式仍由用户在运行中修改，不因注入策略成为只读。默认管理器以独立 allowModeChanges 开放 mode，保留注入宿主原 trust／grants 管理边界。
 
-Trust 将 canonical Workspace 文件身份与当前可信额外读取范围摘要分开封存。目录替换、Skill 根或实际额外范围漂移使旧决定不再有效；Git 元数据和普通文件修改不构成整个工作区身份变更。摘要只证明用户观察过准确范围，不接受客户端路径、scope 或 hash 作为新的读取许可。
+Trust 将 canonical Workspace 文件身份与当前可信额外读取范围摘要分开封存。工作区根目录替换使原项目授权失效。2026-12-16 起，Native 选择目录时只保存项目本身的首次授权，避免已有外部范围因创建顺序而绕过确认，后续发送不覆盖撤销决定。额外范围按项保存身份摘要，新增或替换只阻止对应能力，直至重新确认。把外部范围漂移视作项目替换会让安装 Skill 意外中断 MCP，自动恢复整个授权又会越过用户撤销。整体摘要只校验提交时的范围，不用于推断单项授权。Git 元数据和普通文件修改不构成整个工作区身份变更。摘要只证明用户观察过准确范围，不接受客户端路径、scope 或 hash 作为新的读取许可。
 
 默认授权读取准确 mode/default/trust revision，并以中立 controlReads 交给 Core。人工决定仍保留这些读取；同 Loop child 的父子策略取交集，冲突 revision 不裁剪为允许。最终 markDispatching 在同一 SQL 事务按原 Command 主体复核全部相关控制 revision。撤销先提交时旧 proof 零派发；已发生效果继续按真实证据与取消能力结算。
 

@@ -11,6 +11,7 @@ import type { Extension, Json, Permissions } from '@kite-ai/agent/extensions';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { createAgentPluginStore } from '../../src/agent-plugin-store';
 import { createWorkspaceAssembly } from '../../src/assembly';
 import { readSkillSelection } from '../../src/child-configuration';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
@@ -29,7 +30,7 @@ async function until<T>(read: () => Promise<T>, done: (value: T) => boolean) {
     await Bun.sleep(5);
   }
 }
-async function fixture(runlessTools = false) {
+async function fixture(runlessTools = false, desktopVisuals = false) {
   const root = temporaryDirectory('kite-run-skills-');
   const workspace = join(root, 'workspace');
   mkdirSync(workspace);
@@ -48,7 +49,8 @@ async function fixture(runlessTools = false) {
   }
   let requests = 0,
     credentialReads = 0;
-  const records: { model: string; messages: unknown[] }[] = [];
+  const records: { model: string; messages: unknown[]; tools?: unknown }[] = [];
+  let skillCall: { id: string; search?: Json; beforeReply?: () => void } | undefined;
   const provider = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
@@ -63,20 +65,36 @@ async function fixture(runlessTools = false) {
         ['parent', 'child'].includes(body.model) &&
         body.messages.some((v) => v.role === 'user' && String(v.content).includes('delegate')) &&
         !body.messages.some((v) => v.role === 'tool');
-      const delta = shouldDelegate
+      const call = skillCall;
+      skillCall = undefined;
+      call?.beforeReply?.();
+      const delta = call
         ? {
             tool_calls: [
               {
                 index: 0,
-                id: 'delegate',
+                id: 'load-' + requests,
                 type: 'function',
-                function: { name: 'fixture.delegate', arguments: '{}' },
+                function: call.search
+                  ? { name: 'search_skills', arguments: JSON.stringify(call.search) }
+                  : { name: 'load_skill', arguments: JSON.stringify({ skill_id: call.id }) },
               },
             ],
           }
-        : { content: `${body.model} complete` };
+        : shouldDelegate
+          ? {
+              tool_calls: [
+                {
+                  index: 0,
+                  id: 'delegate',
+                  type: 'function',
+                  function: { name: 'fixture.delegate', arguments: '{}' },
+                },
+              ],
+            }
+          : { content: `${body.model} complete` };
       return new Response(
-        `data: ${JSON.stringify({ id: 'fixed', object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason: shouldDelegate ? 'tool_calls' : 'stop' }], usage: { prompt_tokens: 1, completion_tokens: 1 } })}\n\ndata: [DONE]\n\n`,
+        `data: ${JSON.stringify({ id: 'fixed', object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason: call || shouldDelegate ? 'tool_calls' : 'stop' }], usage: { prompt_tokens: 1, completion_tokens: 1 } })}\n\ndata: [DONE]\n\n`,
         { headers: { 'content-type': 'text/event-stream' } },
       );
     },
@@ -102,6 +120,7 @@ async function fixture(runlessTools = false) {
   writeFileSync(configPath, JSON.stringify(config));
   const host = createDefaultProcessConfiguration({
     userConfigurationPath: configPath,
+    desktopVisuals,
     profile,
     knownToolIds: ['fixture.delegate'],
     permissions: {
@@ -274,6 +293,12 @@ async function fixture(runlessTools = false) {
     userRoot,
     children,
     records,
+    search(input: Json) {
+      skillCall = { id: '', search: input };
+    },
+    load(id: string, beforeReply?: () => void) {
+      skillCall = { id, beforeReply };
+    },
     counts: () => ({ requests, credentialReads }),
     async close() {
       await runtime.close();
@@ -318,7 +343,7 @@ test('per-Run root and child seal exact inherited IDs despite name collisions; p
         .filter((v) => v.model !== 'parent')
         .every(
           (v) =>
-            JSON.stringify(v.messages).includes('AlphaGuide') &&
+            !JSON.stringify(v.messages).includes('AlphaGuide') &&
             !JSON.stringify(v.messages).includes('"id":"beta"'),
         ),
     ).toBe(true);
@@ -429,7 +454,7 @@ test('managed user Skills are selected and inherited, and recovery binds the ori
     expect(
       f.records
         .filter(({ model }) => model === 'child')
-        .every(({ messages }) => JSON.stringify(messages).includes('user-skill.market-guide')),
+        .every(({ messages }) => !JSON.stringify(messages).includes('user-skill.market-guide')),
     ).toBe(true);
 
     install('later', 'Later Skill');
@@ -987,7 +1012,7 @@ test('real default Run and direct child keep 301 resolved Skills while unselecte
     expect(
       f.records.every(
         (r) =>
-          JSON.stringify(r.messages).includes('many-300') &&
+          !JSON.stringify(r.messages).includes('many-300') &&
           !JSON.stringify(r.messages).includes('bad-options'),
       ),
     ).toBe(true);
@@ -995,3 +1020,162 @@ test('real default Run and direct child keep 301 resolved Skills while unselecte
     await f.close();
   }
 }, 15000);
+
+test('live skill switches preserve the built-in catalogue and reject new reads in an existing session', async () => {
+  const f = await fixture(false, true);
+  try {
+    const project = join(f.workspace, 'kite-agent.jsonc');
+    const personal = join(f.userRoot, 'skills', 'notes');
+    mkdirSync(personal, { recursive: true });
+    writeFileSync(
+      join(personal, 'SKILL.md'),
+      '---\nname: notes\ndescription: Personal notes\n---\nPrivate notes.',
+    );
+    const plugins = createAgentPluginStore(f.profile.profilePath);
+    const plugin = plugins.install({
+      source: 'example/guides',
+      revision: '2'.repeat(40),
+      files: new Map([
+        [
+          'plugin.json',
+          Buffer.from(
+            JSON.stringify({
+              $schema: 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json',
+              name: 'guides',
+            }),
+          ),
+        ],
+        [
+          'skills/guide/SKILL.md',
+          Buffer.from('---\nname: guide\ndescription: Plugin guide\n---\nPlugin body.'),
+        ],
+      ]),
+    });
+    const pluginId = plugins.skills('w')[0]!.id;
+    const personalId = 'user-skill.notes';
+    const builtin = 'kite.skill-creator';
+    const set = (enabled: boolean) => {
+      writeFileSync(
+        f.configPath,
+        JSON.stringify({ ...f.config, disabledSkillIds: enabled ? [] : [builtin, personalId] }),
+      );
+      writeFileSync(project, JSON.stringify({ skills: [{ id: 'alpha', path: 'alpha', enabled }] }));
+      const change = plugins.stageComponentToggle(
+        plugin.id,
+        plugin.revision,
+        'skill',
+        'guide',
+        enabled,
+      );
+      if (change) plugins.prepareMarketplaceWithdrawal(change)();
+    };
+    set(true);
+    let serial = 0;
+    let prefix: unknown[] | undefined;
+    const load = async (id: string, expected: 'failed' | 'succeeded', beforeReply?: () => void) => {
+      const commandId = 'enablement-' + ++serial;
+      const index = f.records.length;
+      f.load(id, beforeReply);
+      await f.runtime.submitCommand({
+        ...f.base,
+        commandId,
+        request: { kind: 'run.start', content: 'Read requested knowledge.' },
+      });
+      const command = await f.runtime.waitForCommand(commandId);
+      expect(command.status).toBe('applied');
+      const runId = (command.receipt as { runId: string }).runId;
+      const call = (await f.store.listExecutions('s', 100)).find(
+        (e) => e.runId === runId && e.definitionId === 'skills.load',
+      );
+      expect(call?.status).toBe(expected);
+      if (expected === 'failed') expect(call?.result).toMatchObject({ content: 'skill_disabled' });
+      const catalogue = f.records[index]!.messages.filter((m) =>
+        /available_skills|skills_instructions/.test(JSON.stringify(m)),
+      );
+      expect(JSON.stringify(catalogue)).toContain(builtin);
+      for (const key of [personalId, pluginId, 'AlphaGuide'])
+        expect(JSON.stringify(catalogue)).not.toContain(key);
+      prefix ??= catalogue;
+      expect(catalogue.slice(0, prefix.length)).toEqual(prefix);
+    };
+    await load(personalId, 'succeeded');
+    const prior = f.records.at(-1)!.messages;
+    const next = f.records.length;
+    writeFileSync(
+      join(f.workspace, 'alpha', 'SKILL.md'),
+      '---\nname: AlphaGuide\ndescription: revised guidance\n---\nChanged',
+    );
+    await load('alpha', 'failed', () => set(false));
+    expect(f.records[next]!.messages.slice(0, prior.length)).toEqual(prior);
+    expect(JSON.stringify(f.records[next]!.messages.slice(prior.length))).not.toContain(
+      'revised guidance',
+    );
+    for (const id of [personalId, builtin, pluginId, 'alpha']) await load(id, 'failed');
+    await load('beta', 'succeeded');
+    set(true);
+    for (const id of [personalId, builtin, pluginId, 'alpha']) await load(id, 'succeeded');
+  } finally {
+    await f.close();
+  }
+}, 30000);
+
+test('search_skills discovers new user Skills and withdraws disabled ones without changing the sent prefix', async () => {
+  const f = await fixture();
+  try {
+    let n = 0;
+    const search = async (input: Json) => {
+      f.search(input);
+      const commandId = 'find-' + ++n;
+      await f.runtime.submitCommand({
+        ...f.base,
+        commandId,
+        request: { kind: 'run.start', content: 'Find guidance.' },
+      });
+      const command = await f.runtime.waitForCommand(commandId);
+      expect(command.status).toBe('applied');
+      const runId = (command.receipt as { runId: string }).runId;
+      const call = (await f.store.listExecutions('s', 100)).find(
+        (entry) => entry.runId === runId && entry.definitionId === 'skills.search',
+      );
+      expect(call?.status).toBe('succeeded');
+      return JSON.parse((call!.result as { content: string }).content);
+    };
+    const first = await search({ query: 'guidance', limit: 1 });
+    expect(first.items).toMatchObject([{ skill_id: 'alpha' }]);
+    expect(first.next_cursor).toBeString();
+    expect(first.items[0].source).toBe('project');
+    expect((await search({ query: 'guidance', cursor: first.next_cursor })).items).toMatchObject([
+      { skill_id: 'beta' },
+    ]);
+    expect((await search({ query: 'calendar' })).items).toEqual([]);
+    const path = join(f.userRoot, 'skills', 'calendar');
+    mkdirSync(path, { recursive: true });
+    writeFileSync(
+      join(path, 'SKILL.md'),
+      '---\nname: calendar\ndescription: Calendar planning\n---\nSECRET_SKILL_BODY',
+    );
+    const page = await search({ query: 'PLANNING calendar' });
+    expect(page.items).toMatchObject([
+      { skill_id: 'user-skill.calendar', name: 'calendar', source: 'user' },
+    ]);
+    expect(JSON.stringify(page)).not.toContain('SECRET_SKILL_BODY');
+    writeFileSync(
+      f.configPath,
+      JSON.stringify({ ...f.config, disabledSkillIds: ['user-skill.calendar'] }),
+    );
+    expect((await search({ query: 'calendar' })).items).toEqual([]);
+    let previous: unknown[] = [];
+    for (const record of f.records) {
+      expect(record.tools).toEqual(f.records[0]!.tools);
+      expect(record.messages.slice(0, previous.length)).toEqual(previous);
+      expect(JSON.stringify(record.messages)).not.toContain('SECRET_SKILL_BODY');
+      expect(JSON.stringify(record.messages)).not.toContain('<available_skills');
+      previous = record.messages;
+    }
+    expect(JSON.stringify(f.records[0]!.tools)).toContain('search_skills');
+    expect(JSON.stringify(f.records[0]!.messages)).not.toContain('AlphaGuide');
+    expect(JSON.stringify(f.records[1]!.messages)).toContain('AlphaGuide');
+  } finally {
+    await f.close();
+  }
+}, 20000);

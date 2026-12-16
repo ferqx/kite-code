@@ -6,9 +6,9 @@
 
 统一新版授权使用[工具行为注册](../tool-behavior.ts)、[结构化范围合同](../permission-grants.ts)和通用审核回执；当前接纳、消费与撤销合同归[grant owner](../storage/sqlite/permission-grants.README.md)，用户行为归[授权手册](../../../../docs/handbook/features/tools-and-approvals.md)。Shell、Files、Worktree 的领域范围由工具 owner 提供，权限、Interaction 和通用 SQL 不根据工具名计算范围。
 
-仅历史桌面 Run 封存的 `skills.install` v1 的能力声明带 `requiresTaskAuthorization`，按扩展、定义及版本核对。三种模式均在权限与信任约束之后走现有任务审核，使用原用户任务和准确工具输入。仅接受本次明确的模型批准，审核要求人工、拒绝或技术失败时结束此次调用，不生成确认卡或会话内复用授权。[权限策略](index.ts) · [历史安装回归](../../../../apps/service/test/isolated/conversation-skill-registration-lifecycle.test.ts)
+技能搜索与加载使用只读能力。旧版对话安装工具及其专用任务授权分支已经移除。技能安装程序通过普通 Shell 和文件权限执行。旧授权标记不能用于新操作。
 
-经核对的桌面原请求或最新用户引导为明确的纯推荐时，该安装调用在自动审核前被拒绝。其他输入继续核对准确调用和当前约束。原桌面根 Run 保存了委托选择并安装的收尾义务且没有后续用户引导时，审核还收到该请求的原 Command ID 和用户已委托选装的结构化证据。这类审核按用户指令、已提交答复、适用的拒绝记录和本次调用取证，排除助手普通回复中的进度描述。审核输入保存所用投影的标记，旧证据按原形状读取。 [审核上下文](check-context.ts) · [审核请求投影](../authorization-check-input.ts) · [Service 安装职责](../../../../apps/service/README.md#桌面技能安装与历史注册)
+
 
 `createPermissionPolicy` 先读取并校验本次 policy，再将隔离副本作为可选第二参数传给 `describeCapability`；旧单参描述器兼容。描述器据此判断当前模式，不二次读取宿主偏好，修改副本也不能改变本次模式、能力集合、信任或 controlReads。Planning 审批前只做无模式的能力分类，该元数据读取不生成领域范围候选。业务条件由 Planning owner 提供，`createBusinessPermissionPolicy` 只组合 `current` 与 `gate`；批准不产生模式 ceiling。范围候选直接合成原真实权限参与方的全部稳定策略绑定，不另构造一份随后丢弃的完整权限决定；已经 allowed 的参与方和独立 checker 仍保留。接口与回归见[策略](index.ts)、[约束](constraints.ts)、[副本隔离测试](../../test/isolated/permissions/policy.test.ts)和[业务门禁组合测试](../../test/isolated/permissions/constraints.test.ts)。
 
@@ -147,6 +147,8 @@ Web 固定效果也由同一分类提供：仅准确 `builtin.web/web_fetch` Too
 [after-turn.ts](after-turn.ts) 的 `createDefaultAfterTurnPolicy` 是默认 Service 装配的 Task／follow-up 通知轮策略。宿主在派发时核对原 Command、Run、角色、来源和当前信任，生成原报告的许可与控制读取证明。Core 在原派发事务核验控制读取，后续接纳以封存许可及准确报告来源为准。历史许可和未声明复用派发许可的可信策略沿原交付授权路径。续轮工具继续单独核对当前权限。[通知轮回归](../../../../apps/service/test/isolated/default-after-turn.test.ts)覆盖信任变化后的报告交付与工具独立审批。
 
 Planning 默认宿主调用 `createBusinessPermissionPolicy`，并由 Planning owner 的 `permissionGate` 与 Service 原状态 reader 提供真实业务条件。原 Service 转发工厂及旧 `createPlanningPermissionPolicy` 已退役。组合器先核当前权限，gate 不产生工具范围；普通未登记 required 的请求不读取计划正文，其余请求使用当前真实绑定，不缓存一次状态来替代派发复核。
+
+电脑操控开关由宿主提供实时读取函数。Shell 在描述命令和实际派发时拦截已关闭的随包程序调用，普通命令不再获得 `KITE_AGENT_DESKTOP` 环境变量。macOS 派发前还检查辅助功能权限。原命令授权、系统权限、普通 GUI 命令和已派发进程仍按各自边界处理。
 
 [shell.ts](shell.ts) 的 `createShellConfiguration` 接收 Workspace、选中工具及可信平台路径/环境，检查原资产后装配普通 Shell Tool/Job。输入请求与实际授权分开；`hostExecutionScope` 只读取最终已接纳证明，逐维求父子文件系统和网络交集。命令摘要绑定原命令、范围、环境、配置和执行/解析资产，真正启动前复核初始化时保存的同一资产清单。前台无截止时限规范化为 null，与显式600000不同；不改变执行端原默认行为，也不新增默认期限。Shell 描述仅处理版本1的准确 Tool execute／launch 或 Job command，非 Shell 请求返回未匹配，不覆盖合法同名 Model。固定危险拒绝在权限层判定，Job 不重复作业务拒绝；原 8192 proof 上限及失败关闭保持。Service 不保留策略或范围解释副本。
 

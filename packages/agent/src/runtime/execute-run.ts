@@ -7,10 +7,11 @@ import {
   type ContextCompressor,
   type ContextSource,
   type ContextSourceSelection,
+  isSystemContextSource,
   type SourceRequest,
 } from '../context';
 import { frozenModelInputLimit } from '../context-estimate';
-import { latestSkillReceipts, type SkillReceiptCursor } from '../context-skill-receipts';
+import { type SkillReceiptCursor, selectedSkillReads } from '../context-skill-receipts';
 import { DesktopWebApprovalPaused, PendingUserCancellation } from '../execution';
 import { isRegisteredSkillReadTool } from '../execution/definition-owner';
 import type { createToolDispatchBatch } from '../execution/tool-dispatch-admission';
@@ -60,6 +61,7 @@ import {
 } from './contracts';
 import type { AgentRuntime } from './core';
 import { createLoopContext } from './loop-context';
+import { SessionPrefix } from './session-prefix';
 
 export async function executeRunWithThread(
   this: AgentRuntime,
@@ -421,6 +423,7 @@ export async function executeRunWithThread(
       await receivePendingInputs(false, false);
     };
     const scope = {
+      sessionPrefix: undefined as SessionPrefix | undefined,
       run,
       owner,
       workspaceId: session.workspaceId,
@@ -451,6 +454,13 @@ export async function executeRunWithThread(
         ? await this.options.store.readPendingResumeModelSelection(run.id)
         : null;
     let capabilityFingerprint: string | undefined;
+    const identity = { expectedStoreId: run.originStoreId, sessionId: session.id };
+    const anchors = scope.bindings.sources?.freezeSessionSystem
+      ? await this.options.store.readSessionModelAnchors({
+          ...identity,
+          workspaceId: session.workspaceId,
+        })
+      : null;
     const readCapabilities = (originalSnapshot?: Json) =>
       this.readRunCapabilities(command, run, session, binding, controller.signal, originalSnapshot);
     const selectCapabilities = async (originalSnapshot?: Json) => {
@@ -571,6 +581,7 @@ export async function executeRunWithThread(
         completionGuidance: guidance,
       };
     };
+    let sessionSystem: ContextSource[] | undefined;
     let captured: ContextSource[] = [];
     let capturedRequests = new Map<string, SourceRequest>();
     let sourceSelection: ContextSourceSelection | undefined;
@@ -619,6 +630,80 @@ export async function executeRunWithThread(
         if (!source) continue;
         if (sources.has(source.id)) throw new AgentError('context_source_namespace_collision');
         sources.set(source.id, source);
+      }
+      if (configuredSources?.freezeSessionSystem) {
+        // Reuse the original dispatched decision, including an empty system section.
+        // Never derive an initial snapshot from a partial workspace-read check.
+        if (!sessionSystem && !selection?.workspaceRead) {
+          const prefix = new SessionPrefix();
+          if (anchors) {
+            prefix.nativeSearch = anchors.nativeSearch;
+            if (anchors.system === null) {
+              const execution = await this.options.store.getExecution(anchors.firstId);
+              if (
+                !execution ||
+                execution.sessionId !== session.id ||
+                execution.originStoreId !== run.originStoreId
+              )
+                throw new AgentError('model_source_invalid');
+              const original = await this.readResumeModelSource(
+                execution,
+                command.subjectId,
+                controller.signal,
+              );
+              if (!Array.isArray(original.sources)) throw new AgentError('model_source_invalid');
+              const archived = original.sources as unknown as ContextSource[];
+              for (const source of archived) assertContextSource(source);
+              sessionSystem = archived.filter(isSystemContextSource);
+            }
+            const read = (executionId: string) =>
+              this.readOriginalModelInput({
+                ...identity,
+                executionId,
+                subjectId: command.subjectId,
+                signal: controller.signal,
+              });
+            const first = await read(anchors.firstId);
+            prefix.restore(
+              first,
+              anchors.latestId === anchors.firstId
+                ? first
+                : anchors.latestId
+                  ? await read(anchors.latestId)
+                  : undefined,
+            );
+          }
+          scope.sessionPrefix = prefix;
+          sessionSystem ??= anchors?.system ?? [...sources.values()].filter(isSystemContextSource);
+        }
+        if (sessionSystem) {
+          const currentRoot = sources.get('agent:contract')?.scope;
+          const originalRoot = sessionSystem.find(
+            (source) => source.id === 'agent:contract',
+          )?.scope;
+          if (
+            currentRoot &&
+            (currentRoot !== originalRoot || scope.sessionPrefix?.hasWorkspaceUpdate)
+          ) {
+            const content = JSON.stringify({ current_workspace_root: currentRoot });
+            addSources([
+              {
+                id: 'agent:current-workspace',
+                kind: 'execution_root',
+                scope: currentRoot,
+                role: 'user',
+                content,
+                digest: createHash('sha256').update(content).digest('hex'),
+              },
+            ]);
+          }
+          for (const [id, source] of sources) if (isSystemContextSource(source)) sources.delete(id);
+          for (const source of sessionSystem) {
+            if (selection?.workspaceRead && source.kind === 'skill_catalogue') continue;
+            if (sources.has(source.id)) throw new AgentError('context_source_namespace_collision');
+            sources.set(source.id, source);
+          }
+        }
       }
       const result = [...sources.values()].sort((a, b) => a.id.localeCompare(b.id));
       return result;
@@ -674,7 +759,7 @@ export async function executeRunWithThread(
         );
         receipts = receipts.filter(({ executionId }) => original.has(executionId));
       }
-      const skillReads = latestSkillReceipts(receipts);
+      const skillReads = selectedSkillReads(receipts, cutoff);
       if (sealed)
         return {
           requests,
@@ -928,7 +1013,11 @@ export async function executeRunWithThread(
         const history = await readSelectedModelHistory(compressionOnly, undefined, signal);
         captured = await captureModelSources(!compressionOnly);
         signal.throwIfAborted();
-        return assembleModelContext(captured, history, historySnapshot.skillProjection);
+        const assembled = assembleModelContext(captured, history, historySnapshot.skillProjection);
+        return (
+          scope.sessionPrefix?.append(assembled, history, compressionSummaryMessages[0]) ??
+          assembled
+        );
       } finally {
         release?.();
       }
@@ -1391,7 +1480,7 @@ export async function executeRunWithThread(
             session: freeze(structuredClone(session)),
             messages: freeze(structuredClone(assembleModelContext(captured, expanded))),
             modelId,
-            tools: freeze(structuredClone(modelTools())),
+            tools: freeze(structuredClone(scope.sessionPrefix?.tools ?? modelTools())),
             sources: freeze(structuredClone(captured)),
             trigger: 'manual',
             focus: null,

@@ -26,6 +26,7 @@ import {
 } from '../reconnection-proof';
 import type { McpReconnectionInput } from '../reconnection-types';
 import { publishToolsSnapshot } from '../tools-metadata';
+import { presentMcpSearch, searchMcpCatalogue } from '../tools-search';
 import type { createRegistry } from './create-registry';
 import {
   bindingProperties,
@@ -713,13 +714,65 @@ export function createConnections(registryState: ReturnType<typeof createRegistr
       const result = await connectCore(request, context, ticket, undefined, modelInput);
       ticket.completed = result.outcome === 'succeeded';
       if (!modelInput) return result;
-      return mcpReferenceResult(result, 'connection', context.executionId, {
+      const connected = mcpReferenceResult(result, 'connection', context.executionId, {
         serverId: request.serverId,
         connectionKey: request.key,
         configDigest: object(result.details).configDigest!,
         generation: object(result.details).generation!,
         connectionExecutionId: object(object(result.details).operationRef).executionId!,
       });
+      const search = (context as ToolContext).mcpSearch;
+      if (!search || connected.outcome !== 'succeeded') return connected;
+      if (search.type === 'resource' || search.type === 'prompt')
+        return {
+          ...connected,
+          content: JSON.stringify({
+            connection_ref: object(connected.details).connection_ref,
+            next: 'Repeat search_mcp with the same type, connection_ref and optional query to list the catalogue.',
+          }),
+        };
+      if (!search.query) return connected;
+      // Read only this newly authorized publication. Keep the original connection
+      // proof in details for reference resolution and cold reconciliation.
+      const entry = live.get(ticket.scope);
+      if (
+        !entry?.scope ||
+        !entry.adapter ||
+        entry.executionId !== object(object(result.details).operationRef).executionId
+      )
+        return connected;
+      const metadata = entry.adapter.getToolsMetadata();
+      const found = await searchMcpCatalogue(
+        [
+          {
+            serverId: entry.serverId,
+            label: entry.source?.label ?? entry.serverId,
+            tools: entry.scope.getCachedTools(),
+            names: new Map(metadata.tools.map((t) => [t.definitionId, t.descriptor.name])),
+            async assertFresh() {
+              assertTicket(ticket);
+              wireFresh(entry);
+              entry.source?.assertFresh({ signal: context.signal });
+              if (
+                entry.terminal ||
+                entry.stopRequested ||
+                credentialFailure(entry) ||
+                entry.adapter?.getCatalogue().generation !== metadata.generation
+              )
+                throw new McpAdapterError('mcp_connection_unavailable');
+            },
+          },
+        ],
+        { query: search.query, limit: search.limit },
+        context.signal,
+      );
+      return {
+        ...connected,
+        content: presentMcpSearch({
+          ...object(found.details),
+          connection_ref: object(connected.details).connection_ref!,
+        }),
+      };
     } finally {
       if (tickets.get(ticket.scope) === ticket) {
         const settled = await safeJobTerminal(context, ticket);

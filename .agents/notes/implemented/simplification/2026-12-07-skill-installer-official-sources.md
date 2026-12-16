@@ -6,7 +6,7 @@ The upstream discovery decision remains current. [Conversation installation](../
 
 ## Problem
 
-The initial `skill-installer` workflow offered a fixed set of frontend skills. The user asked Kite to leave curation to Codex and Claude Code and give the model guidance on where to search.
+The initial `skill-installer` workflow offered a fixed set of frontend skills. The user asked Kite to guide the model toward established skill catalogues instead of maintaining a fixed list.
 
 ## Decision
 

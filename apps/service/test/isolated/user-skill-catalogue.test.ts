@@ -61,12 +61,13 @@ function fixture() {
   };
   let explicit: JsonObject = {},
     defaults: JsonObject | undefined;
-  const source = () =>
+  const source = (computerAccess?: () => Promise<boolean>) =>
     createDefaultSkillCatalogueSource({
       profile,
       userConfiguration: createUserConfiguration(path),
       explicit: () => explicit,
       defaults,
+      computerAccess,
       allowedCapabilities: ['files.read'],
     });
   return {
@@ -582,6 +583,42 @@ test('malformed user JSONC is unavailable, cannot continue a previous revision, 
     expect((await source.listUser!(f.context)).revision).toBe(initial.revision);
   } finally {
     await source.dispose!();
+    f.close();
+  }
+});
+
+test('macOS computer use requires confirmed access and never persists a transient denial', async () => {
+  const f = fixture();
+  let access: boolean | undefined = false;
+  const source = f.source(async () => {
+    if (access === undefined) throw Error('permission_check_failed');
+    return access;
+  });
+  const list = () => source.listUser!(f.context);
+  const enabled = async (id = 'computer-use') =>
+    (await list()).entries.find((entry) => entry.id === id)?.enabled;
+  const toggle = async (enabled: boolean, skillId = 'computer-use') =>
+    source.setUserEnabled!({ ...f.context, revision: (await list()).revision, skillId, enabled });
+  try {
+    expect(await enabled()).toBe(false);
+    await expect(toggle(true)).rejects.toMatchObject({ code: 'computer_access_required' });
+    await toggle(false, 'browser-use');
+    access = true;
+    expect(await enabled()).toBe(true);
+    expect(await enabled('browser-use')).toBe(false);
+    await toggle(false);
+    access = undefined;
+    await expect(toggle(true)).rejects.toMatchObject({ code: 'computer_access_required' });
+    access = true;
+    expect(await enabled()).toBe(false);
+    await toggle(true);
+    expect(await enabled()).toBe(true);
+    access = false;
+    expect(await enabled()).toBe(false);
+    access = undefined;
+    expect(await enabled()).toBe(false);
+  } finally {
+    await source.dispose?.();
     f.close();
   }
 });

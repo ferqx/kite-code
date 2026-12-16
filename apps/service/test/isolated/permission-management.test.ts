@@ -240,7 +240,7 @@ test('actual SQLite mode CAS/default/duplicate survive reopening and remain exac
   }
 });
 
-test('trust seals real directory and profile Skill identity, ignores Git metadata and rejects replaced root or wider scopes', async () => {
+test('trust seals real directory and profile Skill identity, ignores Git metadata and isolates wider scopes and rejects a replaced root', async () => {
   const f = await fixture();
   try {
     const initial = await f.management.readTrust({ ...f.identity, workspaceId: 'w' });
@@ -275,9 +275,13 @@ test('trust seals real directory and profile Skill identity, ignores Git metadat
     expect((await f.management.readTrust({ ...f.identity, workspaceId: 'w' })).trusted).toBe(true);
     mkdirSync(join(f.profile.profilePath, 'skills'));
     const changed = await f.management.readTrust({ ...f.identity, workspaceId: 'w' });
-    expect(changed.status).toBe('scope_changed');
-    expect(changed.trusted).toBe(false);
-    expect(changed.readScopes.map((scope) => scope.kind)).toEqual(['workspace', 'profile_skills']);
+    expect(changed.status).toBe('trusted');
+    expect(changed.trusted).toBe(true);
+    expect(await f.management.setTrust(request)).toEqual(saved);
+    expect(changed.readScopes.map((scope) => scope.kind)).toEqual([
+      'workspace',
+      'profile_skills_pending',
+    ]);
     expect(changed.canonicalIdentity).toBe(initial.canonicalIdentity);
     expect(changed.externalReadScopeDigest).not.toBe(initial.externalReadScopeDigest);
     await expectCode(
@@ -294,6 +298,9 @@ test('trust seals real directory and profile Skill identity, ignores Git metadat
       externalReadScopeDigest: changed.externalReadScopeDigest,
     });
     expect((await f.management.readTrust({ ...f.identity, workspaceId: 'w' })).trusted).toBe(true);
+    expect((await f.management.readTrust(request)).readScopes.map((s) => s.kind)).toContain(
+      'profile_skills',
+    );
     renameSync(f.workspace, `${f.workspace}-original`);
     mkdirSync(f.workspace);
     const replaced = await f.management.readTrust({ ...f.identity, workspaceId: 'w' });
@@ -469,6 +476,112 @@ test('paired desktop lists registered project skills independently of session tr
     expect((await list()).status).toBe(403);
   } finally {
     await service.close();
+    await f.close();
+  }
+});
+
+test('profile Skill replacement blocks old reads without withdrawing native shell or project access', async () => {
+  const f = await fixture();
+  const { createConfiguredSkillSource } = await import('../../src/skill-source');
+  const manager = createPermissionManagement({
+    runtime: f.runtime,
+    profile: f.profile,
+    nativeShellRead: true,
+  });
+  const identity = { ...f.identity, workspaceId: 'w' };
+  const path = join(f.profile.profilePath, 'skills');
+  const grant = async (commandId: string) => {
+    const { canonicalIdentity, externalReadScopeDigest, revision } =
+      await manager.readTrust(identity);
+    await manager.setTrust({
+      ...identity,
+      commandId,
+      canonicalIdentity,
+      externalReadScopeDigest,
+      ifRevision: revision,
+      trusted: true,
+    });
+  };
+  const install = () => {
+    mkdirSync(join(path, 'guide'), { recursive: true });
+    writeFileSync(
+      join(path, 'guide', 'SKILL.md'),
+      '---\nname: guide\ndescription: Sample guide\n---\nSample',
+    );
+  };
+  const source = createConfiguredSkillSource({
+    profile: f.profile,
+    workspaceRoot: f.workspace,
+    toolIds: [],
+    skills: [{ id: 'guide', path: join(path, 'guide') }],
+    profileSkillsAllowed: async () =>
+      (await manager.readTrust(identity)).readScopes.some((row) => row.kind === 'profile_skills'),
+  });
+  try {
+    await grant('native');
+    install();
+    expect((await source.list()).states.find((row) => row.id === 'guide')?.reason).toBe(
+      'skill_path_denied',
+    );
+    await grant('both');
+    const entry = (await source.list()).entries.find((row) => row.name === 'guide')!;
+    expect(entry).toBeDefined();
+    renameSync(path, path + '-old');
+    install();
+    const changed = await manager.readTrust(identity);
+    expect(changed.trusted).toBe(true);
+    expect(changed.readScopes.map((row) => row.kind)).toEqual([
+      'workspace',
+      'profile_skills_pending',
+      'native_shell_read',
+    ]);
+    await expectCode(source.load({ id: entry.id, version: entry.version }), 'skill_path_denied');
+    await expectCode(
+      source.readResource({ skillId: entry.id, version: entry.version, path: 'guide.md' }),
+      'skill_path_denied',
+    );
+  } finally {
+    await source.dispose();
+    await f.close();
+  }
+});
+
+test('workspace-only preparation never authorizes pre-existing external scopes', async () => {
+  const f = await fixture();
+  try {
+    mkdirSync(join(f.profile.profilePath, 'skills'));
+    const manager = createPermissionManagement({
+      runtime: f.runtime,
+      profile: f.profile,
+      nativeShellRead: true,
+    });
+    const identity = { ...f.identity, workspaceId: 'w' };
+    const observed = await manager.readTrust(identity);
+    const request = {
+      ...identity,
+      commandId: 'automatic',
+      trusted: true,
+      canonicalIdentity: observed.canonicalIdentity,
+      externalReadScopeDigest: observed.externalReadScopeDigest,
+      ifRevision: observed.revision,
+    };
+    const automatic = { ...request, workspaceOnly: true as const };
+    const receipt = await manager.setTrust(automatic);
+    expect(await manager.setTrust(automatic)).toEqual(receipt);
+    const actual = await manager.readTrust(identity);
+    expect(actual.trusted).toBe(true);
+    expect(actual.readScopes.map((row) => row.kind)).toEqual([
+      'workspace',
+      'profile_skills_pending',
+      'native_shell_read_pending',
+    ]);
+    await manager.setTrust({ ...request, commandId: 'explicit', ifRevision: actual.revision });
+    expect((await manager.readTrust(identity)).readScopes.map((row) => row.kind)).toEqual([
+      'workspace',
+      'profile_skills',
+      'native_shell_read',
+    ]);
+  } finally {
     await f.close();
   }
 });

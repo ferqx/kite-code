@@ -842,6 +842,7 @@ for (const outcome of [
       revision: String(grants),
     });
     source.client.setWorkspaceTrust = async (_workspace, input) => {
+      expect(input.workspaceOnly).toBe(true);
       grants++;
       trusted = true;
       // The actual Service publishes this durable event before its HTTP receipt.
@@ -953,3 +954,64 @@ for (const outcome of [
     }
   });
 }
+
+test('choosing a directory persists the first grant before a session starts', async () => {
+  const source = port();
+  const workspace = { id: 'w', rootUri: 'file:///example', name: 'example' };
+  const writes: unknown[] = [];
+  Object.assign(source.client, {
+    listAllWorkspaces: async () => [],
+    createWorkspace: async () => workspace,
+    setWorkspaceTrust: async (id: string, input: unknown) => {
+      writes.push([id, input]);
+      return { state: 'applied' };
+    },
+  });
+  const caller = new NativeCaller(source.client, () => {});
+  try {
+    const { generation } = (await caller.invoke({ method: 'attach' })) as NativeState;
+    expect(await caller.registerWorkspace(generation, workspace)).toEqual(workspace);
+    expect(writes).toEqual([
+      [
+        'w',
+        expect.objectContaining({
+          trusted: true,
+          workspaceOnly: true,
+          ifRevision: '0',
+          canonicalIdentity: 'a'.repeat(64),
+          externalReadScopeDigest: 'b'.repeat(64),
+        }),
+      ],
+    ]);
+  } finally {
+    await caller.close();
+  }
+});
+
+for (const status of ['untrusted', 'scope_changed'] as const)
+  test('sending input cannot silently restore workspace access after ' + status, async () => {
+    const source = port();
+    const read = source.client.getWorkspaceTrust.bind(source.client);
+    source.client.getWorkspaceTrust = async (...args) => ({
+      ...(await read(...args)),
+      status,
+      revision: '2',
+    });
+    let grants = 0;
+    source.client.setWorkspaceTrust = async () => {
+      grants++;
+      throw Error('unexpected_grant');
+    };
+    const controller = createDesktopController({ admittedClient: source.client, onSnapshot() {} });
+    try {
+      await controller.selectSession('a');
+      expect(
+        await code(
+          controller.prepareWorkspaceAccess(controller.snapshot!.permissions!.observationId),
+        ),
+      ).toBe('workspace_access_unavailable');
+      expect(grants).toBe(0);
+    } finally {
+      controller.disposeNetwork();
+    }
+  });

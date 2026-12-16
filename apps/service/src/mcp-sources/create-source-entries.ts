@@ -40,6 +40,7 @@ import { createPluginAuthorization } from '../plugin-authorization-handler';
 import type { createResolver } from './create-resolver';
 import type { createSelection } from './create-selection';
 import type { createSourceContext } from './create-source-context';
+import { discoveryServers } from './discovery';
 import {
   hash,
   mcpSourceRegistrationToolId,
@@ -95,7 +96,7 @@ export function createSourceEntries(
     return ids;
   }
 
-  async function directory(input: Json, context: ActionContext): Promise<ToolResult> {
+  async function directory(input: Json, context: ToolContext): Promise<ToolResult> {
     try {
       const source = await scope(context.sessionId),
         own = await source.host.getExecution(context.executionId);
@@ -123,38 +124,57 @@ export function createSourceEntries(
           ...(() => {
             const request = object(input),
               cursor = request.cursor;
-            let afterId: string | undefined;
+            const query = (context.mcpSearch?.query ?? '').trim().toLowerCase();
+            const catalogue = object(context.mcpDirectorySnapshot).catalogue;
+            const raw = new Map(state.snapshot.servers.map((server) => [server.id, server]));
+            const servers =
+              catalogue === undefined
+                ? state.snapshot.servers.map(({ id, name }) => ({ id, name, connected: false }))
+                : discoveryServers(catalogue);
+            const descriptions = options.pluginDescriptions?.(source.workspace.id);
+            const matches = servers
+              .filter(
+                ({ name, id }) =>
+                  name.toLowerCase().includes(query) ||
+                  id.toLowerCase().includes(query) ||
+                  descriptions?.get(id)?.toLowerCase().includes(query),
+              )
+              .sort(
+                (a, b) => Number(b.connected) - Number(a.connected) || a.id.localeCompare(b.id),
+              );
+            const digest = hash([context.sessionId, state.snapshot.scopeDigest, query, matches]);
+            let start = 0;
             if (cursor !== undefined) {
               if (typeof cursor !== 'string' || cursor.length > 4096)
                 throw new McpAdapterError('mcp_source_cursor_invalid');
-              const bytes = Buffer.from(cursor, 'base64url'),
-                position = JSON.parse(bytes.toString('utf8'));
+              const bytes = Buffer.from(cursor, 'base64url');
+              const position = JSON.parse(bytes.toString('utf8'));
               if (
                 bytes.toString('base64url') !== cursor ||
                 !Array.isArray(position) ||
-                position.length !== 3 ||
-                position[0] !== context.sessionId ||
-                position[1] !== state.snapshot.scopeDigest ||
-                typeof position[2] !== 'string'
+                position.length !== 2 ||
+                position[0] !== digest ||
+                !Number.isSafeInteger(position[1]) ||
+                position[1] <= 0 ||
+                position[1] >= matches.length
               )
                 throw new McpAdapterError('mcp_source_cursor_invalid');
-              afterId = position[2];
+              start = position[1];
             }
-            const { items, nextAfterId } = page(state.snapshot.servers, {
-              ...(afterId ? { afterId } : {}),
-              ...(request.limit === undefined ? {} : { limit: request.limit }),
-            });
+            const items = matches.slice(start, start + Number(request.limit ?? 20));
+            const next = start + items.length;
             const apps = clientApps(source.workspace.id);
             return {
-              items: items.map((item) =>
-                apps.has(item.id) ? { ...item, connection: 'client_managed' } : item,
-              ),
+              items: items.map((item) => ({
+                ...raw.get(item.id),
+                ...item,
+                ...(descriptions?.has(item.id) ? { description: descriptions.get(item.id) } : {}),
+                ...(apps.has(item.id) ? { connection: 'client_managed' } : {}),
+              })),
               next_cursor:
-                nextAfterId === null
+                next >= matches.length
                   ? null
-                  : Buffer.from(
-                      JSON.stringify([context.sessionId, state.snapshot.scopeDigest, nextAfterId]),
-                    ).toString('base64url'),
+                  : Buffer.from(JSON.stringify([digest, next])).toString('base64url'),
             };
           })(),
           scopeDigest: state.snapshot.scopeDigest,
@@ -845,7 +865,7 @@ export function createSourceEntries(
         version: '1',
         model: { name: 'list_mcp_sources', snakeCase: true, resultVersion: '1' },
         description:
-          'List selected MCP servers. Kite manages app connections automatically. Use available tools or search_mcp_tools directly. Only for disconnected manually managed servers, use the exact server_id with connect_mcp_server. Listing grants no permissions.',
+          'List selected MCP servers. Kite manages app connections automatically. Use search_mcp with the exact server_id for on-demand discovery. Listing grants no permissions.',
         formatModelResult({ result, body }) {
           if (result.outcome !== 'succeeded' || body !== undefined) return;
           const value = object(JSON.parse(result.content));
@@ -855,12 +875,12 @@ export function createSourceEntries(
             value.items.some((item) => typeof object(item).id !== 'string')
           )
             return;
-          const { items, ...metadata } = value;
           return JSON.stringify({
-            ...metadata,
-            items: items.map((item) => {
-              const { id, ...server } = object(item);
-              return { ...server, server_id: id };
+            source: value.source,
+            next_cursor: value.next_cursor,
+            items: value.items.map((item) => {
+              const { id, name, connected, connection, description } = object(item);
+              return { server_id: id, name, connected, connection, description };
             }),
           });
         },

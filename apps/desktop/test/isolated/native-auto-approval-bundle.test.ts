@@ -21,7 +21,6 @@ import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-asset
 import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { ordinaryHostConfigurationDefaults } from '../../../service/src/configuration-defaults';
-import { conversationSkillToolId } from '../../../service/src/conversation-skill-registration';
 import { mcpSourceRegistrationToolId } from '../../../service/src/mcp-source-configuration';
 import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeCandidate } from '../../scripts/build-native';
@@ -213,6 +212,8 @@ test.skipIf(process.platform !== 'darwin')(
             expect(id).toBeDefined();
             expect(body.tools?.map((tool) => tool.function.name).sort()).toEqual([
               'ask_user',
+              'call_mcp',
+              'search_mcp',
               'write_file',
             ]);
             const toolResults = body.messages.filter((message) => message.role === 'tool');
@@ -288,7 +289,6 @@ test.skipIf(process.platform !== 'darwin')(
               id,
               enabled: id === 'ask_user' || id === 'files.write',
             })),
-            { id: conversationSkillToolId, enabled: false },
             { id: visualTool, enabled: false },
             { id: mcpSourceRegistrationToolId, enabled: false },
           ],

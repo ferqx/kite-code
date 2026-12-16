@@ -688,6 +688,7 @@ export const schemas = {
     commandId: id,
     canonicalIdentity: etag,
     externalReadScopeDigest: etag,
+    workspaceOnly: z.literal(true).optional(),
     trusted: z.boolean(),
     ifRevision: sequence,
   }),

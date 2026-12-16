@@ -15,6 +15,7 @@ import {
 import type { ProfileSelection } from '@kite-ai/agent/profile';
 import { createKnowledgeReadScope, KnowledgeReadCleanupError } from '@kite-ai/agent/sources';
 import type { z } from 'zod';
+import { effectiveDisabledSkills } from './computer-access';
 import { defaultConfiguration } from './configuration-defaults';
 import {
   SkillCataloguePageSchema,
@@ -140,6 +141,7 @@ export function createDefaultSkillCatalogueSource(options: {
   explicit: () => JsonObject;
   managedPluginSkills?: (workspaceId: string) => readonly InstalledUserSkill[];
   allowedCapabilities?: readonly string[];
+  computerAccess?: () => Promise<boolean>;
 }): SkillCatalogueSource {
   const profile = Object.freeze({ ...options.profile });
   const userRoot = dirname(options.userConfiguration.path);
@@ -186,7 +188,10 @@ export function createDefaultSkillCatalogueSource(options: {
     let disabledSkills: ReadonlySet<string>;
     try {
       const user = options.userConfiguration.read().value;
-      disabledSkills = disabledUserSkillIds(user);
+      disabledSkills = await effectiveDisabledSkills(
+        disabledUserSkillIds(user),
+        options.computerAccess,
+      );
       effective = resolveConfiguration({
         defaults: options.defaults ?? defaultConfiguration,
         user,
@@ -204,6 +209,12 @@ export function createDefaultSkillCatalogueSource(options: {
       installerResource: options.installerResource,
       knowledgeScope,
       workspaceRoot: root,
+      profileSkillsAllowed: async () => {
+        const current = await context.permissions!.readTrust(identity);
+        return (
+          current.trusted && current.readScopes.some((scope) => scope.kind === 'profile_skills')
+        );
+      },
       includeDisabledProjectMetadata: context.desktopPaired,
       profile,
       skills: effective.skills,
@@ -276,13 +287,15 @@ export function createDefaultSkillCatalogueSource(options: {
     }
     const toolIds =
       effective.tools?.filter((tool) => tool.enabled !== false).map((tool) => tool.id) ?? [];
+    // A saved off preference and missing macOS authorization are independent.
+    const access = await effectiveDisabledSkills(new Set(), options.computerAccess);
     const source = createConfiguredSkillSource({
       installerResource: options.installerResource,
       knowledgeScope,
       userRoot,
       profile,
       skills: effective.skills,
-      disabledSkills,
+      disabledSkills: new Set([...disabledSkills, ...access]),
       installedUserSkills: await discoverInstalledUserSkills(userRoot),
       toolIds,
       allowedCapabilities,
@@ -295,6 +308,11 @@ export function createDefaultSkillCatalogueSource(options: {
       return { page: unavailableUserSkillCatalogue(context, 'configuration_unavailable') };
     }
     const entries: UserSkillCataloguePage['entries'] = listed.states.map((entry) => {
+      if (entry.id === 'computer-use' && entry.source === null && options.computerAccess) {
+        entry.requiredCapabilities = [...entry.requiredCapabilities, 'macos.accessibility'];
+        if (access.has(entry.id))
+          entry.missingCapabilities = [...entry.missingCapabilities, 'macos.accessibility'];
+      }
       if (entry.source?.scope === 'project')
         throw new AgentError('skill_catalogue_identity_mismatch');
       return {
@@ -316,6 +334,7 @@ export function createDefaultSkillCatalogueSource(options: {
       revision: hash({
         scope: 'user',
         storeId: context.storeId,
+        computerDisabled: disabledSkills.has('computer-use'),
         subjectId: context.subjectId,
         skills: effective.skills ?? [],
         toolIds,
@@ -360,6 +379,10 @@ export function createDefaultSkillCatalogueSource(options: {
       throw new AgentError('skill_catalogue_changed');
     const skill = entries.find(({ id }) => id === context.skillId);
     if (!skill) throw new AgentError('skill_unavailable');
+    if (context.skillId === 'computer-use' && context.enabled && options.computerAccess) {
+      const blocked = await effectiveDisabledSkills(new Set(), options.computerAccess);
+      if (blocked.has('computer-use')) throw new AgentError('computer_access_required');
+    }
     if (skill.enabled === context.enabled) return;
     const disabled = new Set(disabledSkills);
     const edits: ConfigurationEdit[] = [];

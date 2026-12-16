@@ -182,12 +182,23 @@ test('actual cold Service needs a new explicit MCP connection and independent ap
         const body = (await request.json()) as Record<string, unknown>;
         modelBodies.push({ phase, body });
         const tools = body.tools as { function: { name: string; parameters: unknown } }[];
-        const remote = tools.find((tool) =>
-          JSON.stringify(tool.function.parameters).includes(`"enum":["${phase}"]`),
-        );
-        expect(remote).toBeDefined();
+        expect(tools).toEqual(modelBodies[0]!.body.tools as typeof tools);
+        expect(tools.some((t) => t.function.name.startsWith('mcp_'))).toBe(false);
+        const step = modelSteps[phase]++;
+        const last = (body.messages as { role: string; content: string }[])
+          .filter((m) => m.role === 'tool')
+          .at(-1);
+        const remote = last?.content.match(/mcp_[a-z0-9_]+_effect_[a-f0-9]{8}/)?.[0];
+        if (step === 1) {
+          expect(remote).toBeDefined();
+          expect(last?.content).toContain(phase);
+        }
         const call =
-          modelSteps[phase]++ === 0 ? { name: remote!.function.name, input: { phase } } : null;
+          step === 0
+            ? { name: 'search_mcp', input: { query: 'effect' } }
+            : step === 1
+              ? { name: 'call_mcp', input: { name: remote, arguments: { phase } } }
+              : null;
         const chunk = (delta: unknown, finishReason: string | null) =>
           `data: ${JSON.stringify({ id: `owned-${modelBodies.length}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
         return new Response(
@@ -197,7 +208,7 @@ test('actual cold Service needs a new explicit MCP connection and independent ap
                   tool_calls: [
                     {
                       index: 0,
-                      id: `effect-${phase}`,
+                      id: `effect-${phase}-${step}`,
                       type: 'function',
                       function: { name: call.name, arguments: JSON.stringify(call.input) },
                     },

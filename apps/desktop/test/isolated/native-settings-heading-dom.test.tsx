@@ -70,6 +70,8 @@ test('all Settings categories render a consistent heading and detail retains its
       ['提供商与模型', '提供商与模型'],
       ['模型角色', '模型角色'],
       ['网页搜索', '网页搜索'],
+      ['电脑操控', '电脑操控'],
+      ['浏览器', '浏览器'],
     ] as const;
     const nav = [...doc.querySelectorAll<HTMLButtonElement>('.native-settings-rail nav button')];
     expect(nav.map((button) => button.textContent)).toEqual(categories.map(([label]) => label));

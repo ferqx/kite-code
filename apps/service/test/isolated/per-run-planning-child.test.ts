@@ -546,8 +546,8 @@ async function script(model: string, step: number, f: Fixture): Promise<Call> {
   if (f.scenario === 'pending_job') {
     if (step === 1)
       return {
-        name: 'shell_execute',
-        input: { command: 'printf forbidden > forbidden.txt', background: true },
+        name: 'exec_command',
+        input: { cmd: 'printf forbidden > forbidden.txt', background: true },
       };
     return null;
   }
@@ -617,7 +617,8 @@ test('pending single-Run planning defeats current Full Task and ordinary Job wit
         reason: 'necessary_condition_unsatisfied',
       });
       expect(run.requirements.some((ref) => ref.requirementId === 'plan.required')).toBe(true);
-      expect(f.normal).toHaveLength(2);
+      // pending_job writes a plan before attempting the blocked command.
+      expect(f.normal, scenario).toHaveLength(scenario === 'pending_job' ? 3 : 2);
       const denied = (await f.store.listExecutions('s')).find(
         (execution) =>
           execution.definitionId === (scenario === 'pending_task' ? 'task.spawn' : 'shell.execute'),

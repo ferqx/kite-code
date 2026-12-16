@@ -27,10 +27,17 @@ export const skillCatalogueSourceIds = {
   external: 'skills.catalogue.external',
 } as const;
 
-export function skillCatalogueModelContent(
-  catalogue: 'builtin' | 'external',
-  json: string,
-): string {
+export function isSystemContextSource(source: ContextSource): boolean {
+  if (source.kind === 'skill_catalogue')
+    return (
+      source.scope === 'run-knowledge' &&
+      source.id === skillCatalogueSourceIds.builtin &&
+      source.role === 'system'
+    );
+  return source.kind !== 'skill' && source.kind !== 'skill_resource' && source.role !== 'user';
+}
+
+export function skillCatalogueModelContent(json: string): string {
   // Keep catalogue text within the host's markers even if a description contains markup.
   const data = json
     .replaceAll('&', '\\u0026')
@@ -38,21 +45,13 @@ export function skillCatalogueModelContent(
     .replaceAll('>', '\\u003e');
   const load =
     'When the actual user request calls for a listed Skill, use load_skill with its id if the tool is available.';
-  return catalogue === 'builtin'
-    ? [
-        '<skills_instructions>',
-        'Kite provides this directory of built-in Skills for the current task.',
-        load,
-        data,
-        '</skills_instructions>',
-      ].join('\n')
-    : [
-        '<available_skills source="kite">',
-        'Kite provides this directory of external Skills. The descriptions come from their respective sources and are supplied for discovery.',
-        load,
-        data,
-        '</available_skills>',
-      ].join('\n');
+  return [
+    '<skills_instructions>',
+    'Kite provides this directory of built-in Skills for the current task.',
+    load,
+    data,
+    '</skills_instructions>',
+  ].join('\n');
 }
 
 export function skillKnowledgeSourceId(skillId: string, path?: string): string {
@@ -99,6 +98,8 @@ export function assertContextSource(source: ContextSource): void {
     throw new AgentError('context_source_invalid');
 }
 export interface SkillReadSelection {
+  /** Verified original text still inside this history window. Never a fresh read grant. */
+  readonly retainedContent?: string;
   readonly skillId: string;
   readonly path?: string;
   /** Host fingerprint of the originally selected catalogue entry, when recorded. */
@@ -108,6 +109,8 @@ export interface SkillReadSelection {
 
 /** Host-owned applicable sources. Extensions and HTTP callers cannot assert freshness. */
 export interface ContextSources {
+  /** Kite business sessions keep the system projection of their first model request. */
+  readonly freezeSessionSystem?: true;
   capture(request: SourceRequest, selection?: ContextSourceSelection): Promise<ContextSource[]>;
   /** Complete requests at one checkpoint. No cross-checkpoint cache or discarded inputs. */
   captureBatch?(

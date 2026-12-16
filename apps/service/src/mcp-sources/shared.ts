@@ -176,6 +176,7 @@ export interface McpSourceConfigurationOptions {
   programmaticServerIds?: readonly string[];
   /** Only enabled exact installed package entries for this real Workspace. */
   pluginMcpSources?: (workspaceId: string) => readonly ManagedPluginMcpSource[];
+  pluginDescriptions?: (workspaceId: string) => ReadonlyMap<string, string>;
   profileApps?: () => readonly {
     appId?: string;
     pluginId: string;

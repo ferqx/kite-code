@@ -31,7 +31,7 @@ Windows 后续核对：用户明确选择无账户 unelevated 边界，取消此
 
 MCP 来源目录／连接与按需工具发现仍用于配置来源、延迟接入远端工具，资源与提示词则服务声明这些能力的 Server；它们不是文件工具或远端 tools/call 的重复入口，本次保留。现有三个检索工具也保留：后续可在稳定参数与结果合同下评估 `rg --files`／`rg --json -F` 后端，但不能把 `rg --files` 当作列目录的等价替代，它不会列空目录；还须处理 ignore、分页和正式制品内的可执行程序供应。Windows 当前无正式 Shell 后端，直接移除会丢失内置检索能力，本次不实施替换。
 
-成熟实现对照：[Pi 默认 reader](https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/src/core/tools/read.ts)使用普通文件读取；[OpenCode](https://opencode.ai/docs/permissions/#external-directories)将外部目录交给统一权限；[Claude Code](https://code.claude.com/docs/en/permissions#symlinks)检查请求与实际目标；[Gemini CLI](https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/tools/read-file.ts)调用集中路径验证。这些实现并不采用相同的默认策略；本次采用的是用户确认的职责划分，不推定所有 Agent 都无额外防护。
+成熟实现对照：[Pi 默认 reader](https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/src/core/tools/read.ts)使用普通文件读取；[OpenCode](https://opencode.ai/docs/permissions/#external-directories)将外部目录交给统一权限；[Gemini CLI](https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/tools/read-file.ts)调用集中路径验证。这些实现并不采用相同的默认策略；本次采用的是用户确认的职责划分，不推定所有 Agent 都无额外防护。
 
 ## Consequences
 

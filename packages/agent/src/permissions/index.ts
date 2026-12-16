@@ -14,7 +14,7 @@ import {
 } from '../permission-grants';
 import type { Json } from '../storage';
 import type { ToolBehaviorBinding } from '../tool-behavior';
-import { builtinSkillInstallToolId, isBuiltinBrowserApprovalExempt } from './capabilities';
+import { isBuiltinBrowserApprovalExempt } from './capabilities';
 import { type UntrustedMcpTool, validUntrustedMcpTool } from './mcp-tool-context';
 import { sealWorktreeDecision } from './worktree-authorization';
 
@@ -56,8 +56,6 @@ export interface CapabilityDescription extends CapabilityIdentity {
   readonly autoReview?: 'check' | 'none';
   /** Trusted classification requires an exact human decision for this call. */
   readonly requiresApproval?: true;
-  /** A managed Skill install requires its original user task to authorize the write. */
-  readonly requiresTaskAuthorization?: true;
   /** Trusted confined Windows Shell Tool whose attached Job owns the process approval. */
   readonly schedulesWindowsShellJob?: 'powershell' | 'git-bash';
   /** Only the registered Windows native Git Bash contract; parents schedule, Jobs execute. */
@@ -100,13 +98,6 @@ export interface AuthorizationCheckContext {
   readonly reviewInput?: 'task_authorization' | 'task_authorization_markdown';
   /** Trusted host native identity observation; evidence only, never an execution grant. */
   readonly currentFileTarget?: Json;
-  /** Scoped host interpretation of the verified original Skill installation request. */
-  readonly delegatedSkillInstallation?: {
-    readonly originalCommandId: string;
-    readonly reviewUserInstructions?: true;
-  };
-  /** The exact Skill installation call originated from a recommendation-only request. */
-  readonly skillRecommendationOnly?: true;
   readonly task: Json;
   readonly plan: Json | null;
   readonly approvedPlan?: Json;
@@ -216,14 +207,7 @@ function validDescription(description: CapabilityDescription) {
         !description.worktreeAuthorization &&
         !description.approvalExempt)) &&
     (description.requiresApproval === undefined || description.requiresApproval === true) &&
-    (description.requiresTaskAuthorization === undefined ||
-      (description.requiresTaskAuthorization === true &&
-        description.kind === 'tool' &&
-        description.definitionId === builtinSkillInstallToolId &&
-        description.definitionVersion === '1' &&
-        !description.requiresApproval &&
-        !description.approvalExempt &&
-        !description.safeRead)) &&
+    !('requiresTaskAuthorization' in description) &&
     (description.desktopApplication === undefined ||
       (description.macosGuiShell === true &&
         description.kind === 'job' &&
@@ -331,7 +315,6 @@ function revision(policy: PermissionPolicySnapshot, description: CapabilityDescr
             ? ['stop_on_timeout']
             : []),
           ...(description.requiresApproval ? ['requires_approval'] : []),
-          ...(description.requiresTaskAuthorization ? ['requires_task_authorization'] : []),
           ...(description.schedulesWindowsShellJob
             ? [`schedules-${description.schedulesWindowsShellJob}-job`]
             : []),
@@ -375,7 +358,6 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
       !facts?.policy.workspaceTrust ||
       !facts.description?.hardAllowed ||
       (facts.description.requiresApproval && !appGrant) ||
-      facts.description.requiresTaskAuthorization ||
       (facts.description.macosGuiShell && !appGrant) ||
       (facts.description.windowsNativeUserProcess && !handoff) ||
       (!appGrant && autoShell(facts.policy, facts.description) !== handoff) ||
@@ -493,9 +475,6 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
                     : {}),
                   ...(description.autoReview ? { autoReview: description.autoReview } : {}),
                   ...(description.internalRecordOnly ? { internalRecordOnly: true } : {}),
-                  ...(description.requiresTaskAuthorization
-                    ? { requiresTaskAuthorization: true }
-                    : {}),
                   ...(description.approvalExempt
                     ? { approvalExempt: description.approvalExempt }
                     : {}),
@@ -587,8 +566,7 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
           },
         };
       }
-      const requiresTaskAuthorization = description.requiresTaskAuthorization === true;
-      if (!requiresTaskAuthorization && !description.requiresApproval && policy.mode === 'full')
+      if (!description.requiresApproval && policy.mode === 'full')
         return { ...offerProof, allowed: true, revision: boundRevision };
       // This Tool can only submit the typed shell.command Job. The dispatching Job
       // owns approval of the actual user process.
@@ -607,9 +585,8 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
         description.windowsNativeUserProcess === true && request.kind === 'job';
       const reviewedShell = autoShell(policy, description);
       const modelOnly =
-        requiresTaskAuthorization ||
-        (reviewedShell &&
-          description.reviewBehavior?.contractRef !== 'builtin.shell.risk-and-command');
+        reviewedShell &&
+        description.reviewBehavior?.contractRef !== 'builtin.shell.risk-and-command';
       const safeRead =
         description.safeRead && description.effects.every((effect) => effect === 'read');
       const workspaceEdit = description.effects.every(
@@ -619,7 +596,6 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
         description.executionScope?.filesystem === 'workspace_write' &&
         description.executionScope.network === 'none';
       if (
-        !requiresTaskAuthorization &&
         !description.requiresApproval &&
         !nativeUserProcessJob &&
         (safeRead ||
@@ -627,30 +603,21 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
           (policy.mode === 'accept_edits' && (workspaceEdit || scopedWorkspace)))
       )
         return { ...offerProof, allowed: true, revision: boundRevision };
-      if (
-        requiresTaskAuthorization ||
-        (policy.mode === 'auto' && (!description.requiresApproval || description.macosGuiShell))
-      ) {
+      if (policy.mode === 'auto' && (!description.requiresApproval || description.macosGuiShell)) {
         if (
           description.macosGuiShell &&
           (description.autoReview !== 'check' ||
             description.reviewBehavior?.contractRef !== 'builtin.shell.risk-and-command')
         )
           return deny('authorization_check_unavailable');
-        if (
-          !requiresTaskAuthorization &&
-          description.autoReview === 'none' &&
-          !nativeUserProcessJob
-        )
+        if (description.autoReview === 'none' && !nativeUserProcessJob)
           return { ...offerProof, allowed: true, revision: boundRevision };
-        const dedicatedReview = !requiresTaskAuthorization && description.autoReview === 'check';
+        const dedicatedReview = description.autoReview === 'check';
         const context =
           !dedicatedReview && options.readCheckContext
             ? structuredClone(await options.readCheckContext(request))
             : undefined;
         request.signal.throwIfAborted();
-        if (requiresTaskAuthorization && context?.skillRecommendationOnly)
-          return deny('skill_install_request_required');
         const { signal: _signal, ...invocation } = request;
         const behavior = dedicatedReview ? description.reviewBehavior : undefined;
         return {
@@ -746,8 +713,6 @@ export {
 } from './after-turn';
 export {
   builtinCapability,
-  builtinSkillInstallToolId,
-  builtinSkillRegistrationExtensionId,
   builtinToolEffect,
   createMcpSourceCapabilityDescription,
   hostReadOnlyTool,

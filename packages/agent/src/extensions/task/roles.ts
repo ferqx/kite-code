@@ -40,7 +40,7 @@ const readOnlyBindings = [
   ['builtin.shell', 'git.worktree', '1'],
   ['builtin.planning', 'planning.read', '1'],
   ['builtin.skills', 'skills.load', '1'],
-  ['builtin.skills', 'skills.resource', '1'],
+  ['builtin.skills', 'skills.search', '1'],
 ] as const;
 export const readOnlyTaskToolIds = Object.freeze(readOnlyBindings.map((binding) => binding[1]));
 interface FrozenTaskTool {

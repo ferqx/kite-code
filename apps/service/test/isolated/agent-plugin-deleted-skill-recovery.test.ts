@@ -17,12 +17,12 @@ test('real Service resolves original Run configuration with an offline managed S
   privateDirectory(workspace);
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'owned' });
   privateDirectory(profile.profilePath);
-  const packets: unknown[] = [];
+  const packets: { messages: unknown[] }[] = [];
   const provider = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
     async fetch(request) {
-      packets.push(await request.json());
+      packets.push((await request.json()) as { messages: unknown[] });
       const frame = {
         id: 'local',
         object: 'chat.completion.chunk',
@@ -111,16 +111,17 @@ test('real Service resolves original Run configuration with an offline managed S
       mode: 'full',
       trusted: true,
     });
-    const runOnce = async (commandId: string) => {
+    const runOnce = async (commandId: string, sessionId = 's') => {
       await runtime.submitCommand({
         ...base,
+        sessionId,
         commandId,
         request: { kind: 'run.start', content: commandId, selectedSkills: [managed.id] },
       });
       expect((await runtime.waitForCommand(commandId)).status).toBe('applied');
       const deadline = Date.now() + 8000;
       for (;;) {
-        const view = await store.getView('s');
+        const view = await store.getView(sessionId);
         const run = view.runs.find(({ originCommandId }) => originCommandId === commandId);
         if (run && !run.isActive) {
           expect(run.status).toBe('completed');
@@ -132,7 +133,8 @@ test('real Service resolves original Run configuration with an offline managed S
     };
     const run = await runOnce('before-delete');
     expect(packets).toHaveLength(1);
-    expect(JSON.stringify(packets[0])).toContain(managed.id);
+    expect(JSON.stringify(packets[0])).not.toContain(managed.id);
+    expect(JSON.stringify(packets[0])).toContain('search_skills');
     unlinkSync(join(managed.path, 'SKILL.md'));
     const resolved = await host.resolveRecoveryRunConfiguration!({
       command: (await store.getCommand(run.originCommandId))!,
@@ -167,8 +169,30 @@ test('real Service resolves original Run configuration with an offline managed S
     }
     await runOnce('fresh-with-stale-selection');
     expect(packets).toHaveLength(2);
-    expect(JSON.stringify(packets[1])).not.toContain(managed.id);
-    expect(JSON.stringify(packets[1])).not.toContain('An original private guide');
+    const first = packets[0]!.messages;
+    expect(packets[1]!.messages.slice(0, first.length)).toEqual(first);
+    const added = JSON.stringify(packets[1]!.messages.slice(first.length));
+    expect(added).not.toContain(managed.id);
+    expect(added).not.toContain('An original private guide');
+    const fresh = { ...base, sessionId: 'fresh' };
+    await runtime.createSession({
+      ...fresh,
+      commandId: 'create-fresh',
+      workspaceId: 'w',
+      title: 'Fresh',
+    });
+    await initializeLivePermissionFixture({
+      ...fresh,
+      runtime,
+      profile,
+      workspaceId: 'w',
+      mode: 'full',
+      trusted: true,
+    });
+    await runOnce('fresh-after-delete', 'fresh');
+    expect(packets).toHaveLength(3);
+    expect(JSON.stringify(packets[2])).not.toContain(managed.id);
+    expect(JSON.stringify(packets[2])).not.toContain('An original private guide');
   } finally {
     try {
       await runtime.close();

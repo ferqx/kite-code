@@ -313,16 +313,12 @@ async function scenario(kind: string) {
             definitionVersion: '1',
           },
         );
-        const legacyBinding = await host.resolveRecoveryRunConfiguration!({
-          ...recoveryInput,
-          run: legacy,
-        });
-        try {
-          expect(legacyBinding.toolIds).toContain(registration.id);
-          expect(legacyBinding.toolIds).not.toContain('skills.install');
-        } finally {
-          await legacyBinding.dispose?.();
-        }
+        await expect(
+          host.resolveRecoveryRunConfiguration!({
+            ...recoveryInput,
+            run: legacy,
+          }),
+        ).rejects.toThrow();
       }
     } finally {
       await rebound.dispose?.();
@@ -498,7 +494,7 @@ async function scenario(kind: string) {
         currentModel.requests[0]!.tools.filter((tool) => tool.id.startsWith('browser_'))
           .map((tool) => tool.id)
           .sort(),
-      ).toEqual([...structuredNames, 'browser_execute'].sort());
+      ).toEqual(browserNames.sort());
       expect(JSON.stringify((await store.getRun(runId))!.configuration)).toBe(preserved);
     }
     expect(networkRequests).toBe(0);

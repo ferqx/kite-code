@@ -120,10 +120,13 @@ export async function performModel(
   const native =
     !scope.compressionId &&
     !observation &&
+    scope.sessionPrefix?.nativeSearch !== false &&
     this.options.artifacts &&
     model.nativeWebSearchCapability?.(request.modelId) === 'supported'
       ? scope.bindings?.nativeWebSearch
       : undefined;
+  if (scope.sessionPrefix && !observation && !scope.compressionId)
+    scope.sessionPrefix.nativeSearch ??= !!native;
   const expectedSearch = native && {
     version: 1,
     requestId: request.requestId,
@@ -141,7 +144,11 @@ export async function performModel(
     const { nativeWebSearch: _ignored, ...plain } = request;
     request = plain;
   }
-  const surface = createModelToolSurface(request, scope.bindings?.tools ?? new Map(), !!native);
+  const live = createModelToolSurface(request, scope.bindings?.tools ?? new Map(), !!native);
+  const surface =
+    scope.sessionPrefix && scope.bindings && !observation && !scope.compressionId
+      ? scope.sessionPrefix.surface(live, request, scope.bindings)
+      : live;
   const executionId = request.requestId;
   const input = planned
     ? structuredClone(planned.input)
@@ -210,6 +217,7 @@ export async function performModel(
         model,
         request,
         surface.changed ? surface.request : undefined,
+        surface.changed && surface.bindingIds.every(Boolean) ? surface.bindingIds : undefined,
       ),
     );
     const modelMetadata = this.options.sealModelMetadata

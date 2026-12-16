@@ -22,6 +22,7 @@ import {
 } from './native-settings-bridge';
 import { NativeSettingsDiscard, NativeSettingsHeading } from './native-settings-heading';
 import { NativeSettingsLayout, type NativeSettingsPage } from './native-settings-layout';
+import { NativeSkillsSettings } from './native-skills-settings';
 import type { ThemePreference } from './native-theme';
 import { NativeBoundWebSearchSettings } from './native-web-search-settings';
 
@@ -263,6 +264,17 @@ function SettingsWorkspace({
                     </label>
                   ))}
                 </fieldset>
+              </section>
+            ) : page === 'computer' || page === 'browser' ? (
+              <section className="general-settings">
+                <NativeSettingsHeading title={page === 'computer' ? copy('computerControl') : copy('browserControl')} />
+                <NativeSkillsSettings
+                  bridge={bridge}
+                  generation={generation}
+                  storeId={storeId}
+                  panelHost={null}
+                  surface={page === 'computer' ? 'computer-use' : 'browser-use'}
+                />
               </section>
             ) : page === 'webSearch' ? (
               state.canReadWebSearch && storeId ? (

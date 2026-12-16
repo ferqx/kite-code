@@ -262,9 +262,9 @@ export function modelToolCall(call: ModelToolCall): ModelToolCall {
   return {
     id: call.id,
     name: saved.name,
-    arguments: saved.error
-      ? call.arguments
-      : argumentsProjection(call.arguments, saved.parameters, true),
+    arguments:
+      saved.mcpEnvelope ??
+      (saved.error ? call.arguments : argumentsProjection(call.arguments, saved.parameters, true)),
   };
 }
 export function modelToolMessages(messages: ModelRequest['messages']): ModelRequest['messages'] {
@@ -446,6 +446,7 @@ export function createModelToolSurface(
   }
   return {
     changed,
+    bindingIds: tools.map((tool) => catalogue.get(tool.id)!.id),
     tools,
     messages,
     request: { ...request, tools, messages: messages(request.messages) },
@@ -491,7 +492,14 @@ export function isToolCallModel(value: unknown): boolean {
   if (
     !object(value) ||
     typeof value.name !== 'string' ||
-    Object.keys(value).some((key) => !['name', 'parameters', 'error'].includes(key)) ||
+    Object.keys(value).some(
+      (key) => !['name', 'parameters', 'error', 'mcpEnvelope'].includes(key),
+    ) ||
+    (value.mcpEnvelope !== undefined &&
+      (typeof value.mcpEnvelope !== 'string' ||
+        !['search_mcp', 'call_mcp'].includes(value.name) ||
+        value.error !== undefined ||
+        value.parameters !== undefined)) ||
     (value.error !== undefined &&
       !['invalid_tool_arguments', 'tool_not_available'].includes(String(value.error)))
   )

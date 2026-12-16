@@ -50,6 +50,7 @@ import {
   type PrivateStartup,
   privateStartupSchema,
 } from './bootstrap';
+import { macComputerAccess } from './computer-access';
 import { createDefaultProcessConfiguration, type ShellConfigurationOptions } from './configuration';
 import { desktopModelHost } from './desktop-model-host';
 import { createDesktopShellEnvironments } from './desktop-shell';
@@ -297,6 +298,10 @@ export async function assembleProcessService(
         ? await configure(startup, hostContext)
         : createDefaultProcessConfiguration({
             ordinaryHostTools: true,
+            computerAccess:
+              process.platform === 'darwin' && isDesktopPairedStartup(startup)
+                ? () => macComputerAccess(shell?.env.KITE_AGENT_DESKTOP)
+                : undefined,
             allowedToolCapabilities: shell?.env.KITE_AGENT_DESKTOP ? ['shell.execute'] : [],
             profile: selected,
             observerSubjectId: subjectId,

@@ -105,6 +105,7 @@ export function createLifecycle(
         scope: NonNullable<import('./shared').Entry['scope']>;
         assertFresh(): void;
       }[];
+      stableDiscovery?: boolean;
       selectedServerIds?: readonly string[];
       selectedSources?: ReadonlyMap<string, { rawEntryDigest: string; configDigest: string }>;
     }) {
@@ -136,6 +137,8 @@ export function createLifecycle(
             continue;
         }
         if (input.selectedServerIds && !input.selectedServerIds.includes(entry.serverId)) continue;
+        const selection = input.selectedSources?.get(entry.serverId);
+        if (selection && selection.configDigest !== entry.server.configDigest) continue;
         try {
           await confirmPublication(entry);
           wireFresh(entry);
@@ -262,7 +265,11 @@ export function createLifecycle(
       }
       // Discovery is a Model-step capability, bound to the trusted selected Run assembly.
       // A catalogue read without that assembly retains only its original remote definitions.
-      if (searchSources.length && input.run && input.selectedServerIds) {
+      if (
+        (searchSources.length || input.stableDiscovery) &&
+        input.run &&
+        input.selectedServerIds !== undefined
+      ) {
         extensions.push({
           id: mcpToolsSearchExtensionId,
           version: '1',
@@ -273,6 +280,7 @@ export function createLifecycle(
               input.session.id,
               searchSources,
               input.run?.id,
+              input.stableDiscovery ? input.selectedServerIds : undefined,
             ),
           ],
         });

@@ -16,7 +16,7 @@ Native「导出脱敏诊断包」通过[独立投影](../electron/trajectory-dia
 
 已核实的工具文件路径在历史重扫和权限撤销期间沿用原按钮与图标，通过共享只读门禁暂停操作并保持外观。编辑成功后原行显示「已编辑」与目标，重新核对只影响文件打开资格。打开文件使用当前已验证的 `changeId`。[历史轮次浏览器夹具](../test/history-isolation-browser.fixture.ts)及[会话回执 DOM 测试](../test/isolated/native-tool-receipt-render-dom.test.tsx)覆盖重扫和切换期间的原行与按钮。
 
-2026-11-26 Windows 源码 Desktop／配套 Service 用 Codex `gpt-6-luna`／`medium` 冷启动重开含两份实际 Markdown 交付的会话。采样覆盖下一轮从本地占位接管、完整历史基线重扫、文件目标短暂不可用和重新核对，到真实 Files 读取与回复结束的过程。2,296 帧内旧轮次子节点变更为 0，三个旧工具按钮及图标和两张旧产出卡保持原节点，滚动位置、工具行和产出卡的最大位移均为 0 CSS px。此结果覆盖该次 Windows 源码开发版的真实模型会话。[桌面会话交互 E2E](../../../tests/e2e/README.md#桌面会话交互)重跑受控的历史重扫、文件目标交接和迟到交付。
+2026-11-26 Windows 源码 Desktop／配套 Service 用本机登录的 `gpt-6-luna`／`medium` 冷启动重开含两份实际 Markdown 交付的会话。采样覆盖下一轮从本地占位接管、完整历史基线重扫、文件目标短暂不可用和重新核对，到真实 Files 读取与回复结束的过程。2,296 帧内旧轮次子节点变更为 0，三个旧工具按钮及图标和两张旧产出卡保持原节点，滚动位置、工具行和产出卡的最大位移均为 0 CSS px。此结果覆盖该次 Windows 源码开发版的真实模型会话。[桌面会话交互 E2E](../../../tests/e2e/README.md#桌面会话交互)重跑受控的历史重扫、文件目标交接和迟到交付。
 
 Windows 本机的[隔离浏览器回归](../test/initial-render-performance-browser-runner.fixture.ts)实测 180 轮、360 条正文可直接从最新滚动到第一条。流式回复更新后注入历史读取失败，已显示的 368 条消息仍保留，恢复后新一轮自动进入时间线，阅读锚点位移为 0 CSS 像素。该次样本首次可读约 1.08 秒，最初最长主线程任务约 0.98 秒。使用生产组件和隔离事实桥。本机原始证据已缺失。
 
@@ -235,7 +235,7 @@ Git 工作树错误沿[Main 工具事实](../electron/tool-message-fact.ts)核�
 
 Main 仅从同一 Store 中核实的原内置 Tool、Run 和保存回执提取补充工作、续作、查询和停止所需的展示字段。目标名称来自同一父会话的原子身份，目录保留查询当时状态并仅在同一派发下显示历史结果。展开补充或续作指令使用原 Tool 的受限全文读取，冷开亦可核对原内容。能核实原 `files.read@5` 权限申请时，父子权限交集中的有效申请提供文件类型、操作和路径，审批仍绑定原观察。对应实窗证据记在[子 Agent 回归](../../../tests/e2e/live/model/collaboration-codex-native-cases.md)。
 
-直接派发与任务详情在同一关闭诊断的普通 macOS 制品用 Codex `gpt-6-luna` 中档复验。五项并行、在途引导、普通来信和续作、站会目录共核实 89 个业务模型及 12 份原结果。过程证据包括五行同时工作、错峰阅读及草稿保留、引导全文、普通信在新轮接纳、准确原报告和冷重开。 [本轮实窗记录](../../../tests/e2e/live/model/collaboration-codex-native-cases.md#2026-12-03-直接派发与桌面交付)
+直接派发与任务详情在同一关闭诊断的普通 macOS 制品用本机登录的 `gpt-6-luna` 中档复验。五项并行、在途引导、普通来信和续作、站会目录共核实 89 个业务模型及 12 份原结果。过程证据包括五行同时工作、错峰阅读及草稿保留、引导全文、普通信在新轮接纳、准确原报告和冷重开。 [本轮实窗记录](../../../tests/e2e/live/model/collaboration-codex-native-cases.md#2026-12-03-直接派发与桌面交付)
 
 2026-12-03，关闭诊断的同一 macOS Electron 候选连接真实配套 Service 和受控本机 Provider，完成四项成功与两项成功、一项失败、一项取消两条实窗验收。84 帧核对了排队转运行、提前打开原报告及草稿保留、「报告已接收」先于主 Agent 汇总、展开后打开准确成员、插入用户轮后的真实顺序和跳回原任务。折叠标题从第一次出现到答复结束保持四个实际接纳成员。每批只发起一次父续轮，冷开均无新增模型请求。本机证据为 `dist/acceptance/agent-current-batch-success-e223861e-327a-44a1-abb2-c322b5d7f08e/report.json`、`dist/acceptance/agent-current-batch-mixed-eaa17093-11e6-4a4b-8722-3b4a13ba015e/report.json`。结果未知的恢复门和原报告留存另由对应 [Core 回归](../../../packages/agent/test/isolated/business/task/collaboration-notifications.test.ts)验证。
 

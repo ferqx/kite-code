@@ -334,7 +334,7 @@ try {
             radius: getComputedStyle(node).borderTopLeftRadius,
             height: node.getBoundingClientRect().height,
           }));
-        assert.deepEqual(await shape(approve), { radius: '9999px', height: 34 });
+        assert.deepEqual(await shape(approve), { radius: '9999px', height: 32 });
         assert.deepEqual(await shape(deny), await shape(approve));
         assert.equal(await approval.locator('.approval-application').count(), 0);
         await page.screenshot({ path: join(home, `auto-${id}-fallback.png`) });

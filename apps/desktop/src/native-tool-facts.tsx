@@ -138,6 +138,9 @@ const labels: Record<string, readonly [readonly string[], string]> = {
   get 'skills.install'() {
     return [['1'], displayText('activity', 'installSkill')] as const;
   },
+  get 'skills.search'() {
+    return [['1'], displayText('activity', 'skillSearchTitle')] as const;
+  },
   get 'skills.load'() {
     return [['1'], displayText('activity', 'loadSkill')] as const;
   },
@@ -286,6 +289,9 @@ const failureTitles: Readonly<Record<string, string>> = {
   },
   get 'skills.install'() {
     return displayText('activity', 'couldNotInstallSkill');
+  },
+  get 'skills.search'() {
+    return displayText('activity', 'skillSearchFailure');
   },
   get 'skills.load'() {
     return displayText('activity', 'couldNotLoadSkill');
@@ -540,6 +546,7 @@ export function desktopToolPresentation(
             'task.events': 'wait_agent_events',
             'task.list': 'list_agents',
             'task.interrupt': 'interrupt_agent',
+            'skills.search': 'search_skills',
             'skills.load': 'load_skill',
             'skills.resource': 'read_skill_resource',
             'browser.execute': 'browser_execute',

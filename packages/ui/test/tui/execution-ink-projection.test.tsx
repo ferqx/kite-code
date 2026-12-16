@@ -402,6 +402,7 @@ test('child MCP steps use only their own verified labels and preserve call-body 
 test('MCP resource references require the exact source receipt while resource contents remain private', () => {
   const binding = {
     executionId: 'resources',
+    connectionExecutionId: 'connection-job',
     runId: 'run',
     originalStoreId: 'store',
     sessionId: 'parent',
@@ -413,14 +414,13 @@ test('MCP resource references require the exact source receipt while resource co
     configDigest: 'b'.repeat(64),
     generation: 1,
   };
+  const connection = execution('connect', {
+    definitionId: 'mcp.connect',
+    result: { details: { connection_ref: 'mc_fixture', modelBinding: binding } },
+  });
   const tool = execution('resources', {
     definitionId: binding.definitionId,
-    toolInput: {
-      serverId: binding.serverId,
-      connectionKey: binding.connectionKey,
-      configDigest: binding.configDigest,
-      generation: binding.generation,
-    },
+    toolInput: { connectionRef: 'mc_fixture' },
     result: {
       content: 'private resource contents',
       details: {
@@ -430,7 +430,12 @@ test('MCP resource references require the exact source receipt while resource co
       },
     },
   });
-  const facts = snapshot([tool]);
+  const facts = snapshot([connection, tool]);
+  expect(projectInkTool(tool, snapshot([tool]))).toMatchObject({ summary: '', args: {} });
+  expect(
+    projectInkTool({ ...tool, toolInput: { connectionRef: 'mc_foreign' } }, facts)
+      .resourceReferences,
+  ).toBeUndefined();
   expect(projectInkTool(tool, facts)).toMatchObject({
     name: 'list_mcp_resources',
     summary: '',

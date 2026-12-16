@@ -10,10 +10,7 @@ export function registerSkillReadTool(tool: ToolDefinition): void {
 }
 
 export function isRegisteredSkillReadTool(tool: ToolDefinition): boolean {
-  return (
-    (tool.id === 'skills.load' || tool.id === 'skills.resource') &&
-    skillReaders.get(tool.execute) === tool.id
-  );
+  return tool.id === 'skills.load' && skillReaders.get(tool.execute) === tool.id;
 }
 
 /** Owner identity comes only from the original Run's captured registration. */

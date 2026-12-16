@@ -35,10 +35,6 @@ import { createDefaultTaskRequestClassifier } from '@kite-ai/agent/task';
 import { webSearchExtensionId, webSearchToolId } from '@kite-ai/agent/tools/web-search';
 import type { createBrowserConfiguration } from './browser-configuration';
 import type { ChildRole } from './child-configuration';
-import {
-  hasDelegatedSkillInstallRequirement,
-  isSkillRecommendationOnly,
-} from './conversation-skill-install-completion';
 import type { createDefaultFileCheckpointConfiguration } from './file-checkpoint-configuration';
 import type { createMcpConfiguration } from './mcp-configuration';
 import type { createMcpManagement } from './mcp-management';
@@ -199,6 +195,7 @@ export function createDefaultPermissionConfiguration(options: {
   files: ReturnType<typeof createDefaultFileCheckpointConfiguration>;
   task: Pick<ReturnType<typeof createTaskConfiguration>, 'extension'>;
   browser: ReturnType<typeof createBrowserConfiguration>;
+  browserEnabled?: () => boolean;
   mcp: ReturnType<typeof createMcpConfiguration>;
   mcpManagement: ReturnType<typeof createMcpManagement>;
   mcpSources: McpSources;
@@ -225,6 +222,8 @@ export function createDefaultPermissionConfiguration(options: {
     });
     return managed;
   };
+  const requiresNativeRead = (entry: CapabilityIdentity) =>
+    ['shell.execute', 'shell.launch', 'shell.command'].includes(entry.definitionId);
   async function persistedPolicy(
     request: Parameters<NonNullable<RuntimeOptions['permissions']>['authorize']>[0],
     allowed: readonly CapabilityIdentity[],
@@ -368,13 +367,14 @@ export function createDefaultPermissionConfiguration(options: {
             defaultRevision: mode.defaultRevision,
             trustRevision: trust.revision,
             canonicalIdentity: trust.canonicalIdentity,
-            externalReadScopeDigest: trust.externalReadScopeDigest,
             trust: trust.status,
             executionRoot: executionRoot.revision,
           }),
         )
         .digest('hex'),
-      allowed,
+      allowed: trust.readScopes.some((scope) => scope.kind === 'native_shell_read_pending')
+        ? allowed.filter((entry) => !requiresNativeRead(entry))
+        : allowed,
     };
   }
 
@@ -399,6 +399,16 @@ export function createDefaultPermissionConfiguration(options: {
     const injected = await authority.permissionPolicy.readPolicy(request);
     return {
       ...injected,
+      allowed: injected.allowed.filter(
+        (entry) =>
+          !requiresNativeRead(entry) ||
+          current.allowed.some(
+            (candidate) =>
+              candidate.kind === entry.kind &&
+              candidate.definitionId === entry.definitionId &&
+              candidate.definitionVersion === entry.definitionVersion,
+          ),
+      ),
       mode: current.mode,
       workspaceTrust: current.workspaceTrust && injected.workspaceTrust,
       revision: createHash('sha256')
@@ -995,8 +1005,6 @@ export function createDefaultPermissionConfiguration(options: {
           subjectId: command.subjectId,
           originStoreId: command.originStoreId,
           inspectFileTarget: files.inspectReviewTarget,
-          hasDelegatedSkillInstall: hasDelegatedSkillInstallRequirement,
-          isSkillRecommendationOnly,
           markdown: !!defaultAutoReview,
           async readApprovedPlan(sessionId, signal) {
             const runtime = options.readRuntime();
@@ -1115,6 +1123,17 @@ export function createDefaultPermissionConfiguration(options: {
         ? { reuseRevision: planningPermissions.reuseRevision.bind(planningPermissions) }
         : {}),
       async authorize(request) {
+        if (
+          request.kind === 'tool' &&
+          browser.toolIds.includes(request.definitionId) &&
+          options.browserEnabled &&
+          !options.browserEnabled()
+        )
+          return {
+            allowed: false,
+            revision: 'browser-control-disabled',
+            reason: 'browser_control_disabled',
+          };
         if (input.readOnlyTask) {
           const worktree = shell.worktreeRequest(request);
           if (worktree && worktree.action !== 'list')
@@ -1227,6 +1246,12 @@ export function createDefaultPermissionConfiguration(options: {
 
   return {
     permissionManagement,
+    async profileSkillsAllowed(input: Parameters<PermissionManagementPort['readTrust']>[0]) {
+      const trust = await managed?.readTrust(input);
+      return (
+        trust?.trusted === true && trust.readScopes.some((scope) => scope.kind === 'profile_skills')
+      );
+    },
     nativeSearchAllowed: (scope: NativeSearchScope) =>
       readNativeSearchPermission(scope, {
         runtime: options.readRuntime(),

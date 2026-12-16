@@ -69,4 +69,4 @@ M2 checkpoint lifecycle 术语（检查点生命周期）已进入 Runtime 术�
 
 宿主捕获的原始 Source 保留真实 Run ID、来源摘要及决策读集。权限、计划审批、工具派发和恢复依原 Store 事实及生效时校验。汇总依原派发和已接纳的结果确定回答范围，桌面按接纳时保存的 `conversationTurnId` 定位。恢复已封存请求使用原字节。剥离已封存上下文时，在核实来源与前缀槽位后识别同一来源的新旧两种确切投影。
 
-验证先比较稳定工具目录及 SDK 序列化的消息前缀，再从真实桌面的普通新轮与自动汇总读取 Provider 返回的输入和命中 token。可复用前缀提供命中条件，实际用量以 Provider 返回为准。对照保留模型、推理档位和自然提问，记录运行路径、相邻父请求间隔与期间的子调用。 [Codex 串行复跑与 DeepSeek 对照](../../tests/e2e/live/model/collaboration-codex-native-cases.md#同一自动汇总场景的串行复跑)
+验证先比较稳定工具目录及 SDK 序列化的消息前缀，再从真实桌面的普通新轮与自动汇总读取 Provider 返回的输入和命中 token。可复用前缀提供命中条件，实际用量以 Provider 返回为准。对照保留模型、推理档位和自然提问，记录运行路径、相邻父请求间隔与期间的子调用。 [本机登录通道串行复跑与 DeepSeek 对照](../../tests/e2e/live/model/collaboration-codex-native-cases.md#同一自动汇总场景的串行复跑)

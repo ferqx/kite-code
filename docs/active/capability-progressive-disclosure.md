@@ -8,6 +8,8 @@
 27/19/8 parity由Builtin/SPI package tests与当前Runtime manifest checks机械验证；RM-16 final Gate、完成记录
 与 implementation final SHA 已闭合，RA 不得重新引入第二 catalog/schema authority。
 
+默认 Kite Service 遵循[主对话缓存约束](unified-agent-boundary.md)。动态 MCP 工具只在搜索结果中按需披露，不进入 system 和固定工具列表。下文其他运行路径的目录直绑策略不适用于默认 Service。
+
 Builtin disclosure 的唯一事实源是一次 `createRuntimeModuleRegistry(createBuiltinRuntimeModules()).snapshot()`
 产生的 `CapabilityRegistrySnapshot`，再由 `createBuiltinToolCatalogProjection()` 投影 `toolSet` 与 entry。
 Builtin parser/schema、availability、effects、traits、descriptor、operation/executor revision 均来自该 frozen

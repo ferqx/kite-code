@@ -650,7 +650,7 @@ test('managed Registry package requires private configuration and fences the ori
     });
     await f.runtime.waitForCommand('registry-package-directory-model', { timeoutMs: 5000 });
     expect(f.modelBodies).toHaveLength(2);
-    expect(JSON.stringify(f.modelBodies[0])).toContain('local_mcp_metadata');
+    expect(JSON.stringify(f.modelBodies[0])).not.toContain('local_mcp_metadata');
 
     const staleClear = await f.registryPackageConfigurationRequest({
       ...scope,
@@ -1495,7 +1495,7 @@ test('fixed SDK first Model sees only frozen selected safe metadata; actual dire
     await f.runtime.waitForCommand('directory-model', { timeoutMs: 5000 });
     expect(f.modelBodies).toHaveLength(2);
     const first = JSON.stringify(f.modelBodies[0]);
-    expect(first).toContain('local_mcp_metadata');
+    expect(first).not.toContain('local_mcp_metadata');
     expect(first).toContain('list_mcp_sources');
     expect(first).not.toContain(f.raw.url);
     expect(first).not.toContain('RAW_PRIVATE_VALUE');

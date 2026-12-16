@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { type AgentRuntime, createRuntime } from '@kite-ai/agent';
+import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import type { Json, ToolContext } from '@kite-ai/agent/extensions';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { agentContractSource, skillCatalogueSourceIds } from '@kite-ai/agent/sources';
@@ -20,6 +21,7 @@ import type { ModelRequest } from '@kite-ai/ai';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createWorkspaceAssembly } from '../../src/assembly';
 import { discoverInstalledUserSkills } from '../../src/installed-user-skills';
+import { skillFilePath } from '../../src/skill-file-reads';
 import * as skillSources from '../../src/skill-source';
 
 function fixture() {
@@ -79,12 +81,12 @@ test('workspace contract guidance follows selected host capabilities, not projec
   }
 });
 
-test('a session seals only root instructions as system messages across tools, turns and restart', async () => {
+test('a session keeps its entire first system across tools, turns, changed environment and restart', async () => {
   const f = fixture();
   const rootAgents = join(f.workspace, 'AGENTS.md');
   const rootClaude = join(f.workspace, 'CLAUDE.md');
   mkdirSync(join(f.workspace, 'nested'));
-  writeFileSync(rootAgents, 'original AGENT rules');
+  writeFileSync(rootAgents, 'original AGENT rules' + 'x'.repeat(65536));
   writeFileSync(rootClaude, 'original CLAUDE rules');
   writeFileSync(join(f.workspace, 'nested/AGENTS.md'), 'nested rules never injected');
   const requests: ModelRequest[] = [];
@@ -96,6 +98,8 @@ test('a session seals only root instructions as system messages across tools, tu
       workspaceRoot: f.workspace,
       profile: f.profile,
       toolIds: ['files.write'],
+      workingEnvironment: { platform: requests.length && !legacy ? 'win32' : 'linux' },
+      selectedSkills: requests.length && !legacy ? [] : undefined,
       sessionProjectInstructions: legacy
         ? undefined
         : (request, capture) =>
@@ -106,6 +110,7 @@ test('a session seals only root instructions as system messages across tools, tu
     });
     runtime = createRuntime({
       store,
+      artifacts: createArtifactStore({ profile: f.profile, store }),
       extensions: assembly.extensions,
       sources: assembly.sources,
       permissions: { authorize: async () => ({ allowed: true, revision: 'owned-fixture' }) },
@@ -174,6 +179,9 @@ test('a session seals only root instructions as system messages across tools, tu
       await first.workspace();
       await first.session('one');
       await first.run('one', 'write');
+      expect(
+        (await first.store.listExecutions('one')).find((e) => e.kind === 'model')?.decisionSource,
+      ).toHaveProperty('sourceBody');
       await first.run('one', 'same-session');
       const tools = (await first.store.listExecutions('one')).filter(({ kind }) => kind === 'tool');
       expect(tools.map(({ status, authorization }) => [status, authorization?.dispatched])).toEqual(
@@ -209,6 +217,12 @@ test('a session seals only root instructions as system messages across tools, tu
       await migrated.close();
     }
     expect(requests).toHaveLength(7);
+    const systems = requests.map((request) => request.messages.filter((m) => m.role === 'system'));
+    expect(JSON.stringify(systems[0])).toContain('skills.catalogue.builtin');
+    for (const messages of systems.slice(1, 4)) expect(messages).toEqual(systems[0]!);
+    expect(systems[4]).not.toEqual(systems[0]!);
+    expect(JSON.stringify(systems[4])).not.toContain('skills.catalogue.builtin');
+    expect(systems[6]).toEqual(systems[5]!);
     for (const request of requests.slice(0, 4)) {
       const sources = projectMessages(request);
       expect(sources.map(({ role }) => role)).toEqual(['system', 'system']);
@@ -256,11 +270,11 @@ test('Skill tools expose only knowledge selectors and original internal inputs r
     assembly = await createWorkspaceAssembly({
       workspaceRoot: f.workspace,
       profile: f.profile,
-      toolIds: ['skills.load', 'skills.resource'],
+      toolIds: ['skills.load', 'skills.search'],
       skills: [{ id: 'guide', path: 'skill' }],
     });
     const tools = assembly.extensions.flatMap((extension) => extension.tools ?? []);
-    for (const id of ['skills.load', 'skills.resource']) {
+    for (const id of ['skills.load']) {
       const tool = tools.find((candidate) => candidate.id === id)!;
       expect(tool.version).toBe('1');
       expect(tool.inputSchema.properties).toHaveProperty('version');
@@ -274,24 +288,19 @@ test('Skill tools expose only knowledge selectors and original internal inputs r
     const context = { signal: new AbortController().signal } as ToolContext;
     for (const [id, input] of [
       ['skills.load', { id: 'guide' }],
-      ['skills.resource', { id: 'guide', path: 'reference.md' }],
+      ['skills.search', { query: 'guide' }],
     ] as const) {
       const tool = tools.find((tool) => tool.id === id)!;
-      expect(tool.inputSchema.required).not.toContain('description');
+      expect(tool.inputSchema.required ?? []).not.toContain('description');
       expect(tool.inputSchema.properties).not.toHaveProperty('description');
       expect(tool.model?.requiredParameters ?? []).not.toContain('description');
       expect((await tool.execute(input as Json, context)).outcome).toBe('succeeded');
     }
     expect(factory).toHaveBeenCalledTimes(1);
-    expect(loads).toHaveLength(2);
-    expect(resources).toHaveLength(1);
+    expect(loads).toHaveLength(1);
+    expect(resources).toHaveLength(0);
     for (const input of [...loads, ...resources]) expect(input).not.toHaveProperty('description');
     expect(loads[0]).toMatchObject({ id: expect.any(String), version: expect.any(String) });
-    expect(resources[0]).toMatchObject({
-      skillId: expect.any(String),
-      path: 'reference.md',
-      version: expect.any(String),
-    });
   } finally {
     factory.mockRestore();
     await assembly?.dispose();
@@ -314,26 +323,20 @@ test('managed Skill tools read only the frozen body and declared ordinary resour
     assembly = await createWorkspaceAssembly({
       workspaceRoot: f.workspace,
       profile: f.profile,
-      toolIds: ['skills.load', 'skills.resource'],
+      toolIds: ['skills.load', 'skills.search'],
       installedUserSkills: await discoverInstalledUserSkills(userRoot),
     });
     const tools = assembly.extensions.flatMap((extension) => extension.tools ?? []);
     const load = tools.find((tool) => tool.id === 'skills.load')!;
-    const resource = tools.find((tool) => tool.id === 'skills.resource')!;
     const context = { signal: new AbortController().signal } as ToolContext;
     const id = 'user-skill.guide';
     expect(await load.execute({ id }, context)).toMatchObject({ outcome: 'succeeded' });
-    expect(await resource.execute({ id, path: 'reference.md' }, context)).toMatchObject({
-      outcome: 'succeeded',
-      content: 'Packaged reference',
-    });
-    expect(await resource.execute({ id, path: 'link.md' }, context)).toMatchObject({
-      outcome: 'failed',
-      content: 'skill_resource_denied',
-    });
-    expect(await resource.execute({ id, path: 'unlisted.md' }, context)).toMatchObject({
-      outcome: 'failed',
-      content: 'skill_resource_not_declared',
+    const version = assembly.snapshotFacts.skills.find((entry) => entry.id === id)!.version;
+    const read = (path: string) => assembly!.readSkillFile(skillFilePath(id, version, path));
+    expect(await read('reference.md')).toMatchObject({ body: 'Packaged reference' });
+    await expect(read('link.md')).rejects.toMatchObject({ code: 'skill_resource_denied' });
+    await expect(read('unlisted.md')).rejects.toMatchObject({
+      code: 'skill_resource_not_declared',
     });
     writeFileSync(file, 'Updated body outside this Run');
     expect(await load.execute({ id }, context)).toMatchObject({
@@ -360,16 +363,26 @@ test('per-Run host assembly discovers summaries only, binds actual versions and 
     assembly = await createWorkspaceAssembly({
       workspaceRoot: f.workspace,
       profile: f.profile,
-      toolIds: ['skills.load', 'skills.resource', 'files.write'],
+      toolIds: ['skills.load', 'skills.search', 'files.write'],
       skills: [{ id: 'guide', path: 'skills/guide' }],
       allowedCapabilities: [],
     });
     const sources = await assembly.sources.capture(request);
-    const original = sources.find((source) => source.id === skillCatalogueSourceIds.external)!;
-    expect(original.role).toBe('user');
-    expect(JSON.parse(original.content.split('\n').at(-2)!)[0]).not.toHaveProperty('version');
-    expect(JSON.stringify(sources)).toContain('Safe summary');
-    expect(JSON.stringify(sources)).not.toContain('private-body-marker');
+    expect(JSON.stringify(sources)).not.toContain('Safe summary');
+    const search = assembly.extensions
+      .flatMap((ext) => ext.tools ?? [])
+      .find((t) => t.id === 'skills.search')!;
+    const lookup = async (query: string) =>
+      JSON.parse(
+        (await search.execute({ query }, { signal: AbortSignal.timeout(5000) } as ToolContext))
+          .content,
+      ).items;
+    const original = await lookup('safe SUMMARY');
+    expect(original).toMatchObject([
+      { skill_id: 'guide', description: 'Safe summary', directory: realpathSync(skill) },
+    ]);
+    expect(original[0]).not.toHaveProperty('version');
+    expect(JSON.stringify(original)).not.toContain('private-body-marker');
     expect(assembly.snapshotFacts.allowedCapabilities).toEqual([]);
     expect(assembly.snapshotFacts.skills[0]!.requiredCapabilities).toEqual([]);
     expect(assembly.snapshotFacts.skills[0]!.version).toMatch(/^[a-f0-9]{64}$/);
@@ -384,16 +397,11 @@ test('per-Run host assembly discovers summaries only, binds actual versions and 
       '---\nname: Guide\ndescription: Safe summary\n---\nnew-body-marker\n',
     );
     const current = await assembly.sources.capture(request);
-    const updated = current.find((source) => source.id === skillCatalogueSourceIds.external)!;
-    expect(updated.content).toBe(original.content);
-    expect(updated.digest).toBe(original.digest);
+    expect(await lookup('safe summary')).toEqual(original);
     expect(JSON.stringify(current)).not.toContain('new-body-marker');
     writeFileSync(join(skill, 'SKILL.md'), '---\nname: Guide\ndescription: New summary\n---\n');
-    const renamed = (await assembly.sources.capture(request)).find(
-      (source) => source.id === skillCatalogueSourceIds.external,
-    )!;
-    expect(renamed.content).toContain('New summary');
-    expect(renamed.digest).not.toBe(original.digest);
+    expect(await lookup('safe summary')).toEqual([]);
+    expect(await lookup('new summary')).toMatchObject([{ skill_id: 'guide' }]);
   } finally {
     await assembly?.dispose();
     f.close();
@@ -518,9 +526,13 @@ test('private Skill selection resolves one canonical ID/name and narrows all cat
     expect(assembly.skillConfigurations).toEqual([{ id: 'alpha', path: 'alpha' }]);
     expect(assembly.snapshotFacts.skills.map((entry) => entry.id)).toEqual(['alpha']);
     const sources = await assembly.sources.capture(request);
-    const catalogue = sources.find((entry) => entry.id === skillCatalogueSourceIds.external)!;
-    expect(JSON.parse(catalogue.content.split('\n').at(-2)!)).toMatchObject([
-      { id: 'alpha', name: 'SharedName' },
+    expect(sources.some((entry) => entry.id === skillCatalogueSourceIds.external)).toBe(false);
+    const search = assembly.extensions
+      .flatMap((ext) => ext.tools ?? [])
+      .find((t) => t.id === 'skills.search')!;
+    const page = await search.execute({}, { signal: AbortSignal.timeout(5000) } as ToolContext);
+    expect(JSON.parse(page.content).items).toMatchObject([
+      { skill_id: 'alpha', name: 'SharedName' },
     ]);
     expect(JSON.stringify(sources)).not.toContain('beta');
     await assembly.dispose();

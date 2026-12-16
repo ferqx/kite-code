@@ -199,6 +199,7 @@ async function fixture(browserEnabled: boolean | 'missing' = true) {
   privateDirectory(profile.profilePath);
   const file = join(profile.profilePath, 'config.jsonc');
   const requests: Record<string, unknown>[] = [];
+  let onRequest: (() => void) | undefined;
   let toolCall: { name: string; input: JsonObject } | undefined;
   const provider = Bun.serve({
     hostname: '127.0.0.1',
@@ -207,7 +208,11 @@ async function fixture(browserEnabled: boolean | 'missing' = true) {
       const body = (await request.json()) as Record<string, unknown>;
       requests.push(body);
       const call = Array.isArray(body.tools) ? toolCall : undefined;
-      if (call) toolCall = undefined;
+      if (call) {
+        toolCall = undefined;
+        onRequest?.();
+        onRequest = undefined;
+      }
       const chunk = (delta: unknown, finishReason: string | null) =>
         `data: ${JSON.stringify({ id: 'local', object: 'chat.completion.chunk', model: 'local', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
       return new Response(
@@ -317,12 +322,32 @@ async function fixture(browserEnabled: boolean | 'missing' = true) {
     configuration,
     requests,
     save,
-    emit(call: { name: string; input: JsonObject }) {
+    async anotherSession() {
+      await client.createSession({
+        expectedStoreId,
+        commandId: 'another-session',
+        sessionId: 'new',
+        workspaceId: 'w',
+        title: 'New session',
+      });
+      await initializeLivePermissionFixture({
+        runtime,
+        profile,
+        expectedStoreId,
+        subjectId: 'owner',
+        sessionId: 'new',
+        workspaceId: 'w',
+        mode: 'full',
+        trusted: true,
+      });
+    },
+    emit(call: { name: string; input: JsonObject }, beforeReply?: () => void) {
+      onRequest = beforeReply;
       toolCall = call;
     },
-    async run() {
+    async run(sessionId = 's') {
       const commandId = `work-${++serial}`;
-      await client.startRun('s', {
+      await client.startRun(sessionId, {
         expectedStoreId,
         commandId,
         kind: 'run.start',
@@ -390,8 +415,14 @@ test('default Service exposes one global Browser extension and selected native t
     const before = f.requests.length;
     expect((await f.run()).run?.status).toBe('completed');
     const disabled = f.requests.slice(before).find((body) => Array.isArray(body.tools))!;
+    expect(disabled.tools).toEqual(request.tools);
+    expect(JSON.stringify(disabled.tools)).toBe(JSON.stringify(request.tools));
+    await f.anotherSession();
+    const freshIndex = f.requests.length;
+    expect((await f.run('new')).run?.status).toBe('completed');
+    const fresh = f.requests.slice(freshIndex).find((body) => Array.isArray(body.tools))!;
     expect(
-      (disabled.tools as { function: { name: string } }[]).some((tool) =>
+      (fresh.tools as { function: { name: string } }[]).some((tool) =>
         tool.function.name.startsWith('browser_'),
       ),
     ).toBe(false);
@@ -572,7 +603,7 @@ test('actual Full-mode dispatch cannot lift a disabled host Browser capability t
   }
 }, 20000);
 
-test('missing Browser assets are absent from defaults while explicit selection fails with the actual unavailable reason', async () => {
+test('new browser tools stay outside the original session and a new session applies host limits', async () => {
   const f = await fixture('missing');
   try {
     expect((await f.run()).run?.status).toBe('completed');
@@ -586,7 +617,18 @@ test('missing Browser assets are absent from defaults while explicit selection f
     f.save();
     f.emit({ name: 'browser_navigate', input: { url: 'https://example.test/' } });
     expect((await f.run()).run?.status).toBe('completed');
-    const executions = await f.store.listExecutions('s', 100);
+    const old = await f.store.listExecutions('s', 100);
+    expect(
+      old.some(
+        (e) => e.definitionId === 'browser.structured.navigate' && e.authorization?.dispatched,
+      ),
+    ).toBe(false);
+    expect(JSON.stringify(old)).toContain('tool_not_available');
+    expect(f.requests.at(-1)!.tools).toEqual(first.tools);
+    await f.anotherSession();
+    f.emit({ name: 'browser_navigate', input: { url: 'https://example.test/' } });
+    expect((await f.run('new')).run?.status).toBe('completed');
+    const executions = await f.store.listExecutions('new', 100);
     const tool = executions.find(
       (execution) => execution.definitionId === 'browser.structured.navigate',
     );
@@ -629,3 +671,83 @@ for (const [browserEnabled, reason] of [
       await f.close();
     }
   }, 20000);
+
+test('a live control change blocks dispatch and preserves the same session model catalogue', async () => {
+  const f = await fixture(false);
+  try {
+    f.configuration.tools = [{ id: 'browser.structured.navigate' }, { id: 'skills.load' }];
+    f.save();
+    const navigate = { name: 'browser_navigate', input: { url: 'https://example.test/' } };
+    f.emit(navigate, () => {
+      f.configuration.disabledSkillIds = ['browser-use', 'computer-use'];
+      f.save();
+    });
+    expect((await f.run()).run?.status).toBe('completed');
+    const requests = () => f.requests.filter((body) => Array.isArray(body.tools));
+    const first = requests()[0]!;
+    const system = (body: Record<string, unknown>) =>
+      (body.messages as { role: string; content: unknown }[]).filter((m) => m.role === 'system');
+    expect(JSON.stringify(first.tools)).toContain('browser_navigate');
+    expect(JSON.stringify(requests().at(-1)?.messages)).toContain('Browser control is disabled');
+    for (const id of ['browser-use', 'computer-use']) {
+      f.emit({ name: 'load_skill', input: { skill_id: id } });
+      expect((await f.run()).run?.status).toBe('completed');
+      const last = requests().at(-1)!;
+      expect(last.tools).toEqual(first.tools);
+      expect(system(last)).toEqual(system(first));
+      expect(JSON.stringify(last.messages)).toContain(
+        id === 'browser-use' ? 'Browser control is disabled' : 'Computer control is disabled',
+      );
+    }
+    f.configuration.disabledSkillIds = [];
+    f.save();
+    f.emit(navigate);
+    expect((await f.run()).run?.status).toBe('completed');
+    const executions = await f.store.listExecutions('s', 100);
+    const calls = executions.filter((e) => e.definitionId === 'browser.structured.navigate');
+    expect(calls).toHaveLength(2);
+    expect(JSON.stringify(calls)).toContain('browser_control_disabled');
+    expect(JSON.stringify(calls)).toContain('browser_disabled_by_host');
+    expect(executions.some((e) => e.definitionId === 'browser.session')).toBe(false);
+    expect(requests().at(-1)?.tools).toEqual(first.tools);
+  } finally {
+    await f.close();
+  }
+}, 20000);
+
+test.skipIf(process.platform !== 'darwin' || !!nativeBrowserUnavailableReason())(
+  'an old session keeps its browser skill prefix while load follows the current switch',
+  async () => {
+    const f = await fixture();
+    try {
+      f.configuration.tools = [{ id: 'browser.execute' }, { id: 'skills.load' }];
+      const prefixes: unknown[] = [];
+      for (const disabled of [false, true, false]) {
+        f.configuration.disabledSkillIds = disabled ? ['browser-use'] : [];
+        f.save();
+        const before = f.requests.length;
+        f.emit({ name: 'load_skill', input: { skill_id: 'browser-use' } });
+        expect((await f.run()).run?.status).toBe('completed');
+        const request = f.requests.slice(before).find((body) => Array.isArray(body.tools))!;
+        const system = (request.messages as { role: string }[]).filter((m) => m.role === 'system');
+        expect(JSON.stringify(system)).toContain('browser-use');
+        prefixes.push([request.tools, system]);
+        const calls = (await f.store.listExecutions('s', 100)).filter(
+          (e) => e.definitionId === 'skills.load',
+        );
+        expect(calls).toHaveLength(prefixes.length);
+        expect(calls.filter((e) => e.status === 'failed')).toHaveLength(
+          prefixes.length === 1 ? 0 : 1,
+        );
+        expect(calls.filter((e) => e.status === 'succeeded')).toHaveLength(
+          prefixes.length === 3 ? 2 : 1,
+        );
+      }
+      expect(prefixes[1]).toEqual(prefixes[0]);
+      expect(prefixes[2]).toEqual(prefixes[0]);
+    } finally {
+      await f.close();
+    }
+  },
+  20000,
+);

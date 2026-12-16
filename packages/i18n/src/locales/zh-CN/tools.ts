@@ -1,4 +1,7 @@
 export default {
+  'searchedSkillsTitle': '已搜索技能',
+  'skillSearchTitle': '搜索技能',
+  'skillSearchFailure': '技能搜索失败',
   'subagent': '子 Agent',
   'stopping': '正在停止',
   'completed': '已完成',

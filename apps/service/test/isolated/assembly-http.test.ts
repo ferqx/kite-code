@@ -6,7 +6,6 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
-  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -323,12 +322,12 @@ test('paired assembly keeps the session instruction snapshot through a pending w
 }, 15000);
 
 test.each([
-  ['workspace text', 'data.txt', null],
-  ['external text', 'data.txt', 'context_refresh_required'],
-  ['PDF attachment', 'data.pdf', 'context_refresh_required'],
+  ['workspace text', 'data.txt'],
+  ['external text', 'data.txt'],
+  ['PDF attachment', 'data.pdf'],
 ] as const)(
-  'paired default %s read uses its verified route when the visible Skill directory changes',
-  async (route, file, rejected) => {
+  'paired default %s read uses its verified route when an undisclosed Skill changes',
+  async (route, file) => {
     const input: { path: string } = { path: file };
     const provider = endpoint([{ name: 'read_file', input }, undefined]);
     const f = await setup(
@@ -378,11 +377,11 @@ test.each([
       expect(view.runs[0]?.status).toBe('completed');
       const tool = view.executions.filter(({ kind }) => kind === 'tool');
       expect(tool).toHaveLength(1);
-      if (rejected) {
+      if (route === 'PDF attachment') {
         expect(tool[0]).toMatchObject({
           status: 'failed',
-          authorization: { dispatched: false },
-          result: { details: { code: rejected } },
+          authorization: { dispatched: true },
+          result: { details: { code: 'unsupported_file_type' } },
         });
         expect(JSON.stringify(tool[0]?.result)).not.toContain(marker);
       } else {
@@ -481,6 +480,7 @@ test('skill installer writes a project skill and a fresh session discovers and l
   const body =
     '---\nname: release-guide\ndescription: Release checklist\n---\nVerify the signed release marker.\n';
   const provider = endpoint([
+    { name: 'search_skills', input: { query: 'release' } },
     { name: 'load_skill', input: { skill_id: 'release-guide' } },
     undefined,
   ]);
@@ -528,11 +528,12 @@ test('skill installer writes a project skill and a fresh session discovers and l
       expectedStoreId,
     });
     await until(async () => (await client.getView('fresh')).runs.some((run) => !run.isActive));
-    expect(provider.requests).toHaveLength(2);
-    const catalogue = JSON.stringify(provider.requests[0]!.messages);
+    expect(provider.requests).toHaveLength(3);
+    expect(JSON.stringify(provider.requests[0]!.messages)).not.toContain('release-guide');
+    const catalogue = JSON.stringify(provider.requests[1]!.messages);
     expect(catalogue).toContain('release-guide');
     expect(catalogue).not.toContain('Verify the signed release marker.');
-    expect(JSON.stringify(provider.requests[1]!.messages)).toContain(
+    expect(JSON.stringify(provider.requests[2]!.messages)).toContain(
       'Verify the signed release marker.',
     );
   } finally {
@@ -610,13 +611,7 @@ test('paired Skills reuse exact instructions and let the model read project reso
     'assembly_skill_compaction',
   );
   observation.stage('test.begin');
-  const f = await setup(
-    provider,
-    ['skills.load', 'skills.resource', 'files.read'],
-    [],
-    false,
-    observation,
-  );
+  const f = await setup(provider, ['skills.load', 'files.read'], [], false, observation);
   try {
     const skill = join(f.workspace, 'skills/guide');
     const body =
@@ -662,7 +657,7 @@ test('paired Skills reuse exact instructions and let the model read project reso
     const messageCopies = (request: number, content: string) =>
       (provider.requests[request]!.messages as { content: unknown; role: string }[]).filter(
         (message) =>
-          message.content === content ||
+          (typeof message.content === 'string' && message.content.includes(content)) ||
           (message.role === 'user' &&
             typeof message.content === 'string' &&
             (message.content.startsWith('Skill ') ||
@@ -674,13 +669,8 @@ test('paired Skills reuse exact instructions and let the model read project reso
         ({ content }) => typeof content === 'string' && content.includes(resource.trim()),
       );
     expect(JSON.stringify(provider.requests[0]!.tools)).not.toContain('read_skill_resource');
-    expect(JSON.stringify(provider.requests[0]!.messages)).toContain('summary-only-marker');
-    const catalogue = (provider.requests[0]!.messages as { content: string }[]).find(
-      ({ content }) => content?.startsWith('<available_skills'),
-    )!;
-    expect(JSON.parse(catalogue.content.split('\n').at(-2)!)).toContainEqual(
-      expect.objectContaining({ id: 'guide', directory: realpathSync(skill) }),
-    );
+    expect(JSON.stringify(provider.requests[0]!.messages)).not.toContain('summary-only-marker');
+    expect(JSON.stringify(provider.requests[0]!.tools)).toContain('search_skills');
     expect(messageCopies(0, body)).toBe(0);
     expect(messageCopies(1, body)).toBe(1);
     expect(seesResource(1)).toBe(false);
@@ -818,7 +808,7 @@ test('read_file reads selected installed Skill resources with no access to other
   ]);
   const f = await setup(
     provider,
-    ['skills.load', 'skills.resource', 'files.read'],
+    ['skills.load', 'files.read'],
     [],
     false,
     undefined,
@@ -837,7 +827,7 @@ test('read_file reads selected installed Skill resources with no access to other
     await run(f);
     const view = await finished(f);
     expect(JSON.stringify(provider.requests[0]!.tools)).not.toContain('read_skill_resource');
-    expect(JSON.stringify(provider.requests[0]!.messages)).toContain(skillId);
+    expect(JSON.stringify(provider.requests[0]!.messages)).not.toContain(skillId);
     expect(JSON.stringify(provider.requests[0]!.messages)).not.toContain('user-skill.invalid_name');
     expect(JSON.stringify(provider.requests[1]!.messages)).toContain(path);
     expect(JSON.stringify(provider.requests[1]!.messages)).not.toContain('Second line.');
@@ -990,9 +980,9 @@ test('a newly disabled file capability affects the next Run while an admitted wa
       originCommandId: futureCommand.id,
       rootWorkCommandId: 'future',
     });
-    expect(future.configuration).toMatchObject({
-      tools: [{ id: 'ask_user', version: '1' }],
-    });
+    expect(
+      (future.configuration as { tools: { id: string }[] }).tools.map((t) => t.id),
+    ).not.toContain('files.write');
     expect(future.status).toBe('completed');
     const actual = await f.store.getView('session');
     const futureTools = actual.executions.filter(
@@ -1041,12 +1031,7 @@ test('a newly disabled file capability affects the next Run while an admitted wa
       ),
     });
     expect(readFileSync(join(f.workspace, 'old.txt'), 'utf8')).toBe('old binding');
-    expect(provider.requests[2]!.tools).toEqual([
-      expect.objectContaining({
-        type: 'function',
-        function: expect.objectContaining({ name: 'ask_user' }),
-      }),
-    ]);
+    expect(provider.requests[2]!.tools).toEqual(provider.requests[0]!.tools);
     expect(provider.requests[0]!.tools).toContainEqual(
       expect.objectContaining({
         type: 'function',

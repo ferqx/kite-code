@@ -24,6 +24,8 @@ Kite 源码仓库通过 [项目配置](../../../kite-agent.jsonc) 登记两个�
 
 [NativeDesktop](../src/native.tsx)在内存中按连接代次、会话、工作区、执行根和信任状态复用 `@` 候选。Git 工作区的文件观察、技能及插件更新和任务结算为同一作用域提供新的读取版本。窗口重新获得焦点时会补读外部可能发生的变化。来源版本变化后，旧项立即失去选择资格，原菜单保留占位。目录部分读取失败时只显示本次确认的候选且不缓存，整次失败不沿用旧项；下次查询仍可重读。切换会话时，只读草稿预览与就绪后的输入框共用引用解析，内部标识保留在原草稿数据中。发送占位和历史正文沿用各自的附件名称，识别紧邻文件的技能或插件引用。点击发送时继续通过 Main 核对草稿里的技能和插件 ID。[引用菜单浏览器回归](../test/isolated/conversation-interactions-browser.test.ts)在 1280px 深色和 480px 浅色窗口核对在途重开、长时间后复用、观察到变化后就地替换及不同会话隔离。
 
+设置的「集成」分组复用 NativeSkillsSettings 的用户目录读取、版本校验、启停和回读，仅以保留 ID 和内置来源匹配电脑操控及浏览器技能。单项技能停用后引用候选按当前目录过滤，模型目录与执行资格独立。「允许操控电脑」与「允许控制浏览器」的执行限制由[服务端](../../service/src/control-settings.ts)按当前用户设置核验。电脑操控页及技能详情在窗口重新聚焦时重读服务端核验的状态，仅当 macOS 主动启用 computer-use 收到 computer_access_required 时，主进程优先启动随包程序的原生引导，失败时打开固定的辅助功能授权列表，保留原错误和手动路径。读取、重新聚焦及关闭技能均不跳转。
+
 Skills 详情按名称、简介、独立滚动的 Markdown 正文及来源展示，正文不受旧设置说明的小字号和弱化文字色覆盖。内置 `browser-use` 和 `computer-use` 按服务保留的内置 ID明确标为“内置技能”，其他未记录来源不猜测。全局目录的能力快照不等于实际Run能力，列表和详情不据此显示“可用／不可用”徽标，也不判定功能“已提供／未提供”；禁用保留“已禁用”，配置或读取异常保留“需处理”和中文原因。详情不展示“所需功能”等工具依赖信息，实际Run依赖门禁保持。标题栏返回列表，Esc 优先关闭菜单或确认框。完整分页、原条目身份与失效恢复仍由内部观察核实。
 
 [正文 reader](../electron/skill-catalogue-reads.ts)使用独立read ID与真实attach generation／Store，另经 `settings.skills.document` 和 `.close` 固定原技能、版本和目录revision；迟到、替换及关闭只影响所属读取，不与目录分页共用取消租约。Renderer使用共享闭合正文verifier，明确打开详情才读取，移除frontmatter后交由公共Markdown呈现；不执行示例或提供文件／资源读取权限。已核同一目录revision的正文刷新保留视口和阅读位置，失败正文可沿刷新重读；不同技能与版本重置正文视口。来源变化、换版、目录失格或Store变化不能把旧正文发布到新详情，正文读取失败通过统一错误 Toast 说明，刷新恢复入口保持原位。持续取舍见[正文预览决定](../../../.agents/notes/implemented/feature/2026-11-04-native-skill-document-preview.md)。
@@ -146,7 +148,7 @@ Windows 隔离实窗延迟个人目录读取，首次进入在读取完成后一
 
 [会话输入](../src/native-input.ts)为普通消息声明可修订计划的能力。服务端只在会话已有计划时提供该能力。明确的修订仍从原标准输入发送，审阅沿原版卡片和会话底部面板，计划标签由会话的模式选择控制。
 
-2026-12-06，Windows 源码桌面窗使用 Codex `gpt-6-luna`／`medium`，首版获批后关闭「计划」。从普通输入要求更换标记，UI 显示 `plan-v2.md` 和新的实施审阅。确认前文件哈希保持首版，确认后登记步骤、更新并读回新内容。两个方案文件和各自的批准均已核验。实窗记录保存在 `dist/acceptance/plan-compaction-codex-luna-medium/windows-1796567704321/`。
+2026-12-06，Windows 源码桌面窗使用本机登录的 `gpt-6-luna`／`medium`，首版获批后关闭「计划」。从普通输入要求更换标记，UI 显示 `plan-v2.md` 和新的实施审阅。确认前文件哈希保持首版，确认后登记步骤、更新并读回新内容。两个方案文件和各自的批准均已核验。实窗记录保存在 `dist/acceptance/plan-compaction-codex-luna-medium/windows-1796567704321/`。
 
 [计划进度读取](../src/native-plan-progress.tsx)由 [Main](../electron/native-caller.ts) 在当前根会话作用域调用 Planning 的只读查询，投影准确 Run、批准版本、原审阅 Execution 及步骤标题和状态。会话运行中以 Planning 工具的执行修订重新读取，实施完成前即可展示已保存的步骤。读取响应前后复核 Store、主体与会话代次。会话临时断线时保留已核对的步骤。轮次结束时，仍登记为进行中的步骤显示「待核实」，原记录及已保存的工具结果供核对。摘要中的方案行只承担步骤展开与收起。
 
@@ -154,7 +156,7 @@ Windows 隔离实窗延迟个人目录读取，首次进入在读取完成后一
 
 成功保存方案使用[原回执投影](../electron/tool-message-fact.ts)显示「已保存方案」和准确的版本文件名，例如 `plan-v2.md`。方案行沿原工具身份使用审阅卡的文档图标。右侧预览从已观察的准确执行版本读取原保存正文，早期的 `plan.md` 回执仍沿原入口预览。历史「读取计划」显示文件名或「暂无计划」，预览长正文沿原消息的分块读取和校验。成功的跳过回执由[历史会话投影](../src/native-transcript.ts)关联到原轮，原卡片显示「已跳过」，手动停止继续使用原轮提示。
 
-2026-12-06，Windows 源码桌面窗口用本机 Codex `gpt-6-luna`／`medium` 实测创建 `plan-v1.md`，通过普通文件编辑保存 `plan-v2.md`，保留 v1 文件原字节。两版审阅卡分别展示原正文和修订正文。原执行记录含两次正式方案审阅及零工具审批。界面和 SQLite 核对证据位于本机 `dist/acceptance/plan-compaction-codex-luna-medium/windows-1796548088497/`。
+2026-12-06，Windows 源码桌面窗口用本机登录通道 `gpt-6-luna`／`medium` 实测创建 `plan-v1.md`，通过普通文件编辑保存 `plan-v2.md`，保留 v1 文件原字节。两版审阅卡分别展示原正文和修订正文。原执行记录含两次正式方案审阅及零工具审批。界面和 SQLite 核对证据位于本机 `dist/acceptance/plan-compaction-codex-luna-medium/windows-1796548088497/`。
 
 [文件预览和跳过提示的回归](../test/isolated/native-history-presentation-dom.test.tsx)通过原回执核对工具行、右侧标签和终态显示。
 
@@ -164,7 +166,7 @@ Windows 隔离实窗延迟个人目录读取，首次进入在读取完成后一
 
 「会话摘要」在原计划获批后显示进度。结束后展开同一处计划步骤即可读取最近一次获批版本的持久进度，已展开的步骤随读数就地更新。计划正文可在会话内的原审阅卡查看。产品规则见[桌面手册](../../../docs/handbook/clients/desktop/README.md#会话与操作)，业务事实见[Planning owner](../../../packages/agent/src/business/planning/README.md)。
 
-2026-12-06，Windows 源码桌面窗口连接本机 paired Service 和真实 Codex `gpt-6-luna`／`medium`，在同一会话先后创建并批准两份独立计划。两个版本均先在摘要出现「进行中」，再写入并读取各自的文件。最终回复到达时，展开的项目继续显示并更新为 `1/1 已完成`。计划版本分别为 1、2，两个批准后输入区均关闭计划模式。界面取样和执行顺序保存在本机 `dist/acceptance/plan-compaction-codex-luna-medium/windows-1796545622443/`。
+2026-12-06，Windows 源码桌面窗口连接本机 paired Service 和真实本机登录的 `gpt-6-luna`／`medium`，在同一会话先后创建并批准两份独立计划。两个版本均先在摘要出现「进行中」，再写入并读取各自的文件。最终回复到达时，展开的项目继续显示并更新为 `1/1 已完成`。计划版本分别为 1、2，两个批准后输入区均关闭计划模式。界面取样和执行顺序保存在本机 `dist/acceptance/plan-compaction-codex-luna-medium/windows-1796545622443/`。
 
 2026-11-21，Windows x64 普通源码窗口使用 paired Service、SQLite 和本机受控模型验证了两项实际文件步骤。10 张截图和 22 次界面状态变化验证批准前隐藏进度、获批后定位原方案、断开并重建真实事件流、800px 级浅色窄窗、切换会话和原轮已完成两步但仍在收尾的阶段。进度列表在重连过程中连续保留，原计划重读成功。最终回复和历史入口接管后，打开的进度保留至收起。冷打开从历史入口核验并展开原长计划。两次窗口均退出 0，renderer 错误为零。实际步骤与回执见同目录的 `lifecycle-proof.json`。同版后继 Run 和迟到读数由 [Planning 回归](../../../packages/agent/test/isolated/business/planning-progress-view.test.ts)及[计划进度 DOM 回归](../test/isolated/native-plan-progress-dom.test.tsx)核对。
 
@@ -390,15 +392,15 @@ renderer 按已核实有限 wire size 接收完整 EOF，严格 UTF-8/JSON 后�
 
 Windows Chrome 隔离回归在深浅两种窗口核对展开、收起和重开，PDF 卡片、PNG 缩略图、共享目录和相对路径均按原顺序显示，文件链接携带分支消息身份。[轮次 DOM 回归](../test/isolated/native-transcript-dom.test.tsx)另核再次分支与截断历史。[配对 Service](../../service/test/isolated/file-recovery-native.test.ts)验证两次分支后读取原图片，[SQLite 回归](../../../packages/agent/test/isolated/storage/session-execution-root.test.ts)验证分支沿用有效工作目录。
 
-复制回归在深浅两种窗口核对最终回复复制原始 Markdown，以及再次分支和重开后操作仍可用。长正文回归覆盖全文读取前、读完和会话挂起三个阶段。Windows 隔离 Electron 与配套 Service 冷重开此前由 Codex `gpt-6-luna` 中档生成的二级分支，确认继承的最终回复显示复制按钮及时间，原图可解码，新增模型调用为零。[浏览器回归](../test/prompt-send-browser-runner.fixture.ts) · [轮次 DOM 回归](../test/isolated/native-transcript-dom.test.tsx)
+复制回归在深浅两种窗口核对最终回复复制原始 Markdown，以及再次分支和重开后操作仍可用。长正文回归覆盖全文读取前、读完和会话挂起三个阶段。Windows 隔离 Electron 与配套 Service 冷重开此前由本机登录的 `gpt-6-luna` 中档生成的二级分支，确认继承的最终回复显示复制按钮及时间，原图可解码，新增模型调用为零。[浏览器回归](../test/prompt-send-browser-runner.fixture.ts) · [轮次 DOM 回归](../test/isolated/native-transcript-dom.test.tsx)
 
 2026-12-08，Windows 隔离 Electron 和真实 Service 中，从一条已保存的 Agent 回复按键创建分支。确认前原回复、后续消息和草稿仍在，确认后只打开一个含所选回复的新会话。返回原会话后仍显示后续消息和原草稿。实际分支回执的上界等于所选消息序号，新增模型调用为零。 [管理回归](../test/native-sessions.test.ts) · [消息分支浏览器夹具](../test/prompt-send-browser-runner.fixture.ts)
 
 同日收紧入口后复验。Windows 真实窗口拒绝直接从用户消息发起分支，已完成轮次的最终回复仍可用键盘创建分支。深浅主题夹具核对用户气泡、中间回复和最终回复三个位置。
 
-继续分支时，[Main 回归](../test/native-sessions.test.ts)覆盖原申请待确认期间从其他顶层会话创建分支，以及按原命令查回执。[Chrome 回归](../test/prompt-send-browser-runner.fixture.ts)检查深浅主题、按行禁用菜单、继承回复与分支新回复两种切点。Windows 隔离 Electron 用 Codex `gpt-6-luna` 中档在二级分支生成回复，模型重连后回复保存。再从该回复打开第三级分支，实际回执指向二级分支和准确序号，原会话消息数保持，新增模型调用为零，原图能解码，往返时两个会话各自显示自己的消息 ID。[SQLite 回归](../../../packages/agent/test/isolated/context/fork.test.ts)另核最初来源删除后仍可从存活分支继承的回复继续 Fork。
+继续分支时，[Main 回归](../test/native-sessions.test.ts)覆盖原申请待确认期间从其他顶层会话创建分支，以及按原命令查回执。[Chrome 回归](../test/prompt-send-browser-runner.fixture.ts)检查深浅主题、按行禁用菜单、继承回复与分支新回复两种切点。Windows 隔离 Electron 用本机登录的 `gpt-6-luna` 中档在二级分支生成回复，模型重连后回复保存。再从该回复打开第三级分支，实际回执指向二级分支和准确序号，原会话消息数保持，新增模型调用为零，原图能解码，往返时两个会话各自显示自己的消息 ID。[SQLite 回归](../../../packages/agent/test/isolated/context/fork.test.ts)另核最初来源删除后仍可从存活分支继承的回复继续 Fork。
 
-删除来源的 Windows 隔离实测通过侧栏提交删除并核实原会话退出目录。冷重开三级分支能打开继承的 PNG 原图。Codex `gpt-6-luna` 中档的新请求归档中，唯一继承图像的 SHA-256 与原件一致，新回复保存于该分支。继承的最终回复和新生成的最终回复都可作为下一次切点，创建操作各自新增零次模型调用。新分支冷重开后也可再打开原图。[普通文件存储回归](../../../packages/agent/test/isolated/artifacts/input-files.test.ts)另核文本附件在两次分支及来源删除后，仍能解析并读回原始字节，下一次模型请求仍包含已绑定的文件引用。
+删除来源的 Windows 隔离实测通过侧栏提交删除并核实原会话退出目录。冷重开三级分支能打开继承的 PNG 原图。本机登录的 `gpt-6-luna` 中档的新请求归档中，唯一继承图像的 SHA-256 与原件一致，新回复保存于该分支。继承的最终回复和新生成的最终回复都可作为下一次切点，创建操作各自新增零次模型调用。新分支冷重开后也可再打开原图。[普通文件存储回归](../../../packages/agent/test/isolated/artifacts/input-files.test.ts)另核文本附件在两次分支及来源删除后，仍能解析并读回原始字节，下一次模型请求仍包含已绑定的文件引用。
 
 同一 Windows 制品另用受管 `.txt` 附件核对桌面打开入口。当时可从原会话的新标签页打开附件。二级分支在来源删除前后均显示聊天附件卡片，新标签页均未列出该文件。冷重开后，按分支的已选历史直接核验仍可读取完整原文。当前从[消息附件卡片](../src/native-user-images.tsx)打开预览，由 [Main](../electron/caller/session.ts) 核实消息和附件引用属于当前会话。
 
@@ -442,7 +444,7 @@ Windows Chrome 的隔离 renderer 逐步核对了键盘和鼠标触发、延迟�
 
 输入框提交手动压缩后即显示独立的压缩状态行，按原命令 ID 接入真实 Run 和持久结果，沿用同一行。该行使用共享 Shimmer 高亮活动文字。已发布结果按持久 Message 的原统计显示压缩前后的本地 token 估算。正文投影在已保存消息和待交接的用户输入合并后，只保留最新用户输入之后的最后一条压缩状态，连续压缩在同一区域替换。原执行和历史仍保留。`NativeCaller` 传递原 `compressionProgress` 的 Run／Store／可用 Model Execution 身份，transcript 按准确调用去重；完成／失败／取消／未发布来自公共 Message 的原 SQL 压缩身份。模型成功或热进度消失不推导发布成功。 手动或自动压缩期间隐藏轮次的进行中标题。自动压缩的状态行在结果确认后显示。手动申请以同 Store／Session／Command 匹配快读发现的活动 Run，在压缩进度或完整命令尚未返回时也隐藏进行中标题。匹配当前摘要调用的未发布投影在验证期间暂不显示，提交后按原调用身份接管持久结果。真实已发布、失败、取消和未发布结果仍可在执行记录中阅读。压缩摘要不显示为普通回答，`completeRunReplies` 也排除其最终与复制资格；普通无工具 Model 仅是候选，须实际 Run completed 才能显示最终回答。[真实 Core→HTTP→Client→Native 回归](../test/isolated/native-transcript-dom.test.tsx)在摘要后继续工具及 Run 最终提交屏障验证这些边界，另保冷历史和新版分页 Tool 标签；该证据是本机固定模型／DOM，Electron 和安装版窗口保各自验证范围。
 
-2026-12-06，Windows x64 隔离安装候选 `82ad01c06edf…` 使用真实 Codex `gpt-6-luna`、思考程度中，持有自动摘要响应时终止所属 Main 和 Service。用原模型配置重开同一 Profile 后，原 Run 只派发一个业务请求并显示一条最终回复。旧摘要结算为中断，未产生新压缩点或压缩条目，原用户消息仅一条。阶段观察覆盖摘要期间、冷启动后的业务请求和最终回复。草稿控件及桌面私有库里的草稿内容和修订号均复核一致。原任务完成后再次冷开，回复、草稿和压缩执行记录一致，没有新增模型调用。Core 冷恢复边界见 [Run 恢复协议](../../../packages/agent/src/storage/sqlite/run-resume.README.md)。
+2026-12-06，Windows x64 隔离安装候选 `82ad01c06edf…` 使用真实本机登录的 `gpt-6-luna`、思考程度中，持有自动摘要响应时终止所属 Main 和 Service。用原模型配置重开同一 Profile 后，原 Run 只派发一个业务请求并显示一条最终回复。旧摘要结算为中断，未产生新压缩点或压缩条目，原用户消息仅一条。阶段观察覆盖摘要期间、冷启动后的业务请求和最终回复。草稿控件及桌面私有库里的草稿内容和修订号均复核一致。原任务完成后再次冷开，回复、草稿和压缩执行记录一致，没有新增模型调用。Core 冷恢复边界见 [Run 恢复协议](../../../packages/agent/src/storage/sqlite/run-resume.README.md)。
 
 View 补入压缩状态时，仅对新增压缩事实按其物理序号定位；已有完整历史保持自己的投影顺序，不能再次全量按物理序号排序。旧已验证输入替代消息仍在原输入位置，原 identity／seq／附件不改写。压缩定位回归核原序、插入、终态更新和重复 View 去重；原 Native 新会话整例另保热接管与冷挂载的先输入后回复顺序。
 
@@ -519,7 +521,7 @@ Service声明`message_changes`时，同一连续scope随后调用[Client](../../
 
 [模型保存队列](../src/native-model-toggle-queue.ts)接收启停、`settings.models.contextWindow` 和 `settings.models.providerEfforts`。上下文预设即选即存，自定义输入在确认时保存，思考强度复选菜单可连续修改。在页首或对应行就地投影操作，保留已经派发的头部请求，按连接 ID 合并待发的强度集合，按模型 ID 分别合并待发的启停和上下文，沿已核验的后继观察顺序提交。空值清除对应覆盖。Main 核对可编辑范围与生成的封闭 schema，沿原 journal 和回执核对结果。输入预算为空时保留原配置，在对应行提示修正。未知结果按原 ID 查询。
 
-[连接控制器](../src/native-provider-settings.tsx)提供显式“更新模型列表”。已有连接通过现有发现接口读取保存的地址与凭据引用，按准确连接和模型名去重，仅将新增 ID 交给原 upsert 流程。没有新增时不写。离开详情取消未完成的查询，已派发保存保留原结果核对。只读 Codex 重读本地配置。更新失败在列表工具栏下方提示；重试清除原错误，避免成功后仍显示上一次失败的提示。已有连接添加模型时在列表顶部展开多行待确认输入，连接字段保持可见并锁定，可点“添加一行”批量填写名称、上下文和启用状态，确认后一次提交全部新模型，取消或保存后继续停留在本连接；初始偏好只随本次新增模型名称提交，服务拒绝指向已有模型的名称。删除模型通过带 `removeModelNames` 的精确 upsert 提交，仅针对该名称清理模型路由及用户配置中的禁用、上下文等关联条目，保留其他模型、连接和思考强度；默认引用、`modelRoles.fast` 引用、本机定时任务（含停用任务）或未结束运行引用在 Main/Service 拒绝并提示，成功后继续停留在详情页并刷新，错误消息区分模型与连接。新建 OpenAI 固定 Responses，已有 OpenAI 只读原协议，Codex 保持本机管理。其余连接可选两种协议，包含 DeepSeek、Ollama 和命名套餐。模板只预填默认值，不引入持久模板权限标志。
+[连接控制器](../src/native-provider-settings.tsx)提供显式“更新模型列表”。已有连接通过现有发现接口读取保存的地址与凭据引用，按准确连接和模型名去重，仅将新增 ID 交给原 upsert 流程。没有新增时不写。离开详情取消未完成的查询，已派发保存保留原结果核对。只读本机登录通道重读本地配置。更新失败在列表工具栏下方提示；重试清除原错误，避免成功后仍显示上一次失败的提示。已有连接添加模型时在列表顶部展开多行待确认输入，连接字段保持可见并锁定，可点“添加一行”批量填写名称、上下文和启用状态，确认后一次提交全部新模型，取消或保存后继续停留在本连接；初始偏好只随本次新增模型名称提交，服务拒绝指向已有模型的名称。删除模型通过带 `removeModelNames` 的精确 upsert 提交，仅针对该名称清理模型路由及用户配置中的禁用、上下文等关联条目，保留其他模型、连接和思考强度；默认引用、`modelRoles.fast` 引用、本机定时任务（含停用任务）或未结束运行引用在 Main/Service 拒绝并提示，成功后继续停留在详情页并刷新，错误消息区分模型与连接。新建 OpenAI 固定 Responses，已有 OpenAI 只读原协议，本机登录通道保持本机管理。其余连接可选两种协议，包含 DeepSeek、Ollama 和命名套餐。模板只预填默认值，不引入持久模板权限标志。
 
 [对话选择器](../src/native-model-picker.tsx)和 [Main 首次发送](../electron/conversation.ts)通过[偏好规则](../src/native-model-preference-bridge.ts)将可编码档位与该路由所属连接的勾选范围取交集。旧值不在自定义范围内时沿用可选的模型配置，其次选中档或最低可选档。该限制不重写推荐、活动 Run、TUI 的 effort 配置或定时任务。
 

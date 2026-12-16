@@ -51,20 +51,12 @@ export function createMcpResourceModelSource(input: {
     trustedAsAuthority: false,
     connections,
     tools: {
-      list: {
-        modelName: 'list_mcp_resources',
-        definitionId: 'mcp.resources.list',
-        definitionVersion: '1',
-        bindingInput: ['server_id', 'connection_key', 'config_digest', 'generation'],
-      },
+      list: { modelName: 'search_mcp', type: 'resource', bindingInput: ['connection_ref'] },
       read: {
-        modelName: 'read_mcp_resource',
-        definitionId: 'mcp.resources.read',
-        definitionVersion: '1',
-        bindingInput: ['server_id', 'connection_key', 'config_digest', 'generation'],
-        targetInput: ['uri', 'catalogue_execution_id', 'descriptor_digest'],
-        catalogueExecutionIdSource: 'list result binding.executionId',
-        descriptorDigestSource: 'list result descriptors[].descriptorDigest',
+        modelName: 'call_mcp',
+        type: 'resource',
+        targetInput: ['name'],
+        nameSource: 'resource_ref',
       },
     },
   });

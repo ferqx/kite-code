@@ -108,7 +108,7 @@ Job 只有在 READY 核验与 GO 写入确认后进入 running。失败准入仍
 
 [实际 Windows Shell](../../packages/agent/test/isolated/jobs/windows-shell.test.ts)已核空 ambient PATH 的内置 rg、中文／空格文件、fork／管道、Git 子 Shell、受限与 Full 并发、写范围收窄、环境离线与准确联网范围、启动取消、后台后代取消、宿主 EOF／强杀与原 HANDLE 死亡。[真实 Service／SQLite](../../apps/service/test/isolated/shell-search-configuration.test.ts)核只读子 Agent、计划前检索和原审批卡、外部写入批准前零效果／批准后实际写入、重复命令及冷只读零重放。原 [Job owner 回归](../../packages/agent/test/isolated/jobs/windows-owned-child.test.ts)保关闭失败／unknown 合同。此范围是本机 Windows 开发验证，不代表完整安装、签名或全部平台发布资格。
 
-2026-11-26，Windows 源码 Desktop 与配套 Service 使用本机 Codex 的 `gpt-6-luna`／`medium` 复查合成文件交付。Git Shell 直跑原生 Git Bash，进程使用当前用户的令牌，文件与网络能力随该令牌及系统策略。模型请求 `workspace_write`／`network:none` 时，审批卡按原生进程的实际能力标记为 `full_access`／`internet`。该次审批取消，原 Job 进入取消终态且从未派发。[原生 Git Bash 回归](../../packages/agent/test/isolated/jobs/windows-native-bash.test.ts)分别核对原生启动所用范围与启动取消后的清理。
+2026-11-26，Windows 源码 Desktop 与配套 Service 使用本机登录的 `gpt-6-luna`／`medium` 复查合成文件交付。Git Shell 直跑原生 Git Bash，进程使用当前用户的令牌，文件与网络能力随该令牌及系统策略。模型请求 `workspace_write`／`network:none` 时，审批卡按原生进程的实际能力标记为 `full_access`／`internet`。该次审批取消，原 Job 进入取消终态且从未派发。[原生 Git Bash 回归](../../packages/agent/test/isolated/jobs/windows-native-bash.test.ts)分别核对原生启动所用范围与启动取消后的清理。
 
 新会话绑定 PowerShell 7.6.9 后，同范围请求按 `workspace_write`／`network:none` 派发，Job 退出码为 0，进程树停止且清理确认，人工审批记录为 0。两份 Markdown 归档摘要与原文件一致，桌面在原回复下显示两张文件卡。[PowerShell 和 Git Shell 的 Service 回归](../../apps/service/test/isolated/windows-shell-auto.test.ts)覆盖受控命令的派发和权限边界。
 

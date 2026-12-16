@@ -1,4 +1,7 @@
 export default {
+  'computerControl': '電腦操控',
+  'browserControl': '瀏覽器',
+  'controlIntegrations': '整合',
   'removeNamed': '移除 {name}',
   'actions': '{name} 更多操作',
   'newIn': '在 {name} 中建立對話',

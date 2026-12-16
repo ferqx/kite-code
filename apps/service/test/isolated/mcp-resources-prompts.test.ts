@@ -86,7 +86,12 @@ async function fixture(
           : rpc.method === 'tools/list'
             ? { tools: [] }
             : rpc.method === 'resources/list'
-              ? { resources: [resource] }
+              ? {
+                  resources:
+                    flow === 'selected-resources'
+                      ? [{ uri: 'fixture://ignored', name: 'ignored' }, resource]
+                      : [resource],
+                }
               : rpc.method === 'resources/read'
                 ? {
                     contents: [
@@ -278,8 +283,8 @@ async function fixture(
       (object(object(catalogue.result).details!).descriptors as Json[])[0]!,
     );
     return family === 'resources'
-      ? { resource_ref: descriptor.resource_ref! }
-      : { prompt_ref: descriptor.prompt_ref!, arguments: { subject: 'exact subject' } };
+      ? { type: 'resource', name: descriptor.resource_ref! }
+      : { type: 'prompt', name: descriptor.prompt_ref!, arguments: { subject: 'exact subject' } };
   }
   const provider = Bun.serve({
     hostname: '127.0.0.1',
@@ -309,20 +314,26 @@ async function fixture(
         });
         const selectedBinding = await modelBinding();
         const selectedTools = body.tools as { function: { name: string } }[];
-        expect(selectedTools.some((tool) => tool.function.name === 'list_mcp_resources')).toBe(
-          true,
-        );
-        expect(selectedTools.some((tool) => tool.function.name === 'read_mcp_resource')).toBe(true);
-        if (step === 1) modelResourceCall = { name: 'list_mcp_resources', input: selectedBinding };
+        expect(
+          selectedTools.map((t) => t.function.name).filter((name) => name.includes('mcp')),
+        ).toEqual(['search_mcp', 'call_mcp']);
+        if (step === 1)
+          modelResourceCall = {
+            name: 'search_mcp',
+            input: { type: 'resource', query: 'original', ...selectedBinding },
+          };
         else {
           const catalogue = JSON.parse(
             messages.filter((message) => message.role === 'tool').at(-1)!.content,
           );
           expect(catalogue.binding.runId).toBe(actual.runId);
+          expect(catalogue.descriptors).toHaveLength(1);
+          expect(catalogue.descriptors[0].descriptor.uri).toBe('fixture://original');
           modelResourceCall = {
-            name: 'read_mcp_resource',
+            name: 'call_mcp',
             input: {
-              resource_ref: catalogue.descriptors[0].resource_ref,
+              type: 'resource',
+              name: catalogue.descriptors[0].resource_ref,
             },
           };
         }
@@ -330,19 +341,19 @@ async function fixture(
       const call =
         modelResourceCall ??
         (step === 0
-          ? { name: 'connect_mcp_server', input: { server_id: 'local' } }
+          ? { name: 'search_mcp', input: { server_id: 'local', type: 'resource' } }
           : flow === 'all' && step === 1
-            ? { name: 'list_mcp_resources', input: await modelBinding() }
+            ? { name: 'search_mcp', input: { type: 'resource', ...(await modelBinding()) } }
             : flow === 'all' && step === 2
               ? {
-                  name: 'read_mcp_resource',
+                  name: 'call_mcp',
                   input: await modelTarget('resources'),
                 }
               : flow === 'all' && step === 3
-                ? { name: 'list_mcp_prompts', input: await modelBinding() }
+                ? { name: 'search_mcp', input: { type: 'prompt', ...(await modelBinding()) } }
                 : flow === 'all' && step === 4
                   ? {
-                      name: 'get_mcp_prompt',
+                      name: 'call_mcp',
                       input: await modelTarget('prompts'),
                     }
                   : null);
@@ -577,6 +588,13 @@ for (const transport of ['http', 'stdio'] as const) {
         expect(await f.query('prompts')).toHaveLength(1);
         expect(f.opens).toBe(0);
         await f.run();
+        for (const packet of f.providerBodies) {
+          expect(packet.tools).toEqual(f.providerBodies[0]!.tools);
+          const names = (packet.tools as { function: { name: string } }[]).map(
+            (t) => t.function.name,
+          );
+          expect(names.filter((n) => n.includes('mcp'))).toEqual(['search_mcp', 'call_mcp']);
+        }
         const view = await f.store.getView('a');
         const tools = view.executions.filter((e) =>
           mcpReadToolIds.includes(e.definitionId as (typeof mcpReadToolIds)[number]),
@@ -953,6 +971,8 @@ test('actual selected Model uses its captured connection facts and real list ide
       view.executions.find((row) => row.definitionId === 'mcp.resources.read')?.result,
     ).toMatchObject({ outcome: 'succeeded' });
     expect(f.wire.filter((call) => call.method === 'resources/read')).toHaveLength(1);
+    expect(f.wire.at(-1)?.params?.uri).toBe('fixture://original');
+    expect(f.wire.some((call) => call.method.startsWith('prompts/'))).toBe(false);
     expect(
       view.executions
         .filter((execution) =>

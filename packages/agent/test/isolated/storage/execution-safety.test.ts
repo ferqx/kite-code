@@ -617,6 +617,7 @@ test('information permission control reads are rechecked by the acceptance trans
       trusted: true,
       ifRevision: '0',
       canonicalIdentity: 'a'.repeat(64),
+      scopeHashes: [],
       externalReadScopeDigest: 'b'.repeat(64),
     };
     const requestDigest = await semanticDigest(safeRequest);

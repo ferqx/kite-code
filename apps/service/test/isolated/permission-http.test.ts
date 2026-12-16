@@ -326,3 +326,47 @@ test('permission API rejects foreign Store, hidden authority fields, duplicate q
     f.close();
   }
 });
+
+test('workspace-only authorization survives the client, HTTP and restart without granting an existing profile directory', async () => {
+  const f = await fixture();
+  let host = await f.open();
+  try {
+    const { client, storeId } = host;
+    const profile = selectProfile({ dataRoot: join(f.root, 'data'), profile: 'new' });
+    mkdirSync(join(profile.profilePath, 'skills'));
+    await client.createWorkspace({
+      expectedStoreId: storeId,
+      id: 'w',
+      rootUri: pathToFileURL(f.workspace).href,
+      name: 'Project',
+    });
+    const observed = await client.getWorkspaceTrust('w', { storeId });
+    const request = {
+      expectedStoreId: storeId,
+      commandId: 'automatic',
+      trusted: true,
+      canonicalIdentity: observed.canonicalIdentity,
+      externalReadScopeDigest: observed.externalReadScopeDigest,
+      ifRevision: observed.revision,
+    };
+    await client.setWorkspaceTrust('w', { ...request, workspaceOnly: true });
+    await host.close();
+    host = await f.open();
+    const current = await host.client.getWorkspaceTrust('w', { storeId });
+    expect(current.trusted).toBe(true);
+    expect(current.readScopes.map((row) => row.kind)).toEqual([
+      'workspace',
+      'profile_skills_pending',
+    ]);
+    await host.client.setWorkspaceTrust('w', {
+      ...request,
+      commandId: 'confirm',
+      ifRevision: current.revision,
+    });
+    const confirmed = await host.client.getWorkspaceTrust('w', { storeId });
+    expect(confirmed.readScopes.map((row) => row.kind)).toEqual(['workspace', 'profile_skills']);
+  } finally {
+    await host.close();
+    f.close();
+  }
+});

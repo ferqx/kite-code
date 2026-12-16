@@ -425,6 +425,7 @@ test.each([
     '继续等待页面显示取件结果',
     '已完成浏览器操作',
   ],
+  ['skills.search', { query: '工作计划' }, '搜索技能', '工作计划', '已搜索技能'],
   [
     'skills.load',
     { id: 'browser-use', description: '加载浏览器技能' },
@@ -484,6 +485,7 @@ test.each([
         arguments: JSON.stringify({
           ...input,
           description: '另外一个目的',
+          ...(id === 'skills.search' ? { query: '其他' } : {}),
           ...(id === 'skills.load' ? { id: 'other-skill' } : {}),
           ...(id === 'skills.resource' ? { path: 'references/other.md' } : {}),
         }),

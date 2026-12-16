@@ -1,3 +1,4 @@
+import { assertContextSource, type ContextSource, isSystemContextSource } from '../../../context';
 import type { Store } from '../../port';
 import { AgentError, type Json } from '../../types';
 import { acceptAgentInput, applyAgentCommand, interruptAgent } from '../agent-input-operations';
@@ -335,10 +336,11 @@ export function call(this: SqliteOperations, method: string, args: unknown[]): u
       return this.tx(() =>
         this.createSessionInTransaction(input, args[1] as Parameters<Store['createSession']>[1]),
       );
+    case 'readSessionModelAnchors':
     case 'sessionProjectInstructions': {
       const scope = args[0] as Parameters<Store['sessionProjectInstructions']>[0];
       this.identity(scope.expectedStoreId);
-      const read = (): import('../../../context').ContextSource[] | null => {
+      const checkSession = () => {
         if (
           !this.row(
             'SELECT 1 FROM session WHERE id=? AND workspace_id=? AND deleted_at IS NULL AND delete_requested=0',
@@ -347,6 +349,40 @@ export function call(this: SqliteOperations, method: string, args: unknown[]): u
           )
         )
           throw new AgentError('session_not_found');
+      };
+      const firstModelSources = (latest = false) => {
+        return this.row(
+          `SELECT id, json_type(decision_source_json,'$.nativeWebSearch') AS native_search,
+                  json_type(decision_source_json,'$.sourceBody') AS archived,
+                  CASE WHEN ?=0 THEN json_extract(decision_source_json,'$.sources') END AS sources
+           FROM execution
+           WHERE session_id=? AND kind='model' AND dispatched=1
+             AND json_extract(decision_source_json,'$.kind')='model_request'
+             AND json_extract(decision_source_json,'$.compressionId') IS NULL
+             AND json_extract(decision_source_json,'$.imageWindow.kind') IS NOT 'observation'
+             AND json_type(decision_source_json,'$.sources')='array'
+           ${latest ? 'AND EXISTS (SELECT 1 FROM run r JOIN session s ON s.id=r.session_id WHERE r.id=execution.run_id AND r.context_selection_id=s.context_selection_id)' : ''}
+           ORDER BY rowid ${latest ? 'DESC' : 'ASC'} LIMIT 1`,
+          latest ? 1 : 0,
+          scope.sessionId,
+        );
+      };
+      if (method === 'readSessionModelAnchors') {
+        checkSession();
+        const first = firstModelSources();
+        if (!first) return null;
+        const sources = JSON.parse(String(first.sources)) as ContextSource[];
+        if (!first.archived) for (const source of sources) assertContextSource(source);
+        const latest = firstModelSources(true);
+        return {
+          system: first.archived ? null : sources.filter(isSystemContextSource),
+          firstId: String(first.id),
+          nativeSearch: first.native_search === 'object',
+          ...(latest ? { latestId: String(latest.id) } : {}),
+        };
+      }
+      const read = (): ContextSource[] | null => {
+        checkSession();
         const row = this.row(
           'SELECT sources_json FROM session_project_instructions WHERE session_id=?',
           scope.sessionId,
@@ -360,17 +396,7 @@ export function call(this: SqliteOperations, method: string, args: unknown[]): u
       return this.tx(() => {
         const initialized = read();
         if (initialized) return initialized;
-        const original = this.row(
-          `SELECT json_extract(decision_source_json,'$.sources') AS sources
-           FROM execution
-           WHERE session_id=? AND kind='model' AND dispatched=1
-             AND json_extract(decision_source_json,'$.kind')='model_request'
-             AND json_extract(decision_source_json,'$.compressionId') IS NULL
-             AND json_extract(decision_source_json,'$.imageWindow.kind') IS NOT 'observation'
-             AND json_type(decision_source_json,'$.sources')='array'
-           ORDER BY rowid LIMIT 1`,
-          scope.sessionId,
-        );
+        const original = firstModelSources();
         const sources = original
           ? (JSON.parse(String(original.sources)) as import('../../../context').ContextSource[])
               .filter(

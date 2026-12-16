@@ -296,6 +296,7 @@ export function createConfiguration(
       explicit: () => explicitConfiguration(explicit),
       managedPluginSkills: (workspaceId) => plugins.skills(workspaceId),
       allowedCapabilities: options.allowedToolCapabilities,
+      computerAccess: options.computerAccess,
     }),
     diagnosticSource: createDefaultHostStatusSource({
       shell: shellOptions,

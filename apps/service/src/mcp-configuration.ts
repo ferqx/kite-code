@@ -127,6 +127,7 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
       id: string;
       configDigest: string | null;
       rawEntryDigest?: string;
+      name?: string;
     }[] = [],
     clientApps: ReadonlyMap<string, string> = new Map(),
     connections?: ReturnType<
@@ -154,6 +155,7 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
       selected.set(configuration.id, server);
     }
     if (selected.size && !options?.transportPort) throw new AgentError('mcp_transport_unavailable');
+    const sourceNames = new Map(sourceServers.map(({ id, name }) => [id, name]));
     const selectedSources = new Map<string, { rawEntryDigest: string; configDigest: string }>();
     for (const source of sourceServers) {
       if (!options?.scopedSources || !source.configDigest || servers.has(source.id))
@@ -165,7 +167,7 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
           configDigest: source.configDigest,
         });
     }
-    if (toolIds.some((id) => tools.has(id)) && !selected.size)
+    if (!options?.scopedSources && toolIds.some((id) => tools.has(id)) && !selected.size)
       throw new AgentError('mcp_selection_required');
     const snapshot = {
       servers: [...selected].map(([id, server]) => ({ id, configDigest: server.configDigest })),
@@ -185,16 +187,40 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
     };
     const projectedTools = new WeakMap<object, ReturnType<typeof createUntrustedMcpTool>>();
     const registeredNames = new Map<string, { serverName: string; toolName: string }>();
-    let registryOwner: { sessionId: string; runId: string } | undefined;
+    let registryOwner:
+      | { sessionId: string; runId: string; serverIds: ReadonlySet<string> }
+      | undefined;
     const readStepCapabilities: StepCapabilitiesReader = async (input) => {
+      // Scoped hosts reselect per Run. A resumed step still requires its original catalogue.
+      const bound = input.originalSnapshot;
+      const initial = object(bound ?? null).selected;
+      const servers =
+        bound === undefined
+          ? snapshot.servers
+          : snapshot.servers.filter(
+              (server) =>
+                Array.isArray(initial) &&
+                initial.some(
+                  (raw) =>
+                    object(raw).id === server.id &&
+                    object(raw).configDigest === server.configDigest,
+                ),
+            );
+      const selectedServerIds = servers.map((server) => server.id);
       const cached = lifecycle
         ? await lifecycle.readStepCapabilities({
             ...input,
-            selectedServerIds: [...selected.keys()],
+            selectedServerIds,
+            stableDiscovery:
+              selectedServerIds.length > 0 ||
+              toolIds.includes('mcp.sources.list') ||
+              (toolIds.includes('mcp.connect') && !!options?.scopedSources),
             selectedSources,
             profileApps: await connections?.selected(
               input.command.originStoreId,
-              [...selectedSources.keys()].filter((id) => clientApps.has(id)),
+              [...selectedSources.keys()].filter(
+                (id) => selectedServerIds.includes(id) && clientApps.has(id),
+              ),
               clientApps,
             ),
           })
@@ -202,7 +228,11 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
       const facts = cached.snapshot as { mcp: Json[] };
       const toolMetadata = new Map<string, ReturnType<typeof createUntrustedMcpTool>>();
       registeredNames.clear();
-      registryOwner = { sessionId: input.session.id, runId: input.run.id };
+      registryOwner = {
+        sessionId: input.session.id,
+        runId: input.run.id,
+        serverIds: new Set(selectedServerIds),
+      };
       const extensions = cached.extensions.flatMap((extension) => {
         if (extension.id === 'builtin.mcp.discovery') return [extension];
         const serverId = extension.id.slice('builtin.mcp.remote.'.length);
@@ -281,7 +311,10 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
         extensions,
         toolIds: extensions.flatMap((extension) => (extension.tools ?? []).map((tool) => tool.id)),
         snapshot: {
-          selected: snapshot.servers,
+          selected: servers.map((server) => {
+            const name = sourceNames.get(server.id);
+            return name ? { ...server, name } : server;
+          }),
           cached: facts.mcp.filter((fact) => selected.has((fact as { serverId: string }).serverId)),
         },
       };
@@ -320,7 +353,14 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
               request.definitionId === mcpSourceConnectionJobId))
         ) {
           const input = object(resolvedInput);
-          if (typeof input.serverId !== 'string' || !selected.has(input.serverId))
+          if (
+            typeof input.serverId !== 'string' ||
+            !selected.has(input.serverId) ||
+            (registryOwner &&
+              registryOwner.sessionId === request.sessionId &&
+              registryOwner.runId === request.runId &&
+              !registryOwner.serverIds.has(input.serverId))
+          )
             return 'mcp_server_not_selected';
           if (
             request.kind === 'tool' &&

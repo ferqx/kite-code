@@ -79,6 +79,7 @@ async function fixture() {
       trusted,
       ifRevision,
       canonicalIdentity: 'a'.repeat(64),
+      scopeHashes: [],
       externalReadScopeDigest: 'b'.repeat(64),
     };
     return {

@@ -1,3 +1,4 @@
+import { NativeSettingsHeading } from './native-settings-heading';
 import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 
 import './native-web-search-settings.css';
@@ -180,6 +181,7 @@ export function NativeWebSearchSettings({
       aria-label={settingsCopy('webSearchSettings')}
       aria-busy={busy}
     >
+      <NativeSettingsHeading title={displayText('common', 'searchWeb')} />
       <div className="settings-row">
         <span>
           <label htmlFor={field}>

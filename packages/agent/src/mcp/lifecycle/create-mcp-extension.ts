@@ -473,13 +473,22 @@ export function createMcpExtension(
             };
           }
           const result = await read(id, resolved, context);
-          return id.endsWith('.list')
-            ? mcpReferenceResult(
-                result,
-                id.startsWith('mcp.resources.') ? 'resources' : 'prompts',
-                context.executionId,
-              )
-            : result;
+          if (!id.endsWith('.list')) return result;
+          const listed = mcpReferenceResult(
+            result,
+            id.startsWith('mcp.resources.') ? 'resources' : 'prompts',
+            context.executionId,
+          );
+          const query = context.mcpSearch?.query;
+          if (!query || listed.outcome !== 'succeeded') return listed;
+          // Filter only after issuing references against the original descriptor positions.
+          const details = object(listed.details);
+          const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+          const descriptors = (details.descriptors as Json[]).filter((row) => {
+            const text = JSON.stringify(object(row).descriptor).toLowerCase();
+            return words.every((word) => text.includes(word));
+          });
+          return { ...listed, content: JSON.stringify({ ...details, descriptors }) };
         },
       })),
     ],

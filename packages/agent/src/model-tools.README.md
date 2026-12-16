@@ -30,7 +30,7 @@ Windows PowerShell 语法拒绝说明兼容写法，内置文件读取遇到 EAC
 2. [UnifiedExecution.model](execution/index.ts) 为本次准确选中的工具建立公开目录，再把公开名称、参数 schema、说明和已重建的模型历史交给任意 `ModelAdapter.stream`。工具 owner 按公开参数描述用法，Service 只补充实际授权和交付范围。[真实发包回归](../../../apps/service/test/isolated/configuration.test.ts)检查三项文件工具的字段和说明。[系统指导](model-context.ts)让新的调用使用当前目录，按 `target` 和 `dispatch_id` 核对协作。
 3. 完整返回的模型调用按本次目录查回原定义，并将公开参数转回内部参数后交给原持久和执行链路。未提供的工具、非法公开参数与转换冲突返回工具失败，不能进入真实效果；不完整流式参数也不能派发。
 4. `ToolCall.model` 只记录原公开名称、实际发生改名的字段路径和必要错误码；内部 `ToolCall.name/arguments` 仍保存规范形态。下一轮由 `modelToolCall`／`modelToolMessages` 重建原公开调用，不咨询今天的定义，也不为每条历史复制整份 schema。
-5. [Model metadata](model-snapshot.ts) 的 `context.toolSurface` 保存当时完整公开工具声明。内部 assembly 仍绑定原 ID/version；[Inspector 只读入口](runtime.ts) 从原请求和封存表面恢复当时模型所见，不拿当前目录补齐旧输入。完整正文、scope、EOF/hash 及原读取资格仍由 [Model body owner](model-body/README.md)核实。
+5. [Model metadata](model-snapshot.ts) 的 `context.toolSurface` 保存当时完整公开工具声明。[MCP 投影](runtime/session-mcp.ts)将固定入口解码到当步真实工具，历史用 `mcpEnvelope` 恢复模型发送的原始参数。私有 `toolBindingIds` 按相同顺序保存内部 ID，防止相同描述和 Schema 的工具交换公开名称。恢复必须提供成对封存的工具表和绑定，不推测别名、不合成旧 MCP 入口。内部 assembly 仍绑定原 ID/version；[Inspector 只读入口](runtime.ts) 从原请求和封存表面恢复当时模型所见，不拿当前目录补齐旧输入。完整正文、scope、EOF/hash 及原读取资格仍由 [Model body owner](model-body/README.md)核实。
 
 参数校验失败时，Core 保持 `invalid_tool_arguments` 和零派发，在原失败回执的 `details.schemaError` 保存本次选中公开 Schema 的校验位置及说明，例如缺少 `version`。若闭合对象包含额外字段，回执可从该位置的公开声明列出有限的允许字段名，帮助模型定位嵌套参数错误。仅拒绝路径复用纯 Schema 编译缓存，不给成功调用增加一次校验、I/O、模型或等待；不回显实参值、任意对象 key、私有异常或完整 Ajv params。下一模型在 Core 已证实未派发时收到该具体反馈，已派发 leaf 自报的同名详情不加入呈现。原调用和封存输入保持，诊断失败沿原通用拒绝，不代填字段、扩大可调用范围或自动重投。验证见[参数投影](../test/isolated/execution/model-tools.test.ts)、[实际失败回路](../test/isolated/execution/tool-failure-presentation.test.ts)与[缺版本计划](../test/isolated/business/planning.test.ts)。
 
@@ -43,6 +43,8 @@ Windows PowerShell 语法拒绝说明兼容写法，内置文件读取遇到 EAC
 Shell 当前模型入口以整数 `session_id` 续读或停止，对应原受管 Job。历史短 `shell_id` 仍按保存的调用身份解释，模型回顾旧结果时沿原执行核实状态和输出。宿主从本次停止工具的身份派生取消 Command，保留受理与实际停止的区别。
 
 可信 `RunConfiguration.modelHiddenToolIds` 收窄该 Run 的模型目录。Native 公开结构化 Browser 工具，macOS Desktop 执行器可用时另提供导航和观察批次。原子依赖留在宿主，Runtime 继续冻结原定义、来源和派发权限。子任务继承与恢复使用原配置。普通工具实参不能变更此设置。
+
+默认 Service 的主对话沿用首次派发保存的公开工具列表和顺序。新增的顶层定义只进入新会话。已冻结的 MCP 入口允许跨轮更新来源，首轮不保存后续发现的上限。执行时按当前目录解码并核对首轮的公开定义、内部定义和所属扩展，失配时返回 `tool_not_available`。单独的摘要和审批请求保留各自的目录。手动和自动压缩的后续窗口、取消压缩及溢出恢复预算使用冻结后的公开工具。子任务容量变化和已发送停止回执的后续确认均追加，保留原有消息。
 
 当前 Task 冷恢复逐字核验原 Model 的完整工具目录、能力快照、指纹和 Source，不转换升级前的旧工具声明。说明、schema 或版本变化不能凭同名工具通过恢复；原输入和已完成历史继续按保存的 descriptor 读取，不改写为当前目录。[当前版本冷恢复回归](../test/isolated/recovery/child-message-resume.test.ts)核原审批和唯一效果，以及目录与快照漂移拒绝。
 
@@ -77,11 +79,12 @@ Shell 当前模型入口以整数 `session_id` 续读或停止，对应原受管
 | `task.list` | `list_agents` | `list_agents()` 返回直接子 Agent 的名称、稳定 `target` 和当前状态，每个子 Agent 一行 |
 | `planning.write/review/update` | `write_plan`、`request_plan_review`、`update_plan_progress` | 进度 Tool 由 owner 绑定本次 Run；模型使用已保存回执或运行时提供的准确计划和进度引用，宿主核对原版本、摘要与进度修订 |
 | `browser.structured.*` | `browser_navigate`、`browser_observe_pages`、`browser_snapshot`、`browser_click`、`browser_type`、`browser_fill_form`、`browser_tabs` 等 | 使用当前任务的页面、元素或图片目标；准确参数和原子派发见 [Browser owner](tools/browser/README.md#模型入口) |
-| `skills.load` | `load_skill` | `id → skill_id`，版本由宿主选定并核验。历史 `skills.resource` 按原 Run 的封存目录恢复。 |
-| MCP 来源／连接／刷新／搜索 | `list_mcp_sources`、`connect_mcp_server`、`refresh_mcp_catalogue`、`search_mcp_tools` | 来源目录用cursor；connect只填server_id；refresh用connection_ref；搜索只给一个准确可调用名与原schema |
-| MCP 资源／提示 | `list_mcp_resources`、`read_mcp_resource`、`list_mcp_prompts`、`get_mcp_prompt` | list用connection_ref；read/get用resource_ref/prompt_ref；arguments省略为{}且远端业务key保持 |
+| `skills.search` | `search_skills` | 可选 `query`、`limit`、`cursor`，只返回已选且可用的外部技能摘要。 |
+| `skills.load` | `load_skill` | `id → skill_id`，版本由宿主选定并核验。资料统一由 `read_file` 读取。 |
+| MCP 发现 | `search_mcp` | `type` 默认 tool，另支持 source、resource、prompt。对资源或提示词目录按 connection_ref 定位，先绑定原位置再过滤结果。 |
+| MCP 使用 | `call_mcp` | 资源和提示词将原 resource_ref 或 prompt_ref 放入 name。业务参数沿原 schema 校验。 |
 | Worktree | `git_worktree` | create/remove使用snake_case、顶层filesystem和宿主意图；observe只读原operation_ref，不重放未知效果 |
-| 动态 MCP Tool | `mcp_<server>_<remote>_<hash8>` | 来源和远端名称清理、转小写并限制片段长度，摘要绑定完整原身份；原远端 schema 与 RPC 名称/参数完全保留 |
+| 动态 MCP Tool | `call_mcp` | `name` 使用搜索结果中的 `mcp_<server>_<remote>_<hash8>`，`arguments` 传递远端业务参数。 来源和远端名称清理、转小写并限制片段长度，摘要绑定完整原身份；原远端 schema 与 RPC 名称/参数完全保留 |
 
 Shell 的可选 `description` 用于展示，结构化浏览器和技能工具根据实际操作生成界面标签。远端 MCP 与自定义工具保留各自业务参数。
 

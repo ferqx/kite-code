@@ -66,6 +66,7 @@ export function createConfiguredSkillSource(
       }
   ) & {
     profile: ProfileSelection;
+    profileSkillsAllowed?: () => Promise<boolean>;
     browserSkill?: 'script';
     installerResource?: import('@kite-ai/agent/skills').InstallerResource;
     skills?: readonly JsonObject[];
@@ -92,6 +93,15 @@ export function createConfiguredSkillSource(
     | ReturnType<typeof createSkillSource>
     | ReturnType<typeof createBuiltinSkillSources>[number]['source'];
   const builtinSources = new Set<KnowledgeSource>(builtins.map((entry) => entry.source));
+  const profileSources = new WeakSet<KnowledgeSource>();
+  async function checkProfile(source: KnowledgeSource) {
+    if (
+      profileSources.has(source) &&
+      options.profileSkillsAllowed &&
+      !(await options.profileSkillsAllowed())
+    )
+      throw new SkillError('skill_path_denied');
+  }
   type KnowledgeBinding = { source: KnowledgeSource; installed?: InstalledUserSkill };
   type DocumentBinding = KnowledgeBinding & { id: string };
   let sources = new Map<string, KnowledgeBinding>();
@@ -187,11 +197,16 @@ export function createConfiguredSkillSource(
             throw new AgentError(
               userScope ? 'configuration_unavailable' : 'workspace_configuration_unavailable',
             );
+        }
+        if (configured.length || installed.some((skill) => inside(profileRoot, skill.path))) {
           try {
             const entry = await lstat(profileRoot);
-            profileRootAvailable = entry.isDirectory() && !entry.isSymbolicLink();
-          } catch (error) {
-            if ((error as { code?: string }).code !== 'ENOENT') throw error;
+            profileRootAvailable =
+              entry.isDirectory() &&
+              !entry.isSymbolicLink() &&
+              (!options.profileSkillsAllowed || (await options.profileSkillsAllowed()));
+          } catch {
+            // Unavailable external metadata must not hide project Skills.
           }
         }
         const trustedRoots = [root, ...(profileRootAvailable ? [profileRoot] : [])];
@@ -295,7 +310,10 @@ export function createConfiguredSkillSource(
                   return;
                 try {
                   if (!path) throw new AgentError('invalid_skill_configuration');
-                  if (!roots.some((trusted) => inside(trusted, path)))
+                  if (
+                    (!profileRootAvailable && inside(profileRoot, path)) ||
+                    !roots.some((trusted) => inside(trusted, path))
+                  )
                     throw new AgentError('skill_path_denied');
                   if (
                     skill.options !== undefined &&
@@ -318,7 +336,10 @@ export function createConfiguredSkillSource(
                     target = await realpath(
                       path.endsWith('SKILL.md') ? path : join(path, 'SKILL.md'),
                     );
-                  if (!roots.some((trusted) => inside(trusted, target)))
+                  if (
+                    (!profileRootAvailable && inside(profileRoot, target)) ||
+                    !roots.some((trusted) => inside(trusted, target))
+                  )
                     throw new AgentError('skill_path_denied');
                   const pluginSnapshot = installed?.pluginResourceSnapshot;
                   const source = createSkillSource({
@@ -340,6 +361,7 @@ export function createConfiguredSkillSource(
                         }
                       : {}),
                   });
+                  if (inside(profileRoot, target)) profileSources.add(source);
                   const listed = await source.list();
                   if (listed.errors.length) throw new SkillError(listed.errors[0]!.code);
                   const summary = listed.entries[0];
@@ -414,6 +436,7 @@ export function createConfiguredSkillSource(
       const document = documents.get(input.id);
       if (!document) throw new SkillError('skill_not_discovered');
       return admitted(async () => {
+        await checkProfile(document.source);
         if (document.installed) await installedUserSkillDocument(document.installed);
         return document.source.readDocument({
           id: document.id,
@@ -427,6 +450,7 @@ export function createConfiguredSkillSource(
       if (!binding) throw new SkillError('skill_not_discovered');
       const { source, installed } = binding;
       return admitted(async () => {
+        await checkProfile(source);
         if (installed) await installedUserSkillDocument(installed);
         return source.load(
           builtinSources.has(source)
@@ -445,6 +469,7 @@ export function createConfiguredSkillSource(
       if (!binding) throw new SkillError('skill_not_discovered');
       const { source, installed } = binding;
       return admitted(async () => {
+        await checkProfile(source);
         if (installed) {
           await installedUserSkillDocument(installed);
           if (!(installed.pluginResourceSnapshot && input.path.split(/[\\/]/).includes('..'))) {

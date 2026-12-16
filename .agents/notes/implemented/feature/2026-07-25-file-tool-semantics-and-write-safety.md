@@ -1,4 +1,4 @@
-# Agent Note: 文件工具规则对齐 Claude Code 成熟模型
+# Agent Note: 文件工具的读写约束与回滚机制
 
 Status: implemented
 
@@ -12,14 +12,14 @@ Status: implemented
 
 草案曾设计"write_file 默认仅创建 + overwrite/append 显式逃生门 + 新鲜度校验"方案，与成熟产品对比后放弃：机制过重（写入侧拒绝 + 新鲜度 + 逃生门三件套），而防护职责与"edit 侧强制 + 可逆性"重叠。
 
-参考基线 Claude Code 的规则组合：Write 创建或覆写、无 mode/append、写入侧不做新鲜度校验；Edit **强制本会话先读、强制读后未过期**（两条工具层硬失败）；追加由 Edit 尾部匹配或 shell 表达；acceptEdits 的低摩擦由**自动 checkpoint + rewind** 兜底。本仓库权限分层（default/accept-edits/plan/full）已与其对齐，缺的是 edit 侧强制与可逆性两块。
+评估的文件操作规则包括以下组合。Write 创建或覆写、无 mode/append、写入侧不做新鲜度校验；Edit **强制本会话先读、强制读后未过期**（两条工具层硬失败）；追加由 Edit 尾部匹配或 shell 表达；acceptEdits 的低摩擦由**自动 checkpoint + rewind** 兜底。本仓库权限分层（default/accept-edits/plan/full）已与其对齐，缺的是 edit 侧强制与可逆性两块。
 
 ## Decision
 ### 1. edit_file 硬强制：先读后改 + 过期拒绝（核心引进）
 
 `edit_file` 在工具层增加两条 fail-fast 校验：
 
-- **未读拒绝**：目标文件在本会话未经 `read_file` 读取 → 拒绝执行，错误信息引导先读（对齐 Claude Code "File has not been read yet"）；
+- **未读拒绝**：目标文件在本会话未经 `read_file` 读取 → 拒绝执行，错误信息引导先读；
 - **过期拒绝**：读取后文件被外部修改（mtime/内容哈希变化）→ 拒绝执行，要求重新读取（对齐 "File has been modified since you last read it"）。
 
 实现依赖会话级读取状态跟踪（path → 读取时 mtime/哈希），由 tool-runner 在 `read_file` 成功时记录。`old_string` 匹配失败仍是既有的自然校验，两条新校验在其之前生效。
@@ -28,17 +28,17 @@ Status: implemented
 
 ### 2. write_file 保持创建/覆写统一语义，移除 append 模式
 
-- `write_file` 维持创建或整文件覆写，**不引入存在性拒绝**——写入侧破坏性由权限层 + §4 可逆性兜底（Claude Code 同款取舍）。
+- `write_file` 维持创建或整文件覆写，**不引入存在性拒绝**——写入侧破坏性由权限层 + §4 可逆性兜底。
 - **移除 `mode: 'append'`**：追加场景由 `edit_file` 匹配文件尾部（`old_string` = 末尾内容，`new_string` = 末尾内容 + 新增）或 shell 重定向表达。消除 append 误用类别，而非规范它。
 - schema `mode` 参数删除；契约文本重写为：write_file 用于创建新文件或整文件重写（重写前应先 read_file——对已有文件的重写同样受权限层把关）；小修改一律 edit_file。
 
 ### 3. 权限层维持现状（已对齐）
 
-default 需审批 / accept-edits 工作区写入自动放行 / plan 阶段拒绝写入 / 工作区外路径任何模式审批——与 Claude Code 权限模型同构，不作改动。
+default 需审批 / accept-edits 工作区写入自动放行 / plan 阶段拒绝写入 / 工作区外路径任何模式审批，沿用现有权限规则。
 
 ### 4. 可逆性一等化（accept-edits 的安全底牌）
 
-`write_file` / `edit_file` / `apply_patch` 执行前，将目标文件原像（pre-image）持久化到 checkpoint（复用现有 checkpoint DB 与其清理生命周期）；提供"回滚到上一检查点"的一等操作（对齐 Claude Code 自动 checkpoint + rewind）。
+`write_file` / `edit_file` / `apply_patch` 执行前，将目标文件原像（pre-image）持久化到 checkpoint（复用现有 checkpoint DB 与其清理生命周期）；提供"回滚到上一检查点"的一等操作。
 
 **本条是 §2 不加写入侧拒绝的前提**：没有可逆性，"Write 自由覆写 + 自动放行"的组合不成立。实施次序上 §4 应先于或与 §2 同期落地。
 
@@ -55,13 +55,13 @@ MultiEdit 风格的一次调用多段替换，解决"同一 turn 对同一文件
 
 ## Alternatives considered
 - **默认仅创建 + overwrite/append 显式逃生门（本记录 前一版草案）**：放弃。三套机制（存在性拒绝、新鲜度校验、逃生门）职责与"edit 侧强制 + 可逆性"重叠，复杂度高；成熟产品已验证更简组合足够。
-- **保留 append 模式并收窄（未读警告 + 末尾上下文）**：放弃。Claude Code 以"不存在此功能"消除误用类别；若移除后数据显示 edit 尾部匹配成本过高，可按 Agent Note 流程恢复。
+- **保留 append 模式并收窄（未读警告 + 末尾上下文）**：放弃。移除该模式可避免误用。若移除后数据显示 edit 尾部匹配成本过高，可按 Agent Note 流程恢复。
 - **overwrite 侧新鲜度校验（盲覆写标记）**：放弃为独立机制。其防护目标由 §4 可逆性（事后可回滚）与 §1 edit 侧强制（常规修改路径受控）共同覆盖；write_file 整文件重写的残余风险由权限层承担。
 - **全量乐观并发（每次写入携带 expected hash）**：拒绝作为默认，摩擦与遵从成本过高。
 - **纯契约软约束（当前状态）**：拒绝，即本记录 要解决的问题。
 
 ## Consequences
-- `edit_file` 新增会话级读取状态跟踪与两条前置校验；模型初期 edit 失败率上升（未读即改被拒），错误信息引导自纠，形成强制惯例闭环——这是 Claude Code 的设计意图而非缺陷。
+- `edit_file` 新增会话级读取状态跟踪与两条前置校验；模型初期 edit 失败率上升（未读即改被拒），错误信息引导自纠，形成强制惯例闭环。
 - `write_file` schema 删除 `mode` 参数，tool-runner 移除 append 分支与 `Appended …` 摘要格式；展示层 `writeFileActionName` 的 Append 分支退役。
 - checkpoint 存储新增文件原像（增量磁盘占用，生命周期随现有 checkpoint 清理）；回滚操作成为新的一等交互。
 - 展示层动词推导已实现并有组件级与 e2e 测试覆盖（append 相关用例随 §2 调整）；edit 硬强制、append 移除、checkpoint/rewind 为后续实施项，各实现单独评审，建议次序：§4 → §1 → §2（先有兜底，再加强制，最后收口 schema）。

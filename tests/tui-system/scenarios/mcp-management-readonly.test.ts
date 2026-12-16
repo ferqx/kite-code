@@ -4,7 +4,12 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startTestHttpServer } from '../../helpers/test-http-server';
 import { cleanupTuiSystemFixtures } from '../harness/fixture-lifecycle';
-import { createMockModelServer, type MockModelServer } from '../harness/fixtures';
+import {
+  createMockModelServer,
+  type MockChatRequest,
+  type MockModelServer,
+  type MockResponse,
+} from '../harness/fixtures';
 import { submitCommand, submitUserMessage } from '../harness/input-helpers';
 import { type PtyProcess, spawnReadyTui } from '../harness/pty-process';
 import { screenContains, waitForCondition, waitForText } from '../harness/terminal-screen';
@@ -13,6 +18,102 @@ import {
   observePersistedTurnEvents,
   type TestWorkspace,
 } from '../harness/test-workspace';
+
+function resultFor(request: MockChatRequest, id: string) {
+  const body = request.messages.find(
+    (row) => row.role === 'tool' && row.tool_call_id === id,
+  )?.content;
+  if (typeof body !== 'string') throw Error('missing_mcp_result_' + id);
+  return JSON.parse(body);
+}
+
+function invokeRemote(
+  searchId: string,
+  server: string,
+  id: string,
+  args: Record<string, string>,
+): MockResponse {
+  return {
+    response(request) {
+      const items = resultFor(request, searchId).items;
+      if (
+        items?.length !== 1 ||
+        items[0].server_name !== server ||
+        !items[0].input_schema ||
+        !items[0].name
+      )
+        throw Error('invalid_search_result');
+      return {
+        ...(['closed-mcp-call', 'call-mcp-tool'].includes(id)
+          ? {
+              expectedRequest: {
+                toolResults: [{ toolCallId: searchId, contentIncludes: [items[0].name] }],
+              },
+            }
+          : {}),
+        message: {
+          tool_calls: [{ id, name: 'call_mcp', args: { name: items[0].name, arguments: args } }],
+        },
+      };
+    },
+  };
+}
+
+function readResource(missing = false): MockResponse {
+  return {
+    response(request) {
+      const rows = resultFor(request, 'list-mcp-resources').descriptors;
+      const ref = rows.find(
+        (item: { descriptor: { uri: string } }) =>
+          item.descriptor.uri === 'docs://langgraph/overview',
+      )?.resource_ref;
+      if (!ref) throw Error('missing_resource_ref');
+      const bytes = Buffer.from(ref.slice(3), 'base64url');
+      if (missing) bytes.writeUInt32BE(rows.length, bytes.length - 4);
+      return {
+        ...(!missing
+          ? {
+              expectedRequest: {
+                toolResults: [
+                  {
+                    toolCallId: 'list-mcp-resources',
+                    contentIncludes: ['docs://langgraph/overview'],
+                  },
+                ],
+              },
+            }
+          : {}),
+        message: {
+          tool_calls: [
+            {
+              id: missing ? 'read-missing-mcp-resource' : 'read-mcp-resource',
+              name: 'call_mcp',
+              args: { type: 'resource', name: missing ? 'mr_' + bytes.toString('base64url') : ref },
+            },
+          ],
+        },
+      };
+    },
+  };
+}
+
+async function approveRemote(tui: PtyProcess, expectedId?: string) {
+  let id: string | undefined;
+  await waitForCondition(
+    () => {
+      const screen = tui.viewport();
+      id = screen.match(/mcp\.mcp-[a-f0-9]{64}\.[a-f0-9]{32}/)?.[0];
+      return screen.includes('仅此次') && !!id;
+    },
+    'ordinary remote tool approval',
+    6000,
+  ).catch((error) => {
+    throw new Error(tui.viewport(), { cause: error });
+  });
+  if (expectedId) expect(id).toBe(expectedId);
+  tui.write('\r');
+  return id!;
+}
 
 describe('TUI PTY System — MCP Select management', () => {
   let tui: PtyProcess | undefined;
@@ -94,7 +195,6 @@ describe('TUI PTY System — MCP Select management', () => {
   test('sends inspected remote MCP arguments without a separate permit protocol', async () => {
     let toolCalls = 0;
     const remoteToolName = 'remote echo';
-    const exposedToolName = `mcp__closed__${remoteToolName}`;
     mcpServer = startTestHttpServer({
       fetch: async (request) => {
         if (request.method === 'GET' || request.method === 'DELETE') {
@@ -158,26 +258,15 @@ describe('TUI PTY System — MCP Select management', () => {
           tool_calls: [
             {
               id: 'inspect-closed-mcp',
-              name: 'tool_search',
+              name: 'search_mcp',
               args: { query: remoteToolName },
             },
           ],
         },
       },
-      {
-        expectedRequest: {
-          toolResults: [{ toolCallId: 'inspect-closed-mcp', contentIncludes: [remoteToolName] }],
-        },
-        message: {
-          tool_calls: [
-            {
-              id: 'closed-mcp-call',
-              name: exposedToolName,
-              args: { message: 'must not leave the process' },
-            },
-          ],
-        },
-      },
+      invokeRemote('inspect-closed-mcp', 'closed', 'closed-mcp-call', {
+        message: 'must not leave the process',
+      }),
       {
         expectedRequest: {
           toolResults: [
@@ -217,13 +306,18 @@ describe('TUI PTY System — MCP Select management', () => {
       delayMs: 20,
       timeout: 15_000,
     });
+    await waitForText(() => tui!.viewport(), '仅此次', 10000);
+    expect(tui.viewport()).toContain('mcp.tools.search');
+    tui.write('\r');
+    await approveRemote(tui);
+
     await waitForText(() => tui!.outputSinceLastAction(), 'REMOTE_MCP_CALL_HANDLED', 20_000);
 
     expect(toolCalls).toBe(1);
     // Discovery may show the real name from the frozen catalogue. The obsolete
     // wire alias and remote call arguments are not client presentation.
-    expect(tui.scrollback()).toContain('MCP tool');
-    expect(tui.scrollback()).not.toContain(exposedToolName);
+    expect(tui.scrollback()).toContain('closed · remote echo');
+    expect(tui.scrollback()).not.toContain('mcp__closed__' + remoteToolName);
     expect(tui.scrollback()).not.toContain('must not leave the process');
     expect(tui.scrollback()).not.toContain('Remote MCP content egress denied');
   }, 40_000);
@@ -236,7 +330,6 @@ describe('TUI PTY System — MCP Select management', () => {
       let transportFailure = false;
       let failedTransportCalls = 0;
       const remoteToolName = 'search documentation / latest';
-      const exposedToolName = `mcp__docs__${remoteToolName}`;
       mcpServer = startTestHttpServer({
         idleTimeout: 120,
         fetch: async (request) => {
@@ -356,26 +449,13 @@ describe('TUI PTY System — MCP Select management', () => {
             tool_calls: [
               {
                 id: 'search-capabilities',
-                name: 'tool_search',
+                name: 'search_mcp',
                 args: { query: 'search documentation' },
               },
             ],
           },
         },
-        {
-          expectedRequest: {
-            toolResults: [{ toolCallId: 'search-capabilities', contentIncludes: [remoteToolName] }],
-          },
-          message: {
-            tool_calls: [
-              {
-                id: 'call-mcp-tool',
-                name: exposedToolName,
-                args: { query: 'runtime binding' },
-              },
-            ],
-          },
-        },
+        invokeRemote('search-capabilities', 'docs', 'call-mcp-tool', { query: 'runtime binding' }),
         {
           expectedRequest: {
             toolResults: [
@@ -384,17 +464,9 @@ describe('TUI PTY System — MCP Select management', () => {
           },
           message: { content: longMcpSummary },
         },
-        {
-          message: {
-            tool_calls: [
-              {
-                id: 'call-failing-mcp-tool',
-                name: exposedToolName,
-                args: { query: 'failure isolation' },
-              },
-            ],
-          },
-        },
+        invokeRemote('search-capabilities', 'docs', 'call-failing-mcp-tool', {
+          query: 'failure isolation',
+        }),
         {
           expectedRequest: {
             toolResults: [
@@ -406,32 +478,44 @@ describe('TUI PTY System — MCP Select management', () => {
           },
         },
         {
-          message: {
-            tool_calls: [
-              {
-                id: 'list-mcp-resources',
-                name: 'list_mcp_resources',
-                args: { server: 'docs' },
+          response(request) {
+            const serverId = resultFor(request, 'search-capabilities').items[0].server_id;
+            return {
+              message: {
+                tool_calls: [
+                  {
+                    id: 'get-docs-connection',
+                    name: 'search_mcp',
+                    args: { type: 'resource', server_id: serverId },
+                  },
+                ],
               },
-            ],
+            };
           },
         },
         {
-          expectedRequest: {
-            toolResults: [
-              { toolCallId: 'list-mcp-resources', contentIncludes: ['docs://langgraph/overview'] },
-            ],
-          },
-          message: {
-            tool_calls: [
-              {
-                id: 'read-mcp-resource',
-                name: 'read_mcp_resource',
-                args: { server: 'docs', uri: 'docs://langgraph/overview' },
+          response(request) {
+            const connectionRef = resultFor(request, 'get-docs-connection').connection_ref;
+            if (!connectionRef) throw Error('missing_connection_ref');
+            return {
+              expectedRequest: {
+                toolResults: [
+                  { toolCallId: 'get-docs-connection', contentIncludes: [connectionRef] },
+                ],
               },
-            ],
+              message: {
+                tool_calls: [
+                  {
+                    id: 'list-mcp-resources',
+                    name: 'search_mcp',
+                    args: { type: 'resource', connection_ref: connectionRef },
+                  },
+                ],
+              },
+            };
           },
         },
+        readResource(),
         {
           expectedRequest: {
             toolResults: [
@@ -445,23 +529,13 @@ describe('TUI PTY System — MCP Select management', () => {
             content: 'RESOURCE_TAIL: MCP resource discovery and reading completed.',
           },
         },
-        {
-          message: {
-            tool_calls: [
-              {
-                id: 'read-missing-mcp-resource',
-                name: 'read_mcp_resource',
-                args: { server: 'docs', uri: 'docs://missing' },
-              },
-            ],
-          },
-        },
+        readResource(true),
         {
           expectedRequest: {
             toolResults: [
               {
                 toolCallId: 'read-missing-mcp-resource',
-                contentIncludes: ['mcp_descriptor_stale'],
+                contentIncludes: ['This request was not executed.'],
               },
             ],
           },
@@ -469,17 +543,16 @@ describe('TUI PTY System — MCP Select management', () => {
             content: 'RESOURCE_FAILURE_RECOVERED: the conversation continued after the read error.',
           },
         },
+        invokeRemote('search-capabilities', 'docs', 'call-http500-mcp-tool', {
+          query: 'actual HTTP500 unknown effect',
+        }),
         {
-          toolContinuation: 'aborted',
-          message: {
-            tool_calls: [
-              {
-                id: 'call-http500-mcp-tool',
-                name: exposedToolName,
-                args: { query: 'actual HTTP500 unknown effect' },
-              },
+          expectedRequest: {
+            toolResults: [
+              { toolCallId: 'call-http500-mcp-tool', contentIncludes: ['Outcome unknown'] },
             ],
           },
+          message: { content: 'The remote outcome is unverified. I did not repeat the call.' },
         },
       ]);
       workspace = createTestWorkspace({
@@ -513,6 +586,11 @@ describe('TUI PTY System — MCP Select management', () => {
         delayMs: 20,
         timeout: 15_000,
       });
+      await waitForText(() => tui!.viewport(), '仅此次', 10000);
+      expect(tui.viewport()).toContain('mcp.tools.search');
+      tui.write('\r');
+      const remoteId = await approveRemote(tui);
+
       await waitForText(
         () => tui!.outputSinceLastAction(),
         'TAIL_MARKER: the final MCP summary paragraph is visible before the prompt.',
@@ -539,27 +617,23 @@ describe('TUI PTY System — MCP Select management', () => {
       expect(requests).toHaveLength(3);
       expect(requests[0]?.body.tools).toContainEqual(
         expect.objectContaining({
-          function: expect.objectContaining({ name: 'search_mcp_tools' }),
+          function: expect.objectContaining({ name: 'search_mcp' }),
         }),
       );
-      // Small catalogs (≤ 20 tools) bind directly alongside tool_search, so the
-      // MCP tool name may appear in the first request's tool list in 'all' mode.
-      const discovered = requests[1]?.messages
-        .filter((message) => message.role === 'tool')
-        .flatMap((message) => {
-          try {
-            const result = JSON.parse(String(message.content));
-            return result.source === 'frozen_selected_mcp_catalogue' && Array.isArray(result.items)
-              ? result.items
-              : [];
-          } catch {
-            return [];
-          }
-        })
-        .filter((item) => item.serverName === 'docs' && item.remoteName === remoteToolName);
+      for (const request of requests) expect(request.body.tools).toEqual(requests[0]?.body.tools);
+      const catalogue = resultFor(requests[1]!, 'search-capabilities');
+      expect(catalogue.source).toBe('frozen_selected_mcp_catalogue');
+      const discovered = catalogue.items;
       expect(discovered).toHaveLength(1);
-      expect(discovered[0].definitionId).toMatch(/^mcp\.mcp-[a-f0-9]{64}\.[a-f0-9]{32}$/);
-      expect(JSON.stringify(requests[1]?.body)).toContain(discovered[0].definitionId);
+      expect(discovered[0]).toMatchObject({
+        server_name: 'docs',
+        input_schema: { required: ['query'] },
+      });
+      expect(discovered[0].name).toMatch(
+        /^mcp_[a-z0-9_]+_search_documentation_latest_[a-f0-9]{8}$/,
+      );
+      expect(JSON.stringify(requests[1]?.body.tools)).not.toContain(discovered[0].name);
+      expect(JSON.stringify(requests[2]?.messages)).toContain(discovered[0].name);
       expect(JSON.stringify(requests[2]?.messages)).toContain('documentation result from MCP');
       const clientConversation = tui.screenFramesSince(conversationFrames).join('\n');
       // Dynamic MCP execution must retain a concrete label; it must not regress
@@ -578,6 +652,7 @@ describe('TUI PTY System — MCP Select management', () => {
         delayMs: 20,
         timeout: 15_000,
       });
+      await approveRemote(tui, remoteId);
       await waitForText(
         () => tui!.outputSinceLastAction(),
         'The MCP call failed, but the TUI conversation continued normally.',
@@ -594,20 +669,36 @@ describe('TUI PTY System — MCP Select management', () => {
         delayMs: 20,
         timeout: 15_000,
       });
-      await waitForText(
-        () => tui!.outputSinceLastAction(),
-        'RESOURCE_TAIL: MCP resource discovery and reading completed.',
-        20_000,
-      );
+      const approved = new Set<string>();
+      await waitForCondition(
+        () => {
+          const screen = tui!.viewport();
+          if (screen.includes('RESOURCE_TAIL:')) return true;
+          const pending = screen.match(
+            /(mcp\.(?:connect|source\.connection|resources\.(?:list|read)))\s+[a-f0-9-]{36}/,
+          );
+          if (pending && screen.includes('仅此次') && !approved.has(pending[0])) {
+            approved.add(pending[0]);
+            tui!.write('\r');
+          }
+          return false;
+        },
+        'resource read with ordinary MCP approvals',
+        14000,
+      ).catch((error) => {
+        throw new Error(tui!.viewport(), { cause: error });
+      });
       const resourceConversation = tui.screenFramesSince(resourceFrames).join('\n');
       expect(resourceConversation).toContain('Listed MCP resources');
+      expect(resourceConversation).not.toContain('connection_ref');
+      expect(resourceConversation).not.toContain('resourceRef');
       expect(resourceConversation).toContain('docs://langgraph/overview');
       expect(resourceConversation).not.toContain(
         'LangGraph resource content from MCP resources/read.',
       );
       const resourceRequests = server.getWorkRequests();
-      expect(resourceRequests).toHaveLength(8);
-      expect(JSON.stringify(resourceRequests[7]?.messages)).toContain(
+      expect(resourceRequests).toHaveLength(9);
+      expect(JSON.stringify(resourceRequests[8]?.messages)).toContain(
         'LangGraph resource content from MCP resources/read.',
       );
       expect(resourceReads).toBe(1);
@@ -622,17 +713,31 @@ describe('TUI PTY System — MCP Select management', () => {
         20_000,
       );
       const failureRequests = server.getWorkRequests();
-      expect(failureRequests).toHaveLength(10);
-      expect(JSON.stringify(failureRequests[9]?.messages)).toContain('mcp_descriptor_stale');
+      expect(failureRequests).toHaveLength(11);
+      {
+        using records = new Database(workspace.databasePath, { readonly: true });
+        expect(
+          records
+            .query(
+              "SELECT state, dispatched FROM execution WHERE call_id='read-missing-mcp-resource' AND kind='tool'",
+            )
+            .all(),
+        ).toEqual([{ state: 'failed', dispatched: 0 }]);
+      }
+      expect(JSON.stringify(failureRequests[10]?.messages)).toContain(
+        'This request was not executed.',
+      );
       expect(resourceReads).toBe(1);
 
       // Restore the original transport failure separately from the known isError
       // result above: a dispatched HTTP500 cannot prove that the remote effect
       // did not happen, so it must not be fed to another Model as a safe retry.
+      const failureFrames = tui.markScreen();
       transportFailure = true;
       const beforeFailure = toolCalls;
       const prompt = 'retain the original MCP HTTP500 uncertainty without retry';
       await submitUserMessage(tui, server, prompt, { delayMs: 20, timeout: 15_000 });
+      await approveRemote(tui, remoteId);
       await waitForCondition(
         () => {
           const observation = observePersistedTurnEvents(workspace!, prompt);
@@ -645,7 +750,7 @@ describe('TUI PTY System — MCP Select management', () => {
             .get(observation.value.turnId, observation.value.threadId);
           return run?.is_active === 0;
         },
-        'the original HTTP500 Run reaches its durable terminal without a continuation',
+        'the original HTTP500 Run reports uncertainty without a second remote call',
         15_000,
       );
       const observation = observePersistedTurnEvents(workspace, prompt);
@@ -654,12 +759,14 @@ describe('TUI PTY System — MCP Select management', () => {
         throw Error('http500_original_run_missing');
       using db = new Database(workspace.databasePath, { readonly: true });
       const actual = db
-        .query<{ state: string; result_json: string; dispatched: number }, [string, string]>(`
+        .query<{ state: string; result_json: string; dispatched: number }, [string, string]>(
+          `
       SELECT e.state,e.result_json,e.dispatched FROM execution e JOIN run r ON r.id=e.run_id
       WHERE e.run_id=? AND e.session_id=? AND e.call_id='call-http500-mcp-tool' AND e.kind='tool'
         AND e.origin_store_id=r.origin_store_id AND e.root_work_command_id=r.root_work_command_id
         AND e.root_work_seq=r.root_work_seq
-    `)
+    `,
+        )
         .all(observation.value.turnId, observation.value.threadId);
       expect(actual).toHaveLength(1);
       expect(actual[0]!.state).toBe('outcome_unknown');
@@ -667,16 +774,16 @@ describe('TUI PTY System — MCP Select management', () => {
       expect(JSON.parse(actual[0]!.result_json)).toMatchObject({ outcome: 'outcome_unknown' });
       expect(failedTransportCalls).toBe(1);
       expect(toolCalls).toBe(beforeFailure + 1);
-      expect(server.getWorkRequestCount()).toBe(11);
+      expect(server.getWorkRequestCount()).toBe(13);
       await waitForText(
         () => tui!.viewport(),
-        'Outcome unknown; original work remains unverified.',
+        'The remote outcome is unverified. I did not repeat the call.',
         5_000,
       );
-      expect(
-        screenContains(tui.viewport(), 'Outcome unknown; original work remains unverified.'),
-      ).toBe(true);
-      expect(server.getWorkRequestCount()).toBe(11);
+      expect(tui.screenFramesSince(failureFrames).join('\n')).toContain(
+        'Outcome unknown; original work remains unverified.',
+      );
+      expect(server.getWorkRequestCount()).toBe(13);
       expect(failedTransportCalls).toBe(1);
     },
     process.platform === 'win32' ? 150_000 : 40_000,

@@ -2,7 +2,7 @@
 
 Native 用户设置通过 [management-transport](management-transport.ts)使用明确的 `owner:user` binding：原 Store、subject、HostMutation command／requestDigest、server、scopeId 与配置摘要，不伪造 Session／Execution。原 `createMcpStdioTransportPort` 继续只接受 Session Job binding；`createUserMcpStdioTransportPort` 是独立显式入口，共用真实 guardian 与停止证明。用户端口只允许 initialize、工具目录与必要协议控制，拒绝工具调用、资源、prompt 和 Task 执行。Linux／Darwin 的原所属进程证据保明确 owner；冷记录不重标 Session。实际用户管理归[Service owner](../../../../apps/service/README.md#http-oauth-与原认证结果)，新的分支不代证其他平台资格。
 
-模型入口使用 `search_mcp_tools`、`connect_mcp_server`、`refresh_mcp_catalogue`、`list_mcp_resources`、`read_mcp_resource`、`list_mcp_prompts` 与 `get_mcp_prompt`；Service 的只读来源目录使用 `list_mcp_sources`。内置声明字段投影为 snake_case，远端 prompt arguments 等开放参数保持原 key。动态远端工具的模型名称为 `mcp_<server>_<remote>_<hash8>`，server／remote 片段清理并限制长度、hash 绑定原 server ID 与远端工具名，完整公开名不超过 64 字符；内部 ID/version、原远端 schema 和 RPC arguments 不改写。搜索结果的 `modelName` 与该可调用模型名一致，原 definition 和 descriptor 事实仍保留；发现名称不授予执行权限。
+默认 Service 通过[会话前缀](../runtime/session-prefix.ts)固定搜索和调用入口。动态工具始终保留在当前执行目录中，名称、说明和 Schema 只按需进入搜索结果。默认 Service 的新会话即使没有来源也只公开 `search_mcp` 和 `call_mcp`。来源、工具、资源、提示词按类型选择。普通工具搜索不调用资源和提示词目录。连接和目录刷新由宿主管理。内置声明字段投影为 snake_case，远端 prompt arguments 等开放参数保持原 key。动态远端工具的模型名称为 `mcp_<server>_<remote>_<hash8>`，server／remote 片段清理并限制长度、hash 绑定原 server ID 与远端工具名，完整公开名不超过 64 字符；内部 ID/version、原远端 schema 和 RPC arguments 不改写。搜索结果的 `modelName` 作为 `call_mcp` 的 `name` 参数，原 definition 和 descriptor 事实仍保留；发现名称不授予执行权限。
 
 connect 只接受 `server_id`，宿主稳定意图绑定原连接。后续模型调用只复制 `connection_ref/resource_ref/prompt_ref`；引用为单个不透明短字符串，只定位原执行与原 descriptor 序号，不重复编码 server、连接 key、配置摘要和代次。当前 UUID 执行的连接引用26字符、资源／prompt引用31字符。Service 准入用原成功回执读取 server，再核当前选择；真正派发前仍由 leaf 核原 Store／Session／Run、实际 owner、结果修订、完整 binding 和准确 descriptor。其他 Tool 的同名业务字段不进入这条引用读取路径。动态 Tool 的 owner 以原已完成 Model 的冻结 `toolBindings` 为准，不因初始 Run 目录尚无该动态定义而误拒绝，也不借今日目录证明历史归属。原回执的派生 `modelBinding` 不授予权限；可信 Actions 继续使用其显式领域合同。
 
@@ -63,7 +63,7 @@ Marketplace 卸载按 Store 和插件 ID 隔离新连接、在途开启和后续
 [完整包制品回归](../../../../tests/isolated/unified-agent/built-package.test.ts)按 Agent manifest 全部入口在同一次 build 构建，生成 Worker/guardian 资产后，从源码树外逐一导入并实际执行 SQLite、Shell、Skills 与 MCP。AI 也独立构建，不链接 workspace source alias；外部 npm 依赖复用已安装模块。该证据验证当前制品布局与执行定位，不代替独立安装、签名或跨平台发行资格。
 
 
-模型连接只填 `server_id`，返回 `connection_ref`；refresh、资源／提示词 list 复制该引用，read/get 分别复制 `resource_ref/prompt_ref`，get 的 arguments 默认空对象。来源目录用 cursor，搜索呈现唯一 callable 名与原输入 Schema；远端 Tool 的业务参数不改。引用核原成功回执、实际 owner、Store/Session、修订、原连接和准确 descriptor；动态加入的工具从其原 Model 持久 toolBindings 核归属，不要求它出现在 Run 最初目录，也不借当前目录恢复旧身份。
+默认 Service 的搜索携带 `query` 和可选 `server_id`。首次搜索触发连接时沿 `mcp.connect` 校验并启动 Job，从同一次发布取得匹配项和 `connection_ref`。已有连接使用原只读搜索路径。资源和提示词的目录请求复制该引用。读取时将 `resource_ref` 或 `prompt_ref` 作为 `name`，提示词参数默认为空对象。来源目录用 cursor，搜索呈现唯一 callable 名与原输入 Schema；远端 Tool 的业务参数不改。引用核原成功回执、实际 owner、Store/Session、修订、原连接和准确 descriptor；动态加入的工具从其原 Model 持久 toolBindings 核归属，不要求它出现在 Run 最初目录，也不借当前目录恢复旧身份。
 
 宿主把模型连接意图保存到原 namespace；新的模型调用只观察仍存活的准确原连接，冷启动或未确认原结果不生成新 key 重连。原连接回执能核实时，配置摘要漂移返回 `mcp_source_stale`，保留旧连接及原引用。用户明确重连产生的实际替代连接可被后续 connect 观察，不能将旧引用改绑到它。模型收到 `mcp_historical_connection_unavailable` 时，工具失败呈现会引导用户在客户端 MCP 设置连接或重连，原结果码、连接意图和后续调用准入保持。内部管理 Action 保当前显式 key 合同。来源准入从不透明引用提取的 hint 只用于收窄选择；原引用仍封存在输入，派发前核原回执与完整配置／代次，hint 不授予权限。
 
@@ -134,7 +134,7 @@ root 原字节 SHA 即 indexDigest，节点不含自身 digest。Entry 的 label
 
 ## 持久连接 Job 与下一 Step 目录
 
-`createMcpLifecycle({servers, transportPort?, readyTimeoutMs?})` 返回 `extension`、`readStepCapabilities(input)` 和 `close()`。bootstrap Extension ID 为 `builtin.mcp`，提供模型 Tool `mcp.connect`（公开输入 `{server_id}`）及内部管理 Action（输入 `{serverId,key}`）、只读 Query `mcp.catalogue` 和每个 server 的连接 Job。factory、Query 与 Step 缓存读取均不连接；只有已持久派发的 Job `start` 能调用显式注入的 `transportPort.open` 并发现目录。缺少可信 port 时连接请求局部返回 `mcp_transport_unavailable`，不启动 Job，也不降级到直接 stdio/fetch。
+`createMcpLifecycle({servers, transportPort?, readyTimeoutMs?})` 返回 `extension`、`readStepCapabilities(input)` 和 `close()`。bootstrap Extension ID 为 `builtin.mcp`，提供连接 Tool `mcp.connect`（默认 Service 新会话仅在内部使用）及内部管理 Action（输入 `{serverId,key}`）、只读 Query `mcp.catalogue` 和每个 server 的连接 Job。factory、Query 与 Step 缓存读取均不连接；只有已持久派发的 Job `start` 能调用显式注入的 `transportPort.open` 并发现目录。缺少可信 port 时连接请求局部返回 `mcp_transport_unavailable`，不启动 Job，也不降级到直接 stdio/fetch。
 
 连接 Job 按原 Store、Session、server 登记，Job version 绑定固定配置摘要。普通来源保持会话隔离。受管插件允许同一 Store 和工作区内的其他会话读取同一插件及服务器的活动目录。内置账号应用使用[配对 Service 的独立连接](../../../../apps/service/src/profile-app-connections.ts)，没有原会话和连接 Job。宿主在步骤装配时只交付匹配安装实例的可用适配器。并发等待建连最多三秒，等待结束后握手可在后台继续。步骤按自身来源选择和配置摘要投影工具、搜索及审批元数据，快照只记录后台连接标识和本次调用方。停止消费不关闭共享连接。其他受管插件由会话持有连接。当前 Run 独立选中相同来源且原始条目和配置摘要匹配时，[步骤能力](lifecycle/create-lifecycle.ts)可复用该连接。调用归当前会话，快照另记原连接会话。停止、发布隔离及凭据检查沿用原持有者。[跨会话回归](../../test/isolated/mcp/lifecycle.test.ts)Job.start 还复核 factory 私有 bootstrap staging，不能从任意 Job input 自报 Store scope 获得连接；这个保护不替代 Core 权限。`mcp.connect` 使用普通 `operations.ensure` 创建 detached Job，并等待真实 ready 通知；ready 后由普通 execution 的 `records.write` 保存有限非秘密目录、原 Store 与实际 operation ref。相同原 key/当前 live ref 重试返回原事实，不重新连接；冷启动或只读历史没有 live handle，同 key 明确不可恢复，不依据 record 自动重连。不同 parent 的 warm reuse也保留原 operation ref，不制造新的 ensure 关系。Query 返回 `{items,nextAfterKey}`，按 record key 分页（每页最多 100）；历史目录与当前 `live` 状态分别呈现。
 

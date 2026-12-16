@@ -597,6 +597,10 @@ test('custom task-review and trusted injected policies follow a live root mode c
 
 test('custom task-review Run keeps actual selected definitions across JSONC disable, while current programmatic policy narrowing blocks its old card', async () => {
   const askUser = { id: 'ask_user', version: '1', extensionId: 'builtin.ask-user' };
+  const mcp = [
+    { id: 'mcp.sources.list', version: '1', extensionId: 'builtin.mcp.sources' },
+    { id: 'mcp.connect', version: '1', extensionId: 'builtin.mcp' },
+  ];
   for (const revoke of [false, true]) {
     const f = await fixture('auto', true, false, undefined, undefined, undefined, {
       customTaskReview: true,
@@ -620,7 +624,7 @@ test('custom task-review Run keeps actual selected definitions across JSONC disa
       const oldRun = await f.store.getRun(originalRun.id);
       expect(oldRun?.configuration).toEqual(originalRun.configuration);
       expect(oldRun?.configuration).toMatchObject({
-        tools: [askUser, { id: 'files.write', version: '3', extensionId: 'builtin.files' }],
+        tools: [askUser, { id: 'files.write', version: '3', extensionId: 'builtin.files' }, ...mcp],
       });
       await f.run('new-work', 'New task: explicit file task');
       const command = await f.runtime.waitForCommand('new-work', { timeoutMs: 5000 });
@@ -628,9 +632,8 @@ test('custom task-review Run keeps actual selected definitions across JSONC disa
       expect(command.status).toBe('applied');
       const request = f.requests.at(-1)!;
       const tools = request.tools as { type: string; function: { name: string } }[];
-      expect(tools.map((tool) => ({ type: tool.type, name: tool.function.name }))).toEqual([
-        { type: 'function', name: 'ask_user' },
-      ]);
+      expect(request.tools).toEqual(f.requests[0]!.tools);
+      expect(tools.map((tool) => tool.function.name)).toContain('write_file');
       const view = await f.client.getView('s'),
         newRun = (await f.store.getRun(receipt.runId))!;
       expect(newRun).toMatchObject({
@@ -646,7 +649,7 @@ test('custom task-review Run keeps actual selected definitions across JSONC disa
       });
       expect(newRun.status).toBe('completed');
       expect(newRun.configuration).toMatchObject({
-        tools: [askUser],
+        tools: [askUser, ...mcp],
       });
       const originalWrite = view.executions.find(
         (row) => row.runId === originalRun.id && row.definitionId === 'files.write',

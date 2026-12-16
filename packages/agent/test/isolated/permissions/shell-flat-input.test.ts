@@ -396,6 +396,39 @@ test.skipIf(!['darwin', 'linux'].includes(process.platform))(
   },
 );
 
+async function acceptedShellJob(
+  shell: Awaited<ReturnType<typeof createShellConfiguration>>,
+  request: AuthorizationRequest,
+) {
+  const policy = createPermissionPolicy({
+    readPolicy: () => ({
+      mode: 'full',
+      workspaceTrust: true,
+      revision: 'fixture',
+      allowed: [{ kind: 'job', definitionId: 'shell.command', definitionVersion: '1' }],
+    }),
+    describeCapability: async () => ({
+      ...shell.describe('shell.command'),
+      ...(await shell.describeRequest(request)),
+      kind: 'job',
+      definitionId: 'shell.command',
+      definitionVersion: '1',
+      revision: 'fixture',
+      effects: ['process'],
+      hardAllowed: true,
+      commandDigest: await shell.commandDigest(request),
+    }),
+  });
+  const accepted = await policy.authorize(request);
+  expect(accepted.allowed).toBe(true);
+  return {
+    sessionId: request.sessionId,
+    executionId: request.executionId,
+    signal: request.signal,
+    dispatchAuthorization: accepted,
+  };
+}
+
 // Pause between final policy acceptance and the configured Job's real start method.
 // No process starts: the changed directory must be rejected before native launch.
 test.skipIf(!['darwin', 'linux'].includes(process.platform))(
@@ -418,33 +451,7 @@ test.skipIf(!['darwin', 'linux'].includes(process.platform))(
         kind: 'job',
         definitionId: 'shell.command',
       };
-      const policy = createPermissionPolicy({
-        readPolicy: () => ({
-          mode: 'full',
-          workspaceTrust: true,
-          revision: 'fixture',
-          allowed: [{ kind: 'job', definitionId: 'shell.command', definitionVersion: '1' }],
-        }),
-        describeCapability: async () => ({
-          ...f.configuration.describe('shell.command'),
-          ...(await f.configuration.describeRequest(request)),
-          kind: 'job',
-          definitionId: 'shell.command',
-          definitionVersion: '1',
-          revision: 'fixture',
-          effects: ['process'],
-          hardAllowed: true,
-          commandDigest: await f.configuration.commandDigest(request),
-        }),
-      });
-      const accepted = await policy.authorize(request);
-      expect(accepted.allowed).toBe(true);
-      const context = {
-        sessionId: request.sessionId,
-        executionId: request.executionId,
-        signal: request.signal,
-        dispatchAuthorization: accepted,
-      };
+      const context = await acceptedShellJob(f.configuration, request);
       unlinkSync(link);
       symlinkSync(second, link);
       await expect(job.start(input, context)).rejects.toThrow('shell_workdir_changed');
@@ -484,3 +491,46 @@ test('host output allocation callback stays outside cloned configuration and ser
     f.close();
   }
 });
+
+test.skipIf(!['darwin', 'linux'].includes(process.platform))(
+  'desktop helper access follows the current control without disabling normal shell commands',
+  async () => {
+    const f = await fixture();
+    try {
+      let enabled = true;
+      const shell = await createShellConfiguration({
+        workspaceRoot: f.workspace,
+        toolIds: ['shell.execute', 'shell.launch'],
+        desktopEnabled: () => enabled,
+        options: {
+          ...f.options,
+          env: { ...f.options.env, KITE_AGENT_DESKTOP: '/fixture/agent-desktop' },
+        },
+      });
+      const request = f.request({ command: '"$KITE_AGENT_DESKTOP" status' });
+      const original = await shell.describeRequest(request);
+      expect(original?.hardAllowed).toBe(true);
+      const context = await acceptedShellJob(shell, {
+        ...request,
+        kind: 'job',
+        definitionId: 'shell.command',
+      });
+      const job = shell.extensions
+        .flatMap((ext) => ext.jobs ?? [])
+        .find((job) => job.id === 'shell.command')!;
+      enabled = false;
+      await expect(job.start(request.input, context)).rejects.toThrow('computer_control_disabled');
+      for (const command of ['"$KITE_AGENT_DESKTOP" status', '/fixture/agent-desktop status']) {
+        expect(await shell.describeRequest(f.request({ command }))).toMatchObject({
+          hardAllowed: false,
+          denialReason: 'computer_control_disabled',
+        });
+      }
+      expect((await shell.describeRequest(f.request({ command: 'pwd' })))?.hardAllowed).toBe(true);
+      enabled = true;
+      expect(await shell.describeRequest(request)).toEqual(original);
+    } finally {
+      f.close();
+    }
+  },
+);

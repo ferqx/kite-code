@@ -27,13 +27,15 @@ async function skillFixture() {
     profile,
     store,
     scope: { expectedStoreId, sessionId: 's', subjectId: 'owner' },
-    createAssembly: (selectedSkills: readonly string[] = ['guide']) =>
+    createAssembly: (selectedSkills: readonly string[] = ['guide'], disabled?: () => boolean) =>
       createWorkspaceAssembly({
         workspaceRoot: workspace,
         profile,
         skills: [{ id: 'guide', path: skill }],
         selectedSkills,
-        toolIds: ['skills.load', 'skills.resource'],
+        skillRefusal: async () =>
+          disabled?.() ? { outcome: 'failed', content: 'skill_disabled' } : undefined,
+        toolIds: ['skills.load', 'skills.search', 'files.read'],
       }),
     async start(runtime: ReturnType<typeof createRuntime>, content: string) {
       const scope = { expectedStoreId, sessionId: 's', subjectId: 'owner' };
@@ -79,8 +81,8 @@ test('context breakdown follows saved Skill bodies and resources through loading
   }));
   const load = { name: 'load_skill', arguments: '{"skill_id":"guide"}' };
   const read = {
-    name: 'read_skill_resource',
-    arguments: '{"skill_id":"guide","path":"note.txt"}',
+    name: 'read_file',
+    arguments: '{"path":"guide/note.txt"}',
   };
   const batches = [
     [{ id: 'load', ...load }],
@@ -88,7 +90,7 @@ test('context breakdown follows saved Skill bodies and resources through loading
     [
       { id: 'repeat-load', ...load },
       { id: 'repeat-read', ...read },
-      { id: 'missing', ...read, arguments: '{"skill_id":"guide","path":"missing.txt"}' },
+      { id: 'missing', ...read, arguments: '{"path":"guide/missing.txt"}' },
     ],
     [],
   ];
@@ -125,9 +127,7 @@ test('context breakdown follows saved Skill bodies and resources through loading
   const catalogue = ({ sourceIds }: ModelRequest['messages'][number]) =>
     sourceIds?.[0]?.startsWith('skills.catalogue.');
   const knowledge = (message: ModelRequest['messages'][number]) =>
-    catalogue(message) ||
-    message.sourceIds?.[0]?.startsWith('skill.body:') ||
-    message.toolCallId === 'read';
+    catalogue(message) || message.sourceIds?.[0]?.startsWith('skill.body:');
   let run: ReturnType<typeof fixture.start> | undefined;
   try {
     run = fixture.start(runtime, 'Read the guide and its note.');
@@ -148,7 +148,9 @@ test('context breakdown follows saved Skill bodies and resources through loading
 
     const third = await stages[2]!.entered.promise;
     const expected = count(third.messages.filter(knowledge));
-    expect(third.messages.find(({ toolCallId }) => toolCallId === 'read')?.content).toBe(resource);
+    expect(third.messages.find(({ toolCallId }) => toolCallId === 'read')?.content).toContain(
+      'Resource reference.',
+    );
     expect(expected).toBeGreaterThan(loaded.breakdown!.skills);
     expect((await runtime.readContextEstimate(query(second.requestId))).breakdown?.skills).toBe(
       expected,
@@ -162,12 +164,12 @@ test('context breakdown follows saved Skill bodies and resources through loading
         execution,
       ]),
     );
-    for (const id of ['repeat-load', 'repeat-read'])
-      expect(tools.get(id)).toMatchObject({ result: { details: { alreadyLoaded: true } } });
-    expect(tools.get('missing')).toMatchObject({
-      status: 'failed',
-      result: { details: { code: 'skill_resource_not_declared' } },
+    expect(tools.get('repeat-load')).toMatchObject({
+      result: { details: { alreadyLoaded: true } },
     });
+    expect(tools.get('repeat-read')?.status).toBe('succeeded');
+    expect(JSON.stringify(tools.get('missing')?.result)).not.toContain('Resource reference.');
+    expect(tools.get('missing')?.definitionId).toBe('files.read');
     expect((await runtime.readContextEstimate(query(third.requestId))).breakdown?.skills).toBe(
       expected,
     );
@@ -205,7 +207,7 @@ test('context breakdown follows saved Skill bodies and resources through loading
 });
 
 for (const edit of ['unread body', 'description'] as const) {
-  test(`a sealed Model decision tracks the visible Skill directory when changing ${edit}`, async () => {
+  test(`a sealed Model decision does not depend on an unread external Skill ${edit}`, async () => {
     const fixture = await skillFixture();
     const { store, profile, skill } = fixture;
     const path = join(skill, 'SKILL.md');
@@ -254,14 +256,14 @@ for (const edit of ['unread body', 'description'] as const) {
     try {
       await fixture.start(runtime, 'Review the available guide.');
       expect((await store.getView('s')).runs[0]?.status).toBe('completed');
-      expect(planned).toHaveLength(edit === 'description' ? 2 : 1);
+      expect(planned).toHaveLength(1);
       expect(dispatched).toHaveLength(1);
       expect(dispatched[0]?.requestId).toBe(planned.at(-1)!);
       expect(
         dispatched[0]?.messages.some(({ content }) =>
           content.includes(edit === 'description' ? 'New description' : 'Original description'),
         ),
-      ).toBe(true);
+      ).toBe(false);
       expect(
         dispatched[0]?.messages.some(({ content }) => content.includes('Updated guide body.')),
       ).toBe(false);
@@ -397,18 +399,14 @@ test('Responses receives attributed Skill catalogues and loads an Office body on
         text(item).startsWith('<available_skills source="kite">'),
       );
       expect(builtin).toMatchObject([{ role: 'developer' }]);
-      expect(external).toMatchObject([{ role: 'user' }]);
+      expect(external).toEqual([]);
       expect(input.indexOf(builtin[0]!)).toBeLessThan(
         input.findIndex(({ role }) => role === 'user'),
       );
       expect(JSON.parse(text(builtin[0]!).split('\n').at(-2)!)).toMatchObject([
         { id: 'office.pdf' },
       ]);
-      const externalText = text(external[0]!);
-      expect(externalText).not.toContain('<skills_instructions>');
-      expect(JSON.parse(externalText.split('\n').at(-2)!)).toMatchObject([
-        { id: 'guide', description: `A project guide ${imitation}` },
-      ]);
+      expect(JSON.stringify(input)).not.toContain('Skill author text');
     }
     expect(text(requests[0]!.at(-1)!)).toBe(hello);
     expect(text(requests[1]!.at(-1)!)).toBe(office);
@@ -416,6 +414,7 @@ test('Responses receives attributed Skill catalogues and loads an Office body on
       expect(input.some((item) => text(item).includes('Skill instructions already loaded'))).toBe(
         false,
       );
+    expect(requests[2]!.slice(0, requests[1]!.length)).toEqual(requests[1]!);
     const body = requests[2]!.filter((item) => text(item).includes('## Kite runtime'));
     expect(body).toMatchObject([{ role: 'user' }]);
     expect(text(body[0]!)).toStartWith(
@@ -494,8 +493,8 @@ test('the published minimum compression window keeps optional covered Skill reso
           yield {
             type: 'tool_call',
             id: 'read',
-            name: 'read_skill_resource',
-            arguments: '{"skill_id":"guide","path":"note.txt"}',
+            name: 'read_file',
+            arguments: '{"path":"guide/note.txt"}',
           };
         else if (business.length === 2)
           yield {
@@ -555,6 +554,10 @@ test('the published minimum compression window keeps optional covered Skill reso
       expect(business).toHaveLength(3);
       expect(business[1]!.messages.some(({ content }) => content.includes(resource))).toBe(true);
       const successor = business[2]!;
+      expect(successor.tools).toEqual(business[0]!.tools);
+      expect(successor.messages.filter((m) => m.role === 'system')).toEqual(
+        business[0]!.messages.filter((m) => m.role === 'system'),
+      );
       expect(successor.messages.some(({ content }) => content.includes(resource))).toBe(false);
       expect(successor.messages.some(({ content }) => content === original)).toBe(true);
       expect(successor.messages.some(({ content }) => content === correction)).toBe(true);
@@ -586,5 +589,81 @@ test('the published minimum compression window keeps optional covered Skill reso
     }
   } finally {
     rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('turning off a loaded skill preserves only its verified history and denies another read', async () => {
+  const f = await skillFixture();
+  const path = join(f.skill, 'SKILL.md');
+  const guide = (text: string) =>
+    '---\nname: Guide\ndescription: A guide\n---\n' + text + '\n[Note](note.txt)\n';
+  writeFileSync(path, guide('original instructions'));
+  writeFileSync(join(f.skill, 'note.txt'), 'original note');
+  const requests: ModelRequest[] = [];
+  let disabled = false;
+  const runtime = createRuntime({
+    store: f.store,
+    artifacts: createArtifactStore({ profile: f.profile, store: f.store }),
+    permissions,
+    resolveRunConfiguration: async () => ({
+      ...(await f.createAssembly(['guide'], () => disabled)),
+      modelId: 'fixture',
+      snapshot: { fixture: 'retained-skill' },
+      model: {
+        async *stream(request) {
+          requests.push(request);
+          const step = requests.length;
+          if (step === 3) {
+            disabled = true;
+            writeFileSync(path, guide('changed instructions'));
+            writeFileSync(join(f.skill, 'note.txt'), 'changed note');
+          }
+          if (step <= 3) {
+            yield {
+              type: 'tool_call',
+              id: 'load-' + step,
+              name: 'load_skill',
+              arguments: '{"skill_id":"guide"}',
+            };
+            yield {
+              type: 'tool_call',
+              id: 'search-' + step,
+              name: 'search_skills',
+              arguments: '{"query":"guide"}',
+            };
+          } else yield { type: 'text_delta', text: 'Done.' };
+          yield {
+            type: 'finish',
+            reason: step <= 3 ? 'tool_calls' : 'stop',
+            usage: { inputTokens: null, outputTokens: 1 },
+          };
+        },
+      },
+    }),
+  });
+  try {
+    await f.start(runtime, 'Read guide and note.');
+    expect(requests).toHaveLength(4);
+    const [before, after] = requests.slice(2);
+    expect(JSON.stringify(before!.messages)).toContain('original instructions');
+    expect(JSON.stringify(before!.messages)).not.toContain('original note');
+    expect(after!.messages.slice(0, before!.messages.length)).toEqual([...before!.messages]);
+    expect(JSON.stringify(after!.messages)).not.toContain('changed instructions');
+    expect(JSON.stringify(after!.messages)).not.toContain('changed note');
+    const tools = await f.store.listExecutions('s', 100);
+    expect(
+      JSON.parse(
+        (tools.find((e) => e.callId === 'search-3')!.result as { content: string }).content,
+      ).items,
+    ).toEqual([]);
+    for (const id of ['load-3'])
+      expect(tools.find((e) => e.callId === id)?.result).toMatchObject({
+        outcome: 'failed',
+        content: 'skill_disabled',
+      });
+  } finally {
+    await runtime.close();
+    await f.store.close();
+    rmSync(f.root, { recursive: true, force: true });
   }
 });

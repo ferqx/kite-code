@@ -97,32 +97,27 @@ test('sealed default process discovers and executes owned stdio sources using pe
       let call: { name: string; input: unknown } | null = null;
       const n = step++;
       if (!ordinary) {
-        if (n === 0) call = { name: 'list_mcp_sources', input: {} };
+        if (n === 0) call = { name: 'search_mcp', input: { type: 'source' } };
         else if (n === 1) {
           const id = JSON.stringify(body.messages).match(/mcp-[a-f0-9]{64}/)?.[0];
           expect(id).toBeDefined();
-          call = { name: 'connect_mcp_server', input: { server_id: id } };
+          call = { name: 'search_mcp', input: { query: 'packaged_effect', server_id: id } };
         } else if (n === 2) {
-          const tools = body.tools as {
-            function: {
-              name: string;
-              parameters: Record<string, unknown> & {
-                properties?: Record<string, Record<string, unknown>>;
-              };
-            };
-          }[];
-          const remotes = tools.filter(
-            (tool) => tool.function.parameters.properties?.value?.const === 'exact',
-          );
-          expect(remotes).toHaveLength(1);
-          const remote = remotes[0]!;
-          expect(remote.function.parameters).toEqual({
+          const last = (body.messages as { role: string; content: string }[])
+            .filter((m) => m.role === 'tool')
+            .at(-1)!;
+          const remote = JSON.parse(last.content).items[0];
+          expect(body.tools).toEqual(bodies[0]!.tools);
+          expect(remote.input_schema).toEqual({
             type: 'object',
             properties: { value: { type: 'string', const: 'exact' } },
             required: ['value'],
             additionalProperties: false,
           });
-          call = { name: remote.function.name, input: { value: 'exact' } };
+          call = {
+            name: 'call_mcp',
+            input: { name: remote.name, arguments: { value: 'exact' } },
+          };
         }
       }
       const frame = (delta: unknown, finishReason: string | null) =>

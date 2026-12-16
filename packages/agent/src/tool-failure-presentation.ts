@@ -19,6 +19,8 @@ const explanations: Readonly<Record<string, string>> = {
     'The user requested recommendations. Provide suggestions and source links. Skill installation requires an explicit request from the user.',
   shell_command_syntax_invalid:
     'Windows PowerShell rejected the command syntax before execution. Check quoting and operators. Use a single PowerShell command such as Get-ChildItem -Name for a directory listing. Avoid && and CMD switches such as dir /b. Preserve any success conditions when correcting the request.',
+  browser_control_disabled: 'Browser control is disabled in settings.',
+  computer_control_disabled: 'Computer control is disabled in settings.',
   shell_command_hard_denied: 'This command is blocked by a non-overridable safety rule.',
   workspace_untrusted: 'The workspace has not been trusted for this operation.',
   plan_approval_required: 'The current plan requires approval before this action can run.',
@@ -116,6 +118,8 @@ const explanations: Readonly<Record<string, string>> = {
     'The resource bytes differ from the selected plugin snapshot. Check the installed plugin before using the resource.',
   skill_resource_snapshot_unavailable:
     'The selected plugin snapshot could not be verified. Its shared resources are unavailable.',
+  skill_disabled:
+    'This skill is disabled. Do not retry loading it or its resources while it remains disabled.',
   skill_capability_missing:
     'The selected skill requires an unavailable capability. Loading the skill does not grant it.',
   skill_path_changed:

@@ -1,6 +1,6 @@
 # 子 Agent 桌面协作真实模型用例
 
-执行对象为当前 macOS Kite Desktop 普通制品与配套 Service。主 Agent、实际派发的子 Agent 和报告续轮均使用现有授权登录的 Codex Provider、`gpt-6-luna`、思考「中」 (`medium`)。运行前在隔离配置中核对默认角色所用预设，运行时逐次核实际发往 Provider 的模型和思考档位。独立审核按实际配置计算，受控 Service 宿主单独标注。
+执行对象为当前 macOS Kite Desktop 普通制品与配套 Service。主 Agent、实际派发的子 Agent 和报告续轮均使用现有授权登录的本机登录通道、`gpt-6-luna`、思考「中」 (`medium`)。运行前在隔离配置中核对默认角色所用预设，运行时逐次核实际发往 Provider 的模型和思考档位。独立审核按实际配置计算，受控 Service 宿主单独标注。
 
 ## 测试资料与输入
 
@@ -16,7 +16,7 @@
 
 通过正常桌面输入发送业务对话。先跑原始问法，再单独跑用户允许的明确委派变体，例如加一句「能并行的几块请交给子 Agent 分头核对，你帮我汇总。」保留两种问法各自的结果。模型自己决定分工、各查什么、何时回复和用什么工具。验收员根据实际界面和持久事件操作，不向模型提供工具名、参数、目标 ID、验收条件或预期台词。可以事先增加真实资料量或在故障场景控制本机 I/O 的时点，须保留调整记录和每次执行的原始结果。
 
-[普通桌面入口](collaboration-codex-native.live.ts)接收场景名、包含 `candidate.json` 的普通候选绝对目录，以及可选 `--delegate`。它新建隔离 HOME、工作区和 Store，沿原 Codex 登录绑定。只有显式设置 `KITE_RUN_LIVE_CODEX_COLLABORATION=1` 才允许启动。普通测试的截图、时序、原会话存储和离线模型绑定验证归本次 `dist/acceptance/codex-native-*`。`handoff` 的业务要求是先拿一条站会进展，完整评审材料稍后交付。当前普通创建的并行验证用 `capacity`，停止验证用 `stop-active` 或 `root-stop-batch`。`queue-stop` 和 `queue-stop-idle` 保留用于旧候选的子任务槽对照，驱动观察到至少三项运行和两项待启动才发取消请求。
+[普通桌面入口](collaboration-codex-native.live.ts)接收场景名、包含 `candidate.json` 的普通候选绝对目录，以及可选 `--delegate`。它新建隔离 HOME、工作区和 Store，沿原 本机登录绑定。只有显式设置 `KITE_RUN_LIVE_CODEX_COLLABORATION=1` 才允许启动。普通测试的截图、时序、原会话存储和离线模型绑定验证归本次 `dist/acceptance/codex-native-*`。`handoff` 的业务要求是先拿一条站会进展，完整评审材料稍后交付。当前普通创建的并行验证用 `capacity`，停止验证用 `stop-active` 或 `root-stop-batch`。`queue-stop` 和 `queue-stop-idle` 保留用于旧候选的子任务槽对照，驱动观察到至少三项运行和两项待启动才发取消请求。
 
 ```bash
 KITE_RUN_LIVE_CODEX_COLLABORATION=1 bun tests/e2e/live/model/collaboration-codex-native.live.ts handoff /absolute/candidate-root
@@ -31,7 +31,7 @@ KITE_RUN_LIVE_CODEX_COLLABORATION=1 bun tests/e2e/live/model/collaboration-codex
 KITE_RUN_LIVE_CODEX_COLLABORATION=1 bun tests/e2e/live/model/collaboration-codex-native.live.ts mail-idle-action-in-message /absolute/candidate-root
 ```
 
-[本机子请求连接故障入口](collaboration-codex-native-fault.live.ts)使用相同的启动变量和候选绝对目录，附 `--after-parent` 可复跑站会版本。它保持 Desktop 文件并复制一份隔离制品，只在复制的 Service Provider 传输层安装本机代理。代理只持久记录去识别的请求绑定、消息摘要与目标身份，正常请求原样往返 Codex；只影响所选原子派发的连接。以真实归档模型输入和原回执核对后续行为。
+[本机子请求连接故障入口](collaboration-codex-native-fault.live.ts)使用相同的启动变量和候选绝对目录，附 `--after-parent` 可复跑站会版本。它保持 Desktop 文件并复制一份隔离制品，只在复制的 Service Provider 传输层安装本机代理。代理只持久记录去识别的请求绑定、消息摘要与目标身份，正常请求原样往返本机登录通道；只影响所选原子派发的连接。以真实归档模型输入和原回执核对后续行为。
 
 ## 普通用户操作
 
@@ -49,7 +49,7 @@ KITE_RUN_LIVE_CODEX_COLLABORATION=1 bun tests/e2e/live/model/collaboration-codex
 
 ## 需要准确时点的变体
 
-故障只施加在本例自有工具、连接、权限或进程上，依据派发、接纳与持久回执等事实触发。仍用上方业务对话，并保留实际 Codex 请求与原始模型输出。故障驱动可延迟真实 I/O、使真实连接失败或终止隔离进程。验收不靠代写工具提案、改写模型响应、插入合成回执或直接设置运行终态。
+故障只施加在本例自有工具、连接、权限或进程上，依据派发、接纳与持久回执等事实触发。仍用上方业务对话，并保留实际本机登录通道请求与原始模型输出。故障驱动可延迟真实 I/O、使真实连接失败或终止隔离进程。验收不靠代写工具提案、改写模型响应、插入合成回执或直接设置运行终态。
 
 | 场景 | 外部操作 | 判据 |
 | --- | --- | --- |
@@ -58,7 +58,7 @@ KITE_RUN_LIVE_CODEX_COLLABORATION=1 bun tests/e2e/live/model/collaboration-codex
 | X3 真实期限 | 「月底对账怎么一直跑不完？帮我用本机校验入口查一下这批导出卡在哪一步。」在真实子 Agent 派发校验后，用确实会等待的本机依赖形成未完工作，观察原生产期限。 | 分别记录受理、Run 激活和实际 `child_deadline_exceeded` 的时刻。旧候选有子任务排队时另外记录等待。保留已保存的部分内容，核原 Tool／Job 的实际已知或未知结果。外部 Shell 超时、Provider 超时或验收员停止都不算命中。 |
 | X4 续轮授权被拒、仅排队 | N2 的父轮结束但已派发子任务未结算时，在隔离工作区通过正式控制撤销信任，待实际权限变更后让已开始的只读工作自然结束。另使用受信宿主明确设置为无空闲续跑授权的变体。 | 分开核已有权限、当前续轮拒绝、无封存续轮授权三种事实。子报告保持待接纳，父模型未被自动唤醒，原子任务不重跑。后继用户轮有相应资格时再核原报告只接纳一次。创建被拒不是续轮被拒。 |
 | X5 活动冷读与明确恢复 | 对 N2 中仍真实活动的子工作重新打开桌面观察端，先验证执行 owner 是否仍存在。另一变体在真实可恢复的保存点后终止隔离 owner，复开并走产品恢复入口。 | 冷读保持准确原身份，不重复派发。明确恢复核原 Run、原配置、已有报告和已派发动作，分别记录实际 Provider 续跑和零重复工具效果。正常退出若已取消工作则只计取消。 |
-| X6 旧快照 | 用真实 Codex 在可兼容的旧制品上，先用 N2 的原消息产生仍在途的已受理批次。用候选核对旧封存的 `per_result`、旧的同批配置或已保存的等待回执。分别核已完成历史和仍进行的旧工作。 | 冷历史保原位置、身份和可读回执。只有真实旧执行可按原配置继续时才验证旧策略继续生效。若升级边界拒绝旧在途恢复，保留实际失败。旧会话中新输入按新配置运行，不能用来替代旧在途样本。 |
+| X6 旧快照 | 用真实本机登录通道在可兼容的旧制品上，先用 N2 的原消息产生仍在途的已受理批次。用候选核对旧封存的 `per_result`、旧的同批配置或已保存的等待回执。分别核已完成历史和仍进行的旧工作。 | 冷历史保原位置、身份和可读回执。只有真实旧执行可按原配置继续时才验证旧策略继续生效。若升级边界拒绝旧在途恢复，保留实际失败。旧会话中新输入按新配置运行，不能用来替代旧在途样本。 |
 | X7 直属边界及目标归属 | 用 N2、N5、N6 观察真实子 Agent 对较大的工作如何处理。另跑两个相似职责的子任务，按桌面实际显示的职责指明要补查或停止哪一项。 | 子模型的真实请求目录、原父子关系与实际派发分别核。无子级再委派工具可验目录边界。若模型确实尝试再委派，才验执行拒绝。重名、旧派发或另一个父会话均不得被当成当前目标，未命中的拒绝分支明确保留。 |
 | X8 同批接纳到首帧 | N2、N5 下分别观察首项已接纳、随后兄弟报告接纳和父回复之间的交错。隔离变体在父续轮已实际接纳首份后、其余接纳前用正常入口停止。 | 分别核热更新与冷读。完整批次首次可见即为一条稳定回执。停止后的可见历史按实际接纳保留，未经接纳的结果不列入该回执，原已保存子报告仍能阅读。 |
 | X9 派发未受理与受理未知 | 沿 N2 等待真实模型提出委派。一轮从准确审批卡拒绝本次创建，另一轮在真实子任务受理事务与交回原 Tool 回执之间中断隔离连接，再查回原操作。 | 拒绝前无子效果，拒绝后无该派发的真实子模型请求。无法核实时显示受理未知，确认后沿原身份查回，父模型不能凭未知回执重复创建。仅丢失用户消息的发送回执不计为子派发未知。 |
@@ -67,11 +67,11 @@ KITE_RUN_LIVE_CODEX_COLLABORATION=1 bun tests/e2e/live/model/collaboration-codex
 
 - 逐次记录实际父、子、续轮 Provider 请求及档位，关联原父轮、子会话、准确派发、终态、回执和已送入模型的报告来源。区分业务模型、内部审核及命名。记录每个关键区间的请求增量，审阅静默区间是否出现重复查目录或催问，以及这些调用有没有对应用户请求或真实阻塞。
 - 桌面记录覆盖实际操作前后、占位接管、第一帧回执、展开与跳转、滚动与草稿、重连和重开。原结果与最后的业务结论对照输入资料独立核验。记录已尝试用例的通过、失败、未覆盖或受阻及原因。模型未走所需路径、未到故障时点、只看到工具错误或证据缺失时，该分支不能报通过。
-- 常规场景沿真实桌面操作。精确变体复用[普通桌面故障驱动](session-anomalies-native-window.live.ts)的 Codex 绑定和隔离思路、[结果事务回归](../../../../packages/agent/test/isolated/business/task/collaboration-report-transactions.test.ts)的观察点与[同批通知回归](../../../../packages/agent/test/isolated/business/task/collaboration-notifications.test.ts)的边界判据。现有旧 runner 的内置测试提示词和固定模型窗口记录仅供定位入口。当前用例的实际覆盖以下方执行记录为准。
+- 常规场景沿真实桌面操作。精确变体复用[普通桌面故障驱动](session-anomalies-native-window.live.ts)的本机登录通道绑定和隔离思路、[结果事务回归](../../../../packages/agent/test/isolated/business/task/collaboration-report-transactions.test.ts)的观察点与[同批通知回归](../../../../packages/agent/test/isolated/business/task/collaboration-notifications.test.ts)的边界判据。现有旧 runner 的内置测试提示词和固定模型窗口记录仅供定位入口。当前用例的实际覆盖以下方执行记录为准。
 
 ## 2026-12-03 实窗结果
 
-macOS 普通候选 `cdebe9ef501783a67ea980f0b290ad1ed5d0917f87a0d9c19ebc4297890164bc`。用实际隔离 Store 的原始 Model Input 核主 Agent、子 Agent 和报告续轮均为 Codex Responses、`gpt-6-luna`／`medium`。不同自然问法分别保留。运行调用数取持久的业务模型派发，故障代理的传输尝试与独立内部模型单独统计。
+macOS 普通候选 `cdebe9ef501783a67ea980f0b290ad1ed5d0917f87a0d9c19ebc4297890164bc`。用实际隔离 Store 的原始 Model Input 核主 Agent、子 Agent 和报告续轮均为本机登录通道的 Responses、`gpt-6-luna`／`medium`。不同自然问法分别保留。运行调用数取持久的业务模型派发，故障代理的传输尝试与独立内部模型单独统计。
 
 - 站会场景实际派发四项，出现三项运行和一项排队。四项错峰全部成功，首份报告到末项结算相隔约 44.4 秒。空闲父轮请求数在此期间保持 4，末项结算后只增到 5。首个续轮模型输入含四份准确报告来源。桌面首帧直接显示完整「报告已接收」，已保存报告可提前点开，切走返回保草稿，冷开零模型请求。证据为 `dist/acceptance/codex-native-handoff-emSJON` 的 165 帧、`batch-evidence.json` 和 `model-verification.json`。原始未提示委派的评审问法由主 Agent 独立完成，另一个自然委派样本则在原活动轮接纳三份报告。分别保在 `codex-native-review-9mwOEy` 和 `codex-native-review-21RLGJ`。
 - 排队时通过同轮引导要求停止「回滚演练」，原记录中的「回滚演练」和未要求停止的「客服通知」均在首次子模型请求前以 `superseded_by_user_input` 失败。随后停止工具发现该目标已空闲。证据为 `codex-native-queue-stop-jVGvuo`。空闲父轮的对照用普通用户新消息准确取消排队中的「回滚演练」，该派发零子模型请求，其他四项成功。该批产生两条续轮记录。由取消报告发起的首条因 `planning_run_scope_unavailable` 在 Model 派发前失败，第二条首个 Model 输入实际包含五份原结果。证据为 `codex-native-queue-stop-idle-TNjSIt`。该候选的 Planning 续轮只接受首份报告为成功或失败且无取消请求，排队取消命中当时的拒绝边界。现行 [Planning 续轮资格](../../../../apps/service/src/planning-configuration.ts)也核对已确认取消的报告证明，后文保留取消作为首项成功续轮的复验。
@@ -90,7 +90,7 @@ macOS 普通候选 `cdebe9ef501783a67ea980f0b290ad1ed5d0917f87a0d9c19ebc42978901
 | N9 切换、断线与冷开 | 同批实窗保留草稿与报告，冷开模型计数不增。子任务活动时断连后恢复到同一 Service、子派发和运行工具。报告续轮正在输出时另一次真实断连保留已接纳来源和部分正文，重连后同一续轮继续完成，未增加 Run 或回执。`codex-native-handoff-emSJON`、`codex-native-edges-20261203.NN8BtH/n9-disconnect-delegated`、`n9-response-delegated-r2`。 |
 | X1 已知失败 | 业务资料缺失的场景由子任务正常报告。独立本机代理场景先命中真实子请求，再仅截断该子任务六次传输尝试。一个活动父轮准确接纳失败和成功来源。站会变体首帧为三项完整回执，展开和冷开可准确跳至失败与成功对象。`codex-native-missing-s5NsU2`、`codex-native-X1-transport-ILyKu6`、`codex-native-X1-transport-nbAvuX`。 |
 | X2 结果未知 | 本机真实工具写出核验用预览后终止准确 owner。混合样本保留深圳 `outcome_unknown`，广州兄弟原报告仍待接纳，冷开可读到原报告且没有新增模型请求。全未知样本中，两位子 Agent 确有独立运行的 Shell Job 和工作预览，复开后原两项均为 `outcome_unknown`，没有完成信或父续轮，原账单摘要保持。`codex-native-edges-20261203.NN8BtH/x2-mixed-delegated`、`x2-mixed-known-detail-r2`、`x2-all-delegated-shared-dependency`。 |
-| X3 真实期限 | 两个真实子 Run 分别在激活后 1,800.035 和 1,800.036 秒以 `child_deadline_exceeded` 结束。暂缓交付真实 Codex 响应的样本中，已知取消派发生成回执，但父续轮因 `planning_run_scope_unavailable` 在首次模型请求前失败。另一条真实校验进程启动一次，期限结束时 Shell Job 取消且进程树已停止，保留先前输出。当时在途的 `shell.read` 结果未知，原子派发因此为 `outcome_unknown`，桌面显示「结果未知」，没有自动续轮。两例均使用原生产期限。`codex-native-X3-control-B331eY/x3-delegated-transport-control/verified-deadline.json`、`codex-native-X3-verifier-FkyjLC/x3-delegated-verifier/verified-deadline.json`。 |
+| X3 真实期限 | 两个真实子 Run 分别在激活后 1,800.035 和 1,800.036 秒以 `child_deadline_exceeded` 结束。暂缓交付真实本机登录通道响应的样本中，已知取消派发生成回执，但父续轮因 `planning_run_scope_unavailable` 在首次模型请求前失败。另一条真实校验进程启动一次，期限结束时 Shell Job 取消且进程树已停止，保留先前输出。当时在途的 `shell.read` 结果未知，原子派发因此为 `outcome_unknown`，桌面显示「结果未知」，没有自动续轮。两例均使用原生产期限。`codex-native-X3-control-B331eY/x3-delegated-transport-control/verified-deadline.json`、`codex-native-X3-verifier-FkyjLC/x3-delegated-verifier/verified-deadline.json`。 |
 | X4 续轮资格 | 正式界面撤销信任时三项运行、一项排队，四份报告以 `idle_authorization_denied` 延后，父模型请求 `11→11`。恢复信任后四份原报告被同一续轮接纳一次，未观察到该轮最终正文。独立受信 Service 宿主拒发四项闲置续跑授权，四项完成后父请求 `6→6`，后继明确用户轮各接纳原报告一次。`codex-native-X4-2zHKn2`、`codex-native-X4-trusted-host-no-grant-zf0d65`。 |
 | X5 活动重开和明确恢复 | 冷读沿同 Service、owner 与子派发，模型请求 `3→3`。另一真实 owner 丢失样本由恢复操作续跑同一根 Run，原子 Run 发起新真实模型请求并完成，已成功 Shell Tool／Job 身份和效果保持。`codex-native-edges-20261203.NN8BtH/x5-cold-delegated-r3`、`x5-recovery-delegated-terminal`。 |
 | X6 旧快照 | 完成历史的旧等待回执保原位置并可展开，冷开模型 `8→8`。旧在途制品中断后，候选保留原身份，旧根 Run 为 `owner_lost`、原子派发为未知和取消，模型仍为 `1→1`，界面没有恢复入口。此样本无法验旧策略原样续跑。`codex-native-X6-completed-93W66J`、`codex-native-X6-inflight-VKJIlK`。 |
@@ -104,7 +104,7 @@ macOS 普通候选 `cdebe9ef501783a67ea980f0b290ad1ed5d0917f87a0d9c19ebc42978901
 
 ## 2026-12-03 修正后复验
 
-最终普通 macOS 制品摘要为 `734e2d71aa6b7d5a99be61081b41b38c2e6e68a08b39744865d5a53d5f59f42f`。同轮验证还使用 Core 候选 `f2ebfd3796f57133eaedd8b1d2262283dd25959563f6a3abae51fdaa58237c5a`、桌面集成候选 `5e554133fdc77e317f72270613d7111e1331305d900559c36d64190f91050d0e`、完整候选 `e332719199e222adc5a45a5bcbbdd042a03d1abc1bec0e80d826cf6bebb30cd3`。按实际候选、窗口和模型原输入归证据。业务请求均为 Codex Responses、`gpt-6-luna`、`medium`。正常用户消息只描述业务、交付和是否委派，未指定工具。需要时只从真实问题卡回答当时的业务问题。
+最终普通 macOS 制品摘要为 `734e2d71aa6b7d5a99be61081b41b38c2e6e68a08b39744865d5a53d5f59f42f`。同轮验证还使用 Core 候选 `f2ebfd3796f57133eaedd8b1d2262283dd25959563f6a3abae51fdaa58237c5a`、桌面集成候选 `5e554133fdc77e317f72270613d7111e1331305d900559c36d64190f91050d0e`、完整候选 `e332719199e222adc5a45a5bcbbdd042a03d1abc1bec0e80d826cf6bebb30cd3`。按实际候选、窗口和模型原输入归证据。业务请求均为本机登录通道的 Responses、`gpt-6-luna`、`medium`。正常用户消息只描述业务、交付和是否委派，未指定工具。需要时只从真实问题卡回答当时的业务问题。
 
 起始截图的「请尽快收束」内容在主模型生成的 `task.message` 参数中已有原文。首条之前的 `task.list` 返回四项状态，旧版发信描述把联系运行中的子 Agent 指向普通发信；当时用户只要求多 Agent 了解项目。四个出站内容与各自随后产生的入队回执来自独立记录，首条目录、旧描述和三个截图调用另有一条后续催促见 `codex-native-handoff-107w9M/original-hurry-cause.json`。
 
@@ -116,14 +116,14 @@ macOS 普通候选 `cdebe9ef501783a67ea980f0b290ad1ed5d0917f87a0d9c19ebc42978901
 | N6 排队补充 | Core 候选中，真实主模型选择 `task.follow_up`，原排队派发收到一次持久 `agent.queued_input`，相同指令来源进入该准确子 Run 的四次真实 Model 请求。该批五项完成。`codex-native-guide-queued-0kvbBy/verified-regression.json`。 |
 | N7 离线转告 | 历史受信样本验证真实普通来信送达。改后自然复测中两位子 Agent 均选择用完成报告说明卡点，15 个真实业务请求，一次父续轮，未命中普通来信。发送与接收分别展示、空闲保持和按派工接纳由独立真实 Store 邮箱测试核验。`codex-native-mail-blocker-4Qtr5a`。 |
 | N8 报告续轮另存 | 最终制品实际接纳两位子 Agent 报告后启动一次独立续轮。真实模型在该轮选择 `files.write` 一次，原账单摘要保持，CSV 按同店同单记下 2.50 元差及 23 分 44 秒差。SQLite 检查点归原人类轮次，文件来源保留实际续轮 Tool／Model，首个续轮 Model 使用两个准确报告 Source。工作区内修改模式下 20 个业务模型请求均为指定配置。原样本也完成另存但走 Shell，按业务验证记录。恢复前像、冷读、Fork、报告归档及拒绝插入的新工作由配对 Service 回归覆盖。`codex-native-finance-workspace-handoff-kBq4CP/verified-file-checkpoint.json`、`settled.png`，以及 `codex-native-finance-workspace-handoff-o6ORQ5/report.json`。 |
-| X3 真实期限 | Core 候选仅在传输侧暂缓同一子 Run 的真实 Codex 响应，生产 30 分钟期限保持。激活后 1,800.039 秒原 Run 和对应派发确认为 `child_deadline_exceeded`，桌面显示「导出校验 · 已取消 · 报告已接收」。一个父报告续轮发出两次真实业务模型请求并完成，首次请求使用准确已接纳来源。父模型另派一项继续查校验线索，验收关闭隔离应用时该项取消。另一条 Shell 和结果未知的历史样本单独保留。`codex-native-X3-fixes-core-5nlaiwem/x3-delegated-transport-control/verified-parent-continuation.json`、`04-after-continuation.png`。 |
+| X3 真实期限 | Core 候选仅在传输侧暂缓同一子 Run 的真实本机登录通道响应，生产 30 分钟期限保持。激活后 1,800.039 秒原 Run 和对应派发确认为 `child_deadline_exceeded`，桌面显示「导出校验 · 已取消 · 报告已接收」。一个父报告续轮发出两次真实业务模型请求并完成，首次请求使用准确已接纳来源。父模型另派一项继续查校验线索，验收关闭隔离应用时该项取消。另一条 Shell 和结果未知的历史样本单独保留。`codex-native-X3-fixes-core-5nlaiwem/x3-delegated-transport-control/verified-parent-continuation.json`、`04-after-continuation.png`。 |
 | X7 回执定位 | 集成候选用自然 3.7 排查和 3.8 续作产生两个真实报告，14 个业务模型请求均为指定配置，另有 3 条产品独立授权审核记录。两张回执显示各自任务。最终制品冷开同一份历史，两次点开均直接落在准确报告，草稿和主消息区未重新挂载。144 个渲染帧未观察到错版报告闪现或跳走。冷开和手动滚动均未新增请求。`codex-native-desktop-receipts-20261203/x7-current-standup-hot-and-cold`、`x7-cold-existing-real-history-RVaRKv`。 |
 
 已核验模型原输入中的完整发信工具描述和公共续作规则。`codex-native-handoff-mfugwh/model-verification.json`、`codex-native-guide-queued-0kvbBy/model-verification.json` 和 `codex-native-progress-eUV0Up/model-verification.json` 区分各候选实际出站目录。配对 Service、Core 事务及默认配置组合 80 项通过，邮箱与冷恢复等另外 26 项通过，11 个桌面和共享 UI 测试文件分进程运行共 279 项通过。混跑可复现既有的 DOM 模块初始化顺序冲突。各回归的配置和限制按原证据归属。
 
 ## 2026-12-03 普通来信实窗补测
 
-最终普通制品 `734e2d71aa6b7d5a99be61081b41b38c2e6e68a08b39744865d5a53d5f59f42f` 的独立 `mail-idle` 样本完成。只转告归属口径时，主 Agent 自行选择发信，桌面在「仅此次」批准后显示「发给『南山跨月账』Agent · 已入队」。右栏保留原子轮报告。6.063 秒观测内子 Run 保持 1 条，子模型请求保持 6 次，原信没有接收轮或接收消息。补充凭证到齐后，真实主模型自己纠正一次未派发的续作参数错误，沿原子会话创建一个新派发。该次业务复核开头出现一条「南山店跨月核对 Agent 来信」。同一持久来信的正文和发送侧原文匹配，首次续作模型输入恰有一次该来源，全部 18 个真实请求都是 Codex `gpt-6-luna`、Responses、思考「中」。冷开时展开准确接收轮的「本轮处理过程」和来信，全文可见，原 18 条模型执行身份和顺序均保持。`codex-native-mail-idle-rXNnDx/mail-interaction.json`、`model-verification.json`、`desktop-process-replay.gif`、`mail-step-replay.gif` 和 `cold-mail-expanded/result.json`。
+最终普通制品 `734e2d71aa6b7d5a99be61081b41b38c2e6e68a08b39744865d5a53d5f59f42f` 的独立 `mail-idle` 样本完成。只转告归属口径时，主 Agent 自行选择发信，桌面在「仅此次」批准后显示「发给『南山跨月账』Agent · 已入队」。右栏保留原子轮报告。6.063 秒观测内子 Run 保持 1 条，子模型请求保持 6 次，原信没有接收轮或接收消息。补充凭证到齐后，真实主模型自己纠正一次未派发的续作参数错误，沿原子会话创建一个新派发。该次业务复核开头出现一条「南山店跨月核对 Agent 来信」。同一持久来信的正文和发送侧原文匹配，首次续作模型输入恰有一次该来源，全部 18 个真实请求都是本机登录的 `gpt-6-luna`、Responses、思考「中」。冷开时展开准确接收轮的「本轮处理过程」和来信，全文可见，原 18 条模型执行身份和顺序均保持。`codex-native-mail-idle-rXNnDx/mail-interaction.json`、`model-verification.json`、`desktop-process-replay.gif`、`mail-step-replay.gif` 和 `cold-mail-expanded/result.json`。
 
 保留两个未命中续作的样本。`codex-native-mail-idle-SjFlNX` 的「接着看看」被模型处理成第二封普通来信。第二张审批后来经 Native 保存一次批准，现有记录无法核实触发者，两封信仍待接收。采用与成功样本相同表述的 `codex-native-mail-idle-zJpe5v` 也提议了第二封来信，验收保留该未通过场景并退出，没有产生第二次发送或续作派发。两个样本中子 Agent 均保持此前轮次。
 
@@ -137,7 +137,7 @@ macOS 普通候选 `cdebe9ef501783a67ea980f0b290ad1ed5d0917f87a0d9c19ebc42978901
 
 ## 2026-12-03 全场景过程复核
 
-业务主轮、原子轮和续轮使用 Codex Responses、`gpt-6-luna`、`medium`。先复用 `f1240402683d` 普通候选，再把派发受理未知的桌面显示修正装入 `d70e15162c5d`，其配套 Service 与前一候选逐字节一致。审批随原 Tool 终态撤下的修正与桌面修正一起装入 `9e70a25c0eb9`。切断、撤信、失主等保留真实模型响应和当前产品的权限、状态与期限。精确断点仅用隔离测试驱动；操作正式 Native 接口和从可见控件操作分别记证。
+业务主轮、原子轮和续轮使用本机登录通道的 Responses、`gpt-6-luna`、`medium`。先复用 `f1240402683d` 普通候选，再把派发受理未知的桌面显示修正装入 `d70e15162c5d`，其配套 Service 与前一候选逐字节一致。审批随原 Tool 终态撤下的修正与桌面修正一起装入 `9e70a25c0eb9`。切断、撤信、失主等保留真实模型响应和当前产品的权限、状态与期限。精确断点仅用隔离测试驱动；操作正式 Native 接口和从可见控件操作分别记证。
 
 | 场景 | 本轮实测及剩余边界 |
 | --- | --- |
@@ -152,7 +152,7 @@ macOS 普通候选 `cdebe9ef501783a67ea980f0b290ad1ed5d0917f87a0d9c19ebc42978901
 | N9 重连与冷开 | 当前普通候选实际断开子任务观察连接，重连仍读取同一 Service 和派发。改变站会的自然业务问法后，另一次捕获父续轮原部分答复，实际切断再恢复同一连接，原 Run 完成且没有再启动。见 `codex-native-full-omzHBS/n9-disconnect-delegated-full`、`n9-response-handoff-retry`。 |
 | X1 已知失败 | 业务资料缺失和真实子传输失败分开跑。站会父轮结束后只切准确子请求，兄弟成功，失败和成功同一个续轮接纳。回执首帧完整、展开跳转准确。见 `codex-native-missing-2ckAiO`、`codex-native-X1-transport-NDGJ0w`。 |
 | X2 结果未知 | 自然财务交接实际生成临界预览后终止本例 owner，分别取得已知兄弟与未知并存、两项全未知。重开没有自动续跑，保留原账与已知报告。见 `codex-native-full-omzHBS/x2-mixed-delegated-handoff`、`x2-all-delegated-shared-dependency`。 |
-| X3 生产期限 | 暂缓准确子任务的真实 Codex 响应，原子 Run 到第 29 分钟仍活动，激活后 1,800.040 秒按生产期限取消。原父已结束，随后恰有一个父续轮，首个实际模型输入消费准确取消报告，窗口出现一条对应回执，续轮完成。独立核对未执行实际 Shell 的传输分支，历史 Shell 在途未知不唤醒分支仍分开记录。见 `codex-native-x3-full-czVUmH/x3-delegated-transport-control/verified-deadline.json`、`verified-parent-continuation.json`。 |
+| X3 生产期限 | 暂缓准确子任务的真实本机登录通道响应，原子 Run 到第 29 分钟仍活动，激活后 1,800.040 秒按生产期限取消。原父已结束，随后恰有一个父续轮，首个实际模型输入消费准确取消报告，窗口出现一条对应回执，续轮完成。独立核对未执行实际 Shell 的传输分支，历史 Shell 在途未知不唤醒分支仍分开记录。见 `codex-native-x3-full-czVUmH/x3-delegated-transport-control/verified-deadline.json`、`verified-parent-continuation.json`。 |
 | X4 续轮资格 | 普通窗口通过正式 Native 权限入口撤信和恢复。撤信期间四份真实原报告均保存待接纳，根业务模型请求 `9→9`。恢复后自动续轮一次，首个模型使用四准确来源，最终 R-121 评审答复真实显示。冷开一条四成员回执在原答复前，业务请求 `26→26`。基线脚本曾把一条拒绝锚误作报告总数，独立证明保留原脚本失败并核四份各自事件。见 `codex-native-X4-current-NjfhFS/verified-control-and-reply.json`。 |
 | X5 重开与恢复 | 当前普通候选活动重开保留准确 owner、子 Run、原工具和持久派发。三次实际终止 owner 的当前样本均保留原身份，认定派发未知。经正式 Native 接口明确申请恢复原 Run，返回 `run_resume_checkpoint_unavailable`，原主、子实际请求 `4→4`。此前不同候选有可安全接续后同一 Run 成功、已知效果不重做的真模型证据，当前候选未命中该成功窗口。见 `codex-native-full-omzHBS/x5-cold-delegated-full`、`x5-explicit-original-recovery-checked`、`codex-native-x5-safe-9S6ct8`。 |
 | X6 旧记录 | 旧保存等待回执在当前候选冷开可展开，原请求 `8→8`。旧在途批次在中断及换制品后保留原身份，一项未知、一项取消，`6→6`，没有跨版本原样继续。当前合同允许保留原状态与只读历史。见 `codex-native-X6-completed-nk76eL`、`codex-native-X6-inflight-vvXNGu`。 |
@@ -164,7 +164,7 @@ macOS 普通候选 `cdebe9ef501783a67ea980f0b290ad1ed5d0917f87a0d9c19ebc42978901
 
 ## 2026-12-03 桌面子 Agent 工具回执可读性复验
 
-原用户截图对应真实 `codex-native-guide-active-work-EslHih/frames/00117.jpg`。原 Tool 记录显示给在途派发补充 3.8 日志的 `steer/running`，客户端用通用续作标题和回退的子 Agent 名称重复渲染。修复后标题使用已核实的原动作和目标，展开可读原指令。以下证据来自关闭诊断的普通 macOS Electron 制品和 Codex `gpt-6-luna` 中档，用户消息沿自然业务问法。
+原用户截图对应真实 `codex-native-guide-active-work-EslHih/frames/00117.jpg`。原 Tool 记录显示给在途派发补充 3.8 日志的 `steer/running`，客户端用通用续作标题和回退的子 Agent 名称重复渲染。修复后标题使用已核实的原动作和目标，展开可读原指令。以下证据来自关闭诊断的普通 macOS Electron 制品和本机登录的 `gpt-6-luna` 中档，用户消息沿自然业务问法。
 
 | 场景 | 已核实的交互与原结果 |
 | --- | --- |
@@ -180,7 +180,7 @@ macOS 普通候选 `cdebe9ef501783a67ea980f0b290ad1ed5d0917f87a0d9c19ebc42978901
 
 ## 2026-12-03 普通 Agent 发信免审批复验
 
-普通权限中实际注册的内置 `task.message@1` 分类为内部信箱记录。最终普通 macOS 制品 `ac6cbbe01d94…` 使用 Codex `gpt-6-luna` 中档，沿自然财务问法核以下动作。
+普通权限中实际注册的内置 `task.message@1` 分类为内部信箱记录。最终普通 macOS 制品 `ac6cbbe01d94…` 使用本机登录的 `gpt-6-luna` 中档，沿自然财务问法核以下动作。
 
 - 「工作区内修改」样本 `codex-native-mail-idle-action-in-message-1vylRw` 中，主 Agent 转告后直接出现「已入队」。空闲观察 6045 ms 没有新增子轮次、模型请求或接收。用户明确要求拿新凭证复核后，实际只点了一次续作批准，同一子会话的新轮收到原信一次。子 Agent 随后用普通来信回报给主 Agent，准确正文进入父续轮的一次实际模型请求。冷开父会话可从同一位置展开原信，原 Model 身份不变。两封信的 Tool 均零人工审批、零自动审核，共核实 15 次业务模型请求。反向投递和父端 UI 证据见样本内 `child-to-parent`。
 - 「自动审核」样本 `codex-native-mail-idle-auto-QeQ3oA` 和 `codex-native-mail-idle-auto-4uiD5O` 分别使用原问法和自然复述。真实转告直接入队，零人工审批、零自动审核，空闲分别保持 6036 ms 和 6035 ms。随后显式续作的同一子 Agent 收到原信一次，两例各核实 15 次业务模型。原问法的首次样本误选了续作 Tool，窗口在核实动作不符后关闭，原 Tool 得到 `service_shutdown`，Store 未登记新子派发、新子轮次、子模型或邮件。见 `codex-native-mail-idle-auto-mO1P1q/wrong-action-after-close.json`。
@@ -190,7 +190,7 @@ macOS 普通候选 `cdebe9ef501783a67ea980f0b290ad1ed5d0917f87a0d9c19ebc42978901
 
 ## 2026-12-03 直接派发与桌面交付
 
-关闭诊断的 macOS 正常制品 `dedbe371fb5c…` 以 Codex Responses、`gpt-6-luna`、`medium` 接收自然业务输入。通过正常窗口发送文本、展开过程、从原任务行打开子详情、滚动、切换会话和冷重开，逐项核对保存的派发、来信、报告接纳与实际模型输入。
+关闭诊断的 macOS 正常制品 `dedbe371fb5c…` 以本机登录通道的 Responses、`gpt-6-luna`、`medium` 接收自然业务输入。通过正常窗口发送文本、展开过程、从原任务行打开子详情、滚动、切换会话和冷重开，逐项核对保存的派发、来信、报告接纳与实际模型输入。
 
 | 场景 | 实际结果与本机证据 |
 | --- | --- |
@@ -201,9 +201,9 @@ macOS 普通候选 `cdebe9ef501783a67ea980f0b290ad1ed5d0917f87a0d9c19ebc42978901
 
 前一真实样本暴露了两处右栏问题。引导的内部 JSON 与「补充指令」重复，续作原指令仍用普通用户气泡。最终制品按原 Run 与输入来源修复这两项。回放、帧记录与模型验证明细保存在上述本机样本目录。
 
-发信折叠在混合工具组实窗中通过，见 `codex-native-mail-idle-auto-relay-NVbZxX/mail-timeline.json`。最终 macOS 制品 `7ac7b4dbb8ae…` 增加常显箭头并修正键盘焦点框裁边。以相同 Codex 模型和思考档重新跑月结三轮，模型在转告轮只调用发信。发信标题默认收起、鼠标展开、Enter 收起并重开。普通信在 6085 ms 观察期内未启动新子 Run 或模型调用，原信在明确续作后进入同一子 Agent 的新轮一次。验证 14 次业务模型和原文进入实际接收模型。另用最终制品重开 `HOvz69` 的单发信历史，验证标题直接控制原正文，重开过程无新模型调用。见 `codex-native-mail-idle-auto-relay-4gErT8/mail-timeline.json` 与 `codex-native-single-mail-fold-xduWrL/singleton-replay.json`。
+发信折叠在混合工具组实窗中通过，见 `codex-native-mail-idle-auto-relay-NVbZxX/mail-timeline.json`。最终 macOS 制品 `7ac7b4dbb8ae…` 增加常显箭头并修正键盘焦点框裁边。以相同本机登录通道模型和思考档重新跑月结三轮，模型在转告轮只调用发信。发信标题默认收起、鼠标展开、Enter 收起并重开。普通信在 6085 ms 观察期内未启动新子 Run 或模型调用，原信在明确续作后进入同一子 Agent 的新轮一次。验证 14 次业务模型和原文进入实际接收模型。另用最终制品重开 `HOvz69` 的单发信历史，验证标题直接控制原正文，重开过程无新模型调用。见 `codex-native-mail-idle-auto-relay-4gErT8/mail-timeline.json` 与 `codex-native-single-mail-fold-xduWrL/singleton-replay.json`。
 
-发信文案与创建参数诊断的 macOS 制品 `3df732d68268…` 使用同一 Codex 模型和思考档。月结样本显示「已发送」，验证 6032 ms 空闲期新增子 Run 和模型调用均为零，原信在明确续作后接收一次，实际模型共 16 次。站会样本旧首批有 2/4 项启动，回滚方案和客服口径均在零派发时被拒绝。新版冷重开原历史，两条原 Tool 均显示任务名、「未启动」和可折叠的中文原因，无新模型调用。新版第一个站会样本首批 4/4 项启动，动态目录工具行在截图定位时更替，首轮夹具停止，保留未完成收尾的结果。见 `codex-native-mail-idle-auto-relay-5SbrSM/mail-interaction.json`、`codex-native-spawn-history-UBGSlJ/spawn-history-replay.json` 和 `codex-native-directory-progress-WRcJO3/spawn-attempts.json`。 夹具重新定位更替后的原目录行后，以原提问复跑，首批仍为 4/4，四项均完成，四份报告进入实际父模型，目录内容热冷一致，重开新增模型为零。共核实 21 次业务模型。见 `codex-native-directory-progress-g6691R/spawn-attempts.json`、`spawn-contract.json` 和 `model-verification.json`。
+发信文案与创建参数诊断的 macOS 制品 `3df732d68268…` 使用同一本机登录通道模型和思考档。月结样本显示「已发送」，验证 6032 ms 空闲期新增子 Run 和模型调用均为零，原信在明确续作后接收一次，实际模型共 16 次。站会样本旧首批有 2/4 项启动，回滚方案和客服口径均在零派发时被拒绝。新版冷重开原历史，两条原 Tool 均显示任务名、「未启动」和可折叠的中文原因，无新模型调用。新版第一个站会样本首批 4/4 项启动，动态目录工具行在截图定位时更替，首轮夹具停止，保留未完成收尾的结果。见 `codex-native-mail-idle-auto-relay-5SbrSM/mail-interaction.json`、`codex-native-spawn-history-UBGSlJ/spawn-history-replay.json` 和 `codex-native-directory-progress-WRcJO3/spawn-attempts.json`。 夹具重新定位更替后的原目录行后，以原提问复跑，首批仍为 4/4，四项均完成，四份报告进入实际父模型，目录内容热冷一致，重开新增模型为零。共核实 21 次业务模型。见 `codex-native-directory-progress-g6691R/spawn-attempts.json`、`spawn-contract.json` 和 `model-verification.json`。
 
 中间制品 `0ad5e7fc040e9…` 的站会样本保留了收尾故障。一个子 Run 完成后，三个输出收集工作陆续结束，原派发未写入终态，同批其余报告继续等待。测试在正常关窗前保存 Store 和窗口。修复后，最终制品复跑真实站会和五项评审，完成汇总与冷重开验证。报告写入恰撞上晚到附属工作由实际 SQLite 竞争回归受控复现。 `codex-native-directory-progress-qo81uR/stuck-carrier-events.json`
 
@@ -211,7 +211,7 @@ macOS 普通候选 `cdebe9ef501783a67ea980f0b290ad1ed5d0917f87a0d9c19ebc42978901
 
 ## 2026-12-03 站会改分工的两次真实桌面运行
 
-同一 macOS 制品 `3df732d68268…` 使用 Codex `gpt-6-luna`、`medium`。普通提问要求两位协作者分别查退款金额和旧平板，先回复站会进展。变更消息要求停掉旧平板排查、交回原金额协作者核深圳补来的流水、另派一位查回滚。两次用户正文一致，区别是原父轮的「引导发送」和原父轮结束后的「发送明确的新轮次」。发出变更时，两位原子 Agent 均在运行且已发起实际模型请求。最初的观察夹具因按钮状态或任务名匹配错过发送窗口，其记录未计入覆盖。
+同一 macOS 制品 `3df732d68268…` 使用本机登录的 `gpt-6-luna`、`medium`。普通提问要求两位协作者分别查退款金额和旧平板，先回复站会进展。变更消息要求停掉旧平板排查、交回原金额协作者核深圳补来的流水、另派一位查回滚。两次用户正文一致，区别是原父轮的「引导发送」和原父轮结束后的「发送明确的新轮次」。发出变更时，两位原子 Agent 均在运行且已发起实际模型请求。最初的观察夹具因按钮状态或任务名匹配错过发送窗口，其记录未计入覆盖。
 
 - 当前轮引导。初始输入约 12 秒后点击引导，主 Agent 在同一轮先给初始分工，约 27 秒给出调整后的进展。取消和续作指向原子任务，实际金额模型在原子轮接纳深圳流水指令。新增回滚归同一父轮。旧平板取消结果已进入原轮，剩余两份结果在约 70 秒共同唤起一个续轮，约 80 秒给出汇总。共核实 17 次业务模型。见 `codex-native-turn-reallocation-steer-nzoKjL/evidence.json` 和 `desktop-replay.gif`。
 - 另开新轮。初始输入约 30 秒后另开一轮，约 44 秒看到调整后的进展。金额追发进入原子轮，旧平板取消保留原归属，回滚归第二轮。第一批于约 69 秒启动汇总，约 89 秒回复金额与取消结果。第二批于约 91 秒启动汇总，约 110 秒回复完整结论。共核实 24 次业务模型。见 `codex-native-turn-reallocation-new-yVFYh1/evidence.json`、`desktop-replay.gif` 和 `first-auto-summary-before-reply.jpg`。
@@ -219,7 +219,7 @@ macOS 普通候选 `cdebe9ef501783a67ea980f0b290ad1ed5d0917f87a0d9c19ebc42978901
 
 ## 2026-12-03 跨轮调整与一次汇总复验
 
-macOS 普通桌面候选 `6dc39356532d13f6665f2fed0e9d2a17366c092b3141281f46920b643d3339dc`，测试诊断关闭。两条站会业务提问逐字复用原场景，对照在原退款任务仍在运行时另开一轮委派天河店手续费核对。模型自行选择动作。所有业务模型请求逐次核验为 Codex Responses、`gpt-6-luna`、`medium`。以下时间以发出调整或独立任务的消息为起点，证据在 `dist/acceptance`。
+macOS 普通桌面候选 `6dc39356532d13f6665f2fed0e9d2a17366c092b3141281f46920b643d3339dc`，测试诊断关闭。两条站会业务提问逐字复用原场景，对照在原退款任务仍在运行时另开一轮委派天河店手续费核对。模型自行选择动作。所有业务模型请求逐次核验为本机登录通道的 Responses、`gpt-6-luna`、`medium`。以下时间以发出调整或独立任务的消息为起点，证据在 `dist/acceptance`。
 
 | 场景 | 实际归属与回复 | 证据目录 |
 | --- | --- | --- |
@@ -237,7 +237,7 @@ macOS 普通桌面候选 `6dc39356532d13f6665f2fed0e9d2a17366c092b3141281f46920b
 
 ## 2026-12-03 自动汇总开场与子 Agent 消息过程
 
-macOS 普通桌面候选 `ee8313122c48592585268a01a9a67c60793c2336ca30d063c912250ee092cc88` 使用原站会业务提问，测试诊断关闭。以下业务请求逐次核验为 Codex Responses、`gpt-6-luna`、`medium`。时间从用户发出调整或独立任务起算，证据位于 `dist/acceptance`。
+macOS 普通桌面候选 `ee8313122c48592585268a01a9a67c60793c2336ca30d063c912250ee092cc88` 使用原站会业务提问，测试诊断关闭。以下业务请求逐次核验为本机登录通道的 Responses、`gpt-6-luna`、`medium`。时间从用户发出调整或独立任务起算，证据位于 `dist/acceptance`。
 
 | 场景 | 实际结果 | 证据目录 |
 | --- | --- | --- |
@@ -257,15 +257,15 @@ macOS 普通桌面候选 `ee8313122c48592585268a01a9a67c60793c2336ca30d063c91225
 
 31 秒截图对应 `codex-native-agent-opening-steer-CpL8m2/frames/00045.jpg`。这次实窗先点「排队后续输入」，153 毫秒后明确点「引导发送」。SQLite 的原 `input.follow_up` 以 `steered_before_apply` 结算，随后由 `input.steer` 在 22:44:46.440 应用到原父轮。截图里分工正文对应的模型已结束，原父轮持续到 22:45:02.240。此前另开新轮对照是在原轮结束后手动发送 `run.start`。
 
-同一桌面候选的普通排队对照 `codex-native-agent-opening-queued-8cHBAh` 使用相同业务提问，提交调整时只点主发送按钮。22:56:48.141 受理 `input.follow_up`（`b2254ca6…`），原轮工作期间只显示队列条目。原父轮于 22:56:52.049 结算，104 毫秒后同一队列命令启动独立新轮（`7301c435…`）。条目随后被一条新轮开场气泡接替。上一轮的分工保留为最终回复，悬停可见复制按钮。主会话没有 `input.steer`。共 12 次真实请求，逐次核验为 Codex Responses、`gpt-6-luna`、`medium`。证据见同目录的 `queue-turn-proof.json`、`evidence.json`、`02a-user-message-in-queue.png` 和 `02b-auto-send-new-turn.png`。以上时刻均为北京时间。
+同一桌面候选的普通排队对照 `codex-native-agent-opening-queued-8cHBAh` 使用相同业务提问，提交调整时只点主发送按钮。22:56:48.141 受理 `input.follow_up`（`b2254ca6…`），原轮工作期间只显示队列条目。原父轮于 22:56:52.049 结算，104 毫秒后同一队列命令启动独立新轮（`7301c435…`）。条目随后被一条新轮开场气泡接替。上一轮的分工保留为最终回复，悬停可见复制按钮。主会话没有 `input.steer`。共 12 次真实请求，逐次核验为本机登录通道的 Responses、`gpt-6-luna`、`medium`。证据见同目录的 `queue-turn-proof.json`、`evidence.json`、`02a-user-message-in-queue.png` 和 `02b-auto-send-new-turn.png`。以上时刻均为北京时间。
 
 ### 同轮引导的正文间距
 
-在两个桌面候选冷开同一份 `steer-CpL8m2` 会话并展开原轮。14 px 字号下，阶段正文底边至引导气泡顶边从 11.2 CSS px 调整为 22.4 CSS px，前一工具区到正文仍实测 11.2 CSS px。`codex-native-agent-opening-cold-k2STui` 与 `codex-native-agent-opening-cold-ADCrGg` 保存原图和 `guide-layout.json`，均无新增模型。另用原业务提问实测 `codex-native-agent-opening-steer-wPw3AX`。引导在原轮运行时接管为一条气泡，实测 22.4 CSS px，随后正常完成本次汇总。共 18 次真实 Codex Responses `gpt-6-luna` 中档模型请求。
+在两个桌面候选冷开同一份 `steer-CpL8m2` 会话并展开原轮。14 px 字号下，阶段正文底边至引导气泡顶边从 11.2 CSS px 调整为 22.4 CSS px，前一工具区到正文仍实测 11.2 CSS px。`codex-native-agent-opening-cold-k2STui` 与 `codex-native-agent-opening-cold-ADCrGg` 保存原图和 `guide-layout.json`，均无新增模型。另用原业务提问实测 `codex-native-agent-opening-steer-wPw3AX`。引导在原轮运行时接管为一条气泡，实测 22.4 CSS px，随后正常完成本次汇总。共 18 次真实本机登录通道的 Responses `gpt-6-luna` 中档模型请求。
 
 ### 排队列表的滚动
 
-较早实窗 `codex-native-agent-opening-queued-8cHBAh/02a-user-message-in-queue.png` 录到单条排队即显示滚动条。队列行固定为 30 px，引导按钮的实际高度为 32 px，导致短行出现溢出。修复版 `codex-native-agent-opening-queued-BSxQxs` 在相同业务提问中测得单条列表内容和视口均为 32 CSS px，垂直滚动槽为 0，引导按钮完整落在列表内。队列条目随后独立开启新一轮并正常汇总，上一轮的复制栏可用。此例 21 次实际请求均为 Codex Responses `gpt-6-luna` 中档，详见 `queue-scroll-proof.json`、`queue-turn-proof.json`、原图和 `desktop-replay.gif`。
+较早实窗 `codex-native-agent-opening-queued-8cHBAh/02a-user-message-in-queue.png` 录到单条排队即显示滚动条。队列行固定为 30 px，引导按钮的实际高度为 32 px，导致短行出现溢出。修复版 `codex-native-agent-opening-queued-BSxQxs` 在相同业务提问中测得单条列表内容和视口均为 32 CSS px，垂直滚动槽为 0，引导按钮完整落在列表内。队列条目随后独立开启新一轮并正常汇总，上一轮的复制栏可用。此例 21 次实际请求均为本机登录通道的 Responses `gpt-6-luna` 中档，详见 `queue-scroll-proof.json`、`queue-turn-proof.json`、原图和 `desktop-replay.gif`。
 
 Chrome 隔离窗口用实际队列组件和同一制品样式展示一条、六条、再回到一条。六条时视口 144 CSS px、内容 202 CSS px，各行完整，滚轮可到达末行并执行删除。回到一条后可见高度和内容高度均为 32 CSS px，滚动位置回到起点。见 `codex-native-queue-layout-6iELBN/layout.json` 和两张原图。
 
@@ -275,7 +275,7 @@ Chrome 隔离窗口用实际队列组件和同一制品样式展示一条、六�
 
 ## 2026-12-04 旧版桌面按邻接归组的对照
 
-普通 macOS Electron 候选 `46c59fd51fd893b8d9e91e6dd7ff58684d9179a7a87f6f8817b88f9637822175` 实际发送原退款站会请求。原两项后台核查仍在运行时，用户另发一条自然的天河手续费核对请求。退款和天河分别收到两份及一份实际报告。两个汇总按通知、流式正文、定稿的顺序接在第二条用户消息下，所有汇总阶段均只有两个可见用户轮。前两段已完成进展保留复制入口，后续两份回复完成后各新增自己的复制入口。两个报告 Run 已保存独立接纳来源，该候选的用户 Turn 归属仍由客户端按相邻位置处理。25 次实际模型请求逐次核实为 Codex Responses `gpt-6-luna` 中档。见 `dist/acceptance/codex-native-agent-opening-unrelated-gQFwYq` 的 `hot-append-proof.json`、`desktop-replay.gif` 及两张 `opening-*-live.png`。
+普通 macOS Electron 候选 `46c59fd51fd893b8d9e91e6dd7ff58684d9179a7a87f6f8817b88f9637822175` 实际发送原退款站会请求。原两项后台核查仍在运行时，用户另发一条自然的天河手续费核对请求。退款和天河分别收到两份及一份实际报告。两个汇总按通知、流式正文、定稿的顺序接在第二条用户消息下，所有汇总阶段均只有两个可见用户轮。前两段已完成进展保留复制入口，后续两份回复完成后各新增自己的复制入口。两个报告 Run 已保存独立接纳来源，该候选的用户 Turn 归属仍由客户端按相邻位置处理。25 次实际模型请求逐次核实为本机登录通道的 Responses `gpt-6-luna` 中档。见 `dist/acceptance/codex-native-agent-opening-unrelated-gQFwYq` 的 `hot-append-proof.json`、`desktop-replay.gif` 及两张 `opening-*-live.png`。
 
 同一制品冷开三份历史真实模型会话。两批独立工作按当次实际交付顺序接在第二用户轮（`codex-native-append-cold-xYhdry`）。跨轮调整的汇总留在第二用户轮，后面另问的开关仍在第三轮（`codex-native-append-cold-JcqaEx`）。明确使用「引导发送」的会话仍只有一个用户轮，补充要求和后到的汇总依次可读（`codex-native-append-cold-KCltgX`）。三个 `cold-append-proof.json` 均核对结果通知默认收起、展开只显示一条竖线、点击进入准确的原子派发、每段都能复制原正文且历史重开新增零模型请求。
 
@@ -283,7 +283,7 @@ Chrome 隔离窗口用实际队列组件和同一制品样式展示一条、六�
 
 ## 2026-12-04 持久用户 Turn 归属复验
 
-普通 macOS Electron 候选 `39e18f9b64225435d5e752700584427d6da6b6691ea4631e0ddf640505bed13e` 先接收退款站会请求，在两位子 Agent 正工作时再接收独立天河核对。这条实窗共有 22 次真实 Codex Responses `gpt-6-luna` 中档请求。退款、天河两批先后到达，三份实际报告各按原派发入账。两批的接纳命令、公开 Run、历史通知和桌面各段均使用第二条用户消息的 Turn ID `1cb80ba5…`。每条通知先于自己的回复，两条用户输入和四段已交付回复的读取、复制均通过。天河回复还引用了共享历史中已交付的退款结论，模型档案核实两批报告来源各自准确。证据见 `dist/acceptance/codex-native-agent-opening-unrelated-DJ3bmr` 的 `durable-turn-proof.json`、`native-public-turn-view.json` 和原始窗口帧。
+普通 macOS Electron 候选 `39e18f9b64225435d5e752700584427d6da6b6691ea4631e0ddf640505bed13e` 先接收退款站会请求，在两位子 Agent 正工作时再接收独立天河核对。这条实窗共有 22 次真实本机登录通道的 Responses `gpt-6-luna` 中档请求。退款、天河两批先后到达，三份实际报告各按原派发入账。两批的接纳命令、公开 Run、历史通知和桌面各段均使用第二条用户消息的 Turn ID `1cb80ba5…`。每条通知先于自己的回复，两条用户输入和四段已交付回复的读取、复制均通过。天河回复还引用了共享历史中已交付的退款结论，模型档案核实两批报告来源各自准确。证据见 `dist/acceptance/codex-native-agent-opening-unrelated-DJ3bmr` 的 `durable-turn-proof.json`、`native-public-turn-view.json` 和原始窗口帧。
 
 第一个另开轮调整样本 `codex-native-agent-opening-new-bcRAfz` 实际触发新增、取消和向原子 Agent 追发。停止发生时原 Shell Tool 已进适配器，子 Run 取消，操作状态保留为结果未知。原恢复围栏暂停自动汇总，另两份已成功的报告保留为待接纳。此样本不能用来证明最终结论的归属。
 
@@ -295,7 +295,7 @@ Chrome 隔离窗口用实际队列组件和同一制品样式展示一条、六�
 
 普通 macOS 候选 `b4b1881b6860a8b252eb52f74ff3d661b53e532abf936e6a26877e54e29ad267` 冷开相同的 `new-F1FCN3` 真实模型会话。停止、补充工作和回滚新派发首次呈现为默认收起的「子 Agent 操作 · 3 项」。展开按原顺序读取「已停止」、补充指令及回滚状态，实际进入准确回滚子详情。重新打开组后原已展开的补充指令仍可读取。结果通知在收起、悬停、展开和再收起四态下，图标左缘与普通工具、用时及正文同列。旧候选与新候选相比，起始侧偏移从 8 CSS px 降为 0，展开竖线与信封图标中心对齐。冷开新增零模型。见 `codex-native-report-row-alignment-pVptxv` 和 `codex-native-report-row-alignment-vQiAPk` 的 `opening-alignment-proof.json` 与原图。
 
-同一候选重新跑真实桌面「另开轮调整」样例 `codex-native-agent-operations-new-J0q5zF`。归档逐次核实 23 次模型调用均为 Codex `gpt-6-luna`、思考中档。默认收起的两项组在运行中实际点开，第三项到达后沿用同一组头和用户 Turn，保留展开状态。确认停止、同一运行收到补充、回滚任务从工作中到已完成，折叠重开后补充指令仍展开，子任务入口打开原报告。见 `operations-proof.json`、`evidence.json`、`operations-first-3-items.png` 和 `operations-settled-expanded.png`。
+同一候选重新跑真实桌面「另开轮调整」样例 `codex-native-agent-operations-new-J0q5zF`。归档逐次核实 23 次模型调用均为本机登录的 `gpt-6-luna`、思考中档。默认收起的两项组在运行中实际点开，第三项到达后沿用同一组头和用户 Turn，保留展开状态。确认停止、同一运行收到补充、回滚任务从工作中到已完成，折叠重开后补充指令仍展开，子任务入口打开原报告。见 `operations-proof.json`、`evidence.json`、`operations-first-3-items.png` 和 `operations-settled-expanded.png`。
 
 Desktop 和共享 UI 的 6 份定向用例共 158 项通过，覆盖单条直显、组内补充指令、从两项到三项的阅读选择与键盘焦点、正文和不同 Run 的边界及实际 HTTP 投影。
 
@@ -303,7 +303,7 @@ Desktop 和共享 UI 的 6 份定向用例共 158 项通过，覆盖单条直显
 
 ## 2026-12-04 等待与接续时的复制行
 
-普通 macOS Electron 候选 `97cae060b14c38a788e00faeebf805f00d7a97b1cbff2fea46a9b046aed6b14e` 使用原退款站会和独立天河手续费业务问法。封存的 34 次请求逐次核实为 Codex Responses `gpt-6-luna` 中档。通过普通桌面发送，模型自行派发与交付。下列目录均位于 `dist/acceptance`，保存完整窗口录屏 `desktop-replay.mp4`、原始截图及 `reply-copy-proof.json`。
+普通 macOS Electron 候选 `97cae060b14c38a788e00faeebf805f00d7a97b1cbff2fea46a9b046aed6b14e` 使用原退款站会和独立天河手续费业务问法。封存的 34 次请求逐次核实为本机登录通道的 Responses `gpt-6-luna` 中档。通过普通桌面发送，模型自行派发与交付。下列目录均位于 `dist/acceptance`，保存完整窗口录屏 `desktop-replay.mp4`、原始截图及 `reply-copy-proof.json`。
 
 | 场景 | 真实桌面结果 | 证据目录 |
 | --- | --- | --- |
@@ -318,11 +318,11 @@ Desktop 和共享 UI 的 6 份定向用例共 158 项通过，覆盖单条直显
 
 普通 macOS 候选 `c0ddd8866c7c8387192ceb109260491b50292811658ff2e3615580549784c19f` 冷开分轮样本的原真实历史，保留原 21 次模型记录，新增零次模型请求。两段自动汇总均直接接在第二轮内。退款通知下直接显示「已思考」，实际展开后可读其摘要；两条结果通知仍可分别展开并打开准确的旧平板和天河子报告。两轮末尾的复制入口均实点比对原文。见 `dist/acceptance/codex-native-direct-summary-cold-bBLw7i/direct-summary-cold-proof.json` 及 `01-internal-trace-open.png`。
 
-同一候选另用原退款问法实跑 15 次 Codex `gpt-6-luna` 中档请求。汇总样本此次只生成正文，未命中驱动要求实际产生思考或工具过程行的断言。保留的 24 次实窗采样均无外层折叠，其中 22 次显示静态汇总状态。见 `dist/acceptance/codex-native-summary-direct-single-rw4Fz9` 的 `viewport-layout-samples.json` 和 `desktop-replay.mp4`。87 项共享 UI 和 Native 回归覆盖已有思考及工具的汇总段从进行中到完成的接管、冷读和独立展开。
+同一候选另用原退款问法实跑 15 次本机登录的 `gpt-6-luna` 中档请求。汇总样本此次只生成正文，未命中驱动要求实际产生思考或工具过程行的断言。保留的 24 次实窗采样均无外层折叠，其中 22 次显示静态汇总状态。见 `dist/acceptance/codex-native-summary-direct-single-rw4Fz9` 的 `viewport-layout-samples.json` 和 `desktop-replay.mp4`。87 项共享 UI 和 Native 回归覆盖已有思考及工具的汇总段从进行中到完成的接管、冷读和独立展开。
 
 ### 同候选的全场景复验
 
-普通 macOS 候选 `c0ddd8866c7c8387192ceb109260491b50292811658ff2e3615580549784c19f`。业务问题从普通输入框提交，模型实际请求核对 Codex Responses、`gpt-6-luna`、`medium`。下列路径相对 `dist/acceptance`。技术 Run、可见用户 Turn、模型实际接纳的报告和最终答复正文各按对应记录核实。
+普通 macOS 候选 `c0ddd8866c7c8387192ceb109260491b50292811658ff2e3615580549784c19f`。业务问题从普通输入框提交，模型实际请求核对本机登录通道的 Responses、`gpt-6-luna`、`medium`。下列路径相对 `dist/acceptance`。技术 Run、可见用户 Turn、模型实际接纳的报告和最终答复正文各按对应记录核实。
 
 | 场景 | 当前候选实窗观察 |
 | --- | --- |
@@ -350,7 +350,7 @@ Desktop 和共享 UI 的 6 份定向用例共 158 项通过，覆盖单条直显
 | --- | --- |
 | X1 已知失败 | 源资料缺失与终态失败分别复验。缺客服文件的样本保留来源与正式话术未核实，另用隔离代理对准旧端子模型造成实际终止性传输故障。原失败与三份成功一起汇总。父模型后来对明确失败的旧端做了新派发，第二次通知来自该新派发。原失败及成功的条目均选中正确的子 Agent 标签，但右栏每次仍在加载。无故障候选重开同一实际历史后，两条各等 24 秒仍不能加载正文，模型请求无增量。`codex-native-X1-transport-qdTeTp`、`codex-native-X1-cold-open-kyclAg`。 |
 | X2 结果未知 | 单项停止得到准确的子任务 `outcome_unknown`，四位兄弟成功，父 Run 未自动唤醒。两份待接纳报告冷开仍可读。独立外部故障中保留广州已结算、深圳效果未知，冷开从原广州任务行打开报告、草稿保持、真实模型 `19→19`。全未知变体在两份预览写出且两个原 Shell Job 仍在途时终止隔离执行进程，冷开两原子任务都显示结果未知，源文件和两份预览哈希保持，真实模型 `14→14`，原 Run 身份保持，零自动续跑。`codex-native-stop-active-RtizpY/x2-cold-current/x2-mixed-cold-proof.json`、`codex-native-x2-mixed-unknown-CEoGhu/x2-mixed-unknown-proof.json`、`codex-native-x2-all-unknown-RX8cdB/x2-all-unknown-proof.json`。 |
-| X3 生产期限 | 隔离代理在准确子请求已取得真实 Codex 上游响应后暂停递交。正常 1,800 秒期限保持。旧版兼容的原子 Run 与派发于激活后 1,800.037 秒以 `child_deadline_exceeded` 取消。原父已经结束，四份状态及报告归一次技术续跑并接续原用户 Turn。首个汇总模型实际收到准确取消来源，定稿正文保留 3.8 验证缺口，但没有交代该子工作已超时。普通冷开仍有完整正文和一条可展开通知，原模型执行身份 `38→38`。本例命中模型等待期限，未重跑长时 Shell 在途效应期限。`codex-native-X3-deadline-TJx1o4/verified-original-deadline-source.json`、`codex-native-X3-cold-open-NuuVzH/report.json`。 |
+| X3 生产期限 | 隔离代理在准确子请求已取得真实本机登录通道上游响应后暂停递交。正常 1,800 秒期限保持。旧版兼容的原子 Run 与派发于激活后 1,800.037 秒以 `child_deadline_exceeded` 取消。原父已经结束，四份状态及报告归一次技术续跑并接续原用户 Turn。首个汇总模型实际收到准确取消来源，定稿正文保留 3.8 验证缺口，但没有交代该子工作已超时。普通冷开仍有完整正文和一条可展开通知，原模型执行身份 `38→38`。本例命中模型等待期限，未重跑长时 Shell 在途效应期限。`codex-native-X3-deadline-TJx1o4/verified-original-deadline-source.json`、`codex-native-X3-cold-open-NuuVzH/report.json`。 |
 | X4 续轮授权 | 在隔离样本准确延后真实子响应，经正式 Native 权限命令撤信。四份报告保存为待接纳，根业务模型 `9→9`。恢复信任后原四个来源各接纳一次，只有一次自动续跑，根模型 `9→12`，桌面主答复可读。受信宿主明确不给空闲续轮授权的隔离对照中，实际子结果仍保存，后续普通用户轮接纳。见 `codex-native-X4-controlled-Cq2pLi/report.json`、`codex-native-X4-trusted-host-no-grant-ETsVYY/report.json`。 |
 | X5 活动重开与恢复 | 活动重开保留原执行进程、原父 Run 和原子派发，各子工作自然完成。终止独立 Service 后重开时，正式启动恢复在原 Run 产生真实新模型请求，原派发只有一次。显式恢复因自动恢复已占用原 Run 返回 `run_resume_busy`。第三次样本继续观察至父答复及结果汇总均结束，普通冷开原模型执行身份 `48→48`。人工恢复的成功分支未命中。`codex-native-X5-active-cold-VwaWsp/report.json`、`codex-native-X5-explicit-recovery-MSRdhw/report.json`、`codex-native-X5-completed-cold-OxRwvW/report.json`。 |
 | X6 旧历史 | 普通候选冷开旧制品真实历史，展开保留的「等待子 Agent」记录，两个原正文可读，目标样本新增模型 `8→8`。另开原先在途的真实旧记录，保留已有计数 `1→1` 及一项未知、两项取消的原身份，未发生跨版本续跑。`codex-native-X6-old-completed-NwT7QB`、`codex-native-X6-old-inflight-raMbV1`。 |
@@ -364,7 +364,7 @@ X1 对相同原档调用正式目录读取时返回 `service_unavailable`。用�
 
 ## 2026-12-04 汇总目标、创建确认与桌面恢复复验
 
-普通 macOS 候选 `277311e650da53170e51826eb38baa45507b7054fa6880b4275379a96ff880a2` 使用 Codex Responses `gpt-6-luna`、中档推理和原自然提问。协作事实随新的派工回执和报告接纳，固定系统提示、工具目录和 Loop 保持原序。首轮试改 `d711f1e5` 只在首份报告中保留原任务摘录，`codex-native-interruption-idle-fCDwuK` 仍把退款报告续轮答成财务问题。最终收齐的报告也封存准确回复目标。新候选用空闲发送与活动期间普通发送两条路线复验。
+普通 macOS 候选 `277311e650da53170e51826eb38baa45507b7054fa6880b4275379a96ff880a2` 使用本机登录通道的 Responses `gpt-6-luna`、中档推理和原自然提问。协作事实随新的派工回执和报告接纳，固定系统提示、工具目录和 Loop 保持原序。首轮试改 `d711f1e5` 只在首份报告中保留原任务摘录，`codex-native-interruption-idle-fCDwuK` 仍把退款报告续轮答成财务问题。最终收齐的报告也封存准确回复目标。新候选用空闲发送与活动期间普通发送两条路线复验。
 
 | 场景 | 实际结果与本机证据 |
 | --- | --- |
@@ -378,7 +378,7 @@ Provider 实际缓存用量以父侧业务请求汇总。原问题样本对最�
 
 ## 2026-12-04 跨 Run 的会话前缀复用
 
-对照 `277311e650da…` 和 `586bcc33bcd7…` 两个普通 macOS Electron 候选。逐次核对业务请求均为 Codex Responses `gpt-6-luna`、思考中档。同一场景沿用相同自然提问，通过桌面发送。缓存用量取原在线响应的 `cached_tokens` 和 `input_tokens`。前缀项数取封存请求经现有 SDK 和生产 Codex 请求转换的离线复演，每个对照的系统指令和工具定义在跨 Run 两侧均逐字一致。复演没有发出网络请求。普通场景首轮的上游预热状态有差异，百分比是实测样本值。
+对照 `277311e650da…` 和 `586bcc33bcd7…` 两个普通 macOS Electron 候选。逐次核对业务请求均为本机登录通道的 Responses `gpt-6-luna`、思考中档。同一场景沿用相同自然提问，通过桌面发送。缓存用量取原在线响应的 `cached_tokens` 和 `input_tokens`。前缀项数取封存请求经现有 SDK 和生产本机登录通道请求转换的离线复演，每个对照的系统指令和工具定义在跨 Run 两侧均逐字一致。复演没有发出网络请求。普通场景首轮的上游预热状态有差异，百分比是实测样本值。
 
 | 进入新 Run 的首个父模型请求 | 旧版输入前缀 | 新版输入前缀 | 旧版缓存命中 | 新版缓存命中 |
 | --- | ---: | ---: | ---: | ---: |
@@ -395,7 +395,7 @@ Provider 实际缓存用量以父侧业务请求汇总。原问题样本对最�
 
 ### 同一自动汇总场景的串行复跑
 
-沿用候选 `586bcc33bcd7…` 与退款站会的普通用户原话，串行跑了五次 Codex `gpt-6-luna` 中档。各场窗口结束后再提交下一场。相邻场次从末个模型完成到下场首次派发间隔 16.639–20.609 秒。三次形成一次自动汇总，四份报告各按原派发接纳一次，答复接续原用户 Turn。下表的间隔单独测量同场前一父模型完成至首个汇总请求派发，期间子调用按派发时刻计数。
+沿用候选 `586bcc33bcd7…` 与退款站会的普通用户原话，串行跑了五次本机登录的 `gpt-6-luna` 中档。各场窗口结束后再提交下一场。相邻场次从末个模型完成到下场首次派发间隔 16.639–20.609 秒。三次形成一次自动汇总，四份报告各按原派发接纳一次，答复接续原用户 Turn。下表的间隔单独测量同场前一父模型完成至首个汇总请求派发，期间子调用按派发时刻计数。
 
 | 本机样本 | 上一请求前缀 | 上游命中 Token | 间隔 | 间隔内子业务／审核请求 |
 | --- | ---: | ---: | ---: | ---: |
@@ -403,6 +403,6 @@ Provider 实际缓存用量以父侧业务请求汇总。原问题样本对最�
 | `codex-native-handoff-eaQgKo` | 22/22 项 | 8,960/25,717（34.84%） | 22.371 秒 | 5／1 |
 | `codex-native-handoff-LEXEwx` | 21/21 项 | 6,272/34,965（17.94%） | 37.613 秒 | 4／4 |
 
-另两次未形成跨 Run 自动汇总。`codex-native-handoff-CbecbH` 在仍活动的原父 Run 接纳四份报告，同一 Run 内一对请求保留 57/57 项前缀，间隔 0.302 秒，仍命中 0/30,913。`codex-native-handoff-20VuIY` 有一项子 Shell 结果未知，只接纳了三份成功报告。Codex 串行样本没有复现跨 Run 自动汇总的 0%，同 Run 样本则表明零命中也会发生在保留完整前缀的情况下。证据见 `dist/acceptance/codex-serial-cache-20261204/serial-codex-evidence.json`。
+另两次未形成跨 Run 自动汇总。`codex-native-handoff-CbecbH` 在仍活动的原父 Run 接纳四份报告，同一 Run 内一对请求保留 57/57 项前缀，间隔 0.302 秒，仍命中 0/30,913。`codex-native-handoff-20VuIY` 有一项子 Shell 结果未知，只接纳了三份成功报告。本机登录通道串行样本没有复现跨 Run 自动汇总的 0%，同 Run 样本则表明零命中也会发生在保留完整前缀的情况下。证据见 `dist/acceptance/codex-serial-cache-20261204/serial-codex-evidence.json`。
 
 同一候选的 DeepSeek `deepseek-v4-flash` 中档对照保留 28/28 项上一请求消息，首个自动汇总命中 20,608/60,714（33.94%）。相邻父请求间隔 102.067 秒，期间派发 38 次子业务和 31 次子审核请求。上述请求的拼装记录均保留完整前缀，实际命中取自各自的在线响应。样本的间隔、并发请求和请求长度不同，无法据此确定上游缓存未命中的原因。证据见 `dist/acceptance/deepseek-native-handoff-gs3az7/deepseek-cache-proof.json`。

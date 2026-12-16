@@ -401,7 +401,8 @@ export async function prepareRunCheckpoint(
         (entry.kind === 'skill' || entry.kind === 'skill_catalogue'),
     );
     for (const skill of skills) assertContextSource(skill);
-    if (skills.length) result.sealedSkillSources = skills;
+    // An empty sealed set proves that no Skill body or directory was disclosed.
+    result.sealedSkillSources = skills;
   }
   // Before removal, an ordinary Run could pause at an in-band input
   // interpreter without a processing Run configuration. Retire that exact

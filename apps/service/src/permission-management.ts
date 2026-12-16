@@ -66,6 +66,7 @@ export interface PermissionManagementPort {
       workspaceId: string;
       canonicalIdentity: string;
       externalReadScopeDigest: string;
+      workspaceOnly?: true;
       trusted: boolean;
       ifRevision: string;
     },
@@ -152,7 +153,7 @@ export function createPermissionManagement(options: {
       const readScopes = [
         { kind: 'workspace', description: '当前工作区内的文件、项目指令与 Skill 资料' },
       ];
-      const external: unknown[] = [];
+      const external: { kind: string; [key: string]: unknown }[] = [];
       const skillPath = join(options.profile.profilePath, 'skills');
       try {
         const entry = await lstat(skillPath, { bigint: true });
@@ -170,8 +171,8 @@ export function createPermissionManagement(options: {
             description: '当前 profile 的宿主限定 Skill 根目录资料',
           });
         }
-      } catch (error) {
-        if ((error as { code?: string }).code !== 'ENOENT') throw error;
+      } catch {
+        // An unreadable optional root grants no access and cannot invalidate the project.
       }
       if (options.nativeShellRead) {
         external.push({
@@ -189,6 +190,7 @@ export function createPermissionManagement(options: {
         host,
         canonicalIdentity,
         externalReadScopeDigest: sha(canonical(external)),
+        scopeHashes: external.map((entry) => sha(canonical(entry))),
         readScopes,
       };
     } catch {
@@ -329,9 +331,7 @@ export function createPermissionManagement(options: {
       // Registration permits metadata discovery without granting execution rights.
       if (
         (options.writable === false && saved?.canonicalIdentity !== actual.canonicalIdentity) ||
-        (saved &&
-          (saved.trusted !== true ||
-            saved.externalReadScopeDigest !== actual.externalReadScopeDigest))
+        (saved && saved.trusted !== true)
       )
         throw new AgentError('workspace_untrusted');
       return {
@@ -342,10 +342,7 @@ export function createPermissionManagement(options: {
     },
     async readTrust(input) {
       const { actual, control, saved } = await workspaceControl(input);
-      const changed =
-        saved !== null &&
-        (saved.canonicalIdentity !== actual.canonicalIdentity ||
-          saved.externalReadScopeDigest !== actual.externalReadScopeDigest);
+      const changed = saved !== null && saved.canonicalIdentity !== actual.canonicalIdentity;
       const trusted = !changed && saved?.trusted === true;
       return {
         storeId: input.expectedStoreId,
@@ -355,7 +352,15 @@ export function createPermissionManagement(options: {
         revision: control.revision,
         canonicalIdentity: actual.canonicalIdentity,
         externalReadScopeDigest: actual.externalReadScopeDigest,
-        readScopes: actual.readScopes,
+        readScopes: actual.readScopes.map((scope, index) => {
+          if (!index || !trusted) return scope;
+          const hash = actual.scopeHashes[index - 1]!;
+          if (Array.isArray(saved.scopeHashes) && saved.scopeHashes.includes(hash)) return scope;
+          return {
+            kind: scope.kind + '_pending',
+            description: '待单独确认 · ' + scope.description,
+          };
+        }),
       };
     },
     async setMode(input) {
@@ -382,7 +387,15 @@ export function createPermissionManagement(options: {
         !/^[a-f0-9]{64}$/.test(input.externalReadScopeDigest)
       )
         throw new AgentError('invalid_permission_request');
-      await runtime(input);
+      // Replay must use the original private evidence even after a directory changes.
+      const prior = await (await runtime(input)).getHostMutation(input);
+      const observed =
+        !prior && input.trusted && !input.workspaceOnly ? await scopes(input) : undefined;
+      const scopeHashes = prior
+        ? object(prior.safeRequest).scopeHashes!
+        : observed?.externalReadScopeDigest === input.externalReadScopeDigest
+          ? observed.scopeHashes
+          : [];
       return write(
         input,
         'workspace.trust',
@@ -392,6 +405,8 @@ export function createPermissionManagement(options: {
           workspaceId: input.workspaceId,
           canonicalIdentity: input.canonicalIdentity,
           externalReadScopeDigest: input.externalReadScopeDigest,
+          ...(input.workspaceOnly ? { workspaceOnly: true } : {}),
+          scopeHashes,
           trusted: input.trusted,
           ifRevision: input.ifRevision,
         },

@@ -4,7 +4,7 @@ Status: implemented
 
 ## Problem
 
-2026-12-06 在 Windows Kite 桌面版用真实 Codex `gpt-6-luna`（中），以普通用户措辞完成了三轮隔离实测。三轮区别在于是否重新送审、能否登记完成。证据来自 `dist/acceptance/plan-compaction-codex-luna-medium/` 的窗口截图、正常界面操作和 SQLite 执行记录。
+2026-12-06 在 Windows Kite 桌面版用真实本机登录的 `gpt-6-luna`（中），以普通用户措辞完成了三轮隔离实测。三轮区别在于是否重新送审、能否登记完成。证据来自 `dist/acceptance/plan-compaction-codex-luna-medium/` 的窗口截图、正常界面操作和 SQLite 执行记录。
 
 | 实测路径 | 观察结果 | 问题所在 |
 | --- | --- | --- |
@@ -20,8 +20,6 @@ Status: implemented
 
 | 产品 | 公开交互 | 对 Kite 的启示 |
 | --- | --- | --- |
-| Codex | `/plan` 研究并澄清，结构化方案由客户端渲染。公开源码将方案呈现与 `update_plan` 执行清单分开。 [官方说明](https://developers.openai.com/blog/run-long-horizon-tasks-with-codex) · [公开模板](https://github.com/openai/codex/blob/main/codex-rs/collaboration-mode-templates/templates/plan.md) | 将用户审阅的方案和实施时更新的步骤视为独立状态。 |
-| Claude Code | 规划时研究并生成方案，可继续修改或打开编辑器。批准后退出计划模式，终端审批选项还可以选择后续权限模式。 [官方权限模式](https://code.claude.com/docs/en/permission-modes#review-and-approve-a-plan) | 保留清楚的「继续修改」和「开始实施」分岔。Kite 延续现有的工具权限独立选择。 |
 | Cursor | 内联查看和修改方案及待办项，可直接从方案开始 Build，也可将 Markdown 另存到工作区。 [Plan Mode 官方介绍](https://cursor.com/blog/plan-mode) | 审阅卡是开始实施的入口。导出文件是独立用途。 |
 | VS Code Copilot | 审阅卡可打开完整 Markdown、编辑或提交反馈，对开始实施有独立动作。官方明确区分批准方案与批准工具。 [官方指南](https://code.visualstudio.com/docs/agents/run/planning#review-and-refine-the-plan) | 反馈后继续审阅新版，实施按钮绑定所见版本和明确的用户动作。 |
 
@@ -54,7 +52,7 @@ Status: implemented
 
 ## Consequences
 
-- Windows 普通桌面实测用 Codex `gpt-6-luna`（中）创建双步骤方案并提交修改意见。原轮保存第 2 版后，Kite 自动送审，等待批准期间没有额外模型请求。一次实施批准、零工具审批，批准后摘要先显示进行中，随后模型创建并读回标记文件，两步均完成。两个版本文件的内容及摘要都经核验。证据为本机 `dist/acceptance/plan-compaction-codex-luna-medium/windows-1796550213709/ordinary-user-audit.json` 和 02–05 阶段截图。
+- Windows 普通桌面实测用本机登录的 `gpt-6-luna`（中）创建双步骤方案并提交修改意见。原轮保存第 2 版后，Kite 自动送审，等待批准期间没有额外模型请求。一次实施批准、零工具审批，批准后摘要先显示进行中，随后模型创建并读回标记文件，两步均完成。两个版本文件的内容及摘要都经核验。证据为本机 `dist/acceptance/plan-compaction-codex-luna-medium/windows-1796550213709/ordinary-user-audit.json` 和 02–05 阶段截图。
 - 初次切换会话发现自动送审卡缺少历史位置。补齐 Native 回读后，重新启动窗口并切换会话，确认两版均可展开，原批准保留。回读未发送模型请求。最终构建的回读截图在同一验收目录下的 `windows-1796550986113/06-both-versions-after-reopening-chat.png`。
 - 最终构建的文件工具路径完成同一双步骤测试。该次由正常模型响应提交新版审阅，原卡在运行中和完成后均保留。两个步骤分别先登记进行中，再执行创建和读回操作。两份方案写入分别保留，切换会话后可完整展开。复验的截图与回执核验结果在 `windows-1796551172514/`。另一次模型选择 Shell 时观察到当前权限要求的一次 Shell 操作确认，未批准该 Shell 操作。
 - 受控回归故意让模型写完新版就结束回复，并在实施时提交写错的进度引用。它核对同轮准确回执、两步完成、零额外批准及原请求数。压缩恢复与不重放另有受控回归。 [修订与进度回归](../../../../apps/service/test/isolated/per-run-planning-configuration.test.ts) · [压缩回归](../../../../apps/service/test/isolated/planning-compaction-progress.test.ts)

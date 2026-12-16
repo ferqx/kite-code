@@ -1,6 +1,8 @@
 import {
   ArrowLeft02Icon,
   BookOpen01Icon,
+  BrowserIcon,
+  Cursor01Icon,
   Link01Icon,
   PlugSocketIcon,
   Search01Icon,
@@ -10,6 +12,8 @@ import {
 import { HugeiconsIcon } from '@hugeicons/react';
 
 const icons = {
+  computer: Cursor01Icon,
+  browser: BrowserIcon,
   back: ArrowLeft02Icon,
   general: Settings02Icon,
   providers: Link01Icon,

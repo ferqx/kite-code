@@ -593,7 +593,9 @@ export class ExtensionHost {
               );
               return request.messages.some(
                 (message) =>
-                  captured &&
+                  // A verified prior turn can remain in the frozen request after its
+                  // live source has left this Run. Require the exact host projection.
+                  (captured || (message.role === 'user' && message.content === projected)) &&
                   (message.role === 'system' || message.role === 'user') &&
                   message.sourceIds?.length === 1 &&
                   message.sourceIds[0] === sourceId &&

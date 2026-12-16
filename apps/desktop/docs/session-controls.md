@@ -66,6 +66,8 @@
 
 ## 原会话输入区权限与停止
 
+[目录选择](../electron/caller/session.ts)在项目登记后读取当前 Store 的信任事实，仅对尚无决定的工作区保存首次授权。目录选择和首次输入准备均使用 `workspaceOnly: true`，不包含已有外部范围。已有项目沿用现有授权，首次输入准备只补齐 revision 为 0 的未授权项目。撤销或目录更换须用户明确确认，外部范围待确认不进入项目自动授权流程。
+
 除[受限的桌面应用操作](../../../docs/handbook/features/tools-and-approvals.md#桌面应用授权)外，macOS 桌面端的「自动审核」为每次图形 Shell 请求核对原命令，批准后开始原 Job。正在自动审批时，原命令工具行显示原请求填写的应用名称，审核状态来自同一会话的 Job。其他权限模式按已核实的 Job 策略在[共用审批卡](#原审批面板与授权观察)呈现应用操作。图形 Shell 的输出和终态归原 Job。 [产品范围](../../../docs/handbook/features/tools-and-approvals.md) · [Native Shell 制品回归](../test/isolated/native-shell-lifecycle-bundle.test.ts)
 
 项目名称、会话与分区表单使用 [Dialog 的小型对话框布局](../../../packages/ui/src/desktop/components/ui/dialog.tsx)，与全窗[应用确认框](../../../packages/ui/src/desktop/FullPermissionConfirmationDialog.tsx)共用遮罩、标题和底部操作样式。表单保留输入焦点、字段校验和原操作的提交状态。全窗确认仍由独立原生窗口接管，取消、关闭与焦点恢复沿各自宿主处理。
@@ -271,11 +273,11 @@ Main 按原尝试发布图片。组合上传 ID 超过接口的 100 字符上限
 
 同日在 Windows 实窗复验「浏览」和留空保存。实际打开系统文件夹选择器，取消后输入和焦点均保留。确认后路径填回字段，Store 仍保留已保存的值。手动输入、保存、留空后保存和重开回读由[实窗夹具](../test/native-startup-worktree-electron-runner.fixture.ts)核对。
 
-同日，macOS arm64 普通 Electron 开发窗口用隔离 Profile、合成仓库和真实 Codex `gpt-6-luna`（中）验证关闭开关、当前分支、指定分支、分离 HEAD、无提交和普通目录、仅附件首发、Files 读写与持久检查点、行内取消后重载重发、Git 预检失败后重发、接纳后停止和应用冷开。取消与预检失败均核对后台释放原暂存文件、草稿原附件保留、同一准备会话用新 Command 接纳并读取附件。已存档证据核对实际模型请求、选定提交、文件字面值、分支旁停止、单条用户消息接管及冷开零重放。实际 `git_worktree use` 和 `exit` 后，标题栏及文字返回入口在原会话资料上复验通过，三次导航零新增模型调用。完整过程和截图位于 `dist/acceptance/worktree-fixtures/`。
+同日，macOS arm64 普通 Electron 开发窗口用隔离 Profile、合成仓库和真实本机登录的 `gpt-6-luna`（中）验证关闭开关、当前分支、指定分支、分离 HEAD、无提交和普通目录、仅附件首发、Files 读写与持久检查点、行内取消后重载重发、Git 预检失败后重发、接纳后停止和应用冷开。取消与预检失败均核对后台释放原暂存文件、草稿原附件保留、同一准备会话用新 Command 接纳并读取附件。已存档证据核对实际模型请求、选定提交、文件字面值、分支旁停止、单条用户消息接管及冷开零重放。实际 `git_worktree use` 和 `exit` 后，标题栏及文字返回入口在原会话资料上复验通过，三次导航零新增模型调用。完整过程和截图位于 `dist/acceptance/worktree-fixtures/`。
 
-早期使用输入区停止入口的版本曾以同一 macOS 配置和真实 Codex 模型复验。带附件的首发创建在取消前没有模型请求，后台释放旧暂存附件并恢复草稿，重载后在同一会话重发成功。当前[工作树窗口回归](../test/native-startup-worktree-electron-runner.fixture.ts)从工作树消息的展开内容取消。
+早期使用输入区停止入口的版本曾以同一 macOS 配置和真实本机登录通道模型复验。带附件的首发创建在取消前没有模型请求，后台释放旧暂存附件并恢复草稿，重载后在同一会话重发成功。当前[工作树窗口回归](../test/native-startup-worktree-electron-runner.fixture.ts)从工作树消息的展开内容取消。
 
-会话和首条消息提前保存后，macOS 普通 Electron 窗口以隔离 Profile 和真实 Git 复验。暂缓 Git 派发时，侧栏已经选中实际会话，正文读取已保存的消息及紧随其后的创建工具行。重载保留消息 ID，取消恢复草稿和焦点，同会话重发保留旧工具结果。绑定后原消息无闪失或重复，首轮结束恢复普通输入区。真实 Codex `gpt-6-luna`（中）另验证带附件重载、清理后重发，以及绑定后调用自动命名和首轮模型。 [窗口回归](../test/native-startup-worktree-electron-runner.fixture.ts)
+会话和首条消息提前保存后，macOS 普通 Electron 窗口以隔离 Profile 和真实 Git 复验。暂缓 Git 派发时，侧栏已经选中实际会话，正文读取已保存的消息及紧随其后的创建工具行。重载保留消息 ID，取消恢复草稿和焦点，同会话重发保留旧工具结果。绑定后原消息无闪失或重复，首轮结束恢复普通输入区。真实本机登录的 `gpt-6-luna`（中）另验证带附件重载、清理后重发，以及绑定后调用自动命名和首轮模型。 [窗口回归](../test/native-startup-worktree-electron-runner.fixture.ts)
 
 修正开发制品中的 Git 工作进程构建后，macOS 普通 Electron 窗口通过真实 Git 与本机模拟模型复验。创建期间可打开独立新草稿并返回原会话。取消后原会话恢复输入，可在资源回收期间发送其他会话，随后也可在原会话重新发送。旧工作树的无归属记录由配套 Service 保留现场并结算，工具行沿用原失败或取消结果。[窗口回归](../test/native-startup-worktree-electron-runner.fixture.ts) · [后台回收](../../service/README.md#会话执行工作树)
 

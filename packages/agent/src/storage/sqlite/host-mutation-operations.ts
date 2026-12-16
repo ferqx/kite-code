@@ -517,6 +517,8 @@ function safe(db: SqliteOperations, input: Parameters<Store['beginHostMutation']
       'workspaceId',
       'canonicalIdentity',
       'externalReadScopeDigest',
+      'scopeHashes',
+      'workspaceOnly',
       'trusted',
       'ifRevision',
     ];
@@ -529,6 +531,13 @@ function safe(db: SqliteOperations, input: Parameters<Store['beginHostMutation']
       !/^[a-f0-9]{64}$/.test(value.canonicalIdentity) ||
       typeof value.externalReadScopeDigest !== 'string' ||
       !/^[a-f0-9]{64}$/.test(value.externalReadScopeDigest) ||
+      !Array.isArray(value.scopeHashes) ||
+      (value.workspaceOnly !== undefined &&
+        (value.workspaceOnly !== true ||
+          value.trusted !== true ||
+          value.scopeHashes.length !== 0)) ||
+      value.scopeHashes.length > 2 ||
+      value.scopeHashes.some((hash) => typeof hash !== 'string' || !/^[a-f0-9]{64}$/.test(hash)) ||
       typeof value.trusted !== 'boolean' ||
       !sequence(value.ifRevision)
     )

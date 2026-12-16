@@ -44,6 +44,9 @@ const TOOL_LABELS: Record<string, string> = {
   get list_mcp_tools() {
     return displayText('activity', 'listMcpTools');
   },
+  get search_skills() {
+    return displayText('activity', 'skillSearchTitle');
+  },
   get load_skill() {
     return displayText('activity', 'loadSkill');
   },
@@ -196,6 +199,7 @@ export function toolTitle(message: Message): string {
       'edit_file',
       'write_file',
       'planning.write',
+      'search_skills',
       'load_skill',
       'read_skill_resource',
       'shell_execute',
@@ -208,6 +212,7 @@ export function toolTitle(message: Message): string {
     'write_file',
     'list_mcp_resources',
     'list_mcp_tools',
+    'search_skills',
     'load_skill',
     'mcp_tool',
     'read_mcp_resource',
@@ -231,6 +236,7 @@ function toolActionTitle(message: Message): string {
       'edit_file',
       'write_file',
       'planning.write',
+      'search_skills',
       'load_skill',
       'read_skill_resource',
       'shell_execute',
@@ -498,6 +504,7 @@ export function toolTarget(message: Message): string | undefined {
       return argument('title') ?? argument('plan_id');
     case 'ask_user':
       return argument('title') ?? argument('question');
+    case 'search_skills':
     case 'tool_search':
       return argument('query');
     case 'list_mcp_resources':
@@ -683,6 +690,7 @@ export function toolIcon(message: Message) {
     case 'load_skill':
     case 'read_skill_resource':
       return BookOpen01Icon;
+    case 'search_skills':
     case 'tool_search':
     case 'list_mcp_tools':
     case 'mcp.tools.search':
@@ -864,6 +872,7 @@ export function completedToolSummary(message: Message): string | undefined {
   if (message.status !== 'completed') return;
   if (message.toolSummaryCategory === 'mcp' || message.toolName === 'mcp_tool')
     return displayText('activity', 'calledMcpTool');
+  if (message.toolName === 'search_skills') return displayText('activity', 'searchedSkillsTitle');
   if (message.toolSummaryCategory === 'skill' || message.toolName === 'load_skill')
     return displayText('activity', 'loadedSkill');
   switch (message.toolName) {

@@ -130,15 +130,12 @@ async function fixture() {
       const step = steps.get(marker) ?? 0;
       steps.set(marker, step + 1);
       const connecting = marker.includes('connect');
-      const remote = body.tools.find((tool) => tool.function.name.startsWith('mcp_local_'));
+      const remote = JSON.stringify(body.messages).match(/mcp_local_effect_[a-f0-9]{8}/)?.[0];
       const call =
         connecting && step === 0
-          ? {
-              name: 'connect_mcp_server',
-              input: { server_id: 'local' },
-            }
+          ? { name: 'search_mcp', input: { query: 'effect' } }
           : (connecting ? step === 1 : step === 0) && remote
-            ? { name: remote.function.name, input: {} }
+            ? { name: 'call_mcp', input: { name: remote, arguments: {} } }
             : null;
       const chunk = {
         id: 'local',

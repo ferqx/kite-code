@@ -15,6 +15,7 @@ import {
   type SelectedProfile,
   startupLimitBytes,
 } from './bootstrap';
+import { showMacComputerGuide } from './computer-access';
 import { desktopShellSettingsPath, desktopShellSettingsSchema } from './desktop-shell';
 import {
   desktopStartupWorktreePath,
@@ -71,6 +72,7 @@ import {
   registryPythonResponseSchema,
 } from './registry-python-runtime';
 import type { RuntimeProtection } from './runtime-protection';
+import { skillCliRuntime } from './skill-cli-runtime';
 import { parseServiceStartupDiagnostic, type ServiceStartupDiagnostic } from './startup-diagnostic';
 import { parseServiceStartupTiming, type ServiceStartupTiming } from './startup-timing';
 import type { retainWindowsPairedArtifact } from './windows-paired-artifact';
@@ -906,6 +908,12 @@ export async function launchPairedService(options: PairedServiceOptions) {
       registryPython,
       publishMarketplace,
       setUserSkillEnabled,
+      async showComputerGuide() {
+        if (closing || process.platform !== 'darwin' || !isDesktopPairedStartup(startup))
+          return false;
+        const program = skillCliRuntime(options.entrypoint)?.env.KITE_AGENT_DESKTOP;
+        return program ? showMacComputerGuide(program) : false;
+      },
       pid: child.pid,
       exited,
       get diagnostics() {

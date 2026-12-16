@@ -61,6 +61,7 @@ export function createCompression(
     session: SessionRecord;
     selectedCompressor: ContextCompressor | undefined;
     scope: {
+      sessionPrefix?: import('./session-prefix').SessionPrefix;
       run: RunRecord;
       owner: OwnerRef;
       workspaceId: string;
@@ -173,7 +174,7 @@ export function createCompression(
       command.kind === 'context.compress'
         ? ((command.request as { focus?: string }).focus ?? null)
         : null;
-    const presented = createModelToolSurface(
+    const surface = createModelToolSurface(
       {
         modelId: liveRun.modelId,
         requestId: 'context-estimate',
@@ -181,7 +182,10 @@ export function createCompression(
         tools: liveRun.modelTools(),
       },
       scope.bindings.tools,
-    ).request;
+    );
+    const presented = surface.request;
+    if (scope.sessionPrefix)
+      presented.tools = [...scope.sessionPrefix.budgetTools(surface, scope.bindings)];
     const tokenBaseline = await this.readTokenBaseline(
       liveRun.run,
       liveRun.modelId,
@@ -190,7 +194,9 @@ export function createCompression(
       signal,
     );
     const inputProjection = await projectModelContextAsync(presented, tokenBaseline, signal);
-    const conversation = modelHistory(liveRun.captured, projected);
+    const conversation = scope.sessionPrefix
+      ? liveRun.selectedHistory
+      : modelHistory(liveRun.captured, projected);
     let retainImagesFrom: bigint | undefined;
     if (trigger === 'automatic') {
       for (const [index, position] of (liveRun.historySnapshot.positions ?? []).entries()) {
@@ -245,7 +251,7 @@ export function createCompression(
         replacementScope &&
         (replacementScope.requests.size !== liveRun.capturedRequests.size ||
           [...replacementScope.requests.keys()].some((key) => !liveRun.capturedRequests.has(key)) ||
-          liveRun.historySnapshot.skillReads?.some(({ path }) => path !== undefined));
+          !!liveRun.historySnapshot.skillReads?.length);
       const replacementSources = sourcesChange
         ? await capture(
             replacementScope.requests.values(),

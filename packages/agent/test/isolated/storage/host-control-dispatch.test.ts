@@ -91,6 +91,7 @@ async function fixture() {
             workspaceId: 'w',
             trusted: value,
             canonicalIdentity: 'a'.repeat(64),
+            scopeHashes: [],
             externalReadScopeDigest: 'b'.repeat(64),
             ifRevision: latest.revision,
           };
@@ -592,9 +593,7 @@ test('Runtime child intersection preserves deduplicated control proof and reject
       );
       expect(model?.status).toBe('failed');
       expect(f.dispatched(model!.id)).toBe(false);
-      expect(JSON.stringify(model?.result)).toContain(
-        conflict ? 'permission_denied' : 'permission_control_changed',
-      );
+      expect(model?.result).toMatchObject({ code: 'permission_control_changed' });
       if (conflict) {
         expect(changed).toBe(true);
         expect(proof).toBeUndefined();

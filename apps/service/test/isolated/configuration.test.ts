@@ -587,6 +587,8 @@ test('ordinary paired Auto reads and applies workspace edits without review whil
       'follow_up_agent',
       'list_agents',
       'interrupt_agent',
+      'search_mcp',
+      'call_mcp',
       ...browserNames,
     ];
     expect(names).not.toContain('read_execution_evidence');
@@ -626,15 +628,8 @@ test('ordinary paired Auto reads and applies workspace edits without review whil
     const nextTools = requests.at(-1)!.tools as {
       function: { parameters: { properties: Record<string, unknown> } };
     }[];
-    expect(nextTools.some((tool) => tool.function.parameters.properties.offset)).toBe(false);
-    expect(nextNames).not.toContain('web_fetch');
-    expect(nextNames).not.toContain('spawn_agent');
-    expect(nextNames).not.toContain('send_agent_message');
-    expect(nextNames).not.toContain('wait_agent');
-    expect(nextNames).toEqual(
-      expect.arrayContaining(['follow_up_agent', 'list_agents', 'interrupt_agent']),
-    );
-    expect(nextTools.some((tool) => tool.function.parameters.properties.text)).toBe(false);
+    expect(nextNames).toEqual(names);
+    expect(nextTools).toEqual(requests[0]!.tools as typeof nextTools);
   } finally {
     await reader?.close();
     await child?.handle.close();
@@ -840,7 +835,7 @@ test('an existing session completes a turn after its workspace moves, then uses 
     const names = upstream.requests.map(({ body }) =>
       (body.tools as { function: { name: string } }[]).map(({ function: tool }) => tool.name),
     );
-    expect(names[1]).toEqual(['ask_user', 'read_file', 'view_images', 'web_fetch']);
+    expect(names[1]).toEqual(names[0]);
     expect(names[2]).toEqual(names[1]);
     expect(names[3]).toEqual(names[1]);
     expect(names[0]).toContain('read_file');

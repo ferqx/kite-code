@@ -91,6 +91,7 @@ export function createDefaultProcessConfiguration(options: {
   desktopVisuals?: boolean;
   knownToolIds?: readonly string[];
   allowedToolCapabilities?: readonly string[];
+  computerAccess?: () => Promise<boolean>;
 }): ProcessHostConfiguration {
   const processBindings = createBindings(options, () => runBindings);
   const runBindings = createRunBinding(processBindings);

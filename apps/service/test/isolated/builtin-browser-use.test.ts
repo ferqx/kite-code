@@ -18,7 +18,7 @@ function fixture() {
   privateDirectory(profile.profilePath);
   return { root, workspaces, profile };
 }
-const tools = ['browser.execute', 'skills.load', 'skills.resource'];
+const tools = ['browser.execute', 'skills.load', 'files.read'];
 const request = {
   workspaceId: 'workspace',
   sessionId: 'session',
@@ -67,18 +67,17 @@ test('the same packaged browser-use skill is discoverable in different workspace
       expect(loaded.content).toContain('If an action result is unknown, never repeat it');
       expect(loaded.content).toContain('Report the actual result');
       const resourcePath = 'references/browser-api.md';
-      const resource = await skillTools
-        .find((tool) => tool.id === 'skills.resource')!
-        .execute({ id: 'browser-use', path: resourcePath }, context);
-      expect(resource.outcome).toBe('succeeded');
+      const bodyReceipt = loaded.details as { version: string; catalogueDigest: string };
+      const { body: content } = await assembly.readSkillFile(
+        skillFilePath('browser-use', bodyReceipt.version, resourcePath),
+      );
+      const resource = { content };
       expect(resource.content).toContain('Release control with {action:"close",tab_id}');
       expect(resource.content).not.toContain('page.requestHuman');
       expect(resource.content).toContain(
         'Use the exact target from the latest successful observation',
       );
       expect(resource.content).toContain('A failed rebind does not permit replacement or replay');
-      const bodyReceipt = loaded.details as { version: string; catalogueDigest: string };
-      const resourceReceipt = resource.details as { version: string; catalogueDigest: string };
       const resourceId = skillKnowledgeSourceId('browser-use', resourcePath);
       const after = await assembly.sources.capture(request, {
         skillReads: [
@@ -87,21 +86,13 @@ test('the same packaged browser-use skill is discoverable in different workspace
             version: bodyReceipt.version,
             catalogueDigest: bodyReceipt.catalogueDigest,
           },
-          {
-            skillId: 'browser-use',
-            path: resourcePath,
-            version: resourceReceipt.version,
-            catalogueDigest: resourceReceipt.catalogueDigest,
-          },
         ],
         skillResourceIds: new Set([resourceId]),
       });
       expect(after.find(({ id }) => id === skillKnowledgeSourceId('browser-use'))).toMatchObject({
         content: loaded.content,
       });
-      expect(after.find(({ id }) => id === resourceId)).toMatchObject({
-        content: resource.content,
-      });
+      expect(after.find(({ id }) => id === resourceId)).toBeUndefined();
     }
     expect(assemblies[0]!.snapshotFacts.skills).toEqual(assemblies[1]!.snapshotFacts.skills);
     const inherited = await createWorkspaceAssembly({

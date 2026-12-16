@@ -205,7 +205,7 @@ export function NativeSkillsSettings({
   query?: string;
   listFocus?: RefObject<HTMLElement | null>;
   onTry?(draft: string): void;
-  surface: 'catalogue' | 'switches';
+  surface: 'catalogue' | 'switches' | 'computer-use' | 'browser-use';
 }) {
   const settingsCopy = useTranslation('settings');
 
@@ -541,6 +541,14 @@ export function NativeSkillsSettings({
         : undefined,
     [scope, skillId, skillVersion, revision],
   );
+  useEffect(() => {
+    if (surface !== 'computer-use' && skillId !== 'computer-use') return;
+    const refreshAccess = () => {
+      if (!enablementFlight.current) setRefresh((value) => value + 1);
+    };
+    window.addEventListener('focus', refreshAccess);
+    return () => window.removeEventListener('focus', refreshAccess);
+  }, [surface, skillId]);
   const documentKey = documentIdentity ? JSON.stringify(documentIdentity) : '';
   const [document, setDocument] = useState<{
     key: string;
@@ -694,6 +702,7 @@ export function NativeSkillsSettings({
       if (mounted.current && active.current.scope === scope && active.current.bridge === bridge) {
         const code = safeError(cause);
         report?.(
+          code === 'computer_access_required' ? settingsCopy('controlAccessRequired') :
           code === 'skill_enablement_overridden'
             ? settingsCopy('enabledStateLockedByConfiguration')
             : code === 'skill_catalogue_changed' || code === 'configuration_conflict'
@@ -780,6 +789,42 @@ export function NativeSkillsSettings({
       if (editorControl) editorControl.current = null;
     };
   }, [detailId, marketDetailId, projectId, panelHost, editorControl, listFocus]);
+
+  if (surface === 'computer-use' || surface === 'browser-use') {
+    const skill = userEntries?.find((item) => item.id === surface && isNativeBuiltinSkill(item));
+    const title = surface === 'computer-use' ? settingsCopy('allowComputerControl') : settingsCopy('allowBrowserControl');
+    const failed = !canRead || !!error || (!busy && !skill);
+    return (
+      <div className="settings-row" aria-busy={busy || changingSkill}>
+        <span>
+          <strong>{title}</strong>
+          <small>
+            {surface === 'computer-use'
+              ? settingsCopy('computerControlHint')
+              : settingsCopy('browserControlHint')}
+          </small>
+          {failed && <small role="alert">{settingsCopy('controlStatusUnavailable', { 0: surface })}</small>}
+        </span>
+        {failed ? (
+          <Button
+            type="button"
+            variant="outline"
+            disabled={!canRead || busy}
+            onClick={() => setRefresh((value) => value + 1)}
+          >
+            {settingsCopy('retryControl')}
+          </Button>
+        ) : skill ? (
+          <Switch
+            aria-label={title}
+            checked={skill.enabled}
+            disabled={skillSwitchLocked || busy}
+            onCheckedChange={(enabled) => void changeSkill(skill, enabled)}
+          />
+        ) : null}
+      </div>
+    );
+  }
 
   const builtins = catalogue ? (matchingSkills?.filter(isNativeBuiltinSkill) ?? []) : [];
   const personal =

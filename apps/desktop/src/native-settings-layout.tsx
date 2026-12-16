@@ -16,6 +16,8 @@ export type NativeSettingsPage =
   | 'appearance'
   | 'providers'
   | 'modelRoles'
+  | 'computer'
+  | 'browser'
   | 'webSearch';
 
 export function NativeSettingsLayout({
@@ -45,12 +47,15 @@ export function NativeSettingsLayout({
     appearance: { label: copy('appearance'), icon: 'appearance' },
     providers: { label: copy('providers'), icon: 'providers' },
     modelRoles: { label: copy('roles'), icon: 'roles' },
+    computer: { label: copy('computerControl'), icon: 'computer' },
+    browser: { label: copy('browserControl'), icon: 'browser' },
     webSearch: { label: copy('searchWeb'), icon: 'webSearch' },
   } as const;
 
   const groups = [
     { label: copy('app'), pages: ['general', 'appearance'] },
     { label: copy('extensions'), pages: ['providers', 'modelRoles', 'webSearch'] },
+    { label: copy('controlIntegrations'), pages: ['computer', 'browser'] },
   ] as const;
 
   const listNames: Partial<Record<NativeSettingsPage, string>> = {

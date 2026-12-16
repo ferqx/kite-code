@@ -42,6 +42,6 @@
 | A16 压缩、切换与回退 | 只有匹配当前绑定的私有原生历史才进入下一次请求；关闭搜索、切换账户或后端，保留普通回答并去掉不适用的续轮状态。只读重开可独立读回搜索证据及原回答。新版恢复审核对已派发、缺少安全证明的原生请求拒绝按无副作用重放；在 Linux 的 SQLite 恢复实测中，本机 HTTP 服务收到请求后立即终止进程。前一版 `1e2c1b15` 重开时，普通对照恢复发出一次请求；内联与 Artifact 保存的两种原生决策均被拒绝，新增请求为零。压缩后的真实账户续轮和其他版本的降级仍需单独检验。[绑定与重开](../../../packages/agent/test/isolated/execution/native-web-search.test.ts) · [恢复审核](../../../packages/agent/src/storage/sqlite/recovery-audit-validation.ts) |
 | A17 原生预授权 | 核实际会话、工作区信任及 full 模式；拒绝或能力未知时检查发出的模型请求没有原生搜索声明。逐查询审批沿普通工具路线处理。[权限](../../../apps/service/test/isolated/permission-configuration.test.ts) · [请求断言](../../../packages/agent/test/isolated/execution/native-web-search.test.ts) |
 | A18 无正文时的进度 | 在本机模型流产生首段文字之前读取真实 Execution 的搜索活动；终态应停止该执行的刷新，切换时晚到结果不能覆盖新会话。实际两种桌面宿主仍需观察开始、结束和切换全过程。[流与持久进度](../../../packages/agent/test/isolated/execution/native-web-search.test.ts) |
-| 本机 Codex 搜索 | 在受控 Codex Responses 传输中观察自动审核、账户内令牌轮换、发出单独查询、持久来源和主模型续轮。自动模式即使配置了备用 DeepSeek 也只使用 Codex。手动绑定 DeepSeek 后，在等待批准时切回自动，原调用只向所选 DeepSeek 派发一次。[Service 回归](../../../apps/service/test/isolated/codex-connection.test.ts) |
+| 本机登录通道搜索 | 在受控本机登录通道的 Responses 传输中观察自动审核、账户内令牌轮换、发出单独查询、持久来源和主模型续轮。自动模式即使配置了备用 DeepSeek 也只使用本机登录通道。手动绑定 DeepSeek 后，在等待批准时切回自动，原调用只向所选 DeepSeek 派发一次。[Service 回归](../../../apps/service/test/isolated/codex-connection.test.ts) |
 
-本机夹具不产生真实搜索服务的账户资格。官方 OpenAI Responses 原生、独立 OpenAI 搜索、本机 Codex 搜索和[各独立搜索服务](../../handbook/features/tools-and-approvals.md#网页搜索)各自需要显式允许的一次真实查询。不同认证来源的验证结果不能互相代替。Windows 和 macOS 的发布安装、生产窗口和真实账户同样需要对应平台记录。
+本机夹具不产生真实搜索服务的账户资格。官方 OpenAI Responses 原生、独立 OpenAI 搜索、本机登录通道搜索和[各独立搜索服务](../../handbook/features/tools-and-approvals.md#网页搜索)各自需要显式允许的一次真实查询。不同认证来源的验证结果不能互相代替。Windows 和 macOS 的发布安装、生产窗口和真实账户同样需要对应平台记录。

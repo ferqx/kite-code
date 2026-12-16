@@ -26,12 +26,12 @@ import {
   imageGenerationExtensionId,
   imageGenerationToolId,
 } from '@kite-ai/agent/files';
-import { createMcpResourceModelSource, mcpResourceModelToolIds } from '@kite-ai/agent/mcp';
 import {
-  builtinSkillInstallToolId,
-  hostReadOnlyTool,
-  shellRiskReviewContractDigest,
-} from '@kite-ai/agent/permissions';
+  createMcpResourceModelSource,
+  mcpReadToolIds,
+  mcpResourceModelToolIds,
+} from '@kite-ai/agent/mcp';
+import { hostReadOnlyTool, shellRiskReviewContractDigest } from '@kite-ai/agent/permissions';
 import { createShellConfiguration, shellToolIds } from '@kite-ai/agent/permissions/shell';
 import { KnowledgeReadCleanupError, skillKnowledgeSourceId } from '@kite-ai/agent/sources';
 import type { RunRecord } from '@kite-ai/agent/storage';
@@ -39,17 +39,14 @@ import { WebFetchError } from '@kite-ai/agent/web-fetch';
 import type { ReasoningEffort } from '@kite-ai/ai/sdk';
 import { visualOwner, visualTool } from '@kite-ai/client/visualize';
 import { PluginSkillSnapshotUnavailable } from '../agent-plugin-store';
-import { createWorkspaceAssembly, legacySkillResourceToolId } from '../assembly';
+import { createWorkspaceAssembly } from '../assembly';
 import type { SkillSelection } from '../child-configuration';
 import {
   createSummaryCompressor,
   DEFAULT_CONTEXT_WINDOW_TOKENS,
 } from '../compression-configuration';
 import { ordinaryHostConfigurationDefaults } from '../configuration-defaults';
-import {
-  conversationSkillRegistrationExtensionId,
-  conversationSkillToolId,
-} from '../conversation-skill-registration';
+import { projectCatalogueSkills } from '../control-settings';
 import { readHostState } from '../host-read';
 import {
   discoverInstalledUserSkills,
@@ -57,6 +54,7 @@ import {
   isManagedPluginSkillId,
 } from '../installed-user-skills';
 import { mcpSourceRegistrationToolId, mcpSourcesExtensionId } from '../mcp-source-configuration';
+import { pluginReferenceSource } from '../mcp-sources/discovery';
 import { modelBindingDigest, parseModelPreset } from '../model-options';
 import { isSupportedModelProvider, modelProtocol } from '../model-providers';
 import {
@@ -108,7 +106,6 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
   const {
     mcpSources,
     options,
-    conversationSkillRegistration,
     planningOptions,
     plugins,
     userConfiguration,
@@ -135,7 +132,6 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
     skillFileReaders,
     builtinExtensions,
     compressor,
-    skillInstallCompletion,
   } = processBindings;
 
   const resolveConfigurationBinding = async (
@@ -210,13 +206,6 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             tool.definitionVersion === '1' &&
             tool.extensionId === extensionId,
         );
-      const keepLegacySkillResource = hasFrozenTool(legacySkillResourceToolId, 'builtin.skills');
-      const keepFrozenSkillRegistration =
-        !!conversationSkillRegistration &&
-        hasFrozenTool(conversationSkillToolId, conversationSkillRegistrationExtensionId);
-      const keepFrozenSkillInstall =
-        !!conversationSkillRegistration &&
-        hasFrozenTool(builtinSkillInstallToolId, conversationSkillRegistrationExtensionId);
       // MCP source tools are owned by the process extension, so their frozen selection
       // is recorded in the Run manifest rather than the workspace assembly's facts.
       const activeManifest = activeRun?.configuration;
@@ -260,7 +249,8 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           }
         });
       const user = (await readHostState(() => userConfiguration.read(), signal)).value;
-      const disabledSkills = restoringOriginal ? undefined : disabledUserSkillIds(user);
+      // Validate preferences without using a mutable switch to shape the model prefix.
+      if (!restoringOriginal) disabledUserSkillIds(user);
       let workspaceUnavailable =
         selection?.unavailableWorkspaceSnapshot !== undefined ||
         recovery?.pendingWebApprovalTools !== undefined ||
@@ -404,14 +394,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             )
           : configurationDefaults;
       const effective = resolveConfiguration({
-        defaults: keepLegacySkillResource
-          ? {
-              ...runDefaults,
-              tools: runDefaults.tools.flatMap((tool) =>
-                tool.id === 'skills.load' ? [tool, { id: legacySkillResourceToolId }] : [tool],
-              ),
-            }
-          : runDefaults,
+        defaults: runDefaults,
         user,
         workspace: withoutProjectModels(project),
         explicit: current,
@@ -589,12 +572,6 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           ? { restore: { route: recovery.searchRoute } }
           : {}),
       });
-      // Only resume installation tools sealed into an older run.
-      const skillToolId = keepFrozenSkillRegistration
-        ? conversationSkillToolId
-        : keepFrozenSkillInstall
-          ? builtinSkillInstallToolId
-          : undefined;
       // Keep the original tool set on resume. Delegated work and maintenance have no visual surface.
       const visualExtension =
         !session.parentSessionId &&
@@ -612,9 +589,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           : undefined;
       const currentTool = (id: string) =>
         id !== visualTool &&
-        (id !== legacySkillResourceToolId || keepLegacySkillResource) &&
-        ((id !== conversationSkillToolId && id !== builtinSkillInstallToolId) ||
-          id === skillToolId) &&
+        !['skills.resource', 'skills.install', 'skills.register.github'].includes(id) &&
         (id !== mcpSourceRegistrationToolId || keepLegacyMcpRegistration);
       const imageSetting = effective.tools?.find((tool) => tool.id === imageGenerationToolId);
       // Resolve credentials only after the original Run's configuration has passed preflight.
@@ -648,6 +623,15 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       if (searchBinding.extension) toolIds.push('web.search');
       if (imageExtension) toolIds.push(imageGenerationToolId);
       if (visualExtension) toolIds.push(visualTool);
+      if (
+        toolIds.includes('skills.load') &&
+        !toolIds.includes('skills.search') &&
+        !effective.tools?.some((t) => t.id === 'skills.search' && t.enabled === false) &&
+        (selection?.toolIds
+          ? selection.toolIds.includes('skills.search')
+          : !existingRunIdentity || hasFrozenTool('skills.search', 'builtin.skills'))
+      )
+        toolIds.push('skills.search');
       if (selection?.toolIds) {
         const parentTools = selection.parentTools ?? [];
         assertSelectedToolVersions(selection.toolIds, effective.tools, [parentTools]);
@@ -676,7 +660,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                 mcpSources.extension.version === '1'
                 ? mcpSources.extension
                 : undefined
-              : ['mcp.connect', ...mcpResourceModelToolIds].includes(id)
+              : ['mcp.connect', ...mcpReadToolIds].includes(id)
                 ? mcp.extension?.id === 'builtin.mcp' && mcp.extension.version === '1'
                   ? mcp.extension
                   : undefined
@@ -831,20 +815,20 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         !toolIds.includes(mcpSourceRegistrationToolId)
       )
         toolIds.push(mcpSourceRegistrationToolId);
-      if (selectedSources.servers.length) {
+      const discoverMcp =
+        !!processBindings.policyRuntime &&
+        !workspaceUnavailable &&
+        !selection?.readOnlyTask &&
+        !selection?.toolIds;
+      if (discoverMcp || selectedSources.servers.length) {
         for (const id of [selectedSources.directoryToolId, 'mcp.connect'])
-          if (!toolIds.includes(id) && (!selection?.toolIds || selection.toolIds.includes(id)))
+          if (
+            !toolIds.includes(id) &&
+            !effective.tools?.some((t) => t.id === id && t.enabled === false) &&
+            (!selection?.toolIds || selection.toolIds.includes(id))
+          )
             toolIds.push(id);
       }
-      if (
-        skillToolId &&
-        !selection?.toolIds &&
-        !requirePlan &&
-        !selection?.readOnlyTask &&
-        !effective.tools?.some((tool) => tool.id === skillToolId && tool.enabled === false) &&
-        !toolIds.includes(skillToolId)
-      )
-        toolIds.push(skillToolId);
       const appIds = selectedSources.servers.length
         ? mcpSources.clientApps(workspace.id)
         : new Map<string, string>();
@@ -869,12 +853,11 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               selectedMcp.snapshot.servers.map(({ id }) => id),
               appIds,
             );
-      const clientManagedOnly =
-        selectedMcp.snapshot.servers.length > 0 &&
-        selectedMcp.snapshot.servers.every(({ id }) => appIds.has(id));
       const worktreeHost = createWorktreeHost(() => processBindings.policyRuntime);
       const makeShell = (workspaceRoot: string) =>
         createShellConfiguration({
+          desktopEnabled: () => processBindings.controls.enabled('computer-use'),
+          desktopAccess: options.computerAccess,
           workspaceRoot,
           toolIds,
           options:
@@ -948,17 +931,17 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           : (recoveredManagedSkills ??
             (inheritedSkills
               ? inheritEnabledPluginSkills(
-                  plugins.skills(workspace.id),
+                  plugins.skills(workspace.id, 'catalogue'),
                   inheritedSkills.sealedPlugins ?? [],
                 )
-              : plugins.skills(workspace.id)));
+              : plugins.skills(workspace.id, 'catalogue')));
       const managedIds = new Set(managedSkills.map((skill) => skill.id));
-      // A newly prepared child may not gain or keep disabled managed knowledge.
+      // A child cannot gain a new package or version from the current catalogue.
       // Restoring the original Run or following up its sealed child keeps that selection.
       const inheritedSkillIds = restoringOriginal
         ? inheritedSkills?.resolvedIds
         : inheritedSkills?.resolvedIds.filter(
-            (id) => !disabledSkills?.has(id) && (!isManagedPluginSkillId(id) || managedIds.has(id)),
+            (id) => !isManagedPluginSkillId(id) || managedIds.has(id),
           );
       const installedUserSkills =
         workspaceUnavailable || skillSelection?.length === 0
@@ -972,9 +955,34 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             ];
       signal?.throwIfAborted();
       const instructionRuntime = processBindings.policyRuntime;
+      const configured = new Map(effective.skills?.map((skill) => [skill.id, skill]));
+      const modelSkills = options.desktopVisuals
+        ? projectCatalogueSkills(effective.skills, root, project, current)
+        : effective.skills;
+      const skillAvailable = (id: string, latestUser: JsonObject) => {
+        if (managedIds.has(id))
+          return plugins.skills(workspace.id).some((skill) => skill.id === id);
+        const original = configured.get(id);
+        if (!original) return true;
+        const latest = resolveConfiguration({
+          defaults: runDefaults,
+          user: latestUser,
+          workspace: withoutProjectModels(
+            readConfigurationFile({ path: join(root, 'kite-agent.jsonc') }).value,
+          ),
+          explicit: current,
+        });
+        return (
+          latest.skills?.some(
+            (skill) => skill.id === id && skill.enabled !== false && skill.path === original.path,
+          ) === true
+        );
+      };
       const makeAssembly = (workspaceRoot: string, scopedShell: typeof shell) =>
         createWorkspaceAssembly({
           installerResource: processBindings.installerResource,
+          skillRefusal: (id) =>
+            processBindings.controls.refusal(id, (latestUser) => skillAvailable(id, latestUser)),
           ...(browser.scripted && browserCodeVisible ? { browserSkill: 'script' as const } : {}),
           workspaceRoot,
           workspaceUnavailable,
@@ -993,12 +1001,15 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             : {}),
           workingEnvironment: scopedShell.workingEnvironment,
           profile: options.profile,
+          profileSkillsAllowed: () =>
+            permissionConfiguration.profileSkillsAllowed({
+              expectedStoreId: command.originStoreId,
+              subjectId: command.subjectId,
+              workspaceId: workspace.id,
+            }),
           externallyRegisteredFileTools: files.tools,
           externallyRegisteredExtensions: [
             askUser,
-            ...(skillToolId && toolIds.includes(skillToolId) && conversationSkillRegistration
-              ? [conversationSkillRegistration]
-              : []),
             browser.extension,
             ...(searchBinding.extension ? [searchBinding.extension] : []),
             ...(imageExtension ? [imageExtension] : []),
@@ -1006,8 +1017,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           ],
           toolIds,
           toolConfigurations: effective.tools,
-          skills: effective.skills,
-          disabledSkills,
+          skills: modelSkills,
           installedUserSkills,
           selectedSkills: skillSelection,
           inheritedSkillIds,
@@ -1309,7 +1319,9 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           assembly: Awaited<ReturnType<typeof makeAssembly>>,
           readOnlyTaskSource: ContextSource | undefined,
           mcpResourceSource?: ContextSource | null,
+          reference?: ContextSource,
         ): NonNullable<RunConfiguration['sources']> => ({
+          freezeSessionSystem: true,
           async capture(
             request: Parameters<NonNullable<RunConfiguration['sources']>['capture']>[0],
             sourceSelection,
@@ -1317,6 +1329,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             return [
               ...(await assembly.sources.capture(request, sourceSelection)),
               ...(await selectedSources.sources.capture(request)),
+              ...(reference ? [reference] : []),
               ...(mcpResourceSource ? [mcpResourceSource] : []),
               ...(readOnlyTaskSource ? [structuredClone(readOnlyTaskSource)] : []),
             ];
@@ -1341,6 +1354,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               for (const request of requests)
                 append(await assembly.sources.capture(request, sourceSelection));
             for (const request of requests) append(await selectedSources.sources.capture(request));
+            if (reference) append([reference]);
             if (mcpResourceSource) append([mcpResourceSource]);
             if (readOnlyTaskSource) append([structuredClone(readOnlyTaskSource)]);
             return [...sources.values()];
@@ -1438,19 +1452,17 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               const catalogues = (sources: readonly ContextSource[]) =>
                 sources.filter(({ kind }) => kind === 'skill_catalogue');
               const sealedCatalogues = catalogues(recovery.sealedSkillSources);
-              const sameCatalogue =
-                sealedCatalogues.length > 0 &&
-                isDeepStrictEqual(
-                  catalogues(
-                    await assembly.sources.capture({
-                      sessionId: session.id,
-                      workspaceId: workspace.id,
-                      definitionId: 'runtime.workspace_context',
-                      input: null,
-                    }),
-                  ),
-                  sealedCatalogues,
-                );
+              const sameCatalogue = isDeepStrictEqual(
+                catalogues(
+                  await assembly.sources.capture({
+                    sessionId: session.id,
+                    workspaceId: workspace.id,
+                    definitionId: 'runtime.workspace_context',
+                    input: null,
+                  }),
+                ),
+                sealedCatalogues,
+              );
               matchesSealedSkill = (id, version) => {
                 const loaded = sealedSkills.get(skillKnowledgeSourceId(id));
                 if (loaded?.kind !== 'skill') return sameCatalogue;
@@ -1503,16 +1515,6 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             }),
           authorizationCheck,
           conditions: planning.conditions,
-          ...(skillToolId === builtinSkillInstallToolId && assembly.toolIds.includes(skillToolId)
-            ? {
-                initializeRequirements: async (
-                  input: Parameters<NonNullable<RunConfiguration['initializeRequirements']>>[0],
-                ) => [
-                  ...((await runPermissions.initializeRequirements?.(input)) ?? []),
-                  ...(await skillInstallCompletion.initialize(input)),
-                ],
-              }
-            : {}),
           model,
           modelId: selected.id,
           toolIds: assembly.toolIds,
@@ -1559,6 +1561,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                 toolIds: assembly.toolIds.filter(directoryIndependentTool),
                 snapshot: { workspaceUnavailable: true },
                 sources: {
+                  freezeSessionSystem: true,
                   async capture() {
                     return [];
                   },
@@ -1597,13 +1600,12 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             return {
               extensions: [...bundle.assembly.extensions, ...(step.extensions ?? [])],
               toolIds: [
-                ...bundle.assembly.toolIds.filter(
-                  (id) => !clientManagedOnly || id !== 'mcp.connect',
-                ),
-                ...(mcpResourceSource
-                  ? mcpResourceModelToolIds.filter(
+                ...bundle.assembly.toolIds,
+                ...(discoverMcp || mcpResourceSource || selectedMcp.snapshot.servers.length
+                  ? (options.ordinaryHostTools ? mcpReadToolIds : mcpResourceModelToolIds).filter(
                       (id) =>
                         !bundle.assembly.toolIds.includes(id) &&
+                        !effective.tools?.some((t) => t.id === id && t.enabled === false) &&
                         (!selection?.toolIds || selection.toolIds.includes(id)),
                     )
                   : []),
@@ -1621,7 +1623,18 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                 ...(bound ? { executionRoot: bound.binding as unknown as Json } : {}),
               },
               ...(bound ? { executionRoot: bound.binding } : {}),
-              sources: sourcesFor(bundle.assembly, bundle.role, mcpResourceSource),
+              sources: sourcesFor(
+                bundle.assembly,
+                bundle.role,
+                mcpResourceSource,
+                pluginReferenceSource(
+                  input.command.request,
+                  input.run.id,
+                  input.session.workspaceId,
+                  step.snapshot,
+                  () => plugins.mcpSources(workspace.id),
+                ),
+              ),
               permissions: bundle.permissions.permissions,
               conditions: planning.conditions,
               toolBehaviors: bundle.permissions.toolBehaviors,

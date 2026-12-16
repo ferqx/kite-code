@@ -26,6 +26,8 @@ export interface ModelRequestMetadata {
     readonly transformationVersion: '1' | '2';
     /** Frozen public catalogue; internal request/tools remain the execution authority. */
     readonly toolSurface?: readonly ModelTool[];
+    /** Private, positional mapping to original internal Tool IDs, never a dispatch grant. */
+    readonly toolBindingIds?: readonly string[];
     readonly messageOrder: 'request.messages';
     readonly sourceOrder: 'request.messages[].sourceIds';
     readonly sources: readonly { id: string; digest: string }[];
@@ -96,6 +98,7 @@ export async function captureModelRequestMetadata(
   model: ModelAdapter,
   request: ModelRequest,
   presented?: ModelRequest,
+  toolBindingIds?: readonly string[],
 ): Promise<ModelRequestMetadata> {
   const described = model.describeRequest?.(presented ?? request);
   return {
@@ -128,6 +131,7 @@ export async function captureModelRequestMetadata(
       transformationId: 'kite.model-request',
       transformationVersion: presented ? '2' : '1',
       ...(presented ? { toolSurface: structuredClone(presented.tools) } : {}),
+      ...(presented && toolBindingIds ? { toolBindingIds: [...toolBindingIds] } : {}),
       messageOrder: 'request.messages',
       sourceOrder: 'request.messages[].sourceIds',
       sources: (scope.decisionSources ?? []).map(({ id, digest }) => ({ id, digest })),
@@ -216,10 +220,17 @@ export function persistedModelRequestMetadata(value: Json): ModelRequestMetadata
       'sourceOrder',
       'sources',
       'toolSurface',
+      'toolBindingIds',
     ]) ||
     context.transformationId !== 'kite.model-request' ||
     !['1', '2'].includes(String(context.transformationVersion)) ||
     (context.transformationVersion === '2' && !Array.isArray(context.toolSurface)) ||
+    (context.toolBindingIds !== undefined &&
+      (!Array.isArray(context.toolSurface) ||
+        !Array.isArray(context.toolBindingIds) ||
+        context.toolBindingIds.length !== context.toolSurface.length ||
+        !context.toolBindingIds.every((id) => typeof id === 'string' && id.length > 0) ||
+        new Set(context.toolBindingIds).size !== context.toolBindingIds.length)) ||
     context.messageOrder !== 'request.messages' ||
     context.sourceOrder !== 'request.messages[].sourceIds' ||
     !Array.isArray(context.sources) ||

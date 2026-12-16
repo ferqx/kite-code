@@ -13,6 +13,7 @@ import { prepareDesktopDom } from '../native-page-dom.fixture';
 import { selectAction } from './native-plugins-settings-dom/fixture';
 
 type GlobalView = {
+  surface?: 'browser-use' | 'computer-use';
   onTry?(draft: string): void;
   storeId?: string;
   canRead?: boolean;
@@ -109,7 +110,7 @@ async function fixture(
         await act(async () =>
           root.render(
             <NativeSkillsSettings
-              surface="catalogue"
+              surface={view.surface ?? 'catalogue'}
               onTry={view.onTry}
               marketplaces={[]}
               listFocus={listFocus}
@@ -1234,5 +1235,97 @@ test('quiet enablement reconciliation failure retains rows and blocks stale revi
     expect(button(panel, '启用 Skill 0').disabled).toBe(true);
     expect(errors.some((message) => message.includes('目录读取失败'))).toBe(true);
     expect(button(host, '重试读取技能')).toBeTruthy();
+  });
+});
+
+test('integration settings retry and reconcile only the selected built-in skill', async () => {
+  await fixture(async (host, _root, render) => {
+    let offline = true;
+    const disabled = new Set<string>();
+    const bridge: NativeBridge = {
+      watch: () => () => undefined,
+      request: async (request) => {
+        if (request.method === 'settings.skills.setEnabled') {
+          if (request.enabled) disabled.delete(request.skillId);
+          else disabled.add(request.skillId);
+        }
+        if (request.method !== 'settings.skills.open') return null;
+        if (offline) throw Error('offline');
+        return result(
+          request,
+          ['browser-use', 'computer-use'].map((id) => ({
+            ...entries[0]!,
+            id,
+            name: id,
+            source: null,
+            enabled: !disabled.has(id),
+            state: disabled.has(id) ? 'disabled' : 'available',
+          })),
+        );
+      },
+    };
+    const toggle = () => host.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    await render(bridge, { surface: 'browser-use' });
+    expect(host.textContent).toContain('重试');
+    offline = false;
+    await act(async () => host.querySelector('button')!.click());
+    const browser = toggle();
+    expect(browser.getAttribute('aria-label')).toBe('允许控制浏览器');
+    expect(browser.getAttribute('aria-checked')).toBe('true');
+    await act(async () => browser.click());
+    expect(disabled.has('browser-use')).toBe(true);
+    expect(toggle()).toBe(browser);
+    expect(toggle().getAttribute('aria-checked')).toBe('false');
+    await render(bridge, { surface: 'computer-use' });
+    expect(toggle().getAttribute('aria-label')).toBe('允许操控电脑');
+    expect(toggle().getAttribute('aria-checked')).toBe('true');
+    await act(async () => toggle().click());
+    expect(disabled.has('computer-use')).toBe(true);
+    await render(bridge, { surface: 'browser-use' });
+    await act(async () => toggle().click());
+    expect([...disabled]).toEqual(['computer-use']);
+  });
+});
+
+test('computer access denial stays off and returning from System Settings rechecks access', async () => {
+  await fixture(async (host, _root, render) => {
+    let granted = false;
+    const errors: string[] = [];
+    const bridge: NativeBridge = {
+      watch: () => () => undefined,
+      request: async (request) => {
+        if (request.method === 'settings.skills.setEnabled')
+          throw Error('computer_access_required');
+        if (request.method !== 'settings.skills.open') return null;
+        return result(request, [
+          {
+            ...entries[0]!,
+            id: 'computer-use',
+            name: 'computer-use',
+            source: null,
+            enabled: granted,
+            requiredCapabilities: ['macos.accessibility'],
+            missingCapabilities: granted ? [] : ['macos.accessibility'],
+            state: granted ? 'available' : 'disabled',
+          },
+        ]);
+      },
+    };
+    await render(bridge, { surface: 'computer-use', onError: (message) => errors.push(message) });
+    const toggle = () => host.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    expect(toggle().getAttribute('aria-checked')).toBe('false');
+    await act(async () => toggle().click());
+    expect(errors[0]).toContain('辅助功能');
+    expect(host.textContent).not.toContain('尚未确认辅助功能权限');
+    expect(host.textContent).not.toContain('打开授权引导');
+    expect(host.textContent).not.toContain('重新检查权限');
+    expect(toggle().getAttribute('aria-checked')).toBe('false');
+    for (granted of [true, false]) {
+      await act(async () => {
+        window.dispatchEvent(new window.Event('focus'));
+      });
+      expect(toggle().getAttribute('aria-checked')).toBe(String(granted));
+      expect(host.querySelector('[aria-label=电脑操控授权]')).toBeNull();
+    }
   });
 });

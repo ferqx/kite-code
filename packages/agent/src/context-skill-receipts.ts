@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { ModelMessage } from '@kite-ai/ai';
 import { type SkillReadSelection, skillKnowledgeSourceId } from './context';
 import { canonicalJson } from './json';
@@ -89,6 +90,34 @@ export function latestSkillReceipts(
     }
   }
   return [...latest.values()];
+}
+
+/** A repeat acknowledgement may only reuse the exact full read still in this window. */
+export function selectedSkillReads(
+  receipts: readonly SkillReadReceipt[],
+  cutoff?: bigint,
+): SkillReadReceipt[] {
+  const visible = new Map<string, SkillReadReceipt>();
+  for (const receipt of receipts) {
+    if (cutoff !== undefined && BigInt(receipt.seq) <= cutoff) continue;
+    if (!receipt.alreadyLoaded) visible.set(receipt.sourceId, receipt);
+  }
+  return latestSkillReceipts(receipts).map((receipt) => {
+    const full = visible.get(receipt.sourceId);
+    const text = full?.retainedContent;
+    if (
+      full &&
+      text !== undefined &&
+      full.version === receipt.version &&
+      full.catalogueDigest === receipt.catalogueDigest &&
+      (!receipt.alreadyLoaded ||
+        (receipt.verifiedModelContentDigest &&
+          createHash('sha256').update(text).digest('hex') === receipt.verifiedModelContentDigest))
+    )
+      return { ...receipt, retainedContent: text };
+    const { retainedContent: _discarded, ...metadata } = receipt;
+    return metadata;
+  });
 }
 
 export function skillReceiptMessage(receipt: SkillReadReceipt): ModelMessage {

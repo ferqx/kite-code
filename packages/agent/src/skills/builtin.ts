@@ -9,8 +9,6 @@ import { type SkillBody, SkillError, type SkillSummary } from './index';
 export const builtinBrowserUseSkillId = 'browser-use';
 const sourceId = 'builtin:browser-use';
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
-const legacyApiReference =
-  'If you need detailed procedures and read_skill_resource is available, read the [Browser API](references/browser-api.md) with read_skill_resource({"skill_id":"browser-use","path":"references/browser-api.md"}).';
 const path = 'references/browser-api.md';
 function knowledge(body: string, api: string) {
   const summary: SkillSummary = Object.freeze({
@@ -51,10 +49,6 @@ export function createBuiltinBrowserUseSkillSource(profile?: 'script') {
     return {
       ...structuredClone(summary),
       body,
-      fileReadBody: body.replace(
-        legacyApiReference,
-        'When you need detailed procedures, consult the [Browser API](references/browser-api.md).',
-      ),
       resources: [{ id: resourceId, path }],
     };
   }

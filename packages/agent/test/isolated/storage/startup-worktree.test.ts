@@ -54,6 +54,7 @@ async function fixture() {
       trusted,
       ifRevision: (await store.readHostControl(trust)).revision,
       canonicalIdentity: 'a'.repeat(64),
+      scopeHashes: [],
       externalReadScopeDigest: 'b'.repeat(64),
     };
     const mutation = { ...trust, commandId, requestDigest: await semanticDigest(safeRequest) };

@@ -571,6 +571,19 @@ export async function performTool(
       await (async () => {
         const toolContext: ToolContext = {
           ...context,
+          ...(definition.id === 'mcp.sources.list' && scope.bindings?.capabilitySnapshot
+            ? { mcpDirectorySnapshot: scope.bindings.capabilitySnapshot }
+            : {}),
+          ...([
+            'mcp.sources.list',
+            'mcp.connect',
+            'mcp.resources.list',
+            'mcp.prompts.list',
+          ].includes(definition.id) &&
+          call.model?.name === 'search_mcp' &&
+          call.model.mcpEnvelope
+            ? { mcpSearch: JSON.parse(call.model.mcpEnvelope) }
+            : {}),
           resourceCapacity: this.options.resources.capacity,
           dispatchAuthorization,
           runId: work.runId,

@@ -1,4 +1,7 @@
 export default {
+  'computerControl': '컴퓨터 제어',
+  'browserControl': '브라우저',
+  'controlIntegrations': '연동',
   'removeNamed': '{name} 제거',
   'actions': '{name} 추가 작업',
   'newIn': '{name}에서 새 채팅',

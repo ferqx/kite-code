@@ -25,7 +25,7 @@ Windows 配套桌面的 Run Worker 执行已核实引用的存档整读、在内
 
 默认 SDK 的普通模型请求与传输失败取得重连资格。明确 HTTP 401／402／403 分别以认证失败、计费失败或权限拒绝结束。失败分类与诊断净化归[AI owner](../ai/README.md)。自定义Adapter的未分类异常仍不能替代已确认关闭的重试证明。[模型重连](src/model-attempt.ts)由 Runtime 在原已确认失败、关闭和来源资格保持的 Model Execution 之后按固定间隔重试。首次请求另计，每次失败结算后等待 5 秒再派发下一次请求。重试记录使用 `maxAttempts:null`，携带实际次数和已失败的前驱。取消能中断等待和在途请求。空回复仍沿有限的回复重试结算，旧有限上界记录仍可读。显式冷恢复沿原计数继续，已准备的原尝试保持原执行身份。失败的 Model Execution 保存 AI 边界提供的有限 `modelFailure.detail` 和可选 `providerMessage`。会话状态只投影有界诊断，客户端可在原轮次呈现真实失败。诊断属于执行显示事实。[模型回归](test/isolated/execution/model-attempt.test.ts)核第五次恢复、固定间隔等待中停止、原前驱与部分工具零效果。物理断流和公开投影归[Service回归](../../apps/service/test/isolated/responses-loop.test.ts)。带历史图片的业务请求与独立观察复用同一重试次数和关闭核验，可重试的明确拒绝及中断结果约束见[工具视觉结果](src/model-body/README.md#工具视觉结果)。
 
-模型流的独立选项携带本次已准入执行的 Store 与会话身份。子 Agent 使用自己的会话，内部模型与审核重试使用各自原 Execution 的范围。这个范围由 [SDK Adapter](../ai/README.md) 用于本机 ChatGPT／Codex 的缓存路由，模型输入及执行授权继续各自封存。
+模型流的独立选项携带本次已准入执行的 Store 与会话身份。子 Agent 使用自己的会话，内部模型与审核重试使用各自原 Execution 的范围。这个范围由 [SDK Adapter](../ai/README.md) 用于本机 ChatGPT 的缓存路由，模型输入及执行授权继续各自封存。
 
 2026-10-26，本轮失败修复已通过12份受影响 Agent 完整测试文件。普通输入的 Run、Model 和来源直接绑定原 Command；内部权限模型使用 `authorization.check`，不再把它算作子 Agent／业务 Run。原 Action 来源继承用当前 ensure／prepare／dispatch 检查链核对目标、输入、策略与模型身份，损坏后仍要求零派发事件；Files 协作从实际模型文本回执读取完整 baseline，保留真实 CAS 冲突、结果未知、取消、串行资源与恢复不重放断言。真实恢复 PTY 已核原 Session 和准确历史。此为受影响范围的定向资格，不代表全仓或跨平台验收。
 
@@ -36,6 +36,8 @@ Windows 配套桌面的 Run Worker 执行已核实引用的存档整读、在内
 原后台 Job 目录可显式请求直接父 Tool 的有限只读来源，供 Desktop 区分后台启动与前台执行；默认响应、取消边与 Job 生命周期保持。[Store owner](src/storage/README.md#跨会话原-job-目录)维护事务范围、敏感字段排除及冷恢复证据。
 
 ## 工具反馈与任务质量
+
+默认 Service 通过 [SessionPrefix](src/runtime/session-prefix.ts) 复用首份主请求的系统消息与工具定义，按当前分支接续已发送的消息。无法按原顺序匹配前缀时以 `session_prefix_mismatch` 停止发送，缺失首份工具表或绑定时以 `session_prefix_unavailable` 停止恢复。压缩后以摘要和保留片段继续追加。执行仍核对当前绑定和授权。
 
 模型返回采用[独立呈现边界](src/model-tools.README.md#结果呈现)：工作区读取集中呈现关键事实及范围，成功 child Source 前置原文证据再给完整报告；原 Store、消息与 Artifact 保持不变。实际呈现先进入预算、压缩及输入封存，未知版本或形状保留原格式。该变化的固定模型配对效果与剩余语义错误由任务质量 owner 记录，不改变完成状态或权限。
 

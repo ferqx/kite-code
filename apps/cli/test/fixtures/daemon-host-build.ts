@@ -55,6 +55,7 @@ export async function buildOwnedDaemon(artifact: string): Promise<string> {
     'packages/trajectory',
     'packages/trace-extension-sdk',
     'packages/agent',
+    'packages/plugins',
     'packages/ai',
     'packages/client',
     'apps/service',

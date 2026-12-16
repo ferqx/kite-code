@@ -824,6 +824,8 @@ async function prepareNativeGitBash(shell: string, needsWorktree: boolean, signa
 }
 
 export async function createShellConfiguration(input: {
+  desktopEnabled?: () => boolean;
+  desktopAccess?: () => Promise<boolean>;
   workspaceRoot: string;
   toolIds: readonly string[];
   options?: ShellConfigurationOptions;
@@ -1149,11 +1151,24 @@ export async function createShellConfiguration(input: {
     };
     type StagedBash = Awaited<ReturnType<typeof stageWindowsGitBash>>;
     let stagedRuntime: Promise<StagedBash> | undefined;
-    const makeJob = async (directory = cwd, jobSignal?: AbortSignal, staged?: StagedBash) =>
-      options.platform === 'win32' && options.windows && host
+    const desktopCli = options.env.KITE_AGENT_DESKTOP ?? host?.desktopCli;
+    const usesDesktop = (command: string) =>
+      /\$(?:\{)?(?:env:)?KITE_AGENT_DESKTOP\b|%KITE_AGENT_DESKTOP%/i.test(command) ||
+      (!!desktopCli && command.includes(desktopCli));
+    const desktopDisabled = () => !!input.desktopEnabled && !input.desktopEnabled();
+    const makeJob = async (
+      directory = cwd,
+      jobSignal?: AbortSignal,
+      staged?: StagedBash,
+      omitDesktop = false,
+    ) => {
+      const env = { ...options.env };
+      if (omitDesktop) delete env.KITE_AGENT_DESKTOP;
+      const launchOptions = { ...jobOptions, env };
+      return options.platform === 'win32' && options.windows && host
         ? await createWindowsShellJob(
             {
-              ...jobOptions,
+              ...launchOptions,
               ...options.windows,
               ...(staged
                 ? {
@@ -1187,7 +1202,7 @@ export async function createShellConfiguration(input: {
           )
         : options.platform === 'linux' && bubblewrap && host
           ? createLinuxHostShellJob({
-              ...jobOptions,
+              ...launchOptions,
               cwd: directory,
               ...host,
               bubblewrapPath: bubblewrap.path,
@@ -1196,14 +1211,16 @@ export async function createShellConfiguration(input: {
             })
           : host
             ? createMacosHostShellJob({
-                ...jobOptions,
+                ...launchOptions,
                 cwd: directory,
                 ...host,
+                ...(omitDesktop ? { desktopCli: undefined } : {}),
                 workspaceRoot: cwd,
                 filesystemScope: hostFilesystemScope,
                 executionScope,
               })
-            : createShellJob({ ...jobOptions, cwd: directory });
+            : createShellJob({ ...launchOptions, cwd: directory });
+    };
     const job = await makeJob();
     const handleOwners = new WeakMap<JobHandle, JobDefinition>();
     const extension = createShellExtension({
@@ -1442,9 +1459,20 @@ export async function createShellConfiguration(input: {
                 if (!launch) throw new AgentError('shell_asset_changed');
               }
             }
+            const desktopCommand = usesDesktop(command);
+            if (desktopCommand && desktopDisabled())
+              throw new AgentError('computer_control_disabled');
+            if (
+              desktopCommand &&
+              input.desktopAccess &&
+              !(await input.desktopAccess().catch(() => false))
+            )
+              throw new AgentError('computer_access_required');
+            const omitDesktop = (!!desktopCli || desktopCommand) && desktopDisabled();
+            if (omitDesktop && desktopCommand) throw new AgentError('computer_control_disabled');
             const selectedJob =
-              staged || parsed.workdir !== undefined
-                ? await makeJob(directory.path, context.signal, staged)
+              staged || parsed.workdir !== undefined || omitDesktop
+                ? await makeJob(directory.path, context.signal, staged, omitDesktop)
                 : job;
             context.signal.throwIfAborted();
             dispatched = true;
@@ -1740,6 +1768,8 @@ export async function createShellConfiguration(input: {
         if (!shellCommandKind(request)) return undefined;
         const value = commandRequest(request, !!host);
         if (!value) return { hardAllowed: false, denialReason: 'invalid_shell_arguments' };
+        if (usesDesktop(value.command) && desktopDisabled())
+          return { hardAllowed: false, denialReason: 'computer_control_disabled' };
         if (value.gui && !macosGui)
           return { hardAllowed: false, denialReason: 'macos_gui_shell_unavailable' };
         // A Job's confirmation cannot represent a legacy parent's detached lifetime.

@@ -526,17 +526,27 @@ async function exerciseRootSwitch(
     expect(JSON.stringify(tools[2]!.result)).toContain(target);
     expect(JSON.stringify(tools[6]!.result)).toContain('source-root-content');
     expect(JSON.stringify(tools[7]!.result)).toContain(source);
-    const prefix = (n: number) =>
-      JSON.stringify(requests[n]?.messages.filter((m) => m.role !== 'tool'));
-    expect(prefix(1)).toContain('TARGET_ROOT_ONLY_MARKER');
-    expect(prefix(1)).not.toContain('SOURCE_ROOT_ONLY_MARKER');
-    expect(prefix(6)).toContain('SOURCE_ROOT_ONLY_MARKER');
-    expect(prefix(6)).not.toContain('TARGET_ROOT_ONLY_MARKER');
-    const systemContext = (index: number) =>
-      requests[index]?.messages.find(({ role }) => role === 'system')?.content;
-    expect(systemContext(1)).toContain(`Workspace root: ${realpathSync(target)}`);
-    expect(systemContext(6)).toContain(`Workspace root: ${realpathSync(source)}`);
-    expect(systemContext(1)).toContain('Shell: /bin/sh (POSIX)');
+    const systems = requests.map((request) => request.messages.filter((m) => m.role === 'system'));
+    for (const system of systems) expect(system).toEqual(systems[0]!);
+    expect(JSON.stringify(systems[0])).toContain('SOURCE_ROOT_ONLY_MARKER');
+    expect(JSON.stringify(systems[0])).not.toContain('TARGET_ROOT_ONLY_MARKER');
+    expect(JSON.stringify(systems[0])).toContain(`Workspace root: ${realpathSync(source)}`);
+    expect(JSON.stringify(systems[0])).toContain('Shell: /bin/sh (POSIX)');
+    expect(
+      requests[1]?.messages.some(
+        (m) =>
+          m.role === 'user' &&
+          String(m.content).includes('current_workspace_root') &&
+          String(m.content).includes(realpathSync(target)),
+      ),
+    ).toBe(true);
+    const latestRoot = requests
+      .at(-1)
+      ?.messages.filter(
+        (m) => m.role === 'user' && String(m.content).includes('current_workspace_root'),
+      )
+      .at(-1);
+    expect(String(latestRoot?.content)).toContain(realpathSync(source));
     if (mode === 'auto') {
       expect(reviews.length).toBe(2);
       expect(reviews.every((review) => review.purpose === 'shell_risk')).toBe(true);

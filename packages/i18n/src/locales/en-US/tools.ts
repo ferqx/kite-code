@@ -1,4 +1,7 @@
 export default {
+  'searchedSkillsTitle': 'Searched skills',
+  'skillSearchTitle': 'Search skills',
+  'skillSearchFailure': 'Skill search failed',
   'subagent': 'Subagent',
   'stopping': 'Stopping',
   'completed': 'Completed',

@@ -6,14 +6,9 @@ import {
 } from '@kite-ai/agent';
 import type { Json } from '@kite-ai/agent/extensions';
 import { imageGenerationExtensionId, imageGenerationToolId } from '@kite-ai/agent/files';
-import { builtinSkillInstallToolId } from '@kite-ai/agent/permissions';
 import { isReadOnlyTaskTool, isRootOnlyTaskTool } from '@kite-ai/agent/task';
 import { webSearchExtensionId, webSearchToolId } from '@kite-ai/agent/tools/web-search';
 import { visualOwner, visualTool } from '@kite-ai/client/visualize';
-import {
-  conversationSkillRegistrationExtensionId,
-  conversationSkillToolId,
-} from './conversation-skill-registration';
 import {
   readInstalledUserSkillBindings,
   readSealedPluginSkills,
@@ -89,9 +84,7 @@ function isRootOnlyTool(tool: ChildInput['parentTools'][number]): boolean {
     isRootOnlyTaskTool(tool) ||
     (tool.version === '1' &&
       ((tool.extensionId === visualOwner && tool.id === visualTool) ||
-        (tool.extensionId === mcpSourcesExtensionId && tool.id === mcpSourceRegistrationToolId) ||
-        (tool.extensionId === conversationSkillRegistrationExtensionId &&
-          (tool.id === conversationSkillToolId || tool.id === builtinSkillInstallToolId))))
+        (tool.extensionId === mcpSourcesExtensionId && tool.id === mcpSourceRegistrationToolId)))
   );
 }
 

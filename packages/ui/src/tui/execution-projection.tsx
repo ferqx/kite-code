@@ -11,6 +11,7 @@ import { buildToolSummaryLine } from './ink/tool-summary-line';
 import type { AgentPlan, ConsolidatedToolEntry, OutputBlock, ToolDisplayStatus } from './ink/types';
 import { TuiText as Text, useTuiPresentation } from './presentation';
 
+const mcpResourceTool = (id: string) => id === 'mcp.resources.list' || id === 'mcp.resources.read';
 const mcpProxy = (definitionId: string) =>
   /^mcp\.([A-Za-z0-9_-]{1,128})\.([a-f0-9]{32})$/.test(definitionId);
 const record = (value: unknown): Record<string, unknown> | undefined =>
@@ -85,7 +86,42 @@ export function inkReadOnlyExecution(execution: Execution, snapshot: TuiSnapshot
     );
   });
 }
-function mcpResourceReceipt(execution: Execution, snapshot: TuiSnapshot) {
+function resourceInputScope(execution: Execution, snapshot: TuiSnapshot) {
+  const input = record(execution.toolInput);
+  if (!input || execution.definitionId.startsWith('builtin.mcp/')) return input;
+  const listing = execution.definitionId === 'mcp.resources.list';
+  const ref = listing ? input.connectionRef : input.resourceRef;
+  if (typeof ref !== 'string' || !ref) return undefined;
+  for (const source of snapshot.view.executions) {
+    if (
+      !inkExecutionScope(source, snapshot) ||
+      source.kind !== 'tool' ||
+      source.status !== 'succeeded' ||
+      source.definitionVersion !== '1'
+    )
+      continue;
+    const receipt = record(record(source.result)?.details);
+    if (listing) {
+      if (
+        ['mcp.connect', 'mcp.catalogue.refresh'].includes(source.definitionId) &&
+        receipt?.connection_ref === ref
+      )
+        return record(receipt.modelBinding);
+    } else if (
+      source.definitionId === 'mcp.resources.list' &&
+      Array.isArray(receipt?.descriptors) &&
+      receipt.descriptors.some((row) => record(row)?.resource_ref === ref)
+    ) {
+      return record(mcpResourceReceipt(source, snapshot)?.binding);
+    }
+  }
+  return undefined;
+}
+
+function mcpResourceReceipt(
+  execution: Execution,
+  snapshot: TuiSnapshot,
+): Record<string, unknown> | undefined {
   if (
     !inkExecutionScope(execution, snapshot) ||
     execution.kind !== 'tool' ||
@@ -101,7 +137,7 @@ function mcpResourceReceipt(execution: Execution, snapshot: TuiSnapshot) {
     return undefined;
   const details = record(record(execution.result)?.details),
     binding = record(details?.binding),
-    input = record(execution.toolInput);
+    input = resourceInputScope(execution, snapshot);
   if (
     binding?.executionId !== execution.id ||
     binding.originalStoreId !== snapshot.storeId ||
@@ -112,6 +148,9 @@ function mcpResourceReceipt(execution: Execution, snapshot: TuiSnapshot) {
     typeof binding.inputDigest !== 'string' ||
     !/^[a-f0-9]{64}$/.test(binding.inputDigest) ||
     !input ||
+    (!execution.definitionId.startsWith('builtin.mcp/') &&
+      (typeof input.connectionExecutionId !== 'string' ||
+        input.connectionExecutionId !== binding.connectionExecutionId)) ||
     binding.serverId !== input.serverId ||
     binding.connectionKey !== input.connectionKey ||
     binding.configDigest !== input.configDigest ||
@@ -601,12 +640,15 @@ export function projectInkTool(
     ? inkToolArguments(shellParent, snapshot, loadedOutputs)
     : undefined;
   const proxy = mcpProxy(execution.definitionId);
+  const resource = mcpResourceTool(execution.definitionId);
   const name =
     shellParent && shellArgs
       ? 'shell_execute'
       : terminalText(inkToolName(execution.definitionId, execution, snapshot));
   const args = displayArguments(
-    proxy ? {} : (shellArgs ?? inkToolArguments(execution, snapshot, loadedOutputs) ?? {}),
+    proxy || resource
+      ? {}
+      : (shellArgs ?? inkToolArguments(execution, snapshot, loadedOutputs) ?? {}),
   );
   const tailMatches =
     (
@@ -639,13 +681,18 @@ export function projectInkTool(
           failure.adapterAttempted === false
         ? 'Tool approval rejected by user.'
         : inkResultSummary(execution.result);
-  const privateMcpSummary = proxy
-    ? execution.status === 'outcome_unknown'
-      ? 'Outcome unknown; original work remains unverified.'
-      : execution.status === 'failed'
-        ? 'MCP call failed.'
-        : ''
-    : undefined;
+  const connectionReceipt =
+    execution.definitionId === 'mcp.connect' &&
+    execution.status === 'succeeded' &&
+    typeof failure?.connection_ref === 'string';
+  const privateMcpSummary =
+    proxy || connectionReceipt
+      ? execution.status === 'outcome_unknown'
+        ? 'Outcome unknown; original work remains unverified.'
+        : execution.status === 'failed'
+          ? 'MCP call failed.'
+          : ''
+      : undefined;
   const resourceList =
     name === 'list_mcp_resources' && execution.status === 'succeeded'
       ? mcpResourceReceipt(execution, snapshot)
@@ -685,7 +732,9 @@ export function projectInkTool(
     summary:
       privateMcpSummary ??
       generatedImageSummary(execution, snapshot) ??
-      (name === 'read_mcp_resource' || name === 'list_mcp_resources' ? '' : undefined) ??
+      (resource || name === 'read_mcp_resource' || name === 'list_mcp_resources'
+        ? ''
+        : undefined) ??
       (fileChange && terminalText(fileChange.text ?? fileChange.notice)) ??
       terminalText(
         tail && ['succeeded', 'failed', 'cancelled'].includes(execution.status)
@@ -938,7 +987,12 @@ export function InkExecution({
     }
   ).jobTails?.find((item) => item.executionId === execution.id);
   const tool = projectInkTool(execution, snapshot, loadedOutputs, expanded);
-  if (!child && !mcpProxy(execution.definitionId) && tool.name === execution.definitionId) {
+  if (
+    !child &&
+    !mcpProxy(execution.definitionId) &&
+    !mcpResourceTool(execution.definitionId) &&
+    tool.name === execution.definitionId
+  ) {
     const args = inkToolArguments(execution, snapshot, loadedOutputs);
     if (args && Object.keys(args).length) {
       tool.preview = terminalText(JSON.stringify(args));

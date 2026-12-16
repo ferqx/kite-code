@@ -211,20 +211,29 @@ async function fixture(
       const step = steps.get(route) ?? 0;
       steps.set(route, step + 1);
       const tools = (body.tools ?? []) as { function: { name: string; parameters: unknown } }[];
-      const remote = tools.find((x) => x.function.name.startsWith('mcp_local_effect_'));
+      const remote = text.match(/mcp_local_effect_[a-f0-9]{8}/)?.[0];
+      const callStep = route === 'remote-b' ? 0 : 1;
       const call =
         step === 0 && route !== 'remote-b'
-          ? { name: 'connect_mcp_server', input: { server_id: connectServer } }
-          : ((step === 1 || ((linkedRead || repeatRejected) && step === 2)) &&
-                route !== 'remote-b') ||
-              (step === 0 && route === 'remote-b')
-            ? remote
+          ? { name: 'search_mcp', input: { server_id: connectServer, query: 'effect' } }
+          : unregisteredCall && step === 1
+            ? {
+                name: 'call_mcp',
+                input: { name: 'mcp_local_unregistered_12345678', arguments: {} },
+              }
+            : (step === callStep || ((linkedRead || repeatRejected) && step === callStep + 1)) &&
+                remote
               ? {
-                  name: unregisteredCall ? 'mcp_local_unregistered_12345678' : remote.function.name,
-                  input: { value: linkedRead && step === 2 ? 'page-4182' : 'exact' },
+                  name: 'call_mcp',
+                  input: {
+                    name: remote,
+                    arguments: {
+                      value: linkedRead && step === callStep + 1 ? 'page-4182' : 'exact',
+                    },
+                  },
                 }
-              : null
-            : null;
+              : null;
+      expect(tools.some((t) => t.function.name.startsWith('mcp_local_'))).toBe(false);
       const chunk = {
         id: 'reply',
         object: 'chat.completion.chunk',
@@ -382,7 +391,7 @@ async function fixture(
   };
 }
 
-test('default MCP has no network before dispatched Job; next actual Model sees exact remote schema and cached Query performs zero effects', async () => {
+test('default MCP has no network before dispatched Job; dynamic search returns the exact remote schema and cached Query performs zero effects', async () => {
   const f = await fixture();
   try {
     expect(f.connections).toBe(0);
@@ -391,7 +400,8 @@ test('default MCP has no network before dispatched Job; next actual Model sees e
     await f.runtime.waitForCommand('connect-a', { timeoutMs: 5000 });
     expect(f.requests[0]!.tools).toMatchObject([
       { function: { name: 'ask_user' } },
-      { function: { name: 'connect_mcp_server' } },
+      { function: { name: 'search_mcp' } },
+      { function: { name: 'call_mcp' } },
     ]);
     const models = (await f.store.getView('a')).executions.filter(
       (execution) => execution.kind === 'model',
@@ -415,21 +425,17 @@ test('default MCP has no network before dispatched Job; next actual Model sees e
       remote[0]!,
       { id: 'mcp.resources.list', definitionVersion: '1', extensionId: 'builtin.mcp' },
       { id: 'mcp.resources.read', definitionVersion: '1', extensionId: 'builtin.mcp' },
+      { id: 'mcp.sources.list', definitionVersion: '1', extensionId: 'builtin.mcp.sources' },
       { id: 'mcp.tools.search', definitionVersion: '1', extensionId: 'builtin.mcp.discovery' },
     ]);
     const wire = f.requests[1]!.tools as { function: { name: string; parameters: unknown } }[];
-    const remoteWire = wire.find((tool) =>
-      /^mcp_local_effect_[a-f0-9]{8}$/.test(tool.function.name),
-    )!;
-    expect(wire.map((tool) => tool.function.name)).toEqual([
-      'ask_user',
-      'connect_mcp_server',
-      remoteWire.function.name,
-      'list_mcp_resources',
-      'read_mcp_resource',
-      'search_mcp_tools',
-    ]);
-    expect(remoteWire.function.parameters).toEqual({
+    for (const body of f.requests) expect(body.tools).toEqual(wire);
+    const search = (f.requests[1]!.messages as { role: string; content: string }[])
+      .filter((m) => m.role === 'tool')
+      .at(-1);
+    const item = JSON.parse(search!.content).items[0];
+    expect(item.name).toMatch(/^mcp_local_effect_[a-f0-9]{8}$/);
+    expect(item.input_schema).toEqual({
       type: 'object',
       properties: { value: { type: 'string' } },
       required: ['value'],

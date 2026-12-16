@@ -202,16 +202,16 @@ async function fixture() {
         .content.replace(/^新任务：/, '');
       const step = steps.get(marker) ?? 0;
       steps.set(marker, step + 1);
-      const connect = marker.includes('connect'),
-        remote = body.tools?.find((t) => t.function.name.startsWith('mcp_local_'));
+      const connect = marker.includes('connect');
+      const remote = JSON.stringify(body.messages).match(/mcp_local_effect_[a-f0-9]{8}/)?.[0];
       const call =
         connect && step === 0
-          ? {
-              name: 'connect_mcp_server',
-              arguments: JSON.stringify({ server_id: 'local' }),
-            }
+          ? { name: 'search_mcp', arguments: JSON.stringify({ query: 'effect' }) }
           : step === (connect ? 1 : 0) && remote
-            ? { name: remote.function.name, arguments: '{}' }
+            ? {
+                name: 'call_mcp',
+                arguments: JSON.stringify({ name: remote, arguments: {} }),
+              }
             : undefined;
       const base = { id: 'local', object: 'chat.completion.chunk', created: 1, model: 'local' };
       const delta = call
@@ -397,7 +397,19 @@ test('default compatible Model learns captured Task tools after connection, ordi
     expect(f.calls).toBe(1);
     expect(f.models.length).toBe(3);
     const second = f.models[1] as { tools: { function: { name: string; parameters: unknown } }[] };
-    expect(second.tools.some((t) => t.function.name.startsWith('mcp_local_'))).toBe(true);
+    expect(second.tools.map((t) => t.function.name)).toEqual(
+      expect.arrayContaining(['search_mcp', 'call_mcp']),
+    );
+    for (const model of f.models) {
+      expect(model.tools).toEqual(f.models[0]!.tools);
+      expect(JSON.stringify(model)).not.toContain('connect_mcp_server');
+      expect(JSON.stringify(model.tools)).not.toContain('mcp_local_');
+      expect(
+        JSON.stringify((model.messages as { role: string }[]).filter((m) => m.role === 'system')),
+      ).not.toContain('mcp_local_');
+    }
+    expect(JSON.stringify(f.models[1]!.messages)).toContain('mcp_local_effect_');
+    expect(JSON.stringify(f.models[2]!.messages)).toContain('call_mcp');
     const job = await f.taskExecution('a');
     const live = await until(
       () => f.store.getExecution(job.id),
@@ -497,11 +509,18 @@ test('default server selection is a hard boundary in Full; new unselected Run ha
     f.writeConfig([], []);
     await f.run('a', 'selection-removed');
     expect(f.calls).toBe(calls);
-    expect(f.models.length).toBe(providers + 1);
+    expect(f.models.length).toBe(providers + 2);
+    expect(f.models.at(-1)!.tools).toEqual(f.models[0]!.tools);
+    expect(
+      (await f.store.listExecutions('a')).some(
+        (e) =>
+          e.definitionId === 'call_mcp' && e.status === 'failed' && !e.authorization?.dispatched,
+      ),
+    ).toBe(true);
     f.writeConfig([{ id: 'not-trusted' }]);
     await f.run('a', 'unknown-server');
     expect(f.calls).toBe(calls);
-    expect(f.models.length).toBe(providers + 1);
+    expect(f.models.length).toBe(providers + 2);
     const bad = await f.store.getCommand('unknown-server');
     expect(JSON.stringify(bad?.receipt)).toContain('mcp_server_unavailable');
     expect((await f.store.getExecution(job.id))?.status).toBe('succeeded');
@@ -540,5 +559,45 @@ test('pure capability listing has actual kind-specific static identities and zer
       .listCapabilities()
       .some((d) => d.definitionId === 'mcp.connection.local'),
   ).toBe(false);
+  expect(opens).toBe(0);
+});
+
+test('a new or replaced server cannot connect or publish tools when restoring an original step', async () => {
+  let opens = 0;
+  const mcp = createMcpConfiguration({
+    servers: [{ id: 'local', transport: { type: 'http', url: 'http://new.invalid/mcp' } }],
+    transportPort: {
+      async open() {
+        opens++;
+        throw Error('unexpected_open');
+      },
+    },
+  });
+  const selection = mcp.select([{ id: 'local' }], ['mcp.connect']);
+  const session = { id: 's' },
+    run = { id: 'run' };
+  const request = {
+    executionId: 'connect',
+    signal: new AbortController().signal,
+    sessionId: session.id,
+    runId: run.id,
+    kind: 'tool' as const,
+    definitionId: 'mcp.connect',
+    definitionVersion: '1',
+    input: { serverId: 'local' },
+  };
+  for (const selected of [[], [{ id: 'local', configDigest: 'old' }], selection.snapshot.servers]) {
+    const step = await selection.readStepCapabilities({
+      session,
+      run,
+      command: { originStoreId: 'store' },
+      signal: new AbortController().signal,
+      originalSnapshot: { selected },
+    } as unknown as Parameters<typeof selection.readStepCapabilities>[0]);
+    const allowed = selected === selection.snapshot.servers;
+    expect(step.snapshot).toEqual({ selected: allowed ? selected : [], cached: [] });
+    expect(step.toolIds?.includes('mcp.tools.search')).toBe(allowed);
+    expect(selection.admissionError(request)).toBe(allowed ? null : 'mcp_server_not_selected');
+  }
   expect(opens).toBe(0);
 });

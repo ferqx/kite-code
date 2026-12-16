@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-新 Run 以 `load_skill` 交付技能正文。项目技能摘要提供技能目录。其他技能可在加载结果中提供 `read_file` 使用的单文件地址，绑定当前 Run 的技能 ID、版本和声明路径。文件读取复核该次授权绑定的内容版本，按普通文件结果提供行范围。原 Run 中封存的 `skills.resource` 沿原目录恢复。
+新 Run 以 `load_skill` 交付技能正文。项目技能摘要提供技能目录。其他技能可在加载结果中提供 `read_file` 使用的单文件地址，绑定当前 Run 的技能 ID、版本和声明路径。文件读取复核该次授权绑定的内容版本，按普通文件结果提供行范围。根据[会话前缀与动态发现](../architecture/2026-12-16-control-settings.md)，已移除旧工具的恢复路径，历史记录仍可查。
 
 ## Alternatives considered
 

@@ -90,7 +90,7 @@ Preview 初次呈现须有当前身份的几何准入与有效原生帧；恢复
 
 选择后按原观察修订立即保存，等待期间禁用重复选择并延后离开页面。保存与显式测试使用主进程读取时生成的字符串 `revision`。[请求解码](../electron/decode-native-request.ts)沿用[搜索专用校验](../electron/web-search-ipc.ts)，[主进程](../electron/web-search.ts)再核对修订、作用域和已观察的绑定标识。网络回执丢失时先查原命令，界面再读当前选择，不补发保存。配置冲突或读取失败在原字段处理。打开页面及保存选择均不探测提供商、不创建账户、不接收密钥。会话中展开来源详情仍显示原执行证据中的提供商。[IPC 测试](../test/native-web-search.test.ts) · [选择、冲突与恢复](../test/isolated/native-web-search-settings-dom.test.tsx)
 
-2026-12-13，Windows、Bun 1.4.4，基于 `d01e74dea` 的本轮改动。最初的浏览器夹具直接调用搜索处理器，漏掉了通用整数校验。经 [Native IPC](../electron/native-ipc.ts) 复现保存被拒绝并回到「自动」。修复后用 `bun test` 运行上面的 IPC 与渲染器测试。Chrome 通过注册的 IPC 处理器、NativeCaller、本地 Service、临时配置和 SQLite 复验深浅色、1240 与 800 像素宽窗口的键鼠选择、保存期间切页、回执丢失、冲突回读、失效重选和重开。菜单中每个有效 DeepSeek 连接只出现一次，未出现模型、OpenAI 或本机 Codex。
+2026-12-13，Windows、Bun 1.4.4，基于 `d01e74dea` 的本轮改动。最初的浏览器夹具直接调用搜索处理器，漏掉了通用整数校验。经 [Native IPC](../electron/native-ipc.ts) 复现保存被拒绝并回到「自动」。修复后用 `bun test` 运行上面的 IPC 与渲染器测试。Chrome 通过注册的 IPC 处理器、NativeCaller、本地 Service、临时配置和 SQLite 复验深浅色、1240 与 800 像素宽窗口的键鼠选择、保存期间切页、回执丢失、冲突回读、失效重选和重开。菜单中每个有效 DeepSeek 连接只出现一次，未出现模型、OpenAI 或本机登录通道。
 
 同一轮 Windows 隔离 Electron 窗口通过真实 Main、Preload、配对服务和临时凭据库复验多账号。切换到 LM Studio 清空原密钥，新建并启用百度千帆模型后，原页面只多出一个千帆连接。加入了两个模型的智谱连接只出现一次，百炼北京通用连接可选，百炼 Token Plan、本机 Ollama 和按量 MiniMax 均未列出。逐帧核对选择、等待及确定后的焦点和单一控件，关闭再开和重启后保留原绑定，切回自动后按原模式保存。未调用真实付费服务。
 
@@ -110,13 +110,13 @@ Preview 初次呈现须有当前身份的几何准入与有效原生帧；恢复
 
 2026-12-11 在 macOS arm64 的隔离 Electron 开发窗口用受控模型走普通输入框。安装授权检查等待期间没有卡片且保留输入草稿。安装完成后结果仅出现一次，新技能进入 `@` 候选。只请求推荐的会话未写入技能。关闭服务再重开窗口，原安装结果可读且没有重复派发。服务回归另覆盖三种权限模式、来源校验和任务审核未通过的情况。 [会话安装回归](../../service/test/isolated/assembly-http.test.ts)
 
-同日以真实 Codex `gpt-6-luna` 的「中」思考程度和完全访问模式复测。只问推荐时，真实模型读取公开来源并给出建议，无安装调用。明确说「帮我挑选并安装」时，模型选择并安装了 `sprint-planning` 和 `status-report`，技能正文的摘要与原回执一致，输入草稿保留，新技能可在 `@` 候选中找到。两次内部任务授权沿现有「低」设置执行，未产生确认卡。
+同日以真实本机登录的 `gpt-6-luna` 的「中」思考程度和完全访问模式复测。只问推荐时，真实模型读取公开来源并给出建议，无安装调用。明确说「帮我挑选并安装」时，模型选择并安装了 `sprint-planning` 和 `status-report`，技能正文的摘要与原回执一致，输入草稿保留，新技能可在 `@` 候选中找到。两次内部任务授权沿现有「低」设置执行，未产生确认卡。
 
 明确安装请求的第二次实测写入 `weekly-report`。模型尝试了 `Project Pulse` 的同一 GitHub 路径两次，公开仓库 `main` 的文件树没有该路径下的 `SKILL.md`，模型最终报告未安装该候选。关闭服务再重开，原回复只出现一次，原安装记录和文件摘要保持一致，执行计数没有增加。
 
 原句「我想安装一些对项目管理有帮助的技能，你给我推荐一下」此前在补充中文示例后仍停在推荐，首次加入会话跟进后也因自动授权检查误读意图而拒绝。修复后在同一隔离环境以相同真实模型从普通输入框发送原句。会话在推荐后继续执行，自动授权检查读取原始安装请求并审核选中的来源，Kite 从 `hieutrtr/ai1-skills` 实际安装了 `project-planner`。发送「推荐几个对项目管理有帮助的技能」时只给建议，安装调用与技能目录写入均为零。两轮均无确认卡。安装回执和文件摘要一致，新技能出现在 `@` 候选中，输入草稿保留。重开服务后原回复和安装文件保持一致，执行计数没有增加。实测记录见 `dist/acceptance/skill-installer-original-wording-4cTknh/report.json`。
 
-同日补验明确安装的授权边界。使用相同的 Codex `gpt-6-luna`「中」设置，从 `@` 候选选择内置安装技能并发送「推荐一下适合项目管理的技能」，真实模型只提供建议和来源，安装调用与技能目录写入均为零。受控回归另验证业务模型误发安装调用时，权限层在自动审核前拦截。原句依照已核实的用户请求通过审核，从 `dmythro/agent-skills` 写入 `git-project`，回执摘要与磁盘文件一致。两例全程均无确认卡。实测记录见 `dist/acceptance/skill-installer-consent-XUzXyo/report.json` 的推荐用例和 `dist/acceptance/skill-installer-consent-LbOKQJ/report.json`。
+同日补验明确安装的授权边界。使用相同的本机登录的 `gpt-6-luna`「中」设置，从 `@` 候选选择内置安装技能并发送「推荐一下适合项目管理的技能」，真实模型只提供建议和来源，安装调用与技能目录写入均为零。受控回归另验证业务模型误发安装调用时，权限层在自动审核前拦截。原句依照已核实的用户请求通过审核，从 `dmythro/agent-skills` 写入 `git-project`，回执摘要与磁盘文件一致。两例全程均无确认卡。实测记录见 `dist/acceptance/skill-installer-consent-XUzXyo/report.json` 的推荐用例和 `dist/acceptance/skill-installer-consent-LbOKQJ/report.json`。
 
 以相同的真实模型和思考程度，在同一个隔离桌面会话原样发送「推荐几个项目管理技能」和「就装第一个」。首轮返回三项建议，第一项是 `anthropics/knowledge-work-plugins` 的 `task-management`，技能目录未写入。第二轮只安装了这一项，仓库、分支和目录与首条推荐一致，文件摘要与安装回执一致。两轮均无确认卡。实测记录见 `dist/acceptance/skill-installer-two-turn-lQ8EQC/report.json`。
 

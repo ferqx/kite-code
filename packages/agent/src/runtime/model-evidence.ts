@@ -72,7 +72,11 @@ export async function publicModelInput(
   if (!changed) return snapshot;
   let metadata = snapshot.metadata;
   if (metadata.context && 'toolSurface' in metadata.context) {
-    const { toolSurface: _privateSurface, ...context } = metadata.context;
+    const {
+      toolSurface: _privateSurface,
+      toolBindingIds: _privateBindings,
+      ...context
+    } = metadata.context;
     metadata = { ...metadata, context };
   }
   // Public digest describes the public body; original receipt verification stays private above.

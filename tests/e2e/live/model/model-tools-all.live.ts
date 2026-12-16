@@ -123,16 +123,15 @@ const expected = [
   'request_plan_review',
   'update_plan_progress',
   'load_skill',
-  'list_mcp_sources',
-  'connect_mcp_server',
-  'refresh_mcp_catalogue',
-  'search_mcp_tools',
-  'list_mcp_resources',
-  'read_mcp_resource',
-  'list_mcp_prompts',
-  'get_mcp_prompt',
+  'search_skills',
+  'search_mcp',
+  'call_mcp',
 ] as const;
-const declaredTools = new Set<string>([...expected, 'reinspect_images']);
+const declaredTools = new Set<string>([
+  ...expected,
+  'reinspect_images',
+  ...(selectedModel === 'default' ? [] : ['generate_image', 'web_search']),
+]);
 const object = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -760,6 +759,42 @@ try {
       check(object(error).code === 'network_outcome_unknown', 'lost_response_not_reached');
     } else await start;
     const run = await waitForRun(id, commandId, options);
+    // This fixture denies idle wake. When a child finishes after the parent,
+    // explicitly continue the same conversation to consume the pending report.
+    if (id === 'mcp-child-followup' || id === 'mcp-parent-boundary') {
+      const deadline = Date.now() + 120000;
+      const observed = new Set<string>();
+      for (;;) {
+        signal.throwIfAborted();
+        const children = (await store.listExecutions(id, 1000)).filter(
+          (entry) => entry.kind === 'job' && entry.childSessionId,
+        );
+        if (
+          children.some((entry) => ['planned', 'dispatching', 'running'].includes(entry.status))
+        ) {
+          check(Date.now() < deadline, 'mcp_child_delivery_timeout');
+          await answerPending(id, options);
+          await delay(100, undefined, { signal });
+          continue;
+        }
+        const pending = children.find((entry) => entry.delivery === 'pending');
+        if (!pending) break;
+        check(!observed.has(pending.id) && observed.size < 2, 'mcp_child_delivery_stalled');
+        observed.add(pending.id);
+        const follow = commandId + '-observe-' + observed.size;
+        await client.startRun(id, {
+          expectedStoreId,
+          commandId: follow,
+          kind: 'run.start',
+          content:
+            'Check the completed child report now and continue the original task. Do not repeat completed work or create another child.',
+        });
+        check(
+          (await waitForRun(id, follow, options)).status === 'completed',
+          'mcp_report_run_failed',
+        );
+      }
+    }
     const executions = await store.listExecutions(id, 1000);
     const tools = executions.filter((execution) => execution.kind === 'tool');
     for (const tool of tools) if (tool.status === 'succeeded') succeededCalls.add(tool.callId);
@@ -974,11 +1009,11 @@ try {
   );
   await runCase(
     'skills',
-    'Use load_skill for the selected synthetic-knowledge skill. Read its reference.txt with read_file, resolving the relative path from the skill directory in the catalogue. Report the exact reference token from the actual tool result.',
+    'Use search_skills to find synthetic-knowledge, then load_skill with the returned skill_id. Read its reference.txt with read_file, resolving the relative path from the directory in the search result. Report the exact reference token from the actual tool result.',
   );
   await runCase(
     'mcp',
-    'Use all MCP capabilities in this bounded test. First list_mcp_sources and connect_mcp_server to the synthetic server with only its actual returned server_id. Use refresh_mcp_catalogue with its exact connection_ref, then search_mcp_tools for "Echo" and call the discovered dynamic echo_probe tool with value:"verified". Use list_mcp_resources followed by read_mcp_resource for synthetic://coverage/note, using the exact resource_ref returned by the list. Use list_mcp_prompts followed by get_mcp_prompt for coverage_prompt with arguments:{subject:"verified"} and the exact prompt_ref returned by the list. Both lists use the latest successful connection_ref from refresh; read/get use resource_ref/prompt_ref from their corresponding lists. Do not reconstruct connection fields or hashes. Report the three actual tokens returned by the dynamic tool, resource and prompt. Do not guess binding IDs or skip any of these eight named MCP tools.',
+    'Use search_mcp type source to find the synthetic server, then search_mcp with its exact server_id and query Echo. Use call_mcp with the discovered echo_probe name and arguments:{value:"verified"}. Use search_mcp separately with type resource and prompt and the returned connection_ref. Use call_mcp with type resource and the exact resource_ref as name for synthetic://coverage/note, then with type prompt and the exact prompt_ref as name for coverage_prompt with arguments:{subject:"verified"}. Return the actual three tokens. Never reconstruct references.',
   );
   await runCase(
     'web',
@@ -1065,7 +1100,7 @@ try {
     ],
     question: ['ask_user'],
     planning: ['read_plan', 'write_plan', 'request_plan_review', 'update_plan_progress'],
-    skills: ['load_skill', 'read_file'],
+    skills: ['search_skills', 'load_skill', 'read_file'],
     mcp: expected.filter((name) => name.includes('mcp')),
     web: ['web_fetch'],
     images: ['view_images'],
@@ -1092,7 +1127,7 @@ try {
   );
   const dynamic = [...called].filter((name) => name.startsWith('mcp_'));
   const baselineMcp = selectedScenario === 'mcp' || (!selectedScenario && !extended);
-  if (baselineMcp) check(dynamic.length === 1, 'dynamic_tool_missing');
+  if (baselineMcp) check(dynamic.length === 0 && called.has('call_mcp'), 'mcp_gateway_required');
   check(
     [...names].every((name) => declaredTools.has(name) || dynamic.includes(name)),
     'unaccounted_registered_tool',

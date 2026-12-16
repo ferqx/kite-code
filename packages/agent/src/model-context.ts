@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { ModelMessage } from '@kite-ai/ai';
 import {
   type ContextSource,
+  isSystemContextSource,
   skillCatalogueSourceIds,
   skillKnowledgeModelContent,
   skillKnowledgeSourceId,
@@ -208,15 +209,7 @@ function modelContextPrefix(
   resourcesInToolResults: ReadonlySet<string>,
 ): ModelMessage[] {
   const message = (source: ContextSource): ModelMessage => ({
-    role:
-      source.kind === 'skill_catalogue' &&
-      source.scope === 'run-knowledge' &&
-      source.id === skillCatalogueSourceIds.builtin &&
-      source.role === 'system'
-        ? 'system'
-        : ['skill', 'skill_resource', 'skill_catalogue'].includes(source.kind)
-          ? 'user'
-          : (source.role ?? 'system'),
+    role: isSystemContextSource(source) ? 'system' : 'user',
     content:
       source.kind === 'skill' || source.kind === 'skill_resource'
         ? skillKnowledgeModelContent(source.id, source.content)

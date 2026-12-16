@@ -11,7 +11,7 @@ import { type ModelAdapter, ModelAttemptError, type ModelRequest } from '@kite-a
 import { createCompatibleModelBinding, createSdkModelAdapter } from '@kite-ai/ai/sdk';
 import { createWorkspaceAssembly } from '../../src/assembly';
 
-test('ordered Skill reads after reconnect survive source changes while a stale file write stays undispatched', async () => {
+test('ordered Skill reads after reconnect survive source changes without invalidating an unrelated approved write', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-skill-read-')));
   const workspace = join(root, 'workspace');
   const guide = join(workspace, 'guide');
@@ -48,11 +48,11 @@ test('ordered Skill reads after reconnect survive source changes while a stale f
       if (requests.length === 1) throw new ModelAttemptError('connection_failed');
       if (requests.length === 2) {
         for (const [id, name, input] of [
-          ['note', 'read_skill_resource', { skill_id: 'guide', path: 'note.txt' }],
+          ['note', 'load_skill', { skill_id: 'guide' }],
           ['ordinary', 'read_file', { path: 'data.txt' }],
           ['manual', 'load_skill', { skill_id: 'manual' }],
-          ['undeclared', 'read_skill_resource', { skill_id: 'manual', path: 'private.txt' }],
-          ['write', 'write_file', { path: 'old.txt', content: 'Stale write.' }],
+          ['undeclared', 'load_skill', { skill_id: 'missing' }],
+          ['write', 'write_file', { path: 'old.txt', content: 'Independent write.' }],
         ] as const)
           yield { type: 'tool_call', id, name, arguments: JSON.stringify(input) };
         yield { type: 'finish', reason: 'tool_calls', usage: { inputTokens: 5, outputTokens: 3 } };
@@ -104,9 +104,13 @@ test('ordered Skill reads after reconnect survive source changes while a stale f
   });
   const permissions = {
     toolDispatchOrder: 'model' as const,
-    async authorize(request: { definitionId: string; signal: AbortSignal }) {
+    async authorize(request: { definitionId: string; signal: AbortSignal; input: unknown }) {
       if (request.definitionId === 'files.read') await noteAtCommit.promise;
-      if (request.definitionId === 'skills.load') await rulesUpdated.promise;
+      if (
+        request.definitionId === 'skills.load' &&
+        (request.input as { id: string }).id !== 'guide'
+      )
+        await rulesUpdated.promise;
       request.signal.throwIfAborted();
       return { allowed: true, revision: 'owned' };
     },
@@ -123,7 +127,7 @@ test('ordered Skill reads after reconnect survive source changes while a stale f
           { id: 'guide', path: guide },
           { id: 'manual', path: manual },
         ],
-        toolIds: ['skills.load', 'skills.resource', 'files.read', 'files.write'],
+        toolIds: ['skills.load', 'skills.search', 'files.read', 'files.write'],
       });
       return { ...assembly, permissions, model, modelId: 'fixture', snapshot: {} };
     },
@@ -174,18 +178,17 @@ test('ordered Skill reads after reconnect survive source changes while a stale f
     expect(tools.get('undeclared')).toMatchObject({
       status: 'failed',
       authorization: { dispatched: true },
-      result: { details: { code: 'skill_resource_not_declared' } },
+      result: { details: { code: 'skill_not_discovered' } },
     });
     expect(tools.get('write')).toMatchObject({
-      status: 'failed',
-      authorization: { dispatched: false },
-      result: { details: { code: 'context_refresh_required', adapterAttempted: false } },
+      status: 'succeeded',
+      authorization: { dispatched: true },
     });
-    expect(existsSync(join(workspace, 'old.txt'))).toBe(false);
+    expect(existsSync(join(workspace, 'old.txt'))).toBe(true);
     const toolOutput = (id: string) =>
       requests[2]!.messages.find((message) => message.role === 'tool' && message.toolCallId === id)
         ?.content;
-    expect(toolOutput('note')).toContain('Declared guide note.');
+    expect(JSON.stringify(requests[2]!.messages)).not.toContain('Declared guide note.');
     expect(
       requests[2]!.messages.filter(({ sourceIds }) => sourceIds?.includes('skill.body:guide')),
     ).toHaveLength(1);
@@ -193,7 +196,7 @@ test('ordered Skill reads after reconnect survive source changes while a stale f
     expect(
       requests[2]!.messages.filter(({ content }) => content.includes('Current manual.')),
     ).toHaveLength(1);
-    expect(JSON.stringify(requests[2]!.messages)).toContain('Current project rule.');
+    expect(JSON.stringify(requests[2]!.messages)).toContain('Original project rule.');
     expect(receiptReads).toEqual([
       { afterSeq: undefined, upperSeq: expect.any(String), count: 0 },
       { afterSeq: receiptReads[0]?.upperSeq, upperSeq: expect.any(String), count: 2 },
@@ -237,8 +240,8 @@ test('consecutive checkpoints preserve original Skill read order without replayi
   }[] = [];
   const load = { name: 'load_skill', arguments: '{"skill_id":"guide"}' };
   const read = {
-    name: 'read_skill_resource',
-    arguments: '{"skill_id":"guide","path":"note.txt"}',
+    name: 'read_file',
+    arguments: '{"path":"guide/note.txt"}',
   };
   const responses = [load, read, null, load, null, null];
   const modelId = 'fixture';
@@ -280,7 +283,7 @@ test('consecutive checkpoints preserve original Skill read order without replayi
         return async (input: Parameters<typeof store.finishExecution>[0]) => {
           const result = await store.finishExecution(input);
           const execution = await store.getExecution(input.executionId);
-          if (execution?.definitionId === 'skills.resource' && execution.status === 'succeeded') {
+          if (execution?.definitionId === 'files.read' && execution.status === 'succeeded') {
             writeFileSync(resource, 'Current resource text.');
             const run = (await store.getRun(execution.runId!))!;
             await runtime.submitCommand({
@@ -309,7 +312,7 @@ test('consecutive checkpoints preserve original Skill read order without replayi
         workspaceRoot: workspace,
         profile,
         skills: [{ id: 'guide', path: skill }],
-        toolIds: ['skills.load', 'skills.resource'],
+        toolIds: ['skills.load', 'files.read'],
       });
       return {
         ...assembly,
@@ -358,17 +361,12 @@ test('consecutive checkpoints preserve original Skill read order without replayi
       const messages = captured[index]!.messages;
       expect(messages.some((m) => m.role === 'tool' || m.tool_calls)).toBe(false);
       const loadIndex = messages.findIndex((m) => m.content?.includes('"tool":"load_skill"'));
-      const readIndex = messages.findIndex((m) =>
-        m.content?.includes('"tool":"read_skill_resource"'),
-      );
       const correctionIndex = messages.findIndex((m) => m.content === correction);
-      expect(readIndex).toBeGreaterThan(-1);
-      expect(correctionIndex).toBeGreaterThan(readIndex);
       expect(loadIndex).toBeGreaterThan(-1);
       if (alreadyLoaded) expect(loadIndex).toBeGreaterThan(correctionIndex);
-      else expect(loadIndex).toBeLessThan(readIndex);
+      else expect(loadIndex).toBeLessThan(correctionIndex);
       expect(messages[loadIndex]!.content?.includes('"already_loaded":true')).toBe(alreadyLoaded);
-      expect(messages.filter((m) => m.content?.includes('Current resource text.'))).toHaveLength(1);
+      expect(messages.some((m) => m.content?.includes('Current resource text.'))).toBe(false);
       expect(messages.some((m) => m.content?.includes('Original resource text.'))).toBe(false);
     }
   } finally {

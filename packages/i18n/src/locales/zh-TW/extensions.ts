@@ -1,4 +1,11 @@
 export default {
+  'allowComputerControl': '允許操控電腦',
+  'allowBrowserControl': '允許控制瀏覽器',
+  'computerControlHint': '讓 Kite 操作本機應用程式。',
+  'browserControlHint': '讓 Kite 瀏覽及操作網頁。關閉後仍可手動瀏覽、搜尋和讀取網頁。',
+  'controlStatusUnavailable': '無法讀取內建技能 {0} 的目前狀態。',
+  'retryControl': '重試',
+  'controlAccessRequired': '請在「系統設定 → 隱私權與安全性」的輔助使用或系統與 App 保護覆寫列表中加入並允許 Kite，然後重試。',
   'systemDefault': '系統預設應用',
   'someAppsCouldNotBeDetected': '部分應用暫時無法識別，重新開啟選單可重試。',
   'unsupportedMCPHeadersOrAuthentication': '此 MCP 的請求標頭或認證設定暫不支援',

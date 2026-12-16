@@ -1,4 +1,11 @@
 export default {
+  'allowComputerControl': 'Allow computer control',
+  'allowBrowserControl': 'Allow browser control',
+  'computerControlHint': 'Let Kite operate apps on this computer.',
+  'browserControlHint': 'Let Kite browse and interact with web pages. You can still browse manually, search, and read pages when this is off.',
+  'controlStatusUnavailable': 'Cannot read the status of the built-in skill {0}.',
+  'retryControl': 'Retry',
+  'controlAccessRequired': 'In System Settings → Privacy & Security, add and allow Kite under Accessibility or System & App Protection Overrides, then try again.',
   'systemDefault': 'System default',
   'someAppsCouldNotBeDetected': 'Some apps could not be detected. Reopen the menu to retry.',
   'unsupportedMCPHeadersOrAuthentication': 'Unsupported MCP headers or authentication',

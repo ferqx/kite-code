@@ -507,13 +507,13 @@ export function createStore(
       if (!removeFiles(pluginId, legacyFolders(pluginId))) fail('plugin_removed_files_pending');
       if (discard !== undefined) discardPluginData(pluginId, discard);
     },
-    skills(workspaceId: string): InstalledUserSkill[] {
+    skills(workspaceId: string, view: 'enabled' | 'catalogue' = 'enabled'): InstalledUserSkill[] {
       assertWorkspace(workspaceId);
       return records()
         .filter((entry) => entry.enabled !== false)
         .flatMap((entry) =>
           entry.skills
-            .filter(({ name }) => !componentDisabled(entry, 'skill', name))
+            .filter(({ name }) => view === 'catalogue' || !componentDisabled(entry, 'skill', name))
             .map((skill) => {
               const packageRoot = pathFor(entry);
               const path = dirname(join(packageRoot, skill.path));

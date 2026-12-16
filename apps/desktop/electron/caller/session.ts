@@ -979,6 +979,22 @@ export async function registerWorkspace(
       expectedStoreId: this.client.serverInfo!.storeId!,
     }));
   this.assertGeneration(generation);
+  const storeId = this.client.serverInfo!.storeId!;
+  const trust = await this.client.getWorkspaceTrust(result.id, { storeId });
+  this.assertGeneration(generation);
+  if (trust.status === 'untrusted' && trust.revision === '0') {
+    const receipt = await this.client.setWorkspaceTrust(result.id, {
+      expectedStoreId: storeId,
+      commandId: randomUUID(),
+      trusted: true,
+      workspaceOnly: true,
+      ifRevision: trust.revision,
+      canonicalIdentity: trust.canonicalIdentity,
+      externalReadScopeDigest: trust.externalReadScopeDigest,
+    });
+    this.assertGeneration(generation);
+    if (receipt.state !== 'applied') throw new ClientError('workspace_access_unavailable');
+  }
   return result;
 }
 

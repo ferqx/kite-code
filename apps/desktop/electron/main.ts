@@ -41,6 +41,7 @@ import { acquireNodeArtifactAccess } from './artifact-access';
 import { nativeBrowserHistory } from './browser-history';
 import { listenBrowserPageHost } from './browser-page-channel';
 import { NativeBrowserPageHost } from './browser-page-host';
+import { computerAccessOpener, withComputerAccessSettings } from './computer-access-settings';
 import {
   type DevelopmentServiceReload,
   desktopContentSecurityPolicy,
@@ -385,6 +386,10 @@ function makeNativeCaller({
   originalCaller?: NativeCaller;
 }) {
   let admissionAvailable = true;
+  const openComputerAccess = computerAccessOpener(
+    admittedService.showComputerGuide,
+    openDesktopExternal,
+  );
   const skillMarketplace = createSkillMarketplace({
     userSkillRoot: join(homedir(), '.kite-code', 'skills'),
     showDocument: async (path, reveal) => {
@@ -540,7 +545,7 @@ function makeNativeCaller({
       },
     },
     join(app.getAppPath(), 'git-worker.cjs'),
-    admittedService.setUserSkillEnabled,
+    withComputerAccessSettings(admittedService.setUserSkillEnabled, openComputerAccess),
     admittedService.startupWorktree,
     (storeId, sessionId) =>
       planModePreferences().remember(JSON.stringify([storeId, sessionId]), false),

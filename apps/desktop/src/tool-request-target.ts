@@ -26,6 +26,7 @@ const versions: Readonly<Record<string, readonly string[]>> = {
   'planning.update': ['1'],
   'task.message': ['1'],
   'task.follow_up': ['1'],
+  'skills.search': ['1'],
   'skills.load': ['1'],
   'skills.resource': ['1'],
   'browser.execute': ['1'],
@@ -141,6 +142,8 @@ export function nativeToolRequestTarget(
         ? target
         : undefined;
     }
+    case 'skills.search':
+      return text('query');
     case 'skills.load':
       return text('id');
     case 'skills.resource':

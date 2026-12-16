@@ -41,7 +41,7 @@ import {
 import type { ProfileSelection } from '@kite-ai/agent/profile';
 import { createSessionTitleExtension } from '@kite-ai/agent/session-title';
 import { sqliteStorageAssets } from '@kite-ai/agent/sqlite';
-import { WebFetchError, webExtractorAssets } from '@kite-ai/agent/web-fetch';
+import { webExtractorAssets } from '@kite-ai/agent/web-fetch';
 import { createCompatibleModelBinding, type ReasoningEffort } from '@kite-ai/ai/sdk';
 import { createAgentPluginStore } from '../agent-plugin-store';
 import type { createWorkspaceAssembly } from '../assembly';
@@ -54,11 +54,7 @@ import type { ChildRole } from '../child-configuration';
 import { CODEX_BASE_URL, createCodexLocalSource } from '../codex-auth';
 import { defaultConfiguration, ordinaryHostConfigurationDefaults } from '../configuration-defaults';
 import { createConfigurationManagement } from '../configuration-management';
-import { createConversationSkillInstallCompletion } from '../conversation-skill-install-completion';
-import {
-  conversationSkillToolId,
-  createConversationSkillRegistration,
-} from '../conversation-skill-registration';
+import { controlSettings } from '../control-settings';
 import type { DesktopBrowserEndpoint } from '../desktop-browser';
 import { rememberDesktopModelBinding } from '../desktop-model-host';
 import { createDefaultFileCheckpointConfiguration } from '../file-checkpoint-configuration';
@@ -76,7 +72,6 @@ import type { resolveModelTransport } from '../model-transport';
 import { readDesktopNetworkPolicy } from '../network-policy';
 import { createDefaultPermissionConfiguration } from '../permission-configuration';
 import type { RegistryRuntime } from '../registry-python-runtime';
-import { acquireRemoteSkillDocument } from '../remote-skill-document';
 import { skillCliRuntime } from '../skill-cli-runtime';
 import { createTaskConfiguration, defaultTaskRoles } from '../task-configuration';
 import { createUserConfiguration, withoutProjectModels } from '../user-configuration';
@@ -86,7 +81,6 @@ import {
   createWebFetchConfiguration,
   type WebFetchConfigurationOptions,
 } from '../web-fetch-configuration';
-import { resolveWebTransport } from '../web-fetch-proxy';
 import { createSearchBindings } from '../web-search-bindings';
 import { createWebSearchTest } from '../web-search-test';
 import { readOnlyWorktreeBoundary } from '../worktree-host';
@@ -143,6 +137,7 @@ export function createBindings(
     desktopVisuals?: boolean;
     knownToolIds?: readonly string[];
     allowedToolCapabilities?: readonly string[];
+    computerAccess?: () => Promise<boolean>;
   },
   getRunBindings: () => Pick<ReturnType<typeof createRunBinding>, 'resolveConfigurationBinding'>,
 ) {
@@ -152,6 +147,7 @@ export function createBindings(
       : (options.localCodex ??
         (options.userConfigurationPath === undefined ? createCodexLocalSource() : undefined));
   const userConfiguration = createUserConfiguration(options.userConfigurationPath, localCodex);
+  const controls = controlSettings(() => userConfiguration.read().value, options.computerAccess);
   const codexProtectionPath = localCodex?.protectedAuthPath;
   const externalPermissionAuthority =
     options.permissions !== undefined || options.permissionPolicy !== undefined;
@@ -161,6 +157,7 @@ export function createBindings(
   const childRoles = structuredClone(options.child ?? defaultTaskRoles);
   const classifyDefaultTasks = !options.child;
   const browser = createBrowserConfiguration({
+    controlRefusal: () => controls.refusal('browser-use'),
     runtime: () => {
       if (!policyRuntime) throw new AgentError('execution_scope_unavailable');
       return policyRuntime;
@@ -386,95 +383,6 @@ export function createBindings(
       return policyRuntime;
     },
   });
-  const skillInstallCompletion = createConversationSkillInstallCompletion(() => {
-    if (!policyRuntime) throw new AgentError('execution_scope_unavailable');
-    return policyRuntime;
-  });
-  const conversationSkillRegistration = options.desktopBrowser
-    ? createConversationSkillRegistration({
-        userSkillRoot: join(dirname(userConfiguration.path), 'skills'),
-        completion: skillInstallCompletion.extension,
-        bindLocalRead: files.bindSkillRead,
-        async readAvailableCapabilities(context) {
-          const runtime = policyRuntime;
-          if (!runtime || !context.runId) return [];
-          const tool = await runtime.getExecution(context.executionId);
-          if (
-            !tool ||
-            tool.kind !== 'tool' ||
-            tool.sessionId !== context.sessionId ||
-            tool.runId !== context.runId ||
-            tool.definitionId !== conversationSkillToolId
-          )
-            return [];
-          const source = tool.decisionSource;
-          if (
-            !source ||
-            typeof source !== 'object' ||
-            Array.isArray(source) ||
-            source.kind !== 'model_decision' ||
-            typeof source.modelExecutionId !== 'string'
-          )
-            return [];
-          const command = await runtime.getCommand(tool.originCommandId);
-          const model = await runtime.getExecution(source.modelExecutionId);
-          if (
-            !command ||
-            !model ||
-            model.kind !== 'model' ||
-            model.status !== 'succeeded' ||
-            model.originCommandId !== command.id ||
-            command.originStoreId !== tool.originStoreId ||
-            command.sessionId !== tool.sessionId ||
-            model.originStoreId !== tool.originStoreId ||
-            model.sessionId !== tool.sessionId ||
-            model.runId !== tool.runId
-          )
-            return [];
-          const snapshot = await runtime.readModelInput({
-            expectedStoreId: tool.originStoreId,
-            sessionId: tool.sessionId,
-            subjectId: command.subjectId,
-            executionId: model.id,
-            signal: context.signal,
-          });
-          if (snapshot.confirmation !== 'succeeded' || snapshot.runId !== tool.runId) return [];
-          const selected = new Set(snapshot.metadata.assembly?.tools.map(({ id }) => id) ?? []);
-          return [
-            ...new Set([
-              ...(options.allowedToolCapabilities ?? []),
-              ...(browser.structuredAvailable ? ['browser.execute'] : []),
-            ]),
-          ].filter((id) => selected.has(id));
-        },
-        async remote(url, binding, scoped) {
-          const explicit = options.webFetch?.network;
-          if (options.webFetch?.unavailableReason)
-            throw new WebFetchError(options.webFetch.unavailableReason);
-          const transport =
-            explicit ?? (await resolveWebTransport(userConfiguration.read().value.webFetch));
-          if ('unavailableReason' in transport && typeof transport.unavailableReason === 'string')
-            throw new WebFetchError(transport.unavailableReason);
-          return acquireRemoteSkillDocument(url, binding, {
-            ...scoped,
-            network: { ...transport, policy: explicit?.policy ?? { mode: 'public' } },
-            async admitHop(hop, request) {
-              const owner = await scoped.admitHop(hop, request);
-              if (!owner.allowed || !explicit) return owner;
-              const host = await explicit.admitHop(hop, request);
-              return {
-                allowed: host.allowed === true && !!host.revision,
-                revision: owner.revision,
-              };
-            },
-          });
-        },
-        runtime: () => {
-          if (!policyRuntime) throw new AgentError('execution_scope_unavailable');
-          return policyRuntime;
-        },
-      })
-    : undefined;
   const fileTools = new Map(files.tools.map((tool) => [tool.id, tool]));
   const visuals = options.desktopVisuals
     ? createVisualizeExtension(() => {
@@ -484,7 +392,6 @@ export function createBindings(
     : undefined;
   const builtinExtensions = [
     askUser,
-    ...(conversationSkillRegistration ? [conversationSkillRegistration] : []),
     planning.extension,
     files.extension,
     browser.extension,
@@ -521,6 +428,16 @@ export function createBindings(
     },
     credentialVault: vault,
     pluginMcpSources: (workspaceId) => plugins.mcpSources(workspaceId),
+    pluginDescriptions: (workspaceId) => {
+      const descriptions = new Map<string, string>();
+      for (const plugin of plugins.list(workspaceId)) {
+        const description = plugin.manifest.description?.trim().slice(0, 256);
+        if (!description) continue;
+        for (const component of plugin.mcp)
+          descriptions.set(managedPluginMcpServerId(plugin.id, component.name), description);
+      }
+      return descriptions;
+    },
     profileApps: () =>
       plugins.list().flatMap((plugin) =>
         plugin.mcp.flatMap((component) => {
@@ -706,6 +623,7 @@ export function createBindings(
   const permissionConfiguration = createDefaultPermissionConfiguration({
     profile: options.profile,
     authority: options,
+    browserEnabled: () => controls.enabled('browser-use'),
     webSearchTestExtension: searchTest.extension,
     externalPermissionAuthority,
     afterTurn,
@@ -893,11 +811,11 @@ export function createBindings(
     mcpSources,
     mcpNetworkOptions,
     options,
-    conversationSkillRegistration,
     planningOptions,
     plugins,
     userConfiguration,
     installerResource: skillCliRuntime(undefined, userConfiguration.path)?.installer,
+    controls,
     get policyRuntime() {
       return policyRuntime;
     },
@@ -934,7 +852,6 @@ export function createBindings(
     builtinExtensions,
     visuals,
     compressor,
-    skillInstallCompletion,
     childRoles,
     titles,
     shellOptions,

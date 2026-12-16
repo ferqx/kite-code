@@ -163,6 +163,7 @@ export interface RequirementRegistrationTransition {
   readonly after: readonly RequirementRef[];
 }
 export interface ExecutionScope {
+  sessionPrefix?: import('../../runtime/session-prefix').SessionPrefix;
   imageWindow?: ImageWindowScope;
   imageAvailabilityProjection?: true;
   imageAvailabilityRoute?: string;

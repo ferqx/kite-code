@@ -37,7 +37,7 @@ Windows 配套 Node Service 另外持有已提交事件的回环只读宿主。�
 
 Run Worker 退出会取消所属模型和工具效果。由 Service 等待已派发效果结算并释放许可，故障沿原 Run 身份结算。工具内部交接只传循环决策字段，持久回执保留正文及来源。桌面主、子各有两个模型历史准备名额和各自的只读 WAL 队列，准备结束即释放许可，网络派发另走原模型槽。长流交还 Service 写入后，失败或停止时收尾提交已收到的尾段。 [Run Worker](../../packages/agent/src/run-loop-thread.ts) · [执行宿主](../../packages/agent/src/runtime.ts) · [流式提交](../../packages/agent/src/execution/index.ts)
 
-Windows 配套 Node Service 的普通、可搬移 SDK 模型连接把已封存请求交给独立 Worker。原 owner 完成授权与派发事务后，Worker 才可开始请求。内联部分正文与本地执行共用[保存条件](../../packages/agent/src/model-checkpoint.ts)，首段正文立即提交，后续按已保存长度合并，结束时提交剩余正文。检查点通过专用端口提交到唯一 SQLite writer，每次复核原 Run、会话、执行和 owner，验证正文前缀与停止状态。Worker 开始网络请求前失败时可沿原 Provider 入口执行。开始后由原尝试处理错误，终态与工具执行仍由原 owner 结算。大正文归档、Codex OAuth、注入式传输、压缩、图片观察与原生搜索继续沿原效果路径。 [模型流宿主](src/desktop-model-host.ts) · [原模型执行](../../packages/agent/src/execution/index.ts)
+Windows 配套 Node Service 的普通、可搬移 SDK 模型连接把已封存请求交给独立 Worker。原 owner 完成授权与派发事务后，Worker 才可开始请求。内联部分正文与本地执行共用[保存条件](../../packages/agent/src/model-checkpoint.ts)，首段正文立即提交，后续按已保存长度合并，结束时提交剩余正文。检查点通过专用端口提交到唯一 SQLite writer，每次复核原 Run、会话、执行和 owner，验证正文前缀与停止状态。Worker 开始网络请求前失败时可沿原 Provider 入口执行。开始后由原尝试处理错误，终态与工具执行仍由原 owner 结算。大正文归档、本机 OAuth、注入式传输、压缩、图片观察与原生搜索继续沿原效果路径。 [模型流宿主](src/desktop-model-host.ts) · [原模型执行](../../packages/agent/src/execution/index.ts)
 
 Windows 配套 Run 的可选用量估算在终态之后生成。就绪回执发出后，Service 直接向估算 Worker 投递固定输入，核对统计分项和压缩计算结果。启动验证失败时注销计算回调，记录 `context_projection_worker_failed`，后续请求沿用 Core 本地计算。正常运行期间的队列饱和、取消与待重试估算仍遵守原有边界。读取同一版本的估算请求共享后台工作。Service 核对快照并组装输入后，把纯分词及分类交给有界计算 Worker。压缩计算优先取得下一执行位置，统计取消或失败保留待估算事实，供后续读取或重启恢复。已准入请求的统计快照、分块索引和文件引用沿各自的只读队列核实。 [计算调度](src/context-projection-worker.ts) · [凭据事务及重放条件](../../packages/agent/src/storage/sqlite/turn-context-estimates.ts) · [设计剩余范围](../../docs/plans/2026-12-11-desktop-conversation-critical-path.md)
 
@@ -117,7 +117,7 @@ Files 写入检查点从原成功模型请求确定触发消息。带文件的�
 
 自动报告续轮保存普通文件写入时，实际 Tool、Model 和文件来源仍归技术续轮。检查点沿原报告接纳、同一用户工作和真实模型消费证明复用原人类触发点。当前读取归档的证明只能服务于检查点验证，不能授予执行、续轮或恢复权限。新的独立用户工作或后续恢复已改变可核验时间线时，要求由新明确用户轮建立独立检查点。[配对报告续轮测试](test/isolated/file-checkpoint-report-continuation.test.ts)覆盖正常写入、独立输入防护、冷读、原会话删除后的 Fork 和实际恢复。
 
-2026-11-26，Windows 源码 Desktop 与配套 Service 使用 Codex `gpt-6-luna`／`medium` 完成一次带附件的首轮。模型读取首条输入的 `sample-alpha.txt`，写入并读回 `ps-check-attachment-note.md`。本次写入生成一条持久检查点，触发消息核实为原首条用户消息。
+2026-11-26，Windows 源码 Desktop 与配套 Service 使用本机登录的 `gpt-6-luna`／`medium` 完成一次带附件的首轮。模型读取首条输入的 `sample-alpha.txt`，写入并读回 `ps-check-attachment-note.md`。本次写入生成一条持久检查点，触发消息核实为原首条用户消息。
 
 带文件工作副本的会话通过现有 Service Fork 接口保留所选消息和原附件引用，并重建 Files 检查点。准备工作副本的内部记录在回执中标记省略。源会话删除后，分支仍可按自身权限读取保留的所选附件。继承的检查点经所选消息、封存模型调用及原附件绑定核对，并按当前分支独立审批恢复。覆盖入口见[真实配对分叉回归](test/isolated/file-checkpoint-fork.test.ts)。
 
@@ -164,11 +164,11 @@ Fork HTTP 接口接受消息边界的可选 `before: true`，将排除该消息�
 
 [集成回归](test/isolated/visualize.test.ts)经过本机模型接口、实际 Runtime、SQLite、受管材料和 HTTP 查询，验证两次压缩、指定切点、多层 Fork、跨页回执、主体隔离、计划模式、同批调用和重试。[委派回归](test/isolated/child-configuration.test.ts)检查根会话和子会话实际发送的工具清单。分支用例同时核对旧消息中的调整值不会覆盖指定基稿的参数。[桌面入口与交互验证](../desktop/docs/conversation.md#交互设计稿)负责显示和导出。
 
-2026-12-14 移除设计稿引用功能前，在 Windows x64、Bun 1.4.4 的隔离服务会话中，使用 Codex 的 `gpt-6-luna` 交替制作输入框与侧边栏。两次显式压缩后，输入框第 2 稿保留了独立的基稿和侧边栏参考稿，侧边栏第 2 稿延续原项目分组。引用输入框第 1 稿并保留手调内边距后生成第 3 稿。最终一次完整复测的 6 次调用均成功，比较返回模型位置和内边距两项差异，版本数仍为 5。受控损坏测试核对了其他完好稿件仍可读，续改损坏稿被拒绝，原件恢复后可再次读取。
+2026-12-14 移除设计稿引用功能前，在 Windows x64、Bun 1.4.4 的隔离服务会话中，使用本机登录的 `gpt-6-luna` 交替制作输入框与侧边栏。两次显式压缩后，输入框第 2 稿保留了独立的基稿和侧边栏参考稿，侧边栏第 2 稿延续原项目分组。引用输入框第 1 稿并保留手调内边距后生成第 3 稿。最终一次完整复测的 6 次调用均成功，比较返回模型位置和内边距两项差异，版本数仍为 5。受控损坏测试核对了其他完好稿件仍可读，续改损坏稿被拒绝，原件恢复后可再次读取。
 
 ## 图片生成
 
-2026-12-13，Windows x64、Bun 1.4.4，基于 `9abbe749d` 的本次工作树运行 `bun test apps/service/test/isolated/image-generation.test.ts`，24 项通过，覆盖两种提供商等待期间的会话状态、目录超时、候选禁用和错误分类。使用本地 HTTP 和合成登录，无真实生图费用。[账户轮换](test/isolated/codex-auth.test.ts)与[连接回归](test/isolated/codex-connection.test.ts)核对原账户、传输限制和工具审核，27 项通过，3 项平台条件不适用。原 Codex 写入审核夹具发送了公开参数中已移除的 `base`，在审批前即收到 `invalid_tool_arguments`，已改用现行 `path` 和 `content` 并精确断言审核输入。另用[轮内引导](test/isolated/run-model-selection.test.ts)核对切换至普通 compatible 后撤下生图能力。
+2026-12-13，Windows x64、Bun 1.4.4，基于 `9abbe749d` 的本次工作树运行 `bun test apps/service/test/isolated/image-generation.test.ts`，24 项通过，覆盖两种提供商等待期间的会话状态、目录超时、候选禁用和错误分类。使用本地 HTTP 和合成登录，无真实生图费用。[账户轮换](test/isolated/codex-auth.test.ts)与[连接回归](test/isolated/codex-connection.test.ts)核对原账户、传输限制和工具审核，27 项通过，3 项平台条件不适用。原本机登录通道写入审核夹具发送了公开参数中已移除的 `base`，在审批前即收到 `invalid_tool_arguments`，已改用现行 `path` 和 `content` 并精确断言审核输入。另用[轮内引导](test/isolated/run-model-selection.test.ts)核对切换至普通 compatible 后撤下生图能力。
 
 普通宿主按[实际 Run 连接](src/configuration/create-run-binding.ts)装配 `image.generate`。仅 `openai` 和 `codex` 提供，嵌入宿主需显式选入。配置禁用、维护用的纯模型请求和只读子任务不获得该工具。切换模型时只允许对应的提供商能力随之变化，恢复按原清单核对。Auto 沿网络操作的逐次审核路径核对描述，不能套用默认免审。模型和工具使用原有权限、取消信号和当前 Run 的传输配置。
 
@@ -176,13 +176,13 @@ Fork HTTP 接口接受消息边界的可选 `before: true`，将排除该消息�
 
 OpenAI 每次获准生成后，复用当前 Run 的传输、API 前缀和绑定密钥调用[目录读取](src/model-providers.ts)一次。GET 不含图片描述，不改用户设置。按主次版本号选择目录中未禁用的 `gpt-image-N[.M]`、`-sunburst`、`-flare`，从第 2 代起，同版本依次优先 Sunburst、无后缀、Flare。忽略日期快照和预览版。未取得可识别目录时使用 [GPT-Image-2.6 Sunburst](https://developers.openai.com/api/docs/models/gpt-image-2.6-sunburst)，同连接全部候选或需使用的默认型号被禁用时停止。目录读取限 3 秒，计入总期限。期间明确取消时不提交图片请求。[目录回归](test/isolated/provider-settings.test.ts)继续核对显式获取和保存的原有语义。
 
-[Codex 登录](src/codex-auth.ts)在发送时再次核对原账户，使用固定 Codex 地址、本轮标识与官方工具的 `gpt-image-2` 路由，不使用公共 API 目录。聊天请求仍只发往原 Responses 地址。协议依据见 [OpenAI Images](https://developers.openai.com/api/docs/guides/image-generation)、[Codex Images 客户端](https://github.com/openai/codex/blob/main/codex-rs/codex-api/src/endpoint/images.rs)和[工具实现](https://github.com/openai/codex/blob/main/codex-rs/ext/image-generation/src/tool.rs)。
+[本机登录](src/codex-auth.ts)在发送时再次核对原账户，使用固定本机登录通道地址、本轮标识与官方工具的 `gpt-image-2` 路由，不使用公共 API 目录。聊天请求仍只发往原 Responses 地址。协议依据见 [OpenAI Images](https://developers.openai.com/api/docs/guides/image-generation)。
 
-5 分钟期限内最多派发一次生图 POST。拒绝重定向，只接收有界响应中唯一且规范的 `b64_json`，不访问响应中的 URL。对部分 4xx 响应最多读取 16 KiB、等待 1.5 秒，按[图片错误码](https://developers.openai.com/api/docs/guides/image-generation#handling-blocked-requests-and-other-errors)识别内容审核、额度、限流和模型不可用。只保存本地分类，无法识别时保留 HTTP 状态码，不转发上游错误正文。生图请求发出后断线、超时、HTTP 408 或 5xx 保留结果未知。解码与成功交付归 [Agent](../../packages/agent/src/business/output-collection.README.md#生成的图片)。[本地联验](test/isolated/image-generation.test.ts)覆盖两种 OpenAI 协议、模拟 Codex 登录、目录更新、审核、拒绝、禁用、损坏数据、取消、SQLite 重开、Fork 与 HTTP 原图读取。未使用真实付费账户。
+5 分钟期限内最多派发一次生图 POST。拒绝重定向，只接收有界响应中唯一且规范的 `b64_json`，不访问响应中的 URL。对部分 4xx 响应最多读取 16 KiB、等待 1.5 秒，按[图片错误码](https://developers.openai.com/api/docs/guides/image-generation#handling-blocked-requests-and-other-errors)识别内容审核、额度、限流和模型不可用。只保存本地分类，无法识别时保留 HTTP 状态码，不转发上游错误正文。生图请求发出后断线、超时、HTTP 408 或 5xx 保留结果未知。解码与成功交付归 [Agent](../../packages/agent/src/business/output-collection.README.md#生成的图片)。[本地联验](test/isolated/image-generation.test.ts)覆盖两种 OpenAI 协议、模拟 本机登录、目录更新、审核、拒绝、禁用、损坏数据、取消、SQLite 重开、Fork 与 HTTP 原图读取。未使用真实付费账户。
 
 ## 图片输入协议
 
-默认装配增加 `files.view_images@1`／模型名 `view_images`，位于同一个 `builtin.files` 扩展；普通目录随实际 Shell、任务和浏览器能力选择；Shell 可用时选入既有 `skills.load/resource` 读取入口。它从真实 Execution/Workspace 和当前输入登记派生读取范围，使用原只读权限与父子交集；子 Agent 的准确只读定义白名单也包含该版本。受保护根包括 Profile、协调目录、处理程序／摘要与实际 Sharp/native 依赖闭包。单次`paths`最多10张，兼容互斥的单图`path`，私有原件派发revision绑定完整有序批次；失败不交付部分图片。新增工具不增加 HTTP 图片协议、调试入口或文件写入权。
+默认装配增加 `files.view_images@1`／模型名 `view_images`，位于同一个 `builtin.files` 扩展；普通目录随实际 Shell、任务和浏览器能力选择；Shell 可用时选入 `skills.search` 和 `skills.load`。图片查看工具从真实 Execution/Workspace 和当前输入登记派生读取范围，使用原只读权限与父子交集；子 Agent 的准确只读定义白名单也包含该版本。受保护根包括 Profile、协调目录、处理程序／摘要与实际 Sharp/native 依赖闭包。单次`paths`最多10张，兼容互斥的单图`path`，私有原件派发revision绑定完整有序批次；失败不交付部分图片。新增工具不增加 HTTP 图片协议、调试入口或文件写入权。
 
 图片结果沿现有 Artifact 和后继模型链传递；本地原件／视觉结果的目录与 GC 由[Files owner](../../packages/agent/src/tools/files/README.md#本地保存与缓存目录)维护。[默认 Service 联验](test/isolated/image-reading.test.ts)覆盖真实持久化、外部／私有路径、两个图片调用、冷重开／Fork和两协议实际 SDK 编码；真实视觉识别及性能范围见同一 owner。
 
@@ -592,15 +592,15 @@ W09 二进制内容使用 `GET /v1/sessions/{id}/artifacts/{refId}?storeId=&scop
 
 该能力只提供信息：准确 builtin.ask-user 的可信 host facts 使用零效果数组与 safeRead，仍核原模式、Workspace trust、allowed identity 和 hardAllowed；请求批准/Auto/Full 都不为提问先发工具审批。Planning 未批准前可提问，Workflow 投影三类外部效果均为 none，答案不产生 permission grant。child 无论继承默认工具或显式角色选择，都从实际 ToolSet 排除 ask_user，实际 capability 同时缺失；compatible SDK 强发该调用在 Model 输出解析时 fail closed，不能冒称 Tool 已执行或曾发 question。[默认实际消费者](test/isolated/ask-user-configuration.test.ts)核三模式、后续真实 Provider 文案、零 grant、禁用与原 Run、版本/options 和两种 child；正常源码外 TUI 资格由 [CLI](../cli/README.md#tui-普通问题步骤)维护，临时 vault 不代 OS 资格。
 
-默认全局登记 `@kite-ai/agent/files` 的 6 个 `files.*` Tool，每 Run 装配针对实际持久 Workspace root 选择这组定义，以及普通 version-1 `skills.load`/`skills.resource`。`effective.tools` 选择准确 ID；禁用项不在目录，未知 ID 拒绝新 Run，明确选择的 builtin version 必须匹配实际注册版本（`files.read@3`）。非空 Tool/Skill `options` 当前不支持，局部失败，不显示为未实际应用的 effective 设置。可信额外 Tool ID 只能经宿主 `knownToolIds` 提供，Runtime 仍核真实注册。配置不能提供 root、权限、Tool 实现或 capability grant。
+默认全局登记 `@kite-ai/agent/files` 的 6 个 `files.*` Tool，每 Run 装配针对实际持久 Workspace root 选择这组定义，以及普通 version-1 `skills.load`/`skills.search`。`effective.tools` 选择准确 ID；禁用项不在目录，未知 ID 拒绝新 Run，明确选择的 builtin version 必须匹配实际注册版本（`files.read@3`）。非空 Tool/Skill `options` 当前不支持，局部失败，不显示为未实际应用的 effective 设置。可信额外 Tool ID 只能经宿主 `knownToolIds` 提供，Runtime 仍核真实注册。配置不能提供 root、权限、Tool 实现或 capability grant。
 
 显式配置的 Skills 使用 `{id,path,enabled?,digest?}` 位置：相对路径限于选中 Workspace，绝对路径必须位于该 Workspace 或选中 profile 已有的 `skills` root。路径越界和重复物理位置局部不可用。用户安装目录按[同源知识目录](#同源-skill-知识目录)接入。可选 digest 固定 Skill 字节。
 
-模型目录的角色见[同源 Skill 知识目录](#同源-skill-知识目录)。成功读取后，`skills.load` 的正文和 `skills.resource` 对应的声明文本进入后继请求。准确 source ID 与实际正文/资源字节 hash 绑定每次真实 Model execution。capture 刷新实际文件，不能用原 mtime/size 隐藏后续相关变更。Skill 工具描述要求先等待成功结果、读取指导，再规划依赖工具调用，不将依赖命令与该知识加载同批发送；这只是模型指导，不代替来源新鲜度检查，也不自动重放已退休调用。脚本加载只读文本，不执行脚本；缺 required capability 显示局部不可用，明确请求失败，不补造已安装能力。
+模型目录的角色见[同源 Skill 知识目录](#同源-skill-知识目录)。成功读取后，`skills.load` 的正文和 `read_file` 返回的资料进入后继请求。准确 source ID 与实际正文/资源字节 hash 绑定每次真实 Model execution。capture 刷新实际文件，不能用原 mtime/size 隐藏后续相关变更。Skill 工具描述要求先等待成功结果、读取指导，再规划依赖工具调用，不将依赖命令与该知识加载同批发送；这只是模型指导，不代替来源新鲜度检查，也不自动重放已退休调用。脚本加载只读文本，不执行脚本；缺 required capability 显示局部不可用，明确请求失败，不补造已安装能力。
 
 默认 Run 的完整来源请求接入 `captureBatch`：项目来源按全部原定义/输入核实际目标，Skill catalogue及已加载正文仅在该检查点复用；下一检查点重新捕获。所选 MCP 来源继续对每个原请求执行现有 scope/read-set 核验，Workflow fork fence仍在捕获前检查。总唯一 source和冲突摘要门禁保持，不能按 Tool 名丢弃不同文件输入。[默认长任务](test/isolated/long-run-sources.test.ts)经正式 paired 装配、公开 Client和 compatible SDK 完成同 Run 的 257 次不同 Files读取，完整原指令进入 18 次实际请求，两次冷历史读取零重放；[公开长历史接续](test/isolated/long-run-resume.test.ts)另核 4096 次原效果后恢复同一 Run。两项证据不替代 installed客户端、真实 Provider或平台资格。
 
-宿主按实际适配器注册 `skills.load` 与 `skills.resource` 为知识读取。派发核当前能力、用户输入与授权，读取阶段核所选 Skill 的规范身份、固定摘要及声明路径。独立读取在其他来源变化后继续执行，未固定版本的项目 Skill 可取得原位置的新正文。随后组装的 Model 读取新上下文与已完成回执。[混合批次回归](test/isolated/skill-context-compression.test.ts)同时核对读取成功、未声明资源拒绝、过时的文件写入未派发。
+宿主只为 `skills.load` 登记知识读取回执。派发核当前能力、用户输入与授权，读取阶段核所选 Skill 的规范身份、固定摘要及声明路径。独立读取在其他来源变化后继续执行，未固定版本的项目 Skill 可取得原位置的新正文。随后组装的 Model 读取新上下文与已完成回执。[混合批次回归](test/isolated/skill-context-compression.test.ts)核对成功读取、未知技能拒绝与独立文件操作。
 
 [Workspace 装配](src/assembly.ts)在向项目来源选择 Files 目标时先核路径是否位于原根目录；越界目标只保留根说明捕获，由原 Files 边界返回普通拒绝结果，让同一 Run 的模型继续解释。该筛选不授予外部文件权限，也不吞掉必需根说明或内部目录的读取失败。[回归](test/isolated/assembly-file-denial.test.ts)核实际拒绝、下一 Model、无外部正文／说明、跨盘路径和坏根说明仍失败关闭。
 
@@ -652,7 +652,7 @@ Linux默认Source／SQL Job／SDK Tool现沿同一port接入独立namespace源�
 
 普通 `mcp.sources.list@1` 提供冻结原 Run 安全目录与完整分页，`builtin.mcp.sources/mcp.sources` Query 读取当前安全目录，二者均不连接或查询 vault。来源批准和凭据绑定分别通过普通 Action、原 question accepted decision 与 HostMutation 保存；它们不替代 Workspace trust 或 Tool grant。`mcp.connect` 创建真实 `mcp.source.connection@1` Job，连接 Tool、Job、远端 Tool 各自授权。Job input 只有原 Store、safe server/config/capture digest、原 parent Execution/input digest、operation key 和 bootstrap ID。源/变量/批准/credential binding 在实际 vault/DNS、HTTP request 或 guardian spawn 前复核；拒绝、取消与无法确认 handle 停止保持准确原事实。HTTP loopback 只在可信测试选项中开放，stdio 资格及公共制品仍按实际日志记录。
 
-`list_mcp_sources` 的成功模型结果由原 owner 纯呈现为 `items[].server_id` 和 `next_after_id`，与后续连接／搜索的准确参数同名；显示 `name` 不能代替稳定 ID。原 ToolResult 与 Query 仍保 `id/nextAfterId`，不增加名称 alias、连接、vault 读取或权限豁免。[来源配置回归](test/isolated/mcp-source-configuration.test.ts)核原目录、下一模型字段及实际连接身份。
+`search_mcp` 以 `source` 类型取得的成功模型结果由原 owner 纯呈现为 `items[].server_id`、`connected` 和 `next_cursor`，与后续连接／搜索的准确参数同名；工具搜索可用 `server_name` 精确匹配唯一的 `name`，与 `server_id` 互斥。静态注册使用注册 ID 作为服务名。解析只使用当前步骤已选来源，连接和授权仍绑定稳定 ID。原 ToolResult 保留 `id`，Query 保留 `id/nextAfterId`，来源目录本身不触发连接、vault 读取或权限豁免。[来源配置回归](test/isolated/mcp-source-configuration.test.ts)核原目录、下一模型字段及实际连接身份。
 
 HTTP 来源支持 none、由真实原 question 绑定且尚未过期/撤销的 opaque Bearer，以及下文的 owned OAuth。raw 配置的 vaultRef 本身不授读取资格；四个认证 Action、已有材料恢复和续期按[认证边界](../../docs/active/mcp-authentication.md)执行，来源文件不能提供任意 header 或旧 policy 权威。child 的默认 resolver 使用实际父 Execution/Run/Session/Command 与 Workspace 派生有限来源，保留原 raw/transport/metadata/read-set，激活时核实际 carrier、child configuration、root work、主体和祖先链；每个 child connect、source Job 与远端 Tool 继续独立授权，父 grant 不复用。角色包装必须匹配真实 role/version，不能把任意 JSON 当父来源。来源漂移、未连接父 schema 或不能核实原范围时局部拒绝；公开 child 冷恢复资格仍按原范围核验。旧全局 home 不属于新来源。
 
@@ -692,7 +692,9 @@ HTTP 来源支持 none、由真实原 question 绑定且尚未过期/撤销的 o
 
 [MCP Task 测试](test/isolated/mcp-tasks.test.ts)和[凭据边界测试](test/isolated/mcp-credentials.test.ts)保留全部业务断言，并对三个无法确认 Job 停止的 fixture 明确验证：`Runtime.close()` 返回 `shutdown_cleanup_unconfirmed`，生命周期为 `drain_failed`，原 Store 仍可读、unknown Execution 不被改写，且不增加 Task 创建、Model 或凭据查找。取消 acknowledgement 和失去远端观察不能变成实际停止证明；可信连接 Job 已进入 `start`、但凭据边界在 socket 前拒绝的事实，也不会替 Core 伪造未知 handle 的退出。只有证明生产保留资源后，测试才显式关闭自己拥有的 loopback HTTP、临时 Store 和临时 vault 资源，不清理真实远端 Task 或用户数据。该两文件独立复验 10 项测试、128 条断言通过。
 
-[MCP 配置测试](test/isolated/mcp-configuration.test.ts)使用实际默认配置、SQLite/Core、本机 compatible/MCP HTTP 端点，验证网络前 Job 派发、下一 Model 的准确 remote schema 与单次 RPC、独立 Ask 卡、缓存 Query 零写入/Model/效果、Session 隔离及无效/不可用选项局部失败。注入 localhost port 仅取得测试资格。独立导出的 [HTTP port](src/mcp-http-port.ts)有本机 socket/DNS candidate/pinning/proxy/redirect 证据；[Agent stdio port](../../packages/agent/src/mcp/README.md)由默认来源固定原 Profile coordination，选择独立 macOS launchd coalition 与打包 broker／guardian 后端，拥有转组／orphan后代的停止证据。两者都要求原 Job 可信准入，不能从 JSONC 取得。真实 TLS、完整 credential broker/OAuth、MCP tasks 和跨平台发行资格仍未完成。resolver 不预连接或启动 raw stdio。
+[默认 MCP 选择](src/mcp-configuration.ts)每个新 Run 重新捕获已选来源，各步从当前发布取得连接状态。原步骤恢复和子任务仍受原作用域约束。默认不注入来源目录，显式插件引用只把对应来源作为用户数据追加到本轮。即使首轮已有连接，公开工具也只保留固定入口。新会话不再公开 `connect_mcp_server`。单一来源或指定准确来源的搜索遇到未连接服务时，Runtime 沿用已选的 `mcp.connect` 和独立 Job 准入，连接成功后直接返回本次查询结果。多个候选来源不自动批量连接。模型通过 `search_mcp` 获取当前远端参数定义，通过 `call_mcp` 交回目标和参数。资源与提示词按类型进入原有的目录、读取和获取操作，名称参数必须携带对应的原始引用。目录刷新保留在宿主管理路径。Core 仅解析到当步发布的实际远端工具，沿原工具与 Job 核验权限，重建历史时还原固定入口的调用形式。
+
+[MCP 配置测试](test/isolated/mcp-configuration.test.ts)使用实际默认配置、SQLite/Core、本机 compatible/MCP HTTP 端点，验证网络前 Job 派发、搜索结果中的准确远端 schema 与单次 RPC、独立 Ask 卡、缓存 Query 零写入/Model/效果、Session 隔离及无效/不可用选项局部失败。注入 localhost port 仅取得测试资格。独立导出的 [HTTP port](src/mcp-http-port.ts)有本机 socket/DNS candidate/pinning/proxy/redirect 证据；[Agent stdio port](../../packages/agent/src/mcp/README.md)由默认来源固定原 Profile coordination，选择独立 macOS launchd coalition 与打包 broker／guardian 后端，拥有转组／orphan后代的停止证据。两者都要求原 Job 可信准入，不能从 JSONC 取得。真实 TLS、完整 credential broker/OAuth、MCP tasks 和跨平台发行资格仍未完成。resolver 不预连接或启动 raw stdio。
 
 [默认原始来源测试](test/isolated/mcp-source-default-configuration.test.ts)新增真实 macOS stdio 完整失败恢复：首次 initialize 返回原协议失败，SQL 原 Job 保存准确 broker/server reap、guardian absent 与 coalition 全树停止／registration removed；公共原 connection Query 核 frozen config 与原 parent 后返回 failed，零新增 RPC。用户独立新 connect 与 Job Ask 后，正式 snapshot/page/descriptor reader 核完整名称和 schema、hash/EOF，再由下一真实 SDK Model 的独立 Tool Ask 产生一次 `tools/call`。原完整文件4项／80断言、Service types与Biome通过；原HTTP三例、全部原断言与预算保持。fixture 的 ArtifactStore 仅为该 stdio 全文场景沿实际 process 装配提供，close直接等待Service／Runtime，不吞清理错误。这份新测试未新增关闭后逐PID／Job收据资格；取消、正常退出和源码外正式窗口复用仍适用的原证据，完整回归、真实红及平台限制归[进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-11macos-mcp-失败建立与完整连接恢复)。
 
@@ -910,7 +912,7 @@ Web Fetch 精确同源授权由 Service 为实际可信 Web 绑定注册，配�
 
 [permission-management.ts](src/permission-management.ts) 是 Native 宿主的持久用户控制 port：`readMode/readTrust/setMode/setTrust/getMutation` 都要求明确原 `expectedStoreId` 与宿主注入的 `subjectId`；写入还要求稳定 `commandId` 和已观测 revision。模式仅接受 `accept_edits`、`auto`、`full`；请求、持久控制记录和最终 Shell 证明中的旧 `ask` 明确拒绝，不兼容映射。模式记录作用于准确 root Session，child 读取继承根模式但不能以 child Session 修改；`makeDefault` 只更新同一 Store/subject 的后续默认，不写项目 JSONC。信任记录作用于准确 Workspace/subject。控制 journal 与配置/凭据 journal 同库但 kind 独立，双方 getter 不将另一类记录强制转换为自身 mutation。
 
-Trust 两个 hash 来自宿主重读的实际文件身份：Workspace canonical path/dev/ino，以及当前可信额外读取范围。已存在且安全的 profile `skills` 根目录计入外部范围；明确装配的 macOS Native Shell 描述宿主权限允许的广泛读取视图，不能冒充文件系统沙箱。请求中的两个 hash 只是用户已经观察的 CAS 条件，不能提供路径、readScopes 或扩大范围。Git metadata、目录 mtime 或普通文件修改不撤销信任；根目录替换、profile Skill 根身份或额外范围改变显示 `scope_changed` 且 `trusted:false`，需明确重新观察和确认。缺记录默认未信任，未验证旧 Store 的控制事实不成为当前 Store authority。
+Trust 两个 hash 来自宿主重读的实际文件身份：Workspace canonical path/dev/ino，以及当前可信额外读取范围。已存在且安全的 profile `skills` 根目录计入外部范围；明确装配的 macOS Native Shell 描述宿主权限允许的广泛读取视图，不能冒充文件系统沙箱。请求中的两个 hash 只是用户已经观察的 CAS 条件，不能提供路径、readScopes 或扩大范围。Git metadata、目录 mtime 或普通文件修改不撤销信任；工作区根目录替换显示 `scope_changed` 且 `trusted:false`。桌面自动授权请求携带 `workspaceOnly: true`，即使已有 profile 技能目录和 Native Shell 也只授予项目访问。显式确认所显示的范围时，宿主在信任记录内按项保存外部范围的身份摘要，仅按单项摘要核验对应能力，整体摘要只用于提交时校验观察范围。新增、替换的范围在 readScopes 标为 `profile_skills_pending` 或 `native_shell_read_pending`，经重新观察并确认后生效。Skill 发现、正文和资源读取及 Shell 启动分别检查对应授权，范围变化不撤销项目和其他已核实的范围。缺记录默认未信任，未验证旧 Store 的控制事实不成为当前 Store authority。
 
 默认进程 `main` 在 Runtime 创建后调用 `permissionManagement(runtime)` 并交给 Native Service。管理 port 对显式宿主 `permissions` 或 `permissionPolicy.readPolicy` 拒绝写入其 authority，返回 `permission_authority_external`；它不把程序策略改造成 UI 可授予的策略。实际授权仍将可信注入上限与所属根当前 applied 模式相交，读取原 Run Session/subject 的 mode、用户默认 mode 和 Workspace trust，同时将三项准确 `controlReads` 交给 Core。最终 `markDispatching` 短 SQL 事务重新核对当前控制 revision，因此在最终授权读取之后撤销 trust 或修改 mode 也不能让旧 proof 派发。操作只修改控制事实，不倒转已执行效果、不停止 Service、不伪造一次性批准；Full 仍受硬能力及 trust 门禁。
 
@@ -1053,7 +1055,7 @@ reconciled 回执只投影原 Store／Session、Command 和公开 RecoveryReport
 
 ## 同源 Skill 知识目录
 
-新 Run 通过 `load_skill` 取得技能正文，参考资料由模型用 `read_file` 按需读取。项目技能摘要提供已核实的技能目录。内置和位于工作区外的技能由 [Skill 文件读取](src/skill-file-reads.ts)解析 `load_skill` 提供的只读地址，沿本次 Run 的技能绑定和版本读取声明资料。资料内容摘要进入本次文件读取授权，实际执行前重新核对。文件读取支持行范围和分页。旧 Run 的 `skills.resource` 由原封存目录恢复。[设计取舍](../../.agents/notes/implemented/simplification/2026-12-07-read-skill-files-with-read-file.md)
+新 Run 通过 `load_skill` 取得技能正文，参考资料由模型用 `read_file` 按需读取。项目技能摘要提供已核实的技能目录。内置和位于工作区外的技能由 [Skill 文件读取](src/skill-file-reads.ts)解析 `load_skill` 提供的只读地址，沿本次 Run 的技能绑定和版本读取声明资料。资料内容摘要进入本次文件读取授权，实际执行前重新核对。文件读取支持行范围和分页。[设计取舍](../../.agents/notes/implemented/simplification/2026-12-07-read-skill-files-with-read-file.md)
 
 受管包的共享资料沿原插件安装快照读取。[Skill 装配](src/skill-source.ts)把单个已安装技能绑定到准确包根及文件清单，[清单读取器](src/installed-user-skills.ts)在知识读取作用域内复核包内容摘要。共享资料清单读取上限为 16 MiB；超限只让共享资料不可用，技能正文仍可加载。技能声明的包内父相对引用经 Agent 核对文件路径和原始字节摘要后才交付。已验证的原路径随知识正文在工具结果及后继请求中提供，保留正文版本和资源回执各自的身份。冷恢复只重绑原快照。安装后缺失、替换、链接、清单异常及越界用隔离包验证。[受管包与恢复回归](test/isolated/agent-plugin-portable-skill.test.ts)
 
@@ -1061,11 +1063,11 @@ reconciled 回执只投影原 Store／Session、Command 和公开 RecoveryReport
 
 配对桌面服务按已登记工作区读取技能摘要，无需先建立会话执行授权。目录版本绑定当前项目身份、外部读取范围和授权修订。工作树切换留下的旧根身份不影响目录读取，显式撤销和外部读取范围变化仍受检查。读取目录不修改授权记录。已禁用项目技能可在配对桌面目录保留名称和说明，但不进入可执行技能集合。
 
-[Workspace 装配](src/assembly.ts)按实际绑定的注册知识源判断内置身份。本轮可用内置摘要作为 `skills.catalogue.builtin` 进入系统上下文。项目、用户和插件摘要作为带 Kite 来源标记的 `skills.catalogue.external` 用户级数据。目录包括模型使用的技能 ID、名称、描述和所需能力。来源摘要按完整目录正文计算，角色和来源身份随当次模型请求封存。
+[Workspace 装配](src/assembly.ts)按实际注册来源判断内置身份。首轮内置摘要以 `skills.catalogue.builtin` 进入系统上下文。允许加载技能的新会话同时提供固定的 [search_skills](src/skill-search.ts)。每个新 Run 根据配置和继承范围重新选择来源，按关键词和启用状态筛选外部技能。下一页游标绑定查询与匹配条目的 ID、版本。只返回摘要及项目目录，正文和资料另行核验。[动态发现回归](test/isolated/skill-selection.test.ts)
 
-[Windows 受控 Responses 回归](test/isolated/skill-compression-window.test.ts)沿实际 Runtime、SQLite 与 SDK 核对「你好」和 PDF 请求。内置目录编码为 `developer`，项目目录保留 `user`，描述中的标签字面文本保留在 JSON 数据内。问候回合零技能调用，PDF 回合先保存一次成功读取，再向后继模型提供一份正文。目录描述变化与未加载正文变化分别验证派发时的新鲜度。
+[Windows 受控 Responses 回归](test/isolated/skill-compression-window.test.ts)沿实际 Runtime、SQLite 与 SDK 核对「你好」和 PDF 请求。内置目录编码为 `developer`，未搜索的项目目录和描述中的标签不进入模型请求。问候回合零技能调用，PDF 回合先保存一次成功读取，再向后继模型提供一份正文。未披露的外部描述和正文变化不改变已封存请求。
 
-默认装配从 Runtime 取得冻结选区内的已提交读取回执。装配时再核技能真实来源、选择、绑定与声明路径，并分别取得正文和本次采用的资源。适配器读出内容到 Store 提交之间，兄弟调用仍使用原封存来源。已确认的普通原生工作区 `files.read` 使用原路由与该会话已保存的根目录指令，附件、Plan、PDF、外部文件及效果工具沿完整派发合同。[同定义实际路由回归](test/isolated/assembly-http.test.ts)
+默认装配从 Runtime 取得冻结选区内的已提交读取回执。装配时再核技能真实来源、选择、绑定与声明路径，并取得正文，资料沿普通文件读取记录保留。适配器读出内容到 Store 提交之间，兄弟调用仍使用原封存来源。已确认的普通原生工作区 `files.read` 使用原路由与该会话已保存的根目录指令，附件、Plan、PDF、外部文件及效果工具沿完整派发合同。[同定义实际路由回归](test/isolated/assembly-http.test.ts)
 
 默认恢复装配核对当前可信根、规范来源、选择及未固定资格。根普通 Model 尚未派发或已退役时，可为同源正文变化重组。后继 Model 已成功时，待执行工具按该 Model 已封存的正文摘要接续。目录中未参与该决策的 Skill 以原封存的可见目录核对。符合条件的版本用于重算原配置 CAS，实际读取仍核当前文件和权限。安装项、固定摘要、根变化及缺少原来源证明的记录继续完整核配置。 [恢复 owner](../../packages/agent/src/storage/sqlite/run-resume.README.md)
 
@@ -1073,9 +1075,13 @@ reconciled 回执只投影原 Store／Session、Command 和公开 RecoveryReport
 
 用户级正文预览使用独立 `user_skill_document` capability 与 `GET /v1/config/user/skills/document`，参数仅为 Store、技能ID、正文版本及目录revision。`readUserDocument` 沿同一用户配置和已核来源重新发现，拒绝旧revision、换版、已禁用、未发现及重复来源，只返回准确身份与最多1MiB UTF-8正文；不接收路径，不返回资源入口。缺少执行依赖仍可阅读说明，原 `load/resource` 的依赖检查保持。目录分页仍只传元数据，读取正文不创建 Session、Run、Command、模型请求或技能激活。实现与持续取舍见[正文预览决定](../../.agents/notes/implemented/feature/2026-11-04-native-skill-document-preview.md)。
 
-配对 Desktop 可通过私有用户 Skill 启停入口提交准确 Store、完整用户目录 revision、技能 ID 和目标状态。Service 复核目录后使用用户配置的 ETag 写入 `disabledSkillIds`，对原用户配置中的显式停用亦可重新启用。工作区目录和新任务按用户配置的停用 ID 过滤绑定。目录仍显示可读取的停用项元数据，正文与资源绑定仅用于启用项。显式配置中已停用的文件仍遵循原不读取约束。原任务恢复依照封存选择。[用户目录回归](test/isolated/user-skill-catalogue.test.ts)
+macOS 配对 Desktop 通过[随包程序的权限检查](src/computer-access.ts)读取辅助功能状态。用户和工作区技能目录、技能加载及随包程序派发按实际权限检查 `computer-use`，启用提交另行复核。程序缺失、检查异常或未授权均按不可用处理，临时拒绝不写入用户停用列表。用户目录用 `macos.accessibility` 表达 macOS 权限要求和缺失状态，即使用户手动停用技能也独立核对。用户主动请求引导时，配对启动器复核随包资产，仅在辅助功能明确被拒时执行固定的 `permissions --guide`，引导结果不作为授权凭据。原任务恢复沿用原选择。
 
-[assembly](src/assembly.ts) 的 `skills.load/resource` 将模型参数 `id` 映射为 `skill_id`，读取资源时另带 `path`。公开 schema 不接收 `version` 或 `description`。宿主调用保留可选版本并继续验证准确来源。多余字段沿闭合 schema 返回准确校验失败，未进入 SkillSource；后续调用使用当前 schema 继续。已有历史输入及封存请求保留原记录，不因字段移除而改写或重发，Tool／Protocol 版本保持。执行描述仅由 [Browser 工具](../../packages/agent/src/tools/browser/README.md)声明。
+配对 Desktop 可通过私有用户 Skill 启停入口提交准确 Store、完整用户目录 revision、技能 ID 和目标状态。Service 复核目录后使用用户配置的 ETag 写入 `disabledSkillIds`，对原用户配置中的显式停用亦可重新启用。管理目录和引用候选使用当前启用状态。模型保留原本符合宿主能力和任务选择的摘要，单项开关由[开关检查](src/control-settings.ts)在加载、技能资料读取和历史知识刷新时复核。项目以登记的工作区内路径核对当前配置，受管插件以安装记录和组件开关核对。停用时保留历史回执，不重新读取正文。见[同会话启停](test/isolated/skill-selection.test.ts)和[插件资料回归](test/isolated/agent-plugin-portable-skill.test.ts)。
+
+Browser 工具在授权和执行时读取当前开关，技能加载和资源读取独立检查，电脑操控随包程序在 Shell 派发时复核。普通历史和恢复使用原记录，不从旧记录授予新调用权限。见[同会话回归](test/isolated/browser-configuration.test.ts)。目录仍显示可读取的停用项元数据，正文与资源绑定仅用于启用项。配对桌面仅对已登记的工作区内项目技能保留停用摘要，用户和宿主显式停用的配置路径仍遵循原不读取约束。原任务恢复依照封存选择。[用户目录回归](test/isolated/user-skill-catalogue.test.ts)
+
+[assembly](src/assembly.ts) 的 `skills.load` 将内部参数 `id` 映射为 `skill_id`，读取资源时通过 `read_file` 传递路径。公开 schema 不接收 `version` 或 `description`。宿主调用保留可选版本并继续验证准确来源。多余字段沿闭合 schema 返回准确校验失败，未进入 SkillSource；后续调用使用当前 schema 继续。已有历史输入及封存请求保留原记录，不因字段移除而改写或重发，Tool／Protocol 版本保持。执行描述仅由 [Browser 工具](../../packages/agent/src/tools/browser/README.md)声明。
 
 2026-10-31 参数收窄验证：[装配](test/isolated/assembly.test.ts)与[paired SDK／HTTP](test/isolated/assembly-http.test.ts)核公开及内部 schema 均无该字段、无描述正常读取、多余字段零派发失败后继续，以及原输入在存储、后续模型历史和公开 GET 中保留。相关 Service／CLI／Builtin 8文件38项通过，Service／Agent／CLI类型、定向格式与文档检查通过；这些是本地受控 Provider 及真实 Service HTTP 证据，本轮未调用真实模型或操作用户客户端。
 
@@ -1088,6 +1094,8 @@ reconciled 回执只投影原 Store／Session、Command 和公开 RecoveryReport
 Service 校验 PDF helper 的摘要，并通过 `KITE_DOCUMENTS_HELPER` 和 `KITE_DOCUMENTS_BUN` 将路径交给受管 Shell。 [固定资产与执行边界](../../packages/agent/src/tools/documents/README.md#固定资产与执行边界)
 
 每次发现仍重新读取全部启用位置及内容版本；独立位置的 I/O 每批最多四项并发，结果按原配置顺序汇总后才发布绑定。完成顺序不决定重复物理位置的配置身份，原首项即使 digest 不匹配也保留其 ID，并将双方标为重复不可用。分页不缓存发现结果，后续页仍核当前字节与完整 revision。[目录测试](test/isolated/skill-catalogue.test.ts)覆盖同批别名、跨批重复、禁用项及新版本拒绝旧绑定；[Run 选择测试](test/isolated/skill-selection.test.ts)核准确 root/child 继承。
+
+默认 Service 在主对话启用[会话前缀](../../packages/agent/src/runtime/session-prefix.ts)。首份已派发的业务请求固定系统来源和公开工具定义，当前工作目录变化通过用户级消息追加。后续请求复用当前历史分支的消息，压缩后以新摘要和保留消息重新开始。运行时仍检查当前工具绑定和权限。停用技能后只允许沿用窗口内已核验的读取结果，重复加载确认不能单独恢复已压缩的正文。
 
 默认 Service 只读取工作区根目录的两个项目指令文件。会话的首次模型上下文初始化原子保存 `AGENTS.md` 与 `CLAUDE.md` 的存在性、正文与摘要，后续按系统角色复用。已保存的文件内容不参与当前磁盘新鲜度比较，因此编辑子目录或改动根目录规则不会使该会话的待派发调用失效。旧会话已有已派发的业务模型时，Store 从第一份可核实的来源恢复根目录快照。新会话在其初始化时读取当前工作区。方向与交付范围见[模型与配置](../../docs/handbook/features/models-and-configuration.md)及[持久化回归](test/isolated/assembly.test.ts)。
 
@@ -1266,7 +1274,7 @@ saved 要求 Command applied、准确原 Execution 状态、非准备下一 atte
 
 私有绑定复用 SDK Responses。派发前重新核验账户，向绑定的固定端点提交请求并拒绝重定向，继续使用原取消信号。相同来源与账户轮换凭据后，后续轮次及冷重建仍可延续私有推理状态。来源、账户、模型或端点变化隔离旧状态。凭据刷新由登录来源负责。缺失、过期、格式错误和无法读取均返回有限公开错误，其他协议与模型仅由显式选择确定。
 
-ChatGPT／Codex 会话请求通过 `session-id` 复用缓存路由。SDK 用本机登录来源、Store 和实际执行会话派生该值。同一会话的后续轮次、同账户凭据轮换和同 Store 服务重建复用该值。独立会话、子会话、Store 或登录来源各自隔离。用户模型、思考程度和缓存用量仍沿现有选择与供应商回执。
+ChatGPT 会话请求通过 `session-id` 复用缓存路由。SDK 用本机登录来源、Store 和实际执行会话派生该值。同一会话的后续轮次、同账户凭据轮换和同 Store 服务重建复用该值。独立会话、子会话、Store 或登录来源各自隔离。用户模型、思考程度和缓存用量仍沿现有选择与供应商回执。
 
 [认证与传输回归](test/isolated/codex-auth.test.ts)、[用户源偏好](test/isolated/user-configuration.test.ts)和[真实 Service／Client／SQLite 集成](test/isolated/codex-connection.test.ts)分别覆盖文件与账户绑定、只读发现、工具链，以及凭据轮换和冷重建。无效可选目录的手动路由和 Shell 证据见[默认 Host 与原生 Shell](test/isolated/shell-configuration.test.ts)。
 
@@ -1280,7 +1288,7 @@ ChatGPT／Codex 会话请求通过 `session-id` 复用缓存路由。SDK 用本�
 
 Provider 设置保留四个手动协议族和自动发现的只读本机连接，连接事实只包含实际声明/模型连接及本机来源。用户格式以原 provider alias 生成稳定 SHA-256 connection ID，显示名独立存 provider.name；既有模型路由 ID 不变。全新用户实例采用不复用随机 alias，删除后同名重建也不会复活旧路由。Assembly格式第一次编辑时为组内模型保存 connectionId/providerLabel，新增连接使用随机64位十六进制身份，同地址可多实例。空声明仅做内存安全投影，未知/不安全声明可见只读，读取不迁移文件。可选 kind=upsert/remove 与 name 经现有 provider_settings.update 原意图链闭合校验，旧无kind操作仍为保存。删除核完整read-set、准确原连接与默认模型，移除该alias/模型及对应本地元数据，保留无关JSONC字节和Vault秘密；不自动重选默认、不撤销外部凭据。Desktop本机定时引用保护归Desktop owner，Service未读取桌面私有库。
 
-[Provider owner](src/model-providers.ts)声明五类准确协议、默认 endpoint 和必需凭据；OpenAI/DeepSeek 要求 key，compatible/Ollama 允许明确无 key。认证 `GET/POST /v1/config/user/providers` 复用 `configuration_management`，保存只接受原 Store/command/readSet 与闭合 Provider 操作，不接受路径、主体或 Workspace authority。用户范围连接按稳定 alias/connectionId 分组，旧 Assembly 未持久化身份时才沿 protocol/endpoint/credential reference 摘要分组；保留其他连接、模型 options、enabled 和无关注释。既有用户格式的新模型采用稳定 alias/name route ID（显式中立格式保留随机 ID），默认禁用。创建连接或给已有连接新增模型时，可用 `initialModelSettings` 对 `modelNames` 中本次新增的唯一名称指定启用状态和可选的正整数上下文长度。指向该连接已有模型的名称会在创建可恢复资料前被拒绝，已有模型偏好继续通过模型设置 API 修改；删除、本机 Codex 和发现请求不接受该字段。`removeModelNames` 只允许出现在指向已有连接的 upsert 中，必须是非空、不重复、首尾无空白且不超过 256 字符的精确已存在模型名称，不能与 `modelNames` 重叠或混合删除连接；它可与空 `modelNames` 一起只删除这些路由，清理对应的 `disabledModels`、`modelOptions` 及用户配置中指向被删模型的引用，保留其他模型、连接、无关注释和共用思考强度。未知名称、当前默认模型及 `modelRoles.fast` 引用会在修改前拒绝，本机定时任务（含停用任务）或未结束定时运行的引用由 Desktop Main 按被删模型身份拒绝；删除连接、本机 Codex 和发现请求不接受该字段。服务按生成的路由关联设置，在写凭据前验证完整候选和实际模型容量。用户格式将上下文写入对应的 `modelOptions`，装配格式写入 `modelCapabilities`，与连接一次发布，保留原默认模型。手动名称不访问模型列表，留空只在这次显式保存调用该 endpoint 的 `/models`，严格 EOF/UTF8/结构与 2MiB 响应边界，完整保存超过512模型的目录。提供商更新省略协议时保留连接的原值。现有 OpenAI 连接显式改协议会在目录读取和凭据写入前被拒绝，Codex 仍为只读。DeepSeek、Ollama 和 compatible 接受两种显式协议，按实际选项封存与派发。
+[Provider owner](src/model-providers.ts)声明五类准确协议、默认 endpoint 和必需凭据；OpenAI/DeepSeek 要求 key，compatible/Ollama 允许明确无 key。认证 `GET/POST /v1/config/user/providers` 复用 `configuration_management`，保存只接受原 Store/command/readSet 与闭合 Provider 操作，不接受路径、主体或 Workspace authority。用户范围连接按稳定 alias/connectionId 分组，旧 Assembly 未持久化身份时才沿 protocol/endpoint/credential reference 摘要分组；保留其他连接、模型 options、enabled 和无关注释。既有用户格式的新模型采用稳定 alias/name route ID（显式中立格式保留随机 ID），默认禁用。创建连接或给已有连接新增模型时，可用 `initialModelSettings` 对 `modelNames` 中本次新增的唯一名称指定启用状态和可选的正整数上下文长度。指向该连接已有模型的名称会在创建可恢复资料前被拒绝，已有模型偏好继续通过模型设置 API 修改；删除、本机登录通道和发现请求不接受该字段。`removeModelNames` 只允许出现在指向已有连接的 upsert 中，必须是非空、不重复、首尾无空白且不超过 256 字符的精确已存在模型名称，不能与 `modelNames` 重叠或混合删除连接；它可与空 `modelNames` 一起只删除这些路由，清理对应的 `disabledModels`、`modelOptions` 及用户配置中指向被删模型的引用，保留其他模型、连接、无关注释和共用思考强度。未知名称、当前默认模型及 `modelRoles.fast` 引用会在修改前拒绝，本机定时任务（含停用任务）或未结束定时运行的引用由 Desktop Main 按被删模型身份拒绝；删除连接、本机登录通道和发现请求不接受该字段。服务按生成的路由关联设置，在写凭据前验证完整候选和实际模型容量。用户格式将上下文写入对应的 `modelOptions`，装配格式写入 `modelCapabilities`，与连接一次发布，保留原默认模型。手动名称不访问模型列表，留空只在这次显式保存调用该 endpoint 的 `/models`，严格 EOF/UTF8/结构与 2MiB 响应边界，完整保存超过512模型的目录。提供商更新省略协议时保留连接的原值。现有 OpenAI 连接显式改协议会在目录读取和凭据写入前被拒绝，本机登录通道仍为只读。DeepSeek、Ollama 和 compatible 接受两种显式协议，按实际选项封存与派发。
 
 [Responses 完整 wire](test/isolated/responses-loop.test.ts)沿真实 Client/Service/SQLite 验证三轮并行工具、精确 call ID 与输出配对、私有 encrypted reasoning 冷恢复和绑定隔离、人工批准及 unknown 零重放。已保存的工具 unknown 只交回下一 Model 解释，允许解释 Run 完成，但原工具状态继续为 unknown；热读和冷重开都不重复效果。新增合法名称与原命名空间工具碰撞后，真实 SQLite 冷历史按原 call ID 重新编码，只执行原内部工具，Inspector 仍不公开密文。失败尝试沿 Core 原资格继续。回归分别核对真实物理断流以 5 秒固定间隔跨过五次重连后恢复，重试期间的取消，以及纯文本 length 的封存续接。Model 重试用现有授权字段报告派发事实，并沿既有 `modelRetry` 返回实际次数与前驱。截断工具批次和失败 opaque state 不进入下一请求，已有成功工具不会因后继模型重试再次执行。这些都是本机模拟 Provider 证据，不代证真实账户或付费模型。
 
@@ -1438,7 +1446,7 @@ MCP Agent 工具权限由 `permission-configuration.ts` 在准确宿主注册或
 
 自动模式优先匹配当前用户模型的独立搜索服务，核对别名、协议、地址、模型和凭据引用。多个同类账号需要明确选用或唯一声明的默认账号。其他 OpenAI API Run 优先选择有资格且获准的原生路由。其余 Chat Completions 的 DeepSeek 备用搜索从用户层官方 DeepSeek 配置派生，只接受明确选用的模型连接、明确声明的默认连接或唯一可用连接。普通模型的列表顺序回退不作为搜索账户选择。[选择规则](src/web-search-configuration.ts) · [路由与恢复验证](test/isolated/web-search-routing.test.ts)
 
-没有匹配的独立接口时，自动模式下的 Responses Run 使用已选用户模型的服务端搜索，Codex 沿用可信本机绑定。Service 封存端点、模型、配置及凭据来源的摘要，逐查询走现有 `web.search` 权限判定。独立请求只带查询与既有搜索指令，结果保存在原工具执行中供主模型续轮。端点拒绝 `web_search` 或未确认搜索时，原工具反馈相应结果。[绑定](src/web-search-bindings.ts) · [OpenAI 与兼容端点](test/isolated/web-search-native-binding.test.ts) · [Codex 请求与证据](test/isolated/codex-connection.test.ts) · [自动选择取舍](../../.agents/notes/implemented/bug-fix/2026-12-06-codex-web-search-account.md)
+没有匹配的独立接口时，自动模式下的 Responses Run 使用已选用户模型的服务端搜索，本机连接沿用已验证的登录信息。Service 封存端点、模型、配置及凭据来源的摘要，逐查询走现有 `web.search` 权限判定。独立请求只带查询与既有搜索指令，结果保存在原工具执行中供主模型续轮。端点拒绝 `web_search` 或未确认搜索时，原工具反馈相应结果。[绑定](src/web-search-bindings.ts) · [OpenAI 与兼容端点](test/isolated/web-search-native-binding.test.ts) · [本机登录通道请求与证据](test/isolated/codex-connection.test.ts) · [自动选择取舍](../../.agents/notes/implemented/bug-fix/2026-12-06-codex-web-search-account.md)
 
 [搜索服务表](src/web-search-services.ts)按提供商类型和完整官方地址匹配模型连接，集中定义搜索目的地址、请求和结果字段。[传输层](src/web-search-providers.ts)只使用表中固定地址，禁重定向，限制查询及回传材料大小，不向聚合网关推断搜索能力。Jina 的搜索地址为同一凭据所属的 `s.jina.ai`。[百炼](src/web-search-bailian.ts)只使用北京通用连接，通过已有 MCP SDK 在官方固定地址初始化并调用一次 `bailian_web_search`。不注册额外工具，不连接服务端主动事件通道，不复用计划专用密钥。一次调用的响应合计受相同的容量限制。[HTTP 约束](src/web-search-http.ts) · [百炼测试](test/isolated/web-search-bailian.test.ts)
 
@@ -1461,11 +1469,11 @@ MiniMax 两种套餐共用地址。[用户配置](src/user-configuration.ts)保�
 
 [安装技能](../../packages/agent/assets/skills/skill-installer/scripts/publication.ts)和[桌面市场](src/skill-publication.ts)分别实现目标独占创建与入口文件最后发布，市场不加载项目配置登记代码。项目技能核对身份、配置版本和目录内容，以保留注释的 JSONC 登记。配置冲突时仅撤回可确认归属的目录。Windows x64 随包程序通过[目录移动](../../packages/agent/assets/skills/skill-installer/scripts/owned-directory.ts)调用[启动器](../../packages/agent/assets/skills/skill-installer/scripts/launcher.rs)，固定祖先和目录句柄后核对卷标识和文件标识，按句柄独占移动原目录。其他环境以同步路径复核和事后身份检查保护移动，不能推导相同的并发保证。强制终止可能留下隐藏的暂存目录或 `.skill-registration-*/original.jsonc`，目录与配置不构成跨文件原子事务。[更新与恢复](../../packages/agent/assets/skills/skill-installer/scripts/state.ts)在 `.kite-install-history` 保存来源及内容哈希回执和升级前备份。无匹配回执需提供独立原版，发现本地修改拒绝升级。安装回执包含来源声明的用途，`runtimeChecked: false` 表示未执行候选。回执仅证明文件和登记，不保证已启用、依赖可用或当前模型已读取。[发布测试](test/isolated/skill-publication.test.ts) · [命令测试](test/isolated/skill-cli.test.ts)
 
-仅已封存对应身份的桌面 Run 接续或恢复时保留原工具。历史 `skills.install` v1 继续核对原任务授权、[收尾义务](src/conversation-skill-install-completion.ts)及派发回执，`skills.register.github` v1 沿用原确认流程。两者均由[历史安装适配器](src/conversation-skill-registration.ts)核验快照、取消状态及同名冲突。[生命周期回归](test/isolated/conversation-skill-registration-lifecycle.test.ts)
+旧的 `skills.install`、`skills.register.github`、`skills.resource` 不再注册或按原运行恢复。历史展示仍可读取原记录。依赖旧工具的未完成运行不能改用新入口重放。[恢复边界回归](test/isolated/browser-execution-configuration.test.ts)
 
 内置 `skill-creator` 以 `kite.skill-creator` 身份进入同源目录。Service 在模型请求中提供摘要，正文经 `load_skill` 按需读取。模型通过本轮已授权的文件工具写入或修改技能文件。 [技能正文](../../packages/agent/assets/skills/skill-creator/SKILL.md) · [加载与写入回归](test/isolated/assembly-http.test.ts)
 
-默认子 Agent 装配从父轮封存的工具中继承能力，并按准确的扩展、定义及版本排除根会话拥有的 `mcp.source.register` v1、`skills.install` v1 和历史 `skills.register.github` v1。[子配置](src/child-configuration.ts) · [能力继承回归](test/isolated/child-skill-capability-inheritance.test.ts)
+默认子 Agent 装配从父轮封存的工具中继承能力，并按准确的扩展、定义及版本排除根会话拥有的 `mcp.source.register` v1。[子配置](src/child-configuration.ts) · [能力继承回归](test/isolated/child-skill-capability-inheritance.test.ts)
 
 ## Agent Plugins 受管来源
 

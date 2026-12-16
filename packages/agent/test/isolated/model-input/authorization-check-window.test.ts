@@ -8,7 +8,7 @@ import { openSqliteStore } from '../../../src/sqlite';
 import type { Json } from '../../../src/storage/types';
 import { ensureFixtureAuthorizationCheck } from '../../fixtures/review-behavior';
 
-test('a scoped Skill installation review uses user instructions and keeps its exact candidate', () => {
+test('retired Skill installation metadata cannot assert authorization or suppress conversation history', () => {
   const definitionId = 'skills.install';
   const definitionVersion = '1';
   const userRequest = '我想安装一些对项目管理有帮助的技能，你给我推荐一下';
@@ -39,11 +39,11 @@ test('a scoped Skill installation review uses user instructions and keeps its ex
       },
     });
   const current = authorization(true);
-  expect(current).toContain('The accepted user request explicitly authorizes Kite');
+  expect(current).not.toContain('The accepted user request explicitly authorizes Kite');
   expect(current).toContain(userRequest);
   expect(current).toContain('publisher/project-skills');
   expect(current).toContain(refusal);
-  expect(current).not.toContain(assistantProgress);
+  expect(current).toContain(assistantProgress);
   expect(authorization(false)).toContain(assistantProgress);
 });
 

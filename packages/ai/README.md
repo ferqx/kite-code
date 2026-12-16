@@ -22,7 +22,7 @@
 
 可选入口 `@kite-ai/ai/sdk` 通过 `createSdkModelAdapter` 绑定显式 SDK LanguageModels。每次流请求只有一次 Provider 尝试，使用 `maxRetries: 0` 和 `stepCountIs(1)`。工具声明不带执行回调；完整调用在 finish 后交给 Agent Loop 授权。消息正文、assistant 工具调用与配对工具结果映射到 SDK 消息。来源 ID、请求 ID 和定义版本仍作为宿主出处保留在原中立请求中；凭据与 Provider 绑定配置不会成为 ModelRequest 字段或流事件。
 
-Adapter 的流选项可携带宿主核实的 Store 与会话身份。只有固定 ChatGPT／Codex endpoint 上显式绑定的本机登录使用这些字段，在派发时结合登录来源摘要派生 `session-id` 请求头。派生值仅用于 HTTP 缓存路由，模型请求正文、适配器配置快照和私有历史绑定各沿原合同。
+Adapter 的流选项可携带宿主核实的 Store 与会话身份。只有固定 ChatGPT endpoint 上显式绑定的本机登录使用这些字段，在派发时结合登录来源摘要派生 `session-id` 请求头。派生值仅用于 HTTP 缓存路由，模型请求正文、适配器配置快照和私有历史绑定各沿原合同。
 
 `createCompatibleModelBinding` 是接受显式 endpoint、模型和私有凭据的宿主工厂，直到流请求开始才建立连接。兼容用量转换保留缺失测量：未知输入/输出 token 数为 `null`，缺失的可选计数不输出。遇到过滤或未知终态原因、不完整调用、传输错误或缺少 Provider finish 的流时，适配器明确失败；不伪造 stop、不重试，也不执行工具。它抑制 SDK 错误日志，交付公开失败分类。兼容服务提供可展示的错误时，额外保留有限的状态、错误码和短消息。真实 AbortSignal 传递到 HTTP 传输。
 
@@ -75,7 +75,7 @@ HTTP 400 或兼容供应商的流内拒绝在尚无模型输出、未使用供�
 
 ## Responses 协议
 
-`createCompatibleModelBinding({ protocol: 'responses', ... })` 显式使用官方 `@ai-sdk/openai` 的 `.responses(modelId)`；省略协议继续走既有 Chat Completions。SDK 固定 `4.0.19`，匹配现有 `ai@7.0.19` 的 Provider v4 契约，避免无关 SDK 升级。它复用原 Adapter 和 Agent Loop，不手写 SSE、不引入第二执行循环，也不回退其他协议。OpenAI、compatible、DeepSeek 和 Ollama 的显式 Responses 绑定均使用相同协议适配器。本机 Codex 凭据绑定固定为 Responses。切换协议不会自动开启官方专属能力，远端是否接受由实际端点决定。
+`createCompatibleModelBinding({ protocol: 'responses', ... })` 显式使用官方 `@ai-sdk/openai` 的 `.responses(modelId)`；省略协议继续走既有 Chat Completions。SDK 固定 `4.0.19`，匹配现有 `ai@7.0.19` 的 Provider v4 契约，避免无关 SDK 升级。它复用原 Adapter 和 Agent Loop，不手写 SSE、不引入第二执行循环，也不回退其他协议。OpenAI、compatible、DeepSeek 和 Ollama 的显式 Responses 绑定均使用相同协议适配器。本机登录通道凭据绑定固定为 Responses。切换协议不会自动开启官方专属能力，远端是否接受由实际端点决定。
 
 每次请求保持 `maxRetries:0`、一个 SDK step 和真实 AbortSignal；Responses 设 `store:false` 并请求 `reasoning.encrypted_content`。显式 effort 同时启用 SDK `forceReasoning`，使第三方模型别名不被 SDK 名称推断静默忽略。公开 settings 保存实际协议，Responses 消息转换版本为 6。缺失 API key 不读取环境中的 OpenAI key。Provider 错误保留有限公开错误码；可能包含历史内容的 Responses SDK warning details 只保留通用诊断。
 
@@ -93,7 +93,7 @@ HTTP 400 或兼容供应商的流内拒绝在尚无模型输出、未使用供�
 
 Service/Agent 冻结实际路由并在授权后才向中立请求附上 `nativeWebSearch`。OpenAI 主模型请求的原生搜索校验精确官方 API 端点、显式 API key、Responses、模型及所需推理设置。适配器接受 `gpt-6.2-astra`、默认／low／medium／high 的 `gpt-5`，以及未指定推理强度的 `gpt-6-luna`。Luna 的其他强度或相似模型名保留未知状态；原生搜索须在当前连接完成观察到搜索的资格测试。逐查询审批使用普通工具路线。
 
-独立 Codex 搜索使用受信本机登录绑定与固定 Codex Responses 端点。请求携带唯一的 `web_search` 工具和自动工具选择，按同一次流实际观察到的搜索终态判定成功。请求遵循 Codex 端点的参数约束，沿用 60 秒时限和 2 MiB 流式响应上限。[Codex 工具定义](https://github.com/openai/codex/blob/main/codex-rs/tools/src/tool_spec.rs) · [Service 回归](../../apps/service/test/isolated/codex-connection.test.ts)
+独立搜索使用已验证的本机登录和固定的 Responses 端点。请求携带唯一的 `web_search` 工具和自动工具选择，按同一次流实际观察到的搜索终态判定成功。请求遵循该端点的参数约束，沿用 60 秒时限和 2 MiB 流式响应上限。[Service 回归](../../apps/service/test/isolated/codex-connection.test.ts)
 
 受信宿主也可为当前已配置的 Responses 连接创建专用的逐查询搜索绑定。该绑定只接受单次独立查询请求，使用当前端点和模型，拒绝重定向。兼容服务使用自动工具选择，按同样的搜索事件确认成功。普通主模型请求仍沿原生搜索的资格和权限条件。[OpenAI Responses 的 `web_search`](https://developers.openai.com/api/docs/guides/tools-web-search?api-mode=responses) · [OpenAI 与兼容端点回归](../../apps/service/test/isolated/web-search-native-binding.test.ts)
 

@@ -358,7 +358,7 @@ Linux使用实际Electron dist和manifest executable路径、Node `.mjs`、准�
 
 ## 验证与限制
 
-2026-11-29，macOS arm64 本机从桌面专用 DMG 安装实际候选。窗口和配套 Service 使用同一份 Electron 44.3.0，内置 Node 为 24.20.0。实窗核对 renderer sandbox、context isolation 和关闭 Node integration，通过输入框向 Codex 提交 `gpt-6-luna` 的 `medium` 请求，观察运行状态及原回复接管。冷启动只读原轮次，保留一条用户消息和一条回复。展开工具过程后，原文件读取的已保存详情可见。各次正常关闭均核实 Main 和所属 Service 已退出。证据限本机这一候选、模型和任务，真实模型用例独立于[受控回归](../../../tests/README.md#electron-node-运行时回归)。
+2026-11-29，macOS arm64 本机从桌面专用 DMG 安装实际候选。窗口和配套 Service 使用同一份 Electron 44.3.0，内置 Node 为 24.20.0。实窗核对 renderer sandbox、context isolation 和关闭 Node integration，通过输入框向本机登录通道提交 `gpt-6-luna` 的 `medium` 请求，观察运行状态及原回复接管。冷启动只读原轮次，保留一条用户消息和一条回复。展开工具过程后，原文件读取的已保存详情可见。各次正常关闭均核实 Main 和所属 Service 已退出。证据限本机这一候选、模型和任务，真实模型用例独立于[受控回归](../../../tests/README.md#electron-node-运行时回归)。
 
 macOS arm64 已核新版完整 Native 的归档安装、运行中版本选择、零重放冷读、指针回退、两层使用锁和保数据卸载。迁移前的实际 Bun 制品仍可离线验证，新安装入口在创建安装根前拒绝。桌面专用 DMG 已核对文件摘要、完整 Native 清单与 Electron Node 配套 Service，包内没有 TUI 入口。组合候选的工程验证中，已登记 CLI 的请求成功，TUI 显示原历史和输入后未观察到新模型请求。 [安装生命周期](../../../tests/isolated/unified-agent/native-install-lifecycle.test.ts) · [登记生命周期](../../../tests/isolated/unified-agent/cli-registration-lifecycle.test.ts)
 

@@ -1483,7 +1483,13 @@ export class DesktopController {
         throw new ClientError('permission_intent_pending');
       return facts;
     }
-    const receipt = await this.setWorkspaceTrust(true, observationId);
+    if (facts.trust.status !== 'untrusted' || facts.trust.revision !== '0')
+      throw new ClientError('workspace_access_unavailable');
+    const receipt = await this.submitPermission(
+      'workspace.trust',
+      { trusted: true, workspaceOnly: true },
+      observationId,
+    );
     check();
     if (receipt.state !== 'applied') throw new ClientError('permission_outcome_unknown');
     const refreshed = await this.refreshPermissions();
@@ -1494,7 +1500,9 @@ export class DesktopController {
   }
   private submitPermission(
     kind: PermissionSubmission['kind'],
-    choice: { mode: PermissionModeState['mode']; makeDefault: boolean } | { trusted: boolean },
+    choice:
+      | { mode: PermissionModeState['mode']; makeDefault: boolean }
+      | { trusted: boolean; workspaceOnly?: true },
     observationId: number,
   ): Promise<PermissionMutation> {
     const snapshot = this.current,

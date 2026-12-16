@@ -1,4 +1,7 @@
 export default {
+  'searchedSkillsTitle': '스킬 검색 완료',
+  'skillSearchTitle': '스킬 검색',
+  'skillSearchFailure': '스킬 검색 실패',
   'subagent': '하위 에이전트',
   'stopping': '중지 중',
   'completed': '완료',

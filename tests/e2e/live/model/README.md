@@ -2,7 +2,7 @@
 
 ## 内置浏览器实机回归
 
-[专用入口](browser-native.live.ts)在 macOS 桌面使用已有的本机 Codex 登录、`gpt-6-luna`、Responses 和 medium。真实模型会收到任务和网页观察并使用模型额度。网页和表单全部使用自有回环站点。默认关闭，测试环境先完成 Agent 构建，从仓库根显式选择一种制品。
+[专用入口](browser-native.live.ts)在 macOS 桌面使用已有的本机登录、`gpt-6-luna`、Responses 和 medium。真实模型会收到任务和网页观察并使用模型额度。网页和表单全部使用自有回环站点。默认关闭，测试环境先完成 Agent 构建，从仓库根显式选择一种制品。
 
 ```sh
 NODE_ENV=production KITE_RUN_LIVE_BROWSER=1 bun tests/e2e/live/model/browser-native.live.ts --default
@@ -18,9 +18,9 @@ NODE_ENV=production KITE_RUN_LIVE_BROWSER=1 bun tests/e2e/live/model/browser-nat
 
 [驱动](../../../../apps/desktop/test/native-browser-boundary-driver.fixture.ts)将任务错误 `error`、延迟交还 `releaseError`、脚本结束方式不符 `phaseError`、窗口变化 `frames` 和冷启动复核 `cold` 分开保存。交还次数按宿主记录核对，卡片数量按连续的网页操作分组核对。同轮连续调用即使反复交还也只显示一张卡。任务结束后若中间有引导、正文或其他工具，新的网页任务另行显示。任务进行中和等待用户操作时，单独插入无关引导不会建卡或改变网页控制。第一轮结束时就检查旧等待卡已显示「已结束」。[跨轮驱动](../../../../apps/desktop/test/native-browser-continuation-driver.fixture.ts)在人工模拟确认后、发送第二条消息前核对原轮已结束、模型请求和工具动作未增加、没有提交。固定模型在第二轮首次工具调用前再次暂停，检查旧卡未恢复等待。新操作必须在第二条用户消息下单独成卡。`PHASE` 表示交还方式或恢复时序不符合要求。真实模型跨轮测试在两条用户指令之间没有新的浏览器授权，按轮次检查首次交给用户之后不再调用浏览器，使用过期标签 ID 后自行恢复也会标出。后续成功的答复不会覆盖这些问题。脚本续办时每一次 `browser.open` 都要绑定原标签，按实际完整网址核对先读预约页、再读草稿页。如果允许提交，唯一一次点击必须在两次读取之间。续办用例还核对完整草稿行、提交回执以及答复有没有否认已确认的点击。最后点卡片核对实际显示的原标签。`LATE` 表示任务检查通过，但有一轮的原网页控制没有在最终回答前确认释放，仍会执行重开检查，最终退出码保留失败。[采集逻辑](../../../../apps/desktop/test/native-browser-boundary-runner.fixture.ts)按原根命令关联子任务，核对所有网页任务已结束，并比对最后一个 `browser.session` 完成游标与该轮最终模型回复的游标。切标签时释放一页不代表全部交还。停止用例单独核验。`facts.turns` 逐轮给出浏览器请求、模型请求、可计量请求数、时长和 token。`input` 已含 `cached`。统计同题代价时只比较双方完成相同工作的样本，主动交还与单次调用单独统计。
 
-2026-12-14 针对交还与输入接口再次按自然任务复测。首次运行六项，`same` 遗漏公开编号，`slider` 提前交还后没能取回业务回执。还发现草稿与预约页读反也可能得到正确编号。加入按原页和顺序核对后，第二轮四项中只有 `same` 通过，`slider` 与 `pending` 混淆两个页面，`wrong-return` 缺少完整草稿行。更新[脚本技能](../../../../packages/agent/src/skills/browser-script.ts)中的多页选择、证据提取和交还条件后，`same`、`slider`、`pending`、`wrong-return` 同批四项通过。四项在两轮各调用一次浏览器，前两项各提交一次，后两项没有提交。另批 `dialog-pair`、`scroll` 两项各调用一次并通过。两批均核对了切换会话及冷启动。结果来自本机 Codex `gpt-6-luna` 与隔离模拟站点，只反映本次场景。
+2026-12-14 针对交还与输入接口再次按自然任务复测。首次运行六项，`same` 遗漏公开编号，`slider` 提前交还后没能取回业务回执。还发现草稿与预约页读反也可能得到正确编号。加入按原页和顺序核对后，第二轮四项中只有 `same` 通过，`slider` 与 `pending` 混淆两个页面，`wrong-return` 缺少完整草稿行。更新[脚本技能](../../../../packages/agent/src/skills/browser-script.ts)中的多页选择、证据提取和交还条件后，`same`、`slider`、`pending`、`wrong-return` 同批四项通过。四项在两轮各调用一次浏览器，前两项各提交一次，后两项没有提交。另批 `dialog-pair`、`scroll` 两项各调用一次并通过。两批均核对了切换会话及冷启动。结果来自本机登录通道 `gpt-6-luna` 与隔离模拟站点，只反映本次场景。
 
-2026-12-14 调整交还及卡片分组后，按自然任务复测 `same`、`slider` 和 `wrong-return`，均使用本机 Codex 的 `gpt-6-luna`，没有要求每轮只调用一次。第一次复测中 `same` 的页面行为和最终答复通过了当时的检查，但第一轮已经交还，模型仍再次列出标签并使用过期 ID。该次请求在输入前被拒绝，随后模型又重新接手。新增的按轮检查可以从原始记录检出这次多余调用。另一些尝试中，模型跨调用使用了局部变量、遗漏公开编号或混淆不同页面。核对模型实际收到的输入，正确的编号和草稿都曾出现在工具返回中。还有一次模拟站点已提交，答复同时包含正确回执和「没有点击提交」。现有检查已补上这类矛盾，保留原失败记录。
+2026-12-14 调整交还及卡片分组后，按自然任务复测 `same`、`slider` 和 `wrong-return`，均使用本机登录的 `gpt-6-luna`，没有要求每轮只调用一次。第一次复测中 `same` 的页面行为和最终答复通过了当时的检查，但第一轮已经交还，模型仍再次列出标签并使用过期 ID。该次请求在输入前被拒绝，随后模型又重新接手。新增的按轮检查可以从原始记录检出这次多余调用。另一些尝试中，模型跨调用使用了局部变量、遗漏公开编号或混淆不同页面。核对模型实际收到的输入，正确的编号和草稿都曾出现在工具返回中。还有一次模拟站点已提交，答复同时包含正确回执和「没有点击提交」。现有检查已补上这类矛盾，保留原失败记录。
 
 [脚本技能](../../../../packages/agent/src/skills/browser-script.ts)补充从当前清单恢复、按页面提取原文以及区分动作和网页结果的指引。[回执](../../../../packages/agent/src/tools/browser/script-result.ts)补充实际输入种类。随后同批三项中 `same`、`slider` 通过，人工处理前没有再次接管，续办各只提交一次，保留原草稿，两轮各调用一次浏览器。滑块场景首轮含正确编号和额外说明，现有检查只要求包含完整编号。`wrong-return` 没有提交，答复和草稿正确，但点卡片打开了最后读取的草稿。补上唯一待处理原页的定位后，单独复测 `wrong-return` 通过，实际显示原回跳页，两轮各调用一次浏览器，没有输入到错误站点。这些通过项均检查过会话切换和冷启动。三项同批 2 / 3 和单独 1 / 1 分开记录，不能据此推断整体通过率。
 
@@ -59,7 +59,7 @@ NODE_ENV=production KITE_RUN_LIVE_BROWSER=1 bun tests/e2e/live/model/browser-nat
 
 ## 子 Agent 桌面协作
 
-[真实模型场景与实窗结果](collaboration-codex-native-cases.md)使用普通 Kite Desktop、Codex `gpt-6-luna` 与思考「中」，以实际业务提问和真实状态核对同批通知、回执展示、用户操作与恢复。分别保留自然委派、明确委派、实际失败和未覆盖的分支。
+[真实模型场景与实窗结果](collaboration-codex-native-cases.md)使用普通 Kite Desktop、本机登录的 `gpt-6-luna` 与思考「中」，以实际业务提问和真实状态核对同批通知、回执展示、用户操作与恢复。分别保留自然委派、明确委派、实际失败和未覆盖的分支。
 
 ## 多 Agent 错峰完成的用量对照
 
@@ -98,7 +98,7 @@ NODE_ENV=production KITE_RUN_LIVE_BROWSER=1 bun tests/e2e/live/model/browser-nat
 
 ## 桌面工作区 MCP：注册、登录、重启后复用
 
-这是显式运行的 Mac 实窗用例，不进入默认测试或 GitHub Actions。需要可用的现有 Codex 登录、GPT-6 Luna、默认 Chromium 浏览器、安装好的项目依赖和一份未修改的对应版本 Electron 分发目录。不复制模型凭据，也不使用真实第三方 MCP 账户。启动后，按终端的说明在默认浏览器打开本次隔离测试的本机 HTTPS 页面；如系统要求，仅核对本次公布的证书指纹，不改全局信任。
+这是显式运行的 Mac 实窗用例，不进入默认测试或 GitHub Actions。需要可用的现有 本机登录、GPT-6 Luna、默认 Chromium 浏览器、安装好的项目依赖和一份未修改的对应版本 Electron 分发目录。不复制模型凭据，也不使用真实第三方 MCP 账户。启动后，按终端的说明在默认浏览器打开本次隔离测试的本机 HTTPS 页面；如系统要求，仅核对本次公布的证书指纹，不改全局信任。
 
 ```bash
 KITE_RUN_LIVE_MCP_LIFECYCLE=1 KITE_LIVE_ELECTRON_DIST=/absolute/electron/dist bun run test:model:mcp-lifecycle:live
@@ -305,7 +305,7 @@ KITE_RUN_LIVE_GIT_WORKTREE=1 bun tests/e2e/live/model/git-worktree.live.ts --cas
 
 当前可执行夹具使用 `general/explore`，省略 preset 的可写协作者核实为 `agent/general`。通知场景的 B 发送 ready 并取得排队回执后立即交回完整 `BUSINESS_PENDING`，不调用子端事件等待；父收到原 B 的待决结果和 A 的准确工具通知后，明确 follow-up 同一个 B 开始新轮。夹具继续核通知／待决结果进入父实际模型输入、准确路径进入原 B 新轮、子目录及执行记录零等待和文件读／写／读回效果。当前 idle 续轮的真实模型记录见下节，历史 `worker` 样本保留原运行中消息结果。
 
-### 2026-12-05 Codex Luna 中等思考实测
+### 2026-12-05 Luna 中等思考实测
 
 macOS arm64、Bun 1.4.4、Git 2.54.0。实际 Provider 绑定为 `chatgpt-local-session`／Responses／`gpt-6-luna`／`medium`，执行用源码 Service、HTTP Client、SQLite 和原生 Git Job。原工作树 runner 用 `--case=<场景> --model=gpt-6-luna --reasoning-effort=medium`，补充矩阵用 `model-tools-all.live.ts --scenario=worktree-mutation-observe --mode=<模式>` 和同一模型参数。测试副本根据当前公开工具合同传 `filesystem` 和 `operation_ref`，另增加执行根与拒绝控制，统一保存在本机 `dist/acceptance/git-worktree-luna-medium.cM76v1wU/`。下表为首次矩阵各场景采用的原报告，冻结非 Markdown 摘要为 `94c7bdadccfc67a8c25556a2588bb7d539c07bc71baef7da7097c713dcc9fa1a`。
 
@@ -576,7 +576,7 @@ KITE_RUN_LIVE_CODEX_GUIDANCE=1 bun run tests/e2e/live/model/foreground-guidance-
 KITE_RUN_LIVE_CODEX_GUIDANCE=1 bun run tests/e2e/live/model/foreground-guidance-native.live.ts /absolute/current-native-candidate
 ```
 
-2026-12-11，macOS arm64／Bun 1.4.4，Codex Responses 的 `gpt-6-luna`、`medium`。16 个通过场景共观察 44 次真实请求。五个工具和压缩场景分别为 3／4／5／5／5 次，十个竞态和输入场景共 19 次，两组均收到 HTTP 200。复核五份真实报告，均完成三个章节各一次、独立核实一次，返回 30 项检查、3 项待审和真实确认码 `REVIEW-30-3-CEDAR`。首次手动压缩测试曾按未压缩历史检查原始来源，后续按实际发布摘要核实原确认码及同一后继输入，保留两次结果。工具和压缩证据在本机 `dist/acceptance/foreground-guidance-codex-20261211/` 的 `provider-boundaries/`、`compression-edges/` 和 `manual-compression-r2/`，竞态证据在 `races-final/results.json`。
+2026-12-11，macOS arm64／Bun 1.4.4，本机登录通道的 Responses 的 `gpt-6-luna`、`medium`。16 个通过场景共观察 44 次真实请求。五个工具和压缩场景分别为 3／4／5／5／5 次，十个竞态和输入场景共 19 次，两组均收到 HTTP 200。复核五份真实报告，均完成三个章节各一次、独立核实一次，返回 30 项检查、3 项待审和真实确认码 `REVIEW-30-3-CEDAR`。首次手动压缩测试曾按未压缩历史检查原始来源，后续按实际发布摘要核实原确认码及同一后继输入，保留两次结果。工具和压缩证据在本机 `dist/acceptance/foreground-guidance-codex-20261211/` 的 `provider-boundaries/`、`compression-edges/` 和 `manual-compression-r2/`，竞态证据在 `races-final/results.json`。
 
 同日原生候选 `0029adfb1ab0a43cde099e3a4bd2e049c2ef333d87749e95de89326d254e2fbc` 的 `dist/acceptance/codex-native-guidance-g76Ch3/` 保存 1,350 帧和三份成功模型执行。待审批时切会话、重载再回到原会话，引导恢复为一条，模型请求保持一次。批准读取后，引导和原工具结果一起进入原轮次的下一次模型请求，另一个队列输入在独立轮次收到。真实结果报告两种 SKU 分别少到 1 箱和 5 箱。冷重开后展开原执行过程可见一条引导，保留草稿，模型请求仍为三次。`window.json` 保存过程和双命令持久记录，`guidance-model-verification.json` 保存准确配置和首次接收来源。
 
@@ -758,19 +758,19 @@ KITE_RUN_LIVE_TASK_QUALITY=1 bun tests/e2e/live/model/agent-task-quality-present
 
 ## 普通桌面会话异常
 
-[整窗口 runner](session-anomalies-native-window.live.ts)在 macOS 从当前源码构建普通 Native Main／preload／renderer 和配套 Service，固定 `testDiagnostics:false`。隔离 HOME／Profile／Workspace。冻结一条有界真实模型通道，每轮最多 20 次实际 HTTP 和 600 秒，单请求 60 秒。默认配置读取当前模型与协议，输出上限为 4096 token。显式 Codex 模式复用现有本机登录，严格核对每次正式请求的模型和推理设置，沿该通道不配置输出 token 上限。隔离制品的回环故障门接收请求正文，账户和令牌头由真正的 Codex 绑定向官方端发送。转发窗口内的编码响应不被替换。
+[整窗口 runner](session-anomalies-native-window.live.ts)在 macOS 从当前源码构建普通 Native Main／preload／renderer 和配套 Service，固定 `testDiagnostics:false`。隔离 HOME／Profile／Workspace。冻结一条有界真实模型通道，每轮最多 20 次实际 HTTP 和 600 秒，单请求 60 秒。默认配置读取当前模型与协议，输出上限为 4096 token。显式本机登录通道模式复用现有本机登录，严格核对每次正式请求的模型和推理设置，沿该通道不配置输出 token 上限。隔离制品的回环故障门接收请求正文，账户和令牌头由真正的本机登录通道绑定向官方端发送。转发窗口内的编码响应不被替换。
 
 ```bash
 bun tests/e2e/live/model/session-anomalies-native-window.live.ts --provider=codex --model=gpt-6-luna --reasoning-effort=medium --output=/absolute/owned-directory/report.json
 ```
 
-窗口验证包含实际 socket 断开并恢复、原 POST 收到 202 后丢失回执、以及真实模型输送时强杀所属进程。Codex 模式实际落盘一段正文后扣住后续字节，强杀 Main／Service，证明已完成的文件操作保留、原 Run 自动完成与回复片段分开展示。Shell 中断场景先在同一会话保存一轮成功的文件工具结果。看到中断提示后正常退出再重开，先核旧卡片消失、原回复和工具结果可读，再在原会话新发一条消息并等回复。后续启动再核原 Shell 的「结果未知」回执。另核只强杀 Main 的 Service 清理与续跑，以及普通关闭保持取消。每次运行保留模型请求身份、原 Run 与效果次数，核对 Message 因果位置和原进程出生身份。故障控制证明本地响应交付边界。
+窗口验证包含实际 socket 断开并恢复、原 POST 收到 202 后丢失回执、以及真实模型输送时强杀所属进程。本机登录通道模式实际落盘一段正文后扣住后续字节，强杀 Main／Service，证明已完成的文件操作保留、原 Run 自动完成与回复片段分开展示。Shell 中断场景先在同一会话保存一轮成功的文件工具结果。看到中断提示后正常退出再重开，先核旧卡片消失、原回复和工具结果可读，再在原会话新发一条消息并等回复。后续启动再核原 Shell 的「结果未知」回执。另核只强杀 Main 的 Service 清理与续跑，以及普通关闭保持取消。每次运行保留模型请求身份、原 Run 与效果次数，核对 Message 因果位置和原进程出生身份。故障控制证明本地响应交付边界。
 
-在上述 Codex 命令中加 `--reopen-only` 可单独复验 Shell 中断提示、正常退出后重开、原会话历史和工具结果，以及新消息是否收到回复。
+在上述本机登录通道命令中加 `--reopen-only` 可单独复验 Shell 中断提示、正常退出后重开、原会话历史和工具结果，以及新消息是否收到回复。
 
 `--checkpoint` 为可选人工暂停。证据目录的 `checkpoint.json`、对应 PNG、DOM 顺序及阶段事实保持可读，在指定目录创建 `<name>.continue` 后继续。持有真实 HTTP 响应的阶段仍受原单请求时限约束。输出或 workspace 已存在时使用新的证据路径；失败证据保留。适用范围为当前 macOS 隔离 Native 制品和所选模型。
 
-2026-11-30，macOS 实窗以 Codex `gpt-6-luna`／`medium` 完整通过六项，实际 20 次请求均 HTTP 200，五次启动、15 个观察阶段与 541 帧。已落盘的回复片段保持在原轮次，续跑复用旧文件回执；Shell 文件只追加一次，旧 Tool／Job 保结果待核实，新消息在同一会话完成。初跑以 19 次实际请求完成核心恢复场景，冷读时探针误把加载遮罩内未显示的 DOM 行计为可见；截图确认该帧只显示加载指示。复跑逐帧按可见状态取样，零因果顺序或额外异常提示命中，原测试进程已清理。证据为本机 `dist/acceptance/codex-luna-medium-session-recovery-TIxhHV/`。
+2026-11-30，macOS 实窗以本机登录的 `gpt-6-luna`／`medium` 完整通过六项，实际 20 次请求均 HTTP 200，五次启动、15 个观察阶段与 541 帧。已落盘的回复片段保持在原轮次，续跑复用旧文件回执；Shell 文件只追加一次，旧 Tool／Job 保结果待核实，新消息在同一会话完成。初跑以 19 次实际请求完成核心恢复场景，冷读时探针误把加载遮罩内未显示的 DOM 行计为可见；截图确认该帧只显示加载指示。复跑逐帧按可见状态取样，零因果顺序或额外异常提示命中，原测试进程已清理。证据为本机 `dist/acceptance/codex-luna-medium-session-recovery-TIxhHV/`。
 
 2026-11-30，使用相同提供商、模型与思考程度定向复验临时中断提示，四次启动、6 个检查点和 188 帧，5 次实际请求均为 HTTP 200。Shell 中断首次启动时显示提醒，正常退出再重开后旧卡片消失，旧回复与文件差异可读。新消息在原会话收到完整回复，继续冷读仍可展开原 Shell 的「结果未知」回执，文件效果只追加一次。未捕获重复消息、旧提示重现或因果顺序异常，八个登记进程均已退出。证据为本机 `dist/acceptance/codex-luna-medium-cold-reopen-focused-xw947bl_/report.json`。
 

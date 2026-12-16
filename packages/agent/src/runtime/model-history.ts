@@ -77,6 +77,7 @@ export async function modelMessages(
     }
   }
   const result = new Map<string, HistoryPosition & { message: ModelMessage }>();
+  const skillResults = new Map<string, string>();
   const historicalSkillReads: {
     execution: ExecutionRecord;
     sourceId: string;
@@ -687,6 +688,16 @@ export async function modelMessages(
               execution.callId === message.toolCallId &&
               resultMatches;
             if (linkedResult && execution.originStoreId === storeId) {
+              if (
+                historySnapshot &&
+                execution.runId === resultWork?.id &&
+                (execution.definitionId === 'skills.load' ||
+                  execution.definitionId === 'skills.resource') &&
+                value.outcome === 'succeeded' &&
+                value.content === message.content &&
+                !value.modelContent
+              )
+                skillResults.set(execution.id, message.content);
               if (sealed) {
                 content = sealed.content;
               } else
@@ -976,7 +987,11 @@ export async function modelMessages(
             });
         }
         if (historySnapshot) {
-          historySnapshot.skillReads = receipts;
+          // Join against Store-verified builtin receipts only. Never mutate the shared cursor.
+          historySnapshot.skillReads = receipts.map((receipt) => {
+            const retainedContent = !receipt.alreadyLoaded && skillResults.get(receipt.executionId);
+            return typeof retainedContent === 'string' ? { ...receipt, retainedContent } : receipt;
+          });
           const selected = new Map(
             latestSkillReceipts(receipts).map((receipt) => [
               receipt.sourceId,

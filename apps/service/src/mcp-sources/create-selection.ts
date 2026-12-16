@@ -277,32 +277,9 @@ export function createSelection(sourceContext: ReturnType<typeof createSourceCon
       readSet: servers.length ? capture.readSet : null,
     });
     const sources: ContextSources = {
-      async capture(request) {
-        if (
-          !servers.length ||
-          request.sessionId !== capture.scope.sessionId ||
-          request.workspaceId !== capture.scope.workspaceId
-        )
-          return [];
-        const payload = {
-          source: 'local_mcp_metadata',
-          scopeDigest: capture.scopeDigest,
-          items: servers.slice(0, 20),
-          total: servers.length,
-          nextAfterId: servers.length > 20 ? servers[19]!.id : null,
-          directoryTool: mcpSourcesDirectoryToolId,
-          authority: 'Metadata does not grant connection, Tool or credential permission.',
-        };
-        return [
-          {
-            id: `${mcpSourcesExtensionId}:selected`,
-            kind: 'mcp_metadata',
-            scope: String(capture.scope.workspaceId),
-            digest: hash(payload),
-            content: JSON.stringify(payload),
-            role: 'user',
-          },
-        ];
+      async capture() {
+        // Ordinary conversation never preloads a directory. Child capture still validates scope.
+        return [];
       },
     };
     return {
@@ -586,10 +563,7 @@ export function createSelection(sourceContext: ReturnType<typeof createSourceCon
           const state = await validate(request.sessionId);
           if (!state || request.workspaceId !== state.capture.scope.workspaceId)
             throw new McpAdapterError('mcp_source_scope_invalid');
-          return select(
-            { ...state.capture, servers: snapshot.servers },
-            { present: true, configurations: snapshot.servers.map(({ id }) => ({ id })) },
-          ).sources.capture(request);
+          return [];
         },
       },
     };

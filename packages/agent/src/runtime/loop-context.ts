@@ -76,6 +76,7 @@ export function createLoopContext(
     capturedInputVersion: number;
     toolBatchActive: boolean;
     scope: {
+      sessionPrefix?: ExecutionScope['sessionPrefix'];
       run: RunRecord;
       owner: OwnerRef;
       workspaceId: string;
@@ -671,7 +672,13 @@ export function createLoopContext(
               command.subjectId,
               signal,
             );
-            if (refreshed !== actual.messages) actual = { ...actual, messages: refreshed };
+            if (refreshed !== actual.messages)
+              actual = {
+                ...actual,
+                messages:
+                  scope.sessionPrefix?.appendInterruptUpdates(actual.messages, refreshed) ??
+                  refreshed,
+              };
             if (liveRun.childNaming && this.options.readMaxConcurrentSubagents) {
               actual = {
                 ...actual,
@@ -688,7 +695,10 @@ export function createLoopContext(
           }
           const usableInput = wireWindow ? undefined : liveRun.windowBudget?.usableInputTokens;
           if (overflowRecovery || usableInput !== undefined) {
-            const sizedRequest = createModelToolSurface(actual, scope.bindings.tools).request;
+            const surface = createModelToolSurface(actual, scope.bindings.tools);
+            const sizedRequest = surface.request;
+            if (scope.sessionPrefix)
+              sizedRequest.tools = [...scope.sessionPrefix.budgetTools(surface, scope.bindings)];
             if (
               overflowRecovery &&
               estimateModelContext(sizedRequest).estimate.totalInputTokens >=
@@ -733,6 +743,7 @@ export function createLoopContext(
               ? resumed.plannedModel
               : undefined,
           );
+          scope.sessionPrefix?.remember(actual.messages);
           rememberGuidanceDelivery();
           liveRun.recoveredContextRefreshOf = undefined;
           return response;
@@ -756,9 +767,10 @@ export function createLoopContext(
               throw new AgentError('model_context_overflow');
             overflowRecovery = {
               executionId: actual.requestId,
-              inputTokens: estimateModelContext(
-                createModelToolSurface(actual, scope.bindings.tools).request,
-              ).estimate.totalInputTokens,
+              inputTokens: estimateModelContext({
+                ...createModelToolSurface(actual, scope.bindings.tools).request,
+                ...(scope.sessionPrefix?.tools ? { tools: scope.sessionPrefix.tools } : {}),
+              }).estimate.totalInputTokens,
             };
             current = {
               ...current,

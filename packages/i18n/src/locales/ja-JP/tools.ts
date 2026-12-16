@@ -1,4 +1,7 @@
 export default {
+  'searchedSkillsTitle': 'スキルを検索しました',
+  'skillSearchTitle': 'スキルを検索',
+  'skillSearchFailure': 'スキルの検索に失敗しました',
   'subagent': 'サブエージェント',
   'stopping': '停止中',
   'completed': '完了',

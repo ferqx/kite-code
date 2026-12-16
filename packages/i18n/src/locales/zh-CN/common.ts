@@ -1,4 +1,7 @@
 export default {
+  'computerControl': '电脑操控',
+  'browserControl': '浏览器',
+  'controlIntegrations': '集成',
   'removeNamed': '移除 {name}',
   'actions': '{name} 更多操作',
   'newIn': '在 {name} 中新建对话',

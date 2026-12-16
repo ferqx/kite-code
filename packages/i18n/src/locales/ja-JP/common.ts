@@ -1,4 +1,7 @@
 export default {
+  'computerControl': 'コンピュータ操作',
+  'browserControl': 'ブラウザ',
+  'controlIntegrations': '連携',
   'removeNamed': '{name} を削除',
   'actions': '{name} のその他の操作',
   'newIn': '{name} でチャットを開始',

@@ -46,7 +46,7 @@ test('automatic inherited skills intersect the actual child capabilities without
   const base = {
     workspaceRoot: f.workspace,
     profile: f.profile,
-    toolIds: ['skills.load', 'skills.resource'],
+    toolIds: ['skills.load', 'skills.search'],
     knownToolIds: ['browser.execute'],
     allowedCapabilities: [],
   };
@@ -79,7 +79,7 @@ test('explicit inherited requirements and unknown inherited IDs still fail befor
   const base = {
     workspaceRoot: f.workspace,
     profile: f.profile,
-    toolIds: ['skills.load', 'skills.resource'],
+    toolIds: ['skills.load', 'skills.search'],
     inheritedSkillIds: ['browser-use'],
   };
   try {

@@ -30,8 +30,6 @@ export interface SkillDocument extends SkillSummary {
 }
 export interface SkillBody extends SkillDocument {
   resources: { id: string; path: string }[];
-  sharedResourcePaths?: string[];
-  fileReadBody?: string;
 }
 export interface SkillSourceOptions {
   knowledgeScope?: KnowledgeReadScope;
@@ -275,17 +273,14 @@ export function createSkillSource(options: SkillSourceOptions) {
           throw error;
       }
     }
-    const sharedResourcePaths: string[] = [];
     for (const [path, reference] of sharedReferences) {
       if (!reference || !manifest?.has(reference.key)) continue;
       add(path);
-      sharedResourcePaths.push(path);
     }
     const skill: SkillBody = {
       ...current,
       body: value.body,
       resources,
-      ...(sharedResourcePaths.length ? { sharedResourcePaths } : {}),
     };
     return { skill, sharedReferences, manifest };
   }

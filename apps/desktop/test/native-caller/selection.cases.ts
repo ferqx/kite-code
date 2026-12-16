@@ -84,6 +84,13 @@ export function registerSelectionTests() {
         ...entries,
         {
           ...entries[0]!,
+          id: 'disabled-skill',
+          name: 'disabled-skill',
+          enabled: false,
+          state: 'disabled',
+        },
+        {
+          ...entries[0]!,
           id: 'unavailable-skill',
           state: 'unavailable',
           reason: 'skill_capability_missing',
