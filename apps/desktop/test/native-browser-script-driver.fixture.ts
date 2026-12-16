@@ -214,6 +214,7 @@ try {
       .screenshot({ path: join(root, 'codex-result.png'), scale: 'css' });
     phase('codex_verified');
   } else {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
     await send('SCRIPT_FORM 在内置浏览器核对杭州路线');
     phase('sent_a');
     await until(facts, (v) => v.effects.length === 1, 'no_query');
@@ -226,6 +227,25 @@ try {
       'false',
     );
     await cards.screenshot({ path: join(root, 'during.png') });
+    const shrink = await cards.evaluateHandle((card) => {
+      const screen = card.querySelector('.browser-task-screen')!;
+      const samples: number[][] = [];
+      const sample = () => {
+        const box = card.getBoundingClientRect();
+        const image = screen.getBoundingClientRect();
+        samples.push([
+          box.height,
+          image.width,
+          box.bottom - image.bottom,
+          performance.now(),
+          card.getAnimations().length,
+        ]);
+        frame = requestAnimationFrame(sample);
+      };
+      let frame = 0;
+      sample();
+      return { samples, stop: () => cancelAnimationFrame(frame) };
+    });
     await fetch(`${origin}/show-route`, { method: 'POST' });
     const pending = await until(
       facts,
@@ -242,6 +262,27 @@ try {
     assert.equal(pending.tools[0]?.state, 'succeeded');
     assert.equal(await page.getByText('杭州路线已核实。').count(), 0);
     await cards.getByText('已完成', { exact: true }).waitFor();
+    await cards.evaluate(async (node) => {
+      await Promise.allSettled(
+        node.getAnimations({ subtree: true }).map((animation) => animation.finished),
+      );
+      await new Promise(requestAnimationFrame);
+    });
+    const sizes = await shrink.evaluate(({ samples, stop }) => {
+      stop();
+      return samples;
+    });
+    const start = sizes[0]!,
+      end = sizes.at(-1)!;
+    assert.ok(
+      sizes.some(
+        ([height, width]) =>
+          height! < start[0]! && height! > end[0]! && width! < start[1]! && width! > end[1]!,
+      ),
+      JSON.stringify(sizes),
+    );
+    assert.ok(sizes.every(([height, width, gap]) => height! > 0 && width! > 0 && gap! >= 0));
+    console.error('browser_result_motion', JSON.stringify(sizes.slice(-24)));
     const original = await originalPage();
     assert.ok(original && !original.visible);
     assert.equal(original.document.result, '查询成功 · 杭州 · 西湖环线');
@@ -290,7 +331,7 @@ try {
     // Observe the real user control after this task has reached its live
     // preview. The persisted child can precede the renderer's switch to this Run.
     const active = cards.nth(3);
-    await active.getByText('Agent 正在操作', { exact: true }).waitFor();
+    await active.getByText('进行中', { exact: true }).waitFor();
     const stopButton = page.getByRole('button', { name: '停止任务', exact: true });
     const clickAudit = await page.evaluateHandle(() => {
       const events: string[] = [];
@@ -322,7 +363,7 @@ try {
       stopped.children.filter((c) => c.id === 'browser.control').at(-1)?.state,
       'cancelled',
     );
-    await active.getByText('已停止', { exact: true }).waitFor();
+    await active.getByText('已停止', { exact: true }).waitFor({ state: 'attached' });
     assert.deepEqual(
       stopped.effects.map((e) => e.receipt),
       ['杭州'],

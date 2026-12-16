@@ -1,6 +1,7 @@
 import * as electron from 'electron';
 import {
   browserAddress,
+  isNativeBrowserRestoreScope,
   isNativeBrowserTaskFrameRequest,
   type NativeBrowserMenuAction,
   type NativeBrowserReply,
@@ -12,6 +13,7 @@ import {
   nativeBrowserMenuCancelChannel,
   nativeBrowserMenuChannel,
   nativeBrowserPresentationChannel,
+  nativeBrowserResultChannel,
   nativeBrowserSuggestionsChannel,
   nativeBrowserTaskFrameChannel,
   parseNativeBrowserMenuRequest,
@@ -685,6 +687,59 @@ export function registerPages(
     assertNativeSender(event, pageContext.disposed ? undefined : window, rendererUrl);
     return options.addressHistory?.read() ?? [];
   });
+  ipcMain.handle(nativeBrowserResultChannel, async (event, key: unknown, source: unknown) => {
+    assertNativeSender(event, pageContext.disposed ? undefined : window, rendererUrl);
+    if (typeof key !== 'string' || key.length > 2048) return null;
+    const scope = (options.grantScope ?? options.selectedScope)?.();
+    const results = options.browserResults?.();
+    if (!isNativeBrowserRestoreScope(scope) || !results) return null;
+    try {
+      const parts: unknown = JSON.parse(key);
+      if (
+        !Array.isArray(parts) ||
+        JSON.stringify(parts) !== key ||
+        parts.length !== 5 ||
+        parts[0] !== 'native-tool' ||
+        parts[1] !== scope.storeId ||
+        parts[2] !== scope.sessionId ||
+        !parts.every((v) => typeof v === 'string' && v.length > 0)
+      )
+        return null;
+      const storage = results.session(scope.storeId, scope.sessionId);
+      if (source === undefined) return storage.read(key);
+      if (
+        !source ||
+        typeof source !== 'object' ||
+        !('pageToken' in source) ||
+        !('sequence' in source)
+      )
+        return null;
+      const tab = [...tabs.values()].find((t) => pageToken(t) === source.pageToken);
+      if (!tab?.readTaskFrame) return null;
+      // Only Main can supply the pixels, after the exact document was released.
+      const current = () => {
+        const control = tab.state.control;
+        return (
+          !pageContext.disposed &&
+          event.senderFrame === owner.mainFrame &&
+          tabs.get(tab.state.id) === tab &&
+          scopeCurrent(tab, scope) &&
+          pageToken(tab) === source.pageToken &&
+          !!control?.task &&
+          control.task.runId === parts[3] &&
+          control.task.sequence === source.sequence &&
+          (control.phase === 'armed' || (control.phase === 'human' && !control.browserId))
+        );
+      };
+      if (!current()) return null;
+      const frame = await tab.readTaskFrame();
+      if (frame && current())
+        storage.remember(key, { title: tab.state.title.slice(0, 1024), jpeg: frame.jpeg });
+    } catch {
+      // A missing or damaged local preview must not block the conversation.
+    }
+    return null;
+  });
   ipcMain.handle(nativeBrowserTaskFrameChannel, async (event, input: unknown) => {
     assertNativeSender(event, pageContext.disposed ? undefined : window, rendererUrl);
     if (!isNativeBrowserTaskFrameRequest(input)) throw Error('invalid_browser_request');
@@ -1021,6 +1076,7 @@ export function registerPages(
     inputShield.dispose();
     paneFrame.dispose();
     ipcMain.removeHandler(nativeBrowserChannel);
+    ipcMain.removeHandler(nativeBrowserResultChannel);
     ipcMain.removeHandler(nativeBrowserTaskFrameChannel);
     addressPopup?.dismiss();
     ipcMain.removeHandler(nativeBrowserSuggestionsChannel);

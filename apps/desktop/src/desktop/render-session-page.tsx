@@ -1711,6 +1711,7 @@ export function renderSessionPage(
           ? displayText('activity', 'readOnlyChildChat')
           : undefined
       }
+      browserResult={window.kiteNative?.browserResult}
       browserTabRequest={
         webLinkRequest &&
         state &&

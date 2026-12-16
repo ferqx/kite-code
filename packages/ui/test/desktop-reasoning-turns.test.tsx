@@ -309,7 +309,7 @@ test('archived browser cards need a matching tool row and keep the real outcome 
     expect(viewport?.getAttribute('aria-hidden')).toBe('true');
     expect(viewport.children).toHaveLength(1);
     expect(viewport.querySelector('svg')?.innerHTML).toBe(
-      host.querySelector('.browser-task-heading svg')!.innerHTML,
+      host.querySelector('.browser-task-icon')!.innerHTML,
     );
     expect(card.textContent).not.toContain('未保留网页预览');
     expect(card.querySelector('.browser-task-caption')?.textContent).toBe('');
@@ -334,7 +334,12 @@ test('archived browser cards need a matching tool row and keep the real outcome 
     expect(host.textContent).toContain('检查路线');
     await draw([{ ...browser, status: 'unknown' }, observed], 'closed');
     expect(card.querySelector('.browser-task-status')?.textContent).toBe('待确认');
+    const heading = host.querySelector<HTMLButtonElement>('.browser-task-heading')!;
+    expect(host.querySelector('.browser-task-outcome')).toBeNull();
+    await act(async () => heading.click());
+    expect(host.querySelector('.browser-task-outcome')?.textContent).toBe('待确认');
     await draw([{ ...browser, status: 'completed' }, observed], 'closed');
+    expect(host.querySelector('.browser-task-outcome')).toBeNull();
     expect(card.querySelector('.browser-task-status')?.textContent).toBe('已完成');
   });
 });

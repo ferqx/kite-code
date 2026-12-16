@@ -33,7 +33,12 @@ const readTabIcon = `(async () => {
 })()`;
 
 /** Local display only. Never send these pixels to a model or the visited-source cache. */
-export function createPageMedia(tab: BrowserTab, alive: () => boolean, publish: () => void) {
+export function createPageMedia(
+  tab: BrowserTab,
+  alive: () => boolean,
+  publish: () => void,
+  displayReady: () => boolean,
+) {
   const contents = tab.view.webContents;
   let iconRevision = 0;
   let iconDocument: number | undefined;
@@ -76,5 +81,5 @@ export function createPageMedia(tab: BrowserTab, alive: () => boolean, publish: 
   contents.on('did-finish-load', () => {
     if (iconDocument !== tab.documentGeneration) readIcon();
   });
-  return createTaskPreview(tab, alive);
+  return createTaskPreview(tab, alive, displayReady);
 }

@@ -1468,7 +1468,10 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--conversation-block-gap) 6px;
+  column-gap: 6px;
+}
+.kite-client .browser-task:not([data-compact]) > .browser-task-heading {
+  margin-top: var(--conversation-block-gap);
 }
 .kite-client .browser-task-heading {
   padding: 0;
@@ -1491,28 +1494,26 @@
 .kite-client .browser-task-heading svg {
   flex-shrink: 0;
 }
-.kite-client .browser-task-heading[aria-expanded="false"] svg:last-child {
-  transform: rotate(-90deg);
-}
 .kite-client .browser-task[data-compact] .browser-task-card {
   width: auto;
   padding: 0;
   border: none;
   background: none;
   container-type: normal;
+  color: var(--muted-foreground);
   font: inherit;
 }
 .kite-client .browser-task[data-compact] .browser-task-heading {
   flex: 1;
 }
-.kite-client
-  .browser-task[data-compact]
-  :is(.browser-task-screen, .browser-task-bar, .browser-task-caption),
+.kite-client .browser-task[data-compact] :is(.browser-task-screen, .browser-task-details),
 .kite-client .browser-task-screen:has(.browser-panel-notice) .browser-task-viewport {
   display: none;
 }
-.kite-client .browser-task[data-compact] .browser-task-details {
-  display: block;
+.kite-client .browser-task-outcome {
+  margin-top: var(--conversation-block-gap);
+  color: var(--muted-foreground);
+  font-size: var(--conversation-text-size);
 }
 .kite-client .browser-panel-notice {
   position: absolute;
@@ -1528,9 +1529,11 @@
   background: var(--background);
   font-size: 12px;
 }
-.kite-client .browser-task-steps {
+.kite-client .browser-task-panel {
   flex-basis: 100%;
-  margin: 0 0 0 7px;
+}
+.kite-client .browser-task-steps {
+  margin: var(--conversation-block-gap) 0 0 7px;
   padding: 0 0 0 14px;
   border-left: 1px solid var(--border);
   color: var(--muted-foreground);
@@ -1548,20 +1551,27 @@
 }
 
 .kite-client .browser-task[data-result] .browser-task-card {
-  width: 100%;
+  max-width: 100%;
+  width: 300px;
   flex-direction: row-reverse;
   align-items: center;
-  padding: 12px;
+  gap: 10px;
+  padding: 8px;
   border-radius: 10px;
 }
 .kite-client .browser-task[data-result] .browser-task-screen {
-  width: min(58px, 28%);
+  transform-origin: left center;
+  width: min(78px, 30%);
   flex-shrink: 0;
   border-radius: 6px;
 }
 .kite-client .browser-task[data-result] .browser-task-details {
   flex: 1;
   grid-template-columns: 19px auto minmax(0, 1fr);
+  row-gap: 6px;
+}
+.kite-client .browser-task[data-result] .browser-task-status {
+  margin-inline-start: 8px;
 }
 .kite-client .browser-task[data-result] .browser-task-caption {
   grid-column: 1 / -1;

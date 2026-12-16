@@ -394,6 +394,10 @@ export interface SessionPageProps {
     render: (visible: boolean) => ReactNode;
     onClose: () => void;
   };
+  browserResult?: (
+    key: string,
+    source?: { pageToken: string; sequence: number },
+  ) => Promise<{ title: string; jpeg: string } | null>;
   /** Reveal a retained browser page, or open the conversation's message tab for navigation. */
   browserTabRequest?: {
     requestId: number;

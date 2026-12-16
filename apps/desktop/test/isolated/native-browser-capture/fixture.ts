@@ -12,6 +12,7 @@ import {
   nativeBrowserLayoutChannel,
   nativeBrowserMenuCancelChannel,
   nativeBrowserMenuChannel,
+  nativeBrowserResultChannel,
   nativeBrowserSuggestionsChannel,
   nativeBrowserTaskFrameChannel,
 } from '../../../src/native-browser-bridge';
@@ -374,6 +375,7 @@ export function fixture(
     automation?: boolean;
     draft?: string;
     visitedSiteIcons?: () => VisitedSiteIcons;
+    browserResults?: Parameters<typeof registerNativeBrowserIpc>[0]['browserResults'];
     addressHistory?: Parameters<typeof registerNativeBrowserIpc>[0]['addressHistory'];
     addressSuggestions?: Parameters<typeof registerNativeBrowserIpc>[0]['addressSuggestions'];
   } = {},
@@ -440,7 +442,10 @@ export function fixture(
   // Page/shield inventory remains independent of the actual application Root.
   views.splice(views.indexOf(root), 1);
   const events = new Map<string, (event: Electron.IpcMainEvent, input: unknown) => void>();
-  const handlers = new Map<string, (event: IpcMainInvokeEvent, input: unknown) => unknown>();
+  const handlers = new Map<
+    string,
+    (event: IpcMainInvokeEvent, input: unknown, source?: unknown) => unknown
+  >();
   const close = registerNativeBrowserIpc({
     window,
     ipcMain: {
@@ -454,6 +459,7 @@ export function fixture(
     ...(config.automation === false ? {} : { automation }),
     selectedScope: () => (selected ? scope : undefined),
     visitedSiteIcons: config.visitedSiteIcons,
+    browserResults: config.browserResults,
     addressHistory: config.addressHistory,
     addressSuggestions: config.addressSuggestions,
     rendererUrl: 'http://localhost/',
@@ -547,6 +553,12 @@ export function fixture(
         input,
       ),
     asyncLayoutRegistered: () => handlers.has(nativeBrowserLayoutChannel),
+    result: (key: string, source?: unknown) =>
+      handlers.get(nativeBrowserResultChannel)!(
+        { sender: owner, senderFrame: owner.mainFrame } as unknown as IpcMainInvokeEvent,
+        key,
+        source,
+      ),
     preview: (input: unknown, frame = owner.mainFrame, sender = owner) =>
       handlers.get(nativeBrowserTaskFrameChannel)!(
         { sender, senderFrame: frame } as unknown as IpcMainInvokeEvent,

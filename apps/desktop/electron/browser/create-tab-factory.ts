@@ -95,10 +95,13 @@ export function createTabFactory(
     };
     tabs.set(id, tab);
     const contents = view.webContents;
+    const displayReady = () =>
+      readyEpoch === documentEpoch && committedFrame === contents.mainFrame;
     const preview = createPageMedia(
       tab,
       () => !pageContext.disposed && tabs.get(id) === tab && !contents.isDestroyed(),
       () => publish(tab),
+      displayReady,
     );
     tab.readTaskFrame = preview.read;
     contents.on('did-start-navigation', (_event, url, inPlace, mainFrame) => {
@@ -156,8 +159,7 @@ export function createTabFactory(
       return (
         (await documentReady.wait(signal, current)) &&
         current() &&
-        readyEpoch === documentEpoch &&
-        committedFrame === contents.mainFrame &&
+        displayReady() &&
         /^https?:/.test(contents.getURL())
       );
     };
@@ -188,6 +190,7 @@ export function createTabFactory(
       if (committedFrame === contents.mainFrame) {
         readyEpoch = documentEpoch;
         documentReady.ready(documentEpoch);
+        preview.changed();
         if (tab.state.display === 'stopped') tab.state = { ...tab.state, display: 'loading' };
         if (pageContext.active === id && tab.presentation)
           getPageRegistration().applyCurrentLayout(tab);

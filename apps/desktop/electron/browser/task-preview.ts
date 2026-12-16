@@ -32,7 +32,11 @@ function encodePreview(
 }
 
 /** Local display only. Never attach a debugger, mint a screenshot proof or reveal a view. */
-export function createTaskPreview(tab: BrowserTab, alive: () => boolean) {
+export function createTaskPreview(
+  tab: BrowserTab,
+  alive: () => boolean,
+  displayReady: () => boolean,
+) {
   const contents = tab.view.webContents;
   let last: NativeBrowserTaskFrame | null = null;
   let key: string | undefined;
@@ -117,7 +121,11 @@ export function createTaskPreview(tab: BrowserTab, alive: () => boolean) {
     }
     if (tab.state.control?.phase !== 'agent') return last ? { jpeg: last.jpeg } : null;
     if (pending) return pending;
-    if (paintedPointer || contents.isLoadingMainFrame() || performance.now() < nextFrameAt)
+    if (
+      paintedPointer ||
+      (contents.isLoadingMainFrame() && !displayReady()) ||
+      performance.now() < nextFrameAt
+    )
       return last;
     nextFrameAt = performance.now() + frameInterval;
     pending = capture(target)

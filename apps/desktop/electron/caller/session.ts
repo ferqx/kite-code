@@ -889,7 +889,11 @@ export function acceptSessionDeletion(
     this.selection++;
   }
   try {
-    this.privateData?.attachments?.deleteSession(storeId, sessionId);
+    try {
+      this.privateData?.browserResults?.deleteSession(storeId, sessionId);
+    } finally {
+      this.privateData?.attachments?.deleteSession(storeId, sessionId);
+    }
   } finally {
     this.scheduleDirectoryRefresh();
     this.changed();

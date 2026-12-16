@@ -11,6 +11,17 @@ export type {
 export { projectNativeBrowserBounds, projectNativeBrowserLayout } from './native-content-geometry';
 export const nativeBrowserChannel = 'kite:native:browser';
 export const nativeBrowserEventChannel = 'kite:native:browser-state';
+export const nativeBrowserResultChannel = 'kite:native:browser-result';
+export type BrowserResult = { title: string; jpeg: string };
+export function isBrowserResult(value: unknown): value is BrowserResult {
+  if (!value || typeof value !== 'object' || Object.keys(value).length !== 2) return false;
+  const result = value as BrowserResult;
+  return (
+    typeof result.title === 'string' &&
+    result.title.length <= 1024 &&
+    isNativeBrowserTaskFrame({ jpeg: result.jpeg })
+  );
+}
 export const nativeBrowserTaskFrameChannel = 'kite:native:browser-task-frame';
 export const nativeBrowserHistoryChannel = 'kite:native:browser-history';
 export const nativeBrowserHistoryLimit = 50;
@@ -231,6 +242,10 @@ export function parseNativeBrowserMenuRequest(value: unknown): NativeBrowserMenu
 
 export interface NativeBrowserBridge {
   browserRequest(request: NativeBrowserRequest): Promise<NativeBrowserState | null>;
+  browserResult?(
+    key: string,
+    source?: { pageToken: string; sequence: number },
+  ): Promise<BrowserResult | null>;
   browserTaskFrame?(request: NativeBrowserTaskFrameRequest): Promise<NativeBrowserTaskFrame | null>;
   browserHistory?(): Promise<readonly string[]>;
   browserSuggestions?(

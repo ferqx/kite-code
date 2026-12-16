@@ -301,7 +301,7 @@ try {
             await cards.getByText('等待用户操作', { exact: true }).waitFor();
             await cards.click({ scroll: 'none' });
             await page.getByRole('button', { name: /^关闭标签页：/ }).click();
-            await cards.getByText('已结束', { exact: true }).waitFor();
+            await cards.getByText('已结束', { exact: true }).waitFor({ state: 'attached' });
             assert.equal(await cards.getAttribute('data-archived'), 'closed');
             assert.equal(await cards.isDisabled(), true);
             const held = await read(name);
@@ -314,7 +314,7 @@ try {
               await select(page, next);
               await cards.waitFor({ state: 'hidden' });
               await select(page, name);
-              await cards.getByText('已结束', { exact: true }).waitFor();
+              await cards.getByText('已结束', { exact: true }).waitFor({ state: 'attached' });
               await audit.evaluate(({ navigation }) => {
                 navigation.visitingEmptySession = false;
               });
@@ -356,7 +356,10 @@ try {
         await waitFor(name, (f) => f.steer?.accepted === 1);
         if (name === 'steer-resume') {
           await cards.nth(1).waitFor({ timeout: 7000 });
-          await cards.first().getByText('已结束', { exact: true }).waitFor({ timeout: 4000 });
+          await cards
+            .first()
+            .getByText('已结束', { exact: true })
+            .waitFor({ state: 'attached', timeout: 4000 });
         } else if (name === 'steer') {
           await cards.nth(1).waitFor();
           await cards.first().getByText('已完成', { exact: true }).waitFor();
@@ -549,8 +552,15 @@ try {
                 ? '已结束'
                 : '已完成';
       if (firstCount)
-        await cards.last().getByText(state, { exact: true }).waitFor({ timeout: 5000 });
+        await cards
+          .last()
+          .getByText(state, { exact: true })
+          .waitFor({ state: 'attached', timeout: 5000 });
       assert.equal(await cards.count(), firstCount);
+      assert.equal(
+        await page.locator('.browser-task[data-compact] .browser-task-status:visible').count(),
+        0,
+      );
       if (name === 'steer-resume')
         assert.deepEqual(await cards.locator('.browser-task-status').allTextContents(), [
           '已结束',
@@ -810,7 +820,7 @@ try {
     await select(page, name);
     const states = frameLabels(record.frames.at(-1));
     for (const [index, label] of states.entries())
-      await cards.nth(index).getByText(label, { exact: true }).waitFor();
+      await cards.nth(index).getByText(label, { exact: true }).waitFor({ state: 'attached' });
     assert.equal(await cards.count(), states.length);
     if (name === 'steer') await verifySteerOrder(page, 'history');
     assert.deepEqual(await read(name), record.facts, `replayed_${name}`);
@@ -835,19 +845,26 @@ try {
     const card = cold.locator('.browser-task-card:visible');
     const states = frameLabels(record.frames.at(-1));
     for (const [index, label] of states.entries()) {
-      await card.nth(index).getByText(label, { exact: true }).waitFor();
+      await card.nth(index).getByText(label, { exact: true }).waitFor({ state: 'attached' });
       assert.equal(await card.nth(index).isDisabled(), true);
     }
     assert.equal(await card.count(), states.length);
     if (states.at(-1) === '已停止')
       assert.equal(await cold.getByText('你已停止', { exact: true }).isVisible(), false);
     if (name === 'steer') await verifySteerOrder(cold, 'cold');
-    assert.equal(await card.locator('.browser-task-screen img').count(), 0);
+    assert.equal(await card.locator('.browser-task-pointer').count(), 0);
     assert.equal(
       await cold.locator('.browser-task-heading[aria-expanded="false"]:visible').count(),
       states.length,
     );
-    assert.equal(await card.locator('.browser-task-screen:visible').count(), 0);
+    assert.equal(
+      await cold.locator('.browser-task[data-compact] .browser-task-screen:visible').count(),
+      0,
+    );
+    assert.equal(
+      await cold.locator('.browser-task[data-result] .browser-task-screen:visible').count(),
+      states.filter((label) => label === '已完成').length,
+    );
     assert.deepEqual(await read(name), record.facts, `cold_replayed_${name}`);
     record.cold = true;
     save();

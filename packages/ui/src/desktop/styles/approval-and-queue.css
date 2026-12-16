@@ -922,6 +922,9 @@
   opacity: 0;
 }
 .kite-client
+  .browser-task-heading:is(:hover, :focus-visible, [aria-expanded="true"])
+  > .conversation-trace-chevron,
+.kite-client
   .conversation-trace-trigger:is(:hover, :focus-visible, [aria-expanded="true"])
   > .conversation-trace-line
   > .conversation-trace-chevron,
@@ -940,6 +943,7 @@
   transform-origin: center;
   transition: transform 120ms ease;
 }
+.kite-client .browser-task-heading[aria-expanded="true"] > .conversation-trace-chevron > svg,
 .kite-client
   .conversation-trace-trigger[aria-expanded="true"]
   > .conversation-trace-line

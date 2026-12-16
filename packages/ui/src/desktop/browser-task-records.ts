@@ -1,6 +1,6 @@
 /**
  * Presence is a display fact. Retain only the IDs of turns that actually
- * showed a native page. No URL, preview, tab ID or access token goes to disk.
+ * showed a native page. The desktop host separately owns completed result thumbnails.
  */
 export function browserTaskRecords(scope: string | undefined) {
   const key = scope && `kite.browserCards:${scope}`;

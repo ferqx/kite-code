@@ -1,4 +1,7 @@
 import { expect, spyOn, test } from 'bun:test';
+import { rmdirSync } from 'node:fs';
+import { temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { browserResults } from '../../electron/browser-results';
 import { readVisitedIcon, VisitedSiteIcons } from '../../electron/visited-site-icons';
 import type {
   NativeBrowserLayout,
@@ -1132,8 +1135,69 @@ test('a large preview retries at lower resolution with the full viewport and no 
   }
 });
 
+test('only a released matching document can persist a read-only result for this session', async () => {
+  const root = temporaryDirectory('kite-browser-results-');
+  const storage = browserResults(root);
+  const f = fixture({ browserResults: () => storage });
+  const key = JSON.stringify(['native-tool', 'store', 'session', 'run', 'execution']);
+  try {
+    f.contents.nativeSurface = true;
+    f.contents.captureVisible = async () => previewImage();
+    Object.assign(f.state, { task: { runId: 'run', sequence: 1 } });
+    f.page.changed();
+    const source = { pageToken: f.pageState().pageToken, sequence: 1 };
+    await f.preview({ id: 'page', scope: f.scope, ...source });
+    await f.result(key, source);
+    expect(await f.result(key)).toBeNull();
+    Object.assign(f.state, { phase: 'human', browserId: undefined });
+    f.page.changed();
+    await f.result(key, { ...source, sequence: 2 });
+    await f.result(key, { ...source, pageToken: 'old' });
+    expect(await f.result(key)).toBeNull();
+    await f.result(key, source);
+    const result = { title: f.pageState().title, jpeg: '/9j/2Q==' };
+    expect(await f.result(key)).toEqual(result);
+    expect(browserResults(root).session('store', 'session').read(key)).toEqual(result);
+    expect(await f.result(key.replace('execution', 'other'))).toBeNull();
+    expect(browserResults(root).session('store', 'other').read(key)).toBeNull();
+    f.selectScope(false);
+    expect(await f.result(key)).toBeNull();
+    expect(f.contents.captureCalls).toBe(1);
+    storage.deleteSession('store', 'session');
+    expect(storage.session('store', 'session').read(key)).toBeNull();
+  } finally {
+    f.close();
+    storage.deleteSession('store', 'session');
+    rmdirSync(root);
+  }
+});
+
+test('a committed DOM supplies a preview before slow resources finish loading', async () => {
+  const f = fixture({ ready: false });
+  try {
+    f.contents.nativeSurface = true;
+    f.contents.loadingMain = true;
+    f.contents.captureVisible = async () => previewImage();
+    Object.assign(f.state, { task: { runId: 'run', sequence: 1 } });
+    f.page.changed();
+    f.contents.emit('did-navigate', {}, f.contents.actualUrl);
+    const request = { id: 'page', scope: f.scope, pageToken: f.pageState().pageToken, sequence: 1 };
+    expect(await f.preview(request)).toBeNull();
+    expect(f.contents.captureCalls).toBe(0);
+    f.contents.emit('dom-ready');
+    expect(f.contents.captureCalls).toBe(1);
+    expect(await f.preview(request)).toEqual({ jpeg: '/9j/2Q==' });
+    expect(f.contents.loadingMain).toBe(true);
+    f.contents.emit('did-start-navigation', {}, f.contents.actualUrl, false, true);
+    expect(await f.preview({ ...request, pageToken: f.pageState().pageToken })).toBeNull();
+    expect(f.contents.captureCalls).toBe(1);
+  } finally {
+    f.close();
+  }
+});
+
 test('actions keep the entire tall viewport and normalized cursor when no card is polling', async () => {
-  const f = fixture();
+  const f = fixture({ ready: false });
   try {
     f.contents.nativeSurface = true;
     f.contents.loadingMain = true;

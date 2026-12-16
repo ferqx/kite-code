@@ -1420,6 +1420,7 @@ function createDesktopRoot(
       // registration. Bind the existing Main owner rather than its future listener.
       automation: process.platform !== 'win32' ? browserPages : undefined,
       visitedSiteIcons: () => currentCaller()?.visitedSiteIcons,
+      browserResults: () => privateData?.browserResults,
       addressHistory: nativeBrowserHistory(join(app.getPath('userData'), 'browser-history')),
       addressSuggestions:
         windowsBackend?.addressSuggestions ??

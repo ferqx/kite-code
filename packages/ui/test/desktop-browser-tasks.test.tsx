@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { act } from 'react';
-import { BrowserTasksContext } from '../src/desktop/BrowserTaskCard';
+import { BrowserTaskCard, BrowserTasksContext } from '../src/desktop/BrowserTaskCard';
 import { browserTaskGroups } from '../src/desktop/browser-task-groups';
 import { Conversation } from '../src/desktop/Conversation';
 import type { Message } from '../src/desktop/types';
@@ -736,6 +736,60 @@ test('idle observations keep the task open until finish and history expands with
   });
 });
 
+test('closing the last page keeps the completed card and its expanded steps in place', async () => {
+  await withConversationRoot(async (host, root) => {
+    const { draw, cards } = drawTask(host, root);
+    const messages = [step('run', '查看景点', 'finish')];
+    const page = { ...live('a', 1, false), readFrame: async () => ({ jpeg: '/9j/2Q==' }) };
+    await draw(messages, 'run', [page]);
+    const card = cards()[0]!;
+    const image = card.querySelector('img');
+    expect(image).not.toBeNull();
+    const heading = host.querySelector<HTMLButtonElement>('.browser-task-heading')!;
+    await act(async () => heading.click());
+    for (const state of ['checking', 'closed'] as const) {
+      await draw(messages, 'run', [], 'run', state);
+      expect(cards()).toEqual([card]);
+      expect(card.parentElement?.dataset.result).toBe('true');
+      expect(card.disabled).toBe(true);
+      expect(card.querySelector('img')).toBe(image);
+      expect(card.querySelector('.browser-task-caption')?.textContent).toBe('查看景点');
+      expect(heading.getAttribute('aria-expanded')).toBe('true');
+    }
+  });
+});
+
+test('cold results stay read-only with the original title and never borrow another thumbnail', async () => {
+  await withConversationRoot(async (host, root) => {
+    const reads: string[] = [];
+    const browserResult = async (key: string) => {
+      reads.push(key);
+      return key === 'first' ? { title: '南京天气', jpeg: '/9j/2Q==' } : null;
+    };
+    const page = { ...missing(), browserResult };
+    const draw = (key: string) =>
+      act(async () => {
+        const message = { ...step('run', key, 'finish'), presentationKey: key, target: undefined };
+        root.render(
+          <BrowserTasksContext value={new Map([['run', page]])}>
+            <BrowserTaskCard turnId="run" messages={[message]} outcome="completed" />
+          </BrowserTasksContext>,
+        );
+      });
+    await draw('first');
+    const card = host.querySelector<HTMLButtonElement>('.browser-task-card')!;
+    expect(card.disabled).toBe(true);
+    expect(card.querySelector('.browser-task-caption')?.textContent).toBe('南京天气');
+    expect(card.querySelector('img')?.src).toBe('data:image/jpeg;base64,/9j/2Q==');
+    await draw('second');
+    expect(card.parentElement?.dataset.result).toBe('true');
+    expect(card.querySelector('img')).toBeNull();
+    expect(card.textContent).not.toContain('南京天气');
+    expect(card.querySelector('.browser-task-viewport svg')).not.toBeNull();
+    expect(reads).toEqual(['first', 'second']);
+  });
+});
+
 test('ordinary browser operations after a reply start a new activity with exclusive page access', async () => {
   await withConversationRoot(async (host, root) => {
     const { draw, cards } = drawTask(host, root);
@@ -817,5 +871,15 @@ test('nested script waits update in place and finish without a stale waiting tit
     expect(card.textContent).not.toContain('等待');
     await act(async () => host.querySelector<HTMLButtonElement>('.browser-task-heading')!.click());
     expect(host.querySelectorAll('.browser-task-steps li')).toHaveLength(2);
+    const heading = host.querySelector<HTMLButtonElement>('.browser-task-heading')!;
+    const panel = host.querySelector('[data-slot="trace-collapsible"] > .browser-task-panel')!;
+    expect(heading.getAttribute('aria-controls')).toBe(panel.id);
+    expect(heading.querySelector('.conversation-trace-chevron svg')).not.toBeNull();
+    expect(panel.getAttribute('data-state')).toBe('open');
+    await act(async () => heading.click());
+    expect(panel.getAttribute('data-state')).toBe('closed');
+    expect(heading.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => heading.click());
+    expect(panel.querySelectorAll('li')).toHaveLength(2);
   });
 });

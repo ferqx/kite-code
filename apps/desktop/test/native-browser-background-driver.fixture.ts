@@ -25,18 +25,27 @@ const phase = (name: string) => {
   console.error('browser_background_phase', name);
 };
 phase('launch');
-const app = await _electron.launch({
-  executablePath,
-  args: [outdir, `--user-data-dir=${join(root, 'electron-data')}`],
-  cwd: outdir,
-  env: {
-    HOME: root,
-    PATH: '/usr/bin:/bin',
-    LANG: 'C.UTF-8',
-    ...loopbackModelEnvironment(new URL(origin)),
-  },
-  timeout: 15000,
-});
+const launch = (profile: string) =>
+  _electron.launch({
+    executablePath,
+    args: [outdir, `--user-data-dir=${join(root, profile)}`],
+    cwd: outdir,
+    env: {
+      HOME: root,
+      PATH: '/usr/bin:/bin',
+      LANG: 'C.UTF-8',
+      ...loopbackModelEnvironment(new URL(origin)),
+    },
+    timeout: 15000,
+  });
+let app = await launch('electron-data');
+const quit = async () => {
+  const child = app.process();
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = new Promise((resolve) => child.once('exit', resolve));
+  await app.evaluate(({ app }) => app.quit()).catch(() => {});
+  await exited;
+};
 type Facts = {
   effects: { at: number; receipt: string }[];
   requests: string[];
@@ -686,6 +695,13 @@ try {
   assert.ok(completedPixels > 60, `missing_final_mark:${completedPixels}`);
   const finalLayout = await card.boundingBox();
   assert.ok(finalLayout && finalLayout.height < initialLayout.height);
+  assert.equal(finalLayout.width, 300);
+  const spacing = await card.evaluate((element) => {
+    const caption = element.querySelector('.browser-task-caption')!.getBoundingClientRect();
+    const status = element.querySelector('.browser-task-status')!.getBoundingClientRect();
+    return [getComputedStyle(element).padding, status.top - caption.bottom];
+  });
+  assert.deepEqual(spacing, ['8px', 6]);
   const completedReturn = await checkReturn('completed');
   await card.getByText('已完成', { exact: true }).waitFor();
   await decodePreview();
@@ -719,26 +735,36 @@ try {
   };
   await checkThoughts();
   phase('tool_order_verified');
+  const archivedCard = page.locator('.browser-task-card[data-archived="closed"]');
+  const thumbnail = await card.locator('img').getAttribute('src');
+  assert.ok(thumbnail);
   const checkArchived = async () => {
-    await page.locator('.browser-task-card[data-archived="closed"]').waitFor();
-    assert.equal(await card.locator('.browser-task-screen').isVisible(), false);
+    await archivedCard.locator('img').waitFor();
+    assert.equal(await archivedCard.locator('img').getAttribute('src'), thumbnail);
+    assert.equal(await archivedCard.locator('.browser-task-status').isVisible(), true);
+    assert.equal(await archivedCard.locator('.browser-task-icon').isVisible(), false);
+    assert.equal(await browserRow.isVisible(), true);
+    assert.equal(await archivedCard.locator('.browser-task-screen').isVisible(), true);
     assert.equal(await browserRow.getAttribute('aria-expanded'), 'false');
-    assert.equal(await card.locator('.browser-task-caption bdi').textContent(), '核对行程收藏状态');
-    assert.equal(await card.getAttribute('title'), '网页已关闭');
-    assert.equal(await card.getAttribute('aria-controls'), null);
-    assert.equal(await card.isDisabled(), true);
+    assert.equal(
+      await archivedCard.locator('.browser-task-caption bdi').textContent(),
+      '核对行程收藏状态',
+    );
+    assert.equal(await archivedCard.getAttribute('title'), '网页已关闭');
+    assert.equal(await archivedCard.getAttribute('aria-controls'), null);
+    assert.equal(await archivedCard.isDisabled(), true);
   };
   await card.click();
   await until(observePage, (value) => !!value?.visible, 'released_page_not_revealed');
   await page.getByRole('button', { name: /^关闭标签页：/ }).click();
   await until(observePage, (value) => value === null, 'released_page_not_closed');
   await checkArchived();
-  assert.equal(await card.getAttribute('data-state'), 'completed');
-  await card.screenshot({ path: join(root, 'archived.png') });
+  assert.equal(await archivedCard.getAttribute('data-state'), 'completed');
+  await browserRow.locator('..').screenshot({ path: join(root, 'archived.png') });
   await select('Browser B', 'browser-b');
   await select('Browser A', 'browser-a');
   await checkArchived();
-  assert.equal(await card.count(), 1);
+  assert.equal(await archivedCard.count(), 1);
   assert.equal(await observePage(), null);
   assert.equal((await facts()).effects.length, 1);
   phase('closed_page_record_retained');
@@ -755,8 +781,8 @@ try {
   await page.locator('.session-header').getByText('Browser A', { exact: true }).waitFor();
   await page.getByText('BACKGROUND MARKER COMPLETE', { exact: true }).waitFor();
   await checkArchived();
-  assert.equal(await card.count(), 1);
-  assert.equal(await card.getAttribute('data-state'), 'completed');
+  assert.equal(await archivedCard.count(), 1);
+  assert.equal(await archivedCard.getAttribute('data-state'), 'completed');
   if ((await summary.getAttribute('aria-expanded')) !== 'true') await summary.click();
   await rows.filter({ hasText: '行程备注.txt' }).waitFor();
   assert.equal(await rows.count(), 5);
@@ -766,8 +792,28 @@ try {
   assert.equal(await dock.getAttribute('aria-expanded'), 'false');
   assert.deepEqual((await facts()).requests, terminal.requests);
   assert.equal((await facts()).effects.length, 1);
-  await card.screenshot({ path: join(root, 'archived-reloaded.png') });
+  await browserRow.locator('..').screenshot({ path: join(root, 'archived-reloaded.png') });
   phase('closed_page_history_verified');
+  await quit();
+  app = await launch('cold-profile');
+  const cold = await nativeRootPage(app, 15000);
+  cold.setDefaultTimeout(12000);
+  phase('window_ready');
+  await cold.getByRole('button', { name: 'Browser A', exact: true }).click();
+  await cold.getByText('BACKGROUND MARKER COMPLETE', { exact: true }).waitFor();
+  const restoredCard = cold.locator('.browser-task[data-result] .browser-task-card:visible');
+  const restoredImage = restoredCard.locator('img');
+  await restoredImage.waitFor();
+  await restoredImage.evaluate((img) => (img as HTMLImageElement).decode());
+  assert.equal(await restoredImage.getAttribute('src'), thumbnail);
+  assert.equal(await restoredCard.isDisabled(), true);
+  assert.equal(await restoredCard.locator('.browser-task-caption').innerText(), '核对行程收藏状态');
+  await cold.locator('.browser-task-heading:visible').click();
+  await cold.locator('.browser-task-steps li').first().waitFor();
+  assert.equal(await observePage(), null);
+  assert.deepEqual(await facts(), terminal);
+  await restoredCard.screenshot({ path: join(root, 'archived-restarted.png') });
+  phase('restart_thumbnail_verified');
   writeFileSync(
     join(root, 'browser-background-evidence.json'),
     JSON.stringify(
@@ -818,7 +864,5 @@ try {
   throw error;
 } finally {
   phase('quit');
-  const exited = new Promise((resolve) => app.process().once('exit', resolve));
-  await app.evaluate(({ app }) => app.quit()).catch(() => {});
-  await exited;
+  await quit();
 }

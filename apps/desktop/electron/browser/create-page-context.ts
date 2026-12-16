@@ -29,6 +29,7 @@ export function createPageContext(options: {
     | undefined;
   readonly visitedSiteIcons?: () => VisitedSiteIcons | undefined;
   readonly addressSuggestions?: AddressSuggestions;
+  readonly browserResults?: () => import('../private-data').PrivateData['browserResults'];
   readonly addressHistory?: {
     readonly read: () => readonly string[];
     readonly remember: (input: string, url: string) => void;

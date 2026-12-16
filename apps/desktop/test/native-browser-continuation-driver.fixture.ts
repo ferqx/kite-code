@@ -186,7 +186,7 @@ export async function resumeBrowserTask(input: {
     await cards
       .nth(firstCount - 1)
       .getByText(ended, { exact: true })
-      .waitFor();
+      .waitFor({ state: 'attached' });
     if (!input.live) {
       // The model cannot issue any browser call while this barrier is held.
       assert.equal(await cards.count(), 1);
@@ -291,7 +291,7 @@ export async function resumeBrowserTask(input: {
           : '已完成',
       { exact: true },
     )
-    .waitFor();
+    .waitFor({ state: 'attached' });
   // A long natural-language reply can legitimately push the card off screen.
   // With the short fixture reply the newest card must stay in the viewport.
   if (!input.live) {

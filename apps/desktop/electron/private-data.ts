@@ -31,6 +31,7 @@ import {
   type NativeAnswerRecord,
   validateAnswerRecord,
 } from './answer-journal';
+import { browserResults } from './browser-results';
 import { callerCanonical, callerTextDigest, validateCallerRecord } from './caller-journal';
 import {
   type NativeConfigurationData,
@@ -114,6 +115,7 @@ export type PrivateData = NativeScheduledTaskData &
   WorkspaceRemovalData &
   NativeFileRecoveryJournal &
   NativeAnswerData & {
+    browserResults?: ReturnType<typeof browserResults>;
     attachments?: NativePendingAttachmentData;
     officeEditorRoot?(): string;
     officeEditorStorage?(): WindowsOfficeStorage | undefined;
@@ -1002,6 +1004,7 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
   }
   if (db) reclaimSupersededStarts();
   const port: PrivateData = {
+    browserResults: browserResults(join(profilePath, 'desktop-private')),
     attachments,
     worktreeStarts() {
       if (Number(database().prepare('PRAGMA user_version').get()!.user_version) < 14) return [];

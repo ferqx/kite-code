@@ -503,6 +503,7 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
     props.tabsScopeKey ?? props.readingKey,
     messages,
     tabsPresented,
+    props.browserResult,
   );
   const conversation = (
     <SessionConversation

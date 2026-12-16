@@ -23,6 +23,7 @@ import {
   nativeWindowMaximizeChannel,
 } from '../src/native-bridge';
 import {
+  isBrowserResult,
   isNativeBrowserDraft,
   isNativeBrowserDraftRestoreResult,
   isNativeBrowserHistory,
@@ -40,6 +41,7 @@ import {
   nativeBrowserMenuCancelChannel,
   nativeBrowserMenuChannel,
   nativeBrowserPresentationChannel,
+  nativeBrowserResultChannel,
   nativeBrowserSuggestionsChannel,
   nativeBrowserTaskFrameChannel,
 } from '../src/native-browser-bridge';
@@ -340,6 +342,11 @@ const bridge: NativeBridge &
     const history: unknown = await ipcRenderer.invoke(nativeBrowserHistoryChannel);
     if (!isNativeBrowserHistory(history)) throw Error('invalid_browser_history');
     return history;
+  },
+  async browserResult(key, source) {
+    const result: unknown = await ipcRenderer.invoke(nativeBrowserResultChannel, key, source);
+    if (result === null || isBrowserResult(result)) return result;
+    throw Error('invalid_browser_result');
   },
   async browserTaskFrame(request) {
     const frame: unknown = await ipcRenderer.invoke(nativeBrowserTaskFrameChannel, request);
