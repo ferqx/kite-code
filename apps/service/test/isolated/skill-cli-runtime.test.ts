@@ -11,7 +11,8 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { createBuiltinSkillSources } from '@kite-ai/agent/skills';
 import { buildSkillCli } from '../../scripts/build-skill-cli';
 import { skillCliRuntime } from '../../src/skill-cli-runtime';
 
@@ -37,10 +38,11 @@ test('only matching skill CLI assets beside this service generation enter the sh
     expect(skillCliRuntime(join(base, 'main.ts'), configuration)).toBeUndefined();
     expect(skillCliRuntime(entry, configuration)).toEqual({
       root,
-      env: {
-        KITE_SKILL_CLI: launcher,
-        KITE_SKILL_NODE: process.execPath,
-        KITE_SKILL_USER_ROOT: join(base, 'custom profile', 'skills'),
+      env: {},
+      installer: {
+        launcher,
+        runtime: process.execPath,
+        configuration,
       },
     });
     writeFileSync(join(root, 'main.mjs'), 'other');
@@ -60,6 +62,29 @@ test.skipIf(process.platform !== 'win32')(
     try {
       await buildSkillCli(base);
       const exe = join(base, 'skill-cli', 'kite-skill-cli.exe');
+      const config = join(base, "profile's O’Brien ‘‚‛ data", 'kite-code.jsonc');
+      mkdirSync(dirname(config));
+      writeFileSync(config, '{}');
+      const resource = skillCliRuntime(join(base, 'service.js'), config)!.installer;
+      const { source } = createBuiltinSkillSources(undefined, resource).find(
+        (item) => item.id === 'kite.skill-installer',
+      )!;
+      const [summary] = (await source.list()).entries;
+      expect(JSON.stringify(summary)).not.toContain(base);
+      const loaded = await source.load({ id: summary!.id });
+      expect(loaded.body).toContain(exe);
+      expect(loaded.body).toContain("profile''s O’’Brien ‘‘‚‚‛‛ data");
+      expect(skillCliRuntime(join(base, 'service.js'))!.installer).not.toHaveProperty(
+        'configuration',
+      );
+      const prefix = loaded.body.split('PowerShell:\n').at(-1)!;
+      const result = Bun.spawnSync(
+        ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', prefix + ' list'],
+        { cwd: base },
+      );
+      expect(result.stderr.toString()).toBe('');
+      expect(JSON.parse(result.stdout.toString())).toMatchObject({ status: 'listed', items: [] });
+      await source.dispose();
       const src = join(base, '原技能'),
         dest = join(base, 'previous');
       mkdirSync(src);

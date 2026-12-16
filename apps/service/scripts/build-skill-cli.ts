@@ -58,12 +58,14 @@ export async function buildSkillCli(output: string, service = resolve(import.met
 set -eu
 unset NODE_PATH NODE_OPTIONS NODE_COMPILE_CACHE BUN_OPTIONS
 script="\${0%/*}/main.mjs"
-case "$KITE_SKILL_NODE" in
-  /*/bun) exec "$KITE_SKILL_NODE" --no-install --no-env-file "$script" "$@" ;;
+runtime=$1
+shift
+case "$runtime" in
+  /*/bun) exec "$runtime" --no-install --no-env-file "$script" "$@" ;;
   /*) export ELECTRON_RUN_AS_NODE=1 ;;
   *) exit 2 ;;
 esac
-exec "$KITE_SKILL_NODE" --no-global-search-paths "$script" "$@"
+exec "$runtime" --no-global-search-paths "$script" "$@"
 `,
     );
     chmodSync(launcher, 0o755);

@@ -4,8 +4,32 @@ import installer from '../../assets/skills/skill-installer/SKILL.md' with { type
 import { builtinBrowserUseSkillId, createBuiltinBrowserUseSkillSource } from './builtin';
 import { createBuiltinMarkdownSkill } from './builtin-markdown';
 import { createPackagedOfficeSkillSources } from './office-source';
+export type InstallerResource = { launcher: string; runtime: string; configuration?: string };
+
+function installerDocument(resource?: InstallerResource) {
+  const heading = '\n\n## Bundled installer resource\n\n';
+  if (!resource)
+    return installer + heading + 'Unavailable on this host. Do not attempt a shell installation.';
+  const args = [resource.launcher, resource.runtime];
+  if (resource.configuration) args.push('--user-config', resource.configuration);
+  if (args.some((arg) => /[\r\n\0]/.test(arg))) throw Error('invalid_installer_path');
+  const literal = (value: string, ps: boolean) =>
+    "'" +
+    (ps ? value.replace(/['‘’‚‛]/gu, (char) => char + char) : value.replaceAll("'", "'\\''")) +
+    "'";
+  const command = (ps: boolean) => args.map((arg) => literal(arg, ps)).join(' ');
+  return (
+    installer +
+    heading +
+    'Git Bash / POSIX:\n' +
+    command(false) +
+    '\n\nPowerShell:\n& ' +
+    command(true)
+  );
+}
+
 /** Packaged immutable knowledge. This registry grants no runtime or filesystem authority. */
-export function createBuiltinSkillSources(browserProfile?: 'script') {
+export function createBuiltinSkillSources(browserProfile?: 'script', resource?: InstallerResource) {
   return [
     { id: builtinBrowserUseSkillId, source: createBuiltinBrowserUseSkillSource(browserProfile) },
     createBuiltinMarkdownSkill(
@@ -16,7 +40,7 @@ export function createBuiltinSkillSources(browserProfile?: 'script') {
     createBuiltinMarkdownSkill(
       'skill-installer',
       'Explain what skills can do, explore practical use cases, find, compare and recommend skills for a task or project. Install, update, repair or verify Kite skills from local folders, archives, repositories or marketplaces. Use for source-based upgrades and conflicts. Write only on explicit request.',
-      installer,
+      installerDocument(resource),
     ),
     createBuiltinMarkdownSkill(
       'computer-use',

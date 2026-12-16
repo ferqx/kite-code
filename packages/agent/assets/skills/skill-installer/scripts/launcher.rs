@@ -90,7 +90,7 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
         .parent()
         .ok_or("skill_launcher_invalid")?
         .join("main.mjs");
-    let runtime = PathBuf::from(env::var_os("KITE_SKILL_NODE").ok_or("skill_runtime_unavailable")?);
+    let runtime = PathBuf::from(env::args_os().nth(1).ok_or("skill_runtime_unavailable")?);
     if !runtime.is_absolute() {
         return Err("skill_runtime_unavailable".into());
     }
@@ -118,7 +118,7 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
     ] {
         cmd.env_remove(key);
     }
-    let status = cmd.arg(script).args(env::args_os().skip(1)).status()?;
+    let status = cmd.arg(script).args(env::args_os().skip(2)).status()?;
     Ok(status.code().unwrap_or(1))
 }
 

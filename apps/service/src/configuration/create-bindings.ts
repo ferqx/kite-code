@@ -77,6 +77,7 @@ import { readDesktopNetworkPolicy } from '../network-policy';
 import { createDefaultPermissionConfiguration } from '../permission-configuration';
 import type { RegistryRuntime } from '../registry-python-runtime';
 import { acquireRemoteSkillDocument } from '../remote-skill-document';
+import { skillCliRuntime } from '../skill-cli-runtime';
 import { createTaskConfiguration, defaultTaskRoles } from '../task-configuration';
 import { createUserConfiguration, withoutProjectModels } from '../user-configuration';
 import { disabledUserMcpSources } from '../user-mcp-selection';
@@ -896,6 +897,7 @@ export function createBindings(
     planningOptions,
     plugins,
     userConfiguration,
+    installerResource: skillCliRuntime(undefined, userConfiguration.path)?.installer,
     get policyRuntime() {
       return policyRuntime;
     },

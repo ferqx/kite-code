@@ -134,6 +134,7 @@ function paginate<Entry extends SkillCataloguePage['entries'][number]>(
 /** Reads local knowledge only; never resolves a Model, credential or executor. */
 export function createDefaultSkillCatalogueSource(options: {
   defaults?: JsonObject;
+  installerResource?: import('@kite-ai/agent/skills').InstallerResource;
   profile: ProfileSelection;
   userConfiguration: UserConfiguration;
   explicit: () => JsonObject;
@@ -200,6 +201,7 @@ export function createDefaultSkillCatalogueSource(options: {
     const toolIds =
       effective.tools?.filter((tool) => tool.enabled !== false).map((tool) => tool.id) ?? [];
     const source = createConfiguredSkillSource({
+      installerResource: options.installerResource,
       knowledgeScope,
       workspaceRoot: root,
       includeDisabledProjectMetadata: context.desktopPaired,
@@ -275,6 +277,7 @@ export function createDefaultSkillCatalogueSource(options: {
     const toolIds =
       effective.tools?.filter((tool) => tool.enabled !== false).map((tool) => tool.id) ?? [];
     const source = createConfiguredSkillSource({
+      installerResource: options.installerResource,
       knowledgeScope,
       userRoot,
       profile,

@@ -1,8 +1,8 @@
-import { readdir, realpath } from 'node:fs/promises';
+import { lstat, readdir, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
-import { installedSkillIdPrefix, validSkillSlug } from './metadata';
+import { installedSkillIdPrefix, portableSkillMetadata, validSkillSlug } from './metadata';
 import { publishSkill, readProjectSkills } from './publication';
 import { resolveSkillSource } from './source';
 import {
@@ -90,6 +90,7 @@ export async function runSkillCli(argv: string[]) {
     allowPositionals: true,
     options: {
       scope: { type: 'string', default: 'user' },
+      'user-config': { type: 'string' },
       name: { type: 'string' },
       all: { type: 'boolean' },
       ref: { type: 'string' },
@@ -119,8 +120,18 @@ export async function runSkillCli(argv: string[]) {
   )
     throw Error('invalid_arguments');
   const project = await realpath(process.cwd());
-  const userRoot = process.env.KITE_SKILL_USER_ROOT ?? join(homedir(), '.kite-code', 'skills');
-  if (!isAbsolute(userRoot)) throw Error('invalid_user_root');
+  const config = values['user-config'];
+  let userRoot = join(homedir(), '.kite-code', 'skills');
+  if (config !== undefined && scope === 'user' && command !== 'inspect') {
+    if (
+      !isAbsolute(config) ||
+      !config.endsWith('.jsonc') ||
+      !(await lstat(config)).isFile() ||
+      relative(config, await realpath(config)) !== ''
+    )
+      throw Error('invalid_user_configuration');
+    userRoot = join(dirname(config), 'skills');
+  }
   const target: Target =
     scope === 'project'
       ? { root: join(project, '.agents', 'skills'), project }
@@ -168,7 +179,16 @@ export async function runSkillCli(argv: string[]) {
         result.status === 'installed' && command === 'install'
           ? await recordInstall(target, name, checked.digest, key)
           : undefined;
-      results.push({ ...result, ...checked, revision, tracked });
+      const doc = pkg.files.find((file) => file.path === 'SKILL.md')!;
+      const { description } = portableSkillMetadata(doc.bytes, name);
+      results.push({
+        ...result,
+        ...checked,
+        revision,
+        tracked,
+        description,
+        runtimeChecked: false,
+      });
     } catch (error) {
       const { backup, destination } = error as { backup?: string; destination?: string };
       results.push({

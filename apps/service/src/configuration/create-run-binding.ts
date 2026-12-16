@@ -974,6 +974,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       const instructionRuntime = processBindings.policyRuntime;
       const makeAssembly = (workspaceRoot: string, scopedShell: typeof shell) =>
         createWorkspaceAssembly({
+          installerResource: processBindings.installerResource,
           ...(browser.scripted && browserCodeVisible ? { browserSkill: 'script' as const } : {}),
           workspaceRoot,
           workspaceUnavailable,

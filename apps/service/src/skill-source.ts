@@ -67,6 +67,7 @@ export function createConfiguredSkillSource(
   ) & {
     profile: ProfileSelection;
     browserSkill?: 'script';
+    installerResource?: import('@kite-ai/agent/skills').InstallerResource;
     skills?: readonly JsonObject[];
     installedUserSkills?: readonly InstalledUserSkill[];
     disabledSkills?: ReadonlySet<string>;
@@ -86,7 +87,7 @@ export function createConfiguredSkillSource(
   const allowed = [...(options.allowedCapabilities ?? [])].filter((id) =>
     options.toolIds.includes(id),
   );
-  const builtins = createBuiltinSkillSources(options.browserSkill);
+  const builtins = createBuiltinSkillSources(options.browserSkill, options.installerResource);
   type KnowledgeSource =
     | ReturnType<typeof createSkillSource>
     | ReturnType<typeof createBuiltinSkillSources>[number]['source'];

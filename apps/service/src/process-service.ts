@@ -779,9 +779,6 @@ async function packagedShellAssets(
     'KITE_OFFICE_SKILLS_DIR',
     'KITE_OFFICE_CLI',
     'KITE_AGENT_DESKTOP',
-    'KITE_SKILL_CLI',
-    'KITE_SKILL_NODE',
-    'KITE_SKILL_USER_ROOT',
     'ELECTRON_RUN_AS_NODE',
   ]);
   const ripgrep = withBundledRipgrep(

@@ -448,7 +448,9 @@ test.each([
     expect(guidance).not.toContain('/skill installer');
     expect(guidance).not.toContain('install_skill');
     expect(guidance).toContain('~/.kite-code/skills');
-    expect(guidance).toContain('KITE_SKILL_CLI');
+    expect(guidance).toContain('Bundled installer resource');
+    expect(guidance).toContain('runtimeChecked: false');
+    expect(guidance).not.toContain('KITE_SKILL_');
     expect(guidance).not.toContain('mv -nT');
     if (host === 'ordinary') {
       expect(readdirSync(f.workspace)).toEqual([]);

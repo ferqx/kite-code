@@ -48,11 +48,15 @@ export function skillCliRuntime(
   });
   return {
     root,
+    installer: {
+      launcher,
+      runtime: process.execPath,
+      ...(relative(dirname(userConfigurationPath(homedir())), dirname(configuration)) === ''
+        ? {}
+        : { configuration }),
+    },
     env: {
       ...(verified ? { KITE_AGENT_DESKTOP: join(root, desktop) } : {}),
-      KITE_SKILL_CLI: launcher,
-      KITE_SKILL_NODE: process.execPath,
-      KITE_SKILL_USER_ROOT: join(dirname(configuration), 'skills'),
     },
   };
 }

@@ -16,7 +16,7 @@ import { dirname, join } from 'node:path';
 
 function fixture() {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'cli-skill-')));
-  const userRoot = join(dir, 'user', 'skills');
+  const userRoot = join(dir, '.kite-code', 'skills');
   const projectRoot = join(dir, '.agents', 'skills');
   const source = join(dir, 'inbox');
   function skill(name: string, text: string) {
@@ -41,7 +41,7 @@ function fixture() {
       ],
       {
         cwd: dir,
-        env: { ...process.env, KITE_SKILL_USER_ROOT: userRoot },
+        env: { ...process.env, HOME: dir, USERPROFILE: dir },
       },
     );
     const output = JSON.parse(result.stdout.toString());
@@ -92,7 +92,7 @@ test('installer runs outside the workspace with only its declared dependencies',
         '--scope',
         'project',
       ],
-      { cwd: f.dir, env: { ...process.env, KITE_SKILL_USER_ROOT: f.userRoot } },
+      { cwd: f.dir },
     );
     expect(result.exitCode).toBe(0);
     expect(JSON.parse(result.stdout.toString()).results[0]).toMatchObject({
@@ -116,7 +116,11 @@ test('CLI requires an exact choice, binds inspected bytes and reports partial ba
     const inspected = f.run('inspect', a).items[0];
     f.skill('one', 'Changed');
     expect(f.run('install', a, '--digest', inspected.digest).reason).toBe('source_changed');
+    expect(f.run('install', a, '--user-root', join(f.dir, 'override')).status).toBe('failed');
+    expect(existsSync(join(f.dir, 'override'))).toBe(false);
     expect(f.run('install', a).results[0]).toMatchObject({
+      runtimeChecked: false,
+      description: 'Local checklist.',
       status: 'installed',
       verified: true,
       tracked: true,
@@ -197,6 +201,25 @@ test('ambiguous registrations and a live document used as baseline cannot author
       expect(f.run('update', src, ...args).results[0].reason).toBe('project_registration_conflict');
       expect(readFileSync(dest, 'utf8')).toEndWith('v1');
     }
+  } finally {
+    f.close();
+  }
+}, 30000);
+
+test('custom user config selects its sibling skills directory and never falls back on invalid input', () => {
+  const f = fixture();
+  try {
+    const custom = join(f.dir, 'O’Brien');
+    mkdirSync(custom);
+    const config = join(custom, 'kite-code.jsonc');
+    const path = f.skill('demo', 'Custom');
+    expect(f.run('--user-config', config, 'install', path).status).toBe('failed');
+    writeFileSync(config, '{}');
+    expect(f.run('--user-config', config, 'install', path).results[0]).toMatchObject({
+      verified: true,
+      destination: join(custom, 'skills', 'demo'),
+    });
+    expect(existsSync(f.userRoot)).toBeFalse();
   } finally {
     f.close();
   }
