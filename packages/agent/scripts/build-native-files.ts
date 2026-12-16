@@ -10,11 +10,10 @@ import {
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { filesNativeAbi } from '../src/files-native-binding';
+import { prepareFilesCargo } from './prepare-files-cargo';
 
 export async function buildNativeFiles(outdir: string) {
   const crate = fileURLToPath(new URL('../native/files/', import.meta.url));
-  const cargo = Bun.which('cargo');
-  if (!cargo) throw Error('files_native_compiler_unavailable');
   const target = (
     {
       'win32-x64': 'x86_64-pc-windows-msvc',
@@ -37,8 +36,14 @@ export async function buildNativeFiles(outdir: string) {
     'RUSTC_WORKSPACE_WRAPPER',
   ])
     delete buildEnvironment[key];
+  const cargo = await prepareFilesCargo(target, crate, buildEnvironment).catch((cause) => {
+    throw Error(
+      'Failed to prepare Rust. Check network and Cargo home permissions, then retry bun i.',
+      { cause },
+    );
+  });
   const run = async (args: string[]) => {
-    const child = Bun.spawn([cargo, ...args], {
+    const child = Bun.spawn([...cargo, ...args], {
       cwd: crate,
       env: buildEnvironment,
       stdin: 'ignore',

@@ -22,7 +22,7 @@ Choose a [model provider](docs/handbook/features/models-and-configuration.md) fo
 
 Kite Desktop is in development for **macOS and Windows**. Start from source to try the current desktop app; the older terminal preview on GitHub Releases isn't the current desktop installer.
 
-In the repository root, use **Bun 1.4.4**, **rustup**, and the platform's build tools (Xcode Command Line Tools on macOS; MSVC Build Tools and the Windows SDK on Windows). See the [local development guide](docs/development/local-development.md) for the pinned toolchain and troubleshooting.
+In the repository root, use **Bun 1.4.4** and the platform's build tools (Xcode Command Line Tools on macOS; MSVC Build Tools and the Windows SDK on Windows). The install script prepares Rust automatically when missing. See the [local development guide](docs/development/local-development.md) for the pinned toolchain and troubleshooting.
 
 ```bash
 bun install --frozen-lockfile
