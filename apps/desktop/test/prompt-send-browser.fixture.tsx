@@ -161,7 +161,7 @@ let referenceEntries: NativePromptReference[] = [
     detail: 'docs/guide.md',
     uri: 'file:///fixture/docs/guide.md',
   },
-  { kind: 'skill', id: 'computer-use', name: 'computer-use', source: 'builtin' },
+  { kind: 'skill', id: 'browser-use', name: 'browser-use', source: 'builtin' },
   { kind: 'skill', id: 'office.docx', name: 'docx', source: 'builtin' },
   { kind: 'skill', id: 'office.pdf', name: 'pdf', source: 'builtin' },
   { kind: 'skill', id: 'office.pptx', name: 'pptx', source: 'builtin' },

@@ -87,6 +87,7 @@ test('user settings HTTP works in an empty Store and never reads project configu
     const skill = await client.listUserSkills({ storeId });
     expect(skill.scope).toBe('user');
     expect(skill.entries.map((entry) => entry.name)).toEqual([
+      'browser-use',
       'computer-use',
       'skill-creator',
       'skill-installer',
@@ -96,7 +97,7 @@ test('user settings HTTP works in an empty Store and never reads project configu
       'xlsx',
       'User skill',
     ]);
-    expect(skill.entries.find((entry) => entry.id === 'computer-use')).toMatchObject({
+    expect(skill.entries.find((entry) => entry.id === 'browser-use')).toMatchObject({
       source: null,
       enabled: true,
       state: 'unavailable',

@@ -69,9 +69,36 @@ exec "$KITE_SKILL_NODE" --no-global-search-paths "$script" "$@"
     chmodSync(launcher, 0o755);
   }
   const digest = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
+  const desktop: Record<string, string> = {};
+  if (
+    ['darwin', 'linux', 'win32'].includes(process.platform) &&
+    ['x64', 'arm64'].includes(process.arch)
+  ) {
+    const bin = join(service, 'node_modules/agent-desktop/bin');
+    const suffix = `-${process.platform}-${process.arch}`;
+    const names = ['agent-desktop'];
+    if (process.platform === 'darwin') names.push('agent-desktop-macos-helper');
+    if (process.platform === 'linux') names.push('agent-desktop-linux-clipboard-owner');
+    for (const name of names) {
+      const ext = windows ? '.exe' : '';
+      const source = join(bin, name + suffix + ext);
+      const hash = digest(source);
+      if (hash !== readFileSync(`${source}.sha256`, 'utf8').trim())
+        throw Error('desktop_digest_invalid');
+      const target = join(directory, name + ext);
+      writeFileSync(target, readFileSync(source));
+      chmodSync(target, 0o755);
+      desktop[name + ext] = hash;
+    }
+    writeFileSync(
+      join(directory, 'agent-desktop-LICENSE'),
+      readFileSync(join(service, '../../packages/agent/assets/skills/office/LICENSE')),
+    );
+  }
   writeFileSync(
     join(directory, 'manifest.json'),
     JSON.stringify({
+      desktop,
       launcher: digest(launcher),
       script: digest(join(directory, 'main.mjs')),
     }),

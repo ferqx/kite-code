@@ -67,7 +67,10 @@ class Inventory {
     const document = this.files.get(`${prefix}SKILL.md`);
     check(document && document.length <= documentBytes, 'skill_document_missing');
     const { name } = portableSkillMetadata(document);
-    check(safeSegment(name) && name !== 'computer-use', 'skill_name_invalid');
+    check(
+      safeSegment(name) && name !== 'browser-use' && name !== 'computer-use',
+      'skill_name_invalid',
+    );
     const files: SkillSourceSnapshot['files'] = [];
     const paths = new Map<string, { spelling: string; file: boolean }>();
     let bytes = 0;

@@ -201,7 +201,7 @@ lines.on('line', (line) => {
       active = origin;
       const code = prepareScript ? prepareScript(frame.code) : frame.code;
       evaluations.run(origin, () =>
-        interpreter.eval(`${code}\n`, interpreter.context, 'computer-use', (error, value) => {
+        interpreter.eval(`${code}\n`, interpreter.context, 'browser-use', (error, value) => {
           if (!origin.open || active !== origin) return;
           // Unawaited effects cannot leak into the next batch.
           if (pending.size) error = Error('browser_executor_unawaited_calls');

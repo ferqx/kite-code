@@ -695,6 +695,60 @@ test('a verified macOS graphical approval shows the application and purpose abov
   }
 });
 
+test('a verified app scope submits the session option, independently of once', async () => {
+  const f = fixture();
+  const answers: unknown[] = [];
+  try {
+    const request: ApprovalJson = {
+      definitionId: 'shell.command',
+      definitionVersion: '1',
+      input: { command: '"$KITE_AGENT_DESKTOP" status --app Calculator', gui: 'Calculator' },
+      policy: {
+        reason: 'approval_required',
+        macosGuiShell: true,
+        executionScope: { filesystem: 'full_access', network: 'internet' },
+      },
+      options: [
+        { optionId: 'once', kind: 'once', presentation: { label: '仅此次', details: [] } },
+        {
+          optionId: 'scope-calculator',
+          kind: 'scope',
+          ruleId: 'builtin.shell.application',
+          contractId: 'builtin.shell.desktop-application',
+          scope: { app: 'Calculator', identity: 'a'.repeat(64) },
+          presentation: {
+            label: '本会话内允许操控 Calculator',
+            details: ['核准输入、保存及关闭新文稿。'],
+          },
+        },
+      ],
+    };
+    await act(async () =>
+      f.root.render(
+        <NativeApproval
+          interaction={{ ...card, definitionId: 'shell.command', request }}
+          disabled={false}
+          onAnswer={(_, answer) => {
+            answers.push(answer);
+          }}
+        />,
+      ),
+    );
+    expect(f.host.querySelector('.approval-once-label')?.textContent).toBe('仅此次');
+    const button = f.host.querySelector<HTMLButtonElement>('.approval-reuse')!;
+    expect(button.textContent).toBe('本会话内允许');
+    expect(button.title).toContain('Calculator');
+    expect(button.title).toContain('核准输入、保存及关闭新文稿。');
+    expect(f.host.querySelector('.approval-application-scope')?.textContent).toBe(button.title);
+    await act(async () => button.click());
+    expect(answers).toEqual([
+      { kind: 'approval', decision: 'approve', optionId: 'scope-calculator' },
+    ]);
+  } finally {
+    await f.close();
+  }
+});
+
 test('one file batch card shows icon, filename and counts per edit with one approval and keeps its action label after splitting', async () => {
   const f = fixture();
   const answers: unknown[] = [];

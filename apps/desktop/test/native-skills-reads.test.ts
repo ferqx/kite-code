@@ -140,7 +140,9 @@ test('only versioned user skills can be removed and no source selection is accep
     ).toThrow();
   }
   for (const selection of [
+    { ...uninstall.selection, skillId: 'browser-use' },
     { ...uninstall.selection, skillId: 'computer-use' },
+    { ...uninstall.selection, skillId: 'user-skill.browser-use' },
     { ...uninstall.selection, skillId: 'user-skill.computer-use' },
     { ...uninstall.selection, skillId: 'user-skill.../find-skills' },
     { ...uninstall.selection, skillVersion: 'latest' },

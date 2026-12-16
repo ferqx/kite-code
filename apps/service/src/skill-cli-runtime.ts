@@ -29,9 +29,27 @@ export function skillCliRuntime(
   const hash = (path: string) => createHash('sha256').update(read(path)).digest('hex');
   if (manifest.launcher !== hash(launcher) || manifest.script !== hash(join(root, 'main.mjs')))
     throw Error('skill_cli_asset_changed');
+  const desktop = process.platform === 'win32' ? 'agent-desktop.exe' : 'agent-desktop';
+  const names = [desktop];
+  if (process.platform === 'darwin') names.push('agent-desktop-macos-helper');
+  if (process.platform === 'linux') names.push('agent-desktop-linux-clipboard-owner');
+  // Optional desktop assets must not take down the skill installer or Service.
+  const verified = names.every((name) => {
+    try {
+      const path = join(root, name);
+      return (
+        manifest.desktop?.[name] &&
+        manifest.desktop[name] === hash(path) &&
+        (process.platform === 'win32' || (lstatSync(path).mode & 0o111) !== 0)
+      );
+    } catch {
+      return false;
+    }
+  });
   return {
     root,
     env: {
+      ...(verified ? { KITE_AGENT_DESKTOP: join(root, desktop) } : {}),
       KITE_SKILL_CLI: launcher,
       KITE_SKILL_NODE: process.execPath,
       KITE_SKILL_USER_ROOT: join(dirname(configuration), 'skills'),

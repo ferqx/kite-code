@@ -8,6 +8,7 @@ import {
   openTrajectoryBundle,
   type TrajectoryBundleDirectory,
 } from '@kite-ai/client';
+import { verifyDiagnosticProjection } from './trajectory-diagnostic-export';
 
 const magic = Buffer.from('KITE-TRAJECTORY-BUNDLE 1\n');
 const entryPath = /^(?:manifest\.json|events\/[0-9]{8}\.jsonl|evidence\/[a-f0-9]{64}\.bin)$/;
@@ -52,7 +53,7 @@ async function readExact(
 export async function openNativeTrajectoryBundle(
   path: string,
   signal?: AbortSignal,
-): Promise<{ bundle: LocalTrajectoryBundle; close(): Promise<void> }> {
+): Promise<{ bundle: LocalTrajectoryBundle; diagnostics?: true; close(): Promise<void> }> {
   signal?.throwIfAborted();
   const selected = await lstat(path);
   if (!selected.isFile() || selected.isSymbolicLink() || selected.size > maximumFileBytes)
@@ -67,6 +68,7 @@ export async function openNativeTrajectoryBundle(
     )
       fail('file_invalid');
     const entries = new Map<string, { offset: number; bytes: number }>();
+    let canonicalHeaders = true;
     let offset = magic.byteLength;
     while (offset < original.size) {
       signal?.throwIfAborted();
@@ -93,6 +95,9 @@ export async function openNativeTrajectoryBundle(
         !/^(0|[1-9][0-9]{0,9})$/.test(record.bytes)
       )
         fail('header_invalid');
+      canonicalHeaders &&= header
+        .subarray(0, newline)
+        .equals(Buffer.from(JSON.stringify({ path: record.path, bytes: record.bytes })));
       const bytes = Number(record.bytes),
         start = offset + newline + 1,
         end = start + bytes;
@@ -122,9 +127,17 @@ export async function openNativeTrajectoryBundle(
       },
     };
     const bundle = await openTrajectoryBundle(directory, {}, signal);
+    const diagnostics =
+      canonicalHeaders &&
+      (await verifyDiagnosticProjection(
+        bundle.manifest,
+        (name) => directory.read(name, signal),
+        signal,
+      ));
     let closing: Promise<void> | undefined;
     return {
       bundle,
+      ...(diagnostics ? { diagnostics: true as const } : {}),
       close() {
         closing ??= (async () => {
           bundle.clearCache();

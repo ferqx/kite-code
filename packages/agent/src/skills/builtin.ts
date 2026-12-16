@@ -1,25 +1,25 @@
 import { createHash } from 'node:crypto';
-import defaultApi from '../../assets/skills/computer-use/references/browser-api.md' with {
+import defaultApi from '../../assets/skills/browser-use/references/browser-api.md' with {
   type: 'text',
 };
-import defaultBody from '../../assets/skills/computer-use/SKILL.md' with { type: 'text' };
+import defaultBody from '../../assets/skills/browser-use/SKILL.md' with { type: 'text' };
 import { scriptApi, scriptBody } from './browser-script';
 import { type SkillBody, SkillError, type SkillSummary } from './index';
 
-export const builtinComputerUseSkillId = 'computer-use';
-const sourceId = 'builtin:computer-use';
+export const builtinBrowserUseSkillId = 'browser-use';
+const sourceId = 'builtin:browser-use';
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const legacyApiReference =
-  'If you need detailed procedures and read_skill_resource is available, read the [Browser API](references/browser-api.md) with read_skill_resource({"skill_id":"computer-use","path":"references/browser-api.md"}).';
+  'If you need detailed procedures and read_skill_resource is available, read the [Browser API](references/browser-api.md) with read_skill_resource({"skill_id":"browser-use","path":"references/browser-api.md"}).';
 const path = 'references/browser-api.md';
 function knowledge(body: string, api: string) {
   const summary: SkillSummary = Object.freeze({
     id: sourceId,
     version: hash(body + api),
-    name: builtinComputerUseSkillId,
+    name: builtinBrowserUseSkillId,
     description:
       'Operate the authorized built-in browser through structured navigation, observations and form actions.',
-    location: 'builtin:computer-use/SKILL.md',
+    location: 'builtin:browser-use/SKILL.md',
     requiredCapabilities: Object.freeze(['browser.execute']) as unknown as string[],
   });
   const resourceId = hash(`${sourceId}:${summary.version}:${path}`);
@@ -30,7 +30,7 @@ const ordinary = knowledge(defaultBody, defaultApi);
 const scripted = knowledge(scriptBody, scriptApi);
 
 /** Immutable packaged knowledge only. No filesystem roots, execution or capability grants. */
-export function createBuiltinComputerUseSkillSource(profile?: 'script') {
+export function createBuiltinBrowserUseSkillSource(profile?: 'script') {
   const { body, api, summary, resourceId } = profile === 'script' ? scripted : ordinary;
   let discovered = false;
   let closed = false;

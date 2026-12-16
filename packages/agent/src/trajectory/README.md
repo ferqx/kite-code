@@ -1,5 +1,7 @@
 # Trajectory 只读事实与材料
 
+[Shell 诊断](../storage/sqlite/trajectory-diagnostics.ts)在记录终态时从当前 Job 授权和结果提取有限字段。仅经授权范围核实的桌面适配器可提供控件计数、动作和回读分类。解析仅限同一执行截至当前水位的完整 stdout 回执，至多四片、合计 32768 字符，缺失或越界不猜测内容。拒绝授权以结构化派发结果为准。该投影不向模型追加上下文，也不把异常正文、环境变量或控件值写进诊断。
+
 2026-11-09输出存在性补充：真实writer／display及相关材料回归5文件40项564断言通过，核工具独占、小正文附工具、大正文、大工具参数、Artifact描述符与preview区别、流式前缀及成功／失败／取消／重试；原材料和引用保持。Agent1192文件类型检查与4文件Biome通过，未调用真实外部Provider。纯规范、传输和生产组件的证据分别归其owner。
 
 2026-11-10节点内容补齐：[公开交互投影](evidence-projection.ts)从原已封存request.schema的唯一object表单分支提取问题标识、题干与const选项；显式questions按同一有限白名单保留。审批options只保原label／description或原presentation.label／details以及准确optionId，不公开scope／grant／permission／proof。原answer.answers可以为对象、数组或标量，不因不是数组而丢弃；null不是取消证明。公开字段沿既有interaction准入，无新类别、协议或工具版本，不能用当前工具schema补旧问题。原schema歧义或缺字段保持缺失，准确答案原值继续保留。

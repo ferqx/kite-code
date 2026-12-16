@@ -4,7 +4,7 @@
 
 ## 范围与可用性
 
-- Native 新 Run 由 Service 选择结构化工具，包含已知地址的观察批次。macOS Desktop 的隔离执行器可用时同一目录还提供观察代码批次。内置 [computer-use](../../skills/builtin.ts) 指导单步操作、批次选择和页面效果核实。所需运行资产由 [Service owner](../../../../../apps/service/README.md#受管-browser-默认装配) 装配。
+- Native 新 Run 由 Service 选择结构化工具，包含已知地址的观察批次。macOS Desktop 的隔离执行器可用时同一目录还提供观察代码批次。内置 [browser-use](../../skills/builtin.ts) 指导单步操作、批次选择和页面效果核实。所需运行资产由 [Service owner](../../../../../apps/service/README.md#受管-browser-默认装配) 装配。
 - 兼容 `browser.open` 仍创建受原 Operations 管理的 `browser.session` Job，返回受理身份而不是伪造启动完成。只接受 HTTP(S)，不接受凭据 URL、可执行路径、任意 CLI 参数、脚本、CDP 地址或登录状态路径。
 - 兼容 `browser.snapshot` 获取该 Session 已拥有浏览器的当前 generation／seq／元素引用；`browser.navigate`、`browser.click`、`browser.fill`、`browser.scroll` 操作准确目标，`browser.close` 请求关闭。统一入口在宿主内生成这些内部身份，不要求模型维护代次、seq 或幂等 key。
 - 原生适配在 Linux x64／arm64 使用 PID namespace，在 macOS x64／arm64 使用独占 launchd resource coalition。Linux 需要 bubblewrap 和原生 init，完整平台验证仍有待取得。macOS 复用固定 stdio guardian 资产，当前 Desktop 用同一 Electron 的 Node 模式监督独立 Browser。独立浏览器路径还需系统 Chrome／Chromium 和宿主预查；Native 共享页复用 Main 的 Electron 页面。Windows 仍明确 unavailable，不降级为只杀命令行或进程组。Linux 实现与 macOS 本轮实测分别取得各自范围的证据，不相互代证。
@@ -158,7 +158,7 @@ Main对准确已销毁原页签发的`browser_page_closed`另明确说明原页�
 
 `browser.pages()`在当前页受控时仍同时列出其他已知释放页；当前页复用准确browserId／generation对应的句柄和refs，其他条目只有惰性existing-only候选权限。Controller仅在列表投影按完整pageId／incarnation排除当前页的旧描述，不按URL合并同址不同页，不改变内部歧义或unknown判断。当前页加最多8个释放候选共享原48KiB UTF-8值预算；候选在另一页仍受控时不能派发绑定，原单页控制与新Run再绑定要求不变。真实HTTPS的A／B原页均保留、active列表却漏掉另一页的实测反例，已由64项889断言的真实worker文件及56项526断言的Controller文件覆盖；这不是Main关页，修后在线结果仍归Desktop owner。
 
-全局computer-use指导区分新工作打开指定URL和继续原页：新目标走原`browser.open`，不等待不存在的释放候选；原页继续走新候选与首次snapshot。空列表不说明手动页已消失，不以重复轮询代替任务，也不允许绕过已知缺页或cleanup unknown门禁。该分支澄清只影响指导正文，准确目标绑定、Tool定义／协议、旧结果和权限均不变。
+全局browser-use指导区分新工作打开指定URL和继续原页：新目标走原`browser.open`，不等待不存在的释放候选；原页继续走新候选与首次snapshot。空列表不说明手动页已消失，不以重复轮询代替任务，也不允许绕过已知缺页或cleanup unknown门禁。该分支澄清只影响指导正文，准确目标绑定、Tool定义／协议、旧结果和权限均不变。
 
 普通Tool／Action仍沿原派发事务，浏览器免审批不解除硬能力或准确控制边界；Session范围来自Host上下文，不来自页面或 renderer。`browser.session` 持有实际进程、资源许可与 Run binding；退出和取消必须有监督证据。关闭面板、切换会话、隐藏窗口只停止观察，不关闭后台任务。onRunEnd 不承担资源清理。
 

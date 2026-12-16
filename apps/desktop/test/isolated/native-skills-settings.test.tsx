@@ -196,7 +196,7 @@ test('only an installed Skill can be uninstalled, and the directory refreshes af
       name: 'Example',
       source: { scope: 'user', origin: '.kite-code' },
     };
-    const builtin = { ...entries[0]!, id: 'computer-use', name: 'computer-use', source: null };
+    const builtin = { ...entries[0]!, id: 'browser-use', name: 'browser-use', source: null };
     const configured = { ...entries[0]!, id: 'user-skill.custom', name: 'Custom' };
     const calls: Extract<NativeRequest, { method: 'settings.skills.uninstall' }>[] = [];
     let installed = true;
@@ -229,7 +229,7 @@ test('only an installed Skill can be uninstalled, and the directory refreshes af
       watch: () => () => undefined,
     };
     await render(bridge, { onError: (message) => errors.push(message) });
-    for (const name of ['computer-use', 'Custom']) {
+    for (const name of ['browser-use', 'Custom']) {
       await openDetail(host, name);
       expect(button(panel, '删除')).toBeUndefined();
       expect(button(panel, '更多技能操作').disabled).toBe(true);
@@ -301,11 +301,11 @@ test('only an installed Skill can be uninstalled, and the directory refreshes af
       button(panel, '更多技能操作').querySelector('[data-button-spinner][data-active]'),
     ).not.toBeNull();
     await act(async () => editorControl.current!.close());
-    await openDetail(host, 'computer-use');
+    await openDetail(host, 'browser-use');
     await act(async () => finishUninstall());
     expect(refreshes).toBe(3);
     expect(host.textContent).not.toContain('Example');
-    expect(panel.querySelector('article')?.getAttribute('aria-label')).toBe('computer-use 详情');
+    expect(panel.querySelector('article')?.getAttribute('aria-label')).toBe('browser-use 详情');
 
     installed = true;
     await act(async () => notifyNativeSkillMutation(bridge, { generation: 1, storeId: 'store' }));
@@ -463,8 +463,8 @@ test('Skill details prioritize versioned Markdown, identify the builtin, and ret
     const rows: UserSkillCataloguePage['entries'] = [
       {
         ...entries[0]!,
-        id: 'computer-use',
-        name: 'computer-use',
+        id: 'browser-use',
+        name: 'browser-use',
         source: null,
         state: 'unavailable' as const,
         reason: 'skill_capability_missing' as const,
@@ -503,7 +503,7 @@ test('Skill details prioritize versioned Markdown, identify the builtin, and ret
       },
     } as NativeBridge;
     await render(bridge);
-    await openDetail(host, 'computer-use');
+    await openDetail(host, 'browser-use');
     expect(panelHost.textContent).toContain('来源：内置技能');
     expect(panelHost.querySelector('.skill-document')?.getAttribute('aria-busy')).toBe('true');
     expect(panelHost.textContent).not.toContain('所需功能');
@@ -523,8 +523,8 @@ test('Skill details prioritize versioned Markdown, identify the builtin, and ret
     expect(Reflect.get(host.ownerDocument.defaultView!, 'skillExecuted')).toBeUndefined();
     await act(async () => release());
     expect(panelHost.querySelector('.skill-document h1')?.textContent).toBe('skill-000');
-    await openDetail(host, 'computer-use');
-    expect(panelHost.querySelector('.skill-document h1')?.textContent).toBe('computer-use');
+    await openDetail(host, 'browser-use');
+    expect(panelHost.querySelector('.skill-document h1')?.textContent).toBe('browser-use');
     const document = panelHost.querySelector('.skill-document');
     rows[0] = { ...rows[0]!, state: 'available', reason: null, missingCapabilities: [] };
     await refresh(bridge);
@@ -536,7 +536,7 @@ test('Skill details prioritize versioned Markdown, identify the builtin, and ret
     await act(async () => editorControl.current!.close());
     expect(panelHost.textContent).toBe('');
     expect(host.ownerDocument.activeElement?.getAttribute('aria-label')).toBe(
-      '查看 computer-use 详情',
+      '查看 browser-use 详情',
     );
     expect(calls.filter((call) => call.method === 'settings.skills.document')).toHaveLength(3);
     expect(calls.filter((call) => call.method === 'settings.skills.document.close')).toHaveLength(

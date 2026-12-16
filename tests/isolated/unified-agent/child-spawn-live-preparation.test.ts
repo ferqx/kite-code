@@ -59,7 +59,7 @@ test('exploration still requires the requested reachable function and exact sour
 for (const mode of ['accept_edits', 'auto', 'full'] as const)
   for (const role of ['worker', 'explore', 'review'] as const)
     test.skipIf(process.platform !== 'darwin')(
-      `live preparation uses actual default computer-use and the ${role}/${mode} child capability fence without provider calls`,
+      `live preparation uses actual default browser-use and the ${role}/${mode} child capability fence without provider calls`,
       async () => {
         const root = temporaryDirectory('kite-child-spawn-live-preparation-');
         let f: Awaited<ReturnType<typeof createChildSpawnFixture>> | undefined;

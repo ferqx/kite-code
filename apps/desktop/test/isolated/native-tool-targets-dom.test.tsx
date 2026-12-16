@@ -305,7 +305,7 @@ test('expanded tool groups show exact Skill identities and browser purposes in t
       const tool = {
         ...execution(ids[index]!, '1', {
           description,
-          ...(index < 2 ? { id: 'computer-use' } : { code: 'PRIVATE CODE' }),
+          ...(index < 2 ? { id: 'browser-use' } : { code: 'PRIVATE CODE' }),
           ...(index === 1 ? { path: 'references/browser-api.md' } : {}),
         }),
         id: `group-tool-${index}`,
@@ -322,7 +322,7 @@ test('expanded tool groups show exact Skill identities and browser purposes in t
     });
     await render(messages, true);
     expect([...host.querySelectorAll('.tool-step-target')].map((node) => node.textContent)).toEqual(
-      ['computer-use', 'computer-use · references/browser-api.md', ...purposes.slice(2)],
+      ['browser-use', 'browser-use · references/browser-api.md', ...purposes.slice(2)],
     );
     expect(
       [...host.querySelectorAll('.tool-activity-title')].map((node) => node.textContent),
@@ -395,18 +395,18 @@ test('browser rows hide ordinary execution data even with restored expanded stat
 test('generic Skill arguments retain identity and resource path without the call purpose', async () => {
   await fixture(async ({ host, render }) => {
     for (const [toolName, path, target] of [
-      ['load_skill', undefined, 'computer-use'],
+      ['load_skill', undefined, 'browser-use'],
       [
         'read_skill_resource',
         'references/browser-api.md',
-        'computer-use · references/browser-api.md',
+        'browser-use · references/browser-api.md',
       ],
     ] as const) {
       await render({
         id: `tool:${toolName}`,
         role: 'tool',
         toolName,
-        arguments: { skill_id: 'computer-use', ...(path ? { path } : {}), description: '查看天气' },
+        arguments: { skill_id: 'browser-use', ...(path ? { path } : {}), description: '查看天气' },
         text: '',
         status: 'running',
         settled: false,
@@ -427,16 +427,16 @@ test.each([
   ],
   [
     'skills.load',
-    { id: 'computer-use', description: '加载浏览器技能' },
+    { id: 'browser-use', description: '加载浏览器技能' },
     '加载技能',
-    'computer-use',
+    'browser-use',
     '已加载技能',
   ],
   [
     'skills.resource',
-    { id: 'computer-use', path: 'references/browser-api.md', description: '读取浏览器指南' },
+    { id: 'browser-use', path: 'references/browser-api.md', description: '读取浏览器指南' },
     '读取技能资料',
-    'computer-use · references/browser-api.md',
+    'browser-use · references/browser-api.md',
     '已读取技能资料',
   ],
 ] as const)('%s target stays readable through live, readonly child and saved receipt handoff', async (id, input, label, purpose, completedLabel) => {
@@ -510,12 +510,12 @@ test('legacy browser and Skill rows keep readable names without inventing a purp
   await fixture(async ({ host, render }) => {
     for (const [id, input, label, target] of [
       ['browser.execute', { code: 'PRIVATE CODE' }, '已使用浏览器', undefined],
-      ['skills.load', { id: 'computer-use' }, '已加载技能', 'computer-use'],
+      ['skills.load', { id: 'browser-use' }, '已加载技能', 'browser-use'],
       [
         'skills.resource',
-        { id: 'computer-use', path: 'references/browser-api.md' },
+        { id: 'browser-use', path: 'references/browser-api.md' },
         '已读取技能资料',
-        'computer-use · references/browser-api.md',
+        'browser-use · references/browser-api.md',
       ],
     ] as const) {
       const tool = execution(id, '1', input),

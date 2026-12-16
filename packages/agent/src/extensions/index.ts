@@ -144,6 +144,7 @@ export interface JobContext {
     readonly materialReviewed?: true;
     /** The Store accepted this Job's own human interaction or material review for dispatch. */
     readonly directApproval?: 'human' | 'model';
+    readonly acceptedGrant?: { readonly contractId: string; readonly scope: Json } | null;
     readonly snapshot?: { namespace: string; version: string; data: Json };
   };
 }

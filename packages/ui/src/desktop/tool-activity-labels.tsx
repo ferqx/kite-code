@@ -326,16 +326,16 @@ export function completedBrowserTool(message: Message) {
   return message.toolName === 'browser_execute' && confirmedToolSuccess(message);
 }
 
-/** Loading computer-use is setup for the browser action. Keep each receipt in the open trace. */
+/** Loading browser-use is setup for the browser action. Keep each receipt in the open trace. */
 export function completedBrowserTrace(tools: readonly Message[]) {
   return (
     tools.some(completedBrowserTool) &&
     tools.every((item) => {
       if (!confirmedToolSuccess(item)) return false;
       if (item.toolName === 'browser_execute') return true;
-      if (item.toolName === 'load_skill') return toolTarget(item) === 'computer-use';
+      if (item.toolName === 'load_skill') return toolTarget(item) === 'browser-use';
       return (
-        item.toolName === 'read_skill_resource' && toolTarget(item)?.startsWith('computer-use · ')
+        item.toolName === 'read_skill_resource' && toolTarget(item)?.startsWith('browser-use · ')
       );
     })
   );

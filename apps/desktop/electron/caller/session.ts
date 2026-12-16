@@ -703,9 +703,10 @@ export async function exportTrajectory(
   path: string,
   snapshot: import('@kite-ai/trajectory').TrajectorySnapshot,
   includeEvidence: boolean,
+  diagnostics = false,
 ): Promise<void> {
   this.assertGeneration(generation);
-  await this.trajectory.export(path, snapshot, includeEvidence);
+  await this.trajectory.export(path, snapshot, includeEvidence, diagnostics);
   this.assertGeneration(generation);
 }
 

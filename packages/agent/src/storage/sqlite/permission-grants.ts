@@ -10,7 +10,7 @@ import {
 } from '../../permission-grants';
 import type { DispatchInput, Store } from '../port';
 import { AgentError, type InteractionAnswer, type Json, type PermissionGrant } from '../types';
-import { shellGrantReview } from './authorization-check';
+import { authorizationCheckFact, shellGrantReview } from './authorization-check';
 import type { SqliteOperations } from './operations';
 
 const sessionCommand = 'builtin.shell.session-command';
@@ -395,6 +395,204 @@ function dispatchEpochMatches(
     value.session.workspace_id!,
   );
 }
+const desktopContract = 'builtin.shell.desktop-application';
+function reviewedDesktop(snapshot: DispatchInput['authorization']['snapshot']) {
+  if (snapshot?.namespace === 'builtin.business.permissions') {
+    const wrapper = snapshot.data;
+    if (!wrapper || typeof wrapper !== 'object' || Array.isArray(wrapper)) return;
+    if (wrapper.gate !== null) {
+      const gate = wrapper.gate;
+      if (
+        !gate ||
+        typeof gate !== 'object' ||
+        Array.isArray(gate) ||
+        gate.namespace !== 'builtin.planning' ||
+        gate.version !== '1'
+      )
+        return;
+      const plan = gate.data;
+      if (
+        !plan ||
+        typeof plan !== 'object' ||
+        Array.isArray(plan) ||
+        !plan.planning ||
+        typeof plan.planning !== 'object' ||
+        Array.isArray(plan.planning) ||
+        plan.planning.status !== 'disabled'
+      )
+        return;
+    }
+    snapshot = wrapper.current as NonNullable<typeof snapshot>;
+  }
+  const data = snapshot?.data;
+  if (
+    snapshot?.namespace !== 'builtin.permissions' ||
+    snapshot.version !== '1' ||
+    !data ||
+    typeof data !== 'object' ||
+    Array.isArray(data) ||
+    data.mode !== 'auto' ||
+    data.workspaceTrust !== true ||
+    !data.desktopReview
+  )
+    return;
+  const cap = data.capability;
+  const offer = parseGrantOffer(data.desktopReview);
+  const binding = offer.policyBindings[0];
+  const app = offer.scope;
+  if (
+    !cap ||
+    typeof cap !== 'object' ||
+    Array.isArray(cap) ||
+    cap.macosGuiShell !== true ||
+    cap.hardAllowed !== true ||
+    !app ||
+    typeof app !== 'object' ||
+    Array.isArray(app) ||
+    !app.identity ||
+    cap.desktopApplication !== app.identity ||
+    offer.contractId !== desktopContract ||
+    offer.ruleId !== 'builtin.shell.application' ||
+    offer.bindings.length !== 1 ||
+    !binding?.satisfiesCheck ||
+    binding.requireApproval ||
+    binding.capability.kind !== 'job' ||
+    binding.capability.definitionId !== 'shell.command' ||
+    binding.capability.definitionVersion !== '1'
+  )
+    return;
+  return offer;
+}
+// New grants for unrelated apps do not revoke a checked application. A clear always does.
+function desktopEpoch(db: SqliteOperations, store: string, subject: string, session: string) {
+  return String(
+    db.row(
+      "SELECT CAST(MAX(seq) AS TEXT) AS revision FROM permission_grant_change WHERE origin_store_id=? AND subject_id=? AND session_id=? AND kind='clear'",
+      store,
+      subject,
+      session,
+    )?.revision ?? '0',
+  );
+}
+// Only an actual checked, dispatched app scope can be a source. No synthetic human interaction.
+export function desktopApprovalStamp(db: SqliteOperations, input: DispatchInput, execution: Row) {
+  const auth = input.authorization;
+  if (
+    execution.kind !== 'job' ||
+    execution.adapter_id !== 'shell.command' ||
+    !auth.checkExecutionId ||
+    !auth.materialReviewed ||
+    auth.interactionId ||
+    auth.grant ||
+    auth.policyEvidenceId ||
+    !reviewedDesktop(auth.snapshot)
+  )
+    return {};
+  const value = target(db, input.executionId, input.expectedStoreId);
+  return {
+    desktopGrantEpoch: desktopEpoch(
+      db,
+      input.expectedStoreId,
+      String(value.command.subject_id),
+      String(execution.session_id),
+    ),
+  };
+}
+
+export const desktopApprovalCandidatesSql = `SELECT e.id,e.dispatch_authorization_json FROM execution e JOIN command c ON e.origin_command_id=c.id
+    WHERE e.origin_store_id=? AND e.session_id=? AND c.subject_id=? AND e.kind='job' AND e.adapter_id='shell.command'
+    AND e.definition_version='1' AND e.state='succeeded' AND e.dispatched=1 AND e.cancel_requested=0
+    AND json_extract(e.dispatch_authorization_json,'$.desktopGrantEpoch')=?
+    AND coalesce(json_extract(e.dispatch_authorization_json,'$.snapshot.data.current.data.desktopReview.scopeDigest'),
+                 json_extract(e.dispatch_authorization_json,'$.snapshot.data.desktopReview.scopeDigest'))=?
+    ORDER BY e.rowid DESC`;
+
+function priorDesktopApproval(
+  db: SqliteOperations,
+  value: ReturnType<typeof target>,
+  offer: GrantOffer,
+): GrantUse | null {
+  const current = value.execution;
+  if (
+    offer.contractId !== desktopContract ||
+    current.kind !== 'job' ||
+    current.adapter_id !== 'shell.command' ||
+    current.definition_version !== '1' ||
+    value.session.parent_id !== null
+  )
+    return null;
+  const revision = epoch(
+    db,
+    String(current.origin_store_id),
+    String(value.command.subject_id),
+    String(current.session_id),
+  );
+  const rows = db.rows(
+    desktopApprovalCandidatesSql,
+    current.origin_store_id!,
+    current.session_id!,
+    value.command.subject_id!,
+    desktopEpoch(
+      db,
+      String(current.origin_store_id),
+      String(value.command.subject_id),
+      String(current.session_id),
+    ),
+    offer.scopeDigest,
+  );
+  for (const row of rows) {
+    const auth = JSON.parse(
+      String(row.dispatch_authorization_json),
+    ) as DispatchInput['authorization'];
+    const original = reviewedDesktop(auth.snapshot);
+    if (
+      !original ||
+      !auth.allowed ||
+      !auth.checkExecutionId ||
+      !auth.materialReviewed ||
+      auth.interactionId ||
+      auth.grant ||
+      auth.policyEvidenceId ||
+      canonicalJson(original as unknown as Json) !== canonicalJson(offer as unknown as Json)
+    )
+      continue;
+    if (
+      db.row(
+        "SELECT id FROM command WHERE kind='authorization.invalidate' AND status='applied' AND cancelled=0 AND origin_store_id=? AND json_extract(receipt_json,'$.checkExecutionId')=?",
+        current.origin_store_id!,
+        auth.checkExecutionId,
+      )
+    )
+      continue;
+    try {
+      const { payload, result } = authorizationCheckFact(
+        db,
+        String(row.id),
+        auth.checkExecutionId,
+        auth.revision,
+      );
+      if (
+        result.decision !== 'approve_once' ||
+        !result.materialReviewed ||
+        payload.requireApproval !== false
+      )
+        continue;
+      const binding = offer.policyBindings[0]!;
+      return {
+        grantId: `desktop-${auth.checkExecutionId}`,
+        revision,
+        acceptedRevision: auth.revision,
+        offer,
+        binding: binding.capability,
+        reuseRevision: binding.reuseRevision,
+      };
+    } catch (error) {
+      if (!(error instanceof AgentError)) throw error;
+    }
+  }
+  return null;
+}
+
 export function verifyPermissionGrantDispatch(db: SqliteOperations, input: DispatchInput): void {
   const reference = input.authorization.grant;
   if (!reference) return;
@@ -423,6 +621,19 @@ export function verifyPermissionGrantDispatch(db: SqliteOperations, input: Dispa
   if (!policyBinding || policyBinding.reuseRevision !== reference.reuseRevision)
     throw new AgentError('permission_grant_changed');
   const value = target(db, input.executionId, input.expectedStoreId);
+  if (offer.contractId === desktopContract && reference.grantId.startsWith('desktop-')) {
+    const expected = reviewedDesktop(input.authorization.snapshot);
+    const actual = expected && priorDesktopApproval(db, value, expected);
+    if (
+      !actual ||
+      input.authorization.interactionId ||
+      input.authorization.checkExecutionId ||
+      input.authorization.policyEvidenceId ||
+      canonicalJson(actual as unknown as Json) !== canonicalJson(reference as unknown as Json)
+    )
+      throw new AgentError('permission_grant_changed');
+    return;
+  }
   const row = db.row('SELECT * FROM permission_grant WHERE id=?', reference.grantId);
   if (
     !row ||
@@ -601,6 +812,8 @@ export function callPermissionGrant(
           } satisfies GrantUse;
           break;
         }
+        if (!result && current.contractId === desktopContract)
+          result = priorDesktopApproval(db, value, current);
         if (result) break;
       }
     } else {

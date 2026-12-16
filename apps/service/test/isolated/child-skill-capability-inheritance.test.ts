@@ -51,7 +51,7 @@ test('automatic inherited skills intersect the actual child capabilities without
     allowedCapabilities: [],
   };
   try {
-    const child = await createWorkspaceAssembly({ ...base, inheritedSkillIds: ['computer-use'] });
+    const child = await createWorkspaceAssembly({ ...base, inheritedSkillIds: ['browser-use'] });
     try {
       expect(child.snapshotFacts.skills).toEqual([]);
       expect(child.snapshotFacts.tools.some((tool) => tool.id === 'browser.execute')).toBe(false);
@@ -80,11 +80,11 @@ test('explicit inherited requirements and unknown inherited IDs still fail befor
     workspaceRoot: f.workspace,
     profile: f.profile,
     toolIds: ['skills.load', 'skills.resource'],
-    inheritedSkillIds: ['computer-use'],
+    inheritedSkillIds: ['browser-use'],
   };
   try {
     await expect(
-      createWorkspaceAssembly({ ...base, selectedSkills: ['computer-use'] }),
+      createWorkspaceAssembly({ ...base, selectedSkills: ['browser-use'] }),
     ).rejects.toMatchObject({ code: 'skill_capability_missing' });
     await expect(
       createWorkspaceAssembly({ ...base, inheritedSkillIds: ['not-a-selected-skill'] }),
@@ -168,7 +168,7 @@ async function defaultScenario(selectedSkills?: string[], childBrowserAvailable 
     ]),
   );
   const parentSkillIds = selectedSkills ?? [
-    'computer-use',
+    'browser-use',
     'kite.skill-creator',
     'kite.skill-installer',
     'office.docx',
@@ -349,7 +349,7 @@ async function defaultScenario(selectedSkills?: string[], childBrowserAvailable 
       const binding = object(childSnapshot.configuration);
       const readonly = role === 'explore';
       const childSkillIds = readonly
-        ? parentSkillIds.filter((skillId) => skillId !== 'computer-use')
+        ? parentSkillIds.filter((skillId) => skillId !== 'browser-use')
         : parentSkillIds;
       for (const tool of object(binding.actualCapabilities).tools as Json[])
         expect(parentFacts.tools as Json[]).toContainEqual(tool);
@@ -404,7 +404,7 @@ test.skipIf(process.platform !== 'darwin')(
 );
 test.skipIf(process.platform !== 'darwin')(
   'an explicit browser skill requirement still rejects a read-only child before it starts',
-  () => defaultScenario(['computer-use']),
+  () => defaultScenario(['browser-use']),
   20000,
 );
 test.skipIf(process.platform !== 'darwin')(

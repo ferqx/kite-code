@@ -126,6 +126,12 @@
   width: 32px;
   padding: 0;
 }
+.kite-client .approval-application-scope {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
 .kite-client .tool-approval-form .approval-actions {
   margin-top: 12px;
 }

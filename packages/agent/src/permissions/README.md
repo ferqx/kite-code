@@ -150,7 +150,7 @@ Planning 默认宿主调用 `createBusinessPermissionPolicy`，并由 Planning o
 
 [shell.ts](shell.ts) 的 `createShellConfiguration` 接收 Workspace、选中工具及可信平台路径/环境，检查原资产后装配普通 Shell Tool/Job。输入请求与实际授权分开；`hostExecutionScope` 只读取最终已接纳证明，逐维求父子文件系统和网络交集。命令摘要绑定原命令、范围、环境、配置和执行/解析资产，真正启动前复核初始化时保存的同一资产清单。前台无截止时限规范化为 null，与显式600000不同；不改变执行端原默认行为，也不新增默认期限。Shell 描述仅处理版本1的准确 Tool execute／launch 或 Job command，非 Shell 请求返回未匹配，不覆盖合法同名 Model。固定危险拒绝在权限层判定，Job 不重复作业务拒绝；原 8192 proof 上限及失败关闭保持。Service 不保留策略或范围解释副本。
 
-Auto 模式的桌面图形 Shell 仅对准确 Job 准备风险材料，包括原命令、实际执行目录和当前用户的 Aqua、文件、网络范围。材料的 digest 绑定本次范围和原执行资产。图形 Job 每次独立审核，父 Tool 与其他 Job 的审批证据不能继承。Job 启动时的 scope 读取同时检查直接批准类型、各叶图形范围及同一原命令的审核材料。 [授权契约](../../../../docs/active/authorization.md)
+除[固定桌面操作](../../../../docs/active/authorization.md#内置桌面应用操作)外，Auto 模式的桌面图形 Shell 仅对准确 Job 准备风险材料，包括原命令、实际执行目录和当前用户的 Aqua、文件、网络范围。材料的 digest 绑定本次范围和原执行资产。图形 Job 每次独立审核，父 Tool 与其他 Job 的审批证据不能继承。Job 启动时的 scope 读取同时检查直接批准类型、各叶图形范围及同一原命令的审核材料。 [授权契约](../../../../docs/active/authorization.md)
 
 [shell-search](shell-search.ts) 只为固定 rg 的已知参数形式提供只读证明，按长选项、短选项组和取值消费 argv，只有未作为参数值消费的 `--` 才终止选项。执行 hooks、外部解压 `-z/--search-zip`、未知／缩写参数均退出 safeRead，不新增普通 Shell hard deny；真正终止符后的内容仍按字面量处理。固定二进制和 no-config 重写保持，不能据命令名授予更大权限。该证明依赖有限参数识别，真实执行范围仍由原最终授权与平台后端决定。
 

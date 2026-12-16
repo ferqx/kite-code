@@ -586,7 +586,7 @@ KITE_RUN_LIVE_CODEX_GUIDANCE=1 bun run tests/e2e/live/model/foreground-guidance-
 
 [子角色 runner](child-spawn.live.ts)通过实际 Service／HTTP／SQLite、默认角色与知识目录运行 `worker/explore/review × accept_edits/auto/full` 九格。三种业务场景沿用历史名称，写入任务交给默认 `general`，探索和审查交给只读 `explore`。显式入口为 `KITE_RUN_LIVE_CHILD_SPAWN=1 bun tests/e2e/live/model/child-spawn.live.ts <dist/acceptance 下新的自有绝对目录>`，固定使用 `gpt-6.1-terra`、低思考，不设置测试总请求数、总期限或单 HTTP 期限。保留原产品取消、子执行期限、权限及 8000ms 自动审核规则；逐张人工卡保存准确请求，由操作者核范围后提供原答案，不批量伪造批准。输入、输出、wire 和 Tool→执行引用均保留原身份并完整分页；业务结论必须另外阅读原始证据核验。
 
-该测试保留父默认的真实 `computer-use` 知识和浏览器能力，验证分析子角色收窄能力后能省略不适用的默认知识，普通子角色保留能力。源码装配的资产定位仅桥接到真实发布 guardian，其他实现使用当前源码；不模拟能力可用，也不进行浏览器操作。[离线回归](../../../isolated/unified-agent/child-spawn-live-preparation.test.ts)验证同一准备路径和真实报告判定，零外部模型请求。当前 runner 保留 SDK 的中性错误分类，让暂时性模型错误继续走原 Runtime 重试；不会用测试包装异常取消该资格，也不自建重试。
+该测试保留父默认的真实 `browser-use` 知识和浏览器能力，验证分析子角色收窄能力后能省略不适用的默认知识，普通子角色保留能力。源码装配的资产定位仅桥接到真实发布 guardian，其他实现使用当前源码；不模拟能力可用，也不进行浏览器操作。[离线回归](../../../isolated/unified-agent/child-spawn-live-preparation.test.ts)验证同一准备路径和真实报告判定，零外部模型请求。当前 runner 保留 SDK 的中性错误分类，让暂时性模型错误继续走原 Runtime 重试；不会用测试包装异常取消该资格，也不自建重试。
 
 [canonical 导出](live-canonical-evidence.ts)读取每次原模型的可核输入和持久输出，包括失败／取消的原前缀。归档 `complete` 表示原证据已完整读取并核验；每份 `output.complete` 仍表达模型响应自身是否完整。失败前缀可完整归档而保持 `output.complete:false`，不因此否定后继合法重试；活动响应、inspector 读取失败和请求身份不符仍不能声明归档完整，不合成空输出。[真实 Runtime 离线回归](../../../isolated/unified-agent/live-canonical-evidence.test.ts)核 140,000 字节失败前缀、正常重试、零事件失败、取消及缺失 inspector，零外部模型请求。子 Agent 禁止创建下一层的独立执行边界由[Agent owner](../../../../packages/agent/src/extensions/task/README.md)维护，单层真实场景通过不能代替这个拒绝回归。
 
@@ -1098,7 +1098,7 @@ bun tests/e2e/live/model/questionnaire.live.ts --output=D:/owned-directory/quest
 
 ## Windows 原生附件路径实测
 
-2026-10-19，Windows x64／Bun1.4.3／Electron44.3.0，在单独构建的普通 Native 开发窗口、独立 Profile 和合成 Workspace 中，通过真实 Windows 文件选择器操作 `+ → 选择文件 → 发送`。使用现有用户配置的 `deepseek`／`deepseek-v4-flash`／`chat-completions`，自动审核模式；配置与凭据只读，不发送仓库正文或用户文件。此项由 `computer-use` 驱动系统窗口，不是上述浏览器 runner 的通过记录，也未给 dev/prod 添加测试开关。
+2026-10-19，Windows x64／Bun1.4.3／Electron44.3.0，在单独构建的普通 Native 开发窗口、独立 Profile 和合成 Workspace 中，通过真实 Windows 文件选择器操作 `+ → 选择文件 → 发送`。使用现有用户配置的 `deepseek`／`deepseek-v4-flash`／`chat-completions`，自动审核模式；配置与凭据只读，不发送仓库正文或用户文件。此项由 `browser-use` 驱动系统窗口，不是上述浏览器 runner 的通过记录，也未给 dev/prod 添加测试开关。
 
 工作区内含中文、空格、方括号的 ini 实际读取成功，模型最终回复文件中的准确合成标记。工作区外文件的实际 `files.read` 返回 `file_path_invalid`，同一 Run 后续模型解释拒绝并正常结束；两场景各两次成功的主模型执行、一次 Files，Run 均为 `completed`，没有 `context_source_unavailable`。只读 Store 与完整 Artifact 输入快照另核真实 `file:` 引用受理、工具结果进入下一模型、外部说明及文件正文未进入输入；脱敏报告只保存模型／协议、终态、工具错误与计数，未保存凭据、请求或响应正文。现有[越界回归](../../../../apps/service/test/isolated/assembly-file-denial.test.ts)以 `bun test apps/service/test/isolated/assembly-file-denial.test.ts` 运行，1项／13断言通过。
 

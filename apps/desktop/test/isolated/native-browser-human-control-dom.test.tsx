@@ -135,7 +135,7 @@ async function fixture(
               role: 'tool',
               turnId,
               toolName: 'load_skill',
-              target: 'computer-use',
+              target: 'browser-use',
               text: '',
               status: 'completed',
               settled: true,

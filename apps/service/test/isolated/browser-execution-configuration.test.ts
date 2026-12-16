@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { Json, ToolResult } from '@kite-ai/agent/extensions';
-import { createBuiltinComputerUseSkillSource } from '@kite-ai/agent/skills';
+import { createBuiltinBrowserUseSkillSource } from '@kite-ai/agent/skills';
 import { skillFilePath } from '../../src/skill-file-reads';
 
 // Module/asset stand-ins live only in a child process. No Native, interpreter,
@@ -86,10 +86,10 @@ async function scenario(kind: string) {
       : {}),
   };
   const save = () => writeFileSync(file, JSON.stringify(configuration));
-  const builtinSkill = createBuiltinComputerUseSkillSource();
+  const builtinSkill = createBuiltinBrowserUseSkillSource();
   const { version: skillVersion } = (await builtinSkill.list()).entries[0]!;
   await builtinSkill.dispose();
-  const browserApiPath = skillFilePath('computer-use', skillVersion, 'references/browser-api.md');
+  const browserApiPath = skillFilePath('browser-use', skillVersion, 'references/browser-api.md');
   save();
   const executable = realpathSync(process.execPath);
   const host = configModule.createDefaultProcessConfiguration({
@@ -123,7 +123,7 @@ async function scenario(kind: string) {
       ? [[finish]]
       : [
           call('load', 'load_skill', {
-            skill_id: 'computer-use',
+            skill_id: 'browser-use',
           }),
           ...(kind !== 'disabled'
             ? [
@@ -353,9 +353,7 @@ async function scenario(kind: string) {
       expect(names).not.toContain('browser_execute');
       expect(snapshot.browser.execution).toBeUndefined();
       expect(snapshot.modelHiddenToolIds ?? []).toEqual([]);
-      expect(snapshot.actualCapabilities.skills.some(({ id }) => id === 'computer-use')).toBe(
-        false,
-      );
+      expect(snapshot.actualCapabilities.skills.some(({ id }) => id === 'browser-use')).toBe(false);
       // Removing the explicit legacy item leaves the old effective defaults
       // identical. Recovery must select those frozen defaults, not today's Native default.
       delete configuration.tools;
@@ -389,7 +387,7 @@ async function scenario(kind: string) {
         expect({ status: loaded.status, result: loaded.result }).toMatchObject({
           status: 'succeeded',
         });
-        expect(JSON.stringify(loaded.result)).toContain('Computer use');
+        expect(JSON.stringify(loaded.result)).toContain('Browser use');
         expect(JSON.stringify(loaded.result)).toContain(browserApiPath);
         expect(
           executions.find((execution) => execution.definitionId === 'files.read'),
@@ -402,7 +400,7 @@ async function scenario(kind: string) {
         expect(snapshot.actualCapabilities.skills).toEqual(
           expect.arrayContaining([
             {
-              id: 'computer-use',
+              id: 'browser-use',
               version: expect.any(String),
               requiredCapabilities: ['browser.execute'],
             },
@@ -411,7 +409,7 @@ async function scenario(kind: string) {
       } else {
         expect(loaded.status).toBe('failed');
         expect(JSON.stringify(loaded.result)).toContain('skill_capability_missing');
-        expect(snapshot.actualCapabilities.skills.some(({ id }) => id === 'computer-use')).toBe(
+        expect(snapshot.actualCapabilities.skills.some(({ id }) => id === 'browser-use')).toBe(
           false,
         );
       }

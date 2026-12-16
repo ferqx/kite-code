@@ -1,19 +1,19 @@
 import { expect, test } from 'bun:test';
-import { createBuiltinComputerUseSkillSource } from '../../../src/skills';
+import { createBuiltinBrowserUseSkillSource } from '../../../src/skills';
 
-test('packaged computer-use knowledge is versioned, capability-gated and immutable', async () => {
-  const source = createBuiltinComputerUseSkillSource();
+test('packaged browser-use knowledge is versioned, capability-gated and immutable', async () => {
+  const source = createBuiltinBrowserUseSkillSource();
   try {
-    await expect(source.load({ id: 'builtin:computer-use' })).rejects.toMatchObject({
+    await expect(source.load({ id: 'builtin:browser-use' })).rejects.toMatchObject({
       code: 'skill_not_discovered',
     });
     const first = (await source.list()).entries[0]!;
-    expect(first.name).toBe('computer-use');
+    expect(first.name).toBe('browser-use');
     expect(first.requiredCapabilities).toEqual(['browser.execute']);
     first.name = 'changed';
     first.requiredCapabilities.length = 0;
     const original = (await source.list()).entries[0]!;
-    expect(original.name).toBe('computer-use');
+    expect(original.name).toBe('browser-use');
     expect(original.requiredCapabilities).toEqual(['browser.execute']);
     const preview = await source.readDocument({
       id: original.id,
@@ -91,8 +91,8 @@ test('packaged computer-use knowledge is versioned, capability-gated and immutab
 });
 
 test('the script fixture selects separate immutable knowledge with identical discovery metadata', async () => {
-  const ordinary = createBuiltinComputerUseSkillSource();
-  const scripted = createBuiltinComputerUseSkillSource('script');
+  const ordinary = createBuiltinBrowserUseSkillSource();
+  const scripted = createBuiltinBrowserUseSkillSource('script');
   try {
     const { version: defaultVersion, ...defaultEntry } = (await ordinary.list()).entries[0]!;
     const { version, ...entry } = (await scripted.list()).entries[0]!;

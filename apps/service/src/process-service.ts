@@ -297,6 +297,7 @@ export async function assembleProcessService(
         ? await configure(startup, hostContext)
         : createDefaultProcessConfiguration({
             ordinaryHostTools: true,
+            allowedToolCapabilities: shell?.env.KITE_AGENT_DESKTOP ? ['shell.execute'] : [],
             profile: selected,
             observerSubjectId: subjectId,
             hostConfiguration: startup.hostConfiguration,
@@ -777,6 +778,7 @@ async function packagedShellAssets(
     'KITE_DOCUMENTS_NODE',
     'KITE_OFFICE_SKILLS_DIR',
     'KITE_OFFICE_CLI',
+    'KITE_AGENT_DESKTOP',
     'KITE_SKILL_CLI',
     'KITE_SKILL_NODE',
     'KITE_SKILL_USER_ROOT',
@@ -819,7 +821,14 @@ async function packagedShellAssets(
     ...(bubblewrap ? { linux: { bubblewrapPath: realpathSync.native(bubblewrap) } } : {}),
     host: {
       controlBase: profile.coordinationPath,
-      ...(macosGui ? { macosGui: true as const } : {}),
+      ...(macosGui
+        ? {
+            macosGui: true as const,
+            ...(skillCli?.env.KITE_AGENT_DESKTOP
+              ? { desktopCli: skillCli.env.KITE_AGENT_DESKTOP }
+              : {}),
+          }
+        : {}),
       temporaryRoot: prepareOutputStaging(join(profile.coordinationPath, 'shell-staging')),
       trustedExecutables: [],
       protectedRoots: [],

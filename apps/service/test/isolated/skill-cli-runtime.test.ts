@@ -87,3 +87,21 @@ test.skipIf(process.platform !== 'win32')(
   },
   30000,
 );
+
+test('packaged desktop CLI and platform helpers are checked before Shell discovery', async () => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'kite desktop ')));
+  try {
+    await buildSkillCli(base);
+    const entry = join(base, 'service.js');
+    const executable = skillCliRuntime(entry)!.env.KITE_AGENT_DESKTOP!;
+    const version = Bun.spawnSync([executable, '--version']);
+    expect(version.exitCode).toBe(0);
+    expect(version.stdout.toString().trim()).toBe('agent-desktop 1.4.1');
+    renameSync(executable, `${executable}.original`);
+    expect(skillCliRuntime(entry)?.env.KITE_AGENT_DESKTOP).toBeUndefined();
+    writeFileSync(executable, 'changed', { mode: 0o755 });
+    expect(skillCliRuntime(entry)?.env.KITE_AGENT_DESKTOP).toBeUndefined();
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+}, 30000);

@@ -1336,7 +1336,12 @@ export function registerPermissionsTests() {
               },
             },
           });
-          expect((await f.store.listInteractions(f.base)).interactions).toHaveLength(0);
+          const history = (await f.store.listInteractions(f.base)).interactions;
+          if (decision === 'ask_user')
+            expect(history).toMatchObject([
+              { state: 'answered', answer: { kind: 'approval', decision: 'deny' } },
+            ]);
+          else expect(history).toHaveLength(0);
           expect(existsSync(join(f.workspace, 'gui-effect'))).toBe(false);
         } finally {
           await f.close();

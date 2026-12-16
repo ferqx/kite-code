@@ -17,9 +17,10 @@ const officeSkills = [
 
 test('packaged registry lists all built-in skills', () => {
   expect(createBuiltinSkillSources().map(({ id }) => id)).toEqual([
-    'computer-use',
+    'browser-use',
     'kite.skill-creator',
     'kite.skill-installer',
+    'computer-use',
     ...officeSkills.map(([key]) => `office.${key}`),
   ]);
 });

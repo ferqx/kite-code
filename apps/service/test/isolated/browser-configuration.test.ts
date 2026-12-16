@@ -422,7 +422,7 @@ test.skipIf(process.platform !== 'darwin' || !!nativeBrowserUnavailableReason())
         { id: 'skills.resource', enabled: true },
       ];
       f.save();
-      f.emit({ name: 'load_skill', input: { skill_id: 'computer-use' } });
+      f.emit({ name: 'load_skill', input: { skill_id: 'browser-use' } });
       expect((await f.run()).run?.status).toBe('completed');
       const request = f.requests.at(-1)!;
       const definitions = (
@@ -433,7 +433,7 @@ test.skipIf(process.platform !== 'darwin' || !!nativeBrowserUnavailableReason())
         'use browser_tabs if it is available in the current tool catalog. Otherwise report',
       );
       const knowledge = (request.messages as { role: string; content: unknown }[]).filter(
-        ({ content }) => typeof content === 'string' && content.includes('# Computer use'),
+        ({ content }) => typeof content === 'string' && content.includes('# Browser use'),
       );
       expect(knowledge.map(({ role }) => role)).toEqual(['user']);
       const body = knowledge[0]?.content;

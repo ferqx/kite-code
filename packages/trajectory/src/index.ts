@@ -2,6 +2,7 @@ export * from './bundle';
 export * from './compatibility';
 export * from './cursor';
 export * from './delivery';
+export * from './diagnostics';
 export * from './display';
 export * from './events';
 export * from './evidence';

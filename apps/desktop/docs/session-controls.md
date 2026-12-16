@@ -6,7 +6,7 @@
 
 [NativeApproval](../src/native-approval.tsx)复用原 [Approval](../../../packages/ui/src/desktop/Approval.tsx)按钮与范围菜单，只消费原冻结请求的 `options`。主按钮仅批准本次；对已核实的普通文件、Shell 和网页读取请求，按钮短文案表达实际动作。已识别的后续范围在分体菜单只显示一行，目标留在审批卡，完整授权信息仍可从原会话授权记录查看；未知范围沿原展示，不新增选项。每次只提交原 optionId，deny 不带选项。Shell、文件和 worktree 不各设答案格式，Main IPC 与持久 answer journal 同步拒绝旧 grant 字段及客户端自报 scope。已知 `shell.execute`、`shell.launch` 和 `shell.command` 的版本1显示准确原命令。工具标签与等宽目标分层，超宽单行省略。普通 Shell 的 Tooltip 在命令正文核实后启用，显示完整原命令。其他工具显示原身份和摘要，Tooltip 可查看核实后的原审批请求。`InteractionCard.renderApproval` 的紧凑模式自动沿原附件 reader 的身份、hash、UTF-8 和 EOF 资格核实完整正文，失败可重试；未读完、换卡、提交中或未知时禁用。回答仍走当前 Native／Main／公共 Client 原链，不建立第二个提交入口。
 
-普通审批与 macOS 应用操作审批共用 [Approval](../../../packages/ui/src/desktop/Approval.tsx)的卡头和圆角按钮。标题、工具行和操作文字使用 13px，拒绝与批准操作靠右排列。应用审批标题右侧依次显示点击指针图标、「请求操作」、加重的应用名与操作描述。应用名来自冻结请求，描述来自与原 Job 匹配的 Shell Tool 请求。历史布尔请求使用「图形执行」标签。卡头右侧是静态信息，中间保留与普通 Shell 命令行等高的空白。主按钮显示「允许操控 Electron」等具体动作并提交原单次选项。过长的应用名和描述随窗口宽度省略。
+普通审批与 macOS 应用操作审批共用 [Approval](../../../packages/ui/src/desktop/Approval.tsx)的卡头和圆角按钮。标题、工具行和操作文字使用 13px，拒绝与批准操作靠右排列。应用审批标题右侧依次显示点击指针图标、「请求操作」、加重的应用名与操作描述。应用名来自冻结请求，描述来自与原 Job 匹配的 Shell Tool 请求。历史布尔请求使用「图形执行」标签。卡头右侧是静态信息，中间保留与普通 Shell 命令行等高的空白。只有单次选项时，主按钮显示「允许操控 Electron」等具体动作。具备已核实的应用授权选项时，审批卡展示授权范围，并显示「本会话内允许」及「仅此次」，分别提交对应的原 optionId。过长的应用名和描述随窗口宽度省略。
 
 [NativeApprovalGroup](../src/native-approval-group.tsx)将当前普通工具审批归入替代主输入框的一张独立浮卡；右上角“‹ 1/3 ›”一次只挂载一项原 `InteractionCard` 与准确 `approval ID` article，翻页不回答其他项，主 Agent 默认先展示当前 Run 的待批项。runless Shell Job 需要以实际父 Tool 和原 Store／Session／根工作身份关联。当前运行有待批证据且首屏缺少对应卡时，Controller 先发布已核实的首屏，再在同一待批快照后台查找，并保留原分页游标。手动翻页、选择变化和读取范围失效会取消原查找。用户主动选择或正在操作的原卡保持，消失后重新选择。已核实的较早轮次标明归属。主 Agent 不显示名称；子 Agent 名称按实际 Store／Session／Run 核实，未匹配时显示“子 Agent”，不将内部 UUID 当名称。[ApprovalHeader](../../../packages/ui/src/desktop/ApprovalHeader.tsx)按准确 Store／Session 的随机身份确定固定池中的图标及语义色槽，翻页、重开或新 Run 不重新随机。附件读取、独立 grant、在途／未知禁用、原答案身份与迟到隔离均沿原链；MCP 来源／凭据授权、问题及计划不进入普通审批组。
 
@@ -66,7 +66,7 @@
 
 ## 原会话输入区权限与停止
 
-macOS 桌面端的「自动审核」为每次图形 Shell 请求核对原命令，批准后开始原 Job。正在自动审批时，原命令工具行显示原请求填写的应用名称，审核状态来自同一会话的 Job。其他权限模式按已核实的 Job 策略在[共用审批卡](#原审批面板与授权观察)呈现应用操作。图形 Shell 的输出和终态归原 Job。 [产品范围](../../../docs/handbook/features/tools-and-approvals.md) · [Native Shell 制品回归](../test/isolated/native-shell-lifecycle-bundle.test.ts)
+除[受限的桌面应用操作](../../../docs/handbook/features/tools-and-approvals.md#桌面应用授权)外，macOS 桌面端的「自动审核」为每次图形 Shell 请求核对原命令，批准后开始原 Job。正在自动审批时，原命令工具行显示原请求填写的应用名称，审核状态来自同一会话的 Job。其他权限模式按已核实的 Job 策略在[共用审批卡](#原审批面板与授权观察)呈现应用操作。图形 Shell 的输出和终态归原 Job。 [产品范围](../../../docs/handbook/features/tools-and-approvals.md) · [Native Shell 制品回归](../test/isolated/native-shell-lifecycle-bundle.test.ts)
 
 项目名称、会话与分区表单使用 [Dialog 的小型对话框布局](../../../packages/ui/src/desktop/components/ui/dialog.tsx)，与全窗[应用确认框](../../../packages/ui/src/desktop/FullPermissionConfirmationDialog.tsx)共用遮罩、标题和底部操作样式。表单保留输入焦点、字段校验和原操作的提交状态。全窗确认仍由独立原生窗口接管，取消、关闭与焦点恢复沿各自宿主处理。
 

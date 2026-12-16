@@ -236,7 +236,9 @@ test('uninstall rejects built-in IDs, path inputs, stale versions and occupied t
     },
   });
   for (const skillId of [
+    'browser-use',
     'computer-use',
+    'user-skill.browser-use',
     'user-skill.computer-use',
     'user-skill.//other',
     'first-skill',

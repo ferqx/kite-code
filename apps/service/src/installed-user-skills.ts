@@ -5,7 +5,7 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { AgentError } from '@kite-ai/agent';
 import type { Json } from '@kite-ai/agent/extensions';
 import {
-  builtinComputerUseSkillId,
+  builtinBrowserUseSkillId,
   type KnowledgeFileAccess,
   KnowledgeReadCleanupError,
   SkillError,
@@ -40,7 +40,10 @@ export const pluginSkillSnapshotIdentity = (path: string) =>
 const slug = /^[a-z\d](?:[a-z\d-]{0,62}[a-z\d])?$/;
 const reserved = /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$/;
 const validDirectory = (name: string) =>
-  slug.test(name) && !reserved.test(name) && name !== builtinComputerUseSkillId;
+  slug.test(name) &&
+  !reserved.test(name) &&
+  name !== builtinBrowserUseSkillId &&
+  name !== 'computer-use';
 
 export interface InstalledUserSkill {
   readonly id: string;

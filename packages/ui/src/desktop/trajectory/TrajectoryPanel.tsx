@@ -123,6 +123,7 @@ export interface TrajectoryPanelProps {
   mode: 'live' | 'history' | 'replay';
   playing: boolean;
   offline?: boolean;
+  verifiedDiagnostics?: boolean;
   visible?: boolean;
   loading?: boolean;
   exhausted: boolean;
@@ -146,7 +147,7 @@ export interface TrajectoryPanelProps {
   onEvidenceOpen?: (event: TrajectoryEvent, reference: TrajectoryEvidenceRef) => void;
   onEvidenceClose?: () => void;
   evidence?: TrajectoryEvidenceView | null;
-  onExport?: (includeEvidence: boolean) => void;
+  onExport?: (includeEvidence: boolean, diagnostics?: true) => void;
   onOpenOffline?: () => void;
   relatedTrajectories?: readonly {
     parentNodeId: string;
@@ -1348,7 +1349,15 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
       <header className={cn('trajectory-toolbar', props.closeButton && 'session-dock-heading')}>
         <div className="trajectory-heading">
           {props.closeButton ? <SessionDockTitle kind="trajectory" /> : <h2>执行轨迹</h2>}
-          <Badge>{props.offline ? '离线重放' : props.mode === 'live' ? '实时' : '历史'}</Badge>
+          <Badge>
+            {props.offline
+              ? props.verifiedDiagnostics
+                ? '脱敏诊断 · 相对时间'
+                : '离线重放'
+              : props.mode === 'live'
+                ? '实时'
+                : '历史'}
+          </Badge>
         </div>
         <div className="trajectory-toolbar-actions">
           {props.newEventsAvailable && (
@@ -1386,6 +1395,9 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
                   <>
                     <DropdownMenuItem onSelect={() => props.onExport?.(false)}>
                       导出事件
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => props.onExport?.(false, true)}>
+                      导出脱敏诊断包
                     </DropdownMenuItem>
                     <DropdownMenuItem onSelect={() => props.onExport?.(true)}>
                       导出含证据

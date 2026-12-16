@@ -23,6 +23,7 @@ export interface PreparedMacosShellLaunch {
   runtimeTemp: import('./launch-identity').LaunchIdentity;
   profileDigest?: string;
   preserveHostHome?: boolean;
+  desktopEnv?: Record<string, string>;
   hostScope?: HostShellExecutionScope;
   cleanup(): void;
 }

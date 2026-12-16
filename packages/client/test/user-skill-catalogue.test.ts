@@ -43,7 +43,7 @@ const page = (rows = entries): UserSkillCataloguePage => ({
 test('document preview verifies exact identity, connection and byte budget without acquiring execution capabilities', async () => {
   const identity = {
     storeId: 'store',
-    skillId: 'computer-use',
+    skillId: 'browser-use',
     skillVersion: 'a'.repeat(64),
     revision: 'b'.repeat(64),
   };

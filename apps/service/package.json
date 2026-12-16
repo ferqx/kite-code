@@ -55,6 +55,7 @@
   "devDependencies": {
     "@kite-ai/trace-extension-sdk": "workspace:*",
     "@modelcontextprotocol/server": "2.5.0",
-    "@types/ws": "8.18.2"
+    "@types/ws": "8.18.2",
+    "agent-desktop": "1.4.1"
   }
 }

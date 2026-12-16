@@ -43,7 +43,7 @@ export function registerSelectionTests() {
     const connection = client();
     const skills = [
       ['code-simplification', 'code-simplification', 'workspace'],
-      ['computer-use', 'computer-use', 'builtin'],
+      ['browser-use', 'browser-use', 'builtin'],
       ['document-before-commit', 'document-before-commit', 'workspace'],
       ['kite.skill-creator', 'skill-creator', 'builtin'],
       ['kite.skill-installer', 'skill-installer', 'builtin'],

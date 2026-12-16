@@ -219,6 +219,7 @@ export async function fixture(
     persistentPermissions?: boolean;
     hostBoundary?: boolean;
     macosGui?: true;
+    desktopCli?: string;
     child?: boolean;
     childCount?: number;
     delayCollection?: boolean;
@@ -308,6 +309,7 @@ export async function fixture(
                   host: {
                     controlBase: control,
                     ...(options.macosGui ? { macosGui: true as const } : {}),
+                    ...(options.desktopCli ? { desktopCli: options.desktopCli } : {}),
                     protectedRoots: [],
                     readonlyAssets: [],
                     runtimeReadOnlyRoots: [],

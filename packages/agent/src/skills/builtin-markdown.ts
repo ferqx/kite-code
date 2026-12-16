@@ -2,8 +2,13 @@ import { createHash } from 'node:crypto';
 import { type SkillDocument, SkillError, type SkillSummary } from './index';
 
 /** Source for a packaged skill whose instructions fit in a single Markdown file. */
-export function createBuiltinMarkdownSkill(name: string, description: string, body: string) {
-  const id = `kite.${name}`;
+export function createBuiltinMarkdownSkill(
+  name: string,
+  description: string,
+  body: string,
+  requiredCapabilities: string[] = [],
+  id = `kite.${name}`,
+) {
   const sourceId = `builtin:${id}`;
   const version = createHash('sha256').update(body).digest('hex');
   const summary: SkillSummary = {
@@ -12,7 +17,7 @@ export function createBuiltinMarkdownSkill(name: string, description: string, bo
     name,
     description,
     location: `${sourceId}/SKILL.md`,
-    requiredCapabilities: [],
+    requiredCapabilities,
   };
   const document: SkillDocument = { ...summary, body };
   let discovered = false;
@@ -40,6 +45,8 @@ export function createBuiltinMarkdownSkill(name: string, description: string, bo
         availableCapabilities?: readonly string[];
       }) {
         check(input.id, input.version);
+        if (requiredCapabilities.some((id) => !input.availableCapabilities?.includes(id)))
+          throw new SkillError('skill_capability_missing');
         return { ...structuredClone(document), resources: [] };
       },
       async readDocument(input: { id: string; version: string; maxTextBytes: number }) {

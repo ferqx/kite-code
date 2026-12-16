@@ -140,7 +140,7 @@ export function scriptBrowser(call: (method: string, args: unknown) => Promise<u
   }
   return Object.freeze({
     open: async (url: string) => tab(await call('open', { url })),
-    // The ordinary computer-use reference also names these read handles.
+    // The ordinary browser-use reference also names these read handles.
     page: tab,
     snapshot: () => withSnapshotText(call('snapshot', {})),
     screenshot: () => call('screenshot', {}),

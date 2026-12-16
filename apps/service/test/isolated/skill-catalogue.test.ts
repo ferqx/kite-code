@@ -195,10 +195,15 @@ test('default scoped Skill HTTP catalogue is complete, locally unavailable and s
     }
     timing('paging_complete', { entries: all.length });
     expect(all.map((entry) => entry.id).sort()).toEqual(
-      [...skills.map((skill) => skill.id), 'computer-use', ...availableBuiltinSkillIds].sort(),
+      [
+        ...skills.map((skill) => skill.id),
+        'browser-use',
+        'computer-use',
+        ...availableBuiltinSkillIds,
+      ].sort(),
     );
-    expect(all.find((entry) => entry.id === 'computer-use')).toMatchObject({
-      name: 'computer-use',
+    expect(all.find((entry) => entry.id === 'browser-use')).toMatchObject({
+      name: 'browser-use',
       source: null,
       enabled: true,
       state: 'unavailable',

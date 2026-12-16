@@ -117,6 +117,7 @@ export const traceEventViewSchema = z.discriminatedUnion('kind', [
         definitionId: true,
         childSessionId: true,
         display: true,
+        diagnostic: true,
       })
       .extend({ ...attribution, childSessionRef: opaqueIdSchema.optional() }),
   }),

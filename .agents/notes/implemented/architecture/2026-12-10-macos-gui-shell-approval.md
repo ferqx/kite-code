@@ -4,6 +4,8 @@ Status: implemented
 
 Auto mode approval was later delegated to the model under the [graphical Shell Auto policy](2026-12-10-macos-gui-shell-auto-review.md). The one-time user decision still applies in Request Approval and Full. The native authority and supervision design below still applies in all modes.
 
+The [application-scoped decision](2026-12-16-desktop-application-approval.md) supersedes the per-command requirement only for verified built-in desktop operations. All other GUI commands retain the existing boundary.
+
 ## Problem
 
 The desktop Shell applies Seatbelt in every ordinary file and network scope. In the reported desktop session, that profile blocked the macOS services used to register Electron and Chrome. A controlled allowlist cleared initial application registration, then macOS rejected the Chromium renderer and helper processes' own sandbox initialization with `forbidden-sandbox-reinit`. The first recorded failure was separate. A Shell with no network could not start the test's TCP listener, and Bun reported EADDRINUSE.

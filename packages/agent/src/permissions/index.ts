@@ -64,6 +64,8 @@ export interface CapabilityDescription extends CapabilityIdentity {
   readonly windowsNativeUserProcess?: true;
   /** Trusted macOS graphical Shell contract. Only the exact Job can receive approval. */
   readonly macosGuiShell?: true;
+  /** Digest of the app bundle, verified desktop program location and fixed adapter. */
+  readonly desktopApplication?: string;
   readonly reviewBehavior?: ToolBehaviorBinding;
   readonly grantOffers?: readonly GrantCandidate[];
   readonly grantBehavior?: { readonly contractRef: string; readonly configurationDigest: string };
@@ -222,6 +224,10 @@ function validDescription(description: CapabilityDescription) {
         !description.requiresApproval &&
         !description.approvalExempt &&
         !description.safeRead)) &&
+    (description.desktopApplication === undefined ||
+      (description.macosGuiShell === true &&
+        description.kind === 'job' &&
+        /^[a-f0-9]{64}$/.test(description.desktopApplication))) &&
     (description.macosGuiShell === undefined ||
       (description.macosGuiShell === true &&
         description.definitionVersion === '1' &&
@@ -308,6 +314,7 @@ function revision(policy: PermissionPolicySnapshot, description: CapabilityDescr
           description.hardAllowed,
           description.safeRead,
           description.commandDigest ?? null,
+          ...(description.desktopApplication ? [description.desktopApplication] : []),
           description.autoReviewKey ?? null,
           description.autoTimeoutScope ?? null,
           description.executionScope ?? null,
@@ -356,15 +363,22 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
   ) => {
     const facts = decision.snapshot && snapshots.get(decision.snapshot);
     const handoff = isShellHandoffContract(candidate.contractId);
+    const appGrant =
+      facts?.description?.desktopApplication &&
+      candidate.contractId === 'builtin.shell.desktop-application' &&
+      candidate.ruleId === 'builtin.shell.application' &&
+      candidate.bindings.length === 1 &&
+      sameCapability(request, capability) &&
+      facts.description.grantOffers?.some((offer) => offer.scopeDigest === candidate.scopeDigest);
     const persistent = candidate.contractId === 'builtin.shell.persistent-prefix';
     if (
       !facts?.policy.workspaceTrust ||
       !facts.description?.hardAllowed ||
-      facts.description.requiresApproval ||
+      (facts.description.requiresApproval && !appGrant) ||
       facts.description.requiresTaskAuthorization ||
-      facts.description.macosGuiShell ||
+      (facts.description.macosGuiShell && !appGrant) ||
       (facts.description.windowsNativeUserProcess && !handoff) ||
-      autoShell(facts.policy, facts.description) !== handoff ||
+      (!appGrant && autoShell(facts.policy, facts.description) !== handoff) ||
       (handoff &&
         (facts.description.reviewBehavior?.contractRef !== 'builtin.shell.risk-and-command' ||
           facts.description.autoReview !== 'check' ||
@@ -464,6 +478,9 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
                     ? { windowsNativeUserProcess: true }
                     : {}),
                   ...(description.macosGuiShell ? { macosGuiShell: true } : {}),
+                  ...(description.desktopApplication
+                    ? { desktopApplication: description.desktopApplication }
+                    : {}),
                   safeRead: description.safeRead,
                   ...(description.autoReviewKey
                     ? { autoReviewKey: description.autoReviewKey }
@@ -513,6 +530,14 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
             grantOffers.push({ ...candidate, policyBindings });
         }
       }
+      if (
+        description?.desktopApplication &&
+        policy.mode === 'auto' &&
+        grantOffers.length === 1 &&
+        grantOffers[0]?.policyBindings[0]?.satisfiesCheck
+      ) {
+        Object.assign(controlProof.snapshot.data, { desktopReview: grantOffers[0] });
+      }
       const offerProof = { ...controlProof, ...(grantOffers.length ? { grantOffers } : {}) };
       const deny = (reason: string): PermissionDecision => ({
         ...controlProof,
@@ -544,9 +569,12 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
           ? { ...controlProof, allowed: true, revision: boundRevision }
           : deny('capability_not_allowed');
       }
+      if (description.desktopApplication && policy.mode === 'full')
+        return { ...controlProof, allowed: true, revision: boundRevision };
       if (description.macosGuiShell && policy.mode !== 'auto') {
         return {
           ...deny('approval_required'),
+          ...offerProof,
           approval: {
             request: {
               mode: policy.mode,
@@ -555,7 +583,7 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
               effects: [...description.effects],
               executionScope: description.executionScope!,
             },
-            options: approvalOptions([]),
+            options: approvalOptions(grantOffers),
           },
         };
       }

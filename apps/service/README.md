@@ -813,7 +813,7 @@ Plan 文件编辑委派到 `planning.write` 后，FileCheckpoint 只从准确父
 
 ## 默认 Shell 装配
 
-配对的 macOS Electron Service 启用单次图形执行申请。自动审核模式使用已有 Shell 风险审核检查原 Job，其他模式由原 Job 请求单次人工批准。Agent adapter 在核验原 Job 的直接批准及会话／Task 最终权限叶后进入当前用户的 Aqua 会话。终端宿主及显式私有保护配置沿各自原路径。 [授权契约](../../docs/active/authorization.md) · [Jobs owner](../../packages/agent/src/jobs/README.md#默认-macos-宿主-shell)
+配对的 macOS Electron Service 启用图形执行申请。以下单次规则适用于普通图形命令。自动审核模式使用已有 Shell 风险审核检查原 Job，其他模式由原 Job 请求单次人工批准。Agent adapter 在核验原 Job 的直接批准及会话／Task 最终权限叶后进入当前用户的 Aqua 会话。终端宿主及显式私有保护配置沿各自原路径。 [授权契约](../../docs/active/authorization.md) · [Jobs owner](../../packages/agent/src/jobs/README.md#默认-macos-宿主-shell)
 
 同一 Service 内，每个主会话和每个子会话各有 4 个 Shell 进程名额。Core 按原 Job 持久归属的会话选择队列。某会话的第五个 Shell Job 等待该会话释放名额，其他主会话和兄弟子会话可以使用自己的名额。取消按原 Job 寻址，已有许可持有至清理确认。普通进程沿既有通用容量调度。 [SQLite 调度回归](../../packages/agent/test/isolated/tools/shell/process-capacity.test.ts)
 
@@ -1079,7 +1079,7 @@ reconciled 回执只投影原 Store／Session、Command 和公开 RecoveryReport
 
 2026-10-31 参数收窄验证：[装配](test/isolated/assembly.test.ts)与[paired SDK／HTTP](test/isolated/assembly-http.test.ts)核公开及内部 schema 均无该字段、无描述正常读取、多余字段零派发失败后继续，以及原输入在存储、后续模型历史和公开 GET 中保留。相关 Service／CLI／Builtin 8文件38项通过，Service／Agent／CLI类型、定向格式与文档检查通过；这些是本地受控 Provider 及真实 Service HTTP 证据，本轮未调用真实模型或操作用户客户端。
 
-[skill-source.ts](src/skill-source.ts)为 Workspace、全局用户目录和 Run 装配组合原配置知识与产品全局内置 `computer-use`。内置正文／资源来自 [Agent 不可变资产](../../packages/agent/src/skills/builtin.ts)，安装元数据始终存在，不以当前 Tool 选择作为是否安装的判断，也不依赖项目或用户 Skill 目录。读取目录无需创建配置根或改写用户配置。安装事实不授予页面或代码执行权限：未选、禁用或缺少可用 `browser.execute` 时保留内置元数据，状态为 `unavailable`／`skill_capability_missing`；正文和资源加载仍交叉检查宿主允许集、实际 Tool 选择及调用者本次能力。可用项才进入默认 Run 知识绑定，显式选择缺依赖的内置项准确失败。
+[skill-source.ts](src/skill-source.ts)为 Workspace、全局用户目录和 Run 装配组合原配置知识与产品全局内置 `browser-use`。内置正文／资源来自 [Agent 不可变资产](../../packages/agent/src/skills/builtin.ts)，安装元数据始终存在，不以当前 Tool 选择作为是否安装的判断，也不依赖项目或用户 Skill 目录。读取目录无需创建配置根或改写用户配置。安装事实不授予页面或代码执行权限：未选、禁用或缺少可用 `browser.execute` 时保留内置元数据，状态为 `unavailable`／`skill_capability_missing`；正文和资源加载仍交叉检查宿主允许集、实际 Tool 选择及调用者本次能力。可用项才进入默认 Run 知识绑定，显式选择缺依赖的内置项准确失败。
 
 配置 Skill 继续沿原真实配置解析。禁用项不读文件；缺文件、路径越界、重复物理位置、digest 变化、不支持 options 与缺能力按配置 ID 标记局部不可用。默认 Run 只绑定实际可用项并保存相同配置子集，显式名称/ID选择基于全部已知条目消歧，不能因坏项而悄悄改选同名可用项。child 只在父快照准确 ID 范围内选择；父 `requested:null` 的默认项，在子目录明确标记 `skill_capability_missing` 时可省略，不给子角色补工具。显式选择、空数组、未知／禁用／损坏项和绑定后的 canonical 文件目标变化继续按准确原选择处理，冻结恢复不以新目录改写旧事实。单命令 requested 最多256项保持公开契约，默认解析出的 resolvedIds 不套此请求数量限制。[能力继承回归](test/isolated/child-skill-capability-inheritance.test.ts)核真实默认浏览器知识、分析角色的能力交集、普通 worker 保留、显式缺依赖与坏项拒绝；持久理由归[子配置修正](../../.agents/notes/implemented/bug-fix/2026-11-05-child-preparation-acceptance.md)。
 
@@ -1452,6 +1452,8 @@ MiniMax 两种套餐共用地址。[用户配置](src/user-configuration.ts)保�
 ### 桌面技能安装与历史注册
 
 新 Run 通过 [内置安装技能](../../packages/agent/assets/skills/skill-installer/SKILL.md)了解来源核验与安装步骤，通过已有 Shell 工具执行[固定入口](../../packages/agent/assets/skills/skill-installer/scripts/main.ts)。加载技能不会增加工具或登记安装收尾义务。显式工具配置也不能启用旧安装工具。[会话装配回归](test/isolated/assembly-http.test.ts)
+
+[桌面操作](../../packages/agent/assets/skills/computer-use/SKILL.md) 复用技能程序的只读目录。构建按当前系统和架构从锁定的 agent-desktop npm 包复制 CLI 与平台辅助程序，核对 SHA-256 并附 Apache 2.0 许可。启动时 [运行时](src/skill-cli-runtime.ts) 复核清单，缺失或损坏时不注入 `KITE_AGENT_DESKTOP`。[默认宿主](src/process-service.ts) 仅在有此程序时把 `shell.execute` 加入技能允许集，仍与本轮已选工具相交。该允许集适用于声明此依赖的所有技能，不增加 Shell 权限。macOS 仅由配对的 Electron Service 提供已有的 GUI 命令入口。技能通过该入口运行 CLI 检查辅助功能，沿用每条命令的原审批要求。宿主单独向受信任的 macOS GUI Job 提供程序位置。只有[固定应用操作](../../packages/agent/src/jobs/desktop-application.ts)能按应用授权，见[授权回归](test/isolated/desktop-application.test.ts)。[打包验证](test/isolated/skill-cli-runtime.test.ts)
 
 安装命令、来源解析和更新恢复由 [skill-installer 的脚本](../../packages/agent/assets/skills/skill-installer/scripts/commands.ts)维护。脚本只依赖技能目录内的实现、Node 内置模块及[声明的第三方包](../../packages/agent/assets/skills/skill-installer/scripts/package.json)。桌面开发模式监听该脚本目录并将其纳入源码摘要。Service 构建与开发桌面重载通过[构建入口](scripts/build-skill-cli.ts)生成同代启动器、脚本和摘要清单。[运行时](src/skill-cli-runtime.ts)核验它们后向 Shell 提供 `KITE_SKILL_CLI`、`KITE_SKILL_NODE` 与 `KITE_SKILL_USER_ROOT`，复用随包运行时，沿用终端审批。宿主未提供该制品时不从工作区寻找替代程序。[制品检查](test/isolated/skill-cli-runtime.test.ts)
 

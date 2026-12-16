@@ -29,6 +29,7 @@ import { MessageContent } from '../MessageContent';
 import { highlightMarkdownCode } from '../markdown-highlight';
 import { Button } from '../ui';
 import { TrajectoryExecutionTiming, TrajectoryRequestMetrics } from './DetailMetrics';
+import { ExecutionDiagnostic } from './ExecutionDiagnostic';
 import { manualApprovalStatus } from './operations';
 import { TrajectoryAttachments, TrajectoryMessageImages } from './TrajectoryAttachments';
 import {
@@ -1141,6 +1142,16 @@ export function TrajectoryDetails({
               data-detail-tab={value}
               className="trajectory-detail-content"
             >
+              {value === 'overview' && (
+                <ExecutionDiagnostic
+                  event={
+                    observationId
+                      ? current
+                      : (operation?.members.find((item) => item.kind === 'job')?.events.at(-1) ??
+                        current)
+                  }
+                />
+              )}
               {row.virtualPart ? (
                 <>
                   {['system', 'thinking', 'reply'].includes(row.virtualPart.kind) && (
