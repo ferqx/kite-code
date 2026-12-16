@@ -99,6 +99,12 @@ function readOnlySearchLeaf(command: readonly string[], shellExecutable: string,
     return [quote(rg.replaceAll('\\', '/')), '--no-config', ...args.map(quote)].join(' ');
   }
   if (name === 'pwd' && args.length === 0) return 'pwd';
+  if (process.platform === 'darwin' && name === 'date') {
+    // BSD date also sets the clock. Only allow an optional UTC flag and output format.
+    const format = args[0] === '-u' ? args.slice(1) : args;
+    if (format.length > 1 || (format.length === 1 && !format[0]!.startsWith('+'))) return;
+    return [quote('/bin/date'), ...args.map(quote)].join(' ');
+  }
   if (name === 'ls') {
     if (process.platform === 'win32' && !/(?:bash|sh)\.exe$/i.test(shellExecutable)) return;
     const executable =

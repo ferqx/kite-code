@@ -37,7 +37,7 @@ Windows 桌面选择 PowerShell 时，真实 AST 分析提供已知的写入、�
 
 原审核终态绑定准确调用。新调用单独求当前权限，执行链检查硬拒绝、独立人工义务及当前派发证明。
 
-Auto 复用沿既有 Command／policy evidence，不新增授权账本。内置 Shell 按当前策略和材料复用有效模型批准。其他工具仍沿各自策略消费有效人工范围，并核独立 checker／人工条件。有限 `pwd`／`ls`／bundled rg 的单命令或纯字面量 `&&` 链共用分类／可信重写，保持失败短路；未知语法回原审核。风险材料 fingerprint 与当前策略／范围共同绑定复用，脚本动态依赖不扩大跨调用资格。
+Auto 复用沿既有 Command／policy evidence，不新增授权账本。内置 Shell 按当前策略和材料复用有效模型批准。其他工具仍沿各自策略消费有效人工范围，并核独立 checker／人工条件。有限 `pwd`／`ls`／bundled rg 和 macOS 只读 `date` 的单命令或纯字面量 `&&` 链共用分类／可信重写，保持失败短路；未知语法回原审核。风险材料 fingerprint 与当前策略／范围共同绑定复用，脚本动态依赖不扩大跨调用资格。
 
 [统一 v1 审核回执](../../packages/agent/src/authorization-check-output.ts)在完整 EOF、stop、零 ToolCall 后由实际可信解释器产生，保存原 ModelOutput／正文摘要和通用 answer。Worker 核原目标、attempt、inputDigest、封存输入、原 Run 行为和私有 owner 来源，只消费 answer，不执行领域回调；内联和 Artifact 使用同一逻辑合同。普通模型输出、ToolResult 或 Extension records 不能自报回执；缺失、错绑定、不完整和晚到结果不批准。准确父 Tool→自身 Job 通过 owner 提供的通用 parent proof 核原父链、输入与当前权限；只有真实完成的材料审核提供 materialReviewed，grant／timeout 及其继承不伪造此事实。
 

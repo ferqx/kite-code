@@ -187,6 +187,12 @@ test('literal read-only && chains rewrite every leaf and preserve failure short-
       ]);
       return { command: command!, exit, output, error };
     };
+    if (process.platform === 'darwin') {
+      const date = await run("date '+%Y-%m-%d' && date -u '+%H:%M'");
+      expect(date.exit, date.error).toBe(0);
+      expect(date.command).toBe("'/bin/date' '+%Y-%m-%d' && '/bin/date' '-u' '+%H:%M'");
+      expect(date.output).toMatch(/^\d{4}-\d{2}-\d{2}\n\d{2}:\d{2}\n$/);
+    }
     const success = await run('pwd && ls input.txt && rg -n needle input.txt');
     expect(success.exit, success.error).toBe(0);
     const [reportedRoot, ...output] = success.output.split('\n');

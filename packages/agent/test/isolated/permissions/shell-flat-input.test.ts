@@ -88,6 +88,17 @@ test.skipIf(process.platform !== 'darwin')(
     let reviewContexts = 0;
     try {
       for (const [command, scope, safe] of [
+        ["date '+%Y-%m-%d'", {}, true],
+        ['date', {}, true],
+        ['date -u', {}, true],
+        ['date +%A', { network: 'internet' }, false],
+        ['date', { filesystem: 'full_access' }, false],
+        ['date 11281742', {}, false],
+        ['date -s tomorrow', {}, false],
+        ['date -u +%A 11281742', {}, false],
+        ['date +%A > report', {}, false],
+        ['date "$(pwd)"', {}, false],
+        ['date && touch report', {}, false],
         ['pwd && ls && rg needle .', {}, true],
         ['pwd && ls', { filesystem: 'full_access' }, false],
         ['pwd && ls', { network: 'internet' }, false],
