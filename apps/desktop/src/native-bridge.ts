@@ -969,7 +969,13 @@ export type NativeRequest =
       skillId: string;
       revision: string;
     }
-  | { method: 'settings.skills.projects'; generation: number; expectedStoreId: string }
+  | {
+      method: 'settings.skills.projects';
+      refreshWorkspace?: string;
+      force?: boolean;
+      generation: number;
+      expectedStoreId: string;
+    }
   | NativeSkillsRequest
   | NativeSkillEnablementRequest
   | NativePluginRequest

@@ -553,3 +553,80 @@ test('project removal checks the preview identity, configuration receipt and dir
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('project reads reuse unchanged roots, isolate failures and distinguish confirmed removal', async () => {
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const { pathToFileURL } = await import('node:url');
+  const root = mkdtempSync(join(tmpdir(), 'kite-project-sync-'));
+  try {
+    const roots = [{ id: 'one', name: 'One', rootUri: pathToFileURL(root).href }];
+    const reads: string[] = [];
+    let mode = 'ok';
+    const caller = Object.assign(Object.create(NativeCaller.prototype), {
+      generation: 2,
+      closed: false,
+      controller: {},
+      workspaceDisplayNames: new Map(),
+      directory: { storeId: 'store', workspaces: roots },
+      client: {
+        serverInfo: { storeId: 'store' },
+        listAllSkills: async (id: string) => {
+          reads.push(id);
+          if (mode === 'failed') throw Error('offline');
+          if (mode === 'unavailable') return { availability: 'unavailable' };
+          return {
+            availability: 'available',
+            revision: 'a'.repeat(64),
+            entries: mode === 'empty' ? [] : [{ ...entries[0], source: { scope: 'project' } }],
+          };
+        },
+      },
+    }) as NativeCaller;
+    const read = async (refreshWorkspace?: string) => {
+      const result = await caller.invoke(
+        decodeNativeRequest({
+          method: 'settings.skills.projects',
+          generation: 2,
+          expectedStoreId: 'store',
+          ...(refreshWorkspace ? { refreshWorkspace } : {}),
+        }),
+      );
+      if (!result || !('projects' in result)) throw Error();
+      return result.projects.map((g) => g.id);
+    };
+    expect(await read()).toEqual(['one']);
+    roots.push({ id: 'two', name: 'Two', rootUri: pathToFileURL(join(root, 'other')).href });
+    expect(await read()).toEqual(['one', 'two']);
+    expect(reads).toEqual(['one', 'two']);
+    writeFileSync(join(root, 'kite-agent.jsonc'), '{}');
+    mode = 'failed';
+    expect(await read()).toEqual(['one', 'two']);
+    expect(reads).toEqual(['one', 'two', 'one']);
+    mode = 'unavailable';
+    await expect(read('one')).rejects.toThrow();
+    expect(await read()).toEqual(['one', 'two']);
+    mode = 'empty';
+    expect(await read()).toEqual(['two']);
+    roots.pop();
+    expect(await read()).toEqual([]);
+    mode = 'ok';
+    expect(await read('one')).toEqual(['one']);
+    const last = roots.pop()!;
+    expect(await read()).toEqual([]);
+    roots.push(last);
+    mode = 'empty';
+    expect(await read()).toEqual([]);
+    expect(() =>
+      decodeNativeRequest({
+        method: 'settings.skills.projects',
+        generation: 2,
+        expectedStoreId: 'store',
+        refreshWorkspace: '../other',
+      }),
+    ).toThrow();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

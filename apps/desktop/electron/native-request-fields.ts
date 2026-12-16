@@ -184,7 +184,7 @@ export const fields: Record<NativeRequest['method'], readonly string[]> = {
     'revision',
     'operation',
   ],
-  'settings.skills.projects': ['expectedStoreId'],
+  'settings.skills.projects': ['expectedStoreId', 'refreshWorkspace', 'force'],
   'settings.skills.open': ['readId'],
   'settings.skills.document': ['readId', 'skillId', 'skillVersion', 'revision'],
   'settings.skills.document.close': ['readId'],

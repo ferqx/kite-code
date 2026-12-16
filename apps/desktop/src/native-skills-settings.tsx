@@ -4,6 +4,7 @@ import { ApplicationConfirmationDialog } from '@kite-ai/ui/desktop/confirmation'
 import {
   Fragment,
   type RefObject,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -26,6 +27,7 @@ import { SkillMenu, TrySkill } from './native-skill-actions';
 import { notifyNativeSkillMutation, watchNativeSkillMutations } from './native-skill-mutations';
 import { readNativeSkillCatalogue, readNativeSkillDocument } from './native-skills';
 import type { NativeInstalledPlugin, NativePluginComponentToggle } from './plugin-bridge';
+import { ProjectSkillsContext } from './project-skills-provider';
 import {
   isSkillMarketplaceUninstallSelection,
   type SkillMarketplaceUninstallSelection,
@@ -131,26 +133,6 @@ const documentError = (code?: string) =>
           : '暂时无法读取技能正文，请刷新目录后重试。';
 const markdownBody = (body: string) =>
   body.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '');
-
-async function readProjects({
-  bridge,
-  generation,
-  storeId,
-}: NativeSkillsScope & { bridge: NativeSettingsRequestPort }) {
-  const result = await bridge.request({
-    method: 'settings.skills.projects',
-    generation,
-    expectedStoreId: storeId,
-  });
-  if (
-    !result ||
-    !('kind' in result) ||
-    result.kind !== 'settings.skills.projects' ||
-    !('projects' in result)
-  )
-    throw Error('skill_catalogue_changed');
-  return result.projects;
-}
 
 export function NativeSkillsSettings({
   bridge,
@@ -296,28 +278,10 @@ export function NativeSkillsSettings({
     () => (catalogue && canRead && storeId ? { bridge, storeId, generation } : undefined),
     [bridge, catalogue, canRead, storeId, generation],
   );
-  const [projectList, setProjectList] = useState<{
-    owner: typeof project;
-    projects: import('./skills-bridge').ProjectSkills[];
-  }>();
-  useEffect(() => {
-    if (!project) return;
-    let live = true;
-    void readProjects(project).then(
-      (projects) => {
-        if (live) setProjectList({ owner: project, projects });
-      },
-      () => {
-        if (live) setProjectList({ owner: project, projects: [] });
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [project]);
-  const currentProject = projectList?.owner === project ? projectList : undefined;
+  const catalogueState = useContext(ProjectSkillsContext);
+  const currentProject = project ? catalogueState : undefined;
   const projectPanel = selectedPanel?.kind === 'project' ? selectedPanel : undefined;
-  const group = currentProject?.projects.find((item) => item.id === projectPanel?.workspaceId);
+  const group = currentProject?.projects?.find((item) => item.id === projectPanel?.workspaceId);
   const projectEntry = group?.entries.find((item) => item.id === projectPanel?.id);
   const projectId = projectEntry?.id;
   const [confirmProject, setConfirmProject] = useState<ProjectPanel>();
@@ -369,7 +333,15 @@ export function NativeSkillsSettings({
   }, [bridge, generation, project, group, projectPanel]);
   const projectFlight = useRef(false);
   async function changeProject(operation: 'enable' | 'disable' | 'remove') {
-    if (!project || !group || !projectEntry || !projectPanel || projectFlight.current) return;
+    if (
+      !currentProject ||
+      !project ||
+      !group ||
+      !projectEntry ||
+      !projectPanel ||
+      projectFlight.current
+    )
+      return;
     projectFlight.current = true;
     setProjectBusy(true);
     try {
@@ -386,9 +358,9 @@ export function NativeSkillsSettings({
       if (result && 'kind' in result && result.kind === 'settings.skills.project.retained')
         onError?.('已移除项目登记，但技能目录未能移到废纸篓。');
       else if (result !== null) throw Error('network_outcome_unknown');
-      const projects = await readProjects(project);
+      const projects = await currentProject.refresh(group.id);
       if (active.current.scope !== scope || active.current.bridge !== bridge) return;
-      setProjectList({ owner: project, projects });
+
       const updated = projects
         .find((g) => g.id === group.id)
         ?.entries.find((i) => i.id === projectEntry.id);
@@ -431,11 +403,7 @@ export function NativeSkillsSettings({
     ),
   );
   const hasMatches = projects.length > 0 || !!matchingSkills?.length || matchingProvided.length > 0;
-  const showEmpty =
-    (!project || !!currentProject) &&
-    !!userEntries &&
-    !hasMatches &&
-    knownMarketplaces !== undefined;
+  const showEmpty = !!userEntries && !hasMatches && knownMarketplaces !== undefined;
   const active = useRef({ bridge, scope: canRead ? scope : undefined, panel: selectedPanel });
   active.current = { bridge, scope: canRead ? scope : undefined, panel: selectedPanel };
   function openSkill(trigger: HTMLElement, id: string, provided = false) {

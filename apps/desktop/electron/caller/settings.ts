@@ -4,13 +4,12 @@ import { forkReplySource } from '../../src/message-fork';
 import type { NativeRequest, NativeResult } from '../../src/native-bridge';
 import { nativeHasUnsettledWork } from '../../src/native-execution-observation';
 import { previousSessionEffort } from '../../src/native-model-preference-bridge';
-import { isProjectlessWorkspace } from '../../src/native-projectless';
 import { isWorkspaceDisplayName } from '../../src/native-workspace-name-policy';
 import type { NativeInstalledPlugin } from '../../src/plugin-bridge';
-import type { ProjectSkills } from '../../src/skills-bridge';
 import type { NativeCaller } from './core';
 import { invokeMessages } from './messages';
 import { projectSkill } from './project-skill';
+import { listProjectSkills } from './project-skills';
 import type { RequestContext } from './request';
 
 /** The same local evidence as the composer. A failed read leaves status unknown. */
@@ -205,65 +204,8 @@ export async function invokeSettings(
       return projectSkill(this, request);
     case 'settings.skills.project.change':
       return this.serializeSettingsMutation(() => projectSkill(this, request));
-    case 'settings.skills.projects': {
-      const directory = this.directory;
-      const check = () => {
-        this.assertGeneration(generation);
-        if (
-          this.directoryUnavailable ||
-          this.observationUnavailable ||
-          this.directory?.storeId !== request.expectedStoreId ||
-          this.client.serverInfo?.storeId !== request.expectedStoreId
-        )
-          throw new ClientError('native_generation_changed');
-      };
-      check();
-      if (!directory) throw new ClientError('native_generation_changed');
-      const projects: ProjectSkills[] = [];
-      const signal = AbortSignal.timeout(8000);
-      const workspaces = directory.workspaces.filter(
-        (w) => !w.rootUnavailable && !isProjectlessWorkspace(w.id),
-      );
-      for (let i = 0; i < workspaces.length; i += 4) {
-        if (signal.aborted) break;
-        const groups = await Promise.all(
-          workspaces.slice(i, i + 4).map(async (workspace) => {
-            const page = await this.client
-              .listAllSkills(workspace.id, { storeId: directory.storeId, signal })
-              .catch(() => undefined);
-            if (page?.availability !== 'available') return;
-            const entries = page.entries.flatMap((item) =>
-              item.source?.scope === 'project' &&
-              ((item.enabled && item.state === 'available') || item.state === 'disabled')
-                ? [
-                    {
-                      id: item.id,
-                      name: item.name || item.id,
-                      detail: item.description ?? undefined,
-                      enabled: item.enabled,
-                    },
-                  ]
-                : [],
-            );
-            return {
-              id: workspace.id,
-              revision: page.revision,
-              name: this.workspaceDisplayNames.get(workspace.id) ?? workspace.name,
-              entries,
-            };
-          }),
-        );
-        check();
-        for (const group of groups) if (group?.entries.length) projects.push(group);
-      }
-      result = {
-        kind: request.method,
-        projects: projects.filter((group) =>
-          this.directory?.workspaces.some((w) => w.id === group.id && !w.rootUnavailable),
-        ),
-      };
-      break;
-    }
+    case 'settings.skills.projects':
+      return listProjectSkills(this, request);
     case 'settings.skills.open':
       result = await this.skills.open(request);
       break;

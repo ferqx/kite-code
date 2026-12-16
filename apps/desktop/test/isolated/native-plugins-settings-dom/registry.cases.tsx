@@ -21,7 +21,83 @@ import {
 } from './fixture';
 
 export function registerRegistryTests() {
+  test('workspace additions, completed runs and returning to Kite update skills before opening plugins', async () => {
+    let reads = 0;
+    await settingsFixture(
+      async ({ prepareProjects, render, button, doc }) => {
+        await prepareProjects('first');
+        expect(reads).toBe(1);
+        await prepareProjects('projects');
+        expect(reads).toBe(2);
+        await prepareProjects('projects', 1);
+        expect(reads).toBe(3);
+        await act(async () => {
+          window.dispatchEvent(new window.Event('focus'));
+        });
+        expect(reads).toBe(4);
+        await render();
+        await press(button('技能'));
+        expect(doc.body.textContent).toContain('added-guide');
+        expect(reads).toBe(4);
+      },
+      async (input) => {
+        if (input.method !== 'settings.skills.projects') return undefined;
+        reads++;
+        return {
+          kind: input.method,
+          projects:
+            reads !== 4
+              ? []
+              : [
+                  {
+                    id: 'new',
+                    name: 'New',
+                    revision: 'b'.repeat(64),
+                    entries: [{ id: 'added-guide', name: 'added-guide', enabled: true }],
+                  },
+                ],
+        };
+      },
+    );
+  });
+
+  test('project discovery starts outside plugins and never gates other skills or repeats on reopen', async () => {
+    let reads = 0;
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await settingsFixture(
+      async ({ hide, render, button, doc }) => {
+        await hide();
+        expect(reads).toBe(1);
+        await render();
+        await press(button('技能'));
+        expect(doc.querySelectorAll('.skill-section')).toHaveLength(3);
+        await act(async () => release());
+        expect(doc.querySelectorAll('.skill-section')).toHaveLength(5);
+        await hide();
+        await render();
+        await press(button('技能'));
+        expect(doc.querySelectorAll('.skill-section')).toHaveLength(5);
+        expect(reads).toBe(1);
+      },
+      async (input) => {
+        if (input.method === 'settings.skills.projects') {
+          reads++;
+          await pending;
+        }
+        return undefined;
+      },
+    );
+  });
+
   test('project skill actions stay in details, preserve matching names and confirm folder removal', async () => {
+    let background = 0;
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     let enabled = true;
     let removed = false;
     const changes: string[] = [];
@@ -36,7 +112,14 @@ export function registerRegistryTests() {
         expect(doc.querySelector('.kite-marketplace-grid [role=switch]')).toBeNull();
         await press(card());
         expect(doc.querySelector('.skill-document')?.textContent).toContain('Body');
+        await act(async () => {
+          for (let i = 0; i < 4; i++) window.dispatchEvent(new window.Event('focus'));
+        });
+        expect(background).toBe(2);
         await press(button('启用 guide'));
+        expect(button('启用 guide').getAttribute('aria-checked')).toBe('false');
+        await act(async () => release());
+        expect(background).toBe(3);
         expect(button('启用 guide').getAttribute('aria-checked')).toBe('false');
         await back();
         expect(card().textContent).toContain('已禁用');
@@ -60,7 +143,12 @@ export function registerRegistryTests() {
         expect(doc.querySelectorAll('.skill-section')).toHaveLength(4);
       },
       async (input) => {
-        if (input.method === 'settings.skills.projects')
+        if (input.method === 'settings.skills.projects') {
+          if (input.refreshWorkspace) expect(input.refreshWorkspace).toBe('Alpha');
+          else if (++background === 2) {
+            await pending;
+            return { kind: input.method, projects: [] };
+          }
           return {
             kind: input.method,
             projects: ['Alpha', 'Beta']
@@ -79,6 +167,7 @@ export function registerRegistryTests() {
                 ],
               })),
           };
+        }
         if (input.method === 'settings.skills.project.document')
           return {
             kind: input.method,

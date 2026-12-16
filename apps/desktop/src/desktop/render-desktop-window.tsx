@@ -1,5 +1,6 @@
 import { ChildAgentIconSlotsContext, CommittedErrorFeedback } from '@kite-ai/ui/desktop';
 import { NativeDirectorySessionDialog } from '../native-directory-session-dialog';
+import { isProjectlessWorkspace } from '../native-projectless';
 import { NativeSessionSectionDialog } from '../native-session-section-dialog';
 import {
   matchesNativeSettingsPluginSession,
@@ -8,6 +9,7 @@ import {
 import { NativeSettingsRoot } from '../native-settings-root';
 import { NativeSettingsWorkspace } from '../native-settings-workspace';
 import { NativeWorkspaceNameDialog } from '../native-workspace-name';
+import { ProjectSkillsProvider } from '../project-skills-provider';
 import type { createPageOptions } from './create-page-options';
 import type { renderSessionPage } from './render-session-page';
 import type { useDesktopNavigation } from './use-desktop-navigation';
@@ -131,10 +133,28 @@ export function renderDesktopWindow(
     onThemeChange: theme.onChange,
     onSaved: () => setSettingsRevision((value) => value + 1),
   };
+  const roots =
+    directory && !directory.unavailable
+      ? directory.workspaces.filter((w) => !w.rootUnavailable && !isProjectlessWorkspace(w.id))
+      : [];
   return windowFrame(
     <CommittedErrorFeedback report={showOperationMessage}>
       <ChildAgentIconSlotsContext.Provider value={environment.childAgentIconSlots}>
-        {sessionPage}
+        <ProjectSkillsProvider
+          bridge={bridge}
+          generation={settingsSnapshot.generation}
+          storeId={settingsSnapshot.storeId}
+          revision={desktopState.settingsRevision}
+          catalogueRevision={desktopState.state?.pluginCatalogueRevision}
+          roots={roots}
+          directoryKey={
+            directory && !directory.unavailable
+              ? JSON.stringify(roots.map((w) => [w.id, w.rootUri, w.name]))
+              : undefined
+          }
+        >
+          {sessionPage}
+        </ProjectSkillsProvider>
       </ChildAgentIconSlotsContext.Provider>
       {settingsOpen &&
         (settingsPort ? (

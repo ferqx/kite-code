@@ -327,6 +327,12 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
   const resourceId = (value: unknown) =>
     typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
   if (
+    method === 'settings.skills.projects' &&
+    ((input.refreshWorkspace !== undefined && !resourceId(input.refreshWorkspace)) ||
+      (input.force !== undefined && typeof input.force !== 'boolean'))
+  )
+    throw Error('invalid_native_request');
+  if (
     (method === 'settings.skills.project.change' ||
       method === 'settings.skills.project.document') &&
     (!resourceId(input.workspaceId) ||
