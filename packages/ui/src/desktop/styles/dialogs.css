@@ -195,6 +195,15 @@
   gap: 12px;
 }
 
+.library-removal-dialog .dialog-header {
+  padding-inline-end: 0;
+  gap: 12px;
+}
+.library-removal-dialog .dialog-description {
+  color: var(--foreground);
+  line-height: 22px;
+}
+
 .full-permission-dialog .full-permission-risks {
   display: grid;
   gap: 4px;

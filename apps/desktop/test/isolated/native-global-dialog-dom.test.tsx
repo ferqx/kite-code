@@ -99,19 +99,21 @@ const state = (
   theme: 'dark',
 });
 
-test('library removal keeps the original file warning and treats close as cancellation', async () => {
+test('library removal names the file in the body and defaults to cancellation', async () => {
   const f = await fixture();
   try {
     const item = { ...state('library'), kind: 'library-removal' as const, label: 'report.pdf' };
     await f.show(item);
     const dialog = document.querySelector('.compact-dialog[role="alertdialog"]')!;
-    expect(dialog.textContent).toContain('从资料空间删除「report.pdf」？');
-    expect(dialog.textContent).toContain('原文件仍可在来源会话中打开。');
+    expect(dialog.querySelector('.dialog-title')?.textContent).toBe('删除文件？');
+    expect(dialog.querySelector('.dialog-description strong')?.textContent).toBe('report.pdf');
+    expect(dialog.querySelector('.dialog-description')?.textContent).toBe(
+      '“report.pdf”将从资料空间移除。',
+    );
+    expect(dialog.querySelectorAll('button')).toHaveLength(2);
     expect(document.activeElement).toBe(f.button('取消'));
     await f.frame();
-    await act(async () =>
-      dialog.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!.click(),
-    );
+    await act(async () => f.button('取消').click());
     expect(f.events.at(-1)).toEqual(['decision', 'library', false]);
     await f.show({ ...item, requestId: 'delete' });
     await f.frame();

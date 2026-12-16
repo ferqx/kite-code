@@ -47,7 +47,11 @@ export function ApplicationConfirmationDialog(props: ApplicationConfirmationDial
   return (
     <AlertDialog open={open} onOpenChange={(next) => !confirmPending && onOpenChange(next)}>
       <AlertDialogContent
-        className="full-permission-dialog compact-dialog"
+        className={
+          props.kind === 'library-removal'
+            ? 'compact-dialog library-removal-dialog'
+            : 'full-permission-dialog compact-dialog'
+        }
         onCloseAutoFocus={onCloseAutoFocus}
       >
         <AlertDialogHeader>
@@ -86,16 +90,18 @@ export function ApplicationConfirmationDialog(props: ApplicationConfirmationDial
             {text.confirm}
           </AlertDialogAction>
         </AlertDialogFooter>
-        <button
-          type="button"
-          data-slot="button"
-          className={buttonVariants({ variant: 'ghost', size: 'icon', className: 'absolute' })}
-          aria-label={translate(language, 'activity', 'close')}
-          disabled={confirmPending}
-          onClick={() => onOpenChange(false)}
-        >
-          <HugeiconsIcon icon={Cancel01Icon} aria-hidden="true" />
-        </button>
+        {props.kind !== 'library-removal' && (
+          <button
+            type="button"
+            data-slot="button"
+            className={buttonVariants({ variant: 'ghost', size: 'icon', className: 'absolute' })}
+            aria-label={translate(language, 'activity', 'close')}
+            disabled={confirmPending}
+            onClick={() => onOpenChange(false)}
+          >
+            <HugeiconsIcon icon={Cancel01Icon} aria-hidden="true" />
+          </button>
+        )}
       </AlertDialogContent>
     </AlertDialog>
   );
@@ -110,13 +116,25 @@ function confirmationCopy(props: ApplicationConfirmationDialogProps, language: L
       confirm: translate(language, 'permissions', 'fullConfirm'),
     };
   const name = props.label;
-  if (props.kind === 'library-removal')
+  if (props.kind === 'library-removal') {
+    const [before, after] = translate(language, 'native', 'deleteFromTheLibrary', {
+      name: '{name}',
+    }).split('{name}');
     return {
-      title: translate(language, 'native', 'deleteFromTheLibrary', { name }),
-      description: translate(language, 'native', 'originalFileRetention'),
+      title: translate(language, 'native', 'deleteFromLibrary'),
+      description: (
+        <>
+          {before}
+          <strong>
+            <bdi>{name}</bdi>
+          </strong>
+          {after}
+        </>
+      ),
       cancel: translate(language, 'native', 'cancel'),
       confirm: translate(language, 'native', 'delete'),
     };
+  }
   if (props.kind === 'workspace-removal')
     return {
       title: translate(language, 'permissions', 'remove', { name }),
