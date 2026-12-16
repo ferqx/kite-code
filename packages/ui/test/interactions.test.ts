@@ -39,7 +39,7 @@ test('pure React element projection preserves true child and exact request; read
   expect(JSON.stringify(element)).toContain('child');
   expect(JSON.stringify(element)).toContain('actual.txt');
   const buttons = nodes(element).filter((node) => node.type === Button);
-  expect(buttons.map((button) => button.props.children)).toEqual(['仅此次', 'Deny']);
+  expect(buttons.map((button) => button.props.children)).toEqual(['仅此次', '拒绝']);
   expect(buttons.every((button) => button.props.disabled)).toBe(true);
 });
 test('submitting panel persists and disables offered approvals; saved plan is display only', () => {
@@ -53,7 +53,7 @@ test('submitting panel persists and disables offered approvals; saved plan is di
       .filter((node) => node.type === Button)
       .every((button) => button.props.disabled),
   ).toBe(true);
-  expect(JSON.stringify(element)).toContain('Acceptance does not prove execution');
+  expect(JSON.stringify(element)).toContain('已受理不代表已执行');
   const plan = InteractionCard({ interaction: { ...card, kind: 'plan_review' }, onAnswer() {} });
   expect(nodes(plan).filter((node) => node.type === Button)).toHaveLength(0);
 });

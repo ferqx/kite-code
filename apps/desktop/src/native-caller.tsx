@@ -1,4 +1,5 @@
 import { NativeButton } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { NativeBridge, NativeCallerMetadata, NativeState } from './native-bridge';
 import { useNativeDiagnostics } from './native-diagnostics';
@@ -13,6 +14,8 @@ export function NativeCallerView({
   state: NativeState;
   onRefresh: () => Promise<unknown>;
 }) {
+  const uiText = useTranslation('activity');
+
   const diagnostics = useNativeDiagnostics();
   const [busy, setBusy] = useState(false);
   const [showRecords, setShowRecords] = useState(false);
@@ -146,8 +149,10 @@ export function NativeCallerView({
   if (!diagnostics && !state.callerSubmissions?.length && !state.callerUnavailable && !error)
     return null;
   return (
-    <section aria-label="持久原申请">
-      {(diagnostics || rows.length > 0) && <h2>{diagnostics ? '持久原申请' : '提交状态'}</h2>}
+    <section aria-label={uiText('savedOriginalRequest')}>
+      {(diagnostics || rows.length > 0) && (
+        <h2>{diagnostics ? uiText('savedOriginalRequest') : uiText('submissionStatus')}</h2>
+      )}
       {!diagnostics && state.callerSubmissions?.length && (
         <NativeButton
           type="button"
@@ -166,20 +171,25 @@ export function NativeCallerView({
               });
           }}
         >
-          {showRecords ? '关闭提交记录' : '查看提交记录'}
+          {showRecords ? uiText('closeSubmissions') : uiText('viewSubmissions')}
         </NativeButton>
       )}
-      {state.callerUnavailable && <p>caller_storage_unavailable · 首次提交不可用</p>}
+      {state.callerUnavailable && (
+        <p>{uiText('callerStorageUnavailableInitialSubmissionUnavailable')}</p>
+      )}
       {rows.map((row) => (
         <div key={row.request.commandId}>
           <p>
             {diagnostics ? (
               <>
-                原申请 {row.request.commandId} · {row.request.kind} · {row.scope.sessionId} ·{' '}
-                {row.phase}
+                {uiText('originalRequest')}
+                {row.request.commandId} · {row.request.kind} · {row.scope.sessionId} · {row.phase}
               </>
             ) : (
-              <>原申请：{row.phase}</>
+              <>
+                {uiText('callerOriginalRequest')}
+                {row.phase}
+              </>
             )}
           </p>
           {(diagnostics ||
@@ -190,11 +200,14 @@ export function NativeCallerView({
               disabled={busy}
               onClick={() => void action('caller.lookup', row)}
             >
-              只查原申请{diagnostics ? ` · ${row.request.commandId}` : ''}
+              {uiText('checkOriginalRequestOnly')}
+              {diagnostics ? ` · ${row.request.commandId}` : ''}
             </NativeButton>
           )}
           <NativeButton type="button" onClick={() => void read(row)}>
-            {diagnostics ? `原完整请求 · ${row.request.commandId}` : '查看原提交内容'}
+            {diagnostics
+              ? uiText('fullOriginalRequest', [row.request.commandId])
+              : uiText('viewOriginalSubmission')}
           </NativeButton>
           {(diagnostics ||
             ['submitting', 'unknown', 'accepted'].includes(row.phase) ||
@@ -212,7 +225,8 @@ export function NativeCallerView({
                 disabled={busy}
                 onClick={() => void action('cancelInput', row)}
               >
-                取消原申请{diagnostics ? ` · ${row.request.commandId}` : ''}
+                {uiText('cancelOriginalRequest')}
+                {diagnostics ? ` · ${row.request.commandId}` : ''}
               </NativeButton>
             )}
           {(diagnostics || showRecords) &&
@@ -223,7 +237,9 @@ export function NativeCallerView({
                 disabled={busy}
                 onClick={() => void action('caller.clear', row)}
               >
-                {diagnostics ? `清除已核实申请 · ${row.request.commandId}` : '清理已核实提交记录'}
+                {diagnostics
+                  ? uiText('clearVerifiedRequest', [row.request.commandId])
+                  : uiText('clearVerifiedSubmissions')}
               </NativeButton>
             )}
         </div>
@@ -244,12 +260,12 @@ export function NativeCallerView({
               });
           }}
         >
-          停止本次读取
+          {uiText('stopReading')}
         </NativeButton>
       )}
       {error && <p role="alert">{error}</p>}
       {body && (
-        <section aria-label="原申请全文">
+        <section aria-label={uiText('callerFullOriginalRequest')}>
           {diagnostics ? <pre>{body}</pre> : <NativeExecutionResult result={viewedBody} />}
         </section>
       )}

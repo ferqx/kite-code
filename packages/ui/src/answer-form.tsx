@@ -1,4 +1,5 @@
 import { type ReactNode, useRef, useState } from 'react';
+import { useTranslation } from './desktop/i18n';
 
 export function AnswerChoices({
   name,
@@ -17,10 +18,12 @@ export function AnswerChoices({
   selectedChoices?: readonly number[];
   onSelect: (index: number) => void;
 }) {
+  const localize = useTranslation('interaction');
+
   return (
     <div className="questionnaire-choices">
       {choices.map(({ title, description, recommended }, index) => {
-        const label = recommended ? `${title}（推荐）` : title;
+        const label = recommended ? localize('recommended', { 0: String(title) }) : title;
         const descriptionId = `${name}-choice-${index}`;
         const Row = renderDescription ? 'div' : 'label';
         const Title = renderDescription ? 'label' : 'span';

@@ -6,6 +6,7 @@ import {
   type SessionPageProps,
   WorktreePreparationActivity,
 } from '@kite-ai/ui/desktop';
+import { displayText } from '@kite-ai/ui/desktop/messages';
 import { type ReactNode, useLayoutEffect, useMemo, useRef } from 'react';
 import type { DesktopEditor, NativeFileChange } from '../file-changes-bridge';
 import { editableUserMessage, messageEditWorkBlock } from '../message-edit';
@@ -269,8 +270,9 @@ export function useMessagePresentation(
     historyState.phase === 'complete' &&
     !directory?.unavailable;
   const editBlockReason = useMemo(() => {
-    if (!messageReadAvailable) return '会话记录暂不可用。请等记录恢复后再重发。';
-    if (executionUnconfirmed) return '当前会话的执行状态待核实。请稍后再试。';
+    if (!messageReadAvailable) return displayText('activity', 'chatHistoryUnavailableWaitForItTo');
+    if (executionUnconfirmed)
+      return displayText('activity', 'chatExecutionStatusUnconfirmedTryAgainLater');
     return messageEditWorkBlock(selection?.session.id, executionRuns, executionRecords);
   }, [
     messageReadAvailable,
@@ -302,12 +304,14 @@ export function useMessagePresentation(
     );
   function showMessageForkResult(submission: NativeSessionSubmission) {
     if (submission.phase === 'unknown')
-      showOperationMessage('分支创建结果待确认，可从原消息或项目栏查询。');
+      showOperationMessage(
+        displayText('activity', 'branchCreationUnconfirmedCheckTheOriginalMessage'),
+      );
     else if (submission.phase === 'failed') {
       showOperationMessage(
         submission.error === 'context_boundary_invalid' ||
           submission.error === 'context_boundary_unpaired'
-          ? '这条消息当前不能作为分支切点。'
+          ? displayText('activity', 'cannotBranchFromThisMessageRightNow')
           : directorySessionError(submission.error),
       );
     }
@@ -361,13 +365,17 @@ export function useMessagePresentation(
         throw Error('session_result_unavailable');
       const { submission } = result;
       if (submission.phase === 'applied' && submission.newSessionId)
-        await report(() => select(submission.newSessionId!), true, '打开新分支');
+        await report(
+          () => select(submission.newSessionId!),
+          true,
+          displayText('activity', 'openNewBranch'),
+        );
       else showMessageForkResult(submission);
     } catch (error) {
       if (current())
         showOperationMessage(
           previous
-            ? '分支创建结果仍未确认，可以稍后查询。'
+            ? displayText('activity', 'branchCreationStillUnconfirmedCheckAgainLater')
             : directorySessionError((error as { code?: string })?.code),
         );
     } finally {
@@ -623,7 +631,7 @@ export function useMessagePresentation(
           outputFiles.openPreview({ ...result, kind: 'local-preview' });
         },
         false,
-        '打开文件',
+        displayText('activity', 'openFile'),
       );
     };
     if (
@@ -674,7 +682,9 @@ export function useMessagePresentation(
           )));
     return (
       <>
-        {interruptedReply && <p className="message-label">已中断的回复片段</p>}
+        {interruptedReply && (
+          <p className="message-label">{displayText('activity', 'interruptedReplyFragment')}</p>
+        )}
         <NativeModelOutputMessage
           key={JSON.stringify([
             state.generation,

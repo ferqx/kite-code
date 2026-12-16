@@ -42,6 +42,10 @@ async function launch() {
   application = app;
   const page = await nativeRootPage(app, 15000);
   page.setDefaultTimeout(15000);
+  await page.evaluate(() => {
+    localStorage.setItem('kite.ui.language', 'zh-CN');
+    window.dispatchEvent(new Event('kite:languagechange'));
+  });
   return { app, page };
 }
 async function quit(app: Awaited<ReturnType<typeof _electron.launch>>) {
@@ -75,19 +79,18 @@ try {
       return new Promise((resolve,reject)=>{const request=http.request(String(input),{method:'POST',headers:init.headers},response=>{const socket=response.socket;const body=new ReadableStream({start(controller){response.on('data',()=>{socket.destroy();controller.error(Error('owned_physical_response_loss'));});response.on('error',error=>controller.error(error));}});resolve(new Response(body,{status:response.statusCode,headers:{'content-type':'application/json'}}));});request.on('error',reject);request.end(init.body);});
     };})()`,
   );
-  await page.getByLabel('Recovery operation', { exact: true }).selectOption(kind!);
-  if (kind !== 'interrupt')
-    await page.getByLabel('Original recovery ID', { exact: true }).fill(runId!);
+  await page.getByLabel('恢复操作', { exact: true }).selectOption(kind!);
+  if (kind !== 'interrupt') await page.getByLabel('原恢复 ID', { exact: true }).fill(runId!);
   console.error('native checkpoint prepare');
-  await page.getByRole('button', { name: 'Prepare original recovery', exact: true }).click();
-  const submit = page.getByRole('button', { name: 'Submit original recovery once', exact: true });
+  await page.getByRole('button', { name: '准备恢复原操作', exact: true }).click();
+  const submit = page.getByRole('button', { name: '仅提交一次原恢复请求', exact: true });
   if (kind === 'interrupt') {
     assert.equal(await submit.isDisabled(), true);
-    await page.getByLabel('Confirm orphan interruption', { exact: true }).check();
+    await page.getByLabel('确认中断孤立执行组', { exact: true }).check();
   }
   console.error('native checkpoint submit');
   await submit.click();
-  await page.getByText(/Recovery (run|report|interrupt) · outcome_unknown/).waitFor();
+  await page.getByText(/恢复：(原执行|原报告命令|中断孤立执行组) · 结果未知/).waitFor();
   assert.equal(await app.evaluate('globalThis.__recoveryPosts'), 1);
   const before = (await page.evaluate(async () =>
     window.kiteNative!.request({ method: 'state', generation: 1 }),
@@ -167,7 +170,7 @@ try {
   ({ app, page } = await launch());
   await selectNativeFixtureSession(page, title, 's');
   await openSessionTools(page);
-  await page.getByText(/Recovery (run|report|interrupt) · outcome_unknown/).waitFor();
+  await page.getByText(/恢复：(原执行|原报告命令|中断孤立执行组) · 结果未知/).waitFor();
   const cold = (await page.evaluate(async () =>
     window.kiteNative!.request({ method: 'state', generation: 1 }),
   )) as unknown as { recoverySubmissions: { commandId: string; phase: string }[] };
@@ -178,19 +181,19 @@ try {
   await app.evaluate(
     `(()=>{const original=globalThis.fetch;globalThis.__held=false;globalThis.__hold=new Promise(resolve=>globalThis.__releaseHold=resolve);globalThis.__holdOnce=true;globalThis.fetch=async(input,init)=>{if(globalThis.__holdOnce&&new URL(String(input)).pathname.startsWith('/v1/commands/')){globalThis.__holdOnce=false;globalThis.__held=true;await globalThis.__hold;}return original(input,init);};})()`,
   );
-  await page.getByRole('button', { name: 'Lookup original recovery', exact: true }).click();
-  await page.getByRole('button', { name: 'Stop recovery read', exact: true }).click();
+  await page.getByRole('button', { name: '查询原恢复请求', exact: true }).click();
+  await page.getByRole('button', { name: '停止读取恢复信息', exact: true }).click();
   await app.evaluate('globalThis.__releaseHold()');
   const stopped = (await page.evaluate(async () =>
     window.kiteNative!.request({ method: 'state', generation: 1 }),
   )) as unknown as { recoverySubmissions: { phase: string }[] };
   assert.equal(stopped.recoverySubmissions[0]!.phase, 'outcome_unknown');
-  await page.getByRole('button', { name: 'Lookup original recovery', exact: true }).click();
+  await page.getByRole('button', { name: '查询原恢复请求', exact: true }).click();
   await page
     .getByText(
       kind === 'interrupt'
-        ? /Recovery interrupt · interrupted/
-        : new RegExp(`Recovery ${kind} · resumed`),
+        ? /恢复：中断孤立执行组 · 已中断/
+        : new RegExp(`恢复：${kind === 'run' ? '原执行' : '原报告命令'} · 已恢复`),
     )
     .waitFor();
   assert.equal(await app.evaluate('globalThis.__coldPosts'), 0);

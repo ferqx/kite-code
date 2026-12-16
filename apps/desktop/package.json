@@ -17,6 +17,7 @@
     "@aiden0z/pptx-renderer": "1.4.0",
     "@kite-ai/agent": "workspace:*",
     "@kite-ai/client": "workspace:*",
+    "@kite-ai/i18n": "workspace:*",
     "@kite-ai/plugins": "workspace:*",
     "@kite-ai/service": "workspace:*",
     "@kite-ai/trajectory": "workspace:*",

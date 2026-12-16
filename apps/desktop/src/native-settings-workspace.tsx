@@ -5,6 +5,7 @@ import {
   DialogTitle,
   ErrorFeedbackContext,
 } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { DesktopEditor } from './file-changes-bridge';
 import type { NativeSettingsEditorControl, NativeSettingsRequestPort } from './native-bridge';
@@ -23,13 +24,8 @@ import { NativeSettingsDiscard, NativeSettingsHeading } from './native-settings-
 import { NativeSettingsLayout, type NativeSettingsPage } from './native-settings-layout';
 import type { ThemePreference } from './native-theme';
 import { NativeBoundWebSearchSettings } from './native-web-search-settings';
-import './native-settings-workspace.css';
 
-const themes = [
-  ['system', '跟随系统'],
-  ['light', '浅色'],
-  ['dark', '深色'],
-] as const;
+import './native-settings-workspace.css';
 
 function ThemePreview({ theme }: { theme: ThemePreference }) {
   return (
@@ -115,6 +111,16 @@ function SettingsWorkspace({
   onSaved,
   retentionKey,
 }: SettingsProps) {
+  const settingsCopy = useTranslation('settings');
+
+  const copy = useTranslation('common');
+
+  const themes = [
+    ['system', copy('system')],
+    ['light', copy('light')],
+    ['dark', copy('dark')],
+  ] as const;
+
   const [page, setPage] = useState<NativeSettingsPage>('general');
   const [editorHost, setEditorHost] = useState<HTMLDivElement | null>(null);
   const [toastHost, setToastHost] = useState<HTMLDivElement | null>(null);
@@ -218,8 +224,8 @@ function SettingsWorkspace({
           }}
           onInteractOutside={(event) => event.preventDefault()}
         >
-          <DialogTitle className="sr-only">设置</DialogTitle>
-          <DialogDescription className="sr-only">配置模型、提供商与扩展能力</DialogDescription>
+          <DialogTitle className="sr-only">{copy('settings')}</DialogTitle>
+          <DialogDescription className="sr-only">{copy('configure')}</DialogDescription>
           <NativeSettingsLayout
             page={page}
             onPageChange={changePage}
@@ -239,10 +245,10 @@ function SettingsWorkspace({
                 canConfigureWorktrees={state.canConfigureWorktrees}
               />
             ) : page === 'appearance' ? (
-              <section className="general-settings" aria-label="外观设置">
-                <NativeSettingsHeading title="外观" />
+              <section className="general-settings" aria-label={copy('appearanceSettings')}>
+                <NativeSettingsHeading title={copy('appearance')} />
                 <fieldset className="theme-options">
-                  <legend>主题</legend>
+                  <legend>{copy('theme')}</legend>
                   {themes.map(([value, label]) => (
                     <label className="theme-option" key={value}>
                       <ThemePreview theme={value} />
@@ -268,9 +274,12 @@ function SettingsWorkspace({
                   sessionId={state.webSearchSessionId}
                 />
               ) : (
-                <section className="general-settings" aria-label="网页搜索设置">
-                  <NativeSettingsHeading title="网页搜索" />
-                  <p role="status">当前连接不支持网页搜索设置。</p>
+                <section
+                  className="general-settings"
+                  aria-label={settingsCopy('webSearchSettings')}
+                >
+                  <NativeSettingsHeading title={copy('searchWeb')} />
+                  <p role="status">{settingsCopy('webSearchSettingsUnsupportedForThis')}</p>
                 </section>
               )
             ) : page === 'modelRoles' ? (

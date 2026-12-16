@@ -143,11 +143,11 @@ async function confirmFullPermission() {
     if (dialog) {
       await dialog
         .getByRole('alertdialog')
-        .getByRole('button', { name: /^(Enable Full|启用完全权限)$/ })
+        .getByRole('button', { name: /^(Enable full access|启用完全访问)$/ })
         .click();
       return;
     }
-    assert.ok(Date.now() < deadline, 'original global Full permission dialog');
+    assert.ok(Date.now() < deadline, 'original global Full access dialog');
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
 }

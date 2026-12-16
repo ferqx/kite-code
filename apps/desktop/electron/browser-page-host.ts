@@ -6,6 +6,7 @@ import {
   BrowserPageLease,
   type BrowserPageScope,
 } from './browser-lease';
+import { nativeText } from './native-copy';
 
 export interface BrowserPageFailure {
   readonly kind: 'not_dispatched' | 'read_failed' | 'effect_unknown';
@@ -505,10 +506,10 @@ export class NativeBrowserPageHost {
           ? {
               kind: 'existing',
               id: target.port.id,
-              title: detail?.title.slice(0, 512) ?? '网页',
+              title: detail?.title.slice(0, 512) ?? nativeText('webPage'),
               url: detail?.url.slice(0, 8192) ?? '',
             }
-          : { kind: 'new', title: '新网页', url: '' },
+          : { kind: 'new', title: nativeText('newPage'), url: '' },
         ...(!existingPage && selected ? { selection: { ...selected } } : {}),
         ...(target
           ? {

@@ -1,5 +1,6 @@
 import type { Message } from '@kite-ai/client';
 import { Button, ConversationActivityContext, Spinner } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { readNativeBodyChunks } from './native-body-chunks';
 import type { NativeBridge } from './native-bridge';
@@ -50,6 +51,8 @@ export function NativeMessageText({
   allowCurrentRead?: boolean;
   toolOutput?: boolean;
 }) {
+  const uiText = useTranslation('activity');
+
   const activity = useContext(ConversationActivityContext);
   const readActive =
     activity.readActive || (allowCurrentRead && activity.retention?.isPaused() === false);
@@ -212,10 +215,12 @@ export function NativeMessageText({
         </pre>
       )}
       {readOnOpen && canRead && state.text === undefined && !state.failed && (
-        <Spinner aria-label={toolOutput ? '读取工具结果' : '读取文件'} />
+        <Spinner aria-label={toolOutput ? uiText('loadToolResult') : uiText('readFile')} />
       )}
       {readOnOpen && (state.failed || (state.text !== undefined && complete === undefined)) && (
-        <p role="status">{toolOutput ? '无法读取完整工具结果。' : '无法读取已保存的计划。'}</p>
+        <p role="status">
+          {toolOutput ? uiText('cannotLoadCompleteToolResult') : uiText('couldNotReadSavedPlan')}
+        </p>
       )}
       {!automatic && state.text === undefined && (!readOnOpen || state.failed) && (
         <Button
@@ -223,7 +228,7 @@ export function NativeMessageText({
           disabled={!available || !readActive || !!state.loading}
           onClick={() => setAttempt((value) => value + 1)}
         >
-          {state.failed ? '重试读取完整记录' : '读取完整记录'}
+          {state.failed ? uiText('retryLoadingFullRecord') : uiText('loadFullRecord')}
         </Button>
       )}
       {complete && complete.length > displayCharacters && (
@@ -233,14 +238,14 @@ export function NativeMessageText({
             disabled={page === 0}
             onClick={() => setPage((value) => value - 1)}
           >
-            上一段
+            {uiText('previousSection')}
           </Button>
           <Button
             variant="ghost"
             disabled={start + displayCharacters >= complete.length}
             onClick={() => setPage((value) => value + 1)}
           >
-            下一段
+            {uiText('nextSection')}
           </Button>
         </div>
       )}

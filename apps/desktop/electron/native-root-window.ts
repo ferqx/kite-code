@@ -6,6 +6,7 @@ import type {
   WebContentsView,
 } from 'electron';
 import * as electron from 'electron';
+import { nativeText } from './native-copy';
 import { focusNativeWindowContent } from './native-overlay-layer';
 
 export const nativeRootWillShowEvent = 'kite:root:will-show';
@@ -189,20 +190,20 @@ export function nativeRootWindowMenu(window: NativeRootWindow): MenuItemConstruc
     { role: 'appMenu' },
     { role: 'editMenu' },
     {
-      label: '视图',
+      label: nativeText('view'),
       submenu: [
         {
-          label: '重新载入',
+          label: nativeText('reload'),
           accelerator: 'CmdOrCtrl+R',
           click: () => {
             if (current()) window.webContents.reload();
           },
         },
         { type: 'separator' },
-        { label: '放大', accelerator: 'Command+Plus', click: () => zoom(0.5) },
-        { label: '缩小', accelerator: 'Command+-', click: () => zoom(-0.5) },
+        { label: nativeText('zoomIn'), accelerator: 'Command+Plus', click: () => zoom(0.5) },
+        { label: nativeText('zoomOut'), accelerator: 'Command+-', click: () => zoom(-0.5) },
         {
-          label: '实际大小',
+          label: nativeText('actualSize'),
           accelerator: 'Command+0',
           click: () => {
             if (current()) window.webContents.setZoomLevel(0);
@@ -210,7 +211,7 @@ export function nativeRootWindowMenu(window: NativeRootWindow): MenuItemConstruc
         },
         { type: 'separator' },
         {
-          label: '切换全屏',
+          label: nativeText('toggleFullScreen'),
           accelerator: 'Control+Command+F',
           click: () => {
             if (current()) window.setFullScreen(!window.isFullScreen());
@@ -219,17 +220,17 @@ export function nativeRootWindowMenu(window: NativeRootWindow): MenuItemConstruc
       ],
     },
     {
-      label: '窗口',
+      label: nativeText('window'),
       submenu: [
         {
-          label: '最小化',
+          label: nativeText('minimize'),
           accelerator: 'Command+M',
           click: () => {
             if (current()) window.minimize();
           },
         },
         {
-          label: '关闭窗口',
+          label: nativeText('closeWindow'),
           accelerator: 'Command+W',
           click: () => {
             if (current()) window.close();

@@ -4,6 +4,7 @@ import {
   inlineCapabilityText,
   joinPromptReferences,
 } from '@kite-ai/ui/desktop';
+import { displayText } from '@kite-ai/ui/desktop/messages';
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { NativeSettingsRequestPort } from './native-bridge';
 import { checkPluginRegistration, pluginError } from './native-plugin-catalogue';
@@ -11,22 +12,42 @@ import type { NativeInstalledPlugin } from './plugin-bridge';
 
 export function appVersionLabel(installed?: string, bundled?: string) {
   if (installed && bundled && installed !== bundled)
-    return `已安装 ${installed} · 内置版本 ${bundled}`;
+    return displayText('activity', 'installedBuiltInVersion', [installed, bundled]);
   const version = installed ?? bundled;
   return version && `v${version}`;
 }
 
 export const appStatusLabels = {
-  disabled: '已停用',
-  unavailable: '暂不可用',
-  installed: '已安装',
-  authorized: '已授权',
-  token: '已保存令牌',
-  reauth: '需重新授权',
-  pending: '授权处理中',
-  unknown: '状态待确认',
-  connected: '已连接',
-  disconnected: '待连接',
+  get disabled() {
+    return displayText('activity', 'disabled');
+  },
+  get unavailable() {
+    return displayText('activity', 'unavailable');
+  },
+  get installed() {
+    return displayText('activity', 'installed');
+  },
+  get authorized() {
+    return displayText('activity', 'authorized');
+  },
+  get token() {
+    return displayText('activity', 'tokenSaved');
+  },
+  get reauth() {
+    return displayText('activity', 'reauthorizationRequired');
+  },
+  get pending() {
+    return displayText('activity', 'appCatalogueAuthorizing');
+  },
+  get unknown() {
+    return displayText('activity', 'statusUnconfirmed');
+  },
+  get connected() {
+    return displayText('activity', 'connected');
+  },
+  get disconnected() {
+    return displayText('activity', 'awaitingConnection');
+  },
 } as const;
 
 export type AppStatus = keyof typeof appStatusLabels;

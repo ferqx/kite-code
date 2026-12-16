@@ -1,4 +1,5 @@
 import { Button, Input } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { type RefObject, useRef } from 'react';
 import type { NativeUserMcpOperation } from './mcp-bridge';
 import { NativeSettingsSelect } from './native-settings-select';
@@ -124,22 +125,31 @@ export function mcpDraftEntry(
 }
 
 function FormRows({
-  label,
+  kind,
   rows,
-  pair,
   onChange,
   disabled,
   addLabel,
   help,
 }: {
-  label: string;
+  kind: 'argument' | 'environmentVariables' | 'passVariables' | 'headers' | 'headerFromEnvironment';
   rows: Row[];
-  pair?: boolean;
   onChange(rows: Row[]): void;
   disabled: boolean;
   addLabel: string;
   help?: string;
 }) {
+  const settingsCopy = useTranslation('settings');
+
+  const label = settingsCopy(kind);
+  const pair =
+    kind === 'environmentVariables' || kind === 'headers' || kind === 'headerFromEnvironment';
+  const placeholder =
+    kind === 'argument'
+      ? 'argumentValue'
+      : kind === 'headers' || kind === 'environmentVariables'
+        ? 'value'
+        : 'variableName';
   const add = useRef<HTMLButtonElement>(null);
   return (
     <section className="provider-form-section mcp-form-rows" aria-label={label}>
@@ -148,8 +158,8 @@ function FormRows({
         <div className={`mcp-form-row${pair ? ' is-pair' : ''}`} key={row.id}>
           {pair && (
             <Input
-              aria-label={`${label}名称 ${index + 1}`}
-              placeholder="键"
+              aria-label={settingsCopy('item0Name1', { 0: String(label), 1: String(index + 1) })}
+              placeholder={settingsCopy('key')}
               disabled={disabled}
               value={row.key}
               onChange={(event) =>
@@ -162,16 +172,8 @@ function FormRows({
             />
           )}
           <Input
-            aria-label={`${label}${pair ? '值' : ''} ${index + 1}`}
-            placeholder={
-              pair
-                ? label === '来自环境变量的标头'
-                  ? '环境变量名'
-                  : '值'
-                : label === '参数'
-                  ? '参数值'
-                  : '环境变量名'
-            }
+            aria-label={`${label}${pair ? settingsCopy('value') : ''} ${index + 1}`}
+            placeholder={settingsCopy(placeholder)}
             disabled={disabled}
             value={row.value}
             onChange={(event) =>
@@ -186,13 +188,13 @@ function FormRows({
             type="button"
             className="provider-button"
             disabled={disabled}
-            aria-label={`删除${label} ${index + 1}`}
+            aria-label={settingsCopy('remove01', { 0: String(label), 1: String(index + 1) })}
             onClick={() => {
               onChange(rows.filter((value) => value.id !== row.id));
               add.current?.focus();
             }}
           >
-            删除
+            {settingsCopy('delete')}
           </Button>
         </div>
       ))}
@@ -232,20 +234,22 @@ export function NativeMcpAddFields({
   fieldError?: 'name' | 'address';
   fieldId: string;
 }) {
+  const settingsCopy = useTranslation('settings');
+
   const update = <K extends keyof McpAddDraft>(key: K, value: McpAddDraft[K]) =>
     onChange({ ...draft, [key]: value });
   return (
     <>
       <section className="provider-form-section">
-        <h4>连接信息</h4>
+        <h4>{settingsCopy('connectionDetails')}</h4>
         <div className="provider-form-grid mcp-connection-fields">
           <label className="provider-field" htmlFor={`${fieldId}-name`}>
-            名称
+            {settingsCopy('name')}
             <Input
               id={`${fieldId}-name`}
               ref={nameField}
-              aria-label="Name"
-              placeholder="MCP server name"
+              aria-label={settingsCopy('name')}
+              placeholder={settingsCopy('mcpServerName')}
               disabled={disabled}
               value={draft.name}
               aria-invalid={fieldError === 'name'}
@@ -253,25 +257,25 @@ export function NativeMcpAddFields({
             />
           </label>
           <label className="provider-field" htmlFor={`${fieldId}-transport`}>
-            类型
+            {settingsCopy('type')}
             <NativeSettingsSelect
               id={`${fieldId}-transport`}
-              aria-label="Transport"
+              aria-label={settingsCopy('type')}
               disabled={disabled}
               value={draft.transport}
               onValueChange={(value) => update('transport', value as 'http' | 'stdio')}
               options={[
-                { value: 'stdio', label: 'STDIO 本地命令' },
-                { value: 'http', label: '流式 HTTP' },
+                { value: 'stdio', label: settingsCopy('localSTDIOCommand') },
+                { value: 'http', label: settingsCopy('streamableHTTP') },
               ]}
             />
           </label>
           <label className="provider-field" htmlFor={`${fieldId}-address`}>
-            {draft.transport === 'http' ? 'URL' : '启动命令'}
+            {draft.transport === 'http' ? 'URL' : settingsCopy('launchCommand')}
             <Input
               id={`${fieldId}-address`}
               ref={addressField}
-              aria-label="URL or command"
+              aria-label={settingsCopy('urlOrCommand')}
               disabled={disabled}
               value={draft.transport === 'http' ? draft.url : draft.command}
               aria-invalid={fieldError === 'address'}
@@ -281,50 +285,47 @@ export function NativeMcpAddFields({
               placeholder={
                 draft.transport === 'http'
                   ? 'https://mcp.example.com/mcp'
-                  : '例如：npx，或可执行文件的完整路径'
+                  : settingsCopy('npxOrFullExecutablePath')
               }
             />
           </label>
         </div>
         {draft.transport === 'stdio' && (
-          <p className="provider-field-help">
-            命令与参数分开填写。例如命令填 npx，参数依次添加 -y 和 MCP 包名。
-          </p>
+          <p className="provider-field-help">{settingsCopy('separateArgumentsForNpxAddY')}</p>
         )}
       </section>
       {draft.transport === 'stdio' ? (
         <>
           <FormRows
-            label="参数"
+            kind="argument"
             rows={draft.args}
             onChange={(rows) => update('args', rows)}
             disabled={disabled}
-            addLabel="添加参数"
+            addLabel={settingsCopy('addArgument')}
           />
           <FormRows
-            label="环境变量"
+            kind="environmentVariables"
             rows={draft.env}
             onChange={(rows) => update('env', rows)}
             disabled={disabled}
-            pair
-            addLabel="添加环境变量"
-            help="敏感值请通过下方的环境变量传递，填写变量名即可。"
+            addLabel={settingsCopy('addVariable')}
+            help={settingsCopy('useVariableNamesBelowForSecrets')}
           />
           <FormRows
-            label="环境变量传递"
+            kind="passVariables"
             rows={draft.envPassthrough}
             onChange={(rows) => update('envPassthrough', rows)}
             disabled={disabled}
-            addLabel="添加变量"
-            help="将列出的系统环境变量额外传递给此服务，无需填写变量值。"
+            addLabel={settingsCopy('mcpAddFormAddVariable')}
+            help={settingsCopy('passListedSystemVariablesWithoutEntering')}
           />
           <section className="provider-form-section">
             <label className="provider-field" htmlFor={`${fieldId}-cwd`}>
-              工作目录
+              {settingsCopy('workingFolder')}
               <Input
                 id={`${fieldId}-cwd`}
-                aria-label="Working directory"
-                placeholder="例如：~/code（可选）"
+                aria-label={settingsCopy('workingFolder')}
+                placeholder={settingsCopy('egCodeOptional')}
                 disabled={disabled}
                 value={draft.cwd}
                 onChange={(event) => update('cwd', event.target.value)}
@@ -336,36 +337,32 @@ export function NativeMcpAddFields({
         <>
           <section className="provider-form-section">
             <label className="provider-field" htmlFor={`${fieldId}-bearer`}>
-              Bearer 令牌环境变量
+              {settingsCopy('bearerTokenVariable')}
               <Input
                 id={`${fieldId}-bearer`}
-                aria-label="Bearer token environment variable"
-                placeholder="MCP_BEARER_TOKEN（可选）"
+                aria-label={settingsCopy('bearerTokenVariable')}
+                placeholder={settingsCopy('mcpbearertokenOptional')}
                 disabled={disabled}
                 value={draft.bearerTokenEnv}
                 onChange={(event) => update('bearerTokenEnv', event.target.value)}
               />
             </label>
-            <p className="provider-field-help">
-              填写存放令牌的系统环境变量名，连接时读取；无需手动填写 Authorization。
-            </p>
+            <p className="provider-field-help">{settingsCopy('enterTokenVariableNameReadOn')}</p>
           </section>
           <FormRows
-            label="标头"
+            kind="headers"
             rows={draft.headers}
             onChange={(rows) => update('headers', rows)}
             disabled={disabled}
-            pair
-            addLabel="添加标头"
-            help="敏感标头请使用下方的环境变量引用。"
+            addLabel={settingsCopy('addHeader')}
+            help={settingsCopy('useVariablesBelowForSensitiveHeaders')}
           />
           <FormRows
-            label="来自环境变量的标头"
+            kind="headerFromEnvironment"
             rows={draft.headersFromEnv}
             onChange={(rows) => update('headersFromEnv', rows)}
             disabled={disabled}
-            pair
-            addLabel="添加变量"
+            addLabel={settingsCopy('mcpAddFormAddVariable')}
           />
         </>
       )}

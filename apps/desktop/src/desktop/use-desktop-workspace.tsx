@@ -1,5 +1,6 @@
 import type { Interaction } from '@kite-ai/client';
 import { PlanExecutionProgress, type SessionChildTarget } from '@kite-ai/ui/desktop';
+import { displayText } from '@kite-ai/ui/desktop/messages';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { agentBrowserPresentationKeys } from '../agent-browser-presentation';
 import { nativeApprovalSubmission } from '../native-approval-presentation';
@@ -354,7 +355,11 @@ export function useDesktopWorkspace(
       if (startupPhase.current === 'ready') return;
       startupDirectoryUnavailable.current = false;
       startupPhase.current = 'failed';
-      setStartupError(/^[a-z][a-z0-9_]{0,80}$/.test(code ?? '') ? code! : '请重新尝试准备项目。');
+      setStartupError(
+        /^[a-z][a-z0-9_]{0,80}$/.test(code ?? '')
+          ? code!
+          : displayText('activity', 'tryPreparingTheProjectAgain'),
+      );
       setStartup('failed');
       try {
         const status = await bridge.startupStatus?.();
@@ -416,7 +421,7 @@ export function useDesktopWorkspace(
       },
       () => {
         if (current && !loadedPlanModes.current.has(key))
-          showOperationMessage('无法读取此会话的计划模式，请重新打开会话核对。');
+          showOperationMessage(displayText('activity', 'cannotReadPlanModeReopenTheChat'));
       },
     );
     return () => {
@@ -966,7 +971,7 @@ export function useDesktopWorkspace(
       !state?.backgroundUnavailable &&
       !(state?.selection?.permissionUnavailable && !state.selection.viewLoading),
     onError: showOperationMessage,
-    turnLabel: (runId) => `来源轮次 ${runId.slice(0, 8)}`,
+    turnLabel: (runId) => displayText('activity', 'sourceTurn', [runId.slice(0, 8)]),
     onRequestLocalEdit: async (file, request) => {
       if (
         !bridge ||
@@ -978,7 +983,10 @@ export function useDesktopWorkspace(
         file.storeId !== selection.storeId ||
         file.sessionId !== selection.session.id
       )
-        return { status: 'failed' as const, message: '会话尚未就绪，请稍后重试。' };
+        return {
+          status: 'failed' as const,
+          message: displayText('activity', 'chatNotReadyTryAgainLater'),
+        };
       const current = state?.generation ?? generation.current;
       const nonce = viewIntent.current;
       const sessionId = selection.session.id;
@@ -1017,7 +1025,7 @@ export function useDesktopWorkspace(
       )
         return {
           status: 'failed' as const,
-          message: '会话尚未就绪，请稍后重试。',
+          message: displayText('activity', 'chatNotReadyTryAgainLater'),
         };
       const current = state?.generation ?? generation.current;
       const nonce = viewIntent.current;

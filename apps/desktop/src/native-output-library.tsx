@@ -6,6 +6,7 @@ import {
   type OutputLibraryItem,
   outputLibraryFileKey,
 } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { NativeBridge } from './native-bridge';
 import { outputLibraryImageMediaType } from './output-files-bridge';
@@ -126,6 +127,8 @@ export function NativeOutputLibrary(props: {
   onRemoved: (file: OutputLibraryItem, generation: number) => void;
   onError: (message: string) => void;
 }) {
+  const localize = useTranslation('content');
+
   const { bridge, generation, storeId, revision, available, view } = props;
   const { category } = view;
   const search = view.search.trim();
@@ -281,7 +284,9 @@ export function NativeOutputLibrary(props: {
       if (currentScope.current !== scope) return;
       if (action === 'remove') setRetry((value) => value + 1);
       props.onError(
-        action === 'save' ? '无法另存为，请重试。' : '暂时无法确认删除结果，请查看列表后重试。',
+        action === 'save'
+          ? localize('cannotSaveACopyRetry')
+          : localize('deletionUnconfirmedCheckListBeforeRetrying'),
       );
     } finally {
       actions.current.delete(actionKey);
@@ -307,10 +312,10 @@ export function NativeOutputLibrary(props: {
     [removed, scope, visible],
   );
   const notice = !available ? (
-    <p role="status">资料空间暂时无法连接，连接恢复后会自动加载。</p>
+    <p role="status">{localize('libraryDisconnectedReloadsOnReconnect')}</p>
   ) : failed ? (
     <>
-      <p role="status">无法读取资料，请重试。</p>
+      <p role="status">{localize('cannotReadLibraryRetry')}</p>
       <Button
         type="button"
         variant="outline"
@@ -321,7 +326,7 @@ export function NativeOutputLibrary(props: {
           setRetry((value) => value + 1);
         }}
       >
-        重试
+        {localize('retry')}
       </Button>
     </>
   ) : undefined;

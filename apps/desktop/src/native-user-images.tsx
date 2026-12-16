@@ -15,6 +15,7 @@ import {
   useConversationResourceRetention,
   useGeneratedImageThumbnail,
 } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import {
   useCallback,
   useContext,
@@ -257,6 +258,8 @@ function NativeUserImage({
   scopeKey,
   ...props
 }: Props & { image: ImageDescriptor; index: number; onPreview: () => void; scopeKey: string }) {
+  const uiText = useTranslation('activity');
+
   const readActive = useConversationReadActive();
   const previewSettled = useContext(GeneratedImagePreviewSettled);
   const retention = useConversationResourceRetention();
@@ -390,7 +393,7 @@ function NativeUserImage({
           return;
         showPreview(props.previews.rememberDisplayPreview(scope, index, preview, owner));
       } catch {
-        if (!abort.signal.aborted) setError('图片预览失败，请重试。');
+        if (!abort.signal.aborted) setError(uiText('imagePreviewFailedTryAgain'));
       } finally {
         if (read.current === abort) {
           read.current = undefined;
@@ -398,7 +401,7 @@ function NativeUserImage({
         }
       }
     },
-    [showPreview],
+    [uiText, showPreview],
   );
   useLayoutEffect(() => {
     // Clipping during the tool disclosure's exit animation is not a scroll-away.
@@ -444,7 +447,10 @@ function NativeUserImage({
             type="button"
             className="image-gallery-trigger"
             disabled={!readAvailable}
-            aria-label={`预览图片：${image.name}${firstFrame ? '（动画首帧）' : ''}`}
+            aria-label={uiText('userImagesPreviewImage', [
+              image.name,
+              firstFrame ? uiText('firstAnimationFrame') : '',
+            ])}
             onClick={onPreview}
           >
             <img
@@ -457,24 +463,26 @@ function NativeUserImage({
                 (() => {
                   props.previews.forgetDisplayPreviews(scopeKey);
                   clear();
-                  setError('图片预览失败，请重试。');
+                  setError(uiText('imagePreviewFailedTryAgain'));
                 })
               }
             />
-            {firstFrame && <span className="image-preview-frame-label">动画首帧</span>}
+            {firstFrame && (
+              <span className="image-preview-frame-label">{uiText('firstFrame')}</span>
+            )}
           </NativeButton>
         ) : error ? (
           <Button
             variant="ghost"
             disabled={!readAvailable || loading}
             onClick={() => void open()}
-            aria-label={`重试读取图片：${image.name}`}
+            aria-label={uiText('retryLoadingImage', [image.name])}
             title={error}
           >
-            预览失败，重试
+            {uiText('previewFailedRetry')}
           </Button>
         ) : loading ? (
-          <Spinner aria-label="加载图片" />
+          <Spinner aria-label={uiText('loadImage')} />
         ) : null}
       </AttachmentMedia>
       <AttachmentTitle className="composer-attachment-name" title={image.name}>
@@ -484,6 +492,8 @@ function NativeUserImage({
   );
 }
 export function NativeUserImages(props: Props) {
+  const uiText = useTranslation('activity');
+
   const images = props.images ?? props.message.images;
   const group = useContext(GeneratedImageGalleryContext);
   const generatedGroup = images?.length === 1 ? group : undefined;
@@ -598,7 +608,7 @@ export function NativeUserImages(props: Props) {
                 openFile &&
                 (reference || (props.localFileReferences && file.uri.startsWith('file://')))
                   ? {
-                      label: `预览 ${file.name}`,
+                      label: uiText('preview', [file.name]),
                       disabled: !readAvailable,
                       open: () =>
                         openFile(
@@ -669,6 +679,8 @@ export function NativePendingAttachments({
   images,
   failed,
 }: NativePendingAttachmentNames & { failed?: boolean }) {
+  const uiText = useTranslation('activity');
+
   return (
     <MessageAttachments count={(files?.length ?? 0) + (images?.length ?? 0)}>
       {files?.map((file, index) => (
@@ -684,10 +696,10 @@ export function NativePendingAttachments({
             variant="image"
             className="composer-attachment-preview"
             role="img"
-            aria-label={failed ? '图片未保存' : '图片预览等待消息保存'}
+            aria-label={failed ? uiText('imageNotSaved') : uiText('previewAwaitingMessageSave')}
             aria-busy={!failed || undefined}
           >
-            {failed ? '图片未保存' : <Spinner aria-hidden="true" />}
+            {failed ? uiText('imageNotSaved') : <Spinner aria-hidden="true" />}
           </AttachmentMedia>
           <AttachmentTitle className="composer-attachment-name" title={image.name}>
             {image.name}

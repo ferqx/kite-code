@@ -2,6 +2,8 @@ import nativeSelectCss from '@kite-ai/ui/desktop/native-select.css' with { type:
 import type { NativeImageDisplayEdge } from '../src/native-image-display-bridge';
 import { imageDisplayToolbarHeight, imageDisplayViewportScript } from './image-display-viewport';
 import { isolatedPreviewChromeCss } from './isolated-preview-chrome';
+import { nativeText } from './native-copy';
+import { nativeLocale } from './native-language-host';
 
 export function imageDisplayReadingEdge(
   bounds: { width: number; height: number },
@@ -27,7 +29,7 @@ export function imageDisplayDocument(
     animateGif?: boolean;
   },
 ) {
-  return `<!doctype html><html lang="zh-CN" class="kite-file-preview-chrome${hosted ? ' hosted-image' : ''}"><meta charset="utf-8"><meta name="color-scheme" content="light dark"><style>
+  return `<!doctype html><html lang="${nativeLocale()}" class="kite-file-preview-chrome${hosted ? ' hosted-image' : ''}"><meta charset="utf-8"><meta name="color-scheme" content="light dark"><style>
 ${isolatedPreviewChromeCss}
 ${nativeSelectCss}
 body{margin:0;font:13px/1.4 var(--office-font);background:var(--office-background);overflow:auto}
@@ -58,11 +60,11 @@ body{margin:0;font:13px/1.4 var(--office-font);background:var(--office-backgroun
 <div id="image-toolbar">${
     hosted
       ? ''
-      : `<div class="image-controls" role="group" aria-label="阅读控制">
-<label class="image-zoom-control"><span id="image-zoom-label" aria-hidden="true">适应</span><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2.5 4.5 3.5 3.5 3.5-3.5"/></svg>
-<select id="image-zoom" data-slot="native-select" aria-label="图片缩放"><optgroup label=""><option value="fit">适合宽度</option><option value="out">缩小</option><option value="in">放大</option>
-${[0.5, 0.75, 1, 1.25, 1.5, 2].map((scale) => `<option value="${scale}">${scale === 1 ? '100% 原始大小' : `${scale * 100}%`}</option>`).join('')}
+      : `<div class="image-controls" role="group" aria-label="${nativeText('readingControls')}">
+<label class="image-zoom-control"><span id="image-zoom-label" aria-hidden="true">${nativeText('fit')}</span><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2.5 4.5 3.5 3.5 3.5-3.5"/></svg>
+<select id="image-zoom" data-slot="native-select" aria-label="${nativeText('imageZoom')}"><optgroup label=""><option value="fit">${nativeText('fitWidth')}</option><option value="out">${nativeText('zoomOut')}</option><option value="in">${nativeText('zoomIn')}</option>
+${[0.5, 0.75, 1, 1.25, 1.5, 2].map((scale) => `<option value="${scale}">${scale === 1 ? nativeText('originalSize') : `${scale * 100}%`}</option>`).join('')}
 <option value="current" hidden></option></optgroup></select></label></div>`
-  }${options?.navigation ?? ''}${options?.animateGif ? '<button id="image-animation-toggle" type="button" aria-pressed="false">播放动图</button>' : ''}<div class="image-messages">${image.animated && !options?.animateGif ? '<span role="note">动画图片 · 首帧预览</span>' : ''}<span id="image-region-status" role="status" hidden>高清暂不可用 <button id="image-region-retry" type="button">重试</button></span><span id="image-animation-error" role="status" hidden>无法播放此动图</span></div></div>
-<div id="image-stage"><img id="image-overview" src="${options?.overview ?? 'image'}" width="${image.width}" height="${image.height}" data-source-width="${image.sourceWidth}" data-source-height="${image.sourceHeight}" alt="图片预览"></div>${hosted ? '' : `<script>${imageDisplayViewportScript(image, false, options?.allowRegions)}</script>`}</html>`;
+  }${options?.navigation ?? ''}${options?.animateGif ? `<button id="image-animation-toggle" type="button" aria-pressed="false">${nativeText('playAnimation')}</button>` : ''}<div class="image-messages">${image.animated && !options?.animateGif ? `<span role="note">${nativeText('animationFirstFrame')}</span>` : ''}<span id="image-region-status" role="status" hidden>${nativeText('highResolutionUnavailable')} <button id="image-region-retry" type="button">${nativeText('retry')}</button></span><span id="image-animation-error" role="status" hidden>${nativeText('couldNotPlayAnimation')}</span></div></div>
+<div id="image-stage"><img id="image-overview" src="${options?.overview ?? 'image'}" width="${image.width}" height="${image.height}" data-source-width="${image.sourceWidth}" data-source-height="${image.sourceHeight}" alt="${nativeText('imagePreview')}"></div>${hosted ? '' : `<script>${imageDisplayViewportScript(image, false, options?.allowRegions)}</script>`}</html>`;
 }

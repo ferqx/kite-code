@@ -1,4 +1,6 @@
 import { type KnownTrajectoryPhase, parseDecimal64 } from '@kite-ai/trajectory';
+import { displayText } from '../i18n';
+
 import {
   trajectoryMessageOutputState,
   trajectoryModelOutputTarget,
@@ -137,10 +139,10 @@ export function buildLoopPresentation(
     order.set(prompt.id, { at, rank: -1 });
   }
   const labels = {
-    system: '系统指令',
-    input: '本次请求上下文',
-    thinking: 'Agent 思考',
-    reply: '本次输出',
+    system: displayText('content', 'systemInstructions'),
+    input: displayText('content', 'requestContext'),
+    thinking: displayText('content', 'agentReasoning'),
+    reply: displayText('content', 'currentOutput'),
   };
   const virtual: WorkbenchRow[] = [];
   for (const owner of rows) {

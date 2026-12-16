@@ -397,10 +397,10 @@ test('restored compression opens the exact sensitive original input through the 
       await page.click('查看此压缩的原模型输入');
       const panel = page.host.querySelector('.model-input-panel')!;
       expect(panel.textContent).toContain(compression.modelExecutionId);
-      expect(panel.textContent).toContain('Sensitive local diagnostic');
+      expect(panel.textContent).toContain('本机诊断内容包含敏感信息');
       expect(panel.querySelectorAll('article')).toHaveLength(0);
       expect(page.opened).toHaveLength(readsBefore);
-      await page.click('Confirm read original input', panel);
+      await page.click('确认读取原始输入', panel);
       await settle(() => !!panel.querySelector('article'));
       const opened = page.opened.at(-1)!;
       expect(opened.storeId).toBe(restored.storeId);
@@ -433,9 +433,9 @@ test('restored compression opens the exact sensitive original input through the 
       expect(
         [...panel.querySelectorAll('article > pre:first-of-type')].map((pre) => pre.textContent),
       ).toEqual(originalRequest.messages.map((message) => message.content));
-      expect(panel.textContent).toContain('Tools · original order');
-      expect(panel.textContent).toContain('Frozen adapter and request settings');
-      expect(panel.textContent).toContain('Frozen assembly and source identities');
+      expect(panel.textContent).toContain('工具 · 原始顺序');
+      expect(panel.textContent).toContain('调用时的适配器和请求设置');
+      expect(panel.textContent).toContain('调用时的组装信息和来源标识');
       expect(panel.textContent).toContain(originalInput.originCommandId);
       expect(panel.textContent).toContain(originalInput.bodyBytes);
       expect(
@@ -471,12 +471,12 @@ test('restored compression opens the exact sensitive original input through the 
       const page = await mount(current);
       expect(page.opened).toHaveLength(0);
       const panel = await verifyRead(page, before.lastChangeCursor);
-      await page.click('Close Model inspector', panel);
+      await page.click('关闭模型检查器', panel);
       expect(page.host.querySelector('.model-input-panel')).toBeNull();
       if (!cold) {
         await page.click('查看此压缩的原模型输入');
         page.hold();
-        await page.click('Confirm read original input');
+        await page.click('确认读取原始输入');
         await settle(() => !!page.held);
         expect(
           page.host.querySelector('.model-input-panel')?.querySelectorAll('article'),

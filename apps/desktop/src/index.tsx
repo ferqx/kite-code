@@ -10,6 +10,7 @@ import {
   PublicViewCard,
 } from '@kite-ai/ui';
 import { Button } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 
 export {
   type ContextSubmission,
@@ -76,8 +77,9 @@ export function DesktopAnswerSubmissions({
 }: {
   submissions: readonly import('./controller').InteractionAnswerSubmission[];
 }) {
+  const t = useTranslation('publicViews');
   return (
-    <section aria-label="Saved interaction answers">
+    <section aria-label={t('answers')}>
       {submissions.map((state) => (
         <InteractionCard
           key={state.intent.commandId}
@@ -109,6 +111,7 @@ export function DesktopContext({
   onNextPage?: () => void | Promise<void>;
   submissions?: readonly import('./controller').ContextSubmission[];
 }) {
+  const text = useTranslation('publicViews');
   const busy =
     snapshot.view.runs.some((run) => run.isActive) ||
     snapshot.view.executions.some((execution) =>
@@ -147,7 +150,7 @@ export function DesktopContext({
           onNextPage={onNextPage}
         />
       ) : (
-        <p>Context capability unavailable</p>
+        <p>{text('context')}</p>
       )}
       {submissions.map((state) => (
         <ContextSubmissionNotice
@@ -174,6 +177,8 @@ export function DesktopPermissions({
   snapshot: import('./controller').DesktopSnapshot;
   controller?: import('./controller').DesktopController;
 }) {
+  const uiText = useTranslation('activity');
+
   const facts = snapshot.permissions;
   const states = controller?.permissionSubmissions ?? [];
   const busy = states.some((state) => ['saved', 'submitting', 'unknown'].includes(state.phase));
@@ -211,7 +216,7 @@ export function DesktopPermissions({
                 void controller.lookupPermissionMutation(state.intent.commandId).catch(() => {});
               }}
             >
-              查询原选择回执
+              {uiText('checkOriginalSelectionReceipt')}
             </Button>
           )}
         </div>

@@ -1,5 +1,6 @@
 import { open } from 'node:fs/promises';
 import { isReadablePreviewText } from '@kite-ai/trajectory';
+import { nativeText } from './native-copy';
 import { escapePreviewText, previewDocument } from './static-file-preview';
 
 const pageBytes = 256 * 1024;
@@ -149,7 +150,7 @@ export async function createPagedTextPreview(path: string, size: number, tableTy
     return { text, eof: position + last >= size };
   }
   const navigation = (links: string[], position: string) =>
-    `<nav class="preview-pages" aria-label="文件预览分页">${links.join('')}<span>${position}</span></nav>`;
+    `<nav class="preview-pages" aria-label="${nativeText('filePreviewNavigation')}">${links.join('')}<span>${position}</span></nav>`;
   const link = (entry: string, title: string) => `<a href="${entry}">${title}</a>`;
   const pageLink = (entry: string | undefined, title: string) =>
     entry ? link(entry, title) : `<span aria-disabled="true">${title}</span>`;
@@ -164,18 +165,26 @@ export async function createPagedTextPreview(path: string, size: number, tableTy
       const links = [
         ...(total > 1
           ? [
-              pageLink(index > 0 ? `text-${index - 1}.html` : undefined, '上一段'),
-              pageLink(index < total - 1 ? `text-${index + 1}.html` : undefined, '下一段'),
+              pageLink(
+                index > 0 ? `text-${index - 1}.html` : undefined,
+                nativeText('previousSection'),
+              ),
+              pageLink(
+                index < total - 1 ? `text-${index + 1}.html` : undefined,
+                nativeText('nextSection'),
+              ),
             ]
           : []),
-        ...(index < total - 1 ? [link(`text-${total - 1}.html#preview-end`, '末尾')] : []),
-        ...(index > 1 ? [link('text-0.html', '开头')] : []),
-        ...(separator ? [link('table-0.html', '表格')] : []),
+        ...(index < total - 1
+          ? [link(`text-${total - 1}.html#preview-end`, nativeText('end'))]
+          : []),
+        ...(index > 1 ? [link('text-0.html', nativeText('start'))] : []),
+        ...(separator ? [link('table-0.html', nativeText('table'))] : []),
       ];
       return previewDocument(
-        navigation(links, `原文第 ${index + 1} / ${total} 段`) +
+        navigation(links, nativeText('sourceSection', { n: index + 1, total })) +
           (text === undefined
-            ? '<p>此段无法按文件的文本编码读取。</p>'
+            ? `<p>${nativeText('couldNotDecodeThisSectionUsingTheFile')}</p>`
             : `<pre>${escapePreviewText(text)}</pre>`) +
           '<span id="preview-end"></span>',
       );
@@ -196,24 +205,24 @@ export async function createPagedTextPreview(path: string, size: number, tableTy
     const links = [
       ...(index > 0 || more
         ? [
-            pageLink(index > 0 ? `table-${index - 1}.html` : undefined, '上一页'),
-            pageLink(more && allows(nextPage) ? nextPage : undefined, '下一页'),
+            pageLink(index > 0 ? `table-${index - 1}.html` : undefined, nativeText('previousPage')),
+            pageLink(more && allows(nextPage) ? nextPage : undefined, nativeText('nextPage')),
           ]
         : []),
-      link(sourceEntry, '原文'),
+      link(sourceEntry, nativeText('source')),
     ];
     const cells = (result?.rows ?? [])
       .map((row) => `<tr>${row.map((cell) => `<td>${escapePreviewText(cell)}</td>`).join('')}</tr>`)
       .join('');
     return previewDocument(
-      navigation(links, `表格第 ${index + 1} 页`) +
+      navigation(links, nativeText('tablePage', { n: index + 1 })) +
         (cells
-          ? `<div class="table-scroll"><table aria-label="文件数据"><tbody>${cells}</tbody></table></div>`
+          ? `<div class="table-scroll"><table aria-label="${nativeText('fileData')}"><tbody>${cells}</tbody></table></div>`
           : '') +
         (size === start
-          ? '<p>空文件</p>'
+          ? `<p>${nativeText('emptyFile')}</p>`
           : result?.invalid || !consumed
-            ? '<p>此处无法继续按表格显示，可打开原文。</p>'
+            ? `<p>${nativeText('cannotContinueInTableViewOpenTheSource')}</p>`
             : ''),
       'table',
     );

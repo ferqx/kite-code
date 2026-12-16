@@ -1,3 +1,4 @@
+import { displayText } from '@kite-ai/ui/desktop/messages';
 import type { NativeProviderOperation, NativeProviderSubmission } from './native-bridge';
 import type { Connection, Provider } from './native-provider-directory';
 
@@ -62,18 +63,20 @@ export function rejectedBeforeProviderDispatch(code: string) {
 export function removalBlockedMessage(code: string, model = false) {
   if (code === 'provider_default_model_in_use')
     return model
-      ? '该模型是当前默认模型，请先切换默认模型后再删除。'
-      : '请先在配置文件中改用其他默认模型。';
+      ? displayText('settings', 'chooseAnotherDefaultModelBeforeDeleting')
+      : displayText('settings', 'changeTheDefaultModelInYour');
   if (code === 'provider_model_role_in_use')
     return model
-      ? '该模型仍被快速模型引用，请先在模型角色中改选或清除后再删除。'
-      : '快速模型仍引用此连接，请先在模型角色中改选或清除。';
+      ? displayText('settings', 'changeOrClearTheFastModel')
+      : displayText('settings', 'fastModelUsesThisConnectionChange');
   if (code === 'provider_scheduled_model_in_use')
     return model
-      ? '仍有定时任务使用此模型，请先改用其他模型或等待运行结束。'
-      : '仍有定时任务使用此连接，请先改用其他模型或等待运行结束。';
+      ? displayText('settings', 'scheduledTasksUseThisModelSwitch')
+      : displayText('settings', 'scheduledTasksUseThisConnectionSwitch');
   if (code === 'configuration_observation_changed')
-    return model ? '配置已更新，请重新确认删除。' : '配置已更新，请重新确认删除。';
+    return model
+      ? displayText('settings', 'settingsChangedConfirmDeletionAgain')
+      : displayText('settings', 'settingsChangedConfirmDeletionAgain');
   return undefined;
 }
 export function connectionFingerprint(provider: Provider, connection?: Connection) {
@@ -128,15 +131,15 @@ export function modelIds(text: string) {
 export function directoryError(code: string) {
   switch (code) {
     case 'provider_discovery_auth_failed':
-      return '服务商拒绝访问模型目录，请检查 API key 和服务地址。';
+      return displayText('settings', 'accessDeniedCheckAPIKeyAnd');
     case 'provider_discovery_endpoint_mismatch':
-      return '服务地址已修改。请填写该地址对应的新 API key，再获取目录。';
+      return displayText('settings', 'urlChangedEnterItsNewAPI');
     case 'provider_discovery_empty':
-      return '服务商返回的模型目录为空，可以手动填写模型 ID。';
+      return displayText('settings', 'emptyModelListEnterIDsManually');
     case 'configuration_read_set_conflict':
     case 'configuration_observation_changed':
-      return '配置已变化，请重新打开设置后再试。';
+      return displayText('settings', 'settingsChangedReopenSettingsAndRetry');
     default:
-      return '暂时无法获取模型目录，可重试或手动填写模型 ID。';
+      return displayText('settings', 'cannotFetchModelsRetryOrEnter');
   }
 }

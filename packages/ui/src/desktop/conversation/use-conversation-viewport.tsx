@@ -28,6 +28,7 @@ import {
   estimateConversationRowLayout,
   restoreConversationScrollAnchor,
 } from '../conversation-window';
+import { useTranslation } from '../i18n';
 import { cn } from '../lib/utils';
 import { ConversationOutputLayoutContext } from '../OutputFiles';
 import {
@@ -47,6 +48,8 @@ export function useConversationViewport(
   conversationState: ReturnType<typeof useConversationState>,
   projectedConversation: ReturnType<typeof useConversationProjection>,
 ) {
+  const uiText = useTranslation('activity');
+
   const {
     forkDivider,
     initialReading,
@@ -484,11 +487,11 @@ export function useConversationViewport(
           key: entry.key,
           preview:
             message.text.slice(0, 80).replace(/\s+/g, ' ').trim() ||
-            (message.hasAttachments ? '附件' : ''),
+            (message.hasAttachments ? uiText('conversationViewportAttachments') : ''),
         });
     }
     return values;
-  }, [loading, messageNavigation, projection.visibleEntries]);
+  }, [uiText, loading, messageNavigation, projection.visibleEntries]);
   const { entryContent, openTurns, traceProcesses, retainedEntries, plainHistory } = useMemo(() => {
     const openTurns: string[] = [];
     const traceProcesses = new Map<string, boolean>();
@@ -875,7 +878,7 @@ export function useConversationViewport(
               preserveScrollOnPrepend={false}
               data-opening-layout-pending={openingLayoutPending || undefined}
               data-warm-preview={(preserveReadingAnchor && !loading) || undefined}
-              aria-label="会话消息"
+              aria-label={uiText('chatMessages')}
               aria-busy={loading || openingLayoutPending || busy}
               inert={openingLayoutPending || undefined}
               tabIndex={0}
@@ -992,15 +995,16 @@ export function useConversationViewport(
                     (empty && !entryContent.length && !forkDivider && emptyState !== null ? (
                       <div className="welcome">
                         <h1>
-                          {emptyState?.title ?? (selected ? '从一个想法开始' : '继续你的工作')}
+                          {emptyState?.title ??
+                            (selected ? uiText('startWithAnIdea') : uiText('continueYourWork'))}
                         </h1>
                         <p>
                           {emptyState?.detail ??
                             (selected
-                              ? '描述你的目标，或写下需要一起解决的问题。'
+                              ? uiText('describeYourGoalOrAProblemTo')
                               : connected
-                                ? '选择已有会话，或为新的工作创建一个会话。'
-                                : '选择本地项目，连接你的模型与工具。')}
+                                ? uiText('selectAChatOrCreateOneFor')
+                                : uiText('chooseALocalProjectAndConnectModels'))}
                         </p>
                       </div>
                     ) : (
@@ -1031,8 +1035,8 @@ export function useConversationViewport(
                                 >
                                   <HugeiconsIcon icon={GitForkIcon} aria-hidden="true" />
                                   {forkDivider.sourceUnavailable
-                                    ? '来源会话不可用'
-                                    : '从聊天中继续'}
+                                    ? uiText('sourceChatUnavailable')
+                                    : uiText('continueInChat')}
                                 </UiButton>
                                 <span aria-hidden="true" className="h-px flex-1 bg-border" />
                               </div>,
@@ -1064,7 +1068,7 @@ export function useConversationViewport(
             )}
           </MessageScroller.Root>
           {(loading || openingLayoutPending) && (
-            <div className="conversation-loading" role="status" aria-label="正在加载聊天">
+            <div className="conversation-loading" role="status" aria-label={uiText('loadingChat')}>
               <Spinner aria-hidden="true" size={16} />
             </div>
           )}

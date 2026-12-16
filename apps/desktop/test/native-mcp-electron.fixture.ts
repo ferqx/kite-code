@@ -86,7 +86,7 @@ try {
       async () =>
         (await window.kiteNative!.request({ method: 'state', generation: 1 })) as NativeState,
     );
-  const panel = () => page.getByRole('region', { name: 'MCP settings', exact: true });
+  const panel = () => page.getByRole('region', { name: 'MCP 设置', exact: true });
   const editor = () => page.locator('.plugin-page-editor').getByRole('complementary');
   const addButton = () => page.getByRole('button', { name: '添加 MCP', exact: true });
   async function addMcp() {
@@ -100,7 +100,7 @@ try {
   }
   async function ready() {
     await page
-      .locator('[aria-label="MCP settings"]:not([aria-busy="true"])')
+      .locator('[aria-label="MCP 设置"]:not([aria-busy="true"])')
       .waitFor({ state: 'attached' });
   }
   async function returnToList() {
@@ -147,15 +147,15 @@ try {
     await refresh();
     await addMcp();
     assert.equal(await editor().getByRole('combobox', { name: 'Scope', exact: true }).count(), 0);
-    await editor().getByRole('textbox', { name: 'Name', exact: true }).fill(name);
-    await editor().getByRole('combobox', { name: 'Transport', exact: true }).click();
+    await editor().getByRole('textbox', { name: '名称', exact: true }).fill(name);
+    await editor().getByRole('combobox', { name: '类型', exact: true }).click();
     await page
       .getByRole('option', {
         name: transport === 'http' ? '流式 HTTP' : 'STDIO 本地命令',
         exact: true,
       })
       .click();
-    await editor().getByRole('textbox', { name: 'URL or command', exact: true }).fill(address);
+    await editor().getByRole('textbox', { name: 'URL 或命令', exact: true }).fill(address);
     await editor().getByRole('button', { name: '添加', exact: true }).click();
     await settle('add');
     await refresh();
@@ -181,9 +181,7 @@ try {
       await page.getByRole('menuitem', { name: label, exact: true }).click();
     }
     if (confirm)
-      await editor()
-        .getByRole('button', { name: 'Confirm exact MCP operation', exact: true })
-        .click();
+      await editor().getByRole('button', { name: '确认当前 MCP 操作', exact: true }).click();
     const original = await settle(kind);
     if (kind === 'enabled') {
       await enabledSwitch.waitFor();
@@ -242,7 +240,7 @@ try {
   await refresh();
   await returnToList();
   await addMcp();
-  await editor().getByRole('textbox', { name: 'Name', exact: true }).fill('unsaved-preserved');
+  await editor().getByRole('textbox', { name: '名称', exact: true }).fill('unsaved-preserved');
   const beforeSelection = await app!.evaluate(
     () =>
       (globalThis as FixtureGlobals).mcpPhysical.filter(
@@ -259,7 +257,7 @@ try {
   );
   await page.waitForTimeout(150);
   assert.equal(
-    await editor().getByRole('textbox', { name: 'Name', exact: true }).inputValue(),
+    await editor().getByRole('textbox', { name: '名称', exact: true }).inputValue(),
     'unsaved-preserved',
   );
   assert.equal(
@@ -273,7 +271,7 @@ try {
   );
   await panel().waitFor({ state: 'hidden' });
   const retainedList = page.getByRole('region', {
-    name: 'MCP settings',
+    name: 'MCP 设置',
     exact: true,
     includeHidden: true,
   });
@@ -283,7 +281,7 @@ try {
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: '继续编辑', exact: true }).click();
   assert.equal(
-    await editor().getByRole('textbox', { name: 'Name', exact: true }).inputValue(),
+    await editor().getByRole('textbox', { name: '名称', exact: true }).inputValue(),
     'unsaved-preserved',
   );
   await page.keyboard.press('Escape');

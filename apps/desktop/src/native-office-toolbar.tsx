@@ -7,6 +7,7 @@ import {
   SelectValue,
   Textarea,
 } from '@kite-ai/ui/desktop';
+import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -28,7 +29,12 @@ const iconPaths = {
   down: 'm6 9 6 6 6-6',
 };
 const officeZoomOptions = [
-  { value: 'fit', label: '适应' },
+  {
+    value: 'fit',
+    get label() {
+      return displayText('activity', 'fit');
+    },
+  },
   ...[0.5, 0.75, 1, 1.25, 1.5, 2].map((zoom) => ({ value: String(zoom), label: `${zoom * 100}%` })),
 ];
 
@@ -147,23 +153,25 @@ export function NativePreviewToolbar(props: {
   onSave?: () => void;
   actions?: NativePreviewActions;
 }) {
+  const uiText = useTranslation('activity');
+
   return (
     <fieldset
       className={
         props.reading ? 'native-preview-toolbar native-office-toolbar' : 'native-preview-toolbar'
       }
-      aria-label={`${props.name} 预览工具栏`}
+      aria-label={uiText('previewToolbar', [props.name])}
       aria-description={props.description}
       data-align={props.align}
       title={props.title}
     >
       {props.reading && (
-        <fieldset className="native-preview-capsule" aria-label="阅读控制">
+        <fieldset className="native-preview-capsule" aria-label={uiText('readingControls')}>
           {props.reading}
         </fieldset>
       )}
       {(props.onEdit || props.onSave || props.actions) && (
-        <fieldset className="native-preview-file-actions" aria-label="文件操作">
+        <fieldset className="native-preview-file-actions" aria-label={uiText('fileActions')}>
           {props.onEdit && (
             <Button
               size="icon"
@@ -188,8 +196,8 @@ export function NativePreviewToolbar(props: {
                 size="icon"
                 variant="outline"
                 className="rounded-full"
-                aria-label="另存为"
-                title="另存为"
+                aria-label={uiText('saveAs')}
+                title={uiText('saveAs')}
                 onClick={props.onSave}
               >
                 <PreviewIcon name="save" />
@@ -219,7 +227,12 @@ function rangeDimensions(range: string) {
   const [first, last = first] = range.split(':');
   const start = coordinate(first!),
     end = coordinate(last!);
-  return start && end ? `${end.row - start.row + 1} 行 × ${end.column - start.column + 1} 列` : '';
+  return start && end
+    ? displayText('activity', 'rowsColumns', [
+        end.row - start.row + 1,
+        end.column - start.column + 1,
+      ])
+    : '';
 }
 
 function selectedCell(excel?: ExcelContext) {
@@ -230,10 +243,12 @@ function selectedCell(excel?: ExcelContext) {
   if (!cell) return;
   const dimensions = rangeDimensions(selection.range);
   return {
-    identity: `${selection.range} · ${dimensions} · 起选格 ${cell.address}`,
+    identity: displayText('activity', 'startCell', [selection.range, dimensions, cell.address]),
     address: cell.address,
     formula: !!cell.formula,
-    label: cell.formula ? '单元格公式（只读）' : '单元格值（只读）',
+    label: cell.formula
+      ? displayText('activity', 'cellFormulaReadOnly')
+      : displayText('activity', 'cellValueReadOnly'),
     text: cell.formula ?? cell.value,
     serial: view.selectionSerial,
   };
@@ -253,6 +268,8 @@ export function NativeOfficeToolbar(props: {
   onSave?: () => void;
   actions?: NativePreviewActions;
 }) {
+  const uiText = useTranslation('activity');
+
   const cell = selectedCell(props.excel);
   const [expandedSerial, setExpandedSerial] = useState<number | null>(null);
   const expanded = !!cell?.text && expandedSerial === cell.serial;
@@ -274,10 +291,10 @@ export function NativeOfficeToolbar(props: {
     setExpandedSerial(null);
     expandButton.current?.focus();
   };
-  const playLabel = props.presentation ? '退出放映' : '放映';
+  const playLabel = props.presentation ? uiText('endSlideshow') : uiText('present');
   const description = props.pdf
-    ? 'PDF 只读预览。'
-    : '只读预览，排版可能与 Office 不同；复杂 3D 与动画不受支持。';
+    ? uiText('readOnlyPdfPreview')
+    : uiText('readOnlyPreviewLayoutMayDifferFrom');
   return (
     <>
       <NativePreviewToolbar
@@ -290,7 +307,7 @@ export function NativeOfficeToolbar(props: {
         reading={
           <>
             <NativePreviewZoomSelect
-              label="预览缩放"
+              label={uiText('previewZoom')}
               disabled={!props.ready}
               value={String(props.zoom)}
               customLabel={props.zoom === 'fit' ? undefined : `${Math.round(props.zoom * 100)}%`}
@@ -315,14 +332,14 @@ export function NativeOfficeToolbar(props: {
         }
       />
       {cell && (
-        <fieldset className="native-excel-readonly" aria-label="单元格信息">
+        <fieldset className="native-excel-readonly" aria-label={uiText('cellInformation')}>
           <Button
             variant="ghost"
             size="xs"
             className="native-excel-range"
-            aria-label="定位当前选区"
+            aria-label={uiText('goToSelection')}
             aria-description={cell.identity}
-            title={`定位当前选区：${cell.identity}`}
+            title={uiText('officeToolbarGoToSelection', [cell.identity])}
             disabled={!props.ready}
             onClick={() => props.excel?.onLocate(cell.serial)}
           >
@@ -353,8 +370,8 @@ export function NativeOfficeToolbar(props: {
                 className="native-excel-expand rounded-full"
                 ref={expandButton}
                 onKeyDown={dismissExpanded}
-                title={expanded ? '收起单元格内容' : '展开单元格内容'}
-                aria-label={expanded ? '收起单元格内容' : '展开单元格内容'}
+                title={expanded ? uiText('collapseCell') : uiText('expandCell')}
+                aria-label={expanded ? uiText('collapseCell') : uiText('expandCell')}
                 aria-expanded={expanded}
                 aria-controls={expanded ? detailsId : undefined}
                 onClick={() => setExpandedSerial(expanded ? null : cell.serial)}
@@ -370,7 +387,7 @@ export function NativeOfficeToolbar(props: {
           <span>{cell.identity}</span>
           <Textarea
             id={`${detailsId}-value`}
-            aria-label="完整单元格内容（只读）"
+            aria-label={uiText('fullCellContentReadOnly')}
             onKeyDown={dismissExpanded}
             readOnly
             rows={5}

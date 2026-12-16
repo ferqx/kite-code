@@ -24,6 +24,7 @@ import {
   SessionDockTitle,
   Spinner,
 } from '@kite-ai/ui/desktop';
+import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import {
   type ReactNode,
   type RefObject,
@@ -668,7 +669,10 @@ export function useNativeWorkspaceChangeObservation({
             ...(side ? { scope, resetId: ownReadId } : previous),
             bridge,
             loading: false,
-            error: workspaceReadError(cause, '无法确认工作区变更，请重新打开「变更」重试。'),
+            error: workspaceReadError(
+              cause,
+              displayText('activity', 'cannotVerifyWorkspaceChangesReopenChanges'),
+            ),
             errorComparison: comparisonKey(comparison),
           }));
         }
@@ -782,10 +786,18 @@ export function useNativeWorkspaceChangeObservation({
 }
 
 const reviewErrors: Record<NonNullable<NativeWorkspaceReview['error']>, string> = {
-  branch_unavailable: '所选分支在当前仓库中不可用，请重新选择分支。',
-  no_common_base: '当前 HEAD 与所选分支没有可读取的共同提交。',
-  commit_unavailable: '当前历史中已找不到该提交，请重新选择。',
-  comparison_unavailable: '无法读取这个比较范围的差异，请改选范围或重新打开「变更」。',
+  get branch_unavailable() {
+    return displayText('activity', 'branchUnavailableSelectAnother');
+  },
+  get no_common_base() {
+    return displayText('activity', 'noReadableCommonCommitWithHead');
+  },
+  get commit_unavailable() {
+    return displayText('activity', 'commitNoLongerInHistorySelectAgain');
+  },
+  get comparison_unavailable() {
+    return displayText('activity', 'cannotLoadDiffChangeRangeOrReopen');
+  },
 };
 
 function workspaceComparisonResult(current: WorkspaceChangeObservation) {
@@ -798,7 +810,7 @@ function workspaceComparisonResult(current: WorkspaceChangeObservation) {
   const message =
     requestError ??
     (page?.headUnavailable
-      ? '当前分支无可用提交'
+      ? displayText('activity', 'noCommitsOnThisBranch')
       : page?.review?.error && reviewErrors[page.review.error]);
   return { comparison, review, comparisonCurrent, page, requestError, message };
 }
@@ -811,7 +823,8 @@ export function workspaceChangeSummary(
 ) {
   const { comparison, page, message } = workspaceComparisonResult(current);
   const checkout = workspaceGit?.branch || workspaceGit?.detached ? workspaceGit : current.page;
-  const branch = checkout?.branch ?? (checkout?.detached ? '分离 HEAD' : undefined);
+  const branch =
+    checkout?.branch ?? (checkout?.detached ? displayText('activity', 'detachedHead') : undefined);
   if (comparison.kind === 'worktree' && (!visible || (!current.page && !message))) {
     const changes = workspaceGit && {
       ...workspaceGit,
@@ -848,9 +861,10 @@ export function workspaceChangeSummary(
 }
 
 function comparisonLabel(comparison: NativeWorkspaceComparison, baseName?: string) {
-  if (comparison.kind === 'branch') return `全部变更 · ${baseName}`;
-  if (comparison.kind === 'commit') return `提交 ${comparison.id.slice(0, 8)}`;
-  return '未提交变更';
+  if (comparison.kind === 'branch') return displayText('activity', 'allChanges', [baseName]);
+  if (comparison.kind === 'commit')
+    return displayText('activity', 'workspaceChangesCommit', [comparison.id.slice(0, 8)]);
+  return displayText('activity', 'uncommittedChanges');
 }
 
 function WorkspaceComparisonMenu({
@@ -864,6 +878,8 @@ function WorkspaceComparisonMenu({
   preferredBaseRef?: string;
   choose: (comparison: NativeWorkspaceComparison) => void;
 }) {
+  const uiText = useTranslation('activity');
+
   const branches = review?.branches ?? [];
   const requestedRef = comparison.kind === 'branch' ? comparison.ref : preferredBaseRef;
   const base =
@@ -881,14 +897,14 @@ function WorkspaceComparisonMenu({
         <PillSelectTrigger
           className="workspace-change-range"
           title={label}
-          aria-label={`变更范围：${label}`}
+          aria-label={uiText('changeRange', [label])}
         >
           {label}
         </PillSelectTrigger>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="workspace-change-comparison-menu">
         <DropdownMenuRadioGroup
-          aria-label="工作区范围"
+          aria-label={uiText('workspaceScope')}
           value={comparison.kind}
           onValueChange={(kind) => {
             if (kind === 'worktree') choose({ kind: 'worktree' });
@@ -901,15 +917,16 @@ function WorkspaceComparisonMenu({
             showIndicator={comparison.kind === 'branch'}
             disabled={!base}
           >
-            <span className="shrink-0">全部变更</span>
+            <span className="shrink-0">{uiText('workspaceChangesAllChanges')}</span>
             {base && (
               <span className="workspace-change-comparison-value" title={base.name}>
-                相对 {base.name}
+                {uiText('relativeTo')}
+                {base.name}
               </span>
             )}
           </DropdownMenuRadioItem>
           <DropdownMenuRadioItem value="worktree" indicatorPosition="end">
-            未提交变更
+            {uiText('uncommittedChanges')}
           </DropdownMenuRadioItem>
         </DropdownMenuRadioGroup>
         <DropdownMenuSeparator />
@@ -918,7 +935,7 @@ function WorkspaceComparisonMenu({
             className="workspace-change-compare-trigger"
             disabled={!branches.length}
           >
-            <span className="shrink-0">比较基准</span>
+            <span className="shrink-0">{uiText('comparisonBase')}</span>
             {base && (
               <span className="workspace-change-comparison-value" title={base.name}>
                 {base.name}
@@ -927,9 +944,9 @@ function WorkspaceComparisonMenu({
           </DropdownMenuSubTrigger>
           <DropdownMenuSubContent className="workspace-change-submenu">
             <div data-slot="selection-menu-viewport">
-              <DropdownMenuLabel>选择比较分支</DropdownMenuLabel>
+              <DropdownMenuLabel>{uiText('chooseComparisonBranch')}</DropdownMenuLabel>
               <DropdownMenuRadioGroup
-                aria-label="比较分支"
+                aria-label={uiText('compareBranch')}
                 value={base?.ref ?? ''}
                 onValueChange={(ref) => choose({ kind: 'branch', ref })}
               >
@@ -940,7 +957,7 @@ function WorkspaceComparisonMenu({
                 ))}
               </DropdownMenuRadioGroup>
               {review?.branchesTruncated && (
-                <DropdownMenuLabel>仅显示已加载的分支</DropdownMenuLabel>
+                <DropdownMenuLabel>{uiText('loadedBranchesOnly')}</DropdownMenuLabel>
               )}
             </div>
           </DropdownMenuSubContent>
@@ -959,23 +976,25 @@ function WorkspaceChangePicker({
   inputRef: RefObject<HTMLInputElement | null>;
   onSelect: (path: string) => void;
 }) {
+  const uiText = useTranslation('activity');
+
   const [query, setQuery] = useState('');
   const results = useMemo(() => filterWorkspaceChanges(entries, query), [entries, query]);
   return (
-    <Command label="搜索文件名或路径" shouldFilter={false} vimBindings={false}>
+    <Command label={uiText('searchFileNamesOrPaths')} shouldFilter={false} vimBindings={false}>
       <div className="workspace-change-search-field">
         <CommandInput
           asChild
           ref={inputRef}
           value={query}
           maxLength={WORKSPACE_FILTER_LIMIT}
-          placeholder="搜索文件名或路径"
+          placeholder={uiText('searchFileNamesOrPaths')}
           onInput={(event) => setQuery(event.currentTarget.value.slice(0, WORKSPACE_FILTER_LIMIT))}
         >
           <Input />
         </CommandInput>
       </div>
-      <CommandList className="workspace-change-search-results" label="变更文件搜索结果">
+      <CommandList className="workspace-change-search-results" label={uiText('changedFileResults')}>
         {results.slice(0, FILE_SEARCH_RESULT_LIMIT).map((entry) => {
           const slash = entry.path.lastIndexOf('/');
           const name = workspacePathLabel(entry.path.slice(slash + 1));
@@ -1003,12 +1022,13 @@ function WorkspaceChangePicker({
       </CommandList>
       {results.length > FILE_SEARCH_RESULT_LIMIT && (
         <p className="workspace-change-no-match">
-          显示前 {FILE_SEARCH_RESULT_LIMIT} 项。继续输入以缩小范围。
+          {uiText('showingFirst')}
+          {FILE_SEARCH_RESULT_LIMIT} {uiText('itemsTypeMoreToNarrowResults')}
         </p>
       )}
       {!results.length && (
         <p className="workspace-change-no-match" role="status">
-          {query.trim() ? '没有匹配的变更文件' : '当前范围没有变更文件'}
+          {query.trim() ? uiText('noMatchingChangedFiles') : uiText('noChangedFilesInScope')}
         </p>
       )}
     </Command>
@@ -1028,6 +1048,8 @@ function WorkspaceChangeTools({
   onSelectPath: (path: string) => void;
   searchDisabled: boolean;
 }) {
+  const uiText = useTranslation('activity');
+
   const [searchOpen, setSearchOpen] = useState(false);
   const tools = useRef<HTMLDivElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
@@ -1036,9 +1058,9 @@ function WorkspaceChangeTools({
     tools.current?.closest<HTMLElement>('.workspace-changes');
   return (
     <div className="workspace-change-tools" ref={tools}>
-      <ButtonGroup className="workspace-change-layout-options" aria-label="差异布局">
+      <ButtonGroup className="workspace-change-layout-options" aria-label={uiText('diffLayout')}>
         {(['split', 'unified'] as const).map((option) => {
-          const label = option === 'split' ? '双栏' : '单栏';
+          const label = option === 'split' ? uiText('split') : uiText('unified');
           return (
             <Button
               key={option}
@@ -1071,8 +1093,8 @@ function WorkspaceChangeTools({
           <Button
             size="icon-sm"
             variant={searchOpen ? 'secondary' : 'ghost'}
-            aria-label="搜索变更文件"
-            title="搜索变更文件"
+            aria-label={uiText('searchChangedFiles')}
+            title={uiText('searchChangedFiles')}
             disabled={searchDisabled}
           >
             <svg
@@ -1090,7 +1112,7 @@ function WorkspaceChangeTools({
         </PopoverTrigger>
         {searchOpen && !searchDisabled && (
           <PopoverContent
-            aria-label="搜索变更文件"
+            aria-label={uiText('searchChangedFiles')}
             align="end"
             className="workspace-change-search"
             container={portal}
@@ -1137,6 +1159,8 @@ function WorkspaceChangesView({
   onRetry?: () => void;
   sharedPaths?: ReadonlySet<string>;
 }) {
+  const uiText = useTranslation('activity');
+
   const {
     comparison,
     review,
@@ -1261,7 +1285,7 @@ function WorkspaceChangesView({
         <div
           className="workspace-change-empty"
           role="status"
-          aria-label="正在读取工作区"
+          aria-label={uiText('loadingWorkspace')}
           aria-busy="true"
         >
           <Spinner aria-hidden="true" size={16} />
@@ -1270,29 +1294,27 @@ function WorkspaceChangesView({
       {message && (
         <div className="workspace-change-notice" role="alert">
           {message}
-          {requestError && page && ' 当前显示上次读取的结果，尚未确认最新内容。'}
+          {requestError && page && uiText('showingPreviousResultsLatestUnconfirmed')}
           {page?.review?.error === 'branch_unavailable' ? (
             <Button
               variant="ghost"
               size="sm"
               onClick={() => chooseComparison({ kind: 'worktree' })}
             >
-              查看未提交变更
+              {uiText('viewUncommittedChanges')}
             </Button>
           ) : (
             onRetry &&
             (relatedError || requestError) && (
               <Button variant="ghost" size="sm" onClick={onRetry}>
-                重试
+                {uiText('retry')}
               </Button>
             )
           )}
         </div>
       )}
       {current.page && !current.page.repository && (
-        <p className="workspace-change-notice">
-          当前项目不在 Git 仓库中。每次文件工具的历史差异仍可在会话中展开。
-        </p>
+        <p className="workspace-change-notice">{uiText('notAGitRepositoryFileToolHistory')}</p>
       )}
       {displayPage?.repository && !displayPage.headUnavailable && (
         <WorkspaceChangeBrowser

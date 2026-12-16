@@ -6,6 +6,8 @@ import type {
   OutputFileTarget,
   OutputLibraryPage,
 } from '@kite-ai/client';
+import { displayText } from '@kite-ai/ui/desktop/messages';
+
 import type {
   FilePreviewAction,
   FilePreviewCopyAction,
@@ -624,11 +626,15 @@ export function outputDraftLabel(
   return [
     file.name,
     file.context?.editor
-      ? `副本 ${file.context.editor.revision}`
-      : `基于${file.ownerRunId ? `轮次 ${file.ownerRunId.slice(0, 8)}` : '历史文件'}`,
+      ? displayText('activity', 'outputFilesBridgeCopy', [file.context.editor.revision])
+      : displayText('activity', 'basedOn', [
+          file.ownerRunId
+            ? displayText('activity', 'outputFilesBridgeTurn', [file.ownerRunId.slice(0, 8)])
+            : displayText('activity', 'historicalFile'),
+        ]),
     location,
     file.context && !isOfficeEditContext(file.context) && isLegacyExcelDraftContext(file.context)
-      ? '范围需重选'
+      ? displayText('activity', 'selectRangeAgain')
       : '',
   ]
     .filter(Boolean)
@@ -638,11 +644,20 @@ export function outputDraftLabel(
 /** A concise display label only; target and source identity remain host-owned. */
 export function officeSelectionLabel(selection: OfficeSelection): string {
   if (selection.kind === 'pdf')
-    return `PDF 第 ${selection.page} 页${selection.scope === 'text' ? '选中文字' : selection.scope === 'region' ? '选定区域' : ''}`;
+    return displayText('activity', 'pdfPage', [
+      selection.page,
+      selection.scope === 'text'
+        ? displayText('activity', 'selectedText')
+        : selection.scope === 'region'
+          ? displayText('activity', 'selectedArea')
+          : '',
+    ]);
   if (selection.kind === 'excel')
     return 'scope' in selection
-      ? `工作表 ${selection.sheet}`
+      ? displayText('activity', 'sheet', [selection.sheet])
       : `${selection.sheet}!${selection.range}`;
-  if (selection.kind === 'powerpoint') return `第 ${selection.slide} 页`;
-  return 'scope' in selection ? `预览第 ${selection.page} 页正文` : '选中文字';
+  if (selection.kind === 'powerpoint') return displayText('activity', 'page', [selection.slide]);
+  return 'scope' in selection
+    ? displayText('activity', 'previewPageText', [selection.page])
+    : displayText('activity', 'selectedText');
 }

@@ -25,6 +25,7 @@ import { Input } from '../components/ui/input';
 import { ScrollArea } from '../components/ui/scroll-area';
 import { Spinner } from '../components/ui/spinner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
+import { currentLanguage, displayText, useTranslation } from '../i18n';
 import { MessageContent } from '../MessageContent';
 import { highlightMarkdownCode } from '../markdown-highlight';
 import { Button } from '../ui';
@@ -54,90 +55,164 @@ import {
 } from './workbench-details';
 
 export const trajectoryPhaseLabels: Record<string, string> = {
-  planned: '已计划',
-  dispatching: '派发中',
-  running: '运行中',
-  waiting_interaction: '等待回答',
-  waiting_execution: '等待执行',
-  cancelling: '取消中',
-  completed: '已完成',
-  failed: '失败',
-  cancelled: '已取消',
-  outcome_unknown: '结果未知',
-  observed: '已记录',
+  get planned() {
+    return displayText('content', 'planned');
+  },
+  get dispatching() {
+    return displayText('content', 'dispatching');
+  },
+  get running() {
+    return displayText('content', 'running');
+  },
+  get waiting_interaction() {
+    return displayText('content', 'awaitingAnswer');
+  },
+  get waiting_execution() {
+    return displayText('content', 'awaitingExecution');
+  },
+  get cancelling() {
+    return displayText('content', 'cancelling');
+  },
+  get completed() {
+    return displayText('content', 'completed');
+  },
+  get failed() {
+    return displayText('content', 'failed');
+  },
+  get cancelled() {
+    return displayText('content', 'cancelled');
+  },
+  get outcome_unknown() {
+    return displayText('content', 'outcomeUnknown');
+  },
+  get observed() {
+    return displayText('content', 'recorded');
+  },
 };
 /** Display labels use only verified lightweight metadata; no body summaries are inferred. */
 export function trajectoryTypeBadge(row: WorkbenchRow): { label: string; tone: string } {
   if (row.virtualPart)
     return {
-      label: { system: '系统', input: '输入', thinking: '思考', reply: '输出' }[
-        row.virtualPart.kind
-      ],
+      label: {
+        system: displayText('content', 'system'),
+        input: displayText('content', 'input'),
+        thinking: displayText('content', 'reasoning'),
+        reply: displayText('content', 'output'),
+      }[row.virtualPart.kind],
       tone: { system: 'neutral', input: 'user', thinking: 'model', reply: 'assistant' }[
         row.virtualPart.kind
       ],
     };
   if (row.category === 'compression')
-    return { label: row.kind === 'model' ? '自动压缩' : '压缩', tone: 'compression' };
-  if (row.category === 'approval') return { label: '审批', tone: 'approval' };
+    return {
+      label:
+        row.kind === 'model'
+          ? displayText('content', 'autoCompaction')
+          : displayText('content', 'compaction'),
+      tone: 'compression',
+    };
+  if (row.category === 'approval')
+    return { label: displayText('content', 'approval'), tone: 'approval' };
   if (row.kind === 'message')
     return row.step?.messageRole === 'user'
-      ? { label: '用户', tone: 'user' }
+      ? { label: displayText('content', 'user'), tone: 'user' }
       : row.step?.messageRole === 'assistant'
-        ? { label: '助手', tone: 'assistant' }
-        : { label: '消息', tone: 'user' };
-  if (row.kind === 'model') return { label: '决策', tone: 'model' };
+        ? { label: displayText('content', 'assistant'), tone: 'assistant' }
+        : { label: displayText('content', 'message'), tone: 'user' };
+  if (row.kind === 'model') return { label: displayText('content', 'decision'), tone: 'model' };
   if (row.kind === 'run' && row.turnPromptId) return { label: 'Turn', tone: 'model' };
   if (row.operation?.type === 'shell') return { label: 'Shell', tone: 'tool' };
-  if (row.operation?.type === 'child') return { label: '子 Agent', tone: 'tool' };
-  if (row.kind === 'tool') return { label: '工具', tone: 'tool' };
-  if (row.kind === 'job' || row.kind === 'child') return { label: '子任务', tone: 'tool' };
+  if (row.operation?.type === 'child')
+    return { label: displayText('content', 'subagent'), tone: 'tool' };
+  if (row.kind === 'tool') return { label: displayText('content', 'tool'), tone: 'tool' };
+  if (row.kind === 'job' || row.kind === 'child')
+    return { label: displayText('content', 'subtask'), tone: 'tool' };
   return {
     label:
       (
         {
-          session: '会话',
-          run: '轮次',
-          interaction: '交互',
-          context: '上下文',
-          recovery: '恢复',
-          artifact: '产物',
-          verification: '核验',
-          command: '命令',
-          unknown: '记录',
+          session: displayText('content', 'trajectoryDetailsChat'),
+          run: displayText('content', 'turn'),
+          interaction: displayText('content', 'interaction'),
+          context: displayText('content', 'context'),
+          recovery: displayText('content', 'recovery'),
+          artifact: displayText('content', 'artifact'),
+          verification: displayText('content', 'verification'),
+          command: displayText('content', 'command'),
+          unknown: displayText('content', 'record'),
         } as Record<string, string>
-      )[row.kind] ?? '记录',
+      )[row.kind] ?? displayText('content', 'record'),
     tone: 'neutral',
   };
 }
 const tabLabels: Record<Exclude<TrajectoryDetailTab, 'raw'>, string> = {
-  overview: '概述',
-  preview: '预览',
-  parameters: '参数',
-  result: '结果',
-  system_prompt: '系统提示词',
-  tools: '工具',
-  content: '内容',
-  thinking: '思考',
-  request_info: '请求信息',
+  get overview() {
+    return displayText('content', 'overview');
+  },
+  get preview() {
+    return displayText('content', 'preview');
+  },
+  get parameters() {
+    return displayText('content', 'parameters');
+  },
+  get result() {
+    return displayText('content', 'result');
+  },
+  get system_prompt() {
+    return displayText('content', 'systemPrompt');
+  },
+  get tools() {
+    return displayText('content', 'tool');
+  },
+  get content() {
+    return displayText('content', 'content');
+  },
+  get thinking() {
+    return displayText('content', 'reasoning');
+  },
+  get request_info() {
+    return displayText('content', 'requestInfo');
+  },
 };
 function readableDuration(milliseconds: number): string {
   return milliseconds < 1000
-    ? `${Math.round(milliseconds)} 毫秒`
-    : `${Number((milliseconds / 1000).toFixed(2))} 秒`;
+    ? displayText('content', 'ms', { 0: String(Math.round(milliseconds)) })
+    : displayText('content', 's', { 0: String(Number((milliseconds / 1000).toFixed(2))) });
 }
 const materialLabels: Record<string, string> = {
-  model_input: '已保存请求',
-  model_output: '公开输出',
-  tool_input: '执行请求 JSON',
-  tool_result: '工具返回',
-  job_output: '后台输出',
-  message: '消息正文',
-  context: '上下文与保留范围',
-  interaction: '原请求与决定',
-  artifact: '原产物',
-  file_change: '原文件变更',
-  verification: '原检查结论',
+  get model_input() {
+    return displayText('content', 'savedRequest');
+  },
+  get model_output() {
+    return displayText('content', 'publicOutput');
+  },
+  get tool_input() {
+    return displayText('content', 'executionRequestJSON');
+  },
+  get tool_result() {
+    return displayText('content', 'toolResult');
+  },
+  get job_output() {
+    return displayText('content', 'backgroundOutput');
+  },
+  get message() {
+    return displayText('content', 'messageBody');
+  },
+  get context() {
+    return displayText('content', 'contextAndRetention');
+  },
+  get interaction() {
+    return displayText('content', 'originalRequestAndDecision');
+  },
+  get artifact() {
+    return displayText('content', 'originalArtifact');
+  },
+  get file_change() {
+    return displayText('content', 'originalChanges');
+  },
+  get verification() {
+    return displayText('content', 'originalFindings');
+  },
 };
 function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -157,6 +232,8 @@ function savedModelName(data: unknown): string | undefined {
     : undefined;
 }
 function ThoughtPreview({ text }: { text: string }) {
+  const localize = useTranslation('content');
+
   const [expanded, setExpanded] = useState(false);
   const id = useId();
   const long = text.length > 1000 || text.split('\n').length > 12;
@@ -173,13 +250,15 @@ function ThoughtPreview({ text }: { text: string }) {
           aria-controls={id}
           onClick={() => setExpanded((value) => !value)}
         >
-          {expanded ? '收起思考' : '展开全部思考'}
+          {expanded ? localize('hideReasoning') : localize('showAllReasoning')}
         </Button>
       )}
     </div>
   );
 }
 function TrajectoryJson({ text, title = 'JSON' }: { text: string; title?: string }) {
+  const localize = useTranslation('content');
+
   const [expanded, setExpanded] = useState(true);
   const highlighted = useMemo(() => highlightMarkdownCode(text, 'json'), [text]);
   return (
@@ -190,17 +269,21 @@ function TrajectoryJson({ text, title = 'JSON' }: { text: string; title?: string
           <Button
             size="xs"
             variant="ghost"
-            aria-label={expanded ? '收起 JSON' : '展开 JSON'}
+            aria-label={expanded ? localize('collapseJSON') : localize('expandJSON')}
             aria-expanded={expanded}
             onClick={() => setExpanded((value) => !value)}
           >
-            {expanded ? '收起' : '展开'}
+            {expanded ? localize('collapse') : localize('expand')}
           </Button>
           <CodeBlockCopyButton value={text} />
         </CodeBlockActions>
       </CodeBlockHeader>
       {expanded && (
-        <CodeBlockContent wrap codeClassName="language-json" aria-label="原公开 JSON">
+        <CodeBlockContent
+          wrap
+          codeClassName="language-json"
+          aria-label={localize('originalPublicJSON')}
+        >
           {highlighted}
         </CodeBlockContent>
       )}
@@ -217,6 +300,8 @@ function ModelRequestPreview({
   fallback?: string;
   approvalCheck?: boolean;
 }) {
+  const localize = useTranslation('content');
+
   const groups = trajectoryModelRequestGroups(data);
   if (!groups)
     return fallback !== undefined ? (
@@ -229,13 +314,13 @@ function ModelRequestPreview({
     <section key={index}>
       <h4>
         {approvalCheck && value.role === 'user'
-          ? '检查内容'
+          ? localize('reviewContent')
           : ((
               {
-                system: '系统指令',
-                user: '用户／上下文',
+                system: localize('systemInstructions'),
+                user: localize('userContext'),
                 assistant: 'Agent',
-                tool: '工具结果',
+                tool: localize('toolResults'),
               } as Record<string, string>
             )[String(value.role)] ?? String(value.role))}{' '}
         · {index + 1}
@@ -243,12 +328,15 @@ function ModelRequestPreview({
       {typeof value.content === 'string' ? (
         <MessageContent text={value.content} streaming={false} />
       ) : (
-        <TrajectoryJson title="原消息内容" text={json(value.content) ?? 'null'} />
+        <TrajectoryJson title={localize('originalMessage')} text={json(value.content) ?? 'null'} />
       )}
       {Array.isArray(value.toolCalls) && value.toolCalls.length > 0 && (
         <details>
-          <summary>本消息中的工具请求 · {value.toolCalls.length} 个</summary>
-          <TrajectoryJson title="已保存工具请求" text={json(value.toolCalls)} />
+          <summary>
+            {localize('toolRequestsInMessage')} {value.toolCalls.length}{' '}
+            {localize('trajectoryDetailsItems')}
+          </summary>
+          <TrajectoryJson title={localize('savedToolRequests')} text={json(value.toolCalls)} />
         </details>
       )}
       <TrajectoryMessageImages images={value.images} />
@@ -256,40 +344,53 @@ function ModelRequestPreview({
   );
   if (approvalCheck)
     return (
-      <section aria-label="审批检查请求">
+      <section aria-label={localize('approvalReviewRequest')}>
         {groups.messages.map(message)}
         {groups.system.length > 0 && (
           <details>
-            <summary>检查规则 · {groups.system.length} 条</summary>
+            <summary>
+              {localize('reviewRules')} {groups.system.length} {localize('entries')}
+            </summary>
             {groups.system.map(message)}
           </details>
         )}
         {groups.tools.length > 0 && (
           <details>
-            <summary>检查可用工具 · {groups.tools.length} 个</summary>
-            <TrajectoryJson title="检查工具目录" text={json(groups.tools)} />
+            <summary>
+              {localize('reviewTools')} {groups.tools.length} {localize('trajectoryDetailsItems')}
+            </summary>
+            <TrajectoryJson title={localize('reviewToolCatalog')} text={json(groups.tools)} />
           </details>
         )}
       </section>
     );
   return (
-    <section aria-label="本次请求准备">
-      <p>请求模型：{modelName || '模型名称未记录'}</p>
+    <section aria-label={localize('requestPreparation')}>
+      <p>
+        {localize('requestedModel')}
+        {modelName || localize('modelNameMissing')}
+      </p>
       <details open>
-        <summary>系统提示词与指令 · {groups.system.length} 条</summary>
+        <summary>
+          {localize('systemPromptAndInstructions')} {groups.system.length} {localize('entries')}
+        </summary>
         {groups.system.length ? (
           groups.system.map(message)
         ) : (
-          <p>本次请求没有单独的系统指令消息。</p>
+          <p>{localize('noSeparateSystemInstructionMessage')}</p>
         )}
       </details>
       <details>
-        <summary>对话与工具结果 · {groups.messages.length} 条</summary>
+        <summary>
+          {localize('chatsAndToolResults')} {groups.messages.length} {localize('entries')}
+        </summary>
         {groups.messages.map(message)}
       </details>
       <details>
-        <summary>可用工具 · {groups.tools.length} 个</summary>
-        <TrajectoryJson title="原工具目录" text={json(groups.tools)} />
+        <summary>
+          {localize('availableTools')} {groups.tools.length} {localize('trajectoryDetailsItems')}
+        </summary>
+        <TrajectoryJson title={localize('originalToolCatalog')} text={json(groups.tools)} />
       </details>
     </section>
   );
@@ -303,35 +404,43 @@ function ModelOutputPreview({
   fallback?: string;
   approvalCheck?: boolean;
 }) {
+  const localize = useTranslation('content');
+
   const output = record(data);
   const reasoning = typeof output?.reasoning === 'string' ? output.reasoning : '';
   const content = typeof output?.content === 'string' ? output.content : (fallback ?? '');
   const toolCalls = Array.isArray(output?.toolCalls) ? output.toolCalls : [];
   if (approvalCheck && toolCalls.length === 0)
     return (
-      <section aria-label="审批检查结果">
+      <section aria-label={localize('approvalReviewResult')}>
         {content ? (
           <MessageContent text={content} streaming={false} />
         ) : (
-          <p>此版本没有保存检查结果正文。</p>
+          <p>{localize('reviewTextNotSaved')}</p>
         )}
         {reasoning && (
           <details>
-            <summary>已保存的检查思考</summary>
+            <summary>{localize('savedReviewReasoning')}</summary>
             <MessageContent text={reasoning} streaming={false} />
           </details>
         )}
       </section>
     );
   return (
-    <section aria-label="Agent 输出">
-      <section aria-label="Agent 思考">
-        <h4>思考</h4>
-        {reasoning ? <ThoughtPreview text={reasoning} /> : <p>未保存可展示的思考。</p>}
+    <section aria-label={localize('agentOutput')}>
+      <section aria-label={localize('agentReasoning')}>
+        <h4>{localize('reasoning')}</h4>
+        {reasoning ? (
+          <ThoughtPreview text={reasoning} />
+        ) : (
+          <p>{localize('noDisplayableReasoningSaved')}</p>
+        )}
       </section>
       {toolCalls.length > 0 && (
-        <section aria-label="发起的工具调用">
-          <h4>发起的工具调用 · {toolCalls.length}</h4>
+        <section aria-label={localize('toolCallsMade')}>
+          <h4>
+            {localize('trajectoryDetailsToolCallsMade')} {toolCalls.length}
+          </h4>
           {toolCalls.map((value, index) => {
             const call = record(value);
             return typeof call?.name === 'string' && typeof call.arguments === 'string' ? (
@@ -343,21 +452,23 @@ function ModelOutputPreview({
           })}
         </section>
       )}
-      <section aria-label="Agent 本次输出">
-        <h4>{toolCalls.length ? 'Agent 说明' : '本次输出'}</h4>
+      <section aria-label={localize('currentAgentOutput')}>
+        <h4>{toolCalls.length ? localize('agentNotes') : localize('currentOutput')}</h4>
         {content ? (
           <MessageContent text={content} streaming={false} />
         ) : (
-          <p>此版本没有保存回复正文。</p>
+          <p>{localize('replyTextNotSaved')}</p>
         )}
       </section>
     </section>
   );
 }
 function RequestToolsPreview({ data }: { data: unknown }) {
+  const localize = useTranslation('content');
+
   const [query, setQuery] = useState('');
   const groups = trajectoryModelRequestGroups(data);
-  if (!groups) return <p role="status">此版本没有可识别的已保存工具目录。</p>;
+  if (!groups) return <p role="status">{localize('noRecognizedToolCatalog')}</p>;
   const search = query.trim().toLocaleLowerCase();
   const matches = groups.tools.map((value) => {
     const tool = record(value);
@@ -370,10 +481,11 @@ function RequestToolsPreview({ data }: { data: unknown }) {
   });
   const matchedCount = matches.filter(Boolean).length;
   return (
-    <section className="trajectory-request-tools" aria-label="本次请求的工具目录">
+    <section className="trajectory-request-tools" aria-label={localize('requestToolCatalog')}>
       <header className="trajectory-request-tools-header">
         <span aria-live="polite" aria-atomic="true">
-          {search ? `${matchedCount} / ${groups.tools.length}` : groups.tools.length} 个工具
+          {search ? `${matchedCount} / ${groups.tools.length}` : groups.tools.length}{' '}
+          {localize('tools')}
         </span>
       </header>
       {groups.tools.length > 0 ? (
@@ -382,13 +494,13 @@ function RequestToolsPreview({ data }: { data: unknown }) {
             <HugeiconsIcon icon={Search01Icon} aria-hidden="true" />
             <Input
               type="search"
-              aria-label="搜索工具名称或说明"
-              placeholder="搜索工具名称或说明"
+              aria-label={localize('searchToolNamesOrDescriptions')}
+              placeholder={localize('searchToolNamesOrDescriptions')}
               value={query}
               onChange={(event) => setQuery(event.currentTarget.value)}
             />
           </div>
-          <ul className="trajectory-request-tools-list" aria-label="工具定义">
+          <ul className="trajectory-request-tools-list" aria-label={localize('toolDefinition')}>
             {groups.tools.map((value, index) => {
               const tool = record(value);
               return (
@@ -396,21 +508,23 @@ function RequestToolsPreview({ data }: { data: unknown }) {
                   {typeof tool?.id === 'string' ? (
                     <RequestTool tool={tool} />
                   ) : (
-                    <p>此项已保存的工具定义格式无法识别。</p>
+                    <p>{localize('unknownToolDefinitionFormat')}</p>
                   )}
                 </li>
               );
             })}
           </ul>
-          {matchedCount === 0 && <p role="status">没有匹配的工具。</p>}
+          {matchedCount === 0 && <p role="status">{localize('noMatchingTools')}</p>}
         </>
       ) : (
-        <p>本次请求没有工具定义。</p>
+        <p>{localize('noToolDefinitions')}</p>
       )}
     </section>
   );
 }
 function RequestTool({ tool }: { tool: Record<string, unknown> }) {
+  const localize = useTranslation('content');
+
   const [expanded, setExpanded] = useState(false);
   const description = typeof tool.description === 'string' ? tool.description : '';
   const summary = description.slice(0, 320).replace(/\s+/gu, ' ').trim();
@@ -437,23 +551,23 @@ function RequestTool({ tool }: { tool: Record<string, unknown> }) {
           </span>
           {!expanded && (
             <span className="trajectory-request-tool-description">
-              {summary || '未保存工具描述。'}
+              {summary || localize('noSavedDescription')}
             </span>
           )}
         </span>
       </summary>
       {expanded && (
         <div className="trajectory-request-tool-body">
-          <h4>工具说明</h4>
+          <h4>{localize('toolDescription')}</h4>
           {description ? (
             <MessageContent text={description} streaming={false} />
           ) : (
-            <p>未保存工具描述。</p>
+            <p>{localize('noSavedDescription')}</p>
           )}
           {record(tool.inputSchema) ? (
-            <TrajectoryJson title="参数定义" text={json(tool.inputSchema)} />
+            <TrajectoryJson title={localize('parameterSchema')} text={json(tool.inputSchema)} />
           ) : (
-            <p>未保存可识别的参数定义。</p>
+            <p>{localize('noRecognizedParameterSchema')}</p>
           )}
         </div>
       )}
@@ -475,24 +589,29 @@ function VirtualPartPreview({
   reference?: TrajectoryEvidenceRef;
   complete: boolean;
 }) {
+  const localize = useTranslation('content');
+
   if (tab === 'tools') return <RequestToolsPreview data={data} />;
   if (kind === 'system' || kind === 'input') {
     const groups = trajectoryModelRequestGroups(data);
-    if (!groups) return <p role="status">已保存请求的格式无法识别，暂时无法展示此阶段内容。</p>;
+    if (!groups) return <p role="status">{localize('unknownRequestFormatStageUnavailable')}</p>;
     const messageBody = (message: Record<string, unknown>) => (
       <>
         {typeof message.content === 'string' ? (
           /\S/u.test(message.content) ? (
             <MessageContent text={message.content} streaming={false} />
           ) : kind === 'system' ? (
-            <p>此消息正文为空。</p>
+            <p>{localize('emptyMessage')}</p>
           ) : null
         ) : (
-          <p role="status">此消息的已保存正文格式无法识别。</p>
+          <p role="status">{localize('unknownMessageFormat')}</p>
         )}
         <TrajectoryMessageImages images={message.images} />
         {kind === 'input' && Array.isArray(message.toolCalls) && message.toolCalls.length > 0 && (
-          <p>此消息包含 {message.toolCalls.length} 个已保存工具请求。</p>
+          <p>
+            {localize('thisMessageContains')} {message.toolCalls.length}{' '}
+            {localize('trajectoryDetailsSavedToolRequests')}
+          </p>
         )}
       </>
     );
@@ -504,11 +623,11 @@ function VirtualPartPreview({
           ))}
         </div>
       ) : (
-        <p>本次请求没有系统提示词。</p>
+        <p>{localize('noSystemPrompt')}</p>
       );
     const messages = [...trajectoryRequestUserMessages(data, { event, complete })];
     return (
-      <section aria-label="本次请求上下文">
+      <section aria-label={localize('requestContext')}>
         {messages.length ? (
           <Accordion
             type="multiple"
@@ -517,13 +636,15 @@ function VirtualPartPreview({
           >
             {messages.map((message, index) => (
               <AccordionItem key={index} value={`message-${index}`}>
-                <AccordionTrigger>用户上下文 · {index + 1}</AccordionTrigger>
+                <AccordionTrigger>
+                  {localize('trajectoryDetailsUserContext')} {index + 1}
+                </AccordionTrigger>
                 <AccordionContent>{messageBody(message)}</AccordionContent>
               </AccordionItem>
             ))}
           </Accordion>
         ) : (
-          <p>本次请求没有用户上下文消息。</p>
+          <p>{localize('noUserContextMessages')}</p>
         )}
       </section>
     );
@@ -536,10 +657,14 @@ function VirtualPartPreview({
     reference?.availability === 'partial' ||
     reference?.availability === 'truncated';
   return (
-    <section aria-label={kind === 'thinking' ? 'Agent 思考' : 'Agent 本次输出'}>
+    <section
+      aria-label={kind === 'thinking' ? localize('agentReasoning') : localize('currentAgentOutput')}
+    >
       {kind === 'reply' && prefix && (
         <p className="trajectory-material-notice">
-          {generating ? '正在生成，已保存部分输出。' : '已保存部分输出，完整结果未知。'}
+          {generating
+            ? localize('generatingPartialOutputSaved')
+            : localize('partialOutputSavedFullResultUnknown')}
         </p>
       )}
       {typeof text === 'string' && text ? (
@@ -555,8 +680,8 @@ function VirtualPartPreview({
               <AccordionItem value="reply">
                 <AccordionTrigger>
                   {Array.isArray(output?.toolCalls) && output.toolCalls.length > 0
-                    ? 'Agent 说明'
-                    : 'Agent 回复'}
+                    ? localize('agentNotes')
+                    : localize('agentReply')}
                 </AccordionTrigger>
                 <AccordionContent>
                   <MessageContent text={text} streaming={false} />
@@ -565,21 +690,21 @@ function VirtualPartPreview({
             </Accordion>
           )
         ) : (
-          <p>正文仅包含空白字符（已保存）。</p>
+          <p>{localize('savedTextContainsOnlyWhitespace')}</p>
         )
       ) : (
         <p>
           {kind === 'thinking'
-            ? '未保存可展示的思考。'
+            ? localize('noDisplayableReasoningSaved')
             : prefix
               ? generating
-                ? '当前前缀尚无正文。'
-                : '已保存前缀尚无正文。'
+                ? localize('currentPrefixHasNoText')
+                : localize('savedPrefixHasNoText')
               : Array.isArray(output?.toolCalls) && output.toolCalls.length > 0
-                ? `本次仅发起 ${output.toolCalls.length} 个工具调用，没有独立正文。`
+                ? localize('onlyToolCallsNoSeparateText', { 0: String(output.toolCalls.length) })
                 : event?.phase === 'completed' && output?.complete === true
-                  ? '已完成，无正文。'
-                  : '此版本未保存正文，完整性未核实。'}
+                  ? localize('trajectoryDetailsCompletedWithoutText')
+                  : localize('textNotSavedCompletenessUnverified')}
         </p>
       )}
     </section>
@@ -600,25 +725,30 @@ function VirtualPartContent({
   phase?: string;
   tab: TrajectoryDetailTab;
 }) {
+  const localize = useTranslation('content');
+
   const part = row.virtualPart!;
   return (
     <>
       {['failed', 'cancelled', 'outcome_unknown'].includes(phase ?? '') && (
-        <p role="status">模型请求{trajectoryPhaseLabels[phase!]}。</p>
+        <p role="status">
+          {localize('trajectoryDetailsModelRequest')}
+          {trajectoryPhaseLabels[phase!]}。
+        </p>
       )}
       {targets.length === 0 && (
         <p role="status">
           {part.source === 'model_input'
-            ? '此范围未封存可读取的请求材料。'
-            : '此范围未封存可读取的公开输出。'}
+            ? localize('noReadableRequestArchived')
+            : localize('noReadablePublicOutputArchived')}
         </p>
       )}
       {targets.map(({ event, reference }) => (
         <section
           className="trajectory-material"
-          aria-label="轨迹证据"
+          aria-label={localize('traceEvidence')}
           key={`${event.eventId}:${reference.evidenceId}:${reference.contentVersion}`}
-          title={`材料版本：${reference.contentVersion}`}
+          title={localize('materialVersion', { 0: String(reference.contentVersion) })}
         >
           <PublicMaterial
             reference={reference}
@@ -659,11 +789,13 @@ function PublicMaterial({
   delegation?: boolean;
   onRetry?: () => void;
 }) {
+  const localize = useTranslation('content');
+
   const noticeId = useId();
   if (!view || view.status === 'loading')
     return (
       <p>
-        <Spinner aria-label="正在读取原版本材料" size={16} />
+        <Spinner aria-label={localize('loadingOriginalMaterial')} size={16} />
       </p>
     );
   if (['missing', 'unavailable', 'redacted', 'empty'].includes(view.status))
@@ -672,15 +804,15 @@ function PublicMaterial({
         <p id={noticeId} role="status">
           {view.notice ??
             {
-              missing: '未保存此材料。',
-              unavailable: '此材料当前不可读取。',
-              redacted: '此材料已遮蔽。',
-              empty: '已保存的内容为空。',
+              missing: localize('materialNotSaved'),
+              unavailable: localize('materialUnreadable'),
+              redacted: localize('materialRedacted'),
+              empty: localize('savedContentIsEmpty'),
             }[view.status as 'missing']}
         </p>
         {view.status === 'unavailable' && reference.availability !== 'unavailable' && onRetry && (
           <Button variant="ghost" size="xs" aria-describedby={noticeId} onClick={onRetry}>
-            重试读取材料
+            {localize('retryLoading')}
           </Button>
         )}
       </div>
@@ -693,29 +825,33 @@ function PublicMaterial({
     <>
       {view.notice && (
         <p className="trajectory-material-notice" role="status">
-          {view.notice}
+          {view.noticeKind === 'incomplete' ? localize('messageIncomplete') : view.notice}
         </p>
       )}
       {!view.notice && ['partial', 'truncated'].includes(view.status) && (
         <p role="status">
           {view.status === 'partial'
             ? reference.kind === 'context'
-              ? '仅展示已保存的公开上下文信息，不包含完整模型输入。'
+              ? localize('savedPublicContextOnlyExcludesFullModel')
               : reference.kind === 'interaction'
-                ? '仅展示已保存的公开请求和答复信息。'
+                ? localize('savedPublicRequestsAndResponsesOnly')
                 : reference.kind === 'verification'
-                  ? '仅展示已保存的公开检查摘要。'
-                  : '已保存前缀；此版本尚未完整结束。'
-            : '此材料包含截断，只能查看已保留内容。'}
+                  ? localize('savedPublicReviewSummaryOnly')
+                  : localize('savedPrefixVersionIncomplete')
+            : localize('truncatedOnlyRetainedContentIsShown')}
         </p>
       )}
       {view.imageUrl ? (
-        <img className="trajectory-artifact-image" src={view.imageUrl} alt="原记录图片" />
+        <img
+          className="trajectory-artifact-image"
+          src={view.imageUrl}
+          alt={localize('originalImage')}
+        />
       ) : reference.kind === 'tool_input' ? (
         <>
           {delegation && <TrajectoryDelegation data={view.data} />}
           <TrajectoryJson
-            title="执行请求 JSON"
+            title={localize('executionRequestJSON')}
             text={view.data !== undefined ? json(view.data) : (view.text ?? '')}
           />
         </>
@@ -764,18 +900,18 @@ function PublicMaterial({
             className="trajectory-content-accordion"
           >
             <AccordionItem value="message">
-              <AccordionTrigger>消息正文</AccordionTrigger>
+              <AccordionTrigger>{localize('messageBody')}</AccordionTrigger>
               <AccordionContent>
                 <MessageContent text={content} streaming={false} />
               </AccordionContent>
             </AccordionItem>
           </Accordion>
         ) : content.length > 0 ? (
-          <p>正文仅包含空白字符（已保存）。</p>
+          <p>{localize('savedTextContainsOnlyWhitespace')}</p>
         ) : ['attachments', 'images', 'files'].some(
             (key) => Array.isArray(data?.[key]) && (data[key] as unknown[]).length > 0,
           ) ? null : (
-          <p>已保存的消息正文为空。</p>
+          <p>{localize('savedMessageIsEmpty')}</p>
         )
       ) : content !== undefined ? (
         <MessageContent text={content} streaming={false} />
@@ -784,22 +920,24 @@ function PublicMaterial({
       )}
       {data?.status === 'incomplete' &&
         view.status !== 'partial' &&
-        !view.notice?.includes('尚未完整结束') && <p role="status">此版本消息尚未完整结束。</p>}
+        view.noticeKind !== 'incomplete' && <p role="status">{localize('messageIncomplete')}</p>}
       {data?.complete === false &&
         view.status !== 'partial' &&
-        !view.notice?.includes('尚未完整结束') && (
+        view.noticeKind !== 'incomplete' && (
           <p role="status">
-            {compression ? '部分摘要，尚未完整结束。' : '此版本输出尚未完整结束。'}
+            {compression ? localize('partialSummaryIncomplete') : localize('outputIncomplete')}
           </p>
         )}
       {reference.kind === 'message' && <TrajectoryAttachments data={data} />}
       {reference.kind !== 'job_output' && Array.isArray(data?.gaps) && data.gaps.length > 0 && (
         <section>
-          <h4>输出缺口</h4>
+          <h4>{localize('outputGap')}</h4>
           <pre>{json(data.gaps)}</pre>
         </section>
       )}
-      {data?.truncated === true && <p role="status">原输出已截断，未保留部分不可补读。</p>}
+      {data?.truncated === true && (
+        <p role="status">{localize('outputTruncatedMissingDataCannotBeRetrieved')}</p>
+      )}
       {!compression &&
         !partKind &&
         reference.kind !== 'model_output' &&
@@ -826,19 +964,21 @@ function ModelRetries({
   onObservationChange?: (id: string | null) => void;
   collapsible?: boolean;
 }) {
+  const localize = useTranslation('content');
+
   const operation = row.operation;
   const retryReasons: Record<string, string> = {
-    provider_unavailable: '模型服务暂不可用',
-    connection_failed: '连接失败',
-    stream_incomplete: '回复传输中断',
+    provider_unavailable: localize('modelServiceUnavailable'),
+    connection_failed: localize('connectionFailed'),
+    stream_incomplete: localize('replyInterrupted'),
   };
   const content = operation?.type === 'model' &&
     (operation.attempts.length > 1 ||
       operation.attemptsComplete === false ||
       (operation.reconnectCount ?? 0) > 0) && (
-      <section aria-label="模型重连记录">
+      <section aria-label={localize('modelReconnections')}>
         {operation.attemptsComplete === false && (
-          <p role="status">重连关联不完整；仅展示当前范围内可核实的尝试。</p>
+          <p role="status">{localize('incompleteLinksOnlyVerifiedAttemptsShown')}</p>
         )}
         <ol>
           {operation.attempts.map((attempt, index) => {
@@ -866,16 +1006,25 @@ function ModelRetries({
                   onClick={() => last && onObservationChange?.(last.eventId)}
                 >
                   {number === 1
-                    ? '首次请求'
+                    ? localize('initialRequest')
                     : number !== undefined
-                      ? `第 ${number - 1} 次重连`
-                      : `已保存请求 ${index + 1}`}{' '}
-                  · {trajectoryPhaseLabels[last?.phase ?? attempt.phase ?? ''] ?? '状态未记录'}
+                      ? localize('reconnect', { 0: String(number - 1) })
+                      : localize('trajectoryDetailsSavedRequest', { 0: String(index + 1) })}{' '}
+                  ·{' '}
+                  {trajectoryPhaseLabels[last?.phase ?? attempt.phase ?? ''] ??
+                    localize('statusNotRecorded')}
                 </Button>
-                {reason && <p>重连原因：{retryReasons[reason] ?? '原因未分类'}</p>}
+                {reason && (
+                  <p>
+                    {localize('reason')}
+                    {retryReasons[reason] ?? localize('unclassified')}
+                  </p>
+                )}
                 {attempt.interval.durationMs !== undefined && (
                   <p>
-                    {attempt.interval.ongoing ? '已观测区间 ' : '记录区间 '}
+                    {attempt.interval.ongoing
+                      ? localize('observedInterval')
+                      : localize('recordedInterval')}
                     {readableDuration(attempt.interval.durationMs)}
                   </p>
                 )}
@@ -883,9 +1032,7 @@ function ModelRetries({
             );
           })}
         </ol>
-        <p className="trajectory-material-notice">
-          选择一次请求后，本阶段内容与原始材料会切换到该次准确版本。
-        </p>
+        <p className="trajectory-material-notice">{localize('selectARequestToViewItsExact')}</p>
       </section>
     );
   if (!content) return null;
@@ -894,7 +1041,7 @@ function ModelRetries({
       {content}
       {observationId && (
         <Button size="xs" variant="ghost" onClick={() => onObservationChange?.(null)}>
-          返回最新一次请求
+          {localize('backToLatestRequest')}
         </Button>
       )}
     </>
@@ -902,8 +1049,9 @@ function ModelRetries({
   return collapsible ? (
     <details className="trajectory-request-retries">
       <summary>
-        重连 {operation?.reconnectCount ?? Math.max(0, (operation?.attempts.length ?? 1) - 1)} 次 ·{' '}
-        {operation?.attempts.length ?? 0} 次已保存请求
+        {localize('trajectoryDetailsReconnect')}{' '}
+        {operation?.reconnectCount ?? Math.max(0, (operation?.attempts.length ?? 1) - 1)}{' '}
+        {localize('attempts')} {operation?.attempts.length ?? 0} {localize('savedRequests')}
       </summary>
       {body}
     </details>
@@ -952,6 +1100,8 @@ export function TrajectoryDetails({
   onObservationChange?: (id: string | null) => void;
   runLabel?: string;
 }) {
+  const localize = useTranslation('content');
+
   const viewport = useRef<HTMLDivElement>(null),
     restored = useRef('');
   const scrollKey = `${row.id}:${tab}:${observationId ?? 'latest'}`;
@@ -1034,35 +1184,35 @@ export function TrajectoryDetails({
   const modelNameLabel =
     actualModelName ??
     (!savedInput || savedInput.view?.status === 'empty'
-      ? '模型名称未保存'
+      ? localize('modelNameNotSaved')
       : !savedInput.view || savedInput.view.status === 'loading'
         ? ['missing', 'redacted', 'unavailable'].includes(savedInput.reference.availability)
-          ? '模型名称暂不可读'
-          : '正在读取模型名称…'
+          ? localize('modelNameUnavailable')
+          : localize('loadingModelName')
         : ['available', 'partial', 'truncated'].includes(savedInput.view.status)
-          ? '模型名称未保存'
-          : '模型名称暂不可读');
+          ? localize('modelNameNotSaved')
+          : localize('modelNameUnavailable'));
   const compressionStatus = compression?.adopted
-    ? '压缩已采用'
+    ? localize('compactionApplied')
     : current?.phase === 'failed' || current?.phase === 'cancelled'
-      ? '压缩未采用'
+      ? localize('compactionNotApplied')
       : current?.phase === 'completed'
-        ? '候选摘要，未确认采用'
+        ? localize('candidateSummaryAdoptionUnconfirmed')
         : ['planned', 'dispatching', 'running'].includes(current?.phase ?? '')
-          ? '摘要生成中'
-          : '结果未知，未确认采用';
+          ? localize('generatingSummary')
+          : localize('unknownResultAdoptionUnconfirmed');
   const usage = current?.kind === 'model' ? current.attributes.usage : undefined;
   const messageStatus = current?.kind === 'message' ? current.attributes.status : undefined;
   const badge = trajectoryTypeBadge(row);
   const observationLabels: Record<string, string> = {
-    read: '读取输出',
-    wait: '等待结果',
-    stop: '请求停止',
-    events: '观察任务',
-    list: '查询任务',
-    message: '发送消息',
-    interrupt: '请求停止',
-    follow_up: '继续任务',
+    read: localize('readOutput'),
+    wait: localize('waitForResult'),
+    stop: localize('requestStop'),
+    events: localize('observeTask'),
+    list: localize('queryTask'),
+    message: localize('sendMessage'),
+    interrupt: localize('requestStop'),
+    follow_up: localize('resumeTask'),
   };
   const visibleOperationEvents = observationId
     ? current
@@ -1089,11 +1239,11 @@ export function TrajectoryDetails({
   const launchDisplay = eventDisplay(launchEvent);
   const selectedTargetStatus = eventDisplay(current)?.observedStatus;
   const operationState = observationId ? (selectedTargetStatus ?? primaryEvent?.phase) : row.phase;
-  const contextLabel = `${runLabel ?? (step?.runId ? '原执行轮次' : '当前会话')} · #${current?.sequence ?? row.firstSequence}`;
+  const contextLabel = `${runLabel ?? (step?.runId ? localize('originalTurn') : localize('currentChat'))} · #${current?.sequence ?? row.firstSequence}`;
   return (
-    <section className="trajectory-detail" aria-label="选中节点详情">
+    <section className="trajectory-detail" aria-label={localize('selectedNodeDetails')}>
       <TrajectoryDetailHeading
-        title="节点详情"
+        title={localize('nodeDetails')}
         onClose={onClose}
         disclosure={disclosure}
         context={
@@ -1115,7 +1265,7 @@ export function TrajectoryDetails({
         onValueChange={(value) => onTabChange(value as TrajectoryDetailTab)}
         activationMode="manual"
       >
-        <TabsList aria-label="节点详情">
+        <TabsList aria-label={localize('nodeDetails')}>
           {tabs.map((value) => (
             <TabsTrigger key={value} value={value}>
               {tabLabels[value]}
@@ -1128,7 +1278,7 @@ export function TrajectoryDetails({
           chainScroll
           viewportRef={viewport}
           viewportProps={{
-            'aria-label': '详情正文',
+            'aria-label': localize('details'),
             tabIndex: 0,
             onScroll: (e) => {
               if (expanded) onScroll(e.currentTarget.scrollTop);
@@ -1164,7 +1314,7 @@ export function TrajectoryDetails({
                     />
                   )}
                   {observationId && !current ? (
-                    <p role="status">此版本不在当前历史范围中。</p>
+                    <p role="status">{localize('trajectoryDetailsVersionOutsideCurrentHistory')}</p>
                   ) : (
                     <VirtualPartContent
                       row={row}
@@ -1195,42 +1345,51 @@ export function TrajectoryDetails({
                         {!['shell', 'child'].includes(operation?.type ?? '') &&
                           messageStatus !== 'complete' && (
                             <>
-                              <dt>{row.kind === 'interaction' ? '交互状态' : '状态'}</dt>
+                              <dt>
+                                {row.kind === 'interaction'
+                                  ? localize('interactionState')
+                                  : localize('status')}
+                              </dt>
                               <dd>
                                 {trajectoryPhaseLabels[
                                   modelOverview && row.requestPhase
                                     ? row.requestPhase
                                     : (current?.phase ?? (observationId ? '' : (row.phase ?? '')))
-                                ] ?? (observationId ? '此版本不在当前历史范围中' : '结构分组')}
+                                ] ??
+                                  (observationId
+                                    ? localize('versionOutsideCurrentHistory')
+                                    : localize('grouping'))}
                               </dd>
                             </>
                           )}
                         {messageStatus === 'incomplete' && (
                           <>
-                            <dt>正文完整性</dt>
-                            <dd>尚未完整结束</dd>
+                            <dt>{localize('textIntegrity')}</dt>
+                            <dd>{localize('incomplete')}</dd>
                           </>
                         )}
                       </dl>
                     )}
                   {row.kind === 'run' && row.summary && (
-                    <section aria-label="本轮过程摘要">
+                    <section aria-label={localize('turnSummary')}>
                       <dl className="trajectory-metadata">
                         {(
                           [
-                            ['model', 'Agent 处理'],
-                            ['tool', '工具操作'],
-                            ['child', '子任务'],
-                            ['approval', '审批'],
-                            ['compression', '压缩'],
-                            ['userMessages', '用户消息'],
-                            ['assistantMessages', 'Agent 回复'],
+                            ['model', localize('agentProcessing')],
+                            ['tool', localize('toolActions')],
+                            ['child', localize('subtask')],
+                            ['approval', localize('approval')],
+                            ['compression', localize('compaction')],
+                            ['userMessages', localize('userMessage')],
+                            ['assistantMessages', localize('agentReply')],
                           ] as const
                         ).map(([key, label]) =>
                           row.summary![key] > 0 ? (
                             <div className="trajectory-metadata-pair" key={key}>
                               <dt>{label}</dt>
-                              <dd>{row.summary![key]} 次</dd>
+                              <dd>
+                                {row.summary![key]} {localize('times')}
+                              </dd>
                             </div>
                           ) : null,
                         )}
@@ -1238,16 +1397,18 @@ export function TrajectoryDetails({
                     </section>
                   )}
                   {operation?.type === 'model' && !approvalCheck && (
-                    <section aria-label="模型请求准备">
-                      <h4>输入准备</h4>
+                    <section aria-label={localize('modelRequestPreparation')}>
+                      <h4>{localize('inputPreparation')}</h4>
                       {requestContext && (
                         <p>
-                          系统指令 {requestContext.systemMessages} 条 · 对话与结果{' '}
-                          {requestContext.historyMessages} 条 · 可用工具 {requestContext.tools} 个
+                          {localize('systemInstructions')} {requestContext.systemMessages}{' '}
+                          {localize('entriesChatsAndResults')} {requestContext.historyMessages}{' '}
+                          {localize('entriesAvailableTools')} {requestContext.tools}{' '}
+                          {localize('trajectoryDetailsItems')}
                         </p>
                       )}
                       <Button size="xs" variant="ghost" onClick={() => onTabChange('preview')}>
-                        查看系统提示词与模型输入
+                        {localize('viewSystemPromptAndModelInput')}
                       </Button>
                     </section>
                   )}
@@ -1255,44 +1416,48 @@ export function TrajectoryDetails({
                     <>
                       {manualApproval && (
                         <dl className="trajectory-metadata">
-                          <dt>人工确认</dt>
+                          <dt>{localize('humanApproval')}</dt>
                           <dd>{manualApproval.label}</dd>
                         </dl>
                       )}
                       <Button size="xs" variant="ghost" onClick={() => onTabChange('preview')}>
-                        {row.operation?.type === 'approval' ? '查看审批过程' : '查看检查请求与结果'}
+                        {row.operation?.type === 'approval'
+                          ? localize('viewApprovalFlow')
+                          : localize('viewReviewRequestAndResult')}
                       </Button>
                     </>
                   )}
                   {modelOverview && (
-                    <section aria-label="决策步骤内容">
-                      <h4>过程内容</h4>
+                    <section aria-label={localize('decisionStep')}>
+                      <h4>{localize('processDetails')}</h4>
                       {output && (
                         <dl className="trajectory-metadata">
-                          <dt>思考</dt>
+                          <dt>{localize('reasoning')}</dt>
                           <dd>
                             {typeof output.reasoning === 'string' && output.reasoning
-                              ? '已保存公开思考'
-                              : '未保存可展示的思考'}
+                              ? localize('savedPublicReasoning')
+                              : localize('trajectoryDetailsNoDisplayableReasoningSaved')}
                           </dd>
-                          <dt>发起工具请求</dt>
+                          <dt>{localize('toolRequest')}</dt>
                           <dd>
                             {Array.isArray(output.toolCalls)
-                              ? `${output.toolCalls.length} 次；执行结果见对应工具`
-                              : '未记录'}
+                              ? localize('callsSeeToolResults', {
+                                  0: String(output.toolCalls.length),
+                                })
+                              : localize('notRecorded')}
                           </dd>
-                          <dt>本次输出</dt>
+                          <dt>{localize('currentOutput')}</dt>
                           <dd>
                             {typeof output.content === 'string' && output.content
                               ? Array.isArray(output.toolCalls) && output.toolCalls.length > 0
-                                ? '已保存 Agent 说明'
-                                : '已保存正文'
-                              : '没有保存正文'}
+                                ? localize('savedAgentNotes')
+                                : localize('savedText')
+                              : localize('noSavedText')}
                           </dd>
                         </dl>
                       )}
                       <Button size="xs" variant="ghost" onClick={() => onTabChange('preview')}>
-                        查看思考与本次输出
+                        {localize('viewReasoningAndOutput')}
                       </Button>
                     </section>
                   )}
@@ -1303,43 +1468,47 @@ export function TrajectoryDetails({
                     onObservationChange={onObservationChange}
                   />
                   {operation?.type === 'shell' && (
-                    <section aria-label="命令与观察结果">
-                      <h4>命令执行</h4>
+                    <section aria-label={localize('commandAndObservations')}>
+                      <h4>{localize('commandExecution')}</h4>
                       <dl className="trajectory-metadata">
-                        <dt>命令状态</dt>
-                        <dd>{trajectoryPhaseLabels[operationState ?? ''] ?? '尚未核实'}</dd>
+                        <dt>{localize('commandStatus')}</dt>
+                        <dd>
+                          {trajectoryPhaseLabels[operationState ?? ''] ?? localize('unverified')}
+                        </dd>
                         {primaryDisplay?.exitCode !== undefined && (
                           <>
-                            <dt>退出码</dt>
+                            <dt>{localize('exitCode')}</dt>
                             <dd>{primaryDisplay.exitCode}</dd>
                           </>
                         )}
                         {primaryDisplay?.cancelRequested && (
                           <>
-                            <dt>停止请求</dt>
-                            <dd>已请求</dd>
+                            <dt>{localize('stopRequest')}</dt>
+                            <dd>{localize('requested')}</dd>
                           </>
                         )}
                       </dl>
                     </section>
                   )}
                   {operation?.type === 'child' && (
-                    <section aria-label="子 Agent 工作与返回">
-                      <h4>子 Agent 工作</h4>
+                    <section aria-label={localize('subagentWorkAndReturn')}>
+                      <h4>{localize('subagentWork')}</h4>
                       <dl className="trajectory-metadata">
-                        <dt>委派受理</dt>
+                        <dt>{localize('delegationAcceptance')}</dt>
                         <dd>
                           {launchDisplay?.accepted === true
-                            ? '已受理'
+                            ? localize('accepted')
                             : launchDisplay?.accepted === false
-                              ? '未受理'
+                              ? localize('notAccepted')
                               : launchEvent?.phase === 'failed'
-                                ? '本次委派失败'
-                                : '未知'}
+                                ? localize('delegationFailed')
+                                : localize('unknown')}
                         </dd>
-                        <dt>工作状态</dt>
-                        <dd>{trajectoryPhaseLabels[operationState ?? ''] ?? '尚未核实'}</dd>
-                        <dt>结果交付</dt>
+                        <dt>{localize('workStatus')}</dt>
+                        <dd>
+                          {trajectoryPhaseLabels[operationState ?? ''] ?? localize('unverified')}
+                        </dd>
+                        <dt>{localize('resultDelivery')}</dt>
                         <dd>
                           {(() => {
                             const delivered = [...visibleOperationEvents]
@@ -1348,12 +1517,12 @@ export function TrajectoryDetails({
                             return delivered?.kind === 'job'
                               ? (
                                   {
-                                    pending: '等待交付',
-                                    consumed: '父级已接收',
-                                    suppressed: '未交付',
+                                    pending: localize('awaitingDelivery'),
+                                    consumed: localize('receivedByParent'),
+                                    suppressed: localize('notDelivered'),
                                   } as const
                                 )[delivered.attributes.delivery!]
-                              : '未单独记录';
+                              : localize('notSeparatelyRecorded');
                           })()}
                         </dd>
                       </dl>
@@ -1361,7 +1530,10 @@ export function TrajectoryDetails({
                   )}
                   {operation && operation.observations.length > 0 && (
                     <details>
-                      <summary>相关读取与观察 · {operation.observations.length} 次</summary>
+                      <summary>
+                        {localize('relatedReadsAndObservations')} {operation.observations.length}{' '}
+                        {localize('times')}
+                      </summary>
                       <ol>
                         {operation.observations.map((observed) => {
                           const last = observed.events.at(-1),
@@ -1377,9 +1549,11 @@ export function TrajectoryDetails({
                               >
                                 {(label && observationLabels[label]) || observed.label} ·{' '}
                                 {trajectoryPhaseLabels[last?.phase ?? observed.phase ?? ''] ??
-                                  '状态未记录'}
+                                  localize('statusNotRecorded')}
                               </Button>
-                              {observed.step?.display?.timedOut && <p>本次等待超时。</p>}
+                              {observed.step?.display?.timedOut && (
+                                <p>{localize('waitTimedOut')}</p>
+                              )}
                             </li>
                           );
                         })}
@@ -1388,12 +1562,12 @@ export function TrajectoryDetails({
                   )}
                   {observationId && operation && (
                     <Button size="xs" variant="ghost" onClick={() => onObservationChange?.(null)}>
-                      返回当前工作结果
+                      {localize('returnCurrentResults')}
                     </Button>
                   )}
                   {relatedRows.length > 0 && (
                     <section>
-                      <h4>关联记录</h4>
+                      <h4>{localize('relatedRecords')}</h4>
                       {relatedRows.map((related) => (
                         <Button
                           key={related.id}
@@ -1413,7 +1587,7 @@ export function TrajectoryDetails({
                       {compression?.adopted && compression.accounting ? (
                         <>
                           <p>
-                            上下文容量（本地估算）{' '}
+                            {localize('contextSizeLocalEstimate')}{' '}
                             <strong>
                               {compression.accounting.beforeTokens} →{' '}
                               {compression.accounting.afterTokens} Token
@@ -1422,8 +1596,8 @@ export function TrajectoryDetails({
                           <p>
                             {compression.accounting.beforeTokens >=
                             compression.accounting.afterTokens
-                              ? '减少'
-                              : '增加'}{' '}
+                              ? localize('decrease')
+                              : localize('increase')}{' '}
                             {Math.abs(
                               compression.accounting.beforeTokens -
                                 compression.accounting.afterTokens,
@@ -1436,49 +1610,49 @@ export function TrajectoryDetails({
                       ) : (
                         <p>
                           {compression?.adopted
-                            ? '未记录同口径的压前／压后容量'
-                            : '未采用，不能计算实际压后容量'}
+                            ? localize('noComparableBeforeAfterSizes')
+                            : localize('notAppliedActualSizeUnknown')}
                         </p>
                       )}
                       {(compression?.accounting ||
                         compression?.triggerTokens !== undefined ||
                         compression?.thresholdTokens !== undefined) && (
                         <details>
-                          <summary>压缩信息</summary>
+                          <summary>{localize('compactionDetails')}</summary>
                           <dl className="trajectory-metadata">
                             {compression.accounting && (
                               <>
-                                <dt>计数口径</dt>
-                                <dd>压前与压后使用同一方法的本地上下文估算</dd>
+                                <dt>{localize('countingMethod')}</dt>
+                                <dd>{localize('sameLocalEstimateBeforeAndAfterCompaction')}</dd>
                               </>
                             )}
                             {compression.triggerTokens !== undefined && (
                               <>
-                                <dt>触发时用量</dt>
+                                <dt>{localize('usageAtTrigger')}</dt>
                                 <dd>{compression.triggerTokens} Token</dd>
-                                <dt>触发计数口径</dt>
+                                <dt>{localize('triggerCountingMethod')}</dt>
                                 <dd>
                                   {compression.triggerBasis === 'reported_baseline'
-                                    ? '实测基线加估算'
-                                    : '本地估算'}
+                                    ? localize('measuredBaselinePlusEstimate')
+                                    : localize('localEstimate')}
                                 </dd>
                               </>
                             )}
                             {compression.measuredInputTokens !== undefined && (
                               <>
-                                <dt>触发实测基线</dt>
+                                <dt>{localize('measuredTriggerBaseline')}</dt>
                                 <dd>{compression.measuredInputTokens} Token</dd>
                               </>
                             )}
                             {compression.estimatedInputTokens !== undefined && (
                               <>
-                                <dt>触发估算部分</dt>
+                                <dt>{localize('estimatedTriggerPortion')}</dt>
                                 <dd>{compression.estimatedInputTokens} Token</dd>
                               </>
                             )}
                             {compression.thresholdTokens !== undefined && (
                               <>
-                                <dt>触发阈值</dt>
+                                <dt>{localize('triggerThreshold')}</dt>
                                 <dd>{compression.thresholdTokens} Token</dd>
                               </>
                             )}
@@ -1488,26 +1662,28 @@ export function TrajectoryDetails({
                     </section>
                   )}
                   {usage && !modelOverview && (
-                    <section aria-label="模型调用用量">
+                    <section aria-label={localize('modelUsage')}>
                       <h4>
                         {isCompression
-                          ? '压缩请求用量'
+                          ? localize('compactionUsage')
                           : approvalCheck
-                            ? '检查请求用量'
-                            : '模型调用用量'}
+                            ? localize('reviewUsage')
+                            : localize('modelUsage')}
                       </h4>
                       <p>
-                        输入 {usage.inputTokens ?? '未记录'} · 输出 {usage.outputTokens ?? '未记录'}{' '}
-                        · 缓存 {usage.cachedInputTokens ?? '未记录'} Token
+                        {localize('input')} {usage.inputTokens ?? localize('notRecorded')}{' '}
+                        {localize('trajectoryDetailsOutput')}{' '}
+                        {usage.outputTokens ?? localize('notRecorded')} {localize('cache')}{' '}
+                        {usage.cachedInputTokens ?? localize('notRecorded')} Token
                       </p>
                     </section>
                   )}
                   {current?.occurredAt != null && (
                     <details>
-                      <summary>记录信息</summary>
+                      <summary>{localize('recordInfo')}</summary>
                       <dl className="trajectory-metadata">
-                        <dt>记录时间</dt>
-                        <dd>{new Date(current.occurredAt).toLocaleString()}</dd>
+                        <dt>{localize('recordedAt')}</dt>
+                        <dd>{new Date(current.occurredAt).toLocaleString(currentLanguage())}</dd>
                       </dl>
                     </details>
                   )}
@@ -1525,18 +1701,18 @@ export function TrajectoryDetails({
                 <>
                   {value === 'preview' && isCompression && (
                     <p className="trajectory-preview-status">
-                      {compression?.adopted ? '已采用的压缩摘要' : compressionStatus}
+                      {compression?.adopted ? localize('appliedSummary') : compressionStatus}
                     </p>
                   )}
                   {targets.length === 0 && (
                     <p role="status">
                       {node.step?.identityConfidence === 'legacy_local'
-                        ? '旧格式记录未保存可读取的材料。'
+                        ? localize('noReadableLegacyMaterial')
                         : value === 'parameters'
-                          ? '未封存该次执行请求 JSON。'
+                          ? localize('requestJSONNotArchived')
                           : value === 'result'
-                            ? '此范围未保存工具结果。'
-                            : '此节点没有已保存的公开材料。'}
+                            ? localize('toolResultNotSavedHere')
+                            : localize('noPublicMaterialSaved')}
                     </p>
                   )}
                   {targets.map(({ event, reference }) => {
@@ -1562,20 +1738,20 @@ export function TrajectoryDetails({
                     const material = (
                       <section
                         className="trajectory-material"
-                        aria-label="轨迹证据"
+                        aria-label={localize('traceEvidence')}
                         key={`${event.eventId}:${reference.evidenceId}:${reference.contentVersion}`}
-                        title={`材料版本：${reference.contentVersion}`}
+                        title={localize('materialVersion', { 0: String(reference.contentVersion) })}
                       >
                         {tab !== 'content' && reference.kind !== 'tool_input' && (
                           <h4>
                             {approvalCheck && reference.kind === 'model_input'
-                              ? '检查请求'
+                              ? localize('reviewRequest')
                               : approvalCheck && reference.kind === 'model_output'
-                                ? '检查结果'
+                                ? localize('reviewResult')
                                 : approvalCheck && reference.kind === 'interaction'
-                                  ? '人工确认'
+                                  ? localize('humanApproval')
                                   : isCompression && reference.kind === 'model_output'
-                                    ? '压缩摘要'
+                                    ? localize('compactionSummary')
                                     : (materialLabels[reference.kind] ?? reference.kind)}
                           </h4>
                         )}
@@ -1600,7 +1776,9 @@ export function TrajectoryDetails({
                         key={`${event.eventId}:${reference.evidenceId}:${reference.contentVersion}`}
                       >
                         <summary>
-                          {operation?.type === 'child' ? '原委派回执' : '原启动回执'}
+                          {operation?.type === 'child'
+                            ? localize('delegationReceipt')
+                            : localize('launchReceipt')}
                         </summary>
                         {material}
                       </details>

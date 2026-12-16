@@ -1,54 +1,144 @@
 import { type ToolResultPresentation, toolResultPresentationSchema } from '@kite-ai/trajectory';
+import { displayText, useTranslation } from '../i18n';
+
 import { MessageContent } from '../MessageContent';
 
 const metadataLabels: Record<string, string> = {
-  operation: '操作',
-  kind: '结果类型',
-  status: '原状态',
-  accepted: '已接纳',
-  exitCode: '退出码',
-  timedOut: '超时',
-  cancelRequested: '取消已请求',
-  executionId: '原执行',
-  shellId: '后台会话',
-  terminal: '确定终态',
-  nextCursor: '后续读取位置',
-  caughtUp: '已读至当前',
-  path: '原路径',
-  startLine: '起始行',
-  endLine: '结束行',
-  bytes: '字节数',
-  title: '标题',
-  url: '网址',
-  characters: '已保存字符',
-  contentType: '内容类型',
-  version: '原版本',
-  runId: '原执行轮次',
-  agentId: '子 Agent',
-  delivery: '投递状态',
-  name: '名称',
-  mutation: '操作类型',
-  code: '原结果代码',
-  replayed: '原操作回执',
-  cwdChanged: '工作目录变化',
-  truncated: '已截断',
-  planId: '原计划',
-  sequence: '快照序号',
-  state: '页面状态',
+  get operation() {
+    return displayText('content', 'action');
+  },
+  get kind() {
+    return displayText('content', 'resultType');
+  },
+  get status() {
+    return displayText('content', 'originalStatus');
+  },
+  get accepted() {
+    return displayText('content', 'trajectoryResultAccepted');
+  },
+  get exitCode() {
+    return displayText('content', 'exitCode');
+  },
+  get timedOut() {
+    return displayText('content', 'timeout');
+  },
+  get cancelRequested() {
+    return displayText('content', 'cancellationRequested');
+  },
+  get executionId() {
+    return displayText('content', 'originalExecution');
+  },
+  get shellId() {
+    return displayText('content', 'backgroundSession');
+  },
+  get terminal() {
+    return displayText('content', 'confirmedFinalState');
+  },
+  get nextCursor() {
+    return displayText('content', 'nextReadPosition');
+  },
+  get caughtUp() {
+    return displayText('content', 'readThroughCurrent');
+  },
+  get path() {
+    return displayText('content', 'originalPath');
+  },
+  get startLine() {
+    return displayText('content', 'startLine');
+  },
+  get endLine() {
+    return displayText('content', 'endLine');
+  },
+  get bytes() {
+    return displayText('content', 'byteCount');
+  },
+  get title() {
+    return displayText('content', 'title');
+  },
+  get url() {
+    return displayText('content', 'url');
+  },
+  get characters() {
+    return displayText('content', 'savedCharacters');
+  },
+  get contentType() {
+    return displayText('content', 'contentType');
+  },
+  get version() {
+    return displayText('content', 'originalVersion');
+  },
+  get runId() {
+    return displayText('content', 'originalTurn');
+  },
+  get agentId() {
+    return displayText('content', 'subagent');
+  },
+  get delivery() {
+    return displayText('content', 'deliveryStatus');
+  },
+  get name() {
+    return displayText('content', 'name');
+  },
+  get mutation() {
+    return displayText('content', 'actionType');
+  },
+  get code() {
+    return displayText('content', 'originalResultCode');
+  },
+  get replayed() {
+    return displayText('content', 'originalReceipt');
+  },
+  get cwdChanged() {
+    return displayText('content', 'workingDirectoryChanges');
+  },
+  get truncated() {
+    return displayText('content', 'truncated');
+  },
+  get planId() {
+    return displayText('content', 'originalPlan');
+  },
+  get sequence() {
+    return displayText('content', 'snapshotIndex');
+  },
+  get state() {
+    return displayText('content', 'pageState');
+  },
 };
 
 const planStatuses: Record<string, string> = {
-  pending: '待处理',
-  running: '进行中',
-  completed: '已完成',
-  failed: '失败',
-  blocked: '受阻',
-  compensated: '已补偿',
-  approved: '已批准',
-  not_approved: '未批准',
-  cancelled: '已取消',
-  draft: '草稿',
-  outcome_unknown: '结果未知',
+  get pending() {
+    return displayText('content', 'pending');
+  },
+  get running() {
+    return displayText('content', 'inProgress');
+  },
+  get completed() {
+    return displayText('content', 'completed');
+  },
+  get failed() {
+    return displayText('content', 'failed');
+  },
+  get blocked() {
+    return displayText('content', 'blocked');
+  },
+  get compensated() {
+    return displayText('content', 'compensated');
+  },
+  get approved() {
+    return displayText('content', 'approved');
+  },
+  get not_approved() {
+    return displayText('content', 'notApproved');
+  },
+  get cancelled() {
+    return displayText('content', 'cancelled');
+  },
+  get draft() {
+    return displayText('content', 'draftLabel');
+  },
+  get outcome_unknown() {
+    return displayText('content', 'outcomeUnknown');
+  },
 };
 function Metadata({
   value,
@@ -59,55 +149,57 @@ function Metadata({
   labels?: Record<string, string>;
   statusLabels?: Record<string, string>;
 }) {
+  const localize = useTranslation('content');
+
   const statuses: Record<string, string> = {
-    queued: '排队中',
-    planned: '已计划',
-    dispatching: '启动中',
-    running: '运行中',
-    succeeded: '已完成',
-    failed: '失败',
-    cancelled: '已停止',
-    outcome_unknown: '结果未知',
-    pending: '等待交付',
-    consumed: '父级已接收',
-    suppressed: '未交付',
+    queued: localize('queued'),
+    planned: localize('planned'),
+    dispatching: localize('starting'),
+    running: localize('running'),
+    succeeded: localize('completed'),
+    failed: localize('failed'),
+    cancelled: localize('stopped'),
+    outcome_unknown: localize('outcomeUnknown'),
+    pending: localize('awaitingDelivery'),
+    consumed: localize('receivedByParent'),
+    suppressed: localize('notDelivered'),
   };
   const operations: Record<string, string> = {
-    read: '读取',
-    write: '写入',
-    edit: '编辑',
-    execute: '运行命令',
-    launch: '后台启动',
-    wait: '等待结果',
-    stop: '请求停止',
-    spawn: '创建子 Agent',
-    follow_up: '继续子 Agent',
-    message: '发送消息',
-    events: '观察任务',
-    list: '查询任务',
-    interrupt: '请求停止',
-    load: '加载',
-    resource: '读取资料',
-    update: '更新',
-    review: '评审',
-    create: '创建',
-    remove: '移除',
-    open: '打开页面',
-    snapshot: '读取快照',
-    click: '点击',
-    fill: '填写',
-    scroll: '滚动',
-    press: '按键',
-    hover: '悬停',
-    select: '选择',
-    back: '后退',
-    forward: '前进',
-    reload: '重新加载',
-    close: '关闭',
-    capture: '截图',
-    image: '读取图片',
-    view: '查看',
-    request_human: '请求人工操作',
+    read: localize('read'),
+    write: localize('write'),
+    edit: localize('edit'),
+    execute: localize('runCommand'),
+    launch: localize('startInBackground'),
+    wait: localize('waitForResult'),
+    stop: localize('requestStop'),
+    spawn: localize('createSubagent'),
+    follow_up: localize('resumeSubagent'),
+    message: localize('sendMessage'),
+    events: localize('observeTask'),
+    list: localize('queryTask'),
+    interrupt: localize('requestStop'),
+    load: localize('load'),
+    resource: localize('readMaterial'),
+    update: localize('update'),
+    review: localize('trajectoryResultReview'),
+    create: localize('create'),
+    remove: localize('remove'),
+    open: localize('openPage'),
+    snapshot: localize('readSnapshot'),
+    click: localize('click'),
+    fill: localize('fill'),
+    scroll: localize('scroll'),
+    press: localize('keyPress'),
+    hover: localize('hover'),
+    select: localize('trajectoryResultSelect'),
+    back: localize('back'),
+    forward: localize('forward'),
+    reload: localize('reload'),
+    close: localize('close'),
+    capture: localize('screenshot'),
+    image: localize('readImage'),
+    view: localize('view'),
+    request_human: localize('requestManualAction'),
   };
   return (
     <dl className="trajectory-metadata">
@@ -124,8 +216,8 @@ function Metadata({
             <dd>
               {typeof item === 'boolean'
                 ? item
-                  ? '是'
-                  : '否'
+                  ? localize('yes')
+                  : localize('no')
                 : key === 'operation' && typeof item === 'string'
                   ? (operations[item] ?? item)
                   : ['status', 'delivery'].includes(key) && typeof item === 'string'
@@ -140,25 +232,31 @@ function Metadata({
   );
 }
 function ReceiptInfo({ value }: { value: object }) {
+  const localize = useTranslation('content');
+
   if (!Object.values(value).some((item) => item !== undefined)) return null;
   return (
     <details className="trajectory-result-receipt">
-      <summary>回执信息</summary>
+      <summary>{localize('receiptDetails')}</summary>
       <Metadata value={value} />
     </details>
   );
 }
 function SavedText({ text, formatted = false }: { text: string; formatted?: boolean }) {
-  if (text === '') return <p role="status">已保存的正文为空。</p>;
+  const localize = useTranslation('content');
+
+  if (text === '') return <p role="status">{localize('savedTextIsEmpty')}</p>;
   return formatted ? <MessageContent text={text} streaming={false} /> : <pre>{text}</pre>;
 }
 function Presentation({ value }: { value: ToolResultPresentation }) {
+  const localize = useTranslation('content');
+
   if (value.kind === 'shell')
     return (
       <>
         <Metadata
           value={{ status: value.status, exitCode: value.exitCode }}
-          labels={{ status: '目标命令状态' }}
+          labels={{ status: localize('targetCommandStatus') }}
         />
         <ReceiptInfo
           value={{
@@ -170,12 +268,14 @@ function Presentation({ value }: { value: ToolResultPresentation }) {
             caughtUp: value.caughtUp,
           }}
         />
-        {value.accepted && !value.terminal && <p role="status">接纳回执不表示后台任务已经完成。</p>}
+        {value.accepted && !value.terminal && (
+          <p role="status">{localize('acceptanceDoesNotImplyBackgroundCompletion')}</p>
+        )}
         {value.operation === 'wait' && value.timedOut && (
-          <p role="status">本次等待超时，命令不会因此停止。</p>
+          <p role="status">{localize('waitTimedOutCommandNotStopped')}</p>
         )}
         {value.cancelRequested && !value.terminal && (
-          <p role="status">已请求停止；尚未确认命令结束。</p>
+          <p role="status">{localize('stopRequestedCompletionUnconfirmed')}</p>
         )}
         {value.stdout && (
           <section>
@@ -214,14 +314,19 @@ function Presentation({ value }: { value: ToolResultPresentation }) {
               </h4>
               {item.stream === 'gap' ? (
                 <>
-                  <p role="status">此处输出缺失 · 丢弃 {item.droppedBytes ?? '未记录'} 字节</p>
+                  <p role="status">
+                    {localize('missingOutputDropped')}{' '}
+                    {item.droppedBytes ?? localize('notRecorded')} {localize('bytes')}
+                  </p>
                   {item.content.length > 0 && <pre>{item.content}</pre>}
                 </>
               ) : (
                 <>
                   {item.content.length > 0 && <pre>{item.content}</pre>}
                   {item.droppedBytes !== undefined && item.droppedBytes !== '0' && (
-                    <p role="status">此段输出不完整 · 丢弃 {item.droppedBytes} 字节</p>
+                    <p role="status">
+                      {localize('partialOutputDropped')} {item.droppedBytes} {localize('bytes')}
+                    </p>
                   )}
                 </>
               )}
@@ -240,12 +345,17 @@ function Presentation({ value }: { value: ToolResultPresentation }) {
               {value.stdout !== undefined ||
               value.stderr !== undefined ||
               value.output !== undefined
-                ? '本次回执保存的命令输出为空。'
-                : '本次回执未包含命令输出。'}
+                ? localize('savedCommandOutputEmpty')
+                : localize('receiptExcludesCommandOutput')}
             </p>
           )}
-        {value.truncated && <p role="status">原输出已截断。</p>}
-        {value.droppedBytes !== undefined && <p>丢弃字节：{value.droppedBytes}</p>}
+        {value.truncated && <p role="status">{localize('originalOutputTruncated')}</p>}
+        {value.droppedBytes !== undefined && (
+          <p>
+            {localize('bytesDropped')}
+            {value.droppedBytes}
+          </p>
+        )}
       </>
     );
   if (value.kind === 'file')
@@ -261,7 +371,7 @@ function Presentation({ value }: { value: ToolResultPresentation }) {
           }}
         />
         {value.text !== undefined && <SavedText text={value.text} />}
-        {value.truncated && <p role="status">文件内容仅保留原读取窗口或截断片段。</p>}
+        {value.truncated && <p role="status">{localize('onlyTheOriginalReadRangeOrTruncated')}</p>}
       </>
     );
   if (value.kind === 'browser')
@@ -281,15 +391,15 @@ function Presentation({ value }: { value: ToolResultPresentation }) {
             <ul>
               {value.elements.map((element, index) => (
                 <li key={`${element.role}:${index}`}>
-                  {element.role} · {element.name ?? '未命名'}
+                  {element.role} · {element.name ?? localize('untitled')}
                 </li>
               ))}
             </ul>
           ) : (
-            <p role="status">该次快照未列出页面元素。</p>
+            <p role="status">{localize('noPageElementsListed')}</p>
           )
         ) : value.operation === 'snapshot' ? (
-          <p role="status">此版本未保存页面元素列表。</p>
+          <p role="status">{localize('pageElementsNotSaved')}</p>
         ) : null}
       </>
     );
@@ -304,7 +414,7 @@ function Presentation({ value }: { value: ToolResultPresentation }) {
             truncated: value.truncated,
           }}
         />
-        {value.truncated && <p role="status">网页文本已截断。</p>}
+        {value.truncated && <p role="status">{localize('pageTextTruncated')}</p>}
       </>
     );
   if (value.kind === 'task')
@@ -312,10 +422,16 @@ function Presentation({ value }: { value: ToolResultPresentation }) {
       <>
         <Metadata
           value={{ accepted: value.accepted, status: value.status, delivery: value.delivery }}
-          labels={{ accepted: '本次投递受理', status: '子任务工作状态', delivery: '结果交付' }}
+          labels={{
+            accepted: localize('deliveryAcceptance'),
+            status: localize('subtaskStatus'),
+            delivery: localize('resultDelivery'),
+          }}
         />
         <ReceiptInfo value={{ operation: value.operation }} />
-        {value.accepted && <p role="status">本次投递已接纳；这不是子任务最终结果。</p>}
+        {value.accepted && (
+          <p role="status">{localize('deliveryAcceptedNotTheFinalSubtaskResult')}</p>
+        )}
       </>
     );
   if (value.kind === 'worktree')
@@ -328,7 +444,7 @@ function Presentation({ value }: { value: ToolResultPresentation }) {
             cwdChanged: value.cwdChanged,
             code: value.code,
           }}
-          labels={{ path: '工作树路径' }}
+          labels={{ path: localize('worktreePath') }}
         />
         <ReceiptInfo value={{ operation: value.operation, replayed: value.replayed }} />
       </>
@@ -342,7 +458,7 @@ function Presentation({ value }: { value: ToolResultPresentation }) {
               ? { title: value.title, status: value.status }
               : { name: value.name }
           }
-          labels={{ status: '计划状态' }}
+          labels={{ status: localize('planStatus') }}
           statusLabels={value.kind === 'plan' ? planStatuses : undefined}
         />
         <ReceiptInfo value={{ operation: value.operation, version: value.version }} />
@@ -362,43 +478,47 @@ function Presentation({ value }: { value: ToolResultPresentation }) {
                 ))}
               </ol>
             ) : (
-              <p role="status">已保存的计划步骤列表为空。</p>
+              <p role="status">{localize('savedStepsAreEmpty')}</p>
             )
           ) : (
-            <p role="status">此版本未保存计划步骤列表。</p>
+            <p role="status">{localize('planStepsNotSaved')}</p>
           ))}
       </>
     );
   if (value.kind === 'question')
     return (
       <>
-        <h4>{value.title ?? '已保存问答'}</h4>
+        <h4>{value.title ?? localize('savedQA')}</h4>
         {value.answers !== undefined ? (
           value.answers.length ? (
             value.answers.map((item, index) => (
               <section key={index}>
                 <h4>{item.question}</h4>
-                {item.answer === '' ? <p>已保存的答复为空。</p> : <p>{item.answer}</p>}
+                {item.answer === '' ? (
+                  <p>{localize('savedAnswerIsEmpty')}</p>
+                ) : (
+                  <p>{item.answer}</p>
+                )}
               </section>
             ))
           ) : (
-            <p role="status">已保存的答复列表为空。</p>
+            <p role="status">{localize('savedAnswerListEmpty')}</p>
           )
         ) : (
-          <p role="status">此版本未保存答复项。</p>
+          <p role="status">{localize('noAnswersSaved')}</p>
         )}
       </>
     );
   if (value.kind === 'mcp')
     return (
       <>
-        <p>{value.isError ? '工具返回错误' : '工具已返回'}</p>
+        <p>{value.isError ? localize('toolReturnedError') : localize('toolReturned')}</p>
         {value.text.map((text, index) => (
           <SavedText key={index} text={text} />
         ))}
         {value.structuredContent !== undefined && (
-          <section aria-label="结构化结果">
-            <h4>结构化结果</h4>
+          <section aria-label={localize('structuredResult')}>
+            <h4>{localize('structuredResult')}</h4>
             <pre className="trajectory-json">
               {JSON.stringify(value.structuredContent, null, 2)}
             </pre>
@@ -432,6 +552,8 @@ function containsExactText(value: ToolResultPresentation | undefined, text: stri
 }
 /** Only owner-sealed public display data; no live ToolActivity actions or current file reads. */
 export function TrajectoryResult({ data, fallback }: { data: unknown; fallback?: string }) {
+  const localize = useTranslation('content');
+
   const body =
     data && typeof data === 'object' && !Array.isArray(data)
       ? (data as Record<string, unknown>)
@@ -466,13 +588,18 @@ export function TrajectoryResult({ data, fallback }: { data: unknown; fallback?:
     <div className="trajectory-tool-result">
       {typeof body?.outcome === 'string' && (!value || body.outcome !== 'succeeded') && (
         <p className="trajectory-material-notice">
-          {value?.kind === 'shell' || value?.kind === 'task' ? '本次工具回执：' : '执行结果：'}
+          {value?.kind === 'shell' || value?.kind === 'task'
+            ? localize('toolReceipt')
+            : localize('executionResult')}
           {(
             {
-              succeeded: value?.kind === 'shell' || value?.kind === 'task' ? '已返回' : '已完成',
-              failed: '失败',
-              cancelled: '已取消',
-              outcome_unknown: '结果未知',
+              succeeded:
+                value?.kind === 'shell' || value?.kind === 'task'
+                  ? localize('returned')
+                  : localize('completed'),
+              failed: localize('failed'),
+              cancelled: localize('cancelled'),
+              outcome_unknown: localize('outcomeUnknown'),
             } as Record<string, string>
           )[body.outcome] ?? body.outcome}
         </p>
@@ -482,14 +609,14 @@ export function TrajectoryResult({ data, fallback }: { data: unknown; fallback?:
         (body.content ? (
           <pre>{body.content as string}</pre>
         ) : (
-          <p role="status">本次回执保存的命令输出为空。</p>
+          <p role="status">{localize('savedCommandOutputEmpty')}</p>
         ))}
       {!shellOutput &&
         (exceptionalContent || !containsBody) &&
         (typeof body?.content === 'string' ? (
           value && value.kind !== 'web' && !exceptionalContent ? (
             <details className="trajectory-result-receipt">
-              <summary>工具返回内容</summary>
+              <summary>{localize('toolResponse')}</summary>
               <SavedText text={body.content} formatted />
             </details>
           ) : (
@@ -508,6 +635,8 @@ export function TrajectoryResult({ data, fallback }: { data: unknown; fallback?:
 
 /** A retained command checkpoint is a preview, never a reconstruction of current stdout. */
 export function TrajectoryJobOutput({ data, fallback }: { data: unknown; fallback?: string }) {
+  const localize = useTranslation('content');
+
   const body =
     data && typeof data === 'object' && !Array.isArray(data)
       ? (data as Record<string, unknown>)
@@ -515,9 +644,9 @@ export function TrajectoryJobOutput({ data, fallback }: { data: unknown; fallbac
   if (body?.contentMode !== 'retained_preview' || !Array.isArray(body.items))
     return <pre>{fallback ?? JSON.stringify(data, null, 2)}</pre>;
   const streams: Record<string, string> = {
-    stdout: '标准输出',
-    stderr: '标准错误',
-    progress: '执行输出',
+    stdout: localize('standardOutput'),
+    stderr: localize('standardError'),
+    progress: localize('executionOutput'),
   };
   const seen = new Set<string>();
   const items = body.items.flatMap((value) => {
@@ -545,14 +674,15 @@ export function TrajectoryJobOutput({ data, fallback }: { data: unknown; fallbac
       (typeof item.droppedBytes === 'string' && item.droppedBytes !== '0'),
   );
   return (
-    <section aria-label="原命令输出">
-      <section aria-label="已保存命令文本">
+    <section aria-label={localize('originalCommandOutput')}>
+      <section aria-label={localize('savedCommandText')}>
         {visibleItems.length ? (
           visibleItems.map((item, index) => (
             <section key={index}>
               <h4>
-                {streams[String(item.stream)] ?? (item.stream === 'gap' ? '输出缺口' : '输出')} · #
-                {String(item.seq)}
+                {streams[String(item.stream)] ??
+                  (item.stream === 'gap' ? localize('outputGap') : localize('output'))}{' '}
+                · #{String(item.seq)}
                 {item.throughSeq !== undefined && item.throughSeq !== item.seq
                   ? `–${String(item.throughSeq)}`
                   : ''}
@@ -560,8 +690,11 @@ export function TrajectoryJobOutput({ data, fallback }: { data: unknown; fallbac
               {item.stream === 'gap' ? (
                 <>
                   <p role="status">
-                    此处输出缺失 · 丢弃{' '}
-                    {typeof item.droppedBytes === 'string' ? item.droppedBytes : '未记录'} 字节
+                    {localize('missingOutputDropped')}{' '}
+                    {typeof item.droppedBytes === 'string'
+                      ? item.droppedBytes
+                      : localize('notRecorded')}{' '}
+                    {localize('bytes')}
                   </p>
                   {String(item.content).length > 0 && <pre>{String(item.content)}</pre>}
                 </>
@@ -569,7 +702,9 @@ export function TrajectoryJobOutput({ data, fallback }: { data: unknown; fallbac
                 <>
                   {String(item.content).length > 0 && <pre>{String(item.content)}</pre>}
                   {typeof item.droppedBytes === 'string' && item.droppedBytes !== '0' && (
-                    <p role="status">此段输出不完整 · 丢弃 {item.droppedBytes} 字节</p>
+                    <p role="status">
+                      {localize('partialOutputDropped')} {item.droppedBytes} {localize('bytes')}
+                    </p>
                   )}
                 </>
               )}
@@ -578,16 +713,16 @@ export function TrajectoryJobOutput({ data, fallback }: { data: unknown; fallbac
         ) : (
           <p role="status">
             {body.items.length && !items.length
-              ? '此版本的输出记录格式无法识别。'
+              ? localize('unknownOutputRecordFormat')
               : items.length
-                ? '该封存检查点保存的输出文本为空。'
-                : '该封存检查点没有输出文本记录。'}
+                ? localize('archivedCheckpointOutputEmpty')
+                : localize('noOutputTextAtCheckpoint')}
           </p>
         )}
       </section>
       {gaps.length > 0 && (
-        <section aria-label="已记录输出缺口">
-          <h4>输出缺口</h4>
+        <section aria-label={localize('recordedOutputGap')}>
+          <h4>{localize('outputGap')}</h4>
           <ul>
             {gaps.map((value, index) => {
               const gap =
@@ -602,8 +737,8 @@ export function TrajectoryJobOutput({ data, fallback }: { data: unknown; fallbac
                   typeof gap.throughSeq === 'string' &&
                   typeof gap.droppedBytes === 'string' ? (
                     <p role="status">
-                      {streams[gap.stream] ?? gap.stream} · #{gap.fromSeq}–{gap.throughSeq} · 丢弃{' '}
-                      {gap.droppedBytes} 字节
+                      {streams[gap.stream] ?? gap.stream} · #{gap.fromSeq}–{gap.throughSeq}{' '}
+                      {localize('dropped')} {gap.droppedBytes} {localize('bytes')}
                     </p>
                   ) : (
                     <pre>{JSON.stringify(value, null, 2)}</pre>
@@ -619,6 +754,8 @@ export function TrajectoryJobOutput({ data, fallback }: { data: unknown; fallbac
 }
 
 export function TrajectoryFileChange({ data }: { data: unknown }) {
+  const localize = useTranslation('content');
+
   const value =
     data && typeof data === 'object' && !Array.isArray(data)
       ? (data as Record<string, unknown>)
@@ -631,8 +768,12 @@ export function TrajectoryFileChange({ data }: { data: unknown }) {
     return <pre className="trajectory-json">{JSON.stringify(data, null, 2)}</pre>;
   return (
     <section className="trajectory-file-change">
-      <h4>{typeof value.path === 'string' ? value.path : '原文件变更'}</h4>
-      <p>{value.format === 'line_diff' ? '已保存的原差异' : '已保存的原文件内容'}</p>
+      <h4>{typeof value.path === 'string' ? value.path : localize('originalChanges')}</h4>
+      <p>
+        {value.format === 'line_diff'
+          ? localize('savedOriginalDiff')
+          : localize('savedOriginalFile')}
+      </p>
       <pre>
         {value.text.split('\n').map((line, index) => (
           <span
@@ -652,7 +793,9 @@ export function TrajectoryFileChange({ data }: { data: unknown }) {
           </span>
         ))}
       </pre>
-      {value.truncated === true && <p role="status">原差异已截断，未保存内容不可还原。</p>}
+      {value.truncated === true && (
+        <p role="status">{localize('diffTruncatedUnsavedContentUnrecoverable')}</p>
+      )}
     </section>
   );
 }

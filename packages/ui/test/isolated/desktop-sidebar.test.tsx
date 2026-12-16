@@ -6,6 +6,7 @@ import type { SessionPageProps } from '../../src/desktop/SessionPage';
 const dom = new JSDOM('<!doctype html><html><body></body></html>', {
   url: 'http://localhost',
 });
+Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
 const viewport = Object.assign(new dom.window.EventTarget(), {
   matches: false,
   media: '(max-width: 600px)',

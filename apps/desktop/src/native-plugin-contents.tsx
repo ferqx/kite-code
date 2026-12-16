@@ -9,6 +9,7 @@ import {
   Spinner,
   Switch,
 } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import {
   type ReactNode,
   useEffect,
@@ -20,6 +21,7 @@ import {
 } from 'react';
 import type { NativeSettingsRequestPort } from './native-bridge';
 import type { useMarketCatalogue } from './native-plugin-catalogue';
+import { catalogueText } from './native-plugin-display';
 import type { PluginSession } from './native-plugin-mcp-settings';
 import {
   PluginSkillBody,
@@ -37,6 +39,7 @@ import type {
   NativePluginTool,
   NativePluginToolsPage,
 } from './plugin-bridge';
+
 import '../../../packages/plugins/assets/styles/native-plugin-contents.css';
 
 type Base = {
@@ -101,6 +104,8 @@ export function PluginContents({
   session,
   onAccountChange,
 }: Base) {
+  const settingsCopy = useTranslation('settings');
+
   const servers: readonly Service[] =
     plugin?.mcp ?? (app ? [{ name: app.name, available: true, transport: 'streamable-http' }] : []);
   const disclosure = useContentDisclosure();
@@ -170,9 +175,10 @@ export function PluginContents({
         );
       })}
       {plugin && localSkills.length > 0 && (
-        <section className="plugin-skill-section" aria-label="插件自带技能">
+        <section className="plugin-skill-section" aria-label={settingsCopy('bundledSkills')}>
           <h3>
-            技能 <span>{localSkills.length}</span>
+            {settingsCopy('skills')}
+            <span>{localSkills.length}</span>
           </h3>
           {localSkills.map((item) => {
             const disabled =
@@ -182,13 +188,13 @@ export function PluginContents({
                 key={item.name}
                 name={item.name}
                 description={item.description}
-                tag={disabled ? '已停用' : undefined}
+                tag={disabled ? settingsCopy('disabled') : undefined}
                 bridge={bridge}
                 source={plugin.manifest.name}
                 actions={
                   onComponentChange && (
                     <Switch
-                      aria-label={`启用 ${item.name}`}
+                      aria-label={settingsCopy('enable0', { 0: String(item.name) })}
                       checked={!disabled}
                       disabled={componentPending || !plugin.enabled}
                       onCheckedChange={(enabled) =>
@@ -237,40 +243,41 @@ export function PluginContents({
       {information && (
         <details className="plugin-detail-info" open>
           <summary>
-            插件信息
+            {settingsCopy('pluginInformation')}
             {information.version && <span>{information.version}</span>}
             <StoreIcon name="ChevronDown" size={14} />
           </summary>
           <dl>
             <div>
-              <dt>来源</dt>
-              <dd dir="auto">{app ? 'Kite 内置' : plugin?.source}</dd>
+              <dt>{settingsCopy('pluginContentsSource')}</dt>
+              <dd dir="auto">{app ? settingsCopy('builtIntoKite') : plugin?.source}</dd>
             </div>
             {app && (
               <>
                 <div>
-                  <dt>类别</dt>
-                  <dd>{appCategoryLabels[app.category]}</dd>
+                  <dt>{settingsCopy('category')}</dt>
+                  <dd>{catalogueText(appCategoryLabels[app.category])}</dd>
                 </div>
                 <div>
-                  <dt>授权方式</dt>
+                  <dt>{settingsCopy('authorization')}</dt>
                   <dd>
                     {app.personalToken
-                      ? (app.credentialGuide?.label ?? '个人访问令牌')
-                      : '外部浏览器授权'}
+                      ? (catalogueText(app.credentialGuide?.label) ??
+                        settingsCopy('personalAccessToken'))
+                      : settingsCopy('browserAuthorization')}
                   </dd>
                 </div>
               </>
             )}
             {plugin?.manifest.author?.name && (
               <div>
-                <dt>开发者</dt>
+                <dt>{settingsCopy('developer')}</dt>
                 <dd dir="auto">{plugin.manifest.author.name}</dd>
               </div>
             )}
             {!information.version && plugin && (
               <div>
-                <dt>提交编号</dt>
+                <dt>{settingsCopy('commitID')}</dt>
                 <dd>{plugin.revision.slice(0, 8)}</dd>
               </div>
             )}
@@ -349,6 +356,8 @@ export function PluginSkillRow({
   request?: SkillReadRequest;
   dynamic?: boolean;
 }) {
+  const settingsCopy = useTranslation('settings');
+
   const id = useId();
   const installed = request?.method === 'settings.plugins.skill.document';
   const heading = useRef<HTMLHeadingElement>(null);
@@ -366,7 +375,10 @@ export function PluginSkillRow({
             data-slot="plugin-content"
             className="plugin-content-row"
             disabled={!request}
-            aria-label={`查看技能 ${name}${tag ? `，${tag}` : ''}`}
+            aria-label={settingsCopy('viewSkill01', {
+              0: String(name),
+              1: String(tag ? `，${tag}` : ''),
+            })}
           >
             <span className="kite-skill-icon">
               <StoreIcon name="BookOpen" size={18} />
@@ -374,7 +386,7 @@ export function PluginSkillRow({
             <span>
               <strong dir="auto">{name}</strong>
               {tag && <small>{tag}</small>}
-              <span dir="auto">{description || '未提供技能说明。'}</span>
+              <span dir="auto">{description || settingsCopy('noSkillDescription')}</span>
             </span>
             <StoreIcon name="ChevronRight" size={15} />
           </button>
@@ -388,21 +400,33 @@ export function PluginSkillRow({
             heading.current?.focus({ preventScroll: true });
           }}
         >
-          <DialogTitle className="sr-only">{name} 详情</DialogTitle>
+          <DialogTitle className="sr-only">
+            {name} {settingsCopy('details')}
+          </DialogTitle>
           <CatalogueDetail
             id={id}
-            label={`${name} 详情`}
+            label={settingsCopy('item0Details', { 0: String(name) })}
             title={name}
             description={description}
             cover="skill"
-            source={<span className="skill-detail-source">来源：{source}</span>}
+            source={
+              <span className="skill-detail-source">
+                {settingsCopy('source')}
+                {source}
+              </span>
+            }
             detailFocus={heading}
             extra={
               <>
                 {installed && actions}
                 <SkillMenu body={body} />
                 <DialogClose asChild>
-                  <Button type="button" size="icon" variant="ghost" aria-label="关闭技能详情">
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="ghost"
+                    aria-label={settingsCopy('closeSkillDetails')}
+                  >
                     <StoreIcon name="X" size={16} />
                   </Button>
                 </DialogClose>
@@ -452,7 +476,9 @@ function ServerContents({
   onAccountChange?(): void;
   disclosure: Disclosure;
 }) {
-  const name = app?.name ?? item.name;
+  const settingsCopy = useTranslation('settings');
+
+  const name = catalogueText(app?.name) ?? item.name;
   const toolRow = useId();
   const expanded = disclosure.expanded === toolRow;
   const [page, setPage] = useState<NativePluginToolsPage>();
@@ -594,19 +620,23 @@ function ServerContents({
   const waiting = !!noPage && loading;
   return (
     <>
-      <section className="plugin-tools" aria-label={`${name} 的 MCP 工具`}>
+      <section
+        className="plugin-tools"
+        aria-label={settingsCopy('mcpToolsFor0', { 0: String(name) })}
+      >
         {waiting || tools.length ? (
           <>
             <h3 className="plugin-tools-heading">
-              MCP 工具{multiple && ` · ${name}`}
+              {settingsCopy('mcpTools')}
+              {multiple && ` · ${name}`}
               {!waiting && <span>{total}</span>}
               {catalogue && (
-                <span title="来自厂商公开文档，实际可用工具以授权后的列表为准">
-                  {partial ? '部分目录' : '公开目录'}
+                <span title={settingsCopy('fromPublicVendorDocsCheckActual')}>
+                  {partial ? settingsCopy('partialList') : settingsCopy('publicList')}
                 </span>
               )}
               {waiting ? (
-                <Spinner aria-label="读取工具清单" />
+                <Spinner aria-label={settingsCopy('loadTools')} />
               ) : (
                 <Button
                   variant="ghost"
@@ -615,10 +645,14 @@ function ServerContents({
                   className="plugin-tools-open"
                   id={toolRow}
                   aria-expanded={expanded}
-                  aria-label={`查看 ${name} 的 MCP 工具`}
+                  aria-label={settingsCopy('viewMCPToolsFor0', { 0: String(name) })}
                   onClick={() => disclosure.toggle(toolRow)}
                 >
-                  {expanded ? '收起' : total > 3 ? '查看全部' : '查看详情'}
+                  {expanded
+                    ? settingsCopy('collapse')
+                    : total > 3
+                      ? settingsCopy('viewAll')
+                      : settingsCopy('viewDetails')}
                   <StoreIcon name="ChevronDown" size={14} />
                 </Button>
               )}
@@ -627,15 +661,18 @@ function ServerContents({
           </>
         ) : (
           <div className="plugin-tools-empty">
-            <h3>MCP 工具{multiple && ` · ${name}`}</h3>
+            <h3>
+              {settingsCopy('mcpTools')}
+              {multiple && ` · ${name}`}
+            </h3>
             {(!noPage || failed) && (
               <span className="plugin-catalogue-note" role={failed ? 'alert' : undefined}>
-                暂时无法获取工具列表
+                {settingsCopy('toolsUnavailable')}
               </span>
             )}
             {noPage && (
               <Button variant="ghost" size="sm" type="button" onClick={() => void readTools()}>
-                {failed ? '重试' : '查看工具'}
+                {failed ? settingsCopy('retry') : settingsCopy('viewTools')}
               </Button>
             )}
           </div>
@@ -655,9 +692,13 @@ function ServerContents({
         )}
       </section>
       {page?.supportsSkills && page.snapshot && target && (
-        <section className="plugin-skill-section" aria-label={`${name} 的 MCP 技能`}>
+        <section
+          className="plugin-skill-section"
+          aria-label={settingsCopy('mcpSkillsFor0', { 0: String(name) })}
+        >
           <h3>
-            MCP 技能 {!!remote?.skills.length && <span>{remote.skills.length}</span>}
+            {settingsCopy('mcpSkills')}
+            {!!remote?.skills.length && <span>{remote.skills.length}</span>}
             {multiple && <span>· {name}</span>}
             <Button
               type="button"
@@ -667,12 +708,12 @@ function ServerContents({
               onClick={() => void listSkills()}
             >
               {skillState === 'reading'
-                ? '正在读取…'
+                ? settingsCopy('loading')
                 : skillState === 'failed'
-                  ? '重试'
+                  ? settingsCopy('retry')
                   : remote
-                    ? '刷新技能'
-                    : '查看服务技能'}
+                    ? settingsCopy('refreshSkills')
+                    : settingsCopy('viewServiceSkills')}
             </Button>
           </h3>
           {(skillState === 'failed' || remote?.skills.length === 0) && (
@@ -680,11 +721,13 @@ function ServerContents({
               className="plugin-catalogue-note"
               role={skillState === 'failed' ? 'alert' : undefined}
             >
-              暂时无法获取技能列表
+              {settingsCopy('skillsUnavailable')}
             </p>
           )}
           {!!remote?.skills.length && !!remote.invalid && (
-            <p className="plugin-catalogue-note">{remote.invalid} 项技能未通过校验。</p>
+            <p className="plugin-catalogue-note">
+              {remote.invalid} {settingsCopy('skillsFailedValidation')}
+            </p>
           )}
           {remote?.skills.map((entry) => {
             const duplicate = remote.skills.some(
@@ -696,7 +739,7 @@ function ServerContents({
                 key={entry.id}
                 name={entry.name}
                 description={entry.description}
-                tag={duplicate ? source : entry.dynamic ? '动态' : undefined}
+                tag={duplicate ? source : entry.dynamic ? settingsCopy('dynamic') : undefined}
                 bridge={bridge}
                 source={source}
                 dynamic={entry.dynamic}

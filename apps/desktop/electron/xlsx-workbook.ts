@@ -2,6 +2,7 @@ import type { Cell, Color, Workbook, Worksheet } from 'exceljs';
 import type { CSSProperties } from 'react';
 import { format } from 'ssf';
 import type { OfficeSelection } from '../src/output-files-bridge';
+import { nativeText } from './native-copy';
 
 export type SheetPosition = { row: number; col: number };
 export type SheetRange = Extract<OfficeSelection, { kind: 'excel'; range: string }>;
@@ -52,16 +53,16 @@ export function makeRange(
   const left = Math.min(from.col, to.col);
   const right = Math.max(from.col, to.col);
   if ((bottom - top + 1) * (right - left + 1) > 256)
-    return { error: '最多选择 256 个单元格' } as const;
+    return { error: nativeText('selectUpTo256Cells') } as const;
   const cells: SheetRange['cells'] = [];
   for (let row = top; row <= bottom; row++) {
     for (let col = left; col <= right; col++) {
       const cell = sheetCell(sheet, { row, col });
-      if (cell?.isMerged) return { error: '此区域不可用，请重新选择' } as const;
+      if (cell?.isMerged) return { error: nativeText('areaUnavailableSelectAgain') } as const;
       const cellAddress = address({ row, col });
       const data = cellDisplay(cell, date1904);
       if (data.value.length > 4096 || (data.formula?.length ?? 0) > 4096)
-        return { error: '所选内容过长，请缩小范围' } as const;
+        return { error: nativeText('selectionTooLongSelectASmallerRange') } as const;
       cells.push({
         path: `/${sheet.name}/${cellAddress}`,
         address: cellAddress,
@@ -79,7 +80,7 @@ export function makeRange(
     cells,
   };
   if (new TextEncoder().encode(JSON.stringify(selection)).byteLength > 32768)
-    return { error: '所选内容过长，请缩小范围' } as const;
+    return { error: nativeText('selectionTooLongSelectASmallerRange') } as const;
   return { selection, activeAddress: address(from), top, bottom, left, right };
 }
 

@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { ChildAgentIcon } from './ApprovalHeader';
 import { Spinner } from './components/ui/spinner';
 import { useDesktopDiagnostics } from './diagnostics';
+import { displayText, useTranslation } from './i18n';
 import { childAgentStatusLabels } from './ToolActivity';
 import { Button } from './ui';
 
@@ -76,6 +77,8 @@ export function BackgroundExecutions({
   shellDetails,
   subagentDetails,
 }: BackgroundExecutionsProps) {
+  const uiText = useTranslation('activity');
+
   const diagnostics = useDesktopDiagnostics();
   if (currentOnly) {
     const shells = executions.filter(
@@ -89,14 +92,16 @@ export function BackgroundExecutions({
         className="background-executions environment-information"
         id={id}
         data-stale={stale || undefined}
-        aria-label="会话摘要"
+        aria-label={uiText('chatSummary')}
         aria-busy={busy || subagentDetails?.loading || undefined}
       >
         {closeButton && <header className="session-panel-close-row">{closeButton}</header>}
         {overview}
-        {diagnostics && stale && <p className="background-stale">上次状态 · 待核实</p>}
+        {diagnostics && stale && (
+          <p className="background-stale">{uiText('lastStateUnverified')}</p>
+        )}
         <ExecutionGroup
-          label="后台 Shell"
+          label={uiText('backgroundShell')}
           executions={shells}
           stoppingExecutionId={stoppingExecutionId}
           onStop={onStop}
@@ -105,7 +110,7 @@ export function BackgroundExecutions({
           busy={busy}
         />
         <ExecutionGroup
-          label="子智能体"
+          label={uiText('backgroundExecutionsSubagent')}
           executions={subagents}
           busy={busy}
           subagentDetails={subagentDetails}
@@ -116,7 +121,7 @@ export function BackgroundExecutions({
           <p role="alert" className="background-execution-error">
             {subagentDetails.error}{' '}
             <Button className="ghost" size="xs" onClick={subagentDetails.onRefresh}>
-              重试
+              {uiText('retry')}
             </Button>
           </p>
         )}
@@ -127,18 +132,18 @@ export function BackgroundExecutions({
   return (
     <section
       className="background-executions"
-      aria-label="后台执行"
+      aria-label={uiText('backgroundTasks')}
       aria-busy={busy || undefined}
       data-stale={stale || undefined}
     >
       <header>
-        <strong>后台执行</strong>
+        <strong>{uiText('backgroundTasks')}</strong>
         {diagnostics && stale && (
-          <span className="background-stale">上次已知状态 · 等待重连刷新</span>
+          <span className="background-stale">{uiText('lastKnownStateWaitingToReconnect')}</span>
         )}
       </header>
       {executions.length === 0 ? (
-        <p>后台状态当前不可用；没有可验证的实时执行数据。</p>
+        <p>{uiText('backgroundStatusUnavailableNoVerifiedLiveData')}</p>
       ) : (
         <ul>
           {executions.map((execution) => (
@@ -149,8 +154,17 @@ export function BackgroundExecutions({
                 {execution.activity ??
                   backgroundExecutionStatusLabel(execution.status, execution.kind)}
               </span>
-              <span>{execution.cleanupConfirmed ? '清理已确认' : '清理未确认'}</span>
-              {execution.cursor !== undefined && <span>游标 {execution.cursor}</span>}
+              <span>
+                {execution.cleanupConfirmed
+                  ? uiText('cleanupConfirmed')
+                  : uiText('cleanupUnconfirmed')}
+              </span>
+              {execution.cursor !== undefined && (
+                <span>
+                  {uiText('cursor')}
+                  {execution.cursor}
+                </span>
+              )}
               {onStop &&
                 !stale &&
                 execution.kind !== 'subagent' &&
@@ -160,7 +174,9 @@ export function BackgroundExecutions({
                     disabled={busy || stoppingExecutionId === execution.executionId}
                     onClick={() => onStop(execution)}
                   >
-                    {stoppingExecutionId === execution.executionId ? '停止请求已受理' : '停止'}
+                    {stoppingExecutionId === execution.executionId
+                      ? uiText('stopRequestAccepted')
+                      : uiText('stop')}
                   </Button>
                 )}
             </li>
@@ -190,6 +206,8 @@ function ExecutionGroup({
   readonly subagentDetails?: BackgroundExecutionsProps['subagentDetails'];
   readonly busy: boolean;
 }) {
+  const uiText = useTranslation('activity');
+
   const diagnostics = useDesktopDiagnostics();
   if (executions.length === 0) return null;
   return (
@@ -265,7 +283,9 @@ function ExecutionGroup({
                   className="background-execution-detail background-execution-row"
                   title={childSessionId ? name : undefined}
                   aria-label={
-                    shellDetails ? `查看 Shell 详情：${name}` : `查看子 Agent 详情：${name}`
+                    shellDetails
+                      ? uiText('shellDetails', [name])
+                      : uiText('subagentDetails', [name])
                   }
                   aria-description={status}
                   disabled={shellDetails && !shellDetails.available}
@@ -285,9 +305,13 @@ function ExecutionGroup({
                   readOnly={stopReadOnly}
                   disabled={stopping}
                   aria-busy={stopping || undefined}
-                  aria-label={stopping ? '停止中' : '停止'}
+                  aria-label={stopping ? uiText('backgroundExecutionsStopping') : uiText('stop')}
                   aria-description={name}
-                  title={stopping ? '停止中' : `停止 ${name}`}
+                  title={
+                    stopping
+                      ? uiText('backgroundExecutionsStopping')
+                      : uiText('backgroundExecutionsStop', [name])
+                  }
                   onClick={() => onStop(execution)}
                 >
                   {stopping ? (
@@ -311,8 +335,8 @@ function ExecutionGroup({
 }
 
 function kindLabel(kind: BackgroundExecutionSummary['kind']): string {
-  if (kind === 'subagent') return '子 Agent';
-  return kind === 'service' ? '后台服务' : 'Shell';
+  if (kind === 'subagent') return displayText('activity', 'subagent');
+  return kind === 'service' ? displayText('activity', 'backgroundService') : 'Shell';
 }
 
 export function backgroundExecutionStatusLabel(
@@ -321,15 +345,15 @@ export function backgroundExecutionStatusLabel(
 ): string {
   if (kind === 'subagent' && (status === 'starting' || status === 'running'))
     return childAgentStatusLabels.running;
-  if (status === 'queued') return '排队中';
-  if (status === 'starting') return '正在启动';
-  if (status === 'unknown') return '结果未知';
-  if (status === 'restored') return '恢复历史，只读';
-  if (status === 'unconfirmed') return '状态待确认';
-  if (status === 'running') return '运行中';
-  if (status === 'stopping') return '正在停止';
-  if (status === 'completed') return '已完成';
-  if (status === 'cancelled') return '已取消';
-  if (status === 'failed') return '失败';
-  return '不可用';
+  if (status === 'queued') return displayText('activity', 'queued');
+  if (status === 'starting') return displayText('activity', 'starting');
+  if (status === 'unknown') return displayText('activity', 'outcomeUnknown');
+  if (status === 'restored') return displayText('activity', 'restoredHistoryReadOnly');
+  if (status === 'unconfirmed') return displayText('activity', 'statusUnconfirmed');
+  if (status === 'running') return displayText('activity', 'backgroundExecutionsRunning');
+  if (status === 'stopping') return displayText('activity', 'stopping');
+  if (status === 'completed') return displayText('activity', 'completed');
+  if (status === 'cancelled') return displayText('activity', 'cancelled');
+  if (status === 'failed') return displayText('activity', 'failed');
+  return displayText('activity', 'backgroundExecutionsUnavailable');
 }

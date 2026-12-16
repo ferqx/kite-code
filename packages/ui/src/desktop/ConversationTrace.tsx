@@ -12,6 +12,7 @@ import {
   TraceTitle,
 } from './components/ui/trace';
 import { DeferredProcessContent } from './DeferredProcessContent';
+import { displayText, useTranslation } from './i18n';
 import { completedToolSummary, toolIcon } from './ToolActivity';
 import type { Message } from './types';
 
@@ -62,20 +63,20 @@ export function traceInteractionTitle(steps: readonly Message[]) {
   }
   if (loginRequired || loginApproval || loginPreparing || loginRunning) {
     const login = loginRequired
-      ? '等待登录'
+      ? displayText('activity', 'waitingForSignIn')
       : loginApproval
-        ? '等待授权审批'
+        ? displayText('activity', 'awaitingAuthorization')
         : loginRunning
-          ? '正在授权'
-          : '准备登录';
-    if (answer) return `${login} · 等待回答`;
-    if (approval) return `${login} · 等待审批`;
+          ? displayText('activity', 'authorizing')
+          : displayText('activity', 'preparingSignIn');
+    if (answer) return displayText('activity', 'awaitingAnswer', [login]);
+    if (approval) return displayText('activity', 'awaitingApproval', [login]);
     return login;
   }
-  if (answer && approval) return '等待回答 · 等待审批';
-  if (answer) return '等待回答';
-  if (approval) return '等待审批';
-  return submitted ? '已提交，待确认' : undefined;
+  if (answer && approval) return displayText('activity', 'awaitingAnswerAndApproval');
+  if (answer) return displayText('activity', 'conversationTraceAwaitingAnswer');
+  if (approval) return displayText('activity', 'conversationTraceAwaitingApproval');
+  return submitted ? displayText('activity', 'submittedAwaitingConfirmation') : undefined;
 }
 
 export function latestRunningTraceTool(steps: readonly Message[]) {
@@ -165,6 +166,8 @@ export function ConversationTrace({
   renderTool: (message: Message, parentOpen: boolean, summaryTitle?: string) => ReactNode;
   renderReasoning?: (message: Message, open: boolean) => ReactNode;
 }) {
+  const uiText = useTranslation('activity');
+
   const first = steps[0];
   // Late reads can temporarily hide a step. Once this segment has a group
   // disclosure it owns that disclosure until the segment itself is retired.
@@ -229,7 +232,7 @@ export function ConversationTrace({
           className="conversation-trace-trigger"
           aria-controls={panelId}
           aria-expanded={open}
-          aria-description={showProgress ? '进行中' : undefined}
+          aria-description={showProgress ? uiText('inProgress') : undefined}
           onClick={() => onToggle(id, !open)}
         >
           {summary}
@@ -278,7 +281,7 @@ export function ConversationTrace({
                     )}
                   </TraceIcon>
                   <TraceTitle aria-live={grouped ? undefined : 'polite'}>
-                    {thinking ? '思考中' : '已思考'}
+                    {thinking ? uiText('thinking') : uiText('thought')}
                   </TraceTitle>
                   {canRead && (
                     <TraceIcon className="conversation-trace-chevron">

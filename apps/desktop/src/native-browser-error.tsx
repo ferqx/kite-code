@@ -1,14 +1,50 @@
 import { BrowserAnnotationIcon, Button } from '@kite-ai/ui/desktop';
+import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import type { NativeBrowserLoadFailure } from './native-browser-bridge';
 
 const advice: Record<NativeBrowserLoadFailure['kind'], readonly string[]> = {
-  dns: ['检查网址拼写是否正确', '检查网络连接和 DNS 配置'],
-  connection: ['检查网络连接', '检查代理、防火墙配置，或稍后再试'],
-  timeout: ['检查网络连接', '网站响应较慢，请稍后再试'],
-  offline: ['确认设备已连接到网络', '恢复连接后重新加载'],
-  certificate: ['检查设备的日期和时间', '联系网站管理员确认证书是否有效'],
-  secure_connection: ['检查代理或网络配置', '联系网站管理员确认 HTTPS 配置'],
-  other: ['检查网络连接', '检查代理、防火墙和 DNS 配置'],
+  get dns() {
+    return [
+      displayText('activity', 'checkTheUrlSpelling'),
+      displayText('activity', 'checkNetworkAndDnsSettings'),
+    ] as const;
+  },
+  get connection() {
+    return [
+      displayText('activity', 'checkNetworkConnection'),
+      displayText('activity', 'checkProxyAndFirewallOrTryLater'),
+    ] as const;
+  },
+  get timeout() {
+    return [
+      displayText('activity', 'checkNetworkConnection'),
+      displayText('activity', 'siteSlowToRespondTryLater'),
+    ] as const;
+  },
+  get offline() {
+    return [
+      displayText('activity', 'checkThatTheDeviceIsOnline'),
+      displayText('activity', 'reloadAfterReconnecting'),
+    ] as const;
+  },
+  get certificate() {
+    return [
+      displayText('activity', 'checkDeviceDateAndTime'),
+      displayText('activity', 'askSiteAdministratorToVerifyCertificate'),
+    ] as const;
+  },
+  get secure_connection() {
+    return [
+      displayText('activity', 'checkProxyOrNetworkSettings'),
+      displayText('activity', 'askSiteAdministratorToVerifyHttpsSettings'),
+    ] as const;
+  },
+  get other() {
+    return [
+      displayText('activity', 'checkNetworkConnection'),
+      displayText('activity', 'checkProxyFirewallAndDnsSettings'),
+    ] as const;
+  },
 };
 
 export function NativeBrowserError({
@@ -22,28 +58,30 @@ export function NativeBrowserError({
   canReload: boolean;
   onReload(): void;
 }) {
+  const uiText = useTranslation('activity');
+
   let target = url;
   try {
     target = new URL(url).host;
   } catch {}
   const kind = failure?.kind ?? 'other';
   return (
-    <section className="native-browser-error" role="alert" aria-label="网页加载失败">
+    <section className="native-browser-error" role="alert" aria-label={uiText('pageLoadFailed')}>
       <div className="native-browser-error-body">
         <span className="native-browser-error-icon" aria-hidden="true">
           <BrowserAnnotationIcon returnToPage />
         </span>
-        <h2>无法访问此站点</h2>
+        <h2>{uiText('cannotReachThisSite')}</h2>
         <p>
           {kind === 'certificate'
-            ? '无法验证此站点的安全证书：'
+            ? uiText('cannotVerifySiteCertificate')
             : kind === 'secure_connection'
-              ? '无法建立安全连接：'
-              : '无法加载 '}
+              ? uiText('cannotEstablishASecureConnection')
+              : uiText('cannotLoad')}
           <span className="native-browser-error-target">{target}</span>
         </p>
         <div className="native-browser-error-advice">
-          <p>尝试：</p>
+          <p>{uiText('try')}</p>
           <ul>
             {advice[kind].map((item) => (
               <li key={item}>{item}</li>
@@ -59,9 +97,9 @@ export function NativeBrowserError({
             onClick={onReload}
             disabled={!canReload}
           >
-            重新加载
+            {uiText('reload')}
           </Button>
-          {!canReload && <p>网页控制状态确认后可以重新加载。</p>}
+          {!canReload && <p>{uiText('reloadWhenPageControlIsConfirmed')}</p>}
         </div>
       </div>
     </section>

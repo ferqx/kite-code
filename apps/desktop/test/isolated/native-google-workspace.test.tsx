@@ -32,6 +32,7 @@ async function fixture(
   ) => Promise<void>,
 ) {
   const dom = new JSDOM('<!doctype html><main id="root"></main>', { pretendToBeVisual: true });
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   const restore = prepareDesktopDom(dom);
   const prior = new Map<string, PropertyDescriptor | undefined>();
   for (const [key, value] of Object.entries({
@@ -293,6 +294,21 @@ test('initial read failure only offers status recovery; successful read returns 
     async (host, render, button) => {
       await render();
       expect(host.querySelector('[role="alert"]')?.textContent).toContain('暂时无法读取');
+      const alert = host.querySelector('[role="alert"]')!;
+      for (const [locale, label] of [
+        ['en-US', 'Status unavailable. Retry.'],
+        ['zh-CN', '暂时无法读取'],
+      ] as const) {
+        await act(() => {
+          Object.defineProperty(window.navigator, 'language', {
+            configurable: true,
+            value: locale,
+          });
+          window.dispatchEvent(new window.Event('languagechange'));
+        });
+        expect(alert.textContent).toContain(label);
+        expect(reads).toBe(1);
+      }
       expect(button('连接 Google Drive')).toBeUndefined();
       await press(button('检查状态'));
       expect(button('检查状态')).toBeUndefined();

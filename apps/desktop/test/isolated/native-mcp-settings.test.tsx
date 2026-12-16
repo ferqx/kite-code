@@ -231,8 +231,8 @@ test('a failed configuration change reports once without inserting an error into
     await render({ bridge: controlled, onError });
     await act(async () => button(host, '添加自定义 MCP').click());
     await act(async () => {
-      type(panel, 'Name', 'Knowledge');
-      type(panel, 'URL or command', 'https://example.com/mcp');
+      type(panel, '名称', 'Knowledge');
+      type(panel, 'URL 或命令', 'https://example.com/mcp');
     });
     await act(async () => button(panel, '添加').click());
     expect(failure).toBeDefined();
@@ -241,7 +241,7 @@ test('a failed configuration change reports once without inserting an error into
     expect(button(panel, '添加').disabled).toBe(false);
     await render({ bridge: controlled, onError, submissions: [failure!] });
     expect(errors).toHaveLength(1);
-    expect(panel.querySelector<HTMLInputElement>('[aria-label="Name"]')?.value).toBe('Knowledge');
+    expect(panel.querySelector<HTMLInputElement>('[aria-label="名称"]')?.value).toBe('Knowledge');
   }));
 
 test('STDIO form submits ordered arguments, explicit environment names and a working directory', async () =>
@@ -249,7 +249,7 @@ test('STDIO form submits ordered arguments, explicit environment names and a wor
     await render();
     await act(async () => button(host, '添加自定义 MCP').click());
     await act(async () =>
-      button(panel, 'Transport').dispatchEvent(
+      button(panel, '类型').dispatchEvent(
         new panel.ownerDocument.defaultView!.KeyboardEvent('keydown', {
           key: 'ArrowDown',
           bubbles: true,
@@ -262,8 +262,8 @@ test('STDIO form submits ordered arguments, explicit environment names and a wor
         .click(),
     );
     await act(async () => {
-      type(panel, 'Name', 'server-memory');
-      type(panel, 'URL or command', 'npx');
+      type(panel, '名称', 'server-memory');
+      type(panel, 'URL 或命令', 'npx');
     });
     await act(async () => button(panel, '＋ 添加参数').click());
     await act(async () => type(panel, '参数 1', '-y'));
@@ -277,7 +277,7 @@ test('STDIO form submits ordered arguments, explicit environment names and a wor
     await act(async () => button(panel, '＋ 添加变量').click());
     await act(async () => {
       type(panel, '环境变量传递 1', 'SERVICE_TOKEN');
-      type(panel, 'Working directory', '~/code');
+      type(panel, '工作目录', '~/code');
     });
     await act(async () => button(panel, '添加').click());
     expect(calls.find((call) => call.method === 'settings.userMcp.submit')).toMatchObject({
@@ -301,9 +301,9 @@ test('HTTP form submits static headers and environment references without accept
     await render();
     await act(async () => button(host, '添加自定义 MCP').click());
     await act(async () => {
-      type(panel, 'Name', 'custom-http');
-      type(panel, 'URL or command', 'https://tools.example.test/mcp');
-      type(panel, 'Bearer token environment variable', 'MCP_BEARER_TOKEN');
+      type(panel, '名称', 'custom-http');
+      type(panel, 'URL 或命令', 'https://tools.example.test/mcp');
+      type(panel, 'Bearer 令牌环境变量', 'MCP_BEARER_TOKEN');
     });
     await act(async () => button(panel, '＋ 添加标头').click());
     await act(async () => {
@@ -569,7 +569,7 @@ test('connected services show tools directly and keep maintenance in the in-pane
     expect(panel.textContent).toContain('Search knowledge.');
     await openMore(panel);
     await act(async () => menuItem(panel, '删除 MCP').click());
-    await act(async () => button(panel, 'Confirm exact MCP operation').click());
+    await act(async () => button(panel, '确认当前 MCP 操作').click());
     expect(calls.filter((call) => call.method === 'settings.userMcp.submit')).toEqual([
       {
         method: 'settings.userMcp.submit',
@@ -607,7 +607,7 @@ test('authenticated services keep refresh, local logout and remote revocation di
     await act(async () => menuItem(panel, '退出登录').click());
     expect(panel.textContent).toContain('此设备保存的登录信息');
     expect(calls.some((call) => call.method === 'settings.userMcp.submit')).toBe(false);
-    await act(async () => button(panel, 'Confirm exact MCP operation').click());
+    await act(async () => button(panel, '确认当前 MCP 操作').click());
     expect(calls.filter((call) => call.method === 'settings.userMcp.submit')).toMatchObject([
       { operation: { kind: 'clear', serverId } },
     ]);
@@ -772,17 +772,17 @@ test('add reuses the right sidebar, validates fields and directly submits the ex
   fixture(async ({ host, panel, calls, render }) => {
     await render();
     await act(async () => button(host, '添加自定义 MCP').click());
-    expect(panel.ownerDocument.activeElement?.getAttribute('aria-label')).toBe('Name');
+    expect(panel.ownerDocument.activeElement?.getAttribute('aria-label')).toBe('名称');
     expect(panel.querySelector('select[aria-label="Scope"]')).toBeNull();
     await act(async () => button(panel, '添加').click());
     expect(panel.textContent).toContain('请填写名称');
-    await act(async () => type(panel, 'Name', 'new-server'));
-    await act(async () => type(panel, 'URL or command', 'https://example.com/mcp?token=private'));
+    await act(async () => type(panel, '名称', 'new-server'));
+    await act(async () => type(panel, 'URL 或命令', 'https://example.com/mcp?token=private'));
     await act(async () => button(panel, '添加').click());
     expect(panel.textContent).toContain('不含登录信息或查询参数');
     expect(calls.some((c) => c.method === 'settings.userMcp.submit')).toBe(false);
-    await act(async () => type(panel, 'URL or command', 'https://example.com/new'));
-    expect(panel.querySelector('[aria-label="URL or command"]')?.getAttribute('aria-invalid')).toBe(
+    await act(async () => type(panel, 'URL 或命令', 'https://example.com/new'));
+    expect(panel.querySelector('[aria-label="URL 或命令"]')?.getAttribute('aria-invalid')).toBe(
       'false',
     );
     expect(panel.textContent).not.toContain('不含登录信息或查询参数');
@@ -826,12 +826,12 @@ test('an accepted asynchronous add freezes its draft and closes only after the o
     } as unknown as NativeBridge;
     await render({ bridge: controlled });
     await act(async () => button(host, '添加自定义 MCP').click());
-    await act(async () => type(panel, 'Name', 'new-server'));
-    await act(async () => type(panel, 'URL or command', 'https://example.com/new'));
+    await act(async () => type(panel, '名称', 'new-server'));
+    await act(async () => type(panel, 'URL 或命令', 'https://example.com/new'));
     await act(async () => button(panel, '添加').click());
     expect(panel.textContent).not.toContain('正在处理');
     expect(panel.querySelector('[aria-label="MCP 操作结果"]')).toBeNull();
-    expect(panel.querySelector<HTMLInputElement>('input[aria-label="Name"]')?.disabled).toBe(true);
+    expect(panel.querySelector<HTMLInputElement>('input[aria-label="名称"]')?.disabled).toBe(true);
     expect(button(panel, '正在添加…').disabled).toBe(true);
     expect(button(panel, '取消添加')).not.toBeUndefined();
     await act(async () => Bun.sleep(800));
@@ -863,7 +863,7 @@ test('an accepted asynchronous deletion closes its service when its original com
     await act(async () => button(host, '管理 Knowledge').click());
     await openMore(panel);
     await act(async () => menuItem(panel, '删除 MCP').click());
-    await act(async () => button(panel, 'Confirm exact MCP operation').click());
+    await act(async () => button(panel, '确认当前 MCP 操作').click());
     expect(panel.querySelector('aside')).not.toBeNull();
     await act(async () => Bun.sleep(800));
     expect(panel.textContent).toBe('');
@@ -889,7 +889,7 @@ test('a delayed deletion result cannot close a different service opened while it
     await act(async () => button(host, '管理 Knowledge').click());
     await openMore(panel);
     await act(async () => menuItem(panel, '删除 MCP').click());
-    await act(async () => button(panel, 'Confirm exact MCP operation').click());
+    await act(async () => button(panel, '确认当前 MCP 操作').click());
     await act(async () => button(host, '管理 Second').click());
     await act(async () =>
       late.resolve({ ...original, phase: 'completed', operation: { kind: 'remove', serverId } }),
@@ -901,9 +901,9 @@ test('rerendering after Session changes keeps the global list, open editor and r
   fixture(async ({ host, panel, calls, render }) => {
     await render();
     await act(async () => button(host, '添加自定义 MCP').click());
-    await act(async () => type(panel, 'Name', 'preserved'));
+    await act(async () => type(panel, '名称', 'preserved'));
     await render();
-    expect(panel.querySelector<HTMLInputElement>('input[aria-label="Name"]')?.value).toBe(
+    expect(panel.querySelector<HTMLInputElement>('input[aria-label="名称"]')?.value).toBe(
       'preserved',
     );
     expect(calls.map((c) => c.method)).toEqual(['settings.userMcp.read']);
@@ -1202,15 +1202,15 @@ test('MCP Add publishes a stable dirty guard and delegates only explicit dismiss
     await act(async () => origin.click());
     const guard = editorControl.current!;
     expect(guard.hasUnsavedChanges?.()).toBe(false);
-    await act(async () => type(panel, 'Name', 'working draft'));
+    await act(async () => type(panel, '名称', 'working draft'));
     expect(editorControl.current).toBe(guard);
     expect(guard.hasUnsavedChanges?.()).toBe(true);
     await act(async () => button(panel, '取消').click());
     expect(requested).toEqual([true]);
-    expect(panel.querySelector<HTMLInputElement>('[aria-label="Name"]')?.value).toBe(
+    expect(panel.querySelector<HTMLInputElement>('[aria-label="名称"]')?.value).toBe(
       'working draft',
     );
-    await act(async () => type(panel, 'Name', ''));
+    await act(async () => type(panel, '名称', ''));
     expect(guard.hasUnsavedChanges?.()).toBe(false);
     await act(async () => guard.close());
     expect(editorControl.current).toBeNull();

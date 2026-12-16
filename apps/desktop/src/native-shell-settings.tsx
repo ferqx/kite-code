@@ -1,4 +1,5 @@
 import { Button as DesktopButton, useErrorFeedback } from '@kite-ai/ui/desktop';
+import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type {
   NativeSettingsRequestPort,
@@ -21,6 +22,10 @@ export function NativeShellSettings({
   generation: number;
   storeId?: string;
 }) {
+  const settingsCopy = useTranslation('settings');
+
+  const copy = useTranslation('common');
+
   const id = useId();
   const observation = useRef<AbortController | null>(null);
   const saving = useRef(false);
@@ -61,7 +66,7 @@ export function NativeShellSettings({
       .catch(() => {
         if (current.signal.aborted) return;
         setNeedsRead(true);
-        reportError?.('暂时无法读取集成终端设置，请重新读取。');
+        reportError?.(displayText('settings', 'cannotLoadTerminalSettingsReload'));
       });
   }, [read, reportError, storeId]);
 
@@ -81,7 +86,11 @@ export function NativeShellSettings({
         value === 'powershell' && facts.powerShellVersion
           ? `PowerShell ${facts.powerShellVersion}`
           : names[value];
-      return { value, label: disabled ? `${name}（不可用）` : name, disabled };
+      return {
+        value,
+        label: disabled ? settingsCopy('shellSettings0Unavailable', { 0: String(name) }) : name,
+        disabled,
+      };
     });
   async function save(preference: string) {
     const choice = options?.find((option) => option.value === preference && !option.disabled);
@@ -107,7 +116,9 @@ export function NativeShellSettings({
       setFacts(value);
       if (value?.preference !== choice.value) {
         setNeedsRead(!value);
-        reportError?.(value ? '未确认这次选择，请重试。' : '无法确认保存结果，请重新读取。');
+        reportError?.(
+          value ? settingsCopy('selectionUnconfirmedRetry') : settingsCopy('saveUnconfirmedReload'),
+        );
       }
     } finally {
       saving.current = false;
@@ -119,25 +130,25 @@ export function NativeShellSettings({
     <div className="settings-row" aria-busy={pending || (!facts && !needsRead) || undefined}>
       <span>
         <label htmlFor={id}>
-          <strong>集成终端 Shell</strong>
+          <strong>{copy('shell')}</strong>
         </label>
         <small id={`${id}-hint`}>
-          更改类型后仅对新会话生效。PowerShell 使用本机最高可用版本。
-          {selectedUnavailable && ' 所选 Shell 当前不可用，请选择其他环境。'}
+          {copy('shellHint')}
+          {selectedUnavailable && settingsCopy('selectedShellUnavailableChooseAnother')}
         </small>
       </span>
       {!facts && needsRead ? (
         <DesktopButton type="button" variant="outline" onClick={refresh}>
-          重新读取
+          {copy('reload')}
         </DesktopButton>
       ) : (
         <NativeSettingsSelect
           id={id}
-          aria-label="集成终端 Shell"
+          aria-label={copy('shell')}
           aria-describedby={`${id}-hint`}
           disabled={!facts}
           value={facts?.preference ?? 'loading'}
-          options={options ?? [{ value: 'loading', label: '正在读取…' }]}
+          options={options ?? [{ value: 'loading', label: copy('loading') }]}
           onValueChange={(value) => void save(value)}
         />
       )}

@@ -15,6 +15,7 @@ import {
   Spinner,
   useDockSectionMotion,
 } from '@kite-ai/ui/desktop';
+import { currentLanguage, displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
 import {
   type ComponentProps,
@@ -61,9 +62,15 @@ export const worktreeReadErrors: Record<
   Exclude<NativeWorkspaceChangeRoot['state'], 'ready'>,
   string
 > = {
-  missing: '工作树目录不存在',
-  changed: '工作树目录或 Git 登记已更换',
-  unavailable: '暂时无法读取工作树',
+  get missing() {
+    return displayText('activity', 'worktreeFolderMissing');
+  },
+  get changed() {
+    return displayText('activity', 'worktreeFolderOrGitRegistrationReplaced');
+  },
+  get unavailable() {
+    return displayText('activity', 'worktreeUnreadable');
+  },
 };
 export function nativeWorktreeChangeError(root: NativeWorkspaceChangeRoot | undefined) {
   return root && root.state !== 'ready' ? worktreeReadErrors[root.state] : undefined;
@@ -87,18 +94,28 @@ function cachedWorkspaceTree(entries: readonly NativeWorkspaceChange[]) {
 export function workspaceReadError(cause: unknown, fallback: string): string {
   const code = (cause as { code?: string })?.code ?? (cause as Error)?.message;
   const known: Record<string, string> = {
-    workspace_changes_filters_unsupported:
-      '仓库配置了 Git 内容过滤器（例如 LFS），为避免执行外部程序，此处不读取。请使用本地 Git 工具查看。',
-    workspace_changes_attributes_unsupported:
-      '仓库或全局属性设置暂不支持安全预览，请使用本地 Git 工具查看。',
-    workspace_changes_split_index_unsupported:
-      '此仓库使用分离索引，暂不支持预览。请使用本地 Git 工具查看。',
-    workspace_changes_index_too_large: 'Git 索引超过读取上限，未加载。请使用本地 Git 工具查看。',
-    workspace_changes_protected_root: '仓库范围包含受保护目录，无法安全读取整个仓库。',
-    workspace_changes_excludes_unsupported:
-      'Git 忽略文件过大或无法安全读取，请使用本地 Git 工具查看。',
-    workspace_changes_config_unsupported:
-      '当前 Git 配置暂不支持安全预览，请使用本地 Git 工具查看。',
+    workspace_changes_filters_unsupported: displayText('activity', 'gitFiltersSuchAsLfsMayRun'),
+    workspace_changes_attributes_unsupported: displayText(
+      'activity',
+      'repositoryOrGlobalAttributesPreventSafePreview',
+    ),
+    workspace_changes_split_index_unsupported: displayText(
+      'activity',
+      'splitIndexUnsupportedUseLocalGit',
+    ),
+    workspace_changes_index_too_large: displayText('activity', 'gitIndexTooLargeToLoadUse'),
+    workspace_changes_protected_root: displayText(
+      'activity',
+      'protectedFoldersPreventSafeRepositoryWideReading',
+    ),
+    workspace_changes_excludes_unsupported: displayText(
+      'activity',
+      'gitIgnoreFileTooLargeOrUnsafe',
+    ),
+    workspace_changes_config_unsupported: displayText(
+      'activity',
+      'gitSettingsPreventSafePreviewUseLocal',
+    ),
   };
   if (code?.startsWith('workspace_changes_related_')) {
     const state = code.slice('workspace_changes_related_'.length);
@@ -137,6 +154,8 @@ function WorkspaceChangeDetail({
   listFailed: boolean;
   onClose: () => void;
 }) {
+  const uiText = useTranslation('activity');
+
   const [body, setBody] = useState<NativeWorkspaceChangeDetail | undefined>(() => {
     const known = detailCache?.current;
     return known?.body.changeId === entry.changeId && known.observationId === observationId
@@ -193,7 +212,9 @@ function WorkspaceChangeDetail({
       })
       .catch((cause) => {
         if (active)
-          setError(workspaceReadError(cause, '无法读取当前差异，请重新打开「变更」重试。'));
+          setError(
+            workspaceReadError(cause, displayText('activity', 'couldNotReadDiffReopenChangesTo')),
+          );
       });
     return () => {
       active = false;
@@ -214,7 +235,7 @@ function WorkspaceChangeDetail({
     listFailed,
   ]);
   const separator = entry.path.lastIndexOf('/');
-  const pathHint = entry.oldPath ? `${entry.path}\n原路径 ${entry.oldPath}` : entry.path;
+  const pathHint = entry.oldPath ? uiText('originalPath', [entry.path, entry.oldPath]) : entry.path;
   const header = {
     title: (
       <div className="workspace-change-file-heading" title={pathHint}>
@@ -227,8 +248,8 @@ function WorkspaceChangeDetail({
         variant="ghost"
         size="icon-xs"
         className="workspace-change-clear"
-        aria-label="关闭当前文件差异"
-        title="关闭当前文件差异"
+        aria-label={uiText('closeCurrentDiff')}
+        title={uiText('closeCurrentDiff')}
         onClick={onClose}
       >
         <svg
@@ -251,7 +272,7 @@ function WorkspaceChangeDetail({
     </div>
   );
   if (!body) {
-    const unavailable = listFailed ? '无法读取当前差异，请重新打开「变更」重试。' : error;
+    const unavailable = listFailed ? uiText('couldNotReadDiffReopenChangesTo') : error;
     return (
       <>
         {standaloneHeader}
@@ -263,7 +284,7 @@ function WorkspaceChangeDetail({
           <div
             className="workspace-change-empty"
             role="status"
-            aria-label="正在读取当前差异"
+            aria-label={uiText('loadingCurrentDiff')}
             aria-busy="true"
           >
             <Spinner aria-hidden="true" size={16} />
@@ -273,17 +294,17 @@ function WorkspaceChangeDetail({
     );
   }
   const reasons = {
-    binary: '二进制文件不显示文本差异。',
-    too_large: '文件过大，未加载完整差异。请在本地 Git 工具中查看。',
-    unsupported: '此文件类型或仓库状态不支持文本预览。',
-    unavailable: '差异目前不可读，请重新打开「变更」重试。',
+    binary: uiText('noTextDiffForBinaryFiles'),
+    too_large: uiText('fileTooLargeForFullDiffUse'),
+    unsupported: uiText('textPreviewUnavailableForThisFileType'),
+    unavailable: uiText('diffUnavailableReopenChanges'),
   };
   return (
     <>
       {!body.text && standaloneHeader}
       {error && (
         <p className="workspace-change-notice" role="alert">
-          {error} 当前显示上次读取的内容。
+          {error} {uiText('showingPreviousContent')}
         </p>
       )}
       <div className="workspace-change-live-body">
@@ -294,7 +315,7 @@ function WorkspaceChangeDetail({
         )}
         {body.truncated && (
           <p className="workspace-change-notice" role="status">
-            差异预览已截断，未显示全部改动。
+            {uiText('truncatedPreviewSomeChangesHidden')}
           </p>
         )}
         {body.text ? (
@@ -306,9 +327,9 @@ function WorkspaceChangeDetail({
             header={header}
             sides={
               comparison?.kind === 'branch'
-                ? { before: '共同基点', after: '当前工作区' }
+                ? { before: uiText('mergeBase'), after: uiText('currentWorkspace') }
                 : comparison?.kind === 'commit'
-                  ? { before: '提交前', after: '所选提交' }
+                  ? { before: uiText('beforeCommit'), after: uiText('selectedCommit') }
                   : undefined
             }
             message={{
@@ -322,7 +343,7 @@ function WorkspaceChangeDetail({
         ) : (
           !body.reason && (
             <p className="workspace-change-notice">
-              当前文件内容与 HEAD 相同；暂存区仍可能有独立改动。
+              {uiText('currentFileMatchesHeadStagedChangesMay')}
             </p>
           )
         )}
@@ -358,7 +379,7 @@ export function WorkspaceChangeStatusBadge({ entry }: { entry: NativeWorkspaceCh
 }
 
 function lineCountDescription({ added, removed }: NativeWorkspaceLineCounts) {
-  return `新增 ${added} 行，删除 ${removed} 行`;
+  return displayText('activity', 'linesAddedRemoved', [added, removed]);
 }
 
 function WorkspaceLineCounts({ counts }: { counts: NativeWorkspaceLineCounts }) {
@@ -417,6 +438,8 @@ function WorkspaceChangeFileTree({
   presentation?: WorkspaceChangePresentation;
   sharedPaths?: ReadonlySet<string>;
 }) {
+  const uiText = useTranslation('activity');
+
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(
     () => presentation?.collapsed ?? new Set(),
   );
@@ -605,14 +628,19 @@ function WorkspaceChangeFileTree({
           aria-selected={selectedPath === entry.path}
           aria-label={`${node.title}，${workspaceChangeStatus(entry)}`}
           aria-description={
-            [shared && '两边均有修改', entry.lineCounts && lineCountDescription(entry.lineCounts)]
+            [
+              shared && uiText('modifiedOnBothSides'),
+              entry.lineCounts && lineCountDescription(entry.lineCounts),
+            ]
               .filter(Boolean)
               .join('，') || undefined
           }
           onClick={() => onSelectPath(entry.path)}
         >
           <span className="workspace-change-tree-meta">
-            {shared && <span className="workspace-change-shared">两边均有修改</span>}
+            {shared && (
+              <span className="workspace-change-shared">{uiText('modifiedOnBothSides')}</span>
+            )}
             {entry.lineCounts && <WorkspaceLineCounts counts={entry.lineCounts} />}
             <WorkspaceChangeStatusBadge entry={entry} />
           </span>
@@ -625,7 +653,7 @@ function WorkspaceChangeFileTree({
     <>
       <FileTree
         className="workspace-change-tree scroll-fade-y"
-        aria-label="变更文件"
+        aria-label={uiText('changedFiles')}
         data-virtual={virtual || undefined}
         ref={treeRef}
         onScroll={(event) => {
@@ -647,7 +675,7 @@ function WorkspaceChangeFileTree({
       </FileTree>
       {tree.simplified && (
         <p className="workspace-change-tree-notice" role="status">
-          部分目录已简化为相对路径，所有已加载文件仍可筛选和查看。
+          {uiText('someDirectoriesShowRelativePathsAllLoaded')}
         </p>
       )}
     </>
@@ -683,6 +711,8 @@ export function WorkspaceChangeBrowser({
   detailCache?: WorkspaceDetailCache;
   sharedPaths?: ReadonlySet<string>;
 }) {
+  const uiText = useTranslation('activity');
+
   const [filesOpen, setFilesOpen] = useState(true);
   const [historyOpen, setHistoryOpen] = useState(true);
   const [stacked, setStacked] = useState(false);
@@ -745,7 +775,7 @@ export function WorkspaceChangeBrowser({
         }}
       >
         <ResizablePanel id={diffPaneId} minSize={stacked ? 160 : 240}>
-          <section className="workspace-change-editor" aria-label="选中文件差异">
+          <section className="workspace-change-editor" aria-label={uiText('selectedFileDiff')}>
             {selected ? (
               <div className="workspace-change-preview">
                 <WorkspaceChangeDetail
@@ -766,7 +796,11 @@ export function WorkspaceChangeBrowser({
                 />
               </div>
             ) : waitingForComparison ? (
-              <div className="workspace-change-empty" role="status" aria-label="正在读取比较结果">
+              <div
+                className="workspace-change-empty"
+                role="status"
+                aria-label={uiText('loadingComparison')}
+              >
                 <Spinner aria-hidden="true" size={16} />
               </div>
             ) : (
@@ -774,12 +808,12 @@ export function WorkspaceChangeBrowser({
                 {!listFailed && (
                   <p>
                     {entries.length
-                      ? '选择文件查看差异'
+                      ? uiText('selectAFileToViewChanges')
                       : truncated
-                        ? '未取得可展示文件，请在本地 Git 工具中查看。'
+                        ? uiText('noDisplayableFilesUseLocalGit')
                         : !page.review || page.review.comparison.kind === 'worktree'
-                          ? '本次读取未发现已暂存、未暂存或未跟踪文件。'
-                          : '当前比较范围没有文件变更。'}
+                          ? uiText('noStagedUnstagedOrUntrackedFilesFound')
+                          : uiText('noChangesInThisRange')}
                   </p>
                 )}
               </div>
@@ -787,7 +821,11 @@ export function WorkspaceChangeBrowser({
           </section>
         </ResizablePanel>
         <ResizableHandle
-          aria-label={stacked ? '调整差异区和导航区的高度' : '调整差异区和导航区的宽度'}
+          aria-label={
+            stacked
+              ? uiText('resizeDiffAndNavigationHeight')
+              : uiText('resizeDiffAndNavigationWidth')
+          }
           disabled={compactNavigation || navigationAnimating}
           disableDoubleClick
         />
@@ -797,7 +835,7 @@ export function WorkspaceChangeBrowser({
           minSize={stacked ? 190 : 208}
           data-navigation-collapsed={compactNavigation ? (history ? 'both' : 'files') : undefined}
         >
-          <aside className="workspace-change-navigation" aria-label="变更导航">
+          <aside className="workspace-change-navigation" aria-label={uiText('changeNavigation')}>
             <ResizablePanelGroup orientation="vertical">
               <ResizablePanel
                 defaultSize={history ? '60%' : '100%'}
@@ -806,13 +844,13 @@ export function WorkspaceChangeBrowser({
               >
                 <WorkspaceNavigationSection
                   className="workspace-change-files"
-                  title="变更文件"
-                  label="变更文件导航"
+                  title={uiText('changedFiles')}
+                  label={uiText('changedFilesNavigation')}
                   count={
                     totalCount !== undefined &&
                     !waitingForComparison &&
                     !(listFailed && !entries.length)
-                      ? `${totalCount} 个文件`
+                      ? uiText('workspaceChangePanelsFiles', [totalCount])
                       : undefined
                   }
                   open={filesOpen}
@@ -827,7 +865,7 @@ export function WorkspaceChangeBrowser({
                   />
                   {truncated && (
                     <p className="workspace-change-tree-notice" role="status">
-                      仓库变更列表已截断；请在本地 Git 工具中查看全部文件。
+                      {uiText('listTruncatedUseLocalGitForAll')}
                     </p>
                   )}
                 </WorkspaceNavigationSection>
@@ -835,7 +873,7 @@ export function WorkspaceChangeBrowser({
               {history && (
                 <>
                   <ResizableHandle
-                    aria-label="调整文件列表和提交历史的高度"
+                    aria-label={uiText('resizeFileListAndHistoryHeight')}
                     disabled={!filesOpen || !historyOpen || navigationAnimating}
                     disableDoubleClick
                   />
@@ -865,7 +903,8 @@ export function WorkspaceChangeBrowser({
   );
 }
 
-const shortCommitDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+const shortCommitDate = () =>
+  new Intl.DateTimeFormat(currentLanguage(), { month: 'short', day: 'numeric' });
 
 function WorkspaceCommitHistory({
   review,
@@ -884,6 +923,8 @@ function WorkspaceCommitHistory({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const uiText = useTranslation('activity');
+
   const scroll = useRef<HTMLElement>(null);
   const tail = useRef<HTMLDivElement>(null);
   const requested = useRef<number | undefined>(undefined);
@@ -945,7 +986,7 @@ function WorkspaceCommitHistory({
   return (
     <WorkspaceNavigationSection
       className="workspace-change-history"
-      title="提交历史"
+      title={uiText('commitHistory')}
       count={`${review.commits.length}${review.historyHasMore || review.historyTruncated ? '+' : ''}`}
       open={open}
       onOpenChange={onOpenChange}
@@ -962,10 +1003,14 @@ function WorkspaceCommitHistory({
             requested.current = undefined;
           loadNearEnd();
         }}
-        aria-label="滚动提交历史"
+        aria-label={uiText('scrollCommitHistory')}
         aria-busy={(pending && requested.current === review.commits.length) || undefined}
       >
-        {!review.commits.length && <p className="workspace-change-no-match">当前分支没有提交。</p>}
+        {!review.commits.length && (
+          <p className="workspace-change-no-match">
+            {uiText('workspaceChangePanelsNoCommitsOnThisBranch')}
+          </p>
+        )}
         <ul style={virtual ? { height: list.getTotalSize(), position: 'relative' } : undefined}>
           {rows.map(({ index, start }) => {
             const { id, subject, author, timestamp } = review.commits[index]!;
@@ -990,18 +1035,20 @@ function WorkspaceCommitHistory({
                   type="button"
                   className="workspace-change-commit"
                   aria-pressed={comparison.kind === 'commit' && comparison.id === id}
-                  aria-label={`${subject || '无提交说明'}，提交 ${shortId}`}
+                  aria-label={uiText('commit', [subject || uiText('noCommitMessage'), shortId])}
                   title={`${subject}\n${id}`}
                   onFocus={() => setFocused(index)}
                   onBlur={() => setFocused(undefined)}
                   onClick={() => choose({ kind: 'commit', id })}
                 >
-                  <span className="workspace-change-commit-subject">{subject || '无提交说明'}</span>
+                  <span className="workspace-change-commit-subject">
+                    {subject || uiText('noCommitMessage')}
+                  </span>
                   <span className="workspace-change-commit-meta">
                     <code>{shortId}</code>
                     <span>{author}</span>
                     <time dateTime={new Date(timestamp).toISOString()}>
-                      {shortCommitDate.format(timestamp)}
+                      {shortCommitDate().format(timestamp)}
                     </time>
                   </span>
                 </NativeButton>
@@ -1011,7 +1058,7 @@ function WorkspaceCommitHistory({
         </ul>
         {review.historyHasMore && <div ref={tail} aria-hidden="true" />}
         {review.historyTruncated && (
-          <p className="workspace-change-tree-notice">提交历史已达到读取上限。</p>
+          <p className="workspace-change-tree-notice">{uiText('historyLimitReached')}</p>
         )}
       </section>
     </WorkspaceNavigationSection>

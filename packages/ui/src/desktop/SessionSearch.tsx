@@ -10,6 +10,7 @@ import {
   DialogTitle,
 } from './components/ui/dialog';
 import { Input } from './components/ui/input';
+import { currentLanguage, displayText, useTranslation } from './i18n';
 import { sessionStatusLabel } from './status';
 import type { SessionSummary, WorkspaceSummary } from './types';
 import { Button } from './ui';
@@ -97,10 +98,11 @@ export function searchSessions(
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
-const activityDateFormat = new Intl.DateTimeFormat('zh-CN', {
-  dateStyle: 'long',
-  timeStyle: 'short',
-});
+const activityDateFormat = () =>
+  new Intl.DateTimeFormat(currentLanguage(), {
+    dateStyle: 'long',
+    timeStyle: 'short',
+  });
 
 export function sessionSearchActivityTime(updatedAtMs: number | undefined, now: number) {
   if (updatedAtMs === undefined || !Number.isSafeInteger(updatedAtMs) || !Number.isFinite(now))
@@ -108,23 +110,23 @@ export function sessionSearchActivityTime(updatedAtMs: number | undefined, now: 
   const date = new Date(updatedAtMs);
   if (!Number.isFinite(date.getTime())) return undefined;
   const elapsed = now - updatedAtMs;
-  const monthDay = `${date.getMonth() + 1}月${date.getDate()}日`;
+  const monthDay = displayText('activity', 'monthDay', [date.getMonth() + 1, date.getDate()]);
   const label =
     elapsed < MINUTE_MS
-      ? '刚刚'
+      ? displayText('activity', 'justNow')
       : elapsed < HOUR_MS
-        ? `${Math.floor(elapsed / MINUTE_MS)} 分钟前`
+        ? displayText('activity', 'minAgo', [Math.floor(elapsed / MINUTE_MS)])
         : elapsed < DAY_MS
-          ? `${Math.floor(elapsed / HOUR_MS)} 小时前`
+          ? displayText('activity', 'hrAgo', [Math.floor(elapsed / HOUR_MS)])
           : elapsed < 7 * DAY_MS
-            ? `${Math.floor(elapsed / DAY_MS)} 天前`
+            ? displayText('activity', 'daysAgo', [Math.floor(elapsed / DAY_MS)])
             : date.getFullYear() === new Date(now).getFullYear()
               ? monthDay
-              : `${date.getFullYear()}年${monthDay}`;
+              : displayText('activity', 'yearMonthDay', [date.getFullYear(), monthDay]);
   return {
     label,
     dateTime: date.toISOString(),
-    title: activityDateFormat.format(date),
+    title: activityDateFormat().format(date),
   };
 }
 
@@ -186,6 +188,8 @@ export function SessionSearchPalette({
   pending?: boolean;
   onMore?(): void;
 }) {
+  const uiText = useTranslation('activity');
+
   const [activeKey, setActiveKey] = useState<string>();
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -255,17 +259,17 @@ export function SessionSearchPalette({
             if (isComposing(event)) event.preventDefault();
           }}
         >
-          <DialogTitle className="sr-only">会话搜索</DialogTitle>
+          <DialogTitle className="sr-only">{uiText('searchChats')}</DialogTitle>
           <DialogDescription className="sr-only">
-            按会话标题或项目名称搜索。使用方向键选择，Enter 打开，Esc 关闭。
+            {uiText('searchByChatTitleOrProjectUse')}
           </DialogDescription>
           <div className="session-search-input">
             <HugeiconsIcon icon={Search01Icon} aria-hidden="true" />
             <Input
               ref={input}
               value={query}
-              placeholder="搜索会话或项目"
-              aria-label="搜索会话或项目"
+              placeholder={uiText('searchChatsOrProjects')}
+              aria-label={uiText('searchChatsOrProjects')}
               role="combobox"
               aria-autocomplete="list"
               aria-expanded="true"
@@ -317,8 +321,8 @@ export function SessionSearchPalette({
               variant="ghost"
               size="icon-sm"
               onClick={dismiss}
-              aria-label="关闭会话搜索"
-              title="关闭会话搜索（Esc）"
+              aria-label={uiText('closeChatSearch')}
+              title={uiText('closeChatSearchEsc')}
             >
               <HugeiconsIcon icon={Cancel01Icon} aria-hidden="true" />
             </Button>
@@ -326,10 +330,10 @@ export function SessionSearchPalette({
           {(!complete || results.length === 0) && (
             <p className="session-search-feedback" role="status">
               {!complete
-                ? '会话目录暂不可用，恢复后会自动更新。'
+                ? uiText('directoryUnavailableUpdatesResumeOnRecovery')
                 : resultsQuery.trim()
-                  ? '未找到匹配的会话'
-                  : '最近 7 天暂无会话'}
+                  ? uiText('noMatchingChats')
+                  : uiText('noChatsInTheLast7Days')}
             </p>
           )}
           <div
@@ -342,7 +346,7 @@ export function SessionSearchPalette({
               if (!pending && scrollHeight - scrollTop - clientHeight <= 64) onMore?.();
             }}
           >
-            <div id={listId} role="listbox" aria-label="会话搜索结果">
+            <div id={listId} role="listbox" aria-label={uiText('chatSearchResults')}>
               {results.map((row, index) => {
                 const time = sessionSearchActivityTime(row.updatedAtMs, now);
                 return (
@@ -370,7 +374,7 @@ export function SessionSearchPalette({
                       <small>
                         {row.workspaceLabel}
                         {row.session.pendingInteractions
-                          ? ' · 待用户输入'
+                          ? uiText('waitingForInput')
                           : sessionStatusLabel(row.session.status)
                             ? ` · ${sessionStatusLabel(row.session.status)}`
                             : ''}

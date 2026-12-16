@@ -2,6 +2,7 @@ import { ArrowLeft01Icon, ArrowRight01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { AttachmentGroup } from './components/ui/attachment';
+import { useTranslation } from './i18n';
 import { cn } from './lib/utils';
 import { Button } from './ui';
 
@@ -15,6 +16,8 @@ export function MessageAttachments({
   children: ReactNode;
   className?: string;
 }) {
+  const uiText = useTranslation('activity');
+
   const list = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState({ overflow: false, start: true, end: true });
   useLayoutEffect(() => {
@@ -59,14 +62,16 @@ export function MessageAttachments({
   }
   if (!count) return null;
   return (
-    <section className="message-attachments" aria-label="消息附件">
+    <section className="message-attachments" aria-label={uiText('messageAttachments')}>
       {position.overflow && (
         <div className="message-attachments-navigation">
-          <span>{count} 个附件</span>
+          <span>
+            {count} {uiText('attachments')}
+          </span>
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label="向左查看附件"
+            aria-label={uiText('scrollAttachmentsLeft')}
             disabled={position.start}
             onClick={() => scroll(-1)}
           >
@@ -75,7 +80,7 @@ export function MessageAttachments({
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label="向右查看附件"
+            aria-label={uiText('scrollAttachmentsRight')}
             disabled={position.end}
             onClick={() => scroll(1)}
           >

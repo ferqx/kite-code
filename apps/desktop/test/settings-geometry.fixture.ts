@@ -200,7 +200,7 @@ export async function verifySettingsGeometry(browser: Browser, url: string, arti
           mcpWidth > 0 && mcpWidth < width && !(await page.getByRole('dialog').count()),
           'MCP uses the page',
         );
-        const mcpName = page.getByRole('textbox', { name: 'Name', exact: true });
+        const mcpName = page.getByRole('textbox', { name: '名称', exact: true });
         await mcpName.fill('保留MCP草稿');
         const mcpNode = await mcpName.elementHandle();
         await mcpName.press('Tab');
@@ -500,29 +500,27 @@ export async function verifyMcpSettingsProduct(browser: Browser, url: string, ar
         if (width === 1280) {
           await page.getByRole('link', { name: '返回 MCP', exact: true }).click();
           await openPluginMcpAdd(page);
-          await panel.getByRole('textbox', { name: 'Name', exact: true }).fill('fixture-server');
+          await panel.getByRole('textbox', { name: '名称', exact: true }).fill('fixture-server');
           await panel
-            .getByRole('textbox', { name: 'URL or command', exact: true })
+            .getByRole('textbox', { name: 'URL 或命令', exact: true })
             .fill('https://tools.example.com/mcp');
           await panel.getByRole('button', { name: '添加', exact: true }).click();
           await panel.getByRole('button', { name: '取消添加', exact: true }).waitFor();
           assert.equal(await panel.locator('[aria-label="MCP 操作结果"]').count(), 0);
           assert.equal(
-            await panel.getByRole('textbox', { name: 'Name', exact: true }).isEnabled(),
+            await panel.getByRole('textbox', { name: '名称', exact: true }).isEnabled(),
             false,
           );
           await page.getByRole('button', { name: '管理 fixture-server', exact: true }).waitFor();
           assert.equal(
-            await panel.getByRole('textbox', { name: 'Name', exact: true }).count(),
+            await panel.getByRole('textbox', { name: '名称', exact: true }).count(),
             0,
             'completed add closes its form',
           );
           await page.getByRole('button', { name: '管理 fixture-server', exact: true }).click();
           await panel.getByRole('button', { name: '更多操作', exact: true }).click();
           await panel.getByRole('menuitem', { name: '删除 MCP', exact: true }).click();
-          await panel
-            .getByRole('button', { name: 'Confirm exact MCP operation', exact: true })
-            .click();
+          await panel.getByRole('button', { name: '确认当前 MCP 操作', exact: true }).click();
           assert.equal(
             await panel
               .getByRole('switch', { name: '启用 fixture-server', exact: true })
@@ -692,10 +690,10 @@ export async function verifyMcpCustomForms(browser: Browser, url: string, artifa
         await page.getByRole('button', { name: '插件', exact: true }).click();
         await openPluginMcpAdd(page);
         const panel = page.locator('.plugin-page-editor');
-        await panel.getByRole('combobox', { name: 'Transport', exact: true }).click();
+        await panel.getByRole('combobox', { name: '类型', exact: true }).click();
         await page.getByRole('option', { name: 'STDIO 本地命令', exact: true }).click();
-        await panel.getByLabel('Name', { exact: true }).fill('server-memory');
-        await panel.getByLabel('URL or command', { exact: true }).fill('npx');
+        await panel.getByLabel('名称', { exact: true }).fill('server-memory');
+        await panel.getByLabel('URL 或命令', { exact: true }).fill('npx');
         for (const [index, value] of [
           '-y',
           'obsolete',
@@ -714,8 +712,8 @@ export async function verifyMcpCustomForms(browser: Browser, url: string, artifa
         await panel.getByLabel('环境变量值 1', { exact: true }).fill('C:\\Data\\memory.jsonl');
         await panel.getByRole('button', { name: '＋ 添加变量', exact: true }).click();
         await panel.getByLabel('环境变量传递 1', { exact: true }).fill('SERVICE_TOKEN');
-        await panel.getByLabel('Working directory', { exact: true }).fill('~/code');
-        await panel.getByLabel('Working directory', { exact: true }).blur();
+        await panel.getByLabel('工作目录', { exact: true }).fill('~/code');
+        await panel.getByLabel('工作目录', { exact: true }).blur();
         const controls = await panel.locator('input:not([type="hidden"])').evaluateAll((nodes) =>
           nodes.map((node) => {
             const style = getComputedStyle(node);
@@ -735,33 +733,31 @@ export async function verifyMcpCustomForms(browser: Browser, url: string, artifa
           controls.every((control) => JSON.stringify(control) === JSON.stringify(controls[0])),
           `repeated inputs share the common control appearance: ${JSON.stringify(controls)}`,
         );
-        await panel.getByLabel('Name', { exact: true }).scrollIntoViewIfNeeded();
+        await panel.getByLabel('名称', { exact: true }).scrollIntoViewIfNeeded();
         await page.screenshot({
           path: path.join(artifact, `mcp-custom-stdio-${theme}-${width}.png`),
         });
-        await panel.getByRole('combobox', { name: 'Transport', exact: true }).click();
+        await panel.getByRole('combobox', { name: '类型', exact: true }).click();
         await page.getByRole('option', { name: '流式 HTTP', exact: true }).click();
-        assert.equal(await panel.getByLabel('URL or command', { exact: true }).inputValue(), '');
+        assert.equal(await panel.getByLabel('URL 或命令', { exact: true }).inputValue(), '');
         await panel
-          .getByLabel('URL or command', { exact: true })
+          .getByLabel('URL 或命令', { exact: true })
           .fill('https://tools.example.test/mcp');
-        await panel
-          .getByLabel('Bearer token environment variable', { exact: true })
-          .fill('MCP_BEARER_TOKEN');
+        await panel.getByLabel('Bearer 令牌环境变量', { exact: true }).fill('MCP_BEARER_TOKEN');
         await panel.getByRole('button', { name: '＋ 添加标头', exact: true }).click();
         await panel.getByLabel('标头名称 1', { exact: true }).fill('X-Client');
         await panel.getByLabel('标头值 1', { exact: true }).fill('kite');
         await panel.getByRole('button', { name: '＋ 添加变量', exact: true }).click();
         await panel.getByLabel('来自环境变量的标头名称 1', { exact: true }).fill('X-Api-Key');
         await panel.getByLabel('来自环境变量的标头值 1', { exact: true }).fill('MCP_API_KEY');
-        await panel.getByLabel('Name', { exact: true }).scrollIntoViewIfNeeded();
+        await panel.getByLabel('名称', { exact: true }).scrollIntoViewIfNeeded();
         await page.screenshot({
           path: path.join(artifact, `mcp-custom-http-${theme}-${width}.png`),
         });
         assert.equal(await panel.evaluate((node) => node.scrollWidth > node.clientWidth), false);
-        await panel.getByRole('combobox', { name: 'Transport', exact: true }).click();
+        await panel.getByRole('combobox', { name: '类型', exact: true }).click();
         await page.getByRole('option', { name: 'STDIO 本地命令', exact: true }).click();
-        assert.equal(await panel.getByLabel('URL or command', { exact: true }).inputValue(), 'npx');
+        assert.equal(await panel.getByLabel('URL 或命令', { exact: true }).inputValue(), 'npx');
         assert.equal(
           await panel.getByLabel('参数 2', { exact: true }).inputValue(),
           '@modelcontextprotocol/server-memory',
@@ -769,7 +765,7 @@ export async function verifyMcpCustomForms(browser: Browser, url: string, artifa
         if (theme === 'dark' && width === 1280) {
           await panel.getByRole('button', { name: '添加', exact: true }).click();
           await panel
-            .getByLabel('Name', { exact: true })
+            .getByLabel('名称', { exact: true })
             .isDisabled()
             .then((value) => assert.equal(value, true));
           await page.getByRole('button', { name: '管理 server-memory', exact: true }).waitFor();

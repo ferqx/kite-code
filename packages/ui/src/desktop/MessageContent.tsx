@@ -28,6 +28,7 @@ import { useConversationReadActive } from '../conversation-activity';
 import { NativeButton } from './components/ui/button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './components/ui/tooltip';
 import { FileTypeIcon } from './FileTypeIcon';
+import { useTranslation } from './i18n';
 import {
   incrementalMarkdown,
   incrementalMarkdownComponents,
@@ -280,6 +281,8 @@ function MarkdownReference({
   activate: () => void;
   children: ReactNode;
 }) {
+  const uiText = useTranslation('activity');
+
   const rootUri = useContext(FileReferenceRootContext);
   const [open, setOpen] = useState(false);
   useLayoutEffect(() => {
@@ -304,7 +307,7 @@ function MarkdownReference({
         >
           <FileTypeIcon format={outputFileFormat(path)} className="file-reference-icon" />
           {children}
-          {`（第 ${line} 行）`}
+          {uiText('line', [line])}
         </a>
       </TooltipTrigger>
       <TooltipContent
@@ -312,17 +315,19 @@ function MarkdownReference({
         sideOffset={5}
       >
         {projectFilePath(rootUri, path)}
-        {`（第 ${line} 行）`}
+        {uiText('line', [line])}
       </TooltipContent>
     </Tooltip>
   );
 }
 
 function MarkdownTable({ children }: { children?: ReactNode } & ExtraProps) {
+  const uiText = useTranslation('activity');
+
   return (
     <section
       className="markdown-table-scroll"
-      aria-label="表格"
+      aria-label={uiText('table')}
       // biome-ignore lint/a11y/noNoninteractiveTabindex: Wide tables need a keyboard-scrollable reading region.
       tabIndex={0}
     >
@@ -537,6 +542,8 @@ const MarkdownDocument = memo(
     prefix: string;
     revealAfter?: number;
   }) {
+    const uiText = useTranslation('activity');
+
     return (
       <Markdown
         remarkPlugins={[
@@ -546,7 +553,10 @@ const MarkdownDocument = memo(
           [reuseDesktopMarkdownParse, prepared],
           retainListParagraphs,
         ]}
-        remarkRehypeOptions={{ footnoteLabel: '脚注', footnoteBackLabel: '返回正文' }}
+        remarkRehypeOptions={{
+          footnoteLabel: uiText('footnotes'),
+          footnoteBackLabel: uiText('backToText'),
+        }}
         rehypePlugins={[
           wrapMarkdownMath,
           [rehypeKatex, desktopKatexOptions],
@@ -571,7 +581,9 @@ const MarkdownDocument = memo(
           table: MarkdownTable,
           // Message bodies must not fetch remote images or interpret local paths as web assets.
           img: ({ alt }) => (
-            <span className="image-description">{alt ? `图片：${alt}` : '图片'}</span>
+            <span className="image-description">
+              {alt ? uiText('messageContentImage', [alt]) : uiText('messageContentImageLabel')}
+            </span>
           ),
         }}
       >

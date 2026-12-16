@@ -1,4 +1,5 @@
 import { NativeButton } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useEffect, useRef, useState } from 'react';
 import type {
   NativeBridge,
@@ -24,6 +25,7 @@ export function NativeRecoveryView({
   submissions?: readonly NativeRecoverySubmission[];
   onRefresh: () => Promise<unknown>;
 }) {
+  const t = useTranslation('recovery');
   const [kind, setKind] = useState<'run' | 'report' | 'interrupt'>('run'),
     [target, setTarget] = useState(''),
     [facts, setFacts] = useState<NativeRecoveryFacts>(),
@@ -79,17 +81,17 @@ export function NativeRecoveryView({
     selection.session.parentSessionId === null &&
     selection.session.rootSessionId === selection.session.id;
   return (
-    <section aria-label="Explicit recovery">
-      <h2>Explicit recovery</h2>
+    <section aria-label={t('title')}>
+      <h2>{t('title')}</h2>
       <p>
-        <NativeDiagnostic>Original Session {selection.session.id}. </NativeDiagnostic>Recovery
-        resumes the explicit original ID. Applied records do not prove Run completion.
+        <NativeDiagnostic>{t('session', { id: selection.session.id })}</NativeDiagnostic>
+        {t('intro')}
       </p>
       <label>
-        Recovery operation
+        {t('operation')}
         <select
           data-slot="native-select"
-          aria-label="Recovery operation"
+          aria-label={t('operation')}
           value={kind}
           disabled={busy}
           onChange={(event) => {
@@ -99,17 +101,17 @@ export function NativeRecoveryView({
           }}
         >
           <optgroup label="">
-            <option value="run">Original Run</option>
-            <option value="report">Original report Command</option>
-            <option value="interrupt">Interrupt orphan group</option>
+            <option value="run">{t('run')}</option>
+            <option value="report">{t('report')}</option>
+            <option value="interrupt">{t('interrupt')}</option>
           </optgroup>
         </select>
       </label>
       {kind !== 'interrupt' && (
         <label>
-          Original recovery ID
+          {t('id')}
           <input
-            aria-label="Original recovery ID"
+            aria-label={t('id')}
             value={target}
             disabled={busy}
             onChange={(event) => {
@@ -145,28 +147,27 @@ export function NativeRecoveryView({
           })
         }
       >
-        Prepare original recovery
+        {t('prepare')}
       </NativeButton>
       {facts && (
         <div>
           <p>
-            Verified original {facts.kind}
+            {t('verified', { kind: t(facts.kind) })}
             <NativeDiagnostic>
               {' '}
-              · {facts.sessionId} · {facts.targetId ?? 'orphan execution group'}
+              · {facts.sessionId} · {facts.targetId ?? t('group')}
             </NativeDiagnostic>
           </p>
           {facts.kind === 'interrupt' && (
             <label>
               <input
                 type="checkbox"
-                aria-label="Confirm orphan interruption"
+                aria-label={t('confirm')}
                 checked={confirm}
                 disabled={busy}
                 onChange={(event) => setConfirm(event.target.checked)}
               />
-              Explicitly interrupt this Session's orphan execution group; unknown Tool or Model
-              effects remain unknown.
+              {t('risk')}
             </label>
           )}
           <NativeButton
@@ -184,7 +185,7 @@ export function NativeRecoveryView({
               )
             }
           >
-            Submit original recovery once
+            {t('submit')}
           </NativeButton>
         </div>
       )}
@@ -201,22 +202,22 @@ export function NativeRecoveryView({
               .catch(() => {});
         }}
       >
-        Stop recovery read
+        {t('stop')}
       </NativeButton>
       {error && <p role="alert">{error}</p>}
       {submissions.map((saved) => (
         <div key={saved.commandId}>
           <p>
-            Recovery {saved.kind} · {saved.phase}
+            {t('status', { kind: t(saved.kind), phase: t(saved.phase) })}
             <NativeDiagnostic>
               {' '}
-              · original Session {saved.sessionId} · Command {saved.commandId}
+              · {t('origin', { session: saved.sessionId, command: saved.commandId })}
             </NativeDiagnostic>
           </p>
           {saved.run && (
             <p>
-              Original result Run <NativeDiagnostic>{saved.run.id} · </NativeDiagnostic>
-              {saved.run.status}
+              {t('result')} <NativeDiagnostic>{saved.run.id} · </NativeDiagnostic>
+              {t(saved.run.status)}
             </p>
           )}
           {saved.command?.kind === 'session.recover' && saved.command.receipt && (
@@ -244,7 +245,7 @@ export function NativeRecoveryView({
               })
             }
           >
-            Lookup original recovery
+            {t('lookup')}
           </NativeButton>
         </div>
       ))}

@@ -1,4 +1,5 @@
 import { SidebarContextMenuHost } from '@kite-ai/ui/desktop';
+import { DesktopLabels, useTranslation } from '@kite-ai/ui/desktop/messages';
 import { createPageOptions } from './desktop/create-page-options';
 import { renderDesktopWindow } from './desktop/render-desktop-window';
 import { renderSessionPage } from './desktop/render-session-page';
@@ -25,21 +26,25 @@ export function NativeDesktop({
   testDiagnostics?: boolean;
   nativeWindow?: boolean;
 } = {}) {
+  const uiText = useTranslation('activity');
+
   const bridge = window.kiteNative;
   return bridge ? (
     <NativeDiagnosticsProvider enabled={testDiagnostics}>
       <NativeImageGalleryProvider nativeWindow={nativeWindow}>
         <SidebarContextMenuHost value={bridge.showSidebarContextMenu}>
-          <NativeDesktopContent bridge={bridge} nativeWindow={nativeWindow} />
+          <DesktopLabels>
+            <NativeDesktopContent bridge={bridge} nativeWindow={nativeWindow} />
+          </DesktopLabels>
         </SidebarContextMenuHost>
       </NativeImageGalleryProvider>
     </NativeDiagnosticsProvider>
   ) : nativeWindow ? (
     <NativeWindowFrame showHeader={false}>
-      <NativeStartup phase="failed" error="原生桥不可用，请核对客户端资源。" />
+      <NativeStartup phase="failed" error={uiText('nativeBridgeUnavailableCheckClientResources')} />
     </NativeWindowFrame>
   ) : (
-    <NativeStartup phase="failed" error="原生桥不可用，请核对客户端资源。" />
+    <NativeStartup phase="failed" error={uiText('nativeBridgeUnavailableCheckClientResources')} />
   );
 }
 
@@ -53,6 +58,9 @@ function NativeDesktopContent({
     Partial<NativeBrowserBridge>;
   nativeWindow: boolean;
 }) {
+  const uiText = useTranslation('activity');
+
+  const copy = useTranslation('common');
   const desktopState = useDesktopState(
     {
       bridge,
@@ -153,7 +161,7 @@ function NativeDesktopContent({
                 const attempt = startupAttempt;
                 void bridge.saveStartupDiagnostic?.().catch(() => {
                   if (startupPhase.current === 'failed' && attempt === startupAttemptRef.current)
-                    setDiagnosticSaveError('保存启动诊断失败，请选择新的文件名并重试。');
+                    setDiagnosticSaveError(uiText('cannotSaveStartupDiagnosticsRetryWithAnother'));
                 });
               }
             : undefined
@@ -179,6 +187,7 @@ function NativeDesktopContent({
 
   const pageOptions = createPageOptions(desktopState, workspaceView, conversationInput);
   const sessionElement = renderSessionPage(
+    copy,
     desktopState,
     sessionSelection,
     workspaceView,

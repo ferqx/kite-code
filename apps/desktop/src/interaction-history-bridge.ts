@@ -1,4 +1,6 @@
 import type { Interaction, InteractionPage } from '@kite-ai/client';
+import { displayText } from '@kite-ai/ui/desktop/messages';
+
 /** Interaction records remain bound to the retained Session observation. */
 export type NativeInteractionHistoryScope = {
   generation: number;
@@ -79,5 +81,5 @@ export function verifyInteractionHistoryPage(
 }
 
 export function interactionHistoryLabel(card: Interaction) {
-  return `${card.kind === 'question' ? '问题' : card.kind === 'plan_review' ? '计划审核' : '审批'} · ${card.state === 'pending' ? '待回答' : card.state === 'cancelled' ? '已取消' : '已保存回答'}`;
+  return `${card.kind === 'question' ? displayText('activity', 'question') : card.kind === 'plan_review' ? displayText('activity', 'planReview') : displayText('activity', 'approval')} · ${card.state === 'pending' ? displayText('activity', 'interactionHistoryBridgeAwaitingAnswer') : card.state === 'cancelled' ? displayText('activity', 'cancelled') : displayText('activity', 'answerSaved')}`;
 }

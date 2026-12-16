@@ -9,6 +9,7 @@ import {
   Input,
   SettingsActionIcon,
 } from '@kite-ai/ui/desktop';
+import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import { type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from 'react';
 import type {
   NativeModelSettingsFacts,
@@ -20,12 +21,14 @@ import {
   type CatalogUpdateResult,
   type ConnectionAction,
   type ConnectionEditor,
+  type ConnectionStatus,
   NativeConnectionModels,
 } from './native-connection-models';
 import {
   NativeModelSettingsFeedback,
   type NativeModelSettingsState,
 } from './native-model-settings';
+import { providerDisplayLabel } from './native-provider-labels';
 import {
   compatibleProviderBrands as brands,
   type CompatibleProviderPreset,
@@ -43,13 +46,14 @@ export type ImportedConnection = {
 };
 
 export function connectionLabel(provider: Provider, connection: Connection) {
+  if (provider.id === 'codex') return displayText('settings', 'chatgptCodexLocal');
   return (
     connection.name?.trim() || `${provider.label} ${provider.connections.indexOf(connection) + 1}`
   );
 }
 
 export function presetLabel(provider: Provider) {
-  return provider.id === 'compatible' ? '自定义服务商' : provider.label;
+  return provider.id === 'compatible' ? displayText('settings', 'customProvider') : provider.label;
 }
 
 export function providerPresetOptions(providers: Provider[]) {
@@ -57,7 +61,13 @@ export function providerPresetOptions(providers: Provider[]) {
     if (entry.id === 'codex') return [];
     const option = { value: entry.id, label: presetLabel(entry) };
     return entry.id === 'compatible'
-      ? [...compatibleProviderPresets.map(({ id, label }) => ({ value: id, label })), option]
+      ? [
+          ...compatibleProviderPresets.map(({ id, label }) => ({
+            value: id,
+            label: providerDisplayLabel(label),
+          })),
+          option,
+        ]
       : [option];
   });
 }
@@ -120,10 +130,12 @@ function suggestions(providers: Provider[], assigned: Set<Brand>, query: string)
         const variants = compatibleProviderPresets.filter((item) =>
           item.id.startsWith(`${brand}-`),
         );
-        const preset = match(query, label, brand)
+        const preset = match(query, label, brand, providerDisplayLabel(label))
           ? variants[0]
-          : variants.find((item) => match(query, item.label, item.baseURL));
-        if (preset) results.push({ provider, label, preset });
+          : variants.find((item) =>
+              match(query, item.label, providerDisplayLabel(item.label), item.baseURL),
+            );
+        if (preset) results.push({ provider, label: providerDisplayLabel(label), preset });
       }
     }
     if (kind !== 'compatible' && assigned.has(kind)) continue;
@@ -133,11 +145,11 @@ function suggestions(providers: Provider[], assigned: Set<Brand>, query: string)
   return results;
 }
 
-function connectionStatus(provider: Provider, item: Connection) {
-  if (provider.id === 'codex') return '自动接入';
-  if (!item.canWrite) return '只读';
-  if (!item.baseURL || (provider.requiresCredential && !item.hasCredential)) return '待配置';
-  return '已配置';
+function connectionStatus(provider: Provider, item: Connection): ConnectionStatus {
+  if (provider.id === 'codex') return 'automaticSetup';
+  if (!item.canWrite) return 'readOnly';
+  if (!item.baseURL || (provider.requiresCredential && !item.hasCredential)) return 'notConfigured';
+  return 'configured';
 }
 
 function catalog(providers: Provider[], models: Model[]) {
@@ -154,9 +166,9 @@ function catalog(providers: Provider[], models: Model[]) {
       });
       const brand = markName(provider.id, item.baseURL);
       let status = connectionStatus(provider, item);
-      if (status === '已配置' && ids.some((id) => byId.get(id)?.configured === false))
-        status = '待配置';
-      const ready = status === '已配置' || status === '自动接入';
+      if (status === 'configured' && ids.some((id) => byId.get(id)?.configured === false))
+        status = 'notConfigured';
+      const ready = status === 'configured' || status === 'automaticSetup';
       if (ready) configured.add(brand);
       return {
         key: `${provider.id}/${item.id}`,
@@ -195,6 +207,8 @@ function ConnectionActions({
   onEdit: Edit;
   onRemove: Action;
 }) {
+  const settingsCopy = useTranslation('settings');
+
   const { provider, item, label } = entry;
   const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -209,8 +223,8 @@ function ConnectionActions({
           className="provider-more"
           variant="ghost"
           size="icon-sm"
-          aria-label={`${label} 的更多操作`}
-          title="更多操作"
+          aria-label={settingsCopy('moreActionsFor0', { 0: String(label) })}
+          title={settingsCopy('moreActions')}
           aria-busy={deleting || undefined}
         >
           {deleting ? <ButtonSpinner active /> : <SettingsActionIcon name="more" />}
@@ -230,20 +244,20 @@ function ConnectionActions({
           }}
         >
           <DropdownMenuItem
-            aria-label={`编辑 ${label}`}
+            aria-label={settingsCopy('edit0', { 0: String(label) })}
             onSelect={() => {
               editing.current = true;
               if (trigger.current) onEdit(provider, item, trigger.current);
             }}
           >
             <SettingsActionIcon name="edit" />
-            {item.canWrite ? '编辑提供商' : '查看连接'}
+            {item.canWrite ? settingsCopy('editProvider') : settingsCopy('viewConnection')}
           </DropdownMenuItem>
           {item.canWrite && (
             <>
               <DropdownMenuSeparator />
               <DropdownMenuItem
-                aria-label={`删除 ${label}`}
+                aria-label={settingsCopy('delete0', { 0: String(label) })}
                 className="provider-remove-item"
                 disabled={blocked}
                 onSelect={() => {
@@ -251,7 +265,7 @@ function ConnectionActions({
                 }}
               >
                 <SettingsActionIcon name="remove" />
-                删除提供商
+                {settingsCopy('deleteProvider')}
               </DropdownMenuItem>
             </>
           )}
@@ -264,9 +278,9 @@ function ConnectionActions({
 function connectionSummary(entry: Entry) {
   const { provider, item } = entry;
   return [
-    provider.id === 'codex' ? '由本机 Codex 登录管理' : item.baseURL,
+    provider.id === 'codex' ? displayText('settings', 'managedByLocalCodexSignin') : item.baseURL,
     protocolLabel(item.protocol),
-    entry.status,
+    displayText('settings', entry.status),
   ]
     .filter(Boolean)
     .join(' · ');
@@ -315,6 +329,8 @@ export function NativeProviderDirectory({
     signal: AbortSignal,
   ) => Promise<CatalogUpdateResult>;
 }) {
+  const settingsCopy = useTranslation('settings');
+
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState<string>();
   const search = useRef<HTMLInputElement>(null);
@@ -333,7 +349,7 @@ export function NativeProviderDirectory({
   const showOther =
     !!facts &&
     !!others.length &&
-    (match(needle, '其他模型') || others.some((m) => match(needle, m.model)));
+    (match(needle, settingsCopy('otherModels')) || others.some((m) => match(needle, m.model)));
   // Match only the connection introduced by this confirmed save. Never guess by name.
   // biome-ignore lint/correctness/useExhaustiveDependencies: Each explicit import changes the view once, subsequent observations keep the user's position.
   useLayoutEffect(() => {
@@ -404,8 +420,8 @@ export function NativeProviderDirectory({
           <Input
             ref={search}
             type="search"
-            aria-label="搜索提供商或模型"
-            placeholder="搜索提供商或模型"
+            aria-label={settingsCopy('searchProvidersOrModels')}
+            placeholder={settingsCopy('searchProvidersOrModels')}
             value={query}
             onInput={(event) => {
               setExpanded(undefined);
@@ -417,7 +433,7 @@ export function NativeProviderDirectory({
               type="button"
               size="icon-sm"
               variant="ghost"
-              aria-label="清空搜索"
+              aria-label={settingsCopy('providerDirectoryClearSearch')}
               onClick={() => {
                 setQuery('');
                 search.current?.focus();
@@ -428,16 +444,17 @@ export function NativeProviderDirectory({
           )}
         </div>
       )}
-      {models && !!visible.length && <h3 className="provider-section-heading">已接入</h3>}
-      <ul aria-label="提供商列表" className="provider-instance-list">
+      {models && !!visible.length && (
+        <h3 className="provider-section-heading">{settingsCopy('providerDirectoryConnected')}</h3>
+      )}
+      <ul aria-label={settingsCopy('providers')} className="provider-instance-list">
         {visible.map((entry) => {
           const { provider, item, label, key, ids, status } = entry;
           const summary = connectionSummary(entry);
           const local = provider.id === 'codex';
           const active = editing === key;
           const busy = deleting === key;
-          const title =
-            models && label === 'ChatGPT / Codex（本机）' && local ? 'ChatGPT / Codex' : label;
+          const title = models && local ? provider.label : label;
           const identity = (
             <>
               <ProviderMark provider={provider.id} baseURL={item.baseURL} />
@@ -475,31 +492,31 @@ export function NativeProviderDirectory({
                 <>
                   {identity}
                   <span>
-                    {summary} · {item.modelNames.length} 个模型
+                    {summary} · {item.modelNames.length} {settingsCopy('models')}
                   </span>
                   {!local && (
                     <div className="provider-instance-actions">
                       <Button
                         className="provider-button"
                         type="button"
-                        aria-label={`编辑 ${label}`}
+                        aria-label={settingsCopy('edit0', { 0: String(label) })}
                         aria-expanded={active}
                         aria-controls={active ? editorId : undefined}
                         onClick={(event) => onEdit(provider, item, event.currentTarget)}
                       >
-                        编辑
+                        {settingsCopy('edit')}
                       </Button>
                       <Button
                         className="provider-button provider-delete-link"
                         type="button"
-                        aria-label={`删除 ${label}`}
+                        aria-label={settingsCopy('delete0', { 0: String(label) })}
                         aria-haspopup="dialog"
                         aria-disabled={removeBlocked || !item.canWrite || undefined}
                         aria-busy={busy || undefined}
                         onClick={(event) => onRemove(provider, item, event.currentTarget)}
                       >
                         <ButtonSpinner active={busy} />
-                        删除
+                        {settingsCopy('delete')}
                       </Button>
                     </div>
                   )}
@@ -510,26 +527,29 @@ export function NativeProviderDirectory({
         })}
       </ul>
       {models && showOther && (
-        <section className="provider-other-models settings-models" aria-label="其他模型">
+        <section
+          className="provider-other-models settings-models"
+          aria-label={settingsCopy('otherModels')}
+        >
           <NativeConnectionModels
             state={models}
-            label="其他模型"
+            label={settingsCopy('otherModels')}
             modelIds={others.map((m) => m.id)}
             management={management('other')}
-            initialQuery={match(needle, '其他模型') ? '' : query}
+            initialQuery={match(needle, settingsCopy('otherModels')) ? '' : query}
             identity={
               <>
                 <ProviderMark />
-                <strong className="provider-card-name">其他模型</strong>
+                <strong className="provider-card-name">{settingsCopy('otherModels')}</strong>
               </>
             }
           />
         </section>
       )}
       {models && facts && !!available.length && (
-        <section aria-label="提供商预设">
+        <section aria-label={settingsCopy('providerPresets')}>
           <h3 className="provider-section-heading">
-            {entries.length ? '更多提供商' : '选择提供商'}
+            {entries.length ? settingsCopy('moreProviders') : settingsCopy('chooseProvider')}
           </h3>
           <ul className="provider-available-list">
             {available.map(({ provider, label, preset }) => (
@@ -538,7 +558,7 @@ export function NativeProviderDirectory({
                   type="button"
                   variant="ghost"
                   className="provider-suggestion"
-                  aria-label={`添加 ${label}`}
+                  aria-label={settingsCopy('providerDirectoryAdd0', { 0: String(label) })}
                   onClick={(event) => onAdd(event.currentTarget, provider, preset)}
                 >
                   <ProviderMark provider={provider.id} presetId={preset?.id} />
@@ -556,19 +576,19 @@ export function NativeProviderDirectory({
         (!models || !available.length) &&
         (needle ? (
           <p className="provider-no-results" role="status">
-            没有匹配的提供商或模型
+            {settingsCopy('noMatchingProvidersOrModels')}
           </p>
         ) : (
           <div className="provider-empty">
             <SettingsActionIcon name="connection" />
-            <h3>尚未添加提供商</h3>
-            <p>选择服务商预设或填入兼容地址，即可接入模型。</p>
+            <h3>{settingsCopy('noProvidersYet')}</h3>
+            <p>{settingsCopy('chooseAPresetOrEnterA')}</p>
             <Button
               className="provider-button"
               type="button"
               onClick={(event) => onAdd(event.currentTarget)}
             >
-              添加第一个提供商
+              {settingsCopy('addFirstProvider')}
             </Button>
           </div>
         ))}

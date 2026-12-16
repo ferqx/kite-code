@@ -1,4 +1,6 @@
 import type { Message } from '@kite-ai/client';
+import { displayText } from '@kite-ai/ui/desktop/messages';
+
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { NativeBridge, NativeSelection } from './native-bridge';
 import { NativeDisplayCache } from './native-display-cache';
@@ -213,7 +215,7 @@ export function useNativeCacheMetrics({
             previous.scope === scope && previous.version === version
               ? previous.read
               : new Map(snapshots.current.cache.get(displayKey)),
-          error: '缓存指标未更新；只保留已核实的原样本。',
+          error: displayText('activity', 'cacheMetricsNotUpdatedLastVerifiedSample'),
         }));
     });
     return () => {
@@ -275,7 +277,8 @@ export function useNativeCacheMetrics({
       (!historyComplete || (available && unread && !failed)),
     error:
       state.scope === scope && state.version === version
-        ? state.error || (overflow ? '缓存指标超出可核实范围。' : '')
+        ? state.error ||
+          (overflow ? displayText('activity', 'cacheMetricsOutsideVerifiableRange') : '')
         : '',
     retry: () => setRetryRevision((value) => value + 1),
   };

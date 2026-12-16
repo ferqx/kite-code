@@ -1,6 +1,7 @@
 import type { UserSkillCataloguePage } from '@kite-ai/client';
 import { Button, MessageContent, Switch, useErrorFeedback } from '@kite-ai/ui/desktop';
 import { ApplicationConfirmationDialog } from '@kite-ai/ui/desktop/confirmation';
+import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import {
   Fragment,
   type RefObject,
@@ -28,6 +29,7 @@ import { notifyNativeSkillMutation, watchNativeSkillMutations } from './native-s
 import { readNativeSkillCatalogue, readNativeSkillDocument } from './native-skills';
 import type { NativeInstalledPlugin, NativePluginComponentToggle } from './plugin-bridge';
 import { ProjectSkillsContext } from './project-skills-provider';
+
 import {
   isSkillMarketplaceUninstallSelection,
   type SkillMarketplaceUninstallSelection,
@@ -69,22 +71,23 @@ type SkillUninstall = {
 function uninstallError(code: string) {
   switch (code) {
     case 'invalid_native_request':
-      return '当前客户端尚未加载技能删除功能。请完全退出并重新启动客户端。';
+      return displayText('settings', 'skillRemovalNotLoadedFullyQuit');
     case 'skill_marketplace_version_changed':
-      return '技能文件已变化，请刷新目录后重新确认删除。';
+      return displayText('settings', 'skillFilesChangedRefreshAndConfirm');
     case 'skill_marketplace_unsafe_directory':
-      return '无法安全访问此 Skill 的目录，请检查用户 Skills 目录。';
+      return displayText('settings', 'cannotSafelyAccessThisSkillCheck');
     case 'skill_marketplace_install_busy':
     case 'skill_marketplace_mutation_busy':
-      return '另一个 Skills 操作正在进行，请稍后重试。';
+      return displayText('settings', 'anotherSkillOperationInProgressRetry');
     default:
-      return '暂时无法将此 Skill 移到系统废纸篓，请重试。';
+      return displayText('settings', 'cannotMoveSkillToTrashRetry');
   }
 }
 
 function skillStatusLabel(entry: SkillEntry) {
-  if (entry.state === 'disabled') return '已禁用';
-  if (entry.state === 'unavailable' && entry.reason !== 'skill_capability_missing') return '需处理';
+  if (entry.state === 'disabled') return displayText('settings', 'skillsSettingsDisabled');
+  if (entry.state === 'unavailable' && entry.reason !== 'skill_capability_missing')
+    return displayText('settings', 'needsAttention');
   return undefined;
 }
 
@@ -99,38 +102,67 @@ function SkillStatus({ entry }: { entry: SkillEntry }) {
 }
 const sourceLabel = (entry: SkillEntry) =>
   isNativeBuiltinSkill(entry)
-    ? '内置技能'
+    ? displayText('settings', 'builtinSkills')
     : entry.source === undefined
-      ? '未记录'
+      ? displayText('settings', 'notRecorded')
       : entry.source === null
-        ? '未提供来源信息'
-        : `个人 · ${entry.source.origin === 'profile' ? 'Profile Skills' : entry.source.origin === 'configured' ? '自定义位置' : entry.source.origin}`;
-const descriptionLabel = (entry: SkillEntry) => entry.description?.trim() || '无描述';
+        ? displayText('settings', 'noSourceInformation')
+        : displayText('settings', 'personal0', {
+            0: String(
+              entry.source.origin === 'profile'
+                ? 'Profile Skills'
+                : entry.source.origin === 'configured'
+                  ? displayText('settings', 'customLocation')
+                  : entry.source.origin,
+            ),
+          });
+const descriptionLabel = (entry: SkillEntry) =>
+  entry.description?.trim() || displayText('settings', 'noDescription');
 const reasonLabel: Record<
   Exclude<NonNullable<SkillEntry['reason']>, 'skill_capability_missing'>,
   string
 > = {
-  invalid_skill_configuration: '技能配置无效。',
-  skill_path_denied: '无法访问技能所在位置。',
-  unsupported_skill_options: '不支持此技能的配置项。',
-  skill_unavailable: '暂时无法读取此技能。',
-  skill_version_changed: '技能内容已更新，请刷新目录。',
-  duplicate_skill_location: '多个配置指向同一技能。',
-  skill_metadata_limit: '技能摘要超出大小限制。',
-  skill_text_limit: '技能正文超出大小限制。',
-  skill_text_invalid: '技能正文格式无效。',
-  skill_path_changed: '技能所在位置已变化，请刷新目录。',
+  get invalid_skill_configuration() {
+    return displayText('settings', 'invalidSkillSettings');
+  },
+  get skill_path_denied() {
+    return displayText('settings', 'skillLocationInaccessible');
+  },
+  get unsupported_skill_options() {
+    return displayText('settings', 'unsupportedSkillOption');
+  },
+  get skill_unavailable() {
+    return displayText('settings', 'cannotReadSkill');
+  },
+  get skill_version_changed() {
+    return displayText('settings', 'skillUpdatedRefreshList');
+  },
+  get duplicate_skill_location() {
+    return displayText('settings', 'multipleSettingsPointToTheSame');
+  },
+  get skill_metadata_limit() {
+    return displayText('settings', 'skillSummaryExceedsSizeLimit');
+  },
+  get skill_text_limit() {
+    return displayText('settings', 'skillContentExceedsSizeLimit');
+  },
+  get skill_text_invalid() {
+    return displayText('settings', 'invalidSkillContentFormat');
+  },
+  get skill_path_changed() {
+    return displayText('settings', 'skillMovedRefreshList');
+  },
 };
 const documentError = (code?: string) =>
   code === 'capability_unavailable'
-    ? '当前服务暂不支持查看技能正文。'
+    ? displayText('settings', 'serviceCannotDisplaySkillContent')
     : code === 'skill_text_limit'
-      ? '技能正文较大，暂时无法在此预览。'
+      ? displayText('settings', 'skillContentTooLargeToPreview')
       : code === 'skill_unavailable'
-        ? '此技能的正文当前不可读取。'
+        ? displayText('settings', 'skillContentUnreadable')
         : code === 'skill_catalogue_changed' || code === 'skill_version_changed'
-          ? '技能内容已更新，请刷新目录后重新查看。'
-          : '暂时无法读取技能正文，请刷新目录后重试。';
+          ? displayText('settings', 'skillUpdatedRefreshListAndReopen')
+          : displayText('settings', 'cannotLoadContentRefreshListAnd');
 const markdownBody = (body: string) =>
   body.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '');
 
@@ -175,6 +207,8 @@ export function NativeSkillsSettings({
   onTry?(draft: string): void;
   surface: 'catalogue' | 'switches';
 }) {
+  const settingsCopy = useTranslation('settings');
+
   const onError = useErrorFeedback(errorHandler);
   const panelId = useId();
   const reportError = useRef(onError);
@@ -356,7 +390,7 @@ export function NativeSkillsSettings({
         ...(operation === 'remove' ? { target: projectFile?.target } : {}),
       });
       if (result && 'kind' in result && result.kind === 'settings.skills.project.retained')
-        onError?.('已移除项目登记，但技能目录未能移到废纸篓。');
+        onError?.(settingsCopy('projectEntryRemovedButSkillFolder'));
       else if (result !== null) throw Error('network_outcome_unknown');
       const projects = await currentProject.refresh(group.id);
       if (active.current.scope !== scope || active.current.bridge !== bridge) return;
@@ -371,8 +405,8 @@ export function NativeSkillsSettings({
       if (active.current.scope === scope)
         onError?.(
           safeError(error) === 'skill_marketplace_unsafe_directory'
-            ? '无法安全删除共享或受保护的技能目录。'
-            : '未能确认项目技能的更改，请重新打开技能页核对。',
+            ? settingsCopy('cannotSafelyDeleteSharedOrProtected')
+            : settingsCopy('projectSkillChangeUnconfirmedReopenSkills'),
         );
     } finally {
       if (operation === 'remove')
@@ -449,7 +483,7 @@ export function NativeSkillsSettings({
           active.current.bridge === bridge &&
           currentWorkspace.current === workspaceId
         )
-          reportError.current?.('无法添加此技能。请选择包含 SKILL.md 的技能目录。');
+          reportError.current?.(displayText('settings', 'chooseASkillFolderContainingSKILLmd'));
       })
       .finally(() => {
         registering.current = false;
@@ -581,7 +615,7 @@ export function NativeSkillsSettings({
       .then((value) => {
         if (isCurrent()) {
           if (value.availability === 'unavailable')
-            report?.('暂时无法读取 Skills 目录，请检查技能配置后刷新。');
+            report?.(displayText('settings', 'cannotReadSkillsCheckSettingsAnd'));
           setView((old) =>
             value.availability === 'unavailable' &&
             old.owner === owner &&
@@ -600,8 +634,8 @@ export function NativeSkillsSettings({
         if (isCurrent()) {
           report?.(
             factsSnapshot.current
-              ? 'Skills 目录读取失败。已保留上次完整目录，请刷新后重试。'
-              : 'Skills 目录读取失败，尚未取得完整目录。请刷新后重试。',
+              ? displayText('settings', 'loadFailedLastCompleteListRetained')
+              : displayText('settings', 'loadFailedNoCompleteListYet'),
           );
           setView((old) => ({
             owner,
@@ -661,10 +695,10 @@ export function NativeSkillsSettings({
         const code = safeError(cause);
         report?.(
           code === 'skill_enablement_overridden'
-            ? '此技能的启用状态由配置锁定。'
+            ? settingsCopy('enabledStateLockedByConfiguration')
             : code === 'skill_catalogue_changed' || code === 'configuration_conflict'
-              ? '技能配置已变化，请重试。'
-              : '暂时无法确认技能的启用状态。',
+              ? settingsCopy('skillSettingsChangedRetry')
+              : settingsCopy('cannotVerifyEnabledState'),
         );
       }
     } finally {
@@ -767,7 +801,12 @@ export function NativeSkillsSettings({
           skill
           name={name}
           description={descriptionLabel(item)}
-          meta={[isNativeBuiltinSkill(item) ? '内置技能' : '个人技能', skillStatusLabel(item)]
+          meta={[
+            isNativeBuiltinSkill(item)
+              ? settingsCopy('builtinSkills')
+              : settingsCopy('personalSkills'),
+            skillStatusLabel(item),
+          ]
             .filter(Boolean)
             .join(' · ')}
           open={open}
@@ -776,16 +815,20 @@ export function NativeSkillsSettings({
       ) : (
         <NativeSettingsListRow
           key={item.id}
-          label={`查看 ${name} 详情`}
+          label={settingsCopy('view0Details', { 0: String(name) })}
           title={name}
           description={descriptionLabel(item)}
-          metadata={isNativeBuiltinSkill(item) ? '内置技能' : '个人技能'}
+          metadata={
+            isNativeBuiltinSkill(item)
+              ? settingsCopy('builtinSkills')
+              : settingsCopy('personalSkills')
+          }
           mark={skillMark}
           selected={false}
           status={<SkillStatus entry={item} />}
           actions={
             <Switch
-              aria-label={`启用 ${name}`}
+              aria-label={settingsCopy('enable0', { 0: String(name) })}
               checked={item.enabled}
               disabled={skillSwitchLocked}
               onCheckedChange={(enabled) => void changeSkill(item, enabled)}
@@ -797,7 +840,7 @@ export function NativeSkillsSettings({
   return (
     <section
       className="catalogue-settings skills-settings"
-      aria-label="Skills 目录"
+      aria-label={settingsCopy('skillsDirectory')}
       aria-busy={busy || waitingForMarketplaces || undefined}
     >
       {(error || facts?.availability === 'unavailable') && (
@@ -808,24 +851,28 @@ export function NativeSkillsSettings({
           disabled={!canRead || busy}
           onClick={() => setRefresh((value) => value + 1)}
         >
-          重试读取技能
+          {settingsCopy('retryLoadingSkills')}
         </Button>
       )}
       {!available ? (
         <p className="provider-notice" role="status">
-          当前服务未提供 Skills 目录。
+          {settingsCopy('serviceDoesNotProvideASkills')}
         </p>
       ) : (
         <>
           {error && !onError && (
             <p className="provider-notice provider-notice-error" role="alert">
-              Skills 目录读取失败：{error}。
-              {facts ? '保留上次完整目录，尚未确认最新状态。' : '尚未取得完整目录。'}
+              {settingsCopy('cannotLoadSkills')}
+              {error}。
+              {facts
+                ? settingsCopy('lastCompleteListRetainedCurrentState')
+                : settingsCopy('noCompleteListYet')}
             </p>
           )}
           {facts?.availability === 'unavailable' && !onError && (
             <p className="provider-notice" role="status">
-              Skills 目录当前不可用：{facts.reason}。
+              {settingsCopy('skillsDirectoryUnavailable')}
+              {facts.reason}。
             </p>
           )}
         </>
@@ -839,20 +886,27 @@ export function NativeSkillsSettings({
                 className={
                   surface === 'catalogue' ? 'kite-marketplace-grid' : 'provider-instance-list'
                 }
-                aria-label="Skills 条目"
+                aria-label={settingsCopy('skillEntries')}
               >
                 {projects.map((group) => (
                   <Fragment key={group.id}>
-                    {heading(`${group.name} 项目`)}
+                    {heading(settingsCopy('item0Project', { 0: String(group.name) }))}
                     {group.entries.map((item) => (
                       <CatalogueCard
                         key={item.id}
                         id={JSON.stringify([group.id, item.id])}
                         name={item.name}
                         skill
-                        label={`查看 ${item.name} 详情，来源：${group.name} 项目`}
-                        description={item.detail || '无描述'}
-                        meta={item.enabled ? '项目技能' : '项目技能 · 已禁用'}
+                        label={settingsCopy('view0DetailsFromProject1', {
+                          0: String(item.name),
+                          1: String(group.name),
+                        })}
+                        description={item.detail || settingsCopy('noDescription')}
+                        meta={
+                          item.enabled
+                            ? settingsCopy('projectSkills')
+                            : settingsCopy('projectSkillsDisabled')
+                        }
                         disabled={!panelHost}
                         open={(trigger) => {
                           origin.current = trigger;
@@ -869,14 +923,17 @@ export function NativeSkillsSettings({
                 ))}
                 {catalogue &&
                   (!query || builtins.length > 0) &&
-                  heading('内置', !builtins.length && userEntries ? '暂无内置技能' : null)}
+                  heading(
+                    settingsCopy('builtin'),
+                    !builtins.length && userEntries ? settingsCopy('noBuiltinSkills') : null,
+                  )}
                 {renderSkills(builtins)}
                 {catalogue &&
                   (!query || personal.length + matchingProvided.length > 0) &&
                   heading(
-                    '个人',
+                    settingsCopy('personal'),
                     !personal.length && !matchingProvided.length && userEntries
-                      ? '暂无个人技能'
+                      ? settingsCopy('noPersonalSkills')
                       : null,
                   )}
                 {renderSkills(personal)}
@@ -884,7 +941,10 @@ export function NativeSkillsSettings({
                   const source = marketSources.label(plugin);
                   const enabled =
                     plugin.enabled && !plugin.disabledComponents?.skill?.includes(item.name);
-                  const label = `查看 ${item.name} 详情，来源：${source}`;
+                  const label = settingsCopy('view0DetailsFrom1', {
+                    0: String(item.name),
+                    1: String(source),
+                  });
                   const open = (element: HTMLElement) => openSkill(element, id, true);
                   return surface === 'catalogue' ? (
                     <CatalogueCard
@@ -893,8 +953,8 @@ export function NativeSkillsSettings({
                       name={item.name}
                       label={label}
                       skill
-                      meta={enabled ? source : `${source} · 已禁用`}
-                      description={item.description?.trim() || '无描述'}
+                      meta={enabled ? source : settingsCopy('item0Disabled', { 0: String(source) })}
+                      description={item.description?.trim() || settingsCopy('noDescription')}
                       disabled={!scope || !panelHost}
                       open={open}
                     />
@@ -907,16 +967,21 @@ export function NativeSkillsSettings({
                       status={
                         !enabled && (
                           <span className="provider-badge">
-                            {plugin.enabled ? '已停用' : '所属插件已停用'}
+                            {plugin.enabled
+                              ? settingsCopy('disabled')
+                              : settingsCopy('pluginDisabled')}
                           </span>
                         )
                       }
-                      metadata={`来源：${source}`}
+                      metadata={settingsCopy('source0', { 0: String(source) })}
                       selected={false}
                       actions={
                         onComponentChange && (
                           <Switch
-                            aria-label={`启用 ${item.name}（来自 ${source}）`}
+                            aria-label={settingsCopy('enable0From1', {
+                              0: String(item.name),
+                              1: String(source),
+                            })}
                             checked={enabled}
                             disabled={componentPending || !plugin.enabled}
                             onCheckedChange={(enabled) =>
@@ -937,7 +1002,11 @@ export function NativeSkillsSettings({
               </ul>
               {showEmpty && (
                 <div className="provider-empty">
-                  <h3>{query && entryCount > 0 ? '没有匹配的技能。' : '暂无技能'}</h3>
+                  <h3>
+                    {query && entryCount > 0
+                      ? settingsCopy('noMatchingSkills')
+                      : settingsCopy('noSkills')}
+                  </h3>
                 </div>
               )}
             </div>
@@ -950,16 +1019,21 @@ export function NativeSkillsSettings({
         createPortal(
           <CatalogueDetail
             id={panelId}
-            label={`${projectEntry.name} 详情`}
+            label={settingsCopy('item0Details', { 0: String(projectEntry.name) })}
             title={projectEntry.name}
             description={projectEntry.detail}
             cover="skill"
             detailFocus={detailHeading}
-            source={<span className="skill-detail-source">来源：{group.name} 项目</span>}
+            source={
+              <span className="skill-detail-source">
+                {settingsCopy('source')}
+                {group.name} {settingsCopy('projects')}
+              </span>
+            }
             extra={
               <>
                 <Switch
-                  aria-label={`启用 ${projectEntry.name}`}
+                  aria-label={settingsCopy('enable0', { 0: String(projectEntry.name) })}
                   checked={projectEntry.enabled}
                   disabled={
                     projectBusy || settingsOpen || loadedProject?.error === 'invalid_native_request'
@@ -983,16 +1057,20 @@ export function NativeSkillsSettings({
             }
           >
             <div className="skill-detail-content">
-              <section className="skill-document" aria-label="技能正文" aria-busy={!loadedProject}>
+              <section
+                className="skill-document"
+                aria-label={settingsCopy('skillContent')}
+                aria-busy={!loadedProject}
+              >
                 {displayedProjectFile ? (
                   <MessageContent text={markdownBody(displayedProjectFile.body)} />
                 ) : loadedProject ? (
                   <p role="alert">
                     {loadedProject.error === 'invalid_native_request'
-                      ? '当前桌面进程不支持项目技能详情，请完全退出并重新启动 Kite。'
+                      ? settingsCopy('projectSkillDetailsUnavailableFullyQuit')
                       : loadedProject.error === 'skill_catalogue_changed'
-                        ? '项目技能已更改，请重新打开技能页。'
-                        : '无法读取项目技能正文，请检查 SKILL.md 是否存在且可读。'}
+                        ? settingsCopy('projectSkillsChangedReopenSkills')
+                        : settingsCopy('cannotLoadProjectSkillCheckSKILLmd')}
                   </p>
                 ) : null}
               </section>
@@ -1024,17 +1102,23 @@ export function NativeSkillsSettings({
         createPortal(
           <CatalogueDetail
             id={panelId}
-            label={`${marketEntry.item.name} 详情${
-              marketSources.repository(marketEntry.plugin)
-                ? `，来源：${marketSources.label(marketEntry.plugin)}`
-                : ''
-            }`}
+            label={settingsCopy('item0Details1', {
+              0: String(marketEntry.item.name),
+              1: String(
+                marketSources.repository(marketEntry.plugin)
+                  ? settingsCopy('skillsSettingsSource0', {
+                      0: marketSources.label(marketEntry.plugin),
+                    })
+                  : '',
+              ),
+            })}
             title={marketEntry.item.name}
             description={marketEntry.item.description}
             cover="skill"
             source={
               <span className="skill-detail-source">
-                来源：{marketSources.label(marketEntry.plugin)}
+                {settingsCopy('source')}
+                {marketSources.label(marketEntry.plugin)}
               </span>
             }
             detailFocus={detailHeading}
@@ -1042,7 +1126,7 @@ export function NativeSkillsSettings({
               <>
                 {onComponentChange && (
                   <Switch
-                    aria-label={`启用 ${marketEntry.item.name}`}
+                    aria-label={settingsCopy('enable0', { 0: String(marketEntry.item.name) })}
                     checked={marketEnabled}
                     disabled={componentPending || !marketEntry.plugin.enabled}
                     onCheckedChange={(enabled) =>
@@ -1098,19 +1182,24 @@ export function NativeSkillsSettings({
         createPortal(
           <CatalogueDetail
             id={panelId}
-            label={`${entry?.name || entry?.id || 'Skill'} 详情`}
-            title={entry?.name || entry?.id || '技能详情'}
+            label={settingsCopy('item0Details', { 0: String(entry?.name || entry?.id || 'Skill') })}
+            title={entry?.name || entry?.id || settingsCopy('skillDetails')}
             description={entry ? descriptionLabel(entry) : undefined}
             cover="skill"
             source={
-              entry && <span className="skill-detail-source">来源：{sourceLabel(entry)}</span>
+              entry && (
+                <span className="skill-detail-source">
+                  {settingsCopy('source')}
+                  {sourceLabel(entry)}
+                </span>
+              )
             }
             detailFocus={detailHeading}
             extra={
               entry && (
                 <>
                   <Switch
-                    aria-label={`启用 ${entry.name || entry.id}`}
+                    aria-label={settingsCopy('enable0', { 0: String(entry.name || entry.id) })}
                     checked={entry.enabled}
                     disabled={skillSwitchLocked}
                     onCheckedChange={(enabled) => void changeSkill(entry, enabled)}
@@ -1149,7 +1238,7 @@ export function NativeSkillsSettings({
                               });
                               if (result !== null) throw Error('skill_open_failed');
                             } catch {
-                              onError?.('无法打开技能文件，请检查文件是否已移动或更改。');
+                              onError?.(settingsCopy('cannotOpenSkillFileCheckIf'));
                             }
                           }
                         : undefined
@@ -1182,7 +1271,7 @@ export function NativeSkillsSettings({
                             detailHeading.current?.focus();
                           }}
                         >
-                          刷新目录
+                          {settingsCopy('refreshDirectory')}
                         </Button>
                       ) : null}
                     </>
@@ -1206,7 +1295,7 @@ export function NativeSkillsSettings({
             <div className="skill-detail-content" aria-busy={busy || undefined}>
               {error && !onError && (
                 <p className="provider-notice provider-notice-error" role="alert">
-                  暂时无法更新技能，保留上次读取的内容。
+                  {settingsCopy('cannotUpdateSkillKeepingPreviousContent')}
                 </p>
               )}
               {entry ? (
@@ -1214,7 +1303,7 @@ export function NativeSkillsSettings({
                   <section
                     key={`${identity}/${entry.id}/${entry.version}`}
                     className="skill-document"
-                    aria-label="技能正文"
+                    aria-label={settingsCopy('skillContent')}
                     aria-busy={currentDocument?.busy || undefined}
                   >
                     {currentDocument?.body !== undefined ? (
@@ -1229,11 +1318,11 @@ export function NativeSkillsSettings({
                           disabled={busy}
                           onClick={() => setRefresh((value) => value + 1)}
                         >
-                          重试读取正文
+                          {settingsCopy('reloadContent')}
                         </Button>
                       </div>
                     ) : !currentDocument?.busy ? (
-                      <p>此技能的正文当前不可读取。</p>
+                      <p>{settingsCopy('skillContentUnreadable')}</p>
                     ) : null}
                   </section>
                   <SkillStatus entry={entry} />
@@ -1244,8 +1333,8 @@ export function NativeSkillsSettings({
               ) : (
                 <p className="provider-notice" role="status">
                   {facts?.availability === 'unavailable'
-                    ? `Skills 目录当前不可用：${facts.reason}。`
-                    : '该技能已移除，请返回列表重新选择。'}
+                    ? settingsCopy('skillsDirectoryUnavailable0', { 0: String(facts.reason) })
+                    : settingsCopy('skillRemovedChooseAnotherFromThe')}
                 </p>
               )}
               <ApplicationConfirmationDialog

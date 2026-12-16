@@ -16,6 +16,7 @@ import { isNativeBuiltinSkill } from '../../src/skills-bridge';
 import type { DesktopFileApplicationHost } from '../desktop-file-applications';
 import type { EditorHandoff } from '../editor';
 import { openEditor as launchEditor } from '../editor';
+import { nativeText } from '../native-copy';
 import { searchPromptFiles } from '../prompt-reference-files';
 import type { PreviewRequestInputs } from './contracts';
 import type { NativeCaller } from './core';
@@ -319,7 +320,11 @@ export async function readPromptReferences(
           cacheable = false;
           if (!serverIds.length) continue;
           if (plugin.account === 'authorized')
-            readyPlugins.push({ kind: 'plugin', ...detail, detail: '已授权，使用时核对连接' });
+            readyPlugins.push({
+              kind: 'plugin',
+              ...detail,
+              detail: nativeText('authorizedConnectionCheckedOnUse'),
+            });
           else if (!preparing && (plugin.account === 'missing' || plugin.account === 'reauth'))
             connectionActions.push({ kind: 'plugin-connection', ...detail });
         } else if (readySkill || serverIds.some((id) => ready.has(id)))

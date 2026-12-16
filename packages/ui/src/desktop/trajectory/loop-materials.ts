@@ -1,3 +1,5 @@
+import { displayText } from '../i18n';
+
 import { trajectoryOutputPresence, trajectoryOutputState } from './output-presence';
 import type { WorkbenchRow } from './workbench';
 
@@ -6,17 +8,19 @@ export function loopPartLabel(row: WorkbenchRow): string {
   const part = row.virtualPart;
   switch (part?.kind) {
     case 'system':
-      return '系统提示词';
+      return displayText('content', 'systemPrompt');
     case 'input':
-      return '本次请求上下文';
+      return displayText('content', 'requestContext');
     case 'thinking':
-      return '思考';
+      return displayText('content', 'reasoning');
     case 'reply': {
-      if (row.outputHistory) return '历史输出';
+      if (row.outputHistory) return displayText('content', 'pastOutput');
       const presence = trajectoryOutputPresence(
         part.targets.find(({ reference }) => reference.kind === 'model_output'),
       );
-      return presence?.hasText && presence.toolCallCount > 0 ? 'Agent 说明' : '本次输出';
+      return presence?.hasText && presence.toolCallCount > 0
+        ? displayText('content', 'agentNotes')
+        : displayText('content', 'currentOutput');
     }
     default:
       return row.label;
@@ -26,10 +30,12 @@ export function loopPartLabel(row: WorkbenchRow): string {
 export function loopPartSnippet(row: WorkbenchRow): string {
   const part = row.virtualPart;
   if (!part || row.outputHistory) return '';
-  if (!part.targets.length) return '此版本未保存对应材料';
+  if (!part.targets.length) return displayText('content', 'materialUnavailableInThisVersion');
   if (part.kind !== 'reply') return '';
   const member =
     row.operation?.members.find(({ nodeId }) => nodeId === row.operation?.primaryNodeId) ?? row;
   const target = part.targets.find(({ reference }) => reference.kind === 'model_output');
-  return target && trajectoryOutputState(member, target) === 'empty' ? '已完成，无正文' : '';
+  return target && trajectoryOutputState(member, target) === 'empty'
+    ? displayText('content', 'completedWithoutText')
+    : '';
 }

@@ -7,6 +7,7 @@ import { browserControlIcon } from './browser-control-icon';
 import { type BrowserTaskRoute, browserTaskGroups } from './browser-task-groups';
 import { browserTaskRecords } from './browser-task-records';
 import { NativeButton } from './components/ui/button';
+import { displayText, useTranslation } from './i18n';
 import type { SessionBrowserTabInfo, SessionTabsModel } from './SessionTabs';
 import { completedBrowserTool, usedBrowserLabel } from './tool-activity-labels';
 import type { Message } from './types';
@@ -34,6 +35,8 @@ export function useBrowserTasks(
   messages: readonly Message[],
   presented: boolean,
 ) {
+  const uiText = useTranslation('activity');
+
   const current = useRef({ model, enabled, reveal });
   current.current = { model, enabled, reveal };
   const tabs = model.mountedTabs ?? model.tabs;
@@ -47,7 +50,7 @@ export function useBrowserTasks(
     const pages = new Map<string, TaskPage>();
     const siblings = new Map<string, TaskPage[]>();
     const missing = (): TaskPage => ({
-      title: '网页记录',
+      title: uiText('pageHistory'),
       sequence: 0,
       control: 'released',
       controlled: false,
@@ -103,7 +106,7 @@ export function useBrowserTasks(
       missing,
       displayed.current?.scope === scope ? displayed.current?.sequences : undefined,
     );
-  }, [tabs, enabled, records, missingPage, messages, scope, selected]);
+  }, [uiText, tabs, enabled, records, missingPage, messages, scope, selected]);
   useLayoutEffect(() => {
     // Retain only the displayed binding sequence across the short interval
     // between native release and the persisted tool receipt.
@@ -115,16 +118,32 @@ export function useBrowserTasks(
   return tasks;
 }
 
-const browserName = '内置浏览器';
+const browserName = () => displayText('activity', 'builtInBrowser');
 const statusLabels = {
-  running: '进行中',
-  handoff: '等待用户操作',
-  ended: '已结束',
-  completed: '已完成',
-  stopped: '已停止',
-  failed: '未完成',
-  partial: '部分失败',
-  unknown: '待确认',
+  get running() {
+    return displayText('activity', 'inProgress');
+  },
+  get handoff() {
+    return displayText('activity', 'waitingForUser');
+  },
+  get ended() {
+    return displayText('activity', 'ended');
+  },
+  get completed() {
+    return displayText('activity', 'completed');
+  },
+  get stopped() {
+    return displayText('activity', 'stopped');
+  },
+  get failed() {
+    return displayText('activity', 'incomplete');
+  },
+  get partial() {
+    return displayText('activity', 'partiallyFailed');
+  },
+  get unknown() {
+    return displayText('activity', 'awaitingConfirmation');
+  },
 };
 
 function browserTaskStatus(
@@ -187,28 +206,30 @@ function browserTaskStatus(
 }
 
 function stepLabel(item: Message) {
-  if (item.browserWaitExpired) return '等待到期，网页尚未出现目标文字';
-  if (item.toolName === 'shell_execute') return '已运行命令';
+  if (item.browserWaitExpired) return displayText('activity', 'timedOutWaitingForTextOnThe');
+  if (item.toolName === 'shell_execute') return displayText('activity', 'ranCommand');
   if (completedBrowserTool(item)) {
-    const action = item.target || (item.title !== '浏览器操作' && item.title);
-    return action ? `使用了浏览器 · ${action}` : '使用了浏览器';
+    const action = item.target || (item.browserOperation !== 'script' && item.title);
+    return action
+      ? displayText('activity', 'usedBrowser', [action])
+      : displayText('activity', 'browserTaskCardUsedBrowser');
   }
   switch (item.status) {
     case 'failed':
-      return '浏览器操作失败';
+      return displayText('activity', 'browserActionFailed');
     case 'rejected':
-      return '已拒绝';
+      return displayText('activity', 'denied');
     case 'cancelled':
     case 'interrupted':
-      return '已停止';
+      return displayText('activity', 'stopped');
     case 'not_executed':
-      return '未执行';
+      return displayText('activity', 'notRun');
     case 'running':
-      return item.title || '正在使用浏览器';
+      return item.title || displayText('activity', 'usingBrowser');
     case 'queued':
-      return '等待执行';
+      return displayText('activity', 'waitingToRun');
     default:
-      return '待确认';
+      return displayText('activity', 'awaitingConfirmation');
   }
 }
 
@@ -225,6 +246,8 @@ export function BrowserTaskCard({
   cancelling?: boolean;
   ended?: boolean;
 }) {
+  const uiText = useTranslation('activity');
+
   const [expanded, setExpanded] = useState(false);
   const page = useContext(BrowserTasksContext).get(turnId);
   const active = useConversationReadActive();
@@ -246,6 +269,7 @@ export function BrowserTaskCard({
         archived?: TaskPage['archived'];
         operating: boolean;
         purpose?: string;
+        waitedTarget?: string;
         receipt?: Message['browserTask'];
       }
     | undefined
@@ -336,47 +360,51 @@ export function BrowserTaskCard({
   )
     purpose = last.target;
   else if (previous?.purpose && (!last || last.executionUnconfirmed)) purpose = previous.purpose;
+  const waitedTarget = page?.waitingForText ? last?.target : previous?.waitedTarget;
   useLayoutEffect(() => {
     confirmed.current = status
-      ? { identity, status, archived, operating, purpose, receipt }
+      ? { identity, status, archived, operating, purpose, receipt, waitedTarget }
       : undefined;
-  }, [identity, status, archived, operating, purpose, receipt]);
+  }, [identity, status, archived, operating, purpose, receipt, waitedTarget]);
   if (!page) return null;
   const settled = !!status && status !== 'running' && status !== 'handoff';
   const result = status === 'completed' && !archived;
   const compact = settled && !result;
   const inPanel = !settled && !archived && page.inPanel;
-  const waitDescription = /^(?:正在|继续)?等待|^(?:waiting|wait)\b/iu;
   const title =
     messages.find(
-      (item) => completedBrowserTool(item) && item.target && !waitDescription.test(item.target),
-    )?.target ?? (status === 'running' ? '正在使用浏览器' : usedBrowserLabel);
+      (item) =>
+        completedBrowserTool(item) &&
+        item.target &&
+        item.browserOperation !== 'wait' &&
+        item.target !== waitedTarget,
+    )?.target ?? (status === 'running' ? uiText('usingBrowser') : usedBrowserLabel());
   const live = status === 'running' && page.controlled && page.control === 'active';
   const closed = archived === 'closed';
   const waiting =
     status === 'running' &&
     ((live && page.waitingForText) ||
       (last?.status === 'running' &&
-        last.title === '等待网页状态' &&
+        last.browserOperation === 'wait' &&
         last.dispatchCommitted !== false));
   const pageTitle = archived ? saved?.title : page.title;
   const caption = waiting
-    ? (page.waitingForText && last?.target) || '等待网页状态'
-    : settled && purpose && waitDescription.test(purpose)
-      ? pageTitle || usedBrowserLabel
+    ? (page.waitingForText && last?.target) || uiText('waitingForPageState')
+    : settled && purpose && (last?.browserOperation === 'wait' || purpose === waitedTarget)
+      ? pageTitle || usedBrowserLabel()
       : purpose || pageTitle;
   const statusText = status
     ? statusLabels[status]
     : archived === 'unavailable'
-      ? '暂不可用'
+      ? uiText('unavailable')
       : undefined;
   const label = archived
     ? closed
-      ? '网页已关闭'
-      : '网页记录'
+      ? uiText('pageClosed')
+      : uiText('pageHistory')
     : page.background
-      ? '恢复后台网页'
-      : '在内置浏览器中查看';
+      ? uiText('restoreBackgroundPage')
+      : uiText('viewInBuiltInBrowser');
   return (
     <div
       className="browser-task"
@@ -401,19 +429,19 @@ export function BrowserTaskCard({
           <span className="browser-task-bar">
             <span className="browser-task-surface">
               <HugeiconsIcon icon={browserControlIcon} size={20} aria-hidden="true" />
-              {browserName}
+              {browserName()}
             </span>
           </span>
           <span className="browser-task-caption">{caption && <bdi>{caption}</bdi>}</span>
           <span className="browser-task-status" aria-live="polite">
-            {operating && !waiting ? 'Agent 正在操作' : statusText}
+            {operating && !waiting ? uiText('agentInControl') : statusText}
           </span>
         </span>
         <span className="browser-task-screen">
           {inPanel && (
             <span className="browser-panel-notice">
               <HugeiconsIcon icon={BrowserIcon} size={22} aria-hidden="true" />
-              浏览器已在侧边面板中打开
+              {uiText('browserOpenInSidePanel')}
             </span>
           )}
           <BrowserTaskPreview

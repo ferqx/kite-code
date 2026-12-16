@@ -1,14 +1,37 @@
 import type { OfficeRequestOutcome } from '../src/output-files-bridge';
 import { isolatedPreviewChromeCss as officeChromeCss } from './isolated-preview-chrome';
+import { nativeText } from './native-copy';
 
 export { officeChromeCss };
 
+const requestLabels = () => ({
+  sending: nativeText('sending'),
+  close: nativeText('closeChangeRequest'),
+  closeHint: nativeText('closeTheEditorWithoutWithdrawingTheSentRequest'),
+  limit: nativeText('maximum16000Characters'),
+  unknown: nativeText('deliveryUnconfirmed'),
+  retry: nativeText('notSentCheckChatStatusAndTryAgain'),
+  cancel: nativeText('cancelChangeRequest'),
+  cancelHint: nativeText('escToCancel'),
+  title: nativeText('askTheAgentForChanges'),
+  label: nativeText('requestedChanges'),
+  hint: nativeText('sendShortcutHint'),
+  placeholder: nativeText('describeTheChanges'),
+  send: nativeText('send'),
+});
 /** Runs only in a separate trusted, script-free input view, never the Office document. */
-function installOfficeRequest(label: string) {
+function installOfficeRequest(label: string, labels: ReturnType<typeof requestLabels>) {
   const input = document.querySelector('textarea')!;
   const status = document.querySelector('[role="status"]')!;
   const send = document.querySelector<HTMLButtonElement>('[data-send]')!;
   const cancel = document.querySelector<HTMLButtonElement>('[data-cancel]')!;
+  document.querySelector('.request')!.setAttribute('aria-label', labels.title);
+  input.setAttribute('aria-label', labels.label);
+  input.title = labels.hint;
+  input.placeholder = labels.placeholder;
+  send.textContent = labels.send;
+  cancel.setAttribute('aria-label', labels.cancel);
+  cancel.title = labels.cancelHint;
   document.querySelector('[data-location]')!.textContent = label;
   status.textContent = '';
   let composing = false;
@@ -22,9 +45,9 @@ function installOfficeRequest(label: string) {
     pending = { serial: ++serial, prompt: input.value };
     input.readOnly = true;
     send.disabled = true;
-    status.textContent = '正在发送…';
-    cancel.setAttribute('aria-label', '关闭修改请求');
-    cancel.title = '关闭输入，不撤销已发送请求';
+    status.textContent = labels.sending;
+    cancel.setAttribute('aria-label', labels.close);
+    cancel.title = labels.closeHint;
   };
   input.addEventListener('compositionstart', (e) => {
     if (e.isTrusted) composing = true;
@@ -67,7 +90,7 @@ function installOfficeRequest(label: string) {
     if (e.isTrusted) cancelled = true;
   });
   input.addEventListener('input', () => {
-    if (!locked) status.textContent = input.value.length >= 16000 ? '最多 16000 字符' : '';
+    if (!locked) status.textContent = input.value.length >= 16000 ? labels.limit : '';
   });
   (globalThis as unknown as { kiteOfficeRequest: unknown }).kiteOfficeRequest = {
     read: () => ({ cancelled, ...(pending ? { pending } : {}) }),
@@ -78,17 +101,14 @@ function installOfficeRequest(label: string) {
         return;
       }
       status.textContent =
-        outcome.message ||
-        (outcome.status === 'unknown'
-          ? '发送结果待核实，请在会话中查看原请求。不会重复发送。'
-          : '尚未发送，请检查会话状态后重试。');
+        outcome.message || (outcome.status === 'unknown' ? labels.unknown : labels.retry);
       if (outcome.status === 'failed') {
         pending = undefined;
         locked = false;
         input.readOnly = false;
         send.disabled = false;
-        cancel.setAttribute('aria-label', '取消修改请求');
-        cancel.title = 'Esc 取消';
+        cancel.setAttribute('aria-label', labels.cancel);
+        cancel.title = labels.cancelHint;
         input.focus();
       }
     },
@@ -97,7 +117,7 @@ function installOfficeRequest(label: string) {
 }
 export const officeRequestWorld = 1005;
 export const officeRequestInstallScript = (label: string) =>
-  `(${installOfficeRequest.toString()})(${JSON.stringify(label)})`;
+  `(${installOfficeRequest.toString()})(${JSON.stringify(label)},${JSON.stringify(requestLabels())})`;
 export const officeRequestReadScript = 'globalThis.kiteOfficeRequest?.read()';
 export const officeRequestSettleScript = (serial: number, outcome: OfficeRequestOutcome) =>
   `globalThis.kiteOfficeRequest?.settle(${JSON.stringify(serial)},${JSON.stringify(outcome)})`;

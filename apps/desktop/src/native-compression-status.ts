@@ -1,4 +1,6 @@
 import type { Execution, Run } from '@kite-ai/client';
+import { displayText } from '@kite-ai/ui/desktop/messages';
+
 import type { NativeCompressionSubmission } from './native-bridge';
 
 export function compressionInFlight({ phase, run }: NativeCompressionSubmission): boolean {
@@ -72,60 +74,106 @@ export function manualCompressionAdmission(view: CompressionActivity): {
   return { historicalShellReads };
 }
 
-const failureReasons = new Map<string, string>([
-  ['input_busy', '当前会话仍有工作，请结束后再压缩'],
-  ['session_busy', '当前轮次仍在执行，请等它结束后再压缩'],
-  ['recovery_required', '会话有待恢复的执行记录，请先核对原任务'],
-  ['session_recovery_required', '会话有待恢复的执行记录，请先核对原任务'],
-  ['context_rewound', '会话已切换上下文版本，请核对后再压缩'],
-  ['model_unavailable', '当前会话的模型不可用，请检查模型设置'],
-  ['compression_run_active', '当前轮次仍在执行，请等它结束后再压缩'],
-  ['compression_input_submitting', '上一条输入仍在提交，请等待提交结果'],
-  ['compression_waiting_for_answer', '当前轮次正在等你回答问题或确认计划'],
-  ['compression_execution_active', '会话里还有排队或正在执行的工具操作'],
-  ['compression_execution_outcome_unknown', '会话里还有结果未核实的工具执行，请先核对执行轨迹'],
-  ['compression_shell_read_unverified', '无法确认旧 Shell 读取所属的轮次已经结束'],
-  ['execution_group_fenced', '会话正在受另一项未结清的操作保护，请先核对该操作的结果'],
-  ['input_pending', '会话里还有输入等待执行接收'],
-  ['context_view_unavailable', '当前会话读取尚未就绪，请等会话加载后重试'],
-  ['compression_permission_unverified', '无法确认当前会话的权限，请刷新会话后重试'],
-  ['compression_execution_unverified', '无法确认当前轮次是否结束，请刷新会话后核对'],
-  ['native_generation_changed', '桌面连接已重新建立，请在当前会话再次发起压缩'],
-  ['native_selection_changed', '所选会话已切换，请在目标会话再次发起压缩'],
-  ['context_observation_changed', '这次读取的上下文已经过期，请重新读取'],
-  ['context_selection_changed', '所选上下文已变化，请重新核对会话'],
-  ['compression_selection_changed', '当前压缩点或所选上下文已变化，请重新核对会话'],
-  ['compression_context_changed', '压缩期间有新内容进入了上下文'],
-  ['compression_conflict', '这次压缩使用的压缩点已发生变化'],
-  ['workspace_identity_unavailable', '工作区路径当前不可确认，请检查工作区是否仍可访问'],
-  ['permission_denied', '当前身份没有在此会话中发起压缩的权限'],
-  ['child_session_readonly', '子会话为只读，请回到主会话操作'],
-  ['group_root_required', '只能从主会话发起手动压缩'],
-  ['capability_unavailable', '当前连接的 Kite 服务未提供手动压缩能力'],
-  ['compression_unavailable', '当前会话没有可用的压缩配置'],
-  ['compression_slot_conflict', '当前会话配置了多个压缩实现'],
-  ['compression_no_new_messages', '当前没有可新增压缩的内容'],
-  ['compression_not_reducible', '当前上下文可缩减的内容不足'],
-  ['compression_insufficient_space', '模型输入窗口不足以生成这次摘要'],
-  ['compression_content_unsupported', '当前上下文包含压缩功能无法处理的历史内容'],
-  ['compression_summary_invalid', '模型返回的摘要未通过压缩校验'],
-  ['compression_configuration_invalid', '当前压缩配置未通过校验'],
-  ['image_delivery_pending', '会话中仍有未完成交付的图片，请先继续原任务'],
-  ['context_item_too_large', '读取所选上下文时，有一条记录超出了大小限制'],
-  ['compression_reset_unsafe', '恢复完整上下文会超出当前模型的输入预算'],
-  ['model_response_incomplete', '模型摘要传输中断，未收到完整响应'],
-  ['model_connection_failed', '无法连接模型服务生成摘要'],
-  ['model_provider_unavailable', '模型服务暂时无法生成摘要'],
-  ['model_authentication_failed', '模型服务拒绝了当前连接的凭据'],
-  ['model_permission_denied', '当前模型连接没有执行这次摘要请求的权限'],
-  ['model_payment_required', '模型服务要求处理计费'],
-  ['model_body_storage_full', 'Kite 数据磁盘空间不足'],
-  ['worker_unavailable', '读取会话时，本地会话服务暂不可用'],
-  ['service_unavailable', 'Kite 服务暂不可用'],
-  ['service_draining', 'Kite 服务正在关闭'],
-  ['service_shutdown', 'Kite 服务关闭时中断了压缩'],
-  ['execution_failed', '执行记录未提供更具体的失败原因'],
-]);
+const failureReasons = () =>
+  new Map<string, string>([
+    ['input_busy', displayText('activity', 'waitForCurrentWorkToFinishBefore')],
+    ['session_busy', displayText('activity', 'waitForThisTurnToEndBefore')],
+    ['recovery_required', displayText('activity', 'checkTheOriginalTaskBeforeRecoveringThis')],
+    [
+      'session_recovery_required',
+      displayText('activity', 'checkTheOriginalTaskBeforeRecoveringThis'),
+    ],
+    ['context_rewound', displayText('activity', 'contextVersionChangedCheckBeforeCompacting')],
+    ['model_unavailable', displayText('activity', 'modelUnavailableCheckModelSettings')],
+    ['compression_run_active', displayText('activity', 'waitForThisTurnToEndBefore')],
+    [
+      'compression_input_submitting',
+      displayText('activity', 'waitForThePreviousSubmissionToFinish'),
+    ],
+    [
+      'compression_waiting_for_answer',
+      displayText('activity', 'answerTheQuestionOrConfirmThePlan'),
+    ],
+    ['compression_execution_active', displayText('activity', 'toolsAreQueuedOrRunning')],
+    [
+      'compression_execution_outcome_unknown',
+      displayText('activity', 'unverifiedToolResultsCheckTheTraceFirst'),
+    ],
+    [
+      'compression_shell_read_unverified',
+      displayText('activity', 'cannotConfirmTheTurnContainingAnEarlier'),
+    ],
+    ['execution_group_fenced', displayText('activity', 'anotherActionIsPendingCheckItsResult')],
+    ['input_pending', displayText('activity', 'inputStillAwaitingExecution')],
+    ['context_view_unavailable', displayText('activity', 'retryAfterTheChatLoads')],
+    [
+      'compression_permission_unverified',
+      displayText('activity', 'permissionsUnconfirmedRefreshChatAndRetry'),
+    ],
+    [
+      'compression_execution_unverified',
+      displayText('activity', 'turnEndUnconfirmedRefreshChatToCheck'),
+    ],
+    [
+      'native_generation_changed',
+      displayText('activity', 'desktopReconnectedRestartCompactionInThisChat'),
+    ],
+    [
+      'native_selection_changed',
+      displayText('activity', 'chatChangedRestartCompactionInTheTarget'),
+    ],
+    ['context_observation_changed', displayText('activity', 'contextExpiredReloadIt')],
+    ['context_selection_changed', displayText('activity', 'contextChangedCheckChatAgain')],
+    [
+      'compression_selection_changed',
+      displayText('activity', 'checkpointOrContextChangedCheckChatAgain'),
+    ],
+    ['compression_context_changed', displayText('activity', 'newContextArrivedDuringCompaction')],
+    ['compression_conflict', displayText('activity', 'compactionCheckpointChanged')],
+    [
+      'workspace_identity_unavailable',
+      displayText('activity', 'workspacePathUnverifiedCheckAccess'),
+    ],
+    ['permission_denied', displayText('activity', 'youCannotCompactThisChat')],
+    ['child_session_readonly', displayText('activity', 'readOnlyChildChatReturnToMain')],
+    ['group_root_required', displayText('activity', 'manualCompactionRequiresTheMainChat')],
+    ['capability_unavailable', displayText('activity', 'connectedKiteServiceDoesNotSupportManual')],
+    ['compression_unavailable', displayText('activity', 'noCompactionConfigurationAvailable')],
+    ['compression_slot_conflict', displayText('activity', 'multipleCompactionMethodsConfigured')],
+    ['compression_no_new_messages', displayText('activity', 'nothingNewToCompact')],
+    ['compression_not_reducible', displayText('activity', 'notEnoughContextCanBeReduced')],
+    ['compression_insufficient_space', displayText('activity', 'inputWindowTooSmallForSummary')],
+    [
+      'compression_content_unsupported',
+      displayText('activity', 'contextContainsUnsupportedHistory'),
+    ],
+    ['compression_summary_invalid', displayText('activity', 'summaryFailedValidation')],
+    ['compression_configuration_invalid', displayText('activity', 'invalidCompactionSettings')],
+    [
+      'image_delivery_pending',
+      displayText('activity', 'imagesPendingDeliveryResumeOriginalTaskFirst'),
+    ],
+    ['context_item_too_large', displayText('activity', 'aContextRecordExceedsTheSizeLimit')],
+    ['compression_reset_unsafe', displayText('activity', 'fullContextExceedsTheCurrentModelInput')],
+    [
+      'model_response_incomplete',
+      displayText('activity', 'summaryTransferInterruptedResponseIncomplete'),
+    ],
+    ['model_connection_failed', displayText('activity', 'cannotConnectToModelForSummarization')],
+    ['model_provider_unavailable', displayText('activity', 'modelServiceCannotSummarizeNow')],
+    ['model_authentication_failed', displayText('activity', 'modelServiceRejectedCredentials')],
+    [
+      'model_permission_denied',
+      displayText('activity', 'modelConnectionLacksPermissionToSummarize'),
+    ],
+    ['model_payment_required', displayText('activity', 'modelBillingRequiresAttention')],
+    ['model_body_storage_full', displayText('activity', 'notEnoughDiskSpaceForKiteData')],
+    ['worker_unavailable', displayText('activity', 'localChatServiceUnavailable')],
+    ['service_unavailable', displayText('activity', 'kiteServiceUnavailable')],
+    ['service_draining', displayText('activity', 'kiteServiceShuttingDown')],
+    ['service_shutdown', displayText('activity', 'serviceShutdownInterruptedCompaction')],
+    ['execution_failed', displayText('activity', 'noFurtherFailureDetailsRecorded')],
+  ]);
 
 function isFailureCode(value: unknown): value is string {
   return typeof value === 'string' && /^[a-z][a-z0-9_]{0,80}$/.test(value);
@@ -133,7 +181,9 @@ function isFailureCode(value: unknown): value is string {
 
 export function compressionFailureReason(value: unknown): string | undefined {
   const code = compressionFailureCode(value);
-  return code ? (failureReasons.get(code) ?? `错误代码 ${code}`) : undefined;
+  return code
+    ? (failureReasons().get(code) ?? displayText('activity', 'compressionStatusErrorCode', [code]))
+    : undefined;
 }
 
 function compressionFailureCode(value: unknown): string | undefined {
@@ -160,15 +210,20 @@ export function manualCompressionFailure(value: unknown, rejected = false) {
   const code = compressionFailureCode(value);
   const outcomeUnknown = !rejected && (!code || uncertainReceipts.has(code));
   if (outcomeUnknown)
-    return { outcomeUnknown, message: '压缩结果待核对，请从「会话工具」的 Context 查询原结果。' };
+    return {
+      outcomeUnknown,
+      message: displayText('activity', 'compactionUnverifiedCheckTheOriginalResultIn'),
+    };
   if (code === 'compression_intent_pending' || code === 'compression_intent_already_saved')
     return {
       outcomeUnknown,
-      message: '当前会话有一项压缩或重置等待核对，请在「会话工具」的 Context 查询。',
+      message: displayText('activity', 'compactionOrResetPendingVerificationCheckChat'),
     };
   const reason = compressionFailureReason(value);
   return {
     outcomeUnknown,
-    message: reason ? `无法手动压缩。${reason}。` : '手动压缩被拒绝，服务未返回具体原因。',
+    message: reason
+      ? displayText('activity', 'manualCompactionUnavailable', [reason])
+      : displayText('activity', 'manualCompactionDeniedWithoutAReason'),
   };
 }

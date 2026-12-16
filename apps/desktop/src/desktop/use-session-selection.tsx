@@ -1,5 +1,7 @@
 import { ClientError } from '@kite-ai/client';
 import { questionDraftKey } from '@kite-ai/ui';
+import { displayText } from '@kite-ai/ui/desktop/messages';
+
 import { annotationReceiptRefs } from '../browser-annotation-content';
 import type { NativeDirectory, NativeResult, NativeState } from '../native-bridge';
 import { type NativePreparedModels, nativeModelScope } from '../native-model-picker';
@@ -590,8 +592,8 @@ export function useSessionSelection(
           nonce,
           text:
             target.kind === 'already_source'
-              ? '当前已是工作树的创建来源会话；返回来源只切换查看的会话，不改变执行目录或删除工作树。'
-              : '无法核实工作树的唯一来源会话。请从侧栏选择来源项目或会话；草稿和工作树均已保留，未发送模型任务。',
+              ? displayText('activity', 'alreadyInTheWorktreeSSourceChat')
+              : displayText('activity', 'cannotIdentifyAUniqueSourceChatChoose'),
         });
         return;
       }
@@ -601,7 +603,7 @@ export function useSessionSelection(
         setWorktreeExitNotice({
           key: imageScope(original.storeId, target.sessionId),
           nonce: nonce + 1,
-          text: '已返回来源会话；工作树、未发送草稿和原任务均保留。',
+          text: displayText('activity', 'returnedToTheSourceChatTheWorktree'),
         });
     } finally {
       if (worktreeExitRead.current === operation) {

@@ -21,6 +21,7 @@ const messages = (count: number): Message[] =>
 
 async function fixture(count = 220, holdAnimationFrames = false) {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { pretendToBeVisual: true });
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   const original = new Map<string, PropertyDescriptor | undefined>();
   const resizeObservers = new Set<ResizeObserverStub>();
   class ResizeObserverStub {

@@ -5,6 +5,7 @@ import {
   PluginIdentity,
   ScrollArea,
 } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import type { ReactNode, Ref } from 'react';
 import { appHasAccount, appStatus, trialDraft, type useAppInstall } from './native-app-catalogue';
 import {
@@ -12,6 +13,8 @@ import {
   nativeCatalogueConnections,
 } from './native-catalogue-connections';
 import { nativeMarketSourceLabels } from './native-market-source-labels';
+import { catalogueText } from './native-plugin-display';
+
 import '../../../packages/plugins/assets/cover/artwork.css';
 import {
   type AppCategoryFilter,
@@ -120,6 +123,8 @@ export function CatalogueDetail({
   footer?: ReactNode;
   viewport?: Ref<HTMLElement>;
 }) {
+  const settingsCopy = useTranslation('settings');
+
   const summary = description && (
     <p
       className="plugin-entry-summary"
@@ -153,7 +158,10 @@ export function CatalogueDetail({
         <>
           <ScrollArea
             className="skill-reading"
-            viewportProps={{ tabIndex: 0, 'aria-label': '技能内容' }}
+            viewportProps={{
+              tabIndex: 0,
+              'aria-label': settingsCopy('pluginStorefrontSkillContent'),
+            }}
             viewportClassName="skill-reading-viewport"
           >
             {children}
@@ -197,13 +205,15 @@ export function CatalogueCard({
   action,
   error,
 }: CardProps) {
+  const settingsCopy = useTranslation('settings');
+
   return (
     <li className="kite-marketplace-card" data-marketplace-entry={id}>
       <NativeButton
         className="kite-marketplace-card-entry"
         type="button"
         disabled={disabled}
-        aria-label={label ?? `查看 ${name} 详情`}
+        aria-label={label ?? settingsCopy('view0Details', { 0: String(name) })}
         onClick={(event) => open(event.currentTarget)}
       >
         {skill ? (
@@ -257,14 +267,20 @@ export function InstallButton({
   pending?: boolean;
   onInstall?(trigger: HTMLElement): void;
 }) {
+  const settingsCopy = useTranslation('settings');
+
   const busy = pending || installation.busy === app.entryId;
   const check = !form && details && installation.needsCheck(app.entryId);
-  const label = check ? '核对连接结果' : '连接';
+  const label = check ? settingsCopy('checkConnectionResult') : settingsCopy('connect');
   const hint =
     setupHint ??
     (app.personalToken
-      ? `使用${app.credentialGuide?.label ?? '个人访问令牌'}连接`
-      : '安装后在系统默认浏览器中授权');
+      ? settingsCopy('connectUsing0', {
+          0: String(
+            catalogueText(app.credentialGuide?.label) ?? settingsCopy('personalAccessToken'),
+          ),
+        })
+      : settingsCopy('authorizeInYourDefaultBrowserAfter'));
   return (
     <Button
       type={form ? 'submit' : 'button'}
@@ -274,13 +290,13 @@ export function InstallButton({
       className={details ? 'primary disabled:opacity-50' : undefined}
       title={hint}
       aria-description={hint}
-      aria-label={details ? label : `${label} ${app.name}`}
+      aria-label={details ? label : `${label} ${catalogueText(app.name)}`}
       aria-busy={busy || undefined}
       disabled={!!installation.busy || busy || disabled}
       onClick={onInstall ? (event) => onInstall(event.currentTarget) : undefined}
     >
       {busy ? <ButtonSpinner active /> : !check && <StoreIcon name="Plus" size={15} />}
-      {busy && details ? '正在连接…' : label}
+      {busy && details ? settingsCopy('pluginStorefrontConnecting') : label}
     </Button>
   );
 }
@@ -312,6 +328,8 @@ export function PluginCards({
   empty: boolean;
   onClearSearch(): void;
 }) {
+  const settingsCopy = useTranslation('settings');
+
   const sources = nativeMarketSourceLabels(plugins);
   const entries: (NativeInstalledPlugin | PluginApp)[] = [
     ...apps.map(
@@ -329,8 +347,8 @@ export function PluginCards({
     const app = 'entryId' in entry ? entry : pluginApp(entry.marketplaceEntryId);
     if (app?.retired && !plugin) return [];
     if (!matchesAppCategory(category, plugin?.marketplaceEntryId ?? app?.entryId)) return [];
-    const name = app?.name ?? plugin!.manifest.name;
-    const description = app?.description ?? plugin?.manifest.description;
+    const name = catalogueText(app?.name) ?? plugin!.manifest.name;
+    const description = catalogueText(app?.description) ?? plugin?.manifest.description;
     const needsInstall = !!app && !plugin?.installationComplete;
     const status = plugin && app && !needsInstall ? appStatus(plugin) : undefined;
     const hasUpdate =
@@ -339,18 +357,22 @@ export function PluginCards({
       plugin?.manifest.version &&
       versions?.[app.entryId] &&
       plugin.manifest.version !== versions[app.entryId];
-    const state = plugin && !needsInstall ? '已安装' : undefined;
+    const state = plugin && !needsInstall ? settingsCopy('installed') : undefined;
     const repository = plugin && !app ? sources.repository(plugin) : undefined;
-    const meta = [state, hasUpdate && '有新版本', repository].filter(Boolean).join(' · ');
+    const meta = [state, hasUpdate && settingsCopy('updateAvailable'), repository]
+      .filter(Boolean)
+      .join(' · ');
     if (
       query &&
       ![
         name,
         description,
         meta,
-        appCategoryLabels[app?.category ?? 'custom'],
-        app && appEcosystemLabels[app.ecosystem],
-        app?.credentialGuide?.label,
+        catalogueText(appCategoryLabels[app?.category ?? 'custom']),
+        app && catalogueText(appEcosystemLabels[app.ecosystem]),
+        app?.name,
+        app?.description,
+        catalogueText(app?.credentialGuide?.label),
         plugin?.manifest.author?.name,
         plugin?.source,
       ].some((value) => value?.toLowerCase().includes(query))
@@ -358,7 +380,7 @@ export function PluginCards({
       return [];
     const id = app?.entryId ?? plugin!.pluginId;
     const trial = plugin && onTryExample ? trialDraft(plugin) : undefined;
-    const action = trial ? '试用' : '管理';
+    const action = trial ? settingsCopy('try') : settingsCopy('manage');
     const label = plugin && !app ? sources.label(plugin) : name;
     const locked = disabled || !!installation.busy;
     return [
@@ -366,7 +388,7 @@ export function PluginCards({
         key={id}
         id={id}
         name={name}
-        label={`查看 ${label} 详情`}
+        label={settingsCopy('view0Details', { 0: String(label) })}
         description={description}
         meta={meta}
         active={appHasAccount(status)}
@@ -405,9 +427,9 @@ export function PluginCards({
       (query &&
         ![
           guide.name,
-          guide.description,
-          appCategoryLabels[guide.category],
-          appEcosystemLabels[guide.ecosystem],
+          catalogueText(guide.description),
+          catalogueText(appCategoryLabels[guide.category]),
+          catalogueText(appEcosystemLabels[guide.ecosystem]),
         ].some((value) => value.toLowerCase().includes(query)))
     )
       continue;
@@ -416,7 +438,7 @@ export function PluginCards({
         key={guide.id}
         id={`guide:${guide.id}`}
         name={guide.name}
-        description={guide.description}
+        description={catalogueText(guide.description)}
         disabled={disabled}
         open={(trigger) => onOpenGuide(trigger, guide)}
         action={
@@ -424,7 +446,7 @@ export function PluginCards({
             app={{ entryId: `guide:${guide.id}`, name: guide.name }}
             installation={installation}
             disabled={disabled}
-            setupHint="打开应用详情，再选择要授权的服务"
+            setupHint={settingsCopy('openAppDetailsAndChooseA')}
             onInstall={(trigger) => onOpenGuide(trigger, guide)}
           />
         }
@@ -433,7 +455,7 @@ export function PluginCards({
   }
   if (cards.length)
     return (
-      <ul className="kite-marketplace-grid" aria-label="插件目录">
+      <ul className="kite-marketplace-grid" aria-label={settingsCopy('pluginDirectory')}>
         {cards}
       </ul>
     );
@@ -441,11 +463,15 @@ export function PluginCards({
   return (
     <div className="kite-plugin-empty">
       <p role="status">
-        {query ? '没有匹配的应用。' : category === 'all' ? '暂无应用。' : '这个分类暂无应用。'}
+        {query
+          ? settingsCopy('noMatchingApps')
+          : category === 'all'
+            ? settingsCopy('noAppsYet')
+            : settingsCopy('noAppsInThisCategory')}
       </p>
       {query && (
         <Button type="button" size="sm" variant="ghost" onClick={onClearSearch}>
-          清除搜索
+          {settingsCopy('clearSearch')}
         </Button>
       )}
     </div>

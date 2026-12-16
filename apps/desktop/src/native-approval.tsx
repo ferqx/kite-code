@@ -5,6 +5,7 @@ import {
   requiresInteractionAttachment,
 } from '@kite-ai/ui';
 import { Approval, type ApprovalHeaderProps } from '@kite-ai/ui/desktop';
+import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import { nativeFileEditBatchApproval } from './native-file-edit-batch-approval';
 import {
   type NativeToolExecution,
@@ -78,13 +79,14 @@ function mcpApprovalSummary(policy: unknown): string | undefined {
   return undefined;
 }
 function shellOnceLabel(policy: ReturnType<typeof approvalPolicy>) {
-  if (policy.macosGui) return '仅此次允许图形执行';
-  if (policy.nativeWindows) return '仅此次';
-  if (policy.ambiguous) return '批准（范围未确认）';
-  if (policy.scope?.outside && policy.scope.online) return '允许联网及工作区外写入';
-  if (policy.scope?.outside) return '允许写入工作区外';
-  if (policy.scope?.online) return '允许联网';
-  return policy.scope ? '允许运行' : undefined;
+  if (policy.macosGui) return displayText('activity', 'allowGraphicalExecutionThisTimeOnly');
+  if (policy.nativeWindows) return displayText('activity', 'justThisOnce');
+  if (policy.ambiguous) return displayText('activity', 'approveScopeUnconfirmed');
+  if (policy.scope?.outside && policy.scope.online)
+    return displayText('activity', 'allowNetworkAccessAndWritesOutsideThe');
+  if (policy.scope?.outside) return displayText('activity', 'allowWritesOutsideTheWorkspace');
+  if (policy.scope?.online) return displayText('activity', 'allowInternetAccess');
+  return policy.scope ? displayText('activity', 'allowExecution') : undefined;
 }
 
 function canonicalWebOrigin(value: unknown) {
@@ -134,9 +136,13 @@ function scopePresentation(
       typeof scope?.app === 'string'
     ) {
       descriptions.set(option.optionId, {
-        label: '本会话内允许',
+        label: displayText('activity', 'allowForThisChat'),
         direct: 'session',
-        description: `本会话内操控 ${scope.app}。${options.find((item) => item.optionId === option.optionId)?.presentation.details[0] || '允许启动、查看、点击、文本输入、打开和保存工作区文本，并关闭本次新建的后台文稿。'}`,
+        description: displayText('activity', 'controlInThisChat', [
+          scope.app,
+          options.find((item) => item.optionId === option.optionId)?.presentation.details[0] ||
+            displayText('activity', 'allowLaunchViewingClicksTextEntryOpening'),
+        ]),
       });
     } else if (
       fileEdit &&
@@ -145,8 +151,8 @@ function scopePresentation(
       typeof scope?.path === 'string'
     ) {
       descriptions.set(option.optionId, {
-        label: '允许后续编辑',
-        description: '仅限当前会话、此文件位置，不包含其他文件。',
+        label: displayText('activity', 'allowFutureEdits'),
+        description: displayText('activity', 'onlyThisFilePathInThisChat'),
       });
     } else if (
       shell &&
@@ -155,9 +161,9 @@ function scopePresentation(
       typeof scope?.commandDigest === 'string'
     ) {
       descriptions.set(option.optionId, {
-        label: '本会话内允许',
+        label: displayText('activity', 'allowForThisChat'),
         direct: 'session',
-        description: '仅限本会话内相同的命令、执行环境和权限范围。',
+        description: displayText('activity', 'onlyIdenticalCommandsEnvironmentsAndPermissionsIn'),
       });
     } else if (
       shell &&
@@ -172,9 +178,9 @@ function scopePresentation(
         .map((arg) => (/^[\p{L}\p{N}_.:/@+-]+$/u.test(arg) ? arg : JSON.stringify(arg)))
         .join(' ');
       descriptions.set(option.optionId, {
-        label: '允许类似命令',
+        label: displayText('activity', 'allowSimilarCommands'),
         direct: 'prefix',
-        description: `「${prefix}」可使用不同参数，授权适用于当前工作区的所有会话。`,
+        description: displayText('activity', 'mayUseDifferentArgumentsInAllChats', [prefix]),
       });
     } else if (
       shell &&
@@ -186,11 +192,17 @@ function scopePresentation(
       const networkOnly = !policy.ambiguous && policy.scope?.online && !policy.scope.outside;
       const extra =
         !policy.ambiguous && policy.scope?.outside && policy.scope.online
-          ? '本选项包含联网和工作区外写入。'
+          ? displayText('activity', 'includesInternetAccessAndWritesOutsideThe')
           : '';
       descriptions.set(option.optionId, {
-        label: networkOnly ? '允许此命令后续联网' : '允许后续运行此命令',
-        description: `仅限当前会话中命令、执行环境及权限范围均相同的调用。${extra}`,
+        label: networkOnly
+          ? displayText('activity', 'allowFutureInternetAccessForThisCommand')
+          : displayText('activity', 'allowFutureRunsOfThisCommand'),
+        description: displayText(
+          'activity',
+          'approvalOnlyIdenticalCommandsEnvironmentsAndPermissionsIn',
+          [extra],
+        ),
       });
     } else if (
       webFetch &&
@@ -200,8 +212,8 @@ function scopePresentation(
       const origin = canonicalWebOrigin(scope?.origin);
       if (origin)
         descriptions.set(option.optionId, {
-          label: '允许后续访问此站点',
-          description: `仅限当前会话访问 ${origin}。`,
+          label: displayText('activity', 'allowFutureVisitsToThisSite'),
+          description: displayText('activity', 'accessInThisChatOnly', [origin]),
           title: origin,
         });
     }
@@ -231,6 +243,8 @@ export function NativeApproval({
   submission?: InteractionSubmission;
   attachment?: { phase: 'idle' | 'loading' | 'failed' | 'loaded'; retry?: () => void };
 }) {
+  const uiText = useTranslation('activity');
+
   let request = object(interaction.request);
   if (requiresInteractionAttachment(interaction)) {
     request = undefined;
@@ -303,16 +317,16 @@ export function NativeApproval({
   const worktreeAction = exact && tool === 'git.worktree@1' ? input?.action : undefined;
   const worktreeCopy =
     worktreeAction === 'create'
-      ? { label: '创建 Git 工作树', once: '允许创建' }
+      ? { label: uiText('createGitWorktree'), once: uiText('allowCreation') }
       : worktreeAction === 'remove'
-        ? { label: '移除 Git 工作树', once: '允许移除' }
+        ? { label: uiText('removeGitWorktree'), once: uiText('allowRemoval') }
         : undefined;
   const worktreeTarget = worktreeCopy
     ? typeof input?.path === 'string' && input.path.trim()
       ? input.path
       : worktreeAction === 'create' && input && !Object.hasOwn(input, 'path')
-        ? '默认位置'
-        : '目标路径尚未核实'
+        ? uiText('defaultLocation')
+        : uiText('targetPathUnverified')
     : undefined;
   const ordinaryMcp = ordinaryMcpTool.test(interaction.definitionId);
   const mcp =
@@ -325,25 +339,25 @@ export function NativeApproval({
   const mcpSummary = exact && ordinaryMcp ? mcpApprovalSummary(policy) : undefined;
   const unavailableSummary =
     attachment?.phase === 'failed'
-      ? '完整审批内容核对失败'
+      ? uiText('couldNotVerifyFullApprovalDetails')
       : attachment?.phase === 'loading'
-        ? '正在核对完整审批内容…'
-        : '完整审批内容尚不可用';
+        ? uiText('verifyingFullApprovalDetails')
+        : uiText('fullApprovalDetailsUnavailable');
   const onceLabel =
     worktreeCopy?.once ??
-    (imagePrompt ? '允许生成' : undefined) ??
+    (imagePrompt ? uiText('allowGeneration') : undefined) ??
     (command !== undefined
       ? shellOnceLabel(verifiedPolicy)
       : webFetch
-        ? '允许联网'
+        ? uiText('allowInternetAccess')
         : searchQuery
-          ? '允许搜索'
+          ? uiText('allowSearch')
           : mcpSummary
-            ? '允许调用'
+            ? uiText('allowCall')
             : batch || (verifiedPolicy.external && fileEdit)
-              ? '允许编辑'
+              ? uiText('allowEditing')
               : verifiedPolicy.external && fileRead
-                ? '允许读取'
+                ? uiText('allowReading')
                 : undefined);
   const elevated =
     command !== undefined &&
@@ -361,11 +375,13 @@ export function NativeApproval({
   const summary =
     imagePrompt ??
     (search
-      ? (searchQuery ?? (exact ? '未能核对搜索内容' : unavailableSummary))
+      ? (searchQuery ?? (exact ? uiText('couldNotVerifySearch') : unavailableSummary))
       : mcp
-        ? (mcpSummary ?? (exact ? (ordinaryMcp ? '工具不可用' : '') : unavailableSummary))
+        ? (mcpSummary ??
+          (exact ? (ordinaryMcp ? uiText('toolUnavailable') : '') : unavailableSummary))
         : worktree
-          ? (worktreeTarget ?? (exact ? '未能核对工作树操作' : unavailableSummary))
+          ? (worktreeTarget ??
+            (exact ? uiText('couldNotVerifyWorktreeAction') : unavailableSummary))
           : (webTarget ??
             (request
               ? typeof input?.path === 'string'
@@ -375,23 +391,23 @@ export function NativeApproval({
                   : JSON.stringify(input ?? request)
               : unavailableSummary)));
   const toolLabel = generation
-    ? '生成图片'
+    ? uiText('generateImage')
     : search
-      ? '网页搜索'
+      ? uiText('webSearch')
       : mcp
         ? ordinaryMcp
-          ? 'MCP 工具'
-          : 'MCP 操作'
+          ? uiText('mcpTools')
+          : uiText('mcpAction')
         : shell
           ? 'Shell'
           : worktree
-            ? (worktreeCopy?.label ?? 'Git 工作树')
+            ? (worktreeCopy?.label ?? uiText('gitWorktree'))
             : webFetch
-              ? '读取网页'
+              ? uiText('readWebPage')
               : verifiedPolicy.external && fileEdit
-                ? '编辑文件'
+                ? uiText('editFile')
                 : verifiedPolicy.external && fileRead
-                  ? '读取文件'
+                  ? uiText('readFile')
                   : interaction.definitionId;
   const tooltipText =
     search || mcp || generation
@@ -420,9 +436,9 @@ export function NativeApproval({
         }
         scopeNote={
           generation
-            ? '将图片描述发送给当前提供商，可能消耗生图额度或产生费用。'
+            ? uiText('sendTheImageDescriptionToTheCurrent')
             : command !== undefined && verifiedPolicy.nativeWindows
-              ? '此命令将以当前 Windows 用户权限运行，可访问该用户的文件和网络，不限于工作区。'
+              ? uiText('thisCommandRunsAsTheCurrentWindows')
               : elevated
                 ? shellOnceLabel(verifiedPolicy)
                 : undefined
@@ -436,9 +452,9 @@ export function NativeApproval({
         status={
           submission
             ? submission.phase === 'unknown'
-              ? '审批提交结果未知，请核对原提交。'
+              ? uiText('approvalOutcomeUnknownCheckOriginalSubmission')
               : submission.phase === 'failed'
-                ? '审批提交失败，请核对原提交。'
+                ? uiText('approvalSubmissionFailedCheckOriginalSubmission')
                 : undefined
             : undefined
         }

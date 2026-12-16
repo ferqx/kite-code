@@ -53,6 +53,7 @@ test('actual DOM keyboard clears only explicit observed grant epoch once; late r
       document: globalThis.document,
       navigator: globalThis.navigator,
     };
+  Object.defineProperty(dom.window.navigator, 'language', { value: 'zh-CN', configurable: true });
   Object.assign(globalThis, {
     window: dom.window,
     document: dom.window.document,
@@ -91,7 +92,27 @@ test('actual DOM keyboard clears only explicit observed grant epoch once; late r
     await render(facts('child', 2));
     const button = host.querySelector('button')!;
     expect(button.disabled).toBe(true);
-    await act(async () => host.querySelector<HTMLInputElement>('input')!.click());
+    const consent = host.querySelector<HTMLInputElement>('input')!;
+    await act(async () => consent.click());
+    for (const [language, label] of [
+      ['ja-JP', '範囲'],
+      ['ko-KR', '범위'],
+      ['zh-TW', '範圍'],
+      ['en-US', 'scope'],
+      ['zh-CN', '范围'],
+    ] as const) {
+      await act(() => {
+        Object.defineProperty(dom.window.navigator, 'language', {
+          configurable: true,
+          value: language,
+        });
+        dom.window.dispatchEvent(new dom.window.Event('languagechange'));
+      });
+      expect(host.textContent).toContain(label);
+      expect(host.querySelector('input')).toBe(consent);
+      expect(consent.checked).toBe(true);
+      expect(calls).toHaveLength(0);
+    }
     await act(async () => {
       button.dispatchEvent(
         new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),

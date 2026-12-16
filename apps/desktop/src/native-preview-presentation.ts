@@ -2,13 +2,18 @@ import type { NativeBridge } from './native-bridge';
 import { clippedViewport, measuredLayout, visibleElement } from './native-content-measurement';
 import { observeNativeContent } from './native-content-observer';
 
+export type PreviewDisplayIssue =
+  | ''
+  | 'previewRenderingFailedCloseAndReopen'
+  | 'previewUnconfirmedReopenFile';
+
 /** Geometry lifetime only. The caller owns file readiness, identity and authorization. */
 export function presentNativePreview(
   node: HTMLElement,
   bridge: NativeBridge,
   generation: number,
   previewId: string,
-  onIssue?: (message: string) => void,
+  onIssue?: (message: PreviewDisplayIssue) => void,
   onInterrupted?: () => void,
 ) {
   let stopped = false,
@@ -32,10 +37,10 @@ export function presentNativePreview(
           ? cause.code
           : '';
     if (code === 'preview_paint_failed') {
-      if (!paintFailed) onIssue?.('预览绘制失败，请关闭后重新打开。');
+      if (!paintFailed) onIssue?.('previewRenderingFailedCloseAndReopen');
       paintFailed = true;
     } else if (!['preview_layout_stale', 'preview_replaced'].includes(String(code))) {
-      onIssue?.('预览显示尚未确认，请重新打开文件。');
+      onIssue?.('previewUnconfirmedReopenFile');
     }
   };
   const measure = () => {

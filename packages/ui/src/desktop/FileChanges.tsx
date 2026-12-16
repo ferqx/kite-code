@@ -18,6 +18,7 @@ import {
   fileDiffRows,
   parseFileDiff,
 } from './file-diff-model';
+import { useTranslation } from './i18n';
 import type { Message } from './types';
 import { Button } from './ui';
 
@@ -32,9 +33,14 @@ export function FileDiffCounts({
   removed: number;
   preview?: boolean;
 }) {
+  const localize = useTranslation('content');
+
   return (
-    <span className="file-diff-counts" title={`预览新增 ${added} 行，删除 ${removed} 行`}>
-      {preview && '预览 '}
+    <span
+      className="file-diff-counts"
+      title={localize('previewAddedRemoved', { 0: String(added), 1: String(removed) })}
+    >
+      {preview && localize('preview')}
       <span className="file-diff-added-count">+{added}</span>{' '}
       <span className="file-diff-removed-count">-{removed}</span>
     </span>
@@ -52,11 +58,15 @@ export function FileChanges({
   renderDetail?: (message: Message) => ReactNode;
   loading?: boolean;
 }) {
+  const localize = useTranslation('content');
+
   const [expanded, setExpanded] = useState(new Set<string>());
   return (
     <div className="results" aria-busy={loading || undefined}>
-      <p>{messages.length} 次文件操作</p>
-      {!loading && !messages.length && <p>当前会话还没有已确认的文件工具变更。</p>}
+      <p>
+        {messages.length} {localize('fileOperations')}
+      </p>
+      {!loading && !messages.length && <p>{localize('noConfirmedFileToolChangesInThis')}</p>}
       {messages.map((message) => (
         <details
           className="file-change"
@@ -76,7 +86,7 @@ export function FileChanges({
           }
         >
           <summary title={message.changedFile}>
-            {message.changedFile || '历史记录未提供文件路径'}
+            {message.changedFile || localize('noFilePathInHistory')}
           </summary>
           {message.changedFile && openFile && (
             <Button className="file-link" onClick={() => openFile(message.changedFile!)}>
@@ -86,22 +96,16 @@ export function FileChanges({
           {renderDetail ? (
             expanded.has(message.id) && renderDetail(message)
           ) : !message.toolResult ? (
-            <p>尚无可读的终态输出，请检查工具过程。</p>
+            <p>{localize('noReadableFinalOutputCheckTheTool')}</p>
           ) : (
             <FileDiff message={message} />
           )}
         </details>
       ))}
       <details className="change-scope">
-        <summary>记录范围</summary>
-        <p>
-          仅展示成功文件工具保存的差异或写入内容，可能截断。多次修改按操作保留；这不是当前 Git
-          diff，也不代表 Agent 的完整贡献。
-        </p>
-        <p>
-          Shell、MCP
-          等没有逐文件记录的修改不在此列表中；空列表不代表磁盘没有变化。编辑器打开文件的当前内容。
-        </p>
+        <summary>{localize('recordScope')}</summary>
+        <p>{localize('onlySavedDiffsOrWritesFromSuccessful')}</p>
+        <p>{localize('changesWithoutPerFileRecordsIncludingShell')}</p>
       </details>
     </div>
   );
@@ -133,8 +137,12 @@ export function FileDiff({
   header?: { title: ReactNode; action: ReactNode };
   sides?: { before: string; after: string };
 }) {
+  const localize = useTranslation('content');
+
   const source =
-    message.toolResult?.stdout || message.toolResult?.stderr || '工具没有返回可读差异。';
+    message.toolResult?.stdout ||
+    message.toolResult?.stderr ||
+    localize('theToolReturnedNoReadableDiff');
   const model = useMemo(() => parseFileDiff(source, path), [source, path]);
   return (
     <DiffReader
@@ -183,6 +191,8 @@ function DiffCell({
   showNumber?: boolean;
   showSign?: boolean;
 }) {
+  const localize = useTranslation('content');
+
   if (!line) return <div className="file-diff-cell file-diff-empty" aria-hidden="true" />;
   const marker = !change ? ' ' : side === 'before' ? '-' : '+';
   return (
@@ -191,14 +201,20 @@ function DiffCell({
     >
       <span
         className="file-diff-number"
-        title={line.number === undefined ? '原记录未提供此侧行号' : undefined}
+        title={line.number === undefined ? localize('noLineNumberRecordedForThisSide') : undefined}
       >
         {showNumber ? (line.number ?? '') : ''}
       </span>{' '}
       <span
         className={showSign ? 'file-diff-sign' : 'sr-only'}
         role="img"
-        aria-label={!change ? '未变更行' : side === 'before' ? '删除行' : '新增行'}
+        aria-label={
+          !change
+            ? localize('unchangedLine')
+            : side === 'before'
+              ? localize('removedLine')
+              : localize('addedLine')
+        }
       >
         {marker}
       </span>
@@ -232,6 +248,8 @@ function DiffReader({
   header?: { title: ReactNode; action: ReactNode };
   sides?: { before: string; after: string };
 }) {
+  const localize = useTranslation('content');
+
   const inline = copyText !== undefined;
   const singleUnifiedGutter = inline || scope === 'workspace';
   const workspaceGit = scope === 'workspace' && model.format === 'git';
@@ -337,8 +355,8 @@ function DiffReader({
             {path
               ? clipDiffLine(inline ? diffFileName(path) : path)
               : scope === 'workspace'
-                ? '文件差异'
-                : '本次操作差异'}
+                ? localize('fileDiff')
+                : localize('operationDiff')}
           </span>
         )}
         {model.format !== 'plain' && (
@@ -349,16 +367,16 @@ function DiffReader({
           />
         )}
         {inline ? (
-          <CodeBlockCopyButton value={copyText} contentLabel="差异" />
+          <CodeBlockCopyButton value={copyText} contentLabel={localize('diff')} />
         ) : showLayoutControl ? (
-          <ButtonGroup className="file-diff-layout" aria-label="差异布局">
+          <ButtonGroup className="file-diff-layout" aria-label={localize('diffLayout')}>
             <Button
               variant="ghost"
               size="xs"
               aria-pressed={layout === 'split'}
               onClick={() => chooseLayout('split')}
             >
-              双栏
+              {localize('split')}
             </Button>
             <Button
               variant="ghost"
@@ -366,7 +384,7 @@ function DiffReader({
               aria-pressed={layout === 'unified'}
               onClick={() => chooseLayout('unified')}
             >
-              统一
+              {localize('unified')}
             </Button>
           </ButtonGroup>
         ) : null}
@@ -380,8 +398,8 @@ function DiffReader({
               setFolds({ model, layout, expanded: new Set() });
               viewport.current?.focus({ preventScroll: true });
             }}
-            aria-label="折叠未变更行"
-            title="折叠未变更行"
+            aria-label={localize('collapseUnchangedLines')}
+            title={localize('collapseUnchangedLines')}
           >
             ↥
           </Button>
@@ -390,24 +408,27 @@ function DiffReader({
       </div>
       {model.truncated && (
         <p className="file-diff-notice" role="status">
-          预览最多 64 KiB、400 行、每行 2048 个 UTF-16 单元；部分内容未显示。
+          {localize('previewLimitedTo64KiB400Lines')}
         </p>
       )}
       {model.format === 'plain' ? (
-        <p className="file-diff-notice">原始输出：未识别的差异格式，不推断行号或修改前后内容。</p>
+        <p className="file-diff-notice">{localize('rawOutputUnknownDiffFormatNoInferred')}</p>
       ) : (
         !inline &&
         (layout === 'split' || scope !== 'workspace') && (
           <div className="file-diff-sides">
             {layout === 'unified' ? (
-              <span>统一差异 · 旧行 / 新行 · 本次操作前 → 操作后</span>
+              <span>{localize('unifiedDiffOldNewBeforeAfter')}</span>
             ) : (
               <>
                 <span>
-                  修改前 · {sides?.before ?? (scope === 'workspace' ? 'HEAD' : '本次操作前')}
+                  {localize('before')}{' '}
+                  {sides?.before ?? (scope === 'workspace' ? 'HEAD' : localize('beforeOperation'))}
                 </span>
                 <span>
-                  修改后 · {sides?.after ?? (scope === 'workspace' ? '当前文件' : '本次操作后')}
+                  {localize('after')}{' '}
+                  {sides?.after ??
+                    (scope === 'workspace' ? localize('currentFile') : localize('afterOperation'))}
                 </span>
               </>
             )}
@@ -419,7 +440,9 @@ function DiffReader({
         model.added === 0 &&
         model.removed === 0 &&
         !model.truncated && (
-          <p className="file-diff-notice">{inline ? '内容未变更' : '没有可显示的文本差异。'}</p>
+          <p className="file-diff-notice">
+            {inline ? localize('unchanged') : localize('noTextDifferencesToShow')}
+          </p>
         )}
       <ScrollArea
         orientation="both"
@@ -428,7 +451,7 @@ function DiffReader({
         chainScroll
         viewportRef={viewport}
         viewportClassName="tool-diff-viewport"
-        viewportProps={{ role: 'region', 'aria-label': '文件差异', tabIndex: 0 }}
+        viewportProps={{ role: 'region', 'aria-label': localize('fileDiff'), tabIndex: 0 }}
       >
         <div
           id={bodyId}
@@ -454,7 +477,8 @@ function DiffReader({
                     viewport.current?.focus({ preventScroll: true });
                   }}
                 >
-                  <span aria-hidden="true">⌄</span> {row.count} 行未变更 · 展开保留的上下文
+                  <span aria-hidden="true">⌄</span> {row.count}{' '}
+                  {localize('unchangedLinesExpandSavedContext')}
                 </NativeButton>
               );
             if (compactMetadata && row.kind === 'meta' && row.text.startsWith('@@ '))
@@ -469,11 +493,11 @@ function DiffReader({
               return (
                 <div key={index} className={`file-diff-row file-diff-${row.kind}`}>
                   {compactMetadata && row.text === '\\ No newline at end of file'
-                    ? '文件末尾没有换行'
+                    ? localize('noNewlineAtEndOfFile')
                     : workspaceGit && row.text.startsWith('old mode ')
-                      ? `原文件模式 ${row.text.slice(9)}`
+                      ? localize('originalFileMode', { 0: String(row.text.slice(9)) })
                       : workspaceGit && row.text.startsWith('new mode ')
-                        ? `当前文件模式 ${row.text.slice(9)}`
+                        ? localize('currentFileMode', { 0: String(row.text.slice(9)) })
                         : row.text}
                 </div>
               );

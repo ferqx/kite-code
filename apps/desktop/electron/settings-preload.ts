@@ -12,6 +12,7 @@ import {
   nativeSettingsStateChannel,
 } from '../src/native-settings-bridge';
 import { decodePluginProgress } from '../src/plugin-bridge';
+import { connectNativeLanguage } from './native-language-preload';
 
 const bridge: NativeSettingsOverlayBridge = {
   watch(listener) {
@@ -55,3 +56,5 @@ const bridge: NativeSettingsOverlayBridge = {
   },
 };
 contextBridge.exposeInMainWorld('kiteSettingsOverlay', bridge);
+
+connectNativeLanguage('settings');

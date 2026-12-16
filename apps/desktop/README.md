@@ -1,5 +1,7 @@
 # Desktop 与 Native 制品
 
+[新增桌面语言](../../packages/i18n/README.md)只涉及语言包与注册信息。主窗口和设置页共用 [UI 语言偏好](../../packages/ui/src/desktop/i18n.tsx)。[原生宿主](electron/native-language-host.ts)向隔离的辅助窗口同步语言并更新菜单，[预加载脚本](electron/native-language-preload.ts)连接偏好与窗口。独立设置页只能请求更改，主窗口写入本机存储并读回确认后，原生宿主才向各窗口发布选择。查看器只能读取。见[原生窗口测试](test/native-language.test.ts)和[语言扩展和词条插值校验](../../packages/i18n/test/language.test.ts)。主窗口保存 kite.ui.language，切换时保留编辑器和会话。完全访问确认沿用原决策通道，主进程与独立窗口校验允许的语言值，确认内容使用应用内固定译文。见[设置与草稿回归](test/isolated/native-new-conversation-dom/settings.cases.tsx)和[确认回归](test/isolated/native-full-permission-dialog.test.ts)。
+
 [产品手册](../../docs/handbook/clients/desktop/README.md) · [本地启动](../../docs/development/local-development.md) · [原生制品](docs/native-release.md)
 
 ## 从操作定位代码

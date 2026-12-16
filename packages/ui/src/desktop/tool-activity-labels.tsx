@@ -17,9 +17,11 @@ import {
   Wrench01Icon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
+import type { TranslationKey } from '@kite-ai/i18n';
 import { useState } from 'react';
 import { browserControlIcon } from './browser-control-icon';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './components/ui/tooltip';
+import { displayText, useTranslation } from './i18n';
 import { cn } from './lib/utils';
 import { mcpLoginToolLabel } from './mcp-login-presentation';
 import { statusLabel } from './status';
@@ -27,30 +29,78 @@ import type { Message } from './types';
 import { webFetchBatchDisplay } from './web-fetch-batch-display';
 
 const TOOL_LABELS: Record<string, string> = {
-  ask_user: '询问用户',
-  browser_execute: '浏览器操作',
-  edit_file: '编辑',
-  list_mcp_resources: '列出 MCP 资源',
-  list_mcp_tools: '列出 MCP 工具',
-  load_skill: '加载技能',
-  mcp_tool: '运行 MCP 工具',
-  'planning.write': '写入方案',
-  read_file: '读取文件',
-  view_images: '查看图像',
-  generate_image: '生成图片',
-  visualize: '可视化设计',
-  read_mcp_resource: '读取 MCP 资源',
-  read_skill_resource: '读取技能资料',
-  request_plan_review: '请求计划审阅',
-  shell_execute: '运行',
-  skill: '使用 Skill',
-  task: '运行子 Agent 任务',
-  tool_search: '搜索工具',
-  update_plan: '更新计划',
-  web_fetch: '读取网页',
-  web_search: '网页搜索',
-  write_file: '写入',
-  write_plan: '编写计划',
+  get ask_user() {
+    return displayText('activity', 'askUser');
+  },
+  get browser_execute() {
+    return displayText('activity', 'browserAction');
+  },
+  get edit_file() {
+    return displayText('activity', 'edit');
+  },
+  get list_mcp_resources() {
+    return displayText('activity', 'listMcpResources');
+  },
+  get list_mcp_tools() {
+    return displayText('activity', 'listMcpTools');
+  },
+  get load_skill() {
+    return displayText('activity', 'loadSkill');
+  },
+  get mcp_tool() {
+    return displayText('activity', 'runMcpTool');
+  },
+  get 'planning.write'() {
+    return displayText('activity', 'writeProposal');
+  },
+  get read_file() {
+    return displayText('activity', 'readFile');
+  },
+  get view_images() {
+    return displayText('activity', 'viewImage');
+  },
+  get generate_image() {
+    return displayText('activity', 'generateImage');
+  },
+  get visualize() {
+    return displayText('activity', 'visualDesign');
+  },
+  get read_mcp_resource() {
+    return displayText('activity', 'readMcpResource');
+  },
+  get read_skill_resource() {
+    return displayText('activity', 'readSkillResources');
+  },
+  get request_plan_review() {
+    return displayText('activity', 'requestPlanReview');
+  },
+  get shell_execute() {
+    return displayText('activity', 'run');
+  },
+  get skill() {
+    return displayText('activity', 'useSkill');
+  },
+  get task() {
+    return displayText('activity', 'runSubagentTask');
+  },
+  get tool_search() {
+    return displayText('activity', 'searchTools');
+  },
+  get update_plan() {
+    return displayText('activity', 'updatePlan');
+  },
+  get web_fetch() {
+    return displayText('activity', 'readWebPage');
+  },
+  get web_search() {
+    return displayText('activity', 'webSearch');
+  },
+  get write_file() {
+    return displayText('activity', 'write');
+  },
+  get write_plan() {
+    return displayText('activity', 'writePlan');
+  },
 };
 
 function confirmedToolFailure(message: Message): boolean {
@@ -75,27 +125,29 @@ export function toolFailureTitle(message: Message): string | undefined {
       return {
         execute: undefined,
         launch: undefined,
-        read: '命令输出读取失败',
-        wait: '等待命令失败',
-        stop: '命令停止请求失败',
+        read: displayText('activity', 'couldNotReadCommandOutput'),
+        wait: displayText('activity', 'commandWaitFailed'),
+        stop: displayText('activity', 'stopRequestFailed'),
       }[shellOperation(message)];
     return undefined;
   }
   if (!confirmedToolFailure(message)) return undefined;
-  if (message.toolName === 'edit_file') return '编辑失败';
-  if (message.toolName === 'read_file') return message.failureTitle ?? '文件读取失败';
-  if (message.toolName === 'planning.write') return message.failureTitle ?? '计划保存失败';
+  if (message.toolName === 'edit_file') return displayText('activity', 'editFailed');
+  if (message.toolName === 'read_file')
+    return message.failureTitle ?? displayText('activity', 'fileReadFailed');
+  if (message.toolName === 'planning.write')
+    return message.failureTitle ?? displayText('activity', 'couldNotSavePlan');
   return message.failureTitle;
 }
 
 export function toolTitle(message: Message): string {
   if (message.toolName === 'edit_file') {
-    if (confirmedToolFailure(message)) return '编辑失败';
+    if (confirmedToolFailure(message)) return displayText('activity', 'editFailed');
     if (
       message.status === 'completed' &&
       (message.dispatchCommitted !== false || message.fileEditBatchAppliedMember)
     )
-      return '已编辑';
+      return displayText('activity', 'edited');
   }
   const failure = isShellMessage(message)
     ? confirmedToolFailure(message)
@@ -112,8 +164,9 @@ export function toolTitle(message: Message): string {
     !message.decisionRefresh &&
     !executionUnconfirmed(message)
   ) {
-    if (message.status === 'completed') return '搜索了';
-    if (message.status === 'running' && message.dispatchCommitted === true) return '正在搜索';
+    if (message.status === 'completed') return displayText('activity', 'searched');
+    if (message.status === 'running' && message.dispatchCommitted === true)
+      return displayText('activity', 'searching');
   }
   if (
     !message.toolName ||
@@ -127,13 +180,46 @@ export function toolTitle(message: Message): string {
   )
     return label;
   if (message.toolName === 'web_fetch' && message.status === 'completed')
-    return toolTarget(message) ? '已查询' : '已查询网页';
+    return toolTarget(message)
+      ? displayText('activity', 'checked')
+      : displayText('activity', 'webPagesChecked');
   if (completedBrowserTool(message))
-    return toolTarget(message) ? '已完成浏览器操作' : usedBrowserLabel;
-  return /^(读取|写入|修改|查找|列出|加载|运行|查看|搜索|使用|请求|更新|编写|创建|继续|调用|询问)/.test(
-    label,
+    return toolTarget(message)
+      ? displayText('activity', 'browserActionCompleted')
+      : usedBrowserLabel();
+  // Only built-in action labels are inflected. Preserve custom and provider titles.
+  if (
+    message.title?.trim() &&
+    message.title.trim() !== message.toolName &&
+    ![
+      'read_file',
+      'edit_file',
+      'write_file',
+      'planning.write',
+      'load_skill',
+      'read_skill_resource',
+      'shell_execute',
+      'web_fetch',
+    ].includes(message.toolName)
   )
-    ? `已${label}`
+    return label;
+  return [
+    'read_file',
+    'write_file',
+    'list_mcp_resources',
+    'list_mcp_tools',
+    'load_skill',
+    'mcp_tool',
+    'read_mcp_resource',
+    'read_skill_resource',
+    'request_plan_review',
+    'shell_execute',
+    'skill',
+    'task',
+    'ask_user',
+    'write_plan',
+  ].includes(message.toolName)
+    ? displayText('activity', 'toolActivityLabelsCompleted', [label])
     : label;
 }
 
@@ -145,6 +231,8 @@ function toolActionTitle(message: Message): string {
       'edit_file',
       'write_file',
       'planning.write',
+      'load_skill',
+      'read_skill_resource',
       'shell_execute',
       'web_fetch',
     ].includes(message.toolName)
@@ -153,7 +241,10 @@ function toolActionTitle(message: Message): string {
   const title = message.title?.trim();
   if (title && title !== message.toolName) return title;
   return (
-    (message.toolName && TOOL_LABELS[message.toolName]) || title || message.toolName || '工具执行'
+    (message.toolName && TOOL_LABELS[message.toolName]) ||
+    title ||
+    message.toolName ||
+    displayText('activity', 'toolExecution')
   );
 }
 
@@ -206,9 +297,16 @@ export function shellSnapshot(message: Message): ShellSnapshot | undefined {
 }
 
 export function shellSnapshotLabel(snapshot: ShellSnapshot): string {
-  const kind = snapshot.mode === 'service' ? '长期服务' : '后台 Shell';
+  const kind =
+    snapshot.mode === 'service'
+      ? displayText('activity', 'persistentService')
+      : displayText('activity', 'backgroundShell');
   const state =
-    snapshot.status === 'running' ? '运行中' : snapshot.status === 'exited' ? '已退出' : '已受管';
+    snapshot.status === 'running'
+      ? displayText('activity', 'backgroundExecutionsRunning')
+      : snapshot.status === 'exited'
+        ? displayText('activity', 'exited')
+        : displayText('activity', 'managed');
   return `${kind} · ${state}`;
 }
 
@@ -264,10 +362,10 @@ export function shellCommandFailureTitle(message: Message): string | undefined {
     message.status === 'failed' &&
     (message.shell?.timedOut || message.toolResult?.terminationReason === 'timed_out')
   )
-    return '命令执行超时';
+    return displayText('activity', 'commandTimedOut');
   if (jobStatus === 'failed' || (operation === 'execute' && message.status === 'failed'))
-    return '命令执行失败';
-  return message.status === 'failed' ? '命令启动失败' : undefined;
+    return displayText('activity', 'commandFailed');
+  return message.status === 'failed' ? displayText('activity', 'couldNotStartCommand') : undefined;
 }
 
 export function shellTitle(message: Message): string {
@@ -275,11 +373,11 @@ export function shellTitle(message: Message): string {
   if (failureTitle) return failureTitle;
   const operation = shellOperation(message);
   const action = {
-    execute: '运行命令',
-    launch: '启动命令',
-    read: '读取输出',
-    wait: '等待命令',
-    stop: '停止命令',
+    execute: displayText('activity', 'runCommand'),
+    launch: displayText('activity', 'startCommand'),
+    read: displayText('activity', 'readOutput'),
+    wait: displayText('activity', 'waitingForCommand'),
+    stop: displayText('activity', 'stopCommand'),
   }[operation];
   if (
     message.dispatchCommitted === false ||
@@ -301,16 +399,16 @@ export function shellTitle(message: Message): string {
     return action;
   if (message.status === 'completed')
     return {
-      execute: '已运行',
-      launch: '已请求运行',
-      read: '已读取输出',
-      wait: '已等待命令',
-      stop: '已请求停止',
+      execute: displayText('activity', 'ran'),
+      launch: displayText('activity', 'runRequested'),
+      read: displayText('activity', 'toolActivityLabelsReadOutput'),
+      wait: displayText('activity', 'waitedForCommand'),
+      stop: displayText('activity', 'stopRequested'),
     }[operation];
   return action;
 }
 
-export const usedBrowserLabel = '已使用浏览器';
+export const usedBrowserLabel = () => displayText('activity', 'toolActivityLabelsUsedBrowser');
 
 function confirmedToolSuccess(message: Message) {
   return (
@@ -351,7 +449,8 @@ export function toolTarget(message: Message): string | undefined {
       : (message.target ?? command ?? message.shell?.shellId);
   }
   if (message.toolName === 'web_fetch') {
-    if (message.target && /^请求 [2-5] 页$/.test(message.target)) return message.target;
+    const count = legacyPageCount(message.target);
+    if (count > 1) return displayText('activity', 'requestPages', [count]);
     const urls = message.arguments?.urls;
     let address = message.arguments?.url;
     if (
@@ -361,10 +460,10 @@ export function toolTarget(message: Message): string | undefined {
       urls.length <= 5 &&
       urls.every((url) => typeof url === 'string' && url.length > 0)
     ) {
-      if (urls.length > 1) return `请求 ${urls.length} 页`;
+      if (urls.length > 1) return displayText('activity', 'requestPages', [urls.length]);
       address = urls[0];
     }
-    const raw = message.target === '请求 1 页' ? address : (message.target ?? address);
+    const raw = count === 1 ? address : (message.target ?? address);
     if (typeof raw !== 'string') return undefined;
     try {
       const url = new URL(raw);
@@ -505,7 +604,7 @@ export function toolDetailText(message: Message): string {
       content ===
         'An identical MCP request was previously rejected. No new evidence was supplied. This tool was not executed. Do not resubmit the unchanged request.'
     )
-      return '相同请求此前未通过审核。没有新的授权或依据，本次未重复送审，也未执行。';
+      return displayText('activity', 'previouslyDeniedWithoutNewAuthorizationOrEvidence');
     if (
       review?.source === 'auto' &&
       review.state === 'unavailable' &&
@@ -517,7 +616,7 @@ export function toolDetailText(message: Message): string {
           'Automatic approval timed out without a decision. This operation was not executed',
         )
       )
-        return '自动审核超时，本次调用未执行。可以稍后重试。';
+        return displayText('activity', 'reviewTimedOutToolNotRunTry');
       if (
         message.text.startsWith('Automatic approval could not complete: ') &&
         message.text.includes(
@@ -525,15 +624,15 @@ export function toolDetailText(message: Message): string {
         )
       ) {
         const reason = message.text.includes('verified conversation')
-          ? '未能准备审核所需的对话记录'
+          ? displayText('activity', 'couldNotPrepareChatHistoryForReview')
           : message.text.includes('payment issue')
-            ? '审核模型账户需要检查付款状态'
+            ? displayText('activity', 'checkBillingForTheReviewModel')
             : message.text.includes('exceeded the')
-              ? '审核内容超出模型限制'
+              ? displayText('activity', 'reviewExceedsModelLimits')
               : message.text.includes('invalid decision')
-                ? '审核模型返回的结果无效'
-                : '自动审核未完成';
-        return `${reason}，本次调用未执行。请稍后重试。`;
+                ? displayText('activity', 'invalidReviewModelResponse')
+                : displayText('activity', 'automaticReviewIncomplete');
+        return displayText('activity', 'toolNotRunTryAgainLater', [reason]);
       }
     }
   }
@@ -549,19 +648,25 @@ export function toolDetailText(message: Message): string {
     content ===
       `Automatic approval did not authorize this tool; it was not executed. Reason: ${review.reason}\nContinue only the originally authorized work. Do not bypass this refusal through another tool or path.`
   )
-    return `自动审核未通过，本次工具调用未执行。\n${review.reason}`;
+    return displayText('activity', 'reviewDeniedToolNotRun', [review.reason]);
   if (message.toolName === 'read_skill_resource' && message.status === 'failed') {
     const explanation = new Map([
-      ['skill_resource_not_declared', '技能未声明此资料。请使用技能提供的资料路径。'],
-      ['skill_resource_missing', '已安装的插件版本中缺少这份资料。'],
-      ['skill_resource_changed', '资料内容与已安装的插件版本不一致。'],
-      ['skill_resource_snapshot_unavailable', '无法核验已安装的插件版本，暂时无法读取共享资料。'],
-      ['skill_resource_denied', '此资料路径超出了技能允许的读取范围。'],
+      ['skill_resource_not_declared', displayText('activity', 'undeclaredResourceUseAPathFromThe')],
+      ['skill_resource_missing', displayText('activity', 'resourceMissingFromInstalledPlugin')],
+      [
+        'skill_resource_changed',
+        displayText('activity', 'resourceDiffersFromInstalledPluginVersion'),
+      ],
+      [
+        'skill_resource_snapshot_unavailable',
+        displayText('activity', 'cannotVerifyInstalledPluginSharedResourcesUnavailable'),
+      ],
+      ['skill_resource_denied', displayText('activity', 'resourcePathOutsideSkillScope')],
     ]).get(content.trim());
     if (explanation) return `${explanation}\n${content}`;
   }
   return message.toolName === 'web_fetch' && content.trim() === 'web_timeout'
-    ? `网页读取超时，网络请求或页面解析未在本次时限内完成。\n${content}`
+    ? displayText('activity', 'networkRequestOrPageParsingTimedOut', [content])
     : content;
 }
 
@@ -622,68 +727,68 @@ export function toolIcon(message: Message) {
 function activityAction(message: Message, trace = false): string {
   if (trace && isShellMessage(message))
     return {
-      execute: '运行命令',
-      launch: '启动后台 Shell',
-      read: '查看命令输出',
-      wait: '等待命令',
-      stop: '请求停止命令',
+      execute: displayText('activity', 'runCommand'),
+      launch: displayText('activity', 'startBackgroundShell'),
+      read: displayText('activity', 'viewCommandOutput'),
+      wait: displayText('activity', 'waitingForCommand'),
+      stop: displayText('activity', 'requestCommandStop'),
     }[shellOperation(message)];
-  if (trace && message.fileCreated) return '创建文件';
+  if (trace && message.fileCreated) return displayText('activity', 'createFile');
   switch (message.toolName) {
     case 'view_images':
-      return '查看图像';
+      return displayText('activity', 'viewImage');
     case 'write_file':
-      if (trace) return '写入文件';
-      return '编辑文件';
+      if (trace) return displayText('activity', 'writeFile');
+      return displayText('activity', 'editFile');
     case 'edit_file':
-      return '编辑文件';
+      return displayText('activity', 'editFile');
     case 'planning.write':
       return TOOL_LABELS['planning.write']!;
     case 'read_file':
-      return '读取文件';
+      return displayText('activity', 'readFile');
     case 'shell_execute':
     case 'shell.launch':
-      return '运行命令';
+      return displayText('activity', 'runCommand');
     case 'shell.read':
     case 'shell.wait':
-      return '查看命令输出';
+      return displayText('activity', 'viewCommandOutput');
     case 'shell.stop':
-      return '请求停止命令';
+      return displayText('activity', 'requestCommandStop');
     case 'web_fetch':
-      return '读取网页';
+      return displayText('activity', 'readWebPage');
     case 'mcp_tool':
-      return '调用 MCP 工具';
+      return displayText('activity', 'callMcpTool');
     case 'read_mcp_resource':
-      return '读取资源';
+      return displayText('activity', 'readResource');
     case 'list_mcp_resources':
-      return '查看资源';
+      return displayText('activity', 'viewResource');
     case 'list_mcp_tools':
     case 'tool_search':
-      return '查找工具';
+      return displayText('activity', 'findTools');
     case 'skill':
-      return '使用技能';
+      return displayText('activity', 'toolActivityLabelsUseSkill');
     case 'task':
-      return '运行子 Agent 任务';
+      return displayText('activity', 'runSubagentTask');
     case 'spawn_agent':
-      return '创建子 Agent';
+      return displayText('activity', 'createSubagent');
     case 'follow_up_agent':
-      return '继续子 Agent 任务';
+      return displayText('activity', 'resumeSubagentTask');
     case 'send_agent_message':
-      return '发送 Agent 消息';
+      return displayText('activity', 'sendAgentMessage');
     case 'wait_agent_events':
     case 'list_agents':
-      return '查看 Agent 进展';
+      return displayText('activity', 'viewAgentProgress');
     case 'interrupt_agent':
-      return '请求中断 Agent';
+      return displayText('activity', 'requestAgentInterruption');
     case 'ask_user':
-      return '询问用户';
+      return displayText('activity', 'askUser');
     case 'write_plan':
     case 'update_plan':
-      return '更新计划';
+      return displayText('activity', 'updatePlan');
     case 'request_plan_review':
-      return '请求计划审阅';
+      return displayText('activity', 'requestPlanReview');
     default:
-      return (trace && (message.title || message.toolName)) || '使用工具';
+      return (trace && (message.title || message.toolName)) || displayText('activity', 'useTool');
   }
 }
 
@@ -694,7 +799,7 @@ export function activityLabel(messages: readonly Message[]): string {
 export function toolTraceLabel(message: Message): string {
   const failure = toolFailureTitle(message);
   if (failure) return failure;
-  if (message.fileCreated) return '已创建文件';
+  if (message.fileCreated) return displayText('activity', 'fileCreated');
   if (isShellMessage(message)) return shellTitle(message);
   return toolTextFailed(message) ? toolActionTitle(message) : toolTitle(message);
 }
@@ -702,19 +807,37 @@ export function toolTraceLabel(message: Message): string {
 export function toolTraceTitle(message: Message): string {
   const batch = webFetchBatchDisplay(message);
   const target = toolTarget(message);
-  const multiplePages = isMultiPageFetch(message, target, batch?.pages.length);
+  const multiplePages = isMultiPageFetch(message, batch?.pages.length);
   if (multiplePages && batch?.succeeded) return batch.label;
-  if (multiplePages) return `${batch?.label ?? toolFailureTitle(message) ?? '读取网页'} 多个页面`;
+  if (multiplePages)
+    return displayText('activity', 'multiplePages', [
+      batch?.label ?? toolFailureTitle(message) ?? displayText('activity', 'readWebPage'),
+    ]);
   const label =
-    batch?.succeeded && !target ? '已查询网页' : (batch?.label ?? toolTraceLabel(message));
+    batch?.succeeded && !target
+      ? displayText('activity', 'webPagesChecked')
+      : (batch?.label ?? toolTraceLabel(message));
   return [label, target?.replace(/\s+/g, ' ').trim().slice(0, 512)].filter(Boolean).join(' ');
 }
 
-export function isMultiPageFetch(message: Message, target: string | undefined, pageCount?: number) {
-  return (
-    message.toolName === 'web_fetch' &&
-    (pageCount !== undefined ? pageCount > 1 : /^请求 [2-5] 页$/u.test(target ?? ''))
-  );
+export function isMultiPageFetch(message: Message, pageCount?: number) {
+  if (message.toolName !== 'web_fetch') return false;
+  if (pageCount !== undefined) return pageCount > 1;
+  const urls = message.arguments?.urls;
+  if (
+    Array.isArray(urls) &&
+    !Object.hasOwn(message.arguments!, 'url') &&
+    urls.length >= 1 &&
+    urls.length <= 5 &&
+    urls.every((url) => typeof url === 'string' && url.length)
+  )
+    return urls.length > 1;
+  return legacyPageCount(message.target) > 1;
+}
+
+// Older hosts encoded the count in a fixed, non-URL target, independent of the viewer locale.
+function legacyPageCount(target?: string) {
+  return Number(/^请求 ([1-5]) 页$/.exec(target ?? '')?.[1] ?? 0);
 }
 
 export function toolTextFailed(message: Message): boolean {
@@ -735,31 +858,35 @@ export function completedToolSummary(message: Message): string | undefined {
         Number.isSafeInteger(shell.exitCode) &&
         shell.exitCode !== 0)
     )
-      return '运行了命令';
+      return displayText('activity', 'toolActivityLabelsRanCommand');
     return;
   }
   if (message.status !== 'completed') return;
   if (message.toolSummaryCategory === 'mcp' || message.toolName === 'mcp_tool')
-    return '调用了 MCP 工具';
+    return displayText('activity', 'calledMcpTool');
   if (message.toolSummaryCategory === 'skill' || message.toolName === 'load_skill')
-    return '加载了技能';
+    return displayText('activity', 'loadedSkill');
   switch (message.toolName) {
     case 'read_file':
-      return message.fileMissing ? '检查了文件' : '读取了文件';
+      return message.fileMissing
+        ? displayText('activity', 'inspectedFile')
+        : displayText('activity', 'toolActivityLabelsReadFile');
     case 'write_file':
-      return message.fileCreated ? '创建了文件' : '写入了文件';
+      return message.fileCreated
+        ? displayText('activity', 'createdFile')
+        : displayText('activity', 'wroteFile');
     case 'edit_file':
-      return '编辑了文件';
+      return displayText('activity', 'editedFile');
     case 'view_images':
     case 'reinspect_images':
-      if ((message.toolImageCount ?? 0) > 0) return '查看了图片';
-      return message.imageSourcesListed ? '查看了图片来源' : undefined;
+      if ((message.toolImageCount ?? 0) > 0) return displayText('activity', 'viewedImage');
+      return message.imageSourcesListed ? displayText('activity', 'viewedImageSource') : undefined;
     case 'web_fetch':
-      return '读取了网页';
+      return displayText('activity', 'toolActivityLabelsReadWebPage');
     case 'web_search':
-      return '搜索了网页';
+      return displayText('activity', 'searchedTheWeb');
     case 'ask_user':
-      return '询问了用户';
+      return displayText('activity', 'askedUser');
     default:
       return undefined;
   }
@@ -811,26 +938,32 @@ export function approvalLabel(message: Message): string | undefined {
   if (!approval) return;
   switch (approval.state) {
     case 'submitted':
-      return '审批答复已提交';
+      return displayText('activity', 'approvalResponseSubmitted');
     case 'submission_unconfirmed':
       return undefined;
     case 'unavailable':
-      return '自动审批结果未知';
+      return displayText('activity', 'automaticApprovalUnknown');
     case 'cancelled':
-      return approval.source === 'auto' ? '自动审批已停止' : '审批已取消';
+      return approval.source === 'auto'
+        ? displayText('activity', 'automaticApprovalStopped')
+        : displayText('activity', 'approvalCancelled');
     case 'checking':
     case 'reviewing':
-      return message.settled ? '自动审批已停止' : '正在自动审批';
+      return message.settled
+        ? displayText('activity', 'automaticApprovalStopped')
+        : displayText('activity', 'toolActivityLabelsApprovingAutomatically');
     case 'awaiting_user':
-      return message.settled ? undefined : '等待人工审批';
+      return message.settled ? undefined : displayText('activity', 'awaitingManualApproval');
     case 'rejected':
-      return approval.source === 'auto' ? '自动审批未通过' : '人工审批已拒绝';
+      return approval.source === 'auto'
+        ? displayText('activity', 'automaticApprovalDenied')
+        : displayText('activity', 'manuallyDenied');
     case 'approved':
       return approval.source === 'auto'
-        ? '已自动批准'
+        ? displayText('activity', 'automaticallyApproved')
         : approval.optionKind === 'scope' && approval.presentation
-          ? `已人工批准 · ${approval.presentation.label}`
-          : '已人工批准';
+          ? displayText('activity', 'manuallyApproved', [approval.presentation.label])
+          : displayText('activity', 'toolActivityLabelsManuallyApproved');
   }
 }
 
@@ -845,11 +978,13 @@ export function ToolApproval({
   insideSummary?: boolean;
   summaryFocused?: boolean;
 }) {
+  const uiText = useTranslation('activity');
+
   const [open, setOpen] = useState(false);
   if (message.toolSummaryCategory === 'mcp' && !message.settled && automaticChecking(message))
     return (
       <span className="tool-approval" role="status" aria-label={label}>
-        审核中
+        {uiText('reviewing')}
       </span>
     );
   if (confirmedUserRejection(message)) return <span className="tool-approval">{label}</span>;
@@ -899,14 +1034,20 @@ function createdChildTask(message: Message): boolean {
   }
 }
 
-export function executionLabel(message: Message, diagnostics: boolean) {
-  if (message.fileEditBatchRejectedMember) return '';
-  if (executionUnconfirmed(message)) return diagnostics ? '执行状态待核实' : '';
+const hidden = { kind: 'hidden', label: '' } as const;
+function result<K extends TranslationKey<'activity'>>(kind: K) {
+  return { kind, label: displayText('activity', kind) };
+}
+
+export function executionResult(message: Message, diagnostics: boolean) {
+  if (message.fileEditBatchRejectedMember) return hidden;
+  if (executionUnconfirmed(message))
+    return diagnostics ? result('executionStatusUnverified') : hidden;
   const login = mcpLoginToolLabel(message);
-  if (login) return login;
+  if (login) return { kind: 'login' as const, label: login };
   if (message.fileMissing && message.toolName === 'read_file' && message.status === 'completed')
-    return '文件不存在';
-  if (message.status === undefined && !diagnostics) return '';
+    return result('fileNotFound');
+  if (message.status === undefined && !diagnostics) return hidden;
   // Confirmed approval failures already explain why the tool never started.
   // Independent unknown effects and timeouts must retain their result labels.
   if (
@@ -917,26 +1058,26 @@ export function executionLabel(message: Message, diagnostics: boolean) {
       (message.dispatchCommitted === false &&
         (message.approval?.state === 'rejected' || message.approval?.state === 'cancelled')))
   )
-    return '';
+    return hidden;
   if (message.status === 'not_executed')
     return message.decisionRefresh === 'context_refresh_required'
-      ? '上下文已更新，此次未执行'
+      ? result('contextChangedNotRun')
       : message.decisionRefresh === 'capability_refresh_required'
-        ? '工具信息已更新，此次未执行'
-        : '未执行';
-  if (createdChildTask(message)) return '已创建';
-  if (automaticChecking(message) && !message.settled) return '';
-  if (message.approval?.state === 'awaiting_user' && !message.settled) return '';
-  if (message.toolResult?.terminationReason === 'timed_out') return '执行超时';
+        ? result('toolInformationChangedNotRun')
+        : result('notRun');
+  if (createdChildTask(message)) return result('created');
+  if (automaticChecking(message) && !message.settled) return hidden;
+  if (message.approval?.state === 'awaiting_user' && !message.settled) return hidden;
+  if (message.toolResult?.terminationReason === 'timed_out') return result('timedOut');
   return message.status === 'completed'
-    ? '成功'
+    ? result('success')
     : message.status === 'queued'
-      ? '等待执行'
+      ? result('waitingToRun')
       : message.status === 'running'
-        ? '执行中'
+        ? result('running')
         : message.status
-          ? statusLabel(message.status)
-          : '结果未知';
+          ? { kind: message.status, label: statusLabel(message.status) }
+          : result('outcomeUnknown');
 }
 
 // Trace only decorates facts already present in the host projection. Inactive
@@ -960,30 +1101,31 @@ export function traceStatus(message: Message): 'running' | 'error' | 'pending' |
   return undefined;
 }
 
-export function shellResultLabel(message: Message, diagnostics: boolean): string {
-  if (executionUnconfirmed(message)) return diagnostics ? '执行状态待核实' : '';
+export function shellResult(message: Message, diagnostics: boolean) {
+  if (executionUnconfirmed(message))
+    return diagnostics ? result('executionStatusUnverified') : hidden;
   if (
     message.status !== 'unknown' &&
     message.shell?.operation === 'execute' &&
     message.shell.timedOut
   )
-    return '执行超时';
-  const original = executionLabel(message, diagnostics);
+    return result('timedOut');
+  const original = executionResult(message, diagnostics);
   const exitCode = message.shell?.exitCode ?? message.toolResult?.exitCode;
   // A nonzero command can still return useful diagnostic output. Keep the
   // failed receipt and its detail; describe the process fact, not task failure.
   if (
-    (original === '失败' ||
-      (original === '成功' &&
+    (original.kind === 'failed' ||
+      (original.kind === 'success' &&
         message.shell?.operation === 'launch' &&
         message.shell.accepted === true)) &&
     Number.isSafeInteger(exitCode) &&
     exitCode !== 0 &&
     message.shell?.jobStatus === 'failed'
   )
-    return '已执行 · 非零退出';
+    return result('ranNonzeroExit');
   if (
-    !original ||
+    original.kind === 'hidden' ||
     message.status === 'unknown' ||
     message.status === 'failed' ||
     message.status === 'rejected'
@@ -993,42 +1135,44 @@ export function shellResultLabel(message: Message, diagnostics: boolean): string
   if (!shell) {
     const snapshot = shellSnapshot(message);
     return snapshot?.status === 'running'
-      ? '执行中'
+      ? result('running')
       : snapshot?.status === 'exited'
-        ? '已退出'
+        ? result('exited')
         : original;
   }
   if (message.status === 'cancelled')
-    return shell.jobStatus === 'cancelled' ? '已停止' : '操作已取消';
+    return shell.jobStatus === 'cancelled' ? result('stopped') : result('actionCancelled');
   if (
     shell.operation === 'wait' &&
     shell.timedOut &&
     ['planned', 'dispatching', 'running'].includes(shell.jobStatus ?? '')
   )
-    return shell.jobStatus === 'planned' ? '等待超时 · 等待执行' : '等待超时 · 命令仍在运行';
+    return shell.jobStatus === 'planned'
+      ? result('waitTimedOutPending')
+      : result('waitTimedOutCommandStillRunning');
   if (
     shell.cancelRequested &&
     ['planned', 'dispatching', 'running'].includes(shell.jobStatus ?? '')
   )
-    return '已请求停止，等待结束';
-  if (shell.operation === 'execute' && shell.timedOut) return '执行超时';
+    return result('stopRequestedWaitingForExit');
+  if (shell.operation === 'execute' && shell.timedOut) return result('timedOut');
   if (shell.jobStatus)
     return {
-      planned: '等待执行',
-      dispatching: '执行中',
-      running: '执行中',
-      succeeded: '成功',
-      failed: '失败',
-      cancelled: '已停止',
-      outcome_unknown: '结果未知',
+      planned: result('waitingToRun'),
+      dispatching: result('running'),
+      running: result('running'),
+      succeeded: result('success'),
+      failed: result('failed'),
+      cancelled: result('stopped'),
+      outcome_unknown: result('outcomeUnknown'),
     }[shell.jobStatus];
   if (message.status === 'completed')
     return {
-      execute: '命令结果未提供',
-      launch: shell.accepted ? '已受理' : '启动结果未提供',
-      read: '读取结果未提供',
-      wait: '等待结果未提供',
-      stop: shell.cancelRequested ? '已请求停止' : '停止结果未提供',
+      execute: result('commandResultUnavailable'),
+      launch: shell.accepted ? result('accepted') : result('startResultUnavailable'),
+      read: result('readResultUnavailable'),
+      wait: result('waitResultUnavailable'),
+      stop: shell.cancelRequested ? result('stopRequested') : result('stopResultUnavailable'),
     }[shell.operation];
   return original;
 }
@@ -1052,7 +1196,7 @@ export function describeShellOutput(message: Message) {
     shell?.jobStatus === 'failed' ||
     shell?.jobStatus === 'outcome_unknown';
   const failure = stoppedBeforeExecution
-    ? '任务在自动审批期间停止，命令未开始执行。'
+    ? displayText('activity', 'taskStoppedDuringAutomaticApprovalCommandNot')
     : showFailure
       ? toolDetailText({
           ...message,
@@ -1066,11 +1210,22 @@ export function describeShellOutput(message: Message) {
   else if (showFailure || stoppedBeforeExecution) output = '';
   else if (shell) {
     if (shell.jobStatus === 'succeeded' && shell.outputComplete === true)
-      output = shell.operation === 'read' ? '本次没有新增输出。' : '命令执行成功，无输出。';
+      output =
+        shell.operation === 'read'
+          ? displayText('activity', 'noNewOutput')
+          : displayText('activity', 'commandCompletedWithoutOutput');
     else if (!shell.jobStatus && message.text && !(shell.operation === 'launch' && shell.accepted))
       output = message.text;
-    else output = shell.outputComplete === false ? '本次记录未包含完整输出。' : '';
-  } else output = message.status === 'completed' ? '命令执行成功，无输出。' : message.text;
+    else
+      output =
+        shell.outputComplete === false
+          ? displayText('activity', 'recordContainsIncompleteOutput')
+          : '';
+  } else
+    output =
+      message.status === 'completed'
+        ? displayText('activity', 'commandCompletedWithoutOutput')
+        : message.text;
   const outputText =
     output ||
     (shell?.output === undefined &&
@@ -1080,7 +1235,7 @@ export function describeShellOutput(message: Message) {
     !message.settled &&
     (message.status === 'running' || message.status === 'queued') &&
     !executionUnconfirmed(message)
-      ? '等待输出…'
+      ? displayText('activity', 'waitingForOutput')
       : '');
   return {
     command,

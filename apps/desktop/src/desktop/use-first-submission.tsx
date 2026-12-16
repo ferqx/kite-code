@@ -1,5 +1,7 @@
 import { ClientError } from '@kite-ai/client';
 import { fallbackSessionTitle } from '@kite-ai/trajectory';
+import { displayText } from '@kite-ai/ui/desktop/messages';
+
 import { useCallback, useEffect, useRef } from 'react';
 import type { BrowserDraftDocument } from '../browser-annotation-content';
 import type { NativeConversationResult, NativeResult } from '../native-bridge';
@@ -383,7 +385,9 @@ export function useFirstSubmission(
         (code === 'caller_storage_unavailable' || code === 'draft_storage_unavailable')
       )
         showOperationMessage(
-          continueInWorkspace ? '无法保存切换请求，请重试。' : '无法保存停止请求，请重试。',
+          continueInWorkspace
+            ? displayText('activity', 'couldNotSaveSwitchRequestTryAgain')
+            : displayText('activity', 'couldNotSaveStopRequestTryAgain'),
         );
     } finally {
       if (current === generation.current) void refresh().catch(() => {});
@@ -946,7 +950,7 @@ export function useFirstSubmission(
           if (code !== 'native_selection_changed')
             reportDraftPersistenceError(
               key,
-              '草稿尚未确认保存。内容仍保留在窗口中，请重新打开原会话核对。',
+              displayText('activity', 'draftSaveUnconfirmedTextRemainsInThis'),
               feedbackEpoch,
               notify,
             );
@@ -1015,7 +1019,7 @@ export function useFirstSubmission(
       (error) => {
         reportDraftPersistenceError(
           newTextScope,
-          '新对话草稿尚未确认保存。内容仍保留在窗口中，请重新打开新对话核对。',
+          displayText('activity', 'newChatDraftSaveUnconfirmedTextRemains'),
           feedbackEpoch,
           notify,
         );
@@ -1137,7 +1141,7 @@ export function useFirstSubmission(
           noteDraftStates.current.delete(key);
           reportDraftPersistenceError(
             key,
-            '已保存的新对话草稿与本窗口的修改冲突，未覆盖任何内容。请先复制本窗口的文字，再核对已保存的版本。',
+            displayText('activity', 'theSavedNewChatDraftConflictsWith'),
             feedbackEpoch,
           );
           return;
@@ -1155,7 +1159,7 @@ export function useFirstSubmission(
       if (ownsRead())
         reportDraftPersistenceError(
           key,
-          '新对话草稿尚未确认读取。请保留当前窗口，重新打开新对话核对。',
+          displayText('activity', 'newChatDraftLoadingUnconfirmedKeepThis'),
           feedbackEpoch,
         );
     });

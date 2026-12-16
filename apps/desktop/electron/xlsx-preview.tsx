@@ -4,6 +4,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import type { OfficePreviewControl, OfficeSelection } from '../src/output-files-bridge';
+import { nativeText } from './native-copy';
 import type { OfficeInteraction } from './office-preview-interaction';
 import { startOfficePreview } from './office-preview-source';
 import { officeChromeCss } from './office-request-input';
@@ -568,10 +569,14 @@ function Preview({ workbook, editable }: { workbook: Workbook; editable: boolean
                       aria-selected={Boolean(selected)}
                       data-row={firstRow}
                       data-col={firstCol}
-                      aria-label={displayed.resultUnavailable ? '计算结果不可用' : undefined}
+                      aria-label={
+                        displayed.resultUnavailable
+                          ? nativeText('calculationUnavailable')
+                          : undefined
+                      }
                       title={
                         displayed.resultUnavailable
-                          ? '计算结果不可用'
+                          ? nativeText('calculationUnavailable')
                           : displayed.value || undefined
                       }
                       style={{
@@ -606,7 +611,7 @@ function Preview({ workbook, editable }: { workbook: Workbook; editable: boolean
           </tbody>
         </table>
       </div>
-      <div className="xlsx-tabs" role="tablist" aria-label="工作表">
+      <div className="xlsx-tabs" role="tablist" aria-label={nativeText('worksheets')}>
         {sheets.map((item) => (
           <button
             key={item.id}
@@ -653,7 +658,7 @@ function Preview({ workbook, editable }: { workbook: Workbook; editable: boolean
             if (event.nativeEvent.isTrusted) requestEdit();
           }}
         >
-          请求修改
+          {nativeText('requestChanges')}
         </button>
       )}
       {menu && (
@@ -675,7 +680,7 @@ function Preview({ workbook, editable }: { workbook: Workbook; editable: boolean
                 requestEdit({ kind: 'excel', scope: 'sheet', sheet: menu.sheet.name }, menu.anchor);
             }}
           >
-            请求修改
+            {nativeText('requestChanges')}
           </button>
         </div>
       )}

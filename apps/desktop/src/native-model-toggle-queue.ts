@@ -1,4 +1,5 @@
 import { canonicalModelBody } from '@kite-ai/client';
+import { displayText } from '@kite-ai/ui/desktop/messages';
 import type {
   NativeModelSettingsFacts,
   NativeModelSettingsSubmission,
@@ -523,7 +524,7 @@ export class NativeModelToggleQueue {
       .catch(() => {});
   }
   private notifyFailure(
-    message = '暂时无法读取或更新模型配置，请稍后重新打开设置。',
+    message = displayText('settings', 'cannotReadOrUpdateModelSettings'),
     onError: Options['onError'],
   ) {
     if (this.invalid || this.detached || this.failureReported || !onError) return;
@@ -537,15 +538,19 @@ export class NativeModelToggleQueue {
     if (entry.operation.kind === 'contextWindow' && entry.error === 'model_input_budget_empty')
       return;
     this.failureReported = true;
-    onError('模型更改未能完成，请查看当前配置后重试。');
+    onError(displayText('settings', 'modelChangeFailedCheckCurrentSettings'));
   }
-  private publish(change: Partial<Snapshot> = {}, onError?: Options['onError']) {
+  private publish(
+    change: Partial<Snapshot> = {},
+    onError?: Options['onError'],
+    failure?: 'saved-refresh',
+  ) {
     if (change.error && change.error !== 'model_input_budget_empty')
       this.notifyFailure(
-        change.error.startsWith('已保存模型配置')
-          ? '已保存模型配置，但无法刷新当前状态。请勿重复提交。'
+        failure === 'saved-refresh'
+          ? displayText('settings', 'settingsSavedButRefreshFailedDo')
           : this.awaitingUnknown || this.unknowns.size
-            ? '模型更改结果未确认，请查看原操作结果，不要重复提交。'
+            ? displayText('settings', 'modelChangeUnconfirmedCheckTheOriginal')
             : undefined,
         onError,
       );
@@ -639,7 +644,10 @@ export class NativeModelToggleQueue {
         this.cancelRecovery();
       }
       if (facts.errors.length)
-        this.notifyFailure('模型配置不可用，请检查配置后重新打开设置。', onError);
+        this.notifyFailure(
+          displayText('settings', 'modelSettingsUnavailableCheckThemAnd'),
+          onError,
+        );
       this.publish(this.awaitingUnknown ? {} : { error: '' });
       const saved = this.needsSaved;
       if (saved) await this.saved();
@@ -763,7 +771,12 @@ export class NativeModelToggleQueue {
   private apply(input: Mutation) {
     if (this.confirmed) this.confirmed = project(this.confirmed, input);
   }
-  private stop(error: string, readonly = true, onError?: Options['onError']) {
+  private stop(
+    error: string,
+    readonly = true,
+    onError?: Options['onError'],
+    failure?: 'saved-refresh',
+  ) {
     const failedWindow =
       this.head?.method === 'settings.models.contextWindow' &&
       this.head.contextWindowTokens !== undefined &&
@@ -777,6 +790,7 @@ export class NativeModelToggleQueue {
     this.publish(
       { healthy: false, error, ...(failedWindow ? { windowError: failedWindow } : {}) },
       onError,
+      failure,
     );
   }
   private async saved() {
@@ -846,9 +860,12 @@ export class NativeModelToggleQueue {
           if (!this.invalid) this.confirmed = continued;
         } catch (cause) {
           this.stop(
-            `已保存模型配置，但无法刷新当前状态。请勿重复提交。${this.recoveryError(cause)}`,
+            displayText('settings', 'modelToggleQueueSettingsSavedButRefreshFailedDo', {
+              0: String(this.recoveryError(cause)),
+            }),
             true,
             onError,
+            'saved-refresh',
           );
           break;
         } finally {
@@ -873,9 +890,12 @@ export class NativeModelToggleQueue {
           await this.saved();
         } catch (cause) {
           this.stop(
-            `已保存模型配置，但无法刷新当前状态。请勿重复提交。${this.recoveryError(cause)}`,
+            displayText('settings', 'modelToggleQueueSettingsSavedButRefreshFailedDo', {
+              0: String(this.recoveryError(cause)),
+            }),
             true,
             onError,
+            'saved-refresh',
           );
         }
       this.head = undefined;
@@ -954,7 +974,14 @@ export class NativeModelToggleQueue {
     } catch (cause) {
       const code = this.recoveryError(cause);
       if (applied)
-        this.stop(`已保存模型配置，但无法刷新当前状态。请勿重复提交。${code}`, true, onError);
+        this.stop(
+          displayText('settings', 'modelToggleQueueSettingsSavedButRefreshFailedDo', {
+            0: String(code),
+          }),
+          true,
+          onError,
+          'saved-refresh',
+        );
       else this.publish({ error: code }, onError);
     } finally {
       try {

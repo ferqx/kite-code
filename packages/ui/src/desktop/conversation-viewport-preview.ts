@@ -1,3 +1,5 @@
+import { displayText } from './i18n';
+
 const MAX_ROWS = 24;
 const MAX_NODES = 768;
 const MAX_BYTES = 128 * 1024;
@@ -80,7 +82,7 @@ export function captureConversationViewportPreview(
   const container = document.createElement('div');
   container.className = 'conversation-viewport-preview';
   container.setAttribute('role', 'region');
-  container.setAttribute('aria-label', '会话消息');
+  container.setAttribute('aria-label', displayText('content', 'chatMessages'));
   const body = document.createElement('div');
   body.className = 'reading-column';
   body.style.left = `${columnBounds.left - hostBounds.left}px`;

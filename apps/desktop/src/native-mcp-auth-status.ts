@@ -1,5 +1,7 @@
 import type { Execution, Interaction } from '@kite-ai/client';
 import type { Message } from '@kite-ai/ui/desktop';
+import { displayText } from '@kite-ai/ui/desktop/messages';
+
 import type { NativeToolExecution } from './tool-messages-bridge';
 
 const loginDefinition = 'builtin.mcp.sources/mcp.auth.login';
@@ -121,15 +123,15 @@ export function nativeMcpLoginFailureCopy(
   if (status !== 'failed') return undefined;
   switch (record(details?.authentication)?.failureCode) {
     case 'mcp_oauth_timeout':
-      return '授权超时';
+      return displayText('settings', 'authorizationTimedOut');
     case 'mcp_oauth_browser_unavailable':
-      return '无法打开外部浏览器';
+      return displayText('settings', 'cannotOpenBrowser');
     case 'mcp_credential_store_locked':
-      return '系统凭据库已锁定';
+      return displayText('settings', 'credentialStoreLocked');
     case 'mcp_credential_store_unavailable':
-      return '无法访问系统凭据库';
+      return displayText('settings', 'credentialStoreInaccessible');
     case 'mcp_oauth_login_failed':
-      return '服务未完成授权';
+      return displayText('settings', 'authorizationIncomplete');
     default:
       return undefined;
   }
@@ -176,7 +178,7 @@ export function nativeMcpLoginQuestionCopy(
     record(choices[1])?.const !== 'later'
   )
     return card;
-  const title = '此 MCP 服务需要登录';
+  const title = displayText('settings', 'mcpSigninRequired');
   return {
     ...card,
     request: {
@@ -189,14 +191,18 @@ export function nativeMcpLoginQuestionCopy(
         required: ['action'],
         properties: {
           action: {
-            title: '登录 MCP',
+            title: displayText('settings', 'signInToMCP'),
             oneOf: [
               {
                 const: 'login',
-                title: '去登录',
-                description: '在外部浏览器中完成授权，不自动重试本次调用。',
+                title: displayText('settings', 'mcpAuthStatusSignIn'),
+                description: displayText('settings', 'authorizeInBrowserNoAutomaticRetry'),
               },
-              { const: 'later', title: '稍后', description: '不登录，继续当前对话。' },
+              {
+                const: 'later',
+                title: displayText('settings', 'later'),
+                description: displayText('settings', 'continueChatWithoutSigningIn'),
+              },
             ],
           },
         },

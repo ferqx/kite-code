@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { accessSync, constants, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { nativeText } from './native-copy';
 import type { NativeProcessOwner } from './native-processes';
 import { openFromWindowsDesktop, windowsDesktopUrlLimit } from './windows-desktop-shell';
 
@@ -14,7 +15,7 @@ function checkFilePath(supplied: string) {
       return code <= 0x1f || code === 0x7f;
     })
   )
-    throw new Error('文件目标无效。');
+    throw new Error(nativeText('invalidFileTarget'));
 }
 
 function regularFileTarget(path: string): string {
@@ -22,9 +23,9 @@ function regularFileTarget(path: string): string {
     const target = realpathSync.native(path);
     if (statSync(target).isFile()) return target;
   } catch {
-    throw new Error('文件不存在或已不可用。');
+    throw new Error(nativeText('theFileIsMissingOrUnavailable'));
   }
-  throw new Error('文件目标不是普通文件。');
+  throw new Error(nativeText('theTargetIsNotARegularFile'));
 }
 
 /** Paths from tool receipts are still checked against the producing project's root. */
@@ -34,15 +35,15 @@ export function editorFileTarget(workspace: string, supplied: string): string {
   try {
     root = realpathSync.native(workspace);
   } catch {
-    throw new Error('项目已不可用。');
+    throw new Error(nativeText('projectUnavailable'));
   }
-  if (root !== workspace) throw new Error('项目路径发生变化，请重新连接。');
+  if (root !== workspace) throw new Error(nativeText('theProjectPathChangedReconnectToContinue'));
   if (supplied.split(process.platform === 'win32' ? /[/\\]/ : '/').includes('..'))
-    throw new Error('文件目标不能包含上级目录。');
+    throw new Error(nativeText('filePathsCannotIncludeParentDirectoryReferences'));
   const target = regularFileTarget(isAbsolute(supplied) ? supplied : resolve(root, supplied));
   const fromRoot = relative(root, target);
   if (fromRoot === '..' || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot))
-    throw new Error('只能打开当前项目内的普通文件。');
+    throw new Error(nativeText('onlyRegularFilesInThisProjectCanBe'));
   return target;
 }
 
@@ -53,7 +54,7 @@ export function messageFileTarget(workspace: string, supplied: string): string {
     process.platform === 'win32' &&
     (/^[/\\]{2}/.test(supplied) || supplied.replace(/^[a-z]:[/\\]/i, '').includes(':'))
   )
-    throw new Error('文件目标须为本地普通文件路径。');
+    throw new Error(nativeText('chooseALocalRegularFile'));
   const target = regularFileTarget(resolve(workspace, supplied));
   accessSync(target, constants.R_OK);
   return target;
@@ -96,10 +97,10 @@ export async function openEditor(
   if (process.platform === 'win32' && editor === 'vscode') {
     const registered = handoff?.vscodeExecutable;
     if (!registered || !isAbsolute(registered) || basename(registered).toLowerCase() !== 'code.exe')
-      throw Error('文件编辑器不可用。');
+      throw Error(nativeText('fileEditorUnavailable'));
     const executable = realpathSync.native(registered);
     if (basename(executable).toLowerCase() !== 'code.exe' || !statSync(executable).isFile())
-      throw Error('文件编辑器不可用。');
+      throw Error(nativeText('fileEditorUnavailable'));
     const url = vscodeFileUrl(target, line);
     // Windows external protocol handoffs are limited to 2,081 URL characters.
     if (url.length <= windowsDesktopUrlLimit) {
@@ -118,7 +119,8 @@ export async function openEditor(
     await handoff.openUrl(vscodeFileUrl(target, line));
     return;
   }
-  if (process.platform !== 'darwin') throw new Error('外部编辑器跳转尚未在此平台验证。');
+  if (process.platform !== 'darwin')
+    throw new Error(nativeText('openingAnExternalEditorHasNotBeenVerified'));
   const application = {
     vscode: 'Visual Studio Code',
     zed: 'Zed',
@@ -130,10 +132,10 @@ export async function openEditor(
     { stdio: 'ignore', windowsHide: true },
     {
       timeoutMs: 10_000,
-      timeoutError: '打开编辑器超时。',
-      launchError: '无法启动编辑器。',
+      timeoutError: nativeText('editorLaunchTimedOut'),
+      launchError: nativeText('couldNotStartEditor'),
     },
   );
   const code = await running.result;
-  if (code !== 0) throw new Error('无法打开文件，请确认所选编辑器已安装。');
+  if (code !== 0) throw new Error(nativeText('fileOpenFailed'));
 }

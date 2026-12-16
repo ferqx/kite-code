@@ -1,4 +1,5 @@
 import type { NativeImageDisplayRegion } from '../src/native-image-display-bridge';
+import { nativeText } from './native-copy';
 
 /** Top of the readable image viewport, including while the document is scrolled. */
 export const imageDisplayToolbarHeight = 48;
@@ -68,7 +69,7 @@ export function imageDisplayViewportScript(
       discard(pendingMotion);
       motion = pendingMotion = undefined;
       overview.style.visibility = '';
-      motionToggle.textContent = '播放动图';
+      motionToggle.textContent = ${JSON.stringify(nativeText('playAnimation'))};
       motionToggle.removeAttribute('aria-busy');
       motionToggle.setAttribute('aria-pressed', 'false');
       schedule();
@@ -80,10 +81,10 @@ export function imageDisplayViewportScript(
         if (document.hidden || retired) return;
         motionError.hidden = true;
         const next = new Image();
-        next.alt = 'GIF 动图';
+        next.alt = ${JSON.stringify(nativeText('animatedGif'))};
         next.className = 'image-animation';
         pendingMotion = next;
-        motionToggle.textContent = '取消播放';
+        motionToggle.textContent = ${JSON.stringify(nativeText('cancelPlayback'))};
         motionToggle.setAttribute('aria-busy', 'true');
         next.src = 'animation.webp';
         try {
@@ -96,7 +97,7 @@ export function imageDisplayViewportScript(
           serial++; last = ''; discard(candidate); discard(current); candidate = current = undefined;
           status.hidden = true;
           stage.append(next);
-          motionToggle.textContent = '停止动图';
+          motionToggle.textContent = ${JSON.stringify(nativeText('stopAnimation'))};
           motionToggle.removeAttribute('aria-busy');
           motionToggle.setAttribute('aria-pressed', 'true');
         } catch {
@@ -146,8 +147,8 @@ export function imageDisplayViewportScript(
       position(current); position(candidate);
       const percent = (scale < 0.01 ? (scale * 100).toFixed(1) : Math.round(scale * 100)) + '%';
       if (zoom) {
-      label.textContent = fit ? '适应' : percent;
-      zoom.title = fit ? '适合宽度（' + percent + '）' : '图片缩放：' + percent;
+      label.textContent = fit ? ${JSON.stringify(nativeText('fit'))} : percent;
+      zoom.title = fit ? ${JSON.stringify(nativeText('fitWidth') + ' (')} + percent + ')' : ${JSON.stringify(nativeText('imageZoom') + ': ')} + percent;
       const preset = Array.from(zoom.options).find(option => Number(option.value) === scale);
       currentOption.hidden = fit || !!preset;
       if (!currentOption.hidden) currentOption.textContent = percent;

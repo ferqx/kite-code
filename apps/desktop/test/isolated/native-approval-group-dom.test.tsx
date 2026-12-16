@@ -168,7 +168,7 @@ test('one paged card preserves exact decisions, attachment proof, stable child a
     ]);
     unknown = true;
     await act(async () => render());
-    expect(article(parent.id).textContent).toContain('审批提交结果未知');
+    expect(article(parent.id).textContent).toContain('尚未确认审批答复是否提交成功');
     expect(button(parent.id, '仅此次').disabled).toBe(true);
     await act(async () =>
       host.querySelector<HTMLButtonElement>('[aria-label="下一项审批"]')!.click(),
@@ -190,7 +190,7 @@ test('one paged card preserves exact decisions, attachment proof, stable child a
     await act(async () =>
       host.querySelector<HTMLButtonElement>('[aria-label="上一项审批"]')!.click(),
     );
-    expect(article(parent.id).textContent).toContain('审批提交结果未知');
+    expect(article(parent.id).textContent).toContain('尚未确认审批答复是否提交成功');
     await act(async () =>
       host.querySelector<HTMLButtonElement>('[aria-label="下一项审批"]')!.click(),
     );

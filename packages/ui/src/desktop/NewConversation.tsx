@@ -25,6 +25,8 @@ import { PillSelectTrigger } from './components/ui/pill-select-trigger';
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from './components/ui/popover';
 import { Separator } from './components/ui/separator';
 import { Switch } from './components/ui/switch';
+import { useTranslation } from './i18n';
+
 import { Button } from './ui';
 
 export interface NewConversationProps {
@@ -51,8 +53,10 @@ export interface NewConversationProps {
 }
 
 export function NewConversationWelcome({ projectless = false }: { projectless?: boolean }) {
+  const copy = useTranslation('common');
+
   return (
-    <section className="new-conversation-welcome" aria-label="新对话">
+    <section className="new-conversation-welcome" aria-label={copy('newChat')}>
       <svg className="welcome-kite" aria-hidden="true" viewBox="0 0 240 128" fill="none">
         <g className="kite-sail">
           {/* Windows paints the page around the moving sail, leaving its facets over native glass. */}
@@ -80,8 +84,7 @@ export function NewConversationWelcome({ projectless = false }: { projectless?: 
         <path fill="var(--kite-paper)" d="m99 99-4-6-3 8 7-2 4 6 3-8Z" />
       </svg>
       <h1>
-        {projectless ? '今天想' : <span>今天想在这个项目中</span>}
-        <span>完成什么？</span>
+        <span>{projectless ? copy('welcome') : copy('welcomeProject')}</span>
       </h1>
     </section>
   );
@@ -181,8 +184,6 @@ function ContextMenu(props: {
   );
 }
 
-const projectlessLabel = '不关联项目';
-
 /** The same registered-project selector is used by new conversations and scheduled work. */
 export function ProjectSelector(props: {
   projects: readonly { id: string; label: string }[];
@@ -192,11 +193,14 @@ export function ProjectSelector(props: {
   onAddProject?: () => void;
   projectless?: NewConversationProps['projectless'];
 }) {
+  const copy = useTranslation('common');
+
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
   const label = props.projectless?.selected
-    ? projectlessLabel
-    : (props.projects.find((project) => project.id === props.value)?.label ?? '选择项目');
+    ? copy('noProject')
+    : (props.projects.find((project) => project.id === props.value)?.label ??
+      copy('chooseProject'));
   const icon = props.projectless?.selected ? ComputerIcon : Folder01Icon;
   const query = search.trim().toLocaleLowerCase();
   const matches = props.projects.filter((project) =>
@@ -216,7 +220,7 @@ export function ProjectSelector(props: {
           <PopoverTrigger asChild>
             <PillSelectTrigger
               className="context-trigger"
-              aria-label="项目"
+              aria-label={copy('projects')}
               title={label}
               disabled={props.disabled}
               leading={<HugeiconsIcon icon={icon} aria-hidden="true" />}
@@ -227,7 +231,7 @@ export function ProjectSelector(props: {
           <PopoverContent
             variant="selection"
             className="context-menu project-search-menu"
-            aria-label="项目"
+            aria-label={copy('projects')}
             align="start"
             side="top"
             sideOffset={6}
@@ -236,8 +240,8 @@ export function ProjectSelector(props: {
             <div className="project-search-field">
               <HugeiconsIcon icon={Search01Icon} aria-hidden="true" />
               <Input
-                aria-label="搜索项目"
-                placeholder="搜索项目"
+                aria-label={copy('searchProject')}
+                placeholder={copy('searchProject')}
                 value={search}
                 onChange={(event) => setSearch(event.currentTarget.value)}
                 onKeyDown={(event) => {
@@ -275,7 +279,7 @@ export function ProjectSelector(props: {
                   ))}
                   {query && !matches.length && (
                     <p className="project-search-empty" role="status">
-                      没有匹配的项目
+                      {copy('noMatch')}
                     </p>
                   )}
                 </div>
@@ -292,7 +296,7 @@ export function ProjectSelector(props: {
               }}
             >
               <HugeiconsIcon icon={Add01Icon} aria-hidden="true" />
-              <span>添加项目…</span>
+              <span>{copy('addProjectMenu')}</span>
             </button>
             {props.projectless && (
               <button
@@ -306,7 +310,7 @@ export function ProjectSelector(props: {
                 }}
               >
                 <HugeiconsIcon icon={ComputerIcon} aria-hidden="true" />
-                <span>{projectlessLabel}</span>
+                <span>{copy('noProject')}</span>
                 {props.projectless.selected && (
                   <HugeiconsIcon icon={Tick02Icon} aria-hidden="true" />
                 )}
@@ -318,13 +322,13 @@ export function ProjectSelector(props: {
     );
   return (
     <ContextMenu
-      name="项目"
+      name={copy('projects')}
       label={label}
       icon={icon}
       selected={props.projectless?.selected ? '' : props.value}
       options={[
         ...props.projects.map((project) => ({ value: project.id, label: project.label })),
-        ...(props.projectless ? [{ value: '', label: projectlessLabel }] : []),
+        ...(props.projectless ? [{ value: '', label: copy('noProject') }] : []),
       ]}
       singleLine
       disabled={!!props.disabled}
@@ -348,8 +352,10 @@ function BranchSelector({
   onRefresh?: () => void;
   inSettings?: boolean;
 }) {
+  const copy = useTranslation('common');
+
   const currentBranch = worktree?.currentBranch;
-  const headLabel = currentBranch ?? '当前提交';
+  const headLabel = currentBranch ?? copy('commit');
   const selected = worktree
     ? worktree.branch === currentBranch
       ? ''
@@ -364,11 +370,11 @@ function BranchSelector({
     options.unshift({
       value: '',
       label: headLabel,
-      suffix: currentBranch ? '（当前分支）' : undefined,
+      suffix: currentBranch ? copy('currentBranch') : undefined,
     });
   return (
     <ContextMenu
-      name={worktree ? '起始分支' : '分支'}
+      name={worktree ? copy('startBranch') : copy('branch')}
       label={worktree ? selected || headLabel : branch.label}
       icon={inSettings ? undefined : GitBranchIcon}
       selected={selected}
@@ -376,7 +382,7 @@ function BranchSelector({
       singleLine
       disabled={busy || (inSettings && !branch.branches.length)}
       onSelect={worktree ? (value) => worktree.onBranch(value || undefined) : onBranch}
-      action={onRefresh && { label: '刷新分支', run: onRefresh }}
+      action={onRefresh && { label: copy('refreshBranch'), run: onRefresh }}
     />
   );
 }
@@ -389,17 +395,19 @@ function NewConversationSettings({
   worktree,
   workspace,
 }: NewConversationProps) {
+  const copy = useTranslation('common');
+
   const switchId = useId();
   if (!worktree || !workspace) return null;
   return (
     <>
       <PopoverTrigger asChild>
         <Button
-          aria-label="更多设置"
+          aria-label={copy('moreSettings')}
           className="context-more-settings"
           disabled={busy}
           size="icon-sm"
-          title="更多设置"
+          title={copy('moreSettings')}
           variant="ghost"
         >
           <HugeiconsIcon icon={MoreHorizontalIcon} aria-hidden="true" />
@@ -407,7 +415,7 @@ function NewConversationSettings({
       </PopoverTrigger>
       <PopoverContent
         align="start"
-        aria-label="更多设置"
+        aria-label={copy('moreSettings')}
         className="new-conversation-settings-popover"
         collisionPadding={16}
         side="top"
@@ -417,11 +425,11 @@ function NewConversationSettings({
         <label className="new-conversation-settings-row" htmlFor={switchId}>
           <span className="new-conversation-settings-label">
             <HugeiconsIcon icon={GitForkIcon} aria-hidden="true" />
-            <span>新建工作树</span>
+            <span>{copy('newWorktree')}</span>
           </span>
           <Switch
             id={switchId}
-            aria-label="新建工作树"
+            aria-label={copy('newWorktree')}
             checked={worktree.enabled}
             disabled={busy || branchBusy || (!worktree.available && !worktree.enabled)}
             onCheckedChange={worktree.onEnabledChange}
@@ -431,7 +439,7 @@ function NewConversationSettings({
           <div className="new-conversation-settings-row">
             <span className="new-conversation-settings-label">
               <HugeiconsIcon icon={GitBranchIcon} aria-hidden="true" />
-              <span>{worktree.enabled ? '起始分支' : '分支'}</span>
+              <span>{worktree.enabled ? copy('startBranch') : copy('branch')}</span>
             </span>
             <BranchSelector
               branch={branch}
@@ -449,8 +457,10 @@ function NewConversationSettings({
 }
 
 export function NewConversationContext(props: NewConversationProps) {
+  const copy = useTranslation('common');
+
   const worktreeLabel = props.worktree?.enabled
-    ? `工作树 · ${props.worktree.branch ?? props.worktree.currentBranch ?? '当前提交'}`
+    ? `${copy('worktree')} · ${props.worktree.branch ?? props.worktree.currentBranch ?? copy('commit')}`
     : undefined;
   return (
     <Popover>

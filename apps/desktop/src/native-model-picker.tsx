@@ -4,6 +4,7 @@ import {
   resolveThinkingEffort,
   useErrorFeedback,
 } from '@kite-ai/ui/desktop';
+import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type {
   NativeBridge,
@@ -349,6 +350,8 @@ export function NativeModelPicker({
   preview?: NativeModelDisplay;
   onError?: (message: string) => void;
 }) {
+  const settingsCopy = useTranslation('settings');
+
   const reportError = useErrorFeedback(onError);
   const reportErrorRef = useRef(reportError);
   reportErrorRef.current = reportError;
@@ -404,14 +407,24 @@ export function NativeModelPicker({
       model: selected
         ? {
             id: selected.id,
-            provider: selected.provider ?? '其他',
+            provider: selected.provider ?? settingsCopy('other'),
             name: selected.model ?? selected.id,
             reasoningEffortChoices: chatEffortChoices(selected, facts),
           }
         : undefined,
       reasoningEffort: effort ?? undefined,
     };
-  }, [reading, error, protocol.unavailable, requestedId, selected, allowedEffort, effort, facts]);
+  }, [
+    settingsCopy,
+    reading,
+    error,
+    protocol.unavailable,
+    requestedId,
+    selected,
+    allowedEffort,
+    effort,
+    facts,
+  ]);
   useLayoutEffect(() => {
     if (current.current !== readKey) return;
     readyCallback.current(
@@ -441,10 +454,11 @@ export function NativeModelPicker({
       setState({ key: readKey, facts: retained, error: '', reading: true });
       return;
     }
-    if (protocol.unavailable) reportFailure('无法确认此会话首次运行的模型协议，暂时无法发送。');
+    if (protocol.unavailable)
+      reportFailure(displayText('settings', 'cannotSendUntilTheInitialModel'));
     if (preparedState) {
       if (preparedState.facts) snapshots.set(scope, preparedState.facts);
-      if (preparedState.error) reportFailure('暂时无法读取模型列表，请稍后再试。');
+      if (preparedState.error) reportFailure(displayText('settings', 'cannotLoadModelsRetryLater'));
       else if (!protocol.unavailable) reported.current.messages.clear();
       return;
     }
@@ -464,7 +478,7 @@ export function NativeModelPicker({
         return;
       }
       if (result.facts) snapshots.set(scope, result.facts);
-      if (result.error) reportFailure('暂时无法读取模型列表，请稍后再试。');
+      if (result.error) reportFailure(displayText('settings', 'cannotLoadModelsRetryLater'));
       else if (!protocol.unavailable) reported.current.messages.clear();
       setState({
         key: readKey,
@@ -507,7 +521,8 @@ export function NativeModelPicker({
       setSaveError(undefined);
     } catch {
       if (current.current !== original || preferenceSequence.current !== request) return;
-      if (reportErrorRef.current) reportErrorRef.current('未能记住推荐设置，本次选择仍可使用。');
+      if (reportErrorRef.current)
+        reportErrorRef.current(settingsCopy('cannotSaveTheRecommendationThisSelection'));
       else setSaveError(readKey);
     }
   }
@@ -549,7 +564,7 @@ export function NativeModelPicker({
   return (
     <section
       data-model-picker
-      aria-label="下一轮模型选择"
+      aria-label={settingsCopy('modelForNextTurn')}
       aria-busy={reading || disabled || undefined}
     >
       <ReadGate blocked={reading || disabled}>
@@ -561,7 +576,7 @@ export function NativeModelPicker({
               : selected
                 ? {
                     id: selected.id,
-                    provider: selected.provider ?? '其他',
+                    provider: selected.provider ?? settingsCopy('other'),
                     name: selected.model ?? selected.id,
                   }
                 : undefined
@@ -573,11 +588,11 @@ export function NativeModelPicker({
                 : []
               : models.map((model) => ({
                   id: model.id,
-                  provider: model.provider ?? '其他',
+                  provider: model.provider ?? settingsCopy('other'),
                   name: model.model ?? model.id,
                   reasoningEffort: model.reasoningEffort ?? undefined,
                   reasoningEffortChoices: chatEffortChoices(model, facts),
-                  ...(fastIds.has(model.id) ? { roleBadges: ['快速'] } : {}),
+                  ...(fastIds.has(model.id) ? { roleBadges: [settingsCopy('fast')] } : {}),
                 }))
           }
           disabled={!preview && protocol.unavailable}
@@ -586,18 +601,25 @@ export function NativeModelPicker({
             if (id !== undefined) choose(id);
           }}
           onReasoningEffortChange={(effort) => setEffort(effort)}
-          modelSelectionHint={protocol.protocol ? '仅显示当前对话可用的模型' : undefined}
+          modelSelectionHint={
+            protocol.protocol ? settingsCopy('onlyShowModelsAvailableForThis') : undefined
+          }
         />
       </ReadGate>
       {!reportError && !preview && protocol.unavailable && (
-        <p role="alert">无法确认此会话首次运行的模型协议，暂时无法发送。</p>
+        <p role="alert">{settingsCopy('cannotSendUntilTheInitialModel')}</p>
       )}
-      {!reportError && error && <p role="alert">模型目录不可用：{error}</p>}
+      {!reportError && error && (
+        <p role="alert">
+          {settingsCopy('modelDirectoryUnavailable')}
+          {error}
+        </p>
+      )}
       {!reportError && !preview && saveError === readKey && (
-        <p role="alert">未能记住推荐模型与思考程度，请重新选择。</p>
+        <p role="alert">{settingsCopy('unableToSaveModelAndReasoning')}</p>
       )}
       {!preview && selected && !allowedEffort && (
-        <p role="alert">原临时思考档位当前不可用，请重新选择。</p>
+        <p role="alert">{settingsCopy('previousReasoningLevelUnavailableSelectAgain')}</p>
       )}
     </section>
   );

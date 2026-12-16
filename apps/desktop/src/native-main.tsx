@@ -1,4 +1,5 @@
 import { NativeButton } from '@kite-ai/ui/desktop';
+import { displayText } from '@kite-ai/ui/desktop/messages';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { installNativeInputModality } from './native-input-modality';
@@ -47,14 +48,14 @@ async function loadDesktop() {
   } catch {
     root.render(
       <NativeStartupFrame loading={false}>
-        <p role="alert">启动未完成：桌面界面加载失败。</p>
+        <p role="alert">{displayText('activity', 'startupIncompleteDesktopUiFailedToLoad')}</p>
         <NativeButton
           type="button"
           className="button"
           data-slot="button"
           onClick={() => location.reload()}
         >
-          重新尝试
+          {displayText('activity', 'tryAgain')}
         </NativeButton>
       </NativeStartupFrame>,
     );

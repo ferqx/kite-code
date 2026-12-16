@@ -1,4 +1,6 @@
 import { parseDecimal64 } from '@kite-ai/trajectory';
+import { displayText } from '../i18n';
+
 import type { WorkbenchOperation, WorkbenchOperationMember, WorkbenchRow } from './workbench';
 
 const display = (row: WorkbenchRow) => row.step?.display;
@@ -46,16 +48,25 @@ export function manualApprovalStatus(row: WorkbenchRow, through?: string) {
   if (observation?.kind !== 'interaction') return;
   switch (observation.attributes.decision) {
     case 'accepted':
-      return { label: '人工确认已接纳', phase: 'completed' as const };
+      return {
+        label: displayText('content', 'humanApprovalAccepted'),
+        phase: 'completed' as const,
+      };
     case 'answered':
-      return { label: '已收到人工答复', phase: 'observed' as const };
+      return { label: displayText('content', 'humanAnswerReceived'), phase: 'observed' as const };
     case 'rejected':
-      return { label: '人工确认被拒绝', phase: 'failed' as const };
+      return { label: displayText('content', 'humanApprovalDenied'), phase: 'failed' as const };
     case 'cancelled':
-      return { label: '人工确认已取消', phase: 'cancelled' as const };
+      return {
+        label: displayText('content', 'humanApprovalCancelled'),
+        phase: 'cancelled' as const,
+      };
     default:
       return observation.phase === 'waiting_interaction'
-        ? { label: '待人工确认', phase: 'waiting_interaction' as const }
+        ? {
+            label: displayText('content', 'awaitingHumanApproval'),
+            phase: 'waiting_interaction' as const,
+          }
         : undefined;
   }
 }
@@ -361,7 +372,9 @@ export function groupWorkbenchOperations(source: readonly WorkbenchRow[]): {
         : primary.interval;
     rows.push({
       ...anchor,
-      ...(approval ? { label: '审批流程', runKey: manual.runKey ?? anchor.runKey } : {}),
+      ...(approval
+        ? { label: displayText('content', 'approvalFlow'), runKey: manual.runKey ?? anchor.runKey }
+        : {}),
       step: primary.step,
       phase: primary.phase,
       interval,

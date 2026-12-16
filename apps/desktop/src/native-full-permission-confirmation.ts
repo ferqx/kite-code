@@ -1,4 +1,5 @@
 import type { PermissionModeState } from '@kite-ai/client';
+import type { DialogLanguage } from '@kite-ai/i18n/locale';
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { NativeWindowBridge } from './native-bridge';
 
@@ -6,14 +7,14 @@ let confirmationSequence = 0;
 type PermissionMode = PermissionModeState['mode'];
 
 type FullPermissionConfirmation = (options: {
-  language: 'zh' | 'en';
+  language: DialogLanguage;
   signal: AbortSignal;
 }) => Promise<boolean>;
 
 /** The native modal only returns a decision; the existing permission command owns mutation. */
 export async function confirmNativeFullPermission(
   host: Partial<NativeWindowBridge>,
-  { language, signal }: { language: 'zh' | 'en'; signal: AbortSignal },
+  { language, signal }: { language: DialogLanguage; signal: AbortSignal },
 ): Promise<boolean> {
   if (signal.aborted) return false;
   if (!host.confirmFullPermission || !host.cancelFullPermissionConfirmation)
@@ -112,7 +113,7 @@ export function useNativeSessionPermissionChoice(options: {
       if (begin()) setPhase(mode);
     },
     pending: phase === 'confirming',
-    async open(language: 'zh' | 'en') {
+    async open(language: DialogLanguage) {
       const request = begin();
       if (!request) return;
       setPhase('confirming');

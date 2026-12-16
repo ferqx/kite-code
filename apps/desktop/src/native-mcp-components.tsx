@@ -9,6 +9,7 @@ import {
   SettingsActionIcon,
   Spinner,
 } from '@kite-ai/ui/desktop';
+import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useId, useState } from 'react';
 import type { NativeUserMcpOperation } from './mcp-bridge';
 
@@ -29,6 +30,8 @@ export function McpSourceMenu({
   onCancel?: () => void;
   cancelDisabled?: boolean;
 }) {
+  const settingsCopy = useTranslation('settings');
+
   const connected = source.connection.state === 'ready';
   const disconnect = connected || source.connection.state === 'connecting';
   const cleanup =
@@ -55,8 +58,9 @@ export function McpSourceMenu({
         <Button
           className="provider-button"
           size="icon-sm"
-          aria-label="更多操作"
-          title="更多操作"
+          data-mcp-more=""
+          aria-label={settingsCopy('moreActions')}
+          title={settingsCopy('moreActions')}
           disabled={disabled && !onCancel}
         >
           <SettingsActionIcon name="more" />
@@ -65,25 +69,25 @@ export function McpSourceMenu({
       <DropdownMenuContent container={container} align="end">
         {onCancel ? (
           <DropdownMenuItem disabled={cancelDisabled} onSelect={onCancel}>
-            取消操作
+            {settingsCopy('cancelOperation')}
           </DropdownMenuItem>
         ) : (
           <>
-            {connected && item('刷新工具', 'refresh')}
-            {source.enabled && connected && item('重新连接', 'reconnect')}
-            {disconnect && item('断开连接', 'disconnect')}
-            {cleanup && item('清理连接', 'disconnect')}
+            {connected && item(settingsCopy('refreshTools'), 'refresh')}
+            {source.enabled && connected && item(settingsCopy('reconnect'), 'reconnect')}
+            {disconnect && item(settingsCopy('disconnect'), 'disconnect')}
+            {cleanup && item(settingsCopy('cleanUpConnection'), 'disconnect')}
             {authenticated && source.authentication.policy !== 'none' && (
               <>
-                {source.authentication.loginAllowed && item('重新登录', 'login')}
-                {item('刷新授权', 'authRefresh')}
-                {item('退出登录', 'clear', true)}
-                {item('撤销授权', 'revoke', true)}
+                {source.authentication.loginAllowed && item(settingsCopy('signInAgain'), 'login')}
+                {item(settingsCopy('refreshAuthorization'), 'authRefresh')}
+                {item(settingsCopy('signOut'), 'clear', true)}
+                {item(settingsCopy('revokeAccess'), 'revoke', true)}
               </>
             )}
             {source.authentication.policy === 'credential' && (
               <DropdownMenuItem disabled={disabled} onSelect={onBind}>
-                更新凭据有效期
+                {settingsCopy('renewCredentials')}
               </DropdownMenuItem>
             )}
             {(connected ||
@@ -96,7 +100,7 @@ export function McpSourceMenu({
               disabled={disabled}
               onSelect={() => onAction({ kind: 'remove', serverId: source.id }, true)}
             >
-              删除 MCP
+              {settingsCopy('deleteMCP')}
             </DropdownMenuItem>
           </>
         )}
@@ -111,7 +115,7 @@ const toolInfo = (value: unknown) => {
       ? (value as Record<string, unknown>)
       : {};
   return {
-    name: typeof row.name === 'string' ? row.name : '工具',
+    name: typeof row.name === 'string' ? row.name : displayText('settings', 'mcpComponentsTools'),
     description: typeof row.description === 'string' ? row.description : undefined,
     inputSchema: row.inputSchema,
     outputSchema: row.outputSchema,
@@ -131,21 +135,29 @@ export function McpToolCatalogue({
   onRetry: () => void;
   onMore: (after: number) => void;
 }) {
+  const settingsCopy = useTranslation('settings');
+
   const id = useId();
   const [expanded, setExpanded] = useState<number>();
   return (
-    <section className="provider-form-section mcp-tool-catalogue" aria-label="可用工具">
-      <h4>工具{page && <span className="mcp-tool-count">{page.entries.length}</span>}</h4>
+    <section
+      className="provider-form-section mcp-tool-catalogue"
+      aria-label={settingsCopy('availableTools')}
+    >
+      <h4>
+        {settingsCopy('mcpComponentsTools')}
+        {page && <span className="mcp-tool-count">{page.entries.length}</span>}
+      </h4>
       {failed && !page ? (
         <div className="catalogue-actions">
-          <p className="provider-field-help">未能加载工具。</p>
+          <p className="provider-field-help">{settingsCopy('toolLoadingFailed')}</p>
           <Button className="provider-button" disabled={loading} onClick={onRetry}>
-            重试
+            {settingsCopy('retry')}
           </Button>
         </div>
       ) : !page ? (
         <p className="provider-field-help">
-          <Spinner aria-label="正在加载工具" />
+          <Spinner aria-label={settingsCopy('loadingTools')} />
         </p>
       ) : (
         <>
@@ -174,7 +186,7 @@ export function McpToolCatalogue({
                     <div id={`${id}-${entry.index}`}>
                       {info.inputSchema !== undefined && (
                         <>
-                          <h5>输入参数</h5>
+                          <h5>{settingsCopy('inputs')}</h5>
                           <pre data-mcp-schema="input">
                             {JSON.stringify(info.inputSchema, null, 2)}
                           </pre>
@@ -182,7 +194,7 @@ export function McpToolCatalogue({
                       )}
                       {info.outputSchema !== undefined && (
                         <>
-                          <h5>返回内容</h5>
+                          <h5>{settingsCopy('output')}</h5>
                           <pre data-mcp-schema="output">
                             {JSON.stringify(info.outputSchema, null, 2)}
                           </pre>
@@ -202,11 +214,11 @@ export function McpToolCatalogue({
               onClick={() => onMore(page.nextAfterIndex!)}
             >
               {loading && <Spinner aria-hidden="true" />}
-              加载更多
+              {settingsCopy('loadMore')}
             </Button>
           )}
           {!page.entries.length && page.complete && (
-            <p className="provider-field-help">此服务暂未提供工具。</p>
+            <p className="provider-field-help">{settingsCopy('noToolsProvided')}</p>
           )}
         </>
       )}

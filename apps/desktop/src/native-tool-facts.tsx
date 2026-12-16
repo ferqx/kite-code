@@ -1,6 +1,7 @@
 import type { Execution, Message } from '@kite-ai/client';
 import { pluginApp } from '@kite-ai/plugins';
 import { type Message as DesktopMessage, ToolActivity } from '@kite-ai/ui/desktop';
+import { displayText } from '@kite-ai/ui/desktop/messages';
 import { useState } from 'react';
 import type { NativeBridge, NativeSelection } from './native-bridge';
 import { sameNativeDisplayValue } from './native-display-cache';
@@ -23,126 +24,356 @@ export const emptyToolFacts: NativeToolMessageFact[] = [];
 export const PLAN_PROGRESS_TOOL = 'planning.update';
 
 const labels: Record<string, readonly [readonly string[], string]> = {
-  'files.read': [['2', '3', '4', '5'], '读取文件'],
-  'files.write': [['2', '3'], '写入'],
-  'files.edit': [['2'], '编辑'],
-  'files.view_images': [['1'], '查看图像'],
-  'image.generate': [['1'], '生成图片'],
-  visualize: [['1'], '可视化设计'],
-  'files.reinspect_images': [['1'], '复看图像'],
-  'shell.launch': [['1'], '启动后台 Shell'],
-  'shell.execute': [['1'], '运行命令'],
-  'shell.read': [['1'], '读取后台 Shell'],
-  'shell.wait': [['1'], '等待后台 Shell'],
-  'shell.stop': [['1'], '请求停止后台 Shell'],
-  'git.worktree': [['1'], 'Git 工作树'],
-  ask_user: [['1'], '询问用户'],
-  web_fetch: [['1'], '读取网页'],
-  'web.search': [['1'], '网页搜索'],
-  'task.spawn': [['1'], '创建子 Agent'],
-  'task.follow_up': [['1'], '向子 Agent 发送消息'],
-  'task.message': [['1'], '发送 Agent 消息'],
-  'task.events': [['1'], '等待 Agent 事件'],
-  'task.list': [['1'], '列出子 Agent'],
-  'task.interrupt': [['1'], '停止子 Agent'],
-  'planning.read': [['1'], '读取计划'],
-  'planning.write': [['1'], '写入方案'],
-  'planning.review': [['1'], '请求计划审阅'],
-  [PLAN_PROGRESS_TOOL]: [['1'], '更新计划'],
-  'mcp.source.register': [['1'], '添加 MCP 服务'],
-  'mcp.sources.list': [['1'], '查看 MCP 服务'],
-  'mcp.connect': [['1'], '连接 MCP 服务'],
-  'mcp.catalogue.refresh': [['1'], '刷新 MCP 工具'],
-  'mcp.reconnection': [['1'], '查看 MCP 重连记录'],
-  'mcp.tools.search': [['1'], '搜索 MCP 工具'],
-  'mcp.resources.list': [['1'], '列出 MCP 资源'],
-  'mcp.resources.read': [['1'], '读取 MCP 资源'],
-  'mcp.prompts.list': [['1'], '查看 MCP 提示词'],
-  'mcp.prompts.get': [['1'], '读取 MCP 提示词'],
-  'skills.register.github': [['1'], '注册技能'],
-  'skills.install': [['1'], '安装技能'],
-  'skills.load': [['1'], '加载技能'],
-  'skills.resource': [['1'], '读取技能资料'],
-  'browser.execute': [['1'], '浏览器操作'],
-  'browser.structured.navigate': [['1'], '打开网页'],
-  'browser.structured.observe_pages': [['1'], '批量观察网页'],
-  'browser.structured.snapshot': [['1'], '读取网页'],
-  'browser.structured.click': [['1'], '点击网页元素'],
-  'browser.structured.type': [['1'], '填写网页字段'],
-  'browser.structured.fill_form': [['1'], '填写网页表单'],
-  'browser.structured.tabs': [['1'], '管理浏览器标签页'],
-  'browser.structured.screenshot': [['1'], '截取网页图像'],
-  'browser.structured.press': [['1'], '发送浏览器按键'],
-  'browser.structured.wait': [['1'], '等待网页状态'],
-  'browser.structured.dialog': [['1'], '处理网页对话框'],
-  'browser.structured.history': [['1'], '浏览网页历史'],
-  'browser.structured.pointer': [['1'], '操作网页图像'],
+  get 'files.read'() {
+    return [['2', '3', '4', '5'], displayText('activity', 'readFile')] as const;
+  },
+  get 'files.write'() {
+    return [['2', '3'], displayText('activity', 'write')] as const;
+  },
+  get 'files.edit'() {
+    return [['2'], displayText('activity', 'edit')] as const;
+  },
+  get 'files.view_images'() {
+    return [['1'], displayText('activity', 'viewImage')] as const;
+  },
+  get 'image.generate'() {
+    return [['1'], displayText('activity', 'generateImage')] as const;
+  },
+  get visualize() {
+    return [['1'], displayText('activity', 'visualDesign')] as const;
+  },
+  get 'files.reinspect_images'() {
+    return [['1'], displayText('activity', 'reviewImage')] as const;
+  },
+  get 'shell.launch'() {
+    return [['1'], displayText('activity', 'startBackgroundShell')] as const;
+  },
+  get 'shell.execute'() {
+    return [['1'], displayText('activity', 'runCommand')] as const;
+  },
+  get 'shell.read'() {
+    return [['1'], displayText('activity', 'readBackgroundShell')] as const;
+  },
+  get 'shell.wait'() {
+    return [['1'], displayText('activity', 'waitForBackgroundShell')] as const;
+  },
+  get 'shell.stop'() {
+    return [['1'], displayText('activity', 'requestBackgroundShellStop')] as const;
+  },
+  get 'git.worktree'() {
+    return [['1'], displayText('activity', 'gitWorktree')] as const;
+  },
+  get ask_user() {
+    return [['1'], displayText('activity', 'askUser')] as const;
+  },
+  get web_fetch() {
+    return [['1'], displayText('activity', 'readWebPage')] as const;
+  },
+  get 'web.search'() {
+    return [['1'], displayText('activity', 'webSearch')] as const;
+  },
+  get 'task.spawn'() {
+    return [['1'], displayText('activity', 'createSubagent')] as const;
+  },
+  get 'task.follow_up'() {
+    return [['1'], displayText('activity', 'messageSubagent')] as const;
+  },
+  get 'task.message'() {
+    return [['1'], displayText('activity', 'sendAgentMessage')] as const;
+  },
+  get 'task.events'() {
+    return [['1'], displayText('activity', 'waitForAgentEvent')] as const;
+  },
+  get 'task.list'() {
+    return [['1'], displayText('activity', 'listSubagents')] as const;
+  },
+  get 'task.interrupt'() {
+    return [['1'], displayText('activity', 'stopSubagent')] as const;
+  },
+  get 'planning.read'() {
+    return [['1'], displayText('activity', 'readPlan')] as const;
+  },
+  get 'planning.write'() {
+    return [['1'], displayText('activity', 'writeProposal')] as const;
+  },
+  get 'planning.review'() {
+    return [['1'], displayText('activity', 'requestPlanReview')] as const;
+  },
+  get [PLAN_PROGRESS_TOOL]() {
+    return [['1'], displayText('activity', 'updatePlan')] as const;
+  },
+  get 'mcp.source.register'() {
+    return [['1'], displayText('activity', 'addMcpServer')] as const;
+  },
+  get 'mcp.sources.list'() {
+    return [['1'], displayText('activity', 'viewMcpServers')] as const;
+  },
+  get 'mcp.connect'() {
+    return [['1'], displayText('activity', 'connectMcpServer')] as const;
+  },
+  get 'mcp.catalogue.refresh'() {
+    return [['1'], displayText('activity', 'refreshMcpTools')] as const;
+  },
+  get 'mcp.reconnection'() {
+    return [['1'], displayText('activity', 'viewMcpReconnectionHistory')] as const;
+  },
+  get 'mcp.tools.search'() {
+    return [['1'], displayText('activity', 'searchMcpTools')] as const;
+  },
+  get 'mcp.resources.list'() {
+    return [['1'], displayText('activity', 'listMcpResources')] as const;
+  },
+  get 'mcp.resources.read'() {
+    return [['1'], displayText('activity', 'readMcpResource')] as const;
+  },
+  get 'mcp.prompts.list'() {
+    return [['1'], displayText('activity', 'viewMcpPrompts')] as const;
+  },
+  get 'mcp.prompts.get'() {
+    return [['1'], displayText('activity', 'readMcpPrompt')] as const;
+  },
+  get 'skills.register.github'() {
+    return [['1'], displayText('activity', 'registerSkill')] as const;
+  },
+  get 'skills.install'() {
+    return [['1'], displayText('activity', 'installSkill')] as const;
+  },
+  get 'skills.load'() {
+    return [['1'], displayText('activity', 'loadSkill')] as const;
+  },
+  get 'skills.resource'() {
+    return [['1'], displayText('activity', 'readSkillResources')] as const;
+  },
+  get 'browser.execute'() {
+    return [['1'], displayText('activity', 'browserAction')] as const;
+  },
+  get 'browser.structured.navigate'() {
+    return [['1'], displayText('activity', 'openPage')] as const;
+  },
+  get 'browser.structured.observe_pages'() {
+    return [['1'], displayText('activity', 'observeMultiplePages')] as const;
+  },
+  get 'browser.structured.snapshot'() {
+    return [['1'], displayText('activity', 'readWebPage')] as const;
+  },
+  get 'browser.structured.click'() {
+    return [['1'], displayText('activity', 'clickPageElement')] as const;
+  },
+  get 'browser.structured.type'() {
+    return [['1'], displayText('activity', 'fillPageField')] as const;
+  },
+  get 'browser.structured.fill_form'() {
+    return [['1'], displayText('activity', 'fillWebForm')] as const;
+  },
+  get 'browser.structured.tabs'() {
+    return [['1'], displayText('activity', 'manageBrowserTabs')] as const;
+  },
+  get 'browser.structured.screenshot'() {
+    return [['1'], displayText('activity', 'capturePageScreenshot')] as const;
+  },
+  get 'browser.structured.press'() {
+    return [['1'], displayText('activity', 'sendBrowserKeystroke')] as const;
+  },
+  get 'browser.structured.wait'() {
+    return [['1'], displayText('activity', 'waitingForPageState')] as const;
+  },
+  get 'browser.structured.dialog'() {
+    return [['1'], displayText('activity', 'handlePageDialog')] as const;
+  },
+  get 'browser.structured.history'() {
+    return [['1'], displayText('activity', 'navigateBrowsingHistory')] as const;
+  },
+  get 'browser.structured.pointer'() {
+    return [['1'], displayText('activity', 'interactWithPageImage')] as const;
+  },
 };
 const failureTitles: Readonly<Record<string, string>> = {
-  'files.read': '文件读取失败',
-  'files.write': '文件写入失败',
-  'files.edit': '编辑失败',
-  'files.view_images': '图片读取失败',
-  'image.generate': '图片生成失败',
-  visualize: '可视化设计失败',
-  'files.reinspect_images': '图片复看失败',
-  'git.worktree': '工作树操作失败',
-  ask_user: '提问失败',
-  web_fetch: '网页读取失败',
-  'web.search': '网页搜索失败',
-  'task.spawn': '子 Agent 创建失败',
-  'task.follow_up': '子 Agent 续派失败',
-  'task.message': 'Agent 消息发送失败',
-  'task.events': '等待子 Agent 结果失败',
-  'task.list': '子 Agent 列表获取失败',
-  'task.interrupt': '子 Agent 停止请求失败',
-  'planning.read': '计划读取失败',
-  'planning.write': '计划保存失败',
-  'planning.review': '计划审阅请求失败',
-  [PLAN_PROGRESS_TOOL]: '计划进度更新失败',
-  'mcp.source.register': 'MCP 服务添加失败',
-  'mcp.sources.list': 'MCP 服务列表获取失败',
-  'mcp.connect': 'MCP 服务连接失败',
-  'mcp.catalogue.refresh': 'MCP 工具目录刷新失败',
-  'mcp.reconnection': 'MCP 重连记录读取失败',
-  'mcp.tools.search': 'MCP 工具搜索失败',
-  'mcp.resources.list': 'MCP 资源列表获取失败',
-  'mcp.resources.read': 'MCP 资源读取失败',
-  'mcp.prompts.list': 'MCP 提示词列表获取失败',
-  'mcp.prompts.get': 'MCP 提示词读取失败',
-  'skills.register.github': '技能注册失败',
-  'skills.install': '技能安装失败',
-  'skills.load': '技能加载失败',
-  'skills.resource': '技能资料读取失败',
-  'browser.execute': '浏览器操作失败',
-  'browser.structured.navigate': '网页打开失败',
-  'browser.structured.observe_pages': '批量网页观察失败',
-  'browser.structured.snapshot': '网页读取失败',
-  'browser.structured.click': '网页元素点击失败',
-  'browser.structured.type': '网页字段填写失败',
-  'browser.structured.fill_form': '网页表单填写失败',
-  'browser.structured.tabs': '浏览器标签页操作失败',
-  'browser.structured.screenshot': '网页截图失败',
-  'browser.structured.press': '浏览器按键发送失败',
-  'browser.structured.wait': '等待网页状态失败',
-  'browser.structured.dialog': '网页对话框处理失败',
-  'browser.structured.history': '网页历史导航失败',
-  'browser.structured.pointer': '网页图像操作失败',
+  get 'files.read'() {
+    return displayText('activity', 'fileReadFailed');
+  },
+  get 'files.write'() {
+    return displayText('activity', 'couldNotWriteFile');
+  },
+  get 'files.edit'() {
+    return displayText('activity', 'editFailed');
+  },
+  get 'files.view_images'() {
+    return displayText('activity', 'couldNotReadImage');
+  },
+  get 'image.generate'() {
+    return displayText('activity', 'imageGenerationFailed');
+  },
+  get visualize() {
+    return displayText('activity', 'couldNotCreateVisualization');
+  },
+  get 'files.reinspect_images'() {
+    return displayText('activity', 'couldNotReviewImage');
+  },
+  get 'git.worktree'() {
+    return displayText('activity', 'couldNotPerformWorktreeAction');
+  },
+  get ask_user() {
+    return displayText('activity', 'couldNotAskQuestion');
+  },
+  get web_fetch() {
+    return displayText('activity', 'pageReadFailed');
+  },
+  get 'web.search'() {
+    return displayText('activity', 'couldNotSearchTheWeb');
+  },
+  get 'task.spawn'() {
+    return displayText('activity', 'couldNotCreateSubagent');
+  },
+  get 'task.follow_up'() {
+    return displayText('activity', 'couldNotResumeSubagent');
+  },
+  get 'task.message'() {
+    return displayText('activity', 'couldNotSendAgentMessage');
+  },
+  get 'task.events'() {
+    return displayText('activity', 'couldNotWaitForSubagentResult');
+  },
+  get 'task.list'() {
+    return displayText('activity', 'couldNotListSubagents');
+  },
+  get 'task.interrupt'() {
+    return displayText('activity', 'couldNotRequestSubagentStop');
+  },
+  get 'planning.read'() {
+    return displayText('activity', 'couldNotReadPlan');
+  },
+  get 'planning.write'() {
+    return displayText('activity', 'couldNotSavePlan');
+  },
+  get 'planning.review'() {
+    return displayText('activity', 'couldNotRequestPlanReview');
+  },
+  get [PLAN_PROGRESS_TOOL]() {
+    return displayText('activity', 'couldNotUpdatePlanProgress');
+  },
+  get 'mcp.source.register'() {
+    return displayText('activity', 'couldNotAddMcpServer');
+  },
+  get 'mcp.sources.list'() {
+    return displayText('activity', 'couldNotListMcpServers');
+  },
+  get 'mcp.connect'() {
+    return displayText('activity', 'couldNotConnectToMcpServer');
+  },
+  get 'mcp.catalogue.refresh'() {
+    return displayText('activity', 'couldNotRefreshMcpToolDirectory');
+  },
+  get 'mcp.reconnection'() {
+    return displayText('activity', 'couldNotReadMcpReconnectionHistory');
+  },
+  get 'mcp.tools.search'() {
+    return displayText('activity', 'couldNotSearchMcpTools');
+  },
+  get 'mcp.resources.list'() {
+    return displayText('activity', 'couldNotListMcpResources');
+  },
+  get 'mcp.resources.read'() {
+    return displayText('activity', 'couldNotReadMcpResource');
+  },
+  get 'mcp.prompts.list'() {
+    return displayText('activity', 'couldNotListMcpPrompts');
+  },
+  get 'mcp.prompts.get'() {
+    return displayText('activity', 'couldNotReadMcpPrompt');
+  },
+  get 'skills.register.github'() {
+    return displayText('activity', 'couldNotRegisterSkill');
+  },
+  get 'skills.install'() {
+    return displayText('activity', 'couldNotInstallSkill');
+  },
+  get 'skills.load'() {
+    return displayText('activity', 'couldNotLoadSkill');
+  },
+  get 'skills.resource'() {
+    return displayText('activity', 'couldNotReadSkillResources');
+  },
+  get 'browser.execute'() {
+    return displayText('activity', 'browserActionFailed');
+  },
+  get 'browser.structured.navigate'() {
+    return displayText('activity', 'couldNotOpenPage');
+  },
+  get 'browser.structured.observe_pages'() {
+    return displayText('activity', 'couldNotObserveMultiplePages');
+  },
+  get 'browser.structured.snapshot'() {
+    return displayText('activity', 'pageReadFailed');
+  },
+  get 'browser.structured.click'() {
+    return displayText('activity', 'couldNotClickPageElement');
+  },
+  get 'browser.structured.type'() {
+    return displayText('activity', 'couldNotFillPageField');
+  },
+  get 'browser.structured.fill_form'() {
+    return displayText('activity', 'couldNotFillWebForm');
+  },
+  get 'browser.structured.tabs'() {
+    return displayText('activity', 'couldNotManageBrowserTabs');
+  },
+  get 'browser.structured.screenshot'() {
+    return displayText('activity', 'couldNotCapturePageScreenshot');
+  },
+  get 'browser.structured.press'() {
+    return displayText('activity', 'couldNotSendBrowserKeystroke');
+  },
+  get 'browser.structured.wait'() {
+    return displayText('activity', 'couldNotWaitForPageState');
+  },
+  get 'browser.structured.dialog'() {
+    return displayText('activity', 'couldNotHandlePageDialog');
+  },
+  get 'browser.structured.history'() {
+    return displayText('activity', 'couldNotNavigateBrowsingHistory');
+  },
+  get 'browser.structured.pointer'() {
+    return displayText('activity', 'couldNotInteractWithPageImage');
+  },
 };
 
 const operationFailureTitles: Readonly<Record<string, string>> = {
-  'git.worktree:list': '工作树列表获取失败',
-  'git.worktree:create': '工作树创建失败',
-  'git.worktree:remove': '工作树移除失败',
-  'git.worktree:observe': '工作树操作记录读取失败',
-  'git.worktree:use': '工作树切换失败',
-  'git.worktree:exit': '返回原工作区失败',
-  'browser.structured.tabs:list': '标签页列表获取失败',
-  'browser.structured.tabs:new': '标签页新建失败',
-  'browser.structured.tabs:select': '标签页切换失败',
-  'browser.structured.tabs:close': '标签页关闭失败',
-  'browser.structured.wait:timeout': '等待网页状态超时',
-  'files.reinspect_images:list': '图片来源获取失败',
+  get 'git.worktree:list'() {
+    return displayText('activity', 'couldNotListWorktrees');
+  },
+  get 'git.worktree:create'() {
+    return displayText('activity', 'worktreeCreationFailed');
+  },
+  get 'git.worktree:remove'() {
+    return displayText('activity', 'couldNotRemoveWorktree');
+  },
+  get 'git.worktree:observe'() {
+    return displayText('activity', 'couldNotReadWorktreeActionHistory');
+  },
+  get 'git.worktree:use'() {
+    return displayText('activity', 'couldNotSwitchWorktrees');
+  },
+  get 'git.worktree:exit'() {
+    return displayText('activity', 'couldNotReturnToOriginalWorkspace');
+  },
+  get 'browser.structured.tabs:list'() {
+    return displayText('activity', 'couldNotListTabs');
+  },
+  get 'browser.structured.tabs:new'() {
+    return displayText('activity', 'couldNotCreateTab');
+  },
+  get 'browser.structured.tabs:select'() {
+    return displayText('activity', 'couldNotSwitchTabs');
+  },
+  get 'browser.structured.tabs:close'() {
+    return displayText('activity', 'couldNotCloseTab');
+  },
+  get 'browser.structured.wait:timeout'() {
+    return displayText('activity', 'timedOutWaitingForPageState');
+  },
+  get 'files.reinspect_images:list'() {
+    return displayText('activity', 'couldNotRetrieveImageSource');
+  },
 };
 
 const exploration = new Set(['files.read']);
@@ -188,14 +419,18 @@ export function verifiedNativeAgentUnstartedSpawn(
 
 export function agentInterruptTitle(
   control: Extract<NonNullable<NativeToolMessageFact['agentControl']>, { kind: 'interrupt' }>,
-  label = '已请求',
+  label = displayText('activity', 'requested'),
 ) {
-  const agent = control.name ? `『${control.name}』` : '子 Agent';
-  return control.outcome === 'idle' ? `${agent}当前空闲` : `停止${agent} · ${label}`;
+  const agent = control.name ? `『${control.name}』` : displayText('activity', 'subagent');
+  return control.outcome === 'idle'
+    ? displayText('activity', 'isIdle', [agent])
+    : displayText('activity', 'toolFactsStop', [agent, label]);
 }
 
 export function agentFollowUpTitle(name?: string) {
-  return `向${name ? `【${name}】` : '子 Agent '}发送消息`;
+  return displayText('activity', 'message', [
+    name ? `【${name}】` : displayText('activity', 'toolFactsSubagent'),
+  ]);
 }
 
 function agentControlTitle(control: NonNullable<NativeToolMessageFact['agentControl']>) {
@@ -210,10 +445,12 @@ export function agentMessageDeliveryLabel(
 ): string | undefined {
   if (fact.definitionId !== 'task.message' || fact.definitionVersion !== '1') return undefined;
   if (fact.agentMessageAccepted && fact.status === 'succeeded')
-    return fact.target && /^a[1-9][0-9]{0,18}$/u.test(fact.target) ? '已发送' : undefined;
-  if (fact.status === 'outcome_unknown') return '投递结果未知';
-  if (fact.status === 'cancelled') return '已取消';
-  if (fact.status === 'failed') return '失败';
+    return fact.target && /^a[1-9][0-9]{0,18}$/u.test(fact.target)
+      ? displayText('activity', 'sent')
+      : undefined;
+  if (fact.status === 'outcome_unknown') return displayText('activity', 'deliveryUnknown');
+  if (fact.status === 'cancelled') return displayText('activity', 'cancelled');
+  if (fact.status === 'failed') return displayText('activity', 'failed');
   return undefined;
 }
 
@@ -240,6 +477,7 @@ export function desktopToolPresentation(
   | 'mcpAppId'
   | 'toolSummaryCategory'
   | 'webSearchReceipt'
+  | 'browserOperation'
   | 'title'
   | 'presentation'
   | 'shell'
@@ -249,7 +487,9 @@ export function desktopToolPresentation(
   const agentControl = verifiedNativeAgentControl(fact);
   const unstartedSpawn = verifiedNativeAgentUnstartedSpawn(fact);
   const unstartedLabel =
-    unstartedSpawn?.reason === 'cancelled_before_start' ? '启动前已停止' : '未启动';
+    unstartedSpawn?.reason === 'cancelled_before_start'
+      ? displayText('activity', 'stoppedBeforeStartup')
+      : displayText('activity', 'toolFactsNotStarted');
   const mcp = /^mcp\.([A-Za-z0-9_-]{1,128})\.[a-f0-9]{32}$/.test(fact.definitionId);
   const match = mcp
     ? /^MCP · ([A-Za-z0-9][A-Za-z0-9._-]{0,127}) · (.+)$/u.exec(fact.label ?? '')
@@ -261,9 +501,20 @@ export function desktopToolPresentation(
   const namedMcp = server && !/^mcp-[a-f0-9]{64}$/.test(server);
   const agentMessage = known && fact.definitionId === 'task.message';
   const recipient =
-    fact.agentMessageRecipient ?? (fact.target === 'parent' ? '主 Agent' : fact.target);
+    fact.agentMessageRecipient ??
+    (fact.target === 'parent' ? displayText('activity', 'mainAgent') : fact.target);
   const delivery = agentMessageDeliveryLabel(fact);
   return {
+    ...(known && fact.definitionId.startsWith('browser.')
+      ? {
+          browserOperation:
+            fact.definitionId === 'browser.execute'
+              ? 'script'
+              : fact.definitionId === 'browser.structured.wait'
+                ? 'wait'
+                : 'structured',
+        }
+      : {}),
     ...(known && fact.definitionId === 'web.search' ? { webSearchReceipt: true as const } : {}),
     // Classification follows the original definition, not a remote display name.
     // It changes only completed Trace summaries, not versioned result rendering.
@@ -300,15 +551,18 @@ export function desktopToolPresentation(
       : undefined,
     title: unstartedSpawn
       ? unstartedSpawn.name
-        ? `创建「${unstartedSpawn.name}」· ${unstartedLabel}`
-        : `创建子 Agent · ${unstartedLabel}`
+        ? displayText('activity', 'create', [unstartedSpawn.name, unstartedLabel])
+        : displayText('activity', 'toolFactsCreateSubagent', [unstartedLabel])
       : agentControl
         ? agentControlTitle(agentControl)
         : agentMessage
           ? [
               recipient
-                ? `发给${/^a[1-9][0-9]*$/u.test(recipient) ? ' ' : ''}${recipient}`
-                : '发送 Agent 消息',
+                ? displayText('activity', 'sendTo', [
+                    /^a[1-9][0-9]*$/u.test(recipient) ? ' ' : '',
+                    recipient,
+                  ])
+                : displayText('activity', 'sendAgentMessage'),
               delivery,
             ]
               .filter(Boolean)
@@ -317,22 +571,28 @@ export function desktopToolPresentation(
               fact.definitionId === 'mcp.connect' &&
               fact.status === 'succeeded' &&
               fact.mcpConnection?.connected
-            ? ['连接 MCP 服务', fact.mcpConnection.name, '已连接'].filter(Boolean).join(' · ')
+            ? [
+                displayText('activity', 'connectMcpServer'),
+                fact.mcpConnection.name,
+                displayText('activity', 'connected'),
+              ]
+                .filter(Boolean)
+                .join(' · ')
             : label
               ? fact.agentDispatchAcceptanceUnknown
-                ? `${label[1]} · 受理结果未知`
+                ? displayText('activity', 'acceptanceUnknown', [label[1]])
                 : label[1]
               : mcp
                 ? namedMcp
                   ? [
-                      app ? app.name : `调用 MCP 工具 · ${server}`,
+                      app ? app.name : displayText('activity', 'toolFactsCallMcpTool', [server]),
                       tool && !/[<>]/u.test(tool) ? tool : undefined,
                     ]
                       .filter(Boolean)
                       .join(' · ')
-                  : '调用 MCP 工具'
+                  : displayText('activity', 'callMcpTool')
                 : fact.definitionId.startsWith('mcp.')
-                  ? 'MCP 操作'
+                  ? displayText('activity', 'mcpAction')
                   : fact.definitionId,
     ...(known && fact.definitionId.startsWith('shell.')
       ? {
@@ -689,32 +949,37 @@ export function desktopToolMessage(
     (knownDefinition &&
       (operationFailureTitles[`${fact.definitionId}:${fact.failureOperation}`] ??
         failureTitles[fact.definitionId])) ||
-    (mcpTool ? 'MCP 工具调用失败' : '工具执行失败');
+    (mcpTool
+      ? displayText('activity', 'mcpToolCallFailed')
+      : displayText('activity', 'toolExecutionFailed'));
   const agentControl = verifiedNativeAgentControl(fact);
   const wait = fact.agentWait;
   const waitText =
     wait?.reason === 'failed'
       ? {
-          invalid_cursor: '事件游标无效，子 Agent 可继续运行。',
-          cursor_expired: '事件游标已过期，需要重新观察。',
-          invalid_request: '等待参数无效。',
-          invalid_work_reference: '无法核实要等待的子 Agent 工作。',
-          agent_unavailable: '无法读取所选子 Agent 的状态。',
-          permission_denied: '当前权限无法查看子 Agent 事件。',
-          operation_cancelled: '本次事件观察已取消，子 Agent 可继续运行。',
-          receipt_unverifiable: '暂时无法核实子 Agent 事件。',
+          invalid_cursor: displayText('activity', 'invalidEventCursorTheSubagentCanKeep'),
+          cursor_expired: displayText('activity', 'eventCursorExpiredObserveAgain'),
+          invalid_request: displayText('activity', 'invalidWaitParameters'),
+          invalid_work_reference: displayText('activity', 'cannotVerifyTheSubagentTaskToWait'),
+          agent_unavailable: displayText('activity', 'cannotReadTheSelectedSubagentSStatus'),
+          permission_denied: displayText('activity', 'currentPermissionsDoNotAllowViewingSubagent'),
+          operation_cancelled: displayText(
+            'activity',
+            'eventObservationCancelledTheSubagentCanKeep',
+          ),
+          receipt_unverifiable: displayText('activity', 'cannotVerifySubagentEventsRightNow'),
         }[wait.code]
       : wait?.historyGap
         ? wait.events
-          ? `收到 ${wait.events} 条子 Agent 事件，较早事件已过期`
-          : '较早的子 Agent 事件已过期，已从保留位置继续'
+          ? displayText('activity', 'receivedSubagentEventsEarlierEventsExpired', [wait.events])
+          : displayText('activity', 'earlierSubagentEventsExpiredResumedFromThe')
         : wait &&
           {
-            events: `收到 ${wait.events} 条子 Agent 事件`,
-            completed: '所等待的子 Agent 工作已结束',
-            input: '收到新输入，已结束等待',
-            message: '收到子 Agent 消息，已结束等待',
-            timeout: '等待期间暂无新事件',
+            events: displayText('activity', 'receivedSubagentEvents', [wait.events]),
+            completed: displayText('activity', 'theAwaitedSubagentTaskFinished'),
+            input: displayText('activity', 'newInputReceivedStoppedWaiting'),
+            message: displayText('activity', 'subagentMessageReceivedStoppedWaiting'),
+            timeout: displayText('activity', 'noNewEventsWhileWaiting'),
           }[wait.reason];
   const messageAccepted =
     fact.agentMessageAccepted &&
@@ -764,7 +1029,8 @@ export function desktopToolMessage(
         ? undefined
         : fact.definitionId === 'task.message' && fact.definitionVersion === '1'
           ? fact.status === 'failed'
-            ? (fact.agentMessageRecipient ?? (fact.target === 'parent' ? '主 Agent' : fact.target))
+            ? (fact.agentMessageRecipient ??
+              (fact.target === 'parent' ? displayText('activity', 'mainAgent') : fact.target))
             : undefined
           : (fact.target ??
             (fact.status === 'failed' && mcpTool
@@ -881,27 +1147,28 @@ function desktopWorktreeFailure(
   )
     return;
   const category = {
-    process_start:
-      'Git 进程启动失败。请检查 Git 安装、可执行路径和系统进程启动限制；进程启动错误本身不能说明用户拒绝授权。',
-    permission_denied:
-      'Git 工作树权限拒绝（文件系统）。请检查来源仓库、Git 公共目录和目标路径的实际访问权限。',
-    git_command: `Git 命令执行失败${failure.exitCode === undefined ? '' : `（退出码 ${failure.exitCode}）`}。Git 进程已启动，请核对仓库、分支和目标目录的状态。`,
-    verification: 'Git 工作树操作未通过核验。请保留并核对原操作记录和实际仓库状态。',
-    authorization_denied:
-      '当前权限策略未批准本次 Git 工作树调用。该记录只确认策略未批准，未记录用户明确拒绝；请核对该调用的授权原因和原请求范围。',
-    unclassified: '旧记录未提供失败分类。请核对原操作记录和 Job，保留原始错误。',
+    process_start: displayText('activity', 'gitFailedToStartCheckTheInstallation'),
+    permission_denied: displayText('activity', 'fileSystemAccessDeniedForGitWorktree'),
+    git_command: displayText('activity', 'gitCommandFailedGitStartedCheckThe', [
+      failure.exitCode === undefined
+        ? ''
+        : displayText('activity', 'toolFactsExitCode', [failure.exitCode]),
+    ]),
+    verification: displayText('activity', 'gitWorktreeVerificationFailedKeepAndCheck'),
+    authorization_denied: displayText('activity', 'theCurrentPolicyDidNotApproveThis'),
+    unclassified: displayText('activity', 'thisOlderRecordHasNoFailureCategory'),
   }[failure.category];
   if (!category || !['not_started', 'completed', 'partial', 'unknown'].includes(failure.mutation))
     return;
   const effects =
     fact.status === 'outcome_unknown' || failure.mutation === 'unknown'
-      ? '本次变更结果仍未确认；请只核对原操作 key 和 Job，不要重复创建或删除。'
+      ? displayText('activity', 'changeOutcomeUnconfirmedCheckOnlyTheOriginal')
       : failure.mutation === 'partial'
-        ? '本次已发生部分变更；请先核对原操作 key、Job、目录和分支，不要重复创建或删除。'
+        ? displayText('activity', 'someChangesOccurredCheckTheOriginalOperation')
         : failure.mutation === 'completed'
-          ? '本次已有完成的变更；请核对原操作 key 和 Job 的结果，不要重复创建或删除。'
-          : '本次观察确认尚未开始工作树变更；请先核对原操作记录，修复原因本身不代表可以自动重试。';
-  return `${category}${failure.errno ? ` 系统错误：${failure.errno}。` : ''}${failure.cleanupUnconfirmed ? ' 相关进程或输出资源的清理尚未确认。' : ''}\n${effects}`;
+          ? displayText('activity', 'someChangesCompletedCheckResultsForThe')
+          : displayText('activity', 'worktreeChangesHadNotBegunWhenChecked');
+  return `${category}${failure.errno ? displayText('activity', 'systemError', [failure.errno]) : ''}${failure.cleanupUnconfirmed ? displayText('activity', 'processOrOutputResourceCleanupRemainsUnconfirmed') : ''}\n${effects}`;
 }
 
 export function nativeShellInputPresentation(fact: NativeToolMessageFact) {

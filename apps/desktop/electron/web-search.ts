@@ -22,6 +22,7 @@ import type {
   SearchService,
   SearchView,
 } from '../src/web-search-settings-model';
+import { nativeText } from './native-copy';
 import type { VisitedSiteIcons } from './visited-site-icons';
 
 const bases: Record<SearchAdapter, string> = {
@@ -247,12 +248,12 @@ export class NativeWebSearch {
     const selected = (bindingChoices ?? draft.providers).find((p) => p.id === draft.providerId);
     const routeLabel =
       saved.mode === 'disabled'
-        ? '已关闭'
+        ? nativeText('off')
         : saved.mode === 'provider'
           ? selected
-            ? `${selected.name}（待核实）`
-            : '所选服务不可用'
-          : '自动（待核实）';
+            ? `${selected.name}${nativeText('unverifiedSuffix')}`
+            : nativeText('selectedServiceUnavailable')
+          : nativeText('automaticUnverified');
     const facts: SearchView = {
       revision,
       draft,
@@ -456,7 +457,7 @@ export class NativeWebSearch {
       const result = rec(rec(execution.result)?.details),
         label = [clean(result?.route), clean(result?.provider)].filter(Boolean).join(' · ');
       const probe: SearchProbe = {
-        route: label || '待核实',
+        route: label || nativeText('unverifiedStatus'),
         observed: execution.status === 'succeeded' && result?.observed === true,
         sources: sources(result?.sources),
         ...(execution.status !== 'succeeded' || result?.code

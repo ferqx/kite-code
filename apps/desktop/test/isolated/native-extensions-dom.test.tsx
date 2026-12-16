@@ -101,6 +101,7 @@ function fixture() {
 
 test('real panel reads query and complete public view, invokes exact offered input once and only looks up unknown original', async () => {
   const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   const previous = {
     window: globalThis.window,
     document: globalThis.document,
@@ -209,6 +210,26 @@ test('real panel reads query and complete public view, invokes exact offered inp
     expect(calls.filter((call) => call.method === 'extensions.invoke')).toHaveLength(2);
     expect(calls.filter((call) => call.method === 'extensions.lookup')).toHaveLength(1);
     expect(calls.filter((call) => call.method === 'extensions.close')).toHaveLength(4);
+    await flush(() =>
+      root.render(<NativeExtensions key="readonly" bridge={bridge} scope={scope} />),
+    );
+    await flush(() => {
+      const details = host.querySelector('details')!;
+      details.open = true;
+      details.dispatchEvent(new dom.window.Event('toggle'));
+    });
+    const alert = host.querySelector('[role="alert"]')!;
+    expect(alert.textContent).toBe('此连接不支持扩展读取。');
+    const count = calls.length;
+    await flush(() => {
+      Object.defineProperty(dom.window.navigator, 'language', {
+        configurable: true,
+        value: 'en-US',
+      });
+      dom.window.dispatchEvent(new dom.window.Event('languagechange'));
+    });
+    expect(alert.textContent).toBe('Connection cannot read extensions.');
+    expect(calls).toHaveLength(count);
   } finally {
     await act(async () => root.unmount());
     Object.assign(globalThis, previous);
@@ -305,6 +326,7 @@ test.each([
 
 test('real panel drops a late catalogue after session selection and releases its observation', async () => {
   const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   const previous = {
     window: globalThis.window,
     document: globalThis.document,

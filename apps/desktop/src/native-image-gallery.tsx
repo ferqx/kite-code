@@ -3,6 +3,7 @@ import {
   type ImageGalleryPresentationProps,
   useErrorFeedback,
 } from '@kite-ai/ui/desktop';
+import { currentLanguage, displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import {
   nativeGifAnimationEdge,
@@ -181,7 +182,7 @@ export function NativeImageGalleryPresentation(props: ImageGalleryPresentationPr
       if (action.type === 'unavailable') {
         retired.current = true;
         port.close(sessionId);
-        current.current.feedback?.('图片预览暂时不可用，请重新打开。');
+        current.current.feedback?.(displayText('content', 'imagePreviewUnavailableReopen'));
         current.current.onSelectedIdChange(null);
       } else if (action.type === 'close') {
         retired.current = true;
@@ -250,7 +251,7 @@ export function NativeImageGalleryPresentation(props: ImageGalleryPresentationPr
       sessionId,
       items: props.images.map(({ id, name }) => ({ id, name: name.slice(0, 512) })),
       selectedId,
-      language: 'zh' as const,
+      language: currentLanguage().startsWith('zh') ? ('zh' as const) : ('en' as const),
     };
     const present = (image: GalleryState['image']) => {
       if (!active || retired.current || document.hidden) return;
@@ -319,12 +320,14 @@ export function NativeImageGalleryPresentation(props: ImageGalleryPresentationPr
 
 /** An old Native preload cannot substitute a lower Root DOM dialog. */
 function UnavailableNativeImageGallery(props: ImageGalleryPresentationProps) {
+  const localize = useTranslation('content');
+
   const feedback = useErrorFeedback();
   const reported = useRef(false);
   useLayoutEffect(() => {
     if (reported.current) return;
     reported.current = true;
-    feedback?.('图片预览功能尚未加载，请完全退出后重新启动。');
+    feedback?.(localize('previewNotLoadedQuitAndRestartKite'));
     props.onSelectedIdChange(null);
   });
   return null;

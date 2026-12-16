@@ -1,0 +1,15 @@
+{
+  "name": "@kite-ai/i18n",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/resources.ts",
+    "./locale": "./src/locale.ts"
+  },
+  "scripts": {
+    "build": "bun build ./src/resources.ts ./src/locale.ts --outdir ./dist --target browser",
+    "typecheck": "bun check -p tsconfig.json",
+    "test": "bun run ../../scripts/run-owned-tests.ts ."
+  }
+}

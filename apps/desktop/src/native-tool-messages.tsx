@@ -4,6 +4,7 @@ import {
   ToolRow,
   useDesktopDiagnostics,
 } from '@kite-ai/ui/desktop';
+import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { nativeLiveAgentWaitDispatchIds } from './native-agent-activity';
 import type { NativeBridge, NativeResult, NativeSelection } from './native-bridge';
@@ -339,7 +340,7 @@ export class NativeToolPresentation {
                 ...message,
                 toolName: 'spawn_agent',
                 presentation: 'standalone' as const,
-                title: '创建子 Agent',
+                title: displayText('activity', 'createSubagent'),
                 text: '',
                 status: undefined,
                 executionUnconfirmed: true,
@@ -424,14 +425,16 @@ export function NativeLiveToolMessage({
   execution: NativeToolExecution;
   unavailable: boolean;
 }) {
+  const uiText = useTranslation('activity');
+
   const diagnostics = useDesktopDiagnostics();
   return (
     <>
       <ToolRow message={message} />
       {!message.executionUnconfirmed && execution.cancelRequestedAt !== null ? (
-        <p role="status">已请求停止，等待执行结果。</p>
+        <p role="status">{uiText('stopRequestedWaitingForTheResult')}</p>
       ) : unavailable && diagnostics ? (
-        <p role="status">上次确认状态</p>
+        <p role="status">{uiText('lastConfirmedState')}</p>
       ) : null}
     </>
   );
@@ -513,7 +516,9 @@ function useNativeLiveToolInputs({
       setState({
         scope,
         facts: [...current.facts.values()].flatMap((fact) => (fact ? [fact] : [])),
-        error: current.failed ? '部分工具状态尚无法核实，保留原始结果。' : undefined,
+        error: current.failed
+          ? displayText('activity', 'someToolStatesCouldNotBeVerified')
+          : undefined,
       });
     if (!bridge || !selection || !available) return;
     if (identity === '[]') {
@@ -877,7 +882,7 @@ export function useNativeToolMessages({
         error:
           error ??
           ([...current.read.values()].some((item) => item.inputReadFailed)
-            ? '部分工具状态尚无法核实，保留原始结果。'
+            ? displayText('activity', 'someToolStatesCouldNotBeVerified')
             : undefined),
       });
     if (
@@ -1119,7 +1124,9 @@ export function useNativeToolMessages({
                 shellJobRevision: shellJobRevision(message, fact),
               });
             }
-            publish(readError ? '部分工具状态尚无法核实，保留原始结果。' : undefined);
+            publish(
+              readError ? displayText('activity', 'someToolStatesCouldNotBeVerified') : undefined,
+            );
             commandOffsets = next;
             batch = batch.filter((message) => Object.hasOwn(next, message.id));
           } while (batch.length && active);
@@ -1160,12 +1167,17 @@ export function useNativeToolMessages({
               inputReadFailed: true,
             });
           }
-          publish(readError ? '部分工具状态尚无法核实，保留原始结果。' : undefined);
+          publish(
+            readError ? displayText('activity', 'someToolStatesCouldNotBeVerified') : undefined,
+          );
         }
       }
-      if (active) publish(readError ? '部分工具状态尚无法核实，保留原始结果。' : undefined);
+      if (active)
+        publish(
+          readError ? displayText('activity', 'someToolStatesCouldNotBeVerified') : undefined,
+        );
     })().catch(() => {
-      if (active) publish('部分工具状态尚无法核实，保留原始结果。');
+      if (active) publish(displayText('activity', 'someToolStatesCouldNotBeVerified'));
     });
     return () => {
       active = false;

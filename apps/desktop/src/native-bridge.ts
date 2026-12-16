@@ -26,6 +26,7 @@ import type {
   WorkspaceRemoval,
 } from '@kite-ai/client';
 import type { FileRecoveryIntent } from '@kite-ai/client/file-recovery-intent';
+import type { DialogLanguage } from '@kite-ai/i18n/locale';
 import type {
   TrajectoryEvidenceChunk,
   TrajectoryEvidenceCloseRequest,
@@ -206,7 +207,7 @@ export interface NativeWindowBridge {
 }
 export type NativeFullPermissionConfirmationRequest = {
   requestId: string;
-  language: 'zh' | 'en';
+  language: DialogLanguage;
 };
 export type NativeFullPermissionConfirmationReply =
   | { ok: true; value: boolean }

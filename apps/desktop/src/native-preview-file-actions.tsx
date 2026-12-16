@@ -5,6 +5,7 @@ import {
   DropdownMenuTrigger,
   PillSelectTrigger,
 } from '@kite-ai/ui/desktop';
+import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import {
   type BuiltInFilePreviewAction,
@@ -17,12 +18,22 @@ import type { PreviewMenuOption } from './native-preview-menu-bridge';
 
 const labels: Record<BuiltInFilePreviewAction | 'github' | 'save', string> = {
   vscode: 'VS Code',
-  default: '系统默认应用',
-  terminal: '终端',
+  get default() {
+    return displayText('activity', 'systemDefault');
+  },
+  get terminal() {
+    return displayText('activity', 'terminal');
+  },
   wsl: 'WSL',
-  reveal: '打开所在文件夹',
-  github: '在 GitHub 中打开',
-  save: '另存为…',
+  get reveal() {
+    return displayText('activity', 'openContainingFolder');
+  },
+  get github() {
+    return displayText('activity', 'openOnGithub');
+  },
+  get save() {
+    return displayText('activity', 'previewFileActionsSaveAs');
+  },
 };
 
 export type NativePreviewActions = {
@@ -40,7 +51,7 @@ function previewSourceFailure(code: string | undefined) {
     case 'local_preview_replaced':
     case 'file_editor_target_unavailable':
     case 'native_selection_changed':
-      return '文件或访问权限已变化，请关闭预览后重新打开';
+      return displayText('activity', 'fileOrPermissionsChangedReopenPreview');
     default:
       return undefined;
   }
@@ -52,26 +63,27 @@ function actionFailure(action: FilePreviewAction, label: string, error: unknown)
   if (sourceFailure) return sourceFailure;
   switch (code) {
     case 'preview_github_unavailable':
-      return '未找到此文件对应的 GitHub 版本，请检查仓库远程地址和跟踪分支';
+      return displayText('activity', 'noGithubVersionCheckRemoteAndTracking');
     case 'output_open_in_app_unsupported':
-      return '此格式无法直接交给默认应用，可使用「另存为」';
+      return displayText('activity', 'defaultAppCannotOpenThisFormatUse');
     case 'file_application_target_unsupported':
-      return '所选应用无法直接打开此文件，可使用「另存为」';
+      return displayText('activity', 'selectedAppCannotOpenThisFileUse');
     case 'output_open_in_app_failed':
-      return '桌面应用未能打开文件，请检查系统默认应用';
+      return displayText('activity', 'cannotOpenFileCheckSystemDefaultApp');
     case 'preview_application_unavailable':
     case 'file_application_unavailable':
-      if (action === 'wsl') return '无法打开 WSL，请确认已安装 WSL 并设置默认发行版';
-      return `无法打开 ${label}，请检查应用是否已安装并可用`;
+      if (action === 'wsl')
+        return displayText('activity', 'checkWslInstallationAndDefaultDistribution');
+      return displayText('activity', 'cannotOpenCheckInstallation', [label]);
     case 'preview_save_original':
-      return '另存为需要选择与原文件不同的位置';
+      return displayText('activity', 'chooseALocationDifferentFromTheOriginal');
     case 'preview_save_destination':
-      return '无法保存到此位置，请选择普通文件路径';
+      return displayText('activity', 'cannotSaveHereChooseARegularFile');
   }
-  if (action === 'save') return '另存失败，请重试';
-  if (action === 'reveal') return '无法打开所在文件夹，请重试';
-  if (action === 'github') return '无法在 GitHub 中打开文件，请重试';
-  return `无法通过 ${label} 打开，请重试`;
+  if (action === 'save') return displayText('activity', 'saveAsFailedRetry');
+  if (action === 'reveal') return displayText('activity', 'cannotOpenContainingFolderRetry');
+  if (action === 'github') return displayText('activity', 'cannotOpenFileOnGithubRetry');
+  return displayText('activity', 'cannotOpenWithRetry', [label]);
 }
 
 export function NativePreviewFileActions({
@@ -83,6 +95,8 @@ export function NativePreviewFileActions({
   actions: NativePreviewActions;
   quickSave?: ReactNode;
 }) {
+  const uiText = useTranslation('activity');
+
   const anchor = useRef<HTMLButtonElement>(null);
   const pendingMenu = useRef<{ id: string; presented: boolean } | undefined>(undefined);
   const activeAction = useRef<FilePreviewAction | undefined>(undefined);
@@ -147,7 +161,7 @@ export function NativePreviewFileActions({
           const sourceFailure = previewSourceFailure(
             error instanceof Error ? error.message : undefined,
           );
-          actions.onError?.(sourceFailure ?? '暂时无法读取可用应用，请重试');
+          actions.onError?.(sourceFailure ?? uiText('cannotLoadAvailableAppsRetry'));
         }
         return;
       }
@@ -174,7 +188,7 @@ export function NativePreviewFileActions({
       .open({
         id: pending.id,
         anchor: { x, y, width, height },
-        label: '打开文件',
+        label: uiText('openFile'),
         keyboard,
         options,
       })
@@ -191,12 +205,12 @@ export function NativePreviewFileActions({
       size="sm"
       variant="outline"
       className="native-preview-open-trigger aria-disabled:opacity-50"
-      aria-label="打开文件"
+      aria-label={uiText('openFile')}
       aria-haspopup="menu"
       aria-expanded={open}
       aria-disabled={disabled || busy}
       aria-busy={busy || loadingMenu || undefined}
-      title="打开文件"
+      title={uiText('openFile')}
       onBlur={overlay ? cancelLoading : undefined}
       onClick={overlay ? (event) => void openMenu(event.detail === 0) : undefined}
       onKeyDown={(event) => {
@@ -210,7 +224,7 @@ export function NativePreviewFileActions({
         }
       }}
     >
-      打开
+      {uiText('open')}
     </PillSelectTrigger>
   );
   return (
@@ -232,7 +246,7 @@ export function NativePreviewFileActions({
           <DropdownMenuContent
             align="end"
             className="native-preview-open-menu"
-            aria-label="打开文件"
+            aria-label={uiText('openFile')}
             onKeyDown={(event) => {
               if (event.key === 'Tab') setOpen(false);
             }}
@@ -249,9 +263,9 @@ export function NativePreviewFileActions({
           size="icon"
           variant="outline"
           className="rounded-full aria-disabled:opacity-50"
-          aria-label="另存为"
+          aria-label={uiText('saveAs')}
           aria-disabled={disabled || busy}
-          title="另存为"
+          title={uiText('saveAs')}
           onClick={() => void run('save', baseOptions)}
         >
           {quickSave}

@@ -15,6 +15,7 @@ import {
   TrajectoryPanel,
   type TrajectoryViewState,
 } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useEffect, useRef, useState } from 'react';
 import type { NativeTrajectoryFileBridge } from './native-trajectory-file-bridge';
 import { useTrajectoryMaterials } from './trajectory-materials';
@@ -60,6 +61,8 @@ export function offlineTrajectoryEvidenceSource(
 }
 /** This viewer receives only the local file port; no NativeCaller/Runtime/HTTP connection is accepted. */
 export function OfflineTrajectoryViewer({ files }: { files: NativeTrajectoryFileBridge }) {
+  const localize = useTranslation('content');
+
   const [view, setView] = useState(initialTrajectoryViewState());
   const state = useRef(view);
   const [projection, setProjection] = useState<TrajectoryProjection | null>(null);
@@ -244,7 +247,7 @@ export function OfflineTrajectoryViewer({ files }: { files: NativeTrajectoryFile
   return (
     <main className="kite-client trajectory-offline-window">
       <header className="trajectory-offline-heading">
-        <h1>离线执行轨迹</h1>
+        <h1>{localize('offlineExecutionTrace')}</h1>
         <Button
           variant="outline"
           size="sm"
@@ -253,7 +256,7 @@ export function OfflineTrajectoryViewer({ files }: { files: NativeTrajectoryFile
           }}
           disabled={loading}
         >
-          选择轨迹文件
+          {localize('chooseTraceFile')}
         </Button>
       </header>
       <TrajectoryPanel

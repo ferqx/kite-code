@@ -6,6 +6,7 @@ import {
   type PromptReferenceSearchResult,
   splitPromptReferences,
 } from '@kite-ai/ui/desktop';
+import { displayText } from '@kite-ai/ui/desktop/messages';
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import type {
   NativeCallerMetadata,
@@ -301,7 +302,9 @@ export function useDesktopNavigation(
     apply: (mode) => void switchPermissionMode(mode),
     onError: (reason) =>
       showOperationMessage(
-        reason === 'dialog' ? '权限确认未完成，请重试。' : '权限状态已变化，请按最新模式重新选择。',
+        reason === 'dialog'
+          ? displayText('activity', 'permissionConfirmationIncompleteTryAgain')
+          : displayText('activity', 'permissionsChangedSelectAgainUsingTheLatest'),
       ),
   });
   async function switchPermissionMode(mode: PermissionMode) {
@@ -352,10 +355,10 @@ export function useDesktopNavigation(
           'connection_superseded',
           'permission_scope_mismatch',
         ].includes(code)
-          ? '权限切换结果待确认。'
+          ? displayText('activity', 'permissionChangeUnconfirmed')
           : code === 'host_control_conflict'
-            ? '权限已在其他位置更新，请按最新模式重新选择。'
-            : '权限切换失败，请重试。',
+            ? displayText('activity', 'permissionsUpdatedElsewhereCheckTheLatestMode')
+            : displayText('activity', 'couldNotChangePermissionsTryAgain'),
       );
       // Read Main's failure if the normal notification has not arrived yet.
       await refresh().catch(() => {});
@@ -766,7 +769,7 @@ export function useDesktopNavigation(
     changePlanMode(key, active);
     void rememberPlanMode(storeId, sessionId, active).catch(() => {
       if (planModes.current.has(key) === active)
-        showOperationMessage('无法保存此会话的计划模式。当前窗口仍可使用，重开后请核对。');
+        showOperationMessage(displayText('activity', 'cannotSavePlanModeForThisChat'));
     });
   }
   function changeNewDraft(content: string) {
@@ -1173,13 +1176,13 @@ export function useDesktopNavigation(
     if (value.phase === 'failed') {
       showOperationMessage(
         value.error === 'permission_denied'
-          ? '当前用户无权移除此项目。'
-          : '本地服务拒绝了此次移除。',
+          ? displayText('activity', 'youDoNotHavePermissionToRemove')
+          : displayText('activity', 'localServiceRejectedRemoval'),
       );
       return;
     }
     if (value.phase === 'unknown') {
-      directoryRemovalFeedback.report('移除结果待确认。');
+      directoryRemovalFeedback.report(displayText('activity', 'removalUnconfirmed'));
       return;
     }
     if (value.phase !== 'applied') return;
@@ -1358,7 +1361,9 @@ export function useDesktopNavigation(
       void report(
         () => changeSidebarSection(target, { kind: action, sectionId }),
         true,
-        action === 'read' ? '将分区会话标为已读' : '移除分区',
+        action === 'read'
+          ? displayText('activity', 'markSectionChatsAsRead')
+          : displayText('activity', 'removeSection'),
       );
     }
   }
@@ -1375,14 +1380,18 @@ export function useDesktopNavigation(
       void report(
         () => changeSidebarSession(target, { kind: 'unread', unread: false }),
         true,
-        '更新未读状态',
+        displayText('activity', 'updateUnreadStatus'),
       );
   }
 
   function updateSessionSidebar(sessionId: string, change: NativeSessionSidebarChange) {
     const target = sidebarSessionTarget(sessionId);
     if (target && !sidebarFlights.current.has(sessionId))
-      void report(() => changeSidebarSession(target, change), true, '更新会话列表');
+      void report(
+        () => changeSidebarSession(target, change),
+        true,
+        displayText('activity', 'updateChatList'),
+      );
   }
 
   function copySidebarSessionMarkdown(sessionId: string) {
@@ -1400,8 +1409,8 @@ export function useDesktopNavigation(
       const code = (cause as { code?: string })?.code ?? (cause as Error)?.message;
       showOperationMessage(
         code === 'session_markdown_history_changed'
-          ? '会话内容刚刚变更，剪贴板未更新。请重试。'
-          : '暂时无法复制会话，剪贴板未更新。请重试。',
+          ? displayText('activity', 'chatChangedClipboardUnchangedTryAgain')
+          : displayText('activity', 'cannotCopyChatClipboardUnchangedTryAgain'),
       );
     });
   }
@@ -1453,7 +1462,11 @@ export function useDesktopNavigation(
       if (submission.phase === 'applied' && submission.newSessionId) {
         await readDirectory().catch(() => {});
         if (page === pageIntent.current && isCurrentRead(target.generation, target.epoch, nonce))
-          await report(() => select(submission.newSessionId!), true, '打开新分支');
+          await report(
+            () => select(submission.newSessionId!),
+            true,
+            displayText('activity', 'openNewBranch'),
+          );
       } else {
         showSessionMutationResult(submission);
       }
@@ -1560,11 +1573,11 @@ export function useDesktopNavigation(
 
   function showSessionMutationResult(submission: NativeSessionSubmission) {
     if (submission.phase === 'unknown')
-      showOperationMessage('会话操作结果待确认。请从项目栏查询结果。');
+      showOperationMessage(displayText('activity', 'chatActionUnconfirmedCheckTheProjectSidebar'));
     else if (submission.phase === 'failed')
       showOperationMessage(directorySessionError(submission.error));
     else if (submission.phase === 'applied' && submission.kind === 'delete')
-      directoryRemovalFeedback.report('会话已删除');
+      directoryRemovalFeedback.report(displayText('activity', 'chatDeleted'));
   }
 
   async function submitDirectorySession(title: string) {
@@ -1649,7 +1662,7 @@ export function useDesktopNavigation(
       }
     } catch {
       if (isCurrentRead(current, epoch))
-        showOperationMessage('会话操作结果仍未确认，可以稍后查询。');
+        showOperationMessage(displayText('activity', 'chatActionStillUnconfirmedCheckAgainLater'));
     } finally {
       await refresh().catch(() => {});
       sessionMutationFlight.current = false;
@@ -1689,7 +1702,7 @@ export function useDesktopNavigation(
         void chooseWorkspace(picked.workspaceId, observedDirectory).catch(() => {});
       },
       false,
-      '添加项目',
+      displayText('activity', 'addProject'),
     );
   }
   function firstIntent(

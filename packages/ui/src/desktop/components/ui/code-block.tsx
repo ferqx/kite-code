@@ -5,6 +5,7 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import { cva, type VariantProps } from 'class-variance-authority';
 import type * as React from 'react';
 import { useTextCopy } from '../../clipboard';
+import { displayText, useTranslation } from '../../i18n';
 import { cn } from '../../lib/utils';
 
 import { Button } from './button';
@@ -86,13 +87,15 @@ function CodeBlockActions({ className, ...props }: React.ComponentProps<'div'>) 
 
 function CodeBlockCopyButton({
   value,
-  contentLabel = '代码',
+  contentLabel = displayText('activity', 'code'),
   variant = 'ghost',
   size = 'icon-xs',
   className,
   onClick,
   ...props
 }: React.ComponentProps<typeof Button> & { value: string; contentLabel?: string }) {
+  const uiText = useTranslation('activity');
+
   const { copyState, copyMessage, readActive } = useTextCopy(
     value || undefined,
     undefined,
@@ -100,10 +103,10 @@ function CodeBlockCopyButton({
   );
   const label =
     copyState === 'copied'
-      ? `已复制${contentLabel}`
+      ? uiText('copied', [contentLabel])
       : copyState === 'failed'
-        ? '复制失败，请重试'
-        : `复制${contentLabel}`;
+        ? uiText('copyFailedTryAgain')
+        : uiText('copy', [contentLabel]);
   return (
     <Button
       {...props}

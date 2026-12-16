@@ -1,4 +1,5 @@
 import GithubSlugger from 'github-slugger';
+import { displayText } from './i18n';
 
 type Node = {
   type: string;
@@ -9,11 +10,21 @@ type Node = {
 };
 
 export const markdownAlertLabels: Record<string, string> = {
-  NOTE: '说明',
-  TIP: '提示',
-  IMPORTANT: '重要',
-  WARNING: '警告',
-  CAUTION: '注意',
+  get NOTE() {
+    return displayText('content', 'note');
+  },
+  get TIP() {
+    return displayText('content', 'tip');
+  },
+  get IMPORTANT() {
+    return displayText('content', 'important');
+  },
+  get WARNING() {
+    return displayText('content', 'warning');
+  },
+  get CAUTION() {
+    return displayText('content', 'caution');
+  },
 };
 const textContent = (node: Node): string =>
   node.value ?? node.children?.map(textContent).join('') ?? '';

@@ -1,5 +1,6 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { nativeText } from './native-copy';
 import type { NativeProcessOwner } from './native-processes';
 export interface BranchSnapshot {
   workspace: string;
@@ -39,8 +40,8 @@ async function runGit(
     },
     {
       timeoutMs: GIT_TIMEOUT_MS,
-      timeoutError: 'Git 操作超时，请刷新分支确认实际状态。',
-      launchError: '无法启动 Git，请检查是否已安装。',
+      timeoutError: nativeText('gitTimeout'),
+      launchError: nativeText('gitStartFailed'),
     },
   );
   const { child } = running;
@@ -51,13 +52,13 @@ async function runGit(
     outputBytes += value.length;
     if (outputBytes <= GIT_OUTPUT_LIMIT) output.push(value);
     else {
-      running.stop(new Error('Git 输出过大，无法确认项目状态。'));
+      running.stop(new Error(nativeText('gitOutputIsTooLargeToVerifyProject')));
     }
   });
   child.stderr!.on('data', (value: Buffer) => {
     errorBytes += value.length;
     if (errorBytes > GIT_OUTPUT_LIMIT) {
-      running.stop(new Error('Git 输出过大，无法确认项目状态。'));
+      running.stop(new Error(nativeText('gitOutputIsTooLargeToVerifyProject')));
     }
   });
   const code = await running.result;
@@ -65,7 +66,7 @@ async function runGit(
   try {
     text = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(output));
   } catch {
-    throw new Error('Git 输出编码不可用。');
+    throw new Error(nativeText('unsupportedGitOutputEncoding'));
   }
   return [code === 0, text];
 }
@@ -134,9 +135,9 @@ async function readBranchFacts(
   try {
     canonical = realpathSync.native(path);
   } catch {
-    throw new Error('项目目录不可用。');
+    throw new Error(nativeText('projectFolderUnavailable'));
   }
-  if (canonical !== path) throw new Error('项目路径已改变，请重新添加项目。');
+  if (canonical !== path) throw new Error(nativeText('projectPathChangedAddTheProjectAgain'));
   const markerRoot = findGitMarker(path);
   if (!markerRoot) return ordinaryDirectory(path);
 
@@ -154,7 +155,7 @@ async function readBranchFacts(
     runGit(path, ['rev-parse', '--verify', 'HEAD'], processes),
     runGit(path, ['for-each-ref', '--format=%(refname:short)', 'refs/heads'], processes),
   ]);
-  if (!refsOk) throw new Error('无法确认 Git 分支或工作区改动。');
+  if (!refsOk) throw new Error(nativeText('couldNotVerifyTheGitBranchOrWorkspace'));
   let canonicalRoot: string | undefined;
   try {
     canonicalRoot = realpathSync.native(root);
@@ -191,7 +192,7 @@ export async function queryBranch(
     ['status', '--porcelain=v1', '-z', '--untracked-files=all'],
     processes,
   );
-  if (!statusOk) throw new Error('无法确认 Git 分支或工作区改动。');
+  if (!statusOk) throw new Error(nativeText('couldNotVerifyTheGitBranchOrWorkspace'));
   return { ...branch, dirty: status.length > 0 };
 }
 
@@ -208,15 +209,16 @@ export async function switchBranch(
     current.current !== expected.current ||
     current.head !== expected.head
   )
-    throw new Error('项目或分支已改变，请刷新后重新选择。');
+    throw new Error(nativeText('theProjectOrBranchChangedRefreshAndSelect'));
   if (current.current === branch) return current;
-  if (!current.canSwitch) throw new Error('请打开 Git 仓库根目录后切换分支。');
-  if (current.dirty) throw new Error('工作区有未提交或未跟踪的改动，请先处理后再切换分支。');
-  if (!current.branches.includes(branch)) throw new Error('所选本地分支已不存在，请刷新后重试。');
+  if (!current.canSwitch) throw new Error(nativeText('openTheGitRepositoryRootToSwitchBranches'));
+  if (current.dirty)
+    throw new Error(nativeText('resolveUncommittedChangesAndUntrackedFilesBeforeSwitching'));
+  if (!current.branches.includes(branch)) throw new Error(nativeText('localBranchMissing'));
   const [ok] = await runGit(path, ['switch', '--no-guess', '--', branch], processes);
-  if (!ok) throw new Error('Git 未能切换分支，可能被其他工作目录占用；请刷新确认实际状态。');
+  if (!ok) throw new Error(nativeText('gitCouldNotSwitchBranchesAnotherWorkingFolder'));
   const actual = await queryBranch(path, processes);
-  if (actual.current !== branch) throw new Error('无法确认分支切换结果，请刷新检查。');
+  if (actual.current !== branch) throw new Error(nativeText('branchSwitchUnconfirmed'));
   return actual;
 }
 

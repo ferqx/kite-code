@@ -13,6 +13,8 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '../components/ui/dropdown-menu';
+import { useTranslation } from '../i18n';
+
 import { visualBitmap } from './bitmap';
 import { exportData } from './export';
 import { exportVisual, standaloneVisual } from './frame';
@@ -42,6 +44,8 @@ export function ExportMenu({
   writeImage?: VisualImageWriter;
   fail: (message: string) => void;
 }) {
+  const localize = useTranslation('content');
+
   const trigger = useRef<HTMLButtonElement>(null);
   const [status, setStatus] = useState<'idle' | 'copying' | 'copied'>('idle');
   const attempt = useRef(0);
@@ -75,7 +79,7 @@ export function ExportMenu({
     } catch {
       if (!active()) return;
       setStatus('idle');
-      fail('图片复制失败，请重试。');
+      fail(localize('copyFailedRetry'));
     }
   }
 
@@ -86,28 +90,32 @@ export function ExportMenu({
         ref={trigger}
         className="kv-tool"
         aria-label={label}
-        title={status === 'copied' ? '图片已复制' : label}
+        title={status === 'copied' ? localize('imageCopied') : label}
         aria-busy={status === 'copying' || undefined}
         disabled={disabled}
       >
         <Icon size={17} />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" aria-label="导出当前版本" container={container}>
+      <DropdownMenuContent
+        align="end"
+        aria-label={localize('exportCurrentVersion')}
+        container={container}
+      >
         <DropdownMenuItem
           disabled={!writeImage || status === 'copying'}
           onSelect={() => void copy()}
         >
           <CopySimpleIcon aria-hidden="true" />
-          <span>复制图片</span>
+          <span>{localize('copyImage')}</span>
         </DropdownMenuItem>
         <DropdownMenuItem
           onSelect={() => {
             fail('');
-            void exportVisual(row, params, point).catch(() => fail('设计稿导出失败，请重试。'));
+            void exportVisual(row, params, point).catch(() => fail(localize('exportFailedRetry')));
           }}
         >
           <FileHtmlIcon aria-hidden="true" />
-          <span>交互 HTML</span>
+          <span>{localize('interactiveHTML')}</span>
         </DropdownMenuItem>
         {row.template === 'chart' && (
           <DropdownMenuItem
@@ -116,12 +124,12 @@ export function ExportMenu({
               try {
                 exportData(row, String(params.unit));
               } catch {
-                fail('数据导出失败，请重试。');
+                fail(localize('dataExportFailedRetry'));
               }
             }}
           >
             <FileCsvIcon aria-hidden="true" />
-            <span>图表数据 CSV</span>
+            <span>{localize('chartDataCSV')}</span>
           </DropdownMenuItem>
         )}
       </DropdownMenuContent>

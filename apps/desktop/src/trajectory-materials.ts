@@ -1,6 +1,8 @@
 import { readTrajectoryEvidence, type TrajectoryEvidenceSource } from '@kite-ai/client';
 import { canonicalSerialize, parseDecimal64, type TrajectorySnapshot } from '@kite-ai/trajectory';
 import type { TrajectoryEvidenceView, TrajectoryMaterialTarget } from '@kite-ai/ui/desktop';
+import { displayText } from '@kite-ai/ui/desktop/messages';
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { decodeTrajectoryEvidence } from './trajectory-evidence-view';
 
@@ -275,7 +277,7 @@ export function useTrajectoryMaterials({
             const view: TrajectoryEvidenceView = {
               ...base,
               status: 'missing',
-              notice: '此包未包含该材料。',
+              notice: displayText('content', 'materialNotIncluded'),
             };
             commit(index, view, { view, bytes: 0 });
             continue;
@@ -283,7 +285,7 @@ export function useTrajectoryMaterials({
           commit(index, {
             ...base,
             status: 'unavailable',
-            notice: '材料暂时无法读取。',
+            notice: displayText('content', 'cannotReadMaterial'),
           });
         }
       }
@@ -303,7 +305,7 @@ export function useTrajectoryMaterials({
         ? request.targets.map((target) => ({
             ...identity(target),
             status: 'unavailable' as const,
-            notice: '原材料来源当前不可读取。',
+            notice: displayText('content', 'originalSourceUnavailable'),
           }))
         : result.cache === cache && result.key === readKey
           ? result.materials

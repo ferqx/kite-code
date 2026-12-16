@@ -3,6 +3,8 @@ import { lstat, open } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { mp4PreviewMediaType } from '@kite-ai/trajectory';
 import { isolatedPreviewChromeCss } from './isolated-preview-chrome';
+import { nativeText } from './native-copy';
+import { nativeLocale } from './native-language-host';
 
 function byteRange(header: string, size: number) {
   const match = /^bytes=(\d*)-(\d*)$/.exec(header);
@@ -71,7 +73,7 @@ export async function mp4PreviewResponse(
 }
 
 export function mp4PreviewDocument() {
-  return `<!doctype html><html lang="zh-CN" class="kite-file-preview-chrome"><meta charset="utf-8">
+  return `<!doctype html><html lang="${nativeLocale()}" class="kite-file-preview-chrome"><meta charset="utf-8">
 <meta name="color-scheme" content="light dark"><style>
 ${isolatedPreviewChromeCss}
 body{margin:0;background:var(--office-background);font:14px/1.5 var(--office-font)}
@@ -81,8 +83,8 @@ video{width:100%;max-height:calc(100vh - 24px);aspect-ratio:16 / 9;object-fit:co
 video{grid-area:1 / 1}
 button{color:inherit;background:var(--office-card);border:1px solid var(--office-border);border-radius:6px;padding:4px 12px;font:inherit}
 </style><main><video id="video" controls preload="metadata" playsinline disablepictureinpicture disableremoteplayback
-  controlslist="nodownload nofullscreen noremoteplayback" aria-label="MP4 视频预览" src="video.mp4"></video>
-<div id="video-error" hidden><p role="status">无法播放此 MP4。可重试或用系统应用打开。</p><button id="video-retry" type="button">重试</button></div></main>
+  controlslist="nodownload nofullscreen noremoteplayback" aria-label="${nativeText('mp4VideoPreview')}" src="video.mp4"></video>
+<div id="video-error" hidden><p role="status">${nativeText('cannotPlayThisMp4RetryOrOpenIt')}</p><button id="video-retry" type="button">${nativeText('retry')}</button></div></main>
 <script>
 const video = document.getElementById('video');
 const failure = document.getElementById('video-error');

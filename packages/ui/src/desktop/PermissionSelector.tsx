@@ -1,6 +1,8 @@
 import { FolderEditIcon, Shield01Icon, ShieldAlertIcon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import type { PermissionModeState } from '@kite-ai/client';
+import { translate } from '@kite-ai/i18n';
+import { type DialogLanguage, normalizeDialogLanguage } from '@kite-ai/i18n/locale';
 import { type ComponentProps, Fragment } from 'react';
 import { Button } from './components/ui/button';
 import { ButtonLabel } from './components/ui/button-label';
@@ -39,58 +41,11 @@ const permissionModes = [
   { value: 'full', icon: ShieldAlertIcon },
 ] as const;
 
-const permissionCopy = {
-  zh: {
-    name: '权限',
-    placeholder: '审核方式',
-    heading: '如何处理操作请求？',
-    helper: '为当前对话选择审批方式',
-    followDefault: '跟随默认',
-    accept_edits: {
-      label: '工作区内修改',
-      menuLabel: '工作区内修改',
-      detail: '直接读写普通工作区文件，外部文件和联网须批准',
-    },
-    auto: {
-      label: '自动审核',
-      menuLabel: '自动审核',
-      detail: '直接读写可核实的普通工作区文件，外部修改由模型审核',
-    },
-    full: {
-      label: '完全访问',
-      menuLabel: '完全访问',
-      detail: '允许外部写入和联网；极危险操作仍拒绝',
-    },
-  },
-  en: {
-    name: 'Permission',
-    placeholder: 'Approval mode',
-    heading: 'How should actions be approved?',
-    helper: 'Choose an approval mode for this conversation',
-    followDefault: 'Follow default',
-    accept_edits: {
-      label: 'Request Approval',
-      menuLabel: 'Request Approval',
-      detail: 'Allow ordinary workspace files. Approve external file access and internet use.',
-    },
-    auto: {
-      label: 'Auto',
-      menuLabel: 'Automatic check',
-      detail: 'Allow verified workspace file operations. Review external changes automatically.',
-    },
-    full: {
-      label: 'Full',
-      menuLabel: 'Full permission',
-      detail: 'Allow external writes and internet access; extreme dangers remain denied',
-    },
-  },
-} as const;
-
 type PermissionMode = PermissionModeState['mode'];
 
 interface PermissionSelectorProps {
   mode?: PermissionMode;
-  language: 'zh' | 'en';
+  language: DialogLanguage;
   onChange: (mode: PermissionMode) => void;
   field?: { onFollowDefault?: () => void };
   open?: boolean;
@@ -115,9 +70,19 @@ export function PermissionSelector({
   readOnly,
   readGated,
 }: PermissionSelectorProps) {
-  const text = permissionCopy[language];
+  const locale = normalizeDialogLanguage(language);
   const followDefault = field?.onFollowDefault;
-  const label = mode ? text[mode].label : followDefault ? text.followDefault : text.placeholder;
+  const label = translate(
+    locale,
+    'permissions',
+    mode ? `${mode}Label` : followDefault ? 'followDefault' : 'placeholder',
+  );
+  const accessibleLabel = translate(
+    locale,
+    'permissions',
+    pending ? 'changingMode' : 'currentMode',
+    { label },
+  );
   const icon = permissionModes.find((option) => option.value === mode)?.icon;
   const leading = icon ? (
     <HugeiconsIcon data-icon="inline-start" icon={icon} />
@@ -132,7 +97,7 @@ export function PermissionSelector({
       <DropdownMenuTrigger asChild>
         {field ? (
           <PillSelectTrigger
-            aria-label={text.name}
+            aria-label={accessibleLabel}
             disabled={disabled}
             leading={leading}
             className={cn(mode === 'full' && 'permission-trigger-full')}
@@ -148,7 +113,7 @@ export function PermissionSelector({
             readOnly={readGated}
             aria-disabled={pending || undefined}
             aria-busy={confirming || pending || undefined}
-            aria-label={`${text.name}${language === 'zh' ? '：' : ': '}${label}${pending ? (language === 'zh' ? '，切换中' : ', changing') : ''}`}
+            aria-label={accessibleLabel}
             title={label}
             disabled={confirming || !mode || (disabled && !pending)}
           >
@@ -163,12 +128,12 @@ export function PermissionSelector({
         side="top"
         align={field ? 'end' : 'start'}
         sideOffset={6}
-        aria-label={text.name}
+        aria-label={translate(locale, 'permissions', 'name')}
       >
         {!field && (
           <DropdownMenuLabel className="permission-menu-heading">
-            <span>{text.heading}</span>
-            <small>{text.helper}</small>
+            <span>{translate(locale, 'permissions', 'heading')}</span>
+            <small>{translate(locale, 'permissions', 'helper')}</small>
           </DropdownMenuLabel>
         )}
         <DropdownMenuRadioGroup
@@ -185,7 +150,7 @@ export function PermissionSelector({
             {followDefault && (
               <DropdownMenuRadioItem value="default" indicatorPosition="end">
                 <HugeiconsIcon icon={Shield01Icon} aria-hidden="true" />
-                {text.followDefault}
+                {translate(locale, 'permissions', 'followDefault')}
               </DropdownMenuRadioItem>
             )}
             {permissionModes.map((option) => (
@@ -202,8 +167,10 @@ export function PermissionSelector({
                 >
                   <HugeiconsIcon icon={option.icon} aria-hidden="true" />
                   <span className="permission-menu-copy">
-                    <span>{text[option.value].menuLabel}</span>
-                    {!field && <small>{text[option.value].detail}</small>}
+                    <span>{translate(locale, 'permissions', `${option.value}MenuLabel`)}</span>
+                    {!field && (
+                      <small>{translate(locale, 'permissions', `${option.value}Detail`)}</small>
+                    )}
                   </span>
                 </DropdownMenuRadioItem>
               </Fragment>

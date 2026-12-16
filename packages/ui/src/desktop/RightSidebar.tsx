@@ -8,15 +8,31 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import type { ReactNode } from 'react';
 import { ScrollArea } from './components/ui/scroll-area';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './components/ui/tabs';
+import { displayText } from './i18n';
 import { Button } from './ui';
 
 export const RIGHT_SIDEBAR_MIN_WIDTH = 320;
 export const RIGHT_SIDEBAR_FORM_DEFAULT_WIDTH = 420;
 
 const sessionDockTitles = {
-  changes: { icon: FileDiffIcon, label: '变更' },
-  trajectory: { icon: Flowchart01Icon, label: '执行轨迹' },
-  browser: { icon: BrowserIcon, label: '浏览面板' },
+  changes: {
+    icon: FileDiffIcon,
+    get label() {
+      return displayText('activity', 'changes');
+    },
+  },
+  trajectory: {
+    icon: Flowchart01Icon,
+    get label() {
+      return displayText('activity', 'executionTrace');
+    },
+  },
+  browser: {
+    icon: BrowserIcon,
+    get label() {
+      return displayText('activity', 'browser');
+    },
+  },
 };
 
 export function SessionDockTitle({ kind }: { kind: keyof typeof sessionDockTitles }) {
@@ -45,7 +61,7 @@ export interface RightSidebarProps {
 }
 
 export function RightSidebarCloseButton({
-  label = '关闭',
+  label = displayText('activity', 'close'),
   onClose,
 }: {
   label?: string;

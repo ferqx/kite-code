@@ -7,6 +7,7 @@ import {
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { type MouseEvent, memo, useMemo } from 'react';
+import { useSharedLabels } from '../shared-labels';
 import { useTextCopy } from './clipboard';
 import { Spinner } from './components/ui/spinner';
 import { Button } from './ui';
@@ -20,14 +21,16 @@ export function MessageEditButton({
   blocked?: boolean;
   onClick: (event: MouseEvent<HTMLButtonElement>) => void;
 }) {
+  const uiText = useSharedLabels();
+
   return (
     <Button
       type="button"
       variant="ghost"
       size="icon-sm"
       className="message-copy"
-      title="编辑并重发"
-      aria-label="编辑并重发"
+      title={uiText('editAndResend')}
+      aria-label={uiText('editAndResend')}
       data-message-edit=""
       aria-disabled={blocked || undefined}
       onClick={onClick}
@@ -48,7 +51,9 @@ export function MessageForkButton({
   disabled?: boolean;
   onClick: () => void;
 }) {
-  const label = querying ? '查询分支创建结果' : '从此处创建分支';
+  const uiText = useSharedLabels();
+
+  const label = querying ? uiText('checkBranchCreation') : uiText('branchFromHere');
   return (
     <Button
       type="button"
@@ -111,16 +116,18 @@ const CopyButtonView = memo(function CopyButtonView({
   readActive: boolean;
   disabled: boolean;
 }) {
+  const uiText = useSharedLabels();
+
   const copyLabel =
     copyState === 'copied'
-      ? '已复制消息'
+      ? uiText('messageCopied')
       : copyState === 'failed'
-        ? '复制失败，请重试'
+        ? uiText('copyFailedTryAgain')
         : copyRole === 'user'
-          ? '复制本轮用户消息'
+          ? uiText('copyUserMessage')
           : copyRole === 'agent_result'
-            ? '复制子 Agent 报告'
-            : '复制本轮Agent回复';
+            ? uiText('copySubagentReport')
+            : uiText('copyAgentReply');
   return (
     <Button
       type="button"

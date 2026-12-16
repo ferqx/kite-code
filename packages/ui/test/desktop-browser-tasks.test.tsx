@@ -758,7 +758,12 @@ test('ordinary browser operations after a reply start a new activity with exclus
 test('a dispatched wait shows ongoing work until cancelled, with no synthetic completion', async () => {
   await withConversationRoot(async (host, root) => {
     const { draw, cards, labels } = drawTask(host, root);
-    const wait = { ...step('run', 'waiting'), title: '等待网页状态', dispatchCommitted: true };
+    const wait = {
+      ...step('run', 'waiting'),
+      title: 'Awaiting page state',
+      browserOperation: 'wait' as const,
+      dispatchCommitted: true,
+    };
     await draw([wait], 'run', [live('a')]);
     expect(labels()).toEqual(['进行中']);
     expect(cards()[0]?.querySelector('.browser-task-caption')?.textContent).toBe('等待网页状态');

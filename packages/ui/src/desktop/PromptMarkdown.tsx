@@ -3,6 +3,8 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import { type CSSProperties, memo, useId, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useConversationActivity } from '../conversation-activity';
+import { useTranslation } from './i18n';
+
 import { MessageContent } from './MessageContent';
 import { PromptReferenceIcon } from './PromptEditor';
 import { inlineCapabilityText } from './prompt-capability-mentions';
@@ -107,6 +109,8 @@ export const PromptMarkdown = memo(function PromptMarkdown({
   openFile?: (path: string, line?: number) => void;
   fileRootUri?: string;
 }) {
+  const localize = useTranslation('content');
+
   const { readActive, localActive } = useConversationActivity();
   const canToggle = readActive || localActive === true;
   const blocked = useReadGate();
@@ -201,7 +205,7 @@ export const PromptMarkdown = memo(function PromptMarkdown({
           />
         )}
         {!!legacy.length && (
-          <ul className="prompt-message-references" aria-label="本条消息引用">
+          <ul className="prompt-message-references" aria-label={localize('messageReferences')}>
             {legacy.map((ref) => (
               <li key={`${ref.kind}:${ref.id}`} title={ref.name}>
                 <PromptReferenceIcon kind={ref.kind} />
@@ -218,7 +222,7 @@ export const PromptMarkdown = memo(function PromptMarkdown({
             variant="ghost"
             size="sm"
             className="prompt-markdown-toggle"
-            aria-label={expanded ? '收起用户消息' : '展开用户消息'}
+            aria-label={expanded ? localize('collapseUserMessage') : localize('expandUserMessage')}
             aria-controls={id}
             aria-expanded={expanded}
             disabled={!canToggle}
@@ -228,7 +232,7 @@ export const PromptMarkdown = memo(function PromptMarkdown({
               setExpanded(!expanded);
             }}
           >
-            {expanded ? '收起' : '展开'}
+            {expanded ? localize('collapse') : localize('expand')}
             <HugeiconsIcon icon={ArrowDown01Icon} className="prompt-markdown-chevron" />
           </Button>
         )}

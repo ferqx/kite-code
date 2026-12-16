@@ -18,6 +18,7 @@ import { promptTextForSend } from '../src/prompt-text';
 import { callerDigest, type NativeCallerJournal, nativeDraftProof } from './caller-journal';
 import { NativeConversationWorktrees, type StartupWorktreePort } from './conversation-worktree';
 import type { NativeGitThread } from './git-thread';
+import { nativeText } from './native-copy';
 import type { NativeWorktreeStart, PrivateData } from './private-data';
 import { canonicalProtectedPath } from './protected-path';
 
@@ -233,9 +234,9 @@ export class NativeConversation {
       branches: branch?.branches ?? [],
       label: branch?.repository
         ? branch.head
-          ? (branch.current ?? '分离 HEAD')
-          : '尚无提交'
-        : '本地目录',
+          ? (branch.current ?? nativeText('detachedHead'))
+          : nativeText('noCommitsYet')
+        : nativeText('localFolder'),
     };
   }
   send(request: Send): Promise<NativeConversationResult> {

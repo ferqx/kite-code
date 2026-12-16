@@ -11,6 +11,8 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ScrollArea } from './components/ui/scroll-area';
+import { useTranslation } from './i18n';
+
 import { ScheduledTaskHistory } from './ScheduledTaskHistory';
 import type { ScheduledTaskSummary, ScheduledTasksProps } from './scheduled-task-types';
 import { UtilityBackLink } from './UtilityBackLink';
@@ -31,6 +33,8 @@ export function ScheduledTaskDetails({
   onEdit?: (trigger: HTMLButtonElement) => void;
   onOpenRun?: ScheduledTasksProps['onOpenRun'];
 }) {
+  const localize = useTranslation('content');
+
   const headingId = useId();
   const promptId = useId();
   const [showPrompt, setShowPrompt] = useState(false);
@@ -38,7 +42,9 @@ export function ScheduledTaskDetails({
   useLayoutEffect(() => {
     heading.current?.focus({ preventScroll: true });
   }, []);
-  const backLink = <UtilityBackLink href={backHref} onBack={onBack} label="返回定时任务" />;
+  const backLink = (
+    <UtilityBackLink href={backHref} onBack={onBack} label={localize('backToScheduledTasks')} />
+  );
   return (
     <ScrollArea
       className="scheduled-scroll"
@@ -58,13 +64,13 @@ export function ScheduledTaskDetails({
           {onEdit && (
             <Button
               variant="ghost"
-              aria-label="编辑"
-              title="编辑"
+              aria-label={localize('edit')}
+              title={localize('edit')}
               className="scheduled-detail-edit"
               onClick={(event) => onEdit(event.currentTarget)}
             >
               <HugeiconsIcon icon={PencilEdit02Icon} aria-hidden="true" />
-              编辑
+              {localize('edit')}
             </Button>
           )}
         </header>
@@ -76,14 +82,14 @@ export function ScheduledTaskDetails({
                   icon={task.draft?.workspaceId === null ? ComputerIcon : Folder01Icon}
                   aria-hidden="true"
                 />
-                <span className="sr-only">项目</span>
+                <span className="sr-only">{localize('project')}</span>
               </dt>
               <dd>{task.workspaceLabel}</dd>
             </div>
             <div>
               <dt>
                 <HugeiconsIcon icon={AlarmClockIcon} aria-hidden="true" />
-                <span className="sr-only">运行安排</span>
+                <span className="sr-only">{localize('schedule')}</span>
               </dt>
               <dd>{task.scheduleLabel}</dd>
             </div>
@@ -91,16 +97,16 @@ export function ScheduledTaskDetails({
               <div>
                 <dt>
                   <HugeiconsIcon icon={PauseIcon} aria-hidden="true" />
-                  <span className="sr-only">状态</span>
+                  <span className="sr-only">{localize('status')}</span>
                 </dt>
-                <dd>已暂停</dd>
+                <dd>{localize('paused')}</dd>
               </div>
             )}
             {task.status === 'active' && task.nextRunAt && (
               <div>
                 <dt>
                   <HugeiconsIcon icon={Calendar03Icon} aria-hidden="true" />
-                  下次运行
+                  {localize('nextRun')}
                 </dt>
                 <dd>{task.nextRunAt}</dd>
               </div>
@@ -114,7 +120,7 @@ export function ScheduledTaskDetails({
               aria-expanded={showPrompt}
               onClick={() => setShowPrompt(!showPrompt)}
             >
-              {showPrompt ? '收起说明' : '查看说明'}
+              {showPrompt ? localize('hideInstructions') : localize('viewInstructions')}
               <HugeiconsIcon icon={ArrowDown01Icon} aria-hidden="true" />
             </button>
           )}
@@ -122,7 +128,7 @@ export function ScheduledTaskDetails({
         <p id={promptId} className="scheduled-detail-prompt" hidden={!showPrompt}>
           {task.prompt}
         </p>
-        <section className="scheduled-detail-history" aria-label="运行记录">
+        <section className="scheduled-detail-history" aria-label={localize('runHistory')}>
           <ScheduledTaskHistory taskId={task.id} runs={task.runs} onOpenRun={onOpenRun} />
         </section>
       </section>

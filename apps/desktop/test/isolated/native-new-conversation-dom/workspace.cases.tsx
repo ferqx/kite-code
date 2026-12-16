@@ -594,7 +594,7 @@ export function registerWorkspaceTests() {
         });
         await act(async () => {
           const full = [...f.host.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
-            (item) => item.textContent?.includes('Full permission'),
+            (item) => item.textContent?.includes('完全访问'),
           )!;
           expect(full).toBeDefined();
           full.click();
@@ -602,14 +602,14 @@ export function registerWorkspaceTests() {
       };
       await chooseFull();
       expect(confirmations).toHaveLength(1);
-      expect(confirmations[0]!.request.language).toBe('en');
+      expect(confirmations[0]!.request.language).toBe('zh');
       expect(f.host.querySelector('.full-permission-dialog')).toBeNull();
       await act(async () => confirmations[0]!.resolve(false));
-      expect(permission().getAttribute('aria-label')).toBe('Permission: Auto');
+      expect(permission().getAttribute('aria-label')).toBe('权限：自动审核');
       await chooseFull();
       expect(confirmations).toHaveLength(2);
       await act(async () => confirmations[1]!.resolve(true));
-      expect(permission().getAttribute('aria-label')).toBe('Permission: Full');
+      expect(permission().getAttribute('aria-label')).toBe('权限：完全访问');
       expect(
         f.calls.filter((call) =>
           ['createSession', 'conversation.send', 'submit'].includes(call.method),

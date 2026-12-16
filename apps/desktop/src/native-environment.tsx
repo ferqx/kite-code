@@ -1,5 +1,6 @@
 import { type BackgroundExecutionItem, ClientError } from '@kite-ai/client';
 import { type BackgroundExecutionSummary, BackgroundExecutions } from '@kite-ai/ui/desktop';
+import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import {
   type ReactNode,
   startTransition,
@@ -403,15 +404,15 @@ export function nativeChildActivity(facts: NativeBackgroundChild): string | unde
       ['planned', 'dispatching', 'running'].includes(execution.status),
   );
   if (executions.some((execution) => execution.authorization?.human?.state === 'pending'))
-    return '等待你的批准';
+    return displayText('activity', 'awaitingYourApproval');
   if (
     executions.some((execution) =>
       ['dispatching', 'running'].includes(execution.authorization?.check?.status ?? ''),
     )
   )
-    return '正在自动审核';
+    return displayText('activity', 'environmentReviewingAutomatically');
   if (executions.some((execution) => execution.authorization?.check?.status === 'planned'))
-    return '等待自动审核';
+    return displayText('activity', 'awaitingAutomaticReview');
   return undefined;
 }
 
@@ -565,6 +566,8 @@ export function useNativeEnvironment({
     childAgentIdentity?: string,
   ) => void;
 }) {
+  const uiText = useTranslation('activity');
+
   const diagnostics = useNativeDiagnostics();
   const recovery = useRef(new NativeSessionRecovery());
   const [, recoveryVisibilityChanged] = useState(0);
@@ -603,7 +606,10 @@ export function useNativeEnvironment({
     }>(),
     [child, setChild] = useState<Child>(),
     [stopping, setStopping] = useState<string>(),
-    [stopNotice, setStopNotice] = useState('');
+    [stopNotice, setStopNotice] = useState<{
+      key: Parameters<typeof uiText>[0];
+      args?: string[];
+    }>();
   const lastDisplayedChild = useRef<
     { owner: string; child: Child; interrupted: boolean } | undefined
   >(undefined);
@@ -731,7 +737,7 @@ export function useNativeEnvironment({
   // A navigation scope change releases only its view readers and local notices.
   const clearDepartedState = useEffectEvent(() => {
     if (child) setChild(undefined);
-    if (stopNotice) setStopNotice('');
+    if (stopNotice) setStopNotice(undefined);
     if (stopping) setStopping(undefined);
   });
   useEffect(() => {
@@ -1583,7 +1589,7 @@ export function useNativeEnvironment({
     stopBusy.current = stoppingJob;
     const commandId = crypto.randomUUID();
     setStopping(execution.executionId);
-    setStopNotice('');
+    setStopNotice(undefined);
     let submitted = false;
     try {
       // Freeze only this scope's directory observation until Main has completed
@@ -1604,7 +1610,7 @@ export function useNativeEnvironment({
           (row) => row.executionId === execution.executionId && row.canStop,
         )
       ) {
-        setStopNotice('停止尚未提交：执行状态或权限已变化，请刷新后核实。');
+        setStopNotice({ key: 'stopNotSubmittedStateOrPermissionsChanged' });
         return;
       }
       submitted = true;
@@ -1624,14 +1630,21 @@ export function useNativeEnvironment({
         result.id === commandId &&
         (result.status === 'accepted' || result.status === 'applied')
       )
-        setStopNotice('停止请求已受理，仍须等待实际执行状态。');
-      else setStopNotice(`停止结果待核实：${commandId}。请查询原申请，不重复停止。`);
+        setStopNotice({ key: 'stopAcceptedWaitingForExecutionStatus' });
+      else
+        setStopNotice({
+          key: 'stopUnconfirmedCheckOriginalRequestWithoutResubmitting',
+          args: [commandId],
+        });
     } catch (cause) {
       if (live.current === scope && !stoppingJob.wait.signal.aborted)
         setStopNotice(
           submitted
-            ? `原停止申请 ${commandId}：${safeError(cause)}。请在原申请面板核实。`
-            : `停止尚未提交：${safeError(cause)}。`,
+            ? {
+                key: 'originalStopRequestVerifyInOriginalPanel',
+                args: [commandId, safeError(cause)],
+              }
+            : { key: 'stopNotSubmitted', args: [safeError(cause)] },
         );
     } finally {
       if (stopBusy.current === stoppingJob) stopBusy.current = undefined;
@@ -1849,7 +1862,7 @@ export function useNativeEnvironment({
                 ...(executionUnconfirmed &&
                 ['queued', 'starting', 'running', 'stopping'].includes(row.status)
                   ? diagnostics
-                    ? { activity: '执行状态待核实' }
+                    ? { activity: uiText('executionStatusUnverified') }
                     : {}
                   : visibleChild?.facts?.item.execution.id === row.executionId &&
                       !visibleChild.loading &&
@@ -1894,14 +1907,16 @@ export function useNativeEnvironment({
                 onOpenChild(
                   sessionId,
                   executionId,
-                  row?.displayName ?? '子 Agent',
+                  row?.displayName ?? uiText('subagent'),
                   row?.childAgentIdentity,
                 );
               },
               onRefresh: () => setRefresh((value) => value + 1),
             }}
           />
-          {diagnostics && stopNotice && <p role="status">{stopNotice}</p>}
+          {diagnostics && stopNotice && (
+            <p role="status">{uiText(stopNotice.key, stopNotice.args)}</p>
+          )}
         </>
       ) : undefined,
   };

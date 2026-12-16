@@ -1,3 +1,4 @@
+import { dialogLanguage } from '@kite-ai/i18n/locale';
 import { type ReactNode, useId, useRef, useState } from 'react';
 import {
   DropdownMenu,
@@ -10,6 +11,7 @@ import { Input } from './components/ui/input';
 import { PillSelectTrigger } from './components/ui/pill-select-trigger';
 import { ButtonSpinner } from './components/ui/spinner';
 import { TimePicker } from './components/ui/time-picker';
+import { displayText, useLanguage, useTranslation } from './i18n';
 import {
   ModelEffortSelector,
   type ModelEffortSelectorProps,
@@ -42,12 +44,6 @@ function EditorRow({ label, children }: { label: string; children: ReactNode }) 
     </div>
   );
 }
-const weekdays = ['日', '一', '二', '三', '四', '五', '六'];
-const frequencies = [
-  ['daily', '每天'],
-  ['weekdays', '工作日'],
-  ['weekly', '每周'],
-] as const;
 export function ScheduledTaskEditor({
   props,
   task,
@@ -59,6 +55,23 @@ export function ScheduledTaskEditor({
   onClose: () => void;
   onSavingChange?: (saving: boolean) => void;
 }) {
+  const localize = useTranslation('content');
+
+  const weekdays = [
+    displayText('content', 'sun'),
+    displayText('content', 'mon'),
+    displayText('content', 'tue'),
+    displayText('content', 'wed'),
+    displayText('content', 'thu'),
+    displayText('content', 'fri'),
+    displayText('content', 'sat'),
+  ];
+  const frequencies = [
+    ['daily', displayText('content', 'daily')],
+    ['weekdays', displayText('content', 'weekdays')],
+    ['weekly', displayText('content', 'weekly')],
+  ] as const;
+  const locale = useLanguage();
   const initial = task?.draft;
   const creationKey = useId(),
     formId = useId(),
@@ -159,7 +172,7 @@ export function ScheduledTaskEditor({
           onClose();
         } catch (failure) {
           if (!form.isConnected) return;
-          setError(scheduledTaskError(failure));
+          setError(failure instanceof Error ? failure.message : String(failure));
         } finally {
           pendingRef.current = false;
           setPending(false);
@@ -168,10 +181,10 @@ export function ScheduledTaskEditor({
       }}
     >
       <div className="scheduled-editor-body right-sidebar-editor-body">
-        <EditorSection title="定时任务内容">
+        <EditorSection title={localize('taskContent')}>
           <div className="scheduled-field">
             <label className="scheduled-field-label" htmlFor={nameId}>
-              名称 <span aria-hidden="true">*</span>
+              {localize('name')} <span aria-hidden="true">*</span>
             </label>
             <Input
               id={nameId}
@@ -185,7 +198,7 @@ export function ScheduledTaskEditor({
           </div>
           <div className="scheduled-field">
             <label className="scheduled-field-label" htmlFor={promptId}>
-              任务说明 <span aria-hidden="true">*</span>
+              {localize('instructions')} <span aria-hidden="true">*</span>
             </label>
             <Textarea
               id={promptId}
@@ -194,19 +207,19 @@ export function ScheduledTaskEditor({
               value={prompt}
               disabled={pending}
               onChange={(event) => setPrompt(event.target.value)}
-              placeholder="填写任务每次运行时要做的事"
+              placeholder={localize('describeWhatToDoOnEachRun')}
               required
             />
           </div>
         </EditorSection>
         <section className="scheduled-time-section" aria-labelledby={scheduleId}>
           <h3 className="scheduled-field-label" id={scheduleId}>
-            运行计划
+            {localize('scheduledTaskEditorSchedule')}
           </h3>
           <div className="scheduled-time-controls">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <PillSelectTrigger aria-label="重复频率" disabled={pending}>
+                <PillSelectTrigger aria-label={localize('repeat')} disabled={pending}>
                   {frequencies.find(([value]) => value === frequency)![1]}
                 </PillSelectTrigger>
               </DropdownMenuTrigger>
@@ -236,10 +249,11 @@ export function ScheduledTaskEditor({
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <PillSelectTrigger
-                    aria-label={`运行星期：星期${weekdays[weekday]}`}
+                    aria-label={localize('runOn', { 0: String(weekdays[weekday]) })}
                     disabled={pending}
                   >
-                    星期{weekdays[weekday]}
+                    {localize('day')}
+                    {weekdays[weekday]}
                   </PillSelectTrigger>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" collisionPadding={16}>
@@ -249,7 +263,8 @@ export function ScheduledTaskEditor({
                   >
                     {[1, 2, 3, 4, 5, 6, 0].map((day) => (
                       <DropdownMenuRadioItem key={day} value={String(day)} indicatorPosition="end">
-                        星期{weekdays[day]}
+                        {localize('day')}
+                        {weekdays[day]}
                       </DropdownMenuRadioItem>
                     ))}
                   </DropdownMenuRadioGroup>
@@ -258,8 +273,8 @@ export function ScheduledTaskEditor({
             )}
           </div>
         </section>
-        <EditorSection title="运行设置">
-          <EditorRow label="项目">
+        <EditorSection title={localize('runSettings')}>
+          <EditorRow label={localize('project')}>
             <ProjectSelector
               projects={props.workspaces}
               value={workspaceId ?? ''}
@@ -272,8 +287,10 @@ export function ScheduledTaskEditor({
               onChange={setWorkspaceId}
             />
           </EditorRow>
-          {!validWorkspace && <small className="scheduled-field-hint">请选择项目。</small>}
-          <EditorRow label="模型">
+          {!validWorkspace && (
+            <small className="scheduled-field-hint">{localize('chooseAProject')}</small>
+          )}
+          <EditorRow label={localize('model')}>
             <ModelEffortSelector {...modelSelection} mode="model" />
           </EditorRow>
           {props.modelError ? (
@@ -282,15 +299,15 @@ export function ScheduledTaskEditor({
             </small>
           ) : !selectedModel ? (
             <small className="scheduled-field-hint">
-              {props.models?.length ? '请选择模型。' : '暂无可用模型。'}
+              {props.models?.length ? localize('chooseAModel') : localize('noModelsAvailable')}
             </small>
           ) : null}
-          <EditorRow label="思考程度">
+          <EditorRow label={localize('reasoningEffort')}>
             <ModelEffortSelector {...modelSelection} mode="effort" />
           </EditorRow>
-          <EditorRow label="权限">
+          <EditorRow label={localize('permissions')}>
             <PermissionSelector
-              language="zh"
+              language={dialogLanguage(locale)}
               mode={permissionMode}
               field={{
                 onFollowDefault:
@@ -305,18 +322,19 @@ export function ScheduledTaskEditor({
         </EditorSection>
         {!save && (
           <p className="scheduled-unavailable" role="note">
-            当前无法保存定时任务。
+            {localize('cannotSaveTask')}
           </p>
         )}
         {error && (
           <p className="scheduled-error" role="alert">
-            保存失败：{error}
+            {localize('saveFailed')}
+            {scheduledTaskError(error)}
           </p>
         )}
       </div>
       <footer className="scheduled-editor-footer right-sidebar-editor-footer">
         <Button variant="ghost" onClick={onClose} disabled={pending}>
-          取消
+          {localize('cancel')}
         </Button>
         <Button
           type="submit"
@@ -325,7 +343,7 @@ export function ScheduledTaskEditor({
           aria-busy={pending || undefined}
         >
           <ButtonSpinner active={pending} />
-          {task ? '保存' : '创建'}
+          {task ? localize('save') : localize('create')}
         </Button>
       </footer>
     </form>

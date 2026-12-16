@@ -1,3 +1,5 @@
+import { displayText } from './i18n';
+
 /** Presentation only: consume the host's bounded receipt, never read or reconstruct a file. */
 export const DIFF_PREVIEW_BYTES = 64 * 1024;
 export const DIFF_PREVIEW_ROWS = 400;
@@ -160,7 +162,10 @@ export function parseFileDiff(source: string, path = ''): DiffModel {
     if (format === 'operation') {
       if (raw === '... unchanged lines omitted ...') {
         omitted = true;
-        atoms.push({ kind: 'omitted', text: '部分未变更行未保留，无法展开' });
+        atoms.push({
+          kind: 'omitted',
+          text: displayText('content', 'someUnchangedLinesWereNotRetainedAnd'),
+        });
         continue;
       }
       const match = NUMBERED.exec(raw);

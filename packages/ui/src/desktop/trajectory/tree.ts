@@ -6,6 +6,7 @@ import {
   type TrajectoryProjection,
   type TrajectoryStep,
 } from '@kite-ai/trajectory';
+import { displayText } from '../i18n';
 
 export interface TrajectoryTreeNode {
   id: string;
@@ -27,19 +28,45 @@ export interface TrajectoryTreeNode {
 }
 
 const labels: Record<TrajectoryEvent['kind'], string> = {
-  command: '命令',
-  run: '执行轮次',
-  message: '消息',
-  model: '模型调用',
-  tool: '工具调用',
-  job: '后台执行',
-  interaction: '授权与交互',
-  child: '子 Agent 会话',
-  context: '上下文',
-  recovery: '恢复记录',
-  artifact: '产物',
-  verification: '结果核验',
-  unknown: '未识别事件',
+  get command() {
+    return displayText('content', 'command');
+  },
+  get run() {
+    return displayText('content', 'executionTurn');
+  },
+  get message() {
+    return displayText('content', 'message');
+  },
+  get model() {
+    return displayText('content', 'modelCall');
+  },
+  get tool() {
+    return displayText('content', 'treeToolCall');
+  },
+  get job() {
+    return displayText('content', 'backgroundExecution');
+  },
+  get interaction() {
+    return displayText('content', 'authorizationAndInteraction');
+  },
+  get child() {
+    return displayText('content', 'subagentChat');
+  },
+  get context() {
+    return displayText('content', 'context');
+  },
+  get recovery() {
+    return displayText('content', 'recoveryRecord');
+  },
+  get artifact() {
+    return displayText('content', 'artifact');
+  },
+  get verification() {
+    return displayText('content', 'resultVerification');
+  },
+  get unknown() {
+    return displayText('content', 'unknownEvent');
+  },
 };
 const isExecution = (step: TrajectoryStep) =>
   ['model', 'tool', 'job'].includes(step.kind) && step.executionId !== undefined;
@@ -49,23 +76,28 @@ const scopeKey = (origin: string | undefined, session: string, id: string) =>
 function label(step: TrajectoryStep): string {
   if (step.kind === 'message')
     return step.messageRole === 'user'
-      ? '用户消息'
+      ? displayText('content', 'userMessage')
       : step.messageRole === 'assistant'
-        ? 'Agent 回复'
+        ? displayText('content', 'agentReply')
         : labels.message;
   if (step.kind === 'unknown' && step.sourceEventType)
-    return `${step.identityConfidence === 'legacy_local' ? '旧记录' : labels.unknown} · ${step.sourceEventType}`;
+    return `${step.identityConfidence === 'legacy_local' ? displayText('content', 'legacyRecord') : labels.unknown} · ${step.sourceEventType}`;
   if (step.kind === 'model')
-    return `${step.compressionTrigger === 'automatic' ? '自动压缩' : labels.model}${step.attempt === undefined ? '' : ` · 尝试 ${step.attempt}`}`;
-  if (step.kind === 'context' && step.sourceEventType === 'context.compressed') return '压缩结果';
-  if (step.kind === 'interaction' && step.interactionKind === 'approval') return '审批';
-  if (step.kind === 'interaction' && step.interactionKind === 'plan_review') return '计划审批';
+    return `${step.compressionTrigger === 'automatic' ? displayText('content', 'autoCompaction') : labels.model}${step.attempt === undefined ? '' : displayText('content', 'attempt', { 0: String(step.attempt) })}`;
+  if (step.kind === 'context' && step.sourceEventType === 'context.compressed')
+    return displayText('content', 'compactionResult');
+  if (step.kind === 'interaction' && step.interactionKind === 'approval')
+    return displayText('content', 'approval');
+  if (step.kind === 'interaction' && step.interactionKind === 'plan_review')
+    return displayText('content', 'planApproval');
   if (step.kind === 'tool' || step.kind === 'job') {
     const name = step.definitionId?.split('/').at(-1);
-    if (step.kind === 'job' && step.childSessionId) return `子 Agent${name ? ` · ${name}` : ''}`;
+    if (step.kind === 'job' && step.childSessionId)
+      return displayText('content', 'treeSubagent', { 0: String(name ? ` · ${name}` : '') });
     return name || labels[step.kind];
   }
-  if (step.kind === 'command' && step.commandType) return `命令 · ${step.commandType}`;
+  if (step.kind === 'command' && step.commandType)
+    return displayText('content', 'treeCommand', { 0: String(step.commandType) });
   return labels[step.kind];
 }
 
@@ -285,7 +317,7 @@ export function buildTrajectoryTree(
     id: 'session',
     parentId: null,
     kind: 'session',
-    label: '当前会话',
+    label: displayText('content', 'currentChat'),
     children: [],
     sourceEventIds: [],
     firstSequence,
@@ -396,12 +428,12 @@ export function buildTrajectoryTree(
         id,
         parentId: root.id,
         kind: 'unknown',
-        label: '原事件尚未载入',
+        label: displayText('content', 'originalEventNotLoaded'),
         children: [],
         sourceEventIds: [eventId],
         firstSequence: '0',
         lastSequence: '0',
-        relationNotice: '缺少此记录的对象索引，关联尚未核实。',
+        relationNotice: displayText('content', 'missingObjectIndexLinkUnverified'),
         eventOrder,
       });
     }
@@ -450,12 +482,12 @@ export function buildTrajectoryTree(
       id,
       parentId: root.id,
       kind: 'run',
-      label: '执行轮次',
+      label: displayText('content', 'executionTurn'),
       children: [],
       sourceEventIds: [],
       firstSequence: step.firstSequence,
       lastSequence: step.lastSequence,
-      relationNotice: '已记录所属轮次，轮次自身的生命周期尚未载入或未保存。',
+      relationNotice: displayText('content', 'turnRecordedLifecycleNotLoadedOrNot'),
       eventOrder,
     };
     byId.set(id, group);
@@ -484,8 +516,8 @@ export function buildTrajectoryTree(
           : (step.executionOriginStoreId ?? step.originStoreId);
       const parent = one(executions, scopeKey(origin, step.sessionId, linkedExecution));
       if (parent && (step.kind !== 'message' || parent.kind === 'model')) node.parentId = parent.id;
-      else notice(node, '原关联执行不在当前范围内或关联不唯一。');
-    } else if (!step.runId) notice(node, '所属轮次未记录，保留在会话下。');
+      else notice(node, displayText('content', 'relatedExecutionOutsideScopeOrAmbiguous'));
+    } else if (!step.runId) notice(node, displayText('content', 'unknownTurnRetainedUnderChat'));
   }
   // A child Session/Run is nested only under a recorded carrier relationship. An explicit
   // childRunId wins over a session-wide Job link, avoiding duplicate carrier/child branches.
@@ -513,7 +545,8 @@ export function buildTrajectoryTree(
       : (sessionBridges.get(scopeKey(origin ?? undefined, sessionId, '')) ?? []);
     for (const run of candidates)
       if (matching.length === 1 && matching[0]!.id !== run.id) run.parentId = matching[0]!.id;
-      else if (matching.length > 1) notice(run, '子会话的承载关系不唯一，保留在会话下。');
+      else if (matching.length > 1)
+        notice(run, displayText('content', 'ambiguousChildRelationshipRetainedUnderChat'));
   }
   // Break every member of a cycle rather than losing an unreachable subtree or selecting an
   // arbitrary parent as truth. The exact source IDs remain on their original object nodes.
@@ -528,7 +561,7 @@ export function buildTrajectoryTree(
         for (const id of path.slice(cycle)) {
           const member = byId.get(id)!;
           member.parentId = root.id;
-          notice(member, '原父子关系存在循环，按独立记录保留。');
+          notice(member, displayText('content', 'cyclicRelationshipKeptSeparately'));
         }
         break;
       }

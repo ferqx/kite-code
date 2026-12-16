@@ -1,4 +1,6 @@
 import { ClientError } from '@kite-ai/client';
+import { displayText } from '@kite-ai/ui/desktop/messages';
+
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import type { NativeConversationResult } from '../native-bridge';
 import { useNativeCacheMetrics } from '../native-cache-metrics';
@@ -608,7 +610,7 @@ export function useConversationSummary(
                 executionRootRevision: currentWorkspaceGit.executionRootRevision,
               }),
             true,
-            '打开文件夹',
+            displayText('activity', 'openFolder'),
           )
       : undefined;
   const retainedChangesPreview = !displayedSelection && !utilityView ? cachedComposer : undefined;
@@ -664,13 +666,16 @@ export function useConversationSummary(
       return {
         ...facts,
         id: side,
-        label: side === 'worktree' ? '会话工作树' : '来源工作树',
+        label:
+          side === 'worktree'
+            ? displayText('activity', 'chatWorktree')
+            : displayText('activity', 'sourceWorktree'),
         active: workspaceChangesVisible && activeWorktreeSide === side,
         changes: (!problem && facts.changes) || { repository: true, truncated: false },
         changesStatus:
           problem ??
           (observation.page?.headUnavailable || git?.headUnavailable
-            ? '当前分支无可用提交'
+            ? displayText('activity', 'noCommitsOnThisBranch')
             : undefined),
       };
     });

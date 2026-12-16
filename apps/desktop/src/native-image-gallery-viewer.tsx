@@ -2,6 +2,7 @@ import {
   type ImageGalleryPresentationProps,
   ImageGallerySurface,
 } from '@kite-ai/ui/desktop/image-gallery';
+import { useLanguage } from '@kite-ai/ui/desktop/messages';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { NativeImageDisplayRegion } from './native-image-display-bridge';
 import type {
@@ -52,11 +53,11 @@ function CurrentGallery({
   const requestedQuality = useRef<{ id: string; revision: string; edge: number } | undefined>(
     undefined,
   );
+  useLanguage();
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = state.theme;
     document.documentElement.style.colorScheme = state.theme;
-    document.documentElement.lang = state.language;
-  }, [state.theme, state.language]);
+  }, [state.theme]);
   useLayoutEffect(() => {
     const hide = () => {
       if (!document.hidden || retired.current) return;

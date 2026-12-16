@@ -42,6 +42,7 @@ import {
   parseNativeMcpRecord,
 } from './mcp-journal';
 import { lookupNativeMcpResult, nativeMcpMetadata, verifyNativeMcpCommand } from './mcp-results';
+import { nativeText } from './native-copy';
 
 type Scope = { generation: number; selection: number; storeId: string; sessionId: string };
 type Observation = {
@@ -932,7 +933,7 @@ export class NativeMcpSettings {
           ...entry.state,
           fact: undefined,
           error: state.error ?? 'mcp_original_lookup_unavailable',
-          summary: '已核对的原执行终态保留；本次查询结果未知',
+          summary: nativeText('verifiedFinalStateRetainedCurrentQueryResultUnknown'),
         }
       : state;
     this.notify();

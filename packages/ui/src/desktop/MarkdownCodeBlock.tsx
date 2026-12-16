@@ -11,11 +11,15 @@ import {
   CodeBlockHeader,
   CodeBlockTitle,
 } from './components/ui/code-block';
+import { useTranslation } from './i18n';
+
 import { MarkdownDiagram } from './MarkdownDiagram';
 import { highlightMarkdownCode } from './markdown-highlight';
 
 /** Adapt only block code; inline code keeps the Markdown renderer's original semantics. */
 export function MarkdownCodeBlock({ children, node }: { children?: ReactNode } & ExtraProps) {
+  const localize = useTranslation('content');
+
   const canCopy = useContext(CodeCopyEligibilityContext);
   const readActive = useConversationReadActive();
   const [sourceVisible, setSourceVisible] = useState(false);
@@ -28,7 +32,7 @@ export function MarkdownCodeBlock({ children, node }: { children?: ReactNode } &
   return (
     <CodeBlock className="markdown-code-block">
       <CodeBlockHeader>
-        <CodeBlockTitle>{language || '代码'}</CodeBlockTitle>
+        <CodeBlockTitle>{language || localize('code')}</CodeBlockTitle>
         <CodeBlockActions>
           {diagram && (
             <Button
@@ -42,7 +46,7 @@ export function MarkdownCodeBlock({ children, node }: { children?: ReactNode } &
                 if (readActive) setSourceVisible((value) => !value);
               }}
             >
-              {sourceVisible ? '图表' : '源码'}
+              {sourceVisible ? localize('diagram') : localize('source')}
             </Button>
           )}
           <CodeBlockCopyButton value={code} disabled={!canCopy} />
@@ -57,7 +61,9 @@ export function MarkdownCodeBlock({ children, node }: { children?: ReactNode } &
       ) : (
         <CodeBlockContent
           codeClassName={className}
-          aria-label={language ? `${language} 代码` : '代码'}
+          aria-label={
+            language ? localize('markdownCodeBlockCode', { 0: String(language) }) : localize('code')
+          }
         >
           <HighlightedCode code={code} language={language} />
         </CodeBlockContent>

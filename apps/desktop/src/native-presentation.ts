@@ -1,5 +1,6 @@
 import type { Message } from '@kite-ai/client';
 import type { Message as DesktopMessage, WorkspaceSummary } from '@kite-ai/ui/desktop';
+import { currentLanguage, displayText } from '@kite-ai/ui/desktop/messages';
 import type { NativeDirectory, NativeSelection, NativeState } from './native-bridge';
 import { visualPlainText } from './visualize/legacy';
 
@@ -33,20 +34,20 @@ function desktopSessionSummary(
       session.activity.executionOwner === 'unheld' || session.activity.executionOwner === 'unknown';
     return {
       sessionId: session.id,
-      displayName: session.title || '新对话',
+      displayName: session.title || displayText('activity', 'newChat'),
       ...(worktreePreparation && { worktreePreparation }),
       ...(session.activity.hasCreatedWorktree ? { hasCreatedWorktree: true } : {}),
       status: directory.unavailable
-        ? '上次确认状态'
+        ? displayText('activity', 'lastConfirmedState')
         : unconfirmed
-          ? '执行状态待核实'
+          ? displayText('activity', 'executionStatusUnverified')
           : run?.isActive
             ? run.status === 'waiting_interaction'
               ? 'waiting'
               : run.status === 'waiting_execution'
                 ? 'waiting_execution'
                 : run.status === 'cancelling'
-                  ? '正在停止'
+                  ? displayText('activity', 'stopping')
                   : run.status
             : idleStatus,
       ...(sidebarTime !== null ? { updatedAt: new Date(sidebarTime).toISOString() } : {}),
@@ -57,18 +58,18 @@ function desktopSessionSummary(
   const active = observed ? selection.runs.find((run) => run.isActive) : undefined;
   return {
     sessionId: session.id,
-    displayName: session.title || '新对话',
+    displayName: session.title || displayText('activity', 'newChat'),
     ...(worktreePreparation && { worktreePreparation }),
     status: !observed
-      ? '状态待读取'
+      ? displayText('activity', 'awaitingStatus')
       : directory.unavailable || (selection.permissionUnavailable && !selection.viewLoading)
-        ? '上次确认状态'
+        ? displayText('activity', 'lastConfirmedState')
         : active?.status === 'waiting_interaction'
           ? 'waiting'
           : active?.status === 'waiting_execution'
             ? 'waiting_execution'
             : active?.status === 'cancelling'
-              ? '正在停止'
+              ? displayText('activity', 'stopping')
               : (active?.status ?? (compressionActive ? 'running' : 'idle')),
     ...(observed
       ? {
@@ -118,7 +119,7 @@ export function desktopDirectory(
   for (const [id, sessions] of groups)
     workspaces.push({
       id,
-      label: '项目待读取的会话',
+      label: displayText('activity', 'projectChatsAwaitingLoad'),
       sessions,
       sessionCount: sessions.length,
       state: 'unavailable',
@@ -148,6 +149,7 @@ function sameItems<T>(left: readonly T[], right: readonly T[]) {
 /** One window's current immutable directory projection, without retaining old Stores or snapshots. */
 export class NativeDirectoryProjection {
   private directory?: NativeDirectory;
+  private locale = currentLanguage();
   private worktrees: WorktreeActivity = new Map();
   private sources = new Map<string, NativeDirectory['sessions'][number]>();
   private summaries = new Map<string, SessionSummary>();
@@ -190,7 +192,9 @@ export class NativeDirectoryProjection {
           !!previous.continuation !== !!row.continuation
         );
       });
-    if (directory !== this.directory || worktreeChanged) {
+    const locale = currentLanguage();
+    if (directory !== this.directory || worktreeChanged || locale !== this.locale) {
+      this.locale = locale;
       this.worktrees = worktrees;
       if (directory.storeId !== this.directory?.storeId) {
         this.summaries.clear();
@@ -342,7 +346,8 @@ export function rememberDesktopHistoryMessages(
   const originals = new Map(messages.map((message) => [message.id, message]));
   for (const row of projected) {
     const message = originals.get(row.id);
-    if (message) preparedHistoryMessages.set(message, row);
+    // Compression titles are generated in the active renderer locale, never the worker locale.
+    if (message && !message.compression) preparedHistoryMessages.set(message, row);
   }
 }
 
@@ -420,12 +425,12 @@ export function desktopMessages(messages: readonly Message[]): DesktopMessage[] 
               : {}),
             title:
               message.compression.status === 'completed'
-                ? '已压缩上下文'
+                ? displayText('activity', 'presentationContextCompacted')
                 : message.compression.status === 'failed'
-                  ? '上下文压缩失败'
+                  ? displayText('activity', 'contextCompactionFailed')
                   : message.compression.status === 'cancelled'
-                    ? '上下文压缩已取消'
-                    : '上下文压缩未发布',
+                    ? displayText('activity', 'contextCompactionCancelled')
+                    : displayText('activity', 'contextCompactionUnpublished'),
             status:
               message.compression.status === 'unpublished' ||
               message.compression.status === 'running'

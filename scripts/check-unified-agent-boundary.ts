@@ -33,6 +33,7 @@ const workspacePaths: Readonly<Record<string, string>> = {
   agent: 'packages/agent',
   client: 'packages/client',
   plugins: 'packages/plugins',
+  i18n: 'packages/i18n',
   ui: 'packages/ui',
   service: 'apps/service',
   cli: 'apps/cli',
@@ -154,7 +155,7 @@ export function checkUnifiedAgentBoundary(
   // File/manifest results belong to this invocation; later checks must observe edits and links.
   const localModules = createLocalModuleResolver(normalizedRoot);
   const targets = [
-    ...['trajectory', 'trace-extension-sdk', 'ai', 'agent', 'client', 'plugins', 'ui'].map(
+    ...['trajectory', 'trace-extension-sdk', 'ai', 'agent', 'client', 'plugins', 'i18n', 'ui'].map(
       (owner) => ({
         owner,
         directory: `packages/${owner}/src`,
@@ -307,6 +308,7 @@ export function checkUnifiedAgentBoundary(
     policy:
       | 'loop'
       | 'ai'
+      | 'i18n'
       | 'trajectory'
       | 'trace-sdk'
       | 'portable'
@@ -339,6 +341,12 @@ export function checkUnifiedAgentBoundary(
           );
           continue;
         }
+        if (policy === 'i18n') {
+          if (!ref.specifier.startsWith('.') || !targetPath.startsWith('packages/i18n/'))
+            add(file, ref.line, 'i18n-dependency', ref.specifier);
+          else queue.push(...targets);
+          continue;
+        }
         const invalid =
           policy === 'trajectory'
             ? (!ref.specifier.startsWith('.') && ref.specifier !== 'zod') ||
@@ -368,11 +376,11 @@ export function checkUnifiedAgentBoundary(
                         ) ||
                         /^@kite-ai\/agent\/(?:sqlite|tools)/.test(ref.specifier)
                       : policy === 'ai'
-                        ? /^@kite-ai\/(?:agent|client|ui)(?:\/|$)/.test(ref.specifier) ||
-                          /packages\/(?:agent|client|ui)\//.test(targetPath) ||
+                        ? /^@kite-ai\/(?:agent|client|i18n|ui)(?:\/|$)/.test(ref.specifier) ||
+                          /packages\/(?:agent|client|i18n|ui)\//.test(targetPath) ||
                           /(?:^|\/)session(?:\/|$)/.test(targetPath)
                         : (/^@kite-ai\//.test(ref.specifier) &&
-                            !/^@kite-ai\/(?:trajectory|client|plugins|ui)(?:\/|$)/.test(
+                            !/^@kite-ai\/(?:trajectory|client|plugins|i18n|ui)(?:\/|$)/.test(
                               ref.specifier,
                             )) ||
                           serverDependency.test(ref.specifier) ||
@@ -405,6 +413,7 @@ export function checkUnifiedAgentBoundary(
     else if (/^packages\/agent\/src\/loop(?:\.|\/)/.test(path)) closure(file, 'loop');
     else if (/^(?:tests\/|(?:packages|apps)\/[^/]+\/test\/)/.test(path))
       closure(file, 'test-consumer');
+    else if (path.startsWith('packages/i18n/')) closure(file, 'i18n');
     else if (path.startsWith('packages/trajectory/')) closure(file, 'trajectory');
     else if (path === 'packages/trace-extension-sdk/src/index.ts') closure(file, 'trace-sdk');
     else if (path.startsWith('packages/ai/')) closure(file, 'ai');

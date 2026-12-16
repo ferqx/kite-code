@@ -6,6 +6,7 @@ import {
   PromptMarkdown,
   ReadingStateCache,
 } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import {
   type ComponentProps,
   type ReactNode,
@@ -89,6 +90,8 @@ export function NativeChildDetail({
   onTitleChange,
   readingCache,
 }: NativeChildDetailProps) {
+  const uiText = useTranslation('activity');
+
   const diagnostics = useNativeDiagnostics();
   const localReadings = useRef<ReadingStateCache | undefined>(undefined);
   localReadings.current ??= new ReadingStateCache();
@@ -136,9 +139,9 @@ export function NativeChildDetail({
         const dispatchId = steeringDispatches.get(message.id);
         if (!dispatchId || !parentSessionId) return message;
         const body = nativeChildSteeringEnvelope(message.content, dispatchId, parentSessionId);
-        return { ...message, content: body?.text ?? '补充指令' };
+        return { ...message, content: body?.text ?? uiText('additionalInstructions') };
       }) ?? [],
-    [parentSessionId, savedMessages, steeringDispatches],
+    [uiText, parentSessionId, savedMessages, steeringDispatches],
   );
   const run = facts?.item.childRun;
   const exactDispatchRun =
@@ -640,14 +643,16 @@ export function NativeChildDetail({
     });
   };
   return (
-    <section className="native-child-detail" aria-label="子 Agent 详情">
+    <section className="native-child-detail" aria-label={uiText('childDetailSubagentDetails')}>
       {diagnostics && facts?.presentation?.unavailable && (
-        <p role="alert">无法核对子会话轮次或工具状态，已保留原消息；后台将自动重新核对。</p>
+        <p role="alert">{uiText('childTurnsOrToolStatesUnverifiedMessages')}</p>
       )}
       {diagnostics && facts && !facts.preview && (
         <p>
-          已完整读取子日志至固定序号 {facts.upperSeq}，原子轮次{' '}
-          {facts.item.childRun?.id ?? '尚未确认'}。
+          {uiText('fullChildLogLoadedThroughSequence')}
+          {facts.upperSeq}
+          {uiText('childDetailOriginalChildTurn')}{' '}
+          {facts.item.childRun?.id ?? uiText('unconfirmed')}。
           {!executionUnconfirmed &&
             !detail?.loading &&
             !detail?.error &&
@@ -728,7 +733,9 @@ export function NativeChildDetail({
           windowHistory
           messageNavigation
           emptyState={
-            facts ? { title: '暂无消息', detail: '当前会话没有可展示的历史消息。' } : null
+            facts
+              ? { title: uiText('noMessages'), detail: uiText('noHistoryToDisplayInThisChat') }
+              : null
           }
           renderReasoning={(model, open) => {
             const original = model.reasoningSource

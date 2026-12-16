@@ -1,6 +1,7 @@
 import type { Interaction } from '@kite-ai/client';
 import { InteractionCard } from '@kite-ai/ui';
 import { InitialConversationPresentationContext, NativeButton } from '@kite-ai/ui/desktop';
+import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import {
   type ReactNode,
   useContext,
@@ -49,6 +50,8 @@ export function NativeInteractionHistory({
     expanded?: boolean;
   };
 }) {
+  const uiText = useTranslation('activity');
+
   const { storeId, session } = selection;
   const {
     executionId: reviewExecutionId,
@@ -215,7 +218,7 @@ export function NativeInteractionHistory({
         planDisplayIdentity,
         cards: old.identity === identity ? old.cards : undefined,
         loading: false,
-        error: '交互记录未能完整核实，请重新读取。',
+        error: displayText('activity', 'interactionHistoryUnverifiedReload'),
       }));
     });
     return () => {
@@ -268,7 +271,7 @@ export function NativeInteractionHistory({
       (verifiedReview ? [verifiedReview] : undefined);
     return (
       <section
-        aria-label="原计划审阅"
+        aria-label={uiText('originalPlanReview')}
         aria-busy={waitingForPlanRead || facts?.loading || undefined}
       >
         {!cards?.length && fallback}
@@ -276,7 +279,7 @@ export function NativeInteractionHistory({
           <p role="alert">
             {facts.error}{' '}
             <NativeButton type="button" onClick={() => setRevision((value) => value + 1)}>
-              重新读取
+              {uiText('interactionHistoryReload')}
             </NativeButton>
           </p>
         )}
@@ -298,21 +301,21 @@ export function NativeInteractionHistory({
     );
   }
   return (
-    <section aria-label="交互记录" aria-busy={facts?.loading || undefined}>
-      <h2>交互记录</h2>
-      <p>这里仅阅读原问题、计划和审批记录；任务状态由执行记录确认。</p>
+    <section aria-label={uiText('interactionHistory')} aria-busy={facts?.loading || undefined}>
+      <h2>{uiText('interactionHistory')}</h2>
+      <p>{uiText('readOnlyQuestionsPlansAndApprovalsCheck')}</p>
       <NativeButton
         type="button"
         disabled={facts?.loading || selection.viewLoading || selection.permissionUnavailable}
         onClick={() => setRevision((value) => value + 1)}
       >
-        重新读取交互记录
+        {uiText('reloadInteractions')}
       </NativeButton>
       {facts?.error && <p role="alert">{facts.error}</p>}
       {facts?.cards && (
         <p role="status">
-          {facts.loading || facts.error ? '上次读取' : '已完整读取'} {facts.cards.length}{' '}
-          项交互记录。
+          {facts.loading || facts.error ? uiText('lastRead') : uiText('loadedFully')}{' '}
+          {facts.cards.length} {uiText('interactions')}
         </p>
       )}
       {facts?.cards?.map((card) => (
@@ -320,18 +323,20 @@ export function NativeInteractionHistory({
           <summary>
             {interactionHistoryLabel(card)} · {card.definitionId}
           </summary>
-          {card.originStoreId !== storeId && <p>恢复历史，只读。</p>}
+          {card.originStoreId !== storeId && (
+            <p>{uiText('interactionHistoryRestoredHistoryReadOnly')}</p>
+          )}
           {card.kind !== 'plan_review' && (
             <>
               <p>
                 {card.acceptedDecisionRevision === card.revision
-                  ? '本次执行已接收该回答；这不表示执行成功。'
+                  ? uiText('answerReceivedByThisRunSuccessNot')
                   : card.answer !== null
-                    ? '回答已保存，尚未确认被执行接收。'
-                    : '没有已保存的回答。'}
+                    ? uiText('answerSavedReceiptByRunUnconfirmed')
+                    : uiText('noSavedAnswers')}
               </p>
               {card.answer !== null && (
-                <section aria-label="已保存的回答">
+                <section aria-label={uiText('savedAnswer')}>
                   <pre data-saved-answer>{JSON.stringify(card.answer, null, 2)}</pre>
                 </section>
               )}

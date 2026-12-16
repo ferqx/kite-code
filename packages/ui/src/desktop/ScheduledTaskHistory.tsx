@@ -3,6 +3,8 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import { useId, useRef, useState } from 'react';
 import { Button } from './components/ui/button';
 import { Spinner } from './components/ui/spinner';
+import { displayText, useTranslation } from './i18n';
+
 import {
   type ScheduledTaskRunSummary,
   type ScheduledTasksProps,
@@ -10,19 +12,69 @@ import {
 } from './scheduled-task-types';
 
 const runStatuses: Readonly<Record<string, { label: string; tone: string }>> = {
-  queued: { label: '排队中', tone: 'neutral' },
-  creating: { label: '创建会话中', tone: 'neutral' },
-  starting: { label: '启动中', tone: 'neutral' },
-  running: { label: '运行中', tone: 'active' },
-  waiting: { label: '等待中', tone: 'attention' },
-  completed: { label: '已完成', tone: 'success' },
-  failed: { label: '运行失败', tone: 'error' },
-  unknown: { label: '结果未知', tone: 'attention' },
-  cancelled: { label: '已停止', tone: 'neutral' },
+  queued: {
+    get label() {
+      return displayText('content', 'queued');
+    },
+    tone: 'neutral',
+  },
+  creating: {
+    get label() {
+      return displayText('content', 'creatingChat');
+    },
+    tone: 'neutral',
+  },
+  starting: {
+    get label() {
+      return displayText('content', 'starting');
+    },
+    tone: 'neutral',
+  },
+  running: {
+    get label() {
+      return displayText('content', 'running');
+    },
+    tone: 'active',
+  },
+  waiting: {
+    get label() {
+      return displayText('content', 'waiting');
+    },
+    tone: 'attention',
+  },
+  completed: {
+    get label() {
+      return displayText('content', 'completed');
+    },
+    tone: 'success',
+  },
+  failed: {
+    get label() {
+      return displayText('content', 'runFailed');
+    },
+    tone: 'error',
+  },
+  unknown: {
+    get label() {
+      return displayText('content', 'outcomeUnknown');
+    },
+    tone: 'attention',
+  },
+  cancelled: {
+    get label() {
+      return displayText('content', 'stopped');
+    },
+    tone: 'neutral',
+  },
 };
 
 export function ScheduledRunStatus({ status }: { status: string }) {
-  const presentation = runStatuses[status] ?? { label: '状态未知', tone: 'attention' };
+  const localize = useTranslation('content');
+
+  const presentation = runStatuses[status] ?? {
+    label: localize('unknownStatus'),
+    tone: 'attention',
+  };
   return (
     <span className="scheduled-run-status" data-tone={presentation.tone}>
       <i aria-hidden="true" />
@@ -59,6 +111,8 @@ function ScheduledRunRow({
   pending: boolean;
   error?: string;
 }) {
+  const localize = useTranslation('content');
+
   const reasonId = useId();
   const [expanded, setExpanded] = useState(false);
   const reason =
@@ -86,14 +140,14 @@ function ScheduledRunRow({
           ) : (
             <span className="scheduled-run-untitled">
               <span aria-hidden="true">—</span>
-              <span className="sr-only">暂无会话名称</span>
+              <span className="sr-only">{localize('chatNameUnavailable')}</span>
             </span>
           )}
           {reason ? (
             <button
               type="button"
               className="scheduled-reason-toggle"
-              aria-description={expanded ? '收起运行原因' : '查看运行原因'}
+              aria-description={expanded ? localize('hideReason') : localize('viewReason')}
               aria-controls={reasonId}
               aria-expanded={expanded}
               onClick={() => setExpanded(!expanded)}
@@ -106,8 +160,8 @@ function ScheduledRunRow({
           )}
         </div>
         <div className="scheduled-run-times">
-          <RunTime label="开始" value={run.startedAt} />
-          <RunTime label="结束" value={run.finishedAt} />
+          <RunTime label={localize('start')} value={run.startedAt} />
+          <RunTime label={localize('end')} value={run.finishedAt} />
         </div>
         {reason && (
           <p className="scheduled-run-reason" id={reasonId} hidden={!expanded}>
@@ -116,7 +170,7 @@ function ScheduledRunRow({
         )}
         {error && (
           <p className="scheduled-error" role="alert">
-            {error}
+            {scheduledTaskError(error)}
           </p>
         )}
       </div>
@@ -125,13 +179,17 @@ function ScheduledRunRow({
           variant="plain"
           size="sm"
           className="scheduled-open-run"
-          title="打开会话"
-          aria-label={run.sessionTitle ? `打开会话：${run.sessionTitle}` : '打开会话'}
+          title={localize('openChat')}
+          aria-label={
+            run.sessionTitle
+              ? localize('scheduledTaskHistoryOpenChat', { 0: String(run.sessionTitle) })
+              : localize('openChat')
+          }
           aria-busy={opening || undefined}
           aria-disabled={pending || undefined}
           onClick={onOpen}
         >
-          打开会话
+          {localize('openChat')}
           {opening ? (
             <Spinner size={14} aria-hidden="true" />
           ) : (
@@ -152,6 +210,8 @@ export function ScheduledTaskHistory({
   runs?: readonly ScheduledTaskRunSummary[];
   onOpenRun?: ScheduledTasksProps['onOpenRun'];
 }) {
+  const localize = useTranslation('content');
+
   const pending = useRef(false);
   const [openingRun, setOpeningRun] = useState<string>();
   const [error, setError] = useState<{ runId: string; message: string }>();
@@ -163,7 +223,7 @@ export function ScheduledTaskHistory({
     try {
       await onOpenRun(taskId, runId);
     } catch (failure) {
-      setError({ runId, message: scheduledTaskError(failure) });
+      setError({ runId, message: failure instanceof Error ? failure.message : String(failure) });
     } finally {
       pending.current = false;
       setOpeningRun(undefined);
@@ -173,19 +233,19 @@ export function ScheduledTaskHistory({
     <>
       <div className="scheduled-history-columns" aria-hidden="true">
         <span className="scheduled-history-label">
-          运行记录
+          {localize('runHistory')}
           {runs.length > 0 && <span className="scheduled-count">{runs.length}</span>}
         </span>
         {runs.length > 0 && (
           <>
-            <span>状态</span>
-            <span>开始时间</span>
-            <span>结束时间</span>
+            <span>{localize('status')}</span>
+            <span>{localize('startTime')}</span>
+            <span>{localize('endTime')}</span>
           </>
         )}
       </div>
       {!runs.length ? (
-        <p className="scheduled-history-empty">暂无运行记录</p>
+        <p className="scheduled-history-empty">{localize('noRunsYet')}</p>
       ) : (
         <ol className="scheduled-history-list" aria-busy={openingRun !== undefined || undefined}>
           {runs.map((run) => (

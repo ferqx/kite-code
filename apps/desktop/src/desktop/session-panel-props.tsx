@@ -1,5 +1,6 @@
 import type { SessionPageProps } from '@kite-ai/ui/desktop';
 import { SessionSummaryOverview } from '@kite-ai/ui/desktop';
+import { displayText } from '@kite-ai/ui/desktop/messages';
 import { startTransition } from 'react';
 import { NativeBrowserPane } from '../native-browser-pane';
 import {
@@ -292,7 +293,10 @@ export function sessionPanelProps(
         return null;
       const body = message && !message.deferredText ? planReadDocument(message.content) : undefined;
       return (
-        <section className="native-file-preview" aria-label={`预览 ${target.name}`}>
+        <section
+          className="native-file-preview"
+          aria-label={displayText('activity', 'preview', [target.name])}
+        >
           <div className="native-file-preview-viewport native-plan-read-document">
             {target.writeExecution && toolFileReadAvailable ? (
               <NativeExecutionResultRead
@@ -322,7 +326,7 @@ export function sessionPanelProps(
             ) : body !== undefined ? (
               <pre className="tool-detail">{body}</pre>
             ) : (
-              <p role="status">无法读取已保存的计划。</p>
+              <p role="status">{displayText('activity', 'couldNotReadSavedPlan')}</p>
             )}
           </div>
         </section>
@@ -342,7 +346,9 @@ export function sessionPanelProps(
               environment={
                 summaryWorkspace
                   ? {
-                      location: state?.localFileReferences ? '本机' : undefined,
+                      location: state?.localFileReferences
+                        ? displayText('activity', 'local')
+                        : undefined,
                       project: summaryWorkspace.name,
                       path: summaryDirectoryPath,
                     }

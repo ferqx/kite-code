@@ -1,3 +1,5 @@
+import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
+
 import '../../../packages/plugins/assets/styles/google-workspace.css';
 import type { GoogleConnectionCapability } from '@kite-ai/plugins';
 import { Button, PluginIdentity, Spinner } from '@kite-ai/ui/desktop';
@@ -13,26 +15,36 @@ import { NativeSettingsListRow } from './native-settings-list-row';
 type WithoutGeneration<T> = T extends unknown ? Omit<T, 'generation'> : never;
 type Request = WithoutGeneration<NativeGoogleWorkspaceRequest>;
 const labels = {
-  not_connected: '未连接',
-  connecting: '连接中',
-  connected: '已连接',
-  failed: '连接失败',
+  get not_connected() {
+    return displayText('settings', 'disconnected');
+  },
+  get connecting() {
+    return displayText('settings', 'connecting');
+  },
+  get connected() {
+    return displayText('settings', 'connected');
+  },
+  get failed() {
+    return displayText('settings', 'connectionFailed');
+  },
 };
 
 function workspaceMessage(value: string | undefined) {
   switch (value) {
     case 'google_workspace_busy':
-      return '另一项 Google 服务正在连接，请等当前操作结束。';
+      return displayText('settings', 'waitForOtherGoogleConnection');
     case 'google_workspace_entry_conflict':
-      return '已有同名的 MCP 配置，未修改该配置。请先在 MCP 列表核对。';
+      return displayText('settings', 'existingMCPUnchangedCheckList');
     case 'google_workspace_outcome_unknown':
-      return '暂时无法确认结果，请先检查状态。';
+      return displayText('settings', 'resultUnknownCheckStatus');
     case 'google_workspace_client_already_configured':
-      return '已导入另一个客户端，本次没有覆盖原配置。';
+      return displayText('settings', 'anotherClientImportedSettingsRetained');
     case 'google_workspace_operation_failed':
-      return '授权或工具清单读取未完成，请重新连接。';
+      return displayText('settings', 'authorizationOrToolLoadingIncompleteReconnect');
     default:
-      return value?.startsWith('google_workspace_') ? '连接未完成，请重试。' : value;
+      return value?.startsWith('google_workspace_')
+        ? displayText('settings', 'connectionIncompleteRetry')
+        : value;
   }
 }
 
@@ -66,9 +78,20 @@ export function NativeGoogleWorkspace({
   capabilities: readonly GoogleConnectionCapability[];
   name: string;
 }) {
+  const settingsCopy = useTranslation('settings');
+
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
-  const [errors, setErrors] = useState<Partial<Record<Service | 'configuration', string>>>({});
+  const [errors, setErrors] = useState<
+    Partial<
+      Record<
+        Service | 'configuration',
+        | 'statusUnavailableRetry'
+        | 'clientUpdateFailedCheckFile'
+        | 'resultUnknownCheckStatusAndRetry'
+      >
+    >
+  >({});
   const flights = useRef(new Set<string>());
   const epoch = useRef(0);
 
@@ -85,8 +108,7 @@ export function NativeGoogleWorkspace({
           if (epoch.current === current) setSnapshot(result);
         },
         () => {
-          if (epoch.current === current)
-            setErrors({ configuration: '暂时无法读取连接状态，请重试。' });
+          if (epoch.current === current) setErrors({ configuration: 'statusUnavailableRetry' });
         },
       )
       .finally(() => {
@@ -136,9 +158,9 @@ export function NativeGoogleWorkspace({
           [key]:
             key === 'configuration'
               ? input.method === 'settings.googleWorkspace.read'
-                ? '暂时无法读取连接状态，请重试。'
-                : '未能更新客户端配置，请检查文件后重试。'
-              : '暂时无法确认操作结果，请检查状态后再试。',
+                ? 'statusUnavailableRetry'
+                : 'clientUpdateFailedCheckFile'
+              : 'resultUnknownCheckStatusAndRetry',
         }));
     } finally {
       if (epoch.current === current) {
@@ -160,24 +182,24 @@ export function NativeGoogleWorkspace({
   const hasConnectionRows = !!snapshot?.configured;
   const instructions =
     clientMode === 'unavailable'
-      ? '此版本尚未开放 Kite 的 Google 连接，无需自行创建或导入 OAuth 客户端。'
+      ? settingsCopy('googleUnavailableNoNeedToCreate')
       : clientMode === 'conflict'
-        ? '此资料使用另一份 Google 配置，Kite 没有覆盖它。请在独立资料中连接。'
+        ? settingsCopy('otherGoogleSettingsRetainedUseAnother')
         : clientMode === 'kite'
-          ? '选择要连接的服务，然后用你的 Google 账号授权。'
+          ? settingsCopy('selectAServiceAndAuthorizeWith')
           : snapshot?.configured
-            ? '各项服务单独授权，可分别断开。'
+            ? settingsCopy('authorizeAndDisconnectSeparately')
             : canImport
-              ? '仅开发调试：可导入 Google Cloud 桌面应用的 OAuth JSON。'
+              ? settingsCopy('developmentOnlyImportGoogleCloudDesktop')
               : snapshot
-                ? '此版本尚未提供 Google 连接。'
+                ? settingsCopy('googleUnavailableInThisVersion')
                 : errors.configuration
                   ? undefined
-                  : '正在读取 Google 连接状态。';
+                  : settingsCopy('checkingGoogleConnection');
   return (
     <section
       className="plugin-settings catalogue-settings google-workspace-settings"
-      aria-label={`${name} 连接`}
+      aria-label={settingsCopy('item0Connection', { 0: String(name) })}
     >
       {instructions && <p>{instructions}</p>}
       {(canImport || showStatusCheck) && (
@@ -192,7 +214,7 @@ export function NativeGoogleWorkspace({
               }
             >
               {pending.has('configuration') && <Spinner />}
-              导入客户端配置
+              {settingsCopy('importClientSettings')}
             </Button>
           )}
           {showStatusCheck && (
@@ -202,14 +224,17 @@ export function NativeGoogleWorkspace({
               disabled={pending.size > 0}
               onClick={() => void act({ method: 'settings.googleWorkspace.read' }, 'configuration')}
             >
-              检查状态
+              {settingsCopy('checkStatus')}
             </Button>
           )}
         </div>
       )}
-      {errors.configuration && <p role="alert">{errors.configuration}</p>}
+      {errors.configuration && <p role="alert">{settingsCopy(errors.configuration)}</p>}
       {hasConnectionRows && (
-        <ul className="provider-instance-list plugin-settings-installed" aria-label="Google 服务">
+        <ul
+          className="provider-instance-list plugin-settings-installed"
+          aria-label={settingsCopy('googleServices')}
+        >
           {capabilities.map(({ service, name, description }) => {
             const row = snapshot?.services.find((item) => item.service === service);
             const busy = pending.has(service) || row?.state === 'connecting';
@@ -239,10 +264,16 @@ export function NativeGoogleWorkspace({
                 metadata={
                   <>
                     {connected && row.toolCount !== undefined && (
-                      <span>{row.toolCount} 个工具</span>
+                      <span>
+                        {row.toolCount} {settingsCopy('tools')}
+                      </span>
                     )}
                     {(errors[service] || row?.message) && (
-                      <span role="alert">{errors[service] || workspaceMessage(row?.message)}</span>
+                      <span role="alert">
+                        {errors[service]
+                          ? settingsCopy(errors[service])
+                          : workspaceMessage(row?.message)}
+                      </span>
                     )}
                   </>
                 }
@@ -250,7 +281,7 @@ export function NativeGoogleWorkspace({
                   <Button
                     type="button"
                     variant="outline"
-                    aria-label={`${connected ? '断开' : '连接'} ${name}`}
+                    aria-label={`${connected ? settingsCopy('googleWorkspaceDisconnect') : settingsCopy('connect')} ${name}`}
                     disabled={
                       !snapshot?.configured ||
                       pending.has('configuration') ||
@@ -270,7 +301,11 @@ export function NativeGoogleWorkspace({
                       )
                     }
                   >
-                    {connected ? '断开连接' : busy ? '连接中' : '连接'}
+                    {connected
+                      ? settingsCopy('disconnect')
+                      : busy
+                        ? settingsCopy('connecting')
+                        : settingsCopy('connect')}
                   </Button>
                 }
               />

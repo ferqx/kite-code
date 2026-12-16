@@ -5,6 +5,7 @@ import {
   type WebSearchDisplay,
   WebSearchSources,
 } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useEffect, useRef, useState } from 'react';
 export type NativeSearchReader = {
   scope: string;
@@ -81,11 +82,13 @@ export function NativeWebSearchToolDetails({
   headingQuery?: string;
   active?: boolean;
 }) {
+  const uiText = useTranslation('activity');
+
   const { evidence, unavailable } = useNativeSearchReading(reader, active);
   if (evidence?.route === 'provider')
     return <WebSearchSources evidence={evidence} toolReceipt headingQuery={headingQuery} />;
-  if (unsupported) return <small>此连接不支持查看搜索来源。</small>;
-  if (unavailable) return <small>暂时无法读取搜索来源。</small>;
+  if (unsupported) return <small>{uiText('searchSourcesUnsupportedForThisConnection')}</small>;
+  if (unavailable) return <small>{uiText('searchSourcesUnavailable')}</small>;
   return null;
 }
 export function NativeWebSearchActivity({ reader }: { reader: NativeSearchReader }) {

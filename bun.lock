@@ -76,6 +76,7 @@
         "@aiden0z/pptx-renderer": "1.4.0",
         "@kite-ai/agent": "workspace:*",
         "@kite-ai/client": "workspace:*",
+        "@kite-ai/i18n": "workspace:*",
         "@kite-ai/plugins": "workspace:*",
         "@kite-ai/service": "workspace:*",
         "@kite-ai/trajectory": "workspace:*",
@@ -213,6 +214,10 @@
         "@modelcontextprotocol/core": "2.5.0",
       },
     },
+    "packages/i18n": {
+      "name": "@kite-ai/i18n",
+      "version": "0.0.0",
+    },
     "packages/plugins": {
       "name": "@kite-ai/plugins",
       "version": "0.0.0",
@@ -241,6 +246,7 @@
         "@hugeicons/core-free-icons": "4.3.2",
         "@hugeicons/react": "1.1.10",
         "@kite-ai/client": "workspace:*",
+        "@kite-ai/i18n": "workspace:*",
         "@kite-ai/plugins": "workspace:*",
         "@kite-ai/trajectory": "workspace:*",
         "@phosphor-icons/react": "2.1.10",
@@ -602,6 +608,8 @@
     "@kite-ai/client": ["@kite-ai/client@workspace:packages/client"],
 
     "@kite-ai/desktop": ["@kite-ai/desktop@workspace:apps/desktop"],
+
+    "@kite-ai/i18n": ["@kite-ai/i18n@workspace:packages/i18n"],
 
     "@kite-ai/plugins": ["@kite-ai/plugins@workspace:packages/plugins"],
 

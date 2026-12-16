@@ -139,6 +139,14 @@ export {
   ImageGallerySurface,
   type ImagePreviewSource,
 } from './ImageGallery';
+export {
+  currentLanguage,
+  displayText,
+  type Language,
+  useLanguage,
+  useLanguagePicker,
+  useTranslation,
+} from './i18n';
 export { MessageAttachments } from './MessageAttachments';
 export { MessageContent, WebLinkContext } from './MessageContent';
 export { MessageCopyButton, MessageEditButton, MessageForkButton } from './MessageCopyButton';

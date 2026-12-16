@@ -5,6 +5,7 @@ import type {
   OfficeSelection,
 } from '../src/output-files-bridge';
 import { installPageRail as sharedPageRail } from './document-page-rail';
+import { nativeText } from './native-copy';
 import { officeChromeCss } from './office-request-input';
 
 export type { OfficePreviewControl } from '../src/output-files-bridge';
@@ -27,8 +28,19 @@ export type WordTextSource = {
   offsetAt: (renderedOffset: number) => number;
 };
 
+const officeLabels = () => ({
+  request: nativeText('requestChanges'),
+  word: nativeText('wordPreviewPages'),
+  complex: nativeText('clickToViewTheOriginalComplexPage'),
+  partial: nativeText('pageLocationIsIncompleteSelectTextToRequest'),
+  slides: nativeText('slideThumbnails'),
+  page: nativeText('page'),
+  preview: nativeText('preview'),
+  previewPage: nativeText('previewPage'),
+});
 /** Serialized into an isolated world: no preload, IPC, callbacks or host objects. */
 function installInteraction(
+  labels: ReturnType<typeof officeLabels>,
   kind: 'word' | 'powerpoint',
   chromeCss: string,
   pageRail: typeof sharedPageRail,
@@ -99,7 +111,7 @@ function installInteraction(
   let refreshThumbnails = () => {};
   let refreshObject = () => {};
   const button = document.createElement('button');
-  button.textContent = '请求修改';
+  button.textContent = labels.request;
   button.title = 'Ctrl Shift X';
   button.className = 'kite-office-chrome kite-office-request-trigger';
   button.style.cssText = 'display:none;position:fixed;z-index:2147483647';
@@ -107,12 +119,12 @@ function installInteraction(
   const menu = document.createElement('div');
   menu.className = 'kite-office-chrome kite-office-context-menu';
   menu.setAttribute('role', 'menu');
-  menu.setAttribute('aria-label', '请求修改');
+  menu.setAttribute('aria-label', labels.request);
   menu.style.cssText = 'display:none;position:fixed;z-index:2147483647';
   const menuItem = document.createElement('button');
   menuItem.type = 'button';
   menuItem.setAttribute('role', 'menuitem');
-  menuItem.textContent = '请求修改';
+  menuItem.textContent = labels.request;
   menu.append(menuItem);
   document.body.append(menu);
   const style = document.createElement('style');
@@ -176,7 +188,7 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
     for (const el of highlighted) el.removeAttribute('data-kite-selected');
     highlighted = [];
     button.style.display = 'none';
-    button.textContent = '请求修改';
+    button.textContent = labels.request;
   }
   /** Convert viewport positions into the popup's CSS zoom space. */
   function placePopup(element: HTMLElement, x: number, y: number) {
@@ -626,7 +638,7 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
     if (!roots.size) return;
     const rail = document.createElement('nav');
     rail.className = 'kite-office-chrome kite-word-rail';
-    rail.setAttribute('aria-label', 'Word 预览页');
+    rail.setAttribute('aria-label', labels.word);
     rail.style.cssText =
       'display:none;position:fixed;left:0;top:0;bottom:0;width:104px;overflow-y:auto;overflow-x:hidden;padding:8px 4px;box-sizing:border-box;background:var(--office-background);z-index:100';
     document.body.append(rail);
@@ -700,7 +712,7 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
         for (let node = walker.nextNode(); node && nodes <= 1500; node = walker.nextNode()) nodes++;
         if (nodes > 1500) {
           complex.add(i);
-          pages[i]!.button.title = '此页内容较复杂，请点击查看原页';
+          pages[i]!.button.title = labels.complex;
           continue;
         }
         if (totalNodes + nodes > 8000) continue;
@@ -874,10 +886,10 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'kite-word-page-button';
-        button.setAttribute('aria-label', `预览第 ${index + 1} 页`);
+        button.setAttribute('aria-label', labels.previewPage.replace('{n}', String(index + 1)));
         const number = document.createElement('span');
         number.className = 'kite-word-number';
-        number.textContent = `预览 ${index + 1}`;
+        number.textContent = labels.preview.replace('{n}', String(index + 1));
         button.append(number);
         rail.append(button);
         const elements = Array.from(body.querySelectorAll('[data-path]'));
@@ -930,8 +942,9 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
           body.querySelectorAll('[data-path]').length === elements.length &&
           button.parentElement === rail &&
           number.parentElement === button &&
-          number.textContent === `预览 ${index + 1}` &&
-          button.getAttribute('aria-label') === `预览第 ${index + 1} 页` &&
+          number.textContent === labels.preview.replace('{n}', String(index + 1)) &&
+          button.getAttribute('aria-label') ===
+            labels.previewPage.replace('{n}', String(index + 1)) &&
           shape(page, page) === pageShape &&
           shape(body, page) === bodyShape &&
           elements.every(
@@ -952,7 +965,7 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
         };
         pages.push(item);
         if (complete) scopeTargets.set(button, { element: button, selection, valid: pageValid });
-        else button.title = '此页无法完整定位，请选中文字请求修改';
+        else button.title = labels.partial;
       });
       rail.style.display = 'block';
       renderThumbnails();
@@ -989,7 +1002,7 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
     // Render a bounded set of thumbnails for the scrollable rail.
     const rail = document.createElement('nav');
     rail.className = 'kite-office-chrome kite-thumbnail-rail';
-    rail.setAttribute('aria-label', '幻灯片缩略图');
+    rail.setAttribute('aria-label', labels.slides);
     rail.style.cssText =
       '--kite-thumb-scale:1;--kite-rail-width:104px;width:var(--kite-rail-width);min-width:var(--kite-rail-width);flex:0 0 var(--kite-rail-width);height:100vh;overflow-y:auto;overflow-x:hidden;padding:8px 4px;background:var(--office-background);box-sizing:border-box';
     main.style.minWidth = '0';
@@ -1008,7 +1021,7 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
       const item = document.createElement('button');
       item.type = 'button';
       item.className = 'kite-thumbnail-button';
-      item.setAttribute('aria-label', `第 ${i + 1} 页`);
+      item.setAttribute('aria-label', labels.page.replace('{n}', String(i + 1)));
       const number = document.createElement('span');
       number.className = 'kite-thumbnail-number';
       number.textContent = String(i + 1);
@@ -1024,7 +1037,7 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
           item.parentElement === rail &&
           number.parentElement === item &&
           number.textContent === String(i + 1) &&
-          item.getAttribute('aria-label') === `第 ${i + 1} 页` &&
+          item.getAttribute('aria-label') === labels.page.replace('{n}', String(i + 1)) &&
           _slide.isConnected &&
           _slide.parentElement === main &&
           Array.from(main.children).filter((el) => el.classList.contains('slide-container'))[i] ===
@@ -1075,7 +1088,7 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
           nodeCount++;
         if (nodeCount > 1500) {
           complex.add(i);
-          buttons[i]!.title = '此页内容较复杂，请点击查看原页';
+          buttons[i]!.title = labels.complex;
           continue;
         }
         if (totalNodes + nodeCount > 8000) continue;
@@ -1129,7 +1142,7 @@ body.kite-present .main>.slide-container{display:none!important}body.kite-presen
   }
 }
 export const officeInteractionInstallScript = (kind: 'word' | 'powerpoint') =>
-  `(${installInteraction.toString()})(${JSON.stringify(kind)},${JSON.stringify(officeChromeCss)},${sharedPageRail.toString()})`;
+  `(${installInteraction.toString()})(${JSON.stringify(officeLabels())},${JSON.stringify(kind)},${JSON.stringify(officeChromeCss)},${sharedPageRail.toString()})`;
 export const officeInteractionReadScript =
   'globalThis.kiteOfficeInteraction?.read() ?? {selection:null}';
 export const officeInteractionPeekScript =
@@ -1175,5 +1188,5 @@ export function installRenderedOfficeInteraction(
   editable: boolean,
   wordSources?: WeakMap<Element, WordTextSource>,
 ) {
-  installInteraction(kind, officeChromeCss, sharedPageRail, editable, wordSources);
+  installInteraction(officeLabels(), kind, officeChromeCss, sharedPageRail, editable, wordSources);
 }

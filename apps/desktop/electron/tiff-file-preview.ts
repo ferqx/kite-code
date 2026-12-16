@@ -1,5 +1,6 @@
 import type { NativeImageDisplayResult } from '../src/native-image-display-bridge';
 import { imageDisplayDocument } from './image-display-document';
+import { nativeText } from './native-copy';
 import { previewDocument } from './static-file-preview';
 
 const route = /^tiff-([1-9]\d{0,2})\.(html|webp)$/;
@@ -26,7 +27,7 @@ export function createTiffFilePreview(
       target < 1 || target > count
         ? `<span aria-disabled="true">${title}</span>`
         : `<a href="tiff-${target}.html">${title}</a>`;
-    return `<nav class="${className}" aria-label="TIFF 翻页">${link(page - 1, '上一页')}${link(page + 1, '下一页')}<span>第 ${page} / ${count} 页</span></nav>`;
+    return `<nav class="${className}" aria-label="${nativeText('tiffNavigation')}">${link(page - 1, nativeText('previousPage'))}${link(page + 1, nativeText('nextPage'))}<span>${nativeText('page', { n: page + ' / ' + count })}</span></nav>`;
   };
   return {
     initial: 'tiff-1.html',
@@ -63,7 +64,7 @@ export function createTiffFilePreview(
         return {
           html: previewDocument(
             navigation(page, 'preview-pages') +
-              `<p role="status">此页预览失败。<a href="tiff-${page}.html">重试</a></p>`,
+              `<p role="status">${nativeText('couldNotPreviewPage')}<a href="tiff-${page}.html">${nativeText('retry')}</a></p>`,
           ),
         };
       } finally {

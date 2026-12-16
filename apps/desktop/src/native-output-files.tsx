@@ -10,6 +10,7 @@ import {
   type SessionFileTarget,
   useConversationReadActive,
 } from '@kite-ai/ui/desktop';
+import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import {
   createContext,
   type ReactNode,
@@ -374,10 +375,10 @@ export function useNativeOutputFiles(input: {
         const code = error instanceof Error ? error.message : undefined;
         operationHandlers.current.onError?.(
           code === 'output_open_in_app_unsupported'
-            ? '此格式无法从 Kite 直接交给桌面应用打开，可使用「另存为」'
+            ? displayText('content', 'cannotOpenDirectlyUseSaveAs')
             : code === 'output_open_in_app_failed'
-              ? '桌面应用未能打开文件，请检查系统默认应用'
-              : '无法在桌面应用中打开文件，请重试',
+              ? displayText('content', 'couldNotOpenFileCheckDefaultApp')
+              : displayText('content', 'cannotOpenInDesktopAppRetry'),
         );
       }
     },
@@ -385,7 +386,9 @@ export function useNativeOutputFiles(input: {
       if (!canOperate()) return;
       void input.bridge
         ?.request({ method: 'outputs.save', generation: input.generation, target: target(file) })
-        .catch(() => operationHandlers.current.onError?.('另存失败，请重试'));
+        .catch(() =>
+          operationHandlers.current.onError?.(displayText('content', 'saveFailedRetry')),
+        );
     },
     onReveal: async (file: OutputFileSummary) => {
       if (!canOperate()) return;
@@ -396,14 +399,17 @@ export function useNativeOutputFiles(input: {
           target: target(file),
         });
       } catch {
-        if (canOperate()) operationHandlers.current.onError?.('无法在资源管理器中显示文件，请重试');
+        if (canOperate())
+          operationHandlers.current.onError?.(displayText('content', 'cannotRevealFileRetry'));
       }
     },
     onEdit: (file: OutputFileSummary, context?: OfficeEditContext) => {
       if (!canOperate()) return;
       void operationHandlers.current
         .onEdit(file, context)
-        .catch(() => operationHandlers.current.onError?.('无法附加文件，请重试'));
+        .catch(() =>
+          operationHandlers.current.onError?.(displayText('content', 'cannotAttachFileRetry')),
+        );
     },
   };
   const cachedWindow = (window: string) =>
@@ -532,7 +538,9 @@ export function useNativeOutputFiles(input: {
         });
       } catch {
         if (currentUploadView.current === uploadView && sequence.current === requestId) {
-          operationHandlers.current.onError?.('无法打开附件预览，请检查文件后重试');
+          operationHandlers.current.onError?.(
+            displayText('content', 'checkTheAttachmentAndRetryPreview'),
+          );
         }
       } finally {
         openingUploads.current.delete(pending);
@@ -625,7 +633,10 @@ export function useNativeOutputFiles(input: {
               opening={opening}
               openingPage={openingPages.get(openingPageKey(source.sessionId, source.runId))}
               fileRevision={fileRevision(source.sessionId, source.runId)}
-              sourceLabel={`来自子 Agent · ${source.name} · ${input.turnLabel(source.runId)}`}
+              sourceLabel={displayText('content', 'fromSubagent', {
+                0: String(source.name),
+                1: String(input.turnLabel(source.runId)),
+              })}
               actions={actions}
             />
           ))}
@@ -820,6 +831,8 @@ function useOutputPaging(page: FilePage | undefined, scrollPaging: boolean) {
 }
 
 function OutputFileReader(input: OutputReaderInput) {
+  const localize = useTranslation('content');
+
   const active = useConversationReadActive();
   const turnActive = useContext(TurnOutputReadContext);
   const readActive = input.readEnabled !== false && (turnActive ?? active);
@@ -1072,7 +1085,7 @@ function OutputFileReader(input: OutputReaderInput) {
       />
       {nextCursor && (
         <NativeButton type="button" disabled={loading} onClick={more}>
-          加载更多文件
+          {localize('loadMoreFiles')}
         </NativeButton>
       )}
     </>
@@ -1126,6 +1139,8 @@ function OutputReferenceReaders(
     fileRevision: (sessionId?: string, runId?: string) => number;
   },
 ) {
+  const localize = useTranslation('content');
+
   useSyncExternalStore(input.cache.subscribe, input.cache.snapshot, input.cache.snapshot);
   const scopeValid = input.cache.valid(input.rootKey);
   const [states, setStates] = useState(() => new Map<string, OutputReadState>());
@@ -1146,7 +1161,10 @@ function OutputReferenceReaders(
     ...input.sources.map((source) => ({
       sessionId: source.sessionId,
       runId: source.runId,
-      sourceLabel: `来自子 Agent · ${source.name} · ${input.turnLabel(source.runId)}`,
+      sourceLabel: localize('fromSubagent', {
+        0: String(source.name),
+        1: String(input.turnLabel(source.runId)),
+      }),
       sourceKey: nativeOutputSourceKey(source),
     })),
   ].map((source) => ({

@@ -8,6 +8,8 @@ import {
 } from 'react';
 import { useConversationActivity } from '../conversation-activity';
 import { CodeBlockContent } from './components/ui/code-block';
+import { useTranslation } from './i18n';
+
 import {
   type DiagramColors,
   diagramRestriction,
@@ -24,6 +26,8 @@ export function MarkdownDiagram({
   complete: boolean;
   sourceVisible: boolean;
 }) {
+  const localize = useTranslation('content');
+
   const { readActive, retention } = useConversationActivity();
   const host = useRef<HTMLDivElement>(null);
   const [colors, setColors] = useState<DiagramColors>();
@@ -33,7 +37,7 @@ export function MarkdownDiagram({
     image?: string;
     width?: number;
     height?: number;
-    error?: string;
+    error?: 'couldNotParseDiagramViewSource' | 'couldNotDisplayDiagramViewSource';
   }>();
   const resource = useRef<{ image: string; unregister: () => void } | undefined>(undefined);
   const clear = useCallback(() => {
@@ -91,7 +95,8 @@ export function MarkdownDiagram({
           setResult({ code, image, ...getMarkdownDiagramImage(code, colors) });
       },
       () => {
-        if (!controller.signal.aborted) setResult({ code, error: '图表暂时无法解析，请查看源码' });
+        if (!controller.signal.aborted)
+          setResult({ code, error: 'couldNotParseDiagramViewSource' });
       },
     );
     return () => controller.abort();
@@ -117,7 +122,9 @@ export function MarkdownDiagram({
     };
   }, [result, retention, clear]);
   const current = result?.code === code ? result : undefined;
-  const error = complete ? (restriction ?? current?.error) : undefined;
+  const error = complete
+    ? (restriction ?? (current?.error ? localize(current.error) : undefined))
+    : undefined;
   const showImage = complete && !error && current?.image && !sourceVisible;
   return (
     <div
@@ -135,7 +142,7 @@ export function MarkdownDiagram({
       {showImage ? (
         <section
           className="markdown-diagram-scroll"
-          aria-label="Mermaid 图表"
+          aria-label={localize('mermaidDiagram')}
           // biome-ignore lint/a11y/noNoninteractiveTabindex: Oversized diagrams need a keyboard-scrollable reading region.
           tabIndex={0}
         >
@@ -143,18 +150,20 @@ export function MarkdownDiagram({
             src={current.image}
             width={current.width}
             height={current.height}
-            alt="Mermaid 图表；可切换源码查看图表描述"
-            onError={() => setResult({ code, error: '图表暂时无法显示，请查看源码' })}
+            alt={localize('mermaidDiagramSwitchToSourceForDescription')}
+            onError={() => setResult({ code, error: 'couldNotDisplayDiagramViewSource' })}
           />
         </section>
       ) : (
         <>
           {!sourceVisible && (
             <p className="markdown-diagram-status">
-              {!complete ? '图表生成中，当前显示源码' : (error ?? '正在绘制图表…')}
+              {!complete
+                ? localize('generatingDiagramShowingSource')
+                : (error ?? localize('drawingDiagram'))}
             </p>
           )}
-          <CodeBlockContent codeClassName="language-mermaid" aria-label="mermaid 代码">
+          <CodeBlockContent codeClassName="language-mermaid" aria-label={localize('mermaidCode')}>
             {code}
           </CodeBlockContent>
         </>

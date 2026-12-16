@@ -1,16 +1,17 @@
 import { Button } from '@kite-ai/ui/desktop';
+import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import { NativeStartupFrame } from './native-startup-frame';
 
 function startupMessage(error: string | undefined): string | undefined {
   switch (error) {
     case 'windows_access_unavailable':
-      return '暂时无法访问启动所需的文件。请关闭可能占用这些文件的程序后重试。';
+      return displayText('activity', 'cannotAccessStartupFilesCloseProgramsThat');
     case 'startup_timeout':
     case 'connection_timeout':
-      return '本地服务暂未就绪。';
+      return displayText('activity', 'localServiceNotReadyYet');
     case 'bootstrap_channel_closed':
     case 'service_process_failed':
-      return '本地服务启动失败。';
+      return displayText('activity', 'localServiceFailedToStart');
     default:
       return error;
   }
@@ -30,14 +31,21 @@ export function NativeStartup({
   onSaveDiagnostic?: () => void;
   onRetry?: () => void;
 }) {
+  const uiText = useTranslation('activity');
+
   return (
     <NativeStartupFrame loading={phase === 'loading'}>
       {phase === 'failed' && (
         <>
-          <p role="alert">启动未完成：{startupMessage(error)}</p>
-          {onSaveDiagnostic && <Button onClick={onSaveDiagnostic}>保存诊断</Button>}
+          <p role="alert">
+            {uiText('startupIncomplete')}
+            {startupMessage(error)}
+          </p>
+          {onSaveDiagnostic && (
+            <Button onClick={onSaveDiagnostic}>{uiText('saveDiagnostics')}</Button>
+          )}
           {diagnosticSaveError && <p role="alert">{diagnosticSaveError}</p>}
-          {onRetry && <Button onClick={onRetry}>重新尝试</Button>}
+          {onRetry && <Button onClick={onRetry}>{uiText('tryAgain')}</Button>}
         </>
       )}
     </NativeStartupFrame>

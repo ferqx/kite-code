@@ -161,6 +161,7 @@ test('mixed request images preserve valid images and the exact position of an un
 
 test('browser decoding failure is explicit and replacing the exact saved image does not retain an old failure', async () => {
   const dom = new JSDOM('<main id="root"></main>');
+  Object.defineProperty(dom.window.navigator, 'language', { value: 'zh-CN' });
   const saved = new Map<string, PropertyDescriptor | undefined>();
   for (const [key, value] of Object.entries({
     window: dom.window,

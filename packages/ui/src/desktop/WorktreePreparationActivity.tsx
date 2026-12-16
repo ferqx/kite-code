@@ -19,15 +19,26 @@ import {
   TraceLine,
   TraceTitle,
 } from './components/ui/trace';
+import { displayText, useTranslation } from './i18n';
 import type { WorktreeGitResult, WorktreePreparation } from './types';
 import { useTerminalText } from './use-terminal-text';
 
 const titles: Record<WorktreePreparation['status'], string> = {
-  creating: '正在创建工作树',
-  cancelling: '正在取消创建工作树',
-  created: '已创建工作树',
-  cancelled: '已取消创建工作树',
-  failed: '工作树创建失败',
+  get creating() {
+    return displayText('activity', 'creatingWorktree');
+  },
+  get cancelling() {
+    return displayText('activity', 'cancellingWorktreeCreation');
+  },
+  get created() {
+    return displayText('activity', 'worktreeCreated');
+  },
+  get cancelled() {
+    return displayText('activity', 'worktreeCreationCancelled');
+  },
+  get failed() {
+    return displayText('activity', 'worktreeCreationFailed');
+  },
 };
 
 function gitCommand(args: readonly string[]) {
@@ -47,16 +58,18 @@ function GitCommandStep({
   running: boolean;
   result?: WorktreeGitResult;
 }) {
+  const uiText = useTranslation('activity');
+
   const exitCode = result?.exitCode;
   const failed = exitCode != null && exitCode !== 0;
   const meta =
     result?.running && running
-      ? '执行中'
+      ? uiText('running')
       : !result
         ? waiting
         : exitCode == null
-          ? '未取得退出码'
-          : `退出码 ${exitCode}`;
+          ? uiText('exitCodeUnavailable')
+          : uiText('exitCode', [exitCode]);
   return (
     <span className="worktree-log-step">
       <span className="worktree-log-command">
@@ -73,7 +86,7 @@ function GitCommandStep({
       )}
       <span className="worktree-log-line" data-git-failed={failed || undefined}>
         {meta}
-        {result?.truncated && ' · 输出已截断'}
+        {result?.truncated && uiText('outputTruncated')}
       </span>
     </span>
   );
@@ -85,7 +98,9 @@ function gitFailureReason(step: string, result: WorktreeGitResult | undefined) {
   const diagnostic = (lines.find((line) => /^\s*(fatal|error):/iu.test(line)) ?? lines[0])?.trim();
   const excerpt =
     diagnostic && diagnostic.length > 240 ? `${diagnostic.slice(0, 239)}…` : diagnostic;
-  return [`${step}失败（退出码 ${result.exitCode}）`, excerpt].filter(Boolean).join(' · ');
+  return [displayText('activity', 'failedExit', [step, result.exitCode]), excerpt]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 export function WorktreePreparationActivity({
@@ -101,6 +116,8 @@ export function WorktreePreparationActivity({
     | { onClick: () => void; disabled: boolean }
     | { formId: string; value: string; disabled: boolean };
 }) {
+  const uiText = useTranslation('activity');
+
   const terminal = useRef<HTMLDivElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const { gitCommands, failureCode, reason, requestSubmitted, status } = useTerminalText(
@@ -114,8 +131,8 @@ export function WorktreePreparationActivity({
   const continueAction = active || activeStatus === 'failed' ? continueInWorkspace : undefined;
   const title = worktree.continuingInWorkspace
     ? active
-      ? '正在切换到当前项目'
-      : '已改为在当前项目继续'
+      ? uiText('switchingToCurrentProject')
+      : uiText('continuingInCurrentProject')
     : titles[activeStatus];
   const previousHeight = useRef<number | undefined>(undefined);
   // biome-ignore lint/correctness/useExhaustiveDependencies: New log text changes the viewport height.
@@ -128,24 +145,31 @@ export function WorktreePreparationActivity({
     if (follow) node.scrollTop = node.scrollHeight;
     previousHeight.current = node.scrollHeight;
   }, [gitCommands?.results, running]);
-  const unavailableResult = running && !gitCommands?.verified ? '执行待核实' : '未保存输出和退出码';
+  const unavailableResult =
+    running && !gitCommands?.verified
+      ? uiText('runUnverified')
+      : uiText('outputAndExitCodeNotSaved');
   const addExitCode = gitCommands?.results?.add?.exitCode;
   const checkoutSkipped =
     typeof addExitCode === 'number' && addExitCode !== 0 && !gitCommands?.results?.checkout;
   const failureReason =
     status === 'failed'
-      ? (gitFailureReason('登记工作树', gitCommands?.results?.add) ??
-        gitFailureReason('检出工作树', gitCommands?.results?.checkout) ??
+      ? (gitFailureReason(uiText('registerWorktree'), gitCommands?.results?.add) ??
+        gitFailureReason(uiText('checkOutWorktree'), gitCommands?.results?.checkout) ??
         reason)
       : undefined;
-  let emptyLog = '未保存 Git 命令输出。';
+  let emptyLog = uiText('gitOutputNotSaved');
   if (status === 'creating')
-    emptyLog = requestSubmitted ? '已提交创建请求。' : '正在准备创建请求。';
+    emptyLog = requestSubmitted
+      ? uiText('creationRequestSubmitted')
+      : uiText('preparingCreationRequest');
   if (status === 'cancelling')
-    emptyLog = worktree.continuingInWorkspace ? '正在准备首条消息。' : '正在停止工作树创建。';
+    emptyLog = worktree.continuingInWorkspace
+      ? uiText('preparingFirstMessage')
+      : uiText('stoppingWorktreeCreation');
   return (
     <TraceCollapsible asChild defaultOpen>
-      <article aria-label="创建工作树" className="tool-activity worktree-preparation">
+      <article aria-label={uiText('createWorktree')} className="tool-activity worktree-preparation">
         <div className="tool-activity-heading-row">
           <TraceCollapsibleTrigger asChild>
             <TraceLine
@@ -178,7 +202,8 @@ export function WorktreePreparationActivity({
                 {failureReason && <p>{failureReason}</p>}
                 {failureCode && (
                   <p>
-                    错误代码 <code>{failureCode}</code>
+                    {uiText('errorCode')}
+                    <code>{failureCode}</code>
                   </p>
                 )}
               </div>
@@ -193,7 +218,7 @@ export function WorktreePreparationActivity({
                 viewportProps={{
                   role: 'region',
                   tabIndex: 0,
-                  'aria-label': 'Git 执行日志',
+                  'aria-label': uiText('gitLog'),
                   onKeyDown: (event) => {
                     if (
                       event.target === event.currentTarget &&
@@ -219,7 +244,7 @@ export function WorktreePreparationActivity({
                         running={running}
                       />
                       {checkoutSkipped ? (
-                        <span className="worktree-log-line">检出命令未执行</span>
+                        <span className="worktree-log-line">{uiText('checkoutNotRun')}</span>
                       ) : (
                         <GitCommandStep
                           args={gitCommands.checkout}
@@ -243,10 +268,10 @@ export function WorktreePreparationActivity({
                   variant="secondary"
                   disabled={cancel.disabled}
                   onClick={cancel.onClick}
-                  aria-label="取消创建工作树"
+                  aria-label={uiText('cancelWorktreeCreation')}
                 >
                   <HugeiconsIcon icon={Cancel01Icon} aria-hidden="true" />
-                  取消
+                  {uiText('cancel')}
                 </Button>
               )}
               {retryAction && (
@@ -255,10 +280,10 @@ export function WorktreePreparationActivity({
                   variant="secondary"
                   form={retryAction.formId}
                   disabled={retryAction.disabled}
-                  aria-label="重试创建工作树"
+                  aria-label={uiText('retryWorktreeCreation')}
                 >
                   <HugeiconsIcon icon={RefreshIcon} aria-hidden="true" />
-                  重试
+                  {uiText('retry')}
                 </Button>
               )}
               {continueAction && (
@@ -275,7 +300,7 @@ export function WorktreePreparationActivity({
                     : { type: 'button', onClick: continueAction.onClick })}
                 >
                   <HugeiconsIcon icon={ArrowRight02Icon} aria-hidden="true" />
-                  不在工作树上创建
+                  {uiText('createWithoutWorktree')}
                 </Button>
               )}
             </div>

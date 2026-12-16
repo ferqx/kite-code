@@ -1,17 +1,30 @@
 import { useContext } from 'react';
 import { useConversationReadActive } from '../conversation-activity';
 import { ScrollArea } from './components/ui/scroll-area';
+import { displayText, useTranslation } from './i18n';
 import { WebLinkContext } from './MessageContent';
 import { SiteMark } from './SiteMark';
 import { type WebSearchDisplay, webSearchLabel, webSearchLinks } from './web-search-citations';
 
 const statusText = {
-  running: '正在搜索',
-  completed: '搜索完成',
-  failed: '搜索失败',
-  incomplete: '搜索未完成',
-  cancelled: '搜索已取消',
-  unknown: '搜索结果未知',
+  get running() {
+    return displayText('activity', 'searching');
+  },
+  get completed() {
+    return displayText('activity', 'searchComplete');
+  },
+  get failed() {
+    return displayText('activity', 'searchFailed');
+  },
+  get incomplete() {
+    return displayText('activity', 'searchIncomplete');
+  },
+  get cancelled() {
+    return displayText('activity', 'searchCancelled');
+  },
+  get unknown() {
+    return displayText('activity', 'searchResultUnknown');
+  },
 };
 function useSourceClick() {
   const open = useContext(WebLinkContext),
@@ -57,6 +70,8 @@ function SearchReceipt({
   evidence: WebSearchDisplay;
   headingQuery?: string;
 }) {
+  const uiText = useTranslation('activity');
+
   const visit = useSourceClick();
   const links = webSearchLinks(evidence.sources);
   const query = webSearchLabel(evidence.query);
@@ -66,7 +81,7 @@ function SearchReceipt({
       : statusText[evidence.status];
   if (!state && !links.length) return null;
   return (
-    <section className="web-search-sources web-search-receipt" aria-label="网页搜索来源">
+    <section className="web-search-sources web-search-receipt" aria-label={uiText('webSources')}>
       {query && query !== webSearchLabel(headingQuery) && (
         <p className="search-receipt-query">{query}</p>
       )}
@@ -80,9 +95,12 @@ function SearchReceipt({
           nativeScrollbars
           chainScroll
           viewportClassName="search-receipt-viewport"
-          viewportProps={{ role: 'region', 'aria-label': '检索来源', tabIndex: 0 }}
+          viewportProps={{ role: 'region', 'aria-label': uiText('sources'), tabIndex: 0 }}
         >
-          <ul className="search-receipt-list" aria-label={`检索来源（${links.length} 个来源）`}>
+          <ul
+            className="search-receipt-list"
+            aria-label={uiText('webSearchSourcesSources', [links.length])}
+          >
             {links.map(({ url, title, siteIconPixels }) => {
               const domain = new URL(url).hostname;
               return (
@@ -118,22 +136,24 @@ export function WebSearchSources({
   toolReceipt?: boolean;
   headingQuery?: string;
 }) {
+  const uiText = useTranslation('activity');
+
   if (toolReceipt) return <SearchReceipt evidence={evidence} headingQuery={headingQuery} />;
   const query = webSearchLabel(evidence.query);
   return (
-    <section className="web-search-sources" aria-label="网页搜索">
+    <section className="web-search-sources" aria-label={uiText('webSearch')}>
       <small role="status">
         {statusText[evidence.status]}
         {evidence.provider
-          ? ` · ${evidence.route === 'native' ? '原生搜索' : '搜索服务'}：${webSearchLabel(evidence.provider)}`
+          ? ` · ${evidence.route === 'native' ? uiText('nativeSearch') : uiText('searchService')}：${webSearchLabel(evidence.provider)}`
           : ''}
         {query ? `：${query}` : ''}
       </small>
       <SourceList
         links={webSearchLinks(evidence.citations)}
-        label={evidence.route === 'provider' ? '搜索服务引用' : '正文引用'}
+        label={evidence.route === 'provider' ? uiText('searchCitations') : uiText('textCitations')}
       />
-      <SourceList links={webSearchLinks(evidence.sources)} label="检索来源" />
+      <SourceList links={webSearchLinks(evidence.sources)} label={uiText('sources')} />
     </section>
   );
 }

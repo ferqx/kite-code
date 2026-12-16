@@ -19,6 +19,7 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '../compone
 import { NativeScrollbars } from '../components/ui/scroll-area';
 import { Spinner } from '../components/ui/spinner';
 import { FileChanges } from '../FileChanges';
+import { useTranslation } from '../i18n';
 import { WebLinkContext } from '../MessageContent';
 import { NewConversationContext, NewConversationWelcome } from '../NewConversation';
 import {
@@ -67,6 +68,10 @@ function SessionConversation({
 }
 
 export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout>) {
+  const uiText = useTranslation('activity');
+
+  const copy = useTranslation('common');
+
   const {
     props,
     hostDetailsOpen,
@@ -210,8 +215,8 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
       size="icon"
       aria-controls="navigation"
       aria-expanded={sidebarOpen}
-      aria-label={sidebarOpen ? '收起侧栏' : '展开侧栏'}
-      title={sidebarOpen ? '收起侧栏' : '展开侧栏'}
+      aria-label={sidebarOpen ? copy('collapse') : copy('expand')}
+      title={sidebarOpen ? copy('collapse') : copy('expand')}
       disabled={props.covered}
       onClick={() => setSidebarOpen(!sidebarOpen)}
     >
@@ -231,7 +236,7 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
           Kite
         </strong>
       </header>
-      <aside className="sidebar" aria-label="项目与会话">
+      <aside className="sidebar" aria-label={uiText('projectsAndChats')}>
         <MemoizedSidebar
           workspaces={props.workspaces}
           sessionSearch={props.covered ? undefined : props.sessionSearch}
@@ -540,13 +545,13 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
           : !props.composer
             ? {
                 title: props.selected
-                  ? '暂无消息'
+                  ? uiText('noMessages')
                   : props.workspaces.length
-                    ? '选择会话'
-                    : '暂无可查看的会话',
+                    ? uiText('selectAChat')
+                    : uiText('noChatsAvailable'),
                 detail: props.selected
-                  ? '当前会话没有可展示的历史消息。'
-                  : '从左侧项目列表中选择会话即可加载消息。',
+                  ? uiText('noHistoryToDisplayInThisChat')
+                  : uiText('selectAChatFromTheProjectList'),
               }
             : undefined
       }
@@ -563,9 +568,12 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
     />
   );
   const tabsExpanded = tabsDocked && canShowDetails && !hostDetailsOpen && !props.covered;
-  const tabToolsWidthHint = dockFits ? undefined : '拉宽窗口或收起左栏以显示右侧面板';
+  const tabToolsWidthHint = dockFits ? undefined : uiText('widenTheWindowOrCollapseTheSidebar');
   const changesCloseButton = (
-    <RightSidebarCloseButton label="关闭变更" onClose={() => closeToolPanel('changes')} />
+    <RightSidebarCloseButton
+      label={uiText('closeChanges')}
+      onClose={() => closeToolPanel('changes')}
+    />
   );
   const sessionHeader = (
     // biome-ignore lint/a11y/noStaticElementInteractions: Desktop uses the header surface for native window dragging.
@@ -585,7 +593,7 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
           {pluginBackLink ? (
             <UtilityBackLink {...pluginBackLink} href="#plugin-directory" />
           ) : props.scheduledTasks ? null : props.workbench ? (
-            <strong>工作台</strong>
+            <strong>{copy('workbench')}</strong>
           ) : headerSessionLabel === props.sessionLabel ? (
             <strong>{props.sessionLabel}</strong>
           ) : (
@@ -604,8 +612,8 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
           size="icon-sm"
           aria-expanded={environmentVisible}
           aria-controls="session-environment-information"
-          aria-label={environmentVisible ? '隐藏会话摘要' : '显示会话摘要'}
-          title={environmentVisible ? '隐藏会话摘要' : '显示会话摘要'}
+          aria-label={environmentVisible ? uiText('hideChatSummary') : uiText('showChatSummary')}
+          title={environmentVisible ? uiText('hideChatSummary') : uiText('showChatSummary')}
           onClick={() => setEnvironmentPreference(environmentVisible ? 'closed' : 'open')}
         >
           <HugeiconsIcon icon={ListIcon} />
@@ -617,8 +625,8 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
           type="button"
           className="ghost session-tool-toggle"
           size="icon-sm"
-          aria-label="变更"
-          title={tabToolsWidthHint ?? '变更'}
+          aria-label={uiText('changes')}
+          title={tabToolsWidthHint ?? uiText('changes')}
           aria-expanded={workspaceChangesVisible}
           aria-controls="session-changes-panel"
           disabled={props.loading}
@@ -636,8 +644,8 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
           type="button"
           className="ghost session-tool-toggle"
           size="icon-sm"
-          aria-label="执行轨迹"
-          title={tabToolsWidthHint ?? '执行轨迹'}
+          aria-label={uiText('executionTrace')}
+          title={tabToolsWidthHint ?? uiText('executionTrace')}
           aria-expanded={trajectoryDocked && toolPanelVisible}
           aria-controls="session-trajectory-panel"
           disabled={props.loading}
@@ -655,13 +663,13 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
           className="ghost session-tool-toggle session-tabs-toggle"
           aria-expanded={tabsExpanded}
           size="icon-sm"
-          aria-label="浏览面板"
+          aria-label={uiText('browser')}
           title={
             dockFits
               ? tabsExpanded
-                ? '收起浏览面板'
-                : '展开浏览面板'
-              : '拉宽窗口或收起左栏以显示浏览面板'
+                ? uiText('collapseBrowserPanel')
+                : uiText('expandBrowserPanel')
+              : uiText('sessionPageWidenTheWindowOrCollapseTheSidebar')
           }
           aria-controls="session-tabs"
           onClick={() => {
@@ -735,7 +743,7 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
         <ResizableHandle
           key={sidebarOpen ? 'navigation-open' : 'navigation-closed'}
           id="navigation-resize"
-          aria-label="项目侧栏宽度"
+          aria-label={uiText('projectSidebarWidth')}
           disabled={!sidebarOpen}
           disableDoubleClick
           className="collapsible-sidebar-handle"
@@ -943,7 +951,7 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
                           <div
                             className="conversation-loading"
                             role="status"
-                            aria-label="正在加载聊天"
+                            aria-label={uiText('loadingChat')}
                           >
                             <Spinner aria-hidden="true" size={16} />
                           </div>
@@ -966,7 +974,7 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
                           : undefined,
                         environmentMode === 'docked' ? (
                           <RightSidebarCloseButton
-                            label="关闭会话摘要"
+                            label={uiText('closeChatSummary')}
                             onClose={() => {
                               setEnvironmentPreference('closed');
                               focusControlAfterCommit(environmentToggle);
@@ -980,7 +988,7 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
               <ResizableHandle
                 key={rightSidebarOpen ? 'details-open' : 'details-closed'}
                 id="details-resize"
-                aria-label="会话详情栏宽度"
+                aria-label={uiText('chatDetailsPanelWidth')}
                 className="collapsible-sidebar-handle"
                 data-open={rightSidebarOpen ? 'true' : 'false'}
                 disabled={!rightSidebarOpen}
@@ -1060,7 +1068,7 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
                             <aside
                               id="session-trajectory-panel"
                               className="right-sidebar"
-                              aria-label="执行轨迹面板"
+                              aria-label={uiText('executionTracePanel')}
                               hidden={!trajectoryVisible && !showTrajectoryPreview}
                               inert={props.trajectoryPreview || undefined}
                             >
@@ -1068,7 +1076,7 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
                                 visible: trajectoryVisible,
                                 closeButton: (
                                   <RightSidebarCloseButton
-                                    label="关闭执行轨迹"
+                                    label={uiText('closeExecutionTrace')}
                                     onClose={() => closeToolPanel('trajectory')}
                                   />
                                 ),
@@ -1078,7 +1086,7 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
                             <aside
                               id="session-changes-panel"
                               className="right-sidebar"
-                              aria-label="变更"
+                              aria-label={uiText('changes')}
                             >
                               {typeof props.fileChangesContent !== 'function' && (
                                 <header className="right-sidebar-heading session-dock-heading">
@@ -1108,10 +1116,10 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
                                 className="session-dock-separator"
                                 aria-label={
                                   layer === 'tabs'
-                                    ? '调整浏览面板高度'
+                                    ? uiText('resizeBrowserPanelHeight')
                                     : layer === 'changes'
-                                      ? '调整变更面板高度'
-                                      : '调整执行轨迹面板高度'
+                                      ? uiText('resizeChangesPanelHeight')
+                                      : uiText('resizeTracePanelHeight')
                                 }
                                 disableDoubleClick
                               />

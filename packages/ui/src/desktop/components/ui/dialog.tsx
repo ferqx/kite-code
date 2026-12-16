@@ -2,6 +2,8 @@ import { Cancel01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import * as React from 'react';
+import { displayText } from '../../i18n';
+
 import { cn } from '../../lib/utils';
 import { buttonVariants } from './button';
 import { dialogOverlayClass, promptDialogClass } from './dialog-layout';
@@ -69,7 +71,7 @@ const DialogContent = React.forwardRef<
               })}
             >
               <HugeiconsIcon icon={Cancel01Icon} aria-hidden="true" />
-              <span className="sr-only">关闭</span>
+              <span className="sr-only">{displayText('activity', 'close')}</span>
             </DialogPrimitive.Close>
           )}
         </DialogPrimitive.Content>

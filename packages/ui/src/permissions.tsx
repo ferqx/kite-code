@@ -1,9 +1,15 @@
 import type { PermissionModeState, WorkspaceTrustState } from '@kite-ai/client';
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
+import { displayText, useTranslation } from './desktop/i18n';
+
 import { Button } from './desktop/ui';
 
 function permissionLabel(mode: PermissionModeState['mode']) {
-  return { accept_edits: '请求批准', auto: '自动审核', full: '完全访问' }[mode];
+  return {
+    accept_edits: displayText('interaction', 'requestApproval'),
+    auto: displayText('interaction', 'automaticReview'),
+    full: displayText('interaction', 'fullAccess'),
+  }[mode];
 }
 
 function keyboardClick(event: KeyboardEvent<HTMLButtonElement>) {
@@ -40,6 +46,8 @@ function PermissionChoices({
   onSetTrust,
   onRefresh,
 }: Parameters<typeof PermissionPanel>[0]) {
+  const localize = useTranslation('interaction');
+
   const [mode, setMode] = useState<PermissionModeState['mode'] | ''>('');
   const [makeDefault, setDefault] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
@@ -67,25 +75,32 @@ function PermissionChoices({
     } catch {
       if (alive.current) {
         setSubmitted(true);
-        setError('未确认应用。保留原选择；请核对原回执，或重新读取后再明确选择。');
+        setError(localize('applicationUnconfirmedCheckTheOriginalReceiptOr'));
       }
     } finally {
       running.current = false;
       if (alive.current) setPending(false);
     }
   }
-  if (!facts) return <p>权限控制不可用；当前只读。</p>;
+  if (!facts) return <p>{localize('permissionControlsUnavailableReadOnly')}</p>;
   return (
-    <section aria-label="权限与工作区信任">
+    <section aria-label={localize('permissionsAndWorkspaceTrust')}>
       <p>
-        当前模式：{facts.mode.mode}；默认模式：{facts.mode.defaultMode}
+        {localize('currentMode')}
+        {facts.mode.mode}
+        {localize('default')}
+        {facts.mode.defaultMode}
       </p>
       <p>
-        会话：{facts.mode.sessionId}；权限范围：{facts.mode.scopeSessionId}；版本：
+        {localize('chat')}
+        {facts.mode.sessionId}
+        {localize('scope')}
+        {facts.mode.scopeSessionId}
+        {localize('version')}
         {facts.mode.revision} / {facts.mode.defaultRevision}
       </p>
-      {child && <p>子会话继承根会话权限，此处只读。</p>}
-      {!onSetMode && <p>模式只读。</p>}
+      {child && <p>{localize('subchatsInheritPermissionsFromTheRootChat')}</p>}
+      {!onSetMode && <p>{localize('modeIsReadOnly')}</p>}
       {onSetMode && !child && (
         <form
           onSubmit={(event) => {
@@ -94,7 +109,7 @@ function PermissionChoices({
           }}
         >
           <fieldset disabled={disabled}>
-            <legend>明确选择权限模式</legend>
+            <legend>{localize('choosePermissionMode')}</legend>
             {(['accept_edits', 'auto', 'full'] as const).map((value) => (
               <label key={value}>
                 <input
@@ -113,20 +128,30 @@ function PermissionChoices({
                 checked={makeDefault}
                 onChange={(event) => setDefault(event.target.checked)}
               />
-              同时设为以后会话的默认模式
+              {localize('useAsDefaultForFutureChats')}
             </label>
             <Button type="submit" onKeyDown={keyboardClick} disabled={!mode}>
-              保存模式选择
+              {localize('saveMode')}
             </Button>
           </fieldset>
         </form>
       )}
       <p>
-        工作区：{facts.trust.workspaceId}；信任状态：{facts.trust.status}；版本：
+        {localize('workspace')}
+        {facts.trust.workspaceId}
+        {localize('trust')}
+        {facts.trust.status}
+        {localize('version')}
         {facts.trust.revision}
       </p>
-      <p>工作区身份摘要：{facts.trust.canonicalIdentity}</p>
-      <p>额外读取范围摘要：{facts.trust.externalReadScopeDigest}</p>
+      <p>
+        {localize('workspaceDigest')}
+        {facts.trust.canonicalIdentity}
+      </p>
+      <p>
+        {localize('additionalReadScope')}
+        {facts.trust.externalReadScopeDigest}
+      </p>
       <ul>
         {facts.trust.readScopes.map((scope, index) => (
           <li key={index}>
@@ -134,7 +159,7 @@ function PermissionChoices({
           </li>
         ))}
       </ul>
-      <p>信任只确认所显示的项目及读取范围，不批准任意操作，也不撤回已经执行的效果。</p>
+      <p>{localize('trustOnlyCoversTheDisplayedProjectAnd')}</p>
       {onSetTrust && !child ? (
         <fieldset disabled={disabled}>
           <label>
@@ -143,7 +168,7 @@ function PermissionChoices({
               checked={confirmed}
               onChange={(event) => setConfirmed(event.target.checked)}
             />
-            我已核对所显示的工作区与读取范围
+            {localize('iVerifiedTheWorkspaceAndReadScope')}
           </label>
           <div className="actions">
             <Button
@@ -152,22 +177,24 @@ function PermissionChoices({
               disabled={!confirmed}
               onClick={() => void submit(() => onSetTrust(true))}
             >
-              信任所显示的范围
+              {localize('trustDisplayedScope')}
             </Button>
             <Button
               type="button"
               onKeyDown={keyboardClick}
               onClick={() => void submit(() => onSetTrust(false))}
             >
-              撤销工作区信任
+              {localize('revokeWorkspaceTrust')}
             </Button>
           </div>
         </fieldset>
       ) : (
-        <p>工作区信任只读。</p>
+        <p>{localize('trustIsReadOnly')}</p>
       )}
-      {pending && <p role="status">正在提交原选择…</p>}
-      {submitted && !error && <p role="status">回执已收到；当前显示的是提交前事实，请重新读取。</p>}
+      {pending && <p role="status">{localize('submittingOriginalChoice')}</p>}
+      {submitted && !error && (
+        <p role="status">{localize('receiptReceivedPreSubmissionStateShownReload')}</p>
+      )}
       {error && <p role="alert">{error}</p>}
       {onRefresh && (
         <Button
@@ -175,11 +202,11 @@ function PermissionChoices({
           disabled={busy || pending}
           onClick={() => {
             void onRefresh().catch(() => {
-              if (alive.current) setError('未能重新读取；当前事实和原选择保留。');
+              if (alive.current) setError(localize('reloadFailedOriginalStateAndChoiceRetained'));
             });
           }}
         >
-          重新读取权限事实
+          {localize('reloadPermissions')}
         </Button>
       )}
     </section>
@@ -190,12 +217,14 @@ export function PermissionSubmissionStatus({
 }: {
   submission: PermissionSubmissionNotice;
 }) {
+  const localize = useTranslation('interaction');
+
   const labels = {
-    saved: '选择已保存',
-    submitting: '正在提交',
-    applied: '选择已应用',
-    unknown: '结果待核实；只查询原选择',
-    failed: '选择未应用；重新读取后再选择',
+    saved: localize('choiceSaved'),
+    submitting: localize('submitting'),
+    applied: localize('choiceApplied'),
+    unknown: localize('unverifiedCheckOriginalChoiceOnly'),
+    failed: localize('notAppliedReloadAndSelectAgain'),
   };
   return (
     <p role={submission.phase === 'failed' ? 'alert' : 'status'}>
@@ -233,6 +262,8 @@ function GrantDirectory({
   onNext,
   onClear,
 }: Parameters<typeof PermissionGrantsPanel>[0]) {
+  const localize = useTranslation('interaction');
+
   const [confirmed, setConfirmed] = useState(false),
     [pending, setPending] = useState(false),
     [submitted, setSubmitted] = useState(false),
@@ -265,19 +296,23 @@ function GrantDirectory({
     }
   }
   return (
-    <section aria-label="当前会话授权目录" aria-busy={reading}>
+    <section aria-label={localize('currentChatGrants')} aria-busy={reading}>
       {facts ? (
         <>
           {!compact && (
             <>
               <p>
-                原存储：{facts.page.storeId}；实际会话：{facts.page.sessionId}；授权版本：
+                {localize('originalStore')}
+                {facts.page.storeId}
+                {localize('actualChat')}
+                {facts.page.sessionId}
+                {localize('grantVersion')}
                 {facts.page.revision}
               </p>
-              <p>目录包含当前会话授权和当前工作区共享的命令前缀授权。实际执行仍需核对权限。</p>
+              <p>{localize('includesChatGrantsAndSharedWorkspaceCommand')}</p>
             </>
           )}
-          {facts.page.items.length === 0 && <p>此页没有授权记录。</p>}
+          {facts.page.items.length === 0 && <p>{localize('noGrantsOnThisPage')}</p>}
           <ul>
             {facts.page.items.map(({ seq, grant }) => (
               <li key={grant.id}>
@@ -290,7 +325,7 @@ function GrantDirectory({
                 {!compact && (
                   <>
                     <p>
-                      规则 {grant.ruleId} · 合同 {grant.contractId}
+                      {localize('rule')} {grant.ruleId} {localize('contract')} {grant.contractId}
                     </p>
                     <pre>{JSON.stringify(grant.scope, null, 2)}</pre>
                     <p>
@@ -305,16 +340,18 @@ function GrantDirectory({
                       {grant.kind} · {grant.definitionId}@{grant.definitionVersion}
                     </p>
                     <p>
-                      会话 {grant.sessionId} · 工作区 {grant.workspaceId} · 原存储{' '}
-                      {grant.originStoreId} · 序号 {seq}
+                      {localize('permissionsChat')} {grant.sessionId}{' '}
+                      {localize('permissionsWorkspace')} {grant.workspaceId}{' '}
+                      {localize('permissionsOriginalStore')} {grant.originStoreId}{' '}
+                      {localize('sequence')} {seq}
                     </p>
                     <p>
-                      审批 {grant.interactionId} · 决策版本 {grant.decisionRevision} · 原执行{' '}
-                      {grant.executionId}
+                      {localize('approval')} {grant.interactionId} {localize('decisionVersion')}{' '}
+                      {grant.decisionRevision} {localize('originalExecution')} {grant.executionId}
                     </p>
                     <p>
-                      输入摘要 {grant.inputDigest}
-                      {` · 范围摘要 ${grant.scopeDigest}`}
+                      {localize('permissionsInputDigest')} {grant.inputDigest}
+                      {localize('scopeDigest', { 0: String(grant.scopeDigest) })}
                     </p>
                   </>
                 )}
@@ -323,21 +360,19 @@ function GrantDirectory({
           </ul>
           {facts.page.nextAfterSeq !== null && onNext && (
             <Button type="button" disabled={pending} onClick={() => void onNext().catch(() => {})}>
-              下一页授权记录
+              {localize('nextGrantsPage')}
             </Button>
           )}
           {onClear ? (
             <fieldset disabled={disabled}>
-              <p>
-                将清除当前会话的全部授权（含未单独列出的桌面应用自动审核授权），以及当前工作区所有会话共享的命令前缀授权，包括其他页的记录。已执行的操作不受影响。
-              </p>
+              <p>{localize('clearsAllGrantsForThisChatIncluding')}</p>
               <label>
                 <input
                   type="checkbox"
                   checked={confirmed}
                   onChange={(event) => setConfirmed(event.target.checked)}
                 />
-                {compact ? '我已核对清除范围' : '我已核对清除范围和授权版本'}
+                {compact ? localize('iCheckedTheScope') : localize('iCheckedScopeAndGrantVersion')}
               </label>
               <Button
                 type="button"
@@ -345,28 +380,30 @@ function GrantDirectory({
                 onKeyDown={keyboardClick}
                 onClick={() => void clear()}
               >
-                清除会话和工作区前缀授权
+                {localize('clearChatAndWorkspacePrefixGrants')}
               </Button>
             </fieldset>
           ) : (
-            <p>授权目录只读。</p>
+            <p>{localize('grantsAreReadOnly')}</p>
           )}
         </>
       ) : reading ? null : (
-        <p>{compact ? '无法读取授权，请刷新后重试。' : '授权目录尚未核实；当前只读。'}</p>
+        <p>
+          {compact
+            ? localize('cannotReadGrantsRefreshAndRetry')
+            : localize('grantsUnverifiedReadOnly')}
+        </p>
       )}
-      {pending && <p role="status">正在提交原会话清除选择…</p>}
-      {submitted && !error && <p role="status">回执已收到；请重新读取授权事实。</p>}
-      {error && (
-        <p role="alert">清除结果尚未核实。保留原选择，只查询原回执；冲突需重新读取后明确选择。</p>
-      )}
+      {pending && <p role="status">{localize('submittingOriginalClearRequest')}</p>}
+      {submitted && !error && <p role="status">{localize('receiptReceivedReloadGrants')}</p>}
+      {error && <p role="alert">{localize('clearingUnconfirmedCheckTheOriginalReceiptOnly')}</p>}
       {onRead && (
         <Button
           type="button"
           disabled={pending || reading}
           onClick={() => void onRead().catch(() => {})}
         >
-          {compact ? '刷新授权' : '读取当前会话授权'}
+          {compact ? localize('refreshGrants') : localize('readChatGrants')}
         </Button>
       )}
     </section>

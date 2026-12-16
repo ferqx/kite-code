@@ -1,4 +1,5 @@
 import { Button, Switch } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { NativeProviderOperation } from './native-bridge';
 import { NativeContextWindowSelect } from './native-model-selectors';
@@ -12,6 +13,8 @@ import { NativeProviderModelList } from './native-provider-model-list';
 type DraftModel = NonNullable<NativeProviderOperation['initialModelSettings']>[number];
 
 export function useProviderModelDraft() {
+  const settingsCopy = useTranslation('settings');
+
   const [rows, setRows] = useState<DraftModel[]>([]);
   const [adding, setAdding] = useState(false);
   const [manualRevision, setManualRevision] = useState(0);
@@ -64,7 +67,12 @@ export function useProviderModelDraft() {
       setEdited(true);
     }
     if (manual) setManualRevision((value) => value + 1);
-    else setMessage(fresh.length ? `新增 ${fresh.length} 个模型` : '已是最新');
+    else
+      setMessage(
+        fresh.length
+          ? settingsCopy('add0Models', { 0: String(fresh.length) })
+          : settingsCopy('upToDate'),
+      );
   }
   const change = useCallback((name: string, patch: Partial<Omit<DraftModel, 'name'>>) => {
     setMessage('');
@@ -121,9 +129,11 @@ const DraftContext = memo(function DraftContext({ row, writing, change }: DraftF
   );
 });
 const DraftSwitch = memo(function DraftSwitch({ row, writing, change }: DraftField) {
+  const settingsCopy = useTranslation('settings');
+
   return (
     <Switch
-      aria-label={`启用模型 ${row.name}`}
+      aria-label={settingsCopy('enableModel0', { 0: String(row.name) })}
       checked={row.enabled}
       aria-checked={row.enabled}
       disabled={writing}
@@ -155,6 +165,8 @@ export function NativeProviderModelDraft({
   onBegin: () => void;
   onCancel: () => void;
 }) {
+  const settingsCopy = useTranslation('settings');
+
   const { rows, adding, manualRevision, message, change, addForm } = draft;
   const addOrigin = useRef<HTMLElement | null>(null);
   const previouslyAdding = useRef(false);
@@ -179,8 +191,8 @@ export function NativeProviderModelDraft({
     if (result) {
       const selector =
         result.invalidKey === undefined
-          ? '.connection-models-page .provider-model-add-row input[aria-label^="模型名称"]'
-          : `.connection-models-page .provider-model-add-row[data-added-key="${result.invalidKey}"] input[aria-label^="模型名称"]`;
+          ? '.connection-models-page .provider-model-add-row input[data-model-name]'
+          : `.connection-models-page .provider-model-add-row[data-added-key="${result.invalidKey}"] input[data-model-name]`;
       document.querySelector<HTMLInputElement>(selector)?.focus({ preventScroll: true });
     }
   }
@@ -210,8 +222,8 @@ export function NativeProviderModelDraft({
       }}
       emptyText={
         needsModel
-          ? '更新模型列表或手动添加模型'
-          : '可更新列表或手动添加，留空时保存会查询模型目录。'
+          ? settingsCopy('refreshModelsOrAddManually')
+          : settingsCopy('refreshOrAddManuallyLeaveBlank')
       }
       adding={
         adding
@@ -222,10 +234,10 @@ export function NativeProviderModelDraft({
                     type="button"
                     variant="ghost"
                     className="provider-button"
-                    aria-label="取消添加模型"
+                    aria-label={settingsCopy('cancelAddingModels')}
                     onClick={onCancel}
                   >
-                    取消添加
+                    {settingsCopy('cancelAdding')}
                   </Button>
                   <Button
                     type="button"
@@ -233,7 +245,7 @@ export function NativeProviderModelDraft({
                     className="provider-button"
                     onClick={draft.addRow}
                   >
-                    添加一行
+                    {settingsCopy('addRow')}
                   </Button>
                   <Button
                     type="button"
@@ -241,7 +253,7 @@ export function NativeProviderModelDraft({
                     disabled={loading || writing}
                     onClick={confirm}
                   >
-                    添加模型
+                    {settingsCopy('addModel')}
                   </Button>
                 </>
               ),

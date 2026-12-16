@@ -7,6 +7,7 @@ import {
 } from '@kite-ai/client';
 import type { NativeOutputSource } from '../src/output-files-bridge';
 import { backgroundIdentity } from './background';
+import { nativeText } from './native-copy';
 
 export type NativeOutputScope = {
   generation: number;
@@ -124,7 +125,7 @@ export class NativeOutputSources {
           runId: childRun.id,
           parentRunId: run.id,
           carrierExecutionId: execution.id,
-          name: childSession.title || '子 Agent',
+          name: childSession.title || nativeText('subagent'),
         },
       });
     }

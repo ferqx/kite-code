@@ -117,7 +117,7 @@ async function fixture(permissionWhenPromptHidden = false) {
         ),
       );
       const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
-        (item) => item.textContent?.includes('Full permission'),
+        (item) => item.textContent?.includes('完全访问'),
       );
       expect(item).toBeDefined();
       await act(async () => item!.click());

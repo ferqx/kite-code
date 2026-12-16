@@ -1,7 +1,15 @@
 import { type CSSProperties, useEffect, useRef, useState } from 'react';
 import { Slider } from './components/ui/slider';
+import { displayText, useTranslation } from './i18n';
 
-export const effortNames = ['轻度', '中', '高', '极高', 'Max', 'Ultar'];
+export const effortNames = () => [
+  displayText('activity', 'low'),
+  displayText('activity', 'medium'),
+  displayText('activity', 'high'),
+  displayText('activity', 'extraHigh'),
+  'Max',
+  'Ultar',
+];
 const allPositions = [0, 1, 2, 3, 4, 5];
 
 export function GemSlider({
@@ -15,6 +23,8 @@ export function GemSlider({
   onValueChange: (value: number) => void;
   allowedValues?: readonly number[];
 }) {
+  const uiText = useTranslation('activity');
+
   const root = useRef<HTMLSpanElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const hasSelection = value !== undefined && allowedValues.includes(value);
@@ -226,7 +236,7 @@ export function GemSlider({
       min={0}
       max={allowedValues.length - 1}
       step={1}
-      aria-label="思考程度"
+      aria-label={uiText('reasoningEffort')}
       aria-valuetext={valueText}
       rangeContent={<canvas ref={canvas} tabIndex={-1} aria-hidden="true" />}
       trackContent={

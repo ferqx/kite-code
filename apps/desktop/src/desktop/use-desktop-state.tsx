@@ -1,3 +1,4 @@
+import type { DialogLanguage } from '@kite-ai/i18n/locale';
 import type { TrajectoryProjection } from '@kite-ai/trajectory';
 import {
   type OutputLibraryItem,
@@ -7,6 +8,7 @@ import {
   type SessionShellTabRequest,
   type TrajectoryViewState,
 } from '@kite-ai/ui/desktop';
+import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import {
   useCallback,
   useEffect,
@@ -111,7 +113,7 @@ export function useDesktopState(
 ) {
   const diagnostics = useNativeDiagnostics();
   const confirmFullPermission = useCallback(
-    (options: { language: 'zh' | 'en'; signal: AbortSignal }) =>
+    (options: { language: DialogLanguage; signal: AbortSignal }) =>
       confirmNativeFullPermission(bridge, options),
     [bridge],
   );
@@ -453,19 +455,24 @@ export function useDesktopState(
     new Map<string, { id: string; revision: number; signature?: string }>(),
   );
   const noteSaveQueue = useRef(idleDraftQueue);
-  const latestNoteSaveError = useRef({
+  const noteText = useTranslation('activity');
+  type NoteError =
+    | ''
+    | 'annotationSnapshotNotReadyOrOriginalDelivery'
+    | 'imagesAndAnnotationSnapshotsCannotExceed10';
+  const latestNoteSaveError = useRef<{ key: string; reason: NoteError }>({
     key: '',
-    message: '',
+    reason: '',
   });
   const [noteSaveError, setNoteSaveErrorState] = useState(latestNoteSaveError.current);
-  const setNoteSaveError = useCallback((message: string, key = draftOwner.current ?? '') => {
+  const setNoteSaveError = useCallback((reason: NoteError, key = draftOwner.current ?? '') => {
     const previous = latestNoteSaveError.current;
     if (
-      (!message && (!previous.message || previous.key !== key)) ||
-      (previous.key === key && previous.message === message)
+      (!reason && (!previous.reason || previous.key !== key)) ||
+      (previous.key === key && previous.reason === reason)
     )
       return;
-    const next = { key, message };
+    const next = { key, reason };
     latestNoteSaveError.current = next;
     setNoteSaveErrorState(next);
   }, []);
@@ -755,7 +762,7 @@ export function useDesktopState(
   useEffect(() => {
     if (startup !== 'ready' || workspaceRemovalUnavailable === undefined) return;
     if (workspaceRemovalUnavailable && !removalUnavailableReported.current)
-      showOperationMessage('暂时无法确认项目移除结果。');
+      showOperationMessage(displayText('activity', 'cannotConfirmProjectRemovalRightNow'));
     removalUnavailableReported.current = workspaceRemovalUnavailable;
   }, [startup, workspaceRemovalUnavailable, showOperationMessage]);
   const workspaceRemovalResults = useMemo(
@@ -774,7 +781,7 @@ export function useDesktopState(
           ? [
               {
                 id: intent.commandId,
-                label: `${kind === 'fork' ? '创建分支' : kind === 'rename' ? '重命名' : '删除'} · ${label}`,
+                label: `${kind === 'fork' ? displayText('activity', 'createBranch') : kind === 'rename' ? displayText('activity', 'rename') : displayText('activity', 'delete')} · ${label}`,
               },
             ]
           : [],
@@ -852,7 +859,7 @@ export function useDesktopState(
     !preparationBranch?.branches.includes(targetWorktreeBranch);
   const worktreeSendBlocked =
     newWorktree && !boundWorktreeDraft && (!worktreeAvailable || worktreeBranchUnavailable);
-  const worktreeHeadLabel = preparationBranch?.current ?? '当前提交';
+  const worktreeHeadLabel = preparationBranch?.current ?? displayText('activity', 'currentCommit');
   useLayoutEffect(() => {
     if (!preparing || primaryUtility || !directory?.storeId) return;
     const remember = () => {
@@ -1010,12 +1017,16 @@ export function useDesktopState(
                   key={JSON.stringify([searchGeneration, searchStore])}
                   {...props}
                   bridge={searchBridge}
-                  onUnavailable={() => setError('暂时无法打开会话搜索，请重试。')}
+                  onUnavailable={() =>
+                    setError(displayText('activity', 'couldNotOpenChatSearchTryAgain'))
+                  }
                 />
               ) : (
                 <UnavailableNativeSessionSearch
                   {...props}
-                  onUnavailable={() => setError('暂时无法打开会话搜索，请重试。')}
+                  onUnavailable={() =>
+                    setError(displayText('activity', 'couldNotOpenChatSearchTryAgain'))
+                  }
                 />
               ),
           }
@@ -1390,7 +1401,10 @@ export function useDesktopState(
     toolsOpen,
     worktreeExitNotice,
     queueFocusKey,
-    noteSaveError,
+    noteSaveError: {
+      key: noteSaveError.key,
+      message: noteSaveError.reason ? noteText(noteSaveError.reason) : '',
+    },
     preparationAttachmentReadError,
     newModelRevision,
     subscribeEditor,

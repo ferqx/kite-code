@@ -5,6 +5,7 @@ import {
   previewMenuEventChannel,
   previewMenuStateChannel,
 } from '../src/native-preview-menu-bridge';
+import { connectNativeLanguage } from './native-language-preload';
 
 const bridge: PreviewMenuOverlayBridge = {
   watch(listener) {
@@ -23,3 +24,5 @@ const bridge: PreviewMenuOverlayBridge = {
   },
 };
 contextBridge.exposeInMainWorld('kitePreviewMenuOverlay', bridge);
+
+connectNativeLanguage('viewer');

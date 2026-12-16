@@ -19,6 +19,7 @@ import {
   TraceTitle,
 } from './components/shadcn/trace';
 import * as HistoryTrace from './components/ui/trace';
+import { displayText, useTranslation } from './i18n';
 import { Button } from './ui';
 
 export type PlanExecutionSnapshot = {
@@ -34,12 +35,24 @@ export type PlanExecutionSnapshot = {
 export type PlanExecutionOutcome = 'completed' | 'failed' | 'cancelled' | 'aborted';
 
 const stepLabels = {
-  pending: '待开始',
-  running: '进行中',
-  completed: '已完成',
-  failed: '失败',
-  blocked: '受阻',
-  compensated: '已补偿',
+  get pending() {
+    return displayText('activity', 'notStarted');
+  },
+  get running() {
+    return displayText('activity', 'inProgress');
+  },
+  get completed() {
+    return displayText('activity', 'completed');
+  },
+  get failed() {
+    return displayText('activity', 'failed');
+  },
+  get blocked() {
+    return displayText('activity', 'blocked');
+  },
+  get compensated() {
+    return displayText('activity', 'compensated');
+  },
 } satisfies Record<PlanExecutionSnapshot['steps'][number]['status'], string>;
 
 const stepIcons: Partial<
@@ -51,15 +64,25 @@ const stepIcons: Partial<
 };
 
 const outcomeLabels = {
-  completed: '已完成',
-  failed: '本轮异常结束',
-  cancelled: '本轮已停止',
-  aborted: '本轮已中断',
+  get completed() {
+    return displayText('activity', 'completed');
+  },
+  get failed() {
+    return displayText('activity', 'turnEndedUnexpectedly');
+  },
+  get cancelled() {
+    return displayText('activity', 'turnStopped');
+  },
+  get aborted() {
+    return displayText('activity', 'planExecutionProgressTurnInterrupted');
+  },
 } satisfies Record<PlanExecutionOutcome, string>;
 
 function HistorySteps({ steps }: { steps: PlanExecutionSnapshot['steps'] }) {
+  const uiText = useTranslation('activity');
+
   return (
-    <ol className="native-plan-steps" aria-label="计划步骤">
+    <ol className="native-plan-steps" aria-label={uiText('planSteps')}>
       {steps.map(({ id, title, status }, index) => {
         const icon = stepIcons[status];
         const label = stepLabels[status];
@@ -110,15 +133,17 @@ export function PlanExecutionProgress({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const uiText = useTranslation('activity');
+
   const done = plan.steps.filter((step) => step.status === 'completed').length;
   const current =
     plan.steps.find((step) => step.status === 'running') ??
     plan.steps.find((step) => step.status === 'blocked' || step.status === 'failed') ??
     plan.steps.find((step) => step.status === 'pending' || step.status === 'compensated');
   const turnStatus = outcome
-    ? `${outcomeLabels[outcome]}${stale ? ' · 步骤待核实' : ''}`
+    ? `${outcomeLabels[outcome]}${stale ? uiText('stepsUnverified') : ''}`
     : stale
-      ? '状态待核实'
+      ? uiText('statusUnverified')
       : undefined;
   const status = turnStatus ?? (current && stepLabels[current.status]);
   const completed = outcome === 'completed';
@@ -127,16 +152,20 @@ export function PlanExecutionProgress({
   const progressLabel = completed
     ? `${count}，${turnStatus}`
     : detail
-      ? `已完成 ${count}，${detail}`
-      : `已完成 ${count}`;
+      ? uiText('planExecutionProgressCompleted', [count, detail])
+      : uiText('planExecutionProgressCompletedWithDetails', [count]);
   return (
-    <section className="background-execution-group" aria-label="计划">
-      <h3>计划</h3>
+    <section className="background-execution-group" aria-label={uiText('plan')}>
+      <h3>{uiText('plan')}</h3>
       <Trace>
         <TraceCollapsible open={open} onOpenChange={onOpenChange}>
           <TraceCollapsibleTrigger
             title={plan.title}
-            aria-label={`${open ? '收起' : '展开'}计划步骤：${plan.title}，${progressLabel}`}
+            aria-label={uiText('planExecutionProgressPlanSteps', [
+              open ? uiText('collapse') : uiText('expand'),
+              plan.title,
+              progressLabel,
+            ])}
           >
             <TraceLine>
               <TraceIcon>
@@ -150,11 +179,11 @@ export function PlanExecutionProgress({
             </TraceLine>
           </TraceCollapsibleTrigger>
           <TraceCollapsibleContent>
-            <Trace role="list" aria-label="计划步骤">
+            <Trace role="list" aria-label={uiText('planSteps')}>
               {plan.steps.map(({ id, title, status }) => {
                 const unconfirmed = status === 'running' && outcome !== undefined;
                 const icon = unconfirmed ? undefined : stepIcons[status];
-                const label = unconfirmed ? '待核实' : stepLabels[status];
+                const label = unconfirmed ? uiText('unverified') : stepLabels[status];
                 const traceStatus =
                   status === 'failed'
                     ? 'error'
@@ -197,6 +226,8 @@ export function PlanExecutionHistory<T extends PlanExecutionSnapshot>({
   plans: readonly T[];
   onLocate: (plan: T) => void;
 }) {
+  const uiText = useTranslation('activity');
+
   const [open, setOpen] = useState(false);
   const stepsId = useId();
   return (
@@ -210,7 +241,7 @@ export function PlanExecutionHistory<T extends PlanExecutionSnapshot>({
         onClick={() => setOpen(!open)}
       >
         <HugeiconsIcon icon={BulbIcon} aria-hidden="true" />
-        {open ? '收起执行步骤' : '查看执行步骤'}
+        {open ? uiText('collapseSteps') : uiText('viewSteps')}
       </Button>
       <div id={stepsId} hidden={!open}>
         {open &&
@@ -224,7 +255,10 @@ export function PlanExecutionHistory<T extends PlanExecutionSnapshot>({
                 onClick={() => onLocate(plan)}
               >
                 <span>{plan.title}</span>
-                <span className="native-plan-progress-count">第 {plan.version} 版</span>
+                <span className="native-plan-progress-count">
+                  {uiText('no')}
+                  {plan.version} {uiText('version')}
+                </span>
                 <HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" />
               </Button>
               <HistorySteps steps={plan.steps} />

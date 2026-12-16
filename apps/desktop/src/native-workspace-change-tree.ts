@@ -1,3 +1,5 @@
+import { displayText } from '@kite-ai/ui/desktop/messages';
+
 import { type NativeWorkspaceChange, WORKSPACE_CHANGE_LIMIT } from './workspace-changes-bridge';
 
 // The bridge adds generated IDs, object fields and line counts to the bounded Git paths.
@@ -60,39 +62,52 @@ export function boundedWorkspaceChanges(
   return { entries: bounded, truncated: bounded.length < entries.length };
 }
 
-const changeStatusLabels = new Map([
-  ['A', '新增'],
-  ['C', '复制'],
-  ['D', '删除'],
-  ['M', '修改'],
-  ['R', '重命名'],
-  ['T', '类型变更'],
-]);
+const changeStatusLabels = () =>
+  new Map([
+    ['A', displayText('activity', 'added')],
+    ['C', displayText('activity', 'workspaceChangeTreeCopy')],
+    ['D', displayText('activity', 'delete')],
+    ['M', displayText('activity', 'modified')],
+    ['R', displayText('activity', 'rename')],
+    ['T', displayText('activity', 'typeChanged')],
+  ]);
 
-const conflictStatusLabels = new Map([
-  ['AA', '双方均新增'],
-  ['AU', '本方新增'],
-  ['DD', '双方均删除'],
-  ['DU', '本方删除'],
-  ['UA', '对方新增'],
-  ['UD', '对方删除'],
-  ['UU', '双方均修改'],
-]);
+const conflictStatusLabels = () =>
+  new Map([
+    ['AA', displayText('activity', 'bothAdded')],
+    ['AU', displayText('activity', 'addedByUs')],
+    ['DD', displayText('activity', 'bothDeleted')],
+    ['DU', displayText('activity', 'deletedByUs')],
+    ['UA', displayText('activity', 'addedByThem')],
+    ['UD', displayText('activity', 'deletedByThem')],
+    ['UU', displayText('activity', 'bothModified')],
+  ]);
 
 export function workspaceChangeStatus(entry: NativeWorkspaceChange): string {
   if (entry.comparisonStatus)
     return (
-      changeStatusLabels.get(entry.comparisonStatus) ??
-      (entry.comparisonStatus === 'U' ? '冲突' : '变更')
+      changeStatusLabels().get(entry.comparisonStatus) ??
+      (entry.comparisonStatus === 'U'
+        ? displayText('activity', 'conflict')
+        : displayText('activity', 'changes'))
     );
-  if (entry.untracked) return entry.indexStatus === 'D' ? '已暂存删除 · 当前文件未跟踪' : '未跟踪';
-  const conflict = conflictStatusLabels.get(entry.indexStatus + entry.worktreeStatus);
-  if (conflict) return `冲突 · ${conflict}`;
-  if (entry.indexStatus === 'U' || entry.worktreeStatus === 'U') return '冲突';
+  if (entry.untracked)
+    return entry.indexStatus === 'D'
+      ? displayText('activity', 'deletionStagedCurrentFileUntracked')
+      : displayText('activity', 'untracked');
+  const conflict = conflictStatusLabels().get(entry.indexStatus + entry.worktreeStatus);
+  if (conflict) return displayText('activity', 'workspaceChangeTreeConflict', [conflict]);
+  if (entry.indexStatus === 'U' || entry.worktreeStatus === 'U')
+    return displayText('activity', 'conflict');
   return [
-    entry.indexStatus !== ' ' && `已暂存${changeStatusLabels.get(entry.indexStatus) ?? '变更'}`,
+    entry.indexStatus !== ' ' &&
+      displayText('activity', 'staged', [
+        changeStatusLabels().get(entry.indexStatus) ?? displayText('activity', 'changes'),
+      ]),
     entry.worktreeStatus !== ' ' &&
-      `未暂存${changeStatusLabels.get(entry.worktreeStatus) ?? '变更'}`,
+      displayText('activity', 'unstaged', [
+        changeStatusLabels().get(entry.worktreeStatus) ?? displayText('activity', 'changes'),
+      ]),
   ]
     .filter(Boolean)
     .join(' · ');

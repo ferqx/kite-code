@@ -8,6 +8,7 @@ import {
   type Run,
   readMcpToolDescriptor,
 } from '@kite-ai/client';
+import { nativeText } from './native-copy';
 
 /** Optional names share one page budget; exhausting it never cancels receipt reads. */
 export class NativeMcpToolLabelBudget {
@@ -295,7 +296,7 @@ export async function nativeMcpToolLabel(
             proxy[1]!,
             snapshot.origin.configDigest,
           );
-          return { label: `MCP · ${serverName ?? '未知服务'} · ${toolName}` };
+          return { label: `MCP · ${serverName ?? nativeText('unknownServer')} · ${toolName}` };
         }
         if (page.nextIndex === null) break;
         afterIndex = page.nextIndex;

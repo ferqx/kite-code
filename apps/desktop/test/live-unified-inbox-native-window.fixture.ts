@@ -607,10 +607,10 @@ async function send(which: Scenario) {
   log(`${which}_permission`);
   if ((await read()).mode !== 'full') {
     await page!.locator('[data-permission-trigger]').click();
-    await page!.getByRole('menuitemradio', { name: /^(Full permission|完全访问)/ }).click();
+    await page!.getByRole('menuitemradio', { name: /^(Full access|完全访问)/ }).click();
     await page!
       .getByRole('alertdialog')
-      .getByRole('button', { name: /^(Enable Full|启用完全权限)$/ })
+      .getByRole('button', { name: /^(Enable full access|启用完全访问)$/ })
       .click();
     await until(read, (facts) => facts.mode === 'full', 'full_via_ui');
   }

@@ -7,6 +7,7 @@ import {
   ScrollArea,
   ToolActivity,
 } from '@kite-ai/ui/desktop';
+import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import { type ComponentProps, Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
 import type { NativeFileChange } from './file-changes-bridge';
 import { nativeAgentGroupSteps, type projectNativeAgentGroups } from './native-agent-groups';
@@ -88,7 +89,8 @@ const indexFileTargets = messageIndex((target: NativeFileChange) => target.messa
 const indexLiveTools = messageIndex((row: Options['liveTools'][number]) => row.message.id);
 const indexToolModels = messageIndex((model: DesktopMessage) => model.id);
 
-const unknownAgentDispatch = '系统暂时无法确认这次请求是否已受理。';
+const unknownAgentDispatch = () =>
+  displayText('activity', 'cannotConfirmWhetherThisRequestWasAccepted');
 export function AgentMessageDetails({
   fact,
   receipt,
@@ -98,6 +100,8 @@ export function AgentMessageDetails({
   receipt?: string;
   readBody?: (fact: NativeToolMessageFact, signal: AbortSignal) => Promise<string>;
 }) {
+  const uiText = useTranslation('activity');
+
   const request = useRef<AbortController | undefined>(undefined);
   const [full, setFull] = useState<string>();
   const [reading, setReading] = useState(false);
@@ -110,19 +114,19 @@ export function AgentMessageDetails({
     fact.agentMessageBody ??
     (followUp && followUpBody !== undefined ? { text: followUpBody, truncated: false } : undefined);
   const bodyLabel = !followUp
-    ? '原消息'
+    ? uiText('originalMessage')
     : control?.kind === 'follow_up'
       ? control.mode === 'steer'
-        ? '原引导指令'
-        : '原续作指令'
-      : '原任务指令';
+        ? uiText('originalSteeringInstruction')
+        : uiText('originalFollowUpInstruction')
+      : uiText('originalTaskInstruction');
   return (
     <div aria-busy={reading || undefined}>
       {!followUp && !fact.agentMessageRecipient && !fact.target && (
-        <p className="tool-detail-status">收件人未确认。</p>
+        <p className="tool-detail-status">{uiText('recipientUnconfirmed')}</p>
       )}
       {fact.agentDispatchAcceptanceUnknown && (
-        <p className="tool-detail-status">{unknownAgentDispatch}</p>
+        <p className="tool-detail-status">{unknownAgentDispatch()}</p>
       )}
       {(full ?? preview?.text) !== undefined && (
         <ScrollArea
@@ -156,12 +160,14 @@ export function AgentMessageDetails({
             }
           }}
         >
-          {followUp ? '查看完整指令' : '查看完整消息'}
+          {followUp ? uiText('viewFullInstruction') : uiText('viewFullMessage')}
         </Button>
       )}
       {(failed || !preview || (preview.truncated && !readBody)) && full === undefined && (
         <p className="tool-detail-status" role="status">
-          {followUp ? '指令正文暂不可完整读取。' : '消息正文暂不可完整读取。'}
+          {followUp
+            ? uiText('fullInstructionTemporarilyUnavailable')
+            : uiText('fullMessageTemporarilyUnavailable')}
         </p>
       )}
       {receipt && <p className="tool-detail">{receipt}</p>}
@@ -241,13 +247,19 @@ export function renderNativeToolGroup(
     if (child?.childDispatchId !== control.dispatchId) return;
     switch (child.childAgent?.workStatus) {
       case 'cancelled':
-        return { label: '已停止' };
+        return { label: displayText('activity', 'stopped') };
       case 'succeeded':
-        return { label: '原任务已完成' };
+        return { label: displayText('activity', 'originalTaskCompleted') };
       case 'failed':
-        return { label: '原任务失败', detail: '原任务结束前未确认停止。' };
+        return {
+          label: displayText('activity', 'originalTaskFailed'),
+          detail: displayText('activity', 'stopWasNotConfirmedBeforeTheOriginal'),
+        };
       case 'outcome_unknown':
-        return { label: '结果未知', detail: '目前无法确认该子任务是否停止。' };
+        return {
+          label: displayText('activity', 'outcomeUnknown'),
+          detail: displayText('activity', 'cannotConfirmWhetherThisSubtaskStopped'),
+        };
       default:
         return undefined;
     }
@@ -258,14 +270,16 @@ export function renderNativeToolGroup(
     if (verifiedNativeAgentUnstartedSpawn(fact)?.reason === 'nested_message')
       return () => (
         <p className="tool-detail-status">
-          任务指令放在了额外的参数层里。创建请求需要在顶层提供任务指令。
+          {displayText('activity', 'theTaskInstructionWasNestedInAn')}
         </p>
       );
     const control = verifiedNativeAgentControl(fact);
     if (control?.kind === 'interrupt') {
       if (control.outcome === 'idle') return;
       const settled = interruptOutcome(model, fact, control);
-      const detail = settled ? settled.detail : '尚未确认原任务是否停止。';
+      const detail = settled
+        ? settled.detail
+        : displayText('activity', 'originalTaskStopNotConfirmedYet');
       return detail ? () => <p className="tool-detail-status">{detail}</p> : undefined;
     }
     if (
@@ -292,7 +306,7 @@ export function renderNativeToolGroup(
         />
       );
     if (fact.agentDispatchAcceptanceUnknown)
-      return () => <p className="tool-detail-status">{unknownAgentDispatch}</p>;
+      return () => <p className="tool-detail-status">{unknownAgentDispatch()}</p>;
     return undefined;
   };
   const childOperation = (model: DesktopMessage) =>
@@ -332,13 +346,13 @@ export function renderNativeToolGroup(
       key: keyOf(model),
       dispatchId: props?.childDispatchId ?? fact.agentSpawnDispatchId,
       identity: agent?.identity,
-      name: name ?? '子 Agent',
+      name: name ?? displayText('activity', 'subagent'),
       knownName: name !== undefined,
       status:
         liveStart && (!agent?.workStatus || agent.workStatus === 'planned')
           ? ('running' as const)
           : agent?.workStatus,
-      fallbackLabel: started ? '已启动' : undefined,
+      fallbackLabel: started ? displayText('activity', 'started') : undefined,
       onOpen: props?.childDetail?.onOpen,
     };
   };
@@ -393,7 +407,7 @@ export function renderNativeToolGroup(
       childOperation(row) ? keyOf(row) : `activity:${keyOf(row)}`;
     return (
       <ChildAgentOperationGroup
-        label={`子 Agent 操作 · ${members.length} 项`}
+        label={displayText('activity', 'subagentActions', [members.length])}
         identities={members.flatMap((row) => {
           const identity = controlIdentity(row) ?? savedChildWork(row)?.identity;
           return identity ? [identity] : [];
@@ -474,7 +488,7 @@ export function renderNativeToolGroup(
             return (
               <Fragment key={step.key}>
                 {renderNativeToolGroup(
-                  [{ ...step.row, title: '等待 Agent' }],
+                  [{ ...step.row, title: displayText('activity', 'waitForAgent') }],
                   {
                     ...controls,
                     activityId: step.key,
@@ -564,9 +578,9 @@ export function renderNativeToolGroup(
               : live.execution.cancelRequestedAt !== null
                 ? controls.inTrace
                   ? undefined
-                  : '已请求停止，等待执行结果。'
+                  : displayText('activity', 'stopRequestedWaitingForTheResult')
                 : options.diagnostics && options.observationUnavailable
-                  ? '上次确认状态'
+                  ? displayText('activity', 'lastConfirmedState')
                   : undefined;
           return status ? (
             <p key={model.id} role="status">
@@ -591,7 +605,14 @@ export function renderNativeToolGroup(
         parentDisclosureOpen={controls.parentDisclosureOpen}
         unverified
         metadataPending={pending}
-        messages={[{ ...model, toolName: undefined, title: model.title ?? '工具结果', text: '' }]}
+        messages={[
+          {
+            ...model,
+            toolName: undefined,
+            title: model.title ?? displayText('activity', 'toolResult'),
+            text: '',
+          },
+        ]}
         expanded={expanded}
         onToggle={onToggle}
         activityId={
@@ -604,7 +625,7 @@ export function renderNativeToolGroup(
         renderChildren={(_id, open) =>
           pending ? (
             <p className="tool-detail-status" aria-busy="true">
-              正在读取工具结果…
+              {displayText('activity', 'readingToolResults')}
             </p>
           ) : (
             renderOriginal(model, open)
@@ -633,7 +654,7 @@ export function renderNativeToolGroup(
         </NativeGeneratedImage>
       ) : (
         <p className="tool-detail-status" role="status">
-          图片已生成，但无法读取预览。请在「资料空间」的「图片」中核对原图。
+          {displayText('activity', 'imageGeneratedButPreviewUnavailableCheckThe')}
         </p>
       );
     }
@@ -664,7 +685,8 @@ export function renderNativeToolGroup(
     }
   }
   const models = group.map((model) => {
-    if (unverified.has(model.id)) return { ...model, title: model.title ?? '工具结果', text: '' };
+    if (unverified.has(model.id))
+      return { ...model, title: model.title ?? displayText('activity', 'toolResult'), text: '' };
     const fact = factFor(model);
     const control = fact && verifiedNativeAgentControl(fact);
     if (fact && control?.kind === 'interrupt') {
@@ -749,7 +771,7 @@ export function renderNativeToolGroup(
           if (model && factFor(model)?.shellOutputError)
             return (
               <p key={messageId} role="status">
-                无法读取已保存的输出。
+                {displayText('activity', 'couldNotReadSavedOutput')}
               </p>
             );
           return model && !model.agentWait && !model.shell && !model.webFetchBatch

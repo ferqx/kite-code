@@ -1,6 +1,8 @@
 import type { Message } from '@kite-ai/client';
 import { completeRunReplies } from '@kite-ai/ui';
 import type { Message as DesktopMessage, TurnActivity } from '@kite-ai/ui/desktop';
+import { displayText } from '@kite-ai/ui/desktop/messages';
+
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { NativeBridge, NativeResult, NativeSelection } from './native-bridge';
 import { compressionFailureReason } from './native-compression-status';
@@ -262,7 +264,7 @@ export function useNativeRuns({
       // Each historical page can regroup the transcript. Publish the verified read together.
       if (active && pending.length) publish();
     })().catch(() => {
-      if (active) publish('无法核对本轮状态，已保留原消息。');
+      if (active) publish(displayText('activity', 'cannotVerifyThisTurnSStatusThe'));
     });
     return () => {
       active = false;
@@ -410,63 +412,63 @@ function nativeRunFailure(reason: string | null, interrupted: boolean) {
   switch (reason) {
     case 'child_deadline_exceeded':
       return {
-        summary: '子 Agent 已超时',
-        text: '子 Agent 达到 30 分钟执行时限，已停止。已保存的进度和工具结果仍可查看。',
+        summary: displayText('activity', 'subagentTimedOut'),
+        text: displayText('activity', 'theSubagentStoppedAtThe30Minute'),
       };
     case 'model_body_storage_full':
       return {
-        summary: 'Kite 数据磁盘空间不足',
-        text: 'Kite 数据磁盘空间不足，本轮在保存模型请求时停止。请释放该磁盘的空间，再核对已保存的工具结果并继续。',
+        summary: displayText('activity', 'notEnoughDiskSpaceForKiteData'),
+        text: displayText('activity', 'kiteSDataDiskIsFullThis'),
       };
     case 'context_source_unavailable':
       return {
-        summary: '工作区上下文读取失败',
-        text: '无法读取工作区的项目说明。请检查工作区路径及 AGENTS.md、CLAUDE.md 的访问权限后重试。',
+        summary: displayText('activity', 'couldNotReadWorkspaceContext'),
+        text: displayText('activity', 'cannotReadProjectInstructionsCheckTheWorkspace'),
       };
     case 'necessary_condition_unsatisfied':
       return {
-        summary: '本轮完成条件未满足',
-        text: '本轮尚未满足必要完成条件，无法确认为完成。已保存的回复和工具执行结果保留；请先核对尚未完成的要求与实际结果，再决定如何继续。',
+        summary: displayText('activity', 'turnCompletionRequirementsNotMet'),
+        text: displayText('activity', 'requiredConditionsAreUnmetSoThisTurn'),
       };
     case 'plan_revision_not_reviewed':
       return {
-        summary: '新版方案尚未送审',
-        text: '新版方案已保存。请查看该版本并重新送审，批准后即可开始实施。',
+        summary: displayText('activity', 'revisedPlanNotSubmittedForReview'),
+        text: displayText('activity', 'revisedPlanSavedReviewAndResubmitIt'),
       };
     case 'plan_progress_unconfirmed':
       return {
-        summary: '部分计划步骤未确认完成',
-        text: 'Kite 无法核实全部步骤的完成记录。已有工具结果已保留，请在会话中核对实际结果和待核实的步骤，再决定如何继续。',
+        summary: displayText('activity', 'somePlanStepsAreNotConfirmedComplete'),
+        text: displayText('activity', 'kiteCannotVerifyAllStepCompletionRecords'),
       };
     case 'service_shutdown':
       return {
-        summary: 'Kite 服务已退出',
-        text: 'Kite 服务退出时停止了本轮执行。请先核对已保存的回复和工具执行结果，再决定是否重新发送。',
+        summary: displayText('activity', 'kiteServiceExited'),
+        text: displayText('activity', 'theTurnStoppedWhenTheKiteService'),
       };
     case 'model_authentication_failed':
       return {
-        summary: '模型服务认证失败',
-        text: '模型服务拒绝了当前连接的凭据。请检查或更新模型连接的凭据后重新发送。已保存的工具执行结果仍可核对。',
+        summary: displayText('activity', 'modelServiceAuthenticationFailed'),
+        text: displayText('activity', 'theModelServiceRejectedThisConnectionS'),
       };
     case 'model_payment_required':
       return {
-        summary: '模型服务需要处理计费',
-        text: '模型服务返回 HTTP 402。请检查所选模型连接的余额或计费状态，重新发送前先核对已保存的工具结果。',
+        summary: displayText('activity', 'modelServiceBillingNeedsAttention'),
+        text: displayText('activity', 'theModelServiceReturnedHttp402Check'),
       };
     case 'model_permission_denied':
       return {
-        summary: '模型服务拒绝访问',
-        text: '当前模型连接没有这次请求所需的权限。请检查该连接对所选模型的访问权限，再决定是否重新发送。',
+        summary: displayText('activity', 'modelServiceDeniedAccess'),
+        text: displayText('activity', 'thisConnectionLacksPermissionForThisRequest'),
       };
     default:
       return interrupted
         ? {
-            summary: '本轮执行已中断',
-            text: '本轮执行已中断，未生成最终回复。请先核对本轮工具执行结果，再决定是否重新发送。',
+            summary: displayText('activity', 'turnInterrupted'),
+            text: displayText('activity', 'thisTurnWasInterruptedWithoutAFinal'),
           }
         : {
-            summary: '本轮异常结束',
-            text: '本轮未能生成最终回复，当前记录未提供可核实的错误原因。请检查模型连接和配置；重新发送前，先核对本轮工具执行结果，避免重复操作。',
+            summary: displayText('activity', 'turnEndedUnexpectedly'),
+            text: displayText('activity', 'noFinalReplyWasGeneratedAndThe'),
           };
   }
 }
@@ -924,7 +926,7 @@ export function desktopTranscript({
       manualCompression &&
       message.compression?.status === 'unpublished' &&
       run?.status === 'interrupted'
-        ? '上下文压缩已中断'
+        ? displayText('activity', 'contextCompactionInterrupted')
         : model.title;
     const manualCompressionCommand = manualCompression
       ? (message.originCommandId ?? run?.originCommandId)
@@ -1358,10 +1360,10 @@ export function desktopTranscript({
       ) {
         const title =
           run.status === 'cancelled'
-            ? '上下文压缩已取消'
+            ? displayText('activity', 'contextCompactionCancelled')
             : run.status === 'interrupted'
-              ? '上下文压缩已中断'
-              : '上下文压缩失败';
+              ? displayText('activity', 'contextCompactionInterrupted')
+              : displayText('activity', 'contextCompactionFailed');
         const reason =
           run.status === 'cancelled' && run.reason !== 'service_shutdown'
             ? undefined
@@ -1444,15 +1446,17 @@ export function desktopTranscript({
     ) {
       const failure = blankReply
         ? {
-            summary: '模型未返回回复',
-            text: '模型结束了请求，但没有返回可显示的回复。可以重新发送，或切换模型后再试。',
+            summary: displayText('activity', 'modelReturnedNoReply'),
+            text: displayText('activity', 'theRequestEndedWithoutADisplayableReply'),
           }
         : (nativeImageFailure(run.reason) ??
           nativeRunFailure(run.reason, run.status === 'interrupted'));
       const uncertainTools = new Set(uncertainToolsByRun.get(run.id));
       const toolNotice =
         !timedOut && uncertainTools.size
-          ? `本轮执行已中断。${[...uncertainTools].map((title) => `「${title}」`).join('、')}的执行结果待核实。你仍可发送新消息。`
+          ? displayText('activity', 'thisTurnWasInterruptedTheResultOf', [
+              [...uncertainTools].map((title) => `「${title}」`).join('、'),
+            ])
           : undefined;
       let last = -1;
       for (let index = 0; index < modeled.length; index++) {
@@ -1512,7 +1516,9 @@ export function desktopTranscript({
       role: 'system',
       systemKind: 'compaction',
       text: '',
-      title: outcomeUnknown ? '上下文压缩结果待核对' : '正在压缩上下文',
+      title: outcomeUnknown
+        ? displayText('activity', 'contextCompactionNeedsVerification')
+        : displayText('activity', 'compactingContext'),
       status: outcomeUnknown ? 'unknown' : 'waiting',
       settled: false,
     });

@@ -41,6 +41,7 @@ test('model read failures survive list and mutation success, retry independently
     listReads = 0,
     modelReads = 0,
     listFailure = false,
+    unknownFailure = false,
     modelFailure = true;
   const modelFacts = (id: string) => ({
     kind: 'settings.models' as const,
@@ -60,11 +61,13 @@ test('model read failures survive list and mutation success, retry independently
           return new Promise<NativeScheduledResult>((resolve) => {
             releaseList = resolve;
           });
+        if (unknownFailure) throw null;
         if (listFailure) throw Error('list_network_failed');
         return facts;
       }
       if (request.method === 'conversation.models.read') {
         modelReads++;
+        if (unknownFailure) throw null;
         if (modelFailure) throw Error('models_network_failed');
         return new Promise((resolve) => {
           releaseModels = resolve;
@@ -128,6 +131,24 @@ test('model read failures survive list and mutation success, retry independently
     await act(async () => oldModels(modelFacts('stale')));
     expect(props.models?.map((model) => model.id)).toEqual(['current']);
     expect(props.error).toBe('');
+    unknownFailure = true;
+    await act(async () => root.render(<Harness revision={3} />));
+    const reads = [listReads, modelReads];
+    for (const [locale, list, models] of [
+      ['zh-CN', '读取失败', '模型读取失败'],
+      ['en-US', 'Couldn’t load scheduled tasks.', 'Couldn’t load models.'],
+    ] as const) {
+      await act(() => {
+        Object.defineProperty(dom.window.navigator, 'language', {
+          configurable: true,
+          value: locale,
+        });
+        dom.window.dispatchEvent(new dom.window.Event('languagechange'));
+      });
+      expect(props.error).toContain(list);
+      expect(props.modelError).toBe(models);
+      expect([listReads, modelReads]).toEqual(reads);
+    }
   } finally {
     releaseList(facts);
     await act(async () => root.unmount());

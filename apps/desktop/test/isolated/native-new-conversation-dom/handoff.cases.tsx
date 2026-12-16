@@ -393,7 +393,7 @@ export function registerHandoffTests() {
       await act(async () => f.root.render(<NativeDesktop />));
       await f.click('Original A');
       const permission = f.host.querySelector<HTMLButtonElement>('[data-permission-trigger]')!;
-      expect(permission.getAttribute('aria-label')).toBe('Permission: Auto');
+      expect(permission.getAttribute('aria-label')).toBe('权限：自动审核');
       expect(f.calls.filter((call) => call.method === 'permission.mode')).toHaveLength(0);
       await act(async () => {
         permission.focus();
@@ -414,7 +414,7 @@ export function registerHandoffTests() {
           observationId: 1,
         }),
       ]);
-      expect(permission.getAttribute('aria-label')).toBe('Permission: Request Approval');
+      expect(permission.getAttribute('aria-label')).toBe('权限：工作区内修改');
       expect(f.calls.filter((call) => call.method === 'conversation.send')).toHaveLength(0);
     } finally {
       await f.close();
@@ -501,7 +501,7 @@ export function registerHandoffTests() {
       await f.click('Original A');
       expect(promptValue(f.input('当前会话私有草稿'))).toBe('private A');
       expect(f.host.querySelector('[data-permission-trigger]')?.getAttribute('aria-label')).toBe(
-        'Permission: Auto',
+        '权限：自动审核',
       );
       expect(f.host.querySelector('[role="dialog"]')).toBeNull();
       expect(f.host.body.textContent).not.toContain('确认项目读取范围');
@@ -705,7 +705,7 @@ export function registerHandoffTests() {
       expect(addTrigger.textContent).toBe('添加 MCP');
       await f.click('添加 MCP');
       const name = editor().querySelector<HTMLInputElement>(
-        'form[aria-label="Add MCP source"] input[aria-label="Name"]',
+        'form[aria-label="添加 MCP 来源"] input[aria-label="名称"]',
       )!;
       expect(name).not.toBeNull();
       expect(f.host.activeElement === name).toBe(true);

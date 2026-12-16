@@ -29,6 +29,7 @@ import {
   type ImageGalleryDetailValue,
   type ImageGalleryRegion,
 } from './ImageGalleryDetail';
+import { useTranslation } from './i18n';
 import { useReadGate } from './ReadGate';
 import { useImageGalleryViewport } from './use-image-gallery-viewport';
 
@@ -273,31 +274,37 @@ function GalleryZoom({
   canvas: ReturnType<typeof useImageGalleryViewport>;
   interactive: boolean;
 }) {
+  const localize = useTranslation('content');
+
   const { scale } = canvas;
   const percent = `${Number((scale * 100).toFixed(scale < 0.01 ? 1 : 0))}%`;
   const preset = zoomPresets.includes(scale);
   return (
-    <fieldset className="image-gallery-zoom" aria-label="图片缩放">
+    <fieldset className="image-gallery-zoom" aria-label={localize('imageZoom')}>
       <div className="image-gallery-scale">
         <NativeButton
           className="image-gallery-control"
           type="button"
           disabled={!canvas.canZoomOut}
           onClick={() => canvas.zoomTo('out')}
-          aria-label="缩小图片"
-          title="缩小"
+          aria-label={localize('zoomOutImage')}
+          title={localize('zoomOut')}
         >
           <HugeiconsIcon icon={Remove01Icon} aria-hidden="true" />
         </NativeButton>
         <span className="image-gallery-presets">
           <span className="image-gallery-scale-label" aria-hidden="true">
-            {canvas.fitting ? '适应窗口' : percent}
+            {canvas.fitting ? localize('fitToWindow') : percent}
           </span>
           <HugeiconsIcon icon={ArrowDown01Icon} aria-hidden="true" />
           <select
             data-slot="native-select"
-            aria-label="选择图片缩放比例"
-            title={canvas.fitting ? `适应窗口（${percent}）` : '选择图片缩放比例'}
+            aria-label={localize('chooseImageZoom')}
+            title={
+              canvas.fitting
+                ? localize('imageGalleryFitToWindow', { 0: String(percent) })
+                : localize('chooseImageZoom')
+            }
             disabled={!interactive}
             value={canvas.fitting ? 'fit' : preset ? String(canvas.scale) : 'current'}
             onChange={(event) => {
@@ -306,7 +313,7 @@ function GalleryZoom({
             }}
           >
             <optgroup label="">
-              <option value="fit">适应窗口</option>
+              <option value="fit">{localize('fitToWindow')}</option>
               {!canvas.fitting && !preset && (
                 <option value="current" hidden>
                   {percent}
@@ -314,7 +321,7 @@ function GalleryZoom({
               )}
               {zoomPresets.map((level) => (
                 <option key={level} value={level}>
-                  {level === 1 ? '100% 原始大小' : `${level * 100}%`}
+                  {level === 1 ? localize('100ActualSize') : `${level * 100}%`}
                 </option>
               ))}
             </optgroup>
@@ -325,8 +332,8 @@ function GalleryZoom({
           type="button"
           disabled={!canvas.canZoomIn}
           onClick={() => canvas.zoomTo('in')}
-          aria-label="放大图片"
-          title="放大"
+          aria-label={localize('zoomInImage')}
+          title={localize('zoomIn')}
         >
           <HugeiconsIcon icon={Add01Icon} aria-hidden="true" />
         </NativeButton>
@@ -334,8 +341,8 @@ function GalleryZoom({
       <NativeButton
         type="button"
         className="image-gallery-control image-gallery-fit-toggle"
-        aria-label={canvas.fitting ? '原始大小' : '重置图片缩放'}
-        title={canvas.fitting ? '原始大小（100%）' : '适应窗口'}
+        aria-label={canvas.fitting ? localize('actualSize') : localize('resetImageZoom')}
+        title={canvas.fitting ? localize('actualSize100') : localize('fitToWindow')}
         disabled={!interactive}
         onClick={() => canvas.zoomTo(canvas.fitting ? 'original' : 'fit')}
       >
@@ -371,6 +378,8 @@ export function ImageGallerySurface({
   animationSrc,
   onAnimationChange,
 }: ImageGalleryPresentationProps) {
+  const localize = useTranslation('content');
+
   const index = images.findIndex((image) => image.id === selectedId);
   const image = images[index];
   const url = src && localImageSource(src) ? src : undefined;
@@ -574,18 +583,21 @@ export function ImageGallerySurface({
           }
         }}
       >
-        <DialogTitle className="sr-only">图片预览：{caption.name}</DialogTitle>
+        <DialogTitle className="sr-only">
+          {localize('imagePreview')}
+          {caption.name}
+        </DialogTitle>
         <div className="image-gallery-toolbar">
           <span className="image-gallery-picker">
             <HugeiconsIcon icon={Image02Icon} aria-hidden="true" />
-            <span>图像</span>
+            <span>{localize('image')}</span>
             {images.length > 1 && (
               <>
                 <HugeiconsIcon icon={ArrowDown01Icon} aria-hidden="true" />
                 <select
                   data-slot="native-select"
-                  aria-label="切换图片"
-                  title="切换图片"
+                  aria-label={localize('switchImage')}
+                  title={localize('switchImage')}
                   value={selectedId}
                   onChange={(event) => onSelectedIdChange(event.currentTarget.value)}
                 >
@@ -602,14 +614,19 @@ export function ImageGallerySurface({
           </span>
           <span className="image-gallery-caption" aria-live="polite">
             <span title={caption.name}>{caption.name}</span>
-            {caption.display?.frame === 'first' && !animation && <span>动画首帧</span>}
-            {animation === 'error' && <span>无法播放此动图</span>}
+            {caption.display?.frame === 'first' && !animation && (
+              <span>{localize('firstAnimationFrame')}</span>
+            )}
+            {animation === 'error' && <span>{localize('unableToPlayAnimation')}</span>}
             <span className="image-gallery-position">
               {caption.index + 1} / {caption.total}
               {committed && !interactive && !failed && (
                 <Spinner
                   className="image-gallery-switching"
-                  aria-label={`正在加载第 ${index + 1} 张图片，${image.name}`}
+                  aria-label={localize('loadingImage', {
+                    0: String(index + 1),
+                    1: String(image.name),
+                  })}
                 />
               )}
             </span>
@@ -624,10 +641,10 @@ export function ImageGallerySurface({
               onClick={() => onAnimationChange(animation !== 'loading' && animation !== 'playing')}
             >
               {animation === 'loading'
-                ? '取消播放'
+                ? localize('cancelPlayback')
                 : animation === 'playing'
-                  ? '停止动图'
-                  : '播放动图'}
+                  ? localize('stopAnimation')
+                  : localize('playAnimation')}
             </NativeButton>
           )}
           <GalleryZoom canvas={canvas} interactive={interactive} />
@@ -637,8 +654,8 @@ export function ImageGallerySurface({
                 className="image-gallery-control"
                 href={committed?.src}
                 download={caption.name}
-                aria-label="下载图片"
-                title="下载图片"
+                aria-label={localize('downloadImage')}
+                title={localize('downloadImage')}
               >
                 <HugeiconsIcon icon={Download04Icon} aria-hidden="true" />
               </a>
@@ -647,8 +664,8 @@ export function ImageGallerySurface({
                 className="image-gallery-control"
                 type="button"
                 disabled
-                aria-label="下载图片"
-                title="下载图片"
+                aria-label={localize('downloadImage')}
+                title={localize('downloadImage')}
               >
                 <HugeiconsIcon icon={Download04Icon} aria-hidden="true" />
               </NativeButton>
@@ -658,8 +675,8 @@ export function ImageGallerySurface({
               ref={close}
               className="image-gallery-control"
               type="button"
-              aria-label="关闭图片预览"
-              title="关闭"
+              aria-label={localize('closePreview')}
+              title={localize('close')}
             >
               <HugeiconsIcon icon={Cancel01Icon} aria-hidden="true" />
             </NativeButton>
@@ -671,8 +688,8 @@ export function ImageGallerySurface({
             type="button"
             disabled={index === 0}
             onClick={() => select(index - 1)}
-            aria-label="上一张图片"
-            title="上一张图片"
+            aria-label={localize('previousImage')}
+            title={localize('previousImage')}
           >
             <HugeiconsIcon icon={ArrowLeft01Icon} aria-hidden="true" />
           </NativeButton>
@@ -680,7 +697,7 @@ export function ImageGallerySurface({
         <section
           className="image-gallery-viewport"
           ref={canvas.attach}
-          aria-label="图片画布"
+          aria-label={localize('imageCanvas')}
           aria-busy={!interactive && !failed}
           data-pannable={canvas.pannable || undefined}
           tabIndex={canvas.pannable ? 0 : undefined}
@@ -763,7 +780,7 @@ export function ImageGallerySurface({
             role="alert"
           >
             <div className="image-gallery-error-description">
-              图片预览不可用
+              {localize('imagePreviewUnavailable')}
               <div className="image-gallery-error-target">
                 <span title={image.name}>{image.name}</span>
                 <span>
@@ -773,12 +790,12 @@ export function ImageGallerySurface({
               </div>
             </div>
             <NativeButton className="image-gallery-retry" type="button" onClick={onRetry}>
-              重试
+              {localize('retry')}
             </NativeButton>
           </div>
         ) : !committed ? (
           <div className="image-gallery-status">
-            <Spinner aria-label="加载图片" />
+            <Spinner aria-label={localize('loadImage')} />
           </div>
         ) : null}
         {images.length > 1 && (
@@ -787,17 +804,17 @@ export function ImageGallerySurface({
             type="button"
             disabled={index === images.length - 1}
             onClick={() => select(index + 1)}
-            aria-label="下一张图片"
-            title="下一张图片"
+            aria-label={localize('nextImage')}
+            title={localize('nextImage')}
           >
             <HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" />
           </NativeButton>
         )}
         {detail?.status === 'error' && (
           <div role="alert" className="image-gallery-detail-error">
-            高清预览不可用{' '}
+            {localize('hdPreviewUnavailable')}{' '}
             <NativeButton type="button" onClick={onDetailRetry}>
-              重试高清预览
+              {localize('retryHDPreview')}
             </NativeButton>
           </div>
         )}

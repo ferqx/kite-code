@@ -160,7 +160,7 @@ try {
   await respondToFullConfirmation(/^(Cancel|取消)$/);
   await modeRead('accept_edits');
   await mode(2);
-  await respondToFullConfirmation(/^(Enable Full|启用完全权限)$/);
+  await respondToFullConfirmation(/^(Enable full access|启用完全访问)$/);
   await modeRead('full');
   await mode(0);
   await modeRead('accept_edits');

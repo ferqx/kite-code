@@ -20,6 +20,7 @@ import {
 } from './components/ui/dropdown-menu';
 import { Spinner } from './components/ui/spinner';
 import { FileTypeIcon } from './FileTypeIcon';
+import { displayText, useTranslation } from './i18n';
 import { outputFileFormat } from './output-file-format';
 import type { SessionOutputFileTarget } from './SessionTabs';
 import { Button } from './ui';
@@ -57,9 +58,17 @@ function duplicateNames(items: readonly { name: string }[]) {
 }
 function collectionTime(value: string) {
   const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return '收集时间未知';
+  if (!Number.isFinite(date.getTime())) return displayText('content', 'collectionTimeUnknown');
   const pad = (n: number, width = 2) => String(n).padStart(width, '0');
-  return `收集于 ${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`;
+  return displayText('content', 'collected', {
+    0: String(date.getFullYear()),
+    1: String(pad(date.getMonth() + 1)),
+    2: String(pad(date.getDate())),
+    3: String(pad(date.getHours())),
+    4: String(pad(date.getMinutes())),
+    5: String(pad(date.getSeconds())),
+    6: String(pad(date.getMilliseconds(), 3)),
+  });
 }
 export function FileNameParts({ name }: { name: string }) {
   const dot = name.lastIndexOf('.');
@@ -80,8 +89,10 @@ function OutputFileMenu({
   file: OutputFileSummary;
   withOpenButton?: boolean;
 }) {
+  const localize = useTranslation('content');
+
   const [revealing, setRevealing] = useState(false);
-  const label = `${file.name} 的更多操作`;
+  const label = localize('moreActionsFor', { 0: String(file.name) });
   async function reveal() {
     if (!onReveal || revealing) return;
     setRevealing(true);
@@ -109,10 +120,12 @@ function OutputFileMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" aria-label={label}>
         <DropdownMenuGroup>
-          {onSave && <DropdownMenuItem onSelect={() => onSave(file)}>另存为</DropdownMenuItem>}
+          {onSave && (
+            <DropdownMenuItem onSelect={() => onSave(file)}>{localize('saveAs')}</DropdownMenuItem>
+          )}
           {onReveal && (
             <DropdownMenuItem disabled={revealing} onSelect={() => void reveal()}>
-              在资源管理器中显示
+              {localize('showInFileManager')}
             </DropdownMenuItem>
           )}
         </DropdownMenuGroup>
@@ -128,6 +141,8 @@ function FileRow({
   onSave,
   onReveal,
 }: Omit<OutputFilesProps, 'items'> & { file: OutputFileSummary; distinguish: boolean }) {
+  const localize = useTranslation('content');
+
   const id = useId();
   const titleId = `${id}-name`;
   const sourceId = `${id}-source`;
@@ -159,7 +174,7 @@ function FileRow({
         className="output-file-preview"
         variant="plain"
         onClick={() => onOpen(file)}
-        aria-label={`预览 ${file.name}`}
+        aria-label={localize('outputFilesPreview', { 0: String(file.name) })}
         aria-describedby={description}
       >
         <FileTypeIcon format={format} className="output-file-icon size-6" />
@@ -172,7 +187,9 @@ function FileRow({
           {distinguish && (
             <small id={detailId} className="output-file-distinction">
               {collectionTime(file.publishedAt)} ·{' '}
-              <span className="whitespace-nowrap">{file.size} 字节</span>
+              <span className="whitespace-nowrap">
+                {file.size} {localize('bytes')}
+              </span>
             </small>
           )}
         </span>
@@ -182,12 +199,12 @@ function FileRow({
           className="output-file-open"
           variant="outline"
           onClick={open}
-          aria-label={`打开 ${file.name}`}
+          aria-label={localize('open', { 0: String(file.name) })}
           aria-describedby={description}
           aria-busy={busy || undefined}
           aria-disabled={busy || undefined}
         >
-          打开
+          {localize('outputFilesOpen')}
         </Button>
         <OutputFileMenu file={file} onSave={onSave} onReveal={onReveal} withOpenButton />
       </ButtonGroup>
@@ -197,6 +214,8 @@ function FileRow({
 export const ConversationOutputLayoutContext = createContext<(() => void) | undefined>(undefined);
 
 export function OutputFiles({ items, ...actions }: OutputFilesProps) {
+  const localize = useTranslation('content');
+
   const synchronizeScroll = useContext(ConversationOutputLayoutContext);
   const previousCount = useRef(0);
   const count = items.length;
@@ -208,7 +227,7 @@ export function OutputFiles({ items, ...actions }: OutputFilesProps) {
   if (!items.length) return null;
   const repeated = duplicateNames(items);
   return (
-    <section className="turn-output-files" aria-label="本次产出">
+    <section className="turn-output-files" aria-label={localize('outputsForThisTurn')}>
       <ul>
         {items.map((file) => (
           <FileRow
@@ -233,6 +252,8 @@ export function OutputReferences({
   onMore?: () => void;
   moreDisabled?: boolean;
 }) {
+  const localize = useTranslation('content');
+
   const listEnd = useRef<HTMLDivElement>(null);
   const requested = useRef<typeof onMore>(undefined);
   useEffect(() => {
@@ -258,10 +279,10 @@ export function OutputReferences({
   return (
     <section
       className="output-references background-execution-group"
-      aria-label="输出"
+      aria-label={localize('output')}
       aria-busy={(onMore && moreDisabled) || undefined}
     >
-      <h3>输出</h3>
+      <h3>{localize('output')}</h3>
       <ul>
         {items.map((file) => (
           <li key={fileIdentity(file)}>
@@ -269,7 +290,16 @@ export function OutputReferences({
               type="button"
               className="output-reference-link"
               title={[file.name, file.sourceLabel].filter(Boolean).join(' · ')}
-              aria-label={`打开 ${file.name}${file.sourceLabel ? `，${file.sourceLabel}` : ''}${repeated.has(file.name) ? `，${collectionTime(file.publishedAt)}，${file.size} 字节` : ''}`}
+              aria-label={localize('outputFilesOpenWithDetails', {
+                0: file.name,
+                1: file.sourceLabel ? ' · ' + file.sourceLabel : '',
+                2: repeated.has(file.name)
+                  ? localize('fileMetadataBytes', {
+                      0: collectionTime(file.publishedAt),
+                      1: file.size,
+                    })
+                  : '',
+              })}
               onClick={() => onOpen(file)}
             >
               <FileTypeIcon format={outputFileFormat(file.name, file.mediaType)} />

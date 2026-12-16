@@ -1,4 +1,6 @@
 import type { Message } from '@kite-ai/client';
+import { displayText } from '@kite-ai/ui/desktop/messages';
+
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { NativeFileChange } from './file-changes-bridge';
 import type { NativeBridge, NativeResult, NativeSelection } from './native-bridge';
@@ -157,7 +159,8 @@ export function useNativeFileTargets({
       }
       if (active) publish(false);
     })().catch(() => {
-      if (active) publish(false, '部分工具记录目前不可读，尚无法确认全部文件操作。');
+      if (active)
+        publish(false, displayText('content', 'someToolRecordsAreUnavailableFileOperations'));
     });
     return () => {
       active = false;

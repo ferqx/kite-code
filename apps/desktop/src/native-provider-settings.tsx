@@ -4,15 +4,8 @@ import {
   Input,
   SettingsActionIcon as ProviderIcon,
 } from '@kite-ai/ui/desktop';
-import {
-  type RefObject,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
+import { type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type {
   NativeProvider,
@@ -37,6 +30,8 @@ import {
   providerPresetOptions,
 } from './native-provider-directory';
 import { NativeProviderImportPanel, type ProviderDirectoryState } from './native-provider-import';
+import { providerKeyHelp } from './native-provider-key-help';
+import { providerDisplayLabel } from './native-provider-labels';
 import { NativeProviderModelAddRow, useModelAddBatch } from './native-provider-model-add';
 import { NativeProviderModelDraft, useProviderModelDraft } from './native-provider-model-draft';
 import {
@@ -114,12 +109,11 @@ export function NativeProviderSettings({
   onActivityChange?: (activity: NativeProviderSettingsActivity) => void;
   acquireWrite?: () => (() => void) | undefined;
 }) {
+  const settingsCopy = useTranslation('settings');
+
   const fieldId = useId();
   const [facts, setFacts] = useState<NativeProviderSettingsFacts>();
-  const presetOptions = useMemo(
-    () => providerPresetOptions(facts?.providers ?? []),
-    [facts?.providers],
-  );
+  const presetOptions = providerPresetOptions(facts?.providers ?? []);
   const [imported, setImported] = useState<ImportedConnection>();
   const [providerId, setProviderId] = useState<NativeProvider>();
   const [compatiblePreset, setCompatiblePreset] = useState<CompatibleProviderPreset>();
@@ -150,7 +144,10 @@ export function NativeProviderSettings({
       }
     | undefined
   >(undefined);
-  const [directory, setDirectory] = useState<ProviderDirectoryState>({});
+  const [directoryState, setDirectory] = useState<ProviderDirectoryState>({});
+  const directory = directoryState.error
+    ? { ...directoryState, error: directoryError(directoryState.error) }
+    : directoryState;
   const draft = useProviderModelDraft();
   const pendingModel = useModelAddBatch();
   const creating = panelMode === 'add';
@@ -158,13 +155,21 @@ export function NativeProviderSettings({
   const directoryRead = useRef<string | undefined>(undefined);
   const [fieldError, setFieldError] = useState<{
     field: 'name' | 'url' | 'key' | 'models';
-    message: string;
+    message: Parameters<typeof settingsCopy>[0];
   }>();
-  const [error, setErrorState] = useState(''),
+  type Failure =
+    | ''
+    | {
+        key: Parameters<typeof settingsCopy>[0];
+        action?: Parameters<typeof settingsCopy>[0];
+        blocked?: string;
+        models?: boolean;
+      };
+  const [error, setErrorState] = useState<Failure>(''),
     [reading, setReading] = useState(false),
     [writingOperation, setWritingOperation] = useState<'save' | 'remove' | 'lookup'>();
   const writing = writingOperation !== undefined;
-  const [dismissedError, setDismissedError] = useState<string>();
+  const [dismissedError, setDismissedError] = useState<Failure>();
   useEffect(() => {
     if (!error) setDismissedError(undefined);
   }, [error]);
@@ -172,9 +177,16 @@ export function NativeProviderSettings({
   const [lookupCompletion, setLookupCompletion] = useState(0);
   const identity = `${generation}/${selection?.storeId}/${selection?.session.id}/${selection?.viewSelection}`;
   const feedback = useNativeSettingsFeedback(identity, onError);
-  function setError(message: string) {
+  function describeError(failure: Failure) {
+    if (!failure) return '';
+    return (
+      (failure.blocked && removalBlockedMessage(failure.blocked, failure.models)) ||
+      settingsCopy(failure.key, failure.action ? { 0: settingsCopy(failure.action) } : undefined)
+    );
+  }
+  function setError(message: Failure) {
     setErrorState(message);
-    if (message) feedback.report('operation', message);
+    if (message) feedback.report('operation', describeError(message));
   }
   const awaitingOriginal = useRef<SentProviderChange | undefined>(
     sentProviderChanges.get(retentionKey)?.get(identity),
@@ -288,13 +300,19 @@ export function NativeProviderSettings({
   const additions = [...selectedModels].filter((model) => !savedNames.has(model)).length;
   const inline = panelMode === 'edit' && !!models && !!connection;
   const addingModels = inline && detailAction.current === 'add-models';
-  const panelTitle = addingModels ? '添加模型' : panelMode === 'edit' ? '编辑提供商' : '新增提供商';
+  const panelTitle = addingModels
+    ? settingsCopy('addModel')
+    : panelMode === 'edit'
+      ? settingsCopy('editProvider')
+      : settingsCopy('addProvider');
   const editingLabel =
     provider && connection
       ? connectionLabel(provider, connection)
       : provider
-        ? (compatiblePreset?.label ?? presetLabel(provider))
-        : '选择服务商预设';
+        ? compatiblePreset
+          ? providerDisplayLabel(compatiblePreset.label)
+          : presetLabel(provider)
+        : settingsCopy('choosePreset');
   function remember(submission: NativeProviderSubmission) {
     settleSent(submission);
     if (
@@ -448,7 +466,7 @@ export function NativeProviderSettings({
           feedback.reset('read');
         } else if (!valid) {
           requireRecovery(response.errors[0] ?? 'configuration_unavailable');
-          feedback.report('read', '提供商配置不可用，请检查配置后重新打开设置。');
+          feedback.report('read', settingsCopy('providerSettingsUnavailableCheckConfigurationAnd'));
         }
         return valid;
       } catch (cause) {
@@ -456,11 +474,14 @@ export function NativeProviderSettings({
           requireRecovery(safeError(cause));
           setFacts((previous) => (previous ? { ...previous, canWrite: false } : undefined));
           if (!afterSave || editing === editorVersion.current) {
-            const message = afterSave
-              ? `${afterSave === 'remove' ? '已删除' : '已保存'}，但无法刷新配置。请查看当前状态，不要重复提交。`
-              : '暂时无法读取提供商配置，请稍后重新打开设置。';
-            setErrorState(message);
-            feedback.report('read', message);
+            const failure: Failure = afterSave
+              ? {
+                  key: 'item0ButRefreshFailedCheckCurrent',
+                  action: afterSave === 'remove' ? 'deleted' : 'saved',
+                }
+              : { key: 'cannotLoadProvidersReopenSettingsLater' };
+            setErrorState(failure);
+            feedback.report('read', describeError(failure));
           }
         }
         return false;
@@ -577,7 +598,7 @@ export function NativeProviderSettings({
       } else
         feedback.report(
           `terminal/${entry.commandId}`,
-          '提供商更改未能完成，请查看当前配置后重试。',
+          displayText('settings', 'providerChangeFailedCheckCurrentSettings'),
         );
       requireRecovery();
       settled = true;
@@ -696,7 +717,7 @@ export function NativeProviderSettings({
     } catch (cause) {
       if (isCurrent()) {
         close();
-        setError(removalBlockedMessage(safeError(cause)) ?? '无法打开删除确认，请重试。');
+        setError({ blocked: safeError(cause), key: 'cannotOpenDeletionConfirmationRetry' });
       }
       return;
     } finally {
@@ -804,7 +825,7 @@ export function NativeProviderSettings({
   }, [providerId, compatiblePreset, connectionId, panelMode, panelHost, editorControl, inline]);
   function validConnectionDraft() {
     if (!validEndpoint(baseURL.trim())) {
-      setFieldError({ field: 'url', message: '请输入有效的 HTTP 或 HTTPS 服务地址。' });
+      setFieldError({ field: 'url', message: 'enterAValidHTTPOrHTTPS' });
       urlField.current?.focus();
       return false;
     }
@@ -813,7 +834,7 @@ export function NativeProviderSettings({
       (requiresCredential && credential === 'none') ||
       (credential === 'keep' && !connection?.hasCredential)
     ) {
-      setFieldError({ field: 'key', message: '请输入 API key。' });
+      setFieldError({ field: 'key', message: 'enterAnAPIKey' });
       keyField.current?.focus();
       return false;
     }
@@ -859,7 +880,7 @@ export function NativeProviderSettings({
       } else setDirectory({ names: response.modelNames });
     } catch (cause) {
       if (currentRead()) {
-        const message = directoryError(safeError(cause));
+        const message = safeError(cause);
         setDirectory((previous) => ({ names: previous.names, error: message }));
       }
     } finally {
@@ -886,7 +907,7 @@ export function NativeProviderSettings({
         (value) => value.length > 256 || /\r/.test(value) || value.includes(String.fromCharCode(0)),
       )
     ) {
-      setFieldError({ field: 'models', message: '请检查模型 ID，每行一个，最长 256 个字符。' });
+      setFieldError({ field: 'models', message: 'useOneModelIDPerLine' });
       modelsField.current?.focus();
       return false;
     }
@@ -902,26 +923,26 @@ export function NativeProviderSettings({
       if (!result.settings) {
         const selector =
           result.invalidKey === undefined
-            ? '.provider-model-add-row input[aria-label^="模型名称"]'
-            : `.provider-model-add-row[data-added-key="${result.invalidKey}"] input[aria-label^="模型名称"]`;
+            ? '.provider-model-add-row input[data-model-name]'
+            : `.provider-model-add-row[data-added-key="${result.invalidKey}"] input[data-model-name]`;
         document.querySelector<HTMLInputElement>(selector)?.focus({ preventScroll: true });
         return;
       }
       pendingRows = result.settings;
     }
     if (!name.trim()) {
-      setFieldError({ field: 'name', message: '请输入提供商名称。' });
+      setFieldError({ field: 'name', message: 'enterAProviderName' });
       nameField.current?.focus();
       return;
     }
     if (!validConnectionDraft()) return;
     if (creating && !draft.rows.length && needsModel) {
       setFieldError(undefined);
-      beginAddModel('请输入至少一个模型 ID。');
+      beginAddModel(settingsCopy('enterAtLeastOneModelID'));
       return;
     }
     if (!creating && directory.names && !selectedModels.size) {
-      setFieldError({ field: 'models', message: '请输入至少一个模型 ID。' });
+      setFieldError({ field: 'models', message: 'enterAtLeastOneModelID' });
       modelsField.current?.focus();
       return;
     }
@@ -1047,7 +1068,7 @@ export function NativeProviderSettings({
       signal.removeEventListener('abort', cancel);
       if (directoryRead.current === readId) directoryRead.current = undefined;
     }
-    if (!names.length) return '已是最新';
+    if (!names.length) return settingsCopy('upToDate');
     const applied = await submit(
       {
         kind: 'upsert',
@@ -1058,7 +1079,7 @@ export function NativeProviderSettings({
       undefined,
       true,
     );
-    if (applied) return `新增 ${names.length} 个模型`;
+    if (applied) return settingsCopy('add0Models', { 0: String(names.length) });
     return;
   }
   async function submit(
@@ -1075,7 +1096,7 @@ export function NativeProviderSettings({
     feedback.reset('operation');
     const removesModels = !!operation.removeModelNames?.length;
     const removes = operation.kind === 'remove' || removesModels;
-    const action = removes ? '删除' : '保存';
+    const action = removes ? 'delete' : 'save';
     const sent: SentProviderChange = {
       storeId: facts.storeId,
       observationId: facts.observationId,
@@ -1123,17 +1144,16 @@ export function NativeProviderSettings({
           return;
         await refreshApplied(operation, editing);
       } else if (response.phase === 'unknown') {
-        setError(`${action}结果未确认，请查看原操作结果，不要重复提交。`);
+        setError({ key: 'item0UnconfirmedCheckTheOriginalResult', action });
       } else {
         requireRecovery(response.error ?? 'configuration_unavailable');
         setFacts((previous) => (previous ? { ...previous, canWrite: false } : undefined));
-        setError(
-          (removesModels
-            ? removalBlockedMessage(response.error ?? '', true)
-            : operation.kind === 'remove'
-              ? removalBlockedMessage(response.error ?? '')
-              : undefined) || `${action}未能完成，请检查当前配置后重试。`,
-        );
+        setError({
+          key: 'item0FailedCheckCurrentSettingsAnd',
+          action,
+          blocked: removesModels || operation.kind === 'remove' ? response.error : undefined,
+          models: removesModels,
+        });
       }
     } catch (cause) {
       const code = safeError(cause);
@@ -1148,15 +1168,14 @@ export function NativeProviderSettings({
         }
         requireRecovery(code);
         if (editorVersion.current === editing)
-          setError(
-            rejected
-              ? (removesModels
-                  ? removalBlockedMessage(code, true)
-                  : operation.kind === 'remove'
-                    ? removalBlockedMessage(code)
-                    : undefined) || `${action}未能完成，请检查当前配置后重试。`
-              : `${action}结果未确认，请查看原操作结果，不要重复提交。`,
-          );
+          setError({
+            key: rejected
+              ? 'item0FailedCheckCurrentSettingsAnd'
+              : 'item0UnconfirmedCheckTheOriginalResult',
+            action,
+            blocked: rejected && (removesModels || operation.kind === 'remove') ? code : undefined,
+            models: removesModels,
+          });
       }
     } finally {
       release?.();
@@ -1219,7 +1238,9 @@ export function NativeProviderSettings({
       remember(response);
       if (response.phase === 'applied' && current.current === original) notifyApplied(response);
       if (current.current === original && editing === editorVersion.current) {
-        setError(response.phase === 'failed' ? '提供商更改未能完成，请检查当前配置后重试。' : '');
+        setError(
+          response.phase === 'failed' ? { key: 'providerChangeFailedCheckSettingsAnd' } : '',
+        );
         if (response.phase === 'failed') {
           requireRecovery(response.error ?? 'configuration_unavailable');
           setFacts((previous) => (previous ? { ...previous, canWrite: false } : undefined));
@@ -1236,7 +1257,7 @@ export function NativeProviderSettings({
     } catch {
       if (mounted.current && current.current === original && editing === editorVersion.current) {
         recovery.current.cause = 'network_outcome_unknown';
-        setError('暂时无法核对结果，请保留原操作并稍后查看。');
+        setError({ key: 'resultUnavailableKeepTheOriginalOperation' });
       }
     } finally {
       if (mounted.current && current.current === original) {
@@ -1284,7 +1305,7 @@ export function NativeProviderSettings({
           else
             feedback.report(
               `terminal/${submission.commandId}`,
-              '提供商更改未能完成，请查看当前配置后重试。',
+              settingsCopy('providerChangeFailedCheckCurrentSettings'),
             );
           requireRecovery();
           await read();
@@ -1293,7 +1314,7 @@ export function NativeProviderSettings({
       } catch (cause) {
         if (mounted.current && current.current === original) {
           recovery.current.cause = safeError(cause);
-          setError('暂时无法核对提供商更改，请保留原操作并稍后查看。');
+          setError({ key: 'providerChangeUnconfirmedKeepTheOperation' });
         }
         return;
       }
@@ -1326,7 +1347,7 @@ export function NativeProviderSettings({
           else
             feedback.report(
               `terminal/${response.commandId}`,
-              '提供商更改未能完成，请查看当前配置后重试。',
+              settingsCopy('providerChangeFailedCheckCurrentSettings'),
             );
         }
         remember(response);
@@ -1335,7 +1356,7 @@ export function NativeProviderSettings({
       } catch (cause) {
         if (mounted.current && current.current === original) {
           recovery.current.cause = safeError(cause);
-          setError('暂时无法核对提供商更改，请保留原操作并稍后查看。');
+          setError({ key: 'providerChangeUnconfirmedKeepTheOperation' });
         }
       } finally {
         if (mounted.current && current.current === original) {
@@ -1348,7 +1369,7 @@ export function NativeProviderSettings({
     } else if (recovery.current.needsRead) await read();
   };
   const unresolvedSubmissions = originals.filter((submission) => submission.phase === 'unknown');
-  const visibleError = error !== dismissedError ? error : '';
+  const visibleError = error !== dismissedError ? describeError(error) : '';
   const configurationReadOnly = facts && !facts.canWrite && !pending && !reading;
   const toast =
     !feedback.handled && visibleError
@@ -1357,7 +1378,7 @@ export function NativeProviderSettings({
   const notices = (
     <>
       {!!unresolvedSubmissions.length && (
-        <section aria-label="待确认的提供商更改">
+        <section aria-label={settingsCopy('pendingProviderChanges')}>
           {unresolvedSubmissions.map((submission) => (
             <div key={submission.commandId}>
               <span>
@@ -1365,23 +1386,29 @@ export function NativeProviderSettings({
                   facts?.providers.find((entry) => entry.id === submission.operation.provider)
                     ?.label ||
                   submission.operation.provider}
-                ：{submission.operation.kind === 'remove' ? '删除' : '保存'}结果待确认。
+                ：
+                {submission.operation.kind === 'remove'
+                  ? settingsCopy('delete')
+                  : settingsCopy('save')}
+                {settingsCopy('resultPending')}
               </span>
               {facts && submission.storeId !== facts.storeId && (
-                <span>此更改来自先前的数据源。</span>
+                <span>{settingsCopy('changeFromAPreviousDataSource')}</span>
               )}
               <Button
                 type="button"
                 disabled={reading || writing}
                 onClick={() => void lookup(submission)}
               >
-                查看结果
+                {settingsCopy('viewResult')}
               </Button>
             </div>
           ))}
         </section>
       )}
-      {panelMode && configurationReadOnly && !error && <p role="status">当前配置只读。</p>}
+      {panelMode && configurationReadOnly && !error && (
+        <p role="status">{settingsCopy('readonlySettings')}</p>
+      )}
     </>
   );
   const modelImport = (
@@ -1392,7 +1419,7 @@ export function NativeProviderSettings({
       directoryList={directoryList}
       modelsField={modelsField}
       modelNames={modelNames}
-      error={fieldError?.field === 'models' ? fieldError.message : undefined}
+      error={fieldError?.field === 'models' ? settingsCopy(fieldError.message) : undefined}
       addingModels={addingModels || creating}
       manualModel={compatiblePreset?.manualModel}
       existing={creating ? draft.names : (connection?.modelNames ?? [])}
@@ -1409,7 +1436,10 @@ export function NativeProviderSettings({
   const actions = (
     <>
       {!inline && !creating && additions > 0 && (
-        <span className="provider-additions">新增 {additions} 个模型，保存后可启用</span>
+        <span className="provider-additions">
+          {settingsCopy('providerSettingsAdd')}
+          {additions} {settingsCopy('modelsAvailableAfterSaving')}
+        </span>
       )}
       <Button
         className="provider-button"
@@ -1417,7 +1447,7 @@ export function NativeProviderSettings({
         disabled={inline && writing}
         onClick={inline ? resetConnection : requestEditorClose}
       >
-        取消
+        {settingsCopy('cancel')}
       </Button>
       {addingModels && (
         <Button
@@ -1427,25 +1457,25 @@ export function NativeProviderSettings({
           disabled={writing}
           onClick={pendingModel.addRow}
         >
-          添加一行
+          {settingsCopy('addRow')}
         </Button>
       )}
       <Button
         className="provider-button provider-save"
         type="submit"
         form={`${fieldId}-connection-form`}
-        aria-label={addingModels ? '添加模型' : '保存提供商配置'}
+        aria-label={addingModels ? settingsCopy('addModel') : settingsCopy('saveProviderSettings')}
         disabled={!writable || directory.loading || (creating && draft.adding)}
         aria-busy={writingOperation === 'save' || undefined}
       >
         <ButtonSpinner active={writingOperation === 'save'} />
         {addingModels
           ? pendingModel.rows.length > 1
-            ? `添加 ${pendingModel.rows.length} 个模型`
-            : '添加模型'
+            ? settingsCopy('providerSettingsAdd0Models', { 0: String(pendingModel.rows.length) })
+            : settingsCopy('addModel')
           : inline
-            ? '保存'
-            : '保存提供商配置'}
+            ? settingsCopy('save')
+            : settingsCopy('saveProviderSettings')}
       </Button>
     </>
   );
@@ -1478,18 +1508,18 @@ export function NativeProviderSettings({
       >
         {!provider ? (
           <p className="provider-notice" role="status">
-            正在后台读取提供商配置。
+            {settingsCopy('loadingProviderSettingsInBackground')}
           </p>
         ) : panelMode !== 'add' && !connection ? (
           <div className="provider-editor right-sidebar-editor">
             <div className="provider-editor-body right-sidebar-editor-body">
               <p className="provider-notice" role="status">
-                此提供商已不在最新配置中，请返回列表重新选择。
+                {settingsCopy('providerNoLongerConfiguredReturnTo')}
               </p>
             </div>
             <footer className="provider-editor-footer right-sidebar-editor-footer">
               <Button className="provider-button" type="button" onClick={requestEditorClose}>
-                返回列表
+                {settingsCopy('backToList')}
               </Button>
             </footer>
           </div>
@@ -1501,13 +1531,13 @@ export function NativeProviderSettings({
               {!!models && !inline && notices}
               {draftStale && (
                 <p className="provider-notice provider-notice-error" role="alert">
-                  已重新读取配置，当前草稿已保留。请从列表重新打开此提供商，核对最新配置后再提交。
+                  {settingsCopy('settingsReloadedDraftKeptReopenProvider')}
                 </p>
               )}
               <form
                 id={`${fieldId}-connection-form`}
                 className={creating ? 'provider-create-fields' : 'provider-saved-fields'}
-                aria-label={`${editingLabel} 配置`}
+                aria-label={settingsCopy('item0Settings', { 0: String(editingLabel) })}
                 noValidate
                 onSubmit={(event) => {
                   event.preventDefault();
@@ -1528,16 +1558,16 @@ export function NativeProviderSettings({
               >
                 <section
                   className="provider-form-section provider-connection"
-                  aria-label="提供商连接"
+                  aria-label={settingsCopy('providerConnection')}
                 >
                   <div className="provider-form-grid provider-basics">
                     {panelMode === 'add' && (
                       <label className="provider-field" htmlFor={`${fieldId}-field-1`}>
-                        <span>服务商预设</span>
+                        <span>{settingsCopy('providerPreset')}</span>
                         <NativeSettingsSelect
                           id={`${fieldId}-field-1`}
                           ref={presetField}
-                          aria-label="服务商预设"
+                          aria-label={settingsCopy('providerPreset')}
                           value={compatiblePreset?.id ?? provider.id}
                           disabled={writing}
                           onValueChange={(value) => {
@@ -1556,11 +1586,11 @@ export function NativeProviderSettings({
                       </label>
                     )}
                     <label className="provider-field" htmlFor={`${fieldId}-field-2`}>
-                      <span>提供商名称</span>
+                      <span>{settingsCopy('providerName')}</span>
                       <Input
                         id={`${fieldId}-field-2`}
                         ref={nameField}
-                        aria-label="提供商名称"
+                        aria-label={settingsCopy('providerName')}
                         aria-describedby={
                           fieldError?.field === 'name' ? `${fieldId}-name-error` : undefined
                         }
@@ -1576,15 +1606,15 @@ export function NativeProviderSettings({
                     </label>
                     {fieldError?.field === 'name' && (
                       <p className="provider-field-error" id={`${fieldId}-name-error`} role="alert">
-                        {fieldError.message}
+                        {settingsCopy(fieldError.message)}
                       </p>
                     )}
                     {editableProtocol(provider.id) ? (
                       <label className="provider-field" htmlFor={`${fieldId}-field-3`}>
-                        <span>API 协议</span>
+                        <span>{settingsCopy('apiProtocol')}</span>
                         <NativeSettingsSelect
                           id={`${fieldId}-field-3`}
-                          aria-label="API 协议"
+                          aria-label={settingsCopy('apiProtocol')}
                           aria-describedby={`${fieldId}-protocol-help`}
                           value={protocol}
                           disabled={writing}
@@ -1599,11 +1629,11 @@ export function NativeProviderSettings({
                       </label>
                     ) : (
                       <div className="provider-field">
-                        <span>API 协议</span>
+                        <span>{settingsCopy('apiProtocol')}</span>
                         <output
                           className="provider-fixed-protocol"
-                          aria-label="API 协议"
-                          title="此连接使用固定协议"
+                          aria-label={settingsCopy('apiProtocol')}
+                          title={settingsCopy('fixedProtocol')}
                         >
                           {protocol === 'responses' ? 'Responses' : 'Chat Completions'}
                           <ProviderIcon name="locked" />
@@ -1613,15 +1643,15 @@ export function NativeProviderSettings({
                   </div>
                   {editableProtocol(provider.id) && (
                     <p className="sr-only" id={`${fieldId}-protocol-help`}>
-                      协议变更后，已有会话仍须使用原协议。
+                      {settingsCopy('existingChatsMustKeepUsingTheir')}
                     </p>
                   )}
                   <label className="provider-field" htmlFor={`${fieldId}-field-4`}>
-                    <span>服务地址</span>
+                    <span>{settingsCopy('serviceURL')}</span>
                     <Input
                       id={`${fieldId}-field-4`}
                       ref={urlField}
-                      aria-label="服务地址"
+                      aria-label={settingsCopy('serviceURL')}
                       aria-describedby={
                         fieldError?.field === 'url' ? `${fieldId}-url-error` : `${fieldId}-url-help`
                       }
@@ -1640,14 +1670,14 @@ export function NativeProviderSettings({
                   </label>
                   {fieldError?.field === 'url' ? (
                     <p className="provider-field-error" id={`${fieldId}-url-error`} role="alert">
-                      {fieldError.message}
+                      {settingsCopy(fieldError.message)}
                     </p>
                   ) : (
                     <p
                       className={inline ? 'sr-only' : 'provider-field-help'}
                       id={`${fieldId}-url-help`}
                     >
-                      填写 API 基础地址，无需追加 /chat/completions 或 /responses。
+                      {settingsCopy('enterTheAPIBaseURLWithout')}
                     </p>
                   )}
                 </section>
@@ -1657,15 +1687,15 @@ export function NativeProviderSettings({
                 >
                   <h4 id={`${fieldId}-credential-heading`}>
                     <ProviderIcon name="shield" />
-                    {showCredentialChoice ? '访问凭据' : 'API key'}
+                    {showCredentialChoice ? settingsCopy('accessCredentials') : 'API key'}
                   </h4>
                   <div className="provider-form-grid provider-credentials">
                     {showCredentialChoice && (
                       <label className="provider-field" htmlFor={`${fieldId}-field-5`}>
-                        <span>凭据</span>
+                        <span>{settingsCopy('credentials')}</span>
                         <NativeSettingsSelect
                           id={`${fieldId}-field-5`}
-                          aria-label="凭据处理"
+                          aria-label={settingsCopy('credentialHandling')}
                           value={credential}
                           disabled={writing}
                           onValueChange={(value) => {
@@ -1676,11 +1706,11 @@ export function NativeProviderSettings({
                           }}
                           options={[
                             ...(connection?.hasCredential
-                              ? [{ value: 'keep', label: '保留已保存凭据' }]
+                              ? [{ value: 'keep', label: settingsCopy('keepSavedCredentials') }]
                               : []),
-                            { value: 'replace', label: '保存新 API key' },
+                            { value: 'replace', label: settingsCopy('saveNewAPIKey') },
                             ...(!requiresCredential
-                              ? [{ value: 'none', label: '不使用凭据' }]
+                              ? [{ value: 'none', label: settingsCopy('noCredentials') }]
                               : []),
                           ]}
                         />
@@ -1701,7 +1731,7 @@ export function NativeProviderSettings({
                           autoComplete="off"
                           spellCheck={false}
                           type="password"
-                          placeholder="输入 API key"
+                          placeholder={settingsCopy('enterAPIKey')}
                           value={secret}
                           disabled={writing}
                           aria-invalid={fieldError?.field === 'key'}
@@ -1716,7 +1746,7 @@ export function NativeProviderSettings({
                   </div>
                   {fieldError?.field === 'key' ? (
                     <p className="provider-field-error" id={`${fieldId}-key-error`} role="alert">
-                      {fieldError.message}
+                      {settingsCopy(fieldError.message)}
                     </p>
                   ) : (
                     <p
@@ -1734,11 +1764,13 @@ export function NativeProviderSettings({
                       {credential === 'keep'
                         ? baseURL.trim().replace(/\/$/, '') !==
                           connection?.baseURL.replace(/\/$/, '')
-                          ? '服务地址已更改。保存后将向新地址发送原凭据。获取目录前请更换密钥。'
-                          : '继续使用已保存的凭据，无需重新输入。'
+                          ? settingsCopy('urlChangedSavingSendsExistingCredentials')
+                          : settingsCopy('savedCredentialsWillBeReused')
                         : credential === 'none'
-                          ? '此连接不会附带 API key。'
-                          : (compatiblePreset?.keyHelp ?? '提交后清空输入，密钥不会回显。')}
+                          ? settingsCopy('noAPIKeySentWithThis')
+                          : compatiblePreset
+                            ? providerKeyHelp(compatiblePreset.id, compatiblePreset.keyHelp)
+                            : settingsCopy('inputClearsOnSubmitTheKey')}
                     </p>
                   )}
                 </section>
@@ -1771,19 +1803,21 @@ export function NativeProviderSettings({
     ) : null;
   return (
     <section
-      aria-label={models ? '提供商与模型设置' : '提供商设置'}
+      aria-label={
+        models ? settingsCopy('providerAndModelSettings') : settingsCopy('providerSettings')
+      }
       className={`provider-settings${models ? ' provider-model-settings' : ''}`}
       aria-busy={reading || models?.reading || undefined}
     >
       <NativeSettingsHeading
-        title={models ? '提供商与模型' : '提供商'}
+        title={models ? settingsCopy('providersModels') : settingsCopy('provider')}
         actions={
           <div className="provider-page-actions">
             {!models && (
               <Button
                 className="provider-button provider-refresh"
                 type="button"
-                aria-label="刷新提供商配置"
+                aria-label={settingsCopy('refreshProviders')}
                 disabled={reading || writing}
                 onClick={() => {
                   feedback.reset('read');
@@ -1791,7 +1825,7 @@ export function NativeProviderSettings({
                 }}
               >
                 <ProviderIcon name="refresh" />
-                <span>刷新配置</span>
+                <span>{settingsCopy('refreshSettings')}</span>
               </Button>
             )}
             <Button
@@ -1804,7 +1838,7 @@ export function NativeProviderSettings({
               onClick={(event) => add(event.currentTarget)}
             >
               <ProviderIcon name="plus" />
-              新增提供商
+              {settingsCopy('addProvider')}
             </Button>
           </div>
         }
@@ -1866,7 +1900,11 @@ export function NativeProviderSettings({
           createPortal(
             <NativeSettingsDetail
               id={`${fieldId}-editor`}
-              label={provider ? `${editingLabel} 配置` : '新增提供商'}
+              label={
+                provider
+                  ? settingsCopy('item0Settings', { 0: String(editingLabel) })
+                  : settingsCopy('addProvider')
+              }
               title={panelTitle}
               mark={
                 provider && (

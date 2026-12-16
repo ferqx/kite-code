@@ -6,6 +6,7 @@ import {
   type NativeOutputSource,
   nativeOutputSourceKey,
 } from '../src/output-files-bridge';
+import { nativeText } from './native-copy';
 
 type Root = {
   revision: number;
@@ -91,7 +92,7 @@ export class NativeOutputDisplayVersions {
         runId: child.childRun.id,
         parentRunId: child.run.id,
         carrierExecutionId: child.execution.id,
-        name: child.childSession.title || '子 Agent',
+        name: child.childSession.title || nativeText('subagent'),
       });
     for (const source of page.outputs)
       if (source.child)

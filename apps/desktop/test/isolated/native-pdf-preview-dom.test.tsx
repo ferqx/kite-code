@@ -17,6 +17,7 @@ test.each([
   const isImage = mediaType.startsWith('image/');
   const paged = /\.(pdf|docx|xlsx|pptx)$/.test(name);
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { pretendToBeVisual: true });
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   dom.window.HTMLElement.prototype.scrollIntoView = () => {};
   const keys = [
     'window',
@@ -180,6 +181,23 @@ test.each([
     await act(async () => failPreview!(Error('render_failed')));
     expect(loader()).toHaveLength(0);
     expect(document.querySelector('.native-file-preview-error p')?.textContent).toBe('预览失败');
+    const retry = button('重试');
+    const before = opens;
+    for (const [locale, heading, label] of [
+      ['ja-JP', 'プレビュー失敗', '再試行'],
+      ['zh-CN', '预览失败', '重试'],
+    ] as const) {
+      await act(() => {
+        Object.defineProperty(dom.window.navigator, 'language', {
+          configurable: true,
+          value: locale,
+        });
+        dom.window.dispatchEvent(new dom.window.Event('languagechange'));
+      });
+      expect(document.querySelector('.native-file-preview-error p')?.textContent).toBe(heading);
+      expect(button(label)).toBe(retry);
+      expect(opens).toBe(before);
+    }
     expect(button('打开文件')?.getAttribute('aria-disabled')).toBe('false');
     await act(async () => button('另存为')!.click());
     expect(saves).toEqual([name]);

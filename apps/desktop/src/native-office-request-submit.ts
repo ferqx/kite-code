@@ -1,4 +1,6 @@
 import type { OutputFileSummary } from '@kite-ai/client';
+import { displayText } from '@kite-ai/ui/desktop/messages';
+
 import { composeBrowserDraft } from './browser-annotation-content';
 import type { NativeBridge, NativeSelection } from './native-bridge';
 import { nativeTextIntent } from './native-input';
@@ -20,7 +22,10 @@ export async function submitOfficeRequest(options: {
 }): Promise<OfficeRequestOutcome> {
   const { bridge, generation, selection, file, isCurrent } = options;
   if (!options.prompt.trim() || !isCurrent() || file.storeId !== selection.storeId)
-    return { status: 'failed', message: '会话已变化或请求为空，请重新选择。' };
+    return {
+      status: 'failed',
+      message: displayText('activity', 'chatChangedOrRequestEmptySelectAgain'),
+    };
   const id = crypto.randomUUID();
   const commandId = crypto.randomUUID();
   const target = {
@@ -78,21 +83,21 @@ export async function submitOfficeRequest(options: {
     if (['failed', 'rejected'].includes(phase))
       return {
         status: 'failed',
-        message: '请求未发送，请检查会话状态后重试。',
+        message: displayText('activity', 'requestNotSentCheckChatAndRetry'),
       };
     return {
       status: 'unknown',
-      message: '发送结果待核实，请检查会话，勿重复发送。',
+      message: displayText('activity', 'deliveryUnconfirmedCheckTheChatBeforeResending'),
     };
   } catch {
     return dispatched
       ? {
           status: 'unknown',
-          message: '发送结果待核实，请检查会话，勿重复发送。',
+          message: displayText('activity', 'deliveryUnconfirmedCheckTheChatBeforeResending'),
         }
       : {
           status: 'failed',
-          message: '请求未发送，请检查模型、文件和会话状态后重试。',
+          message: displayText('activity', 'requestNotSentCheckTheModelFiles'),
         };
   } finally {
     // This id belongs only to the inline request. Imported files and caller journal

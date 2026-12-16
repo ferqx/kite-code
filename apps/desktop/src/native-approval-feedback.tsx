@@ -1,3 +1,5 @@
+import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
+
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { NativeApprovalNotice } from './native-approval-presentation';
 import { NativeToast } from './native-message';
@@ -6,10 +8,10 @@ const identity = (notice: NativeApprovalNotice) =>
   JSON.stringify([notice.key, notice.phase, notice.commandId, notice.retryable]);
 const errorText = (notice: NativeApprovalNotice) =>
   notice.retryable
-    ? '审批回答未提交，请核对当前请求后重试。'
+    ? displayText('activity', 'approvalResponseNotSubmittedCheckTheCurrent')
     : notice.phase === 'unknown'
-      ? '未能确认审批答复结果，不会重复提交。'
-      : '审批提交失败，未确认获得批准。';
+      ? displayText('activity', 'couldNotConfirmTheApprovalResponseIt')
+      : displayText('activity', 'approvalSubmissionFailedApprovalHasNotBeen');
 
 type Props = {
   scope?: string;
@@ -39,6 +41,8 @@ function ApprovalToastScope({
   container,
   dismissedFailures,
 }: Props & { dismissedFailures: Set<string> }) {
+  const uiText = useTranslation('activity');
+
   const [dismissed, setDismissed] = useState(new Set<string>());
   const [lookup, setLookup] = useState<{ key: string; failed: boolean }>();
   const flight = useRef<string | undefined>(undefined);
@@ -85,12 +89,12 @@ function ApprovalToastScope({
         role: 'alert',
         text:
           lookup?.key === activeKey && lookup.failed
-            ? '暂时无法核对原审批答复，请稍后重试。不会重复提交。'
+            ? uiText('cannotVerifyTheOriginalApprovalResponseRight')
             : errorText(notice) +
-              (pending.length > 1 ? `另有 ${pending.length - 1} 项审批异常。` : ''),
+              (pending.length > 1 ? uiText('additionalApprovalIssues', [pending.length - 1]) : ''),
         actions: [
           {
-            label: '核对原答复',
+            label: uiText('verifyOriginalResponse'),
             disabled: flight.current === activeKey,
             onClick: () => {
               if (

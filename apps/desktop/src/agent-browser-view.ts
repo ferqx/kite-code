@@ -1,4 +1,5 @@
 import type { PublicView } from '@kite-ai/client';
+import { displayText } from '@kite-ai/ui/desktop/messages';
 
 export const AGENT_BROWSER_EXTENSION = 'builtin.browser';
 export const AGENT_BROWSER_CONTENT = 'application/vnd.kite.browser-view+json';
@@ -208,17 +209,25 @@ export function agentBrowserQuote(view: AgentBrowserView, note: string): string 
 /** Runtime diagnostics describe host capability, never a webpage's authority. */
 export function agentBrowserErrorMessage(code: string): string {
   const messages: Record<string, string> = {
-    browser_platform_unsupported:
-      '当前平台尚未支持 Agent 浏览器；目前只有 Linux 具备所需的进程监督实现。',
-    browser_disabled_by_host: '主机已停用 Agent 浏览器。',
-    browser_runtime_unavailable: 'Agent 浏览器运行组件不可用。',
-    browser_executable_unavailable: '未找到可用的 Chrome 或 Chromium 浏览器。',
-    browser_process_boundary_unavailable: '此环境缺少启动浏览器所需的安全进程隔离能力。',
-    browser_private_directory_unavailable: '浏览器的私有数据目录不可用。',
-    browser_frame_unavailable: '暂时无法获取网页画面；旧画面不能用于操作。',
-    browser_action_outcome_unknown: '上一次浏览器操作的结果未知，不能重复执行。',
-    browser_stop_unconfirmed: '尚未确认浏览器进程已经停止。',
-    browser_run_stop_unconfirmed: '尚未确认原浏览器任务的会话轮次已停止。',
+    browser_platform_unsupported: displayText('activity', 'theAgentBrowserIsNotSupportedOn'),
+    browser_disabled_by_host: displayText('activity', 'theHostDisabledTheAgentBrowser'),
+    browser_runtime_unavailable: displayText('activity', 'agentBrowserRuntimeUnavailable'),
+    browser_executable_unavailable: displayText('activity', 'noUsableChromeOrChromiumBrowserFound'),
+    browser_process_boundary_unavailable: displayText(
+      'activity',
+      'thisEnvironmentLacksTheSecureProcessIsolation',
+    ),
+    browser_private_directory_unavailable: displayText(
+      'activity',
+      'browserPrivateDataFolderUnavailable',
+    ),
+    browser_frame_unavailable: displayText('activity', 'cannotCaptureThePageRightNowEarlier'),
+    browser_action_outcome_unknown: displayText('activity', 'thePreviousBrowserActionHasAnUnknown'),
+    browser_stop_unconfirmed: displayText(
+      'activity',
+      'browserProcessTerminationHasNotBeenConfirmed',
+    ),
+    browser_run_stop_unconfirmed: displayText('activity', 'theOriginalBrowserTaskSChatTurn'),
   };
-  return messages[code] ?? '浏览器当前无法继续工作，请先核实主机状态。';
+  return messages[code] ?? displayText('activity', 'theBrowserCannotContinueCheckTheHost');
 }

@@ -1,4 +1,5 @@
 import { NAVIGATION_MIN_WIDTH, NativeButton } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { NativeWindowMenuAction, NativeWindowMenuId } from './native-menu-bridge';
 
@@ -28,11 +29,13 @@ export function NativeWindowFrame({
     forward?: () => void;
   };
 }) {
+  const uiText = useTranslation('activity');
+
   const windows = document.documentElement.dataset.platform === 'windows';
   const mac = document.documentElement.dataset.platform === 'macos';
   const bridge = window.kiteNative;
   const [expanded, setExpanded] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(false);
   const windowFrame = useRef<HTMLDivElement>(null);
   const titlebar = useRef<HTMLDivElement>(null);
   const windowContent = useRef<HTMLDivElement>(null);
@@ -118,7 +121,7 @@ export function NativeWindowFrame({
     const bounds = button.getBoundingClientRect();
     opening.current = true;
     setExpanded(true);
-    setError('');
+    setError(false);
     // Native edit roles must keep the original editor and selection as their target.
     if (document.activeElement === button && previousFocus.current?.isConnected)
       previousFocus.current.focus({ preventScroll: true });
@@ -131,7 +134,7 @@ export function NativeWindowFrame({
       });
       menuClosedAt.current = performance.now();
     } catch {
-      setError('菜单打开失败，请重试。');
+      setError(true);
     } finally {
       opening.current = false;
       setExpanded(false);
@@ -170,8 +173,8 @@ export function NativeWindowFrame({
               ref={menuButton}
               type="button"
               className="native-window-menu-button"
-              aria-label="应用菜单"
-              title={expanded ? undefined : '应用菜单'}
+              aria-label={uiText('appMenu')}
+              title={expanded ? undefined : uiText('appMenu')}
               aria-haspopup="menu"
               aria-expanded={expanded}
               aria-keyshortcuts="F10"
@@ -212,12 +215,12 @@ export function NativeWindowFrame({
             </NativeButton>
           ) : null}
           {navigation && (
-            <nav className="native-window-navigation" aria-label="页面导航">
+            <nav className="native-window-navigation" aria-label={uiText('pageNavigation')}>
               <div ref={navigation.sidebarHost} />
               {(
                 [
-                  ['后退', navigation.back],
-                  ['前进', navigation.forward],
+                  [uiText('back'), navigation.back],
+                  [uiText('forward'), navigation.forward],
                 ] as const
               ).map(([label, run], index) => (
                 <NativeButton
@@ -247,7 +250,7 @@ export function NativeWindowFrame({
           {navigation && <div className="native-window-search" ref={navigation.searchHost} />}
           {error && (
             <span role="alert" className="native-window-menu-error">
-              {error}
+              {uiText('cannotOpenMenuRetry')}
             </span>
           )}
           {windows && navigation?.sessionHeaderHost && (

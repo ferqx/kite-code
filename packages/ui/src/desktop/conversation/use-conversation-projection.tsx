@@ -18,6 +18,7 @@ import { NativeButton } from '../components/ui/button';
 import { Collapsible } from '../components/ui/collapsible';
 import { DeferredProcessContent } from '../DeferredProcessContent';
 import { GeneratedImageSwitcher } from '../GeneratedImageSwitcher';
+import { useTranslation } from '../i18n';
 import { cn } from '../lib/utils';
 import { mcpLoginTraceOutcome } from '../mcp-login-presentation';
 import { completedToolActions, ToolActivity, toolTraceTitle } from '../ToolActivity';
@@ -50,6 +51,8 @@ import type { useConversationState } from './use-conversation-state';
 export function useConversationProjection(
   conversationState: ReturnType<typeof useConversationState>,
 ) {
+  const uiText = useTranslation('activity');
+
   const {
     messages,
     childSessionIdsByTaskId,
@@ -148,7 +151,7 @@ export function useConversationProjection(
       const childSessionId = childSessionIdsByTaskId?.get(child.id.slice('subagent:'.length));
       if (!childSessionId || !onOpenChildSession) return undefined;
       return {
-        label: child.title || '子 Agent',
+        label: child.title || uiText('subagent'),
         onOpen: () => onOpenChildSession(childSessionId),
       };
     };
@@ -603,14 +606,14 @@ export function useConversationProjection(
             startedAtMs:
               current.responsePhase === 'reconnecting' ? undefined : timing?.turnStartedAtMs,
             timerUntilMs: current.timerUntilMs,
-            label: current.automaticAgentSummary ? agentSummaryTurnLabel : runningTurnLabel,
+            label: current.automaticAgentSummary ? agentSummaryTurnLabel() : runningTurnLabel(),
           };
         else if (current.status === 'waiting' && !runningToolTurns.has(runId))
-          summary = { kind: 'notice', label: '正在等待' };
-        else if (current.status === 'cancelling') summary = { kind: 'notice', label: '正在停止' };
-        else if (current.status === 'queued') summary = { kind: 'notice', label: '等待处理' };
+          summary = { kind: 'notice', key: 'waiting' };
+        else if (current.status === 'cancelling') summary = { kind: 'notice', key: 'stopping' };
+        else if (current.status === 'queued') summary = { kind: 'notice', key: 'pending' };
         else if (current.status === 'recovery_required')
-          summary = { kind: 'notice', label: '需要恢复' };
+          summary = { kind: 'notice', key: 'recoveryRequired' };
       }
       if (!summary && (terminal || (!isOngoingTurn(current) && finalReplyByTurn.has(runId)))) {
         const completedRuns = new Set(sections.map((section) => section.turnId!));
@@ -657,7 +660,10 @@ export function useConversationProjection(
       if (renderMessage)
         return (
           <div key={message.presentationKey ?? message.id} className="message-group">
-            <article className={`message ${message.role}`} aria-label={`${message.role} 消息`}>
+            <article
+              className={`message ${message.role}`}
+              aria-label={uiText('conversationProjectionMessages', [message.role])}
+            >
               {renderMessage(message)}
               {turnOutputs}
             </article>
@@ -863,9 +869,9 @@ export function useConversationProjection(
       const waitingForContent = processGroups.length === 0;
       const preparationLabel =
         activity?.status === 'creating_session'
-          ? '正在创建会话…'
+          ? uiText('creatingChat')
           : activity?.status === 'preparing'
-            ? '正在准备回复…'
+            ? uiText('preparingReply')
             : undefined;
       const thinking =
         thinkingTurns.has(entry.turnId) ||
@@ -892,9 +898,9 @@ export function useConversationProjection(
           : undefined;
       const agentWaitLabel =
         typeof waitingForAgents === 'number'
-          ? `正在等待 ${waitingForAgents} 个子 Agent`
+          ? uiText('waitingForSubagents', [waitingForAgents])
           : waitingForAgents
-            ? '正在等待子 Agent 结果'
+            ? uiText('waitingForSubagentResults')
             : undefined;
       const ended = completed || unsuccessful;
       const finishedDuration =
@@ -902,7 +908,9 @@ export function useConversationProjection(
           ? turnElapsedMilliseconds(timing?.turnStartedAtMs, timing?.turnFinishedAtMs)
           : undefined;
       const finishedLabel =
-        finishedDuration === undefined ? '用时未知' : `用时 ${formatTurnElapsed(finishedDuration)}`;
+        finishedDuration === undefined
+          ? uiText('durationUnknown')
+          : uiText('elapsed', [formatTurnElapsed(finishedDuration)]);
       // The Run can end before its final saved reply replaces the live body.
       const lastProcessMessage = processGroups.at(-1)?.[0];
       const retainingReply =
@@ -1061,11 +1069,11 @@ export function useConversationProjection(
         }
         const showFailureFallback =
           !terminal?.suppressFailureNotice && !detailedFailureTurns.has(entry.turnId);
-        const waitingLabel = lastTurnEntry
+        const waitingNotice = lastTurnEntry
           ? failed && showFailureFallback
-            ? '本轮异常结束'
+            ? 'turnEndedUnexpectedly'
             : aborted && showFailureFallback
-              ? '本轮执行已中断'
+              ? 'turnInterrupted'
               : cancelled
                 ? terminal?.suppressStopNotice ||
                   cards.some((card) => {
@@ -1082,29 +1090,33 @@ export function useConversationProjection(
                     );
                   })
                   ? undefined
-                  : '你已停止'
+                  : 'youStoppedThis'
                 : activity?.status === 'recovery_required'
-                  ? '需要恢复'
+                  ? 'recoveryRequired'
                   : activity?.status === 'cancelling'
-                    ? '正在停止'
+                    ? 'stopping'
                     : activity?.status === 'queued'
-                      ? '等待处理'
+                      ? 'pending'
                       : activity?.status === 'waiting' &&
                           !activity.executionUnconfirmed &&
                           !runningTool
-                        ? '正在等待'
+                        ? 'waiting'
                         : !reply &&
                             blocks.length === 0 &&
                             !hasBrowserTask &&
                             !activity?.executionUnconfirmed &&
                             !activity?.unavailable
-                          ? preparationLabel
+                          ? 'preparing'
                           : undefined
           : undefined;
         const separateWaitingLabel =
-          shared?.summary?.kind === 'notice' && shared.summary.label === waitingLabel
+          shared?.summary?.kind === 'notice' && shared.summary.key === waitingNotice
             ? undefined
-            : waitingLabel;
+            : waitingNotice === 'preparing'
+              ? preparationLabel
+              : waitingNotice
+                ? uiText(waitingNotice)
+                : undefined;
         const hasProcess =
           !agentSummaryContinuation &&
           lastTurnEntry &&
@@ -1126,17 +1138,17 @@ export function useConversationProjection(
           ? sharedHeader?.kind === 'running'
             ? sharedHeader.label
             : activity?.automaticAgentSummary
-              ? agentSummaryTurnLabel
-              : runningTurnLabel
+              ? agentSummaryTurnLabel()
+              : runningTurnLabel()
           : sharedHeader?.kind === 'elapsed'
             ? sharedHeader.duration === undefined
-              ? '用时未知'
-              : `用时 ${formatTurnElapsed(sharedHeader.duration)}`
+              ? uiText('durationUnknown')
+              : uiText('elapsed', [formatTurnElapsed(sharedHeader.duration)])
             : showOwnElapsed
               ? finishedLabel
               : sharedHeader?.kind === 'notice'
-                ? sharedHeader.label
-                : (separateWaitingLabel ?? '处理过程');
+                ? uiText(sharedHeader.key)
+                : (separateWaitingLabel ?? uiText('activity'));
         const waitingInSummary =
           hasProcess && !showElapsed && !!separateWaitingLabel && !showRunning;
         const statusContent = showRunning ? (
@@ -1274,12 +1286,12 @@ export function useConversationProjection(
             (headingTool
               ? toolTraceTitle(headingTool)
               : activeReasoning
-                ? '思考中'
+                ? uiText('thinking')
                 : tools.length
                   ? browserSummary
-                    ? usedBrowserLabel
-                    : completedToolActions(tools) || '工具执行'
-                  : '已思考');
+                    ? usedBrowserLabel()
+                    : completedToolActions(tools) || uiText('toolExecution')
+                  : uiText('thought'));
           const boundary = precedingMessage(index);
           const id = boundary ? traceKey(boundary) : `trace-turn:${entry.key}`;
           const running = !interaction && (!!runningTool || !!activeReasoning);
@@ -1305,7 +1317,7 @@ export function useConversationProjection(
                 turnActive &&
                 block.some((item) => item.toolStopping && !item.executionUnconfirmed) && (
                   <p className="conversation-turn-notice" role="status">
-                    已请求停止，等待执行结果。
+                    {uiText('stopRequestedWaitingForTheResult')}
                   </p>
                 )
               }
@@ -1408,7 +1420,7 @@ export function useConversationProjection(
                   onClick={() => jumpToTurnEntry(previousEntryKey)}
                 >
                   <HugeiconsIcon icon={Link01Icon} aria-hidden="true" />
-                  查看上一段任务回复
+                  {uiText('viewPreviousReply')}
                 </NativeButton>
               )}
               {resultNotices.map((group) => renderBody(group))}
@@ -1433,36 +1445,36 @@ export function useConversationProjection(
       const liveNote = responding
         ? ((activity?.agentWaitInGroup ? undefined : agentWaitLabel) ??
           (active && thinking && !runningTool && (!activity || activity.status === 'running')
-            ? '正在思考…'
+            ? uiText('conversationProjectionThinking')
             : waitingForContent
               ? (preparationLabel ??
-                (activity?.responsePhase === 'preparing' ? '正在准备回复…' : undefined))
+                (activity?.responsePhase === 'preparing' ? uiText('preparingReply') : undefined))
               : undefined))
         : undefined;
-      const label = !lastTurnEntry
-        ? '处理过程'
+      const stateLabel = !lastTurnEntry
+        ? undefined
         : diagnostics &&
             !terminalStatus &&
             activity?.executionUnconfirmed &&
             isOngoingTurn(activity)
-          ? '执行状态待核实'
+          ? uiText('executionStatusUnverified')
           : diagnostics && !terminalStatus && activity?.unavailable
-            ? '上次确认状态'
+            ? uiText('lastConfirmedState')
             : ended
               ? finishedDuration === undefined
-                ? '用时未知'
-                : '用时'
+                ? uiText('durationUnknown')
+                : uiText('duration')
               : activity?.status === 'recovery_required'
-                ? '需要恢复'
+                ? uiText('recoveryRequired')
                 : activity?.status === 'cancelling'
-                  ? '正在停止'
+                  ? uiText('stopping')
                   : activity?.status === 'waiting'
-                    ? '正在等待'
+                    ? uiText('waiting')
                     : activity?.status === 'queued'
-                      ? '等待处理'
+                      ? uiText('pending')
                       : responding && !liveNote
-                        ? runningTurnLabel
-                        : '处理过程';
+                        ? runningTurnLabel()
+                        : undefined;
       const showProcess = processGroups.length > 0;
       const settled =
         !!terminalStatus ||
@@ -1481,16 +1493,18 @@ export function useConversationProjection(
       const statusContent = (
         <span
           className="agent-turn-status-label"
-          role={active && label !== '处理过程' ? 'status' : undefined}
+          role={active && stateLabel !== undefined ? 'status' : undefined}
         >
-          {label}
+          {stateLabel ?? uiText('activity')}
           {lastTurnEntry &&
             (activity?.status !== 'running' || activity.responsePhase !== 'reconnecting') &&
             (!ended || finishedDuration !== undefined) && (
               <TurnElapsed
                 startedAtMs={timing?.turnStartedAtMs}
                 finishedAtMs={timing?.turnFinishedAtMs}
-                prefix={finishedDuration !== undefined ? ' ' : ' · 用时 '}
+                prefix={
+                  finishedDuration !== undefined ? ' ' : uiText('conversationProjectionDuration')
+                }
               />
             )}
         </span>
@@ -1525,7 +1539,11 @@ export function useConversationProjection(
                 >
                   {canToggleProcess ? (
                     <TurnSummary
-                      label={finishedDuration === undefined ? label : finishedLabel}
+                      label={
+                        finishedDuration === undefined
+                          ? (stateLabel ?? uiText('activity'))
+                          : finishedLabel
+                      }
                       open={open}
                       contentIds={`${traceContentId}-${encodeURIComponent(entry.key)}`}
                     >
@@ -1546,7 +1564,10 @@ export function useConversationProjection(
                     open={open}
                     className="agent-turn-content"
                     render={() => (
-                      <section className="agent-turn-process-messages" aria-label="本轮处理过程">
+                      <section
+                        className="agent-turn-process-messages"
+                        aria-label={uiText('conversationProjectionTurnActivity')}
+                      >
                         {processGroups.map((group) =>
                           renderGroup(group, 'process', { parentDisclosureOpen: open }),
                         )}
@@ -1558,7 +1579,7 @@ export function useConversationProjection(
             )}
             {!showProcess &&
               (finalGroup || failureGroups.length === 0) &&
-              (!liveNote || label !== '处理过程') && (
+              (!liveNote || stateLabel !== undefined) && (
                 <div className="agent-turn-summary agent-turn-summary-static" role="status">
                   {statusContent}
                 </div>
@@ -1698,6 +1719,7 @@ export function useConversationProjection(
       busy,
     };
   }, [
+    uiText,
     browserTurnIds,
     messages,
     turnActivity,

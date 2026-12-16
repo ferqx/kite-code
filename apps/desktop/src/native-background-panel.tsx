@@ -1,5 +1,6 @@
 import type { BackgroundExecutionItem } from '@kite-ai/client';
 import { NativeButton } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useEffect, useRef, useState } from 'react';
 import type { NativeBackgroundChild } from './background-bridge';
 import { readNativeBackground, readNativeBackgroundChild } from './native-background';
@@ -34,6 +35,8 @@ function BackgroundPanel({
   unavailable,
   onChanged,
 }: NativeBackgroundPanelProps) {
+  const uiText = useTranslation('activity');
+
   const diagnostics = useNativeDiagnostics();
   const [opened, setOpened] = useState(false),
     [refresh, setRefresh] = useState(0),
@@ -184,16 +187,16 @@ function BackgroundPanel({
     };
   }, [bridge, generation, storeId, opened, refresh]);
   return (
-    <section aria-label="后台总览" aria-busy={view.busy || undefined}>
-      <h2>后台总览</h2>
+    <section aria-label={uiText('backgroundOverview')} aria-busy={view.busy || undefined}>
+      <h2>{uiText('backgroundOverview')}</h2>
       {!opened ? (
         <NativeButton type="button" onClick={() => setOpened(true)}>
-          打开后台总览
+          {uiText('openBackgroundOverview')}
         </NativeButton>
       ) : (
         <>
           <NativeButton type="button" onClick={() => setRefresh((n) => n + 1)}>
-            刷新后台总览
+            {uiText('refreshBackgroundOverview')}
           </NativeButton>
           <NativeButton
             type="button"
@@ -202,22 +205,35 @@ function BackgroundPanel({
               setView({ busy: false });
             }}
           >
-            关闭后台总览
+            {uiText('closeBackgroundOverview')}
           </NativeButton>
-          <p>显示原会话的全部已保存后台执行，切换会话后继续观察。执行与子轮次的状态分别显示。</p>
+          <p>{uiText('allSavedBackgroundRunsFromTheOriginal')}</p>
           {(view.error || unavailable) && (
             <p role="alert">
-              后台目录尚未更新：{view.error ?? '连接观察不可用'}
-              。保留上次完整事实，停止入口暂不可用。
+              {uiText('backgroundListNotUpdated')}
+              {view.error ?? uiText('connectionMonitoringUnavailable')}
+              {uiText('lastCompleteStateRetainedStopUnavailable')}
             </p>
           )}
-          {view.items && <p role="status">后台目录已完整读取，共 {view.items.length} 项。</p>}
-          {view.items?.length === 0 && <p>此主体尚无已保存后台执行。</p>}
-          {stopError && <p role="alert">原停止请求：{stopError}。请在原申请面板核实原命令。</p>}
+          {view.items && (
+            <p role="status">
+              {uiText('backgroundListLoadedTotal')}
+              {view.items.length} {uiText('backgroundPanelItems')}
+            </p>
+          )}
+          {view.items?.length === 0 && <p>{uiText('noSavedBackgroundRunsForThisIdentity')}</p>}
+          {stopError && (
+            <p role="alert">
+              {uiText('originalStopRequest')}
+              {stopError}
+              {uiText('verifyCommandInOriginalRequestPanel')}
+            </p>
+          )}
           {accepted && (
             <p role="status">
-              停止请求已受理<NativeDiagnostic>：{accepted}</NativeDiagnostic>
-              ；实际执行和清理仍以随后状态为准。
+              {uiText('stopRequestAccepted')}
+              <NativeDiagnostic>：{accepted}</NativeDiagnostic>
+              {uiText('checkSubsequentStatusForExecutionAndCleanup')}
             </p>
           )}
           {view.items?.map((item) => {
@@ -237,51 +253,64 @@ function BackgroundPanel({
                 key={`${generation}/${storeId}/${e.id}`}
                 aria-label={
                   diagnostics
-                    ? `后台执行 · ${e.id}`
-                    : `后台${e.childSessionId ? '子 Agent' : 'Job'}`
+                    ? uiText('backgroundTask', [e.id])
+                    : uiText('background', [e.childSessionId ? uiText('subagent') : 'Job'])
                 }
                 data-execution-id={e.id}
               >
                 <p>
-                  {e.childSessionId ? '子 Agent' : 'Job'} · {e.definitionId} · {e.status}
-                  {e.cancelRequested ? ' · 停止已请求' : ''}
+                  {e.childSessionId ? uiText('subagent') : 'Job'} · {e.definitionId} · {e.status}
+                  {e.cancelRequested ? uiText('backgroundPanelStopRequested') : ''}
                 </p>
                 <p>
-                  原会话 {item.rootSession.title}
+                  {uiText('originalChat')}
+                  {item.rootSession.title}
                   <NativeDiagnostic>
                     {' '}
-                    · {item.rootSession.id} · 工作区 {item.session.workspaceId}
+                    · {item.rootSession.id} {uiText('workspace')}
+                    {item.session.workspaceId}
                   </NativeDiagnostic>
                 </p>
                 <NativeDiagnostic>
                   {' '}
                   <p>
-                    原执行 {e.id} · 来源会话 {e.sessionId} · 原命令 {e.originCommandId} · 尝试{' '}
-                    {e.attempt}
+                    {uiText('originalRun')}
+                    {e.id} {uiText('sourceChat')}
+                    {e.sessionId} {uiText('originalCommand')}
+                    {e.originCommandId} {uiText('attempt')} {e.attempt}
                   </p>
-                  <p>原 Store {e.originStoreId}</p>
+                  <p>
+                    {uiText('backgroundPanelOriginalStore')}
+                    {e.originStoreId}
+                  </p>
                 </NativeDiagnostic>
-                {e.originStoreId !== storeId && <p>恢复历史，只读。当前连接已使用新 Store。</p>}
+                {e.originStoreId !== storeId && (
+                  <p>{uiText('restoredReadOnlyHistoryConnectionUsesA')}</p>
+                )}
                 {item.run && (
                   <p>
-                    原父轮次 <NativeDiagnostic>{item.run.id} · </NativeDiagnostic>
+                    {uiText('originalParentTurn')}
+                    <NativeDiagnostic>{item.run.id} · </NativeDiagnostic>
                     {item.run.status}
                     {item.run.reason ? ` · ${item.run.reason}` : ''}
                   </p>
                 )}
                 {e.childSessionId && (
                   <p>
-                    子会话<NativeDiagnostic> {e.childSessionId}</NativeDiagnostic> · 原子轮次{' '}
+                    {uiText('childChat')}
+                    <NativeDiagnostic> {e.childSessionId}</NativeDiagnostic>{' '}
+                    {uiText('originalChildTurn')}{' '}
                     {item.childRun
                       ? diagnostics
                         ? `${item.childRun.id} · ${item.childRun.status}`
                         : item.childRun.status
-                      : '尚未确认'}
+                      : uiText('unconfirmed')}
                   </p>
                 )}
                 {e.delivery && (
                   <p>
-                    结果接纳：{e.delivery}
+                    {uiText('resultAcceptance')}
+                    {e.delivery}
                     {e.deliveryReason ? ` · ${e.deliveryReason}` : ''}
                   </p>
                 )}
@@ -317,7 +346,8 @@ function BackgroundPanel({
                         });
                     }}
                   >
-                    停止后台执行{diagnostics ? ` · ${e.id}` : ''}
+                    {uiText('stopBackgroundTask')}
+                    {diagnostics ? ` · ${e.id}` : ''}
                   </NativeButton>
                 )}
                 {view.observationId && (
@@ -379,6 +409,8 @@ function BackgroundChildPanel({
     release: () => void;
   }>;
 }) {
+  const uiText = useTranslation('activity');
+
   const diagnostics = useNativeDiagnostics();
   const [opened, setOpened] = useState(false),
     [refresh, setRefresh] = useState(0),
@@ -420,17 +452,21 @@ function BackgroundChildPanel({
   }, [bridge, generation, storeId, executionId, opened, refresh]);
   return (
     <section
-      aria-label={diagnostics ? `子 Agent 完整日志 · ${executionId}` : '子 Agent 完整日志'}
+      aria-label={
+        diagnostics
+          ? uiText('fullSubagentLog', [executionId])
+          : uiText('backgroundPanelFullSubagentLog')
+      }
       aria-busy={view.busy || undefined}
     >
       {!opened ? (
         <NativeButton type="button" onClick={() => setOpened(true)}>
-          读取完整子日志
+          {uiText('loadFullChildLog')}
         </NativeButton>
       ) : (
         <>
           <NativeButton type="button" onClick={() => setRefresh((n) => n + 1)}>
-            刷新子日志
+            {uiText('refreshChildLog')}
           </NativeButton>
           <NativeButton
             type="button"
@@ -439,24 +475,29 @@ function BackgroundChildPanel({
               setView({ busy: false });
             }}
           >
-            关闭子日志
+            {uiText('closeChildLog')}
           </NativeButton>
           {view.error && (
             <p role="alert">
-              子日志读取失败：{view.error}。
-              {view.facts ? '保留上次完整内容，尚未更新。' : '尚未取得完整内容。'}
+              {uiText('childLogReadFailed')}
+              {view.error}。
+              {view.facts
+                ? uiText('lastCompleteContentRetainedNotUpdated')
+                : uiText('fullContentNotYetAvailable')}
             </p>
           )}
           {view.facts && (
             <>
               <p>
-                已完整读取子会话日志。
+                {uiText('fullChildChatLogLoaded')}
                 <NativeDiagnostic>
-                  原会话 {view.facts.session.id} 截至序号 {view.facts.upperSeq} ，原任务对应子轮次{' '}
-                  {view.facts.item.childRun?.id ?? '尚未确认'}。
+                  {uiText('originalChat')}
+                  {view.facts.session.id} {uiText('throughSequence')}
+                  {view.facts.upperSeq} {uiText('backgroundPanelOriginalChildTurn')}{' '}
+                  {view.facts.item.childRun?.id ?? uiText('unconfirmed')}。
                 </NativeDiagnostic>
               </p>
-              <p>日志只读；同一子会话中的后续轮次保留各自身份，不改变原任务。</p>
+              <p>{uiText('logsAreReadOnlyLaterTurnsIn')}</p>
               {view.facts.messages.map((message) => {
                 const output = view.facts!.modelOutputs.find(
                   (entry) => entry.messageId === message.id,
@@ -464,13 +505,18 @@ function BackgroundChildPanel({
                 return (
                   <article
                     key={message.id}
-                    aria-label={diagnostics ? `子消息 · ${message.id}` : '子消息'}
+                    aria-label={
+                      diagnostics
+                        ? uiText('childMessage', [message.id])
+                        : uiText('backgroundPanelChildMessage')
+                    }
                   >
                     <small>
                       {message.role}
                       <NativeDiagnostic>
                         {' '}
-                        · {message.seq} · 轮次 {message.runId ?? '未记录'}
+                        · {message.seq} {uiText('turn')}
+                        {message.runId ?? uiText('notRecorded')}
                       </NativeDiagnostic>
                     </small>
                     <NativeModelOutputMessage

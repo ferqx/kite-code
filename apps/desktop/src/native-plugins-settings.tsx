@@ -32,6 +32,7 @@ import {
   TabsTrigger,
   useErrorFeedback,
 } from '@kite-ai/ui/desktop';
+import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import { type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { NativeUserMcpSubmission } from './mcp-bridge';
@@ -56,14 +57,15 @@ import { NativeMcpSettings } from './native-mcp-settings';
 import {
   checkPluginRegistration,
   type PluginMarketAction as Pending,
-  pluginComponentIssues,
   pluginError,
   removePluginAndData,
   useMarketCatalogue,
   usePluginProgress,
 } from './native-plugin-catalogue';
 import { pluginSession } from './native-plugin-connections';
-import { PluginContents, PluginSkillRow, usePluginContentsState } from './native-plugin-contents';
+import { PluginContents, usePluginContentsState } from './native-plugin-contents';
+import { PluginDescription } from './native-plugin-description';
+import { catalogueText } from './native-plugin-display';
 import { NativePluginMcpSettings, type PluginSession } from './native-plugin-mcp-settings';
 import { PluginExamples } from './native-plugin-reading';
 import { NativePluginRegistrationProgress } from './native-plugin-registration-progress';
@@ -84,11 +86,29 @@ import type {
   NativePluginMcpChange,
   PluginProgress,
 } from './plugin-bridge';
+
 import '../../../packages/plugins/assets/styles/native-plugins-settings.css';
 
-const labels = { marketplace: '应用', skills: '技能', mcp: 'MCP' } as const;
-const searchLabels = { marketplace: '搜索应用', skills: '搜索技能', mcp: '搜索 MCP' };
-const previousConnectionPending = '版本已切换，上一版的 MCP 连接关闭结果待核对。';
+const labels = {
+  get marketplace() {
+    return displayText('settings', 'apps');
+  },
+  get skills() {
+    return displayText('settings', 'skills');
+  },
+  mcp: 'MCP',
+} as const;
+const searchLabels = {
+  get marketplace() {
+    return displayText('settings', 'searchApps');
+  },
+  get skills() {
+    return displayText('settings', 'searchSkills');
+  },
+  get mcp() {
+    return displayText('settings', 'searchMCP');
+  },
+};
 
 function previousConnectionUnconfirmed(cause: unknown) {
   const error = cause as { code?: string; message?: string } | undefined;
@@ -132,6 +152,8 @@ export function NativePluginDirectory({
   onNavigate?(proceed: () => void): void;
   onWritingChange(writing: boolean): void;
 }) {
+  const settingsCopy = useTranslation('settings');
+
   const identity = JSON.stringify([generation, storeId]);
   const saved = page.browse?.current?.identity === identity ? page.browse.current : undefined;
   const [tab, setTab] = useState<Category>(saved?.tab ?? 'marketplace');
@@ -264,7 +286,7 @@ export function NativePluginDirectory({
   }
   const toolbar = (
     <div className="utility-page-toolbar">
-      <TabsList className="utility-page-filters" aria-label="插件分类">
+      <TabsList className="utility-page-filters" aria-label={settingsCopy('pluginCategories')}>
         {(Object.entries(labels) as [Category, string][]).map(([choice, label]) => (
           <TabsTrigger key={choice} value={choice}>
             {label}
@@ -284,7 +306,7 @@ export function NativePluginDirectory({
               setInstalledOnly((value) => !value);
             }}
           >
-            已安装
+            {settingsCopy('installed')}
           </Button>
         )}
         <div className="kite-marketplace-search utility-page-search">
@@ -311,19 +333,25 @@ export function NativePluginDirectory({
       onClick={tab === 'skills' ? undefined : () => add(tab)}
     >
       <StoreIcon name="Plus" size={15} />
-      {tab === 'marketplace' ? '添加插件' : tab === 'skills' ? '添加技能' : '添加 MCP'}
+      {tab === 'marketplace'
+        ? settingsCopy('addPlugin')
+        : tab === 'skills'
+          ? settingsCopy('addSkill')
+          : settingsCopy('addMCP')}
     </Button>
   );
   const controls = (
     <div ref={page.controls} className="kite-marketplace-controls utility-page-top">
       <header className="utility-page-heading">
-        <h1>插件</h1>
+        <h1>{settingsCopy('plugins')}</h1>
         <div className="kite-marketplace-toolbar-actions">
           {tab === 'skills' ? (
             <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>{addAction}</DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={() => add('skills')}>从本地导入</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => add('skills')}>
+                  {settingsCopy('importLocalFiles')}
+                </DropdownMenuItem>
                 {page.onTryExample && (
                   <DropdownMenuItem
                     onSelect={() =>
@@ -332,7 +360,7 @@ export function NativePluginDirectory({
                       )
                     }
                   >
-                    按需求推荐技能
+                    {settingsCopy('recommendSkills')}
                   </DropdownMenuItem>
                 )}
               </DropdownMenuContent>
@@ -375,15 +403,15 @@ export function NativePluginDirectory({
     >
       <section
         className="kite-plugin-storefront kite-marketplace plugin-settings utility-page-content"
-        aria-label="插件"
+        aria-label={settingsCopy('plugins')}
       >
         {controls}
-        {!storeId && <p role="alert">暂时无法读取当前配置。</p>}
+        {!storeId && <p role="alert">{settingsCopy('currentSettingsUnavailable')}</p>}
         {catalogue.error && (
           <div className="provider-notice" role="alert">
             {catalogue.error}{' '}
             <Button type="button" variant="ghost" onClick={catalogue.refresh}>
-              重试
+              {settingsCopy('retry')}
             </Button>
           </div>
         )}
@@ -414,7 +442,7 @@ export function NativePluginDirectory({
           aria-busy={busy}
         >
           <div className="plugin-app-directory">
-            <nav className="plugin-app-categories" aria-label="应用分类">
+            <nav className="plugin-app-categories" aria-label={settingsCopy('appCategories')}>
               {(Object.keys(appCategoryLabels) as AppCategoryFilter[])
                 .filter((category) => shownCategories.has(category))
                 .map((category) => (
@@ -432,14 +460,14 @@ export function NativePluginDirectory({
                     }}
                   >
                     <AppCategoryIcon category={category} />
-                    {appCategoryLabels[category]}
+                    {catalogueText(appCategoryLabels[category])}
                   </Button>
                 ))}
             </nav>
             <div className="plugin-app-results">
               {busy && !catalogue.plugins && (
                 <div className="kite-marketplace-loading">
-                  <Spinner aria-label="读取插件" />
+                  <Spinner aria-label={settingsCopy('loadPlugin')} />
                 </div>
               )}
               <Marketplaces
@@ -476,7 +504,7 @@ export function NativePluginDirectory({
           {mcpDirectory}
           {tab === 'mcp' && connections?.empty && (
             <p className="plugin-settings-empty" role="status">
-              {query ? '未找到匹配的 MCP 服务。' : '暂无 MCP 服务。'}
+              {query ? settingsCopy('noMatchingMCPServices') : settingsCopy('noMCPServicesYet')}
             </p>
           )}
         </TabsContent>
@@ -546,6 +574,9 @@ function Marketplaces({
   onComponentChange(selection: NativePluginComponentToggle): void;
   componentPending: boolean;
 }) {
+  const settingsCopy = useTranslation('settings');
+  const previousConnectionPending = 'versionSwitchedCheckPreviousMCPDisconnection';
+
   const panelId = useId();
   const tokenFormId = `${panelId}-token-install`;
   const { plugins } = catalogue;
@@ -558,15 +589,19 @@ function Marketplaces({
     return [
       plugin.manifest.name,
       plugin.manifest.description,
+      catalogueText(bundled?.name),
+      catalogueText(bundled?.description),
       plugin.manifest.author?.name,
       plugin.source,
-      appCategoryLabels[bundled?.category ?? 'custom'],
-      bundled && appEcosystemLabels[bundled.ecosystem],
+      catalogueText(appCategoryLabels[bundled?.category ?? 'custom']),
+      bundled && catalogueText(appEcosystemLabels[bundled.ecosystem]),
     ].some((value) => value?.toLowerCase().includes(query));
   });
   const [panel, setPanel] = useState<Panel>();
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [failure, setError] = useState<'' | { readonly message: string }>('');
+  const error = failure && failure.message;
+  const [noticeKey, setNotice] = useState<'' | Parameters<typeof settingsCopy>[0]>('');
+  const notice = noticeKey && settingsCopy(noticeKey);
   const [repository, setRepository] = useState('');
   const [versionOpen, setVersionOpen] = useState(false);
   const versionInput = useRef<HTMLInputElement>(null);
@@ -773,16 +808,16 @@ function Marketplaces({
     setInspection(undefined);
     if (updating) {
       detailScrollTop.current = 0;
-      setNotice(stopUnconfirmed ? previousConnectionPending : '插件已更新。');
+      setNotice(stopUnconfirmed ? previousConnectionPending : 'pluginUpdated');
     } else if (workspaceId && plugin.enabled && plugin.mcp.some(({ available }) => available)) {
-      setNotice('插件已注册。');
+      setNotice('pluginRegistered');
       const next = { kind: 'detail', pluginId: plugin.pluginId } as const;
       currentPanel.current = next;
       setPanel(next);
     } else {
       flight.current = false;
       close();
-      setNotice('插件已注册。');
+      setNotice('pluginRegistered');
     }
   }
 
@@ -815,7 +850,7 @@ function Marketplaces({
         setInspection(undefined);
         catalogue.refresh();
       }
-      setError(result.message);
+      setError(result);
     }
   }
 
@@ -895,7 +930,11 @@ function Marketplaces({
                     : undefined;
     if (!request && action === 'rollback') {
       setConfirmation(undefined);
-      setError(pluginError(Error('plugin_update_changed'), 'rollback'));
+      setError({
+        get message() {
+          return pluginError(Error('plugin_update_changed'), 'rollback');
+        },
+      });
       catalogue.refresh();
     }
     if (!request) return;
@@ -952,12 +991,12 @@ function Marketplaces({
         if (action === 'checkUpdate' && result.inspection.revision === detail?.revision)
           setNotice(
             app
-              ? '已是当前 Kite 内置的最新插件版本。'
+              ? 'latestVersionBundledWithKite'
               : detail?.ref === undefined
-                ? '此插件未记录更新来源，仍固定在已安装的提交。'
+                ? 'noUpdateSourcePinnedToInstalled'
                 : detail.ref && /^[a-f0-9]{40}$/i.test(detail.ref)
-                  ? '此插件固定在指定提交，没有可用更新。'
-                  : '已是当前来源的最新版本。',
+                  ? 'pinnedCommitNoUpdatesAvailable'
+                  : 'latestVersionFromThisSource',
           );
         else {
           if (action === 'checkUpdate')
@@ -991,7 +1030,7 @@ function Marketplaces({
           )
             throw Error('plugin_result_unavailable');
           setConfirmation(undefined);
-          setNotice('已恢复上一版本。');
+          setNotice('previousVersionRestored');
         }
         catalogue.replace(result.plugins);
         if (action === 'install' || action === 'remove') {
@@ -1057,7 +1096,7 @@ function Marketplaces({
               setNotice(
                 previousConnectionUnconfirmed(cause)
                   ? previousConnectionPending
-                  : '已恢复上一版本。',
+                  : 'previousVersionRestored',
               );
               return;
             }
@@ -1072,7 +1111,11 @@ function Marketplaces({
             setConfirmation(undefined);
           }
         }
-        setError(pluginError(cause, action));
+        setError({
+          get message() {
+            return pluginError(cause, action);
+          },
+        });
         if (action !== 'inspect') catalogue.refresh();
       }
     } finally {
@@ -1084,8 +1127,8 @@ function Marketplaces({
 
   const detailAction = inspection ? 'update' : 'rollback';
   const detailActionLabel = {
-    update: pending === 'update' ? '更新中…' : '确认更新',
-    rollback: '恢复上一版本',
+    update: pending === 'update' ? settingsCopy('updating') : settingsCopy('confirmUpdate'),
+    rollback: settingsCopy('restorePreviousVersion'),
   }[detailAction];
   function openCard(
     trigger: HTMLElement,
@@ -1157,7 +1200,11 @@ function Marketplaces({
       if (active.current) setTokenBusy(false);
     }
   }
-  const addLabel = check ? '核对注册结果' : inspection ? '添加插件' : '检查仓库';
+  const addLabel = check
+    ? settingsCopy('checkRegistration')
+    : inspection
+      ? settingsCopy('addPlugin')
+      : settingsCopy('checkRepository');
 
   return (
     <>
@@ -1195,7 +1242,10 @@ function Marketplaces({
           />
         )
       ) : matching && matching.length > 0 ? (
-        <ul className="provider-instance-list plugin-settings-installed" aria-label="已安装应用">
+        <ul
+          className="provider-instance-list plugin-settings-installed"
+          aria-label={settingsCopy('installedApps')}
+        >
           {matching.map((plugin) => (
             <NativeSettingsListRow
               key={plugin.pluginId}
@@ -1205,7 +1255,9 @@ function Marketplaces({
                   name={plugin.manifest.name}
                 />
               }
-              title={plugin.manifest.name}
+              title={
+                catalogueText(pluginApp(plugin.marketplaceEntryId)?.name) ?? plugin.manifest.name
+              }
               status={
                 pluginApp(plugin.marketplaceEntryId) && (
                   <span
@@ -1216,15 +1268,28 @@ function Marketplaces({
                   </span>
                 )
               }
-              label={`管理应用 ${marketSources.label(plugin)}`}
-              description={plugin.manifest.description}
+              label={settingsCopy('manageApp0', {
+                0: String(
+                  catalogueText(pluginApp(plugin.marketplaceEntryId)?.name) ??
+                    marketSources.label(plugin),
+                ),
+              })}
+              description={
+                catalogueText(pluginApp(plugin.marketplaceEntryId)?.description) ??
+                plugin.manifest.description
+              }
               metadata={marketSources.repository(plugin) ?? plugin.manifest.author?.name}
               selected={false}
               disabled={page.paused}
               onOpen={(event) => openCard(event.currentTarget, plugin)}
               actions={
                 <Switch
-                  aria-label={`启用应用 ${marketSources.label(plugin)}`}
+                  aria-label={settingsCopy('enableApp0', {
+                    0: String(
+                      catalogueText(pluginApp(plugin.marketplaceEntryId)?.name) ??
+                        marketSources.label(plugin),
+                    ),
+                  })}
                   checked={plugin.enabled}
                   disabled={working || !!panel || page.paused}
                   onCheckedChange={(enabled) => {
@@ -1240,15 +1305,15 @@ function Marketplaces({
           <p className="plugin-settings-empty">
             {query ? (
               <>
-                没有匹配的应用。
+                {settingsCopy('noMatchingApps')}
                 <Button type="button" variant="ghost" onClick={onClearSearch}>
-                  清除搜索
+                  {settingsCopy('clearSearch')}
                 </Button>
               </>
             ) : appCategory === 'all' ? (
-              '还没有安装应用。'
+              settingsCopy('noAppsInstalled')
             ) : (
-              '这个分类还没有安装应用。'
+              settingsCopy('noInstalledAppsInThisCategory')
             )}
           </p>
         )
@@ -1261,12 +1326,12 @@ function Marketplaces({
             title={panel.guide.name}
             label={panel.guide.name}
             mark={<PluginIdentity id={`guide:${panel.guide.id}`} name={panel.guide.name} />}
-            description={panel.guide.description}
+            description={catalogueText(panel.guide.description)}
             detailFocus={heading}
             extra={
               <Button asChild variant="outline">
                 <a href={panel.guide.url} target="_blank" rel="noopener noreferrer">
-                  打开官方指南
+                  {settingsCopy('openOfficialGuide')}
                 </a>
               </Button>
             }
@@ -1276,7 +1341,10 @@ function Marketplaces({
                 key={panel.guide.id}
                 bridge={bridge}
                 generation={generation}
-                capabilities={panel.guide.googleServices}
+                capabilities={panel.guide.googleServices.map((service) => ({
+                  ...service,
+                  description: catalogueText(service.description),
+                }))}
                 name={panel.guide.name}
               />
             </div>
@@ -1288,10 +1356,10 @@ function Marketplaces({
         createPortal(
           <CatalogueDetail
             id={panelId}
-            label={panel.app.name}
-            title={panel.app.name}
-            mark={<PluginIdentity id={panel.app.entryId} name={panel.app.name} />}
-            description={panel.app.description}
+            label={catalogueText(panel.app.name)}
+            title={catalogueText(panel.app.name)}
+            mark={<PluginIdentity id={panel.app.entryId} name={catalogueText(panel.app.name)} />}
+            description={catalogueText(panel.app.description)}
             detailFocus={heading}
             extra={
               panel.app.personalToken ? (
@@ -1327,7 +1395,7 @@ function Marketplaces({
               ) : (
                 <p className="plugin-connection-hint">
                   <StoreIcon name="Lock" size={15} />
-                  安装后在系统默认浏览器授权，授权适用于所有工作区。
+                  {settingsCopy('pluginsSettingsAuthorizeInYourDefaultBrowserAfter')}
                 </p>
               )}
               <PluginExamples app={panel.app} />
@@ -1378,7 +1446,9 @@ function Marketplaces({
                 ) : (
                   <PluginIdentity id="kite-apps:github" name="GitHub" />
                 )}
-                <span>{addPreview ? addPreview.manifest.name : '从 GitHub 添加插件'}</span>
+                <span>
+                  {addPreview ? addPreview.manifest.name : settingsCopy('addPluginFromGitHub')}
+                </span>
               </DialogTitle>
               <div
                 className={
@@ -1389,7 +1459,7 @@ function Marketplaces({
                   id={`${panelId}-add-description`}
                   className={addPreview ? 'min-w-0' : 'sr-only'}
                 >
-                  {addPreview ? addPreview.source : '检查仓库并预览插件，再确认添加。'}
+                  {addPreview ? addPreview.source : settingsCopy('checkTheRepositoryAndPreviewThe')}
                 </DialogDescription>
                 {addPreview && !check && (
                   <Button
@@ -1403,7 +1473,7 @@ function Marketplaces({
                       setError('');
                     }}
                   >
-                    修改来源
+                    {settingsCopy('changeSource')}
                   </Button>
                 )}
               </div>
@@ -1425,12 +1495,12 @@ function Marketplaces({
                   <>
                     <div className="grid gap-1.5">
                       <label className="sr-only" htmlFor={`${panelId}-repo`}>
-                        仓库地址
+                        {settingsCopy('repositoryURL')}
                       </label>
                       <Input
                         ref={sourceInput}
                         id={`${panelId}-repo`}
-                        placeholder="仓库链接或 owner/repo"
+                        placeholder={settingsCopy('repositoryURLOrOwnerrepo')}
                         aria-describedby={`${panelId}-repo-hint`}
                         value={repository}
                         disabled={!!pending || !!check || checking}
@@ -1440,20 +1510,20 @@ function Marketplaces({
                         }}
                       />
                       <p id={`${panelId}-repo-hint`} className="text-xs text-muted-foreground">
-                        公开仓库根目录需包含 <code>plugin.json</code>
+                        {settingsCopy('publicRepositoryRootMustContain')} <code>plugin.json</code>
                       </p>
                     </div>
                     <div id={`${panelId}-version`} hidden={!versionOpen}>
                       <div className="mt-1 grid gap-1.5">
                         <label className="sr-only" htmlFor={`${panelId}-ref`}>
-                          分支、标签或完整提交编号
+                          {settingsCopy('branchTagOrFullCommitID')}
                         </label>
                         <Input
                           id={`${panelId}-ref`}
                           ref={versionInput}
                           value={ref}
                           aria-describedby={`${panelId}-ref-hint`}
-                          placeholder="分支、标签或 40 位提交编号"
+                          placeholder={settingsCopy('branchTagOr40characterCommitID')}
                           disabled={!!pending || !!check || checking}
                           onChange={(event) => {
                             setRef(event.currentTarget.value);
@@ -1461,7 +1531,7 @@ function Marketplaces({
                           }}
                         />
                         <p id={`${panelId}-ref-hint`} className="text-xs text-muted-foreground">
-                          留空使用默认分支。
+                          {settingsCopy('leaveBlankForTheDefaultBranch')}
                         </p>
                       </div>
                     </div>
@@ -1472,7 +1542,7 @@ function Marketplaces({
               <div className="grid gap-2">
                 {addPreview && !check && (
                   <p id={`${panelId}-install-scope`} className="m-0 text-sm text-muted-foreground">
-                    添加到所有工作区
+                    {settingsCopy('addToAllWorkspaces')}
                   </p>
                 )}
                 <DialogFooter>
@@ -1486,7 +1556,11 @@ function Marketplaces({
                         aria-expanded={versionOpen}
                         onClick={() => setVersionOpen(!versionOpen)}
                       >
-                        <span>{ref.trim() && !versionOpen ? '已指定版本' : '指定版本'}</span>
+                        <span>
+                          {ref.trim() && !versionOpen
+                            ? settingsCopy('versionSpecified')
+                            : settingsCopy('version')}
+                        </span>
                         <StoreIcon name="ChevronDown" size={14} />
                       </NativeButton>
                     </div>
@@ -1497,7 +1571,7 @@ function Marketplaces({
                     disabled={writing}
                     onClick={onRequestEditorClose}
                   >
-                    取消
+                    {settingsCopy('cancel')}
                   </Button>
                   <Button
                     type={check || inspection ? 'button' : 'submit'}
@@ -1527,9 +1601,9 @@ function Marketplaces({
         createPortal(
           <CatalogueDetail
             id={panelId}
-            label={marketSources.label(detail)}
-            title={detail.manifest.name}
-            description={app?.description ?? detail.manifest.description}
+            label={catalogueText(app?.name) ?? marketSources.label(detail)}
+            title={catalogueText(app?.name) ?? detail.manifest.name}
+            description={catalogueText(app?.description) ?? detail.manifest.description}
             cover={!app ? 'package' : undefined}
             mark={app && <PluginIdentity id={app.entryId} name={detail.manifest.name} />}
             source={
@@ -1540,13 +1614,14 @@ function Marketplaces({
                   href={repositoryUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  aria-label={`在浏览器打开 ${repositoryUrl.slice(8)}`}
+                  aria-label={settingsCopy('open0InBrowser', { 0: String(repositoryUrl.slice(8)) })}
                 >
                   {repositoryUrl.slice(8)} <span aria-hidden="true">↗</span>
                 </a>
               ) : (
                 <p className="plugin-settings-detail-note plugin-settings-description">
-                  来源：{detail.source}
+                  {settingsCopy('source')}
+                  {detail.source}
                 </p>
               ))
             }
@@ -1567,12 +1642,12 @@ function Marketplaces({
                       ref={detailOperation}
                       aria-label={
                         pending === 'remove'
-                          ? '移除中…'
+                          ? settingsCopy('removing')
                           : pending === 'checkUpdate'
-                            ? '检查中…'
-                            : '更多操作'
+                            ? settingsCopy('checking')
+                            : settingsCopy('moreActions')
                       }
-                      title="更多操作"
+                      title={settingsCopy('moreActions')}
                       disabled={working}
                       aria-busy={working || undefined}
                     >
@@ -1581,20 +1656,24 @@ function Marketplaces({
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
                     <DropdownMenuItem onSelect={() => void submit('checkUpdate')}>
-                      检查更新
+                      {settingsCopy('checkForUpdates')}
                     </DropdownMenuItem>
                     {detail.rollbackAvailable && (
-                      <DropdownMenuItem onSelect={beginRollback}>回退版本</DropdownMenuItem>
+                      <DropdownMenuItem onSelect={beginRollback}>
+                        {settingsCopy('rollBack')}
+                      </DropdownMenuItem>
                     )}
                     <DropdownMenuItem onSelect={() => void submit('setEnabled')}>
-                      {detail.enabled ? '停用插件' : '启用插件'}
+                      {detail.enabled
+                        ? settingsCopy('disablePlugin')
+                        : settingsCopy('enablePlugin')}
                     </DropdownMenuItem>
                     <DropdownMenuSeparator />
                     <DropdownMenuItem
                       className="text-destructive"
                       onSelect={() => void submit('remove')}
                     >
-                      移除插件
+                      {settingsCopy('removePlugin')}
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
@@ -1611,27 +1690,35 @@ function Marketplaces({
                 progress={registrationProgress}
               />
               {inspection && app && inspection.marketplaceInstallable !== false ? (
-                <section className="plugin-settings-app-update" aria-label="插件更新">
+                <section
+                  className="plugin-settings-app-update"
+                  aria-label={settingsCopy('pluginUpdate')}
+                >
                   <p>
-                    <strong>发现更新</strong> {detail.manifest.version} →{' '}
+                    <strong>{settingsCopy('updateFound')}</strong> {detail.manifest.version} →{' '}
                     {inspection.manifest.version}
                   </p>
-                  <p>新版将应用到所有工作区。更新后请重新连接 {detail.manifest.name}。</p>
+                  <p>
+                    {settingsCopy('updatesAllWorkspacesReconnectAfterUpdating')}
+                    {detail.manifest.name}。
+                  </p>
                   <dl>
-                    <dt>来源</dt>
-                    <dd>Kite 内置</dd>
-                    <dt>服务地址</dt>
+                    <dt>{settingsCopy('pluginContentsSource')}</dt>
+                    <dd>{settingsCopy('builtIntoKite')}</dd>
+                    <dt>{settingsCopy('serviceURL')}</dt>
                     <dd>{inspection.mcp[0]?.endpoint}</dd>
-                    <dt>授权方式</dt>
+                    <dt>{settingsCopy('authorization')}</dt>
                     <dd>
-                      {inspection.mcp[0]?.registryCredential ? '个人访问令牌' : '外部浏览器授权'}
+                      {inspection.mcp[0]?.registryCredential
+                        ? settingsCopy('personalAccessToken')
+                        : settingsCopy('browserAuthorization')}
                     </dd>
                   </dl>
                 </section>
               ) : inspection ? (
                 <>
                   <p>
-                    <strong>发现更新</strong>{' '}
+                    <strong>{settingsCopy('updateFound')}</strong>{' '}
                     {detail.manifest.version ?? detail.revision.slice(0, 8)} →{' '}
                     {inspection.manifest.version ?? inspection.revision.slice(0, 8)}
                   </p>
@@ -1642,23 +1729,29 @@ function Marketplaces({
                       </p>
                     )}
                   {inspection.manifest.name !== detail.manifest.name && (
-                    <p>新版名称为 {inspection.manifest.name}。</p>
+                    <p>
+                      {settingsCopy('newName')}
+                      {inspection.manifest.name}。
+                    </p>
                   )}
                   {inspection.source !== detail.source && (
                     <p>
-                      来源由 {detail.source} 变更为 {inspection.source}。
+                      {settingsCopy('sourceChangesFrom')}
+                      {detail.source} {settingsCopy('to')}
+                      {inspection.source}。
                     </p>
                   )}
-                  <p>新版会应用到所有工作区。</p>
+                  <p>{settingsCopy('updatesAllWorkspaces')}</p>
                   {inspection.mcp.some(({ available }) => available) && (
-                    <p>更新后需要重新连接 MCP。</p>
+                    <p>{settingsCopy('reconnectMCPAfterUpdating')}</p>
                   )}
                   {!!inspection.mcpChanges?.length && (
-                    <ul aria-label="MCP 变更">
+                    <ul aria-label={settingsCopy('mcpChanges')}>
                       {inspection.mcpChanges.map((change) => (
                         <li key={change.name}>
                           {change.name} · {mcpChangeLabel(change)}
-                          {change.credentialRequirementChanged && ' · 凭据要求有变化'}
+                          {change.credentialRequirementChanged &&
+                            settingsCopy('credentialRequirementsChanged')}
                         </li>
                       ))}
                     </ul>
@@ -1669,7 +1762,7 @@ function Marketplaces({
                     updatePreview
                   />
                   {inspection.marketplaceInstallable === false && (
-                    <p>此版本没有 Kite 可用的 MCP 或技能。</p>
+                    <p>{settingsCopy('noCompatibleMCPServicesOrSkills')}</p>
                   )}
                 </>
               ) : removalResult ? null : appService &&
@@ -1690,7 +1783,8 @@ function Marketplaces({
                     })
                   }
                 >
-                  启用 {detail.manifest.name} 服务
+                  {settingsCopy('enable')}
+                  {detail.manifest.name} {settingsCopy('service')}
                 </Button>
               ) : (
                 <NativePluginMcpSettings
@@ -1753,8 +1847,11 @@ function Marketplaces({
                     className="plugin-settings-detail-note plugin-settings-operation-scope"
                   >
                     {detail.rollbackVersion && detail.manifest.version
-                      ? `所有工作区将从 ${detail.manifest.version} 回退到 ${detail.rollbackVersion}。插件数据与凭据会保留。`
-                      : '恢复后，所有工作区使用上一版本。插件数据与凭据会保留。'}
+                      ? settingsCopy('rollBackAllWorkspacesFrom0', {
+                          0: String(detail.manifest.version),
+                          1: String(detail.rollbackVersion),
+                        })
+                      : settingsCopy('allWorkspacesWillUseThePrevious')}
                   </p>
                 )}
                 {!check && (
@@ -1765,7 +1862,7 @@ function Marketplaces({
                     disabled={working}
                     onClick={inspection ? retirePreview : () => setConfirmation(undefined)}
                   >
-                    取消
+                    {settingsCopy('cancel')}
                   </Button>
                 )}
                 {inspection?.marketplaceInstallable !== false && (
@@ -1779,7 +1876,7 @@ function Marketplaces({
                       if (!working) void (check ? lookupRegistration() : submit(detailAction));
                     }}
                   >
-                    {check ? '核对注册结果' : detailActionLabel}
+                    {check ? settingsCopy('checkRegistration') : detailActionLabel}
                   </Button>
                 )}
               </footer>
@@ -1819,139 +1916,24 @@ function PluginRegistrationFeedback({
 }
 
 function mcpChangeLabel({ before, after }: NativePluginMcpChange) {
-  const mode = { stdio: '本地进程', 'streamable-http': '远程连接', sse: '远程连接' };
-  if (!after) return before ? `移除${mode[before]}` : '运行配置有变化';
-  if (before === after) return `${mode[after]}配置有变化`;
-  const transition = before ? `${mode[before]}改为${mode[after]}` : `新增${mode[after]}`;
-  return after === 'stdio' ? `${transition}，连接后以本机账户运行` : transition;
-}
-
-function PluginDescription({
-  facts,
-  preview,
-  updatePreview = false,
-}: {
-  facts: NativePluginInspection | NativeInstalledPlugin;
-  preview?: {
-    bridge: NativeSettingsRequestPort;
-    generation: number;
-    storeId?: string;
-    workspaceId?: string;
+  const mode = {
+    stdio: displayText('settings', 'localProcess'),
+    'streamable-http': displayText('settings', 'remoteConnection'),
+    sse: displayText('settings', 'remoteConnection'),
   };
-  updatePreview?: boolean;
-}) {
-  const unavailable = facts.mcp.filter(({ available }) => !available);
-  const services = facts.mcp;
-  const hasStdio = services.some(({ transport, available }) => transport === 'stdio' && available);
-  const hasContents = facts.skills.length > 0 || services.length > 0;
-  const issues = pluginComponentIssues(facts.diagnostics);
-  const skippedContents = issues.some(
-    ({ kind, component }) =>
-      kind === 'skill' || !services.some((service) => service.name === component),
-  );
-  return (
-    <div className="plugin-settings-facts">
-      {preview && facts.manifest.description && (
-        <p className="plugin-settings-description">{facts.manifest.description}</p>
-      )}
-      {preview && !updatePreview && facts.mcp.some(({ available }) => available) && (
-        <p>添加后可在插件详情连接 MCP。</p>
-      )}
-      {unavailable.length > 0 && (
-        <p className="plugin-settings-detail-note">
-          {unavailable.length} 个{hasStdio ? ' MCP' : '外部'}服务暂不可用。
-        </p>
-      )}
-      {skippedContents && (
-        <p className="plugin-settings-detail-note">部分内容未导入，可查看技术详情。</p>
-      )}
-      {hasContents && preview && (
-        <details className="plugin-disclosure" open={updatePreview || undefined}>
-          <summary className="plugin-disclosure-row">
-            <span>包含的内容</span>
-            <StoreIcon name="ChevronDown" size={14} />
-          </summary>
-          {facts.skills.length > 0 && (
-            <div>
-              <h3>技能</h3>
-              {'inspectionId' in facts &&
-                facts.skills.map((skill) => (
-                  <PluginSkillRow
-                    key={`${facts.inspectionId}/${skill.name}`}
-                    name={skill.name}
-                    description={skill.description}
-                    source={facts.manifest.name}
-                    bridge={preview.bridge}
-                    request={
-                      preview.storeId
-                        ? {
-                            method: 'settings.plugins.skill.preview',
-                            generation: preview.generation,
-                            expectedStoreId: preview.storeId,
-                            workspaceId: preview.workspaceId,
-                            inspectionId: facts.inspectionId,
-                            revision: facts.revision,
-                            name: skill.name,
-                          }
-                        : undefined
-                    }
-                  />
-                ))}
-            </div>
-          )}
-          {services.length > 0 && (
-            <div>
-              <h3>{hasStdio ? 'MCP 服务' : '外部服务'}</h3>
-              <ul>
-                {services.map((entry) => (
-                  <li key={entry.name}>
-                    {entry.name}
-                    {entry.available ? '' : ' · 暂不支持'}
-                    {entry.available && entry.transport === 'stdio' && ' · 本地 STDIO'}
-                    {entry.endpoint && (
-                      <span className="plugin-settings-endpoint">{entry.endpoint}</span>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </details>
-      )}
-      <details className="plugin-disclosure">
-        <summary className="plugin-disclosure-row">
-          技术详情
-          <StoreIcon name="ChevronDown" size={14} />
-        </summary>
-        <dl>
-          {facts.manifest.author?.name && (
-            <>
-              <dt>声明发布者</dt>
-              <dd>{facts.manifest.author.name}</dd>
-            </>
-          )}
-          {facts.manifest.version && (
-            <>
-              <dt>版本</dt>
-              <dd>{facts.manifest.version}</dd>
-            </>
-          )}
-          <dt>提交编号</dt>
-          <dd>
-            <code>{facts.revision}</code>
-          </dd>
-        </dl>
-        {issues.length > 0 && (
-          <ul aria-label="兼容性提示">
-            {issues.map(({ label, component }, index) => (
-              <li key={`${label}/${component ?? ''}/${index}`}>
-                {component ? `${component}：` : ''}
-                {label}
-              </li>
-            ))}
-          </ul>
-        )}
-      </details>
-    </div>
-  );
+  if (!after)
+    return before
+      ? displayText('settings', 'remove0', { 0: String(mode[before]) })
+      : displayText('settings', 'runtimeSettingsChanged');
+  if (before === after)
+    return displayText('settings', 'item0SettingsChanged', { 0: String(mode[after]) });
+  const transition = before
+    ? displayText('settings', 'item0ChangedTo1', {
+        0: String(mode[before]),
+        1: String(mode[after]),
+      })
+    : displayText('settings', 'add0', { 0: String(mode[after]) });
+  return after === 'stdio'
+    ? displayText('settings', 'item0RunsAsYourLocalAccount', { 0: String(transition) })
+    : transition;
 }

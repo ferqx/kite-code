@@ -6,6 +6,7 @@ import type { PreviewMenu } from '../../src/native-preview-menu-bridge';
 
 test('local preview keeps the Open menu on unsupported files; hide retires the view', async () => {
   const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   const keys = [
     'window',
     'document',
@@ -198,6 +199,24 @@ test('local preview keeps the Open menu on unsupported files; hide retires the v
     expect(document.body.textContent).not.toContain('继续修改整个文件');
     expect(document.querySelector('.native-file-preview-error p')?.textContent).toBe('预览失败');
     expect(document.querySelector('.native-file-preview-error button')?.textContent).toBe('重试');
+    const retryButton = document.querySelector('.native-file-preview-error button');
+    const callsBeforeSwitch = requests.length;
+    for (const [locale, heading, retry] of [
+      ['en-US', 'Preview failed', 'Retry'],
+      ['zh-CN', '预览失败', '重试'],
+    ] as const) {
+      await act(() => {
+        Object.defineProperty(dom.window.navigator, 'language', {
+          configurable: true,
+          value: locale,
+        });
+        dom.window.dispatchEvent(new dom.window.Event('languagechange'));
+      });
+      expect(document.querySelector('.native-file-preview-error p')?.textContent).toBe(heading);
+      expect(document.querySelector('.native-file-preview-error button')).toBe(retryButton);
+      expect(retryButton?.textContent).toBe(retry);
+      expect(requests).toHaveLength(callsBeforeSwitch);
+    }
     await act(async () => root.render(null));
     failure = undefined;
     hold = true;
@@ -250,6 +269,7 @@ test('local preview keeps the Open menu on unsupported files; hide retires the v
 
 test('local PDF Enter dispatches each frozen request once while only receipts retry', async () => {
   const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   const keys = [
     'window',
     'document',

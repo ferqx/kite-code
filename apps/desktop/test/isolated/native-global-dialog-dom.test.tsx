@@ -135,11 +135,11 @@ test('the overlay subscribes before ready, paints the shared warning and reports
     expect(document.documentElement.dataset.theme).toBe('dark');
     expect(document.documentElement.style.colorScheme).toBe('dark');
     expect(document.activeElement).toBe(f.button('取消'));
-    expect(f.button('启用完全权限').disabled).toBe(true);
+    expect(f.button('启用完全访问').disabled).toBe(true);
     expect(f.events).toEqual(['watch', 'ready']);
     await f.frame();
     expect(f.events).toEqual(['watch', 'ready', ['presented', 'one']]);
-    expect(f.button('启用完全权限').disabled).toBe(false);
+    expect(f.button('启用完全访问').disabled).toBe(false);
     const dialog = document.querySelector('.full-permission-dialog')!;
     expect(dialog.classList.contains('dialog-prompt')).toBe(true);
     expect(dialog.querySelector('.dialog-title svg[aria-hidden="true"]')).not.toBeNull();
@@ -151,7 +151,7 @@ test('the overlay subscribes before ready, paints the shared warning and reports
       (mask as HTMLElement).click();
     });
     expect(f.events).toEqual(['watch', 'ready', ['presented', 'one']]);
-    await act(async () => f.button('启用完全权限').click());
+    await act(async () => f.button('启用完全访问').click());
     expect(f.events).toEqual(['watch', 'ready', ['presented', 'one'], ['decision', 'one', true]]);
     await act(async () => f.button('取消').click());
     expect(f.events).toHaveLength(4);
@@ -172,14 +172,14 @@ test('the English overlay cancels explicitly and a null or replaced request cann
     expect(f.events).toEqual(['watch', 'ready']);
     await f.show(state('new', 'en'));
     await f.frame();
-    expect(document.documentElement.lang).toBe('en');
+    expect(document.documentElement.lang).toBe('en-US');
     expect(document.activeElement).toBe(f.button('Cancel'));
     await act(async () => f.button('Cancel').click());
     expect(f.events).toEqual(['watch', 'ready', ['presented', 'new'], ['decision', 'new', false]]);
     await f.show(state('next'));
     await f.frame();
     expect(f.events.at(-1)).toEqual(['presented', 'next']);
-    await act(async () => f.button('启用完全权限').click());
+    await act(async () => f.button('启用完全访问').click());
     expect(f.events.at(-1)).toEqual(['decision', 'next', true]);
   } finally {
     await f.close();

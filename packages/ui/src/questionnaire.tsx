@@ -17,6 +17,8 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from './desktop/components/ui/tooltip';
+import { useTranslation } from './desktop/i18n';
+
 import type { ActionInputDraft } from './index';
 import {
   type QuestionFieldDraft,
@@ -44,6 +46,8 @@ export function questionDraftKey(card: Interaction): string {
 }
 
 function ChoiceInformation({ title, description }: { title: string; description: string }) {
+  const localize = useTranslation('interaction');
+
   const id = useId();
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -54,7 +58,7 @@ function ChoiceInformation({ title, description }: { title: string; description:
         variant="ghost"
         size="icon-xs"
         type="button"
-        aria-label={`${title}的说明`}
+        aria-label={localize('about', { 0: String(title) })}
         aria-describedby={hovered || focused ? id : undefined}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
@@ -94,6 +98,8 @@ export function Questionnaire({
   disabled: boolean;
   onSubmit: (answers: Json) => void | Promise<void>;
 }) {
+  const localize = useTranslation('interaction');
+
   const [draft, setDraft] = useState<Extract<QuestionAnswerDraft, { kind: 'questionnaire' }>>(() =>
     initialDraft?.kind === 'questionnaire'
       ? initialDraft
@@ -105,7 +111,7 @@ export function Questionnaire({
   );
   const current = useRef(draft);
   const { busy, submitting, error, send } = useAnswerSubmission(disabled, onSubmit, (cause) =>
-    cause instanceof Error ? cause.message : '回答提交失败',
+    cause instanceof Error ? cause.message : localize('questionnaireAnswerSubmissionFailed'),
   );
   const formId = useId();
   const focusQuestion = useRef(false);
@@ -150,13 +156,13 @@ export function Questionnaire({
   const showRemaining = multiStep && lastStep && remaining > 0 && !disabled && !submitting;
   const field = form.fields[draft.step]!;
   const input = draft.fields[draft.step]!;
-  const title = field.title ?? form.title ?? '回答问题';
+  const title = field.title ?? form.title ?? localize('answerQuestions');
   const questionTitle = field.multiple
     ? title.replace(/\s*[（(]\s*可?多选\s*[）)]\s*[：:。.]?\s*$/u, '') || title
     : title;
   const hasChoices = field.choices.length > 0;
   const formTitle = field.title && form.title !== field.title ? form.title : undefined;
-  const textLabel = hasChoices ? '自定义输入' : '自由回答';
+  const textLabel = hasChoices ? localize('customInput') : localize('freeResponse');
   const customSelected = input.selected === field.choices.length;
   const lengthError = input.text ? questionLengthError(field, input.text) : undefined;
   const selectedCount = (input.selectedChoices?.length ?? 0) + Number(customSelected);
@@ -166,7 +172,7 @@ export function Questionnaire({
       aria-label={textLabel}
       aria-invalid={lengthError ? true : undefined}
       aria-describedby={lengthError ? `${formId}-length-error` : undefined}
-      placeholder={hasChoices ? textLabel : '输入回答'}
+      placeholder={hasChoices ? textLabel : localize('enterAnswer')}
       rows={1}
       value={input.text}
       ref={(element) => {
@@ -182,8 +188,9 @@ export function Questionnaire({
   );
   const textError = editor && lengthError && (
     <span className="questionnaire-error" id={`${formId}-length-error`} role="status">
-      {lengthError.kind === 'minimum' ? '至少' : '最多'} {lengthError.bound} 个字符；当前{' '}
-      {lengthError.length} 个字符
+      {lengthError.kind === 'minimum' ? localize('atLeast') : localize('atMost')}{' '}
+      {lengthError.bound} {localize('charactersCurrently')} {lengthError.length}{' '}
+      {localize('characters')}
     </span>
   );
   async function submit(event: FormEvent) {
@@ -194,11 +201,11 @@ export function Questionnaire({
   }
   const cancel = form.alternative?.title === 'Cancel answering';
   return (
-    <form className="questionnaire" aria-label="Questionnaire" onSubmit={submit}>
+    <form className="questionnaire" aria-label={localize('questionnaire')} onSubmit={submit}>
       <header className="questionnaire-header">
         <span className="questionnaire-caption">
           <HugeiconsIcon icon={MessageCircleQuestionMarkIcon} size={15} aria-hidden="true" />
-          问题
+          {localize('question')}
         </span>
         <h3
           id={`${formId}-question`}
@@ -216,23 +223,24 @@ export function Questionnaire({
             {field.multiple ? (
               selectedCount ? (
                 <>
-                  可多选 · <span className="questionnaire-count-label">已选 </span>
+                  {localize('multipleChoices')}{' '}
+                  <span className="questionnaire-count-label">{localize('selected')} </span>
                   {selectedCount}
                 </>
               ) : (
-                '可多选'
+                localize('questionnaireMultipleChoices')
               )
             ) : (
-              '单选'
+              localize('singleChoice')
             )}
           </span>
         )}
         {multiStep && (
-          <nav className="questionnaire-progress" aria-label="题目导航">
+          <nav className="questionnaire-progress" aria-label={localize('questionNavigation')}>
             <Button
               variant="ghost"
               size="icon-xs"
-              aria-label="上一题"
+              aria-label={localize('previous')}
               disabled={submitting || draft.step === 0}
               onClick={() => goToStep(current.current.step - 1)}
             >
@@ -244,7 +252,7 @@ export function Questionnaire({
             <Button
               variant="ghost"
               size="icon-xs"
-              aria-label="查看下一题"
+              aria-label={localize('viewNext')}
               disabled={submitting || lastStep}
               onClick={() => goToStep(current.current.step + 1)}
             >
@@ -269,7 +277,7 @@ export function Questionnaire({
                       <TooltipTrigger
                         type="button"
                         className="questionnaire-choice-info"
-                        aria-label={`${title}的说明`}
+                        aria-label={localize('about', { 0: String(title) })}
                       >
                         <HugeiconsIcon icon={InformationCircleIcon} size={15} aria-hidden="true" />
                       </TooltipTrigger>
@@ -362,10 +370,12 @@ export function Questionnaire({
               size="sm"
               type="button"
               disabled={disabled || submitting}
-              title={cancel ? '跳过这些问题，继续当前任务' : form.alternative.description}
+              title={
+                cancel ? localize('skipQuestionsAndContinueTask') : form.alternative.description
+              }
               onClick={() => void send(form.alternative!.value as Json)}
             >
-              {cancel ? '跳过' : form.alternative.title}
+              {cancel ? localize('skip') : form.alternative.title}
             </Button>
             {!cancel && form.alternative.description && (
               <ChoiceInformation
@@ -377,32 +387,36 @@ export function Questionnaire({
         )}
         {showRemaining && (
           <p className="questionnaire-incomplete" id={`${formId}-incomplete`} role="status">
-            还有 {remaining} 题待答
+            {localize('remaining')} {remaining} {localize('unanswered')}
           </p>
         )}
         <div className="questionnaire-navigation">
           {!lastStep ? (
             <Button
               key="next-question"
-              title="下一题"
+              title={localize('next')}
               size="sm"
               type="button"
               disabled={submitting}
               onClick={() => goToStep(current.current.step + 1)}
             >
               <HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" />
-              <span className="sr-only">下一题</span>
+              <span className="sr-only">{localize('next')}</span>
             </Button>
           ) : (
             <Button
               key="submit-questionnaire"
-              title="提交回答"
+              title={localize('submitAnswer')}
               size="sm"
               type="submit"
               aria-describedby={showRemaining ? `${formId}-incomplete` : undefined}
               disabled={disabled || submitting || remaining > 0}
             >
-              <span>{submitting && !disabled ? '正在提交…' : '提交回答'}</span>
+              <span>
+                {submitting && !disabled
+                  ? localize('planReviewSubmitting')
+                  : localize('submitAnswer')}
+              </span>
             </Button>
           )}
         </div>

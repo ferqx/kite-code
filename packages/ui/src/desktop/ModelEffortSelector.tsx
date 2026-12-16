@@ -10,6 +10,7 @@ import { ScrollArea } from './components/ui/scroll-area';
 import { Separator } from './components/ui/separator';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './components/ui/tabs';
 import { effortNames, GemSlider } from './GemSlider';
+import { useTranslation } from './i18n';
 import { cn } from './lib/utils';
 import { useReadGate } from './ReadGate';
 
@@ -79,6 +80,8 @@ function focusProviderTab(element: HTMLElement | null) {
 }
 
 export function ModelEffortSelector(props: ModelEffortSelectorProps) {
+  const copy = useTranslation('common');
+
   const readGate = useReadGate();
   const mode = props.mode ?? 'combined';
   const [open, setOpen] = useState(false);
@@ -110,9 +113,9 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
   const effortIndex = (effortValues as readonly string[]).indexOf(configuredEffort);
   const effortLabel =
     effortIndex >= 0
-      ? effortNames[effortIndex]!
+      ? effortNames()[effortIndex]!
       : configuredEffort === 'none'
-        ? '关闭'
+        ? copy('off')
         : configuredEffort;
   const choices = effortValues.filter(
     (value) =>
@@ -123,7 +126,8 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
   const disabled = props.disabled || (mode === 'effort' && (!canAdjustEffort || !choices.length));
   const provider = providers.includes(activeProvider) ? activeProvider : providers[0];
   const modelLabel =
-    props.model?.name ?? (mode !== 'effort' && props.inherit ? props.inherit.label : '选择模型');
+    props.model?.name ??
+    (mode !== 'effort' && props.inherit ? props.inherit.label : copy('selectModel'));
 
   function changeView(next: 'effort' | 'models') {
     if (next === view) return;
@@ -196,8 +200,11 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
           data-effort-trigger={mode === 'effort' || undefined}
           aria-label={
             mode === 'effort'
-              ? `思考程度：${effortLabel}`
-              : `${props.label ? `${props.label}：` : '模型：'}${modelLabel}${mode === 'combined' && canAdjustEffort && effortLabel ? `，思考程度：${effortLabel}` : ''}`
+              ? copy('effortValue', { value: effortLabel ?? '' })
+              : copy('namedModel', { name: props.label || copy('modelName'), model: modelLabel }) +
+                (mode === 'combined' && canAdjustEffort && effortLabel
+                  ? copy('andEffort', { value: effortLabel })
+                  : '')
           }
           title={
             mode !== 'effort' && props.model
@@ -224,7 +231,13 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
         collisionBoundary={props.container ?? undefined}
         container={props.container}
         className={cn('model-effort-popover', view === 'models' && 'model-effort-popover-models')}
-        aria-label={mode === 'combined' ? '模型与思考程度' : mode === 'model' ? '模型' : '思考程度'}
+        aria-label={
+          mode === 'combined'
+            ? copy('modelsEffort')
+            : mode === 'model'
+              ? copy('modelName')
+              : copy('effort')
+        }
         onOpenAutoFocus={(event) => {
           if (
             (mode === 'model' || (!selected && !props.model && props.inherit)) &&
@@ -261,7 +274,11 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
                     setActiveProvider(props.model?.provider ?? providers[0] ?? '');
                     changeView('models');
                   }}
-                  aria-label={`选择模型，当前 ${props.model ? `${props.model.provider} / ${props.model.name}` : '未选择'}`}
+                  aria-label={copy('currentSelection', {
+                    model: props.model
+                      ? props.model.provider + ' / ' + props.model.name
+                      : copy('none'),
+                  })}
                 >
                   {props.model ? `${props.model.provider} / ${props.model.name}` : modelLabel}
                 </PillSelectTrigger>
@@ -286,12 +303,12 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
                       if (!disabled && !readGate) props.onReasoningEffortChange?.(choices[0]!);
                     }}
                   >
-                    {effortNames[allowedPositions[0]!]}
+                    {effortNames()[allowedPositions[0]!]}
                   </Button>
                 ) : null}
               </div>
             )}
-            {!selected && <p className="model-effort-unavailable">请先选择模型</p>}
+            {!selected && <p className="model-effort-unavailable">{copy('needModel')}</p>}
           </div>
         ) : (
           <Tabs
@@ -302,14 +319,14 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
             className="model-effort-columns"
           >
             <div className="flex min-h-0 min-w-0 flex-col gap-0.5 p-1">
-              <span className="px-2 py-1.5 text-muted-foreground">提供商</span>
+              <span className="px-2 py-1.5 text-muted-foreground">{copy('provider')}</span>
               <ScrollArea
                 nativeScrollbars
                 type="auto"
                 className="min-h-0 flex-1"
                 data-provider-scroll
               >
-                <TabsList aria-label="模型提供商" className="model-effort-providers">
+                <TabsList aria-label={copy('providersList')} className="model-effort-providers">
                   {providers.map((item) => (
                     <TabsTrigger key={item} value={item} className="model-effort-provider">
                       <span className="truncate" title={item}>
@@ -323,7 +340,7 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
             <Separator orientation="vertical" />
             <div className="flex min-h-0 min-w-0 flex-col gap-0.5 p-1">
               <div className="flex flex-wrap items-baseline justify-between gap-x-1 gap-y-0.5 px-2 py-1.5 text-muted-foreground">
-                <span className="shrink-0">模型</span>
+                <span className="shrink-0">{copy('modelName')}</span>
                 {props.modelSelectionHint && (
                   <span className="model-selection-hint">{props.modelSelectionHint}</span>
                 )}
@@ -352,14 +369,14 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
                     </span>
                   </span>
                   {props.inherit.selected && (
-                    <HugeiconsIcon icon={Tick02Icon} aria-label="当前选择" />
+                    <HugeiconsIcon icon={Tick02Icon} aria-label={copy('selected')} />
                   )}
                 </button>
               )}
               {providers.map((item) => (
                 <TabsContent key={item} value={item} tabIndex={-1} className="m-0 min-h-0 flex-1">
                   <Command
-                    label={`${item} 模型`}
+                    label={copy('providerModels', { name: item })}
                     className="rounded-none outline-none"
                     tabIndex={0}
                     shouldFilter={false}
@@ -375,7 +392,10 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
                       className="min-h-0 flex-1"
                       data-model-scroll
                     >
-                      <CommandList label={`${item} 模型`} className="max-h-none overflow-visible">
+                      <CommandList
+                        label={copy('providerModels', { name: item })}
+                        className="max-h-none overflow-visible"
+                      >
                         <CommandGroup className="px-0 py-0.5">
                           {props.models
                             .filter((model) => model.provider === item)
@@ -383,7 +403,9 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
                               <CommandItem
                                 key={model.id ?? model.name}
                                 value={model.id ?? model.name}
-                                aria-label={model.id ? `选择模型 ${model.id}` : undefined}
+                                aria-label={
+                                  model.id ? copy('selectModel') + ' ' + model.id : undefined
+                                }
                                 onSelect={() => {
                                   if (disabled || readGate) return;
                                   props.onModelChange(model.provider, model.name, model.id);
@@ -418,7 +440,10 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
                                   ))}
                                 </span>
                                 {selected === model && (
-                                  <HugeiconsIcon icon={Tick02Icon} aria-label="当前模型" />
+                                  <HugeiconsIcon
+                                    icon={Tick02Icon}
+                                    aria-label={copy('currentModel')}
+                                  />
                                 )}
                               </CommandItem>
                             ))}

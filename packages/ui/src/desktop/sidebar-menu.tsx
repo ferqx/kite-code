@@ -14,6 +14,7 @@ import {
   DropdownMenuSeparator,
 } from './components/ui/dropdown-menu';
 import { useReadErrorFeedback } from './error-feedback';
+import { useTranslation } from './i18n';
 import { MenuIcon, type SidebarMenuIcon, sidebarMenuIcons } from './menu-icons';
 
 export type { SidebarMenuIcon } from './menu-icons';
@@ -39,6 +40,8 @@ function flatten(entries: SidebarMenuEntries) {
 
 /** Both presentations use the same actions. Only display data crosses the host boundary. */
 export function SidebarMenuItems({ entries }: { entries: () => SidebarMenuEntries }) {
+  const uiText = useTranslation('activity');
+
   return (
     <DropdownMenuGroup>
       {entries().map((entry, index) => {
@@ -47,7 +50,7 @@ export function SidebarMenuItems({ entries }: { entries: () => SidebarMenuEntrie
           return (
             <DropdownMenuRadioGroup
               key="sections"
-              aria-label="分区"
+              aria-label={uiText('section')}
               value={entry.sections.find((item) => item.checked)?.id ?? ''}
               onValueChange={(id) => entry.sections.find((item) => item.id === id)?.select()}
             >
@@ -81,6 +84,8 @@ export function useSidebarMenu(
   entries: () => SidebarMenuEntries,
   onVisibilityChange?: () => void,
 ) {
+  const uiText = useTranslation('activity');
+
   const host = useContext(SidebarContextMenuHost);
   const readErrorFeedback = useReadErrorFeedback();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -145,7 +150,7 @@ export function useSidebarMenu(
       if (pending.current !== token) return;
     } catch {
       if (pending.current === token && trigger.current === button)
-        reportError?.('无法打开菜单，请重试。');
+        reportError?.(uiText('couldNotOpenMenuTryAgain'));
     } finally {
       if (pending.current === token) {
         pending.current = undefined;

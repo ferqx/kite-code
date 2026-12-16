@@ -49,6 +49,7 @@ function inspect(
       </DesktopDiagnosticsProvider>,
     ),
   );
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   try {
     run(dom.window.document);
   } finally {
@@ -180,6 +181,7 @@ test('unscoped legacy streaming keeps its body and reserves metadata for the set
 
 test('the process stays expanded through model, tool and wait phases and remains locked after interruption', async () => {
   const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   const globals = {
     window: dom.window,
     document: dom.window.document,

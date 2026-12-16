@@ -12,6 +12,7 @@ import {
   TraceTitle,
 } from './components/ui/trace';
 import { DeferredProcessContent } from './DeferredProcessContent';
+import { useTranslation } from './i18n';
 import {
   type ChildAgentActivity,
   childAgentCreatedLabel,
@@ -48,7 +49,7 @@ function creationNames(creations: readonly Creation[]) {
 }
 
 function childWorkLabel({ status, fallbackLabel }: Pick<Creation, 'status' | 'fallbackLabel'>) {
-  return status ? childAgentStatusLabels[status] : (fallbackLabel ?? childAgentCreatedLabel);
+  return status ? childAgentStatusLabels[status] : (fallbackLabel ?? childAgentCreatedLabel());
 }
 
 export function ChildAgentStatusButton({
@@ -58,6 +59,8 @@ export function ChildAgentStatusButton({
   child: Omit<Creation, 'key'>;
   receiptLabel?: string;
 }) {
+  const uiText = useTranslation('activity');
+
   const workLabel = childWorkLabel(child);
   const label = receiptLabel
     ? child.status === 'succeeded'
@@ -68,7 +71,7 @@ export function ChildAgentStatusButton({
     <NativeButton
       type="button"
       className="conversation-trace-trigger child-agent-creation-link"
-      aria-label={`查看子 Agent 详情：${child.name}`}
+      aria-label={uiText('subagentDetails', [child.name])}
       aria-description={label}
       title={child.name}
       disabled={!child.onOpen}
@@ -104,6 +107,8 @@ export function ChildAgentCreationLine({
   restoredExpanded?: boolean;
   renderDetails?: () => ReactNode;
 }) {
+  const uiText = useTranslation('activity');
+
   const single = !group && creations.length === 1 ? creations[0] : undefined;
   const singleAppearance = useChildAgentAppearance(single?.identity);
   if (!group && creations.length === 0) return null;
@@ -136,12 +141,12 @@ export function ChildAgentCreationLine({
     creations.length > 0 &&
     creations.length === (group?.created ?? creations.length);
   const creationLabel = group?.pending
-    ? `正在创建 ${group.count} 个子 Agent`
+    ? uiText('creatingSubagents', [group.count])
     : !created
-      ? '创建子 Agent'
+      ? uiText('createSubagent')
       : group && !allNamed
-        ? `已创建 ${group.count} 个子 Agent`
-        : childAgentCreatedLabel;
+        ? uiText('subagentsCreated', [group.count])
+        : childAgentCreatedLabel();
   const showStatuses =
     allSettled ||
     byStatus.has('running') ||
@@ -171,7 +176,7 @@ export function ChildAgentCreationLine({
   return (
     <ChildAgentOperationGroup
       label={groupLabel}
-      ariaLabel={created ? '已创建的子 Agent' : '创建子 Agent'}
+      ariaLabel={created ? uiText('createdSubagents') : uiText('createSubagent')}
       pending={group?.pending}
       expanded={expanded}
       onToggle={onToggle}

@@ -1,4 +1,5 @@
 import { type Interaction, type Json, readApprovalOptions } from '@kite-ai/client';
+import { translator } from '@kite-ai/i18n';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import {
   type AttachmentReader,
@@ -6,6 +7,8 @@ import {
   loadInteractionAttachment,
   requiresInteractionAttachment,
 } from './attachments';
+import { currentLanguage, useTranslation } from './desktop/i18n';
+
 import { Button } from './desktop/ui';
 import { ActionInputForm } from './index';
 import { isMcpSourceReview, McpSourceReview } from './mcp-source-review';
@@ -72,6 +75,8 @@ function PlainInteractionCard({
   attachment?: { phase: 'idle' | 'loading' | 'failed' | 'loaded'; retry?: () => void };
   planAttachment?: PlanReviewAttachment;
 }) {
+  const localize = translator(currentLanguage(), 'interaction');
+
   const disabled = !onAnswer || interaction.state !== 'pending' || submission !== undefined;
   const mcpSourceReview = isMcpSourceReview(interaction);
   if (interaction.kind === 'plan_review' && !mcpSourceReview)
@@ -116,7 +121,9 @@ function PlainInteractionCard({
     <article
       className={structuredQuestion ? 'answer-interaction question-interaction' : undefined}
       data-answer-interaction={interaction.kind === 'question' && !mcpSourceReview ? '' : undefined}
-      aria-label={structuredQuestion ? '补充问题' : `${interaction.kind} ${interaction.id}`}
+      aria-label={
+        structuredQuestion ? localize('followUpQuestions') : `${interaction.kind} ${interaction.id}`
+      }
     >
       {!structuredQuestion && (
         <h3>
@@ -128,11 +135,11 @@ function PlainInteractionCard({
         <p className="question-submission" data-phase={submission.phase} role="status">
           {
             {
-              saved: '回答已保存，正在提交…',
-              submitting: '正在提交回答…',
-              accepted: '回答已提交，正在继续…',
-              unknown: '回答提交结果尚未确认。',
-              failed: '回答提交失败。',
+              saved: localize('answerSavedSubmitting'),
+              submitting: localize('submittingAnswer'),
+              accepted: localize('answerSubmittedContinuing'),
+              unknown: localize('answerSubmissionUnconfirmed'),
+              failed: localize('answerSubmissionFailed'),
             }[submission.phase]
           }
           {submission.error && ` ${submission.error}`}
@@ -140,7 +147,11 @@ function PlainInteractionCard({
       )}
       {submission && !structuredQuestion && (
         <p role="status">
-          {`Answer ${submission.phase} · command ${submission.commandId}${submission.error ? ` · ${submission.error}` : ''}. Acceptance does not prove execution.`}
+          {localize('answerCommandAcceptanceDoesNotProveExecution', {
+            0: String(submission.phase),
+            1: String(submission.commandId),
+            2: String(submission.error ? ` · ${submission.error}` : ''),
+          })}
         </p>
       )}
       {interaction.kind === 'approval' && !mcpSourceReview && (
@@ -176,7 +187,7 @@ function PlainInteractionCard({
               }
             }}
           >
-            Deny
+            {localize('deny')}
           </Button>
         </div>
       )}
@@ -201,35 +212,44 @@ function PlainInteractionCard({
           />
         )
       )}
-      {!onAnswer && <p>Read only</p>}
+      {!onAnswer && <p>{localize('readOnly')}</p>}
     </article>
   );
 }
 
 function InteractionMaterials({ interaction }: { interaction: Interaction }) {
+  const localize = useTranslation('interaction');
+
   return (
     <>
       <p>
-        Source Session: {interaction.sessionId} · Presentation Session:{' '}
+        {localize('sourceSession')} {interaction.sessionId} {localize('presentationSession')}{' '}
         {interaction.presentationSessionId}
       </p>
-      <p>Ancestry: {interaction.ancestry.join(' → ')}</p>
       <p>
-        {interaction.definitionId} · {interaction.definitionVersion} · attempt {interaction.attempt}
+        {localize('ancestry')} {interaction.ancestry.join(' → ')}
       </p>
       <p>
-        Interaction {interaction.id} · revision {interaction.revision}
+        {interaction.definitionId} · {interaction.definitionVersion} {localize('attempt')}{' '}
+        {interaction.attempt}
       </p>
       <p>
-        Run: {interaction.runId ?? 'none'} · Execution: {interaction.executionId}
+        {localize('interaction')} {interaction.id} {localize('revision')} {interaction.revision}
       </p>
       <p>
-        Input digest: {interaction.inputDigest} · Policy revision: {interaction.policyRevision}
+        {localize('run')} {interaction.runId ?? 'none'} {localize('execution')}{' '}
+        {interaction.executionId}
+      </p>
+      <p>
+        {localize('inputDigest')} {interaction.inputDigest} {localize('policyRevision')}{' '}
+        {interaction.policyRevision}
       </p>
       <pre>{JSON.stringify(interaction.requiredRefs, null, 2)}</pre>
       <pre>{JSON.stringify(interaction.request, null, 2)}</pre>
       {interaction.acceptedDecisionRevision !== null && (
-        <p>Decision accepted revision: {interaction.acceptedDecisionRevision}</p>
+        <p>
+          {localize('acceptedRevision')} {interaction.acceptedDecisionRevision}
+        </p>
       )}
       {interaction.answer && <pre>{JSON.stringify(interaction.answer, null, 2)}</pre>}
     </>
@@ -251,6 +271,8 @@ function QuestionAnswerForm({
   initialDraft?: QuestionAnswerDraft;
   onDraftChange?: (draft: QuestionAnswerDraft) => void;
 }) {
+  const localize = useTranslation('interaction');
+
   const request = interaction.request;
   const schema =
     request && typeof request === 'object' && !Array.isArray(request) ? request.schema : undefined;
@@ -278,14 +300,14 @@ function QuestionAnswerForm({
   if (interaction.definitionId === 'ask_user')
     return (
       <p className="questionnaire-error" role="alert">
-        当前问题的回答格式不支持文本输入，无法提交。
+        {localize('thisQuestionDoesNotAcceptTextAnswers')}
       </p>
     );
   return (
     <ActionInputForm
       schema={schema}
       disabled={disabled}
-      submitLabel="Submit answer"
+      submitLabel={localize('submitAnswer')}
       initialDraft={initialDraft?.kind === 'input' ? initialDraft.input : undefined}
       onDraftChange={(input) => onDraftChange?.({ kind: 'input', input })}
       onSubmit={submit}
@@ -299,6 +321,8 @@ export function InteractionCard(props: InteractionCardProps) {
   return PlainInteractionCard(props);
 }
 function AttachmentInteractionCard(props: Parameters<typeof InteractionCard>[0]) {
+  const localize = useTranslation('interaction');
+
   const [body, setBody] = useState<{ identity: string; text: string; reader: AttachmentReader }>();
   const [phase, setPhase] = useState<'idle' | 'loading' | 'failed' | 'loaded'>('idle');
   const [error, setError] = useState<string>();
@@ -341,7 +365,7 @@ function AttachmentInteractionCard(props: Parameters<typeof InteractionCard>[0])
     } catch {
       if (!controller.signal.aborted && active.current === controller) {
         setPhase('failed');
-        setError('Complete attachment could not be verified.');
+        setError(localize('couldNotVerifyTheCompleteAttachment'));
       }
     } finally {
       if (active.current === controller) active.current = undefined;
@@ -398,22 +422,22 @@ function AttachmentInteractionCard(props: Parameters<typeof InteractionCard>[0])
       </section>
     );
   return (
-    <section aria-label="Complete interaction attachment">
+    <section aria-label={localize('completeAttachment')}>
       {card}
       <p role="status">
-        Attachment {phase}. Full verified content is required before an approval answer can be
-        submitted.
+        {localize('attachment')} {phase}
+        {localize('verifyAllContentBeforeSubmittingApproval')}
       </p>
-      {identity === 'invalid' && <p>Attachment identity unavailable</p>}
-      {!props.onReadAttachment && <p>Complete attachment reader unavailable</p>}
+      {identity === 'invalid' && <p>{localize('attachmentIdentityUnavailable')}</p>}
+      {!props.onReadAttachment && <p>{localize('fullAttachmentReaderUnavailable')}</p>}
       {error && <p role="alert">{error}</p>}
       <div className="actions">
         <Button type="button" disabled={!read || phase === 'loading'} onClick={read}>
-          Load complete attachment
+          {localize('loadCompleteAttachment')}
         </Button>
         {phase === 'loading' && (
           <Button type="button" onClick={cancel}>
-            Cancel attachment loading
+            {localize('cancelLoading')}
           </Button>
         )}
       </div>

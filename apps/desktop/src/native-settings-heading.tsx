@@ -8,6 +8,7 @@ import {
   DialogTitle,
   SettingsActionIcon,
 } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { createContext, type ReactNode, type Ref, useContext, useRef } from 'react';
 
 export const NativeSettingsDetailNavigation = createContext(false);
@@ -82,6 +83,8 @@ export function NativeSettingsDetail({
   onClose: () => void;
   children: ReactNode;
 } & Omit<Heading, 'title' | 'actions'>) {
+  const settingsCopy = useTranslation('settings');
+
   const hasSharedBack = useContext(NativeSettingsDetailNavigation);
   return (
     <aside
@@ -109,8 +112,8 @@ export function NativeSettingsDetail({
                     variant="ghost"
                     size="icon-sm"
                     className="right-sidebar-close"
-                    aria-label="关闭"
-                    title="关闭"
+                    aria-label={settingsCopy('close')}
+                    title={settingsCopy('close')}
                     onClick={onClose}
                   >
                     <svg
@@ -142,6 +145,8 @@ export function NativeSettingsDiscard({
   discard: (() => void) | null;
   onClose(): void;
 }) {
+  const settingsCopy = useTranslation('settings');
+
   const discardCancel = useRef<HTMLButtonElement>(null);
   return (
     <Dialog
@@ -162,13 +167,13 @@ export function NativeSettingsDiscard({
         <DialogHeader>
           <DialogTitle>
             <SettingsActionIcon name="info" />
-            放弃未保存的修改？
+            {settingsCopy('discardUnsavedChanges')}
           </DialogTitle>
-          <DialogDescription>当前表单的更改还没有保存。</DialogDescription>
+          <DialogDescription>{settingsCopy('thisFormHasUnsavedChanges')}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <Button ref={discardCancel} variant="outline" onClick={() => onClose()}>
-            继续编辑
+            {settingsCopy('keepEditing')}
           </Button>
           <Button
             variant="destructive"
@@ -178,7 +183,7 @@ export function NativeSettingsDiscard({
               proceed?.();
             }}
           >
-            放弃更改
+            {settingsCopy('discardChanges')}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -1,3 +1,5 @@
+import { displayText } from '@kite-ai/ui/desktop/messages';
+
 import type { AgentBrowserAnnotation, AgentBrowserView } from './agent-browser-view';
 import {
   type BrowserAnnotationCapture,
@@ -171,7 +173,7 @@ export class BrowserAnnotationDrafts {
       frame: { ...note.frame, data: '' },
       imageId: '',
       status: 'missing_image' as const,
-      error: '快照未恢复，请重新选取画面；临时图片身份不会跨窗口复用。',
+      error: displayText('activity', 'snapshotNotRestoredSelectTheViewAgain'),
     }));
     if (
       [...this.drafts.values()].reduce((n, rows) => n + rows.length, 0) + notes.length >
@@ -318,7 +320,7 @@ export class BrowserAnnotationDrafts {
         this.release(item);
         if (!alive()) return;
         item.status = 'error';
-        item.error = '注释快照准备失败，说明已保留；请删除后重新选取。';
+        item.error = displayText('activity', 'snapshotPreparationFailedYourNoteIsSaved');
       }
       if (alive()) this.changed();
     };

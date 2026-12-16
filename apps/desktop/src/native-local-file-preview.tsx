@@ -1,4 +1,6 @@
 import type { SessionFileTarget } from '@kite-ai/ui/desktop';
+import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
+
 import { useLayoutEffect, useRef, useState } from 'react';
 import { previewOfficeKind } from './file-preview-format';
 import type { NativeBridge } from './native-bridge';
@@ -10,7 +12,7 @@ import {
 import { createOfficePreviewFrame } from './native-office-frame';
 import { NativeOfficeToolbar, NativePreviewToolbar } from './native-office-toolbar';
 import type { NativePreviewActions } from './native-preview-file-actions';
-import { presentNativePreview } from './native-preview-presentation';
+import { type PreviewDisplayIssue, presentNativePreview } from './native-preview-presentation';
 import type {
   LocalOfficePreviewInteraction,
   LocalOfficeRequest,
@@ -33,13 +35,20 @@ export function NativeLocalFilePreview({
   onRequestEdit?: (request: LocalOfficeRequest) => Promise<OfficeRequestOutcome>;
   onError?: (message: string) => void;
 }) {
+  const uiText = useTranslation('activity');
+
   const viewport = useRef<HTMLDivElement>(null);
   const preview = useRef<string | undefined>(undefined);
   const requestEdit = useRef(onRequestEdit);
   requestEdit.current = onRequestEdit;
   const [previewMediaType, setPreviewMediaType] = useState<string>();
   const office = previewOfficeKind(target.name, previewMediaType ?? target.mediaType);
-  const [issue, setIssue] = useState('');
+  const [issue, setIssue] = useState<
+    | PreviewDisplayIssue
+    | 'previewReceiptUnavailableCheckOriginalRequestIn'
+    | 'previewZoomFailedRetry'
+    | 'selectionNavigationFailedRetry'
+  >('');
   const [requestOpen, setRequestOpen] = useState(false);
   const [zoom, setZoom] = useState<number | 'fit'>('fit');
   const [excelInteraction, setExcelInteraction] =
@@ -68,8 +77,11 @@ export function NativeLocalFilePreview({
       ready = false;
       setStatus(
         reason === 'access'
-          ? { message: '文件或访问权限已变化，请关闭后重新打开', sourceUnavailable: true }
-          : { message: '预览已中断', retry: true },
+          ? {
+              key: 'fileOrAccessChangedCloseAndReopen',
+              sourceUnavailable: true,
+            }
+          : { key: 'previewInterrupted', retry: true },
       );
     };
     const frame = createOfficePreviewFrame(
@@ -162,8 +174,12 @@ export function NativeLocalFilePreview({
           outcome: value.outcome,
         });
         value.settled = true;
+        if (!cancelled)
+          setIssue((previous) =>
+            previous === 'previewReceiptUnavailableCheckOriginalRequestIn' ? '' : previous,
+          );
       } catch {
-        if (!cancelled) setIssue('预览回执暂时不可用，请在会话中核对原请求。不会重复发送。');
+        if (!cancelled) setIssue('previewReceiptUnavailableCheckOriginalRequestIn');
       } finally {
         value.settling = false;
       }
@@ -223,7 +239,10 @@ export function NativeLocalFilePreview({
               requestId: request.requestId,
             });
           } catch {
-            outcome = { status: 'unknown', message: '发送结果待核实，请检查会话，勿重复发送。' };
+            outcome = {
+              status: 'unknown',
+              message: displayText('activity', 'deliveryUnconfirmedCheckTheChatBeforeResending'),
+            };
           }
           outcomes.set(request.requestId, {
             outcome,
@@ -251,7 +270,10 @@ export function NativeLocalFilePreview({
           if (cancelled || revoked) return;
           revoked = true;
           frame.dispose();
-          setStatus({ message: '文件或访问权限已变化，请关闭后重新打开', sourceUnavailable: true });
+          setStatus({
+            key: 'fileOrAccessChangedCloseAndReopen',
+            sourceUnavailable: true,
+          });
           void bridge
             .request({ method: 'outputs.preview.close', generation, previewId })
             .catch(() => {});
@@ -288,7 +310,9 @@ export function NativeLocalFilePreview({
       setIssue('');
     } catch {
       if (preview.current === id)
-        setIssue(command.kind === 'zoom' ? '预览缩放失败，请重试' : '选区定位失败，请重试');
+        setIssue(
+          command.kind === 'zoom' ? 'previewZoomFailedRetry' : 'selectionNavigationFailedRetry',
+        );
     }
   };
   const actions: NativePreviewActions | undefined = bridge
@@ -319,11 +343,11 @@ export function NativeLocalFilePreview({
       }
     : undefined;
   return (
-    <section className="native-file-preview" aria-label={`预览 ${target.name}`}>
+    <section className="native-file-preview" aria-label={uiText('preview', [target.name])}>
       {office ? (
         <NativeOfficeToolbar
           name={target.name}
-          source={target.uploaded ? '上传文件' : '本地文件，原路径引用'}
+          source={target.uploaded ? uiText('uploadFile') : uiText('localFileOriginalPath')}
           pdf={office === 'pdf'}
           powerpoint={false}
           excel={
@@ -348,7 +372,7 @@ export function NativeLocalFilePreview({
       )}
       {status === 'ready' && issue && (
         <div className="native-office-status" role="status">
-          {issue}
+          {uiText(issue)}
         </div>
       )}
       <div ref={viewport} className="native-file-preview-viewport">

@@ -1,5 +1,7 @@
 import type { Interaction } from '@kite-ai/client';
 import type { ApprovalHeaderProps } from '@kite-ai/ui/desktop';
+import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
+
 import { type ReactNode, type SyntheticEvent, useEffect, useState } from 'react';
 import { isOrdinaryNativeApproval } from './native-approval-priority';
 
@@ -17,7 +19,7 @@ export function nativeApprovalOwnerLabel(
   owners: readonly NativeApprovalOwner[],
 ) {
   if (interaction.originStoreId === storeId && interaction.sessionId === rootSessionId)
-    return '主 Agent';
+    return displayText('activity', 'mainAgent');
   const matches = owners.filter(
     (owner) =>
       owner.storeId === interaction.originStoreId &&
@@ -30,7 +32,7 @@ export function nativeApprovalOwnerLabel(
     title !== interaction.sessionId &&
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(title)
     ? title
-    : '子 Agent';
+    : displayText('activity', 'subagent');
 }
 
 /** The runtime writes this display hint outside the nested policy and input. */
@@ -40,7 +42,7 @@ function approvalTitle(card: Interaction) {
     typeof request === 'object' &&
     !Array.isArray(request) &&
     request.approvalPresentation === 'reviewer_handoff'
-    ? '自动审核转人工'
+    ? displayText('activity', 'automaticReviewEscalatedToManualReview')
     : undefined;
 }
 
@@ -67,6 +69,8 @@ export function NativeApprovalGroup({
     header?: ApprovalHeaderProps,
   ) => ReactNode;
 }) {
+  const uiText = useTranslation('activity');
+
   const approvals = interactions.filter(
     (interaction) => interaction.state === 'pending' && isOrdinaryNativeApproval(interaction),
   );
@@ -128,7 +132,7 @@ export function NativeApprovalGroup({
       {current && (
         <section
           className="native-approval-group"
-          aria-label="需要人工审批"
+          aria-label={uiText('manualApprovalRequired')}
           onClickCapture={(event) => {
             // A double click must not answer the next card occupying the same button position.
             if (event.detail > 1) {
@@ -150,7 +154,7 @@ export function NativeApprovalGroup({
           >
             {renderInteraction(current, true, {
               title: approvalTitle(current),
-              scopeLabel: priority?.earlier(current) ? '较早轮次' : undefined,
+              scopeLabel: priority?.earlier(current) ? uiText('earlierTurn') : undefined,
               child:
                 current.originStoreId === storeId && current.sessionId === rootSessionId
                   ? undefined

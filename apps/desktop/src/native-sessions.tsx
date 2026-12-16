@@ -1,4 +1,5 @@
 import { NativeButton } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useEffect, useRef, useState } from 'react';
 import type {
   NativeBridge,
@@ -22,6 +23,8 @@ export function NativeSessionPanel({
   onRefresh: () => Promise<unknown>;
   onSelect: (sessionId: string) => Promise<unknown>;
 }) {
+  const uiText = useTranslation('activity');
+
   const identity = `${generation}/${selection?.storeId}/${selection?.session.id}/${selection?.viewSelection}`;
   const current = useRef(identity);
   current.current = identity;
@@ -76,7 +79,7 @@ export function NativeSessionPanel({
     }
   }
   return (
-    <section aria-label="会话管理">
+    <section aria-label={uiText('manageChat')}>
       {selection && (
         <>
           <NativeButton
@@ -104,19 +107,22 @@ export function NativeSessionPanel({
               })
             }
           >
-            读取当前会话管理事实
+            {uiText('readCurrentChatManagementDetails')}
           </NativeButton>
-          {readonly && <p>当前会话管理只读；子会话继承关系与已删除历史不在这里修改。</p>}
+          {readonly && <p>{uiText('chatManagementIsReadOnlyChildChat')}</p>}
           {facts && (
             <>
               <p>
-                原会话 {facts.session.id} · 原存储 {selection.storeId} · 控制修订{' '}
-                {facts.session.controlRevision} · 上下文 {facts.session.contextSelectionId}
+                {uiText('originalChat')}
+                {facts.session.id} {uiText('originalStore')}
+                {selection.storeId} {uiText('controlRevision')} {facts.session.controlRevision}{' '}
+                {uiText('sessionsContext')}
+                {facts.session.contextSelectionId}
               </p>
               <label>
-                会话名称
+                {uiText('chatName')}
                 <input
-                  aria-label="会话管理名称"
+                  aria-label={uiText('chatManagementName')}
                   value={title}
                   disabled={pending || unresolved || readonly}
                   onChange={(event) => setTitle(event.target.value)}
@@ -140,11 +146,11 @@ export function NativeSessionPanel({
                       )
                     }
                   >
-                    保存当前会话名称
+                    {uiText('saveCurrentChatName')}
                   </NativeButton>
                   {selection.canReadContext && (
                     <>
-                      <p>分叉复制当前所选历史；扩展状态默认不复制，不重放已有执行。</p>
+                      <p>{uiText('branchingCopiesTheSelectedHistoryExtensionState')}</p>
                       <NativeButton
                         type="button"
                         disabled={pending || unresolved || !title.trim()}
@@ -161,7 +167,7 @@ export function NativeSessionPanel({
                           )
                         }
                       >
-                        从当前所选上下文分叉
+                        {uiText('branchFromSelectedContext')}
                       </NativeButton>
                     </>
                   )}
@@ -172,11 +178,9 @@ export function NativeSessionPanel({
                       disabled={pending || unresolved}
                       onChange={(event) => setConfirmed(event.target.checked)}
                     />
-                    我确认删除此会话；服务请求取消并继续收尾，工作区文件不受影响
+                    {uiText('iConfirmDeletionTheServiceRequestsCancellation')}
                   </label>
-                  <p>
-                    删除先隐藏会话并请求停止任务。退出客户端后的离线维护可在宽限期后清理历史正文；未结束或结果未知的执行、存活分支依赖的来源会继续保留。
-                  </p>
+                  <p>{uiText('deletingHidesTheChatAndRequestsThat')}</p>
                   <NativeButton
                     type="button"
                     disabled={pending || unresolved || !confirmed}
@@ -192,7 +196,7 @@ export function NativeSessionPanel({
                       )
                     }
                   >
-                    删除当前会话
+                    {uiText('deleteCurrentChat')}
                   </NativeButton>
                 </>
               )}
@@ -200,21 +204,31 @@ export function NativeSessionPanel({
           )}
         </>
       )}
-      {error && <p role="alert">会话操作未确认：{error}。请保留原意图并核实；不会重新提交。</p>}
+      {error && (
+        <p role="alert">
+          {uiText('chatActionUnconfirmed')}
+          {error}
+          {uiText('keepTheOriginalIntentAndVerifyIt')}
+        </p>
+      )}
       {submissions.map((entry) => (
         <div key={entry.intent.commandId}>
           <p>
-            原会话 {entry.sessionId} · 原存储 {entry.intent.expectedStoreId} · 原命令{' '}
-            {entry.intent.commandId} · {entry.kind}：{entry.phase}
+            {uiText('originalChat')}
+            {entry.sessionId} {uiText('originalStore')}
+            {entry.intent.expectedStoreId} {uiText('originalCommand')} {entry.intent.commandId} ·{' '}
+            {entry.kind}：{entry.phase}
             {entry.error ? ` · ${entry.error}` : ''}
           </p>
-          {entry.omittedExtensionState && <p>分叉已确认；扩展状态未复制。</p>}
+          {entry.omittedExtensionState && (
+            <p>{uiText('branchConfirmedExtensionStateWasNotCopied')}</p>
+          )}
           {entry.kind === 'delete' && entry.phase === 'applied' && (
-            <p>已请求删除；尚未确认所有执行资源停止。</p>
+            <p>{uiText('deletionRequestedShutdownOfAllExecutionResources')}</p>
           )}
           {entry.kind === 'fork' && entry.phase === 'applied' && entry.newSessionId && (
             <NativeButton type="button" onClick={() => void onSelect(entry.newSessionId!)}>
-              打开已确认分叉
+              {uiText('openConfirmedBranch')}
             </NativeButton>
           )}
           {entry.phase === 'unknown' && (
@@ -233,7 +247,7 @@ export function NativeSessionPanel({
                 )
               }
             >
-              查询原会话操作
+              {uiText('checkOriginalChatAction')}
             </NativeButton>
           )}
         </div>

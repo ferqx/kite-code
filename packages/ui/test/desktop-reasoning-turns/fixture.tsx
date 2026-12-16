@@ -15,6 +15,7 @@ export async function withConversationRoot(
   check: (host: HTMLElement, root: ReturnType<typeof createRoot>) => Promise<void>,
 ) {
   const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   const globals = {
     window: dom.window,
     document: dom.window.document,

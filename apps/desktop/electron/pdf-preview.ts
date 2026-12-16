@@ -2,6 +2,8 @@ import spinnerCss from '@kite-ai/ui/desktop/spinner.css' with { type: 'text' };
 import type { PdfSelection } from '../src/output-files-bridge';
 import { installPageRail } from './document-page-rail';
 import { isolatedOfficeDocumentCss } from './isolated-preview-chrome';
+import { nativeText } from './native-copy';
+import { nativeLocale } from './native-language-host';
 import type { OfficeInteraction } from './office-preview-interaction';
 export type PdfTextLayer = {
   status: 'available' | 'empty' | 'unavailable';
@@ -27,8 +29,8 @@ export function pdfPreviewHtml(pages: number) {
     ${spinnerCss}
     .pdf-preview-loading{position:fixed;top:calc(50% - 10px);left:calc(50% + 46px);--loading-ring-size:20px;--loading-ring-track:var(--office-border);--loading-ring-highlight:var(--office-muted)}
     @media(max-width:599px){.pdf-preview-loading{left:calc(50% + 10px)}}
-    </style><span class="pdf-preview-loading" data-slot="spinner" role="status" aria-label="页面加载中" hidden></span>`;
-  return `<!doctype html><html lang="zh-CN" class="kite-office-preview-document"><meta charset="utf-8"><style>
+    </style><span class="pdf-preview-loading" data-slot="spinner" role="status" aria-label="${nativeText('loadingPage')}" hidden></span>`;
+  return `<!doctype html><html lang="${nativeLocale()}" class="kite-office-preview-document"><meta charset="utf-8"><style>
     ${isolatedOfficeDocumentCss}
     body{margin:0;background:var(--office-background);color:var(--office-foreground);font:13px var(--office-font)}
     nav{overflow-x:hidden;overflow-y:auto;box-sizing:border-box;padding:8px 4px;background:var(--office-background)}
@@ -39,9 +41,14 @@ export function pdfPreviewHtml(pages: number) {
     main{padding:16px;overflow:auto}.page{position:relative;width:fit-content;margin:auto}main img{display:block;max-width:none;background:white}.text{position:absolute;inset:0;overflow:hidden;line-height:1}.text span{position:absolute;white-space:pre;transform-origin:0 0;color:transparent;cursor:text}.text ::selection{background:#4094ff66}.region{position:absolute;pointer-events:none;border:1px solid #4285f4;background:#4285f422;box-sizing:border-box}
     .request{position:fixed;z-index:5;border:1px solid var(--office-border);border-radius:8px;background:var(--office-card);color:var(--office-foreground);padding:6px 10px;box-shadow:0 2px 8px #0002;font:12px var(--office-font)}
     p{padding:12px}
-    </style><nav aria-label="PDF 预览页">${Array.from({ length: pages }, (_, i) => `<button type="button" data-page="${i + 1}" aria-label="预览第 ${i + 1} 页"><img loading="lazy" src="page-${i + 1}.png" alt=""><span>${i + 1}</span></button>`).join('')}</nav><main><p role="status"></p>${loader}<div class="page"><img alt="第 1 页"><div class="text" title="选择文字；按住 Alt 拖动可选择区域" aria-label="PDF 文字与区域选择"></div><div class="region" hidden></div></div></main><button class="request" hidden type="button">请求修改</button>`;
+    </style><nav aria-label="${nativeText('pdfPreviewPages')}">${Array.from({ length: pages }, (_, i) => `<button type="button" data-page="${i + 1}" aria-label="${nativeText('previewPage', { n: i + 1 })}"><img loading="lazy" src="page-${i + 1}.png" alt=""><span>${i + 1}</span></button>`).join('')}</nav><main><p role="status"></p>${loader}<div class="page"><img alt="${nativeText('page', { n: 1 })}"><div class="text" title="${nativeText('selectTextOrArea')}" aria-label="${nativeText('pdfTextAndAreaSelection')}"></div><div class="region" hidden></div></div></main><button class="request" hidden type="button">${nativeText('requestChanges')}</button>`;
 }
-function installPdf(railInstaller: typeof installPageRail) {
+const pdfLabels = () => ({
+  page: nativeText('page'),
+  read: nativeText('pageUnavailableReopenThePreview'),
+  layer: nativeText('textLayerUnavailableDragToSelectAnArea'),
+});
+function installPdf(labels: ReturnType<typeof pdfLabels>, railInstaller: typeof installPageRail) {
   const rail = document.querySelector('nav')!;
   railInstaller(rail);
   const image = document.querySelector('main img') as HTMLImageElement;
@@ -66,9 +73,9 @@ function installPdf(railInstaller: typeof installPageRail) {
   const refreshStatus = () => {
     loader.toggleAttribute('hidden', ready || imageFailed);
     status.textContent = imageFailed
-      ? '此页读取失败，请重新打开预览'
+      ? labels.read
       : ready && layer?.status === 'unavailable'
-        ? '文字层不可用，可拖选区域或请求修改整页'
+        ? labels.layer
         : '';
     status.hidden = !status.textContent;
   };
@@ -168,7 +175,7 @@ function installPdf(railInstaller: typeof installPageRail) {
       b.setAttribute('aria-current', String(Number(b.dataset.page) === page));
     });
     image.src = `page-${page}.png`;
-    image.alt = `第 ${page} 页`;
+    image.alt = labels.page.replace('{n}', String(page));
   };
   image.onload = () => {
     ready = true;
@@ -342,4 +349,4 @@ function installPdf(railInstaller: typeof installPageRail) {
   show(1);
 }
 export const pdfPreviewInstallScript = () =>
-  `(${installPdf.toString()})(${installPageRail.toString()})`;
+  `(${installPdf.toString()})(${JSON.stringify(pdfLabels())},${installPageRail.toString()})`;

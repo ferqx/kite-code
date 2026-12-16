@@ -1,49 +1,91 @@
 import type { Message } from '@kite-ai/client';
 import type { Message as DesktopMessage } from '@kite-ai/ui/desktop';
+import { displayText } from '@kite-ai/ui/desktop/messages';
 import { imageRequestOutcomeUnknown } from './native-image-failure';
+
 import type { NativeRunFact, NativeToolExecution } from './tool-messages-bridge';
 
 const reasons = ['connection_failed', 'provider_unavailable', 'stream_incomplete'];
 const failures = {
   connection_refused: {
-    description: '模型服务拒绝了连接，当前地址没有可用的服务响应。',
-    suggestion: '请确认服务已启动，并检查服务地址和代理设置后再试。',
+    get description() {
+      return displayText('settings', 'modelServiceRefusedTheConnectionNo');
+    },
+    get suggestion() {
+      return displayText('settings', 'checkTheServiceIsRunningIts');
+    },
   },
   connection_timeout: {
-    description: '连接模型服务超时，未能及时取得响应。',
-    suggestion: '请检查网络和代理是否可用，确认模型服务可以访问后再试。',
+    get description() {
+      return displayText('settings', 'connectionToTheModelServiceTimed');
+    },
+    get suggestion() {
+      return displayText('settings', 'checkNetworkProxyAndServiceAvailability');
+    },
   },
   name_resolution_failed: {
-    description: '无法解析模型服务的地址，因此未能建立连接。',
-    suggestion: '请检查服务地址是否正确，以及网络、域名解析和代理设置。',
+    get description() {
+      return displayText('settings', 'cannotResolveTheModelServiceAddress');
+    },
+    get suggestion() {
+      return displayText('settings', 'checkTheAddressNetworkDNSAnd');
+    },
   },
   connection_interrupted: {
-    description: '与模型服务的连接在传输过程中中断，未收到完整回复。',
-    suggestion: '请检查网络或代理连接是否稳定，稍后再试。已有消息和执行结果已保留。',
+    get description() {
+      return displayText('settings', 'connectionLostBeforeTheFullReply');
+    },
+    get suggestion() {
+      return displayText('settings', 'checkNetworkOrProxyStabilityAnd');
+    },
   },
   rate_limited: {
-    description: '模型服务限制了请求频率，暂时拒绝继续响应。',
-    suggestion: '请稍后再试；如果反复发生，请检查所用服务的请求额度或并发限制。',
+    get description() {
+      return displayText('settings', 'modelServiceRateLimitReached');
+    },
+    get suggestion() {
+      return displayText('settings', 'retryLaterIfThisPersistsCheck');
+    },
   },
   request_timeout: {
-    description: '模型服务处理或传输回复超时，未能完成请求。',
-    suggestion: '请稍后再试；如果持续超时，请检查服务状态和网络连接。',
+    get description() {
+      return displayText('settings', 'theModelServiceTimedOutProcessing');
+    },
+    get suggestion() {
+      return displayText('settings', 'retryLaterIfTimeoutsContinueCheck');
+    },
   },
   service_unavailable: {
-    description: '模型服务暂时不可用，或处理请求时发生故障。',
-    suggestion: '请稍后再试；如果持续失败，请检查模型服务的运行状态。',
+    get description() {
+      return displayText('settings', 'modelServiceUnavailableOrRequestProcessing');
+    },
+    get suggestion() {
+      return displayText('settings', 'modelConnectionsRetryLaterIfThisPersistsCheck');
+    },
   },
   stream_incomplete: {
-    description: '模型服务的回复提前结束，未收到完整结果。',
-    suggestion: '请检查服务状态及网络或代理连接，稍后再试。已有消息和执行结果已保留。',
+    get description() {
+      return displayText('settings', 'theModelReplyEndedEarlyAnd');
+    },
+    get suggestion() {
+      return displayText('settings', 'checkServiceNetworkAndProxyBefore');
+    },
   },
   empty_response: {
-    description: '模型结束了请求，但没有返回可显示的回复。',
-    suggestion: '可以重新发送，或切换模型后再试。',
+    get description() {
+      return displayText('settings', 'theModelFinishedWithoutADisplayable');
+    },
+    get suggestion() {
+      return displayText('settings', 'resendOrTryAnotherModel');
+    },
   },
   connection_failed: {
-    description: '无法与模型服务建立连接，本轮未能完成。',
-    suggestion: '请检查网络、代理和模型服务地址，确认服务可以访问后再试。',
+    get description() {
+      return displayText('settings', 'unableToFinishThisTurnBecause');
+    },
+    get suggestion() {
+      return displayText('settings', 'checkNetworkProxyAndModelService');
+    },
   },
 };
 function modelFailureDetail(execution: NativeToolExecution | undefined) {
@@ -59,7 +101,10 @@ function readableFailure(execution: NativeToolExecution): {
 } {
   const result = execution.result;
   const message = providerFailureText(execution);
-  if (message) return { description: `模型服务返回 ${message}` };
+  if (message)
+    return {
+      description: displayText('settings', 'modelServiceReturned0', { 0: String(message) }),
+    };
   const detail = modelFailureDetail(execution);
   if (typeof detail === 'string' && Object.hasOwn(failures, detail))
     return failures[detail as keyof typeof failures];
@@ -271,7 +316,7 @@ export function nativeModelConnections(
         turnId,
         role: 'system',
         systemKind: 'model_connection',
-        title: '正在尝试重连',
+        title: displayText('settings', 'reconnecting'),
         ...(previous && retryable(previous)
           ? { modelReconnectCause: readableFailure(previous) }
           : {}),
@@ -320,17 +365,19 @@ export function nativeModelConnections(
       role: 'system',
       systemKind: 'model_connection',
       title: connected
-        ? '模型已返回回复'
+        ? displayText('settings', 'modelReplied')
         : failed
-          ? '回复重试失败'
+          ? displayText('settings', 'replyRetryFailed')
           : pending
-            ? '模型未返回回复，正在重试'
+            ? displayText('settings', 'noReplyRetrying')
             : stopping
-              ? '正在停止回复重试'
+              ? displayText('settings', 'stoppingRetries')
               : cancelled
-                ? '回复重试已停止'
-                : '回复重试未完成',
-      text: `第 ${maxRetries === null ? attempt : `${attempt}/${maxRetries}`} 次重试`,
+                ? displayText('settings', 'retriesStopped')
+                : displayText('settings', 'retryIncomplete'),
+      text: displayText('settings', 'retry0', {
+        0: String(maxRetries === null ? attempt : `${attempt}/${maxRetries}`),
+      }),
       ...(failed ? { modelConnectionFailure: readableFailure(execution) } : {}),
       settled: !pending && !stopping && !finishing,
       status: connected
@@ -386,8 +433,8 @@ export function nativeModelConnections(
         failure: {
           summary:
             modelFailureDetail(execution) === 'empty_response'
-              ? '模型未返回回复'
-              : '无法连接模型服务',
+              ? displayText('settings', 'noModelReply')
+              : displayText('settings', 'modelServiceUnreachable'),
           reasonCode: 'model_reconnect_exhausted',
         },
         settled: true,

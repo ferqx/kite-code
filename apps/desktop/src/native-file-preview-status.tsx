@@ -1,6 +1,14 @@
+import type { TranslationKey } from '@kite-ai/i18n';
 import { Button, Spinner } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 
-type PreviewFailure = { message: string; retry?: boolean; sourceUnavailable?: true };
+type PreviewFailure = (
+  | { key: TranslationKey<'content'>; displayIssue?: never }
+  | {
+      key?: never;
+      displayIssue: 'previewRenderingFailedCloseAndReopen' | 'previewUnconfirmedReopenFile';
+    }
+) & { retry?: boolean; sourceUnavailable?: true };
 export type FilePreviewState = 'loading' | 'ready' | PreviewFailure;
 
 export function filePreviewFailure(error?: unknown): PreviewFailure {
@@ -11,19 +19,26 @@ export function filePreviewFailure(error?: unknown): PreviewFailure {
         ? error.message
         : undefined;
   if (typeof code === 'string' && code.startsWith('local_preview_'))
-    return { message: '文件或访问权限已变化，请关闭后重新打开', sourceUnavailable: true };
+    return {
+      key: 'fileOrAccessChangedCloseAndReopen',
+      sourceUnavailable: true,
+    };
   switch (code) {
     case 'output_file_not_found':
     case 'output_source_unavailable':
     case 'output_scope_unavailable':
     case 'output_source_observation_changed':
-      return { message: '无法读取文件信息', retry: true, sourceUnavailable: true };
+      return {
+        key: 'cannotReadFileInformation',
+        retry: true,
+        sourceUnavailable: true,
+      };
     case 'preview_format_unavailable':
-      return { message: '暂不支持预览二进制文件' };
+      return { key: 'binaryPreviewUnsupported' };
     case 'native_image_display_format_unsupported':
-      return { message: '暂不支持此图片的编码或结构' };
+      return { key: 'unsupportedImageEncodingOrStructure' };
     case 'preview_text_encoding_unavailable':
-      return { message: '暂不支持此文本编码' };
+      return { key: 'unsupportedTextEncoding' };
     case 'preview_image_budget':
     case 'native_image_display_dimensions_exceeded':
     case 'native_image_display_source_too_large':
@@ -31,13 +46,13 @@ export function filePreviewFailure(error?: unknown): PreviewFailure {
     case 'preview_pdf_source_budget':
     case 'preview_office_archive_budget':
     case 'preview_office_source_budget':
-      return { message: '文件超出预览大小限制' };
+      return { key: 'fileExceedsPreviewLimit' };
     case 'preview_office_archive_invalid':
-      return { message: '无法读取文件结构' };
+      return { key: 'cannotReadFileStructure' };
     case 'pdf_font_invalid':
-      return { message: 'PDF 字体无法读取，请使用嵌入可用字体的版本' };
+      return { key: 'unreadablePDFFontUseAVersionWith' };
     default:
-      return { message: '预览失败', retry: true };
+      return { key: 'previewFailed', retry: true };
   }
 }
 
@@ -50,22 +65,27 @@ export function NativeFilePreviewStatus({
   onRetry(): void;
   onEditWholeFile?(): void;
 }) {
+  const localize = useTranslation('content');
+  const activity = useTranslation('activity');
+
   if (state === 'ready') return null;
   return (
     <div className="native-file-preview-state">
       {state === 'loading' ? (
-        <Spinner aria-label="文件预览加载中" size={20} />
+        <Spinner aria-label={localize('loadingFilePreview')} size={20} />
       ) : (
         <div className="native-file-preview-error">
-          <p role="status">{state.message}</p>
+          <p role="status">
+            {state.displayIssue ? activity(state.displayIssue) : localize(state.key)}
+          </p>
           {state.retry && (
             <Button variant="secondary" size="sm" onClick={onRetry}>
-              重试
+              {localize('retry')}
             </Button>
           )}
           {onEditWholeFile && (
             <Button variant="secondary" size="sm" onClick={onEditWholeFile}>
-              继续修改整个文件
+              {localize('continueEditingEntireFile')}
             </Button>
           )}
         </div>

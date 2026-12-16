@@ -16,6 +16,7 @@ import {
   DropdownMenuTrigger,
 } from './components/ui/dropdown-menu';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './components/ui/tooltip';
+import { useTranslation } from './i18n';
 import { cn } from './lib/utils';
 import { Button } from './ui';
 
@@ -101,6 +102,8 @@ export function Approval({
   disabled: boolean;
   onDecide: (optionId: string | null) => void;
 }) {
+  const uiText = useTranslation('activity');
+
   const once = options.find((option) => option.kind === 'once');
   // The host prepends a fixed question to the original once option. Older
   // Windows requests only have the native scope notice, already shown below.
@@ -113,7 +116,7 @@ export function Approval({
       title={[question, scopeNote].filter(Boolean).join('\n')}
       aria-description={question}
     >
-      {nativeWindows ? '可联网、访问工作区外文件' : scopeNote}
+      {nativeWindows ? uiText('internetAndExternalFileAccess') : scopeNote}
     </span>
   ) : (
     question
@@ -125,15 +128,15 @@ export function Approval({
     subsequent.find((option) => scopePresentation?.get(option.optionId)?.direct === 'session');
   const directCopy = direct && scopePresentation?.get(direct.optionId);
   const menu = !direct && subsequent.length > 0;
-  const label = application?.name ? `允许操控 ${application.name}` : onceLabel;
+  const label = application?.name ? uiText('allowControlOf', [application.name]) : onceLabel;
   return (
     <section
       className={embedded ? 'tool-approval-form' : 'notice tool-approval-form'}
-      aria-label="工具审批"
+      aria-label={uiText('toolApproval')}
     >
       {showHeader && (
         <ApprovalHeader
-          {...(header ?? { title: embedded ? undefined : '需要人工审批' })}
+          {...(header ?? { title: embedded ? undefined : uiText('manualApprovalRequired') })}
           application={application}
           handoffNote={headingNote}
         />
@@ -145,7 +148,7 @@ export function Approval({
       ) : (
         <TooltipProvider delayDuration={350}>
           {editRows ? (
-            <ol className="approval-edit-list" aria-label="批量编辑列表">
+            <ol className="approval-edit-list" aria-label={uiText('batchEdits')}>
               {editRows.map(({ callId, path, counts }) => (
                 <li className="approval-tool-line" key={callId}>
                   <HugeiconsIcon
@@ -160,7 +163,9 @@ export function Approval({
                         <span>+{counts.added}</span>
                         <span>−{counts.removed}</span>
                       </span>
-                      <span className="approval-edit-count-description">{`新增 ${counts.added} 行，删除 ${counts.removed} 行`}</span>
+                      <span className="approval-edit-count-description">
+                        {uiText('linesAddedRemoved', [counts.added, counts.removed])}
+                      </span>
                     </>
                   )}
                 </li>
@@ -170,7 +175,7 @@ export function Approval({
             <div className="approval-tool-line">
               <span className="approval-tool-label">
                 <HugeiconsIcon icon={command ? TerminalIcon : Wrench01Icon} aria-hidden="true" />
-                {toolLabel ?? (command ? 'Shell' : '工具')}
+                {toolLabel ?? (command ? 'Shell' : uiText('tool'))}
               </span>
               <ApprovalTarget
                 text={command ?? summary}
@@ -179,7 +184,7 @@ export function Approval({
               />
               {attachment?.phase === 'failed' && attachment.retry && (
                 <Button variant="ghost" size="xs" onClick={attachment.retry}>
-                  重试核对
+                  {uiText('checkAgain')}
                 </Button>
               )}
             </div>
@@ -196,7 +201,7 @@ export function Approval({
           </span>
         ) : (
           <Button className="approval-deny" disabled={disabled} onClick={() => onDecide(null)}>
-            拒绝
+            {uiText('deny')}
           </Button>
         )}
         <div className={cn('approval-confirm', menu && 'approval-split')}>
@@ -214,7 +219,7 @@ export function Approval({
           <Button
             className="primary"
             disabled={disabled || !once}
-            aria-description={label && once ? '仅批准此次' : undefined}
+            aria-description={label && once ? uiText('approveOnce') : undefined}
             onClick={() => once && onDecide(once.optionId)}
           >
             {application && (
@@ -222,14 +227,18 @@ export function Approval({
             )}
             <span className="approval-once-label">
               {!once || direct || (reviewerHandoff && command)
-                ? '仅此次'
+                ? uiText('justThisOnce')
                 : (label ?? once.presentation.label)}
             </span>
           </Button>
           {menu && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button className="primary" disabled={disabled} aria-label="更多批准方式">
+                <Button
+                  className="primary"
+                  disabled={disabled}
+                  aria-label={uiText('moreApprovalOptions')}
+                >
                   <HugeiconsIcon icon={ArrowDown01Icon} />
                 </Button>
               </DropdownMenuTrigger>

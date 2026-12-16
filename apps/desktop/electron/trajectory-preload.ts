@@ -5,6 +5,7 @@ import {
   type NativeTrajectoryFileRequest,
   nativeTrajectoryOfflineFileChannel,
 } from '../src/native-trajectory-file-bridge';
+import { connectNativeLanguage } from './native-language-preload';
 
 /** Offline windows receive only local-package viewing. No online/native business bridge is installed. */
 const trajectoryFiles: NativeTrajectoryFileBridge = Object.freeze({
@@ -20,3 +21,5 @@ const trajectoryFiles: NativeTrajectoryFileBridge = Object.freeze({
   },
 });
 contextBridge.exposeInMainWorld('kiteNative', Object.freeze({ trajectoryFiles }));
+
+connectNativeLanguage('trajectory');

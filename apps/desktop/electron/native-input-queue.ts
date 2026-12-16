@@ -14,6 +14,7 @@ import type {
   NativeInputQueueSubmission,
 } from '../src/input-queue-bridge';
 import { callerDigest } from './caller-journal';
+import { nativeText } from './native-copy';
 import {
   type NativeQueueData,
   type NativeQueueRecord,
@@ -218,8 +219,8 @@ export class NativeInputQueue {
             text: input.content.trim()
               ? input.content
               : input.images?.length || input.files?.length
-                ? '包含附件的消息'
-                : '空白消息',
+                ? nativeText('messageWithAttachments')
+                : nativeText('emptyMessage'),
             editable,
             steerable,
             ...(steerable ? { afterRunId: afterRunId! } : {}),

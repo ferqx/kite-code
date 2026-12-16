@@ -8,12 +8,15 @@ import {
   PluginIdentity,
   Spinner,
 } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useLayoutEffect, useRef } from 'react';
 import type { NativeSettingsRequestPort } from './native-bridge';
 import { useMarketCatalogue } from './native-plugin-catalogue';
+import { catalogueText } from './native-plugin-display';
 import { NativePluginMcpSettings, type PluginSession } from './native-plugin-mcp-settings';
 import { StoreIcon } from './native-plugin-storefront';
 import type { NativePluginDialogTarget, NativeSettingsState } from './native-settings-bridge';
+
 import '../../../packages/plugins/assets/styles/native-plugin-connections.css';
 
 type ConnectionScope = Pick<
@@ -53,6 +56,8 @@ export function NativePluginConnectionDialog({
   onReturnToSession(session: PluginSession): void;
   onUse?(session: PluginSession): void;
 }) {
+  const settingsCopy = useTranslation('settings');
+
   const original = useRef(scope).current;
   const stale =
     scope.generation !== original.generation ||
@@ -63,7 +68,7 @@ export function NativePluginConnectionDialog({
   const catalogue = useMarketCatalogue(bridge, original, stale);
   const plugin = catalogue.plugins?.find((item) => item.pluginId === target.id);
   const app = pluginApp(plugin?.marketplaceEntryId);
-  const name = plugin?.manifest.name ?? '连接插件';
+  const name = plugin?.manifest.name ?? settingsCopy('connectPlugin');
   const close = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (stale) onClose();
@@ -91,7 +96,9 @@ export function NativePluginConnectionDialog({
           <div className="kite-connection-identity">
             <DialogTitle>{name}</DialogTitle>
             <DialogDescription className="plugin-detail-description">
-              {app?.description || plugin?.manifest.description || '插件详情'}
+              {catalogueText(app?.description) ||
+                plugin?.manifest.description ||
+                settingsCopy('pluginDetails')}
             </DialogDescription>
           </div>
           <Button
@@ -99,7 +106,7 @@ export function NativePluginConnectionDialog({
             type="button"
             size="icon-sm"
             variant="ghost"
-            aria-label="关闭"
+            aria-label={settingsCopy('close')}
             onClick={onClose}
           >
             <StoreIcon name="X" size={17} />
@@ -110,11 +117,11 @@ export function NativePluginConnectionDialog({
             <div role="alert">
               {catalogue.error}{' '}
               <Button variant="ghost" onClick={catalogue.refresh}>
-                重试
+                {settingsCopy('retry')}
               </Button>
             </div>
           ) : !catalogue.plugins ? (
-            <Spinner aria-label="读取插件" />
+            <Spinner aria-label={settingsCopy('loadPlugin')} />
           ) : !plugin?.enabled ||
             !plugin.mcp.some(
               (server) =>
@@ -122,12 +129,12 @@ export function NativePluginConnectionDialog({
                 server.serverId &&
                 !plugin.disabledComponents?.mcp?.includes(server.name),
             ) ? (
-            <p role="status">此插件或服务已停用或移除。</p>
+            <p role="status">{settingsCopy('pluginOrServiceDisabledOrRemoved')}</p>
           ) : (
             <NativePluginMcpSettings
               key={plugin.pluginId + plugin.revision}
               plugin={plugin}
-              appName={app?.name}
+              appName={catalogueText(app?.name)}
               profile={
                 original.storeId
                   ? { generation: original.generation, expectedStoreId: original.storeId }

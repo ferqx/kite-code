@@ -1,4 +1,6 @@
 import type { QueuedMessagesProps } from '@kite-ai/ui/desktop';
+import { displayText } from '@kite-ai/ui/desktop/messages';
+
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { NativeInputQueueObservation, NativeInputQueueSubmission } from './input-queue-bridge';
 import type {
@@ -121,7 +123,7 @@ export function useNativeInputQueue({
             ...previous,
             scope,
             loading: false,
-            error: '排队消息暂时无法核对，请重试读取。',
+            error: displayText('activity', 'cannotVerifyQueuedMessagesReload'),
           }));
       });
     return () => {
@@ -275,7 +277,10 @@ export function useNativeInputQueue({
       });
     }
     if (submission.phase === 'rejected')
-      setState((previous) => ({ ...previous, error: '排队消息已变化，操作未生效。' }));
+      setState((previous) => ({
+        ...previous,
+        error: displayText('activity', 'queuedMessageChangedNoActionTaken'),
+      }));
     refreshQueue();
   }
   async function perform(id: string, action: () => Promise<unknown>) {
@@ -289,7 +294,10 @@ export function useNativeInputQueue({
       // A lost IPC reply can hide a committed mutation. The next read recovers its
       // durable original ID; neither this hook nor Main retries the mutation.
       if (latest.current.scope === originalScope) {
-        setState((previous) => ({ ...previous, error: '队列操作结果尚未确认，请核对原操作。' }));
+        setState((previous) => ({
+          ...previous,
+          error: displayText('activity', 'queueResultUnconfirmedCheckOriginalAction'),
+        }));
         refreshQueue();
       }
     } finally {
@@ -411,15 +419,18 @@ export function useNativeInputQueue({
                 ...previous,
                 error:
                   result.phase === 'unknown'
-                    ? '引导发送结果尚未确认，请核对原申请。'
-                    : '排队消息已变化，引导未发送。',
+                    ? displayText('activity', 'steeringDeliveryUnconfirmedCheckTheOriginalRequest')
+                    : displayText('activity', 'queuedMessageChangedGuidanceNotSent'),
               }));
           } catch {
             if (!compressionActive) presentGuidance(item.id, { ...preview, phase: 'unknown' });
             if (latest.current.scope === scope)
               setState((previous) => ({
                 ...previous,
-                error: '引导发送结果尚未确认，请核对原申请。',
+                error: displayText(
+                  'activity',
+                  'steeringDeliveryUnconfirmedCheckTheOriginalRequest',
+                ),
               }));
           } finally {
             lock.current = false;

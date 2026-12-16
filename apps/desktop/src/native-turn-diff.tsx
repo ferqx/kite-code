@@ -6,6 +6,7 @@ import {
   OpenWorkspaceChangeContext,
   useConversationReadActive,
 } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react';
 import type { NativeFileChange, NativeFileChangeDetail } from './file-changes-bridge';
 import type { NativeBridge } from './native-bridge';
@@ -173,6 +174,8 @@ function Summary({
   files: NativeFileChange[];
   disclosureKey: string;
 }) {
+  const uiText = useTranslation('activity');
+
   const turn = useContext(ConversationTurnElementContext);
   const activeConversation = useConversationReadActive();
   const [visited, setVisited] = useState(false);
@@ -250,7 +253,7 @@ function Summary({
     removed += result.removed;
   }
   return (
-    <section className="turn-diff" aria-label="本轮文件变更">
+    <section className="turn-diff" aria-label={uiText('filesChangedThisTurn')}>
       <button
         type="button"
         className="turn-diff-toggle"
@@ -271,11 +274,15 @@ function Summary({
           <path d="M4 5v9M12 11V7q0-4-4-4m2-2L8 3l2 2" />
         </svg>
         {results.size < files.length ? (
-          <small>正在读取差异…</small>
+          <small>{uiText('readingDiff')}</small>
         ) : (
           <>
-            {rows.length} 个文件{' '}
-            {complete ? <Counts added={added} removed={removed} /> : <small>差异不完整</small>}
+            {rows.length} {uiText('sessionSummaryOverviewFiles')}{' '}
+            {complete ? (
+              <Counts added={added} removed={removed} />
+            ) : (
+              <small>{uiText('incompleteDiff')}</small>
+            )}
           </>
         )}
         <Chevron />
@@ -287,7 +294,7 @@ function Summary({
           ))}
           {rows.some((row) => row.result.status === 'error') && (
             <button type="button" disabled={busy} onClick={() => setRetry(retry + 1)}>
-              重新读取差异
+              {uiText('reloadDiff')}
             </button>
           )}
         </div>
@@ -296,6 +303,8 @@ function Summary({
   );
 }
 function File({ row: { id, path, result }, source }: { row: FileRow; source: Source }) {
+  const uiText = useTranslation('activity');
+
   const openChanges = useContext(OpenWorkspaceChangeContext);
   const [open, setOpen] = useState(true);
   // A bounded patch may contain only a hunk header and unchanged context.
@@ -305,7 +314,10 @@ function File({ row: { id, path, result }, source }: { row: FileRow; source: Sou
       <div className="turn-diff-heading">
         <button
           type="button"
-          aria-label={`${open ? '收起' : '展开'} ${path} 预览`}
+          aria-label={uiText('turnDiffPreview', [
+            open ? uiText('collapse') : uiText('expand'),
+            path,
+          ])}
           aria-expanded={open}
           onClick={() => setOpen(!open)}
         >
@@ -338,15 +350,15 @@ function File({ row: { id, path, result }, source }: { row: FileRow; source: Sou
               }}
             />
           ) : (
-            <small>{result.truncated ? '差异过长，无法预览。' : '空文件'}</small>
+            <small>{result.truncated ? uiText('diffTooLongToPreview') : uiText('emptyFile')}</small>
           )
         ) : (
           <small>
             {result.status === 'error'
-              ? '无法读取历史快照。'
+              ? uiText('cannotLoadHistoricalSnapshot')
               : result.status === 'large'
-                ? '文件或差异过大，无法统计。'
-                : '历史版本缺失或不连续，无法确认净差异。'}
+                ? uiText('fileOrDiffTooLargeForStatistics')
+                : uiText('missingOrDiscontinuousHistoryNetDiffUnknown')}
           </small>
         ))}
     </div>

@@ -141,7 +141,7 @@ test('preview presentation shares clipping, synchronous motion and ordered withd
     );
     missing.ready();
     await tick();
-    expect(issues).toEqual(['预览显示尚未确认，请重新打开文件。']);
+    expect(issues).toEqual(['previewUnconfirmedReopenFile']);
     missing.dispose();
     for (const asyncFailure of [false, true]) {
       const messages: string[] = [];
@@ -182,7 +182,7 @@ test('preview presentation shares clipping, synchronous motion and ordered withd
       scroll();
       await tick();
       expect(attempts).toBe(count);
-      expect(messages).toEqual(['预览绘制失败，请关闭后重新打开。']);
+      expect(messages).toEqual(['previewRenderingFailedCloseAndReopen']);
       failed.dispose();
     }
 

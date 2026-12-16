@@ -13,6 +13,7 @@ import type {
 } from 'electron';
 import * as electron from 'electron';
 import { nativeSidebarContextMenuChannel } from '../src/native-menu-bridge';
+import { nativeText } from './native-copy';
 import type { NativeRootWindow } from './native-root-window';
 import { officePreviewScheme } from './office-preview-frame';
 
@@ -99,23 +100,28 @@ export function macTextMenu(params: ContextMenuParams): MacMenuItem[] {
   const { editFlags, formControlType, isEditable } = params;
   const password = formControlType === 'input-password';
   const copy: MacMenuItem = {
-    label: '复制',
+    label: nativeText('copy'),
     role: 'copy',
     glyph: 'copy',
     enabled: !password && editFlags.canCopy,
   };
   if (!isEditable) return copy.enabled && params.selectionText ? [copy] : [];
   return [
-    { label: '撤销', role: 'undo', glyph: 'undo', enabled: editFlags.canUndo },
-    { label: '重做', role: 'redo', glyph: 'redo', enabled: editFlags.canRedo },
-    { type: 'separator' },
-    { label: '剪切', role: 'cut', glyph: 'cut', enabled: !password && editFlags.canCut },
-    copy,
-    { label: '粘贴', role: 'paste', glyph: 'paste', enabled: editFlags.canPaste },
-    { label: '删除', role: 'delete', glyph: 'delete', enabled: editFlags.canDelete },
+    { label: nativeText('undo'), role: 'undo', glyph: 'undo', enabled: editFlags.canUndo },
+    { label: nativeText('redo'), role: 'redo', glyph: 'redo', enabled: editFlags.canRedo },
     { type: 'separator' },
     {
-      label: '全选',
+      label: nativeText('cut'),
+      role: 'cut',
+      glyph: 'cut',
+      enabled: !password && editFlags.canCut,
+    },
+    copy,
+    { label: nativeText('paste'), role: 'paste', glyph: 'paste', enabled: editFlags.canPaste },
+    { label: nativeText('delete'), role: 'delete', glyph: 'delete', enabled: editFlags.canDelete },
+    { type: 'separator' },
+    {
+      label: nativeText('selectAll'),
       role: 'selectAll',
       glyph: 'selectAll',
       enabled: editFlags.canSelectAll,

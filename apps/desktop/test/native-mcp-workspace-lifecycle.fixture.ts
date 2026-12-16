@@ -151,11 +151,11 @@ async function select(name: string, id: string) {
   }
   assert.match(await trigger.innerText(), /gpt-6-luna/);
   const perm = page.locator('[data-permission-trigger]').first();
-  if (!/工作区内修改|Request Approval/i.test((await perm.getAttribute('aria-label')) ?? '')) {
+  if (!/工作区内修改|Workspace edits/i.test((await perm.getAttribute('aria-label')) ?? '')) {
     await perm.click();
-    await page.getByRole('menuitemradio', { name: /工作区内修改|Request Approval/ }).click();
+    await page.getByRole('menuitemradio', { name: /工作区内修改|Workspace edits/ }).click();
     await page.waitForFunction(() =>
-      /工作区内修改|Request Approval/i.test(
+      /工作区内修改|Workspace edits/i.test(
         document.querySelector('[data-permission-trigger]')?.getAttribute('aria-label') ?? '',
       ),
     );

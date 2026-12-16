@@ -1,5 +1,13 @@
 # UI
 
+## 桌面端国际化
+
+[独立语言包](../i18n/README.md)负责语言注册、区域匹配、词典与插值。UI 的 [React 适配层](src/desktop/i18n.tsx)负责偏好存储、切换订阅和选择器。新增语言在独立包内完成。
+
+桌面入口向共享控件和模型检查器传入翻译能力。共享控件保留原有默认文案，浏览器与终端入口不读取桌面语言偏好，也不载入桌面词典。见[入口隔离回归](test/client-language-boundary.test.ts)。[桌面构建](scripts/build-desktop.ts)对照包导出表检查实际生成的每个桌面 JavaScript 入口。
+
+## 模块入口
+
 | 界面 | 入口与验证 |
 | --- | --- |
 | 交互设计稿 | [查看器](src/desktop/visualize/viewer.tsx)保留每条回复的选稿、分栏和试用状态。[预览布局](src/desktop/styles/visualize.css)按会话可用宽度居中外扩，画布包含工具栏与独立滚动的透明预览。[导出菜单](src/desktop/visualize/export-menu.tsx)使用公共下拉菜单，复制时按选中的一侧[生成位图](src/desktop/visualize/bitmap.ts)，仅将像素和尺寸交给宿主。预览不修改输入框草稿，会话重新挂入时在绘制前恢复预览文档。[受限预览](src/desktop/visualize/frame.tsx)的[画布](src/desktop/visualize/frame-style.ts)跟随客户端主题和滚动条，[工具行](src/desktop/ToolActivity.tsx)只展示调用名称和状态，单稿渲染失败仍保留该行。[参数控件](src/desktop/visualize/controls.tsx)所在的[浮层](src/desktop/visualize/inspector-popup.tsx)在会话内独立拖动、贴边，放大时使用当前画布的边界。[离线导出](src/desktop/visualize/export.ts)仅使用已验证的数据。[桌面回归](../../apps/desktop/test/isolated/visualize-browser.test.ts) |

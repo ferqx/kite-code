@@ -8,6 +8,7 @@ import type {
 } from '../../src/desktop/ScheduledTasks';
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost' });
+Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
 class TestResizeObserver {
   observe() {}
   unobserve() {}
@@ -510,6 +511,21 @@ test('a run-now request that creates no occurrence explains the result and retai
   const message = document.querySelector('[role="alert"]')!.textContent;
   expect(message).toContain('本次未新建运行');
   expect(message).not.toContain('scheduled_task_not_started');
+  const alert = document.querySelector('[role="alert"]')!;
+  for (const [locale, expected] of [
+    ['en-US', 'No new run started. Check the run history.'],
+    ['zh-CN', '本次未新建运行'],
+  ] as const) {
+    await act(() => {
+      Object.defineProperty(dom.window.navigator, 'language', {
+        configurable: true,
+        value: locale,
+      });
+      dom.window.dispatchEvent(new dom.window.Event('languagechange'));
+    });
+    expect(document.querySelector('[role="alert"]')).toBe(alert);
+    expect(alert.textContent).toContain(expected);
+  }
   expect(document.querySelector('.scheduled-card-history')!.textContent).toBe('1 次运行');
   await click('Daily review');
   expect(document.querySelector('.scheduled-history-list')!.textContent).toContain('已完成');
@@ -917,4 +933,50 @@ test('Leaving the scheduled page invalidates the old save before another editor 
   expect(editorVisible()).toBe(true);
   expect(document.activeElement).toBe(focus);
   expect(document.querySelector('form')!.getAttribute('aria-busy')).toBe('false');
+});
+
+test('schedule headings and run counts switch languages without losing the task row', async () => {
+  const rows = [
+    task,
+    {
+      ...task,
+      id: 'two',
+      name: 'Second',
+      runs: [...task.runs!, { ...task.runs![0]!, id: 'second' }],
+    },
+  ];
+  await render(<ScheduledTasks {...base} tasks={rows} />);
+  const original = document.querySelector('[data-scheduled-task-id="t"]');
+  expect(original).not.toBeNull();
+  try {
+    for (const [locale, title, one, two] of [
+      ['en-US', 'Schedules', '1 run', '2 runs'],
+      ['zh-TW', '排程任務', '已執行 1 次', '已執行 2 次'],
+      ['ja-JP', '定期タスク', '実行 1 回', '実行 2 回'],
+      ['ko-KR', '예약 작업', '실행 1회', '실행 2회'],
+      ['zh-CN', '定时任务', '1 次运行', '2 次运行'],
+    ] as const) {
+      await act(() => {
+        Object.defineProperty(dom.window.navigator, 'language', {
+          configurable: true,
+          value: locale,
+        });
+        dom.window.dispatchEvent(new dom.window.Event('languagechange'));
+      });
+      expect(document.querySelector('h1')?.textContent).toBe(title);
+      expect(document.querySelector('[data-scheduled-task-id="t"]')).toBe(original);
+      expect(
+        Array.from(
+          document.querySelectorAll('.scheduled-card-history'),
+          (el) => el.textContent,
+        ).sort(),
+      ).toEqual([one, two].sort());
+      if (locale === 'en-US') {
+        expect(document.querySelector('[aria-label="New task"]')).not.toBeNull();
+        expect(document.querySelector('[aria-label="Active tasks"]')).not.toBeNull();
+      }
+    }
+  } finally {
+    Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
+  }
 });

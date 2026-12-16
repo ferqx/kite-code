@@ -467,7 +467,7 @@ export function registerRegistryTests() {
         expect(send.filter(({ method }) => method === 'settings.plugins.skill.register')).toEqual(
           [],
         );
-        const name = doc.querySelector<HTMLInputElement>('input[aria-label="Name"]')!;
+        const name = doc.querySelector<HTMLInputElement>('input[aria-label="名称"]')!;
         expect(name).not.toBeNull();
         await act(async () => {
           const w = doc.defaultView!;
@@ -479,7 +479,7 @@ export function registerRegistryTests() {
         });
         const reads = send.filter(({ method }) => method === 'settings.userMcp.read').length;
         await render('workspace-b');
-        expect(doc.querySelector('input[aria-label="Name"]')).toBe(name);
+        expect(doc.querySelector('input[aria-label="名称"]')).toBe(name);
         expect(name.value).toBe('test-mcp');
         expect(send.filter(({ method }) => method === 'settings.userMcp.read')).toHaveLength(reads);
         expect(settingsTab(doc, 'MCP').getAttribute('aria-selected')).toBe('true');

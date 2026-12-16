@@ -29,6 +29,7 @@ const smallHistory = (): Message[] =>
 
 async function fixture(messages = smallHistory(), customBodies = true, cached = false) {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { pretendToBeVisual: true });
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   const keys = [
     'window',
     'document',
@@ -840,7 +841,7 @@ test('late outputs keep the historical reply and the settling live reply mounted
 test('final reply metadata uses reserved turn padding with or without output files', () => {
   const css = desktopStyles();
   expect(css).toMatch(
-    /\.agent-turn-final:has\([^{}]+,\s*\.kite-client \[data-reply-actions-pending\] \{\s*padding-block-end: calc\(\s*var\(--conversation-block-gap\) \+ var\(--icon-button-size-sm\)/,
+    /\.agent-turn-final:has\([^{}]+,\s*\.kite-client \[data-reply-actions-pending\] \{\s*padding-block-end: calc\(\s*var\(--conversation-block-gap\) \+\s+var\(--icon-button-size-sm\)/,
   );
   const rule = css.match(
     /\.kite-client \.agent-turn-final \.message\.assistant > \.message-meta \{[^}]*\}/,
@@ -849,6 +850,7 @@ test('final reply metadata uses reserved turn padding with or without output fil
   const dom = new JSDOM(
     `<!doctype html><style>.message-meta {position:relative;top:auto} ${rule}</style><div class="kite-client"><div class="agent-turn-final"><article class="message assistant"><p>Done</p><section class="turn-output-files">Files</section><footer class="message-meta"><button>Copy</button></footer></article></div><article class="message user"><footer class="message-meta">User metadata</footer></article></div>`,
   );
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   try {
     const footer = dom.window.document.querySelector('.assistant > .message-meta')!;
     expect(dom.window.getComputedStyle(footer).position).toBe('absolute');

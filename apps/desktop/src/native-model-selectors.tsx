@@ -9,6 +9,7 @@ import {
   Input,
   SettingsActionIcon,
 } from '@kite-ai/ui/desktop';
+import { currentLanguage, displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { NativeModelSettingsFacts } from './native-bridge';
 import { chatEffortLevels } from './native-model-preference-bridge';
@@ -19,10 +20,18 @@ type Model = NativeModelSettingsFacts['models'][number];
 type Field = { state: NativeModelSettingsState; model: Model; name: string };
 type Level = (typeof chatEffortLevels)[number];
 const labels: Record<Level, string> = {
-  low: '轻度',
-  medium: '中',
-  high: '高',
-  xhigh: '极高',
+  get low() {
+    return displayText('settings', 'low');
+  },
+  get medium() {
+    return displayText('settings', 'medium');
+  },
+  get high() {
+    return displayText('settings', 'high');
+  },
+  get xhigh() {
+    return displayText('settings', 'extraHigh');
+  },
   max: 'Max',
   ultar: 'Ultar',
 };
@@ -31,7 +40,7 @@ const presets = [32768, 65536, 131072, 262144, 524288, 1048576];
 function tokenLabel(value: number) {
   if (value % 1048576 === 0) return `${value / 1048576}M`;
   if (value % 1024 === 0) return `${value / 1024}K`;
-  return value.toLocaleString('en-US');
+  return value.toLocaleString(currentLanguage());
 }
 
 function tokenCount(raw: string) {
@@ -84,6 +93,8 @@ export function NativeContextWindowSelect({
   failure?: { value: number | null };
   onSave: (value: number | null) => boolean;
 }) {
+  const settingsCopy = useTranslation('settings');
+
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -93,9 +104,9 @@ export function NativeContextWindowSelect({
   const restoreFocus = useRef(false);
   const editing = useRef(false);
   const error = invalid
-    ? '请输入正整数或 128K、1M 等简写。'
+    ? settingsCopy('enterAPositiveIntegerOrShorthand')
     : failure && !custom
-      ? '上下文太短，无法容纳输入。请增大长度。'
+      ? settingsCopy('contextTooShortForThisInput')
       : undefined;
   useLayoutEffect(() => {
     if (custom) {
@@ -136,7 +147,7 @@ export function NativeContextWindowSelect({
         value === inherited ? (
           <>
             {tokenLabel(value)}
-            <small className="model-context-origin">原始值</small>
+            <small className="model-context-origin">{settingsCopy('originalValue')}</small>
           </>
         ) : undefined,
     }));
@@ -151,7 +162,7 @@ export function NativeContextWindowSelect({
               autoComplete="off"
               spellCheck={false}
               value={draft}
-              aria-label={`自定义 ${name} 的上下文长度`}
+              aria-label={settingsCopy('customizeContextLengthFor0', { 0: String(name) })}
               aria-invalid={invalid}
               aria-describedby={error ? id : undefined}
               disabled={disabled}
@@ -176,8 +187,8 @@ export function NativeContextWindowSelect({
               variant="ghost"
               size="icon-sm"
               disabled={disabled}
-              aria-label={`确认 ${name} 的上下文长度`}
-              title="确认长度"
+              aria-label={settingsCopy('confirmContextLengthFor0', { 0: String(name) })}
+              title={settingsCopy('confirmLength')}
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => finish(true, true)}
             >
@@ -189,13 +200,13 @@ export function NativeContextWindowSelect({
             ref={trigger}
             className="model-setting-select model-capacity"
             deferMenu
-            aria-label={`${name} 的上下文长度`}
-            title={`${amount.toLocaleString('en-US')} tokens`}
+            aria-label={settingsCopy('contextLengthFor0', { 0: String(name) })}
+            title={`${amount.toLocaleString(currentLanguage())} tokens`}
             aria-invalid={!!error}
             aria-describedby={error ? id : undefined}
             disabled={disabled}
             value={String(amount)}
-            options={[...options, { value: 'custom', label: '自定义…' }]}
+            options={[...options, { value: 'custom', label: settingsCopy('custom') }]}
             contentClassName="model-context-options"
             onValueChange={(value) => {
               if (value === 'custom') {
@@ -226,6 +237,8 @@ export function NativeProviderEffortSelect({
   connectionId: string;
   disabled: boolean;
 }) {
+  const settingsCopy = useTranslation('settings');
+
   const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const preference = state.facts?.providerEfforts?.find(
@@ -242,8 +255,8 @@ export function NativeProviderEffortSelect({
     : levels.length <= 2
       ? full
       : all
-        ? `全部 ${levels.length} 档`
-        : `已选 ${levels.length} 档`;
+        ? settingsCopy('all0Levels', { 0: String(levels.length) })
+        : settingsCopy('item0LevelsSelected', { 0: String(levels.length) });
   const select = (next: readonly Level[]) => {
     if (!writable || !state.facts || !next.length) return;
     state.write({
@@ -262,11 +275,11 @@ export function NativeProviderEffortSelect({
           ref={trigger}
           className="model-setting-select model-effort-select"
           variant="outline"
-          aria-label={`${name} 的思考强度`}
-          title={`此提供商的全部模型可选：${full}`}
+          aria-label={settingsCopy('reasoningEffortFor0', { 0: String(name) })}
+          title={settingsCopy('availableForAllModelsFromThis', { 0: String(full) })}
           disabled={!writable}
         >
-          <span className="provider-effort-label">思考强度</span>
+          <span className="provider-effort-label">{settingsCopy('reasoningEffort')}</span>
           <span>{summary}</span>
           <SettingsActionIcon name="expand" />
         </Button>
@@ -275,7 +288,7 @@ export function NativeProviderEffortSelect({
         <DropdownMenuContent
           className="model-effort-menu"
           align="end"
-          aria-label={`${name} 可选的思考强度`}
+          aria-label={settingsCopy('availableReasoningLevelsFor0', { 0: String(name) })}
           container={
             trigger.current?.closest<HTMLElement>('.desktop-settings') ??
             trigger.current?.parentElement
@@ -289,7 +302,7 @@ export function NativeProviderEffortSelect({
                 key={level}
                 checked={checked}
                 disabled={only}
-                title={only ? '至少保留一档' : undefined}
+                title={only ? settingsCopy('keepAtLeastOneLevel') : undefined}
                 onSelect={(event) => event.preventDefault()}
                 onCheckedChange={(value) =>
                   select(
@@ -311,7 +324,7 @@ export function NativeProviderEffortSelect({
               select(available);
             }}
           >
-            全选
+            {settingsCopy('selectAll')}
           </DropdownMenuItem>
         </DropdownMenuContent>
       )}

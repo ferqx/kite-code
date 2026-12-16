@@ -37,6 +37,7 @@ import type {
 } from '../src/plugin-bridge';
 import { GlobalPluginTools } from './global-plugin-tools';
 import type { NativeMcpSettings } from './mcp-settings';
+import { nativeText } from './native-copy';
 
 type PackageView = Omit<NativePluginDetails, 'mcp'> & {
   mcp: readonly {
@@ -944,7 +945,9 @@ export class NativeAgentPlugins {
       component.registryPackageArguments?.map((argument) => {
         if ('literal' in argument) return argument.literal;
         const { name, valueHint } = argument.input;
-        return name ? `${name}=<参数>` : `<${valueHint ?? '参数'}>`;
+        return name
+          ? `${name}=<${nativeText('argument')}>`
+          : `<${valueHint ?? nativeText('argument')}>`;
       }) ?? [];
     const packageStatus =
       (argumentFields || environmentFields) && facts.canWrite

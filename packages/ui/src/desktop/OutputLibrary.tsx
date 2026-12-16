@@ -27,29 +27,32 @@ import {
 import { Input } from './components/ui/input';
 import { Spinner } from './components/ui/spinner';
 import { FileTypeIcon } from './FileTypeIcon';
+import { currentLanguage, displayText, useTranslation } from './i18n';
 import { FileNameParts, type OutputFileSummary } from './OutputFiles';
 import { outputFileFormat } from './output-file-format';
 import { Button } from './ui';
 
-export const outputLibraryCategories = [
-  ['all', '全部'],
-  ['documents', '文档'],
-  ['presentations', '幻灯片'],
-  ['spreadsheets', '电子表格'],
-  ['images', '图片'],
-  ['other', '其他文件'],
-] as const;
+const outputLibraryCategories = () =>
+  [
+    ['all', displayText('content', 'all')],
+    ['documents', displayText('content', 'documents')],
+    ['presentations', displayText('content', 'slides')],
+    ['spreadsheets', displayText('content', 'spreadsheets')],
+    ['images', displayText('content', 'outputFileFormatImage')],
+    ['other', displayText('content', 'otherFiles')],
+  ] as const;
 
-export type OutputLibraryCategory = (typeof outputLibraryCategories)[number][0];
+export type OutputLibraryCategory = ReturnType<typeof outputLibraryCategories>[number][0];
 export type OutputLibraryItem = OutputFileSummary & { rootSessionId: string; sessionTitle: string };
 
 export function outputLibraryFileKey(file: OutputLibraryItem) {
   return JSON.stringify([file.storeId, file.sessionId, file.fileId, file.locator]);
 }
 
-const dateTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'medium' });
+const dateTime = () =>
+  new Intl.DateTimeFormat(currentLanguage(), { dateStyle: 'medium', timeStyle: 'medium' });
 const sizeUnits = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB'];
-const fileSize = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 });
+const fileSize = () => new Intl.NumberFormat(currentLanguage(), { maximumFractionDigits: 1 });
 
 function displaySize(bytes: string) {
   let size = Number(bytes);
@@ -58,7 +61,7 @@ function displaySize(bytes: string) {
     size /= 1000;
     unit++;
   }
-  return `${fileSize.format(size)} ${sizeUnits[unit]}`;
+  return `${fileSize().format(size)} ${sizeUnits[unit]}`;
 }
 
 // Published times use UTC. Show seconds only where the same minute would be ambiguous.
@@ -68,19 +71,23 @@ function minuteKey(file: OutputLibraryItem) {
 
 function fileTime(value: string, seconds: boolean, today: Date) {
   const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return <span title="收集时间未知">—</span>;
+  if (!Number.isFinite(date.getTime()))
+    return <span title={displayText('content', 'collectionTimeUnknown')}>—</span>;
   const yesterday = new Date(today);
   yesterday.setDate(today.getDate() - 1);
   const day =
     date.toDateString() === today.toDateString()
-      ? '今天'
+      ? displayText('content', 'today')
       : date.toDateString() === yesterday.toDateString()
-        ? '昨天'
+        ? displayText('content', 'yesterday')
         : date.getFullYear() === today.getFullYear()
-          ? `${date.getMonth() + 1}月${date.getDate()}日`
+          ? displayText('content', '', {
+              0: String(date.getMonth() + 1),
+              1: String(date.getDate()),
+            })
           : `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`;
   return (
-    <time dateTime={value} title={dateTime.format(date)}>
+    <time dateTime={value} title={dateTime().format(date)}>
       {day} {date.toTimeString().slice(0, seconds ? 8 : 5)}
     </time>
   );
@@ -104,6 +111,8 @@ export function OutputLibrary(props: {
   onFileAction: (file: OutputLibraryItem, action: 'save' | 'remove') => void;
   renderThumbnail?: (file: OutputLibraryItem) => ReactNode;
 }) {
+  const localize = useTranslation('content');
+
   const { scrollRef } = props;
   const searchId = useId();
   const searchRef = useRef<HTMLInputElement>(null);
@@ -174,20 +183,22 @@ export function OutputLibrary(props: {
       <header className="output-library-header utility-page-scrollbar utility-page-top">
         <div className="utility-page-content">
           <div className="utility-page-heading output-library-heading">
-            <h1>全部资料</h1>
+            <h1>{localize('allFiles')}</h1>
             {items.length > 0 && (
-              <span className="output-library-count">{items.length} 个文件</span>
+              <span className="output-library-count">
+                {items.length} {localize('files')}
+              </span>
             )}
             {stale && (
               <span className="output-library-updating">
-                <Spinner size={14} aria-label="正在更新资料" />
+                <Spinner size={14} aria-label={localize('updatingLibrary')} />
               </span>
             )}
           </div>
           <div className="utility-page-toolbar output-library-toolbar">
             <fieldset className="output-library-filters utility-page-filters">
-              <legend className="sr-only">资料分类</legend>
-              {outputLibraryCategories.map(([value, label]) => (
+              <legend className="sr-only">{localize('categories')}</legend>
+              {outputLibraryCategories().map(([value, label]) => (
                 <Button
                   key={value}
                   type="button"
@@ -206,8 +217,8 @@ export function OutputLibrary(props: {
                 ref={searchRef}
                 id={searchId}
                 type="search"
-                aria-label="搜索资料"
-                placeholder="搜索文件或会话"
+                aria-label={localize('searchLibrary')}
+                placeholder={localize('searchFilesOrChats')}
                 value={props.search}
                 maxLength={200}
                 onChange={(event) => props.onSearch(event.currentTarget.value)}
@@ -215,22 +226,24 @@ export function OutputLibrary(props: {
             </label>
           </div>
           <div className="output-library-columns">
-            <span className="output-library-name-label">文件名</span>
-            <span className="output-library-source">来源会话</span>
-            <span className="output-library-size">大小</span>
+            <span className="output-library-name-label">{localize('fileName')}</span>
+            <span className="output-library-source">{localize('sourceChat')}</span>
+            <span className="output-library-size">{localize('size')}</span>
             <NativeButton
               type="button"
               className="output-library-sort"
               aria-disabled={stale || undefined}
-              aria-label={oldestFirst ? '收集时间，当前最早在前' : '收集时间，当前最新在前'}
-              title={oldestFirst ? '最新在前' : '最早在前'}
+              aria-label={
+                oldestFirst ? localize('collectedOldestFirst') : localize('collectedNewestFirst')
+              }
+              title={oldestFirst ? localize('newestFirst') : localize('oldestFirst')}
               onClick={() => {
                 if (stale) return;
                 if (scrollRef.current) scrollRef.current.scrollTop = 0;
                 setOldestFirst((oldest) => !oldest);
               }}
             >
-              收集时间
+              {localize('outputLibraryCollected')}
               <HugeiconsIcon
                 icon={ArrowDown02Icon}
                 aria-hidden="true"
@@ -249,7 +262,7 @@ export function OutputLibrary(props: {
           {items.length > 0 && (
             <ul
               className="output-library-files"
-              aria-label="产出文件"
+              aria-label={localize('outputFiles')}
               data-virtual={virtual || undefined}
               style={virtual ? { height: list.getTotalSize() } : undefined}
             >
@@ -258,7 +271,7 @@ export function OutputLibrary(props: {
                 const key = keys[index]!;
                 const sameFile = activeKey === key;
                 const pending = props.pendingActions.has(key);
-                const source = file.sessionTitle.trim() || '未命名会话';
+                const source = file.sessionTitle.trim() || localize('untitledChat');
                 const labelId = `${searchId}-file-${index}`;
                 return (
                   <li
@@ -296,7 +309,10 @@ export function OutputLibrary(props: {
                       <span className="output-library-source" title={source}>
                         {source}
                       </span>
-                      <span className="output-library-size" title={`${file.size} 字节`}>
+                      <span
+                        className="output-library-size"
+                        title={localize('bytesWithCount', { 0: String(file.size) })}
+                      >
                         {displaySize(file.size)}
                       </span>
                       <span className="output-library-time">
@@ -317,7 +333,7 @@ export function OutputLibrary(props: {
                           variant="plain"
                           size="icon"
                           className="output-library-row-menu"
-                          aria-label={`${file.name} 的更多操作`}
+                          aria-label={localize('moreActionsFor', { 0: String(file.name) })}
                           aria-describedby={labelId}
                           aria-busy={pending || undefined}
                         >
@@ -330,7 +346,7 @@ export function OutputLibrary(props: {
                           onSelect={() => props.onFileAction(file, 'save')}
                         >
                           <HugeiconsIcon icon={Download04Icon} aria-hidden="true" />
-                          另存为
+                          {localize('saveAs')}
                         </DropdownMenuItem>
                         <DropdownMenuItem
                           className="output-library-remove"
@@ -338,7 +354,7 @@ export function OutputLibrary(props: {
                           onSelect={() => props.onFileAction(file, 'remove')}
                         >
                           <HugeiconsIcon icon={Delete02Icon} aria-hidden="true" />
-                          删除
+                          {localize('delete')}
                         </DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
@@ -352,7 +368,9 @@ export function OutputLibrary(props: {
             <div className="output-library-notice output-library-empty">
               <HugeiconsIcon icon={filtered ? Search01Icon : LibraryIcon} aria-hidden="true" />
               <p role="status">
-                {filtered ? '没有符合条件的资料。' : '会话产出的文件和图片会显示在这里。'}
+                {filtered
+                  ? localize('noMatchingFiles')
+                  : localize('filesAndImagesCreatedInChatsAppear')}
               </p>
               {filtered && (
                 <Button
@@ -364,14 +382,14 @@ export function OutputLibrary(props: {
                     searchRef.current?.focus();
                   }}
                 >
-                  清除筛选
+                  {localize('clearFilters')}
                 </Button>
               )}
             </div>
           )}
           {props.busy && !props.results && !props.notice && (
             <div className="output-library-notice">
-              <Spinner aria-label="正在读取资料" />
+              <Spinner aria-label={localize('loadingLibrary')} />
             </div>
           )}
         </div>

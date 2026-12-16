@@ -1,4 +1,5 @@
 import { type SessionBrowserPageProps, Spinner } from '@kite-ai/ui/desktop';
+import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type {
   NativeBrowserBounds,
@@ -62,21 +63,29 @@ function nextPresentationRevision(draft?: string) {
 }
 
 const errors = {
-  unsupported_navigation: '暂不支持打开这种地址，请使用 HTTP 或 HTTPS 网址。',
-  download_unsupported: '简易浏览器暂不支持下载文件。',
-  process_gone: '浏览页面已停止，请刷新后重试。',
+  get unsupported_navigation() {
+    return displayText('activity', 'unsupportedAddressUseHttpOrHttps');
+  },
+  get download_unsupported() {
+    return displayText('activity', 'basicBrowserDoesNotSupportDownloads');
+  },
+  get process_gone() {
+    return displayText('activity', 'pageStoppedReloadAndRetry');
+  },
 };
 function requestError(cause: unknown): string | undefined {
   const code = cause instanceof Error ? cause.message : '';
   if (code === 'unsupported_browser_protocol') return errors.unsupported_navigation;
-  if (code === 'invalid_browser_address') return '请输入有效的网址或搜索内容。';
-  if (code === 'browser_page_control_required') return '网页控制状态尚未确认，暂时无法导航。';
+  if (code === 'invalid_browser_address')
+    return displayText('activity', 'enterAValidUrlOrSearchTerm');
+  if (code === 'browser_page_control_required')
+    return displayText('activity', 'navigationDisabledUntilControlIsVerified');
   if (code === 'browser_page_scope_denied') return;
   if (code === 'browser_page_grant_denied' || code === 'browser_session_page_already_bound')
-    return '已有页面正在接管或保留控制，请先核对原任务。';
+    return displayText('activity', 'anotherPageIsTakingOrRetainingControl');
   if (code === 'browser_presentation_unavailable')
-    return '网页显示尚未确认。请检查当前页面状态；你可以停止加载或重新输入地址。';
-  return '浏览器暂不可用，请完全退出并重新启动应用后重试。';
+    return displayText('activity', 'pageDisplayUnconfirmedCheckThePageStop');
+  return displayText('activity', 'browserUnavailableQuitAndRestartTheApp');
 }
 
 function hasPageSurface(state: NativeBrowserState): boolean {
@@ -96,6 +105,8 @@ export function NativeBrowserPane({
   draft?: string;
   initialHint?: NativeBrowserState;
 }) {
+  const uiText = useTranslation('activity');
+
   const host = typeof window === 'undefined' ? undefined : window.kiteNative;
   const scopeKey = JSON.stringify(scope);
   const ownerKey = JSON.stringify([id, scope, draft]);
@@ -115,7 +126,7 @@ export function NativeBrowserPane({
   const state: NativeBrowserState = reported ?? {
     id,
     url: '',
-    title: '新标签页',
+    title: uiText('newTab'),
     loading: false,
     canGoBack: false,
     canGoForward: false,
@@ -194,7 +205,7 @@ export function NativeBrowserPane({
   useLayoutEffect(() => {
     if (reported === undefined) return;
     const task = control?.task;
-    onTitleChange(title || '新标签页', {
+    onTitleChange(url && title ? title : uiText('newTab'), {
       controlled: control?.phase === 'acquiring' || control?.phase === 'agent',
       siteIconPixels,
       task:
@@ -227,6 +238,7 @@ export function NativeBrowserPane({
           : undefined,
     });
   }, [
+    uiText,
     reported,
     title,
     control,
@@ -549,27 +561,27 @@ export function NativeBrowserPane({
     issue ||
     presentationIssue ||
     (state.error === 'process_gone' && state.control?.phase === 'unknown'
-      ? '浏览页面已停止，控制权尚未确认。请在会话中停止当前任务。'
+      ? uiText('pageStoppedControlUnconfirmedStopTheCurrent')
       : state.error && state.error !== 'load_failed' && errors[state.error]) ||
     (state.display === 'failed' && state.error !== 'load_failed'
-      ? '网页显示尚未确认，请刷新或重新输入地址。'
+      ? uiText('pageDisplayUnconfirmedReloadOrReenterThe')
       : undefined);
   const phase = state.control?.phase ?? 'human';
   const canNavigate = !browserInputBlocked(phase);
   const controlNotice = {
     human: undefined,
-    armed: '网页正等待 Agent 接管。',
-    acquiring: 'Agent 正在接管网页。',
-    agent: '请等 Agent 结束操作后再选择打开方式。',
-    revoking: '正在交还网页控制，请稍候。',
-    unknown: '网页控制状态待核实，暂时无法导航。',
+    armed: uiText('pageWaitingForAgentControl'),
+    acquiring: uiText('agentTakingControl'),
+    agent: uiText('waitForTheAgentToFinishBefore'),
+    revoking: uiText('returningControlPleaseWait'),
+    unknown: uiText('controlUnverifiedNavigationDisabled'),
   }[phase];
   const pendingPopup = state.popup === 'choice' || state.popup === 'blocked';
   const popupIssue = pendingPopup
     ? (controlNotice ??
       (state.popup === 'choice'
-        ? '网页请求打开新页面。请在页面选项选择打开方式。'
-        : '网页开窗已拦截。可从页面选项允许后重试。'))
+        ? uiText('pageRequestedANewWindowChooseHow')
+        : uiText('windowBlockedAllowInPageOptionsAnd')))
     : undefined;
   const canAllowPopup = !!(scope || draft) && !error && phase === 'human';
   const showOptions = useNativeBrowserPopup({
@@ -606,9 +618,9 @@ export function NativeBrowserPane({
       menuIssue,
       popupIssue,
       state.popup === 'choice' && canAllowPopup
-        ? '选择独立窗口后，请重新点击网页上的链接或按钮。'
+        ? uiText('chooseASeparateWindowThenClickThe')
         : undefined,
-      state.popup === 'allowed' ? '已允许打开一个窗口。请点击网页上的按钮。' : undefined,
+      state.popup === 'allowed' ? uiText('oneWindowAllowedClickThePageButton') : undefined,
       !popupIssue && !canNavigate ? controlNotice : undefined,
     ].filter((value): value is string => !!value),
     onAction(action) {
@@ -619,7 +631,7 @@ export function NativeBrowserPane({
       setMenuIssue(
         cause instanceof Error && cause.message === 'browser_menu_state_changed'
           ? undefined
-          : '页面选项暂不可用，请重试。',
+          : uiText('pageOptionsUnavailableRetry'),
       );
     },
   });
@@ -679,7 +691,11 @@ export function NativeBrowserPane({
   };
   const newTab = !external && !initialHint?.url && !error;
   return (
-    <section className="native-browser-page" aria-label="浏览器" data-new-tab={newTab || undefined}>
+    <section
+      className="native-browser-page"
+      aria-label={uiText('browserPaneBrowser')}
+      data-new-tab={newTab || undefined}
+    >
       <div className="native-browser-address-bar" ref={toolbar}>
         <NativeBrowserToolbar
           newTab={newTab}
@@ -700,14 +716,14 @@ export function NativeBrowserPane({
         {state.error !== 'load_failed' &&
           (!external || state.display !== 'ready') &&
           (external || initialHint?.url) && (
-            <section className="native-browser-start" aria-label="网页加载">
+            <section className="native-browser-start" aria-label={uiText('pageLoading')}>
               {error ? (
                 <p role="alert">{error}</p>
               ) : state.display === 'stopped' ? (
-                <p role="status">已停止加载</p>
+                <p role="status">{uiText('loadingStopped')}</p>
               ) : (
                 <div className="native-browser-loading">
-                  <Spinner aria-label="网页加载中" size={20} />
+                  <Spinner aria-label={uiText('loadingPage')} size={20} />
                 </div>
               )}
             </section>
@@ -715,7 +731,7 @@ export function NativeBrowserPane({
         <section
           className="native-browser-viewport"
           ref={viewport}
-          aria-label="网页内容"
+          aria-label={uiText('pageContent')}
           aria-busy={state.loading || (external && state.display === 'loading')}
         />
       </div>

@@ -5,6 +5,7 @@ import {
   ScrollArea,
   useTerminalText,
 } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import type { NativeJobOutputScope } from './job-output-bridge';
 import type { NativeBridge } from './native-bridge';
@@ -26,6 +27,8 @@ export function NativeShellDetail({
   status?: BackgroundExecutionSummary['status'];
   resolveScope: (signal: AbortSignal) => Promise<NativeJobOutputScope>;
 }) {
+  const uiText = useTranslation('activity');
+
   const readScope = useEffectEvent(resolveScope);
   const [originalCommand, setOriginalCommand] = useState<string>();
   const [commandSettled, setCommandSettled] = useState(false);
@@ -109,7 +112,11 @@ export function NativeShellDetail({
     if (displayedCommand) publishTitle(displayedCommand.split(/\r?\n/, 1)[0]!);
   }, [displayedCommand]);
   return (
-    <section ref={terminal} aria-label="Shell 详情" className="native-shell-detail">
+    <section
+      ref={terminal}
+      aria-label={uiText('shellDetailShellDetails')}
+      className="native-shell-detail"
+    >
       <header className="native-shell-heading">
         {status && (
           <span className="native-shell-status" data-status={status} role="status">
@@ -121,13 +128,15 @@ export function NativeShellDetail({
         {visible.command ? (
           <code>{visible.command}</code>
         ) : (
-          (!available || commandSettled) && '暂无可核实的命令。'
+          (!available || commandSettled) && uiText('noVerifiableCommandsYet')
         )}
       </pre>
       {(!available || (!busy && view.failed)) && (
         <p className="native-shell-read-error" role="alert">
-          {!available ? '暂时无法读取此任务的输出。' : '输出读取失败，将自动重试。'}
-          {view.facts && '下方为上次已读取的输出。'}
+          {!available
+            ? uiText('cannotReadTaskOutputRightNow')
+            : uiText('couldNotReadOutputRetryingAutomatically')}
+          {view.facts && uiText('lastRetrievedOutputShownBelow')}
         </p>
       )}
       <ScrollArea
@@ -136,7 +145,7 @@ export function NativeShellDetail({
         viewportProps={{
           role: 'region',
           tabIndex: 0,
-          'aria-label': '已保存输出',
+          'aria-label': uiText('savedOutput'),
           'aria-busy': busy || undefined,
         }}
       >
@@ -160,7 +169,7 @@ export function NativeShellDetail({
             )}
           </pre>
         ) : (
-          output && <p className="native-shell-empty">暂无已保存输出。</p>
+          output && <p className="native-shell-empty">{uiText('shellDetailNoSavedOutputYet')}</p>
         )}
       </ScrollArea>
     </section>

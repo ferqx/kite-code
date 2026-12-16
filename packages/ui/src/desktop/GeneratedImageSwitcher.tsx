@@ -13,6 +13,7 @@ import {
 import { NativeButton } from './components/ui/button';
 import { Spinner } from './components/ui/spinner';
 import { ImageGallery, type ImageGalleryItem } from './ImageGallery';
+import { displayText, useTranslation } from './i18n';
 import { imageGenerationIssue } from './image-generation-issue';
 import type { Message } from './types';
 
@@ -55,16 +56,18 @@ function keyOf(row: Message) {
 }
 
 function thumbnailState(row: Message, preview: Preview | undefined) {
-  if (preview?.url) return { label: '已生成', url: preview.url };
+  if (preview?.url) return { label: displayText('activity', 'generated'), url: preview.url };
   if (preview?.failed || (row.toolImageCount === 0 && row.imageGenerationObservedAt === undefined))
-    return { label: '预览失败', issue: true };
+    return { label: displayText('activity', 'previewFailed'), issue: true };
   const issue = imageGenerationIssue(row);
   if (issue || (row.settled && row.status !== 'completed'))
-    return { label: issue?.title ?? '未生成图片', issue: true };
-  if (row.toolStopping) return { label: '正在停止', waiting: true };
-  if (row.executionUnconfirmed) return { label: '等待确认', waiting: true };
-  if (row.status === 'queued') return { label: '等待生成', waiting: true };
-  return { label: '生成中' };
+    return { label: issue?.title ?? displayText('activity', 'noImageGenerated'), issue: true };
+  if (row.toolStopping) return { label: displayText('activity', 'stopping'), waiting: true };
+  if (row.executionUnconfirmed)
+    return { label: displayText('activity', 'waitingForConfirmation'), waiting: true };
+  if (row.status === 'queued')
+    return { label: displayText('activity', 'waitingToGenerate'), waiting: true };
+  return { label: displayText('activity', 'generating') };
 }
 
 export function GeneratedImageSwitcher({
@@ -74,6 +77,8 @@ export function GeneratedImageSwitcher({
   messages: readonly Message[];
   render: (message: Message) => ReactNode;
 }) {
+  const uiText = useTranslation('activity');
+
   const [selection, setSelection] = useState<string>();
   const [previews, setPreviews] = useState<ReadonlyMap<string, Preview>>(() => new Map());
   const [gallery, setGallery] = useState<Gallery>();
@@ -177,7 +182,7 @@ export function GeneratedImageSwitcher({
         </GeneratedImageGalleryContext.Provider>
       </div>
       {multiple && (
-        <fieldset aria-label="生成图片缩略图" className="generated-image-rail">
+        <fieldset aria-label={uiText('generatedImageThumbnails')} className="generated-image-rail">
           <div ref={rail} className="generated-image-thumbnails">
             {messages.map((message, index) => {
               const { label, url, issue, waiting } = thumbnailState(
@@ -189,7 +194,7 @@ export function GeneratedImageSwitcher({
                   type="button"
                   key={keyOf(message)}
                   aria-pressed={message === current}
-                  aria-label={`第 ${index + 1} 张图片，${label}`}
+                  aria-label={uiText('image', [index + 1, label])}
                   title={label}
                   tabIndex={message === current ? 0 : -1}
                   onClick={(event) => {

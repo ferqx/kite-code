@@ -1,4 +1,5 @@
 import { NativeButton } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { type ReactNode, useEffect, useState } from 'react';
 import type { NativeBridge, NativeRequest } from './native-bridge';
 import { useNativeDiagnostics } from './native-diagnostics';
@@ -17,6 +18,8 @@ export function NativeExecutionResultRead({
   bridge: NativeBridge;
   model: boolean;
 }) {
+  const uiText = useTranslation('activity');
+
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<{ result: unknown } | { failed: true }>();
   // biome-ignore lint/correctness/useExhaustiveDependencies: An explicit retry rereads the same result revision.
@@ -70,7 +73,7 @@ export function NativeExecutionResultRead({
           setAttempt((value) => value + 1);
         }}
       >
-        {planMessageId ? '重试读取计划文件' : '重试读取执行结果'}
+        {planMessageId ? uiText('retryReadingThePlanFile') : uiText('retryReadingTheResult')}
       </NativeButton>
     );
   if (!state) return null;
@@ -123,9 +126,11 @@ export function NativeExecutionResult({
   result: unknown;
   model?: boolean;
 }) {
+  const uiText = useTranslation('activity');
+
   const diagnostics = useNativeDiagnostics();
   if (diagnostics) return <pre>{JSON.stringify(result, null, 2)}</pre>;
   // Model reply/reasoning/tool calls have their complete dedicated reading path.
   if (model || result === undefined) return null;
-  return <section aria-label="执行结果">{resultFields(result, 'result')}</section>;
+  return <section aria-label={uiText('result')}>{resultFields(result, 'result')}</section>;
 }

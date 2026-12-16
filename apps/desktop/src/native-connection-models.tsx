@@ -1,4 +1,5 @@
 import { Button, Spinner } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { type ReactNode, type RefObject, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { NativeSettingsEditorControl } from './native-bridge';
@@ -41,6 +42,8 @@ interface ConnectionNavigation {
 }
 
 /** All models are edited in place on their provider page, even for a one-model connection. */
+export type ConnectionStatus = 'automaticSetup' | 'readOnly' | 'notConfigured' | 'configured';
+
 export function NativeConnectionModels({
   state,
   modelIds,
@@ -56,10 +59,13 @@ export function NativeConnectionModels({
   label: string;
   identity?: ReactNode;
   summary?: string;
-  status?: string;
+  status?: ConnectionStatus;
   initialQuery?: string;
   management?: ConnectionNavigation;
 }) {
+  const uiText = useTranslation('activity');
+  const settingsCopy = useTranslation('settings');
+
   const [localOpen, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -170,7 +176,7 @@ export function NativeConnectionModels({
         ref={triggerRef}
         type="button"
         className="connection-models-trigger"
-        aria-label={`管理 ${label} 的模型`}
+        aria-label={uiText('manageModelsFor', [label])}
         aria-current={open ? 'page' : undefined}
         aria-controls={open ? detailId : undefined}
         title={summary ? `${label} · ${summary}` : undefined}
@@ -187,13 +193,17 @@ export function NativeConnectionModels({
           {status && <span className="provider-status-dot" aria-hidden="true" />}
           {state.facts ? (
             <>
-              {status && status !== '已配置' && status !== '自动接入' ? `${status} · ` : ''}
-              {models.length ? `${enabled} / ${models.length} 个模型已启用` : '暂无模型'}
+              {status === 'readOnly' || status === 'notConfigured'
+                ? `${settingsCopy(status)} · `
+                : ''}
+              {models.length
+                ? uiText('modelsEnabled', [enabled, models.length])
+                : uiText('noModels')}
             </>
           ) : state.reading ? (
-            <Spinner aria-label="正在读取模型" />
+            <Spinner aria-label={uiText('loadingModels')} />
           ) : (
-            '模型暂不可用'
+            uiText('modelsUnavailable')
           )}
         </span>
       </Button>
@@ -202,7 +212,7 @@ export function NativeConnectionModels({
         createPortal(
           <NativeSettingsDetail
             id={detailId}
-            label={`${label} 的模型管理`}
+            label={uiText('modelsFor', [label])}
             title={label}
             description={
               onEditConnection ? undefined : summary && <span title={summary}>{summary}</span>
@@ -227,7 +237,7 @@ export function NativeConnectionModels({
           >
             <section
               className="connection-models-page settings-models"
-              aria-label={`${label} 提供商详情`}
+              aria-label={uiText('providerDetails', [label])}
             >
               {management && <NativeModelSettingsFeedback state={state} />}
               {management?.notices}
@@ -249,7 +259,7 @@ export function NativeConnectionModels({
                     enabled: model.enabled,
                     details: (
                       <>
-                        {!model.configured && <small>配置不完整</small>}
+                        {!model.configured && <small>{uiText('incompleteConfiguration')}</small>}
                         {model.diagnostics.map((code) => (
                           <small key={code}>{code}</small>
                         ))}
@@ -264,7 +274,11 @@ export function NativeConnectionModels({
                 searchRef={searchRef}
                 disabled={editing}
                 disabledReason={
-                  adding ? undefined : editor?.dirty ? '请先保存或取消上方的更改' : undefined
+                  adding
+                    ? undefined
+                    : editor?.dirty
+                      ? uiText('saveOrCancelChangesAboveFirst')
+                      : undefined
                 }
                 busy={state.reading || state.writing}
                 refresh={

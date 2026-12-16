@@ -1,28 +1,63 @@
 import { parseDecimal64, type TrajectoryEvent } from '@kite-ai/trajectory';
+import { currentLanguage, displayText, useTranslation } from '../i18n';
 import type { WorkbenchObservedInterval, WorkbenchRow } from './workbench';
 import { trajectorySelectedMember, trajectorySelectedObservation } from './workbench-details';
 
 const phaseLabels: Record<string, string> = {
-  planned: '已计划',
-  dispatching: '派发中',
-  running: '运行中',
-  waiting_interaction: '等待回答',
-  waiting_execution: '等待执行',
-  cancelling: '取消中',
-  completed: '已完成',
-  failed: '失败',
-  cancelled: '已取消',
-  outcome_unknown: '结果未知',
-  observed: '已记录',
+  get planned() {
+    return displayText('content', 'planned');
+  },
+  get dispatching() {
+    return displayText('content', 'dispatching');
+  },
+  get running() {
+    return displayText('content', 'running');
+  },
+  get waiting_interaction() {
+    return displayText('content', 'awaitingAnswer');
+  },
+  get waiting_execution() {
+    return displayText('content', 'awaitingExecution');
+  },
+  get cancelling() {
+    return displayText('content', 'cancelling');
+  },
+  get completed() {
+    return displayText('content', 'completed');
+  },
+  get failed() {
+    return displayText('content', 'failed');
+  },
+  get cancelled() {
+    return displayText('content', 'cancelled');
+  },
+  get outcome_unknown() {
+    return displayText('content', 'outcomeUnknown');
+  },
+  get observed() {
+    return displayText('content', 'recorded');
+  },
 };
 const terminal = new Set(['completed', 'failed', 'cancelled', 'outcome_unknown']);
 const unknownReasons: Record<string, string> = {
-  missing_time: '原记录缺少有效时间。',
-  missing_boundary: '原记录缺少可核实的计划或结束边界。',
-  cross_store: '记录来自不同来源，不能直接相减。',
-  clock_reversed: '记录时钟发生回退，无法核实区间。',
-  incomplete_history: '当前历史缺少完整来源证明。',
-  not_a_call: '此节点没有独立执行计时。',
+  get missing_time() {
+    return displayText('content', 'noValidTimestamp');
+  },
+  get missing_boundary() {
+    return displayText('content', 'planOrEndBoundaryUnavailable');
+  },
+  get cross_store() {
+    return displayText('content', 'differentSourcesCannotBeSubtracted');
+  },
+  get clock_reversed() {
+    return displayText('content', 'clockMovedBackIntervalUnverified');
+  },
+  get incomplete_history() {
+    return displayText('content', 'incompleteProvenance');
+  },
+  get not_a_call() {
+    return displayText('content', 'noSeparateTiming');
+  },
 };
 const hasTime = (event: TrajectoryEvent | undefined) =>
   typeof event?.occurredAt === 'number' &&
@@ -78,14 +113,16 @@ export function trajectoryDetailTiming(
 
 const duration = (milliseconds: number) =>
   milliseconds < 1000
-    ? `${Math.round(milliseconds)} 毫秒`
-    : `${Number((milliseconds / 1000).toFixed(2))} 秒`;
+    ? displayText('content', 'ms', { 0: String(Math.round(milliseconds)) })
+    : displayText('content', 's', { 0: String(Number((milliseconds / 1000).toFixed(2))) });
 function RecordedTime({ value }: { value?: number }) {
+  const localize = useTranslation('content');
+
   const date = value === undefined ? undefined : new Date(value);
   return date && Number.isFinite(date.getTime()) ? (
-    <time dateTime={date.toISOString()}>{date.toLocaleString()}</time>
+    <time dateTime={date.toISOString()}>{date.toLocaleString(currentLanguage())}</time>
   ) : (
-    <>未记录</>
+    <>{localize('notRecorded')}</>
   );
 }
 
@@ -98,44 +135,55 @@ function Timing({
   observationId?: string | null;
   kind: 'request' | 'execution';
 }) {
+  const localize = useTranslation('content');
+
   const current = trajectorySelectedObservation(row, observationId);
   const interval = trajectoryDetailTiming(row, observationId);
   return (
     <section
       className="trajectory-detail-timing"
-      aria-label={kind === 'request' ? '请求计时' : '执行计时'}
+      aria-label={kind === 'request' ? localize('requestTiming') : localize('executionTiming')}
     >
       <dl className="trajectory-timing-line">
-        <dt>{kind === 'request' ? '已记录请求区间' : '已记录执行区间'}</dt>
+        <dt>
+          {kind === 'request'
+            ? localize('recordedRequestInterval')
+            : localize('recordedExecutionInterval')}
+        </dt>
         <dd>
           {interval.durationMs === undefined
-            ? '无法核实'
-            : `${duration(interval.durationMs)}${interval.ongoing ? '（尚未结束）' : ''}`}
+            ? localize('unverifiable')
+            : `${duration(interval.durationMs)}${interval.ongoing ? localize('ongoing') : ''}`}
         </dd>
       </dl>
       <details className="trajectory-timing-records">
-        <summary>记录时间与计时口径</summary>
+        <summary>{localize('timingAndMethodology')}</summary>
         <dl className="trajectory-metadata">
           {interval.startAt !== undefined && (
             <>
-              <dt>开始记录</dt>
+              <dt>{localize('startRecord')}</dt>
               <dd>
                 <RecordedTime value={interval.startAt} />
               </dd>
             </>
           )}
-          <dt>当前记录</dt>
+          <dt>{localize('currentRecord')}</dt>
           <dd>
             <RecordedTime value={hasTime(current) ? current!.occurredAt! : undefined} />
           </dd>
         </dl>
         {interval.basis === 'unknown' ? (
-          <p>{unknownReasons[interval.unknownReason ?? ''] ?? '当前范围无法核实计时边界。'}</p>
+          <p>
+            {unknownReasons[interval.unknownReason ?? ''] ??
+              localize('timingBoundariesUnverifiedInThisScope')}
+          </p>
         ) : (
           <p>
-            从该次计划记录到{interval.ongoing ? '当前已保存记录' : '终态记录'}的观察区间，
-            包含准备、调度和结果记录开销；不代表
-            {kind === 'request' ? '模型服务生成' : '底层操作实际运行'}耗时。
+            {localize('intervalFromPlanTo')}
+            {interval.ongoing ? localize('currentSavedRecord') : localize('finalRecord')}
+            {localize('includesPreparationSchedulingAndRecordingItDoes')}
+            {kind === 'request' ? localize('modelGeneration') : localize('underlyingOperation')}
+            {localize('duration')}
           </p>
         )}
       </details>
@@ -165,22 +213,26 @@ export function TrajectoryRequestMetrics({
   observationId?: string | null;
   modelName?: string;
 }) {
+  const localize = useTranslation('content');
+
   const current = trajectorySelectedObservation(row, observationId);
   const usage = current?.kind === 'model' ? current.attributes.usage : undefined;
   const tokens = [
-    ['inputTokens', '输入 Token'],
-    ['outputTokens', '输出 Token'],
-    ['cachedInputTokens', '缓存 Token'],
-    ['totalTokens', '合计 Token'],
+    ['inputTokens', localize('inputTokens')],
+    ['outputTokens', localize('outputTokens')],
+    ['cachedInputTokens', localize('cachedTokens')],
+    ['totalTokens', localize('totalTokens')],
   ] as const;
   return (
-    <section className="trajectory-detail-summary" aria-label="本次模型请求">
+    <section className="trajectory-detail-summary" aria-label={localize('modelRequest')}>
       <dl className="trajectory-request-identity">
-        <dt className="sr-only">模型</dt>
-        <dd className="trajectory-request-model">{modelName ?? '模型名称未保存'}</dd>
-        <dt className="sr-only">状态</dt>
+        <dt className="sr-only">{localize('model')}</dt>
+        <dd className="trajectory-request-model">{modelName ?? localize('modelNameNotSaved')}</dd>
+        <dt className="sr-only">{localize('status')}</dt>
         <dd className="trajectory-request-state" data-state={current?.phase ?? 'unknown'}>
-          {current ? (phaseLabels[current.phase] ?? '状态未记录') : '此版本不在当前历史范围中'}
+          {current
+            ? (phaseLabels[current.phase] ?? localize('statusNotRecorded'))
+            : localize('versionOutsideCurrentHistory')}
         </dd>
       </dl>
       {tokens.some(([key]) => usage?.[key] !== undefined) && (

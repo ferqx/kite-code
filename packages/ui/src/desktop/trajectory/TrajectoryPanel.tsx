@@ -46,6 +46,7 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '../compone
 import { ScrollArea } from '../components/ui/scroll-area';
 import { Spinner } from '../components/ui/spinner';
 import { DockSectionHeading } from '../DockSectionHeading';
+import { displayText, useTranslation } from '../i18n';
 import { cn } from '../lib/utils';
 import { SessionDockTitle } from '../RightSidebar';
 import { Button } from '../ui';
@@ -79,11 +80,15 @@ import {
 } from './workbench';
 import { normalizeTrajectoryDetailTab, trajectoryMaterialTargets } from './workbench-details';
 
-const trajectoryReadFailures = new Map([
-  ['trajectory_connection_unavailable', '当前连接不可用。'],
-  ['trajectory_bundle_section_integrity', '轨迹文件校验失败。'],
-  ['trajectory_bundle_close_unconfirmed', '上一个轨迹文件的关闭尚未确认。'],
-]);
+const trajectoryReadFailures = () =>
+  new Map([
+    ['trajectory_connection_unavailable', displayText('content', 'connectionUnavailable')],
+    ['trajectory_bundle_section_integrity', displayText('content', 'traceValidationFailed')],
+    [
+      'trajectory_bundle_close_unconfirmed',
+      displayText('content', 'previousTraceClosureUnconfirmed'),
+    ],
+  ]);
 
 export interface TrajectoryEvidenceView {
   eventId: string;
@@ -107,6 +112,7 @@ export interface TrajectoryEvidenceView {
   imageUrl?: string;
   text?: string;
   notice?: string;
+  noticeKind?: 'incomplete';
   details?: { label: string; text: string }[];
 }
 export interface TrajectoryMaterialTarget {
@@ -176,7 +182,9 @@ function rowMetadata(row: WorkbenchRow): string {
   if (row.kind === 'model' && row.category === 'approval')
     return [
       step?.display?.modelName,
-      row.operation?.reconnectCount ? `重连 ${row.operation.reconnectCount} 次` : null,
+      row.operation?.reconnectCount
+        ? displayText('content', 'reconnects', { 0: String(row.operation.reconnectCount) })
+        : null,
     ]
       .filter(Boolean)
       .join(' · ');
@@ -187,17 +195,25 @@ function rowMetadata(row: WorkbenchRow): string {
   const folded = row.collapse;
   if (folded?.collapsed && folded.hiddenCount > 0) {
     if (row.summary)
-      return `${row.operation?.type === 'child' ? '内部：' : ''}${summaryLabel(row.summary)}`;
-    if (row.operation?.type === 'child' || row.kind === 'child') return '内部轨迹尚未载入';
+      return `${row.operation?.type === 'child' ? displayText('content', 'internal') : ''}${summaryLabel(row.summary)}`;
+    if (row.operation?.type === 'child' || row.kind === 'child')
+      return displayText('content', 'internalTraceNotLoaded');
   }
-  if (row.kind === 'message') return step?.messageStatus === 'incomplete' ? '已保存部分正文' : '';
+  if (row.kind === 'message')
+    return step?.messageStatus === 'incomplete' ? displayText('content', 'partialTextSaved') : '';
   return [
-    row.operation?.reconnectCount ? `重连 ${row.operation.reconnectCount} 次` : null,
+    row.operation?.reconnectCount
+      ? displayText('content', 'reconnects', { 0: String(row.operation.reconnectCount) })
+      : null,
     row.operation?.type !== 'child' && display?.summary !== display?.title
       ? display?.summary
       : null,
     display?.requestContext
-      ? `输入准备：${display.requestContext.systemMessages} 条系统指令 · ${display.requestContext.historyMessages} 条上下文 · ${display.requestContext.tools} 个工具`
+      ? displayText('content', 'inputInstructionsContextTools', {
+          0: String(display.requestContext.systemMessages),
+          1: String(display.requestContext.historyMessages),
+          2: String(display.requestContext.tools),
+        })
       : null,
     step?.definitionId &&
     !row.requestIndex &&
@@ -215,21 +231,28 @@ function rowMetadata(row: WorkbenchRow): string {
     .join(' · ');
 }
 function summaryLabel(summary?: WorkbenchSummary): string {
-  if (!summary) return '执行信息尚未记录';
+  if (!summary) return displayText('content', 'executionNotRecordedYet');
   const actions = [
-    summary.model ? `${summary.model} 次 Agent 处理` : null,
-    summary.tool ? `${summary.tool} 个工具操作` : null,
-    summary.child ? `${summary.child} 个子任务` : null,
-    summary.approval ? `${summary.approval} 次审批` : null,
-    summary.compression ? `${summary.compression} 次压缩` : null,
+    summary.model ? displayText('content', 'agentSteps', { 0: String(summary.model) }) : null,
+    summary.tool
+      ? displayText('content', 'trajectoryPanelToolActions', { 0: String(summary.tool) })
+      : null,
+    summary.child ? displayText('content', 'subtasks', { 0: String(summary.child) }) : null,
+    summary.approval ? displayText('content', 'approvals', { 0: String(summary.approval) }) : null,
+    summary.compression
+      ? displayText('content', 'compactions', { 0: String(summary.compression) })
+      : null,
   ].filter(Boolean);
   if (actions.length) return actions.join(' · ');
   const messages = summary.userMessages + summary.assistantMessages;
-  return messages ? `${messages} 条消息` : '尚无执行操作';
+  return messages
+    ? displayText('content', 'messages', { 0: String(messages) })
+    : displayText('content', 'noActionsYet');
 }
 function rowDuration(row: WorkbenchRow): string {
   const duration = row.interval.durationMs;
-  if (duration === undefined) return row.interval.unknownReason === 'not_a_call' ? '' : '未知';
+  if (duration === undefined)
+    return row.interval.unknownReason === 'not_a_call' ? '' : displayText('content', 'unknown');
   return `${duration < 1000 ? `${Math.round(duration)}ms` : `${(duration / 1000).toFixed(1)}s`}${row.interval.ongoing ? '+' : ''}`;
 }
 function statusIcon(row: WorkbenchRow) {
@@ -243,7 +266,9 @@ function statusIcon(row: WorkbenchRow) {
 }
 function modelThoughtLabel(row: WorkbenchRow) {
   const name = row.step?.display?.modelName;
-  return name ? `思考 · ${name}` : '思考';
+  return name
+    ? displayText('content', 'trajectoryPanelReasoning', { 0: String(name) })
+    : displayText('content', 'reasoning');
 }
 
 function InitialPanel({ defaultSize, ...props }: ComponentProps<typeof ResizablePanel>) {
@@ -251,11 +276,21 @@ function InitialPanel({ defaultSize, ...props }: ComponentProps<typeof Resizable
   return <ResizablePanel {...props} defaultSize={initial.current} />;
 }
 const typeLabels = {
-  message: '消息',
-  model: '思考',
-  tool: '工具',
-  compression: '自动压缩',
-  approval: '审批',
+  get message() {
+    return displayText('content', 'message');
+  },
+  get model() {
+    return displayText('content', 'reasoning');
+  },
+  get tool() {
+    return displayText('content', 'tool');
+  },
+  get compression() {
+    return displayText('content', 'autoCompaction');
+  },
+  get approval() {
+    return displayText('content', 'approval');
+  },
 };
 const emptyEvents: readonly TrajectoryEvent[] = [];
 const defaultTimelineHeight = 34;
@@ -263,6 +298,8 @@ const minimumSectionHeight = 72;
 
 /** A single fixed-prefix workbench. All I/O and authorization remain owned by its host. */
 export function TrajectoryPanel(props: TrajectoryPanelProps) {
+  const localize = useTranslation('content');
+
   const { state, onStateChange } = props;
   const callbacks = useRef(props);
   callbacks.current = props;
@@ -847,9 +884,9 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
     return { runLabels, childRunKeys };
   }, [workbench]);
   const list = (
-    <nav className="trajectory-tree" aria-label="轨迹日志">
+    <nav className="trajectory-tree" aria-label={localize('traceLog')}>
       <DockSectionHeading
-        title="执行过程"
+        title={localize('executionFlow')}
         className="trajectory-tree-heading"
         contentId={`${id}-trajectory-process`}
         open={!processCollapsed}
@@ -857,7 +894,13 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
           sectionMotion.start();
           onStateChange({ ...state, processCollapsed: !open });
         }}
-        count={waiting ? '读取中' : activeFilters ? `找到 ${workbench.matchingIds.size} 项` : ''}
+        count={
+          waiting
+            ? localize('loading')
+            : activeFilters
+              ? localize('found', { 0: String(workbench.matchingIds.size) })
+              : ''
+        }
         announceCount
         buttonRef={processToggle}
       />
@@ -872,7 +915,7 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
         viewportRef={viewport}
         viewportProps={{
           tabIndex: 0,
-          'aria-label': '轨迹事件树',
+          'aria-label': localize('traceTree'),
           onScroll: (event) => {
             if (!visible || waiting || processCollapsed) return;
             const element = event.currentTarget;
@@ -894,13 +937,13 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
       >
         {waiting ? (
           <p className="trajectory-tree-loading">
-            <Spinner aria-label="正在读取事件树" size={16} />
+            <Spinner aria-label={localize('loadingEventTree')} size={16} />
           </p>
         ) : (
           <table
             // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: A semantic table is the WAI-ARIA treegrid pattern.
             role="treegrid"
-            aria-label="事件层级"
+            aria-label={localize('eventHierarchy')}
             aria-rowcount={rows.length}
             className="trajectory-tree-list"
           >
@@ -933,10 +976,10 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
                   : undefined;
                 const markerLabel =
                   markerOwner?.category === 'compression'
-                    ? '查看压缩模型请求'
+                    ? localize('viewCompactionRequest')
                     : requestMarker?.requestIndex !== undefined
-                      ? `查看第 ${requestMarker.requestIndex} 次模型请求`
-                      : '查看模型请求';
+                      ? localize('viewModelRequest', { 0: String(requestMarker.requestIndex) })
+                      : localize('trajectoryPanelViewModelRequest');
                 const thinking = row.virtualPart?.kind === 'thinking';
                 const timingRow = thinking && requestOwner ? requestOwner : row;
                 const manual = manualApprovalStatus(row);
@@ -950,15 +993,15 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
                 );
                 const metadata = [
                   row.virtualPart?.kind === 'thinking' && requestOwner?.operation?.reconnectCount
-                    ? `重连 ${requestOwner.operation.reconnectCount} 次`
+                    ? localize('reconnects', { 0: String(requestOwner.operation.reconnectCount) })
                     : null,
                   row.virtualPart ? loopPartSnippet(row) : rowMetadata(row),
                   manual?.label,
-                  row.compact && thinking ? '精简展示' : null,
+                  row.compact && thinking ? localize('compactView') : null,
                   related?.status === 'loading'
-                    ? '正在读取内部轨迹…'
+                    ? localize('loadingInternalTrace')
                     : related?.status === 'unavailable'
-                      ? '内部轨迹读取未完成'
+                      ? localize('internalTraceIncomplete')
                       : null,
                 ]
                   .filter(Boolean)
@@ -1045,7 +1088,9 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
                                 title={[
                                   markerLabel,
                                   markerOwner.step?.display?.modelName,
-                                  requestMarker?.omittedBefore ? '此处的请求记录顺序不连续' : null,
+                                  requestMarker?.omittedBefore
+                                    ? localize('requestSequenceGap')
+                                    : null,
                                 ]
                                   .filter(Boolean)
                                   .join(' · ')}
@@ -1070,7 +1115,7 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
                             size="icon-xs"
                             variant="ghost"
                             className="trajectory-node-collapse"
-                            aria-label={`${actualCollapsed ? '展开' : '折叠'}${rowLabel}`}
+                            aria-label={`${actualCollapsed ? localize('expand') : localize('trajectoryPanelCollapse')}${rowLabel}`}
                             aria-expanded={!actualCollapsed}
                             tabIndex={-1}
                             onClick={() => toggle(row.id)}
@@ -1135,24 +1180,26 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
                           </span>
                           <span className="sr-only">#{row.firstSequence}</span>
                           {isRun ? null : row.kind === 'session' ? (
-                            <span className="trajectory-run-count">会话记录</span>
+                            <span className="trajectory-run-count">{localize('chatHistory')}</span>
                           ) : (
                             <>
                               <span
                                 className="trajectory-node-duration"
                                 title={
                                   thinking || row.requestIndex
-                                    ? '模型请求耗时，包含重连；工具执行另列'
+                                    ? localize(
+                                        'requestDurationIncludesReconnectsToolsListedSeparately',
+                                      )
                                     : timingRow.interval.durationMs === undefined
-                                      ? '没有可比较的完整执行边界'
-                                      : '已记录区间，包含已保存的等待阶段'
+                                      ? localize('noComparableExecutionBoundaries')
+                                      : localize('recordedIntervalIncludesSavedWaits')
                                 }
                               >
                                 {row.virtualPart && !thinking
                                   ? ''
                                   : row.structural
-                                    ? '上下文'
-                                    : `${row.operation?.type === 'approval' ? '检查 ' : thinking || row.requestIndex ? '请求 ' : ''}${rowDuration(timingRow)}`}
+                                    ? localize('context')
+                                    : `${row.operation?.type === 'approval' ? localize('review') : thinking || row.requestIndex ? localize('request') : ''}${rowDuration(timingRow)}`}
                               </span>
                               {displayPhase &&
                                 !(
@@ -1189,10 +1236,12 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
                             variant="ghost"
                             size="xs"
                             className="trajectory-input-preparation"
-                            aria-label={`查看${rowLabel}的输入准备`}
+                            aria-label={localize('viewInputPreparationFor', {
+                              0: String(rowLabel),
+                            })}
                             onClick={() => choose(row.id, { tab: 'preview' })}
                           >
-                            输入准备
+                            {localize('inputPreparation')}
                           </Button>
                         )}
                       </td>
@@ -1213,7 +1262,7 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
                 <tr>
                   <td>
                     <p className="trajectory-empty" role="status">
-                      没有匹配记录。调整筛选或清除条件后查看。
+                      {localize('noMatchesAdjustOrClearFilters')}
                     </p>
                   </td>
                 </tr>
@@ -1237,17 +1286,17 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
     waiting || (!selectedRequest && !(selected && selectedRow)) ? (
       <div className="trajectory-detail">
         <TrajectoryDetailHeading
-          title={selectedRequest ? '请求详情' : '节点详情'}
+          title={selectedRequest ? localize('requestDetails') : localize('nodeDetails')}
           disclosure={disclosure}
           onClose={close}
         />
         <div id={disclosure.contentId} hidden={detailCollapsed}>
           {waiting ? (
             <p className="trajectory-tree-loading">
-              <Spinner aria-label="正在读取所选记录" size={16} />
+              <Spinner aria-label={localize('loadingSelection')} size={16} />
             </p>
           ) : (
-            <p role="status">所选记录不在当前来源范围中。</p>
+            <p role="status">{localize('selectionOutsideCurrentSource')}</p>
           )}
         </div>
       </div>
@@ -1319,7 +1368,7 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
     <>
       <ResizableHandle
         className="session-dock-separator"
-        aria-label={detailBelow ? '调整轨迹详情高度' : '调整轨迹详情宽度'}
+        aria-label={detailBelow ? localize('resizeDetailHeight') : localize('resizeDetailWidth')}
         disabled={detailCollapsed || detailMotion.animating}
       />
       <InitialPanel
@@ -1333,11 +1382,11 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
     </>
   );
   const container = panel.current?.closest<HTMLElement>('.kite-client') ?? undefined;
-  const readFailure = trajectoryReadFailures.get(props.errorCode ?? '');
+  const readFailure = trajectoryReadFailures().get(props.errorCode ?? '');
   return (
     <section
       className="trajectory-panel"
-      aria-label="执行轨迹"
+      aria-label={localize('executionTrace')}
       hidden={!visible}
       ref={panel}
       onKeyDown={(event) => {
@@ -1348,37 +1397,41 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
     >
       <header className={cn('trajectory-toolbar', props.closeButton && 'session-dock-heading')}>
         <div className="trajectory-heading">
-          {props.closeButton ? <SessionDockTitle kind="trajectory" /> : <h2>执行轨迹</h2>}
+          {props.closeButton ? (
+            <SessionDockTitle kind="trajectory" />
+          ) : (
+            <h2>{localize('executionTrace')}</h2>
+          )}
           <Badge>
             {props.offline
               ? props.verifiedDiagnostics
-                ? '脱敏诊断 · 相对时间'
-                : '离线重放'
+                ? localize('redactedDiagnosticsRelativeTime')
+                : localize('offlineReplay')
               : props.mode === 'live'
-                ? '实时'
-                : '历史'}
+                ? localize('live')
+                : localize('history')}
           </Badge>
         </div>
         <div className="trajectory-toolbar-actions">
           {props.newEventsAvailable && (
             <>
               <span className="sr-only" role="status">
-                有新的执行记录，当前阅读位置保持不变。
+                {localize('newRecordsReadingPositionPreserved')}
               </span>
               <Button
                 variant="ghost"
                 size="xs"
                 className="trajectory-new-records"
-                title="有新的执行记录，当前阅读位置保持不变。点击返回最新。"
+                title={localize('newRecordsPositionPreservedClickForLatest')}
                 onClick={returnToLatest}
               >
-                返回最新
+                {localize('jumpToLatest')}
               </Button>
             </>
           )}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon-sm" aria-label="更多轨迹操作">
+              <Button variant="ghost" size="icon-sm" aria-label={localize('moreTraceActions')}>
                 <HugeiconsIcon icon={MoreHorizontalIcon} aria-hidden="true" />
               </Button>
             </DropdownMenuTrigger>
@@ -1389,23 +1442,25 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
             >
               <DropdownMenuGroup>
                 <DropdownMenuItem disabled={!descriptor || props.loading} onSelect={returnToLatest}>
-                  {props.offline ? '返回包内最新' : '返回最新'}
+                  {props.offline ? localize('latestInPackage') : localize('jumpToLatest')}
                 </DropdownMenuItem>
                 {props.onExport && (
                   <>
                     <DropdownMenuItem onSelect={() => props.onExport?.(false)}>
-                      导出事件
+                      {localize('exportEvents')}
                     </DropdownMenuItem>
                     <DropdownMenuItem onSelect={() => props.onExport?.(false, true)}>
-                      导出脱敏诊断包
+                      {localize('exportRedactedDiagnostics')}
                     </DropdownMenuItem>
                     <DropdownMenuItem onSelect={() => props.onExport?.(true)}>
-                      导出含证据
+                      {localize('exportWithEvidence')}
                     </DropdownMenuItem>
                   </>
                 )}
                 {props.onOpenOffline && (
-                  <DropdownMenuItem onSelect={props.onOpenOffline}>打开离线轨迹</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={props.onOpenOffline}>
+                    {localize('openOfflineTrace')}
+                  </DropdownMenuItem>
                 )}
               </DropdownMenuGroup>
               <DropdownMenuSeparator />
@@ -1416,16 +1471,16 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
                     onStateChange({ ...state, listMode: all ? 'all_events' : 'key_steps' })
                   }
                 >
-                  显示全部事件
+                  {localize('showAllEvents')}
                 </DropdownMenuCheckboxItem>
                 <DropdownMenuCheckboxItem checked={showReplay} onCheckedChange={setShowReplay}>
-                  显示回放控制
+                  {localize('showPlaybackControls')}
                 </DropdownMenuCheckboxItem>
                 <DropdownMenuCheckboxItem
                   checked={showInformation}
                   onCheckedChange={setShowInformation}
                 >
-                  轨迹信息
+                  {localize('traceInfo')}
                 </DropdownMenuCheckboxItem>
               </DropdownMenuGroup>
             </DropdownMenuContent>
@@ -1434,15 +1489,18 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
           {props.closeButton}
         </div>
       </header>
-      <section className="trajectory-filters" aria-label="轨迹筛选">
-        <fieldset className="trajectory-filter-controls" aria-label="轨迹展示开关">
+      <section className="trajectory-filters" aria-label={localize('traceFilters')}>
+        <fieldset
+          className="trajectory-filter-controls"
+          aria-label={localize('traceDisplayOptions')}
+        >
           <Button
             variant="ghost"
             size="xs"
             className="trajectory-time-toggle"
-            aria-label="时长"
+            aria-label={localize('trajectoryPanelDuration')}
             aria-pressed={state.timelineMode !== 'order'}
-            title="按耗时比例绘制；关闭后按事件顺序排列"
+            title={localize('scaleByDurationOrDisableForEvent')}
             onClick={() =>
               onStateChange({
                 ...state,
@@ -1451,16 +1509,16 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
             }
           >
             <HugeiconsIcon icon={Clock01Icon} aria-hidden="true" />
-            <span>时长</span>
+            <span>{localize('trajectoryPanelDuration')}</span>
           </Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <PillSelectTrigger
-                aria-label="筛选轨迹"
+                aria-label={localize('filterTrace')}
                 data-active={activeFilters || undefined}
                 leading={<HugeiconsIcon icon={FilterHorizontalIcon} aria-hidden="true" />}
               >
-                筛选
+                {localize('filter')}
               </PillSelectTrigger>
             </DropdownMenuTrigger>
             <DropdownMenuContent
@@ -1491,7 +1549,7 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
                   checked={filters.childAgents !== false}
                   onCheckedChange={(checked) => changeFilters({ childAgents: checked })}
                 >
-                  子 Agent
+                  {localize('subagent')}
                 </DropdownMenuCheckboxItem>
               </DropdownMenuGroup>
               {activeFilters && (
@@ -1500,7 +1558,7 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
                   <DropdownMenuItem
                     onSelect={() => onStateChange({ ...state, filters: defaultWorkbenchFilters() })}
                   >
-                    清除筛选
+                    {localize('clearFilters')}
                   </DropdownMenuItem>
                 </>
               )}
@@ -1510,8 +1568,8 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
         <div className="trajectory-search">
           <HugeiconsIcon icon={Search01Icon} aria-hidden="true" />
           <Input
-            aria-label="搜索元数据"
-            placeholder="搜索元数据"
+            aria-label={localize('searchMetadata')}
+            placeholder={localize('searchMetadata')}
             value={filters.metadataQuery}
             onChange={(event) => changeFilters({ metadataQuery: event.currentTarget.value })}
           />
@@ -1519,13 +1577,13 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
       </section>
       {props.errorCode && (
         <Alert variant="destructive">
-          <AlertTitle>轨迹读取未完成</AlertTitle>
+          <AlertTitle>{localize('traceLoadingIncomplete')}</AlertTitle>
           {(readFailure || props.onRetry) && (
             <AlertDescription>
               {readFailure}
               {props.onRetry && (
                 <Button size="xs" variant="ghost" onClick={props.onRetry}>
-                  重试读取
+                  {localize('retryReading')}
                 </Button>
               )}
             </AlertDescription>
@@ -1535,12 +1593,16 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
       {showInformation && (
         <div className="trajectory-integrity">
           <span>
-            本次范围截至 #{descriptor?.upperCursor ?? '—'} · 当前记录 #{state.cursor}
-            {!props.exhausted && ' · 记录尚未读取完'}
+            {localize('scopeEndsAt')}
+            {descriptor?.upperCursor ?? '—'} {localize('trajectoryPanelCurrentRecord')}
+            {state.cursor}
+            {!props.exhausted && localize('moreRecordsPending')}
           </span>
-          {props.integrity.facts !== 'complete' && <span>事实覆盖尚未完整核实。</span>}
+          {props.integrity.facts !== 'complete' && (
+            <span>{localize('coverageNotFullyVerified')}</span>
+          )}
           {props.integrity.identityConfidence === 'legacy_local' && (
-            <span>旧版记录可能缺少关联、参数或结果。</span>
+            <span>{localize('legacyRecordsMayLackLinksParametersOr')}</span>
           )}
         </div>
       )}
@@ -1618,7 +1680,7 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
                 </InitialPanel>
                 <ResizableHandle
                   className="session-dock-separator"
-                  aria-label="调整执行概览和执行过程的高度"
+                  aria-label={localize('resizeOverviewAndExecutionFlow')}
                   disabled={timelineCollapsed || processCollapsed || sectionMotion.animating}
                   disableDoubleClick
                 />
@@ -1666,25 +1728,25 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
         <footer className="trajectory-replay-controls">
           <div className="trajectory-actions">
             <Button variant="ghost" size="xs" onClick={() => props.onStep(-1)}>
-              上一条记录
+              {localize('previousRecord')}
             </Button>
             <Button
               variant="ghost"
               size="xs"
               onClick={props.playing ? props.onPause : props.onPlay}
-              aria-label={props.playing ? '暂停轨迹' : '播放轨迹'}
+              aria-label={props.playing ? localize('pauseTrace') : localize('playTrace')}
             >
-              {props.playing ? '暂停' : '播放'}
+              {props.playing ? localize('pause') : localize('play')}
             </Button>
             <Button variant="ghost" size="xs" onClick={() => props.onStep(1)}>
-              下一条记录
+              {localize('nextRecord')}
             </Button>
           </div>
           <div className="trajectory-position">
-            <label htmlFor={`${id}-position`}>位置</label>
+            <label htmlFor={`${id}-position`}>{localize('position')}</label>
             <Input
               id={`${id}-position`}
-              aria-label="轨迹位置"
+              aria-label={localize('tracePosition')}
               value={position}
               aria-invalid={invalid}
               onChange={(event) => setPosition(event.currentTarget.value)}
@@ -1703,11 +1765,11 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
                 setPosition(state.cursor);
               }}
             >
-              跳转
+              {localize('jump')}
             </Button>
             <span>/ {descriptor?.upperCursor ?? '—'}</span>
           </div>
-          {invalid && <p role="alert">请输入当前快照范围内的完整位置。</p>}
+          {invalid && <p role="alert">{localize('enterAFullPositionWithinThisSnapshot')}</p>}
         </footer>
       )}
     </section>

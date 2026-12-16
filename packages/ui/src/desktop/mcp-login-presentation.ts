@@ -1,41 +1,75 @@
+import { displayText } from './i18n';
+
 import type { Message } from './types';
 
 const mcpLoginLabels = {
-  required: '等待登录',
-  preparing: '准备登录',
-  approval: '等待授权审批',
-  authorizing: '正在授权',
-  authenticated: '已登录',
-  later: '未登录',
-  denied: '未批准登录',
-  failed: '登录失败',
-  cancelled: '登录已取消',
-  unknown: '授权结果待确认',
+  get required() {
+    return displayText('activity', 'waitingForSignIn');
+  },
+  get preparing() {
+    return displayText('activity', 'preparingSignIn');
+  },
+  get approval() {
+    return displayText('activity', 'awaitingAuthorization');
+  },
+  get authorizing() {
+    return displayText('activity', 'authorizing');
+  },
+  get authenticated() {
+    return displayText('activity', 'signedIn');
+  },
+  get later() {
+    return displayText('activity', 'signedOut');
+  },
+  get denied() {
+    return displayText('activity', 'signInDenied');
+  },
+  get failed() {
+    return displayText('activity', 'signInFailed');
+  },
+  get cancelled() {
+    return displayText('activity', 'signInCancelled');
+  },
+  get unknown() {
+    return displayText('activity', 'authorizationUnconfirmed');
+  },
 } satisfies Record<NonNullable<Message['mcpLogin']>, string>;
 
-const originalCallUnknown = '原调用结果待确认';
+const originalCallUnknown = () => displayText('activity', 'originalCallUnconfirmed');
 
 export function mcpLoginToolLabel(message: Message): string | undefined {
   const login = message.mcpLogin;
   if (!login) return;
   const label =
     login === 'failed' && message.mcpLoginFailure
-      ? `登录失败 · ${message.mcpLoginFailure}`
+      ? displayText('activity', 'mcpLoginPresentationSignInFailed', [message.mcpLoginFailure])
       : mcpLoginLabels[login];
   if (!message.settled) return label;
-  if (message.status === 'unknown') return `${label} · ${originalCallUnknown}`;
+  if (message.status === 'unknown') return `${label} · ${originalCallUnknown()}`;
   if (message.status === 'failed' && (login === 'authenticated' || login === 'later'))
-    return `${label} · 工具未执行`;
+    return displayText('activity', 'toolNotRun', [label]);
   return label;
 }
 
 const settledLabels: Partial<typeof mcpLoginLabels> = {
-  authenticated: 'MCP 登录成功',
-  later: 'MCP 登录已跳过',
-  denied: '未批准 MCP 登录',
-  failed: 'MCP 登录失败',
-  cancelled: 'MCP 登录已取消',
-  unknown: 'MCP 登录结果待确认',
+  get authenticated() {
+    return displayText('activity', 'mcpSignInSuccessful');
+  },
+  get later() {
+    return displayText('activity', 'mcpSignInSkipped');
+  },
+  get denied() {
+    return displayText('activity', 'mcpSignInDenied');
+  },
+  get failed() {
+    return displayText('activity', 'mcpSignInFailed');
+  },
+  get cancelled() {
+    return displayText('activity', 'mcpSignInCancelled');
+  },
+  get unknown() {
+    return displayText('activity', 'mcpSignInUnconfirmed');
+  },
 };
 
 /** A pending interaction keeps priority while the original call's uncertainty stays visible. */
@@ -57,8 +91,8 @@ export function mcpLoginTraceOutcome(
     interaction ??
     (outcomes.size < 2
       ? outcomes.values().next().value
-      : outcomes.has('MCP 登录失败')
-        ? 'MCP 登录失败'
-        : 'MCP 登录结果');
-  return label && unconfirmedCall ? `${label} · ${originalCallUnknown}` : label;
+      : outcomes.has(displayText('activity', 'mcpSignInFailed'))
+        ? displayText('activity', 'mcpSignInFailed')
+        : displayText('activity', 'mcpSignInResult'));
+  return label && unconfirmedCall ? `${label} · ${originalCallUnknown()}` : label;
 }

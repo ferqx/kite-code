@@ -242,7 +242,7 @@ test('the original Approval form consumes the verified complete request and subm
     expect(answers).toEqual([]);
     await act(async () =>
       [...f.host.querySelectorAll<HTMLButtonElement>('button')]
-        .find((button) => button.textContent === 'Load complete attachment')!
+        .find((button) => button.textContent === '读取完整附件')!
         .click(),
     );
     while (!f.host.querySelector('[data-complete-attachment="verified"]')) {

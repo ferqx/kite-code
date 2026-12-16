@@ -318,7 +318,17 @@ test('market checks explicitly, previews without writing, and publishes only on 
         method: 'settings.plugins.update',
         inspectionId: inspection.inspectionId,
       });
-      expect(doc.querySelector('[role="status"]')?.textContent).toBe('插件已更新。');
+      const notice = doc.querySelector('[role="status"]')!;
+      expect(notice.textContent).toBe('插件已更新。');
+      const originalCount = send.length;
+      const host = doc.defaultView!;
+      await act(() => {
+        Object.defineProperty(host.navigator, 'language', { value: 'en-US', configurable: true });
+        host.dispatchEvent(new host.Event('languagechange'));
+      });
+      expect(doc.querySelector('[role="status"]')).toBe(notice);
+      expect(notice.textContent).toBe('Plugin updated.');
+      expect(send).toHaveLength(originalCount);
     },
     async (request) => {
       if (request.method === 'settings.plugins.checkUpdate')
@@ -888,7 +898,7 @@ test('The plugin page offers the existing custom MCP form even when there are no
       await press(trigger);
       const editor = doc.querySelector('.plugin-page-editor');
       expect(editor?.textContent).toContain('新增 MCP');
-      expect(editor?.querySelector('[aria-label="Name"]')).not.toBeNull();
+      expect(editor?.querySelector('[aria-label="名称"]')).not.toBeNull();
       expect(send.some(({ method }) => method === 'settings.userMcp.submit')).toBe(false);
     },
     undefined,

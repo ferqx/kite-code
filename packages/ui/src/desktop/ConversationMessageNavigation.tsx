@@ -1,6 +1,7 @@
 import { type KeyboardEvent, memo, useLayoutEffect, useRef } from 'react';
 import { NativeButton } from './components/ui/button';
 import { ScrollArea } from './components/ui/scroll-area';
+import { useTranslation } from './i18n';
 
 export type ConversationMessageMarker = { key: string; preview: string };
 
@@ -63,6 +64,8 @@ export const ConversationMessageNavigation = memo(function ConversationMessageNa
   activeKey?: string;
   onJump: (key: string) => void;
 }) {
+  const uiText = useTranslation('activity');
+
   const listRef = useRef<HTMLDivElement>(null);
   const activeIndex = markers.findIndex(({ key }) => key === activeKey);
   const markerCount = markers.length;
@@ -92,7 +95,7 @@ export const ConversationMessageNavigation = memo(function ConversationMessageNa
     return () => observer.disconnect();
   }, [activeIndex, markerCount]);
   return (
-    <nav className="conversation-message-navigation" aria-label="会话消息导航">
+    <nav className="conversation-message-navigation" aria-label={uiText('messageNavigation')}>
       <ScrollArea
         nativeScrollbars
         fade="y"
@@ -102,7 +105,7 @@ export const ConversationMessageNavigation = memo(function ConversationMessageNa
       >
         {markers.map(({ key, preview }, index) => {
           const active = index === activeIndex;
-          const label = `第 ${index + 1} 条已加载的用户消息${preview ? ` · ${preview}` : ''}`;
+          const label = uiText('loadedUserMessage', [index + 1, preview ? ` · ${preview}` : '']);
           return (
             <NativeButton
               key={key}

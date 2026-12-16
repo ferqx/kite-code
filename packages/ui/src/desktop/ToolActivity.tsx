@@ -32,6 +32,7 @@ import {
 } from './components/ui/trace';
 import { DeferredProcessContent, deferredProcessPreheat } from './DeferredProcessContent';
 import { useDesktopDiagnostics } from './diagnostics';
+import { displayText, useLanguage, useTranslation } from './i18n';
 import { imageGenerationIssue } from './image-generation-issue';
 import { McpResultDetail } from './McpResultDetail';
 import { PluginIdentity } from './PluginIdentity';
@@ -42,14 +43,14 @@ import {
   confirmedUserRejection,
   describeShellOutput,
   describeTextOutput,
-  executionLabel,
+  executionResult,
   executionUnconfirmed,
   isMultiPageFetch,
   isShellMessage,
   needsResultDetails,
   shellCommand,
   shellCommandFailureTitle,
-  shellResultLabel,
+  shellResult,
   shellSnapshot,
   shellSnapshotLabel,
   shellTitle,
@@ -124,6 +125,8 @@ const ShellOutput = memo(function ShellOutput({
   originalContent?: ReactNode;
   metadataPending?: boolean;
 }) {
+  const uiText = useTranslation('activity');
+
   const diagnostics = useDesktopDiagnostics();
   const terminal = useRef<HTMLDivElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
@@ -132,27 +135,29 @@ const ShellOutput = memo(function ShellOutput({
     const prepared = preparedToolOutputs.get(message);
     return prepared?.shell ? prepared.output : describeShellOutput(message);
   }, [message]);
-  const label = metadataPending
-    ? ''
+  const outcome = metadataPending
+    ? undefined
     : originalContent && !message.shell?.jobStatus
-      ? executionLabel(message, diagnostics)
-      : shellResultLabel(message, diagnostics);
+      ? executionResult(message, diagnostics)
+      : shellResult(message, diagnostics);
   const exitCode = message.shell?.exitCode ?? message.toolResult?.exitCode;
+  const label = outcome?.label ?? '';
+  const success = outcome?.kind === 'success';
   const resultSummary = [
     label,
-    exitCode !== undefined && label !== '成功' ? `退出码 ${exitCode}` : '',
-    partialOutput ? '部分输出' : '',
+    exitCode !== undefined && !success ? uiText('exitCode', [exitCode]) : '',
+    partialOutput ? uiText('partialOutput') : '',
   ]
     .filter(Boolean)
     .join(' · ');
-  const displayStatus =
-    label === '成功'
-      ? 'completed'
-      : ['失败', '已执行 · 非零退出', '执行超时', '结果未知'].includes(label)
-        ? 'failed'
-        : executionUnconfirmed(message)
-          ? undefined
-          : message.status;
+  const displayStatus = success
+    ? 'completed'
+    : outcome &&
+        ['failed', 'ranNonzeroExit', 'timedOut', 'outcomeUnknown', 'unknown'].includes(outcome.kind)
+      ? 'failed'
+      : executionUnconfirmed(message)
+        ? undefined
+        : message.status;
   const visible = useTerminalText(
     terminal,
     useMemo(
@@ -164,7 +169,7 @@ const ShellOutput = memo(function ShellOutput({
         metadataPending,
         failure,
         resultSummary,
-        label,
+        success,
       }),
       [
         command,
@@ -174,7 +179,7 @@ const ShellOutput = memo(function ShellOutput({
         metadataPending,
         failure,
         resultSummary,
-        label,
+        success,
       ],
     ),
   );
@@ -192,7 +197,9 @@ const ShellOutput = memo(function ShellOutput({
               className="shell-command-block"
               data-preview={visible.preview ? 'true' : undefined}
             >
-              {visible.preview && <span className="shell-command-preview-label">命令摘要 </span>}
+              {visible.preview && (
+                <span className="shell-command-preview-label">{uiText('commandSummary')}</span>
+              )}
               <span className="shell-prompt" aria-hidden="true">
                 ${' '}
               </span>
@@ -218,7 +225,7 @@ const ShellOutput = memo(function ShellOutput({
         viewportProps={{
           role: 'region',
           tabIndex: 0,
-          'aria-label': 'Shell 执行输出',
+          'aria-label': uiText('shellOutput'),
           onScroll: () => {
             const node = viewport.current!;
             follow.current = node.scrollHeight - node.clientHeight - node.scrollTop < 24;
@@ -243,7 +250,7 @@ const ShellOutput = memo(function ShellOutput({
       {visible.resultSummary && (
         <CodeBlockFooter className="shell-output-footer">
           <span className="shell-result" role="status">
-            {visible.label === '成功' && (
+            {visible.success && (
               <HugeiconsIcon className="shell-result-icon" icon={Tick02Icon} aria-hidden="true" />
             )}
             {visible.resultSummary}
@@ -286,6 +293,8 @@ export function ToolRow({
   label?: string;
   showReadFailure?: boolean;
 }) {
+  useLanguage();
+
   const diagnostics = useDesktopDiagnostics();
   const target = toolTarget(message);
   const file = ['read_file', 'edit_file', 'write_file', 'planning.read', 'planning.write'].includes(
@@ -293,7 +302,7 @@ export function ToolRow({
   );
   const stableFile = message.toolName === 'read_file' || message.toolName === 'planning.write';
   const approval = approvalLabel(message);
-  const status = executionLabel(message, diagnostics);
+  const status = executionResult(message, diagnostics);
   return (
     <TraceLine
       asChild
@@ -301,7 +310,7 @@ export function ToolRow({
       className={`tool-activity-step ${executionUnconfirmed(message) ? '' : !message.settled && automaticChecking(message) ? 'running' : (message.status ?? '')}`}
     >
       <article
-        aria-label={status && status !== '成功' ? status : undefined}
+        aria-label={status.kind !== 'success' ? status.label || undefined : undefined}
         data-stable-file-tool={stableFile || undefined}
         data-agent-message-send={message.toolName === 'send_agent_message' || undefined}
       >
@@ -315,9 +324,9 @@ export function ToolRow({
         <TraceTitle className="tool-step-content" aria-live={label ? 'polite' : undefined}>
           <span className="tool-step-heading">
             <span className="tool-step-title tool-label">{label ?? toolTitle(message)}</span>
-            {message.mcpLogin && status && (
+            {message.mcpLogin && status.label && (
               <span className="tool-step-target" aria-live="polite">
-                {status}
+                {status.label}
               </span>
             )}
             {target && (
@@ -356,17 +365,31 @@ export interface ChildAgentActivity {
     | 'outcome_unknown';
 }
 
-export const childAgentCreatedLabel = '已创建';
-const childAgentWorkingLabel = '工作中';
+export const childAgentCreatedLabel = () => displayText('activity', 'created');
+const childAgentWorkingLabel = () => displayText('activity', 'toolActivityWorking');
 
 export const childAgentStatusLabels = {
-  planned: '排队中',
-  dispatching: childAgentWorkingLabel,
-  running: childAgentWorkingLabel,
-  succeeded: '已完成',
-  failed: '失败',
-  cancelled: '已取消',
-  outcome_unknown: '结果未知',
+  get planned() {
+    return displayText('activity', 'queued');
+  },
+  get dispatching() {
+    return childAgentWorkingLabel();
+  },
+  get running() {
+    return childAgentWorkingLabel();
+  },
+  get succeeded() {
+    return displayText('activity', 'completed');
+  },
+  get failed() {
+    return displayText('activity', 'failed');
+  },
+  get cancelled() {
+    return displayText('activity', 'cancelled');
+  },
+  get outcome_unknown() {
+    return displayText('activity', 'outcomeUnknown');
+  },
 } satisfies Record<NonNullable<ChildAgentActivity['workStatus']>, string>;
 
 function askAnswerTitle(title: string): string {
@@ -478,6 +501,8 @@ export function ToolActivity({
   /** Pending metadata for this item only; never gates verified siblings. */
   metadataPending?: boolean;
 }) {
+  const uiText = useTranslation('activity');
+
   const diagnostics = useDesktopDiagnostics();
   const panelId = useId();
   const [approvalFocused, setApprovalFocused] = useState(false);
@@ -564,9 +589,7 @@ export function ToolActivity({
   const webFetchBatch = !grouped && !unverified ? webFetchBatchDisplay(message) : undefined;
   const requestTarget = grouped ? undefined : toolTarget(message);
   const multiplePages =
-    !grouped &&
-    !unverified &&
-    isMultiPageFetch(message, requestTarget, webFetchBatch?.pages.length);
+    !grouped && !unverified && isMultiPageFetch(message, webFetchBatch?.pages.length);
   const mcpSearch = !grouped && !unverified ? message.mcpSearch : undefined;
   const summaryOnly =
     !grouped &&
@@ -575,7 +598,7 @@ export function ToolActivity({
         !webFetchBatch &&
         ((message.toolName === 'web_fetch' && message.status === 'completed') ||
           (message.toolName === 'browser_execute' && !unverified))));
-  const detailLabel = itemIssue ? '工具异常详情' : '工具详情';
+  const detailLabel = itemIssue ? uiText('toolErrorDetails') : uiText('toolDetails');
   // A failed original Tool receipt always keeps its own failure presentation.
   const agent = !grouped && !itemIssue && message.status !== 'cancelled' ? childAgent : undefined;
   const open = directTraceDetails || (expanded ?? (!inTrace && imageDefaultOpen));
@@ -659,21 +682,21 @@ export function ToolActivity({
   const label =
     generationIssue?.title ??
     (webFetchBatch?.succeeded && !multiplePages && !requestTarget
-      ? '已查询网页'
+      ? uiText('webPagesChecked')
       : webFetchBatch?.label) ??
     failureTitle ??
-    (multiplePages ? '读取网页' : undefined) ??
+    (multiplePages ? uiText('readWebPage') : undefined) ??
     ownSummaryTitle ??
     (imageOnly
       ? imageCount && !issues.length && !running
-        ? `已查看 ${imageCount} 张图像`
-        : '查看图像'
+        ? uiText('imagesViewed', [imageCount])
+        : uiText('viewImage')
       : grouped
         ? activityLabel(messages)
         : ask
           ? askMultiple
-            ? `询问用户 · ${ask.questions.length} 项`
-            : '询问用户'
+            ? uiText('askUserItems', [ask.questions.length])
+            : uiText('askUser')
           : inTrace
             ? toolTraceLabel(message)
             : shell
@@ -683,7 +706,7 @@ export function ToolActivity({
     (imageOnly && !failureTitle) || (multiplePages && webFetchBatch?.succeeded)
       ? undefined
       : multiplePages
-        ? '多个页面'
+        ? uiText('toolActivityMultiplePages')
         : ask
           ? !askMultiple
             ? ask.questions[0]?.question
@@ -691,31 +714,35 @@ export function ToolActivity({
           : requestTarget;
   const webFetchTitle = !grouped && message.toolName === 'web_fetch';
   const summaryLabel = webFetchTitle && target ? `${label} ${target}` : label;
-  const status = grouped
+  const outcome = grouped
     ? undefined
     : ask?.cancelled
-      ? '已取消回答'
+      ? { kind: 'answer-cancelled', label: uiText('answerCancelled') }
       : unverified && message.status === undefined
         ? diagnostics
-          ? '状态待核对'
+          ? { kind: 'unverified', label: uiText('statusNeedsVerification') }
           : undefined
-        : executionLabel(message, diagnostics);
+        : executionResult(message, diagnostics);
+  const status = outcome?.label;
   const showDetailStatus =
     status &&
     !statusInTitle &&
-    !(failureTitle && status === '失败') &&
+    !(failureTitle && outcome?.kind === 'failed') &&
     !message.mcpLogin &&
-    status !== '成功' &&
-    !(message.toolName === 'web_search' && (status === '等待执行' || status === '执行中'));
+    outcome?.kind !== 'success' &&
+    !(
+      message.toolName === 'web_search' &&
+      (outcome?.kind === 'waitingToRun' || outcome?.kind === 'running')
+    );
   const commandSummary = shell && target ? target.replace(/\s+/g, ' ').trim() : undefined;
   const shortCommand =
     commandSummary && commandSummary.length > 512
       ? `${commandSummary.slice(0, 512)}…`
       : commandSummary;
   const accessibleStatus = shell
-    ? shellResultLabel(message, diagnostics)
+    ? shellResult(message, diagnostics).label
     : webFetchBatch?.succeeded && webFetchBatch.succeeded < webFetchBatch.pages.length
-      ? '部分读取成功'
+      ? uiText('partiallyRead')
       : status;
   const childCreated = message.toolName === 'spawn_agent' && message.status === 'completed';
   const createdChildIdentity = childCreated ? agent?.identity : undefined;
@@ -723,7 +750,7 @@ export function ToolActivity({
   const childOperationLabel = agent?.workStatus
     ? childAgentStatusLabels[agent.workStatus]
     : childCreated
-      ? childAgentCreatedLabel
+      ? childAgentCreatedLabel()
       : label;
   const showDirectIdentity =
     directTraceDetails &&
@@ -790,8 +817,12 @@ export function ToolActivity({
           message.status === 'cancelled' && <TraceDescription>{status}</TraceDescription>}
       </TraceTitle>
       {requestedApplication && (
-        <span className="tool-approval-application" title={`申请的应用 · ${requestedApplication}`}>
-          申请的应用 · {requestedApplication}
+        <span
+          className="tool-approval-application"
+          title={uiText('requestedApp', [requestedApplication])}
+        >
+          {uiText('toolActivityRequestedApp')}
+          {requestedApplication}
         </span>
       )}
       {approval && (
@@ -845,7 +876,7 @@ export function ToolActivity({
             <Button
               variant="ghost"
               disabled={!childDetail}
-              aria-label={`查看子 Agent 详情：${agent.name}`}
+              aria-label={uiText('subagentDetails', [agent.name])}
               aria-description={childCreated || agent.workStatus ? childOperationLabel : undefined}
               onClick={childDetail?.onOpen}
             >
@@ -865,10 +896,10 @@ export function ToolActivity({
               className="tool-child-detail"
               variant="ghost"
               size="xs"
-              aria-label={`查看子 Agent 详情：${childDetail.label}`}
+              aria-label={uiText('subagentDetails', [childDetail.label])}
               onClick={childDetail.onOpen}
             >
-              查看详情
+              {uiText('viewDetails')}
             </Button>
           </div>
         ) : (read || planWrite) && !itemIssue ? (
@@ -964,10 +995,10 @@ export function ToolActivity({
                       className="tool-child-detail"
                       variant="ghost"
                       size="xs"
-                      aria-label={`查看子 Agent 详情：${childDetail.label}`}
+                      aria-label={uiText('subagentDetails', [childDetail.label])}
                       onClick={childDetail.onOpen}
                     >
-                      查看详情
+                      {uiText('viewDetails')}
                     </Button>
                   )}
                   {grouped && (
@@ -977,7 +1008,11 @@ export function ToolActivity({
                       fade="y"
                       chainScroll
                       viewportClassName="tool-activity-viewport"
-                      viewportProps={{ role: 'region', 'aria-label': '工具执行明细', tabIndex: 0 }}
+                      viewportProps={{
+                        role: 'region',
+                        'aria-label': uiText('toolExecutionDetails'),
+                        tabIndex: 0,
+                      }}
                     >
                       <Trace className="tool-activity-steps">
                         {messages.map((item) => (
@@ -1035,41 +1070,49 @@ export function ToolActivity({
                       {shellSnapshotLabel(managedShell)}
                       {managedShell.shellId && <code>{managedShell.shellId}</code>}
                       {managedShell.cursor !== undefined && (
-                        <span>日志游标 {managedShell.cursor}</span>
+                        <span>
+                          {uiText('logCursor')}
+                          {managedShell.cursor}
+                        </span>
                       )}
                     </span>
                   )}
                   {ask && (
                     <div className="tool-ask-answers">
                       {ask.cancelled || message.status === 'cancelled' ? (
-                        <span>{ask.cancelled ? '已取消回答' : '已取消'}</span>
+                        <span>
+                          {ask.cancelled ? uiText('answerCancelled') : uiText('cancelled')}
+                        </span>
                       ) : askMultiple ? (
                         ask.questions.map((question, index) => (
                           <div className="tool-ask-answer" key={question.id}>
                             <span className="tool-ask-prefix">{index + 1}. </span>
                             <span className="tool-ask-text">
                               {askAnswerTitle(question.question)}：
-                              {ask.answers?.[question.id] ?? '尚未回答'}
+                              {ask.answers?.[question.id] ?? uiText('unanswered')}
                             </span>
                           </div>
                         ))
                       ) : (
                         <div className="tool-ask-answer">
-                          <span className="tool-ask-prefix">回答：</span>
+                          <span className="tool-ask-prefix">{uiText('toolActivityAnswer')}</span>
                           <span className="tool-ask-text">
                             {ask.answers?.[ask.questions[0]?.id ?? ''] ??
                               (ask.summary && displaySavedAskSummary(ask.summary, ask.answers)) ??
-                              '尚未回答'}
+                              uiText('unanswered')}
                           </span>
                         </div>
                       )}
                     </div>
                   )}
                   {webFetchBatch && parentDisclosureOpen && (
-                    <ul className="tool-web-fetch-pages" aria-label="逐页读取结果">
+                    <ul className="tool-web-fetch-pages" aria-label={uiText('resultsByPage')}>
                       {webFetchBatch.pages.map((page) => (
                         <li key={page.index}>
-                          <span>第 {page.index + 1} 页</span>
+                          <span>
+                            {uiText('no')}
+                            {page.index + 1} {uiText('pages')}
+                          </span>
                           <span>{webFetchPageLabel(page)}</span>
                         </li>
                       ))}
@@ -1078,7 +1121,10 @@ export function ToolActivity({
                   {mcpSearch && parentDisclosureOpen && (
                     <>
                       {mcpSearch.items.length > 0 && (
-                        <ul className="tool-mcp-search-results" aria-label="MCP 工具搜索结果">
+                        <ul
+                          className="tool-mcp-search-results"
+                          aria-label={uiText('mcpToolSearchResults')}
+                        >
                           {mcpSearch.items.map((item, index) => (
                             <li key={index}>
                               <span title={`${item.name} · ${item.server}`}>
@@ -1092,9 +1138,9 @@ export function ToolActivity({
                         </ul>
                       )}
                       {mcpSearch.incomplete ? (
-                        <p className="tool-detail-status">部分结果未返回</p>
+                        <p className="tool-detail-status">{uiText('someResultsMissing')}</p>
                       ) : mcpSearch.items.length === 0 ? (
-                        <p className="tool-detail-status">没有找到匹配的 MCP 工具</p>
+                        <p className="tool-detail-status">{uiText('noMatchingMcpTools')}</p>
                       ) : null}
                     </>
                   )}
@@ -1116,7 +1162,7 @@ export function ToolActivity({
                           viewportClassName="tool-detail-viewport"
                           viewportProps={{
                             role: 'region',
-                            'aria-label': '工具原始记录',
+                            'aria-label': uiText('originalToolRecord'),
                             tabIndex: 0,
                           }}
                         >

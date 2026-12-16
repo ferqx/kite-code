@@ -8,15 +8,17 @@ import {
 import { HugeiconsIcon } from '@hugeicons/react';
 import { NativeButton } from './components/ui/button';
 import { type ContextUsage, describeContextUsage, formatContextPercentage } from './context-usage';
+import { displayText, useTranslation } from './i18n';
 import { formatTokenQuantity } from './token-quantity';
 
-const tokenGroups = [
-  ['mcpTools', 'MCP 工具'],
-  ['systemTools', '系统工具'],
-  ['systemPrompt', '系统提示词'],
-  ['skills', '技能'],
-  ['messages', '会话消息'],
-] as const;
+const tokenGroups = () =>
+  [
+    ['mcpTools', displayText('activity', 'mcpTools')],
+    ['systemTools', displayText('activity', 'systemTools')],
+    ['systemPrompt', displayText('activity', 'systemPrompt')],
+    ['skills', displayText('activity', 'skills')],
+    ['messages', displayText('activity', 'chatMessages')],
+  ] as const;
 
 function ContextItems({
   label,
@@ -27,6 +29,8 @@ function ContextItems({
   count: number;
   names: readonly string[];
 }) {
+  const uiText = useTranslation('activity');
+
   if (!names.length)
     return (
       <span title={`${label} · ${count}`}>
@@ -46,7 +50,10 @@ function ContextItems({
         ))}
       </ul>
       {count > names.length && (
-        <div className="summary-detail-overflow">已列出 {names.length} 项</div>
+        <div className="summary-detail-overflow">
+          {uiText('listed')}
+          {names.length} {uiText('items')}
+        </div>
       )}
     </details>
   );
@@ -79,20 +86,24 @@ function SummaryChangeRow({
   active,
   onOpenChanges,
 }: SummaryChangeRowProps) {
+  const uiText = useTranslation('activity');
+
   const ChangeRow = onOpenChanges ? 'button' : 'div';
   const { branch, count } = changes;
-  const fileLabel = label ? '个文件' : '个变更文件';
+  const fileLabel = label
+    ? uiText('sessionSummaryOverviewFiles')
+    : uiText('sessionSummaryOverviewChangedFiles');
   const status =
     changesStatus ??
     (changesError
-      ? '变更待核实'
+      ? uiText('changesUnverified')
       : count === undefined
         ? `— ${fileLabel}`
         : count > 0
           ? `${count} ${fileLabel}`
           : branch
             ? undefined
-            : '暂无变更');
+            : uiText('noChanges'));
   const lineTotals =
     count !== 0 && !changesError && !changesStatus ? changes.lineTotals : undefined;
   const title = [label, branch].filter(Boolean).join(' · ');
@@ -102,7 +113,7 @@ function SummaryChangeRow({
       type={onOpenChanges ? 'button' : undefined}
       aria-label={
         onOpenChanges && (label || (branch && !status))
-          ? `查看变更 · ${[title, status].filter(Boolean).join(' · ')}`
+          ? uiText('viewChanges', [[title, status].filter(Boolean).join(' · ')])
           : undefined
       }
       aria-pressed={onOpenChanges && label ? !!active : undefined}
@@ -131,7 +142,9 @@ function SummaryChangeRow({
       {lineTotals && (
         <span className="summary-change-line-counts">
           <span className="sr-only">
-            新增 {lineTotals.added} 行，删除 {lineTotals.removed} 行
+            {uiText('added')}
+            {lineTotals.added} {uiText('linesRemoved')}
+            {lineTotals.removed} {uiText('lines')}
           </span>
           <span aria-hidden="true" data-delta="added">
             +{lineTotals.added}
@@ -167,6 +180,8 @@ export function SessionSummaryOverview({
   onOpenChanges?: () => void;
   changeRows?: readonly (SummaryChangeRowProps & { id: string })[];
 }) {
+  const uiText = useTranslation('activity');
+
   const usage = describeContextUsage(context);
   const { capacity, meterValue } = usage;
   const breakdown = context?.breakdown;
@@ -185,7 +200,7 @@ export function SessionSummaryOverview({
     <div className="session-summary-overview">
       {environment && (
         <section className="summary-overview-section">
-          <h3>环境</h3>
+          <h3>{uiText('environment')}</h3>
           <ul className="summary-environment-rows">
             {environment.location && (
               <li>
@@ -199,7 +214,7 @@ export function SessionSummaryOverview({
                   <NativeButton
                     type="button"
                     className="summary-folder-row"
-                    aria-label={`${environment.project}，在文件管理器中打开`}
+                    aria-label={uiText('openInFileManager', [environment.project])}
                     data-read-gated="true"
                     disabled={!onOpenFolder}
                     onClick={onOpenFolder}
@@ -222,7 +237,7 @@ export function SessionSummaryOverview({
         </section>
       )}
       <section className="summary-overview-section" aria-busy={contextPending || undefined}>
-        <h3>上下文</h3>
+        <h3>{uiText('context')}</h3>
         <div className="summary-context-total">
           <strong>{usage.label}</strong>
           <span className="summary-secondary" title={usage.exactTokens}>
@@ -232,7 +247,7 @@ export function SessionSummaryOverview({
         <div className="summary-context-meter">
           {meterValue !== undefined && (
             <meter
-              aria-label="上下文占用"
+              aria-label={uiText('contextUsage')}
               aria-valuetext={usage.percentage}
               min={0}
               max={capacity}
@@ -241,7 +256,7 @@ export function SessionSummaryOverview({
           )}
         </div>
         <dl className="summary-context-tokens">
-          {tokenGroups.map(([key, label]) => {
+          {tokenGroups().map(([key, label]) => {
             const tokens =
               breakdown &&
               (key === 'systemPrompt'
@@ -275,7 +290,7 @@ export function SessionSummaryOverview({
       </section>
       {(changeRows?.length || changes?.repository) && (
         <section className="summary-overview-section" aria-busy={changesPending || undefined}>
-          <h3>变更</h3>
+          <h3>{uiText('changes')}</h3>
           {changeRows?.length
             ? changeRows.map(({ id, ...row }) => <SummaryChangeRow key={id} {...row} />)
             : changes?.repository && (

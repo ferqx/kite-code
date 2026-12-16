@@ -1,3 +1,4 @@
+import { type DialogLanguage, isDialogLanguage } from '@kite-ai/i18n/locale';
 import type { IpcMain } from 'electron';
 import {
   nativeFullPermissionConfirmationCancelChannel,
@@ -13,7 +14,7 @@ export function registerNativeFullPermissionDialogIpc(options: {
   rendererUrl: string;
   showDialog: (
     window: NativeRootWindow,
-    language: 'zh' | 'en',
+    language: DialogLanguage,
     signal: AbortSignal,
   ) => Promise<boolean>;
 }): () => void {
@@ -24,8 +25,11 @@ export function registerNativeFullPermissionDialogIpc(options: {
     code: 'native_full_permission_confirmation',
     parse(input) {
       const value = nativeDialogPayload(input, ['requestId', 'language']);
-      if (value.language !== 'zh' && value.language !== 'en') throw Error('invalid_native_request');
-      return { requestId: value.requestId as string, value: value.language as 'zh' | 'en' };
+      if (!isDialogLanguage(value.language)) throw Error('invalid_native_request');
+      return {
+        requestId: value.requestId as string,
+        value: value.language,
+      };
     },
   });
 }

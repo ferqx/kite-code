@@ -1,4 +1,5 @@
 import { useConversationReadActive } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { createContext, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 
 type Generation = {
@@ -24,6 +25,8 @@ function ImageGenerationProgress({
   observedAt,
   revealing,
 }: Pick<Generation | Result, 'phase' | 'observedAt'> & { revealing: boolean }) {
+  const uiText = useTranslation('activity');
+
   const active = useConversationReadActive();
   const element = useRef<HTMLDivElement>(null);
   const [estimate, setEstimate] = useState(() =>
@@ -50,14 +53,23 @@ function ImageGenerationProgress({
   }, [running, observedAt]);
 
   const status =
-    phase === 'stopping' ? '正在停止' : phase === 'unconfirmed' ? '等待确认' : undefined;
+    phase === 'stopping'
+      ? uiText('stopping')
+      : phase === 'unconfirmed'
+        ? uiText('waitingForConfirmation')
+        : undefined;
   const waiting = phase === 'waiting';
   const percent = phase === 'complete' ? 100 : waiting ? 0 : estimate;
   const estimated = percent > 0 && percent < 100;
   const label =
     status ??
-    (phase === 'complete' ? '图片已生成，正在加载预览' : waiting ? '等待生成图片' : '正在生成图片');
-  const description = status ?? (estimated ? `约 ${percent}%，按等待时间估算` : `${percent}%`);
+    (phase === 'complete'
+      ? uiText('imageGeneratedLoadingPreview')
+      : waiting
+        ? uiText('awaitingImageGeneration')
+        : uiText('generatingImage'));
+  const description =
+    status ?? (estimated ? uiText('aboutBasedOnWaitTime', [percent]) : `${percent}%`);
   return (
     <div
       className="image-generation-progress"
@@ -73,7 +85,7 @@ function ImageGenerationProgress({
       <span className="image-generation-badge">
         {status ?? (
           <>
-            {estimated && <small>约</small>}
+            {estimated && <small>{uiText('generatedImageAbout')}</small>}
             {percent}%
           </>
         )}

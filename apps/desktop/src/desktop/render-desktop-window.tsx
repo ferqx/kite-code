@@ -1,4 +1,5 @@
 import { ChildAgentIconSlotsContext, CommittedErrorFeedback } from '@kite-ai/ui/desktop';
+import { displayText } from '@kite-ai/ui/desktop/messages';
 import { NativeDirectorySessionDialog } from '../native-directory-session-dialog';
 import { isProjectlessWorkspace } from '../native-projectless';
 import { NativeSessionSectionDialog } from '../native-session-section-dialog';
@@ -127,7 +128,7 @@ export function renderDesktopWindow(
       }
       const inserted = pluginConnection.insert();
       closeSettings();
-      if (!inserted) setError('草稿已变化，请在输入框重新选择插件。');
+      if (!inserted) setError(displayText('activity', 'draftChangedSelectPluginAgainInComposer'));
     },
     onEditorChange: setEditor,
     onThemeChange: theme.onChange,
@@ -162,7 +163,7 @@ export function renderDesktopWindow(
             {...settingsActions}
             port={settingsPort}
             state={settingsSnapshot}
-            onUnavailable={() => setError('暂时无法打开设置，请重试。')}
+            onUnavailable={() => setError(displayText('activity', 'cannotOpenSettingsRetry'))}
           />
         ) : (
           <NativeSettingsWorkspace

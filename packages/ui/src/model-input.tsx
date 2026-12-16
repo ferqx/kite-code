@@ -97,12 +97,62 @@ function errorCode(error: unknown) {
   return error instanceof ClientError ? error.code : 'model_input_unavailable';
 }
 
+// Standalone browser defaults. The desktop host supplies its own translator.
+const defaultLabels = {
+  'attempt': 'attempt',
+  'store': 'Original Store',
+  'chat': 'Session',
+  'root': 'root',
+  'command': 'Origin command',
+  'rootWork': 'root work',
+  'model': 'Model',
+  'request': 'original request',
+  'run': 'Run',
+  'bytes': 'input bytes',
+  'sourceList': 'Sources:',
+  'adapter': 'Adapter',
+  'provider': 'Provider',
+  'conversion': 'Adapter transformation',
+  'missing': 'unavailable',
+  'adapterError': 'Adapter and request settings unavailable',
+  'assemblyError': 'Assembly unavailable',
+  'sourcesError': 'Context transformation and sources unavailable',
+  'policyError': 'Policy explanation unavailable; final authorization facts remain recorded.',
+  'authError': 'Dispatch authorization unavailable',
+  'notice':
+    'These facts belong to this original execution. Current configuration is not substituted. Private transport endpoint, credentials and headers are unavailable.',
+  'calls': 'Model calls',
+  'unavailable': 'Original Model input capability unavailable',
+  'input': 'Original Model input',
+  'sensitive': 'Sensitive local diagnostic. Current selected context is a separate projection.',
+  'close': 'Close Model inspector',
+  'empty': 'No recorded Model calls',
+  'prompt':
+    'Read the complete sensitive input of {target}? Content can include project text. No execution or permission is granted.',
+  'confirm': 'Confirm read original input',
+  'overview': 'Overview',
+  'system': 'System prompt',
+  'messages': 'Messages · original order',
+  'tools': 'Tools · original order',
+  'settings': 'Frozen adapter and request settings',
+  'sources': 'Frozen assembly and source identities',
+  'auth': 'Final dispatch authorization',
+  'error': 'Original input unavailable',
+  'unconfirmed':
+    'Persisted prepared input; successful Model completion is unconfirmed. This does not prove the Provider received the request.',
+};
+
+type ModelInputText = (key: keyof typeof defaultLabels, values?: { target: string }) => string;
+const defaultText: ModelInputText = (key, values) =>
+  values ? defaultLabels[key].replace('{target}', () => values.target) : defaultLabels[key];
+
 /** Sensitive immutable original request; never a current Context reconstruction. */
 export function ModelInputs({
   client,
   sessionId,
   storeId,
   window: browser,
+  text: t = defaultText,
   suspended = false,
   initialExecutionId,
 }: {
@@ -110,6 +160,7 @@ export function ModelInputs({
   sessionId: string;
   storeId: string;
   window: Window;
+  text?: ModelInputText;
   suspended?: boolean;
   initialExecutionId?: string;
 }) {
@@ -217,15 +268,15 @@ export function ModelInputs({
     }
   }
   return (
-    <section className="model-inputs" aria-label="Model calls" aria-busy={loading || undefined}>
+    <section className="model-inputs" aria-label={t('calls')} aria-busy={loading || undefined}>
       <Button type="button" disabled={!enabled || suspended} onClick={() => void directory()}>
-        Model calls
+        {t('calls')}
       </Button>
-      {!enabled && <p>Original Model input capability unavailable</p>}
+      {!enabled && <p>{t('unavailable')}</p>}
       {open && (
         <div className="model-input-panel">
-          <h2>Original Model input</h2>
-          <p>Sensitive local diagnostic. Current selected context is a separate projection.</p>
+          <h2>{t('input')}</h2>
+          <p>{t('sensitive')}</p>
           <Button
             type="button"
             onClick={() => {
@@ -235,9 +286,13 @@ export function ModelInputs({
               setTarget(undefined);
             }}
           >
-            Close Model inspector
+            {t('close')}
           </Button>
-          {error && <p role="alert">Original input unavailable · {error}</p>}
+          {error && (
+            <p role="alert">
+              {t('error')} · {error}
+            </p>
+          )}
           {calls?.map((call) => (
             <Button
               type="button"
@@ -248,55 +303,49 @@ export function ModelInputs({
                 setTarget(call.executionId);
               }}
             >
-              {call.executionId} · attempt {call.attempt} · {call.status} · {call.confirmation}
+              {call.executionId} · {t('attempt')} {call.attempt} · {call.status} ·{' '}
+              {call.confirmation}
             </Button>
           ))}
-          {calls?.length === 0 && <p>No recorded Model calls</p>}
+          {calls?.length === 0 && <p>{t('empty')}</p>}
           {target && !snapshot && (
             <div>
-              <p>
-                Read the complete sensitive input of {target}? Content can include project text. No
-                execution or permission is granted.
-              </p>
+              <p>{t('prompt', { target })}</p>
               <Button type="button" disabled={loading || suspended} onClick={() => void confirm()}>
-                Confirm read original input
+                {t('confirm')}
               </Button>
             </div>
           )}
           {snapshot && (
             <>
-              <h3>Overview</h3>
-              {snapshot.confirmation === 'unconfirmed' && (
-                <p>
-                  Persisted prepared input; successful Model completion is unconfirmed. This does
-                  not prove the Provider received the request.
-                </p>
-              )}
+              <h3>{t('overview')}</h3>
+              {snapshot.confirmation === 'unconfirmed' && <p>{t('unconfirmed')}</p>}
               <p>
-                Original Store {snapshot.storeId} · Session {snapshot.sessionId} · root{' '}
+                {t('store')} {snapshot.storeId} · {t('chat')} {snapshot.sessionId} · {t('root')}{' '}
                 {snapshot.rootSessionId}
               </p>
               <p>
-                Origin command {snapshot.originCommandId} · root work {snapshot.rootWorkCommandId} /{' '}
-                {snapshot.rootWorkSeq}
+                {t('command')} {snapshot.originCommandId} · {t('rootWork')}{' '}
+                {snapshot.rootWorkCommandId} / {snapshot.rootWorkSeq}
               </p>
               <p>
-                {snapshot.executionId} · attempt {snapshot.attempt} · {snapshot.status} ·{' '}
+                {snapshot.executionId} · {t('attempt')} {snapshot.attempt} · {snapshot.status} ·{' '}
                 {snapshot.confirmation}
               </p>
               <p>
-                Model {snapshot.request.modelId} · original request {snapshot.request.requestId}
+                {t('model')} {snapshot.request.modelId} · {t('request')}{' '}
+                {snapshot.request.requestId}
               </p>
               <p>
-                Run {snapshot.runId ?? 'unavailable'} · input bytes {snapshot.bodyBytes}
+                {t('run')} {snapshot.runId ?? t('missing')} · {t('bytes')} {snapshot.bodyBytes}
               </p>
-              <h3>System prompt</h3>
+              <h3>{t('system')}</h3>
               {snapshot.request.messages
                 .filter((m) => m.role === 'system')
                 .map((m, i) => (
                   <pre key={i}>{m.content}</pre>
                 ))}
-              <h3>Messages · original order</h3>
+              <h3>{t('messages')}</h3>
               {snapshot.request.messages.map((m, i) => (
                 <article key={i}>
                   <p>
@@ -304,10 +353,14 @@ export function ModelInputs({
                   </p>
                   <pre>{m.content}</pre>
                   {m.toolCalls && <pre>{JSON.stringify(m.toolCalls, null, 2)}</pre>}
-                  {m.sourceIds && <p>Sources: {m.sourceIds.join(', ')}</p>}
+                  {m.sourceIds && (
+                    <p>
+                      {t('sourceList')} {m.sourceIds.join(', ')}
+                    </p>
+                  )}
                 </article>
               ))}
-              <h3>Tools · original order</h3>
+              <h3>{t('tools')}</h3>
               {snapshot.request.tools.map((tool, i) => (
                 <article key={i}>
                   <p>
@@ -317,56 +370,53 @@ export function ModelInputs({
                   <pre>{JSON.stringify(tool.inputSchema, null, 2)}</pre>
                 </article>
               ))}
-              <h3>Frozen adapter and request settings</h3>
+              <h3>{t('settings')}</h3>
               {snapshot.metadata.adapter.availability === 'available' ? (
                 <>
                   <p>
-                    Adapter {snapshot.metadata.adapter.adapterId} /{' '}
+                    {t('adapter')} {snapshot.metadata.adapter.adapterId} /{' '}
                     {snapshot.metadata.adapter.adapterVersion}
                   </p>
                   <p>
-                    Provider{' '}
+                    {t('provider')}{' '}
                     {snapshot.metadata.adapter.provider.availability === 'available'
                       ? `${snapshot.metadata.adapter.provider.family} / ${snapshot.metadata.adapter.provider.modelId}`
-                      : `unavailable · ${snapshot.metadata.adapter.provider.reason}`}
+                      : `${t('missing')} · ${snapshot.metadata.adapter.provider.reason}`}
                   </p>
                   <pre>{JSON.stringify(snapshot.metadata.adapter.settings, null, 2)}</pre>
                   <p>
-                    Adapter transformation {snapshot.metadata.adapter.transformation.id} /{' '}
+                    {t('conversion')} {snapshot.metadata.adapter.transformation.id} /{' '}
                     {snapshot.metadata.adapter.transformation.version}
                   </p>
                 </>
               ) : (
-                <p>Adapter and request settings unavailable · {snapshot.metadata.adapter.reason}</p>
+                <p>
+                  {t('adapterError')} · {snapshot.metadata.adapter.reason}
+                </p>
               )}
-              <h3>Frozen assembly and source identities</h3>
+              <h3>{t('sources')}</h3>
               {snapshot.metadata.assembly === null ? (
-                <p>Assembly unavailable</p>
+                <p>{t('assemblyError')}</p>
               ) : (
                 <pre>{JSON.stringify(snapshot.metadata.assembly, null, 2)}</pre>
               )}
               {snapshot.metadata.context === null ? (
-                <p>Context transformation and sources unavailable</p>
+                <p>{t('sourcesError')}</p>
               ) : (
                 <pre>{JSON.stringify(snapshot.metadata.context, null, 2)}</pre>
               )}
-              <h3>Final dispatch authorization</h3>
+              <h3>{t('auth')}</h3>
               {snapshot.metadata.authorization.availability === 'available' ? (
                 <>
                   <pre>{JSON.stringify(snapshot.metadata.authorization, null, 2)}</pre>
-                  {snapshot.metadata.authorization.policy === null && (
-                    <p>
-                      Policy explanation unavailable; final authorization facts remain recorded.
-                    </p>
-                  )}
+                  {snapshot.metadata.authorization.policy === null && <p>{t('policyError')}</p>}
                 </>
               ) : (
-                <p>Dispatch authorization unavailable · {snapshot.metadata.authorization.reason}</p>
+                <p>
+                  {t('authError')} · {snapshot.metadata.authorization.reason}
+                </p>
               )}
-              <p>
-                These facts belong to this original execution. Current configuration is not
-                substituted. Private transport endpoint, credentials and headers are unavailable.
-              </p>
+              <p>{t('notice')}</p>
             </>
           )}
         </div>

@@ -1,5 +1,7 @@
 import type { Interaction } from '@kite-ai/client';
 import { useEffect, useRef, useState } from 'react';
+import { displayText, useTranslation } from './desktop/i18n';
+
 import { Button } from './desktop/ui';
 import type { InteractionAnswer } from './interactions';
 
@@ -86,11 +88,11 @@ function sourceAnswerError(cause: unknown, managed: boolean) {
     code === 'view_not_ready'
   )
     return managed
-      ? '请等待当前会话同步，来源确认可用后重试。'
-      : 'Wait for the current session and source review to become available, then try again.';
+      ? displayText('interaction', 'waitForChatSyncAndRetryWhen')
+      : displayText('interaction', 'waitForTheCurrentSessionAndSource');
   return managed
-    ? '无法确认审批答复，请核对原提交。'
-    : 'Source Review answer unavailable; check the original submission.';
+    ? displayText('interaction', 'approvalUnconfirmedCheckOriginalSubmission')
+    : displayText('interaction', 'sourceReviewUnavailableCheckOriginalSubmission');
 }
 
 function sourceReviewFacts(interaction: Interaction): ReviewFacts | undefined {
@@ -254,6 +256,8 @@ export function McpSourceReview({
   disabled: boolean;
   onAnswer?: (interaction: Interaction, answer: InteractionAnswer) => void | Promise<void>;
 }) {
+  const localize = useTranslation('interaction');
+
   const facts = sourceReviewFacts(interaction);
   const managed = facts?.managed;
   const [verification, setVerification] = useState<{ interaction: Interaction; ok: boolean }>();
@@ -280,29 +284,30 @@ export function McpSourceReview({
   const decisions = facts?.decisions;
   if (!decisions || (managed && verified === false))
     return managed ? (
-      <p role="alert">无法核对这次 MCP 来源请求。</p>
+      <p role="alert">{localize('cannotVerifyThisMCPSourceRequest')}</p>
     ) : (
-      <p role="alert">Exact MCP Source Review unavailable. Original request cannot be answered.</p>
+      <p role="alert">{localize('exactMCPSourceReviewUnavailableCannotAnswer')}</p>
     );
   const waiting = !!managed && verified !== true;
   const answerDisabled = disabled || waiting || answerState !== 'idle';
   return (
-    <section aria-label="MCP Source Review">
+    <section aria-label={localize('mcpSourceReview')}>
       {managed ? (
         <>
-          <p>允许 MCP「{managed.name}」作为此工作区的来源？</p>
+          <p>
+            {localize('allowMCP')}
+            {managed.name}
+            {localize('asASourceForThisWorkspace')}
+          </p>
           <p>
             {managed.local
-              ? '选择连接后，Kite 会以当前系统用户的权限启动此插件声明的本地进程。工具调用仍需独立审批。'
-              : '允许来源不会连接服务，也不会授权调用工具。'}
+              ? localize('whenConnectedKiteStartsThePluginS')
+              : localize('allowingThisSourceDoesNotConnectOr')}
           </p>
         </>
       ) : (
         <>
-          <p>
-            Review this exact source fingerprint. This decision does not connect or grant Tool
-            permission.
-          </p>
+          <p>{localize('reviewThisSourceFingerprintThisDoesNot')}</p>
           <pre>{JSON.stringify(interaction.request, null, 2)}</pre>
         </>
       )}
@@ -330,10 +335,10 @@ export function McpSourceReview({
           >
             {managed
               ? decision === 'approved'
-                ? '允许来源'
+                ? localize('allowSource')
                 : decision === 'rejected'
-                  ? '拒绝'
-                  : '取消'
+                  ? localize('deny')
+                  : localize('cancel')
               : decision}
           </Button>
         ))}

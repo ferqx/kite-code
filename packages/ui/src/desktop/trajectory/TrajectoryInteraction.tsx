@@ -4,6 +4,8 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from '../components/ui/accordion';
+import { useTranslation } from '../i18n';
+
 import { MessageContent } from '../MessageContent';
 
 const object = (value: unknown): Record<string, unknown> | undefined =>
@@ -35,6 +37,8 @@ function options(value: unknown): Option[] {
     : [];
 }
 function SavedAnswer({ value, choices = [] }: { value: unknown; choices?: Option[] }) {
+  const localize = useTranslation('content');
+
   if (Array.isArray(value))
     return value.length ? (
       <ul>
@@ -45,7 +49,7 @@ function SavedAnswer({ value, choices = [] }: { value: unknown; choices?: Option
         ))}
       </ul>
     ) : (
-      <p>未选择选项（空数组）。</p>
+      <p>{localize('noSelectionEmptyArray')}</p>
     );
   if (typeof value === 'string') {
     const option = choices.find(
@@ -54,7 +58,7 @@ function SavedAnswer({ value, choices = [] }: { value: unknown; choices?: Option
     return value.length ? (
       <MessageContent text={option?.label ?? value} streaming={false} />
     ) : (
-      <p>已保存空字符串。</p>
+      <p>{localize('emptyStringSaved')}</p>
     );
   }
   if (value === null || typeof value === 'number' || typeof value === 'boolean')
@@ -90,7 +94,7 @@ function SavedAnswer({ value, choices = [] }: { value: unknown; choices?: Option
     );
   return (
     <details>
-      <summary>已保存的答复（JSON）</summary>
+      <summary>{localize('savedReplyJSON')}</summary>
       <pre>{JSON.stringify(value, null, 2)}</pre>
     </details>
   );
@@ -104,6 +108,8 @@ export function TrajectoryInteraction({
   data: unknown;
   cancelled?: boolean;
 }) {
+  const localize = useTranslation('content');
+
   const saved = object(data),
     request = object(saved?.request),
     answer = object(saved?.answer);
@@ -140,9 +146,13 @@ export function TrajectoryInteraction({
   ];
   const decision =
     typeof answer?.decision === 'string'
-      ? ({ approve: '已批准', deny: '已拒绝', revise: '要求修改' } as Record<string, string>)[
-          answer.decision
-        ]
+      ? (
+          {
+            approve: localize('approved'),
+            deny: localize('denied'),
+            revise: localize('changesRequested'),
+          } as Record<string, string>
+        )[answer.decision]
       : undefined;
   const selectedOption =
     typeof answer?.optionId === 'string'
@@ -163,8 +173,8 @@ export function TrajectoryInteraction({
     responses !== undefined && (!keyed || (!questions.length && Object.keys(keyed).length === 0));
   const showAnswer = answerFields || showResponses || (!questions.length && !keyed);
   return (
-    <section aria-label="审批与问答内容">
-      {cancelled && <p role="status">此交互已取消。</p>}
+    <section aria-label={localize('approvalsAndQuestions')}>
+      {cancelled && <p role="status">{localize('interactionCancelled')}</p>}
       <Accordion
         className="trajectory-content-accordion"
         type="multiple"
@@ -177,18 +187,18 @@ export function TrajectoryInteraction({
       >
         {!questions.length && (
           <AccordionItem value="request">
-            <AccordionTrigger>请求内容</AccordionTrigger>
+            <AccordionTrigger>{localize('requestContent')}</AccordionTrigger>
             <AccordionContent>
               {requestText.map((text, index) => (
                 <MessageContent key={index} text={text} streaming={false} />
               ))}
               {shellAction && (
-                <section aria-label="原审批命令">
+                <section aria-label={localize('originalCommand')}>
                   <pre>{shellAction.command as string}</pre>
                   <dl>
                     {typeof shellAction.workdir === 'string' && (
                       <>
-                        <dt>工作目录</dt>
+                        <dt>{localize('workingDirectory')}</dt>
                         <dd>{shellAction.workdir}</dd>
                       </>
                     )}
@@ -196,19 +206,21 @@ export function TrajectoryInteraction({
                       String(shellAction.filesystem),
                     ) && (
                       <>
-                        <dt>文件范围</dt>
+                        <dt>{localize('fileScope')}</dt>
                         <dd>
                           {shellAction.filesystem === 'workspace_write'
-                            ? '工作区及允许的临时目录'
-                            : '请求工作区外写入'}
+                            ? localize('workspaceAndAllowedTemporaryDirectories')
+                            : localize('writeOutsideWorkspaceRequested')}
                         </dd>
                       </>
                     )}
                     {['none', 'internet'].includes(String(shellAction.network)) && (
                       <>
-                        <dt>网络范围</dt>
+                        <dt>{localize('networkScope')}</dt>
                         <dd>
-                          {shellAction.network === 'none' ? '不请求网络访问' : '请求网络访问'}
+                          {shellAction.network === 'none'
+                            ? localize('noNetworkAccessRequested')
+                            : localize('networkAccessRequested')}
                         </dd>
                       </>
                     )}
@@ -217,7 +229,7 @@ export function TrajectoryInteraction({
               )}
               {requestOptions.length > 0 && (
                 <details>
-                  <summary>原审批选项</summary>
+                  <summary>{localize('originalApprovalOptions')}</summary>
                   <ul>
                     {requestOptions.map((option, index) => (
                       <li key={index}>
@@ -229,7 +241,7 @@ export function TrajectoryInteraction({
                 </details>
               )}
               {!requestText.length && !shellAction && !requestOptions.length && (
-                <p>此版本未保存可展示的请求说明。</p>
+                <p>{localize('noDisplayableRequestDescription')}</p>
               )}
             </AccordionContent>
           </AccordionItem>
@@ -241,7 +253,11 @@ export function TrajectoryInteraction({
               {question.header && <MessageContent text={question.question} streaming={false} />}
               {question.options.length > 0 && (
                 <details>
-                  <summary>{question.multiSelect ? '原多选选项' : '原选项'}</summary>
+                  <summary>
+                    {question.multiSelect
+                      ? localize('originalMultipleChoices')
+                      : localize('originalOptions')}
+                  </summary>
                   <ul>
                     {question.options.map((option, index) => (
                       <li key={index}>
@@ -252,11 +268,15 @@ export function TrajectoryInteraction({
                   </ul>
                 </details>
               )}
-              <h4>已保存的答复</h4>
+              <h4>{localize('savedReply')}</h4>
               {keyed && Object.hasOwn(keyed, question.id) ? (
                 <SavedAnswer value={keyed[question.id]} choices={question.options} />
               ) : (
-                <p>{cancelled ? '此版本没有答复。' : '此问题尚未保存答复。'}</p>
+                <p>
+                  {cancelled
+                    ? localize('noReplyInThisVersion')
+                    : localize('noSavedAnswerForThisQuestion')}
+                </p>
               )}
             </AccordionContent>
           </AccordionItem>
@@ -271,20 +291,27 @@ export function TrajectoryInteraction({
         ))}
         {showAnswer && (
           <AccordionItem value="answer">
-            <AccordionTrigger>{hasPublicAnswer ? '已保存的答复' : '答复'}</AccordionTrigger>
+            <AccordionTrigger>
+              {hasPublicAnswer ? localize('savedReply') : localize('answer')}
+            </AccordionTrigger>
             <AccordionContent>
               {decision && <p>{decision}</p>}
               {typeof answer?.optionId === 'string' && (
-                <p>所选选项：{selectedOption?.label ?? answer.optionId}</p>
+                <p>
+                  {localize('selected')}
+                  {selectedOption?.label ?? answer.optionId}
+                </p>
               )}
               {typeof answer?.feedback === 'string' && (
                 <section>
-                  <h4>反馈</h4>
+                  <h4>{localize('feedback')}</h4>
                   <SavedAnswer value={answer.feedback} />
                 </section>
               )}
               {showResponses && <SavedAnswer value={responses} />}
-              {!hasPublicAnswer && <p>{cancelled ? '此版本没有答复。' : '此版本尚未保存答复。'}</p>}
+              {!hasPublicAnswer && (
+                <p>{cancelled ? localize('noReplyInThisVersion') : localize('noReplySavedYet')}</p>
+              )}
             </AccordionContent>
           </AccordionItem>
         )}

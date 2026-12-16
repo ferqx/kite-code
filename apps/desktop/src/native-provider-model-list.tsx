@@ -1,4 +1,5 @@
 import { Button, Input, ScrollArea, SettingsActionIcon, Spinner } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { type ReactNode, type RefObject, useId, useLayoutEffect, useRef, useState } from 'react';
 
 export type CatalogUpdateResult = string | { error: string } | undefined;
@@ -41,8 +42,10 @@ export function NativeProviderModelList({
   initialQuery = '',
   searchRef: externalSearch,
   importedRevision,
-  emptyText = '暂无模型',
+  emptyText,
 }: Props) {
+  const settingsCopy = useTranslation('settings');
+
   const [query, setQuery] = useState(initialQuery);
   const localSearch = useRef<HTMLInputElement>(null);
   const searchRef = externalSearch ?? localSearch;
@@ -82,11 +85,11 @@ export function NativeProviderModelList({
     <>
       <div className="connection-models-toolbar">
         <h3>
-          模型{' '}
+          {settingsCopy('model')}{' '}
           <span aria-live="polite">
             {typeof updateResult === 'string'
               ? updateResult
-              : `${enabled} / ${models.length} 已启用`}
+              : settingsCopy('item01Enabled', { 0: String(enabled), 1: String(models.length) })}
           </span>
         </h3>
         {refresh && !addingActive && (
@@ -94,8 +97,8 @@ export function NativeProviderModelList({
             type="button"
             variant="ghost"
             className="connection-models-update"
-            aria-label="更新模型列表"
-            title="更新模型列表"
+            aria-label={settingsCopy('refreshModelList')}
+            title={settingsCopy('refreshModelList')}
             disabled={!updating && refresh.disabled}
             aria-disabled={updating || undefined}
             aria-busy={updating || undefined}
@@ -103,11 +106,11 @@ export function NativeProviderModelList({
             onClick={refresh.run}
           >
             {updating ? (
-              <Spinner aria-label="更新模型列表" />
+              <Spinner aria-label={settingsCopy('refreshModelList')} />
             ) : (
               <SettingsActionIcon name="refresh" />
             )}
-            <span>更新模型列表</span>
+            <span>{settingsCopy('refreshModelList')}</span>
           </Button>
         )}
         {adding ? (
@@ -121,7 +124,7 @@ export function NativeProviderModelList({
               onClick={(event) => onAdd(event.currentTarget)}
             >
               <SettingsActionIcon name="plus" />
-              添加模型
+              {settingsCopy('addModel')}
             </Button>
           )
         )}
@@ -138,8 +141,8 @@ export function NativeProviderModelList({
             ref={searchRef}
             className="connection-models-search"
             type="search"
-            aria-label={`搜索 ${label} 的模型`}
-            placeholder="搜索模型名称"
+            aria-label={settingsCopy('search0Models', { 0: String(label) })}
+            placeholder={settingsCopy('searchModelNames')}
             value={query}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.preventDefault();
@@ -154,7 +157,7 @@ export function NativeProviderModelList({
               type="button"
               variant="ghost"
               size="icon-sm"
-              aria-label="清空模型搜索"
+              aria-label={settingsCopy('clearModelSearch')}
               onClick={() => {
                 setQuery('');
                 searchRef.current?.focus();
@@ -165,8 +168,8 @@ export function NativeProviderModelList({
             </Button>
           )}
         </div>
-        <span aria-hidden="true">上下文长度</span>
-        <span aria-hidden="true">启用</span>
+        <span aria-hidden="true">{settingsCopy('contextLength')}</span>
+        <span aria-hidden="true">{settingsCopy('enable')}</span>
       </div>
       <ScrollArea
         nativeScrollbars
@@ -176,7 +179,7 @@ export function NativeProviderModelList({
         viewportRef={viewportRef}
         viewportProps={{
           role: 'region',
-          'aria-label': `${label} 的模型列表`,
+          'aria-label': settingsCopy('item0Models', { 0: String(label) }),
           tabIndex: 0,
         }}
       >
@@ -206,8 +209,8 @@ export function NativeProviderModelList({
                     variant="ghost"
                     size="icon-sm"
                     className="draft-model-remove"
-                    aria-label={`移除模型 ${model.name}`}
-                    title="从列表移除"
+                    aria-label={settingsCopy('removeModel0', { 0: String(model.name) })}
+                    title={settingsCopy('removeFromList')}
                     onClick={() => onRemove(model.id)}
                   >
                     <SettingsActionIcon name="clear" />
@@ -221,7 +224,9 @@ export function NativeProviderModelList({
         </div>
         {!visible.length && (!addingActive || models.length > 0) && (
           <div className="connection-models-empty" role="status">
-            {models.length ? '没有匹配的模型' : emptyText}
+            {models.length
+              ? settingsCopy('noMatchingModels')
+              : (emptyText ?? settingsCopy('noModels'))}
           </div>
         )}
       </ScrollArea>

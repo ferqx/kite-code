@@ -20,6 +20,8 @@ import {
   useRef,
   useState,
 } from 'react';
+import { useTranslation } from '../i18n';
+
 import { Inspector, Mode, modeField, Tool, Versions } from './controls';
 import { ExportMenu, type VisualImageWriter } from './export-menu';
 import { VisualFrame, type VisualTrial } from './frame';
@@ -52,6 +54,8 @@ export class VisualViewer extends Component<ViewerProps, { failed: boolean }> {
 }
 
 function ViewerContents({ current, rows, memory, writeImage }: ViewerProps) {
+  const localize = useTranslation('content');
+
   const [state, setState] = useState<VisualViewerState>(
     () => memory?.get(current.id) ?? { right: current.id, split: 50, snapshots: {} },
   );
@@ -157,7 +161,7 @@ function ViewerContents({ current, rows, memory, writeImage }: ViewerProps) {
   }
   function panel(row: VisualRevision, side: Side) {
     const { params, trial } = snapshot(side, row);
-    const prefix = compare ? (side === 'left' ? '左侧' : '右侧') : '';
+    const prefix = compare ? (side === 'left' ? localize('left') : localize('right')) : '';
     const patch = (diff: VisualParams) =>
       save(side, row, { params: { ...params, ...diff }, trial });
     const valid = validVisualParams(row.template, params);
@@ -182,7 +186,7 @@ function ViewerContents({ current, rows, memory, writeImage }: ViewerProps) {
             {!state.collapsed && (
               <div className="kv-anchor">
                 <Tool
-                  label={`调整${prefix}参数`}
+                  label={localize('adjustParameters', { 0: String(prefix) })}
                   icon={SlidersHorizontalIcon}
                   active={inspector?.side === side}
                   onClick={(event) => {
@@ -208,7 +212,11 @@ function ViewerContents({ current, rows, memory, writeImage }: ViewerProps) {
               </div>
             )}
             {!compare && rows.length > 1 && (
-              <Tool label="对比版本" icon={ColumnsIcon} onClick={toggleCompare} />
+              <Tool
+                label={localize('compareVersions')}
+                icon={ColumnsIcon}
+                onClick={toggleCompare}
+              />
             )}
             {!state.collapsed && (
               <ExportMenu
@@ -216,7 +224,7 @@ function ViewerContents({ current, rows, memory, writeImage }: ViewerProps) {
                 row={row}
                 params={params}
                 point={trial.point ?? null}
-                label={`导出${prefix}设计稿`}
+                label={localize('exportDesign', { 0: String(prefix) })}
                 open={opened === 'download'}
                 toggle={(active) => open(active ? { side, kind: 'download' } : undefined)}
                 container={expanded ? dialog.current : undefined}
@@ -246,7 +254,7 @@ function ViewerContents({ current, rows, memory, writeImage }: ViewerProps) {
       <>
         <span className="kv-expand">
           <Tool
-            label={expanded ? '退出放大' : '放大预览'}
+            label={expanded ? localize('exitZoom') : localize('enlargePreview')}
             icon={expanded ? ArrowsInSimpleIcon : ArrowsOutSimpleIcon}
             onClick={() => {
               open(undefined);
@@ -257,7 +265,7 @@ function ViewerContents({ current, rows, memory, writeImage }: ViewerProps) {
         </span>
         {!expanded && !compare && (
           <Tool
-            label={state.collapsed ? '展开预览' : '收起预览'}
+            label={state.collapsed ? localize('expandPreview') : localize('collapsePreview')}
             icon={state.collapsed ? CaretDownIcon : CaretUpIcon}
             onClick={() => {
               open(undefined);
@@ -273,7 +281,7 @@ function ViewerContents({ current, rows, memory, writeImage }: ViewerProps) {
     <div className="kv-slot">
       <dialog
         ref={dialog}
-        aria-label="可视化设计"
+        aria-label={localize('visualDesign')}
         className="kv-viewer"
         data-expanded={expanded || undefined}
         onCancel={(e) => {
@@ -294,10 +302,10 @@ function ViewerContents({ current, rows, memory, writeImage }: ViewerProps) {
         >
           {compare && (
             <div className="kv-compare">
-              <strong>对比版本</strong>
+              <strong>{localize('compareVersions')}</strong>
               <div className="kv-actions">
                 {windowTools()}
-                <Tool label="结束对比" icon={XIcon} onClick={toggleCompare} />
+                <Tool label={localize('endComparison')} icon={XIcon} onClick={toggleCompare} />
               </div>
             </div>
           )}
@@ -316,7 +324,7 @@ function ViewerContents({ current, rows, memory, writeImage }: ViewerProps) {
               <hr
                 className="kv-split"
                 tabIndex={0}
-                aria-label="调整对比区域"
+                aria-label={localize('resizeComparison')}
                 aria-orientation={stacked ? 'horizontal' : 'vertical'}
                 aria-valuemin={15}
                 aria-valuemax={85}

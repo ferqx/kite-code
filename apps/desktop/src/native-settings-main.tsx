@@ -1,3 +1,4 @@
+import { DesktopLabels } from '@kite-ai/ui/desktop/messages';
 import { useLayoutEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { installNativeInputModality } from './native-input-modality';
@@ -80,5 +81,9 @@ else if (/Windows/i.test(navigator.userAgent)) {
 installNativeInputModality(document);
 if (port) {
   document.documentElement.setAttribute('data-native-settings-view', '');
-  createRoot(document.getElementById('root')!).render(<NativeSettings port={port} />);
+  createRoot(document.getElementById('root')!).render(
+    <DesktopLabels>
+      <NativeSettings port={port} />
+    </DesktopLabels>,
+  );
 }

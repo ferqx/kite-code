@@ -3,10 +3,12 @@ import {
   type TrajectoryEvidenceRef,
   toolResultPresentationSchema,
 } from '@kite-ai/trajectory';
+import { displayText } from '@kite-ai/ui/desktop/messages';
 
 export interface FormattedTrajectoryEvidence {
   text: string;
   notice?: string;
+  noticeKind?: 'incomplete';
   details?: { label: string; text: string }[];
 }
 export interface DecodedTrajectoryEvidence extends FormattedTrajectoryEvidence {
@@ -39,7 +41,7 @@ export function decodeTrajectoryEvidence(
         ...formatted,
         rawText,
         data,
-        notice: '结构化结果格式不可识别，已保留原文本。',
+        notice: displayText('content', 'unknownStructuredFormatOriginalTextRetained'),
       };
   }
   return { ...formatted, rawText, data };
@@ -65,7 +67,12 @@ export function formatTrajectoryEvidence(
   bytes: Uint8Array,
 ): FormattedTrajectoryEvidence {
   if (!/^text\/|(?:json|xml)(?:;|$)/i.test(mediaType))
-    return { text: `已核实 ${bytes.byteLength} 字节的 ${mediaType} 材料。` };
+    return {
+      text: displayText('content', 'verifiedBytesOf', {
+        0: String(bytes.byteLength),
+        1: String(mediaType),
+      }),
+    };
   const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   if (!/(?:json)(?:;|$)/i.test(mediaType)) return { text: decoded };
   const value: unknown = JSON.parse(decoded);
@@ -80,7 +87,7 @@ export function formatTrajectoryEvidence(
     if (Array.isArray(body.attachments) && body.attachments.length) {
       result.details = [
         {
-          label: '消息附件',
+          label: displayText('content', 'messageAttachments'),
           text: body.attachments
             .map((value) => {
               const attachment = object(value);
@@ -90,7 +97,10 @@ export function formatTrajectoryEvidence(
         },
       ];
     }
-    if (body.status === 'incomplete') result.notice = '此版本消息尚未完整结束。';
+    if (body.status === 'incomplete') {
+      result.noticeKind = 'incomplete';
+      result.notice = displayText('content', 'messageIncomplete');
+    }
     return result;
   }
   if (kind === 'model_output' || kind === 'tool_result') {
@@ -106,12 +116,15 @@ export function formatTrajectoryEvidence(
         });
         if (calls.length)
           details.push({
-            label: `工具调用（${calls.length}）`,
+            label: displayText('content', 'toolCall', { 0: String(calls.length) }),
             text: calls.map((call) => `${call.name}\n${call.arguments}`).join('\n\n'),
           });
       }
       if (typeof body.reasoning === 'string' && body.reasoning.length)
-        details.push({ label: '已保存思考（默认收起）', text: body.reasoning });
+        details.push({
+          label: displayText('content', 'savedReasoningCollapsed'),
+          text: body.reasoning,
+        });
     } else if (
       !['succeeded', 'failed', 'cancelled', 'outcome_unknown'].includes(String(body.outcome))
     )
@@ -145,14 +158,19 @@ export function formatTrajectoryEvidence(
       const dropped = parseDecimal64(gap.droppedBytes);
       if (from > through || through > upper) throw Error('trajectory_evidence_format_invalid');
       lines.push(
-        `[${stream(gap.stream)} 缺口 #${String(gap.fromSeq)}–#${String(gap.throughSeq)}，丢弃 ${dropped} 字节]`,
+        displayText('content', 'gapBytesDropped', {
+          0: String(stream(gap.stream)),
+          1: String(String(gap.fromSeq)),
+          2: String(String(gap.throughSeq)),
+          3: String(dropped),
+        }),
       );
     }
     return {
       text: lines.join('\n\n'),
       notice: body.truncated
-        ? '已保存输出预览（已截断）；未保存内容无法还原。'
-        : '已保存输出预览；不代表完整 stdout/stderr。',
+        ? displayText('content', 'savedPreviewTruncatedUnsavedContentCannotBe')
+        : displayText('content', 'savedPreviewMayOmitStdoutStderr'),
     };
   }
   return { text: JSON.stringify(value, null, 2) };

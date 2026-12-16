@@ -20,6 +20,7 @@ import {
 } from './components/ui/dropdown-menu';
 import { ButtonSpinner, Spinner } from './components/ui/spinner';
 import { useErrorFeedback } from './error-feedback';
+import { useTranslation } from './i18n';
 import {
   type ScheduledTaskMutation,
   type ScheduledTaskSummary,
@@ -39,6 +40,8 @@ export function ScheduledTaskCard({
   onEditTask: (task: ScheduledTaskSummary, trigger: HTMLButtonElement) => void;
   onOpenTask: (id: string) => void;
 }) {
+  const localize = useTranslation('content');
+
   const { onRunNow, onToggle, onDelete } = props;
   const canEdit = !!props.onUpdate && !!task.draft;
   const completionDot = task.hasUnreadCompletion && (
@@ -65,8 +68,8 @@ export function ScheduledTaskCard({
     } catch (failure) {
       if (!card.current?.isConnected) return;
       const message = scheduledTaskError(failure);
-      if (reportError) reportError(`操作失败：${message}`);
-      else setError(message);
+      if (reportError) reportError(localize('actionFailed', { 0: String(message) }));
+      else setError(failure instanceof Error ? failure.message : String(failure));
     } finally {
       pendingRef.current = false;
       setPendingAction(undefined);
@@ -87,7 +90,7 @@ export function ScheduledTaskCard({
             className="scheduled-card-open"
             data-scheduled-task-id={task.id}
             title={`${task.name}\n${task.prompt}`}
-            aria-description={task.hasUnreadCompletion ? '有新完成的运行' : undefined}
+            aria-description={task.hasUnreadCompletion ? localize('newCompletedRun') : undefined}
             onClick={() => onOpenTask(task.id)}
           >
             {task.name}
@@ -101,23 +104,23 @@ export function ScheduledTaskCard({
           aria-hidden="true"
         />
         <span title={task.workspaceLabel}>{task.workspaceLabel}</span>
-        {task.environment === 'worktree' && <span>独立工作树</span>}
+        {task.environment === 'worktree' && <span>{localize('isolatedWorktree')}</span>}
       </div>
       <div className="scheduled-card-schedule">
         <span className="scheduled-card-time">{task.scheduleLabel}</span>
         {task.status === 'paused' ? (
-          <span className="scheduled-status">已暂停</span>
+          <span className="scheduled-status">{localize('paused')}</span>
         ) : task.nextRunAt ? (
-          <span className="scheduled-next-run">下次 {task.nextRunAt}</span>
+          <span className="scheduled-next-run">{localize('next', { time: task.nextRunAt })}</span>
         ) : null}
       </div>
       <span className="scheduled-card-history">
         {task.runs?.length ? (
-          <span className="scheduled-count">{task.runs.length} 次运行</span>
+          <span className="scheduled-count">{localize('runs', { count: task.runs.length })}</span>
         ) : (
           <>
             <span aria-hidden="true">—</span>
-            <span className="sr-only">暂无运行记录</span>
+            <span className="sr-only">{localize('noRunsYet')}</span>
           </>
         )}
       </span>
@@ -130,7 +133,7 @@ export function ScheduledTaskCard({
                 className="scheduled-card-menu-trigger"
                 variant="plain"
                 size="icon"
-                aria-label={`${task.name}的更多操作`}
+                aria-label={localize('scheduledTaskCardMoreActionsFor', { 0: String(task.name) })}
               >
                 {pendingAction === 'menu' ? (
                   <Spinner size={14} aria-hidden="true" />
@@ -163,7 +166,7 @@ export function ScheduledTaskCard({
                   }}
                 >
                   <HugeiconsIcon icon={PencilEdit02Icon} aria-hidden="true" />
-                  编辑
+                  {localize('edit')}
                 </DropdownMenuItem>
               )}
               {onRunNow && (
@@ -172,7 +175,7 @@ export function ScheduledTaskCard({
                   onSelect={() => void perform(() => onRunNow(task.id))}
                 >
                   <HugeiconsIcon icon={PlayIcon} aria-hidden="true" />
-                  立即运行
+                  {localize('runNow')}
                 </DropdownMenuItem>
               )}
               {onToggle && (
@@ -184,14 +187,14 @@ export function ScheduledTaskCard({
                     icon={task.status === 'active' ? PauseIcon : PlayIcon}
                     aria-hidden="true"
                   />
-                  {task.status === 'active' ? '暂停' : '启用'}
+                  {task.status === 'active' ? localize('pause') : localize('enable')}
                 </DropdownMenuItem>
               )}
               {onDelete && (canEdit || onRunNow || onToggle) && <DropdownMenuSeparator />}
               {onDelete && (
                 <DropdownMenuItem disabled={pending} onSelect={() => setConfirmDelete(true)}>
                   <HugeiconsIcon icon={Delete02Icon} aria-hidden="true" />
-                  删除
+                  {localize('delete')}
                 </DropdownMenuItem>
               )}
             </DropdownMenuContent>
@@ -201,10 +204,10 @@ export function ScheduledTaskCard({
         )}
       </div>
       {confirmDelete && onDelete && (
-        <fieldset className="scheduled-delete-confirm" aria-label="确认删除定时任务">
+        <fieldset className="scheduled-delete-confirm" aria-label={localize('confirmTaskDeletion')}>
           <div>
-            <strong>删除定时任务？</strong>
-            <p>已有会话将保留。</p>
+            <strong>{localize('deleteScheduledTask')}</strong>
+            <p>{localize('existingChatsWillBeKept')}</p>
           </div>
           <div className="scheduled-confirm-actions">
             <Button
@@ -215,7 +218,7 @@ export function ScheduledTaskCard({
                 menuTrigger.current?.focus({ preventScroll: true });
               }}
             >
-              取消
+              {localize('cancel')}
             </Button>
             <Button
               variant="destructive"
@@ -224,14 +227,15 @@ export function ScheduledTaskCard({
               onClick={() => void perform(() => onDelete(task.id), 'delete')}
             >
               <ButtonSpinner active={deleting} />
-              删除
+              {localize('delete')}
             </Button>
           </div>
         </fieldset>
       )}
       {error && (
         <p className="scheduled-error" role="alert">
-          操作失败：{error}
+          {localize('scheduledTaskCardActionFailed')}
+          {scheduledTaskError(error)}
         </p>
       )}
     </article>

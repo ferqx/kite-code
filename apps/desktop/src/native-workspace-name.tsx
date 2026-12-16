@@ -10,6 +10,7 @@ import {
   Input,
   SettingsActionIcon,
 } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useId, useRef, useState } from 'react';
 import { useNativeErrorFeedback } from './native-error-feedback';
 import { NativeToast } from './native-message';
@@ -26,8 +27,10 @@ export function NativeWorkspaceNameDialog({
   onClose: () => void;
   onSave: (name: string) => Promise<void>;
 }) {
+  const uiText = useTranslation('activity');
+
   const [value, setValue] = useState(name);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<'' | 'projectNameTooLong' | 'enterProjectName'>('');
   const [pending, setPending] = useState(false);
   const [toastHost, setToastHost] = useState<HTMLDivElement | null>(null);
   const feedback = useNativeErrorFeedback('workspace-name');
@@ -54,9 +57,11 @@ export function NativeWorkspaceNameDialog({
         <DialogHeader>
           <DialogTitle>
             <SettingsActionIcon name="edit" />
-            编辑项目名称
+            {uiText('editProjectName')}
           </DialogTitle>
-          <DialogDescription className="sr-only">更改本机显示的项目名称。</DialogDescription>
+          <DialogDescription className="sr-only">
+            {uiText('changeTheLocalProjectDisplayName')}
+          </DialogDescription>
         </DialogHeader>
         <form
           className="grid gap-3"
@@ -65,7 +70,7 @@ export function NativeWorkspaceNameDialog({
             if (saving.current) return;
             const next = value.trim();
             if (!isWorkspaceDisplayName(next)) {
-              setError(next ? '项目名称过长。' : '请输入项目名称。');
+              setError(next ? 'projectNameTooLong' : 'enterProjectName');
               input.current?.focus();
               return;
             }
@@ -76,7 +81,7 @@ export function NativeWorkspaceNameDialog({
               if (next !== name) await onSave(next);
               onClose();
             } catch {
-              feedback.report('项目名称保存失败，请重试。');
+              feedback.report(uiText('nameSaveFailedRetry'));
             } finally {
               saving.current = false;
               setPending(false);
@@ -85,7 +90,7 @@ export function NativeWorkspaceNameDialog({
         >
           <div className="grid gap-1.5">
             <label className="sr-only" htmlFor={inputId}>
-              项目名称
+              {uiText('projectName')}
             </label>
             <Input
               id={inputId}
@@ -101,13 +106,13 @@ export function NativeWorkspaceNameDialog({
             />
             {error && (
               <p id={errorId} role="alert" className="text-destructive">
-                {error}
+                {uiText(error)}
               </p>
             )}
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" disabled={pending} onClick={onClose}>
-              取消
+              {uiText('cancel')}
             </Button>
             <Button
               type="submit"
@@ -117,7 +122,7 @@ export function NativeWorkspaceNameDialog({
               aria-busy={pending || undefined}
             >
               <ButtonSpinner active={pending} />
-              保存
+              {uiText('save')}
             </Button>
           </DialogFooter>
         </form>

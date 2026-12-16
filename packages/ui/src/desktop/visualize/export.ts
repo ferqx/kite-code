@@ -1,10 +1,15 @@
 import type { VisualRevision } from '@kite-ai/client/visualize';
+import { displayText } from '../i18n';
 
 function download(row: VisualRevision, content: string, extension: 'csv' | 'html') {
   const type = extension === 'csv' ? 'text/csv' : 'text/html';
   const url = URL.createObjectURL(new Blob([content], { type: `${type};charset=utf-8` }));
   const link = document.createElement('a');
-  link.download = `${row.title.replace(/[\\/:*?"<>|]/g, '-')}-第${row.version}稿.${extension}`;
+  link.download = displayText('content', 'draftFilename', {
+    0: String(row.title.replace(/[\\/:*?"<>|]/g, '-')),
+    1: String(row.version),
+    2: String(extension),
+  });
   link.href = url;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
@@ -15,7 +20,7 @@ export function chartCSV(row: VisualRevision, unit: string) {
     const text = /^[=+@-]/u.test(value) ? `'${value}` : value;
     return `"${text.replaceAll('"', '""')}"`;
   };
-  return `\uFEFF${[['项目', unit ? `数值（${unit}）` : '数值'].map(field).join(','), ...row.data.map((point) => `${field(point.label)},${point.value}`)].join('\r\n')}\r\n`;
+  return `\uFEFF${[[displayText('content', 'project'), unit ? displayText('content', 'value', { 0: String(unit) }) : displayText('content', 'exportValue')].map(field).join(','), ...row.data.map((point) => `${field(point.label)},${point.value}`)].join('\r\n')}\r\n`;
 }
 export function exportData(row: VisualRevision, unit: string) {
   download(row, chartCSV(row, unit), 'csv');
@@ -59,7 +64,7 @@ if(rail){
  const groups=all('.rail > div');
  const pinned=groups.find(g=>one('.pin[aria-pressed=true]',g));
  const main=groups.find(g=>g!==pinned)||pinned;
- const empty=document.createElement('div');empty.className='empty';empty.textContent='没有匹配的会话';rail.append(empty);
+ const empty=document.createElement('div');empty.className='empty';empty.textContent=rail.dataset.empty;rail.append(empty);
  let count=0;
  function filter(){
    const query=search?search.value.toLowerCase().trim():'';
@@ -70,7 +75,7 @@ if(rail){
  function select(row){for(const item of all('.item',rail)){item.toggleAttribute('data-active',item===row);one('button',item).setAttribute('aria-current',item===row?'page':'false')}}
  function pin(row,on){
    const button=one('.pin',row);
-   button.setAttribute('aria-pressed',String(on));button.title=on?'取消置顶':'置顶';
+   button.setAttribute('aria-pressed',String(on));button.title=on?rail.dataset.unpin:rail.dataset.pin;
    button.setAttribute('aria-label',button.title+one('button',row).textContent);
    (on?pinned:row.original).append(row);filter();
  }
@@ -81,7 +86,7 @@ if(rail){
    if(!button)return;
    if(button.closest('header')){
      const row=first.cloneNode(true);row.original=main;
-     one('button',row).textContent='新会话 '+(++count);main.append(row);
+     one('button',row).textContent=rail.dataset.newChat+' '+(++count);main.append(row);
      if(search)search.value='';
      if(one('.pin',row))pin(row,false);
      select(row);filter();return;
@@ -103,6 +108,14 @@ if(chart){
  };
 }`;
 export async function exportPreview(row: VisualRevision, doc: Document) {
+  const rail = doc.querySelector<HTMLElement>('.rail');
+  if (rail)
+    Object.assign(rail.dataset, {
+      empty: displayText('content', 'noMatchingChats'),
+      unpin: displayText('content', 'unpin'),
+      pin: displayText('content', 'pin'),
+      newChat: displayText('content', 'newChat'),
+    });
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(offline));
   const token = btoa(String.fromCharCode(...new Uint8Array(hash)));
   const policy = doc.querySelector<HTMLMetaElement>('meta[http-equiv="Content-Security-Policy"]')!;
@@ -110,6 +123,9 @@ export async function exportPreview(row: VisualRevision, doc: Document) {
   const script = doc.createElement('script');
   script.textContent = offline;
   doc.body.append(script);
-  doc.title = `${row.title} · 第 ${row.version} 稿`;
+  doc.title = displayText('content', 'draftTitle', {
+    0: String(row.title),
+    1: String(row.version),
+  });
   download(row, `<!doctype html>${doc.documentElement.outerHTML}`, 'html');
 }

@@ -12,6 +12,7 @@ import {
 import { type CSSProperties, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
+import { currentLanguage, displayText, useLanguage, useTranslation } from '../i18n';
 import { exportPreview } from './export';
 import { frameDocument } from './frame-style';
 
@@ -23,7 +24,7 @@ export type VisualTrial = {
   query?: string;
   active?: string;
   pins?: string[];
-  items?: string[];
+  items?: number[];
   point?: number | null;
 };
 type Props = {
@@ -32,8 +33,14 @@ type Props = {
   trial: VisualTrial;
   update: (change: VisualTrial) => void;
 };
-const samples = ['构图参考.png', '产品简报.pdf', '访谈摘录.txt'];
+const samples = () => [
+  displayText('content', 'referencePng'),
+  displayText('content', 'productBriefPdf'),
+  displayText('content', 'interviewTxt'),
+];
 function Composer({ params: p, trial, update }: Props) {
+  const localize = useTranslation('content');
+
   const [open, setOpen] = useState(false);
   const editor = useRef<HTMLTextAreaElement>(null);
   const text = trial.text ?? '';
@@ -51,11 +58,11 @@ function Composer({ params: p, trial, update }: Props) {
   const model = p.showModel && (
     <label className="mode">
       <select
-        aria-label="选择模型"
-        value={trial.model ?? 'Kite 平衡'}
+        aria-label={localize('selectModel')}
+        value={trial.model ?? localize('kiteBalanced')}
         onChange={(e) => update({ model: e.target.value })}
       >
-        {['Kite 快速', 'Kite 平衡', 'Kite 深度'].map((name) => (
+        {[localize('kiteFast'), localize('kiteBalanced'), localize('kiteDeep')].map((name) => (
           <option key={name}>{name}</option>
         ))}
       </select>
@@ -74,7 +81,7 @@ function Composer({ params: p, trial, update }: Props) {
           <button
             className="file"
             type="button"
-            aria-label="移除附件"
+            aria-label={localize('removeAttachment')}
             onClick={() => update({ file: undefined })}
           >
             <FileTextIcon size={16} />
@@ -98,7 +105,7 @@ function Composer({ params: p, trial, update }: Props) {
           {p.side === 'left' && model}
           <textarea
             ref={editor}
-            aria-label="试用输入框"
+            aria-label={localize('tryComposer')}
             rows={1}
             maxLength={2000}
             placeholder={String(p.placeholder)}
@@ -118,7 +125,7 @@ function Composer({ params: p, trial, update }: Props) {
             }}
           />
           <fieldset
-            aria-label="添加附件"
+            aria-label={localize('attach')}
             className="attach"
             onBlur={(e) => {
               if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false);
@@ -127,15 +134,15 @@ function Composer({ params: p, trial, update }: Props) {
             <button
               type="button"
               className="round"
-              aria-label="添加示例附件"
-              title="添加示例附件"
+              aria-label={localize('addSampleAttachment')}
+              title={localize('addSampleAttachment')}
               aria-expanded={open}
               onClick={() => setOpen(!open)}
             >
               <PlusIcon size={19} />
             </button>
             <div className="addmenu" hidden={!open}>
-              {samples.map((name, i) => (
+              {samples().map((name, i) => (
                 <button
                   type="button"
                   key={name}
@@ -155,8 +162,8 @@ function Composer({ params: p, trial, update }: Props) {
           <button
             type="button"
             className="round go"
-            aria-label="发送"
-            title="发送"
+            aria-label={localize('send')}
+            title={localize('send')}
             disabled={!ready}
             onClick={send}
           >
@@ -168,53 +175,78 @@ function Composer({ params: p, trial, update }: Props) {
   );
 }
 const entries = [
-  { title: '调整消息输入框', project: 'Kite', time: '刚刚', date: '今天' },
-  { title: '侧边栏交互探索', project: 'Kite', time: '10:42', date: '今天' },
-  { title: '移动端排版检查', project: '工作台', time: '09:16', date: '今天' },
-  { title: '整理访谈记录', project: '工作台', time: '昨天', date: '昨天' },
-  { title: '搜索结果排序', project: 'Kite', time: '昨天', date: '昨天' },
-];
+  { id: 'adjustComposer', project: 'kite', time: 'now', date: 'today' },
+  { id: 'sidebarInteractions', project: 'kite', time: '10:42', date: 'today' },
+  { id: 'mobileLayoutReview', project: 'workbench', time: '09:16', date: 'today' },
+  { id: 'organizeInterviews', project: 'workbench', time: 'yesterday', date: 'yesterday' },
+  { id: 'sortSearchResults', project: 'kite', time: 'yesterday', date: 'yesterday' },
+] as const;
+
 function Sidebar({ params: p, trial, update }: Props) {
-  const pins = trial.pins ?? [entries[0]!.title];
+  const localize = useTranslation('content');
+  const pins = trial.pins ?? [entries[0].id];
   const query = p.search ? (trial.query ?? '') : '';
-  const groups = new Map<string, string[]>();
   const items = [
-    ...(trial.items ?? []).map((title) => ({ title, project: 'Kite', date: '今天', time: '刚刚' })),
-    ...entries,
+    ...(trial.items ?? []).map((number) => ({
+      id: 'new-' + number,
+      title: localize('frameNewChat', { 0: String(number) }),
+      project: 'kite' as const,
+      date: 'today' as const,
+      time: localize('justNow'),
+    })),
+    ...entries.map((row) => ({
+      ...row,
+      title: localize(row.id),
+      time:
+        row.time === 'now'
+          ? localize('justNow')
+          : row.time === 'yesterday'
+            ? localize('yesterday')
+            : row.time,
+    })),
   ];
+  const headings = {
+    pinned: localize('pin'),
+    today: localize('today'),
+    yesterday: localize('yesterday'),
+    workbench: localize('workbench'),
+    kite: 'Kite',
+    all: '',
+  };
+  const groups = new Map<keyof typeof headings, typeof items>();
   for (const row of items) {
     if (!row.title.toLowerCase().includes(query.trim().toLowerCase())) continue;
     const group =
-      p.pin && pins.includes(row.title)
-        ? '置顶'
+      p.pin && pins.includes(row.id)
+        ? 'pinned'
         : p.groupBy === 'date'
           ? row.date
           : p.groupBy === 'project'
             ? row.project
-            : '';
+            : 'all';
     const groupItems = groups.get(group) ?? [];
-    groupItems.push(row.title);
+    groupItems.push(row);
     groups.set(group, groupItems);
   }
   return (
     <div className="surface navigation" data-accent={p.accent}>
       <section
         className="rail"
-        aria-label="会话侧边栏"
+        aria-label={localize('chatSidebar')}
         data-dense={p.density === 'compact' ? '' : undefined}
         style={{ width: Number(p.width) }}
       >
         <header>
-          会话
+          {localize('trajectoryDetailsChat')}
           <button
             type="button"
-            title="新会话"
-            aria-label="新会话"
+            title={localize('newChat')}
+            aria-label={localize('newChat')}
             onClick={() => {
-              const title = `新会话 ${(trial.items?.length ?? 0) + 1}`;
+              const number = (trial.items?.[0] ?? 0) + 1;
               update({
-                items: [title, ...(trial.items ?? [])].slice(0, 30),
-                active: title,
+                items: [number, ...(trial.items ?? [])].slice(0, 30),
+                active: 'new-' + number,
                 query: '',
               });
             }}
@@ -226,48 +258,48 @@ function Sidebar({ params: p, trial, update }: Props) {
           <label className="search">
             <MagnifyingGlassIcon size={16} />
             <input
-              aria-label="搜索会话"
-              placeholder="搜索会话"
+              aria-label={localize('searchChats')}
+              placeholder={localize('searchChats')}
               value={query}
               maxLength={60}
               onChange={(e) => update({ query: e.target.value })}
             />
           </label>
         )}
-        {!groups.size && <div className="empty">没有匹配的会话</div>}
+        {!groups.size && <div className="empty">{localize('noMatchingChats')}</div>}
         {[...groups]
-          .sort(([a], [b]) => Number(b === '置顶') - Number(a === '置顶'))
-          .map(([group, titles]) => (
+          .sort(([a], [b]) => Number(b === 'pinned') - Number(a === 'pinned'))
+          .map(([group, rows]) => (
             <div key={group}>
-              {group && <h3>{group}</h3>}
-              {titles.map((title) => {
-                const pinned = pins.includes(title);
-                const active = title === (trial.active ?? entries[1]!.title);
+              {headings[group] && <h3>{headings[group]}</h3>}
+              {rows.map(({ id, title, time }) => {
+                const pinned = pins.includes(id);
+                const active = id === (trial.active ?? entries[1].id);
                 return (
                   <div
                     className="item"
                     data-active={active ? '' : undefined}
-                    key={title}
+                    key={id}
                     style={{ borderRadius: Number(p.radius) }}
                   >
                     <button
                       type="button"
                       aria-current={active ? 'page' : undefined}
-                      onClick={() => update({ active: title })}
+                      onClick={() => update({ active: id })}
                     >
                       {title}
                     </button>
-                    {p.times && <time>{items.find((v) => v.title === title)?.time}</time>}
+                    {p.times && <time>{time}</time>}
                     {p.pin && (
                       <button
                         type="button"
                         className="pin"
-                        aria-label={(pinned ? '取消置顶' : '置顶') + title}
-                        title={pinned ? '取消置顶' : '置顶'}
+                        aria-label={(pinned ? localize('unpin') : localize('pin')) + title}
+                        title={pinned ? localize('unpin') : localize('pin')}
                         aria-pressed={pinned}
                         onClick={() =>
                           update({
-                            pins: pinned ? pins.filter((v) => v !== title) : [title, ...pins],
+                            pins: pinned ? pins.filter((v) => v !== id) : [id, ...pins],
                           })
                         }
                       >
@@ -294,7 +326,8 @@ function Chart({ row, params: p, trial, update }: Props) {
   const points = data
     .map((entry, index) => `${((index + 0.5) * 100) / data.length},${y(entry.value)}`)
     .join(' ');
-  const format = (value: number) => value.toLocaleString('zh-CN', { maximumSignificantDigits: 10 });
+  const format = (value: number) =>
+    value.toLocaleString(currentLanguage(), { maximumSignificantDigits: 10 });
   return (
     <div className="surface chart" data-accent={p.accent} data-unit={unit}>
       <header>
@@ -367,6 +400,9 @@ function Chart({ row, params: p, trial, update }: Props) {
   );
 }
 export function VisualFrame(props: Props & { onEscape: () => void; onInteract: () => void }) {
+  const localize = useTranslation('content');
+
+  const language = useLanguage();
   const [body, setBody] = useState<HTMLElement>();
   // Detaching a cached conversation discards its iframe document. The initial
   // same-origin blank document is already available at ref attachment, before
@@ -376,12 +412,15 @@ export function VisualFrame(props: Props & { onEscape: () => void; onInteract: (
     const doc = frame.contentDocument;
     if (doc?.URL !== 'about:blank' || !doc.body) throw Error('visual_frame_unavailable');
     const template = new DOMParser().parseFromString(frameDocument, 'text/html');
-    doc.documentElement.lang = template.documentElement.lang;
+    doc.documentElement.lang = currentLanguage();
     doc.head.replaceChildren(
       ...Array.from(template.head.children, (el) => doc.importNode(el, true)),
     );
     setBody(doc.body);
   }, []);
+  useLayoutEffect(() => {
+    if (body) body.ownerDocument.documentElement.lang = language;
+  }, [body, language]);
   const { onInteract, onEscape } = props;
   useLayoutEffect(() => {
     if (!body) return;
@@ -424,7 +463,7 @@ export function VisualFrame(props: Props & { onEscape: () => void; onInteract: (
   return (
     <>
       <iframe
-        title={`${row.title} · 第 ${row.version} 稿`}
+        title={localize('draftTitle', { 0: String(row.title), 1: String(row.version) })}
         className="kv-frame"
         ref={attach}
         sandbox="allow-same-origin"
@@ -451,6 +490,7 @@ export function VisualFrame(props: Props & { onEscape: () => void; onInteract: (
 // local searches and host event handlers must never be serialized into a download.
 export function standaloneVisual(row: VisualRevision, params: VisualParams, point: number | null) {
   const doc = new DOMParser().parseFromString(frameDocument, 'text/html');
+  doc.documentElement.lang = currentLanguage();
   // In the client the toolbar and preview share a single canvas outside the iframe.
   doc.documentElement.setAttribute('data-standalone', '');
   doc.body.toggleAttribute('data-dark', document.documentElement.dataset.theme === 'dark');

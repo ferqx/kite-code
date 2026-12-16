@@ -23,6 +23,7 @@ import {
 } from '../src/tool-messages-bridge';
 import { nativeToolDisplayTarget, nativeToolRequestTarget } from '../src/tool-request-target';
 import { nativeMcpServerName } from './mcp-tool-label';
+import { nativeText } from './native-copy';
 import { nativeToolImages } from './tool-images';
 
 function receiptImages(execution: Execution) {
@@ -1508,7 +1509,7 @@ export function nativeToolMessageFact({
     execution.definitionVersion === '1' &&
     execution.status === 'succeeded'
       ? planLocation?.split(/[\\/]/).at(-1) ||
-        (details?.current === null && details.plan === null ? '暂无计划' : undefined)
+        (details?.current === null && details.plan === null ? nativeText('noPlanYet') : undefined)
       : undefined;
   const planReadFile =
     planReadTarget && planLocation && typeof object(details?.plan)?.body === 'string';

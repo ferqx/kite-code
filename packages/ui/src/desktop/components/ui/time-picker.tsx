@@ -1,3 +1,5 @@
+import { useTranslation } from '../../i18n';
+
 import { Input } from './input';
 
 /** shadcn Date Picker / Time Picker input composition, at schedule minute precision. */
@@ -14,13 +16,15 @@ export function TimePicker({
   disabled?: boolean;
   form?: string;
 }) {
+  const uiText = useTranslation('activity');
+
   return (
     <Input
       id={id}
       form={form}
       type="time"
       step={60}
-      aria-label="时间"
+      aria-label={uiText('time')}
       value={value}
       onChange={(event) => onValueChange(event.target.value)}
       disabled={disabled}

@@ -5,6 +5,8 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from '../components/ui/accordion';
+import { useTranslation } from '../i18n';
+
 import { MessageContent } from '../MessageContent';
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
@@ -23,23 +25,25 @@ const sequence = (value: unknown): string | undefined => {
 
 /** A readable view of the original delegated prompt, never a reconstructed child task. */
 export function TrajectoryDelegation({ data }: { data: unknown }) {
+  const localize = useTranslation('content');
+
   const input = record(data);
   if (typeof input?.prompt !== 'string') return null;
   return (
     <Accordion type="multiple" defaultValue={['task']} className="trajectory-content-accordion">
       <AccordionItem value="task">
-        <AccordionTrigger>委派任务</AccordionTrigger>
+        <AccordionTrigger>{localize('delegatedTask')}</AccordionTrigger>
         <AccordionContent>
           <dl className="trajectory-metadata">
             {typeof input.taskName === 'string' && (
               <>
-                <dt>任务名称</dt>
+                <dt>{localize('taskName')}</dt>
                 <dd>{input.taskName}</dd>
               </>
             )}
             {typeof input.preset === 'string' && (
               <>
-                <dt>预设角色</dt>
+                <dt>{localize('presetRole')}</dt>
                 <dd>{input.preset}</dd>
               </>
             )}
@@ -47,7 +51,7 @@ export function TrajectoryDelegation({ data }: { data: unknown }) {
           {input.prompt.length ? (
             <MessageContent text={input.prompt} streaming={false} />
           ) : (
-            <p>已保存的委派正文为空。</p>
+            <p>{localize('savedDelegationIsEmpty')}</p>
           )}
         </AccordionContent>
       </AccordionItem>
@@ -57,6 +61,8 @@ export function TrajectoryDelegation({ data }: { data: unknown }) {
 
 /** Sequence numbers belong to the saved message selection, not trajectory event cursors. */
 export function TrajectoryContextSelection({ data }: { data: unknown }) {
+  const localize = useTranslation('content');
+
   const body = record(data),
     selection = record(body?.selection),
     compression = record(body?.compression);
@@ -82,22 +88,30 @@ export function TrajectoryContextSelection({ data }: { data: unknown }) {
       <AccordionItem value="selection">
         <AccordionTrigger>
           {covered !== undefined || published !== undefined
-            ? '压缩覆盖与摘要发布'
-            : '压缩后保留的消息范围'}
+            ? localize('coverageAndPublication')
+            : localize('retainedMessagesAfterCompaction')}
         </AccordionTrigger>
         <AccordionContent>
           {covered !== undefined || published !== undefined ? (
             <dl className="trajectory-metadata">
               {covered !== undefined && (
                 <>
-                  <dt>压缩覆盖上界</dt>
-                  <dd>消息／上下文序号 {covered}</dd>
+                  <dt>{localize('coverageUpperBound')}</dt>
+                  <dd>
+                    {localize('messageContextIndex')} {covered}
+                  </dd>
                 </>
               )}
               {published !== undefined && (
                 <>
-                  <dt>摘要发布</dt>
-                  <dd>{published === '0' ? '尚未发布' : `消息／上下文序号 ${published}`}</dd>
+                  <dt>{localize('summaryPublication')}</dt>
+                  <dd>
+                    {published === '0'
+                      ? localize('notPublished')
+                      : localize('trajectoryOperationContentMessageContextIndex', {
+                          0: String(published),
+                        })}
+                  </dd>
                 </>
               )}
             </dl>
@@ -107,14 +121,18 @@ export function TrajectoryContextSelection({ data }: { data: unknown }) {
               <dl className="trajectory-metadata">
                 {boundary !== undefined && (
                   <>
-                    <dt>压缩边界消息</dt>
-                    <dd>消息序号 {boundary}</dd>
+                    <dt>{localize('compactionBoundaryMessage')}</dt>
+                    <dd>
+                      {localize('messageIndex')} {boundary}
+                    </dd>
                   </>
                 )}
                 {tail !== undefined && (
                   <>
-                    <dt>保留尾部消息</dt>
-                    <dd>从消息序号 {tail} 开始</dd>
+                    <dt>{localize('retainedTail')}</dt>
+                    <dd>
+                      {localize('fromMessage')} {tail} {localize('start')}
+                    </dd>
                   </>
                 )}
               </dl>
@@ -122,17 +140,19 @@ export function TrajectoryContextSelection({ data }: { data: unknown }) {
                 <ul>
                   {savedRanges.map((range, index) => (
                     <li key={index}>
-                      消息序号大于 {range.after}，至 {range.through}（含）
+                      {localize('messageIndexAbove')} {range.after}
+                      {localize('through')} {range.through}
+                      {localize('inclusive')}
                     </li>
                   ))}
                 </ul>
               )}
               {savedRanges.length !== ranges.length && (
-                <p role="status">部分已保存消息范围格式无法识别。</p>
+                <p role="status">{localize('someMessageRangesUnrecognized')}</p>
               )}
             </>
           ) : covered === undefined && published === undefined ? (
-            <p>此版本未保存可识别的消息范围；压缩摘要见该次已保存内容。</p>
+            <p>{localize('noRecognizedRangeSeeSavedSummary')}</p>
           ) : null}
         </AccordionContent>
       </AccordionItem>

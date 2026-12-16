@@ -1,3 +1,5 @@
+import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
+
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   type DesktopEditor,
@@ -8,7 +10,12 @@ import {
 import type { NativeSettingsRequestPort } from './native-bridge';
 import { NativeSettingsSelect } from './native-settings-select';
 
-const systemDefault: DesktopFileApplication = { id: 'system-default', label: '系统默认应用' };
+const systemDefault: DesktopFileApplication = {
+  id: 'system-default',
+  get label() {
+    return displayText('settings', 'systemDefault');
+  },
+};
 const fallback: DesktopFileApplications = {
   kind: 'settings.general.fileApplications',
   preferred: 'system-default',
@@ -29,6 +36,10 @@ export function NativeFileApplicationSettings({
   editor: DesktopEditor;
   onEditorChange(editor: DesktopEditor): void;
 }) {
+  const settingsCopy = useTranslation('settings');
+
+  const copy = useTranslation('common');
+
   const [catalog, setCatalog] = useState(fallback);
   const [menuCatalog, setMenuCatalog] = useState<DesktopFileApplications>();
   const [checking, setChecking] = useState(true);
@@ -66,9 +77,9 @@ export function NativeFileApplicationSettings({
 
   const visible = menuCatalog ?? catalog;
   const value = editor === 'auto' ? visible.preferred : editor;
-  const options = visible.applications.map(({ id, label, icon }) => ({
+  const options = visible.applications.map(({ id, label: appLabel, icon }) => ({
     value: id,
-    label,
+    label: id === 'system-default' ? copy('appDefault') : appLabel,
     disabled: false,
     content: (
       <span className="settings-file-application">
@@ -84,12 +95,12 @@ export function NativeFileApplicationSettings({
             aria-hidden="true"
           />
         )}
-        <span>{label}</span>
+        <span>{id === 'system-default' ? copy('appDefault') : appLabel}</span>
       </span>
     ),
   }));
   if (!options.some((option) => option.value === value)) {
-    const label = checking ? '已选应用' : '已选应用不可用';
+    const label = checking ? copy('chosenApp') : copy('missingApp');
     options.push({
       value,
       label,
@@ -105,13 +116,13 @@ export function NativeFileApplicationSettings({
   return (
     <label className="settings-row" htmlFor={id}>
       <span>
-        <strong>默认文件打开位置</strong>
-        <small>选择打开项目文件的应用。本次运行期间生效。</small>
-        {visible.incomplete && <small>部分应用暂时无法识别，重新打开菜单可重试。</small>}
+        <strong>{copy('openWith')}</strong>
+        <small>{copy('openHint')}</small>
+        {visible.incomplete && <small>{settingsCopy('someAppsCouldNotBeDetected')}</small>}
       </span>
       <NativeSettingsSelect
         id={id}
-        aria-label="默认文件打开位置"
+        aria-label={copy('openWith')}
         aria-busy={checking}
         disabled={checking}
         className="settings-file-application-trigger"

@@ -11,6 +11,7 @@ import {
   joinPromptReferences,
   useTextCopy,
 } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { type Ref, useRef, useState } from 'react';
 import { StoreIcon } from './native-plugin-storefront';
 
@@ -25,6 +26,8 @@ export function SkillMenu({
   remove?: { busy?: boolean; disabled?: boolean; confirm(): void };
   showFile?(reveal: boolean): Promise<void>;
 }) {
+  const settingsCopy = useTranslation('settings');
+
   const { copyMessage, copyState } = useTextCopy(body);
   const confirming = useRef(false);
   const [pending, setPending] = useState(false);
@@ -46,7 +49,7 @@ export function SkillMenu({
           variant="ghost"
           ref={triggerRef}
           aria-busy={remove?.busy || undefined}
-          aria-label="更多技能操作"
+          aria-label={settingsCopy('moreSkillActions')}
           disabled={pending || remove?.busy || (!body && !showFile && !remove)}
         >
           {remove?.busy ? (
@@ -67,14 +70,18 @@ export function SkillMenu({
       >
         {showFile && (
           <>
-            <DropdownMenuItem onSelect={() => void show(false)}>打开</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => void show(false)}>
+              {settingsCopy('open')}
+            </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => void show(true)}>
-              {/Mac/.test(navigator.platform) ? '在 Finder 中显示' : '在文件管理器中显示'}
+              {/Mac/.test(navigator.platform)
+                ? settingsCopy('showInFinder')
+                : settingsCopy('showInFileManager')}
             </DropdownMenuItem>
           </>
         )}
         <DropdownMenuItem disabled={!body} onSelect={() => void copyMessage()}>
-          复制 Markdown
+          {settingsCopy('copyMarkdown')}
         </DropdownMenuItem>
         {remove && (
           <>
@@ -87,7 +94,7 @@ export function SkillMenu({
                 remove.confirm();
               }}
             >
-              删除
+              {settingsCopy('delete')}
             </DropdownMenuItem>
           </>
         )}
@@ -107,6 +114,8 @@ export function TrySkill({
   disabled: boolean;
   onTry?(draft: string): void;
 }) {
+  const settingsCopy = useTranslation('settings');
+
   const reference = { kind: 'skill', id: id ?? '', name } as const;
   const references = id && addPromptReference([], reference);
   return (
@@ -121,7 +130,7 @@ export function TrySkill({
         }
       >
         <StoreIcon name="Comments" size={16} />
-        立即试用
+        {settingsCopy('tryNow')}
       </Button>
     )
   );

@@ -12,6 +12,7 @@ import {
   Switch,
   useErrorFeedback,
 } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type {
   NativeModelSettingsFacts,
@@ -50,6 +51,8 @@ export function useNativeModelSettings({
   hardBlocked = false,
   acquireWrite,
 }: NativeModelSettingsProps) {
+  const settingsCopy = useTranslation('settings');
+
   const errorFeedback = useErrorFeedback(onError);
   const identity = `${generation}/${selection?.storeId}/${selection?.session.id}/${selection?.viewSelection}`;
   const current = useRef(identity);
@@ -112,7 +115,7 @@ export function useNativeModelSettings({
   const groups = new Map<string, NativeModelSettingsFacts['models']>();
   const names = new Map<string, number>();
   for (const model of facts?.models ?? []) {
-    const provider = model.provider ?? '其他';
+    const provider = model.provider ?? settingsCopy('other');
     const group = groups.get(provider);
     if (group) group.push(model);
     else groups.set(provider, [model]);
@@ -146,7 +149,7 @@ export function useNativeModelSettings({
   const selectedModel = selectableModels.find((model) => model.id === facts?.defaultModelId);
   function modelName(model: NativeModelSettingsFacts['models'][number]) {
     const name = model.model ?? model.id;
-    return names.get(JSON.stringify([model.provider ?? '其他', name]))! > 1
+    return names.get(JSON.stringify([model.provider ?? settingsCopy('other'), name]))! > 1
       ? `${name} · ${model.id}`
       : name;
   }
@@ -172,6 +175,8 @@ export function useNativeModelSettings({
 }
 
 export function NativeDefaultModelSettings({ state }: { state: NativeModelSettingsState }) {
+  const settingsCopy = useTranslation('settings');
+
   const [query, setQuery] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -203,8 +208,8 @@ export function NativeDefaultModelSettings({ state }: { state: NativeModelSettin
       <div className="settings-card settings-model-current">
         <div className="settings-row">
           <span>
-            <strong>默认模型</strong>
-            <small>用于后续执行，正在运行的任务不受影响</small>
+            <strong>{settingsCopy('defaultModel')}</strong>
+            <small>{settingsCopy('appliesToFutureTasksRunningTasks')}</small>
           </span>
           <DropdownMenu
             open={menuOpen}
@@ -216,19 +221,21 @@ export function NativeDefaultModelSettings({ state }: { state: NativeModelSettin
             <DropdownMenuTrigger asChild>
               <Button
                 className="settings-model-trigger"
-                aria-label="默认模型"
+                aria-label={settingsCopy('defaultModel')}
                 disabled={!canWrite || !selectableModels.length}
               >
                 <span>
                   {selectedModel
-                    ? `${selectedModel.provider ?? '其他'} · ${modelName(selectedModel)}`
+                    ? `${selectedModel.provider ?? settingsCopy('other')} · ${modelName(selectedModel)}`
                     : reading
-                      ? '默认模型'
+                      ? settingsCopy('defaultModel')
                       : facts?.defaultModelId
-                        ? `${facts.defaultModelId} · 当前不可用`
+                        ? settingsCopy('modelSettings0Unavailable', {
+                            0: String(facts.defaultModelId),
+                          })
                         : selectableModels.length
-                          ? '选择模型'
-                          : '暂无可用模型'}
+                          ? settingsCopy('selectModel')
+                          : settingsCopy('noModelsAvailable')}
                 </span>
                 <svg aria-hidden="true" data-icon="inline-end" viewBox="0 0 24 24" fill="none">
                   <path d="m6 9 6 6 6-6" stroke="currentColor" strokeWidth="1.5" />
@@ -240,7 +247,7 @@ export function NativeDefaultModelSettings({ state }: { state: NativeModelSettin
               portalled={false}
               align="end"
               sideOffset={6}
-              aria-label="选择默认模型"
+              aria-label={settingsCopy('selectDefaultModel')}
               ref={menuRef}
               onKeyDown={(event) => {
                 if (event.key !== 'ArrowUp' || event.target === searchRef.current) return;
@@ -259,8 +266,8 @@ export function NativeDefaultModelSettings({ state }: { state: NativeModelSettin
                   ref={searchRef}
                   type="search"
                   className="settings-model-search"
-                  aria-label="搜索默认模型"
-                  placeholder="搜索模型、提供商或 ID"
+                  aria-label={settingsCopy('searchDefaultModels')}
+                  placeholder={settingsCopy('searchModelsProvidersOrIDs')}
                   value={query}
                   onChange={(event) => setQuery(event.currentTarget.value)}
                   onKeyDown={(event) => {
@@ -305,7 +312,7 @@ export function NativeDefaultModelSettings({ state }: { state: NativeModelSettin
                             key={model.id}
                             value={model.id}
                             indicatorPosition="end"
-                            aria-label={`设为默认 ${model.id}`}
+                            aria-label={settingsCopy('set0AsDefault', { 0: String(model.id) })}
                             disabled={!canWrite || model.id === selectedModel?.id}
                             onSelect={() => {
                               if (canWrite && model.id !== selectedModel?.id)
@@ -331,7 +338,11 @@ export function NativeDefaultModelSettings({ state }: { state: NativeModelSettin
                   [model.id, model.model ?? '', model.provider ?? ''].some((value) =>
                     value.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
                   ),
-                ) && <p className="settings-model-search-empty">没有匹配的可用模型</p>}
+                ) && (
+                  <p className="settings-model-search-empty">
+                    {settingsCopy('noMatchingModelsAvailable')}
+                  </p>
+                )}
               </ScrollArea>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -343,16 +354,22 @@ export function NativeDefaultModelSettings({ state }: { state: NativeModelSettin
 }
 
 export function NativeModelSettingsFeedback({ state }: { state: NativeModelSettingsState }) {
+  const settingsCopy = useTranslation('settings');
+
   const { generation, facts, reading, writing, error, write, unresolvedSubmissions } = state;
   return (
     <>
       {!state.errorFeedback && error && error !== 'model_input_budget_empty' && (
-        <p role="alert">模型配置不可用：{error}</p>
+        <p role="alert">
+          {settingsCopy('modelSettingsUnavailable')}
+          {error}
+        </p>
       )}
       {!state.errorFeedback &&
         facts?.errors.map((code) => (
           <p role="alert" key={code}>
-            配置诊断：{code}
+            {settingsCopy('configurationDiagnostics')}
+            {code}
           </p>
         ))}
       {facts &&
@@ -361,24 +378,24 @@ export function NativeModelSettingsFeedback({ state }: { state: NativeModelSetti
         !reading &&
         !writing &&
         !error &&
-        !facts.errors.length && <p role="status">当前配置不可修改。</p>}
+        !facts.errors.length && <p role="status">{settingsCopy('cannotEditCurrentSettings')}</p>}
       {!!unresolvedSubmissions.length && (
-        <section aria-label="待确认的模型更改">
+        <section aria-label={settingsCopy('pendingModelChanges')}>
           {unresolvedSubmissions.map((submission) => (
             <article key={submission.commandId}>
               <p role="status">
                 {submission.operation.kind === 'default'
-                  ? '默认模型'
+                  ? settingsCopy('defaultModel')
                   : submission.operation.kind === 'contextWindow'
-                    ? '上下文长度'
+                    ? settingsCopy('contextLength')
                     : submission.operation.kind === 'providerEfforts'
-                      ? '提供商思考强度'
+                      ? settingsCopy('providerReasoningEffort')
                       : submission.operation.kind === 'modelRole'
-                        ? '模型角色'
+                        ? settingsCopy('modelRoles')
                         : submission.operation.enabled
-                          ? '模型启用'
-                          : '模型禁用'}
-                更改结果待确认。
+                          ? settingsCopy('modelEnabled')
+                          : settingsCopy('modelDisabled')}
+                {settingsCopy('changePendingConfirmation')}
               </p>
               <Button
                 type="button"
@@ -391,7 +408,7 @@ export function NativeModelSettingsFeedback({ state }: { state: NativeModelSetti
                   })
                 }
               >
-                查看结果
+                {settingsCopy('viewResult')}
               </Button>
             </article>
           ))}
@@ -410,11 +427,13 @@ export function NativeModelSwitch({
   model: NativeModelSettingsFacts['models'][number];
   id?: string;
 }) {
+  const settingsCopy = useTranslation('settings');
+
   const { generation, facts, canToggle, write } = state;
   return (
     <Switch
       id={id}
-      aria-label={`启用模型 ${model.id}`}
+      aria-label={settingsCopy('enableModel0', { 0: String(model.id) })}
       checked={model.enabled}
       aria-checked={model.enabled}
       disabled={!canToggle}
@@ -442,6 +461,8 @@ export function NativeModelSettingsRows({
   state: NativeModelSettingsState;
   modelIds?: readonly string[];
 }) {
+  const settingsCopy = useTranslation('settings');
+
   const rowId = useId();
   const { facts, reading, writing, groups, modelName } = state;
   const renderRows = (models: NativeModelSettingsFacts['models']) =>
@@ -480,21 +501,23 @@ export function NativeModelSettingsRows({
             : 'degraded';
         return (
           <section
-            aria-label={`模型提供商 ${provider}`}
+            aria-label={settingsCopy('modelProvider0', { 0: String(provider) })}
             className="settings-model-provider"
             key={provider}
           >
             <div className="settings-model-provider-heading">
               <div className="settings-model-provider-identity">
                 <strong>{provider}</strong>
-                <span>{models.length} 个模型</span>
+                <span>
+                  {models.length} {settingsCopy('models')}
+                </span>
               </div>
               <span className="settings-model-status" data-readiness={readiness}>
                 {readiness === 'ready'
-                  ? '配置可用'
+                  ? settingsCopy('configurationAvailable')
                   : readiness === 'degraded'
-                    ? '部分配置可用'
-                    : '配置不完整'}
+                    ? settingsCopy('partiallyAvailable')
+                    : settingsCopy('incompleteConfiguration')}
               </span>
             </div>
             <div className="settings-model-options">{renderRows(models)}</div>
@@ -502,37 +525,41 @@ export function NativeModelSettingsRows({
         );
       })}
       {facts && !facts.errors.length && !facts.models.length && (
-        <p className="settings-model-empty">尚无模型配置，请连接提供商。</p>
+        <p className="settings-model-empty">{settingsCopy('noModelsConfiguredConnectAProvider')}</p>
       )}
     </div>
   );
 }
 
 export function NativeModelSettings(props: NativeModelSettingsProps) {
+  const settingsCopy = useTranslation('settings');
+
   const state = useNativeModelSettings(props);
   return (
     <section
-      aria-label="模型设置"
+      aria-label={settingsCopy('modelSettings')}
       className="settings-models"
       aria-busy={state.reading || undefined}
     >
       <div className="settings-models-title">
         <div>
-          <h2>模型</h2>
-          <p className="settings-models-description">选择默认模型，管理任务中可用的模型。</p>
+          <h2>{settingsCopy('model')}</h2>
+          <p className="settings-models-description">
+            {settingsCopy('selectADefaultModelAndManage')}
+          </p>
         </div>
         <Button
           type="button"
           disabled={state.reading || state.writing}
           onClick={() => void state.refresh()}
         >
-          刷新配置
+          {settingsCopy('refreshSettings')}
         </Button>
       </div>
       <NativeDefaultModelSettings state={state} />
       <div className="settings-model-section-heading">
-        <h3>模型列表</h3>
-        <span>开启后显示在任务的模型列表中</span>
+        <h3>{settingsCopy('modelList')}</h3>
+        <span>{settingsCopy('enableToShowInTheTask')}</span>
       </div>
       <NativeModelSettingsRows state={state} />
     </section>

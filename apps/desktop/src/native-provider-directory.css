@@ -339,7 +339,7 @@
 }
 .kite-client
   .desktop-settings
-  .connection-models-count:is([data-status="只读"], [data-status="待配置"])
+  .connection-models-count:is([data-status="readOnly"], [data-status="notConfigured"])
   .provider-status-dot {
   background: var(--attention-foreground);
 }

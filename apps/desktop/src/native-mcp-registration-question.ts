@@ -1,4 +1,5 @@
 import type { Interaction } from '@kite-ai/client';
+import { displayText } from '@kite-ai/ui/desktop/messages';
 
 const record = (v: unknown): Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
@@ -67,13 +68,13 @@ export function nativeMcpRegistrationQuestionCopy(
     ...card,
     request: {
       ...record(card.request),
-      title: '添加 MCP 服务',
+      title: displayText('settings', 'addMCPService'),
       schema: {
-        title: '添加 MCP 服务',
+        title: displayText('settings', 'addMCPService'),
         description: `${source.name} · ${source.url}\n${
           source.allowConnection
-            ? '仅作用于当前工作区，不会立即连接或登录。'
-            : '仅添加到当前工作区，不会连接服务。'
+            ? displayText('settings', 'currentWorkspaceOnlyNoImmediateConnection')
+            : displayText('settings', 'addToThisWorkspaceOnlyWithout')
         }`,
         type: 'object',
         additionalProperties: false,
@@ -81,12 +82,17 @@ export function nativeMcpRegistrationQuestionCopy(
         properties: {
           decision: {
             title: source.allowConnection
-              ? '添加到当前工作区并允许连接？'
-              : '允许添加到当前工作区？',
+              ? displayText('settings', 'addToThisWorkspaceAndAllow')
+              : displayText('settings', 'allowAddingToThisWorkspace'),
             oneOf: [
-              { const: 'approved', title: source.allowConnection ? '添加并允许连接' : '添加' },
-              { const: 'rejected', title: '拒绝' },
-              { const: 'cancel', title: '取消' },
+              {
+                const: 'approved',
+                title: source.allowConnection
+                  ? displayText('settings', 'addAndAllowConnections')
+                  : displayText('settings', 'add'),
+              },
+              { const: 'rejected', title: displayText('settings', 'deny') },
+              { const: 'cancel', title: displayText('settings', 'cancel') },
             ],
           },
         },

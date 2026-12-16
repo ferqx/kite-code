@@ -1,6 +1,7 @@
 import type { Message } from '@kite-ai/client';
 import { fallbackSessionTitle } from '@kite-ai/trajectory';
 import { isMcpSourceReview, questionDraftKey } from '@kite-ai/ui';
+import { displayText, useLanguage } from '@kite-ai/ui/desktop/messages';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type BrowserDraftDocument, composeBrowserDraft } from '../browser-annotation-content';
 import type { BrowserAnnotationDrafts } from '../browser-annotation-drafts';
@@ -198,7 +199,7 @@ export function useConversationInput(
       !files.length &&
       !browserNotes.get(draftKey).length
     ) {
-      void report(exitWorktree, false, '返回来源会话');
+      void report(exitWorktree, false, displayText('activity', 'backToSourceChat'));
       return;
     }
     if (!loadedPlanModes.current.has(draftKey)) return;
@@ -215,7 +216,7 @@ export function useConversationInput(
       };
       submittedText = composeBrowserDraft(noteDocument);
     } catch {
-      setNoteSaveError('注释快照尚未就绪或原发送结果待核实。');
+      setNoteSaveError('annotationSnapshotNotReadyOrOriginalDelivery');
       return;
     }
     if (!submittedText.trim() && !images.length && !files.length) return;
@@ -230,7 +231,7 @@ export function useConversationInput(
       ...noteBatch.entries.map((item) => item.imageId),
     ];
     if (imageIds.length > inputImageCount) {
-      setNoteSaveError('图片与注释快照合计不能超过10张。');
+      setNoteSaveError('imagesAndAnnotationSnapshotsCannotExceed10');
       return;
     }
     void writeInput(async () => {
@@ -615,20 +616,20 @@ export function useConversationInput(
     !imageDrafts.files(imageScope(selection.storeId, selection.session.id)).length &&
     !browserNotes.get(imageScope(selection.storeId, selection.session.id)).length;
   const currentSendLabel = localWorktreeExit
-    ? '返回来源会话'
+    ? displayText('activity', 'backToSourceChat')
     : activeInputRun
       ? planMode
-        ? '排队新的计划任务'
+        ? displayText('activity', 'queueANewPlanningTask')
         : executionUnconfirmed
-          ? '排队后续输入'
+          ? displayText('activity', 'queueFollowUp')
           : ['context.compress', 'context.compression.reset'].includes(
                 selection?.activeCommand?.kind ?? '',
               )
-            ? '排队压缩后的输入'
-            : '排队后续输入'
+            ? displayText('activity', 'queueInputAfterCompaction')
+            : displayText('activity', 'queueFollowUp')
       : planMode
-        ? '发送计划任务'
-        : '发送明确的新轮次';
+        ? displayText('activity', 'sendPlanningTask')
+        : displayText('activity', 'explicitlyStartANewTurn');
   useLayoutEffect(() => {
     if (!state || !selection || selected.current !== selection.session.id || frame.pendingSessionId)
       return;
@@ -961,6 +962,7 @@ export function useConversationInput(
     if (firstSaved) savedFirstInput.current = firstInputIdentity;
   }, [firstSaved, firstInputIdentity]);
   const failureNoticesSince = failureNoticeWindow.current;
+  const displayLanguage = useLanguage();
   const freshTranscript = useMemo(() => {
     if (!readingParent || !selection) {
       transcriptProjection.current.clear();
@@ -971,6 +973,7 @@ export function useConversationInput(
       };
     }
     const boundary = JSON.stringify([
+      displayLanguage,
       replyDisplayScope,
       selection.viewSelection ?? selection.viewGeneration,
       state?.historyEpoch,
@@ -1039,6 +1042,7 @@ export function useConversationInput(
     compressionProgress,
     manualCompressionCommands,
     manualCompressionNotice,
+    displayLanguage,
     replyDisplayScope,
     state?.historyEpoch,
     failureNoticesSince,
@@ -1422,7 +1426,7 @@ export function useConversationInput(
     firstResult?.commandId === inputIssue.id &&
     !firstResult.worktree &&
     inputIssue.reason !== 'native_request_too_large'
-      ? '未能启动工作树创建，草稿已保留。'
+      ? displayText('activity', 'couldNotStartWorktreeCreationDraftRetained')
       : nativeInputErrorText(inputIssue.phase, inputIssue.reason));
   const previousInputIssue = useRef<string | undefined>(undefined);
   const shownInputIssues = useRef(new Set<string>());

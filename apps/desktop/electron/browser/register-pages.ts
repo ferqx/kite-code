@@ -22,6 +22,7 @@ import {
 import { assertPanelMeasurement, currentPanelMeasurement } from '../../src/native-content-geometry';
 import { createAddressPopup } from '../browser-address-popup';
 import { nativeContentBounds, watchNativeContentWindow } from '../native-content-layout';
+import { nativeText } from '../native-copy';
 import { type NativeFrameObservation, waitForNativeFrame } from '../native-frame-readiness';
 import { assertNativeSender } from '../native-ipc';
 import { addNativeWindowView } from '../native-overlay-layer';
@@ -573,12 +574,12 @@ export function registerPages(
         return null;
       }
       const labels: Record<NativeBrowserMenuAction, string> = {
-        back: '后退',
-        forward: '前进',
-        reload: '刷新网页',
-        stop: '停止加载',
-        allowPopup: '允许网页打开一个窗口',
-        openPopupHere: '在当前标签打开',
+        back: nativeText('back'),
+        forward: nativeText('forward'),
+        reload: nativeText('reloadPage'),
+        stop: nativeText('stopLoading'),
+        allowPopup: nativeText('allowThisPageToOpenOneWindow'),
+        openPopupHere: nativeText('openInThisTab'),
       };
       return new Promise((resolve) => {
         let chosen: NativeBrowserMenuAction | null = null,
@@ -615,7 +616,7 @@ export function registerPages(
         const template: Electron.MenuItemConstructorOptions[] = [];
         const details = [...request.details];
         if (pendingPopup?.url && request.items.some((item) => item.action === 'openPopupHere'))
-          details.push(`目标来源 ${new URL(pendingPopup.url).origin}`);
+          details.push(`${nativeText('destinationOrigin')} ${new URL(pendingPopup.url).origin}`);
         for (const detail of details)
           for (const line of detail.split('\n')) {
             // Retain every character in readable disabled rows; ampersands are literal.

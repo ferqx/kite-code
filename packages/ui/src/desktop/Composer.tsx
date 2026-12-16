@@ -7,6 +7,8 @@ import {
   StopIcon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
+import { translate } from '@kite-ai/i18n';
+import { type DialogLanguage, dialogLanguage } from '@kite-ai/i18n/locale';
 import {
   type ReactNode,
   type Ref,
@@ -41,11 +43,9 @@ import { Spinner } from './components/ui/spinner';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './components/ui/tooltip';
 import { type ContextUsage, describeContextUsage } from './context-usage';
 import { useErrorFeedback } from './error-feedback';
-import {
-  FullPermissionConfirmationDialog,
-  fullPermissionConfirmationCopy,
-} from './FullPermissionConfirmationDialog';
+import { FullPermissionConfirmationDialog } from './FullPermissionConfirmationDialog';
 import { ImageGallery, type ImagePreviewSource } from './ImageGallery';
+import { displayText, useLanguage, useTranslation } from './i18n';
 import { ModelEffortSelector, type ModelOption, type ThinkingEffort } from './ModelEffortSelector';
 import { PermissionSelector } from './PermissionSelector';
 import { PromptEditor, type PromptEditorHandle, PromptReferenceIcon } from './PromptEditor';
@@ -71,7 +71,17 @@ import { ReadGate, useReadGate } from './ReadGate';
 import { formatTokenQuantity } from './token-quantity';
 import { Button } from './ui';
 
-const skillSourceLabels = { builtin: '内置', workspace: '工作区', user: '用户' };
+const skillSourceLabels = {
+  get builtin() {
+    return displayText('activity', 'builtIn');
+  },
+  get workspace() {
+    return displayText('activity', 'composerWorkspace');
+  },
+  get user() {
+    return displayText('activity', 'user');
+  },
+};
 const referenceCacheLimit = 64;
 
 export interface ComposerProps {
@@ -164,10 +174,13 @@ export interface ComposerProps {
   fullPermissionScope?: string;
   onPermissionChange?: (permission: 'accept_edits' | 'auto' | 'full') => void;
   confirmFullPermission?: (options: {
-    language: 'zh' | 'en';
+    language: DialogLanguage;
     signal: AbortSignal;
   }) => Promise<boolean>;
-  fullPermissionRequest?: { pending: boolean; open(language: 'zh' | 'en'): Promise<void> };
+  fullPermissionRequest?: {
+    pending: boolean;
+    open(language: DialogLanguage): Promise<void>;
+  };
   permissionDisabled?: boolean;
   permissionPending?: boolean;
   sessionLoading?: boolean;
@@ -217,6 +230,10 @@ function currentFullPermission(original: ComposerProps, latest: ComposerProps) {
 }
 const subscribeStaticDraft = () => () => {};
 export function Composer(incoming: ComposerProps) {
+  const uiText = useTranslation('activity');
+
+  const copy = useTranslation('common');
+
   const source = incoming.draftSource;
   const draft = useSyncExternalStore(
     source?.subscribe ?? subscribeStaticDraft,
@@ -559,7 +576,7 @@ export function Composer(incoming: ComposerProps) {
             id: 'new',
             trigger: '/' as const,
             label: '/new',
-            detail: '新对话',
+            detail: copy('newChat'),
             action: props.onNewConversation,
           },
         ]
@@ -570,7 +587,7 @@ export function Composer(incoming: ComposerProps) {
             id: 'compact',
             trigger: '/' as const,
             label: '/compact',
-            detail: '压缩当前会话上下文',
+            detail: copy('compact'),
             standalone: true,
             insert: '/compact',
             action: compact,
@@ -583,7 +600,7 @@ export function Composer(incoming: ComposerProps) {
             id: 'plan',
             trigger: '/' as const,
             label: '/plan',
-            detail: '开启计划模式',
+            detail: copy('enterPlan'),
             wholeDraft: true,
             commit: (text: string) => {
               updatePromptText(text);
@@ -649,7 +666,7 @@ export function Composer(incoming: ComposerProps) {
                       latest.onFilesSelected([file]);
                     }
                   } catch {
-                    onError?.('无法引用该文件，请检查附件数量后重试。');
+                    onError?.(uiText('cannotReferenceThisFileCheckAttachmentCount'));
                     return false;
                   }
                   latest.onChange(joinPromptReferences(draft, refs));
@@ -661,7 +678,7 @@ export function Composer(incoming: ComposerProps) {
                   name: entry.name,
                 });
                 if (!added) {
-                  onError?.('每条消息最多引用 12 个技能和插件。');
+                  onError?.(uiText('upTo12SkillAndPluginReferences'));
                   return false;
                 }
                 latest.onChange(joinPromptReferences(draft, added));
@@ -750,15 +767,15 @@ export function Composer(incoming: ComposerProps) {
         const validation =
           (error as { validationMessage?: string })?.validationMessage ??
           (code === 'input_file_count_limit'
-            ? '文件附件最多 128 个，请移除部分后重试。'
+            ? uiText('upTo128FilesAllowedRemoveSome')
             : code === 'input_image_too_large'
-              ? '图片为空或超过 16 MiB，请缩小后重试。'
+              ? uiText('imageIsEmptyOrOver16Mib')
               : code === 'input_image_count_limit'
-                ? `每条消息最多添加 ${original.imageLimit ?? 10} 张图片，请减少数量后重试。`
+                ? uiText('limitImagesPerMessageRemoveSomeAnd', [original.imageLimit ?? 10])
                 : code === 'input_image_window_count_limit'
-                  ? '当前窗口待发送图片过多，请移除其他会话中的部分图片后重试。'
+                  ? uiText('tooManyPendingImagesRemoveImagesFrom')
                   : code === 'input_file_too_large'
-                    ? '文件超过 256 MiB，请缩小后重试。'
+                    ? uiText('fileExceeds256MibReduceItsSize')
                     : undefined);
         if (validation) {
           setAttachmentMenuOpen(false);
@@ -767,8 +784,8 @@ export function Composer(incoming: ComposerProps) {
         } else {
           const message =
             code === 'file_picker_restart_required'
-              ? '文件选择功能尚未加载，请完全退出并重新打开应用。'
-              : '无法添加文件，请重试。';
+              ? uiText('filePickerNotLoadedQuitAndReopen')
+              : uiText('couldNotAddFileTryAgain');
           if (onError) {
             if (errorCallback.current === onError) onError(message);
           } else setFileError(message);
@@ -785,10 +802,8 @@ export function Composer(incoming: ComposerProps) {
       }
     }
   }
-  const permissionLanguage =
-    typeof navigator !== 'undefined' && navigator.language?.toLowerCase().startsWith('zh')
-      ? 'zh'
-      : 'en';
+  const locale = useLanguage();
+  const permissionLanguage = dialogLanguage(locale);
   async function confirmFullPermission() {
     const original = current.current;
     if (fullConfirmation.current || !currentFullPermission(original, original)) return;
@@ -849,9 +864,7 @@ export function Composer(incoming: ComposerProps) {
       !!props.contextHasInput);
   const canSend = !!props.onSend && !props.sendDisabled && inputReady;
   const sendLabel =
-    compact && props.draft.trim().toLowerCase() === '/compact'
-      ? '压缩当前会话上下文'
-      : props.sendLabel;
+    compact && props.draft.trim().toLowerCase() === '/compact' ? copy('compact') : props.sendLabel;
   const submitPrompt = (text: string, send: (() => void) | undefined) => {
     const plan = props.onPlanChange && /^\s*\/plan(?:\s+|$)/i.exec(text);
     if (plan) {
@@ -877,9 +890,13 @@ export function Composer(incoming: ComposerProps) {
   const cacheDescription =
     cacheHitPercentage === undefined
       ? cacheMetricsLoading
-        ? '正在读取缓存用量'
-        : '暂无缓存用量数据'
-      : `缓存命中率 ${cacheHitPercentage}%，缓存命中 ${props.cacheMetrics!.cacheHitTokens} / ${cacheTokenTotal} tokens`;
+        ? uiText('loadingCacheUsage')
+        : uiText('noCacheUsageData')
+      : uiText('cacheHitRateTokens', [
+          cacheHitPercentage,
+          props.cacheMetrics!.cacheHitTokens,
+          cacheTokenTotal,
+        ]);
   const fullPermissionPending = confirmingFull || props.fullPermissionRequest?.pending;
   const permissionControl = (props.permission ||
     props.sessionLoading ||
@@ -948,7 +965,7 @@ export function Composer(incoming: ComposerProps) {
   );
   const permissionError = fullPermissionError && (
     <p className="composer-input-error" role="alert">
-      {fullPermissionConfirmationCopy[permissionLanguage].failed}
+      {translate(locale, 'permissions', 'confirmationFailed')}
     </p>
   );
   if (props.promptHidden) {
@@ -1040,7 +1057,7 @@ export function Composer(incoming: ComposerProps) {
             type="file"
             multiple
             hidden
-            aria-label="选择文件"
+            aria-label={uiText('chooseFiles')}
             onChange={(event) => {
               const selected = fileDialog.current;
               fileDialog.current = null;
@@ -1058,7 +1075,7 @@ export function Composer(incoming: ComposerProps) {
           />
         )}
         {(!!props.images?.length || !!otherFiles.length) && (
-          <section className="composer-attachments" aria-label="待发送附件">
+          <section className="composer-attachments" aria-label={uiText('pendingAttachments')}>
             {otherFiles.map((file) => (
               <AttachmentCard
                 name={file.name}
@@ -1066,7 +1083,7 @@ export function Composer(incoming: ComposerProps) {
                 remove={
                   props.onRemoveFile
                     ? {
-                        label: `移除附件 ${file.name}`,
+                        label: uiText('removeAttachment', [file.name]),
                         action: () => props.onRemoveFile?.(file.id),
                         disabled: props.disabled || props.readOnly,
                       }
@@ -1085,7 +1102,10 @@ export function Composer(incoming: ComposerProps) {
                 name={image.name}
                 key={`image:${image.id}`}
                 preview={{
-                  label: `预览图片 ${image.name}${image.previewFrame === 'first' ? '（动画首帧）' : ''}`,
+                  label: uiText('previewImage', [
+                    image.name,
+                    image.previewFrame === 'first' ? uiText('firstAnimationFrame') : '',
+                  ]),
                   busy: !image.url && !image.previewError && !image.error,
                   disabled: props.disabled || props.readOnly || !!image.error,
                   open: () => setPreviewImageId(image.id),
@@ -1095,7 +1115,7 @@ export function Composer(incoming: ComposerProps) {
                     <>
                       <img src={image.url} alt={image.name} decoding="async" />
                       {image.previewFrame === 'first' && (
-                        <span className="image-preview-frame-label">动画首帧</span>
+                        <span className="image-preview-frame-label">{uiText('firstFrame')}</span>
                       )}
                     </>
                   ) : image.previewError && !image.error && !onError ? (
@@ -1107,7 +1127,7 @@ export function Composer(incoming: ComposerProps) {
                 remove={
                   props.onRemoveImage
                     ? {
-                        label: `移除图片 ${image.name}`,
+                        label: uiText('removeImage', [image.name]),
                         action: () => props.onRemoveImage?.(image.id),
                         disabled: props.disabled || props.readOnly,
                       }
@@ -1127,13 +1147,16 @@ export function Composer(incoming: ComposerProps) {
           referenceRootLabel={props.promptReferenceRootLabel}
           beforeInput={
             legacyReferences.length > 0 && (
-              <fieldset className="prompt-context-labels" aria-label="这条消息的引用">
+              <fieldset className="prompt-context-labels" aria-label={uiText('messageReferences')}>
                 {legacyReferences.map((ref) => (
                   <NativeButton
                     key={`${ref.kind}:${ref.id}`}
                     type="button"
                     disabled={props.disabled || props.readOnly}
-                    aria-label={`移除${ref.kind === 'skill' ? '技能' : '插件'} ${ref.name}`}
+                    aria-label={uiText('remove', [
+                      ref.kind === 'skill' ? uiText('skills') : copy('plugins'),
+                      ref.name,
+                    ])}
                     title={ref.name}
                     onClick={() =>
                       props.onChange(
@@ -1157,7 +1180,7 @@ export function Composer(incoming: ComposerProps) {
           inputRef={editor}
           value={promptDocument.text}
           scopeKey={props.scopeKey ?? 'composer'}
-          label={props.inputLabel ?? '任务输入'}
+          label={props.inputLabel ?? copy('input')}
           placeholder={props.inputPlaceholder}
           disabled={props.disabled && !props.sending}
           onChange={updatePromptText}
@@ -1186,7 +1209,7 @@ export function Composer(incoming: ComposerProps) {
           <div
             className="flex items-center gap-2 px-3 py-1 text-sm text-muted-foreground"
             role="status"
-            aria-label="正在添加附件"
+            aria-label={copy('adding')}
           >
             <Spinner aria-hidden="true" />
             <Button
@@ -1199,7 +1222,7 @@ export function Composer(incoming: ComposerProps) {
                 setPickingFiles(false);
               }}
             >
-              取消添加
+              {copy('cancelAdd')}
             </Button>
           </div>
         )}
@@ -1218,8 +1241,8 @@ export function Composer(incoming: ComposerProps) {
                     variant="ghost"
                     size="icon"
                     className="composer-attach"
-                    aria-label="添加附件"
-                    title="添加文件"
+                    aria-label={copy('attach')}
+                    title={copy('addFile')}
                     disabled={props.disabled || pickingFiles}
                     aria-busy={pickingFiles || undefined}
                   >
@@ -1235,13 +1258,15 @@ export function Composer(incoming: ComposerProps) {
                   sideOffset={attachmentMenuLayout.sideOffset}
                   collisionPadding={12}
                   style={{ width: attachmentMenuLayout.width || undefined }}
-                  aria-label="添加附件"
+                  aria-label={copy('attach')}
                 >
-                  <DropdownMenuLabel className="composer-popover-label">添加</DropdownMenuLabel>
+                  <DropdownMenuLabel className="composer-popover-label">
+                    {copy('add')}
+                  </DropdownMenuLabel>
                   <DropdownMenuGroup>
-                    <DropdownMenuItem aria-label="添加文件" onSelect={pickFiles}>
+                    <DropdownMenuItem aria-label={copy('addFile')} onSelect={pickFiles}>
                       <HugeiconsIcon icon={Attachment01Icon} aria-hidden="true" />
-                      <span>添加文件</span>
+                      <span>{copy('addFile')}</span>
                     </DropdownMenuItem>
                   </DropdownMenuGroup>
                 </DropdownMenuContent>
@@ -1253,8 +1278,8 @@ export function Composer(incoming: ComposerProps) {
                 type="button"
                 variant="ghost"
                 className="composer-plan"
-                aria-label="关闭计划模式"
-                title="关闭计划模式"
+                aria-label={copy('exitPlan')}
+                title={copy('exitPlan')}
                 disabled={!canChangePlan}
                 onClick={() => {
                   if (!canChangePlan) return;
@@ -1263,7 +1288,7 @@ export function Composer(incoming: ComposerProps) {
                 }}
               >
                 <HugeiconsIcon icon={BulbIcon} aria-hidden="true" />
-                计划
+                {copy('plan')}
               </ShadcnButton>
             )}
           </div>
@@ -1284,15 +1309,15 @@ export function Composer(incoming: ComposerProps) {
                         tabIndex={canInspectUsage ? 0 : undefined}
                         aria-label={
                           context.percentage !== undefined
-                            ? `上下文占用${context.percentage}`
+                            ? uiText('composerContextUsage', [context.percentage])
                             : contextUsageLoading
-                              ? '正在读取上下文占用'
-                              : '上下文占用未知'
+                              ? uiText('loadingContextUsage')
+                              : uiText('contextUsageUnknown')
                         }
                         aria-description={
                           !canInspectUsage
                             ? undefined
-                            : `上下文估算 ${context.exactTokens}；${cacheDescription}`
+                            : uiText('estimatedContext', [context.exactTokens, cacheDescription])
                         }
                       >
                         <circle className="composer-context-track" cx="8" cy="8" r="6" />
@@ -1317,7 +1342,7 @@ export function Composer(incoming: ComposerProps) {
                       >
                         <div className="composer-context-section">
                           <div className="composer-context-heading">
-                            <span>上下文占用</span>
+                            <span>{uiText('contextUsage')}</span>
                             <strong>{context.label}</strong>
                           </div>
                           {context.fillPercentage !== undefined && (
@@ -1329,19 +1354,22 @@ export function Composer(incoming: ComposerProps) {
                         </div>
                         <div className="composer-context-section">
                           <div className="composer-context-heading">
-                            <span>缓存命中率</span>
+                            <span>{uiText('cacheHitRate')}</span>
                             <strong>
                               {cacheHitPercentage === undefined
                                 ? cacheMetricsLoading
-                                  ? '读取中'
-                                  : '暂无数据'
+                                  ? uiText('loading')
+                                  : uiText('noData')
                                 : `${cacheHitPercentage}%`}
                             </strong>
                           </div>
                           <div className="composer-context-detail">
                             {cacheHitPercentage === undefined
                               ? cacheDescription
-                              : `累计命中 ${formatTokenQuantity(props.cacheMetrics!.cacheHitTokens)} / 输入 ${formatTokenQuantity(cacheTokenTotal)} tokens`}
+                              : uiText('totalHitsInputTokens', [
+                                  formatTokenQuantity(props.cacheMetrics!.cacheHitTokens),
+                                  formatTokenQuantity(cacheTokenTotal),
+                                ])}
                           </div>
                         </div>
                       </TooltipContent>
@@ -1363,7 +1391,7 @@ export function Composer(incoming: ComposerProps) {
               />
             ) : props.onSettings ? (
               <Button className="ghost model-button" onClick={props.onSettings}>
-                {props.model?.name || '配置模型'}
+                {props.model?.name || copy('model')}
               </Button>
             ) : props.model?.name ? (
               <span>{props.model.name}</span>
@@ -1377,8 +1405,8 @@ export function Composer(incoming: ComposerProps) {
                   <Button
                     className="primary composer-action stop-action"
                     size="icon"
-                    aria-label={props.stopping ? '正在停止…' : '停止任务'}
-                    title={props.stopping ? '正在停止…' : '停止任务'}
+                    aria-label={props.stopping ? copy('stopping') : copy('stop')}
+                    title={props.stopping ? copy('stopping') : copy('stop')}
                     onClick={props.onCancel}
                     disabled={props.stopping || props.cancelDisabled}
                     readOnly={props.readGate?.cancel}
@@ -1394,18 +1422,18 @@ export function Composer(incoming: ComposerProps) {
                   aria-label={
                     sendLabel ??
                     (sendLoading
-                      ? '正在发送消息'
+                      ? copy('sending')
                       : props.submitStatus
-                        ? `发送消息：${props.submitStatus}`
+                        ? uiText('sendMessage', [props.submitStatus])
                         : props.active
-                          ? '排队后续输入'
-                          : '发送消息')
+                          ? copy('queue')
+                          : copy('send'))
                   }
                   title={
                     sendLabel ??
                     (sendLoading
-                      ? '正在发送消息'
-                      : props.submitStatus || (props.active ? '排队后续输入' : '发送消息'))
+                      ? copy('sending')
+                      : props.submitStatus || (props.active ? copy('queue') : copy('send')))
                   }
                   aria-busy={sendLoading || undefined}
                   disabled={!canSend}
@@ -1442,11 +1470,11 @@ export function Composer(incoming: ComposerProps) {
           }}
         >
           <AlertDialogHeader>
-            <AlertDialogTitle>无法添加附件</AlertDialogTitle>
+            <AlertDialogTitle>{copy('attachError')}</AlertDialogTitle>
             <AlertDialogDescription>{attachmentValidation?.message}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>知道了</AlertDialogCancel>
+            <AlertDialogCancel>{copy('ok')}</AlertDialogCancel>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

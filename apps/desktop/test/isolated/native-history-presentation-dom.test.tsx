@@ -380,7 +380,7 @@ test('the permission selector accepts a verified mode change while reply history
       );
     });
     const option = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
-      (item) => /工作区内修改|Request Approval/.test(item.textContent ?? ''),
+      (item) => /工作区内修改|Workspace edits/.test(item.textContent ?? ''),
     );
     expect(option).toBeDefined();
     await act(async () => option!.click());

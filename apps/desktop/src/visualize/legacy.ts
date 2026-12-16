@@ -5,6 +5,7 @@ import {
   visualObject,
   visualText,
 } from '@kite-ai/client/visualize';
+import { displayText } from '@kite-ai/ui/desktop/messages';
 
 /** Old clients saved a metadata line ahead of the user's text. Never replay it
  * from an editable draft. A header-only historical message still needs a label. */
@@ -39,7 +40,9 @@ export function visualPlainText(content: string, surface: 'draft' | 'history') {
         return content;
     }
     const text = end < 0 ? '' : content.slice(end + 1);
-    return surface === 'history' && !text.trim() ? `${title} · 第 ${parts[3]} 稿` : text;
+    return surface === 'history' && !text.trim()
+      ? displayText('activity', 'draft', [title, parts[3]])
+      : text;
   } catch {
     return content;
   }

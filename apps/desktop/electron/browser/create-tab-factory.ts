@@ -9,6 +9,7 @@ import { browserLoadFailure } from '../browser-load-failure';
 import { createBrowserNavigation } from '../browser-navigation';
 import { BrowserPagePreflightError } from '../browser-page-host';
 import { browserTypingCursorScript } from '../browser-typing-cursor';
+import { nativeText } from '../native-copy';
 import { addNativeWindowView } from '../native-overlay-layer';
 import { isSiteIconPixels, readVisitedIcon, sourceIconOrigin } from '../visited-site-icons';
 import type { createPageContext } from './create-page-context';
@@ -86,7 +87,7 @@ export function createTabFactory(
       state: {
         id,
         url: '',
-        title: '新标签页',
+        title: nativeText('newTab'),
         loading: false,
         canGoBack: false,
         canGoForward: false,
@@ -781,7 +782,7 @@ export function createTabFactory(
             height: 700,
             frame: true,
             fullscreenable: false,
-            title: '网页授权',
+            title: nativeText('webAuthorization'),
             webPreferences: {
               session: browsing,
               sandbox: true,
@@ -819,7 +820,9 @@ export function createTabFactory(
               // Provisional redirects can leave the previous document visible.
               // Only a committed origin may label the visible authorization page.
               popup.setTitle(
-                httpUrl(destination) ? `网页授权 · ${new URL(destination).origin}` : '网页授权',
+                httpUrl(destination)
+                  ? `${nativeText('webAuthorization')} · ${new URL(destination).origin}`
+                  : nativeText('webAuthorization'),
               );
             });
             guest.on('render-process-gone', () => popup.destroy());
@@ -955,7 +958,8 @@ export function createTabFactory(
       tab.state = {
         ...tab.state,
         title:
-          title.slice(0, 128) || (tab.state.url ? new URL(tab.state.url).hostname : '新标签页'),
+          title.slice(0, 128) ||
+          (tab.state.url ? new URL(tab.state.url).hostname : nativeText('newTab')),
       };
       publish(tab);
     });

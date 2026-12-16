@@ -1,4 +1,5 @@
 import { Button, Textarea } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useState } from 'react';
 import type { BrowserAnnotationDrafts, BrowserNoteDraft } from './browser-annotation-drafts';
 
@@ -11,6 +12,8 @@ function NoteCard({
   owner: BrowserAnnotationDrafts;
   scope: string;
 }) {
+  const uiText = useTranslation('activity');
+
   const [editing, setEditing] = useState(false),
     [text, setText] = useState(item.note);
   const locked = owner.locked(scope, item.id) || item.status === 'preparing';
@@ -19,7 +22,10 @@ function NoteCard({
       <div className="browser-note-thumb">
         {item.frame.data ? (
           <>
-            <img alt="所选元素的历史快照" src={`data:image/jpeg;base64,${item.frame.data}`} />
+            <img
+              alt={uiText('historicalSnapshotOfTheSelectedElement')}
+              src={`data:image/jpeg;base64,${item.frame.data}`}
+            />
             <span
               className="agent-browser-region is-selected"
               style={{
@@ -31,25 +37,27 @@ function NoteCard({
             />
           </>
         ) : (
-          <span>快照未恢复</span>
+          <span>{uiText('snapshotNotRestored')}</span>
         )}
       </div>
       <div>
         <strong title={item.element.name}>
           {item.element.role} · {item.element.name || item.element.ref}
         </strong>
-        <small title={item.source.url}>{item.source.title || item.source.url} · 历史快照</small>
+        <small title={item.source.url}>
+          {item.source.title || item.source.url} {uiText('historicalSnapshot')}
+        </small>
         {editing ? (
           <Textarea
-            aria-label="编辑注释"
+            aria-label={uiText('editAnnotation')}
             maxLength={2000}
             value={text}
             onChange={(event) => setText(event.currentTarget.value)}
           />
         ) : (
-          <p>{item.note || '关注此元素'}</p>
+          <p>{item.note || uiText('focusOnThisElement')}</p>
         )}
-        {item.status === 'preparing' && <small role="status">正在准备快照…</small>}
+        {item.status === 'preparing' && <small role="status">{uiText('preparingSnapshot')}</small>}
         {item.error && <small role="status">{item.error}</small>}
         <div className="browser-note-actions">
           {editing ? (
@@ -62,10 +70,10 @@ function NoteCard({
                   if (owner.edit(scope, item.id, text)) setEditing(false);
                 }}
               >
-                保存
+                {uiText('save')}
               </Button>
               <Button size="xs" type="button" onClick={() => setEditing(false)}>
-                取消
+                {uiText('cancel')}
               </Button>
             </>
           ) : (
@@ -78,7 +86,7 @@ function NoteCard({
                 setEditing(true);
               }}
             >
-              编辑
+              {uiText('edit')}
             </Button>
           )}
           <Button
@@ -87,7 +95,7 @@ function NoteCard({
             disabled={locked}
             onClick={() => owner.remove(scope, item.id)}
           >
-            删除
+            {uiText('delete')}
           </Button>
         </div>
       </div>
@@ -103,12 +111,16 @@ export function BrowserAnnotationCards({
   scope: string;
   error?: string;
 }) {
+  const uiText = useTranslation('activity');
+
   const notes = owner.get(scope);
   if (!notes.length && !error) return null;
   return (
     <div className="browser-note-context">
       <details>
-        <summary>⌖ {notes.length} 条网页注释</summary>
+        <summary>
+          ⌖ {notes.length} {uiText('webAnnotations')}
+        </summary>
         <div className="browser-note-list">
           {notes.map((item) => (
             <NoteCard key={item.id} item={item} owner={owner} scope={scope} />
@@ -118,8 +130,8 @@ export function BrowserAnnotationCards({
       {owner.pending(scope) && (
         <p role="status">
           {owner.pending(scope) === 'unknown'
-            ? '原发送结果待核实；注释保留且不会重复发送。'
-            : '正在提交这份注释…'}
+            ? uiText('originalDeliveryUnconfirmedTheAnnotationIsRetained')
+            : uiText('submittingAnnotation')}
         </p>
       )}
       {error && <p role="alert">{error}</p>}

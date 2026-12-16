@@ -18,44 +18,110 @@ import {
 } from '@phosphor-icons/react';
 import { type MouseEvent, useId, useRef, useState } from 'react';
 import { Popover, PopoverContent, PopoverTrigger } from '../components/ui/popover';
+import { displayText, useTranslation } from '../i18n';
+
 import { InspectorPopup } from './inspector-popup';
 
 export const tones = { ink: '#343434', jade: '#167a61', blue: '#2965bc', rose: '#b2345e' };
 const labels: Record<string, string> = {
-  layout: '布局',
-  side: '模型位置',
-  radius: '圆角',
-  space: '内边距',
-  sendSize: '发送按钮',
-  accent: '强调色',
-  showModel: '显示模型',
-  enterSend: '回车发送',
-  placeholder: '占位文字',
-  width: '侧栏宽度',
-  groupBy: '会话分组',
-  density: '列表密度',
-  search: '搜索入口',
-  pin: '置顶',
-  times: '显示时间',
-  view: '图表类型',
-  mark: '显示数值',
-  unit: '单位',
+  get layout() {
+    return displayText('content', 'layout');
+  },
+  get side() {
+    return displayText('content', 'modelPosition');
+  },
+  get radius() {
+    return displayText('content', 'cornerRadius');
+  },
+  get space() {
+    return displayText('content', 'padding');
+  },
+  get sendSize() {
+    return displayText('content', 'sendButton');
+  },
+  get accent() {
+    return displayText('content', 'accentColor');
+  },
+  get showModel() {
+    return displayText('content', 'showModel');
+  },
+  get enterSend() {
+    return displayText('content', 'enterToSend');
+  },
+  get placeholder() {
+    return displayText('content', 'placeholder');
+  },
+  get width() {
+    return displayText('content', 'sidebarWidth');
+  },
+  get groupBy() {
+    return displayText('content', 'chatGrouping');
+  },
+  get density() {
+    return displayText('content', 'listDensity');
+  },
+  get search() {
+    return displayText('content', 'search');
+  },
+  get pin() {
+    return displayText('content', 'pin');
+  },
+  get times() {
+    return displayText('content', 'showTime');
+  },
+  get view() {
+    return displayText('content', 'chartType');
+  },
+  get mark() {
+    return displayText('content', 'showValues');
+  },
+  get unit() {
+    return displayText('content', 'unit');
+  },
 };
 const words: Record<string, string> = {
-  regular: '标准',
-  compact: '紧凑',
-  tall: '双行',
-  project: '项目',
-  date: '日期',
-  none: '无',
-  left: '左侧',
-  right: '右侧',
-  ink: '黑白',
-  jade: '青绿',
-  blue: '蓝色',
-  rose: '玫红',
-  bar: '柱状图',
-  line: '折线图',
+  get regular() {
+    return displayText('content', 'standard');
+  },
+  get compact() {
+    return displayText('content', 'compact');
+  },
+  get tall() {
+    return displayText('content', 'twoLines');
+  },
+  get project() {
+    return displayText('content', 'project');
+  },
+  get date() {
+    return displayText('content', 'date');
+  },
+  get none() {
+    return displayText('content', 'none');
+  },
+  get left() {
+    return displayText('content', 'left');
+  },
+  get right() {
+    return displayText('content', 'right');
+  },
+  get ink() {
+    return displayText('content', 'monochrome');
+  },
+  get jade() {
+    return displayText('content', 'teal');
+  },
+  get blue() {
+    return displayText('content', 'blue');
+  },
+  get rose() {
+    return displayText('content', 'rose');
+  },
+  get bar() {
+    return displayText('content', 'barChart');
+  },
+  get line() {
+    return displayText('content', 'lineChart');
+  },
 };
 export function Tool({
   label,
@@ -129,20 +195,33 @@ function summary(row: VisualRevision, parent?: VisualRevision) {
       .map((k) => {
         const value = p[k]!;
         if (typeof value === 'number') return `${labels[k]} ${value} px`;
-        if (typeof value === 'boolean') return (value ? '开启' : '关闭') + labels[k];
-        if (k === 'placeholder') return '更新占位文字';
-        return (k === 'side' ? '模型在' : '') + (words[value] ?? value);
+        if (typeof value === 'boolean')
+          return (
+            (value ? displayText('content', 'on') : displayText('content', 'close')) + labels[k]
+          );
+        if (k === 'placeholder') return displayText('content', 'updatePlaceholder');
+        return (k === 'side' ? displayText('content', 'modelOn') : '') + (words[value] ?? value);
       })
       .join(' · ');
   if (row.template === 'sidebar')
-    return [`${p.width} px`, `${words[String(p.groupBy)]}分组`, words[String(p.density)]].join(
-      ' · ',
-    );
+    return [
+      `${p.width} px`,
+      displayText('content', 'groupBy', { 0: String(words[String(p.groupBy)]) }),
+      words[String(p.density)],
+    ].join(' · ');
   if (row.template === 'chart')
-    return [words[String(p.view)], `${row.data.length} 项`, p.unit].filter(Boolean).join(' · ');
-  return [words[String(p.layout)], `圆角 ${p.radius} px`, `模型在${words[String(p.side)]}`].join(
-    ' · ',
-  );
+    return [
+      words[String(p.view)],
+      displayText('content', 'items', { 0: String(row.data.length) }),
+      p.unit,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  return [
+    words[String(p.layout)],
+    displayText('content', 'radiusPx', { 0: String(p.radius) }),
+    displayText('content', 'controlsModelOn', { 0: String(words[String(p.side)]) }),
+  ].join(' · ');
 }
 function History({
   current,
@@ -153,6 +232,8 @@ function History({
   rows: readonly VisualRevision[];
   choose: (row: VisualRevision) => void;
 }) {
+  const localize = useTranslation('content');
+
   const [object, pick] = useState(current.objectId);
   const groups = [...new Map(rows.map((r) => [r.objectId, r])).values()];
   const prefix = useId();
@@ -160,7 +241,7 @@ function History({
   return (
     <>
       {groups.length > 1 ? (
-        <div className="kv-tabs" role="tablist" aria-label="设计对象">
+        <div className="kv-tabs" role="tablist" aria-label={localize('designObject')}>
           {groups.map((row, i) => {
             const Shape = iconFor[row.template];
             return (
@@ -221,13 +302,20 @@ function History({
               onClick={() => choose(row)}
             >
               <span>
-                第 {row.version} 稿{parent && <small>基于第 {parent.version} 稿</small>}
+                {localize('draft')} {row.version} {localize('draftSuffix')}
+                {parent && (
+                  <small>
+                    {localize('basedOnDraft')} {parent.version} {localize('draftSuffix')}
+                  </small>
+                )}
               </span>
               {row.id === current.id && <CheckIcon size={15} />}
               <small>{summary(row, parent)}</small>
               {style && (
                 <small>
-                  参考{titleOf(style, rows)}第 {style.version} 稿
+                  {localize('reference')}
+                  {titleOf(style, rows)}
+                  {localize('draft')} {style.version} {localize('draftSuffix')}
                 </small>
               )}
             </button>
@@ -254,7 +342,11 @@ export function Versions({
   toggle: (v: boolean) => void;
   container?: HTMLDialogElement | null;
 }) {
-  const label = side ? `切换${side}版本` : '切换此处版本';
+  const localize = useTranslation('content');
+
+  const label = side
+    ? localize('switchVersion', { 0: String(side) })
+    : localize('switchVersionHere');
   const content = useRef<HTMLDivElement>(null);
   return (
     <div className="kv-selector">
@@ -262,10 +354,11 @@ export function Versions({
         <PopoverTrigger
           className="kv-version"
           aria-label={label}
-          title={`${row.title} · 第 ${row.version} 稿`}
+          title={localize('draftTitle', { 0: String(row.title), 1: String(row.version) })}
         >
           <span>
-            {titleOf(row, rows)} · 第 {row.version} 稿
+            {titleOf(row, rows)} {localize('draftNumberPrefix')} {row.version}{' '}
+            {localize('draftSuffix')}
           </span>
           <CaretDownIcon size={14} />
         </PopoverTrigger>
@@ -318,15 +411,21 @@ export function Inspector({
   reset: () => void;
   close: () => void;
 }) {
-  const title = `调整${visualNames[row.template]}`;
+  const localize = useTranslation('content');
+
+  const title = localize('adjust', { 0: String(visualNames[row.template]) });
   const [editing, setEditing] = useState<{ field: string; text: string }>();
   return (
     <InspectorPopup title={title} anchor={anchor} expanded={expanded} close={close}>
       <div className="kv-handle">
         <DotsSixVerticalIcon size={16} />
         <strong>{title}</strong>
-        <Tool label="恢复原始参数" icon={ArrowCounterClockwiseIcon} onClick={reset} />
-        <Tool label="收起参数" icon={XIcon} onClick={close} />
+        <Tool
+          label={localize('resetParameters')}
+          icon={ArrowCounterClockwiseIcon}
+          onClick={reset}
+        />
+        <Tool label={localize('collapseParameters')} icon={XIcon} onClick={close} />
       </div>
       <div className="kv-grid">
         {Object.entries(params)

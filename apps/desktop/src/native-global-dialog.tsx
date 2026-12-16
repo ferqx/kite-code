@@ -1,3 +1,4 @@
+import { normalizeDialogLanguage } from '@kite-ai/i18n/locale';
 import { ApplicationConfirmationDialog } from '@kite-ai/ui/desktop/confirmation';
 import { useLayoutEffect, useRef, useState } from 'react';
 import type {
@@ -18,7 +19,7 @@ function CurrentDialog({
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = state.theme;
     document.documentElement.style.colorScheme = state.theme;
-    document.documentElement.lang = state.language === 'zh' ? 'zh-CN' : 'en';
+    document.documentElement.lang = normalizeDialogLanguage(state.language);
   }, [state.theme, state.language]);
   useLayoutEffect(() => {
     active.current = true;

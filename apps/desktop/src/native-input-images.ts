@@ -1,4 +1,6 @@
 import type { ImagePreviewSource } from '@kite-ai/ui/desktop';
+import { displayText } from '@kite-ai/ui/desktop/messages';
+
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef } from 'react';
 import {
   encodeInputImageChunk,
@@ -63,15 +65,16 @@ type SavedScope = {
   error?: string;
   queue: Promise<void>;
 };
-const attachmentSaveError = '附件草稿尚未确认保存，请重新打开会话核对后再发送。';
-const missingAttachmentLabel = '文件 404';
-const invalidAttachmentLabel = '附件已失效，请移除后重新添加。';
+const attachmentSaveError = () =>
+  displayText('activity', 'attachmentDraftSaveUnconfirmedReopenChatAnd');
+const missingAttachmentLabel = () => displayText('activity', 'file404');
+const invalidAttachmentLabel = () => displayText('activity', 'attachmentExpiredRemoveAndAddAgain');
 
 function restoredAttachmentError(item: NativePendingAttachment) {
   if (item.state !== 'error') return;
   return item.error === pendingAttachmentBytesMissing
-    ? missingAttachmentLabel
-    : invalidAttachmentLabel;
+    ? missingAttachmentLabel()
+    : invalidAttachmentLabel();
 }
 
 function attachmentHostOutdated(error: unknown) {
@@ -158,7 +161,7 @@ export function useNativeInputImages(
       .filter((item) => !('output' in item && item.output))
       .map((item) => {
         const error =
-          item.error === missingAttachmentLabel ? pendingAttachmentBytesMissing : item.error;
+          item.error === missingAttachmentLabel() ? pendingAttachmentBytesMissing : item.error;
         if ('url' in item)
           return {
             id: item.id,
@@ -194,7 +197,7 @@ export function useNativeInputImages(
               kind: item.kind,
               name: item.name,
               ...(item.state === 'error'
-                ? { state: 'error', error: invalidAttachmentLabel, size: 0 }
+                ? { state: 'error', error: invalidAttachmentLabel(), size: 0 }
                 : {}),
             },
       ),
@@ -249,7 +252,7 @@ export function useNativeInputImages(
         scope.ready = true;
         persist(key);
       } catch {
-        if (active() && savedScopes.current.get(key) === scope) scope.error = attachmentSaveError;
+        if (active() && savedScopes.current.get(key) === scope) scope.error = attachmentSaveError();
       }
       if (active()) redraw();
     };
@@ -301,7 +304,7 @@ export function useNativeInputImages(
         scope.signature = signature;
         scope.changed = normalized(document(key)) !== signature;
       } catch {
-        if (active() && savedScopes.current.get(key) === scope) scope.error = attachmentSaveError;
+        if (active() && savedScopes.current.get(key) === scope) scope.error = attachmentSaveError();
       }
       if (active()) redraw();
     };
@@ -369,7 +372,7 @@ export function useNativeInputImages(
         item.previewFrame = preview.frame;
       }
     } catch {
-      if (alive()) item.previewError = '预览不可用';
+      if (alive()) item.previewError = displayText('activity', 'previewUnavailable');
     }
     if (alive()) redraw();
   }
@@ -478,8 +481,8 @@ export function useNativeInputImages(
             'native_image_budget_unavailable',
             'native_file_budget_unavailable',
           ].includes(code)
-            ? '当前窗口附件容量已满，请移除其他会话的附件后重新打开本会话。'
-            : '待发送附件未能恢复，请重新打开会话核对，避免遗漏附件。';
+            ? displayText('activity', 'windowAttachmentLimitReachedRemoveAttachmentsIn')
+            : displayText('activity', 'attachmentsNotRestoredReopenChatAndCheck');
           redraw();
         }
       }
@@ -635,7 +638,7 @@ export function useNativeInputImages(
       (scope.workspaceId && result.workspaceId !== scope.workspaceId)
     )
       return;
-    const unavailable = '原附件尚未恢复，请重新恢复附件后再发送。';
+    const unavailable = displayText('activity', 'restoreOriginalAttachmentsBeforeSending');
     if (result.phase === 'unavailable') {
       scope.recoveryErrors ??= new Map();
       if (scope.recoveryErrors.get(commandId) !== unavailable) {
@@ -957,7 +960,7 @@ export function useNativeInputImages(
       } catch {
         if (active()) {
           source.migrationUnknown = moveDispatched;
-          source.error = '附件转入会话尚未确认，请完全退出并重新打开应用核对。';
+          source.error = displayText('activity', 'attachmentTransferUnconfirmedFullyQuitAndReopen');
           if (target) {
             target.error = source.error;
             target.migrationUnknown = moveDispatched;
@@ -1009,7 +1012,7 @@ export function useNativeInputImages(
         .map((file, index) => file.uri ?? `selected:${index}`),
     );
     if (existing.size + added.size > 128)
-      reject('input_file_count_limit', '文件附件最多 128 个，请移除部分后重试。');
+      reject('input_file_count_limit', displayText('activity', 'upTo128FilesAllowedRemoveSome'));
     if (get(key).length + selected.length > inputImageCount)
       throw Object.assign(Error('input_image_count_limit'), { code: 'input_image_count_limit' });
     if (
@@ -1027,13 +1030,13 @@ export function useNativeInputImages(
     for (const file of selected) {
       const mediaType = imageMediaType(file);
       if (!mediaTypes.includes(mediaType as (typeof mediaTypes)[number]))
-        reject('input_image_type', '图片支持 PNG、JPEG、WebP、GIF，请转换格式后重试。');
+        reject('input_image_type', displayText('activity', 'convertToPngJpegWebpOrGif'));
       if (!file.size || file.size > inputImageBytes)
-        reject('input_image_too_large', '图片为空或超过 16 MiB，请缩小后重试。');
+        reject('input_image_too_large', displayText('activity', 'imageIsEmptyOrOver16Mib'));
       total += file.size;
     }
     if (total > inputImageTotalBytes)
-      reject('input_image_total_limit', '待发送图片总量超过 64 MiB，请移除部分图片后重试。');
+      reject('input_image_total_limit', displayText('activity', 'imagesExceed64MibRemoveSomeAnd'));
   }
   function imageMediaType(file: File) {
     return (
@@ -1067,7 +1070,7 @@ export function useNativeInputImages(
       const mediaType = imageMediaType(file);
       const item: ImageDraft = {
         id,
-        name: file.name || '粘贴的图片',
+        name: file.name || displayText('activity', 'pastedImage'),
         generation,
         size: 0,
         abort: new AbortController(),
@@ -1101,8 +1104,8 @@ export function useNativeInputImages(
           } catch {
             if (!alive()) return;
             // Preview failure does not change or prevent the original image submission.
-            item.previewError = '预览不可用';
-            failures.set(item, '图片预览不可用，仍可发送原图。');
+            item.previewError = displayText('activity', 'previewUnavailable');
+            failures.set(item, displayText('activity', 'previewUnavailableOriginalCanStillBeSent'));
           }
           redraw();
           await bridge.request({
@@ -1138,8 +1141,8 @@ export function useNativeInputImages(
           item.previewSource = undefined;
           item.errorKind = 'system';
           item.error = attachmentHostOutdated(error)
-            ? '图片附件功能尚未加载，请完全退出并重新打开应用。'
-            : '图片准备失败，请移除后重新添加。';
+            ? displayText('activity', 'imageAttachmentUnavailableFullyQuitAndReopen')
+            : displayText('activity', 'imagePreparationFailedRemoveAndAddAgain');
           failures.set(item, item.error);
         }
         if (alive()) {

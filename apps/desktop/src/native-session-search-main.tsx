@@ -1,3 +1,4 @@
+import { DesktopLabels } from '@kite-ai/ui/desktop/messages';
 import {
   SESSION_SEARCH_PAGE_SIZE,
   type SearchRow,
@@ -124,4 +125,9 @@ function NativeSearch({ bridge }: { bridge: NativeSessionSearchOverlayBridge }) 
 
 const bridge = window.kiteSessionSearchOverlay;
 installNativeInputModality(document);
-if (bridge) createRoot(document.getElementById('root')!).render(<NativeSearch bridge={bridge} />);
+if (bridge)
+  createRoot(document.getElementById('root')!).render(
+    <DesktopLabels>
+      <NativeSearch bridge={bridge} />
+    </DesktopLabels>,
+  );

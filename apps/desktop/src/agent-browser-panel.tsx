@@ -11,6 +11,7 @@ import {
   Spinner,
   Textarea,
 } from '@kite-ai/ui/desktop';
+import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -30,14 +31,30 @@ import type { NativeBridge, NativeCallerMetadata } from './native-bridge';
 import './agent-browser-panel.css';
 
 const labels: Record<AgentBrowserView['state'], string> = {
-  starting: '正在启动',
-  agent: 'Agent 正在操作',
-  pausing: '正在暂停 Agent，等待当前操作结束',
-  human: '由你控制',
-  closing: '正在关闭',
-  closed: '已关闭',
-  outcome_unknown: '操作结果待核实',
-  unavailable: '浏览器不可用',
+  get starting() {
+    return displayText('activity', 'starting');
+  },
+  get agent() {
+    return displayText('activity', 'agentInControl');
+  },
+  get pausing() {
+    return displayText('activity', 'pausingTheAgentAfterTheCurrentAction');
+  },
+  get human() {
+    return displayText('activity', 'youHaveControl');
+  },
+  get closing() {
+    return displayText('activity', 'closing');
+  },
+  get closed() {
+    return displayText('activity', 'closed');
+  },
+  get outcome_unknown() {
+    return displayText('activity', 'actionResultUnconfirmed');
+  },
+  get unavailable() {
+    return displayText('activity', 'browserUnavailable');
+  },
 };
 
 export function AgentBrowserPanel({
@@ -63,6 +80,8 @@ export function AgentBrowserPanel({
   expectedBrowserId?: string;
   annotationToolbarHost?: HTMLElement | null;
 }) {
+  const uiText = useTranslation('activity');
+
   const externalTools = annotationOnly && annotationToolbarHost !== undefined;
   const [annotationToolsOpen, setAnnotationToolsOpen] = useState(false);
   const identity = JSON.stringify([scope, expectedBrowserId ?? null]);
@@ -99,7 +118,7 @@ export function AgentBrowserPanel({
   }>();
   const [editingAddress, setEditingAddress] = useState(false);
   const composingAddress = useRef(false);
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState<'' | Parameters<typeof uiText>[0]>('');
   const updateVisibility = useRef<((visible?: boolean) => void) | undefined>(undefined);
   const [observing, setObserving] = useState(false);
   const [decoded, setDecoded] = useState('');
@@ -258,7 +277,7 @@ export function AgentBrowserPanel({
   const previousSelection = useRef(false);
   useEffect(() => {
     if (previousSelection.current && state.fresh && !view?.selectedAnnotation) {
-      setMessage('页面已变化，原引用已失效；请重新选择。');
+      setMessage('thePageChangedAndTheReferenceExpired');
       setText('');
     }
     if (state.fresh) previousSelection.current = !!view?.selectedAnnotation;
@@ -276,8 +295,8 @@ export function AgentBrowserPanel({
   const pointerControl = (
     <Button
       className="agent-browser-pointer"
-      title={frozen ? '退出指向 · Esc' : '指向元素'}
-      aria-label={frozen ? '⌖ 退出指向 · Esc' : '⌖ 指向元素'}
+      title={frozen ? uiText('exitPickerEsc') : uiText('pickElement')}
+      aria-label={frozen ? uiText('exitPointingEsc') : uiText('pointToElement')}
       variant={frozen ? 'outline' : 'ghost'}
       aria-pressed={!!frozen}
       disabled={!frozen && (!state.fresh || !frame || decoded !== frame.data)}
@@ -296,7 +315,9 @@ export function AgentBrowserPanel({
       }}
     >
       <span aria-hidden="true">⌖ </span>
-      <span className="agent-browser-control-label">{frozen ? '退出指向 · Esc' : '指向元素'}</span>
+      <span className="agent-browser-control-label">
+        {frozen ? uiText('exitPickerEsc') : uiText('pickElement')}
+      </span>
     </Button>
   );
   const noteForm =
@@ -318,9 +339,9 @@ export function AgentBrowserPanel({
             onAnnotate(browserNoteInput(frozen, noteTarget, note));
             setNoteRef('');
             setNote('');
-            setMessage('已加入注释草稿，将随下一次提示词发送。');
+            setMessage('addedToAnnotationDraftsItWillBe');
           } catch {
-            setMessage('未能加入注释，请检查图片准备状态与数量上限。');
+            setMessage('couldNotAddAnnotationCheckImageReadiness');
           }
         }}
       >
@@ -329,8 +350,8 @@ export function AgentBrowserPanel({
         </strong>
         <Textarea
           ref={noteEditor}
-          aria-label="注释说明"
-          placeholder="描述你希望 Agent 关注的内容…"
+          aria-label={uiText('annotationDetails')}
+          placeholder={uiText('describeWhatTheAgentShouldFocusOn')}
           maxLength={2000}
           rows={3}
           value={note}
@@ -345,10 +366,10 @@ export function AgentBrowserPanel({
               setNote('');
             }}
           >
-            取消
+            {uiText('cancel')}
           </Button>
           <Button type="submit" variant="outline">
-            加入提示词
+            {uiText('addToPrompt')}
           </Button>
         </div>
       </form>
@@ -363,35 +384,40 @@ export function AgentBrowserPanel({
           {view ? (
             labels[view.state]
           ) : state.loading ? (
-            <Spinner aria-label="正在读取浏览器" />
+            <Spinner aria-label={uiText('readingBrowserState')} />
           ) : state.available ? (
-            '此会话还没有 Agent 浏览器'
+            uiText('noAgentBrowserInThisChatYet')
           ) : (
-            '此连接尚未提供 Agent 浏览器'
+            uiText('thisConnectionDoesNotProvideAnAgent')
           )}
         </strong>
-        <span title="此页的只读快照；关闭注释不会停止任务。">{view?.title || '受管浏览器'}</span>
+        <span title={uiText('readOnlySnapshotOfThisPageClosing')}>
+          {view?.title || uiText('managedBrowser')}
+        </span>
       </div>
       {state.error && <p role="alert">{state.error}</p>}
       {view?.error && <p role="alert">{agentBrowserErrorMessage(view.error)}</p>}
     </>
   );
   const freshnessNotice = !state.fresh && frame && (
-    <p role="status">此画面尚未重新核实，操作与引用暂不可用。</p>
+    <p role="status">{uiText('thisViewHasNotBeenRecheckedActions')}</p>
   );
   const operationStatus = (
     <>
       {state.pending && (
         <div role="status">
-          正在核实原操作；不会重复提交。
+          {uiText('checkingTheOriginalActionItWillNot')}
           <Button variant="ghost" onClick={() => observer.current?.checkOriginal()}>
-            查询原操作
+            {uiText('checkOriginalAction')}
           </Button>
         </div>
       )}
       {message && (
-        <p role="status" className={message.startsWith('已加入注释草稿') ? 'sr-only' : undefined}>
-          {message}
+        <p
+          role="status"
+          className={message === 'addedToAnnotationDraftsItWillBe' ? 'sr-only' : undefined}
+        >
+          {uiText(message)}
         </p>
       )}
     </>
@@ -399,7 +425,7 @@ export function AgentBrowserPanel({
   return (
     <section
       className="agent-browser-panel"
-      aria-label={annotationOnly ? '冻结快照注释' : 'Agent 浏览器'}
+      aria-label={annotationOnly ? uiText('annotateFrozenSnapshot') : uiText('agentBrowser')}
       ref={host}
     >
       {externalTools &&
@@ -412,8 +438,8 @@ export function AgentBrowserPanel({
                 type="button"
                 size="icon-sm"
                 variant="ghost"
-                aria-label="网页注释工具"
-                title="网页注释工具"
+                aria-label={uiText('pageAnnotationTools')}
+                title={uiText('pageAnnotationTools')}
               >
                 <BrowserAnnotationIcon />
               </Button>
@@ -443,8 +469,8 @@ export function AgentBrowserPanel({
               {view && pointerControl}
               {frozen && (
                 <p className="agent-browser-help">
-                  冻结快照 · Agent 继续运行 · 只选取已有元素 · Esc 退出
-                  {view?.seq !== frozen.seq ? ' · 页面已有更新，此处保留当时画面' : ''}
+                  {uiText('frozenViewAgentStillRunningSelectExisting')}
+                  {view?.seq !== frozen.seq ? uiText('pageUpdatedShowingEarlierView') : ''}
                 </p>
               )}
               {noteForm}
@@ -466,26 +492,30 @@ export function AgentBrowserPanel({
                     <Button
                       className="agent-browser-control"
                       data-control="handoff"
-                      aria-label="暂停并接管"
-                      title="暂停并接管"
+                      aria-label={uiText('pauseAndTakeOver')}
+                      title={uiText('pauseAndTakeOver')}
                       variant="ghost"
                       disabled={!actionable}
                       onClick={() => invoke('handoff')}
                     >
-                      <span className="agent-browser-control-label">暂停并接管</span>
+                      <span className="agent-browser-control-label">
+                        {uiText('pauseAndTakeOver')}
+                      </span>
                     </Button>
                   )}
                   {view.state === 'human' && (
                     <Button
                       className="agent-browser-control"
                       data-control="resume"
-                      aria-label="交还 Agent"
-                      title="交还 Agent"
+                      aria-label={uiText('returnControlToAgent')}
+                      title={uiText('returnControlToAgent')}
                       variant="ghost"
                       disabled={!actionable}
                       onClick={() => invoke('resume')}
                     >
-                      <span className="agent-browser-control-label">交还 Agent</span>
+                      <span className="agent-browser-control-label">
+                        {uiText('returnControlToAgent')}
+                      </span>
                     </Button>
                   )}
                   <form
@@ -503,12 +533,12 @@ export function AgentBrowserPanel({
                           throw Error('invalid_url');
                         invoke('input', { command: { action: 'navigate', url: destination.href } });
                       } catch {
-                        setMessage('请输入不含账户信息的完整 HTTP 或 HTTPS 网址。');
+                        setMessage('enterACompleteHttpOrHttpsUrl');
                       }
                     }}
                   >
                     <Input
-                      aria-label="打开网址"
+                      aria-label={uiText('openUrl')}
                       aria-describedby={!human ? 'agent-browser-address-help' : undefined}
                       title={view.url}
                       maxLength={8192}
@@ -548,15 +578,15 @@ export function AgentBrowserPanel({
                       variant="ghost"
                       size="icon-sm"
                       type="submit"
-                      aria-label="前往"
+                      aria-label={uiText('go')}
                       title={
                         frozen
-                          ? '先退出指向'
+                          ? uiText('exitPointingFirst')
                           : state.pending
-                            ? '正在核实原操作'
+                            ? uiText('checkingOriginalAction')
                             : human
-                              ? '前往'
-                              : '请先暂停并接管'
+                              ? uiText('go')
+                              : uiText('pauseAndTakeControlFirst')
                       }
                       disabled={!human || !!frozen || !address.trim()}
                     >
@@ -568,8 +598,8 @@ export function AgentBrowserPanel({
                       <Button
                         variant="ghost"
                         size="icon-sm"
-                        aria-label="更多浏览器操作"
-                        title="更多浏览器操作"
+                        aria-label={uiText('moreBrowserActions')}
+                        title={uiText('moreBrowserActions')}
                       >
                         ⋯
                       </Button>
@@ -579,13 +609,13 @@ export function AgentBrowserPanel({
                       {view.state === 'human' && (
                         <>
                           <p className="agent-browser-help">
-                            点击编号区域只选取引用。网页操作需要使用下方明确按钮。
+                            {uiText('clickingANumberedAreaOnlySelectsA')}
                           </p>
                           <label htmlFor={elementSelectId}>
-                            页面元素
+                            {uiText('pageElement')}
                             <SelectField
                               id={elementSelectId}
-                              aria-label="页面元素"
+                              aria-label={uiText('pageElement')}
                               disabled={!human}
                               value={selected?.ref ?? ''}
                               onValueChange={(value) =>
@@ -595,7 +625,7 @@ export function AgentBrowserPanel({
                                 })
                               }
                               options={[
-                                { value: '', label: '选择一个元素' },
+                                { value: '', label: uiText('selectAnElement') },
                                 ...view.annotations.map((item) => ({
                                   value: item.ref,
                                   label: `${item.number}. ${item.name || item.role} (${item.ref})`,
@@ -605,7 +635,10 @@ export function AgentBrowserPanel({
                           </label>
                           {selected && (
                             <div className="agent-browser-selection">
-                              <strong>已选：{selected.name || selected.role}</strong>
+                              <strong>
+                                {uiText('selected')}
+                                {selected.name || selected.role}
+                              </strong>
                               <span>
                                 {selected.ref} · {selected.role}
                               </span>
@@ -618,13 +651,13 @@ export function AgentBrowserPanel({
                                   })
                                 }
                               >
-                                点击所选元素
+                                {uiText('clickSelectedElement')}
                               </Button>
                               <label htmlFor={fillInputId}>
-                                填入内容
+                                {uiText('fillIn')}
                                 <Input
                                   id={fillInputId}
-                                  aria-label="填入内容"
+                                  aria-label={uiText('fillIn')}
                                   aria-describedby={fillNoticeId}
                                   maxLength={16384}
                                   value={text}
@@ -632,7 +665,7 @@ export function AgentBrowserPanel({
                                 />
                               </label>
                               <p id={fillNoticeId} className="agent-browser-help">
-                                普通填写内容会进入会话记录；此入口不支持输入密码、验证码或其他凭据。
+                                {uiText('textEnteredHereIsRecordedInChat')}
                               </p>
                               <Button
                                 variant="outline"
@@ -648,7 +681,7 @@ export function AgentBrowserPanel({
                                   })
                                 }
                               >
-                                填入所选元素
+                                {uiText('fillSelectedElement')}
                               </Button>
                             </div>
                           )}
@@ -662,7 +695,7 @@ export function AgentBrowserPanel({
                                 })
                               }
                             >
-                              向上滚动
+                              {uiText('scrollUp')}
                             </Button>
                             <Button
                               variant="outline"
@@ -673,7 +706,7 @@ export function AgentBrowserPanel({
                                 })
                               }
                             >
-                              向下滚动
+                              {uiText('scrollDown')}
                             </Button>
                           </div>
                         </>
@@ -686,7 +719,7 @@ export function AgentBrowserPanel({
                         }
                         onClick={() => invoke('close')}
                       >
-                        结束浏览器
+                        {uiText('endBrowserSession')}
                       </Button>
                     </PopoverContent>
                   </Popover>
@@ -696,7 +729,7 @@ export function AgentBrowserPanel({
           )}
           {!human && editingAddress && (
             <p id="agent-browser-address-help" className="sr-only">
-              先选择“暂停并接管”，等到“由你控制”后再前往。
+              {uiText('choosePauseAndTakeControlAndWait')}
             </p>
           )}
           {frame && shown ? (
@@ -708,8 +741,8 @@ export function AgentBrowserPanel({
                   style={{ maxWidth: `calc((100dvh - 108px) * ${frame.width / frame.height})` }}
                   aria-label={
                     frozen
-                      ? '在冻结快照中选取注释元素（不会点击网页）'
-                      : '浏览器画面；接管后可选择操作元素'
+                      ? uiText('selectAnElementToAnnotateInThe')
+                      : uiText('browserViewTakeControlToSelectAn')
                   }
                   disabled={(!frozen && !human) || decoded !== frame.data}
                   onMouseMove={(event) => {
@@ -737,7 +770,7 @@ export function AgentBrowserPanel({
                     );
                     const target = point ? agentBrowserHit(shown, point) : undefined;
                     if (!target) {
-                      setMessage('此处没有可引用元素；目前仅支持这份快照提供的元素。');
+                      setMessage('noReferenceableElementHereOnlyElementsIn');
                       return;
                     }
                     if (frozen) {
@@ -750,7 +783,9 @@ export function AgentBrowserPanel({
                 >
                   <img
                     src={`data:image/jpeg;base64,${frame.data}`}
-                    alt={frozen ? '用于注释的冻结网页快照' : '网页实时画面'}
+                    alt={
+                      frozen ? uiText('frozenPageSnapshotForAnnotations') : uiText('livePageView')
+                    }
                     draggable={false}
                     onLoad={(event) => {
                       const data = event.currentTarget.src.slice(23);
@@ -758,7 +793,7 @@ export function AgentBrowserPanel({
                     }}
                     onError={() => {
                       setDecoded('');
-                      setMessage('画面解码失败，无法选取。');
+                      setMessage('couldNotDecodeTheFrameSelectionUnavailable');
                     }}
                   />
                   {highlighted && frozen && (
@@ -775,15 +810,15 @@ export function AgentBrowserPanel({
                 </NativeButton>
                 {!externalTools && frozen && (
                   <p className="agent-browser-help agent-browser-frozen-hint">
-                    冻结快照 · Agent 继续运行 · 只选取已有元素 · Esc 退出
-                    {view.seq !== frozen.seq ? ' · 页面已有更新，此处保留当时画面' : ''}
+                    {uiText('frozenViewAgentStillRunningSelectExisting')}
+                    {view.seq !== frozen.seq ? uiText('pageUpdatedShowingEarlierView') : ''}
                   </p>
                 )}
                 {!externalTools && noteForm}
               </div>
             </div>
           ) : !externalTools ? (
-            <p className="agent-browser-empty">尚无可用画面。</p>
+            <p className="agent-browser-empty">{uiText('noViewAvailableYet')}</p>
           ) : null}
           {!externalTools && freshnessNotice}
         </>

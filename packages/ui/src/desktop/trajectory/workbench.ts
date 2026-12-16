@@ -4,6 +4,8 @@ import {
   type TrajectoryProjection,
   type TrajectoryStep,
 } from '@kite-ai/trajectory';
+import { displayText } from '../i18n';
+
 import { buildLoopPresentation, type WorkbenchVirtualPart } from './loops';
 import { groupWorkbenchOperations } from './operations';
 import { attachWorkbenchSummaries } from './stats';
@@ -372,7 +374,7 @@ export function buildTrajectoryWorkbenchIndex(
       depth: depths.get(node.id) ?? 0,
       kind: node.kind,
       label: node.approvalCheck
-        ? '自动审批检查'
+        ? displayText('content', 'automaticApprovalCheck')
         : event && node.kind !== 'unknown'
           ? event.sourceEventType
           : node.label,
@@ -480,7 +482,12 @@ export function buildTrajectoryWorkbenchIndex(
       const ordinals = prompt ? turnOrdinals : runOrdinals;
       const ordinal = (ordinals.get(scope) ?? 0) + 1;
       ordinals.set(scope, ordinal);
-      return { ...option, label: prompt ? `Turn ${ordinal}` : `执行轮次 ${ordinal}` };
+      return {
+        ...option,
+        label: prompt
+          ? `Turn ${ordinal}`
+          : displayText('content', 'workbenchExecutionTurn', { 0: String(ordinal) }),
+      };
     });
   const runLabels = new Map(runOptions.map((option) => [option.key, option.label]));
   for (const row of rows) {

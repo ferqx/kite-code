@@ -7,6 +7,7 @@ import {
   nativeImageGalleryEventChannel,
   nativeImageGalleryStateChannel,
 } from '../src/native-image-gallery-bridge';
+import { connectNativeLanguage } from './native-language-preload';
 
 const bridge: NativeImageGalleryViewerBridge = {
   watch(listener) {
@@ -27,3 +28,5 @@ const bridge: NativeImageGalleryViewerBridge = {
   },
 };
 contextBridge.exposeInMainWorld('kiteImageGalleryViewer', bridge);
+
+connectNativeLanguage('viewer');

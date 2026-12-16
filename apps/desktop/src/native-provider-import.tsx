@@ -5,6 +5,7 @@ import {
   SettingsActionIcon as ProviderIcon,
   Textarea,
 } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { type RefObject, useRef, useState } from 'react';
 
 /** Discovery is additive. A checkbox only changes the unsaved IDs, never an existing route. */
@@ -23,6 +24,8 @@ function NativeProviderImport({
   disabled: boolean;
   listRef: RefObject<HTMLUListElement | null>;
 }) {
+  const settingsCopy = useTranslation('settings');
+
   const [filter, setFilter] = useState('');
   const search = useRef<HTMLInputElement>(null);
   const prior = new Set(existing);
@@ -42,12 +45,15 @@ function NativeProviderImport({
   return (
     <div className="provider-import">
       <div className="provider-import-toolbar">
-        <span role="status">获取到 {names.length} 个模型</span>
+        <span role="status">
+          {settingsCopy('found')}
+          {names.length} {settingsCopy('models')}
+        </span>
         <Input
           ref={search}
           type="search"
-          aria-label="筛选服务商模型目录"
-          placeholder="筛选模型 ID"
+          aria-label={settingsCopy('filterProviderModels')}
+          placeholder={settingsCopy('filterModelIDs')}
           value={filter}
           onInput={(event) => {
             setFilter(event.currentTarget.value);
@@ -64,10 +70,18 @@ function NativeProviderImport({
           disabled={disabled || !candidates.length}
           onClick={() => apply(candidates, !allSelected)}
         >
-          {allSelected ? '取消全选' : needle ? '全选匹配项' : '全选'}
+          {allSelected
+            ? settingsCopy('deselectAll')
+            : needle
+              ? settingsCopy('selectAllMatches')
+              : settingsCopy('selectAll')}
         </Button>
       </div>
-      <ul ref={listRef} className="provider-model-directory" aria-label="服务商模型目录">
+      <ul
+        ref={listRef}
+        className="provider-model-directory"
+        aria-label={settingsCopy('providerModels')}
+      >
         {matches.map((model) => (
           <li key={model}>
             <label className="provider-model-directory-row">
@@ -78,13 +92,13 @@ function NativeProviderImport({
                 onChange={(event) => apply([model], event.currentTarget.checked)}
               />
               <span>{model}</span>
-              {prior.has(model) && <small>已添加</small>}
+              {prior.has(model) && <small>{settingsCopy('added')}</small>}
             </label>
           </li>
         ))}
         {!matches.length && (
           <li className="provider-no-results">
-            没有匹配的模型
+            {settingsCopy('noMatchingModels')}
             <Button
               type="button"
               variant="ghost"
@@ -93,7 +107,7 @@ function NativeProviderImport({
                 search.current?.focus();
               }}
             >
-              清空筛选
+              {settingsCopy('clearFilters')}
             </Button>
           </li>
         )}
@@ -137,6 +151,8 @@ export function NativeProviderImportPanel({
   onChange: (names: string) => void;
   selectedModels: ReadonlySet<string>;
 }) {
+  const settingsCopy = useTranslation('settings');
+
   return (
     <section
       className="provider-form-section provider-model-import"
@@ -144,14 +160,14 @@ export function NativeProviderImportPanel({
     >
       <h4 id={`${fieldId}-models-heading`}>
         <ProviderIcon name="models" />
-        模型 ID
+        {settingsCopy('modelID')}
       </h4>
       <div className="provider-field">
         <div className="provider-model-directory-header">
           <label className="provider-model-directory-label" htmlFor={`${fieldId}-field-7`}>
-            手动填写{' '}
+            {settingsCopy('enterManually')}{' '}
             {!addingModels && !manualModel && !directory.names && (
-              <span className="provider-field-optional">可选</span>
+              <span className="provider-field-optional">{settingsCopy('optional')}</span>
             )}
           </label>
           <Button
@@ -165,7 +181,7 @@ export function NativeProviderImportPanel({
             onClick={() => void discover()}
           >
             {directory.loading ? <ButtonSpinner active /> : <ProviderIcon name="discover" />}
-            获取模型目录
+            {settingsCopy('fetchModels')}
           </Button>
         </div>
         {directory.error && (
@@ -176,12 +192,12 @@ export function NativeProviderImportPanel({
         <Textarea
           id={`${fieldId}-field-7`}
           ref={modelsField}
-          aria-label="模型名称"
+          aria-label={settingsCopy('modelName')}
           aria-describedby={error ? `${fieldId}-models-error` : `${fieldId}-models-help`}
           aria-invalid={!!error}
           rows={3}
           spellCheck={false}
-          placeholder="每行一个模型 ID"
+          placeholder={settingsCopy('oneModelIDPerLine')}
           value={modelNames}
           disabled={writing}
           onInput={(event) => onChange(event.currentTarget.value)}
@@ -194,16 +210,16 @@ export function NativeProviderImportPanel({
       ) : (
         <p className="provider-field-help" id={`${fieldId}-models-help`}>
           {addingModels
-            ? '填写模型 ID，每行一个。也可以从目录勾选，已有模型会保留。'
+            ? settingsCopy('enterOneIDPerLineOr')
             : existing.length
               ? selectedModels.size
-                ? '已有模型会保留。可手动追加 ID，或从目录勾选新模型。'
-                : '保存时会请求目录，已有模型会保留。'
+                ? settingsCopy('existingModelsStayAddIDsManually')
+                : settingsCopy('savingFetchesModelsAndRetainsExisting')
               : directory.names
-                ? '勾选要导入的模型，也可以手动填写，每行一个。'
+                ? settingsCopy('selectModelsOrEnterOneID')
                 : manualModel
-                  ? '获取目录后勾选模型，或手动填写模型 ID，每行一个。'
-                  : '留空时保存会查询此连接的模型目录。'}
+                  ? settingsCopy('fetchAndSelectModelsOrEnter')
+                  : settingsCopy('leaveBlankToFetchModelsOn')}
         </p>
       )}
       {directory.names && (

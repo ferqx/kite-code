@@ -8,9 +8,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useRef, useState } from 'react';
 import { StoreIcon } from './native-plugin-storefront';
 import { LoginNeedsReview } from './native-storefront-mcp';
+
 import './native-mcp-login-dialog.css';
 
 export type OfferLoginCancellation = (cancel?: () => void) => void;
@@ -29,6 +31,8 @@ export function NativeMcpLoginDialog({
   prompt: McpLoginPrompt;
   onClose(): void;
 }) {
+  const settingsCopy = useTranslation('settings');
+
   const [busy, setBusy] = useState(false);
   const [cancel, setCancel] = useState<() => void>();
   const [cancelling, setCancelling] = useState(false);
@@ -59,13 +63,13 @@ export function NativeMcpLoginDialog({
         <DialogHeader>
           <DialogTitle>
             <StoreIcon name="Lock" size={15} />
-            MCP 登录
+            {settingsCopy('mcpSignin')}
           </DialogTitle>
           <DialogDescription asChild>
             <div>
               <bdi className="block font-medium">{prompt.name}</bdi>
               <span className="mt-1 block text-muted-foreground">
-                Kite 将打开系统默认浏览器，登录并授权后继续连接。
+                {settingsCopy('kiteOpensYourDefaultBrowserAnd')}
               </span>
             </div>
           </DialogDescription>
@@ -91,7 +95,11 @@ export function NativeMcpLoginDialog({
                 cancel();
               }}
             >
-              {review ? '关闭' : busy ? '取消登录' : '稍后登录'}
+              {review
+                ? settingsCopy('close')
+                : busy
+                  ? settingsCopy('cancelSignin')
+                  : settingsCopy('signInLater')}
             </Button>
             {!review && (
               <Button
@@ -112,7 +120,9 @@ export function NativeMcpLoginDialog({
                     onClose();
                   } catch (error) {
                     setReview(error instanceof LoginNeedsReview);
-                    setError(error instanceof Error ? error.message : '登录未能完成，请重试。');
+                    setError(
+                      error instanceof Error ? error.message : settingsCopy('signinFailedRetry'),
+                    );
                   } finally {
                     pending.current = false;
                     setCancel(undefined);
@@ -122,7 +132,7 @@ export function NativeMcpLoginDialog({
                 }}
               >
                 <ButtonSpinner active={busy && !cancelling} />
-                {error ? '重新登录' : '在外部浏览器登录'}
+                {error ? settingsCopy('signInAgain') : settingsCopy('signInViaBrowser')}
               </Button>
             )}
           </DialogFooter>

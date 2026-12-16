@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import type { DialogLanguage } from '@kite-ai/i18n/locale';
 import { JSDOM } from 'jsdom';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -36,6 +37,7 @@ const facts = (sessionId = 'root'): PermissionFacts => ({
 });
 test('actual React DOM keyboard makes one explicit mode/default choice; old late result cannot overwrite replacement or authorize trust', async () => {
   const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost' });
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   const prior = {
     window: globalThis.window,
     document: globalThis.document,
@@ -143,6 +145,7 @@ test('actual React DOM keyboard makes one explicit mode/default choice; old late
 });
 test('failed or unknown host answer leaves exact selection visible and busy public facts cannot write', async () => {
   const dom = new JSDOM('<div id="root"></div>');
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   const prior = {
     window: globalThis.window,
     document: globalThis.document,
@@ -233,7 +236,7 @@ async function composerPermissionFixture(language = 'zh-CN') {
     root = createRoot(host),
     changes: string[] = [],
     requests: {
-      language: 'zh' | 'en';
+      language: DialogLanguage;
       signal: AbortSignal;
       resolve(value: boolean): void;
       reject(cause: unknown): void;
@@ -266,7 +269,7 @@ async function composerPermissionFixture(language = 'zh-CN') {
     await openMenu();
     const labels = language.startsWith('zh')
       ? { full: '完全访问', auto: '自动审核', accept_edits: '工作区内修改' }
-      : { full: 'Full permission', auto: 'Automatic check', accept_edits: 'Request Approval' };
+      : { full: 'Full access', auto: 'Auto-review', accept_edits: 'Workspace edits' };
     const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
       (item) => item.querySelector('.permission-menu-copy > span')?.textContent === labels[mode],
     );
@@ -556,7 +559,7 @@ for (const language of ['zh-CN', 'en-US'])
       expect(f.changes).toEqual([]);
       await f.chooseFull();
       await act(async () =>
-        button(language.startsWith('zh') ? '启用完全权限' : 'Enable Full').click(),
+        button(language.startsWith('zh') ? '启用完全访问' : 'Enable full access').click(),
       );
       expect(f.changes).toEqual(['full']);
       expect(f.requests).toHaveLength(0);
@@ -613,3 +616,29 @@ test('Composer holds permission choices until the pending switch has settled', a
     await f.close();
   }
 });
+for (const [locale, triggerName, fullLabel, warning] of [
+  ['zh-TW', '權限：自動審核', '完整存取', '啟用完整存取？'],
+  ['ja-JP', '権限：自動審査', 'フルアクセス', 'フルアクセスを許可しますか？'],
+  ['ko-KR', '권한: 자동 검토', '전체 액세스', '전체 액세스를 허용할까요?'],
+] as const) {
+  test(`Composer displays the ${locale} permission and both warning risks without sending a decision`, async () => {
+    const f = await composerPermissionFixture(locale);
+    try {
+      await f.show({ confirmFullPermission: undefined });
+      expect(f.trigger().getAttribute('aria-label')).toBe(triggerName);
+      await f.openMenu();
+      const full = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
+        (item) => item.querySelector('.permission-menu-copy > span')?.textContent === fullLabel,
+      );
+      expect(full).toBeDefined();
+      await act(async () => full!.click());
+      const dialog = document.querySelector('[role="alertdialog"]')!;
+      expect(dialog.textContent).toContain(warning);
+      expect(dialog.querySelectorAll('li')).toHaveLength(2);
+      expect(f.requests).toHaveLength(0);
+      expect(f.changes).toEqual([]);
+    } finally {
+      await f.close();
+    }
+  });
+}

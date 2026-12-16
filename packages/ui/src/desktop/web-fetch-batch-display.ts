@@ -1,3 +1,5 @@
+import { displayText } from './i18n';
+
 import type { Message, WebFetchBatchPage } from './types';
 
 type WebFetchBatchDisplay = {
@@ -38,20 +40,24 @@ export function webFetchBatchDisplay(message: Message): WebFetchBatchDisplay | u
   return {
     pages,
     succeeded,
-    label: anyPageSucceeded ? (pages.length > 1 ? '已查询多个页面' : '已查询') : '读取网页失败',
+    label: anyPageSucceeded
+      ? pages.length > 1
+        ? displayText('activity', 'checkedMultiplePages')
+        : displayText('activity', 'checked')
+      : displayText('activity', 'failedToReadPage'),
   };
 }
 
 /** Known categories and a validated HTTP status are the only displayable failure details. */
 export function webFetchPageLabel(page: WebFetchBatchPage): string {
-  if (page.outcome === 'succeeded') return '读取成功';
+  if (page.outcome === 'succeeded') return displayText('activity', 'readSuccessfully');
   switch (page.reason) {
     case 'invalid_url':
-      return '网址无效';
+      return displayText('activity', 'invalidUrl');
     case 'denied':
-      return '不允许读取此页';
+      return displayText('activity', 'pageAccessDenied');
     case 'timeout':
-      return '读取超时';
+      return displayText('activity', 'readTimedOut');
     case 'http': {
       const status = page.httpStatus;
       return typeof status === 'number' &&
@@ -59,10 +65,10 @@ export function webFetchPageLabel(page: WebFetchBatchPage): string {
         status >= 100 &&
         status <= 599 &&
         (status < 200 || status >= 300)
-        ? `读取失败（HTTP ${status}）`
-        : '网页未返回可读取的内容';
+        ? displayText('activity', 'readFailedHttp', [status])
+        : displayText('activity', 'noReadablePageContent');
     }
     default:
-      return '未读到正文';
+      return displayText('activity', 'noBodyText');
   }
 }

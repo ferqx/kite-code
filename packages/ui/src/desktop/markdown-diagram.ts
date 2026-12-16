@@ -1,17 +1,19 @@
+import { displayText } from './i18n';
+
 /** Small, non-interactive Mermaid subset. Rejected content remains available as source. */
 export function diagramRestriction(source: string): string | undefined {
-  if (source.length > 16384) return '图表较大，请查看源码';
+  if (source.length > 16384) return displayText('content', 'largeDiagramViewSource');
   const body = source.replace(/^\s*%%[^\n]*\n/gm, '').trim();
   if (
     !/^(?:graph|flowchart|sequenceDiagram|classDiagram|stateDiagram(?:-v2)?|erDiagram)\b/.test(body)
   )
-    return '此图表类型暂不支持，请查看源码';
+    return displayText('content', 'unsupportedDiagramTypeViewSource');
   if (
     /%%\{|^\s*---|@\{|<\s*[a-z!/]|\b(?:click|classDef|linkStyle|style|href|img|icon)\b|url\s*\(|@import/i.test(
       source,
     )
   )
-    return '图表含自定义样式或交互内容，请查看源码';
+    return displayText('content', 'customStylesOrInteractionsDetectedViewSource');
   return undefined;
 }
 

@@ -8,6 +8,7 @@
     { "path": "./packages/agent/tsconfig.json" },
     { "path": "./packages/client/tsconfig.json" },
     { "path": "./packages/plugins/tsconfig.json" },
+    { "path": "./packages/i18n/tsconfig.json" },
     { "path": "./packages/ui/tsconfig.json" },
     { "path": "./apps/service/tsconfig.json" },
     { "path": "./apps/cli/tsconfig.json" },

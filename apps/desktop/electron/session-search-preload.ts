@@ -6,6 +6,7 @@ import {
   nativeSessionSearchEventChannel,
   nativeSessionSearchStateChannel,
 } from '../src/native-session-search-bridge';
+import { connectNativeLanguage } from './native-language-preload';
 
 const bridge: NativeSessionSearchOverlayBridge = {
   watch(listener) {
@@ -24,3 +25,5 @@ const bridge: NativeSessionSearchOverlayBridge = {
   },
 };
 contextBridge.exposeInMainWorld('kiteSessionSearchOverlay', bridge);
+
+connectNativeLanguage('viewer');

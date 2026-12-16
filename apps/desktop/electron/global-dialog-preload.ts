@@ -1,3 +1,4 @@
+import { isDialogLanguage } from '@kite-ai/i18n/locale';
 import { contextBridge, ipcRenderer } from 'electron';
 import {
   type NativeGlobalDialogBridge,
@@ -14,7 +15,7 @@ function validState(input: unknown): input is NativeGlobalDialogState {
   const value = input as Record<string, unknown>;
   if (
     !validId(value.requestId) ||
-    (value.language !== 'zh' && value.language !== 'en') ||
+    !isDialogLanguage(value.language) ||
     (value.theme !== 'light' && value.theme !== 'dark')
   )
     return false;

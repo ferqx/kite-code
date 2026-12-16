@@ -7,6 +7,7 @@ import {
   ScrollArea,
   Spinner,
 } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useEffect, useState } from 'react';
 import type {
   DesktopEditor,
@@ -32,8 +33,12 @@ function ChangeDetail({
   view?: 'diff' | 'snapshot';
   child?: boolean;
 }) {
+  const localize = useTranslation('content');
+
   const [body, setBody] = useState<NativeFileChangeDetail>();
-  const [error, setError] = useState('');
+  const [error, setError] = useState<
+    '' | 'fileRecordUnavailableReload' | 'cannotOpenFileVerifyItIsIn' | { code: string }
+  >('');
   const [revision, setRevision] = useState(0);
   const [opening, setOpening] = useState(false);
   const [offset, setOffset] = useState(0);
@@ -88,7 +93,7 @@ function ChangeDetail({
         setBody(value);
       })
       .catch(() => {
-        if (active) setError('文件操作的原记录目前不可读，请重新读取。');
+        if (active) setError('fileRecordUnavailableReload');
       })
       .finally(close);
     return close;
@@ -109,8 +114,8 @@ function ChangeDetail({
         code === 'file_editor_open_failed' ||
           code === 'file_application_unavailable' ||
           code === 'file_application_target_unsupported'
-          ? humanReadableOperationError(code)
-          : '无法打开文件，请确认文件仍在当前项目中并重新读取记录。',
+          ? { code }
+          : 'cannotOpenFileVerifyItIsIn',
       );
     } finally {
       setOpening(false);
@@ -129,38 +134,45 @@ function ChangeDetail({
     <>
       {entry.path && entry.openable && (
         <Button className="file-link" disabled={opening} onClick={() => void open()}>
-          打开当前文件：{entry.path}
+          {localize('openCurrentFile')}
+          {entry.path}
         </Button>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p role="alert">
+          {typeof error === 'string' ? localize(error) : humanReadableOperationError(error.code)}
+        </p>
+      )}
       {error && entry.preview === 'available' && (
         <Button
           onClick={() => {
             setRevision((value) => value + 1);
           }}
         >
-          重新读取历史内容
+          {localize('reloadHistory')}
         </Button>
       )}
       {body?.unavailableReason === 'snapshot_too_large' ? (
-        <p role="status">
-          本次历史全文超过 1 MiB，未加载。可阅读有界差异；编辑器打开的是当前文件，不是本次历史版本。
-        </p>
+        <p role="status">{localize('historyExceeds1MiBOnlyTheBounded')}</p>
       ) : entry.preview === 'unavailable' || (body && body.text === undefined) ? (
-        <p>历史记录未保存可读差异，不会从当前文件内容重建。</p>
+        <p>{localize('noReadableDiffSavedItWillNot')}</p>
       ) : body?.text !== undefined ? (
         <>
           {body.truncated && (
-            <p role="status">差异预览已截断或省略部分内容；编辑器打开文件的当前内容。</p>
+            <p role="status">{localize('diffTruncatedEditorOpensTheCurrentFile')}</p>
           )}
           {body.snapshot ? (
             <>
-              <p>本次交付的历史版本；后续编辑不会改变此内容。</p>
+              <p>{localize('deliveredVersionLaterEditsDoNotAffect')}</p>
               <ScrollArea
                 className="tool-snapshot-scroll"
                 fade="y"
                 viewportClassName="tool-detail-viewport"
-                viewportProps={{ role: 'region', 'aria-label': '交付文件历史内容', tabIndex: 0 }}
+                viewportProps={{
+                  role: 'region',
+                  'aria-label': localize('deliveredFileHistory'),
+                  tabIndex: 0,
+                }}
               >
                 <pre
                   className="tool-file-snapshot"
@@ -169,9 +181,13 @@ function ChangeDetail({
                   {body.text}
                 </pre>
               </ScrollArea>
-              {offset > 0 && <Button onClick={() => setOffset(0)}>回到开头</Button>}
+              {offset > 0 && (
+                <Button onClick={() => setOffset(0)}>{localize('backToStart')}</Button>
+              )}
               {body.nextOffset != null && (
-                <Button onClick={() => setOffset(body.nextOffset!)}>读取下一段</Button>
+                <Button onClick={() => setOffset(body.nextOffset!)}>
+                  {localize('loadNextSection')}
+                </Button>
               )}
             </>
           ) : (
@@ -179,7 +195,12 @@ function ChangeDetail({
           )}
         </>
       ) : !error ? (
-        <Spinner size={16} aria-label={view === 'diff' ? '正在读取本次差异' : '正在读取历史版本'} />
+        <Spinner
+          size={16}
+          aria-label={
+            view === 'diff' ? localize('loadingDiff') : localize('loadingHistoricalVersion')
+          }
+        />
       ) : null}
     </>
   );
@@ -193,10 +214,12 @@ export function NativeOutputFile(props: {
   editor: DesktopEditor;
   child?: boolean;
 }) {
+  const localize = useTranslation('content');
+
   const [open, setOpen] = useState(false);
   return (
     <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary>查看本次交付的文件</summary>
+      <summary>{localize('viewDeliveredFiles')}</summary>
       {open && <ChangeDetail {...props} view="snapshot" />}
     </details>
   );
@@ -220,12 +243,16 @@ export function NativeFileChanges({
   historyComplete: boolean;
   editor: DesktopEditor;
 }) {
+  const localize = useTranslation('content');
+
   const targets = useNativeFileTargets({ bridge, generation, selection, historyEpoch, messages });
   const entries = targets.entries;
   return (
     <>
       {targets.error && <p role="alert">{targets.error}</p>}
-      {targets.error && <Button onClick={() => targets.retry()}>重新读取文件操作</Button>}
+      {targets.error && (
+        <Button onClick={() => targets.retry()}>{localize('reloadFileOperations')}</Button>
+      )}
       <FileChanges
         loading={targets.loading || !historyComplete}
         messages={entries.map((entry) => ({

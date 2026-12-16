@@ -10,6 +10,7 @@ import {
   Input,
   SettingsActionIcon,
 } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useId, useRef, useState } from 'react';
 import { useNativeErrorFeedback } from './native-error-feedback';
 import { NativeToast } from './native-message';
@@ -30,6 +31,8 @@ export function NativeSessionSectionDialog({
   onSave: (name: string) => Promise<void>;
   returnFocus: () => void;
 }) {
+  const uiText = useTranslation('activity');
+
   const [name, setName] = useState(initialName ?? '');
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
@@ -59,10 +62,14 @@ export function NativeSessionSectionDialog({
         <DialogHeader>
           <DialogTitle>
             <SettingsActionIcon name={rename ? 'edit' : 'plus'} />
-            {rename ? '重命名分区' : '新建分区'}
+            {rename ? uiText('renameSection') : uiText('newSection')}
           </DialogTitle>
           <DialogDescription className="sr-only">
-            {rename ? '修改分区名称。' : moveSession ? '创建分区并移入所选会话。' : '创建空分区。'}
+            {rename
+              ? uiText('changeTheSectionName')
+              : moveSession
+                ? uiText('createASectionAndMoveTheSelected')
+                : uiText('createAnEmptySection')}
           </DialogDescription>
         </DialogHeader>
         <form
@@ -73,7 +80,9 @@ export function NativeSessionSectionDialog({
             const next = name.trim();
             if (next === initialName) return;
             if (!isNativeSessionSectionName(next)) {
-              setError(next ? '请输入有效的单行分区名称。' : '请输入分区名称。');
+              setError(
+                next ? uiText('enterAValidSingleLineSectionName') : uiText('enterASectionName'),
+              );
               input.current?.focus();
               return;
             }
@@ -87,10 +96,14 @@ export function NativeSessionSectionDialog({
             } catch (cause) {
               const code = (cause as { code?: string })?.code ?? (cause as Error)?.message;
               if (code === 'session_section_name_exists') {
-                setError('已有同名分区。');
+                setError(uiText('aSectionAlreadyHasThisName'));
                 input.current?.focus();
               } else {
-                feedback.report(rename ? '保存分区名称失败，请重试。' : '创建分区失败，请重试。');
+                feedback.report(
+                  rename
+                    ? uiText('couldNotSaveTheSectionNameTry')
+                    : uiText('couldNotCreateSectionTryAgain'),
+                );
               }
             } finally {
               saving.current = false;
@@ -99,7 +112,7 @@ export function NativeSessionSectionDialog({
           }}
         >
           <div className="grid gap-1.5">
-            <label htmlFor={inputId}>分区名称</label>
+            <label htmlFor={inputId}>{uiText('sectionName')}</label>
             <Input
               id={inputId}
               ref={input}
@@ -119,13 +132,15 @@ export function NativeSessionSectionDialog({
             )}
             {!available && (
               <p role="status">
-                {moveSession ? '会话暂不可用，等待连接恢复。' : '暂时无法保存分区。'}
+                {moveSession
+                  ? uiText('chatUnavailableWaitingToReconnect')
+                  : uiText('cannotSaveTheSectionRightNow')}
               </p>
             )}
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" disabled={pending} onClick={onClose}>
-              取消
+              {uiText('cancel')}
             </Button>
             <Button
               type="submit"
@@ -135,7 +150,7 @@ export function NativeSessionSectionDialog({
               aria-busy={pending || undefined}
             >
               <ButtonSpinner active={pending} />
-              {rename ? '保存' : '创建分区'}
+              {rename ? uiText('save') : uiText('createSection')}
             </Button>
           </DialogFooter>
         </form>

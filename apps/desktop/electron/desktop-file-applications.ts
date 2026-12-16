@@ -18,6 +18,7 @@ import {
   type InstalledFileApplication,
 } from './desktop-application-discovery';
 import { openEditor } from './editor';
+import { nativeText } from './native-copy';
 import type { NativeProcessOwner } from './native-processes';
 import { openFromWindowsDesktop, windowsSystemDirectory } from './windows-desktop-shell';
 
@@ -34,7 +35,6 @@ export type DesktopFileApplicationHost = {
   openExternal?(url: string): Promise<void>;
 };
 
-const systemDefault: Application = { id: 'system-default', label: '系统默认应用' };
 const macApplicationIds = new Map<string, Application['id']>([
   ['com.apple.finder', 'file-manager'],
   ['com.microsoft.vscode', 'vscode'],
@@ -133,12 +133,14 @@ export class DesktopFileApplications {
   }
 
   private async scan(host: DesktopFileApplicationHost) {
-    const applications: Application[] = [systemDefault];
+    const applications: Application[] = [
+      { id: 'system-default', label: nativeText('systemDefault') },
+    ];
     const mac = process.platform === 'darwin';
     const windows = process.platform === 'win32';
     if (!mac && !windows) return { applications, incomplete: false };
 
-    applications.push({ id: 'file-manager', label: mac ? 'Finder' : '文件资源管理器' });
+    applications.push({ id: 'file-manager', label: mac ? 'Finder' : nativeText('fileExplorer') });
     if (windows) {
       applications.push({ id: 'terminal', label: 'Terminal' });
     }

@@ -3,21 +3,22 @@ import type {
   ScheduledTasksProps,
   WorkspaceSummary,
 } from '@kite-ai/ui/desktop';
+import { currentLanguage, displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { NativeBridge, NativeDirectory } from './native-bridge';
-import { projectlessWorkspaceLabel } from './native-projectless';
 import type { NativeScheduledRequest, NativeScheduledResult } from './scheduled-bridge';
 
 const readCompletionLimit = 512;
-const runTime = new Intl.DateTimeFormat(undefined, {
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-  hourCycle: 'h23',
-});
+const runTime = () =>
+  new Intl.DateTimeFormat(currentLanguage(), {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  });
 
 function readCompletedRuns(key: string): Set<string> | undefined {
   try {
@@ -98,6 +99,7 @@ export function useNativeScheduledTasks(options: {
   };
   onOpen: (sessionId: string) => Promise<void>;
 }): ScheduledTasksProps {
+  const copy = useTranslation('common');
   const { bridge, generation, storeId, active, revision, workspaces } = options;
   const sessions =
     options.sessionDirectory?.storeId === storeId ? options.sessionDirectory?.sessions : undefined;
@@ -119,8 +121,8 @@ export function useNativeScheduledTasks(options: {
     active ? options.viewedTaskId : undefined,
   );
   const [models, setModels] = useState<NonNullable<ScheduledTasksProps['models']>>([]);
-  const [error, setError] = useState('');
-  const [modelError, setModelError] = useState('');
+  const [error, setError] = useState<string | null>('');
+  const [modelError, setModelError] = useState<string | null>('');
   const [listRead, setListRead] = useState<{ scope: string; pending: boolean }>();
   const loading =
     active && generation !== 0 && !!storeId && (listRead?.scope !== scope || listRead.pending);
@@ -169,7 +171,7 @@ export function useNativeScheduledTasks(options: {
         }
       } catch (cause) {
         if (!stopped && current.current === original && request === sequence.current)
-          setError(cause instanceof Error ? cause.message : '读取失败');
+          setError(cause instanceof Error ? cause.message : null);
       } finally {
         if (!stopped) {
           setListRead({ scope, pending: false });
@@ -195,7 +197,7 @@ export function useNativeScheduledTasks(options: {
             .filter((model) => model.enabled && model.configured)
             .map((model) => ({
               id: model.id,
-              provider: model.provider ?? '其他',
+              provider: model.provider ?? displayText('content', 'other'),
               name: model.model ?? model.id,
               reasoningEffort: model.reasoningEffort ?? undefined,
               reasoningEffortChoices: model.reasoningEffortChoices ?? [],
@@ -204,7 +206,7 @@ export function useNativeScheduledTasks(options: {
         setModelError('');
       } catch (cause) {
         if (!stopped && current.current === original) {
-          setModelError(cause instanceof Error ? cause.message : '模型读取失败');
+          setModelError(cause instanceof Error ? cause.message : null);
           modelTimer = setTimeout(readModels, 5000);
         }
       }
@@ -241,7 +243,7 @@ export function useNativeScheduledTasks(options: {
       setError('');
     } catch (cause) {
       if (current.current === original && sequence.current === read)
-        setError(cause instanceof Error ? cause.message : '读取失败');
+        setError(cause instanceof Error ? cause.message : null);
     }
   }
   async function save(draft: ScheduledTaskDraft, id?: string, creationKey?: string) {
@@ -287,12 +289,14 @@ export function useNativeScheduledTasks(options: {
     });
     if (!id && creations.current.get(key)?.id === taskId) creations.current.delete(key);
   }
+  const listFailure = error ?? displayText('content', 'readFailed');
+  const modelFailure = modelError ?? displayText('content', 'couldNotLoadModels');
   return {
     workspaces,
     canStartProjectless: options.canStartProjectless,
     models,
-    error: [error, modelError].filter(Boolean).join('；'),
-    modelError: modelError || undefined,
+    error: [listFailure, modelFailure].filter(Boolean).join('；'),
+    modelError: modelFailure || undefined,
     loading,
     tasks: (facts?.tasks ?? []).map((task) => ({
       id: task.id,
@@ -300,16 +304,30 @@ export function useNativeScheduledTasks(options: {
       prompt: task.prompt,
       workspaceLabel:
         task.workspaceId === null
-          ? projectlessWorkspaceLabel
+          ? copy('noProject')
           : (workspaces.find((workspace) => workspace.id === task.workspaceId)?.label ??
-            '项目不可用'),
-      scheduleLabel: `${task.schedule.frequency === 'daily' ? '每天' : task.schedule.frequency === 'weekdays' ? '工作日' : `每周${['日', '一', '二', '三', '四', '五', '六'][task.schedule.weekday ?? 0]}`} ${task.schedule.time}`,
+            displayText('content', 'projectUnavailable')),
+      scheduleLabel:
+        (task.schedule.frequency === 'daily'
+          ? displayText('content', 'daily')
+          : task.schedule.frequency === 'weekdays'
+            ? displayText('content', 'weekdays')
+            : displayText('content', 'weeklyOn', {
+                0: displayText(
+                  'content',
+                  (['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const)[
+                    task.schedule.weekday ?? 0
+                  ]!,
+                ),
+              })) +
+        ' ' +
+        task.schedule.time,
       environment: 'local',
       hasUnreadCompletion: unreadCompletions.has(task.id),
       status: task.enabled && task.storeId === storeId ? 'active' : 'paused',
       nextRunAt:
         task.enabled && task.storeId === storeId && task.nextRunAt !== null
-          ? new Date(task.nextRunAt).toLocaleString(undefined, {
+          ? new Date(task.nextRunAt).toLocaleString(currentLanguage(), {
               timeZone: task.schedule.timeZone,
               dateStyle: 'medium',
               timeStyle: 'short',
@@ -334,8 +352,8 @@ export function useNativeScheduledTasks(options: {
         .map((run) => ({
           id: run.id,
           status: run.status,
-          startedAt: runTime.format(run.createdAt),
-          finishedAt: run.finishedAt === undefined ? undefined : runTime.format(run.finishedAt),
+          startedAt: runTime().format(run.createdAt),
+          finishedAt: run.finishedAt === undefined ? undefined : runTime().format(run.finishedAt),
           sessionId: run.sessionId,
           sessionTitle: sessionTitles.get(run.sessionId),
           error: run.status === 'completed' ? undefined : run.error,

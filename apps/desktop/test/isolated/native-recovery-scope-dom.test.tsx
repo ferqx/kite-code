@@ -96,7 +96,7 @@ function fixture(prepare: (request: NativeRequest) => Promise<NativeResult>) {
   const clickPrepare = () =>
     act(async () => {
       const button = [...dom.window.document.querySelectorAll('button')].find(
-        (element) => element.textContent === 'Prepare original recovery',
+        (element) => element.textContent === 'Prepare recovery',
       )!;
       expect(button.disabled).toBe(false);
       button.click();
@@ -131,9 +131,9 @@ test('Native recovery clears an original Session error on selection while retain
     expect(f.dom.window.document.querySelector('[role="alert"]')?.textContent).toBe(code);
     await f.render('b');
     expect(Boolean(f.dom.window.document.querySelector('[role="alert"]'))).toBe(false);
-    expect(f.dom.window.document.body.textContent).toContain('Original Session b');
+    expect(f.dom.window.document.body.textContent).toContain('Original chat b');
     expect(f.dom.window.document.body.textContent).toContain('saved-recovery');
-    expect(f.dom.window.document.body.textContent).toContain('original Session a');
+    expect(f.dom.window.document.body.textContent).toContain('Original chat a');
     code = 'current_b_prepare_failed';
     await f.clickPrepare();
     expect(f.dom.window.document.querySelector('[role="alert"]')?.textContent).toBe(code);
@@ -192,6 +192,38 @@ test('Native recovery selection closes only its held original read and rejects a
       release(facts);
       await held;
     });
+    await f.close();
+  }
+});
+test('switching recovery language preserves the selected action, original IDs and unknown result without submitting', async () => {
+  const f = fixture(async () => {
+    throw Error('unexpected request');
+  });
+  try {
+    await f.render('a');
+    await f.chooseInterrupt();
+    const host = f.dom.window;
+    const select = host.document.querySelector('select')!;
+    for (const [locale, label, phase] of [
+      ['zh-CN', '手动恢复', '结果未知'],
+      ['zh-TW', '手動復原', '結果未知'],
+      ['ja-JP', '手動で復旧', '結果不明'],
+      ['ko-KR', '수동 복구', '결과 알 수 없음'],
+      ['en-US', 'Manual recovery', 'Could not confirm the result'],
+    ] as const) {
+      await act(() => {
+        Object.defineProperty(host.navigator, 'language', { value: locale, configurable: true });
+        host.dispatchEvent(new host.Event('languagechange'));
+      });
+      expect(host.document.querySelector('h2')?.textContent).toBe(label);
+      expect(host.document.querySelector('select')).toBe(select);
+      expect(select.value).toBe('interrupt');
+      expect(host.document.body.textContent).toContain(phase);
+      expect(host.document.body.textContent).toContain('saved-recovery');
+      expect(f.saved.phase).toBe('outcome_unknown');
+      expect(f.calls).toEqual([]);
+    }
+  } finally {
     await f.close();
   }
 });

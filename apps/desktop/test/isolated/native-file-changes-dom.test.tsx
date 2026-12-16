@@ -13,6 +13,7 @@ test('retained FileChanges mounts only in the visible changes panel, reads all m
     url: 'http://localhost',
     pretendToBeVisual: true,
   });
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   const restoreLayout = prepareDesktopDom(dom);
   const prior = {
     window: globalThis.window,
@@ -258,6 +259,7 @@ test('retained FileChanges mounts only in the visible changes panel, reads all m
 
 test('tool delivery snapshots use the named shared viewport while retaining original paging, close and current-file actions', async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { pretendToBeVisual: true });
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   const restoreLayout = prepareDesktopDom(dom);
   const prior = {
     window: globalThis.window,
@@ -276,10 +278,12 @@ test('tool delivery snapshots use the named shared viewport while retaining orig
   const first = '原交付第一段\nUnicode 漢字🙂\n';
   const nextOffset = new TextEncoder().encode(first).byteLength;
   const tail = '原交付最后一段\nSAVED_SNAPSHOT_TAIL';
+  let failOpen = false;
   const bridge: NativeBridge = {
     watch: () => () => {},
     async request(input) {
       requests.push(input);
+      if (input.method === 'fileChanges.open' && failOpen) throw Error('file_editor_open_failed');
       if (input.method === 'fileChanges.detail')
         return {
           kind: 'fileChanges.detail',
@@ -354,6 +358,20 @@ test('tool delivery snapshots use the named shared viewport while retaining orig
         editor: 'textedit',
       },
     ]);
+    failOpen = true;
+    await act(async () => button('打开当前文件：report.txt').click());
+    const notice = host.querySelector('[role="alert"]')!;
+    expect(notice.textContent).toContain('所选应用未能打开文件');
+    const requestCount = requests.length;
+    await act(() => {
+      Object.defineProperty(dom.window.navigator, 'language', {
+        configurable: true,
+        value: 'en-US',
+      });
+      dom.window.dispatchEvent(new dom.window.Event('languagechange'));
+    });
+    expect(notice.textContent).toContain('App failed to open file');
+    expect(requests.length).toBe(requestCount);
     await act(async () => {
       details.open = false;
       details.dispatchEvent(new dom.window.Event('toggle'));

@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
 import { useConversationActivity } from '../conversation-activity';
+import { useSharedLabels } from '../shared-labels';
 import { useErrorFeedback } from './error-feedback';
 
 export const ClipboardWriteContext = createContext<((text: string) => Promise<void>) | undefined>(
@@ -15,6 +16,8 @@ export function useTextCopy(
   writeClipboardText?: (text: string) => Promise<void>,
   disabled = false,
 ) {
+  const uiText = useSharedLabels();
+
   const onError = useErrorFeedback();
   const errorCallback = useRef(onError);
   errorCallback.current = onError;
@@ -90,9 +93,9 @@ export function useTextCopy(
       if (!active()) return;
       if (errorCallback.current) {
         setCopyState('idle');
-        errorCallback.current('复制失败，请重试');
+        errorCallback.current(uiText('copyFailedTryAgain'));
       } else setCopyState('failed');
     }
-  }, [text, writer, scheduleReset]);
+  }, [uiText, text, writer, scheduleReset]);
   return { copyState, copyMessage, readActive };
 }

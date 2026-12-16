@@ -1,3 +1,5 @@
+import { displayText } from '@kite-ai/ui/desktop/messages';
+
 import type { NativeBridge, NativeSelection } from './native-bridge';
 import { nativeTextIntent } from './native-input';
 import type { NativeModelChoice } from './native-model-picker';
@@ -19,7 +21,7 @@ export async function submitLocalOfficeRequest(options: {
     const intent = nativeTextIntent(
       options.selection,
       crypto.randomUUID(),
-      '文件修改请求',
+      displayText('activity', 'fileChangeRequest'),
       false,
       options.modelChoice,
     );
@@ -36,8 +38,11 @@ export async function submitLocalOfficeRequest(options: {
     const phase = result && 'phase' in result ? result.phase : 'unknown';
     if (['accepted', 'applied', 'terminal'].includes(phase)) return { status: 'accepted' };
     if (['failed', 'rejected'].includes(phase))
-      return { status: 'failed', message: '请求失败，请检查会话状态。' };
-    return { status: 'unknown', message: '发送结果待核实，请检查会话，勿重复发送。' };
+      return { status: 'failed', message: displayText('activity', 'requestFailedCheckChatStatus') };
+    return {
+      status: 'unknown',
+      message: displayText('activity', 'deliveryUnconfirmedCheckTheChatBeforeResending'),
+    };
   } catch (error) {
     const code =
       error && typeof error === 'object' && 'code' in error
@@ -48,7 +53,7 @@ export async function submitLocalOfficeRequest(options: {
     if (code === 'local_preview_selection_unavailable')
       return {
         status: 'failed',
-        message: '无法准备所选区域的画面，请重新选择后发送。本次未提交。',
+        message: displayText('activity', 'cannotCaptureSelectionNotSubmittedSelectAgain'),
       };
     if (
       [
@@ -60,10 +65,13 @@ export async function submitLocalOfficeRequest(options: {
     )
       return {
         status: 'failed',
-        message: '文件或预览已变化，请重新打开并选择后发送；本次未提交。',
+        message: displayText('activity', 'fileOrPreviewChangedNotSubmittedReopen'),
       };
     return dispatched
-      ? { status: 'unknown', message: '发送结果待核实，请检查会话，勿重复发送。' }
-      : { status: 'failed', message: '请求未发送，请检查模型、文件和会话状态后重试。' };
+      ? {
+          status: 'unknown',
+          message: displayText('activity', 'deliveryUnconfirmedCheckTheChatBeforeResending'),
+        }
+      : { status: 'failed', message: displayText('activity', 'requestNotSentCheckTheModelFiles') };
   }
 }

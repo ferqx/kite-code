@@ -43,6 +43,7 @@ import { LocalFilePreview } from './local-file-preview';
 import { LocalPreviewSubmissions, localPreviewRequestContent } from './local-preview-submit';
 import type { nativeDisplayPreferences, nativeModelPreferences } from './model-preference';
 import type { NativeCaller } from './native-caller';
+import { nativeText } from './native-copy';
 import { responseBytes } from './native-request-fields';
 import type { NativeRootWindow as BrowserWindow } from './native-root-window';
 import { canOpenOutputInApp } from './output-files';
@@ -911,10 +912,10 @@ export function registerNativeIpc(options: {
             if (!window) throw Error('native_window_unavailable');
             const { response } = await (await import('electron')).dialog.showMessageBox(window, {
               type: 'warning',
-              title: '删除资料',
-              message: `从资料空间删除「${name}」？`,
-              detail: '原文件仍可在来源会话中打开。',
-              buttons: ['取消', '删除'],
+              title: nativeText('deleteFromLibrary'),
+              message: nativeText('deleteFromTheLibrary', { name }),
+              detail: nativeText('originalFileRetention'),
+              buttons: [nativeText('cancel'), nativeText('delete')],
               defaultId: 0,
               cancelId: 0,
               noLink: true,

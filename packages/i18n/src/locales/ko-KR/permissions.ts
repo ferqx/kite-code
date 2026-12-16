@@ -1,0 +1,41 @@
+export default {
+  'placeholder': '승인 방식',
+  'heading': '작업 요청을 어떻게 승인할까요?',
+  'helper': '현재 채팅의 승인 방식 선택',
+  'followDefault': '기본값 사용',
+  'accept_editsLabel': '작업 공간 내 편집',
+  'accept_editsMenuLabel': '작업 공간 내 편집',
+  'accept_editsDetail':
+    '작업 공간의 일반 파일을 읽고 쓸 수 있습니다. 외부 파일 접근과 인터넷 사용은 승인이 필요합니다.',
+  'autoLabel': '자동 검토',
+  'autoMenuLabel': '자동 검토',
+  'autoDetail':
+    '작업 공간에서 확인된 일반 파일을 읽고 쓸 수 있습니다. 외부 변경은 모델이 검토합니다.',
+  'fullLabel': '전체 액세스',
+  'fullMenuLabel': '전체 액세스',
+  'fullDetail':
+    '작업 공간 외부 쓰기와 인터넷 사용을 허용합니다. 매우 위험한 작업은 계속 차단합니다.',
+  'currentMode': '권한: {label}',
+  'changingMode': '권한: {label}, 변경 중',
+  'name': '권한',
+  'fullTitle': '전체 액세스를 허용할까요?',
+  'fullDescription': '명령 실행, 파일 접근, 인터넷 연결에 개별 승인이 필요하지 않게 됩니다.',
+  'fileRisk': '파일을 덮어쓰거나 삭제할 수 있습니다',
+  'privacyRisk': '민감한 데이터가 유출될 수 있으며 되돌리기 어렵습니다',
+  'fullConfirm': '전체 액세스 허용',
+  'confirmationFailed': '권한을 확인하지 못했습니다. 다시 시도하세요.',
+  'remove': '“{name}” 프로젝트를 제거할까요?',
+  'detail':
+    '로컬 프로젝트 등록과 모든 채팅 목록을 제거하고 실행 중인 작업의 중지를 요청합니다. 작업 종료 및 유예 기간 경과 후 앱을 종료하고 오프라인 유지 관리로 기록을 정리할 수 있습니다. 미완료 또는 결과 미확인 실행 기록은 보존합니다. 작업 폴더의 파일은 삭제하지 않습니다.',
+  'keep': '프로젝트 유지',
+  'confirmRemove': '프로젝트 제거',
+  'delete': '“{name}”을 삭제할까요?',
+  'projectSkill':
+    '프로젝트 설정에서 이 스킬의 등록을 해제하고 “{folder}” 폴더와 그 안의 모든 파일을 휴지통으로 이동합니다.',
+  'skill': '스킬 및 관련 파일을 휴지통으로 이동합니다.',
+  'cancel': '취소',
+  'confirm': '삭제',
+  'provider': '이 연결을 삭제합니다.',
+  'models': '이 연결 및 연결된 모델 {count}개의 설정을 삭제합니다.',
+  'confirmProvider': '공급자 삭제',
+};

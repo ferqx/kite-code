@@ -4,6 +4,7 @@ import { Questionnaire } from '@shadcn/react/questionnaire';
 import { type FormEvent, useState } from 'react';
 import { Button } from './components/ui/button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './components/ui/tooltip';
+import { useTranslation } from './i18n';
 
 export interface AskQuestionnaireOption {
   id: string;
@@ -39,6 +40,8 @@ export function AskQuestionnaire({
   onSubmit,
   onCancel,
 }: AskQuestionnaireProps) {
+  const uiText = useTranslation('activity');
+
   const [current, setCurrent] = useState(0);
   const isAnswered = (question: AskQuestionnaireQuestion) => {
     const answer = answers[question.id];
@@ -77,7 +80,7 @@ export function AskQuestionnaire({
   }
 
   return (
-    <section className="notice ask-questionnaire" aria-label="补充问题">
+    <section className="notice ask-questionnaire" aria-label={uiText('followUpQuestion')}>
       <strong className="ask-questionnaire-heading">{title}</strong>
       {description && <p className="ask-questionnaire-description">{description}</p>}
       <TooltipProvider delayDuration={300}>
@@ -94,7 +97,8 @@ export function AskQuestionnaire({
         >
           {questions.length > 1 && (
             <div className="ask-questionnaire-progress" role="status">
-              问题 {current + 1} / {questions.length}
+              {uiText('question')}
+              {current + 1} / {questions.length}
             </div>
           )}
           {questions.map((question) => {
@@ -128,7 +132,7 @@ export function AskQuestionnaire({
                               className="ask-questionnaire-info"
                               variant="ghost"
                               size="icon-xs"
-                              aria-label={`查看 ${option.label} 的详细信息`}
+                              aria-label={uiText('viewDetailsFor', [option.label])}
                               onClick={(event) => {
                                 event.preventDefault();
                                 event.stopPropagation();
@@ -153,9 +157,11 @@ export function AskQuestionnaire({
                     <Questionnaire.Input
                       className="ask-questionnaire-input"
                       aria-label={
-                        questions.length === 1 ? '回答问题' : `回答：${question.question}`
+                        questions.length === 1
+                          ? uiText('answerQuestion')
+                          : uiText('answer', [question.question])
                       }
-                      placeholder="输入其他回答…"
+                      placeholder={uiText('enterAnotherAnswer')}
                       value={freeText}
                       onChange={(event) => onAnswerChange(question.id, event.target.value)}
                       disabled={disabled}
@@ -164,18 +170,18 @@ export function AskQuestionnaire({
                   )}
                 </Questionnaire.Choices>
                 <Questionnaire.Error className="ask-questionnaire-error">
-                  请选择一个选项或输入回答。
+                  {uiText('chooseAnOptionOrEnterAnAnswer')}
                 </Questionnaire.Error>
               </Questionnaire.Item>
             );
           })}
           <div className="ask-questionnaire-actions">
             <Button type="button" disabled={disabled} onClick={onCancel}>
-              取消回答
+              {uiText('cancelAnswer')}
             </Button>
             {current > 0 && (
               <Button type="button" disabled={disabled} onClick={() => setCurrent(current - 1)}>
-                上一题
+                {uiText('previousQuestion')}
               </Button>
             )}
             {current < questions.length - 1 ? (
@@ -185,11 +191,11 @@ export function AskQuestionnaire({
                 disabled={disabled}
                 onClick={() => setCurrent(current + 1)}
               >
-                下一题
+                {uiText('nextQuestion')}
               </Button>
             ) : (
               <Button className="primary" type="submit" disabled={disabled || !allAnswered}>
-                提交回答
+                {uiText('submitAnswer')}
               </Button>
             )}
           </div>

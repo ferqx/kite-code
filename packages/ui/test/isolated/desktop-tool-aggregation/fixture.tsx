@@ -58,6 +58,7 @@ export async function withConversation(
     url: 'http://localhost',
     pretendToBeVisual: true,
   });
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   const keys = [
     'window',
     'document',

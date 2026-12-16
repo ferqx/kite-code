@@ -1,5 +1,7 @@
 import type { OutputFileTarget } from '@kite-ai/client';
 import type { OutputFileSummary } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
+
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { filePreviewFormat, previewOfficeKind } from './file-preview-format';
 import type { NativeBridge } from './native-bridge';
@@ -38,13 +40,21 @@ export function NativeFilePreview(props: Props) {
   return <FilePreview key={`${props.generation}:${JSON.stringify(props.target)}`} {...props} />;
 }
 function FilePreview(props: Props) {
+  const localize = useTranslation('content');
+
   const viewport = useRef<HTMLDivElement>(null);
   const alive = useRef(true);
   const preview = useRef<string | undefined>(undefined);
   const [fileRead, setFileRead] = useState<{ file: OutputFileSummary; retry: number }>();
   const file = fileRead?.file;
   const [status, setStatus] = useState<FilePreviewState>('loading');
-  const [issue, setIssue] = useState('');
+  const [issue, setIssue] = useState<
+    | ''
+    | 'receiptUnavailableCheckTheOriginalRequestIn'
+    | 'sendOrCloseTheCurrentEditBefore'
+    | 'previewActionIncompleteRetry'
+    | 'imageZoomFailedRetry'
+  >('');
   const [retry, setRetry] = useState(0);
   const [previewMediaType, setPreviewMediaType] = useState<string>();
 
@@ -111,10 +121,10 @@ function FilePreview(props: Props) {
         if (cancelled) return;
         if (result && 'kind' in result && result.kind === 'outputs.info' && 'file' in result)
           setFileRead({ file: result.file, retry });
-        else setStatus({ message: '无法读取文件信息', retry: true });
+        else setStatus({ key: 'cannotReadFileInformation', retry: true });
       })
       .catch(() => {
-        if (!cancelled) setStatus({ message: '无法读取文件信息', retry: true });
+        if (!cancelled) setStatus({ key: 'cannotReadFileInformation', retry: true });
       });
     return () => {
       cancelled = true;
@@ -151,8 +161,8 @@ function FilePreview(props: Props) {
       ready = false;
       setStatus(
         reason === 'access'
-          ? { message: '文件或访问权限已变化，请关闭后重新打开', sourceUnavailable: true }
-          : { message: '预览已中断', retry: true },
+          ? { key: 'fileOrAccessChangedCloseAndReopen', sourceUnavailable: true }
+          : { key: 'previewInterrupted', retry: true },
       );
     };
     const frame = createOfficePreviewFrame(
@@ -191,10 +201,12 @@ function FilePreview(props: Props) {
           outcome: result.outcome,
         });
         result.settled = true;
-        if (!cancelled) setIssue((previous) => (previous.startsWith('预览回执') ? '' : previous));
-      } catch {
         if (!cancelled)
-          setIssue('预览回执暂时不可用，请在会话中核对原请求。可关闭输入，不会重复发送。');
+          setIssue((previous) =>
+            previous === 'receiptUnavailableCheckTheOriginalRequestIn' ? '' : previous,
+          );
+      } catch {
+        if (!cancelled) setIssue('receiptUnavailableCheckTheOriginalRequestIn');
       } finally {
         result.settling = false;
       }
@@ -239,11 +251,11 @@ function FilePreview(props: Props) {
               try {
                 outcome = onRequestEdit.current
                   ? await onRequestEdit.current(file, request.context, request.prompt)
-                  : { status: 'failed', message: '当前会话尚未就绪，请稍后重试。' };
+                  : { status: 'failed', message: localize('chatNotReadyTryAgainLater') };
               } catch {
                 outcome = {
                   status: 'unknown',
-                  message: '发送结果待核实，请在会话中查看原请求。不会重复发送。',
+                  message: localize('deliveryUnconfirmedCheckTheOriginalRequestIn'),
                 };
               }
               outcomes.set(request.requestId, {
@@ -272,7 +284,7 @@ function FilePreview(props: Props) {
       previewId,
       (message) => {
         if (message) setIssue('');
-        setStatus(message ? { message } : 'ready');
+        setStatus(message ? { displayIssue: message } : 'ready');
       },
       unavailable,
     );
@@ -345,17 +357,22 @@ function FilePreview(props: Props) {
       if (alive.current && preview.current === id)
         setIssue(
           interaction?.requestOpen
-            ? '请先发送或关闭当前修改输入，再调整预览。'
-            : '预览操作未完成，请重试。',
+            ? 'sendOrCloseTheCurrentEditBefore'
+            : 'previewActionIncompleteRetry',
         );
     }
   }
   return (
-    <section className="native-file-preview" aria-label={file ? `预览 ${file.name}` : '文件预览'}>
+    <section
+      className="native-file-preview"
+      aria-label={
+        file ? localize('outputFilesPreview', { 0: String(file.name) }) : localize('filePreview')
+      }
+    >
       {office && file ? (
         <NativeOfficeToolbar
           name={file.name}
-          source={`来源：Run ${file.ownerRunId}`}
+          source={localize('sourceRun', { 0: String(file.ownerRunId) })}
           pdf={office === 'pdf'}
           powerpoint={office === 'powerpoint'}
           excel={
@@ -389,7 +406,7 @@ function FilePreview(props: Props) {
               />
             ) : undefined
           }
-          editLabel="继续修改"
+          editLabel={localize('continueEditing')}
           onEdit={() => props.onEdit(file)}
           onSave={() => props.onSave(file)}
           actions={actions}
@@ -397,7 +414,7 @@ function FilePreview(props: Props) {
       ) : null}
       {status === 'ready' && issue && (
         <div className="native-office-status" role="status">
-          {issue}
+          {localize(issue)}
         </div>
       )}
       <div ref={viewport} className="native-file-preview-viewport native-file-preview-output">

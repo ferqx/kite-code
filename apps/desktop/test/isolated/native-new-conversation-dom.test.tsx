@@ -658,6 +658,23 @@ test('draft feedback preserves existing annotation validation recovery after a c
     expect(f.host.querySelector('.composer-input-error')?.textContent).toContain(
       '注释快照尚未就绪',
     );
+    const warning = f.host.querySelector('.composer-input-error');
+    const draft = f.input('当前会话私有草稿');
+    for (const [locale, text] of [
+      ['en-US', 'Annotation snapshot not ready'],
+      ['zh-CN', '注释快照尚未就绪'],
+    ] as const) {
+      await act(() => {
+        Object.defineProperty(f.dom.window.navigator, 'language', {
+          configurable: true,
+          value: locale,
+        });
+        f.dom.window.dispatchEvent(new f.dom.window.Event('languagechange'));
+      });
+      expect(f.host.querySelector('.composer-input-error')).toBe(warning);
+      expect(warning?.textContent).toContain(text);
+      expect(promptValue(draft)).toBe('validation does not remove this text');
+    }
     expect(f.calls.filter((call) => call.method === 'submit')).toHaveLength(0);
     BrowserAnnotationDrafts.prototype.capture = capture;
     await act(async () => f.flushDrafts());

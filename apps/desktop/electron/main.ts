@@ -62,6 +62,7 @@ import { nativeDisplayPreferences, nativeModelPreferences } from './model-prefer
 import { parseNativeAssets, resolveNativeCandidate, verifyNativeAsset } from './native-assets';
 import { registerNativeBrowserIpc } from './native-browser';
 import { createNativeCallerGenerationOwner, NativeCaller } from './native-caller';
+import { nativeText } from './native-copy';
 import { createNativeDraftFlush } from './native-draft-flush';
 import { registerNativeFullPermissionDialogIpc } from './native-full-permission-dialog';
 import { createNativeGlobalDialogHost } from './native-global-dialog-host';
@@ -75,6 +76,11 @@ import {
   registerNativeThemeIpc,
   registerNativeWindowIpc,
 } from './native-ipc';
+import {
+  bindNativeLanguage,
+  initializeNativeLanguage,
+  nativeDialogLanguage,
+} from './native-language-host';
 import { createNativeMarketplace } from './native-marketplace';
 import { createNativeModalIpc } from './native-modal-ipc';
 import { createNativePreviewMenuHost } from './native-preview-menu-host';
@@ -174,7 +180,10 @@ const formalAssets = (() => {
     if (process.platform === 'darwin') {
       const reason = error instanceof Error ? error.message : '';
       const code = /^[a-z][a-z0-9_]{0,80}$/u.test(reason) ? reason : 'native_startup_failed';
-      dialog.showErrorBox('Kite 无法启动', `无法读取启动所需的运行时信息。\n\n错误代码：${code}`);
+      dialog.showErrorBox(
+        nativeText('kiteCouldNotStart'),
+        `${nativeText('runtimeInfoUnavailable')}\n\n${nativeText('errorCode')}${code}`,
+      );
       app.exit(1);
     }
     throw error;
@@ -460,7 +469,7 @@ function makeNativeCaller({
                 const owner = currentWindow();
                 if (!owner || owner.isDestroyed()) throw Error('google_workspace_scope_changed');
                 const selected = await dialog.showOpenDialog(owner, {
-                  title: '导入 Google 桌面 OAuth 客户端',
+                  title: nativeText('importGoogleDesktopOauthClient'),
                   properties: ['openFile'],
                   filters: [{ name: 'Google OAuth JSON', extensions: ['json'] }],
                 });
@@ -517,7 +526,7 @@ function makeNativeCaller({
             throw Error('native_host_operation_unavailable');
         };
         const selected = await dialog.showOpenDialog(owner, {
-          title: '选择包含 SKILL.md 的技能目录',
+          title: nativeText('selectASkillFolderContainingSkillMd'),
           properties: ['openDirectory'],
         });
         if (selected.canceled || selected.filePaths.length !== 1) return undefined;
@@ -741,19 +750,13 @@ function stopNativeProcess(code = 0): void {
           return;
         }
         for (const flush of drafts) flush.release();
-        dialog.showErrorBox(
-          '草稿尚未确认保存',
-          '已取消退出。请保留当前窗口，核对草稿保存状态后重试。',
-        );
+        dialog.showErrorBox(nativeText('draftSaveNotConfirmed'), nativeText('quitCancelled'));
       },
       () => {
         preparingQuit = undefined;
         if (exitAllowed || stoppingNativeProcess) return;
         for (const flush of drafts) flush.release();
-        dialog.showErrorBox(
-          '草稿尚未确认保存',
-          '已取消退出。请保留当前窗口，核对草稿保存状态后重试。',
-        );
+        dialog.showErrorBox(nativeText('draftSaveNotConfirmed'), nativeText('quitCancelled'));
       },
     );
 }
@@ -1024,7 +1027,10 @@ async function openSessionWindow(
         }
         opened.draftFlush.release();
         closing = false;
-        dialog.showErrorBox('草稿尚未确认保存', '请核对草稿保存状态后再关闭窗口。');
+        dialog.showErrorBox(
+          nativeText('draftSaveNotConfirmed'),
+          nativeText('checkThatYourDraftWasSavedBeforeClosing'),
+        );
       });
     });
     try {
@@ -1137,6 +1143,12 @@ function createDesktopRoot(
           disableDialogs: true,
         },
       });
+      if (kind !== 'global-dialog')
+        bindNativeLanguage(
+          view.webContents,
+          new URL(kind + '.html', rendererUrl).href,
+          kind === 'settings' ? 'settings' : 'viewer',
+        );
       modalIpc.add(view.webContents);
       const session = view.webContents.session;
       session.on('will-download', (event) => event.preventDefault());
@@ -1210,7 +1222,10 @@ function createDesktopRoot(
       openRepository: (url) => {
         void openDesktopExternal(url).catch(() => {
           if (window && !window.isDestroyed())
-            dialog.showErrorBox('无法打开链接', '无法打开浏览器，请检查系统默认浏览器设置后重试。');
+            dialog.showErrorBox(
+              nativeText('couldNotOpenLink'),
+              nativeText('couldNotOpenTheBrowserCheckYourDefault'),
+            );
         });
       },
       higherModalActive: () =>
@@ -1235,6 +1250,10 @@ function createDesktopRoot(
     });
 
     const rootContents = window.webContents;
+    const refreshMenus: Array<() => void> = [];
+    bindNativeLanguage(rootContents, rendererUrl, 'root', () => {
+      for (const refresh of refreshMenus) refresh();
+    });
     rootContents.on('before-input-event', (_event, input) => {
       // Keep the native View shortcuts when focus is outside the document.
       const previewZoom = ignoreOfficePreviewMenuShortcut(rootContents, input);
@@ -1247,6 +1266,9 @@ function createDesktopRoot(
       );
       const installWindowMenu = () =>
         Menu.setApplicationMenu(Menu.buildFromTemplate(nativeRootWindowMenu(window)));
+      refreshMenus.push(() => {
+        if (window.isFocused()) installWindowMenu();
+      });
       if (!secondary) installWindowMenu();
       window.on('focus', installWindowMenu);
     }
@@ -1255,13 +1277,16 @@ function createDesktopRoot(
         tray = new Tray(join(app.getAppPath(), 'app-icon.ico'));
         tray.setToolTip('Kite');
         tray.on('double-click', showMainWindow);
-        tray.setContextMenu(
-          Menu.buildFromTemplate([
-            { label: '打开 Kite', click: showMainWindow },
-            { type: 'separator' },
-            { label: '退出', click: () => app.quit() },
-          ]),
-        );
+        const updateTray = () =>
+          tray?.setContextMenu(
+            Menu.buildFromTemplate([
+              { label: nativeText('openKite'), click: showMainWindow },
+              { type: 'separator' },
+              { label: nativeText('quit'), click: () => app.quit() },
+            ]),
+          );
+        updateTray();
+        refreshMenus.push(updateTray);
         app.setAboutPanelOptions({ applicationName: 'Kite', applicationVersion: app.getVersion() });
       }
       const menuOptions = {
@@ -1281,7 +1306,10 @@ function createDesktopRoot(
         },
       };
       // Retain native accelerators without adding a second row below the immersive titlebar.
-      window.setMenu(Menu.buildFromTemplate(nativeWindowMenuTemplate(menuOptions)));
+      const updateMenu = () =>
+        window.setMenu(Menu.buildFromTemplate(nativeWindowMenuTemplate(menuOptions)));
+      updateMenu();
+      refreshMenus.push(updateMenu);
       window.setMenuBarVisibility(false);
       window.webContents.on('before-input-event', (event, input) => {
         const action = nativeWindowMenuShortcut(input);
@@ -1454,7 +1482,7 @@ function createDesktopRoot(
         startupDiagnostic && !quitting ? formatServiceStartupReport(startupDiagnostic) : null,
       async pickPath(window) {
         const result = await dialog.showSaveDialog(window, {
-          title: '保存启动诊断',
+          title: nativeText('saveStartupDiagnostics'),
           defaultPath: 'kite-startup-diagnostic.json',
           filters: [{ name: 'JSON', extensions: ['json'] }],
         });
@@ -1476,11 +1504,12 @@ function createDesktopRoot(
         const host = await openRootCaller();
         await host.invoke({ method: 'state', generation: request.generation });
         const selected = await dialog.showSaveDialog(window!, {
-          title: request.diagnostics ? '导出脱敏诊断包' : '导出轨迹包',
+          title: request.diagnostics
+            ? nativeText('exportRedactedDiagnostics')
+            : nativeText('exportTraceBundle'),
           ...(request.diagnostics
             ? {
-                message:
-                  '包含事件顺序、相对时间、工具类型、授权和诊断代码。标识已替换，不含正文、参数、路径、截图或附件。仅保存到本机。',
+                message: nativeText('includesEventOrderRelativeTimesToolTypesApprovals'),
               }
             : {}),
           defaultPath: request.diagnostics
@@ -1577,7 +1606,7 @@ function createDesktopRoot(
         )
           throw Error('desktop_worktree_settings_unavailable');
         const selected = await dialog.showOpenDialog(owner, {
-          title: '选择工作树目录',
+          title: nativeText('chooseWorktreeFolder'),
           properties: ['openDirectory'],
         });
         if (
@@ -1605,14 +1634,14 @@ function createDesktopRoot(
       async confirmWorkspaceRemoval(label) {
         if (quitting || stoppingNativeProcess || exitAllowed) return false;
         return globalDialog.confirm(
-          { kind: 'workspace-removal', language: 'zh', label },
+          { kind: 'workspace-removal', language: nativeDialogLanguage(), label },
           new AbortController().signal,
         );
       },
       async confirmProviderRemoval(summary) {
         if (quitting || stoppingNativeProcess || exitAllowed) return false;
         return globalDialog.confirm(
-          { kind: 'provider-removal', language: 'zh', ...summary },
+          { kind: 'provider-removal', language: nativeDialogLanguage(), ...summary },
           new AbortController().signal,
         );
       },
@@ -1659,6 +1688,7 @@ void app
   .whenReady()
   .then(async () => {
     if (stoppingNativeProcess || exitAllowed) return;
+    initializeNativeLanguage(app.getLocale?.() ?? Intl.DateTimeFormat().resolvedOptions().locale);
     if (initialTrajectoryPath) {
       await openOfflineTrajectory(initialTrajectoryPath);
       reportWindowsStartupPresented();
@@ -1734,7 +1764,10 @@ void app
     reportWindowsStartupPresented();
     const reason = error instanceof Error ? error.message : '';
     const code = /^[a-z][a-z0-9_]{0,80}$/u.test(reason) ? reason : 'native_startup_failed';
-    dialog.showErrorBox('Kite 无法启动', `无法打开桌面窗口。\n\n错误代码：${code}`);
+    dialog.showErrorBox(
+      nativeText('kiteCouldNotStart'),
+      `${nativeText('couldNotOpenTheDesktopWindow')}\n\n${nativeText('errorCode')}${code}`,
+    );
     app.exit(1);
   });
 function showMainWindow() {

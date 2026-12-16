@@ -8,12 +8,16 @@ import {
   Spinner,
   useTextCopy,
 } from '@kite-ai/ui/desktop';
+import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { NativeSettingsRequestPort } from './native-bridge';
+import { catalogueText } from './native-plugin-display';
 import { StoreIcon } from './native-plugin-storefront';
 import type { NativePluginRequest, NativePluginTool } from './plugin-bridge';
 
 function PromptSample({ text, icon }: PluginApp['examples'][number]) {
+  const settingsCopy = useTranslation('settings');
+
   const { copyState, copyMessage } = useTextCopy(text);
   return (
     <button
@@ -21,8 +25,8 @@ function PromptSample({ text, icon }: PluginApp['examples'][number]) {
       className="plugin-sample"
       data-slot="plugin-sample"
       onClick={() => void copyMessage()}
-      title={copyState === 'copied' ? '已复制' : '复制示例'}
-      aria-label={`复制示例 ${text}`}
+      title={copyState === 'copied' ? settingsCopy('copied') : settingsCopy('copyExample')}
+      aria-label={settingsCopy('copyExample0', { 0: String(text) })}
     >
       <StoreIcon name={icon} size={17} />
       <span className="plugin-sample-text" dir="auto">
@@ -32,7 +36,7 @@ function PromptSample({ text, icon }: PluginApp['examples'][number]) {
         <StoreIcon name={copyState === 'copied' ? 'Check' : 'Copy'} size={15} />
         {copyState !== 'idle' && (
           <span role={copyState === 'copied' ? 'status' : 'alert'}>
-            {copyState === 'copied' ? '已复制' : '复制失败，请重试'}
+            {copyState === 'copied' ? settingsCopy('copied') : settingsCopy('copyFailedRetry')}
           </span>
         )}
       </span>
@@ -41,18 +45,30 @@ function PromptSample({ text, icon }: PluginApp['examples'][number]) {
 }
 
 export function PluginExamples({ app }: { app: PluginApp }) {
+  const settingsCopy = useTranslation('settings');
+
   return (
-    <section className="plugin-examples plugin-cover" aria-label="用法示例">
+    <section className="plugin-examples plugin-cover" aria-label={settingsCopy('usageExamples')}>
       <div className="plugin-prompts">
         {app.examples.map((example) => (
-          <PromptSample key={example.text} {...example} />
+          <PromptSample key={example.text} {...example} text={catalogueText(example.text)} />
         ))}
       </div>
     </section>
   );
 }
 
-const accessLabels = { read: '只读', write: '可写', unknown: '未标注' } as const;
+const accessLabels = {
+  get read() {
+    return displayText('settings', 'readOnly');
+  },
+  get write() {
+    return displayText('settings', 'writable');
+  },
+  get unknown() {
+    return displayText('settings', 'unspecified');
+  },
+} as const;
 export function PluginToolPreview({
   tools,
   loading,
@@ -60,6 +76,8 @@ export function PluginToolPreview({
   tools: readonly NativePluginTool[];
   loading: boolean;
 }) {
+  const settingsCopy = useTranslation('settings');
+
   if (loading)
     return (
       <div className="plugin-tool-preview" aria-hidden="true">
@@ -80,7 +98,7 @@ export function PluginToolPreview({
             {tool.name}
           </dt>
           <dd dir="auto" title={tool.description}>
-            {tool.description || '服务未提供说明。'}
+            {tool.description || settingsCopy('noDescriptionProvided')}
           </dd>
           <dd>{accessLabels[tool.access]}</dd>
         </div>
@@ -88,11 +106,18 @@ export function PluginToolPreview({
     </dl>
   );
 }
-const filters = { all: '全部', ...accessLabels };
+const filters = {
+  get all() {
+    return displayText('settings', 'all');
+  },
+  ...accessLabels,
+};
 type ToolFilter = keyof typeof filters;
 const filterKeys = Object.keys(filters) as ToolFilter[];
 
 function ToolDescription({ tool }: { tool: NativePluginTool }) {
+  const settingsCopy = useTranslation('settings');
+
   const { copyState, copyMessage } = useTextCopy(tool.name);
   const description = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -107,15 +132,15 @@ function ToolDescription({ tool }: { tool: NativePluginTool }) {
   }, []);
   return (
     <div ref={description} className="plugin-tool-description">
-      <div dir="auto">{tool.description || '服务未提供说明。'}</div>
+      <div dir="auto">{tool.description || settingsCopy('noDescriptionProvided')}</div>
       <Button type="button" variant="ghost" size="sm" onClick={() => void copyMessage()}>
         <StoreIcon name={copyState === 'copied' ? 'Check' : 'Copy'} size={14} />
         <span aria-live="polite">
           {copyState === 'copied'
-            ? '已复制'
+            ? settingsCopy('copied')
             : copyState === 'failed'
-              ? '复制失败，请重试'
-              : '复制工具名'}
+              ? settingsCopy('copyFailedRetry')
+              : settingsCopy('copyToolName')}
         </span>
       </Button>
     </div>
@@ -123,6 +148,8 @@ function ToolDescription({ tool }: { tool: NativePluginTool }) {
 }
 
 function ToolRow({ tool }: { tool: NativePluginTool }) {
+  const settingsCopy = useTranslation('settings');
+
   const [open, setOpen] = useState(false);
   return (
     <li>
@@ -139,7 +166,7 @@ function ToolRow({ tool }: { tool: NativePluginTool }) {
         </span>
         {!open && (
           <span className="plugin-tool-summary" dir="auto">
-            {tool.description || '服务未提供说明。'}
+            {tool.description || settingsCopy('noDescriptionProvided')}
           </span>
         )}
         <span className="plugin-tool-access">{accessLabels[tool.access]}</span>
@@ -163,6 +190,8 @@ export function PluginToolReader({
   loading: boolean;
   failed: boolean;
 }) {
+  const settingsCopy = useTranslation('settings');
+
   const [query, setQuery] = useState('');
   const list = useRef<HTMLDivElement>(null);
   const [access, setAccess] = useState<ToolFilter>('all');
@@ -191,13 +220,17 @@ export function PluginToolReader({
           <StoreIcon name="Search" size={15} />
           <Input
             type="search"
-            aria-label="搜索工具"
-            placeholder={paged ? '搜索已加载的工具' : '搜索工具名称和说明'}
+            aria-label={settingsCopy('searchTools')}
+            placeholder={
+              paged
+                ? settingsCopy('searchLoadedTools')
+                : settingsCopy('searchToolNamesAndDescriptions')
+            }
             value={query}
             onChange={(e) => select(access, e.currentTarget.value)}
           />
         </div>
-        <fieldset aria-label="按读写权限筛选" className="plugin-tool-filters">
+        <fieldset aria-label={settingsCopy('filterByAccess')} className="plugin-tool-filters">
           {filterKeys.map((key) =>
             key === 'all' || tools.some((tool) => tool.access === key) ? (
               <Button
@@ -230,14 +263,16 @@ export function PluginToolReader({
           </ul>
         ) : (
           <div className="plugin-tool-empty">
-            <span role="status">{paged ? '已加载的工具中没有匹配项。' : '没有匹配的工具。'}</span>
+            <span role="status">
+              {paged ? settingsCopy('noMatchingLoadedTools') : settingsCopy('noMatchingTools')}
+            </span>
             <Button type="button" variant="ghost" size="sm" onClick={() => select('all', '')}>
-              重置筛选
+              {settingsCopy('resetFilters')}
             </Button>
           </div>
         )}
       </ScrollArea>
-      {failed && <p role="alert">读取中断，请重新获取工具清单。</p>}
+      {failed && <p role="alert">{settingsCopy('loadingInterruptedReloadTools')}</p>}
       {onMore && (
         <div className="plugin-tool-more">
           <span>
@@ -245,7 +280,7 @@ export function PluginToolReader({
           </span>
           <Button type="button" variant="ghost" size="sm" disabled={loading} onClick={onMore}>
             <ButtonSpinner active={loading} />
-            {failed ? '重新获取' : '加载更多工具'}
+            {failed ? settingsCopy('reload') : settingsCopy('loadMoreTools')}
           </Button>
         </div>
       )}
@@ -273,6 +308,8 @@ export function PluginSkillBody(props: SkillBodyProps) {
   return <SkillBody key={JSON.stringify(props.request)} {...props} />;
 }
 function SkillBody({ bridge, request: initialRequest, dynamic, onBody }: SkillBodyProps) {
+  const settingsCopy = useTranslation('settings');
+
   const [request] = useState(initialRequest);
   const remote = request.method === 'settings.plugins.mcp.skill';
   const [read, setRead] = useState(remote ? 0 : 1);
@@ -325,10 +362,10 @@ function SkillBody({ bridge, request: initialRequest, dynamic, onBody }: SkillBo
         if (current)
           setDocument({
             error: remote
-              ? '未能核实技能正文，请刷新服务的技能列表后重试。'
+              ? displayText('settings', 'cannotVerifySkillContentRefreshSkills')
               : request.method === 'settings.plugins.skill.preview'
-                ? '无法读取技能预览，请重新检查插件。'
-                : '未能核实此版本的技能正文，请检查插件是否已变化。',
+                ? displayText('settings', 'cannotPreviewSkillRecheckPlugin')
+                : displayText('settings', 'cannotVerifySkillVersionCheckFor'),
           });
       });
     return () => {
@@ -336,32 +373,40 @@ function SkillBody({ bridge, request: initialRequest, dynamic, onBody }: SkillBo
     };
   }, [request, read, bridge, remote, onBody]);
   return (
-    <section aria-label="技能正文" className="plugin-reading-scroll plugin-skill-body">
+    <section
+      aria-label={settingsCopy('skillContent')}
+      className="plugin-reading-scroll plugin-skill-body"
+    >
       {!read ? (
         <>
-          <p>{dynamic ? '动态正文，服务未提供固定摘要。' : ''}仅预览，不会安装或执行。</p>
+          <p>
+            {dynamic ? settingsCopy('dynamicContentWithoutAFixedSummary') : ''}
+            {settingsCopy('previewOnlyNoInstallationOrExecution')}
+          </p>
           <Button type="button" className="primary" onClick={() => setRead(1)}>
-            读取技能正文
+            {settingsCopy('loadSkillContent')}
           </Button>
         </>
       ) : !document ? (
-        <Spinner aria-label="读取技能正文" />
+        <Spinner aria-label={settingsCopy('loadSkillContent')} />
       ) : 'error' in document ? (
         <>
           <p role="alert">{document.error}</p>
           <Button type="button" onClick={() => setRead((n) => n + 1)}>
-            重试
+            {settingsCopy('retry')}
           </Button>
         </>
       ) : (
         <>
           {!document.verified && (
-            <p className="plugin-catalogue-note">动态正文，服务未提供固定摘要。</p>
+            <p className="plugin-catalogue-note">
+              {settingsCopy('dynamicContentWithoutAFixedSummary')}
+            </p>
           )}
           {document.body.trim() ? (
             <MessageContent text={document.body} />
           ) : (
-            <p>此技能没有附加正文。</p>
+            <p>{settingsCopy('noAdditionalSkillContent')}</p>
           )}
         </>
       )}

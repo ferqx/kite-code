@@ -24,6 +24,8 @@ import {
   UmbrellaIcon,
 } from '@phosphor-icons/react';
 import { createContext, type ReactNode, useContext } from 'react';
+import { displayText, useTranslation } from './i18n';
+
 import { Button } from './ui';
 
 const childIcons = [
@@ -111,7 +113,7 @@ export interface ApprovalHeaderProps {
 }
 
 export function ApprovalHeader({
-  title = '需要批准',
+  title = displayText('activity', 'approvalRequired'),
   handoffNote,
   child,
   scopeLabel,
@@ -121,6 +123,8 @@ export function ApprovalHeader({
   onPrevious,
   onNext,
 }: ApprovalHeaderProps) {
+  const uiText = useTranslation('activity');
+
   return (
     <header className="approval-heading" data-handoff={handoffNote ? true : undefined}>
       <div className="approval-heading-label">
@@ -141,7 +145,7 @@ export function ApprovalHeader({
             <span className="approval-application">
               <HugeiconsIcon icon={CursorPointer01Icon} aria-hidden="true" />
               <span className="approval-application-action">
-                {application.name ? '请求操作' : '图形执行'}
+                {application.name ? uiText('requestedAction') : uiText('graphicalExecution')}
               </span>
               {application.name && <bdi>{application.name}</bdi>}
               {application.purpose && (
@@ -150,14 +154,24 @@ export function ApprovalHeader({
             </span>
           )}
           {count > 1 && (
-            <nav className="approval-pager" aria-label="切换审批">
-              <Button variant="ghost" size="icon-xs" aria-label="上一项审批" onClick={onPrevious}>
+            <nav className="approval-pager" aria-label={uiText('switchApprovals')}>
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label={uiText('previousApproval')}
+                onClick={onPrevious}
+              >
                 <HugeiconsIcon icon={ArrowLeft01Icon} />
               </Button>
               <span aria-live="polite">
                 {index + 1}/{count}
               </span>
-              <Button variant="ghost" size="icon-xs" aria-label="下一项审批" onClick={onNext}>
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label={uiText('nextApproval')}
+                onClick={onNext}
+              >
                 <HugeiconsIcon icon={ArrowRight01Icon} />
               </Button>
             </nav>

@@ -1,9 +1,11 @@
 import type { AppCategoryFilter } from '@kite-ai/plugins';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { type RefObject, useLayoutEffect, useRef, useState } from 'react';
 import type { NativeSettingsEditorControl, NativeSettingsRequestPort } from './native-bridge';
 import { NativePluginDirectory } from './native-plugins-settings';
 import type { NativeSettingsPluginSession, NativeSettingsState } from './native-settings-bridge';
 import { NativeSettingsDetailNavigation, NativeSettingsDiscard } from './native-settings-heading';
+
 import '../../../packages/plugins/assets/styles/native-plugin-marketplace.css';
 
 export type PluginCategory = 'marketplace' | 'skills' | 'mcp';
@@ -59,6 +61,8 @@ export function NativePluginsPage({
   navigation?: RefObject<PluginPageNavigation | null>;
   onDetailChange?(link: PluginBackLink | undefined): void;
 }) {
+  const settingsCopy = useTranslation('settings');
+
   const [panelHost, setPanelHost] = useState<HTMLDivElement | null>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const controls = useRef<HTMLDivElement>(null);
@@ -99,10 +103,10 @@ export function NativePluginsPage({
           ? {
               label:
                 marketplaceBrowse?.current?.tab === 'skills'
-                  ? '返回技能'
+                  ? settingsCopy('backToSkills')
                   : marketplaceBrowse?.current?.tab === 'mcp'
-                    ? '返回 MCP'
-                    : '返回插件',
+                    ? settingsCopy('backToMCP')
+                    : settingsCopy('backToPlugins'),
               disabled: writing,
             }
           : undefined,
@@ -114,7 +118,7 @@ export function NativePluginsPage({
       observer.disconnect();
       onDetailChange(undefined);
     };
-  }, [panelHost, onDetailChange, marketplaceBrowse, writing]);
+  }, [panelHost, onDetailChange, marketplaceBrowse, writing, settingsCopy]);
   useLayoutEffect(() => {
     const list = viewport.current,
       header = controls.current;

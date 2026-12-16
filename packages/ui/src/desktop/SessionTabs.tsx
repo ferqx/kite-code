@@ -19,6 +19,7 @@ import { browserControlIcon } from './browser-control-icon';
 import { ConversationCache, type ConversationCacheScope } from './ConversationCache';
 import { ButtonLabel } from './components/ui/button-label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './components/ui/tabs';
+import { displayText, useTranslation } from './i18n';
 import { RightSidebarCloseButton, SessionDockTitle } from './RightSidebar';
 import { SiteMark } from './SiteMark';
 import { Button } from './ui';
@@ -250,7 +251,7 @@ function newBrowserTab(forMessageLinks: boolean): SessionTab {
   return {
     id: `${forMessageLinks ? messageBrowserTabPrefix : 'browser-'}${Date.now().toString(36)}-${++nextTab}`,
     kind: 'browser',
-    title: '新标签页',
+    title: displayText('activity', 'newTab'),
   };
 }
 
@@ -300,6 +301,8 @@ function showRecentAddresses(input: HTMLInputElement) {
 }
 
 export function SessionBrowserToolbar(props: SessionBrowserToolbarProps) {
+  const uiText = useTranslation('activity');
+
   const composing = useRef(false);
   const issueId = useId();
   const historyId = useId();
@@ -341,7 +344,7 @@ export function SessionBrowserToolbar(props: SessionBrowserToolbarProps) {
   return (
     <form
       className="native-browser-toolbar"
-      aria-label={props.newTab ? '新标签页地址栏' : '浏览器工具栏'}
+      aria-label={props.newTab ? uiText('newTabAddressBar') : uiText('browserToolbar')}
       onSubmit={(event) => {
         if (event.target !== event.currentTarget) return;
         event.preventDefault();
@@ -367,8 +370,8 @@ export function SessionBrowserToolbar(props: SessionBrowserToolbarProps) {
             type="button"
             className="ghost native-browser-nav-history"
             size="icon-sm"
-            aria-label="后退"
-            title="后退"
+            aria-label={uiText('back')}
+            title={uiText('back')}
             disabled={!props.canGoBack || props.canNavigate === false}
             onClick={props.onBack}
           >
@@ -378,8 +381,8 @@ export function SessionBrowserToolbar(props: SessionBrowserToolbarProps) {
             type="button"
             className="ghost native-browser-nav-history"
             size="icon-sm"
-            aria-label="前进"
-            title="前进"
+            aria-label={uiText('forward')}
+            title={uiText('forward')}
             disabled={!props.canGoForward || props.canNavigate === false}
             onClick={props.onForward}
           >
@@ -389,8 +392,8 @@ export function SessionBrowserToolbar(props: SessionBrowserToolbarProps) {
             type="button"
             className="ghost native-browser-nav-reload"
             size="icon-sm"
-            aria-label={props.loading ? '停止加载' : '刷新网页'}
-            title={props.loading ? '停止加载' : '刷新网页'}
+            aria-label={props.loading ? uiText('stopLoading') : uiText('reloadPage')}
+            title={props.loading ? uiText('stopLoading') : uiText('reloadPage')}
             disabled={!props.hasPage || props.canNavigate === false}
             onClick={props.onReload}
           >
@@ -400,7 +403,7 @@ export function SessionBrowserToolbar(props: SessionBrowserToolbarProps) {
       )}
       <input
         className="native-browser-address"
-        aria-label="搜索或输入网址"
+        aria-label={uiText('searchOrEnterUrl')}
         ref={input}
         list={datalist ? historyId : undefined}
         role={popup.native ? 'combobox' : undefined}
@@ -410,7 +413,7 @@ export function SessionBrowserToolbar(props: SessionBrowserToolbarProps) {
         aria-activedescendant={popup.open && active >= 0 ? `${historyId}-${active}` : undefined}
         aria-invalid={props.addressIssue ? true : undefined}
         aria-describedby={props.addressIssue ? issueId : undefined}
-        placeholder="搜索或输入网址"
+        placeholder={uiText('searchOrEnterUrl')}
         value={props.address}
         readOnly={props.canNavigate === false}
         spellCheck={false}
@@ -495,7 +498,12 @@ export function SessionBrowserToolbar(props: SessionBrowserToolbarProps) {
       />
       {!props.newTab && <div className="native-browser-tools">{props.tools}</div>}
       {popup.open && (
-        <div id={historyId} role="listbox" aria-label="地址建议" className="sr-only">
+        <div
+          id={historyId}
+          role="listbox"
+          aria-label={uiText('addressSuggestions')}
+          className="sr-only"
+        >
           {matches?.map((entry, index) => (
             <div
               key={entry}
@@ -581,6 +589,8 @@ export function useSessionTabs(
   browserPending = false,
   closeFile?: (target: SessionFileTarget) => void,
 ): SessionTabsModel {
+  const uiText = useTranslation('activity');
+
   const presentations = useRef(new Map<string, TabPresentation>());
   const [state, setState] = useState(() => initialTabs(scope, !!restoreBrowser));
   const [restoreAttempt, setRestoreAttempt] = useState(0);
@@ -740,7 +750,7 @@ export function useSessionTabs(
     };
   }, [admission]);
   const title = (id: string, value: string, info?: SessionBrowserTabInfo) => {
-    const name = value.trim().slice(0, 80) || '新标签页';
+    const name = value.trim().slice(0, 80) || uiText('newTab');
     update((value) => {
       const tab = value.tabs.find((tab) => tab.id === id);
       if (
@@ -834,7 +844,7 @@ export function useSessionTabs(
       ...target,
       id,
       kind: 'child',
-      title: title.trim().slice(0, 80) || '子 Agent',
+      title: title.trim().slice(0, 80) || uiText('subagent'),
       childAgentIdentity:
         childAgentIdentity ??
         (existing?.kind === 'child' ? existing.childAgentIdentity : undefined),
@@ -863,7 +873,7 @@ export function useSessionTabs(
       id,
       kind: 'file',
       target,
-      title: title.trim().slice(0, 80) || '文件',
+      title: title.trim().slice(0, 80) || uiText('files'),
     };
     update((value) => ({
       ...value,
@@ -1023,6 +1033,8 @@ function SessionTabsHeader({
   onClose: () => void;
   childPanelId?: string;
 }) {
+  const uiText = useTranslation('activity');
+
   const activeTab = useRef<HTMLDivElement>(null);
   const keyboardClose = useRef<HTMLButtonElement | null>(null);
   useLayoutEffect(() => {
@@ -1065,7 +1077,7 @@ function SessionTabsHeader({
   return (
     <header className="right-sidebar-heading session-dock-heading session-tabs-heading">
       <SessionDockTitle kind="browser" />
-      <TabsList aria-label="浏览面板标签页" className="session-tabs-list scroll-fade-x">
+      <TabsList aria-label={uiText('browserTabs')} className="session-tabs-list scroll-fade-x">
         {data.tabs.map((tab) => (
           <div
             className="session-tab"
@@ -1077,11 +1089,13 @@ function SessionTabsHeader({
               value={tab.id}
               title={
                 tab.kind === 'browser' && tab.browser?.controlled
-                  ? `${tab.title} · Agent 正在操作`
+                  ? uiText('sessionTabsAgentInControl', [tab.title])
                   : tab.title
               }
               aria-description={
-                tab.kind === 'browser' && tab.browser?.controlled ? 'Agent 正在操作' : undefined
+                tab.kind === 'browser' && tab.browser?.controlled
+                  ? uiText('agentInControl')
+                  : undefined
               }
               {...(tab.kind === 'child' && childPanelId
                 ? {
@@ -1114,12 +1128,14 @@ function SessionTabsHeader({
               className="ghost session-tab-close"
               size="icon-xs"
               aria-label={
-                canRunInBackground(tab) ? `移至后台：${tab.title}` : `关闭标签页：${tab.title}`
+                canRunInBackground(tab)
+                  ? uiText('moveToBackground', [tab.title])
+                  : uiText('closeTab', [tab.title])
               }
               title={
                 canRunInBackground(tab)
-                  ? '移至后台，Agent 将继续操作。点击会话卡片可恢复。'
-                  : `关闭标签页：${tab.title}`
+                  ? uiText('keepAgentRunningInBackgroundClickThe')
+                  : uiText('closeTab', [tab.title])
               }
               onClick={(event) => {
                 keyboardClose.current =
@@ -1138,28 +1154,32 @@ function SessionTabsHeader({
       <Button
         className="ghost session-tab-add"
         size="icon-sm"
-        aria-label="新建标签页"
-        title="新建标签页"
+        aria-label={uiText('openNewTab')}
+        title={uiText('openNewTab')}
         disabled={data.restoring || data.restoreIssue}
         onClick={() => dispatch({ type: 'add' })}
       >
         <HugeiconsIcon icon={Add01Icon} />
       </Button>
       <span className="session-dock-action-divider" aria-hidden="true" />
-      <RightSidebarCloseButton label="关闭浏览面板" onClose={onClose} />
+      <RightSidebarCloseButton label={uiText('closeBrowser')} onClose={onClose} />
     </header>
   );
 }
 
 function SessionTabsRestoreStatus({ data, dispatch }: SessionTabsHeaderPresentation) {
+  const uiText = useTranslation('activity');
+
   return (
     <>
-      {data.restoring && data.tabs.length === 0 && <p role="status">正在核对保留页面…</p>}
+      {data.restoring && data.tabs.length === 0 && (
+        <p role="status">{uiText('checkingRetainedPages')}</p>
+      )}
       {data.restoreIssue && (
         <div role="alert">
-          保留页面尚未核实。
+          {uiText('retainedPagesUnverified')}
           <Button type="button" variant="ghost" onClick={() => dispatch({ type: 'retryRestore' })}>
-            重查保留页面
+            {uiText('recheckRetainedPages')}
           </Button>
         </div>
       )}
@@ -1208,6 +1228,8 @@ export function SessionTabs({
   workspace,
   onClose,
 }: SessionTabsProps) {
+  const uiText = useTranslation('activity');
+
   const { tabs, active, title } = model;
   const selected = tabs.find((tab) => tab.id === active);
   const selectedFile = selected?.kind === 'file' ? selected : undefined;
@@ -1247,7 +1269,7 @@ export function SessionTabs({
     <aside
       className={`session-tabs${present ? ' right-sidebar' : ''}`}
       id="session-tabs"
-      aria-label="浏览面板"
+      aria-label={uiText('browser')}
       hidden={!present}
       aria-hidden={!visible}
       inert={!visible}

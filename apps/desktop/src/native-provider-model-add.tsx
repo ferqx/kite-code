@@ -1,4 +1,5 @@
 import { Button, Input, SettingsActionIcon, Switch } from '@kite-ai/ui/desktop';
+import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import { type RefObject, useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { NativeProviderOperation } from './native-bridge';
 import { NativeContextWindowSelect } from './native-model-selectors';
@@ -61,15 +62,15 @@ export function useModelAddBatch() {
       const next = rows.map((row) => {
         const name = row.value.name.trim();
         let error = '';
-        if (!name) error = '请输入模型名称。';
+        if (!name) error = displayText('settings', 'enterAModelName');
         else if (
           name.length > 256 ||
           name.includes('\r') ||
           name.includes('\n') ||
           name.includes(String.fromCharCode(0))
         )
-          error = '请检查模型 ID，最长 256 个字符。';
-        else if (seen.has(name)) error = '该模型已存在。';
+          error = displayText('settings', 'checkModelIDUpTo256');
+        else if (seen.has(name)) error = displayText('settings', 'modelAlreadyExists');
         if (error) {
           invalidKey ??= row.key;
           return row.error === error ? row : { ...row, error };
@@ -124,13 +125,20 @@ export function NativeProviderModelAddRow({
   disabled?: boolean;
   onSubmit?: () => void;
 }) {
+  const settingsCopy = useTranslation('settings');
+
   const localInput = useRef<HTMLInputElement>(null);
   const inputRef = externalInput ?? localInput;
   const errorId = useId();
   const row = form.rows.find((entry) => entry.key === rowKey) ?? form.rows[0]!;
-  const label = index === 0 ? '新模型' : `新模型 ${index + 1}`;
-  const nameLabel = index === 0 ? '模型名称' : `模型名称 ${index + 1}`;
-  const switchLabel = index === 0 ? '启用新模型' : `启用新模型 ${index + 1}`;
+  const label =
+    index === 0 ? settingsCopy('newModel') : settingsCopy('newModel0', { 0: String(index + 1) });
+  const nameLabel =
+    index === 0 ? settingsCopy('modelName') : settingsCopy('modelName0', { 0: String(index + 1) });
+  const switchLabel =
+    index === 0
+      ? settingsCopy('enableNewModel')
+      : settingsCopy('enableNewModel0', { 0: String(index + 1) });
   // biome-ignore lint/correctness/useExhaustiveDependencies: Focus only when a new row mounts.
   useLayoutEffect(() => {
     inputRef.current?.focus({ preventScroll: true });
@@ -145,13 +153,14 @@ export function NativeProviderModelAddRow({
     >
       <div className="provider-model-add-name">
         <Input
+          data-model-name=""
           ref={inputRef}
           aria-label={nameLabel}
           aria-invalid={row.error ? true : undefined}
           aria-describedby={row.error ? errorId : undefined}
           autoComplete="off"
           spellCheck={false}
-          placeholder="输入模型 ID"
+          placeholder={settingsCopy('enterModelID')}
           value={row.value.name}
           disabled={disabled}
           onInput={(event) => form.change(row.key, { name: event.currentTarget.value })}
@@ -168,8 +177,8 @@ export function NativeProviderModelAddRow({
             variant="ghost"
             size="icon-sm"
             className="provider-model-add-remove"
-            aria-label={`移除新行 ${index + 1}`}
-            title="移除新行"
+            aria-label={settingsCopy('removeNewRow0', { 0: String(index + 1) })}
+            title={settingsCopy('removeNewRow')}
             disabled={disabled}
             onClick={() => form.removeRow(row.key)}
           >

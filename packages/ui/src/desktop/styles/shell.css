@@ -23,6 +23,28 @@
   display: inline-block;
 }
 
+/* Centre the full line box, even when the label switches script. Keep the
+ * icon at its design size and let only the text yield in narrow controls. */
+@layer base {
+  :where([data-slot="button"], .button, [data-slot="select-trigger"], [data-slot="tabs-trigger"]) {
+    align-items: center;
+    line-height: calc(20 / 14);
+    column-gap: var(--select-trigger-gap);
+  }
+
+  :where(button, [role="button"], [data-slot="select-trigger"])
+    > :where(svg, [data-slot="spinner"]) {
+    flex: none;
+    align-self: center;
+  }
+}
+
+:where(.sidebar-navigation-action, [data-slot="select-trigger"]) > :where(.button-label, span) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 [data-slot="tabs-list"].rounded-full [data-slot="tabs-trigger"] {
   border-radius: 9999px;
 }

@@ -1,5 +1,6 @@
 import type { ExecutionOutputPage } from '@kite-ai/client';
 import { NativeButton } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { NativeBridge, NativeJobOutputScope, NativeSelection } from './native-bridge';
 import { NativeDiagnostic, useNativeDiagnostics } from './native-diagnostics';
@@ -22,6 +23,8 @@ export function NativeJobOutputPanel(
     | { backgroundScope: NativeJobOutputScope }
   ),
 ) {
+  const uiText = useTranslation('activity');
+
   const diagnostics = useNativeDiagnostics();
   const { bridge, generation, executionId } = props;
   const background = 'backgroundScope' in props;
@@ -109,17 +112,21 @@ export function NativeJobOutputPanel(
   }, [bridge, background, identity, readIdentity, isOpen]);
   return (
     <section
-      aria-label={diagnostics ? `Job 已保存输出 · ${executionId}` : 'Job 已保存输出'}
+      aria-label={
+        diagnostics
+          ? uiText('savedJobOutput', [executionId])
+          : uiText('jobOutputPanelSavedJobOutput')
+      }
       aria-busy={busy || undefined}
     >
       {!isOpen ? (
         <NativeButton type="button" onClick={() => setOpened(identity)}>
-          读取完整已保存输出
+          {uiText('loadCompleteSavedOutput')}
         </NativeButton>
       ) : (
         <>
           <NativeButton type="button" onClick={() => setRefresh((value) => value + 1)}>
-            刷新已保存输出
+            {uiText('refreshSavedOutput')}
           </NativeButton>
           <NativeButton
             type="button"
@@ -128,23 +135,26 @@ export function NativeJobOutputPanel(
               setView({ identity, busy: false });
             }}
           >
-            关闭输出
+            {uiText('closeOutput')}
           </NativeButton>
           {error && (
             <p role="alert">
-              输出读取失败：{error}。
-              {facts ? '保留上次完整内容，尚未确认最新输出。' : '尚未取得完整内容。'}
+              {uiText('outputLoadFailed')}
+              {error}。
+              {facts
+                ? uiText('previousContentRetainedLatestOutputUnconfirmed')
+                : uiText('fullContentNotYetAvailable')}
             </p>
           )}
           {facts && (
             <>
               <p>
                 {diagnostics
-                  ? `已完整读取截至输出序号 ${facts.highWaterSeq} 的已保存内容。`
-                  : '已完整读取本次固定范围的已保存内容。'}
+                  ? uiText('savedOutputLoadedThrough', [facts.highWaterSeq])
+                  : uiText('fullSavedRangeLoaded')}
               </p>
               <NativeJobOutputRecords items={facts.items} />
-              <p>完整范围包含服务保存的内容和已记录缺口；丢失的输出无法恢复。新输出需显式刷新。</p>
+              <p>{uiText('includesSavedContentAndRecordedGapsLost')}</p>
             </>
           )}
         </>
@@ -154,9 +164,11 @@ export function NativeJobOutputPanel(
 }
 
 function NativeJobOutputRecords({ items }: { items: ExecutionOutputPage['items'] }) {
-  if (!items.length) return <p>此 Job 尚无已保存输出。</p>;
+  const uiText = useTranslation('activity');
+
+  if (!items.length) return <p>{uiText('noSavedOutputYet')}</p>;
   return (
-    <ol aria-label="已保存输出记录" className="native-job-output-records">
+    <ol aria-label={uiText('savedOutputRecords')} className="native-job-output-records">
       {items.map((item) => {
         const gap = item.droppedBytes !== '0' || item.seq !== item.throughSeq;
         return (
@@ -165,16 +177,17 @@ function NativeJobOutputRecords({ items }: { items: ExecutionOutputPage['items']
               {item.stream}
               <NativeDiagnostic>
                 {' '}
-                · 输出序号 {item.seq}
+                {uiText('outputNumber')}
+                {item.seq}
                 {item.seq !== item.throughSeq ? `–${item.throughSeq}` : ''}
               </NativeDiagnostic>
             </p>
             {gap ? (
               <p>
-                输出缺口：
+                {uiText('outputGap')}
                 {item.droppedBytes === null
-                  ? '此区间丢失字节数无法确定'
-                  : `丢失 ${item.droppedBytes} 字节`}
+                  ? uiText('unknownNumberOfLostBytes')
+                  : uiText('bytesLost', [item.droppedBytes])}
                 。
               </p>
             ) : (

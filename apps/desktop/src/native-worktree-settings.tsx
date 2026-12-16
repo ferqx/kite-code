@@ -1,4 +1,5 @@
 import { Button, ButtonSpinner, Input, useErrorFeedback } from '@kite-ai/ui/desktop';
+import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { NativeSettingsRequestPort, NativeWorktreeSettingsFacts } from './native-bridge';
 
@@ -11,6 +12,10 @@ export function NativeWorktreeSettings({
   generation: number;
   storeId: string;
 }) {
+  const settingsCopy = useTranslation('settings');
+
+  const copy = useTranslation('common');
+
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
   const browse = useRef<HTMLButtonElement>(null);
@@ -22,7 +27,7 @@ export function NativeWorktreeSettings({
   const busy = activity !== undefined;
   const saving = activity === 'save';
   const [needsRead, setNeedsRead] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(false);
   const reportError = useErrorFeedback();
 
   const request = useCallback(
@@ -59,7 +64,7 @@ export function NativeWorktreeSettings({
       .catch(() => {
         if (current.signal.aborted) return;
         setNeedsRead(true);
-        reportError?.('无法读取工作树目录，请重新读取。');
+        reportError?.(displayText('settings', 'cannotReadWorktreeFolderReload'));
       })
       .finally(() => {
         if (!current.signal.aborted) setActivity(undefined);
@@ -98,11 +103,11 @@ export function NativeWorktreeSettings({
       )
         throw Error('desktop_worktree_directory_picker_unavailable');
       setDraft(result.directoryPath);
-      setError('');
+      setError(false);
       input.current?.focus();
     } catch {
       if (current.signal.aborted) return;
-      reportError?.('无法打开文件夹选择器，请重试或手动输入目录。');
+      reportError?.(settingsCopy('folderPickerUnavailableRetryOrEnter'));
       browse.current?.focus();
     } finally {
       requestPending.current = false;
@@ -116,7 +121,7 @@ export function NativeWorktreeSettings({
       return;
     requestPending.current = true;
     setActivity('save');
-    setError('');
+    setError(false);
     try {
       const updated = await request(directory);
       if (current.signal.aborted) return;
@@ -125,7 +130,7 @@ export function NativeWorktreeSettings({
     } catch (failure) {
       if (current.signal.aborted) return;
       if (failure instanceof Error && failure.message === 'desktop_worktree_directory_invalid') {
-        setError('请选择可写的本机私有目录，或在已有目录下指定一个新目录。');
+        setError(true);
         input.current?.focus();
         return;
       }
@@ -136,14 +141,14 @@ export function NativeWorktreeSettings({
         if (updated.customDirectory === directory) {
           setDraft(null);
         } else if (updated.customDirectory === facts.customDirectory) {
-          reportError?.('未能确认保存，已读取当前目录，可以重试。');
+          reportError?.(settingsCopy('saveUnconfirmedCurrentFolderReloadedYou'));
         } else {
           setDraft(null);
-          reportError?.('未收到保存回执，已重新读取当前目录。');
+          reportError?.(settingsCopy('noSaveReceiptCurrentFolderReloaded'));
         }
       } else {
         setNeedsRead(true);
-        reportError?.('无法确认工作树目录是否已保存，请重新读取。');
+        reportError?.(settingsCopy('cannotConfirmSavedFolderReload'));
       }
     } finally {
       requestPending.current = false;
@@ -163,9 +168,9 @@ export function NativeWorktreeSettings({
     >
       <span>
         <label id={`${id}-label`} htmlFor={id}>
-          <strong>默认工作树目录</strong>
+          <strong>{copy('defaultTree')}</strong>
         </label>
-        <small id={`${id}-hint`}>用于新对话创建工作树。留空并保存会使用默认目录。</small>
+        <small id={`${id}-hint`}>{copy('treeHint')}</small>
       </span>
       <div className="settings-worktree-controls">
         <div className="settings-worktree-field">
@@ -184,7 +189,7 @@ export function NativeWorktreeSettings({
             aria-describedby={error ? `${id}-hint ${id}-error` : `${id}-hint`}
             onChange={(event) => {
               setDraft(event.target.value);
-              setError('');
+              setError(false);
             }}
           />
           <Button
@@ -197,12 +202,12 @@ export function NativeWorktreeSettings({
             aria-haspopup="dialog"
             onClick={() => void pickDirectory()}
           >
-            浏览
+            {copy('browse')}
           </Button>
         </div>
         {needsRead ? (
           <Button type="button" disabled={busy} onClick={refresh}>
-            重新读取
+            {copy('reload')}
           </Button>
         ) : (
           <Button
@@ -211,13 +216,13 @@ export function NativeWorktreeSettings({
             disabled={busy || value.trim() === saved}
           >
             <ButtonSpinner active={saving} />
-            保存
+            {copy('save')}
           </Button>
         )}
       </div>
       {error && (
         <p id={`${id}-error`} className="text-destructive" role="status">
-          {error}
+          {settingsCopy('chooseAWritablePrivateLocalFolder')}
         </p>
       )}
     </form>

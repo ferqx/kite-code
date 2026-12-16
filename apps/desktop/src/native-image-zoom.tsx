@@ -1,3 +1,5 @@
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
+
 import { useEffect, useRef, useState } from 'react';
 import {
   type ImageZoomChoice,
@@ -18,8 +20,10 @@ export function NativeImageZoom({
   bridge?: NativeBridge;
   previewId?: string;
   generation: number;
-  onIssue: (issue: string) => void;
+  onIssue: (issue: '' | 'imageZoomFailedRetry') => void;
 }) {
+  const localize = useTranslation('content');
+
   const node = useRef<HTMLSpanElement>(null);
   const dispatch = useRef<((choice: ImageZoomChoice) => void) | undefined>(undefined);
   const [state, setState] = useState<ImageZoomState>();
@@ -51,7 +55,7 @@ export function NativeImageZoom({
           if (value !== 'state') onIssue('');
         })
         .catch(() => {
-          if (live && value !== 'state') onIssue('图片缩放未完成，请重试。');
+          if (live && value !== 'state') onIssue('imageZoomFailedRetry');
         });
     };
     dispatch.current = run;
@@ -81,21 +85,29 @@ export function NativeImageZoom({
   return (
     <span ref={node}>
       <NativePreviewZoomSelect
-        label="图片缩放"
+        label={localize('imageZoom')}
         aboveNativeView
         className="w-32"
-        title={state?.fit ? `适合宽度（${percent}）` : `图片缩放：${percent}`}
+        title={
+          state?.fit
+            ? localize('fitWidth', { 0: String(percent) })
+            : localize('imageZoomImageZoom', { 0: String(percent) })
+        }
         disabled={!previewId}
         value={selected}
         customLabel={custom ? percent : undefined}
         onChange={(value) => dispatch.current?.(value as ImageZoomChoice)}
         options={[
-          { value: 'fit', label: '适应' },
-          { value: 'out', label: '缩小', disabled: !!state && state.scale <= state.minimum },
-          { value: 'in', label: '放大', disabled: state?.scale === 8 },
+          { value: 'fit', label: localize('fit') },
+          {
+            value: 'out',
+            label: localize('zoomOut'),
+            disabled: !!state && state.scale <= state.minimum,
+          },
+          { value: 'in', label: localize('zoomIn'), disabled: state?.scale === 8 },
           ...imageZoomChoices.slice(3).map((value) => ({
             value,
-            label: value === '1' ? '100% 原始大小' : `${Number(value) * 100}%`,
+            label: value === '1' ? localize('100ActualSize') : `${Number(value) * 100}%`,
           })),
         ]}
       />

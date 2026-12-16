@@ -16,6 +16,7 @@ import {
 import type { NativeMcpSubmission } from '../src/mcp-bridge';
 import { isPluginConnectionRuntimeFailure } from '../src/plugin-bridge';
 import { mcpSha, type NativeMcpRecord, parseNativeMcpRecord } from './mcp-journal';
+import { nativeText } from './native-copy';
 
 const object = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value)
@@ -298,9 +299,14 @@ export async function lookupNativeMcpResult(
       client.serverInfo.subjectId !== row.subjectId
     )
       fail();
-    if (c.status === 'rejected') return { ...base, phase: 'failed', summary: '原申请被拒绝' };
+    if (c.status === 'rejected')
+      return { ...base, phase: 'failed', summary: nativeText('originalRequestRejected') };
     if (c.status === 'accepted')
-      return { ...base, phase: 'pending', summary: '原申请已受理，等待执行' };
+      return {
+        ...base,
+        phase: 'pending',
+        summary: nativeText('originalRequestAcceptedAwaitingExecution'),
+      };
     if (c.status !== 'applied' || !id(object(c.receipt).executionId)) return unknown;
     const e = await client.getExecution(object(c.receipt).executionId as string, { signal });
     executionIdentity(e, c, row);
@@ -309,7 +315,11 @@ export async function lookupNativeMcpResult(
       action = row.request.actionId;
     const withExecution = { ...base, executionId: e.id };
     if (['planned', 'dispatching', 'running'].includes(e.status))
-      return { ...withExecution, phase: 'pending', summary: '原执行仍在进行' };
+      return {
+        ...withExecution,
+        phase: 'pending',
+        summary: nativeText('originalOperationStillRunning'),
+      };
     if (
       action === 'mcp.connect' &&
       closed(c.receipt, ['executionId', 'preparingNextAttempt']) &&
@@ -405,7 +415,9 @@ export async function lookupNativeMcpResult(
         fact,
         ...(failure ? { error: failure } : {}),
         summary:
-          fact.phase === 'ready' ? `原连接已就绪；当前${fact.live ? '在线' : '离线'}` : undefined,
+          fact.phase === 'ready'
+            ? `${nativeText('originalConnectionReadyCurrently')}${fact.live ? nativeText('online') : nativeText('offline')}`
+            : undefined,
       };
     }
     if (action === 'mcp.reconnect') {
@@ -447,7 +459,7 @@ export async function lookupNativeMcpResult(
         fact,
         summary:
           fact.phase === 'ready'
-            ? `旧连接停止已确认；新连接${fact.live ? '在线' : '离线'}`
+            ? `${nativeText('previousConnectionStoppedNewConnection')}${fact.live ? nativeText('online') : nativeText('offline')}`
             : undefined,
       };
     }
@@ -475,7 +487,10 @@ export async function lookupNativeMcpResult(
         ...withExecution,
         phase: fact.phase === 'saved' ? 'completed' : fact.phase,
         fact,
-        summary: fact.phase === 'saved' ? `原来源决定已保存：${fact.decision}` : undefined,
+        summary:
+          fact.phase === 'saved'
+            ? `${nativeText('originalSourceDecisionSaved')}${fact.decision}`
+            : undefined,
       };
     }
     if (action === 'mcp.source.add' || action === 'mcp.source.remove') {
@@ -495,7 +510,7 @@ export async function lookupNativeMcpResult(
         fact,
         summary:
           fact.phase === 'saved'
-            ? `原来源${fact.operation === 'add' ? '添加' : '删除'}已保存${fact.credentialCleanup ? `；凭据清理：${fact.credentialCleanup.status}` : ''}`
+            ? `${fact.operation === 'add' ? nativeText('originalSourceAdditionSaved') : nativeText('originalSourceRemovalSaved')}${fact.credentialCleanup ? `${nativeText('credentialCleanup')}${fact.credentialCleanup.status}` : ''}`
             : undefined,
       };
     }
@@ -539,7 +554,9 @@ export async function lookupNativeMcpResult(
         fact,
         ...(loginFailure && { error: loginFailure }),
         summary:
-          fact.phase === 'completed' ? `原认证结果：${fact.authStatus}；连接需独立请求` : undefined,
+          fact.phase === 'completed'
+            ? `${nativeText('originalAuthenticationResult')}${fact.authStatus}${nativeText('requestAConnectionSeparately')}`
+            : undefined,
       };
     }
     if (
@@ -576,7 +593,11 @@ export async function lookupNativeMcpResult(
         },
         signal,
       );
-      return { ...withExecution, phase: 'completed', summary: '原范围选择已保存' };
+      return {
+        ...withExecution,
+        phase: 'completed',
+        summary: nativeText('originalScopeSelectionSaved'),
+      };
     }
     if (
       action === 'mcp.catalogue.refresh' &&
@@ -654,7 +675,10 @@ export async function lookupNativeMcpResult(
       return {
         ...withExecution,
         phase: 'completed',
-        summary: `原目录已刷新：${(definitions as unknown[]).length} 个工具，代次 ${details.generation}`,
+        summary: nativeText('originalDirectoryRefreshedToolsGeneration', {
+          count: (definitions as unknown[]).length,
+          generation: String(details.generation),
+        }),
       };
     }
     if (
@@ -755,7 +779,10 @@ export async function lookupNativeMcpResult(
       return {
         ...withExecution,
         phase: 'completed',
-        summary: details.decision === 'bind' ? '原凭据绑定元数据已保存' : '原凭据绑定元数据已撤销',
+        summary:
+          details.decision === 'bind'
+            ? nativeText('originalCredentialBindingMetadataSaved')
+            : nativeText('originalCredentialBindingMetadataRevoked'),
       };
     }
     if (
@@ -770,7 +797,7 @@ export async function lookupNativeMcpResult(
       return {
         ...withExecution,
         phase: e.status === 'cancelled' ? 'cancelled' : 'failed',
-        summary: '原执行已结束，效果未尝试',
+        summary: nativeText('originalOperationFinishedWithoutAttemptingChanges'),
       };
     return { ...unknown, executionId: e.id };
   } catch {

@@ -84,11 +84,11 @@ try {
       async () =>
         (await window.kiteNative!.request({ method: 'state', generation: 1 })) as NativeState,
     );
-  const panel = () => page.getByRole('region', { name: 'MCP settings', exact: true });
+  const panel = () => page.getByRole('region', { name: 'MCP 设置', exact: true });
   const editor = () => page.locator('.plugin-page-editor').getByRole('complementary');
   async function ready() {
     await page
-      .locator('[aria-label="MCP settings"]:not([aria-busy="true"])')
+      .locator('[aria-label="MCP 设置"]:not([aria-busy="true"])')
       .waitFor({ state: 'attached' });
   }
   async function openPlugins() {
@@ -164,9 +164,7 @@ try {
       await editor().getByRole('button', { name: label, exact: true }).click();
     }
     if (kind === 'clear' || kind === 'revoke')
-      await editor()
-        .getByRole('button', { name: 'Confirm exact MCP operation', exact: true })
-        .click();
+      await editor().getByRole('button', { name: '确认当前 MCP 操作', exact: true }).click();
     return settle(kind, cancel);
   }
   async function presence(expected: boolean) {

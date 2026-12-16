@@ -1,4 +1,5 @@
 import { ModelEffortSelector, type ModelOption, type ThinkingEffort } from '@kite-ai/ui/desktop';
+import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type {
   NativeModelSettingsFacts,
@@ -24,12 +25,20 @@ type FastValue = Target & {
 type Purpose = 'sessionTitle' | 'autoApproval';
 
 const purposeLabels: Record<Purpose, string> = {
-  sessionTitle: '会话标题',
-  autoApproval: '自动审批',
+  get sessionTitle() {
+    return displayText('settings', 'chatTitles');
+  },
+  get autoApproval() {
+    return displayText('settings', 'automaticApproval');
+  },
 };
 const purposeDescriptions: Record<Purpose, string> = {
-  sessionTitle: '覆盖用于会话标题的模型与思考强度；未覆盖时跟随快速模型或默认模型。',
-  autoApproval: '覆盖用于默认自动审批的模型与思考强度；未覆盖时跟随快速模型或默认模型。',
+  get sessionTitle() {
+    return displayText('settings', 'overrideChatTitleModelAndReasoning');
+  },
+  get autoApproval() {
+    return displayText('settings', 'overrideAutoapprovalModelAndReasoningOtherwise');
+  },
 };
 
 function target(value: Target | undefined): Target | undefined {
@@ -51,6 +60,8 @@ function allowedEffort(
 }
 
 export function NativeModelRoleSettings({ state }: { state: NativeModelSettingsState }) {
+  const settingsCopy = useTranslation('settings');
+
   const [container, setContainer] = useState<HTMLElement | null>(null);
   const bindSection = useCallback((node: HTMLElement | null) => {
     setContainer(
@@ -70,7 +81,7 @@ export function NativeModelRoleSettings({ state }: { state: NativeModelSettingsS
     id === undefined || selectableModels.some((model) => model.id === id);
   const modelSelectorOption = (model: Model, name = model.model ?? model.id): ModelOption => ({
     id: model.id,
-    provider: model.provider ?? '其他',
+    provider: model.provider ?? settingsCopy('other'),
     name,
     ...(model.reasoningEffort ? { reasoningEffort: model.reasoningEffort } : {}),
     reasoningEffortChoices: effortChoices(model, facts),
@@ -81,11 +92,14 @@ export function NativeModelRoleSettings({ state }: { state: NativeModelSettingsS
       const model = findModel(current);
       options.push(
         model
-          ? modelSelectorOption(model, `${model.model ?? model.id}（当前不可用）`)
+          ? modelSelectorOption(
+              model,
+              settingsCopy('item0Unavailable', { 0: String(model.model ?? model.id) }),
+            )
           : {
               id: current,
-              provider: '其他',
-              name: `${current}（当前不可用）`,
+              provider: settingsCopy('other'),
+              name: settingsCopy('item0Unavailable', { 0: String(current) }),
               reasoningEffortChoices: [],
             },
       );
@@ -142,15 +156,19 @@ export function NativeModelRoleSettings({ state }: { state: NativeModelSettingsS
     ? fastOptions.find((option) => option.id === fast.model)
     : undefined;
   return (
-    <section ref={bindSection} className="settings-card settings-model-role" aria-label="模型角色">
+    <section
+      ref={bindSection}
+      className="settings-card settings-model-role"
+      aria-label={settingsCopy('modelRoles')}
+    >
       <div className="settings-row">
         <span>
-          <strong>快速模型</strong>
-          <small>用于会话标题与默认自动审批；未配置时跟随会话所选默认模型。</small>
+          <strong>{settingsCopy('fastModel')}</strong>
+          <small>{settingsCopy('forTitlesAndAutoapprovalDefaultsTo')}</small>
         </span>
         <div className="settings-model-role-controls">
           <ModelEffortSelector
-            label="快速模型"
+            label={settingsCopy('fastModel')}
             mode="combined"
             side="bottom"
             container={container}
@@ -159,7 +177,7 @@ export function NativeModelRoleSettings({ state }: { state: NativeModelSettingsS
             reasoningEffort={fast?.reasoningEffort}
             disabled={!canToggle}
             inherit={{
-              label: '跟随默认模型',
+              label: settingsCopy('useDefaultModel'),
               selected: !fast,
               onSelect: () => {
                 if (fast) commit(null);
@@ -199,7 +217,7 @@ export function NativeModelRoleSettings({ state }: { state: NativeModelSettingsS
             </span>
             <div className="settings-model-role-controls">
               <ModelEffortSelector
-                label={`${purposeLabels[purpose]}模型`}
+                label={settingsCopy('item0Model', { 0: String(purposeLabels[purpose]) })}
                 mode="combined"
                 side="bottom"
                 container={container}
@@ -208,7 +226,7 @@ export function NativeModelRoleSettings({ state }: { state: NativeModelSettingsS
                 reasoningEffort={override?.reasoningEffort}
                 disabled={!canToggle || !fast}
                 inherit={{
-                  label: fast ? '跟随快速模型' : '跟随默认模型',
+                  label: fast ? settingsCopy('useFastModel') : settingsCopy('useDefaultModel'),
                   selected: !override,
                   onSelect: () => {
                     if (fast && override) commitTarget(fast, purpose, undefined);
@@ -246,6 +264,8 @@ export function NativeModelRoleSettingsPage({
   onSaved?: () => void | Promise<void>;
   onModelWritingChange?: (writing: boolean) => void;
 }) {
+  const settingsCopy = useTranslation('settings');
+
   const providerPending = providerSubmissions.some(
     (submission) =>
       (!storeId || submission.storeId === storeId) &&
@@ -282,10 +302,10 @@ export function NativeModelRoleSettingsPage({
   return (
     <section
       className="general-settings"
-      aria-label="模型角色设置"
+      aria-label={settingsCopy('modelRoleSettings')}
       aria-busy={models.reading || undefined}
     >
-      <NativeSettingsHeading title="模型角色" />
+      <NativeSettingsHeading title={settingsCopy('modelRoles')} />
       <div>
         <NativeModelRoleSettings state={models} />
         <NativeModelSettingsFeedback state={models} />

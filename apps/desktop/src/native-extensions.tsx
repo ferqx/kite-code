@@ -1,11 +1,12 @@
 import type { ExtensionCatalogue, Json, PublicView } from '@kite-ai/client';
 import { ActionInputForm, PublicViewCard } from '@kite-ai/ui';
 import { NativeButton } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useEffect, useRef, useState } from 'react';
 import type { NativeExtensionScope, NativeExtensionSubmission } from './extensions-bridge';
 import type { NativeBridge, NativeCallerMetadata } from './native-bridge';
 import { NativeDiagnostic, useNativeDiagnostics } from './native-diagnostics';
-import { readNativeExtensionBody } from './native-extension-read';
+import { ExtensionReadError, readNativeExtensionBody } from './native-extension-read';
 import { NativeExecutionResult } from './native-result';
 
 export function NativeExtensions({
@@ -21,6 +22,8 @@ export function NativeExtensions({
   canRead?: boolean;
   canInvoke?: boolean;
 }) {
+  const settingsCopy = useTranslation('settings');
+
   const diagnostics = useNativeDiagnostics();
   const [open, setOpen] = useState(false);
   const [catalogue, setCatalogue] = useState<ExtensionCatalogue[]>([]);
@@ -28,7 +31,16 @@ export function NativeExtensions({
   const [observation, setObservation] = useState<number>();
   const [viewsObservation, setViewsObservation] = useState<number>();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const activity = useTranslation('activity');
+  const [error, setError] = useState<
+    | ''
+    | 'connectionCannotReadExtensions'
+    | 'extensionLoadFailed'
+    | 'extensionQueryFailed'
+    | 'unknownOutcomeCheckOriginalCommand'
+    | 'cannotVerifyOriginalCommand'
+    | Error
+  >('');
   const [result, setResult] = useState<NativeExtensionSubmission>();
   const [intent, setIntent] = useState<{ commandId: string; input: Json }>();
   const identity = JSON.stringify(scope),
@@ -49,7 +61,7 @@ export function NativeExtensions({
   );
   async function load() {
     if (!canRead) {
-      setError('此连接不支持扩展读取。');
+      setError('connectionCannotReadExtensions');
       return;
     }
     const version = ++epoch.current;
@@ -76,7 +88,7 @@ export function NativeExtensions({
         setObservation(body.head.observationId);
       }
     } catch (cause) {
-      if (matches(version)) setError(cause instanceof Error ? cause.message : '扩展读取失败');
+      if (matches(version)) setError(cause instanceof Error ? cause : 'extensionLoadFailed');
     } finally {
       if (matches(version)) setBusy(false);
     }
@@ -112,7 +124,7 @@ export function NativeExtensions({
         setObservation(body.head.observationId);
       }
     } catch (cause) {
-      if (matches(version)) setError(cause instanceof Error ? cause.message : '扩展查询失败');
+      if (matches(version)) setError(cause instanceof Error ? cause : 'extensionQueryFailed');
     } finally {
       locked.current = false;
       if (matches(version)) setBusy(false);
@@ -164,7 +176,7 @@ export function NativeExtensions({
       )
         setResult(value);
     } catch {
-      if (matches(version)) setError('动作结果未知，请查询原命令。');
+      if (matches(version)) setError('unknownOutcomeCheckOriginalCommand');
     } finally {
       locked.current = false;
       if (matches(version)) setBusy(false);
@@ -190,7 +202,7 @@ export function NativeExtensions({
       )
         setResult(value);
     } catch {
-      if (matches(version)) setError('原命令暂时无法核实。');
+      if (matches(version)) setError('cannotVerifyOriginalCommand');
     } finally {
       locked.current = false;
       if (matches(version)) setBusy(false);
@@ -205,7 +217,7 @@ export function NativeExtensions({
   );
   return (
     <details
-      aria-label="扩展能力"
+      aria-label={settingsCopy('extensions')}
       aria-busy={busy || undefined}
       open={open}
       onToggle={(event) => {
@@ -223,21 +235,31 @@ export function NativeExtensions({
         }
       }}
     >
-      <summary>扩展能力</summary>
+      <summary>{settingsCopy('extensions')}</summary>
       {open && (
         <>
           <NativeButton type="button" disabled={busy} onClick={() => void load()}>
-            刷新扩展目录
+            {settingsCopy('refreshExtensions')}
           </NativeButton>
-          {error && <p role="alert">{error}</p>}
-          {!busy && !error && catalogue.length === 0 && <p>此会话没有可用扩展能力。</p>}
+          {error && (
+            <p role="alert">
+              {error instanceof ExtensionReadError
+                ? activity(error.key)
+                : error instanceof Error
+                  ? error.message
+                  : settingsCopy(error)}
+            </p>
+          )}
+          {!busy && !error && catalogue.length === 0 && (
+            <p>{settingsCopy('noExtensionsAvailableForThisChat')}</p>
+          )}
           {catalogue.map((extension) => (
             <section key={`${extension.extensionId}/${extension.version}`}>
               <h3>
                 {extension.extensionId} · {extension.version}
               </h3>
               {!extension.actions.length && !extension.queries.length && (
-                <p>此扩展没有公开动作或查询。</p>
+                <p>{settingsCopy('noPublicActionsOrQueries')}</p>
               )}
               {extension.actions.map((action) => (
                 <div key={action.id}>
@@ -245,7 +267,7 @@ export function NativeExtensions({
                   <ActionInputForm
                     schema={action.inputSchema}
                     disabled={!canInvoke || busy || !observation || !!intent}
-                    submitLabel="执行动作"
+                    submitLabel={settingsCopy('runAction')}
                     onSubmit={(input) =>
                       invoke(extension.extensionId, action.id, action.version, input as Json)
                     }
@@ -258,7 +280,7 @@ export function NativeExtensions({
                   <ActionInputForm
                     schema={item.inputSchema}
                     disabled={busy || !observation}
-                    submitLabel="读取结果"
+                    submitLabel={settingsCopy('readResult')}
                     onSubmit={(input) => query(extension.extensionId, item.id, input)}
                   />
                 </div>
@@ -287,9 +309,12 @@ export function NativeExtensions({
           {intent && (
             <>
               <p>
-                <NativeDiagnostic>原命令 {intent.commandId}：</NativeDiagnostic>
+                <NativeDiagnostic>
+                  {settingsCopy('originalCommand')}
+                  {intent.commandId}：
+                </NativeDiagnostic>
                 {result?.outcome ?? 'unknown'}
-                {result?.outcome === 'accepted' ? '（已受理，执行尚未完成）' : ''}
+                {result?.outcome === 'accepted' ? settingsCopy('acceptedStillRunning') : ''}
               </p>
               <NativeExecutionResult result={intent.input} />
               {(diagnostics || !result || ['unknown', 'accepted'].includes(result.outcome)) && (
@@ -298,7 +323,7 @@ export function NativeExtensions({
                   disabled={busy}
                   onClick={() => void lookup(intent.commandId)}
                 >
-                  查询原命令
+                  {settingsCopy('checkOriginalCommand')}
                 </NativeButton>
               )}
               {result &&
@@ -311,14 +336,17 @@ export function NativeExtensions({
                       setResult(undefined);
                     }}
                   >
-                    新动作
+                    {settingsCopy('newAction')}
                   </NativeButton>
                 )}
             </>
           )}
           {!intent && result && (
             <p role="status">
-              <NativeDiagnostic>原命令 {result.metadata.request.commandId}：</NativeDiagnostic>
+              <NativeDiagnostic>
+                {settingsCopy('originalCommand')}
+                {result.metadata.request.commandId}：
+              </NativeDiagnostic>
               {result.outcome}
             </p>
           )}
@@ -337,7 +365,7 @@ export function NativeExtensions({
                   disabled={busy}
                   onClick={() => void lookup(record.request.commandId)}
                 >
-                  查询原命令
+                  {settingsCopy('checkOriginalCommand')}
                 </NativeButton>
               </p>
             ))}

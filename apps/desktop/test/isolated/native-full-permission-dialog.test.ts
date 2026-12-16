@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
+import type { DialogLanguage } from '@kite-ai/i18n/locale';
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import { registerNativeFullPermissionDialogIpc } from '../../electron/native-full-permission-dialog';
 import type { NativeRootWindow } from '../../electron/native-root-window';
@@ -53,7 +54,7 @@ function fixture(url = rendererUrl) {
   const original = parent;
   const dialogs: {
     parent: NativeRootWindow;
-    language: 'zh' | 'en';
+    language: DialogLanguage;
     signal: AbortSignal;
     resolve: (value: boolean) => void;
     reject: (cause: unknown) => void;
@@ -108,6 +109,22 @@ test('only the current Root receives a parented boolean confirmation and complet
       expect(await result).toEqual({ ok: true, value });
       expect(f.original.eventNames()).toHaveLength(0);
       expect(f.original.webContents.eventNames()).toHaveLength(0);
+    }
+  } finally {
+    f.dispose();
+  }
+});
+
+test('localized Full warnings preserve the requested locale and negative decision', async () => {
+  const f = fixture();
+  try {
+    for (const language of ['zh-TW', 'ja-JP', 'ko-KR'] as const) {
+      const result = f.invoke({ requestId: 'locale-' + language, language });
+      await f.tick();
+      const dialog = f.dialogs.at(-1)!;
+      expect(dialog.language).toBe(language);
+      dialog.resolve(false);
+      expect(await result).toEqual({ ok: true, value: false });
     }
   } finally {
     f.dispose();

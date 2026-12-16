@@ -1,4 +1,6 @@
 import type { PermissionModeState } from '@kite-ai/client';
+import { displayText } from './i18n';
+
 import type { ModelOption, ThinkingEffort } from './ModelEffortSelector';
 import type { WorkspaceSummary } from './types';
 
@@ -63,21 +65,27 @@ export interface ScheduledTasksProps {
 export function scheduledTaskError(error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
   const labels: Record<string, string> = {
-    scheduled_task_not_started: '本次未新建运行，请查看运行记录。',
-    scheduled_run_session_unavailable: '暂时无法打开这次运行的会话，请重试。',
-    service_shutdown: 'Kite 服务在本次运行期间关闭。',
-    scheduled_outcome_unknown: '暂时无法确认本次运行的结果。',
-    scheduled_stopped_before_start: '任务尚未启动，调度服务已停止。',
-    human_work_deferred: '这项任务需要人工继续处理。',
-    scheduled_tasks_scope_changed: '连接或配置已变化，请重试保存。',
-    scheduled_projectless_unavailable: '无法准备独立工作目录。',
-    scheduled_reasoning_effort_unavailable: '思考程度不可用，请重新选择。',
-    scheduled_permission_failed: '无法应用任务的权限设置，本次未启动。',
-    scheduled_permission_unknown: '权限设置结果未确认，本次未启动。',
-    scheduled_models_unavailable: '暂时无法读取模型。恢复后可继续填写。',
-    cancel_requested: '已按请求停止。',
-    model_failed: '模型回复失败，请查看会话。',
-    workspace_untrusted: '项目未授权，请在会话中处理。',
+    scheduled_task_not_started: displayText('content', 'noNewRunCheckHistory'),
+    scheduled_run_session_unavailable: displayText('content', 'cannotOpenThisRunSChatRetry'),
+    service_shutdown: displayText('content', 'kiteShutDownDuringThisRun'),
+    scheduled_outcome_unknown: displayText('content', 'runResultUnconfirmed'),
+    scheduled_stopped_before_start: displayText('content', 'schedulerStoppedBeforeTheTaskStarted'),
+    human_work_deferred: displayText('content', 'manualActionRequiredToContinue'),
+    scheduled_tasks_scope_changed: displayText(
+      'content',
+      'connectionOrConfigurationChangedSaveAgain',
+    ),
+    scheduled_projectless_unavailable: displayText('content', 'couldNotPrepareAnIsolatedFolder'),
+    scheduled_reasoning_effort_unavailable: displayText(
+      'content',
+      'reasoningLevelUnavailableSelectAgain',
+    ),
+    scheduled_permission_failed: displayText('content', 'permissionsCouldNotBeAppliedTaskNot'),
+    scheduled_permission_unknown: displayText('content', 'permissionsUnconfirmedTaskNotStarted'),
+    scheduled_models_unavailable: displayText('content', 'modelsUnavailableContinueWhenRestored'),
+    cancel_requested: displayText('content', 'stoppedAsRequested'),
+    model_failed: displayText('content', 'modelResponseFailedCheckChat'),
+    workspace_untrusted: displayText('content', 'projectUnauthorizedResolveInChat'),
   };
   return labels[message] ?? message;
 }

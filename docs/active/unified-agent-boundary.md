@@ -642,6 +642,10 @@ Core 分离累计实际用量、最近请求实际输入与下一请求上下文
 
 Native普通输入区可经已有Tool Message read lease读取该预测的有限数值，入口为 toolMessages.contextUsage：只接一个当前已观察的完整原助手Message ID，核Store／Session／Run／Model、正文和当前context selection，响应只含模型及输入／窗口数字；切换、历史重置或退出取消所属读取，不开放测试Context正文面板或任何写权限。圆环按当前输入估算除以完整窗口绘制，不使用缓存命中率、累计输入或API的可用输入预算比例；模型切换和未知容量不能继承旧窗口。Main与Renderer边界及验证归[Native owner](../../apps/desktop/docs/session-controls.md#输入区上下文占用)。
 
+## Desktop 界面语言
+
+桌面端的[界面语言](../handbook/clients/desktop/README.md#界面语言)是本机显示偏好。渲染器、主进程和预加载脚本共用[语言注册表](../../packages/i18n/src/locale.ts)，主进程和渲染器通过[桌面语言包](../../packages/i18n/src/resources.ts)查找界面文案。[窗口同步](../../apps/desktop/electron/native-language-host.ts)校验发送窗口、主帧、应用页面和语言白名单，只传偏好与解析后的区域标识。设置页可请求更改，主窗口负责持久化，宿主收到匹配的写入回执或核实实际存储值后才发布选择。超时核对不重复写入，旧回执不能覆盖新选择。其他查看器不能写入。审批内容由应用内词典按原请求身份展示，切换语言不提交决定，不改变请求、执行资格、模型提示词或历史记录。
+
 ## Desktop 本地定时任务
 
 Desktop Main在应用存续期内触发本地定时任务，调度元数据属desktop-private DB10／closed manifest19；时钟取本地Service宿主的系统时间，renderer只提交墙钟字段，Main持有时区绑定。绑定变化只重算当前Store的未来安排，冻结运行快照和外来Store不改写；Agent业务执行仍只由普通Session创建与run.start拥有。每次新Session，运行前持久稳定原身份与完整快照。快照中的可选任务权限由Desktop在启动前使用普通Service会话权限接口设置，仅绑定该根会话。DB10备份校验读取原任务和快照中的权限，旧数据缺省保留服务默认。无项目任务的空工作区标识同样随快照保留。新运行登记共享无项目工作区身份，旧运行继续按原会话身份校验既有工作区；冷恢复只读取原会话与结算。未知及冷恢复只查询原申请，不恢复POST权利；新Store不retag原任务，也不自动重放。权限、审批、Agent baseline与schema保持。精确实现和验证归[Desktop owner](../../apps/desktop/docs/background.md#native-定时任务)与[maintenance DB10合同](../../packages/agent/src/maintenance/README.md#desktop-db10-与-manifest-v19)。

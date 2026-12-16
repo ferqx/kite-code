@@ -1,4 +1,5 @@
 import { ScrollArea } from './components/ui/scroll-area';
+import { useTranslation } from './i18n';
 import { sessionStatusLabel } from './status';
 import type { SessionSummary, WorkspaceSummary } from './types';
 import { Button } from './ui';
@@ -19,6 +20,8 @@ function Section({
   sessions: readonly WorkbenchSession[];
   onOpen?: (id: string) => void;
 }) {
+  const uiText = useTranslation('activity');
+
   if (!sessions.length) return null;
   return (
     <section className="workbench-section">
@@ -44,7 +47,11 @@ function Section({
                 </small>
               </span>
               {session.pendingInteractions || session.status === 'running' ? (
-                <span className="workbench-status-dot" role="img" aria-label="有新状态" />
+                <span
+                  className="workbench-status-dot"
+                  role="img"
+                  aria-label={uiText('newStatus')}
+                />
               ) : null}
             </Button>
           );
@@ -55,6 +62,8 @@ function Section({
 }
 
 export function Workbench({ workspaces, onOpen }: WorkbenchProps) {
+  const uiText = useTranslation('activity');
+
   const sessions = workspaces
     .flatMap((workspace) =>
       workspace.sessions.map((session) => ({ ...session, workspaceLabel: workspace.label })),
@@ -64,9 +73,9 @@ export function Workbench({ workspaces, onOpen }: WorkbenchProps) {
   const recent = sessions.filter((session) => !progressing.includes(session));
   return (
     <ScrollArea className="workbench-scroll">
-      <section className="workbench" aria-label="工作台">
-        <Section title="正在推进" sessions={progressing} onOpen={onOpen} />
-        <Section title="最近会话" sessions={recent} onOpen={onOpen} />
+      <section className="workbench" aria-label={uiText('workbench')}>
+        <Section title={uiText('workbenchInProgress')} sessions={progressing} onOpen={onOpen} />
+        <Section title={uiText('recentChats')} sessions={recent} onOpen={onOpen} />
       </section>
     </ScrollArea>
   );

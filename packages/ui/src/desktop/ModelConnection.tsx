@@ -6,6 +6,7 @@ import {
   CollapsibleTrigger,
 } from './components/ui/collapsible';
 import { TraceIcon, TraceLine, TraceTitle } from './components/ui/trace';
+import { useTranslation } from './i18n';
 import { cn } from './lib/utils';
 import type { Message } from './types';
 import { Button } from './ui';
@@ -21,8 +22,10 @@ export function ModelConnection({
   onToggle: (open: boolean) => void;
   restoredExpanded?: boolean;
 }) {
+  const uiText = useTranslation('activity');
+
   const failure = message.modelReconnectCause ?? message.modelConnectionFailure;
-  const failureDetailsLabel = `${message.title ?? '重连失败'}详情`;
+  const failureDetailsLabel = uiText('details', [message.title ?? uiText('reconnectionFailed')]);
   const running = !message.settled && message.status === 'running' && !message.executionUnconfirmed;
   const content = (
     <>
@@ -54,7 +57,7 @@ export function ModelConnection({
             <TraceLine asChild className="tool-activity-summary">
               <Button
                 variant="ghost"
-                aria-label={`${expanded ? '收起' : '展开'}${failureDetailsLabel}`}
+                aria-label={`${expanded ? uiText('collapse') : uiText('expand')}${failureDetailsLabel}`}
               >
                 {content}
               </Button>

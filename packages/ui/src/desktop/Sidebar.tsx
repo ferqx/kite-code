@@ -43,6 +43,7 @@ import {
 import { ScrollArea } from './components/ui/scroll-area';
 import { Spinner } from './components/ui/spinner';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './components/ui/tooltip';
+import { currentLanguage, useTranslation } from './i18n';
 import { SessionSearch, type SessionSearchProps } from './SessionSearch';
 import { SettingsNavigationIcon } from './SettingsNavigationIcon';
 import {
@@ -71,7 +72,7 @@ export function sessionTime(value?: string) {
   const date = new Date(value);
   return Number.isNaN(date.getTime())
     ? ''
-    : date.toLocaleString('zh-CN', {
+    : date.toLocaleString(currentLanguage(), {
         month: 'numeric',
         day: 'numeric',
         hour: '2-digit',
@@ -183,6 +184,8 @@ const WorkspaceHeader = memo(function WorkspaceHeader(props: {
   onRename?: PageActions['renameWorkspace'];
   onRemove?: (workspaceId: string) => void;
 }) {
+  const copy = useTranslation('common');
+
   const [tooltipOpen, setTooltipOpen] = useState(false);
   const [tooltipNeedsHover, setTooltipNeedsHover] = useState(false);
   const heading = useRef<HTMLDivElement>(null);
@@ -205,7 +208,7 @@ const WorkspaceHeader = memo(function WorkspaceHeader(props: {
     if (canRename)
       items.push({
         id: 'rename',
-        label: '编辑名称',
+        label: copy('editName'),
         icon: 'edit',
         disabled: props.mutationBusy,
         select: () => {
@@ -218,10 +221,10 @@ const WorkspaceHeader = memo(function WorkspaceHeader(props: {
     if (props.onRemove)
       items.push({
         id: 'remove',
-        label: '移除项目',
+        label: copy('removeProject'),
         icon: 'trash',
         className: 'space-remove',
-        ariaLabel: `移除 ${props.label}`,
+        ariaLabel: copy('removeNamed', { name: props.label }),
         disabled: props.busy || props.mutationBusy,
         select: () => props.onRemove?.(props.id),
       });
@@ -243,7 +246,7 @@ const WorkspaceHeader = memo(function WorkspaceHeader(props: {
         >
           <SidebarNavigationButton
             className={props.muted ? 'space-row space-row-muted' : 'space-row'}
-            aria-description={props.muted ? '工作目录不可用' : undefined}
+            aria-description={props.muted ? copy('unavailable') : undefined}
             aria-current={props.selected ? 'page' : undefined}
             aria-expanded={props.expanded}
             aria-controls={props.listId}
@@ -271,8 +274,8 @@ const WorkspaceHeader = memo(function WorkspaceHeader(props: {
                     className="ghost space-more"
                     variant="ghost"
                     size="icon-xs"
-                    aria-label={`${props.label} 更多操作`}
-                    title="更多操作"
+                    aria-label={copy('actions', { name: props.label })}
+                    title={copy('more')}
                     disabled={props.busy || props.mutationBusy}
                   >
                     <HugeiconsIcon icon={MoreHorizontalIcon} />
@@ -282,7 +285,7 @@ const WorkspaceHeader = memo(function WorkspaceHeader(props: {
                   align="start"
                   {...pointerAnchor}
                   className="sidebar-menu"
-                  aria-label={`${props.label} 更多操作`}
+                  aria-label={copy('actions', { name: props.label })}
                   onCloseAutoFocus={(event) => {
                     if (openingRename.current || !heading.current?.matches(':hover'))
                       event.preventDefault();
@@ -298,8 +301,8 @@ const WorkspaceHeader = memo(function WorkspaceHeader(props: {
                 className="ghost space-new-session"
                 variant="ghost"
                 size="icon-xs"
-                aria-label={`在 ${props.label} 中新建对话`}
-                title="新对话"
+                aria-label={copy('newIn', { name: props.label })}
+                title={copy('newChat')}
                 disabled={props.mutationBusy}
                 onClick={() => props.onNewSession?.(props.id)}
               >
@@ -313,7 +316,7 @@ const WorkspaceHeader = memo(function WorkspaceHeader(props: {
         <TooltipContent className="kite-client directory-tooltip" side="right" sideOffset={8}>
           <strong>{props.label}</strong>
           {(props.state === 'loaded' || props.hasSessions) && (
-            <span>{props.sessionCount} 个会话</span>
+            <span>{copy('count', { count: props.sessionCount })}</span>
           )}
         </TooltipContent>
       )}
@@ -342,24 +345,26 @@ const SessionRow = memo(function SessionRow({
   onOpenFolder?: () => void;
   mutationBusy?: boolean;
 }) {
+  const copy = useTranslation('common');
+
   const [tooltipOpen, setTooltipOpen] = useState(false);
   const awaitingInteraction = Boolean(session.pendingInteractions);
   const runBusy = session.status === 'running' || session.status === 'waiting_execution';
   const worktreeLabel =
     session.worktreePreparation === 'creating'
-      ? '正在创建工作树'
+      ? copy('creating')
       : session.worktreePreparation === 'cancelling'
-        ? '正在取消创建工作树'
+        ? copy('cancelTree')
         : session.worktreePreparation === 'continuing'
-          ? '正在切换到当前项目'
+          ? copy('switchProject')
           : undefined;
   const statusLabel = (!runBusy && worktreeLabel) || sessionStatusLabel(session.status);
-  const menuLabel = `${session.displayName} 更多操作`;
+  const menuLabel = copy('actions', { name: session.displayName });
   const showPinned = !!sessionSections && !!session.pinned;
   const canPin = !!sessionMenu?.setPinned;
-  const pinLabel = session.pinned ? '取消置顶' : '置顶';
+  const pinLabel = session.pinned ? copy('unpin') : copy('pin');
   const pinWeight = session.pinned ? 'fill' : 'regular';
-  const unreadLabel = sessionMenu ? '未读' : '有新结束的回复';
+  const unreadLabel = sessionMenu ? copy('unread') : copy('recent');
   const canOrganize =
     !!sessionSections &&
     !!(
@@ -410,11 +415,11 @@ const SessionRow = memo(function SessionRow({
   function entries(): SidebarMenuEntries {
     const items: SidebarMenuEntries = [];
     if (onOpenFolder)
-      items.push({ id: 'folder', label: '打开工作目录', icon: 'folder', select: onOpenFolder });
+      items.push({ id: 'folder', label: copy('folder'), icon: 'folder', select: onOpenFolder });
     if (onManage)
       items.push({
         id: 'rename',
-        label: '重命名',
+        label: copy('rename'),
         icon: 'edit',
         select: () => openDialog('rename'),
       });
@@ -428,7 +433,7 @@ const SessionRow = memo(function SessionRow({
     if (sessionMenu?.setUnread)
       items.push({
         id: 'unread',
-        label: session.hasUnreadTurn ? '标记为已读' : '标记为未读',
+        label: session.hasUnreadTurn ? copy('read') : copy('markUnread'),
         icon: session.hasUnreadTurn ? 'read' : 'unread',
         select: () => sessionMenu.setUnread?.(session.sessionId, !session.hasUnreadTurn),
       });
@@ -449,7 +454,7 @@ const SessionRow = memo(function SessionRow({
         if (session.sectionId)
           items.push({
             id: 'leave-section',
-            label: '移出分区',
+            label: copy('moveOut'),
             icon: 'section',
             select: () => move(null),
           });
@@ -458,7 +463,7 @@ const SessionRow = memo(function SessionRow({
         if (sessionMenu.moveToSection && sessionSections.length > 0) items.push(null);
         items.push({
           id: 'new-section',
-          label: '新建分区…',
+          label: copy('newSection'),
           icon: 'add',
           select: () => openDialog('new-section'),
         });
@@ -467,14 +472,14 @@ const SessionRow = memo(function SessionRow({
     if (sessionMenu?.fork)
       items.push({
         id: 'fork',
-        label: '从当前会话创建分支',
+        label: copy('fork'),
         icon: 'fork',
         select: () => sessionMenu.fork?.(session.sessionId),
       });
     if (sessionMenu?.copyMarkdown)
       items.push({
         id: 'copy',
-        label: '复制为 Markdown',
+        label: copy('copyMd'),
         icon: 'copy',
         select: () => sessionMenu.copyMarkdown?.(session.sessionId),
       });
@@ -482,7 +487,7 @@ const SessionRow = memo(function SessionRow({
       if (sessionMenu) items.push(null);
       items.push({
         id: 'delete',
-        label: sessionMenu?.permanentDelete ? '永久删除' : '删除',
+        label: sessionMenu?.permanentDelete ? copy('deleteForever') : copy('delete'),
         icon: 'trash',
         className: 'session-menu-delete',
         select: () => openDialog('delete'),
@@ -507,10 +512,10 @@ const SessionRow = memo(function SessionRow({
             aria-keyshortcuts={hasMenu && !mutationBusy ? 'Shift+F10' : undefined}
             aria-description={
               [
-                awaitingInteraction ? '待用户输入' : statusLabel,
+                awaitingInteraction ? copy('awaiting') : statusLabel,
                 session.hasUnreadTurn && unreadLabel,
-                session.hasCreatedWorktree && '已创建 Git 工作树',
-                showPinned && '已置顶',
+                session.hasCreatedWorktree && copy('created'),
+                showPinned && copy('pinned'),
               ]
                 .filter(Boolean)
                 .join('，') || undefined
@@ -542,11 +547,11 @@ const SessionRow = memo(function SessionRow({
                 className="session-worktree-icon"
                 icon={GitBranchIcon}
                 role="img"
-                aria-label="已创建 Git 工作树"
+                aria-label={copy('created')}
               />
             )}
             {awaitingInteraction ? (
-              <Badge>待用户输入</Badge>
+              <Badge>{copy('awaiting')}</Badge>
             ) : runBusy || worktreeLabel || session.pendingFirstSend ? (
               <Spinner
                 ref={synchronizeSessionSpinners}
@@ -556,9 +561,9 @@ const SessionRow = memo(function SessionRow({
                 }}
                 aria-label={
                   session.pendingFirstSend
-                    ? '正在准备首条消息'
+                    ? copy('preparing')
                     : runBusy
-                      ? '会话运行中'
+                      ? copy('running')
                       : worktreeLabel
                 }
               />
@@ -615,7 +620,7 @@ const SessionRow = memo(function SessionRow({
       </TooltipTrigger>
       <TooltipContent className="kite-client directory-tooltip" side="right" sideOffset={8}>
         <strong>{session.displayName}</strong>
-        {session.hasCreatedWorktree && <span>已创建 Git 工作树</span>}
+        {session.hasCreatedWorktree && <span>{copy('created')}</span>}
         <SessionTooltipTime updatedAt={session.updatedAt} />
       </TooltipContent>
     </Tooltip>
@@ -768,6 +773,7 @@ function SessionOrganizationGroup({
   sessions: readonly SessionSummary[];
   sectionMenu?: SectionMenuActions;
 }) {
+  const copy = useTranslation('common');
   const id = useId();
   const [expanded, setExpanded] = useState(true);
   const heading = { label, contentId: id, expanded, onToggle: () => setExpanded(!expanded) };
@@ -779,7 +785,7 @@ function SessionOrganizationGroup({
         <SidebarSectionHeading {...heading} />
       )}
       <SidebarFold id={id} className="sidebar-sessions" expanded={expanded}>
-        <SessionList label={`${label}会话`} sessions={sessions} {...props} />
+        <SessionList label={copy('sectionChats', { name: label })} sessions={sessions} {...props} />
       </SidebarFold>
     </section>
   );
@@ -791,6 +797,8 @@ function ManagedSectionHeading({
   onAction,
   ...heading
 }: SectionMenuActions & SidebarSectionHeadingProps) {
+  const copy = useTranslation('common');
+
   const { trigger, openingDialog, open, changeOpen, pointerAnchor, openAtPointer } = useSidebarMenu(
     busy,
     entries,
@@ -815,12 +823,12 @@ function ManagedSectionHeading({
       };
     }
     return [
-      item('rename', '重命名', 'edit'),
+      item('rename', copy('rename'), 'edit'),
       null,
-      item('read', '全部标为已读', 'check', !hasUnread),
+      item('read', copy('allRead'), 'check', !hasUnread),
       null,
-      item('create', '新建分区', 'add'),
-      item('remove', '移除分区', 'remove'),
+      item('create', copy('section'), 'add'),
+      item('remove', copy('removeSection'), 'remove'),
     ];
   }
   return (
@@ -832,7 +840,7 @@ function ManagedSectionHeading({
             className="session-section-menu-trigger"
             variant="plain"
             size="icon-xs"
-            aria-label={`${heading.label} 更多操作`}
+            aria-label={copy('actions', { name: heading.label })}
             disabled={busy}
           >
             <HugeiconsIcon icon={MoreHorizontalIcon} aria-hidden="true" />
@@ -898,6 +906,8 @@ const Workspace = memo(function Workspace({
     onRename?: PageActions['renameWorkspace'];
     onRemove?: (workspaceId: string) => void;
   }) {
+  const copy = useTranslation('common');
+
   const [expanded, setExpanded] = useState(props.defaultExpanded ?? workspace.state === 'loaded');
   const [visibleCount, setVisibleCount] = useState(5);
   const id = useId();
@@ -950,11 +960,15 @@ const Workspace = memo(function Workspace({
       <SidebarFold id={id} className="sidebar-sessions" expanded={expanded} ref={fold}>
         {workspace.state === 'unavailable' && (
           <SidebarNavigationButton onClick={() => props.onExpand?.(workspace.id)}>
-            会话暂不可用 · 重试
+            {copy('chatRetry')}
           </SidebarNavigationButton>
         )}
         <SessionList
-          label={workspace.projectless ? `${workspace.label}的会话` : '当前项目会话'}
+          label={
+            workspace.projectless
+              ? copy('workspaceChats', { name: workspace.label })
+              : copy('projectChats')
+          }
           onOpenFolder={props.onOpenFolder}
           busy={workspace.state === 'loading'}
           sessions={sessions}
@@ -973,11 +987,11 @@ const Workspace = memo(function Workspace({
               className="session-row session-load-more"
               onClick={() => setVisibleCount((count) => count + 10)}
             >
-              展开更多
+              {copy('showMore')}
             </SidebarNavigationButton>
           )}
           {!workspace.sessions.length && workspace.state === 'loaded' && (
-            <p className="empty-list">暂无聊天</p>
+            <p className="empty-list">{copy('empty')}</p>
           )}
         </SessionList>
       </SidebarFold>
@@ -1042,6 +1056,8 @@ export function Sidebar({
     | 'plugins'
     | 'outputLibrary';
 }) {
+  const copy = useTranslation('common');
+
   const [searchScope, setSearchScope] = useState<string>();
   const [projectsExpanded, setProjectsExpanded] = useState(true);
   const searchTrigger = useRef<HTMLButtonElement>(null);
@@ -1133,8 +1149,8 @@ export function Sidebar({
       className="session-search-trigger"
       variant="ghost"
       size="icon-sm"
-      aria-label="搜索会话"
-      title="搜索会话"
+      aria-label={copy('findChat')}
+      title={copy('findChat')}
       aria-expanded={searchOpen}
       aria-haspopup="dialog"
       aria-controls={searchOpen && !props.sessionSearch.render ? searchId : undefined}
@@ -1163,14 +1179,18 @@ export function Sidebar({
               className="session-mutation-results"
               variant="ghost"
               size="icon-sm"
-              aria-label="查询会话操作结果"
-              title="查询会话操作结果"
+              aria-label={copy('chatResults')}
+              title={copy('chatResults')}
               disabled={props.mutationBusy || actions.sessionLookupBusy}
             >
               <HugeiconsIcon icon={Clock01Icon} />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="sidebar-menu" aria-label="查询会话操作结果">
+          <DropdownMenuContent
+            align="end"
+            className="sidebar-menu"
+            aria-label={copy('chatResults')}
+          >
             {actions.sessionMutationResults.map((result) => (
               <DropdownMenuItem
                 key={result.id}
@@ -1191,19 +1211,23 @@ export function Sidebar({
               className="space-removal-results"
               variant="ghost"
               size="icon-sm"
-              aria-label="查询项目移除结果"
-              title="查询项目移除结果"
+              aria-label={copy('removalResults')}
+              title={copy('removalResults')}
               disabled={props.mutationBusy}
             >
               <HugeiconsIcon icon={Clock01Icon} />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="sidebar-menu" aria-label="查询项目移除结果">
-            <DropdownMenuLabel className="sidebar-menu-label">查看移除结果</DropdownMenuLabel>
+          <DropdownMenuContent
+            align="end"
+            className="sidebar-menu"
+            aria-label={copy('removalResults')}
+          >
+            <DropdownMenuLabel className="sidebar-menu-label">{copy('removal')}</DropdownMenuLabel>
             {actions.workspaceRemovalResults.map((result) => (
               <DropdownMenuItem
                 key={result.id}
-                aria-label={`查看 ${result.label} 的移除结果`}
+                aria-label={copy('removedNamed', { name: result.label })}
                 onSelect={() => actions.lookupWorkspaceRemoval?.(result.id)}
               >
                 <span className="space-removal-result-label" title={result.label}>
@@ -1219,8 +1243,8 @@ export function Sidebar({
           className="space-add"
           variant="ghost"
           size="icon-sm"
-          aria-label="添加项目"
-          title="添加项目"
+          aria-label={copy('addProject')}
+          title={copy('addProject')}
           disabled={props.mutationBusy}
           onClick={actions.addWorkspace}
         >
@@ -1239,7 +1263,7 @@ export function Sidebar({
         actions.scheduledTasks ||
         actions.plugins ||
         actions.outputLibrary) && (
-        <SidebarNavigationList className="primary-navigation" aria-label="主要导航">
+        <SidebarNavigationList className="primary-navigation" aria-label={copy('nav')}>
           {actions.newSession && (
             <SidebarNavigationAction
               className="new-session"
@@ -1248,7 +1272,7 @@ export function Sidebar({
               onClick={actions.resumeNewConversation ?? actions.newSession}
               icon={<HugeiconsIcon data-icon="inline-start" icon={PencilEdit02Icon} />}
             >
-              新对话
+              {copy('newChat')}
             </SidebarNavigationAction>
           )}
           {actions.workbench && (
@@ -1259,7 +1283,7 @@ export function Sidebar({
               onClick={actions.workbench}
             >
               <HugeiconsIcon data-icon="inline-start" icon={Home03Icon} />
-              工作台
+              {copy('workbench')}
             </SidebarNavigationButton>
           )}
           {actions.outputLibrary && (
@@ -1269,7 +1293,7 @@ export function Sidebar({
               onClick={actions.outputLibrary}
               icon={<HugeiconsIcon data-icon="inline-start" icon={LibraryIcon} />}
             >
-              资料空间
+              {copy('library')}
             </SidebarNavigationAction>
           )}
           {actions.scheduledTasks && (
@@ -1279,7 +1303,7 @@ export function Sidebar({
               onClick={actions.scheduledTasks}
               icon={<HugeiconsIcon data-icon="inline-start" icon={AlarmClockIcon} />}
             >
-              定时任务
+              {copy('schedule')}
             </SidebarNavigationAction>
           )}
           {actions.plugins && (
@@ -1288,13 +1312,13 @@ export function Sidebar({
               onClick={actions.plugins}
               icon={<HugeiconsIcon data-icon="inline-start" icon={PuzzleIcon} />}
             >
-              插件
+              {copy('plugins')}
             </SidebarNavigationAction>
           )}
         </SidebarNavigationList>
       )}
       {!organization && (
-        <SidebarNavigationHeading className="nav-label" label="项目">
+        <SidebarNavigationHeading className="nav-label" label={copy('projects')}>
           {projectActions}
         </SidebarNavigationHeading>
       )}
@@ -1310,7 +1334,7 @@ export function Sidebar({
           <div className="workspace-directory-content" ref={directoryContent}>
             {!!organization?.pinned.length && (
               <SessionOrganizationGroup
-                label="置顶"
+                label={copy('pin')}
                 sessions={organization.pinned}
                 {...sessionListProps}
               />
@@ -1335,12 +1359,12 @@ export function Sidebar({
             ))}
             <section
               className={organization ? 'sidebar-organization-group' : undefined}
-              aria-label={organization ? '项目' : undefined}
+              aria-label={organization ? copy('projects') : undefined}
             >
               {organization && (
                 <SidebarSectionHeading
-                  label="项目"
-                  accessibleLabel="项目列表"
+                  label={copy('projects')}
+                  accessibleLabel={copy('projectList')}
                   contentId={projectsId}
                   expanded={projectsExpanded}
                   onToggle={() => setProjectsExpanded(!projectsExpanded)}
@@ -1398,11 +1422,11 @@ export function Sidebar({
         <div className="sidebar-settings-footer">
           <SidebarNavigationAction
             className="settings-navigation"
-            aria-label="打开设置"
+            aria-label={copy('openSettings')}
             onClick={actions.settings}
             icon={<SettingsNavigationIcon name="general" />}
           >
-            设置
+            {copy('settings')}
           </SidebarNavigationAction>
         </div>
       )}

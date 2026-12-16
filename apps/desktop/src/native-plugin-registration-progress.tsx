@@ -1,19 +1,34 @@
+import { currentLanguage, displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import type { PluginProgress } from './plugin-bridge';
+
 import '../../../packages/plugins/assets/styles/native-plugin-registration-progress.css';
 
 const phaseLabels = {
-  fetch: '正在获取插件文件',
-  verify: '正在核对插件清单',
-  register: '正在注册插件',
-  confirm: '正在核对注册结果',
+  get fetch() {
+    return displayText('settings', 'fetchingPluginFiles');
+  },
+  get verify() {
+    return displayText('settings', 'checkingManifest');
+  },
+  get register() {
+    return displayText('settings', 'registeringPlugin');
+  },
+  get confirm() {
+    return displayText('settings', 'checkingRegistration');
+  },
 } satisfies Record<PluginProgress['phase'], string>;
 
 export function NativePluginRegistrationProgress({ progress }: { progress: PluginProgress }) {
+  const settingsCopy = useTranslation('settings');
+
   const label = phaseLabels[progress.phase];
   const { completed, total } = progress.phase === 'register' ? progress : {};
   const count =
     completed !== undefined && total !== undefined && total > 0
-      ? `${completed.toLocaleString()} / ${total.toLocaleString()} 个文件`
+      ? settingsCopy('item01Files', {
+          0: String(completed.toLocaleString(currentLanguage())),
+          1: String(total.toLocaleString(currentLanguage())),
+        })
       : undefined;
 
   return (

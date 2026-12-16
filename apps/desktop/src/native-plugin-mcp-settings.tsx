@@ -1,5 +1,6 @@
 import { pluginApp } from '@kite-ai/plugins';
 import { Button, Input } from '@kite-ai/ui/desktop';
+import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import {
   type FormEvent,
   useEffect,
@@ -16,6 +17,7 @@ import { mcpSettingsError } from './native-mcp-feedback';
 import { type McpLoginPrompt, NativeMcpLoginDialog } from './native-mcp-login-dialog';
 import { createPluginActions } from './native-plugin-actions';
 import type { usePluginContentsState } from './native-plugin-contents';
+import { catalogueText } from './native-plugin-display';
 import {
   AppConnectionFailure,
   appConnectionError,
@@ -68,6 +70,8 @@ export function NativePluginMcpSettings({
   onReturnToSession,
   onRecoverPrevious,
 }: Props) {
+  const settingsCopy = useTranslation('settings');
+
   const available = plugin.mcp.filter(
     (source) =>
       source.available &&
@@ -79,7 +83,9 @@ export function NativePluginMcpSettings({
   const [chosen, setChosen] = useState<string>();
   const active = available.find((source) => source.serverId === chosen) ?? available[0];
   if (!active?.serverId)
-    return appName ? <p className="plugin-settings-detail-note">应用连接暂不可用。</p> : null;
+    return appName ? (
+      <p className="plugin-settings-detail-note">{settingsCopy('appConnectionUnavailable')}</p>
+    ) : null;
   if (
     !plugin.enabled ||
     plugin.mcp.some(
@@ -87,27 +93,33 @@ export function NativePluginMcpSettings({
     )
   )
     return appName ? (
-      <p className="plugin-settings-detail-note">此应用已停用。启用后可连接。</p>
+      <p className="plugin-settings-detail-note">{settingsCopy('enableThisAppToConnect')}</p>
     ) : null;
   const scope = appName ? (profile ?? session) : session;
   if (!scope)
     return (
       <p className="plugin-settings-detail-note">
         {appName
-          ? '暂时无法读取插件账号，请重新打开插件。'
+          ? settingsCopy('cannotReadAccountReopenPlugin')
           : active.transport === 'stdio'
-            ? '打开一条会话后，即可连接本地 STDIO 服务。'
-            : '打开一条会话后，即可连接外部服务。'}
+            ? settingsCopy('openAChatToConnectA')
+            : settingsCopy('openAChatToConnectAn')}
       </p>
     );
   return (
     <section
       className="plugin-settings-mcp"
-      aria-label={appName ? `${appName} 连接` : '配置插件 MCP'}
+      aria-label={
+        appName
+          ? settingsCopy('item0Connection', { 0: String(appName) })
+          : settingsCopy('configurePluginMCP')
+      }
     >
-      {!appName && !serverId && <h3>{available.length === 1 ? active.name : 'MCP 服务'}</h3>}
+      {!appName && !serverId && (
+        <h3>{available.length === 1 ? active.name : settingsCopy('mcpServices')}</h3>
+      )}
       {!appName && available.length > 1 && (
-        <fieldset aria-label="选择 MCP 服务" className="plugin-settings-filters">
+        <fieldset aria-label={settingsCopy('selectMCPService')} className="plugin-settings-filters">
           {available.map((item) => (
             <Button
               key={item.serverId}
@@ -166,13 +178,23 @@ const unresolved = (receipt: NativePluginMcpSubmission) =>
   ['submitting', 'pending', 'outcome_unknown'].includes(receipt.phase);
 const requiresSourceApproval = (reason?: string | null) =>
   reason === 'mcp_project_approval_pending' || reason === 'mcp_project_approval_rejected';
-const sourceReadFailure = '暂时无法读取此 MCP 的状态。';
+
 const actionLabels: Record<Operation, string> = {
-  approve: '连接 MCP',
-  connect: '连接 MCP',
-  login: '登录 MCP',
-  clear: '清除本机授权',
-  revoke: '撤销授权',
+  get approve() {
+    return displayText('settings', 'connectMCP');
+  },
+  get connect() {
+    return displayText('settings', 'connectMCP');
+  },
+  get login() {
+    return displayText('settings', 'signInToMCP');
+  },
+  get clear() {
+    return displayText('settings', 'clearLocalAuthorization');
+  },
+  get revoke() {
+    return displayText('settings', 'revokeAccess');
+  },
 };
 function SourceControls({
   bridge,
@@ -204,6 +226,9 @@ function SourceControls({
     onReturnToSession(): void;
     onRecoverPrevious?(): void;
   }) {
+  const settingsCopy = useTranslation('settings');
+  const sourceReadFailure = 'mcpStatusUnavailable';
+
   const token = !!plugin.mcp.find((item) => item.serverId === serverId)?.registryCredential;
   const actions = useMemo(
     () =>
@@ -244,14 +269,55 @@ function SourceControls({
     | 'python-prepare'
     | 'python-cancel'
   >();
-  const [error, setError] = useState('');
-  const [credentialError, setCredentialError] = useState<{
-    message: string;
+  const [failure, setError] = useState<
+    | ''
+    | Parameters<typeof settingsCopy>[0]
+    | { kind: 'app'; code: string; operation?: Operation }
+    | { kind: 'mcp'; code: string }
+    | { kind: 'raw'; message: string }
+  >('');
+  const error =
+    typeof failure === 'string'
+      ? failure && settingsCopy(failure)
+      : failure.kind === 'raw'
+        ? failure.message
+        : failure.kind === 'app'
+          ? appConnectionError(failure.code, failure.operation)
+          : mcpSettingsError(failure.code);
+  const [credentialFailure, setCredentialError] = useState<{
+    code: string;
     invalidHeader?: string;
   }>();
+  const credentialError = credentialFailure && {
+    ...credentialFailure,
+    message: credentialFailure.invalidHeader
+      ? settingsCopy('useVisibleCharactersWithoutSpacesFor')
+      : ['credential_unavailable', 'mcp_credential_store_unavailable'].includes(
+            credentialFailure.code,
+          )
+        ? settingsCopy('unlockTheSystemCredentialStoreOr')
+        : mcpSettingsError(credentialFailure.code),
+  };
   const [confirmClear, setConfirmClear] = useState(false);
   const [packageError, setPackageError] = useState<string>();
   const [environmentError, setEnvironmentError] = useState<string>();
+  function groupMessage(code: string | undefined, environmentChange: boolean) {
+    if (!code) return undefined;
+    const label = environmentChange
+      ? settingsCopy('environmentVariables')
+      : settingsCopy('launchArguments');
+    if (
+      code === 'mcp_registry_package_config_changed' ||
+      code === 'mcp_registry_package_config_scope_changed'
+    )
+      return settingsCopy('item0OrChatChangedCheckCurrent', { 0: label });
+    if (code === 'mcp_registry_package_config_invalid')
+      return settingsCopy('item0NotSavedCheck1', {
+        0: label,
+        1: environmentChange ? settingsCopy('enteredValue') : settingsCopy('argument'),
+      });
+    return settingsCopy('cannotConfirm0CheckRefreshedSettings', { 0: label });
+  }
   const [python, setPython] = useState<NativePluginPythonPreparation>();
   const [pythonConfirmation, setPythonConfirmation] = useState<{
     observationId: number;
@@ -339,7 +405,7 @@ function SourceControls({
               'mcp_oauth_credential_unavailable',
               'mcp_oauth_material_invalid',
             ].includes(cause.message)
-            ? appConnectionError(cause.message)
+            ? { kind: 'app', code: cause.message }
             : sourceReadFailure,
         );
       })
@@ -572,12 +638,7 @@ function SourceControls({
     } catch (cause) {
       if (!active.current) return false;
       const code = (cause as Error)?.message;
-      setCredentialError({
-        message:
-          code === 'credential_unavailable' || code === 'mcp_credential_store_unavailable'
-            ? '系统凭据库暂时不可用，请解锁或检查系统设置后重试。'
-            : mcpSettingsError(code ?? 'registry_credential_result_unavailable'),
-      });
+      setCredentialError({ code: code ?? 'registry_credential_result_unavailable' });
       return false;
     } finally {
       inFlight.current = false;
@@ -618,15 +679,7 @@ function SourceControls({
     } catch (cause) {
       if (!active.current) return;
       const code = (cause as Error)?.message;
-      const label = environmentChange ? '环境变量' : '启动参数';
-      setGroupError(
-        code === 'mcp_registry_package_config_changed' ||
-          code === 'mcp_registry_package_config_scope_changed'
-          ? `${label}或会话已变化，请核对当前配置。`
-          : code === 'mcp_registry_package_config_invalid'
-            ? `${label}未保存。请检查${environmentChange ? '填写的值' : '参数'}是否符合要求。`
-            : `暂时无法确认${label}操作，请核对刷新后的配置。`,
-      );
+      setGroupError(code ?? 'registry_package_configuration_result_unavailable');
     } finally {
       inFlight.current = false;
       if (active.current) {
@@ -647,7 +700,7 @@ function SourceControls({
       const result = await actions.original('cancel', receipt.commandId, receipt.operation);
       if (active.current) setRecent(result);
     } catch {
-      if (active.current) setError('暂时无法确认是否已取消，请核对原操作。');
+      if (active.current) setError('cancellationUnconfirmedCheckOriginalAction');
     } finally {
       cancelFlight.current = false;
       if (active.current) {
@@ -697,8 +750,8 @@ function SourceControls({
       if (!prompt && action === 'login') {
         setError(
           appName
-            ? '暂时无法确认授权状态，请刷新后重试。'
-            : '暂时无法确认此 MCP 的登录状态，请刷新后重试。',
+            ? 'authorizationUnconfirmedRefreshAndRetry'
+            : 'mcpSigninUnconfirmedRefreshAndRetry',
         );
         setRefresh((value) => value + 1);
       }
@@ -758,9 +811,9 @@ function SourceControls({
       setError(
         appName
           ? cause instanceof AppConnectionFailure
-            ? cause.message
-            : appConnectionError(code, action === 'lookup' ? undefined : action)
-          : mcpSettingsError(code),
+            ? { kind: 'raw', message: cause.message }
+            : { kind: 'app', code, operation: action === 'lookup' ? undefined : action }
+          : { kind: 'mcp', code },
       );
       if (action !== 'lookup') {
         // Re-read the existing state and durable originals rather than guessing that the action was never sent.
@@ -780,7 +833,7 @@ function SourceControls({
       disabled={!writable}
       onClick={(event) => void attempt(operation, event.currentTarget)}
     >
-      {busy === operation ? '提交中…' : actionLabels[operation]}
+      {busy === operation ? settingsCopy('submitting') : actionLabels[operation]}
     </Button>
   );
   const credentialGuide = pluginApp(plugin.marketplaceEntryId)?.credentialGuide;
@@ -793,8 +846,8 @@ function SourceControls({
         ? header
         : header === 'authorization'
           ? appName
-            ? (credentialGuide?.label ?? '个人访问令牌')
-            : 'Bearer 令牌'
+            ? (catalogueText(credentialGuide?.label) ?? settingsCopy('personalAccessToken'))
+            : settingsCopy('bearerToken')
           : header === 'x-api-key' || header === 'api-key'
             ? 'API Key'
             : header;
@@ -823,7 +876,10 @@ function SourceControls({
             setCredentialError((error) =>
               error?.invalidHeader
                 ? error
-                : { message: '请输入凭据，使用不含空格的可见字符。', invalidHeader: header },
+                : {
+                    code: 'invalidHeader',
+                    invalidHeader: header,
+                  },
             )
           }
         />
@@ -842,7 +898,7 @@ function SourceControls({
         disabled={!writable}
         onClick={onRecoverPrevious}
       >
-        恢复上一版本
+        {settingsCopy('restorePreviousVersion')}
       </Button>
     );
   if (appName)
@@ -856,7 +912,7 @@ function SourceControls({
         facts={facts}
         reading={reading}
         busy={busy}
-        error={error === sourceReadFailure ? '暂时无法读取应用状态，请重试。' : error}
+        error={failure === sourceReadFailure ? settingsCopy('cannotLoadAppStatusRetry') : error}
         pending={pending}
         receipt={receipt}
         recent={recent}
@@ -898,7 +954,7 @@ function SourceControls({
       )}
       {environmentError && !packageEnvironment && (
         <p className="provider-notice" role="alert">
-          {environmentError}
+          {groupMessage(environmentError, true)}
         </p>
       )}
       {(!facts ||
@@ -919,25 +975,26 @@ function SourceControls({
               setRefresh((value) => value + 1);
             }}
           >
-            刷新 MCP 状态
+            {settingsCopy('refreshMCPStatus')}
           </Button>
         )}
       {facts && !pending && (
         <>
           {facts.launch && (
             <p>
-              启动命令与参数 <code>{facts.launch}</code>
+              {settingsCopy('launchCommandAndArguments')}
+              <code>{facts.launch}</code>
             </p>
           )}
           {facts.reason === 'plugin_mcp_stdio_unavailable' && !python && packageConfigured ? (
-            <p>无法使用此插件的本地启动配置。请检查启动命令或所需运行时，再刷新状态。</p>
+            <p>{settingsCopy('localLaunchSettingsUnavailableCheckCommand')}</p>
           ) : notSelected ? (
-            <p>当前配置未选择此服务。</p>
+            <p>{settingsCopy('serviceNotSelectedInCurrentSettings')}</p>
           ) : !python &&
             packageConfigured &&
             !requiresSourceApproval(facts.reason) &&
             (!facts.admitted || (!canConnect && !canLogin && !registryCredential)) ? (
-            <p>此会话暂时无法使用此 MCP。请检查插件与工作区设置。</p>
+            <p>{settingsCopy('mcpUnavailableInThisChatCheck')}</p>
           ) : null}
           {!!packageConfiguration?.fields.length && (
             <RegistryPackageArgumentForm
@@ -946,7 +1003,7 @@ function SourceControls({
               )}
               configuration={packageConfiguration}
               editable={writable && packageConfiguration.canWrite}
-              error={packageError}
+              error={groupMessage(packageError, false)}
               clearError={() => setPackageError(undefined)}
               change={(change) => void changePackage(change)}
             />
@@ -956,7 +1013,7 @@ function SourceControls({
               key={JSON.stringify(packageEnvironment.fields)}
               environment={packageEnvironment}
               editable={writable && packageEnvironment.canWrite}
-              error={environmentError}
+              error={groupMessage(environmentError, true)}
               change={(change) => void changePackage(change)}
             />
           )}
@@ -971,23 +1028,24 @@ function SourceControls({
             >
               <p id={`${credentialId}-hint`}>
                 {!registryCredential.canWrite
-                  ? '凭据库状态暂不可用，请刷新。'
+                  ? settingsCopy('credentialStoreStatusUnavailableRefresh')
                   : facts.credentialPresent
-                    ? '已保存凭据。'
-                    : '连接前需要保存凭据。'}
+                    ? settingsCopy('credentialsSaved')
+                    : settingsCopy('saveCredentialsBeforeConnecting')}
                 {credentialHeaders.includes('authorization') &&
                   (credentialHeaders.length > 1
-                    ? 'authorization 字段填写令牌本身，Kite 会添加 Bearer 前缀。'
-                    : '填写令牌本身，Kite 会添加 Bearer 前缀。')}
+                    ? settingsCopy('enterOnlyTheTokenInAuthorization')
+                    : settingsCopy('enterOnlyTheTokenKiteAdds'))}
                 {credentialOrigin && (
                   <>
-                    凭据用于 <code>{credentialOrigin}</code>。
+                    {settingsCopy('credentialsFor')}
+                    <code>{credentialOrigin}</code>。
                   </>
                 )}
               </p>
               {credentialFields.length > 1 ? (
                 <fieldset className="plugin-settings-mcp-controls">
-                  <legend>访问凭据（均为必填）</legend>
+                  <legend>{settingsCopy('credentialsAllRequired')}</legend>
                   {credentialFields}
                 </fieldset>
               ) : (
@@ -1001,8 +1059,8 @@ function SourceControls({
               {confirmClear && (
                 <p>
                   {credentialHeaders.length > 1
-                    ? '清除全部凭据后，重新连接时需要重新填写。'
-                    : '清除后，重新连接时需要配置凭据。'}
+                    ? settingsCopy('afterClearingAllCredentialsEnterThem')
+                    : settingsCopy('afterClearingConfigureCredentialsAgainTo')}
                 </p>
               )}
               <div className="plugin-settings-mcp-actions">
@@ -1015,7 +1073,7 @@ function SourceControls({
                       disabled={!credentialWritable}
                       onClick={() => void changeCredential('clear')}
                     >
-                      确认清除
+                      {settingsCopy('confirmClearing')}
                     </Button>
                     <Button
                       type="button"
@@ -1023,7 +1081,7 @@ function SourceControls({
                       variant="ghost"
                       onClick={() => setConfirmClear(false)}
                     >
-                      取消
+                      {settingsCopy('cancel')}
                     </Button>
                   </>
                 ) : (
@@ -1034,7 +1092,7 @@ function SourceControls({
                       variant="outline"
                       disabled={!credentialWritable}
                     >
-                      保存凭据
+                      {settingsCopy('saveCredentials')}
                     </Button>
                     {facts.credentialPresent && (
                       <Button
@@ -1044,7 +1102,7 @@ function SourceControls({
                         disabled={!credentialWritable}
                         onClick={() => setConfirmClear(true)}
                       >
-                        清除凭据
+                        {settingsCopy('clearCredentials')}
                       </Button>
                     )}
                   </>
@@ -1060,9 +1118,9 @@ function SourceControls({
               {recovery}
             </>
           )}
-          {receipt?.phase === 'cancelled' && <p>操作已取消。</p>}
+          {receipt?.phase === 'cancelled' && <p>{settingsCopy('operationCancelled')}</p>}
           {receipt?.phase === 'completed' && receipt.operation === 'connect' && (
-            <p>此会话的连接请求已完成。</p>
+            <p>{settingsCopy('chatConnectionRequestCompleted')}</p>
           )}
           <div className="plugin-settings-mcp-actions">
             {facts.ready && onUse ? (
@@ -1073,7 +1131,7 @@ function SourceControls({
                 onClick={onUse}
                 disabled={!!busy || reading}
               >
-                引用到对话
+                {settingsCopy('referenceInChat')}
               </Button>
             ) : (
               <>
@@ -1094,12 +1152,14 @@ function SourceControls({
           {pendingPython || busy === 'python-prepare' || busy === 'python-cancel' ? (
             <p role="status">
               {busy === 'python-cancel' || cancellingPython
-                ? '正在取消 Python 准备…'
-                : '正在准备 Python…'}
+                ? settingsCopy('cancellingPythonSetup')
+                : settingsCopy('preparingPython')}
             </p>
           ) : python.status === 'ready' ? (
             <p role="status">
-              已准备 Python {python.release.version}。来源 <code>{python.release.origin}</code>。
+              {settingsCopy('pythonReady')} {python.release.version}
+              {settingsCopy('pluginMcpSettingsSource')}
+              <code>{python.release.origin}</code>。
             </p>
           ) : python.status === 'unavailable' || python.status === 'failed' ? (
             <p className="provider-notice" role="alert">
@@ -1111,9 +1171,9 @@ function SourceControls({
               )}
             </p>
           ) : python.status === 'cancelled' ? (
-            <p role="status">已取消 Python 准备。</p>
+            <p role="status">{settingsCopy('pythonSetupCancelled')}</p>
           ) : python.status === 'missing' ? (
-            <p>连接此 MCP 需要 Python。</p>
+            <p>{settingsCopy('pythonRequiredForThisMCPConnection')}</p>
           ) : (
             <p className="provider-notice" role="alert">
               {mcpSettingsError('mcp_registry_python_outcome_unknown')}
@@ -1127,7 +1187,7 @@ function SourceControls({
               disabled={!writable || notSelected || cancellingPython}
               onClick={() => void changePython('cancel')}
             >
-              取消准备 Python
+              {settingsCopy('cancelPythonSetup')}
             </Button>
           )}
           {needsPythonReadback && (
@@ -1142,7 +1202,7 @@ function SourceControls({
                 setRefresh((value) => value + 1);
               }}
             >
-              核对 Python 准备结果
+              {settingsCopy('checkPythonSetup')}
             </Button>
           )}
           {'release' in python &&
@@ -1166,20 +1226,23 @@ function SourceControls({
                     );
                   }}
                 >
-                  准备 Python
+                  {settingsCopy('setUpPython')}
                 </Button>
                 {openPythonConfirmation && (
                   <form
                     id={pythonConfirmationId}
-                    aria-label="确认准备 Python"
+                    aria-label={settingsCopy('confirmPythonSetup')}
                     onSubmit={(event) => {
                       event.preventDefault();
                       void changePython('prepare');
                     }}
                   >
                     <p>
-                      从 <code>{openPythonConfirmation.release.origin}</code> 下载并验证 Python{' '}
-                      {openPythonConfirmation.release.version}，保存到 Kite 本地运行时目录。
+                      {settingsCopy('from')}
+                      <code>{openPythonConfirmation.release.origin}</code>{' '}
+                      {settingsCopy('downloadAndVerifyPython')}{' '}
+                      {openPythonConfirmation.release.version}
+                      {settingsCopy('andSaveItInKitesLocal')}
                     </p>
                     <div className="plugin-settings-mcp-actions">
                       <Button
@@ -1188,7 +1251,7 @@ function SourceControls({
                         variant="ghost"
                         onClick={() => setPythonConfirmation(undefined)}
                       >
-                        取消
+                        {settingsCopy('cancel')}
                       </Button>
                       <Button
                         type="submit"
@@ -1196,7 +1259,7 @@ function SourceControls({
                         variant="outline"
                         disabled={!canPreparePython}
                       >
-                        确认并准备 Python
+                        {settingsCopy('confirmAndSetUpPython')}
                       </Button>
                     </div>
                   </form>
@@ -1209,8 +1272,8 @@ function SourceControls({
         <>
           <p>
             {receipt?.phase === 'outcome_unknown'
-              ? '尚未确认结果。请核对原操作，不要重复提交。'
-              : '操作尚未完成。'}
+              ? settingsCopy('resultUnconfirmedCheckOriginalOperationWithout')
+              : settingsCopy('operationIncomplete')}
           </p>
           <div className="plugin-settings-mcp-actions">
             <Button
@@ -1220,10 +1283,10 @@ function SourceControls({
               disabled={!!busy || reading}
               onClick={() => void attempt('lookup')}
             >
-              核对原操作
+              {settingsCopy('checkOriginalOperation')}
             </Button>
             <Button type="button" size="sm" variant="ghost" onClick={onReturnToSession}>
-              返回会话
+              {settingsCopy('returnToChat')}
             </Button>
           </div>
         </>
@@ -1233,20 +1296,23 @@ function SourceControls({
 }
 
 function packageArgumentError(field: PackageField, value: string) {
-  if (!value.trim()) return '请填写此参数。';
+  if (!value.trim()) return displayText('settings', 'enterThisArgument');
   if (value.length > 2048 || !/^[\p{L}\p{M}\p{N} ._,:/@=+-]+$/u.test(value))
-    return '请输入最多 2048 个字符，可使用文字、数字、空格和 ._,:/@=+-。';
+    return displayText('settings', 'useUpTo2048LettersDigits');
   const start = value.trimStart();
   if (/^(?:[/\\]|(?:\.\.?|~)[/\\]|[a-z]:[/\\]|file:)/iu.test(start))
-    return '请输入普通参数值。此处无法填写文件路径。';
-  if (!field.name && start.startsWith('-')) return '位置参数不能以选项符号开头。';
-  if (field.choices && !field.choices.includes(value)) return '请从列表中选择一个值。';
+    return displayText('settings', 'enterAPlainArgumentNotA');
+  if (!field.name && start.startsWith('-'))
+    return displayText('settings', 'positionalArgumentsCannotStartWithOption');
+  if (field.choices && !field.choices.includes(value))
+    return displayText('settings', 'selectAListedValue');
   if (
     field.format === 'number' &&
     (!/^[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)$/u.test(value) || !Number.isFinite(Number(value)))
   )
-    return '请输入整数或小数。';
-  if (field.format === 'boolean' && value !== 'true' && value !== 'false') return '请选择是或否。';
+    return displayText('settings', 'enterAnIntegerOrDecimal');
+  if (field.format === 'boolean' && value !== 'true' && value !== 'false')
+    return displayText('settings', 'selectYesOrNo');
   return undefined;
 }
 
@@ -1263,6 +1329,8 @@ function RegistryPackageArgumentForm({
   clearError(): void;
   change(operation: PackageChange): void;
 }) {
+  const settingsCopy = useTranslation('settings');
+
   const id = useId();
   const [draft, setDraft] = useState(configuration.values);
   const [invalid, setInvalid] = useState<{ fieldId?: string; message: string }>();
@@ -1286,7 +1354,7 @@ function RegistryPackageArgumentForm({
       return;
     }
     if (new TextEncoder().encode(JSON.stringify(values)).byteLength > 12_288) {
-      setInvalid({ message: '启动参数总长度超出上限，请缩短后保存。' });
+      setInvalid({ message: settingsCopy('launchArgumentsTooLongShortenThem') });
       return;
     }
     setInvalid(undefined);
@@ -1302,13 +1370,13 @@ function RegistryPackageArgumentForm({
       onSubmit={submit}
     >
       <fieldset className="plugin-settings-mcp-controls" disabled={disabled}>
-        <legend id={`${id}-title`}>启动参数（均为必填）</legend>
+        <legend id={`${id}-title`}>{settingsCopy('launchArgumentsAllRequired')}</legend>
         <p role="status">
           {!configuration.canWrite
-            ? '暂时无法编辑启动参数，请刷新状态。'
+            ? settingsCopy('cannotEditArgumentsRefreshStatus')
             : saved
-              ? '已保存启动参数。'
-              : '连接前需要配置启动参数。'}
+              ? settingsCopy('launchArgumentsSaved')
+              : settingsCopy('configureArgumentsBeforeConnecting')}
         </p>
         {configuration.fields.map((field) => {
           const controlId = `${id}-${field.id}`;
@@ -1332,7 +1400,9 @@ function RegistryPackageArgumentForm({
           return (
             <div className="plugin-settings-mcp-controls" key={field.id}>
               <label htmlFor={controlId}>
-                <code>{field.name ?? `${field.valueHint}（位置参数）`}</code>
+                <code>
+                  {field.name ?? settingsCopy('item0Positional', { 0: String(field.valueHint) })}
+                </code>
               </label>
               {choices ? (
                 <select
@@ -1341,10 +1411,14 @@ function RegistryPackageArgumentForm({
                   {...control}
                 >
                   <optgroup label="">
-                    <option value="">请选择</option>
+                    <option value="">{settingsCopy('select')}</option>
                     {choices.map((choice) => (
                       <option key={choice} value={choice}>
-                        {field.format === 'boolean' ? (choice === 'true' ? '是' : '否') : choice}
+                        {field.format === 'boolean'
+                          ? choice === 'true'
+                            ? settingsCopy('yes')
+                            : settingsCopy('no')
+                          : choice}
                       </option>
                     ))}
                   </optgroup>
@@ -1373,7 +1447,7 @@ function RegistryPackageArgumentForm({
           {error ?? invalid?.message}
         </p>
       )}
-      {confirmClear && <p>清除后，重新连接时需要填写启动参数。</p>}
+      {confirmClear && <p>{settingsCopy('afterClearingEnterArgumentsAgainTo')}</p>}
       <div className="plugin-settings-mcp-actions">
         {confirmClear ? (
           <>
@@ -1388,16 +1462,16 @@ function RegistryPackageArgumentForm({
                 change({ operation: 'clear' });
               }}
             >
-              确认清除参数
+              {settingsCopy('confirmClearingArguments')}
             </Button>
             <Button type="button" size="sm" variant="ghost" onClick={() => setConfirmClear(false)}>
-              取消
+              {settingsCopy('cancel')}
             </Button>
           </>
         ) : (
           <>
             <Button type="submit" size="sm" variant="outline" disabled={!editable || unchanged}>
-              保存启动参数
+              {settingsCopy('saveArguments')}
             </Button>
             {saved && (
               <Button
@@ -1407,7 +1481,7 @@ function RegistryPackageArgumentForm({
                 disabled={!editable}
                 onClick={() => setConfirmClear(true)}
               >
-                清除启动参数
+                {settingsCopy('clearArguments')}
               </Button>
             )}
           </>
@@ -1428,6 +1502,8 @@ function RegistryPackageEnvironmentForm({
   error?: string;
   change(operation: PackageEnvironmentChange): void;
 }) {
+  const settingsCopy = useTranslation('settings');
+
   const id = useId();
   const inputs = useRef(new Map<string, HTMLInputElement>());
   const [invalid, setInvalid] = useState<{ name?: string; message: string }>();
@@ -1448,9 +1524,9 @@ function RegistryPackageEnvironmentForm({
       if (!input) return;
       const value = input.value;
       const message = !value
-        ? '请填写此环境变量。'
+        ? settingsCopy('enterThisEnvironmentVariable')
         : value.length > 4096 || /[\p{Cc}\u2028-\u202e\u2066-\u2069]/u.test(value)
-          ? '请输入最多 4096 个可打印字符。'
+          ? settingsCopy('enterUpTo4096PrintableCharacters')
           : undefined;
       if (message) {
         setInvalid({ name, message });
@@ -1461,7 +1537,7 @@ function RegistryPackageEnvironmentForm({
     }
     const values = Object.fromEntries(entries);
     if (new TextEncoder().encode(JSON.stringify(values)).byteLength > 12_288) {
-      setInvalid({ message: '环境变量总长度超出上限，请缩短后保存。' });
+      setInvalid({ message: settingsCopy('environmentVariablesTooLongShortenThem') });
       return;
     }
     clearDraft();
@@ -1477,13 +1553,13 @@ function RegistryPackageEnvironmentForm({
       onSubmit={submit}
     >
       <fieldset className="plugin-settings-mcp-controls" disabled={disabled}>
-        <legend id={`${id}-title`}>环境变量（均为必填）</legend>
+        <legend id={`${id}-title`}>{settingsCopy('environmentVariablesAllRequired')}</legend>
         <p role="status">
           {!environment.canWrite
-            ? '暂时无法编辑环境变量，请刷新状态。'
+            ? settingsCopy('cannotEditVariablesRefreshStatus')
             : environment.configured
-              ? '已有环境变量配置。'
-              : '连接前需要配置环境变量。'}
+              ? settingsCopy('environmentVariablesConfigured')
+              : settingsCopy('configureEnvironmentVariablesBeforeConnecting')}
         </p>
         {environment.fields.map(({ name, secret }, index) => {
           const inputId = `${id}-${index}`;
@@ -1526,7 +1602,7 @@ function RegistryPackageEnvironmentForm({
           {error ?? invalid?.message}
         </p>
       )}
-      {confirmClear && <p>清除后，重新连接时需要配置环境变量。</p>}
+      {confirmClear && <p>{settingsCopy('afterClearingConfigureVariablesAgainTo')}</p>}
       <div className="plugin-settings-mcp-actions">
         {confirmClear ? (
           <>
@@ -1541,16 +1617,16 @@ function RegistryPackageEnvironmentForm({
                 change({ operation: 'clearEnvironment' });
               }}
             >
-              确认清除环境变量
+              {settingsCopy('confirmClearingEnvironmentVariables')}
             </Button>
             <Button type="button" size="sm" variant="ghost" onClick={() => setConfirmClear(false)}>
-              取消
+              {settingsCopy('cancel')}
             </Button>
           </>
         ) : (
           <>
             <Button type="submit" size="sm" variant="outline" disabled={!editable}>
-              保存环境变量
+              {settingsCopy('saveEnvironmentVariables')}
             </Button>
             {environment.configured && (
               <Button
@@ -1560,7 +1636,7 @@ function RegistryPackageEnvironmentForm({
                 disabled={!editable}
                 onClick={() => setConfirmClear(true)}
               >
-                清除环境变量
+                {settingsCopy('clearEnvironmentVariables')}
               </Button>
             )}
           </>

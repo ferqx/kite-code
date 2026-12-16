@@ -12,6 +12,7 @@ import {
 import { useConversationReadActive } from '../conversation-activity';
 import { NativeButton } from './components/ui/button';
 import { Textarea } from './components/ui/textarea';
+import { displayText, useTranslation } from './i18n';
 import { inlineCapabilityText } from './prompt-capability-mentions';
 import {
   inlineFileBoundary,
@@ -54,6 +55,8 @@ export interface PromptEditorProps {
 
 /** Plain text in, original Markdown out. Only messages render Markdown. */
 export function PromptEditor(props: PromptEditorProps) {
+  const uiText = useTranslation('activity');
+
   const blocked = useReadGate();
   const readActive = useConversationReadActive();
   const unavailable = props.disabled || blocked || !readActive;
@@ -578,7 +581,11 @@ export function PromptEditor(props: PromptEditorProps) {
           role="listbox"
           aria-busy={referencePending || undefined}
           aria-label={
-            references ? '引用到这条消息' : token?.trigger === '@' ? '引用与附件' : '快捷命令'
+            references
+              ? uiText('referenceInThisMessage')
+              : token?.trigger === '@'
+                ? uiText('referencesAndAttachments')
+                : uiText('quickCommands')
           }
           className="composer-popover prompt-shortcuts"
           data-shortcut-trigger={token?.trigger}
@@ -591,12 +598,14 @@ export function PromptEditor(props: PromptEditorProps) {
               ))}
             </div>
           ) : references && !choices.length ? (
-            <div className="composer-popover-label prompt-reference-empty">暂无匹配项</div>
+            <div className="composer-popover-label prompt-reference-empty">
+              {uiText('noMatches')}
+            </div>
           ) : null}
           {choices.map((choice, index) => {
             const rootFile = choice.group === 'file' && choice.detail === choice.label;
             const tag = rootFile ? props.referenceRootLabel : choice.tag;
-            const detail = rootFile ? (tag ? undefined : '工作区根目录') : choice.detail;
+            const detail = rootFile ? (tag ? undefined : uiText('workspaceRoot')) : choice.detail;
             return (
               <div key={choice.id}>
                 {choice.group && choice.group !== choices[index - 1]?.group && (
@@ -609,7 +618,7 @@ export function PromptEditor(props: PromptEditorProps) {
                   role="option"
                   tabIndex={-1}
                   id={`${menuId}-${index}`}
-                  aria-label={choice.open ? `连接 ${choice.label}` : undefined}
+                  aria-label={choice.open ? uiText('connect', [choice.label]) : undefined}
                   aria-selected={index === highlighted}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => root.current && chooseShortcut(root.current, choice)}
@@ -641,10 +650,18 @@ export function PromptEditor(props: PromptEditorProps) {
 }
 
 const referenceLabels = {
-  file: '文件',
-  skill: '技能',
-  plugin: '插件',
-  'plugin-connection': '待连接的插件',
+  get file() {
+    return displayText('activity', 'files');
+  },
+  get skill() {
+    return displayText('activity', 'skills');
+  },
+  get plugin() {
+    return displayText('activity', 'plugins');
+  },
+  get 'plugin-connection'() {
+    return displayText('activity', 'pluginsToConnect');
+  },
 };
 const referencePlaceholderRows = Array.from({ length: 12 }, (_, index) => `row-${index}`);
 const referenceIcons = {

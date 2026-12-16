@@ -8,6 +8,7 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import { useRef, useState } from 'react';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './components/ui/collapsible';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './components/ui/tooltip';
+import { useTranslation } from './i18n';
 import { MessageContent } from './MessageContent';
 import { Button } from './ui';
 
@@ -34,6 +35,8 @@ export interface QueuedMessagesProps {
 
 /** Presentation only: the host withdraws or reorders the actual pending inputs. */
 export function QueuedMessages(props: QueuedMessagesProps) {
+  const uiText = useTranslation('activity');
+
   const [open, setOpen] = useState(true);
   const dragged = useRef<{ id: string; order: string } | null>(null);
   const blocked = !!props.disabled || props.pendingId !== undefined;
@@ -59,7 +62,10 @@ export function QueuedMessages(props: QueuedMessagesProps) {
     >
       <CollapsibleTrigger asChild>
         <Button type="button" variant="ghost" className="composer-queue-heading">
-          <span>已排队 {props.items.length} 条</span>
+          <span>
+            {uiText('queuedMessagesQueued')}
+            {props.items.length} {uiText('messages')}
+          </span>
           <HugeiconsIcon icon={ArrowDown01Icon} />
         </Button>
       </CollapsibleTrigger>
@@ -67,7 +73,7 @@ export function QueuedMessages(props: QueuedMessagesProps) {
         <TooltipProvider delayDuration={350}>
           <ul
             className="composer-queue-list"
-            aria-label="排队消息"
+            aria-label={uiText('queuedMessages')}
             aria-busy={props.pendingId !== undefined}
           >
             {props.items.map((item, index) => (
@@ -95,7 +101,7 @@ export function QueuedMessages(props: QueuedMessagesProps) {
                   variant="ghost"
                   size="icon-xs"
                   className="composer-queue-drag"
-                  aria-label="移动排队消息"
+                  aria-label={uiText('moveQueuedMessage')}
                   aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
                   disabled={blocked}
                   draggable={!blocked}
@@ -129,7 +135,7 @@ export function QueuedMessages(props: QueuedMessagesProps) {
                       className="composer-queue-preview"
                       // biome-ignore lint/a11y/noNoninteractiveTabindex: Read-only Markdown tooltip needs a keyboard focus target.
                       tabIndex={0}
-                      aria-label="排队消息全文"
+                      aria-label={uiText('fullQueuedMessage')}
                     >
                       <MessageContent text={item.text} />
                     </div>
@@ -149,11 +155,13 @@ export function QueuedMessages(props: QueuedMessagesProps) {
                     variant="ghost"
                     size="sm"
                     aria-label={
-                      item.steerDeferred ? '当前任务结束后发送排队消息' : '引导发送排队消息'
+                      item.steerDeferred
+                        ? uiText('sendQueuedMessageAfterCurrentTask')
+                        : uiText('steerWithQueuedMessage')
                     }
                     title={
                       item.steerDeferred || (props.steerAfterTask && item.steerable)
-                        ? '当前任务结束后发送'
+                        ? uiText('sendAfterCurrentTask')
                         : undefined
                     }
                     disabled={steerBlocked || !item.steerable}
@@ -161,18 +169,18 @@ export function QueuedMessages(props: QueuedMessagesProps) {
                       if (!steerBlocked && item.steerable) void props.onSteer?.(item.id);
                     }}
                   >
-                    {item.steerDeferred ? '稍后发送' : '引导发送'}
+                    {item.steerDeferred ? uiText('sendLater') : uiText('steer')}
                   </Button>
                 )}
                 <Button
                   type="button"
                   variant="ghost"
                   size="icon-xs"
-                  aria-label="编辑排队消息"
+                  aria-label={uiText('editQueuedMessage')}
                   disabled={blocked || item.editable === false}
                   title={
                     item.editable === false
-                      ? '包含附件或其他上下文，无法作为纯文本重新编辑'
+                      ? uiText('attachmentsOrContextPreventPlainTextEditing')
                       : undefined
                   }
                   onClick={() => {
@@ -185,7 +193,7 @@ export function QueuedMessages(props: QueuedMessagesProps) {
                   type="button"
                   variant="ghost"
                   size="icon-xs"
-                  aria-label="删除排队消息"
+                  aria-label={uiText('deleteQueuedMessage')}
                   disabled={blocked}
                   onClick={() => {
                     if (!blocked) void props.onDelete(item.id);

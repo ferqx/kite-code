@@ -11,6 +11,7 @@ import {
   SettingsNavigationIcon,
   Switch,
 } from '@kite-ai/ui/desktop';
+import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import {
   type RefObject,
   useEffect,
@@ -63,44 +64,70 @@ const isConfigurationFailure = (row: NativeUserMcpSubmission) =>
   row.association === 'current' &&
   isConfigurationWrite(row.operation);
 const operationLabel: Record<NativeUserMcpOperation['kind'], string> = {
-  add: '添加 MCP',
-  remove: '删除 MCP',
-  enabled: '更改启用状态',
-  authStatus: '检查登录状态',
-  login: '登录',
-  authRefresh: '刷新登录',
-  clear: '退出登录',
-  revoke: '撤销授权',
-  bind: '绑定登录信息',
-  connect: '连接',
-  refresh: '刷新工具',
-  reconnect: '重新连接',
-  disconnect: '断开连接',
+  get add() {
+    return displayText('settings', 'addMCP');
+  },
+  get remove() {
+    return displayText('settings', 'deleteMCP');
+  },
+  get enabled() {
+    return displayText('settings', 'changeEnabledState');
+  },
+  get authStatus() {
+    return displayText('settings', 'checkSigninStatus');
+  },
+  get login() {
+    return displayText('settings', 'signIn');
+  },
+  get authRefresh() {
+    return displayText('settings', 'refreshSignin');
+  },
+  get clear() {
+    return displayText('settings', 'signOut');
+  },
+  get revoke() {
+    return displayText('settings', 'revokeAccess');
+  },
+  get bind() {
+    return displayText('settings', 'linkCredentials');
+  },
+  get connect() {
+    return displayText('settings', 'connect');
+  },
+  get refresh() {
+    return displayText('settings', 'refreshTools');
+  },
+  get reconnect() {
+    return displayText('settings', 'reconnect');
+  },
+  get disconnect() {
+    return displayText('settings', 'disconnect');
+  },
 };
 const connectionLabel = (source: Source) =>
   !source.configured && source.connection.state !== 'disconnected'
     ? source.connection.state === 'outcome_unknown'
-      ? '连接待确认'
-      : '待清理'
+      ? displayText('settings', 'connectionPending')
+      : displayText('settings', 'cleanupPending')
     : !source.enabled
-      ? '已停用'
+      ? displayText('settings', 'disabled')
       : {
-          disconnected: '未连接',
-          connecting: '连接中',
-          ready: '已连接',
-          failed: '连接失败',
-          outcome_unknown: '连接待确认',
+          disconnected: displayText('settings', 'disconnected'),
+          connecting: displayText('settings', 'connecting'),
+          ready: displayText('settings', 'connected'),
+          failed: displayText('settings', 'connectionFailed'),
+          outcome_unknown: displayText('settings', 'connectionPending'),
         }[source.connection.state];
 const authenticationLabel = (source: Source) =>
   source.authentication.policy === 'environment'
-    ? '使用环境变量'
+    ? displayText('settings', 'useEnvironmentVariables')
     : {
-        none: '无需登录',
-        missing: '未登录',
-        present: '已登录',
-        locked: '登录信息已锁定',
-        unavailable: '登录状态不可用',
-        unknown: '尚未检查',
+        none: displayText('settings', 'noSigninRequired'),
+        missing: displayText('settings', 'signedOut'),
+        present: displayText('settings', 'signedIn'),
+        locked: displayText('settings', 'credentialsLocked'),
+        unavailable: displayText('settings', 'signinStatusUnavailable'),
+        unknown: displayText('settings', 'notChecked'),
       }[source.authentication.status];
 
 export function NativeMcpSettings({
@@ -142,6 +169,8 @@ export function NativeMcpSettings({
   marketSession?: PluginSession;
   onReturnToSession?: () => void;
 }) {
+  const settingsCopy = useTranslation('settings');
+
   const fieldId = useId();
   const [facts, setFacts] = useState<NativeUserMcpFacts>();
   const [error, setError] = useState('');
@@ -236,11 +265,11 @@ export function NativeMcpSettings({
         row.operation.serverId === source.id,
     )?.operation;
     return operation?.kind === 'login'
-      ? '登录中'
+      ? settingsCopy('signingIn')
       : operation?.kind === 'connect' || operation?.kind === 'reconnect'
-        ? '连接中'
+        ? settingsCopy('connecting')
         : operation?.kind === 'disconnect'
-          ? '正在断开'
+          ? settingsCopy('disconnecting')
           : connectionLabel(source);
   };
   const canCleanup = (operation: NativeUserMcpOperation) =>
@@ -445,7 +474,7 @@ export function NativeMcpSettings({
       restoreReviewFocus.current = true;
     } else if (restoreReviewFocus.current) {
       restoreReviewFocus.current = false;
-      panelHost?.querySelector<HTMLButtonElement>('[aria-label="更多操作"]')?.focus();
+      panelHost?.querySelector<HTMLButtonElement>('[data-mcp-more]')?.focus();
     }
   }, [review, panelHost]);
   const closeCurrent = useRef(closePanel);
@@ -703,21 +732,21 @@ export function NativeMcpSettings({
     source?.connection.state === 'disconnected' || source?.connection.state === 'failed';
   const primaryLabel =
     sourceOperation?.phase === 'outcome_unknown'
-      ? '等待确认'
+      ? settingsCopy('awaitingConfirmation')
       : cancelPrimary
         ? sourceOperation?.operation.kind === 'login'
-          ? '取消登录'
-          : '取消连接'
+          ? settingsCopy('cancelSignin')
+          : settingsCopy('cancelConnection')
         : sourceOperation?.operation.kind === 'login'
-          ? '登录中…'
+          ? settingsCopy('mcpSettingsSigningIn')
           : sourceOperation?.operation.kind === 'connect' ||
               source?.connection.state === 'connecting'
-            ? '连接中…'
+            ? settingsCopy('mcpSettingsConnecting')
             : needsLogin
-              ? '登录'
+              ? settingsCopy('signIn')
               : source?.connection.state === 'failed'
-                ? '重试连接'
-                : '建立连接';
+                ? settingsCopy('retryConnection')
+                : settingsCopy('mcpSettingsConnect');
   const alert = error && (
     <p className="provider-notice provider-notice-error" role="alert">
       {errorMessage(error)}
@@ -725,12 +754,12 @@ export function NativeMcpSettings({
   );
   const reviewDescription =
     review?.kind === 'remove'
-      ? '删除后，此服务将从你的 MCP 列表中移除。'
+      ? settingsCopy('thisServiceWillBeRemovedFrom')
       : review?.kind === 'clear'
-        ? '清除此设备保存的登录信息。再次使用时需要重新登录。'
+        ? settingsCopy('clearCredentialsOnThisDeviceYou')
         : review?.kind === 'revoke'
-          ? '向服务撤销授权并清除此设备的登录信息。再次使用时需要重新授权。'
-          : '更新此服务已保存的凭据有效期。';
+          ? settingsCopy('revokeServiceAccessAndClearLocal')
+          : settingsCopy('renewTheSavedCredentialsForThis');
   const belongsToPanel = ({ row }: McpFeedbackNotice) =>
     row.operation.kind === 'add'
       ? panel?.kind === 'add' && row.operation.name === name.trim()
@@ -748,17 +777,17 @@ export function NativeMcpSettings({
       className="mcp-inline-notice"
       role={row.phase === 'failed' ? 'alert' : 'status'}
       key={key}
-      aria-label={row.legacy ? '此前的 MCP 操作' : 'MCP 操作结果'}
+      aria-label={row.legacy ? settingsCopy('previousMCPOperation') : settingsCopy('mcpResult')}
     >
       <p>
         {row.legacy
-          ? '此前的 MCP 操作'
+          ? settingsCopy('previousMCPOperation')
           : row.operation.kind === 'add'
             ? row.operation.name
             : sourceName(row.operation.serverId)}{' '}
-        · {pending(row) ? '操作结果待确认。' : failureMessage(row)}
+        · {pending(row) ? settingsCopy('resultPendingConfirmation') : failureMessage(row)}
       </p>
-      {row.association !== 'current' && <p>连接原服务后可查看操作结果。</p>}
+      {row.association !== 'current' && <p>{settingsCopy('reconnectToTheOriginalServiceTo')}</p>}
       <div className="catalogue-actions">
         {pending(row) &&
           (row.phase !== 'pending' || row.legacy || row.association !== 'current') && (
@@ -768,7 +797,7 @@ export function NativeMcpSettings({
               disabled={busy || row.association !== 'current'}
               onClick={() => void recover(row)}
             >
-              查看结果
+              {settingsCopy('viewResult')}
             </Button>
           )}
         {pending(row) && !row.legacy && (
@@ -778,7 +807,9 @@ export function NativeMcpSettings({
             disabled={busy || row.association !== 'current'}
             onClick={() => void recover(row, true)}
           >
-            {row.operation.kind === 'login' && row.phase === 'pending' ? '取消登录' : '取消操作'}
+            {row.operation.kind === 'login' && row.phase === 'pending'
+              ? settingsCopy('cancelSignin')
+              : settingsCopy('cancelOperation')}
           </Button>
         )}
         {!pending(row) && (
@@ -788,7 +819,7 @@ export function NativeMcpSettings({
             disabled={busy || row.association !== 'current'}
             onClick={() => void dismiss(failures)}
           >
-            关闭提示
+            {settingsCopy('dismiss')}
           </Button>
         )}
       </div>
@@ -832,8 +863,8 @@ export function NativeMcpSettings({
       size="icon-sm"
       onClick={() => void read()}
       disabled={reading || busy}
-      aria-label="刷新自定义连接"
-      title="刷新列表"
+      aria-label={settingsCopy('refreshCustomConnections')}
+      title={settingsCopy('refreshList')}
       ref={refreshButton}
     >
       <SettingsActionIcon name="refresh" />
@@ -842,7 +873,7 @@ export function NativeMcpSettings({
   return (
     <section
       className="catalogue-settings provider-settings mcp-settings mcp-settings-embedded"
-      aria-label="MCP settings"
+      aria-label={settingsCopy('mcpSettings')}
       aria-busy={reading || undefined}
     >
       <div>
@@ -865,25 +896,27 @@ export function NativeMcpSettings({
             disabled={reading || busy}
             ref={refreshButton}
           >
-            重试读取 MCP
+            {settingsCopy('retryLoadingMCP')}
           </Button>
         )}
         {(hasMatches || switchesOnly) && (
           <section
             className="catalogue-section"
-            aria-label={switchesOnly ? '自定义 MCP' : 'MCP sources'}
+            aria-label={switchesOnly ? settingsCopy('customMCP') : 'MCP sources'}
           >
             {(switchesOnly || !!matchingSources?.length) && (
               <>
                 {!switchesOnly && (
                   <div className="provider-directory-heading">
-                    <h3>自定义连接</h3>
+                    <h3>{settingsCopy('customConnections')}</h3>
                     {!readFailed && refreshAction}
                   </div>
                 )}
                 {facts && !readFailed && !matchingSources?.length && switchesOnly && (
                   <p className="plugin-settings-empty" role="status">
-                    {customSources?.length ? '未找到匹配的 MCP 服务。' : '暂无 MCP 服务。'}
+                    {customSources?.length
+                      ? settingsCopy('noMatchingMCPServices')
+                      : settingsCopy('noMCPServicesYet')}
                   </p>
                 )}
                 {!!matchingSources?.length && (
@@ -891,10 +924,10 @@ export function NativeMcpSettings({
                     {matchingSources?.map((row) => (
                       <NativeSettingsListRow
                         key={row.id}
-                        label={`管理 ${row.name}`}
+                        label={settingsCopy('manage0', { 0: String(row.name) })}
                         title={row.name}
                         mark={serviceMark}
-                        description={`${row.transport?.toUpperCase() ?? '配置需要检查'}${row.address ? ` · ${row.address}` : ''}`}
+                        description={`${row.transport?.toUpperCase() ?? settingsCopy('checkConfiguration')}${row.address ? ` · ${row.address}` : ''}`}
                         selected={source?.id === row.id}
                         controls={source?.id === row.id ? `${fieldId}-editor` : undefined}
                         disabled={!panelHost}
@@ -918,7 +951,7 @@ export function NativeMcpSettings({
                         }
                         actions={
                           <Switch
-                            aria-label={`启用 ${row.name}`}
+                            aria-label={settingsCopy('enable0', { 0: String(row.name) })}
                             checked={row.enabled}
                             disabled={!writable || !row.configured}
                             onCheckedChange={(enabled) =>
@@ -933,9 +966,12 @@ export function NativeMcpSettings({
               </>
             )}
             {matchingPlugins.length > 0 && (
-              <section className="plugin-settings-managed-mcp" aria-label="来自插件">
+              <section
+                className="plugin-settings-managed-mcp"
+                aria-label={settingsCopy('fromPlugins')}
+              >
                 <div className="provider-directory-heading">
-                  <h3>来自插件</h3>
+                  <h3>{settingsCopy('fromPlugins')}</h3>
                 </div>
                 <ul className="provider-instance-list">
                   {matchingPlugins.map(({ plugin, entry }) => {
@@ -950,10 +986,15 @@ export function NativeMcpSettings({
                     return (
                       <NativeSettingsListRow
                         key={`market/${plugin.pluginId}/${entry.name}`}
-                        label={`管理 ${entry.name}（来自 ${marketSources.label(plugin)}）`}
+                        label={settingsCopy('manage0From1', {
+                          0: String(entry.name),
+                          1: String(marketSources.label(plugin)),
+                        })}
                         title={entry.name}
                         mark={serviceMark}
-                        metadata={`来源：${marketSources.label(plugin)}`}
+                        metadata={settingsCopy('source0', {
+                          0: String(marketSources.label(plugin)),
+                        })}
                         selected={selected}
                         controls={selected ? `${fieldId}-editor` : undefined}
                         disabled={!panelHost}
@@ -970,10 +1011,12 @@ export function NativeMcpSettings({
                         status={
                           <>
                             {!supported ? (
-                              <span className="provider-badge">不支持</span>
+                              <span className="provider-badge">{settingsCopy('unsupported')}</span>
                             ) : !enabled ? (
                               <span className="provider-badge">
-                                {plugin.enabled ? '已停用' : '所属插件已停用'}
+                                {plugin.enabled
+                                  ? settingsCopy('disabled')
+                                  : settingsCopy('pluginDisabled')}
                               </span>
                             ) : null}
                             {!switchesOnly && <StoreIcon name="ChevronRight" size={14} />}
@@ -982,7 +1025,10 @@ export function NativeMcpSettings({
                         actions={
                           onComponentChange && (
                             <Switch
-                              aria-label={`启用 ${entry.name}（来自 ${marketSources.label(plugin)}）`}
+                              aria-label={settingsCopy('enable0From1', {
+                                0: String(entry.name),
+                                1: String(marketSources.label(plugin)),
+                              })}
                               checked={enabled}
                               disabled={componentPending || !plugin.enabled || !supported}
                               onCheckedChange={(enabled) =>
@@ -1010,7 +1056,7 @@ export function NativeMcpSettings({
             (row) => row.storeId === storeId && !row.legacy && pending(row),
           ) && (
             <p role="status" className="plugin-settings-detail-note">
-              有待确认的连接操作，请在插件页查看。
+              {settingsCopy('checkPendingConnectionsOnThePlugins')}
             </p>
           )}
         {!switchesOnly &&
@@ -1027,7 +1073,10 @@ export function NativeMcpSettings({
             id={`${fieldId}-editor`}
             label={
               marketSources.repository(marketRow.plugin)
-                ? `${marketRow.entry.name}（来自 ${marketSources.label(marketRow.plugin)}）`
+                ? settingsCopy('item0From1', {
+                    0: String(marketRow.entry.name),
+                    1: String(marketSources.label(marketRow.plugin)),
+                  })
                 : marketRow.entry.name
             }
             title={marketRow.entry.name}
@@ -1036,12 +1085,15 @@ export function NativeMcpSettings({
           >
             <div className="plugin-settings-form">
               <p className="plugin-settings-detail-note">
-                来源：{marketSources.label(marketRow.plugin)}
+                {settingsCopy('source')}
+                {marketSources.label(marketRow.plugin)}
               </p>
               {!marketRow.entry.available || !marketRow.entry.serverId ? (
-                <p className="plugin-settings-detail-note">Kite 暂不支持此插件服务的连接方式。</p>
+                <p className="plugin-settings-detail-note">
+                  {settingsCopy('kiteDoesNotSupportThisPlugin')}
+                </p>
               ) : marketRow.plugin.disabledComponents?.mcp?.includes(marketRow.entry.name) ? (
-                <p className="plugin-settings-detail-note">此 MCP 已停用。</p>
+                <p className="plugin-settings-detail-note">{settingsCopy('thisMCPIsDisabled')}</p>
               ) : (
                 <NativePluginMcpSettings
                   bridge={bridge}
@@ -1061,7 +1113,9 @@ export function NativeMcpSettings({
         createPortal(
           <NativeSettingsDetail
             id={`${fieldId}-editor`}
-            label={panel.kind === 'add' ? '新增 MCP' : (source?.name ?? 'MCP')}
+            label={
+              panel.kind === 'add' ? settingsCopy('mcpSettingsAddMCP') : (source?.name ?? 'MCP')
+            }
             detailFocus={panel.kind === 'source' ? sourceHeading : undefined}
             mark={source && serviceMark}
             description={source && !review ? source.address : undefined}
@@ -1086,7 +1140,9 @@ export function NativeMcpSettings({
                 />
               )
             }
-            title={panel.kind === 'add' ? '新增 MCP' : (source?.name ?? 'MCP')}
+            title={
+              panel.kind === 'add' ? settingsCopy('mcpSettingsAddMCP') : (source?.name ?? 'MCP')
+            }
             onClose={requestEditorClose}
           >
             <div
@@ -1098,7 +1154,7 @@ export function NativeMcpSettings({
                   {panel.kind === 'add' && (
                     <form
                       id={`${fieldId}-add`}
-                      aria-label="Add MCP source"
+                      aria-label={settingsCopy('addMCPSource')}
                       onSubmit={(event) => {
                         event.preventDefault();
                         if (writable) addSource();
@@ -1117,11 +1173,11 @@ export function NativeMcpSettings({
                   )}
                   {source && cleanupOnly && (
                     <section className="provider-form-section">
-                      <h4>连接</h4>
+                      <h4>{settingsCopy('connect')}</h4>
                       <p>
                         {source.connection.state === 'ready'
-                          ? '配置已不可用，可以断开已有连接。'
-                          : '配置已不可用，可以清理遗留的连接资源。'}
+                          ? settingsCopy('configurationUnavailableYouCanDisconnectThe')
+                          : settingsCopy('configurationUnavailableYouCanCleanUp')}
                       </p>
                       <Button
                         className="provider-button"
@@ -1133,8 +1189,8 @@ export function NativeMcpSettings({
                       >
                         {source.connection.state === 'ready' ||
                         source.connection.state === 'connecting'
-                          ? '断开连接'
-                          : '清理连接'}
+                          ? settingsCopy('disconnect')
+                          : settingsCopy('cleanUpConnection')}
                       </Button>
                       {cancellableSourceOperation && (
                         <Button
@@ -1142,7 +1198,7 @@ export function NativeMcpSettings({
                           disabled={busy}
                           onClick={() => void recover(cancellableSourceOperation, true)}
                         >
-                          取消操作
+                          {settingsCopy('cancelOperation')}
                         </Button>
                       )}
                     </section>
@@ -1162,10 +1218,10 @@ export function NativeMcpSettings({
                           </div>
                           <div className="mcp-detail-actions">
                             <label className="mcp-enable" htmlFor={`${fieldId}-enabled`}>
-                              启用此服务
+                              {settingsCopy('enableService')}
                               <Switch
                                 id={`${fieldId}-enabled`}
-                                aria-label={`启用 ${source.name}`}
+                                aria-label={settingsCopy('enable0', { 0: String(source.name) })}
                                 checked={source.enabled}
                                 disabled={!writable}
                                 onCheckedChange={(enabled) =>
@@ -1207,25 +1263,29 @@ export function NativeMcpSettings({
                         </div>
                         {cancellableSourceOperation?.operation.kind === 'login' && (
                           <p className="provider-field-help" role="status">
-                            请在外部浏览器中完成登录。
+                            {settingsCopy('finishSigningInInYourBrowser')}
                           </p>
                         )}
                         {!source.enabled && (
-                          <p className="provider-field-help">启用后可连接此服务。</p>
+                          <p className="provider-field-help">
+                            {settingsCopy('enableThisServiceToConnect')}
+                          </p>
                         )}
                         {!!source.diagnostics.length && (
-                          <p className="provider-field-help">连接配置需要检查，请修正后刷新。</p>
+                          <p className="provider-field-help">
+                            {settingsCopy('checkAndCorrectConnectionSettingsThen')}
+                          </p>
                         )}
                       </section>
                       {editingExpiry && source.authentication.policy === 'credential' && (
                         <section className="provider-form-section">
-                          <h4>凭据有效期</h4>
+                          <h4>{settingsCopy('credentialExpiry')}</h4>
                           <label className="provider-field" htmlFor={`${fieldId}-expiry`}>
-                            有效期至
+                            {settingsCopy('expires')}
                             <Input
                               id={`${fieldId}-expiry`}
                               type="datetime-local"
-                              aria-label="Credential expiry"
+                              aria-label={settingsCopy('credentialExpiry')}
                               value={expiry}
                               onChange={(event) => setExpiry(event.target.value)}
                             />
@@ -1235,7 +1295,7 @@ export function NativeMcpSettings({
                               className="provider-button"
                               onClick={() => setEditingExpiry(false)}
                             >
-                              取消
+                              {settingsCopy('cancel')}
                             </Button>
                             <Button
                               className="provider-button provider-save"
@@ -1252,7 +1312,7 @@ export function NativeMcpSettings({
                                 })
                               }
                             >
-                              保存
+                              {settingsCopy('save')}
                             </Button>
                           </div>
                         </section>
@@ -1267,14 +1327,16 @@ export function NativeMcpSettings({
                           onMore={(after) => void loadTools(after)}
                         />
                       ) : (
-                        <p className="catalogue-empty-note">连接后可查看此服务提供的工具。</p>
+                        <p className="catalogue-empty-note">
+                          {settingsCopy('connectToSeeAvailableTools')}
+                        </p>
                       )}
                     </>
                   )}
                   {review && (
                     <section
                       className="provider-form-section"
-                      aria-label="Confirm exact MCP operation"
+                      aria-label={settingsCopy('confirmMcpOperation')}
                     >
                       <h4 ref={heading} tabIndex={-1}>
                         {operationLabel[review.kind]}？
@@ -1302,12 +1364,12 @@ export function NativeMcpSettings({
                             : requestEditorClose()
                       }
                     >
-                      {addOperation ? '取消添加' : '取消'}
+                      {addOperation ? settingsCopy('cancelAdding') : settingsCopy('cancel')}
                     </Button>
                     {review ? (
                       <Button
                         className="provider-button provider-remove"
-                        aria-label="Confirm exact MCP operation"
+                        aria-label={settingsCopy('confirmMcpOperation')}
                         disabled={!writable}
                         onClick={() => void submit(review)}
                       >
@@ -1320,7 +1382,7 @@ export function NativeMcpSettings({
                         className="provider-button provider-save"
                         disabled={!writable}
                       >
-                        {busy || pendingOperation ? '正在添加…' : '添加'}
+                        {busy || pendingOperation ? settingsCopy('adding') : settingsCopy('add')}
                       </Button>
                     )}
                   </footer>

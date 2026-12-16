@@ -1,13 +1,34 @@
 import { useId, useLayoutEffect, useMemo, useRef } from 'react';
 import { NativeButton } from '../components/ui/button';
 import { DockSectionHeading } from '../DockSectionHeading';
+import { currentLanguage, displayText, useTranslation } from '../i18n';
 import type { TrajectoryWorkbench, WorkbenchRow, WorkbenchTimelineDomain } from './workbench';
 
 const lanes = [
-  { id: 'message', label: '输入 / 回复' },
-  { id: 'model', label: '思考' },
-  { id: 'tool', label: '工具 / 子任务' },
-  { id: 'compression-approval', label: '压缩 / 审批' },
+  {
+    id: 'message',
+    get label() {
+      return displayText('content', 'inputReply');
+    },
+  },
+  {
+    id: 'model',
+    get label() {
+      return displayText('content', 'reasoning');
+    },
+  },
+  {
+    id: 'tool',
+    get label() {
+      return displayText('content', 'toolSubtask');
+    },
+  },
+  {
+    id: 'compression-approval',
+    get label() {
+      return displayText('content', 'compactionApproval');
+    },
+  },
 ] as const;
 type LaneId = (typeof lanes)[number]['id'];
 interface Mark {
@@ -49,16 +70,18 @@ function elapsed(milliseconds: number): string {
   return `${Number(seconds.toFixed(seconds < 10 ? 2 : 1))} s`;
 }
 
-const minuteTick = new Intl.NumberFormat('en', {
-  style: 'unit',
-  unit: 'minute',
-  maximumFractionDigits: 2,
-});
-const hourTick = new Intl.NumberFormat('en', {
-  style: 'unit',
-  unit: 'hour',
-  maximumFractionDigits: 2,
-});
+const minuteTick = () =>
+  new Intl.NumberFormat(currentLanguage(), {
+    style: 'unit',
+    unit: 'minute',
+    maximumFractionDigits: 2,
+  });
+const hourTick = () =>
+  new Intl.NumberFormat(currentLanguage(), {
+    style: 'unit',
+    unit: 'hour',
+    maximumFractionDigits: 2,
+  });
 const durationFormat = (
   Intl as typeof Intl & {
     DurationFormat?: new (
@@ -67,16 +90,23 @@ const durationFormat = (
     ) => { format: (duration: { hours: number; minutes: number }) => string };
   }
 ).DurationFormat;
-const gapFormat = durationFormat ? new durationFormat('zh-CN', { style: 'long' }) : undefined;
 
 function gapLabel(milliseconds: number): string {
+  const gapFormat = durationFormat
+    ? new durationFormat(currentLanguage(), { style: 'long' })
+    : undefined;
   const totalMinutes = Math.round(milliseconds / 60_000);
   const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;
   const time =
     gapFormat?.format({ hours, minutes }) ??
-    [hours ? `${hours} 小时` : '', minutes ? `${minutes} 分钟` : ''].filter(Boolean).join(' ');
-  return `空档约 ${time}`;
+    [
+      hours ? displayText('content', 'h', { 0: String(hours) }) : '',
+      minutes ? displayText('content', 'min', { 0: String(minutes) }) : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+  return displayText('content', 'gapAbout', { 0: String(time) });
 }
 
 /** Leave room for endpoint markers without shifting their recorded relative order. */
@@ -117,9 +147,9 @@ function timeAxis(startAt: number, endAt: number, gaps: WorkbenchTimelineDomain[
     }
     const label =
       offset >= 3_600_000
-        ? hourTick.format(offset / 3_600_000)
+        ? hourTick().format(offset / 3_600_000)
         : offset >= 120_000
-          ? minuteTick.format(offset / 60_000)
+          ? minuteTick().format(offset / 60_000)
           : elapsed(offset);
     ticks.push({ left: position(ratio), label });
   }
@@ -204,6 +234,9 @@ export function TrajectoryTimeline({
   onChoose: (id: string) => void;
   labelFor?: (row: WorkbenchRow) => string;
 }) {
+  const localize = useTranslation('content');
+  const coordinates = localize('overviewCoordinates');
+
   const contentId = useId();
   const chart = useRef<HTMLDivElement>(null);
   const groups = useMemo(() => {
@@ -212,12 +245,16 @@ export function TrajectoryTimeline({
         (row) =>
           row.matched && !row.virtualPart && !(row.kind === 'message' && row.outputSuppressed),
       );
-      return rows.length ? [group(rows, 'order', '事件顺序 · 间距不代表耗时', false)] : [];
+      return rows.length
+        ? [group(rows, 'order', localize('eventOrderSpacingDoesNotIndicateDuration'), false)]
+        : [];
     }
     return workbench.timelineDomains.map((domain) => {
       const label = domain.unknown
-        ? `时间未知 · ${domain.rows.length} 项 · 按事件顺序定位`
-        : `同来源观测 · ${domain.originStoreId ?? '来源未记录'} · 相对时间`;
+        ? localize('unknownTimeItemsEventOrder', { 0: String(domain.rows.length) })
+        : localize('sameSourceRelativeTime', {
+            0: domain.originStoreId ?? localize('sourceNotRecorded'),
+          });
       return group(
         domain.rows,
         domain.unknown ? 'unknown' : `clock:${domain.originStoreId}`,
@@ -228,7 +265,7 @@ export function TrajectoryTimeline({
           : undefined,
       );
     });
-  }, [workbench, mode]);
+  }, [workbench, mode, localize]);
   useLayoutEffect(() => {
     if (!open || !groups.some((group) => group.breaks.length)) return;
     const rulers = chart.current?.querySelectorAll('.trajectory-timeline-ruler-track');
@@ -259,7 +296,7 @@ export function TrajectoryTimeline({
   return (
     <div className="trajectory-timeline">
       <DockSectionHeading
-        title="执行概览"
+        title={localize('executionOverview')}
         open={open}
         onOpenChange={onOpenChange}
         contentId={contentId}
@@ -272,7 +309,7 @@ export function TrajectoryTimeline({
         inert={!open}
       >
         {/* biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard readers need to scroll the bounded timeline region. */}
-        <section className="trajectory-timeline-scroll" aria-label="执行概览坐标" tabIndex={0}>
+        <section tabIndex={0} className="trajectory-timeline-scroll" aria-label={coordinates}>
           {groups.map((entry) => (
             <section
               className="trajectory-timeline-domain"
@@ -280,7 +317,9 @@ export function TrajectoryTimeline({
               data-unknown={entry.unknown || undefined}
               aria-label={entry.label}
             >
-              {entry.unknown && <p className="trajectory-timeline-domain-label">时间未记录</p>}
+              {entry.unknown && (
+                <p className="trajectory-timeline-domain-label">{localize('timeNotRecorded')}</p>
+              )}
               <div className="trajectory-timeline-ruler">
                 <span aria-hidden="true" />
                 <div className="trajectory-timeline-ruler-track">
@@ -337,7 +376,7 @@ export function TrajectoryTimeline({
                 {!!entry.marks.get('auxiliary')?.length && (
                   <Lane
                     id="auxiliary"
-                    label="辅助原事件"
+                    label={localize('supportingEvent')}
                     marks={entry.marks.get('auxiliary')!}
                     ticks={entry.ticks}
                     selectedId={selectedId}
@@ -348,7 +387,7 @@ export function TrajectoryTimeline({
               </div>
             </section>
           ))}
-          {!groups.length && <p>没有可定位的记录。</p>}
+          {!groups.length && <p>{localize('noRecordsToLocate')}</p>}
         </section>
       </div>
     </div>
@@ -372,6 +411,8 @@ function Lane({
   onChoose: (id: string) => void;
   labelFor?: (row: WorkbenchRow) => string;
 }) {
+  const localize = useTranslation('content');
+
   let tracks = 1;
   for (const mark of marks) tracks = Math.max(tracks, mark.track + 1);
   return (
@@ -393,11 +434,11 @@ function Lane({
           const interval =
             row.interval.unknownReason === 'not_a_call'
               ? row.positionAt === undefined
-                ? '时间未记录'
-                : '已记录时间点'
+                ? localize('timeNotRecorded')
+                : localize('recordedInstant')
               : row.interval.durationMs === undefined
-                ? '时长未知'
-                : `${row.interval.durationMs}ms · ${row.interval.ongoing ? '已观测进度' : '已记录区间'}`;
+                ? localize('durationUnknown')
+                : `${row.interval.durationMs}ms · ${row.interval.ongoing ? localize('observedProgress') : localize('trajectoryTimelineRecordedInterval')}`;
           return (
             <NativeButton
               key={row.id}
@@ -412,7 +453,11 @@ function Lane({
                 top: track * 18 + 5,
               }}
               title={`${labelFor?.(row) ?? row.label} · #${row.firstSequence} · ${interval}`}
-              aria-label={`定位${labelFor?.(row) ?? row.label} #${row.firstSequence} · ${interval}`}
+              aria-label={localize('locate', {
+                0: String(labelFor?.(row) ?? row.label),
+                1: String(row.firstSequence),
+                2: String(interval),
+              })}
               aria-pressed={row.id === selectedId}
               onClick={() => onChoose(row.id)}
             />

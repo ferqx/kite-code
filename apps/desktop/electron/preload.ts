@@ -122,6 +122,7 @@ import {
   nativeTrajectoryFileChannel,
 } from '../src/native-trajectory-file-bridge';
 import { nativeImageDisplayBridge } from './image-display-client';
+import { connectNativeLanguage } from './native-language-preload';
 
 type BrowserLayoutReply = NativeBrowserReply;
 let modalRoot: HTMLElement | undefined;
@@ -580,3 +581,5 @@ const bridge: NativeBridge &
   },
 };
 contextBridge.exposeInMainWorld('kiteNative', Object.freeze(bridge));
+
+connectNativeLanguage('root');

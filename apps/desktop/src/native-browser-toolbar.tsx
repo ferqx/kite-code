@@ -1,4 +1,5 @@
 import { BrowserOptionsIcon, Button, SessionBrowserToolbar } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import type {
   NativeBrowserMenuRect,
   NativeBrowserToolbarProps,
@@ -16,6 +17,8 @@ export function NativeBrowserToolbar({
   newTab,
   addressPopup,
 }: NativeBrowserToolbarProps & { newTab?: boolean }) {
+  const uiText = useTranslation('activity');
+
   return (
     <SessionBrowserToolbar
       newTab={newTab}
@@ -25,8 +28,12 @@ export function NativeBrowserToolbar({
             type="button"
             variant="ghost"
             size="icon-sm"
-            aria-label={data.error || data.optionsIssue ? '页面状态与选项' : '页面选项'}
-            title={data.optionsIssue || data.error || '页面选项'}
+            aria-label={
+              data.error || data.optionsIssue
+                ? uiText('pageStatusAndOptions')
+                : uiText('pageOptions')
+            }
+            title={data.optionsIssue || data.error || uiText('pageOptions')}
             data-status={data.error || data.optionsIssue ? 'error' : undefined}
             onClick={(event) =>
               dispatch({ type: 'show-options', anchor: menuAnchor(event.currentTarget) })

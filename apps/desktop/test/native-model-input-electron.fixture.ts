@@ -78,6 +78,10 @@ try {
   page.setDefaultTimeout(10000);
   await observeNativeFixtureGeneration(page);
   phase('window');
+  await page.evaluate(() => {
+    localStorage.setItem('kite.ui.language', 'zh-CN');
+    window.dispatchEvent(new Event('kite:languagechange'));
+  });
   page.on('console', (message) => {
     const text = message.text();
     if (text.startsWith('native_permission_attempt ')) console.error(text);
@@ -323,30 +327,24 @@ try {
   const log = logs.locator('details').first();
   await log.locator('summary').click();
   await log.getByRole('button', { name: /检查原 Model 输入/ }).press('Enter');
-  await page.getByRole('button', { name: 'Confirm read original input', exact: true }).waitFor();
+  await page.getByRole('button', { name: '确认读取原始输入', exact: true }).waitFor();
   await openSessionTools(page);
   assert.equal(await application.evaluate('globalThis.__inputReads'), 0);
-  await page
-    .getByRole('button', { name: 'Confirm read original input', exact: true })
-    .press('Enter');
-  const inspector = page.getByRole('region', { name: 'Model calls' });
-  await inspector.getByRole('heading', { name: 'Overview', exact: true }).waitFor();
+  await page.getByRole('button', { name: '确认读取原始输入', exact: true }).press('Enter');
+  const inspector = page.getByRole('region', { name: '模型调用' });
+  await inspector.getByRole('heading', { name: '概览', exact: true }).waitFor();
   assert.ok((await inspector.innerText()).includes('harmless local model'));
-  assert.ok((await inspector.innerText()).includes('Adapter kite.sdk / 1'));
-  assert.ok((await inspector.innerText()).includes('Provider openai-compatible / local'));
-  assert.ok((await inspector.innerText()).includes('Final dispatch authorization'));
+  assert.ok((await inspector.innerText()).includes('适配器 kite.sdk / 1'));
+  assert.ok((await inspector.innerText()).includes('提供商 openai-compatible / local'));
+  assert.ok((await inspector.innerText()).includes('最终发送授权'));
   assert.ok((await inspector.innerText()).includes('native-original'));
   assert.equal(await application.evaluate('globalThis.__inputReads'), 1);
   assert.equal(await count(), 1);
-  await inspector
-    .getByRole('button', { name: 'Close Model inspector', exact: true })
-    .press('Enter');
-  assert.equal(await inspector.getByRole('heading', { name: 'Overview', exact: true }).count(), 0);
+  await inspector.getByRole('button', { name: '关闭模型检查器', exact: true }).press('Enter');
+  assert.equal(await inspector.getByRole('heading', { name: '概览', exact: true }).count(), 0);
   // Clicking the same original log after closing opens a fresh confirmation only.
   await log.getByRole('button', { name: /检查原 Model 输入/ }).press('Enter');
-  await inspector
-    .getByRole('button', { name: 'Confirm read original input', exact: true })
-    .waitFor();
+  await inspector.getByRole('button', { name: '确认读取原始输入', exact: true }).waitFor();
   assert.equal(await application.evaluate('globalThis.__inputReads'), 1);
   await application.evaluate(`(() => {
     const original=globalThis.fetch;
@@ -354,9 +352,7 @@ try {
     const gate=new Promise(resolve=>globalThis.__inputRelease=resolve);
     globalThis.fetch=async(input,init)=>{const request=new Request(input,init);const response=await original(input,init);if(new URL(request.url).pathname.endsWith('/model-input')){globalThis.__inputEnter();await gate;}return response;};
   })()`);
-  await inspector
-    .getByRole('button', { name: 'Confirm read original input', exact: true })
-    .press('Enter');
+  await inspector.getByRole('button', { name: '确认读取原始输入', exact: true }).press('Enter');
   await application.evaluate('globalThis.__inputEntered');
   phase('stale_model_input');
   await page.getByRole('button', { name: 'Native B', exact: true }).click();
@@ -373,13 +369,13 @@ try {
   await openSessionTools(page);
   await application.evaluate('globalThis.__inputRelease()');
   assert.equal(await application.evaluate('globalThis.__inputReads'), 2);
-  assert.equal(await page.getByRole('heading', { name: 'Overview', exact: true }).count(), 0);
-  await page.getByRole('button', { name: 'Model calls', exact: true }).press('Enter');
-  await page.getByText('No recorded Model calls', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('heading', { name: '概览', exact: true }).count(), 0);
+  await page.getByRole('button', { name: '模型调用', exact: true }).press('Enter');
+  await page.getByText('暂无模型调用记录', { exact: true }).waitFor();
   assert.equal(await count(), 1);
   await page.reload();
   await page.getByRole('button', { name: 'Native A', exact: true }).click();
-  assert.equal(await page.getByRole('heading', { name: 'Overview', exact: true }).count(), 0);
+  assert.equal(await page.getByRole('heading', { name: '概览', exact: true }).count(), 0);
   assert.equal(await count(), 1);
   const html = await page.content();
   expect(html.includes(dataRoot)).toBe(false);

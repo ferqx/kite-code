@@ -1,4 +1,5 @@
 import { Button } from '@kite-ai/ui/desktop';
+import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import './native-message.css';
@@ -6,26 +7,28 @@ import './native-message.css';
 export function humanReadableOperationError(code: string | undefined, operation?: string): string {
   switch (code) {
     case 'file_editor_target_unavailable':
-      return '无法打开文件，请确认文件仍存在且可读取。';
+      return displayText('activity', 'cannotOpenFileCheckExistenceAndPermissions');
     case 'file_editor_open_failed':
-      return '所选应用未能打开文件，请检查应用或在常规设置中更换。';
+      return displayText('activity', 'appFailedToOpenFileCheckOr');
     case 'file_application_unavailable':
-      return '所选应用已不可用，请在常规设置中重新选择。';
+      return displayText('activity', 'appUnavailableChooseAnotherInGeneral');
     case 'file_application_target_unsupported':
-      return '所选方式无法打开此文件类型，请在常规设置中更换打开方式。';
+      return displayText('activity', 'unsupportedFileTypeChangeAppInGeneral');
     case 'workspace_folder_unavailable':
-      return '无法打开文件夹，请确认当前目录仍存在且可访问。';
+      return displayText('activity', 'cannotOpenFolderCheckExistenceAndAccess');
     case 'workspace_folder_open_failed':
-      return '系统未能打开文件夹，请重试。';
+      return displayText('activity', 'systemCouldNotOpenFolderRetry');
     case 'workspace_not_found':
-      return '未找到所选项目，请重新选择。';
+      return displayText('activity', 'projectMissingSelectAgain');
     case 'draft_storage_unavailable':
     case 'workspace_storage_unavailable':
-      return '本地数据暂时无法读取或保存，请先查看当前状态。';
+      return displayText('activity', 'localDataUnavailableCheckCurrentStatus');
     case 'service_unavailable':
-      return '服务处理此操作时遇到问题，请先查看当前状态。';
+      return displayText('activity', 'serviceErrorCheckCurrentStatus');
     default:
-      return `${operation ?? '此操作'}遇到问题，请先查看当前状态。`;
+      return displayText('activity', 'failedCheckCurrentStatus', [
+        operation ?? displayText('activity', 'thisAction'),
+      ]);
   }
 }
 
@@ -49,6 +52,8 @@ function MessageOccurrence({
   onDismiss: NativeToastProps['onDismiss'];
   container: HTMLElement;
 }) {
+  const uiText = useTranslation('activity');
+
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const remaining = useRef(6000);
@@ -118,7 +123,7 @@ function MessageOccurrence({
             size="icon"
             type="button"
             className="native-toast-close"
-            aria-label="关闭提示"
+            aria-label={uiText('dismiss')}
             onClick={() => dismiss.current?.(message.id)}
           >
             <svg

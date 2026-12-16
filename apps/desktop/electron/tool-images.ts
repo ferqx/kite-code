@@ -1,4 +1,5 @@
 import { ClientError, type Execution } from '@kite-ai/client';
+import { nativeText } from './native-copy';
 
 const object = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === 'object' && !Array.isArray(value)
@@ -102,8 +103,8 @@ export function nativeToolImages(execution: Execution) {
       name:
         imageNames[index] ??
         (Number.isSafeInteger(page) && Number(page) > 0
-          ? `PDF 第 ${page} 页`
-          : `PDF 页图 ${index + 1}`),
+          ? `PDF ${nativeText('page', { n: Number(page) })}`
+          : nativeText('pdfPageImage', { n: index + 1 })),
       reference: {
         id: ref.id,
         mediaType: 'image/png',

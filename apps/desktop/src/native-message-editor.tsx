@@ -1,5 +1,6 @@
 import type { Message } from '@kite-ai/client';
 import { Button, Spinner, Textarea } from '@kite-ai/ui/desktop';
+import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useCallback, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { readNativeBodyChunks } from './native-body-chunks';
@@ -89,21 +90,25 @@ async function originalText(
 }
 
 function editError(code?: string) {
-  if (code === 'message_edit_attachment_unavailable') return '原附件已不可用，未重发消息。';
+  if (code === 'message_edit_attachment_unavailable')
+    return displayText('activity', 'originalAttachmentUnavailableNotResent');
   if (code?.includes('artifact') || code?.includes('attachment'))
-    return '原附件暂不可读取，编辑内容已保留，请重试。';
+    return displayText('activity', 'attachmentUnreadableEditsRetainedRetry');
   if (code === 'context_execution_unsettled' || code === 'session_busy')
-    return '原会话还有任务或消息尚未处理完。请等它们结束后再重发。';
-  if (code === 'workspace_identity_unavailable') return '当前工作区不可用。请核对工作区后再重发。';
-  if (code === 'model_unavailable') return '所选模型暂不可用。请选择可用模型后再重发。';
+    return displayText('activity', 'waitForTasksAndMessagesInThe');
+  if (code === 'workspace_identity_unavailable')
+    return displayText('activity', 'workspaceUnavailableCheckBeforeResending');
+  if (code === 'model_unavailable')
+    return displayText('activity', 'selectedModelUnavailableChooseAnotherAndResend');
   if (code === 'context_boundary_unpaired')
-    return '这条消息之前的工具记录不完整。请选择其他消息重发。';
+    return displayText('activity', 'earlierToolHistoryIncompleteResendAnotherMessage');
   if (code === 'native_selection_changed' || code === 'context_selection_changed')
-    return '会话状态已变化，编辑内容已保留。请重试。';
-  if (code === 'message_edit_cancelled') return '已停止本次发送，编辑内容已保留。';
+    return displayText('activity', 'chatChangedEditsRetainedRetry');
+  if (code === 'message_edit_cancelled')
+    return displayText('activity', 'sendingStoppedEditsRetained');
   if (code === 'message_edit_source_changed' || code === 'context_boundary_invalid')
-    return '这条消息的会话位置已变化，请重新打开编辑。';
-  return '消息未重新发送，草稿已保留。';
+    return displayText('activity', 'messagePositionChangedReopenEditor');
+  return displayText('activity', 'notResentDraftRetained');
 }
 
 type AcceptedEdit = Pick<
@@ -113,13 +118,16 @@ type AcceptedEdit = Pick<
   inputCommandId: string;
 };
 
-const editOutcomeUnknown = '重发结果待确认。请点击「查询重发结果」。';
+const editOutcomeUnknown = () =>
+  displayText('activity', 'resendUnconfirmedSelectCheckResendResult');
 
 export function useNativeMessageEditor(
   bridge: NativeBridge,
   scope: Scope | undefined,
   report: (message?: string) => void,
 ) {
+  const uiText = useTranslation('activity');
+
   const key = scope && JSON.stringify([scope.storeId, scope.sessionId]);
   const [drafts, setDrafts] = useState(new Map<string, Draft>());
   const [accepted, setAccepted] = useState(new Map<string, AcceptedEdit>());
@@ -181,7 +189,7 @@ export function useNativeMessageEditor(
           ),
         () => {
           if (opening.current.get(key) === commandId)
-            report('无法读取原消息全文。请取消后重新打开编辑。');
+            report(uiText('originalMessageUnreadableCancelAndReopenEditor'));
         },
       );
   }
@@ -194,7 +202,7 @@ export function useNativeMessageEditor(
     if (restoreFocus)
       requestAnimationFrame(() =>
         message
-          ?.querySelector<HTMLButtonElement>('[aria-label="编辑并重发"]')
+          ?.querySelector<HTMLButtonElement>('[data-message-edit]')
           ?.focus({ preventScroll: true }),
       );
   }
@@ -207,7 +215,7 @@ export function useNativeMessageEditor(
   function cancelWaiting(scope: Scope) {
     if (!key || !draft || !sending.current.delete(key)) return;
     setDraft({ ...draft, sending: false, unknown: true });
-    report(editOutcomeUnknown);
+    report(editOutcomeUnknown());
     void bridge
       .request({
         method: 'messageEdit.cancel',
@@ -293,7 +301,7 @@ export function useNativeMessageEditor(
           sending: false,
           unknown: result.phase === 'unknown',
         });
-        if (result.phase === 'unknown') report(editOutcomeUnknown);
+        if (result.phase === 'unknown') report(editOutcomeUnknown());
         if (result.phase === 'failed') report(editError(result.error));
       }
     } catch (error) {
@@ -310,7 +318,7 @@ export function useNativeMessageEditor(
             }
           : value,
       );
-      report(uncertain || draft.unknown ? editOutcomeUnknown : editError(code));
+      report(uncertain || draft.unknown ? editOutcomeUnknown() : editError(code));
     } finally {
       if (sending.current.get(key) === attempt) sending.current.delete(key);
     }
@@ -324,11 +332,11 @@ export function useNativeMessageEditor(
     if (!draft) return null;
     const busy = !!draft.sending;
     const sendBlockReason = draft.unknown ? undefined : editBlockReason;
-    const actionLabel = draft.unknown ? '查询重发结果' : '发送';
+    const actionLabel = draft.unknown ? uiText('checkResendResult') : uiText('send');
     return (
       <form
         className="message-edit-form"
-        aria-label="编辑并重发"
+        aria-label={uiText('editAndResend')}
         onSubmit={(event) => {
           event.preventDefault();
           if (busy) return;
@@ -344,7 +352,7 @@ export function useNativeMessageEditor(
         }}
       >
         <Textarea
-          aria-label="编辑用户消息"
+          aria-label={uiText('editUserMessage')}
           value={draft.text}
           rows={2}
           ref={(element) => {
@@ -366,7 +374,7 @@ export function useNativeMessageEditor(
             variant="outline"
             onClick={busy ? () => cancelWaiting(scope) : cancel}
           >
-            取消
+            {uiText('cancel')}
           </Button>
           <Button
             type="submit"

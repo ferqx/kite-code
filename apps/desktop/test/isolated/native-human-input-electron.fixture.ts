@@ -144,7 +144,7 @@ try {
     0,
   );
   assert.equal(
-    await page.getByRole('heading', { name: 'Explicit recovery', exact: true }).count(),
+    await page.getByRole('heading', { name: 'Manual recovery', exact: true }).count(),
     0,
   );
   assert.deepEqual(coldOrder, firstOrder, 'cold history preserves the same causal message order');

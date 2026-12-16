@@ -1,5 +1,6 @@
 import type { PluginApp } from '@kite-ai/plugins';
 import { Input } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useId, useRef, useState } from 'react';
 import type { NativeSettingsRequestPort } from './native-bridge';
 import { mcpSettingsError } from './native-mcp-feedback';
@@ -86,6 +87,8 @@ export function AppTokenInstallation({
   onSubmit(secret: string): Promise<boolean>;
   onValidityChange(valid: boolean): void;
 }) {
+  const uiText = useTranslation('activity');
+
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
   const [error, setError] = useState('');
@@ -102,7 +105,7 @@ export function AppTokenInstallation({
           const code = (cause as Error)?.message;
           setError(
             code === 'mcp_connection_timeout'
-              ? '尚未确认连接。请检查令牌和网络，然后重试。'
+              ? uiText('connectionUnconfirmedCheckYourTokenAndNetwork')
               : code === 'mcp_credential_store_unavailable' ||
                   code === 'mcp_credential_store_locked'
                 ? mcpSettingsError(code)
@@ -111,7 +114,7 @@ export function AppTokenInstallation({
         });
       }}
     >
-      <label htmlFor={id}>{app.credentialGuide?.label ?? '个人访问令牌'}</label>
+      <label htmlFor={id}>{app.credentialGuide?.label ?? uiText('personalAccessToken')}</label>
       <Input
         id={id}
         ref={input}
@@ -130,10 +133,10 @@ export function AppTokenInstallation({
         }}
       />
       <p id={`${id}-hint`} className="plugin-connection-hint">
-        连接成功后才算安装完成。请仅授予应用所需权限。
+        {uiText('installationCompletesOnlyAfterASuccessfulConnection')}
         {app.credentialGuide && (
           <a href={app.credentialGuide.url} target="_blank" rel="noopener noreferrer">
-            获取令牌
+            {uiText('getToken')}
           </a>
         )}
       </p>

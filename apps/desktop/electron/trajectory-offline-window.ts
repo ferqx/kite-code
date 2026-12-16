@@ -4,6 +4,8 @@ import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme } from 'electron';
 import { nativeTrajectoryOfflineFileChannel } from '../src/native-trajectory-file-bridge';
 import { type DesktopDevelopment, desktopContentSecurityPolicy } from './development';
+import { nativeText } from './native-copy';
+import { bindNativeLanguage } from './native-language-host';
 import { solidWindowColor } from './native-window-appearance';
 import { registerNativeTrajectoryFileIpc } from './trajectory-file-ipc';
 import { NativeTrajectoryFiles } from './trajectory-files';
@@ -20,7 +22,7 @@ export function createTrajectoryOfflineWindow(input: {
     ? new URL('trajectory.html', input.development.rendererUrl).href
     : pathToFileURL(join(app.getAppPath(), 'trajectory.html')).href;
   const window = new BrowserWindow({
-    title: 'Kite · 轨迹重放',
+    title: nativeText('kiteTraceReplay'),
     width: 1050,
     height: 800,
     minWidth: 640,
@@ -79,7 +81,7 @@ export function createTrajectoryOfflineWindow(input: {
         return path;
       }
       const selected = await dialog.showOpenDialog(window, {
-        title: '打开轨迹包',
+        title: nativeText('openTraceBundle'),
         properties: ['openFile'],
         filters: [{ name: 'Kite trajectory', extensions: ['kite-trajectory'] }],
       });
@@ -99,6 +101,7 @@ export function createTrajectoryOfflineWindow(input: {
     );
   });
   window.once('ready-to-show', () => window.show());
+  bindNativeLanguage(window.webContents, url, 'trajectory');
   const ready = window.loadURL(url);
   // Retain the original load failure for the owner without an unhandled background rejection.
   void ready.catch(() => {});

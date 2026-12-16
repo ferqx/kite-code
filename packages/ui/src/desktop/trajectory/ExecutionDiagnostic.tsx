@@ -1,126 +1,213 @@
 import type { TrajectoryDiagnostic, TrajectoryEvent } from '@kite-ai/trajectory';
+import { displayText, useTranslation } from '../i18n';
 
 const stages: Record<TrajectoryDiagnostic['stage'], string> = {
-  authorization: '授权',
-  dispatch: '派发',
-  target: '定位窗口或控件',
-  observe: '读取界面',
-  validate: '检查目标状态',
-  input: '输入正文',
-  save: '请求保存',
-  verify: '核对结果',
-  execute: '执行',
+  get authorization() {
+    return displayText('content', 'authorization');
+  },
+  get dispatch() {
+    return displayText('content', 'dispatch');
+  },
+  get target() {
+    return displayText('content', 'locateWindowOrControl');
+  },
+  get observe() {
+    return displayText('content', 'readInterface');
+  },
+  get validate() {
+    return displayText('content', 'checkTarget');
+  },
+  get input() {
+    return displayText('content', 'enterText');
+  },
+  get save() {
+    return displayText('content', 'requestSave');
+  },
+  get verify() {
+    return displayText('content', 'verifyResult');
+  },
+  get execute() {
+    return displayText('content', 'execute');
+  },
 };
 const reasons: Partial<Record<NonNullable<TrajectoryDiagnostic['reason']>, string>> = {
-  interface_changed: '界面与上次观察不一致。仅凭此记录无法确认是谁修改了界面。',
-  user_active: '目标应用在前台，已停止后台文稿操作。',
-  snapshot_required: '缺少有效的窗口状态，需重新观察。',
-  file_identity_changed: '文件身份、属性或内容与打开前不一致。',
-  file_metadata_changed: '文件元数据变化未通过核验。',
-  editor_content_changed: '编辑器回读正文与预期不符。',
-  document_changed: '文稿状态发生变化。',
-  document_mismatch: '窗口对应的文稿路径与目标不一致。',
-  permission_denied: '权限检查未通过，命令未派发。',
-  policy_denied: '后台交互策略拒绝了本次操作。',
-  window_close_denied: '普通点击不能关闭应用窗口。',
-  window_not_found: '未找到目标窗口。',
-  ambiguous_target: '存在多个符合条件的目标。',
-  control_not_found: '未找到控件。',
-  stale_reference: '控件引用已失效。',
-  not_running: '目标应用未运行。',
-  unsupported_operation: '平台不支持本次操作。',
-  action_failed: '辅助功能操作未完成。',
-  timeout: '桌面操作超时，结果可能尚未确认。',
-  invalid_receipt: '未收到有效的桌面操作回执。',
-  saved_content_mismatch: '磁盘正文与编辑器不一致，未确认保存。',
-  invalid_arguments: '程序未接受命令参数。',
-  native_save_unconfirmed: '尚未确认原生保存成功。',
-  save_menu_unavailable: '保存菜单不可用。',
-  missing_output: '未取得完整的操作回执。',
+  get interface_changed() {
+    return displayText('content', 'interfaceChangedActorUnknown');
+  },
+  get user_active() {
+    return displayText('content', 'appInForegroundBackgroundEditingStopped');
+  },
+  get snapshot_required() {
+    return displayText('content', 'invalidWindowStateObserveAgain');
+  },
+  get file_identity_changed() {
+    return displayText('content', 'fileIdentityAttributesOrContentChanged');
+  },
+  get file_metadata_changed() {
+    return displayText('content', 'metadataChangeUnverified');
+  },
+  get editor_content_changed() {
+    return displayText('content', 'editorTextDiffersFromExpected');
+  },
+  get document_changed() {
+    return displayText('content', 'documentStateChanged');
+  },
+  get document_mismatch() {
+    return displayText('content', 'windowDocumentPathDiffersFromTarget');
+  },
+  get permission_denied() {
+    return displayText('content', 'permissionDeniedCommandNotSent');
+  },
+  get policy_denied() {
+    return displayText('content', 'backgroundPolicyDeniedAction');
+  },
+  get window_close_denied() {
+    return displayText('content', 'regularClicksCannotCloseAppWindows');
+  },
+  get window_not_found() {
+    return displayText('content', 'windowNotFound');
+  },
+  get ambiguous_target() {
+    return displayText('content', 'multipleMatchingTargets');
+  },
+  get control_not_found() {
+    return displayText('content', 'controlNotFound');
+  },
+  get stale_reference() {
+    return displayText('content', 'controlReferenceExpired');
+  },
+  get not_running() {
+    return displayText('content', 'appNotRunning');
+  },
+  get unsupported_operation() {
+    return displayText('content', 'unsupportedPlatformAction');
+  },
+  get action_failed() {
+    return displayText('content', 'accessibilityActionIncomplete');
+  },
+  get timeout() {
+    return displayText('content', 'desktopTimeoutOutcomeUncertain');
+  },
+  get invalid_receipt() {
+    return displayText('content', 'invalidDesktopReceipt');
+  },
+  get saved_content_mismatch() {
+    return displayText('content', 'diskDiffersFromEditorSaveUnconfirmed');
+  },
+  get invalid_arguments() {
+    return displayText('content', 'commandArgumentsRejected');
+  },
+  get native_save_unconfirmed() {
+    return displayText('content', 'nativeSaveUnconfirmed');
+  },
+  get save_menu_unavailable() {
+    return displayText('content', 'saveMenuUnavailable');
+  },
+  get missing_output() {
+    return displayText('content', 'incompleteReceipt');
+  },
 };
 export function ExecutionDiagnostic({ event }: { event?: TrajectoryEvent }) {
+  const localize = useTranslation('content');
+
   if (event?.kind !== 'job' || !event.attributes.diagnostic) return null;
   const d = event.attributes.diagnostic;
   const authorization = {
-    reused: '复用已有授权',
-    reviewed: '经过审核',
-    direct: '已授权',
-    unknown: '未记录',
+    reused: localize('reuseAuthorization'),
+    reviewed: localize('reviewed'),
+    direct: localize('authorized'),
+    unknown: localize('notRecorded'),
   }[d.authorization];
   return (
     <details key={event.eventId}>
       <summary>
-        执行诊断 · {stages[d.stage]}
+        {localize('diagnostics')} {stages[d.stage]}
         {d.reason ? ' · ' + d.reason : ''}
       </summary>
       {d.reason && reasons[d.reason] && <p>{reasons[d.reason]}</p>}
       <dl className="trajectory-metadata">
-        <dt>操作</dt>
+        <dt>{localize('action')}</dt>
         <dd>
-          {d.adapter === 'desktop' ? '桌面应用' : 'Shell'} {d.action}
+          {d.adapter === 'desktop' ? localize('desktopApp') : 'Shell'} {d.action}
         </dd>
-        <dt>授权</dt>
+        <dt>{localize('authorization')}</dt>
         <dd>
           {authorization} {d.mode}
         </dd>
         {d.accessibility && (
           <>
-            <dt>辅助功能</dt>
-            <dd>{{ granted: '已允许', denied: '未允许', unknown: '未知' }[d.accessibility]}</dd>
+            <dt>{localize('accessibility')}</dt>
+            <dd>
+              {
+                {
+                  granted: localize('allowed'),
+                  denied: localize('notAllowed'),
+                  unknown: localize('unknown'),
+                }[d.accessibility]
+              }
+            </dd>
           </>
         )}
         {d.windows !== undefined && (
           <>
-            <dt>候选窗口</dt>
+            <dt>{localize('candidateWindows')}</dt>
             <dd>{d.windows}</dd>
           </>
         )}
         {d.buttons !== undefined && (
           <>
-            <dt>返回的按钮</dt>
+            <dt>{localize('returnedButtons')}</dt>
             <dd>{d.buttons}</dd>
           </>
         )}
         {d.fields !== undefined && (
           <>
-            <dt>输入框</dt>
+            <dt>{localize('inputField')}</dt>
             <dd>{d.fields}</dd>
           </>
         )}
         {d.attempted !== undefined && (
           <>
-            <dt>动作</dt>
-            <dd>{d.attempted ? '已尝试，可能产生效果' : '未执行'}</dd>
+            <dt>{localize('executionDiagnosticAction')}</dt>
+            <dd>{d.attempted ? localize('attemptedEffectsPossible') : localize('notExecuted')}</dd>
           </>
         )}
         {d.operation && (
           <>
-            <dt>底层操作</dt>
+            <dt>{localize('underlyingAction')}</dt>
             <dd>{d.operation}</dd>
           </>
         )}
         {d.retry && (
           <>
-            <dt>重试提示</dt>
-            <dd>{{ safe: '重新观察后可重试', unsafe: '不可重试', unknown: '未确认' }[d.retry]}</dd>
+            <dt>{localize('retryGuidance')}</dt>
+            <dd>
+              {
+                {
+                  safe: localize('retryAfterObservingAgain'),
+                  unsafe: localize('cannotRetry'),
+                  unknown: localize('unconfirmed'),
+                }[d.retry]
+              }
+            </dd>
           </>
         )}
         {d.delivery && (
           <>
-            <dt>交付</dt>
+            <dt>{localize('delivery')}</dt>
             <dd>{d.delivery}</dd>
           </>
         )}
         {d.verification && (
           <>
-            <dt>验证</dt>
+            <dt>{localize('validation')}</dt>
             <dd>
               {
                 {
-                  disk_verified: '磁盘正文与编辑器一致',
-                  editor_readback: '已核对编辑器正文，文件内容须另行回读',
-                  save_requested: '已请求保存，尚未核对文件',
-                  unconfirmed: '未确认',
+                  disk_verified: localize('diskAndEditorMatch'),
+                  editor_readback: localize('editorVerifiedReadFileSeparately'),
+                  save_requested: localize('saveRequestedFileUnchecked'),
+                  unconfirmed: localize('unconfirmed'),
                 }[d.verification]
               }
             </dd>
@@ -128,14 +215,14 @@ export function ExecutionDiagnostic({ event }: { event?: TrajectoryEvent }) {
         )}
         {d.exitCode !== undefined && (
           <>
-            <dt>退出码</dt>
+            <dt>{localize('exitCode')}</dt>
             <dd>{d.exitCode}</dd>
           </>
         )}
-        <dt>执行环境</dt>
+        <dt>{localize('environment')}</dt>
         <dd>
           {d.platform} {d.arch}
-          {d.kernelMajor !== undefined ? ' · 内核 ' + d.kernelMajor : ''}
+          {d.kernelMajor !== undefined ? localize('kernel') + d.kernelMajor : ''}
         </dd>
       </dl>
     </details>

@@ -39,6 +39,8 @@ export function promptValue(element: Element | null | undefined) {
 
 /** Browser APIs used by the retained desktop layout; these do not simulate Native facts or writes. */
 export function prepareDesktopDom(dom: JSDOM, { browserPanelIntersects = false } = {}) {
+  // Desktop fixtures assert the Simplified Chinese interface unless explicitly overridden.
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   const stylePrototype = Object.getPrototypeOf(dom.window.document.createElement('div').style);
   const clip = Object.getOwnPropertyDescriptor(stylePrototype, 'clip')!;
   // Radix uses a zero clipping rectangle for visually hidden controls. Keep that

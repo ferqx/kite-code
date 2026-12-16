@@ -12,7 +12,9 @@ import {
   type Message as DesktopMessage,
   NativeButton,
   type SessionPageProps,
+  useTranslation,
 } from '@kite-ai/ui/desktop';
+import { displayText } from '@kite-ai/ui/desktop/messages';
 import { useCallback, useMemo } from 'react';
 import {
   nativeAgentActivityForSpawn,
@@ -40,7 +42,6 @@ import {
   isProjectlessWorkspace,
   preparationWorkspaceId,
   projectlessDraftWorkspace,
-  projectlessWorkspaceLabel,
 } from '../native-projectless';
 import { NativeRecoveryView } from '../native-recovery';
 import { NativeExecutionResult, NativeExecutionResultRead } from '../native-result';
@@ -68,6 +69,7 @@ export function useTranscript(
   navigationActions: ReturnType<typeof useDesktopNavigation>,
   conversationInput: ReturnType<typeof useConversationInput>,
 ) {
+  const modelInputText = useTranslation('modelInput');
   const {
     preparing,
     worktreeInSession,
@@ -821,7 +823,7 @@ export function useTranscript(
                       isCurrentRead(answerGeneration, epoch, answerView) &&
                       selected.current === selection.session.id
                     )
-                      showOperationMessage('回答未保存，可以停止当前任务。');
+                      showOperationMessage(displayText('activity', 'answerNotSavedYouCanStopThe'));
                   };
                   void (async () => {
                     try {
@@ -885,16 +887,16 @@ export function useTranscript(
       />
     ) : undefined;
   const renderSessionTools = () => (
-    <section id="native-session-tools" aria-label="会话与任务">
+    <section id="native-session-tools" aria-label={displayText('activity', 'chatsAndTasks')}>
       <header>
-        <h2>会话与任务</h2>
+        <h2>{displayText('activity', 'chatsAndTasks')}</h2>
       </header>
       {selection && state && (
         <details
           data-interaction-history
           onToggle={(event) => setInteractionHistoryOpen(event.currentTarget.open)}
         >
-          <summary>交互记录</summary>
+          <summary>{displayText('activity', 'interactionHistory')}</summary>
           {interactionHistoryOpen && (
             <NativeInteractionHistory
               bridge={bridge}
@@ -906,9 +908,9 @@ export function useTranscript(
         </details>
       )}
       <details>
-        <summary>目录与已保存草稿</summary>
-        <section aria-label="工作区与会话">
-          <h2>已读取的工作区与会话</h2>
+        <summary>{displayText('activity', 'directoryAndSavedDrafts')}</summary>
+        <section aria-label={displayText('activity', 'workspacesAndChats')}>
+          <h2>{displayText('activity', 'loadedWorkspacesAndChats')}</h2>
           <NativeButton
             type="button"
             onClick={() =>
@@ -921,10 +923,10 @@ export function useTranscript(
               })
             }
           >
-            选择本地项目
+            {displayText('activity', 'chooseLocalProject')}
           </NativeButton>
           <NativeButton type="button" onClick={() => void report(readDirectory)}>
-            重新读取目录
+            {displayText('activity', 'reloadDirectory')}
           </NativeButton>
           <NativeButton
             type="button"
@@ -938,7 +940,7 @@ export function useTranscript(
               })
             }
           >
-            读取已保存草稿
+            {displayText('activity', 'readSavedDraft')}
           </NativeButton>
           {savedDrafts?.drafts.map((saved) => (
             <NativeButton
@@ -956,8 +958,8 @@ export function useTranscript(
               }
             >
               {diagnostics
-                ? `草稿 ${saved.rootSessionId} · 修订 ${saved.revision}`
-                : '读取已保存草稿'}
+                ? displayText('activity', 'draftRevision', [saved.rootSessionId, saved.revision])
+                : displayText('activity', 'readSavedDraft')}
             </NativeButton>
           ))}
           {savedDrafts?.nextId && (
@@ -974,44 +976,57 @@ export function useTranscript(
                 })
               }
             >
-              下一页草稿
+              {displayText('activity', 'nextPageOfDrafts')}
             </NativeButton>
           )}
           {originalDraft && (
-            <section aria-label="原关联草稿">
+            <section aria-label={displayText('activity', 'originallyLinkedDraft')}>
               <p>
                 {originalDraft.association === 'current'
-                  ? '原关联仍有效；此处仅阅读已保存文本。'
-                  : '原关联不可用，文本已保留，没有绑定当前会话。'}
+                  ? displayText('activity', 'originalLinkStillValidSavedTextIs')
+                  : displayText('activity', 'originalLinkUnavailableTextWasRetainedWithout')}
               </p>
               <p>
                 {diagnostics
-                  ? `原会话 ${originalDraft.rootSessionId} · 修订 ${originalDraft.revision}`
-                  : '已保存的原关联草稿'}
+                  ? displayText('activity', 'originalChatRevision', [
+                      originalDraft.rootSessionId,
+                      originalDraft.revision,
+                    ])
+                  : displayText('activity', 'savedOriginallyLinkedDraft')}
               </p>
-              <textarea aria-label="保留的原关联草稿" value={originalDraft.content} readOnly />
+              <textarea
+                aria-label={displayText('activity', 'retainedOriginallyLinkedDraft')}
+                value={originalDraft.content}
+                readOnly
+              />
               <NativeButton type="button" onClick={() => setOriginalDraft(undefined)}>
-                关闭草稿阅读
+                {displayText('activity', 'closeDraftViewer')}
               </NativeButton>
             </section>
           )}
           {state?.creationSubmissions
             .filter((submission) => diagnostics || submission.phase !== 'created')
             .map((submission) => (
-              <section key={submission.input.commandId} aria-label="会话创建意图">
+              <section
+                key={submission.input.commandId}
+                aria-label={displayText('activity', 'chatCreationIntent')}
+              >
                 <p>
-                  {diagnostics ? `原会话 ${submission.input.sessionId} · 创建` : '创建会话：'}
+                  {diagnostics
+                    ? displayText('activity', 'originalChatCreate', [submission.input.sessionId])
+                    : displayText('activity', 'createChat')}
                   {submission.phase === 'pending'
-                    ? '正在提交'
+                    ? displayText('activity', 'submitting')
                     : submission.phase === 'unknown'
-                      ? '结果待核实'
+                      ? displayText('activity', 'resultUnverified')
                       : submission.phase === 'created'
-                        ? '已确认'
-                        : '被拒绝'}
+                        ? displayText('activity', 'confirmed')
+                        : displayText('activity', 'rejected')}
                 </p>
                 <NativeDiagnostic>
                   <p>
-                    原创建命令 {submission.input.commandId} · 原工作区{' '}
+                    {displayText('activity', 'originalCreationCommand')}
+                    {submission.input.commandId} {displayText('activity', 'originalWorkspace')}{' '}
                     {submission.input.workspaceId}
                   </p>
                 </NativeDiagnostic>
@@ -1037,7 +1052,7 @@ export function useTranscript(
                       })
                     }
                   >
-                    核实原创建命令
+                    {displayText('activity', 'verifyOriginalCreationCommand')}
                   </NativeButton>
                 )}
               </section>
@@ -1054,9 +1069,10 @@ export function useTranscript(
         />
       )}
       {selection && state && (
-        <section aria-label="当前会话详情">
+        <section aria-label={displayText('activity', 'currentChatDetails')}>
           {modelInputPort && (
             <ModelInputs
+              text={modelInputText}
               key={`${state.generation}/${selection.storeId}/${selection.session.id}/${modelInputTarget?.revision ?? 0}`}
               client={modelInputPort}
               storeId={selection.storeId}
@@ -1065,12 +1081,18 @@ export function useTranscript(
               initialExecutionId={modelInputTarget?.executionId}
             />
           )}
-          <section aria-label={diagnostics ? 'Runtime logs' : '执行记录'}>
-            <h2>{diagnostics ? 'Runtime logs · 已保存执行' : '执行记录'}</h2>
+          <section
+            aria-label={diagnostics ? 'Runtime logs' : displayText('activity', 'runHistory')}
+          >
+            <h2>
+              {diagnostics
+                ? displayText('activity', 'runtimeLogsSavedExecutions')
+                : displayText('activity', 'runHistory')}
+            </h2>
             <p>
               {diagnostics
-                ? '此处是已保存执行的有限投影，不是全部 Runtime 事件。'
-                : '查看已保存的执行状态与结果。'}
+                ? displayText('activity', 'thisViewShowsSelectedSavedExecutionDetails')
+                : displayText('activity', 'viewSavedExecutionStatusAndResults')}
             </p>
             {selection.executions.map((execution) => (
               <details
@@ -1091,7 +1113,8 @@ export function useTranscript(
                 </summary>
                 <NativeDiagnostic>
                   <p>
-                    原执行 {execution.id} · kind {execution.kind}
+                    {displayText('activity', 'originalRun')}
+                    {execution.id} · kind {execution.kind}
                   </p>
                 </NativeDiagnostic>
                 {execution.kind === 'model' && selection.canReadModelInput && (
@@ -1104,7 +1127,8 @@ export function useTranscript(
                       }))
                     }
                   >
-                    检查原 Model 输入{diagnostics ? ` · ${execution.id}` : ''}
+                    {displayText('activity', 'inspectOriginalModelInput')}
+                    {diagnostics ? ` · ${execution.id}` : ''}
                   </NativeButton>
                 )}
                 {execution.kind === 'job' &&
@@ -1139,7 +1163,8 @@ export function useTranscript(
                         })
                       }
                     >
-                      停止原 Job{diagnostics ? ` · ${execution.id}` : ''}
+                      {displayText('activity', 'stopOriginalJob')}
+                      {diagnostics ? ` · ${execution.id}` : ''}
                     </NativeButton>
                   )}
                 {execution.kind === 'job' &&
@@ -1214,7 +1239,7 @@ export function useTranscript(
                 });
               }}
             >
-              下一页待决请求（替换当前窗口）
+              {displayText('activity', 'nextPendingRequestsReplacesCurrentView')}
             </NativeButton>
           )}
           <NativeButton
@@ -1229,10 +1254,12 @@ export function useTranscript(
               )
             }
           >
-            停止读取待决后页
+            {displayText('activity', 'stopLoadingMorePendingRequests')}
           </NativeButton>
           {selection.permissionUnavailable && (
-            <p role="status">权限事实暂不可核实。权限操作只读；已有选择仍按原身份保留。</p>
+            <p role="status">
+              {displayText('activity', 'permissionsCannotBeVerifiedActionsAreRead')}
+            </p>
           )}
           {selection.permissionUnavailable && (
             <NativeButton
@@ -1249,7 +1276,7 @@ export function useTranscript(
                 })
               }
             >
-              重新核实权限事实
+              {displayText('activity', 'recheckPermissions')}
             </NativeButton>
           )}
           <PermissionPanel
@@ -1326,8 +1353,11 @@ export function useTranscript(
           <div key={submission.intent.commandId}>
             <p>
               {diagnostics
-                ? `原命令 ${submission.intent.commandId}：${submission.phase}`
-                : `提交状态：${submission.phase}`}
+                ? displayText('activity', 'transcriptOriginalCommand', [
+                    submission.intent.commandId,
+                    submission.phase,
+                  ])
+                : displayText('activity', 'transcriptSubmissionStatus', [submission.phase])}
             </p>
             {(diagnostics ||
               ['submitting', 'unknown', 'accepted'].includes(submission.phase) ||
@@ -1345,7 +1375,7 @@ export function useTranscript(
                   })
                 }
               >
-                查询原命令
+                {displayText('activity', 'checkOriginalCommand')}
               </NativeButton>
             )}
             {submission.error && <p role="alert">{submission.error}</p>}
@@ -1373,12 +1403,16 @@ export function useTranscript(
                     })
                   }
                 >
-                  停止原命令
+                  {displayText('activity', 'stopOriginalCommand')}
                 </NativeButton>
               )}
           </div>
         ))}
-      {state?.answerUnavailable && <p role="status">原答复私有记录不可用；不发送新的答复。</p>}
+      {state?.answerUnavailable && (
+        <p role="status">
+          {displayText('activity', 'privateRecordOfTheOriginalResponseUnavailable')}
+        </p>
+      )}
       {(state?.answerSubmissions ?? [])
         .filter(
           (submission) =>
@@ -1390,13 +1424,17 @@ export function useTranscript(
             <p>
               {diagnostics ? (
                 <>
-                  持久原答复 {submission.request.commandId}：{submission.phase} · Store{' '}
+                  {displayText('activity', 'persistedOriginalResponse')}
+                  {submission.request.commandId}：{submission.phase} · Store{' '}
                   {submission.scope.storeId} · Session {submission.scope.sessionId} · Interaction{' '}
                   {submission.interaction.id} · revision {submission.request.expectedRevision} ·{' '}
                   {submission.association}
                 </>
               ) : (
-                <>答复状态：{submission.phase}</>
+                <>
+                  {displayText('activity', 'responseStatus')}
+                  {submission.phase}
+                </>
               )}
             </p>
             <NativeButton
@@ -1415,7 +1453,7 @@ export function useTranscript(
                 })
               }
             >
-              只查原答复
+              {displayText('activity', 'checkOriginalResponseOnly')}
               {diagnostics ? ` · ${submission.request.commandId}` : ''}
             </NativeButton>
           </div>
@@ -1437,8 +1475,11 @@ export function useTranscript(
           <div key={submission.intent.commandId}>
             <p>
               {diagnostics
-                ? `答复原命令 ${submission.intent.commandId}：${submission.phase}`
-                : `答复状态：${submission.phase}`}
+                ? displayText('activity', 'originalResponseCommand', [
+                    submission.intent.commandId,
+                    submission.phase,
+                  ])
+                : displayText('activity', 'transcriptResponseStatus', [submission.phase])}
             </p>
             {submission.phase === 'unknown' && (
               <NativeButton
@@ -1454,7 +1495,7 @@ export function useTranscript(
                   })
                 }
               >
-                查询原答复
+                {displayText('activity', 'checkOriginalResponse')}
               </NativeButton>
             )}
           </div>
@@ -1463,13 +1504,17 @@ export function useTranscript(
         <div key={submission.intent.commandId}>
           <NativeDiagnostic>
             <p>
-              权限原会话 {submission.sessionId} · 根范围 {submission.rootSessionId} · 工作区{' '}
+              {displayText('activity', 'originalPermissionChat')}
+              {submission.sessionId} {displayText('activity', 'rootScope')}
+              {submission.rootSessionId} {displayText('activity', 'workspace')}{' '}
               {submission.workspaceId} · Store {submission.intent.expectedStoreId}
             </p>
           </NativeDiagnostic>
           <PermissionSubmissionStatus
             submission={{
-              commandId: diagnostics ? submission.intent.commandId : '当前操作',
+              commandId: diagnostics
+                ? submission.intent.commandId
+                : displayText('activity', 'currentAction'),
               phase: submission.phase,
               error: submission.error,
             }}
@@ -1488,7 +1533,7 @@ export function useTranscript(
                 })
               }
             >
-              查询原权限选择
+              {displayText('activity', 'checkOriginalPermissionChoice')}
             </NativeButton>
           )}
         </div>
@@ -1651,6 +1696,7 @@ export function useTranscript(
     localFirstSort,
     firstSubmission?.result?.phase,
   ]);
+  const noProjectLabel = displayText('activity', 'noProject');
   const sidebarWorkspaces = useMemo(() => {
     const projects = rawSidebarWorkspaces.filter(({ id }) => !isProjectlessWorkspace(id));
     const sessions = rawSidebarWorkspaces
@@ -1674,7 +1720,7 @@ export function useTranscript(
           ...projects,
           {
             id: projectlessDraftWorkspace,
-            label: projectlessWorkspaceLabel,
+            label: noProjectLabel,
             projectless: true,
             sessions,
             sessionCount: sessions.length,
@@ -1682,7 +1728,7 @@ export function useTranscript(
           },
         ]
       : projects;
-  }, [rawSidebarWorkspaces, pendingFirstRow, initialFirstTitle, localFirstSort]);
+  }, [rawSidebarWorkspaces, pendingFirstRow, initialFirstTitle, localFirstSort, noProjectLabel]);
   const firstHeaderTitle =
     firstTitleScope && (firstVisible || firstSidebarSelection === firstTitleScope.sessionId)
       ? (sidebarWorkspaces

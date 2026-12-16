@@ -12,6 +12,7 @@ test('select all belongs to one visible conversation and preserves editor shortc
   const dom = new JSDOM('<div id="root"></div><input /><div contenteditable>Editor text</div>', {
     pretendToBeVisual: true,
   });
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   const keys = [
     'window',
     'document',
@@ -109,6 +110,7 @@ test('actual Conversation copies only original settled user and host-confirmed f
     url: 'http://localhost',
     pretendToBeVisual: true,
   });
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   const keys = [
     'window',
     'document',
@@ -336,6 +338,7 @@ test('actual Conversation copies only original settled user and host-confirmed f
 
 test('cached copy feedback survives effect reactivation, expires at its original deadline and rejects paused or late copies', async () => {
   const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   const accounting = controlCacheAccounting(dom.window);
   const keys = ['window', 'document', 'IS_REACT_ACT_ENVIRONMENT'] as const;
   const previous = keys.map(

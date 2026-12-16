@@ -35,6 +35,8 @@ import {
 } from '../components/ui/trace';
 import type { ConversationRowLayout, ConversationScrollAnchor } from '../conversation-window';
 import { DeferredProcessContent } from '../DeferredProcessContent';
+import { displayText, useTranslation } from '../i18n';
+
 import { cn } from '../lib/utils';
 import { MessageContent } from '../MessageContent';
 import { MessageCopyButton, type MessageCopyRole } from '../MessageCopyButton';
@@ -82,7 +84,7 @@ export type RetainedEntry = {
 export type SharedTurnSummary =
   | { kind: 'running'; startedAtMs?: number; timerUntilMs?: number; label: string }
   | { kind: 'elapsed'; duration?: number }
-  | { kind: 'notice'; label: string };
+  | { kind: 'notice'; key: 'waiting' | 'stopping' | 'pending' | 'recoveryRequired' };
 
 export function sameEntryFacts(before: readonly unknown[], after: readonly unknown[]) {
   return before.length === after.length && before.every((fact, i) => Object.is(fact, after[i]));
@@ -159,10 +161,10 @@ export function formatTurnElapsed(milliseconds: number): string {
   const hours = Math.floor((totalSeconds % 86_400) / 3600);
   const minutes = Math.floor((totalSeconds % 3600) / 60);
   const seconds = totalSeconds % 60;
-  if (days) return `${days} 天 ${hours} 小时 ${minutes} 分 ${seconds} 秒`;
-  if (hours) return `${hours} 小时 ${minutes} 分 ${seconds} 秒`;
-  if (minutes) return `${minutes} 分 ${seconds} 秒`;
-  return `${seconds} 秒`;
+  if (days) return displayText('activity', 'dHMS', [days, hours, minutes, seconds]);
+  if (hours) return displayText('activity', 'hMS', [hours, minutes, seconds]);
+  if (minutes) return displayText('activity', 'mS', [minutes, seconds]);
+  return displayText('activity', 's', [seconds]);
 }
 
 export function turnElapsedMilliseconds(
@@ -180,13 +182,13 @@ export function turnElapsedMilliseconds(
   return endedAtMs - startedAtMs;
 }
 
-export const runningTurnLabel = '进行中';
-export const agentSummaryTurnLabel = '正在汇总子 Agent 结果';
+export const runningTurnLabel = () => displayText('activity', 'inProgress');
+export const agentSummaryTurnLabel = () => displayText('activity', 'collectingSubagentResults');
 
 export function RunningTurnStatus({
   startedAtMs,
   timerUntilMs,
-  label = runningTurnLabel,
+  label = runningTurnLabel(),
 }: {
   startedAtMs?: number;
   timerUntilMs?: number;
@@ -253,13 +255,15 @@ export function TurnSummary({
   contentIds?: string;
   children: ReactNode;
 }) {
+  const uiText = useTranslation('activity');
+
   return (
     <div className="agent-turn-summary-row">
       <CollapsibleTrigger asChild>
         <Button
           className="agent-turn-summary"
           variant="ghost"
-          aria-label={`${label}，${open ? '收起' : '展开'}本轮处理过程`}
+          aria-label={uiText('turnActivity', [label, open ? uiText('collapse') : uiText('expand')])}
           {...(contentIds ? { 'aria-controls': contentIds } : {})}
         >
           {children}
@@ -332,8 +336,10 @@ export function AgentResultNotice({
   onToggle: (open: boolean) => void;
   onOpenChild?: (messageId: string, executionId: string) => void;
 }) {
+  const uiText = useTranslation('activity');
+
   const panelId = useId();
-  const receiptLabel = '报告已接收';
+  const receiptLabel = uiText('reportReceived');
   const members =
     result.members &&
     result.members.length > 1 &&
@@ -354,18 +360,18 @@ export function AgentResultNotice({
     if (counts.get(name) === 1) return member;
     const position = (positions.get(name) ?? 0) + 1;
     positions.set(name, position);
-    return { ...member, name: `${name || '子 Agent'} #${position}` };
+    return { ...member, name: `${name || uiText('subagent')} #${position}` };
   });
   const received = result.outcome !== 'outcome_unknown';
   const outcomeLabel = childAgentStatusLabels[result.outcome];
   const heading = children
-    ? children.map(({ name }) => name || '子 Agent').join('、')
-    : result.name || '子 Agent';
+    ? children.map(({ name }) => name || uiText('subagent')).join('、')
+    : result.name || uiText('subagent');
   const child = { ...result, identity: result.identity ?? result.childSessionId };
   const openingLabel = children
-    ? `${children.length} 项子 Agent 结果已到齐`
+    ? uiText('allSubagentResultsReceived', [children.length])
     : result.outcome === 'succeeded'
-      ? '子 Agent 报告已到'
+      ? uiText('subagentReportReceived')
       : outcomeLabel;
   const title = opening
     ? `${heading} · ${openingLabel}`
@@ -389,7 +395,7 @@ export function AgentResultNotice({
       key={child.executionId}
       receiptLabel={receivedLabel}
       child={{
-        name: child.name || '子 Agent',
+        name: child.name || uiText('subagent'),
         identity: child.identity,
         status: child.outcome,
         onOpen: onOpenChild ? () => onOpenChild(messageId, child.executionId) : undefined,
@@ -487,7 +493,12 @@ export function AgentMailNotice({
   openFile?: (path: string) => void;
   renderContent?: (message: Message, open?: boolean) => ReactNode;
 }) {
-  const title = `${mail.name || '子'} Agent 来信${mail.contentComplete ? '' : ' · 正文未完整读取'}`;
+  const uiText = useTranslation('activity');
+
+  const title = uiText('agentMail', [
+    mail.name || uiText('sub'),
+    mail.contentComplete ? '' : uiText('incompleteBody'),
+  ]);
   return (
     <TraceCollapsible asChild open={expanded} onOpenChange={onToggle}>
       <article
@@ -501,7 +512,7 @@ export function AgentMailNotice({
           title={title}
           expanded={expanded}
           renderDetails={() => (
-            <section className="agent-message-details" aria-label="来信正文">
+            <section className="agent-message-details" aria-label={uiText('messageBody')}>
               <CodeCopyEligibilityContext.Provider value={false}>
                 {renderContent
                   ? renderContent(message, expanded)
@@ -556,6 +567,8 @@ export const MessageItem = memo(function MessageItem({
   turnDiff?: ReactNode;
   turnOutputs?: ReactNode;
 }) {
+  const uiText = useTranslation('activity');
+
   const [metadataNow, setMetadataNow] = useState(() => Date.now());
   // Raw model reasoning is never part of the readable transcript.
   if (message.role === 'thinking') return null;
@@ -627,7 +640,7 @@ export const MessageItem = memo(function MessageItem({
         viewportProps={{
           role: 'region',
           tabIndex: 0,
-          'aria-label': `${message.title || '子 Agent'}的工具步骤`,
+          'aria-label': uiText('toolStepsFor', [message.title || uiText('subagent')]),
         }}
       >
         {steps}
@@ -643,7 +656,7 @@ export const MessageItem = memo(function MessageItem({
             ...message,
             role: 'tool',
             toolName: 'task',
-            title: '运行子 Agent',
+            title: uiText('runSubagent'),
             arguments: { name: message.title, task_id: taskId },
             text: '',
           },
@@ -676,9 +689,11 @@ export const MessageItem = memo(function MessageItem({
           )
         : 0;
     const accountingLabel = accounting
-      ? `估算的上下文 token 数从 ${accounting.beforeTokens} 变为 ${accounting.afterTokens}${
-          reductionPercent > 0 ? `，减少约 ${reductionPercent}%` : ''
-        }`
+      ? uiText('estimatedContextChangedFromToTokens', [
+          accounting.beforeTokens,
+          accounting.afterTokens,
+          reductionPercent > 0 ? uiText('aboutLess', [reductionPercent]) : '',
+        ])
       : undefined;
     return (
       <article className={`message context-compacted ${message.status ?? ''}`}>
@@ -702,16 +717,20 @@ export const MessageItem = memo(function MessageItem({
           >
             {accounting ? (
               <>
-                <span className="sr-only">已压缩上下文。{accountingLabel}</span>
+                <span className="sr-only">
+                  {uiText('contextCompacted')}
+                  {accountingLabel}
+                </span>
                 <span className="context-compression-result" aria-hidden="true">
                   <span>
-                    上下文已压缩至约{' '}
+                    {uiText('contextCompactedToAbout')}{' '}
                     <span className="whitespace-nowrap">
                       <strong>{formatTokenQuantity(accounting.afterTokens)}</strong> tokens
                     </span>
                   </span>
                   <span className="whitespace-nowrap">
-                    压缩前约 {formatTokenQuantity(accounting.beforeTokens)}
+                    {uiText('aboutThisMuchBeforeCompaction').trimEnd()}{' '}
+                    {formatTokenQuantity(accounting.beforeTokens)}
                   </span>
                 </span>
               </>
@@ -774,7 +793,7 @@ export const MessageItem = memo(function MessageItem({
       onFocus={hasMetadata ? () => setMetadataNow(Date.now()) : undefined}
       data-input-kind={message.inputKind}
       data-message-id={message.id}
-      aria-label={message.role === 'user' ? '用户消息' : '助手消息'}
+      aria-label={message.role === 'user' ? uiText('userMessage') : uiText('assistantMessage')}
       tabIndex={-1}
     >
       {message.role === 'user' && renderAttachments?.(message)}
@@ -792,10 +811,10 @@ export const MessageItem = memo(function MessageItem({
                     role={message.delivery === 'sending' ? 'status' : 'alert'}
                   >
                     {message.delivery === 'sending'
-                      ? '正在发送…'
+                      ? uiText('sending')
                       : message.delivery === 'failed'
-                        ? '发送失败，可在输入框中重试'
-                        : '发送结果待确认，请检查会话状态'}
+                        ? uiText('sendFailedRetryInTheInputBox')
+                        : uiText('deliveryUnconfirmedCheckChatStatus')}
                   </small>
                 )}
               </>
@@ -816,10 +835,10 @@ export const MessageItem = memo(function MessageItem({
                 role={message.delivery === 'sending' ? 'status' : 'alert'}
               >
                 {message.delivery === 'sending'
-                  ? '正在发送…'
+                  ? uiText('sending')
                   : message.delivery === 'failed'
-                    ? '发送失败，可在输入框中重试'
-                    : '发送结果待确认，请检查会话状态'}
+                    ? uiText('sendFailedRetryInTheInputBox')
+                    : uiText('deliveryUnconfirmedCheckChatStatus')}
               </small>
             )}
           </>
@@ -846,8 +865,8 @@ export const MessageItem = memo(function MessageItem({
               <span className="sr-only">{timestamp.full}</span>
             </time>
           ) : message.pendingSave ? null : (
-            <span className="message-time" title="没有可核实的消息记录时间">
-              时间未知
+            <span className="message-time" title={uiText('noVerifiedMessageTimestamp')}>
+              {uiText('unknownTime')}
             </span>
           )}
         </footer>
@@ -896,14 +915,16 @@ export function ConversationJump({
   busy: boolean;
   onJump: (scrollToEnd: ReturnType<typeof useMessageScroller>['scrollToEnd']) => void;
 }) {
+  const copy = useTranslation('common');
+
   const { scrollToEnd } = useMessageScroller();
   return (
     <div className="conversation-jump">
       <Button
         className="jump-latest"
         size="icon"
-        aria-label="回到最新消息"
-        title="回到最新消息"
+        aria-label={copy('latest')}
+        title={copy('latest')}
         onClick={() => onJump(scrollToEnd)}
       >
         {busy ? (

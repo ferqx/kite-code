@@ -17,6 +17,7 @@ function fixture(sources: Record<string, string>): string {
     ai: 'packages/ai',
     agent: 'packages/agent',
     client: 'packages/client',
+    i18n: 'packages/i18n',
     ui: 'packages/ui',
     service: 'apps/service',
     cli: 'apps/cli',
@@ -692,4 +693,22 @@ test('an explicit UI builder owns IO while UI source cannot import its IO or a l
       (v) => v.rule === 'target-no-legacy-engine',
     ),
   ).toBe(true);
+});
+
+test('desktop translation resources stay independent of UI and platform runtimes', () => {
+  const root = fixture({
+    'packages/i18n/src/index.ts': 'export * from "./locale";',
+    'packages/i18n/src/locale.ts':
+      'import "react"; import "electron"; import "../../ui/src/index";',
+    'packages/ui/src/index.ts': 'export {};',
+    'apps/desktop/src/index.ts': 'import "@kite-ai/i18n";',
+  });
+  const { violations } = checkUnifiedAgentBoundary(root);
+  expect(
+    violations
+      .filter((v) => v.rule === 'i18n-dependency')
+      .map((v) => v.detail)
+      .sort(),
+  ).toEqual(['../../ui/src/index', 'electron', 'react']);
+  expect(violations.some((v) => v.file === 'apps/desktop/src/index.ts')).toBe(false);
 });

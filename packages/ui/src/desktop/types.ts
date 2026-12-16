@@ -273,6 +273,8 @@ export interface Message {
   /** Host confirmed no page was used. This step cannot anchor a later card. */
   readonly browserNoPage?: true;
   readonly browserWaitExpired?: true;
+  /** Host-verified presentation metadata, independent of translated titles. */
+  readonly browserOperation?: 'wait' | 'script' | 'structured';
   /** Verified script task and opaque original-page identities. Display only. */
   readonly browserTask?: {
     readonly id: string;

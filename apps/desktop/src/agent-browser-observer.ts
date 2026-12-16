@@ -1,4 +1,6 @@
 import type { ExtensionCatalogue, Json, PublicView } from '@kite-ai/client';
+import { displayText } from '@kite-ai/ui/desktop/messages';
+
 import {
   AGENT_BROWSER_EXTENSION,
   type AgentBrowserView,
@@ -218,8 +220,8 @@ export class AgentBrowserObserver {
           loading: false,
           error:
             cause instanceof Error && cause.message === 'browser_view_stale'
-              ? '收到过期画面，等待最新状态。'
-              : '暂时无法读取浏览器，正在重新核实。',
+              ? displayText('activity', 'receivedAnOutdatedFrameWaitingForThe')
+              : displayText('activity', 'cannotReadTheBrowserRightNowChecking'),
         });
       }
       delay = 1000;
@@ -252,7 +254,7 @@ export class AgentBrowserObserver {
       return false;
     this.pending.delete(commandId);
     if (result.outcome !== 'succeeded') {
-      this.actionError = '浏览器操作未完成；请核对最新状态后再决定。';
+      this.actionError = displayText('activity', 'browserActionIncompleteCheckTheLatestState');
       this.publish({ error: this.actionError });
     } else this.publish({});
     return true;

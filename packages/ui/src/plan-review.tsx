@@ -7,6 +7,8 @@ import { AnswerChoices, useAnswerSubmission } from './answer-form';
 import { Button } from './desktop/components/ui/button';
 import { ScrollArea } from './desktop/components/ui/scroll-area';
 import { Textarea } from './desktop/components/ui/textarea';
+import { displayText, useTranslation } from './desktop/i18n';
+
 import { MessageContent } from './desktop/MessageContent';
 import { parseDesktopMarkdown } from './desktop/markdown-parser';
 import { PromptEditor } from './desktop/PromptEditor';
@@ -27,9 +29,24 @@ type PlanAnswerHandler = (
 export type PlanReviewDraft = { feedback: string; decision?: PlanDecision };
 
 const planDecisions = [
-  { decision: 'approve', title: '批准此版本' },
-  { decision: 'revise', title: '要求修改' },
-  { decision: 'deny', title: '拒绝计划' },
+  {
+    decision: 'approve',
+    get title() {
+      return displayText('interaction', 'approveThisVersion');
+    },
+  },
+  {
+    decision: 'revise',
+    get title() {
+      return displayText('interaction', 'requestChanges');
+    },
+  },
+  {
+    decision: 'deny',
+    get title() {
+      return displayText('interaction', 'rejectPlan');
+    },
+  },
 ] as const;
 export type PlanReviewAttachment = {
   phase: 'idle' | 'loading' | 'failed' | 'loaded';
@@ -66,6 +83,8 @@ export function PlanReviewPanel({
   showPlanIdentity?: boolean;
   children?: ReactNode;
 }) {
+  const localize = useTranslation('interaction');
+
   const plan = describePlanReview(interaction.request);
   const request =
     interaction.request &&
@@ -79,24 +98,24 @@ export function PlanReviewPanel({
   const submissionStatus =
     submission &&
     {
-      saved: '正在提交审阅答复…',
-      submitting: '正在提交审阅答复…',
-      accepted: '答复已提交，待确认',
-      unknown: '答复结果待确认',
-      failed: '答复提交失败',
+      saved: localize('submittingReview'),
+      submitting: localize('submittingReview'),
+      accepted: localize('submittedAwaitingConfirmation'),
+      unknown: localize('outcomePending'),
+      failed: localize('submissionFailed'),
     }[submission.phase];
   const status =
     answer && interaction.acceptedDecisionRevision === interaction.revision
       ? {
-          approve: '已批准',
-          deny: nativeDocument ? '已跳过' : '已拒绝',
-          revise: answer.asUserMessage ? '已回复' : '已要求修改',
+          approve: localize('approved'),
+          deny: nativeDocument ? localize('skipped') : localize('denied'),
+          revise: answer.asUserMessage ? localize('replied') : localize('changesRequested'),
         }[answer.decision]
       : interaction.state === 'cancelled'
-        ? '已取消'
+        ? localize('cancelled')
         : answer
-          ? '答复已保存，待确认'
-          : (submissionStatus ?? '等待审阅');
+          ? localize('savedAwaitingConfirmation')
+          : (submissionStatus ?? localize('awaitingReview'));
   const needsAttachment = attachment && completeContent === undefined;
   const pending = interaction.state === 'pending';
   const answerInteraction = pending && (!nativeDocument || onAnswer !== undefined);
@@ -116,7 +135,7 @@ export function PlanReviewPanel({
                   data-plan-document-load=""
                   onClick={attachment.read}
                 >
-                  读取完整计划
+                  {localize('loadFullPlan')}
                 </Button>
                 {attachment.phase === 'loading' && (
                   <Button
@@ -124,14 +143,16 @@ export function PlanReviewPanel({
                     variant="ghost"
                     onClick={attachment.cancel}
                   >
-                    取消读取
+                    {localize('planReviewCancelLoading')}
                   </Button>
                 )}
               </>
             ) : (
-              <p role="status">暂时无法读取完整计划。</p>
+              <p role="status">{localize('fullPlanUnavailable')}</p>
             )}
-            {attachment.phase === 'failed' && <p role="alert">完整计划未能核实，请重新读取。</p>}
+            {attachment.phase === 'failed' && (
+              <p role="alert">{localize('fullPlanUnverifiedReload')}</p>
+            )}
           </div>
         </>
       ) : (
@@ -146,20 +167,20 @@ export function PlanReviewPanel({
         />
       )}
       {answer?.feedback && !answer.asUserMessage && (
-        <section className="plan-review-feedback" aria-label="审阅意见">
-          <h4>审阅意见</h4>
+        <section className="plan-review-feedback" aria-label={localize('feedback')}>
+          <h4>{localize('feedback')}</h4>
           <p>{answer.feedback}</p>
         </section>
       )}
       {attachment && completeContent !== undefined && (
         <details className="plan-review-original">
-          <summary>完整原附件</summary>
+          <summary>{localize('fullOriginalAttachment')}</summary>
           <pre data-complete-attachment="verified">{completeContent}</pre>
         </details>
       )}
       {showPlanIdentity && (
         <details className="plan-review-original">
-          <summary>原请求与身份</summary>
+          <summary>{localize('originalRequestAndIdentity')}</summary>
           {children ?? <pre>{JSON.stringify(request, null, 2)}</pre>}
         </details>
       )}
@@ -170,7 +191,10 @@ export function PlanReviewPanel({
     return (
       <>
         {createPortal(
-          <section className="plan-review plan-review-document-card" aria-label="计划内容">
+          <section
+            className="plan-review plan-review-document-card"
+            aria-label={localize('planContent')}
+          >
             {document}
           </section>,
           documentTarget,
@@ -199,12 +223,16 @@ export function PlanReviewPanel({
         .filter(Boolean)
         .join(' ')}
       data-answer-interaction={answerInteraction ? '' : undefined}
-      aria-label="计划审阅"
+      aria-label={localize('planReview')}
     >
       {!nativeDocument && (
         <header className="plan-review-header">
-          <h3>计划审阅</h3>
-          {version && <span>版本 {version}</span>}
+          <h3>{localize('planReview')}</h3>
+          {version && (
+            <span>
+              {localize('planReviewVersion')} {version}
+            </span>
+          )}
           <span className="plan-review-status" role="status">
             {status}
           </span>
@@ -228,7 +256,7 @@ export function PlanReviewPanel({
 }
 
 function PlanDocumentHeading({
-  title = '计划',
+  title = displayText('interaction', 'plan'),
   version,
   status,
   action,
@@ -238,6 +266,8 @@ function PlanDocumentHeading({
   status?: string;
   action?: ReactNode;
 }) {
+  const localize = useTranslation('interaction');
+
   return (
     <header className="plan-review-document-heading">
       <HugeiconsIcon icon={File01Icon} aria-hidden="true" />
@@ -246,7 +276,7 @@ function PlanDocumentHeading({
         <div className="plan-review-document-tools">
           {(version || status) && (
             <div className="plan-review-document-meta">
-              {version && <span>第 {version} 版</span>}
+              {version && <span>{localize('planVersionNumber', { version })}</span>}
               {status && <span role="status">{status}</span>}
             </div>
           )}
@@ -274,6 +304,8 @@ const PlanBody = memo(function PlanBody({
   initialExpanded?: boolean;
   onExpanded?: (expanded: boolean) => void;
 }) {
+  const localize = useTranslation('interaction');
+
   let plan: Record<string, unknown> | undefined;
   try {
     const value = JSON.parse(content);
@@ -327,19 +359,19 @@ const PlanBody = memo(function PlanBody({
     return content ? (
       <ScrollArea
         viewportClassName="plan-review-reading"
-        viewportProps={{ role: 'region', 'aria-label': '计划原文', tabIndex: 0 }}
+        viewportProps={{ role: 'region', 'aria-label': localize('originalPlan'), tabIndex: 0 }}
       >
         <pre className="plan-review-source">{content}</pre>
       </ScrollArea>
     ) : (
-      <p>计划正文不可用。</p>
+      <p>{localize('planUnavailable')}</p>
     );
   return (
     <div className="plan-review-document">
       <h4 className="plan-review-title">{plan.title as string}</h4>
       <ScrollArea
         viewportClassName="plan-review-reading"
-        viewportProps={{ role: 'region', 'aria-label': '完整计划正文', tabIndex: 0 }}
+        viewportProps={{ role: 'region', 'aria-label': localize('fullPlanText'), tabIndex: 0 }}
       >
         <PlanMarkdown
           body={plan.body as string}
@@ -350,13 +382,15 @@ const PlanBody = memo(function PlanBody({
   );
 });
 function PlanMarkdown({ body, steps }: { body: string; steps: { id: string; title: string }[] }) {
+  const localize = useTranslation('interaction');
+
   return (
     <>
       <MessageContent text={body} />
       <section className="plan-review-steps">
-        <h5>计划步骤</h5>
+        <h5>{localize('planSteps')}</h5>
         <div className="typeset typeset-chat">
-          <ol aria-label="计划步骤">
+          <ol aria-label={localize('planSteps')}>
             {steps.map((step, index) => (
               <li key={`${index}:${step.id}`}>{step.title}</li>
             ))}
@@ -394,6 +428,8 @@ function ExpandablePlanBody({
   onExpanded?: (expanded: boolean) => void;
   children: ReactNode;
 }) {
+  const localize = useTranslation('interaction');
+
   const [expanded, setExpanded] = useState(initialExpanded);
   const bodyId = useId();
   const excerpt = !expanded && planExcerpt(markdown);
@@ -417,7 +453,7 @@ function ExpandablePlanBody({
                 onExpanded?.(next);
               }}
             >
-              {expanded ? '收起完整计划' : '展开完整计划'}
+              {expanded ? localize('collapseFullPlan') : localize('expandFullPlan')}
               <HugeiconsIcon icon={ArrowDown01Icon} aria-hidden="true" />
             </Button>
           )
@@ -429,11 +465,11 @@ function ExpandablePlanBody({
         </div>
       )}
       {expanded && children && (
-        <section id={bodyId} className="plan-review-expanded" aria-label="完整计划正文">
+        <section id={bodyId} className="plan-review-expanded" aria-label={localize('fullPlanText')}>
           {children}
         </section>
       )}
-      {!children && <p>计划正文不可用。</p>}
+      {!children && <p>{localize('planUnavailable')}</p>}
     </div>
   );
 }
@@ -457,6 +493,8 @@ function NativePlanReviewForm({
   initialDraft?: PlanReviewDraft;
   onDraftChange?: (draft: PlanReviewDraft) => void;
 }) {
+  const localize = useTranslation('interaction');
+
   const unavailable = disabled || !onAnswer || !!readonlyReason;
   const [feedback, setFeedback] = useState(initialDraft?.feedback ?? '');
   const { submitting, error, send } = useAnswerSubmission(
@@ -466,7 +504,7 @@ function NativePlanReviewForm({
         interaction,
         serializePlanReviewAnswer(interaction.request, decision, feedback, decision !== 'deny'),
       ),
-    () => '审阅答复提交失败，请重试。',
+    () => localize('reviewFailedRetry'),
   );
   const blocked = unavailable || submitting;
   const hasFeedback = feedback.trim().length > 0;
@@ -476,7 +514,11 @@ function NativePlanReviewForm({
   }
   if (awaitingDocument) return <div className="plan-review-placeholder" aria-hidden="true" />;
   return (
-    <section className="plan-review-composer" aria-label="计划审阅" data-answer-interaction="">
+    <section
+      className="plan-review-composer"
+      aria-label={localize('planReview')}
+      data-answer-interaction=""
+    >
       {readonlyReason ? (
         <p className="plan-review-composer-note" role="status">
           {readonlyReason}
@@ -492,7 +534,7 @@ function NativePlanReviewForm({
           <header className="plan-review-composer-heading">
             <h3>
               <HugeiconsIcon icon={File01Icon} size={15} aria-hidden="true" />
-              计划审阅
+              {localize('planReview')}
             </h3>
             {submissionStatus && (
               <p className="plan-review-composer-note" role="status">
@@ -511,8 +553,8 @@ function NativePlanReviewForm({
               <ReadGate blocked={blocked}>
                 <PromptEditor
                   scopeKey={questionDraftKey(interaction)}
-                  label="审阅意见"
-                  placeholder="输入意见"
+                  label={localize('feedback')}
+                  placeholder={localize('enterFeedback')}
                   disabled={false}
                   maxLength={planReviewFeedbackLimit}
                   value={feedback}
@@ -525,7 +567,7 @@ function NativePlanReviewForm({
               </ReadGate>
             </div>
             <fieldset className="plan-review-composer-decisions">
-              <legend className="sr-only">审阅决定</legend>
+              <legend className="sr-only">{localize('reviewDecision')}</legend>
               <Button
                 type="button"
                 size="sm"
@@ -533,11 +575,11 @@ function NativePlanReviewForm({
                 disabled={blocked}
                 onClick={() => void send({ decision: 'deny' })}
               >
-                跳过
+                {localize('skip')}
               </Button>
               {hasFeedback ? (
                 <Button key="revise" type="submit" size="sm" disabled={!canReply}>
-                  发送修改建议
+                  {localize('sendSuggestions')}
                 </Button>
               ) : (
                 <Button
@@ -545,9 +587,14 @@ function NativePlanReviewForm({
                   type="button"
                   size="sm"
                   disabled={blocked}
-                  onClick={() => void send({ decision: 'approve', feedback: '开始实施此计划' })}
+                  onClick={() =>
+                    void send({
+                      decision: 'approve',
+                      feedback: '开始实施此计划',
+                    })
+                  }
                 >
-                  实施此计划
+                  {localize('implementPlan')}
                 </Button>
               )}
             </fieldset>
@@ -571,6 +618,8 @@ function PlanReviewForm({
   initialDraft?: PlanReviewDraft;
   onDraftChange?: (draft: PlanReviewDraft) => void;
 }) {
+  const localize = useTranslation('interaction');
+
   const formId = useId();
   const [draft, setDraft] = useState<PlanReviewDraft>(() => initialDraft ?? { feedback: '' });
   const current = useRef(draft);
@@ -578,7 +627,7 @@ function PlanReviewForm({
     disabled,
     ({ decision, feedback }: { decision: PlanDecision; feedback: string }) =>
       onAnswer(interaction, serializePlanReviewAnswer(interaction.request, decision, feedback)),
-    () => '审阅答复提交失败，请重试。',
+    () => localize('reviewFailedRetry'),
   );
   function change(next: PlanReviewDraft) {
     current.current = next;
@@ -588,7 +637,7 @@ function PlanReviewForm({
   return (
     <form
       className="questionnaire plan-review-form"
-      aria-label="审阅决定"
+      aria-label={localize('reviewDecision')}
       onSubmit={(event) => {
         event.preventDefault();
         const { decision, feedback } = current.current;
@@ -606,7 +655,7 @@ function PlanReviewForm({
             }
           />
           <label className="questionnaire-text-answer" htmlFor={`${formId}-feedback`}>
-            <span>审阅意见（选填）</span>
+            <span>{localize('feedbackOptional')}</span>
             <Textarea
               id={`${formId}-feedback`}
               rows={2}
@@ -623,7 +672,7 @@ function PlanReviewForm({
       <footer className="questionnaire-actions">
         <div className="questionnaire-navigation">
           <Button type="submit" size="sm" disabled={disabled || submitting || !draft.decision}>
-            {submitting && !disabled ? '正在提交…' : '提交审阅'}
+            {submitting && !disabled ? localize('planReviewSubmitting') : localize('submitReview')}
           </Button>
         </div>
       </footer>

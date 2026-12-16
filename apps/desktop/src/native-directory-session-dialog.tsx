@@ -10,6 +10,7 @@ import {
   Input,
   SettingsActionIcon,
 } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useRef, useState } from 'react';
 import type { NativeSessionFacts } from './native-bridge';
 import { NativeToast, type NativeToastProps } from './native-message';
@@ -40,6 +41,8 @@ export function NativeDirectorySessionDialog({
   observeAvailable: boolean;
   toast: NativeToastProps;
 }) {
+  const uiText = useTranslation('activity');
+
   const [editedTitle, setEditedTitle] = useState<string>();
   const [toastHost, setToastHost] = useState<HTMLDivElement | null>(null);
   const rename = dialog.kind === 'rename';
@@ -70,12 +73,10 @@ export function NativeDirectorySessionDialog({
         <DialogHeader>
           <DialogTitle>
             <SettingsActionIcon name={rename ? 'edit' : 'remove'} />
-            {rename ? '重命名会话' : '删除会话？'}
+            {rename ? uiText('renameChat') : uiText('deleteChat')}
           </DialogTitle>
           <DialogDescription className={rename ? 'sr-only' : 'break-words'}>
-            {rename
-              ? '输入新的会话名称。'
-              : '此会话及其中的聊天记录将被删除，且无法恢复。附件原文件会保留。'}
+            {rename ? uiText('enterANewChatName') : uiText('theChatAndItsHistoryWillBe')}
           </DialogDescription>
         </DialogHeader>
         <form
@@ -88,18 +89,18 @@ export function NativeDirectorySessionDialog({
           {rename && (
             <Input
               ref={input}
-              aria-label="会话名称"
-              placeholder="新对话"
+              aria-label={uiText('chatName')}
+              placeholder={uiText('newChat')}
               value={title}
               readOnly={pending}
               onChange={(event) => setEditedTitle(event.target.value)}
             />
           )}
-          {rename && bytes > 4096 && <p role="alert">会话名称过长。</p>}
-          {!observeAvailable && <p role="status">会话暂不可用，等待连接恢复。</p>}
+          {rename && bytes > 4096 && <p role="alert">{uiText('chatNameTooLong')}</p>}
+          {!observeAvailable && <p role="status">{uiText('chatUnavailableWaitingToReconnect')}</p>}
           <DialogFooter>
             <Button ref={cancel} variant="outline" disabled={pending} onClick={onClose}>
-              取消
+              {uiText('cancel')}
             </Button>
             {dialog.needsObservation ? (
               <Button
@@ -114,7 +115,7 @@ export function NativeDirectorySessionDialog({
                 }}
               >
                 <ButtonSpinner active={pending} />
-                重新核对
+                {uiText('directorySessionDialogCheckAgain')}
               </Button>
             ) : (
               <Button
@@ -126,7 +127,7 @@ export function NativeDirectorySessionDialog({
                 aria-busy={pending || undefined}
               >
                 <ButtonSpinner active={pending} />
-                {rename ? '保存' : '删除'}
+                {rename ? uiText('save') : uiText('delete')}
               </Button>
             )}
           </DialogFooter>

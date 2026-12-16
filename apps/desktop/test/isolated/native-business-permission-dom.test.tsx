@@ -240,12 +240,12 @@ test('plan review hides permissions while ordinary questions retain their scoped
     const editor = document.querySelector('[aria-label="当前会话私有草稿"]');
     expect(editor).not.toBeNull();
     for (const [next, label] of [
-      ['auto', 'Automatic check'],
-      ['full', 'Full permission'],
-      ['auto', 'Automatic check'],
-      ['accept_edits', 'Request Approval'],
-      ['full', 'Full permission'],
-      ['accept_edits', 'Request Approval'],
+      ['auto', '自动审核'],
+      ['full', '完全访问'],
+      ['auto', '自动审核'],
+      ['accept_edits', '工作区内修改'],
+      ['full', '完全访问'],
+      ['accept_edits', '工作区内修改'],
     ] as const) {
       expect(document.querySelector('[aria-label="当前会话私有草稿"]')).toBe(editor);
       const before = mutations.length;
@@ -262,7 +262,7 @@ test('plan review hides permissions while ordinary questions retain their scoped
     }
     expect(confirmations).toBe(2);
     const unchanged = mutations.length;
-    await choose('Full permission');
+    await choose('完全访问');
     permissionUnavailable = true;
     await act(async () => watcher?.());
     await settle();
@@ -278,7 +278,7 @@ test('plan review hides permissions while ordinary questions retain their scoped
 
     expect(document.querySelector('[aria-label="当前会话私有草稿"]')).not.toBeNull();
     expect(document.querySelector('[data-permission-trigger]')).not.toBeNull();
-    await choose('Automatic check');
+    await choose('自动审核');
     await settle();
     expect(state().selection!.permissions!.mode.mode).toBe('auto');
     expect(answers).toBe(0);

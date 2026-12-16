@@ -1,4 +1,6 @@
 import { parseDecimal64, type TrajectoryProjection } from '@kite-ai/trajectory';
+import { displayText } from '../i18n';
+
 import { buildTrajectoryTree, type TrajectoryTreeNode } from './tree';
 
 export interface RelatedTrajectoryScope {
@@ -151,22 +153,28 @@ export function composeTrajectoryScopes(
   for (const candidate of candidates) {
     const { entry, parent } = candidate;
     if (!candidate.valid) {
-      notices(parent ?? tree.root, '子执行范围、固定位置或准确轮次关联尚未核实，未拼接内部记录。');
+      notices(
+        parent ?? tree.root,
+        displayText('content', 'childScopePositionOrTurnUnverifiedRecords'),
+      );
       continue;
     }
     if ((owners.get(candidate.key)?.size ?? 0) > 1) {
-      notices(parent, '同一子执行对应多个承载节点，未选择任意父级。');
+      notices(parent, displayText('content', 'multipleParentsNoneSelected'));
       continue;
     }
     if ((fingerprints.get(candidate.key)?.size ?? 0) > 1) {
-      notices(parent, '同一子执行的固定位置记录冲突，未拼接内部记录。');
+      notices(parent, displayText('content', 'conflictingChildPositionsRecordsNotMerged'));
       continue;
     }
     const fingerprint = JSON.stringify(entry.projection.sourceEventIds);
     const previous = seenScopes.get(candidate.key);
     if (previous !== undefined) {
       if (previous !== fingerprint)
-        notices(parent, '同一子执行的固定位置记录冲突，保留首次核实范围。');
+        notices(
+          parent,
+          displayText('content', 'conflictingChildPositionsFirstVerifiedScopeRetained'),
+        );
       continue;
     }
     const childEvents = entry.projection.eventIndex ?? [];
@@ -178,7 +186,7 @@ export function composeTrajectoryScopes(
       sequences.size !== childEvents.length ||
       childEvents.some((event) => events.has(event.eventId) || occupied.has(event.sequence))
     ) {
-      notices(parent, '子执行与已有范围的记录身份冲突，未拼接重复记录。');
+      notices(parent, displayText('content', 'childIdentityConflictDuplicateRecordsOmitted'));
       continue;
     }
     const childTree = buildTrajectoryTree(entry.projection, []);
@@ -193,7 +201,7 @@ export function composeTrajectoryScopes(
     const prefix = `scope:${JSON.stringify([candidate.key, entry.parentNodeId])}:`;
     const nodeIds = new Map([...childTree.byId.keys()].map((id) => [id, prefix + id]));
     if ([...nodeIds.values()].some((id) => tree.byId.has(id))) {
-      notices(parent, '子执行的展示身份冲突，未覆盖已有节点。');
+      notices(parent, displayText('content', 'childDisplayConflictExistingNodeRetained'));
       continue;
     }
     for (const node of childTree.byId.values()) {
@@ -214,7 +222,7 @@ export function composeTrajectoryScopes(
         )
       ) {
         const notice = node.relationNotice
-          ?.replace('原关联执行不在当前范围内或关联不唯一。', '')
+          ?.replace(displayText('content', 'relatedExecutionOutsideScopeOrAmbiguous'), '')
           .trim();
         node.relationNotice = notice || undefined;
       }
@@ -225,7 +233,7 @@ export function composeTrajectoryScopes(
           : node.parentId
             ? nodeIds.get(node.parentId)!
             : entry.parentNodeId;
-      if (originalId === childRootId) node.label = '子 Agent 执行';
+      if (originalId === childRootId) node.label = displayText('content', 'subagentRun');
       tree.byId.set(node.id, node);
     }
     parent!.children.push(childTree.root);

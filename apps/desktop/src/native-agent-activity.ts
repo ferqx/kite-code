@@ -1,5 +1,7 @@
 import type { BackgroundExecutionItem, Execution, Message } from '@kite-ai/client';
 import type { ToolActivity } from '@kite-ai/ui/desktop';
+import { displayText } from '@kite-ai/ui/desktop/messages';
+
 import type { ComponentProps } from 'react';
 import type { NativeSelection } from './native-bridge';
 import { nativeToolPresentationKey, verifiedNativeAgentControl } from './native-tool-messages';
@@ -71,7 +73,7 @@ export function nativeAgentActivities(
         started: Boolean(childRun),
         childAgent: {
           identity: JSON.stringify([storeId, childSession.id]),
-          name: childSession.title || '子 Agent',
+          name: childSession.title || displayText('activity', 'subagent'),
           workStatus: execution.status,
         },
       },

@@ -11,6 +11,8 @@ import {
 import { Input } from './components/ui/input';
 import { ScrollArea } from './components/ui/scroll-area';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './components/ui/tabs';
+import { useTranslation } from './i18n';
+
 import { ScheduledTaskCard } from './ScheduledTaskCard';
 import { ScheduledTaskDetails } from './ScheduledTaskDetails';
 import { ScheduledTaskEditor } from './ScheduledTaskEditor';
@@ -30,6 +32,8 @@ export { validScheduledTaskDraft } from './scheduled-task-types';
 type Editor = { trigger: HTMLButtonElement; task?: ScheduledTaskSummary };
 
 export function ScheduledTasks(props: ScheduledTasksProps & { backLinkHost?: HTMLElement | null }) {
+  const localize = useTranslation('content');
+
   const titleId = useId();
   const searchId = useId();
   const title = useRef<HTMLHeadingElement>(null);
@@ -91,7 +95,7 @@ export function ScheduledTasks(props: ScheduledTasksProps & { backLinkHost?: HTM
     <>
       {!props.onCreate && (
         <p className="scheduled-unavailable" role="note">
-          当前无法新建定时任务。
+          {localize('cannotCreateTask')}
         </p>
       )}
       {props.error && (
@@ -100,7 +104,7 @@ export function ScheduledTasks(props: ScheduledTasksProps & { backLinkHost?: HTM
         </p>
       )}
       {visible.length ? (
-        <section ref={list} className="scheduled-list" aria-label="定时任务列表">
+        <section ref={list} className="scheduled-list" aria-label={localize('scheduledTasksList')}>
           {visible.map((task) => (
             <ScheduledTaskCard
               key={task.id}
@@ -114,7 +118,7 @@ export function ScheduledTasks(props: ScheduledTasksProps & { backLinkHost?: HTM
       ) : props.tasks.length ? (
         <section className="scheduled-empty scheduled-filter-empty">
           <HugeiconsIcon icon={Search01Icon} aria-hidden="true" />
-          <h2>无匹配定时任务</h2>
+          <h2>{localize('noMatchingTasks')}</h2>
           <Button
             variant="secondary"
             onClick={() => {
@@ -124,7 +128,7 @@ export function ScheduledTasks(props: ScheduledTasksProps & { backLinkHost?: HTM
               searchInput.current?.focus();
             }}
           >
-            清除筛选
+            {localize('clearFilters')}
           </Button>
         </section>
       ) : !props.loading && !props.error ? (
@@ -132,8 +136,8 @@ export function ScheduledTasks(props: ScheduledTasksProps & { backLinkHost?: HTM
           <div className="scheduled-empty-icon">
             <HugeiconsIcon icon={AlarmClockIcon} aria-hidden="true" />
           </div>
-          <h2>暂无定时任务</h2>
-          {props.onCreate && <p>选择项目和运行时间，让 Kite 按计划执行任务。</p>}
+          <h2>{localize('noScheduledTasks')}</h2>
+          {props.onCreate && <p>{localize('chooseAProjectAndTimeForKite')}</p>}
         </section>
       ) : null}
     </>
@@ -165,30 +169,37 @@ export function ScheduledTasks(props: ScheduledTasksProps & { backLinkHost?: HTM
             <header className="scheduled-page-header utility-page-top">
               <div className="utility-page-heading">
                 <h1 id={titleId} ref={title} tabIndex={-1}>
-                  定时任务
+                  {localize('scheduledTasks')}
                 </h1>
                 <Button
                   className="primary scheduled-create"
                   size="default"
-                  aria-label="新建"
+                  aria-label={localize('new')}
                   aria-haspopup="dialog"
                   onClick={(event) => openEditor(event.currentTarget)}
                 >
                   <HugeiconsIcon icon={Add01Icon} aria-hidden="true" />
-                  新建
+                  {localize('new')}
                 </Button>
               </div>
               {!!props.tasks.length && (
                 <div className="utility-page-toolbar">
-                  <TabsList aria-label="筛选定时任务" className="utility-page-filters">
+                  <TabsList
+                    aria-label={localize('filterScheduledTasks')}
+                    className="utility-page-filters"
+                  >
                     {(
                       [
-                        ['all', '全部'],
-                        ['active', '已启用'],
-                        ['paused', '已暂停'],
+                        ['all', localize('all')],
+                        ['active', localize('enabled')],
+                        ['paused', localize('paused')],
                       ] as const
                     ).map(([value, label]) => (
-                      <TabsTrigger key={value} value={value} aria-label={`${label}定时任务`}>
+                      <TabsTrigger
+                        key={value}
+                        value={value}
+                        aria-label={localize('scheduledTasksScheduledTasks', { 0: String(label) })}
+                      >
                         {label}
                         <span className="scheduled-count" aria-hidden="true">
                           {
@@ -205,8 +216,8 @@ export function ScheduledTasks(props: ScheduledTasksProps & { backLinkHost?: HTM
                       ref={searchInput}
                       id={searchId}
                       type="search"
-                      aria-label="搜索定时任务"
-                      placeholder="搜索定时任务或项目"
+                      aria-label={localize('searchScheduledTasks')}
+                      placeholder={localize('searchTasksOrProjects')}
                       value={search}
                       onChange={(event) => {
                         showFirstTask();
@@ -218,10 +229,10 @@ export function ScheduledTasks(props: ScheduledTasksProps & { backLinkHost?: HTM
               )}
               {!!props.tasks.length && (
                 <div className="scheduled-columns" aria-hidden="true">
-                  <span>任务名称</span>
-                  <span>项目</span>
-                  <span>运行计划</span>
-                  <span>运行记录</span>
+                  <span>{localize('taskName')}</span>
+                  <span>{localize('project')}</span>
+                  <span>{localize('scheduledTaskEditorSchedule')}</span>
+                  <span>{localize('runHistory')}</span>
                 </div>
               )}
             </header>
@@ -274,7 +285,9 @@ export function ScheduledTasks(props: ScheduledTasksProps & { backLinkHost?: HTM
                   restoreFocus(editor.trigger);
                 }}
               >
-                <DialogTitle>{editor.task ? '编辑定时任务' : '新建定时任务'}</DialogTitle>
+                <DialogTitle>
+                  {editor.task ? localize('editScheduledTask') : localize('newScheduledTask')}
+                </DialogTitle>
                 <ScheduledTaskEditor
                   props={props}
                   task={editor.task}

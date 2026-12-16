@@ -5,6 +5,7 @@ import {
   SidebarNavigationHeading,
   SidebarNavigationList,
 } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { NativeSettingsDetailNavigation } from './native-settings-heading';
@@ -16,23 +17,6 @@ export type NativeSettingsPage =
   | 'providers'
   | 'modelRoles'
   | 'webSearch';
-
-const categories = {
-  general: { label: '常规', icon: 'general' },
-  appearance: { label: '外观', icon: 'appearance' },
-  providers: { label: '提供商与模型', icon: 'providers' },
-  modelRoles: { label: '模型角色', icon: 'roles' },
-  webSearch: { label: '网页搜索', icon: 'webSearch' },
-} as const;
-
-const groups = [
-  { label: '应用', pages: ['general', 'appearance'] },
-  { label: '模型与扩展', pages: ['providers', 'modelRoles', 'webSearch'] },
-] as const;
-
-const listNames: Partial<Record<NativeSettingsPage, string>> = {
-  providers: '提供商与模型',
-};
 
 export function NativeSettingsLayout({
   page,
@@ -53,7 +37,26 @@ export function NativeSettingsLayout({
   readonly setEditorHost: (host: HTMLDivElement | null) => void;
   readonly children: ReactNode;
 }) {
+  const copy = useTranslation('common');
+
   const [showCategories, setShowCategories] = useState(false);
+  const categories = {
+    general: { label: copy('general'), icon: 'general' },
+    appearance: { label: copy('appearance'), icon: 'appearance' },
+    providers: { label: copy('providers'), icon: 'providers' },
+    modelRoles: { label: copy('roles'), icon: 'roles' },
+    webSearch: { label: copy('searchWeb'), icon: 'webSearch' },
+  } as const;
+
+  const groups = [
+    { label: copy('app'), pages: ['general', 'appearance'] },
+    { label: copy('extensions'), pages: ['providers', 'modelRoles', 'webSearch'] },
+  ] as const;
+
+  const listNames: Partial<Record<NativeSettingsPage, string>> = {
+    providers: copy('providers'),
+  };
+
   const categoriesNav = useRef<HTMLElement>(null);
   const backButton = useRef<HTMLButtonElement>(null);
   const editorHost = useRef<HTMLDivElement>(null);
@@ -103,7 +106,7 @@ export function NativeSettingsLayout({
       data-narrow-screen={showCategories ? 'categories' : 'page'}
     >
       <header className="native-settings-titlebar">
-        <span className="native-settings-title">设置</span>
+        <span className="native-settings-title">{copy('settings')}</span>
         <div className="native-settings-titlebar-start">
           {!editorBack && <h2 className="native-settings-page-title">{categories[page].label}</h2>}
           <div className="native-settings-topbar">
@@ -118,7 +121,7 @@ export function NativeSettingsLayout({
               onClick={editorBack || goToCategories}
             >
               <SettingsNavigationIcon name="back" />
-              {editorBack ? (listNames[page] ?? categories[page].label) : '设置'}
+              {editorBack ? (listNames[page] ?? categories[page].label) : copy('settings')}
             </Button>
           </div>
         </div>
@@ -127,7 +130,7 @@ export function NativeSettingsLayout({
           variant="ghost"
           size="icon-sm"
           className="native-settings-close"
-          aria-label="关闭设置"
+          aria-label={copy('closeSettings')}
           disabled={navigationDisabled}
           onClick={onClose}
         >
@@ -135,9 +138,9 @@ export function NativeSettingsLayout({
         </Button>
       </header>
       <aside className="native-settings-rail">
-        <SidebarNavigationList aria-label="设置分类" ref={categoriesNav}>
+        <SidebarNavigationList aria-label={copy('categories')} ref={categoriesNav}>
           {groups.map((group) => (
-            <SidebarNavigationList as="section" key={group.label} aria-label={group.label}>
+            <SidebarNavigationList as="section" key={group.pages[0]} aria-label={group.label}>
               <SidebarNavigationHeading label={group.label} />
               {group.pages.map((key) => {
                 const { label, icon } = categories[key];

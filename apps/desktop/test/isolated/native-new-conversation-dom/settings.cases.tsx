@@ -11,6 +11,118 @@ import { promptValue } from '../../native-page-dom.fixture';
 import { chatRunConfiguration, fixture, NativeDesktop } from './fixture';
 
 export function registerSettingsTests() {
+  test('changing language retains the editor, draft and settings navigation', async () => {
+    const f = fixture();
+    try {
+      await act(async () => f.root.render(<NativeDesktop />));
+      await f.click('Original A');
+      await f.edit('unsent 雪🙂', '当前会话私有草稿');
+      const editor = f.input('当前会话私有草稿')!;
+      await f.click('打开设置');
+      const picker = f.host.querySelector<HTMLButtonElement>(
+        '.kite-language-picker [role="combobox"]',
+      )!;
+      const selected = () => picker.querySelector('[lang]')?.getAttribute('lang') ?? 'system';
+      const error = () =>
+        f.host.querySelector('.kite-language-picker [role="alert"]')?.textContent ?? '';
+      const choose = async (locale: string) => {
+        await act(async () => picker.click());
+        const options = [...f.host.querySelectorAll<HTMLElement>('[role="option"]')];
+        const option =
+          locale === 'system'
+            ? options[0]
+            : options.find((o) => o.querySelector('[lang]')?.getAttribute('lang') === locale);
+        await act(async () => option!.click());
+      };
+      expect(selected()).toBe('system');
+      for (const [locale, heading] of [
+        ['ja-JP', '一般'],
+        ['ko-KR', '일반'],
+        ['zh-TW', '一般'],
+        ['en-US', 'General'],
+        ['zh-CN', '常规'],
+        ['system', '常规'],
+      ] as const) {
+        await choose(locale);
+        expect(f.host.querySelector('.native-settings-page-title')?.textContent).toBe(heading);
+        expect(f.dom.window.document.documentElement.lang).toBe(
+          locale === 'system' ? 'zh-CN' : locale,
+        );
+        expect(f.dom.window.localStorage.getItem('kite.ui.language')).toBe(locale);
+        expect(f.host.querySelector('.kite-language-picker [role="combobox"]')).toBe(picker);
+        expect(editor.isConnected).toBe(true);
+        expect(promptValue(editor)).toBe('unsent 雪🙂');
+      }
+      const host = f.dom.window;
+      for (const [device, expected] of [
+        ['zh-HK', 'zh-TW'],
+        ['zh-Hans', 'zh-CN'],
+        ['fr-FR', 'en-US'],
+      ] as const) {
+        await act(() => {
+          Object.defineProperty(host.navigator, 'language', { configurable: true, value: device });
+          host.dispatchEvent(new host.Event('languagechange'));
+        });
+        expect(host.document.documentElement.lang).toBe(expected);
+        expect(selected()).toBe('system');
+      }
+      const save = host.Storage.prototype.setItem;
+      const chooseKorean = () => choose('ko-KR');
+      let complete!: (ok: boolean | 'unknown') => void;
+      Object.defineProperty(host, 'kiteSaveLanguage', {
+        configurable: true,
+        value: () =>
+          new Promise<boolean | 'unknown'>((resolve) => {
+            complete = resolve;
+          }),
+      });
+      await chooseKorean();
+      expect(picker.disabled).toBe(true);
+      expect(selected()).toBe('system');
+      expect(host.localStorage.getItem('kite.ui.language')).toBe('system');
+      await act(async () => complete(false));
+      expect(picker.disabled).toBe(false);
+      expect(error()).toBe('Could not save language');
+      expect(host.document.documentElement.lang).toBe('en-US');
+      await chooseKorean();
+      await act(async () => complete('unknown'));
+      expect(error()).toContain('Language save unconfirmed');
+      expect(selected()).toBe('system');
+      await chooseKorean();
+      await act(async () => {
+        host.localStorage.setItem('kite.ui.language', 'ko-KR');
+        host.dispatchEvent(new host.Event('kite:languagechange'));
+        complete(true);
+      });
+      expect(selected()).toBe('ko-KR');
+      expect(error()).toBe('');
+      Reflect.deleteProperty(host, 'kiteSaveLanguage');
+      await choose('system');
+      try {
+        host.Storage.prototype.setItem = () => {
+          throw new Error('storage unavailable');
+        };
+        await chooseKorean();
+        expect(selected()).toBe('system');
+        expect(error()).toBe('Could not save language');
+        expect(host.document.documentElement.lang).toBe('en-US');
+      } finally {
+        host.Storage.prototype.setItem = save;
+      }
+      await chooseKorean();
+      expect(error()).toBe('');
+      expect(host.document.documentElement.lang).toBe('ko-KR');
+      await act(() => {
+        host.localStorage.setItem('kite.ui.language', 'ja-JP');
+        host.dispatchEvent(new host.StorageEvent('storage', { key: 'kite.ui.language' }));
+      });
+      expect(selected()).toBe('ja-JP');
+      expect(host.document.documentElement.lang).toBe('ja-JP');
+      expect(promptValue(editor)).toBe('unsent 雪🙂');
+    } finally {
+      await f.close();
+    }
+  });
   test('a missing workspace dims only the project while its original conversation sends and receives', async () => {
     const original: Message = {
       id: 'original-history',
@@ -130,7 +242,7 @@ export function registerSettingsTests() {
       await act(async () =>
         f.host.querySelectorAll<HTMLElement>('[role="menuitemradio"]')[1]!.click(),
       );
-      await f.until(() => permission.getAttribute('aria-label') === 'Permission: Auto');
+      await f.until(() => permission.getAttribute('aria-label') === '权限：自动审核');
       expect(f.calls.find((call) => call.method === 'permission.mode')).toMatchObject({
         observationId: 1,
         mode: 'auto',
@@ -869,7 +981,7 @@ export function registerSettingsTests() {
       expect(f.host.querySelector('input[aria-label="先审核计划"]')).toBeNull();
       expect(f.calls).toEqual(ordinaryCalls);
       await f.edit('retained current draft 雪🙂', '当前会话私有草稿');
-      expect(permission().getAttribute('aria-label')).toBe('Permission: Request Approval');
+      expect(permission().getAttribute('aria-label')).toBe('权限：工作区内修改');
       expect(permission().disabled).toBe(false);
       expect(mutations()).toHaveLength(0);
       const tools = [...f.host.querySelectorAll<HTMLButtonElement>('button')].find(
@@ -890,7 +1002,7 @@ export function registerSettingsTests() {
       expect(permission().disabled).toBe(false);
       expect(f.host.querySelectorAll('input[name="permission-mode"]')).toHaveLength(3);
       await choose(1);
-      expect(permission().getAttribute('aria-label')).toBe('Permission: Auto');
+      expect(permission().getAttribute('aria-label')).toBe('权限：自动审核');
       expect(mutations()).toHaveLength(1);
       expect(mutations()[0]).toMatchObject({
         generation: 1,
@@ -901,7 +1013,7 @@ export function registerSettingsTests() {
       expect(promptValue(f.input('当前会话私有草稿'))).toBe('retained current draft 雪🙂');
       await choose(2);
       expect(confirmations).toHaveLength(1);
-      expect(confirmations[0]!.request.language).toBe('en');
+      expect(confirmations[0]!.request.language).toBe('zh');
       expect(f.host.querySelector('.full-permission-dialog')).toBeNull();
       expect(permission().disabled).toBe(true);
       await act(async () => confirmations[0]!.resolve(false));
@@ -912,7 +1024,7 @@ export function registerSettingsTests() {
       expect(cancelledConfirmations).toContain(staleConfirmation.request.requestId);
       await act(async () => staleConfirmation.resolve(true));
       expect(mutations()).toHaveLength(1);
-      expect(permission().getAttribute('aria-label')).toBe('Permission: Auto');
+      expect(permission().getAttribute('aria-label')).toBe('权限：自动审核');
       await choose(2);
       const currentConfirmation = confirmations[2]!;
       expect(currentConfirmation.request.requestId).not.toBe(staleConfirmation.request.requestId);
@@ -920,9 +1032,9 @@ export function registerSettingsTests() {
       await act(async () => currentConfirmation.resolve(true));
       expect(mutations()).toHaveLength(2);
       expect(mutations()[1]).toMatchObject({ observationId: 2, mode: 'full', makeDefault: false });
-      expect(permission().getAttribute('aria-label')).toBe('Permission: Full');
+      expect(permission().getAttribute('aria-label')).toBe('权限：完全访问');
       await f.click('Original A');
-      expect(permission().getAttribute('aria-label')).toBe('Permission: Auto');
+      expect(permission().getAttribute('aria-label')).toBe('权限：自动审核');
       expect(promptValue(f.input('当前会话私有草稿'))).toBe('retained current draft 雪🙂');
       expect(
         f.calls.filter((call) =>
@@ -1083,7 +1195,7 @@ export function registerSettingsTests() {
         expect(permission()).toBe(originalPermission);
         expect(f.input('当前会话私有草稿')).toBe(originalDraft);
         expect(permission().getAttribute('aria-busy')).toBe('true');
-        expect(permission().getAttribute('aria-label')).toBe('Permission: Auto');
+        expect(permission().getAttribute('aria-label')).toBe('权限：自动审核');
       }
 
       // The user can make the original decision while Main is still refreshing.
@@ -1113,10 +1225,10 @@ export function registerSettingsTests() {
       if (decision === 'confirm') {
         expect(mutations).toHaveLength(1);
         expect(mutations[0]).toMatchObject({ observationId: 31, mode: 'full', makeDefault: false });
-        expect(permission().getAttribute('aria-label')).toBe('Permission: Full');
+        expect(permission().getAttribute('aria-label')).toBe('权限：完全访问');
       } else {
         expect(mutations).toHaveLength(0);
-        expect(permission().getAttribute('aria-label')).toBe('Permission: Auto');
+        expect(permission().getAttribute('aria-label')).toBe('权限：自动审核');
         if (decision === 'permission conflict') {
           expect(f.host.body.textContent).toContain('权限状态已变化，请按最新模式重新选择。');
         }
@@ -1171,7 +1283,7 @@ export function registerSettingsTests() {
       );
       expect(f.calls.filter((call) => call.method === 'permission.mode')).toHaveLength(1);
       const heldPermission = f.host.querySelector<HTMLButtonElement>('[data-permission-trigger]')!;
-      expect(heldPermission.getAttribute('aria-label')).toBe('Permission: Auto, changing');
+      expect(heldPermission.getAttribute('aria-label')).toBe('权限：自动审核，切换中');
       expect(heldPermission.getAttribute('aria-disabled')).toBe('true');
       expect(heldPermission.disabled).toBe(false);
       expect(send.disabled).toBe(true);
@@ -1188,7 +1300,7 @@ export function registerSettingsTests() {
       expect(f.input('当前会话私有草稿')).toBe(input);
       expect(promptValue(input)).toBe('stable send icon 雪🙂');
       await act(async () => releasePermission());
-      expect(heldPermission.getAttribute('aria-label')).toBe('Permission: Auto');
+      expect(heldPermission.getAttribute('aria-label')).toBe('权限：自动审核');
       expect(heldPermission.disabled).toBe(false);
       expect(send.disabled).toBe(false);
       expect(icon()).toEqual(initialIcon);

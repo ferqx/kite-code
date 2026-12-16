@@ -30,6 +30,7 @@ test('diagrams discard late work, retain paused display, account cached resource
     '<!doctype html><div class="kite-client"><div id="root" class="typeset-chat"></div></div>',
     { pretendToBeVisual: true },
   );
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   const css = desktopStyles();
   const rules = css.match(/\.kite-client \.typeset-chat \.markdown-code-block[^{}]*\{[^{}]*\}/g);
   expect(rules).not.toBeNull();
@@ -148,6 +149,23 @@ test('diagrams discard late work, retain paused display, account cached resource
     await act(async () => jobs.at(-1)!.reject(new Error('invalid diagram')));
     expect(host.querySelector('pre')?.textContent).toBe('broken');
     expect(host.textContent).toContain('图表暂时无法解析');
+    const count = jobs.length;
+    const source = host.querySelector('pre');
+    for (const [locale, label] of [
+      ['en-US', 'Could not parse diagram. View source.'],
+      ['zh-CN', '图表暂时无法解析'],
+    ] as const) {
+      await act(() => {
+        Object.defineProperty(dom.window.navigator, 'language', {
+          configurable: true,
+          value: locale,
+        });
+        dom.window.dispatchEvent(new dom.window.Event('languagechange'));
+      });
+      expect(host.textContent).toContain(label);
+      expect(host.querySelector('pre')).toBe(source);
+      expect(jobs).toHaveLength(count);
+    }
     expect(background()).toBe('rgb(238, 238, 238)');
     await render('recovered', true);
     await act(async () => jobs.at(-1)!.resolve('data:image/svg+xml,recovered'));

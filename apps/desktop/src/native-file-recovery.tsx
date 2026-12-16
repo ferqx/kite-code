@@ -1,6 +1,7 @@
 import type { FileCheckpointPage } from '@kite-ai/client';
 import type { FileRecoveryIntent } from '@kite-ai/client/file-recovery-intent';
 import { NativeButton } from '@kite-ai/ui/desktop';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useEffect, useRef, useState } from 'react';
 import type { NativeBridge, NativeFileRecoveryObservation, NativeSelection } from './native-bridge';
 import { NativeDiagnostic, useNativeDiagnostics } from './native-diagnostics';
@@ -20,6 +21,8 @@ export function NativeFileRecoveryPanel({
   onRefresh: () => Promise<unknown>;
   onSelect: (id: string) => Promise<unknown>;
 }) {
+  const localize = useTranslation('content');
+
   const diagnostics = useNativeDiagnostics();
   const identity = JSON.stringify([
     generation,
@@ -38,7 +41,7 @@ export function NativeFileRecoveryPanel({
     [page, setPage] = useState<FileCheckpointPage>(),
     [facts, setFacts] = useState<NativeFileRecoveryObservation>(),
     [scope, setScope] = useState<FileRecoveryIntent['scope']>('session'),
-    [title, setTitle] = useState('恢复的会话'),
+    [title, setTitle] = useState(localize('restoredChat')),
     [confirmed, setConfirmed] = useState(false),
     [pending, setPending] = useState(false),
     [error, setError] = useState('');
@@ -136,7 +139,7 @@ export function NativeFileRecoveryPanel({
       setFacts(value);
   }
   return (
-    <section aria-label="文件检查点恢复">
+    <section aria-label={localize('restoreFileCheckpoint')}>
       <NativeButton
         type="button"
         onClick={() => {
@@ -144,7 +147,7 @@ export function NativeFileRecoveryPanel({
           setOpen(!open);
         }}
       >
-        文件检查点
+        {localize('fileCheckpoints')}
       </NativeButton>
       {open && (
         <>
@@ -153,7 +156,7 @@ export function NativeFileRecoveryPanel({
             disabled={readonly || pending}
             onClick={() => void action(() => list())}
           >
-            读取检查点
+            {localize('loadCheckpoints')}
           </NativeButton>
           {page?.payload.items.map((item) => (
             <NativeButton
@@ -162,7 +165,7 @@ export function NativeFileRecoveryPanel({
               disabled={readonly || pending}
               onClick={() => void action(() => detail(item.checkpoint.id))}
             >
-              检查点 {item.checkpoint.id}
+              {localize('checkpoint')} {item.checkpoint.id}
             </NativeButton>
           ))}
           {page?.payload.nextAfterKey && (
@@ -171,14 +174,14 @@ export function NativeFileRecoveryPanel({
               disabled={readonly || pending}
               onClick={() => void action(() => list(page.payload.nextAfterKey!))}
             >
-              下一页
+              {localize('nextPage')}
             </NativeButton>
           )}
           <label>
-            恢复范围
+            {localize('restoreScope')}
             <select
               data-slot="native-select"
-              aria-label="恢复范围"
+              aria-label={localize('restoreScope')}
               value={scope}
               onChange={(event) => {
                 cancel();
@@ -186,16 +189,16 @@ export function NativeFileRecoveryPanel({
               }}
             >
               <optgroup label="">
-                <option value="session">仅会话</option>
-                <option value="code">仅代码</option>
-                <option value="both">代码与会话</option>
+                <option value="session">{localize('chatOnly')}</option>
+                <option value="code">{localize('codeOnly')}</option>
+                <option value="both">{localize('codeAndChat')}</option>
               </optgroup>
             </select>
           </label>
           <label>
-            新会话标题
+            {localize('newChatTitle')}
             <input
-              aria-label="恢复会话标题"
+              aria-label={localize('restoredChatTitle')}
               value={title}
               onChange={(event) => {
                 cancel();
@@ -208,10 +211,11 @@ export function NativeFileRecoveryPanel({
               <NativeDiagnostic>
                 {' '}
                 <p>
-                  当前来源 {facts.boundary.sessionId} · 选择 {facts.boundary.contextSelectionId}
+                  {localize('currentSource')} {facts.boundary.sessionId} {localize('select')}{' '}
+                  {facts.boundary.contextSelectionId}
                 </p>
                 <p>
-                  原检查点 {facts.boundary.checkpoint.boundary.storeId}/
+                  {localize('originalCheckpoint')} {facts.boundary.checkpoint.boundary.storeId}/
                   {facts.boundary.checkpoint.boundary.sessionId}
                 </p>
               </NativeDiagnostic>
@@ -227,7 +231,7 @@ export function NativeFileRecoveryPanel({
                   checked={confirmed}
                   onChange={(event) => setConfirmed(event.target.checked)}
                 />
-                确认当前范围与检查点
+                {localize('confirmScopeAndCheckpoint')}
               </label>
               <NativeButton
                 type="button"
@@ -258,7 +262,7 @@ export function NativeFileRecoveryPanel({
                   }, true)
                 }
               >
-                执行恢复
+                {localize('restore')}
               </NativeButton>
             </div>
           )}
@@ -267,7 +271,7 @@ export function NativeFileRecoveryPanel({
       {error && (
         <p role="alert">
           {error === 'file_recovery_code_changed' || error === 'file_recovery_code_unconfirmed'
-            ? '当前文件不再是已确认的代码恢复结果。保留原代码成功记录，会话分支尚未提交。'
+            ? localize('filesNoLongerMatchTheConfirmedCode')
             : error}
         </p>
       )}
@@ -289,9 +293,11 @@ export function NativeFileRecoveryPanel({
             <div key={id}>
               {(diagnostics || foreign || !complete) && (
                 <p>
-                  保存的恢复<NativeDiagnostic> {id}</NativeDiagnostic> · {intent.scope} · 代码{' '}
-                  {intent.code?.phase ?? '无'} · 会话 {intent.fork?.phase ?? '无'}
-                  {foreign ? ' · 外部 Store 只读' : ''}
+                  {localize('savedRestore')}
+                  <NativeDiagnostic> {id}</NativeDiagnostic> · {intent.scope}{' '}
+                  {localize('fileRecoveryCode')} {intent.code?.phase ?? localize('none')}{' '}
+                  {localize('chat')} {intent.fork?.phase ?? localize('none')}
+                  {foreign ? localize('externalStoreReadOnly') : ''}
                 </p>
               )}
               {(diagnostics ||
@@ -314,7 +320,7 @@ export function NativeFileRecoveryPanel({
                     }, true)
                   }
                 >
-                  查询原恢复
+                  {localize('checkOriginalRestore')}
                 </NativeButton>
               )}
               {intent.scope === 'both' &&
@@ -347,7 +353,7 @@ export function NativeFileRecoveryPanel({
                       }, true)
                     }
                   >
-                    明确继续原会话分支
+                    {localize('continueOriginalChatBranch')}
                   </NativeButton>
                 )}
               {intent.fork?.phase === 'succeeded' && (
@@ -356,7 +362,7 @@ export function NativeFileRecoveryPanel({
                   disabled={foreign || pending}
                   onClick={() => void onSelect(intent.fork!.request.newSessionId)}
                 >
-                  打开恢复会话
+                  {localize('openRestoredChat')}
                 </NativeButton>
               )}
             </div>

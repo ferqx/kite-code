@@ -103,6 +103,7 @@ const workspaces = [
   'packages/agent',
   'packages/client',
   'packages/plugins',
+  'packages/i18n',
   'packages/ui',
   'apps/service',
   'apps/cli',
@@ -461,7 +462,9 @@ export async function buildTerminalBundle(
       'src/tools/web-fetch/build-assets.ts',
     ]);
     const packages = workspaces
-      .filter((source) => !desktop || !['packages/ui', 'apps/cli'].includes(source))
+      .filter(
+        (source) => !desktop || !['packages/i18n', 'packages/ui', 'apps/cli'].includes(source),
+      )
       .map((source) => {
         const path = join(repository, source),
           manifest = JSON.parse(readFileSync(join(path, 'package.json'), 'utf8')) as Package;

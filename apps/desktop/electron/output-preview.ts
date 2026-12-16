@@ -63,7 +63,9 @@ import { isolatedOfficeDocumentCss } from './isolated-preview-chrome';
 import { localPdfRegionPixels } from './local-preview-submit';
 import { createMp4PreviewSource, mp4PreviewDocument, mp4PreviewResponse } from './mp4-preview';
 import { nativeContentBounds, watchNativeContentWindow } from './native-content-layout';
+import { nativeText } from './native-copy';
 import { waitForNativeFrame } from './native-frame-readiness';
+import { nativeLocale } from './native-language-host';
 import { addNativeWindowView, focusNativeWindowContent } from './native-overlay-layer';
 import { getNativeRootView, type NativeRootWindow } from './native-root-window';
 import {
@@ -264,7 +266,7 @@ export class NativeOutputPreview {
         if (BigInt(file.size) > BigInt(officePreviewSourceLimit))
           throw Error('preview_office_source_budget');
         const html = Buffer.from(
-          `<!doctype html><html lang="zh-CN" class="kite-office-preview-document"><meta charset="utf-8"><style>${isolatedOfficeDocumentCss}</style><body><div id="office-preview" data-editable="${!!active.target || active.localEditRequests}"></div></body></html>`,
+          `<!doctype html><html lang="${nativeLocale()}" class="kite-office-preview-document"><meta charset="utf-8"><style>${isolatedOfficeDocumentCss}</style><body><div id="office-preview" data-editable="${!!active.target || active.localEditRequests}"></div></body></html>`,
         );
         const path = join(active.directory, 'index.html');
         await writeFile(path, html, { flag: 'wx' });
@@ -1348,7 +1350,7 @@ export class NativeOutputPreview {
         active.latestRequestId = request.id;
         active.layout?.sync();
         const selection = request.context.selection!;
-        const label = `请求修改 · ${officeSelectionLabel(selection)}`;
+        const label = `${nativeText('requestChanges')} · ${officeSelectionLabel(selection)}`;
         try {
           if (active.frame)
             await this.runPreview(active, 'globalThis.kiteOfficeInputBlocked = true');

@@ -14,6 +14,7 @@ const source = resolve(import.meta.dir, '../src/desktop');
 const manifest = JSON.parse(
   await readFile(resolve(import.meta.dir, '../package.json'), 'utf8'),
 ) as {
+  exports: Record<string, string>;
   dependencies: Record<string, string>;
   peerDependencies?: Record<string, string>;
   optionalDependencies?: Record<string, string>;
@@ -73,6 +74,7 @@ await mkdir(outdir, { recursive: true });
 const result = await Bun.build({
   entrypoints: [
     join(source, 'index.ts'),
+    join(source, 'messages.ts'),
     join(source, 'confirmation.ts'),
     join(source, 'ImageGallery.tsx'),
     join(source, 'components/ui/select.tsx'),
@@ -94,6 +96,14 @@ const result = await Bun.build({
   outdir,
 });
 if (!result.success) throw new AggregateError(result.logs, 'desktop_ui_build_failed');
+// Release manifests resolve every declared desktop JS subpath from this build.
+const emitted = new Set(result.outputs.map((output) => resolve(output.path)));
+for (const target of Object.values(manifest.exports)) {
+  if (target.startsWith('./src/desktop/') && /\.tsx?$/.test(target)) {
+    const entry = target.slice('./src/desktop/'.length).replace(/\.tsx?$/, '.js');
+    if (!emitted.has(resolve(outdir, entry))) throw Error('desktop_ui_export_missing: ' + entry);
+  }
+}
 await Promise.all([copyDesktopFileIconAssets(outdir), copyPluginBrandNotices(outdir)]);
 await cp(join(source, 'styles'), join(outdir, 'styles'), { recursive: true });
 for (const name of [

@@ -5,6 +5,7 @@ import {
   type NativeWindowMenuRequest,
   nativeWindowMenuChannel,
 } from '../src/native-menu-bridge';
+import { nativeText } from './native-copy';
 import { assertNativeSender } from './native-ipc';
 import type { NativeRootWindow as BrowserWindow } from './native-root-window';
 
@@ -15,61 +16,65 @@ export function nativeWindowMenuTemplate(options: {
   return [
     {
       id: 'file',
-      label: '文件',
+      label: nativeText('file'),
       submenu: [
         {
-          label: '新对话',
+          label: nativeText('newChat'),
           accelerator: 'Ctrl+N',
           registerAccelerator: false,
           enabled: options.applicationEnabled,
           click: () => options.dispatch('new-conversation'),
         },
         {
-          label: '添加项目…',
+          label: nativeText('addProject'),
           accelerator: 'Ctrl+O',
           registerAccelerator: false,
           enabled: options.applicationEnabled,
           click: () => options.dispatch('add-workspace'),
         },
         {
-          label: '设置…',
+          label: nativeText('settings'),
           accelerator: 'Ctrl+,',
           registerAccelerator: false,
           enabled: options.applicationEnabled,
           click: () => options.dispatch('settings'),
         },
         { type: 'separator' },
-        { label: '隐藏窗口', role: 'close' },
-        { label: '退出', role: 'quit', accelerator: 'Ctrl+Q' },
+        { label: nativeText('hideWindow'), role: 'close' },
+        { label: nativeText('quit'), role: 'quit', accelerator: 'Ctrl+Q' },
       ],
     },
     {
       id: 'edit',
-      label: '编辑',
+      label: nativeText('edit'),
       submenu: [
-        { label: '撤销', role: 'undo' },
-        { label: '重做', role: 'redo' },
+        { label: nativeText('undo'), role: 'undo' },
+        { label: nativeText('redo'), role: 'redo' },
         { type: 'separator' },
-        { label: '剪切', role: 'cut' },
-        { label: '复制', role: 'copy' },
-        { label: '粘贴', role: 'paste' },
-        { label: '删除', role: 'delete' },
+        { label: nativeText('cut'), role: 'cut' },
+        { label: nativeText('copy'), role: 'copy' },
+        { label: nativeText('paste'), role: 'paste' },
+        { label: nativeText('delete'), role: 'delete' },
         { type: 'separator' },
-        { label: '全选', role: 'selectAll' },
+        { label: nativeText('selectAll'), role: 'selectAll' },
       ],
     },
     {
       id: 'view',
-      label: '视图',
+      label: nativeText('view'),
       submenu: [
-        { label: '放大', role: 'zoomIn' },
-        { label: '缩小', role: 'zoomOut' },
-        { label: '实际大小', role: 'resetZoom' },
+        { label: nativeText('zoomIn'), role: 'zoomIn' },
+        { label: nativeText('zoomOut'), role: 'zoomOut' },
+        { label: nativeText('actualSize'), role: 'resetZoom' },
         { type: 'separator' },
-        { label: '切换全屏', role: 'togglefullscreen' },
+        { label: nativeText('toggleFullScreen'), role: 'togglefullscreen' },
       ],
     },
-    { id: 'help', label: '帮助', submenu: [{ label: '关于 Kite', role: 'about' }] },
+    {
+      id: 'help',
+      label: nativeText('help'),
+      submenu: [{ label: nativeText('aboutKite'), role: 'about' }],
+    },
   ];
 }
 

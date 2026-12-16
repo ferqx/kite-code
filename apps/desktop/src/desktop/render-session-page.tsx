@@ -1,3 +1,4 @@
+import type { Translator } from '@kite-ai/i18n';
 import { questionDraftKey } from '@kite-ai/ui';
 import {
   Button as DesktopButton,
@@ -7,6 +8,7 @@ import {
   outputLibraryFileKey,
   SessionPage,
 } from '@kite-ai/ui/desktop';
+import { displayText } from '@kite-ai/ui/desktop/messages';
 import { createContext, Fragment } from 'react';
 import { BrowserAnnotationCards } from '../browser-annotation-cards';
 import { inputImageCount } from '../input-images-bridge';
@@ -43,6 +45,7 @@ import type { useTranscript } from './use-transcript';
 const EditBlockReason = createContext<string | undefined>(undefined);
 
 export function renderSessionPage(
+  copy: Translator<'common'>,
   desktopState: ReturnType<typeof useDesktopState>,
   sessionSelection: ReturnType<typeof useSessionSelection>,
   workspaceView: ReturnType<typeof useDesktopWorkspace>,
@@ -392,7 +395,7 @@ export function renderSessionPage(
                 throw cause;
               },
               false,
-              '调整窗口大小',
+              displayText('activity', 'resizeWindow'),
             ),
           );
       }}
@@ -430,13 +433,13 @@ export function renderSessionPage(
       sessionLabel={
         firstHeaderTitle ??
         (preparationPage
-          ? '新对话'
+          ? copy('newChat')
           : pendingReading
-            ? pendingSession?.title || '新对话'
+            ? pendingSession?.title || copy('newChat')
             : selection && selection.session.id === selected.current
-              ? selection.session.title || '新对话'
+              ? selection.session.title || copy('newChat')
               : worktreeInSession
-                ? '新对话'
+                ? copy('newChat')
                 : 'Kite')
       }
       readingKey={
@@ -574,7 +577,9 @@ export function renderSessionPage(
                     blocked={!!messageEditor.draft || !!reason}
                     onClick={(event) => {
                       if (messageEditor.draft)
-                        showOperationMessage('请先发送或取消当前正在编辑的消息。');
+                        showOperationMessage(
+                          displayText('activity', 'sendOrCancelTheMessageYouAre'),
+                        );
                       else if (reason) showOperationMessage(reason);
                       else messageEditor.open(message, editorScope, event.currentTarget);
                     }}
@@ -675,25 +680,33 @@ export function renderSessionPage(
           {diagnostics && fileTargets.error && (
             <p role="alert">
               {fileTargets.error}{' '}
-              <DesktopButton onClick={fileTargets.retry}>重新读取文件路径</DesktopButton>
+              <DesktopButton onClick={fileTargets.retry}>
+                {displayText('activity', 'reloadFilePath')}
+              </DesktopButton>
             </p>
           )}
           {diagnostics && runMessages.error && (
             <p role="alert">
               {runMessages.error}{' '}
-              <DesktopButton onClick={runMessages.retry}>重新核对本轮状态</DesktopButton>
+              <DesktopButton onClick={runMessages.retry}>
+                {displayText('activity', 'recheckTurnStatus')}
+              </DesktopButton>
             </p>
           )}
           {diagnostics && cacheMetrics.error && (
             <p role="status">
               {cacheMetrics.error}{' '}
-              <DesktopButton onClick={cacheMetrics.retry}>重新读取缓存指标</DesktopButton>
+              <DesktopButton onClick={cacheMetrics.retry}>
+                {displayText('activity', 'reloadCacheMetrics')}
+              </DesktopButton>
             </p>
           )}
           {diagnostics && toolMessages.error && (
             <p role="alert">
               {toolMessages.error}{' '}
-              <DesktopButton onClick={toolMessages.retry}>重新核对工具状态</DesktopButton>
+              <DesktopButton onClick={toolMessages.retry}>
+                {displayText('activity', 'recheckToolStatus')}
+              </DesktopButton>
             </p>
           )}
         </>
@@ -783,9 +796,9 @@ export function renderSessionPage(
         diagnostics
           ? generation.current > 0
             ? directory?.unavailable
-              ? '本地 Agent · 目录状态待核实'
-              : '本地 Agent'
-            : '本地 Agent'
+              ? displayText('activity', 'localAgentFolderStatusUnconfirmed')
+              : displayText('activity', 'localAgent')
+            : displayText('activity', 'localAgent')
           : ''
       }
       mutationBusy={pending || !!removingWorkspace}
@@ -815,7 +828,7 @@ export function renderSessionPage(
             : undefined,
         removeWorkspace: directory?.unavailable
           ? undefined
-          : (id) => void report(() => removeWorkspace(id), true, '移除项目'),
+          : (id) => void report(() => removeWorkspace(id), true, copy('removeProject')),
         workspaceRemovalResults,
         manageSession: directory?.canManageSessions ? openSessionDialog : undefined,
         sessionMutationBusy: !!directory?.unavailable || sessionMutationPending,
@@ -853,13 +866,20 @@ export function renderSessionPage(
         sessionLookupBusy: sessionMutationPending,
         lookupSessionMutation: (commandId) => void lookupDirectorySessionMutation(commandId),
         lookupWorkspaceRemoval: (commandId) =>
-          void report(() => lookupWorkspaceRemoval(commandId), true, '查询移除结果'),
+          void report(
+            () => lookupWorkspaceRemoval(commandId),
+            true,
+            displayText('activity', 'checkRemovalResult'),
+          ),
         settings: () => openSettings(),
         scheduledTasks: openScheduledTasks,
         plugins: openPlugins,
         outputLibrary: openOutputLibrary,
         connection: diagnostics
-          ? { label: '重新读取目录', run: () => void report(readDirectory) }
+          ? {
+              label: displayText('activity', 'reloadDirectory'),
+              run: () => void report(readDirectory),
+            }
           : undefined,
       }}
       onOpen={openConversation}
@@ -890,10 +910,10 @@ export function renderSessionPage(
                     currentBranch: preparationBranch.current,
                     issue: !worktreeAvailable
                       ? !preparationBranch.hasHead
-                        ? '项目还没有可用于创建工作树的提交。'
-                        : '暂时无法在当前项目创建工作树。'
+                        ? displayText('activity', 'thisProjectHasNoCommitToCreate')
+                        : displayText('activity', 'cannotCreateAWorktreeInThisProject')
                       : newWorktree && worktreeBranchUnavailable
-                        ? '所选起始分支已不可用，请重新选择。'
+                        ? displayText('activity', 'baseBranchUnavailableSelectAnother')
                         : undefined,
                     onEnabledChange: setNewWorktree,
                     onBranch: setTargetWorktreeBranch,
@@ -984,22 +1004,27 @@ export function renderSessionPage(
             <span
               role="status"
               className="min-w-0 truncate text-xs text-muted-foreground"
-              title="连接暂不可用，当前状态待核实。"
+              title={displayText('activity', 'connectionUnavailableCurrentStatusUnverified')}
             >
-              连接暂不可用，当前状态待核实。
+              {displayText('activity', 'connectionUnavailableCurrentStatusUnverified')}
             </span>
           )}
           {!preparing && !utilityView && worktreeExitTarget.kind === 'source' && (
             <DesktopButton
               variant="ghost"
-              title={`返回来源会话：${directory?.sessions.find((session) => session.id === worktreeExitTarget.sessionId)?.title || '来源会话'}`}
-              aria-label="返回来源会话"
+              title={displayText('activity', 'returnToSourceChat', [
+                directory?.sessions.find((session) => session.id === worktreeExitTarget.sessionId)
+                  ?.title || displayText('activity', 'renderSessionPageSourceChat'),
+              ])}
+              aria-label={displayText('activity', 'backToSourceChat')}
               disabled={
                 worktreeExitPending || pending || selected.current !== selection?.session.id
               }
-              onClick={() => void report(exitWorktree, false, '返回来源会话')}
+              onClick={() =>
+                void report(exitWorktree, false, displayText('activity', 'backToSourceChat'))
+              }
             >
-              返回来源会话
+              {displayText('activity', 'backToSourceChat')}
             </DesktopButton>
           )}
           {!utilityView && !hideSessionPanels && (
@@ -1011,13 +1036,13 @@ export function renderSessionPage(
                   setToolsOpen(!toolsOpen);
                 }}
               >
-                会话工具
+                {displayText('activity', 'chatTools')}
               </DesktopButton>
             </NativeDiagnostic>
           )}
           <NativeDiagnostic>
             <DesktopButton variant="ghost" onClick={() => openSettings()}>
-              设置
+              {copy('settings')}
             </DesktopButton>
           </NativeDiagnostic>
         </>
@@ -1029,7 +1054,11 @@ export function renderSessionPage(
             {worktreeExitNotice?.key === imageScope(selection.storeId, selection.session.id) &&
               worktreeExitNotice.nonce === viewIntent.current &&
               selected.current === selection.session.id && (
-                <p className="hint" role="status" aria-label="工作树导航">
+                <p
+                  className="hint"
+                  role="status"
+                  aria-label={displayText('activity', 'worktreeNavigation')}
+                >
                   {worktreeExitNotice.text}
                 </p>
               )}
@@ -1038,21 +1067,23 @@ export function renderSessionPage(
                 <div className="queue-operation-notice" role="status">
                   {inputQueue.error}
                   <DesktopButton variant="ghost" onClick={inputQueue.retry}>
-                    重新读取队列
+                    {displayText('activity', 'reloadQueue')}
                   </DesktopButton>
                 </div>
               )}
               {inputQueue.submissions.map((submission) => (
                 <div className="queue-operation-notice" key={submission.commandId} role="status">
                   {submission.phase === 'applied'
-                    ? '消息已从队列移除，原文尚未放入输入框。'
-                    : '队列操作结果尚未确认。'}
+                    ? displayText('activity', 'messageRemovedFromTheQueueItsText')
+                    : displayText('activity', 'queueActionUnconfirmed')}
                   <DesktopButton
                     variant="ghost"
                     disabled={inputQueue.busy}
                     onClick={() => void inputQueue.lookup(submission.commandId)}
                   >
-                    {submission.operation === 'edit' ? '核对并取回原文' : '核对原队列操作'}
+                    {submission.operation === 'edit'
+                      ? displayText('activity', 'verifyAndRestoreText')
+                      : displayText('activity', 'checkOriginalQueueAction')}
                   </DesktopButton>
                 </div>
               ))}
@@ -1060,31 +1091,42 @@ export function renderSessionPage(
                 selection.session.historyPurgedAt !== undefined) && (
                 <p role="status">
                   {selection.session.historyPurgedAt !== undefined
-                    ? '此会话的历史正文已由离线维护清理；原操作回执和执行边界仍保留。'
-                    : '历史已完整读取至固定高水位；当前执行事实仍须核实。'}
+                    ? displayText('activity', 'offlineMaintenanceClearedChatHistoryContentOriginal')
+                    : displayText('activity', 'historyLoadedThroughTheFixedUpperLimit')}
                 </p>
               )}
               {selection.runs
                 .filter(() => diagnostics)
                 .map((run) => (
-                  <p key={run.id}>轮次：{run.status}</p>
+                  <p key={run.id}>
+                    {displayText('activity', 'renderSessionPageTurn')}
+                    {run.status}
+                  </p>
                 ))}
               {executionUnconfirmed && (
-                <p role="status" aria-label="会话执行状态待核实">
+                <p role="status" aria-label={displayText('activity', 'chatExecutionUnconfirmed')}>
                   {executionOwner === 'unheld'
-                    ? '原执行者已释放，执行状态待核实。'
-                    : '无法核实原执行者，执行状态待核实。'}
-                  历史记录已保留，尚未确认的执行结果不会自动重试。
+                    ? displayText('activity', 'originalExecutorReleasedExecutionStatusUnconfirmed')
+                    : displayText(
+                        'activity',
+                        'originalExecutorUnverifiableExecutionStatusUnconfirmed',
+                      )}
+                  {displayText('activity', 'historyRetainedUnconfirmedExecutionsWillNotRetry')}
                 </p>
               )}
               {diagnostics && (
-                <p role="status" aria-label="当前会话后台状态">
-                  后台状态：{unfinishedJobs} 项未结束，{unknownJobs} 项未知
-                  {executionUnconfirmed ? ' · 执行状态待核实' : ''}
+                <p
+                  role="status"
+                  aria-label={displayText('activity', 'backgroundStatusForThisChat')}
+                >
+                  {displayText('activity', 'renderSessionPageBackground')}
+                  {unfinishedJobs} {displayText('activity', 'unfinished')}
+                  {unknownJobs} {displayText('activity', 'renderSessionPageUnknown')}
+                  {executionUnconfirmed ? displayText('activity', 'executionUnconfirmed') : ''}
                   {state?.selection?.viewLoading ||
                   state?.selection?.permissionUnavailable ||
                   state?.backgroundUnavailable
-                    ? ' · 上次确认状态'
+                    ? displayText('activity', 'lastConfirmedStatus')
                     : ''}
                 </p>
               )}
@@ -1104,11 +1146,11 @@ export function renderSessionPage(
               activeInputRun.sessionId === selection?.session.id &&
               activeInputRun.originStoreId === selection.storeId && (
                 <DesktopButton
-                  aria-label="停止任务"
+                  aria-label={copy('stop')}
                   disabled={cancelCurrentRunDisabled || activeInputRun.status === 'cancelling'}
                   onClick={() => void write(stopCurrentRun)}
                 >
-                  {activeInputRun.status === 'cancelling' ? '正在停止…' : '停止任务'}
+                  {activeInputRun.status === 'cancelling' ? copy('stopping') : copy('stop')}
                 </DesktopButton>
               )}
             {Array.from(pendingPlanReviews, (card) => {
@@ -1142,8 +1184,8 @@ export function renderSessionPage(
               onChange: () => {},
               onSend: () => {},
               onCancel: () => {},
-              inputLabel: '当前会话私有草稿',
-              inputPlaceholder: '输入新的想法',
+              inputLabel: copy('draft'),
+              inputPlaceholder: copy('idea'),
               promptHidden: cachedComposer?.promptHidden,
               onFileReferences: () => [],
               onFilesSelected: () => {},
@@ -1276,13 +1318,13 @@ export function renderSessionPage(
                 sendLoading,
 
                 sendDisabled: preparationSendDisabled || worktreeSendBlocked,
-                inputLabel: worktreeInSession ? '当前会话私有草稿' : '新对话草稿',
+                inputLabel: worktreeInSession ? copy('draft') : copy('newDraft'),
                 inputPlaceholder: worktreeInSession
-                  ? '输入新的想法'
+                  ? copy('idea')
                   : projectless || !newWorkspace
-                    ? '描述你想完成的任务'
-                    : '描述任务，@ 引用文件或技能',
-                sendLabel: planModes.current.has(newImageScope) ? '发送计划任务' : '发送首条消息',
+                    ? copy('task')
+                    : copy('taskRefs'),
+                sendLabel: planModes.current.has(newImageScope) ? copy('sendPlan') : copy('first'),
                 permission: preparedPermission,
                 fullPermissionScope: JSON.stringify([directory.storeId, 'new-conversation']),
                 confirmFullPermission,
@@ -1371,7 +1413,7 @@ export function renderSessionPage(
                             }, false)
                           }
                         >
-                          重新恢复附件
+                          {displayText('activity', 'retryAttachmentRecovery')}
                         </NativeButton>
                       )}
                     </>
@@ -1505,11 +1547,11 @@ export function renderSessionPage(
                     sendContentBlocked ||
                     (!localWorktreeExit && (!nextModelObserved || sessionUnavailable)) ||
                     historyState.phase === 'unavailable',
-                  inputLabel: '当前会话私有草稿',
-                  inputPlaceholder: '输入新的想法',
+                  inputLabel: copy('draft'),
+                  inputPlaceholder: copy('idea'),
                   sendLabel:
                     manualCompressionStarting && !draft.trim()
-                      ? '正在压缩上下文'
+                      ? displayText('activity', 'compactingContext')
                       : currentSendLabel,
                   options: (
                     <>
@@ -1656,7 +1698,7 @@ export function renderSessionPage(
                             }, false)
                           }
                         >
-                          保留草稿
+                          {displayText('activity', 'keepDraft')}
                         </NativeButton>
                       </NativeDiagnostic>
                     </>
@@ -1664,7 +1706,11 @@ export function renderSessionPage(
                 }
               : undefined
       }
-      readOnlyReason={selection?.session.parentSessionId ? '子会话只读' : undefined}
+      readOnlyReason={
+        selection?.session.parentSessionId
+          ? displayText('activity', 'readOnlyChildChat')
+          : undefined
+      }
       browserTabRequest={
         webLinkRequest &&
         state &&
@@ -1700,7 +1746,7 @@ export function renderSessionPage(
       detailPanel={
         libraryPreview
           ? {
-              label: '资料预览',
+              label: displayText('activity', 'libraryPreview'),
               title: libraryPreview.file.name,
               content: (
                 <div className="output-library-preview">
@@ -1710,7 +1756,10 @@ export function renderSessionPage(
                     <NativeFilePreviewStatus
                       state={
                         libraryPreviewTarget === 'unavailable'
-                          ? { message: '无法读取文件信息', retry: true }
+                          ? {
+                              key: 'cannotReadFileInformation',
+                              retry: true,
+                            }
                           : 'loading'
                       }
                       onRetry={() => openLibraryFile(libraryPreview.file, true)}
@@ -1722,7 +1771,7 @@ export function renderSessionPage(
             }
           : diagnostics && toolsOpen
             ? {
-                label: '会话与任务',
+                label: displayText('activity', 'chatsAndTasks'),
                 content: (
                   <>
                     {renderSessionTools()}

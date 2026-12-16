@@ -1,6 +1,8 @@
 import type { Message } from '@kite-ai/client';
 import { isMcpSourceReview, type PlanReviewDraft, type QuestionAnswerDraft } from '@kite-ai/ui';
 import type { SessionPageProps } from '@kite-ai/ui/desktop';
+import { displayText } from '@kite-ai/ui/desktop/messages';
+
 import { type ReactNode, useCallback } from 'react';
 import type {
   NativeBranchFacts,
@@ -164,15 +166,15 @@ export function directorySessionError(code?: string) {
     case 'native_selection_changed':
     case 'session_scope_mismatch':
     case 'session_revision_changed':
-      return '会话状态已变化，请重新核对。';
+      return displayText('activity', 'chatStateChangedCheckAgain');
     case 'session_mutation_pending':
-      return '请先查询上一项会话操作的结果。';
+      return displayText('activity', 'checkThePreviousChatActionResultFirst');
     case 'context_execution_unsettled':
-      return '会话或子 Agent 正在运行，结束后可以创建分支。';
+      return displayText('activity', 'chatOrSubagentRunningYouCanBranch');
     case 'permission_denied':
-      return '当前用户无权修改此会话。';
+      return displayText('activity', 'youDoNotHavePermissionToEdit');
     default:
-      return '暂时无法完成会话操作，请重新核对。';
+      return displayText('activity', 'cannotCompleteChatActionRightNowCheck');
   }
 }
 
