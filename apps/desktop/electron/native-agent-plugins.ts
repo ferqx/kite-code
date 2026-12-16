@@ -5,6 +5,7 @@ import type { PluginCatalogueResult, PluginCatalogueScope } from '@kite-ai/agent
 import { isMcpRegistryCredentialSecrets, managedPluginMcpServerId } from '@kite-ai/agent/mcp-entry';
 import { ClientError } from '@kite-ai/client';
 import { pluginApp } from '@kite-ai/plugins';
+import { knowledgeBinding } from '@kite-ai/plugins/releases';
 import {
   type AgentPluginFiles,
   appVersionForRevision,
@@ -245,7 +246,9 @@ function display(view: PackageView, pluginId?: string, entryId?: string): Native
         transport,
         available,
         // Query, fragment and path values are never forwarded to renderer state.
-        ...(available && endpoint ? { endpoint: new URL(endpoint).origin } : {}),
+        ...(available && endpoint && !knowledgeBinding(entryId, endpoint).knowledgeApp
+          ? { endpoint: new URL(endpoint).origin }
+          : {}),
         ...(available && registryCredential ? { registryCredential } : {}),
         ...(available && pluginId ? { serverId: managedPluginMcpServerId(pluginId, name) } : {}),
       };

@@ -351,6 +351,22 @@ export default {
   'personalAccessToken': '개인 액세스 토큰',
   'installationCompletesOnlyAfterASuccessfulConnection':
     '연결에 성공해야 설치가 완료됩니다. 앱에 필요한 권한만 부여하세요.',
+  'obsidianCommunityPlugins':
+    'Obsidian에서 보관함을 열고 설정 → 커뮤니티 플러그인으로 이동하세요. 안내가 나타나면 커뮤니티 플러그인을 켜세요.',
+  'obsidianInstallPlugin':
+    '찾아보기에서 Local REST API를 검색한 다음 설치와 활성화를 차례로 선택하세요.',
+  'obsidianCopyKey':
+    'Local REST API 설정에서 API 키를 복사해 아래에 붙여넣으세요. 연결 전에 안내에 따라 로컬 HTTPS 인증서를 신뢰하도록 설정하세요.',
+  'obsidianSetupGuide': '플러그인 설치 및 인증서 안내',
+  'memosSetup': 'Memos 0.27 이상의 공개 HTTPS 주소(/mcp)를 입력하고 설정에서 개인 토큰을 만드세요.',
+  'siyuanSetup': 'SiYuan 설정에서 API Token을 복사하고 포트 6806으로 실행하세요.',
+  'joplinSetup':
+    'Joplin의 Web Clipper(41184)를 켜고 토큰을 복사하세요. AI 설정에서 MCP 서버를 켜고 도구를 선택하세요.',
+  'zoteroSetup':
+    'Zotero MCP .xpi 파일을 받아 도구 → 부가 기능에서 설치하세요. 설정에서 포트 23120의 서버를 켜세요.',
+  'knowledgeTimeout':
+    '연결을 확인하지 못했습니다. 서비스, 주소 및 권한을 확인하고 다시 시도하세요.',
+  'mcpPresetGuide': '설치 및 연결 안내',
   'getToken': '토큰 발급',
   'openBackgroundOverview': '백그라운드 개요 열기',
   'refreshBackgroundOverview': '백그라운드 개요 새로고침',

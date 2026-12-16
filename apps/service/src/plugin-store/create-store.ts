@@ -7,6 +7,7 @@ import {
   type ManagedPluginMcpApprovalProof,
   managedPluginMcpServerId,
 } from '@kite-ai/agent/mcp-entry';
+import { knowledgeBinding, obsidianMcpEndpoint } from '@kite-ai/plugins/releases';
 import {
   appVersionForRevision,
   usesTencentDocsAuthorization,
@@ -752,6 +753,9 @@ export function createStore(
         ...(usesTencentDocsAuthorization(entry.marketplaceEntryId, component.endpoint) && {
           tencentDocsAuthorization: true as const,
         }),
+        ...knowledgeBinding(entry.marketplaceEntryId, component.endpoint),
+        ...(entry.marketplaceEntryId === 'kite-apps:obsidian' &&
+          component.endpoint === obsidianMcpEndpoint && { obsidianLocal: true as const }),
         ...(usesYuqueReadOnlyAdapter(entry.marketplaceEntryId, component.endpoint) && {
           yuqueReadOnlyAdapter: true as const,
         }),
@@ -796,6 +800,9 @@ export function createStore(
         ...(usesTencentDocsAuthorization(entry.marketplaceEntryId, component.endpoint) && {
           tencentDocsAuthorization: true as const,
         }),
+        ...knowledgeBinding(entry.marketplaceEntryId, component.endpoint),
+        ...(entry.marketplaceEntryId === 'kite-apps:obsidian' &&
+          component.endpoint === obsidianMcpEndpoint && { obsidianLocal: true as const }),
         ...(usesYuqueReadOnlyAdapter(entry.marketplaceEntryId, component.endpoint) && {
           yuqueReadOnlyAdapter: true as const,
         }),

@@ -39,6 +39,8 @@ Native 的只读执行观察沿原 bounded View／snapshotCursor 独立发布，
 
 Native 会话完成提醒的已读记录由[桌面私有 SQLite](../../apps/desktop/docs/session-controls.md#native-项目会话目录)保存，Store／Session／Run 与终态仅作本机呈现依据，不是业务 receipt 或执行 authority。renderer 的 `session.markRead` 仍须原主 frame／generation、准确选择与 Main 已观察终态，写入不修改 Runtime、会话消息时间、Run、审批或命令，不授予 Service 写权；原业务 Store／公开工具协议版本保持。
 
+内置 Obsidian、思源、Joplin 和 Zotero 的回环访问由 [Service](../../apps/service/README.md) 按已验证的安装身份和各自固定地址授权。Memos 实例地址绑定凭据版本并保留公网校验，工具发现和调用沿用原有权限检查。通用 MCP 来源不继承该访问权。
+
 默认 Service 的模型代理选择归 [Service owner](../../apps/service/README.md)，不下沉到 AI／Core 或客户端。新 Run 的 `snapshot.modelTransport.digest` 只绑定宿主代理环境与系统选择的摘要；恢复前变化拒绝，旧无字段记录不追补。代理传输不改变模型请求、权限、工具身份、未知结果或零重放边界，也不把模型自动代理推广到 MCP 网络准入。
 
 无工具普通对话的空回复由 Agent 在原 Model Execution 结算时分类，沿原轮次以已确认关闭的尝试重试。Desktop 从持久诊断显示重试状态。旧轮只在完整历史证明正文和工具结果均为空时补充提示，保留原执行终态。[Agent owner](../../packages/agent/README.md) · [桌面手册](../handbook/clients/desktop/README.md#提示词与附件)

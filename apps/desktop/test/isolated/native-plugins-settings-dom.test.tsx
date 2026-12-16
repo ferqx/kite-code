@@ -524,6 +524,7 @@ test('the application directory omits guide-only entries and keeps the native Go
   settingsFixture(async ({ render, button, doc, send }) => {
     await render();
     const card = (id: string) => doc.querySelector(`[data-marketplace-entry="${id}"]`)!;
+    expect(card('kite-apps:obsidian').querySelector('[data-brand="obsidian"]')).not.toBeNull();
     expect(card('kite-apps:context7').querySelector('[data-brand="context7"]')).not.toBeNull();
     expect(doc.querySelector('[data-marketplace-entry="guide:figma"]')).toBeNull();
     expect(doc.querySelector('[data-marketplace-entry="guide:canva"]')).toBeNull();
@@ -584,6 +585,19 @@ test('the office catalogue retires two recommendations and distinguishes creator
     expect(button('查看 Gamma 接入指南')).toBeUndefined();
     expect(button('连接 Canva')).toBeUndefined();
     expect(button('连接 Gamma')).toBeUndefined();
+  }));
+
+test('Obsidian shows setup steps before key entry without starting installation', () =>
+  settingsFixture(async ({ render, button, doc, send }) => {
+    await render();
+    await press(button('连接 Obsidian'));
+    const form = doc.querySelector('form.plugin-settings-mcp-controls');
+    const steps = form?.querySelectorAll('ol li');
+    expect(steps?.[0]?.textContent).toContain('设置 → 第三方插件');
+    expect(steps?.[1]?.textContent).toContain('Local REST API，依次点击「安装」和「启用」');
+    expect(steps?.[2]?.textContent).toContain('复制 API Key');
+    expect(form?.querySelector('a')?.textContent).toBe('插件安装与证书说明');
+    expect(send.some(({ method }) => method === 'settings.plugins.install')).toBe(false);
   }));
 
 test('Yuque can be installed as a real token app rather than a guide or an installed placeholder', () =>
@@ -1109,112 +1123,119 @@ test('MCP excludes application entries from the list and search while preserving
     );
   }
 });
-test('token apps validate before registration, connect from one install, and wait for a receipt', async () => {
-  const connected = Promise.withResolvers<void>();
-  let saved = false;
-  let registered = false;
-  const entryId = 'kite-apps:yuque';
-  const staged: NativeInstalledPlugin = {
-    ...plugin,
-    pluginId: 'plugin-fixture-yuque',
-    marketplaceEntryId: entryId,
-    installationComplete: false,
-    manifest: { name: '语雀', version: '0.1.0' },
-    mcp: [
-      {
-        name: 'yuque',
-        transport: 'streamable-http',
-        available: true,
-        registryCredential: 'authorization',
-        serverId: 'server-fixture-yuque',
-      },
-    ],
-  };
-  await settingsFixture(
-    async ({ render, button, doc, send }) => {
-      await render();
-      await press(button('连接 语雀'));
-      const form = doc.querySelector<HTMLFormElement>('.plugin-page-editor form')!;
-      const field = form.querySelector('input')!;
-      const install = button(
-        '连接',
-        doc.querySelector('.plugin-entry-heading .plugin-entry-actions')!,
-      );
-      expect(install.form).toBe(form);
-      expect(form.contains(install)).toBeFalse();
-      expect(install.disabled).toBeTrue();
-      expect(send.some(({ method }) => method === 'settings.plugins.install')).toBeFalse();
-      const input = async (value: string) => {
-        await act(async () => {
-          const win = doc.defaultView!;
-          Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, 'value')!.set!.call(
-            field,
-            value,
-          );
-          field.dispatchEvent(new win.Event('input', { bubbles: true }));
-        });
-      };
-      await input('not a token');
-      expect(install.disabled).toBeTrue();
-      await input('fixture-token');
-      expect(install.disabled).toBeFalse();
-      await press(install);
-      expect(saved).toBeTrue();
-      expect(doc.querySelector('.plugin-page-editor form')).not.toBeNull();
-      expect(doc.body.textContent).not.toContain('已连接 语雀');
-      await act(async () => connected.resolve());
-      expect(doc.querySelector('.plugin-page-editor form')).toBeNull();
-      expect(send.filter(({ method }) => method === 'settings.plugins.install')).toHaveLength(1);
-      expect(
-        send.filter(
-          (item) => item.method === 'settings.plugins.account' && item.operation === 'save',
-        ),
-      ).toHaveLength(1);
-      expect(send.some(({ method }) => method === 'settings.plugins.mcp.submit')).toBeFalse();
-      expect(doc.body.textContent).not.toContain('fixture-token');
-    },
-    async (request) => {
-      if (request.method === 'settings.plugins.marketplace.inspect')
-        return {
-          kind: 'settings.plugins.inspection',
-          inspection: {
-            ...inspection,
-            manifest: staged.manifest,
-            mcp: staged.mcp,
-            marketplaceInstallable: true,
-          },
-        };
-      if (request.method === 'settings.plugins.install') {
-        registered = true;
-        return { kind: 'settings.plugins.list', plugins: [staged] };
-      }
-      if (request.method === 'settings.plugins.account') {
-        if (request.operation === 'save') {
-          expect(request.secret).toBe('fixture-token');
-          saved = true;
+for (const [slug, name, grant] of [
+  ['yuque', '语雀', 'fixture-token'],
+  ['zotero', 'Zotero', 'zotero-local-access'],
+] as const)
+  test(`${name} submits one explicit grant and waits for the installation receipt`, async () => {
+    const connected = Promise.withResolvers<void>();
+    let saved = false;
+    let registered = false;
+    const entryId = `kite-apps:${slug}`;
+    const staged: NativeInstalledPlugin = {
+      ...plugin,
+      pluginId: `plugin-fixture-${slug}`,
+      marketplaceEntryId: entryId,
+      installationComplete: false,
+      manifest: { name, version: '0.1.0' },
+      mcp: [
+        {
+          name: slug,
+          transport: 'streamable-http',
+          available: true,
+          registryCredential: 'authorization',
+          serverId: `server-fixture-${slug}`,
+        },
+      ],
+    };
+    await settingsFixture(
+      async ({ render, button, doc, send }) => {
+        await render();
+        await press(button(`连接 ${name}`));
+        const form = doc.querySelector<HTMLFormElement>('.plugin-page-editor form')!;
+        const field = form.querySelector('input')!;
+        const install = button(
+          '连接',
+          doc.querySelector('.plugin-entry-heading .plugin-entry-actions')!,
+        );
+        expect(install.form).toBe(form);
+        expect(form.contains(install)).toBeFalse();
+        expect(send.some(({ method }) => method === 'settings.plugins.install')).toBeFalse();
+        if (slug === 'zotero') expect(field).toBeNull();
+        else {
+          expect(install.disabled).toBeTrue();
+          const input = async (value: string) => {
+            await act(async () => {
+              const win = doc.defaultView!;
+              Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, 'value')!.set!.call(
+                field,
+                value,
+              );
+              field.dispatchEvent(new win.Event('input', { bubbles: true }));
+            });
+          };
+          await input('not a token');
+          expect(install.disabled).toBeTrue();
+          await input('fixture-token');
         }
-        return {
-          kind: 'settings.plugins.account',
-          serverId: request.serverId,
-          observationId: 1,
-          credentialPresent: saved,
-          requiresLogin: false,
-        };
-      }
-      if (request.method === 'settings.plugins.list')
-        return { kind: 'settings.plugins.list', plugins: registered ? [staged] : [] };
-      if (request.method === 'settings.plugins.marketplace.registration') {
-        await connected.promise;
-        return {
-          kind: 'settings.plugins.registration',
-          state: 'installed',
-          plugin: { ...staged, account: 'authorized', installationComplete: true },
-        };
-      }
-      return undefined;
-    },
-  );
-});
+        expect(install.disabled).toBeFalse();
+        await press(install);
+        expect(saved).toBeTrue();
+        expect(doc.querySelector('.plugin-page-editor form')).not.toBeNull();
+        expect(doc.body.textContent).not.toContain(`已连接 ${name}`);
+        await act(async () => connected.resolve());
+        expect(doc.querySelector('.plugin-page-editor form')).toBeNull();
+        expect(send.filter(({ method }) => method === 'settings.plugins.install')).toHaveLength(1);
+        expect(
+          send.filter(
+            (item) => item.method === 'settings.plugins.account' && item.operation === 'save',
+          ),
+        ).toHaveLength(1);
+        expect(send.some(({ method }) => method === 'settings.plugins.mcp.submit')).toBeFalse();
+        expect(doc.body.textContent).not.toContain(grant);
+      },
+      async (request) => {
+        if (request.method === 'settings.plugins.marketplace.inspect')
+          return {
+            kind: 'settings.plugins.inspection',
+            inspection: {
+              ...inspection,
+              manifest: staged.manifest,
+              mcp: staged.mcp,
+              marketplaceInstallable: true,
+            },
+          };
+        if (request.method === 'settings.plugins.install') {
+          registered = true;
+          return { kind: 'settings.plugins.list', plugins: [staged] };
+        }
+        if (request.method === 'settings.plugins.account') {
+          if (request.operation === 'save') {
+            expect(request.secret).toBe(grant);
+            saved = true;
+          }
+          return {
+            kind: 'settings.plugins.account',
+            serverId: request.serverId,
+            observationId: 1,
+            credentialPresent: saved,
+            requiresLogin: false,
+          };
+        }
+        if (request.method === 'settings.plugins.list')
+          return { kind: 'settings.plugins.list', plugins: registered ? [staged] : [] };
+        if (request.method === 'settings.plugins.marketplace.registration') {
+          await connected.promise;
+          return {
+            kind: 'settings.plugins.registration',
+            state: 'installed',
+            plugin: { ...staged, account: 'authorized', installationComplete: true },
+          };
+        }
+        return undefined;
+      },
+    );
+  });
 
 test('staged OAuth and new OAuth apps share an install-only card without exposing setup states', () =>
   settingsFixture(
@@ -1317,3 +1338,80 @@ for (const outcome of ['cancelled', 'completed', 'outcome_unknown', 'failed'] as
     );
   });
 }
+
+for (const [id, name, hint] of [
+  ['memos', 'Memos', '/mcp'],
+  ['siyuan', '思源笔记 SiYuan', '6806'],
+  ['joplin', 'Joplin', '41184'],
+  ['zotero', 'Zotero', '23120'],
+] as const) {
+  test(`${name} opens its own application authorization without a custom MCP draft`, () =>
+    settingsFixture(async ({ render, button, doc, send }) => {
+      await render();
+      await press(button('文档与知识库'));
+      expect(doc.querySelector(`[data-marketplace-entry="kite-apps:${id}"]`)).not.toBeNull();
+      await press(button('连接 ' + name));
+      const form = doc.querySelector<HTMLFormElement>('form.plugin-settings-mcp-controls')!;
+      expect(form.textContent).toContain(hint);
+      const connect = doc.querySelector<HTMLButtonElement>(`button[form="${form.id}"]`)!;
+      if (id === 'zotero') {
+        expect(form.querySelector('input')).toBeNull();
+        expect(connect.disabled).toBe(false);
+        expect(
+          send.some(
+            ({ method }) =>
+              method === 'settings.plugins.marketplace.inspect' ||
+              method === 'settings.plugins.account',
+          ),
+        ).toBe(false);
+        return;
+      }
+      expect(connect.disabled).toBe(true);
+      const field = form.querySelector<HTMLInputElement>('input[type=password]')!;
+      const fill = async (input: HTMLInputElement, value: string) =>
+        act(async () => {
+          const win = doc.defaultView!;
+          Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, 'value')!.set!.call(
+            input,
+            value,
+          );
+          input.dispatchEvent(new win.Event('input', { bubbles: true }));
+        });
+      await fill(field, 'fixture-only');
+      if (id === 'memos') {
+        const address = form.querySelector<HTMLInputElement>('input[type=url]')!;
+        await fill(address, 'http://example.org/mcp');
+        expect(connect.disabled).toBe(true);
+        await fill(address, 'https://example.org/mcp');
+      }
+      expect(connect.disabled).toBe(false);
+      expect(
+        send.some(
+          ({ method }) =>
+            method === 'settings.userMcp.submit' || method === 'settings.plugins.install',
+        ),
+      ).toBe(false);
+    }));
+}
+
+test('failed Zotero registration stays in the editor and never adds a card row', () =>
+  settingsFixture(
+    async ({ render, button, doc, back }) => {
+      await render();
+      const card = () => doc.querySelector('[data-marketplace-entry="kite-apps:zotero"]')!;
+      const content = card().textContent;
+      const rows = card().children.length;
+      await press(button('连接 Zotero'));
+      const form = doc.querySelector<HTMLFormElement>('form.plugin-settings-mcp-controls')!;
+      expect(form.querySelector('input')).toBeNull();
+      await press(doc.querySelector<HTMLButtonElement>(`button[form="${form.id}"]`)!);
+      expect(doc.querySelector('.plugin-page-editor [role="alert"]')).not.toBeNull();
+      await back();
+      expect(card().querySelector('[role="alert"]')).toBeNull();
+      expect(card().textContent).toBe(content);
+      expect(card().children.length).toBe(rows);
+    },
+    async (request) => {
+      if (request.method === 'settings.plugins.marketplace.inspect') throw Error('unavailable');
+    },
+  ));

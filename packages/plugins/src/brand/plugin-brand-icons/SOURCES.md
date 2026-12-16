@@ -107,3 +107,9 @@ Original bytes from product sites, the official MCP registry/marketplace, or pub
 | `kite-apps:modao` | [modao.ico](https://images.modao.cc/images/favicon.ico) | `87e5bc10f85200fb2229b7ebd4dc5ac4ca03583b1cd955c4fd4bea617548245e` |
 | `kite-apps:gaoding` | [gaoding.jpg](https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/a5/1a/bd/a51abddb-6d41-84fd-a8fd-fb34438fa78b/AppIcon-0-0-1x_U007epad-0-11-0-85-220.png/512x512bb.jpg) | `133ff5238030e17541346a08ec2907c991bfc9e51c83d68c424d0f7a078f6ebf` |
 | `kite-apps:zhihu` | [zhihu.jpg](https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/02/7f/62/027f6233-5aa2-5cfa-38ca-8a7b7ad892d5/AppIcon-0-0-1x_U007emarketing-0-7-0-sRGB-85-220.png/512x512bb.jpg) | `aedf30b75fce2b08b6a7e4ce8c106f459f203c29c9c1caa64f96ced43a961227` |
+
+- [Obsidian](https://obsidian.md/images/obsidian-logo-gradient.svg) — `obsidian.svg`
+- [`joplin.png`](https://joplinapp.org/images/Icon512.png)
+- [`zotero.ico`](https://www.zotero.org/favicon.ico)
+- [`memos.png`](https://usememos.com/brand/favicon-192.png)
+- [`siyuan.png`](https://b3log.org/images/brand/siyuan-128.png)

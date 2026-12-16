@@ -765,3 +765,44 @@ test('the Yuque read-only adapter cannot be selected for another site or path', 
   }
   expect(leaseReads).toBe(0);
 });
+
+test('only the installed Obsidian binding opens its exact local destination without proxy discovery', async () => {
+  const endpoint = 'https://127.0.0.1:27124/mcp/';
+  const controller = new AbortController();
+  const open = (url: string, obsidianLocal?: true) =>
+    openAppCatalogueTransport(
+      {
+        server: {
+          id: `mcp-${'a'.repeat(64)}`,
+          url,
+          registryCredential: {
+            header: 'authorization',
+            obsidianLocal,
+            async withHeaders() {
+              throw Error('unexpected credential read');
+            },
+          },
+        },
+        networkPolicy: async () => {
+          throw Error('unexpected proxy discovery');
+        },
+        admit: async () => {},
+      },
+      {
+        originalStoreId: 'store',
+        pluginId: `plugin-${'b'.repeat(64)}`,
+        installation: 'c'.repeat(64),
+      },
+      controller.signal,
+    );
+  for (const url of [
+    endpoint + 'other',
+    'https://127.0.0.1:27125/mcp/',
+    'https://example.org/mcp/',
+  ])
+    expect(() => open(url, true)).toThrow('mcp_http_configuration_invalid');
+  await expect(open(endpoint)).rejects.toThrow('mcp_http_destination_denied');
+  const opened = await open(endpoint, true);
+  controller.abort();
+  expect((await opened.stop()).status).toBe('stopped');
+});

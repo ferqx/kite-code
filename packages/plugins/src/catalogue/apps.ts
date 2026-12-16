@@ -58,6 +58,71 @@ export type PluginApp = {
 };
 export const apps: readonly PluginApp[] = [
   {
+    entryId: 'kite-apps:memos',
+    name: 'Memos',
+    category: 'knowledge',
+    ecosystem: 'global',
+    description: '搜索、记录和更新自托管的碎片笔记。',
+    personalToken: true,
+    credentialGuide: {
+      label: 'Memos Access Token',
+      url: 'https://usememos.com/docs/integrations/mcp',
+    },
+    examples: [{ icon: 'Search', text: '按主题整理最近一周的 Memos 笔记。' }],
+  },
+  {
+    entryId: 'kite-apps:siyuan',
+    name: '思源笔记 SiYuan',
+    category: 'knowledge',
+    ecosystem: 'china',
+    description: '搜索思源笔记，读取和编辑本机文档块。',
+    personalToken: true,
+    credentialGuide: {
+      label: 'API Token',
+      url: 'https://github.com/siyuan-note/siyuan/blob/master/docs/API.zh-CN.md',
+    },
+    examples: [{ icon: 'Search', text: '在思源笔记中查找与项目计划有关的内容。' }],
+  },
+  {
+    entryId: 'kite-apps:joplin',
+    name: 'Joplin',
+    category: 'knowledge',
+    ecosystem: 'global',
+    description: '使用 Joplin 内置 MCP 搜索和整理桌面笔记。',
+    personalToken: true,
+    credentialGuide: { label: 'Web Clipper Token', url: 'https://joplinapp.org/help/apps/ai_mcp/' },
+    examples: [{ icon: 'Search', text: '汇总 Joplin 中本月的待办事项。' }],
+  },
+  {
+    entryId: 'kite-apps:zotero',
+    name: 'Zotero',
+    category: 'knowledge',
+    ecosystem: 'global',
+    description: '通过 Zotero MCP 插件搜索本机文献和阅读批注。',
+    personalToken: true,
+    credentialGuide: {
+      label: '本机文献库访问授权',
+      url: 'https://github.com/cookjohn/zotero-mcp/releases',
+    },
+    examples: [{ icon: 'Search', text: '查找 Zotero 中有关知识管理的论文并整理批注。' }],
+  },
+  {
+    entryId: 'kite-apps:obsidian',
+    name: 'Obsidian',
+    category: 'knowledge',
+    ecosystem: 'global',
+    description:
+      '搜索、读取和编辑本机笔记。通过社区插件 Local REST API 连接，使用期间请保持目标库打开。',
+    personalToken: true,
+    credentialGuide: {
+      label: 'Local REST API Key',
+      url: 'https://github.com/coddingtonbear/obsidian-local-rest-api#readme',
+    },
+    examples: [
+      { icon: 'Search', text: '在 Obsidian 中搜索本周的会议笔记，按项目汇总待办并标注来源。' },
+    ],
+  },
+  {
     entryId: 'kite-apps:yuque',
     name: '语雀',
     category: 'knowledge',

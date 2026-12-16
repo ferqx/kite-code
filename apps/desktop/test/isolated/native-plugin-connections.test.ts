@@ -684,3 +684,19 @@ test('account previews share discovery across selections and panels without a st
     await f.close();
   }
 });
+
+test('knowledge apps register distinct application accounts through Main without credentials', async () => {
+  const f = await pluginConnectionsFixture();
+  try {
+    const ids = new Set<string>();
+    for (const id of ['zotero', 'memos', 'siyuan', 'joplin']) {
+      const scope = await install(f, id);
+      ids.add(scope.pluginId);
+      expect(scope.serverId).toBeTruthy();
+    }
+    expect(ids.size).toBe(4);
+    expect(f.loggedIn.size).toBe(0);
+  } finally {
+    await f.close();
+  }
+});

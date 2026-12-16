@@ -85,11 +85,15 @@ export function registerMarketplaceTests() {
                 : '.plugin-settings-installed .kite-app-status',
             );
           const initial = row();
-          expect(initial?.textContent).toContain(inline ? '已安装' : '已连接');
+          if (inline) {
+            expect(initial?.querySelector('[data-connected="true"]')?.textContent).toBe('已连接');
+            expect(initial?.textContent).not.toContain('已安装');
+          }
+          expect(initial?.textContent).toContain('已连接');
           await render('workspace-a', 'session-b');
           expect(row() === initial).toBeTrue();
           await render('workspace-a', 'session-c');
-          expect(row()?.textContent).toContain(inline ? '已安装' : '已连接');
+          expect(row()?.textContent).toContain('已连接');
           expect(reads).toBe(1);
           expect(
             send.some(

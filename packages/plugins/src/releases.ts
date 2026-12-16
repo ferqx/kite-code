@@ -7,6 +7,23 @@ export type MarketplaceAppRelease = {
 };
 export const tencentDocsMcpEndpoint = 'https://docs.qq.com/openapi/mcp';
 
+// Stable installation identities only. The host resolves the wire destination
+// after checking the installation and pinning its credential revision.
+export const knowledgeEndpoints = {
+  memos: 'https://memos.kite.invalid/mcp',
+  joplin: 'https://joplin.kite.invalid/mcp',
+  siyuan: 'https://siyuan.kite.invalid/mcp',
+  zotero: 'https://zotero.kite.invalid/mcp',
+} as const;
+export type KnowledgeApp = keyof typeof knowledgeEndpoints;
+export function knowledgeBinding(entryId: string | undefined, endpoint: string) {
+  const app = (Object.keys(knowledgeEndpoints) as KnowledgeApp[]).find(
+    (key) => entryId === 'kite-apps:' + key && endpoint === knowledgeEndpoints[key],
+  );
+  return app ? { knowledgeApp: app } : {};
+}
+
+export const obsidianMcpEndpoint = 'https://127.0.0.1:27124/mcp/';
 export const yuqueApiEndpoint = 'https://www.yuque.com/api/v2';
 
 type MarketplaceApp = {
@@ -16,6 +33,16 @@ type MarketplaceApp = {
 
 // Versions identify Kite's connection declarations. Keep earlier releases for installed records.
 export const pluginApps: readonly MarketplaceApp[] = [
+  ...Object.entries(knowledgeEndpoints).map(
+    ([id, endpoint]): MarketplaceApp => ({
+      id,
+      releases: [{ version: '0.1.0', endpoint, bearer: true }],
+    }),
+  ),
+  {
+    id: 'obsidian',
+    releases: [{ version: '0.1.0', endpoint: obsidianMcpEndpoint, bearer: true }],
+  },
   { id: 'yuque', releases: [{ version: '0.1.0', endpoint: yuqueApiEndpoint, bearer: true }] },
   { id: 'gaoding', releases: [{ version: '0.1.0', endpoint: 'https://www.gaoding.com/mcp' }] },
   { id: 'pixso', releases: [{ version: '0.1.0', endpoint: 'https://pixso.cn/mcp' }] },
@@ -206,3 +233,33 @@ export const pluginApps: readonly MarketplaceApp[] = [
     releases: [{ version: '0.1.0', endpoint: 'https://mcp.miro.com/' }],
   },
 ];
+
+// Keep the instance and its token in one atomic vault revision. The URL cannot
+// contain a separator, credentials, a query, or a fragment.
+export function memosEndpoint(value: string) {
+  if (!/^https:\/\/[^/?#@|\\\s]+(?:\/[^?#|\\\s]*)?$/iu.test(value)) return;
+  try {
+    const url = new URL(value);
+    if (
+      url.username ||
+      url.password ||
+      ['metadata.google.internal', 'instance-data.ec2.internal', 'localhost'].includes(
+        url.hostname.replace(/\.$/, ''),
+      )
+    )
+      return;
+    if (url.pathname === '/') url.pathname = '/mcp';
+    if (!url.pathname.endsWith('/mcp')) return;
+    return url.href;
+  } catch {
+    return;
+  }
+}
+export function memosCredential(secret: string) {
+  const i = secret.indexOf('|');
+  if (i < 1 || secret.length > 4096 || !/^[!-~]+$/.test(secret)) return;
+  const endpoint = memosEndpoint(secret.slice(0, i));
+  const token = secret.slice(i + 1);
+  return endpoint && token ? { endpoint, token } : undefined;
+}
+export const zoteroLocalGrant = 'zotero-local-access';

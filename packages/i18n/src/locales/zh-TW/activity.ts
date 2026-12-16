@@ -329,6 +329,20 @@ export default {
   'personalAccessToken': '個人存取權杖',
   'installationCompletesOnlyAfterASuccessfulConnection':
     '連線成功後才算安裝完成。請僅授予應用所需權限。',
+  'obsidianCommunityPlugins':
+    '在 Obsidian 開啟目標儲存庫，前往「設定 → 社群外掛程式」。首次使用時，依提示開啟社群外掛程式。',
+  'obsidianInstallPlugin': '點選「瀏覽」，搜尋 Local REST API，依序點選「安裝」和「啟用」。',
+  'obsidianCopyKey':
+    '開啟 Local REST API 設定，複製 API Key 並貼到下方。連線前請依說明信任本機 HTTPS 憑證。',
+  'obsidianSetupGuide': '外掛安裝與憑證說明',
+  'memosSetup': '輸入 Memos 0.27 以上的公開 HTTPS 網址（以 /mcp 結尾），在個人設定建立權杖。',
+  'siyuanSetup': '在思源「設定 → 驗證」複製 API Token，保持思源執行並使用連接埠 6806。',
+  'joplinSetup':
+    '在 Joplin 設定啟用 Web Clipper（41184），複製權杖。在 AI 設定啟用 MCP 並選取工具。',
+  'zoteroSetup':
+    '下載 Zotero MCP 的 .xpi，在 Zotero「工具 → 外掛」從檔案安裝。啟用伺服器並使用連接埠 23120。',
+  'knowledgeTimeout': '尚未確認連線。請檢查服務、網址及授權後重試。',
+  'mcpPresetGuide': '安裝與連線說明',
   'getToken': '獲取權杖',
   'openBackgroundOverview': '開啟背景總覽',
   'refreshBackgroundOverview': '重新整理背景總覽',

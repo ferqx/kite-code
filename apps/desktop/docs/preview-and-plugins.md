@@ -146,6 +146,8 @@ Windows 开发制品用一个实际阻止删除的文件句柄复验了该流程
 
 [知乎 · 内容调研](https://developer.zhihu.com/docs?key=unified_mcp)使用数据开放平台个人 Access Secret 和固定远程 MCP 地址。公开握手及工具列表已核对，不提供文章发布；真实账号的搜索及原文链接仍需验证。调用受知乎账号额度与计费规则限制。
 
+Memos、思源笔记、Joplin 和 Zotero 使用[内置应用授权表单](../src/native-app-token-installation.tsx)和插件账号生命周期。Memos 实例与令牌一起提交，Zotero 在用户点击详情页「连接」时保存本机访问授权，打开详情不会授权。市场卡片不渲染操作提示、错误或占位行，注册失败与核对操作保留在应用详情。
+
 应用目录优先显示「文档与知识库」「团队协作」「设计与内容创作」。[GitBook](https://gitbook.com/docs/docs-as-code/gitbook-mcp)、[PandaDoc 全球站](https://developers.pandadoc.com/docs/mcp-authentication-and-permissions)和[Buffer](https://developers.buffer.com/guides/mcp-setup.html)用各自官方的远程 OAuth 预设。连接并不代表已验收所有工具，也不等于允许发送文档或公开发布。PandaDoc 欧盟站不共用全球预设。[Canva](https://www.canva.dev/docs/apps/mcp/access/) 需要 Kite 专用 OAuth 注册；[Gamma](https://developers.gamma.app/mcp/gamma-mcp-server) 需要先放行 Kite 的回调，且生成会使用账号积分；两者暂不出现在应用列表中，直到可以从 Kite 发起连接。[腾讯文档](https://developer.cloud.tencent.com/mcp/server/11803)已提供个人令牌预设：按官方页面获取令牌后在安装表单填写令牌本身。仅此内置应用向固定的 `https://docs.qq.com/openapi/mcp` 原样发送 `Authorization`，不添加 `Bearer`，不向重定向目标转发。令牌写入系统凭据库；有效连接后才归入「已安装」。相关能力仍受账号权限限制。MiniMax Coding Plan 指南已下架；腾讯云开发不接受新装或公开目录探测，已完成的安装仍可管理。
 
 需令牌的内置应用从卡片的「＋ 连接」进入安装前表单。未完成连接的应用统一仍显示「＋ 连接」，不额外显示连接或配置状态。桌面先校验必填格式，点标题右侧的「＋ 连接」才登记当前版本、写入系统凭据库，并由 Profile 自动发起连接，不要求打开项目或会话。界面只查询原应用的安装回执，不整表刷新，也不重复写入。遇到凭据库或连接错误时在原表单重试；首次连接未确认时仍不会进入「已安装」。没有额外表单的 OAuth 应用继续使用浏览器授权入口。

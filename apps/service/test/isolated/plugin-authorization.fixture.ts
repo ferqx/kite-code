@@ -67,11 +67,15 @@ const remote = Bun.serve({
         token_endpoint_auth_methods_supported: ['none'],
         code_challenge_methods_supported: ['S256'],
       });
-    if (path === '/mcp' || path === '/github') {
+    if (path === '/mcp' || path === '/github' || path === '/notes/mcp') {
       if (request.method !== 'POST') return new Response(null, { status: 405 });
       const accepted =
         request.headers.get('authorization') ===
-        (path === '/github' ? 'Bearer fixture-github' : `Bearer ${accessToken}`);
+        (path === '/notes/mcp'
+          ? 'Bearer fixture-memos'
+          : path === '/github'
+            ? 'Bearer fixture-github'
+            : `Bearer ${accessToken}`);
       if (!accepted) {
         assert.equal(request.headers.has('authorization'), false);
         assert.equal(request.headers.has('cookie'), false);
@@ -219,8 +223,11 @@ const remote = Bun.serve({
   },
 });
 issuer = `https://owned.fixture.invalid:${remote.port}`;
+const releases = { ...(await import('@kite-ai/plugins/releases')) };
 mock.module(join(import.meta.dir, '../../../../packages/plugins/src/releases.ts'), () => ({
+  ...releases,
   pluginApps: [
+    ...releases.pluginApps.filter((app) => app.id === 'memos'),
     { id: 'feishu', releases: [{ version: '0.1.0', endpoint: `${issuer}/mcp` }] },
     { id: 'github', releases: [{ version: '0.1.0', endpoint: `${issuer}/github`, bearer: true }] },
   ],
@@ -845,6 +852,21 @@ try {
     await request('lookup', { ...active, commandId: grant.commandId }, 409);
   }
   assert.equal(calls.filter((path) => path === '/token').length, 6);
+  const memos = install('memos');
+  const emptyMemos = await status(memos);
+  assert.equal(emptyMemos.credentialPresent, false);
+  const savedMemos = await request('save', {
+    ...memos,
+    observation: emptyMemos.observation,
+    secret: `${issuer}/notes/mcp|fixture-memos`,
+  });
+  assert.ok(savedMemos?.kind === 'status' && savedMemos.credentialPresent);
+  await connected(memos);
+  assert.ok(calls.includes('/notes/mcp'));
+  assert.equal(plugins.appInstallationConnected(memos.pluginId, memos.serverId), true);
+  await request('clear', { ...memos, observation: savedMemos.observation });
+  assert.equal((await status(memos)).credentialPresent, false);
+  assert.equal(connections.ready(expectedStoreId, memos.pluginId, memos.serverId), false);
   console.log('verified global plugin account');
 } finally {
   client.disposeNetwork();

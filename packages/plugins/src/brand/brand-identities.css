@@ -26,6 +26,11 @@
   [data-brand="canva"] > .kite-plugin-brand-icon,
   [data-brand="baidu-maps"] > .kite-plugin-brand-icon,
   [data-brand="amap"] > .kite-plugin-brand-icon,
+  [data-brand="joplin"] > .kite-plugin-brand-icon,
+  [data-brand="zotero"] > .kite-plugin-brand-icon,
+  [data-brand="memos"] > .kite-plugin-brand-icon,
+  [data-brand="siyuan"] > .kite-plugin-brand-icon,
+  [data-brand="obsidian"] > .kite-plugin-brand-icon,
   [data-brand="yuque"] > .kite-plugin-brand-icon,
   [data-brand="dingtalk"] > .kite-plugin-brand-icon,
   [data-brand="wecom"] > .kite-plugin-brand-icon,
@@ -216,6 +221,31 @@
 
 .kite-plugin-identity:has(> .kite-plugin-brand-icon)[data-brand="zhipu-search"] {
   --plugin-brand-image: url("./plugin-brand-icons/zhipu-search.png");
+  background: #fff;
+}
+
+.kite-plugin-identity:has(> .kite-plugin-brand-icon)[data-brand="joplin"] {
+  --plugin-brand-image: url("./plugin-brand-icons/joplin.png");
+  background: #fff;
+}
+
+.kite-plugin-identity:has(> .kite-plugin-brand-icon)[data-brand="zotero"] {
+  --plugin-brand-image: url("./plugin-brand-icons/zotero.ico");
+  background: #fff;
+}
+
+.kite-plugin-identity:has(> .kite-plugin-brand-icon)[data-brand="memos"] {
+  --plugin-brand-image: url("./plugin-brand-icons/memos.png");
+  background: #fff;
+}
+
+.kite-plugin-identity:has(> .kite-plugin-brand-icon)[data-brand="siyuan"] {
+  --plugin-brand-image: url("./plugin-brand-icons/siyuan.png");
+  background: #fff;
+}
+
+.kite-plugin-identity:has(> .kite-plugin-brand-icon)[data-brand="obsidian"] {
+  --plugin-brand-image: url("./plugin-brand-icons/obsidian.svg");
   background: #fff;
 }
 

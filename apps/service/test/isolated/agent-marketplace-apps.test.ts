@@ -25,6 +25,7 @@ const expectedApps = [
   ['linear', 'https://mcp.linear.app/mcp'],
   ['notion', 'https://mcp.notion.com/mcp'],
   ['github', 'https://api.githubcopilot.com/mcp/'],
+  ['obsidian', 'https://127.0.0.1:27124/mcp/'],
   ['cloudbase-cn', 'https://tcb-api.cloud.tencent.com/mcp/v1'],
   ['yunxiao', 'https://openapi-rdc.aliyuncs.com/ai/mcp'],
   ['maxcompute-cn', 'https://mcp.maxcompute.aliyun.com/mcp'],
@@ -133,7 +134,9 @@ test('only shipped declarations resolve to a fixed version and HTTPS service', (
         name: slug,
         transport: 'streamable-http',
         endpoint,
-        ...(slug === 'github' ? { registryCredential: 'authorization' } : {}),
+        ...(slug === 'github' || slug === 'obsidian'
+          ? { registryCredential: 'authorization' }
+          : {}),
       },
     ]);
     expect(() => resolveMarketplaceApp(entryId, '500.0.0')).toThrow('marketplace_entry_missing');
@@ -157,7 +160,12 @@ test('app installation and credential targets use exactly the published app decl
     installedByName.set(slug, installed.id);
     const serverId = managedPluginMcpServerId(installed.id, slug);
     const credential = store.registryCredential('workspace', installed.id, serverId);
-    if (slug === 'github') expect(credential).toMatchObject({ endpoint, header: 'authorization' });
+    if (slug === 'obsidian') {
+      expect(credential?.obsidianLocal).toBe(true);
+      expect(store.pluginAccountBinding(installed.id, serverId)?.obsidianLocal).toBe(true);
+    }
+    if (slug === 'github' || slug === 'obsidian')
+      expect(credential).toMatchObject({ endpoint, header: 'authorization' });
     else expect(credential).toBeUndefined();
   }
   const sources = createAgentPluginStore(profilePath).mcpSources('workspace');
@@ -165,7 +173,9 @@ test('app installation and credential targets use exactly the published app decl
   for (const [name, url] of expectedApps) {
     const source = sources.find((item) => item.name === name);
     expect(source).toMatchObject({ pluginId: installedByName.get(name), name, url });
-    expect(source?.credentialHeader).toBe(name === 'github' ? 'authorization' : undefined);
+    expect(source?.credentialHeader).toBe(
+      name === 'github' || name === 'obsidian' ? 'authorization' : undefined,
+    );
   }
 });
 
@@ -384,4 +394,81 @@ test('a fresh Yuque application receives the same fixed read-only adapter in bot
   expect(store.pluginAccountBinding(installed.id, id)).toMatchObject(expected);
   expect(store.registryCredential('workspace', installed.id, id)).toMatchObject(expected);
   expect(store.appInstallationConnected(installed.id, id)).toBe(false);
+});
+
+test('knowledge accounts require the exact application binding for both profile and session use', async () => {
+  const { knowledgeBinding, knowledgeEndpoints, memosCredential } = await import(
+    '@kite-ai/plugins/releases'
+  );
+  const { publicAppEndpoint } = await import('../../src/agent-marketplace-apps');
+  const store = createAgentPluginStore(profile());
+  for (const [name, endpoint] of Object.entries(knowledgeEndpoints)) {
+    const entryId = `kite-apps:${name}`;
+    const { context, revision } = resolveMarketplaceApp(entryId);
+    const plugin = store.install({
+      source: context.registryUrl,
+      revision,
+      files: new Map(),
+      marketplace: { entryId, registry: context },
+    });
+    const server = managedPluginMcpServerId(plugin.id, name);
+    expect(store.pluginAccountBinding(plugin.id, server)).toMatchObject({
+      endpoint,
+      knowledgeApp: name,
+      header: 'authorization',
+    });
+    expect(store.registryCredential('workspace', plugin.id, server)).toMatchObject({
+      endpoint,
+      knowledgeApp: name,
+    });
+    expect(publicAppEndpoint(entryId)).toBeUndefined();
+    expect(knowledgeBinding('other:' + name, endpoint)).toEqual({});
+    expect(knowledgeBinding(entryId, endpoint + '/other')).toEqual({});
+  }
+  for (const address of [
+    'http://example.com',
+    'https://user@example.com',
+    'https://example.com/?token=a',
+    'https://example.com/other',
+    'https://localhost',
+    'https://example.com/#x',
+  ])
+    expect(memosCredential(`${address}|sample`)).toBeUndefined();
+  expect(memosCredential('https://example.com|sample')).toEqual({
+    endpoint: 'https://example.com/mcp',
+    token: 'sample',
+  });
+});
+
+test('SiYuan only routes validated calls after catalogue discovery', async () => {
+  const { siyuanRequest } = await import('../../src/siyuan-mcp');
+  const paths: string[] = [];
+  const call = async (name: string, args: unknown, allowed = true) => {
+    const body = new TextEncoder().encode(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name, arguments: args },
+      }),
+    );
+    const response = await siyuanRequest('POST', body, allowed, async (path) => {
+      paths.push(path);
+      return Response.json({ code: 0, data: [] });
+    });
+    return response.json();
+  };
+  const update = { id: '20260101123456-abcdefg', dataType: 'markdown', data: 'test' };
+  expect(await call('siyuan_update_block', update, false)).toHaveProperty('error');
+  expect(await call('siyuan_update_block', { ...update, path: '/other' })).toHaveProperty('error');
+  expect(await call('siyuan_read_block', { id: '../other' })).toHaveProperty('error');
+  expect(paths).toEqual([]);
+  await call('siyuan_update_block', update);
+  await call('siyuan_read_block', { id: update.id });
+  await call('siyuan_search', { query: 'fixture' });
+  expect(paths).toEqual([
+    '/api/block/updateBlock',
+    '/api/block/getBlockKramdown',
+    '/api/search/fullTextSearchBlock',
+  ]);
 });

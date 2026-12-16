@@ -12,6 +12,7 @@ import {
   useState,
 } from 'react';
 import { NativeAppControls } from './native-app-controls';
+import { appSecret, MemosAddress } from './native-app-token-installation';
 import type { NativeSettingsRequestPort } from './native-bridge';
 import { mcpSettingsError } from './native-mcp-feedback';
 import { type McpLoginPrompt, NativeMcpLoginDialog } from './native-mcp-login-dialog';
@@ -609,8 +610,10 @@ function SourceControls({
     if (operation === 'save') {
       for (const header of credentialHeaders) {
         const input = credentialInputs.current.get(header);
-        if (!input?.reportValidity() || !input.value) return false;
-        entries.push([header, input.value]);
+        if (!localGrant && !input?.reportValidity()) return false;
+        const secret = appSecret(plugin.marketplaceEntryId, input ?? null);
+        if (!secret) return false;
+        entries.push([header, secret]);
       }
       if (!entries.length) return false;
     }
@@ -837,8 +840,9 @@ function SourceControls({
       {busy === operation ? settingsCopy('submitting') : actionLabels[operation]}
     </Button>
   );
+  const localGrant = plugin.marketplaceEntryId === 'kite-apps:zotero';
   const credentialGuide = pluginApp(plugin.marketplaceEntryId)?.credentialGuide;
-  const credentialFields = credentialHeaders.map((header, index) => {
+  const credentialFields = (localGrant ? [] : credentialHeaders).map((header, index) => {
     const inputId = `${credentialId}-${index}`;
     const invalid = credentialError?.invalidHeader === header;
     const describeError = credentialError && (!credentialError.invalidHeader || invalid);
@@ -854,6 +858,9 @@ function SourceControls({
             : header;
     return (
       <div key={header} className="plugin-settings-mcp-controls">
+        {plugin.marketplaceEntryId === 'kite-apps:memos' && (
+          <MemosAddress disabled={!credentialWritable || confirmClear} />
+        )}
         <label htmlFor={inputId}>{label}</label>
         <Input
           id={inputId}
@@ -905,6 +912,7 @@ function SourceControls({
   if (appName)
     return (
       <NativeAppControls
+        localGrant={localGrant}
         hasSession={actions.hasSession}
         recovery={recovery}
         name={appName}

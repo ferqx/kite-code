@@ -1181,8 +1181,13 @@ function Marketplaces({
       openCard(trigger, registered, status === 'disconnected' || status === 'reauth');
       return;
     }
+    const before = currentPanel.current;
     const installed = await installation.install(target.entryId);
-    if (!installed || !active.current || !trigger.isConnected) return;
+    if (!active.current || currentPanel.current !== before || !trigger.isConnected) return;
+    if (!installed) {
+      if (!before) openCard(trigger, target);
+      return;
+    }
     catalogue.include(installed.plugin);
     openCard(trigger, installed.plugin, !!installed.signIn);
   }
@@ -1389,7 +1394,11 @@ function Marketplaces({
                   installation={installation}
                   form={tokenFormId}
                   pending={tokenBusy}
-                  disabled={validTokenPanel !== panel || working || page.paused}
+                  disabled={
+                    (panel.app.entryId !== 'kite-apps:zotero' && validTokenPanel !== panel) ||
+                    working ||
+                    page.paused
+                  }
                 />
               ) : (
                 <InstallButton
@@ -1725,8 +1734,12 @@ function Marketplaces({
                   <dl>
                     <dt>{settingsCopy('pluginContentsSource')}</dt>
                     <dd>{settingsCopy('builtIntoKite')}</dd>
-                    <dt>{settingsCopy('serviceURL')}</dt>
-                    <dd>{inspection.mcp[0]?.endpoint}</dd>
+                    {inspection.mcp[0]?.endpoint && (
+                      <>
+                        <dt>{settingsCopy('serviceURL')}</dt>
+                        <dd>{inspection.mcp[0].endpoint}</dd>
+                      </>
+                    )}
                     <dt>{settingsCopy('authorization')}</dt>
                     <dd>
                       {inspection.mcp[0]?.registryCredential

@@ -19,6 +19,10 @@
 
 开发 CLI/TUI、只读 Web 和 Desktop 使用 Electron 内置的 Node.js 运行 Service。Desktop 的 Main 使用当前候选的同一 Electron 启动独立配套 Service。开发 CLI 启动的共享 daemon 使用同一 Node 运行时。Bun 继续负责构建和测试。 [本地开发](../../docs/development/local-development.md)
 
+Memos、思源、Joplin 和 Zotero 以[固定安装身份](../../packages/plugins/src/releases.ts)绑定独立凭据。声明中的 .invalid 地址仅作身份标识，禁止公开目录探测。传输在核对安装和凭据版本后选择实际地址。Memos 将 HTTPS 地址与令牌作为同一条凭据保存，走公网地址校验和代理策略，发送前重新比对地址。Joplin 只向本机 41184 的 /mcp 请求附加 token 查询参数。Zotero 只向本机 23120 的 /mcp 发起请求，本机授权标记不发送。[思源适配器](src/siyuan-mcp.ts)只向本机 6806 发起固定内核请求，在初始化时验证笔记本列表，工具调用支持搜索、读取和更新块。三种本机服务均直连，不允许重定向，依赖本机相应端口由目标程序持有。
+
+内置 Obsidian 由 [插件商店](src/plugin-store/create-store.ts)在账号和会话两条路径核验安装身份与固定端点。[MCP HTTP 传输](src/mcp-http-port.ts)仅对带该绑定的 `https://127.0.0.1:27124/mcp/` 放行本机直连，跳过代理并校验 TLS（支持系统 CA 的 Node 运行时同时读取系统信任库）。其他来源不能仅凭相同地址取得此权限。测试见 [市场安装](test/isolated/agent-marketplace-apps.test.ts)和 [传输](test/isolated/mcp-http-port.test.ts)。
+
 [Node 监听端](src/fetch-listener.ts)在私有回环地址接收原 HTTP／SSE 请求。[配套入口](src/main.ts)从 stdin 读一次私有启动帧，之后以父通道 EOF 检测所属宿主退出。共享 daemon 只从私有发现端点交付原实例身份和 HTTP 连接信息，脱离启动客户端后继续持有原端点和 Store。回环连接关闭与进程资源收尾分别由各自 owner 确认。 [配套生命周期](../../docs/handbook/server/lifecycle.md#默认客户端与源码入口) · [共享 daemon](#显式-daemon)
 
 新建 Terminal 将 Electron、Node 版本及 SQLite 动态库封存在同一清单。配套 Service 和共享 daemon 启动时核对当前进程与候选的绑定。Native 的 Service 使用外层清单锁定的 Electron，独立 Terminal 的 Service 使用自身的 Electron。Windows 新候选已接入 Electron Node 安装前门，Windows x64 原机验收仍待完成。 [发布控制](../../docs/active/release-control.md)

@@ -1,5 +1,10 @@
 /** Only declared app and guide namespaces may resolve a brand mark. */
 const bundled = new Set([
+  'joplin',
+  'zotero',
+  'memos',
+  'siyuan',
+  'obsidian',
   'yuque',
   'zhihu',
   'gaoding',

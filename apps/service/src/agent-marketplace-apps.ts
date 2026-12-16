@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { pluginApp } from '@kite-ai/plugins';
 import {
+  knowledgeBinding,
   type MarketplaceAppRelease,
   pluginApps,
   tencentDocsMcpEndpoint,
@@ -83,6 +84,8 @@ export function isMarketplaceAppEntry(entryId?: string) {
 
 export function publicAppEndpoint(entryId: string) {
   const endpoint = catalogue.get(entryId)?.latest.endpoint;
+  if (entryId === 'kite-apps:obsidian' || knowledgeBinding(entryId, endpoint ?? '').knowledgeApp)
+    return;
   // Yuque is an authenticated REST adapter. Its previews are bundled, not fetched over MCP.
   return pluginApp(entryId)?.retired || (endpoint && usesYuqueReadOnlyAdapter(entryId, endpoint))
     ? undefined

@@ -7,7 +7,7 @@ import {
 } from '@kite-ai/ui/desktop';
 import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import type { ReactNode, Ref } from 'react';
-import { appHasAccount, appStatus, trialDraft, type useAppInstall } from './native-app-catalogue';
+import { appStatus, trialDraft, type useAppInstall } from './native-app-catalogue';
 import {
   type NativeCatalogueConnection,
   nativeCatalogueConnections,
@@ -189,7 +189,6 @@ type CardProps = {
   disabled?: boolean;
   open(origin: HTMLElement): void;
   action?: ReactNode;
-  error?: string;
 };
 
 export function CatalogueCard({
@@ -203,7 +202,6 @@ export function CatalogueCard({
   disabled,
   open,
   action,
-  error,
 }: CardProps) {
   const settingsCopy = useTranslation('settings');
 
@@ -225,9 +223,7 @@ export function CatalogueCard({
         )}
         <span className="kite-marketplace-card-copy">
           <span className="kite-marketplace-card-title">
-            <strong title={name} dir="auto">
-              {name}
-            </strong>
+            <strong dir="auto">{name}</strong>
             {meta && (
               <span className="kite-marketplace-card-meta" data-connected={active || undefined}>
                 {meta}
@@ -235,7 +231,7 @@ export function CatalogueCard({
             )}
           </span>
           {description && (
-            <span className="kite-marketplace-description" title={description} dir="auto">
+            <span className="kite-marketplace-description" dir="auto">
               {description}
             </span>
           )}
@@ -243,7 +239,6 @@ export function CatalogueCard({
         {skill && <StoreIcon name="ChevronRight" size={15} />}
       </NativeButton>
       {action}
-      {error && <p role="alert">{error}</p>}
     </li>
   );
 }
@@ -288,7 +283,7 @@ export function InstallButton({
       size="sm"
       variant={details ? 'default' : 'secondary'}
       className={details ? 'primary disabled:opacity-50' : undefined}
-      title={hint}
+      title={details ? hint : undefined}
       aria-description={hint}
       aria-label={details ? label : `${label} ${catalogueText(app.name)}`}
       aria-busy={busy || undefined}
@@ -357,7 +352,9 @@ export function PluginCards({
       plugin?.manifest.version &&
       versions?.[app.entryId] &&
       plugin.manifest.version !== versions[app.entryId];
-    const state = plugin && !needsInstall ? settingsCopy('installed') : undefined;
+    const connected = status === 'connected';
+    const state =
+      plugin && !needsInstall ? settingsCopy(connected ? 'connected' : 'installed') : undefined;
     const repository = plugin && !app ? sources.repository(plugin) : undefined;
     const meta = [state, hasUpdate && settingsCopy('updateAvailable'), repository]
       .filter(Boolean)
@@ -391,7 +388,7 @@ export function PluginCards({
         label={settingsCopy('view0Details', { 0: String(label) })}
         description={description}
         meta={meta}
-        active={appHasAccount(status)}
+        active={connected}
         disabled={locked}
         open={(trigger) => onOpen(trigger, entry)}
         action={
@@ -417,7 +414,6 @@ export function PluginCards({
             />
           )
         }
-        error={installation.failure?.entryId === id ? installation.failure.message : undefined}
       />,
     ];
   });

@@ -244,6 +244,8 @@ export function createResolver(
                   registryCredential: {
                     header: registry.target.header,
                     tencentDocsAuthorization: registry.target.tencentDocsAuthorization,
+                    knowledgeApp: registry.target.knowledgeApp,
+                    obsidianLocal: registry.target.obsidianLocal,
                     yuqueReadOnlyAdapter: registry.target.yuqueReadOnlyAdapter,
                     async withHeaders(consume) {
                       if (!pinnedRegistry)

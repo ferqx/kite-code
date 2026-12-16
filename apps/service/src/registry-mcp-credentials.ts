@@ -7,7 +7,15 @@ import {
   isMcpRegistryCredentialSecrets,
   type McpRegistryCredential,
 } from '@kite-ai/agent/mcp-entry';
-import { tencentDocsMcpEndpoint, yuqueApiEndpoint } from '@kite-ai/plugins/releases';
+import {
+  type KnowledgeApp,
+  knowledgeEndpoints,
+  memosCredential,
+  obsidianMcpEndpoint,
+  tencentDocsMcpEndpoint,
+  yuqueApiEndpoint,
+  zoteroLocalGrant,
+} from '@kite-ai/plugins/releases';
 import { z } from 'zod';
 
 const opaqueId = z
@@ -53,6 +61,8 @@ export interface RegistryMcpCredentialTarget {
   endpoint: string;
   header: McpRegistryCredential;
   tencentDocsAuthorization?: true;
+  knowledgeApp?: KnowledgeApp;
+  obsidianLocal?: true;
   yuqueReadOnlyAdapter?: true;
   installInstance: string;
   revision: string;
@@ -125,8 +135,19 @@ function wireHeaders(
 function validEndpoint(target: RegistryMcpCredentialTarget) {
   if (!isMcpRegistryCredential(target.header)) return false;
   if (
+    target.knowledgeApp &&
+    (target.header !== 'authorization' ||
+      target.endpoint !== knowledgeEndpoints[target.knowledgeApp])
+  )
+    return false;
+  if (
     target.tencentDocsAuthorization &&
     (target.header !== 'authorization' || target.endpoint !== tencentDocsMcpEndpoint)
+  )
+    return false;
+  if (
+    target.obsidianLocal &&
+    (target.header !== 'authorization' || target.endpoint !== obsidianMcpEndpoint)
   )
     return false;
   if (
@@ -172,6 +193,8 @@ export function createRegistryMcpCredentials(profileId: string, vault: RegistryM
             target.endpoint,
             target.header,
             ...(target.tencentDocsAuthorization ? ['tencent-docs-raw-authorization'] : []),
+            ...(target.knowledgeApp ? [target.knowledgeApp] : []),
+            ...(target.obsidianLocal ? ['obsidian-local'] : []),
             ...(target.yuqueReadOnlyAdapter ? ['yuque-read-only-adapter'] : []),
           ]),
         )
@@ -241,6 +264,14 @@ export function createRegistryMcpCredentials(profileId: string, vault: RegistryM
             ? { secrets: input.secrets }
             : { secret: input.secret }
           : null;
+      if (
+        saved &&
+        target.knowledgeApp &&
+        (!('secret' in saved) ||
+          (target.knowledgeApp === 'memos' && !memosCredential(saved.secret ?? '')) ||
+          (target.knowledgeApp === 'zotero' && saved.secret !== zoteroLocalGrant))
+      )
+        throw new AgentError('mcp_registry_credential_scope_changed');
       if (saved && !matchesCredential(target.header, saved))
         throw new AgentError('mcp_registry_credential_scope_changed');
       // Capture the validated values before awaiting session confirmation or Vault IO.

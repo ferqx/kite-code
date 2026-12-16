@@ -32,6 +32,7 @@ test('the application directory covers both ecosystems without advertising guide
 
 test('shared plugin identities use known marks and never infer a brand from a custom ID', () => {
   expect(pluginBrandIdentity('kite-apps:yuque')).toBe('yuque');
+  expect(publicAppEndpoint('kite-apps:obsidian')).toBeUndefined();
   expect(pluginBrandIdentity('kite-apps:gitlab')).toBe('gitlab');
   expect(pluginBrandIdentity('kite-apps:todoist')).toBe('todoist');
   expect(pluginBrandIdentity('kite-apps:render')).toBe('render');
@@ -83,6 +84,7 @@ test('new app credentials remain bound to their own documented HTTPS MCP endpoin
     ['zhihu', 'https://developer.zhihu.com/api/mcp/v1', '知乎 Access Secret', 'research'],
     ['tavily', 'https://mcp.tavily.com/mcp/', 'Tavily API Key', 'research'],
     ['perplexity', 'https://api.perplexity.ai/mcp', 'API Key', 'research'],
+    ['obsidian', 'https://127.0.0.1:27124/mcp/', 'Local REST API Key', 'knowledge'],
     ['context7', 'https://mcp.context7.com/mcp', 'Context7 API Key', 'development'],
     ['exa', 'https://mcp.exa.ai/mcp', 'Exa API Key', 'research'],
     [

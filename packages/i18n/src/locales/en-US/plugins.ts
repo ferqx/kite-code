@@ -1,4 +1,20 @@
 export default {
+  '搜索、记录和更新自托管的碎片笔记。': 'Search, create and update self-hosted memos.',
+  '按主题整理最近一周的 Memos 笔记。': 'Group my Memos notes from the last week by topic.',
+  '思源笔记 SiYuan': 'SiYuan',
+  '搜索思源笔记，读取和编辑本机文档块。': 'Search notes and read or edit local blocks.',
+  '在思源笔记中查找与项目计划有关的内容。': 'Find project planning notes in SiYuan.',
+  '使用 Joplin 内置 MCP 搜索和整理桌面笔记。': 'Search and organize desktop notes with Joplin MCP.',
+  '汇总 Joplin 中本月的待办事项。': 'Summarize my Joplin tasks for this month.',
+  '通过 Zotero MCP 插件搜索本机文献和阅读批注。':
+    'Search local references and read annotations with Zotero MCP.',
+  '本机文献库访问授权': 'Local library access',
+  '查找 Zotero 中有关知识管理的论文并整理批注。':
+    'Find papers on knowledge management in Zotero and summarize my annotations.',
+  '搜索、读取和编辑本机笔记。通过社区插件 Local REST API 连接，使用期间请保持目标库打开。':
+    'Search, read and edit local notes with Local REST API. Keep the vault open.',
+  '在 Obsidian 中搜索本周的会议笔记，按项目汇总待办并标注来源。':
+    'Find this week’s meeting notes in Obsidian and group the action items by project with sources.',
   '全部分类': 'All categories',
   '文档与知识库': 'Docs & knowledge',
   '团队协作': 'Collaboration',

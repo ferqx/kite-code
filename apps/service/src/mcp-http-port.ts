@@ -2,6 +2,7 @@ import { lookup } from 'node:dns/promises';
 import { type ClientRequest, Agent as HttpAgent, request as httpRequest } from 'node:http';
 import { Agent as HttpsAgent, request as httpsRequest } from 'node:https';
 import { isIP, type Socket } from 'node:net';
+import * as tls from 'node:tls';
 import {
   createMcpAdapter,
   McpAdapterError,
@@ -26,7 +27,15 @@ import {
   type McpRegistryCredential,
 } from '@kite-ai/agent/mcp-entry';
 import { openProxyTunnel } from '@kite-ai/agent/web-fetch';
-import { tencentDocsMcpEndpoint, yuqueApiEndpoint } from '@kite-ai/plugins/releases';
+import {
+  type KnowledgeApp,
+  knowledgeEndpoints,
+  memosCredential,
+  obsidianMcpEndpoint,
+  tencentDocsMcpEndpoint,
+  yuqueApiEndpoint,
+  zoteroLocalGrant,
+} from '@kite-ai/plugins/releases';
 import {
   extractWWWAuthenticateParams,
   type FetchLike,
@@ -36,6 +45,7 @@ import { McpOAuthGrantRejected } from './mcp-oauth-session';
 import { allowedMcpDestinationAddress } from './mcp-public-address';
 import { mcpTestCertificate } from './mcp-test-certificate';
 import { type NetworkPolicy, proxyForNetworkPolicy } from './network-policy';
+import { siyuanRequest } from './siyuan-mcp';
 import { handleYuqueMcpRequest } from './yuque-readonly';
 
 export class McpHttpPortError extends Error {
@@ -126,10 +136,10 @@ export interface McpHttpPortOptions<B extends Binding = McpSessionTransportBindi
     registryCredential?: {
       header: McpRegistryCredential;
       tencentDocsAuthorization?: true;
+      knowledgeApp?: KnowledgeApp;
+      obsidianLocal?: true;
       yuqueReadOnlyAdapter?: true;
-      withHeaders(
-        request: (headers: Record<string, string>) => Promise<Response>,
-      ): Promise<Response>;
+      withHeaders<T>(request: (headers: Record<string, string>) => Promise<T>): Promise<T>;
       onUnauthorized?(): void;
     };
   }[];
@@ -297,6 +307,12 @@ function createHostMcpHttpTransportPort<B extends Binding>(
           (server.registryCredential.tencentDocsAuthorization &&
             (server.registryCredential.header !== 'authorization' ||
               server.url !== tencentDocsMcpEndpoint)) ||
+          (server.registryCredential.knowledgeApp &&
+            (server.registryCredential.header !== 'authorization' ||
+              server.url !== knowledgeEndpoints[server.registryCredential.knowledgeApp])) ||
+          (server.registryCredential.obsidianLocal &&
+            (server.registryCredential.header !== 'authorization' ||
+              server.url !== obsidianMcpEndpoint)) ||
           (server.registryCredential.yuqueReadOnlyAdapter &&
             (server.registryCredential.header !== 'authorization' ||
               server.url !== yuqueApiEndpoint)) ||
@@ -472,7 +488,29 @@ function createHostMcpHttpTransportPort<B extends Binding>(
       };
       let boundRevision = server.credential?.authorizationRevision?.();
       let credential = await bindCredential(signal, true);
-      const hostname = server.url.hostname.replace(/^\[|\]$/g, '');
+      const app = server.registryCredential?.knowledgeApp;
+      const localApp = app && app !== 'memos';
+      let destination = server.url;
+      if (app === 'memos') {
+        const endpoint = await bounded(
+          () =>
+            server.registryCredential!.withHeaders(
+              async (headers) => memosCredential(headers.authorization?.slice(7) ?? '')?.endpoint,
+            ),
+          signal,
+        );
+        if (!endpoint) throw new McpHttpPortError('mcp_http_configuration_invalid');
+        destination = new URL(endpoint);
+      } else if (localApp) {
+        destination = new URL(
+          {
+            joplin: 'http://127.0.0.1:41184/mcp',
+            zotero: 'http://127.0.0.1:23120/mcp',
+            siyuan: 'http://127.0.0.1:6806/',
+          }[app],
+        );
+      }
+      const hostname = destination.hostname.replace(/^\[|\]$/g, '');
       const destinationFailure = (
         code: 'mcp_http_dns_unavailable' | 'mcp_http_destination_denied',
       ) => (owner === 'session' ? new McpHttpPreWireError(code) : new McpHttpPortError(code));
@@ -488,29 +526,41 @@ function createHostMcpHttpTransportPort<B extends Binding>(
       }
       if (signal.aborted) throw new McpHttpPortError('mcp_http_request_aborted');
       assertFresh?.(binding, { signal });
+      // Only the verified built-in binding can reach this literal loopback endpoint.
+      const obsidianLocal = server.registryCredential?.obsidianLocal === true;
+      const directLocal = obsidianLocal || !!localApp;
       if (
         !addresses.length ||
         addresses.length > 64 ||
         addresses.some(
           (x) =>
-            isIP(x.address) !== x.family || !allowedMcpDestinationAddress(x.address, allowLoopback),
+            isIP(x.address) !== x.family ||
+            !allowedMcpDestinationAddress(x.address, allowLoopback || directLocal),
         )
       )
         throw destinationFailure('mcp_http_destination_denied');
-      const policy = options.networkPolicy
-        ? await bounded(options.networkPolicy, signal).catch(() => {
-            throw new McpHttpPortError('mcp_http_network_policy_unavailable');
-          })
-        : undefined;
+      const policy =
+        !directLocal && options.networkPolicy
+          ? await bounded(options.networkPolicy, signal).catch(() => {
+              throw new McpHttpPortError('mcp_http_network_policy_unavailable');
+            })
+          : undefined;
       assertFresh?.(binding, { signal });
-      const gateway = proxyForNetworkPolicy(policy, server.url);
-      if (gateway && server.url.protocol !== 'https:')
+      const gateway = directLocal ? undefined : proxyForNetworkPolicy(policy, destination);
+      if (gateway && destination.protocol !== 'https:')
         throw new McpHttpPortError('mcp_http_proxy_requires_https');
       const agentOptions = { keepAlive: true, maxSockets, proxyEnv: {} };
       const pinned = Object.freeze({ ...addresses[0]! }),
         agent =
-          server.url.protocol === 'https:'
-            ? new HttpsAgent({ ...agentOptions, ca: testCertificate })
+          destination.protocol === 'https:'
+            ? new HttpsAgent({
+                ...agentOptions,
+                ca:
+                  testCertificate ??
+                  (obsidianLocal && tls.getCACertificates
+                    ? [...tls.getCACertificates('default'), ...tls.getCACertificates('system')]
+                    : undefined),
+              })
             : new HttpAgent(agentOptions);
       const sockets = new Set<Socket>(),
         requests = new Set<ClientRequest>();
@@ -526,7 +576,7 @@ function createHostMcpHttpTransportPort<B extends Binding>(
       const fetchPinned: FetchLike = async (input, init) => {
         if (closed) throw new McpHttpPortError('mcp_http_transport_closed');
         const target = new URL(String(input));
-        if (target.href !== server.url.href)
+        if (target.href !== destination.href)
           throw new McpHttpPortError('mcp_http_endpoint_changed');
         const requestSignal = AbortSignal.any([
           signal,
@@ -597,11 +647,11 @@ function createHostMcpHttpTransportPort<B extends Binding>(
         ])
           headers.delete(name);
         for (const [name, value] of server.headers) headers.set(name, value);
-        headers.set('host', server.url.host);
+        headers.set('host', destination.host);
         let authorizationFailure: string | undefined,
           managementAuthenticated = false;
         const send = async (
-          requestUrl = server.url,
+          requestUrl = destination,
           method = init?.method ?? 'GET',
           requestHeaders = headers,
           requestBody = bytes,
@@ -617,7 +667,7 @@ function createHostMcpHttpTransportPort<B extends Binding>(
               assertFresh?.(binding, { signal: requestSignal });
               proxySocket = await openProxyTunnel(
                 gateway,
-                server.url,
+                destination,
                 pinned.address,
                 requestSignal,
                 testCertificate,
@@ -651,7 +701,7 @@ function createHostMcpHttpTransportPort<B extends Binding>(
               reject(error);
               return;
             }
-            const request = (server.url.protocol === 'https:' ? httpsRequest : httpRequest)(
+            const request = (destination.protocol === 'https:' ? httpsRequest : httpRequest)(
               requestUrl,
               {
                 agent: proxyAgent ?? agent,
@@ -885,6 +935,45 @@ function createHostMcpHttpTransportPort<B extends Binding>(
                 })
               )
                 throw new McpHttpPortError('mcp_http_credential_unavailable');
+              if (app) {
+                const secret = material.authorization!.slice(7);
+                const url = new URL(destination);
+                if (app === 'memos') {
+                  const saved = memosCredential(secret);
+                  if (!saved || saved.endpoint !== url.href)
+                    throw new McpHttpPortError('mcp_http_endpoint_changed');
+                  headers.set('authorization', 'Bearer ' + saved.token);
+                } else if (app === 'joplin') {
+                  url.searchParams.set('token', secret);
+                } else if (app === 'zotero' && secret !== zoteroLocalGrant) {
+                  throw new McpHttpPortError('mcp_http_credential_unavailable');
+                }
+                assertFresh?.(binding, { signal: requestSignal });
+                requestStarted = true;
+                if (app === 'siyuan')
+                  return siyuanRequest(
+                    init?.method,
+                    bytes,
+                    owner !== 'app-catalogue',
+                    async (path, args) => {
+                      const target = new URL(path, destination);
+                      if (target.origin !== destination.origin)
+                        throw new McpHttpPortError('mcp_http_endpoint_changed');
+                      const kernelHeaders = new Headers({
+                        host: destination.host,
+                        authorization: 'Token ' + secret,
+                        'content-type': 'application/json',
+                      });
+                      return send(
+                        target,
+                        'POST',
+                        kernelHeaders,
+                        new TextEncoder().encode(JSON.stringify(args)),
+                      );
+                    },
+                  );
+                return send(url);
+              }
               if (scope.yuqueReadOnlyAdapter) {
                 const token = material.authorization!.slice('Bearer '.length);
                 return handleYuqueMcpRequest({
@@ -892,11 +981,11 @@ function createHostMcpHttpTransportPort<B extends Binding>(
                   body: bytes,
                   allowToolCalls: owner !== 'app-catalogue',
                   async read(url) {
-                    if (url.origin !== server.url.origin || !url.pathname.startsWith('/api/v2/'))
+                    if (url.origin !== destination.origin || !url.pathname.startsWith('/api/v2/'))
                       throw new McpHttpPortError('mcp_http_endpoint_changed');
                     const yuqueHeaders = new Headers({
                       accept: 'application/json',
-                      host: server.url.host,
+                      host: destination.host,
                       'user-agent': 'Kite',
                       'x-auth-token': token,
                     });
@@ -992,7 +1081,7 @@ function createHostMcpHttpTransportPort<B extends Binding>(
         }
         return send();
       };
-      const transport = new StreamableHTTPClientTransport(server.url, {
+      const transport = new StreamableHTTPClientTransport(destination, {
         fetch: fetchPinned,
         reconnectionOptions: {
           maxRetries: 0,

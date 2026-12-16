@@ -4,6 +4,14 @@
   min-inline-size: 0;
   gap: 1rem;
 }
+.plugin-detail-body .plugin-setup-steps {
+  margin: 0;
+  padding-inline-start: 1.5em;
+  list-style: decimal;
+  font-size: var(--ui-text-size);
+  line-height: 1.7;
+}
+
 .plugin-detail-body .plugin-connection-hint {
   display: flex;
   gap: 0.5rem;
