@@ -115,6 +115,7 @@ export async function buildNodeSqliteEngine(outdir: string, signLibrary?: (path:
           `/OUT:${library}`,
         ]
       : [
+          ...(process.platform === 'darwin' && !env.SDKROOT ? ['xcrun', '--sdk', 'macosx'] : []),
           'cc',
           '-O2',
           '-fPIC',

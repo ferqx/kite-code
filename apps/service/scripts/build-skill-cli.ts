@@ -1,8 +1,25 @@
 import { createHash } from 'node:crypto';
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 export const skillInstallerScripts = 'packages/agent/assets/skills/skill-installer/scripts';
+
+export function desktopBin(service: string) {
+  const expected = JSON.parse(readFileSync(join(service, 'package.json'), 'utf8')).devDependencies[
+    'agent-desktop'
+  ];
+  for (const root of [service, resolve(service, '../..')]) {
+    const directory = join(root, 'node_modules/agent-desktop');
+    const manifest = join(directory, 'package.json');
+    if (!existsSync(manifest)) continue;
+    const pkg = JSON.parse(readFileSync(manifest, 'utf8'));
+    if (pkg.name === 'agent-desktop' && pkg.version === expected) return join(directory, 'bin');
+    break;
+  }
+  throw Error(
+    `Missing or outdated agent-desktop@${expected}. Run bun install --frozen-lockfile at the repository root.`,
+  );
+}
 
 /** Bundle once per service generation. The launcher uses the host runtime, never PATH. */
 export async function buildSkillCli(output: string, service = resolve(import.meta.dir, '..')) {
@@ -76,7 +93,7 @@ exec "$runtime" --no-global-search-paths "$script" "$@"
     ['darwin', 'linux', 'win32'].includes(process.platform) &&
     ['x64', 'arm64'].includes(process.arch)
   ) {
-    const bin = join(service, 'node_modules/agent-desktop/bin');
+    const bin = desktopBin(service);
     const suffix = `-${process.platform}-${process.arch}`;
     const names = ['agent-desktop'];
     if (process.platform === 'darwin') names.push('agent-desktop-macos-helper');

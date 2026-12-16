@@ -13,7 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createBuiltinSkillSources } from '@kite-ai/agent/skills';
-import { buildSkillCli } from '../../scripts/build-skill-cli';
+import { buildSkillCli, desktopBin } from '../../scripts/build-skill-cli';
 import { skillCliRuntime } from '../../src/skill-cli-runtime';
 
 test('only matching skill CLI assets beside this service generation enter the shell', () => {
@@ -130,3 +130,23 @@ test('packaged desktop CLI and platform helpers are checked before Shell discove
     rmSync(base, { recursive: true, force: true });
   }
 }, 30000);
+
+test('desktop build accepts a hoisted dependency but rejects missing or stale installs', () => {
+  const root = mkdtempSync(join(tmpdir(), 'desktop-deps-'));
+  try {
+    const service = join(root, 'apps/service');
+    mkdirSync(service, { recursive: true });
+    writeFileSync(join(service, 'package.json'), '{"devDependencies":{"agent-desktop":"1.0.0"}}');
+    expect(() => desktopBin(service)).toThrow('bun install --frozen-lockfile');
+    const pkg = join(root, 'node_modules/agent-desktop');
+    mkdirSync(pkg, { recursive: true });
+    writeFileSync(join(pkg, 'package.json'), '{"name":"agent-desktop","version":"1.0.0"}');
+    expect(desktopBin(service)).toBe(join(pkg, 'bin'));
+    const local = join(service, 'node_modules/agent-desktop');
+    mkdirSync(local, { recursive: true });
+    writeFileSync(join(local, 'package.json'), '{"name":"agent-desktop","version":"0.9.0"}');
+    expect(() => desktopBin(service)).toThrow('agent-desktop@1.0.0');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
