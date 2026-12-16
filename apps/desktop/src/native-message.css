@@ -14,6 +14,14 @@
   pointer-events: none;
 }
 
+@media (max-width: 680px) {
+  .native-settings-floating > .native-toast {
+    top: auto;
+    bottom: 16px;
+    max-width: calc(100% - 32px);
+  }
+}
+
 .native-management-dialog > .native-toast {
   position: absolute;
   inset: auto auto calc(100% + 12px) 50%;

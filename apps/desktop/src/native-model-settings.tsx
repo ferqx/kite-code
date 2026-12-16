@@ -61,11 +61,8 @@ export function useNativeModelSettings({
     () => nativeModelToggleQueue(bridge, generation, identity, selection?.storeId),
     [bridge, generation, identity, selection?.storeId],
   );
-  const { facts, reading, writing, healthy, error, windowError, local } = useSyncExternalStore(
-    queue.subscribe,
-    queue.getSnapshot,
-    queue.getSnapshot,
-  );
+  const { facts, reading, writing, healthy, error, readFailed, windowError, local } =
+    useSyncExternalStore(queue.subscribe, queue.getSnapshot, queue.getSnapshot);
   const observedRevision = useRef(revision);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Revision refresh has its own effect; mounting a retained worker never reads over its continuation.
   useEffect(() => {
@@ -131,6 +128,7 @@ export function useNativeModelSettings({
     acquireWrite,
     onSaved,
     onRecovered,
+    onReadError: onError,
     onError:
       errorFeedback &&
       ((message) => {
@@ -160,6 +158,13 @@ export function useNativeModelSettings({
     writing,
     pending,
     errorFeedback,
+    inlineReadError:
+      !onError &&
+      (readFailed
+        ? ('cannotReadOrUpdateModelSettings' as const)
+        : facts?.errors.length
+          ? ('modelSettingsUnavailableCheckThemAnd' as const)
+          : undefined),
     error,
     canWrite,
     canToggle,
@@ -359,19 +364,17 @@ export function NativeModelSettingsFeedback({ state }: { state: NativeModelSetti
   const { generation, facts, reading, writing, error, write, unresolvedSubmissions } = state;
   return (
     <>
-      {!state.errorFeedback && error && error !== 'model_input_budget_empty' && (
-        <p role="alert">
-          {settingsCopy('modelSettingsUnavailable')}
-          {error}
-        </p>
-      )}
-      {!state.errorFeedback &&
-        facts?.errors.map((code) => (
-          <p role="alert" key={code}>
-            {settingsCopy('configurationDiagnostics')}
-            {code}
+      {state.inlineReadError && <p role="alert">{settingsCopy(state.inlineReadError)}</p>}
+      {!state.inlineReadError &&
+        !state.errorFeedback &&
+        error &&
+        error !== 'model_input_budget_empty' && (
+          <p role="alert">
+            {settingsCopy('modelSettingsUnavailable')}
+            {error}
           </p>
-        ))}
+        )}
+
       {facts &&
         !facts.canWrite &&
         !state.pending &&
@@ -508,9 +511,7 @@ export function NativeModelSettingsRows({
             <div className="settings-model-provider-heading">
               <div className="settings-model-provider-identity">
                 <strong>{provider}</strong>
-                <span>
-                  {models.length} {settingsCopy('models')}
-                </span>
+                <span>{settingsCopy('modelCount', { count: models.length })}</span>
               </div>
               <span className="settings-model-status" data-readiness={readiness}>
                 {readiness === 'ready'

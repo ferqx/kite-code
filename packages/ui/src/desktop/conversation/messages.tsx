@@ -19,7 +19,7 @@ import {
 } from 'react';
 import { useConversationActivity } from '../../conversation-activity';
 import { ChildAgentIcon } from '../ApprovalHeader';
-import { ChildAgentStatusButton } from '../ChildAgentCreationLine';
+import { ChildAgentStatusButton, formatChildAgentNames } from '../ChildAgentCreationLine';
 import { CodeCopyEligibilityContext } from '../clipboard';
 import { NativeButton } from '../components/ui/button';
 import { Collapsible, CollapsibleTrigger } from '../components/ui/collapsible';
@@ -35,7 +35,7 @@ import {
 } from '../components/ui/trace';
 import type { ConversationRowLayout, ConversationScrollAnchor } from '../conversation-window';
 import { DeferredProcessContent } from '../DeferredProcessContent';
-import { displayText, useTranslation } from '../i18n';
+import { displayText, useLanguage, useTranslation } from '../i18n';
 
 import { cn } from '../lib/utils';
 import { MessageContent } from '../MessageContent';
@@ -263,7 +263,7 @@ export function TurnSummary({
         <Button
           className="agent-turn-summary"
           variant="ghost"
-          aria-label={uiText('turnActivity', [label, open ? uiText('collapse') : uiText('expand')])}
+          aria-label={uiText(open ? 'collapseTurnActivity' : 'expandTurnActivity', [label])}
           {...(contentIds ? { 'aria-controls': contentIds } : {})}
         >
           {children}
@@ -339,7 +339,7 @@ export function AgentResultNotice({
   const uiText = useTranslation('activity');
 
   const panelId = useId();
-  const receiptLabel = uiText('reportReceived');
+  const language = useLanguage();
   const members =
     result.members &&
     result.members.length > 1 &&
@@ -365,11 +365,26 @@ export function AgentResultNotice({
   const received = result.outcome !== 'outcome_unknown';
   const outcomeLabel = childAgentStatusLabels[result.outcome];
   const heading = children
-    ? children.map(({ name }) => name || uiText('subagent')).join('、')
+    ? formatChildAgentNames(
+        children.map(({ name }) => name || uiText('subagent')),
+        language,
+      )
     : result.name || uiText('subagent');
   const child = { ...result, identity: result.identity ?? result.childSessionId };
+  const unconfirmed =
+    children?.filter((member) => member.outcome === 'outcome_unknown').length ?? 0;
+  const receiptLabel =
+    children && unconfirmed > 0
+      ? uiText(
+          unconfirmed === children.length
+            ? 'agentResultsUnconfirmed'
+            : 'someAgentResultsUnconfirmed',
+        )
+      : uiText('reportReceived');
   const openingLabel = children
-    ? uiText('allSubagentResultsReceived', [children.length])
+    ? unconfirmed
+      ? receiptLabel
+      : uiText('allSubagentResultsReceived', [children.length])
     : result.outcome === 'succeeded'
       ? uiText('subagentReportReceived')
       : outcomeLabel;
@@ -495,10 +510,10 @@ export function AgentMailNotice({
 }) {
   const uiText = useTranslation('activity');
 
-  const title = uiText('agentMail', [
-    mail.name || uiText('sub'),
-    mail.contentComplete ? '' : uiText('incompleteBody'),
-  ]);
+  const sender = mail.name?.trim()
+    ? uiText('agentMail', [mail.name])
+    : uiText('anonymousAgentMail');
+  const title = mail.contentComplete ? sender : uiText('incompleteAgentMail', [sender]);
   return (
     <TraceCollapsible asChild open={expanded} onOpenChange={onToggle}>
       <article
@@ -718,20 +733,16 @@ export const MessageItem = memo(function MessageItem({
             {accounting ? (
               <>
                 <span className="sr-only">
-                  {uiText('contextCompacted')}
-                  {accountingLabel}
+                  {uiText('contextCompacted')} {accountingLabel}
                 </span>
                 <span className="context-compression-result" aria-hidden="true">
-                  <span>
-                    {uiText('contextCompactedToAbout')}{' '}
-                    <span className="whitespace-nowrap">
-                      <strong>{formatTokenQuantity(accounting.afterTokens)}</strong> tokens
-                    </span>
-                  </span>
-                  <span className="whitespace-nowrap">
-                    {uiText('aboutThisMuchBeforeCompaction').trimEnd()}{' '}
-                    {formatTokenQuantity(accounting.beforeTokens)}
-                  </span>
+                  <span>{uiText('compactionSummary')}</span>
+                  <strong>
+                    {uiText('compactionQuantities', {
+                      before: formatTokenQuantity(accounting.beforeTokens),
+                      after: formatTokenQuantity(accounting.afterTokens),
+                    })}
+                  </strong>
                 </span>
               </>
             ) : (

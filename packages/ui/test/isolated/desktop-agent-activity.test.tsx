@@ -5,7 +5,10 @@ import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ApprovalHeader, ChildAgentIconSlotsContext } from '../../src/desktop/ApprovalHeader';
 import { BackgroundExecutions } from '../../src/desktop/BackgroundExecutions';
-import { ChildAgentCreationLine } from '../../src/desktop/ChildAgentCreationLine';
+import {
+  ChildAgentCreationLine,
+  formatChildAgentNames,
+} from '../../src/desktop/ChildAgentCreationLine';
 import { Conversation } from '../../src/desktop/Conversation';
 import { type ChildAgentActivity, ToolActivity } from '../../src/desktop/ToolActivity';
 import type { Message } from '../../src/desktop/types';
@@ -20,6 +23,16 @@ const receipt: Message = {
   settled: true,
   status: 'completed',
 };
+
+test('child name lists keep names and duplicate numbers intact and use localized separators', () => {
+  const names = ['Billing #1', 'Billing #2', 'UI'];
+  for (const locale of ['zh-CN', 'zh-TW', 'ja-JP'] as const) {
+    expect(formatChildAgentNames(names, locale)).toBe('Billing #1、Billing #2、UI');
+  }
+  for (const locale of ['en-US', 'ko-KR'] as const) {
+    expect(formatChildAgentNames(names, locale)).toBe('Billing #1, Billing #2, UI');
+  }
+});
 
 test('a child group waits for its creation receipts and child statuses before showing completion', () => {
   type CreationLineProps = ComponentProps<typeof ChildAgentCreationLine>;
@@ -184,6 +197,7 @@ test('environment child rows share the stable message and approval icon across n
 
 test('child tool history keeps its operation and DOM across legacy lifecycle observations without mounting its receipt reader', async () => {
   const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   const keys = [
     'window',
     'document',

@@ -64,19 +64,11 @@ const stepIcons: Partial<
 };
 
 const outcomeLabels = {
-  get completed() {
-    return displayText('activity', 'completed');
-  },
-  get failed() {
-    return displayText('activity', 'turnEndedUnexpectedly');
-  },
-  get cancelled() {
-    return displayText('activity', 'turnStopped');
-  },
-  get aborted() {
-    return displayText('activity', 'planExecutionProgressTurnInterrupted');
-  },
-} satisfies Record<PlanExecutionOutcome, string>;
+  completed: 'planTurnEnded',
+  failed: 'planTurnFailed',
+  cancelled: 'planTurnCancelled',
+  aborted: 'planTurnInterrupted',
+} as const satisfies Record<PlanExecutionOutcome, string>;
 
 function HistorySteps({ steps }: { steps: PlanExecutionSnapshot['steps'] }) {
   const uiText = useTranslation('activity');
@@ -140,20 +132,19 @@ export function PlanExecutionProgress({
     plan.steps.find((step) => step.status === 'running') ??
     plan.steps.find((step) => step.status === 'blocked' || step.status === 'failed') ??
     plan.steps.find((step) => step.status === 'pending' || step.status === 'compensated');
-  const turnStatus = outcome
-    ? `${outcomeLabels[outcome]}${stale ? uiText('stepsUnverified') : ''}`
-    : stale
-      ? uiText('statusUnverified')
-      : undefined;
-  const status = turnStatus ?? (current && stepLabels[current.status]);
-  const completed = outcome === 'completed';
+  const allDone = !stale && plan.steps.length > 0 && done === plan.steps.length;
+  const turnStatus =
+    outcome === 'completed' && allDone
+      ? uiText('planStepsComplete')
+      : outcome
+        ? uiText(outcomeLabels[outcome])
+        : undefined;
+  const status = [turnStatus, stale && uiText('planStepsUnverified')].filter(Boolean).join(' · ');
   const count = `${done}/${plan.steps.length}`;
-  const detail = !turnStatus && current ? `${status} · ${current.title}` : status;
-  const progressLabel = completed
-    ? `${count}，${turnStatus}`
-    : detail
-      ? uiText('planExecutionProgressCompleted', [count, detail])
-      : uiText('planExecutionProgressCompletedWithDetails', [count]);
+  const detail = status || (current && `${stepLabels[current.status]} · ${current.title}`);
+  const progressLabel = detail
+    ? uiText('planExecutionProgressCompleted', [count, detail])
+    : uiText('planExecutionProgressCompletedWithDetails', [count]);
   return (
     <section className="background-execution-group" aria-label={uiText('plan')}>
       <h3>{uiText('plan')}</h3>
@@ -161,33 +152,32 @@ export function PlanExecutionProgress({
         <TraceCollapsible open={open} onOpenChange={onOpenChange}>
           <TraceCollapsibleTrigger
             title={plan.title}
-            aria-label={uiText('planExecutionProgressPlanSteps', [
-              open ? uiText('collapse') : uiText('expand'),
-              plan.title,
-              progressLabel,
-            ])}
+            aria-label={uiText(open ? 'collapsePlanProgress' : 'expandPlanProgress', {
+              title: plan.title,
+              progress: progressLabel,
+            })}
           >
             <TraceLine>
               <TraceIcon>
                 <HugeiconsIcon icon={Route01Icon} />
               </TraceIcon>
               <TraceTitle>{plan.title}</TraceTitle>
-              <TraceDescription>
+              <TraceDescription className="max-w-[60%] whitespace-normal [overflow-wrap:anywhere]">
                 {count}
-                {completed && ` ${outcomeLabels.completed}`}
+                {status && ` ${status}`}
               </TraceDescription>
             </TraceLine>
           </TraceCollapsibleTrigger>
           <TraceCollapsibleContent>
             <Trace role="list" aria-label={uiText('planSteps')}>
               {plan.steps.map(({ id, title, status }) => {
-                const unconfirmed = status === 'running' && outcome !== undefined;
+                const unconfirmed = status === 'running' && (stale || outcome !== undefined);
                 const icon = unconfirmed ? undefined : stepIcons[status];
                 const label = unconfirmed ? uiText('unverified') : stepLabels[status];
                 const traceStatus =
                   status === 'failed'
                     ? 'error'
-                    : status === 'pending' || (status === 'running' && !unconfirmed && !stale)
+                    : status === 'pending' || (status === 'running' && !unconfirmed)
                       ? status
                       : undefined;
                 return (
@@ -256,8 +246,7 @@ export function PlanExecutionHistory<T extends PlanExecutionSnapshot>({
               >
                 <span>{plan.title}</span>
                 <span className="native-plan-progress-count">
-                  {uiText('no')}
-                  {plan.version} {uiText('version')}
+                  {uiText('planHistoryVersion', { version: plan.version })}
                 </span>
                 <HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" />
               </Button>

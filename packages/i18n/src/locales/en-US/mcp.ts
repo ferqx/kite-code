@@ -278,7 +278,7 @@ export default {
   'cannotSaveReopenAppAndRetry': 'Cannot save. Reopen app and retry.',
   'toolLoadFailedRetryOrReconnect': 'Tool load failed. Retry or reconnect.',
   'settingsChangedReconnectToApply': 'Settings changed. Reconnect to apply.',
-  'settingsUnreadableRefreshList': 'Settings unreadable. Refresh list.',
+  'settingsUnreadableRefreshList': 'Couldn’t load MCP settings.',
   'invalidMCPFormatCorrectAndRefresh': 'Invalid MCP format. Correct and refresh.',
   'nameTakenChooseAnother': 'Name taken. Choose another.',
   'alreadySubmittedCheckOriginalResult': 'Already submitted. Check original result.',

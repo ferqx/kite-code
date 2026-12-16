@@ -23,7 +23,7 @@ const labels: Readonly<Record<string, string>> = {
     return displayText('activity', 'reviewingAutomatically');
   },
   get auto_reviewing() {
-    return displayText('activity', 'statusReviewingAutomatically');
+    return displayText('activity', 'reviewingAutomatically');
   },
   get completed() {
     return displayText('activity', 'completed');
@@ -71,7 +71,7 @@ const childLabels: Readonly<Record<string, string>> = {
     return displayText('activity', 'reviewingAutomatically');
   },
   get auto_reviewing() {
-    return displayText('activity', 'approvingAutomatically');
+    return displayText('activity', 'reviewingAutomatically');
   },
   get completed() {
     return displayText('activity', 'completed');

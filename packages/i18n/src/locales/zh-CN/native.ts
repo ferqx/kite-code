@@ -1,4 +1,6 @@
 export default {
+  'webAnnotationSnapshot': '网页注释-{id}-快照.jpg',
+  'pdfSelectionImage': 'PDF 选区.png',
   'sending': '正在发送…',
   'closeChangeRequest': '关闭修改请求',
   'closeTheEditorWithoutWithdrawingTheSentRequest': '关闭输入，不撤销已发送请求',

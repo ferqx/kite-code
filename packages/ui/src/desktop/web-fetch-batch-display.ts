@@ -14,7 +14,7 @@ export function webFetchBatchDisplay(message: Message): WebFetchBatchDisplay | u
   if (
     message.toolName !== 'web_fetch' ||
     !message.settled ||
-    message.executionUnconfirmed ||
+    (message.executionUnconfirmed && !message.retainedVerifiedReceipt) ||
     message.dispatchCommitted === false ||
     message.decisionRefresh ||
     message.toolStopping ||
@@ -41,9 +41,11 @@ export function webFetchBatchDisplay(message: Message): WebFetchBatchDisplay | u
     pages,
     succeeded,
     label: anyPageSucceeded
-      ? pages.length > 1
-        ? displayText('activity', 'checkedMultiplePages')
-        : displayText('activity', 'checked')
+      ? succeeded < pages.length
+        ? displayText('activity', 'partialPageRead', [succeeded, pages.length])
+        : pages.length > 1
+          ? displayText('activity', 'checkedMultiplePages')
+          : displayText('activity', 'checked')
       : displayText('activity', 'failedToReadPage'),
   };
 }

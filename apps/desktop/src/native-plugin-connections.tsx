@@ -116,7 +116,7 @@ export function NativePluginConnectionDialog({
           {catalogue.error ? (
             <div role="alert">
               {catalogue.error}{' '}
-              <Button variant="ghost" onClick={catalogue.refresh}>
+              <Button variant="ghost" disabled={catalogue.retrying} onClick={catalogue.refresh}>
                 {settingsCopy('retry')}
               </Button>
             </div>

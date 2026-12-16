@@ -78,7 +78,9 @@ export default {
   'recordRequiresNewerKiteOriginalUnchanged': 'Record requires newer Kite. Original unchanged.',
   'pluginStateChangedReviewTheRefreshed': 'Plugin state changed. Review the refreshed plugin.',
   'pluginVersionChangedCheckAgain': 'Plugin version changed. Check again.',
-  'cannotLoadPluginsRetry': 'Cannot load plugins. Retry.',
+  'pluginSkillsUnavailable': 'Couldn’t load skills from plugins.',
+  'pluginMcpUnavailable': 'Couldn’t load MCP services from plugins.',
+  'cannotLoadPlugins': 'Couldn’t load plugins.',
   'checkFailedVerifyRepositoryIsPublic':
     'Check failed. Verify repository is public and address and version are correct.',
   'registrationUnconfirmedCheckPluginList': 'Couldn’t confirm registration. Check the plugin list.',
@@ -319,10 +321,9 @@ export default {
   'projectSkillChangeUnconfirmedReopenSkills':
     'Couldn’t confirm changes to the project skill. Reopen Skills to check.',
   'chooseASkillFolderContainingSKILLmd': 'Choose a skill folder containing SKILL.md.',
-  'cannotReadSkillsCheckSettingsAnd': 'Cannot read skills. Check settings and refresh.',
-  'loadFailedLastCompleteListRetained':
-    'Load failed. Last complete list retained. Refresh and retry.',
-  'loadFailedNoCompleteListYet': 'Load failed. No complete list yet. Refresh and retry.',
+  'cannotReadSkillsCheckSettingsAnd': 'Couldn’t load skills. Check your skill settings.',
+  'loadFailedLastCompleteListRetained': 'Couldn’t refresh skills. Showing the last complete list.',
+  'loadFailedNoCompleteListYet': 'Couldn’t load skills.',
   'enabledStateLockedByConfiguration': 'Enabled state locked by configuration.',
   'skillSettingsChangedRetry': 'Skill settings changed. Retry.',
   'cannotVerifyEnabledState': 'Cannot verify enabled state.',

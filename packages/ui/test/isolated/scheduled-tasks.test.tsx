@@ -772,6 +772,43 @@ test('one create editor keeps its intent key after a failed edited retry and a n
   expect(keys[2]).not.toBe(keys[0]);
 });
 
+test('scheduled list failures suppress empty results and preserve filters until recovery', async () => {
+  const view = (error?: string) => <ScheduledTasks {...base} onCreate={() => {}} error={error} />;
+  await render(view());
+  await changeField('input[type="search"]', 'not here');
+  expect(document.querySelector('.scheduled-filter-empty')).not.toBeNull();
+  await act(() => root!.render(view('Could not load tasks.')));
+  expect(document.querySelector('.scheduled-page [role="alert"]')?.textContent).toBe(
+    'Could not load tasks.',
+  );
+  expect(document.querySelector('.scheduled-empty')).toBeNull();
+  await act(() => root!.render(view()));
+  expect(document.querySelector('.scheduled-filter-empty')).not.toBeNull();
+  expect(document.querySelector<HTMLInputElement>('input[type="search"]')?.value).toBe('not here');
+});
+
+test('a failed schedule refresh belongs to the visible history and keeps confirmed rows', async () => {
+  const view = (runs: ScheduledTaskSummary['runs'], error?: string) => (
+    <ScheduledTasks
+      {...base}
+      tasks={[{ ...task, runs }]}
+      error={error}
+      detailNavigation={{ taskId: task.id, onChange: () => {} }}
+    />
+  );
+  await render(view([], 'Could not load tasks.'));
+  expect(document.querySelectorAll('.scheduled-error')).toHaveLength(1);
+  expect(document.querySelector('.scheduled-detail-history [role="alert"]')?.textContent).toBe(
+    'Could not load tasks.',
+  );
+  expect(document.querySelector('.scheduled-history-empty')).toBeNull();
+  await act(() => root!.render(view(task.runs, 'Could not load tasks.')));
+  expect(document.querySelectorAll('.scheduled-history-list li')).toHaveLength(1);
+  await act(() => root!.render(view([])));
+  expect(document.querySelector('.scheduled-error')).toBeNull();
+  expect(document.querySelector('.scheduled-history-empty')).not.toBeNull();
+});
+
 function schedulePage(tasks: ScheduledTasksProps = base) {
   return (
     <SessionPage

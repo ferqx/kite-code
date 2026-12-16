@@ -28,7 +28,6 @@ export function fixture(
     url,
     pretendToBeVisual: true,
   });
-  Object.defineProperty(dom.window.navigator, 'language', { value: 'zh-CN' });
   if (nativeWindow) dom.window.document.documentElement.dataset.platform = 'windows';
   const restore = prepareDesktopDom(dom);
   const prior = {

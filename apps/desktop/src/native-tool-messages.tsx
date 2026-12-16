@@ -327,6 +327,7 @@ export class NativeToolPresentation {
             turnId: message.turnId,
             presentationGroupId: message.presentationGroupId,
             executionUnconfirmed: true,
+            retainedVerifiedReceipt: true as const,
           },
         ];
       }

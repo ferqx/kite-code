@@ -51,8 +51,7 @@ function ContextItems({
       </ul>
       {count > names.length && (
         <div className="summary-detail-overflow">
-          {uiText('listed')}
-          {names.length} {uiText('items')}
+          {uiText('listedCount', { count: names.length })}
         </div>
       )}
     </details>
@@ -100,7 +99,9 @@ function SummaryChangeRow({
       : count === undefined
         ? `— ${fileLabel}`
         : count > 0
-          ? `${count} ${fileLabel}`
+          ? label
+            ? uiText('workspaceChangePanelsFiles', [count])
+            : uiText('changedFileCount', { count })
           : branch
             ? undefined
             : uiText('noChanges'));

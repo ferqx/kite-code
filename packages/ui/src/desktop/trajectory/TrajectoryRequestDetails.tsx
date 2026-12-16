@@ -374,9 +374,7 @@ export function TrajectoryRequestDetails({
         >
           {(attempts.length > 1 || row.operation?.attemptsComplete === false) && (
             <details className="trajectory-request-retries">
-              <summary>
-                {localize('requestAttempt')} {attempts.length} {localize('savedRequests')}
-              </summary>
+              <summary>{localize('savedRequestCount', { count: attempts.length })}</summary>
               {row.operation?.attemptsComplete === false && (
                 <p role="status">{localize('incompleteReconnectionLinksVerifiedRequestsOnly')}</p>
               )}

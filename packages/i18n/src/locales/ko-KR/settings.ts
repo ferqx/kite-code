@@ -1,4 +1,7 @@
 export default {
+  'recommendSkillsDraft':
+    '다음 요구 사항에 맞는 스킬을 몇 가지 추천하고 각각의 용도와 출처를 알려 주세요. 요구 사항: ',
+  'apiKeyLabel': 'API 키',
   'connect': '연결',
   'disconnect': '연결 해제',
   'disconnected': '연결 안 됨',

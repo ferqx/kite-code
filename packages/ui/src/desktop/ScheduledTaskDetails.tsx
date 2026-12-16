@@ -20,6 +20,7 @@ import { Button } from './ui';
 
 export function ScheduledTaskDetails({
   task,
+  readError,
   backHref,
   backLinkHost,
   onBack,
@@ -27,6 +28,7 @@ export function ScheduledTaskDetails({
   onOpenRun,
 }: {
   task: ScheduledTaskSummary;
+  readError?: string;
   backHref: string;
   backLinkHost?: HTMLElement | null;
   onBack: () => void;
@@ -129,7 +131,12 @@ export function ScheduledTaskDetails({
           {task.prompt}
         </p>
         <section className="scheduled-detail-history" aria-label={localize('runHistory')}>
-          <ScheduledTaskHistory taskId={task.id} runs={task.runs} onOpenRun={onOpenRun} />
+          <ScheduledTaskHistory
+            taskId={task.id}
+            runs={task.runs}
+            readError={readError}
+            onOpenRun={onOpenRun}
+          />
         </section>
       </section>
     </ScrollArea>

@@ -90,8 +90,7 @@ export function TurnFailure({
           <Marker asChild className="tool-activity-summary">
             <Button
               variant="ghost"
-              aria-label={uiText('replyFailure', [
-                expanded ? uiText('collapse') : uiText('expand'),
+              aria-label={uiText(expanded ? 'collapseReplyFailure' : 'expandReplyFailure', [
                 summary,
               ])}
             >

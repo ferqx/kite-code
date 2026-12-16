@@ -492,7 +492,7 @@ export function NativeProviderDirectory({
                 <>
                   {identity}
                   <span>
-                    {summary} · {item.modelNames.length} {settingsCopy('models')}
+                    {summary} · {settingsCopy('modelCount', { count: item.modelNames.length })}
                   </span>
                   {!local && (
                     <div className="provider-instance-actions">

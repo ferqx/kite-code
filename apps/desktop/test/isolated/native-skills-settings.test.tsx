@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { UserSkillCataloguePage } from '@kite-ai/client';
+import { translate } from '@kite-ai/i18n';
 import { JSDOM } from 'jsdom';
 import { act, type RefObject } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -675,12 +676,16 @@ test('same scope refresh failure retains the complete directory and detail witho
     expect(host.querySelectorAll('.kite-marketplace-card')).toHaveLength(1);
     await openDetail(host, 'Skill 0');
     await refresh(bridge);
-    expect(host.textContent).toContain('保留上次完整目录，尚未确认最新状态');
+    expect(host.textContent).toContain(
+      translate('zh-CN', 'settings', 'loadFailedLastCompleteListRetained'),
+    );
     expect(host.querySelector('li button')?.textContent).toContain('Skill 0');
     expect(panelHost.textContent).toContain('暂时无法更新技能，保留上次读取的内容。');
     expect(panelHost.querySelector('h2')?.textContent).toBe('Skill 0');
     expect(host.textContent).not.toContain('摘要 1 保留全文');
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain('skill_catalogue_changed');
+    expect(host.querySelector('[role="alert"]')?.textContent).not.toContain(
+      'skill_catalogue_changed',
+    );
   }));
 
 test('refresh retries a failed document at the same revision and does not reread a complete unchanged body', async () =>
@@ -738,8 +743,10 @@ test('malformed user configuration retains the complete directory and selected d
     await openDetail(host, 'Skill 0');
     await refresh(bridge);
     expect(host.querySelectorAll('.kite-marketplace-card')).toHaveLength(1);
-    expect(host.textContent).toContain('保留上次完整目录，尚未确认最新状态');
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    expect(host.textContent).toContain(
+      translate('zh-CN', 'settings', 'loadFailedLastCompleteListRetained'),
+    );
+    expect(host.querySelector('[role="alert"]')?.textContent).not.toContain(
       'configuration_unavailable',
     );
     expect(panelHost.querySelector('h2')?.textContent).toBe('Skill 0');
@@ -764,7 +771,9 @@ test('available empty, unavailable source and missing capability have distinct r
       );
     });
     await render(bridge);
-    expect(host.textContent).toContain('Skills 目录当前不可用：configuration_unavailable');
+    expect(host.textContent).toContain(
+      translate('zh-CN', 'settings', 'cannotReadSkillsCheckSettingsAnd'),
+    );
     expect(host.textContent).not.toContain('没有可发现');
     unavailable = false;
     await refresh(bridge);
@@ -999,10 +1008,12 @@ test('initial read failure is distinct from an empty catalogue and hides unsafe 
       return result(request, []);
     });
     await render(bridge);
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    expect(host.querySelector('[role="alert"]')?.textContent).not.toContain(
       'skill_catalogue_unavailable',
     );
-    expect(host.textContent).toContain('尚未取得完整目录');
+    expect(host.textContent).toContain(
+      translate('zh-CN', 'settings', 'loadFailedNoCompleteListYet'),
+    );
     expect(host.textContent).not.toContain('/private/unsafe');
     expect(host.textContent).not.toContain('没有可发现');
     expect(panelHost.textContent).toBe('');
@@ -1038,7 +1049,7 @@ test('the workbook skill appears as an installed builtin', async () => {
   });
 });
 
-test('Skills reports read failures through the shared error callback and keeps the last complete catalogue', async () =>
+test('Skills keeps catalogue failures inline and preserves the last complete list', async () =>
   fixture(async (host, _root, render, panel) => {
     const errors: string[] = [];
     const view = { onError: (message: string) => errors.push(message) };
@@ -1061,9 +1072,12 @@ test('Skills reports read failures through the shared error callback and keeps t
     expect(panel.textContent).not.toContain('正文较大');
     failCatalogue = true;
     await refresh(bridge);
-    expect(errors.some((message) => message.includes('已保留上次完整目录'))).toBe(true);
+    expect(errors.every((message) => message.includes('正文较大'))).toBe(true);
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+      translate('zh-CN', 'settings', 'loadFailedLastCompleteListRetained'),
+    );
     expect(host.querySelectorAll('.kite-marketplace-card')).toHaveLength(1);
-    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.querySelectorAll('[role="alert"]')).toHaveLength(1);
     expect(panel.querySelector('[role="alert"]')).toBeNull();
     expect(errors.join(' ')).not.toContain('/private/');
   }));
@@ -1135,9 +1149,19 @@ test.each([
     await render(bridge, { onError: newReporter });
     expect(pendingCalls).toBe(1);
     await act(async () => reject(Error('old_presentation_failure')));
+    if (operation === 'catalogue') {
+      expect(oldCalls).toBe(0);
+      expect(delivered).toEqual([]);
+      expect(host.querySelectorAll('[role="alert"]')).toHaveLength(1);
+      await refresh(bridge);
+      expect(pendingCalls).toBe(2);
+      expect(delivered).toEqual([]);
+      expect(host.querySelectorAll('[role="alert"]')).toHaveLength(1);
+      return;
+    }
     expect(oldCalls).toBe(1);
     expect(delivered).toEqual([]);
-    if (operation === 'catalogue' || operation === 'document') await refresh(bridge);
+    if (operation === 'document') await refresh(bridge);
     else {
       // Let the confirmation dialog restore focus before reopening the menu.
       await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
@@ -1233,7 +1257,8 @@ test('quiet enablement reconciliation failure retains rows and blocks stale revi
     );
     expect(host.querySelector('[aria-label="查看 Skill 0 详情"]')).toBe(row);
     expect(button(panel, '启用 Skill 0').disabled).toBe(true);
-    expect(errors.some((message) => message.includes('目录读取失败'))).toBe(true);
+    expect(errors.every((message) => message.includes('技能正文'))).toBe(true);
+    expect(host.querySelectorAll('[role="alert"]')).toHaveLength(1);
     expect(button(host, '重试读取技能')).toBeTruthy();
   });
 });
@@ -1329,3 +1354,23 @@ test('computer access denial stays off and returning from System Settings rechec
     }
   });
 });
+
+test('failed refresh of an empty skills list shows only the inline retry until recovery', async () =>
+  fixture(async (host, _root, render) => {
+    let fail = false;
+    const bridge = bridgeOf(async (request) => {
+      if (request.method === 'settings.skills.close') return null;
+      if (fail) throw Error('skill_catalogue_changed');
+      return result(request, []);
+    });
+    await render(bridge);
+    expect(host.querySelector('.provider-empty')).toBeTruthy();
+    fail = true;
+    await refresh(bridge);
+    expect(host.querySelector('.provider-empty')).toBeNull();
+    expect(host.querySelectorAll('[role="alert"] button')).toHaveLength(1);
+    fail = false;
+    await act(async () => button(host, '重试读取技能').click());
+    expect(host.querySelector('.provider-empty')).toBeTruthy();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  }));

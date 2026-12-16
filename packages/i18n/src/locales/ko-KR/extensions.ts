@@ -77,7 +77,9 @@ export default {
   'recordRequiresNewerKiteOriginalUnchanged': '최신 Kite가 필요합니다. 원본은 변경되지 않았습니다.',
   'pluginStateChangedReviewTheRefreshed': '상태 변경됨. 새로고침된 플러그인을 확인하세요.',
   'pluginVersionChangedCheckAgain': '버전 변경됨. 업데이트를 다시 확인하세요.',
-  'cannotLoadPluginsRetry': '플러그인 목록을 불러올 수 없습니다. 다시 시도하세요.',
+  'pluginSkillsUnavailable': '플러그인에서 제공하는 스킬을 불러올 수 없습니다.',
+  'pluginMcpUnavailable': '플러그인에서 제공하는 MCP 서비스를 불러올 수 없습니다.',
+  'cannotLoadPlugins': '플러그인을 불러올 수 없습니다.',
   'checkFailedVerifyRepositoryIsPublic': '확인 실패. 저장소 공개 여부, 주소와 버전을 확인하세요.',
   'registrationUnconfirmedCheckPluginList':
     '등록 결과를 확인할 수 없습니다. 플러그인 목록을 확인하세요.',
@@ -321,10 +323,9 @@ export default {
   'projectSkillChangeUnconfirmedReopenSkills':
     '프로젝트 스킬의 변경 여부를 확인할 수 없습니다. 스킬 화면을 다시 여세요.',
   'chooseASkillFolderContainingSKILLmd': 'SKILL.md가 있는 스킬 폴더를 선택하세요.',
-  'cannotReadSkillsCheckSettingsAnd': '스킬 읽기 실패. 설정 확인 후 새로고침하세요.',
-  'loadFailedLastCompleteListRetained':
-    '읽기 실패. 이전 전체 목록을 유지합니다. 새로고침 후 재시도하세요.',
-  'loadFailedNoCompleteListYet': '읽기 실패. 전체 목록이 없습니다. 새로고침 후 재시도하세요.',
+  'cannotReadSkillsCheckSettingsAnd': '스킬 목록을 불러올 수 없습니다. 스킬 설정을 확인하세요.',
+  'loadFailedLastCompleteListRetained': '스킬을 새로 고칠 수 없어 이전 목록을 표시합니다.',
+  'loadFailedNoCompleteListYet': '스킬 목록을 불러올 수 없습니다.',
   'enabledStateLockedByConfiguration': '활성 상태가 설정으로 잠겼습니다.',
   'skillSettingsChangedRetry': '스킬 설정 변경됨. 재시도하세요.',
   'cannotVerifyEnabledState': '활성 상태 확인 불가.',

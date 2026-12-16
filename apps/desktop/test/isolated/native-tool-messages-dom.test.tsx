@@ -28,6 +28,51 @@ registerCollaborationTests();
 registerShellTests();
 registerStatusTests();
 
+test('verified desktop actions use completed titles only after a successful receipt', async () => {
+  const f = fixture();
+  try {
+    const actions = [
+      ['mcp.tools.search', '已搜索 MCP 工具'],
+      ['mcp.resources.list', '已列出 MCP 资源'],
+      ['mcp.resources.read', '已读取 MCP 资源'],
+      ['mcp.prompts.list', '已查看 MCP 提示词列表'],
+      ['mcp.prompts.get', '已读取 MCP 提示词'],
+      ['planning.read', '已读取计划'],
+      ['planning.review', '已请求审核计划'],
+      ['image.generate', '已生成图像'],
+    ] as const;
+    for (const status of ['running', 'failed', 'outcome_unknown', 'succeeded'] as const) {
+      await act(async () =>
+        f.root.render(
+          <>
+            {actions.map(([definitionId]) => (
+              <ToolActivity
+                key={definitionId}
+                messages={[
+                  desktopToolMessage(
+                    { definitionId, definitionVersion: '1', status },
+                    definitionId,
+                    '',
+                  ),
+                ]}
+                onToggle={() => {}}
+                renderChildren={() => null}
+              />
+            ))}
+          </>,
+        ),
+      );
+      const titles = [...f.host.querySelectorAll('.tool-label')].map((node) => node.textContent);
+      expect(titles).toHaveLength(actions.length);
+      actions.forEach(([, completed], index) => {
+        expect(titles[index] === completed).toBe(status === 'succeeded');
+      });
+    }
+  } finally {
+    await f.close();
+  }
+});
+
 test('mixed Trace keeps first-seen search, Skill, MCP category order and both search details independently addressable', async () => {
   const f = fixture();
   const mk = (messageId: string, definitionId: string, target?: string): NativeToolMessageFact => ({

@@ -1,4 +1,12 @@
 export default {
+  'agentListSeparator': '、',
+  'interruptedToolName': '「{0}」',
+  'stopAgentName': '『{0}』',
+  'followUpAgentName': '【{0}】',
+  'unnamedFollowUpAgent': '向子 Agent 傳送訊息',
+  'messageToNamedAgent': '傳送給「{0}」Agent',
+  'messageToAgentId': '傳送給 {0}',
+  'messageToParentAgent': '傳送給主 Agent',
   'changes': '變更',
   'backToSourceChat': '返回來源對話',
   'activity': '處理過程',

@@ -427,16 +427,18 @@ export function agentInterruptTitle(
   control: Extract<NonNullable<NativeToolMessageFact['agentControl']>, { kind: 'interrupt' }>,
   label = displayText('activity', 'requested'),
 ) {
-  const agent = control.name ? `『${control.name}』` : displayText('activity', 'subagent');
+  const agent = control.name
+    ? displayText('activity', 'stopAgentName', [control.name])
+    : displayText('activity', 'subagent');
   return control.outcome === 'idle'
     ? displayText('activity', 'isIdle', [agent])
     : displayText('activity', 'toolFactsStop', [agent, label]);
 }
 
 export function agentFollowUpTitle(name?: string) {
-  return displayText('activity', 'message', [
-    name ? `【${name}】` : displayText('activity', 'toolFactsSubagent'),
-  ]);
+  return name
+    ? displayText('activity', 'message', [displayText('activity', 'followUpAgentName', [name])])
+    : displayText('activity', 'unnamedFollowUpAgent');
 }
 
 function agentControlTitle(control: NonNullable<NativeToolMessageFact['agentControl']>) {
@@ -506,9 +508,6 @@ export function desktopToolPresentation(
     server && fact.mcpAppId === `kite-apps:${server}` ? pluginApp(fact.mcpAppId) : undefined;
   const namedMcp = server && !/^mcp-[a-f0-9]{64}$/.test(server);
   const agentMessage = known && fact.definitionId === 'task.message';
-  const recipient =
-    fact.agentMessageRecipient ??
-    (fact.target === 'parent' ? displayText('activity', 'mainAgent') : fact.target);
   const delivery = agentMessageDeliveryLabel(fact);
   return {
     ...(known && fact.definitionId.startsWith('browser.')
@@ -564,12 +563,13 @@ export function desktopToolPresentation(
         ? agentControlTitle(agentControl)
         : agentMessage
           ? [
-              recipient
-                ? displayText('activity', 'sendTo', [
-                    /^a[1-9][0-9]*$/u.test(recipient) ? ' ' : '',
-                    recipient,
-                  ])
-                : displayText('activity', 'sendAgentMessage'),
+              fact.agentMessageRecipient
+                ? displayText('activity', 'messageToNamedAgent', [fact.agentMessageRecipient])
+                : fact.target === 'parent'
+                  ? displayText('activity', 'messageToParentAgent')
+                  : fact.target
+                    ? displayText('activity', 'messageToAgentId', [fact.target])
+                    : displayText('activity', 'sendAgentMessage'),
               delivery,
             ]
               .filter(Boolean)

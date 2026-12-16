@@ -118,9 +118,7 @@ export function BrowserAnnotationCards({
   return (
     <div className="browser-note-context">
       <details>
-        <summary>
-          ⌖ {notes.length} {uiText('webAnnotations')}
-        </summary>
+        <summary>⌖ {uiText('annotationCount', { count: notes.length })}</summary>
         <div className="browser-note-list">
           {notes.map((item) => (
             <NoteCard key={item.id} item={item} owner={owner} scope={scope} />

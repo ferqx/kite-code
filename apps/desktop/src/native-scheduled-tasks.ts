@@ -121,8 +121,8 @@ export function useNativeScheduledTasks(options: {
     active ? options.viewedTaskId : undefined,
   );
   const [models, setModels] = useState<NonNullable<ScheduledTasksProps['models']>>([]);
-  const [error, setError] = useState<string | null>('');
-  const [modelError, setModelError] = useState<string | null>('');
+  const [failedList, setFailedList] = useState<string>();
+  const [failedModels, setFailedModels] = useState<string>();
   const [listRead, setListRead] = useState<{ scope: string; pending: boolean }>();
   const loading =
     active && generation !== 0 && !!storeId && (listRead?.scope !== scope || listRead.pending);
@@ -167,11 +167,11 @@ export function useNativeScheduledTasks(options: {
         const value = await bridge.request({ method: 'scheduled.list', generation });
         if (!stopped && current.current === original && request === sequence.current) {
           publish(value, original, request);
-          setError('');
+          setFailedList(undefined);
         }
-      } catch (cause) {
+      } catch {
         if (!stopped && current.current === original && request === sequence.current)
-          setError(cause instanceof Error ? cause.message : null);
+          setFailedList(original);
       } finally {
         if (!stopped) {
           setListRead({ scope, pending: false });
@@ -203,17 +203,17 @@ export function useNativeScheduledTasks(options: {
               reasoningEffortChoices: model.reasoningEffortChoices ?? [],
             })),
         );
-        setModelError('');
-      } catch (cause) {
+        setFailedModels(undefined);
+      } catch {
         if (!stopped && current.current === original) {
-          setModelError(cause instanceof Error ? cause.message : null);
+          setFailedModels(original);
           modelTimer = setTimeout(readModels, 5000);
         }
       }
     };
     setListRead({ scope, pending: true });
     setModels([]);
-    setModelError('');
+    setFailedModels(undefined);
     void read();
     void readModels();
     return () => {
@@ -230,7 +230,7 @@ export function useNativeScheduledTasks(options: {
     publish(value, original, sequenceId);
     if (current.current !== original) return;
     if (sequence.current === sequenceId) {
-      setError('');
+      setFailedList(undefined);
       return;
     }
     // An intervening GET may have preceded this mutation's commit. Reconcile
@@ -240,10 +240,9 @@ export function useNativeScheduledTasks(options: {
       const latest = await bridge.request({ method: 'scheduled.list', generation });
       if (current.current !== original || sequence.current !== read) return;
       publish(latest, original, read);
-      setError('');
-    } catch (cause) {
-      if (current.current === original && sequence.current === read)
-        setError(cause instanceof Error ? cause.message : null);
+      setFailedList(undefined);
+    } catch {
+      if (current.current === original && sequence.current === read) setFailedList(original);
     }
   }
   async function save(draft: ScheduledTaskDraft, id?: string, creationKey?: string) {
@@ -289,14 +288,13 @@ export function useNativeScheduledTasks(options: {
     });
     if (!id && creations.current.get(key)?.id === taskId) creations.current.delete(key);
   }
-  const listFailure = error ?? displayText('content', 'readFailed');
-  const modelFailure = modelError ?? displayText('content', 'couldNotLoadModels');
   return {
     workspaces,
     canStartProjectless: options.canStartProjectless,
     models,
-    error: [listFailure, modelFailure].filter(Boolean).join('；'),
-    modelError: modelFailure || undefined,
+    error: failedList === identity ? displayText('content', 'readFailed') : '',
+    modelError:
+      failedModels === identity ? displayText('content', 'couldNotLoadModels') : undefined,
     loading,
     tasks: (facts?.tasks ?? []).map((task) => ({
       id: task.id,

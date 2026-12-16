@@ -1,4 +1,6 @@
 export default {
+  'webAnnotationSnapshot': '웹 주석-{id}-스냅샷.jpg',
+  'pdfSelectionImage': 'PDF 선택 영역.png',
   'sending': '전송 중…',
   'closeChangeRequest': '수정 요청 닫기',
   'closeTheEditorWithoutWithdrawingTheSentRequest': '전송된 요청을 취소하지 않고 입력 닫기',

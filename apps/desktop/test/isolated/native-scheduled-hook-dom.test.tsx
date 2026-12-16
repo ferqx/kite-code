@@ -8,6 +8,7 @@ import type { NativeScheduledResult } from '../../src/scheduled-bridge';
 
 test('model read failures survive list and mutation success, retry independently, and ignore old-scope results', async () => {
   const dom = new JSDOM('<div id="root"></div>');
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'en-US' });
   const previous = {
     window: globalThis.window,
     document: globalThis.document,
@@ -100,21 +101,23 @@ test('model read failures survive list and mutation success, retry independently
   }
   try {
     await act(async () => root.render(<Harness />));
-    expect(props.error).toContain('models_network_failed');
+    expect(props.modelError).toBe('Couldn’t load models.');
+    expect(props.error).toBe('');
     await act(async () => releaseList(facts));
-    expect(props.error).toContain('models_network_failed');
+    expect(props.modelError).toBe('Couldn’t load models.');
     await act(async () => props.onToggle!('task', false));
-    expect(props.error).toContain('models_network_failed');
+    expect(props.modelError).toBe('Couldn’t load models.');
     listFailure = true;
     modelFailure = false;
     await poll();
     expect(modelReads).toBe(2);
-    expect(props.error).toContain('models_network_failed');
-    expect(props.error).toContain('list_network_failed');
+    expect(props.modelError).toBe('Couldn’t load models.');
+    expect(props.error).toBe('Couldn’t load scheduled tasks.');
     expect(props.models).toEqual([]);
     await act(async () => releaseModels(modelFacts('recovered')));
     expect(props.models?.map((model) => model.id)).toEqual(['recovered']);
-    expect(props.error).toBe('list_network_failed');
+    expect(props.modelError).toBeUndefined();
+    expect(props.error).toBe('Couldn’t load scheduled tasks.');
     listFailure = false;
     await poll();
     expect(props.error).toBe('');
@@ -135,7 +138,7 @@ test('model read failures survive list and mutation success, retry independently
     await act(async () => root.render(<Harness revision={3} />));
     const reads = [listReads, modelReads];
     for (const [locale, list, models] of [
-      ['zh-CN', '读取失败', '模型读取失败'],
+      ['zh-CN', '无法读取定时任务。', '模型读取失败'],
       ['en-US', 'Couldn’t load scheduled tasks.', 'Couldn’t load models.'],
     ] as const) {
       await act(() => {
@@ -145,7 +148,7 @@ test('model read failures survive list and mutation success, retry independently
         });
         dom.window.dispatchEvent(new dom.window.Event('languagechange'));
       });
-      expect(props.error).toContain(list);
+      expect(props.error).toBe(list);
       expect(props.modelError).toBe(models);
       expect([listReads, modelReads]).toEqual(reads);
     }

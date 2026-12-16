@@ -90,7 +90,7 @@ export default {
   'taskName': '任务名称',
   'editScheduledTask': '编辑定时任务',
   'newScheduledTask': '新建定时任务',
-  'readFailed': '读取失败',
+  'readFailed': '无法读取定时任务。',
   'couldNotLoadModels': '模型读取失败',
   'projectUnavailable': '项目不可用',
   'weeklyOn': '每周{0}',

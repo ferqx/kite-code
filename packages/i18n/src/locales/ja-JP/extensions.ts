@@ -84,7 +84,9 @@ export default {
   'pluginStateChangedReviewTheRefreshed':
     '状態が変わりました。更新後のプラグインを確認してください。',
   'pluginVersionChangedCheckAgain': 'バージョンが変わりました。更新を再確認してください。',
-  'cannotLoadPluginsRetry': '一覧を取得できません。再試行してください。',
+  'pluginSkillsUnavailable': 'プラグインのスキルを読み込めませんでした。',
+  'pluginMcpUnavailable': 'プラグインの MCP サービスを読み込めませんでした。',
+  'cannotLoadPlugins': 'プラグインを読み込めませんでした。',
   'checkFailedVerifyRepositoryIsPublic':
     '確認失敗。公開設定、アドレス、バージョンを確認してください。',
   'registrationUnconfirmedCheckPluginList':
@@ -328,11 +330,10 @@ export default {
   'projectSkillChangeUnconfirmedReopenSkills':
     'プロジェクトスキルの変更を確認できません。スキル画面を開き直してください。',
   'chooseASkillFolderContainingSKILLmd': 'SKILL.md を含むスキルフォルダーを選択してください。',
-  'cannotReadSkillsCheckSettingsAnd': 'スキル一覧を取得できません。設定を確認し更新してください。',
+  'cannotReadSkillsCheckSettingsAnd': 'スキル一覧を読み込めませんでした。設定を確認してください。',
   'loadFailedLastCompleteListRetained':
-    '読み込めませんでした。前回の一覧を保持しました。更新して再試行してください。',
-  'loadFailedNoCompleteListYet':
-    '読み込めませんでした。一覧未取得です。更新して再試行してください。',
+    'スキルを更新できなかったため、前回の一覧を表示しています。',
+  'loadFailedNoCompleteListYet': 'スキル一覧を読み込めませんでした。',
   'enabledStateLockedByConfiguration': '有効状態は設定で固定されています。',
   'skillSettingsChangedRetry': '設定変更済み。再試行してください。',
   'cannotVerifyEnabledState': '有効状態を確認できません。',

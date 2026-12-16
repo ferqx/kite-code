@@ -10,6 +10,7 @@ Object.assign(dom.window.Range.prototype, {
   getBoundingClientRect: () => new dom.window.DOMRect(),
   getClientRects: () => [],
 });
+Object.defineProperty(dom.window.navigator, 'language', { value: 'zh-CN' });
 dom.window.HTMLElement.prototype.scrollIntoView = () => {};
 const originals = new Map<string, PropertyDescriptor | undefined>();
 for (const [key, value] of Object.entries({
@@ -62,6 +63,24 @@ afterAll(() => {
   for (const [key, value] of originals) {
     if (value) Object.defineProperty(globalThis, key, value);
     else Reflect.deleteProperty(globalThis, key);
+  }
+});
+
+test('queued messages use the active language and update the count without remounting', async () => {
+  const props = { onEdit() {}, onDelete() {}, onReorder() {} };
+  const heading = () => host().querySelector('.composer-queue-heading')?.textContent;
+  await render(<QueuedMessages {...props} items={items.slice(0, 1)} />);
+  expect(heading()).toBe('已排队 1 条');
+  try {
+    dom.window.localStorage.setItem('kite.ui.language', 'en-US');
+    await act(async () => {
+      dom.window.dispatchEvent(new dom.window.Event('kite:languagechange'));
+    });
+    expect(heading()).toBe('1 message queued');
+    await render(<QueuedMessages {...props} items={items} />);
+    expect(heading()).toBe('3 messages queued');
+  } finally {
+    dom.window.localStorage.removeItem('kite.ui.language');
   }
 });
 

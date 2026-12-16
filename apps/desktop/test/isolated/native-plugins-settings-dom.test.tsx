@@ -66,6 +66,10 @@ test('managed MCP rejects a mismatched source and stale Session; only queries th
       );
       await press(button('关闭', login));
       expect(button('登录 MCP')).toBeUndefined();
+      await act(async () => {
+        await Bun.sleep(10);
+      });
+      expect(doc.activeElement).toBe(button('核对原操作'));
       await press(button('核对原操作'));
       expect(
         send

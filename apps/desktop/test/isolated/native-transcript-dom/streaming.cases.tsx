@@ -192,7 +192,7 @@ export function registerStreamingTests() {
       expect(f.host.textContent).not.toContain(body);
       await render([fact]);
       expect(f.host.querySelector('.tool-step-title')?.textContent).toBe(
-        operation === 'read' ? '读取计划' : '已写入方案',
+        operation === 'read' ? '已读取计划' : '已写入方案',
       );
       expect(f.host.querySelector('.tool-edit-heading')).toBeNull();
       const file = f.host.querySelector<HTMLButtonElement>(

@@ -19,6 +19,72 @@ import { registerGroupingTests } from './desktop-tool-aggregation/grouping.cases
 
 registerGroupingTests();
 
+test('tool summaries and accessible labels never promote incomplete outcomes to success', async () => {
+  await withConversation(async () => {
+    const base = tool('receipt', 'completed');
+    const cases: [Partial<Message>, string][] = [
+      [{ toolName: 'write_file', status: 'failed' }, '文件写入失败'],
+      [{ toolName: 'mcp_tool', status: 'failed' }, 'MCP 工具调用失败'],
+      [{ toolName: 'read_file', dispatchCommitted: false }, '未执行'],
+      [{ toolName: 'ask_user', ask: { questions: [], cancelled: true } }, '已取消回答'],
+      [{ toolName: 'load_skill', executionUnconfirmed: true }, '结果未知'],
+      [{ toolName: 'load_skill', status: 'cancelled' }, '已停止'],
+    ];
+    for (const [patch, expected] of cases) {
+      const message = { ...base, ...patch };
+      expect(completedToolSummary(message)).toBeUndefined();
+      const html = renderToStaticMarkup(
+        <ToolActivity messages={[message]} onToggle={() => {}} renderChildren={() => null} />,
+      );
+      const dom = new JSDOM(html);
+      try {
+        const label = dom.window.document
+          .querySelector('.tool-activity')!
+          .getAttribute('aria-label')!;
+        expect(label).toContain(expected);
+        expect(label).not.toContain('成功');
+      } finally {
+        dom.window.close();
+      }
+    }
+    window.localStorage.setItem('kite.ui.language', 'en-US');
+    window.dispatchEvent(new window.Event('kite:languagechange'));
+    const missing = { ...base, fileMissing: true as const };
+    expect(toolTraceTitle(missing)).toBe('File not found receipt.ts');
+    expect(toolTraceTitle({ ...base, toolName: 'planning.write' })).toBe('Saved plan receipt.ts');
+  });
+});
+
+test('tool summaries separate localized actions and keep distinct completed titles', async () => {
+  await withConversation(async () => {
+    const read = tool('read', 'completed');
+    const skill = {
+      ...tool('skill', 'completed'),
+      toolName: 'load_skill',
+      target: 'webapp-testing',
+    };
+    for (const [locale, expected] of [
+      ['zh-CN', '读取了文件加载了技能'],
+      ['zh-TW', '讀取了檔案載入了技能'],
+      ['ja-JP', 'ファイルを読みました、スキルを読み込みました'],
+      ['ko-KR', '파일 읽음 · 스킬 불러옴'],
+      ['en-US', 'Read file · Loaded skill'],
+    ] as const) {
+      window.localStorage.setItem('kite.ui.language', locale);
+      window.dispatchEvent(new window.Event('kite:languagechange'));
+      expect(completedToolActions([read, skill, read])).toBe(expected);
+    }
+    expect(toolTraceTitle(skill)).toBe('Loaded skill webapp-testing');
+    const shell: Message = {
+      ...tool('command', 'completed'),
+      toolName: 'shell_execute',
+      shell: { operation: 'execute', jobStatus: 'succeeded' },
+    };
+    expect(completedToolActions([read, shell])).toBe('Read file · Ran command');
+    expect(toolTraceTitle({ ...skill, status: 'running' })).toBe('Load skill webapp-testing');
+  });
+});
+
 test('failed Shell details retain each progress stream omitted by the final result', async () => {
   const messages: Message[] = [
     {

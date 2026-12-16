@@ -171,8 +171,14 @@ export function NativePluginDirectory({
     { generation, storeId, workspaceId },
     page.paused,
     page.registrationRevision,
+    tab === 'skills'
+      ? 'pluginSkillsUnavailable'
+      : tab === 'mcp'
+        ? 'pluginMcpUnavailable'
+        : 'cannotLoadPlugins',
   );
-  const busy = !!page.selecting || (!catalogue.plugins && !catalogue.error && !!storeId);
+  const busy =
+    !!page.selecting || catalogue.retrying || (!catalogue.plugins && !catalogue.error && !!storeId);
   const browse = page.browse;
   const viewport = page.viewport;
   useLayoutEffect(() => {
@@ -354,11 +360,7 @@ export function NativePluginDirectory({
                 </DropdownMenuItem>
                 {page.onTryExample && (
                   <DropdownMenuItem
-                    onSelect={() =>
-                      page.onTryExample?.(
-                        '请根据我的需求推荐几个技能，并说明用途和来源。我的需求是：',
-                      )
-                    }
+                    onSelect={() => page.onTryExample?.(settingsCopy('recommendSkillsDraft'))}
                   >
                     {settingsCopy('recommendSkills')}
                   </DropdownMenuItem>
@@ -394,6 +396,23 @@ export function NativePluginDirectory({
       onReturnToSession={onReturnToSession}
     />
   );
+  const catalogueIssue = storeId ? catalogue.error : settingsCopy('currentSettingsUnavailable');
+  const catalogueNotice = catalogueIssue && (
+    <div className="plugin-catalogue-notice">
+      <span role="alert">{catalogueIssue}</span>
+      {storeId && (
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          disabled={busy || page.paused}
+          onClick={catalogue.refresh}
+        >
+          {settingsCopy('retry')}
+        </Button>
+      )}
+    </div>
+  );
   const directory = (
     <Tabs
       value={tab}
@@ -406,16 +425,8 @@ export function NativePluginDirectory({
         aria-label={settingsCopy('plugins')}
       >
         {controls}
-        {!storeId && <p role="alert">{settingsCopy('currentSettingsUnavailable')}</p>}
-        {catalogue.error && (
-          <div className="provider-notice" role="alert">
-            {catalogue.error}{' '}
-            <Button type="button" variant="ghost" onClick={catalogue.refresh}>
-              {settingsCopy('retry')}
-            </Button>
-          </div>
-        )}
         <TabsContent value="skills" className="m-0">
+          {catalogueNotice}
           <NativeSkillsSettings
             onTry={page.onTryExample}
             settingsOpen={page.settingsOpen}
@@ -452,6 +463,12 @@ export function NativePluginDirectory({
                     variant="ghost"
                     size="sm"
                     aria-pressed={appCategory === category}
+                    onFocus={(event) => {
+                      const button = event.currentTarget;
+                      if (button.matches(':focus-visible')) {
+                        button.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+                      }
+                    }}
                     disabled={page.paused}
                     onClick={() => {
                       if (category === appCategory) return;
@@ -464,8 +481,9 @@ export function NativePluginDirectory({
                   </Button>
                 ))}
             </nav>
-            <div className="plugin-app-results">
-              {busy && !catalogue.plugins && (
+            <div className="plugin-app-results" data-unavailable={!catalogue.plugins || undefined}>
+              {catalogueNotice}
+              {busy && !catalogue.plugins && !catalogueNotice && (
                 <div className="kite-marketplace-loading">
                   <Spinner aria-label={settingsCopy('loadPlugin')} />
                 </div>
@@ -501,8 +519,9 @@ export function NativePluginDirectory({
           </div>
         </TabsContent>
         <TabsContent value="mcp" forceMount hidden={tab !== 'mcp'} className="m-0 desktop-settings">
+          {tab === 'mcp' && catalogueNotice}
           {mcpDirectory}
-          {tab === 'mcp' && connections?.empty && (
+          {tab === 'mcp' && connections?.empty && catalogue.plugins && !catalogue.error && (
             <p className="plugin-settings-empty" role="status">
               {query ? settingsCopy('noMatchingMCPServices') : settingsCopy('noMCPServicesYet')}
             </p>
@@ -1237,7 +1256,7 @@ function Marketplaces({
             }}
             onInstall={installCard}
             onTryExample={page.onTryExample}
-            empty
+            empty={!catalogue.error}
             onClearSearch={onClearSearch}
           />
         )
@@ -1301,7 +1320,8 @@ function Marketplaces({
           ))}
         </ul>
       ) : (
-        matching && (
+        matching &&
+        !catalogue.error && (
           <p className="plugin-settings-empty">
             {query ? (
               <>

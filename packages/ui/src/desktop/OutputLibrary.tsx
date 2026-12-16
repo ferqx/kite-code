@@ -186,7 +186,7 @@ export function OutputLibrary(props: {
             <h1>{localize('allFiles')}</h1>
             {items.length > 0 && (
               <span className="output-library-count">
-                {items.length} {localize('files')}
+                {localize('libraryFileCount', { count: items.length })}
               </span>
             )}
             {stale && (
@@ -364,7 +364,7 @@ export function OutputLibrary(props: {
             </ul>
           )}
           {props.notice && <div className="output-library-notice">{props.notice}</div>}
-          {props.results && !items.length && !props.notice && (
+          {props.results && !items.length && !props.busy && !props.notice && (
             <div className="output-library-notice output-library-empty">
               <HugeiconsIcon icon={filtered ? Search01Icon : LibraryIcon} aria-hidden="true" />
               <p role="status">

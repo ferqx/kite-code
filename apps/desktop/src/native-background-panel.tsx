@@ -216,10 +216,7 @@ function BackgroundPanel({
             </p>
           )}
           {view.items && (
-            <p role="status">
-              {uiText('backgroundListLoadedTotal')}
-              {view.items.length} {uiText('backgroundPanelItems')}
-            </p>
+            <p role="status">{uiText('backgroundCount', { count: view.items.length })}</p>
           )}
           {view.items?.length === 0 && <p>{uiText('noSavedBackgroundRunsForThisIdentity')}</p>}
           {stopError && (
@@ -263,25 +260,20 @@ function BackgroundPanel({
                   {e.cancelRequested ? uiText('backgroundPanelStopRequested') : ''}
                 </p>
                 <p>
-                  {uiText('originalChat')}
-                  {item.rootSession.title}
+                  {uiText('originalChat')} {item.rootSession.title}
                   <NativeDiagnostic>
                     {' '}
-                    · {item.rootSession.id} {uiText('workspace')}
-                    {item.session.workspaceId}
+                    · {item.rootSession.id} {uiText('workspace')} {item.session.workspaceId}
                   </NativeDiagnostic>
                 </p>
                 <NativeDiagnostic>
                   {' '}
                   <p>
-                    {uiText('originalRun')}
-                    {e.id} {uiText('sourceChat')}
-                    {e.sessionId} {uiText('originalCommand')}
-                    {e.originCommandId} {uiText('attempt')} {e.attempt}
+                    {uiText('originalRun')} {e.id} {uiText('sourceChat')} {e.sessionId}{' '}
+                    {uiText('originalCommand')} {e.originCommandId} {uiText('attempt')} {e.attempt}
                   </p>
                   <p>
-                    {uiText('backgroundPanelOriginalStore')}
-                    {e.originStoreId}
+                    {uiText('backgroundPanelOriginalStore')} {e.originStoreId}
                   </p>
                 </NativeDiagnostic>
                 {e.originStoreId !== storeId && (
@@ -289,7 +281,7 @@ function BackgroundPanel({
                 )}
                 {item.run && (
                   <p>
-                    {uiText('originalParentTurn')}
+                    {uiText('originalParentTurn')}{' '}
                     <NativeDiagnostic>{item.run.id} · </NativeDiagnostic>
                     {item.run.status}
                     {item.run.reason ? ` · ${item.run.reason}` : ''}
@@ -491,8 +483,7 @@ function BackgroundChildPanel({
               <p>
                 {uiText('fullChildChatLogLoaded')}
                 <NativeDiagnostic>
-                  {uiText('originalChat')}
-                  {view.facts.session.id} {uiText('throughSequence')}
+                  {uiText('originalChat')} {view.facts.session.id} {uiText('throughSequence')}{' '}
                   {view.facts.upperSeq} {uiText('backgroundPanelOriginalChildTurn')}{' '}
                   {view.facts.item.childRun?.id ?? uiText('unconfirmed')}。
                 </NativeDiagnostic>

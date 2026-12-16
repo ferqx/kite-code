@@ -94,7 +94,7 @@ try {
   async function openPlugins() {
     await page.getByRole('button', { name: '插件', exact: true }).click();
     await page.getByRole('tab', { name: '应用', exact: true }).click();
-    await panel().getByRole('region', { name: 'MCP sources', exact: true }).waitFor();
+    await panel().getByRole('region', { name: 'MCP 服务', exact: true }).waitFor();
     await ready();
   }
   async function returnToList() {

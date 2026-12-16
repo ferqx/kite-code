@@ -90,7 +90,7 @@ export default {
   'taskName': '任務名稱',
   'editScheduledTask': '編輯排程任務',
   'newScheduledTask': '新建排程任務',
-  'readFailed': '讀取失敗',
+  'readFailed': '無法載入排程任務。',
   'couldNotLoadModels': '模型讀取失敗',
   'projectUnavailable': '專案不可用',
   'weeklyOn': '每週{0}',

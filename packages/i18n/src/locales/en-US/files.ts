@@ -319,7 +319,7 @@ export default {
   'deletionUnconfirmedCheckListBeforeRetrying':
     'Couldn’t confirm deletion. Check the list before trying again.',
   'libraryDisconnectedReloadsOnReconnect': 'Library disconnected. Reloads on reconnect.',
-  'cannotReadLibraryRetry': 'Cannot read library. Retry.',
+  'cannotReadLibraryRetry': 'Couldn’t load the library.',
   'other': 'Other',
   'unknown': 'Unknown',
   'context': 'Context',

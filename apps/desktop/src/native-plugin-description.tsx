@@ -40,9 +40,9 @@ export function PluginDescription({
       )}
       {unavailable.length > 0 && (
         <p className="plugin-settings-detail-note">
-          {unavailable.length} {settingsCopy('items')}
-          {hasStdio ? ' MCP' : settingsCopy('external')}
-          {settingsCopy('serviceUnavailable')}
+          {settingsCopy(hasStdio ? 'unavailableMcpCount' : 'unavailableExternalCount', {
+            count: unavailable.length,
+          })}
         </p>
       )}
       {skippedContents && (

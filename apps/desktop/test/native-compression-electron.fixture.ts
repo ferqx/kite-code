@@ -640,7 +640,7 @@ try {
     page,
     (value) => value.selection?.compressionContextUsage?.modelId === 'alternate',
   );
-  await page.getByText(/上下文已压缩至约/).waitFor();
+  await page.getByText(/上下文已压缩/).waitFor();
   eq(await activeSummary.count(), 0);
   eq(await composer.inputValue(), 'Draft while the selected model summarizes');
   eq(await count(), 6);

@@ -528,6 +528,17 @@ export async function verifyPluginConnections(
     const rail = await category.boundingBox();
     const grid = await page.locator('.kite-marketplace-grid').boundingBox();
     assert.ok(rail && grid);
+    const categorySize = await category.evaluate((nav) => ({
+      vertical: getComputedStyle(nav).display === 'grid',
+      overflow: nav.scrollWidth - nav.clientWidth,
+      clipped: [...nav.querySelectorAll('button')].some(
+        (button) =>
+          button.scrollWidth > button.clientWidth + 1 ||
+          button.scrollHeight > button.clientHeight + 1,
+      ),
+    }));
+    if (categorySize.vertical) assert.ok(categorySize.overflow <= 1);
+    assert.equal(categorySize.clipped, false);
     if (width === 640) assert.ok(rail.y + rail.height <= grid.y);
     else assert.ok(rail.x + rail.width <= grid.x && rail.y < grid.y + grid.height);
     const viewport = page.locator('#plugin-directory');

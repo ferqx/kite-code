@@ -225,7 +225,7 @@ try {
   const retry = panel().getByRole('button', { name: '重试读取技能', exact: true });
   await retry.waitFor();
   await page
-    .getByText(/暂时无法读取 Skills 目录|Skills 目录读取失败/)
+    .getByText(/无法读取技能目录|无法刷新技能|无法加载技能列表/)
     .first()
     .waitFor();
   assert.equal(await userRows().count(), 307);

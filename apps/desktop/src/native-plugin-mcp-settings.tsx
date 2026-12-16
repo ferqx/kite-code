@@ -331,6 +331,7 @@ function SourceControls({
   const credentialId = useId();
   const credentialInputs = useRef(new Map<string, HTMLInputElement>());
   const [refresh, setRefresh] = useState(0);
+  const loginControls = useRef<HTMLDivElement>(null);
   const [loginPrompt, setLoginPrompt] = useState<McpLoginPrompt>();
   const active = useRef(false);
   const inFlight = useRef(false);
@@ -936,10 +937,11 @@ function SourceControls({
       />
     );
   return (
-    <div className="plugin-settings-mcp-controls" aria-busy={reading || !!busy}>
+    <div ref={loginControls} className="plugin-settings-mcp-controls" aria-busy={reading || !!busy}>
       {loginPrompt && (
         <NativeMcpLoginDialog
           prompt={loginPrompt}
+          controls={loginControls}
           onClose={() => {
             setLoginPrompt(undefined);
             setRecent(undefined);

@@ -63,9 +63,7 @@ export function FileChanges({
   const [expanded, setExpanded] = useState(new Set<string>());
   return (
     <div className="results" aria-busy={loading || undefined}>
-      <p>
-        {messages.length} {localize('fileOperations')}
-      </p>
+      <p>{localize('operationCount', { count: messages.length })}</p>
       {!loading && !messages.length && <p>{localize('noConfirmedFileToolChangesInThis')}</p>}
       {messages.map((message) => (
         <details

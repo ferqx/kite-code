@@ -109,7 +109,7 @@ const TOOL_LABELS: Record<string, string> = {
 function confirmedToolFailure(message: Message): boolean {
   return (
     message.status === 'failed' &&
-    !executionUnconfirmed(message) &&
+    !message.executionUnconfirmed &&
     message.dispatchCommitted !== false &&
     message.approval?.state !== 'rejected' &&
     message.approval?.state !== 'cancelled' &&
@@ -138,19 +138,61 @@ export function toolFailureTitle(message: Message): string | undefined {
   if (message.toolName === 'edit_file') return displayText('activity', 'editFailed');
   if (message.toolName === 'read_file')
     return message.failureTitle ?? displayText('activity', 'fileReadFailed');
-  if (message.toolName === 'planning.write')
-    return message.failureTitle ?? displayText('activity', 'couldNotSavePlan');
-  return message.failureTitle;
+  if (message.failureTitle) return message.failureTitle;
+  if (message.toolName === 'mcp_tool' || (message.toolSummaryCategory === 'mcp' && !message.title))
+    return displayText('activity', 'mcpToolCallFailed');
+  switch (message.toolName) {
+    case 'write_file':
+      return displayText('activity', 'couldNotWriteFile');
+    case 'load_skill':
+      return displayText('activity', 'couldNotLoadSkill');
+    case 'read_skill_resource':
+      return displayText('activity', 'couldNotReadSkillResources');
+    case 'ask_user':
+      return displayText('activity', 'couldNotAskQuestion');
+    case 'view_images':
+      return displayText('activity', 'couldNotReadImage');
+    case 'generate_image':
+      return displayText('activity', 'imageGenerationFailed');
+    case 'list_mcp_resources':
+      return displayText('activity', 'couldNotListMcpResources');
+    case 'read_mcp_resource':
+      return displayText('activity', 'couldNotReadMcpResource');
+    case 'request_plan_review':
+      return displayText('activity', 'couldNotRequestPlanReview');
+    case 'write_plan':
+      return displayText('activity', 'couldNotSavePlan');
+  }
+  if (message.toolName === 'planning.write') return displayText('activity', 'couldNotSavePlan');
+  return undefined;
 }
+
+// Native receipts keep the registered dotted IDs for plan and MCP operations.
+const completedActions = new Map<string, TranslationKey<'activity'>>([
+  ['planning.read', 'planReadDone'],
+  ['planning.write', 'savedPlanTitle'],
+  ['planning.review', 'planReviewRequested'],
+  ['planning.update', 'planUpdatedDone'],
+  ['mcp.tools.search', 'mcpToolsSearched'],
+  ['mcp.sources.list', 'mcpSourcesListed'],
+  ['mcp.catalogue.refresh', 'mcpToolsRefreshed'],
+  ['mcp.reconnection', 'mcpReconnectHistoryRead'],
+  ['mcp.resources.list', 'mcpResourcesListed'],
+  ['mcp.resources.read', 'mcpResourceRead'],
+  ['mcp.prompts.list', 'mcpPromptsListed'],
+  ['mcp.prompts.get', 'mcpPromptRead'],
+  ['generate_image', 'imageGeneratedTitle'],
+  ['search_skills', 'searchedSkillsTitle'],
+  ['load_skill', 'skillLoadedTitle'],
+  ['read_file', 'fileReadTitle'],
+  ['write_file', 'fileWrittenTitle'],
+  ['read_skill_resource', 'skillResourcesReadTitle'],
+]);
 
 export function toolTitle(message: Message): string {
   if (message.toolName === 'edit_file') {
     if (confirmedToolFailure(message)) return displayText('activity', 'editFailed');
-    if (
-      message.status === 'completed' &&
-      (message.dispatchCommitted !== false || message.fileEditBatchAppliedMember)
-    )
-      return displayText('activity', 'edited');
+    if (confirmedToolSuccess(message)) return displayText('activity', 'edited');
   }
   const failure = isShellMessage(message)
     ? confirmedToolFailure(message)
@@ -167,22 +209,18 @@ export function toolTitle(message: Message): string {
     !message.decisionRefresh &&
     !executionUnconfirmed(message)
   ) {
-    if (message.status === 'completed') return displayText('activity', 'searched');
+    if (confirmedToolSuccess(message)) return displayText('activity', 'searched');
     if (message.status === 'running' && message.dispatchCommitted === true)
       return displayText('activity', 'searching');
   }
-  if (
-    !message.toolName ||
-    !TOOL_LABELS[message.toolName] ||
-    !['completed', 'failed'].includes(message.status ?? '') ||
-    (message.status === 'failed' &&
-      (message.toolName === 'load_skill' || message.toolName === 'read_skill_resource')) ||
-    message.dispatchCommitted === false ||
-    message.approval?.state === 'rejected' ||
-    message.decisionRefresh
-  )
-    return label;
-  if (message.toolName === 'web_fetch' && message.status === 'completed')
+  if (!message.toolName || !confirmedToolSuccess(message)) return label;
+  if (message.toolName === 'read_file' && message.fileMissing)
+    return displayText('activity', 'fileNotFound');
+  if (message.toolName === 'web_fetch') {
+    const batch = webFetchBatchDisplay(message);
+    if (batch && batch.pages.length > 1) return batch.label;
+  }
+  if (message.toolName === 'web_fetch')
     return toolTarget(message)
       ? displayText('activity', 'checked')
       : displayText('activity', 'webPagesChecked');
@@ -190,42 +228,36 @@ export function toolTitle(message: Message): string {
     return toolTarget(message)
       ? displayText('activity', 'browserActionCompleted')
       : usedBrowserLabel();
-  // Only built-in action labels are inflected. Preserve custom and provider titles.
-  if (
-    message.title?.trim() &&
-    message.title.trim() !== message.toolName &&
-    ![
-      'read_file',
-      'edit_file',
-      'write_file',
-      'planning.write',
-      'search_skills',
-      'load_skill',
-      'read_skill_resource',
-      'shell_execute',
-      'web_fetch',
-    ].includes(message.toolName)
-  )
-    return label;
-  return [
-    'read_file',
-    'write_file',
-    'list_mcp_resources',
-    'list_mcp_tools',
-    'search_skills',
-    'load_skill',
-    'mcp_tool',
-    'read_mcp_resource',
-    'read_skill_resource',
-    'request_plan_review',
-    'shell_execute',
-    'skill',
-    'task',
-    'ask_user',
-    'write_plan',
-  ].includes(message.toolName)
-    ? displayText('activity', 'toolActivityLabelsCompleted', [label])
-    : label;
+  const completed = completedActions.get(message.toolName);
+  if (completed) return displayText('activity', completed);
+  if (message.toolName === 'shell_execute')
+    return message.shell ? shellTitle(message) : displayText('activity', 'commandRanTitle');
+  // Preserve custom and provider titles on legacy rows.
+  if (message.title?.trim() && message.title.trim() !== message.toolName) return label;
+  switch (message.toolName) {
+    case 'list_mcp_resources':
+      return displayText('activity', 'mcpResourcesListed');
+    case 'list_mcp_tools':
+      return displayText('activity', 'mcpToolsListed');
+    case 'mcp_tool':
+      return displayText('activity', 'mcpCallCompleted');
+    case 'read_mcp_resource':
+      return displayText('activity', 'mcpResourceRead');
+    case 'request_plan_review':
+      return displayText('activity', 'planReviewRequested');
+    case 'skill':
+      return displayText('activity', 'skillUsedTitle');
+    case 'task':
+      return displayText('activity', 'taskRanTitle');
+    case 'ask_user':
+      return displayText('activity', 'questionAskedTitle');
+    case 'write_plan':
+      return displayText('activity', 'planWrittenTitle');
+    case 'view_images':
+      return message.toolImageCount ? displayText('activity', 'imageViewedTitle') : label;
+    default:
+      return label;
+  }
 }
 
 function toolActionTitle(message: Message): string {
@@ -352,7 +384,7 @@ export function shellCommandFailureTitle(message: Message): string | undefined {
   const operation = shellOperation(message);
   const jobStatus = message.shell?.jobStatus;
   if (
-    executionUnconfirmed(message) ||
+    message.executionUnconfirmed ||
     message.approval?.state === 'cancelled' ||
     (operation !== 'execute' && operation !== 'launch') ||
     message.dispatchCommitted === false ||
@@ -385,6 +417,7 @@ export function shellTitle(message: Message): string {
     wait: displayText('activity', 'waitingForCommand'),
     stop: displayText('activity', 'stopCommand'),
   }[operation];
+  if (message.status === 'completed' && !confirmedToolSuccess(message)) return action;
   if (
     message.dispatchCommitted === false ||
     message.approval?.state === 'rejected' ||
@@ -416,13 +449,18 @@ export function shellTitle(message: Message): string {
 
 export const usedBrowserLabel = () => displayText('activity', 'toolActivityLabelsUsedBrowser');
 
-function confirmedToolSuccess(message: Message) {
+export function confirmedToolSuccess(message: Message) {
   return (
     message.status === 'completed' &&
-    message.dispatchCommitted !== false &&
-    message.approval?.state !== 'rejected' &&
+    (message.dispatchCommitted !== false || !!message.fileEditBatchAppliedMember) &&
+    (!message.approval || message.approval.state === 'approved') &&
     !message.decisionRefresh &&
-    !message.executionUnconfirmed
+    (!message.executionUnconfirmed || (!!message.retainedVerifiedReceipt && message.settled)) &&
+    !message.ask?.cancelled &&
+    !message.mcpLogin &&
+    !message.toolStopping &&
+    !message.toolResult?.terminationReason &&
+    message.toolResult?.ok !== false
   );
 }
 
@@ -800,14 +838,23 @@ function activityAction(message: Message, trace = false): string {
   }
 }
 
+function actionList(actions: Set<string>): string {
+  let result = '';
+  for (const action of actions) {
+    result = result ? displayText('activity', 'actionPair', [result, action]) : action;
+  }
+  return result;
+}
+
 export function activityLabel(messages: readonly Message[]): string {
-  return [...new Set(messages.map((message) => activityAction(message)))].join('');
+  return actionList(new Set(messages.map((message) => activityAction(message))));
 }
 
 export function toolTraceLabel(message: Message): string {
   const failure = toolFailureTitle(message);
   if (failure) return failure;
-  if (message.fileCreated) return displayText('activity', 'fileCreated');
+  if (message.fileCreated && confirmedToolSuccess(message))
+    return displayText('activity', 'fileCreated');
   if (isShellMessage(message)) return shellTitle(message);
   return toolTextFailed(message) ? toolActionTitle(message) : toolTitle(message);
 }
@@ -854,7 +901,14 @@ export function toolTextFailed(message: Message): boolean {
 
 /** Only verified operations on the summary allowlist contribute a phrase. */
 export function completedToolSummary(message: Message): string | undefined {
-  if (message.dispatchCommitted === false || message.approval?.state === 'rejected') return;
+  if (
+    (message.dispatchCommitted === false && !message.fileEditBatchAppliedMember) ||
+    (message.executionUnconfirmed && !(message.retainedVerifiedReceipt && message.settled)) ||
+    message.decisionRefresh ||
+    message.toolStopping ||
+    (message.approval && message.approval.state !== 'approved')
+  )
+    return;
   if (isShellMessage(message)) {
     const shell = message.shell;
     if (shell?.operation !== 'execute' && shell?.operation !== 'launch') return;
@@ -869,7 +923,7 @@ export function completedToolSummary(message: Message): string | undefined {
       return displayText('activity', 'toolActivityLabelsRanCommand');
     return;
   }
-  if (message.status !== 'completed') return;
+  if (!confirmedToolSuccess(message)) return;
   if (message.toolSummaryCategory === 'mcp' || message.toolName === 'mcp_tool')
     return displayText('activity', 'calledMcpTool');
   if (message.toolName === 'search_skills') return displayText('activity', 'searchedSkillsTitle');
@@ -890,8 +944,11 @@ export function completedToolSummary(message: Message): string | undefined {
     case 'reinspect_images':
       if ((message.toolImageCount ?? 0) > 0) return displayText('activity', 'viewedImage');
       return message.imageSourcesListed ? displayText('activity', 'viewedImageSource') : undefined;
-    case 'web_fetch':
+    case 'web_fetch': {
+      const batch = webFetchBatchDisplay(message);
+      if (batch && batch.succeeded < batch.pages.length) return batch.label;
       return displayText('activity', 'toolActivityLabelsReadWebPage');
+    }
     case 'web_search':
       return displayText('activity', 'searchedTheWeb');
     case 'ask_user':
@@ -907,7 +964,7 @@ export function completedToolActions(messages: readonly Message[]): string {
     const action = completedToolSummary(message);
     if (action) actions.add(action);
   }
-  return [...actions].join('');
+  return actionList(actions);
 }
 
 /** New adapters emit checking; saved UI snapshots may still carry reviewing. */
@@ -1054,7 +1111,8 @@ export function executionResult(message: Message, diagnostics: boolean) {
     return diagnostics ? result('executionStatusUnverified') : hidden;
   const login = mcpLoginToolLabel(message);
   if (login) return { kind: 'login' as const, label: login };
-  if (message.fileMissing && message.toolName === 'read_file' && message.status === 'completed')
+  if (message.ask?.cancelled) return result('answerCancelled');
+  if (message.fileMissing && message.toolName === 'read_file' && confirmedToolSuccess(message))
     return result('fileNotFound');
   if (message.status === undefined && !diagnostics) return hidden;
   // Confirmed approval failures already explain why the tool never started.
@@ -1068,12 +1126,27 @@ export function executionResult(message: Message, diagnostics: boolean) {
         (message.approval?.state === 'rejected' || message.approval?.state === 'cancelled')))
   )
     return hidden;
-  if (message.status === 'not_executed')
+  if (
+    message.status === 'not_executed' ||
+    (message.status === 'completed' &&
+      message.dispatchCommitted === false &&
+      !message.fileEditBatchAppliedMember)
+  )
     return message.decisionRefresh === 'context_refresh_required'
       ? result('contextChangedNotRun')
       : message.decisionRefresh === 'capability_refresh_required'
         ? result('toolInformationChangedNotRun')
         : result('notRun');
+  if (message.status === 'completed' && !confirmedToolSuccess(message)) {
+    if (message.toolResult?.terminationReason === 'timed_out') return result('timedOut');
+    if (
+      message.toolResult?.terminationReason === 'cancelled' ||
+      message.approval?.state === 'cancelled'
+    )
+      return result('cancelled');
+    if (message.toolResult?.ok === false && !message.executionUnconfirmed) return result('failed');
+    return result('outcomeUnknown');
+  }
   if (createdChildTask(message)) return result('created');
   if (automaticChecking(message) && !message.settled) return hidden;
   if (message.approval?.state === 'awaiting_user' && !message.settled) return hidden;

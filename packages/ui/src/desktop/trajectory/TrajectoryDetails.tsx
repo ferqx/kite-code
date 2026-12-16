@@ -332,10 +332,7 @@ function ModelRequestPreview({
       )}
       {Array.isArray(value.toolCalls) && value.toolCalls.length > 0 && (
         <details>
-          <summary>
-            {localize('toolRequestsInMessage')} {value.toolCalls.length}{' '}
-            {localize('trajectoryDetailsItems')}
-          </summary>
+          <summary>{localize('toolRequestCount', { count: value.toolCalls.length })}</summary>
           <TrajectoryJson title={localize('savedToolRequests')} text={json(value.toolCalls)} />
         </details>
       )}
@@ -349,7 +346,10 @@ function ModelRequestPreview({
         {groups.system.length > 0 && (
           <details>
             <summary>
-              {localize('reviewRules')} {groups.system.length} {localize('entries')}
+              {localize('traceEntryCount', {
+                label: localize('reviewRules'),
+                count: groups.system.length,
+              })}
             </summary>
             {groups.system.map(message)}
           </details>
@@ -357,7 +357,10 @@ function ModelRequestPreview({
         {groups.tools.length > 0 && (
           <details>
             <summary>
-              {localize('reviewTools')} {groups.tools.length} {localize('trajectoryDetailsItems')}
+              {localize('traceToolCount', {
+                label: localize('reviewTools'),
+                count: groups.tools.length,
+              })}
             </summary>
             <TrajectoryJson title={localize('reviewToolCatalog')} text={json(groups.tools)} />
           </details>
@@ -372,7 +375,10 @@ function ModelRequestPreview({
       </p>
       <details open>
         <summary>
-          {localize('systemPromptAndInstructions')} {groups.system.length} {localize('entries')}
+          {localize('traceEntryCount', {
+            label: localize('systemPromptAndInstructions'),
+            count: groups.system.length,
+          })}
         </summary>
         {groups.system.length ? (
           groups.system.map(message)
@@ -382,13 +388,19 @@ function ModelRequestPreview({
       </details>
       <details>
         <summary>
-          {localize('chatsAndToolResults')} {groups.messages.length} {localize('entries')}
+          {localize('traceEntryCount', {
+            label: localize('chatsAndToolResults'),
+            count: groups.messages.length,
+          })}
         </summary>
         {groups.messages.map(message)}
       </details>
       <details>
         <summary>
-          {localize('availableTools')} {groups.tools.length} {localize('trajectoryDetailsItems')}
+          {localize('traceToolCount', {
+            label: localize('availableTools'),
+            count: groups.tools.length,
+          })}
         </summary>
         <TrajectoryJson title={localize('originalToolCatalog')} text={json(groups.tools)} />
       </details>
@@ -1049,9 +1061,10 @@ function ModelRetries({
   return collapsible ? (
     <details className="trajectory-request-retries">
       <summary>
-        {localize('trajectoryDetailsReconnect')}{' '}
-        {operation?.reconnectCount ?? Math.max(0, (operation?.attempts.length ?? 1) - 1)}{' '}
-        {localize('attempts')} {operation?.attempts.length ?? 0} {localize('savedRequests')}
+        {localize('retryCount', {
+          retries: operation?.reconnectCount ?? Math.max(0, (operation?.attempts.length ?? 1) - 1),
+          count: operation?.attempts.length ?? 0,
+        })}
       </summary>
       {body}
     </details>
@@ -1401,10 +1414,11 @@ export function TrajectoryDetails({
                       <h4>{localize('inputPreparation')}</h4>
                       {requestContext && (
                         <p>
-                          {localize('systemInstructions')} {requestContext.systemMessages}{' '}
-                          {localize('entriesChatsAndResults')} {requestContext.historyMessages}{' '}
-                          {localize('entriesAvailableTools')} {requestContext.tools}{' '}
-                          {localize('trajectoryDetailsItems')}
+                          {localize('requestContextCounts', {
+                            system: requestContext.systemMessages,
+                            history: requestContext.historyMessages,
+                            tools: requestContext.tools,
+                          })}
                         </p>
                       )}
                       <Button size="xs" variant="ghost" onClick={() => onTabChange('preview')}>

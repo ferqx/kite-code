@@ -62,10 +62,7 @@ export function QueuedMessages(props: QueuedMessagesProps) {
     >
       <CollapsibleTrigger asChild>
         <Button type="button" variant="ghost" className="composer-queue-heading">
-          <span>
-            {uiText('queuedMessagesQueued')}
-            {props.items.length} {uiText('messages')}
-          </span>
+          <span>{uiText('queuedCount', { count: props.items.length })}</span>
           <HugeiconsIcon icon={ArrowDown01Icon} />
         </Button>
       </CollapsibleTrigger>

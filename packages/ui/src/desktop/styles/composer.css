@@ -181,8 +181,21 @@
   }
   .composer [data-model-picker] {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     min-width: 0;
     max-width: 100%;
+  }
+  @container conversation-composer (max-width: 340px) {
+    .composer-trailing {
+      gap: 2px;
+    }
+    .composer-trailing .model-effort-trigger {
+      padding-inline: 4px;
+      gap: 2px;
+    }
+    .composer-trailing .model-effort-trigger .pill-select-suffix {
+      display: none;
+    }
   }
   .model-trigger,
   .permission-trigger {
@@ -1129,7 +1142,6 @@
     }
   }
 }
-
 
 .kite-client.questionnaire-choice-tooltip {
   max-width: min(320px, calc(100vw - 16px));

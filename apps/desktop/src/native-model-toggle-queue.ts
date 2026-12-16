@@ -145,6 +145,7 @@ type Options = {
   onSaved?: () => void | Promise<void>;
   onRecovered?: () => void;
   onError?: (message: string) => void;
+  onReadError?: (message: string) => void;
 };
 type Snapshot = {
   facts?: NativeModelSettingsFacts;
@@ -152,6 +153,7 @@ type Snapshot = {
   writing: boolean;
   healthy: boolean;
   error: string;
+  readFailed?: boolean;
   windowError?: { modelId: string; value: number | null };
   local: NativeModelSettingsSubmission[];
 };
@@ -623,7 +625,7 @@ export class NativeModelToggleQueue {
   async refresh(automatic = false) {
     if (this.busy) return;
     if (!automatic) this.failureReported = false;
-    const onError = this.options.onError;
+    const onError = this.options.onReadError;
     if (this.unknowns.size) {
       this.scheduleRecovery();
       return;
@@ -648,7 +650,7 @@ export class NativeModelToggleQueue {
           displayText('settings', 'modelSettingsUnavailableCheckThemAnd'),
           onError,
         );
-      this.publish(this.awaitingUnknown ? {} : { error: '' });
+      this.publish({ readFailed: false, ...(!this.awaitingUnknown ? { error: '' } : {}) });
       const saved = this.needsSaved;
       if (saved) await this.saved();
       if (
@@ -665,7 +667,7 @@ export class NativeModelToggleQueue {
       if (!this.invalid && sequence === this.readSequence) {
         if (this.confirmed) this.confirmed = { ...this.confirmed, canWrite: false };
         this.needsReadRecovery = true;
-        this.publish({ error: this.recoveryError(cause) }, onError);
+        this.publish({ error: this.recoveryError(cause), readFailed: true }, onError);
       }
     } finally {
       if (sequence === this.readSequence) this.publish({ reading: false });

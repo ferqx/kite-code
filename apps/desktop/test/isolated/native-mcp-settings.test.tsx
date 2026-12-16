@@ -1124,7 +1124,7 @@ test('unavailable originals remain visible after read failure and cannot be quer
     } as unknown as NativeBridge;
     await render({ bridge: broken, submissions: [{ ...original, association: 'unavailable' }] });
     expect(host.textContent).toContain('操作结果待确认');
-    expect(host.textContent).toContain('暂时无法读取配置');
+    expect(host.textContent).toContain('无法读取 MCP 配置');
     expect(button(host, '查看结果').disabled).toBe(true);
     expect(calls.some((c) => c.method.includes('lookup'))).toBe(false);
   }));
@@ -1145,7 +1145,7 @@ test('a failed refresh retires the prior edit and automatic tool observation unt
     await act(async () => button(host, '管理 Knowledge').click());
     expect(calls.filter((input) => input.method === 'settings.userMcp.tools')).toHaveLength(1);
     await act(async () => button(host, '刷新自定义连接').click());
-    expect(panel.textContent).toContain('暂时无法读取配置');
+    expect(panel.textContent).toContain('无法读取 MCP 配置');
     expect(button(host, '添加自定义 MCP').disabled).toBe(true);
     expect(button(panel, '启用 Knowledge').disabled).toBe(true);
     expect(calls.filter((input) => input.method === 'settings.userMcp.tools')).toHaveLength(1);
@@ -1478,4 +1478,31 @@ test('closing an MCP panel also retires late tool errors before the same source 
     expect(panel.querySelector('[role="alert"]')).toBeNull();
     expect(panel.textContent).toContain('REOPENED_TOOL');
     expect(toolReads).toBe(2);
+  }));
+
+test('MCP retains one read failure and no empty state until the retry succeeds', async () =>
+  fixture(async ({ host, render }) => {
+    let count = 0;
+    let finish!: (value: NativeUserMcpFacts) => void;
+    const bridge = {
+      request: async (input: NativeUserMcpRequest) => {
+        if (input.method !== 'settings.userMcp.read') return null;
+        if (++count === 1) return { ...facts, sources: [], errors: ['mcp_source_unavailable'] };
+        if (count === 2) throw Error('mcp_source_unavailable');
+        return new Promise<NativeUserMcpFacts>((resolve) => {
+          finish = resolve;
+        });
+      },
+    } as unknown as NativeBridge;
+    await render({ bridge });
+    for (let i = 0; i < 2; i++) {
+      expect(host.querySelectorAll('[role="alert"]')).toHaveLength(1);
+      expect(host.textContent).not.toContain('还没有安装插件。');
+      await act(async () => button(host, '重试读取 MCP').click());
+    }
+    expect(button(host, '重试读取 MCP').disabled).toBe(true);
+    expect(host.textContent).not.toContain('还没有安装插件。');
+    await act(async () => finish({ ...facts, sources: [] }));
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain('还没有安装插件。');
   }));

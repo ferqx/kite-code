@@ -65,9 +65,7 @@ export function MessageAttachments({
     <section className="message-attachments" aria-label={uiText('messageAttachments')}>
       {position.overflow && (
         <div className="message-attachments-navigation">
-          <span>
-            {count} {uiText('attachments')}
-          </span>
+          <span>{uiText('attachmentCount', { count: count })}</span>
           <Button
             variant="ghost"
             size="icon-sm"

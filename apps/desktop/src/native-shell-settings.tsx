@@ -1,5 +1,5 @@
 import { Button as DesktopButton, useErrorFeedback } from '@kite-ai/ui/desktop';
-import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type {
   NativeSettingsRequestPort,
@@ -66,9 +66,8 @@ export function NativeShellSettings({
       .catch(() => {
         if (current.signal.aborted) return;
         setNeedsRead(true);
-        reportError?.(displayText('settings', 'cannotLoadTerminalSettingsReload'));
       });
-  }, [read, reportError, storeId]);
+  }, [read, storeId]);
 
   useEffect(() => {
     refresh();
@@ -136,6 +135,9 @@ export function NativeShellSettings({
           {copy('shellHint')}
           {selectedUnavailable && settingsCopy('selectedShellUnavailableChooseAnother')}
         </small>
+        {!facts && needsRead && (
+          <small role="alert">{settingsCopy('cannotLoadTerminalSettingsReload')}</small>
+        )}
       </span>
       {!facts && needsRead ? (
         <DesktopButton type="button" variant="outline" onClick={refresh}>

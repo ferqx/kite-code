@@ -617,6 +617,7 @@ test('ordinary replies stay in order and mounted when interleaved tools are fold
 
 test('reasoning keeps its own disclosure through streaming, tool updates, reconnect and completion', async () => {
   const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });
+  Object.defineProperty(dom.window.navigator, 'language', { value: 'zh-CN' });
   const keys = [
     'window',
     'document',
@@ -1307,10 +1308,8 @@ test('Agent work creation and plan review are independent while other Agent acti
   expect(trace[0]?.textContent).toContain('等待 Agent 事件');
   const originalTrace = trace[0]?.textContent ?? '';
   expect(originalTrace).toContain('审阅请求未确认');
-  expect(originalTrace.indexOf('审阅请求未确认')).toBeLessThan(
-    originalTrace.indexOf('读取最新计划'),
-  );
-  for (const name of ['创建子 Agent', '请求计划审阅']) {
+  expect(originalTrace.indexOf('审阅请求未确认')).toBeLessThan(originalTrace.indexOf('已读取计划'));
+  for (const name of ['创建子 Agent', '已请求审核计划']) {
     const row = [...document.querySelectorAll('.tool-activity-title')].find(
       (node) => node.textContent === name,
     );
@@ -1380,6 +1379,7 @@ test('cold and completed traces restore explicit reasoning choices without recla
 
 test('single MCP and Skill traces keep their tool title until the trace ends', async () => {
   const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });
+  Object.defineProperty(dom.window.navigator, 'language', { value: 'zh-CN' });
   const keys = [
     'window',
     'document',
@@ -1482,7 +1482,10 @@ test('single MCP and Skill traces keep their tool title until the trace ends', a
       );
       for (const status of ['failed', 'cancelled', 'unknown', 'not_executed', 'queued'] as const) {
         await act(async () => draw(status, 'completed', true));
-        expectDirect();
+        if (status === 'failed' && category === 'skill') {
+          expect(heading().textContent).toContain('技能加载失败');
+          expect(heading().textContent).toContain(target);
+        } else expectDirect();
       }
     }
   } finally {
@@ -1645,8 +1648,8 @@ test('completed Trace summaries preserve original single-step disclosure and det
     ['planning.write', '已写入方案'],
     ['wait_agent_events', '原工具标题'],
     ['tool_search', '原工具标题'],
-    ['mcp.tools.search', '原工具标题'],
-    ['mcp.resources.read', '原工具标题'],
+    ['mcp.tools.search', '已搜索 MCP 工具'],
+    ['mcp.resources.read', '已读取 MCP 资源'],
   ] as const) {
     const dom = renderSummary([completed('omitted', toolName, { title: '原工具标题' })]);
     const trace = dom.window.document.querySelector('.conversation-trace')!;

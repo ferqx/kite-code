@@ -311,7 +311,7 @@ export default {
   'cannotSaveACopyRetry': '无法另存为，请重试。',
   'deletionUnconfirmedCheckListBeforeRetrying': '暂时无法确认删除结果，请查看列表后重试。',
   'libraryDisconnectedReloadsOnReconnect': '资料空间暂时无法连接，连接恢复后会自动加载。',
-  'cannotReadLibraryRetry': '无法读取资料，请重试。',
+  'cannotReadLibraryRetry': '无法读取资料。',
   'other': '其他',
   'unknown': '未知',
   'context': '上下文',

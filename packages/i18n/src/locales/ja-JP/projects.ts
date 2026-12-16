@@ -1,4 +1,12 @@
 export default {
+  'agentListSeparator': '、',
+  'interruptedToolName': '「{0}」',
+  'stopAgentName': '「{0}」',
+  'followUpAgentName': '「{0}」',
+  'unnamedFollowUpAgent': 'サブエージェントにメッセージを送信',
+  'messageToNamedAgent': '「{0}」へのメッセージ',
+  'messageToAgentId': '{0} へのメッセージ',
+  'messageToParentAgent': 'メインエージェントへのメッセージ',
   'changes': '変更',
   'backToSourceChat': '元のチャットに戻る',
   'activity': '処理の流れ',

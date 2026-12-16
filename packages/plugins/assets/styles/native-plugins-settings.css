@@ -38,7 +38,7 @@
 
 .plugin-app-directory {
   display: grid;
-  grid-template-columns: 9rem minmax(0, 1fr);
+  grid-template-columns: fit-content(13rem) minmax(0, 1fr);
   align-items: start;
   gap: 1.25rem;
   margin-block-start: 1.25rem;
@@ -46,8 +46,11 @@
 
 .plugin-app-categories {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  inline-size: max-content;
+  max-inline-size: 13rem;
   gap: 4px;
-  min-inline-size: 0;
+  min-inline-size: 9rem;
   position: sticky;
   inset-block-start: calc(var(--plugin-controls-height, 0px) + 1.25rem);
   max-block-size: max(
@@ -55,13 +58,20 @@
     calc(var(--plugin-list-height, 100dvh) - var(--plugin-controls-height, 0px) - 2rem)
   );
   overflow-y: auto;
+  scrollbar-width: thin;
+  scroll-padding-block: 4px;
 }
 
 .kite-client .plugin-app-categories > button {
+  min-inline-size: 0;
+  min-block-size: 32px;
+  block-size: auto;
+  text-align: start;
+  overflow-wrap: anywhere;
   justify-content: flex-start;
   gap: 8px;
   padding-inline: 10px;
-  white-space: nowrap;
+  white-space: normal;
   color: var(--muted-foreground);
   transition: none;
 }
@@ -69,6 +79,45 @@
 .plugin-app-results {
   min-inline-size: 0;
   container: plugin-app-results / inline-size;
+}
+
+.plugin-catalogue-notice {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  padding-block: 1rem;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.kite-plugin-storefront:has(.plugin-app-results[data-unavailable]) {
+  padding-block-end: 0.75rem;
+}
+
+.plugin-app-directory:has(> .plugin-app-results[data-unavailable]) {
+  --directory-margin: 1.25rem;
+  margin-block-start: var(--directory-margin);
+  min-block-size: max(
+    6rem,
+    calc(
+      var(--plugin-list-height, 100dvh) -
+      var(--plugin-controls-height, 0px) -
+      var(--directory-margin) -
+      0.75rem
+    )
+  );
+}
+
+.plugin-app-results[data-unavailable] {
+  display: grid;
+  align-self: stretch;
+  place-items: center;
+}
+
+.plugin-app-results[data-unavailable] > .plugin-catalogue-notice {
+  flex-direction: column;
 }
 
 .plugin-app-results > :is(.kite-marketplace-grid, .provider-instance-list) {
@@ -82,6 +131,10 @@
 }
 
 @container kite-storefront (max-width: 42rem) {
+  .plugin-app-directory:has(> .plugin-app-results[data-unavailable]) {
+    --directory-margin: 0.75rem;
+    grid-template-rows: auto 1fr;
+  }
   .plugin-app-directory {
     grid-template-columns: minmax(0, 1fr);
     gap: 0.75rem;
@@ -90,6 +143,9 @@
 
   .plugin-app-categories {
     display: flex;
+    inline-size: auto;
+    min-inline-size: 0;
+    max-inline-size: none;
     flex-wrap: nowrap;
     overflow-x: auto;
     inset-block-start: var(--plugin-controls-height, 0px);
@@ -99,8 +155,9 @@
     z-index: 1;
   }
 
-  .plugin-app-categories > button {
+  .kite-client .plugin-app-categories > button {
     flex: none;
+    white-space: nowrap;
   }
 
   .plugin-app-results :is(.kite-marketplace-card, .settings-list-row, button) {

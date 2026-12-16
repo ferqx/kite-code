@@ -1878,6 +1878,10 @@ test('library publishes complete results and mounts only rows near the scrollpor
     await act(async () => secondPage.resolve());
     await f.until(() => !!f.query('.output-library-notice')?.textContent?.includes('无法读取资料'));
     expect(mounted()).toHaveLength(0);
+    const failure = f.query('.output-library-results .output-library-notice');
+    expect(failure.querySelector('p')?.textContent).toBe('无法读取资料。');
+    expect(failure.querySelectorAll('button')).toHaveLength(1);
+    expect(f.query('.output-library-empty')).toBeNull();
     await act(async () => f.query<HTMLButtonElement>('.output-library-notice button').click());
     await f.until(() => !!row(1));
     expect(secondReads).toBe(2);

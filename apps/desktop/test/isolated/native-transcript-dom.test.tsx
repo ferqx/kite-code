@@ -444,9 +444,9 @@ test('compression keeps its DOM row and order when the hot View hands over befor
     const icon = row.querySelector('[data-slot="trace-icon"][aria-hidden="true"] > svg');
     expect(icon?.tagName).toBe('svg');
     const result = title?.querySelector('.context-compression-result');
-    expect(result?.firstElementChild?.textContent).toBe('上下文已压缩至约 20K tokens');
-    expect(result?.lastElementChild?.textContent).toBe('压缩前约 100K');
-    expect(result?.querySelector('strong')?.textContent).toBe('20K');
+    expect(result?.firstElementChild?.textContent).toBe('上下文已压缩');
+    expect(result?.lastElementChild?.textContent).toBe('约 100K → 20K tokens');
+    expect(result?.querySelector('strong')?.textContent).toBe('约 100K → 20K tokens');
     expect(title?.getAttribute('title')).toBe(
       '估算的上下文 token 数从 102400 变为 20480，减少约 80%',
     );
@@ -475,8 +475,8 @@ test('compression keeps its DOM row and order when the hot View hands over befor
     };
     await render({ messages: [initial, before, summary, after], compressionMessages: [oldView] });
     const savedResult = row.querySelector('.context-compression-result');
-    expect(savedResult?.firstElementChild?.textContent).toBe('上下文已压缩至约 20K tokens');
-    expect(savedResult?.lastElementChild?.textContent).toBe('压缩前约 100K');
+    expect(savedResult?.firstElementChild?.textContent).toBe('上下文已压缩');
+    expect(savedResult?.lastElementChild?.textContent).toBe('约 100K → 20K tokens');
     expect(f.host.querySelector('.context-compacted') === row).toBe(true);
   } finally {
     await f.close();

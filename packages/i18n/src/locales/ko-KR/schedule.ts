@@ -90,7 +90,7 @@ export default {
   'taskName': '작업 이름',
   'editScheduledTask': '예약 작업 편집',
   'newScheduledTask': '새 예약 작업',
-  'readFailed': '읽기 실패',
+  'readFailed': '예약 작업을 불러올 수 없습니다.',
   'couldNotLoadModels': '모델을 불러올 수 없습니다.',
   'projectUnavailable': '프로젝트 사용 불가',
   'weeklyOn': '매주 {0}요일',

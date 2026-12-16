@@ -440,6 +440,13 @@ export function registerRegistryTests() {
           '按需求推荐技能',
         ]);
         expect(drafts).toEqual(['请根据我的需求推荐几个技能，并说明用途和来源。我的需求是：']);
+        const host = doc.defaultView!;
+        await act(async () => {
+          Object.defineProperty(host.navigator, 'language', { configurable: true, value: 'en-US' });
+          host.dispatchEvent(new host.Event('languagechange'));
+        });
+        await selectAction(button('Add skill'), 'Recommend skills');
+        expect(drafts[1]).toStartWith('Recommend a few skills');
         expect(send.some(({ method }) => method === 'settings.plugins.skill.register')).toBe(false);
       },
       undefined,

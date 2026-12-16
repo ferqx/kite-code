@@ -105,8 +105,10 @@ test('General keeps the Windows Shell choice through failed preparation and upda
     expect(f.host.textContent).not.toContain('集成终端 Shell');
     expect(requests.some(({ method }) => method.startsWith('settings.general.shell.'))).toBe(false);
     await render(true);
-    expect(f.host.querySelector('[role="alert"]')).toBeNull();
-    expect(errors).toEqual(['暂时无法读取集成终端设置，请重新读取。']);
+    expect(f.host.querySelector('.settings-row [role="alert"]')?.textContent).toBe(
+      '暂时无法读取集成终端设置，请重新读取。',
+    );
+    expect(errors).toEqual([]);
     const retry = [...f.host.querySelectorAll('button')].find(
       (button) => button.textContent === '重新读取',
     )!;
@@ -148,7 +150,7 @@ test('General keeps the Windows Shell choice through failed preparation and upda
     expect(select.textContent).toBe('Git Shell');
     expect(f.host.querySelector('[role="status"]')?.textContent).toBeUndefined();
     expect(f.host.querySelector('[role="alert"]')).toBeNull();
-    expect(errors).toEqual(['暂时无法读取集成终端设置，请重新读取。', '未确认这次选择，请重试。']);
+    expect(errors).toEqual(['未确认这次选择，请重试。']);
     expect(shellRequests()).toEqual([read, read, save, read]);
 
     saving = Promise.withResolvers<void>();
@@ -280,7 +282,11 @@ test('General shows detected applications with icons and selects a detected targ
     await render('auto');
     expect(f.host.textContent).toContain('默认文件打开位置');
     expect(f.host.textContent).not.toContain('模型');
-    expect(f.host.querySelectorAll('.settings-row')).toHaveLength(1);
+    const rows = f.host.querySelectorAll('.settings-row');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.querySelector('[role="combobox"]')?.getAttribute('aria-label')).toBe(
+      '界面语言',
+    );
     const editor = f.host.querySelector('[role="combobox"][aria-label="默认文件打开位置"]')!;
     expect(editor.textContent).toBe('VS Code');
     expect(editor.querySelector('img')?.getAttribute('src')).toBe(icon);

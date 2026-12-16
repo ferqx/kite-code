@@ -1196,7 +1196,7 @@ export function nativeToolMessageFact({
       : '';
   const namedRecipient =
     verifiedRecipient && recipientName
-      ? `「${recipientName}${verifiedRecipient.duplicateName ? ` #${verifiedRecipient.seq}` : ''}」Agent`
+      ? `${recipientName}${verifiedRecipient.duplicateName ? ` #${verifiedRecipient.seq}` : ''}`
       : undefined;
   const agentMessageAccepted =
     registeredAgentMessage &&

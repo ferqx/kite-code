@@ -725,8 +725,8 @@ export async function verifyCompression() {
       });
     const assertManualResult = async () => {
       const result = row.locator('.context-compression-result');
-      await result.getByText('上下文已压缩至约 20K tokens', { exact: true }).waitFor();
-      await result.getByText('压缩前约 100K', { exact: true }).waitFor();
+      await result.getByText('上下文已压缩', { exact: true }).waitFor();
+      await result.getByText('约 100K → 20K tokens', { exact: true }).waitFor();
       const fontSizes = await result.locator('span, strong').evaluateAll((parts) => {
         const title = parts[0]!.closest('[data-slot="trace-title"]')!;
         return [title, ...parts].map((part) => getComputedStyle(part).fontSize);

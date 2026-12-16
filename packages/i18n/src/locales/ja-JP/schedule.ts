@@ -91,7 +91,7 @@ export default {
   'taskName': 'タスク名',
   'editScheduledTask': '定期タスクを編集',
   'newScheduledTask': '新規定期タスク',
-  'readFailed': '読み取り失敗',
+  'readFailed': '定期タスクを読み込めませんでした。',
   'couldNotLoadModels': 'モデル読込失敗',
   'projectUnavailable': 'プロジェクト利用不可',
   'weeklyOn': '毎週{0}曜日',

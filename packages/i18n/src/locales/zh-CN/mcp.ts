@@ -269,7 +269,7 @@ export default {
   'cannotSaveReopenAppAndRetry': '暂时无法保存操作，请重新打开应用后重试。',
   'toolLoadFailedRetryOrReconnect': '暂时无法读取工具，请重试；若仍失败，请重新连接服务。',
   'settingsChangedReconnectToApply': '服务配置已变化，请重新连接以使用新配置。',
-  'settingsUnreadableRefreshList': '暂时无法读取配置，请刷新列表后重试。',
+  'settingsUnreadableRefreshList': '无法读取 MCP 配置。',
   'invalidMCPFormatCorrectAndRefresh': 'MCP 配置格式不正确，请修正配置后刷新列表。',
   'nameTakenChooseAnother': '此名称的 MCP 服务已存在，请使用其他名称。',
   'alreadySubmittedCheckOriginalResult': '该操作已经提交，请核对原操作结果。',

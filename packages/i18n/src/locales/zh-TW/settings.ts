@@ -1,4 +1,6 @@
 export default {
+  'recommendSkillsDraft': '請根據我的需求推薦幾個技能，並說明各自的用途和來源。我的需求是：',
+  'apiKeyLabel': 'API 金鑰',
   'connect': '連線',
   'disconnect': '中斷連線',
   'disconnected': '未連線',

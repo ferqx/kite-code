@@ -1,5 +1,6 @@
 import { ArrowDown01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
+import { translate } from '@kite-ai/i18n';
 import { Fragment, type ReactNode, useId } from 'react';
 import { ChildAgentIcon, useChildAgentAppearance } from './ApprovalHeader';
 import { NativeButton } from './components/ui/button';
@@ -12,7 +13,7 @@ import {
   TraceTitle,
 } from './components/ui/trace';
 import { DeferredProcessContent } from './DeferredProcessContent';
-import { useTranslation } from './i18n';
+import { type Language, useLanguage, useTranslation } from './i18n';
 import {
   type ChildAgentActivity,
   childAgentCreatedLabel,
@@ -39,10 +40,14 @@ const childSummaryStatuses = [
   undefined,
 ] as const;
 
-function creationNames(creations: readonly Creation[]) {
+export function formatChildAgentNames(names: readonly string[], language: Language) {
+  return names.join(translate(language, 'activity', 'agentListSeparator'));
+}
+
+function creationNames(creations: readonly Creation[], separator: string) {
   return creations.map(({ key, name }, index) => (
     <Fragment key={key}>
-      {index > 0 && '、'}
+      {index > 0 && separator}
       <span className="tool-agent-name">{name}</span>
     </Fragment>
   ));
@@ -109,6 +114,7 @@ export function ChildAgentCreationLine({
 }) {
   const uiText = useTranslation('activity');
 
+  const language = useLanguage();
   const single = !group && creations.length === 1 ? creations[0] : undefined;
   const singleAppearance = useChildAgentAppearance(single?.identity);
   if (!group && creations.length === 0) return null;
@@ -170,7 +176,13 @@ export function ChildAgentCreationLine({
     : [{ children: creations, label: creationLabel, key: 'created' }];
   const groupLabel = creations.length
     ? summaries
-        .map(({ children, label }) => `${children.map(({ name }) => name).join('、')} ${label}`)
+        .map(
+          ({ children, label }) =>
+            `${formatChildAgentNames(
+              children.map(({ name }) => name),
+              language,
+            )} ${label}`,
+        )
         .join(' · ')
     : creationLabel;
   return (
@@ -188,7 +200,8 @@ export function ChildAgentCreationLine({
         ? summaries.map(({ children, label, key }, index) => (
             <Fragment key={key}>
               {index > 0 && ' · '}
-              {creationNames(children)} <TraceDescription>{label}</TraceDescription>
+              {creationNames(children, uiText('agentListSeparator'))}{' '}
+              <TraceDescription>{label}</TraceDescription>
             </Fragment>
           ))
         : creationLabel}

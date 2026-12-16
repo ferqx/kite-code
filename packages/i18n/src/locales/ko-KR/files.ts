@@ -315,7 +315,7 @@ export default {
   'cannotSaveACopyRetry': '사본 저장 불가. 다시 시도하세요.',
   'deletionUnconfirmedCheckListBeforeRetrying': '삭제 미확인. 목록 확인 후 다시 시도하세요.',
   'libraryDisconnectedReloadsOnReconnect': '자료 연결 끊김. 다시 연결되면 자동으로 불러옵니다.',
-  'cannotReadLibraryRetry': '자료를 읽을 수 없습니다. 다시 시도하세요.',
+  'cannotReadLibraryRetry': '라이브러리를 불러올 수 없습니다.',
   'other': '기타',
   'unknown': '알 수 없음',
   'context': '컨텍스트',

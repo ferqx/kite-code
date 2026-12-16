@@ -45,6 +45,9 @@ test('immutable frame bytes prepare once; prompt/note edits only change small me
     input.note = 'changed';
     await ready(f.owner);
     expect(f.owner.get('A')[0]?.status).toBe('ready');
+    expect(f.requests.find((request) => request.method === 'input.images.begin')).toMatchObject({
+      name: `网页注释-${id.slice(0, 8)}-快照.jpg`,
+    });
     expect(f.owner.get('A')[0]?.note).toBe('检查这里的普通文字');
     const count = f.requests.length,
       imageId = f.owner.get('A')[0]!.imageId;

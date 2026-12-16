@@ -1,4 +1,6 @@
 export default {
+  'webAnnotationSnapshot': 'ウェブ注釈-{id}-スナップショット.jpg',
+  'pdfSelectionImage': 'PDF 選択範囲.png',
   'sending': '送信中…',
   'closeChangeRequest': '変更依頼を閉じる',
   'closeTheEditorWithoutWithdrawingTheSentRequest': '送信済みの依頼を取り消さずに入力を閉じる',

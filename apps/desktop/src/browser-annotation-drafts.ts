@@ -287,12 +287,12 @@ export class BrowserAnnotationDrafts {
         if (item.imageHash && item.imageHash !== hash) throw Error('browser_note_hash_mismatch');
         item.imageHash = hash;
         this.changed();
-        const name = `网页注释-${item.id.slice(0, 8)}`;
+        const name = displayText('native', 'webAnnotationSnapshot', { id: item.id.slice(0, 8) });
         await bridge.request({
           method: 'input.images.begin',
           generation,
           id: item.imageId,
-          name: `${name}-快照.jpg`,
+          name,
           mediaType: 'image/jpeg',
           size: bytes.length,
           hash,

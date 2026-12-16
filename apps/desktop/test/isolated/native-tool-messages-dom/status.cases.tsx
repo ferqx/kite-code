@@ -943,6 +943,40 @@ export function registerStatusTests() {
     }
   }
 
+  test('agent recipient labels follow the window language and never imply a confirmed delivery for an unknown result', async () => {
+    const f = fixture();
+    try {
+      const host = f.dom.window;
+      const fact = {
+        messageId: 'outgoing',
+        executionId: 'send',
+        definitionId: 'task.message',
+        definitionVersion: '1',
+        status: 'succeeded',
+        resultRevision: '1',
+        target: 'a94',
+        agentMessageAccepted: true,
+        agentMessageRecipient: 'Billing #94',
+      } as const;
+      for (const [language, title] of [
+        ['en-US', 'Message to Billing #94 · Sent'],
+        ['ja-JP', '「Billing #94」へのメッセージ · 送信済み'],
+        ['ko-KR', '메시지 수신자: Billing #94 · 전송됨'],
+        ['zh-TW', '傳送給「Billing #94」Agent · 已傳送'],
+        ['zh-CN', '发给「Billing #94」Agent · 已发送'],
+      ] as const) {
+        Object.defineProperty(host.navigator, 'language', { configurable: true, value: language });
+        host.dispatchEvent(new host.Event('languagechange'));
+        expect(desktopToolMessage(fact, fact.messageId, '').title).toBe(title);
+        expect(
+          desktopToolMessage({ ...fact, status: 'outcome_unknown' }, fact.messageId, '').title,
+        ).not.toBe(title);
+      }
+    } finally {
+      await f.close();
+    }
+  });
+
   test('a single Agent send in a completed turn has its own disclosure for the original body', async () => {
     const f = fixture();
     const preview = '请核对重开后的阅读位置。';
@@ -956,7 +990,7 @@ export function registerStatusTests() {
       resultRevision: '1',
       target: 'a94',
       agentMessageAccepted: true,
-      agentMessageRecipient: '「会话界面 #94」Agent',
+      agentMessageRecipient: '会话界面 #94',
       agentMessageBody: { text: preview, truncated: true },
     };
     const model = {

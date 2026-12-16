@@ -268,7 +268,7 @@ export default {
   'cannotSaveReopenAppAndRetry': '保存失敗。アプリを開き直してください。',
   'toolLoadFailedRetryOrReconnect': 'ツール読み込めませんでした。再試行または再接続してください。',
   'settingsChangedReconnectToApply': '設定変更済み。再接続してください。',
-  'settingsUnreadableRefreshList': '設定読み込めませんでした。一覧を更新してください。',
+  'settingsUnreadableRefreshList': 'MCP の設定を読み込めませんでした。',
   'invalidMCPFormatCorrectAndRefresh': 'MCP 形式不正。修正後に更新してください。',
   'nameTakenChooseAnother': '同名サービスあり。別名を選んでください。',
   'alreadySubmittedCheckOriginalResult': '送信済み。元の結果を確認してください。',

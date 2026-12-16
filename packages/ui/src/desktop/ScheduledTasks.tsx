@@ -98,7 +98,7 @@ export function ScheduledTasks(props: ScheduledTasksProps & { backLinkHost?: HTM
           {localize('cannotCreateTask')}
         </p>
       )}
-      {props.error && (
+      {props.error && !selectedTask && (
         <p className="scheduled-error" role="alert">
           {props.error}
         </p>
@@ -115,7 +115,7 @@ export function ScheduledTasks(props: ScheduledTasksProps & { backLinkHost?: HTM
             />
           ))}
         </section>
-      ) : props.tasks.length ? (
+      ) : props.loading || props.error ? null : props.tasks.length ? (
         <section className="scheduled-empty scheduled-filter-empty">
           <HugeiconsIcon icon={Search01Icon} aria-hidden="true" />
           <h2>{localize('noMatchingTasks')}</h2>
@@ -131,7 +131,7 @@ export function ScheduledTasks(props: ScheduledTasksProps & { backLinkHost?: HTM
             {localize('clearFilters')}
           </Button>
         </section>
-      ) : !props.loading && !props.error ? (
+      ) : (
         <section className="scheduled-empty">
           <div className="scheduled-empty-icon">
             <HugeiconsIcon icon={AlarmClockIcon} aria-hidden="true" />
@@ -139,7 +139,7 @@ export function ScheduledTasks(props: ScheduledTasksProps & { backLinkHost?: HTM
           <h2>{localize('noScheduledTasks')}</h2>
           {props.onCreate && <p>{localize('chooseAProjectAndTimeForKite')}</p>}
         </section>
-      ) : null}
+      )}
     </>
   );
   return (
@@ -251,6 +251,7 @@ export function ScheduledTasks(props: ScheduledTasksProps & { backLinkHost?: HTM
           <ScheduledTaskDetails
             key={selectedTask.id}
             task={selectedTask}
+            readError={props.error}
             backHref={`#${titleId}`}
             backLinkHost={props.backLinkHost}
             onBack={() => changeTask(undefined)}

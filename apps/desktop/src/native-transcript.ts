@@ -1455,7 +1455,9 @@ export function desktopTranscript({
       const toolNotice =
         !timedOut && uncertainTools.size
           ? displayText('activity', 'thisTurnWasInterruptedTheResultOf', [
-              [...uncertainTools].map((title) => `「${title}」`).join('、'),
+              [...uncertainTools]
+                .map((title) => displayText('activity', 'interruptedToolName', [title]))
+                .join(displayText('activity', 'agentListSeparator')),
             ])
           : undefined;
       let last = -1;

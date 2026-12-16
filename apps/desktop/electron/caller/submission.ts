@@ -11,6 +11,7 @@ import type { NativeRequest, NativeResult } from '../../src/native-bridge';
 import { projectlessDraftWorkspace } from '../../src/native-projectless';
 import { callerCanonical, nativeDraftProof } from '../caller-journal';
 import { verifyNativeMcpSourceAnswer } from '../mcp-source-answer';
+import { nativeText } from '../native-copy';
 import type { NativeCaller } from './core';
 import type { RequestContext } from './request';
 
@@ -115,7 +116,7 @@ export async function invokeSubmission(
           const image = await this.client.uploadInputImage(request.sessionId, {
             expectedStoreId: snapshot.view.storeId,
             id: `local-pdf-${id}`,
-            name: 'PDF 选区.png',
+            name: nativeText('pdfSelectionImage'),
             mediaType: 'image/png',
             data: previewInputs.image.toString('base64'),
           });

@@ -466,7 +466,11 @@ export function NativeProviderSettings({
           feedback.reset('read');
         } else if (!valid) {
           requireRecovery(response.errors[0] ?? 'configuration_unavailable');
-          feedback.report('read', settingsCopy('providerSettingsUnavailableCheckConfigurationAnd'));
+          if (onError)
+            feedback.report(
+              'read',
+              settingsCopy('providerSettingsUnavailableCheckConfigurationAnd'),
+            );
         }
         return valid;
       } catch (cause) {
@@ -481,7 +485,7 @@ export function NativeProviderSettings({
                 }
               : { key: 'cannotLoadProvidersReopenSettingsLater' };
             setErrorState(failure);
-            feedback.report('read', describeError(failure));
+            if (onError || afterSave) feedback.report('read', describeError(failure));
           }
         }
         return false;
@@ -1369,7 +1373,8 @@ export function NativeProviderSettings({
     } else if (recovery.current.needsRead) await read();
   };
   const unresolvedSubmissions = originals.filter((submission) => submission.phase === 'unknown');
-  const visibleError = error !== dismissedError ? describeError(error) : '';
+  const readFailure = error && error.key === 'cannotLoadProvidersReopenSettingsLater';
+  const visibleError = !readFailure && error !== dismissedError ? describeError(error) : '';
   const configurationReadOnly = facts && !facts.canWrite && !pending && !reading;
   const toast =
     !feedback.handled && visibleError
@@ -1377,6 +1382,15 @@ export function NativeProviderSettings({
       : undefined;
   const notices = (
     <>
+      {!onError && (readFailure || !!facts?.errors.length) && (
+        <p className="provider-notice provider-notice-error" role="alert">
+          {settingsCopy(
+            readFailure
+              ? 'cannotLoadProvidersReopenSettingsLater'
+              : 'providerSettingsUnavailableCheckConfigurationAnd',
+          )}
+        </p>
+      )}
       {!!unresolvedSubmissions.length && (
         <section aria-label={settingsCopy('pendingProviderChanges')}>
           {unresolvedSubmissions.map((submission) => (
@@ -1718,11 +1732,13 @@ export function NativeProviderSettings({
                     )}
                     {credential === 'replace' && (
                       <label className="provider-field" htmlFor={`${fieldId}-field-6`}>
-                        {(creating || inline || showCredentialChoice) && <span>API key</span>}
+                        {(creating || inline || showCredentialChoice) && (
+                          <span>{settingsCopy('apiKeyLabel')}</span>
+                        )}
                         <Input
                           id={`${fieldId}-field-6`}
                           ref={keyField}
-                          aria-label="API key"
+                          aria-label={settingsCopy('apiKeyLabel')}
                           aria-describedby={
                             fieldError?.field === 'key'
                               ? `${fieldId}-key-error`
@@ -1922,12 +1938,6 @@ export function NativeProviderSettings({
             panelHost,
           )}
       </div>
-      {!feedback.handled &&
-        facts?.errors.map((code) => (
-          <p className="provider-notice provider-notice-error" role="alert" key={code}>
-            {code}
-          </p>
-        ))}
     </section>
   );
 }

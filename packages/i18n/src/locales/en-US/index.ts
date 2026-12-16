@@ -3,6 +3,7 @@ import approvals from './approvals';
 import browser from './browser';
 import common from './common';
 import conversation from './conversation';
+import counts from './counts';
 import design from './design';
 import extensions from './extensions';
 import files from './files';
@@ -24,10 +25,18 @@ import settings from './settings';
 import tools from './tools';
 import trace from './trace';
 export default {
-  activity: { ...tools, ...approvals, ...conversation, ...projects, ...browser, ...activity },
-  content: { ...files, ...trace, ...schedule, ...design },
+  activity: {
+    ...counts.activity,
+    ...tools,
+    ...approvals,
+    ...conversation,
+    ...projects,
+    ...browser,
+    ...activity,
+  },
+  content: { ...counts.content, ...files, ...trace, ...schedule, ...design },
   interaction,
-  settings: { ...extensions, ...mcp, ...settings, ...models },
+  settings: { ...counts.settings, ...extensions, ...mcp, ...settings, ...models },
   common,
   language,
   publicViews,

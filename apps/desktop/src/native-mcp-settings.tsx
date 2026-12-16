@@ -174,6 +174,7 @@ export function NativeMcpSettings({
   const fieldId = useId();
   const [facts, setFacts] = useState<NativeUserMcpFacts>();
   const [error, setError] = useState('');
+  const [readError, setReadError] = useState('');
   const [reading, setReading] = useState(false),
     [busy, setBusy] = useState(false);
   const [observationValid, setObservationValid] = useState(false);
@@ -307,6 +308,10 @@ export function NativeMcpSettings({
     } catch (cause) {
       if (current.current === original && isCurrent()) {
         const code = errorCode(cause);
+        if (input.method === 'settings.userMcp.read') {
+          setReadError(code || 'mcp_source_unavailable');
+          return undefined;
+        }
         if (
           feedback.handled &&
           input.method === 'settings.userMcp.submit' &&
@@ -332,14 +337,18 @@ export function NativeMcpSettings({
     setObservationValid(false);
     setError('');
     resetTools();
-    const result = await request({ method: 'settings.userMcp.read', generation });
+    const result = await request(
+      { method: 'settings.userMcp.read', generation },
+      () => readVersion.current === version,
+    );
     if (current.current !== original || readVersion.current !== version) return;
     setReading(false);
     if (result?.kind === 'settings.userMcp' && result.storeId === storeId) {
+      setReadError('');
       setFacts(result);
       setObservationValid(true);
       setReview(undefined);
-    }
+    } else if (result) setReadError('mcp_source_unavailable');
   }
   useRefreshAfterSettings(settingsOpen, () => void read());
   function closePanel(restore = true) {
@@ -424,6 +433,7 @@ export function NativeMcpSettings({
   // biome-ignore lint/correctness/useExhaustiveDependencies: this read lease follows only the global Store and connection identity.
   useEffect(() => {
     setFacts(undefined);
+    setReadError('');
     setLocal([]);
     setDismissed([]);
     closePanel(false);
@@ -747,9 +757,9 @@ export function NativeMcpSettings({
               : source?.connection.state === 'failed'
                 ? settingsCopy('retryConnection')
                 : settingsCopy('mcpSettingsConnect');
-  const alert = error && (
+  const alert = (error || readError) && (
     <p className="provider-notice provider-notice-error" role="alert">
-      {errorMessage(error)}
+      {errorMessage(error || readError)}
     </p>
   );
   const reviewDescription =
@@ -846,8 +856,8 @@ export function NativeMcpSettings({
   );
   const hasMatches = !!matchingSources?.length || matchingPlugins.length > 0;
 
-  const readFailed = !!error || !!facts?.errors.length;
-  const empty = !!facts && !hasMatches && !readFailed;
+  const readFailed = !!readError || !!facts?.errors.length;
+  const empty = !!facts && !hasMatches && !readFailed && !error;
   useLayoutEffect(() => {
     onDirectory?.({ empty, writable });
   }, [onDirectory, empty, writable]);
@@ -878,15 +888,16 @@ export function NativeMcpSettings({
     >
       <div>
         {!panel && alert}
-        {facts?.errors.map((value, index) => (
-          <p
-            className="provider-notice provider-notice-error"
-            role="alert"
-            key={`${value}/${index}`}
-          >
-            {errorMessage(value)}
-          </p>
-        ))}
+        {!readError &&
+          facts?.errors.map((value, index) => (
+            <p
+              className="provider-notice provider-notice-error"
+              role="alert"
+              key={`${value}/${index}`}
+            >
+              {errorMessage(value)}
+            </p>
+          ))}
         {readFailed && !panel && (
           <Button
             type="button"
@@ -902,7 +913,7 @@ export function NativeMcpSettings({
         {(hasMatches || switchesOnly) && (
           <section
             className="catalogue-section"
-            aria-label={switchesOnly ? settingsCopy('customMCP') : 'MCP sources'}
+            aria-label={switchesOnly ? settingsCopy('customMCP') : settingsCopy('mcpServices')}
           >
             {(switchesOnly || !!matchingSources?.length) && (
               <>
@@ -912,7 +923,7 @@ export function NativeMcpSettings({
                     {!readFailed && refreshAction}
                   </div>
                 )}
-                {facts && !readFailed && !matchingSources?.length && switchesOnly && (
+                {facts && !readFailed && !error && !matchingSources?.length && switchesOnly && (
                   <p className="plugin-settings-empty" role="status">
                     {customSources?.length
                       ? settingsCopy('noMatchingMCPServices')

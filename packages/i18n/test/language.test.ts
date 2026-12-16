@@ -95,3 +95,23 @@ test('English count forms preserve numbers and other locales keep their own word
     );
   }
 });
+
+test('desktop counters localize complete phrases in each language', () => {
+  for (const [language, expected] of [
+    ['en-US', '1 message queued'],
+    ['zh-CN', '已排队 1 条'],
+    ['zh-TW', '已排隊 1 則'],
+    ['ja-JP', '1 件のメッセージが待機中'],
+    ['ko-KR', '메시지 1개 대기 중'],
+  ] as const)
+    expect(translate(language, 'activity', 'queuedCount', { count: 1 })).toBe(expected);
+  expect(translate('en-US', 'activity', 'queuedCount', { count: 0 })).toBe('0 messages queued');
+  expect(translate('en-US', 'content', 'libraryFileCount', { count: 1 })).toBe('1 file');
+  expect(translate('en-US', 'settings', 'foundModelCount', { count: 1 })).toBe('Found 1 model');
+  expect(translate('en-US', 'settings', 'modelCount', { count: 2 })).toBe('2 models');
+  expect(translate('en-US', 'activity', 'attachmentCount', { count: 1 })).toBe('1 attachment');
+  expect(translate('en-US', 'activity', 'interactionCount', { count: 1 })).toBe(
+    'Loaded 1 interaction.',
+  );
+  expect(translate('en-US', 'settings', 'item01Files', ['0', '1'])).toBe('0 / 1 file');
+});

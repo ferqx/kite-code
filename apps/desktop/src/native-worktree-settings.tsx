@@ -1,5 +1,5 @@
 import { Button, ButtonSpinner, Input, useErrorFeedback } from '@kite-ai/ui/desktop';
-import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
+import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { NativeSettingsRequestPort, NativeWorktreeSettingsFacts } from './native-bridge';
 
@@ -64,12 +64,11 @@ export function NativeWorktreeSettings({
       .catch(() => {
         if (current.signal.aborted) return;
         setNeedsRead(true);
-        reportError?.(displayText('settings', 'cannotReadWorktreeFolderReload'));
       })
       .finally(() => {
         if (!current.signal.aborted) setActivity(undefined);
       });
-  }, [reportError, request]);
+  }, [request]);
 
   useEffect(() => {
     refresh();
@@ -171,6 +170,9 @@ export function NativeWorktreeSettings({
           <strong>{copy('defaultTree')}</strong>
         </label>
         <small id={`${id}-hint`}>{copy('treeHint')}</small>
+        {!facts && needsRead && (
+          <small role="alert">{settingsCopy('cannotReadWorktreeFolderReload')}</small>
+        )}
       </span>
       <div className="settings-worktree-controls">
         <div className="settings-worktree-field">

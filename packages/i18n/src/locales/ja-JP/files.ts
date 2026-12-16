@@ -315,7 +315,7 @@ export default {
   'cannotSaveACopyRetry': 'コピーを保存できません。再試行してください。',
   'deletionUnconfirmedCheckListBeforeRetrying': '削除未確認。一覧を確認して再試行してください。',
   'libraryDisconnectedReloadsOnReconnect': '資料に接続できません。再接続時に自動更新します。',
-  'cannotReadLibraryRetry': '資料を読めません。再試行してください。',
+  'cannotReadLibraryRetry': 'ライブラリを読み込めませんでした。',
   'other': 'その他',
   'unknown': '不明',
   'context': 'コンテキスト',

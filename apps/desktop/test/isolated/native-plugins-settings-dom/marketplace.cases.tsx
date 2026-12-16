@@ -8,11 +8,48 @@ import {
   pluginActions,
   press,
   remotePlugin,
+  searchMarketplace,
   settingsFixture,
   settingsTab,
 } from './fixture';
 
 export function registerMarketplaceTests() {
+  test('catalogue failures stay in the active results pane and retry without resetting filters', async () => {
+    let reads = 0;
+    const retry = Promise.withResolvers<void>();
+    await settingsFixture(
+      async ({ render, doc, button }) => {
+        await render('workspace-a');
+        const notice = () => doc.querySelector('.plugin-catalogue-notice');
+        expect(notice()?.closest('.plugin-app-results')).toBeTruthy();
+        expect(notice()?.querySelector('[role="alert"]')?.textContent).toBe('无法加载插件。');
+        expect(doc.querySelector('.kite-marketplace-controls [role="alert"]')).toBeNull();
+        await press(settingsTab(doc, '技能'));
+        expect(notice()?.textContent).toContain('无法加载插件提供的技能。');
+        await press(settingsTab(doc, 'MCP'));
+        expect(notice()?.textContent).toContain('无法加载插件提供的 MCP 服务。');
+        expect(doc.querySelector('.plugin-settings-empty')).toBeNull();
+        await press(settingsTab(doc, '应用'));
+        await searchMarketplace(doc, 'Linear');
+        const action = button('重试', notice()!);
+        await press(action);
+        expect(action.disabled).toBe(true);
+        expect(doc.querySelector('.kite-plugin-empty')).toBeNull();
+        await act(async () => retry.resolve());
+        expect(reads).toBe(2);
+        expect(notice()).toBeNull();
+        expect(doc.querySelector<HTMLInputElement>('.kite-marketplace-search input')?.value).toBe(
+          'Linear',
+        );
+      },
+      async (request) => {
+        if (request.method !== 'settings.plugins.list') return;
+        if (++reads === 1) throw new Error('unavailable');
+        await retry.promise;
+        return { kind: 'settings.plugins.list', plugins: [] };
+      },
+    );
+  });
   for (const inline of [true, false]) {
     test(`${inline ? 'discovery' : 'installed view'} keeps plugin readiness across session changes within one workspace`, async () => {
       const list = () => ({

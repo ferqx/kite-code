@@ -264,8 +264,7 @@ export function NativeSkillsSettings({
   const busy = canRead && (currentView?.busy ?? true);
   const skillSwitchLocked =
     !canRead || !!error || !!currentView?.mutationRead || changingSkill || uninstall?.busy;
-  const factsSnapshot = useRef(facts);
-  factsSnapshot.current = facts;
+
   const knownMarketplaces = marketplaces ?? retained?.marketplaces;
   const waitingForMarketplaces =
     canRead && knownMarketplaces === undefined && !marketplaceUnavailable;
@@ -437,7 +436,19 @@ export function NativeSkillsSettings({
     ),
   );
   const hasMatches = projects.length > 0 || !!matchingSkills?.length || matchingProvided.length > 0;
-  const showEmpty = !!userEntries && !hasMatches && knownMarketplaces !== undefined;
+  const readFailure = error
+    ? facts?.availability === 'available'
+      ? settingsCopy('loadFailedLastCompleteListRetained')
+      : settingsCopy('loadFailedNoCompleteListYet')
+    : facts?.availability === 'unavailable'
+      ? settingsCopy('cannotReadSkillsCheckSettingsAnd')
+      : undefined;
+  const showEmpty =
+    !!userEntries &&
+    !hasMatches &&
+    knownMarketplaces !== undefined &&
+    !marketplaceUnavailable &&
+    !readFailure;
   const active = useRef({ bridge, scope: canRead ? scope : undefined, panel: selectedPanel });
   active.current = { bridge, scope: canRead ? scope : undefined, panel: selectedPanel };
   function openSkill(trigger: HTMLElement, id: string, provided = false) {
@@ -605,7 +616,6 @@ export function NativeSkillsSettings({
       return;
     }
     const abort = new AbortController();
-    const report = reportError.current;
     const isCurrent = () =>
       !abort.signal.aborted &&
       current.current === readIdentity &&
@@ -622,8 +632,6 @@ export function NativeSkillsSettings({
     })
       .then((value) => {
         if (isCurrent()) {
-          if (value.availability === 'unavailable')
-            report?.(displayText('settings', 'cannotReadSkillsCheckSettingsAnd'));
           setView((old) =>
             value.availability === 'unavailable' &&
             old.owner === owner &&
@@ -640,11 +648,6 @@ export function NativeSkillsSettings({
       })
       .catch((cause) => {
         if (isCurrent()) {
-          report?.(
-            factsSnapshot.current
-              ? displayText('settings', 'loadFailedLastCompleteListRetained')
-              : displayText('settings', 'loadFailedNoCompleteListYet'),
-          );
           setView((old) => ({
             owner,
             facts: old.owner === owner ? old.facts : undefined,
@@ -888,39 +891,25 @@ export function NativeSkillsSettings({
       aria-label={settingsCopy('skillsDirectory')}
       aria-busy={busy || waitingForMarketplaces || undefined}
     >
-      {(error || facts?.availability === 'unavailable') && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={!canRead || busy}
-          onClick={() => setRefresh((value) => value + 1)}
-        >
-          {settingsCopy('retryLoadingSkills')}
-        </Button>
-      )}
       {!available ? (
         <p className="provider-notice" role="status">
           {settingsCopy('serviceDoesNotProvideASkills')}
         </p>
       ) : (
-        <>
-          {error && !onError && (
-            <p className="provider-notice provider-notice-error" role="alert">
-              {settingsCopy('cannotLoadSkills')}
-              {error}。
-              {facts
-                ? settingsCopy('lastCompleteListRetainedCurrentState')
-                : settingsCopy('noCompleteListYet')}
-            </p>
-          )}
-          {facts?.availability === 'unavailable' && !onError && (
-            <p className="provider-notice" role="status">
-              {settingsCopy('skillsDirectoryUnavailable')}
-              {facts.reason}。
-            </p>
-          )}
-        </>
+        readFailure && (
+          <div className="provider-notice provider-notice-error" role="alert">
+            {readFailure}{' '}
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={!canRead || busy}
+              onClick={() => setRefresh((value) => value + 1)}
+            >
+              {settingsCopy('retryLoadingSkills')}
+            </Button>
+          </div>
+        )
       )}
       {!waitingForFirstList &&
         !waitingForMarketplaces &&

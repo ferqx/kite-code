@@ -339,13 +339,17 @@ export function registerRecoveryTests() {
     });
     try {
       await f.render();
-      expect(f.element.textContent).toContain('configuration_unavailable');
+      expect(f.element.querySelector('[role="alert"]')?.textContent).toContain(
+        '暂时无法读取或更新模型配置',
+      );
+      expect(f.element.textContent).not.toContain('configuration_unavailable');
       expect(f.button('默认模型').disabled).toBe(true);
       await act(async () => f.button('刷新配置').click());
       expect(f.element.textContent).toContain('尚无模型配置，请连接提供商');
       expect(f.button('默认模型').disabled).toBe(true);
       await act(async () => f.button('刷新配置').click());
-      expect(f.element.textContent).toContain('configuration_invalid');
+      expect(f.element.textContent).toContain('模型配置不可用，请检查配置后重新打开设置。');
+      expect(f.element.textContent).not.toContain('configuration_invalid');
       expect(f.toggle('b').disabled).toBe(true);
       expect(f.calls.every((input) => input.method === 'settings.models.read')).toBe(true);
     } finally {
@@ -630,7 +634,8 @@ export function registerRecoveryTests() {
         },
       });
       const alert = f.element.querySelector('[role="alert"]');
-      expect(alert?.textContent).toContain('network_unavailable');
+      expect(alert?.textContent).toContain('暂时无法读取或更新模型配置');
+      expect(alert?.textContent).not.toContain('network_unavailable');
       await advanceRecovery(249);
       expect(reads).toBe(1);
       await advanceRecovery(1);

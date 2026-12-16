@@ -277,7 +277,7 @@ function Summary({
           <small>{uiText('readingDiff')}</small>
         ) : (
           <>
-            {rows.length} {uiText('sessionSummaryOverviewFiles')}{' '}
+            {uiText('workspaceChangePanelsFiles', [rows.length])}{' '}
             {complete ? (
               <Counts added={added} removed={removed} />
             ) : (

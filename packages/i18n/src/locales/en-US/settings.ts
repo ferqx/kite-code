@@ -1,4 +1,7 @@
 export default {
+  'recommendSkillsDraft':
+    'Recommend a few skills for my needs. Explain what each one does and where it comes from. Here’s what I need: ',
+  'apiKeyLabel': 'API key',
   'connect': 'Connect',
   'disconnect': 'Disconnect',
   'disconnected': 'Disconnected',

@@ -196,7 +196,12 @@ function isUnconfirmedPluginError(cause: unknown) {
   return shown === pluginError(undefined, 'install');
 }
 
-export function pluginError(cause: unknown, action: PluginMarketAction | 'list') {
+type CatalogueFailureKey = 'cannotLoadPlugins' | 'pluginSkillsUnavailable' | 'pluginMcpUnavailable';
+export function pluginError(
+  cause: unknown,
+  action: PluginMarketAction | 'list',
+  listFailure: CatalogueFailureKey = 'cannotLoadPlugins',
+) {
   const code =
     (cause as { code?: string; message?: string })?.code ??
     (cause as { message?: string })?.message;
@@ -288,7 +293,7 @@ export function pluginError(cause: unknown, action: PluginMarketAction | 'list')
       return displayText('settings', 'pluginVersionChangedCheckAgain');
     default:
       return {
-        list: displayText('settings', 'cannotLoadPluginsRetry'),
+        list: displayText('settings', listFailure),
         inspect: displayText('settings', 'checkFailedVerifyRepositoryIsPublic'),
         install: displayText('settings', 'registrationUnconfirmedCheckPluginList'),
         remove: displayText('settings', 'removalUnconfirmedCheckRefreshedList'),
@@ -304,7 +309,7 @@ type MarketSnapshot = {
   identity: string;
   plugins?: readonly NativeInstalledPlugin[];
   bundledVersions?: Readonly<Record<string, string>>;
-  error?: string;
+  failure?: { cause: unknown; revision: number };
 };
 
 export async function removePluginAndData(
@@ -349,6 +354,7 @@ export function useMarketCatalogue(
   }: Pick<NativeSettingsState, 'generation' | 'storeId' | 'workspaceId'>,
   paused = false,
   registrationRevision?: number,
+  listFailure?: CatalogueFailureKey,
 ) {
   const scope = JSON.stringify([generation, storeId, workspaceId]);
   const selection = useRef({ scope, revision: 0 });
@@ -454,9 +460,7 @@ export function useMarketCatalogue(
           identity,
           plugins: value?.identity === identity ? value.plugins : undefined,
           bundledVersions: value?.identity === identity ? value.bundledVersions : undefined,
-          get error() {
-            return pluginError(cause, 'list');
-          },
+          failure: { cause, revision },
         }));
     };
     void bridge
@@ -492,7 +496,7 @@ export function useMarketCatalogue(
   useEffect(() => {
     if (connectionWatch.current.identity !== identity)
       connectionWatch.current = { identity, attempts: 0 };
-    if (paused || active?.error || !active?.plugins) return;
+    if (paused || active?.failure || !active?.plugins) return;
     const pending = active.plugins.some((plugin) => plugin.account === 'pending');
     const connecting = active.plugins.some(
       (plugin) => plugin.account === 'authorized' && plugin.installationComplete === false,
@@ -508,7 +512,8 @@ export function useMarketCatalogue(
   return {
     identity,
     observeConnection,
-    error: active?.error,
+    error: active?.failure && pluginError(active.failure.cause, 'list', listFailure),
+    retrying: !!active?.failure && active.failure.revision !== revision,
     plugins: active?.plugins,
     bundledVersions: active?.bundledVersions,
     replace,

@@ -1066,7 +1066,7 @@ export function registerAgentsTests() {
     const [fact] = (await f.list([message.id])).entries;
     expect(fact).toMatchObject({
       agentMessageAccepted: true,
-      agentMessageRecipient: '「会话界面 #73」Agent',
+      agentMessageRecipient: '会话界面 #73',
       agentMessageBody: { truncated: true },
     });
     expect(fact?.agentMessageBody?.text).toStartWith('核对重开\n');

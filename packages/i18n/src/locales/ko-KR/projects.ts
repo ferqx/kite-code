@@ -1,4 +1,12 @@
 export default {
+  'agentListSeparator': ', ',
+  'interruptedToolName': '“{0}”',
+  'stopAgentName': '{0}',
+  'followUpAgentName': '{0}',
+  'unnamedFollowUpAgent': '하위 에이전트에 메시지 보내기',
+  'messageToNamedAgent': '메시지 수신자: {0}',
+  'messageToAgentId': '메시지 수신자: {0}',
+  'messageToParentAgent': '메시지 수신자: 메인 에이전트',
   'changes': '변경 사항',
   'backToSourceChat': '원본 채팅으로 돌아가기',
   'activity': '처리 과정',

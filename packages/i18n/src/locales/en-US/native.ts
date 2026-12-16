@@ -1,4 +1,6 @@
 export default {
+  'webAnnotationSnapshot': 'Web annotation-{id}-snapshot.jpg',
+  'pdfSelectionImage': 'PDF selection.png',
   'sending': 'Sending…',
   'closeChangeRequest': 'Close change request',
   'closeTheEditorWithoutWithdrawingTheSentRequest':

@@ -266,7 +266,7 @@ export default {
   'cannotSaveReopenAppAndRetry': '저장 실패. 앱을 다시 여세요.',
   'toolLoadFailedRetryOrReconnect': '도구 읽기 실패. 재시도 또는 재연결하세요.',
   'settingsChangedReconnectToApply': '설정 변경됨. 다시 연결하세요.',
-  'settingsUnreadableRefreshList': '설정 읽기 실패. 목록을 새로고침하세요.',
+  'settingsUnreadableRefreshList': 'MCP 설정을 불러올 수 없습니다.',
   'invalidMCPFormatCorrectAndRefresh': 'MCP 형식 오류. 수정 후 새로고침하세요.',
   'nameTakenChooseAnother': '같은 이름이 있습니다. 다른 이름을 선택하세요.',
   'alreadySubmittedCheckOriginalResult': '이미 제출됨. 원래 결과 확인 필요.',

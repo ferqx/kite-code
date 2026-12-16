@@ -204,10 +204,12 @@ function ScheduledRunRow({
 export function ScheduledTaskHistory({
   taskId,
   runs = [],
+  readError,
   onOpenRun,
 }: {
   taskId: string;
   runs?: readonly ScheduledTaskRunSummary[];
+  readError?: string;
   onOpenRun?: ScheduledTasksProps['onOpenRun'];
 }) {
   const localize = useTranslation('content');
@@ -244,9 +246,15 @@ export function ScheduledTaskHistory({
           </>
         )}
       </div>
-      {!runs.length ? (
+      {readError && (
+        <p className="scheduled-error" role="alert">
+          {readError}
+        </p>
+      )}
+      {!runs.length && !readError && (
         <p className="scheduled-history-empty">{localize('noRunsYet')}</p>
-      ) : (
+      )}
+      {runs.length > 0 && (
         <ol className="scheduled-history-list" aria-busy={openingRun !== undefined || undefined}>
           {runs.map((run) => (
             <ScheduledRunRow

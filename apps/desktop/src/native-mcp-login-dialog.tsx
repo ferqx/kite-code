@@ -9,7 +9,7 @@ import {
   DialogTitle,
 } from '@kite-ai/ui/desktop';
 import { useTranslation } from '@kite-ai/ui/desktop/messages';
-import { useRef, useState } from 'react';
+import { type RefObject, useRef, useState } from 'react';
 import { StoreIcon } from './native-plugin-storefront';
 import { LoginNeedsReview } from './native-storefront-mcp';
 
@@ -26,9 +26,11 @@ export type McpLoginPrompt = {
 
 export function NativeMcpLoginDialog({
   prompt,
+  controls,
   onClose,
 }: {
   prompt: McpLoginPrompt;
+  controls: RefObject<HTMLElement | null>;
   onClose(): void;
 }) {
   const settingsCopy = useTranslation('settings');
@@ -52,12 +54,17 @@ export function NativeMcpLoginDialog({
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           if (document.activeElement !== document.body) return;
-          const target = prompt.origin.isConnected
-            ? prompt.origin
-            : (document.querySelector<HTMLElement>(
-                '.kite-storefront-detail button[aria-label="关闭详情"]',
-              ) ?? document.querySelector<HTMLElement>('.kite-storefront input[type="search"]'));
-          target?.focus({ preventScroll: true });
+          const doc = prompt.origin.ownerDocument;
+          const targets = [
+            prompt.origin,
+            controls.current?.querySelector<HTMLElement>('button:enabled'),
+            doc.querySelector<HTMLElement>('.kite-marketplace-search input[type="search"]'),
+          ];
+          for (const target of targets) {
+            if (!target?.isConnected) continue;
+            target.focus({ preventScroll: true });
+            if (doc.activeElement === target) break;
+          }
         }}
       >
         <DialogHeader>

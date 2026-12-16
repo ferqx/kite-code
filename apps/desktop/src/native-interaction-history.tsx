@@ -314,8 +314,9 @@ export function NativeInteractionHistory({
       {facts?.error && <p role="alert">{facts.error}</p>}
       {facts?.cards && (
         <p role="status">
-          {facts.loading || facts.error ? uiText('lastRead') : uiText('loadedFully')}{' '}
-          {facts.cards.length} {uiText('interactions')}
+          {uiText(facts.loading || facts.error ? 'lastInteractionCount' : 'interactionCount', {
+            count: facts.cards.length,
+          })}
         </p>
       )}
       {facts?.cards?.map((card) => (

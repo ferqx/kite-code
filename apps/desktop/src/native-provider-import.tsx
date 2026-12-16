@@ -45,10 +45,7 @@ function NativeProviderImport({
   return (
     <div className="provider-import">
       <div className="provider-import-toolbar">
-        <span role="status">
-          {settingsCopy('found')}
-          {names.length} {settingsCopy('models')}
-        </span>
+        <span role="status">{settingsCopy('foundModelCount', { count: names.length })}</span>
         <Input
           ref={search}
           type="search"

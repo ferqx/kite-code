@@ -84,7 +84,7 @@ export function registerGroupingTests() {
       [[image], '已查看 1 张图像'],
       [[image, { ...image, id: 'image-2' }], '已查看 2 张图像'],
       [[{ ...image, status: 'running', settled: false }], '查看图像'],
-      [[{ ...image, status: 'failed' }], '查看图像'],
+      [[{ ...image, status: 'failed' }], '图片读取失败'],
       [[{ ...image, status: 'cancelled' }], '查看图像'],
     ] as const) {
       const dom = new JSDOM(
@@ -374,10 +374,10 @@ export function registerGroupingTests() {
   test('completed tool actions use past tense and only successful Skill reads show a completion', () => {
     for (const [toolName, action, completed, failed] of [
       ['read_file', '读取文件', '已读取文件', '文件读取失败'],
-      ['write_file', '写入', '已写入', '已写入'],
+      ['write_file', '写入', '已写入', '文件写入失败'],
       ['edit_file', '编辑', '已编辑', '编辑失败'],
-      ['load_skill', '加载技能', '已加载技能', '加载技能'],
-      ['read_skill_resource', '读取技能资料', '已读取技能资料', '读取技能资料'],
+      ['load_skill', '加载技能', '已加载技能', '技能加载失败'],
+      ['read_skill_resource', '读取技能资料', '已读取技能资料', '技能资料读取失败'],
     ]) {
       for (const status of ['queued', 'running', 'completed', 'failed', 'not_executed'] as const) {
         for (const dispatchCommitted of [undefined, false]) {

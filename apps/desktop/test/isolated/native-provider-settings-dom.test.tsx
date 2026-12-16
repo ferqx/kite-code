@@ -38,12 +38,14 @@ test('Provider recovery backs off one GET at a time, preserves the visible error
   try {
     await f.render();
     expect(clock.delays).toEqual([250]);
-    expect(f.toast()?.textContent).toContain('暂时无法读取提供商配置');
-    const error = f.toast()!.textContent;
+    const readAlert = () => f.main.querySelector('[role="alert"]')?.textContent;
+    expect(f.toast()).toBeNull();
+    expect(readAlert()).toContain('暂时无法读取提供商配置');
+    const error = readAlert();
     await clock.fire();
     expect(clock.delays).toEqual([]);
     expect(reads).toBe(2);
-    expect(f.toast()!.textContent).toBe(error);
+    expect(readAlert()).toBe(error);
     await f.render();
     expect(reads).toBe(2);
     await act(async () => reject(Error('network_unavailable')));
@@ -78,7 +80,8 @@ test('Provider diagnostic recovery caps polling while accurate readonly and auth
     for (const delay of [250, 1000, 3000, 10000, 10000]) {
       expect(clock.delays).toEqual([delay]);
       await clock.fire();
-      expect(f.main.textContent).toContain('invalid_jsonc');
+      expect(f.main.textContent).toContain('提供商配置不可用，请检查配置后重新打开设置。');
+      expect(f.main.textContent).not.toContain('invalid_jsonc');
       expect(f.recovered).toBe(0);
     }
     fixed = true;

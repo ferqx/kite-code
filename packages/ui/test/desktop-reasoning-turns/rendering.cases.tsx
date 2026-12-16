@@ -1330,6 +1330,7 @@ export function registerRenderingTests() {
 
   test('interleaved steers and collapsible Agent mail retain their sequence through persistence, completion and cold expansion', async () => {
     const dom = new JSDOM('<!doctype html><div id="root"></div>', { pretendToBeVisual: true });
+    Object.defineProperty(dom.window.navigator, 'language', { value: 'zh-CN' });
     const keys = [
       'window',
       'document',

@@ -1,4 +1,6 @@
 export default {
+  'webAnnotationSnapshot': '網頁註解-{id}-快照.jpg',
+  'pdfSelectionImage': 'PDF 選取範圍.png',
   'sending': '正在傳送…',
   'closeChangeRequest': '關閉修改要求',
   'closeTheEditorWithoutWithdrawingTheSentRequest': '關閉輸入，不撤回已傳送的要求',

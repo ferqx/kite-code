@@ -40,6 +40,7 @@ import {
   activityLabel,
   approvalLabel,
   automaticChecking,
+  confirmedToolSuccess,
   confirmedUserRejection,
   describeShellOutput,
   describeTextOutput,
@@ -540,7 +541,7 @@ export function ToolActivity({
   const imageCount = messages.reduce(
     (count, item) =>
       count +
-      (item.status === 'completed' &&
+      (confirmedToolSuccess(item) &&
       Number.isSafeInteger(item.toolImageCount) &&
       item.toolImageCount! > 0
         ? item.toolImageCount!
@@ -564,7 +565,7 @@ export function ToolActivity({
   const missingFile =
     read &&
     message.toolName === 'read_file' &&
-    message.status === 'completed' &&
+    confirmedToolSuccess(message) &&
     message.fileMissing;
   const edit = !grouped && ['edit_file', 'write_file'].includes(message.toolName ?? '');
   const running = messages.some(
@@ -688,7 +689,7 @@ export function ToolActivity({
     (multiplePages ? uiText('readWebPage') : undefined) ??
     ownSummaryTitle ??
     (imageOnly
-      ? imageCount && !issues.length && !running
+      ? imageCount && messages.every(confirmedToolSuccess)
         ? uiText('imagesViewed', [imageCount])
         : uiText('viewImage')
       : grouped
@@ -741,8 +742,9 @@ export function ToolActivity({
       : commandSummary;
   const accessibleStatus = shell
     ? shellResult(message, diagnostics).label
-    : webFetchBatch?.succeeded && webFetchBatch.succeeded < webFetchBatch.pages.length
-      ? uiText('partiallyRead')
+    : (webFetchBatch?.succeeded && webFetchBatch.succeeded < webFetchBatch.pages.length) ||
+        (missingFile && !ownSummaryTitle)
+      ? undefined
       : status;
   const childCreated = message.toolName === 'spawn_agent' && message.status === 'completed';
   const createdChildIdentity = childCreated ? agent?.identity : undefined;
@@ -821,8 +823,7 @@ export function ToolActivity({
           className="tool-approval-application"
           title={uiText('requestedApp', [requestedApplication])}
         >
-          {uiText('toolActivityRequestedApp')}
-          {requestedApplication}
+          {uiText('requestedApp', [requestedApplication])}
         </span>
       )}
       {approval && (
@@ -961,7 +962,8 @@ export function ToolActivity({
             data-search-receipt={message.webSearchReceipt || undefined}
             open={Boolean(open && canExpand)}
             render={() => {
-              if (imageOnly && !issues.length && message.status !== 'cancelled')
+              // Successful image receipts contain internal metadata, never a text result.
+              if (imageOnly && messages.every((item) => item.status === 'completed'))
                 return imageThumbnails();
               const children = getChildren();
               const prepared = preparedToolOutputs.get(message);
@@ -1109,10 +1111,7 @@ export function ToolActivity({
                     <ul className="tool-web-fetch-pages" aria-label={uiText('resultsByPage')}>
                       {webFetchBatch.pages.map((page) => (
                         <li key={page.index}>
-                          <span>
-                            {uiText('no')}
-                            {page.index + 1} {uiText('pages')}
-                          </span>
+                          <span>{uiText('webFetchPageNumber', [page.index + 1])}</span>
                           <span>{webFetchPageLabel(page)}</span>
                         </li>
                       ))}

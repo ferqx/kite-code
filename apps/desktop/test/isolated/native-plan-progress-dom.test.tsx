@@ -174,11 +174,14 @@ test('the summary retains verified steps during interruption and loads settled s
     }
 
     await render({ connected: false });
-    expect(detail()).toContain('状态待核实');
+    expect(detail()).toContain('步骤待核实');
+    expect(count()).toBe('0/2 步骤待核实');
+    expect(firstStep()?.textContent).toContain('待核实');
+    expect(firstStep()?.textContent).not.toContain('进行中');
     expect(firstStep()?.dataset.planStepStatus).toBe('running');
     expect(firstStep()?.dataset.status).toBeUndefined();
     await render({ revision: 'late', historyEpoch: 1 });
-    expect(detail()).toContain('状态待核实');
+    expect(detail()).toContain('步骤待核实');
     const late = live;
     await render({ sessionId: 'another' });
     await act(async () => late?.());
@@ -223,7 +226,86 @@ test('the summary retains verified steps during interruption and loads settled s
     expect(detail()).toContain('本轮异常结束');
     await render({ ended: true, terminalStatus: 'completed' });
     expect(progress()?.closest('section')?.querySelector('h3')?.textContent).toBe('计划');
-    expect(count()).toBe('1/2 已完成');
+    expect(count()).toBe('1/2 本轮已结束');
+    expect(detail()).toContain('已完成 1/2，本轮已结束');
+    expect(detail()).not.toContain('全部步骤已完成');
+    for (const [language, ended, done, failed, cancelled, aborted, stale] of [
+      [
+        'zh-CN',
+        '本轮已结束',
+        '全部步骤已完成',
+        '本轮异常结束',
+        '本轮已取消',
+        '本轮已中断',
+        '步骤待核实',
+      ],
+      [
+        'zh-TW',
+        '本輪已結束',
+        '所有步驟已完成',
+        '本輪異常結束',
+        '本輪已取消',
+        '本輪已中斷',
+        '步驟待確認',
+      ],
+      [
+        'en-US',
+        'Turn ended',
+        'All steps complete',
+        'Turn failed',
+        'Turn cancelled',
+        'Turn interrupted',
+        'Steps unverified',
+      ],
+      [
+        'ja-JP',
+        'ターン終了',
+        'すべての手順が完了',
+        'ターン失敗',
+        'ターンをキャンセル',
+        'ターン中断',
+        '手順は未確認',
+      ],
+      ['ko-KR', '턴 종료', '모든 단계 완료', '턴 실패', '턴 취소됨', '턴 중단됨', '단계 미확인'],
+    ] as const) {
+      await act(() => {
+        Object.defineProperty(dom.window.navigator, 'language', {
+          configurable: true,
+          value: language,
+        });
+        dom.window.dispatchEvent(new dom.window.Event('languagechange'));
+      });
+      const settled = {
+        ...plan,
+        steps: plan.steps.map((step) => ({ ...step, status: 'completed' as const })),
+      };
+      for (const [snapshot, outcome, unverified, expected] of [
+        [terminal, 'completed', false, ended],
+        [settled, 'completed', false, done],
+        [settled, 'completed', true, `${ended} · ${stale}`],
+        [terminal, 'failed', false, failed],
+        [terminal, 'cancelled', false, cancelled],
+        [terminal, 'aborted', false, aborted],
+      ] as const) {
+        await act(() =>
+          root.render(
+            <PlanExecutionProgress
+              plan={snapshot}
+              outcome={outcome}
+              stale={unverified}
+              open={false}
+              onOpenChange={() => {}}
+            />,
+          ),
+        );
+        const trigger = document.querySelector('[data-slot="trace-collapsible-trigger"]')!;
+        const visible = trigger.querySelector('[data-slot="trace-description"]')?.textContent;
+        expect(visible).toBe((snapshot === settled ? '2/2 ' : '1/2 ') + expected);
+        expect(trigger.getAttribute('aria-label')).toContain(expected);
+        if (language === 'en-US')
+          expect(trigger.getAttribute('aria-label')).toStartWith('Expand plan steps for 原计划.');
+      }
+    }
   } finally {
     await act(async () => root.unmount());
     restore();

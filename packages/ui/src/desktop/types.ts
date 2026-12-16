@@ -327,6 +327,8 @@ export interface Message {
     | 'not_executed';
   /** Presentation only: the host cannot confirm this unfinished execution is still owned. */
   readonly executionUnconfirmed?: boolean;
+  /** A prior settled receipt for this exact row may still be shown while metadata reloads. */
+  readonly retainedVerifiedReceipt?: true;
   readonly parentToolCallId?: string;
   readonly steps?: readonly {
     readonly id: string;

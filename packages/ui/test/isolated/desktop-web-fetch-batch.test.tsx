@@ -69,6 +69,7 @@ function pageLines(root: ParentNode) {
 
 test('a typed mixed batch counts successes, keeps request order and never opens the raw receipt', async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { pretendToBeVisual: true });
+  Object.defineProperty(dom.window.navigator, 'language', { value: 'zh-CN' });
   const values = {
     window: dom.window,
     document: dom.window.document,
@@ -111,7 +112,7 @@ test('a typed mixed batch counts successes, keeps request order and never opens 
     await act(async () => root.render(<Harness key="first" />));
     const findToggle = () => host.querySelector<HTMLButtonElement>('button.tool-activity-summary')!;
     const toggle = findToggle();
-    expect(toggle.textContent).toBe('已查询多个页面');
+    expect(toggle.textContent).toBe('已读取 2/3 页');
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(pageLines(host)).toEqual([]);
     await act(async () => toggle.click());
@@ -125,7 +126,7 @@ test('a typed mixed batch counts successes, keeps request order and never opens 
     expect(host.textContent).not.toContain('PRIVATE_PAGE_BODY');
     expect(host.querySelector('a')).toBeNull();
     await act(async () => root.render(<Harness key="reopened" />));
-    expect(findToggle().textContent).toBe('已查询多个页面');
+    expect(findToggle().textContent).toBe('已读取 2/3 页');
     expect(findToggle().getAttribute('aria-expanded')).toBe('false');
     await act(async () => findToggle().click());
     expect(pageLines(host)[1]).toEqual(['第 2 页', '读取失败（HTTP 404）']);
@@ -207,6 +208,11 @@ test('a completed single page shows the verified site and path without private U
   }
 });
 
+test('a previously verified batch keeps its partial result while its metadata reloads', () => {
+  const retained = message(partial, { executionUnconfirmed: true, retainedVerifiedReceipt: true });
+  expect(toolTraceTitle(retained)).toBe('已读取 2/3 页');
+});
+
 test('legacy, unconfirmed and malformed batches cannot synthesize a success count', () => {
   for (const invalid of [
     message(undefined, { target: 'example.test/one' }),
@@ -219,6 +225,7 @@ test('legacy, unconfirmed and malformed batches cannot synthesize a success coun
     const dom = markup([invalid], { expanded: true });
     try {
       expect(toolTraceTitle(invalid)).not.toContain('已查询多个页面');
+      expect(toolTraceTitle(invalid)).not.toContain('已读取 2/3 页');
       expect(pageLines(dom.window.document)).toEqual([]);
       const trigger = dom.window.document.querySelector<HTMLButtonElement>(
         'button.tool-activity-summary',
@@ -244,7 +251,7 @@ test('a grouped trace preserves the aggregate wording and the original batch car
     expect(section.querySelectorAll('.tool-web-fetch-pages')).toHaveLength(1);
     expect(
       [...section.querySelectorAll('.tool-activity-title')].map((title) => title.textContent),
-    ).toContain('已查询多个页面');
+    ).toContain('已读取 2/3 页');
     expect(pageLines(section)[1]).toEqual(['第 2 页', '读取失败（HTTP 404）']);
   } finally {
     dom.window.close();

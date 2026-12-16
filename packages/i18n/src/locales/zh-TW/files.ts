@@ -311,7 +311,7 @@ export default {
   'cannotSaveACopyRetry': '無法另存為，請重試。',
   'deletionUnconfirmedCheckListBeforeRetrying': '暫時無法確認刪除結果，請檢視清單後重試。',
   'libraryDisconnectedReloadsOnReconnect': '資料庫暫時無法連線，連線恢復後會自動載入。',
-  'cannotReadLibraryRetry': '無法讀取資料，請重試。',
+  'cannotReadLibraryRetry': '無法載入資料庫。',
   'other': '其他',
   'unknown': '未知',
   'context': '上下文',

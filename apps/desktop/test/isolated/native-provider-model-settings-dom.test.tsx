@@ -1473,7 +1473,8 @@ test('failed provider flush preserves applied model results and lets the accepte
     expect(f.toggle('b').disabled).toBe(false);
     expect(state.models.models.find((model) => model.id === 'b')!.enabled).toBe(true);
     expect(f.saved).toBe(2);
-    expect(f.dom.window.document.querySelector('.native-toast-card')?.textContent).toContain(
+    expect(f.dom.window.document.querySelector('.native-toast-card')).toBeNull();
+    expect(f.dom.window.document.querySelector('[role="alert"]')?.textContent).toContain(
       '暂时无法读取提供商配置',
     );
   } finally {
@@ -1570,20 +1571,22 @@ test('a model publication forces a newer Provider GET instead of borrowing an ol
     expect(row.getAttribute('aria-checked') === 'true').toBe(false);
     expect(row.disabled).toBe(false);
     expect(reads).toBe(2);
-    expect(f.dom.window.document.querySelector('.native-toast-card')?.textContent).toContain(
+    expect(f.dom.window.document.querySelector('.native-toast-card')).toBeNull();
+    expect(f.dom.window.document.querySelector('[role="alert"]')?.textContent).toContain(
       '暂时无法读取提供商配置',
     );
     expect(clock.pending).toBe(1);
     await clock.fire();
     expect(reads).toBe(3);
     expect(clock.pending).toBe(0);
-    expect(f.dom.window.document.querySelector('.native-toast-card')?.textContent).toContain(
+    expect(f.dom.window.document.querySelector('[role="alert"]')?.textContent).toContain(
       '暂时无法读取提供商配置',
     );
     expect(row.disabled).toBe(false);
     await act(async () => row.click());
     expect(posts).toBe(2);
     expect(reads).toBe(4);
+    expect(f.dom.window.document.body.textContent).not.toContain('暂时无法读取提供商配置');
     expect(f.toggle('b') === row).toBe(true);
     expect(row.getAttribute('aria-checked') === 'true').toBe(true);
     expect(row.disabled).toBe(false);
