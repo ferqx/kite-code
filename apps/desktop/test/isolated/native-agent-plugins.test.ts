@@ -431,6 +431,35 @@ test.each([false, true])('managed MCP scopes source and operation (STDIO: %p)', 
     'plugin_mcp_submission_unavailable',
   );
   expect(await owner.invokeMcp(lookup, operations)).toEqual(pending);
+  const cancel = { ...lookup, method: 'settings.plugins.mcp.cancel' as const };
+  let cancelled = 0;
+  const cancellable = {
+    ...operations,
+    submissions: [row],
+    async cancel(commandId: string): Promise<NativeMcpSubmission> {
+      expect(commandId).toBe(row.commandId);
+      cancelled++;
+      return { ...row, phase: 'cancelled' };
+    },
+  };
+  const rejected = () =>
+    expect(owner.invokeMcp(cancel, cancellable)).rejects.toThrow(
+      'plugin_mcp_submission_unavailable',
+    );
+  row.executionId = 'execution';
+  row.actionId = 'mcp.connect';
+  await rejected();
+  row.actionId = 'mcp.auth.login';
+  await expect(owner.invokeMcp({ ...cancel, commandId: 'another' }, cancellable)).rejects.toThrow(
+    'plugin_mcp_submission_unavailable',
+  );
+  if (local) await rejected();
+  else {
+    expect(await owner.invokeMcp(cancel, cancellable)).toMatchObject({
+      submission: { phase: 'cancelled', commandId: 'original', operation: 'login' },
+    });
+  }
+  expect(cancelled).toBe(local ? 0 : 1);
   disconnectBeforeDispatch = true;
   await expect(owner.invokeMcp(submit, operations)).rejects.toThrow(
     'plugin_mcp_source_unavailable',

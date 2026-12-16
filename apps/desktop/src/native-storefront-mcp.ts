@@ -1,5 +1,5 @@
 import { mcpSettingsError } from './native-mcp-feedback';
-import type { McpLoginPrompt } from './native-mcp-login-dialog';
+import type { McpLoginPrompt, OfferLoginCancellation } from './native-mcp-login-dialog';
 import type { PluginActions } from './native-plugin-actions';
 import type {
   NativeInstalledPlugin,
@@ -114,6 +114,52 @@ export function appConnectionError(code?: string, operation?: NativePluginMcpOpe
   }
 }
 
+export class LoginNeedsReview extends AppConnectionFailure {}
+
+async function waitForDialogLogin(
+  actions: PluginActions,
+  started: Receipt,
+  current: () => boolean,
+  offerCancel: OfferLoginCancellation,
+) {
+  const { commandId } = started;
+  const lookup = () => actions.original('lookup', commandId, 'login');
+  const requested = Promise.withResolvers<void>();
+  let cancelling = false;
+  const cancel = () => {
+    cancelling = true;
+    requested.resolve();
+  };
+  const update = (receipt: Receipt) =>
+    offerCancel(receipt.phase === 'pending' && receipt.cancellable ? cancel : undefined);
+  update(started);
+  try {
+    // Retire the polling branch before cancelling, including any lookup already in flight.
+    const result = await Promise.race([
+      waitForMcp(started, lookup, () => current() && !cancelling, update),
+      requested.promise,
+    ]);
+    if (!current()) return;
+    if (!cancelling) return result;
+    const unknown = '暂时无法确认是否已取消，请关闭后核对原操作。';
+    let receipt: Receipt | undefined;
+    try {
+      receipt = await actions.original('cancel', commandId, 'login');
+      receipt = await waitForMcp(receipt, lookup, current);
+    } catch {
+      // Login may have finished just before cancellation reached Main.
+      if (current()) receipt = await lookup().catch(() => undefined);
+    }
+    if (!current() || receipt?.phase === 'cancelled') return;
+    if (receipt?.phase === 'completed')
+      throw new LoginNeedsReview('登录已完成，未继续连接。请关闭后查看连接状态。');
+    if (receipt?.phase === 'failed') throw new AppConnectionFailure(mcpOperationFailure(receipt));
+    throw new LoginNeedsReview(unknown);
+  } finally {
+    offerCancel();
+  }
+}
+
 export async function pluginMcpLoginPrompt(
   actions: PluginActions,
   plugin: NativeInstalledPlugin,
@@ -136,10 +182,16 @@ export async function pluginMcpLoginPrompt(
   const item = plugin.mcp.find((server) => server.serverId === actions.serverId);
   if (!current() || !item?.available || item.transport !== 'streamable-http') return;
   const read = actions.read;
-  const run = async (operation: NativePluginMcpOperation, observationId: number) => {
+  const run = async (
+    operation: NativePluginMcpOperation,
+    observationId: number,
+    offerCancel?: OfferLoginCancellation,
+  ) => {
     if (!current()) return;
     const started = await actions.submit(operation, observationId);
     if (!current()) return;
+    if (operation === 'login' && offerCancel && !appName)
+      return waitForDialogLogin(actions, started, current, offerCancel);
     options?.onSubmission?.(started);
     const settled = await waitForMcp(
       started,
@@ -179,7 +231,7 @@ export async function pluginMcpLoginPrompt(
     id: actions.serverId,
     name: appName ?? item.name,
     origin,
-    async login() {
+    async login(offerCancel) {
       const latest = immediate ?? (await read());
       if (!current()) return;
       if (
@@ -189,9 +241,11 @@ export async function pluginMcpLoginPrompt(
         throw new AppConnectionFailure(loginStateChanged);
       if (appName && latest.ready === true) return;
       if (!latest.credentialPresent || reauthenticate) {
-        const login = await run('login', latest.observationId);
+        const login = await run('login', latest.observationId, offerCancel);
         if (!login) return;
         if (appName && pending(login)) return;
+        if (pending(login))
+          throw new LoginNeedsReview('暂时无法确认登录结果，请关闭后核对原操作。');
         if (login.phase !== 'completed') throw new AppConnectionFailure(failure(login, 'login'));
         reauthenticate = false;
       }

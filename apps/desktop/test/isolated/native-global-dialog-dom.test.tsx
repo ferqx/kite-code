@@ -141,6 +141,9 @@ test('the overlay subscribes before ready, paints the shared warning and reports
     expect(f.events).toEqual(['watch', 'ready', ['presented', 'one']]);
     expect(f.button('启用完全权限').disabled).toBe(false);
     const dialog = document.querySelector('.full-permission-dialog')!;
+    expect(dialog.classList.contains('dialog-prompt')).toBe(true);
+    expect(dialog.querySelector('.dialog-title svg[aria-hidden="true"]')).not.toBeNull();
+    expect(dialog.querySelectorAll('.dialog-footer button')).toHaveLength(2);
     const mask = dialog.previousElementSibling!;
     expect(mask.classList.contains('bg-black/50')).toBe(true);
     await act(async () => {

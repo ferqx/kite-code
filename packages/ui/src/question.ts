@@ -8,6 +8,8 @@ export type QuestionField = {
   text: boolean;
   /** Text property of the original closed custom answer object. */
   textKey?: string;
+  /** A free response to an array of strings is one item, including any newlines. */
+  singleTextItem?: boolean;
   /** The custom-text object also permits the same array of choice IDs. */
   textWithChoices?: true;
   required: boolean;
@@ -249,13 +251,75 @@ function field(schema: unknown, required: boolean, key?: string): QuestionField 
   if (schema.type === 'string') return { ...base, text: true, choices: [] };
   return undefined;
 }
-/** Conservative presentation of the original JSON Schema. Unhandled validation stays in the JSON panel. */
+/** Only the desktop ask_user renderer opts into text recovery. */
+export function desktopAskUserForm(request: unknown): QuestionForm | undefined {
+  if (!record(request)) return;
+  const title = text(request.question) ?? text(request.title);
+  const schema = request.schema;
+  if (
+    schema === undefined ||
+    schema === true ||
+    (record(schema) && Object.keys(schema).every((key) => metadata.includes(key)))
+  ) {
+    return questionForm({ schema: { type: 'string', title, ...(record(schema) ? schema : {}) } });
+  }
+  const form = parseQuestionForm(request, true, true);
+  if (form && title && !form.title && !form.fields[0]?.title) return { ...form, title };
+  return form;
+}
+
+function textFallback(schema: unknown, required: boolean, key?: string): QuestionField | undefined {
+  if (!record(schema)) return;
+  const title = text(schema.title) ?? key;
+  const description = text(schema.description);
+  // Keep additional string constraints on the original request for service validation.
+  if (
+    schema.type === 'string' &&
+    !['enum', 'const', 'oneOf', 'anyOf'].some((key) => Object.hasOwn(schema, key))
+  ) {
+    const { minLength, maxLength } = schema;
+    return field({ type: 'string', title, description, minLength, maxLength }, required, key);
+  }
+  if (schema.type === 'array' && record(schema.items) && schema.items.type === 'string') {
+    if (
+      Object.keys(schema).some(
+        (k) => ![...metadata, 'type', 'items', 'minItems', 'maxItems', 'uniqueItems'].includes(k),
+      ) ||
+      (schema.minItems !== undefined && schema.minItems !== 0 && schema.minItems !== 1) ||
+      (schema.maxItems !== undefined &&
+        !(typeof schema.maxItems === 'number' && schema.maxItems >= 1))
+    )
+      return;
+    const item = field(schema.items, required, key);
+    if (!item?.text || item.choices.length || item.textKey !== undefined) return;
+    return { ...item, title, description, singleTextItem: true };
+  }
+  // An explicit free-answer branch of anyOf remains valid even if another
+  // option cannot be displayed. Do not make this assumption for oneOf.
+  if (Array.isArray(schema.anyOf)) {
+    for (const branch of schema.anyOf) {
+      const parsed = field(branch, required, key);
+      if (parsed?.text && !parsed.choices.length)
+        return field({ ...schema, anyOf: [branch] }, required, key);
+    }
+  }
+  return;
+}
+
 export function questionForm(request: unknown, askUser = false): QuestionForm | undefined {
+  return parseQuestionForm(request, askUser, false);
+}
+
+function parseQuestionForm(
+  request: unknown,
+  askUser: boolean,
+  recoverText: boolean,
+): QuestionForm | undefined {
   if (!record(request) || !record(request.schema)) return;
   const schema = request.schema;
   const { recommendedOptions } = request;
   if (schema.type !== 'object') {
-    const parsed = field(schema, true);
+    const parsed = field(schema, true) ?? (recoverText ? textFallback(schema, true) : undefined);
     if (parsed) return { object: false, fields: [parsed] };
     // A closed shallow questionnaire and its explicit null alternative are
     // disjoint. Keep all other root unions in the original JSON panel.
@@ -270,7 +334,7 @@ export function questionForm(request: unknown, askUser = false): QuestionForm | 
       (branch) => record(branch) && Object.hasOwn(branch, 'const') && branch.const === null,
     );
     if (!record(object) || object.additionalProperties !== false || !alternate) return;
-    const form = questionForm({ schema: object, recommendedOptions }, askUser);
+    const form = parseQuestionForm({ schema: object, recommendedOptions }, askUser, recoverText);
     const choice = field(alternate, true);
     if (!form?.object || choice?.text || choice?.choices.length !== 1) return;
     return {
@@ -302,7 +366,9 @@ export function questionForm(request: unknown, askUser = false): QuestionForm | 
     return;
   const fields: QuestionField[] = [];
   for (const [key, value] of Object.entries(schema.properties)) {
-    const parsed = field(value, required.includes(key), key);
+    const parsed =
+      field(value, required.includes(key), key) ??
+      (recoverText ? textFallback(value, required.includes(key), key) : undefined);
     if (!parsed) return;
     const recommended =
       record(recommendedOptions) && Object.hasOwn(recommendedOptions, key)
@@ -360,6 +426,7 @@ export function questionFieldValue(
     const choice = field.choices[draft.selected];
     if (choice) return { value: choice.value };
   }
+  if (validText && field.singleTextItem) return { value: [draft.text] };
   if (validText)
     return { value: field.textKey === undefined ? draft.text : { [field.textKey]: draft.text } };
   return undefined;

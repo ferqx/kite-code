@@ -372,7 +372,6 @@ export function NativeSkillsSettings({
     if (!project || !group || !projectEntry || !projectPanel || projectFlight.current) return;
     projectFlight.current = true;
     setProjectBusy(true);
-    setConfirmProject(undefined);
     try {
       const result = await bridge.request({
         method: 'settings.skills.project.change',
@@ -404,6 +403,8 @@ export function NativeSkillsSettings({
             : '未能确认项目技能的更改，请重新打开技能页核对。',
         );
     } finally {
+      if (operation === 'remove')
+        setConfirmProject((current) => (current === projectPanel ? undefined : current));
       projectFlight.current = false;
       setProjectBusy(false);
     }
@@ -522,10 +523,7 @@ export function NativeSkillsSettings({
     uninstall.selection.skillVersion === uninstallSelection?.skillVersion
       ? uninstall
       : undefined;
-  const confirmation =
-    detailUninstall && !detailUninstall.busy && !detailUninstall.error
-      ? detailUninstall
-      : undefined;
+  const confirmation = detailUninstall && !detailUninstall.error ? detailUninstall : undefined;
   const skillId = entry?.id,
     skillVersion = entry?.enabled ? entry.version : undefined,
     revision = facts?.revision;
@@ -1061,7 +1059,7 @@ export function NativeSkillsSettings({
               label={projectEntry.name}
               folder={projectFile?.folderLabel ?? ''}
               open={!!projectFile && confirmProject === projectPanel}
-              confirmDisabled={projectBusy}
+              confirmPending={projectBusy}
               onConfirm={() => void changeProject('remove')}
               onOpenChange={(open) => {
                 if (!open) setConfirmProject(undefined);
@@ -1303,7 +1301,8 @@ export function NativeSkillsSettings({
                 kind="skill-uninstall"
                 label={entry?.name || detailId}
                 open={!!confirmation}
-                confirmDisabled={busy || !!error || uninstall?.busy}
+                confirmDisabled={busy || !!error}
+                confirmPending={!!confirmation?.busy}
                 onConfirm={() => void uninstallSkill()}
                 onOpenChange={(open) => {
                   if (!open) setUninstall((old) => (old === confirmation ? undefined : old));

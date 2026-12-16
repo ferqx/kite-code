@@ -234,6 +234,10 @@ test('Native opens a single text editor and retains drafts while the original an
     expect([editor.selectionStart, editor.selectionEnd]).toEqual([3, 6]);
     const form = text().form!;
     expect(form.querySelector('h3')?.textContent).toBe('发生了什么？');
+    expect(form.querySelector('.questionnaire-caption')?.textContent).toBe('问题');
+    expect(form.querySelector('.questionnaire-type')).toBeNull();
+    expect(form.querySelector('.questionnaire-actions textarea')).toBe(text());
+    expect(text().rows).toBe(1);
     expect(form.querySelectorAll('textarea')).toHaveLength(1);
     expect(form.querySelector('input[type=radio], input[type=checkbox]')).toBeNull();
     await edit('  \n  ');

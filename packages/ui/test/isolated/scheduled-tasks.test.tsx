@@ -786,24 +786,28 @@ for (const next of ['different task', 'same task', 'new task'] as const) {
         name: 'Later task',
         draft: { ...draft, name: 'Later task' },
       };
-      await render(
-        schedulePage({
-          ...base,
-          tasks: [task, later],
-          onCreate: () => {},
-          onUpdate: (id) => {
-            saved.push(id);
-            return new Promise<void>((yes, no) => {
-              resolve = yes;
-              reject = no;
-            });
-          },
-        }),
-      );
+      const page = schedulePage({
+        ...base,
+        tasks: [task, later],
+        onCreate: () => {},
+        onUpdate: (id) => {
+          saved.push(id);
+          return new Promise<void>((yes, no) => {
+            resolve = yes;
+            reject = no;
+          });
+        },
+      });
+      await render(page);
       await chooseTaskAction('编辑');
       await submit();
       expect(saved).toEqual(['t']);
       await click('关闭');
+      expect(editorVisible()).toBe(true);
+      expect(document.querySelector('[data-button-spinner][data-active]')).not.toBeNull();
+      // Replace the page while its save is still in flight.
+      await act(async () => root!.render(null));
+      await act(async () => root!.render(page));
       if (next === 'new task') await click('新建');
       else await chooseTaskAction('编辑', next === 'same task' ? task.name : later.name);
       expect(nameInput().value).toBe(
@@ -851,7 +855,7 @@ test('The current editor successful save closes its own dialog and restores its 
   expect(document.activeElement === trigger).toBe(true);
 });
 
-test('Escape invalidates a pending editor close so an old result cannot move focus after dismissal', async () => {
+test('Escape cannot dismiss the editor during save', async () => {
   let resolve!: () => void;
   await render(
     schedulePage({
@@ -873,13 +877,10 @@ test('Escape invalidates a pending editor close so an old result cannot move foc
   await act(async () => {
     await new Promise((done) => setTimeout(done, 0));
   });
-  const nextControl = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
-    (button) => button.textContent === '新建',
-  )!;
-  nextControl.focus();
+  expect(editorVisible()).toBe(true);
+  expect(document.querySelector('.scheduled-editor')?.getAttribute('aria-busy')).toBe('true');
   await act(async () => resolve());
   expect(editorVisible()).toBe(false);
-  expect(document.activeElement === nextControl).toBe(true);
 });
 
 test('Leaving the scheduled page invalidates the old save before another editor opens', async () => {

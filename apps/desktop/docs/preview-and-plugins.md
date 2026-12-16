@@ -157,6 +157,8 @@ Windows 开发制品用一个实际阻止删除的文件句柄复验了该流程
 本机验收可将 Kite 测试项目的桌面客户端 JSON 保存到当前 dev 数据根的 `development-google-desktop-oauth.json`（默认 `~/.kite-code`；macOS/Linux 文件权限 `0600`），再运行 `npm run desktop:dev`。开发 Main 按数据根读取，不打包凭据；正式运行不会加载本地文件。本机开发不使用打包变量。已有个人客户端的开发资料不要覆盖，换用独立资料。Kite 自有测试客户端已在 macOS 隔离资料中逐项通过真实 OAuth 与 MCP 握手，以及 Drive（12）、Gmail（25）、Calendar（8）、Docs（2）、Sheets（9）的工具列表读取；未调用数据工具，其他连接未联动。在独立资料且保留系统 HOME 的 Mac 本地 Electron 客户端，五项均从界面独立完成 OAuth 并显示已连接。会话使用真实模型调 Drive `search_files` 精确命中空测试文件夹，禁止返回片段；Docs `get_document` 和 Sheets `get_values` 分别读回测试文档正文和 A1；Gmail `list_drafts` / `get_draft` 只查询并读回唯一测试草稿，未发送邮件。`search_threads` 返回空不能判定草稿不存在。Calendar 使用桌面已保存的同一只读授权，在 Mac 本地回放 `list_calendars`，核对空测试日历出现，不向模型转发原始日历列表，也不读取日程。Gmail 首次连接在系统代理建立隧道阶段失败，复用原授权重连成功；Calendar 首次 OAuth 失败，重新授权成功，首次失败的具体原因未证实。这些结果不是正式制品或生产 OAuth 验收。
 
 
+插件提供的远程 MCP 在登录弹框中使用原登录命令取消授权等待。Main 校验当前工作区、会话、插件和服务，只接受有执行标识的在途登录。取消后不自动发起连接，未确认结果保留原操作供核对。
+
 MCP 列表和搜索只展示手动连接和自定义插件的 MCP。应用插件按目录身份排除，Google Workspace 连接按[共享定义](../../../packages/plugins/src/google-workspace.ts)中的保留名称与 HTTP 地址共同识别。仅同名或仅同地址的手动项仍可管理。
 
 设置列表行只提供启停开关。手动 MCP 沿用户配置入口写入。包内开关绑定准确安装的插件、版本、组件类型和名称，经配对 Service 发布后读回注册。插件停用时仍可查看组件行和停用原因，重新启用后按原组件偏好显示。个人及内置技能使用用户目录的原 revision 通过私有 Native 请求写入，在读回前保留当前开关值。切回技能页已有完整目录时可在后台读取期间操作。新写入触发同一代次和 Store 的完整读回，失效 revision 由 Service 拒绝。[IPC 回归](../test/native-skills-reads.test.ts) · [设置 DOM 回归](../test/isolated/native-plugins-settings-dom.test.tsx)
@@ -235,7 +237,7 @@ Windows 隔离 Electron 窗口使用 Hyperframes 固定提交的真实 GitHub �
 
 检查更新时，[Main](../electron/native-agent-plugins.ts)用已登记的 MCP 和核实后的候选配置比较可用入口。Registry 的本地启动配置按同一可信镜像设置比较。Renderer 在原确认页展示来源变化，以及 MCP 的新增、移除、传输切换、配置或凭据要求变化。MCP 变化摘要仅含组件名、前后传输类型和凭据要求变化标记。原注册在用户确认后才切换，新版连接仍需工作区来源批准。[Main 回归](../test/isolated/native-agent-plugins.test.ts) · [确认页回归](../test/isolated/native-plugins-settings-dom.test.tsx)
 
-[包内 MCP 控件](../src/native-plugin-mcp-settings.tsx)需要已选中的同工作区会话。Service 核对已安装插件的来源，详情以「连接 MCP」发起连接及显示回执。已有明确来源拒绝时，同一入口可在原会话重新询问。远程服务可以沿原流程登录。STDIO 设置显示包声明的启动命令和参数，实际进程由 Service 管理。连接待决可「返回会话」。读取新的包内来源前，只读核对同一 Store、会话和工作区内仍未结算的受管原操作，不重发或把真正未知结果视为已结算。[Main 定向回归](../test/isolated/native-agent-plugins.test.ts) · [设置 DOM](../test/isolated/native-plugins-settings-dom.test.tsx) · [产品入口](../../../docs/handbook/clients/desktop/README.md#插件)。
+[包内 MCP 控件](../src/native-plugin-mcp-settings.tsx)需要已选中的同工作区会话。Service 核对已安装插件的来源，详情以「连接 MCP」发起连接及显示回执。已有明确来源拒绝时，同一入口可在原会话重新询问。插件提供的远程 MCP 允许登录时，点击「登录 MCP」或连接返回需要登录、重新认证后显示[登录确认框](../src/native-mcp-login-dialog.tsx)。应用账号的直接登录仍沿原流程处理。确认框内服务名称完整换行，内容可独立滚动，操作区保留在下方，失败提示位于按钮上方。STDIO 设置显示包声明的启动命令和参数，实际进程由 Service 管理。连接待决可「返回会话」。读取新的包内来源前，只读核对同一 Store、会话和工作区内仍未结算的受管原操作，不重发或把真正未知结果视为已结算。[Main 定向回归](../test/isolated/native-agent-plugins.test.ts) · [设置 DOM](../test/isolated/native-plugins-settings-dom.test.tsx) · [产品入口](../../../docs/handbook/clients/desktop/README.md#插件)。
 
 冷重开只加载本机原操作索引。用户明确发起一个仍获当前作用域授权的受管 MCP 操作时，[Main](../electron/mcp-settings.ts)可读回同一 Store 及主体的历史回执，包括其他会话中本机索引标记为已结算的原操作。每项均以原命令、执行和结果证明重新核对。真正待决的操作、错身份以及无法确认的读回仍阻止新提交。旧操作不重发，新操作沿当前会话和原审批流程。[冷读回归](../test/isolated/native-mcp-main.test.ts)
 

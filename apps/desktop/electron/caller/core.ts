@@ -51,7 +51,6 @@ import type { NativeOfficeEditor } from '../office-editor';
 import { NativeOutputDisplayVersions } from '../output-display-versions';
 import { OutputLibraryThumbnails } from '../output-library-thumbnails';
 import { NativeOutputSources } from '../output-sources';
-import { NativePermissionGrants } from '../permission-grants';
 import type { PrivateData } from '../private-data';
 import { NativeProviderSettings } from '../provider-settings';
 import { NativeRecovery } from '../recovery';
@@ -129,7 +128,6 @@ export class NativeCaller {
   readonly trajectory: NativeTrajectory;
   readonly inputReads: NativeModelOutputReads<'modelInput'>;
   readonly attachmentReads: NativeInteractionAttachmentReads;
-  readonly grants: NativePermissionGrants;
   readonly context: NativeContext;
   readonly recovery: NativeRecovery;
   readonly fileRecovery: NativeFileRecovery;
@@ -968,23 +966,6 @@ export class NativeCaller {
       sharedWorktreesFrom?.sessions.mutationOwner,
     );
     this.inputReads = new NativeModelOutputReads(client, current, 'modelInput');
-    this.grants = new NativePermissionGrants(
-      client,
-      () => {
-        const scope = current(),
-          snapshot = this.controller.snapshot;
-        if (!scope) return undefined;
-        const workspaceId =
-          snapshot?.sessionId === scope.sessionId
-            ? snapshot.view.session.workspaceId
-            : this.contextWorkspace?.sessionId === scope.sessionId &&
-                this.contextWorkspace.selection === scope.selection
-              ? this.contextWorkspace.workspaceId
-              : undefined;
-        return workspaceId ? { ...scope, workspaceId } : undefined;
-      },
-      () => this.changed(),
-    );
     this.context = new NativeContext(
       client,
       () => {

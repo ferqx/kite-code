@@ -9,6 +9,7 @@ import {
 } from '@kite-ai/plugins';
 import {
   Button,
+  ButtonSpinner,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -21,6 +22,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   Input,
+  NativeButton,
   PluginIdentity,
   Spinner,
   Switch,
@@ -543,6 +545,11 @@ function Marketplaces({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [repository, setRepository] = useState('');
+  const [versionOpen, setVersionOpen] = useState(false);
+  const versionInput = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    if (versionOpen) versionInput.current?.focus();
+  }, [versionOpen]);
   const [ref, setRef] = useState('');
   const [inspection, setInspection] = useState<NativePluginInspection>();
   const [pending, setPending] = useState<Pending>();
@@ -698,6 +705,7 @@ function Marketplaces({
     origin.current = addFrom.trigger;
     setRepository('');
     setRef('');
+    setVersionOpen(false);
     setError('');
     setNotice('');
     setCheck(undefined);
@@ -1322,8 +1330,8 @@ function Marketplaces({
       {panel?.kind === 'add' && (
         <Dialog open>
           <DialogContent
-            className="kite-client native-management-dialog plugin-add-dialog max-w-sm max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)] gap-3 border-border p-5"
-            showCloseButton={false}
+            layout="prompt"
+            className="native-management-dialog plugin-add-dialog"
             aria-describedby={`${panelId}-add-description`}
             onOpenAutoFocus={(event) => {
               event.preventDefault();
@@ -1332,22 +1340,31 @@ function Marketplaces({
             onCloseAutoFocus={(event) => event.preventDefault()}
             onEscapeKeyDown={(event) => {
               event.preventDefault();
-              onRequestEditorClose?.();
+              if (!writing) onRequestEditorClose?.();
             }}
             onInteractOutside={(event) => event.preventDefault()}
           >
-            <DialogHeader className="gap-1">
+            <DialogHeader>
               <DialogTitle
                 ref={addPreviewTitle}
                 tabIndex={addPreview ? -1 : undefined}
-                className="m-0 min-w-0 break-words focus:outline-none"
+                className="focus:outline-none"
               >
-                {addPreview ? addPreview.manifest.name : '从 GitHub 添加插件'}
+                {addPreview ? (
+                  <StoreIcon name="Plus" size={15} />
+                ) : (
+                  <PluginIdentity id="kite-apps:github" name="GitHub" />
+                )}
+                <span>{addPreview ? addPreview.manifest.name : '从 GitHub 添加插件'}</span>
               </DialogTitle>
-              <div className="flex min-w-0 items-center justify-between gap-2">
+              <div
+                className={
+                  addPreview ? 'flex min-w-0 items-center justify-between gap-2' : 'contents'
+                }
+              >
                 <DialogDescription
                   id={`${panelId}-add-description`}
-                  className={addPreview ? 'm-0 min-w-0 break-words' : 'sr-only'}
+                  className={addPreview ? 'min-w-0' : 'sr-only'}
                 >
                   {addPreview ? addPreview.source : '检查仓库并预览插件，再确认添加。'}
                 </DialogDescription>
@@ -1384,13 +1401,13 @@ function Marketplaces({
                 ) : (
                   <>
                     <div className="grid gap-1.5">
-                      <label className="text-sm font-medium" htmlFor={`${panelId}-repo`}>
+                      <label className="sr-only" htmlFor={`${panelId}-repo`}>
                         仓库地址
                       </label>
                       <Input
                         ref={sourceInput}
                         id={`${panelId}-repo`}
-                        placeholder="owner/repo 或 https://github.com/owner/repo"
+                        placeholder="仓库链接或 owner/repo"
                         aria-describedby={`${panelId}-repo-hint`}
                         value={repository}
                         disabled={!!pending || !!check || checking}
@@ -1400,20 +1417,17 @@ function Marketplaces({
                         }}
                       />
                       <p id={`${panelId}-repo-hint`} className="text-xs text-muted-foreground">
-                        仅支持含 <code>plugin.json</code> 的公开仓库根目录。
+                        公开仓库根目录需包含 <code>plugin.json</code>
                       </p>
                     </div>
-                    <details open={ref ? true : undefined}>
-                      <summary className="plugin-disclosure-row">
-                        <span>指定版本（可选）</span>
-                        <StoreIcon name="ChevronDown" size={14} />
-                      </summary>
+                    <div id={`${panelId}-version`} hidden={!versionOpen}>
                       <div className="mt-1 grid gap-1.5">
                         <label className="sr-only" htmlFor={`${panelId}-ref`}>
                           分支、标签或完整提交编号
                         </label>
                         <Input
                           id={`${panelId}-ref`}
+                          ref={versionInput}
                           value={ref}
                           aria-describedby={`${panelId}-ref-hint`}
                           placeholder="分支、标签或 40 位提交编号"
@@ -1427,7 +1441,7 @@ function Marketplaces({
                           留空使用默认分支。
                         </p>
                       </div>
-                    </details>
+                    </div>
                   </>
                 )}
                 <PluginRegistrationFeedback error={error} progress={registrationProgress} />
@@ -1439,6 +1453,21 @@ function Marketplaces({
                   </p>
                 )}
                 <DialogFooter>
+                  {!addPreview && (
+                    <div className="mr-auto">
+                      <NativeButton
+                        type="button"
+                        className="plugin-version-toggle"
+                        disabled={working}
+                        aria-controls={`${panelId}-version`}
+                        aria-expanded={versionOpen}
+                        onClick={() => setVersionOpen(!versionOpen)}
+                      >
+                        <span>{ref.trim() && !versionOpen ? '已指定版本' : '指定版本'}</span>
+                        <StoreIcon name="ChevronDown" size={14} />
+                      </NativeButton>
+                    </div>
+                  )}
                   <Button
                     type="button"
                     variant="outline"
@@ -1461,6 +1490,7 @@ function Marketplaces({
                       else if (inspection) void submit('install');
                     }}
                   >
+                    <ButtonSpinner active={working} />
                     {addLabel}
                   </Button>
                 </DialogFooter>

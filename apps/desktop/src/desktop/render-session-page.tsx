@@ -322,8 +322,6 @@ export function renderSessionPage(
     interactionCards,
     anchoredPlanReviews,
     renderInteraction,
-    grantDialog,
-    manageGrants,
     renderSessionTools,
   } = transcriptView;
   const {
@@ -702,7 +700,6 @@ export function renderSessionPage(
       }
       beforeConversation={
         <>
-          {!preparing && !selectionHandoff && grantDialog}
           <NativeToast
             key={
               inputErrorMessage
@@ -983,15 +980,6 @@ export function renderSessionPage(
       }
       headerActions={
         <>
-          {!preparing &&
-            !selectionHandoff &&
-            !utilityView &&
-            selection?.session.parentSessionId &&
-            manageGrants && (
-              <DesktopButton variant="ghost" onClick={manageGrants}>
-                管理授权
-              </DesktopButton>
-            )}
           {!preparing && state?.backgroundUnavailable && (
             <span
               role="status"
@@ -1507,7 +1495,6 @@ export function renderSessionPage(
                   permissionDisabled:
                     pending || !!sessionUnavailable || !permissionRequest.canChoose,
                   permissionPending: permissionChanging || !!permissionRequest.pendingMode,
-                  onManageGrants: manageGrants,
                   onPermissionChange:
                     displayedPermission || (selection.viewLoading && !hasPermissionDisplay)
                       ? changeCurrentPermission

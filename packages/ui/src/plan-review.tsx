@@ -1,4 +1,4 @@
-import { ArrowDown01Icon, File01Icon } from '@hugeicons/core-free-icons';
+import { ArrowDown01Icon, File01Icon, PencilEdit01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import type { Interaction, Json } from '@kite-ai/client';
 import { memo, type ReactNode, useId, useRef, useState } from 'react';
@@ -490,7 +490,10 @@ function NativePlanReviewForm({
           }}
         >
           <header className="plan-review-composer-heading">
-            <h3>计划审阅</h3>
+            <h3>
+              <HugeiconsIcon icon={File01Icon} size={15} aria-hidden="true" />
+              计划审阅
+            </h3>
             {submissionStatus && (
               <p className="plan-review-composer-note" role="status">
                 {submissionStatus}
@@ -502,50 +505,53 @@ function NativePlanReviewForm({
               </p>
             )}
           </header>
-          <div className="plan-review-composer-reply">
-            <ReadGate blocked={blocked}>
-              <PromptEditor
-                scopeKey={questionDraftKey(interaction)}
-                label="审阅意见"
-                placeholder="输入修改建议或其他回复"
-                disabled={false}
-                maxLength={planReviewFeedbackLimit}
-                value={feedback}
-                onChange={(text) => {
-                  setFeedback(text);
-                  onDraftChange?.({ feedback: text });
-                }}
-                onSend={reply}
-              />
-            </ReadGate>
-          </div>
-          <fieldset className="plan-review-composer-decisions">
-            <legend className="sr-only">审阅决定</legend>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              disabled={blocked}
-              onClick={() => void send({ decision: 'deny' })}
-            >
-              跳过
-            </Button>
-            {hasFeedback ? (
-              <Button key="revise" type="submit" size="sm" disabled={!canReply}>
-                发送修改建议
-              </Button>
-            ) : (
+          <div className="plan-review-composer-bar">
+            <div className="plan-review-composer-reply">
+              <HugeiconsIcon icon={PencilEdit01Icon} size={16} aria-hidden="true" />
+              <ReadGate blocked={blocked}>
+                <PromptEditor
+                  scopeKey={questionDraftKey(interaction)}
+                  label="审阅意见"
+                  placeholder="输入意见"
+                  disabled={false}
+                  maxLength={planReviewFeedbackLimit}
+                  value={feedback}
+                  onChange={(text) => {
+                    setFeedback(text);
+                    onDraftChange?.({ feedback: text });
+                  }}
+                  onSend={reply}
+                />
+              </ReadGate>
+            </div>
+            <fieldset className="plan-review-composer-decisions">
+              <legend className="sr-only">审阅决定</legend>
               <Button
-                key="approve"
                 type="button"
                 size="sm"
+                variant="ghost"
                 disabled={blocked}
-                onClick={() => void send({ decision: 'approve', feedback: '开始实施此计划' })}
+                onClick={() => void send({ decision: 'deny' })}
               >
-                实施此计划
+                跳过
               </Button>
-            )}
-          </fieldset>
+              {hasFeedback ? (
+                <Button key="revise" type="submit" size="sm" disabled={!canReply}>
+                  发送修改建议
+                </Button>
+              ) : (
+                <Button
+                  key="approve"
+                  type="button"
+                  size="sm"
+                  disabled={blocked}
+                  onClick={() => void send({ decision: 'approve', feedback: '开始实施此计划' })}
+                >
+                  实施此计划
+                </Button>
+              )}
+            </fieldset>
+          </div>
         </form>
       )}
     </section>

@@ -60,7 +60,7 @@ Windows 隔离实窗延迟个人目录读取，首次进入在读取完成后一
 
 ## Native 普通问题与页面草稿
 
-普通问卷使用[共享卡片](../../../packages/ui/src/questionnaire.tsx)。纯文本题沿闭合 `{text}` 字段直接渲染一个文本框，仍占用原问卷步骤和回答入口。桌面纯文本题的输入区随内容从 60px 增至 160px，空间足够时与操作按钮并排，较长题干在题头内滚动。题头包含题目、选项题型和可切换的题号，末题待答数显示在操作区，选项说明在宽卡片内按列对齐，内容区不超过 400px 时移到选项名下方。选项和自由输入区域限制高度并独立滚动，翻页和提交位于底部操作栏。会话底部区域根据可用高度收敛，给聊天正文留出阅读空间。默认作答区不显示 `question · pending`、执行 ID 或原请求 JSON，普通 `ask_user` 提交时收起问卷，保存和回执核对沿原命令在后台处理。已确认的工具执行异常沿原工具结果显示。普通页不在输入框上方重复显示 `轮次：failed`；历史上下文来源错误显示可读原因，原代码保留在失败记录中。
+普通问卷使用[共享卡片](../../../packages/ui/src/questionnaire.tsx)。纯文本题沿闭合 `{text}` 字段直接渲染一个文本框，仍占用原问卷步骤和回答入口。纯文本题和选项题共用「问题」题头，多题可切换题号，选项题另显示题型。下一行显示题干，较长时在题头内滚动。纯文本题直接在底部回复栏输入，文本框与按钮同行居中，单行起步，超过四行后在框内滚动。选项依次编号，允许自定义输入时编辑区与操作按钮共用底部回复栏，末题待答数显示在操作区，选项名左对齐，说明仅在悬停或聚焦信息图标时显示为浮层。选项和自由输入区域限制高度并独立滚动，翻页和提交位于底部操作栏。会话底部区域根据可用高度收敛，给聊天正文留出阅读空间。默认作答区不显示 `question · pending`、执行 ID 或原请求 JSON，普通 `ask_user` 提交时收起问卷，保存和回执核对沿原命令在后台处理。已确认的工具执行异常沿原工具结果显示。普通页不在输入框上方重复显示 `轮次：failed`；历史上下文来源错误显示可读原因，原代码保留在失败记录中。
 
 根 `desktop` 选择的 [Native renderer](../src/native.tsx)消费共享 Questionnaire。普通问题等待期间保留同一会话的主输入表单和草稿，结构化问卷下方显示单行主输入栏。问卷通过原 `interaction.answer` 提交，点击内置「跳过」提交原 schema 的 null，同一 Run 收到取消信息后继续。等待 `ask_user` 答案时，[主输入准入](../src/native-input.ts)阻止发送，Composer 的同一个按钮在原任务可停止时提供 `command.cancel`。待决页暂时省略该卡，且原 Run 和 `ask_user` 执行仍在等候时，继续保留门禁。确认问卷结束后，主输入恢复现有发送准入，草稿等待用户手动发送。计划答复和 MCP 来源／凭据使用原交互呈现。跨会话未发送文本按原 Store／Session 页面缓存保留，并沿私有草稿读取链自动持久化与恢复。普通界面不提供显式保存按钮。未知／失败回答保留原意图，只查询原 Command，不再次 POST。
 
@@ -92,7 +92,7 @@ Windows 隔离实窗延迟个人目录读取，首次进入在读取完成后一
 
 同日最终反馈增量（SHA256前缀680d088cd6ed）已在上述macOS隔离树实窗复验。后台保存失败只显示可关闭Toast，无输入下红字；关闭后继续编辑不重复，确认保存恢复后的新故障重新提示。退出保存失败记录 false ACK、Main取消提示调用、解除输入屏障的顺序，页面没有重复红字或Toast，输入仍可编辑；恢复保存后正常退出并冷开，最新正文一致。首发单独补测注入真实错误码 draft_storage_unavailable，点击后55ms出现“消息没有发送”，原文完整且无Main send／submit，恢复后冷开一致；该独立补测1项通过，Provider请求为0。前一综合夹具在首发阶段使用带 fixture_ 前缀的非产品错误码，却期待专门文案而失败，原失败保留，不将其整例改记成功。原生退出错误框由夹具拦截并记录调用与文案，没有肉眼验证系统框外观或点击体验；上述呈现资格不覆盖该系统UI、完整安装版或其他平台。本机原始证据已缺失。
 
-renderer 的页面 Map 分别保存步骤与 JSON fallback 草稿，身份固定 Store/source/presentation Session/id/revision/inputDigest。切换会话、新建会话及待决后页替换不会搬移或清理原草稿；读取失败和卡片未出现在 bounded pending 页也不证明终态。Main 已核准确 accepted answer_saved 回执时只清原键，观察到同原卡的新 revision/inputDigest 或非 pending 状态时才清理对应旧键。关闭页面进程不保证未提交问卷草稿恢复，持久原 Answer journal 仍负责未知回执。
+桌面 `ask_user` 无法呈现选项时优先恢复原自由回答分支，保留题目键、原长度约束和明确的跳过选项。无格式限制时提交文本，可接收单项的字符串数组用整段原文作为一项。无法映射文本时在卡内说明，不展示原 JSON。原服务继续校验原请求。renderer 的页面 Map 分别保存问卷步骤和其他工具的 JSON fallback 草稿，身份固定 Store/source/presentation Session/id/revision/inputDigest。切换会话、新建会话及待决后页替换不会搬移或清理原草稿；读取失败和卡片未出现在 bounded pending 页也不证明终态。Main 已核准确 accepted answer_saved 回执时只清原键，观察到同原卡的新 revision/inputDigest 或非 pending 状态时才清理对应旧键。关闭页面进程不保证未提交问卷草稿恢复，持久原 Answer journal 仍负责未知回执。
 
 隔离测试中的“保留草稿”只保存原Main私有主输入，不要求业务History已经完整读取，不向 dev／prod 显示。已受理的原保存版本被消费后，下一次显式保存先读取并核对同一草稿身份、范围、空正文、准确后继修订及Main已提交的原Command／修订消费凭据，再同步 CAS；不凭受理回执或空正文猜测修订，其他写入者保存非空或空正文均保留原冲突。凭据缺失或被有界缓存淘汰时保守保留冲突，普通重新进入会话可读取实际修订。核对只推进保存的预期修订，正文与批注在点击时捕获；等待期间的新编辑留在输入框，下一次保存才写入。切换视图或退出后的迟到成功／失败不继续保存或污染新视图；当前读取失败和实际保存失败仍显示。[发送与保存回归](../test/isolated/native-new-conversation-dom.test.tsx)覆盖立即／未知后确认、后续编辑、独立清空、保存竞争与迟到范围；[真实私有库回归](../test/isolated/native-prompt-draft-store.test.ts)另核提交失败不发布消费凭据、冷读、保存失效和缓存上限。原保存调用显式不依赖History，原pending防重、generation／Session／revision CAS及迟到scope更新guard保持；发送／回答等原业务操作的门禁不变。[原完整读归属DOM](../test/isolated/native-read-ownership-dom.test.tsx)核普通界面无按钮、未编辑时不额外保存，显式测试模式仍在History GET held时保存准确原文，迟到A回执不改B草稿／修订且零业务提交。此前原macOS问答整窗口的全部流程／断言／10秒读取／45秒driver／120秒整例证据及原完整默认真实失败归[当时进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-13统一回归发现的-native-私有草稿保存)。
 
@@ -142,7 +142,7 @@ renderer 的页面 Map 分别保存步骤与 JSON fallback 草稿，身份固定
 
 含计划审阅的冷历史先核对工具位置。已经挂载的[原审阅历史](../src/native-interaction-history.tsx)将本次读取加入 `SessionPage` 的首次显示，读取结果一并接入首屏。实时审阅切到原回执时在同一消息位置按已观察的审阅身份暂留只读正文和展开状态。暂留预览使用与实时和历史方案相同的卡片尺寸。[首次显示回归](../../../packages/ui/test/isolated/desktop-session-page-render.test.tsx)核对多个读取、已显示会话和切换代次。
 
-[待审判定](../src/native-input.ts)在根会话有待审计划时隐藏主输入、队列及权限控件，原执行仍在等待时可跨越待审列表的暂时缺页。计划审阅沿用 footer 的 124px 控制区，完整附件就绪前仅在正文区提供读取与重试。意见过长时在编辑区内滚动。左下角保留跳过，右下角有非空白意见时只发送修改建议，清空后才可明确点击实施。审阅期间暂停客户端的队列观察与操作，结束后重新读取原队列，恢复开合状态、主草稿及权限控件。实施使用 `approve` 和原文「开始实施此计划」，跳过使用 `deny`，专用回复使用 `revise` 和所输入的原文。带 `asUserMessage` 的答复和用户消息在[同一存储事务](../../../packages/agent/src/storage/sqlite/interactions/README.md)落地。计划回复使用原 Interaction 身份保存的页面草稿。
+[待审判定](../src/native-input.ts)在根会话有待审计划时隐藏主输入、队列及权限控件，原执行仍在等待时可跨越待审列表的暂时缺页。计划审阅沿用 footer 的 124px 控制区，完整附件就绪前仅在正文区提供读取与重试。意见过长时在编辑区内滚动。意见输入与操作按钮共用圆角回复栏。输入框与右侧按钮同行居中，窄窗收紧按钮内边距，意见超过两行时在输入框内滚动。「跳过」始终位于主操作左侧，有非空白意见时主操作只发送修改建议，清空后才可明确点击实施。审阅期间暂停客户端的队列观察与操作，结束后重新读取原队列，恢复开合状态、主草稿及权限控件。实施使用 `approve` 和原文「开始实施此计划」，跳过使用 `deny`，专用回复使用 `revise` 和所输入的原文。带 `asUserMessage` 的答复和用户消息在[同一存储事务](../../../packages/agent/src/storage/sqlite/interactions/README.md)落地。计划回复使用原 Interaction 身份保存的页面草稿。
 
 [会话输入](../src/native-input.ts)为普通消息声明可修订计划的能力。服务端只在会话已有计划时提供该能力。明确的修订仍从原标准输入发送，审阅沿原版卡片和会话底部面板，计划标签由会话的模式选择控制。
 
@@ -306,7 +306,7 @@ renderer 按已核实有限 wire size 接收完整 EOF，严格 UTF-8/JSON 后�
 
 原生窗口权限控制由 main 调用公共 Client 的五个有限读写/回执方法，renderer 只提交封闭选择。权限面板展示实际根 Session、工作区读取范围和摘要；诊断面板的模式三选、是否设为默认、信任及撤销保留显式选择，子会话只读。普通 Native 的发送前项目准备沿[当前输入路径](session-controls.md#原会话输入区权限与停止)执行。main 在点击时固定原 Store、Session/root、Workspace、观察修订与摘要，同在途选择仅提交一次。未知结果保留原 commandId 与范围，在切换后也只核实原 mutation；CAS 冲突不自动重试，必须重新读取并再次选择。计划审阅答复不授予这些权限。
 
-当前权限事实读取失败或观察流重置/失联时，main 不再向窗口提供旧的可写权限事实；窗口说明暂不可核实并提供显式重新读取入口。迟到的旧视图读取失败不能禁用或改绑新视图。网络释放与刷新只影响调用者网络，不停止所属 Service/Run；原权限意图在视图外显示。现有能力缺席时保持只读；实际授权目录管理边界见下方独立说明。
+当前权限事实读取失败或观察流重置/失联时，main 不再向窗口提供旧的可写权限事实；窗口说明暂不可核实并提供显式重新读取入口。迟到的旧视图读取失败不能禁用或改绑新视图。网络释放与刷新只影响调用者网络，不停止所属 Service/Run；原权限意图在视图外显示。现有能力缺席时保持只读。
 
 [test/native-permissions.test.ts](../test/native-permissions.test.ts) 的有限 SDK port 证据覆盖重复在途选择、未知原命令、切换及迟到读取、缺 capability 与子会话只读。[test/isolated/native-permissions-electron.test.ts](../test/isolated/native-permissions-electron.test.ts) 则使用真实 macOS Electron main/preload/React 窗口、私有构建 Service、SQLite 和本机兼容模型计数端点，实际键盘保存模式/default、信任/撤销，提交后真实 HTTP socket 丢失只查询原命令，以及竞争修改产生真实 `host_control_conflict`。显式失联读取使写入口不可用，重新核实恢复实际事实；两个原 Session 的 Run 均为零，Provider 请求为零，退出清理所属实际 PID。这是当前开发制品的限定窗口证据，不代表旧正式入口已切换、完整安装制品或其他平台通过。
 
@@ -320,11 +320,7 @@ renderer 按已核实有限 wire size 接收完整 EOF，严格 UTF-8/JSON 后�
 
 本输入切片最终受影响 Native 组合实测 12 文件、24 项、170 条 Bun 断言通过（约 64 秒）；新原输入真实窗口 fixture 另含 29 条 Node 断言。Desktop 类型、10 个归属代码文件 Biome 与文档结构检查通过；未运行共享 dist 或全 workspace 构建。
 
-普通 Native 在输入区的审批方式菜单提供“当前会话授权”，以独立、可关闭且有界滚动的 Dialog 复用 `PermissionGrantsPanel` 和原清除回执／未知查询；此业务入口不开放诊断 SessionTools。切换会话关闭原目录，原观察与确认不迁移。原生授权目录由 [main 原观察与意图控制器](../electron/permission-grants.ts) 调用公开 `listPermissionGrants/clearPermissionGrants/getPermissionMutation`，通过封闭 IPC 提供实际所选 Session 的页面。分页固定原 upperSeq 和 epoch；下一页 epoch 漂移拒绝，不能将 root 模式事实当作 child 授权。renderer 展示原 Store/Session/Workspace、规则与精确资源 scope、完整 presentation、真实消费 bindings、审批与执行来源及 scopeDigest；私有主体与完整策略证据不进入目录。当前主机公共授权规则决定是否允许管理子会话；UI 自身不授予管理权限。
-
-用户明确核对观察到的 Session/epoch 后，main 固定原 commandId/Store/范围与 CAS；同一在途观察只提交一次。未知结果保持原意图，切换后也仅查询原 mutation，不更换 ID 或重发 POST；其他 Session 仍可只读查询。冲突需要重新读取后再次明确选择。读取失败或观察流失效会去掉旧可写目录，迟到响应不进入另一视图。清除不启动 Run/Model、不撤回已执行效果，组件卸载及网络释放也不停止所属 Service。[main 范围测试](../test/native-grants.test.ts) 和 [共享实际 DOM 键盘测试](../../../packages/ui/test/permission-grants-dom.test.tsx)覆盖精确原 child 范围、观察漂移、缺 capability、重复提交与 late 结果。
-
-[实际 Electron 授权目录测试](../test/isolated/native-grants-electron.test.ts) 从真实临时 SQLite/Core 已接受的两份会话范围授权启动私有构建 Service 与窗口。实际键盘清除后断开真实 HTTP 回应 socket，切换会话查询原 ID，原清除 POST 仅一次，另一会话原授权仍在；另一真实 host Command 造成 epoch 冲突时拒绝且不重试。失败 GET 使清除只读，退出核实所属实际 Service PID 消失，随后 readonly 重开确认两 Session 的原 Run/Model 执行数量没有增加。该窗口 fixture 含 13 条实际 Node 断言；它是 macOS 开发制品证据，尚不代表完整安装、旧正式入口切换、child 窗口清除或 Linux/Windows 资格。
+桌面权限菜单只提供三种审批模式。主会话、子会话和诊断面板均不提供授权目录或清除操作，Electron [请求解码回归](../test/native-grants.test.ts)核对旧的读取、清除和回执查询请求均被拒绝。其他客户端和共享授权接口保持原有能力。
 
 2026-11-08 本轮整仓复核让该授权目录夹具选择实际主 renderer，避免辅助窗口先出现时未找到会话；全部13条窗口断言和冷读检查通过。默认候选中的权限审批改用独立 Shell 探针，Files 写入继续按当前透明业务权限直接执行，文件读取失败使用真实非普通文件对象；不能再要求普通 Files 自动审核额外弹卡。 同轮默认候选实际已走过 Shell 单次人工批准、唯一自身 Job、Files 写入和真实非普通文件读取失败，但完整 `native-bundle` 仍在缺失文件链接的旧错误提示断言失败：现有 `messageFile.open` 调用经非业务 `report` 吞掉异常，未出现夹具要求的 alertdialog。该调用与通用错误显示行为在基线已相同，本轮未改；本次窗口前缀不能写成完整候选／冷开整例通过。 远端桌面展示接管合并后，原答案 unknown 查询改用 Main 已返回的准确目标 Store／Session，即使 UI 正在保留上一页也独立恢复；读权限和新写入仍等待当前选择核验，原查询不补发答案。恢复继续共用同一选择读取槽，避免该读取占住原答案查询。
 
@@ -334,7 +330,7 @@ renderer 按已核实有限 wire size 接收完整 EOF，严格 UTF-8/JSON 后�
 
 同一会话观察恢复期间，后台 `select` 等待中的 state 通知只暂停操作，不关闭同 generation／Store／Session／viewSelection／historyEpoch 的原历史扫描；任一读取身份变化或离开父会话仍撤销原扫描。`preserveHistory` 同时约束准备阶段与完成接管，避免通知使慢速历史反复重读。[读取归属 DOM 回归](../test/isolated/native-read-ownership-dom.test.tsx)用挂起的选择回执与历史读取覆盖中途通知保持扫描、historyEpoch 变化撤销；这是隔离 React DOM／受控桥接证据，不代证完整 Electron 或真实模型旅程。
 
-[普通 Native DOM 回归](../test/isolated/native-read-ownership-dom.test.tsx)以 `testDiagnostics:false` 从审批方式菜单打开目录，核完整 presentation／scope／bindings／审批与执行来源，清除前确认、双击只提交一次、unknown 原 command 查询，以及切会话拒绝迟到目录，其他诊断入口保持关闭。该测试与实际普通 renderer 逐步观察分别记录资格，DOM 不代证真实窗口完整旅程。
+[普通 Native DOM 回归](../test/isolated/native-read-ownership-dom.test.tsx)在关闭诊断入口的会话中打开权限菜单，核对仅有三种审批模式。
 
 2026-11-06 至 11-07 在 macOS、Bun 1.4.4、Electron 44.3 的隔离真实 Service／SQLite／Shell 窗口中，普通构建关闭诊断入口，逐步观察到权限菜单可达授权目录、完整范围与来源换行可读、明确确认清除后 revision 1→2 且重读为空。原会话新审批默认仅此次，双击只新增一次回答；模拟回答回执丢失后原卡显示 unknown 且禁用，外部效果只增加一次。同一 renderer 的恢复过程中，新的私人草稿🙂与阅读位置 600 不变；重连后自动核对原意图，原卡退役、权限与输入恢复，稳定等待不增加调用或效果。随后明确选择新的会话范围授权，普通退出／冷重开并显式选择原会话后，调用与效果保持；下一轮复用原范围只增加两次业务调用及一次 Shell 效果，reviewer 次数保持 4、无新审批。原已清除授权保持 revoked，新授权保持 active，同 Store 未被替换。上述连续旅程包含投递、待批、unknown、终态接管、完整目录与冷后复用，最终调用计数 17、外部效果 6；使用固定高风险 reviewer 和受控业务 Provider，不证明真实模型分类质量、完整安装或其他平台资格。整页重载不保未显式保存的普通草稿与 DOM 阅读缓存，沿原产品限制，不把旧现场重载恢复计为同 renderer 草稿保持。现行 private schema 11／12 的备份维护限制仍按原范围保留，不将普通冷重开称为备份恢复通过。
 
@@ -424,7 +420,7 @@ Native 有独立分页 Context reader，因此仅此宿主以 `readContextOnSele
 
 真实子进程、Electron 与私有文件测试统一位于 [test/isolated](../test/isolated)；fixture 留在 `test/`，迁位后修正实际入口相对路径，原断言保留。未以 checker 例外替代进程隔离归属。
 
-本次管理、刷新与迁位后的完整 Native/共享权限组合实测 24 文件、45 项、308 条 Bun 断言全通过（约 70 秒）；新管理窗口的 18 条 Node 断言、一次 Provider 和所属 PID 消失包括在其中。Desktop 类型、局部 Biome、文档结构与测试归属检查通过；未运行共享 dist 或全 workspace 构建。相同窗口的暂时加载仅保留只读观察，真实刷新失败仍清除可写事实；此区分同时覆盖原授权目录和 Context 消费者。
+本次管理、刷新与迁位后的完整 Native/共享权限组合实测 24 文件、45 项、308 条 Bun 断言全通过（约 70 秒）；新管理窗口的 18 条 Node 断言、一次 Provider 和所属 PID 消失包括在其中。Desktop 类型、局部 Biome、文档结构与测试归属检查通过；未运行共享 dist 或全 workspace 构建。相同窗口的暂时加载仅保留只读观察，真实刷新失败仍清除可写事实；此区分适用于 Context 消费者。
 
 原生手动压缩和重置由 [main 压缩意图控制器](../electron/compression.ts) 调用公开 Service API；[Context 面板](../src/native-context.tsx) 只提交当前 observation ID 与完整重点，不能提供 Store、selection 或旧 compression ID 作为权威。Main 写前独立读取会话状态，核对原 Store、根会话、空闲与 selection。Context 面板另外核对所观察的压缩点，重点按原 UTF-8 全文提交。输入框和面板发起的新手动压缩发送当前已选模型和思考档位，原申请保存同一选择。窗口保留最多 128 项原意图，同一 Store／会话的在途申请串行。再次明确发起相同手动压缩时先查原 Command。服务明确找不到结果待核对的原申请或报告原申请派发失败时，重新预检后沿用原 ID 和完整请求。普通查询及完成事件只读取原结果。原 Command 的 accepted/applied 与原 Run 的 completed/failed 分别展示。历史压缩原 Store/Session、覆盖序号、原 ModelExecution 与触发来源原样读取，没有重标 BodyRef。
 
@@ -458,7 +454,7 @@ Native 的 [消息投影](../src/native-presentation.ts)将准确 `firstOutput: 
 
 [真实恢复整例](../test/isolated/native-restored-compression-input.test.tsx)使用实际压缩、公开 backup/restore、两次全新 Service／Client／Caller 与完整 NativeDesktop DOM，核真实父回调、确认前零正文读取、完整原 request／metadata／当前 cursor／多块 IPC、Close 和迟到 Main open 回复的 Session 取消。原压缩／Execution／Run／Command 保持，恢复后全 GET／Model0；[同 Session DOM 回归](../test/native-context-dom.test.tsx)另保跨 Session 不显示入口。最终五个唯一原完整作业28文件105pass／1027Bun断言，原压缩窗口另41Node断言和两个所属 PID 退出；准确红绿与冻结输入见[进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-10恢复后-native-压缩原输入入口)。新 DOM 整例没有 Node 私有 UI 数据库，实际草稿不可用告警明确确认；布局替身不证明新的 preload／Electron／installed 恢复窗口。已有原压缩、Model 输入窗口分别复验其原范围，完整 P5／P6 与阶段退出仍未闭合。
 
-[Native 输入选择](../src/native-input.ts) 使用点击时已核实的 active Command 和 Run：手动压缩或重置期间普通文本封存原 afterRunId/contextSelectionId 为 follow-up，普通活动工作同样封存为 follow-up，只有队列条目旁的显式引导才封存 targetRunId 为 steer；空闲才创建新轮次。Native 显式启用 portable controller 的 active Command 读取，其他 portable 宿主默认行为不变。持久通知刷新每个 Promise 只执行一次实际 GET；dirty 的后继读取在下一事件循环启动，明确用户请求只等待已捕获的读取，再做自身核对，不等待全部通知或 Model 完成。授权目录只读 GET 同 Context 一样使用此前成功选择的原 Workspace，避免后继通知暂时清空 snapshot 时误当切换；清除授权仍要求当前 fresh snapshot，临时加载不能扩大写资格。
+[Native 输入选择](../src/native-input.ts) 使用点击时已核实的 active Command 和 Run：手动压缩或重置期间普通文本封存原 afterRunId/contextSelectionId 为 follow-up，普通活动工作同样封存为 follow-up，只有队列条目旁的显式引导才封存 targetRunId 为 steer；空闲才创建新轮次。Native 显式启用 portable controller 的 active Command 读取，其他 portable 宿主默认行为不变。持久通知刷新每个 Promise 只执行一次实际 GET；dirty 的后继读取在下一事件循环启动，明确用户请求只等待已捕获的读取，再做自身核对，不等待全部通知或 Model 完成。Context 读取沿用此前成功选择的原 Workspace。
 
 [压缩范围测试](../test/native-compression.test.ts)、[输入选择测试](../test/native-input.test.ts)、[真实窗口](../test/isolated/native-compression-electron.test.ts)与[实际活动 Model 刷新 barrier](../test/isolated/native-refresh-active.test.ts)核对完整重点、真实摘要与经公开校验的下一持久 ModelInput、旧可见历史、物理回执丢失只查原命令、unsafe reset 保留原点、无点 reset 和冷启动只读零额外 Provider、维护输入原 follow-up 以及不受后继 GET 阻塞的准确 steer。窗口含 33 条 Node 断言并核实两次原 Service PID 已退出；Provider 仅为自有本机固定兼容 SDK，不涉及远端服务。
 

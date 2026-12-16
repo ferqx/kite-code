@@ -1,6 +1,5 @@
 import type {
   CallerCommandRequest,
-  ClearPermissionGrantsRequest,
   Command,
   Execution,
   ExtensionCommandRequest,
@@ -14,7 +13,6 @@ import type {
   ModelInputPage,
   ModelSettingsOperation,
   ModelSettingsView,
-  PermissionGrantPage,
   PermissionMutation,
   ProviderSettingsRequest,
   Run,
@@ -297,7 +295,6 @@ export type NativeSelection = {
   readonly canReadConversationWindow?: boolean;
   readonly canReadModelInput?: boolean;
   readonly canReadTrajectory?: boolean;
-  readonly canReadPermissionGrants?: boolean;
   readonly permissionUnavailable?: boolean;
   readonly permissionModeRefreshing?: boolean;
   readonly workspaceUnavailable?: boolean;
@@ -381,7 +378,6 @@ export type NativeConversationResult = {
   };
   code?: string;
 };
-export type NativeGrantFacts = { observationId: number; page: PermissionGrantPage };
 export type NativeRecommendedModel = { modelId: string; reasoningEffort?: NativeReasoningEffort };
 export type NativeShellPreference = 'auto' | 'git-bash' | 'powershell' | 'powershell-7';
 export type NativeWorktreeSettingsFacts = {
@@ -567,15 +563,6 @@ export function isPendingSessionMutation(phase: NativeSessionSubmission['phase']
   return phase === 'saved' || phase === 'submitting' || phase === 'unknown';
 }
 
-export type NativeGrantSubmission = {
-  sessionId: string;
-  workspaceId: string;
-  observationId: number;
-  intent: ClearPermissionGrantsRequest;
-  phase: 'saved' | 'submitting' | 'unknown' | 'applied' | 'failed';
-  error?: string;
-  receipt?: PermissionMutation;
-};
 export type NativeRecoveryFacts = {
   observationId: number;
   storeId: string;
@@ -709,7 +696,6 @@ export type NativeState = {
   readonly inputSubmissions: readonly InputMetadata[];
   readonly callerSubmissions?: readonly NativeCallerMetadata[];
   readonly callerUnavailable?: boolean;
-  readonly grantSubmissions?: readonly NativeGrantSubmission[];
   readonly contextSubmissions?: readonly ContextSubmission[];
   readonly compressionSubmissions?: readonly NativeCompressionSubmission[];
   readonly sessionSubmissions?: readonly NativeSessionSubmission[];
@@ -1246,16 +1232,6 @@ export type NativeRequest =
     }
   | { method: 'lookupCompression'; generation: number; commandId: string }
   | {
-      method: 'grants.read';
-      generation: number;
-      sessionId: string;
-      afterSeq?: string;
-      upperSeq?: string;
-      revision?: string;
-    }
-  | { method: 'grants.clear'; generation: number; observationId: number }
-  | { method: 'lookupGrant'; generation: number; commandId: string }
-  | {
       method: 'modelInputs.list';
       generation: number;
       readId: string;
@@ -1537,7 +1513,6 @@ export type NativeResult =
   | { kind: 'session.message.fork.result'; submission: NativeSessionSubmission }
   | NativeContextFacts
   | NativeContextResultFacts
-  | NativeGrantFacts
   | NativeState
   | ModelInputPage
   | NativeModelInputOpen

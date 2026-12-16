@@ -825,9 +825,31 @@ try {
   );
   const reviewInput = review.getByRole('textbox', { name: '审阅意见', exact: true });
   const panel = page.locator('.plan-review-composer');
-  assert.equal(await panel.evaluate((el) => el.getBoundingClientRect().height), 124);
+  const reviewLayout = () =>
+    panel.evaluate((el) => {
+      const skip = el.querySelector('button')!.getBoundingClientRect();
+      const input = el.querySelector('textarea')!.getBoundingClientRect();
+      return {
+        height: el.getBoundingClientRect().height,
+        overflow: el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth,
+        skipLeft: skip.left - el.getBoundingClientRect().left,
+        skipHeight: skip.height,
+        inline:
+          input.right <= skip.left &&
+          Math.abs(input.top + input.height / 2 - skip.top - skip.height / 2) < 1,
+        sizes: [...el.querySelectorAll('h3, textarea, button')].map(
+          (node) => getComputedStyle(node).fontSize,
+        ),
+      };
+    });
+  const emptyLayout = await reviewLayout();
+  assert.equal(emptyLayout.height, 124);
+  assert.equal(emptyLayout.overflow, false);
+  assert.equal(emptyLayout.skipHeight, 32);
+  assert.equal(emptyLayout.inline, true);
+  assert.deepEqual(emptyLayout.sizes, ['13px', '13px', '13px', '13px']);
   await reviewInput.fill(metadata.feedback);
-  assert.equal(await panel.evaluate((el) => el.getBoundingClientRect().height), 124);
+  assert.deepEqual(await reviewLayout(), emptyLayout);
   const revise = review.getByRole('button', { name: '发送修改建议', exact: true });
   await revise.waitFor();
   assert.equal(await approve.count(), 0);

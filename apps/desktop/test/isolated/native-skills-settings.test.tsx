@@ -282,7 +282,20 @@ test('only an installed Skill can be uninstalled, and the directory refreshes af
     });
     expect(calls).toHaveLength(2);
     expect(calls[1]?.selection.skillVersion).toBe('c'.repeat(64));
-    expect(dialog()).toBeNull();
+    expect(confirm.disabled).toBe(true);
+    expect(confirm.getAttribute('aria-busy')).toBe('true');
+    expect(confirm.querySelector('[data-button-spinner][data-active]')).not.toBeNull();
+    expect(button(dialog()!, '取消').disabled).toBe(true);
+    await act(async () => {
+      document.dispatchEvent(
+        new document.defaultView!.KeyboardEvent('keydown', {
+          key: 'Escape',
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(dialog()).not.toBeNull();
     expect(button(panel, '更多技能操作').disabled).toBe(true);
     expect(
       button(panel, '更多技能操作').querySelector('[data-button-spinner][data-active]'),
@@ -1124,7 +1137,12 @@ test.each([
     expect(oldCalls).toBe(1);
     expect(delivered).toEqual([]);
     if (operation === 'catalogue' || operation === 'document') await refresh(bridge);
-    else await uninstall();
+    else {
+      // Let the confirmation dialog restore focus before reopening the menu.
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+      expect(host.ownerDocument.activeElement).toBe(button(panel, '更多技能操作'));
+      await uninstall();
+    }
     expect(pendingCalls).toBe(2);
     expect(delivered).toHaveLength(1);
     expect(oldCalls).toBe(1);

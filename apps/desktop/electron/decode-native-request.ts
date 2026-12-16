@@ -957,7 +957,6 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
   for (const key of ['revision', 'observationId'])
     if (
       method !== 'interaction.answer' &&
-      method !== 'grants.read' &&
       method !== 'background.child.open' &&
       !(stringRevision && key === 'revision') &&
       fields[method as NativeRequest['method']].includes(key) &&
@@ -1427,7 +1426,7 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
       !sequence(input.offset))
   )
     throw Error('invalid_native_request');
-  if (method === 'messages' || method === 'modelInputs.list' || method === 'grants.read') {
+  if (method === 'messages' || method === 'modelInputs.list') {
     if (method === 'messages' && input.previews !== undefined && input.previews !== true)
       throw Error('invalid_native_request');
     if (
@@ -1470,12 +1469,7 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
       )
         throw Error('invalid_native_request');
     }
-    for (const key of [
-      'afterSeq',
-      'upperSeq',
-      'beforeSeq',
-      ...(method === 'grants.read' ? ['revision'] : []),
-    ])
+    for (const key of ['afterSeq', 'upperSeq', 'beforeSeq'])
       if (
         input[key] !== undefined &&
         (typeof input[key] !== 'string' ||

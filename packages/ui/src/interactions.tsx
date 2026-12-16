@@ -10,7 +10,7 @@ import { Button } from './desktop/ui';
 import { ActionInputForm } from './index';
 import { isMcpSourceReview, McpSourceReview } from './mcp-source-review';
 import { type PlanReviewAttachment, type PlanReviewDraft, PlanReviewPanel } from './plan-review';
-import { questionForm } from './question';
+import { desktopAskUserForm, type QuestionForm, questionForm } from './question';
 import { type QuestionAnswerDraft, Questionnaire, questionDraftKey } from './questionnaire';
 
 export type InteractionAnswer = NonNullable<Interaction['answer']>;
@@ -103,8 +103,14 @@ function PlainInteractionCard({
       attachment,
     });
   const request = interaction.request;
-  const structuredQuestion =
-    interaction.kind === 'question' && !!onAnswer && !!questionForm(request);
+  const answerable = interaction.kind === 'question' && !!onAnswer;
+  const askUser = answerable && interaction.definitionId === 'ask_user';
+  const form = answerable
+    ? askUser
+      ? desktopAskUserForm(request)
+      : questionForm(request)
+    : undefined;
+  const structuredQuestion = askUser || !!form;
   const approvalOptions = readApprovalOptions(request);
   return (
     <article
@@ -189,6 +195,7 @@ function PlainInteractionCard({
             interaction={interaction}
             disabled={disabled}
             onAnswer={onAnswer}
+            form={form}
             initialDraft={initialQuestionDraft}
             onDraftChange={onQuestionDraftChange}
           />
@@ -230,6 +237,7 @@ function InteractionMaterials({ interaction }: { interaction: Interaction }) {
 }
 
 function QuestionAnswerForm({
+  form,
   interaction,
   disabled,
   onAnswer,
@@ -239,6 +247,7 @@ function QuestionAnswerForm({
   interaction: Interaction;
   disabled: boolean;
   onAnswer: (interaction: Interaction, answer: InteractionAnswer) => void | Promise<void>;
+  form?: QuestionForm;
   initialDraft?: QuestionAnswerDraft;
   onDraftChange?: (draft: QuestionAnswerDraft) => void;
 }) {
@@ -247,7 +256,6 @@ function QuestionAnswerForm({
     request && typeof request === 'object' && !Array.isArray(request) ? request.schema : undefined;
   // Lock synchronously: repeated Enter events in the same React render cannot send twice.
   const busy = useRef(false);
-  const form = questionForm(request, interaction.definitionId === 'ask_user');
   async function submit(answers: unknown) {
     if (busy.current) return;
     busy.current = true;
@@ -266,6 +274,12 @@ function QuestionAnswerForm({
         disabled={disabled}
         onSubmit={submit}
       />
+    );
+  if (interaction.definitionId === 'ask_user')
+    return (
+      <p className="questionnaire-error" role="alert">
+        当前问题的回答格式不支持文本输入，无法提交。
+      </p>
     );
   return (
     <ActionInputForm

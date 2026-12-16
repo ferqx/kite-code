@@ -589,7 +589,6 @@ export function releaseReads(
   this.inputReads.release();
   this.attachmentReads.release();
   this.inputDirectory?.abort.abort();
-  this.grants.release();
   this.context.release();
   this.recovery.release();
   this.fileRecovery.release();

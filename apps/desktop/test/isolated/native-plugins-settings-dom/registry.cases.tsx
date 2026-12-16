@@ -124,15 +124,20 @@ export function registerRegistryTests() {
       const repoInput = modal.querySelector<HTMLInputElement>('input[id$="-repo"]')!;
       const repoHint = doc.getElementById(repoInput.getAttribute('aria-describedby')!)!;
       expect(repoHint.closest('[hidden], .sr-only')).toBeNull();
-      expect(repoInput.placeholder).toBe('owner/repo 或 https://github.com/owner/repo');
-      expect(repoHint.textContent).toBe('仅支持含 plugin.json 的公开仓库根目录。');
-      const version = modal.querySelector('details')!;
-      expect(version.open).toBe(false);
-      expect(version.querySelector('summary')?.textContent).toBe('指定版本（可选）');
+      expect(repoInput.placeholder).toBe('仓库链接或 owner/repo');
+      expect(repoHint.textContent).toBe('公开仓库根目录需包含 plugin.json');
+      const toggle = button('指定版本', modal);
+      const version = doc.getElementById(toggle.getAttribute('aria-controls')!)!;
+      expect(version.hidden).toBe(true);
+      await press(toggle);
+      expect(version.hidden).toBe(false);
       const versionInput = version.querySelector('input')!;
       expect(versionInput.placeholder).toBe('分支、标签或 40 位提交编号');
       const versionHint = doc.getElementById(versionInput.getAttribute('aria-describedby')!)!;
-      expect(versionHint.closest('details')).toBe(version);
+      expect(version.contains(versionHint)).toBe(true);
+      expect(doc.activeElement).toBe(versionInput);
+      await press(toggle);
+      expect(version.hidden).toBe(true);
       expect(versionHint.textContent).toContain('留空使用默认分支');
       expect(button('添加插件', modal)).toBeUndefined();
       await type(repo);
@@ -265,6 +270,11 @@ export function registerRegistryTests() {
         await type(repo);
         await press(button('检查仓库'));
         expect(button('检查仓库').getAttribute('aria-disabled')).toBe('true');
+        expect(
+          button('检查仓库').querySelector('[data-button-spinner][data-active]'),
+        ).not.toBeNull();
+        expect(button('指定版本').disabled).toBe(true);
+        expect(button('取消').disabled).toBe(false);
         await render('workspace-b');
         await act(async () => {
           delayed.resolve({ kind: 'settings.plugins.inspection', inspection });

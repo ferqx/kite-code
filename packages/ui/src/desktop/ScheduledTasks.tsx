@@ -85,6 +85,7 @@ export function ScheduledTasks(props: ScheduledTasksProps & { backLinkHost?: HTM
     editorFocusOwner.current = next;
     setEditor(next);
   }
+  const [editorSaving, setEditorSaving] = useState(false);
   const closeEditor = () => setEditor((current) => (current === editor ? undefined : current));
   const content = (
     <>
@@ -252,7 +253,7 @@ export function ScheduledTasks(props: ScheduledTasksProps & { backLinkHost?: HTM
         </div>
       )}
       {editor && dialogHost && (
-        <Dialog open onOpenChange={(open) => !open && closeEditor()}>
+        <Dialog open onOpenChange={(open) => !open && !editorSaving && closeEditor()}>
           <DialogPortal container={dialogHost}>
             <div className="kite-client scheduled-dialog-layer" data-window-modal="">
               <DialogOverlay
@@ -262,6 +263,7 @@ export function ScheduledTasks(props: ScheduledTasksProps & { backLinkHost?: HTM
               <DialogContent
                 portalled={false}
                 showOverlay={false}
+                closeDisabled={editorSaving}
                 className="scheduled-dialog"
                 aria-describedby={undefined}
                 onInteractOutside={(event) => event.preventDefault()}
@@ -273,7 +275,12 @@ export function ScheduledTasks(props: ScheduledTasksProps & { backLinkHost?: HTM
                 }}
               >
                 <DialogTitle>{editor.task ? '编辑定时任务' : '新建定时任务'}</DialogTitle>
-                <ScheduledTaskEditor props={props} task={editor.task} onClose={closeEditor} />
+                <ScheduledTaskEditor
+                  props={props}
+                  task={editor.task}
+                  onClose={closeEditor}
+                  onSavingChange={setEditorSaving}
+                />
               </DialogContent>
             </div>
           </DialogPortal>

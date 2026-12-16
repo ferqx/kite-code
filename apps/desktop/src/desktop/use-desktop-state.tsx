@@ -28,7 +28,6 @@ import type {
   NativeCreation,
   NativeDirectory,
   NativeDraft,
-  NativeGrantFacts,
   NativeHistoryChange,
   NativeState,
   NativeWorktreePreparation,
@@ -576,7 +575,6 @@ export function useDesktopState(
     nextId: string | null;
   }>();
   const [originalDraft, setOriginalDraft] = useState<NativeDraft>();
-  const [grantFacts, setGrantFacts] = useState<NativeGrantFacts>();
   const [queueFocusKey, setQueueFocusKey] = useState(0);
   const [editor, setEditor] = useState<DesktopEditor>('auto');
   const [settingsRevision, setSettingsRevision] = useState(0);
@@ -1121,8 +1119,6 @@ export function useDesktopState(
     setFailedReads,
     parentHistoryVisible,
     state,
-    grantFacts,
-    setGrantFacts,
     preparing,
     noteSaveQueue,
     directory,

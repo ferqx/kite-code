@@ -1,4 +1,13 @@
-import { Button, Dialog, DialogContent, DialogDescription, DialogTitle } from '@kite-ai/ui/desktop';
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  SettingsActionIcon,
+} from '@kite-ai/ui/desktop';
 import { createContext, type ReactNode, type Ref, useContext, useRef } from 'react';
 
 export const NativeSettingsDetailNavigation = createContext(false);
@@ -142,17 +151,22 @@ export function NativeSettingsDiscard({
       }}
     >
       <DialogContent
-        className="kite-client native-settings-discard"
-        showCloseButton={false}
+        layout="prompt"
+        className="native-settings-discard"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           discardCancel.current?.focus();
         }}
         onInteractOutside={(event) => event.preventDefault()}
       >
-        <DialogTitle>放弃未保存的修改？</DialogTitle>
-        <DialogDescription>当前表单的更改还没有保存。</DialogDescription>
-        <div className="native-settings-discard-actions">
+        <DialogHeader>
+          <DialogTitle>
+            <SettingsActionIcon name="info" />
+            放弃未保存的修改？
+          </DialogTitle>
+          <DialogDescription>当前表单的更改还没有保存。</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
           <Button ref={discardCancel} variant="outline" onClick={() => onClose()}>
             继续编辑
           </Button>
@@ -166,7 +180,7 @@ export function NativeSettingsDiscard({
           >
             放弃更改
           </Button>
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

@@ -46,6 +46,11 @@ test('managed MCP rejects a mismatched source and stale Session; only queries th
       await render('workspace-a', 'session-b');
       expect(button('连接 MCP')).toBeDefined();
       await press(button('登录 MCP'));
+      const login = button('在外部浏览器登录').closest('[role="dialog"]')!;
+      expect(login.classList.contains('dialog-prompt')).toBe(true);
+      expect(login.querySelector('.dialog-title')?.textContent).toBe('MCP 登录');
+      expect(login.querySelector('bdi')?.textContent).toBe('Docs');
+      expect(doc.activeElement).toBe(button('稍后登录'));
       expect(send.some(({ method }) => method === 'settings.plugins.mcp.submit')).toBeFalse();
       await press(button('在外部浏览器登录'));
       expect(send.find(({ method }) => method === 'settings.plugins.mcp.submit')).toMatchObject({
@@ -59,7 +64,7 @@ test('managed MCP rejects a mismatched source and stale Session; only queries th
       expect(doc.querySelector('[role="dialog"] [role="alert"]')?.textContent).toContain(
         '暂时无法确认',
       );
-      await press(button('稍后登录'));
+      await press(button('关闭', login));
       expect(button('登录 MCP')).toBeUndefined();
       await press(button('核对原操作'));
       expect(
@@ -1222,3 +1227,79 @@ test('staged OAuth and new OAuth apps share an install-only card without exposin
       },
     ],
   ));
+
+for (const outcome of ['cancelled', 'completed', 'outcome_unknown', 'failed'] as const) {
+  test(`MCP login cancellation only acts on its original command and handles ${outcome}`, async () => {
+    const stop = Promise.withResolvers<NativeResult>();
+    const receipt = (phase: typeof outcome | 'pending'): NativeResult => ({
+      kind: 'settings.plugins.mcp.submission',
+      submission: {
+        commandId: 'login-command',
+        operation: 'login',
+        phase,
+        ...(phase === 'pending' && { cancellable: true as const }),
+      },
+    });
+    await settingsFixture(
+      async ({ render, send, button, doc }) => {
+        await render('workspace-a', 'session-b');
+        await press(button('应用'));
+        await press(settingsTab(doc, 'MCP'));
+        await press(button('管理 Docs（来自 modern-web-guidance）'));
+        await press(button('登录 MCP'));
+        const modal = doc.querySelector('.native-mcp-login-dialog')!;
+        await press(button('在外部浏览器登录', modal));
+        const cancel = button('取消登录', modal);
+        expect(cancel.disabled).toBe(false);
+        await act(async () => {
+          cancel.click();
+          cancel.click();
+        });
+        expect(cancel.disabled).toBe(true);
+        expect(cancel.textContent).toBe('取消登录');
+        expect(modal.querySelector('[data-button-spinner][data-active]')).toBeNull();
+        expect(button('在外部浏览器登录', modal).disabled).toBe(true);
+        expect(send.filter((r) => r.method === 'settings.plugins.mcp.cancel')).toMatchObject([
+          {
+            sessionId: 'session-b',
+            serverId: managedServer,
+            commandId: 'login-command',
+          },
+        ]);
+        await act(async () => {
+          if (outcome === 'completed') stop.reject(Error('already_completed'));
+          else stop.resolve(receipt(outcome));
+        });
+        if (outcome === 'cancelled') expect(modal.isConnected).toBe(false);
+        else {
+          expect(modal.isConnected).toBe(true);
+          if (outcome === 'failed') expect(button('重新登录', modal).disabled).toBe(false);
+          else {
+            expect(modal.textContent).toContain(
+              outcome === 'completed' ? '登录已完成' : '核对原操作',
+            );
+            expect(button('重新登录', modal)).toBeUndefined();
+            await press(button('关闭', modal));
+          }
+        }
+        expect(send.filter((r) => r.method === 'settings.plugins.mcp.submit')).toHaveLength(1);
+      },
+      async (input) => {
+        if (input.method === 'settings.plugins.mcp.read')
+          return {
+            ...mcpFacts,
+            admitted: true,
+            canConnect: true,
+            loginAllowed: true,
+            reason: undefined,
+            submissions: [],
+          };
+        if (input.method === 'settings.plugins.mcp.submit') return receipt('pending');
+        if (input.method === 'settings.plugins.mcp.cancel') return stop.promise;
+        if (input.method === 'settings.plugins.mcp.lookup') return receipt(outcome);
+        return undefined;
+      },
+      [remotePlugin],
+    );
+  });
+}

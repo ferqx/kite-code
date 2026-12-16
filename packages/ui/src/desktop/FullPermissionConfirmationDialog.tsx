@@ -1,5 +1,3 @@
-import { TriangleAlertIcon } from '@hugeicons/core-free-icons';
-import { HugeiconsIcon } from '@hugeicons/react';
 import type { ComponentProps } from 'react';
 import {
   AlertDialog,
@@ -11,6 +9,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from './components/ui/alert-dialog';
+import { ButtonSpinner } from './components/ui/spinner';
 
 export const fullPermissionConfirmationCopy = {
   zh: {
@@ -40,6 +39,7 @@ type ConfirmationProps = {
   onOpenChange(open: boolean): void;
   onConfirm(): void;
   confirmDisabled?: boolean;
+  confirmPending?: boolean;
   onCloseAutoFocus?: ComponentProps<typeof AlertDialogContent>['onCloseAutoFocus'];
 };
 
@@ -55,20 +55,14 @@ export type ApplicationConfirmationDialogProps = ConfirmationProps &
 /** Fixed presentation only; the caller owns admission and all business actions. */
 export function ApplicationConfirmationDialog(props: ApplicationConfirmationDialogProps) {
   const { open, onOpenChange, onConfirm, confirmDisabled, onCloseAutoFocus } = props;
+  const { confirmPending } = props;
   const text = confirmationCopy(props);
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
+    <AlertDialog open={open} onOpenChange={(next) => !confirmPending && onOpenChange(next)}>
       <AlertDialogContent className="full-permission-dialog" onCloseAutoFocus={onCloseAutoFocus}>
-        <AlertDialogHeader className="full-permission-header">
-          <AlertDialogTitle className="full-permission-title">
-            <HugeiconsIcon
-              className="full-permission-title-icon"
-              icon={TriangleAlertIcon}
-              aria-hidden="true"
-            />
-            <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{text.title}</span>
-          </AlertDialogTitle>
-          <AlertDialogDescription asChild className="full-permission-description">
+        <AlertDialogHeader>
+          <AlertDialogTitle className="full-permission-title">{text.title}</AlertDialogTitle>
+          <AlertDialogDescription asChild>
             <div>
               <p className="full-permission-intro">{text.description}</p>
               {props.kind === 'full-permission' && (
@@ -81,9 +75,19 @@ export function ApplicationConfirmationDialog(props: ApplicationConfirmationDial
             </div>
           </AlertDialogDescription>
         </AlertDialogHeader>
-        <AlertDialogFooter className="full-permission-footer">
-          <AlertDialogCancel>{text.cancel}</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" disabled={confirmDisabled} onClick={onConfirm}>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={confirmPending}>{text.cancel}</AlertDialogCancel>
+          <AlertDialogAction
+            variant="destructive"
+            disabled={confirmDisabled || confirmPending}
+            aria-busy={confirmPending || undefined}
+            onClick={(event) => {
+              // A mutation owns dismissal until the request settles.
+              if (confirmPending !== undefined) event.preventDefault();
+              onConfirm();
+            }}
+          >
+            <ButtonSpinner active={!!confirmPending} />
             {text.confirm}
           </AlertDialogAction>
         </AlertDialogFooter>

@@ -722,7 +722,8 @@ test('file picker explains an unloaded host, preserves the draft and keeps ordin
 
 async function dismissAttachmentLimit(message: string, useEscape = false) {
   const dialog = document.querySelector<HTMLElement>('[role="alertdialog"]');
-  expect(dialog?.textContent).toContain('无法添加附件');
+  expect(dialog?.classList.contains('dialog-prompt')).toBe(true);
+  expect(dialog?.querySelector('.dialog-title')?.textContent).toBe('无法添加附件');
   expect(dialog?.textContent).toContain(message);
   const close = [...dialog!.querySelectorAll('button')].find(
     (button) => button.textContent === '知道了',

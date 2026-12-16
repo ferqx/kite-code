@@ -1,5 +1,6 @@
 import {
   Button,
+  ButtonSpinner,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -7,6 +8,7 @@ import {
   DialogHeader,
   DialogTitle,
   Input,
+  SettingsActionIcon,
 } from '@kite-ai/ui/desktop';
 import { useId, useRef, useState } from 'react';
 import { useNativeErrorFeedback } from './native-error-feedback';
@@ -41,9 +43,9 @@ export function NativeSessionSectionDialog({
   return (
     <Dialog open onOpenChange={(open) => !open && !saving.current && onClose()}>
       <DialogContent
-        className="kite-client native-management-dialog max-w-sm gap-3 border-border p-5"
+        layout="prompt"
+        className="native-management-dialog"
         ref={setHost}
-        showCloseButton={false}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           input.current?.focus();
@@ -55,7 +57,10 @@ export function NativeSessionSectionDialog({
         }}
       >
         <DialogHeader>
-          <DialogTitle>{rename ? '重命名分区' : '新建分区'}</DialogTitle>
+          <DialogTitle>
+            <SettingsActionIcon name={rename ? 'edit' : 'plus'} />
+            {rename ? '重命名分区' : '新建分区'}
+          </DialogTitle>
           <DialogDescription className="sr-only">
             {rename ? '修改分区名称。' : moveSession ? '创建分区并移入所选会话。' : '创建空分区。'}
           </DialogDescription>
@@ -124,9 +129,12 @@ export function NativeSessionSectionDialog({
             </Button>
             <Button
               type="submit"
+              variant="default"
+              className="primary"
               disabled={pending || !available || name.trim() === initialName}
               aria-busy={pending || undefined}
             >
+              <ButtonSpinner active={pending} />
               {rename ? '保存' : '创建分区'}
             </Button>
           </DialogFooter>

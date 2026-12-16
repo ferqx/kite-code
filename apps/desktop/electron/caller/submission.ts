@@ -552,17 +552,6 @@ export async function invokeSubmission(
       }
       break;
     }
-    case 'grants.read':
-      result = await this.grants.read(request);
-      break;
-    case 'grants.clear':
-      if (this.permissionUnavailable || this.controller.snapshot?.sessionId !== this.selected)
-        throw new ClientError('permission_observation_unavailable');
-      result = await this.grants.clear(request.observationId);
-      break;
-    case 'lookupGrant':
-      result = await this.grants.lookup(request.commandId);
-      break;
     default:
       throw new ClientError('invalid_native_request');
   }

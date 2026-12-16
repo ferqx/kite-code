@@ -629,12 +629,12 @@ export async function verifyPluginConnections(
       await addDialog
         .getByRole('textbox', { name: '仓库地址', exact: true })
         .getAttribute('placeholder'),
-      'owner/repo 或 https://github.com/owner/repo',
+      '仓库链接或 owner/repo',
     );
     await screenshot('github-plugin-placeholder');
-    await addDialog.getByText('指定版本（可选）', { exact: true }).click();
+    await addDialog.getByRole('button', { name: '指定版本', exact: true }).click();
     await addDialog.getByText(/留空使用默认分支/).waitFor();
-    await addDialog.getByText('指定版本（可选）', { exact: true }).click();
+    await addDialog.getByRole('button', { name: '指定版本', exact: true }).click();
     await addDialog
       .getByRole('textbox', { name: '仓库地址', exact: true })
       .fill('kite-test/team-notes');

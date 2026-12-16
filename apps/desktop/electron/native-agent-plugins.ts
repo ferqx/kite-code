@@ -834,7 +834,14 @@ export class NativeAgentPlugins {
     }
     if (request.method === 'settings.plugins.mcp.cancel') {
       const pending = mcp.submissions.find((row) => row.commandId === request.commandId);
-      if (!application || !mcp.cancel || !pending || !submission(pending, request)?.cancellable)
+      const originalSubmission = pending && submission(pending, request);
+      if (
+        !mcp.cancel ||
+        !pending ||
+        !originalSubmission?.cancellable ||
+        (!application &&
+          (originalSubmission.operation !== 'login' || initial.transport !== 'streamable-http'))
+      )
         throw new ClientError('plugin_mcp_submission_unavailable');
       const value = submission(await mcp.cancel(request.commandId), request);
       check();
