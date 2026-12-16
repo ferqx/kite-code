@@ -8,6 +8,7 @@ import {
 import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import type { ReactNode, Ref } from 'react';
 import { appStatus, trialDraft, type useAppInstall } from './native-app-catalogue';
+import { ConnectionCountdown } from './native-app-token-installation';
 import {
   type NativeCatalogueConnection,
   nativeCatalogueConnections,
@@ -250,7 +251,7 @@ export function InstallButton({
   details,
   setupHint,
   form,
-  pending,
+  deadline,
   onInstall,
 }: {
   app: Pick<PluginApp, 'entryId' | 'name' | 'personalToken' | 'credentialGuide'>;
@@ -259,12 +260,12 @@ export function InstallButton({
   details?: boolean;
   setupHint?: string;
   form?: string;
-  pending?: boolean;
+  deadline?: number;
   onInstall?(trigger: HTMLElement): void;
 }) {
   const settingsCopy = useTranslation('settings');
 
-  const busy = pending || installation.busy === app.entryId;
+  const busy = deadline !== undefined || installation.busy === app.entryId;
   const check = !form && details && installation.needsCheck(app.entryId);
   const label = check ? settingsCopy('checkConnectionResult') : settingsCopy('connect');
   const hint =
@@ -290,8 +291,15 @@ export function InstallButton({
       disabled={!!installation.busy || busy || disabled}
       onClick={onInstall ? (event) => onInstall(event.currentTarget) : undefined}
     >
-      {busy ? <ButtonSpinner active /> : !check && <StoreIcon name="Plus" size={15} />}
-      {busy && details ? settingsCopy('pluginStorefrontConnecting') : label}
+      {deadline !== undefined ? (
+        <ConnectionCountdown deadline={deadline} />
+      ) : busy ? (
+        <ButtonSpinner active />
+      ) : (
+        !check && <StoreIcon name="Plus" size={15} />
+      )}
+      {deadline === undefined &&
+        (busy && details ? settingsCopy('pluginStorefrontConnecting') : label)}
     </Button>
   );
 }

@@ -1,13 +1,21 @@
+/* Portalled prompts can be the client root themselves. */
+:is([role="dialog"], [role="alertdialog"]) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
 /* Small decisions and forms. Panel dialogs keep their own scrolling and sizing. */
 .kite-client.dialog-prompt {
   --button-radius: 9999px;
   --dialog-button-padding: 12px;
+  --dialog-title-icon-size: 16px;
+  --dialog-section-gap: 12px;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  width: min(448px, 100vw - 32px);
+  width: min(44rem, 100vw - 32px);
   max-height: calc(100dvh - 32px);
-  gap: 12px;
+  gap: var(--dialog-section-gap);
   padding: 16px 16px 12px;
   border-color: var(--composer-border-color);
   border-radius: 20px;
@@ -21,13 +29,13 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  gap: 8px;
+  gap: var(--dialog-section-gap);
   overflow-y: auto;
   text-align: left;
 }
 .dialog-prompt .dialog-title {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 8px;
   margin: 0;
   color: var(--foreground);
@@ -36,9 +44,8 @@
 }
 .dialog-prompt .dialog-title > svg {
   flex: none;
-  width: 15px;
-  height: 15px;
-  margin-top: 2px;
+  width: var(--dialog-title-icon-size);
+  height: var(--dialog-title-icon-size);
 }
 .dialog-prompt .dialog-description {
   margin: 0;
@@ -48,7 +55,8 @@
 .dialog-prompt .dialog-description > p {
   margin: 0;
 }
-.dialog-prompt > form {
+.kite-client.dialog-prompt > form {
+  gap: var(--dialog-section-gap);
   min-height: 0;
   min-width: 0;
   grid-template-columns: minmax(0, 1fr);
@@ -56,8 +64,7 @@
 .dialog-prompt :is(input, label) {
   font-size: inherit;
 }
-.kite-client.dialog-prompt input[data-slot="input"] {
-  height: 38px;
+.kite-client.dialog-prompt :is([data-slot="input"], [data-slot="select-trigger"]) {
   border-radius: 10px;
   padding-inline: 12px;
 }
@@ -79,12 +86,12 @@
   gap: 6px;
 }
 .kite-client.dialog-prompt .dialog-footer > button {
-  min-height: 32px;
+  min-height: 2rem;
   height: auto;
   max-width: 100%;
   padding: 5px var(--dialog-button-padding);
   border-radius: var(--button-radius);
-  font-size: 13px;
+  font-size: inherit;
   line-height: 20px;
   font-weight: 500;
   white-space: normal;
@@ -97,6 +104,30 @@
 }
 .dialog-prompt[role="alertdialog"] .dialog-footer > button:only-child:hover {
   background: var(--primary-hover);
+}
+.dialog-prompt .dialog-title > .kite-plugin-identity {
+  flex: none;
+  width: calc(var(--dialog-title-icon-size) + 8px);
+  height: calc(var(--dialog-title-icon-size) + 8px);
+}
+.dialog-prompt .dialog-title .kite-plugin-brand-icon {
+  inline-size: var(--dialog-title-icon-size);
+  block-size: var(--dialog-title-icon-size);
+}
+@media (min-width: 640px) and (min-height: 480px) {
+  .kite-client.dialog-prompt {
+    --dialog-title-icon-size: 20px;
+    --dialog-button-padding: 16px;
+    padding: 28px 28px 24px;
+    --dialog-section-gap: 20px;
+    font-size: 14px;
+  }
+  .dialog-prompt .dialog-title {
+    gap: 10px;
+    font-size: 17px;
+    line-height: 24px;
+    font-weight: 600;
+  }
 }
 @media (max-width: 290px) {
   .kite-client.dialog-prompt {

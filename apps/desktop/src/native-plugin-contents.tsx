@@ -161,6 +161,15 @@ export function PluginContents({
               bundledVersion,
             ])}
             account={account}
+            needsConnection={
+              !!app &&
+              !disabled &&
+              item.available &&
+              (!plugin ||
+                plugin.account === 'missing' ||
+                plugin.account === 'reauth' ||
+                plugin.account === 'pending')
+            }
             catalogue={preview?.tools}
             partial={preview?.partial}
             app={app}
@@ -459,6 +468,7 @@ function ServerContents({
   target,
   account,
   catalogue,
+  needsConnection,
   partial,
   autoRead,
   disclosure,
@@ -471,6 +481,7 @@ function ServerContents({
   target?: ServerScope;
   account?: AccountScope;
   catalogue?: readonly NativePluginTool[];
+  needsConnection: boolean;
   partial?: boolean;
   autoRead: boolean;
   onAccountChange?(): void;
@@ -667,7 +678,11 @@ function ServerContents({
             </h3>
             {(!noPage || failed) && (
               <span className="plugin-catalogue-note" role={failed ? 'alert' : undefined}>
-                {settingsCopy('toolsUnavailable')}
+                {settingsCopy(
+                  needsConnection && !source && !failed
+                    ? 'connectToViewToolList'
+                    : 'toolsUnavailable',
+                )}
               </span>
             )}
             {noPage && (

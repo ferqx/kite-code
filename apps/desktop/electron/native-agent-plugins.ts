@@ -490,6 +490,15 @@ export class NativeAgentPlugins {
       if (this.closed || check().installation !== installation)
         throw new ClientError('plugin_mcp_scope_changed');
     };
+    if (request.operation === 'cancelConnection') {
+      const reply = await port({
+        ...scope,
+        operation: 'cancelConnection',
+        attemptId: request.attemptId,
+      });
+      if (reply.kind !== 'connectionCancelled') throw new ClientError('plugin_mcp_scope_changed');
+      return { kind: 'settings.plugins.connectionCancelled' };
+    }
     const discover = () => this.globalTools.read(port, scope, checkInstallation);
     if (request.operation === 'tools') {
       const result = await discover();
@@ -534,7 +543,13 @@ export class NativeAgentPlugins {
       this.globalTools.invalidate(serverId);
       const observation = previous.value;
       return request.operation === 'save'
-        ? port({ ...scope, operation: 'save', observation, secret: request.secret })
+        ? port({
+            ...scope,
+            operation: 'save',
+            observation,
+            secret: request.secret,
+            ...(request.attemptId && { attemptId: request.attemptId }),
+          })
         : port({ ...scope, operation: request.operation, observation });
     };
     const sequence = ++this.accountSequence;

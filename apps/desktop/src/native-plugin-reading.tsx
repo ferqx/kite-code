@@ -18,7 +18,7 @@ import type { NativePluginRequest, NativePluginTool } from './plugin-bridge';
 function PromptSample({ text, icon }: PluginApp['examples'][number]) {
   const settingsCopy = useTranslation('settings');
 
-  const { copyState, copyMessage } = useTextCopy(text);
+  const { copyState, copyMessage } = useTextCopy(text, undefined, false, 'inline');
   return (
     <button
       type="button"

@@ -210,39 +210,54 @@ const menuItem = (panel: HTMLElement, label: string) =>
     (item) => item.textContent === label,
   )!;
 
-test('a failed configuration change reports once without inserting an error into the editor', async () =>
-  fixture(async ({ host, panel, bridge, render }) => {
-    const errors: string[] = [];
-    const onError = (message: string) => errors.push(message);
-    let failure: NativeUserMcpSubmission | undefined;
-    const controlled = {
-      ...bridge,
-      async request(input: NativeUserMcpRequest) {
-        if (input.method !== 'settings.userMcp.submit') return bridge.request(input);
-        failure = {
-          ...original,
-          operation: input.operation,
-          phase: 'failed',
-          error: 'mcp_source_exists',
-        };
-        return failure;
-      },
-    } as NativeBridge;
-    await render({ bridge: controlled, onError });
-    await act(async () => button(host, '添加自定义 MCP').click());
-    await act(async () => {
-      type(panel, '名称', 'Knowledge');
-      type(panel, 'URL 或命令', 'https://example.com/mcp');
-    });
-    await act(async () => button(panel, '添加').click());
-    expect(failure).toBeDefined();
-    expect(errors).toEqual(['此名称的 MCP 服务已存在，请使用其他名称。']);
-    expect(panel.querySelector('[role="alert"]')).toBeNull();
-    expect(button(panel, '添加').disabled).toBe(false);
-    await render({ bridge: controlled, onError, submissions: [failure!] });
-    expect(errors).toHaveLength(1);
-    expect(panel.querySelector<HTMLInputElement>('[aria-label="名称"]')?.value).toBe('Knowledge');
-  }));
+for (const mode of ['failed', 'rejected', 'pending'])
+  test(`MCP add failure stays in the form without a toast (${mode})`, async () =>
+    fixture(async ({ host, panel, bridge, render }) => {
+      const errors: string[] = [];
+      const onError = (message: string) => errors.push(message);
+      let failure: NativeUserMcpSubmission | undefined;
+      const controlled = {
+        ...bridge,
+        async request(input: NativeUserMcpRequest) {
+          if (input.method !== 'settings.userMcp.submit') return bridge.request(input);
+          if (failure) return bridge.request(input);
+          failure = {
+            ...original,
+            operation: input.operation,
+            phase: 'failed',
+            error: 'mcp_source_exists',
+          };
+          if (mode === 'rejected') throw Error('mcp_source_exists');
+          if (mode === 'pending') return { ...failure, phase: 'pending' };
+          return failure;
+        },
+      } as NativeBridge;
+      await render({ bridge: controlled, onError });
+      await act(async () => button(host, '添加自定义 MCP').click());
+      await act(async () => {
+        type(panel, '名称', 'Knowledge');
+        type(panel, 'URL 或命令', 'https://example.com/mcp');
+      });
+      await act(async () => button(panel, '添加').click());
+      expect(failure).toBeDefined();
+      if (mode === 'pending') {
+        expect(button(panel, '正在添加…').disabled).toBe(true);
+        await render({ bridge: controlled, onError, submissions: [failure!] });
+      }
+      expect(errors).toEqual([]);
+      expect(panel.querySelector('[role="alert"]')?.textContent).toContain(
+        '此名称的 MCP 服务已存在，请使用其他名称。',
+      );
+      expect(button(panel, '添加').disabled).toBe(false);
+      if (mode === 'failed') await render({ bridge: controlled, onError, submissions: [failure!] });
+      expect(errors).toEqual([]);
+      expect(panel.querySelectorAll('[role="alert"]')).toHaveLength(1);
+      expect(panel.querySelector<HTMLInputElement>('[aria-label="名称"]')?.value).toBe('Knowledge');
+      await act(async () => type(panel, '名称', 'Other'));
+      await act(async () => button(panel, '添加').click());
+      expect(panel.textContent).toBe('');
+      expect(errors).toEqual([]);
+    }));
 
 test('STDIO form submits ordered arguments, explicit environment names and a working directory', async () =>
   fixture(async ({ host, panel, calls, render }) => {

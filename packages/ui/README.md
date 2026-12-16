@@ -136,7 +136,7 @@ Shell 工具行与当前工具的思维链摘要使用原命令或已核实的�
 
 `SessionSummary.worktreePreparation` 使用同一会话行的旋转图标反馈创建或正在取消，并提供对应无障碍描述。已有待输入和运行状态优先，整行仍可打开。[Native 首发工作树](../../apps/desktop/docs/session-controls.md#native-新对话准备与首次发送)
 
-[工作树准备工具行](src/desktop/WorktreePreparationActivity.tsx)沿用会话工具详情的展开控件。失败摘要和错误代码在同一个日志框顶部依次显示，随详情一起展开和收起。已保存的 Git 命令、纯文本输出和退出码在框内可滚动查看，标明截断或缺少退出结果。宿主提供操作时，36px 高的胶囊按钮在展开内容底部靠右对齐，并排时留 8px 间距。创建中的按钮操作当前尝试，失败后的「重试」和「不在工作树上创建」提交当前输入表单，由提交按钮区分操作。[Native 首发工作树](../../apps/desktop/docs/session-controls.md#native-新对话准备与首次发送)
+[工作树准备工具行](src/desktop/WorktreePreparationActivity.tsx)沿用会话工具详情的展开控件。失败摘要和错误代码在同一个日志框顶部依次显示，随详情一起展开和收起。已保存的 Git 命令、纯文本输出和退出码在框内可滚动查看，标明截断或缺少退出结果。宿主提供操作时，32px 高的胶囊按钮在展开内容底部靠右对齐，并排时留 8px 间距。创建中的按钮操作当前尝试，失败后的「重试」和「不在工作树上创建」提交当前输入表单，由提交按钮区分操作。[Native 首发工作树](../../apps/desktop/docs/session-controls.md#native-新对话准备与首次发送)
 
 会话的全选快捷键在焦点或选区位于终端时选择该终端文本。工作树日志及内联 Shell 使用 [useTerminalText](src/desktop/use-terminal-text.ts) 保留选区内的文本，取消选择后呈现最新快照。Desktop 的后台 Shell 详情沿用同一行为。
 
@@ -148,7 +148,7 @@ Shell 工具行与当前工具的思维链摘要使用原命令或已核实的�
 
 桌面会话搜索通过 `@kite-ai/ui/desktop/session-search` [专用入口](src/desktop/SessionSearch.tsx) 复用搜索面板，桌面 bundle 同步产出 `SessionSearch.js`，不依赖桌面总出口或会话 Markdown。普通 Web 使用本地对话框；Native 的窗口层序和当前目录准入由 [Desktop owner](../../apps/desktop/docs/window-and-navigation.md#侧栏会话搜索) 负责。
 
-公共 Input、Textarea 和 SelectTrigger 通过 [form-control](src/desktop/components/ui/form-control.ts) 共用 `ui-form-control` 标记、字体和 8px 圆角。独立字段与原生文本框沿用[桌面样式](src/desktop/style.css)的 `--field-background`，不画边框和阴影。键盘聚焦时使用 `--field-focus-background`，无效字段优先显示 `--error-background`。嵌入式编辑器由外层绘制底色，选择菜单顶部的搜索框保持透明。强制颜色模式下使用系统轮廓。公共Select的浮层选项直接消费同一圆角token。右栏表单与底栏沿用RightSidebar背景，容器只提供布局和表单内选择器形态变量，PillSelectTrigger在表单内使用常规圆角。
+公共 Input、Textarea 和 SelectTrigger 通过 [form-control](src/desktop/components/ui/form-control.ts) 共用 `ui-form-control` 标记、字体和 8px 圆角。默认 Button、单行 Input 和 SelectTrigger 的高度统一为 2rem（32px）。居中表单的操作按钮沿用这一高度，长文案换行时按内容增高。独立字段与原生文本框沿用[桌面样式](src/desktop/style.css)的 `--field-background`，不画边框和阴影。键盘聚焦时使用 `--field-focus-background`，无效字段优先显示 `--error-background`。嵌入式编辑器由外层绘制底色，选择菜单顶部的搜索框保持透明。强制颜色模式下使用系统轮廓。公共Select的浮层选项直接消费同一圆角token。右栏表单与底栏沿用RightSidebar背景，容器只提供布局和表单内选择器形态变量，PillSelectTrigger在表单内使用常规圆角。
 
 公共控件自行负责图文对齐：[Select](src/desktop/components/ui/select.tsx)的箭头保持块级、不可收缩的14px图标，选项勾选由Radix `ItemIndicator asChild`直接挂到SVG；[DropdownMenu](src/desktop/components/ui/dropdown-menu.tsx)的单选与复选标记同样消费 `--ui-icon-size` 并在固定图标位中居中，消除行内SVG基线产生的额外高度。胶囊选择器的 `.pill-select-label` 使用 `text-align: start`，在宽控件与长名称截断时仍紧随前置图标；[TabsTrigger](src/desktop/components/ui/tabs.tsx)与[Badge](src/desktop/components/ui/badge.tsx)分别提供6px、4px图文间距。其他按钮、输入与控件行高继续由原组件维护。
 
@@ -439,7 +439,7 @@ Composer 的图片卡片保持固定预览区域，接受宿主交付的小尺�
 
 [SessionPage](src/desktop/SessionPage.tsx) 在标题栏放置变更和执行轨迹图标。两个工具各自使用独立面板，与标签栏共用右侧分栏。
 
-[资料空间](src/desktop/OutputLibrary.tsx)在「全部资料」旁展示完整结果数量，按文件名、来源会话、文件大小和本地收集时间排版。文件名沿用交付卡片的扩展名保留方式。同一分钟内同名文件的时间显示到秒。点时间表头可切换新旧顺序，未记录时间的文件始终排在最后。排序不改变原文件目标或发起新查询。切换查询时由宿主提供上一次完整结果并标记 `stale`，列表保留绘制但暂停交互，空列表同样保留其原状态。`SessionPage` 在资料空间和插件页省略会话标题栏，来源会话激活后仍由原资料页管理浏览和预览。[共享样式](src/desktop/style.css)为三页统一居中内容宽度、顶部留白和搜索行。滚动区两侧预留等宽的原生滚动条空间，三页通过 `utility-page-filters` 共用胶囊圆角、6px 按钮间距及 `--control-selected` 选中底色。资料空间与定时任务的 `utility-page-row` 使用同一层 4% 前景色提示悬停，不增加边框或阴影。指向可用的独立 `plain` 或 `ghost` 图标按钮时，图标使用正文色。行尾的「更多」按钮本身保持透明。筛选按钮沿用 `aria-pressed` 或页签的 `aria-selected` 状态，窄区保持单行并可横向滚动。主操作复用公共 Button 默认尺寸，筛选选项采用紧凑尺寸，搜索框用公共 Input，内容宽度不超过 680px 时独占一行。
+[资料空间](src/desktop/OutputLibrary.tsx)在「全部资料」旁展示完整结果数量，按文件名、来源会话、文件大小和本地收集时间排版。文件名沿用交付卡片的扩展名保留方式。同一分钟内同名文件的时间显示到秒。点时间表头可切换新旧顺序，未记录时间的文件始终排在最后。排序不改变原文件目标或发起新查询。切换查询时由宿主提供上一次完整结果并标记 `stale`，列表保留绘制但暂停交互，空列表同样保留其原状态。`SessionPage` 将宿主的文本剪贴板写入方法通过 `ClipboardWriteContext` 提供给资料空间和插件页。插件示例由 `useTextCopy` 返回局部失败状态，重试成功后在原处显示成功标记。`SessionPage` 在资料空间和插件页省略会话标题栏，来源会话激活后仍由原资料页管理浏览和预览。[共享样式](src/desktop/style.css)为三页统一居中内容宽度、顶部留白和搜索行。滚动区两侧预留等宽的原生滚动条空间，三页通过 `utility-page-filters` 共用胶囊圆角、6px 按钮间距及 `--control-selected` 选中底色。资料空间与定时任务的 `utility-page-row` 使用同一层 4% 前景色提示悬停，不增加边框或阴影。指向可用的独立 `plain` 或 `ghost` 图标按钮时，图标使用正文色。行尾的「更多」按钮本身保持透明。筛选按钮沿用 `aria-pressed` 或页签的 `aria-selected` 状态，窄区保持单行并可横向滚动。主操作复用公共 Button 默认尺寸，筛选选项采用紧凑尺寸，搜索框用公共 Input，内容宽度不超过 680px 时独占一行。
 
 审批方式入口按输入框的实际可用宽度切换文字显示。输入框内容宽度不超过 400px 时，按钮隐藏模式名称，通过悬停提示和无障碍名称提供当前方式，菜单继续显示各模式的完整名称和说明。
 
@@ -533,7 +533,7 @@ Conversation 的 `systemKind:agent_result` 消费宿主已核实的报告来源�
 
 审批模式在[Composer](src/desktop/Composer.tsx)共用 `HandIcon`／本地 `ShieldTerminalIcon`／`ShieldAlertIcon` 表示请求批准／自动审核／完全访问，自动审核复用 `Shield01Icon` 的轮廓并在内部加入 `>_` 终端路径，沿同一Hugeicons渲染与线宽；菜单与当前模式触发器消费同一映射。完全访问的名称、说明、图标与勾选统一使用 `--permission-full-foreground`，浅色为 `#b45309`、深色为 `#fb923c`；当前触发器的静态、悬停、聚焦及读取暂停展示保持同一橙色。Full确认框的图标继续与标题同用中性色，实际确认按钮继续实红色，不改变权限确认与范围隔离。
 
-小型居中确认框与表单共用[对话框样式](src/desktop/styles/dialogs.css)。[DialogContent](src/desktop/components/ui/dialog.tsx) 使用 `layout="prompt"`，默认的 `panel` 继续服务设置、搜索、图片预览和其他专用面板。[AlertDialogContent](src/desktop/components/ui/alert-dialog.tsx) 自动采用同一布局并保留原确认语义。两者共用半透明遮罩，最大外宽 448px，距窗口边缘至少 16px，圆角 20px。标题图标和文字左对齐，标题、正文、输入和按钮使用 13px。长名称可在任意字符处换行，标题与说明区可滚动，操作按钮靠右排列，空间不足时换行。完全访问沿[Composer](src/desktop/Composer.tsx)保留原确认范围、两条风险说明和取消优先的焦点。公共[Button](src/desktop/components/ui/button.tsx)危险变体继续使用独立实色填充变量 `--destructive-fill`／`--destructive-fill-hover`／`--destructive-fill-pressed`与白字，具体色值由共享主题的深浅两套语义色维护；其他警示文字使用 `--destructive`。
+居中确认框与表单共用[对话框样式](src/desktop/styles/dialogs.css)。[DialogContent](src/desktop/components/ui/dialog.tsx) 使用 `layout="prompt"`，默认的 `panel` 继续服务设置、搜索、图片预览和其他专用面板。[AlertDialogContent](src/desktop/components/ui/alert-dialog.tsx) 自动采用同一布局并保留原确认语义。普通对话框和确认框按 dialog 与 alertdialog 角色开启原生文字拖选和复制，包括独立挂载的弹窗。两者共用半透明遮罩，距窗口边缘至少 16px，圆角 20px。确认、提示、表单和表单预览的最大外宽均为 44rem。标题、正文与操作区共用同一套间距，是否包含表单不影响布局。窗口至少 640px 宽、480px 高时，标题为 17px，标题图标为 20px，正文字号为 14px，区块间距为 20px。较小窗口使用 16px 标题图标和 12px 区块间距。长名称可在任意字符处换行，标题与说明区可滚动，操作按钮靠右排列，空间不足时换行。完全访问沿[Composer](src/desktop/Composer.tsx)保留原确认范围、两条风险说明和取消优先的焦点。公共[Button](src/desktop/components/ui/button.tsx)危险变体继续使用独立实色填充变量 `--destructive-fill`／`--destructive-fill-hover`／`--destructive-fill-pressed`与白字，具体色值由共享主题的深浅两套语义色维护；其他警示文字使用 `--destructive`。
 
 2026-10-25，Windows x64／Bun1.4.3：原Native新对话整文件82项／1666断言、UI／Desktop类型检查和定向Biome通过。实际NativeDesktop／Composer与编译CSS在隔离浏览器逐步核对浅色打开→取消→深色重开→390px换行→确认：风险保持原生两项列表、文案完整，图标与标题计算色在浅色均为 `rgb(34,34,34)`、深色均为 `rgb(237,237,237)`；底部边框0px，内边距24px，窄窗弹窗358px且两侧16px，无横向溢出或页面错误。取消保留原审批方式，明确确认后更新原控件；原Full范围隔离、取消和门禁断言保持通过。模式图标调整后，同一整文件82项／1666断言与UI类型检查再次通过；浏览器补验深浅主题菜单、Full确认、确认后入口及重复选择，举手／终端盾牌／警告盾牌清晰，浅色图标、名称、说明均为 `rgb(180,83,9)`，深色入口图标与文字均为 `rgb(251,146,60)`；修正普通触发器样式覆盖后复验静态颜色，不重复弹出已选Full的确认。终端盾牌补验菜单与底部入口路径一致，重新打开菜单及重复选择保持原审批方式，页面无错误。此为隔离模拟Bridge下的实际生产组件及样式验证，未重验完整Electron安装版。
 

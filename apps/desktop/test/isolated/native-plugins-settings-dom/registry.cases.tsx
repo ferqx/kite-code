@@ -188,6 +188,47 @@ export function registerRegistryTests() {
     );
   });
 
+  test('GitHub inspection errors replace the matching field hint and restore focus', () =>
+    settingsFixture(
+      async ({ render, button, type, doc }) => {
+        await render();
+        await press(button('应用'));
+        await press(button('添加插件'));
+        const modal = doc.querySelector('.plugin-add-dialog')!;
+        const toggle = button('指定版本', modal);
+        await press(toggle);
+        await type('3332');
+        await press(button('检查仓库', modal));
+        const address = modal.querySelector<HTMLInputElement>('input[id$="-repo"]')!;
+        const version = modal.querySelector<HTMLInputElement>('input[id$="-ref"]')!;
+        expect(doc.activeElement).toBe(address);
+        expect(address.getAttribute('aria-invalid')).toBe('true');
+        expect(modal.querySelectorAll('[role="alert"]')).toHaveLength(1);
+        expect(
+          doc.getElementById(address.getAttribute('aria-describedby')!)?.textContent,
+        ).toContain('请输入公开 GitHub 仓库地址');
+        await type(repo);
+        expect(address.hasAttribute('aria-invalid')).toBe(false);
+        expect(modal.querySelector('[role="alert"]')).toBeNull();
+        await press(toggle);
+        await press(button('检查仓库', modal));
+        expect(toggle.getAttribute('aria-expanded')).toBe('true');
+        expect(doc.activeElement).toBe(version);
+        expect(version.getAttribute('aria-invalid')).toBe('true');
+        expect(
+          doc.getElementById(version.getAttribute('aria-describedby')!)?.textContent,
+        ).toContain('版本无效');
+      },
+      async (input) => {
+        if (input.method === 'settings.plugins.inspect')
+          throw Error(
+            input.repository === '3332'
+              ? 'plugin_github_source_invalid'
+              : 'plugin_github_ref_invalid',
+          );
+      },
+    ));
+
   test('The plugin page confirms a GitHub install and presents its Profile-wide components', () =>
     settingsFixture(async ({ render, back, backLink, send, button, type, doc }) => {
       await render('workspace-a');
@@ -348,6 +389,54 @@ export function registerRegistryTests() {
       expect(send.some((request) => request.method === 'settings.plugins.install')).toBe(false);
     }));
 
+  test('GitHub installation shows only matching file progress inside the busy button', async () => {
+    const delayed =
+      Promise.withResolvers<Awaited<ReturnType<NativeSettingsRequestPort['request']>>>();
+    await settingsFixture(
+      async ({ render, send, button, type, doc, emit }) => {
+        await render('workspace-a');
+        await press(button('应用'));
+        await press(button('添加插件'));
+        await type(repo);
+        await press(button('检查仓库'));
+        const modal = doc.querySelector('.plugin-add-dialog')!;
+        const install = button('添加插件', modal);
+        await press(install);
+        const request = send.at(-1);
+        if (request?.method !== 'settings.plugins.install' || !request.progressId)
+          throw Error('missing installation progress ID');
+        const report = (completed: number, progressId = request.progressId!) =>
+          emit({
+            kind: 'settings.plugins.progress',
+            generation: 1,
+            expectedStoreId: 'store',
+            workspaceId: 'workspace-a',
+            progressId,
+            progress: { phase: 'register', completed, total: 8 },
+          });
+        await report(2, 'other');
+        expect(install.querySelector('[data-button-spinner][data-active]')).not.toBeNull();
+        await report(2);
+        expect(install.querySelector('[role="status"]')?.textContent).toBe('25%');
+        expect(install.querySelector('[data-button-spinner][data-active]')).toBeNull();
+        expect(modal.querySelector('.plugin-settings-operation-feedback')).toBeNull();
+        await report(8);
+        expect(install.querySelector('[role="status"]')?.textContent).toBe('100%');
+        expect(install.getAttribute('aria-busy')).toBe('true');
+        await press(install);
+        expect(send.filter((r) => r.method === 'settings.plugins.install')).toHaveLength(1);
+        await act(async () =>
+          delayed.resolve({ kind: 'settings.plugins.list', plugins: [plugin] }),
+        );
+      },
+      async (input) => (input.method === 'settings.plugins.install' ? delayed.promise : undefined),
+      [],
+      true,
+      undefined,
+      true,
+    );
+  });
+
   test('a retired workspace never presents or installs its delayed GitHub inspection', async () => {
     const delayed =
       Promise.withResolvers<Awaited<ReturnType<NativeSettingsRequestPort['request']>>>();
@@ -362,6 +451,7 @@ export function registerRegistryTests() {
         expect(
           button('检查仓库').querySelector('[data-button-spinner][data-active]'),
         ).not.toBeNull();
+        expect(doc.querySelector('.plugin-add-dialog progress')).toBeNull();
         expect(button('指定版本').disabled).toBe(true);
         expect(button('取消').disabled).toBe(false);
         await render('workspace-b');

@@ -14,6 +14,17 @@ import {
 } from './fixture';
 
 export function registerMarketplaceTests() {
+  test('an unconnected app without public tools explains how to view them', () =>
+    settingsFixture(async ({ render, button, doc, send }) => {
+      await render('workspace-a');
+      await press(button('查看 墨刀 详情'));
+      const tools = doc.querySelector('.plugin-page-editor .plugin-tools')!;
+      expect(tools.textContent).toContain('连接后可查看工具列表');
+      expect(tools.textContent).not.toContain('暂时无法获取工具列表');
+      expect(tools.querySelector('[role="alert"]')).toBeNull();
+      expect(send.some(({ method }) => method === 'settings.plugins.mcp.tools')).toBe(false);
+    }));
+
   test('catalogue failures stay in the active results pane and retry without resetting filters', async () => {
     let reads = 0;
     const retry = Promise.withResolvers<void>();

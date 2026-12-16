@@ -15,6 +15,7 @@ import { BrowserTasksContext, useBrowserTasks } from '../BrowserTaskCard';
 import { Composer } from '../Composer';
 import { Conversation } from '../Conversation';
 import { ConversationCache, type ConversationCacheAdmission } from '../ConversationCache';
+import { ClipboardWriteContext } from '../clipboard';
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '../components/ui/resizable';
 import { NativeScrollbars } from '../components/ui/scroll-area';
 import { Spinner } from '../components/ui/spinner';
@@ -850,17 +851,20 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
                         aria-busy={awaitingPresentation || undefined}
                       >
                         {props.beforeConversation}
-                        {standalonePage ??
-                          (props.scheduledTasks ? (
-                            <ScheduledTasks
-                              {...props.scheduledTasks}
-                              backLinkHost={scheduledBackLinkHost}
-                            />
-                          ) : props.workbench ? (
-                            <Workbench workspaces={props.workspaces} onOpen={props.onOpen} />
-                          ) : (
-                            props.diagnosticView
-                          ))}
+                        {standalonePage != null ? (
+                          <ClipboardWriteContext.Provider value={props.writeClipboardText}>
+                            {standalonePage}
+                          </ClipboardWriteContext.Provider>
+                        ) : props.scheduledTasks ? (
+                          <ScheduledTasks
+                            {...props.scheduledTasks}
+                            backLinkHost={scheduledBackLinkHost}
+                          />
+                        ) : props.workbench ? (
+                          <Workbench workspaces={props.workspaces} onOpen={props.onOpen} />
+                        ) : (
+                          props.diagnosticView
+                        )}
                         <PrepareConversationLayout prepare={prepareConversationLayout} />
                         <section
                           className="history-panel"

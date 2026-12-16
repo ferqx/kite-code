@@ -162,14 +162,24 @@ export function createPluginActions(bridge: NativeSettingsRequestPort, scope: Sc
           });
     return receipt(result, expected, commandId);
   }
-  async function credential(observationId: number, update: NativeRegistryCredentialUpdate) {
+  async function credential(
+    observationId: number,
+    update: NativeRegistryCredentialUpdate,
+    attemptId?: string,
+  ) {
     if (app) {
       if (!token || (update.operation === 'save' && typeof update.secret !== 'string'))
         throw Error('plugin_mcp_scope_changed');
       const reply = await bridge.request(
         update.operation === 'clear'
           ? { ...account, operation: 'clear', observationId }
-          : { ...account, operation: 'save', observationId, secret: update.secret! },
+          : {
+              ...account,
+              operation: 'save',
+              observationId,
+              secret: update.secret!,
+              ...(attemptId && { attemptId }),
+            },
       );
       return accountStatus(reply).credentialPresent;
     }

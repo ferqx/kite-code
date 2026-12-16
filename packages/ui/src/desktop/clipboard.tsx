@@ -15,10 +15,12 @@ export function useTextCopy(
   text: string | undefined,
   writeClipboardText?: (text: string) => Promise<void>,
   disabled = false,
+  failureFeedback: 'host' | 'inline' = 'host',
 ) {
   const uiText = useSharedLabels();
 
-  const onError = useErrorFeedback();
+  const reportError = useErrorFeedback();
+  const onError = failureFeedback === 'host' ? reportError : undefined;
   const errorCallback = useRef(onError);
   errorCallback.current = onError;
   const activity = useConversationActivity();

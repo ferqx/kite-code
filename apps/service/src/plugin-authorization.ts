@@ -30,12 +30,18 @@ export const pluginAuthorizationRequest = z.discriminatedUnion('operation', [
   z.strictObject({
     ...scope,
     operation: z.literal('save'),
+    attemptId: z.string().uuid().optional(),
     observation: digest,
     secret: z
       .string()
       .min(1)
       .max(4096)
       .regex(/^[!-~]+$/u),
+  }),
+  z.strictObject({
+    ...scope,
+    operation: z.literal('cancelConnection'),
+    attemptId: z.string().uuid(),
   }),
   z.strictObject({ ...scope, operation: z.enum(['lookup', 'cancel']), commandId }),
 ]);
@@ -75,6 +81,7 @@ const submission = z.strictObject({
   error: pluginAuthorizationError.optional(),
 });
 export const pluginAuthorizationResult = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('connectionCancelled') }),
   z.strictObject({ kind: z.literal('authorizationRequired') }),
   z.strictObject({
     kind: z.literal('status'),

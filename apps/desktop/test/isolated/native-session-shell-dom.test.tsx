@@ -1606,6 +1606,35 @@ test('session search withdraws stale results after a direct directory failure wi
   }
 });
 
+test('plugin examples retry through the native clipboard with the exact displayed text', async () => {
+  const f = fixture({ active: true }, false, undefined, true);
+  const writes: string[] = [];
+  try {
+    Object.assign(f.host.ownerDocument.defaultView!.kiteNative!, {
+      async writeClipboardText(text: string) {
+        writes.push(text);
+        if (writes.length === 1) throw Error('clipboard unavailable');
+      },
+    });
+    await f.render();
+    const plugins = [...f.host.querySelectorAll('button')].find((b) => b.textContent === '插件')!;
+    await act(async () => plugins.click());
+    await act(async () => f.query<HTMLButtonElement>('[aria-label="查看 PostHog 详情"]').click());
+    const sample = f.query<HTMLButtonElement>('.plugin-sample');
+    const text = sample.querySelector('.plugin-sample-text')!.textContent;
+    expect(text).toBe('汇总最近一周的关键产品事件趋势。');
+    await act(async () => sample.click());
+    expect(sample.title).toBe('复制示例');
+    expect(sample.querySelector('[role="alert"]')?.textContent).toContain('复制失败');
+    await act(async () => sample.click());
+    expect(writes).toEqual([text, text]);
+    expect(sample.title).toBe('已复制');
+    expect(sample.querySelector('[role="alert"]')).toBeNull();
+  } finally {
+    await f.close();
+  }
+});
+
 test('Plugins is a main view and back returns to the retained session draft without a write', async () => {
   const f = fixture({ active: true }, false, undefined, true);
   const button = (name: string) =>

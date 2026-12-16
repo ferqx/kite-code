@@ -1181,6 +1181,7 @@ for (const [slug, name, grant] of [
         expect(install.disabled).toBeFalse();
         await press(install);
         expect(saved).toBeTrue();
+        expect(install.querySelector('[role="timer"]')?.textContent).toBe('60s');
         expect(doc.querySelector('.plugin-page-editor form')).not.toBeNull();
         expect(doc.body.textContent).not.toContain(`已连接 ${name}`);
         await act(async () => connected.resolve());

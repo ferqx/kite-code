@@ -180,10 +180,25 @@ export function createProfileAppConnections(
         if (app.pluginId === pluginId && !slots.has(app.serverId))
           void ensure(app.serverId).catch(() => {});
     },
-    async changed(id: string) {
+    async changed(id: string, signal?: AbortSignal) {
       const slot = slots.get(id);
       if (slot) await retire(id, slot);
-      if (!closed && storeId) await ensure(id);
+      if (closed || !storeId) return;
+      signal?.throwIfAborted();
+      // A concurrent caller may already own a replacement. Never cancel a shared slot.
+      const existing = slots.get(id);
+      const opening = ensure(id);
+      const owned = !existing && slots.get(id);
+      const cancel = () => {
+        if (owned && !owned.active && slots.get(id) === owned)
+          void retire(id, owned).catch(() => {});
+      };
+      signal?.addEventListener('abort', cancel, { once: true });
+      try {
+        await opening;
+      } finally {
+        signal?.removeEventListener('abort', cancel);
+      }
     },
     async invalidate(id: string) {
       const slot = slots.get(id);

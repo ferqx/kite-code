@@ -395,10 +395,11 @@
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  width: min(42rem, calc(100vw - 2rem));
+  width: min(60rem, calc(100vw - 2rem));
+  max-width: none;
   min-width: 0;
   border-color: var(--border);
-  height: min(44rem, calc(100dvh - 2rem));
+  height: min(clamp(44rem, 84dvh, 68rem), calc(100dvh - 2rem));
   border-radius: 1.25rem;
   padding: 0 1rem;
   overflow: hidden;

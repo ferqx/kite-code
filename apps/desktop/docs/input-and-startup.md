@@ -481,7 +481,7 @@ Windows Mica 与 macOS Vibrancy 窗口的[启动样式](../src/native-startup.cs
 
 [启动 DOM](../test/isolated/native-startup-dom.test.tsx)沿实际 NativeDesktop 核首次等待、未核目录、空项目／无模型、两类失败、重复重试、旧响应隔离和进入后草稿保持；同轮原新对话／草稿／定时任务测试保业务断言。原[源码外 macOS 整窗口](../test/isolated/native-bundle.test.ts)核编译启动样式及首次／冷启动完成后进入原页面，保原任务、审批、冷读与退出；实际窗口不代证初始化失败矩阵。代码输入、执行结果及剩余迁移归[本轮进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-09原启动页与初始化重试)，完整 PC、安装恢复及阶段退出仍按原方案核对。
 
-表单校验和右侧文件预览失败在所属界面反馈。例行设置写入和管理操作沿用原按钮名称，等待回执期间使用现有控件的忙碌状态或重复提交限制。Shell、MCP 配置和定时任务的操作失败使用所属页面的 Toast；项目重命名和会话管理弹窗使用弹窗内的 Toast 容器，关闭提示后仍保留原表单和核对入口。会话执行循环的异常留在会话消息区，实际工具执行结果留在对应过程记录。见[客户端状态反馈规范](../../../docs/development/subsystems/clients.md#状态反馈规范)及[审批提交反馈](session-controls.md#原审批面板与授权观察)。
+表单校验和右侧文件预览失败在所属界面反馈。例行设置写入和管理操作沿用原按钮名称，等待回执期间使用现有控件的忙碌状态或重复提交限制。MCP 添加表单和服务详情中的操作失败在原面板内提示，直接请求失败和后续失败回执都不弹 Toast。Shell、MCP 列表开关和定时任务的操作失败使用所属页面的 Toast；项目重命名和会话管理弹窗使用弹窗内的 Toast 容器，关闭提示后仍保留原表单和核对入口。会话执行循环的异常留在会话消息区，实际工具执行结果留在对应过程记录。见[客户端状态反馈规范](../../../docs/development/subsystems/clients.md#状态反馈规范)及[审批提交反馈](session-controls.md#原审批面板与授权观察)。
 
 2026-11-16，Windows x64 使用[生产界面浏览器夹具](../test/prompt-send-browser-runner.fixture.ts)的 `--feedback-only` 跑过深浅主题及 1280／800px 四组。逐段核对按钮加载、回执未知的单条 Toast、刷新保留原提示、确认受理后撤下，以及首条失败在目标会话读取仍暂停时出现、接管后保留同一提示与原草稿、切换会话后撤下。受控桥只发用户点击的两次提交。[完整发送 DOM](../test/isolated/native-new-conversation-dom.test.tsx) 119 项通过，[真实文件预览窗口](../test/isolated/office-readonly-host.test.ts)复验了预览区的失败与重试。
 

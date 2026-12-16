@@ -264,7 +264,8 @@ export type NativePluginAccountRequest = {
   | { operation: 'status' }
   | { operation: 'tools' }
   | { operation: 'login' | 'clear' | 'revoke'; observationId: number }
-  | { operation: 'save'; observationId: number; secret: string }
+  | { operation: 'save'; observationId: number; secret: string; attemptId?: string }
+  | { operation: 'cancelConnection'; attemptId: string }
   | { operation: 'lookup' | 'cancel'; commandId: string }
 );
 export type NativePluginAccount = {
@@ -341,6 +342,7 @@ export type NativePluginRequest =
       ));
 
 export type NativePluginResult =
+  | { kind: 'settings.plugins.connectionCancelled' }
   | NativePluginAccount
   | {
       kind: 'settings.plugins.list';
@@ -381,6 +383,7 @@ export const nativePluginFields = {
     'operation',
     'observationId',
     'commandId',
+    'attemptId',
     'secret',
   ],
   'settings.plugins.mcp.read': mcpFields,
@@ -671,6 +674,16 @@ export function isNativePluginRequest(value: unknown): value is NativePluginRequ
         !/^[a-f0-9]{40}$/.test(v.revision)
       )
         return false;
+      if (
+        'attemptId' in v &&
+        (typeof v.attemptId !== 'string' || !/^[0-9a-f-]{36}$/.test(v.attemptId))
+      )
+        return false;
+      if (v.operation === 'cancelConnection')
+        return (
+          'attemptId' in v && !('secret' in v) && !('commandId' in v) && !('observationId' in v)
+        );
+      if ('attemptId' in v && v.operation !== 'save') return false;
       if (v.operation === 'status' || v.operation === 'tools')
         return !('observationId' in v) && !('commandId' in v) && !('secret' in v);
       if (v.operation === 'lookup' || v.operation === 'cancel')

@@ -3,7 +3,7 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import * as SelectPrimitive from '@radix-ui/react-select';
 import type { ComponentProps } from 'react';
 import { cn } from '../../lib/utils';
-import { formControlClassName } from './form-control';
+import { singleLineControlClassName } from './form-control';
 
 export const Select = SelectPrimitive.Root;
 export const SelectValue = SelectPrimitive.Value;
@@ -17,8 +17,8 @@ export function SelectTrigger({
     <SelectPrimitive.Trigger
       data-slot="select-trigger"
       className={cn(
-        formControlClassName,
-        'flex h-8 min-w-0 items-center justify-between gap-2 px-2.5 py-1 [&>span]:truncate',
+        singleLineControlClassName,
+        'flex items-center justify-between gap-2 [&>span]:truncate',
         className,
       )}
       {...props}

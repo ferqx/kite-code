@@ -2,10 +2,12 @@ export default {
   'allowComputerControl': 'Allow computer control',
   'allowBrowserControl': 'Allow browser control',
   'computerControlHint': 'Let Kite operate apps on this computer.',
-  'browserControlHint': 'Let Kite browse and interact with web pages. You can still browse manually, search, and read pages when this is off.',
+  'browserControlHint':
+    'Let Kite browse and interact with web pages. You can still browse manually, search, and read pages when this is off.',
   'controlStatusUnavailable': 'Cannot read the status of the built-in skill {0}.',
   'retryControl': 'Retry',
-  'controlAccessRequired': 'In System Settings → Privacy & Security, add and allow Kite under Accessibility or System & App Protection Overrides, then try again.',
+  'controlAccessRequired':
+    'In System Settings → Privacy & Security, add and allow Kite under Accessibility or System & App Protection Overrides, then try again.',
   'systemDefault': 'System default',
   'someAppsCouldNotBeDetected': 'Some apps could not be detected. Reopen the menu to retry.',
   'unsupportedMCPHeadersOrAuthentication': 'Unsupported MCP headers or authentication',
@@ -124,6 +126,7 @@ export default {
   'collapse': 'Collapse',
   'viewAll': 'View all',
   'viewDetails': 'View details',
+  'connectToViewToolList': 'Connect to view the tool list',
   'toolsUnavailable': 'Tools unavailable',
   'viewTools': 'View tools',
   'mcpSkillsFor0': 'MCP skills for {0}',
@@ -175,6 +178,8 @@ export default {
   'checkConnectionResult': 'Check connection result',
   'connectUsing0': 'Connect using {0}',
   'authorizeInYourDefaultBrowserAfter': 'Authorize in your default browser after installation',
+  'appConnectionTimedOut':
+    'The connection timed out. Check your token and network, then try again.',
   'pluginStorefrontConnecting': 'Connecting…',
   'installed': 'Installed',
   'updateAvailable': 'Update available',

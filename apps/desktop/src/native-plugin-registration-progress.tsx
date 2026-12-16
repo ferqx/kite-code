@@ -46,3 +46,30 @@ export function NativePluginRegistrationProgress({ progress }: { progress: Plugi
     </div>
   );
 }
+
+export function PluginRegistrationFeedback({
+  error,
+  notice,
+  progress,
+}: {
+  error: string;
+  notice?: string;
+  progress?: PluginProgress;
+}) {
+  if (!error && !notice && !progress) return null;
+  return (
+    <div className="plugin-settings-operation-feedback">
+      {error && (
+        <p className="provider-notice provider-notice-error" role="alert">
+          {error}
+        </p>
+      )}
+      {notice && (
+        <p className="plugin-settings-detail-note" role="status">
+          {notice}
+        </p>
+      )}
+      {progress && <NativePluginRegistrationProgress progress={progress} />}
+    </div>
+  );
+}

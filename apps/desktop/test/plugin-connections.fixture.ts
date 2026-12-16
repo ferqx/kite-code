@@ -173,6 +173,7 @@ export async function pluginConnectionsFixture(direct = false) {
     supportsRevocation: true,
     vaultLocked: false,
     rejectTokenSave: false,
+    holdTokenConnection: false,
     loginUnknown: false,
     launchFailed: false,
     authScopeUnavailable: false,
@@ -200,6 +201,7 @@ export async function pluginConnectionsFixture(direct = false) {
         return { kind: 'authorizationRequired' };
       return { kind: 'tools', snapshot, protocol: '2025-11-25', tools: [...tools] };
     }
+    if (input.operation === 'cancelConnection') return { kind: 'connectionCancelled' };
     const id = input.serverId;
     const binding = ports.store.pluginAccountBinding!(input.pluginId, id);
     assert.equal(input.installation, binding?.installation);
@@ -248,7 +250,7 @@ export async function pluginConnectionsFixture(direct = false) {
         loggedIn.add(id);
       } else if (input.operation === 'clear') loggedIn.delete(id);
       else throw Error('invalid_token_operation');
-      if (loggedIn.has(id)) completeConnection(id);
+      if (loggedIn.has(id) && !state.holdTokenConnection) completeConnection(id);
       else ready.delete(id);
       return status();
     }

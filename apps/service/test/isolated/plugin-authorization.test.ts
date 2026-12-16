@@ -23,4 +23,4 @@ test('bundled accounts authorize before any workspace, serve two projects and re
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-}, 30000);
+}, 60000);

@@ -44,7 +44,12 @@ import {
   appVersionLabel,
   useAppInstall,
 } from './native-app-catalogue';
-import { AppTokenInstallation, installTokenApp } from './native-app-token-installation';
+import {
+  AppTokenInstallation,
+  ConnectionTimeoutDialog,
+  installTokenApp,
+  useTokenConnection,
+} from './native-app-token-installation';
 import type { NativeSettingsEditorControl, NativeSettingsRequestPort } from './native-bridge';
 import {
   type NativeCatalogueConnection,
@@ -57,7 +62,9 @@ import { NativeMcpSettings } from './native-mcp-settings';
 import {
   checkPluginRegistration,
   type PluginMarketAction as Pending,
+  mcpChangeLabel,
   pluginError,
+  pluginSourceField,
   removePluginAndData,
   useMarketCatalogue,
   usePluginProgress,
@@ -68,7 +75,7 @@ import { PluginDescription } from './native-plugin-description';
 import { catalogueText } from './native-plugin-display';
 import { NativePluginMcpSettings, type PluginSession } from './native-plugin-mcp-settings';
 import { PluginExamples } from './native-plugin-reading';
-import { NativePluginRegistrationProgress } from './native-plugin-registration-progress';
+import { PluginRegistrationFeedback } from './native-plugin-registration-progress';
 import {
   AppCategoryIcon,
   CatalogueDetail,
@@ -83,7 +90,6 @@ import type {
   NativeInstalledPlugin,
   NativePluginComponentToggle,
   NativePluginInspection,
-  NativePluginMcpChange,
   PluginProgress,
 } from './plugin-bridge';
 
@@ -617,8 +623,43 @@ function Marketplaces({
     ].some((value) => value?.toLowerCase().includes(query));
   });
   const [panel, setPanel] = useState<Panel>();
-  const [failure, setError] = useState<'' | { readonly message: string }>('');
-  const error = failure && failure.message;
+  const [failure, setError] = useState<'' | { readonly message: string; field?: 'repo' | 'ref' }>(
+    '',
+  );
+  const field = failure ? failure.field : undefined;
+  const error = failure ? failure.message : '';
+  // Both translations size the same grid row, including when one wraps in a narrow dialog.
+  function fieldHint(name: 'repo' | 'ref') {
+    const invalid = field === name;
+    const id = `${panelId}-${name}-hint`;
+    return (
+      <div className="grid text-xs">
+        <p
+          id={invalid ? undefined : id}
+          className="col-start-1 row-start-1 text-muted-foreground"
+          style={{ visibility: invalid ? 'hidden' : 'visible' }}
+        >
+          {name === 'repo' ? (
+            <>
+              {settingsCopy('publicRepositoryRootMustContain')} <code>plugin.json</code>
+            </>
+          ) : (
+            settingsCopy('leaveBlankForTheDefaultBranch')
+          )}
+        </p>
+        <p
+          id={invalid ? id : undefined}
+          role={invalid ? 'alert' : undefined}
+          className="col-start-1 row-start-1 text-destructive"
+          style={{ visibility: invalid ? 'visible' : 'hidden' }}
+        >
+          {settingsCopy(
+            name === 'repo' ? 'enterAPublicGitHubRepositoryEg' : 'invalidVersionCheckBranchTagOr',
+          )}
+        </p>
+      </div>
+    );
+  }
   const [noticeKey, setNotice] = useState<'' | Parameters<typeof settingsCopy>[0]>('');
   const notice = noticeKey && settingsCopy(noticeKey);
   const [repository, setRepository] = useState('');
@@ -648,6 +689,11 @@ function Marketplaces({
   const confirmRollback = !!rollback;
   const [removedPlugin, setRemovedPlugin] = useState<NativeInstalledPlugin>();
   const sourceInput = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    if (!failure) return;
+    if (failure.field === 'repo') sourceInput.current?.focus();
+    if (failure.field === 'ref') versionInput.current?.focus();
+  }, [failure]);
   const addPreviewTitle = useRef<HTMLHeadingElement>(null);
   const wasPreviewingAdd = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -659,9 +705,10 @@ function Marketplaces({
   const origin = useRef<HTMLElement>(null);
   const observedAdd = useRef<AddRequest>(undefined);
   const installation = useAppInstall(bridge, { generation, storeId });
-  const [tokenBusy, setTokenBusy] = useState(false);
+  const tokenConnection = useTokenConnection();
+  const tokenBusy = tokenConnection.deadline !== undefined;
   const [validTokenPanel, setValidTokenPanel] = useState<Panel>();
-  const tokenFlight = useRef(false);
+
   const signIn = useRef<string>(undefined);
   const restoreFocus = useRef(false);
   const flight = useRef(false);
@@ -736,11 +783,8 @@ function Marketplaces({
   };
   const close = (dismiss = false) => {
     // Closing a preview cannot initiate a second installation or retire a write's result.
-    if (
-      tokenFlight.current ||
-      (flight.current && pending !== 'inspect' && pending !== 'checkUpdate')
-    )
-      return;
+    if (flight.current && pending !== 'inspect' && pending !== 'checkUpdate') return;
+    tokenConnection.cancel();
     if (dismiss) {
       retirePreview();
       // A browser login may still be running after leaving the detail page.
@@ -758,9 +802,9 @@ function Marketplaces({
     restoreFocus.current = true;
   };
   const protectedWrite = useRef(false);
+  const panelToken = panel?.kind === 'preview' && panel.app.personalToken;
   const writing =
-    tokenBusy ||
-    !!installation.busy ||
+    (!!installation.busy && !panelToken) ||
     (!!pending && pending !== 'inspect' && pending !== 'checkUpdate');
   protectedWrite.current = writing;
   useLayoutEffect(() => {
@@ -1130,7 +1174,10 @@ function Marketplaces({
             setConfirmation(undefined);
           }
         }
+        const field = action === 'inspect' ? pluginSourceField(cause) : undefined;
+        if (field === 'ref') setVersionOpen(true);
         setError({
+          field,
           get message() {
             return pluginError(cause, action);
           },
@@ -1192,17 +1239,18 @@ function Marketplaces({
     openCard(trigger, installed.plugin, !!installed.signIn);
   }
   async function submitTokenInstall(target: PluginApp, secret: string) {
-    if (!storeId || tokenFlight.current || page.paused || !target.personalToken) return false;
-    const before = currentPanel.current;
-    const scope = catalogue.identity;
-    const current = () =>
-      active.current && currentPanel.current === before && currentCatalogue.current === scope;
-    tokenFlight.current = true;
-    setTokenBusy(true);
-    try {
+    if (!storeId || tokenBusy || page.paused || !target.personalToken) return false;
+    return tokenConnection.run(async (signal) => {
+      const before = currentPanel.current;
+      const scope = catalogue.identity;
+      const current = () =>
+        !signal.aborted &&
+        active.current &&
+        currentPanel.current === before &&
+        currentCatalogue.current === scope;
       const registered =
         plugins?.find((item) => item.marketplaceEntryId === target.entryId) ??
-        (await installation.install(target.entryId))?.plugin;
+        (await installation.install(target.entryId, signal))?.plugin;
       if (!registered || !current()) return false;
       // Keep the configuration in place. The registration alone is not an installation.
       catalogue.include(registered);
@@ -1212,6 +1260,7 @@ function Marketplaces({
         registered,
         secret,
         current,
+        signal,
       );
       if (!connected || !current()) return false;
       catalogue.include(connected);
@@ -1219,11 +1268,16 @@ function Marketplaces({
       currentPanel.current = next;
       setPanel(next);
       return true;
-    } finally {
-      tokenFlight.current = false;
-      if (active.current) setTokenBusy(false);
-    }
+    });
   }
+  const files =
+    pending === 'install' && registrationProgress?.phase === 'register'
+      ? registrationProgress
+      : undefined;
+  const percent =
+    files?.completed !== undefined && files.total && files.total > 0
+      ? Math.floor((files.completed / files.total) * 100)
+      : undefined;
   const addLabel = check
     ? settingsCopy('checkRegistration')
     : inspection
@@ -1393,7 +1447,7 @@ function Marketplaces({
                   app={panel.app}
                   installation={installation}
                   form={tokenFormId}
-                  pending={tokenBusy}
+                  deadline={tokenConnection.deadline}
                   disabled={
                     (panel.app.entryId !== 'kite-apps:zotero' && validTokenPanel !== panel) ||
                     working ||
@@ -1428,6 +1482,9 @@ function Marketplaces({
                 </p>
               )}
               <PluginExamples app={panel.app} />
+              {tokenConnection.timedOut && (
+                <ConnectionTimeoutDialog onClose={() => tokenConnection.setTimedOut(false)} />
+              )}
               {installation.failure?.entryId === panel.app.entryId && (
                 <p role="alert">{installation.failure.message}</p>
               )}
@@ -1531,16 +1588,15 @@ function Marketplaces({
                         id={`${panelId}-repo`}
                         placeholder={settingsCopy('repositoryURLOrOwnerrepo')}
                         aria-describedby={`${panelId}-repo-hint`}
+                        aria-invalid={field === 'repo' || undefined}
                         value={repository}
                         disabled={!!pending || !!check || checking}
                         onChange={(event) => {
                           setRepository(event.currentTarget.value);
-                          setError('');
+                          if (field !== 'ref') setError('');
                         }}
                       />
-                      <p id={`${panelId}-repo-hint`} className="text-xs text-muted-foreground">
-                        {settingsCopy('publicRepositoryRootMustContain')} <code>plugin.json</code>
-                      </p>
+                      {fieldHint('repo')}
                     </div>
                     <div id={`${panelId}-version`} hidden={!versionOpen}>
                       <div className="mt-1 grid gap-1.5">
@@ -1550,23 +1606,22 @@ function Marketplaces({
                         <Input
                           id={`${panelId}-ref`}
                           ref={versionInput}
+                          aria-invalid={field === 'ref' || undefined}
                           value={ref}
                           aria-describedby={`${panelId}-ref-hint`}
                           placeholder={settingsCopy('branchTagOr40characterCommitID')}
                           disabled={!!pending || !!check || checking}
                           onChange={(event) => {
                             setRef(event.currentTarget.value);
-                            setError('');
+                            if (field !== 'repo') setError('');
                           }}
                         />
-                        <p id={`${panelId}-ref-hint`} className="text-xs text-muted-foreground">
-                          {settingsCopy('leaveBlankForTheDefaultBranch')}
-                        </p>
+                        {fieldHint('ref')}
                       </div>
                     </div>
                   </>
                 )}
-                <PluginRegistrationFeedback error={error} progress={registrationProgress} />
+                <PluginRegistrationFeedback error={field ? '' : error} />
               </div>
               <div className="grid gap-2">
                 {addPreview && !check && (
@@ -1616,8 +1671,18 @@ function Marketplaces({
                       else if (inspection) void submit('install');
                     }}
                   >
-                    <ButtonSpinner active={working} />
-                    {addLabel}
+                    <ButtonSpinner active={working && percent === undefined} />
+                    <span className="button-label" style={{ opacity: working ? 0 : undefined }}>
+                      {addLabel}
+                    </span>
+                    {percent !== undefined && (
+                      <span
+                        className="absolute inset-0 grid place-items-center tabular-nums"
+                        role="status"
+                      >
+                        {percent}%
+                      </span>
+                    )}
                   </Button>
                 </DialogFooter>
               </div>
@@ -1919,54 +1984,4 @@ function Marketplaces({
         )}
     </>
   );
-}
-
-function PluginRegistrationFeedback({
-  error,
-  notice,
-  progress,
-}: {
-  error: string;
-  notice?: string;
-  progress?: PluginProgress;
-}) {
-  if (!error && !notice && !progress) return null;
-  return (
-    <div className="plugin-settings-operation-feedback">
-      {error && (
-        <p className="provider-notice provider-notice-error" role="alert">
-          {error}
-        </p>
-      )}
-      {notice && (
-        <p className="plugin-settings-detail-note" role="status">
-          {notice}
-        </p>
-      )}
-      {progress && <NativePluginRegistrationProgress progress={progress} />}
-    </div>
-  );
-}
-
-function mcpChangeLabel({ before, after }: NativePluginMcpChange) {
-  const mode = {
-    stdio: displayText('settings', 'localProcess'),
-    'streamable-http': displayText('settings', 'remoteConnection'),
-    sse: displayText('settings', 'remoteConnection'),
-  };
-  if (!after)
-    return before
-      ? displayText('settings', 'remove0', { 0: String(mode[before]) })
-      : displayText('settings', 'runtimeSettingsChanged');
-  if (before === after)
-    return displayText('settings', 'item0SettingsChanged', { 0: String(mode[after]) });
-  const transition = before
-    ? displayText('settings', 'item0ChangedTo1', {
-        0: String(mode[before]),
-        1: String(mode[after]),
-      })
-    : displayText('settings', 'add0', { 0: String(mode[after]) });
-  return after === 'stdio'
-    ? displayText('settings', 'item0RunsAsYourLocalAccount', { 0: String(transition) })
-    : transition;
 }

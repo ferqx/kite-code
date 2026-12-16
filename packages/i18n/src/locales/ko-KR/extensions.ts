@@ -2,10 +2,12 @@ export default {
   'allowComputerControl': '컴퓨터 제어 허용',
   'allowBrowserControl': '브라우저 제어 허용',
   'computerControlHint': 'Kite가 이 컴퓨터의 앱을 제어합니다.',
-  'browserControlHint': 'Kite가 웹 페이지를 탐색하고 조작합니다. 꺼도 직접 탐색하거나 검색하고 페이지를 읽을 수 있습니다.',
+  'browserControlHint':
+    'Kite가 웹 페이지를 탐색하고 조작합니다. 꺼도 직접 탐색하거나 검색하고 페이지를 읽을 수 있습니다.',
   'controlStatusUnavailable': '기본 제공 스킬 {0}의 상태를 확인할 수 없습니다.',
   'retryControl': '다시 시도',
-  'controlAccessRequired': '시스템 설정 → 개인정보 보호 및 보안의 손쉬운 사용 또는 시스템 및 앱 보호 재정의에서 Kite를 추가하고 허용한 후 다시 시도하세요.',
+  'controlAccessRequired':
+    '시스템 설정 → 개인정보 보호 및 보안의 손쉬운 사용 또는 시스템 및 앱 보호 재정의에서 Kite를 추가하고 허용한 후 다시 시도하세요.',
   'systemDefault': '시스템 기본값',
   'someAppsCouldNotBeDetected': '일부 앱을 찾을 수 없습니다. 메뉴를 다시 여세요.',
   'unsupportedMCPHeadersOrAuthentication': '지원되지 않는 MCP 헤더 또는 인증',
@@ -122,6 +124,7 @@ export default {
   'collapse': '접기',
   'viewAll': '모두 보기',
   'viewDetails': '상세 정보 보기',
+  'connectToViewToolList': '연결하면 도구 목록을 볼 수 있습니다',
   'toolsUnavailable': '도구 목록 사용 불가',
   'viewTools': '도구 보기',
   'mcpSkillsFor0': '{0} MCP 스킬',
@@ -174,6 +177,8 @@ export default {
   'checkConnectionResult': '연결 결과 확인',
   'connectUsing0': '{0}로 연결',
   'authorizeInYourDefaultBrowserAfter': '설치 후 기본 브라우저에서 승인',
+  'appConnectionTimedOut':
+    '연결 시간이 초과되었습니다. 토큰과 네트워크를 확인한 후 다시 시도하세요.',
   'pluginStorefrontConnecting': '연결 중…',
   'installed': '설치됨',
   'updateAvailable': '업데이트 있음',

@@ -2,10 +2,12 @@ export default {
   'allowComputerControl': 'コンピュータの操作を許可',
   'allowBrowserControl': 'ブラウザの操作を許可',
   'computerControlHint': 'Kite がこの端末のアプリを操作します。',
-  'browserControlHint': 'Kite がウェブページを閲覧、操作します。オフでも手動での閲覧、検索、ページの読み取りは可能です。',
+  'browserControlHint':
+    'Kite がウェブページを閲覧、操作します。オフでも手動での閲覧、検索、ページの読み取りは可能です。',
   'controlStatusUnavailable': '内蔵スキル {0} の状態を確認できません。',
   'retryControl': '再試行',
-  'controlAccessRequired': 'システム設定 → プライバシーとセキュリティで、アクセシビリティまたはシステムとアプリの保護の上書きに Kite を追加して許可し、再試行してください。',
+  'controlAccessRequired':
+    'システム設定 → プライバシーとセキュリティで、アクセシビリティまたはシステムとアプリの保護の上書きに Kite を追加して許可し、再試行してください。',
   'systemDefault': 'システム既定',
   'someAppsCouldNotBeDetected': '一部のアプリを検出できません。メニューを開き直してください。',
   'unsupportedMCPHeadersOrAuthentication': 'MCP ヘッダーまたは認証が未対応です',
@@ -130,6 +132,7 @@ export default {
   'collapse': '折りたたむ',
   'viewAll': 'すべて表示',
   'viewDetails': '詳細を表示',
+  'connectToViewToolList': '接続するとツール一覧を表示できます',
   'toolsUnavailable': 'ツールを取得できません',
   'viewTools': 'ツールを表示',
   'mcpSkillsFor0': '{0} の MCP スキル',
@@ -181,6 +184,8 @@ export default {
   'checkConnectionResult': '接続結果を確認',
   'connectUsing0': '{0} で接続',
   'authorizeInYourDefaultBrowserAfter': 'インストール後に既定のブラウザーで認証',
+  'appConnectionTimedOut':
+    '接続がタイムアウトしました。トークンとネットワークを確認して再試行してください。',
   'pluginStorefrontConnecting': '接続中…',
   'installed': 'インストール済み',
   'updateAvailable': '更新あり',

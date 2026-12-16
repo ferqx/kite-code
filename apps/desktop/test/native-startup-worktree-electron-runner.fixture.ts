@@ -906,7 +906,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
         height: node.getBoundingClientRect().height,
         radius: getComputedStyle(node).borderTopLeftRadius,
       }));
-      assert.ok(Math.abs(height - 36) < 0.5);
+      assert.ok(Math.abs(height - 32) < 0.5);
       assert.ok(parseFloat(radius) >= height / 2);
     };
     const assertActionLayout = async (content: Locator, first: Locator, next: Locator) => {

@@ -19,6 +19,7 @@ export function createPluginAuthorization(...settings: Parameters<typeof createP
   const accounts = createPluginAccounts(...settings);
   const connections = createProfileAppConnections(settings[0].options, accounts);
   const attempts = new Map<string, Attempt>();
+  const connecting = new Map<string, AbortController>();
   const reads = new Map<AbortController, { key: string; done: Promise<unknown> }>();
   let closing = false;
   async function run(attempt: Attempt, action: () => Promise<'completed' | 'not_supported'>) {
@@ -91,6 +92,10 @@ export function createPluginAuthorization(...settings: Parameters<typeof createP
       }
       const account = accounts(input, verify);
       const key = account.identity;
+      if (input.operation === 'cancelConnection') {
+        connecting.get(JSON.stringify([key, input.attemptId]))?.abort();
+        return { kind: 'connectionCancelled' };
+      }
       const prior = attempts.get(key);
       if ('commandId' in input) {
         if (!prior || prior.result.commandId !== input.commandId)
@@ -132,6 +137,24 @@ export function createPluginAuthorization(...settings: Parameters<typeof createP
       if (account.bearer) {
         if (input.operation !== 'save' && input.operation !== 'clear')
           throw new McpOAuthSessionError('mcp_oauth_scope_changed');
+        if (input.operation === 'save' && input.attemptId) {
+          const id = JSON.stringify([key, input.attemptId]);
+          if (connecting.has(id)) throw new McpOAuthSessionError('mcp_operation_pending');
+          const controller = new AbortController();
+          connecting.set(id, controller);
+          const opening = AbortSignal.any([controller.signal, AbortSignal.timeout(60_000)]);
+          try {
+            const saved = await account.write(input, AbortSignal.any([signal, opening]));
+            void connections
+              .changed(input.serverId, opening)
+              .catch(() => {})
+              .finally(() => connecting.delete(id));
+            return { kind: 'status', ...saved };
+          } catch (error) {
+            connecting.delete(id);
+            throw error;
+          }
+        }
         const saved = await account.write(
           input.operation === 'save' ? input : { ...input, operation: 'clear' },
           signal,
@@ -174,6 +197,7 @@ export function createPluginAuthorization(...settings: Parameters<typeof createP
     },
     async close() {
       closing = true;
+      for (const controller of connecting.values()) controller.abort();
       for (const reader of reads.keys()) reader.abort();
       await Promise.allSettled([...reads.values()].map(({ done }) => done));
       for (const task of attempts.values())

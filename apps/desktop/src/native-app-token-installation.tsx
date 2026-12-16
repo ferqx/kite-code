@@ -1,8 +1,18 @@
 import type { PluginApp } from '@kite-ai/plugins';
 import { memosCredential, memosEndpoint, zoteroLocalGrant } from '@kite-ai/plugins/releases';
-import { Input } from '@kite-ai/ui/desktop';
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  Input,
+  Spinner,
+} from '@kite-ai/ui/desktop';
 import { useTranslation } from '@kite-ai/ui/desktop/messages';
-import { useId, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { NativeSettingsRequestPort } from './native-bridge';
 import { mcpSettingsError } from './native-mcp-feedback';
 import { createPluginActions } from './native-plugin-actions';
@@ -60,6 +70,7 @@ export async function installTokenApp(
   plugin: NativeInstalledPlugin,
   secret: string,
   current: () => boolean,
+  signal: AbortSignal,
 ) {
   if (plugin.installationComplete) return plugin;
   const service = plugin.mcp[0];
@@ -77,12 +88,36 @@ export async function installTokenApp(
   });
   const facts = await actions.read(true);
   if (!current()) return;
-  if (!(await actions.credential(facts.observationId, { operation: 'save', secret })))
-    throw Error('registry_credential_result_unavailable');
+  const attemptId = crypto.randomUUID();
+  const cancel = () => {
+    void bridge
+      .request({
+        method: 'settings.plugins.account',
+        operation: 'cancelConnection',
+        attemptId,
+        generation: scope.generation,
+        expectedStoreId: scope.expectedStoreId,
+        pluginId: plugin.pluginId,
+        revision: plugin.revision,
+        serverId: service.serverId!,
+      })
+      .catch(() => {});
+  };
+  signal.addEventListener('abort', cancel, { once: true });
+  const saved = await actions.credential(
+    facts.observationId,
+    { operation: 'save', secret },
+    attemptId,
+  );
+  if (signal.aborted) {
+    // The cancellation may have arrived before the save reached the Service.
+    cancel();
+    return;
+  }
+  if (!saved) throw Error('registry_credential_result_unavailable');
   // Saving starts the host's Profile connection. Reconcile the same registered app
   // without issuing another install, another save, or a Session-dependent connect.
-  const end = Date.now() + 15000;
-  for (let attempt = 0; current() && Date.now() < end; attempt++) {
+  for (let attempt = 0; current(); attempt++) {
     const result = await bridge.request({
       method: 'settings.plugins.marketplace.registration',
       ...scope,
@@ -111,8 +146,87 @@ export async function installTokenApp(
     }
     await new Promise<void>((resolve) => setTimeout(resolve, Math.min(250 * 2 ** attempt, 1250)));
   }
-  if (current()) throw Error('mcp_connection_timeout');
+
   return undefined;
+}
+
+const connectionLimit = 60_000;
+
+export function useTokenConnection() {
+  const flight = useRef<AbortController | undefined>(undefined);
+  const [deadline, setDeadline] = useState<number>();
+  const [timedOut, setTimedOut] = useState(false);
+  useLayoutEffect(() => () => flight.current?.abort(), []);
+  function cancel() {
+    flight.current?.abort();
+    flight.current = undefined;
+    setDeadline(undefined);
+    setTimedOut(false);
+  }
+  async function run(connect: (signal: AbortSignal) => Promise<boolean>) {
+    if (flight.current) return false;
+    const controller = new AbortController();
+    flight.current = controller;
+    setDeadline(Date.now() + connectionLimit);
+    const timer = setTimeout(() => {
+      if (flight.current !== controller) return;
+      cancel();
+      setTimedOut(true);
+    }, connectionLimit);
+    controller.signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
+    try {
+      return await connect(controller.signal);
+    } catch (cause) {
+      if (!controller.signal.aborted) throw cause;
+      return false;
+    } finally {
+      clearTimeout(timer);
+      if (flight.current === controller && !controller.signal.aborted) {
+        flight.current = undefined;
+        setDeadline(undefined);
+      }
+    }
+  }
+  return { deadline, run, cancel, timedOut, setTimedOut };
+}
+
+export function ConnectionCountdown({ deadline }: { deadline: number }) {
+  const [now, setNow] = useState(Date.now);
+  const seconds = Math.max(0, Math.ceil((deadline - now) / 1000));
+  useLayoutEffect(() => {
+    const interval = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(interval);
+  }, []);
+  return (
+    <>
+      <Spinner aria-hidden="true" size={14} />
+      <span role="timer" className="tabular-nums">
+        {seconds}s
+      </span>
+    </>
+  );
+}
+
+export function ConnectionTimeoutDialog({ onClose }: { onClose(): void }) {
+  const copy = useTranslation('settings');
+  return (
+    <AlertDialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{copy('connectionFailed')}</AlertDialogTitle>
+          <AlertDialogDescription>{copy('appConnectionTimedOut')}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{copy('close')}</AlertDialogCancel>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
 }
 
 export function AppTokenInstallation({

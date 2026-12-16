@@ -110,7 +110,7 @@ export function useAppInstall(bridge: NativeSettingsRequestPort, context: Instal
       flight.current = undefined;
     };
   }, [generation, storeId]);
-  async function install(entryId: string) {
+  async function install(entryId: string, signal?: AbortSignal) {
     const app = pluginApp(entryId);
     if (!storeId || !app || flight.current) return;
     const token = Symbol();
@@ -120,6 +120,14 @@ export function useAppInstall(bridge: NativeSettingsRequestPort, context: Instal
     setBusy(entryId);
     setFailure(undefined);
     let revision = unresolved.current.get(entryId);
+    const retire = () => {
+      if (!current()) return;
+      // A dispatched registration may have committed. Reconcile it before retrying.
+      if (revision) unresolved.current.set(entryId, revision);
+      flight.current = undefined;
+      setBusy(undefined);
+    };
+    signal?.addEventListener('abort', retire, { once: true });
     let cause: unknown;
     try {
       if (!revision) {
@@ -180,6 +188,7 @@ export function useAppInstall(bridge: NativeSettingsRequestPort, context: Instal
       });
       return undefined;
     } finally {
+      signal?.removeEventListener('abort', retire);
       if (current()) {
         flight.current = undefined;
         setBusy(undefined);

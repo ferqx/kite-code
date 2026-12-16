@@ -60,6 +60,21 @@ export async function verifyGlobalPluginAccounts() {
       new URL('?references&plugin-connections&empty-plugin-profile', server.url).toString(),
     );
     await button('插件').click();
+    // A fractional toolbar height must not move the sticky rail between long and empty lists.
+    await page.setViewportSize({ width: 1680, height: 1140 });
+    const zoom = await page.addStyleTag({ content: 'html { zoom: 1.5 }' });
+    const rail = page.locator('.plugin-app-categories');
+    await button('查看 Linear 详情').waitFor();
+    const railTop = () => rail.evaluate((nav) => nav.getBoundingClientRect().top);
+    const initialTop = await railTop();
+    await button('已安装').click();
+    await page.locator('.plugin-app-results .plugin-settings-empty').waitFor();
+    assert.equal(await railTop(), initialTop);
+    await button('已安装').click();
+    await button('查看 Linear 详情').waitFor();
+    assert.equal(await railTop(), initialTop);
+    await zoom.evaluate((style) => style.parentNode?.removeChild(style));
+    await page.setViewportSize({ width: 1100, height: 780 });
     await button('查看 Linear 详情').click();
     assert.equal(await page.getByRole('dialog').count(), 0);
     await detail.getByText(/授权适用于所有工作区/).waitFor();
@@ -136,6 +151,18 @@ export async function verifyGlobalPluginAccounts() {
     const settings = page.locator('.kite-plugin-page .plugin-settings-installed');
     await settings.getByText('已授权', { exact: true }).waitFor();
     await settings.getByText('已保存令牌', { exact: true }).waitFor();
+    for (const row of await settings.locator('.settings-list-row-trigger').all()) {
+      const bounds = await row.evaluate((button) =>
+        Array.from(button.children, (child) => {
+          const { left, right, top, bottom } = child.getBoundingClientRect();
+          return { left, right, top, bottom };
+        }),
+      );
+      const [icon, info, status] = bounds;
+      assert.ok(icon && info);
+      assert.ok(icon.right < info.left && info.left - icon.right < 32, JSON.stringify(bounds));
+      if (status) assert.ok(status.left >= info.right || status.top >= info.bottom);
+    }
     await page.screenshot({ path: path.join(artifact, 'plugins-global-settings.png') });
     assert.equal(f.accountReads.length, 3);
     await button('已安装').click();
@@ -666,7 +693,24 @@ export async function verifyPluginConnections(
     await screenshot('preview-skill');
     await byName('关闭技能详情').click();
     await previewDialog.waitFor({ state: 'detached' });
+    const promptLayout = (dialog: Element) => {
+      const style = getComputedStyle(dialog);
+      const title = getComputedStyle(dialog.querySelector('.dialog-title')!);
+      if (title.userSelect !== 'text') throw Error('Dialog title cannot be selected');
+      return {
+        width: style.width,
+        padding: style.padding,
+        gap: style.rowGap,
+        title: title.fontSize,
+        icon: title.getPropertyValue('--dialog-title-icon-size'),
+        button: getComputedStyle(dialog.querySelector('.dialog-footer > button')!).height,
+      };
+    };
+    const previewLayout = await addDialog.evaluate(promptLayout);
     await addDialog.getByRole('button', { name: '取消', exact: true }).click();
+    const discard = page.locator('.native-settings-discard');
+    assert.deepEqual(await discard.evaluate(promptLayout), previewLayout);
+    assert(await byName('继续编辑').evaluate((button) => document.activeElement === button));
     await byName('继续编辑').click();
     await addDialog.getByRole('button', { name: '修改来源' }).click();
     assert.equal(
@@ -1359,12 +1403,18 @@ export async function verifyTokenInstallationForm() {
   const page = await browser.newPage({ viewport: { width: 1100, height: 780 } });
   const detail = page.locator('.plugin-page-editor');
   const operations: string[] = [];
+  const saved: string[] = [],
+    cancelled: string[] = [];
   page.setDefaultTimeout(8000);
   try {
     await page.exposeFunction(
       'pluginBrowserRequest',
       async (request: Parameters<typeof f.respond>[0]) => {
         operations.push(request.method);
+        if (request.method === 'settings.plugins.account') {
+          if (request.operation === 'save' && request.attemptId) saved.push(request.attemptId);
+          if (request.operation === 'cancelConnection') cancelled.push(request.attemptId);
+        }
         return f.respond(request);
       },
     );
@@ -1394,6 +1444,33 @@ export async function verifyTokenInstallationForm() {
     assert.equal(await field.inputValue(), 'fixture-token');
     assert.equal(await detail.getByRole('button', { name: '保存令牌' }).count(), 0);
     f.state.rejectTokenSave = false;
+    f.state.holdTokenConnection = true;
+    await page.clock.install();
+    await install.click();
+    await install.getByRole('timer').waitFor();
+    await page.waitForFunction(
+      () => document.querySelector('[role="timer"]')?.textContent === '59s',
+    );
+    assert(await install.isDisabled());
+    await page.clock.fastForward(59000);
+    const timeout = page.getByRole('alertdialog', { name: '连接失败' });
+    await timeout.waitFor();
+    assert.deepEqual(cancelled, [saved[1]]);
+    await timeout.getByRole('button').click();
+    assert.equal(await field.inputValue(), 'fixture-token');
+    await install.click();
+    await install.getByRole('timer').waitFor();
+    await page.waitForFunction(
+      () => document.querySelector('[role="timer"]')?.textContent === '59s',
+    );
+    await page.getByRole('link', { name: '返回插件', exact: true }).click();
+    await field.waitFor({ state: 'detached' });
+    await page.clock.fastForward(61000);
+    assert.deepEqual(cancelled, [saved[1], saved[2]]);
+    assert.equal(await timeout.count(), 0);
+    f.state.holdTokenConnection = false;
+    await page.getByRole('button', { name: '连接 语雀', exact: true }).click();
+    await field.fill('fixture-token');
     await install.click();
     await field.waitFor({ state: 'detached' });
     await detail.getByRole('heading', { name: '语雀', exact: true }).waitFor();

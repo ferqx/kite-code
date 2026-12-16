@@ -1641,11 +1641,6 @@ html[data-native-window][data-platform="windows"]
   visibility: hidden;
 }
 
-.plugin-add-dialog .dialog-title .kite-plugin-identity {
-  flex: none;
-  width: 20px;
-  height: 20px;
-}
 .plugin-add-dialog .plugin-version-toggle {
   appearance: none;
   background: transparent;

@@ -56,13 +56,6 @@ const pending = (value: NativeUserMcpSubmission) =>
   ['submitting', 'pending', 'outcome_unknown'].includes(value.phase);
 const errorCode = (error: unknown) =>
   (error as { code?: string })?.code ?? (error as Error)?.message ?? '';
-const isConfigurationWrite = (operation: NativeUserMcpOperation) =>
-  operation.kind === 'add' || operation.kind === 'remove' || operation.kind === 'enabled';
-const isConfigurationFailure = (row: NativeUserMcpSubmission) =>
-  row.phase === 'failed' &&
-  !row.legacy &&
-  row.association === 'current' &&
-  isConfigurationWrite(row.operation);
 const operationLabel: Record<NativeUserMcpOperation['kind'], string> = {
   get add() {
     return displayText('settings', 'addMCP');
@@ -218,12 +211,19 @@ export function NativeMcpSettings({
   const records = new Map(submissions.map((row) => [row.commandId, row]));
   for (const row of local) if (!records.has(row.commandId)) records.set(row.commandId, row);
   const notices = mcpFeedbackNotices([...records.values()], facts?.sources ?? [], dismissed);
+  // Keep the initiating surface when Main settles a pending switch after navigation.
+  const listSwitches = useRef(new Set<string>());
+  const isListFailure = (row: NativeUserMcpSubmission) =>
+    row.phase === 'failed' &&
+    !row.legacy &&
+    row.association === 'current' &&
+    listSwitches.current.has(row.commandId);
   const inlineNotices = feedback.handled
-    ? notices.filter(({ row }) => !isConfigurationFailure(row))
+    ? notices.filter(({ row }) => !isListFailure(row))
     : notices;
   const announceConfigurationFailures = useEffectEvent(() => {
     for (const { row } of notices) {
-      if (isConfigurationFailure(row) && local.some(({ commandId }) => commandId === row.commandId))
+      if (isListFailure(row))
         feedback.report(row.commandId, errorMessage(row.error, row.operation));
     }
   });
@@ -315,7 +315,8 @@ export function NativeMcpSettings({
         if (
           feedback.handled &&
           input.method === 'settings.userMcp.submit' &&
-          isConfigurationWrite(input.operation)
+          input.operation.kind === 'enabled' &&
+          !panel
         ) {
           feedback.reset('configuration-request');
           feedback.report('configuration-request', errorMessage(code, input.operation));
@@ -434,6 +435,7 @@ export function NativeMcpSettings({
   useEffect(() => {
     setFacts(undefined);
     setReadError('');
+    listSwitches.current.clear();
     setLocal([]);
     setDismissed([]);
     closePanel(false);
@@ -521,6 +523,7 @@ export function NativeMcpSettings({
     flight.current = false;
     setBusy(false);
     if (result?.kind !== 'settings.userMcp.submission') return;
+    if (operation.kind === 'enabled' && !observedPanel) listSwitches.current.add(result.commandId);
     remember(result);
     setReview(undefined);
     if (result.phase === 'completed' && operation.kind === 'bind') setEditingExpiry(false);

@@ -21,6 +21,9 @@ const tls = {
   key: readFileSync(join(dir, 'mcp-key.pem'), 'utf8'),
   cert: readFileSync(join(dir, 'mcp-cert.pem'), 'utf8'),
 };
+let holdGitHub = false;
+const gitHubOpening = Promise.withResolvers<void>();
+const releaseGitHub = Promise.withResolvers<void>();
 const calls: string[] = [];
 const wire: string[] = [];
 let catalogue:
@@ -86,6 +89,10 @@ const remote = Bun.serve({
         method: string;
         params?: { cursor?: string };
       };
+      if (path === '/github' && holdGitHub) {
+        gitHubOpening.resolve();
+        await releaseGitHub.promise;
+      }
       wire.push(method);
       if (method === 'tools/call')
         return Response.json({
@@ -224,7 +231,7 @@ const remote = Bun.serve({
 });
 issuer = `https://owned.fixture.invalid:${remote.port}`;
 const releases = { ...(await import('@kite-ai/plugins/releases')) };
-mock.module(join(import.meta.dir, '../../../../packages/plugins/src/releases.ts'), () => ({
+mock.module('@kite-ai/plugins/releases', () => ({
   ...releases,
   pluginApps: [
     ...releases.pluginApps.filter((app) => app.id === 'memos'),
@@ -552,12 +559,35 @@ try {
   assert.ok(!page.includes(launches.at(-1)!.searchParams.get('state')!));
   await wait(second.commandId, 'completed');
   assert.equal((await status()).credentialPresent, true);
-  const saved = await request('save', {
+  holdGitHub = true;
+  const attemptId = crypto.randomUUID();
+  const saving = await request('save', {
     ...github,
+    attemptId,
     observation: token.observation,
     secret: 'fixture-github',
   });
+  assert.ok(saving?.kind === 'status' && saving.credentialPresent);
+  await Promise.race([
+    gitHubOpening.promise,
+    Bun.sleep(3500).then(() => {
+      throw Error('GitHub connection did not start');
+    }),
+  ]);
+  await request('cancelConnection', { ...github, attemptId });
+  holdGitHub = false;
+  releaseGitHub.resolve();
+  await Bun.sleep(100);
+  assert.equal(plugins.appInstallationConnected(github.pluginId, github.serverId), false);
+  assert.equal((await status(github)).credentialPresent, true);
+  const saved = await request('save', {
+    ...github,
+    attemptId: crypto.randomUUID(),
+    observation: (await status(github)).observation,
+    secret: 'fixture-github',
+  });
   assert.ok(saved?.kind === 'status' && saved.credentialPresent);
+  await request('cancelConnection', { ...github, attemptId });
   await Promise.all([connected(feishu), connected(github)]);
   assert.equal(plugins.appInstallationConnected(feishu.pluginId, feishu.serverId), true);
   assert.equal(plugins.appInstallationConnected(github.pluginId, github.serverId), true);
@@ -869,6 +899,7 @@ try {
   assert.equal(connections.ready(expectedStoreId, memos.pluginId, memos.serverId), false);
   console.log('verified global plugin account');
 } finally {
+  releaseGitHub.resolve();
   client.disposeNetwork();
   await service.close();
   await runtime.close();

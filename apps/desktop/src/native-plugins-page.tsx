@@ -125,7 +125,8 @@ export function NativePluginsPage({
     if (!list || !header) return;
     const update = () => {
       // A detail hides the catalogue. Keep the last inset until it is laid out again.
-      const height = header.offsetHeight;
+      // Rounding the sticky inset shifts the rail when a short list limits its travel.
+      const height = Number.parseFloat(getComputedStyle(header).height) || header.offsetHeight;
       if (height) {
         list.style.scrollPaddingBlockStart = `${height + 4}px`;
         list.style.setProperty('--plugin-controls-height', `${height}px`);

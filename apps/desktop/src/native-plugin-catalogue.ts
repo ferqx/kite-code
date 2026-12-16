@@ -3,7 +3,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 're
 import type { NativeSettingsRequestPort } from './native-bridge';
 import { nativeMarketRepositoryUrl } from './native-market-repository-url';
 import type { NativeSettingsState } from './native-settings-bridge';
-import type { NativeInstalledPlugin, PluginProgress } from './plugin-bridge';
+import type { NativeInstalledPlugin, NativePluginMcpChange, PluginProgress } from './plugin-bridge';
 
 export type PluginMarketAction =
   | 'inspect'
@@ -197,21 +197,36 @@ function isUnconfirmedPluginError(cause: unknown) {
 }
 
 type CatalogueFailureKey = 'cannotLoadPlugins' | 'pluginSkillsUnavailable' | 'pluginMcpUnavailable';
+function pluginErrorCode(cause: unknown) {
+  const failure = cause as { code?: string; message?: string } | undefined;
+  return failure?.code ?? failure?.message;
+}
+
+export function pluginSourceField(cause: unknown) {
+  switch (pluginErrorCode(cause)) {
+    case 'plugin_github_source_invalid':
+    case 'plugin_repository_invalid':
+    case 'invalid_plugin_repository':
+      return 'repo';
+    case 'plugin_github_ref_invalid':
+      return 'ref';
+    default:
+      return undefined;
+  }
+}
+
 export function pluginError(
   cause: unknown,
   action: PluginMarketAction | 'list',
   listFailure: CatalogueFailureKey = 'cannotLoadPlugins',
 ) {
-  const code =
-    (cause as { code?: string; message?: string })?.code ??
-    (cause as { message?: string })?.message;
-  switch (code) {
-    case 'plugin_github_source_invalid':
-    case 'plugin_repository_invalid':
-    case 'invalid_plugin_repository':
+  switch (pluginSourceField(cause)) {
+    case 'repo':
       return displayText('settings', 'enterAPublicGitHubRepositoryEg');
-    case 'plugin_github_ref_invalid':
+    case 'ref':
       return displayText('settings', 'invalidVersionCheckBranchTagOr');
+  }
+  switch (pluginErrorCode(cause)) {
     case 'plugin_github_not_found':
       return displayText('settings', 'publicRepositoryOrVersionNotFound');
     case 'plugin_git_clone_failed':
@@ -521,4 +536,27 @@ export function useMarketCatalogue(
     include,
     refresh,
   };
+}
+
+export function mcpChangeLabel({ before, after }: NativePluginMcpChange) {
+  const mode = {
+    stdio: displayText('settings', 'localProcess'),
+    'streamable-http': displayText('settings', 'remoteConnection'),
+    sse: displayText('settings', 'remoteConnection'),
+  };
+  if (!after)
+    return before
+      ? displayText('settings', 'remove0', { 0: String(mode[before]) })
+      : displayText('settings', 'runtimeSettingsChanged');
+  if (before === after)
+    return displayText('settings', 'item0SettingsChanged', { 0: String(mode[after]) });
+  const transition = before
+    ? displayText('settings', 'item0ChangedTo1', {
+        0: String(mode[before]),
+        1: String(mode[after]),
+      })
+    : displayText('settings', 'add0', { 0: String(mode[after]) });
+  return after === 'stdio'
+    ? displayText('settings', 'item0RunsAsYourLocalAccount', { 0: String(transition) })
+    : transition;
 }
