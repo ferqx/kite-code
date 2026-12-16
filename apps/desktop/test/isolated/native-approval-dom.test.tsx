@@ -862,6 +862,12 @@ test('one file batch card shows icon, filename and counts per edit with one appr
       ),
     );
     expect(rows()).toHaveLength(0);
+    const target = f.host.querySelector<HTMLElement>('.approval-command')!;
+    await act(async () => target.focus());
+    expect(f.dom.window.document.querySelector('.approval-command-tooltip code')?.textContent).toBe(
+      input.path,
+    );
+    await act(async () => target.blur());
     expect(approve().textContent).toBe('允许编辑');
     await act(async () => approve().click());
     expect(answers.at(-1)).toEqual({

@@ -372,6 +372,13 @@ export function NativeApproval({
             String(object(item)?.contractId),
           ),
         )));
+  const target =
+    webTarget ??
+    (typeof input?.path === 'string'
+      ? input.path
+      : typeof policy?.reason === 'string'
+        ? policy.reason
+        : undefined);
   const summary =
     imagePrompt ??
     (search
@@ -382,14 +389,7 @@ export function NativeApproval({
         : worktree
           ? (worktreeTarget ??
             (exact ? uiText('couldNotVerifyWorktreeAction') : unavailableSummary))
-          : (webTarget ??
-            (request
-              ? typeof input?.path === 'string'
-                ? input.path
-                : typeof policy?.reason === 'string'
-                  ? policy.reason
-                  : JSON.stringify(input ?? request)
-              : unavailableSummary)));
+          : (target ?? (request ? JSON.stringify(input ?? request) : unavailableSummary)));
   const toolLabel = generation
     ? uiText('generateImage')
     : search
@@ -415,14 +415,10 @@ export function NativeApproval({
         mcpSummary ??
         (imagePrompt ? plainApprovalText(input?.prompt, 32000) : undefined))
       : worktree
-        ? exact && request
-          ? JSON.stringify(request, null, 2)
-          : undefined
+        ? worktreeTarget
         : shell
           ? command
-          : request
-            ? JSON.stringify(request, null, 2)
-            : summary;
+          : target;
   return (
     <article aria-label={`approval ${interaction.id}`}>
       <Approval

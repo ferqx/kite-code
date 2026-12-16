@@ -259,6 +259,41 @@ try {
     );
     await page.screenshot({ path: join(home, `auto-${id}-checking.png`) });
     const prompt = page.getByRole('textbox', { name: '当前会话私有草稿', exact: true });
+    if (id === 'approved') {
+      const rows = page.locator('.composer-queue-row');
+      const measure = async (count: number) => {
+        await until(
+          () => rows.count(),
+          (n) => n === count,
+          'queue count',
+        );
+        const box = await page.locator('form.composer').evaluate(async (el) => {
+          await new Promise(requestAnimationFrame);
+          const { height, bottom } = el.getBoundingClientRect();
+          return { height, bottom, overflow: el.scrollHeight - el.clientHeight };
+        });
+        console.log('footer', count, box);
+        assert.equal(box.overflow, 0);
+        assert.ok(box.height >= 124);
+        return box;
+      };
+      const initial = await measure(0);
+      let previous = initial;
+      for (const [index, name] of ['alpha', 'beta', 'gamma'].entries()) {
+        await prompt.fill(`补充当前任务的 ${name} 说明，保留原任务上下文。`);
+        await page.getByRole('button', { name: '排队后续输入', exact: true }).click();
+        const next = await measure(index + 1);
+        assert.ok(next.height > previous.height);
+        assert.equal(next.bottom, initial.bottom);
+        previous = next;
+      }
+      await page.screenshot({ path: join(home, 'auto-queue.png') });
+      for (const count of [2, 1, 0]) {
+        await page.getByRole('button', { name: '删除排队消息', exact: true }).last().click();
+        previous = await measure(count);
+      }
+      assert.deepEqual(previous, initial);
+    }
     if (id === 'manual') {
       await prompt.fill('保留待审批草稿');
       await page.evaluate(() => {
@@ -338,10 +373,18 @@ try {
         assert.deepEqual(await shape(deny), await shape(approve));
         assert.equal(await approval.locator('.approval-application').count(), 0);
         await page.screenshot({ path: join(home, `auto-${id}-fallback.png`) });
-        await approval.locator('.approval-command').focus();
+        const command = approval.locator('.approval-command');
+        await command.hover();
         const request = page.locator('.approval-command-tooltip code');
         await request.waitFor();
-        assert.deepEqual(JSON.parse((await request.textContent())!), card.request);
+        assert.equal(await request.textContent(), externalPath);
+        await page.screenshot({ path: join(home, 'auto-hover.png') });
+        const bounds = (await deny.boundingBox())!;
+        await page.mouse.move(bounds.x + 10, bounds.y + 10, { steps: 12 });
+        await request.waitFor({ state: 'hidden' });
+        await command.focus();
+        await request.waitFor();
+        assert.equal(await request.textContent(), externalPath);
         await page.keyboard.press('Escape');
         await approve.click();
         await prompt.waitFor();
@@ -361,7 +404,10 @@ try {
           ['prompt', 'approval', 'prompt'],
         );
         assert.ok(
-          frames.every(({ top, height }) => top === frames[0]!.top && height === frames[0]!.height),
+          frames.every(
+            ({ top, height }) =>
+              height >= 124 && top + height === frames[0]!.top + frames[0]!.height,
+          ),
         );
       }
       await until(

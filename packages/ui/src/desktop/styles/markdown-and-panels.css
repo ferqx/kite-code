@@ -852,10 +852,7 @@
 
   &:not(:has(> .interaction-area)) > form.composer,
   > .interaction-area:has(> .native-approval-group) {
-    height: var(--footer-control-height);
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    scrollbar-width: thin;
+    min-height: var(--footer-control-height);
   }
   > .interaction-area > .native-approval-group {
     min-height: var(--footer-control-height);
