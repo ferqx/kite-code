@@ -1,21 +1,29 @@
+import desktop from '../../assets/skills/computer-use/SKILL.md' with { type: 'text' };
 import creator from '../../assets/skills/skill-creator/SKILL.md' with { type: 'text' };
 import installer from '../../assets/skills/skill-installer/SKILL.md' with { type: 'text' };
-import { builtinComputerUseSkillId, createBuiltinComputerUseSkillSource } from './builtin';
+import { builtinBrowserUseSkillId, createBuiltinBrowserUseSkillSource } from './builtin';
 import { createBuiltinMarkdownSkill } from './builtin-markdown';
 import { createPackagedOfficeSkillSources } from './office-source';
 /** Packaged immutable knowledge. This registry grants no runtime or filesystem authority. */
 export function createBuiltinSkillSources(browserProfile?: 'script') {
   return [
-    { id: builtinComputerUseSkillId, source: createBuiltinComputerUseSkillSource(browserProfile) },
+    { id: builtinBrowserUseSkillId, source: createBuiltinBrowserUseSkillSource(browserProfile) },
     createBuiltinMarkdownSkill(
       'skill-creator',
-      'Create, revise, or evaluate a reusable agent skill from a workflow, examples, or feedback.',
+      'Author a new skill or edit and evaluate its instructions from examples, workflows or feedback. Use skill-installer for installing or updating from an existing source.',
       creator,
     ),
     createBuiltinMarkdownSkill(
       'skill-installer',
-      'Find and recommend skills from the official Codex and Claude Code GitHub repositories or skills.sh. Install verified skills in Kite when the user explicitly requests installation.',
+      'Explain what skills can do, explore practical use cases, find, compare and recommend skills for a task or project. Install, update, repair or verify Kite skills from local folders, archives, repositories or marketplaces. Use for source-based upgrades and conflicts. Write only on explicit request.',
       installer,
+    ),
+    createBuiltinMarkdownSkill(
+      'computer-use',
+      'Inspect and operate authorized local desktop applications and native dialogs through accessibility controls.',
+      desktop,
+      ['shell.execute'],
+      'computer-use',
     ),
     ...createPackagedOfficeSkillSources(),
   ];

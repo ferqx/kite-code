@@ -272,6 +272,7 @@ export interface Message {
   readonly browserPageReceipt?: true;
   /** Host confirmed no page was used. This step cannot anchor a later card. */
   readonly browserNoPage?: true;
+  readonly browserWaitExpired?: true;
   /** Verified script task and opaque original-page identities. Display only. */
   readonly browserTask?: {
     readonly id: string;
@@ -373,6 +374,11 @@ export interface TurnActivity {
 export interface SessionSummary {
   /** A Desktop first send whose Session is not yet in the durable directory. */
   readonly pendingFirstSend?: boolean;
+  /** Fallback send time in milliseconds and earlier turns to keep below this first reply until it ends. */
+  readonly localFirstSort?: {
+    readonly sentAt: number;
+    readonly earlierSessions: ReadonlySet<string>;
+  };
   readonly worktreePreparation?: 'creating' | 'cancelling' | 'continuing';
   /** Host-confirmed successful worktree creation history; not a live path check. */
   readonly hasCreatedWorktree?: boolean;

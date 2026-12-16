@@ -1,14 +1,10 @@
 import type { UserSkillCataloguePage } from '@kite-ai/client';
-import {
-  Button,
-  ButtonSpinner,
-  MessageContent,
-  Switch,
-  useErrorFeedback,
-} from '@kite-ai/ui/desktop';
+import { Button, MessageContent, Switch, useErrorFeedback } from '@kite-ai/ui/desktop';
 import { ApplicationConfirmationDialog } from '@kite-ai/ui/desktop/confirmation';
 import {
+  Fragment,
   type RefObject,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -31,6 +27,7 @@ import { SkillMenu, TrySkill } from './native-skill-actions';
 import { notifyNativeSkillMutation, watchNativeSkillMutations } from './native-skill-mutations';
 import { readNativeSkillCatalogue, readNativeSkillDocument } from './native-skills';
 import type { NativeInstalledPlugin, NativePluginComponentToggle } from './plugin-bridge';
+import { ProjectSkillsContext } from './project-skills-provider';
 import {
   isSkillMarketplaceUninstallSelection,
   type SkillMarketplaceUninstallSelection,
@@ -53,6 +50,7 @@ export type NativeSkillsListSnapshot = {
 };
 
 type SkillDetailPanel = { identity: string; kind: 'detail'; id: string };
+type ProjectPanel = { identity: string; kind: 'project'; workspaceId: string; id: string };
 type MarketSkillPanel = {
   identity: string;
   kind: 'market';
@@ -71,9 +69,9 @@ type SkillUninstall = {
 function uninstallError(code: string) {
   switch (code) {
     case 'invalid_native_request':
-      return '当前客户端尚未加载 Skills 卸载。请完全退出并重新启动客户端。';
+      return '当前客户端尚未加载技能删除功能。请完全退出并重新启动客户端。';
     case 'skill_marketplace_version_changed':
-      return '此 Skill 的文件已变化，请刷新目录后重新确认卸载。';
+      return '技能文件已变化，请刷新目录后重新确认删除。';
     case 'skill_marketplace_unsafe_directory':
       return '无法安全访问此 Skill 的目录，请检查用户 Skills 目录。';
     case 'skill_marketplace_install_busy':
@@ -202,7 +200,7 @@ export function NativeSkillsSettings({
       mutationRead?: true;
       quietRead?: true;
     }>(() => ({ owner, facts: retained?.facts, busy: canRead }));
-  const [panel, setPanel] = useState<SkillDetailPanel | MarketSkillPanel>();
+  const [panel, setPanel] = useState<SkillDetailPanel | MarketSkillPanel | ProjectPanel>();
   const [uninstall, setUninstall] = useState<SkillUninstall>();
   const pendingUninstall = useRef(false);
   const enablementFlight = useRef(false);
@@ -221,7 +219,7 @@ export function NativeSkillsSettings({
     </span>
   );
   const detailHeading = useRef<HTMLHeadingElement>(null);
-  const uninstallButton = useRef<HTMLButtonElement>(null);
+  const skillMenuButton = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
   const readIdentity = `${identity}/${refresh}`,
     current = useRef(readIdentity);
@@ -275,6 +273,124 @@ export function NativeSkillsSettings({
     !!marketEntry?.plugin.enabled &&
     !marketEntry.plugin.disabledComponents?.skill?.includes(marketEntry.item.name);
   const marketDetailId = marketEntry?.id;
+  const catalogue = surface === 'catalogue';
+  const project = useMemo(
+    () => (catalogue && canRead && storeId ? { bridge, storeId, generation } : undefined),
+    [bridge, catalogue, canRead, storeId, generation],
+  );
+  const catalogueState = useContext(ProjectSkillsContext);
+  const currentProject = project ? catalogueState : undefined;
+  const projectPanel = selectedPanel?.kind === 'project' ? selectedPanel : undefined;
+  const group = currentProject?.projects?.find((item) => item.id === projectPanel?.workspaceId);
+  const projectEntry = group?.entries.find((item) => item.id === projectPanel?.id);
+  const projectId = projectEntry?.id;
+  const [confirmProject, setConfirmProject] = useState<ProjectPanel>();
+  const [projectBusy, setProjectBusy] = useState(false);
+  const [projectDocument, setProjectDocument] = useState<{
+    panel: ProjectPanel;
+    revision: string;
+    error?: string;
+    value?: { body: string; target: string; folderLabel: string };
+  }>();
+  const loadedProject =
+    projectDocument &&
+    projectDocument.panel === projectPanel &&
+    projectDocument.revision === group?.revision
+      ? projectDocument
+      : undefined;
+  const projectFile = loadedProject?.value;
+  const displayedProjectFile =
+    projectDocument?.panel === projectPanel ? projectDocument?.value : undefined;
+  useEffect(() => {
+    if (!projectPanel || !group || !project) return;
+    let live = true;
+    const { revision } = group;
+    void bridge
+      .request({
+        method: 'settings.skills.project.document',
+        generation,
+        expectedStoreId: project.storeId,
+        workspaceId: group.id,
+        skillId: projectPanel.id,
+        revision,
+      })
+      .then((result) => {
+        if (
+          !result ||
+          !('kind' in result) ||
+          result.kind !== 'settings.skills.project.document' ||
+          !('folderLabel' in result)
+        )
+          throw Error();
+        if (live) setProjectDocument({ panel: projectPanel, revision, value: result });
+      })
+      .catch((cause) => {
+        if (live) setProjectDocument({ panel: projectPanel, revision, error: safeError(cause) });
+      });
+    return () => {
+      live = false;
+    };
+  }, [bridge, generation, project, group, projectPanel]);
+  const projectFlight = useRef(false);
+  async function changeProject(operation: 'enable' | 'disable' | 'remove') {
+    if (
+      !currentProject ||
+      !project ||
+      !group ||
+      !projectEntry ||
+      !projectPanel ||
+      projectFlight.current
+    )
+      return;
+    projectFlight.current = true;
+    setProjectBusy(true);
+    try {
+      const result = await bridge.request({
+        method: 'settings.skills.project.change',
+        generation,
+        expectedStoreId: project.storeId,
+        workspaceId: group.id,
+        skillId: projectEntry.id,
+        revision: group.revision,
+        operation,
+        ...(operation === 'remove' ? { target: projectFile?.target } : {}),
+      });
+      if (result && 'kind' in result && result.kind === 'settings.skills.project.retained')
+        onError?.('已移除项目登记，但技能目录未能移到废纸篓。');
+      else if (result !== null) throw Error('network_outcome_unknown');
+      const projects = await currentProject.refresh(group.id);
+      if (active.current.scope !== scope || active.current.bridge !== bridge) return;
+
+      const updated = projects
+        .find((g) => g.id === group.id)
+        ?.entries.find((i) => i.id === projectEntry.id);
+      if (!updated && active.current.panel === projectPanel) close();
+      if (operation === 'remove' ? !!updated : updated?.enabled !== (operation === 'enable'))
+        throw Error('skill_catalogue_changed');
+    } catch (error) {
+      if (active.current.scope === scope)
+        onError?.(
+          safeError(error) === 'skill_marketplace_unsafe_directory'
+            ? '无法安全删除共享或受保护的技能目录。'
+            : '未能确认项目技能的更改，请重新打开技能页核对。',
+        );
+    } finally {
+      if (operation === 'remove')
+        setConfirmProject((current) => (current === projectPanel ? undefined : current));
+      projectFlight.current = false;
+      setProjectBusy(false);
+    }
+  }
+  const projects = (currentProject?.projects ?? [])
+    .map((group) => ({
+      ...group,
+      entries: group.entries.filter((item) =>
+        [group.name, item.name, item.detail, item.id].some((value) =>
+          value?.toLowerCase().includes(query),
+        ),
+      ),
+    }))
+    .filter((group) => group.entries.length);
   const entryCount = (userEntries?.length ?? 0) + marketEntries.length;
   const matchingSkills = userEntries?.filter((item) =>
     [item.name, item.id, descriptionLabel(item)].some((value) =>
@@ -286,7 +402,7 @@ export function NativeSkillsSettings({
       value?.toLowerCase().includes(query),
     ),
   );
-  const hasMatches = !!matchingSkills?.length || matchingProvided.length > 0;
+  const hasMatches = projects.length > 0 || !!matchingSkills?.length || matchingProvided.length > 0;
   const showEmpty = !!userEntries && !hasMatches && knownMarketplaces !== undefined;
   const active = useRef({ bridge, scope: canRead ? scope : undefined, panel: selectedPanel });
   active.current = { bridge, scope: canRead ? scope : undefined, panel: selectedPanel };
@@ -375,10 +491,7 @@ export function NativeSkillsSettings({
     uninstall.selection.skillVersion === uninstallSelection?.skillVersion
       ? uninstall
       : undefined;
-  const confirmation =
-    detailUninstall && !detailUninstall.busy && !detailUninstall.error
-      ? detailUninstall
-      : undefined;
+  const confirmation = detailUninstall && !detailUninstall.error ? detailUninstall : undefined;
   const skillId = entry?.id,
     skillVersion = entry?.enabled ? entry.version : undefined,
     revision = facts?.revision;
@@ -618,10 +731,12 @@ export function NativeSkillsSettings({
   useEffect(() => {
     if (editorControl)
       editorControl.current =
-        (detailId || marketDetailId) && panelHost ? { close: () => closeCurrent.current() } : null;
-    if ((detailId || marketDetailId) && panelHost)
+        (detailId || marketDetailId || projectId) && panelHost
+          ? { close: () => closeCurrent.current() }
+          : null;
+    if ((detailId || marketDetailId || projectId) && panelHost)
       detailHeading.current?.focus({ preventScroll: true });
-    if (!detailId && !marketDetailId && restoreFocus.current) {
+    if (!detailId && !marketDetailId && !projectId && restoreFocus.current) {
       restoreFocus.current = false;
       (origin.current?.isConnected ? origin.current : listFocus?.current)?.focus({
         preventScroll: true,
@@ -630,8 +745,55 @@ export function NativeSkillsSettings({
     return () => {
       if (editorControl) editorControl.current = null;
     };
-  }, [detailId, marketDetailId, panelHost, editorControl, listFocus]);
+  }, [detailId, marketDetailId, projectId, panelHost, editorControl, listFocus]);
 
+  const builtins = catalogue ? (matchingSkills?.filter(isNativeBuiltinSkill) ?? []) : [];
+  const personal =
+    matchingSkills?.filter((item) => !catalogue || !isNativeBuiltinSkill(item)) ?? [];
+  const heading = (name: string, note?: React.ReactNode) => (
+    <li className="skill-section">
+      <h3>{name}</h3>
+      {note}
+    </li>
+  );
+  const renderSkills = (items: SkillEntry[]) =>
+    items.map((item) => {
+      const name = item.name || item.id;
+      const open = (element: HTMLElement) => openSkill(element, item.id);
+      return surface === 'catalogue' ? (
+        <CatalogueCard
+          key={item.id}
+          id={item.id}
+          skill
+          name={name}
+          description={descriptionLabel(item)}
+          meta={[isNativeBuiltinSkill(item) ? '内置技能' : '个人技能', skillStatusLabel(item)]
+            .filter(Boolean)
+            .join(' · ')}
+          open={open}
+          disabled={!panelHost}
+        />
+      ) : (
+        <NativeSettingsListRow
+          key={item.id}
+          label={`查看 ${name} 详情`}
+          title={name}
+          description={descriptionLabel(item)}
+          metadata={isNativeBuiltinSkill(item) ? '内置技能' : '个人技能'}
+          mark={skillMark}
+          selected={false}
+          status={<SkillStatus entry={item} />}
+          actions={
+            <Switch
+              aria-label={`启用 ${name}`}
+              checked={item.enabled}
+              disabled={skillSwitchLocked}
+              onCheckedChange={(enabled) => void changeSkill(item, enabled)}
+            />
+          }
+        />
+      );
+    });
   return (
     <section
       className="catalogue-settings skills-settings"
@@ -668,144 +830,212 @@ export function NativeSkillsSettings({
           )}
         </>
       )}
-      {!waitingForFirstList && !waitingForMarketplaces && (entryCount > 0 || showEmpty) && (
-        <div className="provider-workspace">
-          <div className="provider-directory">
-            <ul
-              className={
-                surface === 'catalogue' ? 'kite-marketplace-grid' : 'provider-instance-list'
-              }
-              aria-label="Skills 条目"
-            >
-              {matchingSkills?.map((item) => {
-                const name = item.name || item.id;
-                const open = (element: HTMLElement) => openSkill(element, item.id);
-                return surface === 'catalogue' ? (
-                  <CatalogueCard
-                    key={item.id}
-                    id={item.id}
-                    skill
-                    name={name}
-                    description={descriptionLabel(item)}
-                    meta={[
-                      isNativeBuiltinSkill(item) ? '内置技能' : '个人技能',
-                      skillStatusLabel(item),
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                    open={open}
-                    disabled={!panelHost}
-                    action={
-                      <Switch
-                        aria-label={`启用 ${name}`}
-                        checked={item.enabled}
-                        disabled={settingsOpen || skillSwitchLocked}
-                        onCheckedChange={(enabled) => void changeSkill(item, enabled)}
+      {!waitingForFirstList &&
+        !waitingForMarketplaces &&
+        (catalogue || entryCount > 0 || showEmpty) && (
+          <div className="provider-workspace">
+            <div className="provider-directory">
+              <ul
+                className={
+                  surface === 'catalogue' ? 'kite-marketplace-grid' : 'provider-instance-list'
+                }
+                aria-label="Skills 条目"
+              >
+                {projects.map((group) => (
+                  <Fragment key={group.id}>
+                    {heading(`${group.name} 项目`)}
+                    {group.entries.map((item) => (
+                      <CatalogueCard
+                        key={item.id}
+                        id={JSON.stringify([group.id, item.id])}
+                        name={item.name}
+                        skill
+                        label={`查看 ${item.name} 详情，来源：${group.name} 项目`}
+                        description={item.detail || '无描述'}
+                        meta={item.enabled ? '项目技能' : '项目技能 · 已禁用'}
+                        disabled={!panelHost}
+                        open={(trigger) => {
+                          origin.current = trigger;
+                          setPanel({
+                            kind: 'project',
+                            identity,
+                            workspaceId: group.id,
+                            id: item.id,
+                          });
+                        }}
                       />
-                    }
-                  />
-                ) : (
-                  <NativeSettingsListRow
-                    key={item.id}
-                    label={`查看 ${name} 详情`}
-                    title={name}
-                    description={descriptionLabel(item)}
-                    metadata={isNativeBuiltinSkill(item) ? '内置技能' : '个人技能'}
-                    mark={skillMark}
-                    selected={false}
-                    status={<SkillStatus entry={item} />}
-                    actions={
-                      <Switch
-                        aria-label={`启用 ${name}`}
-                        checked={item.enabled}
-                        disabled={skillSwitchLocked}
-                        onCheckedChange={(enabled) => void changeSkill(item, enabled)}
-                      />
-                    }
-                  />
-                );
-              })}
-              {matchingProvided.map(({ id, item, plugin }) => {
-                const source = marketSources.label(plugin);
-                const enabled =
-                  plugin.enabled && !plugin.disabledComponents?.skill?.includes(item.name);
-                const label = `查看 ${item.name} 详情，来源：${source}`;
-                const open = (element: HTMLElement) => openSkill(element, id, true);
-                return surface === 'catalogue' ? (
-                  <CatalogueCard
-                    key={id}
-                    id={id}
-                    name={item.name}
-                    label={label}
-                    skill
-                    meta={enabled ? source : `${source} · 已停用`}
-                    description={item.description}
-                    disabled={!scope || !panelHost}
-                    open={open}
-                    action={
-                      onComponentChange && (
-                        <Switch
-                          aria-label={`启用 ${item.name}（来自 ${source}）`}
-                          checked={enabled}
-                          disabled={settingsOpen || componentPending || !plugin.enabled}
-                          onCheckedChange={(enabled) =>
-                            onComponentChange({
-                              pluginId: plugin.pluginId,
-                              revision: plugin.revision,
-                              component: 'skill',
-                              name: item.name,
-                              enabled,
-                            })
-                          }
-                        />
-                      )
-                    }
-                  />
-                ) : (
-                  <NativeSettingsListRow
-                    key={id}
-                    label={label}
-                    title={item.name}
-                    mark={skillMark}
-                    status={
-                      !enabled && (
-                        <span className="provider-badge">
-                          {plugin.enabled ? '已停用' : '所属插件已停用'}
-                        </span>
-                      )
-                    }
-                    metadata={`来源：${source}`}
-                    selected={false}
-                    actions={
-                      onComponentChange && (
-                        <Switch
-                          aria-label={`启用 ${item.name}（来自 ${source}）`}
-                          checked={enabled}
-                          disabled={componentPending || !plugin.enabled}
-                          onCheckedChange={(enabled) =>
-                            onComponentChange({
-                              pluginId: plugin.pluginId,
-                              revision: plugin.revision,
-                              component: 'skill',
-                              name: item.name,
-                              enabled,
-                            })
-                          }
-                        />
-                      )
-                    }
-                  />
-                );
-              })}
-            </ul>
-            {showEmpty && (
-              <div className="provider-empty">
-                <h3>{query && entryCount > 0 ? '没有匹配的技能。' : '暂无技能'}</h3>
-              </div>
-            )}
+                    ))}
+                  </Fragment>
+                ))}
+                {catalogue &&
+                  (!query || builtins.length > 0) &&
+                  heading('内置', !builtins.length && userEntries ? '暂无内置技能' : null)}
+                {renderSkills(builtins)}
+                {catalogue &&
+                  (!query || personal.length + matchingProvided.length > 0) &&
+                  heading(
+                    '个人',
+                    !personal.length && !matchingProvided.length && userEntries
+                      ? '暂无个人技能'
+                      : null,
+                  )}
+                {renderSkills(personal)}
+                {matchingProvided.map(({ id, item, plugin }) => {
+                  const source = marketSources.label(plugin);
+                  const enabled =
+                    plugin.enabled && !plugin.disabledComponents?.skill?.includes(item.name);
+                  const label = `查看 ${item.name} 详情，来源：${source}`;
+                  const open = (element: HTMLElement) => openSkill(element, id, true);
+                  return surface === 'catalogue' ? (
+                    <CatalogueCard
+                      key={id}
+                      id={id}
+                      name={item.name}
+                      label={label}
+                      skill
+                      meta={enabled ? source : `${source} · 已禁用`}
+                      description={item.description?.trim() || '无描述'}
+                      disabled={!scope || !panelHost}
+                      open={open}
+                    />
+                  ) : (
+                    <NativeSettingsListRow
+                      key={id}
+                      label={label}
+                      title={item.name}
+                      mark={skillMark}
+                      status={
+                        !enabled && (
+                          <span className="provider-badge">
+                            {plugin.enabled ? '已停用' : '所属插件已停用'}
+                          </span>
+                        )
+                      }
+                      metadata={`来源：${source}`}
+                      selected={false}
+                      actions={
+                        onComponentChange && (
+                          <Switch
+                            aria-label={`启用 ${item.name}（来自 ${source}）`}
+                            checked={enabled}
+                            disabled={componentPending || !plugin.enabled}
+                            onCheckedChange={(enabled) =>
+                              onComponentChange({
+                                pluginId: plugin.pluginId,
+                                revision: plugin.revision,
+                                component: 'skill',
+                                name: item.name,
+                                enabled,
+                              })
+                            }
+                          />
+                        )
+                      }
+                    />
+                  );
+                })}
+                {catalogue && !query && heading('推荐')}
+                {catalogue && !query && (
+                  <li className="skill-suggestions">
+                    {onTry ? (
+                      <Button
+                        variant="outline"
+                        onClick={() =>
+                          onTry('请根据我的需求推荐几个技能，并说明用途和来源。我的需求是：')
+                        }
+                      >
+                        按需求推荐技能
+                      </Button>
+                    ) : (
+                      '在会话中描述需求，获取技能推荐。'
+                    )}
+                  </li>
+                )}
+              </ul>
+              {(query || !catalogue) && showEmpty && (
+                <div className="provider-empty">
+                  <h3>{query && entryCount > 0 ? '没有匹配的技能。' : '暂无技能'}</h3>
+                </div>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      {projectPanel &&
+        group &&
+        projectEntry &&
+        panelHost &&
+        createPortal(
+          <CatalogueDetail
+            id={panelId}
+            label={`${projectEntry.name} 详情`}
+            title={projectEntry.name}
+            description={projectEntry.detail}
+            cover="skill"
+            detailFocus={detailHeading}
+            source={<span className="skill-detail-source">来源：{group.name} 项目</span>}
+            extra={
+              <>
+                <Switch
+                  aria-label={`启用 ${projectEntry.name}`}
+                  checked={projectEntry.enabled}
+                  disabled={
+                    projectBusy || settingsOpen || loadedProject?.error === 'invalid_native_request'
+                  }
+                  onCheckedChange={(value) => void changeProject(value ? 'enable' : 'disable')}
+                />
+                <SkillMenu
+                  body={projectFile?.body}
+                  triggerRef={skillMenuButton}
+                  remove={
+                    projectFile && projectFile.folderLabel !== '.'
+                      ? {
+                          busy: projectBusy,
+                          disabled: settingsOpen,
+                          confirm: () => setConfirmProject(projectPanel),
+                        }
+                      : undefined
+                  }
+                />
+              </>
+            }
+          >
+            <div className="skill-detail-content">
+              <section className="skill-document" aria-label="技能正文" aria-busy={!loadedProject}>
+                {displayedProjectFile ? (
+                  <MessageContent text={markdownBody(displayedProjectFile.body)} />
+                ) : loadedProject ? (
+                  <p role="alert">
+                    {loadedProject.error === 'invalid_native_request'
+                      ? '当前桌面进程不支持项目技能详情，请完全退出并重新启动 Kite。'
+                      : loadedProject.error === 'skill_catalogue_changed'
+                        ? '项目技能已更改，请重新打开技能页。'
+                        : '无法读取项目技能正文，请检查 SKILL.md 是否存在且可读。'}
+                  </p>
+                ) : null}
+              </section>
+            </div>
+            <ApplicationConfirmationDialog
+              kind="project-skill-removal"
+              onCloseAutoFocus={(event) => {
+                event.preventDefault();
+                if (active.current.panel === projectPanel)
+                  (skillMenuButton.current?.disabled
+                    ? detailHeading.current
+                    : skillMenuButton.current
+                  )?.focus();
+              }}
+              label={projectEntry.name}
+              folder={projectFile?.folderLabel ?? ''}
+              open={!!projectFile && confirmProject === projectPanel}
+              confirmPending={projectBusy}
+              onConfirm={() => void changeProject('remove')}
+              onOpenChange={(open) => {
+                if (!open) setConfirmProject(undefined);
+              }}
+            />
+          </CatalogueDetail>,
+          panelHost,
+        )}
       {marketEntry &&
         panelHost &&
         createPortal(
@@ -904,6 +1134,25 @@ export function NativeSkillsSettings({
                   />
                   <SkillMenu
                     body={currentDocument?.body}
+                    triggerRef={skillMenuButton}
+                    remove={
+                      detail && uninstallSelection
+                        ? {
+                            busy: detailUninstall?.busy,
+                            disabled:
+                              busy ||
+                              !!error ||
+                              changingSkill ||
+                              detailUninstall?.error === 'skill_marketplace_version_changed',
+                            confirm: () =>
+                              setUninstall({
+                                panel: detail,
+                                selection: uninstallSelection,
+                                busy: false,
+                              }),
+                          }
+                        : undefined
+                    }
                     showFile={
                       uninstallSelection && scope
                         ? async (reveal) => {
@@ -952,27 +1201,7 @@ export function NativeSkillsSettings({
                         >
                           刷新目录
                         </Button>
-                      ) : (
-                        detail && (
-                          <Button
-                            ref={uninstallButton}
-                            className="provider-button provider-delete-link"
-                            type="button"
-                            disabled={busy || !!error || uninstall?.busy || changingSkill}
-                            aria-busy={detailUninstall?.busy || undefined}
-                            onClick={() =>
-                              setUninstall({
-                                panel: detail,
-                                selection: uninstallSelection,
-                                busy: false,
-                              })
-                            }
-                          >
-                            <ButtonSpinner active={!!detailUninstall?.busy} />
-                            卸载
-                          </Button>
-                        )
-                      )}
+                      ) : null}
                     </>
                   )}
 
@@ -1040,7 +1269,8 @@ export function NativeSkillsSettings({
                 kind="skill-uninstall"
                 label={entry?.name || detailId}
                 open={!!confirmation}
-                confirmDisabled={busy || !!error || uninstall?.busy}
+                confirmDisabled={busy || !!error}
+                confirmPending={!!confirmation?.busy}
                 onConfirm={() => void uninstallSkill()}
                 onOpenChange={(open) => {
                   if (!open) setUninstall((old) => (old === confirmation ? undefined : old));
@@ -1048,7 +1278,7 @@ export function NativeSkillsSettings({
                 onCloseAutoFocus={(event) => {
                   event.preventDefault();
                   if (active.current.panel !== detail) return;
-                  const trigger = uninstallButton.current;
+                  const trigger = skillMenuButton.current;
                   (trigger?.disabled ? detailHeading.current : trigger)?.focus();
                 }}
               />

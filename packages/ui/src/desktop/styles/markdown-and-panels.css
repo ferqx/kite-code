@@ -24,55 +24,88 @@
   padding: 8px 12px;
   gap: 8px;
 }
+.kite-client :is(.plan-review-placeholder, .plan-review-composer) {
+  height: var(--footer-control-height, 124px);
+}
 .kite-client .plan-review-composer {
   min-width: 0;
-  padding: 11px 13px 9px;
-  border-radius: var(--input-radius);
-  background: var(--field-background);
+  --button-radius: 9999px;
+  box-sizing: border-box;
+  container: plan-review / inline-size;
+  padding: 16px 14px 12px;
+  border: 1px solid var(--composer-border-color);
+  border-radius: 20px;
+  background: var(--card);
+  box-shadow: 0 1px 2px var(--composer-shadow-color);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 .kite-client .interaction-area > * + .plan-review-composer {
   margin-block-start: 6px;
 }
 .kite-client .plan-review-composer > form {
-  display: grid;
-  gap: 8px;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
 }
 .kite-client .plan-review-composer-heading {
+  margin-block-end: 8px;
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
-  gap: 4px 12px;
-  flex-wrap: wrap;
+  gap: 8px;
 }
 .kite-client .plan-review-composer-heading h3 {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
   margin: 0;
-  font-size: var(--ui-text-size);
-  font-weight: var(--font-weight-semibold);
+  padding-inline-start: 4px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 20px;
+}
+.kite-client .plan-review-composer-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: auto -5px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+.kite-client .plan-review-composer-bar:focus-within {
+  border-color: var(--ring);
 }
 .kite-client .plan-review-composer-decisions {
   display: flex;
-  flex-wrap: wrap;
+  flex: none;
   align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
-  min-inline-size: 0;
+  gap: 6px;
   margin: 0;
-  margin-inline-start: auto;
   padding: 0;
   border: 0;
 }
-.kite-client .plan-review-composer button {
+.kite-client .plan-review-composer-decisions button {
+  height: 32px;
+  padding-inline: var(--decision-padding, 12px);
+  font-size: 13px;
   transition-property: box-shadow;
 }
-.kite-client .plan-review-composer button[data-variant="secondary"] {
-  background: var(--control-selected);
-  color: var(--foreground);
+/* Reserve room for both decision labels so typing never moves Skip. */
+.kite-client .plan-review-composer-decisions button:last-child {
+  min-width: calc(6em + 2 * var(--decision-padding, 12px) + 2px);
 }
-.kite-client .plan-review-composer button[data-variant="secondary"]:hover:not(:disabled) {
-  background: var(--control-pressed);
+@container plan-review (max-width: 340px) {
+  .kite-client .plan-review-composer-decisions {
+    --decision-padding: 6px;
+  }
 }
 .kite-client .plan-review-composer button[data-variant="ghost"] {
-  color: var(--muted-foreground);
+  border: 1px solid var(--border);
 }
 .kite-client .plan-review-composer button[data-variant="ghost"]:hover:not(:disabled) {
   background: var(--control-hover);
@@ -81,10 +114,6 @@
 .kite-client .plan-review-composer button:disabled {
   opacity: 0.5;
 }
-.kite-client .plan-review-composer .composer-action:disabled {
-  background: var(--control-hover);
-  color: var(--muted-foreground);
-}
 .kite-client .plan-review-composer p {
   margin: 0;
   font-size: 12px;
@@ -92,17 +121,18 @@
 .kite-client .plan-review-composer-note {
   color: var(--muted-foreground);
 }
-.kite-client .plan-review-locate {
-  justify-self: start;
-  margin-inline-start: -8px;
-  color: var(--info-foreground);
-}
 .kite-client .plan-review-composer-reply {
   display: flex;
-  align-items: flex-end;
+  flex: 1;
+  align-items: center;
   gap: 8px;
-  padding-block-start: 8px;
-  border-block-start: 1px solid var(--border);
+  min-width: 0;
+  min-height: 0;
+  padding-inline-start: 4px;
+}
+.kite-client .plan-review-composer-reply > svg {
+  flex: none;
+  color: var(--muted-foreground);
 }
 .kite-client .plan-review :where(h3, h4, h5, p, pre) {
   margin-block: 0;
@@ -861,9 +891,6 @@
   }
   .questionnaire-content {
     max-height: var(--questionnaire-content-max-height, min(18vh, 156px));
-  }
-  .questionnaire-content:has(.questionnaire-text-answer) {
-    flex-shrink: 0;
   }
 }
 .kite-client

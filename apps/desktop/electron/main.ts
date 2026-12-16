@@ -539,6 +539,7 @@ function makeNativeCaller({
     originalCaller,
     () => broadcastSessionPresentation(admittedService.bootstrap.storeId!),
     join(app.getPath('userData'), 'projectless'),
+    (path) => shell.trashItem(path),
   );
 }
 async function openCaller(): Promise<NativeCaller> {
@@ -1475,8 +1476,16 @@ function createDesktopRoot(
         const host = await openRootCaller();
         await host.invoke({ method: 'state', generation: request.generation });
         const selected = await dialog.showSaveDialog(window!, {
-          title: '导出轨迹包',
-          defaultPath: 'trajectory.kite-trajectory',
+          title: request.diagnostics ? '导出脱敏诊断包' : '导出轨迹包',
+          ...(request.diagnostics
+            ? {
+                message:
+                  '包含事件顺序、相对时间、工具类型、授权和诊断代码。标识已替换，不含正文、参数、路径、截图或附件。仅保存到本机。',
+              }
+            : {}),
+          defaultPath: request.diagnostics
+            ? 'diagnostics.kite-trajectory'
+            : 'trajectory.kite-trajectory',
           filters: [{ name: 'Kite trajectory', extensions: ['kite-trajectory'] }],
         });
         if (selected.canceled || !selected.filePath) return false;
@@ -1485,6 +1494,7 @@ function createDesktopRoot(
           selected.filePath,
           request.snapshot,
           request.includeEvidence,
+          request.diagnostics,
         );
         return true;
       },

@@ -1,4 +1,5 @@
 import { ClientError } from '@kite-ai/client';
+import { fallbackSessionTitle } from '@kite-ai/trajectory';
 import { useCallback, useEffect, useRef } from 'react';
 import type { BrowserDraftDocument } from '../browser-annotation-content';
 import type { NativeConversationResult, NativeResult } from '../native-bridge';
@@ -41,6 +42,8 @@ export function useFirstSubmission(
     preparationDrafts,
     dirtyDrafts,
     setFirstSubmission,
+    firstSendRows,
+    setFirstSendRows,
     planModes,
     firstOpenPage,
     pageIntent,
@@ -416,6 +419,24 @@ export function useFirstSubmission(
       cached === cleared.draft
     );
   }
+  // Keep the ordering snapshot across navigation and directory handoff, but
+  // never apply it to a subsequent turn in the same session.
+  useEffect(() => {
+    if (!directory || directory.unavailable || !firstSendRows.length) return;
+    const sessions = new Map(directory.sessions.map((session) => [session.id, session]));
+    const keep = firstSendRows.flatMap((row) => {
+      if (row.creation.expectedStoreId !== directory.storeId) return [];
+      const session = sessions.get(row.creation.sessionId);
+      const run = session?.activity?.run;
+      if (session?.deletedAt || (row.runId && row.runId !== run?.id)) return [];
+      if (!run) return session?.activity?.updatedAt != null ? [] : [row];
+      if (!run.isActive) return [];
+      return [row.runId ? row : { ...row, runId: run.id }];
+    });
+    if (keep.length !== firstSendRows.length || keep.some((row, i) => row !== firstSendRows[i]))
+      setFirstSendRows(keep);
+  }, [directory, firstSendRows, setFirstSendRows]);
+
   function sendFirst(continueFromWorktreeFailure?: string) {
     const { images, files } = getMessagePresentation().visibleComposerAttachments(newImageScope);
     const draft = preparationDraftStore.current.get(newTextScope) ?? { content: newDraft };
@@ -472,10 +493,25 @@ export function useFirstSubmission(
         sessionId,
         title: '',
       };
+    const activeRuns = new Map<string, string>();
+    for (const session of directory.sessions) {
+      const run = session.activity?.run;
+      if (run?.isActive && preparationWorkspaceId(session.workspaceId) === newWorkspace)
+        activeRuns.set(session.id, run.id);
+    }
     const original: NonNullable<typeof firstSubmission> & {
       imageScope: string;
       preparationScope: string;
     } = {
+      firstSendOrder: {
+        sentAt: Date.now(),
+        activeRuns,
+        unpublished: new Map(
+          firstSendRows
+            .filter(({ creation }) => !activeRuns.has(creation.sessionId))
+            .map(({ creation, commandId }) => [creation.sessionId, commandId]),
+        ),
+      },
       creation: (projectless
         ? projectlessCreation.current
         : retry
@@ -516,6 +552,7 @@ export function useFirstSubmission(
     }
     void writeInput(async () => {
       setFirstSendProgress({
+        firstSendOrder: original.firstSendOrder,
         commandId: original.commandId,
         generation: current,
         creation: original.worktree ? undefined : original.creation,
@@ -595,6 +632,15 @@ export function useFirstSubmission(
             draft: original.draft,
           });
         dispatched = true;
+        if (!original.worktree && original.firstSendOrder) {
+          const row = {
+            creation: original.creation,
+            commandId: original.commandId,
+            title: fallbackSessionTitle(original.text),
+            order: original.firstSendOrder,
+          };
+          setFirstSendRows((previous) => [...previous, row]);
+        }
         const value = await bridge.request({
           method: 'conversation.send',
           preparationRevision: original.savedPreparationRevision,
@@ -622,8 +668,15 @@ export function useFirstSubmission(
         });
         if (!value || !('kind' in value) || value.kind !== 'conversation' || !('stage' in value))
           throw Error('conversation_response_unknown');
+        if (value.phase === 'failed' || value.phase === 'unknown')
+          setFirstSendRows((previous) =>
+            previous.filter((row) => row.commandId !== original.commandId),
+          );
         await acceptFirstResult(value, original, current, page, true);
       } catch (cause) {
+        setFirstSendRows((previous) =>
+          previous.filter((row) => row.commandId !== original.commandId),
+        );
         // No command exists when the local durable draft barrier failed. Do not query or label it unknown.
         if (!dispatched) {
           // An explicit send that never left the local draft barrier still needs

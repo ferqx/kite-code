@@ -38,12 +38,17 @@ const requests = z.discriminatedUnion('method', [
     generation: z.number().int().positive(),
     snapshot: trajectorySnapshotSchema,
     includeEvidence: z.boolean(),
+    diagnostics: z.literal(true).optional(),
   }),
 ]);
 export function decodeNativeTrajectoryFileRequest(value: unknown): NativeTrajectoryFileRequest {
   if (Buffer.byteLength(JSON.stringify(value) ?? '') > 16384) throw Error('invalid_native_request');
   const decoded = requests.safeParse(value);
-  if (!decoded.success) throw Error('invalid_native_request');
+  if (
+    !decoded.success ||
+    (decoded.data.method === 'export' && decoded.data.diagnostics && decoded.data.includeEvidence)
+  )
+    throw Error('invalid_native_request');
   return decoded.data;
 }
 /** File selection and package viewing are independent of the online caller and its Runtime. */

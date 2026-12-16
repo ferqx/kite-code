@@ -1,6 +1,6 @@
 # Skills leaf
 
-产品内置技能统一维护在 [`assets/skills`](../../assets/skills/)。`computer-use`、`skill-creator` 和 `skill-installer` 的 Markdown 随 Agent 模块构建，`office/` 内的办公技能和资源按 `office-manifest.json` 随包复制。
+产品内置技能统一维护在 [`assets/skills`](../../assets/skills/)。`browser-use`、`computer-use`、`skill-creator` 和 `skill-installer` 的 Markdown 随 Agent 模块构建，`office/` 内的办公技能和资源按 `office-manifest.json` 随包复制。
 
 [createSkillSource](index.ts) 只提供可加载知识，不创建执行器或授予权限。import/factory 无 I/O；宿主显式选择绝对 `trustedRoots` 与 `locations`（Skill 目录或 SKILL.md），不自动查找 home、工作区、旧配置或旧数据。默认不会把全部正文送入模型。
 
@@ -14,9 +14,9 @@ Service 可为单个受管插件 Skill 绑定准确包根和文件清单读取�
 
 知识目录读取 frontmatter 的 `name`、`description` 和逗号分隔／单行数组 `required-capabilities`。名称缺失时使用目录名。描述支持 YAML 字符串，包括折叠和保留换行的多行写法。描述缺失或为空时返回空字符串。缺依赖返回 `skill_capability_missing`，不影响无关 Agent。正文和资源始终是知识，不编译或执行 Workflow。
 
-[内置知识源](builtin.ts)把产品全局 `computer-use` 的正文与 Browser API 资源作为不可变代码资产发布，版本和资源 ID 继续绑定准确正文及资源 SHA；不读取项目目录、不扫描 home，也不写用户 Skill 配置。它只提供知识，不启动浏览器、解释器或新的 Agent Loop。[Service 同源目录](../../../../apps/service/README.md#同源-skill-知识目录)始终列出其安装元数据；不同 Workspace 和无 Workspace 的用户目录共享同一内置身份。实际加载仍要求当前已选且可用的 `browser.execute`，未选、禁用或缺执行器时准确 `skill_capability_missing`。宿主允许集与本次调用者能力继续相交，加载正文或资源不能扩大执行权限；全局内置事实与每个 Run 的可用能力、知识选择及冻结版本分别保存。
+[内置知识源](builtin.ts)把产品全局 `browser-use` 的正文与 Browser API 资源作为不可变代码资产发布，版本和资源 ID 继续绑定准确正文及资源 SHA；不读取项目目录、不扫描 home，也不写用户 Skill 配置。它只提供知识，不启动浏览器、解释器或新的 Agent Loop。[Service 同源目录](../../../../apps/service/README.md#同源-skill-知识目录)始终列出其安装元数据；不同 Workspace 和无 Workspace 的用户目录共享同一内置身份。实际加载仍要求当前已选且可用的 `browser.execute`，未选、禁用或缺执行器时准确 `skill_capability_missing`。宿主允许集与本次调用者能力继续相交，加载正文或资源不能扩大执行权限；全局内置事实与每个 Run 的可用能力、知识选择及冻结版本分别保存。
 
-[单工具测试构建](../../../../apps/desktop/docs/browser.md#单工具脚本实机验证)为同一 `computer-use` 目录项选择[脚本版知识](browser-script.ts)。该内容只在已授权的知识读取中提供。技能的目录描述、名称、发现条件和所需能力保持不变，正文和资源的摘要按实际内容分别计算。脚本版用完整示例说明怎样先提取可公开的回执，按用户指定的顺序核实多页结果，区分等待人工处理、完成任务和中止。遇到失效引用或脚本异常，须先检查是否已经交还，只在仍获授权时重选唯一原页，不能重放已确认或不确定的操作。普通装配继续读取原内置文件。见[两套正文及能力校验测试](../../test/isolated/skills/builtin-computer-use.test.ts)。
+[单工具测试构建](../../../../apps/desktop/docs/browser.md#单工具脚本实机验证)为同一 `browser-use` 目录项选择[脚本版知识](browser-script.ts)。该内容只在已授权的知识读取中提供。技能的目录描述、名称、发现条件和所需能力保持不变，正文和资源的摘要按实际内容分别计算。脚本版用完整示例说明怎样先提取可公开的回执，按用户指定的顺序核实多页结果，区分等待人工处理、完成任务和中止。遇到失效引用或脚本异常，须先检查是否已经交还，只在仍获授权时重选唯一原页，不能重放已确认或不确定的操作。普通装配继续读取原内置文件。见[两套正文及能力校验测试](../../test/isolated/skills/builtin-browser-use.test.ts)。
 
 脚本版要求按用户指定的页面、标签和顺序提取公开证据。先完成前置步骤，再进入可能需要人工验证的页面。脚本间不依赖局部变量，交还后不沿用旧标签 ID。宿主确认 `waiting_for_user` 时用已有证据答复，无关引导不触发重新接手。收到继续请求后，在同一脚本中列出、唯一匹配、按当前 ID 选中并重新观察原页。失败时结合已执行的动作决定能否继续，禁止重放整批。选择重定向的原标签时区分上次地址与预期回跳地址，各个页面按用途分别匹配。跨页答复按 `confirmedInputs` 核对实际动作，按网页回执核对业务结果，保留目标行、编号和前导零，不回传登录凭证。[执行器测试](../../test/isolated/browser/script-execution.test.ts)直接执行技能中的取证、交还和恢复示例。
 
@@ -34,7 +34,7 @@ Runtime 以模型历史的选区和冻结上界读取本 Run 的成功回执，�
 
 [连续压缩回归](../../../../apps/service/test/isolated/skill-context-compression.test.ts)通过实际 SQLite 和受控的 DeepSeek SDK 请求核对已完成读取、新指令、资料变更和 `already_loaded` 的先后顺序及供应商消息配对。
 
-`computer-use` 的 Browser API 资料继续绑定其内置来源、版本和能力。Service 给新模型请求提供 `read_file` 路径，并为已封存的旧工具目录保留原正文。API 说明约定解释器交付有限错误类型和消息，操作引用使用 `observation.elements` 中的 opaque ref。初始、继续及核实示例只输出有限相关文本与元素，普通可恢复批次保留变量和页面，结束环境的实际结果另核。[内置源回归](../../test/isolated/skills/builtin-computer-use.test.ts)
+`browser-use` 的 Browser API 资料继续绑定其内置来源、版本和能力。Service 给新模型请求提供 `read_file` 路径，并为已封存的旧工具目录保留原正文。API 说明约定解释器交付有限错误类型和消息，操作引用使用 `observation.elements` 中的 opaque ref。初始、继续及核实示例只输出有限相关文本与元素，普通可恢复批次保留变量和页面，结束环境的实际结果另核。[内置源回归](../../test/isolated/skills/builtin-browser-use.test.ts)
 
 等价语义观察不再增加证据时，正文与资源指导模型改用一次合适的独立观察，例如正式截图；仍不足则说明限制，核对close的实际释放结果并正常回复。不得只更换变量或文本切片重复读取，也不能点击已disabled的控件后推定状态改变；这属于通用指导，不是新的Loop、全局次数取消或从文本补造派发权限。真实模型是否遵循仍归Desktop实际过程证据。
 
@@ -42,7 +42,7 @@ Runtime 以模型历史的选区和冻结上界读取本 Run 的成功回执，�
 
 API中的close只缩减当前准确页面控制；固定浏览器能力均免审核／审批，选择范围、硬能力与来源检查保持。旧显式协调器的requestHuman／resume和历史收据只按兼容合同核实，不进入Native默认API；等待结果、lastKnown描述或旧句柄都不授予恢复控制。具体分类与受控证据由上述Service和Browser owner维护。
 
-[内置源测试](../../test/isolated/skills/builtin-computer-use.test.ts)核不可变摘要、正文／资源版本、声明资源范围和缺能力拒绝；[Service 全局内置测试](../../../../apps/service/test/isolated/builtin-computer-use.test.ts)核跨 Workspace、缺项目／用户目录仍有元数据、原 Skill 读取入口、伪造依赖与调用者缩权。此处是受控知识装配证据；普通 Native 入口与真实模型／页面全过程资格归 Browser 和 Desktop owner。
+[内置源测试](../../test/isolated/skills/builtin-browser-use.test.ts)核不可变摘要、正文／资源版本、声明资源范围和缺能力拒绝；[Service 全局内置测试](../../../../apps/service/test/isolated/builtin-browser-use.test.ts)核跨 Workspace、缺项目／用户目录仍有元数据、原 Skill 读取入口、伪造依赖与调用者缩权。此处是受控知识装配证据；普通 Native 入口与真实模型／页面全过程资格归 Browser 和 Desktop owner。
 
 默认不按固定项目数、正文大小或引用数裁剪有效知识；宿主可通过正安全整数 `limits` 显式设置 `maxSkills`、`maxTextBytes`、`maxResources`。显式超限给局部错误，不截断正文；OS 内存分配和读取失败仍可能使该项不可用。摘要只取有限文本。读取验证规范目标属于可信 root、常规文件、no-follow open 与 inode/目标一致；非法 UTF-8、二进制、路径穿越或逃出 root 的 symlink 拒绝。此读取检查不是文件系统沙箱或与外部写者的原子事务。
 
@@ -50,9 +50,9 @@ API中的close只缩减当前准确页面控制；固定浏览器能力均免审
 
 [内置 Office 来源](office-source.ts)按固定清单核对正文和声明资源的字节。内置目录包含 OfficeCLI 的 Word、Excel 和 PPT 基础技能以及独立的 PDF 技能。知识资源接口返回清单中声明的文本。 [Office 资产和执行条件](../tools/documents/README.md#内置-office-skills)
 
-[内置 `skill-installer`](../../assets/skills/skill-installer/SKILL.md)以 `kite.skill-installer` 发布正文 SHA-256。模型按正文区分推荐和安装请求。明确要求安装时使用桌面宿主提供的 `install_skill`，自动核对授权并报告结果。 [Service 安装职责](../../../../apps/service/README.md#桌面技能安装与历史注册)
+[内置 `skill-installer`](../../assets/skills/skill-installer/SKILL.md)的[命令行源码](../../assets/skills/skill-installer/scripts/main.ts)独立维护下载、安装、登记和恢复，不导入 Agent、Service 或桌面市场源码。由 [Service](../../../../apps/service/scripts/build-skill-cli.ts) 单独打包。Agent 只加载 Markdown，仍以 `kite.skill-installer` 发布正文 SHA-256。模型按正文区分推荐和安装请求。明确要求安装时用现有 Shell 调用宿主提供的 `KITE_SKILL_CLI`，核对逐项 JSON 结果。新请求仅表达安装意愿并询问推荐时不写入，明确委托挑选并安装才执行。正文按用户目标比较已可用技能和候选，区分推荐、委托选装、示例和实际试用。新技能尚未进入本轮目录时，已授权的纯文本任务可明确说明后按已核实文件处理，不声称已加载。正文涵盖来源解析、批量选择、归档与依赖检查、更新和中断恢复。个人技能按用户目录规则验证，项目技能还需登记项目配置。固定程序负责写入、登记和校验；模型不自行拼装文件发布命令，不自动运行下载的代码。 [Service 安装职责](../../../../apps/service/README.md#桌面技能安装与历史注册)
 
-[内置 `skill-creator`](../../assets/skills/skill-creator/SKILL.md)以 `kite.skill-creator` 发布。模型按正文使用本轮文件工具创建或更新技能，按实际任务验证正文、相对资源和代表性用例。两个技能共用[单文件 Markdown 知识源](builtin-markdown.ts)，以准确正文的 SHA-256 作为版本。
+[内置 `skill-creator`](../../assets/skills/skill-creator/SKILL.md)以 `kite.skill-creator` 发布。目录摘要将创作和内容编辑交给创作技能，按已有来源升级、修复或处理冲突交给安装技能。模型按正文使用本轮文件工具创建或修改技能，按实际任务验证正文、相对资源和代表性用例。两个技能共用[单文件 Markdown 知识源](builtin-markdown.ts)，以准确正文的 SHA-256 作为版本。
 
 实际文件资源由 Agent 的[知识读取作用域](../platform/knowledge-reads.ts)保有，factory 本身仍无 I/O。具体 Skill／项目 factory 提供 `dispose()`，可信宿主可显式传入同一 `knowledgeScope`；关闭封新操作、等待已准入的完整正文／资源读取，并缓存同一次结果。只有原 FileHandle／fd 关闭确认成功才释放，失败保原读取错误、关闭错误和全部原资源；`KnowledgeReadCleanupError` 不能降为目录局部错误或取消成功，不自动重试关闭。普通坏文本等错误在关闭成功后仍按原合同局部不可用。`ContextSources` 和持久来源身份不增加生命周期或取消字段。
 
@@ -61,3 +61,5 @@ API中的close只缩减当前准确页面控制；固定浏览器能力均免审
 [作用域完整文件](../../test/isolated/knowledge-reads/owner.test.ts)核真实复合读取、封口和退休 Access；隔离 child 在实际已取得的原 FileHandle／fd 关闭边界拒绝，核原字节、两原错误、全部并发资源、一次关闭以及项目／Skill 透传。该故障是 JavaScript 拒绝，不能代证自然 OS 关闭失败或全进程 resources／handles 资格。正式 Run 和任务外目录交接归[Service owner](../../../../apps/service/README.md#同源-skill-知识目录)。
 
 [完整包制品回归](../../../../tests/isolated/unified-agent/built-package.test.ts)按 Agent manifest 全部入口在同一次 build 构建，生成 Worker/guardian 资产后，从源码树外逐一导入并实际执行 SQLite、Shell、Skills 与 MCP。AI 也独立构建，不链接 workspace source alias；外部 npm 依赖复用已安装模块。该证据验证当前制品布局与执行定位，不代替独立安装、签名或跨平台发行资格。
+
+[桌面操作技能](../../assets/skills/computer-use/SKILL.md) 使用单文件知识源，ID 为 `computer-use`。目录由宿主允许集与工具选择交集决定，加载还要求调用者具备 `shell.execute`。正文通过宿主提供的程序按窗口观察、操作和复核。macOS 上每次调用都带上前台 Shell 的 GUI 范围和准确应用名。固定动作使用[应用授权](../../../../docs/active/authorization.md#内置桌面应用操作)，点击使用最新窗口中的精确名称，不让模型拼接控件编号。普通沙箱的权限查询可能被系统服务隔离，不能据此判断用户未授权。浏览器仍由 `browser-use` 负责。[能力回归](../../../../apps/service/test/isolated/builtin-browser-use.test.ts)

@@ -161,6 +161,7 @@ test('canonical parser rejects removed fields, invalid cardinality, whitespace, 
     { questions: [{ ...question, multiple: 'true' }] },
     { questions: [{ ...question, question: '  ' }] },
     { questions: [{ ...question, options: null }] },
+    { questions: [{ ...question, options: ['Train', 'Bus', 'Car', 'Other'] }] },
     { questions: [{ ...question, options: question.options.slice(0, 1) }] },
     { questions: [{ ...question, options: question.options.slice(0, 2) }] },
     {

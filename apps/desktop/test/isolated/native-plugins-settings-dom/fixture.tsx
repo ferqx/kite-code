@@ -49,6 +49,10 @@ export const plugin: NativeInstalledPlugin = {
 
 export async function pluginActions(doc: Document, select?: string) {
   const trigger = doc.querySelector<HTMLButtonElement>('.plugin-entry [aria-label="更多操作"]')!;
+  return selectAction(trigger, select);
+}
+export async function selectAction(trigger: HTMLButtonElement, select?: string) {
+  const doc = trigger.ownerDocument;
   const KeyboardEvent = doc.defaultView!.KeyboardEvent;
   await act(async () => {
     trigger.focus();
@@ -75,6 +79,7 @@ export async function pluginActions(doc: Document, select?: string) {
 export async function settingsFixture(
   run: (fixture: {
     render(workspaceId?: string, pluginMcpSessionId?: string, storeId?: string): Promise<void>;
+    prepareProjects(key: string, revision?: number): Promise<void>;
     hide(): Promise<void>;
     closes(): number;
     back(): Promise<void>;
@@ -107,6 +112,7 @@ export async function settingsFixture(
     IS_REACT_ACT_ENVIRONMENT: true,
   });
   const { createRoot } = await import('react-dom/client');
+  const { ProjectSkillsProvider } = await import('../../../src/project-skills-provider');
   const { NativePluginsPage } = await import('../../../src/native-plugins-page');
   const doc = dom.window.document;
   const root = createRoot(doc.querySelector('#root')!);
@@ -136,6 +142,25 @@ export async function settingsFixture(
         if (result !== undefined) return result;
       }
       switch (input.method) {
+        case 'settings.skills.projects':
+          return {
+            kind: input.method,
+            projects: [
+              {
+                id: 'a',
+                name: 'kite-code',
+                revision: 'a'.repeat(64),
+                entries: [{ id: 'local', name: 'project-guide', enabled: true }],
+              },
+              { id: 'empty', name: 'empty', revision: 'a'.repeat(64), entries: [] },
+              {
+                id: 'b',
+                name: 'demo',
+                revision: 'a'.repeat(64),
+                entries: [{ id: 'local', name: 'project-guide', enabled: true }],
+              },
+            ],
+          };
         case 'settings.skills.open': {
           const storeId = activeStore;
           return {
@@ -205,12 +230,17 @@ export async function settingsFixture(
       );
       input().dispatchEvent(new dom.window.Event('input', { bubbles: true }));
     });
+  let currentRevision = 0;
   function Harness({
     snapshot,
     showPlugins = true,
+    directoryKey = 'projects',
+    catalogueRevision = currentRevision,
   }: {
     snapshot: NativeSettingsState;
     showPlugins?: boolean;
+    directoryKey?: string;
+    catalogueRevision?: number;
   }) {
     const marketplaceBrowse = useRef<NativeMarketplaceBrowseState>(undefined);
     const close = () => {
@@ -225,19 +255,30 @@ export async function settingsFixture(
       });
       close();
     };
-    if (!showPlugins) return null;
+
     return (
-      <NativePluginsPage
-        key={JSON.stringify([snapshot.generation, snapshot.storeId])}
+      <ProjectSkillsProvider
         bridge={bridge}
-        state={snapshot}
-        marketplaceBrowse={marketplaceBrowse}
-        navigation={navigation}
-        onDetailChange={onDetailChange}
-        settingsOpen={false}
-        onReturnToSession={onReturnToSession}
-        onTryExample={onTryExample}
-      />
+        generation={snapshot.generation}
+        storeId={snapshot.storeId}
+        revision={0}
+        directoryKey={directoryKey}
+        catalogueRevision={catalogueRevision}
+      >
+        {showPlugins && (
+          <NativePluginsPage
+            key={JSON.stringify([snapshot.generation, snapshot.storeId])}
+            bridge={bridge}
+            state={snapshot}
+            marketplaceBrowse={marketplaceBrowse}
+            navigation={navigation}
+            onDetailChange={onDetailChange}
+            settingsOpen={false}
+            onReturnToSession={onReturnToSession}
+            onTryExample={onTryExample}
+          />
+        )}
+      </ProjectSkillsProvider>
     );
   }
   try {
@@ -258,6 +299,11 @@ export async function settingsFixture(
           navigation.current!.back();
         }),
       backLink: () => link,
+      prepareProjects: (key, revision = 0) =>
+        act(async () => {
+          currentRevision = revision;
+          root.render(<Harness snapshot={state} showPlugins={false} directoryKey={key} />);
+        }),
       hide: () => act(async () => root.render(<Harness snapshot={state} showPlugins={false} />)),
       render: (workspaceId, pluginMcpSessionId, storeId = state.storeId) =>
         act(async () => {

@@ -1,5 +1,6 @@
 import {
   Button,
+  ButtonSpinner,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -7,6 +8,7 @@ import {
   DialogHeader,
   DialogTitle,
   Input,
+  SettingsActionIcon,
 } from '@kite-ai/ui/desktop';
 import { useId, useRef, useState } from 'react';
 import { useNativeErrorFeedback } from './native-error-feedback';
@@ -36,9 +38,9 @@ export function NativeWorkspaceNameDialog({
   return (
     <Dialog open onOpenChange={(open) => !open && !saving.current && onClose()}>
       <DialogContent
-        className="kite-client native-management-dialog max-w-sm gap-3 border-border p-5"
+        layout="prompt"
+        className="native-management-dialog"
         ref={setToastHost}
-        showCloseButton={false}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           input.current?.focus();
@@ -50,7 +52,10 @@ export function NativeWorkspaceNameDialog({
         }}
       >
         <DialogHeader>
-          <DialogTitle>编辑项目名称</DialogTitle>
+          <DialogTitle>
+            <SettingsActionIcon name="edit" />
+            编辑项目名称
+          </DialogTitle>
           <DialogDescription className="sr-only">更改本机显示的项目名称。</DialogDescription>
         </DialogHeader>
         <form
@@ -104,7 +109,14 @@ export function NativeWorkspaceNameDialog({
             <Button type="button" variant="outline" disabled={pending} onClick={onClose}>
               取消
             </Button>
-            <Button type="submit" disabled={pending} aria-busy={pending || undefined}>
+            <Button
+              type="submit"
+              variant="default"
+              className="primary"
+              disabled={pending}
+              aria-busy={pending || undefined}
+            >
+              <ButtonSpinner active={pending} />
               保存
             </Button>
           </DialogFooter>

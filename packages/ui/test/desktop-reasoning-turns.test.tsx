@@ -60,7 +60,7 @@ test('a bound browser card breaks the trace at the first action and keeps subseq
     await draw(start);
     const [preceding, card, following] = rows();
     expect(rows()).toHaveLength(3);
-    expect(card?.querySelector('.browser-task-heading')?.textContent).toBe('已使用浏览器');
+    expect(card?.querySelector('.browser-task-heading')?.textContent).toBe('查看页面');
     expect(card?.closest('.agent-turn-content,.conversation-trace')).toBeNull();
     expect(toggle(preceding!)?.getAttribute('aria-expanded')).toBe('false');
     expect(toggle(following!)).toBeNull();
@@ -82,7 +82,7 @@ test('a bound browser card breaks the trace at the first action and keeps subseq
     expect(card?.querySelector('.browser-task-caption bdi')?.textContent).toBe('检查路线');
     expect(host.querySelectorAll('.browser-task')).toHaveLength(1);
     expect(host.querySelectorAll('.conversation-trace-process .browser-task')).toHaveLength(0);
-    expect(host.textContent?.match(/已使用浏览器/g)).toHaveLength(1);
+    expect(host.querySelectorAll('.browser-task-heading')).toHaveLength(1);
     expect(toggle(rows()[3]!)).toBeNull();
     await draw(
       interleaved.map((item) =>
@@ -198,7 +198,7 @@ test('thoughts between updates of one browser card form a separate disclosure be
     const rows = () => [...host.querySelectorAll('.conversation-trace, .browser-task')];
     const start = [
       thought('before'),
-      { ...browser('skill'), toolName: 'load_skill', target: 'computer-use' },
+      { ...browser('skill'), toolName: 'load_skill', target: 'browser-use' },
       browser('open'),
       thought('one'),
       browser('read'),
@@ -234,7 +234,7 @@ test('thoughts between updates of one browser card form a separate disclosure be
     await act(async () => heading.click());
     expect(after!.querySelectorAll('.conversation-reasoning')).toHaveLength(3);
     expect(before!.querySelector('button')?.getAttribute('aria-expanded')).toBe('false');
-    expect(host.textContent?.match(/已使用浏览器/g)).toHaveLength(1);
+    expect(host.querySelectorAll('.browser-task-heading')).toHaveLength(1);
     await draw([...start, thought('three'), browser('wait'), thought('four')]);
     expect(heading.getAttribute('aria-expanded')).toBe('true');
     expect(after!.querySelectorAll('.conversation-reasoning')).toHaveLength(4);
@@ -339,7 +339,7 @@ test('archived browser cards need a matching tool row and keep the real outcome 
   });
 });
 
-test('a real computer-use trace keeps the browser heading through dispatch and settlement, with setup receipts inside', async () => {
+test('a real browser-use trace keeps the browser heading through dispatch and settlement, with setup receipts inside', async () => {
   await withConversationRoot(async (host, root) => {
     const skill: Message = {
       id: 'skill',
@@ -348,7 +348,7 @@ test('a real computer-use trace keeps the browser heading through dispatch and s
       toolName: 'load_skill',
       toolSummaryCategory: 'skill',
       text: '',
-      target: 'computer-use',
+      target: 'browser-use',
       status: 'completed',
       settled: true,
     };
@@ -357,7 +357,7 @@ test('a real computer-use trace keeps the browser heading through dispatch and s
       id: 'resource',
       toolName: 'read_skill_resource',
       toolSummaryCategory: undefined,
-      target: 'computer-use · references/browser-api.md',
+      target: 'browser-use · references/browser-api.md',
     };
     const action: Message = {
       ...skill,
@@ -392,7 +392,7 @@ test('a real computer-use trace keeps the browser heading through dispatch and s
     expect(heading().textContent).toBe('已使用浏览器');
     expect(heading().querySelector('svg')!.innerHTML).toBe(icon);
     await act(async () => heading().click());
-    expect(host.querySelector('.conversation-trace-steps')?.textContent).toContain('computer-use');
+    expect(host.querySelector('.conversation-trace-steps')?.textContent).toContain('browser-use');
     expect(host.querySelector('.conversation-trace-steps')?.textContent).toContain(
       'references/browser-api.md',
     );

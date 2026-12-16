@@ -3,7 +3,6 @@ import {
   InteractionCard,
   isMcpSourceReview,
   ModelInputs,
-  PermissionGrantsPanel,
   PermissionPanel,
   PermissionSubmissionStatus,
   questionDraftKey,
@@ -11,14 +10,10 @@ import {
 import {
   type ApprovalHeaderProps,
   type Message as DesktopMessage,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
   NativeButton,
   type SessionPageProps,
 } from '@kite-ai/ui/desktop';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo } from 'react';
 import {
   nativeAgentActivityForSpawn,
   nativeAgentActivityForTool,
@@ -81,6 +76,7 @@ export function useTranscript(
     directory,
     inputDeliveries,
     firstSubmission,
+    firstSendRows,
     historyState,
     selected,
     historyObservation,
@@ -91,8 +87,6 @@ export function useTranscript(
     readLifecycle,
     setDispatchingQuestions,
     showOperationMessage,
-    grantFacts,
-    setGrantFacts,
     diagnostics,
     setInteractionHistoryOpen,
     interactionHistoryOpen,
@@ -111,8 +105,7 @@ export function useTranscript(
     settingsRevision,
     searchStore,
   } = desktopState;
-  const { report, isCurrentRead, refresh, readGrants, readDirectory, apply, select } =
-    sessionSelection;
+  const { report, isCurrentRead, refresh, readDirectory, apply, select } = sessionSelection;
   const {
     executionObservation,
     selection,
@@ -166,6 +159,8 @@ export function useTranscript(
     footerInteractions,
     hasPendingInteraction,
     firstTitleScope,
+    localFirstSort,
+    firstSortFor,
     initialFirstTitle,
     pendingFirstRow,
     firstSidebarSelection,
@@ -889,139 +884,6 @@ export function useTranscript(
         renderInteraction={renderInteraction}
       />
     ) : undefined;
-  const grantScope =
-    selection?.canReadPermissionGrants && state
-      ? JSON.stringify([
-          state.generation,
-          selection.storeId,
-          selection.session.id,
-          selection.viewSelection,
-        ])
-      : undefined;
-  const [openGrantScope, setOpenGrantScope] = useState<string>();
-  const [readingGrants, setReadingGrants] = useState(false);
-  const grantRead = useRef(0);
-  useEffect(() => {
-    if (openGrantScope !== grantScope) setOpenGrantScope(undefined);
-  }, [openGrantScope, grantScope]);
-  const loadGrants = async (next = false) => {
-    const current = ++grantRead.current;
-    setReadingGrants(true);
-    try {
-      await readGrants(next);
-    } finally {
-      if (grantRead.current === current) setReadingGrants(false);
-    }
-  };
-  const manageGrants = grantScope
-    ? () => {
-        setOpenGrantScope(grantScope);
-        void report(() => loadGrants());
-      }
-    : undefined;
-  const renderPermissionGrants = (compact = false) => (
-    <>
-      {compact &&
-        state?.grantSubmissions?.some(
-          (item) => item.phase === 'unknown' && item.sessionId !== selection?.session.id,
-        ) && <p role="status">其他会话的授权清除结果待核对，请返回原会话查询。</p>}
-      {selection && (
-        <PermissionGrantsPanel
-          compact={compact}
-          reading={readingGrants}
-          facts={
-            grantFacts?.page.sessionId === selection.session.id &&
-            grantFacts.page.storeId === selection.storeId
-              ? grantFacts
-              : undefined
-          }
-          busy={(state?.grantSubmissions ?? []).some((value) =>
-            ['saved', 'submitting', 'unknown'].includes(value.phase),
-          )}
-          onRead={selection.canReadPermissionGrants ? () => loadGrants() : undefined}
-          onNext={
-            grantFacts?.page.nextAfterSeq !== null && grantFacts
-              ? () => loadGrants(true)
-              : undefined
-          }
-          onClear={
-            selection.canReadPermissionGrants && grantFacts
-              ? async (observationId) => {
-                  const current = generation.current,
-                    nonce = viewIntent.current;
-                  try {
-                    await bridge.request({
-                      method: 'grants.clear',
-                      generation: current,
-                      observationId,
-                    });
-                  } finally {
-                    if (current === generation.current && nonce === viewIntent.current)
-                      setGrantFacts(undefined);
-                  }
-                  await refresh();
-                  if (compact && current === generation.current && nonce === viewIntent.current)
-                    await report(() => loadGrants());
-                }
-              : undefined
-          }
-        />
-      )}
-      {(state?.grantSubmissions ?? [])
-        .filter(
-          (submission) =>
-            !compact ||
-            (submission.sessionId === selection?.session.id &&
-              submission.intent.expectedStoreId === selection.storeId),
-        )
-        .slice(compact ? -1 : 0)
-        .map((submission) => (
-          <section key={submission.intent.commandId} aria-label="原授权清除选择">
-            {!compact && (
-              <div>
-                <p>
-                  原会话 {submission.sessionId} · 工作区 {submission.workspaceId} · 原存储{' '}
-                  {submission.intent.expectedStoreId} · 授权版本 {submission.intent.ifRevision}
-                </p>
-              </div>
-            )}
-            <PermissionSubmissionStatus
-              submission={{
-                commandId: diagnostics ? submission.intent.commandId : '当前操作',
-                phase: submission.phase,
-                error: submission.error,
-              }}
-            />
-            {submission.phase === 'unknown' && (
-              <NativeButton
-                type="button"
-                onClick={() =>
-                  void report(async () => {
-                    await bridge.request({
-                      method: 'lookupGrant',
-                      generation: generation.current,
-                      commandId: submission.intent.commandId,
-                    });
-                    await refresh();
-                  })
-                }
-              >
-                查询原授权清除选择
-              </NativeButton>
-            )}
-          </section>
-        ))}
-    </>
-  );
-  const grantDialog = grantScope && openGrantScope === grantScope && (
-    <Dialog open onOpenChange={(open) => !open && setOpenGrantScope(undefined)}>
-      <DialogContent className="kite-client permission-grants-dialog">
-        <DialogTitle>管理授权</DialogTitle>
-        <DialogDescription>查看当前会话授权和同一工作区内跨会话生效的命令前缀。</DialogDescription>
-        {renderPermissionGrants(true)}
-      </DialogContent>
-    </Dialog>
-  );
   const renderSessionTools = () => (
     <section id="native-session-tools" aria-label="会话与任务">
       <header>
@@ -1449,7 +1311,6 @@ export function useTranscript(
             }
             onRefresh={refresh}
           />
-          {renderPermissionGrants()}
         </section>
       )}
       {bridge && state && <NativeCallerView bridge={bridge} state={state} onRefresh={refresh} />}
@@ -1685,15 +1546,68 @@ export function useTranscript(
       ),
     [workspaceModels],
   );
+  const pendingWorkspaces = useMemo<typeof workspaceModels>(() => {
+    if (
+      !firstSendRows.length ||
+      !directory ||
+      directory.unavailable ||
+      state?.backgroundUnavailable
+    )
+      return workspaceModels;
+    const published = new Map(directory.sessions.map((session) => [session.id, session]));
+    const rows = firstSendRows.filter(
+      ({ creation }) => creation.expectedStoreId === directory.storeId,
+    );
+    return workspaceModels.map((workspace) => {
+      const sends = rows.filter(({ creation }) => creation.workspaceId === workspace.id);
+      if (!sends.length) return workspace;
+      const sessions = [...workspace.sessions];
+      for (const { creation, order, title, runId } of sends) {
+        const id = creation.sessionId;
+        const saved = published.get(id);
+        if (!saved) {
+          if (
+            !runId &&
+            id !== firstSubmission?.creation.sessionId &&
+            id !== firstTitleScope?.sessionId
+          )
+            sessions.unshift({
+              sessionId: id,
+              displayName: title,
+              status: 'idle',
+              pendingFirstSend: true,
+              localFirstSort: firstSortFor(order),
+            });
+          continue;
+        }
+        const run = saved.activity?.run;
+        if (!run?.isActive || (runId && run.id !== runId)) continue;
+        const index = sessions.findIndex((row) => row.sessionId === id);
+        if (index !== -1)
+          sessions[index] = { ...sessions[index]!, localFirstSort: firstSortFor(order) };
+      }
+      return { ...workspace, sessions };
+    });
+  }, [
+    workspaceModels,
+    firstSortFor,
+    firstSendRows,
+    directory,
+    state?.backgroundUnavailable,
+    firstSubmission?.creation.sessionId,
+    firstTitleScope?.sessionId,
+  ]);
   const rawSidebarWorkspaces = useMemo(() => {
-    if (!firstTitleScope || !initialFirstTitle) return workspaceModels;
+    if (!firstTitleScope || !initialFirstTitle) return pendingWorkspaces;
     const saved = directory?.sessions.find(
       (session) =>
         session.id === firstTitleScope.sessionId &&
         session.workspaceId === firstTitleScope.workspaceId,
     );
-    if (saved?.title || saved?.deletedAt) return workspaceModels;
-    return workspaceModels.map((workspace) => {
+    if (saved?.deletedAt) return pendingWorkspaces;
+    const sending =
+      firstSubmission?.result?.phase !== 'failed' && firstSubmission?.result?.phase !== 'unknown';
+    return pendingWorkspaces.map((workspace) => {
       if (workspace.id !== firstTitleScope.workspaceId) return workspace;
       const published = workspace.sessions.some(
         (session) => session.sessionId === firstTitleScope.sessionId,
@@ -1703,7 +1617,13 @@ export function useTranscript(
           ...workspace,
           sessions: workspace.sessions.map((session) =>
             session.sessionId === firstTitleScope.sessionId
-              ? { ...session, displayName: initialFirstTitle }
+              ? {
+                  ...session,
+                  displayName: saved?.title || initialFirstTitle,
+                  localFirstSort: sending
+                    ? (session.localFirstSort ?? (!session.updatedAt ? localFirstSort : undefined))
+                    : undefined,
+                }
               : session,
           ),
         };
@@ -1716,12 +1636,21 @@ export function useTranscript(
             displayName: initialFirstTitle,
             status: 'idle',
             pendingFirstSend: true,
+            localFirstSort,
           },
           ...workspace.sessions,
         ],
       };
     });
-  }, [workspaceModels, pendingFirstRow, firstTitleScope, initialFirstTitle, directory?.sessions]);
+  }, [
+    pendingWorkspaces,
+    pendingFirstRow,
+    firstTitleScope,
+    initialFirstTitle,
+    directory?.sessions,
+    localFirstSort,
+    firstSubmission?.result?.phase,
+  ]);
   const sidebarWorkspaces = useMemo(() => {
     const projects = rawSidebarWorkspaces.filter(({ id }) => !isProjectlessWorkspace(id));
     const sessions = rawSidebarWorkspaces
@@ -1738,6 +1667,7 @@ export function useTranscript(
         displayName: initialFirstTitle,
         status: 'idle',
         pendingFirstSend: true,
+        localFirstSort,
       });
     return sessions.length
       ? [
@@ -1752,7 +1682,7 @@ export function useTranscript(
           },
         ]
       : projects;
-  }, [rawSidebarWorkspaces, pendingFirstRow, initialFirstTitle]);
+  }, [rawSidebarWorkspaces, pendingFirstRow, initialFirstTitle, localFirstSort]);
   const firstHeaderTitle =
     firstTitleScope && (firstVisible || firstSidebarSelection === firstTitleScope.sessionId)
       ? (sidebarWorkspaces
@@ -1808,8 +1738,6 @@ export function useTranscript(
     interactionCards,
     anchoredPlanReviews,
     renderInteraction,
-    grantDialog,
-    manageGrants,
     renderSessionTools,
   };
 }

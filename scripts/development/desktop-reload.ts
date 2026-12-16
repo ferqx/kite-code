@@ -19,6 +19,7 @@ import { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { privateDirectory } from '@kite-ai/agent/windows-path-security';
 import type { DevelopmentServiceReload } from '../../apps/desktop/electron/development';
+import { buildSkillCli, skillInstallerScripts } from '../../apps/service/scripts/build-skill-cli';
 import { buildShellSupervisor } from '../../packages/agent/src/jobs/build-shell-supervisor';
 import { buildWindowsStartupWorktreeGuardian } from '../../packages/agent/src/jobs/build-windows-startup-worktree-guardian';
 import { buildStorageAssets } from '../../packages/agent/src/storage/worker/build-assets';
@@ -163,10 +164,14 @@ const serviceWorkspaces = [
   'packages/trajectory',
   'packages/plugins',
 ];
+const serviceSources = [
+  ...serviceWorkspaces.map((workspace) => `${workspace}/src`),
+  skillInstallerScripts,
+];
 export function developmentServiceSourceRoots(root: string): string[] {
-  return serviceWorkspaces.map((workspace) => join(root, workspace, 'src'));
+  return serviceSources.map((source) => join(root, source));
 }
-const sourceFile = /\.(?:[cm]?[jt]sx?|json|sql|toml)$/;
+const sourceFile = /\.(?:[cm]?[jt]sx?|json|sql|toml|rs)$/;
 
 /** External workspace imports do not change the generated entry bytes. */
 export function developmentSourceSha256(root: string): string {
@@ -461,7 +466,8 @@ async function buildDevelopmentServiceGeneration(
       entrypoints: [join(root, 'apps/service/src/main.ts')],
       target: electron ? 'node' : 'bun',
       packages: 'bundle',
-      external: ['@kite-ai/*', 'undici', 'ws', 'koffi'],
+      // Keep jsonc-parser's UMD relative imports beside the installed package.
+      external: ['@kite-ai/*', 'undici', 'ws', 'koffi', 'jsonc-parser'],
       define: {
         ...browserDefine,
         __KITE_SERVICE_STARTUP_TIMING__: 'true',
@@ -507,6 +513,9 @@ async function buildDevelopmentServiceGeneration(
     throw new AggregateError([error], 'development_service_build_failed');
   }
   if (!result.success) throw new AggregateError(result.logs, 'development_service_build_failed');
+  // Minimal watcher fixtures omit the actual Service workspace.
+  if (existsSync(join(root, 'apps/service/src/skill-cli-runtime.ts')))
+    await buildSkillCli(directory, join(root, 'apps/service'));
   if (electron) {
     const resolver = pathToFileURL(
       join(root, 'dist/node-development/node-workspace-resolution.js'),
@@ -538,10 +547,7 @@ if (import.meta.main) await runServiceProcess();
 
 export function isDevelopmentServiceSource(root: string, file: string): boolean {
   const path = relative(root, file).replaceAll('\\', '/');
-  return (
-    serviceWorkspaces.some((workspace) => path.startsWith(`${workspace}/src/`)) &&
-    sourceFile.test(path)
-  );
+  return serviceSources.some((source) => path.startsWith(`${source}/`)) && sourceFile.test(path);
 }
 
 export function isDevelopmentServiceSourceEvent(
@@ -552,8 +558,7 @@ export function isDevelopmentServiceSourceEvent(
   if (isDevelopmentServiceSource(root, file)) return true;
   if (event !== 'addDir' && event !== 'unlinkDir') return false;
   const path = relative(root, file).replaceAll('\\', '/');
-  return serviceWorkspaces.some((workspace) => {
-    const source = `${workspace}/src`;
+  return serviceSources.some((source) => {
     return path === source || path.startsWith(`${source}/`) || source.startsWith(`${path}/`);
   });
 }

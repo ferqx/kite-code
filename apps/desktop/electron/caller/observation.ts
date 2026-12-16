@@ -44,7 +44,6 @@ export async function startObservation(this: NativeCaller) {
     this.interactionHistory.release();
     this.attachmentReads.release();
     this.messageRead?.abort.abort();
-    this.grants.release();
     this.context.release();
     this.recovery.release();
     this.fileRecovery.release();
@@ -652,8 +651,6 @@ export function state(this: NativeCaller): NativeState {
             this.client.serverInfo!.capabilities.includes('conversation_window'),
           canReadModelInput: this.client.serverInfo!.capabilities.includes('model_inputs'),
           canReadTrajectory: this.client.serverInfo!.capabilities.includes('trajectory'),
-          canReadPermissionGrants:
-            this.client.serverInfo!.capabilities.includes('permission_grants'),
           canReadContext: this.client.serverInfo!.capabilities.includes('context'),
           canReadInputQueue:
             !!this.privateData &&
@@ -780,7 +777,6 @@ export function state(this: NativeCaller): NativeState {
         : executionObservation,
     historyEpoch: this.historyEpoch,
     creationSubmissions: [...this.creations.values()],
-    grantSubmissions: this.grants.submissions,
     contextSubmissions: this.context.submissions,
     fileRecoverySubmissions: this.fileRecovery.submissions,
     recoverySubmissions: this.recovery.submissions,

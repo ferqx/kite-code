@@ -1011,10 +1011,13 @@
   margin: 0;
 }
 .kite-client .plan-review-composer-reply .prompt-editor {
-  min-height: 32px;
-  max-height: min(20vh, 120px);
+  font-size: 13px;
+  min-height: 20px;
+  max-height: 40px;
   margin: 0;
-  padding: 4px 0;
+  padding: 0;
+  line-height: 20px;
+  scrollbar-width: thin;
 }
 
 .kite-client .composer-attach {

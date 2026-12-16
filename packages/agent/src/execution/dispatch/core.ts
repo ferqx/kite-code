@@ -821,7 +821,8 @@ export class UnifiedExecution {
       ...(decision.materialReviewed ? { materialReviewed: true as const } : {}),
       ...(directApproval ? { directApproval } : {}),
       ...(decision.snapshot === undefined ? {} : { snapshot: structuredClone(decision.snapshot) }),
-      ...(kind === 'tool'
+      ...(kind === 'tool' ||
+      decision.grant?.offer.contractId === 'builtin.shell.desktop-application'
         ? {
             acceptedGrant: decision.grant
               ? {

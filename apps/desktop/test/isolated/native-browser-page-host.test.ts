@@ -1646,3 +1646,33 @@ test('the pointer operation owns exactly one mouse release after a confirm inter
   expect(events).toEqual(['mouseMoved', 'mousePressed', 'mouseReleased']);
   await expect(pointer()).rejects.toThrow('pointer_stale');
 });
+
+test('AX bursts become one lease-local hint with no raw page data', async () => {
+  const f = await activeFixture();
+  const read = () => f.host.request({ op: 'events', leaseId: f.lease.leaseId, after: 0 });
+  for (let i = 0; i < 300; i++)
+    f.listeners[0]!('Accessibility.nodesUpdated', { nodes: [{ name: 'secret' }] });
+  expect(await read()).toEqual({ events: [], cursor: 0, textChanged: true });
+  expect(await read()).toEqual({ events: [], cursor: 0 });
+});
+
+test('script text waiting follows only the current navigation and publishes transitions once', async () => {
+  const f = await activeFixture();
+  const state = () => f.host.state(f.port.id)!;
+  const published: boolean[] = [];
+  f.port.changed = () => published.push(!!state().waitingForText);
+  const poll = (watchNavigation?: number) =>
+    f.host.request({
+      op: 'events',
+      leaseId: f.lease.leaseId,
+      after: 0,
+      watchNavigation,
+    });
+  await poll(state().navigation);
+  await poll(state().navigation);
+  expect(state().waitingForText).toBe(true);
+  await poll(state().navigation + 1);
+  await poll();
+  expect(state().waitingForText).toBeUndefined();
+  expect(published).toEqual([true, false]);
+});

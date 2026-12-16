@@ -362,6 +362,11 @@ for (const recoveredDependency of ['directory', 'answer'] as const) {
       if (recoveredDependency === 'directory') expect(directoryReads).toBe(1);
       await act(async () => held.resolve(directory));
       await until(() => approve()?.disabled === false, 1500);
+      // Pending approvals replace the composer until the last card closes.
+      expect(f.dom.window.document.querySelector('[aria-label="当前会话私有草稿"]')).toBeNull();
+      outage = false;
+      await f.notify();
+      await until(() => !approve());
       expect(
         promptValue(
           f.dom.window.document.querySelector('[role="textbox"][aria-label="当前会话私有草稿"]'),
@@ -493,74 +498,18 @@ test('a history epoch change revokes a held same-session recovery scan', async (
   }
 });
 
-test('ordinary permission menu exposes a scoped grant dialog separately from diagnostic read and clear ownership', async () => {
-  let target = 'a',
-    unknown = false;
+test('ordinary permission menu offers only the three approval modes', async () => {
+  let target = 'a';
   let f!: ReturnType<typeof fixture>;
-  const held = deferred<NativeResult>();
-  let holdRead = false;
-  const facts = (sessionId: string) => ({
-    observationId: sessionId === 'a' ? 31 : 32,
-    page: {
-      storeId: 'store',
-      sessionId,
-      revision: '4',
-      snapshotCursor: '4',
-      highWaterSeq: '1',
-      upperSeq: '1',
-      nextAfterSeq: null,
-      items: [
-        {
-          seq: '1',
-          grant: {
-            id: 'grant-a',
-            originStoreId: 'store',
-            sessionId,
-            workspaceId: 'w',
-            kind: 'tool' as const,
-            definitionId: 'fixture.command',
-            definitionVersion: '1',
-            inputDigest: 'input-digest',
-            interactionId: 'original-approval',
-            decisionRevision: '2',
-            executionId: 'original-execution',
-            ruleId: 'fixture.rule',
-            contractId: 'fixture.scope',
-            scope: { resource: '/exact/resource', command: 'safe append' },
-            scopeDigest: 'scope-digest',
-            bindings: [
-              { kind: 'tool' as const, definitionId: 'fixture.command', definitionVersion: '1' },
-            ],
-            presentation: {
-              label: '当前会话准确资源',
-              details: ['完整资源范围说明', '最后一条完整出处'],
-            },
-          },
-        },
-      ],
-    },
-  });
   const snapshot = (): NativeState => {
     const value = f.snapshot();
     return {
       ...value,
-      grantSubmissions: unknown
-        ? [
-            {
-              sessionId: 'a',
-              workspaceId: 'w',
-              observationId: 31,
-              intent: { expectedStoreId: 'store', commandId: 'original-clear', ifRevision: '4' },
-              phase: 'unknown',
-            },
-          ]
-        : [],
       selection: {
         ...value.selection!,
         session: sessions.find((s) => s.id === target)!,
         viewSelection: target === 'a' ? 1 : 2,
         viewGeneration: target === 'a' ? 1 : 2,
-        canReadPermissionGrants: true,
         permissions: {
           observationId: 1,
           mode: {
@@ -592,18 +541,11 @@ test('ordinary permission menu exposes a scoped grant dialog separately from dia
       return snapshot();
     }
     if (request.method === 'state') return snapshot();
-    if (request.method === 'grants.read') return holdRead ? held.promise : facts(request.sessionId);
-    if (request.method === 'grants.clear') {
-      unknown = true;
-      return null;
-    }
-    if (request.method === 'lookupGrant') {
-      unknown = false;
-      return null;
-    }
     return undefined;
   });
-  async function open() {
+  try {
+    await f.render(false);
+    await f.click('Original A');
     await until(
       () => !!f.dom.window.document.querySelector('[data-permission-trigger]:not([disabled])'),
     );
@@ -616,95 +558,9 @@ test('ordinary permission menu exposes a scoped grant dialog separately from dia
         }),
       ),
     );
-    const action = [
-      ...f.dom.window.document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
-    ].find((e) => ['管理授权', 'Manage grants'].includes(e.textContent ?? ''))!;
-    await act(async () => action.click());
-    await until(
-      () => !!f.dom.window.document.querySelector('[role="dialog"] input[type="checkbox"]'),
-    );
-    const dialog = f.dom.window.document.querySelector<HTMLElement>('[role="dialog"]')!;
-    expect(dialog.textContent).toContain('完整资源范围说明');
-    expect(dialog.textContent).toContain('所有会话共享的命令前缀授权，包括其他页的记录');
-    expect(dialog.textContent).not.toContain('scope-digest');
-    expect(dialog.textContent).not.toContain('original-execution');
-    const clear = [...dialog.querySelectorAll('button')].find(
-      (e) => e.textContent === '清除会话和工作区前缀授权',
-    )!;
-    expect(clear.disabled).toBe(true);
-    await act(async () =>
-      dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(),
-    );
-    expect(clear.disabled).toBe(false);
-    await act(async () =>
-      dialog.querySelector<HTMLButtonElement>('button[data-size="icon"]')!.click(),
-    );
-    expect(f.calls.some((r) => r.method === 'grants.clear')).toBe(false);
-  }
-  try {
-    await f.render(false);
-    await f.click('Original A');
-    await open();
-    expect(f.dom.window.document.body.textContent).not.toContain('会话工具');
-    expect(f.dom.window.document.body.textContent).not.toContain('公开扩展能力');
-    await f.render(true);
-    await f.click('会话工具');
-    await f.click('读取当前会话授权');
-    const body = f.dom.window.document.body.textContent!;
-    for (const detail of [
-      '完整资源范围说明',
-      '当前工作区所有会话共享的命令前缀授权，包括其他页的记录',
-      '最后一条完整出处',
-      '/exact/resource',
-      'fixture.rule',
-      'fixture.scope',
-      'original-approval',
-      'original-execution',
-      'scope-digest',
-      'fixture.command@1',
-    ])
-      expect(body).toContain(detail);
-    const clear = [...f.dom.window.document.querySelectorAll<HTMLButtonElement>('button')].find(
-      (e) => e.textContent === '清除会话和工作区前缀授权',
-    )!;
-    expect(clear.disabled).toBe(true);
-    await act(async () =>
-      f.dom.window.document
-        .querySelector<HTMLInputElement>('[aria-label="当前会话授权目录"] input[type="checkbox"]')!
-        .click(),
-    );
-    await act(async () => {
-      clear.click();
-      clear.click();
-    });
-    expect(f.calls.filter((r) => r.method === 'grants.clear')).toEqual([
-      { method: 'grants.clear', generation: 1, observationId: 31 },
-    ]);
-    await until(() => f.dom.window.document.body.textContent!.includes('查询原授权清除选择'));
-    expect(f.dom.window.document.body.textContent).toContain(
-      '原会话 a · 工作区 w · 原存储 store · 授权版本 4',
-    );
-    await f.click('查询原授权清除选择');
-    expect(f.calls.filter((r) => r.method === 'lookupGrant')).toEqual([
-      { method: 'lookupGrant', generation: 1, commandId: 'original-clear' },
-    ]);
-    expect(f.calls.filter((r) => r.method === 'grants.clear')).toHaveLength(1);
-    holdRead = true;
-    await f.click('读取当前会话授权');
-    await f.click('Other B');
-    await act(async () => held.resolve(facts('a')));
-    expect(f.dom.window.document.body.textContent).not.toContain('original-approval');
-    holdRead = false;
-    if (!f.dom.window.document.querySelector('[aria-label="当前会话授权目录"]'))
-      await f.click('会话工具');
-    expect(f.dom.window.document.body.textContent).not.toContain('original-approval');
-    await f.click('读取当前会话授权');
-    expect(f.dom.window.document.body.textContent).toContain('实际会话：b');
-    expect(
-      f.calls.some((r) =>
-        ['submit', 'conversation.send', 'interaction.answer', 'caller.submit'].includes(r.method),
-      ),
-    ).toBe(false);
+    const menu = f.dom.window.document.querySelector('[role="menu"]')!;
+    expect(menu.querySelectorAll('[role="menuitemradio"]')).toHaveLength(3);
+    expect(menu.textContent).not.toMatch(/管理授权|Manage grants/);
   } finally {
     await f.close();
   }

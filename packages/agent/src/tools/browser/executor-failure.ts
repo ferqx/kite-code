@@ -1,5 +1,7 @@
 const marker = Symbol.for('@kite-ai/agent.BrowserExecutorFailure.v1');
 const codes = new Set([
+  'browser_executor_unavailable',
+  'browser_executor_configuration',
   'browser_executor_closed',
   'browser_executor_cleanup_unknown',
   'browser_executor_frame_limit',
@@ -18,8 +20,13 @@ const codes = new Set([
 
 /** Host-only bounded console output; arbitrary exception text and causes stay private. */
 export class BrowserExecutorFailure extends Error {
+  readonly startupStage?: 'assets' | 'ready' | 'identity' | 'budget' | 'suspend';
   readonly output: string;
-  constructor(error: unknown, output: string) {
+  constructor(
+    error: unknown,
+    output: string,
+    startupStage?: BrowserExecutorFailure['startupStage'],
+  ) {
     super(
       error instanceof Error && codes.has(error.message)
         ? error.message
@@ -27,6 +34,7 @@ export class BrowserExecutorFailure extends Error {
     );
     this.name = 'BrowserExecutorFailure';
     this.output = output;
+    this.startupStage = startupStage;
     Object.defineProperty(this, marker, { value: true });
   }
   /** Source and independently built executor entries may have different constructors. */

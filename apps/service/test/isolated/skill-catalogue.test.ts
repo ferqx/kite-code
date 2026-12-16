@@ -195,10 +195,15 @@ test('default scoped Skill HTTP catalogue is complete, locally unavailable and s
     }
     timing('paging_complete', { entries: all.length });
     expect(all.map((entry) => entry.id).sort()).toEqual(
-      [...skills.map((skill) => skill.id), 'computer-use', ...availableBuiltinSkillIds].sort(),
+      [
+        ...skills.map((skill) => skill.id),
+        'browser-use',
+        'computer-use',
+        ...availableBuiltinSkillIds,
+      ].sort(),
     );
-    expect(all.find((entry) => entry.id === 'computer-use')).toMatchObject({
-      name: 'computer-use',
+    expect(all.find((entry) => entry.id === 'browser-use')).toMatchObject({
+      name: 'browser-use',
       source: null,
       enabled: true,
       state: 'unavailable',
@@ -453,6 +458,10 @@ test('configured Skill source reports bounded location facts and never reads dis
     },
   ] as const;
   try {
+    writeFileSync(
+      join(workspace, 'SKILL.md'),
+      '---\nname: root-skill\ndescription: Root skill\n---\nBody',
+    );
     for (const location of locations) {
       mkdirSync(location.path, { recursive: true });
       writeFileSync(
@@ -486,6 +495,7 @@ test('configured Skill source reports bounded location facts and never reads dis
         { id: 'escaped', path: 'escaped' },
         { id: 'invalid', path: 42 },
         { id: 'empty', path: '' },
+        { id: 'explicit-root', path: '.' },
         { id: 'missing', path: 'absent' },
       ],
     });
@@ -511,7 +521,16 @@ test('configured Skill source reports bounded location facts and never reads dis
       state: 'unavailable',
       source: { scope: 'project', origin: 'configured' },
     });
-    expect(listed.entries).toHaveLength(4 + availableBuiltinSkillIds.length);
+    expect(listed.states.find((row) => row.id === 'empty')).toMatchObject({
+      state: 'unavailable',
+      reason: 'invalid_skill_configuration',
+      name: null,
+    });
+    expect(listed.states.find((row) => row.id === 'explicit-root')).toMatchObject({
+      state: 'available',
+      name: 'root-skill',
+    });
+    expect(listed.entries).toHaveLength(5 + availableBuiltinSkillIds.length);
     expect(JSON.stringify(listed.states)).not.toContain(root);
     expect(JSON.stringify(listed.states)).not.toContain('private-body');
   } finally {

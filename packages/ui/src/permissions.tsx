@@ -326,10 +326,10 @@ function GrantDirectory({
               下一页授权记录
             </Button>
           )}
-          {onClear && (!compact || facts.page.items.length > 0) ? (
+          {onClear ? (
             <fieldset disabled={disabled}>
               <p>
-                将清除当前会话的全部授权，以及当前工作区所有会话共享的命令前缀授权，包括其他页的记录。已执行的操作不受影响。
+                将清除当前会话的全部授权（含未单独列出的桌面应用自动审核授权），以及当前工作区所有会话共享的命令前缀授权，包括其他页的记录。已执行的操作不受影响。
               </p>
               <label>
                 <input
@@ -348,9 +348,9 @@ function GrantDirectory({
                 清除会话和工作区前缀授权
               </Button>
             </fieldset>
-          ) : !onClear ? (
+          ) : (
             <p>授权目录只读。</p>
-          ) : null}
+          )}
         </>
       ) : reading ? null : (
         <p>{compact ? '无法读取授权，请刷新后重试。' : '授权目录尚未核实；当前只读。'}</p>

@@ -107,7 +107,7 @@ export async function verifyReferences(theme: 'light' | 'dark', width: number) {
     assert.deepEqual(await options.locator('.prompt-reference-name').allTextContents(), [
       'README.md',
       'guide.md',
-      'computer-use',
+      'browser-use',
       'docx',
       'pdf',
       'pptx',

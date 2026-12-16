@@ -8,6 +8,7 @@ import {
   DialogHeader,
   DialogTitle,
   Input,
+  SettingsActionIcon,
 } from '@kite-ai/ui/desktop';
 import { useRef, useState } from 'react';
 import type { NativeSessionFacts } from './native-bridge';
@@ -54,9 +55,9 @@ export function NativeDirectorySessionDialog({
   return (
     <Dialog open onOpenChange={(open) => !open && !pending && onClose()}>
       <DialogContent
-        className="kite-client native-management-dialog session-management-dialog max-w-sm gap-3 border-border p-5"
+        layout="prompt"
+        className="native-management-dialog session-management-dialog"
         ref={setToastHost}
-        showCloseButton={false}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           (rename ? input.current : cancel.current)?.focus();
@@ -67,7 +68,10 @@ export function NativeDirectorySessionDialog({
         }}
       >
         <DialogHeader>
-          <DialogTitle>{rename ? '重命名会话' : '删除会话？'}</DialogTitle>
+          <DialogTitle>
+            <SettingsActionIcon name={rename ? 'edit' : 'remove'} />
+            {rename ? '重命名会话' : '删除会话？'}
+          </DialogTitle>
           <DialogDescription className={rename ? 'sr-only' : 'break-words'}>
             {rename
               ? '输入新的会话名称。'
@@ -100,23 +104,28 @@ export function NativeDirectorySessionDialog({
             {dialog.needsObservation ? (
               <Button
                 key="observe"
+                className="primary"
+                variant="default"
                 disabled={pending || !observeAvailable}
+                aria-busy={pending || undefined}
                 onClick={(event) => {
                   event.preventDefault();
                   onObserve();
                 }}
               >
+                <ButtonSpinner active={pending} />
                 重新核对
               </Button>
             ) : (
               <Button
                 key="submit"
                 type="submit"
+                className={rename ? 'primary' : undefined}
                 variant={rename ? 'default' : 'destructive'}
                 disabled={pending || !valid}
                 aria-busy={pending || undefined}
               >
-                {!rename && pending && <ButtonSpinner active />}
+                <ButtonSpinner active={pending} />
                 {rename ? '保存' : '删除'}
               </Button>
             )}

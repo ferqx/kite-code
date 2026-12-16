@@ -290,11 +290,13 @@ export async function verifyGlobalPluginAccounts() {
     const skill = page.getByRole('button', { name: '查看 整理会议纪要 详情', exact: true });
     await skill.waitFor();
     for (const enabled of [false, true]) {
+      await skill.click();
       const toggle = page.getByRole('switch', { name: '启用 整理会议纪要', exact: true });
       await toggle.click();
       await page
         .locator(`[role=switch][aria-label="启用 整理会议纪要"][aria-checked="${enabled}"]`)
         .waitFor();
+      await page.keyboard.press('Escape');
       await skill.getByText(enabled ? '个人技能' : '个人技能 · 已禁用', { exact: true }).waitFor();
     }
     assert.deepEqual(errors, []);
@@ -627,12 +629,12 @@ export async function verifyPluginConnections(
       await addDialog
         .getByRole('textbox', { name: '仓库地址', exact: true })
         .getAttribute('placeholder'),
-      'owner/repo 或 https://github.com/owner/repo',
+      '仓库链接或 owner/repo',
     );
     await screenshot('github-plugin-placeholder');
-    await addDialog.getByText('指定版本（可选）', { exact: true }).click();
+    await addDialog.getByRole('button', { name: '指定版本', exact: true }).click();
     await addDialog.getByText(/留空使用默认分支/).waitFor();
-    await addDialog.getByText('指定版本（可选）', { exact: true }).click();
+    await addDialog.getByRole('button', { name: '指定版本', exact: true }).click();
     await addDialog
       .getByRole('textbox', { name: '仓库地址', exact: true })
       .fill('kite-test/team-notes');

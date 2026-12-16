@@ -206,6 +206,8 @@ HTTP `SteerCommandRequest` 的可选 `queuedInputCommandId` 原样进入 Core �
 
 显式重选已知保留标签时，Service 经 [Main 私有通道](src/desktop-browser.ts)按原 Store、Session、pageId 和 incarnation 读取当前网址，再以同一身份与已核实网址进入原发放流程。原页缺失仍沿既有缺失回执处理。已派发结果未知的恢复候选沿原专用观察门禁。
 
+桌面普通版和脚本版在原浏览器调用内[等待网页文字](src/browser-script/page-driver.ts)。[私有通道](src/desktop-browser.ts)沿原事件流请求当前导航代次的变化提示。先读取一次，后续提示合并后最多每 250 毫秒检查一次，安静时每 2 秒兜底，截止时复核。每次核实文档代次和网址，取消、失去控制及真实读取失败不折算为等待到期。网页出现验证提示时交回现有判断路径，不等待用户完成验证。
+
 结构化观察批次沿同一私有通道读取已控制任务页的当前网址和导航代次。已有观察的后续导航携带该网址和代次，Main 在实际派发位置比对。变化时返回与原请求配对的未派发回执。截图失败后仍须取得准确受控页的状态，才能将该失败归因于文档变化。 [Native transport 回归](test/isolated/desktop-browser-transport.test.ts)
 
 授权期间再次跳转时，只有 Main 配对回执证明既有标签授权失败且未派发，Service 同时确认没有残留的授权预约，才允许重新读取原标签的最新地址并在地址实际改变时再试一次。原拒绝仍保留在原工具记录中。
@@ -811,7 +813,7 @@ Plan 文件编辑委派到 `planning.write` 后，FileCheckpoint 只从准确父
 
 ## 默认 Shell 装配
 
-配对的 macOS Electron Service 启用单次图形执行申请。自动审核模式使用已有 Shell 风险审核检查原 Job，其他模式由原 Job 请求单次人工批准。Agent adapter 在核验原 Job 的直接批准及会话／Task 最终权限叶后进入当前用户的 Aqua 会话。终端宿主及显式私有保护配置沿各自原路径。 [授权契约](../../docs/active/authorization.md) · [Jobs owner](../../packages/agent/src/jobs/README.md#默认-macos-宿主-shell)
+配对的 macOS Electron Service 启用图形执行申请。以下单次规则适用于普通图形命令。自动审核模式使用已有 Shell 风险审核检查原 Job，其他模式由原 Job 请求单次人工批准。Agent adapter 在核验原 Job 的直接批准及会话／Task 最终权限叶后进入当前用户的 Aqua 会话。终端宿主及显式私有保护配置沿各自原路径。 [授权契约](../../docs/active/authorization.md) · [Jobs owner](../../packages/agent/src/jobs/README.md#默认-macos-宿主-shell)
 
 同一 Service 内，每个主会话和每个子会话各有 4 个 Shell 进程名额。Core 按原 Job 持久归属的会话选择队列。某会话的第五个 Shell Job 等待该会话释放名额，其他主会话和兄弟子会话可以使用自己的名额。取消按原 Job 寻址，已有许可持有至清理确认。普通进程沿既有通用容量调度。 [SQLite 调度回归](../../packages/agent/test/isolated/tools/shell/process-capacity.test.ts)
 
@@ -1055,7 +1057,9 @@ reconciled 回执只投影原 Store／Session、Command 和公开 RecoveryReport
 
 受管包的共享资料沿原插件安装快照读取。[Skill 装配](src/skill-source.ts)把单个已安装技能绑定到准确包根及文件清单，[清单读取器](src/installed-user-skills.ts)在知识读取作用域内复核包内容摘要。共享资料清单读取上限为 16 MiB；超限只让共享资料不可用，技能正文仍可加载。技能声明的包内父相对引用经 Agent 核对文件路径和原始字节摘要后才交付。已验证的原路径随知识正文在工具结果及后继请求中提供，保留正文版本和资源回执各自的身份。冷恢复只重绑原快照。安装后缺失、替换、链接、清单异常及越界用隔离包验证。[受管包与恢复回归](test/isolated/agent-plugin-portable-skill.test.ts)
 
-项目技能目录将用户安装的插件技能标记为用户来源。该来源供桌面引用菜单显示，技能可用性仍按项目目录的准入条件核验。
+配置技能的空路径按无效配置处理，不读取根目录的 `SKILL.md`。显式路径 `.` 仍指向配置根目录。项目技能目录将用户安装的插件技能标记为用户来源。该来源供桌面引用菜单显示，技能可用性仍按项目目录的准入条件核验。
+
+配对桌面服务按已登记工作区读取技能摘要，无需先建立会话执行授权。目录版本绑定当前项目身份、外部读取范围和授权修订。工作树切换留下的旧根身份不影响目录读取，显式撤销和外部读取范围变化仍受检查。读取目录不修改授权记录。已禁用项目技能可在配对桌面目录保留名称和说明，但不进入可执行技能集合。
 
 [Workspace 装配](src/assembly.ts)按实际绑定的注册知识源判断内置身份。本轮可用内置摘要作为 `skills.catalogue.builtin` 进入系统上下文。项目、用户和插件摘要作为带 Kite 来源标记的 `skills.catalogue.external` 用户级数据。目录包括模型使用的技能 ID、名称、描述和所需能力。来源摘要按完整目录正文计算，角色和来源身份随当次模型请求封存。
 
@@ -1075,7 +1079,7 @@ reconciled 回执只投影原 Store／Session、Command 和公开 RecoveryReport
 
 2026-10-31 参数收窄验证：[装配](test/isolated/assembly.test.ts)与[paired SDK／HTTP](test/isolated/assembly-http.test.ts)核公开及内部 schema 均无该字段、无描述正常读取、多余字段零派发失败后继续，以及原输入在存储、后续模型历史和公开 GET 中保留。相关 Service／CLI／Builtin 8文件38项通过，Service／Agent／CLI类型、定向格式与文档检查通过；这些是本地受控 Provider 及真实 Service HTTP 证据，本轮未调用真实模型或操作用户客户端。
 
-[skill-source.ts](src/skill-source.ts)为 Workspace、全局用户目录和 Run 装配组合原配置知识与产品全局内置 `computer-use`。内置正文／资源来自 [Agent 不可变资产](../../packages/agent/src/skills/builtin.ts)，安装元数据始终存在，不以当前 Tool 选择作为是否安装的判断，也不依赖项目或用户 Skill 目录。读取目录无需创建配置根或改写用户配置。安装事实不授予页面或代码执行权限：未选、禁用或缺少可用 `browser.execute` 时保留内置元数据，状态为 `unavailable`／`skill_capability_missing`；正文和资源加载仍交叉检查宿主允许集、实际 Tool 选择及调用者本次能力。可用项才进入默认 Run 知识绑定，显式选择缺依赖的内置项准确失败。
+[skill-source.ts](src/skill-source.ts)为 Workspace、全局用户目录和 Run 装配组合原配置知识与产品全局内置 `browser-use`。内置正文／资源来自 [Agent 不可变资产](../../packages/agent/src/skills/builtin.ts)，安装元数据始终存在，不以当前 Tool 选择作为是否安装的判断，也不依赖项目或用户 Skill 目录。读取目录无需创建配置根或改写用户配置。安装事实不授予页面或代码执行权限：未选、禁用或缺少可用 `browser.execute` 时保留内置元数据，状态为 `unavailable`／`skill_capability_missing`；正文和资源加载仍交叉检查宿主允许集、实际 Tool 选择及调用者本次能力。可用项才进入默认 Run 知识绑定，显式选择缺依赖的内置项准确失败。
 
 配置 Skill 继续沿原真实配置解析。禁用项不读文件；缺文件、路径越界、重复物理位置、digest 变化、不支持 options 与缺能力按配置 ID 标记局部不可用。默认 Run 只绑定实际可用项并保存相同配置子集，显式名称/ID选择基于全部已知条目消歧，不能因坏项而悄悄改选同名可用项。child 只在父快照准确 ID 范围内选择；父 `requested:null` 的默认项，在子目录明确标记 `skill_capability_missing` 时可省略，不给子角色补工具。显式选择、空数组、未知／禁用／损坏项和绑定后的 canonical 文件目标变化继续按准确原选择处理，冻结恢复不以新目录改写旧事实。单命令 requested 最多256项保持公开契约，默认解析出的 resolvedIds 不套此请求数量限制。[能力继承回归](test/isolated/child-skill-capability-inheritance.test.ts)核真实默认浏览器知识、分析角色的能力交集、普通 worker 保留、显式缺依赖与坏项拒绝；持久理由归[子配置修正](../../.agents/notes/implemented/bug-fix/2026-11-05-child-preparation-acceptance.md)。
 
@@ -1447,11 +1451,17 @@ MiniMax 两种套餐共用地址。[用户配置](src/user-configuration.ts)保�
 
 ### 桌面技能安装与历史注册
 
-桌面根会话的新 Run 能加载内置 `skill-installer` 时，[默认装配](src/configuration.ts)选择 `builtin.skills.registration` 下的 `skills.install` v1，模型名称为 `install_skill`。显式选择其他技能、禁用安装能力、方案模式或执行目录不可用时不为新 Run 加入它。接续与恢复按原 Run 的封存工具身份装配。已经封存 `skills.register.github` v1 的历史 Run 继续匹配 `register_skill` 及原确认、快照和回执。
+新 Run 通过 [内置安装技能](../../packages/agent/assets/skills/skill-installer/SKILL.md)了解来源核验与安装步骤，通过已有 Shell 工具执行[固定入口](../../packages/agent/assets/skills/skill-installer/scripts/main.ts)。加载技能不会增加工具或登记安装收尾义务。显式工具配置也不能启用旧安装工具。[会话装配回归](test/isolated/assembly-http.test.ts)
 
-内置 `skill-installer` 以 `kite.skill-installer` 身份进入同源目录。用户明确要求安装时，模型核实来源并调用安装工具，纯推荐仅提供建议。[权限策略](../../packages/agent/src/permissions/README.md)逐次核对原任务和准确调用。通过后，[安装适配器](src/conversation-skill-registration.ts)核对本次派发回执，取得 GitHub 目录、可读的工作区目录或单份公开 HTTPS 文档快照，发布前复核原 Run、工具尝试和取消状态。公开文档的联网读取绑定到准确 URL 和本次审核执行。两种工具共用受管发布流程，保护同名目录。直接安装回执带技能身份及摘要，不运行包内脚本或内联已安装的正文。 [技能正文](../../packages/agent/assets/skills/skill-installer/SKILL.md) · [会话安装回归](test/isolated/assembly-http.test.ts) · [安装与注册生命周期回归](test/isolated/conversation-skill-registration-lifecycle.test.ts)
+[桌面操作](../../packages/agent/assets/skills/computer-use/SKILL.md) 复用技能程序的只读目录。构建按当前系统和架构从锁定的 agent-desktop npm 包复制 CLI 与平台辅助程序，核对 SHA-256 并附 Apache 2.0 许可。启动时 [运行时](src/skill-cli-runtime.ts) 复核清单，缺失或损坏时不注入 `KITE_AGENT_DESKTOP`。[默认宿主](src/process-service.ts) 仅在有此程序时把 `shell.execute` 加入技能允许集，仍与本轮已选工具相交。该允许集适用于声明此依赖的所有技能，不增加 Shell 权限。macOS 仅由配对的 Electron Service 提供已有的 GUI 命令入口。技能通过该入口运行 CLI 检查辅助功能，沿用每条命令的原审批要求。宿主单独向受信任的 macOS GUI Job 提供程序位置。只有[固定应用操作](../../packages/agent/src/jobs/desktop-application.ts)能按应用授权，见[授权回归](test/isolated/desktop-application.test.ts)。[打包验证](test/isolated/skill-cli-runtime.test.ts)
 
-对「我想安装一些……技能，你给我推荐一下」类明确委托选择和安装的原始用户输入，[收尾检查](src/conversation-skill-install-completion.ts)为所选桌面根 Run 登记一次性义务。模型只给出建议且未尝试安装时，沿已有 completion governance 继续一次模型工作。后续用户引导、已有安装尝试或原继续提示已由业务模型处理时结束检查。原义务也为具体 `skills.install` 的审核提供绑定到原 Command 的选装意图证据。审核依据用户指令和当前约束核对准确的安装范围及候选来源。纯推荐或明确暂缓安装的输入不登记义务。若已核对的当前请求是「推荐一下」等明确的纯推荐，误发的安装调用会在开始自动审核前被拒绝。后续用户指令沿原任务审核流程处理。恢复沿原 Run 义务和继续提示的持久出处处理。 [会话安装回归](test/isolated/assembly-http.test.ts)
+安装命令、来源解析和更新恢复由 [skill-installer 的脚本](../../packages/agent/assets/skills/skill-installer/scripts/commands.ts)维护。脚本只依赖技能目录内的实现、Node 内置模块及[声明的第三方包](../../packages/agent/assets/skills/skill-installer/scripts/package.json)。桌面开发模式监听该脚本目录并将其纳入源码摘要。Service 构建与开发桌面重载通过[构建入口](scripts/build-skill-cli.ts)生成同代启动器、脚本和摘要清单。[运行时](src/skill-cli-runtime.ts)核验它们后向 Shell 提供 `KITE_SKILL_CLI`、`KITE_SKILL_NODE` 与 `KITE_SKILL_USER_ROOT`，复用随包运行时，沿用终端审批。宿主未提供该制品时不从工作区寻找替代程序。[制品检查](test/isolated/skill-cli-runtime.test.ts)
+
+[命令](../../packages/agent/assets/skills/skill-installer/scripts/commands.ts)支持 list、inspect、install、verify、update 和 recover。个人目录由宿主指定，项目以命令工作目录为根。[来源解析](../../packages/agent/assets/skills/skill-installer/scripts/source.ts)读取本地目录、文档、ZIP32、tar/tgz 或公开 GitHub 和独立 HTTPS 文档，限制容器 64 MiB、单技能 8 MiB 和 256 个文件。文件内容摘要绑定已检查的候选。批量发布逐项报告，部分成功以非零退出码和 partial 返回。[来源测试](test/isolated/skill-cli-source.test.ts)
+
+[安装技能](../../packages/agent/assets/skills/skill-installer/scripts/publication.ts)和[桌面市场](src/skill-publication.ts)分别实现目标独占创建与入口文件最后发布，市场不加载项目配置登记代码。项目技能核对身份、配置版本和目录内容，以保留注释的 JSONC 登记。配置冲突时仅撤回可确认归属的目录。Windows x64 随包程序通过[目录移动](../../packages/agent/assets/skills/skill-installer/scripts/owned-directory.ts)调用[启动器](../../packages/agent/assets/skills/skill-installer/scripts/launcher.rs)，固定祖先和目录句柄后核对卷标识和文件标识，按句柄独占移动原目录。其他环境以同步路径复核和事后身份检查保护移动，不能推导相同的并发保证。强制终止可能留下隐藏的暂存目录或 `.skill-registration-*/original.jsonc`，目录与配置不构成跨文件原子事务。[更新与恢复](../../packages/agent/assets/skills/skill-installer/scripts/state.ts)在 `.kite-install-history` 保存来源及内容哈希回执和升级前备份。无匹配回执需提供独立原版，发现本地修改拒绝升级。回执仅证明文件和登记，不保证已启用、依赖可用或当前模型已读取。[发布测试](test/isolated/skill-publication.test.ts) · [命令测试](test/isolated/skill-cli.test.ts)
+
+仅已封存对应身份的桌面 Run 接续或恢复时保留原工具。历史 `skills.install` v1 继续核对原任务授权、[收尾义务](src/conversation-skill-install-completion.ts)及派发回执，`skills.register.github` v1 沿用原确认流程。两者均由[历史安装适配器](src/conversation-skill-registration.ts)核验快照、取消状态及同名冲突。[生命周期回归](test/isolated/conversation-skill-registration-lifecycle.test.ts)
 
 内置 `skill-creator` 以 `kite.skill-creator` 身份进入同源目录。Service 在模型请求中提供摘要，正文经 `load_skill` 按需读取。模型通过本轮已授权的文件工具写入或修改技能文件。 [技能正文](../../packages/agent/assets/skills/skill-creator/SKILL.md) · [加载与写入回归](test/isolated/assembly-http.test.ts)
 
@@ -1461,7 +1471,7 @@ MiniMax 两种套餐共用地址。[用户配置](src/user-configuration.ts)保�
 
 [桌面展示清单](../../packages/plugins/src/catalogue/apps.ts)为飞书、Linear、Notion、GitHub 提供稳定 ID 和界面文案。[发布清单](../../packages/plugins/src/releases.ts)按同一 ID 追加不可改写的连接声明。[受信解析](src/agent-marketplace-apps.ts)只从本机声明重建 HTTPS 候选。每个应用从 `0.1.0` 起步，清单必须保留这一版。版本号由三段非负整数组成，按主版本、次版本、补丁版本的数值依次比较。重复 ID、重复版本、前导零和非稳定版本均不接受。前三项使用 OAuth，GitHub 只接受凭据库提供的 Bearer。应用版本标识 Kite 的连接声明，不代表远端软件版本。清单展示和安装登记都在本机完成。用户确认安装后，即使没有项目或会话，桌面端也可以发起浏览器授权。
 
-[Google Workspace 安装入口](src/google-workspace.ts)只向已配对桌面提供私有路由。导入桌面 JSON 后，密钥进入当前 Profile 的 MCP 凭据库，配置只引用不透明凭据 ID。导入不发起授权；各服务在首次连接时按固定地址与范围写入独立用户 MCP 来源，沿原生命周期执行登录及工具清单读取。重启后可读回共用客户端；断开一项只清其本地授权，不影响其余服务或共用凭据。Gmail 使用独立 `kite-google-gmail` 来源，固定 `https://gmailmcp.googleapis.com/mcp/v1self` 和唯一 `https://www.googleapis.com/auth/gmail.readonly` 授权，不申请发送、草稿或修改权限。self-mode 本身并非只读：官方工具表仍列出部分写操作，实际能力受 OAuth 范围及原工具权限校验约束；此入口不承诺发送邮件。Gmail 的隔离测试覆盖固定端点、精确授权、失败状态和独立断开，尚未进行真实账户授权或读取邮件。[官方配置与范围](https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server) · [官方工具表](https://developers.google.com/workspace/guides/mcp-server-tools)。macOS 隔离端到端已验证一次导入、重开恢复、Drive 登录取得 12 个工具及独立断开；未调用账户数据工具。
+[Google Workspace 安装入口](src/google-workspace.ts)只向已配对桌面提供私有路由。导入桌面 JSON 后，密钥进入当前 Profile 的 MCP 凭据库，配置只引用不透明凭据 ID。导入不发起授权；各服务在首次连接时仅向当前操作提供固定地址与范围的临时用户 MCP 来源。登录并读回就绪的工具清单后，核对原配置版本，再写入独立用户 MCP 来源。首次取消或失败不新增来源，写入冲突时释放临时连接。已保存的来源在重连失败时保留。重启后可读回共用客户端；断开一项只清其本地授权，不影响其余服务或共用凭据。Gmail 使用独立 `kite-google-gmail` 来源，固定 `https://gmailmcp.googleapis.com/mcp/v1self` 和唯一 `https://www.googleapis.com/auth/gmail.readonly` 授权，不申请发送、草稿或修改权限。self-mode 本身并非只读：官方工具表仍列出部分写操作，实际能力受 OAuth 范围及原工具权限校验约束；此入口不承诺发送邮件。Gmail 的隔离测试覆盖固定端点、精确授权、失败状态和独立断开，尚未进行真实账户授权或读取邮件。[官方配置与范围](https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server) · [官方工具表](https://developers.google.com/workspace/guides/mcp-server-tools)。macOS 隔离端到端已验证一次导入、重开恢复、Drive 登录取得 12 个工具及独立断开；未调用账户数据工具。
 
 
 [内置应用账号接口](src/plugin-authorization.ts)仅供桌面配对服务使用。桌面 Main 与 Service 共享路径、请求和响应定义。仅 Service 加载[授权处理器](src/plugin-authorization-handler.ts)及其凭据和配置依赖。私有 POST 拒绝网页 Origin、查询参数、工作区、会话和外部地址。Main 固定 Store、插件、版本、安装代次和服务，写入需要当前观察。服务通过[注册记录](src/plugin-store/create-store.ts)复验内置身份、启用状态和准确端点。需令牌的应用通过该接口把密钥保存到系统凭据库，回执不含凭据或授权地址。腾讯文档是唯一原样发送 `Authorization` 的内置预设：仅在复验该应用的安装来源与固定 HTTPS 端点后启用，独立绑定凭据归属，拒绝重定向。其他应用的 Bearer 编码与外部 Registry 配置规则不变。

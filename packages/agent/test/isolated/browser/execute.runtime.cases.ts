@@ -15,6 +15,31 @@ import {
 } from './execute.fixture';
 
 export function registerRuntimeTests() {
+  test('a short wait expiry returns pending once without replaying navigation or reading again', async () => {
+    const f = await fixture([open, open], {
+      processConcurrency: 1,
+      expireWait: true,
+      callNames: ['browser_navigate', 'browser_wait'],
+      callInputs: [{ url: 'https://example.test/' }, { text: 'ready', timeout_ms: 75 }],
+    });
+    try {
+      const rows = await f.store.listExecutions('session');
+      const wait = rows.find((r) => r.definitionId === 'browser.structured.wait')!;
+      expect(wait.status).toBe('succeeded');
+      expect(JSON.parse((wait.result as { content: string }).content)).toEqual({
+        state: 'pending',
+        matched: false,
+        replayAllowed: false,
+      });
+      expect(f.native.filter((c) => obj(c).action === 'wait')).toEqual([
+        { action: 'wait', text: 'ready', timeout: 75 },
+      ]);
+      expect(f.native.filter((c) => obj(c).action === 'navigate')).toHaveLength(1);
+    } finally {
+      await f.close();
+    }
+  });
+
   test('original code-only internal browser inputs remain valid without a public purpose description', () => {
     const { tools } = createBrowserExecution({
       controller: {} as BrowserController,
@@ -159,22 +184,22 @@ export function registerRuntimeTests() {
                   row.definitionId === 'browser.code_session' && row.status === 'outcome_unknown',
               ),
             );
-            expect(f.runtime.getLifecycleState().busy).toBe(true);
-            await f.runtime.cancelCommand({
-              expectedStoreId: (await f.store.getMetadata()).storeId,
-              subjectId: 'owner',
-              sessionId: 'second',
-              commandId: 'cancel-second',
-              targetCommandId: 'second-work',
+            await f.runtime.waitForCommand('second-work', { timeoutMs: 4000 });
+            const blocked = (await f.store.listExecutions('second')).find(
+              (row) => row.definitionId === 'browser.execute',
+            );
+            expect(blocked?.status).toBe('failed');
+            expect(blocked?.result).toMatchObject({
+              details: { code: 'browser_admission_exhausted' },
             });
-            await f.runtime.waitForCommand('second-work');
           }
           await Bun.sleep(30);
           expect(f.executorCalls).toHaveLength(1);
           expect(
             (await f.store.listExecutions('second')).filter((row) => row.kind === 'job'),
           ).toEqual([]);
-          expect((await f.store.getView('second')).runs[0]!.status).toBe('cancelled');
+          if (ending === 'cancelled')
+            expect((await f.store.getView('second')).runs[0]!.status).toBe('cancelled');
         }
       } finally {
         release();

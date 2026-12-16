@@ -1,5 +1,10 @@
 import type { UserMcpSettingsView, UserMcpToolsPage } from '@kite-ai/client';
 import {
+  googleWorkspaceMcpName,
+  googleWorkspaceMcpUrl,
+  googleWorkspaceServices,
+} from '@kite-ai/plugins/google-workspace';
+import {
   Button,
   Input,
   SettingsActionIcon,
@@ -789,7 +794,18 @@ export function NativeMcpSettings({
       </div>
     </section>
   );
-  const matchingSources = facts?.sources.filter((row) =>
+  const customSources = facts?.sources.filter(
+    (row) =>
+      !(
+        row.transport === 'http' &&
+        googleWorkspaceServices.some(
+          (service) =>
+            row.name === googleWorkspaceMcpName(service) &&
+            row.address === googleWorkspaceMcpUrl(service),
+        )
+      ),
+  );
+  const matchingSources = customSources?.filter((row) =>
     [row.name, row.address, row.transport].some((value) => value?.toLowerCase().includes(query)),
   );
   const matchingPlugins = marketRows.filter(({ plugin, entry }) =>
@@ -812,7 +828,7 @@ export function NativeMcpSettings({
   const refreshAction = (
     <Button
       type="button"
-      className="provider-button"
+      variant="ghost"
       size="icon-sm"
       onClick={() => void read()}
       disabled={reading || busy}
@@ -867,7 +883,7 @@ export function NativeMcpSettings({
                 )}
                 {facts && !readFailed && !matchingSources?.length && switchesOnly && (
                   <p className="plugin-settings-empty" role="status">
-                    {facts.sources.length ? '未找到匹配的 MCP 服务。' : '暂无 MCP 服务。'}
+                    {customSources?.length ? '未找到匹配的 MCP 服务。' : '暂无 MCP 服务。'}
                   </p>
                 )}
                 {!!matchingSources?.length && (

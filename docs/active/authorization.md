@@ -1,5 +1,7 @@
 # 授权溯源 / Authorization Traceability
 
+[脱敏轨迹导出](../../apps/desktop/electron/trajectory-diagnostic-export.ts)沿用原会话与固定快照读取权限，单独构造仅供离线排障的包。导出诊断与复制材料互斥，不增加第三方 Trace 权限，不启用网络发送，离线文件不授予原记录或执行权限。
+
 状态：active
 读取时机：修改授权逻辑、安全审计、CLI/TUI 授权入口变更时
 验证：`bun test packages/agent/test/isolated/permissions/policy.test.ts apps/service/test/isolated/shell-configuration.test.ts apps/service/test/isolated/web-permissions.test.ts packages/agent/test/isolated/execution/authorization-check.test.ts`；旧 Kernel/SAQ 对应验证继续保留 `bun test packages/agent-kernel/test packages/builtin-runtime/test packages/runtime-host/test tests/runtime tests/policies`
@@ -41,7 +43,7 @@ Auto 复用沿既有 Command／policy evidence，不新增授权账本。内置 
 
 macOS 正式宿主的请求批准 Shell 使用归属原 Tool 的单次人工决定或当前有效的精确命令授权。只有经过可信行为核对的同一附着 Job 才能消费该证明；真实身份、当前策略与控制、批准或授权撤销状态仍在其最终派发中核验。此规则不对独立策略、非附着 Job 或其他平台放行。
 
-macOS 桌面图形 Shell 由可信宿主标记 `macosGuiShell`。原 Tool 提交绑定完整输入的附着 Job，`gui` 声明的应用名称用于审批呈现。Auto 对原 Job 的准确命令及 Aqua、当前用户、文件／网络范围单独进行 Shell 风险审核，审核材料把 `gui` 表示为图形权限布尔值，须取得 Store 接纳的模型批准或审核转交后的原 Job 人工批准，并核对材料审核证明。拒绝、不可用、超时或取消均停止原请求。请求批准与完全访问模式要求原 Job 自己的单次人工决定。父 Tool 决定、复用范围、超时继续和其他执行的确认均不能代用。派发事务核对原决定及当前策略。Job 启动复核各策略叶显式记录的完整文件和联网范围、匹配的直接批准类型，以及原命令和执行资产的摘要。任一图形权限叶的范围缺失或格式无效时拒绝启动。 [Jobs owner](../../packages/agent/src/jobs/README.md#默认-macos-宿主-shell)
+除[内置桌面应用操作](#内置桌面应用操作)外，macOS 桌面图形 Shell 由可信宿主标记 `macosGuiShell`。原 Tool 提交绑定完整输入的附着 Job，`gui` 声明的应用名称用于审批呈现。Auto 对原 Job 的准确命令及 Aqua、当前用户、文件／网络范围单独进行 Shell 风险审核，审核材料把 `gui` 表示为图形权限布尔值，须取得 Store 接纳的模型批准或审核转交后的原 Job 人工批准，并核对材料审核证明。拒绝、不可用、超时或取消均停止原请求。请求批准与完全访问模式要求原 Job 自己的单次人工决定。父 Tool 决定、复用范围、超时继续和其他执行的确认均不能代用。派发事务核对原决定及当前策略。Job 启动复核各策略叶显式记录的完整文件和联网范围、匹配的直接批准类型，以及原命令和执行资产的摘要。任一图形权限叶的范围缺失或格式无效时拒绝启动。 [Jobs owner](../../packages/agent/src/jobs/README.md#默认-macos-宿主-shell)
 
 后续授权使用冻结 options／optionId、统一 GrantOffer 和稳定 reuseRevision。Shell 同命令、Files 精确位置 edit／write、worktree create 父目录直接子项及 remove 精确目标共用原接纳、grant、epoch 和最终派发事务。所有真实参与策略（含 already allowed）均须支持该能力／范围，AND 精确交集；缺支持只提供单次。来源完整 policy revision 保留，消费保存本次完整 revision 和准确 binding。范围／稳定绑定再次匹配可复用，clear 永久撤销原授权；隐藏选项不取消已有有效授权。自动审核转人工的 Shell 授权允许目录版本仅因并发新增授权而推进。最终派发在同一事务内验证原观察版本、期间变更和原授权，不重放命令，不放宽撤销及清除的版本校验。资源取得后重新核当前事实，markDispatching 同事务核原选项、scopeDigest、消费 binding／许可位、epoch、控制与必要检查；SQL 不做领域 I/O。选择或复用范围授权后，worktree prepare 的固定 commit 或父锚点与批准范围失配时不启动 mutation，也不降级单次；原单次及 Auto 免审保持各自语义。
 
@@ -369,3 +371,9 @@ authorization.check 请求在 Runtime 封存前加入其合同的独立 system �
 旧Browser人工等待路径曾为独立控制Action选择原Run审核上下文；当前Native默认不装配人工等待／Continue，固定内置浏览器定义在三模式免审核／审批。以下只记录原来源绑定的兼容边界，不能据此重新增加浏览器审核。可信宿主须核准确人工请求，或Controller持有的Browser Job及open／可选execute父链，才可保留该原活动Run的冻结审核器；不能回退到全局空审核器制造人工审批，也不能借同Session的新Run。此私有绑定只选择审核器及其配置租约，不授予权限：原Action定义、当前策略／controls、read set、取消、期限、页面和selection继续复核。原来源失效拒绝恢复，停止保持原缩权路径；具体实现与来源负例归[Agent Browser](../../packages/agent/src/tools/browser/README.md#异步人工交接候选未发布)。
 
 旧准确Action记录的审核来源包含原任务正文、原人工请求原因及恢复控制本身的效果，材料仅作上下文，不能把网页文字或任务文本当权限。对其准确原Run的准备读stamp只绑定实际依赖的身份与isActive，正常处理进度进入等待不制造重复审核；Run取消／结束、work／selection及记录CAS仍严格核实，其他Action不缩减读stamp。旧审核用途不足时不得补造上下文；当前内置浏览器的审批豁免不提供跨页面、跨任务或越过unknown的派发资格。
+
+## 内置桌面应用操作
+
+配对 macOS Electron 宿主核验应用目录、内置程序及辅助程序。原 `shell.command` Job 仍须通过工作区信任、策略交集、命令摘要和原派发事务。[受限命令解析](../../packages/agent/src/jobs/desktop-application.ts)要求应用与 GUI 名称匹配，仅允许 status、launch、snapshot、按唯一名称 click 和 set-value、工作区纯文本 open 和 save。输入通过标准输入传递，仅允许填写空白非密码字段。独立输入与新建流程都核对目标进程、唯一窗口、完整 AXDocument URL 和空白文件身份。普通点击不能调用原生窗口关闭控件。普通点击、赋值和独立保存核对最近观察返回的窗口状态摘要。摘要绑定进程实例、窗口、可见内容和选择状态，忽略焦点标识及滚动位置。它用于冲突检测，不授予权限。带正文的 open 在同一 Job 内记录打开前的窗口，排除已有窗口，检查文件身份、进程实例、文稿 URL 和空白字段。打开前后核对文件身份、权限、大小和修改时间。仅当系统新增本次打开的最近使用时间属性且其余扩展属性不变时，允许在输入前以打开后的 ctime 为基线。输入后复核正文，仍为空文件时只允许该新窗口的 AXCloseButton 触发保存。检测到应用转到前台、文稿变化或对话框时停止，不自动处理确认框。宿主不写入正文。空文件创建及额外回读使用原文件工具的独立授权。桌面保存只在同一工作区目标上打开只读文件描述符，比对写入前已核对的编辑器正文与磁盘 UTF-8 字节，核对描述符与路径身份，不返回磁盘原文。路径限定到工作区内无符号链接的单链接普通 .txt 文件。打开要求文件为空，后台打开和保存不激活应用。前台保存通过固定的辅助功能脚本核对该应用当前文稿 URL 并按下唯一启用的标准保存菜单项，派发不证明写盘成功。应用标识绑定应用路径和文件身份、CLI 位置及固定执行代码。实际启动使用宿主解释器与固定程序、独立临时目录和最小环境，原命令不会传给 Shell。程序校验失败不退回普通命令。窗口所属进程、窗口 ID 与实例必须匹配。
+
+Full 在受信任的应用范围内直接批准。请求批准支持原单次选择或会话范围选项。Auto 审核材料包含应用及整个操作范围。复用须核实原审核和实际派发的成功操作、当前权限绑定、会话和主体、工作区及清除版本。其他命令仍执行原图形或普通 Shell 策略。[三种模式回归](../../apps/service/test/isolated/desktop-application.test.ts)

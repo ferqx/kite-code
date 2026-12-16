@@ -37,6 +37,7 @@ export interface SessionBrowserTabInfo {
   readonly controlled: boolean;
   readonly siteIconPixels?: string;
   readonly task?: {
+    readonly waitingForText?: true;
     readonly turnId: string;
     readonly sequence: number;
     /** Stable across selection changes, invalidated by a replacement or navigation. */
@@ -55,6 +56,7 @@ function sameBrowserInfo(a?: SessionBrowserTabInfo, b?: SessionBrowserTabInfo) {
       a?.siteIconPixels === b?.siteIconPixels &&
       a?.task?.turnId === b?.task?.turnId &&
       a?.task?.sequence === b?.task?.sequence &&
+      a?.task?.waitingForText === b?.task?.waitingForText &&
       a?.task?.pageToken === b?.task?.pageToken &&
       a?.task?.pageIdentity === b?.task?.pageIdentity &&
       a?.task?.control === b?.task?.control &&

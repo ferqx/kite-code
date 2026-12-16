@@ -1,10 +1,22 @@
-import { ArrowLeft01Icon, ArrowRight01Icon, ArrowUp02Icon } from '@hugeicons/core-free-icons';
+import {
+  ArrowLeft01Icon,
+  ArrowRight01Icon,
+  InformationCircleIcon,
+  MessageCircleQuestionMarkIcon,
+  PencilEdit01Icon,
+} from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import type { Interaction, Json } from '@kite-ai/client';
 import { type FormEvent, useId, useRef, useState } from 'react';
 import { AnswerChoices, useAnswerSubmission } from './answer-form';
 import { Button } from './desktop/components/ui/button';
 import { Textarea } from './desktop/components/ui/textarea';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from './desktop/components/ui/tooltip';
 import type { ActionInputDraft } from './index';
 import {
   type QuestionFieldDraft,
@@ -142,18 +154,20 @@ export function Questionnaire({
   const questionTitle = field.multiple
     ? title.replace(/\s*[（(]\s*可?多选\s*[）)]\s*[：:。.]?\s*$/u, '') || title
     : title;
-  const textLabel = field.choices.length ? '自定义输入' : '自由回答';
+  const hasChoices = field.choices.length > 0;
+  const formTitle = field.title && form.title !== field.title ? form.title : undefined;
+  const textLabel = hasChoices ? '自定义输入' : '自由回答';
   const customSelected = input.selected === field.choices.length;
   const lengthError = input.text ? questionLengthError(field, input.text) : undefined;
   const selectedCount = (input.selectedChoices?.length ?? 0) + Number(customSelected);
-  const editor = field.text && (!field.choices.length || customSelected) && (
+  const editor = field.text && (!hasChoices || customSelected) && (
     <Textarea
       id={`${formId}-text`}
       aria-label={textLabel}
       aria-invalid={lengthError ? true : undefined}
       aria-describedby={lengthError ? `${formId}-length-error` : undefined}
-      placeholder={field.choices.length ? textLabel : '输入你的回答…'}
-      rows={field.choices.length ? 1 : 2}
+      placeholder={hasChoices ? textLabel : '输入回答'}
+      rows={1}
       value={input.text}
       ref={(element) => {
         freeAnswer.current = element;
@@ -182,6 +196,10 @@ export function Questionnaire({
   return (
     <form className="questionnaire" aria-label="Questionnaire" onSubmit={submit}>
       <header className="questionnaire-header">
+        <span className="questionnaire-caption">
+          <HugeiconsIcon icon={MessageCircleQuestionMarkIcon} size={15} aria-hidden="true" />
+          问题
+        </span>
         <h3
           id={`${formId}-question`}
           tabIndex={-1}
@@ -193,7 +211,7 @@ export function Questionnaire({
         >
           {questionTitle}
         </h3>
-        {field.choices.length > 0 && (
+        {hasChoices && (
           <span className="questionnaire-type">
             {field.multiple ? (
               selectedCount ? (
@@ -235,84 +253,107 @@ export function Questionnaire({
           </nav>
         )}
       </header>
-      <div className="questionnaire-content" key={draft.step}>
-        <fieldset aria-labelledby={`${formId}-question`} disabled={disabled || submitting}>
-          {field.title && form.title && form.title !== field.title && (
-            <p className="questionnaire-description">{form.title}</p>
-          )}
-          {form.description && <p className="questionnaire-description">{form.description}</p>}
-          {field.description && <p className="questionnaire-description">{field.description}</p>}
-          <AnswerChoices
-            name={`${formId}-${draft.step}`}
-            choices={field.choices}
-            selected={input.selected}
-            multiple={field.multiple}
-            selectedChoices={
-              customSelected && !field.textWithChoices ? undefined : input.selectedChoices
-            }
-            onSelect={(selected) => {
-              const answer = current.current.fields[current.current.step]!;
-              edit(
-                field.multiple
-                  ? {
-                      ...answer,
-                      selected: field.textWithChoices ? answer.selected : undefined,
-                      selectedChoices: toggleQuestionChoice(answer.selectedChoices, selected),
-                    }
-                  : { ...answer, selected },
-              );
-            }}
-          >
-            {field.text &&
-              (field.choices.length ? (
-                <div>
-                  <div
-                    className="questionnaire-choice questionnaire-custom-choice"
-                    data-selected={customSelected}
-                  >
-                    <label className="questionnaire-custom-label">
-                      <input
-                        type={field.textWithChoices ? 'checkbox' : 'radio'}
-                        name={`${formId}-${draft.step}`}
-                        aria-label={textLabel}
-                        checked={customSelected}
-                        onClick={(event) => {
-                          // Keep keyboard focus on the native choice control.
-                          if (event.detail === 0 || !event.currentTarget.checked) return;
-                          if (freeAnswer.current) freeAnswer.current.focus();
-                          else focusFreeAnswer.current = true;
-                        }}
-                        onChange={(event) => {
-                          const answer = current.current.fields[current.current.step]!;
-                          edit({
-                            ...answer,
-                            selected: event.currentTarget.checked
-                              ? field.choices.length
-                              : undefined,
-                            selectedChoices: field.textWithChoices
-                              ? answer.selectedChoices
-                              : undefined,
-                          });
-                        }}
-                      />
-                      {!customSelected && (
-                        <span className="questionnaire-choice-title">{textLabel}</span>
-                      )}
-                    </label>
-                    {editor}
-                  </div>
-                  {textError}
-                </div>
-              ) : (
-                <div className="questionnaire-text-answer">
-                  {editor}
-                  {textError}
-                </div>
-              ))}
-          </AnswerChoices>
-        </fieldset>
-      </div>
+      {(hasChoices || formTitle || form.description || field.description) && (
+        <div className="questionnaire-content" key={draft.step}>
+          <fieldset aria-labelledby={`${formId}-question`} disabled={disabled || submitting}>
+            {formTitle && <p className="questionnaire-description">{formTitle}</p>}
+            {form.description && <p className="questionnaire-description">{form.description}</p>}
+            {field.description && <p className="questionnaire-description">{field.description}</p>}
+            {hasChoices && (
+              <AnswerChoices
+                name={`${formId}-${draft.step}`}
+                choices={field.choices}
+                renderDescription={(title, description) => (
+                  <TooltipProvider delayDuration={200}>
+                    <Tooltip>
+                      <TooltipTrigger
+                        type="button"
+                        className="questionnaire-choice-info"
+                        aria-label={`${title}的说明`}
+                      >
+                        <HugeiconsIcon icon={InformationCircleIcon} size={15} aria-hidden="true" />
+                      </TooltipTrigger>
+                      <TooltipContent
+                        className="kite-client questionnaire-choice-tooltip"
+                        sideOffset={6}
+                        collisionPadding={8}
+                      >
+                        {description}
+                      </TooltipContent>
+                    </Tooltip>
+                  </TooltipProvider>
+                )}
+                selected={input.selected}
+                multiple={field.multiple}
+                selectedChoices={
+                  customSelected && !field.textWithChoices ? undefined : input.selectedChoices
+                }
+                onSelect={(selected) => {
+                  const answer = current.current.fields[current.current.step]!;
+                  edit(
+                    field.multiple
+                      ? {
+                          ...answer,
+                          selected: field.textWithChoices ? answer.selected : undefined,
+                          selectedChoices: toggleQuestionChoice(answer.selectedChoices, selected),
+                        }
+                      : { ...answer, selected },
+                  );
+                }}
+              />
+            )}
+          </fieldset>
+        </div>
+      )}
       <footer className="questionnaire-actions">
+        {field.text && (
+          <fieldset
+            key={draft.step}
+            className="questionnaire-reply"
+            aria-labelledby={`${formId}-question`}
+            disabled={disabled || submitting}
+          >
+            <div
+              className={
+                hasChoices
+                  ? 'questionnaire-choice questionnaire-custom-choice'
+                  : 'questionnaire-text-answer'
+              }
+              data-selected={hasChoices ? customSelected : undefined}
+            >
+              <HugeiconsIcon icon={PencilEdit01Icon} size={16} aria-hidden="true" />
+              {hasChoices && (
+                <label className="questionnaire-custom-label">
+                  <input
+                    type={field.textWithChoices ? 'checkbox' : 'radio'}
+                    name={`${formId}-${draft.step}`}
+                    aria-label={textLabel}
+                    checked={customSelected}
+                    onClick={(event) => {
+                      // Keep keyboard focus on the native choice control.
+                      if (event.detail === 0 || !event.currentTarget.checked) return;
+                      if (freeAnswer.current) freeAnswer.current.focus();
+                      else focusFreeAnswer.current = true;
+                    }}
+                    onChange={(event) => {
+                      const answer = current.current.fields[current.current.step]!;
+                      edit({
+                        ...answer,
+                        selected: event.currentTarget.checked ? field.choices.length : undefined,
+                        selectedChoices: field.textWithChoices ? answer.selectedChoices : undefined,
+                      });
+                    }}
+                  />
+                  {!customSelected && (
+                    <span className="questionnaire-choice-title">{textLabel}</span>
+                  )}
+                </label>
+              )}
+              {editor}
+            </div>
+            {textError}
+          </fieldset>
+        )}
         {form.alternative && (
           <div className="questionnaire-alternative">
             <Button
@@ -361,8 +402,7 @@ export function Questionnaire({
               aria-describedby={showRemaining ? `${formId}-incomplete` : undefined}
               disabled={disabled || submitting || remaining > 0}
             >
-              <HugeiconsIcon icon={ArrowUp02Icon} strokeWidth={2} aria-hidden="true" />
-              <span className="sr-only">{submitting && !disabled ? '正在提交…' : '提交回答'}</span>
+              <span>{submitting && !disabled ? '正在提交…' : '提交回答'}</span>
             </Button>
           )}
         </div>

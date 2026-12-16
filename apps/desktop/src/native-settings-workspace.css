@@ -140,10 +140,4 @@
 }
 .kite-client.native-settings-discard {
   z-index: 53;
-  max-width: min(420px, calc(100vw - 36px));
-}
-.native-settings-discard-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
 }

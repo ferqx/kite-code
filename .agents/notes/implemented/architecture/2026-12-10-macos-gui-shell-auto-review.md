@@ -2,6 +2,8 @@
 
 Status: implemented
 
+The [application-scoped decision](2026-12-16-desktop-application-approval.md) supersedes the per-command requirement only for verified built-in desktop operations. All other GUI commands retain the existing boundary.
+
 ## Problem
 
 The first [graphical Shell design](2026-12-10-macos-gui-shell-approval.md) asked for a human decision in all modes. The user requested that Auto handle graphical commands itself. An approved command in the development desktop also failed during startup. The development Service staged the current Shell adapter with an earlier supervisor from dist. The older supervisor produced a Background registration while the adapter required the current user's Aqua domain.

@@ -21,6 +21,7 @@ export type NativeTrajectoryFileRequest =
       generation: number;
       snapshot: TrajectorySnapshot;
       includeEvidence: boolean;
+      diagnostics?: true;
     };
 export type NativeTrajectoryFileResult =
   | {
@@ -28,6 +29,7 @@ export type NativeTrajectoryFileResult =
       bundleId: string;
       snapshot: TrajectorySnapshot;
       minimumCursor: string;
+      diagnostics?: true;
     }
   | { kind: 'trajectory.bundle.exported' }
   | { kind: 'trajectory.page'; trajectory: TrajectoryPage }

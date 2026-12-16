@@ -6,7 +6,7 @@
 
 统一新版授权使用[工具行为注册](../tool-behavior.ts)、[结构化范围合同](../permission-grants.ts)和通用审核回执；当前接纳、消费与撤销合同归[grant owner](../storage/sqlite/permission-grants.README.md)，用户行为归[授权手册](../../../../docs/handbook/features/tools-and-approvals.md)。Shell、Files、Worktree 的领域范围由工具 owner 提供，权限、Interaction 和通用 SQL 不根据工具名计算范围。
 
-内置桌面 `skills.install` v1 的能力声明带 `requiresTaskAuthorization`，按扩展、定义及版本核对。三种模式均在权限与信任约束之后走现有任务审核，使用原用户任务和准确工具输入。仅接受本次明确的模型批准，审核要求人工、拒绝或技术失败时结束此次调用，不生成确认卡或会话内复用授权。[权限策略](index.ts) · [派发回归](../../../../apps/service/test/isolated/assembly-http.test.ts)
+仅历史桌面 Run 封存的 `skills.install` v1 的能力声明带 `requiresTaskAuthorization`，按扩展、定义及版本核对。三种模式均在权限与信任约束之后走现有任务审核，使用原用户任务和准确工具输入。仅接受本次明确的模型批准，审核要求人工、拒绝或技术失败时结束此次调用，不生成确认卡或会话内复用授权。[权限策略](index.ts) · [历史安装回归](../../../../apps/service/test/isolated/conversation-skill-registration-lifecycle.test.ts)
 
 经核对的桌面原请求或最新用户引导为明确的纯推荐时，该安装调用在自动审核前被拒绝。其他输入继续核对准确调用和当前约束。原桌面根 Run 保存了委托选择并安装的收尾义务且没有后续用户引导时，审核还收到该请求的原 Command ID 和用户已委托选装的结构化证据。这类审核按用户指令、已提交答复、适用的拒绝记录和本次调用取证，排除助手普通回复中的进度描述。审核输入保存所用投影的标记，旧证据按原形状读取。 [审核上下文](check-context.ts) · [审核请求投影](../authorization-check-input.ts) · [Service 安装职责](../../../../apps/service/README.md#桌面技能安装与历史注册)
 
@@ -150,7 +150,7 @@ Planning 默认宿主调用 `createBusinessPermissionPolicy`，并由 Planning o
 
 [shell.ts](shell.ts) 的 `createShellConfiguration` 接收 Workspace、选中工具及可信平台路径/环境，检查原资产后装配普通 Shell Tool/Job。输入请求与实际授权分开；`hostExecutionScope` 只读取最终已接纳证明，逐维求父子文件系统和网络交集。命令摘要绑定原命令、范围、环境、配置和执行/解析资产，真正启动前复核初始化时保存的同一资产清单。前台无截止时限规范化为 null，与显式600000不同；不改变执行端原默认行为，也不新增默认期限。Shell 描述仅处理版本1的准确 Tool execute／launch 或 Job command，非 Shell 请求返回未匹配，不覆盖合法同名 Model。固定危险拒绝在权限层判定，Job 不重复作业务拒绝；原 8192 proof 上限及失败关闭保持。Service 不保留策略或范围解释副本。
 
-Auto 模式的桌面图形 Shell 仅对准确 Job 准备风险材料，包括原命令、实际执行目录和当前用户的 Aqua、文件、网络范围。材料的 digest 绑定本次范围和原执行资产。图形 Job 每次独立审核，父 Tool 与其他 Job 的审批证据不能继承。Job 启动时的 scope 读取同时检查直接批准类型、各叶图形范围及同一原命令的审核材料。 [授权契约](../../../../docs/active/authorization.md)
+除[固定桌面操作](../../../../docs/active/authorization.md#内置桌面应用操作)外，Auto 模式的桌面图形 Shell 仅对准确 Job 准备风险材料，包括原命令、实际执行目录和当前用户的 Aqua、文件、网络范围。材料的 digest 绑定本次范围和原执行资产。图形 Job 每次独立审核，父 Tool 与其他 Job 的审批证据不能继承。Job 启动时的 scope 读取同时检查直接批准类型、各叶图形范围及同一原命令的审核材料。 [授权契约](../../../../docs/active/authorization.md)
 
 [shell-search](shell-search.ts) 只为固定 rg 的已知参数形式提供只读证明，按长选项、短选项组和取值消费 argv，只有未作为参数值消费的 `--` 才终止选项。执行 hooks、外部解压 `-z/--search-zip`、未知／缩写参数均退出 safeRead，不新增普通 Shell hard deny；真正终止符后的内容仍按字面量处理。固定二进制和 no-config 重写保持，不能据命令名授予更大权限。该证明依赖有限参数识别，真实执行范围仍由原最终授权与平台后端决定。
 
@@ -184,7 +184,7 @@ Windows 桌面 PowerShell 使用[所选安装的 AST 解析器](powershell-comma
 
 [真实 pending approval SIGKILL 回归](../../test/isolated/recovery/live-approval-crash.test.ts)在审批卡和原 planned Tool 已耐久后杀死自有进程（核 SIGKILL/137），只读重开保持原卡/Run/执行和 cursor、模型 ledger 不增长。随后持久根模式由请求批准改为 Full，冷 Runtime 观察仍不准备 Provider；错误主体显式恢复被拒，准确原 Run 显式恢复才读取当前 applied control revision、同事务失效旧卡并派发原 Tool。外置 ledger 核原效果一次、已成功原 Model 不重放、重复同一恢复不增效果；原 request/source 不变、answer 仍 null，唯一失效回执保准确原revision/当前controls。该 fixture只验证这一实际进程丢失与模式变化边界，不替代其他平台或所有自动审核崩溃场景。
 
-`accept_edits` 的受限 PowerShell 在可信父 Tool 只调度同一附着 `shell.command`、且当前策略包含该 Job 时，将默认审批交给 Job。父 Tool 先通过自身能力与硬限制核验，Job 原批准及派发分别核当前策略和原回执。与其他权限合成时，各方继续核各自要求。Windows x64／Bun 1.4.4 源码 Service 回归使用本机真实受限进程及受控模型，覆盖同命令两轮各一张 Job 卡、首轮一次效果、次轮拒绝零派发，以及两个 Windows 后端的 Auto。 [默认策略](index.ts) · [可信分类](shell.ts) · [原生回归](../../../../apps/service/test/isolated/windows-shell-auto.test.ts)
+`accept_edits` 的受限 PowerShell 与受限 Git Bash 在可信父 Tool 只调度同一附着 `shell.command`、且当前策略包含该 Job 时，将默认审批交给 Job。父 Tool 先通过自身能力与硬限制核验，Job 原批准及派发分别核当前策略和原回执。与其他权限合成时，各方继续核各自要求。Windows x64／Bun 1.4.4 源码 Service 回归使用本机真实受限进程及受控模型，覆盖同命令两轮各一张 Job 卡、首轮一次效果、次轮拒绝零派发，以及两个 Windows 后端的 Auto。 [默认策略](index.ts) · [可信分类](shell.ts) · [原生回归](../../../../apps/service/test/isolated/windows-shell-auto.test.ts)
 
 macOS 正式宿主的请求批准模式保留父 Tool 的精确人工批准，在可信 Shell 行为与 Store 双重核验后，仅对其准确附着的 Job 共用默认人工决定。Job 核自己的真实定义、当前模式和批准范围，最后仍检查此次父批准或未撤销的精确命令授权；不继承独立自定义审批。父 Tool 的期限和生命周期仍属于授权摘要。与受限 PowerShell 由实际 Job 拥有批准的既有选择不同，不改变 Windows、Auto 或 Full。实现与限制见 [Shell owner](../tools/shell.README.md)。
 

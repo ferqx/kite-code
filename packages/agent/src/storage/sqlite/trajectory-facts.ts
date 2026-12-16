@@ -12,6 +12,7 @@ import { fileChangeEvidence } from '../../trajectory/evidence-projection';
 import { toolResultPresentation } from '../../trajectory/tool-result-presentation';
 import type { Json } from '../types';
 import type { SqliteOperations } from './operations';
+import { jobDiagnostic } from './trajectory-diagnostics';
 import {
   trajectoryJobDisplay,
   trajectoryToolDefinition,
@@ -561,6 +562,10 @@ export function recordTrajectoryFact(
         attributes.delivery = String(row.delivery);
       if (reasonCode(row.delivery_reason))
         attributes.deliveryReasonCode = String(row.delivery_reason);
+    }
+    if (kind === 'job') {
+      const diagnostic = jobDiagnostic(db, row);
+      if (diagnostic) attributes.diagnostic = JSON.parse(JSON.stringify(diagnostic));
     }
     if (kind === 'job' || sourceEventType === 'execution.output') {
       const gaps = db.rows(

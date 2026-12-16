@@ -138,9 +138,10 @@ export function nativeToolRequestTarget(
       return join(text('id'), text('path'));
     case 'browser.execute': {
       const description = request.description;
-      return typeof description === 'string' && [...description].length <= 10
-        ? description.replace(/\s+/gu, ' ').trim() || undefined
-        : undefined;
+      if (typeof description !== 'string') return undefined;
+      const text = description.replace(/[\s\p{Cc}\p{Bidi_Control}]+/gu, ' ').trim();
+      const chars = [...text];
+      return chars.length > 80 ? chars.slice(0, 79).join('') + '…' : text || undefined;
     }
     case 'files.view_images':
       if (request.path !== undefined) return request.paths === undefined ? text('path') : undefined;

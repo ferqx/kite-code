@@ -217,12 +217,23 @@ export async function verifySettingsGeometry(browser: Browser, url: string, arti
           'Skill uses the same page',
         );
         const reading = page.locator('article.plugin-entry');
+        await reading.getByRole('switch', { name: '启用 示例 Skill' }).waitFor();
         assert(
-          (await reading.locator('.skill-reading .plugin-entry-summary').textContent())?.endsWith(
+          (await reading.locator('header h2 + .plugin-entry-summary').textContent())?.endsWith(
             '便于参会者快速回顾。',
           ),
-          'long descriptions are shown in full below the cover',
+          'long skill descriptions follow the title in the cover',
         );
+        const summary = reading.locator('header h2 + .plugin-entry-summary');
+        assert(
+          await summary.evaluate(
+            (node) =>
+              node.getAttribute('title') === node.textContent &&
+              getComputedStyle(node).webkitLineClamp === '3' &&
+              node.clientHeight <= 3 * parseFloat(getComputedStyle(node).lineHeight) + 1,
+          ),
+        );
+        assert.equal(await reading.locator('.skill-reading .plugin-entry-summary').count(), 0);
         await page.screenshot({ path: path.join(artifact, `skill-detail-${theme}-${width}.png`) });
         const returnLink = page.getByRole('link', { name: '返回技能', exact: true });
         const top = await returnLink.boundingBox();
@@ -365,6 +376,21 @@ export async function verifyMcpSettingsProduct(browser: Browser, url: string, ar
         await page.getByRole('tab', { name: 'MCP', exact: true }).click();
         await page.getByRole('button', { name: '添加 MCP', exact: true }).waitFor();
         assert.deepEqual(await styleOfAction(), appActionStyle);
+        const refreshMcp = page.getByRole('button', { name: '刷新自定义连接' });
+        await refreshMcp.waitFor();
+        const section = page.locator('.mcp-settings-embedded .catalogue-section');
+        const group = await section.locator('.provider-directory-heading').first().boundingBox();
+        const sectionBox = await section.boundingBox();
+        const refreshBox = await refreshMcp.boundingBox();
+        assert(
+          group &&
+            sectionBox &&
+            refreshBox &&
+            group.y - sectionBox.y >= 12 &&
+            Math.abs(group.x + group.width - refreshBox.x - refreshBox.width) < 1,
+          'MCP heading has space above and refresh is right aligned',
+        );
+        await page.screenshot({ path: path.join(artifact, `mcp-list-${theme}-${width}.png`) });
         await page.getByRole('button', { name: '管理 Knowledge', exact: true }).click();
         const mcpRow = await readListRow('.mcp-settings .settings-list-row');
         assert.equal(
@@ -523,7 +549,8 @@ export async function verifyMcpSettingsProduct(browser: Browser, url: string, ar
         await options.getByRole('switch', { name: '启用 Knowledge' }).waitFor();
         assert.equal((await readListRow('.mcp-settings .settings-list-row')).overflow, false);
         await options.getByRole('tab', { name: '技能', exact: true }).click();
-        await options.getByRole('switch', { name: '启用 示例 Skill' }).waitFor();
+        await options.getByRole('button', { name: '查看 示例 Skill 详情', exact: true }).waitFor();
+        assert.equal(await options.getByRole('switch', { name: '启用 示例 Skill' }).count(), 0);
         const skillRow = await options
           .locator('.kite-marketplace-card')
           .first()

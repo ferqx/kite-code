@@ -311,7 +311,7 @@ for (const mode of ['missing', 'after-input', 'unknown'] as const) {
 for (const [operation, error, guidance] of [
   ['browser.tabs.select("expired")', 'browser_tab_stale', 'waiting_for_user'],
   ['tab.scroll({x:0,y:900})', 'browser_scroll_arguments', 'tab.snapshot()'],
-  ['tab.waitForText("ready",30000)', 'browser_wait_timeout_invalid', '10000'],
+  ['tab.waitForText("ready",300001)', 'browser_wait_timeout_invalid', '300000'],
   ['tab.getByRole("link",{name:/Next/i}).click()', 'browser_locator_name_invalid', 'tab.navigate'],
 ] as const) {
   realTest(
@@ -676,4 +676,35 @@ realTest(
     }
   },
   20000,
+);
+
+realTest(
+  'deadline stops the script before later input and returns a recoverable pending result',
+  async () => {
+    const f = await fixture([open], {
+      scripted: true,
+      sharedPage: true,
+      expireWait: true,
+      realCodes: [
+        `const tab=await browser.open('https://example.test/'); await tab.waitForText('ready'); await tab.press('Enter'); return await browser.finish({result:'wrong'})`,
+      ],
+    });
+    try {
+      const rows = await f.store.listExecutions('session');
+      const batch = rows.find((r) => r.definitionId === 'browser.execute')!;
+      const result = batch.result as unknown as ToolResult;
+      expect(result.outcome).toBe('succeeded');
+      expect(JSON.parse(result.content)).toMatchObject({
+        state: 'pending',
+        matched: false,
+        released: false,
+        replayAllowed: false,
+      });
+      expect(f.native.some((e) => obj(e).action === 'press')).toBe(false);
+      expect(f.native.find((e) => obj(e).action === 'wait')).toMatchObject({ timeout: 180000 });
+    } finally {
+      await f.close();
+    }
+  },
+  15000,
 );

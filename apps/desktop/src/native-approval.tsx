@@ -128,6 +128,17 @@ function scopePresentation(
     if (option?.kind !== 'scope' || typeof option.optionId !== 'string') continue;
     const scope = object(option.scope);
     if (
+      shell &&
+      option.ruleId === 'builtin.shell.application' &&
+      option.contractId === 'builtin.shell.desktop-application' &&
+      typeof scope?.app === 'string'
+    ) {
+      descriptions.set(option.optionId, {
+        label: '本会话内允许',
+        direct: 'session',
+        description: `本会话内操控 ${scope.app}。${options.find((item) => item.optionId === option.optionId)?.presentation.details[0] || '允许启动、查看、点击、文本输入、打开和保存工作区文本，并关闭本次新建的后台文稿。'}`,
+      });
+    } else if (
       fileEdit &&
       option.ruleId === 'builtin.files.location' &&
       option.contractId === 'builtin.files.exact-location' &&

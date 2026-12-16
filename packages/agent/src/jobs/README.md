@@ -156,7 +156,7 @@ PowerShell 的 5 个 Job 虽均记录 exit 0，逐行检查仍发现 `officecli 
 
 ## 默认 macOS 宿主 Shell
 
-桌面图形 Job 以 Store 接纳的原 Job 直接批准和最终权限叶为准。各叶须签明图形、完整文件和联网范围，并匹配对应的单次自动审核或人工审批。已获准的 Job 由同一宿主在当前用户的 Aqua `gui/<uid>` 域登记监督进程，再直接启动已核验的解释器。该子进程使用当前登录用户的权限，Chromium 可以应用自己的 Seatbelt 策略。原资产复核、私有临时目录、独立 resource coalition、输出和全树停止证明沿用原 Job。委托系统服务另行启动的进程在 coalition 之外。配置了显式私有保护的宿主不提供该能力。普通工作区或完整范围的 Shell 仍走下述 Seatbelt 与 Background 路径。
+[固定桌面操作](desktop-application.ts)沿用图形 Job 的监督和取消。派发核对已接纳的应用身份和模式，[执行程序](desktop-app-worker.mjs)只从最新窗口选择唯一名称的控件，按进程和窗口核对操作前后的观测。多窗口返回候选，要求显式选择。拒绝过期引用和重名控件。空白文本框赋值使用辅助功能接口，目标文本文件需与唯一窗口标题匹配，打开空白文本和保存按[应用授权](../../../../docs/active/authorization.md#内置桌面应用操作)核实路径，[协作回归](../../../../apps/service/test/isolated/desktop-user-interaction.test.ts)覆盖被动查看、选项变化、内容变化和进程替换。新建文档可在同一 Job 内绑定新窗口并通过其关闭按钮触发后台保存。核对文稿 URL 和正文，停止于用户接管或冲突，禁止普通点击关闭原生窗口。输入须核对完整文稿 URL，保存时比对有界 UTF-8 内容及文件描述符身份，调用者再独立回读。底层错误仅映射有限代码和交付状态，不带原始错误正文。其他桌面图形 Job 以 Store 接纳的原 Job 直接批准和最终权限叶为准。各叶须签明图形、完整文件和联网范围，并匹配对应的单次自动审核或人工审批。已获准的 Job 由同一宿主在当前用户的 Aqua `gui/<uid>` 域登记监督进程，再直接启动已核验的解释器。该子进程使用当前登录用户的权限，Chromium 可以应用自己的 Seatbelt 策略。原资产复核、私有临时目录、独立 resource coalition、输出和全树停止证明沿用原 Job。委托系统服务另行启动的进程在 coalition 之外。配置了显式私有保护的宿主不提供该能力。普通工作区或完整范围的 Shell 仍走下述 Seatbelt 与 Background 路径。
 
 macOS 宿主 Shell 给 launchd guardian 的认证保留 10 秒，Job adapter 等待完整就绪的总期限为 15 秒。总期限覆盖 broker 启动、认证、原执行资产复核及命令启动。macOS Shell broker 在收到取消或父进程断开时结束待认证的启动，按原标签请求清理本次监督服务。命令已发送时，取消沿原监督通道请求停止。认证超时和提前取消后的通道清理、迟到认证及慢握手由[通道回归](../../test/isolated/jobs/darwin-launchd-channel.test.ts)核对。
 

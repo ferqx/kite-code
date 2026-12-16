@@ -52,7 +52,9 @@ test('AX traversal uses document order, hides field values and retires replaced 
 function fixture(override?: OwnedDocumentPort['send']) {
   const calls: { method: string; params: Record<string, unknown>; navigation?: number }[] = [];
   const state = { ...page };
+  const changes = new EventTarget();
   const driver = createPageDriver({
+    changes,
     async read(signal) {
       signal.throwIfAborted();
       return { ...state };
@@ -73,6 +75,7 @@ function fixture(override?: OwnedDocumentPort['send']) {
     driver.request(command, signal);
   return {
     calls,
+    changes,
     driver,
     request,
     state,
@@ -153,9 +156,9 @@ test('a lost release after a mouse press cannot be reported as a safe refusal or
 test('wait observes page text, refuses metadata and stops polling on cancellation', async () => {
   const f = fixture();
   await f.request({ action: 'wait', text: '示例', timeout: 1000 });
-  await expect(f.request({ action: 'wait', text: 'ref=e2', timeout: 20 })).rejects.toMatchObject({
-    message: 'browser_wait_failed',
-    dispatched: false,
+  expect(await f.request({ action: 'wait', text: 'ref=e2', timeout: 20 })).toMatchObject({
+    success: true,
+    data: { waitExpired: true },
   });
   const controller = new AbortController();
   const stop = Error('stop');
@@ -398,4 +401,43 @@ test('a blocked popup is signalled without exposing or following its destination
   expect(await f.request({ action: 'snapshot' })).toMatchObject({ data: { popupBlocked: true } });
   expect(f.inputs()).toHaveLength(2);
   expect(f.calls.some((c) => c.method === 'Page.navigate')).toBe(false);
+});
+
+test('an update during the first AX read wakes a long wait without forwarding event contents', async () => {
+  let reads = 0;
+  const f = fixture(async (method) => {
+    if (method !== 'Accessibility.getFullAXTree') return;
+    const tree = ax();
+    if (++reads === 1) for (let i = 0; i < 100; i++) f.changes.dispatchEvent(new Event('change'));
+    else tree.nodes[0]!.name = text('完成');
+    return tree;
+  });
+  const result = await f.request({ action: 'wait', text: '完成', timeout: 300000 });
+  expect(result).toMatchObject({
+    success: true,
+    data: { snapshot: expect.stringContaining('完成') },
+  });
+  expect(reads).toBe(2);
+  expect(f.inputs()).toEqual([]);
+}, 1500);
+
+test('a quiet wait checks again at expiry and never follows a replaced document', async () => {
+  const f = fixture();
+  const pending = f.request({ action: 'wait', text: '未出现', timeout: 550 });
+  await Bun.sleep(310);
+  expect(f.calls).toHaveLength(1);
+  f.state.navigation++;
+  await expect(pending).rejects.toThrow('browser_page_observation_changed');
+  expect(f.calls.every((c) => c.navigation === 1)).toBe(true);
+});
+
+test('abort while parked removes the listener and does not issue another read', async () => {
+  const f = fixture();
+  const abort = new AbortController();
+  const waiting = f.request({ action: 'wait', text: '未出现', timeout: 180000 }, abort.signal);
+  await Bun.sleep(20);
+  abort.abort(Error('stop-wait'));
+  await expect(waiting).rejects.toThrow('stop-wait');
+  f.changes.dispatchEvent(new Event('change'));
+  expect(f.calls).toHaveLength(1);
 });

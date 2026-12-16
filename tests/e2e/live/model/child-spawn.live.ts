@@ -27,7 +27,7 @@ type Role = 'worker' | 'explore' | 'review';
 // under the same built-in explore role.
 export const childRole = (task: Role) => (task === 'worker' ? 'general' : 'explore');
 export const automaticSkills = [
-  'computer-use',
+  'browser-use',
   'kite.skill-creator',
   'kite.skill-installer',
   'office.docx',
@@ -36,7 +36,7 @@ export const automaticSkills = [
   'office.xlsx',
 ];
 export const childSkills = (task: Role) =>
-  automaticSkills.filter((id) => id !== 'computer-use' || childRole(task) === 'general');
+  automaticSkills.filter((id) => id !== 'browser-use' || childRole(task) === 'general');
 type Mode = 'accept_edits' | 'auto' | 'full';
 const object = (value: unknown): Record<string, Json> =>
   value && typeof value === 'object' && !Array.isArray(value)
@@ -136,6 +136,8 @@ export async function createChildSpawnFixture(input: {
     mkdirSync(profile.profilePath, { recursive: true, mode: 0o700 });
     const configurationPath = join(profile.profilePath, 'config.jsonc');
     save(configurationPath, {
+      // Pin the review deadline asserted by this fixture independently of host defaults.
+      autoApproval: { timeoutMs: 8000 },
       modelId: 'live',
       models: [
         {

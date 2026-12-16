@@ -6,6 +6,8 @@
 
 ## 事实与身份
 
+Job 的可选 [diagnostic](src/diagnostics.ts) 只接纳闭合枚举、布尔值和有界计数，兼容无此字段的旧记录。版本号保持不变，旧版严格解析器不保证能识别新字段。第一方详情可显示它，第三方 [Trace 投影](src/delivery.ts) 明确排除该字段。
+
 一个持久来源 cursor 至多对应一个规范 `TrajectoryEvent`。`kind` 选择闭合 attributes，不接受任意 payload、完整模型／工具正文、自由错误或私有材料 binding；第一方明确允许下述有界公开消息摘录。`recordedStatus` 保留原状态，`phase` 是展示分类；派发、等待、取消中和结果未知都不等于完成。无 Run 的观察不补造 Run，也不补造开始／结束。
 
 `message` 事实保留原 messageId、user／assistant 角色、消息序号、观察修订和 complete／incomplete 状态；可核实的 `messageOriginStoreId` 与当前提交出处分别保留。Projector 按原出处／Session／messageId 聚合同一消息的流式版本，并保留全部来源事件。完整消息正文使用独立 `message` Evidence；第一方事件另可有不超过 160 字符的公开 `display.summary` 摘录，不开放 reasoning、附件编码或私有检查点。原 Model 的执行生命周期和模型材料保持独立。后续消息版本没有唯一 Model 关联时不会继承旧父链；缺少新版本摘录时也不借用旧版本文本。此前未封存消息身份的旧事实不派生新消息；事实格式、API及Projector版本保持原值。

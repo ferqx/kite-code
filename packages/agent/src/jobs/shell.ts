@@ -386,7 +386,10 @@ function shellJob(
         argv: ['-c', command],
         cwd: workdir,
       };
-      const launchEnv = { ...(trusted?.env ?? configuration.env), ...collection?.env };
+      const launchEnv = confined?.desktopEnv ?? {
+        ...(trusted?.env ?? configuration.env),
+        ...collection?.env,
+      };
       const env = confined
         ? Object.fromEntries(
             Object.entries(launchEnv).filter(

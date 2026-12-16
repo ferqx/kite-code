@@ -1,9 +1,12 @@
+import { TriangleAlertIcon } from '@hugeicons/core-free-icons';
+import { HugeiconsIcon } from '@hugeicons/react';
 import * as AlertDialogPrimitive from '@radix-ui/react-alert-dialog';
 import * as React from 'react';
 
 import { cn } from '../../lib/utils';
 import { type Button, buttonVariants } from './button';
 import { buttonLabelChildren } from './button-label';
+import { dialogOverlayClass, promptDialogClass } from './dialog-layout';
 
 const AlertDialog = AlertDialogPrimitive.Root;
 const AlertDialogTrigger = AlertDialogPrimitive.Trigger;
@@ -15,10 +18,7 @@ const AlertDialogOverlay = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <AlertDialogPrimitive.Overlay
     ref={ref}
-    className={cn(
-      'fixed inset-0 z-50 bg-black/50 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
-      className,
-    )}
+    className={cn(dialogOverlayClass, className)}
     {...props}
   />
 ));
@@ -32,10 +32,7 @@ const AlertDialogContent = React.forwardRef<
     <AlertDialogOverlay />
     <AlertDialogPrimitive.Content
       ref={ref}
-      className={cn(
-        'fixed left-1/2 top-1/2 z-50 grid w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl border border-border bg-card p-5 shadow-xl duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95',
-        className,
-      )}
+      className={cn(promptDialogClass, className)}
       {...props}
     />
   </AlertDialogPortal>
@@ -43,24 +40,23 @@ const AlertDialogContent = React.forwardRef<
 AlertDialogContent.displayName = AlertDialogPrimitive.Content.displayName;
 
 const AlertDialogHeader = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
-  <div className={cn('flex flex-col gap-1.5 text-left', className)} {...props} />
+  <div className={cn('dialog-header', className)} {...props} />
 );
 AlertDialogHeader.displayName = 'AlertDialogHeader';
 
 const AlertDialogFooter = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
-  <div className={cn('flex flex-row justify-end gap-2 pt-1', className)} {...props} />
+  <div className={cn('dialog-footer', className)} {...props} />
 );
 AlertDialogFooter.displayName = 'AlertDialogFooter';
 
 const AlertDialogTitle = React.forwardRef<
   React.ElementRef<typeof AlertDialogPrimitive.Title>,
   React.ComponentPropsWithoutRef<typeof AlertDialogPrimitive.Title>
->(({ className, ...props }, ref) => (
-  <AlertDialogPrimitive.Title
-    ref={ref}
-    className={cn('m-0 text-base font-semibold', className)}
-    {...props}
-  />
+>(({ className, children, ...props }, ref) => (
+  <AlertDialogPrimitive.Title ref={ref} className={cn('dialog-title', className)} {...props}>
+    <HugeiconsIcon icon={TriangleAlertIcon} aria-hidden="true" />
+    <span>{children}</span>
+  </AlertDialogPrimitive.Title>
 ));
 AlertDialogTitle.displayName = AlertDialogPrimitive.Title.displayName;
 
@@ -70,7 +66,7 @@ const AlertDialogDescription = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <AlertDialogPrimitive.Description
     ref={ref}
-    className={cn('m-0 text-sm text-muted-foreground', className)}
+    className={cn('dialog-description', className)}
     {...props}
   />
 ));
@@ -83,6 +79,7 @@ const AlertDialogAction = React.forwardRef<
   }
 >(({ asChild, children, className, variant = 'default', ...props }, ref) => (
   <AlertDialogPrimitive.Action
+    data-slot="button"
     ref={ref}
     className={cn(buttonVariants({ variant, size: 'sm' }), className)}
     asChild={asChild}

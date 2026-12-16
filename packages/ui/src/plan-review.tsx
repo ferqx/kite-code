@@ -1,4 +1,4 @@
-import { ArrowDown01Icon, ArrowUp02Icon, File01Icon } from '@hugeicons/core-free-icons';
+import { ArrowDown01Icon, File01Icon, PencilEdit01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import type { Interaction, Json } from '@kite-ai/client';
 import { memo, type ReactNode, useId, useRef, useState } from 'react';
@@ -181,14 +181,7 @@ export function PlanReviewPanel({
           disabled={disabled || !!needsAttachment}
           readonlyReason={plan.kind === 'readonly' ? plan.reason : undefined}
           submissionStatus={submissionStatus}
-          onViewDocument={
-            needsAttachment
-              ? () => {
-                  documentTarget.focus({ preventScroll: true });
-                  documentTarget.scrollIntoView({ block: 'nearest' });
-                }
-              : undefined
-          }
+          awaitingDocument={!!needsAttachment}
           onAnswer={onAnswer}
           initialDraft={initialDraft}
           onDraftChange={onDraftChange}
@@ -450,7 +443,7 @@ function NativePlanReviewForm({
   disabled,
   readonlyReason,
   submissionStatus,
-  onViewDocument,
+  awaitingDocument,
   onAnswer,
   initialDraft,
   onDraftChange,
@@ -459,7 +452,7 @@ function NativePlanReviewForm({
   disabled: boolean;
   readonlyReason?: string;
   submissionStatus?: string;
-  onViewDocument?: () => void;
+  awaitingDocument: boolean;
   onAnswer?: PlanAnswerHandler;
   initialDraft?: PlanReviewDraft;
   onDraftChange?: (draft: PlanReviewDraft) => void;
@@ -476,10 +469,12 @@ function NativePlanReviewForm({
     () => '审阅答复提交失败，请重试。',
   );
   const blocked = unavailable || submitting;
-  const canReply = !blocked && !!feedback.trim() && feedback.length <= planReviewFeedbackLimit;
+  const hasFeedback = feedback.trim().length > 0;
+  const canReply = !blocked && hasFeedback && feedback.length <= planReviewFeedbackLimit;
   function reply() {
     if (canReply) void send({ decision: 'revise', feedback });
   }
+  if (awaitingDocument) return <div className="plan-review-placeholder" aria-hidden="true" />;
   return (
     <section className="plan-review-composer" aria-label="计划审阅" data-answer-interaction="">
       {readonlyReason ? (
@@ -495,7 +490,40 @@ function NativePlanReviewForm({
           }}
         >
           <header className="plan-review-composer-heading">
-            <h3>计划审阅</h3>
+            <h3>
+              <HugeiconsIcon icon={File01Icon} size={15} aria-hidden="true" />
+              计划审阅
+            </h3>
+            {submissionStatus && (
+              <p className="plan-review-composer-note" role="status">
+                {submissionStatus}
+              </p>
+            )}
+            {error && !disabled && (
+              <p className="questionnaire-error" role="alert">
+                {error}
+              </p>
+            )}
+          </header>
+          <div className="plan-review-composer-bar">
+            <div className="plan-review-composer-reply">
+              <HugeiconsIcon icon={PencilEdit01Icon} size={16} aria-hidden="true" />
+              <ReadGate blocked={blocked}>
+                <PromptEditor
+                  scopeKey={questionDraftKey(interaction)}
+                  label="审阅意见"
+                  placeholder="输入意见"
+                  disabled={false}
+                  maxLength={planReviewFeedbackLimit}
+                  value={feedback}
+                  onChange={(text) => {
+                    setFeedback(text);
+                    onDraftChange?.({ feedback: text });
+                  }}
+                  onSend={reply}
+                />
+              </ReadGate>
+            </div>
             <fieldset className="plan-review-composer-decisions">
               <legend className="sr-only">审阅决定</legend>
               <Button
@@ -507,64 +535,23 @@ function NativePlanReviewForm({
               >
                 跳过
               </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                disabled={blocked}
-                onClick={() => void send({ decision: 'approve', feedback: '开始实施此计划' })}
-              >
-                实施此计划
-              </Button>
+              {hasFeedback ? (
+                <Button key="revise" type="submit" size="sm" disabled={!canReply}>
+                  发送修改建议
+                </Button>
+              ) : (
+                <Button
+                  key="approve"
+                  type="button"
+                  size="sm"
+                  disabled={blocked}
+                  onClick={() => void send({ decision: 'approve', feedback: '开始实施此计划' })}
+                >
+                  实施此计划
+                </Button>
+              )}
             </fieldset>
-          </header>
-          {onViewDocument && (
-            <Button
-              size="xs"
-              variant="link"
-              className="plan-review-locate"
-              onClick={onViewDocument}
-            >
-              请先查看完整计划
-            </Button>
-          )}
-          {submissionStatus && (
-            <p className="plan-review-composer-note" role="status">
-              {submissionStatus}
-            </p>
-          )}
-          <div className="plan-review-composer-reply">
-            <ReadGate blocked={blocked}>
-              <PromptEditor
-                scopeKey={questionDraftKey(interaction)}
-                label="审阅意见"
-                placeholder="输入修改建议或其他回复"
-                disabled={false}
-                maxLength={planReviewFeedbackLimit}
-                value={feedback}
-                onChange={(text) => {
-                  setFeedback(text);
-                  onDraftChange?.({ feedback: text });
-                }}
-                onSend={reply}
-              />
-            </ReadGate>
-            <Button
-              type="submit"
-              size="icon"
-              className="primary composer-action"
-              aria-label="发送审阅意见"
-              title="发送审阅意见"
-              disabled={!canReply}
-            >
-              <HugeiconsIcon icon={ArrowUp02Icon} strokeWidth={2} aria-hidden="true" />
-            </Button>
           </div>
-          {error && !disabled && (
-            <p className="questionnaire-error" role="alert">
-              {error}
-            </p>
-          )}
         </form>
       )}
     </section>

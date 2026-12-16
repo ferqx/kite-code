@@ -10,6 +10,7 @@ import type {
   NativeSkillsRequest,
 } from '../../src/native-bridge';
 import { prepareDesktopDom } from '../native-page-dom.fixture';
+import { selectAction } from './native-plugins-settings-dom/fixture';
 
 type GlobalView = {
   onTry?(draft: string): void;
@@ -89,6 +90,7 @@ async function fixture(
   const host = dom.window.document.getElementById('root')!,
     panelHost = dom.window.document.getElementById('panel')!,
     root = createRoot(host);
+  const prepared = new WeakSet<NativeBridge>();
   const listFocus = { current: dom.window.document.getElementById('search') };
   const editorControl: RefObject<{ close: () => void } | null> = { current: null };
   try {
@@ -96,6 +98,14 @@ async function fixture(
       host,
       root,
       async (bridge, view = {}) => {
+        if (!prepared.has(bridge)) {
+          const request = bridge.request.bind(bridge);
+          bridge.request = async (input) =>
+            input.method === 'settings.skills.projects'
+              ? Promise.reject(new Error('project catalogue unavailable'))
+              : request(input);
+          prepared.add(bridge);
+        }
         await act(async () =>
           root.render(
             <NativeSkillsSettings
@@ -186,7 +196,7 @@ test('only an installed Skill can be uninstalled, and the directory refreshes af
       name: 'Example',
       source: { scope: 'user', origin: '.kite-code' },
     };
-    const builtin = { ...entries[0]!, id: 'computer-use', name: 'computer-use', source: null };
+    const builtin = { ...entries[0]!, id: 'browser-use', name: 'browser-use', source: null };
     const configured = { ...entries[0]!, id: 'user-skill.custom', name: 'Custom' };
     const calls: Extract<NativeRequest, { method: 'settings.skills.uninstall' }>[] = [];
     let installed = true;
@@ -219,23 +229,24 @@ test('only an installed Skill can be uninstalled, and the directory refreshes af
       watch: () => () => undefined,
     };
     await render(bridge, { onError: (message) => errors.push(message) });
-    for (const name of ['computer-use', 'Custom']) {
+    for (const name of ['browser-use', 'Custom']) {
       await openDetail(host, name);
-      expect(button(panel, '卸载')).toBeUndefined();
+      expect(button(panel, '删除')).toBeUndefined();
+      expect(button(panel, '更多技能操作').disabled).toBe(true);
     }
 
     await openDetail(host, 'Example');
-    await act(async () => button(panel, '卸载').click());
-    expect(dialog()?.textContent).toContain('卸载「Example」？');
+    await selectAction(button(panel, '更多技能操作'), '删除');
+    expect(dialog()?.textContent).toContain('删除「Example」？');
     expect(dialog()?.textContent).toContain('该 Skill 及其配套文件将移到系统废纸篓。');
     expect(panel.querySelector('[role="alertdialog"]')).toBeNull();
     expect(document.activeElement).toBe(button(dialog()!, '取消'));
     await act(async () => button(dialog()!, '取消').click());
     await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
     expect(calls).toHaveLength(0);
-    expect(document.activeElement === button(panel, '卸载')).toBe(true);
+    expect(document.activeElement === button(panel, '更多技能操作')).toBe(true);
 
-    await act(async () => button(panel, '卸载').click());
+    await selectAction(button(panel, '更多技能操作'), '删除');
     await act(async () => {
       dialog()!.dispatchEvent(
         new document.defaultView!.KeyboardEvent('keydown', {
@@ -248,10 +259,10 @@ test('only an installed Skill can be uninstalled, and the directory refreshes af
     await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
     expect(dialog()).toBeNull();
     expect(calls).toHaveLength(0);
-    expect(document.activeElement === button(panel, '卸载')).toBe(true);
+    expect(document.activeElement === button(panel, '更多技能操作')).toBe(true);
 
-    await act(async () => button(panel, '卸载').click());
-    await act(async () => button(dialog()!, '确认卸载').click());
+    await selectAction(button(panel, '更多技能操作'), '删除');
+    await act(async () => button(dialog()!, '确认删除').click());
     expect(calls[0]).toEqual({
       method: 'settings.skills.uninstall',
       generation: 1,
@@ -263,31 +274,44 @@ test('only an installed Skill can be uninstalled, and the directory refreshes af
     await act(async () => button(panel, '刷新目录').click());
     expect(refreshes).toBe(2);
 
-    await act(async () => button(panel, '卸载').click());
-    const confirm = button(dialog()!, '确认卸载');
+    await selectAction(button(panel, '更多技能操作'), '删除');
+    const confirm = button(dialog()!, '确认删除');
     await act(async () => {
       confirm.click();
       confirm.click();
     });
     expect(calls).toHaveLength(2);
     expect(calls[1]?.selection.skillVersion).toBe('c'.repeat(64));
-    expect(dialog()).toBeNull();
-    expect(button(panel, '卸载').disabled).toBe(true);
+    expect(confirm.disabled).toBe(true);
+    expect(confirm.getAttribute('aria-busy')).toBe('true');
+    expect(confirm.querySelector('[data-button-spinner][data-active]')).not.toBeNull();
+    expect(button(dialog()!, '取消').disabled).toBe(true);
+    await act(async () => {
+      document.dispatchEvent(
+        new document.defaultView!.KeyboardEvent('keydown', {
+          key: 'Escape',
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(dialog()).not.toBeNull();
+    expect(button(panel, '更多技能操作').disabled).toBe(true);
     expect(
-      button(panel, '卸载').querySelector('[data-button-spinner][data-active]'),
+      button(panel, '更多技能操作').querySelector('[data-button-spinner][data-active]'),
     ).not.toBeNull();
     await act(async () => editorControl.current!.close());
-    await openDetail(host, 'computer-use');
+    await openDetail(host, 'browser-use');
     await act(async () => finishUninstall());
     expect(refreshes).toBe(3);
     expect(host.textContent).not.toContain('Example');
-    expect(panel.querySelector('article')?.getAttribute('aria-label')).toBe('computer-use 详情');
+    expect(panel.querySelector('article')?.getAttribute('aria-label')).toBe('browser-use 详情');
 
     installed = true;
     await act(async () => notifyNativeSkillMutation(bridge, { generation: 1, storeId: 'store' }));
     await openDetail(host, 'Example');
-    await act(async () => button(panel, '卸载').click());
-    await act(async () => button(dialog()!, '确认卸载').click());
+    await selectAction(button(panel, '更多技能操作'), '删除');
+    await act(async () => button(dialog()!, '确认删除').click());
     await act(async () => finishUninstall());
     expect(panel.querySelector('article')).toBeNull();
     expect(host.ownerDocument.activeElement).toBe(host.ownerDocument.getElementById('search'));
@@ -345,9 +369,9 @@ test('uninstall completion refreshes only the matching remounted Skills reader',
       };
       await render(bridge, { onError });
       await openDetail(host, 'Example');
-      await act(async () => button(panel, '卸载').click());
+      await selectAction(button(panel, '更多技能操作'), '删除');
       const dialog = host.ownerDocument.querySelector<HTMLElement>('[role="alertdialog"]')!;
-      await act(async () => button(dialog, '确认卸载').click());
+      await act(async () => button(dialog, '确认删除').click());
       expect(mutations).toBe(1);
       // Leaving the directory unmounts the reader without cancelling the Main mutation.
       await act(async () => root.render(null));
@@ -369,14 +393,14 @@ test('uninstall completion refreshes only the matching remounted Skills reader',
       expect(mutations).toBe(1);
       expect(reads).toBe(before + (replacement === 'same' ? 1 : 0));
       if (replacement === 'same') {
-        expect(host.querySelectorAll('li')).toHaveLength(0);
+        expect(host.querySelectorAll('.kite-marketplace-card')).toHaveLength(0);
         expect(panel.textContent).toBe('');
         expect(host.ownerDocument.activeElement).toBe(focus);
       }
       if (replacement === 'unmounted') {
         await render(bridge, { onError });
         expect(reads).toBe(before + 1);
-        expect(host.querySelectorAll('li')).toHaveLength(0);
+        expect(host.querySelectorAll('.kite-marketplace-card')).toHaveLength(0);
       }
     });
   }
@@ -415,16 +439,19 @@ test('Skill mutation subscriptions are scoped, released and do not replay old co
 
 test('Skills with empty or missing descriptions use the same fallback in the list and details', async () =>
   fixture(async (host, _root, render, panel) => {
-    const rows = [null, '', '  \n  ', '第一行\n第二行'].map((description, index) => ({
-      ...entries[index]!,
-      description,
-    }));
+    const rows = [null, '', '  \n  ', '第一行\n第二行', '长描述'.repeat(80)].map(
+      (description, index) => ({
+        ...entries[index]!,
+        description,
+      }),
+    );
     await render(bridgeOf(async (request) => result(request, rows)));
     for (const row of rows) {
       const expected = row.description?.trim() || '无描述';
       expect(button(host, `查看 ${row.name} 详情`).textContent).toContain(expected);
       await openDetail(host, row.name!);
-      expect(panel.querySelector('.plugin-entry-summary')?.textContent).toBe(expected);
+      expect(panel.querySelector('header h2 + .plugin-entry-summary')?.textContent).toBe(expected);
+      expect(panel.querySelector('.skill-reading .plugin-entry-summary')).toBeNull();
     }
   }));
 
@@ -436,8 +463,8 @@ test('Skill details prioritize versioned Markdown, identify the builtin, and ret
     const rows: UserSkillCataloguePage['entries'] = [
       {
         ...entries[0]!,
-        id: 'computer-use',
-        name: 'computer-use',
+        id: 'browser-use',
+        name: 'browser-use',
         source: null,
         state: 'unavailable' as const,
         reason: 'skill_capability_missing' as const,
@@ -476,7 +503,7 @@ test('Skill details prioritize versioned Markdown, identify the builtin, and ret
       },
     } as NativeBridge;
     await render(bridge);
-    await openDetail(host, 'computer-use');
+    await openDetail(host, 'browser-use');
     expect(panelHost.textContent).toContain('来源：内置技能');
     expect(panelHost.querySelector('.skill-document')?.getAttribute('aria-busy')).toBe('true');
     expect(panelHost.textContent).not.toContain('所需功能');
@@ -496,8 +523,8 @@ test('Skill details prioritize versioned Markdown, identify the builtin, and ret
     expect(Reflect.get(host.ownerDocument.defaultView!, 'skillExecuted')).toBeUndefined();
     await act(async () => release());
     expect(panelHost.querySelector('.skill-document h1')?.textContent).toBe('skill-000');
-    await openDetail(host, 'computer-use');
-    expect(panelHost.querySelector('.skill-document h1')?.textContent).toBe('computer-use');
+    await openDetail(host, 'browser-use');
+    expect(panelHost.querySelector('.skill-document h1')?.textContent).toBe('browser-use');
     const document = panelHost.querySelector('.skill-document');
     rows[0] = { ...rows[0]!, state: 'available', reason: null, missingCapabilities: [] };
     await refresh(bridge);
@@ -509,7 +536,7 @@ test('Skill details prioritize versioned Markdown, identify the builtin, and ret
     await act(async () => editorControl.current!.close());
     expect(panelHost.textContent).toBe('');
     expect(host.ownerDocument.activeElement?.getAttribute('aria-label')).toBe(
-      '查看 computer-use 详情',
+      '查看 browser-use 详情',
     );
     expect(calls.filter((call) => call.method === 'settings.skills.document')).toHaveLength(3);
     expect(calls.filter((call) => call.method === 'settings.skills.document.close')).toHaveLength(
@@ -558,7 +585,7 @@ test('Skills DOM publishes all fixed-revision pages with useful details and no i
     expect(host.textContent).not.toContain('已发现的 Skills');
     for (const hidden of ['已完整读取', '工作区：', '可信配置来源', '状态不授予执行权限'])
       expect(host.textContent).not.toContain(hidden);
-    expect(host.querySelectorAll('li')).toHaveLength(303);
+    expect(host.querySelectorAll('.kite-marketplace-card')).toHaveLength(303);
     expect(host.textContent).toContain('摘要 302 保留全文\n尾部🙂');
     expect(host.textContent).toContain('个人技能');
     for (const [name, source] of [
@@ -644,7 +671,7 @@ test('same scope refresh failure retains the complete directory and detail witho
       throw Error('skill_catalogue_changed');
     });
     await render(bridge);
-    expect(host.querySelectorAll('li')).toHaveLength(1);
+    expect(host.querySelectorAll('.kite-marketplace-card')).toHaveLength(1);
     await openDetail(host, 'Skill 0');
     await refresh(bridge);
     expect(host.textContent).toContain('保留上次完整目录，尚未确认最新状态');
@@ -709,7 +736,7 @@ test('malformed user configuration retains the complete directory and selected d
     await render(bridge);
     await openDetail(host, 'Skill 0');
     await refresh(bridge);
-    expect(host.querySelectorAll('li')).toHaveLength(1);
+    expect(host.querySelectorAll('.kite-marketplace-card')).toHaveLength(1);
     expect(host.textContent).toContain('保留上次完整目录，尚未确认最新状态');
     expect(host.querySelector('[role="alert"]')?.textContent).toContain(
       'configuration_unavailable',
@@ -717,8 +744,8 @@ test('malformed user configuration retains the complete directory and selected d
     expect(panelHost.querySelector('h2')?.textContent).toBe('Skill 0');
     expect(panelHost.textContent).toContain('暂时无法更新技能，保留上次读取的内容。');
     await refresh(bridge);
-    expect(host.querySelectorAll('li')).toHaveLength(0);
-    expect(host.textContent).toContain('暂无技能');
+    expect(host.querySelectorAll('.kite-marketplace-card')).toHaveLength(0);
+    expect(host.textContent).toContain('暂无个人技能');
     expect(host.querySelector('[role="alert"]')).toBeNull();
   }));
 
@@ -740,8 +767,10 @@ test('available empty, unavailable source and missing capability have distinct r
     expect(host.textContent).not.toContain('没有可发现');
     unavailable = false;
     await refresh(bridge);
-    expect(host.textContent).toContain('暂无技能');
+    expect(host.textContent).toContain('暂无个人技能');
     expect(host.textContent).not.toContain('目录当前不可用');
+    expect(host.textContent).not.toContain('项目技能读取失败');
+    expect(host.textContent).not.toContain('重试');
     await render(bridge, { canRead: false });
     expect(host.textContent).toContain('当前服务未提供 Skills 目录');
     expect(calls).toBe(2);
@@ -770,14 +799,14 @@ test('switching global Store closes the stalled old reader, ignores its late pag
       return value;
     });
     await render(bridge);
-    expect(host.querySelectorAll('li')).toHaveLength(0);
+    expect(host.querySelectorAll('.kite-marketplace-card')).toHaveLength(0);
     await render(bridge, { storeId: 'other-store' });
     expect(
       calls.some((call) => call.method === 'settings.skills.close' && call.readId === old.readId),
     ).toBe(true);
     expect(host.querySelector('li button')?.textContent).toContain('Other store');
     await act(async () => resolve(result(old, entries)));
-    expect(host.querySelectorAll('li')).toHaveLength(1);
+    expect(host.querySelectorAll('.kite-marketplace-card')).toHaveLength(1);
     expect(host.textContent).not.toContain('摘要 302');
     await act(async () => root.unmount());
     expect(calls.filter((call) => call.method === 'settings.skills.close')).toHaveLength(2);
@@ -798,7 +827,7 @@ test('generation replacement cancels a stalled page and an unmounted page never 
     await render(bridge, { generation: 2 });
     expect(closed).toEqual([held[0]!.request.readId]);
     await act(async () => held[0]!.resolve(result(held[0]!.request, entries)));
-    expect(host.querySelectorAll('li')).toHaveLength(0);
+    expect(host.querySelectorAll('.kite-marketplace-card')).toHaveLength(0);
     await act(async () => root.unmount());
     expect(closed).toEqual(held.map((value) => value.request.readId));
     await act(async () => held[1]!.resolve(result(held[1]!.request, entries)));
@@ -876,7 +905,7 @@ test('refresh keeps selected details busy without loading text and removes missi
     expect(panelHost.querySelector('h2')?.textContent).toBe('Skill 0');
     expect(button(host, '重试读取技能')).toBeUndefined();
     await act(async () => resolve(result(pending, [])));
-    expect(host.textContent).toContain('暂无技能');
+    expect(host.textContent).toContain('暂无个人技能');
     expect(panelHost.textContent).not.toContain('摘要 0 保留全文');
     expect(panelHost.textContent).toContain('该技能已移除，请返回列表重新选择。');
     await act(async () => editorControl.current!.close());
@@ -913,10 +942,10 @@ test.each([
     expect(closed).toContain(old.request.readId);
     expect(panelHost.textContent).toBe('');
     expect(editorControl.current).toBeNull();
-    expect(host.querySelectorAll('li')).toHaveLength(0);
+    expect(host.querySelectorAll('.kite-marketplace-card')).toHaveLength(0);
     await act(async () => old.resolve(result(old.request, entries)));
     expect(panelHost.textContent).toBe('');
-    expect(host.querySelectorAll('li')).toHaveLength(0);
+    expect(host.querySelectorAll('.kite-marketplace-card')).toHaveLength(0);
     if (change !== 'capability') {
       const next = held[1]!;
       const value = result(next.request, [{ ...entries[0]!, description: 'New scope details' }]);
@@ -925,7 +954,7 @@ test.each([
         value.page.storeId = 'other-store';
       }
       await act(async () => next.resolve(value));
-      expect(host.querySelectorAll('li')).toHaveLength(1);
+      expect(host.querySelectorAll('.kite-marketplace-card')).toHaveLength(1);
       expect(panelHost.textContent).toBe('');
       expect(editorControl.current).toBeNull();
       await openDetail(host, 'Skill 0');
@@ -944,7 +973,7 @@ test('global Skills loads without any selection and never shows a Session prereq
         : result(request, entries.slice(0, 1));
     });
     await render(bridge);
-    expect(host.querySelectorAll('li')).toHaveLength(1);
+    expect(host.querySelectorAll('.kite-marketplace-card')).toHaveLength(1);
     expect(host.textContent).toContain('Skill 0');
     expect(host.textContent).not.toMatch(/选择会话|工作区/);
     expect(button(host, '查看 Skill 0 详情').disabled).toBe(false);
@@ -979,7 +1008,7 @@ test('initial read failure is distinct from an empty catalogue and hides unsafe 
     fail = false;
     await act(async () => button(host, '重试读取技能').click());
     expect(host.querySelector('[role="alert"]')).toBeNull();
-    expect(host.textContent).toContain('暂无技能');
+    expect(host.textContent).toContain('暂无个人技能');
   }));
 
 test('the workbook skill appears as an installed builtin', async () => {
@@ -1032,7 +1061,7 @@ test('Skills reports read failures through the shared error callback and keeps t
     failCatalogue = true;
     await refresh(bridge);
     expect(errors.some((message) => message.includes('已保留上次完整目录'))).toBe(true);
-    expect(host.querySelectorAll('li')).toHaveLength(1);
+    expect(host.querySelectorAll('.kite-marketplace-card')).toHaveLength(1);
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(panel.querySelector('[role="alert"]')).toBeNull();
     expect(errors.join(' ')).not.toContain('/private/');
@@ -1093,9 +1122,9 @@ test.each([
     };
     const newReporter = (message: string) => delivered.push(message);
     const uninstall = async () => {
-      await act(async () => button(panel, '卸载').click());
+      await selectAction(button(panel, '更多技能操作'), '删除');
       const dialog = host.ownerDocument.querySelector<HTMLElement>('[role="alertdialog"]')!;
-      await act(async () => button(dialog, '确认卸载').click());
+      await act(async () => button(dialog, '确认删除').click());
     };
     await render(bridge, { onError: oldReporter });
     if (operation === 'document' || operation === 'uninstall') await openDetail(host, 'Example');
@@ -1108,7 +1137,12 @@ test.each([
     expect(oldCalls).toBe(1);
     expect(delivered).toEqual([]);
     if (operation === 'catalogue' || operation === 'document') await refresh(bridge);
-    else await uninstall();
+    else {
+      // Let the confirmation dialog restore focus before reopening the menu.
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+      expect(host.ownerDocument.activeElement).toBe(button(panel, '更多技能操作'));
+      await uninstall();
+    }
     expect(pendingCalls).toBe(2);
     expect(delivered).toHaveLength(1);
     expect(oldCalls).toBe(1);

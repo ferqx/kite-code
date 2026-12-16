@@ -13,6 +13,7 @@ import {
   verifyTrajectoryPage,
 } from '@kite-ai/trajectory';
 import { TrajectoryBundleCleanupError, writeNativeTrajectoryBundle } from './trajectory-bundle';
+import { diagnosticExport } from './trajectory-diagnostic-export';
 
 type Scope = { generation: number; selection: number; storeId: string; sessionId: string };
 type EvidenceAccess = { scope: Scope; epoch: number };
@@ -250,11 +251,24 @@ export class NativeTrajectory {
     } else this.retainChildren(page.events, input.upperCursor);
     return page;
   }
-  export(path: string, snapshot: TrajectorySnapshot, includeEvidence: boolean): Promise<void> {
+  export(
+    path: string,
+    snapshot: TrajectorySnapshot,
+    includeEvidence: boolean,
+    diagnostics = false,
+  ): Promise<void> {
     const descriptor = trajectorySnapshotSchema.parse(snapshot);
     return this.read(descriptor, async (signal) => {
       const positions = new Map<string, string>();
       try {
+        if (diagnostics) {
+          if (includeEvidence) throw new ClientError('invalid_native_request');
+          const input = diagnosticExport(descriptor, (request) =>
+            this.client.readTrajectoryEvents(request, { signal }),
+          );
+          await writeNativeTrajectoryBundle(path, { ...input, signal });
+          return;
+        }
         await writeNativeTrajectoryBundle(path, {
           snapshot: descriptor,
           signal,

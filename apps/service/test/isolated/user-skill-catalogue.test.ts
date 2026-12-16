@@ -151,9 +151,9 @@ test('the paired skill switch updates only the selected global skill and exclude
     expect(existsSync(join(install, 'SKILL.md'))).toBe(true);
     expect((await toggle(initial.revision, true)).status).toBe(409);
 
-    expect((await toggle(disabled.revision, false, 'computer-use')).status).toBe(204);
+    expect((await toggle(disabled.revision, false, 'browser-use')).status).toBe(204);
     const noBuiltin = await list();
-    expect(noBuiltin.entries.find(({ id }) => id === 'computer-use')?.state).toBe('disabled');
+    expect(noBuiltin.entries.find(({ id }) => id === 'browser-use')?.state).toBe('disabled');
     const configuration = createUserConfiguration(f.path).read().value;
     const bindings = createConfiguredSkillSource({
       userRoot: f.userRoot,
@@ -165,9 +165,7 @@ test('the paired skill switch updates only the selected global skill and exclude
     try {
       const facts = await bindings.list();
       expect(facts.states.find(({ id }) => id === skillId)?.state).toBe('disabled');
-      expect(facts.entries.some(({ name }) => ['notes', 'computer-use'].includes(name))).toBe(
-        false,
-      );
+      expect(facts.entries.some(({ name }) => ['notes', 'browser-use'].includes(name))).toBe(false);
     } finally {
       await bindings.dispose();
     }
@@ -297,7 +295,7 @@ test('user Skill document HTTP preview is authenticated, version bound and reado
     expect(beforeInstall.entries.find((entry) => entry.id === 'guide')?.description).toBe('');
     const installedRoot = join(f.userRoot, 'skills');
     f.skill(join(installedRoot, '.install-staging'), 'stage');
-    f.skill(join(installedRoot, 'computer-use'), 'forged builtin');
+    f.skill(join(installedRoot, 'browser-use'), 'forged builtin');
     privateDirectory(join(installedRoot, 'incomplete'));
     symlinkSync(
       join(f.userRoot, 'guide'),
@@ -388,6 +386,7 @@ test('global Skills reads only merged user configuration and trusted user/Profil
       all.push(...page.entries);
     }
     const builtinIds = new Set([
+      'browser-use',
       'computer-use',
       'kite.skill-creator',
       'kite.skill-installer',
@@ -397,8 +396,8 @@ test('global Skills reads only merged user configuration and trusted user/Profil
       ...builtinIds,
     ]);
     expect(all.filter((row) => !builtinIds.has(row.id))).toHaveLength(306);
-    expect(all.find((row) => row.id === 'computer-use')).toMatchObject({
-      name: 'computer-use',
+    expect(all.find((row) => row.id === 'browser-use')).toMatchObject({
+      name: 'browser-use',
       source: null,
       enabled: true,
       state: 'unavailable',
@@ -467,12 +466,19 @@ test('global user source lists builtins without creating a missing configuration
       reason: null,
       entries: [
         {
-          id: 'computer-use',
-          name: 'computer-use',
+          id: 'browser-use',
+          name: 'browser-use',
           state: 'unavailable',
           reason: 'skill_capability_missing',
           requiredCapabilities: ['browser.execute'],
           missingCapabilities: ['browser.execute'],
+        },
+        {
+          id: 'computer-use',
+          name: 'computer-use',
+          source: null,
+          state: 'unavailable',
+          missingCapabilities: ['shell.execute'],
         },
         { id: 'kite.skill-creator', name: 'skill-creator', source: null, state: 'available' },
         { id: 'kite.skill-installer', name: 'skill-installer', source: null, state: 'available' },
@@ -484,12 +490,12 @@ test('global user source lists builtins without creating a missing configuration
     expect(existsSync(f.userRoot)).toBe(false);
     const document = await source.readUserDocument!({
       ...f.context,
-      skillId: 'computer-use',
+      skillId: 'browser-use',
       skillVersion: first.entries[0]!.version!,
       revision: first.revision,
     });
     expect(document.body).toContain('controlled');
-    expect(document.skillId).toBe('computer-use');
+    expect(document.skillId).toBe('browser-use');
     expect('resources' in document).toBe(false);
     expect((await source.listUser!(f.context)).entries[0]!.missingCapabilities).toEqual([
       'browser.execute',
@@ -546,7 +552,7 @@ test('user Skill pages count UTF-8 bytes in entries and cursors at the page limi
       revision: firstTwo.revision,
       afterId: firstTwo.nextAfterId!,
     });
-    expect(continuation.entries[0]?.id).toBe('computer-use');
+    expect(continuation.entries[0]?.id).toBe('browser-use');
     expect(Buffer.byteLength(JSON.stringify(continuation))).toBeLessThanOrEqual(exact);
   } finally {
     await source.dispose!();

@@ -2,8 +2,14 @@ import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
-import type { JobContext } from '../extensions';
+import { type JobContext, JobStartError } from '../extensions';
 import type { PreparedMacosShellLaunch } from './confined-preparation';
+import {
+  desktopLaunch,
+  desktopProof,
+  fullDesktopDispatch,
+  hasDesktopGrant,
+} from './desktop-application';
 import { launchIdentity, removeRuntimeTemp, verifyLaunchIdentities } from './launch-identity';
 import { captureProtectedFiles } from './protected-files';
 import { captureReadOnlySource } from './read-only-source';
@@ -23,6 +29,7 @@ export interface MacosHostPaths {
   readonly readOnlySourceRoot?: string;
   readonly controlBase: string;
   readonly macosGui?: true;
+  readonly desktopCli?: string;
   readonly protectedRoots: readonly string[];
   readonly protectedFiles?: readonly string[];
   readonly readonlyAssets?: readonly string[];
@@ -154,10 +161,12 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
       context,
     );
     const filesystem = scope.filesystem;
+    const desktop = scope.gui && options.desktopCli ? desktopProof(context) : undefined;
     if (
       scope.gui &&
       (options.macosGui !== true ||
-        !context.dispatchAuthorization?.directApproval ||
+        (!context.dispatchAuthorization?.directApproval &&
+          !(desktop && (hasDesktopGrant(context, desktop) || fullDesktopDispatch(context)))) ||
         protectedRoots.length ||
         privateFiles.deniedPaths.length ||
         writable.length ||
@@ -172,6 +181,23 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
     if (within(temp, workspace.canonical)) throw Error('shell_runtime_temp_overlaps_workspace');
     const cleanup = () => removeRuntimeTemp(runtimeTemp);
     try {
+      if (desktop) {
+        const { assets: programs, ...launch } = desktopLaunch(
+          command,
+          options.desktopCli,
+          desktop,
+          temp,
+          workspace.canonical,
+        );
+        return {
+          ...launch,
+          temp,
+          identities: [...bindings, ...programs, runtimeTemp],
+          runtimeTemp,
+          hostScope: scope,
+          cleanup,
+        };
+      }
       if (scope.gui)
         return {
           executable: realpathSync.native(shell),
@@ -269,6 +295,8 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
       };
     } catch (error) {
       cleanup();
+      // No supervisor exists yet. A failed integrity check is a confirmed non-start.
+      if (desktop) throw new JobStartError(undefined, 'desktop_launch_verification_failed');
       throw error;
     }
   };

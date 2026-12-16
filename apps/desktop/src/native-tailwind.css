@@ -1640,3 +1640,28 @@ html[data-native-window][data-platform="windows"]
   > #details-resize[data-separator="active"]::before {
   visibility: hidden;
 }
+
+.plugin-add-dialog .dialog-title .kite-plugin-identity {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+.plugin-add-dialog .plugin-version-toggle {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  color: var(--muted-foreground);
+}
+.plugin-add-dialog .plugin-version-toggle:is(:hover, [aria-expanded="true"]) {
+  color: var(--foreground);
+}
+.plugin-version-toggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}

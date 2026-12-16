@@ -310,7 +310,7 @@ try {
   await selectNativeFixtureModel(page, 'fixed');
   await page.getByRole('button', { name: '发送明确的新轮次', exact: true }).click();
   await page.getByRole('form', { name: 'Questionnaire' }).waitFor();
-  await page.getByRole('radio', { name: facts.answers.q1, exact: true }).check();
+  await page.getByRole('radio', { name: `${facts.answers.q1}（推荐）`, exact: true }).check();
   await page.getByRole('button', { name: '下一题', exact: true }).click();
   await page
     .getByRole('navigation', { name: '题目导航' })

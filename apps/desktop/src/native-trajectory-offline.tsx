@@ -69,6 +69,7 @@ export function OfflineTrajectoryViewer({ files }: { files: NativeTrajectoryFile
     [playing, setPlaying] = useState(false);
   const source = useRef<TrajectoryReplaySource | null>(null),
     player = useRef<TrajectoryReplayController | null>(null),
+    diagnosticSource = useRef<string | null>(null),
     bundleId = useRef<string | null>(null);
   const selected = useRef(0),
     reading = useRef(0),
@@ -174,6 +175,7 @@ export function OfflineTrajectoryViewer({ files }: { files: NativeTrajectoryFile
       previousPlayer?.close();
       // Main returns a new bundle only after retiring its previous file owner.
       // Closing that old id here would race the new viewer and report a false scope error.
+      diagnosticSource.current = value.diagnostics ? id : null;
       bundleId.current = id;
       setEvidenceSource(offlineTrajectoryEvidenceSource(files, id));
       source.current = local;
@@ -256,6 +258,7 @@ export function OfflineTrajectoryViewer({ files }: { files: NativeTrajectoryFile
       </header>
       <TrajectoryPanel
         offline
+        verifiedDiagnostics={!!bundleId.current && diagnosticSource.current === bundleId.current}
         state={view}
         onStateChange={(update) => {
           const previous = state.current;

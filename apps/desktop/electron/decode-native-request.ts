@@ -89,6 +89,8 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
   // These operations validate their own string revisions before the shared integer checks.
   const stringRevision =
     method === 'settings.skills.document' ||
+    method === 'settings.skills.project.document' ||
+    method === 'settings.skills.project.change' ||
     method === 'settings.skills.setEnabled' ||
     method === 'webSearch.settings.save' ||
     method === 'webSearch.settings.test';
@@ -324,6 +326,29 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     throw Error('invalid_skill_marketplace_selection');
   const resourceId = (value: unknown) =>
     typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
+  if (
+    method === 'settings.skills.projects' &&
+    ((input.refreshWorkspace !== undefined && !resourceId(input.refreshWorkspace)) ||
+      (input.force !== undefined && typeof input.force !== 'boolean'))
+  )
+    throw Error('invalid_native_request');
+  if (
+    (method === 'settings.skills.project.change' ||
+      method === 'settings.skills.project.document') &&
+    (!resourceId(input.workspaceId) ||
+      !resourceId(input.expectedStoreId) ||
+      typeof input.skillId !== 'string' ||
+      !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/u.test(input.skillId) ||
+      typeof input.revision !== 'string' ||
+      !/^[a-f0-9]{64}$/u.test(input.revision) ||
+      (method === 'settings.skills.project.change' &&
+        (typeof input.operation !== 'string' ||
+          !['enable', 'disable', 'remove'].includes(input.operation) ||
+          (input.operation === 'remove'
+            ? typeof input.target !== 'string' || !/^[a-f0-9]{64}$/.test(input.target)
+            : input.target !== undefined))))
+  )
+    throw Error('invalid_native_request');
   if (
     method === 'settings.skills.setEnabled' &&
     (typeof input.skillId !== 'string' ||
@@ -938,7 +963,6 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
   for (const key of ['revision', 'observationId'])
     if (
       method !== 'interaction.answer' &&
-      method !== 'grants.read' &&
       method !== 'background.child.open' &&
       !(stringRevision && key === 'revision') &&
       fields[method as NativeRequest['method']].includes(key) &&
@@ -1408,7 +1432,7 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
       !sequence(input.offset))
   )
     throw Error('invalid_native_request');
-  if (method === 'messages' || method === 'modelInputs.list' || method === 'grants.read') {
+  if (method === 'messages' || method === 'modelInputs.list') {
     if (method === 'messages' && input.previews !== undefined && input.previews !== true)
       throw Error('invalid_native_request');
     if (
@@ -1451,12 +1475,7 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
       )
         throw Error('invalid_native_request');
     }
-    for (const key of [
-      'afterSeq',
-      'upperSeq',
-      'beforeSeq',
-      ...(method === 'grants.read' ? ['revision'] : []),
-    ])
+    for (const key of ['afterSeq', 'upperSeq', 'beforeSeq'])
       if (
         input[key] !== undefined &&
         (typeof input[key] !== 'string' ||

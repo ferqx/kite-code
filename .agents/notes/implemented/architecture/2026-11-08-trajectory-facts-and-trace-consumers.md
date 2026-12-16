@@ -8,6 +8,8 @@ Store 的权威业务记录、有限事件快照及不可变材料不能由最�
 
 ## Decision
 
+- 用户反馈使用原生离线轨迹容器的独立脱敏投影。普通事件包仍可能含公开摘要和原标识，不能仅靠省略 Evidence 充当诊断包。每包重建标识关系、保留相对时间并按白名单构造事实，牺牲跨包身份关联，避免在自由文本上依赖容易遗漏的替换规则。离线端只对经过完整投影白名单复核的包展示诊断标记，避免原标识前缀被误当作脱敏证明。桌面诊断只记可观测的失败边界，不以界面变化推断用户意图，不扩大第三方 Trace 的授权范围。
+
 完整 V1 的本机开发交付已按用户确认的七项 review 边界实施。产品语义归[会话](../../../../docs/handbook/features/sessions.md#执行轨迹与只读重放)与[扩展手册](../../../../docs/handbook/features/extensions.md)，当前实现按[Agent owner](../../../../packages/agent/src/trajectory/README.md)、[Client owner](../../../../packages/client/README.md)、[Native owner](../../../../apps/desktop/README.md)、[Trace owner](../../../../apps/service/src/trace-extensions/README.md)及[现行边界](../../../../docs/active/unified-agent-boundary.md)判断。本 Note 保留持久取舍理由，不作为另一份产品或发布 authority。
 
 - 原 Runtime/Storage owner 在提交时封存历史事实；在原 change_event 行增加独立事实列，保留唯一事实来源及原 Session Log 严格 envelope。这样不需要第二套业务日志，也不会以新材料字段破坏已有有限诊断。

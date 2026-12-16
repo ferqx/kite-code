@@ -15,11 +15,179 @@ import {
   press,
   remotePlugin,
   repo,
+  selectAction,
   settingsFixture,
   settingsTab,
 } from './fixture';
 
 export function registerRegistryTests() {
+  test('workspace additions, completed runs and returning to Kite update skills before opening plugins', async () => {
+    let reads = 0;
+    await settingsFixture(
+      async ({ prepareProjects, render, button, doc }) => {
+        await prepareProjects('first');
+        expect(reads).toBe(1);
+        await prepareProjects('projects');
+        expect(reads).toBe(2);
+        await prepareProjects('projects', 1);
+        expect(reads).toBe(3);
+        await act(async () => {
+          window.dispatchEvent(new window.Event('focus'));
+        });
+        expect(reads).toBe(4);
+        await render();
+        await press(button('技能'));
+        expect(doc.body.textContent).toContain('added-guide');
+        expect(reads).toBe(4);
+      },
+      async (input) => {
+        if (input.method !== 'settings.skills.projects') return undefined;
+        reads++;
+        return {
+          kind: input.method,
+          projects:
+            reads !== 4
+              ? []
+              : [
+                  {
+                    id: 'new',
+                    name: 'New',
+                    revision: 'b'.repeat(64),
+                    entries: [{ id: 'added-guide', name: 'added-guide', enabled: true }],
+                  },
+                ],
+        };
+      },
+    );
+  });
+
+  test('project discovery starts outside plugins and never gates other skills or repeats on reopen', async () => {
+    let reads = 0;
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await settingsFixture(
+      async ({ hide, render, button, doc }) => {
+        await hide();
+        expect(reads).toBe(1);
+        await render();
+        await press(button('技能'));
+        expect(doc.querySelectorAll('.skill-section')).toHaveLength(3);
+        await act(async () => release());
+        expect(doc.querySelectorAll('.skill-section')).toHaveLength(5);
+        await hide();
+        await render();
+        await press(button('技能'));
+        expect(doc.querySelectorAll('.skill-section')).toHaveLength(5);
+        expect(reads).toBe(1);
+      },
+      async (input) => {
+        if (input.method === 'settings.skills.projects') {
+          reads++;
+          await pending;
+        }
+        return undefined;
+      },
+    );
+  });
+
+  test('project skill actions stay in details, preserve matching names and confirm folder removal', async () => {
+    let background = 0;
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let enabled = true;
+    let removed = false;
+    const changes: string[] = [];
+    await settingsFixture(
+      async ({ render, button, doc, back }) => {
+        await render();
+        await press(button('技能'));
+        const card = () => button('查看 guide 详情，来源：Alpha 项目');
+        expect(doc.querySelectorAll('.skill-section')).toHaveLength(5);
+        expect(card().querySelector('.kite-skill-icon')).not.toBeNull();
+        expect(card().querySelector('.kite-marketplace-description')?.textContent).toBe('Guide');
+        expect(doc.querySelector('.kite-marketplace-grid [role=switch]')).toBeNull();
+        await press(card());
+        expect(doc.querySelector('.skill-document')?.textContent).toContain('Body');
+        await act(async () => {
+          for (let i = 0; i < 4; i++) window.dispatchEvent(new window.Event('focus'));
+        });
+        expect(background).toBe(2);
+        await press(button('启用 guide'));
+        expect(button('启用 guide').getAttribute('aria-checked')).toBe('false');
+        await act(async () => release());
+        expect(background).toBe(3);
+        expect(button('启用 guide').getAttribute('aria-checked')).toBe('false');
+        await back();
+        expect(card().textContent).toContain('已禁用');
+        expect(button('查看 guide 详情，来源：Beta 项目').textContent).not.toContain('已禁用');
+        await press(card());
+        await press(button('启用 guide'));
+        expect(button('删除')).toBeUndefined();
+        await selectAction(button('更多技能操作'), '删除');
+        expect(doc.querySelector('[role=alertdialog]')?.textContent).toContain('skills/guide');
+        expect(changes).toEqual(['disable', 'enable']);
+        await press(button('取消'));
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+        expect(doc.activeElement).toBe(button('更多技能操作'));
+        expect(changes).toEqual(['disable', 'enable']);
+        expect(button('删除')).toBeUndefined();
+        await selectAction(button('更多技能操作'), '删除');
+        await press(button('确认删除'));
+        expect(changes).toEqual(['disable', 'enable', 'remove']);
+        expect(card()).toBeUndefined();
+        expect(button('查看 guide 详情，来源：Beta 项目')).toBeDefined();
+        expect(doc.querySelectorAll('.skill-section')).toHaveLength(4);
+      },
+      async (input) => {
+        if (input.method === 'settings.skills.projects') {
+          if (input.refreshWorkspace) expect(input.refreshWorkspace).toBe('Alpha');
+          else if (++background === 2) {
+            await pending;
+            return { kind: input.method, projects: [] };
+          }
+          return {
+            kind: input.method,
+            projects: ['Alpha', 'Beta']
+              .filter((id) => id !== 'Alpha' || !removed)
+              .map((id) => ({
+                id,
+                name: id,
+                revision: 'a'.repeat(64),
+                entries: [
+                  {
+                    id: 'guide',
+                    name: 'guide',
+                    detail: 'Guide',
+                    enabled: id === 'Beta' || enabled,
+                  },
+                ],
+              })),
+          };
+        }
+        if (input.method === 'settings.skills.project.document')
+          return {
+            kind: input.method,
+            body: 'Body',
+            folderLabel: 'skills/guide',
+            target: 'd'.repeat(64),
+          };
+        if (input.method === 'settings.skills.project.change') {
+          expect(input.workspaceId).toBe('Alpha');
+          changes.push(input.operation);
+          enabled = input.operation === 'enable';
+          removed = input.operation === 'remove';
+          if (removed) expect(input.target).toBe('d'.repeat(64));
+          return null;
+        }
+        return undefined;
+      },
+    );
+  });
+
   test('The plugin page confirms a GitHub install and presents its Profile-wide components', () =>
     settingsFixture(async ({ render, back, backLink, send, button, type, doc }) => {
       await render('workspace-a');
@@ -45,15 +213,20 @@ export function registerRegistryTests() {
       const repoInput = modal.querySelector<HTMLInputElement>('input[id$="-repo"]')!;
       const repoHint = doc.getElementById(repoInput.getAttribute('aria-describedby')!)!;
       expect(repoHint.closest('[hidden], .sr-only')).toBeNull();
-      expect(repoInput.placeholder).toBe('owner/repo 或 https://github.com/owner/repo');
-      expect(repoHint.textContent).toBe('仅支持含 plugin.json 的公开仓库根目录。');
-      const version = modal.querySelector('details')!;
-      expect(version.open).toBe(false);
-      expect(version.querySelector('summary')?.textContent).toBe('指定版本（可选）');
+      expect(repoInput.placeholder).toBe('仓库链接或 owner/repo');
+      expect(repoHint.textContent).toBe('公开仓库根目录需包含 plugin.json');
+      const toggle = button('指定版本', modal);
+      const version = doc.getElementById(toggle.getAttribute('aria-controls')!)!;
+      expect(version.hidden).toBe(true);
+      await press(toggle);
+      expect(version.hidden).toBe(false);
       const versionInput = version.querySelector('input')!;
       expect(versionInput.placeholder).toBe('分支、标签或 40 位提交编号');
       const versionHint = doc.getElementById(versionInput.getAttribute('aria-describedby')!)!;
-      expect(versionHint.closest('details')).toBe(version);
+      expect(version.contains(versionHint)).toBe(true);
+      expect(doc.activeElement).toBe(versionInput);
+      await press(toggle);
+      expect(version.hidden).toBe(true);
       expect(versionHint.textContent).toContain('留空使用默认分支');
       expect(button('添加插件', modal)).toBeUndefined();
       await type(repo);
@@ -107,6 +280,12 @@ export function registerRegistryTests() {
       const mcp = () => button('管理 fixture（来自 modern-web-guidance）');
       await press(button('技能'));
       expect(skill()).toBeDefined();
+      expect(
+        Array.from(doc.querySelectorAll('.skill-section h3'), (node) => node.textContent),
+      ).toEqual(['kite-code 项目', 'demo 项目', '内置', '个人', '推荐']);
+      const grid = doc.querySelector('.kite-marketplace-grid');
+      expect(grid?.textContent).toContain('project-guide');
+      expect(grid?.textContent?.match(/project-guide/g)).toHaveLength(2);
       const skillCard = skill();
       await press(skillCard);
       expect(doc.querySelector('[role="dialog"]')).toBeNull();
@@ -180,6 +359,11 @@ export function registerRegistryTests() {
         await type(repo);
         await press(button('检查仓库'));
         expect(button('检查仓库').getAttribute('aria-disabled')).toBe('true');
+        expect(
+          button('检查仓库').querySelector('[data-button-spinner][data-active]'),
+        ).not.toBeNull();
+        expect(button('指定版本').disabled).toBe(true);
+        expect(button('取消').disabled).toBe(false);
         await render('workspace-b');
         await act(async () => {
           delayed.resolve({ kind: 'settings.plugins.inspection', inspection });

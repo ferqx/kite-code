@@ -4,7 +4,7 @@
 
 ## 范围与可用性
 
-- Native 新 Run 由 Service 选择结构化工具，包含已知地址的观察批次。macOS Desktop 的隔离执行器可用时同一目录还提供观察代码批次。内置 [computer-use](../../skills/builtin.ts) 指导单步操作、批次选择和页面效果核实。所需运行资产由 [Service owner](../../../../../apps/service/README.md#受管-browser-默认装配) 装配。
+- Native 新 Run 由 Service 选择结构化工具，包含已知地址的观察批次。macOS Desktop 的隔离执行器可用时同一目录还提供观察代码批次。内置 [browser-use](../../skills/builtin.ts) 指导单步操作、批次选择和页面效果核实。所需运行资产由 [Service owner](../../../../../apps/service/README.md#受管-browser-默认装配) 装配。
 - 兼容 `browser.open` 仍创建受原 Operations 管理的 `browser.session` Job，返回受理身份而不是伪造启动完成。只接受 HTTP(S)，不接受凭据 URL、可执行路径、任意 CLI 参数、脚本、CDP 地址或登录状态路径。
 - 兼容 `browser.snapshot` 获取该 Session 已拥有浏览器的当前 generation／seq／元素引用；`browser.navigate`、`browser.click`、`browser.fill`、`browser.scroll` 操作准确目标，`browser.close` 请求关闭。统一入口在宿主内生成这些内部身份，不要求模型维护代次、seq 或幂等 key。
 - 原生适配在 Linux x64／arm64 使用 PID namespace，在 macOS x64／arm64 使用独占 launchd resource coalition。Linux 需要 bubblewrap 和原生 init，完整平台验证仍有待取得。macOS 复用固定 stdio guardian 资产，当前 Desktop 用同一 Electron 的 Node 模式监督独立 Browser。独立浏览器路径还需系统 Chrome／Chromium 和宿主预查；Native 共享页复用 Main 的 Electron 页面。Windows 仍明确 unavailable，不降级为只杀命令行或进程组。Linux 实现与 macOS 本轮实测分别取得各自范围的证据，不相互代证。
@@ -12,6 +12,10 @@
 - 发行包复用运行时的 `agent-browser` 可执行文件选择，按目标平台、架构和 Linux libc 交付对应二进制。资源与许可见 [Terminal 制品闭包](../../../../../apps/cli/docs/terminal-release.md#制品闭包与身份)。
 
 可选原子模型入口只使用 `page_ref/element_ref`：open 返回页面引用；snapshot 返回当前页面及元素引用；navigate/scroll/close/request_human 复制 page_ref，click/fill 复制 element_ref。引用封装当前 Store/Session/Run、准确 browserId/代次和元素 seq，原 controller 继续核新鲜度及控制权；跨范围或无效引用在原生输入前明确失败，不改投最新页面。人工继续的原结果提供新代次 page_ref，必须重新 snapshot。Native 新 Run 的模型默认使用下节的结构化目录。内部脚本和依赖工具仍使用显式 key 与代次，模型参数由各自公开 Schema 决定。
+
+脚本列出已交还标签时，用 `lastKnown` 和 `urlUsage` 标记历史 URL 的用途。按历史地址找回原标签后读取实时快照，只有明确要求目标地址时才传 `expectUrl`。已指定的目标仍严格校验。上一次人工回复结果未知时，重复命令等待返回 `recovery_required`，不再次取得控制或发送通知。
+
+脚本执行器按 Runtime 共享准入名额。确认停止才归还名额。全部名额均因停止未确认而无法归还时，排队和后续调用返回 `browser_admission_exhausted`，不创建新 Job。正常占用仍排队。启动异常只记录受限阶段（资产、就绪、进程身份、预算或挂起）与清理确认状态，不传递原始异常。
 
 ## 模型入口
 
@@ -51,6 +55,8 @@ return await browser.finish({ result })
 ```
 
 [宿主分派](script-api.ts)复用[结构化操作](structured.ts)的标签别名和精确选择。`browser.tabs.new(url)` 显式新建。`browser.tabs.list()` 与 `browser.pages()` 返回带身份的本地句柄，`browser.tabs.select(id)` 或原句柄的 `snapshot()` 重新绑定并观察原页。输入只发到当前控制页。重名、观察截断和失效引用都不能授权定位器输入。`getByRole` 按可访问角色和完整的名称字符串匹配，不接受正则表达式。`allTextContents()` 按阅读顺序取文本，`innerText()` 要求唯一匹配。
+
+桌面等待指定文字时，`browser_wait`、`page.wait` 和脚本版 `tab.waitForText` 默认 180000 毫秒，允许 1 至 300000 毫秒。等待沿原 `browser.control` 和 Job 执行，内部等待回执的分段期限不导致重新派发。宿主确认到期仍未匹配时，以 `state: pending` 和 `matched: false` 返回，脚本本批在等待处停止，后续输入不派发。真实传输失败、页面失效、取消和人工交接保留各自语义。不能据到期推断先前提交未成功。
 
 对当前已经控制的标签，`browser.tabs.select(id)` 仅取回句柄，不会强制读取被对话框暂停的页面。`browser.snapshot()` 和 `browser.screenshot()` 仅在当前有唯一受控页时可用。`tab.back()`、`tab.forward()` 仅能选择相邻可见的同源历史，`tab.reload()` 刷新原标签。同一标签依次访问已知地址使用 `tab.navigate(url)`。这些方法直接返回操作后已取得的观察，含 `url`、`text` 和新的元素引用。输入和滚动要另行核实效果。`tab.waitForText` 返回命中当时的匹配行，保留短暂出现的回执，不恢复旧引用。输入或对话框响应返回 `dialogOpened` 时，先从 `tab.dialogs()` 取得当前 `dialogRef`，再用 `tab.dialog(ref, response)` 响应。脚本里的 `.ref` 是同一引用的只读别名，不重复序列化。只提供引用和类型，不提供对话框正文。连续对话框逐个核对。等待回应时尝试读取网页，会提示先列出原标签的对话框。原输入等待回应期间不能重复执行，批量填表只报告此前确认的字段。收到 `popupBlocked` 表明新窗口被拦截，由用户决定是否打开，不能重复点击。脚本不获得通用页面执行权限。
 
@@ -152,7 +158,7 @@ Main对准确已销毁原页签发的`browser_page_closed`另明确说明原页�
 
 `browser.pages()`在当前页受控时仍同时列出其他已知释放页；当前页复用准确browserId／generation对应的句柄和refs，其他条目只有惰性existing-only候选权限。Controller仅在列表投影按完整pageId／incarnation排除当前页的旧描述，不按URL合并同址不同页，不改变内部歧义或unknown判断。当前页加最多8个释放候选共享原48KiB UTF-8值预算；候选在另一页仍受控时不能派发绑定，原单页控制与新Run再绑定要求不变。真实HTTPS的A／B原页均保留、active列表却漏掉另一页的实测反例，已由64项889断言的真实worker文件及56项526断言的Controller文件覆盖；这不是Main关页，修后在线结果仍归Desktop owner。
 
-全局computer-use指导区分新工作打开指定URL和继续原页：新目标走原`browser.open`，不等待不存在的释放候选；原页继续走新候选与首次snapshot。空列表不说明手动页已消失，不以重复轮询代替任务，也不允许绕过已知缺页或cleanup unknown门禁。该分支澄清只影响指导正文，准确目标绑定、Tool定义／协议、旧结果和权限均不变。
+全局browser-use指导区分新工作打开指定URL和继续原页：新目标走原`browser.open`，不等待不存在的释放候选；原页继续走新候选与首次snapshot。空列表不说明手动页已消失，不以重复轮询代替任务，也不允许绕过已知缺页或cleanup unknown门禁。该分支澄清只影响指导正文，准确目标绑定、Tool定义／协议、旧结果和权限均不变。
 
 普通Tool／Action仍沿原派发事务，浏览器免审批不解除硬能力或准确控制边界；Session范围来自Host上下文，不来自页面或 renderer。`browser.session` 持有实际进程、资源许可与 Run binding；退出和取消必须有监督证据。关闭面板、切换会话、隐藏窗口只停止观察，不关闭后台任务。onRunEnd 不承担资源清理。
 

@@ -1361,7 +1361,7 @@ test('trajectory details keep as-of materials and exact replay cursor strings', 
   const opened: { eventId: string; evidenceId: string; version: string }[] = [];
   const batches: (typeof opened)[] = [];
   const sought: string[] = [];
-  const exported: boolean[] = [];
+  const exported: (boolean | 'diagnostic')[] = [];
   let paused = 0,
     evidenceClosed = 0;
   let setView!: (cursor: string) => void;
@@ -1444,7 +1444,9 @@ test('trajectory details keep as-of materials and exact replay cursor strings', 
           paused++;
         }}
         onReturnToLatest={() => {}}
-        onExport={(includeEvidence) => exported.push(includeEvidence)}
+        onExport={(includeEvidence, diagnostics) =>
+          exported.push(diagnostics && !includeEvidence ? 'diagnostic' : includeEvidence)
+        }
         onMaterialsChange={requestMaterials}
         onEvidenceClose={() => {
           evidenceClosed++;
@@ -1571,6 +1573,7 @@ test('trajectory details keep as-of materials and exact replay cursor strings', 
   for (const [label, includeEvidence] of [
     ['导出事件', false],
     ['导出含证据', true],
+    ['导出脱敏诊断包', 'diagnostic'],
   ] as const) {
     await act(() =>
       more.dispatchEvent(new dom.window.MouseEvent('pointerdown', { bubbles: true, button: 0 })),
@@ -1582,7 +1585,7 @@ test('trajectory details keep as-of materials and exact replay cursor strings', 
     await act(() => item.click());
     expect(exported.at(-1)).toBe(includeEvidence);
   }
-  expect(exported).toEqual([false, true]);
+  expect(exported).toEqual([false, true, 'diagnostic']);
   expect(opened).toHaveLength(latestBodyReads);
   await act(() => root!.unmount());
   root = undefined;

@@ -1,5 +1,7 @@
 # 执行观察与轨迹
 
+Native「导出脱敏诊断包」通过[独立投影](../electron/trajectory-diagnostic-export.ts)逐页核对原读取范围，以包内随机别名保持关联，时间相对首个有时间的事件。只从允许的字段构造离线事件，不读取 Evidence，沿用原子写入、校验和离线读取器。与含证据导出互斥。离线主进程逐节校验规范帧、清单、摘要、别名和事件白名单，排除证据及引用，再将结果绑定到当前文件句柄。仅有前缀的普通包不能获得诊断标记。诊断包不能恢复原始身份或被删减的材料。[导出回归](../test/trajectory-diagnostic-export.test.ts)检查跨页关联与最终字节。
+
 [Desktop 开发入口](../README.md) · [历史验证记录](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/apps/desktop/README.md#L192-L469)
 
 ## 执行观察与操作准入

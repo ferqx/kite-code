@@ -258,6 +258,9 @@ try {
     const action = page.locator('.composer-actions button');
     assert.equal(await action.count(), 1);
     assert.equal(await action.getAttribute('aria-label'), '停止任务');
+    const composer = page.locator('form.composer');
+    assert.equal(await composer.evaluate((el) => el.getBoundingClientRect().height), 44);
+    assert.equal(await input.evaluate((el) => el.getBoundingClientRect().height), 20);
     const choices = page.locator('.questionnaire-content');
     await choices.locator('.questionnaire-choice').last().waitFor();
     assert.ok(await choices.evaluate((list) => list.scrollHeight <= list.clientHeight + 1));
@@ -268,22 +271,27 @@ try {
   const questionProgress = page.getByRole('navigation', { name: '题目导航' });
   assert.equal(await page.getByRole('radio', { checked: true }).count(), 0);
   assert.equal(await page.getByRole('button', { name: '提交回答', exact: true }).count(), 0);
-  const firstChoice = page.getByRole('radio', { name: 'Alpha', exact: true });
+  const firstChoice = page.getByRole('radio', { name: 'Alpha（推荐）', exact: true });
   await page
     .locator('.questionnaire-choice')
     .filter({ has: firstChoice })
-    .getByText('推荐', { exact: true })
+    .getByText('Alpha（推荐）', { exact: true })
     .waitFor();
   const description = await firstChoice.getAttribute('aria-describedby');
   assert.ok(description);
   const descriptionText = page.locator(`[id="${description}"]`);
-  assert.equal(await descriptionText.isVisible(), true);
-  assert.equal(await descriptionText.innerText(), 'Full original description Unicode 尾部');
-  assert.ok(
-    await descriptionText.evaluate(
-      (el) => el.getBoundingClientRect().height <= parseFloat(getComputedStyle(el).lineHeight) + 1,
-    ),
+  assert.equal(await descriptionText.isVisible(), false);
+  const information = page.getByRole('button', { name: 'Alpha（推荐）的说明' });
+  const tooltip = page.locator('.questionnaire-choice-tooltip');
+  await information.hover();
+  await tooltip.waitFor();
+  assert.equal(
+    await tooltip.evaluate((element) => element.firstChild?.textContent),
+    'Full original description\nUnicode 尾部',
   );
+  await page.keyboard.press('Escape');
+  await tooltip.waitFor({ state: 'hidden' });
+  assert.equal(await firstChoice.isChecked(), false);
   await page.getByRole('button', { name: '下一题', exact: true }).click();
   await questionProgress.getByText('2/3', { exact: true }).waitFor();
   await page.getByRole('button', { name: '查看下一题', exact: true }).click();
@@ -314,9 +322,9 @@ try {
   );
   assert.equal(await page.getByRole('button', { name: '下一题', exact: true }).count(), 0);
   await page.getByRole('button', { name: '上一题', exact: true }).click();
-  await page.getByRole('radio', { name: 'q1-o1', exact: true }).check();
+  await page.getByRole('radio', { name: 'q1-o1（推荐）', exact: true }).check();
   await page.getByRole('button', { name: '上一题', exact: true }).click();
-  await page.getByRole('radio', { name: 'Alpha', exact: true }).check();
+  await page.getByRole('radio', { name: 'Alpha（推荐）', exact: true }).check();
   await page.getByRole('button', { name: '下一题', exact: true }).click();
   await questionProgress.getByText('2/3', { exact: true }).waitFor();
   await page.getByRole('button', { name: '下一题', exact: true }).click();
@@ -326,6 +334,10 @@ try {
   await page.getByRole('form', { name: 'Questionnaire' }).waitFor({ state: 'detached' });
   await page.getByText('轮次：completed', { exact: true }).waitFor();
   await completed(first.runId!);
+  assert.equal(
+    await page.locator('form.composer').evaluate((el) => el.getBoundingClientRect().height),
+    124,
+  );
   await page.getByRole('textbox', { name: '当前会话私有草稿' }).waitFor();
   assert.equal(
     await promptText(page.getByRole('textbox', { name: '当前会话私有草稿' })),

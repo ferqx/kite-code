@@ -8,6 +8,8 @@ import { isWorkspaceDisplayName } from '../../src/native-workspace-name-policy';
 import type { NativeInstalledPlugin } from '../../src/plugin-bridge';
 import type { NativeCaller } from './core';
 import { invokeMessages } from './messages';
+import { projectSkill } from './project-skill';
+import { listProjectSkills } from './project-skills';
 import type { RequestContext } from './request';
 
 /** The same local evidence as the composer. A failed read leaves status unknown. */
@@ -198,6 +200,12 @@ export async function invokeSettings(
         return null;
       });
     }
+    case 'settings.skills.project.document':
+      return projectSkill(this, request);
+    case 'settings.skills.project.change':
+      return this.serializeSettingsMutation(() => projectSkill(this, request));
+    case 'settings.skills.projects':
+      return listProjectSkills(this, request);
     case 'settings.skills.open':
       result = await this.skills.open(request);
       break;

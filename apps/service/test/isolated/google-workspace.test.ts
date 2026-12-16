@@ -156,7 +156,7 @@ test('Google Workspace rejects foreign stores, web credentials and hostile OAuth
     await f.close();
   }
 });
-test('Google Workspace creates fixed scoped entries with vault references; failures never report ready', async () => {
+test('Google Workspace leaves no MCP source on cancelled first authorization', async () => {
   const f = await fixture();
   try {
     await f.manage(
@@ -167,7 +167,7 @@ test('Google Workspace creates fixed scoped entries with vault references; failu
       },
       f.signal,
     );
-    // Abort the real owner immediately after entry publication, before any OAuth network work.
+    // Cancel during the first login before any OAuth network work.
     const controller = new AbortController();
     let operations = 0;
     const fakeOwner = {
@@ -185,17 +185,10 @@ test('Google Workspace creates fixed scoped entries with vault references; failu
         controller.signal,
       ),
     ).rejects.toThrow();
-    const entries = readMcpSources(f.source).entries;
-    expect(entries).toHaveLength(1);
-    expect(entries[0]?.transport?.url).toBe('https://gmailmcp.googleapis.com/mcp/v1self');
-    expect(entries[0]?.transport?.auth).toMatchObject({
-      type: 'oauth',
-      scopes: ['https://www.googleapis.com/auth/gmail.readonly'],
-      clientId: credential.installed.client_id,
-    });
-    expect(readFileSync(join(f.profile.profilePath, 'mcp.json'), 'utf8')).not.toContain(
-      'synthetic-secret',
-    );
+    expect(readMcpSources(f.source).entries).toHaveLength(0);
+    expect(
+      (await f.owner.read({ expectedStoreId: f.expectedStoreId, subjectId: 'owner' })).sources,
+    ).toHaveLength(0);
     expect(operations).toBe(1);
     const state = await manage({ expectedStoreId: f.expectedStoreId, action: 'read' }, f.signal);
     expect(state.services.find((row) => row.service === 'gmail')?.state).toBe('failed');
@@ -309,6 +302,10 @@ test('Google Workspace sequences login then tools connection, keeps reads live a
       f.signal,
     );
     await started;
+    expect(readMcpSources(f.source).entries).toHaveLength(0);
+    expect(
+      (await f.owner.read({ expectedStoreId: f.expectedStoreId, subjectId: 'owner' })).sources,
+    ).toHaveLength(0);
     const progress = await manage({ expectedStoreId: f.expectedStoreId, action: 'read' }, f.signal);
     expect(progress.services.find((row) => row.service === 'calendar')?.state).toBe('connecting');
     await expect(
@@ -322,6 +319,25 @@ test('Google Workspace sequences login then tools connection, keeps reads live a
       toolCount: 8,
     });
     expect(result.services.find((row) => row.service === 'drive')?.state).toBe('not_connected');
+    const beforeGmail = readFileSync(join(f.profile.profilePath, 'mcp.json'), 'utf8');
+    const failing = createGoogleWorkspace(f.options, {
+      ...fakeOwner,
+      async mutate(input) {
+        if (input.operation.kind === 'connect') {
+          calls.push('connect');
+          throw Error('tool discovery failed');
+        }
+        return fakeOwner.mutate(input);
+      },
+    });
+    await expect(
+      failing(
+        { expectedStoreId: f.expectedStoreId, action: 'connect', service: 'gmail' },
+        f.signal,
+      ),
+    ).rejects.toThrow();
+    expect(readFileSync(join(f.profile.profilePath, 'mcp.json'), 'utf8')).toBe(beforeGmail);
+
     const gmail = await manage(
       { expectedStoreId: f.expectedStoreId, action: 'connect', service: 'gmail' },
       f.signal,
@@ -331,13 +347,55 @@ test('Google Workspace sequences login then tools connection, keeps reads live a
       { expectedStoreId: f.expectedStoreId, action: 'disconnect', service: 'calendar' },
       f.signal,
     );
-    expect(calls).toEqual(['login', 'connect', 'login', 'connect', 'disconnect', 'clear']);
+    expect(calls).toEqual([
+      'login',
+      'connect',
+      'login',
+      'connect',
+      'login',
+      'connect',
+      'disconnect',
+      'clear',
+    ]);
     expect(disconnected.services.find((row) => row.service === 'gmail')?.state).toBe('connected');
     expect(disconnected.configured).toBe(true);
     expect(disconnected.services.find((row) => row.service === 'calendar')?.state).toBe(
       'not_connected',
     );
+    const entries = readMcpSources(f.source).entries;
+    expect(entries).toHaveLength(2);
+    expect(entries.find((item) => item.server.name === 'kite-google-gmail')?.transport?.url).toBe(
+      'https://gmailmcp.googleapis.com/mcp/v1self',
+    );
+    expect(
+      entries.find((item) => item.server.name === 'kite-google-gmail')?.transport?.auth,
+    ).toMatchObject({
+      type: 'oauth',
+      scopes: ['https://www.googleapis.com/auth/gmail.readonly'],
+      clientId: credential.installed.client_id,
+    });
+    expect(readFileSync(join(f.profile.profilePath, 'mcp.json'), 'utf8')).not.toContain(
+      'synthetic-secret',
+    );
+    const notReady = createGoogleWorkspace(f.options, {
+      ...fakeOwner,
+      read: (input) => f.owner.read(input),
+    });
+    await expect(
+      notReady(
+        { expectedStoreId: f.expectedStoreId, action: 'connect', service: 'drive' },
+        f.signal,
+      ),
+    ).rejects.toMatchObject({ code: 'google_workspace_operation_failed' });
     expect(readMcpSources(f.source).entries).toHaveLength(2);
+    const beforeRetry = readFileSync(join(f.profile.profilePath, 'mcp.json'), 'utf8');
+    await expect(
+      failing(
+        { expectedStoreId: f.expectedStoreId, action: 'connect', service: 'calendar' },
+        f.signal,
+      ),
+    ).rejects.toThrow();
+    expect(readFileSync(join(f.profile.profilePath, 'mcp.json'), 'utf8')).toBe(beforeRetry);
   } finally {
     await f.close();
   }

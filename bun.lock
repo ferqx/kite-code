@@ -127,6 +127,7 @@
         "@opentelemetry/resources": "3.1.0",
         "@opentelemetry/sdk-trace": "3.1.0",
         "hono": "4.13.12",
+        "jsonc-parser": "^3.3.1",
         "quickjs-emscripten-core": "0.32.0",
         "smol-toml": "1.9.1",
         "undici": "7.28.0",
@@ -137,6 +138,7 @@
         "@kite-ai/trace-extension-sdk": "workspace:*",
         "@modelcontextprotocol/server": "2.5.0",
         "@types/ws": "8.18.2",
+        "agent-desktop": "1.4.1",
       },
     },
     "apps/web": {
@@ -1052,6 +1054,8 @@
     "@xterm/headless": ["@xterm/headless@6.0.0", "https://registry.npmmirror.com/@xterm/headless/-/headless-6.0.0.tgz", {}, "sha512-5Yj1QINYCyzrZtf8OFIHi47iQtI+0qYFPHmouEfG8dHNxbZ9Tb9YGSuLcsEwj9Z+OL75GJqPyJbyoFer80a2Hw=="],
 
     "agent-browser": ["agent-browser@0.39.4", "", { "bin": { "agent-browser": "./bin/agent-browser.js" } }, "sha512-R0ue5CWlpkGtbcXeq3ZKM96zLrCXkNKEGyttgWhi0eSNKoNSvxglvv1/D9NhKxe+MI+djiCFepPd4PYOM0H2Rg=="],
+
+    "agent-desktop": ["agent-desktop@1.4.1", "", { "os": [ "linux", "win32", "darwin", ], "cpu": [ "x64", "arm64", ], "hasInstallScript": true, "bin": { "agent-desktop": "bin/agent-desktop" } }, "sha512-LgqsrBxJlaSb7cFoBL1O5zKJLeCCUJ9h7geFGKCAAAlSKINBwvHy41aZGlTLJiKB2D9igg1T3PbbKt/TPa7Yaw=="],
 
     "ai": ["ai@7.0.19", "https://registry.npmmirror.com/ai/-/ai-7.0.19.tgz", { "dependencies": { "@ai-sdk/gateway": "4.0.15", "@ai-sdk/provider": "4.0.3", "@ai-sdk/provider-utils": "5.0.7" }, "peerDependencies": { "zod": "^3.25.76 || ^4.1.8" } }, "sha512-7kxMNiy6JqCvruCY2qGMNzeqEt9Ey3XqrtYGHWyipDJTXHFN7gOyO1UR2UIXhw112vAUkrO+OJJzemKJD8P3bA=="],
 

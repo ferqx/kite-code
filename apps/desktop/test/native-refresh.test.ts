@@ -239,7 +239,7 @@ test('Native notification backlog coalesces fast directory and view reads, retai
   }
 });
 
-test('Native read-only grants keep original Workspace while a dirty successor temporarily clears the view', async () => {
+test('Native selection keeps original Workspace while a dirty successor temporarily clears the view', async () => {
   function gate() {
     let release!: () => void;
     const promise = new Promise<void>((resolve) => {
@@ -250,9 +250,7 @@ test('Native read-only grants keep original Workspace while a dirty successor te
   const first = gate(),
     entered = gate(),
     successor = gate(),
-    successorEntered = gate(),
-    grants = gate(),
-    grantsEntered = gate();
+    successorEntered = gate();
   let notify!: () => void,
     reads = 0;
   const client = {
@@ -293,19 +291,6 @@ test('Native read-only grants keep original Workspace while a dirty successor te
         messages: [],
       };
     },
-    async listPermissionGrants() {
-      grantsEntered.release();
-      await grants.promise;
-      return {
-        storeId: 'store',
-        sessionId: 's',
-        workspaceId: 'original-workspace',
-        revision: '0',
-        upperSeq: '0',
-        items: [],
-        nextAfterSeq: null,
-      };
-    },
   } as unknown as AgentClient;
   const caller = new NativeCaller(client, () => {});
   try {
@@ -314,22 +299,15 @@ test('Native read-only grants keep original Workspace while a dirty successor te
     notify();
     await entered.promise;
     notify();
-    const reading = caller.invoke({ method: 'grants.read', generation: 1, sessionId: 's' });
     first.release();
-    await grantsEntered.promise;
     await successorEntered.promise;
     expect(caller.state().selection).toMatchObject({
       session: { id: 's', workspaceId: 'original-workspace' },
       permissionUnavailable: true,
     });
-    grants.release();
-    expect(await reading).toMatchObject({
-      page: { storeId: 'store', sessionId: 's', workspaceId: 'original-workspace', items: [] },
-    });
   } finally {
     first.release();
     successor.release();
-    grants.release();
     await caller.close();
   }
 });

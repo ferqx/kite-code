@@ -276,6 +276,7 @@ macTest('missing fixed runtime assets report unavailable without a fallback proc
     expect(error).toBeInstanceOf(BrowserExecutorStartupError);
     expect((error as BrowserExecutorStartupError).cleanupConfirmed).toBe(true);
     expect((error as Error).message).toBe('browser_executor_unavailable');
+    expect((error as BrowserExecutorStartupError).startupStage).toBe('assets');
   }
 });
 
@@ -410,7 +411,7 @@ for (const [name, code, expected] of [
         expect(Buffer.byteLength(message, 'utf8')).toBeLessThanOrEqual(512);
         expect(message).not.toContain('\n');
         expect(message).not.toContain('DIAGNOSTIC_PRIVATE_SENTINEL');
-        expect(message).not.toContain('computer-use:');
+        expect(message).not.toContain('browser-use:');
         expect(message).not.toContain('\u001b');
         expect(message).not.toContain('\ufffd');
         expect(calls).toBe(0);

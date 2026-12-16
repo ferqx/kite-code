@@ -102,7 +102,6 @@ export function useDesktopWorkspace(
     resolvedChoice,
     newPermission,
     historyEpoch,
-    setGrantFacts,
     historyObservation,
     requestedChildTab,
     pendingChildOpen,
@@ -825,9 +824,6 @@ export function useDesktopWorkspace(
     attachmentView,
     attachmentEpoch,
   ]);
-  useEffect(() => {
-    if (selection?.permissionUnavailable && !selection.viewLoading) setGrantFacts(undefined);
-  }, [setGrantFacts, selection?.permissionUnavailable, selection?.viewLoading]);
   const [modelInputTarget, setModelInputTarget] = useState<{
     executionId: string;
     revision: number;

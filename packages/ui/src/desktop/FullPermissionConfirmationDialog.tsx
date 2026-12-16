@@ -1,5 +1,3 @@
-import { TriangleAlertIcon } from '@hugeicons/core-free-icons';
-import { HugeiconsIcon } from '@hugeicons/react';
 import type { ComponentProps } from 'react';
 import {
   AlertDialog,
@@ -11,6 +9,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from './components/ui/alert-dialog';
+import { ButtonSpinner } from './components/ui/spinner';
 
 export const fullPermissionConfirmationCopy = {
   zh: {
@@ -40,6 +39,7 @@ type ConfirmationProps = {
   onOpenChange(open: boolean): void;
   onConfirm(): void;
   confirmDisabled?: boolean;
+  confirmPending?: boolean;
   onCloseAutoFocus?: ComponentProps<typeof AlertDialogContent>['onCloseAutoFocus'];
 };
 
@@ -49,25 +49,20 @@ export type ApplicationConfirmationDialogProps = ConfirmationProps &
     | { kind: 'workspace-removal'; label: string }
     | { kind: 'provider-removal'; label: string; modelCount: number }
     | { kind: 'skill-uninstall'; label: string }
+    | { kind: 'project-skill-removal'; label: string; folder: string }
   );
 
 /** Fixed presentation only; the caller owns admission and all business actions. */
 export function ApplicationConfirmationDialog(props: ApplicationConfirmationDialogProps) {
   const { open, onOpenChange, onConfirm, confirmDisabled, onCloseAutoFocus } = props;
+  const { confirmPending } = props;
   const text = confirmationCopy(props);
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
+    <AlertDialog open={open} onOpenChange={(next) => !confirmPending && onOpenChange(next)}>
       <AlertDialogContent className="full-permission-dialog" onCloseAutoFocus={onCloseAutoFocus}>
-        <AlertDialogHeader className="full-permission-header">
-          <AlertDialogTitle className="full-permission-title">
-            <HugeiconsIcon
-              className="full-permission-title-icon"
-              icon={TriangleAlertIcon}
-              aria-hidden="true"
-            />
-            <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{text.title}</span>
-          </AlertDialogTitle>
-          <AlertDialogDescription asChild className="full-permission-description">
+        <AlertDialogHeader>
+          <AlertDialogTitle className="full-permission-title">{text.title}</AlertDialogTitle>
+          <AlertDialogDescription asChild>
             <div>
               <p className="full-permission-intro">{text.description}</p>
               {props.kind === 'full-permission' && (
@@ -80,9 +75,19 @@ export function ApplicationConfirmationDialog(props: ApplicationConfirmationDial
             </div>
           </AlertDialogDescription>
         </AlertDialogHeader>
-        <AlertDialogFooter className="full-permission-footer">
-          <AlertDialogCancel>{text.cancel}</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" disabled={confirmDisabled} onClick={onConfirm}>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={confirmPending}>{text.cancel}</AlertDialogCancel>
+          <AlertDialogAction
+            variant="destructive"
+            disabled={confirmDisabled || confirmPending}
+            aria-busy={confirmPending || undefined}
+            onClick={(event) => {
+              // A mutation owns dismissal until the request settles.
+              if (confirmPending !== undefined) event.preventDefault();
+              onConfirm();
+            }}
+          >
+            <ButtonSpinner active={!!confirmPending} />
             {text.confirm}
           </AlertDialogAction>
         </AlertDialogFooter>
@@ -103,12 +108,19 @@ function confirmationCopy(props: ApplicationConfirmationDialogProps) {
         cancel: '保留项目',
         confirm: '移除项目',
       };
+    case 'project-skill-removal':
+      return {
+        title: `删除「${props.label}」？`,
+        description: `将从项目配置中移除登记，并将「${props.folder}」目录及其全部文件移到系统废纸篓。`,
+        cancel: '取消',
+        confirm: '确认删除',
+      };
     case 'skill-uninstall':
       return {
-        title: `卸载「${props.label}」？`,
+        title: `删除「${props.label}」？`,
         description: '该 Skill 及其配套文件将移到系统废纸篓。',
         cancel: '取消',
-        confirm: '确认卸载',
+        confirm: '确认删除',
       };
     case 'provider-removal':
       return {

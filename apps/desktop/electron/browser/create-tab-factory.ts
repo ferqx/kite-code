@@ -16,6 +16,7 @@ import { pageDialogs } from './page-dialogs';
 import { createPageMedia } from './page-media';
 import type { registerPages } from './register-pages';
 import { type BrowserTab, httpUrl, popupTarget } from './shared';
+import { watchTextChanges } from './text-changes';
 
 export function createTabFactory(
   pageContext: ReturnType<typeof createPageContext>,
@@ -636,6 +637,7 @@ export function createTabFactory(
             metrics.y === proof.metrics.y
           );
         },
+        watchText: (changed) => watchTextChanges(contents, changed),
         onEvent(listener) {
           const event = (_e: unknown, method: string, params: unknown, sessionId?: string) => {
             if (!sessionId && method === 'Page.javascriptDialogClosed')

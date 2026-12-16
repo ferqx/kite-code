@@ -1,7 +1,7 @@
 import type { Message } from '@kite-ai/client';
 import { fallbackSessionTitle } from '@kite-ai/trajectory';
 import { isMcpSourceReview, questionDraftKey } from '@kite-ai/ui';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type BrowserDraftDocument, composeBrowserDraft } from '../browser-annotation-content';
 import type { BrowserAnnotationDrafts } from '../browser-annotation-drafts';
 import { inputImageCount } from '../input-images-bridge';
@@ -828,6 +828,34 @@ export function useConversationInput(
   const firstTitleScope =
     pendingFirstRow ??
     (firstVisible && !firstSubmission.worktree ? firstSubmission.creation : undefined);
+  const firstSendOrder =
+    localFirstProgress?.creation && localFirstProgress.creation === firstTitleScope
+      ? localFirstProgress.firstSendOrder
+      : firstSubmission?.firstSendOrder;
+  const firstSortFor = useCallback(
+    (order: NonNullable<typeof firstSendOrder>) => {
+      // A new turn in the same session must be free to move ahead.
+      const earlierSessions = new Set<string>();
+      for (const session of directory?.sessions ?? []) {
+        const run = session.activity?.run;
+        if (!run) continue;
+        const pendingCommand = order.unpublished.get(session.id);
+        if (
+          order.activeRuns.get(session.id) === run.id ||
+          (pendingCommand &&
+            latestInputCommands.current.get(imageScope(directory!.storeId, session.id)) ===
+              pendingCommand)
+        )
+          earlierSessions.add(session.id);
+      }
+      return { sentAt: order.sentAt, earlierSessions };
+    },
+    [directory, latestInputCommands],
+  );
+  const localFirstSort = useMemo(
+    () => (firstSendOrder && firstTitleScope ? firstSortFor(firstSendOrder) : undefined),
+    [firstSendOrder, firstTitleScope, firstSortFor],
+  );
   const firstTitleText = firstTitleScope
     ? firstSubmission?.creation.sessionId === firstTitleScope.sessionId
       ? firstSubmission.text
@@ -1683,6 +1711,8 @@ export function useConversationInput(
     footerInteractions,
     hasPendingInteraction,
     firstTitleScope,
+    localFirstSort,
+    firstSortFor,
     initialFirstTitle,
     pendingFirstRow,
     firstSidebarSelection,

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import { AgentError, type AgentRuntime } from '@kite-ai/agent';
 import {
@@ -91,7 +92,13 @@ export interface UserMcpManagementOptions {
     Pick<McpOAuthSessionOptions, 'openBrowser' | 'network' | 'callbackTimeoutMs' | 'now'>
   >;
 }
+type PendingSource = { name: string; raw: Record<string, Json> };
 export interface UserMcpManagementPort {
+  withPendingSource?(
+    identity: UserMcpIdentity,
+    source: PendingSource,
+    work: (serverId: string) => Promise<void>,
+  ): Promise<void>;
   read(input: UserMcpIdentity): Promise<UserMcpSettingsView>;
   mutate(input: UserMcpSettingsInput): Promise<UserMcpOperationResult>;
   lookup(input: UserMcpOperationIdentity): Promise<UserMcpOperationResult>;
@@ -163,6 +170,13 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
     requestDigest: string;
   };
   const connections = new Map<string, Connection>();
+  const previews = new AsyncLocalStorage<PendingSource>();
+  const pendingSources = new Map<string, PendingSource>();
+  // Transport callbacks may outlive the first connection. Fall back to the published source then.
+  function preview() {
+    const value = previews.getStore();
+    return value && pendingSources.get(value.name) === value ? value : undefined;
+  }
   const connectionFacts = new Map<string, ConnectionState>();
   const challenges = new Map<
     string,
@@ -181,7 +195,9 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
   let closeTask: Promise<void> | undefined;
   function heldSources(exclude: ReadonlySet<string>): UserMcpSettingsView['sources'] {
     return [...connections.entries()]
-      .filter(([id]) => !exclude.has(id))
+      .filter(
+        ([id, connection]) => !exclude.has(id) && !pendingSources.has(connection.entry.server.name),
+      )
       .map(([id, connection]) => ({
         id,
         name: connection.entry.server.name,
@@ -255,7 +271,8 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
   }
   function observe() {
     const source = sourceOptions(),
-      state = readMcpSources(source);
+      pending = preview(),
+      state = readMcpSources(source, pending);
     const user = readConfigurationFile({
       path: options.userConfigurationPath,
       windowsPathPolicy: 'private',
@@ -267,7 +284,16 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
     )
       throw new AgentError('mcp_configuration_unavailable');
     disabledUserMcpSources(user.value);
-    return { source, state, user, readSet: hash({ source: state.readSet, userEtag: user.etag }) };
+    return {
+      source,
+      state,
+      user,
+      readSet: hash({
+        source: state.readSet,
+        userEtag: user.etag,
+        ...(pending ? { preview: state.registry.revision } : {}),
+      }),
+    };
   }
   function selected(observed: ReturnType<typeof observe>, entry: McpPrivateSourceEntry) {
     if (!entry.server.enabled) return false;
@@ -276,6 +302,9 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
       return !disabledUserMcpSources(observed.user.value).includes(entry.server.id);
     const chosen = (selection as Json[]).find((item) => obj(item).id === entry.server.id);
     return chosen !== undefined && obj(chosen).enabled !== false;
+  }
+  function active(observed: ReturnType<typeof observe>, entry: McpPrivateSourceEntry) {
+    return preview()?.name === entry.server.name || selected(observed, entry);
   }
   function transport(entry: McpPrivateSourceEntry): McpTransportConfiguration {
     const value = entry.transport;
@@ -302,7 +331,7 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
       entry.server.rawEntryDigest !== original.server.rawEntryDigest ||
       entry.server.transportDigest !== original.server.transportDigest ||
       hash(entry.userCredentialBinding ?? null) !== hash(original.userCredentialBinding ?? null) ||
-      (enabled && !selected(current, entry))
+      (enabled && !active(current, entry))
     )
       throw new AgentError('mcp_source_conflict');
   }
@@ -572,7 +601,7 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
       throw new AgentError('mcp_connection_exists');
     if (!entry.server.admitted)
       throw new AgentError(entry.server.reason ?? 'mcp_server_not_admitted');
-    if (!selected(observe(), entry)) throw new AgentError('mcp_server_disabled');
+    if (!active(observe(), entry)) throw new AgentError('mcp_server_disabled');
     const configuration = transport(entry),
       configDigest = createMcpAdapter({
         id: entry.server.id,
@@ -838,7 +867,8 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
           });
           receipt.configuration = 'published';
         } else if (op.kind === 'remove' || op.kind === 'enabled') {
-          await stop(entry!.server.id);
+          if (op.kind !== 'enabled' || !op.enabled || preview()?.name !== entry!.server.name)
+            await stop(entry!.server.id);
           if (op.kind === 'remove' || (op.enabled && !entry!.server.enabled)) {
             const cleanup =
               op.kind === 'remove' && ['oauth', 'auto'].includes(policy(entry!))
@@ -1054,6 +1084,26 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
     }
   }
   return {
+    async withPendingSource(identity, source, work) {
+      await identify(identity);
+      if (pendingSources.has(source.name)) throw new AgentError('mcp_operation_busy');
+      pendingSources.set(source.name, source);
+      try {
+        await previews.run(source, async () => {
+          const entry = observe().state.entries.find((item) => item.server.name === source.name);
+          if (!entry?.server.admitted || connections.has(entry.server.id))
+            throw new AgentError('mcp_source_conflict');
+          try {
+            await work(entry.server.id);
+          } catch (error) {
+            if (connections.has(entry.server.id)) await stop(entry.server.id);
+            throw error;
+          }
+        });
+      } finally {
+        pendingSources.delete(source.name);
+      }
+    },
     async read(input) {
       await identify(input);
       try {
@@ -1062,7 +1112,7 @@ export function createUserMcpManagement(options: UserMcpManagementOptions): User
         for (const entry of observed.state.entries) {
           const diagnostics = entry.server.reason ? [entry.server.reason] : [];
           const live = connections.get(entry.server.id);
-          const stale = live && (!sameEntry(live.entry, entry) || !selected(observed, entry));
+          const stale = live && (!sameEntry(live.entry, entry) || !active(observed, entry));
           if (stale) diagnostics.push('mcp_source_conflict');
           if (entry.server.transport === 'stdio' && !options.stdio)
             diagnostics.push('mcp_stdio_asset_unavailable');

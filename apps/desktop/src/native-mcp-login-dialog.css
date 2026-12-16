@@ -1,0 +1,4 @@
+/* Keep the browser login label on a single line. */
+.native-mcp-login-dialog .primary {
+  min-width: calc(8em + 2 * var(--dialog-button-padding) + 2px);
+}

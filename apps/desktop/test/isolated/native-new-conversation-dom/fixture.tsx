@@ -66,6 +66,7 @@ export function fixture(
   initialMode: 'accept_edits' | 'auto' | 'full' = 'accept_edits',
   options: {
     withoutSelection?: boolean;
+    originalUpdatedAt?: number;
     messages?: Message[];
     workspaceIds?: readonly ('w' | 'empty')[];
     holdDirectory?: boolean;
@@ -141,6 +142,20 @@ export function fixture(
     contextSelectionId: options.contextSelectionId ?? 'context',
   });
   const sessions = [session('a'), session('b')];
+  if (options.originalUpdatedAt !== undefined)
+    Object.assign(sessions[0]!, {
+      activity: {
+        updatedAt: options.originalUpdatedAt,
+        run: {
+          id: 'original',
+          status: 'running',
+          isActive: true,
+          sortAt: options.originalUpdatedAt,
+        },
+        queued: false,
+        pendingInteractions: 0,
+      },
+    });
   const modes = new Map<string, 'accept_edits' | 'auto' | 'full'>([
     ['a', initialMode],
     ['b', 'auto'],
@@ -153,7 +168,7 @@ export function fixture(
   let workspaceIds = options.workspaceIds ?? ['w', 'empty'];
   const directoryFacts = () => ({
     storeId: fixtureStoreId,
-    sessions,
+    sessions: [...sessions],
     canStartProjectless: options.projectless,
     workspaces: [
       ...workspaceIds.map((id) => ({
@@ -701,6 +716,21 @@ export function fixture(
       publishDirectory = true;
       await act(async () => watcher?.({ kind: 'changed', generation: 1 }));
       return send;
+    },
+    publishTime: async (sessionId: string, updatedAt: number, runId?: string, active = false) => {
+      const index = sessions.findIndex((session) => session.id === sessionId);
+      const run = runId
+        ? {
+            id: runId,
+            status: active ? 'running' : 'completed',
+            isActive: active,
+            sortAt: updatedAt,
+          }
+        : null;
+      const activity = { updatedAt, run, queued: false, pendingInteractions: 0 };
+      sessions[index] = Object.assign({}, sessions[index]!, { activity });
+      publishDirectory = true;
+      await act(async () => watcher?.({ kind: 'changed', generation: 1 }));
     },
     publishTitle: async (sessionId: string, title: string) => {
       const index = sessions.findIndex((session) => session.id === sessionId);

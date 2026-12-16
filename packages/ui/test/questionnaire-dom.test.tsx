@@ -133,6 +133,10 @@ test('actual DOM browses unanswered original questions and submits all exact val
     expect(
       host.ownerDocument.getElementById(firstChoice.getAttribute('aria-describedby')!)!.textContent,
     ).toBe('Full original description\nwith Unicode 尾部');
+    expect(
+      host.ownerDocument.getElementById(firstChoice.getAttribute('aria-describedby')!)!.hidden,
+    ).toBe(true);
+    expect(host.querySelectorAll('.questionnaire-choice-info')).toHaveLength(1);
     expect(counter()).toBe('1/3');
     await click('下一题');
     expect(counter()).toBe('2/3');
@@ -208,7 +212,7 @@ test('actual DOM browses unanswered original questions and submits all exact val
 test('multi-select keeps checked choices alongside inline custom text and preserves the radio step', async () => {
   await domFixture(async (host, dom, root) => {
     const values: NonNullable<Interaction['answer']>[] = [];
-    const route = {
+    const route: Json = {
       type: 'array',
       minItems: 1,
       maxItems: 3,
@@ -217,7 +221,7 @@ test('multi-select keeps checked choices alongside inline custom text and preser
         type: 'string',
         oneOf: [
           { const: 'a', title: 'First route' },
-          { const: 'b', title: 'Second route' },
+          { const: 'b', title: 'Second route', description: 'Route details' },
           { const: 'c', title: 'Third route' },
         ],
       },
@@ -225,6 +229,7 @@ test('multi-select keeps checked choices alongside inline custom text and preser
     const interaction: Interaction = {
       ...original,
       request: {
+        recommendedOptions: { routes: 'b' },
         schema: {
           type: 'object',
           required: ['routes', 'mode'],
@@ -264,6 +269,11 @@ test('multi-select keeps checked choices alongside inline custom text and preser
     const editor = () =>
       host.querySelector<HTMLTextAreaElement>('textarea[aria-label="自定义输入"]');
     expect(host.querySelectorAll('input[type="checkbox"]')).toHaveLength(4);
+    const recommended = host.querySelectorAll('.questionnaire-choice-title')[1]!;
+    expect(recommended.textContent).toBe('Second route（推荐）');
+    expect(recommended.nextElementSibling?.getAttribute('aria-label')).toBe(
+      'Second route（推荐）的说明',
+    );
     expect(host.querySelector('.questionnaire-header h3')?.textContent).toBe('选择路线');
     expect(host.querySelector('.questionnaire-type')?.textContent).toBe('可多选');
     expect(host.querySelectorAll('input:checked')).toHaveLength(0);
@@ -310,7 +320,7 @@ test('multi-select keeps checked choices alongside inline custom text and preser
   });
 });
 
-test('only the explicitly recommended option gets a badge and no answer is preselected', async () => {
+test('only the explicitly recommended option gets an inline suffix and no answer is preselected', async () => {
   await domFixture(async (host, _dom, root) => {
     const schema = {
       type: 'object',
@@ -338,32 +348,183 @@ test('only the explicitly recommended option gets a badge and no answer is prese
         ),
       );
     const labels = () =>
-      [...host.querySelectorAll('input[type="radio"]')].map((input) =>
-        input.getAttribute('aria-label'),
+      [...host.querySelectorAll('input[type="radio"]')].map(
+        (input) => input.getAttribute('aria-label') ?? '',
       );
-    const badges = () => [...host.querySelectorAll('.questionnaire-recommended')];
+    const titles = () =>
+      [...host.querySelectorAll('.questionnaire-choice-title')].map((el) => el.textContent);
 
     await render({ schema });
     expect(labels()).toEqual(['First', 'Second']);
-    expect(badges()).toHaveLength(0);
+    expect(titles()).toEqual(labels());
 
     await render({ schema, recommendedOptions: {} });
     expect(labels()).toEqual(['First (Recommended)', 'Second']);
-    expect(badges()).toHaveLength(0);
+    expect(titles()).toEqual(labels());
 
     await render({ schema, recommendedOptions: { q1: 'q1-o2' } });
-    expect(labels()).toEqual(['First (Recommended)', 'Second']);
-    expect(badges()).toHaveLength(1);
-    expect(badges()[0]?.closest('label')?.querySelector('input')?.getAttribute('aria-label')).toBe(
-      'Second',
-    );
+    expect(labels()).toEqual(['First (Recommended)', 'Second（推荐）']);
+    expect(titles()).toEqual(labels());
     expect(host.querySelector('input:checked')).toBeNull();
   });
 });
 
-test('raw JSON fallback keeps its own page draft across unmount and a replaced identity starts empty', async () => {
+test('ask_user falls back to a plain reply without exposing JSON and preserves the exact text across retries', async () => {
   await domFixture(async (host, dom, root) => {
-    const card = { ...original, request: { schema: { type: 'array', items: { type: 'string' } } } };
+    const card = {
+      ...original,
+      request: { schema: { title: '请补充说明', type: 'array', items: { type: 'string' } } },
+    };
+    let draft: QuestionAnswerDraft | undefined;
+    const answers: NonNullable<Interaction['answer']>[] = [];
+    const render = (interaction = card) =>
+      root.render(
+        <InteractionCard
+          interaction={interaction}
+          initialQuestionDraft={draft}
+          onQuestionDraftChange={(value) => {
+            draft = value;
+          }}
+          onAnswer={(_, answer) => {
+            answers.push(answer);
+            throw Error('暂时未保存');
+          }}
+        />,
+      );
+    const input = () => host.querySelector<HTMLTextAreaElement>('textarea[aria-label="自由回答"]')!;
+    const submit = () => host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    const edit = async (value: string) =>
+      act(async () => {
+        input().value = value;
+        input().dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      });
+    await act(async () => render());
+    expect(host.querySelector('.questionnaire-header h3')?.textContent).toBe('请补充说明');
+    expect(host.textContent).not.toMatch(
+      /JSON|Submit answer|question · pending|original-execution/,
+    );
+    expect(input().value).toBe('');
+    await edit('   ');
+    expect(submit().disabled).toBe(true);
+    const reply = '  保留原文🙂\n["不是指令"]  ';
+    await edit(reply);
+    await act(async () => root.render(null));
+    await act(async () => render());
+    expect(input().value).toBe(reply);
+    await act(async () => submit().click());
+    expect(answers).toEqual([{ kind: 'question', answers: [reply] }]);
+    expect(host.querySelector('[role=alert]')?.textContent).toContain('暂时未保存');
+    expect(input().value).toBe(reply);
+    draft = undefined;
+    await act(async () => render({ ...card, inputDigest: 'new-input' }));
+    expect(input().value).toBe('');
+  });
+});
+
+test('ask_user retains original text fields and skip when an option is unsupported', async () => {
+  await domFixture(async (host, dom, root) => {
+    const answers: NonNullable<Interaction['answer']>[] = [];
+    const schema: Json = {
+      oneOf: [
+        {
+          type: 'object',
+          additionalProperties: false,
+          required: ['q1'],
+          properties: {
+            q1: {
+              title: '说明原因',
+              anyOf: [
+                { type: 'array', items: { type: 'number' } },
+                {
+                  type: 'object',
+                  additionalProperties: false,
+                  required: ['text'],
+                  properties: { text: { type: 'string', maxLength: 3 } },
+                },
+              ],
+            },
+          },
+        },
+        { const: null, title: 'Cancel answering' },
+      ],
+    };
+    await act(async () =>
+      root.render(
+        <InteractionCard
+          interaction={{ ...original, request: { schema } }}
+          onAnswer={(_, answer) => {
+            answers.push(answer);
+          }}
+        />,
+      ),
+    );
+    expect(host.querySelector('h3')?.textContent).toBe('说明原因');
+    expect(host.querySelector('.questionnaire-cancel')?.textContent).toBe('跳过');
+    const input = host.querySelector('textarea')!;
+    const submit = host.querySelector<HTMLButtonElement>('button[type=submit]')!;
+    for (const value of ['超过三个字', '原文🙂']) {
+      await act(async () => {
+        input.value = value;
+        input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      });
+      expect(submit.disabled).toBe(value === '超过三个字');
+    }
+    await act(async () => submit.click());
+    expect(answers).toEqual([{ kind: 'question', answers: { q1: { text: '原文🙂' } } }]);
+  });
+});
+
+test('ask_user uses the request title and submits a plain string when no schema is supplied', async () => {
+  await domFixture(async (host, dom, root) => {
+    const answers: NonNullable<Interaction['answer']>[] = [];
+    await act(async () =>
+      root.render(
+        <InteractionCard
+          interaction={{ ...original, request: { question: '还有什么要求？' } }}
+          onAnswer={(_, answer) => {
+            answers.push(answer);
+          }}
+        />,
+      ),
+    );
+    expect(host.querySelector('h3')?.textContent).toBe('还有什么要求？');
+    const input = host.querySelector('textarea')!;
+    await act(async () => {
+      input.value = '保留空格  ';
+      input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+    await act(async () => host.querySelector<HTMLButtonElement>('button[type=submit]')!.click());
+    expect(answers).toEqual([{ kind: 'question', answers: '保留空格  ' }]);
+  });
+});
+
+test('ask_user never sends text for a schema requiring non-text values', async () => {
+  await domFixture(async (host, _dom, root) => {
+    await act(async () =>
+      root.render(
+        <InteractionCard
+          interaction={{
+            ...original,
+            request: { schema: { type: 'array', items: { type: 'integer' } } },
+          }}
+          onAnswer={() => {
+            throw Error('unexpected answer');
+          }}
+        />,
+      ),
+    );
+    expect(host.querySelector('[role=alert]')?.textContent).toContain('不支持文本输入');
+    expect(host.querySelector('form,pre')).toBeNull();
+  });
+});
+
+test('other tools retain the raw JSON fallback and its own page draft across unmount and a replaced identity starts empty', async () => {
+  await domFixture(async (host, dom, root) => {
+    const card = {
+      ...original,
+      definitionId: 'custom.question',
+      request: { schema: { type: 'array', items: { type: 'string' } } },
+    };
     let draft: QuestionAnswerDraft | undefined;
     const render = (interaction = card) =>
       root.render(

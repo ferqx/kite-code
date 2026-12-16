@@ -40,6 +40,7 @@ export type UserSkillDocumentContext = z.infer<typeof UserSkillDocumentQuerySche
   subjectId: string;
 };
 export interface SkillCatalogueContext extends Query {
+  desktopPaired?: boolean;
   runtime: AgentRuntime;
   permissions?: PermissionManagementPort;
   subjectId: string;
@@ -162,12 +163,16 @@ export function createDefaultSkillCatalogueSource(options: {
     const workspace = await context.runtime.getWorkspace(context.workspaceId);
     if (!workspace) throw new AgentError('workspace_not_found');
     if (!context.permissions) throw new AgentError('permission_controls_unavailable');
-    const trust = await context.permissions.readTrust({
+    const identity = {
       expectedStoreId: context.storeId,
       subjectId: context.subjectId,
       workspaceId: context.workspaceId,
-    });
-    if (!trust.trusted) throw new AgentError('workspace_untrusted');
+    };
+    const trust =
+      context.desktopPaired && context.permissions.readDesktopSkillScope
+        ? await context.permissions.readDesktopSkillScope(identity)
+        : await context.permissions.readTrust(identity);
+    if ('trusted' in trust && !trust.trusted) throw new AgentError('workspace_untrusted');
     let root: string;
     try {
       const uri = new URL(workspace.rootUri);
@@ -197,6 +202,7 @@ export function createDefaultSkillCatalogueSource(options: {
     const source = createConfiguredSkillSource({
       knowledgeScope,
       workspaceRoot: root,
+      includeDisabledProjectMetadata: context.desktopPaired,
       profile,
       skills: effective.skills,
       disabledSkills,

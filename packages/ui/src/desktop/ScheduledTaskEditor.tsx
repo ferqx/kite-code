@@ -52,10 +52,12 @@ export function ScheduledTaskEditor({
   props,
   task,
   onClose,
+  onSavingChange,
 }: {
   props: ScheduledTasksProps;
   task?: ScheduledTaskSummary;
   onClose: () => void;
+  onSavingChange?: (saving: boolean) => void;
 }) {
   const initial = task?.draft;
   const creationKey = useId(),
@@ -150,6 +152,7 @@ export function ScheduledTaskEditor({
         const form = event.currentTarget;
         pendingRef.current = true;
         setPending(true);
+        onSavingChange?.(true);
         setError(undefined);
         try {
           await save();
@@ -160,6 +163,7 @@ export function ScheduledTaskEditor({
         } finally {
           pendingRef.current = false;
           setPending(false);
+          onSavingChange?.(false);
         }
       }}
     >

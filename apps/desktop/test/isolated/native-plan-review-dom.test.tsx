@@ -297,11 +297,19 @@ test('Native puts plan decisions in the composer slot and restores the original 
       '跳过',
       '实施此计划',
     ]);
-    expect(
-      [...reply!.querySelectorAll('button')].map((button) => button.getAttribute('aria-label')),
-    ).toEqual(['发送审阅意见']);
+    expect(reply!.querySelector('button')).toBeNull();
     expect(promptValue(replyInput())).toBe('');
-    expect(actions().find((button) => button.type === 'submit')?.disabled).toBe(true);
+    await act(async () => {
+      replyInput()!.focus();
+      replyInput()!.dispatchEvent(
+        new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+      );
+    });
+    expect(posts).toBe(0);
+    await act(async () => setPromptText(replyInput()!, '建议'));
+    expect(actions().map((button) => button.textContent)).toEqual(['跳过', '发送修改建议']);
+    await act(async () => setPromptText(replyInput()!, ''));
+    expect(actions().map((button) => button.textContent)).toEqual(['跳过', '实施此计划']);
     expect(host.querySelectorAll('.composer-actions button')).toHaveLength(0);
     const reviewDraft = '  增加验收步骤\n雪🙂  ';
     await act(async () => setPromptText(replyInput()!, reviewDraft));
@@ -449,6 +457,10 @@ test('Native puts plan decisions in the composer slot and restores the original 
         ],
       },
     };
+    await refresh();
+    expect(mainInput()).toBeNull();
+    expect(replyInput()).toBeNull();
+    cards.a = { ...cards.a!, state: 'answered', revision: '4' };
     await refresh();
     expect(promptValue(mainInput())).toBe(laterDraft);
     expect(posts).toBe(1);

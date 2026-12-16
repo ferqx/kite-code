@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { decimal64Schema } from './cursor';
+import { trajectoryDiagnosticSchema } from './diagnostics';
 import { trajectoryDisplaySchema, trajectoryMessageDisplaySchema } from './display';
 import { evidenceRefSchema, opaqueIdSchema } from './evidence';
 import { compressionPresentationSchema } from './presentation';
@@ -104,6 +105,7 @@ export const trajectoryAttributesSchemas = {
     resultRevision: decimal64Schema.optional(),
   }),
   job: z.strictObject({
+    diagnostic: trajectoryDiagnosticSchema.optional(),
     ...executionAttribution,
     display: trajectoryDisplaySchema.optional(),
     childSessionId: opaqueIdSchema.optional(),

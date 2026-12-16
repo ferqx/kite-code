@@ -163,7 +163,6 @@ export interface ComposerProps {
   permission?: 'accept_edits' | 'auto' | 'full';
   fullPermissionScope?: string;
   onPermissionChange?: (permission: 'accept_edits' | 'auto' | 'full') => void;
-  onManageGrants?: () => void;
   confirmFullPermission?: (options: {
     language: 'zh' | 'en';
     signal: AbortSignal;
@@ -903,7 +902,6 @@ export function Composer(incoming: ComposerProps) {
         }}
         language={permissionLanguage}
         mode={props.permission}
-        onManageGrants={props.onManageGrants}
         pending={props.permissionPending}
         confirming={fullPermissionPending}
         disabled={props.permissionDisabled}

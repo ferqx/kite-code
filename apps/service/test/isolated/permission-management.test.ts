@@ -363,3 +363,112 @@ test('an actual same-Loop child reads its root mode but cannot mutate the root c
     await f.close();
   }
 });
+
+test('paired desktop lists registered project skills independently of session trust without changing grants', async () => {
+  const f = await fixture();
+  const { createDefaultSkillCatalogueSource } = await import('../../src/skill-catalogue');
+  const { createUserConfiguration } = await import('../../src/user-configuration');
+  const { startService } = await import('../../src');
+  const source = createDefaultSkillCatalogueSource({
+    profile: f.profile,
+    userConfiguration: createUserConfiguration(join(f.root, 'user.jsonc')),
+    explicit: () => ({}),
+  });
+  const service = await startService({
+    runtime: f.runtime,
+    permissionManagement: f.management,
+    desktopPaired: true,
+    skillCatalogue: source,
+    subjectId: f.identity.subjectId,
+    buildId: 'project-skills',
+    profile: {
+      dataRoot: f.profile.dataRoot,
+      name: f.profile.profile,
+      accessKey: f.profile.profileAccessKey,
+    },
+  });
+  const identity = { ...f.identity, workspaceId: 'w' };
+  const context = {
+    runtime: f.runtime,
+    permissions: f.management,
+    workspaceId: 'w',
+    subjectId: f.identity.subjectId,
+    storeId: f.identity.expectedStoreId,
+  };
+  const list = () =>
+    fetch(new URL(`/v1/workspaces/w/skills?storeId=${context.storeId}`, service.endpoint), {
+      headers: { authorization: `Bearer ${service.bootstrap.token}` },
+    });
+  const install = () => {
+    mkdirSync(join(f.workspace, 'guide'));
+    writeFileSync(
+      join(f.workspace, 'kite-agent.jsonc'),
+      JSON.stringify({ skills: [{ id: 'guide', path: 'guide' }] }),
+    );
+    writeFileSync(
+      join(f.workspace, 'guide', 'SKILL.md'),
+      '---\nname: guide\ndescription: Project guide\n---\nPrivate body\n',
+    );
+  };
+  try {
+    install();
+    const initial = await f.management.readTrust(identity);
+    expect(initial.trusted).toBe(false);
+    await expectCode(source.list(context), 'workspace_untrusted');
+    const check = async () => {
+      const response = await list();
+      expect(response.status).toBe(200);
+      const text = await response.text();
+      expect(text).not.toContain('Private body');
+      expect(JSON.parse(text).entries).toContainEqual(
+        expect.objectContaining({
+          name: 'guide',
+          source: { scope: 'project', origin: 'configured' },
+          state: 'available',
+        }),
+      );
+    };
+    await check();
+    expect(await f.management.readTrust(identity)).toEqual(initial);
+    writeFileSync(
+      join(f.workspace, 'kite-agent.jsonc'),
+      JSON.stringify({ skills: [{ id: 'guide', path: 'guide', enabled: false }] }),
+    );
+    const disabled = await list();
+    expect(disabled.status).toBe(200);
+    expect(JSON.parse(await disabled.text()).entries).toContainEqual(
+      expect.objectContaining({
+        name: 'guide',
+        description: 'Project guide',
+        state: 'disabled',
+        enabled: false,
+      }),
+    );
+
+    const set = async (trusted: boolean) => {
+      const current = await f.management.readTrust(identity);
+      await f.management.setTrust({
+        ...identity,
+        commandId: trusted ? 'grant' : 'revoke',
+        trusted,
+        ifRevision: current.revision,
+        canonicalIdentity: current.canonicalIdentity,
+        externalReadScopeDigest: current.externalReadScopeDigest,
+      });
+    };
+    await set(true);
+    renameSync(f.workspace, join(f.root, 'previous'));
+    mkdirSync(f.workspace);
+    install();
+    const changed = await f.management.readTrust(identity);
+    expect(changed.status).toBe('scope_changed');
+    await check();
+    expect(await f.management.readTrust(identity)).toEqual(changed);
+    await expectCode(source.list(context), 'workspace_untrusted');
+    await set(false);
+    expect((await list()).status).toBe(403);
+  } finally {
+    await service.close();
+    await f.close();
+  }
+});

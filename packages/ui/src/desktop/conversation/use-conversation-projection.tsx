@@ -998,6 +998,10 @@ export function useConversationProjection(
               !message.toolStopping &&
               !message.decisionRefresh &&
               (message.status === 'queued' ||
+                (cancelled &&
+                  (message.status === 'cancelled' || message.status === 'interrupted') &&
+                  message.settled &&
+                  !message.executionUnconfirmed) ||
                 message.status === 'running' ||
                 (message.status === 'completed' && message.dispatchCommitted !== false));
             if (ordinary && message !== firstAction) {
@@ -1063,7 +1067,20 @@ export function useConversationProjection(
             : aborted && showFailureFallback
               ? '本轮执行已中断'
               : cancelled
-                ? terminal?.suppressStopNotice
+                ? terminal?.suppressStopNotice ||
+                  cards.some((card) => {
+                    const last = card.steps.at(-1);
+                    return (
+                      last?.settled &&
+                      !last.executionUnconfirmed &&
+                      (last.status === 'cancelled' ||
+                        last.status === 'interrupted' ||
+                        (last.status === 'completed' && last.browserTask?.phase === 'active')) &&
+                      !card.steps.some(
+                        (step) => step.status === 'unknown' || step.status === 'recovery_required',
+                      )
+                    );
+                  })
                   ? undefined
                   : '你已停止'
                 : activity?.status === 'recovery_required'
@@ -1201,7 +1218,7 @@ export function useConversationProjection(
               <BrowserTaskCard
                 key={card.key}
                 turnId={card.key}
-                messages={card.steps}
+                messages={card.history}
                 cancelling={activity?.status === 'cancelling'}
                 ended={
                   !awaitingReceipt &&
@@ -1627,7 +1644,7 @@ export function useConversationProjection(
           ? [...(browserTasks.get(turnId) ?? [])].flatMap((card) => [
               card.key,
               card.ended,
-              ...card.steps.map(messageSignature),
+              ...card.history.map(messageSignature),
             ])
           : []),
         openFile,

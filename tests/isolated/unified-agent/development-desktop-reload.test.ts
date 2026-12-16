@@ -1,10 +1,18 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { serveDevelopmentReload } from '../../../apps/desktop/electron/development';
 import {
@@ -26,6 +34,11 @@ test('runtime workspace exports are checked before publishing a development Serv
     const agent = join(root, 'packages/agent/src');
     const dependency = join(root, 'node_modules/@kite-ai/agent');
     for (const directory of [source, agent, dependency]) mkdirSync(directory, { recursive: true });
+    // The skill publisher uses the actual UMD package, whose factory requires sibling modules.
+    const jsonc = dirname(Bun.resolveSync('jsonc-parser/package.json', import.meta.dir));
+    const installed = join(root, 'node_modules/jsonc-parser');
+    cpSync(join(jsonc, 'lib/umd'), join(installed, 'lib/umd'), { recursive: true });
+    cpSync(join(jsonc, 'package.json'), join(installed, 'package.json'));
     writeFileSync(
       join(dependency, 'package.json'),
       JSON.stringify({ type: 'module', main: 'index.ts' }),
@@ -38,7 +51,7 @@ test('runtime workspace exports are checked before publishing a development Serv
     writeFileSync(join(agent, 'index.ts'), 'export const revision = 1;');
     writeFileSync(
       join(source, 'main.ts'),
-      "import {revision} from '@kite-ai/agent'; export {revision};",
+      "import {revision} from '@kite-ai/agent'; import {parse} from 'jsonc-parser'; export {revision}; if (!parse('{/*comment*/\"ok\":true}').ok) throw Error('jsonc_unavailable');",
     );
     const output = join(root, 'output');
     const first = await buildDevelopmentService(root, output);
@@ -75,6 +88,12 @@ test('runtime workspace exports are checked before publishing a development Serv
     writeFileSync(plugin, 'export const revision = 2;');
     expect(isDevelopmentServiceSourceEvent(root, 'change', plugin)).toBe(true);
     expect(developmentSourceSha256(root)).not.toBe(firstPluginRevision);
+    const installer = join(root, 'packages/agent/assets/skills/skill-installer/scripts/main.ts');
+    mkdirSync(dirname(installer), { recursive: true });
+    const beforeInstaller = developmentSourceSha256(root);
+    writeFileSync(installer, 'export const revision = 1;');
+    expect(isDevelopmentServiceSourceEvent(root, 'change', installer)).toBe(true);
+    expect(developmentSourceSha256(root)).not.toBe(beforeInstaller);
     for (const path of [
       'packages/agent/src/tools/files-tools.ts',
       'packages/agent/src/tools/git-worktree/empty-bunfig.toml',

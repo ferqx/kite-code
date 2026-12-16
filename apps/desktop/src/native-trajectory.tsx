@@ -626,13 +626,14 @@ function TrajectoryOwner({
       }
       onExport={
         bridge.trajectoryFiles && view.descriptor
-          ? (includeEvidence) => {
+          ? (includeEvidence, diagnostics) => {
               void bridge
                 .trajectoryFiles!.request({
                   method: 'export',
                   generation,
                   snapshot: view.descriptor!,
                   includeEvidence,
+                  ...(diagnostics ? { diagnostics: true as const } : {}),
                 })
                 .catch((cause) => setFailure(errorCode(cause)));
             }

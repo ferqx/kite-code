@@ -186,6 +186,9 @@ export function Approval({
           )}
         </TooltipProvider>
       )}
+      {application && directCopy?.direct === 'session' && (
+        <p className="approval-application-scope">{directCopy.description}</p>
+      )}
       <div className="approval-actions" data-direct={direct ? true : undefined}>
         {status ? (
           <span className="approval-submission" role="status" title={status}>

@@ -53,6 +53,8 @@ Native异常提示沿已观察的原Run生成展示Alert，不写入聊天历史
 
 模型启停的串行后继证明沿 [Service](../../apps/service/README.md#native-provider-与下一次模型绑定) → 原 [HostMutation journal](../../packages/agent/src/storage/sqlite/host-mutations-README.md) → [Client](../../packages/client/README.md) → [Native Main](../../apps/desktop/docs/planning-and-settings.md#native-提供商与模型设置) 交接。仅已应用的模型更新可附完整 `postReadSet`，它绑定原发布候选与实际 ETag；Main 只有在同一热提交、完整 scope 和后续 GET 四字段一致时才生成后继观察。该证明不授权重放、跨身份续写或跳过 CAS；失败、未知、外部变化和冷 journal 不恢复旧队列。renderer 的正常连续交互、同模型合并和关闭设置后后台保存只管理未派发意图，不取消或修改活动 Run 的封存配置。管理页的异常自动恢复只执行GET或原HostMutation ID的结果查询，包含当前Store冷未决项；普通GET不能解除unknown或恢复已丢弃尾部。明确暂态网络错误可重试原afterCommandId校验，只有原scope与proof仍一致才能继续已接受队列。恢复不重发POST、密钥、原secret或远端发现，也不修改活动Run。默认模型与普通模型均可启停，用户配置可保留指向已禁用模型的默认ID；新运行仍须使用已启用且configured的路由，不能自动替代已禁用默认。活动Run及其后续模型请求继续按原封存配置运行，不因该偏好更新取消或重绑定。
 
+内置 [computer-use](../../packages/agent/assets/skills/computer-use/SKILL.md) 的原生程序由 [Service 构建](../../apps/service/scripts/build-skill-cli.ts)分发，Agent 只提供操作说明。默认宿主在校验程序后允许技能声明依赖 `shell.execute`，仍须与本轮工具和调用者能力相交。macOS 桌面操作通过已有的 GUI Shell Job [按应用授权](authorization.md#内置桌面应用操作)，普通 Shell 不增加系统服务访问权限，技能开关不能隔离系统桌面。目录读取不会启动原生程序或请求辅助功能授权。
+
 Native MCP／Skills 全局设置沿[独立用户 API](../../apps/service/README.md#http-oauth-与原认证结果)读取用户配置，不获取当前 Session／Workspace、扫描项目或创建隐藏实体。Skills 目录读取 metadata，本地技能导入与用户安装项卸载由桌面 Main 在固定用户目录内处理；MCP 使用现有 HostMutation 的闭合 user marker 与明确 user transport owner 管理认证和设置连接，协议白名单不执行工具。原 Session Action、来源批准与实际 Tool／Job 权限保持，DB7 以显式记录版本保原 ID 的只读恢复，冷启动不重 POST。当前产品范围归[桌面手册](../handbook/clients/desktop/README.md)，长期理由归[用户级设置决定](../../.agents/notes/implemented/architecture/2026-10-24-user-global-extension-settings.md)。
 
 Native 消息历史在完整基线之后，可按 `message_changes` 能力用持久 `change_event` 游标接续。消息序号只标记顺序。SSE 目标游标唤醒读取，基线取自同一 View，只有整批候选页完成后才按原消息 ID 原子合并并推进已处理游标。同窗口重新打开会话时，Main 独立核实其已读完整基线、当前选择和观察 epoch 后，才允许 Renderer 接续旧快照。缓存回收、连接失效和超预算读数沿原完整分页恢复。正常正文事件跳过 View 全读，Run、权限及执行事实独立核验，元数据变化仍覆盖展示依赖。消息可带内联思考的字节数，思考详情按原执行身份读取。
@@ -121,7 +123,7 @@ Native 编辑重发在 Main 固定原 Store、Session、上下文选择、历史
 
 Agent 的共享系统来源由[固定基础指令](../../packages/agent/src/prompts/agent-contract.md)和[工作环境段](../../packages/agent/src/working-environment.ts)组装。Service 提供当前执行根及可信装配选出的 Shell 方言与解释器版本，Shell 派发仍核独立的执行和授权事实。调整固定提示词及其组装须取得用户明确准许。工作树失败和文件基线冲突的恢复指引随对应工具回执给出，并使用该次调用的原始事实。 [系统提示组装](../../packages/agent/src/model-context.ts) [工作树回执](../../packages/agent/src/tools/git-worktree/README.md#记录与恢复) [文件回执](../../packages/agent/src/tools/files-tools.ts)
 
-配对 macOS 桌面的图形 Shell 通过冻结的工具参数显式申请。应用名称随原请求保存供桌面审批呈现，卡头中的操作目的取自通过所属关系核实的原 Shell Tool 请求。执行以原命令为准。原 Job 取得对应模式的单次直接批准，Store 接纳后实际进入 Aqua 会话。图形命令以当前登录用户权限运行，仍沿持久 Job 和所属 coalition 观察输出与停止。 [授权](authorization.md) · [执行边界](execution-boundary.md) · [设计取舍](../../.agents/notes/implemented/architecture/2026-12-10-macos-gui-shell-auto-review.md)
+除内置程序的固定应用操作外，配对 macOS 桌面的图形 Shell 通过冻结的工具参数显式申请。应用名称随原请求保存供桌面审批呈现，卡头中的操作目的取自通过所属关系核实的原 Shell Tool 请求。执行以原命令为准。原 Job 取得对应模式的单次直接批准，Store 接纳后实际进入 Aqua 会话。图形命令以当前登录用户权限运行，仍沿持久 Job 和所属 coalition 观察输出与停止。 [授权](authorization.md) · [执行边界](execution-boundary.md) · [设计取舍](../../.agents/notes/implemented/architecture/2026-12-10-macos-gui-shell-auto-review.md)
 
 可信宿主或历史绑定向模型提供 `wait_agent` 时，按派发等待在原父 Run 与原 Tool 内执行。无参时 Store 按原等待决策的 Model 完成水位，核实同 Run 的创建及启动新子轮的继续任务，返回准确 carrier。Host 核实原接收资格，Store 保留原接纳事务及该范围的已提交观察位置。等待期间的部分成功由客户端读取原记录，主模型持续休眠。轻量会话视图从封存 Model 提供准确的创建批次和原 Tool 绑定，供 Desktop 在回执抵达前定位同一组。Desktop 从原 Tool 输入、无参等待的实时 Store 投影与准确保存回执取得只读派发事实，按同一父轮的创建组呈现。冷读沿原 Store 事件顺序展示已核实的完成，操作仍由原 Tool 与 Job 的权限决定。工具目录冻结、运行取消及原邮箱接纳边界沿当前契约。普通邮箱观察的十进制游标只定位调用者当前邮箱事件，历史内部游标的格式和恢复见 [Task owner](../../packages/agent/src/extensions/task/README.md#完成通知与观察)。[Desktop 创建组投影](../../apps/desktop/src/native-agent-groups.ts)
 
@@ -237,6 +239,8 @@ Shell 归档仅沿宿主持久确认的成功 producer、暂存目录登记和�
 
 根与 child 使用同一个 Loop 与执行器，根执行组拥有一个 OS owner/generation；child 配置只能选择固定宿主绑定及父允许的工具。每 Run 的定义与来源封存，后台 operation 保留该绑定 lease 直到真实监督终止。Skills/MCP 内容不授予权限；默认 MCP 连接须在普通持久派发之后，不能在配置解析时提前启动。
 
+浏览器脚本执行器停止未确认时继续占用原名额。当前 Runtime 所有脚本名额均因此不可回收时，唤醒并拒绝尚未启动的请求，不释放进程许可，不重放原操作。
+
 Core 使用内置 Shell Job 持久保存的原 Session ID 选择资源队列。每个主会话和每个子会话各有 4 个 Shell 槽，浏览器和其他通用进程任务使用 Runtime 的通用 `process` 槽。工作区或模型传入值不可指定槽位。已派发的 Job 持原槽至资源收尾，排队取消只撤所属等待。权限等待可以复用 Runtime 从 Store 读取的原变更页，收到控制变化后仍按当前原事实重新核对授权。[执行资源与 Shell](../../packages/agent/src/jobs/README.md)
 
 数字 Shell 续读由扩展宿主在原 Store、会话、主体和操作引用范围内观察。持久变更用于唤醒读端，输出页、结算状态及进程停止证明来自原持久记录。读端等待到期只结算这次读取，Job 生命周期继续由原进程 owner 负责。 [Shell 续读契约](../../packages/agent/src/tools/shell.README.md)
@@ -281,6 +285,8 @@ QueueOnly 邮件以原 `agent.message` Command 和 sender Execution scope 的完
 
 Agent Browser 沿原 Tool／browser.session Job／Query／Action 保持所属Session与未知操作合同。原生所有权按平台由Linux PID namespace或macOS独占launchd coalition提供；Native侧栏只观察最新帧，切会话不取消Job。平台、资产、预算、准确停止及本轮真实证据归[Browser owner](../../packages/agent/src/tools/browser/README.md)，不改变公开API或Tool版本，也不把手动网页标签变成Agent执行权。
 
+Native 网页条件等待沿原浏览器 Tool、Action 和页面 Job 保持执行。页面变化仅提示宿主重新观察，不能创建新轮次、扩大授权、重放输入或替用户确认。等待条件、截止与停止归 [Browser](../../packages/agent/src/tools/browser/README.md) 和 [Service](../../apps/service/README.md#受管-browser-默认装配)。
+
 Native 结构化 Browser 的进程槽归实际页面 Job，模型操作沿活动 Run 保管观察与元素身份。固定地址观察批次经原 Tool Host 依序派发，具备导航能力，使用原导航约束且只恢复已封存的工具目录。准确任务页的网址和导航代次用于核对快照及截图，并作为下一项导航的内部输入，由 Main 在实际派发前核对。相同租约内经配对确认未派发的页面变化可以结束批次，原子操作回执仍照常记录。任务终态沿 `browser.session` Job 释放控制。macOS Desktop 的导航和观察代码批次另以 `browser.code_session` Job 保管代码 worker 和它的进程槽。两种批次共用准确页面准入、租约和原操作回执，代码允许派发的方法由宿主校验。
 
 MCP 的 resources/prompts、live-only `mcp.catalogue.refresh` 均是普通 Tool/Action，绑定准确原 connection Job/key/configDigest/generation，read/get 再核成功目录 Execution 与 descriptor digest。刷新不冷连接、不变更原 connection 记录；新 schema 在下一安全 Step 生效。HTTP 凭据在首个目录请求发送前被拒绝时，可按传输提供的未发送证明结算为明确失败。已经派发的请求和独立 Tool 调用仍遵循原有结果边界。runless 调用从真实 Session/Workspace 核当前 selected-server 后才委托外部权限，宽权限不能跳过来源范围。独立 `builtin.mcp.management` 的 `mcp.servers` Query 与 `mcp.server.select` Action 只管理 trusted programmatic registry 的选择；真实六字段 read-set/Workspace identity 与 HostMutation 保原未知回执。默认原始来源、项目批准与认证绑定按[来源提案](../../.agents/notes/proposed/architecture/2026-10-03-scoped-default-mcp-sources.md)继续实施，OAuth原认证合同归[认证边界](mcp-authentication.md)，Native完整设置由[Desktop owner](../../apps/desktop/docs/planning-and-settings.md#native-mcp-完整设置)维护；完整浏览器/vault和平台资格仍按实际验收核对。
@@ -296,6 +302,8 @@ Native 会话窗口共享当前 Profile 的配套 Service。每个 Root 的主�
 Native 全局总览的[后台 Main](../../apps/desktop/electron/background.ts)登记完整公开观察，独立于选中会话；有限 IPC 只指定已观察原执行。停止前 fresh 核同原身份／代次／状态，内部 [caller prepare](../../apps/desktop/electron/caller-journal.ts)只为准确 `execution.cancel` 保存实际后代 Session、根、原主体和 Workspace，普通选中根门禁及冷 GET-only 合同保持。完整原输出复用固定 H，子日志核原载体和固定消息上界／完整 ModelOutput。close/reset只释放 GET，原 Task/Run/Job 的业务状态由 Service/Core 决定；当前源 Store与恢复为新Store的兼容范围分别按[owner](../../apps/desktop/docs/background.md#native-跨会话后台总览)和[实施进度](../plans/unified-agent-refactor-v1-progress.md)核验。
 
 TUI 当前 Session 的[后台 reader](../../packages/ui/src/tui/executions.ts)分别封存当前准入 Store 与快照中原 Job 的 origin/definition/version；恢复历史可读但停止资格仍要求当前出处。完整 child 正文沿实际 carrier/父链及原 Message/Model Execution/Run 证明出处，公共 snapshot 表示当前 Store，封存阅读不借来源 Run 后来的状态改写结果。发布前复核原身份、Model revision 与 child selection；关闭或切选择只释放所属 GET。正式 CLI host 接真实 getRun，公共 API/SQL/Artifact 合同未改变；当前消费者范围及实际恢复证据归[TUI owner](../../packages/ui/src/tui/README.md)和[进度](https://github.com/ferqx/kite-code/blob/6b35a9d9e871737354117ec4d56acdd470722c40/docs/plans/unified-agent-refactor-v1-progress.md#2026-10-10恢复后-tui-后台任务完整读取)，不代替完整平台/维护或阶段退出。
+
+Native 项目技能摘要由配对 Service 根据当前 Store 的已登记工作区读取，适用于插件页和会话引用候选。配对身份只取自服务启动配置。目录读取沿用当前根目录和技能来源校验，独立于会话执行授权，不写入信任记录。显式撤销、外部读取范围变化和外部权限管理仍按[权限管理](../../apps/service/src/permission-management.ts)核验。非配对服务仍要求有效工作区授权。项目技能管理由 [Native Main](../../apps/desktop/electron/caller/project-skill.ts) 核实工作区登记、配置和目录身份。渲染端不能指定文件路径。修改复用工作区配置写入，删除仅在用户确认和登记移除回执核实后将匹配的技能目录移入系统废纸篓。
 
 Native 全局 Skills 目录经 [Main 的有限 reader](../../apps/desktop/electron/skill-catalogue-reads.ts)和公开 `UserSkillCataloguePage`。Main 固定实际attach generation与Store，不接收Session／Workspace或执行authority，open立即登记所属取消域，不排在另一个刷新之后；原 read ID 的 close/next 不能重绑或关闭后复活读取。Main 保留原 revision/cursor，每页 128KiB，renderer 复用公共闭合 verifier 并在穷尽全部页后发布，没有累计条目截断。有限 source 仅为配置位置分类，目录不传路径、正文或授权；独立 `user_skill_document` 预览只接受Store、技能、正文版本和目录revision，沿同一可信用户来源返回最多1MiB UTF-8正文，不接受路径或资源。Main固定实际attach generation／Store并以独立read ID取消，关闭、替换及迟到不影响继任读取；Client和Renderer均核闭合身份。缺执行依赖可供人阅读说明，原模型加载与资源读取门禁保持，正文不进入模型或执行链；目录和页面关闭不创建 Run、改变 SSE 水位或提交业务取消。本地技能由 Native Main 通过目录选择器取得用户选定的目录，在固定用户根内发布。打开、定位与卸载只接收用户安装项 ID 和已读正文版本。Main 核对固定根内的真实目标后，按操作将 `SKILL.md` 交给默认应用、在文件管理器中显示，或将技能目录移入系统废纸篓或回收站。内置技能没有该准入身份。安装和卸载结果通过同源目录重读确认，后续任务使用 Service 的真实技能绑定。实际交付与平台证据归 [Desktop owner](../../apps/desktop/docs/planning-and-settings.md#native-skills-只读目录)。
 
@@ -407,7 +415,7 @@ Native 的已保存 Job 读取只从当前实际 kind=job 详情进入；Main �
 
 公共 `getView` 的 Run/Execution 显示投影使用同 Session 最近200个身份与全部未结束／原unknown身份的并集，去重并保原顺序；不以 lifetime前200项隐藏当前工作。它仍是有限历史与当前事实的投影，不充当完整历史目录，读取不会推进业务或恢复authority。完整Message与输出继续分别分页，当前类型和执行权没有新owner。负责合同与实际长会话证据见[Store owner](../../packages/agent/src/storage/README.md#当前会话视图)。
 
-[Native Desktop](../../apps/desktop/README.md)的 Electron Main 持有预选 Profile、配套 Service、公共 Native Client 与原意图。配套 Service 使用当前 Electron 的 Node 模式，开发和制品的运行时选择沿[Desktop owner](../../apps/desktop/README.md)核对。renderer 只有封闭有限 IPC。原 window/webContents/mainFrame/actual document、generation、CSP/sandbox 与请求预算本地核实。Main 只向同一个已完成真实准入的 paired Client 交接一次初次许可；消费、detach、网络释放或关闭撤销该许可，缓存 serverInfo 不替代后续身份核验。main 的 Model input/output GET 共用最多一个当前 body lease，通过不超过 64KiB IPC chunks 传同一公共 snapshot；renderer 使用公共 Client verifier 核完整结果。视图 detach、refresh 或读取取消不提交业务 cancel，不关闭所属 Service。私有草稿与未知创建 intent 在明确选定的 profile 下保存，发布前核原 Store/CAS/路径，冷重开只查询原创建回执，不第二 POST；损坏和硬链接保留原字节并拒绝。完整目录穷尽固定 upper，超过 200 项仍核每页身份。完整历史同样固定原 Store/Session/selection 与顺序上界，累计数量和字节不构成截断门槛；单 IPC 预算不足时缩小同一 cursor 页面。切换取消所属 GET，迟到页不发布；读取失败保留已有历史并撤销写操作资格。SSE reset 先保存原 Store 全局目录基线，再重读 view/history；startAfter 只定扫描起点，onReady 确认连接，二者都不推进 ACK。模式/trust 与授权目录清除已用真实窗口键盘、丢响应原查询和实际 CAS 核对；旧入口切换、其余完整管理、安装与平台资格仍按证据判断。
+[Native Desktop](../../apps/desktop/README.md)的 Electron Main 持有预选 Profile、配套 Service、公共 Native Client 与原意图。配套 Service 使用当前 Electron 的 Node 模式，开发和制品的运行时选择沿[Desktop owner](../../apps/desktop/README.md)核对。renderer 只有封闭有限 IPC。原 window/webContents/mainFrame/actual document、generation、CSP/sandbox 与请求预算本地核实。Main 只向同一个已完成真实准入的 paired Client 交接一次初次许可；消费、detach、网络释放或关闭撤销该许可，缓存 serverInfo 不替代后续身份核验。main 的 Model input/output GET 共用最多一个当前 body lease，通过不超过 64KiB IPC chunks 传同一公共 snapshot；renderer 使用公共 Client verifier 核完整结果。视图 detach、refresh 或读取取消不提交业务 cancel，不关闭所属 Service。私有草稿与未知创建 intent 在明确选定的 profile 下保存，发布前核原 Store/CAS/路径，冷重开只查询原创建回执，不第二 POST；损坏和硬链接保留原字节并拒绝。完整目录穷尽固定 upper，超过 200 项仍核每页身份。完整历史同样固定原 Store/Session/selection 与顺序上界，累计数量和字节不构成截断门槛；单 IPC 预算不足时缩小同一 cursor 页面。切换取消所属 GET，迟到页不发布；读取失败保留已有历史并撤销写操作资格。SSE reset 先保存原 Store 全局目录基线，再重读 view/history；startAfter 只定扫描起点，onReady 确认连接，二者都不推进 ACK。模式/trust 已用真实窗口键盘、丢响应原查询和实际 CAS 核对。桌面不暴露授权目录读取、清除或原清除回执查询 IPC，共享 Client 接口保持不变；旧入口切换、其余完整管理、安装与平台资格仍按证据判断。
 
 Native 正文里的本机文件链接由用户点击后交给 Main。Main 使用当前会话、原消息／Run 和可信 frame 准入，解析项目内外的可读普通文件，复核规范路径上的私有保护根。只读预览经过会话与文件身份绑定，代码文件使用固定编辑器入口。该能力限于桌面交互，Service 的工具授权、文件变更回执和产物记录沿原契约。 [桌面路径入口](../../apps/desktop/docs/conversation.md#原消息文件路径与常规摘要)
 
@@ -619,6 +627,8 @@ Terminal 与 Native 的 Core Store 选择候选内固定的 SQLite 3.53.4 动态
 Native Provider/Model 的完整设置消费者由 Main 冻结原观察，热秘密只传一次公共 Provider POST；原非秘密申请先落 Desktop DB6，再允许本次提交，冷记录只显式原 GET。Service/Core composite marker 固定原 readSet/operation/身份，vault保存与JSONC发布分别保留已知/未知结果；stored-unpublished 的原 revoke handle 只向认证SDK开放，renderer不获该authority。新模型默认禁用。创建连接或给已有连接新增模型时，可按明确的新增模型名称附带 `initialModelSettings`，只指定启用状态与可选上下文长度；指向已有模型的名称在创建意图前拒绝，已有模型偏好继续通过模型设置 API 修改。已有连接可用 `removeModelNames` 精确删除单个模型：仅接受已有连接 upsert 中的非空、去重、精确名称且不与 `modelNames` 重叠，未知名称、当前默认模型或 `modelRoles.fast` 引用在修改前拒绝，Desktop Main 另按被删模型拒绝本机定时任务（含停用）及未结束运行引用；删除清理对应禁用、上下文覆盖及用户配置引用，保留其他模型、连接和思考强度，不自动改选默认。它们和原连接属于同一请求、原结果核对和配置发布，保留其他连接，完整目录不按 512 项裁切。桌面对新增和已有连接都支持一次填写多行手动模型名称及各自上下文/启用状态，并在模型列表逐行删除。输入区每Session的下一次model/页面临时effort经真实HTTP原命令进入冻结root快照和实际wire，active steer保持文本语义、child自选preset。Profile无三项raw MCP文件时DB6离线资产用专属manifest14，旧版本grammar不扩大，详见[Service owner](../../apps/service/README.md#native-provider-与下一次模型绑定)、[维护 owner](../../packages/agent/src/maintenance/README.md#desktop-db6-与-manifest-v14)。macOS默认OSvault/受控loopback真实Native窗口已验，尚不外推生产远端、MCP窗口或其他平台。
 
 
+Google Workspace 首次连接仅在 [Service 用户 MCP 管理器](../../apps/service/src/user-mcp-management.ts) 的当前异步操作中预览待连接来源。普通读取、其他会话与工具目录看不到临时来源。预览沿用原凭据绑定、登录和工具清单核验，准备就绪后才按原读取版本写入用户配置。取消、未就绪或写入冲突不发布新来源，已保存的服务沿原重连流程处理。
+
 Native MCP 的 renderer通过固定IPC提交有限参数，Main固定真实观察、完整Source read-set和原Store/subject/Session/Workspace身份。来源、认证、连接与Tool授权分别核实；原非秘密申请在第一次POST前FULL保存，冷/foreign只读不重发，迟到GET不能把已确认终态降级。Profile无三项raw MCP文件时DB7使用manifest15，独立codec和原字节上界归[maintenance](../../packages/agent/src/maintenance/README.md#desktop-db7-与-manifest-v15)；实际任一raw文件存在则优先使用[manifest16](../../packages/agent/src/maintenance/README.md#profile-mcp-配置资产与-manifest-v16)，保原声明、决定、引用与UI资产，恢复后的来源准入仍核当前Store和物理scope。UI保存的意图不成为Core或Host权威。可信loopback/公开证书测试装配须在制品构建前固定并入摘要，不进入普通配置/环境，不放宽默认浏览器、Vault或权限。
 
 
@@ -663,7 +673,7 @@ Service 依据实际注册的知识源资格签发系统级内置 Skill 目录�
 
 新模型请求用 `load_skill` 加载正文。`read_file` 读取技能资料时沿本次 Run 选择的准确来源、技能版本及声明路径核验，内置与受管资料地址只提供单文件只读访问。原 Run 封存的 `skills.resource` 继续按原目录恢复，读取回执沿原归属。[Service 知识目录](../../apps/service/README.md#同源-skill-知识目录)
 
-桌面根会话在可用的 `skill-installer` 范围内选择 `skills.install` v1。权限层核对原任务和准确调用，对经核实的纯推荐请求在自动审核前拒绝安装。Service 校验派发回执、原工具尝试及技能快照后发布。明确委托安装且同时请 Kite 推荐的原始输入可登记一次性收尾义务，用既有 completion governance 补一次模型工作。恢复使用原义务、继续出处及封存定义，历史 `skills.register.github` v1 继续消费原确认。两项用户级写入能力均不能继承给子任务。 [技能安装与恢复](../../apps/service/README.md#桌面技能安装与历史注册)
+Windows 受限 Git Bash 与 PowerShell 在 accept_edits 下由附着的 shell.command 承担实际进程审批，父工具仍受权限上限约束。新 Run 加载安装技能只取得操作说明，通过现有 Shell 调用同代 Service 的固定安装程序，沿用 Shell 文件及网络权限。安装程序与桌面市场共享快照发布，不增加模型工具。项目登记按原配置内容及目录身份复核；安装回执不代表模型已加载技能。仅历史 Run 接续与恢复可按原封存身份使用 `skills.install` v1 或 `skills.register.github` v1，保留原审核、确认、收尾义务和发布检查。子任务不继承这两项能力。[技能安装与恢复](../../apps/service/README.md#桌面技能安装与历史注册)
 
 新 Run 的模型目录移除 `propose_mcp_source`。桌面端通过「插件」页新增自定义 MCP，项目配置入口不变。已封存 `mcp.source.register` v1 的原 Run 继续使用准确的历史定义，连接和工具调用仍独立核验。[MCP 来源装配](../../apps/service/README.md#自定义-mcp-表单与启动配置)
 

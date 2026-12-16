@@ -55,6 +55,7 @@ export class NativeTrajectoryFiles {
         bundleId: id,
         snapshot: structuredClone(opened.bundle.snapshot),
         minimumCursor: opened.bundle.minimumCursor,
+        ...(opened.diagnostics ? { diagnostics: true as const } : {}),
       };
     } catch (error) {
       if (error instanceof TrajectoryBundleCleanupError) this.failure = error;

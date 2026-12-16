@@ -46,6 +46,9 @@ export interface PermissionManagementPort {
     input: Identity & { sessionId: string; commandId: string; ifRevision: string },
   ): Promise<PermissionMutation>;
   readMode(input: Identity & { sessionId: string }): Promise<ModeState>;
+  readDesktopSkillScope?(
+    input: Identity & { workspaceId: string },
+  ): Promise<Pick<TrustState, 'revision' | 'canonicalIdentity' | 'externalReadScopeDigest'>>;
   readTrust(input: Identity & { workspaceId: string }): Promise<TrustState>;
   setMode(
     input: Identity & {
@@ -262,6 +265,17 @@ export function createPermissionManagement(options: {
       throw error instanceof AgentError ? error : new AgentError(code);
     }
   }
+  async function workspaceControl(input: Identity & { workspaceId: string }) {
+    const actual = await scopes(input);
+    const control = await actual.host.readHostControl({
+      expectedStoreId: input.expectedStoreId,
+      subjectId: input.subjectId,
+      kind: 'workspace.trust',
+      scope: `workspace:${input.workspaceId}`,
+    });
+    const saved = control.record ? object(control.record.safeRequest) : null;
+    return { actual, control, saved };
+  }
   return {
     async readGrants(input) {
       const host = await runtime(input);
@@ -310,15 +324,24 @@ export function createPermissionManagement(options: {
         defaultRevision: defaults.revision,
       };
     },
+    async readDesktopSkillScope(input) {
+      const { actual, control, saved } = await workspaceControl(input);
+      // Registration permits metadata discovery without granting execution rights.
+      if (
+        (options.writable === false && saved?.canonicalIdentity !== actual.canonicalIdentity) ||
+        (saved &&
+          (saved.trusted !== true ||
+            saved.externalReadScopeDigest !== actual.externalReadScopeDigest))
+      )
+        throw new AgentError('workspace_untrusted');
+      return {
+        revision: control.revision,
+        canonicalIdentity: actual.canonicalIdentity,
+        externalReadScopeDigest: actual.externalReadScopeDigest,
+      };
+    },
     async readTrust(input) {
-      const actual = await scopes(input);
-      const control = await actual.host.readHostControl({
-        expectedStoreId: input.expectedStoreId,
-        subjectId: input.subjectId,
-        kind: 'workspace.trust',
-        scope: `workspace:${input.workspaceId}`,
-      });
-      const saved = control.record ? object(control.record.safeRequest) : null;
+      const { actual, control, saved } = await workspaceControl(input);
       const changed =
         saved !== null &&
         (saved.canonicalIdentity !== actual.canonicalIdentity ||

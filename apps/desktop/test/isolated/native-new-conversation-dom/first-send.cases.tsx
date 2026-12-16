@@ -732,7 +732,7 @@ export function registerFirstSendTests() {
       { held: 'selection', input: '11111111', initialTitle: '11111111' },
       { held: 'models', input: '　雪🙂  1234567尾部', initialTitle: '雪🙂 1234567' },
     ] as const) {
-      const f = fixture(true);
+      const f = fixture(true, true, 'accept_edits', { originalUpdatedAt: 1000 });
       try {
         await act(async () => f.root.render(<NativeDesktop nativeWindow />));
         await f.until(() => !!f.host.querySelector('.native-window-titlebar'));
@@ -744,12 +744,17 @@ export function registerFirstSendTests() {
         const row = f.host.querySelector<HTMLButtonElement>('.session-row[aria-current="page"]')!;
         const header = f.host.querySelector('.session-header .breadcrumb strong')!;
         expect(row.getAttribute('aria-label')).toBe(initialTitle);
+        expect(f.host.querySelector('.session-row') === row).toBe(true);
         expect(header.textContent).toBe(initialTitle);
         expect(row.disabled).toBe(true);
         expect(row.getAttribute('aria-current')).toBe('page');
+        const later = Date.now() + 60_000;
+        await f.publishTime('a', later, 'original');
+        expect(f.host.querySelector('.session-row') === row).toBe(true);
         const editor = f.input()!;
         editor.focus();
         const send = await f.publishFirstCreation(false, false, '');
+        expect(f.host.querySelector('.session-row') === row).toBe(true);
         expect(f.host.querySelector('.session-row[aria-current="page"]') === row).toBe(true);
         expect(row.getAttribute('aria-label')).toBe(initialTitle);
         expect(header.textContent).toBe(initialTitle);
@@ -777,6 +782,16 @@ export function registerFirstSendTests() {
         expect(f.input()).toBe(editor);
         expect(promptValue(editor)).toBe('next editable prompt');
         await f.publishTitle(send.creation.sessionId, '数字会话');
+        expect(f.host.querySelector('.session-row') === row).toBe(true);
+        await f.publishTime(send.creation.sessionId, later - 1000, 'first', true);
+        expect(f.host.querySelector('.session-row') === row).toBe(true);
+        await f.publishTime('a', later + 100, 'original');
+        expect(f.host.querySelector('.session-row') === row).toBe(true);
+        if (held === 'selection') await f.publishTime('a', later + 200, 'next', true);
+        else await f.publishTime(send.creation.sessionId, later - 1000, 'first');
+        expect(f.host.querySelector('.session-row')?.getAttribute('aria-label')).toBe('Original A');
+        await f.publishTime(send.creation.sessionId, later + 1000);
+        expect(f.host.querySelector('.session-row') === row).toBe(true);
         expect(row.getAttribute('aria-label')).toBe('数字会话');
         expect(header.textContent).toBe('数字会话');
         if (held === 'selection') await f.releaseSelection();
@@ -815,7 +830,9 @@ export function registerFirstSendTests() {
       await f.edit('first input left before its creation observation');
       await f.chooseModel();
       await f.click('发送首条消息');
+      const pending = f.host.querySelector('.session-row[aria-current="page"]');
       await f.click('Other B');
+      expect(f.host.querySelector('.session-row') === pending).toBe(true);
       const row = f.host.querySelector('.session-row[aria-current="page"]');
       expect(row?.getAttribute('aria-label')).toBe('Other B');
       const send = await f.publishFirstCreation(true);

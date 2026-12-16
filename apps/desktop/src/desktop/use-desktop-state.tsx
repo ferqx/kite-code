@@ -28,7 +28,6 @@ import type {
   NativeCreation,
   NativeDirectory,
   NativeDraft,
-  NativeGrantFacts,
   NativeHistoryChange,
   NativeState,
   NativeWorktreePreparation,
@@ -87,6 +86,12 @@ import {
   type SessionSectionEditor,
   type StateReadIntent,
 } from './shared';
+
+type FirstSendOrder = {
+  sentAt: number;
+  activeRuns: ReadonlyMap<string, string>;
+  unpublished: ReadonlyMap<string, string>;
+};
 
 export function useDesktopState(
   {
@@ -272,7 +277,17 @@ export function useDesktopState(
     ready: boolean;
     choice?: NativeModelChoice;
   }>({ ready: false });
+  const [firstSendRows, setFirstSendRows] = useState<
+    readonly {
+      creation: NativeCreation['input'];
+      commandId: string;
+      title: string;
+      order: FirstSendOrder;
+      runId?: string;
+    }[]
+  >([]);
   const [firstSubmission, setFirstSubmission] = useState<{
+    firstSendOrder?: FirstSendOrder;
     creation: NativeCreation['input'];
     commandId: string;
     text: string;
@@ -560,7 +575,6 @@ export function useDesktopState(
     nextId: string | null;
   }>();
   const [originalDraft, setOriginalDraft] = useState<NativeDraft>();
-  const [grantFacts, setGrantFacts] = useState<NativeGrantFacts>();
   const [queueFocusKey, setQueueFocusKey] = useState(0);
   const [editor, setEditor] = useState<DesktopEditor>('auto');
   const [settingsRevision, setSettingsRevision] = useState(0);
@@ -797,6 +811,7 @@ export function useDesktopState(
     attachmentIds: readonly string[];
   }>();
   const [firstSendProgress, setFirstSendProgress] = useState<{
+    firstSendOrder?: FirstSendOrder;
     commandId: string;
     generation: number;
     created?: true;
@@ -1104,8 +1119,6 @@ export function useDesktopState(
     setFailedReads,
     parentHistoryVisible,
     state,
-    grantFacts,
-    setGrantFacts,
     preparing,
     noteSaveQueue,
     directory,
@@ -1131,6 +1144,8 @@ export function useDesktopState(
     submittedDrafts,
     draftRevision,
     firstSubmission,
+    firstSendRows,
+    setFirstSendRows,
     setPreparationHandoff,
     preparationDrafts,
     dirtyDrafts,

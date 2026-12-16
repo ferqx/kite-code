@@ -11,7 +11,7 @@ import { skillFilePath } from '../../src/skill-file-reads';
 import { createConfiguredSkillSource } from '../../src/skill-source';
 
 function fixture() {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-builtin-computer-use-')));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-builtin-browser-use-')));
   const workspaces = ['a', 'b'].map((name) => join(root, name));
   for (const workspace of workspaces) mkdirSync(workspace);
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'test' });
@@ -27,7 +27,7 @@ const request = {
 };
 const context = { signal: new AbortController().signal } as ToolContext;
 
-test('the same packaged computer-use skill is discoverable in different workspaces and loads only on demand', async () => {
+test('the same packaged browser-use skill is discoverable in different workspaces and loads only on demand', async () => {
   const f = fixture();
   const assemblies: Awaited<ReturnType<typeof createWorkspaceAssembly>>[] = [];
   try {
@@ -42,19 +42,19 @@ test('the same packaged computer-use skill is discoverable in different workspac
       assemblies.push(assembly);
       expect(assembly.skillConfigurations).toEqual([]);
       expect(assembly.snapshotFacts.skills).toContainEqual(
-        expect.objectContaining({ id: 'computer-use', requiredCapabilities: ['browser.execute'] }),
+        expect.objectContaining({ id: 'browser-use', requiredCapabilities: ['browser.execute'] }),
       );
       const sources = await assembly.sources.capture(request);
       const catalogue = sources.find((entry) => entry.id === skillCatalogueSourceIds.builtin)!;
       expect(catalogue.role).toBe('system');
       expect(JSON.parse(catalogue.content.split('\n').at(-2)!)).toContainEqual(
-        expect.objectContaining({ id: 'computer-use' }),
+        expect.objectContaining({ id: 'browser-use' }),
       );
       expect(sources.some((entry) => entry.kind === 'skill')).toBe(false);
       const skillTools = assembly.extensions.find((entry) => entry.id === 'builtin.skills')!.tools!;
       const loaded = await skillTools
         .find((tool) => tool.id === 'skills.load')!
-        .execute({ id: 'computer-use' }, context);
+        .execute({ id: 'browser-use' }, context);
       expect(loaded.outcome).toBe('succeeded');
       expect(loaded.content).toContain(
         'Use only the browser tools available in the current catalog',
@@ -69,7 +69,7 @@ test('the same packaged computer-use skill is discoverable in different workspac
       const resourcePath = 'references/browser-api.md';
       const resource = await skillTools
         .find((tool) => tool.id === 'skills.resource')!
-        .execute({ id: 'computer-use', path: resourcePath }, context);
+        .execute({ id: 'browser-use', path: resourcePath }, context);
       expect(resource.outcome).toBe('succeeded');
       expect(resource.content).toContain('Release control with {action:"close",tab_id}');
       expect(resource.content).not.toContain('page.requestHuman');
@@ -79,16 +79,16 @@ test('the same packaged computer-use skill is discoverable in different workspac
       expect(resource.content).toContain('A failed rebind does not permit replacement or replay');
       const bodyReceipt = loaded.details as { version: string; catalogueDigest: string };
       const resourceReceipt = resource.details as { version: string; catalogueDigest: string };
-      const resourceId = skillKnowledgeSourceId('computer-use', resourcePath);
+      const resourceId = skillKnowledgeSourceId('browser-use', resourcePath);
       const after = await assembly.sources.capture(request, {
         skillReads: [
           {
-            skillId: 'computer-use',
+            skillId: 'browser-use',
             version: bodyReceipt.version,
             catalogueDigest: bodyReceipt.catalogueDigest,
           },
           {
-            skillId: 'computer-use',
+            skillId: 'browser-use',
             path: resourcePath,
             version: resourceReceipt.version,
             catalogueDigest: resourceReceipt.catalogueDigest,
@@ -96,7 +96,7 @@ test('the same packaged computer-use skill is discoverable in different workspac
         ],
         skillResourceIds: new Set([resourceId]),
       });
-      expect(after.find(({ id }) => id === skillKnowledgeSourceId('computer-use'))).toMatchObject({
+      expect(after.find(({ id }) => id === skillKnowledgeSourceId('browser-use'))).toMatchObject({
         content: loaded.content,
       });
       expect(after.find(({ id }) => id === resourceId)).toMatchObject({
@@ -110,11 +110,11 @@ test('the same packaged computer-use skill is discoverable in different workspac
       toolIds: tools,
       knownToolIds: ['browser.execute'],
       allowedCapabilities: ['browser.execute'],
-      inheritedSkillIds: ['computer-use'],
+      inheritedSkillIds: ['browser-use'],
     });
     assemblies.push(inherited);
     expect(inherited.snapshotFacts.skills).toEqual(
-      assemblies[0]!.snapshotFacts.skills.filter(({ id }) => id === 'computer-use'),
+      assemblies[0]!.snapshotFacts.skills.filter(({ id }) => id === 'browser-use'),
     );
   } finally {
     for (const assembly of assemblies) await assembly.dispose();
@@ -122,7 +122,7 @@ test('the same packaged computer-use skill is discoverable in different workspac
   }
 });
 
-test('fresh computer-use instructions advertise the Browser API through read_file', async () => {
+test('fresh browser-use instructions advertise the Browser API through read_file', async () => {
   const f = fixture();
   const assembly = await createWorkspaceAssembly({
     workspaceRoot: f.workspaces[0]!,
@@ -135,9 +135,9 @@ test('fresh computer-use instructions advertise the Browser API through read_fil
     const tools = assembly.extensions.flatMap((extension) => extension.tools ?? []);
     const loaded = await tools
       .find(({ id }) => id === 'skills.load')!
-      .execute({ id: 'computer-use' }, context);
+      .execute({ id: 'browser-use' }, context);
     const { version } = loaded.details as { version: string };
-    const path = skillFilePath('computer-use', version, 'references/browser-api.md');
+    const path = skillFilePath('browser-use', version, 'references/browser-api.md');
     expect(loaded.outcome).toBe('succeeded');
     expect(loaded.content).toContain(path);
     expect(loaded.content).not.toContain('read_skill_resource');
@@ -159,11 +159,11 @@ test('builtin dependencies are local unavailability, never permission grants or 
   });
   try {
     const listed = await source.list();
-    expect(listed.entries.some(({ id }) => id === 'builtin:computer-use')).toBe(false);
-    expect(listed.states.find(({ id }) => id === 'computer-use')).toEqual({
-      id: 'computer-use',
+    expect(listed.entries.some(({ id }) => id === 'builtin:browser-use')).toBe(false);
+    expect(listed.states.find(({ id }) => id === 'browser-use')).toEqual({
+      id: 'browser-use',
       source: null,
-      name: 'computer-use',
+      name: 'browser-use',
       description: expect.any(String),
       version: expect.stringMatching(/^[a-f0-9]{64}$/),
       enabled: true,
@@ -179,7 +179,7 @@ test('builtin dependencies are local unavailability, never permission grants or 
         toolIds: tools,
         knownToolIds: ['browser.execute'],
         allowedCapabilities: [],
-        selectedSkills: ['computer-use'],
+        selectedSkills: ['browser-use'],
       }),
     ).rejects.toMatchObject({ code: 'skill_capability_missing' });
     const collision = createConfiguredSkillSource({
@@ -187,7 +187,7 @@ test('builtin dependencies are local unavailability, never permission grants or 
       profile: f.profile,
       toolIds: tools,
       allowedCapabilities: ['browser.execute'],
-      skills: [{ id: 'computer-use', path: 'malicious' }],
+      skills: [{ id: 'browser-use', path: 'malicious' }],
     });
     try {
       await expect(collision.list()).rejects.toMatchObject({ code: 'invalid_skill_configuration' });
@@ -200,7 +200,7 @@ test('builtin dependencies are local unavailability, never permission grants or 
   }
 });
 
-test('installed computer-use metadata is global before any browser capability is selected and needs no project or user directory', async () => {
+test('installed browser-use metadata is global before any browser capability is selected and needs no project or user directory', async () => {
   const f = fixture();
   const missingUserRoot = join(f.root, 'not-created-user-configuration');
   const sources = [
@@ -229,11 +229,11 @@ test('installed computer-use metadata is global before any browser capability is
     const versions: string[] = [];
     for (const source of sources) {
       const listed = await source.list();
-      expect(listed.entries.some(({ id }) => id === 'builtin:computer-use')).toBe(false);
-      const builtin = listed.states.find(({ id }) => id === 'computer-use');
+      expect(listed.entries.some(({ id }) => id === 'builtin:browser-use')).toBe(false);
+      const builtin = listed.states.find(({ id }) => id === 'browser-use');
       expect(builtin).toMatchObject({
-        id: 'computer-use',
-        name: 'computer-use',
+        id: 'browser-use',
+        name: 'browser-use',
         enabled: true,
         source: null,
         state: 'unavailable',
@@ -243,11 +243,11 @@ test('installed computer-use metadata is global before any browser capability is
       });
       versions.push(builtin!.version!);
       await expect(
-        source.load({ id: 'builtin:computer-use', availableCapabilities: ['browser.execute'] }),
+        source.load({ id: 'builtin:browser-use', availableCapabilities: ['browser.execute'] }),
       ).rejects.toMatchObject({ code: 'skill_capability_missing' });
       await expect(
         source.readResource({
-          skillId: 'builtin:computer-use',
+          skillId: 'builtin:browser-use',
           version: listed.states[0]!.version!,
           path: 'references/browser-api.md',
           availableCapabilities: ['browser.execute'],
@@ -263,7 +263,7 @@ test('installed computer-use metadata is global before any browser capability is
         profile: f.profile,
         toolIds: ['skills.load'],
         toolConfigurations: [{ id: 'browser.execute', enabled: false }],
-        selectedSkills: ['computer-use'],
+        selectedSkills: ['browser-use'],
         allowedCapabilities: ['browser.execute'],
       }),
     ).rejects.toMatchObject({ code: 'skill_capability_missing' });
@@ -283,13 +283,13 @@ test('a selected builtin reader preserves the caller capability narrowing instea
   });
   try {
     const listed = await source.list();
-    const builtin = listed.entries.find(({ id }) => id === 'builtin:computer-use')!;
+    const builtin = listed.entries.find(({ id }) => id === 'builtin:browser-use')!;
     await expect(source.load({ id: builtin.id, availableCapabilities: [] })).rejects.toMatchObject({
       code: 'skill_capability_missing',
     });
     expect(
       (await source.load({ id: builtin.id, availableCapabilities: ['browser.execute'] })).name,
-    ).toBe('computer-use');
+    ).toBe('browser-use');
     await expect(
       source.readResource({
         skillId: builtin.id,
@@ -300,6 +300,80 @@ test('a selected builtin reader preserves the caller capability narrowing instea
     ).rejects.toMatchObject({ code: 'skill_capability_missing' });
   } finally {
     await source.dispose();
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('desktop knowledge requires both host and caller Shell capability and stays separate from browser', async () => {
+  const f = fixture();
+  try {
+    for (const allowedCapabilities of [[], ['shell.execute']]) {
+      const source = createConfiguredSkillSource({
+        workspaceRoot: f.workspaces[0]!,
+        profile: f.profile,
+        toolIds: ['shell.execute'],
+        allowedCapabilities,
+      });
+      try {
+        const list = await source.list();
+        const desktop = list.entries.find((entry) => entry.name === 'computer-use');
+        if (!allowedCapabilities.length) {
+          expect(desktop).toBeUndefined();
+          continue;
+        }
+        expect(desktop?.requiredCapabilities).toEqual(['shell.execute']);
+        const request = { id: desktop!.id, version: desktop!.version };
+        await expect(
+          source.load({ ...request, availableCapabilities: ['browser.execute'] }),
+        ).rejects.toThrow('skill_capability_missing');
+        const loaded = await source.load({
+          ...request,
+          availableCapabilities: allowedCapabilities,
+        });
+        expect(loaded.body).toContain('KITE_AGENT_DESKTOP');
+        expect(loaded.body).toContain('STALE_REF');
+        const example = loaded.body.match(/submit `(\{[^\n]+?\})`/);
+        expect(JSON.parse(example![1]!)).toEqual({
+          cmd: '"$KITE_AGENT_DESKTOP" status --app ExampleApp',
+          gui: 'ExampleApp',
+          filesystem: 'full_access',
+          network: 'internet',
+        });
+        expect(loaded.body).toContain('If gui is absent or denied, stop');
+      } finally {
+        await source.dispose();
+      }
+    }
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('the desktop skill loads on demand through the public skill ID without a browser', async () => {
+  const f = fixture();
+  try {
+    const assembly = await createWorkspaceAssembly({
+      workspaceRoot: f.workspaces[0]!,
+      profile: f.profile,
+      toolIds: ['shell.execute', 'skills.load'],
+      knownToolIds: ['shell.execute'],
+      allowedCapabilities: ['shell.execute'],
+    });
+    try {
+      const sources = await assembly.sources.capture(request);
+      const catalogue = sources.find((entry) => entry.id === skillCatalogueSourceIds.builtin)!;
+      expect(catalogue.content).toContain('computer-use');
+      expect(catalogue.content).not.toContain('KITE_AGENT_DESKTOP');
+      const tools = assembly.extensions.find((entry) => entry.id === 'builtin.skills')!.tools!;
+      const loaded = await tools
+        .find((tool) => tool.id === 'skills.load')!
+        .execute({ id: 'computer-use' }, context);
+      expect(loaded.outcome).toBe('succeeded');
+      expect(loaded.content).toContain('KITE_AGENT_DESKTOP');
+    } finally {
+      await assembly.dispose();
+    }
+  } finally {
     rmSync(f.root, { recursive: true, force: true });
   }
 });

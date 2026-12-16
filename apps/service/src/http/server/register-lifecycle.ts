@@ -710,6 +710,7 @@ export function registerLifecycle(
       options.skillCatalogue
         ? options.skillCatalogue.list({
             ...query,
+            desktopPaired: options.desktopPaired,
             workspaceId,
             subjectId,
             runtime,

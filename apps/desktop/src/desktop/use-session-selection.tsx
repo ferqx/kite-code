@@ -75,8 +75,6 @@ export function useSessionSelection(
     setFailedReads,
     parentHistoryVisible,
     state,
-    grantFacts,
-    setGrantFacts,
     preparing,
     noteSaveQueue,
     directory,
@@ -489,34 +487,6 @@ export function useSessionSelection(
       throw cause;
     }
   }
-  async function readGrants(nextPage = false) {
-    const scope = state?.selection;
-    if (!bridge || !scope?.canReadPermissionGrants) return;
-    const current = generation.current,
-      nonce = viewIntent.current;
-    const previous = nextPage ? grantFacts?.page : undefined;
-    setGrantFacts(undefined);
-    const value = await bridge.request({
-      method: 'grants.read',
-      generation: current,
-      sessionId: scope.session.id,
-      ...(previous
-        ? {
-            afterSeq: previous.nextAfterSeq!,
-            upperSeq: previous.upperSeq,
-            revision: previous.revision,
-          }
-        : {}),
-    });
-    if (
-      current !== generation.current ||
-      nonce !== viewIntent.current ||
-      selected.current !== scope.session.id
-    )
-      return;
-    if (value && 'observationId' in value && 'page' in value && 'items' in value.page)
-      setGrantFacts({ observationId: value.observationId, page: value.page });
-  }
   async function select(
     sessionId: string,
     keepCurrentDraft = true,
@@ -579,7 +549,6 @@ export function useSessionSelection(
     // Revoke actions now; any retained target display remains presentation only.
     history.current?.pause();
     getWorkspaceView().setModelInputTarget(undefined);
-    setGrantFacts(undefined);
     // Keep the target presentation immediate, but finish the old owner's local
     // save before Main changes its selected authority. Never write it into the target.
     if (savedDraft !== idleDraftQueue) await savedDraft.catch(() => {});
@@ -1026,6 +995,5 @@ export function useSessionSelection(
     select,
     acceptDirectory,
     exitWorktree,
-    readGrants,
   };
 }
