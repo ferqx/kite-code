@@ -261,7 +261,6 @@ function SettingsWorkspace({
             ) : page === 'webSearch' ? (
               state.canReadWebSearch && storeId ? (
                 <NativeBoundWebSearchSettings
-                  onManageProviders={() => changePage('providers')}
                   onWritingChange={onModelWritingChange}
                   bridge={bridge}
                   generation={generation}

@@ -86,7 +86,7 @@ Preview 初次呈现须有当前身份的几何准入与有效原生帧；恢复
 
 ## 网页搜索（可选 Service 能力）
 
-配对 Service 宣告 `web_search_settings` 时，[网页搜索设置](../src/native-web-search-settings.tsx)只提供「搜索提供商」一个选择框。选项为「自动」及 Service 返回的 `bindingChoices`，不由 Renderer 根据模型、名称或历史账户推断。空列表没有手动选项，已失效的选择提示重新绑定，旧 Service 缺少列表时只读。「管理提供商」仍打开「提供商与模型」。搜索账户和自动选择规则见[产品手册](../../../docs/handbook/features/tools-and-approvals.md#网页搜索)。
+配对 Service 宣告 `web_search_settings` 时，[网页搜索设置](../src/native-web-search-settings.tsx)只提供「搜索提供商」一个选择框。选项为「自动」及 Service 返回的 `bindingChoices`，不由 Renderer 根据模型、名称或历史账户推断。空列表没有手动选项，已失效的选择提示重新绑定，旧 Service 缺少列表时只读。搜索账户和自动选择规则见[产品手册](../../../docs/handbook/features/tools-and-approvals.md#网页搜索)。
 
 选择后按原观察修订立即保存，等待期间禁用重复选择并延后离开页面。保存与显式测试使用主进程读取时生成的字符串 `revision`。[请求解码](../electron/decode-native-request.ts)沿用[搜索专用校验](../electron/web-search-ipc.ts)，[主进程](../electron/web-search.ts)再核对修订、作用域和已观察的绑定标识。网络回执丢失时先查原命令，界面再读当前选择，不补发保存。配置冲突或读取失败在原字段处理。打开页面及保存选择均不探测提供商、不创建账户、不接收密钥。会话中展开来源详情仍显示原执行证据中的提供商。[IPC 测试](../test/native-web-search.test.ts) · [选择、冲突与恢复](../test/isolated/native-web-search-settings-dom.test.tsx)
 

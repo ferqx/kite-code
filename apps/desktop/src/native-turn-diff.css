@@ -1,6 +1,11 @@
-.kite-client .message.assistant:has(> .turn-diff) > .message-meta {
+.kite-client .agent-turn-final .message.assistant:has(> .turn-diff) > .message-meta {
+  position: static;
   float: left;
+  margin-block-start: var(--conversation-block-gap);
   margin-inline-end: 12px;
+}
+.kite-client .agent-turn-final:has(.message.assistant > .message-meta + .turn-diff) {
+  padding-block-end: var(--reply-actions-trailing-gap, 8px);
 }
 .kite-client .turn-diff {
   padding-block-start: var(--conversation-block-gap);

@@ -104,6 +104,16 @@ try {
   await summary.waitFor({ timeout: 4000 });
   assert.equal(await summary.count(), 1);
   assert.equal(await summary.getAttribute('aria-expanded'), 'false');
+  const checkPosition = async () => {
+    const time = await page
+      .locator('.message:has(> .turn-diff) > .message-meta time')
+      .boundingBox();
+    const toggle = await summary.boundingBox();
+    assert.ok(time && toggle);
+    assert.ok(toggle.x >= time.x + time.width, JSON.stringify({ time, toggle }));
+    assert.ok(Math.abs(toggle.y + toggle.height / 2 - time.y - time.height / 2) < 2);
+  };
+  await checkPosition();
   assert.match(await summary.innerText(), /2 个文件/);
   assert.match(await summary.innerText(), /差异不完整/);
   assert.equal(await page.locator('.turn-diff-file').count(), 0);
@@ -125,6 +135,7 @@ try {
   await page.getByText('useSearch.ts', { exact: true }).first().waitFor();
   await page.waitForTimeout(350);
   await page.screenshot({ path: join(artifact, 'turn.png') });
+  await checkPosition();
   const turnCard = page.locator('.turn-diff-list');
   assert.equal(await turnCard.locator('[data-slot="file-tree-icon"]').count(), 2);
   assert.equal(await turnCard.getByText('−0', { exact: true }).count(), 0);

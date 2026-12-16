@@ -1,4 +1,3 @@
-import { NativeSettingsHeading } from './native-settings-heading';
 import './native-web-search-settings.css';
 import { Button } from '@kite-ai/ui/desktop';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -13,14 +12,12 @@ export function NativeBoundWebSearchSettings({
   generation,
   storeId,
   sessionId,
-  onManageProviders,
   onWritingChange,
 }: {
   bridge: NativeSettingsRequestPort;
   generation: number;
   storeId: string;
   sessionId?: string;
-  onManageProviders: () => void;
   onWritingChange: (pending: boolean) => void;
 }) {
   const port = useMemo(
@@ -31,7 +28,6 @@ export function NativeBoundWebSearchSettings({
     <NativeWebSearchSettings
       key={JSON.stringify([generation, storeId, sessionId])}
       port={port}
-      onManageProviders={onManageProviders}
       onWritingChange={onWritingChange}
     />
   );
@@ -59,11 +55,9 @@ function selectionHint(facts: SearchView, value: string) {
 
 export function NativeWebSearchSettings({
   port,
-  onManageProviders,
   onWritingChange,
 }: {
   port: SettingsPort;
-  onManageProviders?: () => void;
   onWritingChange?: (pending: boolean) => void;
 }) {
   const field = useId();
@@ -170,30 +164,6 @@ export function NativeWebSearchSettings({
       aria-label="网页搜索设置"
       aria-busy={busy}
     >
-      <NativeSettingsHeading
-        title="网页搜索"
-        actions={
-          onManageProviders && (
-            <Button
-              type="button"
-              variant="ghost"
-              className="search-manage"
-              onClick={onManageProviders}
-            >
-              管理提供商
-              <svg aria-hidden="true" viewBox="0 0 16 16" fill="none">
-                <path
-                  d="m6 4 4 4-4 4"
-                  stroke="currentColor"
-                  strokeWidth="1.4"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </Button>
-          )
-        }
-      />
       <div className="settings-row">
         <span>
           <label htmlFor={field}>

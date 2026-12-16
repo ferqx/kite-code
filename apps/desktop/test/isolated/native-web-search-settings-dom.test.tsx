@@ -52,8 +52,7 @@ test('one provider selector uses only Service choices and reconciles pending, st
   });
   const host = dom.window.document.getElementById('root')!,
     root = createRoot(host);
-  let navigations = 0,
-    reads = 0,
+  let reads = 0,
     tests = 0;
   const writes: SearchDraft[] = [];
   let save = async (_draft: SearchDraft): Promise<SearchView> => {
@@ -75,11 +74,7 @@ test('one provider selector uses only Service choices and reconciles pending, st
         throw Error('never search');
       },
     };
-    await act(async () =>
-      root.render(
-        <NativeWebSearchSettings key={key} port={port} onManageProviders={() => navigations++} />,
-      ),
-    );
+    await act(async () => root.render(<NativeWebSearchSettings key={key} port={port} />));
   };
   const text = () => host.textContent || '';
   try {
@@ -120,8 +115,8 @@ test('one provider selector uses only Service choices and reconciles pending, st
     expect(text()).not.toContain('STALE');
     expect(text()).not.toContain('备用搜索');
     expect(host.querySelector('input,fieldset')).toBeNull();
-    await act(async () => host.querySelector<HTMLButtonElement>('.search-manage')?.click());
-    expect(navigations).toBe(1);
+    expect(text()).not.toContain('管理提供商');
+    expect(host.querySelector('.web-search-preferences > :first-child.settings-row')).toBeTruthy();
     expect(writes).toHaveLength(0);
 
     const pending = Promise.withResolvers<SearchView>();

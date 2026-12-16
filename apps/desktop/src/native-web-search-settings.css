@@ -1,22 +1,3 @@
-.kite-client .search-manage {
-  display: inline-flex;
-  gap: 3px;
-  align-items: center;
-  padding-inline: 7px;
-  color: var(--muted-foreground);
-  font-size: 12px;
-}
-.kite-client .search-manage:hover {
-  color: var(--foreground);
-}
-.kite-client .search-manage svg {
-  width: 12px;
-  height: 12px;
-}
-.kite-client .web-search-preferences .settings-row {
-  border-top: 1px solid var(--border);
-  padding-block: 12px;
-}
 .kite-client .web-search-preferences .settings-row > span {
   min-inline-size: 0;
 }
