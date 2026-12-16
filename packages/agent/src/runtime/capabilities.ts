@@ -21,11 +21,11 @@ import {
 import {
   type AuthorizationCheckBinding,
   freeze,
-  type GlobalChildCapacity,
   type RuntimeBusyReason,
   type RuntimeLifecycleState,
   type RuntimeShutdownOptions,
   type RuntimeShutdownResult,
+  type SessionChildCapacity,
   sealExtension,
 } from './contracts';
 import type { AgentRuntime } from './core';
@@ -99,7 +99,7 @@ export function childLimit(this: AgentRuntime, value = this.options.maxConcurren
   return value;
 }
 
-export function captureGlobalChildCapacity(this: AgentRuntime): GlobalChildCapacity {
+export function captureSessionChildCapacity(this: AgentRuntime): SessionChildCapacity {
   try {
     return this.childLimit(this.options.readMaxConcurrentSubagents?.());
   } catch (error) {
@@ -109,10 +109,10 @@ export function captureGlobalChildCapacity(this: AgentRuntime): GlobalChildCapac
   }
 }
 
-export function sealedGlobalChildCapacity(
+export function sealedSessionChildCapacity(
   this: AgentRuntime,
   configuration: Json,
-): GlobalChildCapacity | undefined {
+): SessionChildCapacity | undefined {
   const capacity =
     configuration && typeof configuration === 'object' && !Array.isArray(configuration)
       ? configuration.globalChildCapacity
@@ -136,30 +136,36 @@ export function childLimitFromRun(this: AgentRuntime, run: RunRecord | null) {
     : this.childLimit();
 }
 
-export function globalChildCapacity(
+export function sessionChildCapacity(
   this: AgentRuntime,
   run: RunRecord | null,
-): GlobalChildCapacity {
+): SessionChildCapacity {
   return run
-    ? (this.sealedGlobalChildCapacity(run.configuration) ?? this.childLimitFromRun(run))
-    : this.captureGlobalChildCapacity();
+    ? (this.sealedSessionChildCapacity(run.configuration) ?? this.childLimitFromRun(run))
+    : this.captureSessionChildCapacity();
 }
 
-export function occupyGlobalChildSlot(this: AgentRuntime) {
-  this.globalChildSlotsUsed++;
+export function occupySessionChildSlot(this: AgentRuntime, sessionId: string, limit?: number) {
+  const slots = this.childSlotsBySession;
+  const used = slots.get(sessionId) ?? 0;
+  // Recovery restores previously admitted work even if the configured limit has fallen.
+  if (limit !== undefined && used >= limit) throw new AgentError('child_capacity_full');
+  slots.set(sessionId, used + 1);
   let released = false;
   return () => {
     if (released) return;
     released = true;
-    this.globalChildSlotsUsed--;
+    const remaining = slots.get(sessionId)! - 1;
+    if (remaining) slots.set(sessionId, remaining);
+    else slots.delete(sessionId);
   };
 }
 
 export function childCapacityMessage(this: AgentRuntime, run: RunRecord): ModelMessage {
-  const limit = this.globalChildCapacity(run);
+  const limit = this.sessionChildCapacity(run);
   const state =
     typeof limit === 'number'
-      ? `Child Agent concurrency limit: ${limit}. Available slots: ${Math.max(0, limit - this.globalChildSlotsUsed)}. Starting a new child Run requires a slot.`
+      ? `Child Agent concurrency limit: ${limit}. Available slots: ${Math.max(0, limit - (this.childSlotsBySession.get(run.sessionId) ?? 0))}. Starting a new child Run requires a slot.`
       : limit === 'invalid_child_capacity'
         ? 'Child Agent creation is unavailable because maxSubagents must be a positive integer.'
         : 'Child Agent creation is unavailable because the global configuration could not be read.';
@@ -254,7 +260,7 @@ export function configurationSnapshot(
   permissions: Permissions | undefined = this.options.permissions,
   toolBehaviors: readonly TrustedToolBehavior[] = this.options.toolBehaviors ?? [],
   checker: AuthorizationCheckBinding | undefined = this.defaultChecker,
-  globalChildCapacity?: GlobalChildCapacity,
+  sessionChildCapacity?: SessionChildCapacity,
 ): Json {
   return {
     modelId,
@@ -274,7 +280,7 @@ export function configurationSnapshot(
     ...(permissions?.toolDispatchOrder ? { toolDispatchOrder: permissions.toolDispatchOrder } : {}),
     ...(snapshot === null ? {} : { snapshot: structuredClone(snapshot) }),
     maxConcurrentSubagents: this.childLimit(limit),
-    ...(globalChildCapacity === undefined ? {} : { globalChildCapacity }),
+    ...(sessionChildCapacity === undefined ? {} : { globalChildCapacity: sessionChildCapacity }),
     extensions: registeredExtensions.map(({ id, version }) => ({ id, version })),
     tools: [...definitions.values()].map((tool) => ({
       id: tool.id,

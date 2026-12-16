@@ -554,8 +554,6 @@ test.skipIf(process.platform !== 'darwin').each(scenarios)(
         configuration.path,
         JSON.stringify({
           modelId: 'fixture',
-          // All four roots share the Service's child slots. Keep three live children per root.
-          ...(!switching && !workerProbeOnly ? { maxSubagents: 12 } : {}),
           models: [
             {
               id: 'fixture',

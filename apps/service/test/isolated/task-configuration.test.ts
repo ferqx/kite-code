@@ -567,7 +567,7 @@ test('the default service sends short naming guidance to the parent and stores s
   }
 }, 20000);
 
-test('active Runs retain their global child limit while new Runs use the changed limit', async () => {
+test('sessions have independent child slots and active Runs retain their original limit', async () => {
   const first = Promise.withResolvers<void>();
   const second = Promise.withResolvers<void>();
   const capacity = (limit: number, available: number) =>
@@ -621,10 +621,15 @@ test('active Runs retain their global child limit while new Runs use the changed
       const messages = requests[index]!;
       expect(messages.at(-1)?.role).toBe('user');
       expect(messages.at(-1)?.content).toContain(capacity(limit, available));
+      // The SDK keeps earlier requests as a prefix. Each new request appends one live snapshot.
+      const prefix = index ? requests[index - 1]! : [];
+      expect(messages.slice(0, prefix.length)).toEqual([...prefix]);
       expect(
-        messages.filter(({ content }) =>
-          JSON.stringify(content)?.includes('Child Agent concurrency limit:'),
-        ),
+        messages
+          .slice(prefix.length)
+          .filter(({ content }) =>
+            JSON.stringify(content)?.includes('Child Agent concurrency limit:'),
+          ),
       ).toHaveLength(1);
       expect(messages.filter(({ role }) => role === 'system')).toEqual(
         requests[0]!.filter(({ role }) => role === 'system'),
@@ -678,13 +683,16 @@ test('active Runs retain their global child limit while new Runs use the changed
     });
     expect((await f.done('cross-root')).status).toBe('applied');
     expect(otherRequests).toHaveLength(2);
-    expect(otherRequests[0]?.at(-1)?.content).toContain(capacity(1, 0));
-    expect(spawnResults(otherRequests[1]!)).toMatchObject([rejected]);
+    expect(otherRequests[0]?.at(-1)?.content).toContain(capacity(1, 1));
+    expect(spawnResults(otherRequests[1]!)).toMatchObject([{ accepted: true }]);
     expect(
       (await f.store.listExecutions(other.sessionId)).filter(
         ({ childSessionId }) => childSessionId !== null,
       ),
-    ).toHaveLength(0);
+    ).toHaveLength(1);
+    await f.submit('still-occupied');
+    expect((await f.done('still-occupied')).status).toBe('applied');
+    expect(requests.at(-1)?.at(-1)?.content).toContain(capacity(1, 0));
     first.resolve();
     second.resolve();
     await until(
@@ -714,7 +722,7 @@ test('active Runs retain their global child limit while new Runs use the changed
 test.each([
   'cancelled',
   'failed',
-] as const)('a child that settles as %s releases the only global slot for a new child', async (terminalStatus) => {
+] as const)('a child that settles as %s releases the only session slot for a new child', async (terminalStatus) => {
   const firstChild = Promise.withResolvers<void>();
   const attempts = new Set<string>();
   const availableSlots: string[] = [];

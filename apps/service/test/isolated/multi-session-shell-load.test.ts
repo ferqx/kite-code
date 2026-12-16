@@ -319,8 +319,6 @@ for (const slots of [4, 16])
         join(profile.profilePath, 'config.jsonc'),
         JSON.stringify({
           modelId: 'mixed-parent',
-          // The default host enforces one global limit across all four roots.
-          maxSubagents: 4 * 3,
           models: ['mixed-parent', 'mixed-child'].map((id) => ({
             id,
             provider: 'compatible',

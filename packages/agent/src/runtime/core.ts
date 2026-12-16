@@ -106,7 +106,7 @@ export class AgentRuntime {
   >();
   readonly defaultChecker: AuthorizationCheckBinding | undefined;
   readonly childSlots = new ChildSlots();
-  globalChildSlotsUsed = 0;
+  readonly childSlotsBySession = new Map<string, number>();
   readonly childAdmissions = new WeakMap<
     JobDefinition,
     (scope: StandaloneScope) => Promise<() => void>
@@ -686,24 +686,26 @@ export class AgentRuntime {
     return capabilitiesOps.childLimit.call(this, ...args);
   }
 
-  captureGlobalChildCapacity() {
-    return capabilitiesOps.captureGlobalChildCapacity.call(this);
+  captureSessionChildCapacity() {
+    return capabilitiesOps.captureSessionChildCapacity.call(this);
   }
 
-  sealedGlobalChildCapacity(...args: Parameters<typeof capabilitiesOps.sealedGlobalChildCapacity>) {
-    return capabilitiesOps.sealedGlobalChildCapacity.call(this, ...args);
+  sealedSessionChildCapacity(
+    ...args: Parameters<typeof capabilitiesOps.sealedSessionChildCapacity>
+  ) {
+    return capabilitiesOps.sealedSessionChildCapacity.call(this, ...args);
   }
 
   childLimitFromRun(...args: Parameters<typeof capabilitiesOps.childLimitFromRun>) {
     return capabilitiesOps.childLimitFromRun.call(this, ...args);
   }
 
-  globalChildCapacity(...args: Parameters<typeof capabilitiesOps.globalChildCapacity>) {
-    return capabilitiesOps.globalChildCapacity.call(this, ...args);
+  sessionChildCapacity(...args: Parameters<typeof capabilitiesOps.sessionChildCapacity>) {
+    return capabilitiesOps.sessionChildCapacity.call(this, ...args);
   }
 
-  occupyGlobalChildSlot() {
-    return capabilitiesOps.occupyGlobalChildSlot.call(this);
+  occupySessionChildSlot(sessionId: string, limit?: number) {
+    return capabilitiesOps.occupySessionChildSlot.call(this, sessionId, limit);
   }
 
   childCapacityMessage(...args: Parameters<typeof capabilitiesOps.childCapacityMessage>) {

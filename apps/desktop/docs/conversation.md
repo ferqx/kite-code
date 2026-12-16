@@ -547,7 +547,7 @@ Native 的侧栏打开入口对当前父会话及同一在途选择去重，重�
 
 ### 多会话并发与窗口切换
 
-[多会话窗口回归](../test/isolated/native-multi-session-stream-electron.test.ts)在隔离的用户配置中设置 `maxSubagents: 12`。同一 Service 的 4 个主会话共享[并发名额](../../../docs/handbook/features/models-and-configuration.md)，每个主会话同时运行 3 个子 Agent。双会话切换用例保留默认配置。
+[多会话窗口回归](../test/isolated/native-multi-session-stream-electron.test.ts)使用默认配置。同一 Service 的 4 个主会话各自拥有[并发名额](../../../docs/handbook/features/models-and-configuration.md)，每个主会话同时运行 3 个子 Agent。双会话切换用例保留默认配置。
 
 受控模型提供 16 条流。120 次切换验证模型选择、私有草稿、父子正文隔离、取消读取和模型调用次数。停止某个父树或单个子任务后，其余任务继续运行。[输出文件读取](../src/native-output-files.tsx)按会话、轮次和来源发布分页状态。翻页回调只引用当前页和翻页所需的状态，避免通过旧的来源表保留历次会话页面。内存测量方法见[多会话压力回归](background.md#多会话压力回归)。
 

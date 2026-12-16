@@ -285,7 +285,7 @@ export async function run(
       bindings.toolBehaviors,
       authorizationCheck,
       this.options.readMaxConcurrentSubagents
-        ? this.globalChildCapacity(continuationRun)
+        ? this.sessionChildCapacity(continuationRun)
         : undefined,
     );
     const write = {
@@ -660,7 +660,7 @@ export async function rebuildRunBinding(
       resolved.permissions,
       catalogue.toolBehaviors,
       checker,
-      this.sealedGlobalChildCapacity(run.configuration),
+      this.sealedSessionChildCapacity(run.configuration),
     );
 
     const binding: RunBinding = {

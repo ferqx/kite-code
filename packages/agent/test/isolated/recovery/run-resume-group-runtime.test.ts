@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createArtifactStore } from '../../../src/artifacts';
-import { createRuntime } from '../../../src/runtime';
+import { AgentRuntime } from '../../../src/runtime/core';
 import { openSqliteStore } from '../../../src/sqlite';
 import type { Store } from '../../../src/storage/port';
 import { groupOptions } from './run-resume-group-fixture';
@@ -78,7 +78,7 @@ for (const mode of [
       { stdout: 'pipe', stderr: 'pipe' },
     );
     let store: Awaited<ReturnType<typeof openSqliteStore>> | undefined;
-    let runtime: ReturnType<typeof createRuntime> | undefined;
+    let runtime: AgentRuntime | undefined;
     try {
       await until(async () => existsSync(join(directory, 'ready.json')));
       const ready = JSON.parse(readFileSync(join(directory, 'ready.json'), 'utf8')) as {
@@ -233,7 +233,7 @@ for (const mode of [
                   },
                 })
               : store;
-        runtime = createRuntime({
+        runtime = new AgentRuntime({
           store: runtimeStore,
           artifacts: createArtifactStore({ profile, store }),
           ...options,
@@ -341,6 +341,13 @@ for (const mode of [
         expect(receipt.receipt).toMatchObject({ outcome: 'run_resumed', runId: ready.runId });
         if (seedMode === 'group_approval') {
           expect(cards).toHaveLength(3);
+          const recovered = runtime;
+          expect(recovered.childSlotsBySession.get('s')).toBe(3);
+          expect(() => recovered.occupySessionChildSlot('s', 3)).toThrow('child_capacity_full');
+          const releaseOther = recovered.occupySessionChildSlot('other', 3);
+          expect(recovered.childSlotsBySession.get('other')).toBe(1);
+          releaseOther();
+          expect(recovered.childSlotsBySession.get('s')).toBe(3);
           expect(readFileSync(join(directory, 'ledger'), 'utf8').includes('effect:')).toBe(false);
           for (const card of cards) {
             expect(
@@ -366,6 +373,12 @@ for (const mode of [
             (await store!.getRun(ready.runId))?.status ===
             (mode === 'group_handoff_cancel' ? 'cancelled' : 'completed'),
         );
+        if (seedMode === 'group_approval') {
+          await until(async () => !runtime!.childSlotsBySession.has('s'));
+          const release = runtime.occupySessionChildSlot('s', 1);
+          release();
+          expect(runtime.childSlotsBySession.size).toBe(0);
+        }
         if (mode === 'group_dynamic_history') {
           expect(historicalReads).toBeGreaterThan(0);
           expect(activeReads).toBeGreaterThan(0);

@@ -1018,10 +1018,9 @@ export function childDefinition(
       if (this.options.readMaxConcurrentSubagents) {
         const { run } = await this.nearestParentRun(origin);
         parent.signal.throwIfAborted();
-        const limit = this.globalChildCapacity(run);
+        const limit = this.sessionChildCapacity(run);
         if (typeof limit !== 'number') throw new AgentError(limit);
-        if (this.globalChildSlotsUsed >= limit) throw new AgentError('child_capacity_full');
-        reservedRelease = this.occupyGlobalChildSlot();
+        reservedRelease = this.occupySessionChildSlot(parent.command.sessionId, limit);
         return;
       }
       assertParentTools(configured.binding.definitions, configured.binding.extensions);
@@ -1032,7 +1031,7 @@ export function childDefinition(
     },
     reserveForResume: () => {
       if (this.options.readMaxConcurrentSubagents && !reservedRelease)
-        reservedRelease = this.occupyGlobalChildSlot();
+        reservedRelease = this.occupySessionChildSlot(parent.command.sessionId);
     },
     disposeUnused: async () => {
       if (!task) await releaseConfigured();

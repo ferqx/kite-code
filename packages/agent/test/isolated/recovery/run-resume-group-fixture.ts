@@ -23,6 +23,7 @@ export function groupOptions(
   | 'resolveRunConfiguration'
   | 'resolveRecoveryRunConfiguration'
   | 'childConfigurations'
+  | 'readMaxConcurrentSubagents'
   | 'permissions'
   | 'resolveChildRunConfiguration'
 > {
@@ -236,6 +237,7 @@ export function groupOptions(
   };
   return {
     permissions,
+    ...(mode === 'group_approval' ? { readMaxConcurrentSubagents: () => 3 } : {}),
     resolveRunConfiguration: async () => configuration,
     resolveRecoveryRunConfiguration: async () => configuration,
     ...(mode === 'group_background_job'

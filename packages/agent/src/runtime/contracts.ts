@@ -300,7 +300,7 @@ export interface ChildAgentConfiguration extends RunConfiguration {
   readonly inputSchema?: JsonSchema;
 }
 
-export type GlobalChildCapacity = number | 'invalid_child_capacity' | 'child_capacity_unavailable';
+export type SessionChildCapacity = number | 'invalid_child_capacity' | 'child_capacity_unavailable';
 
 export function matchesRecoveryConfiguration(current: Json, saved: Json): boolean {
   return canonicalJson(current) === canonicalJson(saved);

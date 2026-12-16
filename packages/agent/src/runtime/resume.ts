@@ -161,7 +161,7 @@ export async function resumeRun(
         resolved?.permissions,
         catalogue.toolBehaviors,
         checker,
-        this.sealedGlobalChildCapacity(state.run.configuration),
+        this.sealedSessionChildCapacity(state.run.configuration),
       );
       let permissions = resolved?.permissions;
       let readStepCapabilities = resolved?.readStepCapabilities;
@@ -945,7 +945,7 @@ export async function resumeJobReport(
         binding.permissions,
         catalogue.toolBehaviors,
         checker,
-        this.sealedGlobalChildCapacity(parent.configuration),
+        this.sealedSessionChildCapacity(parent.configuration),
       );
       if (canonicalJson(configuration) !== canonicalJson(parent.configuration))
         throw new AgentError('report_configuration_mismatch');
