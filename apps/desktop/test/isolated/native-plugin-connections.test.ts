@@ -11,6 +11,7 @@ import {
 import { directory } from '../../../../packages/plugins/scripts/sync-plugin-tools';
 import type { NativeCaller } from '../../electron/caller/core';
 import { invokeSettings } from '../../electron/caller/settings';
+import { GlobalPluginTools } from '../../electron/global-plugin-tools';
 import { decodeNativeRequest } from '../../electron/native-ipc';
 import { isNativeSettingsRequest } from '../../src/native-settings-bridge';
 import { pluginConnectionsFixture, pluginScope } from '../plugin-connections.fixture';
@@ -758,4 +759,42 @@ test('the TLS preference accepts only the current store and a boolean, never req
     expect(isNativeSettingsRequest(value)).toBeFalse();
     expect(() => decodeNativeRequest(value)).toThrow();
   }
+});
+
+test('account catalogue capacity bounds live reads without blocking later applications', async () => {
+  const cache = new GlobalPluginTools();
+  const gate = Promise.withResolvers<void>();
+  let loads = 0;
+  const read = (serverId: string) =>
+    cache.read(
+      async (input) => {
+        if (input.operation === 'status')
+          return {
+            kind: 'status',
+            credentialPresent: true,
+            requiresLogin: false,
+            observation: 'valid',
+          };
+        loads++;
+        await gate.promise;
+        return { kind: 'tools', snapshot: serverId, protocol: 'test', tools: [] };
+      },
+      {
+        expectedStoreId: 'store',
+        pluginId: serverId,
+        serverId,
+        revision: 'revision',
+        installation: 'installed',
+      },
+      () => {},
+    );
+  const active = Array.from({ length: 8 }, (_, i) => read(String(i)));
+  await expect(read('ninth')).rejects.toThrow('mcp_plugin_catalogue_unavailable');
+  gate.resolve();
+  await Promise.all(active);
+  await read('7');
+  expect(loads).toBe(8);
+  expect((await read('ninth')).snapshot).toBe('ninth');
+  expect(loads).toBe(9);
+  cache.reset();
 });

@@ -355,8 +355,7 @@ function SourceControls({
   const account =
     !appName || !facts
       ? undefined
-      : !facts.credentialPresent &&
-          !(facts.ready && pluginApp(plugin.marketplaceEntryId)?.automatic)
+      : !facts.credentialPresent && !facts.anonymousReady
         ? 'missing'
         : facts.loginAllowed
           ? 'reauth'

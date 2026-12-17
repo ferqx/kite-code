@@ -102,6 +102,26 @@ export function createCredentialVault(options: { backend?: CredentialBackend } =
     });
     return pending;
   };
+  // Bind readback to the failed mutation. A later write retires this proof even
+  // if it restores identical bytes. Never retain the original secret for lookup.
+  const fingerprint = (value: string) => createHash('sha256').update(value).digest('hex');
+  function readback(key: string, observed: number, expected: string | null) {
+    return async (assertCurrent: () => void) => {
+      assertCurrent();
+      if (epoch(key) !== observed) return false;
+      let value: string | null;
+      try {
+        value = await backend().resolve(key);
+      } catch {
+        return false;
+      }
+      assertCurrent();
+      if (epoch(key) !== observed || (value === null ? null : fingerprint(value)) !== expected)
+        return false;
+      if (expected !== null) removedOwned.delete(key);
+      return true;
+    };
+  }
   async function withOwnedValue<T>(
     scope: OwnedCredentialScope,
     use: (value: string | null, assertCurrent: () => void) => T,
@@ -127,18 +147,36 @@ export function createCredentialVault(options: { backend?: CredentialBackend } =
     readOwned(scope: OwnedCredentialScope): Promise<string | null> {
       return withOwnedValue(scope, (value) => value);
     },
-    async writeOwned(scope: OwnedCredentialScope, value: string): Promise<void> {
+    async writeOwned(
+      scope: OwnedCredentialScope,
+      value: string,
+      onUnknown?: (check: ReturnType<typeof readback>) => void,
+    ): Promise<void> {
       const key = ownedKey(scope),
         captured = ownedValue(value);
       const observed = epoch(key) + 1;
-      await mutateOwned(key, (selected) => selected.put(key, captured));
+      try {
+        await mutateOwned(key, (selected) => selected.put(key, captured));
+      } catch (error) {
+        onUnknown?.(readback(key, observed, fingerprint(captured)));
+        throw error;
+      }
       checkEpoch(key, observed);
       removedOwned.delete(key);
     },
-    async removeOwned(scope: OwnedCredentialScope): Promise<void> {
+    async removeOwned(
+      scope: OwnedCredentialScope,
+      onUnknown?: (check: ReturnType<typeof readback>) => void,
+    ): Promise<void> {
       const key = ownedKey(scope);
+      const observed = epoch(key) + 1;
       removedOwned.add(key); // Blocks this authority before deletion; failed OS deletion is not success.
-      await mutateOwned(key, (selected) => selected.remove(key));
+      try {
+        await mutateOwned(key, (selected) => selected.remove(key));
+      } catch (error) {
+        onUnknown?.(readback(key, observed, null));
+        throw error;
+      }
     },
     async statusOwned(scope: OwnedCredentialScope): Promise<OwnedCredentialStatus> {
       const key = ownedKey(scope),

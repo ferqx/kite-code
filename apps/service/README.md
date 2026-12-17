@@ -25,6 +25,8 @@
 
 [连接管理器](src/mcp-connection-manager.ts)为每个所有者独立管理连接。应用和用户设置复用认证策略、OAuth 凭据提供器、工具发现前后校验和关闭去重。关闭结果不明时保留原连接，禁止直接替换。应用按安装实例校验，用户设置按原来源和操作校验，只读取目录。具体服务的授权头、地址探测和 REST 转换归[应用适配器](src/mcp-app-adapters.ts)。[服务证书](src/mcp-service-certificate.ts)只在目标 HTTPS 的 TLS 上下文中使用。
 
+内置应用 OAuth 写入或删除结果未知时，[原操作查询](src/plugin-authorization-handler.ts)在同一安装和账号锁下核对[凭据存储](../../packages/agent/src/config/README.md)的实际结果。确认后更新原回执并刷新或关闭连接。核对不重发授权或撤销请求，不能用本地记录推断远端撤销或资源清理成功。
+
 标准 MCP 应用由[应用声明](../../packages/plugins/src/catalogue/standard-mcp.ts)生成目录和固定发布记录。[账号层](src/plugin-accounts.ts)按已核验安装绑定选择自动、OAuth 或 Bearer。自动模式下，未保存凭据时由[应用连接](src/profile-app-connections.ts)匿名握手，不构造令牌。服务返回 401 后，[认证处理](src/plugin-authorization-handler.ts)仅在用户的连接操作中使用挑战信息继续 OAuth。后台恢复不打开浏览器。匿名就绪与凭据存在分别报告，工具仍按调用权限执行。回归见[独立账号测试](test/isolated/plugin-authorization.fixture.ts)。
 
 Memos、思源、Joplin 和 Zotero 以[固定安装身份](../../packages/plugins/src/releases.ts)绑定独立凭据。声明中的 .invalid 地址仅作身份标识，禁止公开目录探测。传输在核对安装和凭据版本后选择实际地址。Memos 将 HTTPS 地址与令牌作为同一条凭据保存，走公网地址校验和代理策略，发送前重新比对地址。Joplin 只向本机 41184 的 /mcp 请求附加 token 查询参数。Zotero 只向本机 23120 的 /mcp 发起请求，本机授权标记不发送。[思源适配器](src/siyuan-mcp.ts)只向本机 6806 发起固定内核请求，在初始化时验证笔记本列表，工具调用支持搜索、读取和更新块。三种本机服务均直连，不允许重定向，依赖本机相应端口由目标程序持有。

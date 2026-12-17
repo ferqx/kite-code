@@ -86,7 +86,7 @@ export function NativeAppControls({
   const [editing, setEditing] = useState(false);
   const blocked = reading || !!busy || pending || !facts?.canWrite;
   const token = facts?.registryCredential;
-  const configured = facts?.credentialPresent;
+  const configured = facts?.credentialPresent || facts?.anonymousReady;
   const showForm = token && (!configured || editing);
   const ready = facts?.ready === true;
   // Keep the hand-off stable while the credential read and connection submit are in flight.
@@ -164,7 +164,7 @@ export function NativeAppControls({
                     ? uiText('tokenSaved')
                     : uiText('appControlsAuthorized', [name])}
               </p>
-              {configured && !showForm && next !== 'login' && !failed && (
+              {facts.credentialPresent && !showForm && next !== 'login' && !failed && (
                 <span className="plugin-settings-detail-note">
                   {token && !localGrant ? uiText('thisToken') : uiText('thisAuthorization')}
                   {uiText('appliesToAllWorkspaces')}

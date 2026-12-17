@@ -167,7 +167,11 @@ export interface McpSourceConfigurationOptions {
   profile: ProfileSelection;
   runtime: () => Host;
   credentialVault: { resolve(ref: string): Promise<string> } & Partial<
-    McpOAuthVault & Pick<ReturnType<typeof createCredentialVault>, 'withOwnedValue' | 'removeOwned'>
+    McpOAuthVault &
+      Pick<
+        ReturnType<typeof createCredentialVault>,
+        'withOwnedValue' | 'removeOwned' | 'writeOwned'
+      >
   >;
   variables?: () => Readonly<Record<string, string>>;
   environment?: McpEnvironmentReader;

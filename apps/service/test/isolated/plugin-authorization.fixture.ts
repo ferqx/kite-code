@@ -312,11 +312,33 @@ writeFileSync(
     ],
   }),
 );
+const backend = createTemporaryCredentialBackend();
+let uncertainRemoval = false;
+let blockReadback = false;
+let uncertainGrant = false;
 const accountOptions = {
   profile,
   userConfigurationPath: configPath,
   observerSubjectId: 'user',
-  credentialBackend: createTemporaryCredentialBackend(),
+  credentialBackend: {
+    ...backend,
+    async resolve(id: string) {
+      if (blockReadback) throw Error('backend offline');
+      return backend.resolve(id);
+    },
+    async remove(id: string) {
+      await backend.remove(id);
+      if (uncertainRemoval) {
+        blockReadback = true;
+        throw Error('lost deletion acknowledgement');
+      }
+    },
+    async put(id: string, value: string) {
+      await backend.put(id, value);
+      if (uncertainGrant && value.includes('"tokenRevision"'))
+        throw Error('lost grant acknowledgement');
+    },
+  },
 };
 const http = {
   allowLoopbackForTests: true,
@@ -956,6 +978,22 @@ try {
   await wait(learnAuth.commandId, 'completed', learn);
   assert.equal((await status(learn)).credentialPresent, true);
   assert.equal(connections.ready(expectedStoreId, learn.pluginId, learn.serverId), true);
+  uncertainRemoval = true;
+  const clearing = await operation('clear', learn);
+  await wait(clearing.commandId, 'outcome_unknown', learn);
+  blockReadback = false;
+  assert.equal((await status(learn)).submission?.phase, 'outcome_unknown');
+  await wait(clearing.commandId, 'completed', learn);
+  uncertainRemoval = false;
+  assert.equal((await status(learn)).credentialPresent, false);
+  uncertainGrant = true;
+  const again = await operation('login', learn);
+  await wait(again.commandId, 'pending', learn);
+  await callback();
+  await wait(again.commandId, 'completed', learn);
+  uncertainGrant = false;
+  assert.equal((await status(learn)).requiresLogin, false);
+  assert.equal(launches.length, browsers + 2);
   console.log('verified global plugin account');
 } finally {
   releaseGitHub.resolve();

@@ -19,6 +19,10 @@ type Connection = {
 type Binding = NonNullable<
   ReturnType<NonNullable<McpSourceConfigurationOptions['pluginAccountBinding']>>
 >;
+export type AccountPublication = {
+  check: (assertCurrent: () => void) => Promise<boolean>;
+  unsupported?: boolean;
+};
 type AppOperation = Extract<AppAccountInput, { operation: 'login' | 'revoke' | 'clear' }>;
 type TokenOperation =
   | Extract<AppAccountInput, { operation: 'save' }>
@@ -163,6 +167,7 @@ export function createPluginAccounts({
     )
       throw new McpOAuthSessionError('mcp_credential_store_unavailable');
     const vault = credentialVault as McpOAuthVault;
+    const { writeOwned, removeOwned } = credentialVault;
     const scope = pluginOAuthScope(
       profile.profileAccessKey,
       expectedStoreId,
@@ -331,10 +336,35 @@ export function createPluginAccounts({
           release?.();
         }
       },
+      async confirmPublication(expected: AccountPublication, signal: AbortSignal) {
+        const release = await acquireUserMcpOAuth(scope, signal);
+        try {
+          await verify();
+          assertCurrent();
+          signal.throwIfAborted();
+          if ((await vault.statusOwned(scope)) !== 'available') return false;
+          if (
+            !(await expected.check(() => {
+              signal.throwIfAborted();
+              assertCurrent();
+            }))
+          )
+            return false;
+          await verify();
+          signal.throwIfAborted();
+          assertCurrent();
+          oauthChallenges.delete(scope.ownerDigest);
+          rejectedAppGrants.delete(scope.ownerDigest);
+          return true;
+        } finally {
+          release();
+        }
+      },
       async authorize(
         request: AppOperation,
         signal: AbortSignal,
         progress: (stage: 'browser' | 'callback') => void,
+        record: (publication: AccountPublication) => void,
       ) {
         const timeout = AbortSignal.timeout(15000);
         const release = await acquireUserMcpOAuth(scope, AbortSignal.any([signal, timeout])).catch(
@@ -350,8 +380,24 @@ export function createPluginAccounts({
           signal.throwIfAborted();
           assertCurrent();
           const challenge = oauthChallenges.get(scope.ownerDigest);
+          let unsupported = false;
+          let callbackReceived = false;
           const session = createMcpOAuthSession({
-            vault,
+            vault: {
+              resolve: (ref) => vault.resolve(ref),
+              statusOwned: (owner) => vault.statusOwned(owner),
+              readOwned: (owner) => vault.readOwned(owner),
+              writeOwned(owner, value) {
+                return writeOwned.call(credentialVault, owner, value, (check) => {
+                  if (callbackReceived) record({ check });
+                });
+              },
+              removeOwned(owner) {
+                return removeOwned.call(credentialVault, owner, (check) => {
+                  if (request.operation !== 'login') record({ check, unsupported });
+                });
+              },
+            },
             scope,
             signal,
             serverUrl: binding.endpoint,
@@ -362,17 +408,22 @@ export function createPluginAccounts({
             now: oauth?.now,
             resourceMetadataUrl: challenge?.resourceMetadataUrl,
             scopes: challenge?.scopes,
-            desktopLogin: { verify, progress },
+            desktopLogin: {
+              verify,
+              progress(stage) {
+                if (stage === 'callback') callbackReceived = true;
+                progress(stage);
+              },
+            },
           });
-          let unsupported = false;
           if (request.operation === 'login') {
             if (status.requiresLogin) await session.login();
           } else if (request.operation === 'clear') {
             await session.clear();
           } else if ((await session.revoke()) === 'not_supported') {
             // Keep the same installation and grant locked through local removal.
-            await session.clear();
             unsupported = true;
+            await session.clear();
           }
           oauthChallenges.delete(scope.ownerDigest);
           rejectedAppGrants.delete(scope.ownerDigest);

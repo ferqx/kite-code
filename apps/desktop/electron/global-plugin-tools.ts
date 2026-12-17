@@ -44,7 +44,19 @@ export class GlobalPluginTools {
     const old = this.reads.get(serverId);
     if (old && old.key === key && old.expires > Date.now()) return old.result;
     old?.controller.abort();
-    if (!old && this.reads.size >= 8) throw unavailable();
+    if (!old && this.reads.size >= 8) {
+      // Pending reads have infinite expiry. Only evict completed catalogues.
+      let victim: string | undefined;
+      let earliest = Infinity;
+      for (const [id, read] of this.reads) {
+        if (read.expires < earliest) {
+          victim = id;
+          earliest = read.expires;
+        }
+      }
+      if (victim === undefined) throw unavailable();
+      this.reads.delete(victim);
+    }
     const controller = new AbortController();
     const signal = controller.signal;
     const load = async () => {

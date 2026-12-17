@@ -196,9 +196,32 @@ test('failed owned removal reports failure, blocks the same authority, and does 
     },
   });
   await vault.writeOwned(scope, 'original');
-  await expect(vault.removeOwned(scope)).rejects.toThrow('credential_unavailable');
+  const proof = deferred<(assertCurrent: () => void) => Promise<boolean>>();
+  await expect(vault.removeOwned(scope, proof.resolve)).rejects.toThrow('credential_unavailable');
+  const confirm = await proof.promise;
+  expect(await confirm(() => {})).toBe(false);
   expect(await vault.readOwned(scope)).toBeNull();
   expect(await createCredentialVault({ backend }).readOwned(scope)).toBe('original');
   await vault.writeOwned(scope, 'explicit-new-login');
   expect(await vault.readOwned(scope)).toBe('explicit-new-login');
+});
+
+test('a later write retires a failed publication proof even for identical material', async () => {
+  const backend = createTemporaryCredentialBackend();
+  const vault = createCredentialVault({
+    backend: {
+      ...backend,
+      async put(key, value) {
+        await backend.put(key, value);
+        throw Error('acknowledgement unavailable');
+      },
+    },
+  });
+  const proof = deferred<(assertCurrent: () => void) => Promise<boolean>>();
+  await vault.removeOwned(scope);
+  await expect(vault.writeOwned(scope, 'new', proof.resolve)).rejects.toThrow();
+  const confirm = await proof.promise;
+  await expect(vault.writeOwned(scope, 'new')).rejects.toThrow();
+  expect(await confirm(() => {})).toBe(false);
+  expect(await vault.readOwned(scope)).toBeNull();
 });

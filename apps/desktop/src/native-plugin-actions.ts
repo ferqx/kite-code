@@ -110,10 +110,11 @@ export function createPluginActions(bridge: NativeSettingsRequestPort, scope: Sc
       serverId,
       observationId,
       credentialPresent,
+      ...(anonymousReady && { anonymousReady }),
       canWrite: true,
       admitted: usable && source ? source.admitted : true,
       canConnect: !!(usable && source?.canWrite && source.canConnect),
-      ready: !source ? anonymousReady : usable ? source.ready : false,
+      ready: sessionId && workspaceId ? (usable ? source?.ready : false) : anonymousReady,
       loginAllowed: requiresLogin,
       canClearAuthorization: !token && credentialPresent,
       ...(token

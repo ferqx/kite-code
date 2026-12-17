@@ -280,7 +280,11 @@ export async function verifyGlobalPluginAccounts() {
     await button('在外部浏览器重新授权').waitFor();
     assert.equal(await detail.getByText('已授权 Linear', { exact: true }).count(), 0);
     await close();
-    await appCard('linear').getByText('需重新授权', { exact: true }).waitFor();
+    // The market shows installation and the available action. Reauthorization
+    // is explained in the detail, and a rejected account cannot offer a trial.
+    await appCard('linear').getByText('已安装', { exact: true }).waitFor();
+    await button('管理 Linear').waitFor();
+    assert.equal(await button('试用 Linear').count(), 0);
     assert.equal(f.accountReads.length, reads + 1);
     assert.deepEqual(f.operations, [...attempts, 'login', 'login', 'revoke', 'login']);
     // An account can settle while the installed view is active.
@@ -311,7 +315,8 @@ export async function verifyGlobalPluginAccounts() {
       await settings.getByText(status, { exact: true }).first().waitFor();
       assert.equal(await enable.isChecked(), enabled);
       await button('已安装').click();
-      await appCard('linear').getByText(status, { exact: true }).waitFor();
+      await appCard('linear').getByText('已安装', { exact: true }).waitFor();
+      await button(enabled ? '试用 Linear' : '管理 Linear').waitFor();
     }
     await page.getByRole('tab', { name: '技能', exact: true }).click();
     const skill = page.getByRole('button', { name: '查看 整理会议纪要 详情', exact: true });
@@ -826,6 +831,7 @@ export async function verifyPluginConnections(
     assert.equal(await page.getByPlaceholder('搜索应用').inputValue(), 'GitHub');
     await search.fill('');
     await byName('连接 Linear').waitFor();
+    await byName('查看 Linear 详情').scrollIntoViewIfNeeded();
     const before = await byName('查看 Linear 详情').boundingBox();
     await byName('查看 Linear 详情').hover();
     assert.deepEqual(await byName('查看 Linear 详情').boundingBox(), before);
@@ -1210,7 +1216,7 @@ export async function verifyPluginConnections(
     state.catalogueUnavailable = width !== 640;
     await close();
     const linearCard = page.locator('[data-marketplace-entry="kite-apps:linear"]');
-    await linearCard.getByText('已安装', { exact: true }).waitFor();
+    await linearCard.getByText('已连接', { exact: true }).waitFor();
     const beforeSwitch = operations.slice();
     state.credentialRevision++;
     const previews = accountReads.length;
@@ -1225,7 +1231,7 @@ export async function verifyPluginConnections(
     await screenshot('other-session');
     assert.deepEqual(operations, beforeSwitch);
     await close();
-    await linearCard.getByText('已安装', { exact: true }).waitFor();
+    await linearCard.getByText('已连接', { exact: true }).waitFor();
     state.away = false;
     state.catalogueUnavailable = false;
     await byName('查看 Notion 详情').click();

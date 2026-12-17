@@ -52,7 +52,7 @@ Evidence: twelve focused tests use actual temporary files, two real Bun processe
 
 Trace HTTP 使用独立闭合 `namespace:'trace.http'`，由 [Service purpose broker](../../../../apps/service/src/trace-extensions/credentials.ts)绑定 installation、用途和精确 Origin；`mcp.oauth` 的原 key、调用与撤销语义保持。两者沿同一注入 backend 的 owned 原语和 namespace-domain-separated digest，不互相读取或借用。扩展只取得用途 handle，秘密只在可信 Host 的具体授权发送中解析；Trace 撤权及后端清理由其 Service owner 核验。这个新增 owned namespace 不为普通扩展开放通用 Vault resolver，也不引入文件秘密存储。
 
-`readOwned/writeOwned/removeOwned/statusOwned` 接收闭合的 namespace 与 64 位十六进制 owner digest。命名空间包括 `mcp.oauth`、`mcp.registry`、`trace.http` 和 `web.search`。key 是分域的 `owned-credential:<sha256>`，普通 `credential:<uuid>` 不能解析或删除它。同一 backend 与 Vault 处理完整 UTF-8 材料，最多 64 KiB，同 key 的写入和删除串行。删除或重新写入会使本 Vault 的旧 pending read 失效。后端删除失败仍阻断当前 authority，另一 Vault 可能看到实际残留，已解析字符串或已发送请求不能撤回。
+`readOwned/writeOwned/removeOwned/statusOwned` 接收闭合的 namespace 与 64 位十六进制 owner digest。命名空间包括 `mcp.oauth`、`mcp.registry`、`trace.http` 和 `web.search`。key 是分域的 `owned-credential:<sha256>`，普通 `credential:<uuid>` 不能解析或删除它。同一 backend 与 Vault 处理完整 UTF-8 材料，最多 64 KiB，同 key 的写入和删除串行。删除或重新写入会使本 Vault 的旧 pending read 失效。后端删除失败仍阻断当前 authority，另一 Vault 可能看到实际残留，已解析字符串或已发送请求不能撤回。宿主可在写入或删除失败时取得本次操作的核对函数。核对直接读取后端，要求同一代次、调用方仍有效，且写入内容摘要一致或删除后记录确实不存在。只有核实新写入才解除此前的删除屏蔽。
 
 Registry [凭据管理](../../../../apps/service/src/registry-mcp-credentials.ts)使用独立 `mcp.registry` 命名空间。纯配置层校验受支持的标头名称和有界凭据组形状，来源读取只持有经校验的标头声明。`withOwnedValue` 核对本 Vault 的材料代次，向可信宿主回调提供值及当前版本检查。已开始的写入使旧检查失效。Registry 只在该回调内为指定端点构造标头，整组保存或清除沿原有 owned 写入语义。
 

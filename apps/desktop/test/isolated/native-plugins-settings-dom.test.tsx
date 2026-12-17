@@ -1484,8 +1484,26 @@ test('a standard MCP app connects without a token form or a browser prompt', asy
       expect(
         doc.querySelector('[data-marketplace-entry="kite-apps:microsoft-learn"]')?.textContent,
       ).toContain('已连接');
+      await render('workspace', 'session');
+      await press(button('开发工具'));
+      await press(button('查看 Microsoft Learn 详情'));
+      expect(send.some((x) => x.method === 'settings.plugins.mcp.read')).toBe(true);
+      expect(doc.querySelector('.plugin-page-editor')?.textContent).not.toContain(
+        '已连接 Microsoft Learn',
+      );
+      expect(doc.querySelector('.kite-app-ready')?.textContent).toContain('已授权');
+      expect(
+        send.filter((x) => x.method === 'settings.plugins.account' && x.operation === 'login'),
+      ).toHaveLength(1);
     },
     async (input) => {
+      if (input.method === 'settings.plugins.mcp.read')
+        return {
+          ...mcpFacts,
+          serverId: input.serverId,
+          ready: false,
+          reason: 'mcp_server_not_selected',
+        };
       if (input.method === 'settings.plugins.list')
         return {
           kind: 'settings.plugins.list',

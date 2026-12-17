@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { publicAppEndpoint } from './agent-marketplace-apps';
 import { McpOAuthSessionError } from './mcp-oauth-session';
 import { readAppTools } from './plugin-account-tools';
-import { createPluginAccounts } from './plugin-accounts';
+import { type AccountPublication, createPluginAccounts } from './plugin-accounts';
 import {
   type PluginAuthorizationPort,
   pluginAuthorizationError,
@@ -11,7 +11,13 @@ import {
 import { createProfileAppConnections } from './profile-app-connections';
 
 type Verify = () => Promise<void>;
-type Attempt = { controller: AbortController; result: Receipt; done: Promise<void> };
+type Attempt = {
+  publication?: AccountPublication;
+  checking?: Promise<void>;
+  controller: AbortController;
+  result: Receipt;
+  done: Promise<void>;
+};
 const unresolved = (task: Attempt) =>
   task.result.phase === 'pending' || task.result.phase === 'outcome_unknown';
 
@@ -21,6 +27,7 @@ export function createPluginAuthorization(...settings: Parameters<typeof createP
   const attempts = new Map<string, Attempt>();
   const connecting = new Map<string, AbortController>();
   const reads = new Map<AbortController, { key: string; done: Promise<unknown> }>();
+  const lifetime = new AbortController();
   let closing = false;
   async function run(attempt: Attempt, action: () => Promise<'completed' | 'not_supported'>) {
     const { controller } = attempt;
@@ -103,6 +110,34 @@ export function createPluginAuthorization(...settings: Parameters<typeof createP
         if (input.operation === 'cancel' && prior.result.cancellable) {
           prior.controller.abort();
           await prior.done;
+        }
+        const publication = prior.publication;
+        if (
+          input.operation === 'lookup' &&
+          !account.bearer &&
+          publication &&
+          prior.result.phase === 'outcome_unknown' &&
+          prior.result.error === 'mcp_oauth_publication_unknown'
+        ) {
+          // A remote revocation or cleanup cannot be proved by a local vault read.
+          const reconcile = async () => {
+            const checking = AbortSignal.any([signal, lifetime.signal]);
+            if (!(await account.confirmPublication(publication, checking)) || closing) return;
+            if (prior.result.operation !== 'login') await connections.invalidate(input.serverId);
+            else void connections.changed(input.serverId).catch(() => {});
+            prior.publication = undefined;
+            prior.result = {
+              commandId: prior.result.commandId,
+              operation: prior.result.operation,
+              browserOpened: prior.result.browserOpened,
+              phase: 'completed',
+              ...(publication.unsupported && { revocationUnsupported: true }),
+            };
+          };
+          prior.checking ??= reconcile().finally(() => {
+            prior.checking = undefined;
+          });
+          await prior.checking;
         }
         return { kind: 'submission', submission: prior.result };
       }
@@ -216,14 +251,21 @@ export function createPluginAuthorization(...settings: Parameters<typeof createP
               throw new McpOAuthSessionError('mcp_plugin_catalogue_unavailable');
           }
         }
-        const outcome = await account.authorize(input, task.controller.signal, (stage) => {
-          if (!task.controller.signal.aborted)
-            task.result = {
-              ...task.result,
-              browserOpened: true,
-              ...(stage === 'callback' && { callbackReceived: true }),
-            };
-        });
+        const outcome = await account.authorize(
+          input,
+          task.controller.signal,
+          (stage) => {
+            if (!task.controller.signal.aborted)
+              task.result = {
+                ...task.result,
+                browserOpened: true,
+                ...(stage === 'callback' && { callbackReceived: true }),
+              };
+          },
+          (publication) => {
+            task.publication = publication;
+          },
+        );
         if (input.operation === 'login' && account.automatic)
           await connections.changed(input.serverId);
         else if (input.operation === 'login')
@@ -235,12 +277,14 @@ export function createPluginAuthorization(...settings: Parameters<typeof createP
     },
     async close() {
       closing = true;
+      lifetime.abort();
       for (const controller of connecting.values()) controller.abort();
       for (const reader of reads.keys()) reader.abort();
       await Promise.allSettled([...reads.values()].map(({ done }) => done));
       for (const task of attempts.values())
         if (task.result.phase === 'pending') task.controller.abort();
       await Promise.all([...attempts.values()].map((task) => task.done));
+      await Promise.allSettled([...attempts.values()].map((task) => task.checking));
       attempts.clear();
       await connections.close();
     },

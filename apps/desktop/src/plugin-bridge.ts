@@ -197,6 +197,7 @@ export type NativePluginMcpResult =
       ready?: boolean;
       loginAllowed: boolean;
       directLogin?: true;
+      anonymousReady?: true;
       credentialPresent: boolean;
       canClearAuthorization?: boolean;
       registryCredential?: { header: NativeRegistryCredential; canWrite: boolean };
