@@ -1237,19 +1237,15 @@ html[data-native-window]:is(
   background: transparent;
 }
 
-/* Balance the outer edge of the macOS navigation against its resize handle. */
-html[data-native-window][data-platform="macos"][data-window-material="vibrancy"] .kite-client
+html[data-native-window]:is([data-platform="macos"], [data-platform="windows"])
+  .kite-client
   #navigation
   .client-sidebar-panel {
-  padding-left: calc(var(--native-panel-inset) + var(--resize-handle-width));
-}
-
-/* Keep Windows navigation compact and let the profile divider span the panel. */
-html[data-native-window][data-platform="windows"] .kite-client #navigation .client-sidebar-panel {
   padding-inline: 0;
 }
 
-html[data-platform="windows"] .kite-client :is(.sidebar, .native-settings-rail) {
+html:is([data-platform="macos"], [data-platform="windows"]) .kite-client .sidebar,
+html[data-platform="windows"] .kite-client .native-settings-rail {
   --sidebar-inline-padding: 6px;
 }
 
