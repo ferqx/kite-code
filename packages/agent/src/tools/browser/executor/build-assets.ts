@@ -8,7 +8,6 @@ const built = await Bun.build({
   target: 'node',
   outdir: destination,
   define: {
-    __KITE_DESKTOP_BROWSER_SCRIPT_FIXTURE__: 'false',
     ...(process.argv.includes('--desktop') ? { __KITE_DESKTOP_ASSETS__: 'true' } : {}),
   },
   naming: 'worker.js',

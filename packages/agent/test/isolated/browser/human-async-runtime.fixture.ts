@@ -221,12 +221,7 @@ export async function fixture(
     ? {
         ...originalExtension,
         // This fixture drives the code executor and the original handoff protocol.
-        // Structured actions share their model names with the original page tools.
-        tools: [...originalExtension.tools!, ...code.tools].map((tool) =>
-          tool.model && tool.id.startsWith('browser.structured.')
-            ? { ...tool, model: { ...tool.model, hidden: true } }
-            : tool,
-        ),
+        tools: [...originalExtension.tools!, ...code.tools],
         jobs: [...originalExtension.jobs!, ...code.jobs],
         records: [
           ...originalExtension.records!,

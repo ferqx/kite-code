@@ -214,7 +214,7 @@ async function fixture(scenario: Scenario) {
           input: { target: originalTarget, message: 'CHILD_FOLLOW_UP_REQUEST' },
         };
       } else if (!child && scenario !== 'unconnected' && index === 0)
-        call = { name: 'search_mcp', input: { server_name: 'owned', query: 'effect' } };
+        call = { name: 'search_tools', input: { server_name: 'owned', query: 'effect' } };
       else if (!child && index === (scenario === 'unconnected' ? 0 : 1)) {
         if (scenario === 'followup') originalSpawnCallId = `call-${bodies.length}`;
         call = {
@@ -226,7 +226,7 @@ async function fixture(scenario: Scenario) {
         };
       } else if (child && (index === 0 || (scenario === 'followup' && index === 3)))
         call = {
-          name: 'search_mcp',
+          name: 'search_tools',
           input: {
             server_name: 'owned',
             query: 'effect',
@@ -239,7 +239,7 @@ async function fixture(scenario: Scenario) {
       ) {
         const name = JSON.stringify(messages).match(/mcp_mcp_[a-z0-9_]+_effect_[a-f0-9]{8}/)?.[0];
         expect(name).toBeDefined();
-        call = { name: 'call_mcp', input: { name: name!, arguments: { value: 'exact' } } };
+        call = { name: 'call_tool', input: { name: name!, arguments: { value: 'exact' } } };
       }
       const calls = call ? [call] : [];
       const frame = (delta: unknown, finishReason: string | null) =>

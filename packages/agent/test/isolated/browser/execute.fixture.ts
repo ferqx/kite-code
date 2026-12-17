@@ -49,7 +49,13 @@ export const pageCall = (
   state: Record<string, Json>,
   method: string,
   args: Json[] = [],
-) => batch.call(method, { page: state.page!, args });
+) =>
+  method === 'close'
+    ? batch.call('finish', { result: null })
+    : batch.call(method, {
+        id: state.page!,
+        ...(method === 'fill' ? { target: args[0]!, value: args[1]! } : {}),
+      });
 
 export async function fixture(
   programs: Program[],
@@ -89,7 +95,6 @@ export async function fixture(
     unconfirmedTransportClose?: boolean;
     endBeforeSnapshot?: boolean;
     realCodes?: string[];
-    callNames?: string[];
     callInputs?: Record<string, Json>[];
     largeSnapshot?: boolean;
     sharedPage?: boolean;
@@ -100,7 +105,6 @@ export async function fixture(
     runBreaks?: number[];
     beforeFinal?: () => Promise<void>;
     timeoutCode?: string;
-    observationCodeOnly?: boolean;
     scripted?: boolean;
   } = {},
 ) {
@@ -116,11 +120,6 @@ export async function fixture(
       target: 'bun',
       outdir: root,
       naming: '[name].js',
-      define: {
-        __KITE_DESKTOP_BROWSER_SCRIPT_FIXTURE__: JSON.stringify(
-          options.scripted === true && !options.observationCodeOnly,
-        ),
-      },
     });
     if (!built.success) throw Error('fixture_build_failed');
     // Match the development Source facade: Host callback identity and result
@@ -284,9 +283,7 @@ export async function fixture(
             snapshot:
               options.scripted && page.url.endsWith('/sign-in')
                 ? '- statictext "请先完成身份验证"'
-                : options.observationCodeOnly && page.url.endsWith('/sign-in')
-                  ? 'Sign in to continue'
-                  : `textbox Name ${page.value}; Clicks: ${page.clicks}`,
+                : `textbox Name ${page.value}; Clicks: ${page.clicks}`,
             title: 'Local form',
             refs: { e1: { role: 'textbox', name: 'Name' } },
           },
@@ -301,7 +298,14 @@ export async function fixture(
         }
         return reply;
       }
-      return { success: true, data: { snapshot: 'textbox Name', title: 'Local form' } };
+      return {
+        success: true,
+        data: {
+          snapshot: 'textbox Name',
+          title: 'Local form',
+          refs: { e1: { role: 'textbox', name: 'Name' } },
+        },
+      };
     },
     async capture() {
       return {
@@ -330,10 +334,7 @@ export async function fixture(
       if (options.observationChange === 'screenshot_reload' && page.url.endsWith('/two'))
         observationNavigation++;
       return {
-        data:
-          ((options.observationCodeOnly || options.scripted) &&
-            observationPngs[screenshotUrls.length - 1]) ||
-          png,
+        data: (options.scripted && observationPngs[screenshotUrls.length - 1]) || png,
         width: 1,
         height: 1,
         viewport: { width: 640, height: 480 },
@@ -352,7 +353,7 @@ export async function fixture(
   const transport = pageTransport();
   const controller = createBrowserController({
     runtime: () => runtime,
-    scripted: options.scripted,
+    scripted: true,
     ...(options.sharedPage ? { sharedPage: true as const } : {}),
     createTransport(_context, binding) {
       owners++;
@@ -412,8 +413,6 @@ export async function fixture(
       : {}),
   });
   const execution = createBrowserExecution({
-    observationCodeOnly: options.observationCodeOnly,
-    scripted: options.scripted,
     controller: {
       ...controller,
       ...(options.legacyReleasedPage
@@ -485,20 +484,30 @@ export async function fixture(
       return {
         async execute(batch) {
           executorCalls.push(batch.code);
+          let apiError: string | undefined;
           const value = await programs[Number(batch.code)]!(
             {
               ...batch,
               async call(method, args) {
                 try {
+                  if (apiError) throw Error('browser_batch_stopped');
                   return await batch.call(method, args);
                 } catch (error) {
-                  apiFailures.push(error instanceof Error ? error.message : String(error));
+                  const message = error instanceof Error ? error.message : String(error);
+                  apiFailures.push(message);
+                  apiError ??= message;
                   throw error;
                 }
               },
             },
             state,
           );
+          if (apiError)
+            return {
+              value: null,
+              output: '',
+              failure: { kind: 'api' as const, message: apiError },
+            };
           return { value, output: 'controlled-executor-fixture' };
         },
         async close() {
@@ -555,11 +564,7 @@ export async function fixture(
   const extension = {
     ...browser,
     tools: [...browser.tools!, ...execution.tools].map((tool) =>
-      tool.model &&
-      ((tool.id.startsWith('browser.structured.') && options.callNames === undefined) ||
-        (!tool.id.startsWith('browser.structured.') &&
-          options.callNames !== undefined &&
-          !(tool.id === 'browser.execute' && options.callNames.includes('browser_execute'))))
+      tool.model && tool.id !== 'browser.execute'
         ? { ...tool, model: { ...tool.model, hidden: true } }
         : tool,
     ),
@@ -602,7 +607,7 @@ export async function fixture(
   const calls = programs.map((_, index) => ({
     type: 'tool_call' as const,
     id: `batch-${index}`,
-    name: options.callNames?.[index] ?? 'browser_execute',
+    name: 'browser_execute',
     arguments: JSON.stringify(
       options.callInputs?.[index] ?? {
         code: options.realCodes?.[index] ?? String(index),

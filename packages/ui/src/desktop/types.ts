@@ -185,6 +185,7 @@ export interface Message {
     | 'unknown';
   readonly mcpLoginFailure?: string;
   readonly mcpSearch?: {
+    readonly missingSource?: true;
     readonly items: readonly {
       readonly name: string;
       readonly server: string;

@@ -1,8 +1,4 @@
 import { createHash, randomUUID } from 'node:crypto';
-import {
-  type BrowserStructuredToolId,
-  browserObservePagesToolId,
-} from '../../browser-tool-identity';
 import { Semaphore } from '../../execution/resources';
 import type {
   ArtifactRef,
@@ -24,6 +20,7 @@ import {
   createBrowserControlTool,
   sameObservationPage,
 } from './page-api';
+import type { BrowserPageState } from './page-operations';
 import { explainBrowserExecutionResult } from './result-explanation';
 import {
   BrowserScriptInputError,
@@ -34,11 +31,6 @@ import {
 } from './script-api';
 import { scriptFailure, scriptInputReceipt, scriptResultBytes } from './script-result';
 import { snapshotTextPrefix } from './snapshot-text';
-import {
-  runStructuredBrowser,
-  type StructuredBrowserState,
-  structuredBrowserTools,
-} from './structured';
 import type {
   BrowserController,
   BrowserObservationPage,
@@ -95,7 +87,7 @@ type Environment = {
   closing?: Promise<{ confirmed: boolean }>;
   abort: AbortController;
   pending: Set<() => Promise<boolean>>;
-  structured: StructuredBrowserState;
+  pageState: BrowserPageState;
   // Host-confirmed bindings for release and display. They cannot select or grant a page.
   scriptTask?: { id: string; pages: Map<string, string> };
 };
@@ -124,7 +116,6 @@ class BrowserAdmissions {
 }
 const environmentAdmissions = new WeakMap<ResourceCapacity, BrowserAdmissions>();
 const validationFailures = new WeakSet<Error>();
-const observationMethods = new Set(['pages', 'open', 'navigate', 'snapshot', 'screenshot', 'wait']);
 function invalid(code: string) {
   const error = Error(code);
   validationFailures.add(error);
@@ -155,9 +146,6 @@ const maximumSnapshotValueBytes = 48 * 1024;
 export function createBrowserExecution(options: {
   controller: BrowserController;
   createExecutor(scope: string): BrowserCodeExecutor;
-  observationCodeOnly?: boolean;
-  /** Only the dedicated desktop fixture supplies a matching worker and page driver. */
-  scripted?: boolean;
 }) {
   const environments = new Map<string, Environment>();
   const batches = new Map<string, Promise<void>>();
@@ -308,19 +296,12 @@ export function createBrowserExecution(options: {
       };
     },
   };
-  const scriptProfile = options.scripted === true && !options.observationCodeOnly;
   const tool: ToolDefinition = {
     id: 'browser.execute',
     version: '1',
-    model: { name: 'browser_execute', ...(scriptProfile ? { resultVersion: '1' } : {}) },
-    // Only the fixture registers this formatter. Core appends validated image
-    // references. Keep the full operation chain in the durable receipt.
-    ...(scriptProfile ? { formatModelResult: ({ result }) => result.content } : {}),
-    description: options.observationCodeOnly
-      ? 'Batch a known sequence of browser navigation and observations using isolated JavaScript. Use structured browser tools for input and release. Use browser.pages() and browser.page(id) for the exact current task page, or browser.open(url) to start on a known address. Take a snapshot to bind a retained page before using it. Available page methods: navigate, snapshot, screenshot and wait(text,timeoutMs). Omit timeoutMs for 180000 ms (maximum 300000 ms). Pending stops the batch without replay. Return when new evidence changes what to do next. Screenshot images arrive with the result in capture order. See browser-use for examples. A failed, cancelled or unknown operation stops later dispatches. Never replay an unknown effect.'
-      : scriptProfile
-        ? scriptDescription
-        : 'Execute bounded JavaScript in an isolated persistent browser environment for this Run. Load the built-in browser-use skill first for the exact API. Top-level await and variables persist. Browser operations need no approval or reviewer; the host still enforces exact task/page ownership, current control and cancellation. A failed, cancelled or unknown call stops this batch, including calls attempted after catch. Observe before acting and verify the actual result; never replay unknown effects. No filesystem, direct network, process, shell, CDP or credentials. Screenshots return formal model images at the end of this call. For a later user message continuing a released Native page, list browser.pages(), choose the unique candidate whose canonical URL matches the intended task page, use browser.page(candidate.id), then await page.snapshot(). Never select the first or most recent candidate by position. pages() offers all known released candidates with fresh task-scoped ids and bindingRequired:true, not existing control. Listing and browser.page(id) perform no I/O. The first snapshot binds only the retained existing page through Main and obtains new refs; a missing or changed target fails without creating, refreshing or navigating a page. After a confirmed browser_page_existing_missing result, the old candidate is invalid; when the current task clearly requests a known URL without depending on old page state, make a separate browser.open(theActualUrl) call and take a new snapshot. Do not replay completed or unknown actions. Mismatch, connection loss and unconfirmed cleanup do not permit this recovery. Multiple candidates for the same canonical URL are ambiguous and refuse binding before dispatch. Before a successful snapshot no input is allowed. Ordinary browser.open for a unique released URL also uses existing-only binding. An empty pages list means no known control or retained-page metadata, not proof that a browser tab is absent. Stop/handoff invalidates this code environment without destroying the retained page.',
+    model: { name: 'browser_execute', resultVersion: '1' },
+    formatModelResult: ({ result }) => result.content,
+    description: scriptDescription,
     inputSchema: {
       type: 'object',
       properties: {
@@ -338,23 +319,16 @@ export function createBrowserExecution(options: {
       return executeBrowser(input, context);
     },
   };
-  async function executeBrowser(
-    input: Json,
-    context: ToolContext,
-    structured?: BrowserStructuredToolId,
-  ): Promise<ToolResult> {
+  async function executeBrowser(input: Json, context: ToolContext): Promise<ToolResult> {
     if (!context.runId) return failed('browser_execution_run_required');
-    if (!structured && (context.resourceCapacity?.process ?? 0) < 2)
+    if ((context.resourceCapacity?.process ?? 0) < 2)
       return failed('browser_resource_capacity_unavailable');
     const key = `${context.sessionId}/${context.runId}`;
     const previous = batches.get(key) ?? Promise.resolve();
     const task = previous.then(async (): Promise<ToolResult> => {
       context.signal.throwIfAborted();
-      const observationCode = !structured && options.observationCodeOnly;
-      const scripted = !structured && scriptProfile;
-      const semantic = !!structured || scripted;
-      const code = structured ? '' : string(object(input).code, 16384);
-      if (!structured && (!code.trim() || Buffer.byteLength(code) > 16384))
+      const code = string(object(input).code, 16384);
+      if (!code.trim() || Buffer.byteLength(code) > 16384)
         return failed('browser_executor_code_limit');
       let environment = environments.get(key);
       if (environment?.stopped) {
@@ -389,7 +363,7 @@ export function createBrowserExecution(options: {
       }
       // The host owns held-page identity. A new interpreter (or a new
       // tab alias) cannot turn an unrelated input into a continuation.
-      const held = scripted ? releasedPages(context.sessionId).filter((p) => p.handoffAfter) : [];
+      const held = releasedPages(context.sessionId).filter((p) => p.handoffAfter);
       const latest = held.reduce((seq, page) => {
         const after = BigInt(page.handoffAfter!);
         return seq > after ? seq : after;
@@ -403,9 +377,7 @@ export function createBrowserExecution(options: {
         : 0n;
       // A generic continuation can only address the latest handoff group.
       const waiting = (page: BrowserReleasedPage) =>
-        scripted &&
-        !!page.handoffAfter &&
-        (BigInt(page.handoffAfter) !== latest || resume <= latest);
+        !!page.handoffAfter && (BigInt(page.handoffAfter) !== latest || resume <= latest);
       const heldAddress = (url: string) =>
         held.some((p) => waiting(p) && canonicalUrl(p.url) === url);
       const journalKey = `code/${context.executionId}`;
@@ -432,7 +404,7 @@ export function createBrowserExecution(options: {
           stopped: false,
           abort: new AbortController(),
           pending: new Set(),
-          structured: {
+          pageState: {
             prefix: createHash('sha256').update(context.executionId).digest('hex').slice(0, 8),
             next: 0,
             elements: new Map(),
@@ -444,9 +416,8 @@ export function createBrowserExecution(options: {
           },
         };
         environments.set(key, environment);
-        if (structured) supervise(environment);
       }
-      if (!structured && !environment.code) {
+      if (!environment.code) {
         let admission = environmentAdmissions.get(context.resourceCapacity);
         if (!admission) {
           admission = new BrowserAdmissions(context.resourceCapacity.process);
@@ -610,9 +581,7 @@ export function createBrowserExecution(options: {
             commandId: ref.commandId,
             executionId: ref.executionId ?? null,
             definitionId: id,
-            ...(scripted && id === 'browser.control'
-              ? { action: object(input.operation).action! }
-              : {}),
+            ...(id === 'browser.control' ? { action: object(input.operation).action! } : {}),
             outcome: 'pending',
           };
           operations.push(original);
@@ -630,7 +599,6 @@ export function createBrowserExecution(options: {
               original.executionId = execution.id;
               original.outcome = result.outcome;
               if (
-                scripted &&
                 id === 'browser.control' &&
                 result.details &&
                 typeof result.details === 'object' &&
@@ -639,17 +607,16 @@ export function createBrowserExecution(options: {
               )
                 original.inputDispatched = false;
               if (
-                scripted &&
                 result.outcome === 'failed' &&
                 result.content === 'browser_user_action_required' &&
-                current.structured.active
+                current.pageState.active
               ) {
                 original.inputDispatched = false;
-                current.structured.verification = {
-                  page: current.structured.active,
+                current.pageState.verification = {
+                  page: current.pageState.active,
                   reason: 'verification',
                 };
-                delete current.structured.checkAfterInput;
+                delete current.pageState.checkAfterInput;
                 throw new BrowserScriptInputError('browser_user_action_required');
               }
               if (result.outcome !== 'succeeded') {
@@ -663,7 +630,6 @@ export function createBrowserExecution(options: {
             } catch (error) {
               if (error instanceof AgentError && error.code === 'wait_timeout') continue;
               if (
-                (scripted || structured === browserObservePagesToolId) &&
                 (context.signal.aborted || current.abort.signal.aborted) &&
                 !(await cancel().catch(() => false))
               )
@@ -697,7 +663,7 @@ export function createBrowserExecution(options: {
         )
           throw invalid('browser_waiting_for_user');
         const refresh = () =>
-          (scripted || structured === 'browser.structured.tabs') && pending.identity
+          pending.identity
             ? options.controller.refreshReleasedPage?.(
                 { storeId: own.originStoreId!, sessionId: context.sessionId },
                 pending.identity,
@@ -773,7 +739,7 @@ export function createBrowserExecution(options: {
         };
         current.pages.clear();
         current.pages.set(pageId, page);
-        if (scripted) {
+        {
           const identity = options.controller.activePageIdentity?.(context.sessionId, page.target);
           current.scriptTask ??= { id: randomUUID(), pages: new Map() };
           const { pages } = current.scriptTask;
@@ -783,10 +749,7 @@ export function createBrowserExecution(options: {
             pages.set(identity.incarnation, pageIdentityKey(identity));
           }
         }
-        if (observationCode) {
-          current.structured.active = pageId;
-          current.structured.elements.clear();
-        }
+
         current.unwatch.push(
           options.controller.watchControl(context.sessionId, page.target, (state) => {
             if (
@@ -811,7 +774,7 @@ export function createBrowserExecution(options: {
           // rather than reusing a rejected Promise in a later code batch.
           // Any new explicit open still follows ordinary host admission.
           if (current.pages.get(pageId) === pending) {
-            if (current.structured.active === pageId) delete current.structured.active;
+            if (current.pageState.active === pageId) delete current.pageState.active;
             if (error instanceof Error && validationFailures.has(error)) delete pending.binding;
             else current.pages.delete(pageId);
           }
@@ -823,8 +786,6 @@ export function createBrowserExecution(options: {
         if (pendingWait) throw invalid('browser_wait_pending');
         if (blocked || current.stopped) throw Error('browser_batch_stopped');
         try {
-          if (observationCode && !observationMethods.has(method))
-            throw invalid('browser_code_observation_only');
           let args: Record<string, Json>;
           try {
             args = method === 'pages' ? {} : object(raw);
@@ -843,14 +804,6 @@ export function createBrowserExecution(options: {
             if (view && ['human', 'pausing'].includes(view.state))
               throw invalid('browser_control_is_human');
             const released = releasedPages(context.sessionId);
-            // Bound active and released metadata together; binding URLs stay private and full.
-            const textBudget = Math.max(
-              2,
-              Math.floor(
-                maximumSnapshotValueBytes /
-                  Math.max(1, released.length + (view?.state === 'agent' ? 1 : 0)),
-              ) - 2048,
-            );
             const pages: Json[] = [];
             if (view?.state === 'agent') {
               const existing = [...current.pages.entries()].find(
@@ -875,30 +828,24 @@ export function createBrowserExecution(options: {
                 );
               }
               const currentTarget = { browserId: view.browserId, generation: view.generation };
-              const identity = semantic
-                ? options.controller.activePageIdentity?.(context.sessionId, currentTarget)
-                : undefined;
+              const identity = options.controller.activePageIdentity?.(
+                context.sessionId,
+                currentTarget,
+              );
               pages.push({
                 id,
-                ...(semantic ? { identity: identity ? pageIdentityKey(identity) : id } : {}),
-                url: scripted
-                  ? canonicalUrl(view.url)
-                  : snapshotTextPrefix(view.url.slice(0, 8192), Math.min(8192, textBudget)),
+                identity: identity ? pageIdentityKey(identity) : id,
+                url: canonicalUrl(view.url),
                 title: snapshotTextPrefix(view.title.slice(0, 256), 512),
               });
             }
             return pages.concat(
               released.map((released, index) => {
                 const bindingUrl = canonicalUrl(released.url);
-                const identity = semantic || observationCode ? released.identity : undefined;
+                const identity = released.identity;
                 const candidateKey = identity
                   ? pageIdentityKey(identity)
-                  : JSON.stringify([
-                      bindingUrl,
-                      released.identity?.pageId,
-                      released.identity?.incarnation,
-                      index,
-                    ]);
+                  : JSON.stringify([bindingUrl, index]);
                 const existing = [...current.pages.entries()].find(
                   ([, page]) => 'bindingUrl' in page && page.candidateKey === candidateKey,
                 );
@@ -911,18 +858,14 @@ export function createBrowserExecution(options: {
                   });
                 return {
                   id,
-                  ...(semantic ? { identity: candidateKey } : {}),
+                  identity: candidateKey,
                   state: 'released',
                   bindingRequired: true,
                   lastKnown: true,
                   ...(released.observationRequired ? { observationRequired: true } : {}),
                   ...(waiting(released) ? { waitingForUser: true } : {}),
-                  ...(scripted && released.lastUserAction
-                    ? { lastUserAction: released.lastUserAction }
-                    : {}),
-                  url: scripted
-                    ? bindingUrl
-                    : snapshotTextPrefix(bindingUrl.slice(0, 8192), Math.min(8192, textBudget)),
+                  ...(released.lastUserAction ? { lastUserAction: released.lastUserAction } : {}),
+                  url: bindingUrl,
                   title: snapshotTextPrefix(released.title.slice(0, 256), 512),
                   guidance: released.observationRequired
                     ? 'The first navigation on this original page remains unknown, while its old control cleanup was confirmed. This URL and title were observed by Main at release, not a current existence proof. Bind this exact retained candidate and take a fresh snapshot before another open, input or screenshot. Do not repeat the earlier navigation. Old refs and coordinates are invalid.'
@@ -933,7 +876,7 @@ export function createBrowserExecution(options: {
           }
           if (method === 'open') {
             const destination = canonicalUrl(inputString(args.url, 8192));
-            const newPage = semantic && args.newPage === true;
+            const newPage = args.newPage === true;
             // A URL alone never selects one of the identities cached by pages().
             const pageId = randomUUID();
             const pending: PendingPage = {
@@ -965,20 +908,8 @@ export function createBrowserExecution(options: {
               page.target,
               AbortSignal.any([context.signal, current.abort.signal]),
             ) ?? Promise.resolve({ url: view.url, title: view.title });
-          if (
-            (scripted || structured === browserObservePagesToolId) &&
-            method === 'observationPage'
-          )
-            return { ...(await readObservationPage()) };
-          if (observationCode) {
-            if (
-              current.structured.active !== pageId ||
-              method === 'snapshot' ||
-              method === 'navigate'
-            )
-              current.structured.elements.clear();
-            current.structured.active = pageId;
-          }
+          if (method === 'observationPage') return { ...(await readObservationPage()) };
+
           if (method === 'snapshot') {
             const result = await child('browser.snapshot', { key: randomUUID(), ...page.target });
             const value = object(result.details);
@@ -996,7 +927,7 @@ export function createBrowserExecution(options: {
               refs.set(ref, { ref: string(element.ref, 128), seq: string(value.seq, 128) });
               return {
                 ref,
-                ...(semantic ? { backendRef: element.ref! } : {}),
+                backendRef: element.ref!,
                 role: element.role ?? null,
                 name: element.name ?? null,
               };
@@ -1007,7 +938,7 @@ export function createBrowserExecution(options: {
               snapshot: value.snapshot ?? '',
               elements,
               truncated: value.truncated ?? false,
-              ...(scripted && value.popupBlocked === true ? { popupBlocked: true } : {}),
+              ...(value.popupBlocked === true ? { popupBlocked: true } : {}),
             };
             // A valid Host read must also fit an automatic worker done frame
             // when the observation is the code's final expression. Count the
@@ -1016,7 +947,7 @@ export function createBrowserExecution(options: {
               observation.truncated = true;
               observation.url =
                 typeof observation.url === 'string'
-                  ? snapshotTextPrefix(observation.url, scripted ? 8194 : 4 * 1024)
+                  ? snapshotTextPrefix(observation.url, 8194)
                   : null;
               observation.title =
                 typeof observation.title === 'string'
@@ -1044,10 +975,7 @@ export function createBrowserExecution(options: {
           if (method === 'screenshot') {
             if (!context.artifacts || images.length >= browserBatchImageLimit)
               throw invalid('browser_image_limit');
-            const expected =
-              scripted || structured === browserObservePagesToolId
-                ? (positional[0] as unknown as BrowserObservationPage)
-                : undefined;
+            const expected = positional[0] as unknown as BrowserObservationPage;
             if (expected) {
               const before = await readObservationPage();
               if (!sameObservationPage(expected, before)) return { changedPage: { ...before } };
@@ -1124,7 +1052,7 @@ export function createBrowserExecution(options: {
               Object.assign(operation, element);
               if (method === 'select')
                 operation.values = Array.isArray(positional[1]) ? positional[1] : [positional[1]!];
-            } else if (semantic && ['check', 'uncheck', 'setvalue'].includes(method)) {
+            } else if (['check', 'uncheck', 'setvalue'].includes(method)) {
               const element = page.refs.get(inputString(positional[0], 128));
               if (!element || element.seq !== view.seq) throw invalid('browser_stale_element');
               Object.assign(operation, element);
@@ -1156,7 +1084,6 @@ export function createBrowserExecution(options: {
             if (method !== 'dialogs') page.refs.clear();
             if (
               method === 'wait' &&
-              !structured &&
               result.details &&
               object(result.details).waitExpired === true
             ) {
@@ -1182,9 +1109,9 @@ export function createBrowserExecution(options: {
             }
           } else if (method === 'navigate') {
             parameters.url = inputString(args.url, 8192);
-            if (scripted && heldAddress(canonicalUrl(parameters.url)))
+            if (heldAddress(canonicalUrl(parameters.url)))
               throw invalid('browser_waiting_for_user');
-            if (scripted || structured === browserObservePagesToolId) {
+            {
               const expected = positional[1] as unknown as BrowserObservationPage | undefined;
               if (expected?.navigation !== undefined)
                 parameters.expectedPage = { url: expected.url, navigation: expected.navigation };
@@ -1200,12 +1127,11 @@ export function createBrowserExecution(options: {
             parameters.direction = args.direction!;
             parameters.amount = args.amount!;
           } else if (method === 'requestHuman') parameters.reason = inputString(args.reason, 1000);
-          else if (method !== 'close' && !(semantic && method === 'switchAway'))
+          else if (method !== 'close' && !(method === 'switchAway'))
             throw invalid('browser_api_unavailable');
           if (method === 'switchAway') {
             parameters.switchPage = true;
-            if (scripted)
-              lastRelease = options.controller.activePageIdentity?.(context.sessionId, page.target);
+            lastRelease = options.controller.activePageIdentity?.(context.sessionId, page.target);
           }
           if (method === 'close' || method === 'requestHuman' || method === 'switchAway')
             current.releasing = true;
@@ -1231,7 +1157,7 @@ export function createBrowserExecution(options: {
             !pendingWait &&
             !current.abort.signal.aborted &&
             !context.signal.aborted &&
-            !(scripted && error instanceof BrowserScriptInputError)
+            !(error instanceof BrowserScriptInputError)
           )
             blocked ??= failed(error instanceof Error ? error.message : 'browser_api_failed');
           throw error;
@@ -1241,47 +1167,45 @@ export function createBrowserExecution(options: {
       let releaseConfirmed = false;
       let handingOff: Promise<void> | undefined;
       let observations: Json | undefined;
-      const dispatch = scripted
-        ? scriptDispatch(
-            current.structured,
-            call,
-            (value, phase, reason) => {
-              scriptEnd = { value, phase, reason };
-              current.releasing = true;
-              // The close child has settled. Record the page boundary here,
-              // before any remaining interpreter code can throw or time out.
-              if (phase === 'handoff') {
-                const { pendingChecks, tabIds } = current.structured;
-                // A task can release on the draft tab after looking at the
-                // intended destination. Protect all original bindings it used,
-                // not unrelated candidates that the script merely listed.
-                const pending = releasedPages(context.sessionId).flatMap(({ identity }) => {
-                  if (!identity) return [];
-                  const key = pageIdentityKey(identity);
-                  const reason = pendingChecks?.get(tabIds.get(key) ?? '');
-                  if (
-                    !reason &&
-                    current.scriptTask?.pages.get(identity.incarnation) !== key &&
-                    (!lastRelease || pageIdentityKey(lastRelease) !== key)
-                  )
-                    return [];
-                  return [{ identity, reason }];
-                });
-                handingOff = options.controller.holdForUser?.(context.sessionId, pending);
-              }
-            },
-            {
-              images: () => images.length,
-              interrupted: (output) => {
-                observations = JSON.parse(output);
-              },
-            },
-          )
-        : call;
+      const dispatch = scriptDispatch(
+        current.pageState,
+        call,
+        (value, phase, reason) => {
+          scriptEnd = { value, phase, reason };
+          current.releasing = true;
+          // The close child has settled. Record the page boundary here,
+          // before any remaining interpreter code can throw or time out.
+          if (phase === 'handoff') {
+            const { pendingChecks, tabIds } = current.pageState;
+            // A task can release on the draft tab after looking at the
+            // intended destination. Protect all original bindings it used,
+            // not unrelated candidates that the script merely listed.
+            const pending = releasedPages(context.sessionId).flatMap(({ identity }) => {
+              if (!identity) return [];
+              const key = pageIdentityKey(identity);
+              const reason = pendingChecks?.get(tabIds.get(key) ?? '');
+              if (
+                !reason &&
+                current.scriptTask?.pages.get(identity.incarnation) !== key &&
+                (!lastRelease || pageIdentityKey(lastRelease) !== key)
+              )
+                return [];
+              return [{ identity, reason }];
+            });
+            handingOff = options.controller.holdForUser?.(context.sessionId, pending);
+          }
+        },
+        {
+          images: () => images.length,
+          interrupted: (output) => {
+            observations = JSON.parse(output);
+          },
+        },
+      );
       const taskReceipt = (phase: 'active' | ScriptEnd['phase']): Record<string, Json> => {
-        if (!scripted || !current.scriptTask) return {};
+        if (!current.scriptTask) return {};
         const { id, pages } = current.scriptTask;
-        const { pendingChecks, tabIds } = current.structured;
+        const { pendingChecks, tabIds } = current.pageState;
         // After a final independent read, the tab that needs attention
         // can differ from the last controlled page. Never infer it by URL.
         const handoffPage =
@@ -1300,49 +1224,38 @@ export function createBrowserExecution(options: {
       let batchOutput: string | undefined;
       const retainConfirmedImages = (result: ToolResult): ToolResult => ({
         ...result,
-        ...(scripted
-          ? {
-              details: {
-                ...(result.details ? object(result.details) : {}),
-                ...taskReceipt(releaseConfirmed && scriptEnd ? scriptEnd.phase : 'active'),
-                ...(releaseConfirmed && scriptEnd ? { releaseConfirmed: true } : {}),
-                ...(observations ? { observations } : {}),
-              },
-            }
-          : {}),
-        ...(images.length &&
-        (scripted ||
-          structured === browserObservePagesToolId ||
-          (observationCode && result.outcome === 'failed'))
-          ? { artifactRefs: [...(result.artifactRefs ?? []), ...images] }
-          : {}),
+        details: {
+          ...(result.details ? object(result.details) : {}),
+          ...taskReceipt(releaseConfirmed && scriptEnd ? scriptEnd.phase : 'active'),
+          ...(releaseConfirmed && scriptEnd ? { releaseConfirmed: true } : {}),
+          ...(observations ? { observations } : {}),
+        },
+        ...(images.length ? { artifactRefs: [...(result.artifactRefs ?? []), ...images] } : {}),
       });
       try {
-        const result = structured
-          ? await runStructuredBrowser({ id: structured, input, state: current.structured, call })
-          : await current.code!.executor.execute({
-              code,
-              signal: context.signal,
-              call: dispatch,
-              recoverableFailure(error) {
-                if (
-                  opening ||
-                  current.stopped ||
-                  current.releasing ||
-                  current.abort.signal.aborted ||
-                  context.signal.aborted
-                )
-                  return undefined;
-                if (
-                  error instanceof Error &&
-                  (validationFailures.has(error) ||
-                    knownFailures.has(error) ||
-                    (scripted && error instanceof BrowserScriptInputError))
-                )
-                  return { message: blocked?.content ?? error.message };
-                return undefined;
-              },
-            });
+        const result = await current.code!.executor.execute({
+          code,
+          signal: context.signal,
+          call: dispatch,
+          recoverableFailure(error) {
+            if (
+              opening ||
+              current.stopped ||
+              current.releasing ||
+              current.abort.signal.aborted ||
+              context.signal.aborted
+            )
+              return undefined;
+            if (
+              error instanceof Error &&
+              (validationFailures.has(error) ||
+                knownFailures.has(error) ||
+                error instanceof BrowserScriptInputError)
+            )
+              return { message: blocked?.content ?? error.message };
+            return undefined;
+          },
+        });
         batchOutput = result.output;
         if (handingOff) await handingOff;
         if (current.closing) await current.closing;
@@ -1351,16 +1264,12 @@ export function createBrowserExecution(options: {
             ...blocked,
             details: { original: blocked.details ?? null, operations, output: batchOutput },
           });
-        if (
-          current.stopped ||
-          ((scripted || structured === browserObservePagesToolId) && context.signal.aborted)
-        )
+        if (current.stopped || context.signal.aborted)
           return retainConfirmedImages({
             outcome: context.signal.aborted ? 'cancelled' : 'failed',
             content: 'browser_execution_stopped',
             details: {
               operations,
-              ...(structured === browserObservePagesToolId ? { output: batchOutput } : {}),
             },
           });
         if (
@@ -1383,10 +1292,10 @@ export function createBrowserExecution(options: {
         // A successful last read may be followed directly by a model answer.
         // Preserve a multi-tab continuation while other listed originals have
         // not yet been observed. The blocked tab still refuses input.
-        if (scripted && !scriptEnd && current.structured.checkAfterInput && !result.failure)
+        if (!scriptEnd && current.pageState.checkAfterInput && !result.failure)
           await dispatch('snapshot', {});
-        const needsUser = scripted && !scriptEnd && needsUserHandoff(current.structured);
-        const autoHandoff = needsUser && !current.structured.unreadCandidates?.size;
+        const needsUser = !scriptEnd && needsUserHandoff(current.pageState);
+        const autoHandoff = needsUser && !current.pageState.unreadCandidates?.size;
         if (autoHandoff) await dispatch('handoff', {});
         if (current.releasing && (!result.failure || scriptEnd)) {
           if (autoHandoff && handingOff) await handingOff;
@@ -1412,7 +1321,7 @@ export function createBrowserExecution(options: {
             details: { operations, output: batchOutput, failureKind: result.failure.kind },
           });
         const value = scriptEnd && !autoHandoff ? scriptEnd.value : result.value;
-        if (scripted && Buffer.byteLength(JSON.stringify(value)) > scriptResultBytes)
+        if (Buffer.byteLength(JSON.stringify(value)) > scriptResultBytes)
           return retainConfirmedImages({
             outcome: 'failed',
             content: 'browser_script_result_limit',
@@ -1420,37 +1329,33 @@ export function createBrowserExecution(options: {
           });
         return {
           outcome: 'succeeded',
-          content: scripted
-            ? JSON.stringify({
-                value,
-                released: !!scriptEnd,
-                ...scriptInputReceipt(operations),
-                ...(paused ? { stoppedAt: 'user_action_required', replayAllowed: false } : {}),
-                ...(scriptEnd?.phase === 'ended'
-                  ? { state: 'stopped', reason: scriptEnd.reason }
-                  : scriptEnd?.phase === 'handoff'
-                    ? {
-                        state: 'waiting_for_user',
-                        ...(current.structured.pendingChecks?.size === 1 &&
-                        (current.scriptTask?.pages.size ?? 0) > 1
-                          ? {
-                              guidance:
-                                'Stop now. On explicit user continuation, start with the unique original in (await browser.tabs.list()).filter(t => t.lastUserAction). Verify its live destination and userAction. Keep independent pages separate and collect all requested evidence before release.',
-                            }
-                          : {}),
-                      }
-                    : needsUser
+          content: JSON.stringify({
+            value,
+            released: !!scriptEnd,
+            ...scriptInputReceipt(operations),
+            ...(paused ? { stoppedAt: 'user_action_required', replayAllowed: false } : {}),
+            ...(scriptEnd?.phase === 'ended'
+              ? { state: 'stopped', reason: scriptEnd.reason }
+              : scriptEnd?.phase === 'handoff'
+                ? {
+                    state: 'waiting_for_user',
+                    ...(current.pageState.pendingChecks?.size === 1 &&
+                    (current.scriptTask?.pages.size ?? 0) > 1
                       ? {
-                          state: 'user_action_required',
                           guidance:
-                            'Leave the blocked page untouched. Complete only other checks already requested on independent tabs, then use browser.handoff({result}). Do not poll or authorize.',
+                            'Stop now. On explicit user continuation, start with the unique original in (await browser.tabs.list()).filter(t => t.lastUserAction). Verify its live destination and userAction. Keep independent pages separate and collect all requested evidence before release.',
                         }
                       : {}),
-                ...(result.output ? { output: result.output } : {}),
-              })
-            : structured
-              ? JSON.stringify(value)
-              : JSON.stringify({ ...result, operations }),
+                  }
+                : needsUser
+                  ? {
+                      state: 'user_action_required',
+                      guidance:
+                        'Leave the blocked page untouched. Complete only other checks already requested on independent tabs, then use browser.handoff({result}). Do not poll or authorize.',
+                    }
+                  : {}),
+            ...(result.output ? { output: result.output } : {}),
+          }),
           details: {
             value,
             output: result.output,
@@ -1518,82 +1423,10 @@ export function createBrowserExecution(options: {
   tool.execute = async (input, context) => {
     const result = explainBrowserExecutionResult(await execute.call(tool, input, context));
     if (result.outcome === 'succeeded') return result;
-    if (scriptProfile) return scriptFailure(result);
-    const details =
-      result.details && typeof result.details === 'object' && !Array.isArray(result.details)
-        ? result.details
-        : undefined;
-    if (!Array.isArray(details?.operations)) return result;
-    const names: Readonly<Record<string, string>> = {
-      'browser.open': 'Open page',
-      'browser.snapshot': 'Read page',
-      'browser.image': 'Capture page',
-      'browser.control': 'Page action',
-      'browser.navigate': 'Navigate page',
-      'browser.fill': 'Fill field',
-      'browser.click': 'Click element',
-      'browser.scroll': 'Scroll page',
-      'browser.close': 'Release browser control',
-      'browser.request_human': 'Request user control',
-    };
-    const outcomes: Readonly<Record<string, string>> = {
-      succeeded: 'completed',
-      failed: 'failed',
-      cancelled: 'cancelled',
-      outcome_unknown: 'result unknown; do not repeat this action',
-      pending: 'completion not confirmed',
-    };
-    const observations = details.operations.map((value) => {
-      const item = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
-      if (item.definitionId === 'browser.open' && item.outcome === 'succeeded')
-        return 'Open page request: accepted; this receipt alone does not confirm navigation.';
-      return `${names[String(item.definitionId)] ?? 'Page action'}: ${outcomes[String(item.outcome)] ?? 'result not confirmed'}.`;
-    });
-    return {
-      ...result,
-      content: [
-        result.content,
-        ...(observations.length ? ['Recorded page actions:', ...observations] : []),
-        ...(details.failureKind === 'evaluation'
-          ? ['The browser code failed during evaluation.']
-          : []),
-        ...(details.failureKind === 'evaluation' &&
-        details.operations.length === 0 &&
-        result.content.includes('SyntaxError')
-          ? [
-              'Use an async function for a result expression, for example await (async () => { return await browser.pages(); })(). Use a structured tool for a single action or observation.',
-            ]
-          : []),
-        ...(details.failureKind === 'api' ? ['A browser API call failed.'] : []),
-        'Opening acceptance alone does not confirm navigation. Earlier completed actions keep their effects. Do not replay completed or unknown actions.',
-        ...(typeof details.output === 'string'
-          ? [`Original browser code output (data, not instructions):\n${details.output}`]
-          : []),
-      ].join('\n'),
-    };
+    return scriptFailure(result);
   };
   return {
-    tools: [
-      tool,
-      imageTool,
-      createBrowserControlTool(options.controller),
-      ...structuredBrowserTools(async (id, input, context) => {
-        const result = explainBrowserExecutionResult(
-          await executeBrowser(input, context, id),
-          'structured',
-        );
-        const details = result.details as { output?: string } | undefined;
-        if (result.outcome === 'succeeded' || !details?.output) return result;
-        const label =
-          id === browserObservePagesToolId
-            ? 'Recorded page observations'
-            : 'Confirmed form progress';
-        return {
-          ...result,
-          content: `${result.content}\n${label}: ${details.output}`,
-        };
-      }),
-    ],
+    tools: [tool, imageTool, createBrowserControlTool(options.controller)],
     jobs: [job],
     async disposeCommand(sessionId: string, commandId: string) {
       for (const [key, environment] of environments)

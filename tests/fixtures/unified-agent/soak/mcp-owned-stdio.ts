@@ -97,11 +97,11 @@ export async function runOwnedMcpStdio(root: string, e: CaseEvidence, assets: Mc
       const body = (await request.json()) as Record<string, unknown>;
       const step = providerCalls++;
       let call: { name: string; input: unknown } | undefined;
-      if (step === 0) call = { name: 'search_mcp', input: { type: 'source' } };
+      if (step === 0) call = { name: 'search_tools', input: { type: 'source' } };
       else if (step === 1) {
         const serverId = JSON.stringify(body.messages).match(/mcp-[a-f0-9]{64}/)?.[0];
         if (!serverId) throw Error('mcp_stdio_source_missing');
-        call = { name: 'search_mcp', input: { server_id: serverId, query: 'crash' } };
+        call = { name: 'search_tools', input: { server_id: serverId, query: 'crash' } };
       } else if (step === 2) {
         await callGate;
         const last = (body.messages as { role: string; content: string }[])
@@ -112,7 +112,7 @@ export async function runOwnedMcpStdio(root: string, e: CaseEvidence, assets: Mc
             row.description === 'External MCP tool: owned crash before reply',
         );
         if (!item) throw Error('mcp_stdio_remote_tool_missing');
-        call = { name: 'call_mcp', input: { name: item.name, arguments: {} } };
+        call = { name: 'call_tool', input: { name: item.name, arguments: {} } };
       }
       const frame = (delta: unknown, finishReason: string | null) =>
         `data: ${JSON.stringify({ id: `stdio-${step}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;

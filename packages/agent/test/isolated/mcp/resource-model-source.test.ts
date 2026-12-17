@@ -28,8 +28,8 @@ test('Model resource context publishes actual selected scope refs only, never re
   const body = JSON.parse(source!.content);
   expect(body.connections).toEqual([fact]);
   expect(body.trustedAsAuthority).toBe(false);
-  expect(body.tools.list.modelName).toBe('search_mcp');
-  expect(body.tools.read.modelName).toBe('call_mcp');
+  expect(body.tools.list.modelName).toBe('search_tools');
+  expect(body.tools.read.modelName).toBe('call_tool');
   expect(body.tools.list.bindingInput).toContain('connection_ref');
   expect(body.tools.read.nameSource).toBe('resource_ref');
   expect(source!.content).not.toContain('PRIVATE');

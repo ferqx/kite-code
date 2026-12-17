@@ -106,16 +106,23 @@ native(
           -1,
         );
         const action = body.messages[last]?.content.slice('新任务：'.length) ?? '';
-        const done = body.messages.slice(last + 1).some((message) => message.role === 'tool');
+        const discover = !requestTools.at(-1)!.includes('git_worktree');
+        const done = body.messages
+          .slice(last + 1)
+          .some(
+            (message) => message.role === 'tool' && !message.content.includes('"selected_tools"'),
+          );
         const call = !done && requests[action];
         const delta = call
           ? {
               tool_calls: [
                 {
                   index: 0,
-                  id: `call-${action}`,
+                  id: discover ? `discover-${action}` : `call-${action}`,
                   type: 'function',
-                  function: { name: 'git_worktree', arguments: JSON.stringify(call) },
+                  function: discover
+                    ? { name: 'search_tools', arguments: JSON.stringify({ name: 'git_worktree' }) }
+                    : { name: 'git_worktree', arguments: JSON.stringify(call) },
                 },
               ],
             }
@@ -425,7 +432,9 @@ native(
       expect(executions.filter((row) => row.definitionId === 'shell.command')).toHaveLength(5);
       expect(
         requestTools.every(
-          (names) => names.includes('git_worktree') && !names.includes('exec_command'),
+          (names, i) =>
+            names.includes(i === 0 ? 'search_tools' : 'git_worktree') &&
+            !names.includes('exec_command'),
         ),
       ).toBe(true);
       // This known fixture has no links, generated files or unretained commits.

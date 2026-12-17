@@ -14,7 +14,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
-import { browserToolIds } from '@kite-ai/agent/browser';
 import {
   createCredentialVault,
   createTemporaryCredentialBackend,
@@ -576,9 +575,6 @@ async function pairedReadEdit(sameBatch: boolean) {
         state: 'unavailable',
         error: expect.any(String),
       });
-    const browserNames = browserViews.length
-      ? []
-      : browserToolIds.map((id) => id.replace('.', '_'));
     const expectedNames = [
       'ask_user',
       'web_fetch',
@@ -592,9 +588,8 @@ async function pairedReadEdit(sameBatch: boolean) {
       'follow_up_agent',
       'list_agents',
       'interrupt_agent',
-      'search_mcp',
-      'call_mcp',
-      ...browserNames,
+      'search_tools',
+      'call_tool',
     ];
     expect(names).not.toContain('read_execution_evidence');
 

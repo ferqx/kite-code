@@ -35,7 +35,50 @@ function policy(mode: PermissionMode, description = readonlyDescription, trusted
     describeCapability: () => mcpToolPermissionDescription(description),
   });
 }
-test('all MCP calls including trusted readonly catalogue tools require human in workspace mode', async () => {
+test('only registered local discovery skips review in all modes and respects hard limits', async () => {
+  for (const [definitionId, revision] of [
+    ['mcp.tools.search', 'builtin.mcp.discovery:1:1'],
+    ['mcp.sources.list', 'builtin.mcp.sources:1'],
+  ] as const) {
+    const local = {
+      ...readonlyDescription,
+      definitionId,
+      definitionVersion: '1',
+      revision,
+      autoReview: undefined,
+    };
+    const authorize = (
+      mode: PermissionMode,
+      description: CapabilityDescription = local,
+      selected = true,
+    ) =>
+      createPermissionPolicy({
+        readPolicy: () => ({
+          mode,
+          workspaceTrust: true,
+          revision: 'p',
+          allowed: selected ? [description] : [],
+        }),
+        describeCapability: () => mcpToolPermissionDescription(description),
+      }).authorize({ ...request, definitionId, definitionVersion: description.definitionVersion });
+    for (const mode of ['accept_edits', 'auto', 'full'] as const) {
+      const result = await authorize(mode);
+      expect(result.allowed).toBe(true);
+      expect(result.check).toBeUndefined();
+      expect(result.approval).toBeUndefined();
+      expect((await authorize(mode, local, false)).allowed).toBe(false);
+      expect((await authorize(mode, { ...local, hardAllowed: false })).allowed).toBe(false);
+    }
+    for (const changed of [
+      { revision: 'remote' },
+      { definitionVersion: '2' },
+      { safeRead: false },
+    ]) {
+      expect((await authorize('auto', { ...local, ...changed })).check).toBeDefined();
+    }
+  }
+});
+test('remote and unverified catalogue tools require human in workspace mode', async () => {
   for (const definitionId of [
     'mcp.remote.read',
     'mcp.tools.search',

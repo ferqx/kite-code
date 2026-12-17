@@ -4,7 +4,6 @@ import {
   fixture,
   largeSnapshot,
   obj,
-  observationPngs,
   open,
   realOpen,
   realTest,
@@ -12,379 +11,32 @@ import {
 } from './execute.fixture';
 
 export function registerExecutorTests() {
-  for (const kind of [
-    'complete',
-    'guard_stop',
-    'capture_failure',
-    'invalid_url',
-    'cancel_navigation',
+  for (const [count, images, accepted] of [
+    [8, 0, true],
+    [8, 4, true],
+    [9, 0, false],
+    [5, 5, false],
   ] as const) {
-    test(`structured page observation batch: ${kind}`, async () => {
-      const urls = [
-        'https://example.test/one',
-        'https://example.test/two',
-        kind === 'guard_stop' ? 'https://example.test/sign-in' : 'https://example.test/three',
-        kind === 'invalid_url'
-          ? 'https://user:password@example.test/four'
-          : 'https://example.test/four',
-      ];
-      if (kind === 'cancel_navigation') {
-        urls.push(...[5, 6, 7, 8].map((page) => `https://example.test/${page}`));
-      }
-      const f = await fixture([open], {
-        sharedPage: true,
-        observationCodeOnly: true,
-        failImageAt: kind === 'capture_failure' ? 3 : undefined,
-        observationChange: kind === 'capture_failure' ? 'unchanged' : undefined,
-        cancelNavigationAt: kind === 'cancel_navigation' ? 2 : undefined,
-        callNames: ['browser_observe_pages'],
-        callInputs: [
-          {
-            items: urls.map((url, index) => ({
-              url,
-              observe: index < 4 ? 'screenshot' : 'snapshot',
-              ...(kind === 'guard_stop' ? { expect: { visible_text: 'Name' } } : {}),
-            })),
-          },
-        ],
-      });
-      try {
-        const deadline = Date.now() + 4000;
-        while (f.runtime.getLifecycleState().busy && Date.now() < deadline) await Bun.sleep(10);
-        const rows = await f.store.listExecutions('session');
-        const batch = rows.find((row) => row.definitionId === 'browser.structured.observe_pages')!;
-        const children = rows.filter((row) => row.parentExecutionId === batch.id);
-        const result = batch.result as unknown as ToolResult;
-        const nav = f.native.filter((event) => obj(event).action === 'navigate');
-        expect(nav.map((event) => obj(event).url)).toEqual(
-          urls.slice(
-            0,
-            kind === 'complete'
-              ? 4
-              : kind === 'invalid_url'
-                ? 0
-                : kind === 'cancel_navigation'
-                  ? 2
-                  : 3,
-          ),
-        );
-        expect(f.executorCalls).toEqual([]);
-        expect(rows.find((row) => row.definitionId === 'browser.code_session')).toBeUndefined();
-        if (kind === 'invalid_url') {
-          expect(batch.status).toBe('failed');
-          expect(children).toEqual([]);
-          return;
-        }
-        if (kind === 'cancel_navigation') {
-          const navigation = children.find((row) => row.definitionId === 'browser.navigate')!;
-          expect((await f.store.getRun(batch.runId!))?.status).toBe('cancelled');
-          expect(navigation.status).toBe('outcome_unknown');
-          expect(batch.status).toBe('outcome_unknown');
-          expect(result.details).toMatchObject({
-            operations: expect.arrayContaining([
-              expect.objectContaining({ executionId: navigation.id, outcome: 'outcome_unknown' }),
-            ]),
-          });
-          expect(result.content).toContain('"interrupted_at":2,"not_run":[3,4,5,6,7,8]');
-          expect(result.artifactRefs).toHaveLength(1);
-          expect(result.modelImages).toBeUndefined();
-          expect(f.screenshotUrls).toEqual(urls.slice(0, 1));
-          return;
-        }
-        const expected = urls.slice(0, kind === 'complete' ? 4 : 2);
-        expect(f.screenshotUrls).toEqual(expected);
-        expect(children.filter((row) => row.definitionId === 'browser.snapshot')).toHaveLength(
-          kind === 'guard_stop' ? 3 : 0,
-        );
-        expect(rows.filter((row) => row.definitionId === 'browser.session')).toHaveLength(1);
-        expect(rows.find((row) => row.definitionId === 'browser.session')?.result).toMatchObject({
-          content: expect.stringContaining('stopped'),
-        });
-        if (kind === 'capture_failure') {
-          expect(batch.status).toBe('failed');
-          expect(result.content).toContain('"interrupted_at":3,"not_run":[4]');
-          expect(result.artifactRefs).toHaveLength(2);
-          expect(result.modelImages).toBeUndefined();
-        } else {
-          expect(batch.status).toBe('succeeded');
-          const value = obj(obj(result.details!).value!);
-          expect(value.status).toBe(kind === 'guard_stop' ? 'stopped' : 'completed');
-          expect((value.items as Json[]).map((item) => obj(item).status)).toEqual(
-            kind === 'guard_stop'
-              ? ['completed', 'completed', 'stopped', 'not_run']
-              : Array(4).fill('completed'),
-          );
-          expect(result.modelImages).toHaveLength(expected.length);
-          const delivered = f.model.requests[1]!.messages.find(
-            (row) => row.toolCallId === batch.callId,
-          );
-          expect(delivered?.images?.map((image) => image.data)).toEqual(
-            observationPngs.slice(0, expected.length),
-          );
-        }
-      } finally {
-        await f.close();
-      }
-    });
-  }
-
-  for (const change of [
-    'snapshot_redirect',
-    'screenshot_reload',
-    'stale_screenshot',
-    'before_navigation',
-  ] as const)
-    test(`structured page observation stops on ${change} and keeps only confirmed images`, async () => {
-      const urls = [
-        'https://example.test/one',
-        'https://example.test/two',
-        'https://example.test/three',
-      ] as const;
-      const f = await fixture([open], {
-        sharedPage: true,
-        observationCodeOnly: true,
-        observationChange: change,
-        callNames: ['browser_observe_pages'],
-        callInputs: [
-          { items: urls.map((url) => ({ url, observe: 'both', expect: { final_url: url } })) },
-        ],
-      });
-      try {
-        const deadline = Date.now() + 4000;
-        while (f.runtime.getLifecycleState().busy && Date.now() < deadline) await Bun.sleep(10);
-        const rows = await f.store.listExecutions('session');
-        const batch = rows.find((row) => row.definitionId === 'browser.structured.observe_pages')!;
-        const result = batch.result as unknown as ToolResult;
-        const value = obj(obj(result.details!).value!);
-        const items = value.items as Json[];
-        expect(batch.status).toBe('succeeded');
-        expect(value.status).toBe('stopped');
-        const beforeNavigation = change === 'before_navigation';
-        expect(items.map((item) => obj(item).status)).toEqual([
-          'completed',
-          beforeNavigation ? 'not_run' : 'stopped',
-          'not_run',
-        ]);
-        expect(items[1]).toEqual({
-          index: 2,
-          final_url:
-            beforeNavigation || change === 'snapshot_redirect'
-              ? 'https://identity.example.test/sign-in'
-              : urls[1],
-          title: 'Local form',
-          status: beforeNavigation ? 'not_run' : 'stopped',
-          reason: 'observation_page_changed',
-        });
-        expect(
-          f.native.filter((item) => obj(item).action === 'navigate').map((item) => obj(item).url),
-        ).toEqual(urls.slice(0, 2));
-        expect(f.screenshotUrls).toEqual(
-          urls.slice(0, beforeNavigation || change === 'snapshot_redirect' ? 1 : 2),
-        );
-        if (beforeNavigation || change === 'stale_screenshot') {
-          const refused = rows.find(
-            (row) =>
-              row.parentExecutionId === batch.id &&
-              row.definitionId === (beforeNavigation ? 'browser.navigate' : 'browser.image') &&
-              row.status === 'failed',
-          );
-          expect(refused?.result).toMatchObject({
-            content: beforeNavigation
-              ? 'browser_page_observation_changed'
-              : 'desktop_browser_read_stale',
-          });
-        }
-        expect(result.modelImages).toHaveLength(1);
-        const delivered = f.model.requests[1]!.messages.find(
-          (row) => row.toolCallId === batch.callId,
-        );
-        expect(delivered?.images?.map((image) => image.data)).toEqual(observationPngs.slice(0, 1));
-      } finally {
-        await f.close();
-      }
-    });
-
-  for (const scenario of [
-    {
-      name: 'eight text pages',
-      modes: Array.from({ length: 8 }, () => 'snapshot'),
-    },
-    {
-      name: 'eight pages with four screenshots',
-      modes: ['snapshot', 'both', 'snapshot', 'screenshot', 'snapshot', 'both', 'snapshot', 'both'],
-    },
-    {
-      name: 'nine text pages',
-      modes: Array.from({ length: 9 }, () => 'snapshot'),
-      error: 'invalid_tool_arguments',
-    },
-    {
-      name: 'five mixed screenshots',
-      modes: [
-        'snapshot',
-        'both',
-        'screenshot',
-        'snapshot',
-        'both',
-        'snapshot',
-        'both',
-        'screenshot',
-      ],
-      error: 'The batch was rejected before navigation',
-    },
-  ]) {
-    test(`structured page observation limits: ${scenario.name}`, async () => {
-      const items = scenario.modes.map((observe, index) => ({
-        url: `https://example.test/record-${index + 1}`,
-        observe,
-      }));
-      const f = await fixture([open], {
-        sharedPage: true,
-        observationCodeOnly: true,
-        callNames: ['browser_observe_pages'],
-        callInputs: [{ items }],
-      });
-      try {
-        const rows = await f.store.listExecutions('session');
-        const batch = rows.find((row) => row.definitionId === 'browser.structured.observe_pages')!;
-        const result = batch.result as unknown as ToolResult;
-        if (scenario.error) {
-          expect(batch.status).toBe('failed');
-          expect(result.content).toContain(scenario.error);
-          expect(rows.filter((row) => row.parentExecutionId === batch.id)).toEqual([]);
-          expect(rows.some((row) => row.definitionId === 'browser.session')).toBe(false);
-          expect(f.native).toEqual([]);
-          return;
-        }
-        const observation = obj(obj(result.details!).value!);
-        expect(batch.status).toBe('succeeded');
-        expect(observation.status).toBe('completed');
-        expect((observation.items as Json[]).map((value) => obj(value).final_url)).toEqual(
-          items.map(({ url }) => url),
-        );
-        const expectedImages = items.filter(({ observe }) => observe !== 'snapshot');
-        expect(f.screenshotUrls).toEqual(expectedImages.map(({ url }) => url));
-        const delivered = f.model.requests[1]!.messages.find(
-          (row) => row.toolCallId === batch.callId,
-        );
-        expect(delivered?.images?.map((image) => image.data) ?? []).toEqual(
-          observationPngs.slice(0, expectedImages.length),
-        );
-        for (const [index, entry] of (observation.items as Json[]).entries()) {
-          expect(typeof obj(entry).snapshot === 'string').toBe(
-            items[index]!.observe !== 'screenshot',
-          );
-        }
-      } finally {
-        await f.close();
-      }
-    });
-  }
-
-  for (const scenario of ['four-images', 'unexpected-page', 'forbidden-input'] as const) {
     realTest(
-      `Native observation code batch: ${scenario}`,
+      `browser_execute observation limits: ${count} pages and ${images} images`,
       async () => {
-        const urls = [
-          '/one',
-          '/two',
-          scenario === 'unexpected-page' ? '/sign-in' : '/three',
-          '/four',
-        ].map((path) => `https://example.test${path}`);
-        const startsStructured = scenario !== 'unexpected-page';
-        // The actual isolated executor runs this program. Only the Native page
-        // transport and model decisions are fixtures.
-        const code = `await (async () => {
-      const urls = ${JSON.stringify(urls)};
-      const page = ${
-        startsStructured
-          ? 'browser.page((await browser.pages()).find(candidate => !candidate.bindingRequired && candidate.url === "https://example.test/").id)'
-          : 'await browser.open(urls[0])'
-      };
-      const captured = [];
-      for (const [index, url] of urls.entries()) {
-        if (${startsStructured} || index) await page.navigate(url);
-        const observed = await page.snapshot();
-        if (observed.snapshot.includes("Sign in")) return { captured, stoppedAt: url };
-        if (${scenario === 'forbidden-input'} && index === 2) {
-          try { await browser.call("click", { page: page.id, args: ["e1"] }); } catch {}
-        }
-        await page.screenshot();
-        captured.push(url);
-      }
-      return { captured, stoppedAt: null };
-    })();`;
-        const callNames = startsStructured
-          ? ['browser_navigate', 'browser_execute', 'browser_snapshot']
-          : ['browser_execute', 'browser_snapshot'];
-        const f = await fixture(
-          callNames.map(() => open),
-          {
-            sharedPage: true,
-            observationCodeOnly: true,
-            callNames,
-            callInputs: startsStructured
-              ? [{ url: 'https://example.test/' }, { code }, {}]
-              : [{ code }, {}],
-            realCodes: startsStructured ? ['', code, ''] : [code, ''],
-          },
-        );
+        const items = Array.from({ length: count }, (_, index) => ({
+          url: `https://example.test/${index}`,
+          observe: index < images ? 'screenshot' : 'text',
+        }));
+        const f = await fixture([open], {
+          sharedPage: true,
+          scripted: true,
+          realCodes: [`return await browser.observePages(${JSON.stringify(items)})`],
+        });
         try {
-          const deadline = Date.now() + 8000;
-          while (f.runtime.getLifecycleState().busy && Date.now() < deadline) await Bun.sleep(10);
           const rows = await f.store.listExecutions('session');
           const batch = rows.find((row) => row.definitionId === 'browser.execute')!;
-          const work = await f.store.getCommand('work');
-          const run = await f.store.getRun((work!.receipt as { runId: string }).runId);
-          expect({ status: run?.status, reason: run?.reason }).toMatchObject({
-            status: 'completed',
-          });
-          expect(rows.map((row) => row.definitionId)).toContain('browser.execute');
-          const result = batch.result as unknown as ToolResult;
-          const images = rows.filter(
-            (row) => row.parentExecutionId === batch.id && row.definitionId === 'browser.image',
+          expect(batch.status).toBe(accepted ? 'succeeded' : 'failed');
+          expect(f.native.filter((c) => obj(c).action === 'navigate')).toHaveLength(
+            accepted ? count : 0,
           );
-          const expected = scenario === 'four-images' ? urls : urls.slice(0, 2);
-          expect(f.screenshotUrls).toEqual(expected);
-          expect(images.map(({ status }) => status)).toEqual(expected.map(() => 'succeeded'));
-          expect(f.executorCalls).toEqual([code]);
-          expect(rows.filter((row) => row.definitionId === 'browser.session')).toHaveLength(1);
-          expect(f.nativePages.every((id) => id === f.mainIdentity.pageId)).toBe(true);
-          expect(f.mainPage.clicks).toBe(0);
-          expect(
-            f.native
-              .filter((operation) => obj(operation).action === 'navigate')
-              .map((operation) => obj(operation).url),
-          ).toEqual([
-            ...(startsStructured ? ['https://example.test/'] : []),
-            ...urls.slice(0, scenario === 'four-images' ? 4 : 3),
-          ]);
-          const observed = rows.find((row) => row.definitionId === 'browser.structured.snapshot')!;
-          expect(observed.status).toBe('succeeded');
-          expect(JSON.parse((observed.result as { content: string }).content).url).toBe(
-            urls[scenario === 'four-images' ? 3 : 2],
-          );
-          const delivered = f.model.requests[startsStructured ? 2 : 1]!.messages.find(
-            (message) => message.toolCallId === batch.callId,
-          )!;
-          if (scenario === 'forbidden-input') {
-            expect(batch.status).toBe('failed');
-            expect(delivered.content).toContain('Use the structured tools for page input');
-            expect(result.artifactRefs).toHaveLength(2);
-            expect(result.modelImages).toBeUndefined();
-          } else {
-            expect(batch.status).toBe('succeeded');
-            expect(obj(result.details!).value).toEqual({
-              captured: expected,
-              stoppedAt: scenario === 'unexpected-page' ? urls[2]! : null,
-            });
-            expect(result.modelImages).toHaveLength(expected.length);
-            expect(delivered.images).toEqual(
-              observationPngs
-                .slice(0, expected.length)
-                .map((data) => ({ mediaType: 'image/png', data })),
-            );
-          }
+          expect(f.screenshotUrls).toHaveLength(accepted ? images : 0);
         } finally {
           await f.close();
         }
@@ -392,7 +44,6 @@ export function registerExecutorTests() {
       15000,
     );
   }
-
   for (const unconfirmedTransportClose of [false, true])
     realTest(
       `a real worker startup navigation losing confirmation reaches the next Model without replacement (unconfirmedStop=${unconfirmedTransportClose})`,
@@ -478,7 +129,9 @@ export function registerExecutorTests() {
           expect(delivered.content).toContain('may or may not have completed');
           expect(delivered.content).toContain('Do not replay');
           expect(delivered.content).not.toContain('Diagnostic code:');
-          expect(delivered.content).not.toContain(diagnosticCode);
+          expect(delivered.content).toContain(
+            unconfirmedTransportClose ? 'browser_stop_unconfirmed' : diagnosticCode,
+          );
           expect(delivered.content).not.toContain('user closed');
           expect(delivered.content).not.toContain('was not executed');
           expect(rows.filter((row) => row.definitionId === 'browser.session')).toHaveLength(1);
@@ -551,7 +204,7 @@ export function registerExecutorTests() {
           realOpen,
           code,
           'console.log(retained); await page.snapshot()',
-          'await page.close()',
+          'await browser.finish({result:true})',
         ];
         const f = await fixture(
           codes.map(() => async () => null),
@@ -613,7 +266,7 @@ export function registerExecutorTests() {
         'var incomplete = ;',
         `//${'雪'.repeat(6000)}`,
         'console.log(retained); await page.snapshot()',
-        'await page.close()',
+        'await browser.finish({result:true})',
       ];
       const f = await fixture(
         codes.map(() => async () => null),
@@ -656,9 +309,9 @@ export function registerExecutorTests() {
   realTest('large valid snapshots fit Host and worker frames without ending the page', async () => {
     const codes = [
       'var page = await browser.open("https://example.test/"); var retained = 19;',
-      'await page.snapshot()',
+      'var observed = await page.snapshot(); ({...observed,snapshot:observed.snapshot.slice(0,1024),elements:observed.elements.slice(0,1),url:Array.from(observed.url).slice(0,512).join("")})',
       'var next = await page.snapshot(); ({retained, page: page.id, truncated: next.truncated})',
-      'await page.close()',
+      'await browser.finish({result:true})',
     ];
     const f = await fixture(
       codes.map(() => async () => null),
@@ -687,7 +340,7 @@ export function registerExecutorTests() {
       const elements = observation.elements as Json[];
       expect(elements.length).toBeGreaterThan(0);
       expect(elements.length).toBeLessThan(20);
-      expect(elements.every((element) => /^[0-9a-f-]{36}$/.test(String(obj(element).ref)))).toBe(
+      expect(elements.every((element) => /^e[0-9a-f]+-\d+$/.test(String(obj(element).ref)))).toBe(
         true,
       );
       expect(elements.every((element) => obj(element).name === largeSnapshot.name)).toBe(true);
@@ -722,7 +375,8 @@ export function registerExecutorTests() {
         ),
       ).toHaveLength(0);
       expect(f.native.filter((command) => obj(command).action === 'navigate')).toHaveLength(1);
-      expect(f.native.filter((command) => obj(command).action === 'snapshot')).toHaveLength(2);
+      // Navigation, two explicit observations and the release guard.
+      expect(f.native.filter((command) => obj(command).action === 'snapshot')).toHaveLength(4);
       expect(rows.filter((row) => row.definitionId === 'browser.code_session')).toHaveLength(1);
       expect(rows.filter((row) => row.definitionId === 'browser.session')).toHaveLength(1);
       expect(f.executorCloses).toBe(1);
@@ -798,14 +452,17 @@ export function registerExecutorTests() {
           expect(obj(result.details!).operations).toContainEqual(
             expect.objectContaining({ executionId: child.id, definitionId: 'browser.fill' }),
           );
-          expect(result.content).toContain('Fill field:');
+          expect(JSON.parse(result.content).operations).toContainEqual([
+            child.definitionId,
+            child.status,
+          ]);
           expect(result.content).not.toContain(child.id);
           const delivered = [...f.model.requests.at(-1)!.messages]
             .reverse()
             .find((m) => m.role === 'tool')!;
           expect(delivered.content).toContain(result.content);
           expect(delivered.content).toContain(unknown ? 'result remains unknown' : 'evaluation');
-          expect(delivered.content).toContain(originalOutput);
+          expect(JSON.parse(result.content).output).toContain(originalOutput);
           expect(delivered.content).not.toContain('Browser batch observations');
           expect(delivered.content).not.toContain(child.id);
           expect(delivered.toolCallId).toBe('batch-1');
@@ -837,7 +494,7 @@ export function registerExecutorTests() {
         .reverse()
         .find((m) => m.role === 'tool')!;
       expect(delivered.content).toContain('browser code could not complete');
-      expect(delivered.content).not.toContain('browser_execution_failed');
+      expect(delivered.content).toContain('browser_execution_failed');
       expect(delivered.content).not.toContain(secret);
     } finally {
       await f.close();
@@ -859,7 +516,7 @@ export function registerExecutorTests() {
         const rows = await f.store.listExecutions('session');
         expect(
           rows.filter((row) => row.definitionId === 'browser.execute').map((row) => row.status),
-        ).toEqual(['succeeded', 'failed']);
+        ).toEqual(['failed', 'failed']);
         expect(f.realBoundaries.map((entry) => entry.state)).toEqual(['agent', 'agent']);
         expect(f.realBoundaries.map((entry) => entry.closes)).toEqual([0, 0]);
         const until = Date.now() + 2000;
@@ -1019,14 +676,16 @@ export function registerExecutorTests() {
           });
           expect(Object.keys(obj(known[0]!)).sort()).toEqual([
             'bindingRequired',
-            'guidance',
+            'canReattach',
             'id',
             'lastKnown',
+            'requiresObservation',
             'state',
             'title',
             'url',
+            'urlUsage',
           ]);
-          expect(String(obj(known[0]!).guidance)).toContain('current existence is unverified');
+          expect(String(obj(known[0]!).urlUsage)).toContain('Previous URL');
           expect(listed.candidateId).toBe(obj(known[0]!).id);
           expect(listed.candidateId).not.toBe(old.page);
           expect(f.realBoundaries[2]).toMatchObject({ state: 'closed', closes: 1 });
@@ -1042,14 +701,14 @@ export function registerExecutorTests() {
             f.model.requests[4]!.messages.find((message) => message.toolCallId === 'batch-2')!
               .content,
           ).toContain('"bindingRequired":true');
-          expect(JSON.stringify(f.model.requests[3]!.tools)).toContain('bindingRequired:true');
+          expect(JSON.stringify(f.model.requests[3]!.tools)).toContain('browser.tabs.list()');
           const fresh = obj(obj((batches[3]!.result as unknown as ToolResult).details!).value!);
           expect(fresh.page).not.toBe(old.page);
           expect(fresh.ref).not.toBe(old.ref);
           expect(fresh.text).toContain('manual-user-edit');
           expect(fresh.text).toContain('Clicks: 1');
           expect(obj((batches[4]!.result as unknown as ToolResult).details!).code).toBe(
-            'browser_page_stale',
+            'browser_tab_stale',
           );
           expect(obj((batches[5]!.result as unknown as ToolResult).details!).code).toBe(
             'browser_stale_element',

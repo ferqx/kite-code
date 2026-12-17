@@ -10,7 +10,6 @@ import {
   type RunConfiguration,
   type RuntimeOptions,
 } from '@kite-ai/agent';
-import { browserObservePagesToolId, browserStructuredToolIds } from '@kite-ai/agent/browser';
 import {
   ConfigurationError,
   createConfigurationSnapshot,
@@ -31,6 +30,7 @@ import {
   mcpReadToolIds,
   mcpResourceModelToolIds,
 } from '@kite-ai/agent/mcp';
+import { managedPluginMcpServerId } from '@kite-ai/agent/mcp-entry';
 import { hostReadOnlyTool, shellRiskReviewContractDigest } from '@kite-ai/agent/permissions';
 import {
   createShellConfiguration,
@@ -358,27 +358,14 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       if (modelSelection) current.modelId = modelSelection.modelId;
       else if (selection) current.modelId = titleRole?.target.model ?? selection.modelId;
       else if (request.modelId !== undefined) current.modelId = request.modelId;
-      const explicitBrowser = [user, project, current]
-        .flatMap((layer) => (Array.isArray(layer.tools) ? layer.tools : []))
-        .filter((tool) => tool && typeof tool === 'object' && !Array.isArray(tool)) as JsonObject[];
-      const individualBrowserTools =
-        explicitBrowser.some(
-          (tool) =>
-            typeof tool.id === 'string' &&
-            browser.toolIds.includes(tool.id) &&
-            tool.id !== 'browser.execute' &&
-            tool.enabled !== false,
-        ) &&
-        !explicitBrowser.some((tool) => tool.id === 'browser.execute' && tool.enabled !== false);
       const runShellOptions = await shellForSession(session.rootSessionId);
       const runDefaults =
-        options.ordinaryHostTools &&
-        (options.shellForSession || (options.desktopBrowser && individualBrowserTools))
+        options.ordinaryHostTools && options.shellForSession
           ? ordinaryHostConfigurationDefaults(
               runShellOptions !== undefined,
               task.extension !== undefined,
               browser.available,
-              !!options.desktopBrowser && !individualBrowserTools,
+              !!options.desktopBrowser,
               gitWorktreeAvailable(runShellOptions),
             )
           : configurationDefaults;
@@ -649,7 +636,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                   ? mcp.extension
                   : undefined
                 : selection.toolIds?.includes('browser.execute') &&
-                    browser.structuredAvailable &&
+                    browser.executionAvailable &&
                     browser.toolIds.includes(id) &&
                     browser.extension.id === 'builtin.browser' &&
                     browser.extension.version === '1'
@@ -721,18 +708,14 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       const browserRunSnapshot = unifiedBrowser
         ? { ...browser.snapshot, execution: 'isolated-browser-code-1' }
         : browser.snapshot;
-      const structuredBrowserTools = new Set<string>(browserStructuredToolIds);
-      const browserInternalTools = browser.toolIds.filter(
-        (id) => id !== 'browser.execute' && !structuredBrowserTools.has(id),
-      );
+      const browserInternalTools = browser.toolIds.filter((id) => id !== 'browser.execute');
       const browserCodeVisible =
         !!options.desktopBrowser && (recovery?.browserCodeVisible ?? browser.executionAvailable);
       const modelHiddenToolIds = [
         ...new Set([
           ...(selection?.inheritedModelHiddenToolIds ?? []).filter((id) => toolIds.includes(id)),
           ...(unifiedBrowser && !browserCodeVisible ? ['browser.execute'] : []),
-          ...(unifiedBrowser && browser.scripted ? structuredBrowserTools : []),
-          ...(unifiedBrowser ? browserInternalTools : []),
+          ...browserInternalTools.filter((id) => unifiedBrowser || toolIds.includes(id)),
           ...((!recovery || recovery.agentWaitHidden) && toolIds.includes('task.events')
             ? ['task.events']
             : []),
@@ -754,22 +737,6 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           if (effective.tools?.some((tool) => tool.id === id && tool.enabled === false))
             throw new AgentError('browser_dependency_disabled');
           if (!toolIds.includes(id)) toolIds.push(id);
-        }
-        for (const id of structuredBrowserTools) {
-          if (
-            id === browserObservePagesToolId &&
-            (recovery
-              ? !recovery.browserObservePagesSelected
-              : selection?.toolIds
-                ? !selection.toolIds.includes(id)
-                : !options.desktopBrowser || !browser.structuredAvailable)
-          )
-            continue;
-          if (
-            !effective.tools?.some((tool) => tool.id === id && tool.enabled === false) &&
-            !toolIds.includes(id)
-          )
-            toolIds.push(id);
         }
       }
       task.validateSelection(toolIds);
@@ -816,6 +783,13 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       const appIds = selectedSources.servers.length
         ? mcpSources.clientApps(workspace.id)
         : new Map<string, string>();
+      const pluginServers = new Set(
+        selectedSources.servers.length
+          ? plugins
+              .mcpSources(workspace.id)
+              .map((entry) => managedPluginMcpServerId(entry.pluginId, entry.name))
+          : [],
+      );
       const selectedMcp = mcp.select(
         workspaceUnavailable
           ? []
@@ -825,7 +799,10 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
                 !/^mcp-[a-f0-9]{64}$/.test(server.id),
             ),
         toolIds,
-        selectedSources.servers,
+        selectedSources.servers.map((server) => ({
+          ...server,
+          plugin: pluginServers.has(server.id),
+        })),
         appIds,
         mcpSources.pluginAuthorization.connections,
       );
@@ -972,7 +949,6 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           installerResource: processBindings.installerResource,
           skillRefusal: (id) =>
             processBindings.controls.refusal(id, (latestUser) => skillAvailable(id, latestUser)),
-          ...(browser.scripted && browserCodeVisible ? { browserSkill: 'script' as const } : {}),
           workspaceRoot,
           workspaceUnavailable: withoutWorkspace(),
           ...(instructionRuntime && !withoutWorkspace() && rootUri === workspace.rootUri
@@ -1032,7 +1008,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           ],
           allowedCapabilities: [
             ...(options.allowedToolCapabilities ?? []),
-            ...(unifiedBrowser && browser.structuredAvailable ? ['browser.execute'] : []),
+            ...(unifiedBrowser && browser.executionAvailable ? ['browser.execute'] : []),
           ],
         });
       const assembly = await makeAssembly(root, shell, rootSelection?.binding.effectiveRootUri);

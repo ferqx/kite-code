@@ -11,6 +11,7 @@ import { act, useCallback, useState } from 'react';
 export const dom = new JSDOM('<!doctype html><html><body></body></html>', {
   url: 'http://localhost',
 });
+Object.defineProperty(dom.window.navigator, 'language', { value: 'zh-CN' });
 export class TestResizeObserver {
   static instances = new Set<TestResizeObserver>();
   readonly callback: ResizeObserverCallback;

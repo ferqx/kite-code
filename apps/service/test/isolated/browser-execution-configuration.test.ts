@@ -125,15 +125,11 @@ async function scenario(kind: string) {
           call('load', 'load_skill', {
             skill_id: 'browser-use',
           }),
-          ...(kind !== 'disabled'
+          ...(kind === 'available'
             ? [
                 call('resource', 'read_file', {
                   path: browserApiPath,
                 }),
-              ]
-            : []),
-          ...(kind === 'available'
-            ? [
                 call('execute', 'browser_execute', {
                   code: 'Inspect only the already selected page.',
                   description: '观察当前网页',
@@ -339,25 +335,12 @@ async function scenario(kind: string) {
       return;
     }
     const browserNames = names.filter((name) => name.startsWith('browser_'));
-    const structuredNames = browser.browserStructuredToolIds
-      .filter((id) => kind !== 'disabled' || id !== browser.browserObservePagesToolId)
-      .map((id) => id.replace('browser.structured.', 'browser_'));
     if (kind === 'legacy') {
-      expect(browserNames.sort()).toEqual(
-        [...browser.browserToolIds].map((id) => id.replaceAll('.', '_')).sort(),
-      );
-      expect(names).not.toContain('browser_execute');
-      expect(snapshot.browser.execution).toBeUndefined();
-      expect(snapshot.modelHiddenToolIds ?? []).toEqual([]);
-      expect(snapshot.actualCapabilities.skills.some(({ id }) => id === 'browser-use')).toBe(false);
-      // Removing the explicit legacy item leaves the old effective defaults
-      // identical. Recovery must select those frozen defaults, not today's Native default.
+      expect(browserNames).toEqual(['browser_execute']);
       delete configuration.tools;
       save();
     } else {
-      expect(browserNames.sort()).toEqual(
-        [...structuredNames, ...(kind === 'available' ? ['browser_execute'] : [])].sort(),
-      );
+      expect(browserNames).toEqual(kind === 'available' ? ['browser_execute'] : []);
       expect(names).toContain('load_skill');
       expect(names).not.toContain('read_skill_resource');
       expect(snapshot.browser.execution).toBe('isolated-browser-code-1');
@@ -379,7 +362,7 @@ async function scenario(kind: string) {
       });
       const executions = await store.listExecutions('session');
       const loaded = executions.find((execution) => execution.definitionId === 'skills.load')!;
-      if (kind !== 'disabled') {
+      if (kind === 'available') {
         expect({ status: loaded.status, result: loaded.result }).toMatchObject({
           status: 'succeeded',
         });
@@ -390,9 +373,9 @@ async function scenario(kind: string) {
         ).toMatchObject({
           status: 'succeeded',
           input: { path: browserApiPath },
-          result: { content: expect.stringContaining('# Browser tools') },
+          result: { content: expect.stringContaining('# Scripted browser API') },
         });
-        expect(JSON.stringify(model.requests[2]!.messages)).toContain('# Browser tools');
+        expect(JSON.stringify(model.requests[2]!.messages)).toContain('# Scripted browser API');
         expect(snapshot.actualCapabilities.skills).toEqual(
           expect.arrayContaining([
             {
@@ -411,8 +394,11 @@ async function scenario(kind: string) {
       }
       if (kind === 'available') {
         expect(
-          model.requests[0]!.tools.find(({ id }) => id === 'browser_execute')?.description,
-        ).toContain('Use structured browser tools for input and release');
+          model.requests
+            .flatMap((request) => request.tools)
+            .find(({ id }) => id === 'browser_execute')?.description,
+        ).toContain('Operate the built-in browser with isolated JavaScript');
+        expect(executions.some((e) => e.definitionId === 'mcp.tools.search')).toBe(false);
         const outer = executions.find((execution) => execution.definitionId === 'browser.execute')!;
         const inner = executions.find(
           (execution) => execution.definitionId === 'browser.snapshot',
@@ -432,48 +418,6 @@ async function scenario(kind: string) {
         expect(
           executions.find((execution) => execution.definitionId === 'browser.execute')?.status,
         ).toBeUndefined();
-      }
-    }
-    if (kind === 'available') {
-      const olderTools = manifest.tools.filter(
-        ({ id }) => id !== browser.browserObservePagesToolId,
-      );
-      const olderRun = {
-        ...run,
-        configuration: {
-          ...manifest,
-          tools: olderTools,
-          snapshot: {
-            ...snapshot,
-            planning: {
-              ...snapshot.planning,
-              binding: {
-                ...snapshot.planning.binding,
-                tools: snapshot.planning.binding.tools.filter(
-                  ({ definitionId }) => definitionId !== browser.browserObservePagesToolId,
-                ),
-              },
-              tools: snapshot.planning.tools.filter(
-                ({ id }) => id !== browser.browserObservePagesToolId,
-              ),
-            },
-            actualCapabilities: {
-              ...snapshot.actualCapabilities,
-              tools: snapshot.actualCapabilities.tools.filter(
-                ({ id }) => id !== browser.browserObservePagesToolId,
-              ),
-            },
-          },
-        },
-      };
-      const older = await host.resolveRecoveryRunConfiguration!({
-        ...recoveryInput,
-        run: olderRun,
-      });
-      try {
-        expect(older.toolIds).toEqual(olderTools.map(({ id }) => id));
-      } finally {
-        await older.dispose?.();
       }
     }
     expect(JSON.stringify((await store.getRun(runId))!.configuration)).toBe(preserved);

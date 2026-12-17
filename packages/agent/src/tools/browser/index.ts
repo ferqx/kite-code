@@ -35,11 +35,7 @@ import {
   browserViewContentType,
 } from './types';
 
-export {
-  browserObservePagesToolId,
-  browserStructuredToolIds,
-  isBrowserOrchestrator,
-} from '../../browser-tool-identity';
+export { isBrowserOrchestrator } from '../../browser-tool-identity';
 export {
   agentBrowserExecutableAsset,
   agentBrowserRuntimeAssets,

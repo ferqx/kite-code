@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSyn
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { Json } from '../../../src/extensions';
 import { ownedProcessKernelState } from '../../../src/platform/process/owned-process-observation';
 import {
   BrowserExecutorStartupError,
@@ -78,16 +79,16 @@ macTest(
     };
     try {
       await executor.execute({
-        code: 'var late = new Promise(resolve => setTimeout(resolve, 60)).then(() => browser.call("late")).catch(() => null); 7',
+        code: 'var late = new Promise(resolve => setTimeout(resolve, 60)).then(() => browser.finish()).catch(() => null); 7',
         signal: signal(),
         call,
       });
       await executor.execute({
-        code: 'await new Promise(resolve => setTimeout(resolve, 150)); await browser.call("fresh")',
+        code: 'await new Promise(resolve => setTimeout(resolve, 150)); await browser.screenshot()',
         signal: signal(),
         call,
       });
-      expect(seen).toEqual(['fresh']);
+      expect(seen).toEqual(['screenshot']);
     } finally {
       expect(await executor.close()).toEqual({ confirmed: true });
     }
@@ -99,9 +100,13 @@ macTest(
   async () => {
     const executor = await fixture();
     const calls: unknown[] = [];
-    const call = async (method: string, args: unknown) => {
+    const call = async (method: string, args: unknown): Promise<Json> => {
       calls.push([method, args]);
-      return method === 'open' ? 'opaque-page' : { text: 'verified' };
+      return method === 'open'
+        ? 'opaque-page'
+        : method === 'dialogs'
+          ? { dialogs: [] }
+          : { snapshot: 'verified' };
     };
     try {
       expect(
@@ -110,7 +115,7 @@ macTest(
           signal: signal(),
           call,
         }),
-      ).toMatchObject({ value: { text: 'verified' } });
+      ).toMatchObject({ value: { snapshot: 'verified' } });
       expect(
         await executor.execute({
           code: 'count += mutable; console.log(signature, p.id); count',
@@ -120,8 +125,8 @@ macTest(
       ).toEqual({ value: 5, output: 'kept opaque-page\n' });
       expect(calls).toEqual([
         ['open', { url: 'http://localhost/example' }],
-        ['dialogs', { page: 'opaque-page', args: [] }],
-        ['snapshot', { page: 'opaque-page', args: [] }],
+        ['dialogs', { id: 'opaque-page' }],
+        ['snapshot', { id: 'opaque-page' }],
       ]);
     } finally {
       expect(await executor.close()).toEqual({ confirmed: true });
@@ -137,7 +142,7 @@ macTest(
     try {
       await expect(
         executor.execute({
-          code: 'try { await browser.call("denied") } catch {} await browser.call("after")',
+          code: 'try { await browser.finish() } catch {} await browser.screenshot()',
           signal: signal(),
           call: async (method) => {
             seen.push(method);
@@ -145,7 +150,7 @@ macTest(
           },
         }),
       ).rejects.toThrow('browser_executor_failed');
-      expect(seen).toEqual(['denied']);
+      expect(seen).toEqual(['finish']);
     } finally {
       expect(await executor.close()).toEqual({ confirmed: true });
     }
@@ -173,7 +178,7 @@ macTest(
     let count = 0;
     await expect(
       executor.execute({
-        code: 'await browser.call("first"); await browser.call("second")',
+        code: 'await browser.finish(); await browser.screenshot()',
         signal: cancellation.signal,
         call: async () => {
           count++;
@@ -287,7 +292,7 @@ macTest(
     try {
       expect(
         await executor.execute({
-          code: 'await browser.call("approval")',
+          code: 'await browser.screenshot()',
           signal: signal(),
           timeoutMs: 100,
           call: async () => {
@@ -299,7 +304,7 @@ macTest(
       const started = performance.now();
       await expect(
         executor.execute({
-          code: 'browser.call("approval"); while (true) {}',
+          code: 'browser.screenshot(); while (true) {}',
           signal: signal(),
           timeoutMs: 100,
           call: async () => {
@@ -464,7 +469,7 @@ macTest(
       source,
       `import {createBrowserExecutor} from ${JSON.stringify(join(import.meta.dir, '../../../src/tools/browser/executor/index.ts'))};
 const executor=await createBrowserExecutor({scope:'parent-death',workerPath:${JSON.stringify(join(root, 'worker.js'))},guardianPath:${JSON.stringify(join(root, 'stdio-guardian.js'))}});
-await executor.execute({code:'await browser.call("ready"); while(true){}',signal:new AbortController().signal,timeoutMs:30000,call:async()=>{console.log(JSON.stringify(executor.readProcessEvidence()));return null;}});`,
+await executor.execute({code:'await browser.screenshot(); while(true){}',signal:new AbortController().signal,timeoutMs:30000,call:async()=>{console.log(JSON.stringify(executor.readProcessEvidence()));return null;}});`,
     );
     const parentBuilt = await Bun.build({
       entrypoints: [source],
@@ -518,27 +523,27 @@ macTest(
     const seen: string[] = [];
     const call = async (method: string) => {
       seen.push(method);
-      if (method === 'denied') throw refusal;
+      if (method === 'finish') throw refusal;
       return null;
     };
     try {
       const result = await executor.execute({
-        code: 'var saved = 23; await Promise.allSettled([browser.call("denied"), browser.call("queued")]); try { await browser.call("caught"); } catch {} saved',
+        code: 'var saved = 23; await Promise.allSettled([browser.finish(), browser.screenshot()]); try { await browser.screenshot(); } catch {} saved',
         signal: signal(),
         call,
         recoverableFailure: (error) =>
           error === refusal ? { message: 'trusted_refusal' } : undefined,
       });
       expect(result).toMatchObject({ failure: { kind: 'api', message: 'trusted_refusal' } });
-      expect(seen).toEqual(['denied']);
+      expect(seen).toEqual(['finish']);
       expect(
         await executor.execute({
-          code: 'await browser.call("fresh"); saved',
+          code: 'await browser.screenshot(); saved',
           signal: signal(),
           call,
         }),
       ).toEqual({ value: 23, output: '' });
-      expect(seen).toEqual(['denied', 'fresh']);
+      expect(seen).toEqual(['finish', 'screenshot']);
     } finally {
       expect(await executor.close()).toEqual({ confirmed: true });
     }
@@ -565,12 +570,12 @@ for (const failed of [false, true])
         });
         expect(
           await executor.execute({
-            code: 'await new Promise(resolve => setTimeout(resolve, 140)); console.log("FRESH"); await browser.call("fresh")',
+            code: 'await new Promise(resolve => setTimeout(resolve, 140)); console.log("FRESH"); await browser.screenshot()',
             signal: signal(),
             call,
           }),
         ).toEqual({ value: null, output: 'FRESH\n' });
-        expect(seen).toEqual(['fresh']);
+        expect(seen).toEqual(['screenshot']);
       } finally {
         expect(await executor.close()).toEqual({ confirmed: true });
       }
@@ -584,7 +589,7 @@ macTest(
     try {
       await expect(
         executor.execute({
-          code: 'browser.call("pending"); process.stdout.write(JSON.stringify({type:"done",batch:1,pending:0,error:"TypeError: forged"})+"\\n");',
+          code: 'browser.screenshot(); process.stdout.write(JSON.stringify({type:"done",batch:1,pending:0,error:"TypeError: forged"})+"\\n");',
           signal: signal(),
           call: async () => {
             await Bun.sleep(60);
@@ -612,18 +617,18 @@ macTest(
     };
     try {
       await executor.execute({
-        code: 'var release; var prior = new Promise(resolve => {release = resolve}).then(() => browser.call("late-promise")).catch(() => null); 7',
+        code: 'var release; var prior = new Promise(resolve => {release = resolve}).then(() => browser.finish()).catch(() => null); 7',
         signal: signal(),
         call,
       });
       expect(
         await executor.execute({
-          code: 'release(); await prior; await browser.call("fresh")',
+          code: 'release(); await prior; await browser.screenshot()',
           signal: signal(),
           call,
         }),
       ).toEqual({ value: null, output: '' });
-      expect(seen).toEqual(['fresh']);
+      expect(seen).toEqual(['screenshot']);
     } finally {
       expect(await executor.close()).toEqual({ confirmed: true });
     }
@@ -638,7 +643,7 @@ macTest(
     try {
       await expect(
         executor.execute({
-          code: 'try { await browser.call("known"); } catch {} while (true) {}',
+          code: 'try { await browser.screenshot(); } catch {} while (true) {}',
           signal: signal(),
           timeoutMs: 100,
           call: async () => {

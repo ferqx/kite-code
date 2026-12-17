@@ -29,9 +29,9 @@ function installerDocument(resource?: InstallerResource) {
 }
 
 /** Packaged immutable knowledge. This registry grants no runtime or filesystem authority. */
-export function createBuiltinSkillSources(browserProfile?: 'script', resource?: InstallerResource) {
+export function createBuiltinSkillSources(resource?: InstallerResource) {
   return [
-    { id: builtinBrowserUseSkillId, source: createBuiltinBrowserUseSkillSource(browserProfile) },
+    { id: builtinBrowserUseSkillId, source: createBuiltinBrowserUseSkillSource() },
     createBuiltinMarkdownSkill(
       'skill-creator',
       'Author a new skill or edit and evaluate its instructions from examples, workflows or feedback. Use skill-installer for installing or updating from an existing source.',

@@ -728,10 +728,9 @@ export function createConnections(registryState: ReturnType<typeof createRegistr
           ...connected,
           content: JSON.stringify({
             connection_ref: object(connected.details).connection_ref,
-            next: 'Repeat search_mcp with the same type, connection_ref and optional query to list the catalogue.',
+            next: 'Repeat search_tools with the same type, connection_ref and optional query to list the catalogue.',
           }),
         };
-      if (!search.query) return connected;
       // Read only this newly authorized publication. Keep the original connection
       // proof in details for reference resolution and cold reconciliation.
       const entry = live.get(ticket.scope);
@@ -763,8 +762,17 @@ export function createConnections(registryState: ReturnType<typeof createRegistr
             },
           },
         ],
-        { query: search.query, limit: search.limit },
+        {
+          query: search.query,
+          limit: search.limit,
+          name: search.name,
+          source: search.source,
+          serverId: 'server_name' in search || 'server_id' in search ? request.serverId : undefined,
+        },
         context.signal,
+        [],
+        (context as ToolContext).discovery,
+        context.sessionId,
       );
       return {
         ...connected,

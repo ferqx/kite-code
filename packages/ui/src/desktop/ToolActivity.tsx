@@ -35,6 +35,7 @@ import { useDesktopDiagnostics } from './diagnostics';
 import { displayText, useLanguage, useTranslation } from './i18n';
 import { imageGenerationIssue } from './image-generation-issue';
 import { McpResultDetail } from './McpResultDetail';
+import { McpSourceList } from './McpSourceList';
 import { PluginIdentity } from './PluginIdentity';
 import {
   activityLabel,
@@ -731,10 +732,9 @@ export function ToolActivity({
     !(failureTitle && outcome?.kind === 'failed') &&
     !message.mcpLogin &&
     outcome?.kind !== 'success' &&
-    !(
-      message.toolName === 'web_search' &&
-      (outcome?.kind === 'waitingToRun' || outcome?.kind === 'running')
-    );
+    outcome?.kind !== 'created' &&
+    outcome?.kind !== 'waitingToRun' &&
+    outcome?.kind !== 'running';
   const commandSummary = shell && target ? target.replace(/\s+/g, ' ').trim() : undefined;
   const shortCommand =
     commandSummary && commandSummary.length > 512
@@ -1126,8 +1126,11 @@ export function ToolActivity({
                         >
                           {mcpSearch.items.map((item, index) => (
                             <li key={index}>
-                              <span title={`${item.name} · ${item.server}`}>
-                                {item.name} <span>· {item.server}</span>
+                              <span
+                                title={item.server ? `${item.name} · ${item.server}` : item.name}
+                              >
+                                {item.name}
+                                {item.server && <span> · {item.server}</span>}
                               </span>
                               {item.description && (
                                 <span title={item.description}>{item.description}</span>
@@ -1139,14 +1142,26 @@ export function ToolActivity({
                       {mcpSearch.incomplete ? (
                         <p className="tool-detail-status">{uiText('someResultsMissing')}</p>
                       ) : mcpSearch.items.length === 0 ? (
-                        <p className="tool-detail-status">{uiText('noMatchingMcpTools')}</p>
+                        <p className="tool-detail-status">
+                          {uiText(
+                            mcpSearch.missingSource ? 'toolSourceNotFound' : 'noMatchingMcpTools',
+                          )}
+                        </p>
                       ) : null}
                     </>
                   )}
                   {resultText &&
-                    (message.toolSummaryCategory === 'mcp' &&
+                    (message.toolName === 'mcp.sources.list' &&
                     message.status === 'completed' &&
-                    !itemIssue ? (
+                    !itemIssue &&
+                    !unverified ? (
+                      <McpSourceList
+                        text={resultText}
+                        fallback={<ToolTextDetail label={detailLabel} text={resultText} />}
+                      />
+                    ) : message.toolSummaryCategory === 'mcp' &&
+                      message.status === 'completed' &&
+                      !itemIssue ? (
                       <McpResultDetail label={detailLabel} text={resultText} />
                     ) : (
                       <ToolTextDetail label={detailLabel} text={resultText} />

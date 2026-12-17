@@ -73,6 +73,7 @@ realTest(
       expect(activeB).toHaveLength(2);
       expect(onB.again).toEqual(activeB);
       expect(activeB[0]).toEqual({
+        state: 'active',
         id: onB.page!,
         url: 'https://example.test/b',
         title: 'Local form',
@@ -104,6 +105,7 @@ realTest(
       expect(activeA).toHaveLength(2);
       expect(rebound.again).toEqual(activeA);
       expect(activeA[0]).toEqual({
+        state: 'active',
         id: rebound.page!,
         url: 'https://example.test/a',
         title: 'Local form',
@@ -120,7 +122,7 @@ realTest(
       expect(rebound.text).toContain('human-edited-A');
       expect(rebound.text).toContain('Clicks: 0');
       for (const [index, code] of [
-        [4, 'browser_page_stale'],
+        [4, 'browser_tab_stale'],
         [5, 'browser_stale_element'],
       ] as const) {
         expect(obj((batches[index]!.result as unknown as ToolResult).details!).code).toBe(code);
@@ -184,7 +186,7 @@ realTest(
     const codes = [
       'var page = await browser.open("https://example.test/a"); await page.snapshot()',
       'var page = await browser.open("https://example.test/b"); var seen = await page.snapshot(); var known = await browser.pages(); ({known, page:page.id, ref:seen.elements[0].ref})',
-      'var candidate = known.find(candidate => candidate.bindingRequired); await browser.page(candidate.id).snapshot()',
+      'var candidate = known.find(candidate => candidate.bindingRequired); await browser.page(candidate.id).fill(seen.elements[0].ref, "wrong")',
       'await page.fill(seen.elements[0].ref, "still-B"); var verified = await page.snapshot(); ({known:await browser.pages(), text:verified.snapshot})',
     ];
     const f = await fixture(
@@ -209,10 +211,7 @@ realTest(
         'succeeded',
       ]);
       expect(obj((batches[2]!.result as unknown as ToolResult).details!).code).toBe(
-        'browser_page_already_open',
-      );
-      expect((batches[2]!.result as unknown as ToolResult).content).toContain(
-        'did not acquire the requested candidate',
+        'browser_tab_stale',
       );
       expect(rows.filter((row) => row.parentExecutionId === batches[2]!.id)).toEqual([]);
       expect(rows.filter((row) => row.definitionId === 'browser.open')).toHaveLength(2);
@@ -270,7 +269,7 @@ realTest(
       expect(obj(listed[0]!).bindingRequired).toBeUndefined();
       expect(listed.slice(1).every((page) => obj(page).bindingRequired === true)).toBe(true);
       expect(new Set(listed.map((page) => obj(page).id)).size).toBe(9);
-      expect(Buffer.byteLength(JSON.stringify(listed))).toBeLessThanOrEqual(48 * 1024);
+      expect(Buffer.byteLength(JSON.stringify(listed))).toBeLessThanOrEqual(16 * 1024);
       expect(f.owners).toBe(2);
       expect(f.native.filter((command) => obj(command).action === 'navigate')).toHaveLength(2);
       expect(f.native.filter((command) => obj(command).action === 'fill')).toHaveLength(0);
@@ -317,72 +316,64 @@ realTest(
   15000,
 );
 
-for (const [method, observationCodeOnly] of [
-  ['snapshot', false],
-  ['open', false],
-  ['open', true],
-] as const)
-  realTest(
-    `same-URL released candidates reject ${method} before any new open dispatch (observation mode=${observationCodeOnly})`,
-    async () => {
-      const codes = [
-        realOpen,
-        'var known = await browser.pages(); ({known, again:await browser.pages()})',
-        method === 'snapshot'
-          ? 'var [candidate] = known; var page = browser.page(candidate.id); try { await page.snapshot(); } catch {} try { await browser.open(candidate.url); } catch {}'
-          : 'try { await browser.open("https://EXAMPLE.test:443/"); } catch {} try { await browser.open("https://example.test/alternative"); } catch {}',
-      ];
-      const f = await fixture(
-        codes.map(() => async () => null),
-        {
-          realCodes: codes,
-          sharedPage: true,
-          observationCodeOnly,
-          duplicateReleasedCandidate: true,
-          followupFrom: 1,
-          processConcurrency: 2,
-          finalContent: 'The intended page is ambiguous, so this task is finished.',
-        },
+realTest(
+  `same-URL released candidates reject URL-only opening before dispatch`,
+  async () => {
+    const codes = [
+      realOpen,
+      'var known = await browser.pages(); ({known, again:await browser.pages()})',
+      'try { await browser.open("https://EXAMPLE.test:443/"); } catch {} try { await browser.open("https://example.test/alternative"); } catch {}',
+    ];
+    const f = await fixture(
+      codes.map(() => async () => null),
+      {
+        realCodes: codes,
+        sharedPage: true,
+        duplicateReleasedCandidate: true,
+        followupFrom: 1,
+        processConcurrency: 2,
+        finalContent: 'The intended page is ambiguous, so this task is finished.',
+      },
+    );
+    try {
+      await f.startNewRun();
+      await f.runtime.waitForCommand('next-work', { timeoutMs: 6000 });
+      const rows = await f.store.listExecutions('session');
+      const batches = rows.filter((row) => row.definitionId === 'browser.execute');
+      expect(batches.map((row) => row.status)).toEqual(['succeeded', 'succeeded', 'failed']);
+      const value = obj(obj((batches[1]!.result as unknown as ToolResult).details!).value!);
+      const known = value.known as Json[];
+      expect(known).toHaveLength(2);
+      expect(value.again).toEqual(known);
+      expect(new Set(known.map((page) => obj(page).id)).size).toBe(2);
+      expect(new Set(known.map((page) => obj(page).url))).toEqual(
+        new Set(['https://example.test/']),
       );
-      try {
-        await f.startNewRun();
-        await f.runtime.waitForCommand('next-work', { timeoutMs: 6000 });
-        const rows = await f.store.listExecutions('session');
-        const batches = rows.filter((row) => row.definitionId === 'browser.execute');
-        expect(batches.map((row) => row.status)).toEqual(['succeeded', 'succeeded', 'failed']);
-        const value = obj(obj((batches[1]!.result as unknown as ToolResult).details!).value!);
-        const known = value.known as Json[];
-        expect(known).toHaveLength(2);
-        expect(value.again).toEqual(known);
-        expect(new Set(known.map((page) => obj(page).id)).size).toBe(2);
-        expect(new Set(known.map((page) => obj(page).url))).toEqual(
-          new Set(['https://example.test/']),
-        );
-        expect((batches[2]!.result as unknown as ToolResult).content).toContain(
-          'Multiple existing pages match this address',
-        );
-        expect(obj((batches[2]!.result as unknown as ToolResult).details!).code).toBe(
-          'browser_page_existing_ambiguous',
-        );
-        expect(rows.filter((row) => row.parentExecutionId === batches[2]!.id)).toEqual([]);
-        expect(rows.filter((row) => row.definitionId === 'browser.open')).toHaveLength(1);
-        expect(rows.filter((row) => row.definitionId === 'browser.session')).toHaveLength(1);
-        expect(f.owners).toBe(1);
-        expect(f.native.filter((command) => obj(command).action === 'navigate')).toHaveLength(1);
-        expect(f.native.filter((command) => obj(command).action === 'fill')).toEqual([]);
-        expect(JSON.stringify(f.model.requests)).not.toContain('duplicate-main-page');
-        expect(JSON.stringify(f.model.requests)).not.toContain('duplicate-inc');
-        expect(f.checker.requests).toEqual([]);
-        expect(await f.store.getRun(batches[2]!.runId!)).toMatchObject({
-          status: 'completed',
-          isActive: false,
-        });
-      } finally {
-        await f.close();
-      }
-    },
-    15000,
-  );
+      expect((batches[2]!.result as unknown as ToolResult).content).toContain(
+        'Multiple existing pages match this address',
+      );
+      expect(obj((batches[2]!.result as unknown as ToolResult).details!).code).toBe(
+        'browser_page_existing_ambiguous',
+      );
+      expect(rows.filter((row) => row.parentExecutionId === batches[2]!.id)).toEqual([]);
+      expect(rows.filter((row) => row.definitionId === 'browser.open')).toHaveLength(1);
+      expect(rows.filter((row) => row.definitionId === 'browser.session')).toHaveLength(1);
+      expect(f.owners).toBe(1);
+      expect(f.native.filter((command) => obj(command).action === 'navigate')).toHaveLength(1);
+      expect(f.native.filter((command) => obj(command).action === 'fill')).toEqual([]);
+      expect(JSON.stringify(f.model.requests)).not.toContain('duplicate-main-page');
+      expect(JSON.stringify(f.model.requests)).not.toContain('duplicate-inc');
+      expect(f.checker.requests).toEqual([]);
+      expect(await f.store.getRun(batches[2]!.runId!)).toMatchObject({
+        status: 'completed',
+        isActive: false,
+      });
+    } finally {
+      await f.close();
+    }
+  },
+  15000,
+);
 
 realTest(
   'standalone closed browser pages expose no retained-page descriptor in a new Run',
@@ -437,11 +428,11 @@ for (const count of [1, 8])
         expect(listed).toHaveLength(count);
         for (const page of listed) {
           expect(obj(page).bindingRequired).toBe(true);
-          expect(String(obj(page).url).length).toBeLessThanOrEqual(8192);
+          expect(String(obj(page).url).length).toBeLessThanOrEqual(16384);
           expect(String(obj(page).title).length).toBeLessThanOrEqual(256);
-          expect(String(obj(page).id)).toMatch(/^[0-9a-f-]{36}$/);
+          expect(String(obj(page).id)).toMatch(/^t[0-9a-f]+-\d+$/);
         }
-        expect(Buffer.byteLength(JSON.stringify(listed))).toBeLessThanOrEqual(48 * 1024);
+        expect(Buffer.byteLength(JSON.stringify(listed))).toBeLessThanOrEqual(16 * 1024);
         expect(f.owners).toBe(1);
       } finally {
         await f.close();
@@ -475,7 +466,7 @@ realTest(
         'succeeded',
       ]);
       expect(obj((batches[2]!.result as unknown as ToolResult).details!).code).toBe(
-        'browser_page_binding_required',
+        'browser_page_selection_required',
       );
       expect(rows.filter((row) => row.parentExecutionId === batches[2]!.id)).toEqual([]);
       expect(f.realBoundaries[1]).toMatchObject({ state: 'closed', closes: 1 });
@@ -506,7 +497,7 @@ realTest(
       'var known = await browser.pages(); var recovery = known.filter(p => p.observationRequired); if(recovery.length !== 1) throw Error("No unique original page"); ({known, candidate:recovery[0].id});',
       'await browser.open("https://example.test/requested");',
       'var page = browser.page(recovery[0].id); var seen = await page.snapshot(); await page.fill(seen.elements[0].ref, "new-task-input"); var verified = await page.snapshot(); ({text:verified.snapshot, page:page.id});',
-      'await page.close();',
+      'await browser.finish({result:true});',
     ];
     const f = await fixture(
       codes.map(() => async () => null),
@@ -608,7 +599,7 @@ realTest(
         'browser_page_existing_missing',
       );
       expect(obj((batches[2]!.result as unknown as ToolResult).details!).code).toBe(
-        'browser_page_stale',
+        'browser_tab_stale',
       );
       expect(rows.filter((row) => row.parentExecutionId === batches[2]!.id)).toEqual([]);
       expect(rows.filter((row) => row.definitionId === 'browser.session')).toHaveLength(2);
@@ -635,7 +626,7 @@ realTest(
       'var page = await browser.open("https://example.test/current"); var seen = await page.snapshot(); await page.fill(seen.elements[0].ref, "current-page-value");',
       'var known = await browser.pages(); var missing = known.find(p => p.url === "https://example.test/"); var oldPage = browser.page(missing.id); await oldPage.snapshot();',
       'var remaining = await browser.pages(); if(remaining.length !== 1 || remaining[0].url !== "https://example.test/current") throw Error("remaining original target missing"); var page = browser.page(remaining[0].id); var seen = await page.snapshot(); ({remaining, text:seen.snapshot})',
-      'await page.close();',
+      'await browser.finish({result:true});',
     ];
     const f = await fixture(
       codes.map(() => async () => null),
@@ -778,7 +769,7 @@ for (const code of ['browser_page_existing_missing', 'browser_page_existing_mism
           content: expect.stringContaining(result.content),
         });
         expect(delivered.content).not.toContain('Diagnostic code:');
-        expect(delivered.content).not.toContain(code);
+        expect(delivered.content).toContain(code);
         expect(rows.filter((row) => row.definitionId === 'browser.session')).toHaveLength(1);
         expect(
           rows.filter((row) => row.kind === 'tool' && row.parentExecutionId === batch.id),
@@ -843,7 +834,7 @@ realTest(
       expect(delivered.content).toContain('target page or its control connection may have ended');
       expect(delivered.content).toContain('may or may not have completed');
       expect(delivered.content).toContain('Do not replay');
-      expect(delivered.content).not.toContain('browser_action_outcome_unknown');
+      expect(delivered.content).toContain('browser_action_outcome_unknown');
       expect(delivered.content).not.toContain('was not executed');
       expect(delivered.content).not.toContain('user closed');
       expect(f.native.filter((value) => obj(value).action === 'fill')).toHaveLength(1);
@@ -866,7 +857,7 @@ realTest(
 realTest(
   'released metadata cannot bypass the original same-Run close fence',
   async () => {
-    const codes = [realOpen, 'await page.close()', 'await browser.pages()'];
+    const codes = [realOpen, 'await browser.finish({result:true})', 'await page.snapshot()'];
     const f = await fixture(
       codes.map(() => async () => null),
       { realCodes: codes, sharedPage: true, processConcurrency: 2 },
@@ -876,11 +867,13 @@ realTest(
         (row) => row.definitionId === 'browser.execute',
       );
       expect(batches.map((row) => row.status)).toEqual(['succeeded', 'succeeded', 'failed']);
-      expect(obj((batches[2]!.result as unknown as ToolResult).details!).code).toBe(
-        'browser_control_released',
-      );
+      expect(JSON.parse((batches[2]!.result as unknown as ToolResult).content)).toMatchObject({
+        error: 'browser_script_evaluation',
+        actionExecuted: false,
+        message: 'ReferenceError: page is not defined',
+      });
       expect(f.owners).toBe(1);
-      expect(f.states).toHaveLength(1);
+      expect(f.states).toHaveLength(2);
       expect(f.native.filter((value) => obj(value).action === 'navigate')).toHaveLength(1);
       expect(
         f.native.filter((value) => ['click', 'fill'].includes(String(obj(value).action))),

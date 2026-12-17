@@ -1,12 +1,12 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { existsSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
-import { browserStructuredToolIds } from '@kite-ai/agent/browser';
 import { createTemporaryCredentialBackend } from '@kite-ai/agent/config';
 import type { Json } from '@kite-ai/agent/extensions';
+import * as mcp from '@kite-ai/agent/mcp';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createFixedModel, type ModelEvent } from '@kite-ai/ai';
@@ -138,7 +138,9 @@ async function defaultScenario(selectedSkills?: string[], childBrowserAvailable 
       runtimeDirectory: join(f.root, 'browser-private'),
     },
   };
+  const guardian = spyOn(mcp, 'mcpStdioGuardianAsset').mockReturnValue(executable);
   const host = createDefaultProcessConfiguration(hostOptions);
+  guardian.mockRestore();
   const childHost = childBrowserAvailable
     ? host
     : createDefaultProcessConfiguration({ ...hostOptions, browser: false });
@@ -176,9 +178,6 @@ async function defaultScenario(selectedSkills?: string[], childBrowserAvailable 
     'office.pptx',
     'office.xlsx',
   ];
-  const browserModelToolIds = browserStructuredToolIds
-    .map((id) => id.replace('browser.structured.', 'browser_'))
-    .sort();
   const preparationFailures: unknown[] = [];
   const store = await openSqliteStore(f.profile);
   let runtime: ReturnType<typeof createRuntime> | undefined;
@@ -375,10 +374,7 @@ async function defaultScenario(selectedSkills?: string[], childBrowserAvailable 
         expect(childToolNames.filter((id) => id.startsWith('browser_')).sort()).toEqual(
           readonly
             ? []
-            : [
-                ...browserModelToolIds,
-                ...(parentToolNames.includes('browser_execute') ? ['browser_execute'] : []),
-              ].sort(),
+            : [...(parentToolNames.includes('browser_execute') ? ['browser_execute'] : [])].sort(),
         );
       }
     }

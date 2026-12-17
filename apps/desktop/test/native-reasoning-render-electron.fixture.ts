@@ -655,13 +655,19 @@ try {
     (value) => value.includes('PRIVATE_REASONING_SENTINEL_INITIAL'),
     'keyboard reopens only reasoning',
   );
-  await reasoningBody.locator('strong').getByText('PRIVATE_REASONING_SENTINEL_INITIAL').waitFor();
-  const paragraph = reasoningBody.getByText('核对原记录。', { exact: true });
+  assert.equal(await reasoningBody.locator('strong').count(), 0);
+  assert.ok(
+    (await reasoningBody.textContent())?.includes('**PRIVATE_REASONING_SENTINEL_INITIAL**'),
+  );
+  const paragraph = reasoningBody;
   await waitForDisclosure(page.locator('.conversation-trace'));
   await paragraph.scrollIntoViewIfNeeded();
   const textBounds = await paragraph.evaluate((element) => {
     const range = document.createRange();
-    range.selectNodeContents(element);
+    const text = element.firstChild!;
+    const start = text.textContent!.indexOf('核对原记录。');
+    range.setStart(text, start);
+    range.setEnd(text, start + '核对原记录。'.length);
     return range.getBoundingClientRect().toJSON();
   });
   const y = (textBounds.top + textBounds.bottom) / 2;

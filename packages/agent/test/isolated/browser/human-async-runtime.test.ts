@@ -1,7 +1,17 @@
-import { expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { rmSync } from 'node:fs';
 import type { Json } from '../../../src/extensions';
+import * as scriptApi from '../../../src/tools/browser/script-api';
 import { fixture, holdAuthorization, until } from './human-async-runtime.fixture';
+
+// Simulate the original nested request_human protocol for persisted legacy jobs.
+// The current interpreter exposes handoff/finish and cannot create those jobs.
+let restoreLegacyDispatch: () => void;
+beforeEach(() => {
+  const dispatch = spyOn(scriptApi, 'scriptDispatch').mockImplementation((_state, call) => call);
+  restoreLegacyDispatch = () => dispatch.mockRestore();
+});
+afterEach(() => restoreLegacyDispatch());
 
 async function expectBlockedDuplicate(f: Awaited<ReturnType<typeof fixture>>, id: string) {
   const blocked = await f.runtime.waitForCommand(id, { timeoutMs: 5000 }).then(

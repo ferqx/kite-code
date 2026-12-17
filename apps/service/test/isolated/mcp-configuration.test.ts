@@ -215,16 +215,16 @@ async function fixture(
       const callStep = route === 'remote-b' ? 0 : 1;
       const call =
         step === 0 && route !== 'remote-b'
-          ? { name: 'search_mcp', input: { server_id: connectServer, query: 'effect' } }
+          ? { name: 'search_tools', input: { server_id: connectServer, query: 'effect' } }
           : unregisteredCall && step === 1
             ? {
-                name: 'call_mcp',
+                name: 'call_tool',
                 input: { name: 'mcp_local_unregistered_12345678', arguments: {} },
               }
             : (step === callStep || ((linkedRead || repeatRejected) && step === callStep + 1)) &&
                 remote
               ? {
-                  name: 'call_mcp',
+                  name: 'call_tool',
                   input: {
                     name: remote,
                     arguments: {
@@ -233,7 +233,8 @@ async function fixture(
                   },
                 }
               : null;
-      expect(tools.some((t) => t.function.name.startsWith('mcp_local_'))).toBe(false);
+      for (const t of tools.filter((t) => t.function.name.startsWith('mcp_local_')))
+        expect(t.function.name).toBe(remote!);
       const chunk = {
         id: 'reply',
         object: 'chat.completion.chunk',
@@ -400,8 +401,8 @@ test('default MCP has no network before dispatched Job; dynamic search returns t
     await f.runtime.waitForCommand('connect-a', { timeoutMs: 5000 });
     expect(f.requests[0]!.tools).toMatchObject([
       { function: { name: 'ask_user' } },
-      { function: { name: 'search_mcp' } },
-      { function: { name: 'call_mcp' } },
+      { function: { name: 'search_tools' } },
+      { function: { name: 'call_tool' } },
     ]);
     const models = (await f.store.getView('a')).executions.filter(
       (execution) => execution.kind === 'model',
@@ -429,12 +430,18 @@ test('default MCP has no network before dispatched Job; dynamic search returns t
       { id: 'mcp.tools.search', definitionVersion: '1', extensionId: 'builtin.mcp.discovery' },
     ]);
     const wire = f.requests[1]!.tools as { function: { name: string; parameters: unknown } }[];
-    for (const body of f.requests) expect(body.tools).toEqual(wire);
+    expect(f.requests[0]!.tools).toEqual(wire.slice(0, -1));
+    for (const body of f.requests.slice(1)) expect(body.tools).toEqual(wire);
     const search = (f.requests[1]!.messages as { role: string; content: string }[])
       .filter((m) => m.role === 'tool')
       .at(-1);
-    const item = JSON.parse(search!.content).items[0];
+    const receipt = JSON.parse(search!.content);
+    expect(receipt.next_step).toContain('without a wrapper');
+    const item = receipt.items[0];
+    expect(item).not.toHaveProperty('available');
+    expect(item.fallback).toBe('call_tool');
     expect(item.name).toMatch(/^mcp_local_effect_[a-f0-9]{8}$/);
+    expect(wire.at(-1)!.function).toMatchObject({ name: item.name, parameters: item.input_schema });
     expect(item.input_schema).toEqual({
       type: 'object',
       properties: { value: { type: 'string' } },

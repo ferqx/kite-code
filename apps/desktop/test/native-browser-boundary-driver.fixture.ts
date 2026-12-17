@@ -58,7 +58,6 @@ const { _electron } = createRequire(ownerPackage)('playwright') as {
 };
 const phase = (name: string) => console.error('browser_background_phase', name);
 const live = provider === 'codex',
-  scripted = profile !== 'default',
   single = profile === 'single';
 const launch = (profileDirectory = 'electron-data') =>
   _electron.launch({
@@ -474,7 +473,7 @@ try {
                   (a) => a.id === 'browser.execute' && a.state === 'succeeded' && a.released === 0,
                 )
               : name === 'dialog-stop'
-                ? f.requests === (scripted ? 2 : 4) && f.events.includes('clicked')
+                ? f.requests === 2 && f.events.includes('clicked')
                 : name === 'slow'
                   ? f.visits.includes('2')
                   : f.visits.includes('1') &&
@@ -486,8 +485,7 @@ try {
         await cards
           .locator('.browser-task-status')
           .filter({
-            hasText:
-              name === 'stop' && scripted && !live ? /^进行中$/ : /^(Agent 正在操作|进行中)$/,
+            hasText: name === 'stop' && !live ? /^进行中$/ : /^(Agent 正在操作|进行中)$/,
           })
           .waitFor();
         const auditClick = await page.evaluateHandle(() => {
@@ -535,8 +533,8 @@ try {
       const parents = facts.actions.filter((c) => c.parent && c.id.startsWith('browser.'));
       firstHandoff = parents.at(-1)?.phase === 'handoff';
       const groups = browserCardGroups(parents);
-      if (live && scripted) firstCount = Math.max(1, groups.length);
-      else if (scripted && groups.length) assert.equal(groups.length, firstCount);
+      if (live) firstCount = Math.max(1, groups.length);
+      else if (groups.length) assert.equal(groups.length, firstCount);
       const finalTask = groups.at(-1) ?? parents;
       const state = parents.some((c) => c.state === 'outcome_unknown')
         ? '待确认'
@@ -624,11 +622,10 @@ try {
         assert.deepEqual(drafts, ['BETA-42']);
       }
       const first = await read(name);
-      verifyBrowserCase(name, first, answer, scripted, live);
+      verifyBrowserCase(name, first, answer, live);
       // A terminal turn can have safely cleaned up an omitted finish. Keep
       // that failure and independently exercise a later explicitly requested Run.
       if (
-        scripted &&
         !live &&
         !abort &&
         name !== 'run-cleanup' &&
@@ -636,7 +633,7 @@ try {
         parents.at(-1)?.released !== 1
       )
         error = 'not_released';
-      if (scripted && !live && (isContinuation(name) || name === 'login'))
+      if (!live && (isContinuation(name) || name === 'login'))
         assert.equal(parents.at(-1)?.phase, 'handoff');
       if (single && parents.length !== 1) error ??= 'multiple_browser_calls';
       if (isContinuation(name)) {
@@ -646,7 +643,6 @@ try {
           app,
           page,
           origin,
-          scripted,
           live,
           single,
           first,
@@ -691,12 +687,11 @@ try {
     });
     await audit.dispose();
     const facts = await read(name);
-    const cardCount =
-      live && scripted
-        ? Math.max(1, browserCardGroups(facts.actions).length)
-        : isContinuation(name)
-          ? 2
-          : firstCount;
+    const cardCount = live
+      ? Math.max(1, browserCardGroups(facts.actions).length)
+      : isContinuation(name)
+        ? 2
+        : firstCount;
     if (firstHandoff && isContinuation(name)) {
       const endedIndex = frames.findIndex(
         (f) =>
@@ -786,7 +781,7 @@ try {
       .filter((a) => a.id === 'browser.execute' && a.parent)
       .at(-1)?.phase;
     let phaseError: string | undefined;
-    if (scripted && live && name !== 'stop') {
+    if (live && name !== 'stop') {
       if (isContinuation(name)) phaseError = browserContinuationIssue(facts);
       if (!phaseError && !error) {
         if (isContinuation(name) && !firstHandoff) phaseError = 'expected_first_handoff';

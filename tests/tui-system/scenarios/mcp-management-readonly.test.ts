@@ -52,7 +52,7 @@ function invokeRemote(
             }
           : {}),
         message: {
-          tool_calls: [{ id, name: 'call_mcp', args: { name: items[0].name, arguments: args } }],
+          tool_calls: [{ id, name: 'call_tool', args: { name: items[0].name, arguments: args } }],
         },
       };
     },
@@ -87,7 +87,7 @@ function readResource(missing = false): MockResponse {
           tool_calls: [
             {
               id: missing ? 'read-missing-mcp-resource' : 'read-mcp-resource',
-              name: 'call_mcp',
+              name: 'call_tool',
               args: { type: 'resource', name: missing ? 'mr_' + bytes.toString('base64url') : ref },
             },
           ],
@@ -258,8 +258,8 @@ describe('TUI PTY System — MCP Select management', () => {
           tool_calls: [
             {
               id: 'inspect-closed-mcp',
-              name: 'search_mcp',
-              args: { query: remoteToolName },
+              name: 'search_tools',
+              args: { source: 'mcp', query: remoteToolName },
             },
           ],
         },
@@ -306,9 +306,6 @@ describe('TUI PTY System — MCP Select management', () => {
       delayMs: 20,
       timeout: 15_000,
     });
-    await waitForText(() => tui!.viewport(), '仅此次', 10000);
-    expect(tui.viewport()).toContain('mcp.tools.search');
-    tui.write('\r');
     await approveRemote(tui);
 
     await waitForText(() => tui!.outputSinceLastAction(), 'REMOTE_MCP_CALL_HANDLED', 20_000);
@@ -449,8 +446,8 @@ describe('TUI PTY System — MCP Select management', () => {
             tool_calls: [
               {
                 id: 'search-capabilities',
-                name: 'search_mcp',
-                args: { query: 'search documentation' },
+                name: 'search_tools',
+                args: { server_name: 'docs', query: 'search documentation' },
               },
             ],
           },
@@ -485,7 +482,7 @@ describe('TUI PTY System — MCP Select management', () => {
                 tool_calls: [
                   {
                     id: 'get-docs-connection',
-                    name: 'search_mcp',
+                    name: 'search_tools',
                     args: { type: 'resource', server_id: serverId },
                   },
                 ],
@@ -507,7 +504,7 @@ describe('TUI PTY System — MCP Select management', () => {
                 tool_calls: [
                   {
                     id: 'list-mcp-resources',
-                    name: 'search_mcp',
+                    name: 'search_tools',
                     args: { type: 'resource', connection_ref: connectionRef },
                   },
                 ],
@@ -586,9 +583,6 @@ describe('TUI PTY System — MCP Select management', () => {
         delayMs: 20,
         timeout: 15_000,
       });
-      await waitForText(() => tui!.viewport(), '仅此次', 10000);
-      expect(tui.viewport()).toContain('mcp.tools.search');
-      tui.write('\r');
       const remoteId = await approveRemote(tui);
 
       await waitForText(
@@ -617,12 +611,12 @@ describe('TUI PTY System — MCP Select management', () => {
       expect(requests).toHaveLength(3);
       expect(requests[0]?.body.tools).toContainEqual(
         expect.objectContaining({
-          function: expect.objectContaining({ name: 'search_mcp' }),
+          function: expect.objectContaining({ name: 'search_tools' }),
         }),
       );
-      for (const request of requests) expect(request.body.tools).toEqual(requests[0]?.body.tools);
+      expect(requests[2]?.body.tools).toEqual(requests[1]?.body.tools);
       const catalogue = resultFor(requests[1]!, 'search-capabilities');
-      expect(catalogue.source).toBe('frozen_selected_mcp_catalogue');
+      expect(catalogue.source).toBe('selected_tools');
       const discovered = catalogue.items;
       expect(discovered).toHaveLength(1);
       expect(discovered[0]).toMatchObject({
@@ -632,7 +626,8 @@ describe('TUI PTY System — MCP Select management', () => {
       expect(discovered[0].name).toMatch(
         /^mcp_[a-z0-9_]+_search_documentation_latest_[a-f0-9]{8}$/,
       );
-      expect(JSON.stringify(requests[1]?.body.tools)).not.toContain(discovered[0].name);
+      expect(JSON.stringify(requests[0]?.body.tools)).not.toContain(discovered[0].name);
+      expect(JSON.stringify(requests[1]?.body.tools)).toContain(discovered[0].name);
       expect(JSON.stringify(requests[2]?.messages)).toContain(discovered[0].name);
       expect(JSON.stringify(requests[2]?.messages)).toContain('documentation result from MCP');
       const clientConversation = tui.screenFramesSince(conversationFrames).join('\n');

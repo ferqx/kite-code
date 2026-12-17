@@ -71,7 +71,7 @@ export function registerFilesTests() {
       ['planning.write', '写入方案'],
       ['planning.review', '请求计划审阅'],
       ['planning.update', '更新计划'],
-      ['mcp.tools.search', '搜索 MCP 工具'],
+      ['mcp.tools.search', '搜索工具'],
       ['mcp.resources.list', '列出 MCP 资源'],
       ['mcp.resources.read', '读取 MCP 资源'],
     ]) {
@@ -181,7 +181,7 @@ export function registerFilesTests() {
     const execution = f.executions.get('execution-app')!;
     execution.definitionVersion = version;
     execution.toolCallId = 'repeated';
-    const tool = { name, version };
+    const tool = { name, version, title: 'Search Notion' };
     const snapshot = {
       mcp: {
         servers: [{ id: serverId, configDigest }],
@@ -206,7 +206,7 @@ export function registerFilesTests() {
       throw Error('no session catalogue');
     };
     try {
-      const identity = { label: 'MCP · notion · notion-search', mcpAppId: 'kite-apps:notion' };
+      const identity = { label: 'MCP · notion · Search Notion', mcpAppId: 'kite-apps:notion' };
       expect((await f.list(['app'])).entries[0]).toMatchObject(identity);
       const live = await f.manager.list({
         method: 'toolMessages.list',
@@ -219,6 +219,9 @@ export function registerFilesTests() {
       });
       expect(live.entries[0]).toMatchObject(identity);
       expect(queries).toBe(0);
+      tool.title = '';
+      expect((await f.list(['app'])).entries[0]?.label).toBe('MCP · notion · notion-search');
+      tool.title = 'Search Notion';
       tool.name = 'wrong';
       expect((await f.list(['app'])).entries[0]?.label).toBeUndefined();
       tool.name = name;
@@ -282,7 +285,7 @@ export function registerFilesTests() {
     let artifactReads = 0;
     f.client.readArtifact = async () => {
       artifactReads++;
-      throw Error('unexpected descriptor read');
+      throw Error('optional title unavailable');
     };
     const queries: string[] = [];
     f.client.queryExtension = async (sessionId, extensionId, query) => {
@@ -384,10 +387,11 @@ export function registerFilesTests() {
       label = name;
       labelComplete = false;
       descriptorBytes = String(256 * 1024 + 1);
+      const beforeCapped = artifactReads;
       const capped = (await f.list(['mcp'])).entries[0]!;
       expect(capped.status).toBe('failed');
       expect(capped.label).toBeUndefined();
-      expect(artifactReads).toBe(0);
+      expect(artifactReads).toBe(beforeCapped);
       labelComplete = true;
       descriptorBytes = '100';
       for (const [remote, displayed] of [

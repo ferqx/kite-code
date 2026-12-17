@@ -104,6 +104,13 @@ test('a handoff settles with its own turn while a later turn can still reuse the
     expect(labels()).toEqual(['已结束']);
     expect(cards()[0]).toBe(first);
     expect(first?.disabled).toBe(false);
+    const heading = host.querySelector<HTMLButtonElement>('.browser-task-heading')!;
+    await act(async () => heading.click());
+    const panel = host.querySelector('.browser-task-panel')!;
+    expect(panel.querySelectorAll('.browser-task-steps li')).toHaveLength(1);
+    expect(panel.textContent).not.toContain('已结束');
+    expect(first?.getAttribute('aria-description')).toBe('已结束');
+    await act(async () => heading.click());
     await draw(
       [...history, { ...user('go'), turnId: 'next' }],
       'next',

@@ -1,17 +1,9 @@
 import type { Message } from '@kite-ai/client';
-import {
-  MessageContent,
-  type PreparedDesktopMarkdown,
-  useConversationReadActive,
-} from '@kite-ai/ui/desktop';
+import { useConversationReadActive } from '@kite-ai/ui/desktop';
 import { startTransition, useEffect, useRef, useState } from 'react';
 import { NativeDisplayCache } from './native-display-cache';
-import { prepareAgentMarkdown } from './native-history-preparation';
-import { prepareNativeMarkdown } from './native-markdown';
-
 export type NativeReasoningBody = {
   text: string;
-  prepared?: PreparedDesktopMarkdown;
   revision?: string;
   readEpoch?: number;
 };
@@ -38,7 +30,6 @@ export class NativeReasoningCache extends NativeDisplayCache<NativeReasoningBody
 
 export function renderNativeReasoning({
   scope,
-  storeId,
   original,
   open,
   revision,
@@ -48,7 +39,6 @@ export function renderNativeReasoning({
   cache,
 }: {
   scope: string;
-  storeId?: string;
   original?: Message;
   open: boolean;
   revision?: string;
@@ -70,8 +60,6 @@ export function renderNativeReasoning({
     <NativeReasoning
       key={key}
       bodyKey={key}
-      storeId={storeId}
-      sessionId={original.sessionId}
       cache={cache}
       open={open}
       settled={original.status === 'complete' && (original.outputBody?.complete ?? true)}
@@ -90,8 +78,6 @@ export function renderNativeReasoning({
 /** The trace requests only the public reasoning text and closes an in-flight read on disclosure. */
 export function NativeReasoning({
   bodyKey,
-  storeId,
-  sessionId,
   open,
   revision,
   readEpoch,
@@ -100,8 +86,6 @@ export function NativeReasoning({
   cache,
 }: {
   bodyKey: string;
-  storeId?: string;
-  sessionId?: string;
   open: boolean;
   revision: string;
   readEpoch?: number;
@@ -151,18 +135,7 @@ export function NativeReasoning({
         cache.set(bodyKey, { ...previous, revision: target.revision, readEpoch });
         return;
       }
-      const prepared =
-        text.length >= 32768 && typeof Worker !== 'undefined'
-          ? await prepareNativeMarkdown(
-              text,
-              signal,
-              storeId && sessionId
-                ? (body, abort) => prepareAgentMarkdown({ storeId, sessionId }, body, abort)
-                : undefined,
-            ).catch(() => undefined)
-          : undefined;
-      if (signal.aborted) return;
-      const next = { text, prepared, revision: target.revision, readEpoch };
+      const next = { text, revision: target.revision, readEpoch };
       cache.set(bodyKey, next);
       startTransition(() =>
         setBody((previous) => (signal.aborted || previous?.text === text ? previous : next)),
@@ -176,17 +149,6 @@ export function NativeReasoning({
       }
       current.busy = false;
     })();
-  }, [
-    open,
-    readActive,
-    available,
-    bodyKey,
-    cache,
-    revision,
-    readEpoch,
-    settled,
-    storeId,
-    sessionId,
-  ]);
-  return body?.text ? <MessageContent text={body.text} prepared={body.prepared} /> : null;
+  }, [open, readActive, available, bodyKey, cache, revision, readEpoch, settled]);
+  return body?.text ? <div className="typeset typeset-chat reasoning-text">{body.text}</div> : null;
 }

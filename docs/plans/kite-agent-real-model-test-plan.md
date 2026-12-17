@@ -24,7 +24,7 @@
 | --- | --- | --- |
 | 1 | `wait_agent(timeout_ms?)` 观察父邮箱，协作按稳定短目标投递。Shell 使用 `exec_command`、`poll_command`、`terminate_session`，对原受管 Job 续读或停止。评审确认当前 native Shell 为非交互，模型入口不声明 PTY 或 stdin 写入。 | A22-02、A20-03。连续派发的结果准确归属。两个运行中的 Job 分别读取与取消，核实原命令只启动一次。 |
 | 2 | `load_skill(skill_id)` 仅在封存模型请求已有相同完整正文时返回已加载。`read_file(path,offset?,limit?)` 读取已授权的工程文本。PDF 经 Shell 提取或渲染，视觉查看使用 `view_images`。`edit_file(path,old_string,new_string,replace_all?)` 和 `write_file(path,content)` 由宿主选用模型已见的同路径基线。 | A19-09、A02-06、A04-06、A20-11。显式重复加载、并发修改拒绝、工作区和附件副本按现行类型分流。 |
-| 3 | 浏览器使用结构化导航、快照、对应元素的动作、批量填表和标签页选择。复用真实页面绑定与原动作回执，批量逐项核验，保留已完成字段。 | A19-07、A19-09。旧引用零派发、同址准确续用、恢复不再提交与业务台账只入账一次。 |
+| 3 | 浏览器通过 `browser_execute` 完成导航、快照、元素操作、表单填写和标签页选择。复用真实页面绑定与原动作回执，批量逐项核验，保留已完成字段。 | A19-07、A19-09。旧引用零派发、同址准确续用、恢复不再提交与业务台账只入账一次。 |
 
 macOS 使用官方 OpenAI Responses `gpt-6-luna`、`medium`。每轮保存请求、工具事实和 stderr，分别判定原场景与新增的定向子项。工具调整核对出站的公开 schema、工具和字段说明、系统提示及失败后的参数引导。A04-06 另在选区输入打开时调整普通窗口尺寸，核对原页、选区、草稿、一次发送和冷开。运行时校验与用户界面分别按[工具与审批](../handbook/features/tools-and-approvals.md)和[模型工具 owner](../../packages/agent/src/model-tools.README.md)同步。
 

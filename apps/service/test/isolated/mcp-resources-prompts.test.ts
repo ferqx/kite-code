@@ -315,11 +315,13 @@ async function fixture(
         const selectedBinding = await modelBinding();
         const selectedTools = body.tools as { function: { name: string } }[];
         expect(
-          selectedTools.map((t) => t.function.name).filter((name) => name.includes('mcp')),
-        ).toEqual(['search_mcp', 'call_mcp']);
+          selectedTools
+            .map((t) => t.function.name)
+            .filter((name) => ['search_tools', 'call_tool'].includes(name)),
+        ).toEqual(['search_tools', 'call_tool']);
         if (step === 1)
           modelResourceCall = {
-            name: 'search_mcp',
+            name: 'search_tools',
             input: { type: 'resource', query: 'original', ...selectedBinding },
           };
         else {
@@ -330,7 +332,7 @@ async function fixture(
           expect(catalogue.descriptors).toHaveLength(1);
           expect(catalogue.descriptors[0].descriptor.uri).toBe('fixture://original');
           modelResourceCall = {
-            name: 'call_mcp',
+            name: 'call_tool',
             input: {
               type: 'resource',
               name: catalogue.descriptors[0].resource_ref,
@@ -341,19 +343,19 @@ async function fixture(
       const call =
         modelResourceCall ??
         (step === 0
-          ? { name: 'search_mcp', input: { server_id: 'local', type: 'resource' } }
+          ? { name: 'search_tools', input: { server_id: 'local', type: 'resource' } }
           : flow === 'all' && step === 1
-            ? { name: 'search_mcp', input: { type: 'resource', ...(await modelBinding()) } }
+            ? { name: 'search_tools', input: { type: 'resource', ...(await modelBinding()) } }
             : flow === 'all' && step === 2
               ? {
-                  name: 'call_mcp',
+                  name: 'call_tool',
                   input: await modelTarget('resources'),
                 }
               : flow === 'all' && step === 3
-                ? { name: 'search_mcp', input: { type: 'prompt', ...(await modelBinding()) } }
+                ? { name: 'search_tools', input: { type: 'prompt', ...(await modelBinding()) } }
                 : flow === 'all' && step === 4
                   ? {
-                      name: 'call_mcp',
+                      name: 'call_tool',
                       input: await modelTarget('prompts'),
                     }
                   : null);
@@ -593,7 +595,10 @@ for (const transport of ['http', 'stdio'] as const) {
           const names = (packet.tools as { function: { name: string } }[]).map(
             (t) => t.function.name,
           );
-          expect(names.filter((n) => n.includes('mcp'))).toEqual(['search_mcp', 'call_mcp']);
+          expect(names.filter((n) => ['search_tools', 'call_tool'].includes(n))).toEqual([
+            'search_tools',
+            'call_tool',
+          ]);
         }
         const view = await f.store.getView('a');
         const tools = view.executions.filter((e) =>

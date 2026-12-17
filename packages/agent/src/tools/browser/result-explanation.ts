@@ -32,7 +32,7 @@ const explanations: Readonly<Record<string, string>> = {
   browser_api_unavailable:
     'The requested browser API is unavailable. Use only the declared browser and page methods.',
   browser_code_observation_only:
-    'Browser code batches support navigation and observations. Use the structured tools for page input or releasing control. Check the completed observations before continuing.',
+    'The previous observation-only batch could not perform this input. Check the completed observations before continuing.',
   browser_image_limit:
     'The browser image limit was reached or image storage is unavailable. No usable image was returned by this request.',
   browser_observation_image_limit:
@@ -200,28 +200,8 @@ const record = (value: Json | undefined): Record<string, Json> | undefined =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value : undefined;
 const known = (value: Json | undefined): string | undefined =>
   typeof value === 'string' && Object.hasOwn(explanations, value) ? value : undefined;
-const structuredExplanations: Readonly<Record<string, string>> = {
-  browser_page_dialog_pending:
-    'A web dialog has paused this tab. If browser_dialog is available, use action "list" before reading the page. Only the type and current dialogRef are available. Use that reference only for a decision authorized by the user. Do not repeat the original input.',
-  browser_page_selection_required:
-    'No page is selected in the current task. If browser_tabs is available, list the tabs and select the intended tab by its current tab_id before reading or capturing it. Otherwise report that the tab cannot be selected.',
-  browser_tab_stale:
-    'That tab ID does not match the currently available tabs. If browser_tabs is available, list the tabs again and select the intended tab by its current tab_id. Otherwise report that the tab cannot be verified.',
-  browser_page_binding_required:
-    'If browser_tabs is available, select this exact retained tab and obtain its current snapshot before sending input. Otherwise report that the tab cannot be selected.',
-  browser_page_recovery_required:
-    'The original page is retained after its first navigation lost confirmation. If browser_tabs is available, list and select the exact tab marked observation_required before any new opening or input. Otherwise report that the original result remains unknown. Do not replay the earlier navigation.',
-  browser_page_observation_required:
-    'Take a fresh observation on the exact original tab before input or a screenshot. Use browser_snapshot if available, or use browser_tabs to list and select that same tab by tab_id for a fresh snapshot. If neither is available, report that the current page cannot be verified. The earlier navigation result remains unknown.',
-  browser_stale_element:
-    'The element reference is stale. Use browser_snapshot if available, or use browser_tabs to list and select the exact same tab by tab_id for a fresh snapshot. Use the current target from that observation. If neither is available, report the missing observation and stop actions that depend on this target. Earlier confirmed actions keep their effects.',
-};
-
 /** Pure display only. Never changes outcome, dispatch facts, original results or recovery authority. */
-export function explainBrowserExecutionResult(
-  result: ToolResult,
-  surface?: 'structured',
-): ToolResult {
+export function explainBrowserExecutionResult(result: ToolResult): ToolResult {
   if (result.outcome === 'succeeded') return result;
   const details = record(result.details);
   let originalCode = known(result.content) ?? known(details?.code);
@@ -269,7 +249,7 @@ export function explainBrowserExecutionResult(
     code = 'browser_execution_stopped';
   if (!code) return result;
   const unknown = result.outcome === 'outcome_unknown' || originalUnknown;
-  let content = (surface === 'structured' && structuredExplanations[code]) || explanations[code]!;
+  let content = explanations[code]!;
   if (
     !unknown &&
     result.outcome === 'failed' &&
@@ -286,9 +266,7 @@ export function explainBrowserExecutionResult(
       ' The last action sent to the browser may or may not have completed; its result remains unknown. Do not replay it, retry it under another key, or automatically create or refresh a replacement page.';
   else if (result.outcome === 'failed' && code === 'browser_page_existing_missing')
     content +=
-      surface === 'structured'
-        ? ' If browser_tabs is available, list the remaining pages and select a tab only if its identity matches the requested page. Otherwise report that the retained tabs cannot be checked. An independently authorized fresh opening can use browser_navigate when available if it does not depend on the missing page state. Preserve any unknown outcome or unconfirmed cleanup.'
-        : ' The old candidate is invalid. List browser.pages() once more to inspect the remaining candidates. If another candidate uniquely matches the page intended by the current user task, construct a fresh browser.page(candidate.id) handle and take a new snapshot. If no unique candidate matches, explain that limitation. Do not choose by list order, recency or visibility, guess between same-URL pages, navigate another page or replay earlier actions. If the current user task clearly requests opening a known URL and does not depend on the original page state, use a separate browser.open(theActualUrl) call and take a fresh snapshot of the new page. Do not replay earlier input or unknown actions. A connection failure or identity mismatch does not permit this recovery, and this result does not clear an unknown result or unconfirmed cleanup.';
+      ' The old candidate is invalid. List browser.pages() once more to inspect the remaining candidates. If another candidate uniquely matches the page intended by the current user task, construct a fresh browser.page(candidate.id) handle and take a new snapshot. If no unique candidate matches, explain that limitation. Do not choose by list order, recency or visibility, guess between same-URL pages, navigate another page or replay earlier actions. If the current user task clearly requests opening a known URL and does not depend on the original page state, use a separate browser.open(theActualUrl) call and take a fresh snapshot of the new page. Do not replay earlier input or unknown actions. A connection failure or identity mismatch does not permit this recovery, and this result does not clear an unknown result or unconfirmed cleanup.';
   else if (result.outcome === 'cancelled')
     content += ' This step was cancelled; that does not undo any earlier completed actions.';
   const rawCode =

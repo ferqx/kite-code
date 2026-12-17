@@ -702,7 +702,7 @@ export async function runGitWorktreeLive(
           (request) =>
             request.tools.some((tool) => tool.id === 'git_worktree') &&
             request.tools.every((tool) =>
-              ['git_worktree', 'ask_user', 'search_mcp', 'call_mcp'].includes(tool.id),
+              ['git_worktree', 'ask_user', 'search_tools', 'call_tool'].includes(tool.id),
             ) &&
             new Set(request.tools.map((tool) => tool.id)).size === request.tools.length,
         ),

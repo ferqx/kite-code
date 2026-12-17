@@ -127,8 +127,8 @@ const expected = [
   'update_plan_progress',
   'load_skill',
   'search_skills',
-  'search_mcp',
-  'call_mcp',
+  'search_tools',
+  'call_tool',
 ] as const;
 const declaredTools = new Set<string>([
   ...expected,
@@ -1100,7 +1100,7 @@ try {
   );
   await runCase(
     'mcp',
-    'Connect to the local synthetic MCP server for this test. Use search_mcp type source to find it, then search_mcp with its exact server_id and query Echo. After connection, if the tool is not yet listed, repeat the tool search with the same server_id and query Echo. Use connection_ref only for resource and prompt catalogues. Use call_mcp with the discovered echo_probe name and arguments:{value:"verified"}. Use search_mcp separately with type resource and prompt and the returned connection_ref. Use call_mcp with type resource and the exact resource_ref as name for synthetic://coverage/note, then with type prompt and the exact prompt_ref as name for coverage_prompt with arguments:{subject:"verified"}. Return the actual three tokens. Never reconstruct references.',
+    'Connect to the local synthetic MCP server for this test. Use search_tools type source to find it, then search_tools with its exact server_id and query Echo. After connection, if the tool is not yet listed, repeat the tool search with the same server_id and query Echo. Use connection_ref only for resource and prompt catalogues. Use call_tool with the discovered echo_probe name and arguments:{value:"verified"}. Use search_tools separately with type resource and prompt and the returned connection_ref. Use call_tool with type resource and the exact resource_ref as name for synthetic://coverage/note, then with type prompt and the exact prompt_ref as name for coverage_prompt with arguments:{subject:"verified"}. Return the actual three tokens. Never reconstruct references.',
   );
   await runCase(
     'web',
@@ -1190,7 +1190,7 @@ try {
     question: ['ask_user'],
     planning: ['write_plan', 'request_plan_review', 'update_plan_progress'],
     skills: ['search_skills', 'load_skill', 'read_file'],
-    mcp: expected.filter((name) => name.includes('mcp')),
+    mcp: expected.filter((name) => ['search_tools', 'call_tool'].includes(name)),
     web: ['web_fetch'],
     images: ['view_images'],
     'worktree-list': ['git_worktree'],
@@ -1213,7 +1213,7 @@ try {
   );
   const dynamic = [...called].filter((name) => name.startsWith('mcp_'));
   const baselineMcp = selectedScenario === 'mcp' || (!selectedScenario && !extended);
-  if (baselineMcp) check(dynamic.length === 0 && called.has('call_mcp'), 'mcp_gateway_required');
+  if (baselineMcp) check(dynamic.length === 0 && called.has('call_tool'), 'mcp_gateway_required');
   check(
     [...names].every((name) => declaredTools.has(name) || dynamic.includes(name)),
     'unaccounted_registered_tool',

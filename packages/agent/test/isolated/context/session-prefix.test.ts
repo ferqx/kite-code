@@ -4,10 +4,15 @@ import type { ModelMessage, ModelRequest } from '@kite-ai/ai';
 import { selectedSkillReads } from '../../../src/context-skill-receipts';
 import type { ScopedBindings } from '../../../src/execution';
 import type { ToolDefinition } from '../../../src/extensions';
-import { createMcpToolsSearchTool } from '../../../src/mcp/tools-search';
+import {
+  createMcpToolsSearchTool,
+  presentMcpSearch,
+  searchMcpCatalogue,
+} from '../../../src/mcp/tools-search';
 import { createModelToolSurface, modelToolCall } from '../../../src/model-tools';
 import type { ModelInputSnapshot } from '../../../src/runtime/contracts';
 import { SessionPrefix } from '../../../src/runtime/session-prefix';
+import type { ToolFilter } from '../../../src/runtime/tool-discovery';
 
 test('a repeat receipt cannot restore disabled knowledge beyond the compression cutoff', () => {
   const full = {
@@ -159,12 +164,12 @@ test('even a connected first step keeps the dynamic catalogue out of fixed tools
   ];
   const local: [string, string, string] = ['other', 'mcp_local_fake_12345678', 'fixture'];
   const first = surface(prefix, [discovery, remote, local]);
-  expect(first.result.tools.map((t) => t.id)).toEqual([local[1], 'search_mcp', 'call_mcp']);
+  expect(first.result.tools.map((t) => t.id)).toEqual([local[1], 'search_tools', 'call_tool']);
   const cold = new SessionPrefix();
   cold.restore(first.snapshot);
   const invoke = (name: string) => ({
     id: 'call',
-    name: 'call_mcp',
+    name: 'call_tool',
     arguments: JSON.stringify({ name, arguments: { mixedCase: 1 } }),
   });
   for (const session of [prefix, cold]) {
@@ -223,14 +228,14 @@ test('discovery opens one exact source only on demand and keeps the wire intent 
   ];
   const query = {
     id: 'x',
-    name: 'search_mcp',
+    name: 'search_tools',
     arguments: '{ "query": "echo" }',
   };
   const single = surface(new SessionPrefix(), declarations, {
     selected: ['one'],
     cached: [],
   });
-  expect(single.result.tools.map((t) => t.id)).toEqual(['search_mcp', 'call_mcp']);
+  expect(single.result.tools.map((t) => t.id)).toEqual(['search_tools', 'call_tool']);
   const opening = single.result.decode(query);
   expect(opening.name).toBe('mcp.connect');
   expect(JSON.parse(opening.arguments)).toEqual({ serverId: 'one' });
@@ -284,7 +289,7 @@ test('optional server name resolves only a unique selected source without changi
   const cold = surface(prefix, declarations, { ...scope, cached: [] }).result;
   const query = {
     id: 'named',
-    name: 'search_mcp',
+    name: 'search_tools',
     arguments: JSON.stringify({ query: 'read', server_name: 'files' }),
   };
   const connect = cold.decode(query);
@@ -301,6 +306,23 @@ test('optional server name resolves only a unique selected source without changi
     query: 'read',
     serverId: 'two',
   });
+  const named = { ...query, arguments: '{"server_name":"files"}' };
+  expect(cold.decode(named).name).toBe('mcp.connect');
+  expect(JSON.parse(cold.decode(named).arguments)).toEqual({ serverId: 'two' });
+  expect(modelToolCall(cold.decode(named))).toEqual(named);
+  expect(warm.decode(named).name).toBe('mcp.tools.search');
+  expect(JSON.parse(warm.decode(named).arguments)).toEqual({ serverId: 'two' });
+  expect(modelToolCall(warm.decode(named))).toEqual(named);
+  for (const input of [
+    {},
+    { limit: 1 },
+    { server_name: 'files', query: ' ' },
+    { server_name: 'files', limit: 21 },
+  ]) {
+    expect(warm.decode({ ...query, arguments: JSON.stringify(input) }).model?.error).toBe(
+      'invalid_tool_arguments',
+    );
+  }
   for (const extra of [{ server_name: ' ' }, { server_id: 'one' }, { type: 'resource' }]) {
     expect(
       warm.decode({
@@ -313,13 +335,15 @@ test('optional server name resolves only a unique selected source without changi
     selected: ['one'],
     cached: [],
   });
-  expect(missing.result.decode(query).model?.error).toBe('tool_not_available');
+  expect(missing.result.decode(query).model?.error).toBe('source_not_found');
   const duplicate = surface(new SessionPrefix(), declarations, {
     ...scope,
     cached: [],
     names: { one: 'files', two: 'files' },
   });
-  expect(duplicate.result.decode(query).model?.error).toBe('invalid_tool_arguments');
+  expect(duplicate.result.decode(named).model?.error).toBe('ambiguous_source');
+  expect(missing.result.decode(named).model?.error).toBe('source_not_found');
+  expect(duplicate.result.decode(query).model?.error).toBe('ambiguous_source');
 });
 
 test('a missing or reordered history cannot silently replace a sent prefix', () => {
@@ -382,4 +406,245 @@ test('a missing root during first Model selection does not freeze a degraded pre
     expect(surface(prefix, [file]).result.tools.map((t) => t.id)).toEqual(['write_file']);
     expect(surface(prefix, []).result.tools.map((t) => t.id)).toEqual(['write_file']);
   }
+});
+
+test('browser_execute is direct while search_tools loads plugins and preserves bindings on restore', async () => {
+  const prefix = new SessionPrefix();
+  const declarations: [string, string, string][] = [
+    ['mcp.tools.search', 'search_mcp', 'builtin.mcp.discovery'],
+    ['files.read', 'read_file', 'builtin.files'],
+    ['plugin.lookup', 'lookup_notes', 'plugin.notes'],
+    ['browser.execute', 'browser_execute', 'builtin.browser'],
+  ];
+  const scope = { selected: [], cached: [] };
+  const first = surface(prefix, declarations, scope);
+  expect(first.result.tools.map((t) => t.id)).toEqual([
+    'read_file',
+    'browser_execute',
+    'search_tools',
+    'call_tool',
+  ]);
+  const browser = { id: 'browse', name: 'browser_execute', arguments: '{}' };
+  expect(first.result.decode(browser).name).toBe('browser.execute');
+  const direct = await searchMcpCatalogue(
+    [],
+    { name: browser.name },
+    new AbortController().signal,
+    [],
+    prefix.catalogue,
+  );
+  const directView = JSON.parse(presentMcpSearch(JSON.parse(direct.content)));
+  expect(directView.items).toMatchObject([{ name: browser.name, fallback: 'none' }]);
+  expect(directView.items[0]).not.toHaveProperty('available');
+  expect(directView.next_step).toContain('directly');
+  expect(directView.next_step).not.toContain('call_tool');
+  const { metadata } = first.snapshot;
+  if (!metadata.context) throw Error('missing_fixture_context');
+  const context = metadata.context;
+  const upgraded = new SessionPrefix();
+  upgraded.restore({
+    ...first.snapshot,
+    metadata: {
+      ...metadata,
+      context: {
+        ...context,
+        toolSurface: context.toolSurface!.filter((t) => t.id !== browser.name),
+        toolBindingIds: context.toolBindingIds!.filter((id) => id !== 'browser.execute'),
+      },
+    },
+  });
+  const resumed = surface(upgraded, declarations, scope).result;
+  expect(resumed.decode(browser).name).toBe('browser.execute');
+  expect(resumed.tools.filter((t) => t.id === browser.name)).toHaveLength(1);
+  expect(
+    surface(upgraded, declarations.slice(0, 3), scope).result.decode(browser).model?.error,
+  ).toBe('tool_not_available');
+  const invoke = { id: 'use', name: 'lookup_notes', arguments: '{}' };
+  expect(first.result.decode(invoke).model?.error).toBe('tool_not_available');
+  const search = {
+    id: 'find',
+    name: 'search_tools',
+    arguments: '{"source":"plugin","query":"lookup vault documents"}',
+  };
+  const decoded = first.result.decode(search);
+  expect(decoded.name).toBe('mcp.tools.search');
+  expect(modelToolCall(decoded)).toEqual(search);
+  const result = await searchMcpCatalogue(
+    [],
+    JSON.parse(decoded.arguments),
+    new AbortController().signal,
+    [],
+    prefix.catalogue,
+  );
+  expect(
+    JSON.parse(result.content).items.map((item: { modelName: string }) => item.modelName),
+  ).toEqual(['lookup_notes']);
+  const projected = presentMcpSearch(JSON.parse(result.content));
+  const view = JSON.parse(projected);
+  expect(view.items[0]).toMatchObject({
+    name: 'lookup_notes',
+    fallback: 'call_tool',
+    input_schema: { type: 'object' },
+  });
+  expect(view.items[0]).not.toHaveProperty('available');
+  expect(view.next_step).toContain('inside arguments');
+  prefix.loadTools(projected);
+  const second = surface(prefix, declarations, scope);
+  expect(second.result.tools.map((t) => t.id)).toEqual([
+    'read_file',
+    'browser_execute',
+    'search_tools',
+    'call_tool',
+    'lookup_notes',
+  ]);
+  const restored = new SessionPrefix();
+  restored.restore(first.snapshot, second.snapshot);
+  for (const session of [prefix, restored]) {
+    const current = surface(session, declarations, scope).result;
+    expect(current.decode(invoke).name).toBe('plugin.lookup');
+    const fallback = {
+      ...invoke,
+      name: 'call_tool',
+      arguments: '{"name":"lookup_notes","arguments":{}}',
+    };
+    expect(modelToolCall(current.decode(fallback))).toEqual(fallback);
+    expect(current.decode({ ...invoke, name: 'read_file' }).name).toBe('files.read');
+    const removed = surface(session, declarations.slice(0, 2), scope).result;
+    expect(removed.decode(invoke).model?.error).toBe('tool_not_available');
+    expect(removed.tools.map((t) => t.id)).not.toContain('lookup_notes');
+  }
+});
+
+test('ranked search recovers the Obsidian query and isolates MCP plugin sources and local tools', async () => {
+  const catalogue = { plugins: new Set(['vault']), local: [] };
+  const tool: ToolDefinition = {
+    id: 'remote',
+    version: '1',
+    model: { name: 'mcp_vault_search_12345678' },
+    description: 'Search vault files by note metadata',
+    inputSchema: { type: 'object' },
+    async execute() {
+      throw Error('unexpected invocation');
+    },
+  };
+  const source = {
+    serverId: 'vault',
+    label: 'obsidian',
+    names: new Map([['remote', 'search_query']]),
+    tools: [tool],
+    async assertFresh() {},
+  };
+  const signal = new AbortController().signal;
+  const find = async (filter: ToolFilter) =>
+    JSON.parse(
+      (
+        await searchMcpCatalogue(
+          [source, { ...source, serverId: 'other', label: 'other' }],
+          filter,
+          signal,
+          [],
+          catalogue,
+        )
+      ).content,
+    ).items;
+  expect(
+    await find({ query: 'Obsidian list/search vault notes documents', limit: 1 }),
+  ).toMatchObject([{ serverId: 'vault', source: 'plugin' }]);
+  expect(await find({ source: 'plugin', name: 'search_query' })).toMatchObject([
+    { serverId: 'vault' },
+  ]);
+  expect(await find({ source: 'builtin' })).toEqual([]);
+  expect(await find({ source: 'mcp', name: 'search_query' })).toHaveLength(2);
+  expect(await find({ query: 'missing', serverId: 'vault' })).toEqual([]);
+  const project = async (filter: ToolFilter, pending: string[] = []) => {
+    const result = await searchMcpCatalogue([source], filter, signal, pending, catalogue);
+    const tool = createMcpToolsSearchTool('store', 's', [source]);
+    return JSON.parse(tool.formatModelResult!({ result })!);
+  };
+  const matched = await project({ name: 'search_query' });
+  expect(matched.items).toEqual([
+    expect.objectContaining({
+      name: 'mcp_vault_search_12345678',
+      server_name: 'obsidian',
+      fallback: 'call_tool',
+      input_schema: tool.inputSchema,
+    }),
+  ]);
+  expect(matched.next_step).toContain('without a wrapper');
+  expect((await project({ name: 'missing' })).next_step).toContain('No matching tool');
+  expect((await project({ name: 'missing' }, ['other'])).next_step).toContain(
+    'unconnected_server_ids',
+  );
+});
+
+test('a named cold service is not masked by a weak builtin keyword match', () => {
+  const { result } = surface(
+    new SessionPrefix(),
+    [
+      ['mcp.tools.search', 'search_mcp', 'builtin.mcp.discovery'],
+      ['mcp.connect', 'connect_mcp_server', 'builtin.mcp'],
+      ['skills.search', 'search_skills', 'builtin.skills'],
+    ],
+    { selected: ['vault'], names: { vault: 'obsidian' }, cached: [] },
+  );
+  const lookup = (query: string) =>
+    result.decode({ id: 'lookup', name: 'search_tools', arguments: JSON.stringify({ query }) });
+  expect(lookup('search skills').name).toBe('mcp.tools.search');
+  expect(lookup('Obsidian list/search vault notes documents').name).toBe('mcp.connect');
+});
+
+test('exact spelling takes priority and case-insensitive service selection must be unique', () => {
+  const declarations: [string, string, string][] = [
+    ['mcp.tools.search', 'search_mcp', 'builtin.mcp.discovery'],
+    ['mcp.connect', 'connect_mcp_server', 'builtin.mcp'],
+  ];
+  const lookup = (names: Record<string, string>, serverName: string) =>
+    surface(new SessionPrefix(), declarations, {
+      selected: Object.keys(names),
+      names,
+      cached: [],
+    }).result.decode({
+      id: 'q',
+      name: 'search_tools',
+      arguments: JSON.stringify({ server_name: serverName }),
+    });
+  const names = { a: 'Notes', b: 'notes' };
+  expect(JSON.parse(lookup(names, 'Notes').arguments)).toEqual({ serverId: 'a' });
+  expect(lookup(names, 'NOTES').model?.error).toBe('ambiguous_source');
+  expect(JSON.parse(lookup({ a: 'notes' }, 'NOTES').arguments)).toEqual({ serverId: 'a' });
+  expect(lookup(names, 'missing').model?.error).toBe('source_not_found');
+});
+
+test('tool page cursors bind the session, query and ordered catalogue, ignoring disclosure state', async () => {
+  const local = Array.from({ length: 23 }, (_, i) => ({
+    source: 'builtin' as const,
+    available: false,
+    deferred: true,
+    tool: { id: 'find_' + i, definitionVersion: '1', inputSchema: { type: 'object' } },
+  }));
+  const catalogue = { local, plugins: new Set<string>() };
+  const page = async (cursor?: string, session = 's', query = 'find') =>
+    searchMcpCatalogue([], { query, cursor }, new AbortController().signal, [], catalogue, session);
+  const first = JSON.parse((await page()).content);
+  expect(first).toMatchObject({ total_matches: 23, returned_count: 10, has_more: true });
+  local[0]!.available = true;
+  const second = JSON.parse((await page(first.next_cursor)).content);
+  const third = JSON.parse((await page(second.next_cursor)).content);
+  expect(third).toMatchObject({
+    total_matches: 23,
+    returned_count: 3,
+    has_more: false,
+    next_cursor: null,
+  });
+  expect(
+    [first, second, third].flatMap((p) => p.items.map((v: { modelName: string }) => v.modelName)),
+  ).toEqual(local.map((x) => x.tool.id));
+  for (const result of [
+    await page(first.next_cursor, 'other'),
+    await page(first.next_cursor, 's', 'find other'),
+    await page('bogus'),
+  ])
+    expect(result.content).toBe('tool_search_cursor_invalid');
+  local.reverse();
+  expect((await page(first.next_cursor)).content).toBe('tool_search_cursor_invalid');
 });

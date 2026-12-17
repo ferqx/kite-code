@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { BrowserTasksContext } from '../../src/desktop/BrowserTaskCard';
 import { Conversation } from '../../src/desktop/Conversation';
 import { MessageContent } from '../../src/desktop/MessageContent';
+import { ToolActivity } from '../../src/desktop/ToolActivity';
 import type { Message } from '../../src/desktop/types';
 import { desktopStyles } from '../desktop-styles.fixture';
 import {
@@ -21,6 +22,33 @@ import {
 } from './fixture';
 
 export function registerRenderingTests() {
+  test('tool details keep the actual output without a routine status line', () => {
+    for (const status of ['queued', 'running', 'completed'] as const) {
+      const message: Message = {
+        id: 'tool',
+        role: 'tool',
+        toolName: 'plugin_lookup',
+        text: 'Visible output',
+        status,
+        settled: status === 'completed',
+      };
+      const dom = new JSDOM(
+        renderToStaticMarkup(
+          <ToolActivity
+            messages={[message]}
+            expanded
+            onToggle={() => {}}
+            renderChildren={() => null}
+          />,
+        ),
+      );
+      const detail = dom.window.document.querySelector('.tool-activity-content')!;
+      expect(detail.textContent).toContain('Visible output');
+      expect(detail.querySelector('.tool-detail-status')).toBeNull();
+      dom.window.close();
+    }
+  });
+
   test.each([
     1200, 6400,
   ])('reasoning body of %ipx closes and reopens through its original control', async (height) => {

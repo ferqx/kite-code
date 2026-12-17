@@ -1,6 +1,6 @@
 import { expect } from 'bun:test';
+import scriptBody from '../../../assets/skills/browser-use/SKILL.md' with { type: 'text' };
 import type { ToolResult } from '../../../src/extensions';
-import { scriptBody } from '../../../src/skills/browser-script';
 import { fixture, obj, observationPngs, open, realTest } from './execute.fixture';
 
 for (const mode of ['complete', 'stop', 'failure', 'capture', 'limit', 'unknown'] as const) {

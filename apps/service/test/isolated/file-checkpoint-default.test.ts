@@ -261,14 +261,14 @@ test.each([
     for (const request of requests)
       expect(request.tools.map((tool) => tool.function.name).sort()).toEqual([
         'ask_user',
-        'call_mcp',
+        'call_tool',
         'edit_file',
         'follow_up_agent',
         'interrupt_agent',
         'list_agents',
         'read_file',
         'reinspect_images',
-        'search_mcp',
+        'search_tools',
         'send_agent_message',
         'spawn_agent',
         'view_images',

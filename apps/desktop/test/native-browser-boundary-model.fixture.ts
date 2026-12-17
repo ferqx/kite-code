@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { browserStructuredToolIds } from '@kite-ai/agent/browser';
 import {
   type BrowserCase,
   browserSteer,
@@ -17,13 +16,11 @@ export function boundaryScript(
   name: BrowserCase,
   origin: string,
   turn: number,
-  scripted = true,
   destination?: string,
 ) {
   const urls = Array.from({ length: routeCount(name) }, (_, i) => `${origin}/${name}/${i + 1}`);
   const begin = `const urls=${JSON.stringify(urls)};const tab=await browser.open(urls[0]);\n`;
-  const end = (value: string) =>
-    scripted ? `\nreturn await browser.finish({result:${value}});` : `\nreturn ${value};`;
+  const end = (value: string) => `\nreturn await browser.finish({result:${value}});`;
   const click = `await tab.getByRole('button').click();`;
   switch (name) {
     case 'verify-finish':
@@ -125,7 +122,7 @@ export function boundaryScript(
     case 'login':
     case 'missing':
     case 'slow':
-      if (scripted && !['slow', 'missing'].includes(name)) {
+      if (!['slow', 'missing'].includes(name)) {
         const modes = urls.map((url, i) => ({
           url,
           observe: name === 'canvas' || (name === 'mixed' && i % 2) ? 'screenshot' : 'text',
@@ -552,90 +549,14 @@ const descriptions: Record<BrowserCase, string> = {
   draft: '编辑草稿',
   keys: '输入筛选条件',
 };
-// Use the existing structured calls for decisions on the default client.
-// Derive every element and dialog reference from the previous tool result.
-function defaultDialog(name: BrowserCase, origin: string, index: number, last: string) {
-  if (name === 'pointer-confirm' || name === 'pointer-press') {
-    if (index === 0)
-      return {
-        tool: 'browser_observe_pages',
-        args: { items: [{ observe: 'both', url: origin + '/' + name + '/1' }] },
-      };
-    if (index === 1) {
-      const result = JSON.parse(last);
-      const value = typeof result.content === 'string' ? JSON.parse(result.content) : result;
-      assert.ok(value.items[0].image_ref);
-      return {
-        tool: 'browser_pointer',
-        args: { action: 'click', image_ref: value.items[0].image_ref, from: { x: 160, y: 120 } },
-      };
-    }
-    if (index === 4) return { tool: 'browser_wait', args: { text: '回执' } };
-  }
-  if (index === 0) return { tool: 'browser_navigate', args: { url: origin + '/' + name + '/1' } };
-  const view = JSON.parse(last);
-  if (name === 'enter-dialog' && index === 2)
-    return { tool: 'browser_press', args: { key: 'Enter' } };
-  if (name === 'enter-dialog' && index > 2) index--;
-  if (index === 1) {
-    if (name.endsWith('-dialog')) {
-      const type =
-        name === 'check-dialog' ? 'checkbox' : name === 'select-dialog' ? 'combobox' : 'textbox';
-      const fields = view.elements.filter((e: { role: string }) => e.role === type);
-      assert.equal(fields.length, 1);
-      const { ref: target, name: label } = fields[0];
-      return type === 'textbox'
-        ? { tool: 'browser_type', args: { target, text: '杭州' } }
-        : {
-            tool: 'browser_fill_form',
-            args: {
-              fields: [
-                { name: label, type, target, value: type === 'checkbox' ? 'true' : 'train' },
-              ],
-            },
-          };
-    }
-    const buttons = view.elements.filter((e: { role: string }) => e.role === 'button');
-    assert.equal(buttons.length, 1);
-    return { tool: 'browser_click', args: { target: buttons[0].ref } };
-  }
-  const repeated = (name === 'fill-dialog' || name === 'dialog-pair') && index > 3;
-  if (index === 2 || (repeated && index === 4)) {
-    if (name === 'dialog-late') assert.notEqual(view.dialogOpened, true);
-    else assert.equal(view.dialogOpened, true);
-    return { tool: 'browser_dialog', args: { action: 'list' } };
-  }
-  if (index === 3 || (repeated && index === 5)) {
-    assert.equal(view.dialogs.length, 1);
-    assert.equal(view.dialogs[0].type, name === 'alert' ? 'alert' : 'confirm');
-    return {
-      tool: 'browser_dialog',
-      args: {
-        action: name === 'dismiss' || repeated ? 'dismiss' : 'accept',
-        target: view.dialogs[0].dialogRef,
-      },
-    };
-  }
-  return { tool: 'browser_snapshot', args: {} };
-}
-
-export async function controlledModel(
-  request: Request,
-  logs: Map<BrowserCase, ScenarioLog>,
-  scripted: boolean,
-) {
+export async function controlledModel(request: Request, logs: Map<BrowserCase, ScenarioLog>) {
   const body = (await request.json()) as {
     tools?: { function: { name: string } }[];
     messages: { role: string; content: unknown }[];
   };
   if (!body.tools?.length) return response({ content: 'Browser boundaries' }, 'stop');
   const catalog = body.tools.map((t) => t.function.name).filter((n) => n.startsWith('browser_'));
-  const expected = ['browser_execute'];
-  if (!scripted)
-    expected.push(
-      ...browserStructuredToolIds.map((id) => id.replace('browser.structured.', 'browser_')),
-    );
-  assert.deepEqual(catalog.sort(), expected.sort());
+  assert.deepEqual(catalog, ['browser_execute']);
   const name = Array.from(logs.keys()).find((n) =>
     body.messages.some((m) => m.role === 'user' && String(m.content).includes(`/${n}/1`)),
   );
@@ -686,7 +607,7 @@ export async function controlledModel(
     await log.barrier.promise;
     return response({ content: '已读取第一站。' }, 'stop');
   }
-  if (index === (scripted ? 1 : 3) && (name === 'dialog-stop' || name === 'stop-between')) {
+  if (index === 1 && (name === 'dialog-stop' || name === 'stop-between')) {
     // Hold the model's second decision until the visible Stop action aborts
     // the request. Never send another input or answer the site's confirm.
     await log.barrier.promise;
@@ -694,28 +615,11 @@ export async function controlledModel(
   }
   const origin = new URL(request.url).origin;
   const last = String(results.at(-1)?.content);
-  if (name === 'dialog-late' && index === (scripted ? 1 : 2)) {
+  if (name === 'dialog-late' && index === 1) {
     log.barrier.resolve();
     await log.changed.promise;
   }
-  const legacyDialog =
-    !scripted &&
-    (name.startsWith('dialog') ||
-      name.endsWith('-dialog') ||
-      ['pointer-confirm', 'pointer-press', 'alert', 'dismiss', 'prompt', 'pressed'].includes(name));
-  // Navigate, click, list, answer and read. Enter needs an extra keypress,
-  // and two decisions each need their own list/answer pair.
-  const steps: Partial<Record<BrowserCase, number>> = {
-    prompt: 2,
-    'enter-dialog': 6,
-    'fill-dialog': 7,
-    'dialog-pair': 7,
-  };
-  const step = readNote
-    ? { tool: 'read_file', args: { path: '行程备注.txt' } }
-    : legacyDialog && index < (steps[name] ?? 5)
-      ? defaultDialog(name, origin, index, last)
-      : null;
+  const step = readNote ? { tool: 'read_file', args: { path: '行程备注.txt' } } : null;
   if (index === 1 && ['changed', 'replaced'].includes(name)) {
     log.barrier.resolve();
     await log.changed.promise;
@@ -728,16 +632,7 @@ export async function controlledModel(
     !(name === 'steer' && (index === 1 || index === 3)) &&
     !(['dialog-resume', 'pointer-resume', 'dialog-late'].includes(name) && index === 1)
   ) {
-    // The default image-bearing tool result wraps the public JSON payload
-    // in an artifact envelope. Never use private details or site logs to answer.
-    const envelope = last.startsWith('{') ? JSON.parse(last) : null;
-    const observed =
-      !scripted &&
-      Array.isArray(envelope?.content_refs) &&
-      typeof envelope.content === 'string' &&
-      envelope.content.startsWith('{')
-        ? JSON.parse(envelope.content)
-        : envelope;
+    const observed = last.startsWith('{') ? JSON.parse(last) : null;
     if (name.startsWith('verify-')) {
       assert.equal(observed?.state, 'waiting_for_user');
       assert.deepEqual(observed.confirmedInputs, ['click']);
@@ -772,12 +667,12 @@ export async function controlledModel(
   )?.[1];
   if (index === 2 && loginCases.some((c) => c === name))
     assert.ok(destination, 'unverified_return_url');
-  const code = step ? '' : boundaryScript(name, origin, scriptIndex, scripted, destination);
+  const code = step ? '' : boundaryScript(name, origin, scriptIndex, destination);
   const args = step?.args ?? {
     description: isStationSequence(name)
       ? ['查看第一站', '切换到第二站', '核实第二站', '查询第三站'][scriptIndex]
       : descriptions[name],
-    code: scripted ? code : `await (async()=>{${code}})();`,
+    code: code,
   };
   return response(
     {

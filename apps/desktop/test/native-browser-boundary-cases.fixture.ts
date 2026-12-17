@@ -36,23 +36,6 @@ export const liveCases = [
 ] as const;
 const pointerDialogs = ['pointer-confirm', 'pointer-press'] as const;
 const formDialogCases = ['enter-dialog', 'fill-dialog', 'check-dialog', 'select-dialog'] as const;
-export const defaultCases = [
-  ...formDialogCases,
-  ...pointerDialogs,
-  'dialog',
-  'dismiss',
-  'pressed',
-  'alert',
-  'prompt',
-  'dialog-stop',
-  'dialog-late',
-  'dialog-pair',
-  'canvas',
-  'mixed',
-  'text',
-  'eight',
-  'login',
-] as const;
 export const controlledCases = [
   ...liveCases,
   'verify-finish',

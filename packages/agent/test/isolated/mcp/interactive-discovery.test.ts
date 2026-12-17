@@ -1,8 +1,18 @@
 import { expect, test } from 'bun:test';
 import type { ToolContext, ToolDefinition } from '../../../src/extensions';
 import { requestMcpProviderAction } from '../../../src/mcp/provider-action';
+import { mcpToolTitle } from '../../../src/mcp/tool-title';
 import { createMcpToolsSearchTool } from '../../../src/mcp/tools-search';
 import { hostReadOnlyTool } from '../../../src/permissions/capabilities';
+
+test('MCP display titles prefer title, accept legacy annotations and reject unsafe labels', () => {
+  const annotations = { title: 'Legacy' };
+  expect(mcpToolTitle({ title: '  读取\n文件 ', annotations })).toBe('读取 文件');
+  expect(mcpToolTitle({ title: '  ', annotations })).toBe('Legacy');
+  expect(mcpToolTitle({ title: '<img>', annotations })).toBe('Legacy');
+  expect(mcpToolTitle({ title: 42, annotations: { title: '\u202e' } })).toBeUndefined();
+  expect(mcpToolTitle({})).toBeUndefined();
+});
 
 const context = (
   definitionId = 'mcp.tools.search',
@@ -48,6 +58,7 @@ test('search returns exact frozen definitions and complete schemas without invok
       label: 'recoverable',
       tools: [remote],
       names: new Map([[remote.id, 'Upstream:FetchDocument']]),
+      titles: new Map([[remote.id, 'Fetch Document']]),
       assertFresh: async () => {
         fresh++;
       },
@@ -68,6 +79,7 @@ test('search returns exact frozen definitions and complete schemas without invok
         serverId: 'actual-server',
         serverName: 'recoverable',
         remoteName: 'Upstream:FetchDocument',
+        title: 'Fetch Document',
         modelName: remote.model!.name,
         definitionId: remote.id,
         definitionVersion: remote.version,
@@ -179,7 +191,7 @@ test('search matches complete remote aliases before limiting results and preserv
   ).toEqual([]);
   expect(
     JSON.parse((await tool.execute({ query: 'record nonexistent' }, context())).content).items,
-  ).toEqual([]);
+  ).toHaveLength(10);
 });
 
 test('name searches retain run scope and cancellation checks without exposing stale matches', async () => {

@@ -60,7 +60,8 @@ export interface ToolContext extends ActionContext {
   /** Trusted step snapshot for the source directory only. */
   readonly mcpDirectorySnapshot?: Json;
   /** Sealed local discovery intent. Never authorizes a connection or a remote invocation. */
-  readonly mcpSearch?: { query?: string; limit?: number; type?: string };
+  readonly mcpSearch?: import('../runtime/tool-discovery').ToolFilter & { type?: string };
+  readonly discovery?: import('../runtime/tool-discovery').DiscoveryCatalogue;
   /** Private by construction: the host derives this from the sealed Model response, not Tool input. */
   readonly fileEditBatch?: import('../file-edit-batch-plan').FileEditBatchPlan;
   readonly runId: string | null;

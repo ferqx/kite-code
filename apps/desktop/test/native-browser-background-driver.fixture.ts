@@ -571,9 +571,9 @@ try {
     ordered.map((tool) => tool.adapterId),
     [
       'files.read',
-      'browser.structured.navigate',
-      'browser.structured.click',
-      'browser.structured.click',
+      'browser.execute',
+      'browser.execute',
+      'browser.execute',
       'browser.execute',
       'files.read',
     ],

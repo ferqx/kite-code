@@ -335,11 +335,10 @@ test('archived browser cards need a matching tool row and keep the real outcome 
     await draw([{ ...browser, status: 'unknown' }, observed], 'closed');
     expect(card.querySelector('.browser-task-status')?.textContent).toBe('待确认');
     const heading = host.querySelector<HTMLButtonElement>('.browser-task-heading')!;
-    expect(host.querySelector('.browser-task-outcome')).toBeNull();
     await act(async () => heading.click());
-    expect(host.querySelector('.browser-task-outcome')?.textContent).toBe('待确认');
+    expect(host.querySelector('.browser-task-steps')?.textContent).toContain('待确认');
+    expect(card.getAttribute('aria-description')).toBe('待确认');
     await draw([{ ...browser, status: 'completed' }, observed], 'closed');
-    expect(host.querySelector('.browser-task-outcome')).toBeNull();
     expect(card.querySelector('.browser-task-status')?.textContent).toBe('已完成');
   });
 });
@@ -1653,7 +1652,7 @@ test('completed Trace summaries preserve original single-step disclosure and det
     ['planning.write', '已写入方案'],
     ['wait_agent_events', '原工具标题'],
     ['tool_search', '原工具标题'],
-    ['mcp.tools.search', '已搜索 MCP 工具'],
+    ['mcp.tools.search', '已搜索工具'],
     ['mcp.resources.read', '已读取 MCP 资源'],
   ] as const) {
     const dom = renderSummary([completed('omitted', toolName, { title: '原工具标题' })]);

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { frozenModelInputLimit } from '@kite-ai/agent/context-estimate';
+import { mcpToolTitle } from '@kite-ai/agent/mcp-entry';
 import { agentWorkExecutionId } from '@kite-ai/agent/task';
 import { ClientError, type Execution, type Message, type Run } from '@kite-ai/client';
 import { canonicalSerialize } from '@kite-ai/trajectory';
@@ -1085,21 +1086,26 @@ export function nativeToolMessageFact({
   const mcpSearch =
     execution.definitionId === 'mcp.tools.search' &&
     execution.definitionVersion === '1' &&
-    details?.source === 'frozen_selected_mcp_catalogue' &&
+    (details?.source === 'frozen_selected_mcp_catalogue' || details?.source === 'selected_tools') &&
     Array.isArray(details.items)
       ? {
           items: details.items.slice(0, 50).flatMap((value) => {
             const item = object(value);
-            const name = typeof item?.remoteName === 'string' ? item.remoteName.trim() : '';
+            const local =
+              details.source === 'selected_tools' &&
+              !item?.serverId &&
+              (item?.source === 'builtin' || item?.source === 'plugin');
+            const rawName = local ? item?.modelName : item?.remoteName;
+            const name = typeof rawName === 'string' ? rawName.trim() : '';
             const server = typeof item?.serverName === 'string' ? item.serverName.trim() : '';
-            if (!name || !server) return [];
+            if (!name || (!server && !local)) return [];
             const description =
               typeof item?.description === 'string'
                 ? item.description.trim().replace(/\s+/gu, ' ').slice(0, 300)
                 : '';
             return [
               {
-                name: name.slice(0, 128),
+                name: (!local && mcpToolTitle({ title: item?.title })) || name.slice(0, 128),
                 server: server.slice(0, 128),
                 ...(description && description !== `External MCP tool: ${name}`
                   ? { description }
@@ -1625,6 +1631,14 @@ export function nativeToolMessageFact({
     ...(webBatch ? { webFetchBatch: webBatch } : {}),
     ...(mcpConnected ? { mcpConnection: mcpConnected } : {}),
     ...(mcpSearch ? { mcpSearch } : {}),
+    ...(execution.definitionId === 'search_tools' &&
+    execution.definitionVersion === 'unavailable' &&
+    execution.status === 'failed' &&
+    result.content === 'invalid_tool_arguments' &&
+    (details?.schemaError === 'limit must be an integer between 1 and 20.' ||
+      details?.schemaError === 'limit must be an integer between 1 and 100.')
+      ? { searchLimit: details.schemaError.endsWith('100.') ? (100 as const) : (20 as const) }
+      : {}),
     target:
       planWriteTarget ??
       planReadTarget ??

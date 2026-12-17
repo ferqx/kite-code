@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { stripVTControlCharacters } from 'node:util';
+import { mcpToolTitle } from '../../mcp/tool-title';
 import type { SessionStateExecution } from '../types';
 
 const record = (value: unknown) =>
@@ -86,7 +87,8 @@ export function projectMcpDisplay(
       /^(invalid|mcp)-[a-f0-9]{64}$/.test(server)
     )
       continue;
-    const name = unique(labels?.tools, 'version', execution.definitionVersion)?.name;
+    const tool = unique(labels?.tools, 'version', execution.definitionVersion);
+    const name = tool?.name;
     if (
       typeof name !== 'string' ||
       createHash('sha256').update(JSON.stringify(name)).digest('hex').slice(0, 32) !== proxy[2]
@@ -101,7 +103,9 @@ export function projectMcpDisplay(
     if (!chars.length) continue;
     execution.mcpDisplay = {
       server,
-      tool: chars.slice(0, 256).join('') + (chars.length > 256 ? '…' : ''),
+      tool:
+        mcpToolTitle({ title: tool?.title }) ??
+        chars.slice(0, 256).join('') + (chars.length > 256 ? '…' : ''),
       ...(labels?.appId === 'kite-apps:' + server ? { appId: labels.appId } : {}),
     };
   }

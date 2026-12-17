@@ -80,7 +80,6 @@ export function verifyBrowserCase(
   name: BrowserCase,
   facts: BrowserFacts,
   answer: string,
-  scripted: boolean,
   live: boolean,
 ) {
   const { run, visits, effects, events, actions } = facts;
@@ -98,8 +97,8 @@ export function verifyBrowserCase(
     assert.equal(count('browser.fill'), 1);
   }
   assert.ok(parents.length, 'no_browser_calls');
-  if (scripted) assert.ok(parents.every((p) => p.id === 'browser.execute'));
-  if (!live && scripted)
+  assert.ok(parents.every((p) => p.id === 'browser.execute'));
+  if (!live)
     assert.equal(
       parents.length,
       isStationSequence(name)
@@ -130,28 +129,8 @@ export function verifyBrowserCase(
     assert.equal(actions.find((a) => a.id === 'browser.code_session')?.state, 'cancelled');
     return;
   }
-  if (!live && !scripted) {
-    const steps: Partial<Record<BrowserCase, number>> = {
-      'dialog-stop': 3,
-      'dialog-late': 5,
-      'dialog-pair': 7,
-      prompt: 2,
-      'fill-dialog': 7,
-      'enter-dialog': 6,
-      'check-dialog': 5,
-      'select-dialog': 5,
-      'pointer-confirm': 5,
-      'pointer-press': 5,
-      dialog: 5,
-      alert: 5,
-      dismiss: 5,
-      pressed: 5,
-    };
-    assert.equal(parents.length, steps[name] ?? 1, 'default_browser_calls');
-    assert.ok(parents.every((p) => p.state === 'succeeded'));
-  }
   const expectedDecisions =
-    name === 'dialog-pair' || (name === 'fill-dialog' && !scripted)
+    name === 'dialog-pair'
       ? 2
       : name === 'pointer-confirm' ||
           name === 'pointer-press' ||
@@ -247,7 +226,7 @@ export function verifyBrowserCase(
   }
   if (name === 'dialog-stop') {
     assert.equal(parents.at(-1)?.state, 'succeeded');
-    if (scripted) assert.equal(parents.at(-1)?.released, 0);
+    assert.equal(parents.at(-1)?.released, 0);
     assert.deepEqual(events, ['clicked', 'dismiss']);
     assert.equal(
       actions.filter((a) => a.operation === 'dialogs' && a.state === 'succeeded').length,
@@ -278,14 +257,12 @@ export function verifyBrowserCase(
   }
   assert.equal(parents.at(-1)?.state, 'succeeded', 'last_browser_result');
   assert.ok(!parents.some((p) => p.state === 'outcome_unknown'), 'unknown_outcome');
-  if (scripted) {
-    assert.ok(
-      actions
-        .filter((a) => a.id === 'browser.session' || a.id === 'browser.code_session')
-        .every((a) => a.state === 'cancelled'),
-      'browser_job_unsettled',
-    );
-  }
+  assert.ok(
+    actions
+      .filter((a) => a.id === 'browser.session' || a.id === 'browser.code_session')
+      .every((a) => a.state === 'cancelled'),
+    'browser_job_unsettled',
+  );
   if (name.startsWith('verify-')) {
     assert.deepEqual(events, ['required']);
     assert.equal(count('browser.click'), 1);
@@ -368,7 +345,7 @@ export function verifyBrowserCase(
     dialog: ['F38'],
     alert: ['R66'],
     'enter-dialog': ['R53'],
-    'fill-dialog': [scripted ? 'R53' : '已取消'],
+    'fill-dialog': ['R53'],
     'check-dialog': ['R53'],
     'select-dialog': ['R53'],
     'dialog-resume': ['F38'],
@@ -465,14 +442,10 @@ export function verifyBrowserCase(
     ]);
   }
   if (name.endsWith('-dialog')) {
-    const twice = name === 'fill-dialog' && !scripted;
-    assert.deepEqual(
-      events,
-      twice ? ['opened', 'accept', 'opened', 'dismiss'] : ['opened', 'accept'],
-    );
+    assert.deepEqual(events, ['opened', 'accept']);
     assert.equal(
       actions.filter((a) => a.operation === 'dialog' && a.state === 'succeeded').length,
-      twice ? 2 : 1,
+      1,
     );
   }
   if (name === 'pointer-confirm') assert.deepEqual(events, ['down', 'up', 'clicked', 'accept']);

@@ -132,7 +132,9 @@ export function createSourceEntries(
                 ? state.snapshot.servers.map(({ id, name }) => ({ id, name, connected: false }))
                 : discoveryServers(catalogue);
             const descriptions = options.pluginDescriptions?.(source.workspace.id);
+            const filter = context.mcpSearch?.source;
             const matches = servers
+              .filter(({ id }) => filter !== 'plugin' || context.discovery?.plugins.has(id))
               .filter(
                 ({ name, id }) =>
                   name.toLowerCase().includes(query) ||
@@ -142,7 +144,13 @@ export function createSourceEntries(
               .sort(
                 (a, b) => Number(b.connected) - Number(a.connected) || a.id.localeCompare(b.id),
               );
-            const digest = hash([context.sessionId, state.snapshot.scopeDigest, query, matches]);
+            const digest = hash([
+              context.sessionId,
+              state.snapshot.scopeDigest,
+              query,
+              filter ?? null,
+              matches,
+            ]);
             let start = 0;
             if (cursor !== undefined) {
               if (typeof cursor !== 'string' || cursor.length > 4096)
@@ -165,6 +173,9 @@ export function createSourceEntries(
             const next = start + items.length;
             const apps = clientApps(source.workspace.id);
             return {
+              total_matches: matches.length,
+              returned_count: items.length,
+              has_more: next < matches.length,
               items: items.map((item) => ({
                 ...raw.get(item.id),
                 ...item,
@@ -865,7 +876,7 @@ export function createSourceEntries(
         version: '1',
         model: { name: 'list_mcp_sources', snakeCase: true, resultVersion: '1' },
         description:
-          'List selected MCP servers. Kite manages app connections automatically. Use search_mcp with the exact server_id for on-demand discovery. Listing grants no permissions.',
+          'List selected MCP servers. Kite manages app connections automatically. Use search_tools with the exact server_id for on-demand discovery. Listing grants no permissions.',
         formatModelResult({ result, body }) {
           if (result.outcome !== 'succeeded' || body !== undefined) return;
           const value = object(JSON.parse(result.content));
@@ -878,6 +889,9 @@ export function createSourceEntries(
           return JSON.stringify({
             source: value.source,
             next_cursor: value.next_cursor,
+            total_matches: value.total_matches,
+            returned_count: value.returned_count,
+            has_more: value.has_more,
             items: value.items.map((item) => {
               const { id, name, connected, connection, description } = object(item);
               return { server_id: id, name, connected, connection, description };

@@ -5,7 +5,6 @@ import {
   type BrowserFacts,
   caseTitle,
   controlledCases,
-  defaultCases,
   fieldMarker,
   isContinuation,
   isStationSequence,
@@ -27,7 +26,7 @@ export function selectBrowserCases(allowed: readonly BrowserCase[], args: string
   return cases;
 }
 
-function startSite(db: Database, cases: readonly BrowserCase[], live: boolean, scripted: boolean) {
+function startSite(db: Database, cases: readonly BrowserCase[], live: boolean) {
   const logs = new Map<BrowserCase, ScenarioLog>();
   for (const name of cases)
     logs.set(name, {
@@ -46,7 +45,7 @@ function startSite(db: Database, cases: readonly BrowserCase[], live: boolean, s
     async fetch(request) {
       const { pathname, origin } = new URL(request.url);
       if (!live && request.method === 'POST' && pathname === '/v1/chat/completions')
-        return controlledModel(request, logs, scripted);
+        return controlledModel(request, logs);
       const [, key, step] = pathname.split('/');
       const name = key as BrowserCase;
       const log = logs.get(name);
@@ -234,12 +233,10 @@ function startSite(db: Database, cases: readonly BrowserCase[], live: boolean, s
 export async function runBoundaryCases(
   cases: readonly BrowserCase[],
   live?: LiveBrowserProvider,
-  scripted = true,
   single = false,
 ) {
   assert.ok(cases.length > 0);
-  if (!live && !scripted) assert.ok(cases.every((c) => defaultCases.some((d) => d === c)));
-  assert.ok(!single || (live && scripted));
+  assert.ok(!single || live);
   const fixtureModes = new Map<string, 'accept_edits' | 'full' | 'auto'>();
   if (!live)
     for (const name of cases) {
@@ -252,24 +249,18 @@ export async function runBoundaryCases(
   await runBrowserHarness({
     fixtureModes,
     live,
-    scripted,
     driver: 'native-browser-boundary-driver.fixture.ts',
     sessions: cases.map((name) => [sessionId(name), caseTitle(name)]),
     timeoutMs:
       60000 + (cases.length + cases.filter(isContinuation).length) * (live ? 200000 : 48000),
     serve(db) {
-      const site = startSite(db, cases, !!live, scripted);
-      site.args.unshift(single ? 'single' : scripted ? 'script' : 'default');
+      const site = startSite(db, cases, !!live);
+      site.args.unshift(single ? 'single' : 'script');
       return site;
     },
   });
 }
 
 if (import.meta.main) {
-  const legacy = process.argv[2] === '--default';
-  await runBoundaryCases(
-    selectBrowserCases(legacy ? defaultCases : controlledCases, process.argv.slice(legacy ? 3 : 2)),
-    undefined,
-    !legacy,
-  );
+  await runBoundaryCases(selectBrowserCases(controlledCases, process.argv.slice(2)));
 }

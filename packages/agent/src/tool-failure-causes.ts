@@ -72,6 +72,18 @@ export const additionalFailureExplanations: Readonly<Record<string, string>> = {
     'The proposed plan steps do not satisfy the declared plan structure. Check the step identifiers and required fields.',
   plan_step_id_duplicate:
     'Two or more plan steps use the same id. Give each step a unique id before proposing the plan again.',
+  source_not_found:
+    'No selected service matches that name and origin. Use search_tools with type source to look up the service and use its exact server_id. No connection was attempted.',
+  ambiguous_source:
+    'More than one selected service matches that name. Use search_tools with type source and choose the exact server_id. No connection was attempted.',
+  tool_search_cursor_invalid:
+    'This tool page is invalid or the query or catalogue changed. Repeat the search without cursor and only use next_cursor for the same filters.',
+  mcp_source_cursor_invalid:
+    'This source page is invalid or outdated. Start with type source without cursor.',
+  mcp_connection_failed:
+    'The selected MCP service failed to connect. Check the service connection before another attempt. This does not mean the service has no matching tools.',
+  mcp_connection_unavailable:
+    'The selected MCP connection is unavailable. Check the current connection in the client before using this service.',
   mcp_source_stale:
     'The MCP source changed after this connection was established. Ask the user to reconnect the source from the client before using its current tools.',
   mcp_historical_connection_unavailable:

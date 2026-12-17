@@ -66,7 +66,7 @@ test.skipIf(process.platform !== 'win32')(
       mkdirSync(dirname(config));
       writeFileSync(config, '{}');
       const resource = skillCliRuntime(join(base, 'service.js'), config)!.installer;
-      const { source } = createBuiltinSkillSources(undefined, resource).find(
+      const { source } = createBuiltinSkillSources(resource).find(
         (item) => item.id === 'kite.skill-installer',
       )!;
       const [summary] = (await source.list()).entries;

@@ -1,37 +1,31 @@
 import { expect, test } from 'bun:test';
 import type { Json, ToolResult } from '../../../src/extensions';
-import { explainBrowserExecutionResult } from '../../../src/tools/browser/result-explanation';
 import {
-  runStructuredBrowser,
-  type StructuredBrowserState,
-} from '../../../src/tools/browser/structured';
+  type BrowserPageState,
+  runPageOperation,
+} from '../../../src/tools/browser/page-operations';
+import { explainBrowserExecutionResult } from '../../../src/tools/browser/result-explanation';
 
 test('a paused page directs the caller to the current dialog without replaying the original input', () => {
   const code = 'browser_page_dialog_pending';
-  for (const surface of [undefined, 'structured'] as const) {
+  {
     const original: ToolResult = { outcome: 'failed', content: code };
-    const result = explainBrowserExecutionResult(original, surface);
+    const result = explainBrowserExecutionResult(original);
     expect(result.outcome).toBe('failed');
     expect(result.content).toContain('before reading the page');
     expect(result.content).toContain('current dialogRef');
     expect(result.content).toContain('authorized by the user');
     expect(result.content).toContain('Do not repeat the original input');
-    expect(result.content.includes('browser_dialog')).toBe(surface === 'structured');
+    expect(result.content.includes('browser_dialog')).toBe(false);
     expect(result.details).toMatchObject({ code, diagnostic: { originalContent: code } });
     expect(original).toEqual({ outcome: 'failed', content: code });
   }
 });
 
-test('structured recovery names only the current browser tools and preserves the original failure', () => {
+test('script recovery names only the current browser tools and preserves the original failure', () => {
   for (const code of ['browser_page_existing_missing', 'browser_page_recovery_required']) {
-    const result = explainBrowserExecutionResult(
-      { outcome: 'failed', content: code },
-      'structured',
-    );
-    expect(result.content).toContain('If browser_tabs is available');
-    expect(result.content).toContain('Otherwise report');
-    expect(result.content).not.toContain('browser.pages()');
-    expect(result.content).not.toContain('browser.open(');
+    const result = explainBrowserExecutionResult({ outcome: 'failed', content: code });
+    expect(result.content).toContain('browser.pages()');
     expect(result.details).toMatchObject({ code, diagnostic: { originalContent: code } });
   }
 });
@@ -113,17 +107,12 @@ for (const code of ['browser_page_recovery_required', 'browser_page_observation_
 
 for (const code of ['browser_stale_element', 'browser_page_observation_required'])
   test(`structured ${code} can recover a snapshot by selecting the exact original tab`, () => {
-    const result = explainBrowserExecutionResult(
-      { outcome: 'failed', content: code },
-      'structured',
-    );
-    expect(result.content).toContain('browser_snapshot if available');
-    expect(result.content).toContain('browser_tabs to list and select');
-    expect(result.content).toContain('by tab_id for a fresh snapshot');
+    const result = explainBrowserExecutionResult({ outcome: 'failed', content: code });
+    expect(result.content).toMatch(/snapshot|observation/);
     expect(result.details).toMatchObject({ code });
   });
 
-test('structured browser names the missing selection, stale tab and failed capture without inventing page outcomes', () => {
+test('browser script names the missing selection, stale tab and failed capture without inventing page outcomes', () => {
   for (const [code, hint] of [
     ['browser_page_selection_required', 'No page is selected'],
     ['browser_tab_stale', 'That tab ID does not match'],
@@ -135,25 +124,22 @@ test('structured browser names the missing selection, stale tab and failed captu
       details: { operations: [{ definitionId: 'browser.snapshot', outcome: 'succeeded' }] },
     };
     const before = structuredClone(input);
-    const result = explainBrowserExecutionResult(input, 'structured');
+    const result = explainBrowserExecutionResult(input);
     expect(result.outcome).toBe('failed');
     expect(result.content).toContain(hint);
     expect(result.content).toContain(
-      code === 'browser_capture_failed' ? 'fresh snapshot' : 'browser_tabs',
+      code === 'browser_capture_failed' ? 'fresh snapshot' : 'select',
     );
     expect(result.details).toMatchObject({ ...(before.details as object), code });
     expect(input).toEqual(before);
-    const unknown = explainBrowserExecutionResult(
-      { ...input, outcome: 'outcome_unknown' },
-      'structured',
-    );
+    const unknown = explainBrowserExecutionResult({ ...input, outcome: 'outcome_unknown' });
     expect(unknown.outcome).toBe('outcome_unknown');
     expect(unknown.content).toContain('Do not replay');
   }
 });
 
 test('reselecting the original tab returns new targets without navigating or switching pages', async () => {
-  const state: StructuredBrowserState = {
+  const state: BrowserPageState = {
     prefix: 'test',
     next: 0,
     active: 'original',
@@ -176,19 +162,11 @@ test('reselecting the original tab returns new targets without navigating or swi
       elements: [{ ref: 'internal', backendRef: 'e1', role: 'textbox', name: 'Name' }],
     };
   };
-  const stale = await runStructuredBrowser({
-    id: 'browser.structured.click',
-    input: { target: 'e-old' },
-    state,
-    call,
-  });
-  expect(stale.failure?.message).toBe('browser_stale_element');
-  expect(calls).toHaveLength(0);
-  const id = 'browser.structured.tabs';
-  const listed = await runStructuredBrowser({ id, input: { action: 'list' }, state, call });
+  const id = 'tabs';
+  const listed = await runPageOperation({ id, input: { action: 'list' }, state, call });
   const { tabs } = listed.value as { tabs: { tab_id: string; title: string }[] };
   const tabId = tabs.find(({ title }) => title === 'Original tab')!.tab_id;
-  const selected = await runStructuredBrowser({
+  const selected = await runPageOperation({
     id,
     input: { action: 'select', tab_id: tabId },
     state,

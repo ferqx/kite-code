@@ -618,7 +618,6 @@ export function renderSessionPage(
           historyState.phase !== 'unavailable' &&
           !selection.permissionUnavailable;
         return renderNativeReasoning({
-          storeId: selection?.storeId,
           // Transport revalidation retires the reader, not the already verified display body.
           scope: JSON.stringify([replyDisplayScope, reasoningAccessEpoch]),
           readEpoch: state.historyEpoch,

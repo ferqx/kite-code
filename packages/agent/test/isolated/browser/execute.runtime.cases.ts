@@ -16,21 +16,21 @@ import {
 
 export function registerRuntimeTests() {
   test('a short wait expiry returns pending once without replaying navigation or reading again', async () => {
-    const f = await fixture([open, open], {
-      processConcurrency: 1,
-      expireWait: true,
-      callNames: ['browser_navigate', 'browser_wait'],
-      callInputs: [{ url: 'https://example.test/' }, { text: 'ready', timeout_ms: 75 }],
-    });
+    const f = await fixture(
+      [
+        open,
+        async (batch, state) =>
+          batch
+            .call('waitForText', { id: state.page!, text: 'ready', timeoutMs: 75 })
+            .catch(() => null),
+      ],
+      { expireWait: true },
+    );
     try {
       const rows = await f.store.listExecutions('session');
-      const wait = rows.find((r) => r.definitionId === 'browser.structured.wait')!;
-      expect(wait.status).toBe('succeeded');
-      expect(JSON.parse((wait.result as { content: string }).content)).toEqual({
-        state: 'pending',
-        matched: false,
-        replayAllowed: false,
-      });
+      const wait = rows.filter((r) => r.definitionId === 'browser.execute').at(-1)!;
+      expect(wait.status, JSON.stringify(wait.result)).toBe('succeeded');
+      expect(JSON.stringify(wait.result)).toContain('pending');
       expect(f.native.filter((c) => obj(c).action === 'wait')).toEqual([
         { action: 'wait', text: 'ready', timeout: 75 },
       ]);
@@ -332,7 +332,10 @@ export function registerRuntimeTests() {
       const batches = executions.filter((entry) => entry.definitionId === 'browser.execute');
       expect(f.states).toHaveLength(1);
       expect(f.executorCalls).toEqual(['0', '1']);
-      expect(batches.map((entry) => entry.status)).toEqual(['succeeded', 'succeeded']);
+      expect(
+        batches.map((entry) => entry.status),
+        JSON.stringify(batches.map((r) => r.result)),
+      ).toEqual(['succeeded', 'succeeded']);
       expect(
         executions.filter((entry) => entry.definitionId === 'browser.code_session'),
       ).toHaveLength(1);
@@ -345,7 +348,7 @@ export function registerRuntimeTests() {
     }
   });
 
-  test('open returns without a hidden snapshot; an explicit failed read keeps the page until the Run ends', async () => {
+  test('failed opening observation keeps the page until the Run ends without retry', async () => {
     let release!: () => void, entered!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -354,13 +357,7 @@ export function registerRuntimeTests() {
       entered = resolve;
     });
     const f = await fixture(
-      [
-        async (batch, state) => {
-          state.page = await batch.call('open', { url: 'https://example.test/' });
-          return state.page;
-        },
-        async (batch, state) => pageCall(batch, state, 'snapshot'),
-      ],
+      [async (batch) => batch.call('open', { url: 'https://example.test/' })],
       {
         failSnapshot: true,
         waitForCompletion: false,
@@ -377,13 +374,13 @@ export function registerRuntimeTests() {
         beforeFinal
           .filter((entry) => entry.definitionId === 'browser.execute')
           .map((entry) => entry.status),
-      ).toEqual(['succeeded', 'failed']);
+      ).toEqual(['failed']);
       const first = beforeFinal.find((entry) => entry.definitionId === 'browser.execute')!;
       expect(
         beforeFinal
           .filter((entry) => entry.kind === 'tool' && entry.parentExecutionId === first.id)
           .map((entry) => entry.definitionId),
-      ).toEqual(['browser.open']);
+      ).toEqual(['browser.open', 'browser.snapshot']);
       expect(beforeFinal.find((entry) => entry.definitionId === 'browser.open')?.status).toBe(
         'succeeded',
       );
@@ -501,38 +498,6 @@ export function registerRuntimeTests() {
           (entry) => entry.role === 'assistant' && entry.content === explanation,
         ),
       ).toBe(true);
-    } finally {
-      await f.close();
-    }
-  });
-
-  test('structured navigation and observation share one page Job with one process slot', async () => {
-    const f = await fixture([open, open], {
-      processConcurrency: 1,
-      callNames: ['browser_navigate', 'browser_snapshot'],
-      callInputs: [{ url: 'https://example.test/' }, {}],
-    });
-    try {
-      const until = Date.now() + 2000;
-      while (f.runtime.getLifecycleState().busy && Date.now() < until) await Bun.sleep(20);
-      const executions = await f.store.listExecutions('session');
-      for (const id of ['browser.structured.navigate', 'browser.structured.snapshot']) {
-        const tool = executions.find((entry) => entry.definitionId === id);
-        expect(tool).toMatchObject({ status: 'succeeded' });
-        expect(JSON.parse((tool!.result as { content: string }).content)).toMatchObject({
-          url: 'https://example.test/',
-        });
-      }
-      expect(executions.filter((entry) => entry.kind === 'job')).toEqual([
-        expect.objectContaining({ definitionId: 'browser.session', status: 'cancelled' }),
-      ]);
-      expect(f.authorizations).not.toContain('browser.code_session');
-      expect(f.states).toEqual([]);
-      expect(f.executorCalls).toEqual([]);
-      expect(f.transportCloses).toBe(1);
-      expect(f.owners).toBe(1);
-      expect(f.controller.view('session')?.state).toBe('closed');
-      expect(f.runtime.getLifecycleState()).toMatchObject({ busy: false, reasons: [] });
     } finally {
       await f.close();
     }
@@ -708,9 +673,7 @@ export function registerRuntimeTests() {
       expect((outer.result as unknown as ToolResult).content).toContain(
         'did not confirm that automation stopped',
       );
-      expect((outer.result as unknown as ToolResult).content).toContain(
-        'Open page request: accepted',
-      );
+      expect((outer.result as unknown as ToolResult).content).toContain('browser_stop_unconfirmed');
       expect((outer.result as unknown as ToolResult).content).not.toContain('Open page: completed');
       expect((outer.result as unknown as ToolResult).details).toMatchObject({
         code: 'job_stop_unconfirmed',
@@ -825,24 +788,12 @@ export function registerRuntimeTests() {
     }
   });
 
-  for (const [beforeNavigate, structured] of [
-    [true, false],
-    [false, false],
-    [true, true],
-    [false, true],
-  ] as const)
-    test(`cancelling startup preserves its exact original result without a premature snapshot (beforeNavigate=${beforeNavigate}, structured=${structured})`, async () => {
+  for (const beforeNavigate of [true, false])
+    test(`cancelling startup preserves its exact original result without a premature snapshot (beforeNavigate=${beforeNavigate})`, async () => {
       const f = await fixture([open], {
         deferNavigation: !beforeNavigate,
         deferReady: beforeNavigate,
         waitForCompletion: false,
-        ...(structured
-          ? {
-              processConcurrency: 1,
-              callNames: ['browser_navigate'],
-              callInputs: [{ url: 'https://example.test/' }],
-            }
-          : {}),
       });
       try {
         await startingDecision(f, beforeNavigate);
@@ -858,10 +809,7 @@ export function registerRuntimeTests() {
         f.releaseNavigation();
         const rows = await f.store.listExecutions('session');
         const original = rows.find((row) => row.definitionId === 'browser.session')!,
-          outer = rows.find(
-            (row) =>
-              row.definitionId === (structured ? 'browser.structured.navigate' : 'browser.execute'),
-          )!;
+          outer = rows.find((row) => row.definitionId === 'browser.execute')!;
         expect(original.status).toBe(beforeNavigate ? 'cancelled' : 'outcome_unknown');
         expect(outer.status).toBe(original.status);
         expect((outer.result as unknown as ToolResult).content).toContain(
@@ -883,8 +831,6 @@ export function registerRuntimeTests() {
         expect(obj(retained).executionId).toBe(original.id);
         expect(obj(retained).result).toEqual(original.result);
         expect(rows.some((row) => row.definitionId === 'browser.snapshot')).toBe(false);
-        if (structured)
-          expect(rows.some((row) => row.definitionId === 'browser.code_session')).toBe(false);
         expect(f.model.requests).toHaveLength(1);
         expect(
           f.native.filter((value) =>
@@ -975,7 +921,9 @@ export function registerRuntimeTests() {
       expect(children.map((entry) => entry.definitionId)).toEqual([
         'browser.open',
         'browser.snapshot',
+        'browser.snapshot',
         'browser.fill',
+        'browser.snapshot',
         'browser.snapshot',
         'browser.close',
       ]);
@@ -995,8 +943,8 @@ export function registerRuntimeTests() {
       expect(f.states).toHaveLength(1);
       expect(f.executorCalls).toEqual(['0', '1']);
       expect(f.owners).toBe(1);
-      expect(f.states[0]!.page).toMatch(/^[0-9a-f-]{36}$/);
-      expect(f.states[0]!.ref).toMatch(/^[0-9a-f-]{36}$/);
+      expect(f.states[0]!.page).toMatch(/^t[0-9a-f]+-\d+$/);
+      expect(f.states[0]!.ref).toMatch(/^e[0-9a-f]+-\d+$/);
       expect(f.states[0]!.ref).not.toBe('e1');
       const executions = await f.store.listExecutions('session');
       const batches = executions.filter((entry) => entry.definitionId === 'browser.execute');
@@ -1008,7 +956,9 @@ export function registerRuntimeTests() {
       expect(childTools.map((entry) => entry.definitionId)).toEqual([
         'browser.open',
         'browser.snapshot',
+        'browser.snapshot',
         'browser.fill',
+        'browser.snapshot',
         'browser.snapshot',
         'browser.close',
       ]);

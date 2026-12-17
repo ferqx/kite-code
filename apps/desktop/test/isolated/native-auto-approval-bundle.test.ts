@@ -212,8 +212,8 @@ test.skipIf(process.platform !== 'darwin')(
             expect(id).toBeDefined();
             expect(body.tools?.map((tool) => tool.function.name).sort()).toEqual([
               'ask_user',
-              'call_mcp',
-              'search_mcp',
+              'call_tool',
+              'search_tools',
               'write_file',
             ]);
             const toolResults = body.messages.filter((message) => message.role === 'tool');

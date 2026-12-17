@@ -128,6 +128,7 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
       configDigest: string | null;
       rawEntryDigest?: string;
       name?: string;
+      plugin?: boolean;
     }[] = [],
     clientApps: ReadonlyMap<string, string> = new Map(),
     connections?: ReturnType<
@@ -155,6 +156,7 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
       selected.set(configuration.id, server);
     }
     if (selected.size && !options?.transportPort) throw new AgentError('mcp_transport_unavailable');
+    const pluginIds = new Set(sourceServers.filter((s) => s.plugin).map((s) => s.id));
     const sourceNames = new Map(sourceServers.map(({ id, name }) => [id, name]));
     const selectedSources = new Map<string, { rawEntryDigest: string; configDigest: string }>();
     for (const source of sourceServers) {
@@ -313,7 +315,9 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
         snapshot: {
           selected: servers.map((server) => {
             const name = sourceNames.get(server.id);
-            return name ? { ...server, name } : server;
+            return name
+              ? { ...server, name, ...(pluginIds.has(server.id) ? { plugin: true } : {}) }
+              : server;
           }),
           cached: facts.mcp.filter((fact) => selected.has((fact as { serverId: string }).serverId)),
         },

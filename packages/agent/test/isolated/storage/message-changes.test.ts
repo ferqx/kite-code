@@ -419,7 +419,12 @@ test('state and windows project the original MCP identity without requiring full
           servers: [{ ...server, name: 'notion' }],
         },
         toolLabels: [
-          { serverId: id, configDigest, appId: 'kite-apps:notion', tools: [{ name, version }] },
+          {
+            serverId: id,
+            configDigest,
+            appId: 'kite-apps:notion',
+            tools: [{ name, version, title: 'Read Note' }],
+          },
         ],
       },
     };
@@ -448,7 +453,7 @@ test('state and windows project the original MCP identity without requiring full
       decisionSource: {},
     });
     const state = await f.store.getSessionState('s');
-    const expected = { server: 'notion', tool: name, appId: 'kite-apps:notion' };
+    const expected = { server: 'notion', tool: 'Read Note', appId: 'kite-apps:notion' };
     expect(state.executions.find((e) => e.id === 'proxy')?.mcpDisplay).toEqual(expected);
     expect(JSON.stringify(state.runs)).not.toContain('toolLabels');
     f.ops.tx(() =>

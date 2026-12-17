@@ -32,7 +32,7 @@ test('verified desktop actions use completed titles only after a successful rece
   const f = fixture();
   try {
     const actions = [
-      ['mcp.tools.search', '已搜索 MCP 工具'],
+      ['mcp.tools.search', '已搜索工具'],
       ['mcp.resources.list', '已列出 MCP 资源'],
       ['mcp.resources.read', '已读取 MCP 资源'],
       ['mcp.prompts.list', '已查看 MCP 提示词列表'],
@@ -132,9 +132,7 @@ test('mixed Trace keeps first-seen search, Skill, MCP category order and both se
       ).find((x) => x.textContent?.includes(q))!;
     expect(find('查询 A')).toBeDefined();
     expect(find('查询 B')).toBeDefined();
-    expect(f.host.querySelector('.conversation-trace-steps')?.textContent).toContain(
-      '搜索 MCP 工具',
-    );
+    expect(f.host.querySelector('.conversation-trace-steps')?.textContent).toContain('搜索工具');
     await act(async () => find('查询 B').click());
     expect(f.host.textContent).toContain('sources:exec-b');
     expect(f.host.textContent).not.toContain('sources:exec-a');
@@ -937,6 +935,7 @@ test('MCP discovery rows and successful text output stay in their own tool cards
           items: [
             { name: 'lookup', server: 'Test Server', description: 'Find example entries' },
             { name: 'read_entry', server: 'Test Server' },
+            { name: 'browser_screenshot', server: '' },
           ],
           incomplete: false,
         },
@@ -969,10 +968,11 @@ test('MCP discovery rows and successful text output stay in their own tool cards
         </>,
       ),
     );
-    const rows = [...f.host.querySelectorAll('[aria-label="MCP 工具搜索结果"] > li')];
+    const rows = [...f.host.querySelectorAll('[aria-label="工具搜索结果"] > li')];
     expect(rows.map((row) => row.textContent)).toEqual([
       'lookup · Test ServerFind example entries',
       'read_entry · Test Server',
+      'browser_screenshot',
     ]);
     expect(JSON.parse(f.host.querySelector('pre.tool-detail')!.textContent!)).toEqual([
       { type: 'text', text: 'owned-callback-result-911' },
@@ -1161,6 +1161,139 @@ test('MCP review shows pending, timeout, retry, success and unchanged rejection 
       'An identical MCP request was previously rejected. No new evidence was supplied. This tool was not executed. Do not resubmit the unchanged request.',
     );
     expect(f.host.textContent).toContain('本次未重复送审');
+  } finally {
+    await f.close();
+  }
+});
+
+test('search rejection uses one localized label and a bounded actionable reason', async () => {
+  const f = fixture();
+  try {
+    for (const [code, reason] of [
+      ['invalid_tool_arguments', '1 到 20'],
+      ['source_not_found', '没有找到匹配的服务'],
+      ['ambiguous_source', '多个服务同名'],
+    ] as const) {
+      const row = desktopToolMessage(
+        {
+          definitionId: 'search_tools',
+          definitionVersion: 'unavailable',
+          status: 'failed',
+          target: 'Obsidian',
+          ...(code === 'invalid_tool_arguments' ? { searchLimit: 20 as const } : {}),
+        },
+        code,
+        code,
+      );
+      await act(async () =>
+        f.root.render(
+          <ToolActivity
+            key={code}
+            messages={[row]}
+            expanded
+            onToggle={() => {}}
+            renderChildren={() => null}
+          />,
+        ),
+      );
+      expect(f.host.textContent).toContain(reason);
+      if (code === 'source_not_found') {
+        expect(
+          f.host.querySelector('[data-status="error"], [aria-label="工具异常详情"]'),
+        ).toBeNull();
+        expect(f.host.textContent).not.toContain('失败');
+        expect(f.host.querySelector('.tool-label')?.textContent).toBe('已搜索工具');
+        expect(f.host.querySelector('.tool-detail-status')?.textContent).toContain(reason);
+        expect(f.host.querySelector('pre.tool-detail')).toBeNull();
+      } else expect(f.host.querySelector('[data-status="error"]')).not.toBeNull();
+      expect(f.host.textContent).not.toContain('search_tools');
+      expect(f.host.textContent).toContain('Obsidian');
+    }
+  } finally {
+    await f.close();
+  }
+});
+
+test('local MCP service receipts use plain lists with literal names and no configuration digests', async () => {
+  const f = fixture();
+  try {
+    const render = async (text: string) => {
+      const message = desktopToolMessage(
+        {
+          definitionId: 'mcp.sources.list',
+          definitionVersion: '1',
+          status: 'succeeded',
+          target: undefined,
+        },
+        'sources',
+        text,
+      );
+      await act(async () =>
+        f.root.render(
+          <ToolActivity
+            messages={[message]}
+            expanded
+            onToggle={() => {}}
+            renderChildren={() => null}
+          />,
+        ),
+      );
+    };
+    const literal = '[demo](https://example.org) | **name**';
+    const receipt = {
+      source: 'local_mcp_metadata',
+      total_matches: 3,
+      returned_count: 2,
+      items: [
+        { name: 'obsidian', connected: true, transport: 'http', configDigest: 'hidden' },
+        { name: literal, connected: false, transport: 'stdio' },
+      ],
+    };
+    const locales = [
+      ['zh-CN', '已连接', '未连接', '本页 2 项，共 3 项', '没有找到匹配的服务'],
+      ['zh-TW', '已連線', '未連線', '本頁 2 項，共 3 項', '找不到相符的服務'],
+      ['en-US', 'Connected', 'Disconnected', '2 on this page, 3 total', 'No matching service'],
+      [
+        'ja-JP',
+        '接続済み',
+        '未接続',
+        '全 3 件中、このページに 2 件',
+        '該当するサービスがありません',
+      ],
+      [
+        'ko-KR',
+        '연결됨',
+        '연결 안 됨',
+        '전체 3개 중 이 페이지에 2개',
+        '일치하는 서비스가 없습니다',
+      ],
+    ] as const;
+    const switchLanguage = async (language: string) => {
+      await act(async () => {
+        f.dom.window.localStorage.setItem('kite.ui.language', language);
+        f.dom.window.dispatchEvent(new f.dom.window.Event('kite:languagechange'));
+      });
+    };
+    await render(JSON.stringify(receipt));
+    for (const [language, connected, disconnected, page] of locales) {
+      await switchLanguage(language);
+      expect(
+        [...f.host.querySelectorAll('.tool-mcp-source-list > li')].map((el) => el.textContent),
+      ).toEqual([`obsidian · ${connected} · HTTP`, `${literal} · ${disconnected} · STDIO`]);
+      expect(f.host.querySelector('table, li a, li strong')).toBeNull();
+      expect(f.host.textContent).not.toContain('hidden');
+      expect(f.host.textContent).toContain(page);
+      expect(f.host.querySelector('.tool-mcp-source-list')?.getAttribute('aria-label')).toBe(
+        f.host.querySelector('.tool-label')?.textContent,
+      );
+    }
+    await render(JSON.stringify({ ...receipt, items: [], returned_count: 0, total_matches: 0 }));
+    for (const [language, , , , empty] of locales) {
+      await switchLanguage(language);
+      expect(f.host.textContent).toContain(empty);
+    }
+    await render('invalid-receipt');
+    expect(f.host.textContent).toContain('invalid-receipt');
   } finally {
     await f.close();
   }

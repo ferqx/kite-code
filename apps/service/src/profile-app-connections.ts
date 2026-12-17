@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createMcpAdapter, McpAdapterError, type PluginCatalogueScope } from '@kite-ai/agent/mcp';
+import { mcpToolTitle } from '@kite-ai/agent/mcp-entry';
 import { authenticationPolicy, McpConnectionManager } from './mcp-connection-manager';
 import { McpHttpPortError, openProfileAppTransport } from './mcp-http-port';
 import type { McpSourceConfigurationOptions } from './mcp-sources/shared';
@@ -251,7 +252,7 @@ export function createProfileAppConnections(
         serverId: string;
         configDigest: string;
         appId: string;
-        tools: { name: string; version: string }[];
+        tools: { name: string; title?: string; version: string }[];
       }[] = [];
       if (closed || storeId !== expectedStoreId) return labels;
       const active = await this.selected(expectedStoreId, ids, installed, true);
@@ -266,7 +267,12 @@ export function createProfileAppConnections(
           const { available, configDigest, tools } = app.adapter.getToolsMetadata();
           if (!available) continue;
           const names = tools.flatMap(({ descriptor, definitionVersion }) => {
-            const item = { name: descriptor.name, version: definitionVersion };
+            const title = mcpToolTitle(descriptor);
+            const item = {
+              name: descriptor.name,
+              version: definitionVersion,
+              ...(title && { title }),
+            };
             const size = Buffer.byteLength(JSON.stringify(item)) + 1;
             if (size > remaining) return [];
             remaining -= size;

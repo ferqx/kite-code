@@ -23,7 +23,6 @@ export async function runNativeBrowserFixture(scenario?: ScriptScenario | CodexS
   const live = scenario && 'codexHome' in scenario ? scenario : undefined;
   const script = scenario && 'model' in scenario ? scenario : undefined;
   await runBrowserHarness({
-    scripted: !!scenario,
     live,
     driver: scenario
       ? 'native-browser-script-driver.fixture.ts'
@@ -159,7 +158,7 @@ export async function runNativeBrowserFixture(scenario?: ScriptScenario | CodexS
               CASE WHEN json_valid(json_extract(result_json,'$.content')) THEN
                 json_extract(json_extract(result_json,'$.content'),'$.released') END AS released
             FROM execution WHERE session_id = 'browser-a' AND parent_execution_id IS NULL
-              AND adapter_id IN ('browser.structured.navigate', 'browser.structured.click', 'browser.execute', 'files.read')
+              AND adapter_id IN ('browser.execute', 'files.read')
             ORDER BY completed_cursor`)
                 .all(),
             });
@@ -170,13 +169,11 @@ export async function runNativeBrowserFixture(scenario?: ScriptScenario | CodexS
             tools?: { function?: { name?: string } }[];
           };
           if (!body.tools?.length) return response({ content: 'Browser acceptance' }, 'stop');
-          if (!body.tools.some((tool) => tool.function?.name === 'browser_execute'))
-            throw Error('model_browser_execute_unavailable');
+          const catalog = body.tools
+            .map((t) => t.function?.name)
+            .filter((name) => name?.startsWith('browser_'));
+          assert.deepEqual(catalog, ['browser_execute']);
           if (script) {
-            const catalog = body.tools
-              .map((t) => t.function?.name)
-              .filter((name) => name?.startsWith('browser_'));
-            assert.deepEqual(catalog, ['browser_execute']);
             return script.model({
               origin,
               messages: body.messages,
@@ -203,20 +200,20 @@ export async function runNativeBrowserFixture(scenario?: ScriptScenario | CodexS
           const receipts = history.slice(1);
           if (!receipts.length) {
             requests.push('initial-tool');
-            return call(1, 'browser_navigate', { url: `${origin}/page` });
+            return call(1, 'browser_execute', {
+              code: `const tab=await browser.open(${JSON.stringify(`${origin}/page`)}); return await tab.snapshot();`,
+            });
           }
           if (receipts.length < 3) {
             const opening = receipts.length === 1;
-            const observed = JSON.parse(String(receipts.at(-1)!.content)) as {
-              elements: { name: string; ref: string }[];
-            };
-            const target = observed.elements.find(
-              (element) => element.name === (opening ? '查看路线' : '收藏行程'),
-            );
-            if (!target) throw Error('local_marker_not_observed');
+            const target = opening ? '查看路线' : '收藏行程';
+            if (!String(receipts.at(-1)!.content).includes(target))
+              throw Error('local_marker_not_observed');
             requests.push(opening ? 'preview-gated' : 'later-tool-gated');
             await (opening ? routeRequested : later);
-            return call(opening ? 2 : 3, 'browser_click', { target: target.ref });
+            return call(opening ? 2 : 3, 'browser_execute', {
+              code: `const tab=await browser.tabs.select((await browser.tabs.list()).find(t=>t.url===${JSON.stringify(`${origin}/page`)}).id); await tab.getByRole('button',{name:${JSON.stringify(target)}}).click();return await tab.snapshot();`,
+            });
           }
           if (receipts.length === 3) {
             requests.push('verify-background');

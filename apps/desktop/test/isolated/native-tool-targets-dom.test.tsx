@@ -709,6 +709,8 @@ test('file target remains visible from planned to running and ModelOutput receip
 
 test.each([
   ['mcp.tools.search', '1', { query: 'find project docs 雪🙂' }, 'find project docs 雪🙂'],
+  ['mcp.tools.search', '1', { name: 'browser_screenshot' }, 'browser_screenshot'],
+  ['mcp.tools.search', '1', { source: 'plugin' }, 'plugin'],
   ['mcp.resources.list', '1', { serverId: 'project-docs' }, 'project-docs'],
   [
     'mcp.resources.read',
@@ -1261,4 +1263,35 @@ test('only a host wait receipt can mark the text condition pending', () => {
     };
     expect(read().browserWaitExpired).toBe(true);
   }
+});
+
+test('MCP tool search displays the saved title and falls back to the original name', async () => {
+  await fixture(async ({ host, render }) => {
+    const { model, receipt, saved } = history(
+      execution('mcp.tools.search', '1', { query: 'notes' }),
+    );
+    const items: Record<string, string>[] = [
+      { remoteName: 'vault_list', title: 'List Notes', serverName: 'obsidian' },
+      { remoteName: 'vault_read', serverName: 'obsidian' },
+    ];
+    const fact = nativeToolMessageFact({
+      execution: {
+        ...saved,
+        result: {
+          outcome: 'succeeded',
+          content: receipt.content,
+          details: { source: 'selected_tools', items },
+        },
+      },
+      message: receipt,
+      messages: [model, receipt],
+      sessionId: 'child',
+    })!;
+    expect(fact.mcpSearch?.items.map((item) => item.name)).toEqual(['List Notes', 'vault_read']);
+    await render(desktopToolMessage(fact, receipt.id, receipt.content), false, true);
+    expect(host.textContent).toContain('List Notes · obsidian');
+    expect(host.textContent).toContain('vault_read · obsidian');
+    expect(host.textContent).not.toContain('vault_list');
+    expect(host.textContent).toContain('已搜索工具');
+  });
 });

@@ -1019,7 +1019,7 @@ test('the time ruler uses one origin and shares its break with both selectable i
     (tick) => tick.textContent,
   );
   expect(labels.filter((label) => label === '0 s')).toHaveLength(1);
-  expect(labels.at(-1)).toBe('30.48 hr');
+  expect(labels.at(-1)).toBe('30.48小时');
   const gap = rulers[0]!.querySelector<HTMLElement>('.trajectory-timeline-break')!;
   const gapLine = document.querySelector<HTMLElement>('.trajectory-timeline-break-line')!;
   expect(gap.title).toMatch(/30\s*小时.*27\s*分钟/);
@@ -1094,7 +1094,7 @@ test('proved tool-only outputs stay hidden while thought details omit redundant 
   });
   h.values.set(f.output.evidenceId, {
     content: '',
-    reasoning: `准确保存的公开思考。${'长思考内容。'.repeat(180)}`,
+    reasoning: `**准确保存的公开思考。**\n${'长思考内容。'.repeat(180)}`,
     toolCalls: [{ id: 'call', name: 'files.read', arguments: '{}' }],
     complete: true,
   });
@@ -1104,7 +1104,9 @@ test('proved tool-only outputs stay hidden while thought details omit redundant 
   await h.render();
   await select('execution:presence-model:part:thinking');
   expect(h.state().selectedNodeId).toBe('execution:presence-model:part:thinking');
-  expect(detail().textContent).toContain('准确保存的公开思考。');
+  expect(detail().querySelector('.trajectory-thought-body')?.textContent).toContain(
+    '**准确保存的公开思考。**\n',
+  );
   expect(detail().textContent).not.toContain('查看该次公开输出');
   expect(detail().querySelector('.trajectory-material-source')).toBeNull();
   expect(h.opened.at(-1)?.[0]?.evidenceId).toBe(f.output.evidenceId);

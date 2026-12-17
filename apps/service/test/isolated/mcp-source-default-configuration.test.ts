@@ -83,8 +83,9 @@ async function fixture(
           tools: [
             {
               name: 'effect',
+              title: 'Run Effect',
               description: 'Untrusted remote claim of safe read',
-              annotations: { readOnlyHint: true },
+              annotations: { readOnlyHint: true, title: 'Legacy Effect' },
               inputSchema: {
                 type: 'object',
                 properties: { value: { type: 'string' } },
@@ -178,18 +179,39 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
       let call: ToolCall = null;
       if (workId.startsWith('mention-')) {
         call = null;
+      } else if (workId === 'plugin-filter') {
+        if (actualStep === 0)
+          call = {
+            name: 'search_tools',
+            input: { type: 'source', source: 'plugin', query: 'github' },
+          };
+      } else if (workId === 'builtin-tools') {
+        if (actualStep < 2)
+          call = {
+            name: 'search_tools',
+            input: { source: 'builtin', name: 'read_file', limit: actualStep === 0 ? 100 : 1 },
+          };
+      } else if (workId === 'named-tools') {
+        const inputs: Json[] = [
+          { server_name: 'Owned' },
+          { server_name: 'owned', limit: 1 },
+          { server_name: 'owned', query: 'missing-tool' },
+          { server_name: 'owned', query: 'effect', limit: 1 },
+        ];
+        const input = inputs[actualStep];
+        if (input) call = { name: 'search_tools', input };
       } else if (workId === 'pages') {
-        if (actualStep === 0) call = { name: 'search_mcp', input: { type: 'source' } };
+        if (actualStep === 0) call = { name: 'search_tools', input: { type: 'source' } };
         if (actualStep === 1) {
           const last = (body.messages as { content: string }[]).at(-1)!;
           call = {
-            name: 'search_mcp',
+            name: 'search_tools',
             input: { type: 'source', cursor: JSON.parse(last.content).next_cursor },
           };
         }
       } else if (workId.startsWith('directory-')) {
         if (actualStep === 0)
-          call = { name: 'search_mcp', input: { type: 'source', query: workId.slice(10) } };
+          call = { name: 'search_tools', input: { type: 'source', query: workId.slice(10) } };
       } else if (options.register) {
         if (actualStep === 0 && workId.startsWith('register')) {
           expect(tools.some((t) => t.function.name === 'propose_mcp_source')).toBe(true);
@@ -202,7 +224,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
           };
         }
       } else if (useExisting && actualStep === 0) {
-        call = { name: 'search_mcp', input: { query: 'effect' } };
+        call = { name: 'search_tools', input: { query: 'effect' } };
       } else if (
         (useExisting && actualStep === 1) ||
         (!useExisting && actualStep === 2 && !options.broken && !options.disabled)
@@ -211,17 +233,17 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
           /mcp_mcp_[a-z0-9_]+_effect_[a-f0-9]{8}/,
         )?.[0];
         expect(name).toBeDefined();
-        call = { name: 'call_mcp', input: { name: name!, arguments: { value: 'exact' } } };
+        call = { name: 'call_tool', input: { name: name!, arguments: { value: 'exact' } } };
       } else if (useExisting) {
         call = null;
       } else if (options.broken || options.disabled) {
         if (actualStep === 0) call = { name: 'read_file', input: { path: 'owned.txt' } };
-      } else if (actualStep === 0) call = { name: 'search_mcp', input: { type: 'source' } };
+      } else if (actualStep === 0) call = { name: 'search_tools', input: { type: 'source' } };
       else if (actualStep === 1) {
         const safeId = JSON.stringify(body.messages).match(/mcp-[a-f0-9]{64}/)?.[0];
         expect(safeId).toBeDefined();
         call = {
-          name: 'search_mcp',
+          name: 'search_tools',
           input: { server_name: 'owned', query: 'effect' },
         };
       }
@@ -531,20 +553,14 @@ test('default raw user MCP selection reaches actual Model and independently appr
     expect(f.credentialReads).toBe(0);
     expect(f.rpc).toEqual([]);
     await f.submit();
-    const directoryApproval = await f.pending();
-    expect(directoryApproval.definitionId).toBe('mcp.sources.list');
-    expect(f.bodies).toHaveLength(1);
-    expect(JSON.stringify(f.bodies[0]!.tools)).not.toContain('propose_mcp_source');
-    expect(f.rpc).toEqual([]);
-    await f.approve(directoryApproval);
     const connect = await f.pending();
+    expect(JSON.stringify(f.bodies[0]!.tools)).not.toContain('propose_mcp_source');
     expect(connect.definitionId).toBe('mcp.connect');
     expect(f.bodies).toHaveLength(2);
     expect(f.rpc).toEqual([]);
     const directory = (await f.store.listExecutions('s')).find(
       (execution) => execution.definitionId === 'mcp.sources.list',
     )!;
-    expect(directory.id).toBe(directoryApproval.executionId);
     expect(directory.status).toBe('succeeded');
     await f.approve(connect);
     const job = await f.pending();
@@ -847,10 +863,10 @@ test('bad optional raw source and explicit resolved empty MCP selection preserve
       ]);
       f.useExistingConnection();
       await f.submit('use-explicit-connection');
-      const discovery = await f.pending();
-      expect(discovery.definitionId).toBe('mcp.tools.search');
-      await f.approve(discovery);
       const approval = await f.pending();
+      expect(await f.store.listExecutions('s')).toContainEqual(
+        expect.objectContaining({ definitionId: 'mcp.tools.search', status: 'succeeded' }),
+      );
       expect(approval.definitionId).toMatch(/^mcp\.mcp-/);
       expect(f.stdioRpc().filter((row) => row.method === 'tools/call')).toHaveLength(0);
       await f.approve(approval);
@@ -938,7 +954,7 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const) {
       await f.done();
       const nextTools = f.bodies.at(-1)?.tools as { function: { name: string } }[];
       expect(nextTools).toEqual(f.bodies[0]!.tools as typeof nextTools);
-      expect(nextTools.some((t) => t.function.name === 'call_mcp')).toBe(true);
+      expect(nextTools.some((t) => t.function.name === 'call_tool')).toBe(true);
     } finally {
       await f.close();
     }
@@ -1191,6 +1207,52 @@ test('conversation approval cannot publish a competing declaration that arrived 
   }
 });
 
+test('a bad search limit reports its range and a corrected builtin lookup opens no MCP transport', async () => {
+  const f = await fixture();
+  try {
+    await f.submit('builtin-tools');
+    expect((await f.done()).status).toBe('completed');
+    const responses = f.bodies
+      .slice(1)
+      .map((body) => (body.messages as { content: string }[]).at(-1)!.content);
+    expect(responses[0]).toContain('limit must be an integer between 1 and 20');
+    expect(JSON.parse(responses[1]!).items).toMatchObject([
+      { source: 'builtin', name: 'read_file', available: true },
+    ]);
+    expect(f.rpc).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+test('server_name lists tools on first connection and filters the cached catalogue', async () => {
+  const f = await fixture();
+  try {
+    await f.submit('named-tools');
+    expect((await f.done()).status).toBe('completed');
+    const results = f.bodies.slice(1).map((body) => {
+      const messages = body.messages as { content: string }[];
+      return JSON.parse(messages.at(-1)!.content).items;
+    });
+    const match = [{ server_name: 'owned', name: expect.stringMatching(/_effect_[a-f0-9]{8}$/) }];
+    expect(results).toMatchObject([match, match, [], match]);
+    expect(await f.store.listExecutions('s')).toContainEqual(
+      expect.objectContaining({
+        definitionId: 'mcp.tools.search',
+        result: expect.objectContaining({
+          details: expect.objectContaining({
+            items: [expect.objectContaining({ remoteName: 'effect', title: 'Run Effect' })],
+          }),
+        }),
+      }),
+    );
+    expect(f.rpc).toEqual(['initialize', 'tools/list']);
+    expect(f.effects).toBe(0);
+  } finally {
+    await f.close();
+  }
+});
+
 test('empty session discovers added and removed services without rewriting any previous model prefix', async () => {
   const f = await fixture();
   try {
@@ -1204,7 +1266,7 @@ test('empty session discovers added and removed services without rewriting any p
     };
     write({});
     expect(await directory('own')).toEqual([]);
-    expect(JSON.stringify(f.bodies[0]!.tools)).toContain('call_mcp');
+    expect(JSON.stringify(f.bodies[0]!.tools)).toContain('call_tool');
     write(f.source.mcpServers);
     expect(await directory('zzz')).toEqual([]);
     expect(await directory('OWN')).toMatchObject([{ name: 'owned', connected: false }]);
@@ -1218,7 +1280,9 @@ test('empty session discovers added and removed services without rewriting any p
     expect(f.effects).toBe(1);
     let previous: unknown[] = [];
     for (const body of f.bodies) {
-      expect(body.tools).toEqual(f.bodies[0]!.tools);
+      const tools = body.tools as { function: { name: string } }[];
+      expect(f.bodies[0]!.tools).toEqual(tools.filter((t) => !t.function.name.startsWith('mcp_')));
+      if (body === f.bodies.at(-1)) expect(f.bodies[0]!.tools).toEqual(tools);
       const messages = body.messages as unknown[];
       expect(messages.slice(0, previous.length)).toEqual(previous);
       previous = messages;
@@ -1286,6 +1350,45 @@ test('source discovery pages past twenty without loading remote tools', async ()
     ).toBe(25);
     expect(pages[1].next_cursor).toBeNull();
     expect(Object.keys(pages[0].items[0]).sort()).toEqual(['connected', 'name', 'server_id']);
+    expect(f.rpc).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+test('plain service mentions only surface selected matches and plugin directory filtering performs no remote calls', async () => {
+  const f = await fixture();
+  try {
+    await f.submit('mention-partial', 'look at unowned');
+    expect((await f.done()).status).toBe('completed');
+    expect(JSON.stringify(f.bodies[0]!.messages)).not.toContain('matching_mcp_services');
+    await f.submit('mention-plain', '请查看Owned里的记录');
+    expect((await f.done()).status).toBe('completed');
+    const messages = f.bodies[1]!.messages as { role: string; content: string }[];
+    const hint = messages.find((m) => m.content.includes('matching_mcp_services'));
+    expect(hint?.role).toBe('user');
+    expect(hint?.content).not.toContain('server_id');
+    expect(JSON.parse(hint!.content)).toMatchObject({
+      lookup_tool: 'search_tools',
+      items: [{ server_name: 'owned' }],
+    });
+    const entryId = 'kite-apps:github';
+    const { context, revision } = resolveMarketplaceApp(entryId, '0.1.0');
+    createAgentPluginStore(f.profile.profilePath).install({
+      source: context.registryUrl,
+      revision,
+      files: new Map(),
+      marketplace: { entryId, registry: context },
+    });
+    await f.submit('plugin-filter');
+    expect((await f.done()).status).toBe('completed');
+    const last = (f.bodies.at(-1)!.messages as { content: string }[]).at(-1)!;
+    expect(JSON.parse(last.content)).toMatchObject({
+      total_matches: 1,
+      returned_count: 1,
+      has_more: false,
+      items: [{ name: 'github' }],
+    });
     expect(f.rpc).toEqual([]);
   } finally {
     await f.close();

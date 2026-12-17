@@ -2,6 +2,8 @@ import { createHash, X509Certificate } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import { ConfigurationError } from './types';
 
+export { mcpToolTitle } from '../mcp/tool-title';
+
 /** Pure identity shared by the MCP source owner and trusted Desktop host. */
 export function managedPluginMcpServerId(pluginId: string, name: string): string {
   // This fixed field order is the canonical serialized key order.

@@ -97,17 +97,22 @@ test('sealed default process discovers and executes owned stdio sources using pe
       let call: { name: string; input: unknown } | null = null;
       const n = step++;
       if (!ordinary) {
-        if (n === 0) call = { name: 'search_mcp', input: { type: 'source' } };
+        if (n === 0) call = { name: 'search_tools', input: { type: 'source' } };
         else if (n === 1) {
           const id = JSON.stringify(body.messages).match(/mcp-[a-f0-9]{64}/)?.[0];
           expect(id).toBeDefined();
-          call = { name: 'search_mcp', input: { query: 'packaged_effect', server_id: id } };
+          call = { name: 'search_tools', input: { query: 'packaged_effect', server_id: id } };
         } else if (n === 2) {
           const last = (body.messages as { role: string; content: string }[])
             .filter((m) => m.role === 'tool')
             .at(-1)!;
           const remote = JSON.parse(last.content).items[0];
-          expect(body.tools).toEqual(bodies[0]!.tools);
+          const loaded = body.tools as { function: { name: string; parameters: unknown } }[];
+          expect(bodies[0]!.tools).toEqual(loaded.slice(0, -1));
+          expect(loaded.at(-1)!.function).toMatchObject({
+            name: remote.name,
+            parameters: remote.input_schema,
+          });
           expect(remote.input_schema).toEqual({
             type: 'object',
             properties: { value: { type: 'string', const: 'exact' } },
@@ -115,8 +120,8 @@ test('sealed default process discovers and executes owned stdio sources using pe
             additionalProperties: false,
           });
           call = {
-            name: 'call_mcp',
-            input: { name: remote.name, arguments: { value: 'exact' } },
+            name: remote.name,
+            input: { value: 'exact' },
           };
         }
       }

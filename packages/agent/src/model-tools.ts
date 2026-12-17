@@ -497,11 +497,15 @@ export function isToolCallModel(value: unknown): boolean {
     ) ||
     (value.mcpEnvelope !== undefined &&
       (typeof value.mcpEnvelope !== 'string' ||
-        !['search_mcp', 'call_mcp'].includes(value.name) ||
+        !['search_mcp', 'call_mcp', 'search_tools', 'call_tool'].includes(value.name) ||
         value.error !== undefined ||
         value.parameters !== undefined)) ||
     (value.error !== undefined &&
-      !['invalid_tool_arguments', 'tool_not_available'].includes(String(value.error)))
+      !['invalid_tool_arguments', 'tool_not_available'].includes(String(value.error)) &&
+      !(
+        value.name === 'search_tools' &&
+        ['source_not_found', 'ambiguous_source'].includes(String(value.error))
+      ))
   )
     return false;
   return (

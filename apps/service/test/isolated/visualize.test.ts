@@ -92,7 +92,10 @@ test('one visualize tool, sealed materials, two compressions, independent roots 
               index,
               id: `call-${requests.length}-${index}`,
               type: 'function',
-              function: { name: 'visualize', arguments: JSON.stringify(item) },
+              function: {
+                name: 'call_tool',
+                arguments: JSON.stringify({ name: 'visualize', arguments: item }),
+              },
             })),
           }
         : { content: compacting ? '摘要。' : '已完成。' };
@@ -241,11 +244,12 @@ test('one visualize tool, sealed materials, two compressions, independent roots 
           ]),
         );
       const names = requests[index]?.tools?.map((t) => t.function.name) ?? [];
+      expect(names).toContain('call_tool');
       expect(
         names.filter((name) =>
           ['visualize', 'publish_design', 'search_design_versions'].includes(name),
         ),
-      ).toEqual(['visualize']);
+      ).toEqual([]);
       const tool = view.executions.find(
         (e) => e.runId === current?.id && e.kind === 'tool' && e.callId === `call-${index + 1}-0`,
       );

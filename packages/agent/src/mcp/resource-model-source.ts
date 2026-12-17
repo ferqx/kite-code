@@ -51,9 +51,9 @@ export function createMcpResourceModelSource(input: {
     trustedAsAuthority: false,
     connections,
     tools: {
-      list: { modelName: 'search_mcp', type: 'resource', bindingInput: ['connection_ref'] },
+      list: { modelName: 'search_tools', type: 'resource', bindingInput: ['connection_ref'] },
       read: {
-        modelName: 'call_mcp',
+        modelName: 'call_tool',
         type: 'resource',
         targetInput: ['name'],
         nameSource: 'resource_ref',

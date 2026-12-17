@@ -1,9 +1,8 @@
 import { createHash } from 'node:crypto';
-import defaultApi from '../../assets/skills/browser-use/references/browser-api.md' with {
+import scriptApi from '../../assets/skills/browser-use/references/browser-api.md' with {
   type: 'text',
 };
-import defaultBody from '../../assets/skills/browser-use/SKILL.md' with { type: 'text' };
-import { scriptApi, scriptBody } from './browser-script';
+import scriptBody from '../../assets/skills/browser-use/SKILL.md' with { type: 'text' };
 import { type SkillBody, SkillError, type SkillSummary } from './index';
 
 export const builtinBrowserUseSkillId = 'browser-use';
@@ -24,12 +23,11 @@ function knowledge(body: string, api: string) {
 
   return { body, api, summary, resourceId };
 }
-const ordinary = knowledge(defaultBody, defaultApi);
 const scripted = knowledge(scriptBody, scriptApi);
 
 /** Immutable packaged knowledge only. No filesystem roots, execution or capability grants. */
-export function createBuiltinBrowserUseSkillSource(profile?: 'script') {
-  const { body, api, summary, resourceId } = profile === 'script' ? scripted : ordinary;
+export function createBuiltinBrowserUseSkillSource() {
+  const { body, api, summary, resourceId } = scripted;
   let discovered = false;
   let closed = false;
   const open = () => {

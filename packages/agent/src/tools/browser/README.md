@@ -4,14 +4,14 @@
 
 ## 范围与可用性
 
-- Native 新 Run 由 Service 选择结构化工具，包含已知地址的观察批次。macOS Desktop 的隔离执行器可用时同一目录还提供观察代码批次。内置 [browser-use](../../skills/builtin.ts) 指导单步操作、批次选择和页面效果核实。所需运行资产由 [Service owner](../../../../../apps/service/README.md#受管-browser-默认装配) 装配。
+- 桌面共享页使用宿主页面驱动。导航、输入、观察和释放由同一个脚本入口调用，原子操作只供内部执行。
 - 兼容 `browser.open` 仍创建受原 Operations 管理的 `browser.session` Job，返回受理身份而不是伪造启动完成。只接受 HTTP(S)，不接受凭据 URL、可执行路径、任意 CLI 参数、脚本、CDP 地址或登录状态路径。
 - 兼容 `browser.snapshot` 获取该 Session 已拥有浏览器的当前 generation／seq／元素引用；`browser.navigate`、`browser.click`、`browser.fill`、`browser.scroll` 操作准确目标，`browser.close` 请求关闭。统一入口在宿主内生成这些内部身份，不要求模型维护代次、seq 或幂等 key。
 - 原生适配在 Linux x64／arm64 使用 PID namespace，在 macOS x64／arm64 使用独占 launchd resource coalition。Linux 需要 bubblewrap 和原生 init，完整平台验证仍有待取得。macOS 复用固定 stdio guardian 资产，当前 Desktop 用同一 Electron 的 Node 模式监督独立 Browser。独立浏览器路径还需系统 Chrome／Chromium 和宿主预查；Native 共享页复用 Main 的 Electron 页面。Windows 仍明确 unavailable，不降级为只杀命令行或进程组。Linux 实现与 macOS 本轮实测分别取得各自范围的证据，不相互代证。
 - 独立浏览器默认仅定位固定版本的已安装原生包、受支持系统 Chrome／Chromium 和原进程监督资产。缺失不使应用启动崩溃，也不自动下载浏览器、运行 npx 或开启外部调试端口。可信 Service 可禁用本能力；JSONC 不能供应运行时路径、策略或原始参数。
-- 发行包复用运行时的 `agent-browser` 可执行文件选择，按目标平台、架构和 Linux libc 交付对应二进制。资源与许可见 [Terminal 制品闭包](../../../../../apps/cli/docs/terminal-release.md#制品闭包与身份)。
+- Terminal 发行包复用运行时的 `agent-browser` 可执行文件选择，按目标平台、架构和 Linux libc 交付对应二进制。资源与许可见 [Terminal 制品闭包](../../../../../apps/cli/docs/terminal-release.md#制品闭包与身份)。
 
-可选原子模型入口只使用 `page_ref/element_ref`：open 返回页面引用；snapshot 返回当前页面及元素引用；navigate/scroll/close/request_human 复制 page_ref，click/fill 复制 element_ref。引用封装当前 Store/Session/Run、准确 browserId/代次和元素 seq，原 controller 继续核新鲜度及控制权；跨范围或无效引用在原生输入前明确失败，不改投最新页面。人工继续的原结果提供新代次 page_ref，必须重新 snapshot。Native 新 Run 的模型默认使用下节的结构化目录。内部脚本和依赖工具仍使用显式 key 与代次，模型参数由各自公开 Schema 决定。
+内部页面和元素引用绑定当前 Store、Session、Run、页面身份、代次与观察序号。跨范围或陈旧引用在原生输入前拒绝。
 
 脚本列出已交还标签时，用 `lastKnown` 和 `urlUsage` 标记历史 URL 的用途。按历史地址找回原标签后读取实时快照，只有明确要求目标地址时才传 `expectUrl`。已指定的目标仍严格校验。上一次人工回复结果未知时，重复命令等待返回 `recovery_required`，不再次取得控制或发送通知。
 
@@ -19,30 +19,7 @@
 
 ## 模型入口
 
-| 操作 | 参数 |
-| --- | --- |
-| `browser_navigate` | `url` |
-| `browser_observe_pages` | `items:[{url,observe,expect?}]`，一至八项，最多四项可带截图。`observe` 选 `snapshot`、`screenshot` 或 `both`，`expect` 可指定 `final_url`、`visible_text` |
-| `browser_snapshot`、`browser_screenshot` | 无参数，观察当前准确页面 |
-| `browser_click`、`browser_type` | `target`，填写另含 `text` |
-| `browser_fill_form` | `fields:[{name,target,type,value}]`，逐项核对原元素，返回已完成项与新观察 |
-| `browser_tabs` | `action:list/new/select/close`，新页用 `url`，选择或释放用 `tab_id` |
-| `browser_press`、`browser_wait` | `key` 或 `text,timeout_ms?` |
-| `browser_history`、`browser_dialog` | `action`，处理对话框使用列表返回的 `target` |
-| `browser_pointer` | `action,image_ref,from,to?`，绑定本次正式截图 |
-| `browser_execute` | `code,description?`，在当前任务页批量打开、导航、等待、观察或截图 |
-
-元素引用取当前任务快照。需要刷新观察时，可用 `browser_snapshot`，也可用 `browser_tabs` 按原 `tab_id` 重选同一页面以获得新快照。批量填写按原页面和每次观察核对底层元素身份，失败返回已确认字段；尚未确认的效果先在原页观察。同地址的多个保留页面须按标签身份明确选择。仅提供网址时，即使已列出这些页面，也会在发出页面绑定请求前报告歧义。切换在已确认释放原页控制后绑定准确目标。正式截图可以与仍然有效的语义快照配合。私有控制、输入派发、未知效果和取消核原 Job 记录。
-
-`browser_observe_pages` 在首次派发前校验项数、截图份数及全部地址，依序在当前任务页导航与观察。`screenshot` 和 `both` 各占一份截图额度。每页快照文本在约 8 KiB 处截断，文字条件在有界语义快照中核对。Native 在实际发出下一项导航时核对上一项确认的网址和导航代次。条件不满足，或检测到跳转、重载时，批次停止，剩余项记为未执行。截图读取失败后，仍可在同一受控页面核实文档已变化时结束批次并把此前确认的截图交给模型。本项未经确认的截图不进入结果。无法确认文档变化时保留原失败、未知或取消状态及已确认结果。截图按顺序交付，单次工具结果的图片总上限为 16 MiB。需要页面交互时重新观察当前页面并沿原工具执行。正常任务结束由现有 `browser.session` Job 释放控制。提前交还页面或需要确认释放时，沿原 `browser_tabs` 路径处理。
-
-工具说明、内置 Skill 和结构化错误反馈按模型当前目录指导后继操作。缺少 `browser_tabs` 时，报告受影响的保留标签页选择或显式释放能力。核实未知结果仍限原页面，缺少所需观察能力时保留未知结果。
-
-截图没有可用结果时，模型可在原页面仍可用的情况下用快照核对文本与控件。尚未选择页面和标签 ID 失效各有对应说明，可重新列出标签后选择身份吻合的原页。保留截图和标签原错误码及先前的操作结果。清理未确认时仍须按原操作核实。[回执测试](../../../test/isolated/browser/result-explanation.test.ts)
-
-## 独立桌面制品的单工具脚本
-
-仅[桌面隔离验收](../../../../../apps/desktop/docs/browser.md#单工具脚本实机验证)使用这条路径。模型看到一个 `browser_execute`。普通 Native 仍按上表装配，观察代码不能输入。两种路径都沿用 `browser.execute` 版本 1 和原有执行记录。
+macOS 桌面只向模型提供 `browser_execute`。宿主允许且执行器可用时，新会话首轮直接声明该工具。参数为必填的 `code` 和可选的 `description`。页面操作由[脚本 API](script-api.ts)接收，宿主逐项检查页面身份、授权和取消。执行器不可用时不提供浏览器入口。已知页面列表可用 `browser.observePages` 顺序观察，最多八页、四张截图。遇到需要重新判断的结果就先返回，避免盲目重试。
 
 [隔离解释器](executor/script-browser.ts)只向脚本提供浏览器句柄。`browser_execute` 直接接收 `code` 字符串。[运行器](executor/index.ts)通过标准输入把代码交给[隔离进程](executor/worker.ts)，无需创建模型脚本文件。工具执行记录仍会保存参数，代码中不能写入凭据。普通代码可跨调用保留变量。带顶层 `return`、重复声明或累计解析文本超过 65,536 个字符的代码在局部异步函数内运行，结果用 `return`、`console.log` 或 `finish` 显式交付。隔离制品单独打包开发依赖 `@babel/parser`，在沙箱内解析作用域和末尾表达式。局部异步函数返回最后一个顶层表达式的值，显式 `return` 仍按原脚本执行。同名变量不会导致最后一份观察变成空值，解析时不执行代码，运行出错后不会自动重放。普通构建不打包该解析器。每批最多 32 个浏览器调用，代码与 JSON 返回值各限 16 KiB，按 UTF-8 字节计。表达式、普通返回和显式交还共用同一结果上限，协议帧、累计输出与控制台仍有各自的限额。已知表单可以用一段脚本查询并交还网页。
 
@@ -54,9 +31,9 @@ const result = await tab.waitForText('查询成功', 5000)
 return await browser.finish({ result })
 ```
 
-[宿主分派](script-api.ts)复用[结构化操作](structured.ts)的标签别名和精确选择。`browser.tabs.new(url)` 显式新建。`browser.tabs.list()` 与 `browser.pages()` 返回带身份的本地句柄，`browser.tabs.select(id)` 或原句柄的 `snapshot()` 重新绑定并观察原页。输入只发到当前控制页。重名、观察截断和失效引用都不能授权定位器输入。`getByRole` 按可访问角色和完整的名称字符串匹配，不接受正则表达式。`allTextContents()` 按阅读顺序取文本，`innerText()` 要求唯一匹配。
+[宿主分派](script-api.ts)复用[页面操作](page-operations.ts)的标签别名和精确选择。`browser.tabs.new(url)` 显式新建。`browser.tabs.list()` 与 `browser.pages()` 返回带身份的本地句柄，`browser.tabs.select(id)` 或原句柄的 `snapshot()` 重新绑定并观察原页。输入只发到当前控制页。重名、观察截断和失效引用都不能授权定位器输入。`getByRole` 按可访问角色和完整的名称字符串匹配，不接受正则表达式。`allTextContents()` 按阅读顺序取文本，`innerText()` 要求唯一匹配。
 
-桌面等待指定文字时，`browser_wait`、`page.wait` 和脚本版 `tab.waitForText` 默认 180000 毫秒，允许 1 至 300000 毫秒。等待沿原 `browser.control` 和 Job 执行，内部等待回执的分段期限不导致重新派发。宿主确认到期仍未匹配时，以 `state: pending` 和 `matched: false` 返回，脚本本批在等待处停止，后续输入不派发。真实传输失败、页面失效、取消和人工交接保留各自语义。不能据到期推断先前提交未成功。
+桌面等待指定文字时，`tab.waitForText` 默认 180000 毫秒，允许 1 至 300000 毫秒。等待沿原 `browser.control` 和 Job 执行，内部等待回执的分段期限不导致重新派发。宿主确认到期仍未匹配时，以 `state: pending` 和 `matched: false` 返回，脚本本批在等待处停止，后续输入不派发。真实传输失败、页面失效、取消和人工交接保留各自语义。不能据到期推断先前提交未成功。
 
 对当前已经控制的标签，`browser.tabs.select(id)` 仅取回句柄，不会强制读取被对话框暂停的页面。`browser.snapshot()` 和 `browser.screenshot()` 仅在当前有唯一受控页时可用。`tab.back()`、`tab.forward()` 仅能选择相邻可见的同源历史，`tab.reload()` 刷新原标签。同一标签依次访问已知地址使用 `tab.navigate(url)`。这些方法直接返回操作后已取得的观察，含 `url`、`text` 和新的元素引用。输入和滚动要另行核实效果。`tab.waitForText` 返回命中当时的匹配行，保留短暂出现的回执，不恢复旧引用。输入或对话框响应返回 `dialogOpened` 时，先从 `tab.dialogs()` 取得当前 `dialogRef`，再用 `tab.dialog(ref, response)` 响应。脚本里的 `.ref` 是同一引用的只读别名，不重复序列化。只提供引用和类型，不提供对话框正文。连续对话框逐个核对。等待回应时尝试读取网页，会提示先列出原标签的对话框。原输入等待回应期间不能重复执行，批量填表只报告此前确认的字段。收到 `popupBlocked` 表明新窗口被拦截，由用户决定是否打开，不能重复点击。脚本不获得通用页面执行权限。
 
@@ -68,7 +45,7 @@ return await browser.finish({ result })
 
 ### 脚本任务和恢复
 
-独立制品把一次脚本返回与任务交还分开。普通 `return` 保留控制。`browser.handoff({result})` 与 `browser.finish({result})` 共用原页交还、解释器退出和确认逻辑。前者另外给出 `state: "waiting_for_user"`，表示网页已交给用户。所属轮次结束、唯一待处理原页被关闭或最后一个已交还的标签被关闭时，旧卡立即显示「已结束」。网页操作不自动唤起模型。用户要求继续时重新核实原页，跨轮操作始终归入新轮卡片。后者确认完成任务。后续实际使用网页会建立新任务。没有额外等待中的 Job。两者都在成功确认后给出 `released: true`。中断或清理未确认不会发出成功标记。
+脚本返回与任务交还分开处理。普通 `return` 保留控制。`browser.handoff({result})` 与 `browser.finish({result})` 共用原页交还、解释器退出和确认逻辑。前者另外给出 `state: "waiting_for_user"`，表示网页已交给用户。所属轮次结束、唯一待处理原页被关闭或最后一个已交还的标签被关闭时，旧卡立即显示「已结束」。网页操作不自动唤起模型。用户要求继续时重新核实原页，跨轮操作始终归入新轮卡片。后者确认完成任务。后续实际使用网页会建立新任务。没有额外等待中的 Job。两者都在成功确认后给出 `released: true`。中断或清理未确认不会发出成功标记。
 
 批量读取条件未满足、交还时仍有未处理的网页对话框或检测到新窗口被拦截时，`finish` 不证明业务完成。宿主按 `ended` 结束，返回 `state: "stopped"` 和原因。未响应的确认框按原有规则安全取消。
 
@@ -94,9 +71,9 @@ return await browser.finish({ result })
 
 失败批次保留失败前已有的受限 console output 和原子 Tool 的准确执行身份／状态，模型可以区分已完成动作、失败动作及未执行部分；后续失败不撤销前面的效果。实际 executor 抛错／关闭也通过私有有限错误 carrier 保留原输出，只接受可信 carrier，不复制任意异常 message／cause 或仿造 output。已派发 native 失败保留安全 transport cause，并继续为 `outcome_unknown`，不能据停止代码环境推定网站效果已知。评价错误仍保原 evaluation 类别及反馈，界面与协议版本不变。[执行回归](../../../test/isolated/browser/execute.test.ts)、[executor](../../../test/isolated/browser/executor.test.ts)及[controller](../../../test/isolated/browser/controller.test.ts)核失败前输出进入下一 Model、一次原派发与私有异常负例。
 
-原 [browser.execute](execute.ts) 复用既有脚本 worker、双进程槽准入和 `browser.code_session` Job。macOS Desktop 的代码批次在宿主按方法校验，仅允许获取页面句柄、打开、导航、等待、快照和截图。结构化 Tool 直接从 Host 调用原子执行路径。两种入口共用原 `browser.session` Job 和页面租约，代码观察或导航更新后须重新取得结构化元素引用。历史请求沿原 code 和可选 description 读取，原页面授权、在途取消、准确释放和未知操作回执适用于两个入口。
+[browser.execute](execute.ts) 使用隔离 worker、双进程槽准入和 `browser.code_session` Job。宿主逐项校验脚本请求，沿 `browser.session` Job 管理页面授权、取消、准确释放和结果未知的回执。切换标签或输入后应读取新快照再使用元素引用。
 
-已确认释放的共享页元数据按真实pageId／incarnation分别保留，每Session最多8页、最多128个Session。列表项是已核实描述，实际存在与控制权由后继准入核对。按网址打开依目标规范URL选择，同URL有多页时报告歧义。显式用 `browser_tabs select` 绑定已知保留身份时，Main 先沿原 Store、Session、pageId、incarnation 返回当前网址和标题，宿主再用当前网址为该身份走原 existing-only 准入并读取新快照。用户在原标签登录后发生的跳转可沿此路径续办。若授权时 Main 确认原请求未派发且原预约已撤销或从未创建，宿主可按原身份重新读取实际网址。仅当地址确实改变时再准入一次。Main 在发放和接管阶段继续复核网址、身份及导航代次。已派发效果或清理未知时沿原恢复门禁。旧Controller单页接口兼容行为沿原路径执行。
+已确认释放的共享页元数据按真实pageId／incarnation分别保留，每Session最多8页、最多128个Session。列表项是已核实描述，实际存在与控制权由后继准入核对。按网址打开依目标规范URL选择，同URL有多页时报告歧义。显式用 `browser.tabs.select(id)` 绑定已知保留身份时，Main 先沿原 Store、Session、pageId、incarnation 返回当前网址和标题，宿主再用当前网址为该身份走原 existing-only 准入并读取新快照。用户在原标签登录后发生的跳转可沿此路径续办。若授权时 Main 确认原请求未派发且原预约已撤销或从未创建，宿主可按原身份重新读取实际网址。仅当地址确实改变时再准入一次。Main 在发放和接管阶段继续复核网址、身份及导航代次。已派发效果或清理未知时沿原恢复门禁。旧Controller单页接口兼容行为沿原路径执行。
 
 Main对准确existing-only准入确认`browser_page_existing_missing`，且Service已确认原未消费意图终态／取消后，Service才可经Controller私有`invalidateMissingReleasedPage`按原Session／pageId／incarnation退役该条released元数据；不触碰其它页面、旧Run释放门禁或原结果。该失败仍交回模型，不在原调用内重试创建。当前用户任务明确要求打开已知URL、且不依赖原页表单／导航状态时，模型可在后续独立`browser.open(url)`沿普通准入创建新身份，再取新snapshot。原页面真实缺失不恢复其旧状态，也不授权重复已完成或unknown操作；mismatch、连接不可用、未确认清理和原业务unknown均不触发此退役。失败的无控制候选同时从当前解释器句柄表移除，旧句柄准确stale，不能借前批已拒绝的Promise使下一批误停解释器；新明确open仍执行完整宿主准入。
 

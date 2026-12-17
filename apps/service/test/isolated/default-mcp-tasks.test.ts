@@ -206,10 +206,10 @@ async function fixture() {
       const remote = JSON.stringify(body.messages).match(/mcp_local_effect_[a-f0-9]{8}/)?.[0];
       const call =
         connect && step === 0
-          ? { name: 'search_mcp', arguments: JSON.stringify({ query: 'effect' }) }
+          ? { name: 'search_tools', arguments: JSON.stringify({ query: 'effect' }) }
           : step === (connect ? 1 : 0) && remote
             ? {
-                name: 'call_mcp',
+                name: 'call_tool',
                 arguments: JSON.stringify({ name: remote, arguments: {} }),
               }
             : undefined;
@@ -398,18 +398,20 @@ test('default compatible Model learns captured Task tools after connection, ordi
     expect(f.models.length).toBe(3);
     const second = f.models[1] as { tools: { function: { name: string; parameters: unknown } }[] };
     expect(second.tools.map((t) => t.function.name)).toEqual(
-      expect.arrayContaining(['search_mcp', 'call_mcp']),
+      expect.arrayContaining(['search_tools', 'call_tool']),
     );
+    expect(f.models[0]!.tools).toEqual(second.tools.slice(0, -1));
+    expect(second.tools.at(-1)!.function.name).toMatch(/^mcp_local_effect_/);
+    expect(f.models[2]!.tools).toEqual(second.tools);
+    expect(JSON.stringify(f.models[0]!.tools)).not.toContain('mcp_local_');
     for (const model of f.models) {
-      expect(model.tools).toEqual(f.models[0]!.tools);
       expect(JSON.stringify(model)).not.toContain('connect_mcp_server');
-      expect(JSON.stringify(model.tools)).not.toContain('mcp_local_');
       expect(
         JSON.stringify((model.messages as { role: string }[]).filter((m) => m.role === 'system')),
       ).not.toContain('mcp_local_');
     }
     expect(JSON.stringify(f.models[1]!.messages)).toContain('mcp_local_effect_');
-    expect(JSON.stringify(f.models[2]!.messages)).toContain('call_mcp');
+    expect(JSON.stringify(f.models[2]!.messages)).toContain('call_tool');
     const job = await f.taskExecution('a');
     const live = await until(
       () => f.store.getExecution(job.id),
@@ -514,7 +516,7 @@ test('default server selection is a hard boundary in Full; new unselected Run ha
     expect(
       (await f.store.listExecutions('a')).some(
         (e) =>
-          e.definitionId === 'call_mcp' && e.status === 'failed' && !e.authorization?.dispatched,
+          e.definitionId === 'call_tool' && e.status === 'failed' && !e.authorization?.dispatched,
       ),
     ).toBe(true);
     f.writeConfig([{ id: 'not-trusted' }]);

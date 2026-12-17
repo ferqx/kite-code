@@ -1270,6 +1270,13 @@ export function createLoopContext(
               : undefined;
           })(),
         );
+        if (
+          outcome.result.outcome === 'succeeded' &&
+          call.model?.name === 'search_tools' &&
+          call.model.mcpEnvelope &&
+          (call.name === 'mcp.tools.search' || call.name === 'mcp.connect')
+        )
+          scope.sessionPrefix?.loadTools(outcome.result.content);
         if (outcome.result.outcome === 'succeeded' && outcome.result.control?.kind === 'stop_work')
           await this.observeOwnedCancellation();
         return outcome;

@@ -42,9 +42,9 @@ Windows PowerShell 语法拒绝说明兼容写法，内置文件读取遇到 EAC
 
 Shell 当前模型入口以整数 `session_id` 续读或停止，对应原受管 Job。历史短 `shell_id` 仍按保存的调用身份解释，模型回顾旧结果时沿原执行核实状态和输出。宿主从本次停止工具的身份派生取消 Command，保留受理与实际停止的区别。
 
-可信 `RunConfiguration.modelHiddenToolIds` 收窄该 Run 的模型目录。Native 公开结构化 Browser 工具，macOS Desktop 执行器可用时另提供导航和观察批次。原子依赖留在宿主，Runtime 继续冻结原定义、来源和派发权限。子任务继承与恢复使用原配置。普通工具实参不能变更此设置。
+可信 `RunConfiguration.modelHiddenToolIds` 收窄该 Run 的模型目录。macOS 桌面执行器可用时，新会话从首轮就能直接调用 `browser_execute`。恢复曾按需加载浏览器的会话时，只有原选择、当前来源和定义仍一致才在原目录末尾补入该入口。原子依赖留在宿主，Runtime 继续冻结原定义、来源和派发权限。子任务继承与恢复使用原配置。普通工具实参不能变更此设置。
 
-默认 Service 的主对话沿用首次派发保存的公开工具列表和顺序。新增的顶层定义只进入新会话。已冻结的 MCP 入口允许跨轮更新来源，首轮不保存后续发现的上限。执行时按当前目录解码并核对首轮的公开定义、内部定义和所属扩展，失配时返回 `tool_not_available`。单独的摘要和审批请求保留各自的目录。工作区失效时，[会话前缀](runtime/session-prefix.ts)临时保留首份清单与本步实际绑定中名称、定义及归属均匹配的工具，保持原顺序。预算和模型请求使用同一筛选，目录恢复后沿用首份绑定。普通配置停用不会改写清单。子任务容量变化和已发送停止回执的后续确认均追加，保留原有消息。
+默认 Service 的主对话沿用首次派发的常驻工具列表和顺序。文件、命令和会话协作等常用工具直接公开。允许发现时，工作树、图片生成、可视化、插件和远端工具按需加载。[工具检索](runtime/tool-discovery.ts)先按来源与名称过滤，再用 BM25 对名称、说明与参数名排序，保留完整别名和部分关键词匹配。每页默认 10 项，最多 20 项。翻页使用同一筛选条件和原 `next_cursor`，本页命中项优先保留。找不到服务和重名分别返回 `source_not_found` 和 `ambiguous_source`，两者均不派发。已公开的本地工具标记为 available。成功命中的延迟工具在下一步按当前绑定和 Schema 追加，最多保留 20 个，预算核算使用同一目录。未直接声明的延迟工具可用 `call_tool` 调用。它与直接调用共用原参数转换、审批与派发。旧会话的 `search_mcp`、`call_mcp` 历史仍按原绑定重建。已冻结的 MCP 入口允许跨轮更新来源，首轮不保存后续发现的上限。执行时按当前目录解码并核对首轮的公开定义、内部定义和所属扩展，失配时返回 `tool_not_available`。单独的摘要和审批请求保留各自的目录。工作区失效时，[会话前缀](runtime/session-prefix.ts)临时保留首份清单与本步实际绑定中名称、定义及归属均匹配的工具，保持原顺序。预算和模型请求使用同一筛选，目录恢复后沿用首份绑定。普通配置停用不会改写清单。子任务容量变化和已发送停止回执的后续确认均追加，保留原有消息。
 
 当前 Task 冷恢复逐字核验原 Model 的完整工具目录、能力快照、指纹和 Source，不转换升级前的旧工具声明。说明、schema 或版本变化不能凭同名工具通过恢复；原输入和已完成历史继续按保存的 descriptor 读取，不改写为当前目录。[当前版本冷恢复回归](../test/isolated/recovery/child-message-resume.test.ts)核原审批和唯一效果，以及目录与快照漂移拒绝。
 
@@ -78,15 +78,15 @@ Shell 当前模型入口以整数 `session_id` 续读或停止，对应原受管
 | `task.events` | `wait_agent` | 仅在原目录开放的父轮使用。`{}` 等待该轮原派发，`{dispatch_ids}` 等待指定派发，`{timeout_ms}` 有限观察父邮箱 |
 | `task.list` | `list_agents` | `list_agents()` 返回直接子 Agent 的名称、稳定 `target` 和当前状态，每个子 Agent 一行 |
 | `planning.write/review/update` | `write_plan`、`request_plan_review`、`update_plan_progress` | 进度 Tool 由 owner 绑定本次 Run；模型使用已保存回执或运行时提供的准确计划和进度引用，宿主核对原版本、摘要与进度修订 |
-| `browser.structured.*` | `browser_navigate`、`browser_observe_pages`、`browser_snapshot`、`browser_click`、`browser_type`、`browser_fill_form`、`browser_tabs` 等 | 使用当前任务的页面、元素或图片目标；准确参数和原子派发见 [Browser owner](tools/browser/README.md#模型入口) |
+| `browser.execute` | `browser_execute` | 隔离脚本使用 `code` 和可选的 `description`。桌面浏览器操作只使用这个常驻入口。 |
 | `skills.search` | `search_skills` | 可选 `query`、`limit`、`cursor`，只返回已选且可用的外部技能摘要。 |
 | `skills.load` | `load_skill` | `id → skill_id`，版本由宿主选定并核验。资料统一由 `read_file` 读取。 |
-| MCP 发现 | `search_mcp` | `type` 默认 tool，另支持 source、resource、prompt。对资源或提示词目录按 connection_ref 定位，先绑定原位置再过滤结果。 |
-| MCP 使用 | `call_mcp` | 资源和提示词将原 resource_ref 或 prompt_ref 放入 name。业务参数沿原 schema 校验。 |
+| 统一工具发现 | `search_tools` | `query` 按用途排序，`name` 精确选择，`source` 筛选 builtin、mcp 或 plugin。 `type` 默认 tool，另支持 source、resource、prompt。对资源或提示词目录按 connection_ref 定位，先绑定原位置再过滤结果。 |
+| 延迟工具调用 | `call_tool` | 资源和提示词将原 resource_ref 或 prompt_ref 放入 name。业务参数沿原 schema 校验。 |
 | Worktree | `git_worktree` | create/remove使用snake_case、顶层filesystem和宿主意图；observe只读原operation_ref，不重放未知效果 |
-| 动态 MCP Tool | `call_mcp` | `name` 使用搜索结果中的 `mcp_<server>_<remote>_<hash8>`，`arguments` 传递远端业务参数。 来源和远端名称清理、转小写并限制片段长度，摘要绑定完整原身份；原远端 schema 与 RPC 名称/参数完全保留 |
+| 动态 MCP Tool | 直接调用或 `call_tool` | `name` 使用搜索结果中的 `mcp_<server>_<remote>_<hash8>`，`arguments` 传递远端业务参数。 来源和远端名称清理、转小写并限制片段长度，摘要绑定完整原身份；原远端 schema 与 RPC 名称/参数完全保留 |
 
-Shell 的可选 `description` 用于展示，结构化浏览器和技能工具根据实际操作生成界面标签。远端 MCP 与自定义工具保留各自业务参数。
+Shell 的可选 `description` 用于展示，浏览器和技能工具根据实际操作生成界面标签。远端 MCP 与自定义工具保留各自业务参数。
 
 文件、Shell、Task 和 MCP 的完整参数、输出与生命周期分别归各 leaf README；本表不是另一份执行 schema。目录查看、文件查找与正文搜索由 Shell 完成，搜索使用内置 rg；原三个文件检索模型工具和五个验证工具已删除，历史记录不会重新开放它们。MCP 搜索范围不因改名扩大。
 
@@ -94,7 +94,7 @@ Files 的目录与检索 API 仍服务客户端文件候选等内部读取，不
 
 ## 工具选择与职责
 
-普通宿主的实际默认目录来自 [Service defaults](../../../apps/service/src/configuration-defaults.ts)。默认选择 Files 读写、图片读取、问题、网页及可用的协作工具。内置 Task 注册六项，常规 Service 新父轮隐藏 `wait_agent`，默认五项对父模型可见。Shell、Git 工作树和两个 Skill 读取入口按宿主能力选择。`read_file/write_file/edit_file` 都支持准确的普通工作区外路径：请求批准模式取得本次人工批准，Auto 按实际审核结果，Full 按有效权限执行；父子限制与受保护资源不因此放宽。宿主允许 Browser 时另选择对应浏览器能力；新 Native 提供结构化浏览器工具，内部原子依赖按原来源核验。最小嵌入配置仍只默认提供问题工具。名称表同时列可选能力，不是每次 Run 的固定清单；Planning、Skill 和 MCP 仍按配置、能力及权限选择。旧 Task 工具和专用 required-result 机制已删除，不保留模型调用入口；上文已保存的证据结果只保历史读取。
+普通宿主的实际默认目录来自 [Service defaults](../../../apps/service/src/configuration-defaults.ts)。默认选择 Files 读写、图片读取、问题、网页及可用的协作工具。内置 Task 注册六项，常规 Service 新父轮隐藏 `wait_agent`，默认五项对父模型可见。Shell、Git 工作树和两个 Skill 读取入口按宿主能力选择。`read_file/write_file/edit_file` 都支持准确的普通工作区外路径：请求批准模式取得本次人工批准，Auto 按实际审核结果，Full 按有效权限执行；父子限制与受保护资源不因此放宽。macOS 桌面只公开 `browser_execute`，内部操作按原来源核验。最小嵌入配置仍只默认提供问题工具。名称表同时列可选能力，不是每次 Run 的固定清单；Planning、Skill 和 MCP 仍按配置、能力及权限选择。旧 Task 工具和专用 required-result 机制已删除，不保留模型调用入口；上文已保存的证据结果只保历史读取。
 
 工具按独立操作及可观察结果划分，不把模型填写的结论包装成事实来源。研究状态工具及其 records/context、权限例外和导出入口已撤回。计划工具管理步骤、批准和版本；专用验证工具已移除，检查通过普通 Shell 执行并如实报告。
 
@@ -107,7 +107,6 @@ Files 的目录与检索 API 仍服务客户端文件候选等内部读取，不
 验收入口包括[真实 Runtime 与上下文基线](../test/isolated/execution/model-tools.test.ts)、[组合分支](../test/isolated/execution/model-tools-branches.test.ts)、[真实 Service 读改与审批](../../../apps/service/test/isolated/configuration.test.ts)、[模型快照](../test/isolated/model-snapshot/metadata.test.ts)、[Inspector](../test/isolated/model-input/inspector.test.ts)、[MCP 实际调用](../test/isolated/mcp/mcp.test.ts)、[MCP 搜索](../test/isolated/mcp/interactive-discovery.test.ts)与 [资源模型提示](../test/isolated/mcp/resource-model-source.test.ts)。其中 CamelCase MCP 用例通过真实 stdio 核公开名小写、原 schema 的 `projectId` 和 RPC 的原远端名称/参数保持；其他受影响固定模型 fixture 使用当前公开合同，旧内部名调用不是兼容资格。
 
 [真实模型工具测试](../../../tests/e2e/live/model/README.md)另以显式门禁调用现有默认模型，使用合成工作区验证文件读改写、公开历史和单子任务的准确等待/结果。它不进入默认测试发现；运行次数、超时、凭据和报告边界归该入口。固定模型与本机 HTTP 的通过不能替代真实 Provider 结果，真实单模型通过也不外推其他模型。
-
 
 Skill Workflow 的六个工具和专用外部文件三个工具已移除定义及宿主装配；旧名称没有 alias。`read_file` 的外部读取由 [external-file-reads](tools/external-file-reads.ts) 在同一定义下核准确授权与原生身份，不做外部项目指令发现；普通外部修改由[外部文件适配器](tools/full-access-files.ts)复用 `write_file/edit_file`，在请求批准、Auto 和 Full 三种模式下分别取得准确人工批准、自动审核或有效直接授权；适配器的历史名称不代表 Full-only 限制。Files 不接受 Shell 的权限申请字段，读取基线也不授予后续修改权。
 

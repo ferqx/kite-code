@@ -24,15 +24,15 @@ const png =
   'iVBORw0KGgoAAAANSUhEUgAAAAgAAAALCAYAAABCm8wlAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAFklEQVQYlWMoWvH6Pz7MMKrgP3XCAQDduAlwja49KQAAAABJRU5ErkJggg==';
 const prompt = 'A blue kite in the sky';
 const call = { id: 'paint', name: 'generate_image', arguments: JSON.stringify({ prompt }) };
-function reply(responses: boolean, first: boolean) {
+function reply(responses: boolean, first: boolean, invocation = call) {
   const delta = first
     ? {
         tool_calls: [
           {
             index: 0,
-            id: call.id,
+            id: invocation.id,
             type: 'function',
-            function: { name: call.name, arguments: call.arguments },
+            function: { name: invocation.name, arguments: invocation.arguments },
           },
         ],
       }
@@ -50,7 +50,9 @@ function reply(responses: boolean, first: boolean) {
   return new Response(
     responses
       ? encodeFrames(
-          responseFrames(first ? { id: 'first', calls: [call] } : { id: 'second', text: ['Done'] }),
+          responseFrames(
+            first ? { id: 'first', calls: [invocation] } : { id: 'second', text: ['Done'] },
+          ),
         )
       : [chunk(delta, null), chunk({}, first ? 'tool_calls' : 'stop'), 'data: [DONE]\n\n'].join(''),
     { headers: { 'Content-Type': 'text/event-stream' } },
@@ -82,15 +84,30 @@ async function fixture(
     account?: string | null;
     turn?: string | null;
   }[] = [];
+  // Record discovery separately from the generation and approval exchange.
+  const discovery: Record<string, unknown>[] = [];
+  function discover(body: Record<string, unknown>) {
+    if (discovery.length || options.disabled || (options.provider && options.provider !== 'codex'))
+      return;
+    discovery.push(body);
+    return reply(protocol === 'responses', true, {
+      id: 'find-image',
+      name: 'search_tools',
+      arguments: JSON.stringify({ name: 'generate_image' }),
+    });
+  }
   const server = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
     async fetch(request) {
       const path = new URL(request.url).pathname;
+      const body = request.body ? ((await request.json()) as Record<string, unknown>) : {};
+      const search = discover(body);
+      if (search) return search;
       requests.push({
         path,
         method: request.method,
-        body: request.body ? ((await request.json()) as Record<string, unknown>) : {},
+        body,
         authorization: request.headers.get('authorization'),
       });
       if (path === '/v1/models')
@@ -163,9 +180,12 @@ async function fixture(
         async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
           const headers = new Headers(init?.headers);
           const path = String(input);
+          const body = JSON.parse(String(init?.body));
+          const search = discover(body);
+          if (search) return search;
           requests.push({
             path,
-            body: JSON.parse(String(init?.body)),
+            body,
             authorization: headers.get('authorization'),
             account: headers.get('chatgpt-account-id'),
             turn: headers.get('x-codex-image-turn-id'),
@@ -247,6 +267,7 @@ async function fixture(
   });
   return {
     scope,
+    discovery,
     requests,
     get runtime() {
       return runtime;
@@ -324,6 +345,9 @@ for (const protocol of ['chat-completions', 'responses'] as const) {
     const f = await fixture(protocol);
     try {
       const { view, run } = await f.finish();
+      expect(f.discovery).toHaveLength(1);
+      expect(JSON.stringify(f.discovery[0]!.tools)).not.toContain('generate_image');
+      expect(JSON.stringify(f.discovery[0]!.tools)).toContain('search_tools');
       expect(JSON.stringify(f.requests[0]!.body.tools)).toContain('generate_image');
       const route = protocol === 'responses' ? '/v1/responses' : '/v1/chat/completions';
       expect(f.requests.map((r) => r.path)).toEqual([

@@ -14,6 +14,7 @@ const versions: Readonly<Record<string, readonly string[]>> = {
   'shell.wait': ['1'],
   'shell.stop': ['1'],
   'mcp.tools.search': ['1'],
+  search_tools: ['unavailable'],
   'mcp.connect': ['1'],
   'mcp.catalogue.refresh': ['1'],
   'mcp.reconnection': ['1'],
@@ -201,8 +202,10 @@ export function nativeToolRequestTarget(
     case 'shell.wait':
     case 'shell.stop':
       return text('shellId');
+    case 'search_tools':
+      return text('server_name') ?? text('query') ?? text('name') ?? text('source');
     case 'mcp.tools.search':
-      return text('query');
+      return text('query') ?? text('name') ?? text('source');
     case 'mcp.connect':
     case 'mcp.catalogue.refresh':
     case 'mcp.reconnection':

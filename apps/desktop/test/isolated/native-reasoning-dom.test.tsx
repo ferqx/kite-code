@@ -313,8 +313,11 @@ test('verified reasoning survives a read epoch without reviving revoked, unrelat
     await render();
     open = true;
     await render();
-    await finish('VERIFIED_STREAM_PREFIX');
-    const paragraph = host.querySelector('p');
+    const literal = '**VERIFIED_STREAM_PREFIX**\n[example](https://example.org)';
+    await finish(literal);
+    expect(host.textContent).toBe(literal);
+    expect(host.querySelector('strong, a')).toBeNull();
+    const paragraph = host.querySelector('.reasoning-text');
     expect(host.textContent).toContain('VERIFIED_STREAM_PREFIX');
     revision = '2';
     await render();
@@ -339,7 +342,7 @@ test('verified reasoning survives a read epoch without reviving revoked, unrelat
     epoch++;
     await render();
     expect(oldRead.signal.aborted).toBe(true);
-    expect(host.querySelector('p')).toBe(paragraph);
+    expect(host.querySelector('.reasoning-text')).toBe(paragraph);
     expect(host.textContent).toBe(verified);
     expect(host.querySelector('[role="status"]')).toBeNull();
     await act(async () => oldRead.resolve('STALE_OFFLINE_OUTPUT'));
@@ -378,21 +381,21 @@ test('verified reasoning survives a read epoch without reviving revoked, unrelat
     expect(host.textContent).toBe('VERIFIED_FINAL_REASONING');
 
     // A stale or empty retry never interrupts a previously verified body.
-    const verifiedBody = host.querySelector('p');
+    const verifiedBody = host.querySelector('.reasoning-text');
     epoch++;
     await render();
     await fail();
-    expect(host.querySelector('p')).toBe(verifiedBody);
+    expect(host.querySelector('.reasoning-text')).toBe(verifiedBody);
     expect(host.textContent).toBe('VERIFIED_FINAL_REASONING');
     epoch++;
     await render();
     await finish('');
-    expect(host.querySelector('p')).toBe(verifiedBody);
+    expect(host.querySelector('.reasoning-text')).toBe(verifiedBody);
     expect(host.textContent).toBe('VERIFIED_FINAL_REASONING');
     epoch++;
     await render();
     await finish('VERIFIED_FINAL_REASONING');
-    expect(host.querySelector('p')).toBe(verifiedBody);
+    expect(host.querySelector('.reasoning-text')).toBe(verifiedBody);
     expect(reads).toBe(finalReads + 3);
 
     // A restarted view paints its cached body during reader calibration and then revalidates.

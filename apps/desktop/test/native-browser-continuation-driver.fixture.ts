@@ -45,7 +45,6 @@ export async function resumeBrowserTask(input: {
   app: ElectronApplication;
   page: Page;
   origin: string;
-  scripted: boolean;
   live: boolean;
   single: boolean;
   first: BrowserFacts;
@@ -55,7 +54,7 @@ export async function resumeBrowserTask(input: {
   beforeBrowser(): Promise<void>;
   wait: (check: (value: BrowserFacts) => boolean) => Promise<BrowserFacts>;
 }) {
-  const { name, first, app, page, origin, scripted, wait } = input;
+  const { name, first, app, page, origin, wait } = input;
   const external = viaIdentity(name);
   const pending = needsUser(name);
   const firstGroups = browserCardGroups(first.actions);
@@ -224,7 +223,7 @@ export async function resumeBrowserTask(input: {
   assert.equal(actions.filter((a) => a.id === 'browser.click').length, pending ? 0 : 1);
   const acquisitions = actions.filter((a) => a.id === 'browser.open');
   assert.ok(acquisitions.length >= 2);
-  if (scripted) {
+  {
     assert.ok(
       acquisitions.every((a) => a.retained === 1),
       'non_retained_resume',
@@ -255,7 +254,7 @@ export async function resumeBrowserTask(input: {
     );
   }
   assert.equal(parents.at(-1)?.state, 'succeeded');
-  if (scripted && !input.live) {
+  if (!input.live) {
     assert.equal(parents.at(-1)?.released, 1);
     assert.equal(parents.at(-1)?.phase, pending ? 'handoff' : 'finish');
   }
@@ -312,7 +311,7 @@ export async function resumeBrowserTask(input: {
   }
   // A handoff should reveal the exact blocked page, even when the script
   // read an independent draft last. A completed task keeps its last page.
-  if (scripted) {
+  {
     const target = pending ? before[1] : before[0];
     await openRetainedPage(app, page, input.live, target.id);
     await input.onReveal();

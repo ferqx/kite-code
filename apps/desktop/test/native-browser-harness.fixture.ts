@@ -1,17 +1,13 @@
 import { Database } from 'bun:sqlite';
 import assert from 'node:assert/strict';
-import { accessSync, constants, existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
-import { agentBrowserExecutableAsset } from '@kite-ai/agent/browser';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
-import {
-  buildBrowserScriptFixtureService,
-  buildDevelopmentService,
-} from '../../../scripts/development/desktop-reload';
+import { buildDevelopmentService } from '../../../scripts/development/desktop-reload';
 import { directoryLink, temporaryDirectory } from '../../../tests/fixtures/test-filesystem';
 import { initializeLivePermissionFixture } from '../../service/test/fixtures/live-permission-fixture';
 import { ownedUserConfiguration } from '../../service/test/fixtures/user-configuration-fixture';
@@ -25,7 +21,6 @@ export type LiveBrowserProvider = {
 };
 
 export async function runBrowserHarness(options: {
-  scripted: boolean;
   live?: LiveBrowserProvider;
   driver: string;
   sessions: readonly (readonly [string, string])[];
@@ -42,7 +37,6 @@ export async function runBrowserHarness(options: {
   assert.ok(process.platform === 'darwin' && process.arch === 'arm64', 'requires macOS arm64');
   const root = realpathSync(temporaryDirectory('kite-native-browser-background-'));
   console.log('browser_background_evidence_root', root);
-  if (!options.scripted) accessSync(agentBrowserExecutableAsset(), constants.X_OK);
   const ownerPackage = resolve(import.meta.dir, '../package.json');
   const require = createRequire(ownerPackage);
   const runtime = prepareMacosElectronRuntime({
@@ -128,13 +122,7 @@ export async function runBrowserHarness(options: {
     );
     const repository = resolve(import.meta.dir, '../../..');
     directoryLink(join(repository, 'node_modules'), join(root, 'node_modules'));
-    const service = await (options.scripted
-      ? buildBrowserScriptFixtureService
-      : buildDevelopmentService)(repository, root);
-    assert.equal(
-      existsSync(join(root, 'services', service.id, 'agent-browser')),
-      !options.scripted,
-    );
+    const service = await buildDevelopmentService(repository, root);
     const serviceEntrypoint = join(root, 'services', service.id, 'main.js');
     const outdir = join(root, 'app');
     const bunExecutable = realpathSync(process.execPath);
@@ -147,9 +135,7 @@ export async function runBrowserHarness(options: {
         bunExecutable,
         serviceSha256: service.sha256,
         bunSha256,
-        buildId: options.scripted
-          ? 'native-browser-script-fixture'
-          : 'native-browser-background-fixture',
+        buildId: 'native-browser-script',
         apiMajor: 1,
         requiredCapabilities: ['sessions', 'history', 'commands', 'permission_controls'],
         profile: { dataRoot: profile.dataRoot, profile: profile.profile },

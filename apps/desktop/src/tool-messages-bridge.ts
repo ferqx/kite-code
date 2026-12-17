@@ -129,6 +129,7 @@ export type NativeToolMessageFact = Pick<
   /** Host-confirmed terminal login outcome for the original remote Tool. */
   mcpLogin?: 'authenticated' | 'later' | 'denied' | 'failed' | 'cancelled' | 'unknown';
   mcpLoginFailure?: string;
+  searchLimit?: 20 | 100;
   mcpSearch?: NonNullable<import('@kite-ai/ui/desktop').Message['mcpSearch']>;
   /** Store-settled member covered by a successful atomic file edit. */
   fileEditBatchAppliedMember?: true;

@@ -30,24 +30,52 @@ export function pluginReferenceSource(
       .references.filter((ref) => ref.kind === 'plugin')
       .map((ref) => ref.id),
   );
-  if (!ids.size) return;
   const selected = new Map(discoveryServers(snapshot).map((item) => [item.id, item]));
-  const items = plugins().flatMap(({ pluginId, name }) => {
-    if (!ids.has(pluginId)) return [];
-    const server = selected.get(managedPluginMcpServerId(pluginId, name));
-    return server
-      ? [
-          {
-            plugin_id: pluginId,
-            server_name: server.name,
-            server_id: server.id,
-            connected: server.connected,
-          },
-        ]
-      : [];
-  });
+  // Plain mentions are hints, never explicit plugin references or permission grants.
+  // Avoid matching short names embedded in another Latin identifier.
+  const folded = content.normalize('NFKC').toLowerCase();
+  const mentioned = (name: string) => {
+    const needle = name.normalize('NFKC').trim().toLowerCase();
+    if (!needle || needle.length > 128 || /[\p{Cc}\p{Cf}]/u.test(needle)) return false;
+    for (
+      let start = folded.indexOf(needle);
+      start !== -1;
+      start = folded.indexOf(needle, start + 1)
+    ) {
+      if (
+        !/[a-z0-9_]/.test(folded[start - 1] ?? '') &&
+        !/[a-z0-9_]/.test(folded[start + needle.length] ?? '')
+      )
+        return true;
+    }
+    return false;
+  };
+  const items = ids.size
+    ? plugins().flatMap(({ pluginId, name }) => {
+        if (!ids.has(pluginId)) return [];
+        const server = selected.get(managedPluginMcpServerId(pluginId, name));
+        return server
+          ? [
+              {
+                plugin_id: pluginId,
+                server_name: server.name,
+                server_id: server.id,
+                connected: server.connected,
+              },
+            ]
+          : [];
+      })
+    : [...selected.values()]
+        .filter((server) => mentioned(server.name))
+        .slice(0, 8)
+        .map((server) => ({
+          server_name: server.name,
+          connected: server.connected,
+        }));
   if (!items.length) return;
-  const data = { source: 'referenced_plugin_mcp', items };
+  const data = ids.size
+    ? { source: 'referenced_plugin_mcp', items }
+    : { source: 'matching_mcp_services', lookup_tool: 'search_tools', items };
   return {
     id: 'mcp.references.' + runId,
     kind: 'mcp_metadata',

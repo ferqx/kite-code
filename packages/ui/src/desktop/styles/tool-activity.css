@@ -146,6 +146,10 @@
 .kite-client [data-direct-trace-tool] > .tool-activity {
   margin-block: 0;
 }
+.kite-client .reasoning-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .kite-client .conversation-reasoning-body .typeset-chat {
   --markdown-text-color: var(--muted-foreground);
   padding: 0 4px 8px;
@@ -1011,6 +1015,36 @@
   font: inherit;
   overflow: visible;
 }
+.kite-client .tool-mcp-source-list,
+.kite-client .tool-mcp-search-results {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+.kite-client .tool-mcp-search-results {
+  display: grid;
+  gap: 8px;
+}
+.kite-client .tool-mcp-search-results > li {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  line-height: 1.5;
+}
+.kite-client .tool-mcp-search-results > li > span:first-child {
+  color: var(--foreground);
+  font-weight: 500;
+}
+.kite-client .tool-mcp-search-results > li > span + span {
+  font-size: 13px;
+}
+.kite-client .tool-mcp-search-results > li > span:first-child > span,
+.kite-client .tool-mcp-source-list span {
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
 .kite-client .tool-detail-status {
   margin: 0;
   color: var(--muted-foreground);
@@ -1509,11 +1543,6 @@
 .kite-client .browser-task[data-compact] :is(.browser-task-screen, .browser-task-details),
 .kite-client .browser-task-screen:has(.browser-panel-notice) .browser-task-viewport {
   display: none;
-}
-.kite-client .browser-task-outcome {
-  margin-top: var(--conversation-block-gap);
-  color: var(--muted-foreground);
-  font-size: var(--conversation-text-size);
 }
 .kite-client .browser-panel-notice {
   position: absolute;

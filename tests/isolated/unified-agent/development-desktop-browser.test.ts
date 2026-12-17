@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
   existsSync,
-  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -18,11 +17,7 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { launchPairedService } from '@kite-ai/service/paired';
 import { ownedUserConfiguration } from '../../../apps/service/test/fixtures/user-configuration-fixture';
 import { mcpStdioGuardianAsset } from '../../../packages/agent/src/mcp/stdio-port';
-import { agentBrowserExecutableAsset } from '../../../packages/agent/src/tools/browser/assets';
-import {
-  buildBrowserScriptFixtureService,
-  buildDevelopmentService,
-} from '../../../scripts/development/desktop-reload';
+import { buildDevelopmentService } from '../../../scripts/development/desktop-reload';
 
 const repository = realpathSync(join(import.meta.dir, '../../..'));
 const sha = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
@@ -121,51 +116,32 @@ test('development Browser guardian and executor assets share the fresh Service c
   }
 });
 
-test('default and script-only Service builds pin distinct workers beside their locators and isolate vendor assets', async () => {
+test('desktop Service bundles the script worker beside its locator without legacy vendor assets', async () => {
   const output = realpathSync(mkdtempSync(join(repository, '.cache/development-browser-worker-')));
   try {
-    const hashes = new Set<string>();
-    for (const scripted of [false, true]) {
-      const built = await (scripted ? buildBrowserScriptFixtureService : buildDevelopmentService)(
-        repository,
-        output,
-      );
-      const directory = join(output, 'services', built.id),
-        worker = join(directory, 'tools/browser/executor/worker.js');
-      expect(readFileSync(worker).length).toBeGreaterThan(1000);
-      expect(readFileSync(worker, 'utf8').includes('BABEL_PARSER_SYNTAX_ERROR')).toBe(scripted);
-      // Independent same-source compilation proves this version did not copy the
-      // checkout's pre-existing dist worker. Nothing executes the generated worker.
-      const expected = await Bun.build({
-        entrypoints: [join(repository, 'packages/agent/src/tools/browser/executor/worker.ts')],
-        target: 'bun',
-        define: { __KITE_DESKTOP_BROWSER_SCRIPT_FIXTURE__: JSON.stringify(scripted) },
-        naming: 'worker.js',
-      });
-      expect(expected.success).toBe(true);
-      expect(expected.outputs).toHaveLength(1);
-      expect(sha(worker)).toBe(
-        createHash('sha256')
-          .update(Buffer.from(await expected.outputs[0]!.arrayBuffer()))
-          .digest('hex'),
-      );
-      const main = readFileSync(join(directory, 'main.js'), 'utf8');
-      expect(main).toContain('./tools/browser/executor/worker.js');
-      expect(main).not.toMatch(/from ["']@kite-ai\/agent\/browser\/executor["']/);
-      hashes.add(sha(worker));
-      if (scripted) {
-        expect(existsSync(join(directory, 'agent-browser'))).toBe(false);
-      } else if (process.platform === 'darwin' || process.platform === 'linux') {
-        const manifest = join(directory, 'agent-browser/package.json');
-        const executable = agentBrowserExecutableAsset(manifest);
-        const source = agentBrowserExecutableAsset();
-        expect(main).toContain(manifest);
-        expect(sha(executable)).toBe(sha(source));
-        expect(lstatSync(executable).mode & 0o777).toBe(0o755);
-        expect(lstatSync(executable).ino).not.toBe(lstatSync(source).ino);
-      }
-    }
-    expect(hashes.size).toBe(2);
+    const built = await buildDevelopmentService(repository, output);
+    const directory = join(output, 'services', built.id),
+      worker = join(directory, 'tools/browser/executor/worker.js');
+    expect(readFileSync(worker).length).toBeGreaterThan(1000);
+    expect(readFileSync(worker, 'utf8').includes('BABEL_PARSER_SYNTAX_ERROR')).toBe(true);
+    // Independent same-source compilation proves this version did not copy the
+    // checkout's pre-existing dist worker. Nothing executes the generated worker.
+    const expected = await Bun.build({
+      entrypoints: [join(repository, 'packages/agent/src/tools/browser/executor/worker.ts')],
+      target: 'bun',
+      naming: 'worker.js',
+    });
+    expect(expected.success).toBe(true);
+    expect(expected.outputs).toHaveLength(1);
+    expect(sha(worker)).toBe(
+      createHash('sha256')
+        .update(Buffer.from(await expected.outputs[0]!.arrayBuffer()))
+        .digest('hex'),
+    );
+    const main = readFileSync(join(directory, 'main.js'), 'utf8');
+    expect(main).toContain('./tools/browser/executor/worker.js');
+    expect(main).not.toMatch(/from ["']@kite-ai\/agent\/browser\/executor["']/);
+    expect(existsSync(join(directory, 'agent-browser'))).toBe(false);
   } finally {
     rmSync(output, { recursive: true, force: true });
   }

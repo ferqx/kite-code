@@ -729,7 +729,7 @@ export function registerStatusTests() {
     };
     const execution: Execution = {
       ...(snapshot
-        ? { mcpDisplay: { server: 'notion', tool: 'notion-search', appId: 'kite-apps:notion' } }
+        ? { mcpDisplay: { server: 'notion', tool: 'Search Notion', appId: 'kite-apps:notion' } }
         : {}),
       id: 'e-mcp',
       originStoreId: 'store',
@@ -753,7 +753,7 @@ export function registerStatusTests() {
     });
     let first = true;
     const label = app
-      ? 'MCP · notion · notion-search'
+      ? 'MCP · notion · Search Notion'
       : 'MCP · Docs-Service · <img src=x onerror=alert(1)>';
     const bridge = {
       request: async (request: NativeRequest) => {
@@ -861,7 +861,7 @@ export function registerStatusTests() {
             request.method === 'toolMessages.list' && request.executionIds?.[0] === 'e-mcp',
         ),
       ).toBe(!snapshot);
-      expect(f.host.textContent).toContain(snapshot ? 'Notion · notion-search' : 'MCP 工具');
+      expect(f.host.textContent).toContain(snapshot ? 'Notion · Search Notion' : 'MCP 工具');
       if (snapshot) expect(f.host.querySelector('[data-app="notion"]')).not.toBeNull();
       expect(f.host.textContent).not.toContain('DO_NOT_RENDER_ARGUMENT');
       const summary = f.host.querySelector('.tool-activity-summary');
@@ -869,7 +869,7 @@ export function registerStatusTests() {
       await act(async () => release());
       await render();
       expect(f.host.textContent).toContain(
-        app ? 'Notion · notion-search' : '调用 MCP 工具 · Docs-Service',
+        app ? 'Notion · Search Notion' : '调用 MCP 工具 · Docs-Service',
       );
       expect(
         f.host.querySelectorAll(
@@ -887,7 +887,7 @@ export function registerStatusTests() {
       };
       await render();
       expect(f.host.textContent).toContain(
-        app ? 'Notion · notion-search' : '调用 MCP 工具 · Docs-Service',
+        app ? 'Notion · Search Notion' : '调用 MCP 工具 · Docs-Service',
       );
       expect(
         f.host.querySelectorAll(
@@ -910,7 +910,7 @@ export function registerStatusTests() {
       };
       await render();
       expect(f.host.textContent).toContain(
-        app ? 'Notion · notion-search' : '调用 MCP 工具 · Docs-Service',
+        app ? 'Notion · Search Notion' : '调用 MCP 工具 · Docs-Service',
       );
       expect(
         f.host.querySelectorAll(
@@ -924,7 +924,7 @@ export function registerStatusTests() {
       await act(async () => f.root.render(<div />));
       await render();
       expect(f.host.textContent).toContain(
-        app ? 'Notion · notion-search' : '调用 MCP 工具 · Docs-Service',
+        app ? 'Notion · Search Notion' : '调用 MCP 工具 · Docs-Service',
       );
       expect(
         f.host.querySelectorAll(

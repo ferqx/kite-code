@@ -459,7 +459,11 @@ export interface ToolCall {
     parameters?: { path: string[]; name: string }[];
     /** Original public MCP request. Internal IDs and arguments remain the execution authority. */
     mcpEnvelope?: string;
-    error?: 'invalid_tool_arguments' | 'tool_not_available';
+    error?:
+      | 'invalid_tool_arguments'
+      | 'tool_not_available'
+      | 'source_not_found'
+      | 'ambiguous_source';
   };
 }
 

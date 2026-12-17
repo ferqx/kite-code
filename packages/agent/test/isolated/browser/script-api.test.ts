@@ -2,17 +2,14 @@ import { expect, test } from 'bun:test';
 import { parse } from '@babel/parser';
 import type { Json } from '../../../src/extensions';
 import { scriptBrowser, scriptCells } from '../../../src/tools/browser/executor/script-browser';
+import type { BrowserPageState } from '../../../src/tools/browser/page-operations';
 import { BrowserScriptInputError, scriptDispatch } from '../../../src/tools/browser/script-api';
 import { requestsBrowserContinuation } from '../../../src/tools/browser/script-handoff';
 import { scriptFailure, scriptInputReceipt } from '../../../src/tools/browser/script-result';
-import {
-  runStructuredBrowser,
-  type StructuredBrowserState,
-} from '../../../src/tools/browser/structured';
 
 const url = 'https://example.test/';
 function fixture(inputResult: Json = null, interrupted = 'click') {
-  const state: StructuredBrowserState = {
+  const state: BrowserPageState = {
     prefix: 'test',
     next: 0,
     elements: new Map(),
@@ -319,37 +316,17 @@ test('JSON-escaped page content cannot forge a role or alter a locator name', as
   expect(f.actions.some((a) => a.method === 'click')).toBe(false);
 });
 
-test('both callers surface a paused dialog without a blocking read, then decide only the requested target', async () => {
-  for (const scripted of [false, true]) {
+test('a script surfaces a paused dialog without a blocking read, then decide only the requested target', async () => {
+  {
     const f = fixture({ dialogOpened: true, privateData: 'internal-only' });
     const tab = await f.browser.open(url);
     const [target] = f.state.elements.keys();
     const start = f.actions.length;
-    const call = f.call,
-      state = f.state;
-    const reply = scripted
-      ? await tab.click(target!)
-      : (
-          await runStructuredBrowser({
-            call,
-            state,
-            id: 'browser.structured.click',
-            input: { target: target! },
-          })
-        ).value;
+    const reply = await tab.click(target!);
     expect(reply).toEqual({ dialogOpened: true });
-    expect(f.actions.slice(start).map((a) => a.method)).toEqual(
-      scripted ? ['pages', 'click'] : ['click'],
-    );
+    expect(f.actions.slice(start).map((a) => a.method)).toEqual(['pages', 'click']);
     expect(f.state.elements.size).toBe(0);
-    if (scripted) await tab.dialog('dialog-id', 'accept');
-    else
-      await runStructuredBrowser({
-        call,
-        state,
-        id: 'browser.structured.dialog',
-        input: { action: 'accept', target: 'dialog-id' },
-      });
+    await tab.dialog('dialog-id', 'accept');
     expect(f.actions.at(-1)).toEqual({
       method: 'dialog',
       args: { page: 'private-page', args: ['dialog-id', 'accept'] },
@@ -387,68 +364,19 @@ test('current-page reads require an exact active binding and never acquire a rel
 });
 
 test('keyboard input and text edits surface a pending confirm without observing a paused document', async () => {
-  for (const operation of ['press', 'fill'] as const)
-    for (const scripted of [true, false]) {
-      const f = fixture({ dialogOpened: true, privateData: 'not shared' }, operation);
-      f.observation.elements[0]!.role = 'textbox';
-      const tab = await f.browser.open(url);
-      const [target] = f.state.elements.keys();
-      const start = f.actions.length;
-      const reply = scripted
-        ? operation === 'press'
-          ? await tab.press('Enter')
-          : await tab.fill(target!, '行程')
-        : (
-            await runStructuredBrowser({
-              state: f.state,
-              call: f.call,
-              id: operation === 'press' ? 'browser.structured.press' : 'browser.structured.type',
-              input: operation === 'press' ? { key: 'Enter' } : { target: target!, text: '行程' },
-            })
-          ).value;
-      expect(reply).toEqual({ dialogOpened: true });
-      expect(f.actions.slice(start).map((a) => a.method)).toEqual(
-        scripted ? ['pages', operation] : [operation],
-      );
-      expect(f.state.elements.size).toBe(0);
-    }
+  for (const operation of ['press', 'fill'] as const) {
+    const f = fixture({ dialogOpened: true, privateData: 'not shared' }, operation);
+    f.observation.elements[0]!.role = 'textbox';
+    const tab = await f.browser.open(url);
+    const [target] = f.state.elements.keys();
+    const start = f.actions.length;
+    const reply =
+      operation === 'press' ? await tab.press('Enter') : await tab.fill(target!, '行程');
+    expect(reply).toEqual({ dialogOpened: true });
+    expect(f.actions.slice(start).map((a) => a.method)).toEqual(['pages', operation]);
+    expect(f.state.elements.size).toBe(0);
+  }
 });
-test('a form dialog stops at the affected field and only reports earlier confirmed fields', async () => {
-  const f = fixture({ dialogOpened: true }, 'check');
-  f.observation.elements.splice(
-    0,
-    1,
-    ...['textbox', 'checkbox', 'textbox'].map((role, i) => ({
-      ref: 'field-' + i,
-      backendRef: '@e' + (i + 1),
-      role,
-      name: 'field ' + i,
-    })),
-  );
-  await f.browser.open(url);
-  const fields = [...f.state.elements].map(([target, element]) => ({
-    target,
-    name: element.name,
-    type: element.role,
-    value: element.role === 'checkbox' ? 'true' : 'draft',
-  }));
-  const start = f.actions.length;
-  const result = await runStructuredBrowser({
-    state: f.state,
-    call: f.call,
-    id: 'browser.structured.fill_form',
-    input: { fields },
-  });
-  expect(result.value).toEqual({ dialogOpened: true, completed_fields: ['field 0'] });
-  expect(f.actions.slice(start).map((a) => a.method)).toEqual([
-    'snapshot',
-    'fill',
-    'snapshot',
-    'check',
-  ]);
-  expect(f.state.elements.size).toBe(0);
-});
-
 test('visible text fragments preserve their prefixes and punctuation without snapshot markup', async () => {
   const f = fixture();
   const line = '当前路线 "湖畔" · 编号 R-8';

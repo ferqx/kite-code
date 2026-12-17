@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 import { AgentError, type ContextSource, type RuntimeOptions } from '@kite-ai/agent';
-import { browserObservePagesToolId } from '@kite-ai/agent/browser';
 import {
   ConfigurationError,
   createConfigurationSnapshot,
@@ -91,20 +90,6 @@ export function readServiceRecoverySnapshot(snapshot: Json | undefined) {
       agentCompletionBatchStatus:
         snapshot.agentCompletionWake === 'after_parent_turn' &&
         snapshot.agentCompletionBatchStatus === true,
-      browserObservePagesSelected:
-        !!capabilities &&
-        typeof capabilities === 'object' &&
-        !Array.isArray(capabilities) &&
-        Array.isArray(capabilities.tools) &&
-        capabilities.tools.some(
-          (tool) =>
-            tool &&
-            typeof tool === 'object' &&
-            !Array.isArray(tool) &&
-            tool.id === browserObservePagesToolId &&
-            tool.definitionVersion === '1' &&
-            tool.extensionId === 'builtin.browser',
-        ),
       shellSnapshot: snapshot.shell,
       executionRoot: snapshot.executionRoot,
       actualCapabilities: snapshot.actualCapabilities,

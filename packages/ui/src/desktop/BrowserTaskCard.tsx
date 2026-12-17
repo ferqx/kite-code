@@ -529,23 +529,18 @@ export function BrowserTaskCard({
         className="browser-task-panel"
         open={expanded}
         render={() => (
-          <>
-            {compact && status !== 'completed' && (
-              <div className="browser-task-outcome">{statusText}</div>
-            )}
-            <ol className="browser-task-steps">
-              {messages.map((item) => (
-                <li key={item.presentationKey ?? item.id}>
-                  <HugeiconsIcon
-                    icon={item.toolName === 'shell_execute' ? TerminalIcon : browserControlIcon}
-                    size={14}
-                    aria-hidden="true"
-                  />
-                  <bdi>{stepLabel(item)}</bdi>
-                </li>
-              ))}
-            </ol>
-          </>
+          <ol className="browser-task-steps">
+            {messages.map((item) => (
+              <li key={item.presentationKey ?? item.id}>
+                <HugeiconsIcon
+                  icon={item.toolName === 'shell_execute' ? TerminalIcon : browserControlIcon}
+                  size={14}
+                  aria-hidden="true"
+                />
+                <bdi>{stepLabel(item)}</bdi>
+              </li>
+            ))}
+          </ol>
         )}
       />
     </TraceCollapsible>

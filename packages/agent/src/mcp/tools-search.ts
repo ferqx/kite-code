@@ -1,8 +1,17 @@
+import { createHash } from 'node:crypto';
 import type { Json, ToolDefinition } from '../extensions';
+import { canonicalJson } from '../json';
+import {
+  type DiscoveryCatalogue,
+  localCandidates,
+  rankTools,
+  type ToolFilter,
+} from '../runtime/tool-discovery';
 
 export const mcpToolsSearchId = 'mcp.tools.search';
 export const mcpToolsSearchExtensionId = 'builtin.mcp.discovery';
 export interface McpSearchSource {
+  readonly titles?: ReadonlyMap<string, string>;
   readonly names?: ReadonlyMap<string, string>;
   readonly serverId: string;
   readonly label: string;
@@ -34,10 +43,22 @@ export function createMcpToolsSearchTool(
     inputSchema: {
       type: 'object',
       additionalProperties: false,
-      required: ['query'],
+      ...(selectedServerIds
+        ? {
+            anyOf: [
+              { required: ['query'] },
+              { required: ['serverId'] },
+              { required: ['name'] },
+              { required: ['source'] },
+            ],
+          }
+        : { required: ['query'] }),
       properties: {
         ...(selectedServerIds
           ? {
+              cursor: { type: 'string', minLength: 1, maxLength: 4096 },
+              name: { type: 'string', minLength: 1, maxLength: 256 },
+              source: { type: 'string', enum: ['builtin', 'mcp', 'plugin'] },
               serverId: {
                 type: 'string',
                 description: 'Omit by default. Never guess a server ID from its display name.',
@@ -50,7 +71,7 @@ export function createMcpToolsSearchTool(
       },
     },
     async execute(input, context) {
-      const request = input as { query: string; limit?: number; serverId?: string };
+      const request = input as ToolFilter;
       const own = await context.getExecution(context.executionId);
       if (
         own?.kind !== 'tool' ||
@@ -74,17 +95,43 @@ export function createMcpToolsSearchTool(
             (!request.serverId || request.serverId === id) &&
             !sources.some((source) => source.serverId === id),
         ) ?? [],
+        context.discovery,
+        context.sessionId,
       );
     },
   };
 }
 
+function searchNextStep(status: Json | undefined, items: Json[]) {
+  if (status === 'incomplete')
+    return 'Results are incomplete. Check the source before choosing a tool.';
+  if (items.length) {
+    const direct =
+      'Call the exact name directly if declared. Pass parameters matching input_schema without a wrapper.';
+    if (items.every((item) => (item as Record<string, Json>).available === true)) return direct;
+    return (
+      direct +
+      ' Only if the function is absent and fallback is "call_tool", invoke call_tool with just name and arguments. Keep all tool parameters inside arguments.'
+    );
+  }
+  if (status === 'unconnected')
+    return 'Search again with one server_id from unconnected_server_ids to request its tools.';
+  return 'No matching tool. Try a shorter query, an exact name, or a server_name alone.';
+}
+
 export function presentMcpSearch(details: Record<string, Json>) {
+  const items = details.items as Json[];
+  const unified = details.source === 'selected_tools';
   return JSON.stringify({
     ...details,
-    items: (details.items as Json[]).map((raw) => {
+    next_step: unified ? searchNextStep(details.status, items) : undefined,
+    items: items.map((raw) => {
       const item = raw as Record<string, Json>;
       return {
+        source: item.source,
+        ...(unified
+          ? { fallback: item.available === true ? 'none' : 'call_tool' }
+          : { available: item.available }),
         server_id: item.serverId,
         server_name: item.serverName,
         name: item.modelName,
@@ -97,16 +144,23 @@ export function presentMcpSearch(details: Record<string, Json>) {
 
 export async function searchMcpCatalogue(
   sources: readonly McpSearchSource[],
-  request: { query: string; limit?: number; serverId?: string },
+  request: ToolFilter,
   signal: AbortSignal,
   pending: readonly string[] = [],
+  catalogue?: DiscoveryCatalogue,
+  sessionId?: string,
 ): Promise<import('../extensions').ToolResult> {
-  const words = request.query.toLocaleLowerCase('en-US').split(/\s+/).filter(Boolean);
+  const candidates = localCandidates(catalogue, request);
   const items: Json[] = [];
   const unavailableSources: Json[] = [];
   let omittedMatches = 0;
+  const allowed = (id: string) =>
+    request.source !== 'builtin' &&
+    (request.source !== 'plugin' || catalogue?.plugins.has(id)) &&
+    (!request.serverId || request.serverId === id);
+  pending = pending.filter(allowed);
   for (const source of sources) {
-    if (request.serverId && request.serverId !== source.serverId) continue;
+    if (!allowed(source.serverId)) continue;
     signal.throwIfAborted();
     try {
       await source.assertFresh();
@@ -116,37 +170,89 @@ export async function searchMcpCatalogue(
       continue;
     }
     for (const tool of source.tools) {
-      const searchable = [
-        source.label,
-        tool.description,
-        tool.model?.name ?? tool.id,
-        tool.id,
-        source.names?.get(tool.id) ?? '',
-      ]
-        .join(' ')
-        .toLocaleLowerCase('en-US');
-      if (!words.every((word) => searchable.includes(word))) continue;
-      const row = {
+      candidates.push({
+        ...(catalogue ? { source: catalogue.plugins.has(source.serverId) ? 'plugin' : 'mcp' } : {}),
         serverId: source.serverId,
         serverName: source.label,
         modelName: tool.model?.name ?? tool.id,
         definitionId: tool.id,
         definitionVersion: tool.version,
+        ...(source.titles?.has(tool.id) ? { title: source.titles.get(tool.id)! } : {}),
         ...(source.names?.has(tool.id) ? { remoteName: source.names.get(tool.id)! } : {}),
         description: tool.description,
-        inputSchema: structuredClone(tool.inputSchema),
-      };
-      if (Buffer.byteLength(JSON.stringify([...items, row])) > 256 * 1024) {
-        omittedMatches++;
-        continue;
-      }
-      items.push(row as Json);
-      if (items.length >= (request.limit ?? 10)) break;
+        inputSchema: tool.inputSchema,
+      });
     }
-    if (items.length >= (request.limit ?? 10)) break;
+  }
+  const ranked = rankTools(candidates, request);
+  const limit = request.limit ?? 10;
+  // Availability changes when a page is loaded. Only bind stable identity and ordered matches.
+  const digest = (offset: number) =>
+    createHash('sha256')
+      .update(
+        canonicalJson([
+          offset,
+          sessionId ?? null,
+          request.source ?? null,
+          request.serverId ?? null,
+          request.name ?? null,
+          request.query ?? null,
+          pending.slice(),
+          ranked.map((row) => [
+            row.serverId ?? null,
+            row.source ?? null,
+            row.definitionId,
+            row.definitionVersion,
+            row.modelName,
+          ]),
+        ]),
+      )
+      .digest('hex');
+  let start = 0;
+  if (request.cursor !== undefined) {
+    const match = /^tools_([1-9]\d{0,9})_([a-f0-9]{64})$/.exec(request.cursor);
+    if (!match || Number(match[1]) >= ranked.length || match[2] !== digest(Number(match[1])))
+      return {
+        outcome: 'failed',
+        content: 'tool_search_cursor_invalid',
+        details: { code: 'tool_search_cursor_invalid' },
+      };
+    start = Number(match[1]);
+  }
+  let next = start;
+  let bytes = 2;
+  for (const row of ranked.slice(start)) {
+    signal.throwIfAborted();
+    const size = Buffer.byteLength(JSON.stringify(row));
+    if (size + 2 > 256 * 1024) {
+      omittedMatches++;
+      next++;
+      continue;
+    }
+    if (bytes + size + (items.length ? 1 : 0) > 256 * 1024) break;
+    bytes += size + (items.length ? 1 : 0);
+    items.push(structuredClone(row) as unknown as Json);
+    next++;
+    if (items.length >= limit) break;
   }
   const details = {
-    source: 'frozen_selected_mcp_catalogue',
+    source: catalogue ? 'selected_tools' : 'frozen_selected_mcp_catalogue',
+    ...(catalogue
+      ? {
+          total_matches: ranked.length,
+          returned_count: items.length,
+          has_more: next < ranked.length,
+          next_cursor: next < ranked.length ? `tools_${next}_${digest(next)}` : null,
+          status:
+            unavailableSources.length || omittedMatches
+              ? 'incomplete'
+              : items.length
+                ? 'matched'
+                : pending.length
+                  ? 'unconnected'
+                  : 'no_match',
+        }
+      : {}),
     ...(pending.length ? { unconnected_server_ids: [...pending] } : {}),
     items,
     ...(unavailableSources.length || omittedMatches

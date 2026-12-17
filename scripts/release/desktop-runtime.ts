@@ -1,5 +1,4 @@
 import {
-  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -16,7 +15,6 @@ import {
   desktopModulePlugin,
   desktopModuleSpecifier,
 } from '../../packages/agent/scripts/desktop-bundling';
-import { agentBrowserExecutableName } from '../../packages/agent/src/tools/browser/assets';
 import { terminalBundledNotices } from './terminal-dependencies';
 
 export function desktopModuleMap(
@@ -193,8 +191,6 @@ export async function buildDesktopRuntime(
   if (!windows && !macos) throw Error('desktop_runtime_platform_unsupported');
   const target = `${process.platform}-${process.arch}`;
   const napiTarget = windows ? `${target}-msvc` : target;
-  const browserExecutable = agentBrowserExecutableName();
-  if (!browserExecutable) throw Error('desktop_runtime_platform_unsupported');
   const vendor = join(root, 'code/vendor');
   mkdirSync(vendor, { recursive: true });
   const installed = realpathSync(join(repository, 'node_modules'));
@@ -231,7 +227,6 @@ export async function buildDesktopRuntime(
   const keyringNative = dependency(
     createRequire(keyring).resolve(`@napi-rs/keyring-${napiTarget}`),
   );
-  const browser = dirname(require.resolve('agent-browser/package.json'));
   const treeSitter = dirname(require.resolve('web-tree-sitter/tree-sitter.wasm'));
   const grammar = dirname(require.resolve('tree-sitter-bash/package.json'));
   const jsdom = require.resolve('jsdom');
@@ -249,9 +244,6 @@ export async function buildDesktopRuntime(
     );
   }
 
-  for (const file of ['package.json', 'LICENSE', `bin/${browserExecutable}`])
-    copy(join(browser, file), `agent-browser/${file}`);
-  if (macos) chmodSync(join(root, 'assets/agent-browser/bin', browserExecutable), 0o755);
   copy(join(treeSitter, 'tree-sitter.wasm'), 'shell/tree-sitter.wasm');
   copy(join(grammar, 'tree-sitter-bash.wasm'), 'shell/tree-sitter-bash.wasm');
   copy(canvasNative, `pdf/${basename(canvasNative)}`);
@@ -426,7 +418,7 @@ export async function buildDesktopRuntime(
         'pdfjs-dist',
         'web-tree-sitter',
         'tree-sitter-bash',
-        'agent-browser',
+        '@babel/parser',
         'jsonc-parser',
         ...(electron ? ['koffi'] : []),
       ],

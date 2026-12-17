@@ -40,14 +40,6 @@ import {
 } from './desktop-browser';
 import { createDesktopBrowserAuthorization } from './desktop-browser-authorization';
 
-declare const __KITE_DESKTOP_BROWSER_SCRIPT_FIXTURE__: boolean;
-declare const __KITE_DEVELOPMENT_AGENT_BROWSER_MANIFEST__: string | undefined;
-
-const developmentBrowserManifest =
-  typeof __KITE_DEVELOPMENT_AGENT_BROWSER_MANIFEST__ === 'string'
-    ? __KITE_DEVELOPMENT_AGENT_BROWSER_MANIFEST__
-    : undefined;
-
 /** Programmatic host policy only. Never read these assets, limits or private roots from JSONC. */
 export type BrowserConfigurationOptions = NativeBrowserTransportOptions;
 
@@ -95,8 +87,6 @@ export function createBrowserConfiguration(options: {
 }) {
   const enabled = options.configuration !== false;
   const scripted =
-    typeof __KITE_DESKTOP_BROWSER_SCRIPT_FIXTURE__ !== 'undefined' &&
-    __KITE_DESKTOP_BROWSER_SCRIPT_FIXTURE__ &&
     process.platform === 'darwin' &&
     !!options.desktopBrowser &&
     options.configuration === undefined;
@@ -147,7 +137,7 @@ export function createBrowserConfiguration(options: {
       };
   } else if (process.platform === 'darwin') {
     try {
-      const native = executable(agentBrowserExecutableAsset(developmentBrowserManifest)),
+      const native = executable(agentBrowserExecutableAsset()),
         browserPath = options.desktopBrowser ? native : installedBrowser();
       const guardianPath = executable(mcpStdioGuardianAsset(), false),
         bunExecutable = executable(process.execPath);
@@ -161,12 +151,7 @@ export function createBrowserConfiguration(options: {
           darwin: { guardianPath, bunExecutable },
           runtimeDirectory: options.privateDirectory,
         };
-        runtimeAssets = [
-          ...agentBrowserRuntimeAssets(developmentBrowserManifest),
-          browserPath,
-          guardianPath,
-          bunExecutable,
-        ];
+        runtimeAssets = [...agentBrowserRuntimeAssets(), browserPath, guardianPath, bunExecutable];
       }
     } catch {
       unavailableReason = 'browser_runtime_unavailable';
@@ -175,8 +160,8 @@ export function createBrowserConfiguration(options: {
     unavailableReason = nativeBrowserUnavailableReason() ?? 'browser_native_platform_unavailable';
   else {
     try {
-      const native = executable(agentBrowserExecutableAsset(developmentBrowserManifest));
-      runtimeAssets = agentBrowserRuntimeAssets(developmentBrowserManifest);
+      const native = executable(agentBrowserExecutableAsset());
+      runtimeAssets = agentBrowserRuntimeAssets();
       const browserPath = options.desktopBrowser ? native : installedBrowser();
       if (!native || !browserPath) unavailableReason = 'browser_executable_unavailable';
       else {
@@ -303,12 +288,10 @@ export function createBrowserConfiguration(options: {
   } catch {
     /* accurate unavailable at leaf dispatch */
   }
-  const structuredAvailable = available && process.platform === 'darwin';
-  const executionAvailable = structuredAvailable && !!workerPath && !!guardianPath;
+  const executionAvailable =
+    available && process.platform === 'darwin' && !!workerPath && !!guardianPath;
   const execution = createBrowserExecution({
     controller,
-    observationCodeOnly: !!options.desktopBrowser && !scripted,
-    scripted,
     createExecutor(scope) {
       let pending: ReturnType<typeof createBrowserExecutor> | undefined;
       const obtain = () => {
@@ -382,11 +365,8 @@ export function createBrowserConfiguration(options: {
   const capabilities: CapabilityDescription[] = [
     ...(extension.tools ?? []).map((tool) => {
       let denialReason = unavailableReason;
-      if (!denialReason && isBrowserOrchestrator(tool.id, tool.version)) {
-        if (tool.id === 'browser.execute' && !executionAvailable)
-          denialReason = 'browser_executor_unavailable';
-        else if (!structuredAvailable) denialReason = 'browser_runtime_unavailable';
-      }
+      if (!denialReason && tool.id === 'browser.execute' && !executionAvailable)
+        denialReason = 'browser_executor_unavailable';
       return {
         kind: 'tool' as const,
         definitionId: tool.id,
@@ -424,8 +404,6 @@ export function createBrowserConfiguration(options: {
   return {
     extension,
     available,
-    structuredAvailable,
-    scripted,
     executionAvailable,
     capabilities,
     toolIds: extension.tools.map((tool) => tool.id),
@@ -440,7 +418,7 @@ export function createBrowserConfiguration(options: {
       definition: { id: extension.id, version: extension.version },
       enabled,
       available,
-      runtime: scripted ? 'electron-page-script-fixture' : 'agent-browser-0.39.4',
+      runtime: scripted ? 'electron-page-script' : 'agent-browser-0.39.4',
       ownership: 'browser.session-job',
       configurationDigest: createHash('sha256')
         .update(JSON.stringify(transport ?? null))

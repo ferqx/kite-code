@@ -5,6 +5,7 @@ import {
   type PluginCatalogueResult,
   type PluginCatalogueScope,
 } from '../plugin-catalogue';
+import { mcpToolTitle } from '../tool-title';
 import {
   createMcpToolsSearchTool,
   type McpSearchSource,
@@ -224,7 +225,13 @@ export function createLifecycle(
             inputSchema: structuredClone(metadata.descriptor.inputSchema) as Json,
           });
         }
+        const titles = new Map<string, string>();
+        for (const { definitionId, descriptor } of descriptors) {
+          const title = mcpToolTitle(descriptor);
+          if (title) titles.set(definitionId, title);
+        }
         searchSources.push({
+          titles,
           names: new Map(
             descriptors.map((metadata) => [metadata.definitionId, metadata.descriptor.name]),
           ),

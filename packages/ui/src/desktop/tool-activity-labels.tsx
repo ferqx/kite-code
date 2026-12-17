@@ -86,6 +86,9 @@ const TOOL_LABELS: Record<string, string> = {
   get task() {
     return displayText('activity', 'runSubagentTask');
   },
+  get search_tools() {
+    return displayText('activity', 'searchTools');
+  },
   get tool_search() {
     return displayText('activity', 'searchTools');
   },
@@ -174,6 +177,7 @@ const completedActions = new Map<string, TranslationKey<'activity'>>([
   ['planning.review', 'planReviewRequested'],
   ['planning.update', 'planUpdatedDone'],
   ['mcp.tools.search', 'mcpToolsSearched'],
+  ['search_tools', 'mcpToolsSearched'],
   ['mcp.sources.list', 'mcpSourcesListed'],
   ['mcp.catalogue.refresh', 'mcpToolsRefreshed'],
   ['mcp.reconnection', 'mcpReconnectHistoryRead'],
@@ -200,6 +204,8 @@ export function toolTitle(message: Message): string {
       : undefined
     : toolFailureTitle(message);
   if (failure) return failure;
+  if (message.toolName === 'search_tools' && message.mcpSearch?.missingSource)
+    return displayText('activity', 'mcpToolsSearched');
   const label = toolActionTitle(message);
   if (
     message.toolName === 'web_search' &&
@@ -542,13 +548,15 @@ export function toolTarget(message: Message): string | undefined {
       return argument('title') ?? argument('plan_id');
     case 'ask_user':
       return argument('title') ?? argument('question');
+    case 'search_tools':
+    case 'mcp.tools.search':
+      return argument('query') ?? argument('name') ?? argument('server_name') ?? argument('source');
     case 'search_skills':
     case 'tool_search':
       return argument('query');
     case 'list_mcp_resources':
       return argument('server');
     case 'list_mcp_tools':
-    case 'mcp.tools.search':
       return argument('provider');
     case 'read_mcp_resource': {
       const server = argument('server');
@@ -729,6 +737,7 @@ export function toolIcon(message: Message) {
     case 'read_skill_resource':
       return BookOpen01Icon;
     case 'search_skills':
+    case 'search_tools':
     case 'tool_search':
     case 'list_mcp_tools':
     case 'mcp.tools.search':
@@ -809,6 +818,7 @@ function activityAction(message: Message, trace = false): string {
     case 'list_mcp_resources':
       return displayText('activity', 'viewResource');
     case 'list_mcp_tools':
+    case 'search_tools':
     case 'tool_search':
       return displayText('activity', 'findTools');
     case 'skill':

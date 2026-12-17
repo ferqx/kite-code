@@ -74,7 +74,7 @@ macOS arm64 的新开发应用与Native候选在独立副本内应用固定Elect
 
 完整候选只物化生成 exports 真正需要的解析边。当前唯一内联的核心图标依赖归[UI build owner](../../packages/ui/README.md#原桌面展示层)：其他 external／peer、原 exports／CSS与准确许可保持，builder拒绝残留该包的外部引用。复制器不能以内联声明跳过 peer、optional或workspace；新闭包的全部文件仍纳入原manifest和每次独立完整校验。此构建收束不改变三次准入、双使用锁或平台完成约束。
 
-Terminal 与内含它的 Native 候选按目标复制 `agent-browser` 和 `tree-sitter-bash` 的原生文件。两类制品可用 `.tar.zst` 的长距离匹配压缩，以同一 SHA、解压边界和闭合 tar 规则准入。具体范围和验证归 [Terminal owner](../../apps/cli/docs/terminal-release.md#制品闭包与身份)。
+Terminal 按目标复制 `agent-browser` 和 `tree-sitter-bash` 的原生文件。桌面应用的浏览器使用 Electron 页面与隔离脚本 worker，桌面运行时无需另行复制 `agent-browser`。两类制品可用 `.tar.zst` 的长距离匹配压缩，以同一 SHA、解压边界和闭合 tar 规则准入。具体范围和验证归 [Terminal owner](../../apps/cli/docs/terminal-release.md#制品闭包与身份)。
 
 Native非development renderer的React／JSX模式由[builder](../../apps/desktop/scripts/build-native.ts)固定为production，不继承测试调用进程环境；显式测试诊断常量独立封存，普通dev／prod关闭要求保持，Vite开发服务器仍走原开发分支。原child-stream真实资产守卫与窗口门禁核开发栈不混入正式renderer，具体范围归[Native发行owner](../../apps/desktop/docs/native-release.md)。此修正不改变候选身份、完整库存或平台发布资格。
 

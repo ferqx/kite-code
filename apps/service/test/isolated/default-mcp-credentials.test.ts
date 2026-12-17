@@ -133,9 +133,9 @@ async function fixture() {
       const remote = JSON.stringify(body.messages).match(/mcp_local_effect_[a-f0-9]{8}/)?.[0];
       const call =
         connecting && step === 0
-          ? { name: 'search_mcp', input: { query: 'effect' } }
+          ? { name: 'search_tools', input: { query: 'effect' } }
           : (connecting ? step === 1 : step === 0) && remote
-            ? { name: 'call_mcp', input: { name: remote, arguments: {} } }
+            ? { name: 'call_tool', input: { name: remote, arguments: {} } }
             : null;
       const chunk = {
         id: 'local',

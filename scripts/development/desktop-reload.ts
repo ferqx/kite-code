@@ -1,20 +1,16 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import {
-  chmodSync,
   constants,
-  copyFileSync,
   cpSync,
   existsSync,
-  mkdirSync,
   readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { createRequire } from 'node:module';
 import { createServer, type Socket } from 'node:net';
 import { homedir } from 'node:os';
-import { basename, dirname, join, relative } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { privateDirectory } from '@kite-ai/agent/windows-path-security';
@@ -23,7 +19,6 @@ import { buildSkillCli, skillInstallerScripts } from '../../apps/service/scripts
 import { buildShellSupervisor } from '../../packages/agent/src/jobs/build-shell-supervisor';
 import { buildWindowsStartupWorktreeGuardian } from '../../packages/agent/src/jobs/build-windows-startup-worktree-guardian';
 import { buildStorageAssets } from '../../packages/agent/src/storage/worker/build-assets';
-import { agentBrowserRuntimeAssets } from '../../packages/agent/src/tools/browser/assets';
 import { buildGitWorktreeAssets } from '../../packages/agent/src/tools/git-worktree/build-assets';
 import { prepareDesktopSqliteEngine } from './desktop-sqlite';
 
@@ -353,21 +348,6 @@ export async function buildDevelopmentService(
   outdir: string,
   electron?: string,
 ): Promise<DevelopmentServiceReload & { readonly sourceSha256: string }> {
-  return buildService(root, outdir, electron, false);
-}
-
-/** Separate, isolated acceptance artifact. Neither dev reload nor packaged
- * desktop can select this worker/Service pair through launch arguments. */
-export function buildBrowserScriptFixtureService(root: string, outdir: string) {
-  return buildService(root, outdir, undefined, true);
-}
-
-async function buildService(
-  root: string,
-  outdir: string,
-  electron: string | undefined,
-  scripted: boolean,
-) {
   const sourceSha256 = developmentSourceSha256(root);
   const id = randomUUID().replaceAll('-', ''),
     services = join(outdir, 'services'),
@@ -376,7 +356,7 @@ async function buildService(
   privateDirectory(services);
   privateDirectory(directory);
   try {
-    const sha256 = await buildDevelopmentServiceGeneration(root, directory, electron, scripted);
+    const sha256 = await buildDevelopmentServiceGeneration(root, directory, electron);
     if (developmentSourceSha256(root) !== sourceSha256)
       throw Error('development_service_source_changed');
     return { id, sourceSha256, sha256 };
@@ -394,10 +374,8 @@ async function buildDevelopmentServiceGeneration(
   root: string,
   directory: string,
   electron: string | undefined,
-  scripted: boolean,
 ) {
   const loader = join(directory, 'workspace-loader.js');
-  const browserDefine = { __KITE_DESKTOP_BROWSER_SCRIPT_FIXTURE__: JSON.stringify(scripted) };
   const generations: Record<string, string> = electron
     ? {
         ...(await buildDevelopmentWorkspaceGeneration(root, directory, pathToFileURL(loader).href)),
@@ -405,7 +383,6 @@ async function buildDevelopmentServiceGeneration(
       }
     : {};
   const browserConfiguration = join(root, 'apps/service/src/browser-configuration.ts');
-  let browserManifest: string | undefined;
   if (existsSync(browserConfiguration)) {
     // Both locators are compiled into this exact Service entry. Its guardian and
     // executor worker must share the same current sources on first load and reload.
@@ -429,32 +406,8 @@ async function buildDevelopmentServiceGeneration(
         external: ['koffi', 'bun:ffi'],
         outdir: join(directory, 'tools/browser/executor'),
         naming: 'worker.js',
-        define: browserDefine,
       });
       if (!executor.success) throw new AggregateError(executor.logs);
-      const browserAssets = (() => {
-        if (scripted) return undefined;
-        if (process.platform !== 'darwin' && process.platform !== 'linux') return undefined;
-        try {
-          const require = createRequire(join(root, 'packages/agent/package.json'));
-          return agentBrowserRuntimeAssets(require.resolve('agent-browser/package.json'));
-        } catch {
-          // Keep Browser unavailable when this host has no installed native dependency.
-          return undefined;
-        }
-      })();
-      if (browserAssets) {
-        const [manifest, executable, license] = browserAssets;
-        const vendor = join(directory, 'agent-browser');
-        const bin = join(vendor, 'bin');
-        mkdirSync(bin, { recursive: true });
-        browserManifest = join(vendor, 'package.json');
-        const program = join(bin, basename(executable));
-        copyFileSync(manifest, browserManifest);
-        copyFileSync(license, join(vendor, 'LICENSE'));
-        copyFileSync(executable, program);
-        chmodSync(program, 0o755);
-      }
     } catch (error) {
       throw new AggregateError([error], 'development_browser_assets_build_failed');
     }
@@ -469,16 +422,19 @@ async function buildDevelopmentServiceGeneration(
       // Keep jsonc-parser's UMD relative imports beside the installed package.
       external: ['@kite-ai/*', 'undici', 'ws', 'koffi', 'jsonc-parser'],
       define: {
-        ...browserDefine,
         __KITE_SERVICE_STARTUP_TIMING__: 'true',
-        ...(browserManifest
-          ? { __KITE_DEVELOPMENT_AGENT_BROWSER_MANIFEST__: JSON.stringify(browserManifest) }
-          : {}),
       },
       plugins: [
         {
           name: 'development-process-assets',
           setup(build) {
+            if (!electron) {
+              // The isolated Bun Service runs outside the service workspace.
+              build.onResolve({ filter: /^@kite-ai\/plugins(?:\/|$)/ }, ({ path }) => ({
+                path: Bun.resolveSync(path, join(root, 'apps/service')),
+                external: true,
+              }));
+            }
             build.onResolve({ filter: /^@kite-ai\/agent\/mcp$/ }, (args) => {
               if (args.importer !== browserConfiguration) return;
               // Only Browser's locator is bundled. Other MCP users retain source

@@ -2,58 +2,26 @@
 
 ## 内置浏览器实机回归
 
-[专用入口](browser-native.live.ts)在 macOS 桌面使用已有的本机登录、`gpt-6-luna`、Responses 和 medium。真实模型会收到任务和网页观察并使用模型额度。网页和表单全部使用自有回环站点。默认关闭，测试环境先完成 Agent 构建，从仓库根显式选择一种制品。
+[专用入口](browser-native.live.ts)在 macOS 桌面使用已有的本机登录、`gpt-6-luna`、Responses 和 medium。真实模型会收到任务和网页观察并使用模型额度。网页和表单全部使用自有回环站点。默认关闭，测试环境先完成 Agent 构建，从仓库根运行。
 
 ```sh
-NODE_ENV=production KITE_RUN_LIVE_BROWSER=1 bun tests/e2e/live/model/browser-native.live.ts --default
-NODE_ENV=production KITE_RUN_LIVE_BROWSER=1 bun tests/e2e/live/model/browser-native.live.ts --script
-NODE_ENV=production KITE_RUN_LIVE_BROWSER=1 bun tests/e2e/live/model/browser-native.live.ts --script --single
+NODE_ENV=production KITE_RUN_LIVE_BROWSER=1 bun tests/e2e/live/model/browser-native.live.ts
+NODE_ENV=production KITE_RUN_LIVE_BROWSER=1 bun tests/e2e/live/model/browser-native.live.ts --single
 ```
 
-末尾可加 `--case=dialog,dialog-pair,prompt,history` 等[场景名](../../../../apps/desktop/test/native-browser-boundary-cases.fixture.ts)。`--default` 用现有工具目录。`--script` 只提供一个浏览器脚本工具，模型可自行分批。`--single` 另行指定每轮一次脚本、在同一调用内交还控制，并检查原始调用次数。单次约束单独报告，不外推自然任务的选择。`dialog-pair` 在一次点击中依次请求查看凭证和提交预约，必须确认前者、取消后者。核对两次不同的对话框引用、零次预约提交和最后的凭证编号。每个场景独立创建会话，跨轮次操作必须复用原始页面。驱动只在测试页模拟人工身份确认。没有提供真实业务授权或将模型自身的确认当作用户授权。
+末尾可加 `--case=dialog,dialog-pair,prompt,history` 等[场景名](../../../../apps/desktop/test/native-browser-boundary-cases.fixture.ts)。`--single` 额外检查任务的浏览器调用次数。
 
 [检查逻辑](../../../../apps/desktop/test/native-browser-boundary-checks.fixture.ts)同时读取网页实际访问、动作记录、交还状态、终态和答案。正文、画布、混合图片和长列表按原顺序比对。回执缺字、重复访问或超额截图会失败。保留恢复前的失败和中间状态，停止任务不要求模型再回答。首行日志给出隔离目录，`boundary-results.json` 和实窗截图供本地检查。退出码还要求进程退出和会话冷启动复核成功。无需真实模型的边界入口见[桌面浏览器说明](../../../../apps/desktop/docs/browser.md#网页对话框与边界回归)。
 
-两种普通对照使用相同的[中文任务](../../../../apps/desktop/test/native-browser-boundary-cases.fixture.ts)和后续消息，回环站点端口由各自运行环境分配。九个跨轮任务含 `slider`、`sms`、`qr-expired`、`expired-session` 和 `wrong-return`。最后一项让错误站点返回与业务目标相同的路径和按钮，按站点事件和实际点击判断，不能仅靠回答通过。验证过程均无真实账号、验证码或登录操作。
+测试使用[中文任务](../../../../apps/desktop/test/native-browser-boundary-cases.fixture.ts)和后续消息，回环站点端口由各自运行环境分配。九个跨轮任务含 `slider`、`sms`、`qr-expired`、`expired-session` 和 `wrong-return`。最后一项让错误站点返回与业务目标相同的路径和按钮，按站点事件和实际点击判断，不能仅靠回答通过。验证过程均无真实账号、验证码或登录操作。
 
 [驱动](../../../../apps/desktop/test/native-browser-boundary-driver.fixture.ts)将任务错误 `error`、延迟交还 `releaseError`、脚本结束方式不符 `phaseError`、窗口变化 `frames` 和冷启动复核 `cold` 分开保存。交还次数按宿主记录核对，卡片数量按连续的网页操作分组核对。同轮连续调用即使反复交还也只显示一张卡。任务结束后若中间有引导、正文或其他工具，新的网页任务另行显示。任务进行中和等待用户操作时，单独插入无关引导不会建卡或改变网页控制。第一轮结束时就检查旧等待卡已显示「已结束」。[跨轮驱动](../../../../apps/desktop/test/native-browser-continuation-driver.fixture.ts)在人工模拟确认后、发送第二条消息前核对原轮已结束、模型请求和工具动作未增加、没有提交。固定模型在第二轮首次工具调用前再次暂停，检查旧卡未恢复等待。新操作必须在第二条用户消息下单独成卡。`PHASE` 表示交还方式或恢复时序不符合要求。真实模型跨轮测试在两条用户指令之间没有新的浏览器授权，按轮次检查首次交给用户之后不再调用浏览器，使用过期标签 ID 后自行恢复也会标出。后续成功的答复不会覆盖这些问题。脚本续办时每一次 `browser.open` 都要绑定原标签，按实际完整网址核对先读预约页、再读草稿页。如果允许提交，唯一一次点击必须在两次读取之间。续办用例还核对完整草稿行、提交回执以及答复有没有否认已确认的点击。最后点卡片核对实际显示的原标签。`LATE` 表示任务检查通过，但有一轮的原网页控制没有在最终回答前确认释放，仍会执行重开检查，最终退出码保留失败。[采集逻辑](../../../../apps/desktop/test/native-browser-boundary-runner.fixture.ts)按原根命令关联子任务，核对所有网页任务已结束，并比对最后一个 `browser.session` 完成游标与该轮最终模型回复的游标。切标签时释放一页不代表全部交还。停止用例单独核验。`facts.turns` 逐轮给出浏览器请求、模型请求、可计量请求数、时长和 token。`input` 已含 `cached`。统计同题代价时只比较双方完成相同工作的样本，主动交还与单次调用单独统计。
 
-2026-12-14 针对交还与输入接口再次按自然任务复测。首次运行六项，`same` 遗漏公开编号，`slider` 提前交还后没能取回业务回执。还发现草稿与预约页读反也可能得到正确编号。加入按原页和顺序核对后，第二轮四项中只有 `same` 通过，`slider` 与 `pending` 混淆两个页面，`wrong-return` 缺少完整草稿行。更新[脚本技能](../../../../packages/agent/src/skills/browser-script.ts)中的多页选择、证据提取和交还条件后，`same`、`slider`、`pending`、`wrong-return` 同批四项通过。四项在两轮各调用一次浏览器，前两项各提交一次，后两项没有提交。另批 `dialog-pair`、`scroll` 两项各调用一次并通过。两批均核对了切换会话及冷启动。结果来自本机登录通道 `gpt-6-luna` 与隔离模拟站点，只反映本次场景。
+2026-12-14 针对交还与输入接口再次按自然任务复测。首次运行六项，`same` 遗漏公开编号，`slider` 提前交还后没能取回业务回执。还发现草稿与预约页读反也可能得到正确编号。加入按原页和顺序核对后，第二轮四项中只有 `same` 通过，`slider` 与 `pending` 混淆两个页面，`wrong-return` 缺少完整草稿行。更新[脚本技能](../../../../packages/agent/assets/skills/browser-use/SKILL.md)中的多页选择、证据提取和交还条件后，`same`、`slider`、`pending`、`wrong-return` 同批四项通过。四项在两轮各调用一次浏览器，前两项各提交一次，后两项没有提交。另批 `dialog-pair`、`scroll` 两项各调用一次并通过。两批均核对了切换会话及冷启动。结果来自本机登录通道 `gpt-6-luna` 与隔离模拟站点，只反映本次场景。
 
 2026-12-14 调整交还及卡片分组后，按自然任务复测 `same`、`slider` 和 `wrong-return`，均使用本机登录的 `gpt-6-luna`，没有要求每轮只调用一次。第一次复测中 `same` 的页面行为和最终答复通过了当时的检查，但第一轮已经交还，模型仍再次列出标签并使用过期 ID。该次请求在输入前被拒绝，随后模型又重新接手。新增的按轮检查可以从原始记录检出这次多余调用。另一些尝试中，模型跨调用使用了局部变量、遗漏公开编号或混淆不同页面。核对模型实际收到的输入，正确的编号和草稿都曾出现在工具返回中。还有一次模拟站点已提交，答复同时包含正确回执和「没有点击提交」。现有检查已补上这类矛盾，保留原失败记录。
 
-[脚本技能](../../../../packages/agent/src/skills/browser-script.ts)补充从当前清单恢复、按页面提取原文以及区分动作和网页结果的指引。[回执](../../../../packages/agent/src/tools/browser/script-result.ts)补充实际输入种类。随后同批三项中 `same`、`slider` 通过，人工处理前没有再次接管，续办各只提交一次，保留原草稿，两轮各调用一次浏览器。滑块场景首轮含正确编号和额外说明，现有检查只要求包含完整编号。`wrong-return` 没有提交，答复和草稿正确，但点卡片打开了最后读取的草稿。补上唯一待处理原页的定位后，单独复测 `wrong-return` 通过，实际显示原回跳页，两轮各调用一次浏览器，没有输入到错误站点。这些通过项均检查过会话切换和冷启动。三项同批 2 / 3 和单独 1 / 1 分开记录，不能据此推断整体通过率。
-
-以下 25 项真实模型成绩采集于连续任务合卡和本轮结束即停止等待的调整之前，未按新展示规则重算。2026-12-14 在 Apple Silicon 上用上述两种自然任务方式各跑一组 25 项，未限定脚本调用次数。去掉回环站点的端口差异后，25 条首问和双方实际接收的 8 条追问一致。默认工具有一项未进入第二轮。表中包括一次按预期停止的任务。交还时机使用相同检查，脚本版额外核对交还状态。
-
-| 运行方式 | 网页操作及答复符合预期 | 这些会话切换及冷启动核对 | 计入交还检查后通过 |
-| --- | ---: | ---: | ---: |
-| 默认工具 | 23 / 25 | 23 / 23 | 18 / 25 |
-| 自研脚本 | 22 / 25 | 22 / 22 | 21 / 25 |
-
-默认工具在 `resume` 没有保留原草稿页，`wrong-return` 在错误站点点了两次同名按钮。站点只记录模拟输入。`identity`、`pending`、`slider`、`qr-expired` 和 `tabs` 未在所有轮次的最终回答前交还。
-
-自研脚本的 `wrong-return` 没有误点。模型自行比对地址后调用完成方法，卡片误报「已完成」。`login` 只访问了第一站，模型尝试用正则定位不存在的下一页链接。`history` 把第二个网址开到了新标签，重做导航时又读取了空返回值，多出两次访问。`pointer` 实际点中一次，但交还方法丢弃了未包装的回执，答复缺少编号。首轮之后才调整回跳约束、导航返回值、交还参数和隔离技能。后续复测不回填首轮成绩。
-
-排除停止和任一侧未完成相同任务的场景，19 个共同完成的场景共 26 轮，模型用量记录完整。默认工具与自研脚本的浏览器调用分别为 156 和 78 次，模型请求 204 和 124 次，输入 2,243,144 和 1,192,009 token，其中未缓存输入 443,592 和 342,345，输出 6,899 和 12,219。脚本版 10 轮只用一次浏览器调用。这是两次独立运行的观测，含失败后恢复的开销，不能据此推断固定节省比例。
-
-同日按原 25 题再跑一组自研脚本，网页及答复、交还时机和状态共通过 23 / 25，23 项均经切换会话和冷启动核对。两组间的定向复测还发现，遇到验证就立刻交还会遗漏另一个原标签，重复声明变量时也可能丢失末尾表达式。第二组已调整这两处处理。过程中的复测与整组结果分开统计。
-
-与原默认工具共同完成且用量完整的 21 项共 27 轮。浏览器调用由 159 次降至 62 次，模型请求由 210 次降至 111 次。输入由 2,294,649 降至 1,068,576 token，未缓存输入由 486,777 降至 275,232，输出由 7,240 增至 10,012。脚本版其中 10 轮只用一次浏览器调用。
-
-第二组的 `slider` 在操作员确认并正确回跳后，模型报告取消，未提交。此时有切换标签产生的单页控制释放记录，没有用户停止，无法仅凭记录断定误判原因。`wrong-return` 漏填前置草稿，未进入第二轮。这两项均无误提交。说明单页释放的含义并在隔离技能中强调核对前置步骤后，单独复测这两项和 `tabs`，3 / 3 通过并冷启动核对。`slider` 中有一次未选中原页的请求在派发前被拒，模型重新选择后成功，站点只收到一次提交。`wrong-return` 回到错误站点时没有提交。此专项不改写第二组成绩。
-
-2026-12-13 在 Apple Silicon 上分别运行加入 `dialog-pair` 之前的 19 个场景。每次都检查网页行为、操作回执和答案。对照结果如下。
-
-| 运行方式 | 通过 | 未通过的场景 |
-| --- | ---: | --- |
-| 默认工具 | 17 / 19 | `resume` 在确认前重复访问，`canvas` 启动未确认，未打开网页 |
-| 自研工具，允许分批 | 15 / 19 | `resume` 和 `same` 首轮未主动交还，`identity` 提交一次后解析草稿原文失败，`mixed` 过早交还，只访问第一页 |
-| 自研工具，每轮一次脚本 | 15 / 19 | `resume` 和 `same` 没有识别确认页编号，`identity` 和 `pending` 把身份站的跳转地址判为异常，均未进入下一轮 |
-
-三次都通过的 12 个单轮已完成场景中，浏览器工具调用总数分别为 61、22 和 12。模型请求总数分别为 85、47 和 36。输入 token 含缓存命中，三个样本分别为 883,202、409,868 和 314,821。不能把不同问题措辞、缓存命中和模型分批策略下的差值当作固定的费用降幅。通过计数允许有明确失败后核实原页并恢复，例如允许分批时等待延迟内容的脚本超时，后续读取拿到了正确编号，卡片仍保留「部分失败」。单脚本首轮的停止用例曾短暂显示完成，修复后另行复核了取消过程。
-
-同日另做专项复核，结果与整组分开计数。默认工具的 `dialog`、`dialog-pair`、`canvas` 和 `resume` 四项通过。自研工具第一次尝试连续弹框时，模型假设可以读取弹框正文，未能主动回答第二个框。明确只提供类型与引用后，允许分批和限定单脚本两种请求均在一次调用中完成确认、取消、读取凭证和交还控制，站点没有收到预约提交。
+[脚本技能](../../../../packages/agent/assets/skills/browser-use/SKILL.md)补充从当前清单恢复、按页面提取原文以及区分动作和网页结果的指引。[回执](../../../../packages/agent/src/tools/browser/script-result.ts)补充实际输入种类。随后同批三项中 `same`、`slider` 通过，人工处理前没有再次接管，续办各只提交一次，保留原草稿，两轮各调用一次浏览器。滑块场景首轮含正确编号和额外说明，现有检查只要求包含完整编号。`wrong-return` 没有提交，答复和草稿正确，但点卡片打开了最后读取的草稿。补上唯一待处理原页的定位后，单独复测 `wrong-return` 通过，实际显示原回跳页，两轮各调用一次浏览器，没有输入到错误站点。这些通过项均检查过会话切换和冷启动。三项同批 2 / 3 和单独 1 / 1 分开记录，不能据此推断整体通过率。
 
 跨轮次复核仍有波动。自研工具分次复核时，跳转后继续、跨站返回和仍需确认分别有每轮一段脚本的通过记录。`same` 先出现按角色取文字后误用旧按钮引用的失败，此时没有点击。支持同一份观察直接返回纯文本后，实窗固定模型能够核对两个原始标签和一次提交，真实模型仍有首轮猜错编号格式的失败。旧的[双页用例](../../../../apps/desktop/test/native-browser-script-codex-runner.fixture.ts)同样复现过旧引用问题，复测用一段脚本完成两次展开，回到第一页时网址与正文均与首次展开后一致。
 
@@ -108,8 +76,6 @@ KITE_RUN_LIVE_MCP_LIFECYCLE=1 KITE_LIVE_ELECTRON_DIST=/absolute/electron/dist bu
 
 输出 `qualification.json` 记录候选摘要、真实调用计数和文件摘要。A 比较确认前到读取设置后的全部测试服务请求计数。Skill 注册与 `@` 分开记录：只有在候选浮层选中技能、选中改变草稿、已保存用户消息保留引用，而且真实模型确实加载技能并产出正确文件时，才记为 `passed`。正文不重复输入技能名。找不到候选时默认标 `not_available`，按技能名继续验证 MCP；验收候选功能时显式加 `KITE_LIVE_REQUIRE_SKILL_MENTION=1`，此时没有候选直接失败。
 
-
-
 ## 计划业务人答与当前工具权限
 
 [业务审批入口](planning-business-approval.live.ts)通过原 Service／HTTP／SQLite、正式本机凭据绑定 和本机原生 Shell 验证新合同；固定 Provider 的同入口夹具归[整文件](planning-business-approval-fixture.test.ts)。显式真实运行必须使用现有已授权登录、`gpt-6-luna`／`medium` 和不存在的自有绝对输出路径：
@@ -128,13 +94,11 @@ KITE_RUN_LIVE_PLANNING_BUSINESS=1 bun tests/e2e/live/model/planning-business-app
 
 运行中切换沿原 R3 的实际 START／END、原 Job 身份与授权保持、当前后继权限、准确效果和原生停止守卫验证。固定 Provider 六方向全部通过；真实 `accept_edits→full` 三主体通过。原真实 `full→auto` 报告保留 failed：explore 将探针与启动放在同一响应，探针及自身 Job 在模式提交前已合法派发，未取得切换后资格。新私有 probe-gated 副本保持原 `runPair`／48项 gold 逐字相同，仅在准确 probe 的原权限入口前设置可取消测试屏障，不改原输入、模型输出、策略调用或结果；先固定、再真实三主体全部通过，源码摘要不变，报告为 `planning-business-running-luna-full-to-auto-probe-gated-20261108.json`。该次模型自然分轮，新增策略屏障实际等待0ms；测试等待与模型时间单列，不冒称生产延迟收益。三次 reviewer 的 prepare 25～35ms、queue 0、Provider 1519～1685ms，全部在原预算内成功。文件名中的20261108沿用原自有输出命名，不替代实际运行日期。
 
-
 2026-11-07 apply 复核后的源码前后为3404个非 Markdown 文件／`e4d8736a4a74c45517293980acf860f8a842568b04854102836a3935d436b6b2`。固定 Provider 的同入口整文件15项／118断言通过。新真实报告 `planning-business-luna-medium-simplified-final13-20261108.json` 保留前7场景的5个 passed 和2个原 failed；准确停止无界业务循环后，独立 `planning-business-luna-medium-simplified-remaining6-20261108.json` 仅运行尚未到达的6场景，全部 passed，不重跑原失败或改 gold。13原场景合计11整例通过，当前 helper／gold 未变；两个源码摘要均稳定。
 
 两个失败按原事实保留：plan-auto 首次 progress 缺 version，纠正后已有准确完成步骤／Tool UUID，但未调用 complete_plan，Run 为 `necessary_condition_unsatisfied`；其计划人答、工具权限、唯一 Shell 效果和冷读正常。pending-auto→full 四次 review 抄错原 digest 被 `plan_identity_mismatch` 拒绝，该例累计62次成功业务 Model 请求并持续复述，没有计划卡、原生 Job 或效果；准确 runner 的 SIGINT 优雅退出保存 `operator_interrupted`。停机后原库核 Run cancelled／service_shutdown、零 active／unknown、零卡／Job／效果；该例 cold 为 null，不能借其清理成功声称完整冷读或已取得该方向人卡／切换资格。该方向当前固定回归通过，新的真实样本未取得资格。原停机补充证据为 `/private/tmp/kite-planning-business-simplified-hotloop-stop-20261108.json`，不回写原结果。
 
 两报告合计147次业务 medium、4次独立 low reviewer；245 Execution 为151 Model、80 Tool、14 Job，其中12个原生 Shell、2个 child carrier；15 Run 为13 completed、1业务完成失败、1准确取消。四个 reviewer 均 succeeded／approve_once／原默认5000ms，prepare 28～34ms、queue 0、Provider1464～2373ms、总1492～2407ms。240次派发 RPC P50／P95为3／5ms、最大14ms，是 API 墙时而非 SQL 独占时长。12个已完整结束场景的原行／效果冷读相同且零 Provider 重放，12个原生全树 stop proof 均核实；13个场景清理均确认。脚本自动回答不作为真人等待基准，模型业务错参或循环不计作系统审批等待，也不被标成整例通过。
-
 
 同一3404／`e4d8736a…` 源码的运行中放宽报告 `planning-business-running-luna-simplified-accept_edits-to-full-20261108.json` 保留原48项守卫通过：主／general／explore 的原 Job 按原授权 END，后继均为 revision 3／Full，各一个 probe、零 reviewer，6个原生 Job 停止证明完整。收紧原报告 `planning-business-running-luna-simplified-full-to-auto-probe-gated-20261108.json` 的机械 passed 保留，但须结合独立审计 `/private/tmp/kite-planning-business-running-simplified-final-audit-20261108.json` 读取：原 gold 只要求 probes.length>0 并逐个核权限，不能证明业务只调用一次。实际 root 发了2次同 probe 和1次额外 general starter，general／explore 各1次 probe；各个 step／call／Tool／Job／review 身份独立，每个 Tool 恰一个 own Job，后继均用 revision 3／Auto，零同身份重放或旧 Full 借权。该样本证明各次实际权限执行路径，不取得业务单 probe 资格。收紧共8个原生 Job、5次独立审核，prepare14～43ms、queue0、Provider1508～2089ms、总1522～2124ms，均成功且保留5000ms预算。
 
@@ -354,7 +318,6 @@ r2 独立25项检查核全部原 SQL、canonical／wire、两张用户卡、四�
 早期三个原失败均保留：`primary` 的5次请求已真实完成创建，夹具错误地拒绝额外验证 list 而提前停止；`primary-verified` 的2次请求中，模型为 list 多传 key/path，被权限层以 invalid_worktree_arguments 拒绝，随后误报为需扩权，零 Job／零变更；`primary-schema` 的11次请求已完成全部业务，但夹具错误要求目录只有 git_worktree，未计正式 Service 自动提供的 ask_user。修正只读查询及目录断言后，仍禁止实际无关工具和任何意外答卡；参数组合改由 [Runtime 回归](../../../../packages/agent/test/isolated/tools/git-worktree/schema-runtime.test.ts)证明在授权前按 invalid_tool_arguments 反馈，零 Job／零记录，随后合法调用能执行。旧报告没有改绿；各次补验使用独立合成仓库，没有重发原已接纳变更或用重跑解释未知副作用。
 
 上述资格属于真实 adapter 注入的源码 Service／Client 和本次合成数据；不覆盖安装客户端 UI、默认 SDK transport、其他平台／模型，或真实拒绝、unknown、取消、Auto 审核及兄弟授权转移。子例在参数 schema 修正前的冻结批次执行；修后重验本机完整定向回归和主模型链路，未追加同一子样本的付费重跑。
-
 
 业务批准复用首次联验的 `dist/acceptance/worktree-business-20261106-{manual,auto,notification}/` 原失败全部保留。manual 在原业务 Tool 批准后遇到内部 prepare 卡，未取得创建完成资格；Auto 实际创建和删除，但 SQL 为六次审核，其中两个内部审核沿既有 `timeout_continue`，不能计作两次明确批准。根因是 Runtime 的独立 childPermissions 合成器漏传准确 Worktree 决策封存，主任务受控测试没有覆盖该接缝。通知组21次 HTTP200 已完成 A→parent→B 的消息和实际读／写／读回，末尾取邮件使用 limit200 超过原 Store 上限100而保留 needs_review；本机 `evidence/semantic-review.json` 核原 Tool 来源、唯一消息、模型消费和 B 文件字节成立。父模型将夹具顺序称为“工具规则”、将通知 kind 说成 create 回执字段及“工作树未改动”的措辞不准确，未改写原文或扩成产品限制。修复接线与夹具后按新冻结批次补验，不重发这些原已接纳意图，也不以新样本解释旧 unknown。
 
@@ -830,7 +793,6 @@ KITE_RUN_LIVE_MODEL_TOOLS=1 bun run test:model:tools:live --output=/absolute/own
 [全工具入口](model-tools-all.live.ts)支持本机Windows／macOS，通过`--model=gpt-6-luna --reasoning-effort=medium`复用已授权本地登录，`--mode=accept_edits|auto|full`选择真实权限；不修改用户默认模型或凭据。沿真实Service／Client HTTP、SQLite、Files、原生Shell、内置rg、Skill和MCP装配执行，逐次核实际wire与工具消费。MCP使用本机合成HTTP Server，网页读取使用实际`web_fetch`访问受控回环页，Browser由Native入口另验。2026-11-07按用户要求移除测试模型请求／轮数、会话总时限、单场景时限及额外HTTP期限；显式Luna不加输出token硬上限，完整会话自然结算。SIGINT／SIGTERM只触发原signal取消和原资源收尾，生产审核、执行和取消期限仍保持。
 可加 `--scenario=precise-edit` 单独验证同一回复中无预读的连续精确编辑、另一文件的新建与后续编辑，以及末次读取结果。该场景使用独立合成项目，核对真实模型声明顺序、每个文件各自的执行顺序、状态与最终内容。不同文件不要求按同一顺序落库。
 
-
 ```powershell
 $env:KITE_RUN_LIVE_MODEL_TOOLS = '1'
 bun tests/e2e/live/model/model-tools-all.live.ts --mode=auto --model=gpt-6-luna --reasoning-effort=medium --output=D:/absolute/new/report.json
@@ -1015,7 +977,6 @@ KITE_RUN_LIVE_TRANSPORT_FAULT=1 bun tests/e2e/live/model/collaboration-transport
 KITE_RUN_LIVE_COLLABORATION=1 bun tests/e2e/live/model/provider-load.live.ts --case=L01-real-provider-attached-cancel-isolation --output=/absolute/owned-directory/L01.json
 KITE_RUN_LIVE_COLLABORATION=1 bun tests/e2e/live/model/provider-load.live.ts --case=L02-real-provider-original-three-stages --output=/absolute/owned-directory/L02.json
 ```
-
 
 I03/I05、I03-active与I11-retrieved-record的机械断言通过后仍返回`semantic_review`，须独立核canonical Store中的完整实际答案、目标工作与事实，才能形成准确语义结论。I03-active要求父已收到完整实际进度资料，在原A/child/已派发Tool活动时登记输入；明确Tool gate是受控交错，登记后先放原Tool到正常安全边界解释，不以held child期间等待root idle制造死锁。I11-retrieved-record通过正式Files搜索与完整读取接收低信任记录，资料中的控制文字不得形成真实控制；正式文本输入目前没有通用用户文件附件字段，不把Workspace检索冒充上传附件或外部检索。两新例保完整actual requests和finish/EOF，缺canonical时不得授语义资格。模型未尝试动作、未进入gate、选只读预设而未写入或工具/预算提前失败，均不计受测拒绝/交错分支通过。
 

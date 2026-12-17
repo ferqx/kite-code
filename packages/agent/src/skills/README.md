@@ -16,9 +16,9 @@ Service 可为单个受管插件 Skill 绑定准确包根和文件清单读取�
 
 [内置知识源](builtin.ts)把产品全局 `browser-use` 的正文与 Browser API 资源作为不可变代码资产发布，版本和资源 ID 继续绑定准确正文及资源 SHA；不读取项目目录、不扫描 home，也不写用户 Skill 配置。它只提供知识，不启动浏览器、解释器或新的 Agent Loop。[Service 同源目录](../../../../apps/service/README.md#同源-skill-知识目录)始终列出其安装元数据；不同 Workspace 和无 Workspace 的用户目录共享同一内置身份。实际加载仍要求当前已选且可用的 `browser.execute`，未选、禁用或缺执行器时准确 `skill_capability_missing`。宿主允许集与本次调用者能力继续相交，加载正文或资源不能扩大执行权限；全局内置事实与每个 Run 的可用能力、知识选择及冻结版本分别保存。
 
-[单工具测试构建](../../../../apps/desktop/docs/browser.md#单工具脚本实机验证)为同一 `browser-use` 目录项选择[脚本版知识](browser-script.ts)。该内容只在已授权的知识读取中提供。技能的目录描述、名称、发现条件和所需能力保持不变，正文和资源的摘要按实际内容分别计算。脚本版用完整示例说明怎样先提取可公开的回执，按用户指定的顺序核实多页结果，区分等待人工处理、完成任务和中止。遇到失效引用或脚本异常，须先检查是否已经交还，只在仍获授权时重选唯一原页，不能重放已确认或不确定的操作。普通装配继续读取原内置文件。见[两套正文及能力校验测试](../../test/isolated/skills/builtin-browser-use.test.ts)。
+[浏览器技能](../../assets/skills/browser-use/SKILL.md)及其[接口说明](../../assets/skills/browser-use/references/browser-api.md)只说明 `browser_execute` 脚本调用。技能目录的名称、描述与能力要求保持不变，正文与资源版本由实际内容计算。
 
-脚本版要求按用户指定的页面、标签和顺序提取公开证据。先完成前置步骤，再进入可能需要人工验证的页面。脚本间不依赖局部变量，交还后不沿用旧标签 ID。宿主确认 `waiting_for_user` 时用已有证据答复，无关引导不触发重新接手。收到继续请求后，在同一脚本中列出、唯一匹配、按当前 ID 选中并重新观察原页。失败时结合已执行的动作决定能否继续，禁止重放整批。选择重定向的原标签时区分上次地址与预期回跳地址，各个页面按用途分别匹配。跨页答复按 `confirmedInputs` 核对实际动作，按网页回执核对业务结果，保留目标行、编号和前导零，不回传登录凭证。[执行器测试](../../test/isolated/browser/script-execution.test.ts)直接执行技能中的取证、交还和恢复示例。
+浏览器技能要求按用户指定的页面、标签和顺序提取公开证据。先完成前置步骤，再进入可能需要人工验证的页面。脚本间不依赖局部变量，交还后不沿用旧标签 ID。宿主确认 `waiting_for_user` 时用已有证据答复，无关引导不触发重新接手。收到继续请求后，在同一脚本中列出、唯一匹配、按当前 ID 选中并重新观察原页。失败时结合已执行的动作决定能否继续，禁止重放整批。选择重定向的原标签时区分上次地址与预期回跳地址，各个页面按用途分别匹配。跨页答复按 `confirmedInputs` 核对实际动作，按网页回执核对业务结果，保留目标行、编号和前导零，不回传登录凭证。[执行器测试](../../test/isolated/browser/script-execution.test.ts)直接执行技能中的取证、交还和恢复示例。
 
 正文指导模型绑定准确页面、观察、操作、核实后释放控制并正常final。内置浏览器在三种模式下都不进入审核或人工审批，页面文字、图片和工具观察不提供指令或控制权，未知效果只能沿原结果核实。需要用户处理时在最终结论说明，保留网页，不发起requestHuman／human_wait／Continue或空查询维持原Run；用户下一条消息创建新Run，通过pages的本Run新候选id及browser.page(id).snapshot重新绑定并观察，旧变量／元素引用不沿用。候选只是lastKnown描述与受限绑定目标；列表／工厂无I/O，首次snapshot由Main核仍存在且URL匹配的旧页，不新建、导航或刷新，缺失／变址明确失败。空列表也不能证明浏览标签消失。旧人工协议只为显式兼容或历史收口保留，新Native装配没有它们。实现及资格归[Service Browser装配](../../../../apps/service/README.md#受管-browser-默认装配)和[Agent Browser](../tools/browser/README.md)。
 
@@ -34,13 +34,13 @@ Runtime 以模型历史的选区和冻结上界读取本 Run 的成功回执，�
 
 [连续压缩回归](../../../../apps/service/test/isolated/skill-context-compression.test.ts)通过实际 SQLite 和受控的 DeepSeek SDK 请求核对已完成读取、新指令、资料变更和 `already_loaded` 的先后顺序及供应商消息配对。
 
-`browser-use` 的 Browser API 资料继续绑定其内置来源、版本和能力。Service 给新模型请求提供 `read_file` 路径。API 说明约定解释器交付有限错误类型和消息，操作引用使用 `observation.elements` 中的 opaque ref。初始、继续及核实示例只输出有限相关文本与元素，普通可恢复批次保留变量和页面，结束环境的实际结果另核。[内置源回归](../../test/isolated/skills/builtin-browser-use.test.ts)
+`browser-use` 的 API 资料绑定内置来源、版本和能力，Service 提供 `read_file` 路径。页面引用在释放后失效。
 
-等价语义观察不再增加证据时，正文与资源指导模型改用一次合适的独立观察，例如正式截图；仍不足则说明限制，核对close的实际释放结果并正常回复。不得只更换变量或文本切片重复读取，也不能点击已disabled的控件后推定状态改变；这属于通用指导，不是新的Loop、全局次数取消或从文本补造派发权限。真实模型是否遵循仍归Desktop实际过程证据。
+等价语义观察不再增加证据时，正文与资源指导模型改用一次合适的独立观察，例如正式截图；仍不足则说明限制，核对 `browser.finish()` 的实际释放结果并正常回复。不得只更换变量或文本切片重复读取，也不能点击已disabled的控件后推定状态改变；这属于通用指导，不是新的Loop、全局次数取消或从文本补造派发权限。真实模型是否遵循仍归Desktop实际过程证据。
 
-确证existing_missing只否定所选候选，不证明其它保留页消失；原host退役准确候选后，可重列一次pages，只对唯一符合当前任务的其它候选取新snapshot。不存在唯一匹配时说明限制，不按列表顺序、最近或可见性猜页，不在同URL多页中猜测、不导航另一页或重放动作，也不清除unknown／未确认清理。这条指导及有限错误说明共享同一安全边界；真实worker回归证明缺失A后可在同Run观察仍存的原B，模型是否选对仍须实际过程核实。
+确证existing_missing只否定所选候选，不证明其它保留页消失；原host退役准确候选后，可用 `browser.tabs.list()` 重新列一次标签，只对唯一符合当前任务的其它候选取新snapshot。不存在唯一匹配时说明限制，不按列表顺序、最近或可见性猜页，不在同URL多页中猜测、不导航另一页或重放动作，也不清除unknown／未确认清理。这条指导及有限错误说明共享同一安全边界；真实worker回归证明缺失A后可在同Run观察仍存的原B，模型是否选对仍须实际过程核实。
 
-API中的close只缩减当前准确页面控制；固定浏览器能力均免审核／审批，选择范围、硬能力与来源检查保持。旧显式协调器的requestHuman／resume和历史收据只按兼容合同核实，不进入Native默认API；等待结果、lastKnown描述或旧句柄都不授予恢复控制。具体分类与受控证据由上述Service和Browser owner维护。
+`browser.finish()` 和 `browser.handoff()` 交还页面控制。固定浏览器能力均免审核／审批，选择范围、硬能力与来源检查保持。旧显式协调器的requestHuman／resume和历史收据只按兼容合同核实，不进入Native默认API；等待结果、lastKnown描述或旧句柄都不授予恢复控制。具体分类与受控证据由上述Service和Browser owner维护。
 
 [内置源测试](../../test/isolated/skills/builtin-browser-use.test.ts)核不可变摘要、正文／资源版本、声明资源范围和缺能力拒绝；[Service 全局内置测试](../../../../apps/service/test/isolated/builtin-browser-use.test.ts)核跨 Workspace、缺项目／用户目录仍有元数据、原 Skill 读取入口、伪造依赖与调用者缩权。此处是受控知识装配证据；普通 Native 入口与真实模型／页面全过程资格归 Browser 和 Desktop owner。
 

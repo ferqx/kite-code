@@ -120,7 +120,6 @@ export async function createWorkspaceAssembly(options: {
   profile: ProfileSelection;
   profileSkillsAllowed?: () => Promise<boolean>;
   toolIds: readonly string[];
-  browserSkill?: 'script';
   installerResource?: import('@kite-ai/agent/skills').InstallerResource;
   toolConfigurations?: readonly JsonObject[];
   skills?: readonly JsonObject[];

@@ -117,6 +117,9 @@ const labels: Record<string, readonly [readonly string[], string]> = {
   get 'mcp.reconnection'() {
     return [['1'], displayText('activity', 'viewMcpReconnectionHistory')] as const;
   },
+  get search_tools() {
+    return [['unavailable'], displayText('activity', 'searchTools')] as const;
+  },
   get 'mcp.tools.search'() {
     return [['1'], displayText('activity', 'searchMcpTools')] as const;
   },
@@ -268,6 +271,9 @@ const failureTitles: Readonly<Record<string, string>> = {
   },
   get 'mcp.reconnection'() {
     return displayText('activity', 'couldNotReadMcpReconnectionHistory');
+  },
+  get search_tools() {
+    return displayText('activity', 'couldNotSearchMcpTools');
   },
   get 'mcp.tools.search'() {
     return displayText('activity', 'couldNotSearchMcpTools');
@@ -915,6 +921,7 @@ export function desktopToolMessage(
       | 'mcpLogin'
       | 'mcpLoginFailure'
       | 'mcpSearch'
+      | 'searchLimit'
       | 'fileMissing'
       | 'fileCreated'
       | 'planWriteFile'
@@ -1000,7 +1007,34 @@ export function desktopToolMessage(
     (fact.status === 'succeeded' || fact.status === 'failed')
       ? fact.webFetchBatch
       : undefined;
-  const mcpSearchTool = fact.definitionId === 'mcp.tools.search' && fact.definitionVersion === '1';
+  // A missing service is an empty lookup, with no dispatched operation to label as a success.
+  const noSourceMatch =
+    fact.definitionId === 'search_tools' &&
+    fact.definitionVersion === 'unavailable' &&
+    fact.status === 'failed' &&
+    fact.authorization?.dispatched !== true &&
+    text === 'source_not_found';
+  const searchError =
+    fact.status === 'failed' &&
+    fact.definitionId === 'search_tools' &&
+    fact.definitionVersion === 'unavailable'
+      ? text === 'ambiguous_source'
+        ? displayText('activity', 'toolSourceAmbiguous')
+        : text === 'invalid_tool_arguments'
+          ? fact.searchLimit
+            ? displayText('activity', 'toolSearchLimit', [String(fact.searchLimit)])
+            : displayText('activity', 'toolSearchArguments')
+          : undefined
+      : fact.status === 'failed' &&
+          fact.definitionId === 'mcp.tools.search' &&
+          text === 'tool_search_cursor_invalid'
+        ? displayText('activity', 'toolSearchCursor')
+        : undefined;
+  const mcpSearch: DesktopMessage['mcpSearch'] = noSourceMatch
+    ? { items: [], incomplete: false, missingSource: true }
+    : fact.definitionId === 'mcp.tools.search' && fact.definitionVersion === '1'
+      ? fact.mcpSearch
+      : undefined;
   return {
     id,
     role: 'tool',
@@ -1012,23 +1046,27 @@ export function desktopToolMessage(
       fact.agentDispatchAcceptanceUnknown ||
       messageAccepted ||
       webFetchBatch ||
-      (mcpSearchTool && fact.mcpSearch) ||
+      mcpSearch ||
       fact.fileEditBatchRejectedMember ||
       fact.mcpLogin ||
       (fact.definitionId === 'mcp.connect' && fact.mcpConnection?.connected)
         ? ''
-        : (waitText ??
+        : (searchError ??
+          waitText ??
           (shell && (fact.shellResultVerified || /^[\s\uFEFF]*[[{]/u.test(text)) ? '' : text)),
     ...(waitText ? { agentWait: true as const } : {}),
     ...(fact.mcpLogin ? { mcpLogin: fact.mcpLogin } : {}),
     ...(fact.mcpLoginFailure ? { mcpLoginFailure: fact.mcpLoginFailure } : {}),
     ...(webFetchBatch ? { webFetchBatch } : {}),
-    ...(mcpSearchTool && fact.mcpSearch ? { mcpSearch: fact.mcpSearch } : {}),
+    ...(mcpSearch ? { mcpSearch } : {}),
     settled: !['planned', 'dispatching', 'running'].includes(fact.status),
     ...(fact.fileEditBatchAppliedMember ? { fileEditBatchAppliedMember: true } : {}),
     ...(fact.fileEditBatchRejectedMember ? { fileEditBatchRejectedMember: true } : {}),
     ...desktopToolPresentation(fact),
-    ...(fact.status === 'failed' && !shell && !verifiedNativeAgentUnstartedSpawn(fact)
+    ...(!noSourceMatch &&
+    fact.status === 'failed' &&
+    !shell &&
+    !verifiedNativeAgentUnstartedSpawn(fact)
       ? { failureTitle }
       : {}),
     target:
@@ -1067,8 +1105,9 @@ export function desktopToolMessage(
           dispatchCommitted: fact.authorization.dispatched,
         }
       : {}),
-    status:
-      fact.status === 'failed' && (fact.decisionRefresh || fact.fileEditBatchRejectedMember)
+    status: noSourceMatch
+      ? undefined
+      : fact.status === 'failed' && (fact.decisionRefresh || fact.fileEditBatchRejectedMember)
         ? 'not_executed'
         : fact.status === 'succeeded'
           ? 'completed'

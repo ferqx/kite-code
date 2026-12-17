@@ -10,6 +10,7 @@ import { type FileEditBatchPlan, fileEditBatchPlans } from '../../file-edit-batc
 import { canonicalJson } from '../../json';
 import { modelToolArgumentError } from '../../model-tools';
 import { grantDigest } from '../../permission-grants';
+import { searchArgumentError } from '../../runtime/tool-discovery';
 import { type FileEditBatchSeal, fileEditBatchSeal } from '../../storage/file-edit-batch';
 import { AgentError, type ExecutionRecord, type Json, type ToolCall } from '../../storage/types';
 import { type PreparedToolExecution, toolInputValidator } from '../../tool-behavior';
@@ -369,7 +370,9 @@ export async function performTool(
                 ),
               )?.id,
             )
-          : undefined,
+          : call.model.name === 'search_tools' && call.model.error === 'invalid_tool_arguments'
+            ? searchArgumentError(input)
+            : undefined,
       ),
       dispatched: false,
     };
@@ -581,13 +584,19 @@ export async function performTool(
             : {}),
           ...([
             'mcp.sources.list',
+            'mcp.tools.search',
             'mcp.connect',
             'mcp.resources.list',
             'mcp.prompts.list',
           ].includes(definition.id) &&
-          call.model?.name === 'search_mcp' &&
+          (call.model?.name === 'search_mcp' || call.model?.name === 'search_tools') &&
           call.model.mcpEnvelope
-            ? { mcpSearch: JSON.parse(call.model.mcpEnvelope) }
+            ? {
+                mcpSearch: JSON.parse(call.model.mcpEnvelope),
+                ...('run' in scope && call.model.name === 'search_tools'
+                  ? { discovery: scope.sessionPrefix?.catalogue }
+                  : {}),
+              }
             : {}),
           resourceCapacity: this.options.resources.capacity,
           dispatchAuthorization,

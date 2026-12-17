@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { stripVTControlCharacters } from 'node:util';
+import { mcpToolTitle } from '@kite-ai/agent/mcp-entry';
 import {
   type AgentClient,
   decodeMcpToolsPage,
@@ -193,7 +194,7 @@ export async function nativeMcpToolLabel(
         typeof name === 'string' &&
         createHash('sha256').update(JSON.stringify(name)).digest('hex').slice(0, 32) === proxy[2]
       ) {
-        const tool = nativeMcpToolName(name);
+        const tool = mcpToolTitle({ title: tools[0]?.title }) ?? nativeMcpToolName(name);
         if (tool)
           return {
             label: `MCP · ${service} · ${tool}`,
@@ -266,29 +267,33 @@ export async function nativeMcpToolLabel(
             entry.definitionVersion !== execution.definitionVersion
           )
             continue;
-          if (!entry.labelComplete && !budget.reserveDescriptor(entry.descriptorBytes)) return;
-          const name = entry.labelComplete
-            ? entry.label
-            : (
-                await readMcpToolDescriptor({
-                  currentStoreId: storeId,
-                  sessionId,
-                  binding: page.binding,
-                  entry,
-                  signal,
-                  readArtifact: (sessionId, request, options) =>
-                    budget.read((signal) =>
-                      client.readArtifact(sessionId, request, { ...options, signal }),
-                    ),
-                })
-              ).name;
+          // Older catalogues only index the raw name. Read the local descriptor
+          // within the existing budget and keep the verified name if it is unavailable.
+          const descriptor = budget.reserveDescriptor(entry.descriptorBytes)
+            ? await readMcpToolDescriptor({
+                currentStoreId: storeId,
+                sessionId,
+                binding: page.binding,
+                entry,
+                signal,
+                readArtifact: (sessionId, request, options) =>
+                  budget.read((signal) =>
+                    client.readArtifact(sessionId, request, { ...options, signal }),
+                  ),
+              }).catch(() => undefined)
+            : undefined;
+          const name = descriptor?.name ?? (entry.labelComplete ? entry.label : undefined);
+          if (!name) return;
           signal.throwIfAborted();
           if (
             createHash('sha256').update(JSON.stringify(name)).digest('hex').slice(0, 32) !==
             proxy[2]
           )
             return;
-          const toolName = nativeMcpToolName(name);
+          const toolName =
+            (descriptor &&
+              mcpToolTitle({ title: descriptor.title, annotations: descriptor.annotations })) ??
+            nativeMcpToolName(name);
           if (!toolName) return;
           const serverName = nativeMcpServerName(
             run,

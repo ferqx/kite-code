@@ -1,4 +1,3 @@
-import { browserToolIds } from '@kite-ai/agent/browser';
 import { shellToolIds } from '@kite-ai/agent/permissions/shell';
 
 /** Minimal embedded-host defaults; registrations do not imply capability selection. */
@@ -34,7 +33,7 @@ export function ordinaryHostConfigurationDefaults(
           ? shellToolIds.filter((id) => id !== 'git.worktree' || gitWorktreeAvailable)
           : []),
         'web_fetch',
-        ...(browserAllowed ? (unifiedBrowser ? ['browser.execute'] : browserToolIds) : []),
+        ...(browserAllowed && unifiedBrowser ? ['browser.execute'] : []),
         ...(shellAvailable || (browserAllowed && unifiedBrowser) ? ['skills.load'] : []),
         ...(taskAvailable
           ? [

@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,6 +12,7 @@ import {
 import { browserExecutorWorkerAsset } from '@kite-ai/agent/browser/executor';
 import { createTemporaryCredentialBackend, type JsonObject } from '@kite-ai/agent/config';
 import type { ReadContext } from '@kite-ai/agent/extensions';
+import * as mcp from '@kite-ai/agent/mcp';
 import { createPermissionPolicy } from '@kite-ai/agent/permissions';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
@@ -51,9 +52,11 @@ function expectInertView(views: readonly { payload: unknown }[]) {
 
 test('ordinary clients select Browser tools, embedding remains minimal, and a host ceiling cannot be raised by selection', async () => {
   expect(defaultConfiguration.tools).toEqual([{ id: 'ask_user' }]);
-  expect(ordinaryHostConfigurationDefaults(false, false).tools.map((tool) => tool.id)).toEqual(
-    expect.arrayContaining([...browserToolIds]),
-  );
+  expect(
+    ordinaryHostConfigurationDefaults(false, false, true, true).tools.filter((t) =>
+      t.id.startsWith('browser.'),
+    ),
+  ).toEqual([{ id: 'browser.execute' }]);
   expect(
     ordinaryHostConfigurationDefaults(false, false, false).tools.some((tool) =>
       tool.id.startsWith('browser.'),
@@ -120,7 +123,6 @@ test('host factory and repeated Query are inert; missing assets produce a finite
     expect(browser.runtimeAssets).toEqual([...new Set(expectedAssets)]);
     const reason = nativeBrowserUnavailableReason();
     expect(browser.available).toBe(reason === undefined);
-    expect(browser.structuredAvailable).toBe(browser.available && process.platform === 'darwin');
     expect(browser.snapshot.unavailableReason).toBe(reason);
     expect(
       browser.capabilities
@@ -128,13 +130,7 @@ test('host factory and repeated Query are inert; missing assets produce a finite
           (capability) =>
             !['browser.execute', 'browser.code_session'].includes(capability.definitionId),
         )
-        .every(
-          (capability) =>
-            capability.hardAllowed ===
-            (capability.definitionId.startsWith('browser.structured.')
-              ? browser.structuredAvailable
-              : browser.available),
-        ),
+        .every((capability) => capability.hardAllowed === browser.available),
     ).toBe(true);
     expect(
       browser.capabilities.find((capability) => capability.definitionId === 'browser.execute')
@@ -191,7 +187,7 @@ test('host factory and repeated Query are inert; missing assets produce a finite
   }
 });
 
-async function fixture(browserEnabled: boolean | 'missing' = true) {
+async function fixture(browserEnabled: boolean | 'missing' = true, desktop = false) {
   const root = temporary(),
     workspace = join(root, 'workspace');
   mkdirSync(workspace);
@@ -246,7 +242,13 @@ async function fixture(browserEnabled: boolean | 'missing' = true) {
   const save = () => writeFileSync(file, JSON.stringify(configuration));
   save();
   const browser = assets(root);
+  const guardian = desktop
+    ? spyOn(mcp, 'mcpStdioGuardianAsset').mockReturnValue(realpathSync(process.execPath))
+    : undefined;
   const host = createDefaultProcessConfiguration({
+    ...(desktop
+      ? { desktopBrowser: { endpoint: 'http://127.0.0.1:9/kite-page', token: 'a'.repeat(72) } }
+      : {}),
     profile,
     userConfigurationPath: file,
     ordinaryHostTools: true,
@@ -259,6 +261,7 @@ async function fixture(browserEnabled: boolean | 'missing' = true) {
           ? { ...browser, executable: join(root, 'missing-native') }
           : browser,
   });
+  guardian?.mockRestore();
   const store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
   const expectedStoreId = (await store.getMetadata()).storeId;
   const runtime = createRuntime({ ...host, store, permissions: host.permissions! });
@@ -384,7 +387,7 @@ test('default Service exposes one global Browser extension and selected native t
     const names = (request.tools as { function: { name: string } }[]).map(
       (tool) => tool.function.name,
     );
-    const selectedBrowserIds = nativeBrowserUnavailableReason() ? [] : [...browserToolIds];
+    const selectedBrowserIds: string[] = [];
     expect(names.filter((name) => name.startsWith('browser_')).sort()).toEqual(
       selectedBrowserIds.map((id) => id.replace('.', '_')).sort(),
     );
@@ -442,13 +445,12 @@ test('default Service exposes one global Browser extension and selected native t
 }, 20000);
 
 test.skipIf(process.platform !== 'darwin' || !!nativeBrowserUnavailableReason())(
-  'structured navigation and its Skill condition retained-tab guidance on the selected Browser catalogue',
+  'only the script API is documented for the selected browser skill',
   async () => {
-    const f = await fixture();
+    const f = await fixture(true, true);
     try {
       f.configuration.tools = [
         { id: 'browser.execute', enabled: true },
-        { id: 'browser.structured.tabs', enabled: false },
         { id: 'skills.load', enabled: true },
         { id: 'skills.resource', enabled: true },
       ];
@@ -456,24 +458,14 @@ test.skipIf(process.platform !== 'darwin' || !!nativeBrowserUnavailableReason())
       f.emit({ name: 'load_skill', input: { skill_id: 'browser-use' } });
       expect((await f.run()).run?.status).toBe('completed');
       const request = f.requests.at(-1)!;
-      const definitions = (
-        request.tools as { function: { name: string; description: string } }[]
-      ).map((tool) => tool.function);
-      expect(definitions.some(({ name }) => name === 'browser_tabs')).toBe(false);
-      expect(definitions.find(({ name }) => name === 'browser_navigate')?.description).toContain(
-        'use browser_tabs if it is available in the current tool catalog. Otherwise report',
-      );
+      expect(JSON.stringify(request.tools)).not.toContain('browser_navigate');
       const knowledge = (request.messages as { role: string; content: unknown }[]).filter(
         ({ content }) => typeof content === 'string' && content.includes('# Browser use'),
       );
       expect(knowledge.map(({ role }) => role)).toEqual(['user']);
       const body = knowledge[0]?.content;
-      expect(body).toContain(
-        'If browser_tabs is unavailable, report that the retained tab cannot be selected',
-      );
-      expect(body).toContain(
-        "Switching tabs releases the previous page's control and leaves that tab open",
-      );
+      expect(body).toContain('browser.tabs.select');
+      expect(body).not.toContain('browser_navigate');
       expect(existsSync(f.browser.runtimeDirectory!)).toBe(false);
     } finally {
       await f.close();
@@ -580,17 +572,18 @@ test('private Browser roots are protected from ordinary external file reads even
 test('actual Full-mode dispatch cannot lift a disabled host Browser capability through user tool selection', async () => {
   const f = await fixture(false);
   try {
-    f.configuration.tools = [{ id: 'browser.structured.navigate', enabled: true }];
+    f.configuration.tools = [{ id: 'browser.execute', enabled: true }];
     f.save();
-    f.emit({ name: 'browser_navigate', input: { url: 'https://example.test/' } });
+    f.emit({
+      name: 'browser_execute',
+      input: { code: 'await browser.open("https://example.test/")' },
+    });
     const result = await f.run();
     expect(result.run?.status).toBe('completed');
     const executions = await f.store.listExecutions('s', 100);
-    const tool = executions.find(
-      (execution) => execution.definitionId === 'browser.structured.navigate',
-    );
-    expect(tool?.status).toBe('failed');
-    expect(JSON.stringify(tool?.result)).toContain('browser_disabled_by_host');
+    const tool = executions.find((execution) => execution.definitionId === 'browser.execute');
+    expect(tool).toBeUndefined();
+    expect(JSON.stringify(executions)).toContain('tool_not_available');
     expect(executions.some((execution) => execution.definitionId === 'browser.session')).toBe(
       false,
     );
@@ -613,27 +606,29 @@ test('new browser tools stay outside the original session and a new session appl
         tool.function.name.startsWith('browser_'),
       ),
     ).toBe(false);
-    f.configuration.tools = [{ id: 'browser.structured.navigate', enabled: true }];
+    f.configuration.tools = [{ id: 'browser.execute', enabled: true }];
     f.save();
-    f.emit({ name: 'browser_navigate', input: { url: 'https://example.test/' } });
+    f.emit({
+      name: 'browser_execute',
+      input: { code: 'await browser.open("https://example.test/")' },
+    });
     expect((await f.run()).run?.status).toBe('completed');
     const old = await f.store.listExecutions('s', 100);
     expect(
-      old.some(
-        (e) => e.definitionId === 'browser.structured.navigate' && e.authorization?.dispatched,
-      ),
+      old.some((e) => e.definitionId === 'browser.execute' && e.authorization?.dispatched),
     ).toBe(false);
     expect(JSON.stringify(old)).toContain('tool_not_available');
     expect(f.requests.at(-1)!.tools).toEqual(first.tools);
     await f.anotherSession();
-    f.emit({ name: 'browser_navigate', input: { url: 'https://example.test/' } });
+    f.emit({
+      name: 'browser_execute',
+      input: { code: 'await browser.open("https://example.test/")' },
+    });
     expect((await f.run('new')).run?.status).toBe('completed');
     const executions = await f.store.listExecutions('new', 100);
-    const tool = executions.find(
-      (execution) => execution.definitionId === 'browser.structured.navigate',
-    );
-    expect(tool?.status).toBe('failed');
-    expect(JSON.stringify(tool?.result)).toContain('browser_runtime_unavailable');
+    const tool = executions.find((execution) => execution.definitionId === 'browser.execute');
+    expect(tool).toBeUndefined();
+    expect(JSON.stringify(executions)).toContain('tool_not_available');
     expect(executions.some((execution) => execution.definitionId === 'browser.session')).toBe(
       false,
     );
@@ -650,19 +645,20 @@ for (const [browserEnabled, reason] of [
   [false, 'browser_disabled_by_host'],
   ['missing', 'browser_runtime_unavailable'],
 ] as const)
-  test(`a structured browser call respects the page host ceiling: ${reason}`, async () => {
+  test(`a script browser call respects the page host ceiling: ${reason}`, async () => {
     const f = await fixture(browserEnabled);
     try {
-      f.configuration.tools = [{ id: 'browser.structured.navigate', enabled: true }];
+      f.configuration.tools = [{ id: 'browser.execute', enabled: true }];
       f.save();
-      f.emit({ name: 'browser_navigate', input: { url: 'https://example.test/' } });
+      f.emit({
+        name: 'browser_execute',
+        input: { code: 'await browser.open("https://example.test/")' },
+      });
       expect((await f.run()).run?.status).toBe('completed');
       const executions = await f.store.listExecutions('s', 100);
-      const tool = executions.find(
-        (execution) => execution.definitionId === 'browser.structured.navigate',
-      );
-      expect(tool?.status).toBe('failed');
-      expect(JSON.stringify(tool?.result)).toContain(reason);
+      const tool = executions.find((execution) => execution.definitionId === 'browser.execute');
+      expect(tool).toBeUndefined();
+      expect(JSON.stringify(executions)).toContain('tool_not_available');
       expect(executions.some((execution) => execution.definitionId === 'browser.session')).toBe(
         false,
       );
@@ -675,9 +671,12 @@ for (const [browserEnabled, reason] of [
 test('a live control change blocks dispatch and preserves the same session model catalogue', async () => {
   const f = await fixture(false);
   try {
-    f.configuration.tools = [{ id: 'browser.structured.navigate' }, { id: 'skills.load' }];
+    f.configuration.tools = [{ id: 'browser.execute' }, { id: 'skills.load' }];
     f.save();
-    const navigate = { name: 'browser_navigate', input: { url: 'https://example.test/' } };
+    const navigate = {
+      name: 'browser_execute',
+      input: { code: 'await browser.open("https://example.test/")' },
+    };
     f.emit(navigate, () => {
       f.configuration.disabledSkillIds = ['browser-use', 'computer-use'];
       f.save();
@@ -687,8 +686,8 @@ test('a live control change blocks dispatch and preserves the same session model
     const first = requests()[0]!;
     const system = (body: Record<string, unknown>) =>
       (body.messages as { role: string; content: unknown }[]).filter((m) => m.role === 'system');
-    expect(JSON.stringify(first.tools)).toContain('browser_navigate');
-    expect(JSON.stringify(requests().at(-1)?.messages)).toContain('Browser control is disabled');
+    expect(JSON.stringify(first.tools)).not.toContain('browser_execute');
+    expect(JSON.stringify(await f.store.listExecutions('s'))).toContain('tool_not_available');
     for (const id of ['browser-use', 'computer-use']) {
       f.emit({ name: 'load_skill', input: { skill_id: id } });
       expect((await f.run()).run?.status).toBe('completed');
@@ -704,10 +703,13 @@ test('a live control change blocks dispatch and preserves the same session model
     f.emit(navigate);
     expect((await f.run()).run?.status).toBe('completed');
     const executions = await f.store.listExecutions('s', 100);
-    const calls = executions.filter((e) => e.definitionId === 'browser.structured.navigate');
-    expect(calls).toHaveLength(2);
-    expect(JSON.stringify(calls)).toContain('browser_control_disabled');
-    expect(JSON.stringify(calls)).toContain('browser_disabled_by_host');
+    const calls = executions.filter((e) => e.definitionId === 'browser.execute');
+    expect(calls).toHaveLength(0);
+    expect(
+      executions
+        .filter((e) => e.definitionId === 'browser_execute')
+        .every((e) => !e.authorization?.dispatched),
+    ).toBe(true);
     expect(executions.some((e) => e.definitionId === 'browser.session')).toBe(false);
     expect(requests().at(-1)?.tools).toEqual(first.tools);
   } finally {
@@ -718,7 +720,7 @@ test('a live control change blocks dispatch and preserves the same session model
 test.skipIf(process.platform !== 'darwin' || !!nativeBrowserUnavailableReason())(
   'an old session keeps its browser skill prefix while load follows the current switch',
   async () => {
-    const f = await fixture();
+    const f = await fixture(true, true);
     try {
       f.configuration.tools = [{ id: 'browser.execute' }, { id: 'skills.load' }];
       const prefixes: unknown[] = [];

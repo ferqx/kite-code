@@ -239,8 +239,8 @@ function ThoughtPreview({ text }: { text: string }) {
   const long = text.length > 1000 || text.split('\n').length > 12;
   return (
     <div className="trajectory-thought-preview" data-expanded={!long || expanded}>
-      <div id={id} className="trajectory-thought-body">
-        <MessageContent text={text} streaming={false} />
+      <div id={id} className="trajectory-thought-body reasoning-text">
+        {text}
       </div>
       {long && (
         <Button
@@ -433,7 +433,7 @@ function ModelOutputPreview({
         {reasoning && (
           <details>
             <summary>{localize('savedReviewReasoning')}</summary>
-            <MessageContent text={reasoning} streaming={false} />
+            <div className="reasoning-text">{reasoning}</div>
           </details>
         )}
       </section>
