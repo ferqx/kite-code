@@ -145,7 +145,7 @@ test('actual DOM browses unanswered original questions and submits all exact val
     expect(counter()).toBe('3/3');
     expect(button('查看下一题').disabled).toBe(true);
     expect(host.ownerDocument.activeElement?.textContent).toBe('q3 original question');
-    expect(host.querySelector('.questionnaire-incomplete')?.textContent).toBe('还有 3 题待答');
+    expect(host.textContent).not.toContain('题待答');
     expect(button('提交回答').disabled).toBe(true);
     await choose('自定义输入');
     const customRow = host.querySelector('.questionnaire-custom-choice[data-selected="true"]')!;
@@ -165,13 +165,14 @@ test('actual DOM browses unanswered original questions and submits all exact val
     await click('查看下一题');
     expect(host.querySelector('textarea')!.value).toBe(text);
     expect(button('提交回答').disabled).toBe(false);
-    expect(host.querySelector('.questionnaire-incomplete')).toBeNull();
+    expect(host.textContent).not.toContain('题待答');
     expect(answers).toHaveLength(0);
     await act(async () => {
       const input = host.querySelector('textarea')!;
       input.value = '  \n  ';
       input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
     });
+    expect(host.textContent).not.toContain('题待答');
     expect(button('提交回答').disabled).toBe(true);
     await act(async () => {
       const input = host.querySelector('textarea')!;
@@ -206,7 +207,9 @@ test('actual DOM browses unanswered original questions and submits all exact val
     );
     expect(host.querySelector('textarea')!.value).toBe(text);
     expect(button('提交回答').disabled).toBe(true);
-    expect(host.querySelector('.question-submission')?.textContent).toBe('回答提交结果尚未确认。');
+    expect(host.querySelector('.question-submission')?.textContent).toBe(
+      '尚未确认回答是否提交成功。',
+    );
   });
 });
 
@@ -469,6 +472,8 @@ test('ask_user retains original text fields and skip when an option is unsupport
         input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
       });
       expect(submit.disabled).toBe(value === '超过三个字');
+      expect(input.getAttribute('aria-invalid')).toBe(value === '超过三个字' ? 'true' : null);
+      expect(host.querySelector('.questionnaire-error')).toBeNull();
     }
     await act(async () => submit.click());
     expect(answers).toEqual([{ kind: 'question', answers: { q1: { text: '原文🙂' } } }]);

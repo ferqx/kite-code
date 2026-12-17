@@ -1089,9 +1089,9 @@ export function useDesktopState(
       }
     >(),
   );
-  const [dispatchingQuestions, setDispatchingQuestions] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
+  const [dispatchingQuestions, setDispatchingQuestions] = useState<
+    ReadonlyMap<string, 'submit' | 'alternative' | 'settled'>
+  >(() => new Map());
   return {
     generation,
     setDirectoryObservation,

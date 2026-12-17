@@ -554,11 +554,16 @@ export function useConversationInput(
     if (approvalPresentation.hidden(card)) return false;
     if (!isNativeAskUserQuestion(card)) return true;
     const key = questionDraftKey(card);
+    if (dispatchingQuestions.get(key) === 'settled') return false;
     return (
-      !dispatchingQuestions.has(key) &&
-      !state?.interactionSubmissions.some((row) => questionDraftKey(row.interaction) === key) &&
+      !state?.interactionSubmissions.some(
+        (row) =>
+          questionDraftKey(row.interaction) === key &&
+          (!dispatchingQuestions.has(key) || (row.phase !== 'saved' && row.phase !== 'submitting')),
+      ) &&
       !state?.answerSubmissions?.some(
         (row) =>
+          (!dispatchingQuestions.has(key) || row.phase !== 'submitting') &&
           row.scope.storeId === card.originStoreId &&
           row.scope.sessionId === card.presentationSessionId &&
           row.interaction.id === card.id &&

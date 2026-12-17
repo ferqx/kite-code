@@ -296,7 +296,7 @@ try {
   await questionProgress.getByText('2/3', { exact: true }).waitFor();
   await page.getByRole('button', { name: '查看下一题', exact: true }).click();
   await questionProgress.getByText('3/3', { exact: true }).waitFor();
-  assert.equal(await page.getByText('还有 3 题待答', { exact: true }).isVisible(), true);
+  assert.equal(await page.getByText(/还有\s*\d+\s*题待答/).count(), 0);
   assert.equal(
     await page.getByRole('button', { name: '提交回答', exact: true }).isDisabled(),
     true,

@@ -252,11 +252,11 @@ export function useSessionSelection(
           interactionDrafts.current.delete(questionDraftKey(submission.interaction));
       if (value.interactionSubmissions.length)
         setDispatchingQuestions((previous) => {
-          const observed = value.interactionSubmissions.map((row) =>
-            questionDraftKey(row.interaction),
-          );
+          const observed = value.interactionSubmissions
+            .filter((row) => row.phase !== 'saved' && row.phase !== 'submitting')
+            .map((row) => questionDraftKey(row.interaction));
           if (!observed.some((key) => previous.has(key))) return previous;
-          const next = new Set(previous);
+          const next = new Map(previous);
           for (const key of observed) next.delete(key);
           return next;
         });

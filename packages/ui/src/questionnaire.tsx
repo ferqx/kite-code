@@ -7,9 +7,10 @@ import {
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import type { Interaction, Json } from '@kite-ai/client';
-import { type FormEvent, useId, useRef, useState } from 'react';
+import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import { AnswerChoices, useAnswerSubmission } from './answer-form';
 import { Button } from './desktop/components/ui/button';
+import { ButtonSpinner } from './desktop/components/ui/spinner';
 import { Textarea } from './desktop/components/ui/textarea';
 import {
   Tooltip,
@@ -91,11 +92,13 @@ export function Questionnaire({
   onDraftChange,
   disabled,
   onSubmit,
+  pending,
 }: {
   form: QuestionForm;
   initialDraft?: QuestionAnswerDraft;
   onDraftChange?: (draft: QuestionAnswerDraft) => void;
   disabled: boolean;
+  pending?: 'submit' | 'alternative';
   onSubmit: (answers: Json) => void | Promise<void>;
 }) {
   const localize = useTranslation('interaction');
@@ -110,9 +113,23 @@ export function Questionnaire({
         },
   );
   const current = useRef(draft);
-  const { busy, submitting, error, send } = useAnswerSubmission(disabled, onSubmit, (cause) =>
-    cause instanceof Error ? cause.message : localize('questionnaireAnswerSubmissionFailed'),
+  const { busy, submitting, error, send } = useAnswerSubmission(
+    disabled || !!pending,
+    onSubmit,
+    (cause) =>
+      cause instanceof Error ? cause.message : localize('questionnaireAnswerSubmissionFailed'),
   );
+  const [alternative, setAlternative] = useState(false);
+  const action = pending ?? (submitting ? (alternative ? 'alternative' : 'submit') : undefined);
+  const [loading, setLoading] = useState(false);
+  useEffect(() => {
+    if (!action) return;
+    const timer = setTimeout(() => setLoading(true), 500);
+    return () => {
+      clearTimeout(timer);
+      setLoading(false);
+    };
+  }, [action]);
   const formId = useId();
   const focusQuestion = useRef(false);
   const focusFreeAnswer = useRef(false);
@@ -153,7 +170,6 @@ export function Questionnaire({
   const count = form.fields.length;
   const multiStep = count > 1;
   const lastStep = draft.step === count - 1;
-  const showRemaining = multiStep && lastStep && remaining > 0 && !disabled && !submitting;
   const field = form.fields[draft.step]!;
   const input = draft.fields[draft.step]!;
   const title = field.title ?? form.title ?? localize('answerQuestions');
@@ -171,7 +187,6 @@ export function Questionnaire({
       id={`${formId}-text`}
       aria-label={textLabel}
       aria-invalid={lengthError ? true : undefined}
-      aria-describedby={lengthError ? `${formId}-length-error` : undefined}
       placeholder={hasChoices ? textLabel : localize('enterAnswer')}
       rows={1}
       value={input.text}
@@ -186,18 +201,15 @@ export function Questionnaire({
       }
     />
   );
-  const textError = editor && lengthError && (
-    <span className="questionnaire-error" id={`${formId}-length-error`} role="status">
-      {lengthError.kind === 'minimum' ? localize('atLeast') : localize('atMost')}{' '}
-      {lengthError.bound} {localize('charactersCurrently')} {lengthError.length}{' '}
-      {localize('characters')}
-    </span>
-  );
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (disabled || busy.current || current.current.step !== form.fields.length - 1) return;
+    if (disabled || pending || busy.current || current.current.step !== form.fields.length - 1)
+      return;
     const answer = questionValues(form, fieldsForAnswer(current.current));
-    if (answer) await send(answer.value as Json);
+    if (answer) {
+      setAlternative(false);
+      await send(answer.value as Json);
+    }
   }
   const cancel = form.alternative?.title === 'Cancel answering';
   return (
@@ -241,7 +253,7 @@ export function Questionnaire({
               variant="ghost"
               size="icon-xs"
               aria-label={localize('previous')}
-              disabled={submitting || draft.step === 0}
+              disabled={!!action || draft.step === 0}
               onClick={() => goToStep(current.current.step - 1)}
             >
               <HugeiconsIcon icon={ArrowLeft01Icon} aria-hidden="true" />
@@ -253,7 +265,7 @@ export function Questionnaire({
               variant="ghost"
               size="icon-xs"
               aria-label={localize('viewNext')}
-              disabled={submitting || lastStep}
+              disabled={!!action || lastStep}
               onClick={() => goToStep(current.current.step + 1)}
             >
               <HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" />
@@ -263,7 +275,7 @@ export function Questionnaire({
       </header>
       {(hasChoices || formTitle || form.description || field.description) && (
         <div className="questionnaire-content" key={draft.step}>
-          <fieldset aria-labelledby={`${formId}-question`} disabled={disabled || submitting}>
+          <fieldset aria-labelledby={`${formId}-question`} disabled={disabled || !!action}>
             {formTitle && <p className="questionnaire-description">{formTitle}</p>}
             {form.description && <p className="questionnaire-description">{form.description}</p>}
             {field.description && <p className="questionnaire-description">{field.description}</p>}
@@ -319,7 +331,7 @@ export function Questionnaire({
             key={draft.step}
             className="questionnaire-reply"
             aria-labelledby={`${formId}-question`}
-            disabled={disabled || submitting}
+            disabled={disabled || !!action}
           >
             <div
               className={
@@ -359,7 +371,6 @@ export function Questionnaire({
               )}
               {editor}
             </div>
-            {textError}
           </fieldset>
         )}
         {form.alternative && (
@@ -369,13 +380,19 @@ export function Questionnaire({
               variant="ghost"
               size="sm"
               type="button"
-              disabled={disabled || submitting}
+              disabled={disabled || !!action}
               title={
                 cancel ? localize('skipQuestionsAndContinueTask') : form.alternative.description
               }
-              onClick={() => void send(form.alternative!.value as Json)}
+              onClick={() => {
+                setAlternative(true);
+                void send(form.alternative!.value as Json);
+              }}
             >
-              {cancel ? localize('skip') : form.alternative.title}
+              <ButtonSpinner active={loading && action === 'alternative'} />
+              <span className="button-label">
+                {cancel ? localize('skip') : form.alternative.title}
+              </span>
             </Button>
             {!cancel && form.alternative.description && (
               <ChoiceInformation
@@ -385,11 +402,6 @@ export function Questionnaire({
             )}
           </div>
         )}
-        {showRemaining && (
-          <p className="questionnaire-incomplete" id={`${formId}-incomplete`} role="status">
-            {localize('remaining')} {remaining} {localize('unanswered')}
-          </p>
-        )}
         <div className="questionnaire-navigation">
           {!lastStep ? (
             <Button
@@ -397,7 +409,7 @@ export function Questionnaire({
               title={localize('next')}
               size="sm"
               type="button"
-              disabled={submitting}
+              disabled={!!action}
               onClick={() => goToStep(current.current.step + 1)}
             >
               <HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" />
@@ -409,14 +421,10 @@ export function Questionnaire({
               title={localize('submitAnswer')}
               size="sm"
               type="submit"
-              aria-describedby={showRemaining ? `${formId}-incomplete` : undefined}
-              disabled={disabled || submitting || remaining > 0}
+              disabled={disabled || !!action || remaining > 0}
             >
-              <span>
-                {submitting && !disabled
-                  ? localize('planReviewSubmitting')
-                  : localize('submitAnswer')}
-              </span>
+              <ButtonSpinner active={loading && action === 'submit'} />
+              <span className="button-label">{localize('submitAnswer')}</span>
             </Button>
           )}
         </div>

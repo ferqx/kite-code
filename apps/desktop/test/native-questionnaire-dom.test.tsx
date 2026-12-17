@@ -175,6 +175,8 @@ test('Native opens a single text editor and retains drafts while the original an
           content: `  main ${input.sessionId}\n雪🙂  `,
         } satisfies NativeDraft;
       if (input.method === 'interaction.answer') {
+        if (JSON.stringify(input.answer).includes('保留失败草稿'))
+          throw Error('interaction_answer_invalid');
         posts++;
         const card = cards[selected]!;
         await holdAnswer;
@@ -243,6 +245,11 @@ test('Native opens a single text editor and retains drafts while the original an
     await edit('  \n  ');
     await click('提交回答');
     expect(posts).toBe(0);
+    await edit('保留失败草稿');
+    await click('提交回答');
+    expect(host.body.textContent).toContain('回答未保存，可以停止当前任务。');
+    expect(host.querySelector('.questionnaire-error')).toBeNull();
+    expect(text().value).toBe('保留失败草稿');
     await edit('  original A\n雪🙂  ');
     const updatedMainDraft = `${mainDraft}后续草稿`;
     await act(async () => setPromptText(editor, updatedMainDraft));
@@ -279,7 +286,16 @@ test('Native opens a single text editor and retains drafts while the original an
     await click('提交回答');
     expect(posts).toBe(1);
     expect(submissions).toHaveLength(0);
-    expect(text()).toBeNull();
+    const submit = host.querySelector<HTMLButtonElement>('.questionnaire button[type=submit]')!;
+    const spinning = () => !!submit.querySelector('[data-button-spinner][data-active]');
+    expect(text().matches(':disabled')).toBe(true);
+    expect(submit.disabled).toBe(true);
+    expect(spinning()).toBe(false);
+    expect(host.querySelector('.question-submission')).toBeNull();
+    await act(async () => Bun.sleep(550));
+    expect(spinning()).toBe(true);
+    await click('提交回答');
+    expect(posts).toBe(1);
     expect(promptValue(mainInput())).toBe(updatedMainDraft);
     await click('Question B');
     expect(text().value).toBe('other B');
