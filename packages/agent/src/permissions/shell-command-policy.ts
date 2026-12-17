@@ -85,7 +85,7 @@ function invocation(node: Node, partial: boolean): readonly string[] | null {
 type LiteralRead =
   | { readonly argv: readonly string[] }
   | {
-      readonly operator: '&&' | '|';
+      readonly operator: '&&' | '||' | ';' | '|';
       readonly left: LiteralRead;
       readonly right: LiteralRead;
     };
@@ -95,33 +95,33 @@ function literalRead(node: Node, remaining = 64): LiteralRead | null {
     const argv = invocation(node, false);
     return argv && { argv };
   }
-  const operator = node.type === 'pipeline' ? '|' : node.type === 'list' ? '&&' : undefined;
-  if (!operator || node.children.length !== 3 || node.children[1]?.type !== operator) return null;
-  const left = literalRead(node.children[0]!, remaining - 1);
-  const right = literalRead(node.children[2]!, remaining - 1);
-  return left && right ? { operator, left, right } : null;
+  if (!['program', 'pipeline', 'list'].includes(node.type)) return null;
+  const parts = node.children;
+  if (!parts.length || parts.length % 2 === 0 || parts.length > 127) return null;
+  let left = literalRead(parts[0]!, remaining - 1);
+  for (let i = 1; i < parts.length; i += 2) {
+    const operator = parts[i]?.type;
+    if (!left || (operator !== '&&' && operator !== '||' && operator !== '|' && operator !== ';'))
+      return null;
+    const right = literalRead(parts[i + 1]!, remaining - 1);
+    if (!right) return null;
+    left = { operator, left, right };
+  }
+  return left;
 }
 
 /** Preserve the only compound form used by the existing POSIX search rewrite. */
-function readOnlyCommands(root: Node): readonly (readonly string[])[] | null {
-  if (root.hasError || root.children.length !== 1) return null;
+function readOnlyCommands(expression: LiteralRead | null): readonly (readonly string[])[] | null {
+  if (!expression) return null;
   const leaves: (readonly string[])[] = [];
-  const stack = [root.firstChild!];
+  const stack = [expression];
   while (stack.length) {
-    const node = stack.pop()!;
-    if (node.type === 'command') {
-      const words = invocation(node, false);
-      if (!words) return null;
-      leaves.push(words);
-    } else if (
-      node.type === 'list' &&
-      node.children.length === 3 &&
-      node.children[1]?.type === '&&'
-    ) {
-      stack.push(node.children[2]!, node.children[0]!);
-    } else return null;
+    const item = stack.pop()!;
+    if ('argv' in item) leaves.push(item.argv);
+    else if (item.operator === '&&') stack.push(item.right, item.left);
+    else return null;
   }
-  return leaves.length ? leaves : null;
+  return leaves;
 }
 
 const executable = (value: string) =>
@@ -343,7 +343,8 @@ export async function createShellCommandPolicy(input: {
     readOnlyCommands: readonly (readonly string[])[] | null;
     hardDenied: string | null;
     powerShell?: PowerShellClassification;
-    windowsRead?: LiteralRead;
+    /** Literal operands and operators alone do not confer permission. */
+    readExpression?: LiteralRead;
   }>;
 }> {
   if (input.powerShell) {
@@ -455,18 +456,15 @@ export async function createShellCommandPolicy(input: {
           commands.sort((left, right) => left.startIndex - right.startIndex);
           const exact = commands.map((node) => invocation(node, false));
           const hardDenied = scanTree(tree.rootNode, cwd, parser, 0);
-          const windowsRead =
-            input.windowsRead && plain && tree.rootNode.children.length === 1
-              ? literalRead(tree.rootNode.firstChild!)
-              : null;
+          const expression = plain ? literalRead(tree.rootNode) : null;
           return {
             plainCommands:
               plain && exact.every((words) => words !== null)
                 ? (exact as readonly (readonly string[])[])
                 : null,
-            readOnlyCommands: plain ? readOnlyCommands(tree.rootNode) : null,
+            readOnlyCommands: readOnlyCommands(expression),
             hardDenied,
-            ...(windowsRead ? { windowsRead } : {}),
+            ...(expression ? { readExpression: expression } : {}),
           };
         } finally {
           tree.delete();

@@ -8,9 +8,9 @@ import {
   type WindowsPowerShell,
 } from '../jobs/windows-powershell';
 import { AgentError } from '../storage/types';
+import { gitQuery as buildGitQuery } from './git-read';
 import { reviewFileCandidates } from './shell-file-evidence';
 import { readOnlyRipgrepPaths } from './shell-search';
-import { windowsGitQuery } from './windows-git-read';
 
 // ParseInput comes from the same PowerShell installation as the job. The helper
 // projects syntax only. It never resolves a model-supplied name by importing a module.
@@ -544,7 +544,7 @@ export function createPowerShellCommandPolicy(
           }
         } else if (gitAvailable && bare && ['git', 'git.exe'].includes(name)) {
           const args = nativeArguments(invocation);
-          const query = args && windowsGitQuery(args);
+          const query = args && buildGitQuery(args);
           if (
             !query ||
             syntax.commands.length !== 1 ||

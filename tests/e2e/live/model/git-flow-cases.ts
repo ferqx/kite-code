@@ -61,6 +61,23 @@ export async function exerciseFlow({
     assert(!existsSync(path));
     assert(!git(source, 'worktree', 'list', '--porcelain').includes(path));
   };
+  if (scenario === 'reads') {
+    const query = 'pwd && git branch --show-current && cat a.txt b.txt';
+    await shell('pwd && cat AGENTS.md', source);
+    await shell("pwd && git status --short && rg --files -g 'AGENTS.md' | head -100", source);
+    await shell(
+      'git diff --stat && git log --oneline -1 && git show HEAD:a.txt && git ls-files && git worktree list',
+      source,
+    );
+    const tree = await create('reads');
+    await enter(tree);
+    await restart();
+    await shell(query, tree);
+    await exit();
+    await shell(query, source);
+    await remove(tree);
+    return;
+  }
   if (scenario === 'crash') {
     await enter(await create('crash'));
     throw Error('missing interruption');

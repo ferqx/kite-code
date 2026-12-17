@@ -304,6 +304,19 @@ test('loads the real packaged Bash WASM and accepts only literal argv sequences'
       ['head', '-1'],
       ['git', 'status'],
     ],
+    readExpression: {
+      operator: ';',
+      left: {
+        operator: '&&',
+        left: { argv: ['printf', '%s', 'hello'] },
+        right: {
+          operator: '|',
+          left: { argv: ['cat', 'file.txt'] },
+          right: { argv: ['head', '-1'] },
+        },
+      },
+      right: { argv: ['git', 'status'] },
+    },
     readOnlyCommands: null,
     hardDenied: null,
   });
@@ -339,10 +352,13 @@ test('Windows Bash read path excludes mutations, external helpers and altered ar
     windowsRead: { gitAvailable: true },
   });
   const read = async (source: string) => {
-    const { windowsRead } = await policy.classify(source);
-    return windowsRead && windowsBashRead(windowsRead, shell, git);
+    const { readExpression } = await policy.classify(source);
+    return readExpression && windowsBashRead(readExpression, shell, git);
   };
   expect(await read('rg -n needle input.txt | head -40')).toBeDefined();
+  expect(await read('pwd && git branch --show-current && cat a.txt b.txt')).toMatchObject({
+    gitQuery: true,
+  });
   expect(await read('git diff --stat')).toMatchObject({ gitQuery: true });
   expect(await read('date +%A')).toEqual({ command: "'C:/fixture/date.exe' '+%A'" });
   expect(await read("date -u '+%Y-%m-%d %H:%M'")).toEqual({
@@ -354,6 +370,7 @@ test('Windows Bash read path excludes mutations, external helpers and altered ar
     'date 11281742',
     'date +%A -s tomorrow',
     'date "$(cat date.txt)"',
+    'git status | head -1',
     'git diff --output=report.txt',
     'git diff --ext-diff',
     'git show --textconv HEAD:input.txt',

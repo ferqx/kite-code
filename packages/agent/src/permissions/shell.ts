@@ -90,7 +90,8 @@ import {
 import { literalPrefixArgv, prefixProgramIdentity } from './shell-file-evidence';
 import { shellExplorationPresentation } from './shell-presentation';
 import { createShellRiskPreparer, type ShellRiskSnapshot } from './shell-risk-facts';
-import { readOnlySearchCommand, windowsBashRead } from './shell-search';
+import { readOnlySearchCommand } from './shell-search';
+import { createReadPlanner, defaultShellScope, type ReadLaunch } from './workspace-shell-read';
 
 export interface ShellConfigurationOptions {
   /** Trusted platform assembly; command input cannot choose an OS boundary. */
@@ -167,11 +168,6 @@ function commandRequest(request: AuthorizationRequest, scoped: boolean) {
 }
 /** Read-only verification of trusted supervision assets; does not create a Job or process. */
 type ShellAsset = Awaited<ReturnType<typeof asset>>;
-type WindowsRead = {
-  command: string;
-  pinRipgrep?: 'command' | 'script';
-  git?: ShellAsset & { argv?: readonly string[] };
-};
 export async function inspectShellAssets(
   options: ShellConfigurationOptions,
   signal?: AbortSignal,
@@ -903,6 +899,22 @@ export async function createShellConfiguration(input: {
     const riskPreparer = createShellRiskPreparer(riskOptions);
     const readWrites = () => (host ? input.readGitWrites?.(cwd) : undefined);
     const gitWrites = readWrites();
+    const queryGit =
+      host && !windows
+        ? options.platform === 'darwin'
+          ? (await macosGitCandidates())[0]
+          : '/usr/bin/git'
+        : undefined;
+    const readPlan = createReadPlanner(
+      {
+        root: cwd,
+        shell: shell.path,
+        git: queryGit,
+        common: gitWrites?.[0]?.path,
+        protectedPaths: riskOptions.protectedPaths,
+      },
+      git,
+    );
     const executionDirectory = async (workdir?: string) => {
       const requested = workdir === undefined ? cwd : resolve(cwd, workdir);
       if (powerShell && workdir !== undefined && requested.startsWith('\\\\'))
@@ -937,39 +949,12 @@ export async function createShellConfiguration(input: {
         )
         .digest('hex');
     }
-    function windowsRead(
-      source: string,
-      classified: Awaited<ReturnType<typeof commandPolicy.classify>>,
-      bashShell = shell!.path,
-      bashGit = git,
-    ): WindowsRead | undefined {
-      if (!options.windows || classified.hardDenied) return;
-      const ps = classified.powerShell;
-      if (ps?.readOnly)
-        return ps.gitQuery
-          ? git && { command: source, git: { ...git, argv: ps.gitQuery } }
-          : { command: source, ...(ps.pinRipgrep ? { pinRipgrep: ps.pinRipgrep } : {}) };
-      const read =
-        classified.windowsRead && windowsBashRead(classified.windowsRead, bashShell, bashGit?.path);
-      return (
-        read && { command: read.command, ...(read.gitQuery && bashGit ? { git: bashGit } : {}) }
-      );
-    }
-    function defaultShellScope(scope: unknown) {
-      return (
-        !!scope &&
-        typeof scope === 'object' &&
-        'filesystem' in scope &&
-        scope.filesystem === 'workspace_write' &&
-        'network' in scope &&
-        scope.network === 'none'
-      );
-    }
     function digestShellCommand(
       request: Pick<AuthorizationRequest, 'kind' | 'definitionId' | 'definitionVersion'>,
       value: NonNullable<ReturnType<typeof commandRequest>>,
       directory: Awaited<ReturnType<typeof executionDirectory>>,
-      classified?: Awaited<ReturnType<typeof commandPolicy.classify>>,
+      classified: Awaited<ReturnType<typeof commandPolicy.classify>> | undefined,
+      verifiedRead: ReadLaunch | undefined,
     ) {
       // A logical ensure key selects a new operation; it does not change this command's
       // authority. All execution semantics and private environment values remain hashed.
@@ -983,6 +968,7 @@ export async function createShellConfiguration(input: {
             definitionVersion: request.definitionVersion,
             configurationId: options.configurationId,
             command: value.command,
+            ...(verifiedRead && !windows ? { verifiedRead: verifiedRead.command } : {}),
             workdir: value.workdir ?? null,
             cancellation: value.cancellation,
             timeoutMs: value.timeoutMs,
@@ -1007,7 +993,7 @@ export async function createShellConfiguration(input: {
               : {}),
             ...(options.windows
               ? {
-                  read: classified ? (windowsRead(value.command, classified) ?? null) : null,
+                  read: verifiedRead ?? null,
                   git: git ?? null,
                 }
               : {}),
@@ -1050,16 +1036,22 @@ export async function createShellConfiguration(input: {
         request.signal.throwIfAborted();
         return undefined;
       }
-      const classified = options.windows
-        ? await commandPolicy.classify(value.command, request.signal, directory.path)
-        : undefined;
-      return digestShellCommand(request, value, directory, classified);
+      const classified = await commandPolicy.classify(
+        value.command,
+        request.signal,
+        directory.path,
+      );
+      const plan =
+        host && !value.gui
+          ? readPlan(value.command, classified, directory.path, value.executionScope)
+          : undefined;
+      return digestShellCommand(request, value, directory, classified, plan);
     }
     const riskSnapshots = new Map<
       string,
       { preparer: typeof riskPreparer; snapshots: readonly ShellRiskSnapshot[] }
     >();
-    const readOnlyWindowsJobs = new Map<string, WindowsRead>();
+    const readOnlyWindowsJobs = new Map<string, ReadLaunch>();
     const managedWrites = new Map<string, Awaited<ReturnType<typeof managedWorktreeWrites>>>();
     const workerScopes = new Map<
       string,
@@ -1378,11 +1370,18 @@ export async function createShellConfiguration(input: {
                   defaultShellScope(leaf.executionScope),
               );
             if (native && !confinedNative) hostExecutionScope(context, 'shell.command', true);
-            const read = defaultShellScope(scope) ? windowsRead(command, classified) : undefined;
+            const verifiedRead =
+              parsed.gui || !host
+                ? undefined
+                : readPlan(command, classified, directory.path, parsed.executionScope);
+            const read = windows && defaultShellScope(scope) ? verifiedRead : undefined;
             const fullShell = options.windows?.fullShellExecutable;
             const searchShell =
               fullShell && scope.filesystem === 'full_access' ? fullShell : shell.path;
-            const search = parsed.gui ? undefined : readOnlySearchCommand(classified, searchShell);
+            const search = parsed.gui
+              ? undefined
+              : ((windows ? undefined : verifiedRead?.command) ??
+                readOnlySearchCommand(classified, searchShell));
             // Compare with the final Store-accepted authorization, not a later policy read.
             // This detects observed directory changes; it does not pin an OS directory handle.
             if (host || context.dispatchAuthorization) {
@@ -1397,6 +1396,7 @@ export async function createShellConfiguration(input: {
                 parsed,
                 directory,
                 classified,
+                verifiedRead,
               );
               const leaves = [
                 ...dispatchScopeLeaves(
@@ -1466,7 +1466,14 @@ export async function createShellConfiguration(input: {
               if (pinnedGit && pinnedGit.digest !== read?.git?.digest)
                 throw new AgentError('shell_asset_changed');
               if (read) {
-                launch = windowsRead(command, classified, staged.shell, pinnedGit);
+                launch = readPlan(
+                  command,
+                  classified,
+                  directory.path,
+                  parsed.executionScope,
+                  staged.shell,
+                  pinnedGit,
+                );
                 if (!launch) throw new AgentError('shell_asset_changed');
               }
             }
@@ -1829,7 +1836,7 @@ export async function createShellConfiguration(input: {
         const denial = ps ? powerShellScopeDenial(ps, scope) : classified.hardDenied;
         if (value.gui)
           return {
-            commandDigest: digestShellCommand(request, value, directory, classified),
+            commandDigest: digestShellCommand(request, value, directory, classified, undefined),
             hardAllowed: denial === null,
             ...(denial ? { denialReason: 'shell_command_hard_denied' } : {}),
             macosGuiShell: true,
@@ -1841,11 +1848,13 @@ export async function createShellConfiguration(input: {
             effects: ['process', 'external', 'network'],
             executionScope: value.executionScope,
           };
-        const verifiedRead =
-          defaultShellScope(value.executionScope) &&
-          (options.windows
-            ? windowsRead(value.command, classified)
-            : readOnlySearchCommand(classified, shell.path));
+        const plan = host
+          ? readPlan(value.command, classified, directory.path, value.executionScope)
+          : undefined;
+        const verifiedRead = host
+          ? plan
+          : defaultShellScope(value.executionScope) &&
+            readOnlySearchCommand(classified, shell.path);
         const nativeAutoConfined =
           native &&
           confinedBashCompatibility &&
@@ -1854,7 +1863,7 @@ export async function createShellConfiguration(input: {
           policy?.mode === 'auto' &&
           defaultShellScope(value.executionScope);
         return {
-          commandDigest: digestShellCommand(request, value, directory, classified),
+          commandDigest: digestShellCommand(request, value, directory, classified, plan),
           ...(host &&
           windows &&
           !native &&
@@ -1900,9 +1909,9 @@ export async function createShellConfiguration(input: {
               }),
             )
             .digest('hex'),
-          // Auto reviews the dispatching Job before either restricted read or workspace execution.
+          // Only the confined dispatching Job can carry a native Bash read proof.
           ...(nativeAutoConfined
-            ? { safeRead: false, autoTimeoutScope: 'stop' as const }
+            ? { safeRead: !!verifiedRead, autoTimeoutScope: 'stop' as const }
             : native
               ? {
                   windowsNativeUserProcess: true as const,
@@ -1936,7 +1945,13 @@ export async function createShellConfiguration(input: {
         return {
           prefix: argv.slice(0, 2),
           environmentDigest: digest({
-            execution: digestShellCommand(request, { ...value, command: '' }, directory),
+            execution: digestShellCommand(
+              request,
+              { ...value, command: '' },
+              directory,
+              undefined,
+              undefined,
+            ),
             program: await prefixProgramIdentity(
               argv[0]!,
               directory.path,

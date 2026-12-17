@@ -62,7 +62,7 @@ const revParseOptions = new Set([
   '--git-dir',
 ]);
 
-export function windowsGitQuery(args: readonly string[]): string[] | undefined {
+export function gitQuery(args: readonly string[], nativeNoLazyFetch = true): string[] | undefined {
   const offset = args[0] === '--no-pager' ? 1 : 0;
   const verb = args[offset];
   const rest = args.slice(offset + 1);
@@ -75,6 +75,13 @@ export function windowsGitQuery(args: readonly string[]): string[] | undefined {
   };
   let flags: string[] = [];
   switch (verb) {
+    case 'worktree':
+      if (
+        rest[0] !== 'list' ||
+        !rest.slice(1).every((arg) => ['--porcelain', '--verbose', '-v', '-z'].includes(arg))
+      )
+        return;
+      break;
     case 'status':
       if (!paths(statusOptions, () => false)) return;
       break;
@@ -109,7 +116,7 @@ export function windowsGitQuery(args: readonly string[]): string[] | undefined {
   return [
     '--no-pager',
     '--no-optional-locks',
-    '--no-lazy-fetch',
+    ...(nativeNoLazyFetch ? ['--no-lazy-fetch'] : []),
     '-c',
     'core.fsmonitor=false',
     '-c',

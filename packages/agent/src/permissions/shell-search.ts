@@ -1,10 +1,10 @@
 import { realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { ripgrepAsset } from '../jobs/ripgrep';
+import { gitQuery } from './git-read';
 import type { LiteralRead } from './shell-command-policy';
-import { windowsGitQuery } from './windows-git-read';
 
-const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+export const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 
 // Bundled-rg options only: unknown arity cannot prove where `--` ends options.
 // Execution hooks (--pre/--hostname-bin) and external decompression (-z/--search-zip) stay excluded.
@@ -90,7 +90,11 @@ export function readOnlySearchCommand(
   return rewritten.join(' && ');
 }
 
-function readOnlySearchLeaf(command: readonly string[], shellExecutable: string, windows = false) {
+export function readOnlySearchLeaf(
+  command: readonly string[],
+  shellExecutable: string,
+  windows = false,
+) {
   const [name, ...args] = command;
   const rg = ripgrepAsset();
   if (name === 'rg' || name === 'rg.exe' || name === rg) {
@@ -116,8 +120,7 @@ function readOnlySearchLeaf(command: readonly string[], shellExecutable: string,
   return undefined;
 }
 
-const textReaders = new Set(['cat', 'head', 'tail', 'wc', 'grep']);
-const textOptions: Record<string, ReadonlySet<string>> = {
+export const textOptions: Record<string, ReadonlySet<string>> = {
   cat: new Set(['-n', '-b', '-s', '-A', '-T', '-E', '-v']),
   head: new Set(['-n', '--lines', '-c', '--bytes', '-q', '-v']),
   tail: new Set(['-n', '--lines', '-c', '--bytes', '-q', '-v']),
@@ -174,17 +177,17 @@ export function windowsBashRead(
       return { command: [quote(executable), ...args.map(quote)].join(' ') };
     }
     if (git && (name === 'git' || name === 'git.exe')) {
-      const query = windowsGitQuery(args);
+      const query = gitQuery(args);
       if (query)
         return {
-          command: ['exec', quote(git.replaceAll('\\', '/')), ...query.map(quote)].join(' '),
+          command: [quote(git.replaceAll('\\', '/')), ...query.map(quote)].join(' '),
           gitQuery: true,
         };
       return;
     }
     const search = readOnlySearchLeaf(expression.argv, shell, true);
     if (search) return { command: search };
-    if (!name || !textReaders.has(name)) return;
+    if (!name || !Object.hasOwn(textOptions, name)) return;
     const options = textOptions[name]!;
     for (const arg of args) {
       if (arg === '--') break;
@@ -205,6 +208,9 @@ export function windowsBashRead(
   }
   const left = windowsBashRead(expression.left, shell, git);
   const right = windowsBashRead(expression.right, shell, git);
-  if (!left || !right || left.gitQuery || right.gitQuery) return;
-  return { command: `${left.command} ${expression.operator} ${right.command}` };
+  if (!left || !right || (expression.operator === '|' && (left.gitQuery || right.gitQuery))) return;
+  return {
+    command: `${left.command} ${expression.operator} ${right.command}`,
+    ...(left.gitQuery || right.gitQuery ? { gitQuery: true } : {}),
+  };
 }

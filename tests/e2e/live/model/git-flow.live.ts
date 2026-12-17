@@ -29,6 +29,7 @@ assert(
     (mode === 'auto' || mode === 'accept_edits' || mode === 'full') &&
     [
       'cycle',
+      'reads',
       'agents',
       'conflict',
       'external',
@@ -145,6 +146,8 @@ async function adapter(phase: string): Promise<ModelAdapter> {
     describeRequest: live.model.describeRequest?.bind(live.model),
     async *stream(request, context) {
       append(join(evidence, 'requests.ndjson'), { phase, request });
+      if (scenario === 'reads')
+        assert.notEqual(phase, 'review', 'verified query unexpectedly requested model review');
       log('request', [phase, request.requestId, request.tools.length]);
       for await (const event of live.model.stream(request, context)) {
         append(join(evidence, 'events.ndjson'), { phase, id: request.requestId, event });
@@ -378,6 +381,7 @@ async function turn(
         const i = object(e.input);
         save(join(evidence, 'card-' + card.id + '.json'), { card, e });
         log('approval', [e.definitionId, i]);
+        if (scenario === 'reads') throw Error('verified query requested approval');
         if (e.definitionId === 'git.worktree') {
           const path = String(i.path ?? '');
           assert(

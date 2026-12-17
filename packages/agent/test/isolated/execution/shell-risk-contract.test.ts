@@ -17,6 +17,7 @@ test('Shell owner decides from independent risk, authorization and scope, never 
     ['ordinary', 'low', 'matched', 'ask_user'],
     ['ordinary', 'unknown', 'uncertain', 'ask_user'],
     ['ordinary', 'high', 'exceeded', 'reject'],
+    ['ordinary', 'high', 'uncertain', 'ask_user'],
     ['high', 'high', 'matched', 'approve_once'],
     ['high', 'medium', 'matched', 'ask_user'],
     ['high', 'high', 'uncertain', 'ask_user'],

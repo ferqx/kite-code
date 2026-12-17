@@ -153,7 +153,46 @@ nativeTest(
   15000,
 );
 nativeTest(
-  'read-only task children use ordinary mode review for cat and compound Shell reads',
+  'Auto reviews an entire mixed command and outside or sensitive reads before dispatch',
+  async () => {
+    for (const scenario of ['mixed', 'external', 'sensitive', 'network'] as const) {
+      const f = await fixture({
+        mode: 'auto',
+        hostBoundary: true,
+        persistentPermissions: true,
+        review: 'reject',
+      });
+      try {
+        writeFileSync(join(f.workspace, 'input.txt'), 'owned');
+        writeFileSync(join(f.workspace, '.env'), 'synthetic');
+        const cmd =
+          scenario === 'mixed'
+            ? 'cat input.txt && printf changed > effect'
+            : scenario === 'sensitive'
+              ? 'cat .env'
+              : scenario === 'external'
+                ? 'cat ../outside.txt'
+                : 'cat input.txt';
+        if (scenario === 'external') writeFileSync(join(f.workspace, '../outside.txt'), 'outside');
+        if (scenario === 'network')
+          f.a.permissions({ filesystem: 'workspace_write', network: 'internet' });
+        f.a.command(cmd);
+        await f.submit();
+        await f.done();
+        const rows = await f.store.listExecutions('s');
+        expect(f.a.reviews, scenario).toHaveLength(1);
+        expect(rows.find((row) => row.definitionId === 'shell.execute')?.status).toBe('failed');
+        expect(rows.some((row) => row.definitionId === 'shell.command')).toBe(false);
+        expect(existsSync(join(f.workspace, 'effect'))).toBe(false);
+      } finally {
+        await f.close();
+      }
+    }
+  },
+  30000,
+);
+nativeTest(
+  'read-only task children execute verified compound reads without review in every mode',
   async () => {
     for (const mode of ['accept_edits', 'auto', 'full'] as const) {
       const f = await fixture({
@@ -188,26 +227,10 @@ nativeTest(
           result: { details: { processTreeStopped: true } },
         });
         expect(JSON.stringify(f.a.requests)).toContain('owned-inspection');
-        expect(f.a.reviews).toHaveLength(mode === 'auto' ? 1 : 0);
-        if (mode === 'auto') expect(jobs[0]?.authorization?.policy?.reason).toBe('parent_review');
-        if (mode === 'auto') {
-          expect(JSON.stringify(f.a.reviews)).toContain('cat input.txt && pwd');
-          expect(f.a.reviews[0]?.authorizationContext).toMatchObject({
-            taskInputs: expect.arrayContaining([
-              expect.objectContaining({
-                source: 'delegation',
-                recipientRelation: 'current',
-                content: 'Inspect source read-only. Do not modify files.',
-              }),
-            ]),
-          });
-          expect(JSON.stringify(f.a.reviews[0]?.material)).not.toContain(
-            'Inspect source read-only. Do not modify files.',
-          );
-          expect(JSON.stringify(f.a.requests)).toContain(
-            'Inspect source read-only. Do not modify files.',
-          );
-        }
+        expect(f.a.reviews).toHaveLength(0);
+        expect(JSON.stringify(f.a.requests)).toContain(
+          'Inspect source read-only. Do not modify files.',
+        );
         expect(
           (
             await f.store.listInteractions({

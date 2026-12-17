@@ -36,7 +36,9 @@ AND 与真实子 Agent 组合按本次返回的完整 `PermissionDecision` 对�
 
 Auto 材料指纹进入原 operation key 和批准证据。脚本及其他依赖未确认的程序不扩大跨独立调用缓存。准确自身 Job 可沿实际模型／人工／有效 grant 依据避免重复审核。Job 启动对真实材料批准标记及本 Job 已捕获入口做 hash／对象身份复核，变化在启动前失败。该检查与 OS 最终打开文件之间仍有竞态。
 
-Windows [Shell 权限装配](shell.ts)从实际 PowerShell AST 或 Bash 字面量命令、管道和 `&&` 组合识别可执行的只读调用。`rg` 复用同一有界 argv 语法，预处理、外部解压、未知参数和重定向退出免审路径。PowerShell 用固定 `rg` 别名和清理后的配置环境执行，Git Bash 固定读取程序并保留管道运算。有限 [Git 查询](windows-git-read.ts)使用原生只读令牌和进程上限，详见 [Jobs owner](../jobs/README.md#默认-windows-git-bash)。判定参与命令派发摘要，工作目录、资产或范围漂移在启动前失败。显式指定工作目录时，重建 Windows Job 的资产校验同时响应本次 Job 与配置恢复的取消信号，在途读取收尾后才结束准备。
+[本地查询](workspace-shell-read.ts)将字面量表达式、实际工作目录、执行根和默认请求范围合并成同一启动计划。各段必须可验证，保留 `&&`、`||`、`;`、管道的顺序及短路语义。参数动态、越界、混合写入或无法确认时回到原审批。固定可执行路径和逐参数引用避免工作区同名程序参与直通。普通文本查询中，操作数后可能被不同平台解释为选项的参数交回原策略。`diff` 仅验证显式文件，避免目录比较隐式选择其他路径。POSIX Git 使用[有限查询参数](git-read.ts)，禁止可选锁、外部差异转换和隐式网络，遇到外部过滤、配置包含或需检查子模块的仓库沿普通策略。查询计划进入授权摘要，派发前重算。[分类与真实进程回归](../../test/isolated/permissions/workspace-shell-read.test.ts)
+
+Windows [Shell 权限装配](shell.ts)从实际 PowerShell AST 或 Bash 字面量命令、管道和 `&&` 组合识别可执行的只读调用。`rg` 复用同一有界 argv 语法，预处理、外部解压、未知参数和重定向退出免审路径。PowerShell 用固定 `rg` 别名和清理后的配置环境执行，Git Bash 固定读取程序并保留管道运算。有限 [Git 查询](git-read.ts)使用原生只读令牌和进程上限，详见 [Jobs owner](../jobs/README.md#默认-windows-git-bash)。判定参与命令派发摘要，工作目录、资产或范围漂移在启动前失败。显式指定工作目录时，重建 Windows Job 的资产校验同时响应本次 Job 与配置恢复的取消信号，在途读取收尾后才结束准备。
 
 Auto 的内置 Shell 由安全分类器直放或进入审核。模型批准不再二次确认，ask_user 默认单次审批，普通内置 Shell 可选会话同命令授权。单条字面量 CLI 调用还可选择工作区持久前缀，按两个完整参数匹配。会话及前缀复用均核对疑问类别，命令材料指纹包含可观察的程序身份。环境摘要绑定执行目录、Shell 资产、权限、时限和可观察的 PATH 程序候选路径及文件身份。无法据此证明解释器别名或启动脚本内的替换。两者均不跳过默认检查，只在再次转人工时核对原授权与当前证据。独立人审和 macOS 图形操作不提供该范围。组合权限仍遵守其他策略的 modelOnly 限制。实际 Job 的范围、当前权限和最终派发证明都需核验。旧同命令人工授权不满足 Auto Shell 审核。原装 Git Bash 保留真实当前用户文件和网络范围。源码见 [权限决策](index.ts)和[执行审批](../execution/interactions.ts)。
 
@@ -160,7 +162,7 @@ Planning 默认宿主调用 `createBusinessPermissionPolicy`，并由 Planning o
 
 当前回归沿[解析](../../test/isolated/permissions/shell-command-policy.test.ts)核 bundled rg 的安全查询、选项值、hooks 与解压器副作用；[Service Shell](../../../../apps/service/test/isolated/shell-configuration.test.ts)和[检索集成](../../../../apps/service/test/isolated/shell-search-configuration.test.ts)核只读任务的复合查询进入继承的三模式、普通平台保护及新审核超时不派发。该组显式注入的自定义审核器仍按旧合同接收任务上下文并可拒绝实际写入，不作为当前默认审核合同的证据；后者由上文 risk 回归与[真实模型入口](../../../../tests/e2e/live/model/README.md#审批策略与原生-shell-执行)分别验证。[同名模型](../../../../apps/service/test/isolated/shell-model-identity.test.ts)核能力身份隔离；[指导输入](../../../../apps/service/test/isolated/child-readonly-guidance.test.ts)核角色的实际模型 Source 与冻结。下段2026-11-03早先回归中的角色命令硬拒结果属于替换前行为，不能证明当前角色禁写。[前台](../../test/isolated/tools/shell/foreground.test.ts)的期限与取消语义保持。受控模型及本机效果不扩为真实模型判断、客户端界面或其他平台原生资格。
 
-Windows Git Shell 的原装进程以当前 Windows 用户身份执行并逐次核对实际权限。Auto 下实际 Job 审核默认工作区范围内的调用。最终授权保留本次受限范围，普通工作区写入可以直接派发，Bash 分类器核实的读取使用只读文件范围。具体范围见下文 Windows 当前实现。
+Windows Git Shell 的原装进程以当前 Windows 用户身份执行并逐次核对实际权限。Auto 下受限 Job 的可核实查询直接执行，其余默认范围调用由实际 Job 审核。最终授权保留本次受限范围，普通工作区写入可以直接派发，Bash 分类器核实的读取使用只读文件范围。具体范围见下文 Windows 当前实现。
 
 同日当前角色继承差量在上述 macOS／Bun 环境，以 `bun test --parallel=1 --max-concurrency=1` 逐个绝对路径执行 Service Shell、同名模型、指导输入、[默认角色](../../../../apps/service/test/isolated/default-task-roles.test.ts)及[Task 分类](../../test/isolated/permissions/task-request.test.ts)五份整文件，51项／830断言通过；Windows 专属检索整文件在本机保留1项 skip，不据此宣称 Windows 已复验。根 typecheck 的8个 workspace、边界和测试归属检查通过。指导测试中的冷读取只隔离 host Source 恢复分支，现有完整 child 角色封套恢复限制未在本轮修复。
 
