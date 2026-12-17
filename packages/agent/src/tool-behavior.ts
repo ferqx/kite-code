@@ -108,6 +108,18 @@ const toolInputValidators = new WeakMap<
   ToolInputValidator
 >();
 
+type McpLabel = { configDigest: string; version: string; name: string; title?: string };
+const mcpLabels = new WeakMap<ToolDefinition | JobDefinition | ActionDefinition, McpLabel>();
+
+export function bindMcpLabel(definition: ToolDefinition, label: McpLabel) {
+  mcpLabels.set(definition, Object.freeze(label));
+  return definition;
+}
+
+export function mcpLabel(definition: ToolDefinition) {
+  return mcpLabels.get(definitionSources.get(definition) ?? definition);
+}
+
 /** The owning adapter binds validation to its exact live definition. Nothing is serialized. */
 export function bindToolInputValidator<T extends ToolDefinition>(
   definition: T,

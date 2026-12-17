@@ -17,6 +17,7 @@ import { verifyHostControlReads } from '../host-control-dispatch';
 import { closeUndispatchedApprovalAfterFailure } from '../interaction-operations';
 import { finishJobDelivery } from '../job-operations';
 import { registerJobReport } from '../job-report-operations';
+import { mcpLabelSql, projectMcpDisplay } from '../mcp-display';
 import { verifyModelBody } from '../model-body';
 import { modelFirstOutput } from '../model-first-output';
 import { modelOutputOf, verifyModelOutput } from '../model-output';
@@ -466,8 +467,31 @@ export function callExecution(this: SqliteOperations, method: string, args: unkn
         return this.execution(this.row('SELECT * FROM execution WHERE id=?', input.executionId)!);
       });
     case 'getExecution': {
-      const row = this.row('SELECT * FROM execution WHERE id=?', String(args[0]));
-      return row ? this.execution(row) : null;
+      const row = this.row(
+        `SELECT execution.*, ${mcpLabelSql},
+         CASE WHEN kind='tool' AND adapter_id GLOB 'mcp.*.*' THEN (
+           SELECT config_json FROM run WHERE run.id=execution.run_id
+           AND run.session_id=execution.session_id AND run.origin_store_id=execution.origin_store_id
+         ) END AS display_config FROM execution WHERE id=?`,
+        String(args[0]),
+      );
+      if (!row) return null;
+      const execution = this.execution(row);
+      if (execution.runId && typeof row.display_config === 'string') {
+        projectMcpDisplay(
+          [execution],
+          [
+            {
+              id: execution.runId,
+              sessionId: execution.sessionId,
+              originStoreId: execution.originStoreId,
+              configuration: JSON.parse(row.display_config),
+            },
+          ],
+          typeof row.mcp_label === 'string' ? new Map([[execution.id, row.mcp_label]]) : new Map(),
+        );
+      }
+      return execution;
     }
     case 'getSessionTokenUsage':
       return this.sessionTokenUsage(input.expectedStoreId, input.sessionId);

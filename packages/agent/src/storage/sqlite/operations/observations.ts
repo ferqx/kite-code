@@ -16,7 +16,7 @@ import { conversationHistoryWhere } from '../context-selection-operations';
 import { readConversationOutputs } from '../conversation-outputs';
 import { readConversationOrigins } from '../fork-operations';
 import { interactionRecord } from '../interaction-operations';
-import { projectMcpDisplay } from '../mcp-display';
+import { mcpLabelSql, projectMcpDisplay } from '../mcp-display';
 import { readMessageChanges } from '../message-changes';
 import { outputChangeRunId } from '../output-file-index';
 import { getSessionLogs, messageChangePayload, unwrapChangePayload } from '../session-logs';
@@ -101,7 +101,7 @@ export function callObservations(this: SqliteOperations, method: string, args: u
                  interaction_binding_json, dispatched, dispatch_authorization_json,
                  after_turn_json, child_configuration_json, reference_json, recovery_manifest_json,
                  requirements_json, delivery, delivery_reason, delivery_target_session_id,
-                 context_selection_id, deferred,
+                 context_selection_id, deferred, ${mcpLabelSql},
                  CASE WHEN NOT deferred OR deferred IS NULL THEN intent_json ELSE 'null' END AS intent_json,
                  CASE WHEN NOT deferred OR deferred IS NULL THEN decision_source_json ELSE 'null' END AS decision_source_json,
                  CASE WHEN NOT deferred OR deferred IS NULL THEN result_json END AS result_json,
@@ -114,7 +114,9 @@ export function callObservations(this: SqliteOperations, method: string, args: u
           : [];
         const tools: ExecutionRecord[] = [];
         const deferredTools: ExecutionRecord[] = [];
+        const boundLabels = new Map<string, string>();
         for (const row of toolRows) {
+          if (typeof row.mcp_label === 'string') boundLabels.set(String(row.id), row.mcp_label);
           (row.deferred ? deferredTools : tools).push(this.execution(row));
         }
         const assistantSources = messages.flatMap((message) =>
@@ -168,7 +170,7 @@ export function callObservations(this: SqliteOperations, method: string, args: u
               ...runIds,
             ).map((row) => this.runRecord(row))
           : [];
-        projectMcpDisplay([...tools, ...deferredTools], runs);
+        projectMcpDisplay([...tools, ...deferredTools], runs, boundLabels);
         const reviewIds = toolRows
           .filter((row) => row.adapter_id === 'planning.review' && row.definition_version === '1')
           .map((row) => row.id!);
@@ -277,6 +279,7 @@ export function callObservations(this: SqliteOperations, method: string, args: u
           String(session.context_selection_id),
           String(session.next_seq),
         );
+        const boundLabels = new Map<string, string>();
         const displayRuns: {
           id: string;
           sessionId: string;
@@ -396,9 +399,9 @@ export function callObservations(this: SqliteOperations, method: string, args: u
                 CASE WHEN kind='job' AND adapter_id='shell.command' AND definition_version='1'
                   AND state='planned' AND NOT dispatched AND parent_execution_id IS NOT NULL
                   AND json_type(intent_json,'$.gui') IN ('true','text') THEN 1 END AS graphical_shell_review,
-                ${agentSpawnCalls}
+                ${agentSpawnCalls}, ${mcpLabelSql}
               `
-                : '*'
+                : `*, ${mcpLabelSql}`
             } FROM execution WHERE rowid IN (
                 SELECT rowid FROM execution WHERE session_id=? AND ${active}
                 UNION SELECT rowid FROM (
@@ -410,6 +413,7 @@ export function callObservations(this: SqliteOperations, method: string, args: u
             id,
           )
             .map((row) => {
+              if (typeof row.mcp_label === 'string') boundLabels.set(String(row.id), row.mcp_label);
               if (!lightweight) return this.execution(row);
               if (row.plan_review_skipped)
                 return this.executionState(row, { planReviewSkipped: true });
@@ -449,7 +453,7 @@ export function callObservations(this: SqliteOperations, method: string, args: u
           snapshotCursor: meta.lastChangeCursor,
           storeId: meta.storeId,
         };
-        projectMcpDisplay(value.executions, lightweight ? displayRuns : value.runs);
+        projectMcpDisplay(value.executions, lightweight ? displayRuns : value.runs, boundLabels);
         this.db.run('COMMIT');
         return value;
       } catch (error) {

@@ -134,7 +134,8 @@ test('real Service resolves original Run configuration with an offline managed S
     const run = await runOnce('before-delete');
     expect(packets).toHaveLength(1);
     expect(JSON.stringify(packets[0])).not.toContain(managed.id);
-    expect(JSON.stringify(packets[0])).toContain('search_skills');
+    expect(JSON.stringify(packets[0])).not.toContain('search_skills');
+    expect(JSON.stringify(packets[0])).toContain('search_tools');
     unlinkSync(join(managed.path, 'SKILL.md'));
     const resolved = await host.resolveRecoveryRunConfiguration!({
       command: (await store.getCommand(run.originCommandId))!,

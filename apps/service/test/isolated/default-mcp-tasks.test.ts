@@ -209,8 +209,8 @@ async function fixture() {
           ? { name: 'search_tools', arguments: JSON.stringify({ query: 'effect' }) }
           : step === (connect ? 1 : 0) && remote
             ? {
-                name: 'call_tool',
-                arguments: JSON.stringify({ name: remote, arguments: {} }),
+                name: remote,
+                arguments: '{}',
               }
             : undefined;
       const base = { id: 'local', object: 'chat.completion.chunk', created: 1, model: 'local' };
@@ -411,7 +411,7 @@ test('default compatible Model learns captured Task tools after connection, ordi
       ).not.toContain('mcp_local_');
     }
     expect(JSON.stringify(f.models[1]!.messages)).toContain('mcp_local_effect_');
-    expect(JSON.stringify(f.models[2]!.messages)).toContain('call_tool');
+    expect(JSON.stringify(f.models[2]!.messages)).toContain(second.tools.at(-1)!.function.name);
     const job = await f.taskExecution('a');
     const live = await until(
       () => f.store.getExecution(job.id),
@@ -516,7 +516,9 @@ test('default server selection is a hard boundary in Full; new unselected Run ha
     expect(
       (await f.store.listExecutions('a')).some(
         (e) =>
-          e.definitionId === 'call_tool' && e.status === 'failed' && !e.authorization?.dispatched,
+          e.definitionId?.startsWith('mcp_local_effect_') &&
+          e.status === 'failed' &&
+          !e.authorization?.dispatched,
       ),
     ).toBe(true);
     f.writeConfig([{ id: 'not-trusted' }]);

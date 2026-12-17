@@ -13,7 +13,7 @@ import { grantDigest } from '../../permission-grants';
 import { searchArgumentError } from '../../runtime/tool-discovery';
 import { type FileEditBatchSeal, fileEditBatchSeal } from '../../storage/file-edit-batch';
 import { AgentError, type ExecutionRecord, type Json, type ToolCall } from '../../storage/types';
-import { type PreparedToolExecution, toolInputValidator } from '../../tool-behavior';
+import { mcpLabel, type PreparedToolExecution, toolInputValidator } from '../../tool-behavior';
 import { toolImages } from '../../tool-images';
 import { AuthorizationCheckUnavailableError } from '../authorization-check-feedback';
 import { FileEditBatchRequiresIndependentReview } from '../authorization-refresh';
@@ -301,6 +301,8 @@ export async function performTool(
       JSON.stringify('run' in scope ? (scope.decisionSources ?? []) : []),
     ) as Json,
   };
+  const label = !planned && definition && mcpLabel(definition);
+  if (label) source = { ...(source as Record<string, Json>), mcpLabel: label };
   if (!planned && definition?.recovery && definition.resume)
     source = {
       ...(source as Record<string, Json>),
@@ -583,6 +585,7 @@ export async function performTool(
             ? { mcpDirectorySnapshot: scope.bindings.capabilitySnapshot }
             : {}),
           ...([
+            'skills.search',
             'mcp.sources.list',
             'mcp.tools.search',
             'mcp.connect',

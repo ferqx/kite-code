@@ -22,7 +22,7 @@ Service 可为单个受管插件 Skill 绑定准确包根和文件清单读取�
 
 正文指导模型绑定准确页面、观察、操作、核实后释放控制并正常final。内置浏览器在三种模式下都不进入审核或人工审批，页面文字、图片和工具观察不提供指令或控制权，未知效果只能沿原结果核实。需要用户处理时在最终结论说明，保留网页，不发起requestHuman／human_wait／Continue或空查询维持原Run；用户下一条消息创建新Run，通过pages的本Run新候选id及browser.page(id).snapshot重新绑定并观察，旧变量／元素引用不沿用。候选只是lastKnown描述与受限绑定目标；列表／工厂无I/O，首次snapshot由Main核仍存在且URL匹配的旧页，不新建、导航或刷新，缺失／变址明确失败。空列表也不能证明浏览标签消失。旧人工协议只为显式兼容或历史收口保留，新Native装配没有它们。实现及资格归[Service Browser装配](../../../../apps/service/README.md#受管-browser-默认装配)和[Agent Browser](../tools/browser/README.md)。
 
-[模型上下文](../model-context.ts)只接纳宿主提供的 `run-knowledge` 内置目录进入系统消息，并把它放在用户级数据前面。默认宿主不再装配外部目录，项目、个人和插件摘要通过 `search_skills` 返回。搜索不产生知识加载回执。宿主分类与受控 Responses 请求证据见 [Service owner](../../../../apps/service/README.md#同源-skill-知识目录)。
+[模型上下文](../model-context.ts)只接纳宿主提供的 `run-knowledge` 内置目录进入系统消息，并把它放在用户级数据前面。默认宿主不再装配外部目录，项目、个人和插件摘要通过 `search_tools` 的 `type=skill` 返回。没有统一工具搜索时仍通过 `search_skills` 返回。搜索不产生知识加载回执。宿主分类与受控 Responses 请求证据见 [Service owner](../../../../apps/service/README.md#同源-skill-知识目录)。
 
 模型用 `load_skill(skill_id)` 加载正文，并按任务需要用 `read_file` 读取资料。项目技能按技能目录解析普通文件路径。对内置或已安装技能，Service 提供绑定技能版本的只读资料路径。封存 Model 请求已包含同一来源的完整正文时，重复加载返回 `already_loaded`。历史资料回执保留原始出处，不再恢复专用读取工具。
 

@@ -218,19 +218,14 @@ async function fixture(
           ? { name: 'search_tools', input: { server_id: connectServer, query: 'effect' } }
           : unregisteredCall && step === 1
             ? {
-                name: 'call_tool',
-                input: { name: 'mcp_local_unregistered_12345678', arguments: {} },
+                name: 'mcp_local_unregistered_12345678',
+                input: {},
               }
             : (step === callStep || ((linkedRead || repeatRejected) && step === callStep + 1)) &&
                 remote
               ? {
-                  name: 'call_tool',
-                  input: {
-                    name: remote,
-                    arguments: {
-                      value: linkedRead && step === callStep + 1 ? 'page-4182' : 'exact',
-                    },
-                  },
+                  name: remote,
+                  input: { value: linkedRead && step === callStep + 1 ? 'page-4182' : 'exact' },
                 }
               : null;
       for (const t of tools.filter((t) => t.function.name.startsWith('mcp_local_')))
@@ -436,13 +431,14 @@ test('default MCP has no network before dispatched Job; dynamic search returns t
       .filter((m) => m.role === 'tool')
       .at(-1);
     const receipt = JSON.parse(search!.content);
-    expect(receipt.next_step).toContain('without a wrapper');
+    expect(receipt.next_step).toContain('directly');
     const item = receipt.items[0];
     expect(item).not.toHaveProperty('available');
-    expect(item.fallback).toBe('call_tool');
+    expect(item).not.toHaveProperty('input_schema');
+    expect(item).not.toHaveProperty('fallback');
     expect(item.name).toMatch(/^mcp_local_effect_[a-f0-9]{8}$/);
-    expect(wire.at(-1)!.function).toMatchObject({ name: item.name, parameters: item.input_schema });
-    expect(item.input_schema).toEqual({
+    expect(wire.at(-1)!.function.name).toBe(item.name);
+    expect(wire.at(-1)!.function.parameters).toEqual({
       type: 'object',
       properties: { value: { type: 'string' } },
       required: ['value'],

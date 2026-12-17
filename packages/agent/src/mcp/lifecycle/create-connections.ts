@@ -25,6 +25,7 @@ import {
   stoppedOrUnopened,
 } from '../reconnection-proof';
 import type { McpReconnectionInput } from '../reconnection-types';
+import { mcpToolTitle } from '../tool-title';
 import { publishToolsSnapshot } from '../tools-metadata';
 import { presentMcpSearch, searchMcpCatalogue } from '../tools-search';
 import type { createRegistry } from './create-registry';
@@ -741,12 +742,18 @@ export function createConnections(registryState: ReturnType<typeof createRegistr
       )
         return connected;
       const metadata = entry.adapter.getToolsMetadata();
+      const titles = new Map<string, string>();
+      for (const { definitionId, descriptor } of metadata.tools) {
+        const title = mcpToolTitle(descriptor);
+        if (title) titles.set(definitionId, title);
+      }
       const found = await searchMcpCatalogue(
         [
           {
             serverId: entry.serverId,
             label: entry.source?.label ?? entry.serverId,
             tools: entry.scope.getCachedTools(),
+            titles,
             names: new Map(metadata.tools.map((t) => [t.definitionId, t.descriptor.name])),
             async assertFresh() {
               assertTicket(ticket);
@@ -776,6 +783,7 @@ export function createConnections(registryState: ReturnType<typeof createRegistr
       );
       return {
         ...connected,
+        details: { ...object(connected.details), discovery: found.details! },
         content: presentMcpSearch({
           ...object(found.details),
           connection_ref: object(connected.details).connection_ref!,

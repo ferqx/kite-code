@@ -476,6 +476,26 @@ test('state and windows project the original MCP identity without requiring full
       JSON.stringify({ body: 'x'.repeat(100000) }),
     ]);
     expect((await read()).deferredTools[0]?.mcpDisplay).toEqual(expected);
+    snapshot.mcp.toolLabels[0]!.tools = [];
+    f.db.run('UPDATE run SET config_json=? WHERE id=?', [
+      JSON.stringify({ modelId: 'test', snapshot }),
+      f.run.id,
+    ]);
+    const bindLabel = (digest: string) =>
+      f.db.run("UPDATE execution SET decision_source_json=? WHERE id='proxy'", [
+        JSON.stringify({
+          kind: 'model_decision',
+          mcpLabel: { configDigest: digest, name, version, title: 'Read Note' },
+        }),
+      ]);
+    bindLabel('wrong');
+    expect((await read()).deferredTools[0]?.mcpDisplay).toBeUndefined();
+    bindLabel(configDigest);
+    expect((await f.store.getExecution('proxy'))?.mcpDisplay).toEqual(expected);
+    expect((await read()).deferredTools[0]?.mcpDisplay).toEqual(expected);
+    expect(
+      (await f.store.getSessionState('s')).executions.find((e) => e.id === 'proxy')?.mcpDisplay,
+    ).toEqual(expected);
     f.db.run("UPDATE execution SET definition_version='stale' WHERE id='proxy'");
     expect(
       (await f.store.getSessionState('s')).executions.find((e) => e.id === 'proxy')?.mcpDisplay,

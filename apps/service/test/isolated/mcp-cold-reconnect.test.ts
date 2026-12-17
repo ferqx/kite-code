@@ -201,7 +201,7 @@ test('actual cold Service needs a new explicit MCP connection and independent ap
           step === 0
             ? { name: 'search_tools', input: { query: 'effect' } }
             : step === 1
-              ? { name: 'call_tool', input: { name: remote, arguments: { phase } } }
+              ? { name: remote, input: { phase } }
               : null;
         const chunk = (delta: unknown, finishReason: string | null) =>
           `data: ${JSON.stringify({ id: `owned-${modelBodies.length}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;

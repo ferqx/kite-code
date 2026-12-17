@@ -247,6 +247,7 @@ export function createProfileAppConnections(
       expectedStoreId: string,
       ids: readonly string[],
       installed: ReadonlyMap<string, string>,
+      selectedDigests?: ReadonlyMap<string, string>,
     ) {
       const labels: {
         serverId: string;
@@ -256,7 +257,7 @@ export function createProfileAppConnections(
       }[] = [];
       if (closed || storeId !== expectedStoreId) return labels;
       const active = await this.selected(expectedStoreId, ids, installed, true);
-      if (!active.length) return labels;
+
       let remaining = 256 * 1024;
       const apps = options.profileApps?.() ?? [];
       for (const app of active) {
@@ -283,6 +284,18 @@ export function createProfileAppConnections(
         } catch {
           /* A retired connection has no current display facts. */
         }
+      }
+      // A cold application has a verified installation but no tool catalogue yet.
+      for (const app of apps) {
+        const configDigest = selectedDigests?.get(app.serverId);
+        if (
+          !configDigest ||
+          !app.appId ||
+          !installed.has(app.serverId) ||
+          labels.some((label) => label.serverId === app.serverId)
+        )
+          continue;
+        labels.push({ serverId: app.serverId, configDigest, appId: app.appId, tools: [] });
       }
       return labels;
     },

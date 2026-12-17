@@ -13,6 +13,11 @@ const unique = (rows: unknown, key: string, value: string) => {
   return matches.length === 1 ? matches[0] : undefined;
 };
 
+// Preserve the bounded adapter label even when large inputs/results are deferred.
+export const mcpLabelSql = `CASE WHEN kind='tool' AND adapter_id LIKE 'mcp.%'
+  AND json_valid(decision_source_json) AND length(CAST(decision_source_json -> '$.mcpLabel' AS BLOB)) <= 4096
+  THEN decision_source_json -> '$.mcpLabel' END AS mcp_label`;
+
 /** Only project names for the exact proxy in this observation. No current registry lookup. */
 export function projectMcpDisplay(
   executions: SessionStateExecution[],
@@ -22,6 +27,7 @@ export function projectMcpDisplay(
     originStoreId: string;
     configuration?: unknown;
   }[],
+  boundLabels: ReadonlyMap<string, string>,
 ) {
   const byId = new Map(runs.map((run) => [run.id, run]));
   for (const execution of executions) {
@@ -66,7 +72,9 @@ export function projectMcpDisplay(
     const mcp = record((role ? record(snapshot.configuration) : snapshot)?.mcp);
     const id = proxy[1]!;
     const labels = unique(mcp?.toolLabels, 'serverId', id);
-    const digest = labels?.configDigest;
+    const raw = boundLabels.get(execution.id);
+    const bound = raw ? record(JSON.parse(raw)) : undefined;
+    const digest = bound?.configDigest ?? labels?.configDigest;
     if (
       typeof digest !== 'string' ||
       !digest ||
@@ -87,7 +95,8 @@ export function projectMcpDisplay(
       /^(invalid|mcp)-[a-f0-9]{64}$/.test(server)
     )
       continue;
-    const tool = unique(labels?.tools, 'version', execution.definitionVersion);
+    if (bound && bound.version !== execution.definitionVersion) continue;
+    const tool = bound ?? unique(labels?.tools, 'version', execution.definitionVersion);
     const name = tool?.name;
     if (
       typeof name !== 'string' ||
@@ -106,7 +115,9 @@ export function projectMcpDisplay(
       tool:
         mcpToolTitle({ title: tool?.title }) ??
         chars.slice(0, 256).join('') + (chars.length > 256 ? '…' : ''),
-      ...(labels?.appId === 'kite-apps:' + server ? { appId: labels.appId } : {}),
+      ...(labels?.configDigest === digest && labels.appId === 'kite-apps:' + server
+        ? { appId: labels.appId }
+        : {}),
     };
   }
 }

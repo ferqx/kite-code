@@ -109,11 +109,9 @@ test('sealed default process discovers and executes owned stdio sources using pe
           const remote = JSON.parse(last.content).items[0];
           const loaded = body.tools as { function: { name: string; parameters: unknown } }[];
           expect(bodies[0]!.tools).toEqual(loaded.slice(0, -1));
-          expect(loaded.at(-1)!.function).toMatchObject({
-            name: remote.name,
-            parameters: remote.input_schema,
-          });
-          expect(remote.input_schema).toEqual({
+          expect(loaded.at(-1)!.function.name).toBe(remote.name);
+          expect(remote).not.toHaveProperty('input_schema');
+          expect(loaded.at(-1)!.function.parameters).toEqual({
             type: 'object',
             properties: { value: { type: 'string', const: 'exact' } },
             required: ['value'],

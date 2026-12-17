@@ -480,7 +480,7 @@ test('skill installer writes a project skill and a fresh session discovers and l
   const body =
     '---\nname: release-guide\ndescription: Release checklist\n---\nVerify the signed release marker.\n';
   const provider = endpoint([
-    { name: 'search_skills', input: { query: 'release' } },
+    { name: 'search_tools', input: { type: 'skill', query: 'release' } },
     { name: 'load_skill', input: { skill_id: 'release-guide' } },
     undefined,
   ]);
@@ -670,7 +670,8 @@ test('paired Skills reuse exact instructions and let the model read project reso
       );
     expect(JSON.stringify(provider.requests[0]!.tools)).not.toContain('read_skill_resource');
     expect(JSON.stringify(provider.requests[0]!.messages)).not.toContain('summary-only-marker');
-    expect(JSON.stringify(provider.requests[0]!.tools)).toContain('search_skills');
+    expect(JSON.stringify(provider.requests[0]!.tools)).not.toContain('search_skills');
+    expect(JSON.stringify(provider.requests[0]!.tools)).toContain('search_tools');
     expect(messageCopies(0, body)).toBe(0);
     expect(messageCopies(1, body)).toBe(1);
     expect(seesResource(1)).toBe(false);

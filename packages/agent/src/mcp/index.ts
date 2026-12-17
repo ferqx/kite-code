@@ -16,12 +16,13 @@ import {
 } from '@modelcontextprotocol/core';
 import type { JobDefinition, Json, ToolContext, ToolDefinition, ToolResult } from '../extensions';
 import { isWorkerCleanupFailure } from '../platform/process/owned-worker';
-import { bindToolInputValidator } from '../tool-behavior';
+import { bindMcpLabel, bindToolInputValidator } from '../tool-behavior';
 import { McpAdapterError } from './errors';
 import { createPluginCatalogue, type PluginCatalogueQuery } from './plugin-catalogue';
 import { mcpToolResultContent, mcpUnconfirmedContent } from './result-feedback';
 import { createMcpSchemaValidation } from './schema-validation';
 import { createTaskBinding } from './tasks';
+import { mcpToolTitle } from './tool-title';
 import { BoundedStdioTransport, boundedFetch } from './transport';
 
 export type {
@@ -599,6 +600,13 @@ export function createMcpAdapter(options: McpAdapterOptions) {
               throw new McpAdapterError('mcp_task_unsupported');
             const validation = schemas(captured);
             const version = definitionVersion(captured, descriptor);
+            const title = mcpToolTitle(descriptor);
+            const label = {
+              configDigest: identity,
+              version,
+              name: descriptor.name,
+              ...(title && { title }),
+            };
             const validateArguments = async (input: Json, signal: AbortSignal) =>
               input !== null &&
               typeof input === 'object' &&
@@ -704,7 +712,10 @@ export function createMcpAdapter(options: McpAdapterOptions) {
               });
               jobs.push(task.job);
               return bindToolInputValidator(
-                freeze({ ...task.tool, model: { name: modelToolName(descriptor.name) } }),
+                bindMcpLabel(
+                  freeze({ ...task.tool, model: { name: modelToolName(descriptor.name) } }),
+                  label,
+                ),
                 validateBeforePlanning,
               );
             }
@@ -873,7 +884,10 @@ export function createMcpAdapter(options: McpAdapterOptions) {
                 }
               },
             };
-            return bindToolInputValidator(freeze(definition), validateBeforePlanning);
+            return bindToolInputValidator(
+              bindMcpLabel(freeze(definition), label),
+              validateBeforePlanning,
+            );
           }),
         );
         return Object.freeze({ tools, jobs: Object.freeze(jobs) });

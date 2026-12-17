@@ -5,8 +5,8 @@ import { canonicalJson } from '../json';
 import type { createModelToolSurface } from '../model-tools';
 import { AgentError, type Json } from '../storage/types';
 import type { ModelInputSnapshot } from './contracts';
-import { decodeMcp, projectMcp, searchBinding } from './session-mcp';
-import type { DiscoveryCatalogue } from './tool-discovery';
+import { decodeMcp, projectMcp, restoredGateway, searchBinding } from './session-mcp';
+import { type DiscoveryCatalogue, evictedTools } from './tool-discovery';
 
 const unavailable = (snapshot: Json | undefined) =>
   !!snapshot &&
@@ -32,17 +32,22 @@ export class SessionPrefix {
   private owners = new Map<string, string>();
   nativeSearch?: boolean;
   catalogue: DiscoveryCatalogue = { local: [], plugins: new Set() };
-  private loaded = new Map<string, { schema: Json; server?: string }>();
+  private loaded = new Map<string, { schema: Json; server?: string; version?: string }>();
 
   // Only successful discovery receipts can add definitions. A result never supplies executable code.
   loadTools(content: string) {
-    let parsed: { source?: string; items?: Record<string, Json>[] };
+    let parsed: { source?: string; status?: string; items?: Record<string, Json>[] };
     try {
       parsed = JSON.parse(content);
     } catch {
       return;
     }
-    if (parsed?.source !== 'selected_tools' || !Array.isArray(parsed.items)) return;
+    if (
+      parsed?.source !== 'selected_tools' ||
+      !Array.isArray(parsed.items) ||
+      parsed.status === 'incomplete'
+    )
+      return;
     const page = new Set<string>();
     for (const item of parsed.items) {
       const name = item.modelName ?? item.name;
@@ -57,14 +62,21 @@ export class SessionPrefix {
         (server !== undefined && typeof server !== 'string')
       )
         continue;
-      this.loaded.set(name, { schema, server });
+      const version =
+        typeof item.definitionVersion === 'string' ? item.definitionVersion : undefined;
+      this.loaded.set(name, { schema, server, version });
     }
-    // Evict older results only after accounting for overlapping matches on this page.
-    for (const name of this.loaded.keys()) {
-      if (this.loaded.size <= 20) break;
-      if (!page.has(name)) this.loaded.delete(name);
-    }
+    this.trimLoaded(page);
   }
+
+  private loadedNames() {
+    return new Map([...this.loaded].map(([name, item]) => [name, !!item.server]));
+  }
+
+  private trimLoaded(page: Set<string>) {
+    for (const name of evictedTools(this.loadedNames(), page)) this.loaded.delete(name);
+  }
+
   tools?: readonly ModelTool[];
 
   async restoreAnchors(
@@ -99,7 +111,9 @@ export class SessionPrefix {
     for (const tool of workspace.request.tools) this.originals.set(tool.id, tool);
     for (const binding of workspace.metadata.assembly?.tools ?? [])
       this.owners.set(binding.id, binding.extensionId);
-    this.tools = context.toolSurface;
+    this.tools = context.toolSurface.map((tool, index) =>
+      restoredGateway(context.toolBindingIds![index]!, tool),
+    );
     this.baseline = { ids: context.toolBindingIds, tools: this.tools };
     const latest = previous?.metadata.context;
     if (
@@ -115,11 +129,13 @@ export class SessionPrefix {
         if (!owner) return;
         this.loaded.set(tool.id, {
           schema: tool.inputSchema as Json,
+          version: tool.definitionVersion,
           server: owner.startsWith('builtin.mcp.remote.')
             ? owner.slice('builtin.mcp.remote.'.length)
             : undefined,
         });
       });
+      this.trimLoaded(new Set());
     }
   }
 
@@ -192,6 +208,7 @@ export class SessionPrefix {
         if (
           !id ||
           !tool ||
+          (loaded.version !== undefined && tool.definitionVersion !== loaded.version) ||
           ids.includes(id) ||
           tools.some((t) => t.id === name) ||
           canonicalJson(tool.inputSchema as Json) !== canonicalJson(loaded.schema)
@@ -274,7 +291,16 @@ export class SessionPrefix {
     this.tools = tools;
     const owners = this.owners;
     const originals = this.originals;
-    this.catalogue = catalogue;
+    const loaded = this.loadedNames();
+    this.catalogue = {
+      ...catalogue,
+      loaded,
+      loadedDescriptions: new Map(
+        tools
+          .filter((t) => loaded.has(t.id))
+          .map((t) => [t.id, (t.description ?? '').slice(0, 240)]),
+      ),
+    };
     return {
       ...live,
       bindingIds,
@@ -295,6 +321,7 @@ export class SessionPrefix {
               request.tools.find((t) => t.id === id),
             ),
           catalogue,
+          tools.find((t) => t.id === call.name),
         );
         if (routed) return routed;
         const decoded = live.decode(call);

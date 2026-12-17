@@ -813,6 +813,9 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               command.originStoreId,
               selectedMcp.snapshot.servers.map(({ id }) => id),
               appIds,
+              new Map(
+                selectedMcp.snapshot.servers.map((server) => [server.id, server.configDigest]),
+              ),
             );
       const worktreeHost = createWorktreeHost(() => processBindings.policyRuntime);
       const makeShell = (workspaceRoot: string) =>

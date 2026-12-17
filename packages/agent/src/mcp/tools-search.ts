@@ -3,6 +3,7 @@ import type { Json, ToolDefinition } from '../extensions';
 import { canonicalJson } from '../json';
 import {
   type DiscoveryCatalogue,
+  evictedTools,
   localCandidates,
   rankTools,
   type ToolFilter,
@@ -105,15 +106,8 @@ export function createMcpToolsSearchTool(
 function searchNextStep(status: Json | undefined, items: Json[]) {
   if (status === 'incomplete')
     return 'Results are incomplete. Check the source before choosing a tool.';
-  if (items.length) {
-    const direct =
-      'Call the exact name directly if declared. Pass parameters matching input_schema without a wrapper.';
-    if (items.every((item) => (item as Record<string, Json>).available === true)) return direct;
-    return (
-      direct +
-      ' Only if the function is absent and fallback is "call_tool", invoke call_tool with just name and arguments. Keep all tool parameters inside arguments.'
-    );
-  }
+  if (items.length)
+    return 'A lookup is complete without executing its results. Only for a requested action, call the matching declared function directly. If absent, search again by exact name.';
   if (status === 'unconnected')
     return 'Search again with one server_id from unconnected_server_ids to request its tools.';
   return 'No matching tool. Try a shorter query, an exact name, or a server_name alone.';
@@ -124,21 +118,30 @@ export function presentMcpSearch(details: Record<string, Json>) {
   const unified = details.source === 'selected_tools';
   return JSON.stringify({
     ...details,
-    next_step: unified ? searchNextStep(details.status, items) : undefined,
     items: items.map((raw) => {
       const item = raw as Record<string, Json>;
       return {
         source: item.source,
         ...(unified
-          ? { fallback: item.available === true ? 'none' : 'call_tool' }
-          : { available: item.available }),
+          ? {
+              title: item.title,
+              ...(item.available === false || item.serverId ? { loading: 'on_demand' } : {}),
+            }
+          : { available: item.available, input_schema: item.inputSchema }),
         server_id: item.serverId,
         server_name: item.serverName,
         name: item.modelName,
-        description: item.description,
-        input_schema: item.inputSchema,
+        description:
+          unified && typeof item.description === 'string' && item.description.length > 240
+            ? item.description.replace(/^(.{239}).{2,}$/su, '$1…')
+            : item.description,
       };
     }),
+    next_step: !unified
+      ? undefined
+      : details.no_longer_loaded
+        ? 'This lookup is complete. Do not run a function just because it was found. For a requested operation in no_longer_loaded, call search_tools with its reload_arguments first. Use its exact name, never a substitute. If the user only wanted discovery, report the results.'
+        : searchNextStep(details.status, items),
   });
 }
 
@@ -185,7 +188,7 @@ export async function searchMcpCatalogue(
     }
   }
   const ranked = rankTools(candidates, request);
-  const limit = request.limit ?? 10;
+  const limit = request.limit ?? (catalogue ? 5 : 10);
   // Availability changes when a page is loaded. Only bind stable identity and ordered matches.
   const digest = (offset: number) =>
     createHash('sha256')
@@ -219,6 +222,8 @@ export async function searchMcpCatalogue(
       };
     start = Number(match[1]);
   }
+  const loaded = new Map(catalogue?.loaded);
+  const page = new Set<string>();
   let next = start;
   let bytes = 2;
   for (const row of ranked.slice(start)) {
@@ -231,20 +236,35 @@ export async function searchMcpCatalogue(
     }
     if (bytes + size + (items.length ? 1 : 0) > 256 * 1024) break;
     bytes += size + (items.length ? 1 : 0);
+    page.add(row.modelName);
+    if (!row.available) loaded.set(row.modelName, !!row.serverId);
     items.push(structuredClone(row) as unknown as Json);
     next++;
     if (items.length >= limit) break;
   }
+  const removed = evictedTools(loaded, page);
+  const incomplete = !!(unavailableSources.length || omittedMatches);
+  // Only the unified catalogue can load independently verified matches.
+  const partial = incomplete && !!catalogue && items.length > 0;
   const details = {
     source: catalogue ? 'selected_tools' : 'frozen_selected_mcp_catalogue',
     ...(catalogue
       ? {
+          ...(removed.length
+            ? {
+                no_longer_loaded: removed.map((name) => ({
+                  name,
+                  description: catalogue.loadedDescriptions?.get(name) ?? '',
+                  reload_arguments: { type: 'tool', name },
+                })),
+              }
+            : {}),
           total_matches: ranked.length,
           returned_count: items.length,
           has_more: next < ranked.length,
           next_cursor: next < ranked.length ? `tools_${next}_${digest(next)}` : null,
           status:
-            unavailableSources.length || omittedMatches
+            incomplete && !partial
               ? 'incomplete'
               : items.length
                 ? 'matched'
@@ -255,20 +275,27 @@ export async function searchMcpCatalogue(
       : {}),
     ...(pending.length ? { unconnected_server_ids: [...pending] } : {}),
     items,
-    ...(unavailableSources.length || omittedMatches
+    ...(incomplete
       ? {
           complete: false,
           unavailableSources,
           omittedMatches,
-          error: {
-            code: 'mcp_search_incomplete',
-            message: `${unavailableSources.length ? 'Some selected MCP catalogues are unavailable or no longer current. ' : ''}${omittedMatches ? 'Some matching MCP tool descriptors exceed the search response budget and were omitted. ' : ''}These results are incomplete, not proof that no matching tool exists. Observe the current source or catalogue before choosing a callable tool. This search did not connect or invoke a remote tool.`,
-          },
+          ...(partial
+            ? {
+                warning:
+                  'Some tools were omitted or unavailable. Only the listed matches were verified.',
+              }
+            : {
+                error: {
+                  code: 'mcp_search_incomplete',
+                  message: `${unavailableSources.length ? 'Some selected MCP catalogues are unavailable or no longer current. ' : ''}${omittedMatches ? 'Some matching MCP tool descriptors exceed the search response budget and were omitted. ' : ''}These results are incomplete, not proof that no matching tool exists. Observe the current source or catalogue before choosing a callable tool. This search did not connect or invoke a remote tool.`,
+                },
+              }),
         }
       : {}),
   };
   return {
-    outcome: unavailableSources.length || omittedMatches ? 'failed' : 'succeeded',
+    outcome: incomplete && !partial ? 'failed' : 'succeeded',
     content: JSON.stringify(details),
     details,
   };

@@ -233,7 +233,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
           /mcp_mcp_[a-z0-9_]+_effect_[a-f0-9]{8}/,
         )?.[0];
         expect(name).toBeDefined();
-        call = { name: 'call_tool', input: { name: name!, arguments: { value: 'exact' } } };
+        call = { name: name!, input: { value: 'exact' } };
       } else if (useExisting) {
         call = null;
       } else if (options.broken || options.disabled) {
@@ -580,6 +580,10 @@ test('default raw user MCP selection reaches actual Model and independently appr
     expect(f.effects).toBe(1);
     expect(f.credentialReads).toBe(1);
     expect(f.bodies).toHaveLength(4);
+    const projected = (await f.store.getSessionState('s')).executions.find(
+      (e) => e.id === remote.executionId,
+    );
+    expect(projected?.mcpDisplay).toEqual({ server: 'owned', tool: 'Run Effect' });
     const sourceJob = await f.runtime.getExecution(job.executionId);
     expect(sourceJob).toMatchObject({
       kind: 'job',
@@ -1216,8 +1220,9 @@ test('a bad search limit reports its range and a corrected builtin lookup opens 
       .slice(1)
       .map((body) => (body.messages as { content: string }[]).at(-1)!.content);
     expect(responses[0]).toContain('limit must be an integer between 1 and 20');
+    expect(JSON.parse(responses[1]!).items[0]).not.toHaveProperty('input_schema');
     expect(JSON.parse(responses[1]!).items).toMatchObject([
-      { source: 'builtin', name: 'read_file', available: true },
+      { source: 'builtin', name: 'read_file' },
     ]);
     expect(f.rpc).toEqual([]);
   } finally {

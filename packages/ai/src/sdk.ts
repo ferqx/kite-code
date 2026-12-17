@@ -33,6 +33,7 @@ import {
   type ReasoningEffort,
   reasoningEfforts,
 } from './request-snapshot';
+import { discoveryPlan, supportsResponsesToolSearch } from './tool-discovery';
 import { compatibleModelUsage, sdkModelUsage } from './usage';
 import { boundSearchResponse, NativeWebSearchStream } from './web-search';
 
@@ -46,6 +47,7 @@ const compatibleSnapshots = new WeakMap<
   { family: string; modelId: string; protocol: Protocol }
 >();
 const providerDiagnosticCredentials = new WeakMap<object, readonly string[]>();
+const nativeDiscoveryBindings = new WeakSet<object>();
 const officialSearchBindings = new WeakSet<object>();
 const querySearchBindings = new WeakSet<object>();
 const codexSessionBindings = new WeakMap<object, string>();
@@ -172,7 +174,10 @@ function readToolPositions(
 
   const recordItem = (item: unknown, index: unknown) => {
     const call = wireObject(item);
-    if (call?.type === 'function_call' && typeof call.call_id === 'string')
+    if (
+      (call?.type === 'function_call' || call?.type === 'tool_search_call') &&
+      typeof call.call_id === 'string'
+    )
       record(call.call_id, index);
   };
   if (value.type === 'response.output_item.added' || value.type === 'response.output_item.done')
@@ -184,13 +189,17 @@ function readToolPositions(
 }
 
 /** Internal IDs can contain namespaces; the compatible wire only accepts short ASCII names. */
-function toolNames(request: ModelRequest) {
+function toolNames(request: ModelRequest, nativeDiscovery: boolean) {
   const ids = new Set([
     ...request.tools.map((definition) => definition.id),
     ...request.messages.flatMap((message) => (message.toolCalls ?? []).map((call) => call.name)),
   ]);
   const safe = (name: string) => /^[a-zA-Z0-9_-]{1,64}$/.test(name);
-  const reserved = request.nativeWebSearch ? nativeToolName : undefined;
+  const reserved = request.nativeWebSearch
+    ? nativeToolName
+    : nativeDiscovery
+      ? 'tool_search'
+      : undefined;
   const literal = (name: string) => safe(name) && name !== reserved;
   const used = new Set([...ids].filter(literal));
   const encoded = new Map([...used].map((name) => [name, name]));
@@ -244,7 +253,13 @@ function messages(
   encodeTool: (name: string) => string,
   binding?: string,
   privateReasoning?: ReadonlyMap<ModelRequest['messages'][number], string>,
+  discovery?: ReturnType<typeof discoveryPlan>,
 ): SdkMessage[] {
+  // Keep ordinary search_tools pairs distinct from provider-native pairs in mixed history.
+  const historyName = (call: { id: string; name: string }) =>
+    call.name === 'search_tools' && discovery?.outputs.has(call.id)
+      ? 'tool_search'
+      : encodeTool(call.name);
   const calls = new Map<string, string>();
   const encoded = request.messages.map((message): SdkMessage => {
     if (
@@ -255,7 +270,7 @@ function messages(
     )
       throw new Error('invalid_image_history');
     if (message.role === 'assistant') {
-      for (const call of message.toolCalls ?? []) calls.set(call.id, encodeTool(call.name));
+      for (const call of message.toolCalls ?? []) calls.set(call.id, historyName(call));
       const continuation = message.continuation;
       if (
         binding &&
@@ -290,7 +305,21 @@ function messages(
         const orderedCalls = originalCalls.map((call) => {
           const part = byCallId.get(call.id);
           if (!part) throw new Error('invalid_tool_history');
-          return { ...part, toolName: encodeTool(call.name) };
+          if (call.name === 'search_tools') {
+            const nativeInput = wireObject(part.input);
+            const wasNative = nativeInput?.call_id === call.id && 'arguments' in nativeInput;
+            if (wasNative && !discovery?.outputs.has(call.id)) {
+              // A connection reference or cursor needs an ordinary text result.
+              // Do not replay a search item ID as a function_call ID.
+              return {
+                type: 'tool-call',
+                toolName: historyName(call),
+                toolCallId: call.id,
+                input: nativeInput.arguments,
+              };
+            }
+          }
+          return { ...part, toolName: historyName(call) };
         });
         let callIndex = 0;
         return {
@@ -317,7 +346,7 @@ function messages(
           ...(reasoning === undefined ? [] : [{ type: 'reasoning' as const, text: reasoning }]),
           { type: 'text', text: message.content },
           ...(message.toolCalls ?? []).map((call) => {
-            const toolName = encodeTool(call.name);
+            const toolName = historyName(call);
             calls.set(call.id, toolName);
             return {
               type: 'tool-call' as const,
@@ -345,8 +374,9 @@ function messages(
             type: 'tool-result',
             toolCallId: message.toolCallId,
             toolName,
-            output:
-              binding && message.images?.length
+            output: discovery?.outputs.has(message.toolCallId)
+              ? { type: 'json', value: { tools: discovery.outputs.get(message.toolCallId)! } }
+              : binding && message.images?.length
                 ? {
                     type: 'content',
                     value: [
@@ -556,11 +586,33 @@ export function createSdkModelAdapter(options: {
               ),
               (byte) => byte.toString(16).padStart(2, '0'),
             ).join('');
-      const names = toolNames(request);
+      const discovery =
+        !search && nativeDiscoveryBindings.has(model as object)
+          ? discoveryPlan(request, binding)
+          : undefined;
+      const names = toolNames(request, !!discovery);
       const tools: ToolSet = Object.create(null);
       for (const definition of request.tools) {
         const name = names.encode(definition.id);
         if (Object.hasOwn(tools, name)) throw new Error('duplicate_model_tool');
+        if (discovery && name === 'search_tools') {
+          tools.tool_search = {
+            type: 'provider',
+            id: 'openai.tool_search',
+            isProviderExecuted: false,
+            args: {
+              execution: 'client',
+              description: definition.description,
+              parameters: definition.inputSchema,
+            },
+            inputSchema: jsonSchema({
+              type: 'object',
+              properties: { call_id: { type: 'string' }, arguments: { type: 'object' } },
+              required: ['call_id', 'arguments'],
+            }),
+          };
+          continue;
+        }
         tools[name] = tool({
           description: definition.description,
           inputSchema: jsonSchema(definition.inputSchema),
@@ -598,7 +650,13 @@ export function createSdkModelAdapter(options: {
         idsByPosition.set(index, id);
       };
       // Validate local history before entering the Provider failure/reconnect boundary.
-      const history = messages(request, names.encode, binding, await deepSeek?.restore(request));
+      const history = messages(
+        request,
+        names.encode,
+        binding,
+        await deepSeek?.restore(request),
+        discovery,
+      );
       try {
         const { reasoningEffort, ...settings } = presets.get(request.modelId) ?? {};
         const codexBinding = codexSessionBindings.get(model as object);
@@ -651,6 +709,9 @@ export function createSdkModelAdapter(options: {
           },
           allowSystemInMessages: true,
           tools,
+          ...(discovery?.loaded.size
+            ? { activeTools: Object.keys(tools).filter((name) => !discovery.loaded.has(name)) }
+            : {}),
           ...(native?.required
             ? {
                 toolChoice: automaticSearch
@@ -747,13 +808,22 @@ export function createSdkModelAdapter(options: {
                 (search && part.toolName === nativeToolName)
               )
                 throw new Error('invalid_model_tool_call');
-              const argumentsText =
-                argumentsById.get(part.toolCallId) ?? JSON.stringify(part.input);
+              const discovered =
+                discovery && part.toolName === 'tool_search' ? wireObject(part.input) : undefined;
+              if (
+                discovery &&
+                part.toolName === 'tool_search' &&
+                discovered?.call_id !== part.toolCallId
+              )
+                throw new ModelAttemptError('stream_incomplete');
+              const argumentsText = discovered
+                ? JSON.stringify(discovered.arguments)
+                : (argumentsById.get(part.toolCallId) ?? JSON.stringify(part.input));
               if (typeof argumentsText !== 'string') throw new Error('invalid_model_tool_call');
               startedCalls.add(part.toolCallId);
               completedCalls.set(part.toolCallId, {
                 id: part.toolCallId,
-                name: names.decode(part.toolName),
+                name: discovered ? 'search_tools' : names.decode(part.toolName),
                 arguments: argumentsText,
               });
               break;
@@ -761,7 +831,9 @@ export function createSdkModelAdapter(options: {
             case 'finish': {
               const reason =
                 part.finishReason === 'stop'
-                  ? 'stop'
+                  ? discovery && [...completedCalls.values()].some((c) => c.name === 'search_tools')
+                    ? 'tool_calls'
+                    : 'stop'
                   : part.finishReason === 'tool-calls'
                     ? 'tool_calls'
                     : part.finishReason === 'length'
@@ -1128,6 +1200,11 @@ export function createCompatibleModelBinding(options: {
       ),
     );
   if (official) officialSearchBindings.add(model);
+  if (
+    (official || (identity && options.baseURL === CODEX_BASE_URL)) &&
+    supportsResponsesToolSearch(options.modelId)
+  )
+    nativeDiscoveryBindings.add(model);
   if (querySearch) querySearchBindings.add(model);
   if (identity !== undefined && options.baseURL === CODEX_BASE_URL)
     codexSessionBindings.set(model, identity.value);

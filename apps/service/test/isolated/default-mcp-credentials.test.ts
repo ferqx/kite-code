@@ -135,7 +135,7 @@ async function fixture() {
         connecting && step === 0
           ? { name: 'search_tools', input: { query: 'effect' } }
           : (connecting ? step === 1 : step === 0) && remote
-            ? { name: 'call_tool', input: { name: remote, arguments: {} } }
+            ? { name: remote, input: {} }
             : null;
       const chunk = {
         id: 'local',

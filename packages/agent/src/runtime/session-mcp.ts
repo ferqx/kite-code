@@ -11,6 +11,7 @@ import {
 
 type Surface = ReturnType<typeof createModelToolSurface>;
 const routes = {
+  'skills.search': ['builtin.skills', 'search_skills'],
   'mcp.sources.list': ['builtin.mcp.sources', 'list_mcp_sources'],
   'mcp.tools.search': ['builtin.mcp.discovery', 'search_mcp'],
   'mcp.connect': ['builtin.mcp', 'connect_mcp_server'],
@@ -23,86 +24,121 @@ const routes = {
 type Route = keyof typeof routes;
 export const searchBinding = 'builtin.mcp.discovery/search_mcp';
 export const callBinding = 'builtin.mcp.discovery/call_mcp';
-const search: ModelTool = {
-  id: 'search_tools',
-  definitionVersion: '1',
-  description:
-    'Find and load built-in, plugin and MCP tools including worktree, visualization and image tools. For a named app or integration, search its dedicated tools before desktop control or shell commands. Use query for ranked matches, name for an exact tool, or server_name alone for a service. Never send both server_name and server_id. For each next page repeat the filters with cursor=next_cursor. returned_count counts this page only. Call a declared function directly by its returned name using input_schema. Use call_tool only as a fallback when the function is absent and the result permits it. Use type=source to list servers, optionally with source=plugin or source=mcp, query and cursor. Use type=tool (default) for their tools. Kite connects one source on demand. Never guess server_id. For resource or prompt catalogues, set type explicitly and copy connection_ref from a prior search. If missing, request that type first and repeat with the returned connection_ref. Only these types enumerate remote catalogues.',
-  inputSchema: {
-    type: 'object',
-    additionalProperties: false,
-    not: { required: ['server_name', 'server_id'] },
-    if: { required: ['type'], properties: { type: { const: 'source' } } },
-    else: { properties: { limit: { maximum: 20 } } },
-    properties: {
-      type: { type: 'string', enum: ['tool', 'source', 'resource', 'prompt'] },
-      name: {
-        type: 'string',
-        minLength: 1,
-        maxLength: 256,
-        description: 'Exact public or remote tool name.',
+function makeSearch(skills: boolean): ModelTool {
+  return {
+    id: 'search_tools',
+    definitionVersion: '1',
+    description:
+      'Find and load executable functions missing from the current tool list, including visualization, image generation, worktrees and connected apps. Search again with this same function for each lookup or page. type=tool (default) finds built-in, plugin and MCP functions. Use query for purpose, name for an exact function, or server_name alone for a service. Tool pages default to 5, maximum 20. For another page repeat the filters with cursor=next_cursor. Call the exact declared function directly. If no longer listed, look up its name again. Never substitute another operation. ' +
+      (skills
+        ? 'Use type=skill only for SKILL.md workflow guides. Copy the user’s exact keyword or guide name into query without describing the task. It accepts query, limit and cursor. Pass a returned skill_id to load_skill for instructions. '
+        : '') +
+      'Use type=source to list MCP servers. For type=resource or prompt use server_id from that list, then connection_ref from the first lookup. Never guess IDs or combine server_id with server_name.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      not: { required: ['server_name', 'server_id'] },
+      if: {
+        required: ['type'],
+        properties: { type: { enum: skills ? ['source', 'skill'] : ['source'] } },
       },
-      source: {
-        type: 'string',
-        enum: ['builtin', 'mcp', 'plugin'],
-        description:
-          'Filter tools by origin. For type=source only mcp and plugin apply. MCP includes plugin servers.',
-      },
-      query: {
-        type: 'string',
-        minLength: 1,
-        maxLength: 256,
-        description:
-          'Search by purpose. Provide query, name, source or an exact server selector. Optional filter for sources, resources and prompts.',
-      },
-      server_name: {
-        type: 'string',
-        minLength: 1,
-        maxLength: 256,
-        description:
-          'Exact service name, then unique case-insensitive match. Add query to filter tools. For duplicate names use server_id instead.',
-      },
-      server_id: {
-        type: 'string',
-        pattern: '^[A-Za-z0-9_-]{1,128}$',
-        description: 'Use only a returned ID. Never combine with server_name.',
-      },
-      connection_ref: {
-        type: 'string',
-        pattern: '^mc_[A-Za-z0-9_-]+$',
-        maxLength: 4096,
-      },
-      cursor: {
-        type: 'string',
-        minLength: 1,
-        maxLength: 4096,
-        description: 'For tool or source pages, copy next_cursor and keep the same filters.',
-      },
-      limit: {
-        type: 'integer',
-        minimum: 1,
-        maximum: 100,
-        description: 'Up to 20 tools or 100 sources.',
+      else: { properties: { limit: { maximum: 20 } } },
+      properties: {
+        type: {
+          type: 'string',
+          enum: ['tool', 'source', 'resource', 'prompt', ...(skills ? ['skill'] : [])],
+          ...(skills
+            ? {
+                description:
+                  'tool for actions including charts and app operations; skill for written SKILL.md guides only. Choose separately for each lookup.',
+              }
+            : {}),
+        },
+        name: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 256,
+          description: 'Exact public or remote tool name.',
+        },
+        source: {
+          type: 'string',
+          enum: ['builtin', 'mcp', 'plugin'],
+          description:
+            'Filter tools by origin. For type=source only mcp and plugin apply. MCP includes plugin servers.',
+        },
+        query: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 256,
+          description:
+            'Use concise keywords. Copy any supplied search string verbatim, without adding instructions or a description of how to search.',
+        },
+        server_name: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 256,
+          description:
+            'Exact service name, then unique case-insensitive match. Add query to filter tools. For duplicate names use server_id instead.',
+        },
+        server_id: {
+          type: 'string',
+          pattern: '^[A-Za-z0-9_-]{1,128}$',
+          description: 'Use only a returned ID. Never combine with server_name.',
+        },
+        connection_ref: {
+          type: 'string',
+          pattern: '^mc_[A-Za-z0-9_-]+$',
+          maxLength: 4096,
+        },
+        cursor: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 4096,
+          description:
+            'Copy next_cursor from the last result of this same type. Keep all filters unchanged.',
+        },
+        limit: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 100,
+          description:
+            'Omit unless requested. For functions limit must be 1–20. Only directory listings of sources or guides can use 100.',
+        },
       },
     },
-  },
-};
+  };
+}
+const search = makeSearch(false);
+const withSkills = makeSearch(true);
 const invoke: ModelTool = {
   id: 'call_tool',
   definitionVersion: '1',
   description:
-    'Invoke a search_tools result when its function is not directly available. For tools, pass only name and arguments. Put all tool parameters, including any description, inside arguments following input_schema. For resource or prompt, pass the exact resource_ref or prompt_ref as name. Resources take no arguments. Prompt arguments are strings.',
+    'Read an MCP resource or get an MCP prompt. Copy the resource_ref or prompt_ref into name. Only prompts accept arguments with string values. For ordinary tools use the declared function directly.',
   inputSchema: {
     type: 'object',
     additionalProperties: false,
-    required: ['name'],
+    required: ['type', 'name'],
     properties: {
-      type: { type: 'string', enum: ['tool', 'resource', 'prompt'] },
+      type: { type: 'string', enum: ['resource', 'prompt'] },
       name: { type: 'string', minLength: 1, maxLength: 4096 },
-      arguments: { type: 'object', additionalProperties: true },
+      arguments: { type: 'object', additionalProperties: { type: 'string' } },
     },
   },
 };
+
+// Refresh only synthetic declarations on resume. Tool calls in transcript
+// history still use their original names and arguments.
+function supportsSkillLookup(tool: ModelTool | undefined) {
+  const type = record(record(tool?.inputSchema?.properties as Json).type);
+  return Array.isArray(type.enum) && type.enum.includes('skill');
+}
+export function restoredGateway(binding: string, tool: ModelTool) {
+  if (binding === searchBinding && tool.id === search.id)
+    return supportsSkillLookup(tool) ? withSkills : search;
+  if (binding === callBinding && tool.id === invoke.id) return invoke;
+  return tool;
+}
 
 export function projectMcp(
   live: Surface,
@@ -119,7 +155,11 @@ export function projectMcp(
     const id = live.bindingIds[index]!;
     const owner = owners.get(id);
     if (owner?.startsWith('builtin.mcp.remote.')) return;
-    if (Object.hasOwn(routes, id) && owner === routes[id as Route][0]) {
+    if (
+      (id !== 'skills.search' || canSearch) &&
+      Object.hasOwn(routes, id) &&
+      owner === routes[id as Route][0]
+    ) {
       enabled.add(id);
       return;
     }
@@ -147,9 +187,8 @@ export function projectMcp(
       enabled.has(id),
     )
   )
-    add(search, searchBinding);
-  if (['mcp.tools.search', 'mcp.resources.read', 'mcp.prompts.get'].some((id) => enabled.has(id)))
-    add(invoke, callBinding);
+    add(enabled.has('skills.search') ? withSkills : search, searchBinding);
+  if (enabled.has('mcp.resources.read') || enabled.has('mcp.prompts.get')) add(invoke, callBinding);
   return { tools, ids };
 }
 
@@ -165,6 +204,7 @@ export function decodeMcp(
   owners: ReadonlyMap<string, string>,
   unchanged: (id: string) => boolean,
   discovery: DiscoveryCatalogue,
+  gateway: ModelTool | undefined,
 ): ToolCall | undefined {
   const searching =
     (call.name === search.id || call.name === 'search_mcp') && binding === searchBinding;
@@ -222,34 +262,29 @@ export function decodeMcp(
         prompt_ref: input.name,
         arguments: args,
       });
-    if (
-      type === 'tool' &&
-      call.name === invoke.id &&
-      discovery.local.some((item) => item.tool.id === input.name && item.deferred)
-    ) {
-      const decoded = live.decode({
-        id: call.id,
-        name: input.name,
-        arguments: JSON.stringify(args),
-      });
-      return unchanged(decoded.name) ? seal(decoded) : reject('tool_not_available');
-    }
-    if (type !== 'tool' || !/^mcp_[a-z0-9_]{1,60}$/.test(input.name)) return reject();
-    if (!valid('mcp.tools.search')) return reject('tool_not_available');
-    const remote = live.decode({
-      id: call.id,
-      name: input.name,
-      arguments: JSON.stringify(args),
-    });
-    if (!owners.get(remote.name)?.startsWith('builtin.mcp.remote.'))
-      return reject('tool_not_available');
-    return seal(remote);
+    return reject();
   }
   if (
     input.query !== undefined &&
     (typeof input.query !== 'string' || !input.query.trim() || input.query.length > 256)
   )
     return reject();
+  if (type === 'skill') {
+    if (
+      !supportsSkillLookup(gateway) ||
+      call.name !== search.id ||
+      !keys('query', 'limit', 'cursor') ||
+      (input.cursor !== undefined &&
+        (typeof input.cursor !== 'string' || !/^([a-f0-9]{64})\.[1-9]\d*$/.test(input.cursor))) ||
+      (input.limit !== undefined &&
+        (typeof input.limit !== 'number' ||
+          !Number.isInteger(input.limit) ||
+          input.limit < 1 ||
+          input.limit > 100))
+    )
+      return reject();
+    return route('skills.search', input);
+  }
   if (type === 'source') {
     if (
       !keys('limit', 'cursor', 'query', 'source') ||

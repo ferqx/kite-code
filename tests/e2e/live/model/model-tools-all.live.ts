@@ -125,7 +125,6 @@ const expected = [
   'request_plan_review',
   'update_plan_progress',
   'load_skill',
-  'search_skills',
   'search_tools',
   'call_tool',
 ] as const;
@@ -1078,11 +1077,11 @@ try {
   );
   await runCase(
     'skills',
-    'Use search_skills to find synthetic-knowledge, then load_skill with the returned skill_id. Read its reference.txt with read_file, resolving the relative path from the directory in the search result. Report the exact reference token from the actual tool result.',
+    'Use search_tools with type skill to find synthetic-knowledge, then load_skill with the returned skill_id. Read its reference.txt with read_file, resolving the relative path from the directory in the search result. Report the exact reference token from the actual tool result.',
   );
   await runCase(
     'mcp',
-    'Connect to the local synthetic MCP server for this test. Use search_tools type source to find it, then search_tools with its exact server_id and query Echo. After connection, if the tool is not yet listed, repeat the tool search with the same server_id and query Echo. Use connection_ref only for resource and prompt catalogues. Use call_tool with the discovered echo_probe name and arguments:{value:"verified"}. Use search_tools separately with type resource and prompt and the returned connection_ref. Use call_tool with type resource and the exact resource_ref as name for synthetic://coverage/note, then with type prompt and the exact prompt_ref as name for coverage_prompt with arguments:{subject:"verified"}. Return the actual three tokens. Never reconstruct references.',
+    'Connect to the local synthetic MCP server for this test. Use search_tools type source to find it, then search_tools with its exact server_id and query Echo. After connection, if the tool is not yet listed, repeat the tool search with the same server_id and query Echo. Use connection_ref only for resource and prompt catalogues. Directly invoke the discovered echo_probe function with {value:"verified"}. Use search_tools separately with type resource and prompt and the returned connection_ref. Use call_tool with type resource and the exact resource_ref as name for synthetic://coverage/note, then with type prompt and the exact prompt_ref as name for coverage_prompt with arguments:{subject:"verified"}. Return the actual three tokens. Never reconstruct references.',
   );
   await runCase(
     'web',
@@ -1167,7 +1166,7 @@ try {
     ],
     question: ['ask_user'],
     planning: ['write_plan', 'request_plan_review', 'update_plan_progress'],
-    skills: ['search_skills', 'load_skill', 'read_file'],
+    skills: ['search_tools', 'load_skill', 'read_file'],
     mcp: expected.filter((name) => ['search_tools', 'call_tool'].includes(name)),
     web: ['web_fetch'],
     images: ['view_images'],
@@ -1190,7 +1189,8 @@ try {
   );
   const dynamic = [...called].filter((name) => name.startsWith('mcp_'));
   const baselineMcp = selectedScenario === 'mcp' || (!selectedScenario && !extended);
-  if (baselineMcp) check(dynamic.length === 0 && called.has('call_tool'), 'mcp_gateway_required');
+  if (baselineMcp)
+    check(dynamic.length > 0 && called.has('call_tool'), 'mcp_direct_and_resource_calls_required');
   check(
     [...names].every((name) => declaredTools.has(name) || dynamic.includes(name)),
     'unaccounted_registered_tool',

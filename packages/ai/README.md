@@ -1,5 +1,11 @@
 # 模型边界
 
+## 动态工具发现
+
+[协议转换](src/tool-discovery.ts)只使用当前请求已经声明的工具定义。搜索历史用于配对和定位名称，不能提供可执行定义或扩大权限。Chat Completions 和未确认支持原生工具搜索的 Responses 使用普通函数与精简搜索回执，模型直接调用追加的定义。
+
+[Responses 适配](src/sdk.ts)对同时支持技能指南与函数的混合目录使用普通 `search_tools` 函数，以便多次查询和翻页时保留同一名称、游标与技能结果。对不含技能分支的目录，适配器对符合绑定条件的官方 OpenAI 和 Codex 通道、支持的 GPT-5.4 及后续型号启用客户端工具搜索。模型的 `tool_search_call` 由本机执行，下一步沿原 call_id 提交 `tool_search_output`，不在顶层重复声明已装入的函数。逐次按调用 ID 配对搜索历史。连接引用、分页、部分结果、错误或已失效的定义通过普通函数历史保留。后续可转换的命中仍使用原生结果。仅在同一模型及连接绑定的原生记录提供有效的 `tsc_` 项目标识时，才回放对应的原生搜索对。普通函数历史及缺少该标识的记录保留普通格式，不能用 `call_id` 构造搜索项标识。新请求仍可声明原生搜索入口。独立的网页搜索不走该路径。
+
 ## 图片消息
 
 本地 `view_images` 复用原中立 tool 图像合同和两种 SDK 编码；AI 不读取它的路径，也没有新增协议或转换版本。[默认 Service 联验](../../apps/service/test/isolated/image-reading.test.ts)将真实 Runtime/Artifact 产生的两个视觉结果交给 SDK，核原调用配对与完整PNG字节。实际模型识别、严格解码和本地保存归[Files owner](../agent/src/tools/files/README.md#图片读取)。

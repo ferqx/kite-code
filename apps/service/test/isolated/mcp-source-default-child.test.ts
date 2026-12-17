@@ -239,7 +239,7 @@ async function fixture(scenario: Scenario) {
       ) {
         const name = JSON.stringify(messages).match(/mcp_mcp_[a-z0-9_]+_effect_[a-f0-9]{8}/)?.[0];
         expect(name).toBeDefined();
-        call = { name: 'call_tool', input: { name: name!, arguments: { value: 'exact' } } };
+        call = { name: name!, input: { value: 'exact' } };
       }
       const calls = call ? [call] : [];
       const frame = (delta: unknown, finishReason: string | null) =>

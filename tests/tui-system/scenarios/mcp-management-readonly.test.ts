@@ -39,7 +39,7 @@ function invokeRemote(
       if (
         items?.length !== 1 ||
         items[0].server_name !== server ||
-        !items[0].input_schema ||
+        items[0].input_schema !== undefined ||
         !items[0].name
       )
         throw Error('invalid_search_result');
@@ -52,7 +52,7 @@ function invokeRemote(
             }
           : {}),
         message: {
-          tool_calls: [{ id, name: 'call_tool', args: { name: items[0].name, arguments: args } }],
+          tool_calls: [{ id, name: items[0].name, args }],
         },
       };
     },
@@ -621,8 +621,16 @@ describe('TUI PTY System — MCP Select management', () => {
       expect(discovered).toHaveLength(1);
       expect(discovered[0]).toMatchObject({
         server_name: 'docs',
-        input_schema: { required: ['query'] },
       });
+      expect(discovered[0]).not.toHaveProperty('input_schema');
+      expect(requests[1]?.body.tools).toContainEqual(
+        expect.objectContaining({
+          function: expect.objectContaining({
+            name: discovered[0].name,
+            parameters: expect.objectContaining({ required: ['query'] }),
+          }),
+        }),
+      );
       expect(discovered[0].name).toMatch(
         /^mcp_[a-z0-9_]+_search_documentation_latest_[a-f0-9]{8}$/,
       );

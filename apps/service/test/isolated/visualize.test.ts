@@ -75,7 +75,8 @@ test('one visualize tool, sealed materials, two compressions, independent roots 
     async fetch(request) {
       const body = (await request.json()) as (typeof requests)[number];
       requests.push(body);
-      const call = pending.shift();
+      const discover = pending.length && !body.tools?.some((t) => t.function.name === 'visualize');
+      const call = discover ? { name: 'visualize' } : pending.shift();
       const chunk = (delta: unknown, finishReason: string | null) =>
         'data: ' +
         JSON.stringify({
@@ -93,8 +94,8 @@ test('one visualize tool, sealed materials, two compressions, independent roots 
               id: `call-${requests.length}-${index}`,
               type: 'function',
               function: {
-                name: 'call_tool',
-                arguments: JSON.stringify({ name: 'visualize', arguments: item }),
+                name: discover ? 'search_tools' : 'visualize',
+                arguments: JSON.stringify(item),
               },
             })),
           }
@@ -244,14 +245,16 @@ test('one visualize tool, sealed materials, two compressions, independent roots 
           ]),
         );
       const names = requests[index]?.tools?.map((t) => t.function.name) ?? [];
-      expect(names).toContain('call_tool');
-      expect(
-        names.filter((name) =>
-          ['visualize', 'publish_design', 'search_design_versions'].includes(name),
-        ),
-      ).toEqual([]);
+      const offset = names.includes('visualize') ? 0 : 1;
+      expect(names).toContain('search_tools');
+      expect(requests[index + offset]?.tools?.some((t) => t.function.name === 'visualize')).toBe(
+        true,
+      );
       const tool = view.executions.find(
-        (e) => e.runId === current?.id && e.kind === 'tool' && e.callId === `call-${index + 1}-0`,
+        (e) =>
+          e.runId === current?.id &&
+          e.kind === 'tool' &&
+          e.callId === `call-${index + offset + 1}-0`,
       );
       expect(tool?.result).toMatchObject({ outcome: 'succeeded' });
       expect(JSON.stringify(requests.slice(index))).not.toContain('visual-state');
@@ -335,7 +338,7 @@ test('one visualize tool, sealed materials, two compressions, independent roots 
     expect(separated.map((r) => r.runId).sort()).toEqual(two.map((r) => r.runId).sort());
     expect(requests.length).toBe(callsBeforeFork);
     const firstExecution = (await runtime.getView('s')).executions.find(
-      (e) => e.kind === 'tool' && e.runId === first.runId,
+      (e) => e.kind === 'tool' && e.runId === first.runId && e.definitionId === 'visualize',
     )!;
     const material = (firstExecution.result as { details: { materialId: string } }).details
       .materialId;

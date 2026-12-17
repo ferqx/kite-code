@@ -112,7 +112,7 @@ export async function runOwnedMcpStdio(root: string, e: CaseEvidence, assets: Mc
             row.description === 'External MCP tool: owned crash before reply',
         );
         if (!item) throw Error('mcp_stdio_remote_tool_missing');
-        call = { name: 'call_tool', input: { name: item.name, arguments: {} } };
+        call = { name: item.name, input: {} };
       }
       const frame = (delta: unknown, finishReason: string | null) =>
         `data: ${JSON.stringify({ id: `stdio-${step}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;

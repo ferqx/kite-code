@@ -77,7 +77,27 @@ export function skillSearch(
           required_capabilities: requiredCapabilities,
         });
       }
-      return { outcome: 'succeeded', content: JSON.stringify({ items, next_cursor: nextCursor }) };
+      const guide = context.mcpSearch?.type === 'skill';
+      return {
+        outcome: 'succeeded',
+        content: JSON.stringify({
+          ...(guide ? { source: 'skill_guides', query } : {}),
+          items,
+          next_cursor: nextCursor,
+          ...(guide
+            ? {
+                deferred_builtin_functions: context.discovery?.local
+                  .filter((t) => t.source === 'builtin' && t.deferred && !t.available)
+                  .map((t) => t.tool.id),
+                next_step:
+                  (items.length
+                    ? 'Use load_skill with a returned skill_id to read instructions.'
+                    : 'No matching SKILL.md guide. This says nothing about function availability.') +
+                  ' For an action, use search_tools again with type=tool, not skill. Deferred built-ins need a lookup by name before use. For apps use server_name. Omit the previous cursor and limit (tool limit is 1–20).',
+              }
+            : {}),
+        }),
+      };
     },
   };
 }

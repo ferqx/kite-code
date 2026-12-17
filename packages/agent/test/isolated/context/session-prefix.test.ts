@@ -12,7 +12,7 @@ import {
 import { createModelToolSurface, modelToolCall } from '../../../src/model-tools';
 import type { ModelInputSnapshot } from '../../../src/runtime/contracts';
 import { SessionPrefix } from '../../../src/runtime/session-prefix';
-import type { ToolFilter } from '../../../src/runtime/tool-discovery';
+import { rankTools, type ToolFilter } from '../../../src/runtime/tool-discovery';
 
 test('a repeat receipt cannot restore disabled knowledge beyond the compression cutoff', () => {
   const full = {
@@ -164,7 +164,7 @@ test('even a connected first step keeps the dynamic catalogue out of fixed tools
   ];
   const local: [string, string, string] = ['other', 'mcp_local_fake_12345678', 'fixture'];
   const first = surface(prefix, [discovery, remote, local]);
-  expect(first.result.tools.map((t) => t.id)).toEqual([local[1], 'search_tools', 'call_tool']);
+  expect(first.result.tools.map((t) => t.id)).toEqual([local[1], 'search_tools']);
   const cold = new SessionPrefix();
   cold.restore(first.snapshot);
   const invoke = (name: string) => ({
@@ -179,8 +179,7 @@ test('even a connected first step keeps the dynamic catalogue out of fixed tools
     );
     expect(result.decode(invoke(local[1])).model?.error).toBe('tool_not_available');
     const call = result.decode(invoke(remote[1]));
-    expect(call.name).toBe(remote[0]);
-    expect(modelToolCall(call)).toEqual(invoke(remote[1]));
+    expect(call.model?.error).toBe('tool_not_available');
     expect(surface(session, [discovery]).result.decode(invoke(remote[1])).model?.error).toBe(
       'tool_not_available',
     );
@@ -235,7 +234,7 @@ test('discovery opens one exact source only on demand and keeps the wire intent 
     selected: ['one'],
     cached: [],
   });
-  expect(single.result.tools.map((t) => t.id)).toEqual(['search_tools', 'call_tool']);
+  expect(single.result.tools.map((t) => t.id)).toEqual(['search_tools']);
   const opening = single.result.decode(query);
   expect(opening.name).toBe('mcp.connect');
   expect(JSON.parse(opening.arguments)).toEqual({ serverId: 'one' });
@@ -422,7 +421,6 @@ test('browser_execute is direct while search_tools loads plugins and preserves b
     'read_file',
     'browser_execute',
     'search_tools',
-    'call_tool',
   ]);
   const browser = { id: 'browse', name: 'browser_execute', arguments: '{}' };
   expect(first.result.decode(browser).name).toBe('browser.execute');
@@ -434,7 +432,7 @@ test('browser_execute is direct while search_tools loads plugins and preserves b
     prefix.catalogue,
   );
   const directView = JSON.parse(presentMcpSearch(JSON.parse(direct.content)));
-  expect(directView.items).toMatchObject([{ name: browser.name, fallback: 'none' }]);
+  expect(directView.items).toMatchObject([{ name: browser.name }]);
   expect(directView.items[0]).not.toHaveProperty('available');
   expect(directView.next_step).toContain('directly');
   expect(directView.next_step).not.toContain('call_tool');
@@ -483,18 +481,20 @@ test('browser_execute is direct while search_tools loads plugins and preserves b
   const view = JSON.parse(projected);
   expect(view.items[0]).toMatchObject({
     name: 'lookup_notes',
-    fallback: 'call_tool',
-    input_schema: { type: 'object' },
   });
   expect(view.items[0]).not.toHaveProperty('available');
-  expect(view.next_step).toContain('inside arguments');
-  prefix.loadTools(projected);
+  expect(view.next_step).toContain('directly');
+  expect(view.items[0]).not.toHaveProperty('input_schema');
+  expect(view.items[0].loading).toBe('on_demand');
+  const long = JSON.parse(result.content);
+  long.items[0].description = '📑'.repeat(300);
+  expect(Array.from(JSON.parse(presentMcpSearch(long)).items[0].description)).toHaveLength(240);
+  prefix.loadTools(result.content);
   const second = surface(prefix, declarations, scope);
   expect(second.result.tools.map((t) => t.id)).toEqual([
     'read_file',
     'browser_execute',
     'search_tools',
-    'call_tool',
     'lookup_notes',
   ]);
   const restored = new SessionPrefix();
@@ -507,7 +507,7 @@ test('browser_execute is direct while search_tools loads plugins and preserves b
       name: 'call_tool',
       arguments: '{"name":"lookup_notes","arguments":{}}',
     };
-    expect(modelToolCall(current.decode(fallback))).toEqual(fallback);
+    expect(current.decode(fallback).model?.error).toBe('tool_not_available');
     expect(current.decode({ ...invoke, name: 'read_file' }).name).toBe('files.read');
     const removed = surface(session, declarations.slice(0, 2), scope).result;
     expect(removed.decode(invoke).model?.error).toBe('tool_not_available');
@@ -535,6 +535,19 @@ test('ranked search recovers the Obsidian query and isolates MCP plugin sources 
     async assertFresh() {},
   };
   const signal = new AbortController().signal;
+  const duplicates = Array.from({ length: 6 }, (_, i) => ({
+    ...source,
+    serverId: 'other' + i,
+    label: 'other' + i,
+  }));
+  const ranked = await searchMcpCatalogue(
+    [...duplicates, source],
+    { query: 'Obsidian search_query' },
+    signal,
+    [],
+    catalogue,
+  );
+  expect(JSON.parse(ranked.content).items[0].serverId).toBe('vault');
   const find = async (filter: ToolFilter) =>
     JSON.parse(
       (
@@ -566,11 +579,9 @@ test('ranked search recovers the Obsidian query and isolates MCP plugin sources 
     expect.objectContaining({
       name: 'mcp_vault_search_12345678',
       server_name: 'obsidian',
-      fallback: 'call_tool',
-      input_schema: tool.inputSchema,
     }),
   ]);
-  expect(matched.next_step).toContain('without a wrapper');
+  expect(matched.next_step).toContain('directly');
   expect((await project({ name: 'missing' })).next_step).toContain('No matching tool');
   expect((await project({ name: 'missing' }, ['other'])).next_step).toContain(
     'unconnected_server_ids',
@@ -584,12 +595,13 @@ test('a named cold service is not masked by a weak builtin keyword match', () =>
       ['mcp.tools.search', 'search_mcp', 'builtin.mcp.discovery'],
       ['mcp.connect', 'connect_mcp_server', 'builtin.mcp'],
       ['skills.search', 'search_skills', 'builtin.skills'],
+      ['skills.load', 'load_skill', 'builtin.skills'],
     ],
     { selected: ['vault'], names: { vault: 'obsidian' }, cached: [] },
   );
   const lookup = (query: string) =>
     result.decode({ id: 'lookup', name: 'search_tools', arguments: JSON.stringify({ query }) });
-  expect(lookup('search skills').name).toBe('mcp.tools.search');
+  expect(lookup('load skill').name).toBe('mcp.tools.search');
   expect(lookup('Obsidian list/search vault notes documents').name).toBe('mcp.connect');
 });
 
@@ -624,7 +636,14 @@ test('tool page cursors bind the session, query and ordered catalogue, ignoring 
   }));
   const catalogue = { local, plugins: new Set<string>() };
   const page = async (cursor?: string, session = 's', query = 'find') =>
-    searchMcpCatalogue([], { query, cursor }, new AbortController().signal, [], catalogue, session);
+    searchMcpCatalogue(
+      [],
+      { query, cursor, limit: 10 },
+      new AbortController().signal,
+      [],
+      catalogue,
+      session,
+    );
   const first = JSON.parse((await page()).content);
   expect(first).toMatchObject({ total_matches: 23, returned_count: 10, has_more: true });
   local[0]!.available = true;
@@ -647,4 +666,270 @@ test('tool page cursors bind the session, query and ordered catalogue, ignoring 
     expect(result.content).toBe('tool_search_cursor_invalid');
   local.reverse();
   expect((await page(first.next_cursor)).content).toBe('tool_search_cursor_invalid');
+});
+
+test('default discovery loads five results, prioritizes exact names and excludes incidental terms', async () => {
+  const catalogue = {
+    plugins: new Set<string>(),
+    local: Array.from({ length: 8 }, (_, i) => ({
+      source: 'plugin' as const,
+      available: false,
+      deferred: true,
+      tool: {
+        id: 'vault_list_' + i,
+        definitionVersion: '1',
+        description: 'list vault files in directory',
+        inputSchema: { type: 'object' },
+      },
+    })),
+  };
+  catalogue.local.push({
+    ...catalogue.local[0]!,
+    tool: { ...catalogue.local[0]!.tool, id: 'git_worktree', description: 'compare files' },
+  });
+  const find = async (query: string) =>
+    JSON.parse(
+      (await searchMcpCatalogue([], { query }, new AbortController().signal, [], catalogue))
+        .content,
+    );
+  const page = await find('list vault files');
+  expect(page).toMatchObject({ returned_count: 5, total_matches: 8, has_more: true });
+  expect((await find('vault_list_2')).items).toMatchObject([{ modelName: 'vault_list_2' }]);
+  expect((await find('vault_list_2 list files directory')).items).toMatchObject([
+    { modelName: 'vault_list_2' },
+  ]);
+});
+
+test('a changed version cannot reuse an old discovery receipt with the same schema', () => {
+  const prefix = new SessionPrefix();
+  const declarations: [string, string, string][] = [
+    ['mcp.tools.search', 'search_mcp', 'builtin.mcp.discovery'],
+    ['plugin.lookup', 'lookup_notes', 'plugin.notes'],
+  ];
+  const scope = { selected: [], cached: [] };
+  surface(prefix, declarations, scope);
+  const receipt = (definitionVersion: string) =>
+    JSON.stringify({
+      source: 'selected_tools',
+      status: 'matched',
+      items: [
+        {
+          modelName: 'lookup_notes',
+          definitionVersion,
+          inputSchema: { type: 'object', properties: {} },
+        },
+      ],
+    });
+  prefix.loadTools(receipt('old'));
+  expect(
+    surface(prefix, declarations, scope).result.tools.some((t) => t.id === 'lookup_notes'),
+  ).toBe(false);
+  prefix.loadTools(receipt('1'));
+  expect(
+    surface(prefix, declarations, scope).result.tools.some((t) => t.id === 'lookup_notes'),
+  ).toBe(true);
+});
+
+test('an unrelated stale catalogue cannot block a verified local match', async () => {
+  const prefix = new SessionPrefix();
+  const declarations: [string, string, string][] = [
+    ['mcp.tools.search', 'search_mcp', 'builtin.mcp.discovery'],
+    ['plugin.lookup', 'lookup_notes', 'plugin.notes'],
+  ];
+  const scope = { selected: [], cached: [] };
+  surface(prefix, declarations, scope);
+  const result = await searchMcpCatalogue(
+    [
+      {
+        serverId: 'stale',
+        label: 'other',
+        tools: [],
+        async assertFresh() {
+          throw Error('stale');
+        },
+      },
+    ],
+    { name: 'lookup_notes' },
+    new AbortController().signal,
+    [],
+    {
+      plugins: new Set(),
+      local: [
+        {
+          source: 'plugin',
+          deferred: true,
+          available: false,
+          tool: {
+            id: 'lookup_notes',
+            definitionVersion: '1',
+            inputSchema: { type: 'object', properties: {} },
+          },
+        },
+      ],
+    },
+  );
+  expect(result.outcome).toBe('succeeded');
+  const receipt = JSON.parse(result.content);
+  expect(receipt).toMatchObject({
+    status: 'matched',
+    complete: false,
+    unavailableSources: [{ serverId: 'stale' }],
+  });
+  expect(JSON.parse(presentMcpSearch(receipt)).next_step).toContain('directly');
+  prefix.loadTools(result.content);
+  expect(surface(prefix, declarations, scope).result.tools.map((t) => t.id)).toContain(
+    'lookup_notes',
+  );
+});
+
+test('skill guides share discovery only when selected, keep their own cursor and binding on restore', () => {
+  const d: [string, string, string][] = [
+    ['mcp.tools.search', 'search_mcp', 'builtin.mcp.discovery'],
+    ['skills.search', 'search_skills', 'builtin.skills'],
+  ];
+  const scope = { selected: [], cached: [] };
+  const first = surface(new SessionPrefix(), d, scope);
+  const restored = new SessionPrefix();
+  restored.restore(first.snapshot);
+  const call = (args: object) => ({
+    id: 'find',
+    name: 'search_tools',
+    arguments: JSON.stringify(args),
+  });
+  const lookup = call({ type: 'skill', limit: 100 });
+  for (const s of [first.result, surface(restored, d, scope).result]) {
+    expect(s.tools.map((t) => t.id)).toEqual(['search_tools']);
+    expect(s.decode(lookup)).toMatchObject({
+      name: 'skills.search',
+      arguments: '{"limit":100}',
+      model: { name: 'search_tools', mcpEnvelope: lookup.arguments },
+    });
+    for (const input of [
+      { cursor: 'tools_1_' + 'a'.repeat(64) },
+      { server_name: 'obsidian' },
+      { source: 'plugin' },
+      { name: 'vault_list' },
+      { limit: 101 },
+    ])
+      expect(s.decode(call({ type: 'skill', ...input })).model?.error).toBe(
+        'invalid_tool_arguments',
+      );
+    expect(s.decode({ id: 'old', name: 'search_skills', arguments: '{}' }).model?.error).toBe(
+      'tool_not_available',
+    );
+  }
+  expect(surface(restored, d.slice(0, 1), scope).result.decode(lookup).model?.error).toBe(
+    'tool_not_available',
+  );
+  expect(
+    surface(new SessionPrefix(), d.slice(0, 1), scope).result.decode(lookup).model?.error,
+  ).toBe('invalid_tool_arguments');
+  expect(surface(new SessionPrefix(), d.slice(1)).result.tools.map((t) => t.id)).toEqual([
+    'search_skills',
+  ]);
+});
+
+test('a full remote page survives local discovery; an evicted name is marked for exact lookup and can be reloaded', async () => {
+  const d: [string, string, string][] = [
+    ['mcp.tools.search', 'search_mcp', 'builtin.mcp.discovery'],
+    ['visualize', 'visualize', 'builtin.visualize'],
+  ];
+  for (let i = 0; i < 21; i++) d.push(['proxy.' + i, 'vault_' + i, 'builtin.mcp.remote.notes']);
+  const scope = { selected: ['notes'], cached: ['notes'] };
+  const p = new SessionPrefix();
+  const first = surface(p, d, scope);
+  const remote = (i: number) => ({
+    modelName: 'vault_' + i,
+    serverId: 'notes',
+    definitionVersion: '1',
+    inputSchema: { type: 'object', properties: {} },
+  });
+  const load = (items: object[]) =>
+    p.loadTools(JSON.stringify({ source: 'selected_tools', status: 'matched', items }));
+  load(Array.from({ length: 20 }, (_, i) => remote(i)));
+  load([
+    {
+      modelName: 'visualize',
+      definitionVersion: '1',
+      inputSchema: { type: 'object', properties: {} },
+    },
+  ]);
+  const both = surface(p, d, scope);
+  expect(both.result.tools.map((t) => t.id)).toContain('vault_0');
+  expect(both.result.tools.map((t) => t.id)).toContain('visualize');
+  const found = await searchMcpCatalogue(
+    [
+      {
+        serverId: 'notes',
+        label: 'notes',
+        async assertFresh() {},
+        tools: [
+          {
+            id: 'proxy.20',
+            version: '1',
+            model: { name: 'vault_20' },
+            description: 'other tool',
+            inputSchema: { type: 'object', properties: {} },
+            async execute() {
+              throw Error('unexpected invocation');
+            },
+          },
+        ],
+      },
+    ],
+    { name: 'vault_20' },
+    new AbortController().signal,
+    [],
+    p.catalogue,
+  );
+  expect(JSON.parse(presentMcpSearch(JSON.parse(found.content)))).toMatchObject({
+    no_longer_loaded: [
+      { name: 'vault_0', description: 'same', reload_arguments: { type: 'tool', name: 'vault_0' } },
+    ],
+    next_step: expect.stringContaining('exact name'),
+  });
+  p.loadTools(found.content);
+  const after = surface(p, d, scope);
+  const restored = new SessionPrefix();
+  restored.restore(first.snapshot, after.snapshot);
+  const call = { id: 'use', name: 'vault_0', arguments: '{}' };
+  const content = JSON.stringify({
+    source: 'selected_tools',
+    items: [{ name: 'vault_0', loading: 'on_demand' }],
+  });
+  const history: ModelMessage[] = [
+    {
+      role: 'assistant',
+      content: '',
+      toolCalls: [{ id: 's', name: 'search_tools', arguments: '{}' }],
+    },
+    { role: 'tool', toolCallId: 's', content },
+  ];
+  for (const s of [after.result, surface(restored, d, scope).result]) {
+    expect(s.decode(call).model?.error).toBe('tool_not_available');
+    expect(s.messages(history)[1]!.content).toBe(content);
+    expect(history[1]!.content).toBe(content);
+  }
+  load([remote(0)]);
+  const again = surface(p, d, scope).result;
+  expect(again.decode(call).name).toBe('proxy.0');
+  expect(again.messages(history)[1]!.content).toBe(content);
+});
+
+test('read-only list directories ranks the directory operation ahead of unrelated restrictions', () => {
+  const rows = [
+    ['vault_read', 'Read a vault file'],
+    ['vault_write', 'Create a file. Text only.'],
+    ['tag_list', 'List tags'],
+    ['vault_list', 'List files and subdirectories inside a vault directory'],
+  ].map(([name, description]) => ({
+    modelName: name!,
+    remoteName: name!,
+    definitionId: name!,
+    definitionVersion: '1',
+    description: description!,
+    inputSchema: {},
+  }));
+  expect(rankTools(rows, { query: 'read-only list directories' })[0]?.modelName).toBe('vault_list');
+  expect(rankTools(rows, { query: 'vault_read' })[0]?.modelName).toBe('vault_read');
 });

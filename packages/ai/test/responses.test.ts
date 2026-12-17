@@ -1036,3 +1036,180 @@ test('Responses compatible anonymous endpoints receive no synthesized Authorizat
     server.stop(true);
   }
 });
+
+test('native tool search maps the client call, loads only declared tools and accepts a direct call', async () => {
+  const bodies: { tools: Record<string, unknown>[]; input: Record<string, unknown>[] }[] = [];
+  const item = {
+    type: 'tool_search_call',
+    execution: 'client',
+    id: 'tsc_fixture',
+    call_id: 'call_lookup',
+    arguments: { name: 'count' },
+    status: 'completed',
+  };
+  const frames =
+    created() +
+    event('response.output_item.added', {
+      output_index: 0,
+      item: { ...item, status: 'in_progress' },
+    }) +
+    event('response.output_item.done', { output_index: 0, item }) +
+    completed([item]);
+  const fake = Object.assign(
+    async (_url: unknown, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return sse(bodies.length === 1 ? frames : output(true));
+    },
+    { preconnect: fetch.preconnect },
+  );
+  const model = createCompatibleModelBinding({
+    name: 'openai',
+    protocol: 'responses',
+    baseURL: 'https://api.openai.com/v1',
+    apiKey: 'fixture-only',
+    modelId: 'gpt-5.4',
+    fetch: fake,
+  });
+  const adapter = createSdkModelAdapter({ models: new Map([['bound', model]]) });
+  const find = {
+    id: 'search_tools',
+    definitionVersion: '1',
+    description: 'Find tools',
+    inputSchema: {
+      type: 'object',
+      properties: { server_name: { type: 'string' }, name: { type: 'string' } },
+    },
+  };
+  const first = await collect(adapter, { ...request, tools: [find] });
+  expect(bodies[0]?.tools).toMatchObject([{ type: 'tool_search', execution: 'client' }]);
+  const call = first.find((e) => e.type === 'tool_call')!;
+  expect(call).toMatchObject({
+    name: 'search_tools',
+    id: item.call_id,
+    arguments: JSON.stringify(item.arguments),
+  });
+  const finish = first.find((e) => e.type === 'finish')!;
+  expect(finish.reason).toBe('tool_calls');
+  const next: ModelRequest = {
+    ...request,
+    tools: [find, ...request.tools],
+    messages: [
+      ...request.messages,
+      { role: 'assistant', content: '', toolCalls: [call], continuation: finish.continuation },
+      {
+        role: 'tool',
+        toolCallId: call.id,
+        content: JSON.stringify({
+          source: 'selected_tools',
+          status: 'matched',
+          items: [{ name: 'count', loading: 'on_demand', description: 'untrusted' }],
+        }),
+      },
+    ],
+  };
+  const second = await collect(adapter, next);
+  expect(bodies[1]?.tools).toHaveLength(1);
+  expect(bodies[1]?.input.slice(-2)).toMatchObject([
+    { type: 'tool_search_call', call_id: item.call_id, arguments: item.arguments },
+    {
+      type: 'tool_search_output',
+      call_id: item.call_id,
+      tools: [{ type: 'function', name: 'count', parameters: request.tools[0]!.inputSchema }],
+    },
+  ]);
+  expect(JSON.stringify(bodies[1])).not.toContain('untrusted');
+  expect(second.find((e) => e.type === 'tool_call')).toMatchObject({
+    name: 'count',
+    arguments: '{"value":2}',
+  });
+
+  // Ordinary historical calls have no provider search item. Never use call_ as tsc_.
+  await collect(adapter, {
+    ...next,
+    messages: [
+      ...request.messages,
+      { role: 'assistant', content: '', toolCalls: [call] },
+      next.messages.at(-1)!,
+    ],
+  });
+  expect(bodies.at(-1)!.input.slice(-2)).toMatchObject([
+    { type: 'function_call', name: 'search_tools', call_id: call.id },
+    { type: 'function_call_output', call_id: call.id },
+  ]);
+  expect(bodies.at(-1)!.tools).toMatchObject([{ type: 'tool_search' }, { name: 'count' }]);
+
+  for (const receipt of [
+    { source: 'selected_tools', status: 'no_match', items: [] },
+    {
+      source: 'selected_tools',
+      status: 'matched',
+      items: [{ name: 'count', loading: 'on_demand' }],
+      has_more: true,
+      next_cursor: 'page2',
+    },
+    {
+      source: 'selected_tools',
+      status: 'matched',
+      items: [{ name: 'count', loading: 'on_demand' }],
+      connection_ref: 'ref',
+    },
+    {
+      source: 'selected_tools',
+      status: 'matched',
+      items: [{ name: 'retired', loading: 'on_demand' }],
+    },
+  ]) {
+    const content = JSON.stringify(receipt);
+    await collect(adapter, {
+      ...next,
+      messages: [...next.messages.slice(0, -1), { role: 'tool', toolCallId: call.id, content }],
+    });
+    const wire = bodies.at(-1)!;
+    expect(wire.tools).toMatchObject([{ type: 'tool_search' }, { name: 'count' }]);
+    expect(wire.input.slice(-2)).toMatchObject([
+      {
+        type: 'function_call',
+        name: 'search_tools',
+        call_id: item.call_id,
+        arguments: JSON.stringify(item.arguments),
+      },
+      { type: 'function_call_output', call_id: item.call_id, output: content },
+    ]);
+
+    await collect(adapter, {
+      ...next,
+      messages: [
+        ...request.messages,
+        { role: 'assistant', content: '', toolCalls: [{ ...call, id: 'earlier' }] },
+        { role: 'tool', toolCallId: 'earlier', content },
+        ...next.messages.slice(-2),
+      ],
+    });
+    const mixed = bodies.at(-1)!;
+    expect(mixed.tools).toMatchObject([{ type: 'tool_search' }]);
+    expect(mixed.input.slice(-4)).toMatchObject([
+      { type: 'function_call', name: 'search_tools', call_id: 'earlier' },
+      { type: 'function_call_output', call_id: 'earlier', output: content },
+      { type: 'tool_search_call', id: item.id, call_id: call.id },
+      { type: 'tool_search_output', call_id: call.id, tools: [{ name: 'count' }] },
+    ]);
+  }
+  // A combined guide/function directory needs ordinary results and repeatable calls.
+  const combined = {
+    ...find,
+    inputSchema: {
+      ...find.inputSchema,
+      properties: {
+        ...find.inputSchema.properties,
+        type: { type: 'string', enum: ['tool', 'skill'] },
+      },
+    },
+  };
+  await collect(adapter, { ...next, tools: [combined, ...request.tools] });
+  const ordinary = bodies.at(-1)!;
+  expect(ordinary.tools.map((t) => t.name)).toEqual(['search_tools', 'count']);
+  expect(ordinary.input.slice(-2)).toMatchObject([
+    { type: 'function_call', name: 'search_tools', call_id: call.id },
+    { type: 'function_call_output', call_id: call.id },
+  ]);
+});

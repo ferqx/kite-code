@@ -76,7 +76,10 @@ async function fixture(runlessTools = false, desktopVisuals = false) {
                 id: 'load-' + requests,
                 type: 'function',
                 function: call.search
-                  ? { name: 'search_skills', arguments: JSON.stringify(call.search) }
+                  ? {
+                      name: 'search_tools',
+                      arguments: JSON.stringify({ type: 'skill', ...(call.search as object) }),
+                    }
                   : { name: 'load_skill', arguments: JSON.stringify({ skill_id: call.id }) },
               },
             ],
@@ -586,7 +589,8 @@ test('parent marker is closed and exact inherited IDs never reinterpret a matchi
       f.host.resolveChildRunConfiguration!({
         configurationId: 'worker',
         parentExecution: parent.executions[0]!,
-        parentRun: { ...parent.runs[0]!, configuration: {} },
+        // Keep the parent's review contract valid so this exercises the missing skill marker.
+        parentRun: { ...parent.runs[0]!, configuration: { snapshot: { defaultAutoReview: null } } },
         parentTools: [],
         records: {
           forExtension() {
@@ -1119,7 +1123,7 @@ test('live skill switches preserve the built-in catalogue and reject new reads i
   }
 }, 30000);
 
-test('search_skills discovers new user Skills and withdraws disabled ones without changing the sent prefix', async () => {
+test('search_tools type skill discovers new user Skills and withdraws disabled ones without changing the sent prefix', async () => {
   const f = await fixture();
   try {
     let n = 0;
@@ -1141,6 +1145,10 @@ test('search_skills discovers new user Skills and withdraws disabled ones withou
       return JSON.parse((call!.result as { content: string }).content);
     };
     const first = await search({ query: 'guidance', limit: 1 });
+    expect(first).toMatchObject({
+      source: 'skill_guides',
+      next_step: expect.stringContaining('1–20'),
+    });
     expect(first.items).toMatchObject([{ skill_id: 'alpha' }]);
     expect(first.next_cursor).toBeString();
     expect(first.items[0].source).toBe('project');
@@ -1172,7 +1180,8 @@ test('search_skills discovers new user Skills and withdraws disabled ones withou
       expect(JSON.stringify(record.messages)).not.toContain('<available_skills');
       previous = record.messages;
     }
-    expect(JSON.stringify(f.records[0]!.tools)).toContain('search_skills');
+    expect(JSON.stringify(f.records[0]!.tools)).not.toContain('search_skills');
+    expect(JSON.stringify(f.records[0]!.tools)).toContain('search_tools');
     expect(JSON.stringify(f.records[0]!.messages)).not.toContain('AlphaGuide');
     expect(JSON.stringify(f.records[1]!.messages)).toContain('AlphaGuide');
   } finally {

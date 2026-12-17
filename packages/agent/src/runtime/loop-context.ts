@@ -1275,8 +1275,19 @@ export function createLoopContext(
           call.model?.name === 'search_tools' &&
           call.model.mcpEnvelope &&
           (call.name === 'mcp.tools.search' || call.name === 'mcp.connect')
-        )
-          scope.sessionPrefix?.loadTools(outcome.result.content);
+        ) {
+          const details = outcome.result.details;
+          const connected =
+            call.name === 'mcp.connect' &&
+            details &&
+            typeof details === 'object' &&
+            !Array.isArray(details)
+              ? details.discovery
+              : undefined;
+          scope.sessionPrefix?.loadTools(
+            connected ? JSON.stringify(connected) : outcome.result.content,
+          );
+        }
         if (outcome.result.outcome === 'succeeded' && outcome.result.control?.kind === 'stop_work')
           await this.observeOwnedCancellation();
         return outcome;
