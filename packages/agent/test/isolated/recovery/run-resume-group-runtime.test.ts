@@ -527,6 +527,21 @@ for (const mode of [
         }
         expect(await runtime.resumeRun(input)).toEqual(receipt);
         const rootAfter = await store.getView('s');
+        if (mode === 'group_handoff_cancel') {
+          const delegates = rootAfter.executions.filter(
+            (e) => e.definitionId === 'fixture_delegate',
+          );
+          expect(delegates).toHaveLength(carriers.length);
+          for (const tool of delegates) {
+            expect(tool.status).toBe('outcome_unknown');
+            expect(
+              rootAfter.messages.filter(
+                (m) =>
+                  m.role === 'tool' && m.toolCallId === tool.callId && m.sourceIds?.[0] === tool.id,
+              ),
+            ).toHaveLength(1);
+          }
+        }
         if (mode === 'group_background_job') {
           const publicInput = (await store.getCommand('human-with-live-background'))!;
           const application = publicInput.receipt as { runId: string };

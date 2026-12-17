@@ -16,7 +16,13 @@ import {
 import { type GrantOffer, parseGrantOffer, sameCapability } from '../permission-grants';
 import { readSourceRequestJournal } from '../source-request-journal';
 import type { AcceptCommandInput, Store } from '../storage/port';
-import { AgentError, type ExecutionRecord, type Json, type RunRecord } from '../storage/types';
+import {
+  AgentError,
+  type ExecutionRecord,
+  type Json,
+  type OwnerRef,
+  type RunRecord,
+} from '../storage/types';
 import {
   type ModelOutputSnapshot,
   type RunBinding,
@@ -869,6 +875,34 @@ export async function prepareRunCheckpoint(
     settledCalls: settled,
   };
   return result;
+}
+
+// Cancellation may win after commitRunResume but before the loop can rejoin
+// the original calls. Only the validated checkpoint owns these interrupted
+// adapters. Leave never-dispatched calls to the normal stopped-batch transaction.
+export async function settleCancelledHandoff(
+  store: Store,
+  owner: OwnerRef,
+  run: RunRecord,
+  checkpoint: RunExecutionCheckpoint,
+) {
+  for (const tool of checkpoint.plannedTools.values()) {
+    if (tool.status !== 'dispatching' && tool.status !== 'running') continue;
+    const content =
+      'The run was cancelled during recovery. The original tool outcome is unknown. Verify its effects before repeating the operation.';
+    await store.finishExecution({
+      expectedStoreId: run.originStoreId,
+      owner,
+      executionId: tool.id,
+      status: 'outcome_unknown',
+      result: {
+        outcome: 'outcome_unknown',
+        content,
+        details: { code: 'recovery_outcome_unknown' },
+      },
+      message: { role: 'tool', content, toolCallId: tool.callId, sourceIds: [tool.id] },
+    });
+  }
 }
 
 export function webApprovalFrontier(

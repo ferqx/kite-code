@@ -61,6 +61,7 @@ import {
 } from './contracts';
 import type { AgentRuntime } from './core';
 import { createLoopContext } from './loop-context';
+import { settleCancelledHandoff } from './recovery';
 import { SessionPrefix } from './session-prefix';
 
 export async function executeRunWithThread(
@@ -134,8 +135,10 @@ export async function executeRunWithThread(
       }
     }
     if (run.deadlineAt !== null && run.deadlineAt <= Date.now()) await expire();
-    if ((await this.options.store.getRun(run.id))?.status === 'cancelling')
+    if ((await this.options.store.getRun(run.id))?.status === 'cancelling') {
       controller.abort(new AgentError('cancel_requested'));
+      if (resumed) await settleCancelledHandoff(this.options.store, owner, run, resumed);
+    }
     controller.signal.throwIfAborted();
     const session = await this.options.store.getSession(run.sessionId);
     if (!session) throw new AgentError('session_not_found');

@@ -357,9 +357,16 @@ for (const mode of [
         runId: ready.runId,
         originalCommandId: 'work',
       });
+      // An interrupted model attempt, including a continuation, observes
+      // the same five-second reconnect interval as an explicit retry.
+      const reconnects =
+        mode.startsWith('retry_') ||
+        seedMode.startsWith('running_') ||
+        seedMode === 'continuation_running' ||
+        seedMode === 'continuation_failed';
       await until(
         async () => !(await store!.getRun(ready.runId))!.isActive,
-        mode.startsWith('retry_') ? 9_000 : undefined,
+        reconnects ? 9_000 : undefined,
       );
       await until(async () => disposals === 1);
       if (mode === 'follow_up') {

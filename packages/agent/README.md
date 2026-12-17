@@ -337,6 +337,8 @@ Core 只依赖中立 `ArtifactContentStore` 端口；Tool/Action 以当前 execu
 
 冷恢复只在准确原网页调用上还原同来源授权的修订，要求当前许可提供同一范围、工具绑定及审核条件。后续请求使用当前权限判定重新核对授权，Store 仍核原审批、作用域和接受修订。Runtime 受理关闭时立即封住新的派发事务，等待目录和检查点核对的工作沿准确的暂停或取消原因退出。[关闭竞态回归](test/isolated/execution/parallel-tools.test.ts)
 
+[恢复交接取消](src/runtime/recovery.ts)沿已核实的原检查点结算。如果新执行者接管后、进入循环前发现本轮已在取消，已派发且缺少结果的工具按原调用保存一次未知结果，未派发的调用仍由停止事务处理。子任务保留自己的取消和结算记录。[交接回归](test/isolated/recovery/run-resume-group-runtime.test.ts)
+
 显式 `resumeRun` 接续仍活动的同 Store 根 Run，支持原 `run.start/input.follow_up` 的三个持久边界：原 Model 派发前、完整 Model 的工具序列、完成判定。只读 `verifyRunResume` 核原身份和安全状态，再通过独立 `RunResumeLease` 封存检查点；准确重建原配置并复核选择、取消与 generation 后，才转成普通 owner，进入同一个 `executeRun/defaultLoop`。HTTP 的 generation 由 Service 内部派生，Core 可信入口仍要求准确 CAS。原 planned Model 使用完整封存请求，原 planned Tool 保留执行身份与审批，已完成调用跳过；完整无工具 stop 回复进入完成门禁，纯文本 length 段保留原响应并继续原任务。原 Model 输入/输出及大正文都从原作用域完整核验，不用预览重建参数；length 段含调用或没有有效正文不能取得恢复资格。
 
 累计已完成历史不以4096条拒绝接续。Store 在正常业务事务内维护增量审计证明；健康证明的首次冷读按索引核当前前沿和未认证变更，不扫描累计已认证历史。旧库一次性升级和失效证明仍完整审计回退。未变化的实际 SQLite 快照可跨准备阶段复用，任何写入使其失效。新 Model 在原来源封存版本化 continuation，用于恢复当前来源请求和原失败序列；失败序列不是次数型取消条件；大 checkpoint 沿原 sourceBody Artifact 完整核验。[模型来源封存](src/runtime/model-storage.ts)在来源超过 64 KiB 时将完整正文存入 Artifact，仍在模型请求记录中保留有序的 `sourceIds`，供 SQLite 核对自动审核所需的会话来源。旧记录仍完整分页重建，不把有限 View 当全集；实际成本和未知边界见[冷恢复协议](src/storage/sqlite/run-resume.README.md)。
