@@ -42,6 +42,12 @@ const independentReply = 'Reply while worktree cleanup is pending';
 const independentWorktreePrompt = 'Cancel this separate checkout';
 const relatedFollowupPrompt = 'Keep running while I switch sessions';
 const relatedFollowupReply = 'Finished in the original worktree';
+const toolCycle = process.argv.includes('--tool-cycle');
+const toolCreatePrompt = 'Verify native worktree tool create and enter';
+const toolExitPrompt = 'Verify native worktree tool exit';
+const toolBranch = 'native-tool-cycle';
+const toolCreatedReply = 'Native create tool cycle finished';
+const toolExitedReply = 'Native exit tool cycle finished';
 const failurePrompt = 'Keep this input when worktree creation fails';
 const worktreeImage = {
   name: 'worktree-image.png',
@@ -479,7 +485,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     hostname: '127.0.0.1',
     port: 0,
     async fetch(request) {
-      const body = (await request.json()) as { messages: { content: unknown }[] };
+      const body = (await request.json()) as { messages: { role: string; content: unknown }[] };
       const title = body.messages.some((message) => message.content === sessionTitleInstructions);
       const content = JSON.stringify(body.messages);
       const ordinary = content.includes(independentPrompt);
@@ -508,6 +514,43 @@ async function verifyWindow(root: string, ordinaryProject: string) {
           model: 'fixed',
           choices: [{ index: 0, delta, finish_reason: finishReason }],
         })}\n\n`;
+      if (toolCycle && !title) {
+        const exit = content.includes(toolExitPrompt);
+        if (exit || content.includes(toolCreatePrompt)) {
+          const action = exit ? 'exit' : 'create';
+          const used = content.includes(`native-worktree-${action}`);
+          const verifiedDirectory = content.includes(`native-worktree-pwd-${action}`);
+          const delta = verifiedDirectory
+            ? { content: exit ? toolExitedReply : toolCreatedReply }
+            : {
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: used ? `native-worktree-pwd-${action}` : `native-worktree-${action}`,
+                    type: 'function',
+                    function: {
+                      name: used ? 'exec_command' : 'git_worktree',
+                      arguments: JSON.stringify(
+                        used
+                          ? { cmd: 'pwd' }
+                          : exit
+                            ? { action }
+                            : { action, new_branch: toolBranch },
+                      ),
+                    },
+                  },
+                ],
+              };
+          return new Response(
+            event(delta, null) +
+              event({}, verifiedDirectory ? 'stop' : 'tool_calls') +
+              'data: [DONE]\n\n',
+            {
+              headers: { 'content-type': 'text/event-stream' },
+            },
+          );
+        }
+      }
       return new Response(
         event(
           {
@@ -572,7 +615,14 @@ async function verifyWindow(root: string, ordinaryProject: string) {
         { env, stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' },
       );
       launched.resolve(child);
-      void new Response(child.stdout).text().catch(() => {});
+      if (toolCycle) {
+        void Promise.all([child.exited, new Response(child.stdout).text()])
+          .then(([code, stdout]) => {
+            if (code !== 0)
+              console.error('isolated desktop process exit', code, stdout.slice(-500));
+          })
+          .catch(() => {});
+      } else void new Response(child.stdout).text().catch(() => {});
       return child;
     },
   });
@@ -597,6 +647,56 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     const history = await openSqliteStore({ ...profile, mode: 'readonly' });
     reader = history;
     const attempts = () => history.listStartupWorktrees({ expectedStoreId: storeId, subjectId });
+    if (toolCycle) {
+      await page.getByRole('button', { name: '新对话', exact: true }).click();
+      const selector = page.getByRole('button', { name: '项目', exact: true });
+      if (!(await selector.getByText(projectName, { exact: true }).count())) {
+        await selector.click();
+        await page
+          .getByRole('dialog', { name: '项目', exact: true })
+          .getByRole('button', { name: projectName, exact: true })
+          .click();
+      }
+      await page.getByRole('textbox', { name: '新对话草稿' }).fill(toolCreatePrompt);
+      await selectNativeFixtureModel(page, 'fixed');
+      await page.getByRole('button', { name: '发送首条消息' }).click();
+      await page.getByText(toolCreatedReply, { exact: true }).waitFor();
+      const tree = worktrees().find((path) => path !== project);
+      assert.ok(tree);
+      assert.equal(git(tree, 'branch', '--show-current'), toolBranch);
+      assert.equal(readFileSync(join(tree, 'test.txt'), 'utf8'), 'source\n');
+      const showSummary = page.getByRole('button', { name: '显示会话摘要', exact: true });
+      if (await showSummary.isVisible()) await showSummary.click();
+      const folder = page.locator('.summary-folder-row');
+      await folder.filter({ hasText: tree }).waitFor();
+      const retained = join(tree, 'keep-after-exit.txt');
+      writeFileSync(retained, 'stay in worktree\n');
+      await page.getByRole('textbox', { name: '当前会话私有草稿' }).fill(toolExitPrompt);
+      await page.getByRole('button', { name: '发送明确的新轮次', exact: true }).click();
+      await page.getByText(toolExitedReply, { exact: true }).waitFor();
+      if (await showSummary.isVisible()) await showSummary.click();
+      await folder.filter({ hasText: project }).waitFor();
+      assert.equal(readFileSync(retained, 'utf8'), 'stay in worktree\n');
+      assert.equal(readFileSync(join(project, 'test.txt'), 'utf8'), 'local edit\n');
+      assert.equal(worktrees().length, 2);
+      assert.equal((await attempts()).length, 0, 'the tool does not use the startup flow');
+      const [session] = await history.listSessions({ limit: 1 });
+      assert.ok(session);
+      const pwdRoots = (await history.listExecutions(session.id, 100))
+        .filter(
+          (execution) =>
+            execution.definitionId === 'shell.command' &&
+            (execution.input as { command?: string }).command === 'pwd' &&
+            execution.status === 'succeeded',
+        )
+        .map(
+          (execution) =>
+            (execution.result as { details?: { executionCwd?: string } }).details?.executionCwd,
+        );
+      assert.deepEqual([...pwdRoots].sort(), [project, tree].sort());
+      console.log('Native tool cycle: Git create+enter, exit to source, both checkouts preserved.');
+      return;
+    }
     async function openWorktreeSettings() {
       await page.bringToFront();
       await page.getByRole('button', { name: '打开设置', exact: true }).press('Enter');

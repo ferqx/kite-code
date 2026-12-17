@@ -780,7 +780,7 @@ export interface Store {
       sessionId: string;
       executionId: string;
       expectedEpoch: string;
-      action: 'use' | 'exit';
+      action: 'use' | 'exit' | 'create';
       source: { rootUri: string; identity: { dev: string; ino: string } };
       target: {
         rootUri: string;

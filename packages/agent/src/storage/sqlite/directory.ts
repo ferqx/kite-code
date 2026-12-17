@@ -256,12 +256,20 @@ function worktreeSources(
         continue;
       const originalDetails = originalResult.details;
       if (
+        (originalDetails.cwdChanged !== false &&
+          !(
+            originalDetails.cwdChanged === true &&
+            value.autoEnter === true &&
+            originalDetails.activationStatus === 'activated' &&
+            jsonObject(originalDetails.executionRoot) &&
+            originalDetails.executionRoot.activationExecutionId === row.owner_id &&
+            workspacePath(originalDetails.executionRoot.effectiveRootUri) === details.path
+          )) ||
         [
           'action',
           'key',
           'path',
           'mutation',
-          'cwdChanged',
           'operation',
           'head',
           'baseCommit',

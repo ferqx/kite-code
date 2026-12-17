@@ -10,6 +10,7 @@ import {
   type SessionExecutionRoot,
   type SessionExecutionRootPreparation,
 } from '../types';
+import { verifiedCreatedExecutionRoot } from './created-execution-root';
 import { verifyHostControlReads } from './host-control-dispatch';
 import { modelOutputOf, verifyModelOutput } from './model-output';
 import type { SqliteOperations } from './operations';
@@ -18,7 +19,7 @@ type Row = Record<string, string | number | bigint | null>;
 type Prepare = Parameters<Store['prepareSessionExecutionRoot']>[0];
 type Identity = NonNullable<SessionExecutionRoot['identity']>;
 interface Candidate {
-  action: 'use' | 'exit';
+  action: 'use' | 'exit' | 'create';
   expectedEpoch: string;
   source: Prepare['source'];
   target: Prepare['target'];
@@ -367,7 +368,7 @@ function candidate(
   if (
     !object(value) ||
     !exact(value, ['action', 'expectedEpoch', 'source', 'target', 'binding']) ||
-    !['use', 'exit'].includes(String(value.action)) ||
+    !['use', 'exit', 'create'].includes(String(value.action)) ||
     !decimal(value.expectedEpoch) ||
     !object(value.source) ||
     !exact(value.source, ['rootUri', 'identity']) ||
@@ -405,7 +406,7 @@ export function getSessionExecutionRootPreparation(
   return { state: committed === undefined ? 'prepared' : 'committed', binding: prepared.binding };
 }
 /** Verify the genuine single-call Model batch, not a marker from Tool input. */
-function sourceTool(db: SqliteOperations, execution: Row): 'use' | 'exit' {
+function sourceTool(db: SqliteOperations, execution: Row): Candidate['action'] {
   const input = JSON.parse(String(execution.intent_json));
   const source = JSON.parse(String(execution.decision_source_json));
   const model =
@@ -420,8 +421,9 @@ function sourceTool(db: SqliteOperations, execution: Row): 'use' | 'exit' {
     execution.definition_version !== '1' ||
     (execution.dispatched !== 1n && execution.dispatched !== 1) ||
     !object(input) ||
-    !['use', 'exit'].includes(String(input.action)) ||
-    !exact(input, input.action === 'use' ? ['action', 'path'] : ['action']) ||
+    !['use', 'exit', 'create'].includes(String(input.action)) ||
+    (input.action !== 'create' &&
+      !exact(input, input.action === 'use' ? ['action', 'path'] : ['action'])) ||
     (input.action === 'use' && (typeof input.path !== 'string' || !input.path)) ||
     !object(source) ||
     source.kind !== 'model_decision' ||
@@ -466,7 +468,7 @@ function sourceTool(db: SqliteOperations, execution: Row): 'use' | 'exit' {
       fail('execution_root_batch_invalid');
     }
   }
-  return input.action as 'use' | 'exit';
+  return input.action as Candidate['action'];
 }
 // Only finishExecution publishes a switch, atomically with success. Unlike
 // Git mutations, a dispatched but unfinished switch has no external effect.
@@ -506,12 +508,14 @@ function fresh(db: SqliteOperations, execution: Row, prepared: Candidate) {
   )
     fail('execution_root_conflict');
   const input = JSON.parse(String(execution.intent_json));
-  if (
-    input.action !== prepared.action ||
-    (prepared.action === 'use'
+  if (input.action !== prepared.action) fail('execution_root_target_invalid');
+  if (prepared.action === 'create')
+    verifiedCreatedExecutionRoot(db, execution, prepared.source, prepared.target);
+  else if (
+    prepared.action === 'use'
       ? input.path !== prepared.target.requestedPath
       : prepared.target.requestedPath !== undefined ||
-        prepared.target.rootUri !== session(db, String(execution.session_id)).root_uri)
+        prepared.target.rootUri !== session(db, String(execution.session_id)).root_uri
   )
     fail('execution_root_target_invalid');
   frontier(db, execution);
@@ -598,7 +602,7 @@ export function finalizeSessionExecutionRoot(
   db: SqliteOperations,
   execution: Row,
   input: Pick<FinishExecutionInput, 'owner' | 'result'> & { status: string },
-): void {
+): { result: Json; content: string } | undefined {
   if (
     execution.kind !== 'tool' ||
     execution.adapter_id !== 'git.worktree' ||
@@ -606,7 +610,14 @@ export function finalizeSessionExecutionRoot(
   )
     return;
   const intent = JSON.parse(String(execution.intent_json));
-  if (!['use', 'exit'].includes(intent?.action)) return;
+  const claim =
+    object(input.result) && object(input.result.details) ? input.result.details : undefined;
+  if (
+    !(intent?.action === 'create'
+      ? claim?.cwdChanged === true
+      : ['use', 'exit'].includes(intent?.action))
+  )
+    return;
   sourceTool(db, execution);
   const prepared = candidate(db, String(execution.session_id), String(execution.id));
   if (!prepared) fail('execution_root_preparation_missing');
@@ -620,9 +631,59 @@ export function finalizeSessionExecutionRoot(
     !equal(result.details.executionRoot, prepared.binding)
   )
     fail('execution_root_result_invalid');
+  if (
+    Object.hasOwn(result.details, 'previousWorktreePath') &&
+    (prepared.action !== 'exit' ||
+      fileURLToPath(prepared.source.rootUri) === fileURLToPath(prepared.target.rootUri) ||
+      result.details.previousWorktreePath !== fileURLToPath(prepared.source.rootUri))
+  )
+    fail('execution_root_result_invalid');
   db.active(input.owner, String(execution.origin_command_id), String(execution.run_id));
   db.ancestors(input.owner, String(execution.id));
-  const previous = fresh(db, execution, prepared);
+  if (prepared.action === 'create') {
+    const details = result.details;
+    const created = verifiedCreatedExecutionRoot(db, execution, prepared.source, prepared.target);
+    if (
+      details.activationStatus !== 'activated' ||
+      ['path', 'checkoutIdentity', 'head', 'branch', 'key', 'mutation', 'operation'].some(
+        (key) => !equal(details[key] ?? null, created[key] ?? null),
+      )
+    )
+      fail('execution_root_result_invalid');
+  }
+  let previous: SessionExecutionRoot;
+  try {
+    previous = fresh(db, execution, prepared);
+  } catch (error) {
+    if (
+      prepared.action !== 'create' ||
+      !(error instanceof AgentError) ||
+      ![
+        'execution_root_conflict',
+        'execution_root_busy',
+        'execution_root_changed',
+        'permission_control_changed',
+      ].includes(error.code)
+    )
+      throw error;
+    // The checkout creation already succeeded. A late change to the active
+    // root cannot retroactively turn that fact into a failed Git mutation.
+    const { executionRoot: _root, ...original } = result.details;
+    const details: Record<string, Json> = {
+      ...original,
+      cwdChanged: false,
+      activationStatus: 'unconfirmed',
+    };
+    const {
+      operation: _operation,
+      operation_ref: _ref,
+      key: _key,
+      checkoutIdentity: _identity,
+      ...visible
+    } = details;
+    const content = canonicalJson(visible);
+    return { result: { ...result, details, content }, content };
+  }
   const sessionId = String(execution.session_id);
   if (read(db, sessionId, `epoch:${previous.epoch}`) === undefined)
     write(db, sessionId, `epoch:${previous.epoch}`, {
@@ -633,6 +694,7 @@ export function finalizeSessionExecutionRoot(
   write(db, sessionId, `activation:${execution.id}`, prepared.binding);
   write(db, sessionId, 'current', prepared.binding, true);
   db.event(sessionId, String(execution.id), 'session.execution_root.changed');
+  return undefined;
 }
 
 /** A new child inherits the exact parent dispatch epoch, never the parent's later current root. */

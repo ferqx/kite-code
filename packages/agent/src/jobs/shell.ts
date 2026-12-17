@@ -621,6 +621,13 @@ function shellJob(
                 outcome: frame.outcome as ToolResult['outcome'],
                 content: `Shell ${frame.outcome}`,
                 details: {
+                  ...(frame.groupStopped &&
+                  typeof frame.exitCode === 'number' &&
+                  Number.isSafeInteger(frame.exitCode) &&
+                  !hasFailure &&
+                  (frame.outcome === 'succeeded' || frame.outcome === 'failed')
+                    ? { executionCwd: launch.cwd }
+                    : {}),
                   exitCode: typeof frame.exitCode === 'number' ? frame.exitCode : null,
                   processGroupId: state.groupId ?? null,
                   groupStopped: frame.groupStopped,

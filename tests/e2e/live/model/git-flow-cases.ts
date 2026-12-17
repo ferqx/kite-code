@@ -16,12 +16,13 @@ export async function exerciseFlow({
     const t = await turn(
       'Create one worktree with new_branch codex/' +
         name +
-        ' at HEAD using the default managed path (omit path). Only create, do not enter.',
+        ' at HEAD using the default managed path (omit path). Use create alone and report the resulting checkout.',
     );
     const path = String(
       object(object(t.rows.find((e) => e.definitionId === 'git.worktree')?.result).details).path,
     );
     assert(existsSync(path));
+    assert.equal(t.cwd, path, 'creation must enter the new checkout');
     assert.equal(git(path, 'branch', '--show-current'), 'codex/' + name);
     return path;
   };
@@ -61,23 +62,24 @@ export async function exerciseFlow({
     assert(!existsSync(path));
     assert(!git(source, 'worktree', 'list', '--porcelain').includes(path));
   };
-  if (scenario === 'reads') {
+  if (scenario === 'reads' || scenario === 'cycle') {
     const query = 'pwd && git branch --show-current && cat a.txt b.txt';
     await shell('pwd && cat AGENTS.md', source);
     await shell("pwd && git status --short && rg --files -g 'AGENTS.md' | head -100", source);
-    await shell(
-      'git diff --stat && git log --oneline -1 && git show HEAD:a.txt && git ls-files && git worktree list',
-      source,
-    );
-    const tree = await create('reads');
-    await enter(tree);
-    await restart();
+    const tree = await create(scenario);
     await shell(query, tree);
+    if (scenario === 'cycle') {
+      await restart();
+      await shell(query, tree);
+    }
     await exit();
     await shell(query, source);
-    await remove(tree);
+    assert(existsSync(tree), 'exit must not delete the created worktree');
+    assert(git(source, 'worktree', 'list', '--porcelain').includes(tree));
     return;
   }
+  // Remaining flows are preserved as historical fixtures; the launcher rejects
+  // them before opening a Provider because they require retired model actions.
   if (scenario === 'crash') {
     await enter(await create('crash'));
     throw Error('missing interruption');

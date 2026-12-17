@@ -66,7 +66,7 @@ Service 显式装配 macOS host Shell，当前 Desktop 由同一 Electron 的 No
 
 每次新执行由原 Tool 身份绑定内部 key，并用会话记录登记整数 ID。停止意图由宿主派生、提交给原 Job，并返回观测到的状态。未达终态时继续轮询同一会话。旧记录在历史中按其原标识查询。
 
-`git_worktree` 由同一个 `builtin.shell` Extension 的 `git.worktree@1` 提供，支持 `list/create/remove/observe/use/exit`；选中它也装配内部 `shell.command@1`，不会连带开放模型 Shell。实际算法、冻结意图、原 ref 恢复和删除保护见 [Worktree owner](git-worktree/README.md)。普通 Shell 的参数、版本、前后台和取消契约保持。
+`git_worktree` 由同一个 `builtin.shell` Extension 的 `git.worktree@1` 提供，模型仅公开 `create/exit`，内部保留旧版本动作及恢复；选中它也装配内部 `shell.command@1`，不会连带开放模型 Shell。实际算法、冻结意图、原 ref 恢复和删除保护见 [Worktree owner](git-worktree/README.md)。普通 Shell 的参数、版本、前后台和取消契约保持。
 
 可信 Worktree 命令在首个解释器前固定运行时、环境允许集合和受保护资产。当前 Node worker 使用 `--no-global-search-paths`，Bun 夹具使用原隔离配置。Full 下该 worker 仍只使用本次请求的范围，network 固定 none。缺少 scope-aware host 的 legacy POSIX 装配只提供 list，自定义 zsh 等启动环境没有该能力。 [Worktree 资产与验证](git-worktree/README.md#可信资产与验证)
 

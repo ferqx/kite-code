@@ -14,7 +14,12 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { type AgentRuntime, createRuntime, prepareOutputDirectory } from '@kite-ai/agent';
+import {
+  AgentError,
+  type AgentRuntime,
+  createRuntime,
+  prepareOutputDirectory,
+} from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import { createTemporaryCredentialBackend } from '@kite-ai/agent/config';
 import { verifyDocumentHelper } from '@kite-ai/agent/documents';
@@ -28,7 +33,9 @@ import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { persistentWorktreeDirectory } from '../../../../tests/fixtures/worktree-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { planningSnapshotDigest } from '../../src/planning-configuration';
+import { inspectExecutionRoot, previousWorktreePath } from '../../src/session-execution-root';
 import { createWorktreeHost } from '../../src/worktree-host';
+import { legacyWorktreeModel } from '../fixtures/legacy-worktree-model';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 const native = process.platform === 'darwin' ? test : test.skip;
@@ -56,10 +63,11 @@ async function exerciseRootSwitch(
   protectProfile = false,
   mode: 'full' | 'auto' = 'full',
   background = false,
+  autoCreate: boolean | 'activation-unconfirmed' | 'batch-rejected' = false,
 ) {
   const root = persistentWorktreeDirectory('session-root-');
-  const source = join(root, 'source'),
-    target = join(root, 'target');
+  const source = join(root, 'source');
+  let target = join(root, 'target');
   const unregistered = join(root, 'unregistered');
   mkdirSync(source);
   git(source, 'init', '-b', 'main');
@@ -88,7 +96,7 @@ async function exerciseRootSwitch(
   if (onWindows) {
     mkdirSync(unregistered);
     writeFileSync(join(source, 'ledger.ts'), 'export const root = "source,17";\n');
-  } else {
+  } else if (!autoCreate) {
     git(source, 'worktree', 'add', '--detach', target, 'HEAD');
     writeFileSync(join(target, 'AGENTS.md'), 'TARGET_ROOT_ONLY_MARKER\n');
     writeFileSync(join(target, 'where.txt'), 'target-root-content\n');
@@ -101,70 +109,81 @@ async function exerciseRootSwitch(
   const profile = selectProfile({ dataRoot: join(hostRoot, 'data'), profile: 'roots' });
   privateDirectory(profile.profilePath);
   privateDirectory(join(hostRoot, 'control'));
-  const calls: [string, Record<string, unknown>][] = background
-    ? [
-        ['git_worktree', { action: 'use', path: target }],
-        [
-          'exec_command',
-          {
-            background: true,
-            wait_ms: 0,
-            cmd: 'while [ ! -f release-old-shell ]; do sleep 0.05; done; pwd; pwd > "$KITE_OUTPUT_DIR/late.txt"',
-          },
-        ],
-        ['git_worktree', { action: 'exit' }],
-        ['poll_command', {}],
-      ]
-    : onWindows
-      ? [
-          ['git_worktree', { action: 'create', path: target, filesystem: 'full_access' }],
-          ['git_worktree', { action: 'list' }],
-          ['git_worktree', { action: 'use', path: unregistered }],
-          ['git_worktree', { action: 'use' }],
-          ['read_file', { path: 'ledger.ts' }],
-          ['read_file', { path: 'brief.pdf' }],
-          ['read_file', { path: 'ledger.csv' }],
-          [
-            'exec_command',
-            {
-              cmd: 'set -e; head -n 2 ledger.csv; "$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" pdf-text --input brief.pdf --pages 1; printf root-inspected > inspection.txt',
-              wait_ms: 10000,
-            },
-          ],
-          [
-            'exec_command',
-            {
-              cmd: '"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" pdf-render --input scan.pdf --pages 2 --out .',
-              wait_ms: 10000,
-            },
-          ],
-          ['view_images', {}],
-          ['git_worktree', { action: 'exit' }],
-          ['read_file', { path: 'ledger.ts' }],
-        ]
-      : [
-          ['git_worktree', { action: 'use', path: target }],
-          ['read_file', { path: 'where.txt' }],
-          [
-            'exec_command',
-            { cmd: mode === 'auto' ? 'pwd; printf root-inspected > inspection.txt' : 'pwd' },
-          ],
-          ['git_worktree', { action: 'list' }],
-          [
-            'git_worktree',
-            {
-              action: 'create',
-              path: join(root, 'created-from-target'),
-              filesystem: 'full_access',
-            },
-          ],
-          ['git_worktree', { action: 'exit' }],
-          ['read_file', { path: 'where.txt' }],
-          [
-            'exec_command',
-            { cmd: mode === 'auto' ? 'pwd; printf root-inspected > inspection.txt' : 'pwd' },
-          ],
-        ];
+  const calls: [string, Record<string, unknown>][] =
+    autoCreate === 'batch-rejected'
+      ? [['git_worktree', { action: 'create', path: target, new_branch: 'should-not-be-created' }]]
+      : autoCreate
+        ? [
+            ['git_worktree', { action: 'create', new_branch: 'automatic-test-branch' }],
+            ['read_file', { path: 'where.txt' }],
+            ['exec_command', { cmd: 'pwd' }],
+            ['git_worktree', { action: 'exit' }],
+            ['exec_command', { cmd: 'pwd' }],
+          ]
+        : background
+          ? [
+              ['git_worktree', { action: 'use', path: target }],
+              [
+                'exec_command',
+                {
+                  background: true,
+                  wait_ms: 0,
+                  cmd: 'while [ ! -f release-old-shell ]; do sleep 0.05; done; pwd; pwd > "$KITE_OUTPUT_DIR/late.txt"',
+                },
+              ],
+              ['git_worktree', { action: 'exit' }],
+              ['poll_command', {}],
+            ]
+          : onWindows
+            ? [
+                ['git_worktree', { action: 'create', path: target, filesystem: 'full_access' }],
+                ['git_worktree', { action: 'list' }],
+                ['git_worktree', { action: 'use', path: unregistered }],
+                ['git_worktree', { action: 'use' }],
+                ['read_file', { path: 'ledger.ts' }],
+                ['read_file', { path: 'brief.pdf' }],
+                ['read_file', { path: 'ledger.csv' }],
+                [
+                  'exec_command',
+                  {
+                    cmd: 'set -e; head -n 2 ledger.csv; "$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" pdf-text --input brief.pdf --pages 1; printf root-inspected > inspection.txt',
+                    wait_ms: 10000,
+                  },
+                ],
+                [
+                  'exec_command',
+                  {
+                    cmd: '"$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" pdf-render --input scan.pdf --pages 2 --out .',
+                    wait_ms: 10000,
+                  },
+                ],
+                ['view_images', {}],
+                ['git_worktree', { action: 'exit' }],
+                ['read_file', { path: 'ledger.ts' }],
+              ]
+            : [
+                ['git_worktree', { action: 'use', path: target }],
+                ['read_file', { path: 'where.txt' }],
+                [
+                  'exec_command',
+                  { cmd: mode === 'auto' ? 'pwd; printf root-inspected > inspection.txt' : 'pwd' },
+                ],
+                ['git_worktree', { action: 'list' }],
+                [
+                  'git_worktree',
+                  {
+                    action: 'create',
+                    path: join(root, 'created-from-target'),
+                    filesystem: 'full_access',
+                  },
+                ],
+                ['git_worktree', { action: 'exit' }],
+                ['read_file', { path: 'where.txt' }],
+                [
+                  'exec_command',
+                  { cmd: mode === 'auto' ? 'pwd; printf root-inspected > inspection.txt' : 'pwd' },
+                ],
+              ];
   let index = 0;
   const reviews: Record<string, unknown>[] = [];
   const requests: { messages: { role: string; content: unknown }[] }[] = [];
@@ -182,6 +201,13 @@ async function exerciseRootSwitch(
       if (review) reviews.push(review);
       else requests.push(body);
       const call = review ? undefined : calls[index++];
+      if (autoCreate && call && index === 2) {
+        const created = (await store!.listExecutions('s')).find(
+          (row) => row.kind === 'tool' && row.definitionId === 'git.worktree',
+        );
+        const details = (created?.result as { details?: { path?: string } })?.details;
+        if (details?.path) target = details.path;
+      }
       if (onWindows && call?.[1].action === 'use' && call[1].path === undefined) {
         const create = (await store!.listExecutions('s')).find(
           (row) => row.kind === 'tool' && row.definitionId === 'git.worktree',
@@ -239,6 +265,19 @@ async function exerciseRootSwitch(
                 type: 'function',
                 function: { name: call[0], arguments: JSON.stringify(call[1]) },
               },
+              ...(autoCreate === 'batch-rejected'
+                ? [
+                    {
+                      index: 1,
+                      id: 'batch-read',
+                      type: 'function',
+                      function: {
+                        name: 'read_file',
+                        arguments: JSON.stringify({ path: 'where.txt' }),
+                      },
+                    },
+                  ]
+                : []),
             ],
           }
         : {
@@ -351,6 +390,9 @@ async function exerciseRootSwitch(
     store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
     runtime = createRuntime({
       ...host,
+      resolveRunConfiguration: autoCreate
+        ? host.resolveRunConfiguration!
+        : legacyWorktreeModel(host.resolveRunConfiguration!),
       permissions: host.permissions!,
       store,
       artifacts: createArtifactStore({ profile, store }),
@@ -361,6 +403,13 @@ async function exerciseRootSwitch(
       modelConcurrency: 1,
     });
     host.permissionManagement!(runtime);
+    if (autoCreate === 'activation-unconfirmed') {
+      const prepare = runtime.prepareSessionExecutionRoot.bind(runtime);
+      runtime.prepareSessionExecutionRoot = async (request) => {
+        if (request.action === 'create') throw new AgentError('execution_root_conflict');
+        return prepare(request);
+      };
+    }
     const expectedStoreId = (await store.getMetadata()).storeId;
     const base = { expectedStoreId, subjectId: 'owner', sessionId: 's' };
     await runtime.createWorkspace({
@@ -411,6 +460,16 @@ async function exerciseRootSwitch(
         tools: tools.map((x) => ({ tool: x.definitionId, result: x.result })),
       }),
     ).toMatchObject({ status: 'applied' });
+    if (autoCreate === 'batch-rejected') {
+      expect(tools.find((tool) => tool.definitionId === 'git.worktree')?.result).toMatchObject({
+        outcome: 'failed',
+        details: { code: 'execution_root_batch_invalid', mutation: 'not_started' },
+      });
+      expect(rows.filter((row) => row.kind === 'job')).toHaveLength(0);
+      expect((await runtime.getSessionExecutionRoot({ sessionId: 's' })).epoch).toBe('0');
+      expect(existsSync(target)).toBe(false);
+      return;
+    }
     expect(
       tools.map((row) => row.status),
       JSON.stringify(tools.filter((row) => row.status !== 'succeeded').map((row) => row.result)),
@@ -429,12 +488,54 @@ async function exerciseRootSwitch(
         details: { code: 'git_permission_denied', mutation: 'not_started' },
       });
     expect(new Set(rows.filter((row) => row.runId).map((row) => row.runId)).size).toBe(1);
-    expect((await runtime.getSessionExecutionRoot({ sessionId: 's' })).epoch).toBe('2');
+    expect((await runtime.getSessionExecutionRoot({ sessionId: 's' })).epoch).toBe(
+      autoCreate === 'activation-unconfirmed' ? '1' : '2',
+    );
     expect((await runtime.getSessionExecutionRoot({ sessionId: 's' })).effectiveRootUri).toBe(
       pathToFileURL(source).href,
     );
     expect((await runtime.getSessionExecutionRoot({ sessionId: 'other' })).epoch).toBe('0');
     expect((await runtime.getWorkspace('w'))!.rootUri).toBe(pathToFileURL(source).href);
+    if (autoCreate === 'activation-unconfirmed') {
+      expect(tools[0]?.result).toMatchObject({
+        outcome: 'succeeded',
+        details: {
+          path: target,
+          cwdChanged: false,
+          activationStatus: 'unconfirmed',
+          mutation: 'completed',
+        },
+      });
+      expect(tools[2]?.result).toMatchObject({ content: expect.stringContaining(source) });
+      expect(git(target, 'branch', '--show-current')).toBe('automatic-test-branch');
+      expect(
+        rows.filter((row) => row.kind === 'job' && row.parentExecutionId === tools[0]?.id),
+      ).toHaveLength(2);
+      expect(existsSync(join(target, 'where.txt'))).toBe(true);
+      return;
+    }
+    if (autoCreate) {
+      const cwd = pathToFileURL(target).href;
+      expect(tools[0]?.result).toMatchObject({
+        outcome: 'succeeded',
+        details: {
+          path: target,
+          cwdChanged: true,
+          activationStatus: 'activated',
+          executionRoot: { effectiveRootUri: cwd, epoch: '1' },
+        },
+      });
+      expect(tools[1]?.result).toMatchObject({
+        content: expect.stringContaining('source-root-content'),
+      });
+      expect(tools[2]?.result).toMatchObject({ content: expect.stringContaining(target) });
+      expect(tools[3]?.result).toMatchObject({ details: { cwdChanged: true } });
+      expect(tools[4]?.result).toMatchObject({ content: expect.stringContaining(source) });
+      expect(reviews).toHaveLength(0);
+      expect(git(target, 'branch', '--show-current')).toBe('automatic-test-branch');
+      expect(existsSync(join(target, 'where.txt'))).toBe(true);
+      return;
+    }
     if (onWindows) {
       const epochs = tools.map(({ decisionSource }) => {
         const source = decisionSource as { executionRoot?: { epoch?: string } } | undefined;
@@ -574,6 +675,64 @@ async function exerciseRootSwitch(
     server.stop(true);
   }
 }
+
+native('exit reference requires the exact preceding linked checkout identity', async () => {
+  const root = persistentWorktreeDirectory('kite-exit-registration-');
+  const source = join(root, 'source');
+  const target = join(root, 'target');
+  mkdirSync(source);
+  git(source, 'init', '-b', 'main');
+  git(
+    source,
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=test@example.invalid',
+    'commit',
+    '--allow-empty',
+    '-m',
+    'fixture',
+  );
+  git(source, 'worktree', 'add', '--detach', target);
+  const original = await inspectExecutionRoot(pathToFileURL(source).href);
+  const linked = await inspectExecutionRoot(pathToFileURL(target).href);
+  let selection = {
+    sessionId: 's',
+    workspaceId: 'w',
+    epoch: '1',
+    effectiveRootUri: linked.rootUri,
+    identity: linked.identity,
+  };
+  const runtime = {
+    getSessionExecutionRoot: async () => selection,
+    getExecution: async () => ({ sessionId: 's', decisionSource: { executionRoot: selection } }),
+    getWorkspace: async () => ({ rootUri: original.rootUri }),
+  } as unknown as AgentRuntime;
+  const context = { sessionId: 's', executionId: 'exit' };
+  expect(await previousWorktreePath(runtime, context, target)).toBe(target);
+  selection = { ...selection, identity: { dev: linked.identity.dev, ino: '0' } };
+  expect(await previousWorktreePath(runtime, context, target)).toBeUndefined();
+  selection = { ...selection, effectiveRootUri: original.rootUri, identity: original.identity };
+  expect(await previousWorktreePath(runtime, context, source)).toBeUndefined();
+});
+
+native(
+  'public create auto-enters in Auto, next Files and Shell use the checkout, and exit preserves it',
+  () => exerciseRootSwitch(false, 'auto', false, true),
+  60000,
+);
+
+native(
+  'a prepared Git checkout is preserved and reported when its activation cannot be confirmed',
+  () => exerciseRootSwitch(false, 'auto', false, 'activation-unconfirmed'),
+  60000,
+);
+
+native(
+  'public create in a multi-tool Model response stops before Git starts',
+  () => exerciseRootSwitch(false, 'auto', false, 'batch-rejected'),
+  60000,
+);
 
 native(
   'same Run explicitly uses and exits a worktree with Files, Shell and project sources at one epoch',

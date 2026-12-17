@@ -123,6 +123,24 @@ export type NativeToolMessageFact = Pick<
   browserTask?: NonNullable<import('@kite-ai/ui/desktop').Message['browserTask']>;
   /** Allowlisted action or timeout from the original execution, for the failure title. */
   failureOperation?: string;
+  worktreeAction?: 'list' | 'create' | 'remove' | 'observe' | 'use' | 'exit';
+  /** Display only; tied to the exact native Shell Job, never Shell text. */
+  shellExecutionEnvironment?: { cwd: string; branch?: string | null };
+  /** A settled native Shell supersedes older observations, but its path is not displayable. */
+  shellExecutionEnvironmentReset?: true;
+  /** Display-only fields projected from a verified successful worktree receipt. */
+  worktreeSummary?: {
+    action: 'list' | 'create' | 'remove' | 'observe' | 'use' | 'exit';
+    entered?: true;
+    entryUnconfirmed?: true;
+    path?: string;
+    head?: string;
+    branch?: string | null;
+    count?: number;
+    paths?: readonly string[];
+    originalAction?: 'list' | 'create' | 'remove';
+    originalOutcome?: 'succeeded' | 'failed' | 'cancelled' | 'outcome_unknown';
+  };
   planReadFile?: true;
   planWriteFile?: true;
   planReviewSkipped?: true;

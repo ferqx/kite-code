@@ -2,7 +2,10 @@ import type { AgentClient, Execution, Message, Run } from '@kite-ai/client';
 import { NativeToolMessages } from '../../electron/tool-messages';
 import type { NativeToolMessageScope } from '../../src/tool-messages-bridge';
 
-export function fixture(mayReuseTerminalRuns = () => false) {
+export function fixture(
+  mayReuseTerminalRuns = () => false,
+  shellBranch?: ConstructorParameters<typeof NativeToolMessages>[5],
+) {
   let scope: NativeToolMessageScope = {
     generation: 1,
     viewSelection: 2,
@@ -27,6 +30,7 @@ export function fixture(mayReuseTerminalRuns = () => false) {
     () => messages,
     () => [...executions.values()],
     mayReuseTerminalRuns,
+    shellBranch,
   );
   const add = (
     id: string,

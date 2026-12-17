@@ -13,7 +13,7 @@ import {
 import type { NativeWorkspaceChanges } from './core';
 
 export async function git(
-  this: NativeWorkspaceChanges,
+  this: Pick<NativeWorkspaceChanges, 'check' | 'processes'>,
   lease: RepositoryRead,
   cwd: string,
   args: string[],

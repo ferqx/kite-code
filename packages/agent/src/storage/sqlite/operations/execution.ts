@@ -299,7 +299,15 @@ export function callExecution(this: SqliteOperations, method: string, args: unkn
             }),
           };
         });
-        finalizeSessionExecutionRoot(this, execution, { owner: input.owner, status, result });
+        const rooted = finalizeSessionExecutionRoot(this, execution, {
+          owner: input.owner,
+          status,
+          result,
+        });
+        if (rooted) {
+          result = rooted.result;
+          if (message?.role === 'tool') message = { ...message, content: rooted.content };
+        }
         this.run(
           'UPDATE execution SET state=?,result_json=?,result_revision=result_revision+1 WHERE id=?',
           status,

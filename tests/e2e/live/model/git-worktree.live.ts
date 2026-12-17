@@ -40,6 +40,10 @@ if (import.meta.main) {
       ].includes(selectedCase),
     'live-worktree-arguments',
   );
+  assert(
+    launchPreflightOnly || selectedCase === 'child-notification',
+    'This historical runner case requires retired model actions; select child-notification or use --launch-preflight.',
+  );
   const output = outputArgs[0]!.slice('--output='.length);
   const model = modelArgs[0]?.slice('--model='.length);
   const reasoningEffort = effortArgs[0]?.slice('--reasoning-effort='.length) ?? 'medium';

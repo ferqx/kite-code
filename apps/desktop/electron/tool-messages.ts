@@ -35,6 +35,7 @@ import {
   nativeToolMessageEligible,
   nativeToolMessageFact,
   nativeWebFetchBatchCandidate,
+  verifiedShellExecutionCwd,
 } from './tool-message-fact';
 
 type Lease = { readId: string; scope: NativeToolMessageScope; abort: AbortController };
@@ -84,18 +85,29 @@ export class NativeToolMessages {
   private readonly messages: () => ReadonlyMap<string, Message>;
   private readonly liveExecutions: () => readonly Execution[];
   private readonly mayReuseTerminalRuns: () => boolean;
+  private readonly shellBranch?: (
+    scope: NativeToolMessageScope,
+    cwd: string,
+    signal: AbortSignal,
+  ) => Promise<string | null | undefined>;
   constructor(
     client: AgentClient,
     current: () => NativeToolMessageScope | undefined,
     messages: () => ReadonlyMap<string, Message>,
     liveExecutions: () => readonly Execution[] = () => [],
     mayReuseTerminalRuns: () => boolean = () => false,
+    shellBranch?: (
+      scope: NativeToolMessageScope,
+      cwd: string,
+      signal: AbortSignal,
+    ) => Promise<string | null | undefined>,
   ) {
     this.client = client;
     this.current = current;
     this.messages = messages;
     this.liveExecutions = liveExecutions;
     this.mayReuseTerminalRuns = mayReuseTerminalRuns;
+    this.shellBranch = shellBranch;
   }
   private watchShellJob(scope: NativeToolMessageScope, id: string) {
     if (id.length > 256) return;
@@ -734,7 +746,7 @@ export class NativeToolMessages {
         const worktreeIssue =
           execution.definitionId === 'git.worktree' &&
           execution.definitionVersion === '1' &&
-          ['failed', 'outcome_unknown'].includes(execution.status);
+          ['succeeded', 'failed', 'outcome_unknown'].includes(execution.status);
         const creatingFile = nativeFileCreationCandidate(execution);
         const legacyShellOutput = nativeLegacyShellOutput(execution);
         const taskReceipt =
@@ -845,6 +857,17 @@ export class NativeToolMessages {
                 identity,
                 !!fact.shellSession,
               );
+              if (
+                nativeShellJobMatches(job, identity) &&
+                (job.status === 'succeeded' || job.status === 'failed') &&
+                execution.authorization?.dispatched === true
+              ) {
+                const result = object(job.result);
+                const details = object(result?.details);
+                const cwd =
+                  result?.outcome === job.status ? verifiedShellExecutionCwd(details) : undefined;
+                if (cwd) fact.shellExecutionEnvironment = { cwd };
+              }
               if (!nativeShellJobMatches(job, identity)) finishWatch?.('mismatch');
               else if (['succeeded', 'failed', 'cancelled', 'outcome_unknown'].includes(job.status))
                 finishWatch?.('terminal');
@@ -866,6 +889,38 @@ export class NativeToolMessages {
       }
       await this.client.verifyConnection({ signal: lease.abort.signal });
       this.check(lease);
+      const branch = this.shellBranch;
+      const environments = new Map<string, { cwd: string; branch?: string | null }[]>();
+      // A late poll can accompany a newer starter in the same page. Bound
+      // branch reads to distinct directories rather than trusting message delivery order.
+      for (const entry of [...entries].reverse()) {
+        const environment = entry.shellExecutionEnvironment;
+        if (!environment) continue;
+        const same = environments.get(environment.cwd);
+        if (same) same.push(environment);
+        else if (environments.size < 4) environments.set(environment.cwd, [environment]);
+      }
+      if (branch && environments.size) {
+        const signal = AbortSignal.any([lease.abort.signal, AbortSignal.timeout(1200)]);
+        await Promise.all(
+          [...environments].map(async ([cwd, same]) => {
+            try {
+              const observed = await branch(scope, cwd, signal);
+              if (observed !== undefined) for (const value of same) value.branch = observed;
+            } catch {
+              // Receipt remains readable without optional branch metadata.
+            }
+          }),
+        );
+      }
+      this.check(lease);
+      for (const entry of entries) {
+        const environment = entry.shellExecutionEnvironment;
+        if (environment && environment.branch === undefined) {
+          delete entry.shellExecutionEnvironment;
+          entry.shellExecutionEnvironmentReset = true;
+        }
+      }
       const page: NativeToolMessagePage = {
         kind: 'toolMessages.page',
         readId: input.readId,

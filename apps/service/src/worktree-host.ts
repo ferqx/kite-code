@@ -8,8 +8,12 @@ import {
 import { planningSnapshotDigest } from './planning-configuration';
 import {
   inspectWorktreeRootSelection,
+  legacyWorktreeModel,
+  prepareCreatedWorktreeExecutionRoot,
   prepareWorktreeExecutionRoot,
+  previousWorktreePath,
   resolveSessionExecutionRoot,
+  verifyCreateAutoEnter,
 } from './session-execution-root';
 
 const object = (value: unknown): Record<string, Json> | null =>
@@ -242,6 +246,32 @@ export function createWorktreeHost(
       const runtime = readRuntime();
       if (!runtime) throw new AgentError('execution_root_unavailable');
       return await prepareWorktreeExecutionRoot(runtime, request, context, sourceCwd);
+    },
+    async previousWorktreePath(
+      context: import('@kite-ai/agent/extensions').ToolContext,
+      sourceCwd: string,
+    ) {
+      const runtime = readRuntime();
+      if (!runtime) return;
+      return previousWorktreePath(runtime, context, sourceCwd);
+    },
+    async legacyWorktreeModel(context: import('@kite-ai/agent/extensions').ToolContext) {
+      const runtime = readRuntime();
+      return runtime ? legacyWorktreeModel(runtime, context) : false;
+    },
+    async verifyCreateAutoEnter(context: import('@kite-ai/agent/extensions').ToolContext) {
+      const runtime = readRuntime();
+      if (!runtime) throw new AgentError('execution_root_unavailable');
+      return verifyCreateAutoEnter(runtime, context);
+    },
+    async prepareCreatedExecutionRoot(
+      result: import('@kite-ai/agent/extensions').ToolResult,
+      context: import('@kite-ai/agent/extensions').ToolContext,
+      sourceCwd: string,
+    ) {
+      const runtime = readRuntime();
+      if (!runtime) throw new AgentError('execution_root_unavailable');
+      return prepareCreatedWorktreeExecutionRoot(runtime, result, context, sourceCwd);
     },
     async readRegisteredWorkspaceRoots(target: string) {
       const runtime = readRuntime();

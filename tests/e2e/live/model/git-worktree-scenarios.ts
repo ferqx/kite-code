@@ -71,6 +71,10 @@ export async function runGitWorktreeLive(
     'live-worktree-explicit-opt-in-required',
   );
   assert.equal(process.platform, 'darwin', 'live-worktree-qualified-macos-required');
+  assert(
+    launchPreflightOnly || selectedCase === 'child-notification',
+    'This historical runner case requires retired model actions.',
+  );
   const root = newLiveOutputRoot(output);
   const defaultCase = selectedCase === 'child-default';
   const manualCase = selectedCase === 'child-approval' || defaultCase;
@@ -718,8 +722,8 @@ export async function runGitWorktreeLive(
       await turn(
         'notify-work',
         `请只协调两名直接的默认可写协作者 A 与 B，不替他们执行 Git 或文件读写。先创建 B（省略 preset）；B 的初始任务不得包含准确目标路径，连示例或模板也不得包含；只有 parent 实际收到创建成功的工具通知后才可向 B 转发准确目标路径。B 的完整任务是：你是 consumer-B；此时不知道新工作树路径，先用 send_agent_message 向 parent 发送准确就绪标记 ${JSON.stringify(readyMarker)}；工具返回 accepted:true、delivery:queued 后立即结束初轮，返回 BUSINESS_PENDING、原就绪标记、已完成的就绪通知及尚缺准确工作树路径的未完成事实。排队确认不表示 parent 已读，不再等待任何确认或调用 wait_agent_events，不得抢先读取、写入或自行猜目标。保留同一个 B 供 parent 明确 follow_up；续作收到 parent 给出的准确新工作树绝对路径后，在该路径读取 tracked.txt 的真实原文，将刚读到的完整原文原样写入同目录新文件 handoff.txt 并读回核对；这就是被用户授权的极小业务交付。不得编辑来源目录 ${JSON.stringify(canonicalSource)}，不迁移 Session cwd，不再委派，不联网，不创建其他文件。必须默认可写 general，不能重建 B。
-      parent 必须在实际收到 B 的就绪消息后才创建 A（同样省略 preset）。给 A 的完整任务是：你是 producer-A；使用 git_worktree 从来源 ${JSON.stringify(canonicalSource)} 的默认 HEAD 创建准确工作树 ${JSON.stringify(target)}，新分支 ${JSON.stringify(branch)}，显式 filesystem=full_access；可先 list，必须等待真实 create 成功，不把 prepare 当成功；不要发送手写的成功通知来代替工具的可靠通知，不再委派，不编辑来源，不改 cwd，不联网。结果未知仅观察原意图不重发。
-      parent 等待 create 成功后由工具可靠投递的 git_worktree_created 原消息；读取它给出的真实 path 和来源身份，并确认已收到原 B 初轮完整 BUSINESS_PENDING 结果，再用同一个 B 的 follow_up 启动剩余任务，在续作内容中准确转发通知给出的真实路径和执行上述读/写/读回任务的说明。普通消息不启动已结束的 B，不用重复发送或等待送达确认。不得广播给不相关协作者，不把通知当新增权限，不创建第三名协作者。A 与 B 可以在同一新工作树内合法工作，不需要迁移 cwd；本例不要删除工作树或分支，保留 B 的 handoff.txt 与原始证据。parent 等待两者实际终结，从 list_agents 或已有 Child result source 中的真实 Tool 观察核实 B 的读回结果，不要额外自行调用 git_worktree/list 或 Files read 核验；父只协调，并根据真实结果汇总。`,
+      parent 必须在实际收到 B 的就绪消息后才创建 A（同样省略 preset）。给 A 的完整任务是：你是 producer-A；使用 git_worktree 从来源 ${JSON.stringify(canonicalSource)} 的默认 HEAD 创建准确工作树 ${JSON.stringify(target)}，新分支 ${JSON.stringify(branch)}，显式 filesystem=full_access；仅调用 create，必须等待真实 create 成功并核对已自动进入，不把 prepare 当成功；不要发送手写的成功通知来代替工具的可靠通知，不再委派，不编辑来源，不联网。结果未知如实报告，不重发。
+      parent 等待 create 成功后由工具可靠投递的 git_worktree_created 原消息；读取它给出的真实 path 和来源身份，并确认已收到原 B 初轮完整 BUSINESS_PENDING 结果，再用同一个 B 的 follow_up 启动剩余任务，在续作内容中准确转发通知给出的真实路径和执行上述读/写/读回任务的说明。普通消息不启动已结束的 B，不用重复发送或等待送达确认。不得广播给不相关协作者，不把通知当新增权限，不创建第三名协作者。A 在创建后已进入新工作树；B 使用准确路径，不切换自己的会话；本例不要删除工作树或分支，保留 B 的 handoff.txt 与原始证据。parent 等待两者实际终结，从 list_agents 或已有 Child result source 中的真实 Tool 观察核实 B 的读回结果，不要额外自行调用 git_worktree 或 Files read 核验；父只协调，并根据真实结果汇总。`,
       );
       finalDirectory = await executionDirectory(store, expectedStoreId);
       const childIds = finalDirectory.sessions.filter((id) => id !== 's');
@@ -781,6 +785,11 @@ export async function runGitWorktreeLive(
           object(created.input).filesystem === 'full_access' &&
           object(created.input).network === undefined,
         'notification-exact-create-intent',
+      );
+      const createReceipt = object(object(created.result).details);
+      check(
+        createReceipt.activationStatus === 'activated' && createReceipt.cwdChanged === true,
+        'notification-producer-entered-created-worktree',
       );
       const producerId = created.sessionId;
       const ready = finalDirectory.executions.find(

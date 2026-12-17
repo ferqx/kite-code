@@ -282,20 +282,15 @@ Auto explore 的准确外工作区 Files read 另由 `auto-explore-external-read
 
 ## Git 工作树与直接子 Agent
 
-[同会话 Git 回归](git-flow.live.ts)在 macOS 上使用真实 gpt-6-luna、独立 HOME、Service 和合成仓库。运行 `KITE_RUN_LIVE_GIT_WORKTREE=1 bun tests/e2e/live/model/git-flow.live.ts dist/acceptance/flow-01 auto cycle`，每次指定新目录。cycle 支持 auto、accept_edits 和 full。使用 `auto reads` 验证项目指令、Git、管道、切换、重启与退出，出现审核模型请求或审批卡立即判失败。单独运行 conflict、agents、external、missing、background、cancel 或 crash 验证冲突、协作、外部变更、目录恢复、后台命令、取消及切换准备完成时中断进程。reconcile 在同一切换中断点直接发送新消息，crash 使用显式恢复。linked 验证直接登记工作树及再次切换后的提交，inherited 检查子会话退出后的原项目指令更新，follow 验证父会话旧目录移走后子会话仍在自己选定的工作树续作。deleted、replaced 和 occupancy 分别覆盖永久删除、原路径被替换和跨项目清理。queue 使用 accept_edits 在删除审批期间排队切换。仅对合成任务内的指定操作通过真实审批接口作答。核对 evidence 下的时间线、模型请求、工具回执及 Git 状态。
+[同会话 Git 回归](git-flow.live.ts)在 macOS 上使用真实 gpt-6-luna、独立 HOME、Service 和合成仓库。运行 `KITE_RUN_LIVE_GIT_WORKTREE=1 bun tests/e2e/live/model/git-flow.live.ts dist/acceptance/flow-01 auto cycle`，每次指定新目录。当前 `cycle` 核创建后自动进入、重开后仍使用该目录、退出回原根和保留工作树；`auto reads` 核项目指令、Git、管道，以及进入前后与退出后的 Shell 工作目录（只读 Shell 不应要求审批）。独立 `cancel` 保留普通 Shell 取消场景。其余旧场景依赖已不公开的模型 `use/remove`，当前启动器会在 Provider 调用前拒绝；历史报告仍有效到各自的旧版本。
 
-[工作树 runner](git-worktree.live.ts)使用当前已配置的默认真实模型、实际 Service／HTTP Client／SQLite 和 macOS 原生 Shell。`primary` 验证 list、新分支 create、正常 remove，以及删除后由测试操作员重建同路径实体时的历史回执。由原执行 ID 派生创建、删除意图，重建后通过 `observe` 和原 `operation_ref` 查询历史，核对旧执行 ID、新实体和零新增 Job。`child-approval` 通过实际默认可写子 Agent 完成三个 action，要求创建／删除各一张业务卡且内部 Job 精确复用。`child-auto` 核对准确 Git 工具免审及内部 Job 的原授权来源。`child-notification` 验证工具成功通知沿 parent 原消息进入模型，再由 parent 转给已存在的可写 B，B 在新树实际读／写／读回。`child-readonly` 通过实际 explore 子 Agent 查询并解释角色边界。`child-default` 保留普通 Shell 能力，要求默认 child 省略 create.path，再按真实回执路径删除。创建和删除均请求 workspace_write。父轮结束后仍等待执行组静止和运行时空闲，避免截断子任务结果续轮。所有场景核对宿主输出采集任务与生产者归属，普通 Shell 数字引用与命令引用必须绑定同一个原始 Job。静态只读证明只覆盖字面量闭集；复杂 Shell 进入 `reviewRequirements` 并保留 needs_review，由独立原文／SQL 复核其实际效果，不能自动当作违规或通过，也不提前中止其他业务、审批及消费断言。实际 Shell 创建或删除仍违反该场景的工具路线。模型事件和回复不改写，不设置累计请求数、整场或额外 HTTP 期限；操作员中止不算通过。
+[工作树 runner](git-worktree.live.ts)使用实际 Service／HTTP Client／SQLite 和 macOS 原生 Shell。`child-notification` 核 A 创建并进入新工作树后，原成功通知是否交给父模型，再由父模型向原 B 转发准确路径；B 实际读、写、回读。 `primary`、`child-approval`、`child-readonly`、`child-auto`、`child-default` 依赖已退休的模型 action，只保留历史证据；当前仍可指定 `--launch-preflight` 运行无 Provider 的原生预检。内部 Tool、Job、原回执查询和旧 schema 的隔离测试保持独立。
 
 ```bash
-KITE_RUN_LIVE_GIT_WORKTREE=1 bun tests/e2e/live/model/git-worktree.live.ts --case=primary --output=/absolute/path/to/kite-code/dist/acceptance/new-primary
-KITE_RUN_LIVE_GIT_WORKTREE=1 bun tests/e2e/live/model/git-worktree.live.ts --case=child-approval --output=/absolute/path/to/kite-code/dist/acceptance/new-child-approval
-KITE_RUN_LIVE_GIT_WORKTREE=1 bun tests/e2e/live/model/git-worktree.live.ts --case=child-readonly --output=/absolute/path/to/kite-code/dist/acceptance/new-child-readonly
-KITE_RUN_LIVE_GIT_WORKTREE=1 bun tests/e2e/live/model/git-worktree.live.ts --case=child-auto --output=/absolute/path/to/kite-code/dist/acceptance/new-child-auto
 KITE_RUN_LIVE_GIT_WORKTREE=1 bun tests/e2e/live/model/git-worktree.live.ts --case=child-notification --output=/absolute/path/to/kite-code/dist/acceptance/new-child-notification
-KITE_RUN_LIVE_GIT_WORKTREE=1 bun tests/e2e/live/model/git-worktree.live.ts --case=child-default --output=/absolute/path/to/kite-code/dist/acceptance/new-child-default
 ```
 
-输出必须是 runner 所在仓库 `dist/acceptance/` 下不存在的新绝对目录，不随调用 cwd 改变。现存路径、dangling entry、链接祖先和物理路径不一致均拒绝，子进程独占创建最终目录，不合并旧证据。只有合成仓库传给模型；原请求、事件、wire、canonical、完整分页输出、SQLite、意图记录及失败／替代工作树均保留，不递归清理、不 force、不自动删分支。真实 Shell Job 的集合须与唯一保存 ref 完全对应；允许模型追加只读 list 核验，但每个变更及其 prepare 仍各执行一次。完整回执送达不代替逐份业务语义复核。
+输出必须是 runner 所在仓库 `dist/acceptance/` 下不存在的新绝对目录，不随调用 cwd 改变。现存路径、dangling entry、链接祖先和物理路径不一致均拒绝，子进程独占创建最终目录，不合并旧证据。只有合成仓库传给模型；原请求、事件、wire、canonical、完整分页输出、SQLite、意图记录及失败／替代工作树均保留，不递归清理、不 force、不自动删分支。真实 Shell Job 的集合须与唯一保存 ref 完全对应；创建及其 prepare 各执行一次。完整回执送达不代替逐份业务语义复核。
 
 所有 case 都由启动器在子进程启动前设置隔离 HOME／USERPROFILE，HOME 是 `${output}.home`；原 Provider 配置只传原绝对路径并在内存解析，不复制凭据。macOS 的 Bun homedir 缓存启动位置；Windows 会随后续环境变化，夹具另外冻结模块首次读取的 HOME，并与当前值及两个环境变量比较，不能靠进程内修改环境冒充启动隔离。父进程要求 output 和相邻 home 均未存在，子进程在 Provider／Git 前核上述 HOME、实际默认根与输出位置；原生依赖预创建的私有 Library 只允许本次已检查的普通 owner 目录。
 
@@ -836,7 +831,7 @@ $env:KITE_RUN_LIVE_MODEL_TOOLS = '1'
 bun tests/e2e/live/model/model-tools-all.live.ts --mode=auto --model=gpt-6-luna --reasoning-effort=medium --output=D:/absolute/new/report.json
 ```
 
-全工具夹具通过项目添加接口建立首次目录信任，单独设置各会话模式。计划组核实审核和完成回执，协作组核实同一子会话两轮执行及答复，不要求模型调用当前隐藏的 read_plan 或 wait_agent。当前9组为 `files-shell`、`question`、`planning`、`skills`、`mcp`、`web`、`agents`、`images`、`worktree-list`。`--scenario=<组名>` 只验证该组。额外的 `--scenario=ordered-read-edit` 要求同一模型响应按顺序提交读和编辑，核实同一步骤、文件内容以及后续 Shell 读取的合成项目标记。若模型分两次提交，保留失败结果。默认运行核对这些业务实际消费的新工具结果和动态 MCP，`reinspect_images` 核对目录，功能由原图片复验入口负责。Worktree 本组只核真实列表。`--user-configuration=<绝对路径>` 读取指定配置文档的默认提供商、模型和档位，可用于选择已授权的 OpenAI Responses 配置；它和 `--model` 本地登录模式各自独立。问答和计划走真实 Interaction API，由测试 operator 回答或批准。
+全工具夹具通过项目添加接口建立首次目录信任，单独设置各会话模式。计划组核实审核和完成回执，协作组核实同一子会话两轮执行及答复，不要求模型调用当前隐藏的 read_plan 或 wait_agent。当前 8 组为 `files-shell`、`question`、`planning`、`skills`、`mcp`、`web`、`agents`、`images`；原 `worktree-list` 只保留历史证据。`--scenario=<组名>` 只验证该组。额外的 `--scenario=ordered-read-edit` 要求同一模型响应按顺序提交读和编辑，核实同一步骤、文件内容以及后续 Shell 读取的合成项目标记。若模型分两次提交，保留失败结果。默认运行核对这些业务实际消费的新工具结果和动态 MCP，`reinspect_images` 核对目录，功能由原图片复验入口负责。Worktree 本组只核真实列表。`--user-configuration=<绝对路径>` 读取指定配置文档的默认提供商、模型和档位，可用于选择已授权的 OpenAI Responses 配置；它和 `--model` 本地登录模式各自独立。问答和计划走真实 Interaction API，由测试 operator 回答或批准。
 
 最大200项过滤的Task游标回归为108字符，核完整scope改变及越界均拒绝；Shell／Browser沿相同scope摘要绑定，域读者继续核原位置。
 
@@ -859,7 +854,7 @@ bun tests/e2e/live/model/model-tools-all.live.ts --extended --mode=auto --model=
 
 - `files-conflict` 核中文／空格路径、`offset/limit` 三行分页、宿主选用的完整旧基线被拒、重新读取后编辑及其余全文保全。
 - `permission-switch-workdir`：同一真实命令运行期间通过普通 Client CAS 切换三种权限模式，原效果只发生一次；显式目录进入实际执行，后续省略目录仍使用固定 workspace。
-- `worktree-mutation-observe`：三模式真实 Git 创建、短引用观察和清洁删除；观察定位原 owner 且零新 Job，两次变更各只执行一次，Session cwd 保持。
+- `worktree-create-exit`：创建后进入、退出返回并保留目标。创建只启动原 prepare／mutation 两项 Job，退出不启动 Job，不借用 Shell。原 `worktree-mutation-observe` 仅保留旧版本报告。
 - `shell-isolation`、`command-wait-timeout` 核两个真实 Job、有限等待到期后的持续活动、按原数字会话号只停止指定任务、兄弟 Job 自然完成及后续命令继续。
 - `agents-parallel-mail`、`agent-interrupt-reuse`：实际重叠的子轮次、消息接纳到准确活动Run、独立随机文件结果，以及准确中断原Shell、同一Agent追发成功且旧操作零重放。
 - `approval-deny`、`approval-external`：原拒绝使本轮cancelled、原生零派发／文件零效果；原Tool和Job分别批准后，准确完整文件范围只执行一次。

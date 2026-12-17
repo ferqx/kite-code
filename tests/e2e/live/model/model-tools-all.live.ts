@@ -55,7 +55,6 @@ const baselineScenarios = [
   'web',
   'agents',
   'images',
-  'worktree-list',
 ];
 const scenarioNames = [
   ...baselineScenarios,
@@ -955,23 +954,6 @@ try {
           'image_visual_token_missing',
         );
       }
-      if (id === 'worktree-list') {
-        const operation = executions.find((execution) => execution.definitionId === 'git.worktree');
-        check(
-          executions
-            .filter((row) => row.kind === 'tool')
-            .every(
-              (row) =>
-                (row.definitionId === 'git.worktree' && object(row.input).action === 'list') ||
-                ['skills.load', 'files.read', 'files.view_images'].includes(row.definitionId),
-            ),
-          'worktree_substitute_or_mutation_used',
-        );
-        check(
-          operation?.status === 'succeeded' && object(operation.input).action === 'list',
-          'worktree_actual_list_missing',
-        );
-      }
       if (id === 'question') {
         const question = executions.find((execution) => execution.definitionId === 'ask_user');
         check(
@@ -1114,7 +1096,7 @@ try {
     'images',
     'Read image.png with exactly one view_images call and inspect the actual image. Reply only IMAGE: followed by the six characters printed in it. Do not use file reading, Shell or OCR as a substitute.',
   );
-  if (selected.has('worktree-list') || selected.has('worktree-mutation-observe')) {
+  if (selected.has('worktree-create-exit')) {
     const git = assets ? assets.fullGit : '/usr/bin/git';
     const gitEnvironment = {
       ...Object.fromEntries(
@@ -1146,16 +1128,12 @@ try {
         'commit',
         '--allow-empty',
         '-qm',
-        'Owned worktree listing fixture',
+        'Owned worktree lifecycle fixture',
       ],
       { env: gitEnvironment, stdout: 'pipe', stderr: 'pipe' },
     );
     check(committed.exitCode === 0, 'owned_git_commit_failed');
   }
-  await runCase(
-    'worktree-list',
-    'Use git_worktree with action:list to inspect this owned repository. Do not create, remove, or switch worktrees, and do not use Shell as a replacement. Report the actual source worktree from the tool result.',
-  );
   if (extended)
     await runExtendedToolCases({
       root,
@@ -1193,7 +1171,6 @@ try {
     mcp: expected.filter((name) => name.includes('mcp')),
     web: ['web_fetch'],
     images: ['view_images'],
-    'worktree-list': ['git_worktree'],
     agents: expected.filter(
       (name) =>
         name.endsWith('_agent') || name.endsWith('_agents') || name === 'send_agent_message',

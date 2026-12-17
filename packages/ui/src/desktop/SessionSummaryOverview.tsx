@@ -171,7 +171,7 @@ export function SessionSummaryOverview({
   onOpenChanges,
   changeRows,
 }: {
-  environment?: { location?: string; project?: string; path?: string };
+  environment?: { location?: string; project?: string; path?: string; branch?: string };
   onOpenFolder?: () => void;
   context?: ContextUsage;
   contextPending?: boolean;
@@ -222,9 +222,7 @@ export function SessionSummaryOverview({
                   >
                     <HugeiconsIcon icon={Folder01Icon} aria-hidden="true" />
                     {projectLabel}
-                    {(environment.path || onOpenFolder) && (
-                      <HugeiconsIcon icon={ExternalLinkIcon} aria-hidden="true" />
-                    )}
+                    {onOpenFolder && <HugeiconsIcon icon={ExternalLinkIcon} aria-hidden="true" />}
                   </NativeButton>
                 ) : (
                   <>
@@ -232,6 +230,14 @@ export function SessionSummaryOverview({
                     {projectLabel}
                   </>
                 )}
+              </li>
+            )}
+            {environment.branch && (
+              <li>
+                <HugeiconsIcon icon={GitBranchIcon} aria-hidden="true" />
+                <span className="summary-folder-label" title={environment.branch}>
+                  {environment.branch}
+                </span>
               </li>
             )}
           </ul>

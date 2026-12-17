@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { lstat, realpath } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { AgentError, type AgentRuntime } from '@kite-ai/agent';
-import type { Json, ToolContext } from '@kite-ai/agent/extensions';
+import type { Json, ToolContext, ToolResult } from '@kite-ai/agent/extensions';
 import { dispatchScopeLeaves } from '@kite-ai/agent/permissions';
 import { inspectWorktreeExecutionRoot } from '@kite-ai/agent/shell';
 import type { SessionExecutionRoot } from '@kite-ai/agent/storage';
@@ -216,9 +216,94 @@ export async function inspectWorktreeRootSelection(
   }
 }
 
+/** Optional exit receipt evidence. An absent or stale checkout never blocks exit. */
+export async function previousWorktreePath(
+  runtime: AgentRuntime,
+  context: Pick<ToolContext, 'sessionId' | 'executionId'>,
+  sourceCwd: string,
+): Promise<string | undefined> {
+  const { source, target } = await inspectWorktreeRootSelection(
+    runtime,
+    { action: 'exit' },
+    context,
+    sourceCwd,
+  );
+  if (!source.identity || source.effectiveRootUri === target.rootUri) return;
+  const path = fileURLToPath(source.effectiveRootUri);
+  const verified = inspectWorktreeExecutionRoot(target.root, path, target.root);
+  if (
+    verified.path === target.root ||
+    verified.path !== path ||
+    verified.identity.dev !== source.identity.dev ||
+    verified.identity.ino !== source.identity.ino
+  )
+    return;
+  return verified.path;
+}
+
+async function verifiedWorktreeModel(runtime: AgentRuntime, context: ToolContext) {
+  const actual = await runtime.getExecution(context.executionId);
+  const source = object(actual?.decisionSource);
+  if (
+    actual?.kind !== 'tool' ||
+    actual.definitionId !== 'git.worktree' ||
+    actual.definitionVersion !== '1' ||
+    actual.sessionId !== context.sessionId ||
+    actual.runId !== context.runId ||
+    !actual.authorization?.dispatched ||
+    source?.kind !== 'model_decision' ||
+    typeof source.modelExecutionId !== 'string'
+  )
+    throw new AgentError('execution_root_source_invalid');
+  const command = await runtime.getCommand(actual.originCommandId);
+  if (!command || !actual.originStoreId) throw new AgentError('execution_root_source_invalid');
+  const snapshot = await runtime.readModelInput({
+    expectedStoreId: actual.originStoreId,
+    sessionId: actual.sessionId,
+    subjectId: command.subjectId,
+    executionId: source.modelExecutionId,
+    signal: context.signal,
+  });
+  if (
+    snapshot.confirmation !== 'succeeded' ||
+    snapshot.runId !== actual.runId ||
+    snapshot.originCommandId !== actual.originCommandId
+  )
+    throw new AgentError('execution_root_source_invalid');
+  const definitions = snapshot.request.tools?.filter(
+    ({ id, definitionVersion }) => id === 'git_worktree' && definitionVersion === '1',
+  );
+  const schema = definitions?.length === 1 ? definitions[0]!.inputSchema : undefined;
+  const actions = object(object(schema?.properties)?.action)?.enum;
+  if (!Array.isArray(actions)) throw new AgentError('execution_root_source_invalid');
+  return { actions, source, input: object(actual.input) };
+}
+
+export async function legacyWorktreeModel(runtime: AgentRuntime, context: ToolContext) {
+  const { actions } = await verifiedWorktreeModel(runtime, context);
+  return actions.includes('observe');
+}
+
+export async function verifyCreateAutoEnter(runtime: AgentRuntime, context: ToolContext) {
+  const { actions, source, input } = await verifiedWorktreeModel(runtime, context);
+  if (input?.action !== 'create') throw new AgentError('execution_root_source_invalid');
+  // The legacy catalogued action was creation only. Never add a new effect
+  // to a Model decision recorded under that earlier schema.
+  if (JSON.stringify(actions) !== '["create","exit"]') return false;
+  if (source.toolBatchSize !== 1) throw new AgentError('execution_root_batch_invalid');
+  return true;
+}
+
 export async function prepareWorktreeExecutionRoot(
   runtime: AgentRuntime,
-  request: { action: 'use'; path: string } | { action: 'exit' },
+  request:
+    | { action: 'use'; path: string }
+    | { action: 'exit' }
+    | {
+        action: 'create';
+        path: string;
+        checkoutIdentity: { dev: string; ino: string; birthtimeNs: string };
+      },
   context: ToolContext,
   sourceCwd: string,
 ): Promise<Json> {
@@ -242,12 +327,30 @@ export async function prepareWorktreeExecutionRoot(
   const authorization = context.dispatchAuthorization;
   if (!authorization?.revision) throw new AgentError('execution_root_authorization_unavailable');
   // Match the fresh physical proof against the exact owned dispatch decision.
-  const selection = await inspectWorktreeRootSelection(runtime, request, context, sourceCwd);
-  const expectedDigest = planningSnapshotDigest({
+  if (request.action === 'create' && !(await verifyCreateAutoEnter(runtime, context)))
+    throw new AgentError('execution_root_source_invalid');
+  const selection = await inspectWorktreeRootSelection(
+    runtime,
+    request.action === 'create' ? { action: 'use', path: request.path } : request,
+    context,
     sourceCwd,
-    request,
-    selection,
-  } as unknown as Json);
+  );
+  const expectedDigest =
+    request.action === 'create'
+      ? undefined
+      : planningSnapshotDigest({
+          sourceCwd,
+          request,
+          selection,
+        } as unknown as Json);
+  if (
+    request.action === 'create' &&
+    (selection.target.root !== request.path ||
+      selection.target.identity.dev !== request.checkoutIdentity.dev ||
+      selection.target.identity.ino !== request.checkoutIdentity.ino ||
+      selection.checkoutBirthtime !== request.checkoutIdentity.birthtimeNs)
+  )
+    throw new AgentError('execution_root_changed');
   for (const { namespace, data } of dispatchScopeLeaves(
     authorization.snapshot,
     'execution_root_authorization_unavailable',
@@ -259,7 +362,9 @@ export async function prepareWorktreeExecutionRoot(
       capability.definitionId !== 'git.worktree' ||
       capability.definitionVersion !== '1' ||
       capability.hardAllowed !== true ||
-      capability.commandDigest !== expectedDigest
+      (request.action === 'create'
+        ? typeof object(capability.worktreeAuthorization)?.configurationIdentity !== 'string'
+        : capability.commandDigest !== expectedDigest)
     )
       throw new AgentError('execution_root_changed');
   }
@@ -280,9 +385,44 @@ export async function prepareWorktreeExecutionRoot(
     target: {
       rootUri: target.rootUri,
       identity: target.identity,
-      ...(request.action === 'use' ? { requestedPath: request.path } : {}),
+      ...(request.action !== 'exit' ? { requestedPath: request.path } : {}),
     },
   });
   context.signal.throwIfAborted();
   return result as unknown as Json;
+}
+
+export async function prepareCreatedWorktreeExecutionRoot(
+  runtime: AgentRuntime,
+  result: ToolResult,
+  context: ToolContext,
+  sourceCwd: string,
+) {
+  const details = object(result.details);
+  const checkoutIdentity = object(details?.checkoutIdentity);
+  if (
+    result.outcome !== 'succeeded' ||
+    details?.action !== 'create' ||
+    details.mutation !== 'completed' ||
+    details.cwdChanged !== false ||
+    typeof details.path !== 'string' ||
+    typeof checkoutIdentity?.dev !== 'string' ||
+    typeof checkoutIdentity.ino !== 'string' ||
+    typeof checkoutIdentity.birthtimeNs !== 'string'
+  )
+    throw new AgentError('execution_root_result_invalid');
+  return prepareWorktreeExecutionRoot(
+    runtime,
+    {
+      action: 'create',
+      path: details.path,
+      checkoutIdentity: {
+        dev: checkoutIdentity.dev,
+        ino: checkoutIdentity.ino,
+        birthtimeNs: checkoutIdentity.birthtimeNs,
+      },
+    },
+    context,
+    sourceCwd,
+  );
 }

@@ -82,6 +82,7 @@ export function sessionPanelProps(
     relatedChanges,
     summaryWorkspace,
     summaryDirectoryPath,
+    summaryEnvironmentBranch,
     openSummaryFolder,
     displayedContextUsage,
     contextUsageLoading,
@@ -351,6 +352,7 @@ export function sessionPanelProps(
                         : undefined,
                       project: summaryWorkspace.name,
                       path: summaryDirectoryPath,
+                      branch: summaryEnvironmentBranch,
                     }
                   : undefined
               }

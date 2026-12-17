@@ -17,7 +17,13 @@ import { createFixedModel, type ModelEvent } from '@kite-ai/ai';
 import { fixtureGrant, fixtureScopeOption } from '../../../../../tests/fixtures/permission-grant';
 import { persistentWorktreeDirectory } from '../../../../../tests/fixtures/worktree-filesystem';
 import { createRuntime } from '../../../src';
-import type { JobDefinition, JobEvent, Json, Permissions } from '../../../src/extensions';
+import type {
+  JobDefinition,
+  JobEvent,
+  Json,
+  Permissions,
+  ToolDefinition,
+} from '../../../src/extensions';
 import { createTaskExtension } from '../../../src/extensions/task';
 import { createPermissionPolicy } from '../../../src/permissions';
 import { openSqliteStore } from '../../../src/sqlite';
@@ -29,6 +35,7 @@ import {
   buildWorkerCommand,
   digest,
   type GitWorktreeConfiguration,
+  gitWorktreeModelSchema,
   parseWorkerCommand,
   type WorktreeFrame,
   type WorktreePlan,
@@ -231,7 +238,24 @@ async function fixture(
       },
     },
   });
-  const extension = { ...shell, ...(options.wrongOwner ? { id: 'other.shell' } : {}) };
+  const legacy = options.action === 'list' || options.action === 'remove';
+  const extension = {
+    ...shell,
+    ...(options.wrongOwner ? { id: 'other.shell' } : {}),
+    ...(legacy && {
+      tools: shell.tools?.map((tool) =>
+        tool.id === 'git.worktree' && tool.model
+          ? {
+              ...tool,
+              model: {
+                ...tool.model,
+                inputSchema: gitWorktreeModelSchema as ToolDefinition['inputSchema'],
+              },
+            }
+          : tool,
+      ),
+    }),
+  };
   const policy = createPermissionPolicy({
     readPolicy: async () => {
       const control =

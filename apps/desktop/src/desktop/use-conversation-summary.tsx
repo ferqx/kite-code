@@ -17,6 +17,7 @@ import {
 import { findWorktreePreparation, worktreePreparationEnded } from '../native-worktree-preparation';
 import { promptTextForSend } from '../prompt-text';
 import type { NativeWorkspaceChangeSide } from '../workspace-changes-bridge';
+import { sessionShellEnvironment } from './session-execution-environment';
 import { imageScope, summaryWorkspacePath } from './shared';
 import type { useDesktopState } from './use-desktop-state';
 import type { useDesktopWorkspace } from './use-desktop-workspace';
@@ -579,11 +580,29 @@ export function useConversationSummary(
     worktreePair &&
     (worktreeChoice?.scope === worktreeChoiceScope ? worktreeChoice.side : worktreePair.current);
   // The registered project alone cannot identify the selected local checkout.
-  const summaryDirectoryPath = summaryWorkspacePath(
+  const boundDirectoryPath = summaryWorkspacePath(
     executionCheckout?.executionRootUri ??
       workspaceGit?.executionRootUri ??
       (!state?.localFileReferences ? summaryWorkspace?.rootUri : undefined),
   );
+  const shellEnvironment =
+    state?.localFileReferences &&
+    displayedSelection &&
+    !displayedSelection.permissionUnavailable &&
+    !displayedSelection.workspaceUnavailable
+      ? sessionShellEnvironment(displayedSelection.session.id, messages, toolMessages.entries)
+      : undefined;
+  const alternateEnvironment =
+    boundDirectoryPath &&
+    shellEnvironment?.branch !== undefined &&
+    shellEnvironment.cwd !== boundDirectoryPath
+      ? shellEnvironment
+      : undefined;
+  const summaryDirectoryPath = alternateEnvironment?.cwd ?? boundDirectoryPath;
+  const summaryEnvironmentBranch =
+    alternateEnvironment?.branch === null
+      ? displayText('activity', 'detachedHead')
+      : alternateEnvironment?.branch;
   const summaryView = displayedSelection?.viewSelection;
   const openSummaryFolder =
     bridge &&
@@ -591,6 +610,7 @@ export function useConversationSummary(
     !state.backgroundUnavailable &&
     !state.callerUnavailable &&
     summaryDirectoryPath &&
+    !alternateEnvironment &&
     currentWorkspaceGit &&
     (!executionCheckout ||
       (executionCheckout.state === 'ready' &&
@@ -741,6 +761,7 @@ export function useConversationSummary(
     relatedChanges,
     summaryWorkspace,
     summaryDirectoryPath,
+    summaryEnvironmentBranch,
     openSummaryFolder,
     displayedContextUsage,
     contextUsageLoading,

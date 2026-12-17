@@ -132,7 +132,8 @@ async function seed(root: string, source: string) {
     subjectId: 'owner',
     request: {
       kind: 'run.start',
-      content: 'Use the linked worktree, inspect it, then exit and inspect the original workspace.',
+      content:
+        'Create and enter a worktree, inspect it, then exit and inspect the original workspace.',
     },
   });
   await new Promise<void>(() => {});
@@ -170,7 +171,7 @@ function git(cwd: string, ...args: string[]) {
 
 const native = process.platform === 'darwin' ? test : test.skip;
 native(
-  'cold HTTP resume preserves the original epoch-one Files call, then exits to the original workspace',
+  'cold HTTP resume preserves the original Files call and can read the old checkout after exit',
   async () => {
     const repo = persistentWorktreeDirectory('read-recovery-');
     const source = join(repo, 'source'),
@@ -190,9 +191,22 @@ native(
       '-m',
       'fixture',
     );
-    git(source, 'worktree', 'add', '--detach', target, 'HEAD');
-    writeFileSync(join(target, 'AGENTS.md'), 'RECOVERY_TARGET_PROJECT_MARKER\n');
-    writeFileSync(join(target, 'where.txt'), 'RECOVERY_TARGET_FILE\n');
+    git(source, 'switch', '-c', 'recovery-target');
+    writeFileSync(join(source, 'AGENTS.md'), 'RECOVERY_TARGET_PROJECT_MARKER\n');
+    writeFileSync(join(source, 'where.txt'), 'RECOVERY_TARGET_FILE\n');
+    git(source, 'add', '.');
+    git(
+      source,
+      '-c',
+      'user.name=Recovery fixture',
+      '-c',
+      'user.email=recovery@example.invalid',
+      'commit',
+      '-m',
+      'target fixture',
+    );
+    git(source, 'switch', 'main');
+    expect(existsSync(target)).toBe(false);
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-root-resume-')));
     const profile = selectProfile({ dataRoot: join(root, 'profiles'), profile: 'test' });
     mkdirSync(profile.profilePath, { recursive: true, mode: 0o700 });
@@ -213,11 +227,18 @@ native(
     expect(supervisor.success).toBe(true);
     const requests: { messages: { role: string; content: unknown }[] }[] = [];
     const calls = [
-      ['git_worktree', { action: 'use', path: target }],
+      [
+        'git_worktree',
+        { action: 'create', path: target, base_ref: 'recovery-target', filesystem: 'full_access' },
+      ],
       ['read_file', { path: 'where.txt' }],
-      ['write_file', { path: join(target, 'native-write.txt'), content: 'target' }],
+      [
+        'write_file',
+        { path: join(target, 'native-write.txt'), content: 'RECOVERY_UNCOMMITTED_ONLY' },
+      ],
       ['git_worktree', { action: 'exit' }],
       ['read_file', { path: 'where.txt' }],
+      ['read_file', { path: join(target, 'native-write.txt') }],
     ] as const;
     let reviews = 0;
     const provider = Bun.serve({
@@ -355,25 +376,39 @@ native(
       expect(
         tools.map((row) => row.status),
         JSON.stringify(tools.map((row) => row.result)),
-      ).toEqual(['succeeded', 'succeeded', 'succeeded', 'succeeded', 'succeeded']);
+      ).toEqual(['succeeded', 'succeeded', 'succeeded', 'succeeded', 'succeeded', 'succeeded']);
       expect(tools.map((row) => row.definitionId)).toEqual([
         'git.worktree',
         'files.read',
         'files.write',
         'git.worktree',
         'files.read',
+        'files.read',
       ]);
+      expect(tools[0]?.result).toMatchObject({
+        outcome: 'succeeded',
+        details: { action: 'create', path: target, mutation: 'completed', cwdChanged: true },
+      });
       expect(tools[1]?.id).toBe(ready.targetId);
       expect(JSON.stringify(tools[1]?.result)).toContain('RECOVERY_TARGET_FILE');
       expect(JSON.stringify(tools[1]?.result)).not.toContain('RECOVERY_SOURCE_FILE');
       expect(tools[2]?.authorization?.check).toBeUndefined();
       expect(tools[2]?.authorization?.dispatched).toBe(true);
-      expect(readFileSync(join(target, 'native-write.txt'), 'utf8')).toBe('target');
+      expect(readFileSync(join(target, 'native-write.txt'), 'utf8')).toBe(
+        'RECOVERY_UNCOMMITTED_ONLY',
+      );
       expect(existsSync(join(source, 'native-write.txt'))).toBe(false);
       expect(JSON.stringify(tools[4]?.result)).toContain('RECOVERY_SOURCE_FILE');
+      expect(tools[3]?.result).toMatchObject({
+        outcome: 'succeeded',
+        details: { action: 'exit', previousWorktreePath: target },
+      });
+      expect(JSON.stringify(requests[4]?.messages)).toContain('previousWorktreePath');
+      expect(tools[5]?.input).toMatchObject({ path: join(target, 'native-write.txt') });
+      expect(JSON.stringify(tools[5]?.result)).toContain('RECOVERY_UNCOMMITTED_ONLY');
       expect((await f.runtime.getExecution(ready.modelId))?.result).toEqual(original?.result);
-      expect(rows.filter((row) => row.kind === 'model' && row.runId)).toHaveLength(6);
-      expect(requests).toHaveLength(6);
+      expect(rows.filter((row) => row.kind === 'model' && row.runId)).toHaveLength(7);
+      expect(requests).toHaveLength(7);
       expect(new Set(rows.filter((row) => row.runId).map((row) => row.runId)).size).toBe(1);
       expect(await f.runtime.getSessionExecutionRoot({ sessionId: 's' })).toMatchObject({
         epoch: '2',
@@ -401,7 +436,9 @@ native(
           index < 4 ? 'RECOVERY_SOURCE_PROJECT_MARKER' : 'RECOVERY_TARGET_PROJECT_MARKER',
         );
       }
-      expect(reviews).toBe(0);
+      expect(reviews).toBe(1);
+      expect(tools[5]?.authorization?.check?.decision).toBe('approve_once');
+      expect(tools[5]?.authorization?.human).toBeUndefined();
       expect(existsSync(target)).toBe(true);
       expect(readFileSync(join(target, 'where.txt'), 'utf8')).toBe('RECOVERY_TARGET_FILE\n');
     } finally {
