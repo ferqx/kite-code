@@ -31,6 +31,7 @@ import {
   TabsList,
   TabsTrigger,
   useErrorFeedback,
+  useToastFeedback,
 } from '@kite-ai/ui/desktop';
 import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import { type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
@@ -46,7 +47,6 @@ import {
 } from './native-app-catalogue';
 import {
   AppTokenInstallation,
-  ConnectionTimeoutDialog,
   installTokenApp,
   useTokenConnection,
 } from './native-app-token-installation';
@@ -625,6 +625,7 @@ function Marketplaces({
       bundled && catalogueText(appEcosystemLabels[bundled.ecosystem]),
     ].some((value) => value?.toLowerCase().includes(query));
   });
+  const reportRemoval = useToastFeedback();
   const [panel, setPanel] = useState<Panel>();
   const [failure, setError] = useState<'' | { readonly message: string; field?: 'repo' | 'ref' }>(
     '',
@@ -1099,6 +1100,7 @@ function Marketplaces({
           setNotice('previousVersionRestored');
         }
         catalogue.replace(result.plugins);
+        if (action === 'remove') reportRemoval?.(displayText('activity', 'pluginRemoved'));
         if (action === 'install' || action === 'remove') {
           flight.current = false;
           close();
@@ -1172,9 +1174,13 @@ function Marketplaces({
         if (request.method === 'settings.plugins.remove' && detail) {
           const failure = cause as { code?: string; message?: string } | undefined;
           const code = failure?.code ?? failure?.message;
+          reportRemoval?.(pluginError(cause, action));
           if (code === 'plugin_removed_files_pending' || code === 'plugin_removed_data_pending') {
             setRemovedPlugin(detail);
             setConfirmation(undefined);
+          } else if (reportRemoval) {
+            catalogue.refresh();
+            return;
           }
         }
         const field = action === 'inspect' ? pluginSourceField(cause) : undefined;
@@ -1481,9 +1487,6 @@ function Marketplaces({
                 </p>
               )}
               <PluginExamples app={panel.app} />
-              {tokenConnection.timedOut && (
-                <ConnectionTimeoutDialog onClose={() => tokenConnection.setTimedOut(false)} />
-              )}
               {installation.failure?.entryId === panel.app.entryId && (
                 <p role="alert">{installation.failure.message}</p>
               )}

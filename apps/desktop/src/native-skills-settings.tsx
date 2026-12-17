@@ -1,5 +1,11 @@
 import type { UserSkillCataloguePage } from '@kite-ai/client';
-import { Button, MessageContent, Switch, useErrorFeedback } from '@kite-ai/ui/desktop';
+import {
+  Button,
+  MessageContent,
+  Switch,
+  useErrorFeedback,
+  useToastFeedback,
+} from '@kite-ai/ui/desktop';
 import { ApplicationConfirmationDialog } from '@kite-ai/ui/desktop/confirmation';
 import { displayText, useTranslation } from '@kite-ai/ui/desktop/messages';
 import {
@@ -209,6 +215,7 @@ export function NativeSkillsSettings({
 }) {
   const settingsCopy = useTranslation('settings');
 
+  const reportRemoval = useToastFeedback();
   const onError = useErrorFeedback(errorHandler);
   const panelId = useId();
   const reportError = useRef(onError);
@@ -397,7 +404,11 @@ export function NativeSkillsSettings({
       const updated = projects
         .find((g) => g.id === group.id)
         ?.entries.find((i) => i.id === projectEntry.id);
-      if (!updated && active.current.panel === projectPanel) close();
+      if (!updated && active.current.panel === projectPanel) {
+        if (operation === 'remove' && result === null)
+          reportRemoval?.(displayText('activity', 'projectSkillRemoved'));
+        close();
+      }
       if (operation === 'remove' ? !!updated : updated?.enabled !== (operation === 'enable'))
         throw Error('skill_catalogue_changed');
     } catch (error) {
@@ -705,12 +716,13 @@ export function NativeSkillsSettings({
       if (mounted.current && active.current.scope === scope && active.current.bridge === bridge) {
         const code = safeError(cause);
         report?.(
-          code === 'computer_access_required' ? settingsCopy('controlAccessRequired') :
-          code === 'skill_enablement_overridden'
-            ? settingsCopy('enabledStateLockedByConfiguration')
-            : code === 'skill_catalogue_changed' || code === 'configuration_conflict'
-              ? settingsCopy('skillSettingsChangedRetry')
-              : settingsCopy('cannotVerifyEnabledState'),
+          code === 'computer_access_required'
+            ? settingsCopy('controlAccessRequired')
+            : code === 'skill_enablement_overridden'
+              ? settingsCopy('enabledStateLockedByConfiguration')
+              : code === 'skill_catalogue_changed' || code === 'configuration_conflict'
+                ? settingsCopy('skillSettingsChangedRetry')
+                : settingsCopy('cannotVerifyEnabledState'),
         );
       }
     } finally {
@@ -755,6 +767,7 @@ export function NativeSkillsSettings({
         return;
       setUninstall((old) => (old === submitted ? undefined : old));
       if (active.current.panel === submitted.panel) {
+        reportRemoval?.(displayText('activity', 'skillUninstalled'));
         origin.current = null;
         close();
       } else if (!active.current.panel && opener?.ownerDocument.activeElement === opener) {
@@ -795,7 +808,10 @@ export function NativeSkillsSettings({
 
   if (surface === 'computer-use' || surface === 'browser-use') {
     const skill = userEntries?.find((item) => item.id === surface && isNativeBuiltinSkill(item));
-    const title = surface === 'computer-use' ? settingsCopy('allowComputerControl') : settingsCopy('allowBrowserControl');
+    const title =
+      surface === 'computer-use'
+        ? settingsCopy('allowComputerControl')
+        : settingsCopy('allowBrowserControl');
     const failed = !canRead || !!error || (!busy && !skill);
     return (
       <div className="settings-row" aria-busy={busy || changingSkill}>
@@ -806,7 +822,9 @@ export function NativeSkillsSettings({
               ? settingsCopy('computerControlHint')
               : settingsCopy('browserControlHint')}
           </small>
-          {failed && <small role="alert">{settingsCopy('controlStatusUnavailable', { 0: surface })}</small>}
+          {failed && (
+            <small role="alert">{settingsCopy('controlStatusUnavailable', { 0: surface })}</small>
+          )}
         </span>
         {failed ? (
           <Button

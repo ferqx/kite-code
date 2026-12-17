@@ -177,6 +177,17 @@ export default {
   'chatActionUnconfirmedCheckTheProjectSidebar':
     '채팅 작업 미확인. 프로젝트 사이드바에서 결과를 확인하세요.',
   'chatDeleted': '채팅 삭제됨',
+  'projectRemoved': '프로젝트를 제거했습니다',
+  'libraryFileDeleted': '파일을 삭제했습니다',
+  'scheduledTaskDeleted': '예약 작업을 삭제했습니다',
+  'queuedMessageDeleted': '대기 중인 메시지를 삭제했습니다',
+  'pluginRemoved': '플러그인을 제거했습니다',
+  'skillUninstalled': '스킬을 제거했습니다',
+  'projectSkillRemoved': '프로젝트 스킬을 제거했습니다',
+  'mcpDeleted': 'MCP 서버를 삭제했습니다',
+  'providerDeleted': '공급자를 삭제했습니다',
+  'modelRemoved': '모델을 제거했습니다',
+  'removalFailed': '제거하지 못했습니다. 다시 시도하세요.',
   'chatActionStillUnconfirmedCheckAgainLater':
     '채팅 작업이 아직 확인되지 않았습니다. 나중에 확인하세요.',
   'addProject': '프로젝트 추가',

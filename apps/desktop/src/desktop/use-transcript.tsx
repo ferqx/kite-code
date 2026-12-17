@@ -1569,6 +1569,7 @@ export function useTranscript(
         onSelect={select}
       />
       <NativeSessionPanel
+        onDeleteResult={desktopState.directoryRemovalFeedback.report}
         bridge={bridge}
         generation={state?.generation ?? generation.current}
         selection={selection}
@@ -1758,6 +1759,7 @@ export function useTranscript(
           ?.displayName ?? initialFirstTitle)
       : undefined;
   const scheduledTaskProps = useNativeScheduledTasks({
+    onDeleted: () => showOperationMessage(displayText('activity', 'scheduledTaskDeleted')),
     bridge,
     generation: state?.generation ?? 0,
     storeId: directory?.storeId,

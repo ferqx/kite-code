@@ -678,7 +678,11 @@ async function verifyQueueWindow() {
   assert.equal((await fetch(`${control}/queue-release`)).status, 200);
   await page!.getByText('QUEUE DONE', { exact: true }).waitFor();
   await screenshot('11-queue-terminal');
-  assert.deepEqual(await queueToasts(), [], 'successful edits and withdrawals show no error Toast');
+  assert.deepEqual(
+    await queueToasts(),
+    ['排队消息已删除'],
+    'only confirmed deletions announce success',
+  );
   assert.equal(await draft.inputValue(), '', 'successful withdrawals do not recover sent drafts');
   return {
     hoverOpened,

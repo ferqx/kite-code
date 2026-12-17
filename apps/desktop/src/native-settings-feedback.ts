@@ -1,7 +1,7 @@
 import { useErrorFeedback } from '@kite-ai/ui/desktop';
 import { useEffect, useRef } from 'react';
 
-/** A local failure episode, never a receipt store or permission to retry a mutation. */
+/** A local feedback episode, never a receipt store or permission to retry a mutation. */
 export function useNativeSettingsFeedback(scope: string, onError?: (message: string) => void) {
   const handler = useErrorFeedback(onError);
   const current = useRef({ scope, active: true });

@@ -1185,12 +1185,16 @@ export function registerHandoffTests() {
       failDirectory = true;
       await f.finishWorkspaceRemoval('applied');
       expect(failDirectory).toBe(false);
-      expect(f.dom.window.document.querySelector('.native-toast') === null).toBe(true);
+      expect(f.dom.window.document.querySelector('.native-toast-card p')?.textContent).toBe(
+        '项目已移除',
+      );
       expect(f.host.body.textContent).not.toContain('移除结果待确认');
       expect(f.host.body.textContent).not.toContain('移除项目遇到问题');
       await f.until(() => f.calls.filter((call) => call.method === 'directory').length >= 3);
       expect(f.calls.filter((call) => call.method === 'workspace.remove')).toHaveLength(1);
-      expect(f.dom.window.document.querySelector('.native-toast') === null).toBe(true);
+      expect(f.dom.window.document.querySelector('.native-toast-card p')?.textContent).toBe(
+        '项目已移除',
+      );
     } finally {
       await f.close();
     }
@@ -1282,7 +1286,7 @@ export function registerHandoffTests() {
       });
       await f.click('查看 Workspace 的移除结果');
       await f.until(() => !resultTrigger());
-      expect(f.host.querySelector('.native-toast')).toBeNull();
+      expect(f.host.querySelector('.native-toast-card p')?.textContent).toBe('项目已移除');
       expect(f.calls.filter((call) => call.method === 'workspace.remove')).toHaveLength(1);
       expect(f.calls.filter((call) => call.method === 'workspace.removal.lookup')).toEqual([
         { method: 'workspace.removal.lookup', generation: 1, commandId: 'remove-workspace' },

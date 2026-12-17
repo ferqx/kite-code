@@ -1401,7 +1401,7 @@ export async function verifyTokenInstallationForm() {
     );
     await page.getByRole('button', { name: '插件', exact: true }).click();
     await page.getByRole('button', { name: '连接 语雀', exact: true }).click();
-    const field = detail.getByLabel('语雀 API Token', { exact: true });
+    const field = detail.getByLabel('API Key', { exact: true });
     const install = detail
       .locator('.plugin-entry-heading .plugin-entry-actions')
       .getByRole('button', { name: '连接', exact: true });
@@ -1412,7 +1412,9 @@ export async function verifyTokenInstallationForm() {
     await field.fill('bad value');
     assert.equal(await install.isEnabled(), false);
     assert.equal(operations.includes('settings.plugins.install'), false);
+    await detail.getByLabel('服务地址', { exact: true }).fill('https://example.org/mcp');
     await field.fill('fixture-token');
+    f.state.expectedSecret = 'https://example.org/mcp|fixture-token';
     f.state.rejectTokenSave = true;
     await install.click();
     await detail
@@ -1431,12 +1433,16 @@ export async function verifyTokenInstallationForm() {
     );
     assert(await install.isDisabled());
     await page.clock.fastForward(59000);
-    const timeout = page.getByRole('alertdialog', { name: '连接失败' });
+    const timeout = page
+      .locator('.native-toast-card')
+      .getByText('连接超时，请检查令牌和网络后重试。', { exact: true });
     await timeout.waitFor();
-    assert.equal(await timeout.evaluate((el) => el.getBoundingClientRect().width), 420);
-    assert.equal(await timeout.locator('.dialog-title svg').count(), 0);
+    assert.equal(await timeout.count(), 1);
+    assert.equal(await page.getByRole('alertdialog').count(), 0);
+    assert.equal(await install.getByRole('timer').count(), 0);
+    assert(await install.isEnabled());
     assert.deepEqual(cancelled, [saved[1]]);
-    await timeout.getByRole('button').click();
+    await page.screenshot({ path: path.join(artifact, 'token-timeout-toast.png') });
     assert.equal(await field.inputValue(), 'fixture-token');
     await install.click();
     await install.getByRole('timer').waitFor();
@@ -1450,6 +1456,7 @@ export async function verifyTokenInstallationForm() {
     assert.equal(await timeout.count(), 0);
     f.state.holdTokenConnection = false;
     await page.getByRole('button', { name: '连接 语雀', exact: true }).click();
+    await detail.getByLabel('服务地址', { exact: true }).fill('https://example.org/mcp');
     await field.fill('fixture-token');
     await install.click();
     await field.waitFor({ state: 'detached' });

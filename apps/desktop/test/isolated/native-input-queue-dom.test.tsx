@@ -58,6 +58,7 @@ async function fixture(handler: NativeBridge['request']) {
   const bridge = { request: handler } as NativeBridge;
   let current: ReturnType<typeof useNativeInputQueue>;
   const texts: string[] = [];
+  const results: string[] = [];
   function Harness({ selected, available }: { selected: NativeSelection; available: boolean }) {
     current = useNativeInputQueue({
       bridge,
@@ -65,6 +66,7 @@ async function fixture(handler: NativeBridge['request']) {
       selection: selected,
       historyEpoch: 0,
       available,
+      onDeleteResult: (message) => results.push(message),
       onEditText: (text) => {
         texts.push(text);
         return true;
@@ -82,6 +84,7 @@ async function fixture(handler: NativeBridge['request']) {
   return {
     host,
     texts,
+    results,
     get state() {
       return current!;
     },
@@ -117,6 +120,37 @@ const observed = (
   entries,
   submissions,
 });
+
+for (const [phase, message] of [
+  ['applied', '排队消息已删除'],
+  ['rejected', '排队消息已变化，操作未生效。'],
+  ['unknown', '队列操作结果尚未确认，请核对原操作。'],
+] as const)
+  test(`queue deletion reports the original ${phase} result only once`, async () => {
+    const pending = Promise.withResolvers<NativeInputQueueSubmission>();
+    const f = await fixture(async (request) => {
+      if (request.method === 'input.queue.read') return observed(request);
+      if (request.method === 'input.queue.withdraw') return pending.promise;
+      return null;
+    });
+    try {
+      await f.render();
+      let action: void | Promise<void>;
+      await act(async () => {
+        action = f.state.queue!.onDelete('a');
+      });
+      expect(f.results).toEqual([]);
+      await act(async () => {
+        pending.resolve({ ...metadata(phase), operation: 'delete' });
+        await action;
+      });
+      await f.render();
+      expect(f.results).toEqual([message]);
+      expect(f.texts).toEqual([]);
+    } finally {
+      await f.close();
+    }
+  });
 
 test('edit waits for exact withdrawal, fills the complete original once and never submits a replacement', async () => {
   const calls: string[] = [];

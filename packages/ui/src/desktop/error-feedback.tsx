@@ -9,7 +9,7 @@ import {
 
 type ErrorReporter = (message: string) => void;
 
-/** Error delivery only. The host owns presentation, lifetime and scope. */
+/** The host owns presentation, lifetime and scope for errors and removal results. */
 export const ErrorFeedbackContext = createContext<ErrorReporter | undefined>(undefined);
 
 function createFeedbackSource() {
@@ -51,7 +51,7 @@ export function CommittedErrorFeedback({
   return <FeedbackSourceContext value={source}>{children}</FeedbackSourceContext>;
 }
 
-export function useErrorFeedback(onError?: ErrorReporter) {
+export function useToastFeedback(onError?: ErrorReporter) {
   const inherited = useContext(ErrorFeedbackContext);
   const source = useContext(FeedbackSourceContext);
   const local = onError ?? inherited;
@@ -60,6 +60,8 @@ export function useErrorFeedback(onError?: ErrorReporter) {
   const committed = useSyncExternalStore(fallback?.subscribe ?? noSubscription, read, read);
   return local ?? committed;
 }
+
+export const useErrorFeedback = useToastFeedback;
 
 /** Event-only consumers can capture the committed reporter without subscribing every row. */
 export function useReadErrorFeedback() {

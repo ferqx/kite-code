@@ -35,6 +35,7 @@ export function useNativeInputQueue({
   steeringAvailable = true,
   modelSelection,
   onEditText,
+  onDeleteResult,
   afterMessageId,
   callerSubmissions,
   savedInputs,
@@ -49,6 +50,7 @@ export function useNativeInputQueue({
   compressionActive?: boolean;
   steeringAvailable?: boolean;
   modelSelection?: NativeRecommendedModel;
+  onDeleteResult?: (message: string) => void;
   onEditText: (text: string) => boolean;
   afterMessageId?: string;
   callerSubmissions?: readonly NativeCallerMetadata[];
@@ -276,6 +278,14 @@ export function useNativeInputQueue({
         commandId: submission.commandId,
       });
     }
+    if (submission.operation === 'delete') {
+      if (submission.phase === 'applied')
+        onDeleteResult?.(displayText('activity', 'queuedMessageDeleted'));
+      else if (submission.phase === 'rejected')
+        onDeleteResult?.(displayText('activity', 'queuedMessageChangedNoActionTaken'));
+      else if (submission.phase === 'unknown')
+        onDeleteResult?.(displayText('activity', 'queueResultUnconfirmedCheckOriginalAction'));
+    }
     if (submission.phase === 'rejected')
       setState((previous) => ({
         ...previous,
@@ -283,7 +293,7 @@ export function useNativeInputQueue({
       }));
     refreshQueue();
   }
-  async function perform(id: string, action: () => Promise<unknown>) {
+  async function perform(id: string, action: () => Promise<unknown>, purpose?: 'delete') {
     if (lock.current || !enabled || readOnly) return;
     lock.current = true;
     const originalScope = scope;
@@ -294,6 +304,8 @@ export function useNativeInputQueue({
       // A lost IPC reply can hide a committed mutation. The next read recovers its
       // durable original ID; neither this hook nor Main retries the mutation.
       if (latest.current.scope === originalScope) {
+        if (purpose === 'delete')
+          onDeleteResult?.(displayText('activity', 'queueResultUnconfirmedCheckOriginalAction'));
         setState((previous) => ({
           ...previous,
           error: displayText('activity', 'queueResultUnconfirmedCheckOriginalAction'),
@@ -458,14 +470,17 @@ export function useNativeInputQueue({
         },
         onDelete: (targetCommandId) => {
           if (blocked || !observation.entries.some((item) => item.id === targetCommandId)) return;
-          return perform(targetCommandId, () =>
-            bridge.request({
-              method: 'input.queue.withdraw',
-              generation,
-              observationId: observation.observationId,
-              targetCommandId,
-              purpose: 'delete',
-            }),
+          return perform(
+            targetCommandId,
+            () =>
+              bridge.request({
+                method: 'input.queue.withdraw',
+                generation,
+                observationId: observation.observationId,
+                targetCommandId,
+                purpose: 'delete',
+              }),
+            'delete',
           );
         },
         onReorder: (commandIds) => {

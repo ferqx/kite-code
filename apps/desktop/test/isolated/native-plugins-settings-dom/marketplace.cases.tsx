@@ -313,7 +313,7 @@ export function registerMarketplaceTests() {
     const cleanup = Promise.withResolvers<never>();
     let installed = true;
     await settingsFixture(
-      async ({ render, back, backLink, send, doc, button }) => {
+      async ({ render, back, backLink, send, doc, button, toasts }) => {
         await render();
         await press(button('管理 modern-web-guidance'));
         const detail = doc.querySelector<HTMLElement>('.plugin-entry')!;
@@ -332,6 +332,8 @@ export function registerMarketplaceTests() {
         });
         expect(doc.querySelector('.plugin-entry')).toBe(detail);
         expect(body.scrollTop).toBe(80);
+        expect(toasts).toHaveLength(1);
+        expect(toasts[0]).toBe(footer.querySelector('[role="alert"]')?.textContent);
         expect(footer.querySelectorAll('[role="alert"]')).toHaveLength(1);
         expect(footer.querySelector('[role="alert"]')?.textContent).toContain('插件已移除');
         expect(footer.querySelector('[role="alert"]')?.textContent).toContain('运行数据');

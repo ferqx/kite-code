@@ -874,13 +874,16 @@ test('an accepted asynchronous deletion closes its service when its original com
         return bridge.request(input);
       },
     } as unknown as NativeBridge;
-    await render({ bridge: controlled });
+    const results: string[] = [];
+    await render({ bridge: controlled, onError: (message) => results.push(message) });
     await act(async () => button(host, '管理 Knowledge').click());
     await openMore(panel);
     await act(async () => menuItem(panel, '删除 MCP').click());
     await act(async () => button(panel, '确认当前 MCP 操作').click());
     expect(panel.querySelector('aside')).not.toBeNull();
+    expect(results).toEqual([]);
     await act(async () => Bun.sleep(800));
+    expect(results).toEqual(['MCP 服务已删除']);
     expect(panel.textContent).toBe('');
     expect(calls.filter((input) => input.method === 'settings.userMcp.submit')).toHaveLength(1);
   }));

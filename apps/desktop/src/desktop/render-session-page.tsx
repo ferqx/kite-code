@@ -937,14 +937,15 @@ export function renderSessionPage(
             onView={setLibraryView}
             activeFile={libraryPreview?.file}
             onOpen={openLibraryFile}
-            onRemoved={(file, fileGeneration) =>
+            onRemoved={(file, fileGeneration) => {
+              showOperationMessage(displayText('activity', 'libraryFileDeleted'));
               setLibraryOpen((value) =>
                 value?.generation === fileGeneration &&
                 outputLibraryFileKey(value.file) === outputLibraryFileKey(file)
                   ? undefined
                   : value,
-              )
-            }
+              );
+            }}
             onError={showOperationMessage}
           />
         ) : undefined

@@ -176,6 +176,17 @@ export default {
   'chatActionUnconfirmedCheckTheProjectSidebar':
     'Couldn’t confirm the change. Check the project sidebar.',
   'chatDeleted': 'Chat deleted',
+  'projectRemoved': 'Project removed',
+  'libraryFileDeleted': 'File deleted',
+  'scheduledTaskDeleted': 'Scheduled task deleted',
+  'queuedMessageDeleted': 'Queued message deleted',
+  'pluginRemoved': 'Plugin removed',
+  'skillUninstalled': 'Skill uninstalled',
+  'projectSkillRemoved': 'Project skill removed',
+  'mcpDeleted': 'MCP server deleted',
+  'providerDeleted': 'Provider deleted',
+  'modelRemoved': 'Model removed',
+  'removalFailed': 'Could not remove this item. Try again.',
   'chatActionStillUnconfirmedCheckAgainLater':
     'The change is still unconfirmed. Check again later.',
   'addProject': 'Add project',

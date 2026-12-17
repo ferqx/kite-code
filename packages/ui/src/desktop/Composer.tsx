@@ -21,15 +21,6 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { AttachmentCard } from './AttachmentFileCard';
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from './components/ui/alert-dialog';
 import { NativeButton, Button as ShadcnButton } from './components/ui/button';
 import {
   DropdownMenu,
@@ -286,11 +277,6 @@ export function Composer(incoming: ComposerProps) {
   const [pickingFiles, setPickingFiles] = useState(false);
   const [preparingFiles, setPreparingFiles] = useState(false);
   const [fileError, setFileError] = useState<string>();
-  const attachmentValidationScope = useRef<string | undefined>(undefined);
-  const [attachmentValidation, setAttachmentValidation] = useState<{
-    scopeKey?: string;
-    message: string;
-  } | null>(null);
   const [previewImageId, setPreviewImageId] = useState<string | null>(null);
   useLayoutEffect(() => {
     if (current.current.scopeKey !== props.scopeKey) {
@@ -299,12 +285,10 @@ export function Composer(incoming: ComposerProps) {
       filePick.current = null;
       setPickingFiles(false);
       setPreparingFiles(false);
-      setFileError(undefined);
-      setAttachmentValidation(null);
     }
     if (current.current.scopeKey !== props.scopeKey || props.promptHidden) {
       setAttachmentMenuOpen(false);
-      setAttachmentValidation(null);
+      setFileError(undefined);
     }
     if (!canConfirmFull(props) || !samePermissionContext(current.current, props)) {
       const wasConfirming = !!fullConfirmation.current || confirmingFullScope !== null;
@@ -764,17 +748,16 @@ export function Composer(incoming: ComposerProps) {
                     : undefined);
         if (validation) {
           setAttachmentMenuOpen(false);
-          attachmentValidationScope.current = original.scopeKey;
-          setAttachmentValidation({ scopeKey: original.scopeKey, message: validation });
-        } else {
-          const message =
-            code === 'file_picker_restart_required'
-              ? uiText('filePickerNotLoadedQuitAndReopen')
-              : uiText('couldNotAddFileTryAgain');
-          if (onError) {
-            if (errorCallback.current === onError) onError(message);
-          } else setFileError(message);
+          const trigger = attachmentTrigger.current;
+          if (trigger && trigger.ownerDocument.activeElement === trigger) editor.current?.focus();
         }
+        const message =
+          validation ??
+          (code === 'file_picker_restart_required'
+            ? uiText('filePickerNotLoadedQuitAndReopen')
+            : uiText('couldNotAddFileTryAgain'));
+        if (onError) onError(message);
+        else setFileError(message);
       }
     } finally {
       // The host releases prepared files that were never handed to onFilesSelected.
@@ -1436,33 +1419,6 @@ export function Composer(incoming: ComposerProps) {
         </div>
       </form>
       {fullPermissionDialog}
-      <AlertDialog
-        open={!!attachmentValidation}
-        onOpenChange={(open) => {
-          if (!open) setAttachmentValidation(null);
-        }}
-      >
-        <AlertDialogContent
-          onCloseAutoFocus={(event) => {
-            event.preventDefault();
-            if (
-              attachmentValidationScope.current === current.current.scopeKey &&
-              !current.current.promptHidden &&
-              !current.current.disabled &&
-              !current.current.readOnly
-            )
-              editor.current?.focus();
-          }}
-        >
-          <AlertDialogHeader>
-            <AlertDialogTitle>{copy('attachError')}</AlertDialogTitle>
-            <AlertDialogDescription>{attachmentValidation?.message}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{copy('ok')}</AlertDialogCancel>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
       {props.submitStatus && (
         <span className="sr-only" aria-live="polite">
           {props.submitStatus}

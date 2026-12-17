@@ -179,6 +179,17 @@ export default {
   'chatActionUnconfirmedCheckTheProjectSidebar':
     'チャット操作は未確認です。プロジェクト欄で結果を確認してください。',
   'chatDeleted': 'チャットを削除しました',
+  'projectRemoved': 'プロジェクトを削除しました',
+  'libraryFileDeleted': 'ファイルを削除しました',
+  'scheduledTaskDeleted': 'スケジュールタスクを削除しました',
+  'queuedMessageDeleted': '待機中のメッセージを削除しました',
+  'pluginRemoved': 'プラグインを削除しました',
+  'skillUninstalled': 'スキルをアンインストールしました',
+  'projectSkillRemoved': 'プロジェクトスキルを削除しました',
+  'mcpDeleted': 'MCP サーバーを削除しました',
+  'providerDeleted': 'プロバイダーを削除しました',
+  'modelRemoved': 'モデルを削除しました',
+  'removalFailed': '削除できませんでした。もう一度お試しください。',
   'chatActionStillUnconfirmedCheckAgainLater':
     'チャット操作はまだ未確認です。後で確認してください。',
   'addProject': 'プロジェクトを追加',

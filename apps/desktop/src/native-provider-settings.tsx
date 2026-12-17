@@ -412,6 +412,10 @@ export function NativeProviderSettings({
     const key = JSON.stringify([submission.storeId, submission.commandId]);
     if (submission.phase !== 'applied' || notified.current.has(key)) return;
     notified.current.add(key);
+    if (submission.operation.kind === 'remove')
+      feedback.report(key, displayText('activity', 'providerDeleted'));
+    else if (submission.operation.removeModelNames?.length)
+      feedback.report(key, displayText('activity', 'modelRemoved'));
     onSaved?.();
   }
   function invalidateDirectory() {

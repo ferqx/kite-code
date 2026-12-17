@@ -97,6 +97,7 @@ export function useNativeScheduledTasks(options: {
       'id' | 'title' | 'parentSessionId' | 'deletedAt'
     >[];
   };
+  onDeleted?: () => void;
   onOpen: (sessionId: string) => Promise<void>;
 }): ScheduledTasksProps {
   const copy = useTranslation('common');
@@ -227,8 +228,13 @@ export function useNativeScheduledTasks(options: {
     const original = identity;
     const sequenceId = ++sequence.current;
     const value = await bridge.request(request);
-    publish(value, original, sequenceId);
+    const result = publish(value, original, sequenceId);
     if (current.current !== original) return;
+    if (request.method === 'scheduled.delete') {
+      if (result.tasks.some((task) => task.id === request.id))
+        throw Error('scheduled_tasks_unavailable');
+      options.onDeleted?.();
+    }
     if (sequence.current === sequenceId) {
       setFailedList(undefined);
       return;

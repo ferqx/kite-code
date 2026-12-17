@@ -192,7 +192,7 @@ test('same-name markets expose their exact origin without changing standalone en
   };
   let installed = [remotePlugin, fork, standalone];
   await settingsFixture(
-    async ({ render, back, send, button, doc }) => {
+    async ({ render, back, send, button, doc, toasts }) => {
       await render('workspace-a', 'session-a');
       await press(button('应用'));
       await press(settingsTab(doc, 'MCP'));
@@ -226,6 +226,7 @@ test('same-name markets expose their exact origin without changing standalone en
       await press(button('管理 modern-web-guidance · GoogleChrome/modern-web-guidance'));
       expect(editor.textContent).toContain('GoogleChrome/modern-web-guidance');
       await pluginActions(doc, '移除插件');
+      expect(toasts).toEqual(['插件已移除']);
       expect(send.at(-1)).toMatchObject({
         method: 'settings.plugins.remove',
         pluginId: 'package',

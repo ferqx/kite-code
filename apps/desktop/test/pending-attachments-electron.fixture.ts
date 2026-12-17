@@ -264,20 +264,13 @@ async function rejectedBatch(mode: 'picker' | 'drop' | 'paste', oversized: 'imag
     oversized === 'image'
       ? '图片为空或超过 16 MiB，请缩小后重试。'
       : '文件超过 256 MiB，请缩小后重试。';
-  const dialog = page.getByRole('alertdialog', { name: '无法添加附件', exact: true });
-  await dialog.waitFor();
-  await dialog.getByText(message, { exact: true }).waitFor();
-  assert.equal(
-    await dialog
-      .getByRole('button', { name: '知道了', exact: true })
-      .evaluate((button) => button === document.activeElement),
-    true,
-  );
-  assert.equal(await page.locator('.native-toast-card').count(), 0);
-  await sample(`limit-${mode}-${oversized}-dialog`);
-  if (mode === 'drop') await page.keyboard.press('Escape');
-  else await dialog.getByRole('button', { name: '知道了', exact: true }).click();
-  await dialog.waitFor({ state: 'hidden' });
+  const toast = page.locator('.native-toast-card').getByText(message, { exact: true });
+  await toast.waitFor();
+  assert.equal(await page.getByRole('alertdialog').count(), 0);
+  assert.equal(await page.locator('.native-toast-card:focus-within').count(), 0);
+  await sample(`limit-${mode}-${oversized}-toast`);
+  assert.equal(await input.evaluate((element) => element === document.activeElement), true);
+  await toast.waitFor({ state: 'hidden' });
   assert.equal(await input.evaluate((element) => element === document.activeElement), true);
   assert.deepEqual(await persisted(), before);
   assert.equal(await input.inputValue(), text);

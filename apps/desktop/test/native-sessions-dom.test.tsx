@@ -17,6 +17,7 @@ test('Native management DOM late observation cannot replace another view; same i
       document: globalThis.document,
       navigator: globalThis.navigator,
     };
+  Object.defineProperty(dom.window.navigator, 'language', { value: 'zh-CN' });
   Object.assign(globalThis, {
     window: dom.window,
     document: dom.window.document,

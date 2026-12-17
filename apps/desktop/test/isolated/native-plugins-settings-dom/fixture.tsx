@@ -78,6 +78,7 @@ export async function selectAction(trigger: HTMLButtonElement, select?: string) 
 
 export async function settingsFixture(
   run: (fixture: {
+    toasts: string[];
     render(workspaceId?: string, pluginMcpSessionId?: string, storeId?: string): Promise<void>;
     prepareProjects(key: string, revision?: number): Promise<void>;
     hide(): Promise<void>;
@@ -112,6 +113,9 @@ export async function settingsFixture(
     IS_REACT_ACT_ENVIRONMENT: true,
   });
   const { createRoot } = await import('react-dom/client');
+  const { ErrorFeedbackContext } = await import('@kite-ai/ui/desktop');
+  const toasts: string[] = [];
+  const report = (message: string) => toasts.push(message);
   const { ProjectSkillsProvider } = await import('../../../src/project-skills-provider');
   const { NativePluginsPage } = await import('../../../src/native-plugins-page');
   const doc = dom.window.document;
@@ -257,32 +261,35 @@ export async function settingsFixture(
     };
 
     return (
-      <ProjectSkillsProvider
-        bridge={bridge}
-        generation={snapshot.generation}
-        storeId={snapshot.storeId}
-        revision={0}
-        directoryKey={directoryKey}
-        catalogueRevision={catalogueRevision}
-      >
-        {showPlugins && (
-          <NativePluginsPage
-            key={JSON.stringify([snapshot.generation, snapshot.storeId])}
-            bridge={bridge}
-            state={snapshot}
-            marketplaceBrowse={marketplaceBrowse}
-            navigation={navigation}
-            onDetailChange={onDetailChange}
-            settingsOpen={false}
-            onReturnToSession={onReturnToSession}
-            onTryExample={onTryExample}
-          />
-        )}
-      </ProjectSkillsProvider>
+      <ErrorFeedbackContext value={report}>
+        <ProjectSkillsProvider
+          bridge={bridge}
+          generation={snapshot.generation}
+          storeId={snapshot.storeId}
+          revision={0}
+          directoryKey={directoryKey}
+          catalogueRevision={catalogueRevision}
+        >
+          {showPlugins && (
+            <NativePluginsPage
+              key={JSON.stringify([snapshot.generation, snapshot.storeId])}
+              bridge={bridge}
+              state={snapshot}
+              marketplaceBrowse={marketplaceBrowse}
+              navigation={navigation}
+              onDetailChange={onDetailChange}
+              settingsOpen={false}
+              onReturnToSession={onReturnToSession}
+              onTryExample={onTryExample}
+            />
+          )}
+        </ProjectSkillsProvider>
+      </ErrorFeedbackContext>
     );
   }
   try {
     await run({
+      toasts,
       send,
       button,
       input,
