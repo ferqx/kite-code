@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { OwnedCredentialScope } from '@kite-ai/agent/config';
 import type { McpOAuthVault } from '@kite-ai/agent/mcp';
-import { adapterScope } from './mcp-app-adapters';
 import { connectionProvider } from './mcp-connection-manager';
 import type { openProfileAppTransport } from './mcp-http-port';
 import { openMcpOAuthBrowser } from './mcp-oauth-browser';
@@ -81,11 +80,7 @@ export function createPluginAccounts({
       if (
         current.endpoint !== binding.endpoint ||
         current.installInstance !== binding.installInstance ||
-        current.header !== binding.header ||
-        current.tencentDocsAuthorization !== binding.tencentDocsAuthorization ||
-        current.knowledgeApp !== binding.knowledgeApp ||
-        current.obsidianLocal !== binding.obsidianLocal ||
-        current.yuqueReadOnlyAdapter !== binding.yuqueReadOnlyAdapter
+        current.header !== binding.header
       )
         return denied();
     };
@@ -95,7 +90,10 @@ export function createPluginAccounts({
       const target = {
         endpoint: binding.endpoint,
         installInstance: binding.installInstance,
-        ...adapterScope({ ...binding, header: binding.header }),
+        header: binding.header,
+        appMode: binding.connectionConfig?.address
+          ? binding.connectionConfig.authentication
+          : undefined,
         revision: binding.sourceRevision,
       };
       const manage = async (
@@ -121,8 +119,10 @@ export function createPluginAccounts({
         return {
           server: {
             ...server,
+            url: pin.endpoint ?? server.url,
             registryCredential: {
-              ...adapterScope(target),
+              appMode: target.appMode,
+              header: target.header,
               withHeaders: async (consume) => pin.use(consume),
             },
           },
@@ -140,7 +140,11 @@ export function createPluginAccounts({
           const pinned = await connection();
           return readAppTools(
             input,
-            { ...server, registryCredential: pinned.server.registryCredential },
+            {
+              id: serverId,
+              url: pinned.server.url,
+              registryCredential: pinned.server.registryCredential,
+            },
             options.http,
             verify,
             pinned.assertCurrent,

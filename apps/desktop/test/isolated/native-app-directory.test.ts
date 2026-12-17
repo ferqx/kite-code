@@ -5,7 +5,6 @@ import {
   bundledAppVersions,
   publicAppEndpoint,
   resolveMarketplaceApp,
-  usesYuqueReadOnlyAdapter,
 } from '../../../service/src/agent-marketplace-apps';
 
 test('the application directory covers both ecosystems without advertising guides as installs', () => {
@@ -63,8 +62,6 @@ test('shared plugin identities use known marks and never infer a brand from a cu
 
 test('new app credentials remain bound to their own documented HTTPS MCP endpoints', () => {
   const expected = [
-    ['yuque', 'https://www.yuque.com/api/v2', '语雀 API Token', 'knowledge'],
-    ['tencent-docs', 'https://docs.qq.com/openapi/mcp', '腾讯文档个人令牌', 'knowledge'],
     ['hugging-face', 'https://huggingface.co/mcp', 'Hugging Face 细粒度只读令牌', 'development'],
     ['gitee', 'https://api.gitee.com/mcp', 'Gitee 私人令牌', 'development'],
     ['firecrawl', 'https://mcp.firecrawl.dev/v2/mcp', 'API Key', 'research'],
@@ -84,7 +81,6 @@ test('new app credentials remain bound to their own documented HTTPS MCP endpoin
     ['zhihu', 'https://developer.zhihu.com/api/mcp/v1', '知乎 Access Secret', 'research'],
     ['tavily', 'https://mcp.tavily.com/mcp/', 'Tavily API Key', 'research'],
     ['perplexity', 'https://api.perplexity.ai/mcp', 'API Key', 'research'],
-    ['obsidian', 'https://127.0.0.1:27124/mcp/', 'Local REST API Key', 'knowledge'],
     ['context7', 'https://mcp.context7.com/mcp', 'Context7 API Key', 'development'],
     ['exa', 'https://mcp.exa.ai/mcp', 'Exa API Key', 'research'],
     [
@@ -187,11 +183,12 @@ test('retired apps are not discoverable but keep installed release identities', 
   }
 });
 
-test('only the exact bundled Yuque application can select the native read-only adapter', () => {
-  const endpoint = 'https://www.yuque.com/api/v2';
-  expect(usesYuqueReadOnlyAdapter('kite-apps:yuque', endpoint)).toBe(true);
-  expect(publicAppEndpoint('kite-apps:yuque')).toBeUndefined();
-  expect(usesYuqueReadOnlyAdapter('kite-apps:zhihu', endpoint)).toBe(false);
-  expect(usesYuqueReadOnlyAdapter(undefined, endpoint)).toBe(false);
-  expect(usesYuqueReadOnlyAdapter('kite-apps:yuque', 'https://team.yuque.com/api/v2')).toBe(false);
+test('app forms expose no public tools before the user supplies the endpoint', () => {
+  const presets = apps.filter((app) => app.connectionForm);
+  expect(presets).toHaveLength(7);
+  for (const app of presets) {
+    expect(publicAppEndpoint(app.entryId)).toBeUndefined();
+    expect(resolveMarketplaceApp(app.entryId).mcp[0]?.registryCredential).toBe('authorization');
+    expect(app.personalToken).toBeTrue();
+  }
 });

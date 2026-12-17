@@ -295,6 +295,9 @@ export default {
   'confirmSource': '출처 확인',
   'reconnect': '{0} 다시 연결',
   'readConnectionStatus': '연결 상태 읽기',
+  'editAppConnection': '연결 편집',
+  'appAddressInvalid':
+    'HTTPS 주소 또는 포트가 있는 루프백 주소를 입력하세요. 로그인 정보, 쿼리 매개변수, 프래그먼트는 제외하세요.',
   'serviceUrl': '서비스 주소',
   'connectingTo': '{0}. {1} 연결 중…',
   'connectedTo': '{0} 연결됨',
@@ -351,26 +354,6 @@ export default {
   'personalAccessToken': '개인 액세스 토큰',
   'installationCompletesOnlyAfterASuccessfulConnection':
     '연결에 성공해야 설치가 완료됩니다. 앱에 필요한 권한만 부여하세요.',
-  'obsidianCommunityPlugins':
-    'Obsidian에서 보관함을 열고 설정 → 커뮤니티 플러그인으로 이동하세요. 안내가 나타나면 커뮤니티 플러그인을 켜세요.',
-  'obsidianInstallPlugin':
-    '찾아보기에서 Local REST API를 검색한 다음 설치와 활성화를 차례로 선택하세요.',
-  'obsidianCopyKey': 'Local REST API 설정에서 API 키를 복사하세요. 자동 연결은 HTTPS를 우선합니다.',
-  'obsidianAddress': '서버 주소(선택)',
-  'obsidianAuto': '비워 두면 자동 연결. 예 https://127.0.0.1:27124/',
-  'obsidianInvalid':
-    '로컬 HTTP 또는 HTTPS 주소와 포트(1024–65535)를 입력하세요. 경로는 비우거나 /mcp/를 사용하세요.',
-  'obsidianFailed': '키, 포트와 보관함을 확인하고 Obsidian을 연 상태에서 다시 시도하세요.',
-  'obsidianSetupGuide': '플러그인 설치 및 인증서 안내',
-  'memosSetup': 'Memos 0.27 이상의 공개 HTTPS 주소(/mcp)를 입력하고 설정에서 개인 토큰을 만드세요.',
-  'siyuanSetup': 'SiYuan 설정에서 API Token을 복사하고 포트 6806으로 실행하세요.',
-  'joplinSetup':
-    'Joplin의 Web Clipper(41184)를 켜고 토큰을 복사하세요. AI 설정에서 MCP 서버를 켜고 도구를 선택하세요.',
-  'zoteroSetup':
-    'Zotero MCP .xpi 파일을 받아 도구 → 부가 기능에서 설치하세요. 설정에서 포트 23120의 서버를 켜세요.',
-  'knowledgeTimeout':
-    '연결을 확인하지 못했습니다. 서비스, 주소 및 권한을 확인하고 다시 시도하세요.',
-  'mcpPresetGuide': '설치 및 연결 안내',
   'getToken': '토큰 발급',
   'openBackgroundOverview': '백그라운드 개요 열기',
   'refreshBackgroundOverview': '백그라운드 개요 새로고침',

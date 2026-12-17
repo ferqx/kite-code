@@ -789,7 +789,7 @@ Native局部 `NativeCallerCommandRequest` 增加公共 `ExtensionCommandRequest`
 
 [网络设置](../src/native-network-settings.tsx)位于侧栏最后的「数据与隐私」分组，排在「集成」之后。跳过 SSL 证书校验开关默认关闭，明确提示本地和远程应用、MCP 的凭据泄露风险。Main 校验当前代次、Store 和布尔值，保存后回读，切换配置不继承。
 
-[服务地址和证书](../src/native-mcp-certificate.tsx)同时用于可编辑地址的应用和自定义 HTTP。默认首次连接由 Main 检查公开证书，需要信任时用所属窗口的原生对话框核对地址、颁发者和指纹，默认取消。取消不保存凭据或创建连接操作。手动 PEM 导入置于高级设置，地址改变时清除草稿中的证书。显式 OAuth 与无需认证写入 auth，自动模式省略 auth。Bearer、API Key 和自定义敏感标头写入环境变量引用。
+[MCP 表单](../src/native-mcp-add-form.tsx)不接受证书。Main 不探测证书或弹出信任确认，Service 在连接时执行统一 TLS 策略。显式 OAuth 与无需认证写入 auth，自动模式省略 auth。Bearer、API Key 和自定义敏感标头写入环境变量引用。
 
 [自定义 MCP 表单](../src/native-mcp-add-form.tsx)按 STDIO／流式 HTTP 分开维护草稿，参数与变量／标头行共用增删组件，全部输入沿公共 Input、Button、Select。STDIO 提交独立 command／args／env／envPassthrough／cwd；HTTP 提交 url／auth／certificate／bearerTokenEnv／headers／headersFromEnv，切换类型不混用 URL 和命令。已知敏感键只允许环境引用，重复键、协议保留标头和控制字符在提交前提示；Main 在 journal 写入前复核同一有限非秘密声明，冷重开保留完整原操作且不重放。布局继续使用透明420px固定侧栏，内容独立滚动、底部操作固定，错误保留在所属侧栏。设置表单沿 Grid 固定宽度；不提供拖拽或键盘调宽。提供商和 MCP 重复新增保留现有编辑器、草稿和滚动位置；显式重开既有配置仍重新核对快照。浏览器14组深浅／宽窄窗口回归通过，。本机原始证据已缺失。
 

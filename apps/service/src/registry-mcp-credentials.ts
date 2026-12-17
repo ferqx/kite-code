@@ -7,15 +7,8 @@ import {
   isMcpRegistryCredentialSecrets,
   type McpRegistryCredential,
 } from '@kite-ai/agent/mcp-entry';
-import {
-  type KnowledgeApp,
-  memosCredential,
-  obsidianCredential,
-  zoteroLocalGrant,
-} from '@kite-ai/plugins/releases';
+import { appMcpMaterial, type McpAuthMode } from '@kite-ai/plugins/releases';
 import { z } from 'zod';
-import { validAppAdapter } from './mcp-app-adapters';
-import { serviceCertificate } from './mcp-service-certificate';
 
 const opaqueId = z
   .string()
@@ -57,12 +50,9 @@ export type RegistryMcpCredentialPort = (
 ) => Promise<RegistryMcpCredentialResponse>;
 
 export interface RegistryMcpCredentialTarget {
+  appMode?: McpAuthMode;
   endpoint: string;
   header: McpRegistryCredential;
-  tencentDocsAuthorization?: true;
-  knowledgeApp?: KnowledgeApp;
-  obsidianLocal?: true;
-  yuqueReadOnlyAdapter?: true;
   installInstance: string;
   revision: string;
 }
@@ -117,12 +107,29 @@ function matchesCredential(header: McpRegistryCredential, material: CredentialVa
   );
 }
 
+function appMaterial(target: RegistryMcpCredentialTarget, material: CredentialValues) {
+  if (!target.appMode) return;
+  const parsed =
+    'secret' in material &&
+    target.header === 'authorization' &&
+    appMcpMaterial(material.secret, target.appMode);
+  if (!parsed) throw new AgentError('mcp_registry_credential_scope_changed');
+  return parsed;
+}
+
 function wireHeaders(
-  { header, tencentDocsAuthorization }: RegistryMcpCredentialTarget,
+  target: RegistryMcpCredentialTarget,
   material: SavedMaterial,
 ): Record<string, string> {
+  const { header, appMode } = target;
+  const connection = appMaterial(target, material);
+  if (connection) {
+    if (appMode === 'none') return {};
+    if (appMode === 'apiKey') return { 'x-api-key': connection.key };
+    return { authorization: appMode === 'custom' ? connection.key : `Bearer ${connection.key}` };
+  }
   const format = (name: string, value: string) =>
-    name === 'authorization' && !tencentDocsAuthorization ? `Bearer ${value}` : value;
+    name === 'authorization' ? `Bearer ${value}` : value;
   if ('secrets' in material)
     return Object.fromEntries(
       Object.entries(material.secrets).map(([name, value]) => [name, format(name, value)]),
@@ -133,7 +140,6 @@ function wireHeaders(
 
 function validEndpoint(target: RegistryMcpCredentialTarget) {
   if (!isMcpRegistryCredential(target.header)) return false;
-  if (!validAppAdapter(target.endpoint, target)) return false;
   try {
     const url = new URL(target.endpoint);
     return (
@@ -171,10 +177,7 @@ export function createRegistryMcpCredentials(profileId: string, vault: RegistryM
             target.installInstance,
             target.endpoint,
             target.header,
-            ...(target.tencentDocsAuthorization ? ['tencent-docs-raw-authorization'] : []),
-            ...(target.knowledgeApp ? [target.knowledgeApp] : []),
-            ...(target.obsidianLocal ? ['obsidian-local'] : []),
-            ...(target.yuqueReadOnlyAdapter ? ['yuque-read-only-adapter'] : []),
+            ...(target.appMode ? ['app-mcp-address', target.appMode] : []),
           ]),
         )
         .digest('hex'),
@@ -243,22 +246,7 @@ export function createRegistryMcpCredentials(profileId: string, vault: RegistryM
             ? { secrets: input.secrets }
             : { secret: input.secret }
           : null;
-      if (
-        saved &&
-        target.knowledgeApp &&
-        (!('secret' in saved) ||
-          (target.knowledgeApp === 'memos' && !memosCredential(saved.secret ?? '')) ||
-          (target.knowledgeApp === 'zotero' && saved.secret !== zoteroLocalGrant))
-      )
-        throw new AgentError('mcp_registry_credential_scope_changed');
-      if (saved && target.obsidianLocal && !obsidianCredential(saved.secret ?? ''))
-        throw new AgentError('mcp_registry_credential_scope_changed');
-      if (saved && (target.obsidianLocal || target.knowledgeApp === 'memos')) {
-        const parsed = (target.obsidianLocal ? obsidianCredential : memosCredential)(
-          saved.secret ?? '',
-        );
-        if (parsed?.certificate) serviceCertificate(parsed.certificate, new URL(parsed.endpoint));
-      }
+      if (saved) appMaterial(target, saved);
       if (saved && !matchesCredential(target.header, saved))
         throw new AgentError('mcp_registry_credential_scope_changed');
       // Capture the validated values before awaiting session confirmation or Vault IO.
@@ -310,10 +298,15 @@ export function createRegistryMcpCredentials(profileId: string, vault: RegistryM
         assertCurrent();
         if (!material || 'cleared' in material)
           throw new McpAdapterError('mcp_registry_credential_required');
-        return { revision: material.revision, assertStoredCurrent };
+        return {
+          revision: material.revision,
+          assertStoredCurrent,
+          endpoint: appMaterial(target, material)?.endpoint,
+        };
       });
       return {
         revision: pinned.revision,
+        endpoint: pinned.endpoint,
         assertStoredCurrent() {
           try {
             pinned.assertStoredCurrent();
@@ -325,6 +318,8 @@ export function createRegistryMcpCredentials(profileId: string, vault: RegistryM
           return withMaterial(scope, target.header, (material) => {
             assertCurrent();
             if (material?.revision !== pinned.revision || 'cleared' in material)
+              throw new McpAdapterError('mcp_registry_credential_changed');
+            if (appMaterial(target, material)?.endpoint !== pinned.endpoint)
               throw new McpAdapterError('mcp_registry_credential_changed');
             return consume(wireHeaders(target, material));
           });

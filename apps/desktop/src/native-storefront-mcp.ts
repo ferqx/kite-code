@@ -88,25 +88,15 @@ export function appConnectionError(code?: string, operation?: NativePluginMcpOpe
       return displayText('settings', 'authorizationFailedCheckNetworkAndService');
     case 'mcp_oauth_reauth_required':
       return displayText('settings', 'authorizationExpiredAuthorizeAgain');
-    case 'mcp_http_not_found':
-    case 'mcp_http_endpoint_unsupported':
-      return displayText('settings', 'serviceUnavailableRetryLater');
     case 'mcp_connection_timeout':
-    case 'mcp_http_timeout':
       return displayText('settings', 'connectionTimedOutCheckNetwork');
-    case 'mcp_http_dns_unavailable':
-    case 'mcp_http_request_failed':
-    case 'mcp_http_response_failed':
-    case 'mcp_http_redirect_denied':
-    case 'mcp_http_destination_denied':
-      return displayText('settings', 'serviceUnreachableCheckNetwork');
+    case 'mcp_http_connection_refused':
+      return displayText('settings', 'appConnectionRefused');
     case 'mcp_connection_failed':
     case undefined:
       return operation === 'login'
         ? displayText('settings', 'authorizationFailedRetry')
         : displayText('settings', 'connectionFailedCheckServiceOrPermissions');
-    case 'mcp_http_server_error':
-      return displayText('settings', 'serviceErrorRetryLater');
     case 'mcp_registry_credential_rejected':
     case 'mcp_http_unauthorized':
       return displayText('settings', 'tokenRejectedCheckTokenAndPermissions');

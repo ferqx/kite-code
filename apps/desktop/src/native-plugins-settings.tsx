@@ -1448,11 +1448,7 @@ function Marketplaces({
                   installation={installation}
                   form={tokenFormId}
                   deadline={tokenConnection.deadline}
-                  disabled={
-                    (panel.app.entryId !== 'kite-apps:zotero' && validTokenPanel !== panel) ||
-                    working ||
-                    page.paused
-                  }
+                  disabled={validTokenPanel !== panel || working || page.paused}
                 />
               ) : (
                 <InstallButton
@@ -1488,18 +1484,20 @@ function Marketplaces({
               {installation.failure?.entryId === panel.app.entryId && (
                 <p role="alert">{installation.failure.message}</p>
               )}
-              <PluginContents
-                app={panel.app}
-                bundledVersion={catalogue.bundledVersions?.[panel.app.entryId]}
-                bridge={bridge}
-                scope={{ generation, storeId, workspaceId }}
-                information={{
-                  version: appVersionLabel(
-                    undefined,
-                    catalogue.bundledVersions?.[panel.app.entryId],
-                  ),
-                }}
-              />
+              {!panel.app.connectionForm && (
+                <PluginContents
+                  app={panel.app}
+                  bundledVersion={catalogue.bundledVersions?.[panel.app.entryId]}
+                  bridge={bridge}
+                  scope={{ generation, storeId, workspaceId }}
+                  information={{
+                    version: appVersionLabel(
+                      undefined,
+                      catalogue.bundledVersions?.[panel.app.entryId],
+                    ),
+                  }}
+                />
+              )}
             </div>
           </CatalogueDetail>,
           panelHost,

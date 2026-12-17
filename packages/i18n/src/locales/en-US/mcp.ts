@@ -3,16 +3,14 @@ export default {
   'skipMcpTlsHelp':
     'Applies to all apps and custom MCP connections, including remote services. Impersonators could obtain keys and data. Reconnect after changing this setting.',
   'skipMcpTlsError': 'Could not verify the setting. Try again.',
-  'mcpAdvancedTrust': 'Advanced settings',
-  'mcpTrustCancelled': 'Certificate trust cancelled. No connection was made.',
   'mcpAuthMode': 'Authentication',
   'mcpAutomatic': 'Automatic',
   'mcpNoAuth': 'None',
   'mcpCustomHeaders': 'Custom headers',
-  'mcpCertificate': 'Server certificate (optional, public PEM only)',
-  'mcpCertificateInvalid': 'Check the certificate and confirm its fingerprint',
-  'mcpTrust': 'Trust certificate for this address only',
-
+  'appConnectionRefused':
+    'Connection refused. Check that the service is running and verify its address and port.',
+  'mcpCertificateInvalid':
+    'Server certificate verification failed. Check the service address and certificate.',
   'addMCP': 'Add MCP server',
   'deleteMCP': 'Delete MCP server',
   'changeEnabledState': 'Change enabled state',

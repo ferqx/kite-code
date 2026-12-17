@@ -15,8 +15,8 @@ export default {
   '本机文献库访问授权': 'Local library access',
   '查找 Zotero 中有关知识管理的论文并整理批注。':
     'Find papers on knowledge management in Zotero and summarize my annotations.',
-  '搜索、读取和编辑本机笔记。通过社区插件 Local REST API 连接，使用期间请保持目标库打开。':
-    'Search, read and edit local notes with Local REST API. Keep the vault open.',
+  '通过 MCP 服务搜索、读取和编辑 Obsidian 笔记。':
+    'Search, read, and edit Obsidian notes through an MCP server.',
   '在 Obsidian 中搜索本周的会议笔记，按项目汇总待办并标注来源。':
     'Find this week’s meeting notes in Obsidian and group the action items by project with sources.',
   '全部分类': 'All categories',
@@ -34,8 +34,8 @@ export default {
   '国内': 'China',
   '海外': 'Global',
   '语雀': 'Yuque',
-  '只读搜索知识库文档、浏览文档列表和读取正文。仅支持语雀主站，不会修改文档。':
-    'Search, list and read knowledge base documents on the main Yuque site. Read-only.',
+  '通过 MCP 服务搜索语雀知识库、浏览文档列表和读取正文。':
+    'Search Yuque knowledge bases, browse documents, and read their contents through an MCP server.',
   '在语雀搜索项目交接文档，整理要点并保留原文链接。':
     'Find project handover documents in Yuque and summarize key points with links.',
   '语雀 API Token': 'Yuque API token',

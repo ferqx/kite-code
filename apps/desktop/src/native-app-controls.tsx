@@ -41,7 +41,7 @@ export function NativeAppControls({
   onRefresh,
   onReturnToSession,
   automatic,
-  localGrant,
+  connectionForm,
   credentialGuide,
   credentialFields,
   credentialId,
@@ -70,7 +70,7 @@ export function NativeAppControls({
   onRefresh(): void;
   onReturnToSession(): void;
   automatic?: boolean;
-  localGrant?: boolean;
+  connectionForm?: import('@kite-ai/plugins').PluginApp['connectionForm'];
   credentialGuide?: { label: string; url: string };
   credentialFields: ReactNode;
   credentialId: string;
@@ -86,6 +86,7 @@ export function NativeAppControls({
   const [editing, setEditing] = useState(false);
   const blocked = reading || !!busy || pending || !facts?.canWrite;
   const token = facts?.registryCredential;
+  const hasToken = token && connectionForm?.mode !== 'none';
   const configured = facts?.credentialPresent || facts?.anonymousReady;
   const showForm = token && (!configured || editing);
   const ready = facts?.ready === true;
@@ -147,7 +148,7 @@ export function NativeAppControls({
               ? uiText('openingDefaultBrowser')
               : facts.canConnect && facts.ready !== undefined
                 ? uiText('connectingTo', [
-                    token && !localGrant ? uiText('tokenSaved') : uiText('authorized'),
+                    hasToken ? uiText('tokenSaved') : uiText('authorized'),
                     name,
                   ])
                 : uiText('appControlsAuthorized', [name])}
@@ -160,13 +161,13 @@ export function NativeAppControls({
               <p className="kite-app-ready" role="status">
                 {ready
                   ? uiText('connectedTo', [name])
-                  : token && !localGrant
+                  : hasToken
                     ? uiText('tokenSaved')
                     : uiText('appControlsAuthorized', [name])}
               </p>
               {facts.credentialPresent && !showForm && next !== 'login' && !failed && (
                 <span className="plugin-settings-detail-note">
-                  {token && !localGrant ? uiText('thisToken') : uiText('thisAuthorization')}
+                  {hasToken ? uiText('thisToken') : uiText('thisAuthorization')}
                   {uiText('appliesToAllWorkspaces')}
                 </span>
               )}
@@ -189,30 +190,30 @@ export function NativeAppControls({
               }}
             >
               {credentialFields}
-              <p id={`${credentialId}-hint`}>
-                {localGrant
-                  ? uiText('zoteroSetup')
-                  : credentialGuide
+              {!connectionForm && (
+                <p id={`${credentialId}-hint`}>
+                  {credentialGuide
                     ? uiText('enterOnlyCredentialsAreStoredInThe', [credentialGuide.label])
                     : uiText('enterOnlyTheTokenItIsStored')}
-                {credentialGuide && (
-                  <>
-                    {' '}
-                    <a
-                      className="underline"
-                      href={credentialGuide.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      {localGrant ? uiText('mcpPresetGuide') : uiText('howToObtainIt')}
-                    </a>
-                  </>
-                )}
-              </p>
+                  {credentialGuide && (
+                    <>
+                      {' '}
+                      <a
+                        className="underline"
+                        href={credentialGuide.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        {uiText('howToObtainIt')}
+                      </a>
+                    </>
+                  )}
+                </p>
+              )}
               <div className="plugin-settings-mcp-actions dialog-footer">
                 <Button type="submit" className="primary" disabled={!credentialWritable} size="sm">
                   <ButtonSpinner active={busy === 'credential-save'} />
-                  {localGrant ? settingsCopy('connect') : uiText('saveToken')}
+                  {connectionForm ? settingsCopy('save') : uiText('saveToken')}
                 </Button>
                 {configured && (
                   <Button
@@ -254,7 +255,7 @@ export function NativeAppControls({
           {confirm && configured ? (
             <>
               <p>
-                {confirm === 'token' && !localGrant
+                {confirm === 'token' && hasToken
                   ? uiText('allWorkspacesWillRequireYouToEnter', [name])
                   : uiText('revokingRequiresSigningInAgainInAll', [name])}
               </p>
@@ -329,18 +330,7 @@ export function NativeAppControls({
                       {uiText('revokeAuthorization')}
                     </Button>
                   )}
-                  {configured && token && localGrant && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      disabled={!credentialWritable}
-                      onClick={() => setConfirm('token')}
-                    >
-                      {uiText('revokeAuthorization')}
-                    </Button>
-                  )}
-                  {(!ready || !onUse) && configured && token && !localGrant && (
+                  {(!ready || !onUse) && configured && token && (
                     <DropdownMenu modal={false}>
                       <DropdownMenuTrigger asChild>
                         <Button
@@ -349,16 +339,16 @@ export function NativeAppControls({
                           variant="ghost"
                           disabled={!credentialWritable}
                         >
-                          {uiText('manageToken')}
+                          {connectionForm ? settingsCopy('manage') : uiText('manageToken')}
                           <SettingsActionIcon name="expand" />
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
                         <DropdownMenuItem onSelect={() => setEditing(true)}>
-                          {uiText('replaceToken')}
+                          {connectionForm ? uiText('editAppConnection') : uiText('replaceToken')}
                         </DropdownMenuItem>
                         <DropdownMenuItem onSelect={() => setConfirm('token')}>
-                          {uiText('clearToken')}
+                          {hasToken ? uiText('clearToken') : uiText('revokeAuthorization')}
                         </DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>

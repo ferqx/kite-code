@@ -3,16 +3,12 @@ export default {
   'skipMcpTlsHelp':
     '適用於所有應用程式與自訂 MCP，包含遠端服務。開啟後，冒充服務的第三方可能取得金鑰與資料。請重新連線。',
   'skipMcpTlsError': '無法確認設定，請重試。',
-  'mcpAdvancedTrust': '進階設定',
-  'mcpTrustCancelled': '已取消憑證信任，未連線。',
   'mcpAuthMode': '驗證方式',
   'mcpAutomatic': '自動',
   'mcpNoAuth': '無需驗證',
   'mcpCustomHeaders': '自訂標頭',
-  'mcpCertificate': '服務憑證（選填，貼上公開 PEM 憑證）',
-  'mcpCertificateInvalid': '請檢查憑證並確認指紋',
-  'mcpTrust': '僅為此位址信任憑證',
-
+  'appConnectionRefused': '服務拒絕連線，請檢查服務是否已啟動、位址和連接埠是否正確。',
+  'mcpCertificateInvalid': '服務憑證驗證失敗，請檢查服務位址和憑證。',
   'addMCP': '新增 MCP',
   'deleteMCP': '刪除 MCP',
   'changeEnabledState': '更改啟用狀態',

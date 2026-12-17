@@ -279,6 +279,9 @@ export default {
   'confirmSource': '确认来源',
   'reconnect': '重新连接 {0}',
   'readConnectionStatus': '读取连接状态',
+  'editAppConnection': '编辑连接',
+  'appAddressInvalid':
+    '请填写 HTTPS 服务地址，或使用带端口的本机回环地址。请勿包含登录信息、查询参数或片段。',
   'serviceUrl': '服务地址',
   'connectingTo': '{0}。正在连接 {1}…',
   'connectedTo': '已连接 {0}',
@@ -327,26 +330,6 @@ export default {
   'personalAccessToken': '个人访问令牌',
   'installationCompletesOnlyAfterASuccessfulConnection':
     '连接成功后才算安装完成。请仅授予应用所需权限。',
-  'obsidianCommunityPlugins':
-    '在 Obsidian 打开目标库，进入「设置 → 第三方插件」。首次使用时，按提示开启社区插件。',
-  'obsidianInstallPlugin': '点击「浏览」，搜索 Local REST API，依次点击「安装」和「启用」。',
-  'obsidianCopyKey':
-    '打开 Local REST API 设置，复制 API Key 并粘贴到下方。自动连接优先使用 HTTPS。',
-  'obsidianAddress': '服务地址（可选）',
-  'obsidianAuto': '留空自动连接，或填写 https://127.0.0.1:27124/',
-  'obsidianInvalid':
-    '请填写本机 HTTP 或 HTTPS 地址，包含端口（1024–65535），路径留空或使用 /mcp/。',
-  'obsidianFailed': '连接未确认。请检查密钥、端口和目标库，保持 Obsidian 打开后重试。',
-  'obsidianSetupGuide': '插件安装与证书说明',
-  'memosSetup':
-    '填写 Memos 0.27 或更高版本的公网 HTTPS 地址（以 /mcp 结尾），在个人设置中创建访问令牌。',
-  'siyuanSetup': '在思源「设置 → 鉴权」复制 API Token，保持本机思源运行，使用默认端口 6806。',
-  'joplinSetup':
-    '在 Joplin 设置中启用 Web Clipper（端口 41184），复制令牌。在 AI 设置中启用 MCP 服务器并选择允许的工具。',
-  'zoteroSetup':
-    '下载 Zotero MCP 插件的 .xpi 文件，在 Zotero「工具 → 插件」中从文件安装。在插件设置中启用服务器并保持端口 23120。',
-  'knowledgeTimeout': '尚未确认连接。请检查服务、地址和授权设置后重试。',
-  'mcpPresetGuide': '查看安装与连接说明',
   'getToken': '获取令牌',
   'openBackgroundOverview': '打开后台总览',
   'refreshBackgroundOverview': '刷新后台总览',

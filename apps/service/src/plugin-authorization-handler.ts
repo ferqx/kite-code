@@ -4,6 +4,7 @@ import { McpOAuthSessionError } from './mcp-oauth-session';
 import { readAppTools } from './plugin-account-tools';
 import { type AccountPublication, createPluginAccounts } from './plugin-accounts';
 import {
+  appConnectionErrorCode,
   type PluginAuthorizationPort,
   pluginAuthorizationError,
   type PluginAuthorizationReceipt as Receipt,
@@ -187,14 +188,24 @@ export function createPluginAuthorization(...settings: Parameters<typeof createP
           const opening = AbortSignal.any([controller.signal, AbortSignal.timeout(60_000)]);
           try {
             const saved = await account.write(input, AbortSignal.any([signal, opening]));
-            void connections
-              .changed(input.serverId, opening)
-              .catch(() => {})
-              .finally(() => connecting.delete(id));
+            // A vault write and a successful MCP handshake are separate outcomes.
+            try {
+              await connections.changed(input.serverId, opening);
+            } catch (error) {
+              if (controller.signal.aborted) return { kind: 'status', ...saved };
+              const parsed = appConnectionErrorCode.safeParse(
+                error instanceof Error && 'code' in error ? error.code : undefined,
+              );
+              const connectionError = opening.aborted
+                ? ('mcp_connection_timeout' as const)
+                : parsed.success
+                  ? parsed.data
+                  : ('mcp_connection_failed' as const);
+              return { kind: 'status', ...saved, connectionError };
+            }
             return { kind: 'status', ...saved };
-          } catch (error) {
+          } finally {
             connecting.delete(id);
-            throw error;
           }
         }
         const saved = await account.write(

@@ -302,6 +302,9 @@ export default {
   'confirmSource': 'ソースを確認',
   'reconnect': '{0} に再接続',
   'readConnectionStatus': '接続状態を取得',
+  'editAppConnection': '接続を編集',
+  'appAddressInvalid':
+    'HTTPS の URL またはポート付きのループバック URL を入力してください。認証情報、クエリ、フラグメントは含めないでください。',
   'serviceUrl': 'サービス URL',
   'connectingTo': '{0}。{1} に接続中…',
   'connectedTo': '{0} に接続済み',
@@ -358,26 +361,6 @@ export default {
   'personalAccessToken': '個人アクセストークン',
   'installationCompletesOnlyAfterASuccessfulConnection':
     '接続が成功するとインストールが完了します。アプリに必要な権限だけを許可してください。',
-  'obsidianCommunityPlugins':
-    'Obsidian で保管庫を開き、「設定 → コミュニティプラグイン」に進みます。案内が表示されたらコミュニティプラグインを有効にします。',
-  'obsidianInstallPlugin':
-    '「閲覧」で Local REST API を検索し、「インストール」「有効化」の順に選択します。',
-  'obsidianCopyKey': 'Local REST API 設定の API キーを貼り付けます。自動接続は HTTPS 優先です。',
-  'obsidianAddress': 'サーバーアドレス（任意）',
-  'obsidianAuto': '空欄で自動接続。例 https://127.0.0.1:27124/',
-  'obsidianInvalid':
-    'ローカル HTTP または HTTPS のアドレスとポート（1024–65535）を指定してください。パスは空欄または /mcp/ です。',
-  'obsidianFailed': 'キー、ポート、保管庫を確認し、Obsidian を開いたまま再試行してください。',
-  'obsidianSetupGuide': 'プラグインのインストールと証明書のガイド',
-  'memosSetup':
-    'Memos 0.27 以降の公開 HTTPS URL（末尾 /mcp）を入力し、個人設定でトークンを作成します。',
-  'siyuanSetup': 'SiYuan の設定で API Token をコピーし、ポート 6806 で起動しておきます。',
-  'joplinSetup':
-    'Joplin の Web Clipper（41184）を有効にしトークンをコピーします。AI 設定で MCP サーバーとツールを有効にします。',
-  'zoteroSetup':
-    'Zotero MCP の .xpi をダウンロードし、ツール → アドオンからインストールします。設定でポート 23120 のサーバーを有効にします。',
-  'knowledgeTimeout': '接続未確認です。サービスとアドレス、権限を確認して再試行してください。',
-  'mcpPresetGuide': 'インストールと接続方法',
   'getToken': 'トークンを取得',
   'openBackgroundOverview': 'バックグラウンドの概要を開く',
   'refreshBackgroundOverview': 'バックグラウンドの概要を更新',

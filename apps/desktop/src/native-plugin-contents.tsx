@@ -110,7 +110,9 @@ export function PluginContents({
     plugin?.mcp ?? (app ? [{ name: app.name, available: true, transport: 'streamable-http' }] : []);
   const disclosure = useContentDisclosure();
   const bundled =
-    app && pluginPackage(app.entryId, plugin ? plugin.manifest.version : bundledVersion);
+    app && !app.connectionForm
+      ? pluginPackage(app.entryId, plugin ? plugin.manifest.version : bundledVersion)
+      : undefined;
   const localSkills = plugin?.skills ?? [];
   const revision = plugin?.revision;
   return (

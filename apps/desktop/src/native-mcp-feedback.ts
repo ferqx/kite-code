@@ -11,12 +11,6 @@ const authenticationFailures = new Set([
   'mcp_oauth_browser_unavailable',
 ]);
 const messages: Record<string, string> = {
-  get mcp_certificate_cancelled() {
-    return displayText('settings', 'mcpTrustCancelled');
-  },
-  get mcp_certificate_changed() {
-    return displayText('settings', 'mcpCertificateInvalid');
-  },
   get mcp_certificate_invalid() {
     return displayText('settings', 'mcpCertificateInvalid');
   },

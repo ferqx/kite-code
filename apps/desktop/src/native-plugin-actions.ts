@@ -181,7 +181,9 @@ export function createPluginActions(bridge: NativeSettingsRequestPort, scope: Sc
               ...(attemptId && { attemptId }),
             },
       );
-      return accountStatus(reply).credentialPresent;
+      const status = accountStatus(reply);
+      if (status.connectionError) throw Error(status.connectionError);
+      return status.credentialPresent;
     }
     const reply = await bridge.request({
       method: 'settings.plugins.mcp.credential',

@@ -48,7 +48,11 @@ import {
   McpConnectionManager,
   sourceAuthPolicy as policy,
 } from './mcp-connection-manager';
-import { createUserMcpHttpTransportPort, type McpHttpPortOptions } from './mcp-http-port';
+import {
+  createUserMcpHttpTransportPort,
+  type McpHttpPortOptions,
+  mcpHttpStatusCode,
+} from './mcp-http-port';
 import {
   type McpEnvironmentReader,
   mcpHttpHeaders,
@@ -139,17 +143,7 @@ function safeCode(error: unknown, fallback = 'mcp_settings_unavailable'): string
   if (error instanceof SdkError && error.code === SdkErrorCode.RequestTimeout)
     return 'mcp_connection_timeout';
   // Preserve only finite HTTP categories, never the remote response body or SDK message.
-  if (error instanceof SdkHttpError) {
-    const { status } = error;
-    if (status === 404) return 'mcp_http_not_found';
-    if ([400, 405, 406, 415].includes(status)) return 'mcp_http_endpoint_unsupported';
-    if (status === 401) return 'mcp_http_unauthorized';
-    if (status === 403) return 'mcp_http_forbidden';
-    if (status === 408 || status === 504) return 'mcp_http_timeout';
-    if (status === 429) return 'mcp_http_rate_limited';
-    if (status >= 500 && status < 600) return 'mcp_http_server_error';
-    return 'mcp_http_response_failed';
-  }
+  if (error instanceof SdkHttpError) return mcpHttpStatusCode(error.status);
   const value = error && typeof error === 'object' && 'code' in error ? error.code : null;
   return typeof value === 'string' && /^[a-z0-9_]{1,128}$/.test(value) ? value : fallback;
 }

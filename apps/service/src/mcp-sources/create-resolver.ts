@@ -12,7 +12,6 @@ import {
   mcpSourceConnectionJobId,
   registryLocalStartupFailure,
 } from '@kite-ai/agent/mcp';
-import { adapterScope } from '../mcp-app-adapters';
 import { createMcpHttpTransportPort } from '../mcp-http-port';
 import { mcpHttpHeaders, mcpStdioEnvironment } from '../mcp-launch-configuration';
 import type { createMcpOAuthSession } from '../mcp-oauth-session';
@@ -240,11 +239,10 @@ export function createResolver(
           {
             id: input.serverId,
             url: transport.url,
-            userTrust: entry.server.source.kind === 'user',
             ...(registry
               ? {
                   registryCredential: {
-                    ...adapterScope(registry.target),
+                    header: registry.target.header,
                     async withHeaders(consume) {
                       if (!pinnedRegistry)
                         throw new McpAdapterError('mcp_registry_credential_required');

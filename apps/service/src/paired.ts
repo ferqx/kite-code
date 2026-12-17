@@ -83,11 +83,7 @@ export type {
   StartupWorktreeReceipt,
   StartupWorktreeRequest,
 } from './desktop-startup-worktree';
-export {
-  createMcpTrustCheck,
-  type McpTrustCheck,
-  skipMcpCertificateVerification,
-} from './mcp-certificate-trust';
+export { skipMcpCertificateVerification } from './mcp-certificate-trust';
 export { formatServiceStartupReport, type ServiceStartupDiagnostic } from './startup-diagnostic';
 export type { ServiceStartupTiming } from './startup-timing';
 
@@ -671,14 +667,15 @@ export async function launchPairedService(options: PairedServiceOptions) {
         ? async (input, signal) => {
             if (closing || input.expectedStoreId !== bootstrap.storeId)
               throw new PairedServiceError('mcp_oauth_scope_changed');
+            const deadline = AbortSignal.timeout(
+              input.operation === 'save' && input.attemptId ? 65000 : signal ? 18000 : 15000,
+            );
             const response = await fetch(new URL(pluginAuthorizationPath, endpoint), {
               method: 'POST',
               headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
               body: JSON.stringify(input),
               redirect: 'error',
-              signal: signal
-                ? AbortSignal.any([signal, AbortSignal.timeout(18000)])
-                : AbortSignal.timeout(15000),
+              signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
             });
             const body = await response.json();
             if (!response.ok) {

@@ -54,6 +54,7 @@ export type PluginApp = {
   ecosystem: 'china' | 'global';
   automatic?: true;
   personalToken?: true;
+  connectionForm?: { defaultUrl?: string; mode: import('./standard-mcp').McpAuthMode };
   /** Existing installations keep their original identity and management. */
   retired?: true;
   credentialGuide?: { label: string; url: string };
@@ -61,6 +62,7 @@ export type PluginApp = {
 export const apps: readonly PluginApp[] = standardMcpApps.map((app) => ({
   entryId: 'kite-apps:' + app.id,
   ...app.display,
+  ...(app.address && { connectionForm: { ...app.address, mode: app.authentication } }),
   ...(app.authentication === 'auto' && { automatic: true as const }),
   ...(hasAppCredential(app) && {
     personalToken: true as const,

@@ -271,6 +271,7 @@ export type NativePluginAccountRequest = {
 );
 export type NativePluginAccount = {
   kind: 'settings.plugins.account';
+  connectionError?: string;
   anonymousReady?: true;
   serverId: string;
   credentialPresent: boolean;

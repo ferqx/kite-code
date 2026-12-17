@@ -53,6 +53,8 @@ const remote = Bun.serve({
   async fetch(request) {
     const path = new URL(request.url).pathname;
     calls.push(path);
+    if (path.startsWith('/failure/'))
+      return new Response('fixture-private-remote-body', { status: Number(path.slice(9)) });
     if (path.startsWith('/.well-known/oauth-protected-resource'))
       return Response.json({
         resource: learnMode === 'oauth' ? `${issuer}/learn` : `${issuer}/mcp`,
@@ -613,13 +615,13 @@ try {
   assert.equal((await status()).credentialPresent, true);
   holdGitHub = true;
   const attemptId = crypto.randomUUID();
-  const saving = await request('save', {
+  const saving = request('save', {
     ...github,
     attemptId,
     observation: token.observation,
     secret: 'fixture-github',
   });
-  assert.ok(saving?.kind === 'status' && saving.credentialPresent);
+
   await Promise.race([
     gitHubOpening.promise,
     Bun.sleep(3500).then(() => {
@@ -629,6 +631,8 @@ try {
   await request('cancelConnection', { ...github, attemptId });
   holdGitHub = false;
   releaseGitHub.resolve();
+  const cancelledSave = await saving;
+  assert.ok(cancelledSave?.kind === 'status' && cancelledSave.credentialPresent);
   await Bun.sleep(100);
   assert.equal(plugins.appInstallationConnected(github.pluginId, github.serverId), false);
   assert.equal((await status(github)).credentialPresent, true);
@@ -937,12 +941,32 @@ try {
   const memos = install('memos');
   const emptyMemos = await status(memos);
   assert.equal(emptyMemos.credentialPresent, false);
+  for (const [http, code] of [
+    [404, 'mcp_http_not_found'],
+    [401, 'mcp_registry_credential_rejected'],
+    [403, 'mcp_http_forbidden'],
+    [429, 'mcp_http_rate_limited'],
+    [503, 'mcp_http_server_error'],
+  ] as const) {
+    const failure = await request('save', {
+      ...memos,
+      attemptId: crypto.randomUUID(),
+      observation: (await status(memos)).observation,
+      secret: `${issuer}/failure/${http}|fixture-memos`,
+    });
+    assert.ok(failure?.kind === 'status' && failure.credentialPresent);
+    assert.equal(failure.connectionError, code);
+    assert.equal((await status(memos)).connectionError, undefined);
+    assert.equal(plugins.appInstallationConnected(memos.pluginId, memos.serverId), false);
+  }
   const savedMemos = await request('save', {
+    attemptId: crypto.randomUUID(),
     ...memos,
-    observation: emptyMemos.observation,
+    observation: (await status(memos)).observation,
     secret: `${issuer}/notes/mcp|fixture-memos`,
   });
   assert.ok(savedMemos?.kind === 'status' && savedMemos.credentialPresent);
+  assert.equal(savedMemos.connectionError, undefined);
   await connected(memos);
   assert.ok(calls.includes('/notes/mcp'));
   assert.equal(plugins.appInstallationConnected(memos.pluginId, memos.serverId), true);

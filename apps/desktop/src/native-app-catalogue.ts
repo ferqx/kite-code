@@ -61,7 +61,8 @@ export function appStatus(plugin: NativeInstalledPlugin): AppStatus {
   if (plugin.account === 'pending' || plugin.account === 'reauth') return plugin.account;
   if (plugin.account === 'missing') return 'disconnected';
   if (plugin.account === 'authorized' && !service.ready)
-    return service.registryCredential && plugin.marketplaceEntryId !== 'kite-apps:zotero'
+    return service.registryCredential &&
+      pluginApp(plugin.marketplaceEntryId)?.connectionForm?.mode !== 'none'
       ? 'token'
       : 'authorized';
   if (service.ready === undefined)

@@ -315,7 +315,7 @@ test('Registry owns each complete group as one scoped value and preserves the le
   );
 });
 
-test('Tencent Docs sends the exact personal token in its own credential slot', async () => {
+test('registry Authorization consistently uses Bearer regardless of endpoint', async () => {
   const credentials = createRegistryMcpCredentials(
     'profile',
     createCredentialVault({ backend: createTemporaryCredentialBackend() }),
@@ -323,7 +323,6 @@ test('Tencent Docs sends the exact personal token in its own credential slot', a
   const selected = {
     ...target,
     endpoint: 'https://docs.qq.com/openapi/mcp',
-    tencentDocsAuthorization: true as const,
   };
   const { observation } = await credentials.manage(
     { ...targetRequest, operation: 'status' },
@@ -336,17 +335,69 @@ test('Tencent Docs sends the exact personal token in its own credential slot', a
     context,
   );
   const pin = await credentials.pin(identity, selected, context.assertCurrent);
-  expect(await pin.use((headers) => headers)).toEqual({ authorization: 'fixture-raw-token' });
-  await expect(
-    credentials.pin(
-      identity,
-      { ...selected, tencentDocsAuthorization: undefined },
-      context.assertCurrent,
-    ),
-  ).rejects.toThrow('mcp_registry_credential_required');
+  expect(await pin.use((headers) => headers)).toEqual({
+    authorization: 'Bearer fixture-raw-token',
+  });
   for (const endpoint of ['https://docs.qq.com/openapi/mcp/', 'https://fixture.example/mcp']) {
     await expect(
       credentials.pin(identity, { ...selected, endpoint }, context.assertCurrent),
-    ).rejects.toThrow('mcp_registry_credential_scope_changed');
+    ).rejects.toThrow('mcp_registry_credential_required');
+  }
+});
+
+test('app credentials bind the user URL and key together and never expose their stored envelope on the wire', async () => {
+  const credentials = createRegistryMcpCredentials(
+    'profile',
+    createCredentialVault({ backend: createTemporaryCredentialBackend() }),
+  );
+  for (const [appMode, headers] of [
+    ['none', {}],
+    ['bearer', { authorization: 'Bearer fixture' }],
+    ['apiKey', { 'x-api-key': 'fixture' }],
+    ['custom', { authorization: 'fixture' }],
+  ] as const) {
+    const config = { ...target, appMode };
+    const input = {
+      expectedStoreId: identity.storeId,
+      serverId: identity.serverId,
+      pluginId: identity.pluginId,
+    };
+    const { observation } = await credentials.manage(
+      { ...input, operation: 'status' },
+      config,
+      context,
+    );
+    for (const secret of [
+      'fixture',
+      'http://remote.example/mcp|fixture',
+      'https://user@example.org/mcp|fixture',
+      'https://example.org/mcp?secret=x|fixture',
+    ])
+      await expect(
+        credentials.manage({ ...input, operation: 'save', observation, secret }, config, context),
+      ).rejects.toThrow();
+    const key = appMode === 'none' ? '' : 'fixture';
+    const saved = await credentials.manage(
+      { ...input, operation: 'save', observation, secret: 'https://localhost:27124/mcp/|' + key },
+      config,
+      context,
+    );
+    const pin = await credentials.pin(identity, config, context.assertCurrent);
+    expect(pin.endpoint).toBe('https://127.0.0.1:27124/mcp/');
+    expect(await pin.use((value) => value)).toEqual(headers);
+    await credentials.manage(
+      {
+        ...input,
+        operation: 'save',
+        observation: saved.observation,
+        secret: 'https://another.example/mcp|' + key,
+      },
+      config,
+      context,
+    );
+    await expect(pin.use((value) => value)).rejects.toThrow('mcp_registry_credential_changed');
+    await expect(credentials.pin(identity, target, context.assertCurrent)).rejects.toThrow(
+      'mcp_registry_credential_required',
+    );
   }
 });

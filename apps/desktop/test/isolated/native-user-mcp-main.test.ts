@@ -547,29 +547,3 @@ test('an unavailable owner cleanup cannot transfer an old observation to another
   expect(f.calls.filter((call) => call.method === 'post')).toHaveLength(0);
   expect(f.data.userMcps()).toHaveLength(0);
 });
-
-test('custom HTTPS cancellation precedes connection journaling and network dispatch', async () => {
-  const f = fixture();
-  const manager = new NativeUserMcpSettings(
-    f.client,
-    () => ({ generation: 1, storeId: 'store' }),
-    () => {},
-    f.data,
-    async (target, verify) => {
-      verify();
-      expect(target).toEqual({
-        kind: 'user',
-        storeId: 'store',
-        serverId,
-        endpoint: 'https://example.com/mcp',
-      });
-      throw Error('mcp_certificate_cancelled');
-    },
-  );
-  const facts = await manager.read();
-  await expect(manager.submit(facts.observationId, { kind: 'connect', serverId })).rejects.toThrow(
-    'mcp_certificate_cancelled',
-  );
-  expect(f.data.userMcps()).toHaveLength(0);
-  expect(f.operations.size).toBe(0);
-});

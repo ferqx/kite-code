@@ -12,7 +12,7 @@ import {
   useState,
 } from 'react';
 import { NativeAppControls } from './native-app-controls';
-import { appSecret, MemosAddress, ObsidianAddress } from './native-app-token-installation';
+import { AppAddress, connectionSecret } from './native-app-token-installation';
 import type { NativeSettingsRequestPort } from './native-bridge';
 import { mcpSettingsError } from './native-mcp-feedback';
 import { type McpLoginPrompt, NativeMcpLoginDialog } from './native-mcp-login-dialog';
@@ -330,6 +330,8 @@ function SourceControls({
   const [pythonCancellation, setPythonCancellation] = useState<string>();
   const pythonConfirmationId = useId();
   const credentialId = useId();
+  const address = useRef<HTMLInputElement>(null);
+  const form = pluginApp(plugin.marketplaceEntryId)?.connectionForm;
   const credentialInputs = useRef(new Map<string, HTMLInputElement>());
   const [refresh, setRefresh] = useState(0);
   const loginControls = useRef<HTMLDivElement>(null);
@@ -529,10 +531,7 @@ function SourceControls({
       : registryCredential.header
     : [];
   const credentialWritable = writable && registryCredential?.canWrite === true;
-  const credentialOrigin =
-    plugin.marketplaceEntryId === 'kite-apps:obsidian'
-      ? undefined
-      : plugin.mcp.find((item) => item.serverId === serverId)?.endpoint;
+  const credentialOrigin = plugin.mcp.find((item) => item.serverId === serverId)?.endpoint;
   const canPreparePython =
     writable &&
     !notSelected &&
@@ -613,9 +612,15 @@ function SourceControls({
     if (operation === 'save') {
       for (const header of credentialHeaders) {
         const input = credentialInputs.current.get(header);
-        if (!localGrant && !input?.reportValidity()) return false;
-        const secret = appSecret(plugin.marketplaceEntryId, input ?? null);
-        if (!secret) return false;
+        if (form && !address.current?.reportValidity()) return false;
+        if (form?.mode !== 'none' && !input?.reportValidity()) return false;
+        const secret = form
+          ? connectionSecret(form, address.current, input?.value ?? '')
+          : input?.value;
+        if (!secret) {
+          setCredentialError({ code: 'mcp_http_url_invalid' });
+          return false;
+        }
         entries.push([header, secret]);
       }
       if (!entries.length) return false;
@@ -843,60 +848,64 @@ function SourceControls({
       {busy === operation ? settingsCopy('submitting') : actionLabels[operation]}
     </Button>
   );
-  const localGrant = plugin.marketplaceEntryId === 'kite-apps:zotero';
   const credentialGuide = pluginApp(plugin.marketplaceEntryId)?.credentialGuide;
-  const credentialFields = (localGrant ? [] : credentialHeaders).map((header, index) => {
+  const credentialFields = credentialHeaders.map((header, index) => {
     const inputId = `${credentialId}-${index}`;
     const invalid = credentialError?.invalidHeader === header;
     const describeError = credentialError && (!credentialError.invalidHeader || invalid);
     const label =
-      credentialHeaders.length > 1
-        ? header
-        : header === 'authorization'
-          ? appName
-            ? (catalogueText(credentialGuide?.label) ?? settingsCopy('personalAccessToken'))
-            : settingsCopy('bearerToken')
-          : header === 'x-api-key' || header === 'api-key'
-            ? 'API Key'
-            : header;
+      form?.mode === 'apiKey'
+        ? 'API Key'
+        : credentialHeaders.length > 1
+          ? header
+          : header === 'authorization'
+            ? appName
+              ? (catalogueText(credentialGuide?.label) ?? settingsCopy('personalAccessToken'))
+              : settingsCopy('bearerToken')
+            : header === 'x-api-key' || header === 'api-key'
+              ? 'API Key'
+              : header;
     return (
       <div key={header} className="plugin-settings-mcp-controls dialog-field">
-        {plugin.marketplaceEntryId === 'kite-apps:obsidian' && (
-          <ObsidianAddress disabled={!credentialWritable || confirmClear} />
+        {form && (
+          <AppAddress form={form} field={address} disabled={!credentialWritable || confirmClear} />
         )}
-        {plugin.marketplaceEntryId === 'kite-apps:memos' && (
-          <MemosAddress disabled={!credentialWritable || confirmClear} />
+        {form?.mode !== 'none' && (
+          <>
+            <label htmlFor={inputId}>{label}</label>
+            <Input
+              id={inputId}
+              name={header}
+              ref={(input) => {
+                if (input) credentialInputs.current.set(header, input);
+                else credentialInputs.current.delete(header);
+              }}
+              type="password"
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              required
+              pattern="[!-~]{1,4096}"
+              maxLength={4096}
+              disabled={!credentialWritable || confirmClear}
+              aria-invalid={invalid || undefined}
+              aria-describedby={
+                describeError ? `${credentialId}-error` : form ? undefined : `${credentialId}-hint`
+              }
+              onChange={() => setCredentialError(undefined)}
+              onInvalid={() =>
+                setCredentialError((error) =>
+                  error?.invalidHeader
+                    ? error
+                    : {
+                        code: 'invalidHeader',
+                        invalidHeader: header,
+                      },
+                )
+              }
+            />
+          </>
         )}
-        <label htmlFor={inputId}>{label}</label>
-        <Input
-          id={inputId}
-          name={header}
-          ref={(input) => {
-            if (input) credentialInputs.current.set(header, input);
-            else credentialInputs.current.delete(header);
-          }}
-          type="password"
-          autoComplete="off"
-          autoCapitalize="none"
-          spellCheck={false}
-          required
-          pattern="[!-~]{1,4096}"
-          maxLength={4096}
-          disabled={!credentialWritable || confirmClear}
-          aria-invalid={invalid || undefined}
-          aria-describedby={`${credentialId}-hint${describeError ? ` ${credentialId}-error` : ''}`}
-          onChange={() => setCredentialError(undefined)}
-          onInvalid={() =>
-            setCredentialError((error) =>
-              error?.invalidHeader
-                ? error
-                : {
-                    code: 'invalidHeader',
-                    invalidHeader: header,
-                  },
-            )
-          }
-        />
       </div>
     );
   });
@@ -919,7 +928,6 @@ function SourceControls({
     return (
       <NativeAppControls
         automatic={pluginApp(plugin.marketplaceEntryId)?.automatic}
-        localGrant={localGrant}
         hasSession={actions.hasSession}
         recovery={recovery}
         name={appName}
@@ -942,6 +950,7 @@ function SourceControls({
           setRefresh((value) => value + 1);
         }}
         onReturnToSession={onReturnToSession}
+        connectionForm={form}
         credentialGuide={credentialGuide}
         credentialFields={credentialFields}
         credentialId={credentialId}

@@ -1559,29 +1559,14 @@ test('HTTP modes serialize only the selected authentication and environment name
   ).toThrow();
 });
 
-test('trust confirmation in the add panel is cleared when the service address changes', async () =>
+test('custom HTTPS submits only the current address without a certificate editor', async () =>
   fixture(async ({ host, panel, render, calls }) => {
-    const { rootCertificates } = await import('node:tls');
     await render();
     await act(async () => button(host, '添加自定义 MCP').click());
     await act(async () => type(panel, '名称', 'secure'));
     await act(async () => type(panel, 'URL 或命令', 'https://first.example.com/mcp'));
     expect(panel.querySelector('[aria-label="认证方式"]')?.textContent).toContain('自动');
-    const area = panel.querySelector('textarea')!;
-    const win = area.ownerDocument.defaultView!;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, 'value')!.set!.call(
-        area,
-        rootCertificates[0]!,
-      );
-      area.dispatchEvent(new win.Event('input', { bubbles: true }));
-      await Bun.sleep(20);
-    });
-    expect(area.validity.valid).toBe(false);
-    expect(panel.textContent).toContain('SHA-256');
-    await act(async () => button(panel, '仅对此地址信任此证书').click());
-    expect(area.validity.valid).toBe(true);
-    expect(panel.querySelector('[name="mcpCertificate"]')).not.toBeNull();
+    expect(panel.querySelector('details, textarea, [name=mcpCertificate]')).toBeNull();
     await act(async () => type(panel, 'URL 或命令', 'https://second.example.com/mcp'));
     expect(panel.querySelector('[name="mcpCertificate"]')).toBeNull();
     await act(async () => button(panel, '添加').click());

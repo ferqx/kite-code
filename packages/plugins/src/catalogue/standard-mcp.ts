@@ -1,23 +1,13 @@
 import type { MarketplaceAppRelease } from '../releases';
 import type { PluginApp } from './apps';
 export type McpAuthMode = 'auto' | 'none' | 'oauth' | 'bearer' | 'apiKey' | 'custom';
-type Adapter =
-  | 'standard'
-  | 'obsidian'
-  | 'memos'
-  | 'siyuan'
-  | 'joplin'
-  | 'zotero'
-  | 'yuque'
-  | 'tencentDocs';
 export type McpConnectionConfig =
   | { type: 'stdio'; command: string; authentication: 'none' }
   | {
       type: 'http';
       endpoint: string;
       authentication: McpAuthMode;
-      adapter: Adapter;
-      editable: boolean;
+      address?: { defaultUrl?: string };
     };
 // The registry's legacy bearer flag identifies a vault slot, not necessarily
 // a Bearer header on the wire. Keep that compatibility detail out of presets.
@@ -25,11 +15,10 @@ export function hasAppCredential(app: StandardMcpApp) {
   return app.authentication !== 'auto' && app.authentication !== 'oauth';
 }
 type Release = Omit<MarketplaceAppRelease, 'bearer'>;
-type StandardMcpApp = Pick<
-  Extract<McpConnectionConfig, { type: 'http' }>,
-  'authentication' | 'adapter' | 'editable'
-> & {
+type StandardMcpApp = Pick<Extract<McpConnectionConfig, { type: 'http' }>, 'authentication'> & {
   id: string;
+  /** The release identifies the installation. Users confirm the wire endpoint in the app. */
+  address?: { defaultUrl?: string };
   releases: readonly [Release, ...Release[]];
   display: Omit<PluginApp, 'entryId' | 'automatic' | 'personalToken'>;
 };
@@ -37,8 +26,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'microsoft-learn',
     authentication: 'auto',
-    adapter: 'standard',
-    editable: false,
     releases: [{ version: '0.1.0', endpoint: 'https://learn.microsoft.com/api/mcp' }],
     display: {
       name: 'Microsoft Learn',
@@ -56,8 +43,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'gitbook',
     authentication: 'oauth',
-    adapter: 'standard',
-    editable: false,
     releases: [{ version: '0.1.0', endpoint: 'https://mcp.gitbook.com/mcp' }],
     display: {
       name: 'GitBook',
@@ -72,8 +57,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'context7',
     authentication: 'bearer',
-    adapter: 'standard',
-    editable: false,
     releases: [{ version: '0.1.0', endpoint: 'https://mcp.context7.com/mcp' }],
     display: {
       name: 'Context7',
@@ -90,8 +73,7 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'memos',
     authentication: 'bearer',
-    adapter: 'memos',
-    editable: true,
+    address: {},
     releases: [{ version: '0.1.0', endpoint: 'https://memos.kite.invalid/mcp' }],
     display: {
       name: 'Memos',
@@ -108,8 +90,7 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'siyuan',
     authentication: 'apiKey',
-    adapter: 'siyuan',
-    editable: false,
+    address: {},
     releases: [{ version: '0.1.0', endpoint: 'https://siyuan.kite.invalid/mcp' }],
     display: {
       name: '思源笔记 SiYuan',
@@ -126,8 +107,7 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'joplin',
     authentication: 'apiKey',
-    adapter: 'joplin',
-    editable: false,
+    address: { defaultUrl: 'http://127.0.0.1:41184/mcp' },
     releases: [{ version: '0.1.0', endpoint: 'https://joplin.kite.invalid/mcp' }],
     display: {
       name: 'Joplin',
@@ -144,8 +124,7 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'zotero',
     authentication: 'none',
-    adapter: 'zotero',
-    editable: false,
+    address: { defaultUrl: 'http://127.0.0.1:23120/mcp' },
     releases: [{ version: '0.1.0', endpoint: 'https://zotero.kite.invalid/mcp' }],
     display: {
       name: 'Zotero',
@@ -162,15 +141,13 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'obsidian',
     authentication: 'bearer',
-    adapter: 'obsidian',
-    editable: true,
+    address: { defaultUrl: 'https://127.0.0.1:27124/mcp/' },
     releases: [{ version: '0.1.0', endpoint: 'https://127.0.0.1:27124/mcp/' }],
     display: {
       name: 'Obsidian',
       category: 'knowledge',
       ecosystem: 'global',
-      description:
-        '搜索、读取和编辑本机笔记。通过社区插件 Local REST API 连接，使用期间请保持目标库打开。',
+      description: '通过 MCP 服务搜索、读取和编辑 Obsidian 笔记。',
       credentialGuide: {
         label: 'Local REST API Key',
         url: 'https://github.com/coddingtonbear/obsidian-local-rest-api#readme',
@@ -186,14 +163,13 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'yuque',
     authentication: 'apiKey',
-    adapter: 'yuque',
-    editable: false,
+    address: {},
     releases: [{ version: '0.1.0', endpoint: 'https://www.yuque.com/api/v2' }],
     display: {
       name: '语雀',
       category: 'knowledge',
       ecosystem: 'china',
-      description: '只读搜索知识库文档、浏览文档列表和读取正文。仅支持语雀主站，不会修改文档。',
+      description: '通过 MCP 服务搜索语雀知识库、浏览文档列表和读取正文。',
       credentialGuide: {
         label: '语雀 API Token',
         url: 'https://www.yuque.com/settings/tokens',
@@ -204,8 +180,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'zhihu',
     authentication: 'bearer',
-    adapter: 'standard',
-    editable: false,
     releases: [{ version: '0.1.0', endpoint: 'https://developer.zhihu.com/api/mcp/v1' }],
     display: {
       name: '知乎 · 内容调研',
@@ -225,8 +199,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'gaoding',
     authentication: 'oauth',
-    adapter: 'standard',
-    editable: false,
     releases: [{ version: '0.1.0', endpoint: 'https://www.gaoding.com/mcp' }],
     display: {
       name: '稿定设计',
@@ -240,8 +212,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'pixso',
     authentication: 'oauth',
-    adapter: 'standard',
-    editable: false,
     releases: [{ version: '0.1.0', endpoint: 'https://pixso.cn/mcp' }],
     display: {
       name: 'Pixso',
@@ -254,8 +224,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'modao',
     authentication: 'oauth',
-    adapter: 'standard',
-    editable: false,
     releases: [{ version: '0.1.0', endpoint: 'https://modao.cc/a2-mcp/api' }],
     display: {
       name: '墨刀',
@@ -270,8 +238,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'hugging-face',
     authentication: 'bearer',
-    adapter: 'standard',
-    editable: false,
     releases: [{ version: '0.1.0', endpoint: 'https://huggingface.co/mcp' }],
     display: {
       name: 'Hugging Face',
@@ -289,8 +255,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'intercom',
     authentication: 'oauth',
-    adapter: 'standard',
-    editable: false,
     releases: [{ version: '0.1.0', endpoint: 'https://mcp.intercom.com/mcp' }],
     display: {
       name: 'Intercom（美国站）',
@@ -304,8 +268,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'intercom-eu',
     authentication: 'oauth',
-    adapter: 'standard',
-    editable: false,
     releases: [{ version: '0.1.0', endpoint: 'https://mcp.eu.intercom.com/mcp' }],
     display: {
       name: 'Intercom（欧洲站）',
@@ -319,8 +281,7 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'tencent-docs',
     authentication: 'custom',
-    adapter: 'tencentDocs',
-    editable: false,
+    address: { defaultUrl: 'https://docs.qq.com/openapi/mcp' },
     releases: [{ version: '0.1.0', endpoint: 'https://docs.qq.com/openapi/mcp' }],
     display: {
       name: '腾讯文档',
@@ -337,8 +298,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'pandadoc',
     authentication: 'oauth',
-    adapter: 'standard',
-    editable: false,
     releases: [{ version: '0.1.0', endpoint: 'https://mcp.pandadoc.com/v1/mcp' }],
     display: {
       name: 'PandaDoc（全球站）',
@@ -352,8 +311,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'buffer',
     authentication: 'oauth',
-    adapter: 'standard',
-    editable: false,
     releases: [{ version: '0.1.0', endpoint: 'https://mcp.buffer.com/mcp' }],
     display: {
       name: 'Buffer',
@@ -366,8 +323,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'feishu',
     authentication: 'oauth',
-    adapter: 'standard',
-    editable: false,
     releases: [
       {
         version: '0.1.0',
@@ -390,8 +345,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'linear',
     authentication: 'oauth',
-    adapter: 'standard',
-    editable: false,
     releases: [
       {
         version: '0.1.0',
@@ -414,8 +367,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'todoist',
     authentication: 'oauth',
-    adapter: 'standard',
-    editable: false,
     releases: [{ version: '0.1.0', endpoint: 'https://ai.todoist.net/mcp' }],
     display: {
       name: 'Todoist',
@@ -431,8 +382,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'notion',
     authentication: 'oauth',
-    adapter: 'standard',
-    editable: false,
     releases: [
       {
         version: '0.1.0',
@@ -455,8 +404,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'github',
     authentication: 'bearer',
-    adapter: 'standard',
-    editable: false,
     releases: [
       {
         version: '0.1.0',
@@ -483,8 +430,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'gitee',
     authentication: 'bearer',
-    adapter: 'standard',
-    editable: false,
     releases: [{ version: '0.1.0', endpoint: 'https://api.gitee.com/mcp' }],
     display: {
       name: 'Gitee',
@@ -501,8 +446,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'firecrawl',
     authentication: 'bearer',
-    adapter: 'standard',
-    editable: false,
     releases: [{ version: '0.1.0', endpoint: 'https://mcp.firecrawl.dev/v2/mcp' }],
     display: {
       name: 'Firecrawl',
@@ -516,8 +459,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'zhipu-search',
     authentication: 'bearer',
-    adapter: 'standard',
-    editable: false,
     releases: [
       {
         version: '0.1.0',
@@ -539,8 +480,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'tavily',
     authentication: 'bearer',
-    adapter: 'standard',
-    editable: false,
     releases: [{ version: '0.1.0', endpoint: 'https://mcp.tavily.com/mcp/' }],
     display: {
       name: 'Tavily',
@@ -560,8 +499,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'perplexity',
     authentication: 'bearer',
-    adapter: 'standard',
-    editable: false,
     releases: [{ version: '0.1.0', endpoint: 'https://api.perplexity.ai/mcp' }],
     display: {
       name: 'Perplexity',
@@ -578,8 +515,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'cloudbase-cn',
     authentication: 'oauth',
-    adapter: 'standard',
-    editable: false,
     releases: [{ version: '0.1.0', endpoint: 'https://tcb-api.cloud.tencent.com/mcp/v1' }],
     display: {
       name: '腾讯云开发',
@@ -593,8 +528,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'yunxiao',
     authentication: 'oauth',
-    adapter: 'standard',
-    editable: false,
     releases: [{ version: '0.1.0', endpoint: 'https://openapi-rdc.aliyuncs.com/ai/mcp' }],
     display: {
       retired: true,
@@ -608,8 +541,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'maxcompute-cn',
     authentication: 'oauth',
-    adapter: 'standard',
-    editable: false,
     releases: [{ version: '0.1.0', endpoint: 'https://mcp.maxcompute.aliyun.com/mcp' }],
     display: {
       name: 'MaxCompute',
@@ -622,8 +553,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'atlassian',
     authentication: 'oauth',
-    adapter: 'standard',
-    editable: false,
     releases: [{ version: '0.1.0', endpoint: 'https://mcp.atlassian.com/v2/mcp' }],
     display: {
       name: 'Atlassian Rovo',
@@ -636,8 +565,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'clickup',
     authentication: 'oauth',
-    adapter: 'standard',
-    editable: false,
     releases: [{ version: '0.1.0', endpoint: 'https://mcp.clickup.com/mcp' }],
     display: {
       name: 'ClickUp',
@@ -650,8 +577,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'monday',
     authentication: 'oauth',
-    adapter: 'standard',
-    editable: false,
     releases: [{ version: '0.1.0', endpoint: 'https://mcp.monday.com/mcp' }],
     display: {
       name: 'monday.com',
@@ -664,8 +589,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'gitlab',
     authentication: 'oauth',
-    adapter: 'standard',
-    editable: false,
     releases: [{ version: '0.1.0', endpoint: 'https://gitlab.com/api/v4/mcp' }],
     display: {
       name: 'GitLab.com',
@@ -678,8 +601,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'render',
     authentication: 'bearer',
-    adapter: 'standard',
-    editable: false,
     releases: [{ version: '0.1.0', endpoint: 'https://mcp.render.com/mcp' }],
     display: {
       name: 'Render',
@@ -699,8 +620,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'guance-hangzhou',
     authentication: 'bearer',
-    adapter: 'standard',
-    editable: false,
     releases: [{ version: '0.1.0', endpoint: 'https://owl-mcp.guance.com/mcp' }],
     display: {
       name: '观测云 OWL（杭州）',
@@ -721,8 +640,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'sentry',
     authentication: 'oauth',
-    adapter: 'standard',
-    editable: false,
     releases: [{ version: '0.1.0', endpoint: 'https://mcp.sentry.dev/mcp' }],
     display: {
       name: 'Sentry',
@@ -735,8 +652,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'cloudflare',
     authentication: 'oauth',
-    adapter: 'standard',
-    editable: false,
     releases: [{ version: '0.1.0', endpoint: 'https://mcp.cloudflare.com/mcp' }],
     display: {
       name: 'Cloudflare',
@@ -749,8 +664,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'posthog',
     authentication: 'oauth',
-    adapter: 'standard',
-    editable: false,
     releases: [{ version: '0.1.0', endpoint: 'https://mcp.posthog.com/mcp' }],
     display: {
       name: 'PostHog',
@@ -763,8 +676,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'airtable',
     authentication: 'oauth',
-    adapter: 'standard',
-    editable: false,
     releases: [{ version: '0.1.0', endpoint: 'https://mcp.airtable.com/mcp' }],
     display: {
       name: 'Airtable',
@@ -777,8 +688,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'miro',
     authentication: 'oauth',
-    adapter: 'standard',
-    editable: false,
     releases: [{ version: '0.1.0', endpoint: 'https://mcp.miro.com/' }],
     display: {
       name: 'Miro',
@@ -791,8 +700,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'zread',
     authentication: 'bearer',
-    adapter: 'standard',
-    editable: false,
     releases: [
       {
         version: '0.1.0',
@@ -815,8 +722,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'exa',
     authentication: 'bearer',
-    adapter: 'standard',
-    editable: false,
     releases: [{ version: '0.1.0', endpoint: 'https://mcp.exa.ai/mcp' }],
     display: {
       name: 'Exa',
@@ -833,8 +738,6 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   {
     id: 'bailian-search',
     authentication: 'bearer',
-    adapter: 'standard',
-    editable: false,
     releases: [
       {
         version: '0.1.0',
@@ -859,12 +762,12 @@ export function appConnectionConfig(entryId?: string, endpoint?: string) {
   const app = standardMcpApps.find((item) => 'kite-apps:' + item.id === entryId);
   if (!app || (endpoint !== undefined && !app.releases.some((item) => item.endpoint === endpoint)))
     return;
-  const { authentication, adapter, editable } = app;
+
+  const { authentication } = app;
   return {
     type: 'http',
     endpoint: endpoint ?? app.releases[0].endpoint,
     authentication,
-    adapter,
-    editable,
+    ...(app.address && { address: app.address }),
   } satisfies McpConnectionConfig;
 }

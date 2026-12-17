@@ -1,9 +1,4 @@
 export default {
-  'mcpTrustConnect': '신뢰하고 연결',
-  'mcpTrustChanged': '서버 인증서가 변경되었습니다',
-  'mcpTrustFirst': '이 인증서를 신뢰할까요?',
-  'mcpTrustIssuer': '발급자',
-  'mcpTrustVerify': '서버 지문과 대조하세요. 이 서비스 주소에서만 신뢰합니다.',
   'webAnnotationSnapshot': '웹 주석-{id}-스냅샷.jpg',
   'pdfSelectionImage': 'PDF 선택 영역.png',
   'sending': '전송 중…',

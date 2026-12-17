@@ -2,7 +2,6 @@ import { lookup } from 'node:dns/promises';
 import { type ClientRequest, Agent as HttpAgent, request as httpRequest } from 'node:http';
 import { Agent as HttpsAgent, request as httpsRequest } from 'node:https';
 import { isIP, type Socket } from 'node:net';
-import { checkServerIdentity } from 'node:tls';
 import {
   createMcpAdapter,
   McpAdapterError,
@@ -23,29 +22,46 @@ import {
 } from '@kite-ai/agent/mcp';
 import { isMcpRegistryCredential } from '@kite-ai/agent/mcp-entry';
 import { openProxyTunnel } from '@kite-ai/agent/web-fetch';
+import { localAppAddress } from '@kite-ai/plugins/releases';
 import {
   extractWWWAuthenticateParams,
   type FetchLike,
   StreamableHTTPClientTransport,
 } from '@modelcontextprotocol/client';
+import { skipMcpCertificateVerification } from './mcp-certificate-trust';
+import { McpOAuthGrantRejected } from './mcp-oauth-session';
+import { allowedMcpDestinationAddress } from './mcp-public-address';
 import {
   type AppCredential,
   McpHttpPortError,
-  openAppAdapter,
-  validAppAdapter,
-} from './mcp-app-adapters';
-import {
-  type McpTrustTarget,
-  readMcpTrust,
-  skipMcpCertificateVerification,
-} from './mcp-certificate-trust';
-import { McpOAuthGrantRejected } from './mcp-oauth-session';
-import { allowedMcpDestinationAddress } from './mcp-public-address';
+  sendWithRegistryCredential,
+} from './mcp-registry-headers';
 import { serviceCertificate } from './mcp-service-certificate';
 import { mcpTestCertificate } from './mcp-test-certificate';
 import { type NetworkPolicy, proxyForNetworkPolicy } from './network-policy';
 
 export { McpHttpPortError };
+
+export function mcpHttpStatusCode(status: number) {
+  if (status === 404) return 'mcp_http_not_found';
+  if ([400, 405, 406, 415].includes(status)) return 'mcp_http_endpoint_unsupported';
+  if (status === 401) return 'mcp_http_unauthorized';
+  if (status === 403) return 'mcp_http_forbidden';
+  if (status === 408 || status === 504) return 'mcp_http_timeout';
+  if (status === 429) return 'mcp_http_rate_limited';
+  if (status >= 500 && status < 600) return 'mcp_http_server_error';
+  return 'mcp_http_response_failed';
+}
+
+function requestError(error: NodeJS.ErrnoException) {
+  if (error instanceof McpHttpPortError) return error;
+  const code = error.code ?? '';
+  if (code === 'ECONNREFUSED') return new McpHttpPortError('mcp_http_connection_refused');
+  if (code === 'ETIMEDOUT') return new McpHttpPortError('mcp_http_timeout');
+  if (/CERT|SELF_SIGNED|ISSUER|UNSPECIFIED/.test(code))
+    return new McpHttpPortError('mcp_certificate_invalid');
+  return new McpHttpPortError('mcp_http_request_failed');
+}
 
 // A catalogue read is scoped to the paired desktop installation. It cannot be
 // supplied to a Session or user-settings port, and never owns an execution.
@@ -87,10 +103,11 @@ const catalogueMethods = new Set([
 ]);
 export interface McpHttpPortOptions<B extends Binding = McpSessionTransportBinding> {
   trustProfile?: string;
+  /** Profile discovery only. The SDK can wrap errors or retry using a different protocol. */
+  onPostResult?: (failure?: string) => void;
   servers: readonly {
     id: string;
     url: string;
-    userTrust?: boolean;
     certificate?: string;
     headers?: Readonly<Record<string, string>>;
     /** Explicit source environment names, resolved only after this original connection is admitted. */
@@ -246,12 +263,12 @@ function createHostMcpHttpTransportPort<B extends Binding>(
       } catch {
         throw new McpHttpPortError('mcp_http_configuration_invalid');
       }
+      const appOwner = owner === 'app-catalogue' || owner === 'profile-app';
+      const local = appOwner && !!server.registryCredential?.appMode && localAppAddress(url);
       if (
         !/^[A-Za-z0-9_-]{1,128}$/.test(server.id) ||
         !['http:', 'https:'].includes(url.protocol) ||
-        ((owner === 'app-catalogue' || owner === 'profile-app') &&
-          url.protocol !== 'https:' &&
-          !options.allowLoopbackForTests) ||
+        (appOwner && !local && url.protocol !== 'https:' && !options.allowLoopbackForTests) ||
         url.username ||
         url.password ||
         url.search ||
@@ -292,9 +309,9 @@ function createHostMcpHttpTransportPort<B extends Binding>(
       if (
         server.registryCredential &&
         (owner === 'user' ||
-          url.protocol !== 'https:' ||
+          (!local && url.protocol !== 'https:') ||
+          (!appOwner && !!server.registryCredential.appMode) ||
           !isMcpRegistryCredential(server.registryCredential.header) ||
-          !validAppAdapter(server.url, server.registryCredential) ||
           server.credential ||
           server.resolveHeaders ||
           server.managementCredential ||
@@ -302,13 +319,14 @@ function createHostMcpHttpTransportPort<B extends Binding>(
           [...headers].length > 0)
       )
         throw new McpHttpPortError('mcp_http_configuration_invalid');
+      // Validate legacy input without using it as a TLS trust anchor.
+      serviceCertificate(server.certificate, url);
       return [
         server.id,
         {
           url,
           rawUrl: server.url,
-          userTrust: server.userTrust,
-          certificate: serviceCertificate(server.certificate, url),
+          local,
           headers,
           resolveHeaders: server.resolveHeaders,
           configDigest,
@@ -469,38 +487,11 @@ function createHostMcpHttpTransportPort<B extends Binding>(
       };
       let boundRevision = server.credential?.authorizationRevision?.();
       let credential = await bindCredential(signal, true);
-      const trustFor = (kind: McpTrustTarget['kind'], endpoint: string) =>
-        options.trustProfile
-          ? readMcpTrust(options.trustProfile, {
-              kind,
-              endpoint,
-              storeId: binding.originalStoreId,
-              serverId: binding.serverId,
-            })
-          : undefined;
       const skipEnabled = () =>
         !!options.trustProfile &&
         skipMcpCertificateVerification(options.trustProfile, binding.originalStoreId);
-      const skip = skipEnabled();
-      const { destination, directLocal, ca, dispatch, appTrust } = await openAppAdapter(
-        server.url,
-        server.registryCredential,
-        signal,
-        timeout,
-        bounded,
-        trustFor,
-        skip,
-      );
-      const skipVerification = skip && destination.protocol === 'https:';
-      const pin = skipVerification
-        ? undefined
-        : (appTrust ??
-          (!server.certificate &&
-          (owner === 'user' || server.userTrust) &&
-          destination.protocol === 'https:'
-            ? trustFor('user', destination.href)
-            : undefined));
-
+      const destination = server.url;
+      const skipVerification = destination.protocol === 'https:' && skipEnabled();
       const hostname = destination.hostname.replace(/^\[|\]$/g, '');
       const destinationFailure = (
         code: 'mcp_http_dns_unavailable' | 'mcp_http_destination_denied',
@@ -525,18 +516,18 @@ function createHostMcpHttpTransportPort<B extends Binding>(
         addresses.some(
           (x) =>
             isIP(x.address) !== x.family ||
-            !allowedMcpDestinationAddress(x.address, allowLoopback || directLocal),
+            !allowedMcpDestinationAddress(x.address, allowLoopback || server.local),
         )
       )
         throw destinationFailure('mcp_http_destination_denied');
       const policy =
-        !directLocal && options.networkPolicy
+        !server.local && options.networkPolicy
           ? await bounded(options.networkPolicy, signal).catch(() => {
               throw new McpHttpPortError('mcp_http_network_policy_unavailable');
             })
           : undefined;
       assertFresh?.(binding, { signal });
-      const gateway = directLocal ? undefined : proxyForNetworkPolicy(policy, destination);
+      const gateway = server.local ? undefined : proxyForNetworkPolicy(policy, destination);
       if (gateway && destination.protocol !== 'https:')
         throw new McpHttpPortError('mcp_http_proxy_requires_https');
       const agentOptions = { keepAlive: true, maxSockets, proxyEnv: {} };
@@ -546,14 +537,7 @@ function createHostMcpHttpTransportPort<B extends Binding>(
             ? new HttpsAgent({
                 ...agentOptions,
                 rejectUnauthorized: !skipVerification,
-                ca: testCertificate ?? server.certificate ?? pin?.ca ?? ca,
-                ...(pin && {
-                  checkServerIdentity: (host: string, cert: import('node:tls').PeerCertificate) =>
-                    checkServerIdentity(host, cert) ??
-                    (cert.fingerprint256 === pin.fingerprint
-                      ? undefined
-                      : Error('mcp_certificate_changed')),
-                }),
+                ca: testCertificate,
               })
             : new HttpAgent(agentOptions);
       const sockets = new Set<Socket>(),
@@ -644,12 +628,7 @@ function createHostMcpHttpTransportPort<B extends Binding>(
         headers.set('host', destination.host);
         let authorizationFailure: string | undefined,
           managementAuthenticated = false;
-        const send = async (
-          requestUrl = destination,
-          method = init?.method ?? 'GET',
-          requestHeaders = headers,
-          requestBody = bytes,
-        ) => {
+        const send = async () => {
           let proxySocket: Socket | undefined;
           let proxyAgent: HttpsAgent | undefined;
           if (gateway) {
@@ -665,11 +644,8 @@ function createHostMcpHttpTransportPort<B extends Binding>(
                 pinned.address,
                 requestSignal,
                 testCertificate,
-                testCertificate ??
-                  server.certificate ??
-                  pin?.ca ??
-                  (typeof ca === 'string' ? ca : undefined),
-                pin?.fingerprint,
+                testCertificate,
+                undefined,
                 skipVerification,
               ).catch(() => {
                 throw new McpHttpPortError('mcp_http_proxy_connect_failed');
@@ -695,7 +671,7 @@ function createHostMcpHttpTransportPort<B extends Binding>(
             try {
               requestSignal.throwIfAborted();
               assertFresh?.(binding, { signal: requestSignal });
-              if (skipVerification && (!skipEnabled() || requestUrl.origin !== destination.origin))
+              if (skipVerification && !skipEnabled())
                 throw new McpHttpPortError('mcp_http_configuration_invalid');
             } catch (error) {
               proxySocket?.destroy();
@@ -704,11 +680,11 @@ function createHostMcpHttpTransportPort<B extends Binding>(
               return;
             }
             const request = (destination.protocol === 'https:' ? httpsRequest : httpRequest)(
-              requestUrl,
+              destination,
               {
                 agent: proxyAgent ?? agent,
-                method,
-                headers: Object.fromEntries(requestHeaders),
+                method: init?.method ?? 'GET',
+                headers: Object.fromEntries(headers),
                 servername: isIP(hostname) ? undefined : hostname,
                 rejectUnauthorized: !skipVerification,
                 lookup: (_host, lookupOptions, callback) => {
@@ -895,13 +871,26 @@ function createHostMcpHttpTransportPort<B extends Binding>(
               });
               if (closed) socket.destroy();
             });
-            const abort = () => request.destroy(new McpHttpPortError('mcp_http_request_aborted'));
+            const abort = () =>
+              request.destroy(
+                new McpHttpPortError(
+                  owner === 'profile-app' && requestSignal.reason?.name === 'TimeoutError'
+                    ? 'mcp_http_timeout'
+                    : 'mcp_http_request_aborted',
+                ),
+              );
             requestSignal?.addEventListener('abort', abort, { once: true });
             const timer = setTimeout(
               () => request.destroy(new McpHttpPortError('mcp_http_timeout')),
               timeout,
             );
-            request.once('error', () => reject(new McpHttpPortError('mcp_http_request_failed')));
+            request.once('error', (error) =>
+              reject(
+                owner === 'profile-app'
+                  ? requestError(error)
+                  : new McpHttpPortError('mcp_http_request_failed'),
+              ),
+            );
             request.once('close', () => {
               clearTimeout(timer);
               requestSignal?.removeEventListener('abort', abort);
@@ -910,15 +899,13 @@ function createHostMcpHttpTransportPort<B extends Binding>(
               endIfClosed();
             });
             if (closed || requestSignal?.aborted) abort();
-            else request.end(requestBody);
+            else request.end(bytes);
           });
         };
-        if (dispatch)
-          return dispatch(
+        if (server.registryCredential)
+          return sendWithRegistryCredential(
+            server.registryCredential,
             headers,
-            init?.method,
-            bytes,
-            owner !== 'app-catalogue',
             requestSignal,
             () => assertFresh?.(binding, { signal: requestSignal }),
             send,
@@ -998,7 +985,18 @@ function createHostMcpHttpTransportPort<B extends Binding>(
         return send();
       };
       const transport = new StreamableHTTPClientTransport(destination, {
-        fetch: fetchPinned,
+        fetch: async (url, init) => {
+          if (!options.onPostResult || init?.method !== 'POST') return fetchPinned(url, init);
+          try {
+            const response = await fetchPinned(url, init);
+            options.onPostResult(response.ok ? undefined : mcpHttpStatusCode(response.status));
+            return response;
+          } catch (error) {
+            if (error instanceof McpHttpPortError || error instanceof McpAdapterError)
+              options.onPostResult(error.code);
+            throw error;
+          }
+        },
         reconnectionOptions: {
           maxRetries: 0,
           initialReconnectionDelay: 1,

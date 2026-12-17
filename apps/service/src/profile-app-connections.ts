@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createMcpAdapter, McpAdapterError, type PluginCatalogueScope } from '@kite-ai/agent/mcp';
 import { authenticationPolicy, McpConnectionManager } from './mcp-connection-manager';
-import { openProfileAppTransport } from './mcp-http-port';
+import { McpHttpPortError, openProfileAppTransport } from './mcp-http-port';
 import type { McpSourceConfigurationOptions } from './mcp-sources/shared';
 import type { createPluginAccounts } from './plugin-accounts';
 
@@ -90,6 +90,7 @@ export function createProfileAppConnections(
     };
     assertFresh();
     const identity = randomUUID();
+    let failure: string | undefined;
     const adapter = createMcpAdapter({
       id,
       transport: { type: 'http', url: binding.endpoint },
@@ -103,12 +104,18 @@ export function createProfileAppConnections(
           {
             ...options.http,
             server: connection.server,
+            onPostResult: (code) => {
+              if (!slot.active) failure = code;
+            },
             admit: async () => assertFresh(),
             assertFresh,
           },
           { originalStoreId, pluginId, installation },
           signal,
-        );
+        ).catch((error) => {
+          if (error instanceof McpHttpPortError) failure = error.code;
+          throw error;
+        });
         slot.channel = channel;
         const ended = () => {
           if (!signal.aborted) void retire(id, slot).catch(() => {});
@@ -120,7 +127,13 @@ export function createProfileAppConnections(
     });
     slot.adapter = adapter;
     const scope = adapter.scope(identity);
-    await slots.discover(id, slot, () => scope.snapshotTools(), assertFresh);
+    try {
+      await slots.discover(id, slot, () => scope.snapshotTools(), assertFresh);
+    } catch (error) {
+      // The shared adapter intentionally reduces SDK errors to mcp_connection_failed.
+      if (failure && account.bearer) throw new McpAdapterError(failure);
+      throw error;
+    }
     assertFresh();
     recordCompletion(pluginId, id, installation);
     return { serverId: id, label, adapter, scope, identity, assertFresh };

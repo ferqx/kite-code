@@ -83,19 +83,8 @@ export function isMarketplaceAppEntry(entryId?: string) {
 export function publicAppEndpoint(entryId: string) {
   const endpoint = catalogue.get(entryId)?.latest.endpoint;
   const config = appConnectionConfig(entryId, endpoint);
-  if (!config || pluginApp(entryId)?.retired) return;
-  // Only externally hosted MCP services have a public catalogue endpoint.
-  return config.adapter === 'standard' || config.adapter === 'tencentDocs' ? endpoint : undefined;
-}
-
-/** The official bundled Tencent Docs URL is the sole raw Authorization exception. */
-export function usesTencentDocsAuthorization(entryId: string | undefined, endpoint: string) {
-  return appConnectionConfig(entryId, endpoint)?.adapter === 'tencentDocs';
-}
-
-/** Only the bundled Yuque install may route its credential through the read-only adapter. */
-export function usesYuqueReadOnlyAdapter(entryId: string | undefined, endpoint: string) {
-  return appConnectionConfig(entryId, endpoint)?.adapter === 'yuque';
+  if (!config || config.address || pluginApp(entryId)?.retired) return;
+  return endpoint;
 }
 
 export function resolveMarketplaceApp(entryId: string, version?: string) {
@@ -112,8 +101,7 @@ export function resolveMarketplaceApp(entryId: string, version?: string) {
         {
           type: 'streamable-http',
           url: release.endpoint,
-          ...((release.bearer || usesTencentDocsAuthorization(entryId, release.endpoint)) && {
-            // Reuse the existing secret slot; the verified installation selects wire encoding.
+          ...(release.bearer && {
             headers: [
               { name: 'Authorization', value: 'Bearer {token}', isRequired: true, isSecret: true },
             ],

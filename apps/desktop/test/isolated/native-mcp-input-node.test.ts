@@ -17,9 +17,9 @@ test('bundled Native MCP validation, plugin catalogue and paired client load in 
       import assert from 'node:assert/strict';
       import {parseNativeUserMcpOperation} from ${JSON.stringify(parser)};
       import {createAgentPluginStore} from ${JSON.stringify(plugins)};
-      import {launchPairedService,createMcpTrustCheck} from ${JSON.stringify(paired)};
+      import {launchPairedService,skipMcpCertificateVerification} from ${JSON.stringify(paired)};
       assert.equal(typeof launchPairedService,'function');
-      assert.equal(typeof createMcpTrustCheck,'function');
+      assert.equal(typeof skipMcpCertificateVerification,'function');
       const operation = {kind:'add',name:'memory',entry:{type:'stdio',command:'npx',args:['-y','@modelcontextprotocol/server-memory']}};
       assert.deepEqual(parseNativeUserMcpOperation(operation), operation);
       assert.throws(()=>parseNativeUserMcpOperation({...operation,entry:{type:'http',url:'invalid'}}));

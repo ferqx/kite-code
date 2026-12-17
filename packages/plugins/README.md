@@ -4,7 +4,7 @@
 
 - [目录与指南](src/catalogue/)：入口、展示文案、分类和随应用发布的预览数据。
 - [Google Workspace 固定资源和只读范围](src/google-workspace.ts)：供各应用独立连接、复用一次导入的桌面配置及 OAuth 校验共用。
-- 应用声明同时覆盖在售和退役条目。adapter 选择宿主适配器，editable 标明应用能否提供实例地址。releases 保留旧安装记录的版本、端点、凭据槽与预览修订，不能用用户填写的地址替换安装身份。
+- 应用声明同时覆盖在售和退役条目。address 声明启用应用内地址输入，defaultUrl 提供可编辑初值。认证方式由声明固定，客户端只提交地址与必要密钥。releases 保留安装身份和原凭据槽，不能把用户地址写入发布记录。
 
 - [标准 MCP 应用](src/catalogue/standard-mcp.ts)集中声明应用 ID、版本化 HTTPS 端点、认证方式、分类和示例。Microsoft Learn 使用 `auto`，GitBook 使用 `oauth`，Context7 使用 `bearer` 和密钥指南。目录和发布表从这份声明生成。已发布的端点、认证方式与版本须保持兼容，品牌资源和翻译沿用现有入口。
 - [发布声明](src/releases.ts)：固定的插件版本与端点；声明的解析及安装仍由 Service 执行。

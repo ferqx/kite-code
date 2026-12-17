@@ -6,12 +6,6 @@ import { isMcpRegistryCredentialSecrets, managedPluginMcpServerId } from '@kite-
 import { ClientError } from '@kite-ai/client';
 import { pluginApp } from '@kite-ai/plugins';
 import {
-  knowledgeBinding,
-  memosCredential,
-  obsidianCredential,
-  obsidianMcpEndpoint,
-} from '@kite-ai/plugins/releases';
-import {
   type AgentPluginFiles,
   appVersionForRevision,
   availableMcp,
@@ -22,7 +16,6 @@ import {
   registryHostMirrors,
   type registryInspection,
 } from '@kite-ai/service/agent-plugins';
-import type { McpTrustCheck } from '@kite-ai/service/paired';
 import type { NativeMcpSubmission } from '../src/mcp-bridge';
 import type {
   NativeInstalledPlugin,
@@ -130,7 +123,6 @@ function registrationError(error: unknown): never {
 }
 export type NativeAgentPluginPorts = {
   mcpTls?: (storeId: string, enabled?: boolean) => boolean;
-  checkMcpTrust?: McpTrustCheck;
   googleWorkspace?(
     request: import('../src/google-workspace-bridge').NativeGoogleWorkspaceRequest,
     scope: { generation: number; storeId: string },
@@ -154,8 +146,6 @@ export type NativeAgentPluginPorts = {
     ):
       | {
           installation: string;
-          obsidianLocal?: true;
-          knowledgeApp?: string;
           revision: string;
           header?: NativePluginDetails['mcp'][number]['registryCredential'];
         }
@@ -256,7 +246,7 @@ function display(view: PackageView, pluginId?: string, entryId?: string): Native
         transport,
         available,
         // Query, fragment and path values are never forwarded to renderer state.
-        ...(available && endpoint && !knowledgeBinding(entryId, endpoint).knowledgeApp
+        ...(available && endpoint && !app?.connectionForm
           ? { endpoint: new URL(endpoint).origin }
           : {}),
         ...(available && registryCredential ? { registryCredential } : {}),
@@ -577,39 +567,6 @@ export class NativeAgentPlugins {
         !previous.allowed.has(operation)
       )
         throw new ClientError('plugin_mcp_observation_changed');
-      if (request.operation === 'save' && this.ports.checkMcpTrust) {
-        const binding = check();
-        const kind = binding.obsidianLocal
-          ? 'obsidian'
-          : binding.knowledgeApp === 'memos'
-            ? 'memos'
-            : undefined;
-        if (kind) {
-          const saved = (kind === 'obsidian' ? obsidianCredential : memosCredential)(
-            request.secret,
-          );
-          if (!saved) throw new ClientError('mcp_registry_credential_scope_changed');
-          if (!saved.certificate) {
-            const endpoint = saved.endpoint === 'auto' ? obsidianMcpEndpoint : saved.endpoint;
-            const verify = () => {
-              checkInstallation();
-              if (this.accountObservation !== previous || this.accountSequence !== sequence)
-                throw new ClientError('plugin_mcp_observation_changed');
-            };
-            await this.ports.checkMcpTrust(
-              {
-                storeId: expectedStoreId,
-                serverId,
-                kind,
-                endpoint,
-                automatic: saved.endpoint === 'auto',
-              },
-              verify,
-            );
-            verify();
-          }
-        }
-      }
       this.accountObservation = undefined;
       this.globalTools.invalidate(serverId);
       const observation = previous.value;
@@ -653,6 +610,7 @@ export class NativeAgentPlugins {
       kind: 'settings.plugins.account',
       serverId,
       observationId: sequence,
+      ...(result.connectionError && { connectionError: result.connectionError }),
       ...(result.anonymousReady && { anonymousReady: true as const }),
       credentialPresent: result.credentialPresent,
       requiresLogin: result.requiresLogin,

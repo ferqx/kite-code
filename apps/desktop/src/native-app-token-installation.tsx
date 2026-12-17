@@ -1,13 +1,5 @@
 import type { PluginApp } from '@kite-ai/plugins';
-import {
-  appConnectionConfig,
-  memosCredential,
-  memosEndpoint,
-  obsidianCredential,
-  obsidianEndpoint,
-  obsidianMcpEndpoint,
-  zoteroLocalGrant,
-} from '@kite-ai/plugins/releases';
+import { appMcpAddress, appMcpMaterial } from '@kite-ai/plugins/releases';
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -22,83 +14,11 @@ import {
 import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { NativeSettingsRequestPort } from './native-bridge';
-import { McpEndpointField } from './native-mcp-certificate';
 import { mcpSettingsError } from './native-mcp-feedback';
 import { createPluginActions } from './native-plugin-actions';
 import { appConnectionError } from './native-storefront-mcp';
 import type { NativeInstalledPlugin } from './plugin-bridge';
 
-const setupKeys = new Map<string, 'memosSetup' | 'joplinSetup' | 'siyuanSetup' | 'zoteroSetup'>([
-  ['kite-apps:memos', 'memosSetup'],
-  ['kite-apps:joplin', 'joplinSetup'],
-  ['kite-apps:siyuan', 'siyuanSetup'],
-  ['kite-apps:zotero', 'zoteroSetup'],
-] as const);
-export function ObsidianAddress({ disabled }: { disabled: boolean }) {
-  return <AppAddress disabled={disabled} obsidian />;
-}
-export function MemosAddress({ disabled }: { disabled: boolean }) {
-  return <AppAddress disabled={disabled} obsidian={false} />;
-}
-function AppAddress({ disabled, obsidian }: { disabled: boolean; obsidian: boolean }) {
-  const text = useTranslation('activity');
-  const id = useId();
-  const [invalid, setInvalid] = useState(false);
-  const [url, setUrl] = useState('');
-  const parse = obsidian ? obsidianEndpoint : memosEndpoint;
-  const error = text(obsidian ? 'obsidianInvalid' : 'memosSetup');
-  return (
-    <>
-      <McpEndpointField
-        id={id}
-        disabled={disabled}
-        endpoint={obsidian && !url ? obsidianMcpEndpoint : parse(url)}
-        label={obsidian ? text('obsidianAddress') : 'Memos HTTPS URL'}
-        name={obsidian ? 'obsidianEndpoint' : 'memosEndpoint'}
-        type={obsidian ? 'text' : 'url'}
-        required={!obsidian}
-        placeholder={obsidian ? text('obsidianAuto') : 'https://notes.example.org/mcp'}
-        aria-invalid={invalid || undefined}
-        aria-describedby={invalid ? `${id}-error` : undefined}
-        onChange={(event) => {
-          const value = event.target.value.trim();
-          setUrl(value);
-          const bad = !!value && !parse(value);
-          event.target.setCustomValidity(bad ? error : '');
-          setInvalid(obsidian && bad);
-        }}
-        onBlur={() => setInvalid(!!url && !parse(url))}
-      />
-      {invalid && (
-        <p role="alert" id={`${id}-error`}>
-          {error}
-        </p>
-      )}
-    </>
-  );
-}
-export function appSecret(entryId: string | undefined, input: HTMLInputElement | null) {
-  const config = appConnectionConfig(entryId);
-  if (config?.adapter === 'zotero') return zoteroLocalGrant;
-  if (!input) return;
-  const cert = (input.form?.elements.namedItem('mcpCertificate') as HTMLInputElement | null)?.value;
-  if (config?.adapter === 'obsidian') {
-    const field = input.form?.elements.namedItem('obsidianEndpoint') as HTMLInputElement | null;
-    if (!field) return;
-    const address = field.value.trim();
-    const endpoint = address ? obsidianEndpoint(address) : cert ? obsidianMcpEndpoint : 'auto';
-    if (!endpoint) return;
-    const value =
-      (cert ? 'obsidian:tls:' + cert + '|' : '') + `obsidian:${endpoint}|${input.value}`;
-    return obsidianCredential(value) ? value : undefined;
-  }
-  if (config?.adapter !== 'memos') return input.value;
-  const address = input.form?.elements.namedItem('memosEndpoint') as HTMLInputElement | null;
-  const endpoint = address && memosEndpoint(address.value);
-  if (!endpoint) return;
-  const combined = (cert ? 'tls:' + cert + '|' : '') + `${endpoint}|${input.value}`;
-  return memosCredential(combined) ? combined : undefined;
-}
 const validToken = /^[!-~]{1,4096}$/u;
 type Scope = { generation: number; expectedStoreId: string; workspaceId?: string };
 
@@ -267,6 +187,65 @@ export function ConnectionTimeoutDialog({ onClose }: { onClose(): void }) {
   );
 }
 
+type ConnectionForm = NonNullable<PluginApp['connectionForm']>;
+export function connectionSecret(
+  form: ConnectionForm,
+  address: HTMLInputElement | null,
+  token: string,
+) {
+  const url = appMcpAddress(address?.value.trim() ?? '');
+  if (!url) return;
+  const material = `${url}|${token}`;
+  return appMcpMaterial(material, form.mode) ? material : undefined;
+}
+export function AppAddress({
+  form,
+  field,
+  disabled,
+}: {
+  form: ConnectionForm;
+  field: import('react').RefObject<HTMLInputElement | null>;
+  disabled?: boolean;
+}) {
+  const uiText = useTranslation('activity');
+  const id = useId();
+  const [invalid, setInvalid] = useState(false);
+  return (
+    <label htmlFor={id}>
+      {uiText('serviceUrl')}
+      <Input
+        ref={field}
+        id={id}
+        name="appEndpoint"
+        autoComplete="off"
+        spellCheck={false}
+        type="url"
+        required
+        maxLength={2048}
+        defaultValue={form.defaultUrl}
+        placeholder="https://example.org/mcp"
+        disabled={disabled}
+        aria-invalid={invalid || undefined}
+        aria-describedby={invalid ? `${id}-error` : undefined}
+        onChange={(event) => {
+          const input = event.currentTarget;
+          const bad = !!input.value && !appMcpAddress(input.value.trim());
+          input.setCustomValidity(bad ? uiText('appAddressInvalid') : '');
+          setInvalid(false);
+        }}
+        onBlur={(event) =>
+          setInvalid(!!event.currentTarget.value && !event.currentTarget.validity.valid)
+        }
+      />
+      {invalid && (
+        <span id={`${id}-error`} role="alert">
+          {uiText('appAddressInvalid')}
+        </span>
+      )}
+    </label>
+  );
+}
+
 export function AppTokenInstallation({
   app,
   formId,
@@ -284,35 +263,47 @@ export function AppTokenInstallation({
 }) {
   const uiText = useTranslation('activity');
 
-  const setup = setupKeys.get(app.entryId);
-  const config = appConnectionConfig(app.entryId);
-  const localGrant = config?.authentication === 'none';
-  const obsidian = config?.adapter === 'obsidian';
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
+  const address = useRef<HTMLInputElement>(null);
+  const form = app.connectionForm;
+  const needsKey = form?.mode !== 'none';
+  const read = () =>
+    form
+      ? connectionSecret(form, address.current, input.current?.value ?? '')
+      : input.current?.value;
+  useLayoutEffect(() => {
+    if (form?.mode === 'none') onValidityChange(!!connectionSecret(form, address.current, ''));
+  }, [form, onValidityChange]);
   const [error, setError] = useState('');
   return (
     <form
       id={formId}
       className="plugin-settings-mcp-controls"
       onChange={() => {
-        onValidityChange(validToken.test(appSecret(app.entryId, input.current) ?? ''));
+        onValidityChange(validToken.test(read() ?? ''));
         setError('');
       }}
       onSubmit={(event) => {
         event.preventDefault();
-        const secret = appSecret(app.entryId, input.current);
+        const secret = read();
         if (busy || disabled || !secret || !validToken.test(secret)) return;
         setError('');
         void onSubmit(secret).catch((cause: unknown) => {
           const code = (cause as Error)?.message;
+          if (code === 'mcp_http_not_found' && form?.defaultUrl && address.current) {
+            const current = new URL(address.current.value);
+            const path = new URL(form.defaultUrl).pathname;
+            if (current.pathname === '/' && path !== '/') {
+              setError(
+                `${mcpSettingsError(code)} ${uiText('serviceUrl')} ${current.origin}${path}`,
+              );
+              return;
+            }
+          }
           setError(
             code === 'mcp_connection_timeout'
-              ? obsidian
-                ? uiText('obsidianFailed')
-                : setup
-                  ? uiText('knowledgeTimeout')
-                  : uiText('connectionUnconfirmedCheckYourTokenAndNetwork')
+              ? uiText('connectionUnconfirmedCheckYourTokenAndNetwork')
               : code === 'mcp_credential_store_unavailable' ||
                   code === 'mcp_credential_store_locked'
                 ? mcpSettingsError(code)
@@ -321,21 +312,14 @@ export function AppTokenInstallation({
         });
       }}
     >
-      {obsidian && (
-        <ol id={`${id}-setup`} className="plugin-setup-steps">
-          <li>{uiText('obsidianCommunityPlugins')}</li>
-          <li>{uiText('obsidianInstallPlugin')}</li>
-          <li>{uiText('obsidianCopyKey')}</li>
-        </ol>
-      )}
-      {obsidian && config.editable && <ObsidianAddress disabled={busy || !!disabled} />}
-      {setup && <p>{uiText(setup)}</p>}
-      {config?.adapter === 'memos' && config.editable && (
-        <MemosAddress disabled={busy || !!disabled} />
-      )}
-      {!localGrant && (
+      {form && <AppAddress form={form} field={address} disabled={busy || disabled} />}
+      {needsKey && (
         <>
-          <label htmlFor={id}>{app.credentialGuide?.label ?? uiText('personalAccessToken')}</label>
+          <label htmlFor={id}>
+            {form?.mode === 'apiKey'
+              ? 'API Key'
+              : (app.credentialGuide?.label ?? uiText('personalAccessToken'))}
+          </label>
           <Input
             id={id}
             ref={input}
@@ -345,7 +329,7 @@ export function AppTokenInstallation({
             spellCheck={false}
             maxLength={4096}
             required
-            aria-describedby={obsidian ? `${id}-setup ${id}-hint` : `${id}-hint`}
+            aria-describedby={`${id}-hint`}
             aria-invalid={!!error || undefined}
             disabled={busy || disabled}
           />
@@ -353,13 +337,9 @@ export function AppTokenInstallation({
       )}
       <p id={`${id}-hint`} className="plugin-connection-hint">
         {uiText('installationCompletesOnlyAfterASuccessfulConnection')}
-        {app.credentialGuide && (
+        {needsKey && app.credentialGuide && form?.mode !== 'apiKey' && (
           <a href={app.credentialGuide.url} target="_blank" rel="noopener noreferrer">
-            {obsidian
-              ? uiText('obsidianSetupGuide')
-              : setup
-                ? uiText('mcpPresetGuide')
-                : uiText('getToken')}
+            {uiText('getToken')}
           </a>
         )}
       </p>

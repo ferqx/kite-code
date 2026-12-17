@@ -2,12 +2,7 @@ import { expect, test } from 'bun:test';
 import { X509Certificate } from 'node:crypto';
 import { rootCertificates } from 'node:tls';
 import { validateMcpSourceEntry } from '@kite-ai/agent/mcp-entry';
-import {
-  appConnectionConfig,
-  memosCredential,
-  obsidianCredential,
-  pluginApps,
-} from '@kite-ai/plugins/releases';
+import { appConnectionConfig, pluginApps } from '@kite-ai/plugins/releases';
 import { McpConnectionManager } from '../../src/mcp-connection-manager';
 import { serviceCertificate } from '../../src/mcp-service-certificate';
 
@@ -43,7 +38,7 @@ test('unknown stop retains the owner and prevents replacement', async () => {
   ).rejects.toThrow('unknown');
   expect(() => manager.publish('s', { controller: new AbortController() })).toThrow();
 });
-test('only approved endpoints select a bundled adapter', () => {
+test('only active bundled endpoints resolve to installation configurations', () => {
   for (const app of pluginApps) {
     for (const release of app.releases)
       expect(appConnectionConfig('kite-apps:' + app.id, release.endpoint)?.endpoint).toBe(
@@ -52,22 +47,13 @@ test('only approved endpoints select a bundled adapter', () => {
     expect(appConnectionConfig('kite-apps:' + app.id, 'https://other.invalid/')).toBeUndefined();
   }
 });
-test('a public certificate stays bound to HTTPS and outside the bearer token', () => {
+test('legacy certificate fields are validated on HTTPS only', () => {
   const cert = new X509Certificate(rootCertificates[0]!);
   const certificate = cert.raw.toString('base64');
   const url = 'https://127.0.0.1:27124/mcp/';
   const entry = { type: 'http', url, certificate };
   validateMcpSourceEntry(entry);
   expect(serviceCertificate(certificate, new URL(url))).toBe(cert.toString());
-  expect(obsidianCredential('obsidian:tls:' + certificate + '|obsidian:' + url + '|key')).toEqual({
-    certificate,
-    endpoint: url,
-    token: 'key',
-  });
-  expect(memosCredential('tls:' + certificate + '|https://notes.example.com/mcp|key')?.token).toBe(
-    'key',
-  );
-  expect(obsidianCredential('obsidian:tls:' + certificate + '|obsidian:auto|key')).toBeUndefined();
   expect(() => validateMcpSourceEntry({ ...entry, url: 'http://example.org' })).toThrow();
   expect(() => validateMcpSourceEntry({ ...entry, certificate: 'invalid' })).toThrow();
   expect(() =>

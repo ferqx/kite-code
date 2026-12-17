@@ -70,6 +70,32 @@ export const pluginAuthorizationError = z.enum([
   'mcp_credential_store_locked',
   'mcp_credential_store_unavailable',
 ]);
+// Safe transport categories only. Responses and provider exception text stay in Service.
+export const appConnectionErrorCode = z.enum([
+  'mcp_connection_failed',
+  'mcp_connection_timeout',
+  'mcp_registry_credential_rejected',
+  'mcp_http_not_found',
+  'mcp_http_endpoint_unsupported',
+  'mcp_http_unauthorized',
+  'mcp_http_forbidden',
+  'mcp_http_rate_limited',
+  'mcp_http_server_error',
+  'mcp_http_response_failed',
+  'mcp_http_request_failed',
+  'mcp_http_connection_refused',
+  'mcp_http_timeout',
+  'mcp_http_destination_denied',
+  'mcp_http_dns_unavailable',
+  'mcp_http_proxy_connect_failed',
+  'mcp_http_proxy_requires_https',
+  'mcp_http_network_policy_unavailable',
+  'mcp_http_redirect_denied',
+  'mcp_http_configuration_invalid',
+  'mcp_certificate_invalid',
+  'mcp_credential_store_locked',
+  'mcp_credential_store_unavailable',
+]);
 const submission = z.strictObject({
   commandId,
   operation: z.enum(['login', 'clear', 'revoke']),
@@ -85,6 +111,7 @@ export const pluginAuthorizationResult = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('authorizationRequired') }),
   z.strictObject({
     kind: z.literal('status'),
+    connectionError: appConnectionErrorCode.optional(),
     anonymousReady: z.literal(true).optional(),
     credentialPresent: z.boolean(),
     requiresLogin: z.boolean(),

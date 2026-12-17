@@ -294,6 +294,9 @@ export default {
   'confirmSource': 'Confirm source',
   'reconnect': 'Reconnect {0}',
   'readConnectionStatus': 'Read connection status',
+  'editAppConnection': 'Edit connection',
+  'appAddressInvalid':
+    'Enter an HTTPS URL or a loopback URL with a port. Omit credentials, query parameters and fragments.',
   'serviceUrl': 'Service URL',
   'connectingTo': '{0}. Connecting to {1}…',
   'connectedTo': 'Connected to {0}',
@@ -351,27 +354,6 @@ export default {
   'personalAccessToken': 'Personal access token',
   'installationCompletesOnlyAfterASuccessfulConnection':
     'Installation completes only after a successful connection. Grant only the permissions the app needs.',
-  'obsidianCommunityPlugins':
-    'Open your vault in Obsidian and go to Settings → Community plugins. Turn on community plugins if prompted.',
-  'obsidianInstallPlugin':
-    'Select Browse, search for Local REST API, then select Install and Enable.',
-  'obsidianCopyKey': 'Copy the API key from Local REST API settings. Automatic mode prefers HTTPS.',
-  'obsidianAddress': 'Server address (optional)',
-  'obsidianAuto': 'Automatic if blank, e.g. https://127.0.0.1:27124/',
-  'obsidianInvalid':
-    'Enter a loopback HTTP or HTTPS address with port 1024–65535 and either no path or /mcp/.',
-  'obsidianFailed': 'Check the key, port and vault. Keep Obsidian open and retry.',
-  'obsidianSetupGuide': 'Plugin installation and certificate guide',
-  'memosSetup':
-    'Enter the public HTTPS URL of Memos 0.27+ ending in /mcp. Create a personal access token in settings.',
-  'siyuanSetup': 'Copy the API token in SiYuan Settings → About. Keep SiYuan running on port 6806.',
-  'joplinSetup':
-    'Enable Web Clipper in Joplin settings (port 41184) and copy the token. Enable the MCP server in AI settings and select allowed tools.',
-  'zoteroSetup':
-    'Download the Zotero MCP .xpi and install it from a file in Tools → Add-ons. Enable the server in plugin settings on port 23120.',
-  'knowledgeTimeout':
-    'Connection unconfirmed. Check the service, address and permissions, then retry.',
-  'mcpPresetGuide': 'Installation and connection guide',
   'getToken': 'Get token',
   'openBackgroundOverview': 'Open background overview',
   'refreshBackgroundOverview': 'Refresh background overview',

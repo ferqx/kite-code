@@ -39,11 +39,11 @@ Native 的只读执行观察沿原 bounded View／snapshotCursor 独立发布，
 
 Native 会话完成提醒的已读记录由[桌面私有 SQLite](../../apps/desktop/docs/session-controls.md#native-项目会话目录)保存，Store／Session／Run 与终态仅作本机呈现依据，不是业务 receipt 或执行 authority。renderer 的 `session.markRead` 仍须原主 frame／generation、准确选择与 Main 已观察终态，写入不修改 Runtime、会话消息时间、Run、审批或命令，不授予 Service 写权；原业务 Store／公开工具协议版本保持。
 
-[应用与自定义 MCP](../../apps/service/src/mcp-connection-manager.ts)共享连接生命周期和认证选择，各自保留授权主体、请求校验和执行边界。自定义 HTTP 允许显式声明无需认证或 OAuth，以及经用户确认的单个 HTTPS 公共证书。证书纳入原来源摘要，应用的自定义证书绑定地址和凭据版本。桌面自动探测只在用户发起连接时请求信任，按 Profile、Store、服务和地址固定叶证书指纹，不改变来源的可达范围。默认情况下证书变更阻止发送凭据。只有桌面用户在当前 Profile 和 Store 显式开启跳过校验时，应用和自定义 MCP 可忽略目标证书验证。代理与 OAuth 不继承此设置，来源无权声明该例外。
+[应用与自定义 MCP](../../apps/service/src/mcp-connection-manager.ts)共享连接生命周期和认证选择，各自保留授权主体、请求校验和执行边界。自定义 HTTP 可以显式声明无需认证或 OAuth。HTTPS 默认执行证书校验，旧指纹和手动导入的证书不提供额外信任。只有桌面用户在当前 Profile 和 Store 显式开启跳过校验时，应用和自定义 MCP 可忽略目标证书验证。代理与 OAuth 不继承此设置，来源无权声明该例外。
 
 标准 MCP 应用沿用已安装应用的来源核验与连接所有权。自动认证的匿名连接可以在握手后获得安装回执，不能据此推导持有凭据、工作区批准或工具执行权限。只有用户明确发起的连接可以转入交互授权；登录续连不重放业务工具。见 [Service](../../apps/service/README.md)。
 
-内置 Obsidian、思源、Joplin 和 Zotero 的回环访问由 [Service](../../apps/service/README.md) 核验安装身份。Obsidian 仅在本机选择默认服务或凭据绑定的回环端口，发送密钥前检查服务，其他三款使用固定地址。Memos 实例地址绑定凭据版本并保留公网校验，工具发现和调用沿用原有权限检查。通用 MCP 来源不继承该访问权。
+应用表单由安装声明决定认证方式。地址和密钥同版本保存，不按应用名称选择协议或转换 REST。[Service](../../apps/service/README.md)仅对已核验安装的应用账号连接和工具预览允许用户明确指定的本机回环地址直连，端口限 1024–65535。域名解析到回环、内网目标、公开预览及普通自定义 MCP 均不继承该权限。回环 HTTPS 遵守同一证书开关，不自动降级。
 
 默认 Service 的模型代理选择归 [Service owner](../../apps/service/README.md)，不下沉到 AI／Core 或客户端。新 Run 的 `snapshot.modelTransport.digest` 只绑定宿主代理环境与系统选择的摘要；恢复前变化拒绝，旧无字段记录不追补。代理传输不改变模型请求、权限、工具身份、未知结果或零重放边界，也不把模型自动代理推广到 MCP 网络准入。
 

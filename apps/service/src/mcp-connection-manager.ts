@@ -61,8 +61,6 @@ export function sourceConnectionConfig(
   return {
     type: 'http',
     endpoint: transport.url,
-    editable: true,
-    adapter: 'standard',
     authentication:
       auth === 'environment'
         ? transport.bearerTokenEnv

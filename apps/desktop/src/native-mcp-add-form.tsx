@@ -3,7 +3,6 @@ import { Button, Input } from '@kite-ai/ui/desktop';
 import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { type RefObject, useRef } from 'react';
 import type { NativeUserMcpOperation } from './mcp-bridge';
-import { McpEndpointField } from './native-mcp-certificate';
 import { NativeSettingsSelect } from './native-settings-select';
 
 type Row = { id: number; key: string; value: string };
@@ -14,7 +13,6 @@ export type McpAddDraft = {
   command: string;
   cwd: string;
   mode?: McpAuthMode;
-  certificate?: string;
   bearerTokenEnv: string;
   args: Row[];
   env: Row[];
@@ -132,7 +130,6 @@ export function mcpDraftEntry(
     type: 'http',
     url: draft.url.trim(),
     ...(mode === 'none' || mode === 'oauth' ? { auth: { type: mode } } : {}),
-    ...(draft.certificate ? { certificate: draft.certificate } : {}),
     ...(bearerTokenEnv ? { bearerTokenEnv } : {}),
     ...(Object.keys(headers).length ? { headers } : {}),
     ...(Object.keys(headersFromEnv).length ? { headersFromEnv } : {}),
@@ -252,11 +249,7 @@ export function NativeMcpAddFields({
   const settingsCopy = useTranslation('settings');
 
   const update = <K extends keyof McpAddDraft>(key: K, value: McpAddDraft[K]) =>
-    onChange({
-      ...draft,
-      ...((key === 'url' || key === 'transport') && { certificate: undefined }),
-      [key]: value,
-    });
+    onChange({ ...draft, [key]: value });
   const mode = draft.mode ?? 'auto';
   return (
     <>
@@ -290,26 +283,27 @@ export function NativeMcpAddFields({
               ]}
             />
           </label>
-          <McpEndpointField
-            fieldClass="provider-field"
-            label={draft.transport === 'http' ? 'URL' : settingsCopy('launchCommand')}
-            endpoint={draft.transport === 'http' ? draft.url : undefined}
-            onCertificate={(value) => update('certificate', value)}
-            id={`${fieldId}-address`}
-            ref={addressField}
-            aria-label={settingsCopy('urlOrCommand')}
-            disabled={disabled}
-            value={draft.transport === 'http' ? draft.url : draft.command}
-            aria-invalid={fieldError === 'address'}
-            onChange={(event) =>
-              update(draft.transport === 'http' ? 'url' : 'command', event.target.value)
-            }
-            placeholder={
-              draft.transport === 'http'
-                ? 'https://mcp.example.com/mcp'
-                : settingsCopy('npxOrFullExecutablePath')
-            }
-          />
+          <label className="provider-field" htmlFor={`${fieldId}-address`}>
+            {draft.transport === 'http' ? 'URL' : settingsCopy('launchCommand')}
+            <Input
+              autoComplete="off"
+              spellCheck={false}
+              id={`${fieldId}-address`}
+              ref={addressField}
+              aria-label={settingsCopy('urlOrCommand')}
+              disabled={disabled}
+              value={draft.transport === 'http' ? draft.url : draft.command}
+              aria-invalid={fieldError === 'address'}
+              onChange={(event) =>
+                update(draft.transport === 'http' ? 'url' : 'command', event.target.value)
+              }
+              placeholder={
+                draft.transport === 'http'
+                  ? 'https://mcp.example.com/mcp'
+                  : settingsCopy('npxOrFullExecutablePath')
+              }
+            />
+          </label>
         </div>
         {draft.transport === 'stdio' && (
           <p className="provider-field-help">{settingsCopy('separateArgumentsForNpxAddY')}</p>

@@ -1,9 +1,4 @@
 export default {
-  'mcpTrustConnect': '信頼して接続',
-  'mcpTrustChanged': 'サーバー証明書が変更されました',
-  'mcpTrustFirst': 'この証明書を信頼しますか？',
-  'mcpTrustIssuer': '発行者',
-  'mcpTrustVerify': 'サーバーの指紋と照合してください。このアドレスでのみ信頼します。',
   'webAnnotationSnapshot': 'ウェブ注釈-{id}-スナップショット.jpg',
   'pdfSelectionImage': 'PDF 選択範囲.png',
   'sending': '送信中…',
