@@ -50,6 +50,7 @@ export interface PreparedToolExecution {
 /** Functions are host code, never reconstructed from configuration JSON or extension records. */
 export interface TrustedToolBehavior extends ToolBehaviorBinding {
   readonly definition: ToolDefinition | JobDefinition | ActionDefinition;
+  fileQueueKey?(root: string | undefined, path: string): string;
   fileEditBatchTarget?(
     request: AuthorizationRequest,
     context: import('./extensions').ActionContext,
@@ -163,6 +164,10 @@ export function createToolBehaviorRegistry(input: {
       !behavior.contractRef ||
       behavior.contractRef.length > 512 ||
       !/^[a-f0-9]{64}$/.test(behavior.configurationDigest) ||
+      (behavior.fileQueueKey !== undefined &&
+        (typeof behavior.fileQueueKey !== 'function' ||
+          behavior.capability.kind !== 'tool' ||
+          !['files.write', 'files.edit'].includes(behavior.capability.definitionId))) ||
       (behavior.fileEditBatchTarget !== undefined &&
         (behavior.capability.kind !== 'tool' ||
           behavior.capability.definitionId !== 'files.edit' ||

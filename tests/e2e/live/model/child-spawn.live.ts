@@ -318,7 +318,6 @@ export async function createChildSpawnFixture(input: {
       workspaceId: 'w',
       mode: input.mode,
       trusted: true,
-      nativeShellRead: true,
     });
     return {
       workspace,

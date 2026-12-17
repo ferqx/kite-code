@@ -39,8 +39,7 @@ export function readServiceRecoverySnapshot(snapshot: Json | undefined) {
     createConfigurationSnapshot(snapshot.configuration).digest !== snapshot.digest ||
     !snapshot.authorizationCheckPreset ||
     typeof snapshot.authorizationCheckPreset !== 'object' ||
-    Array.isArray(snapshot.authorizationCheckPreset) ||
-    !Object.hasOwn(snapshot, 'defaultAutoReview')
+    Array.isArray(snapshot.authorizationCheckPreset)
   )
     throw new AgentError('recovery_configuration_unavailable');
   const defaultAutoReview = defaultAutoReviewContract(

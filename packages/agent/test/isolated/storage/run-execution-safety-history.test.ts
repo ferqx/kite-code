@@ -263,3 +263,46 @@ test('only an actually oversized unfinished closure fails closed; completed hist
     await f.close();
   }
 });
+
+test('mixed child outcomes keep live carriers waitable and receipts separate from correction eligibility', async () => {
+  const f = await fixture();
+  try {
+    for (const [id, state] of [
+      ['one', 'succeeded'],
+      ['two', 'running'],
+      ['three', 'dispatching'],
+    ] as const) {
+      f.clone('session', 's', { id, parent_id: 's', owner_instance: null });
+      f.append('job-' + id, {
+        kind: 'job',
+        adapter_id: id === 'two' ? 'agent/explore' : 'agent/general',
+        dispatched: 1,
+        child_session_id: id,
+        state,
+        run_id: null,
+        parent_execution_id: 'seed',
+      });
+    }
+    expect(await f.safety()).toMatchObject({
+      pendingChildIds: ['job-three', 'job-two'],
+      childReceiptIds: ['job-one'],
+    });
+    for (const state of ['failed', 'cancelled', 'outcome_unknown']) {
+      f.db.run("UPDATE execution SET state=? WHERE id='job-three'", [state]);
+      const mixed = await f.safety();
+      expect(mixed.pendingChildIds).toEqual(['job-two']);
+      expect(mixed.childReceiptIds).toEqual(['job-one']);
+      expect(mixed.childCorrectionBlocked).toBe(true);
+    }
+    f.db.run("UPDATE execution SET state='succeeded' WHERE id='job-three'");
+    f.append('failure', { state: 'failed' });
+    expect((await f.safety()).pendingChildIds).toEqual(['job-two']);
+    f.db.run("UPDATE execution SET state='succeeded' WHERE id='job-two'");
+    const done = await f.safety();
+    expect(done.pendingChildIds).toBeUndefined();
+    expect(done.childReceiptIds).toEqual(['job-one', 'job-three', 'job-two']);
+    expect(done.childCorrectionBlocked).toBe(true);
+  } finally {
+    await f.close();
+  }
+});

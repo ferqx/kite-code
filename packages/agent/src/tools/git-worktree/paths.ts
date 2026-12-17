@@ -66,11 +66,23 @@ export function containsPath(parent: string, child: string): boolean {
   );
 }
 
-export function removePathsWithinWorkspace(
+// Evaluate the same plan at preparation and again at dispatch. Never cache a grant.
+export async function removalScope(
+  host: import('../git-worktree').GitWorktreeHost | undefined,
+  sessionId: string,
   workspace: string,
-  plan: { commonDir: string; targetPath: string },
-): boolean {
-  return containsPath(workspace, plan.commonDir) && containsPath(workspace, plan.targetPath);
+  plan: import('./protocol').WorktreePlan,
+  platform: NodeJS.Platform,
+): Promise<'workspace' | 'managed' | 'denied'> {
+  if (plan.sourceCwd !== workspace) return 'denied';
+  if (containsPath(workspace, plan.commonDir) && containsPath(plan.sourceCwd, plan.targetPath))
+    return 'workspace';
+  if (!host?.createOwner || !host.ownsCheckout) return 'denied';
+  if (platform !== 'darwin' && !['linux', 'win32'].includes(platform)) return 'denied';
+  const { target } = plan.evidence as unknown as { target: { identity: PathIdentity } };
+  return (await host.ownsCheckout(sessionId, plan.targetPath, target.identity, true))
+    ? 'managed'
+    : 'denied';
 }
 export interface PathIdentity {
   dev: string;

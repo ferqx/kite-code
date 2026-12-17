@@ -7,6 +7,7 @@ import {
   grantScopeDigest,
 } from '../permission-grants';
 import type { TrustedToolBehavior } from '../tool-behavior';
+import { fileQueueKey } from './file-queue-key';
 import type { WorkspaceFiles } from './files';
 
 /** Exact ordinary file locations only. Private adapters keep their own contracts. */
@@ -39,6 +40,7 @@ export function createFileToolBehaviors(options: {
       definitionVersion: definition.version,
     },
     contractRef: 'builtin.files.exact-location',
+    fileQueueKey,
     ...(definition.id === 'files.edit' && options.fileEditBatchTarget
       ? { fileEditBatchTarget: options.fileEditBatchTarget }
       : {}),

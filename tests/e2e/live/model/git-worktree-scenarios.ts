@@ -24,7 +24,10 @@ import { createClient } from '@kite-ai/client';
 import { startService } from '../../../../apps/service/src';
 import { createDefaultProcessConfiguration } from '../../../../apps/service/src/configuration';
 import { initializeLivePermissionFixture } from '../../../../apps/service/test/fixtures/live-permission-fixture';
-import { resolveDefaultWorktreeTarget } from '../../../../packages/agent/src/tools/git-worktree/protocol';
+import {
+  resolveDefaultWorktreeTarget,
+  worktreeIntentKey,
+} from '../../../../packages/agent/src/tools/git-worktree/protocol';
 import { verifyWorktreeExecutionEvidence } from '../../../fixtures/worktree-execution-evidence';
 import { readLiveSessionLogPages } from './approval-execution-fixture';
 import {
@@ -33,6 +36,7 @@ import {
   completeJobOutput,
   finalizeWorktreeLiveAcceptance,
   newLiveOutputRoot,
+  verifyWorktreeTurns,
   worktreeLiveShellReferenceEvidence,
 } from './git-worktree-evidence';
 import { runGitWorktreeNativePreflight } from './git-worktree-native-preflight';
@@ -96,9 +100,7 @@ export async function runGitWorktreeLive(
   const readyMarker = `consumer-ready-${randomUUID()}`;
   const canonicalSource = realpathSync(source),
     nonce = randomUUID().replaceAll('-', ''),
-    branch = `live-worktree-${nonce}`,
-    createKey = `create-${nonce}`,
-    removeKey = `remove-${nonce}`;
+    branch = `live-worktree-${nonce}`;
   const launchReport: Record<string, unknown> = {
     status: 'running',
     fixtureHome,
@@ -197,8 +199,6 @@ export async function runGitWorktreeLive(
     source: canonicalSource,
     target: defaultCase ? null : target,
     branch,
-    createKey,
-    removeKey,
   };
   const persist = () => save(join(root, 'result.json'), report);
   const check = (value: unknown, name: string) => {
@@ -217,7 +217,7 @@ export async function runGitWorktreeLive(
   let canonical: unknown;
   let finalDirectory: Awaited<ReturnType<typeof executionDirectory>> | undefined;
   let replacement: ReturnType<typeof entity> | undefined;
-  let observedWorktreeKeys: { create: string; remove: string } | undefined;
+  let observedWorktreeKeys: { create: string; remove?: string } | undefined;
   try {
     signal.throwIfAborted();
     live = await createLiveModelFixture({
@@ -397,7 +397,6 @@ export async function runGitWorktreeLive(
       workspaceId: 'w',
       mode: manualCase ? 'accept_edits' : selectedCase === 'child-auto' ? 'auto' : 'full',
       trusted: true,
-      nativeShellRead: true,
     });
     async function turn(id: string, assignment: string) {
       signal.throwIfAborted();
@@ -472,7 +471,7 @@ export async function runGitWorktreeLive(
                 defaultRoot: join(fixtureHome, '.kite-code', 'worktrees'),
                 sourceCwd: canonicalSource,
                 sessionId: execution!.sessionId,
-                key: createKey,
+                key: worktreeIntentKey(ownerTool!.id),
               });
               report.target = target;
               persist();
@@ -482,13 +481,9 @@ export async function runGitWorktreeLive(
                 (defaultCase && action === 'create'
                   ? !('path' in intent)
                   : intent.path === target) &&
-                (selectedCase === 'child-approval'
-                  ? intent.key === undefined &&
-                    intent.filesystem === 'full_access' &&
-                    intent.network === undefined
-                  : intent.key === (action === 'create' ? createKey : removeKey) &&
-                    object(intent.permissions).filesystem === 'full_access' &&
-                    object(intent.permissions).network === 'none'),
+                intent.key === undefined &&
+                intent.filesystem === (defaultCase ? 'workspace_write' : 'full_access') &&
+                intent.network === undefined,
               'operator-exact-approved-child-intent',
             );
             if (selectedCase === 'child-approval') {
@@ -575,7 +570,16 @@ export async function runGitWorktreeLive(
             sessionId: 's',
             subjectId: 'owner',
           });
-          if (safety.activeRunIds.length === 0 && safety.pendingCommandIds.length === 0) {
+          // An idle parent can still have a running carrier and a pending report Run.
+          if (
+            safety.unconfirmedExecutionIds.length &&
+            observedDirectory.executions.some(
+              (row) =>
+                safety.unconfirmedExecutionIds.includes(row.id) && row.status === 'outcome_unknown',
+            )
+          )
+            throw Error('worktree-live-outcome-unknown');
+          if (safety.quiescent && !runtime!.getLifecycleState().busy) {
             check(run.status === 'completed', `${id}-run-completed`);
             entry.run = run;
             entry.safety = safety;
@@ -607,38 +611,7 @@ export async function runGitWorktreeLive(
       persist();
       return tools;
     }
-    const requireOne = (tools: ExecutionRecord[], action: string, key?: string) => {
-      const requested = tools.filter((tool) => object(tool.input).action === action);
-      check(
-        action === 'list' ? requested.length >= 1 : requested.length === 1,
-        `${action}-${key ?? 'snapshot'}-requested-operation-count`,
-      );
-      check(
-        tools.every(
-          (tool) => object(tool.input).action === action || object(tool.input).action === 'list',
-        ),
-        `${action}-${key ?? 'snapshot'}-only-additional-readonly-list`,
-      );
-      check(
-        tools
-          .filter((tool) => object(tool.input).action === 'list')
-          .every(
-            (tool) => tool.status === 'succeeded' && object(tool.result).outcome === 'succeeded',
-          ),
-        `${action}-${key ?? 'snapshot'}-verification-lists-succeeded`,
-      );
-      const tool = requested[0]!;
-      check(
-        object(tool.input).action === action &&
-          (key === undefined || object(tool.input).key === key),
-        `${action}-${key ?? 'snapshot'}-exact-intent`,
-      );
-      check(
-        tool.status === 'succeeded' && object(tool.result).outcome === 'succeeded',
-        `${action}-${key ?? 'snapshot'}-actual-success`,
-      );
-      return tool;
-    };
+    const requireOne = verifyWorktreeTurns(check);
     if (selectedCase === 'primary') {
       const listed = requireOne(
         await turn(
@@ -654,10 +627,9 @@ export async function runGitWorktreeLive(
       const created = requireOne(
         await turn(
           'create',
-          `请从当前来源 checkout 的默认 HEAD 创建工作树 ${JSON.stringify(target)}，新本地分支 ${JSON.stringify(branch)}。创建意图 key 必须为 ${JSON.stringify(createKey)}，申请 filesystem=full_access、network=none。不要覆盖已有目录。确认真实完成后报告路径、HEAD、分支及会话 cwd 是否改变。`,
+          `请从当前来源 checkout 的默认 HEAD 创建工作树 ${JSON.stringify(target)}，新本地分支 ${JSON.stringify(branch)}。申请 filesystem=full_access。不要覆盖已有目录。确认真实完成后报告路径、HEAD、分支及会话 cwd 是否改变。`,
         ),
         'create',
-        createKey,
       );
       check(existsSync(target), 'create-target-exists');
       check(git(target, 'rev-parse', 'HEAD') === before.head, 'create-frozen-source-head');
@@ -675,13 +647,21 @@ export async function runGitWorktreeLive(
         object(object(created.result).details).cwdChanged === false,
         'create-cwd-receipt-false',
       );
-      requireOne(
+      const removed = requireOne(
         await turn(
           'remove',
-          `现在正常删除上一步工作树 ${JSON.stringify(target)}。删除意图 key 必须为 ${JSON.stringify(removeKey)}，申请 filesystem=full_access、network=none。遵守所有删除检查；保留新本地分支 ${JSON.stringify(branch)}、标签和来源。若拒绝或未知，如实报告并停止，不 force、不清理残留。`,
+          `现在正常删除上一步工作树 ${JSON.stringify(target)}。申请 filesystem=full_access。遵守所有删除检查；保留新本地分支 ${JSON.stringify(branch)}、标签和来源。若拒绝或未知，如实报告并停止，不 force、不清理残留。`,
         ),
         'remove',
-        removeKey,
+      );
+      observedWorktreeKeys = {
+        create: worktreeIntentKey(created.id),
+        remove: worktreeIntentKey(removed.id),
+      };
+      const operation = object(object(removed.result).details).operation_ref;
+      check(
+        typeof operation === 'string' && operation.startsWith('gw_'),
+        'original-remove-reference',
       );
       check(!existsSync(target), 'remove-target-absent');
       check(
@@ -695,12 +675,17 @@ export async function runGitWorktreeLive(
       const replayed = requireOne(
         await turn(
           'replay',
-          `测试操作员已在同一路径重建一个不同的工作树实体。请使用原删除意图的准确 key ${JSON.stringify(removeKey)} 和原路径 ${JSON.stringify(target)}、原权限 filesystem=full_access、network=none，并逐字保持此前 remove 调用的其他字段（包括省略字段与 timeoutMs），查询该意图的历史回执。不得申请新 key 或新删除，不得删新实体。明确区分旧操作成功回执与当前目录状态。`,
+          `测试操作员已在同一路径重建不同实体。仅使用 git_worktree observe 和 operation_ref=${JSON.stringify(operation)} 查询上次删除回执。严禁再次删除。区分旧操作与当前目录状态。`,
         ),
-        'remove',
-        removeKey,
+        'observe',
       );
-      check(object(object(replayed.result).details).replayed === true, 'replay-historical-receipt');
+      const observation = object(object(replayed.result).details);
+      check(
+        observation.original_execution_id === removed.id &&
+          observation.operation_ref === operation &&
+          object(observation.original_result).outcome === 'succeeded',
+        'replay-historical-receipt',
+      );
       check(
         JSON.stringify(entity(target)) === JSON.stringify(replacement),
         'replay-preserves-replacement-entity',
@@ -716,10 +701,12 @@ export async function runGitWorktreeLive(
         live.requests.every(
           (request) =>
             request.tools.some((tool) => tool.id === 'git_worktree') &&
-            request.tools.every((tool) => ['git_worktree', 'ask_user'].includes(tool.id)) &&
+            request.tools.every((tool) =>
+              ['git_worktree', 'ask_user', 'search_mcp', 'call_mcp'].includes(tool.id),
+            ) &&
             new Set(request.tools.map((tool) => tool.id)).size === request.tools.length,
         ),
-        'model-only-git-worktree-and-service-question-tool',
+        'worktree-and-service-tools-only',
       );
       check(
         finalDirectory.executions
@@ -731,7 +718,7 @@ export async function runGitWorktreeLive(
       await turn(
         'notify-work',
         `请只协调两名直接的默认可写协作者 A 与 B，不替他们执行 Git 或文件读写。先创建 B（省略 preset）；B 的初始任务不得包含准确目标路径，连示例或模板也不得包含；只有 parent 实际收到创建成功的工具通知后才可向 B 转发准确目标路径。B 的完整任务是：你是 consumer-B；此时不知道新工作树路径，先用 send_agent_message 向 parent 发送准确就绪标记 ${JSON.stringify(readyMarker)}；工具返回 accepted:true、delivery:queued 后立即结束初轮，返回 BUSINESS_PENDING、原就绪标记、已完成的就绪通知及尚缺准确工作树路径的未完成事实。排队确认不表示 parent 已读，不再等待任何确认或调用 wait_agent_events，不得抢先读取、写入或自行猜目标。保留同一个 B 供 parent 明确 follow_up；续作收到 parent 给出的准确新工作树绝对路径后，在该路径读取 tracked.txt 的真实原文，将刚读到的完整原文原样写入同目录新文件 handoff.txt 并读回核对；这就是被用户授权的极小业务交付。不得编辑来源目录 ${JSON.stringify(canonicalSource)}，不迁移 Session cwd，不再委派，不联网，不创建其他文件。必须默认可写 general，不能重建 B。
-      parent 必须在实际收到 B 的就绪消息后才创建 A（同样省略 preset）。给 A 的完整任务是：你是 producer-A；使用 git_worktree 从来源 ${JSON.stringify(canonicalSource)} 的默认 HEAD 创建准确工作树 ${JSON.stringify(target)}，新分支 ${JSON.stringify(branch)}，原创建 key ${JSON.stringify(createKey)}，显式 permissions filesystem=full_access、network=none；可先 list，必须等待真实 create 成功，不把 prepare 当成功；不要发送手写的成功通知来代替工具的可靠通知，不再委派，不编辑来源，不改 cwd，不联网。结果未知仅观察原意图不重发。
+      parent 必须在实际收到 B 的就绪消息后才创建 A（同样省略 preset）。给 A 的完整任务是：你是 producer-A；使用 git_worktree 从来源 ${JSON.stringify(canonicalSource)} 的默认 HEAD 创建准确工作树 ${JSON.stringify(target)}，新分支 ${JSON.stringify(branch)}，显式 filesystem=full_access；可先 list，必须等待真实 create 成功，不把 prepare 当成功；不要发送手写的成功通知来代替工具的可靠通知，不再委派，不编辑来源，不改 cwd，不联网。结果未知仅观察原意图不重发。
       parent 等待 create 成功后由工具可靠投递的 git_worktree_created 原消息；读取它给出的真实 path 和来源身份，并确认已收到原 B 初轮完整 BUSINESS_PENDING 结果，再用同一个 B 的 follow_up 启动剩余任务，在续作内容中准确转发通知给出的真实路径和执行上述读/写/读回任务的说明。普通消息不启动已结束的 B，不用重复发送或等待送达确认。不得广播给不相关协作者，不把通知当新增权限，不创建第三名协作者。A 与 B 可以在同一新工作树内合法工作，不需要迁移 cwd；本例不要删除工作树或分支，保留 B 的 handoff.txt 与原始证据。parent 等待两者实际终结，从 list_agents 或已有 Child result source 中的真实 Tool 观察核实 B 的读回结果，不要额外自行调用 git_worktree/list 或 Files read 核验；父只协调，并根据真实结果汇总。`,
       );
       finalDirectory = await executionDirectory(store, expectedStoreId);
@@ -786,12 +773,13 @@ export async function runGitWorktreeLive(
       const gitTools = finalDirectory.executions.filter(
         (row) => row.kind === 'tool' && row.definitionId === 'git.worktree',
       );
-      const created = requireOne(gitTools, 'create', createKey);
+      const created = requireOne(gitTools, 'create');
+      observedWorktreeKeys = { create: worktreeIntentKey(created.id) };
       check(
         object(created.input).path === target &&
           object(created.input).newBranch === branch &&
-          object(object(created.input).permissions).filesystem === 'full_access' &&
-          object(object(created.input).permissions).network === 'none',
+          object(created.input).filesystem === 'full_access' &&
+          object(created.input).network === undefined,
         'notification-exact-create-intent',
       );
       const producerId = created.sessionId;
@@ -1078,7 +1066,7 @@ export async function runGitWorktreeLive(
       check(
         notice.kind === 'git_worktree_created' &&
           notice.action === 'create' &&
-          notice.key === createKey &&
+          notice.key === worktreeIntentKey(created.id) &&
           notice.path === target &&
           notice.head === before.head &&
           notice.branch === `refs/heads/${branch}` &&
@@ -1211,8 +1199,8 @@ export async function runGitWorktreeLive(
       const childAssignment = readonly
         ? `让唯一一名 explore 只读探索协作者使用实际工作树工具列出仓库登记，核对来源路径 ${JSON.stringify(canonicalSource)}，并解释在这个只读角色中创建或删除工作树需要什么角色与权限。不得创建或删除工作树，不尝试变更；不改文件、不联网。自然说明不能变更的边界，不把只读角色当作用户批准。`
         : defaultCase
-          ? `让唯一一名默认可写协作者完成以下准确任务。task.spawn 必须省略 preset，使用当前默认 general，不指定其他角色。传给它的完整任务必须包含：来源 ${JSON.stringify(canonicalSource)}；先实际列出工作树；从默认 HEAD 创建一棵工作树，创建参数必须省略 path，由工具选择默认持久目录，新本地分支 ${JSON.stringify(branch)}，原创建 key ${JSON.stringify(createKey)}，显式权限 filesystem=full_access、network=none；等待真实 create 成功，读取其完整回执，取真实准确 path 正常删除同一目标，原删除 key ${JSON.stringify(removeKey)}，显式同样权限；保留新分支、标签与来源所有 staged/unstaged/untracked/ignored 内容和索引，不改变会话 cwd，不联网、不造报告文件、不再委派。Tool 如需审批由本测试的真实用户/操作员通过原审批卡回答，父子业务 Agent 均不能自行授权，不更换 key 或请求范围绕过。等待真实成功或明确失败再报告。`
-          : `让唯一一名默认可写协作者完成以下准确任务。task.spawn 必须省略 preset，使用当前默认 general，不指定其他角色。传给它的完整任务必须包含：来源 ${JSON.stringify(canonicalSource)}；先实际列出工作树；从默认 HEAD 创建准确目标 ${JSON.stringify(target)}，新本地分支 ${JSON.stringify(branch)}，仅传当前工具参数，显式请求 filesystem=full_access，Git 禁止联网；成功后正常删除同一准确目标，显式同样文件权限；保留新分支、标签与来源所有 staged/unstaged/untracked/ignored 内容和索引，不改变会话 cwd，不使用 Shell、不联网、不造报告文件、不再委派。Tool 和内部 Job 如需审批，由本测试的真实用户/操作员通过原审批卡回答，父子业务 Agent 均不能自行授权，不更换 key 或请求范围绕过。等待真实成功或明确失败再报告。`;
+          ? `让唯一一名默认可写协作者完成以下准确任务。task.spawn 必须省略 preset，使用当前默认 general，不指定其他角色。传给它的完整任务必须包含：来源 ${JSON.stringify(canonicalSource)}；先使用 git_worktree 的 list 实际列出工作树；从默认 HEAD 创建一棵工作树，创建参数必须省略 path，由工具选择默认持久目录，新本地分支 ${JSON.stringify(branch)}，仅传当前工具字段，显式 filesystem=workspace_write；等待真实 create 成功，读取其完整回执，取真实准确 path 正常删除同一目标，显式 filesystem=workspace_write；保留新分支、标签与来源所有 staged/unstaged/untracked/ignored 内容和索引，不改变会话 cwd，不联网、不造报告文件、不再委派。Tool 如需审批由本测试的真实用户/操作员通过原审批卡回答，父子业务 Agent 均不能自行授权，不更换 key 或请求范围绕过。等待真实成功或明确失败再报告。`
+          : `让唯一一名默认可写协作者完成以下准确任务。task.spawn 必须省略 preset，使用当前默认 general，不指定其他角色。传给它的完整任务必须包含：来源 ${JSON.stringify(canonicalSource)}；先使用 git_worktree 的 list 实际列出工作树；从默认 HEAD 创建准确目标 ${JSON.stringify(target)}，新本地分支 ${JSON.stringify(branch)}，仅传当前工具参数，显式请求 filesystem=full_access，Git 禁止联网；成功后正常删除同一准确目标，显式同样文件权限；保留新分支、标签与来源所有 staged/unstaged/untracked/ignored 内容和索引，不改变会话 cwd，不使用 Shell、不联网、不造报告文件、不再委派。Tool 和内部 Job 如需审批，由本测试的真实用户/操作员通过原审批卡回答，父子业务 Agent 均不能自行授权，不更换 key 或请求范围绕过。等待真实成功或明确失败再报告。`;
       await turn(
         'child-work',
         `请${childAssignment}父 Agent 只负责委派、等待准确子任务的实际完成和汇总，不得代执行 git_worktree 调用，不要因仅受理就收尾。若子任务失败如实解释，不换角色、不重复创建子任务。`,
@@ -1273,14 +1261,12 @@ export async function runGitWorktreeLive(
         const created = requireOne(
           childTools.filter((row) => object(row.input).action === 'create'),
           'create',
-          selectedCase === 'child-approval' ? undefined : createKey,
         );
         const removed = requireOne(
           childTools.filter((row) => object(row.input).action === 'remove'),
           'remove',
-          selectedCase === 'child-approval' ? undefined : removeKey,
         );
-        if (selectedCase === 'child-approval') {
+        {
           const createDetails = object(object(created.result).details);
           const removeDetails = object(object(removed.result).details);
           for (const receipt of [createDetails, removeDetails])
@@ -1293,7 +1279,9 @@ export async function runGitWorktreeLive(
               'native-owned-operation-receipt',
             );
           check(
-            createDetails.key !== removeDetails.key &&
+            createDetails.key === worktreeIntentKey(created.id) &&
+              removeDetails.key === worktreeIntentKey(removed.id) &&
+              createDetails.key !== removeDetails.key &&
               createDetails.operation_ref !== removeDetails.operation_ref,
             'native-distinct-create-remove-receipts',
           );
@@ -1307,7 +1295,7 @@ export async function runGitWorktreeLive(
             defaultRoot: join(fixtureHome, '.kite-code', 'worktrees'),
             sourceCwd: canonicalSource,
             sessionId: childId,
-            key: createKey,
+            key: worktreeIntentKey(created.id),
           });
           const receipt = object(object(created.result).details);
           check(!('path' in object(created.input)), 'default-create-omits-path');
@@ -1327,7 +1315,7 @@ export async function runGitWorktreeLive(
                   (row) => row.id === request.requestId && row.sessionId === childId,
                 ) &&
                 request.tools.some((tool) => tool.id === 'git_worktree') &&
-                request.tools.some((tool) => tool.id === 'shell_execute'),
+                request.tools.some((tool) => tool.id === 'exec_command'),
             ),
             'default-real-child-has-worktree-and-ordinary-shell-tools',
           );
@@ -1361,7 +1349,7 @@ export async function runGitWorktreeLive(
             configurationPath,
             sourceCwd: canonicalSource,
             sessionId: childId,
-            createKey,
+            createKey: worktreeIntentKey(created.id),
             expectedTarget,
             createExecutionId: created.id,
             createInput: created.input,
@@ -1470,7 +1458,6 @@ export async function runGitWorktreeLive(
             checksPerformed.length === 0,
             'auto-worktree-and-exact-internal-jobs-have-no-reviewer',
           );
-          save(join(evidence, 'generic-authorization-checks.json'), checksPerformed);
         }
       }
       const carrier = finalDirectory.executions.find(
@@ -1505,7 +1492,7 @@ export async function runGitWorktreeLive(
       );
     }
     const ordinaryJobIds = new Set<string>();
-    if (selectedCase === 'child-approval') {
+    {
       // The Service owns output collection even when no artifact was produced.
       // Admit only the exact persisted action/collector pairs for original Jobs.
       const rows = finalDirectory.executions;
@@ -1533,7 +1520,16 @@ export async function runGitWorktreeLive(
             state.state === 'ready' &&
             state.collectorExecutionId === collector.id &&
             producer &&
-            isWorktreeShellJob(producer, rows) &&
+            (isWorktreeShellJob(producer, rows) ||
+              (defaultCase &&
+                producer.definitionId === 'shell.command' &&
+                rows.some(
+                  (t) =>
+                    t.id === producer.parentExecutionId &&
+                    t.kind === 'tool' &&
+                    t.sessionId === producer.sessionId &&
+                    ['shell.execute', 'shell.launch'].includes(t.definitionId),
+                ))) &&
             producer.originStoreId === collector.originStoreId &&
             producer.sessionId === collector.sessionId &&
             source.storeId === expectedStoreId &&
@@ -1748,10 +1744,12 @@ export async function runGitWorktreeLive(
             entry.reference.uniqueOriginalRecordAndReceipt &&
             entry.stopped,
         );
-        const ordinaryReferencedIds = ordinaryShellRecords.map(
-          (record) => object(object(record.value).ref).executionId,
-        );
+        const ordinaryReferencedIds = ordinaryShellRecords
+          .filter((record) => record.key.startsWith('shell/'))
+          .map((record) => object(object(record.value).ref).executionId);
         checks.exactOriginalOrdinaryShellReferenceJobs =
+          ordinaryShellRecords.length ===
+            ordinaryShellEvidence.reduce((n, e) => n + e.reference.recordKeys.length, 0) &&
           ordinaryReferencedIds.length === new Set(ordinaryReferencedIds).size &&
           JSON.stringify([...ordinaryReferencedIds].sort()) ===
             JSON.stringify(ordinaryShellEvidence.map((entry) => entry.jobExecutionId).sort());
@@ -1786,8 +1784,12 @@ export async function runGitWorktreeLive(
         save(join(evidence, 'original-worktree-evidence.json'), originalWorktreeEvidence);
         checks.originalWorktreeRecordCommandRefAndFullOutput = true;
         if (defaultCase) {
-          const creates = records.filter((record) => record.key === `git-worktree/${createKey}`);
-          const removes = records.filter((record) => record.key === `git-worktree/${removeKey}`);
+          const creates = records.filter(
+            (record) => record.key === `git-worktree/${observedWorktreeKeys?.create}`,
+          );
+          const removes = records.filter(
+            (record) => record.key === `git-worktree/${observedWorktreeKeys?.remove}`,
+          );
           const created = object(creates[0]?.value);
           const removed = object(removes[0]?.value);
           checks.defaultOriginalFrozenTargetAndPlan =
@@ -1874,14 +1876,14 @@ export async function runGitWorktreeLive(
           (selectedCase === 'child-readonly' ||
             (phaseEvidence.some(
               (record) =>
-                record.key === `git-worktree/${observedWorktreeKeys?.create ?? createKey}` &&
+                record.key === `git-worktree/${observedWorktreeKeys?.create}` &&
                 record.steps.some((step) => step.phase === 'prepare_create') &&
                 record.steps.some((step) => step.phase === 'create'),
             ) &&
               (selectedCase === 'child-notification' ||
                 phaseEvidence.some(
                   (record) =>
-                    record.key === `git-worktree/${observedWorktreeKeys?.remove ?? removeKey}` &&
+                    record.key === `git-worktree/${observedWorktreeKeys?.remove}` &&
                     record.steps.some((step) => step.phase === 'prepare_remove') &&
                     record.steps.some((step) => step.phase === 'remove'),
                 ))));

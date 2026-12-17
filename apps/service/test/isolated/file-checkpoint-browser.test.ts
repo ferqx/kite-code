@@ -242,16 +242,17 @@ test('Cookie Browser reads actual default checkpoints, keyset preview and origin
     for (const request of requests)
       expect(request.tools.map((tool) => tool.function.name).sort()).toEqual([
         'ask_user',
+        'call_mcp',
         'edit_file',
         'follow_up_agent',
         'interrupt_agent',
         'list_agents',
         'read_file',
         'reinspect_images',
+        'search_mcp',
         'send_agent_message',
         'spawn_agent',
         'view_images',
-        'wait_agent',
         'web_fetch',
         'write_file',
       ]);
@@ -328,7 +329,7 @@ test('Cookie Browser reads actual default checkpoints, keyset preview and origin
     expect(
       model.request.messages.some(
         (message) =>
-          message.role === 'user' &&
+          message.role === 'system' &&
           message.content ===
             `<project-instructions role="workspace-context">\nAGENTS.md\n${agents}\n</project-instructions>`,
       ),

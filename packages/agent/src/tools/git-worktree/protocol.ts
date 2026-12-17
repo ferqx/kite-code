@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { isAbsolute, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, resolve } from 'node:path';
 import type { Json } from '../../extensions';
 import { canonicalJson } from '../../json';
 import { isolatedNodeRuntimeArgument } from '../../platform/runtime';
@@ -65,6 +65,22 @@ export function resolveDefaultWorktreeTarget(input: {
 }): string {
   const { defaultRoot, ...identity } = input;
   return resolve(defaultRoot, `worktree-${digest(identity)}`);
+}
+// Linux bind mounts and Windows capabilities require an existing writable
+// directory. Give the fixed worker its own container, never the shared namespace.
+export function resolveToolWorktreeTarget(
+  input: Parameters<typeof resolveDefaultWorktreeTarget>[0],
+  platform: NodeJS.Platform = process.platform,
+) {
+  const slot = resolveDefaultWorktreeTarget(input);
+  return platform === 'linux' || platform === 'win32' ? resolve(slot, 'checkout') : slot;
+}
+export function worktreeContainerRoot(target: string) {
+  const slot = dirname(target);
+  if (process.platform === 'darwin') return slot;
+  if (basename(target) !== 'checkout' || !/^worktree-[a-f0-9]{64}$/.test(basename(slot)))
+    throw new AgentError('worktree_target_changed');
+  return dirname(slot);
 }
 export function validateResolvedWorktreeTarget(value: unknown): value is ResolvedWorktreeTarget {
   return (
@@ -638,6 +654,7 @@ function validateDetails(value: Record<string, Json>, phase: WorktreePhase): boo
       'code',
       'message',
       'observed',
+      'checkoutIdentity',
       'owner',
       'gitExitCode',
       'diagnostic',
@@ -673,6 +690,11 @@ function validateDetails(value: Record<string, Json>, phase: WorktreePhase): boo
     return false;
   for (const key of ['detached', 'removed'])
     if (value[key] !== undefined && typeof value[key] !== 'boolean') return false;
+  if (
+    value.checkoutIdentity !== undefined &&
+    (phase !== 'create' || !identity(value.checkoutIdentity))
+  )
+    return false;
   if (value.gitExitCode !== undefined && !Number.isInteger(value.gitExitCode)) return false;
   if (value.failure !== undefined && !validWorktreeFailure(value.failure)) return false;
   if (

@@ -104,8 +104,9 @@ async function scenario(input: {
     const expectedStoreId = (await store.getMetadata()).storeId;
     const parent = createFixedModel([
       call('spawn_agent', {
-        prompt: 'Inspect the workspace read-only.',
-        ...(input.role === 'general' ? {} : { preset: input.role }),
+        task_name: 'inspect',
+        message: 'Inspect the workspace read-only.',
+        ...(input.role === 'general' ? {} : { agent_type: input.role }),
       }),
       [finish],
     ]);
@@ -159,7 +160,6 @@ async function scenario(input: {
       workspaceId: 'w',
       mode: input.mode,
       trusted: true,
-      nativeShellRead: input.shell,
     });
     await runtime.submitCommand({
       expectedStoreId,

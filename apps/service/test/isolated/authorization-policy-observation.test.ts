@@ -19,7 +19,7 @@ const finish: ModelEvent = {
   reason: 'stop',
   usage: { inputTokens: 1, outputTokens: 1 },
 };
-for (const scenario of ['reused_approval', 'timeout_continue'] as const)
+for (const scenario of ['reused_approval', 'timeout'] as const)
   test(`actual ${scenario} policy observation survives Store, HTTP, Native and Cookie Browser`, async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-policy-http-')));
     const profile = { dataRoot: root, profile: 'owned' };
@@ -35,7 +35,7 @@ for (const scenario of ['reused_approval', 'timeout_continue'] as const)
     ]);
     const reviewer: ModelAdapter = {
       async *stream() {
-        if (scenario === 'timeout_continue') await Bun.sleep(150);
+        if (scenario === 'timeout') await Bun.sleep(150);
         yield {
           type: 'text_delta',
           text: JSON.stringify({
@@ -56,7 +56,7 @@ for (const scenario of ['reused_approval', 'timeout_continue'] as const)
         version: '1',
         modelId: 'reviewer',
         model: reviewer,
-        timeoutMs: scenario === 'timeout_continue' ? 40 : 1000,
+        timeoutMs: scenario === 'timeout' ? 40 : 1000,
       },
       permissions: createPermissionPolicy({
         readPolicy: () => ({
@@ -158,6 +158,31 @@ for (const scenario of ['reused_approval', 'timeout_continue'] as const)
         request: { kind: 'run.start', content: 'Perform the governed local operation twice.' },
       });
       await runtime.waitForCommand('work');
+      if (scenario === 'timeout') {
+        expect(effects).toBe(0);
+        const tools = (await store.listExecutions('s')).filter((row) => row.kind === 'tool');
+        expect(tools).toHaveLength(2);
+        for (const tool of tools) {
+          for (const observed of [
+            tool,
+            await client.getExecution(tool.id),
+            (await client.getView('s')).executions.find((row) => row.id === tool.id),
+            (await browser.getView('s')).executions.find((row) => row.id === tool.id),
+          ]) {
+            expect(observed).toMatchObject({
+              status: 'failed',
+              authorization: { dispatched: false },
+            });
+            expect(observed?.authorization?.policy).toBeUndefined();
+          }
+        }
+        const logs = await client.listSessionLogs('s', { afterCursor: '0' });
+        expect(
+          await browser.listSessionLogs('s', { afterCursor: '0', upperCursor: logs.upperCursor }),
+        ).toEqual(logs);
+        expect(logs.entries.some((row) => row.type === 'authorization.policy')).toBe(false);
+        return;
+      }
       expect(effects).toBe(2);
       const actual = (await store.listExecutions('s')).find(
         (e) => e.authorization?.policy?.reason === scenario,

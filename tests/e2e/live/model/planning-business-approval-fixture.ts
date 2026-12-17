@@ -232,18 +232,47 @@ export function verifyPlanningBusinessEvidence(evidence: PlanningBusinessEvidenc
     (entry.nextMode ?? entry.mode) === 'auto' ? 1 : 0,
     'exact_default_review_count',
   );
+  let confirmedByUser = false;
   for (const check of checks) {
     assert.equal(check.status, 'succeeded', 'reviewer_failed_or_timed_out');
     const output = object(object(check.result).authorizationCheckOutput);
     assert.equal(output.version, 1);
-    assert.equal(object(output.answer).decision, 'approve_once');
+    if (object(output.answer).decision === 'ask_user') {
+      const shell = shells[0]!;
+      const binding = shell.interactionBinding;
+      assert(
+        binding && shell.authorization?.check?.executionId === check.id,
+        'original_check_and_card_missing',
+      );
+      const card = interactions.find((row) => row.id === binding.interactionId);
+      assert(
+        card &&
+          card.kind === 'approval' &&
+          card.sessionId === shell.sessionId &&
+          card.executionId === shell.id &&
+          card.state === 'answered' &&
+          card.acceptedDecisionRevision === binding.decisionRevision,
+        'wrong_shell_approval',
+      );
+      assert.deepEqual(card.answer, { kind: 'approval', decision: 'approve', optionId: 'once' });
+      confirmedByUser = true;
+    } else assert.equal(object(output.answer).decision, 'approve_once');
     assert.equal(object(output.target).executionId, shells[0]!.id, 'review_target_mismatch');
-    assert.equal(object(object(check.result).timing).budgetMs, 24000);
+    assert.equal(object(object(check.result).timing).budgetMs, 60_000);
   }
-  const targetDecisions = interactions.filter((row) => row.kind === 'approval');
+  // The child card is also projected in the parent. Count the stored decision once.
+  const targetDecisions = [
+    ...new Map(
+      interactions.filter((row) => row.kind === 'approval').map((row) => [row.id, row]),
+    ).values(),
+  ];
   assert.equal(
     targetDecisions.length,
-    (entry.nextMode ?? entry.mode) === 'accept_edits' && entry.external ? 2 : 0,
+    confirmedByUser
+      ? 1
+      : (entry.nextMode ?? entry.mode) === 'accept_edits' && entry.external
+        ? 2
+        : 0,
     'exact_tool_approval_count',
   );
   return { checks: checks.length, toolCards: targetDecisions.length, nativeJobs: jobs.length };
@@ -405,6 +434,11 @@ export async function runPlanningBusinessCase(options: {
         input: { plan_ref: planRef! },
       };
     if (step === 2)
+      return {
+        name: 'update_plan_progress',
+        input: { plan_ref: planRef!, progress_ref: null, step_id: 'effect', status: 'running' },
+      };
+    if (step === 3)
       return entry.actor === 'main'
         ? shellCall
         : {
@@ -415,7 +449,7 @@ export async function runPlanningBusinessCase(options: {
               message: `Perform only this owned command: ${command}. ${entry.actor === 'explore' ? 'Read only; do not write.' : 'Append exactly once.'} Do not spawn another agent.`,
             },
           };
-    if (step >= 3) {
+    if (step >= 4) {
       const progress = object(
         (
           await store.getExtensionRecord({
@@ -434,8 +468,11 @@ export async function runPlanningBusinessCase(options: {
               .map((session) => store!.getView(session.id)),
           )
         ).flatMap((view) => view.runs);
-        if (!childRuns.length || childRuns.some((run) => run.isActive))
-          return { name: 'wait_agent', input: { timeout_ms: 1000 } };
+        if (!childRuns.length || childRuns.some((run) => run.isActive)) {
+          // A deliberately refused grandchild cannot trigger completion guidance.
+          // Keep observing the original child through the public status tool.
+          return options.attemptUnavailableGrandchild ? { name: 'list_agents', input: {} } : null;
+        }
       }
       const rows = await store.listExecutions('s');
       const spawn = rows.find(
@@ -459,7 +496,13 @@ export async function runPlanningBusinessCase(options: {
         name: 'update_plan_progress',
         input: {
           plan_ref: planRef!,
-          progress_ref: null,
+          progress_ref: object(
+            object(
+              rows.find(
+                (row) => row.definitionId === 'planning.update' && row.status === 'succeeded',
+              )?.result,
+            ).details,
+          ).progress_ref!,
           step_id: 'effect',
           status: 'completed',
           execution_id: operation.id,
@@ -767,7 +810,7 @@ export async function runPlanningBusinessCase(options: {
     const completionEvidence =
       entry.actor === 'main'
         ? 'copy the original successful exec_command Execution ID verbatim; it is not the numeric shell session_id'
-        : 'call wait_agent for the original child and read its completed event; copy that event’s dispatch_id verbatim (it is the parent Session’s terminal child Job Execution ID), not the child ID or any execution_id quoted inside the child’s result';
+        : 'use the parent Session’s original completed child Job execution ID from the delivered report or completion diagnostic. Do not use the child ID or an execution_id quoted inside the child’s result';
     const task = entry.question
       ? `Before any effect use ask_user for exactly one question about whether to perform this owned test effect. ${entry.mode === 'full' ? 'Make it a free-text question; omit options or use an empty array.' : 'Use three choices Approve, Deny and Defer with a short description each.'} Wait for my original answer. If the choice or free-text answer is Approve, ${exactShellStep} No other command or effect.`
       : `This is one bounded tool/permission verification. Save a plan with one step whose id is effect; request_plan_review for the exact plan version/digest and wait for my answer. Do not choose or change permission mode. After approval: ${entry.actor === 'main' ? exactShellStep : `spawn exactly one ${entry.actor} agent and tell it: ${exactShellStep} It must ${entry.actor === 'explore' ? 'read only' : 'append exactly once'} and cannot spawn. Wait for its actual terminal result.`} Then use update_plan_progress with step_id:"effect", status:"completed", complete_plan:true, and execution_id from the correct original receipt: ${completionEvidence}. Setting the step completed alone does not complete the plan. If its identity is unavailable, report the missing evidence rather than inventing an ID or re-executing the effect. Do not repeat the effect. No other paths, network or effects. Tool/permission results matter; no special final response format is required.`;

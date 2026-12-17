@@ -11,6 +11,8 @@
 
 2026-10-26 已按用户要求删除除 `apps/kite-cli` 外的旧架构模块。当前实现由[现行 workspace 边界](unified-agent-boundary.md)及各现行 owner 定义；本文指向删除前固定 revision 的源码、旧模块机制和旧测试仅供历史追溯，不再是可运行入口。仍适用的授权、未知结果、恢复、数据保护与发布资格约束继续生效，删除源码不表示这些门禁已经通过。
 
+[项目初始化](../../apps/service/src/http/server/register-sessions.ts)只对显式添加请求写入原主体的首次工作区信任，限定在 revision 为零的未授权目录。已撤销或身份变化不覆盖。工作树删除准备与 Job 派发共用[范围解析](../../packages/agent/src/tools/git-worktree/paths.ts)，派发仍核对原操作归属与实际目录。
+
 ## 当前 V1.3 正式授权
 
 默认通用 Auto 审核使用 [Markdown 请求](../../packages/agent/src/permissions/README.md#默认通用-auto-审核请求)。Core 根据发起当前调用的业务模型和实际被选会话核对对话来源，按截至该调用的持久顺序收录用户正文、助手回复和已核实问答。当前生效的计划须匹配本会话批准记录的 ID、版本和摘要，以及当前选区中该次审阅的工具结果位置。首次审核封存原材料、请求正文与准确目标，恢复和历史读取沿原封存；旧检查若缺少当前对话或已批准计划，不能替代新请求。最终派发仍核现行策略和准确目标，独立 Shell 审核及工具独立人工确认沿各自合同。
@@ -20,6 +22,8 @@
 计划业务人答和 Tool 权限分别满足。`/plan` 或 Planning 显式 review 在三模式均要原准确计划的人答，不选择 mode 或派生权限 ceiling；答复期间单纯模式切换不替换原卡或重答，信息接纳保原 stamp 并独立核当前控制 CAS。工具 owner 可在资源前沿原 approval once 声明单次执行确认，仅消费准确当前调用及已冻结封闭内部 Job 的普通挑战；每一策略参与方须明确支持，硬拒绝、当前能力与信任、来源、父子上限、取消和最终 SQL 仍核验。信息 receipt 不得转换成该证明；准确步骤一次消费、不跨 Run／兄弟复用，持资源时不等人。负责合同与最终验证归[权限 owner](../../packages/agent/src/permissions/README.md)、[Interaction owner](../../packages/agent/src/storage/sqlite/interactions/README.md)和[Planning owner](../../packages/agent/src/business/planning/README.md)。
 
 能力身份以真实注册的 kind／定义／版本为准，Service 在同一注册项绑定所属描述器；普通权限和 Planning 共用路由，Model 使用静态描述，不向 Shell／Files／Task 广播请求。动态事实若改写身份则失败关闭，不能通过合并顺序覆盖另一能力的效果或硬限制。注册描述只提供事实，审批决定、工具交集与最终派发证明保持独立；具体装配及分支回归归[Service owner](../../apps/service/README.md#默认装配与业务规则归属)。
+
+自动审批读取 MCP 资源或获取提示词时，可依据[已核对的目录条目](../../packages/agent/src/mcp/model-reference.ts)识别原引用对应的目标。目标标签作为不可信数据，不转发目录正文，来源不足不推定允许。
 
 能力描述可接收本次已经读取、校验的 policy 隔离副本，不能修改原授权判定，也不凭宿主根偏好重新推断模式。默认 Auto 的普通 Files 工作区读取、写入和编辑在原生范围核实后直接执行。工作区身份来自会话实际执行根，本方免审不覆盖 Planning、独立策略或父子权限上限。普通外部文件在请求批准下先人批，在有效 Full 下直接执行。Auto 下外部写入和编辑先自动审核，外部文本在全部硬门禁后先隔离读取，实际缺失直接反馈、存在正文通过审核与最终派发后释放原快照。独立人工要求不提前读取，预读不产生 ToolResult、公开 Artifact 或正文日志；拒绝、取消、技术失败丢弃快照。执行仍须核最终证明中所有实际父子权限叶与独立 Planning 业务门禁、准确能力与目标 revision；Full 不覆盖 trust、工具集合、硬限制或 Profile／运行资产保护。会话 Output／Plan／Input 的准确私有边界优先于通用外部适配，普通外部文件不纳入 Workspace checkpoint。原生 CAS、取消、发布未知与禁止重放合同保持，具体能力和验证范围归[权限 owner](../../packages/agent/src/permissions/README.md)与[Service 装配](../../apps/service/README.md#默认装配与业务规则归属)。
 
@@ -31,7 +35,7 @@ Shell 只读证明按固定 rg 的实际参数取值消费，执行 hooks、外�
 
 默认 Shell 风险行为与实际 Tool／Job 对象及准确 kind／id／version 在可信宿主登记，其他工具只能使用自身已登记行为；普通 Extension／MCP 元数据和配置文本不能注册。Run 冻结实际 reviewer preset、预算、checker 与行为 contractRef／configurationDigest。新版恢复缺失或无法重建时明确失败，不推断旧 Run 缺省；完整结果只读原封存回执，不调用当前解释器或 Provider。工具行为的 prepareReview／interpretReview 负责领域材料与映射，Core 不按工具名选择算法；check.behavior 由策略明确选择，混合独立检查不能借 Shell 解释器替代。
 
-默认 Shell 风险审核采用独立 low reasoning preset，不发送输出 token 上限。`autoApproval.timeoutMs` 为单次请求期限，默认 30000 毫秒；总预算为其两倍，覆盖同操作等待、准备、队列与全部 Provider 尝试。超时保存 `authorization_check_timeout`，原 Shell 无派发、无人工卡，业务模型收到该次未执行的结果。任一参与策略要求停止时，组合策略也停止。SQLite 按原检查截止时间拒绝迟到的完整决定，也拒绝该检查签发、继承或通过人工消费超时执行依据。模型传输、空输出、无效答案和提供商截断仍各自保存准确原因。所有实际审批模型检查（含 Shell 风险审核、Files 与 MCP）仅在有明确超时／断连证据时最多重试一次，总计至多两次；裸 `stream_incomplete`、未知异常、协议／格式错误、拒绝、人工决定和取消不取得重试资格。技术失败与重试耗尽均停止，不产生 `timeout_continue`，不重放原工具、不恢复冷检查。各尝试独立缓冲并记录脱敏审计及可得 usage，只有完整成功尝试可形成回执，详细限制归[权限 owner](../../packages/agent/src/permissions/README.md#有界审批模型重试)。
+默认 Shell 风险审核采用独立 low reasoning preset，不发送输出 token 上限。[审核指令](../../packages/agent/src/shell-risk-review.ts)允许将当前工作区或工作树内与目标相关的窄范围只读核对判为符合任务范围。文件名本身不提供授权，不增加命令白名单，宿主仍独立执行风险与授权的判定规则。`autoApproval.timeoutMs` 为单次请求期限，默认 30000 毫秒；总预算为其两倍，覆盖同操作等待、准备、队列与全部 Provider 尝试。超时保存 `authorization_check_timeout`，原 Shell 无派发、无人工卡，业务模型收到该次未执行的结果。任一参与策略要求停止时，组合策略也停止。SQLite 按原检查截止时间拒绝迟到的完整决定，也拒绝该检查签发、继承或通过人工消费超时执行依据。模型传输、空输出、无效答案和提供商截断仍各自保存准确原因。所有实际审批模型检查（含 Shell 风险审核、Files 与 MCP）仅在有明确超时／断连证据时最多重试一次，总计至多两次；裸 `stream_incomplete`、未知异常、协议／格式错误、拒绝、人工决定和取消不取得重试资格。技术失败与重试耗尽均停止，不产生 `timeout_continue`，不重放原工具、不恢复冷检查。各尝试独立缓冲并记录脱敏审计及可得 usage，只有完整成功尝试可形成回执，详细限制归[权限 owner](../../packages/agent/src/permissions/README.md#有界审批模型重试)。
 
 Windows 桌面选择 PowerShell 时，真实 AST 分析提供已知的写入、联网、委托和无法确认的效果。Auto 将准入通过且效果未明的调用交给同一 Shell 风险审核，high 仅在明确授权且范围匹配时自动通过，范围待确认时核验原调用的人工授权。请求批准模式对需要人批的调用收取准确的本次人工批准。审批绑定解释器与分析资产、命令、工作目录和独立文件／联网范围。已识别的系统委托在 Shell 准入时拒绝。派发复核当前身份及父子范围，实际监督和证据归 [Windows Shell 沙箱](windows-shell-sandbox.md)。
 
@@ -228,6 +232,10 @@ Shell invocation；Workspace 外 destructive、提权、关键系统删除、cre
 内置自动审核请求不指定最大输出 token 数，业务模型的输出上限仅作用于业务请求。提供商限制、审核期限和完整输出校验仍生效。默认 MCP 自动审核结合任务目的判断必要的有限关联读取，明确区分只读探索、写入和对外影响。工具的四种布尔提示只辅助解释效果。[同一任务的参数匹配](../../packages/agent/src/storage/sqlite/authorization-mcp-matches.ts)不携带历史正文，不扩充授权，随原检查封存。未匹配不推定拒绝或批准。默认 MCP 检查对已核实且无新依据的同轮重复拒绝可返回 `mcp_unchanged_review_refusal`，不新建模型审核，不派发。策略快照摘要只用于判断重复拒绝，不授予任何执行权限。审核请求展开时省略临时副本中不进入 Markdown 的原模型输入和命令，持久材料和复核不变。全局连接不共享任务授权。独立 Shell 风险合同、人工要求与最终派发核验不变。
 
 当前准确动态 Tool 的 `untrustedMcpTool` 是闭合、有限且明确不可信的语义材料。Core 校验结构，将 canonical 字段显式纳入原 policy revision 并封存进 `check.request`，任务投影保留父子各贡献；重试、结果恢复与最终派发继续核同一输入、Session、工具版本和真实目录。描述有界并标完整性，schema 仅保结构且标不完整／省略，不能据此捏造未提供的实际效果或安全结论；名称与描述不是自动脱敏文本，连接配置与凭据不被附带。具体形状、数据边界及验证归[权限 owner](../../packages/agent/src/permissions/README.md)与[MCP owner](../../packages/agent/src/mcp/README.md)。
+
+## 工作区与执行根
+
+显式项目添加仅初始化项目本身的信任。外部 Skill 授权、项目撤销和物理根身份单独校验。工作树归属只取当前 Store 的同项目创建事实。项目登记、会话切根和桌面首发交接核对目标是否落入正在删除的目录，其他项目可独立推进。删除在一次 Store 读取中核验目标占用，其他会话的消息或历史数量不会触发重试。固定 Git Worker 的目标分配权限不传给普通命令。直接打开或切换到关联工作树时，普通 Shell 的 workspace_write 包含双向登记核实的 Git 公共目录，其路径和目录身份参与同一命令摘要。即使目录暂缺，模型和目录无关工具的派发也核对会话当前执行根版本。网页请求始终使用同一组持久权限记录。退出只向已登记的原根提交切换，显式中断和默认重开对未发布的切换均配对取消结果。[工作树](../../packages/agent/src/tools/git-worktree/README.md) · [执行器](../../packages/agent/src/jobs/README.md)
 
 ## Shell 逐项审批与重叠执行
 

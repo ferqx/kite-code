@@ -592,7 +592,10 @@ export function createPermissionPolicy(options: PermissionPolicyOptions): Permis
       const workspaceEdit = description.effects.every(
         (effect) => effect === 'read' || effect === 'workspace_write',
       );
+      // A managed worktree can write outside the checkout. Manual mode must
+      // approve the parent operation before its fixed worker can inherit it.
       const scopedWorkspace =
+        !description.worktreeAuthorization &&
         description.executionScope?.filesystem === 'workspace_write' &&
         description.executionScope.network === 'none';
       if (

@@ -46,7 +46,8 @@ export async function startCurrentChildResume(directory: string) {
           id: 'current-child-spawn',
           name: 'spawn_agent',
           arguments: JSON.stringify({
-            prompt: `Write ${JSON.stringify(currentChildContent)} exactly once at ${JSON.stringify(target)}, omitting base_ref, then report the result.`,
+            task_name: 'Write result',
+            message: `Write ${JSON.stringify(currentChildContent)} exactly once at ${JSON.stringify(target)}, omitting base_ref, then report the result.`,
           }),
         };
         yield { ...finish, reason: 'tool_calls' };

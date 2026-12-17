@@ -752,15 +752,21 @@ export interface Store {
     },
   ): Promise<RunExecutionSafety>;
   createWorkspace(
-    input: WriteContext & { id: string; rootUri: string; name: string },
+    input: WriteContext & { id: string; rootUri: string; name: string; reuseRoot?: true },
   ): Promise<WorkspaceRecord>;
   getWorkspace(id: string): Promise<WorkspaceRecord | null>;
   getSessionExecutionRoot(input: {
     sessionId: string;
     epoch?: string;
   }): Promise<import('./types').SessionExecutionRoot>;
-  /** Complete bounded host occupancy snapshot, including retained deleted Sessions. */
-  listSessionExecutionRoots(input: WriteContext): Promise<{
+  /** A removal asks only for the first overlapping location. */
+  listSessionExecutionRoots(
+    input: WriteContext & {
+      target?: string;
+      startupReservation?: { sessionId: string; targetUri: string };
+    },
+  ): Promise<{
+    occupiedPath?: string;
     roots: import('./types').SessionExecutionRoot[];
     snapshotCursor: string;
   }>;
@@ -845,6 +851,7 @@ export interface Store {
   ): Promise<{
     system: import('../context').ContextSource[] | null;
     firstId: string;
+    firstWorkspaceModelId?: string | null;
     nativeSearch: boolean;
     latestId?: string;
   } | null>;
@@ -861,10 +868,12 @@ export interface Store {
   ): Promise<StartupWorktreeAttempt>;
   getStartupWorktree(input: StartupWorktreeScope): Promise<StartupWorktreeAttempt | null>;
   listStartupWorktrees(input: ListStartupWorktrees): Promise<StartupWorktreeAttempt[]>;
-  /** Private Files qualification for the exact current root, including inherited bindings. */
-  isAcceptedStartupWorktreeRoot(
-    input: WriteContext & { root: import('./types').SessionExecutionRoot },
-  ): Promise<boolean>;
+  hasWorktreeCreation(input: {
+    sessionId: string;
+    path: string;
+    identity: { dev: string; ino: string; birthtimeNs?: string };
+    managedOnly: boolean;
+  }): Promise<boolean>;
   admitStartupWorktree(input: AdmitStartupWorktree): Promise<StartupWorktreeAttempt>;
   advanceStartupWorktree(input: AdvanceStartupWorktree): Promise<StartupWorktreeAttempt>;
   commitStartupWorktree(input: CommitStartupWorktree): Promise<StartupWorktreeAttempt>;

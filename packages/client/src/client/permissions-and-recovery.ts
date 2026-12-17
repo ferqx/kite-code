@@ -157,6 +157,10 @@ export function verifyPermissionMutation(
   }
 }
 
+// SHA-256 of the canonical empty list. Project-only trust always records
+// zero external scopes, even if discovery returned pending profile skills.
+const emptyExternalScopeDigest = '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945';
+
 export async function setPermission(
   this: AgentClient,
   path: string,
@@ -198,7 +202,8 @@ export async function setPermission(
         (!('trusted' in intent) ||
           result.receipt.trusted !== intent.trusted ||
           result.receipt.canonicalIdentity !== intent.canonicalIdentity ||
-          result.receipt.externalReadScopeDigest !== intent.externalReadScopeDigest)) ||
+          result.receipt.externalReadScopeDigest !==
+            (intent.workspaceOnly ? emptyExternalScopeDigest : intent.externalReadScopeDigest))) ||
       BigInt(result.receipt.revision) <= BigInt(intent.ifRevision)
     )
       throw new ClientError('permission_scope_mismatch');

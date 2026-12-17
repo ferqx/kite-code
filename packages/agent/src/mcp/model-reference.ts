@@ -46,7 +46,17 @@ export async function mcpModelInputHint(
     'kind' | 'definitionId' | 'definitionVersion' | 'sessionId' | 'input'
   >,
   scope: {
-    readExecution(id: string): Promise<{ sessionId: string; status: string; result: Json } | null>;
+    readExecution(id: string): Promise<{
+      sessionId: string;
+      status: string;
+      result: Json;
+      kind?: string;
+      definitionId?: string;
+      definitionVersion?: string;
+      resultRevision?: string;
+      authorization?: { dispatched: boolean } | null;
+    } | null>;
+    onCatalogueReference?(evidence: Record<string, Json>): void;
   },
 ): Promise<Record<string, Json>> {
   const raw = object(request.input);
@@ -79,6 +89,41 @@ export async function mcpModelInputHint(
     const binding = object(kind === 'connection' ? details.modelBinding : details.binding);
     if (original !== raw[field(kind)] || typeof binding.serverId !== 'string')
       throw new AgentError('tool_reference_unavailable');
+    // Only describe the exact returned item. Remote text stays untrusted and
+    // dispatch still verifies the original binding through readModelReference.
+    if (
+      scope.onCatalogueReference &&
+      typeof original === 'string' &&
+      kind !== 'connection' &&
+      request.definitionId === (kind === 'resource' ? 'mcp.resources.read' : 'mcp.prompts.get') &&
+      execution.kind === 'tool' &&
+      execution.definitionVersion === '1' &&
+      execution.definitionId ===
+        (kind === 'resource' ? 'mcp.resources.list' : 'mcp.prompts.list') &&
+      execution.resultRevision === target.revision &&
+      execution.authorization?.dispatched === true
+    ) {
+      const entry = object((details.descriptors as Json[])[target.index!]);
+      const key = kind === 'resource' ? 'uri' : 'name';
+      const label = object(entry.descriptor)[key];
+      // Do not forward arbitrary catalogue descriptions, URL credentials or queries.
+      if (
+        typeof label === 'string' &&
+        label.length <= 512 &&
+        (kind === 'resource'
+          ? /^[a-z][a-z0-9+.-]*:\/\/[a-z0-9._:/~-]+$/i
+          : /^[a-z0-9_.:-]+$/i
+        ).test(label)
+      ) {
+        scope.onCatalogueReference({
+          catalogueExecutionId: target.executionId,
+          catalogueTool: execution.definitionId,
+          serverId: binding.serverId,
+          [field(kind)]: original,
+          [key]: label,
+        });
+      }
+    }
     return {
       serverId: binding.serverId,
       ...(kind === 'prompt' ? { arguments: raw.arguments ?? {} } : {}),

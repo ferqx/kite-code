@@ -349,7 +349,15 @@ test('workspace-only authorization survives the client, HTTP and restart without
       externalReadScopeDigest: observed.externalReadScopeDigest,
       ifRevision: observed.revision,
     };
-    await client.setWorkspaceTrust('w', { ...request, workspaceOnly: true });
+    const applied = await client.setWorkspaceTrust('w', { ...request, workspaceOnly: true });
+    expect(applied.state).toBe('applied');
+    expect(
+      await client.setWorkspaceTrust('w', {
+        ...request,
+        workspaceOnly: true,
+        externalReadScopeDigest: '0'.repeat(64),
+      }),
+    ).toEqual(applied);
     await host.close();
     host = await f.open();
     const current = await host.client.getWorkspaceTrust('w', { storeId });

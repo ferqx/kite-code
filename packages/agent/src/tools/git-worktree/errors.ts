@@ -187,8 +187,10 @@ const codeGuidance: Readonly<Record<string, string>> = {
     'No specific failure category was recorded. Do not infer one from stderr or the generic error code.',
   permission_denied:
     'The existing authorization or capability policy denied this request. Do not infer a user refusal or automatically request broader access.',
-  temporary_worktree_target:
-    'Use an authorized persistent location for a new worktree. Omitting path selects the configured worktree directory.',
+  worktree_create_blocked:
+    'This worktree creation is still blocked. Stop changing paths. Report the existing restriction to the user and wait for a valid location or new authorization.',
+  worktree_permission_denied:
+    'The requested write scope does not cover this checkout and its Git metadata. For a new managed creation, omit path. Do not guess other external locations or request broader access automatically.',
   worktree_default_root_unavailable:
     'The configured worktree directory is unavailable. Supply an authorized persistent absolute path if creation is still needed.',
 };
@@ -202,7 +204,12 @@ const mutationGuidance: Readonly<Record<string, string>> = {
 
 export function failureGuidance(
   outcome: 'failed' | 'outcome_unknown' | 'cancelled',
-  { code, failure, mutation }: { code?: unknown; failure?: unknown; mutation?: unknown },
+  {
+    code,
+    failure,
+    mutation,
+    path,
+  }: { code?: unknown; failure?: unknown; mutation?: unknown; path?: unknown },
 ): string {
   const classified = validWorktreeFailure(failure) ? failure : undefined;
   const cause = classified
@@ -217,8 +224,16 @@ export function failureGuidance(
   const next = observeOriginal
     ? 'Observe only the original operation and Job. Use the returned operation_ref when available.'
     : 'Inspect the reported cause and resolve it before considering any separately authorized new request.';
+  const temporaryTarget =
+    code === 'temporary_worktree_target' && mutation === 'not_started' && !observeOriginal;
   return [
     cause,
+    temporaryTarget &&
+      (path === undefined
+        ? 'The configured default worktree directory is temporary. Omitting path again cannot fix this.'
+        : 'The requested worktree path is inside a temporary directory or resolves to one.'),
+    temporaryTarget &&
+      'Stop creating worktrees. Report the blocker and request an authorized persistent directory. Do not guess other paths or expand filesystem access.',
     classified?.cleanupUnconfirmed ? 'Resource cleanup is unconfirmed.' : undefined,
     typeof mutation === 'string' && Object.hasOwn(mutationGuidance, mutation)
       ? mutationGuidance[mutation]

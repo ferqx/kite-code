@@ -94,7 +94,6 @@ test(
       const management = createPermissionManagement({
         runtime,
         profile,
-        nativeShellRead: process.platform === 'darwin',
       });
       return { runtime, management, identity };
     };
@@ -151,11 +150,14 @@ test(
       await submitUserMessage(tui, server, 'answer without Git', { timeout: 15_000 });
       await waitForText(() => tui!.viewport(), 'ordinary turn completed', 15_000);
       expect(server.getWorkRequestCount()).toBe(1);
-      // Core appends its session_files and runtime-state observations after the user input.
       // Verify the exact original input on the sole actual work request.
       expect(
-        server.getWorkRequests()[0]?.messages.find((message) => message.role === 'user'),
-      ).toEqual({ role: 'user', content: 'answer without Git' });
+        server
+          .getWorkRequests()[0]
+          ?.messages.filter(
+            (message) => message.role === 'user' && message.content === 'answer without Git',
+          ),
+      ).toHaveLength(1);
       await tui.killAndWait();
       tui = undefined;
       const reopened = await openTrust();

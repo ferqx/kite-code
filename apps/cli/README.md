@@ -1,5 +1,7 @@
 # CLI 与 TUI
 
+[CLI](host/index.ts) 与 [TUI](host/tui.tsx) 在本地显式选择项目的新会话中使用 Service 的 projectCommandId。显式重新添加已移除的项目时使用新 ID，已登记的同一目录复用现有项目。共享服务固定的工作区、无参数当前目录、恢复和状态读取均不据此授信。显式 --trust-workspace 保留权限控制回执和原范围。
+
 ## 生成图片的导出
 
 [CLI](host/file-recovery.ts) 的 `files images` 与 [TUI](host/tui.tsx) 的 `/export image` 共用[原图读取与保存](host/image-export.ts)。用 `generatedImagesOnly` 读取原图专用列表，在同一 Store 和会话内按相同 revision 分页，核对交付标识、唯一文件名和原执行级 PNG 引用。通过 Client 校验原字节后独占创建 Profile 内新文件，失败清理未完成的副本。无目标路径参数，列表、导出和重试不派发生图。[参数回归](test/file-recovery-arguments.test.ts) · [导出回归](test/isolated/image-export.test.ts)

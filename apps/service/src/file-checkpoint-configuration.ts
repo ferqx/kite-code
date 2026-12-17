@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
   AgentError,
   type AgentRuntime,
@@ -37,7 +36,7 @@ import {
 import type { PermissionPolicySnapshot } from '@kite-ai/agent/permissions';
 import { currentPlanReference } from '@kite-ai/agent/planning';
 import type { ProfileSelection } from '@kite-ai/agent/profile';
-import { inspectWorktreeExecutionRoot } from '@kite-ai/agent/shell';
+
 import type {
   CommandRecord,
   ContextSelection,
@@ -115,107 +114,58 @@ const isRelativeDescendant = (path: string) =>
 /** Trusted default assembly; public IDs and the current view cannot prove a consumed Model input. */
 export function createDefaultFileCheckpointConfiguration(options: {
   profile: ProfileSelection;
-  userConfigurationRoot?: string;
+  isolatedRoots: readonly string[];
   runtime(): AgentRuntime;
   readSkillFile?: Parameters<typeof withSkillFileReads>[0]['read'];
   /** Actual trusted loader selections, never Model, JSONC or a public query. Called only in scope. */
   runtimeAssets(): readonly string[];
 }) {
-  const { profile, userConfigurationRoot } = options;
-  const privateContainers = [
-    profile.dataRoot,
-    ...(userConfigurationRoot === undefined ? [] : [userConfigurationRoot]),
-  ];
-  const externalProtectedRoots = () => [
-    ...privateContainers,
-    profile.coordinationPath,
-    ...options.runtimeAssets(),
-  ];
+  const containers = options.isolatedRoots;
+  const externalProtectedRoots = () => [...containers, ...options.runtimeAssets()];
 
-  async function workspaceFileOptions(
-    runtime: AgentRuntime,
-    root: string,
-    binding: SessionExecutionRoot,
-  ) {
+  async function workspaceFileOptions(root: string, binding: SessionExecutionRoot) {
     const assets = options.runtimeAssets();
-    const trustedRoots =
-      userConfigurationRoot === undefined ? assets : [userConfigurationRoot, ...assets];
-    if (
-      trustedRoots.length > 128 ||
-      trustedRoots.some((path) => !isAbsolute(path) || path.length > 4096)
-    )
+    if (assets.length > 128 || assets.some((path) => !isAbsolute(path) || path.length > 4096))
       fail('checkpoint_runtime_assets_invalid');
-
     const paths = new Set(['.git']);
-    let acceptedWorktree = false;
-    async function protect(path: string, allowAcceptedDescendant: boolean) {
+    for (const path of [...containers, ...assets]) {
       const actual = await canonicalProtection(resolve(path));
       const within = relative(root, actual);
-      if (within === '') fail('checkpoint_workspace_protected');
-      if (isRelativeDescendant(relative(actual, root))) {
-        if (!allowAcceptedDescendant) fail('checkpoint_workspace_protected');
-        if (!acceptedWorktree) {
-          const [{ storeId }, workspace] = await Promise.all([
-            runtime.getMetadata(),
-            runtime.getWorkspace(binding.workspaceId),
-          ]);
-          if (
-            !workspace ||
-            !binding.identity ||
-            !(await runtime.isAcceptedStartupWorktreeRoot({
-              expectedStoreId: storeId,
-              root: binding,
-            }))
-          )
-            fail('checkpoint_workspace_protected');
-          try {
-            const verified = inspectWorktreeExecutionRoot(fileURLToPath(workspace.rootUri), root);
-            if (
-              relative(verified.path, root) !== '' ||
-              !equalRootIdentity(verified.identity, binding.identity)
-            )
-              fail('checkpoint_workspace_protected');
-          } catch {
-            fail('checkpoint_workspace_protected');
-          }
-          acceptedWorktree = true;
-        }
-      }
+      if (within === '' || isRelativeDescendant(relative(actual, root)))
+        fail('checkpoint_workspace_protected');
       if (isRelativeDescendant(within)) paths.add(within.split(/[\\/]/).join('/'));
-    }
-    for (const path of privateContainers) await protect(path, true);
-    for (const path of [profile.profilePath, profile.coordinationPath, ...assets]) {
-      await protect(path, false);
     }
     return {
       root,
       expectedRootIdentity: binding.identity!,
       protectReads: true,
       protectedPaths: [...paths],
-      strictReads: acceptedWorktree,
     };
   }
 
-  async function isOrdinaryWorkspaceMutation(request: AuthorizationRequest): Promise<boolean> {
+  async function workspaceMutationPolicy(request: AuthorizationRequest) {
     const write = request.definitionId === 'files.write' && request.definitionVersion === '3';
     const edit = request.definitionId === 'files.edit' && request.definitionVersion === '2';
     const input = object(request.input);
     if (request.kind !== 'tool' || (!write && !edit) || typeof input?.path !== 'string')
-      return false;
+      return null;
     const runtime = options.runtime();
     const { binding, root } = await resolveSessionExecutionRoot(runtime, request);
-    const native = createWorkspaceFiles(await workspaceFileOptions(runtime, root, binding));
+    const native = createWorkspaceFiles(await workspaceFileOptions(root, binding));
     try {
       await native.inspectIdentity(native.relativePath(input.path));
       request.signal.throwIfAborted();
-      return true;
+      return { autoReview: 'none' as const };
     } catch (error) {
       request.signal.throwIfAborted();
       if (error instanceof AgentError && error.code === 'file_root_changed')
         throw new AgentError('execution_root_changed');
       // ENOENT here is a missing parent under the verified no-follow chain.
       // Only the native create-only write can create that suffix at dispatch.
-      return write && error instanceof AgentError && error.code === 'ENOENT';
+      if (!(error instanceof AgentError)) return null;
+      if (['ENOTDIR', 'ELOOP', 'file_symlink'].includes(error.code))
+        return { hardAllowed: false, denialReason: error.code };
+      return write && error.code === 'ENOENT' ? { autoReview: 'none' as const } : null;
     } finally {
       await native.close();
     }
@@ -704,11 +654,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
   const extension = createScopedFileCheckpointing(
     async (context) => {
       const bound = await scope(context);
-      const fileOptions = await workspaceFileOptions(
-        bound.runtime,
-        bound.root,
-        bound.executionRoot,
-      );
+      const fileOptions = await workspaceFileOptions(bound.root, bound.executionRoot);
       return createFileCheckpointing({
         workspace: {
           id: bound.workspace.id,
@@ -718,7 +664,6 @@ export function createDefaultFileCheckpointConfiguration(options: {
         maxBytes,
         protectedPaths: fileOptions.protectedPaths,
         protectReads: fileOptions.protectReads,
-        strictReads: fileOptions.strictReads,
         async readBoundary(context: ToolContext, actual: Readonly<PublicExecution>) {
           if (actual.id !== context.executionId) fail('checkpoint_scope_conflict');
           const tool = await bound.runtime.getExecution(actual.id);
@@ -1047,18 +992,14 @@ export function createDefaultFileCheckpointConfiguration(options: {
     },
     async readWorkspace(path, context, signal) {
       const bound = await scope(context);
-      const fileOptions = await workspaceFileOptions(
-        bound.runtime,
-        bound.root,
-        bound.executionRoot,
-      );
+      const fileOptions = await workspaceFileOptions(bound.root, bound.executionRoot);
       const files = createWorkspaceFiles(fileOptions);
       try {
         signal.throwIfAborted();
         const value = await files.readBytes(files.relativePath(path), {
           maxBytes,
           signal,
-          sharedRead: !fileOptions.strictReads,
+          sharedRead: true,
         });
         signal.throwIfAborted();
         return { path, bytes: value.bytes, hash: value.baseline.hash };
@@ -1247,7 +1188,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
             return null;
           const runtime = options.runtime();
           const { binding, root } = await resolveSessionExecutionRoot(runtime, request);
-          const fileOptions = await workspaceFileOptions(runtime, root, binding);
+          const fileOptions = await workspaceFileOptions(root, binding);
           request.signal.throwIfAborted();
           const native = createWorkspaceFiles(fileOptions);
           try {
@@ -1304,7 +1245,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
           const external = await fullAccessFiles.fileEditBatchTarget(request, context, batch);
           if (external !== undefined) return external;
           const { binding, root } = await resolveSessionExecutionRoot(runtime, request);
-          const files = createWorkspaceFiles(await workspaceFileOptions(runtime, root, binding));
+          const files = createWorkspaceFiles(await workspaceFileOptions(root, binding));
           try {
             return await fileEditBatchTarget(request.input, context, files, root, batch);
           } finally {
@@ -1328,12 +1269,12 @@ export function createDefaultFileCheckpointConfiguration(options: {
           return {
             workspaceId: workspace.id,
             root,
-            files: createWorkspaceFiles(await workspaceFileOptions(runtime, root, binding)),
+            files: createWorkspaceFiles(await workspaceFileOptions(root, binding)),
           };
         },
       }),
     ],
-    isOrdinaryWorkspaceMutation,
+    workspaceMutationPolicy,
     isPlanFileEdit: planFiles.isPlanFileEdit,
     async describeSavedAttachment(
       request: import('@kite-ai/agent/extensions').AuthorizationRequest,
@@ -1360,7 +1301,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
         const workspace = session && (await runtime.getWorkspace(session.workspaceId));
         if (!session || session.deletedAt !== null || !workspace) return null;
         const { binding, root } = await resolveSessionExecutionRoot(runtime, request);
-        native = createWorkspaceFiles(await workspaceFileOptions(runtime, root, binding));
+        native = createWorkspaceFiles(await workspaceFileOptions(root, binding));
         const relativePath = native.relativePath(input.path);
         const identity = await native.inspectIdentity(relativePath);
         const rootIdentity = await native.inspectRootIdentity?.();

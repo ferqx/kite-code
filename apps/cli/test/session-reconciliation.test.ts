@@ -86,3 +86,66 @@ test('CLI does not continue after a failed state reconciliation', async () => {
     'owner_inspection_failed',
   );
 });
+
+test('only explicit local project addition asks the Service for first trust', async () => {
+  for (const explicitProject of [true, false]) {
+    const requests: unknown[] = [];
+    const client = {
+      listAllWorkspaces: async () => [workspace],
+      createWorkspace: async (input: unknown) => {
+        requests.push(input);
+        return workspace;
+      },
+      createSession: async (input: { sessionId: string }) => ({
+        id: input.sessionId,
+        workspaceId: workspace.id,
+      }),
+    } as unknown as AgentClient;
+    await ensureSession(
+      { kind: 'run', workspace: process.cwd(), task: 'read', trustWorkspace: false, skills: [] },
+      client,
+      'store',
+      process.cwd(),
+      () => {},
+      undefined,
+      { explicitProject },
+    );
+    expect(requests).toEqual(
+      explicitProject
+        ? [
+            expect.objectContaining({
+              id: workspace.id,
+              rootUri: workspace.rootUri,
+              projectCommandId: expect.any(String),
+            }),
+          ]
+        : [],
+    );
+  }
+});
+
+test('explicit additions after removal use fresh ids while preserving the root', async () => {
+  const ids: string[] = [];
+  const client = {
+    listAllWorkspaces: async () => [],
+    createWorkspace: async (input: typeof workspace) => {
+      ids.push(input.id);
+      return input;
+    },
+    createSession: async (input: { sessionId: string; workspaceId: string }) => ({
+      id: input.sessionId,
+      workspaceId: input.workspaceId,
+    }),
+  } as unknown as AgentClient;
+  for (let i = 0; i < 2; i++)
+    await ensureSession(
+      { kind: 'run', workspace: process.cwd(), task: 'read', trustWorkspace: false, skills: [] },
+      client,
+      'store',
+      process.cwd(),
+      () => {},
+      undefined,
+      { explicitProject: true },
+    );
+  expect(new Set(ids).size).toBe(2);
+});

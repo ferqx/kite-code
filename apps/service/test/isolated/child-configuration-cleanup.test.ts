@@ -70,6 +70,7 @@ for (const mode of modes)
         childCalls++;
         expect(disposals).toBe(0);
         resourceAliveDuringChild = (await fetch(resource!.url)).ok;
+        yield { type: 'text_delta', text: 'Inspection complete.' };
         yield finish;
       },
     };

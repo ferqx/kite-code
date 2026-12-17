@@ -458,7 +458,9 @@ export async function choosePermission(
   this.permissionIntents.set(request.commandId, result);
   if (!this.ownsPermissionView(generation, read, saved)) return;
   this.publish({ permissionOutcome: result });
-  await this.openPermissions();
+  // The accepted control change can invalidate the transcript snapshot before
+  // its receipt arrives. Refresh only the already-bound permission controls.
+  await this.refreshPermissions();
 }
 
 export async function lookupPermission(this: TuiController) {

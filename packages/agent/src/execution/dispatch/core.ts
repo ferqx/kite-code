@@ -606,15 +606,27 @@ export class UnifiedExecution {
             (async () => {
               releaseAdmission = await admit?.(controller.signal);
               controller.signal.throwIfAborted();
-              releaseResources = await this.options.resources.acquire(
-                resources,
-                {
-                  sessionId: work.sessionId,
-                  workspaceId: scope.workspaceId,
-                  shellSessionId: options.shellSessionId,
-                },
-                controller.signal,
-              );
+              const acquire = () =>
+                this.options.resources.acquire(
+                  resources,
+                  {
+                    sessionId: work.sessionId,
+                    workspaceId: scope.workspaceId,
+                    shellSessionId: options.shellSessionId,
+                  },
+                  controller.signal,
+                );
+              const group =
+                'run' in scope &&
+                kind === 'tool' &&
+                resources?.serial?.scope === 'workspace' &&
+                resources.serial.key === 'files.mutation' &&
+                !resources.slot
+                  ? scope.fileMutationBatch
+                  : undefined;
+              releaseResources = group
+                ? await group.acquire(acquire, controller.signal)
+                : await acquire();
               if (controller.signal.aborted) {
                 release();
                 controller.signal.throwIfAborted();

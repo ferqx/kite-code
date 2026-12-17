@@ -97,6 +97,8 @@ test('trusted same-file batch edits match the original bytes and publish togethe
     expect(readFileSync(join(root, 'text'), 'utf8')).toBe(original);
   };
   for (const invalid of [
+    [edit('你好', 'first'), edit('first', 'bar')],
+    [edit('你好', 'first'), edit('first', 'bar', true)],
     [edit('first', 'ok'), edit('missing', 'no')],
     [edit('first', 'ok'), edit('first\r\nsecond', 'overlap')],
     [edit('first', 'new text'), edit('new text', 'old-snapshot-only')],
@@ -388,4 +390,32 @@ test('read tool defaults to 200-line pages and preserves explicit ranges and ful
   expect(full.content).toBe(text);
   expect(full.selection.nextOffset).toBeNull();
   expect((await files.read('paged.csv')).content).toBe(text);
+});
+
+test('literal edits match the current content without a previous read, preserving independent changes', async () => {
+  const { root, files } = fixture();
+  const path = 'source.txt';
+  const tools = createFileTools(files, { snapshot: false });
+  const edit = tools.find((t) => t.id === 'files.edit')!;
+  const write = tools.find((t) => t.id === 'files.write')!;
+  const context = {
+    signal: new AbortController().signal,
+    executionId: 'edit',
+    dispatchAuthorization: { allowed: true, revision: 'test' },
+    readDecisionToolResults: async () => [],
+  } as unknown as ToolContext;
+  const apply = (find: string, replace: string, replaceAll = false) =>
+    edit.execute({ path, find, replace, replaceAll }, context);
+  writeFileSync(join(root, path), 'a b a');
+  expect((await write.execute({ path, content: 'replace' }, context)).outcome).toBe('failed');
+  expect((await apply('a', 'x')).outcome).toBe('failed');
+  expect((await apply('absent', 'x')).outcome).toBe('failed');
+  expect((await apply('b', 'B')).outcome).toBe('succeeded');
+  writeFileSync(join(root, path), 'a B a user');
+  expect((await apply('B', 'done')).outcome).toBe('succeeded');
+  expect((await apply('a', 'A', true)).outcome).toBe('succeeded');
+  expect(readFileSync(join(root, path), 'utf8')).toBe('A done A user');
+  writeFileSync(join(root, path), 'aaa');
+  expect((await apply('aa', 'X')).outcome).toBe('failed');
+  expect(readFileSync(join(root, path), 'utf8')).toBe('aaa');
 });

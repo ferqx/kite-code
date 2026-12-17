@@ -479,6 +479,8 @@ export interface Operations {
 export interface ActionContext extends ReadContext {
   readonly executionId: string;
   readonly signal: AbortSignal;
+  /** Opaque identity for overlapping captures in the same Files batch. */
+  readonly fileCaptureGroup?: object;
   /** Same-owner receipts from the sealed request, newest first, up to and including an optional match. */
   readDecisionToolResults?(
     stopAfter?: (execution: PublicExecution) => boolean,

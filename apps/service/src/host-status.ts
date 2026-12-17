@@ -173,6 +173,7 @@ export function createDefaultHostStatusSource(options: {
       }
       if (context.workspaceId) {
         const trust = await context.permissions.readTrust({
+          workspaceOnly: true,
           ...identity,
           workspaceId: context.workspaceId,
         });

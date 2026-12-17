@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   type AfterTurnPolicy,
@@ -72,6 +72,7 @@ import type { resolveModelTransport } from '../model-transport';
 import { readDesktopNetworkPolicy } from '../network-policy';
 import { createDefaultPermissionConfiguration } from '../permission-configuration';
 import type { RegistryRuntime } from '../registry-python-runtime';
+import { resolveSessionExecutionRoot } from '../session-execution-root';
 import { skillCliRuntime } from '../skill-cli-runtime';
 import { createTaskConfiguration, defaultTaskRoles } from '../task-configuration';
 import { createUserConfiguration, withoutProjectModels } from '../user-configuration';
@@ -262,9 +263,9 @@ export function createBindings(
       let workspace = options.profile.profilePath;
       let workdir: string | undefined;
       if (powerShell) {
-        const selected = session && (await policyRuntime?.getWorkspace(session.workspaceId));
-        if (!selected) return false;
-        workspace = realpathSync.native(fileURLToPath(selected.rootUri));
+        if (!session || !policyRuntime) return false;
+        workspace = (await resolveSessionExecutionRoot(policyRuntime, { sessionId: session.id }))
+          .root;
         if (typeof input.workdir === 'string') {
           const path = resolve(workspace, input.workdir);
           if (path.startsWith('\\\\')) return false;
@@ -368,9 +369,18 @@ export function createBindings(
       read: Awaited<ReturnType<typeof createWorkspaceAssembly>>['readSkillFile'];
     }
   >();
+  // Configuration data follows ordinary file policy. The host alone classifies
+  // independently deployed resources, before supplying them to Files.
+  const configRoot = dirname(userConfiguration.path);
+  const home = basename(configRoot) === '.kite-code' ? configRoot : join(homedir(), '.kite-code');
+  const { dataRoot, profilePath, coordinationPath } = options.profile;
+  const isolatedRoots = [dataRoot, profilePath, coordinationPath].filter((path) => {
+    const rel = relative(home, path);
+    return isAbsolute(rel) || rel === '..' || rel.startsWith('..' + sep);
+  });
   const files = createDefaultFileCheckpointConfiguration({
     profile: options.profile,
-    userConfigurationRoot: dirname(userConfiguration.path),
+    isolatedRoots,
     runtimeAssets,
     readSkillFile(context, path) {
       const reader = context.runId ? skillFileReaders.get(context.runId) : undefined;
@@ -631,7 +641,6 @@ export function createBindings(
     webSearchTestExtension: searchTest.extension,
     externalPermissionAuthority,
     afterTurn,
-    nativeShellRead: shellOptions?.platform === 'darwin' && process.platform === 'darwin',
     childRoles,
     defaultTaskRoles: classifyDefaultTasks,
     defaultAutoReview: !options.authorizationCheck && !options.permissions,

@@ -34,7 +34,7 @@ function contains(root: string, path: string) {
 export function createDesktopWorktreeSettings(store: Store, protectedPaths: readonly string[]) {
   const privateHome = join(homedir(), '.kite-code');
   const defaultDirectory = join(privateHome, 'worktrees');
-  const protectedRoots = [privateHome, ...protectedPaths];
+
   let writing = Promise.resolve();
 
   async function validate(value: string) {
@@ -50,7 +50,7 @@ export function createDesktopWorktreeSettings(store: Store, protectedPaths: read
     if (relative(defaultDirectory, candidate) === '') return null;
     if (
       candidate === dirname(candidate) ||
-      protectedRoots.some((root) => contains(root, candidate) || contains(candidate, root))
+      protectedPaths.some((root) => contains(root, candidate) || contains(candidate, root))
     )
       throw invalid();
     try {

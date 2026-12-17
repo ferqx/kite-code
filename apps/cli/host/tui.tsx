@@ -339,7 +339,7 @@ export async function runTUIHost(input: TUIHostOptions): Promise<number> {
       input.cwd ?? process.cwd(),
       () => {},
       input.exitSignal,
-      { reconcile: false },
+      { reconcile: false, explicitProject: !('fixedWorkspace' in connection) && !!input.workspace },
     );
     const workspaceId = initial.workspace.id;
     const workspaceObserver = createTuiWorkspaceObserver(

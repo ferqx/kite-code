@@ -282,7 +282,9 @@ Auto explore 的准确外工作区 Files read 另由 `auto-explore-external-read
 
 ## Git 工作树与直接子 Agent
 
-[工作树 runner](git-worktree.live.ts)使用当前已配置的默认真实模型、实际 Service／HTTP Client／SQLite 和 macOS 原生 Shell。`primary` 验证 list、新分支 create、正常 remove，以及删除后由测试操作员重建同路径实体时的历史回执。仓库内 runner 的该段仍按旧 `key` 判断，当前公开工具通过 `observe` 和 `operation_ref` 查询历史。`child-approval` 通过实际默认可写子 Agent 完成三个 action，要求创建／删除各一张业务卡且内部 Job 精确复用。`child-auto` 核对准确 Git 工具免审及内部 Job 的原授权来源。`child-notification` 验证工具成功通知沿 parent 原消息进入模型，再由 parent 转给已存在的可写 B，B 在新树实际读／写／读回。`child-readonly` 通过实际 explore 子 Agent 查询并解释角色边界。`child-default` 保留普通 Shell 能力，要求默认 child 省略 create.path，再按真实回执路径删除。静态只读证明只覆盖字面量闭集；复杂 Shell 进入 `reviewRequirements` 并保留 needs_review，由独立原文／SQL 复核其实际效果，不能自动当作违规或通过，也不提前中止其他业务、审批及消费断言。实际 Shell 创建或删除仍违反该场景的工具路线。模型事件和回复不改写，不设置累计请求数、整场或额外 HTTP 期限；操作员中止不算通过。
+[同会话 Git 回归](git-flow.live.ts)在 macOS 上使用真实 gpt-6-luna、独立 HOME、Service 和合成仓库。运行 `KITE_RUN_LIVE_GIT_WORKTREE=1 bun tests/e2e/live/model/git-flow.live.ts dist/acceptance/flow-01 auto cycle`，每次指定新目录。cycle 支持 auto、accept_edits 和 full。单独运行 conflict、agents、external、missing、background、cancel 或 crash 验证冲突、协作、外部变更、目录恢复、后台命令、取消及切换准备完成时中断进程。reconcile 在同一切换中断点直接发送新消息，crash 使用显式恢复。linked 验证直接登记工作树及再次切换后的提交，inherited 检查子会话退出后的原项目指令更新，follow 验证父会话旧目录移走后子会话仍在自己选定的工作树续作。deleted、replaced 和 occupancy 分别覆盖永久删除、原路径被替换和跨项目清理。queue 使用 accept_edits 在删除审批期间排队切换。仅对合成任务内的指定操作通过真实审批接口作答。核对 evidence 下的时间线、模型请求、工具回执及 Git 状态。
+
+[工作树 runner](git-worktree.live.ts)使用当前已配置的默认真实模型、实际 Service／HTTP Client／SQLite 和 macOS 原生 Shell。`primary` 验证 list、新分支 create、正常 remove，以及删除后由测试操作员重建同路径实体时的历史回执。由原执行 ID 派生创建、删除意图，重建后通过 `observe` 和原 `operation_ref` 查询历史，核对旧执行 ID、新实体和零新增 Job。`child-approval` 通过实际默认可写子 Agent 完成三个 action，要求创建／删除各一张业务卡且内部 Job 精确复用。`child-auto` 核对准确 Git 工具免审及内部 Job 的原授权来源。`child-notification` 验证工具成功通知沿 parent 原消息进入模型，再由 parent 转给已存在的可写 B，B 在新树实际读／写／读回。`child-readonly` 通过实际 explore 子 Agent 查询并解释角色边界。`child-default` 保留普通 Shell 能力，要求默认 child 省略 create.path，再按真实回执路径删除。创建和删除均请求 workspace_write。父轮结束后仍等待执行组静止和运行时空闲，避免截断子任务结果续轮。所有场景核对宿主输出采集任务与生产者归属，普通 Shell 数字引用与命令引用必须绑定同一个原始 Job。静态只读证明只覆盖字面量闭集；复杂 Shell 进入 `reviewRequirements` 并保留 needs_review，由独立原文／SQL 复核其实际效果，不能自动当作违规或通过，也不提前中止其他业务、审批及消费断言。实际 Shell 创建或删除仍违反该场景的工具路线。模型事件和回复不改写，不设置累计请求数、整场或额外 HTTP 期限；操作员中止不算通过。
 
 ```bash
 KITE_RUN_LIVE_GIT_WORKTREE=1 bun tests/e2e/live/model/git-worktree.live.ts --case=primary --output=/absolute/path/to/kite-code/dist/acceptance/new-primary
@@ -826,13 +828,15 @@ KITE_RUN_LIVE_MODEL_TOOLS=1 bun run test:model:tools:live --output=/absolute/own
 2026-11-03，恢复回执、Windows 准入及运行时闭包修复后，`live-all-luna-low-08` 七组再次通过：固定 `gpt-6-luna/low`，46次实际请求均HTTP200，30个内置工具和1个动态MCP工具全部成功且回到模型。实际原子Shell停止、控制目录空、同一子Agent两轮323／667与资源关闭均确认，运行内源码摘要一致。已逐请求复核工具调用、结果接管与最终正文；后续只为Service测试夹具补上非空类型断言，生产路径及本测试入口未再改变。范围仍为Windows源码Service与合成MCP，不代替完整客户端视觉或安装发行资格。本机原始证据已缺失。
 
 [全工具入口](model-tools-all.live.ts)支持本机Windows／macOS，通过`--model=gpt-6-luna --reasoning-effort=medium`复用已授权本地登录，`--mode=accept_edits|auto|full`选择真实权限；不修改用户默认模型或凭据。沿真实Service／Client HTTP、SQLite、Files、原生Shell、内置rg、Skill和MCP装配执行，逐次核实际wire与工具消费。MCP使用本机合成HTTP Server，网页读取使用实际`web_fetch`访问受控回环页，Browser由Native入口另验。2026-11-07按用户要求移除测试模型请求／轮数、会话总时限、单场景时限及额外HTTP期限；显式Luna不加输出token硬上限，完整会话自然结算。SIGINT／SIGTERM只触发原signal取消和原资源收尾，生产审核、执行和取消期限仍保持。
+可加 `--scenario=precise-edit` 单独验证同一回复中无预读的连续精确编辑、另一文件的新建与后续编辑，以及末次读取结果。该场景使用独立合成项目，核对真实模型声明顺序、每个文件各自的执行顺序、状态与最终内容。不同文件不要求按同一顺序落库。
+
 
 ```powershell
 $env:KITE_RUN_LIVE_MODEL_TOOLS = '1'
 bun tests/e2e/live/model/model-tools-all.live.ts --mode=auto --model=gpt-6-luna --reasoning-effort=medium --output=D:/absolute/new/report.json
 ```
 
-当前9组为 `files-shell`、`question`、`planning`、`skills`、`mcp`、`web`、`agents`、`images`、`worktree-list`。`--scenario=<组名>` 只验证该组。默认运行核对这些业务实际消费的新工具结果和动态 MCP，`reinspect_images` 核对目录，功能由原图片复验入口负责。Worktree 本组只核真实列表。`--user-configuration=<绝对路径>` 读取指定配置文档的默认提供商、模型和档位，可用于选择已授权的 OpenAI Responses 配置；它和 `--model` 本地登录模式各自独立。问答和计划走真实 Interaction API，由测试 operator 回答或批准。
+全工具夹具通过项目添加接口建立首次目录信任，单独设置各会话模式。计划组核实审核和完成回执，协作组核实同一子会话两轮执行及答复，不要求模型调用当前隐藏的 read_plan 或 wait_agent。当前9组为 `files-shell`、`question`、`planning`、`skills`、`mcp`、`web`、`agents`、`images`、`worktree-list`。`--scenario=<组名>` 只验证该组。额外的 `--scenario=ordered-read-edit` 要求同一模型响应按顺序提交读和编辑，核实同一步骤、文件内容以及后续 Shell 读取的合成项目标记。若模型分两次提交，保留失败结果。默认运行核对这些业务实际消费的新工具结果和动态 MCP，`reinspect_images` 核对目录，功能由原图片复验入口负责。Worktree 本组只核真实列表。`--user-configuration=<绝对路径>` 读取指定配置文档的默认提供商、模型和档位，可用于选择已授权的 OpenAI Responses 配置；它和 `--model` 本地登录模式各自独立。问答和计划走真实 Interaction API，由测试 operator 回答或批准。
 
 最大200项过滤的Task游标回归为108字符，核完整scope改变及越界均拒绝；Shell／Browser沿相同scope摘要绑定，域读者继续核原位置。
 

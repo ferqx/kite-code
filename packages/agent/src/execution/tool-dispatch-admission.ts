@@ -17,16 +17,33 @@ export function createToolDispatchBatch(
   callIds: readonly string[],
   signal: AbortSignal,
   cancel: (reason: unknown) => void,
+  files?: ReadonlyMap<string, Promise<void> | undefined>,
 ) {
   const releases: (() => void)[] = [];
   let previous = Promise.resolve();
   const admissions = new Map<string, ToolDispatchAdmission>();
+  let segment: { tail: Promise<void> } | undefined;
   for (const id of callIds) {
-    const predecessor = previous;
-    let release!: () => void;
-    previous = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const { promise: admitted, resolve: release } = Promise.withResolvers<void>();
+    let predecessor: Promise<void>;
+    if (files?.has(id)) {
+      // Only ready calls join the admission queue. An outstanding approval
+      // still blocks every later admission. Non-file tools fence the segment.
+      segment ??= { tail: previous };
+      const queue = segment;
+      const enqueue = () => {
+        const prior = queue.tail;
+        queue.tail = prior.then(() => admitted);
+        return prior;
+      };
+      const ready = files.get(id);
+      predecessor = ready ? ready.then(enqueue) : enqueue();
+      previous = Promise.all([previous, admitted]).then(() => {});
+    } else {
+      segment = undefined;
+      predecessor = previous;
+      previous = predecessor.then(() => admitted);
+    }
     let released = false;
     const advance = () => {
       if (!released) {

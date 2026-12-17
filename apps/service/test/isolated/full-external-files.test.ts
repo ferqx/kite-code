@@ -34,10 +34,11 @@ import {
   type Program,
 } from './full-external-files.fixture';
 
-for (const scenario of ['allow', 'deny', 'drift'] as const) {
+for (const scenario of ['allow', 'deny', 'drift', 'target-change'] as const) {
   test(`same-file batch ${scenario}: one exact human card, one durable result for each original call`, async () => {
     const cards: import('@kite-ai/agent/storage').InteractionRecord[] = [];
     const original = 'const a = 1;\r\nconst b = 2;\r\n// original\r\n';
+    const changed = original.replace('b = 2', 'b = 7');
     const drifted = original.replace('// original', '// changed elsewhere');
     const f = await fixture({
       mode: 'accept_edits',
@@ -61,6 +62,7 @@ for (const scenario of ['allow', 'deny', 'drift'] as const) {
         if (card.definitionId !== 'files.edit') return 'approve';
         cards.push(card);
         if (scenario === 'drift') writeFileSync(paths.target, drifted);
+        if (scenario === 'target-change') writeFileSync(paths.target, changed);
         return scenario === 'deny' ? 'deny' : 'approve';
       },
     });
@@ -85,17 +87,19 @@ for (const scenario of ['allow', 'deny', 'drift'] as const) {
       );
       expect(edits).toHaveLength(2);
       expect(edits.map((row) => row.status)).toEqual(
-        Array(2).fill(scenario === 'allow' ? 'succeeded' : 'failed'),
+        Array(2).fill(scenario === 'deny' || scenario === 'target-change' ? 'failed' : 'succeeded'),
       );
       expect(edits.filter((row) => row.authorization?.dispatched)).toHaveLength(
         scenario === 'deny' ? 0 : 1,
       );
       expect(readFileSync(f.target, 'utf8')).toBe(
-        scenario === 'allow'
-          ? original.replace('a = 1', 'a = 11').replace('b = 2', 'b = 22')
-          : scenario === 'drift'
-            ? drifted
-            : original,
+        scenario === 'target-change'
+          ? changed
+          : scenario === 'deny'
+            ? original
+            : (scenario === 'drift' ? drifted : original)
+                .replace('a = 1', 'a = 11')
+                .replace('b = 2', 'b = 22'),
       );
       const next = f.requests.at(-1)?.messages.filter((message) => message.role === 'tool');
       const ids = next?.map(
@@ -189,9 +193,11 @@ for (const action of ['stop', 'auto'] as const) {
         expect(f.reviewRequests()).toBe(0);
       } else {
         expect(f.reviewRequests()).toBe(2);
-        expect(after.map(({ status }) => status).sort()).toEqual(['failed', 'succeeded']);
+        expect(after.map(({ status }) => status)).toEqual(['succeeded', 'succeeded']);
         expect(after.every((row) => row.authorization?.check !== undefined)).toBe(true);
-        expect(readFileSync(f.target, 'utf8')).toBe(original.replace('a = 1', 'a = 11'));
+        expect(readFileSync(f.target, 'utf8')).toBe(
+          original.replace('a = 1', 'a = 11').replace('b = 2', 'b = 22'),
+        );
       }
       const messages = (await f.store.listMessages('s')).filter(
         (message) =>
@@ -1258,7 +1264,7 @@ for (const absolutePath of [false, true])
     }
   }, 30000);
 
-test('a directly dispatched Auto workspace edit still rejects a stale baseline', async () => {
+test('a directly dispatched Auto workspace edit rejects changed target text', async () => {
   const f = await fixture({
     mode: 'auto',
     decision: 'deny',
@@ -1283,7 +1289,7 @@ test('a directly dispatched Auto workspace edit still rejects a stale baseline',
     expect(edit?.authorization?.dispatched).toBe(true);
     expect(edit?.result).toMatchObject({
       outcome: 'failed',
-      details: { code: 'file_baseline_conflict' },
+      details: { code: 'file_edit_match_conflict' },
     });
     expect(readFileSync(target, 'utf8')).toBe('changed by another writer');
   } finally {

@@ -96,7 +96,6 @@ await runServiceProcess({
         return createPermissionManagement({
           runtime,
           profile,
-          nativeShellRead: process.platform === 'darwin',
         });
       },
     };

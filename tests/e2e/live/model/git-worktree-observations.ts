@@ -81,8 +81,9 @@ export function entity(path: string) {
 export async function executionDirectory(
   store: Awaited<ReturnType<typeof openSqliteStore>>,
   expectedStoreId: string,
+  rootSessionId = 's',
 ) {
-  const sessions = new Set(['s']);
+  const sessions = new Set([rootSessionId]);
   const executions: ExecutionRecord[] = [];
   for (const sessionId of sessions) {
     const page = await readLiveExecutionDirectory(store, {

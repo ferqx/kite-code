@@ -4,6 +4,8 @@
 
 [配置入口](src/configuration.ts)连接[配置构建](src/configuration/create-configuration.ts)与[单次运行绑定](src/configuration/create-run-binding.ts)。MCP 来源和本机插件分别从[来源配置](src/mcp-source-configuration.ts)和[插件存储](src/agent-plugin-store.ts)进入。
 
+[项目注册](src/http/server/register-sessions.ts)接受可选的 projectCommandId。主动添加先解析真实目录并核对原工作区 ID。SQLite 在同一写事务内按规范目录 URI 选择或创建有效工作区，客户端使用返回的 ID。Service 通过[权限管理](src/permission-management.ts)初始化首次项目授权。普通注册不写信任。注册与控制写入仍是独立操作，权限写入未完成时不得仅凭目录存在推断授信。[宿主配置](src/configuration/create-bindings.ts)分类隔离数据根，Files 和检查点只消费传入的根及运行资产。
+
 ## 配置与会话
 
 2026-11-06，本机 macOS arm64／Bun1.4.4 使用当前配置 DeepSeek `deepseek-v4-flash`、同连接及现有凭据完成[授权性能对照](../../tests/e2e/live/model/README.md#授权复用与审核性能)。准确 scope 的两轮 high 后续调用由每轮2次审核／2张卡降为1次／1张卡，critical 均准确拒绝；14个检查完整完成、零 timeout。已完成检查 total P50/P95：受控旧 medium／10秒为1481/2144ms（n8），新 low／3秒为1502/2127ms（n6）；本批未证明单次模型判定 P50 更快，主要收益来自减少调用。早先 default offline 合成样本的256-token输出不足原失败，以及 sandbox／夹具失败均保留在该测试 owner；危险命令只进入隔离记录适配器，未实际执行，不代表客户端全过程或长期模型／平台资格。
@@ -65,6 +67,8 @@ Windows 配套 Run 的可选用量估算在终态之后生成。就绪回执发�
 
 ## 会话执行工作树
 
+[执行上下文](src/session-execution-root.ts)统一解析登记项目根、会话选择和目录可用性。Shell 复用切换时的 Git 登记解析。项目指令只由可用的原项目目录初始化主根快照，关联工作树独立读取。清理保留已登记的位置，即使其他项目的原目录已被替换，也按本次删除目标检查占用。继续委派给原子会话时，沿用该子会话自己的当前目录，复核原工具、Shell 安装及权限配置。已派发任务的恢复仍核对原始执行上下文。目录不可用时，权限配置从 Store 读取会话执行根版本以保持派发一致性，无需读取物理目录，也不据此授予项目文件访问权。
+
 支持受管 Git 进程生命周期的 Native 配套 Service 暴露私有 `desktop_startup_worktree` 能力。收到首次发送时，预留事务创建并发布会话，同时保存该会话的用户消息。提交原输入会补齐附件引用、冻结起始提交并预留独占目标。Service 从已登记、可信的来源项目创建分离 HEAD 工作树，核对实际 Git 登记与物理目录，再将候选根交给附件准备和首轮受理。SQLite 在同一写事务裁决取消、执行根移交与首条 `run.start` 受理。Runtime 创建首轮时沿用原用户消息 ID 并将消息绑定到该轮。工作树移交后，已受理的输入或轮次沿普通停止路径处理。[首发协调器](src/desktop-startup-worktree-coordinator.ts)
 
 首发私有回执的 `gitCommands` 读取同一尝试已冻结的提交和目标路径。登记和检出参数与 [Git worker](../../packages/agent/src/tools/git-worktree/git.ts) 共用构造逻辑。已有核验目录身份时才设置 `verified`，该字段独立于会话绑定结果。原工作进程活跃时，配套 Service 只读观察原门闩中的有界输出快照，连同快照修订通过同一主体的私有回执返回。在处置原进程门闩前，配套 Service 将该次创建的输出和实际退出码保存到原尝试。[真实 Git 回归](test/isolated/desktop-startup-worktree.test.ts)
@@ -77,7 +81,7 @@ Windows 配套 Run 的可选用量估算在终态之后生成。就绪回执发�
 
 桌面首发的 Git 创建和移除要求支持私有进程门闩的受管 worker。创建先持久记录目标目录的物理归属，再执行 Git 写入。旧尝试的原创建门闩封存后，若仍有候选目录或 Git 登记且缺少原始归属记录，Service 持久结算原失败或取消并记录保留原因。重启后沿用同一终态和保留记录。新的发送可以按原会话发起独立尝试。[受管 Git 工作进程](../../packages/agent/src/tools/git-worktree/README.md)
 
-位于客户端私有目录内的首发工作树使用已有 Files 和文件检查点。Service 核对当前执行根、同一 Store 中已接纳的准确首发记录、原根的物理身份以及来源仓库的双向 Git 登记，只在该检出目录内启用工作区文件访问。普通私有路径沿原保护拒绝，工作树内的文件读取执行单链接检查。[工作树首发回归](test/isolated/desktop-startup-worktree.test.ts)
+[Files 和检查点](src/file-checkpoint-configuration.ts)使用已核验的会话执行根和物理身份，普通工具创建的工作树无需桌面首发记录。读取规则与切换次数无关。切换免审与删除的受管写范围分别依据同一项目的创建回执或接纳的首发记录，核对真实目录身份。显式指定目标的创建记录仅支持切换，删除不自动获得受管写范围。删除按目标在一次 Store 读取中核对登记路径及其可解析的物理位置，缺失目录沿最近可解析父目录定位。执行前仍核对目标身份。普通授权只读取项目身份，外部 Skill 目录由相应设置和技能发现读取。PowerShell 在计划阶段按会话执行根判断只读操作。配置目录及其数据沿通用路径授权，独立部署的数据根和运行资产仍按宿主范围处理。首发尝试的归属、取消和清理仍由首发记录判定。[首发回归](test/isolated/desktop-startup-worktree.test.ts) · [切换回归](test/isolated/session-execution-root.test.ts)
 
 [配套设置](src/desktop-worktree-settings.ts)将首发目录偏好保存在当前 Store 的私有宿主记录中，默认根为 `~/.kite-code/worktrees/`。保存时核验自定义目录的绝对路径、持久位置、可写性、物理路径与私有权限。尚不存在的目标须有可核验的直接父目录，保存偏好时不创建目录。提交首条输入时重新核验配置并封存目标，执行和恢复沿原尝试、原父目录身份及同级 `.kite-startup` 记录。Windows x64 继续要求目标根和操作记录使用私有 ACL，并恢复仍在 `worktrees/new-conversation/` 下的旧尝试。固定守护进程先将 worker 纳入 Windows Job，再允许它启动。守护进程在配套 Service 意外退出后仍负责收束原 Job，并保存停止证据。后台结合原作业的停止证据、系统启动身份、Git 登记和文件物理身份结算清理。若守护进程本身在一次可能的仓库变更中意外退出，且缺少停止证据，后台保留现场，在核实系统已重新启动后继续处理。[Windows Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects) · [Win32 对象生命周期](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/life-cycle-of-an-object)
 
@@ -833,7 +837,9 @@ Plan 文件编辑委派到 `planning.write` 后，FileCheckpoint 只从准确父
 
 Windows 的真实 Service 按会话绑定 PowerShell 或 Git Bash。Auto 下 PowerShell 可直接派发已核实的只读调用，Git Shell 的默认工作区调用由实际 Job 审核后走受限 Git Bash，核实的只读命令使用只读文件范围。原装 Git Bash 调用按实际进程范围交给自动审核，批准后由原 Job 派发。 [权限 owner](../../packages/agent/src/permissions/README.md) · [两个后端的原生 Service 回归](test/isolated/windows-shell-auto.test.ts)
 
-`git.worktree@1` 通过同一 builtin.shell 装配，默认目录新增模型名 `git_worktree`。只选该工具时仍提供内部 Shell Job 和封存资产，不开放模型 Shell。[Worktree owner](../../packages/agent/src/tools/git-worktree/README.md)定义三个 action 和安全/恢复契约；[configuration](src/configuration.ts)从既有 policyRuntime 注入独立 worktreeHost 闭包，不把回调放入结构化克隆的 options。删除首次派发前，[根查询](src/worktree-host.ts)完整分页读取同 Store Workspace Directory、逐条核 getWorkspace 和物理路径，再核最终 cursor/高水位；任何读失败、漂移或不能解释的根都拒绝。登记根不依赖活跃状态。当前 Tool 的 Run safety 由既有 Context读取且必须准确排除自身，不能以整个活动 Run 的 quiescent 代替。
+[工作树宿主](src/worktree-host.ts)核实创建 Job 已派发且绑定原工具，核对原会话、Store 和命令。macOS 受管默认目标沿已批准的创建步骤使用精确目录权限，显式外部目标不继承。历史执行只用于识别同一轮已知的路径失败。[三模式及父子授权回归](test/isolated/git-worktree-permissions.test.ts)覆盖创建、拒绝与删除保护。
+
+`git.worktree@1` 通过同一 builtin.shell 装配，默认目录新增模型名 `git_worktree`。只选该工具时仍提供内部 Shell Job 和封存资产，不开放模型 Shell。[Worktree owner](../../packages/agent/src/tools/git-worktree/README.md)定义工作树操作及其安全与恢复契约；[configuration](src/configuration.ts)从既有 policyRuntime 注入独立 worktreeHost 闭包，不把回调放入结构化克隆的 options。删除首次派发前，[根查询](src/worktree-host.ts)在同一 Store 事务中查询目标重叠路径。读取失败时停止删除。登记根不依赖活跃状态。当前 Tool 的 Run safety 由既有 Context读取且必须准确排除自身，不能以整个活动 Run 的 quiescent 代替。
 
 2026-11-06，`8e350f99` 加本轮差量、macOS arm64／Bun1.4.4／Git2.54.0，[模型到Job真实链路](test/isolated/git-worktree-configuration.test.ts)2项76断言通过，覆盖只选择此工具、三个 action、Full 仍不扩大默认范围、源内容/cwd保留、正常删除保留分支、旧 key 对重建实体只重放回执，以及根目录完整分页与漂移拒绝。另[权限链路](test/isolated/git-worktree-permissions.test.ts)7项场景全部通过：Auto list零审核，创建／删除各一次准确通用审核，手动各一张原业务卡；四个内部Job以原policy evidence继承对应原Tool批准且保留full_access/none范围。三个真实只读子角色仅能list，错误owner/version不借用绑定，待批准计划下list可达而create拒绝。Planning的动态只读证据由同一[Host helper](src/worktree-host.ts)核原Run封存资产与当前工厂，不静态放行整个工具。新增两项经实际 task.spawn／默认 worker 子会话核同一两卡／两次审核及四个原 Job，覆盖 Runtime 独立 childPermissions 合成接缝；父不代执行，原父子硬上限仍生效。固定本地 Provider 不调用付费模型。Linux/Windows真实监管、reparse和完整发行资格未取得，普通Shell已获得的原资格不自动覆盖新worker。
 
@@ -890,7 +896,7 @@ read/wait 只读原执行，沿用分页游标、高水位和 gap；wait 超时�
 
 已有根会话的工作目录或登记的项目目录缺失、路径失效或不可访问时，[默认装配](src/configuration.ts)沿原 Store、主体和 Session 处理普通输入及手动压缩。提问、网页工具和已保存附件的读取按已选能力装配。附件只读取原会话绑定的存储引用，仍校验授权、字节和摘要。权限模式沿原根会话的权限记录及修订更新。项目配置、项目知识、项目文件、Shell 和依赖工作区的 MCP 继续核对目录或来源身份。自动在模型请求内搜索仍需原实时信任核验。
 
-运行中丢失目录时，已登记的网页读取和独立搜索可以接收原审批。派发核对原 Tool 调用、参数、审批、权限模式、信任修订和原执行根记录，后续模型步骤重新选择可用工具。目录不可用且已验证原批次含等待原审批的内置网页调用时，默认装配重新核对原模型及对应网页传输绑定。已完成的模型回复和原审批沿检查点继续，当前恢复轮次仅装配所需网页工具。同批尚未派发的其他调用按原调用身份结束并记录目录不可用。实际项目文件、Shell 和 MCP 调用仍分别走原有权限边界。 [会话及文本附件](test/isolated/configuration.test.ts) · [图片附件](test/isolated/image-reading.test.ts) · [手动压缩](test/isolated/compression-configuration.test.ts) · [原网页审批](test/isolated/default-web-fetch.test.ts) · [独立搜索](test/isolated/web-search-routing.test.ts) · [进程重启回归](test/isolated/web-approval-recovery.test.ts)
+运行中丢失目录时，已登记的网页读取和独立搜索可以接收原审批。派发核对原 Tool 调用、参数、审批、权限模式、信任修订和原执行根记录，后续模型步骤重新选择可用工具。目录不可用且已验证原批次含等待原审批的内置网页调用时，默认装配重新核对原模型及对应网页传输绑定。已完成的模型回复和原审批沿检查点继续，当前恢复轮次仅装配所需网页工具。步骤快照的 workspaceUnavailable 标记同步收窄模型可见工具，不覆盖首次请求的完整定义。同批尚未派发的其他调用按原调用身份结束并记录目录不可用。实际项目文件、Shell 和 MCP 调用仍分别走原有权限边界。 [会话及文本附件](test/isolated/configuration.test.ts) · [图片附件](test/isolated/image-reading.test.ts) · [手动压缩](test/isolated/compression-configuration.test.ts) · [原网页审批](test/isolated/default-web-fetch.test.ts) · [独立搜索](test/isolated/web-search-routing.test.ts) · [进程重启回归](test/isolated/web-approval-recovery.test.ts)
 
 配对桌面服务受理关闭时立即停止新派发，再核实目录不可用、原批次含待确认的网页调用且未结调用均未派发，释放原进程资源并保留原检查点。下次启动经同一恢复事务接管。目录可用或检查点无法核实时沿用原关闭行为。
 
@@ -924,7 +930,7 @@ Web Fetch 精确同源授权由 Service 为实际可信 Web 绑定注册，配�
 
 [permission-management.ts](src/permission-management.ts) 是 Native 宿主的持久用户控制 port：`readMode/readTrust/setMode/setTrust/getMutation` 都要求明确原 `expectedStoreId` 与宿主注入的 `subjectId`；写入还要求稳定 `commandId` 和已观测 revision。模式仅接受 `accept_edits`、`auto`、`full`；请求、持久控制记录和最终 Shell 证明中的旧 `ask` 明确拒绝，不兼容映射。模式记录作用于准确 root Session，child 读取继承根模式但不能以 child Session 修改；`makeDefault` 只更新同一 Store/subject 的后续默认，不写项目 JSONC。信任记录作用于准确 Workspace/subject。控制 journal 与配置/凭据 journal 同库但 kind 独立，双方 getter 不将另一类记录强制转换为自身 mutation。
 
-Trust 两个 hash 来自宿主重读的实际文件身份：Workspace canonical path/dev/ino，以及当前可信额外读取范围。已存在且安全的 profile `skills` 根目录计入外部范围；明确装配的 macOS Native Shell 描述宿主权限允许的广泛读取视图，不能冒充文件系统沙箱。请求中的两个 hash 只是用户已经观察的 CAS 条件，不能提供路径、readScopes 或扩大范围。Git metadata、目录 mtime 或普通文件修改不撤销信任；工作区根目录替换显示 `scope_changed` 且 `trusted:false`。桌面自动授权请求携带 `workspaceOnly: true`，即使已有 profile 技能目录和 Native Shell 也只授予项目访问。显式确认所显示的范围时，宿主在信任记录内按项保存外部范围的身份摘要，仅按单项摘要核验对应能力，整体摘要只用于提交时校验观察范围。新增、替换的范围在 readScopes 标为 `profile_skills_pending` 或 `native_shell_read_pending`，经重新观察并确认后生效。Skill 发现、正文和资源读取及 Shell 启动分别检查对应授权，范围变化不撤销项目和其他已核实的范围。缺记录默认未信任，未验证旧 Store 的控制事实不成为当前 Store authority。
+Trust 两个 hash 来自宿主重读的实际文件身份：Workspace canonical path/dev/ino，以及当前可信额外读取范围。已存在且安全的 profile `skills` 根目录计入外部范围。请求摘要仅用于核对用户观察到的身份，不能提供路径或扩大范围。Git metadata、目录 mtime 或普通文件修改不撤销信任；工作区根目录替换显示 `scope_changed` 且 `trusted:false`。桌面添加项目使用 `workspaceOnly: true`，默认信任项目。新增或替换的技能目录标为 `profile_skills_pending`，显式确认后按单项身份摘要核验。Native Shell 不参与外部范围摘要，旧记录中的 Shell 摘要不再使用。已装配的 Shell 随项目信任可用，具体命令仍按当前权限模式审批。开发期 macOS Native Shell 在命令获准后可按宿主权限读取项目外文件。缺记录默认未信任，未验证旧 Store 的控制事实不成为当前 Store authority。
 
 默认进程 `main` 在 Runtime 创建后调用 `permissionManagement(runtime)` 并交给 Native Service。管理 port 对显式宿主 `permissions` 或 `permissionPolicy.readPolicy` 拒绝写入其 authority，返回 `permission_authority_external`；它不把程序策略改造成 UI 可授予的策略。实际授权仍将可信注入上限与所属根当前 applied 模式相交，读取原 Run Session/subject 的 mode、用户默认 mode 和 Workspace trust，同时将三项准确 `controlReads` 交给 Core。最终 `markDispatching` 短 SQL 事务重新核对当前控制 revision，因此在最终授权读取之后撤销 trust 或修改 mode 也不能让旧 proof 派发。操作只修改控制事实，不倒转已执行效果、不停止 Service、不伪造一次性批准；Full 仍受硬能力及 trust 门禁。
 
@@ -1109,7 +1115,7 @@ Service 校验 PDF helper 的摘要，并通过 `KITE_DOCUMENTS_HELPER` 和 `KIT
 
 默认 Service 在主对话启用[会话前缀](../../packages/agent/src/runtime/session-prefix.ts)。首份已派发的业务请求固定系统来源和公开工具定义，当前工作目录变化通过用户级消息追加。后续请求复用当前历史分支的消息，压缩后以新摘要和保留消息重新开始。运行时仍检查当前工具绑定和权限。停用技能后只允许沿用窗口内已核验的读取结果，重复加载确认不能单独恢复已压缩的正文。
 
-默认 Service 只读取工作区根目录的两个项目指令文件。会话的首次模型上下文初始化原子保存 `AGENTS.md` 与 `CLAUDE.md` 的存在性、正文与摘要，后续按系统角色复用。已保存的文件内容不参与当前磁盘新鲜度比较，因此编辑子目录或改动根目录规则不会使该会话的待派发调用失效。旧会话已有已派发的业务模型时，Store 从第一份可核实的来源恢复根目录快照。新会话在其初始化时读取当前工作区。方向与交付范围见[模型与配置](../../docs/handbook/features/models-and-configuration.md)及[持久化回归](test/isolated/assembly.test.ts)。
+默认 Service 只读取工作区根目录的两个项目指令文件。会话的首次模型上下文初始化原子保存 `AGENTS.md` 与 `CLAUDE.md` 的存在性、正文与摘要，后续按系统角色复用。已保存的文件内容不参与当前磁盘新鲜度比较，因此编辑子目录或改动根目录规则不会使该会话的待派发调用失效。首次在关联工作树或缺失目录中对话时，不会把该轮来源当作原项目指令。新会话在其初始化时读取当前工作区。方向与交付范围见[模型与配置](../../docs/handbook/features/models-and-configuration.md)及[持久化回归](test/isolated/assembly.test.ts)。
 
 配置源使用同一[Agent 知识读取作用域](../../packages/agent/src/platform/knowledge-reads.ts)，资源 owner 独立于重建的 metadata Map。会话初始项目指令和 Run 的 Skill 正文／资源读取沿原 assembly disposer 结算，准备失败沿现有 `ConfigurationPreparationCleanupError` 移交实际资源和两原错误。正文、目录、编译和取消 catch 先透传关闭未知；普通坏文件、缺能力和版本拒绝仍局部处理。Service 只组合原接口与错误，不执行知识文件 I/O 或建立第二份资源策略。
 

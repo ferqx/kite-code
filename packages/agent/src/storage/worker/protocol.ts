@@ -82,7 +82,7 @@ export const storeMethods: readonly (keyof Store)[] = [
   'reserveStartupWorktree',
   'getStartupWorktree',
   'listStartupWorktrees',
-  'isAcceptedStartupWorktreeRoot',
+  'hasWorktreeCreation',
   'admitStartupWorktree',
   'advanceStartupWorktree',
   'commitStartupWorktree',

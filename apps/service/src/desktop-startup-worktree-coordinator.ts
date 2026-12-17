@@ -17,7 +17,7 @@ import {
   releaseRecordedWorktreeLock,
   removeOwnedEmptyWorktreeDirectory,
   requestStartupWorktreeStop,
-  resolveDefaultWorktreeTarget,
+  resolveToolWorktreeTarget,
   type StartupWorktreeCleanup,
   type StartupWorktreeGate,
   type StartupWorktreeGitResults,
@@ -27,6 +27,7 @@ import {
   validateWorktreePlan,
   type WorktreeFrame,
   type WorktreePlan,
+  worktreeContainerRoot,
   worktreeCreateGitArguments,
   worktreeDigest,
   worktreePathIdentity,
@@ -296,6 +297,7 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
 
   async function trust(record: StartupWorktreeAttempt) {
     const permission = await options.permissions.readTrust({
+      workspaceOnly: true,
       ...recordScope(record),
       workspaceId: record.workspaceId,
     });
@@ -365,8 +367,8 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
     });
     if (!input) throw new AgentError('worktree_invalid_branch');
     const savedTarget = record.targetUri ? fileURLToPath(record.targetUri) : undefined;
-    const defaultRoot = savedTarget ? dirname(savedTarget) : worker.defaultRoot;
-    const target = resolveDefaultWorktreeTarget({
+    const defaultRoot = savedTarget ? worktreeContainerRoot(savedTarget) : worker.defaultRoot;
+    const target = resolveToolWorktreeTarget({
       defaultRoot,
       sourceCwd: source,
       sessionId: record.sessionId,
@@ -411,7 +413,7 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
     if (
       !sameDirectoryPath(plan.commonDir, anchor.commonDir) ||
       !sameDirectoryPath(plan.sourceRoot, source.root) ||
-      (customRoot && !sameDirectoryPath(dirname(plan.targetPath), customRoot)) ||
+      (customRoot && !sameDirectoryPath(worktreeContainerRoot(plan.targetPath), customRoot)) ||
       !sameWorktreeRepositoryAnchor(anchor, inspectWorktreeSource(source.root))
     )
       throw new AgentError('worktree_root_changed');
@@ -512,7 +514,7 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
     try {
       const [, { source }] = await Promise.all([trust(record), inspectSource(record)]);
       const target = fileURLToPath(record.targetUri!);
-      const parent = dirname(target);
+      const parent = worktreeContainerRoot(target);
       const { parent: originalParent, customRoot } = facts(record);
       verifyParent(originalParent, target);
       const worker = await options.worker({
@@ -534,7 +536,8 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
           await ensureDirectory(dirname(parent), true);
       }
       await ensureDirectory(parent);
-      await ensureDirectory(join(parent, '.kite-startup'));
+      if (parent !== dirname(target)) await ensureDirectory(dirname(target));
+      await ensureDirectory(join(dirname(target), '.kite-startup'));
       const plan = await prepareCreate(record, worker, source.root, signal);
       verifyParent(originalParent, target);
       const create = { token: token(record, 'create'), plan };
@@ -579,7 +582,7 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
     const occupancy = await createWorktreeHost(() => runtime, {
       sessionId: record.sessionId,
       targetUri: record.targetUri!,
-    }).readRegisteredWorkspaceRoots();
+    }).readRegisteredWorkspaceRoots(target);
     if (occupancy.roots.some((path) => contains(target, path) || contains(path, target)))
       throw new AgentError('worktree_occupied');
   }

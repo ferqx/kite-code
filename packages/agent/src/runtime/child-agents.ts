@@ -280,6 +280,7 @@ export async function resolveChildDefinition(
   if (!workspace) throw new AgentError('workspace_not_found');
   const nearest = await this.nearestParentRun(execution);
   let originalConfiguration: ChildConfiguration | undefined;
+  let followUpSessionId: string | undefined;
   let originalConfigurationPurpose: 'restore' | 'follow_up' | undefined;
   const originalId = originalExecutionId ?? continuation?.executionId;
   if (originalId) {
@@ -301,6 +302,7 @@ export async function resolveChildDefinition(
     originalConfiguration = carrier.childConfiguration;
     originalConfigurationPurpose =
       carrier.parentExecutionId === execution.id ? 'restore' : 'follow_up';
+    if (originalConfigurationPurpose === 'follow_up') followUpSessionId = child.id;
     if (
       originalRun &&
       (originalConfigurationPurpose !== 'restore' ||
@@ -362,6 +364,7 @@ export async function resolveChildDefinition(
           ? {
               originalConfiguration: freeze(structuredClone(originalConfiguration)),
               originalConfigurationPurpose,
+              ...(followUpSessionId ? { followUpSessionId } : {}),
               ...(originalRun ? { originalRun: freeze(structuredClone(originalRun)) } : {}),
             }
           : {}),

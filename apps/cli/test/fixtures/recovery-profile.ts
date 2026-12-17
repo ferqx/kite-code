@@ -46,6 +46,9 @@ export type RecoveryFixtureHost = {
 /** Explicit task-review checker, actual compatible SDK/Auto card, SIGKILL and owned SQLite. */
 export async function recoveryProfile(
   options: {
+    prepareShell?: (
+      root: string,
+    ) => Promise<import('@kite-ai/agent/permissions/shell').ShellConfigurationOptions>;
     holdModelSessionId?: string;
     holdModelCommandId?: string;
     completeModelSessionId?: string;
@@ -187,6 +190,8 @@ export async function recoveryProfile(
   Object.assign(userConfiguration.homeEnvironment, modelEnvironment);
   let warm: Awaited<ReturnType<typeof launchPairedService>> | undefined;
   try {
+    // A later paired Service cannot add a model tool to an already frozen session.
+    const shell = await options.prepareShell?.(root);
     writeFileSync(
       userConfiguration.path,
       JSON.stringify({
@@ -194,7 +199,7 @@ export async function recoveryProfile(
         // This recovery case owns one Files effect; defaults merge by tool ID.
         tools: ordinaryHostConfigurationDefaults(true, true).tools.map(({ id }) => ({
           id,
-          enabled: id === 'ask_user' || id === 'files.write',
+          enabled: id === 'ask_user' || id === 'files.write' || (!!shell && id === 'shell.execute'),
           ...(id === 'files.write' ? { definitionVersion: '3' } : {}),
         })),
         models: [
@@ -228,6 +233,7 @@ function configure(startup, context) {
     });
     return createDefaultProcessConfiguration({
       ordinaryHostTools: true,
+      shell: ${JSON.stringify(shell)},
       profile: selectProfile(startup.profile),
       observerSubjectId: context.subjectId,
       userConfigurationPath: ${JSON.stringify(userConfiguration.path)},
@@ -417,6 +423,7 @@ function configure(startup, context) {
     return {
       userConfiguration,
       root,
+      shell,
       workspace,
       profile,
       artifact,

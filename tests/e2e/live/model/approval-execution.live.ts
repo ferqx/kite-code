@@ -812,7 +812,6 @@ async function run(entry: Case) {
       workspaceId: 'w',
       mode: entry.mode,
       trusted: true,
-      nativeShellRead: true,
     });
     const answered = new Set<string>();
     let relaxed = false;

@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import type { ModelResponse } from '../../../src/execution';
 import { type LoopContext, outputLengthContinuation } from '../../../src/loop';
 import { openAgentLoopThread } from '../../../src/run-loop-thread';
+import { waitForFileCall } from '../../../src/runtime/file-call-order';
 import { AgentError } from '../../../src/storage/types';
 
 const response: ModelResponse = {
@@ -191,5 +192,68 @@ test('a resumed Model and its length continuation use the original host request 
     expect(loop.checkpoint).toBeUndefined();
   } finally {
     await worker.close();
+  }
+});
+
+test('a lost Worker retires a queued same-path call without abandoning the active effect', async () => {
+  const dispatched = Promise.withResolvers<Worker>();
+  const queued = Promise.withResolvers<void>();
+  const settled = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  const original = Worker.prototype.postMessage;
+  Worker.prototype.postMessage = function (message, options) {
+    if (message?.kind === 'run' && message.runId === 'lost-files') dispatched.resolve(this);
+    return original.call(this, message, Array.isArray(options) ? { transfer: options } : options);
+  };
+  const owner = openAgentLoopThread({ sessionId: 'files', runId: 'lost-files' });
+  let started = false;
+  const calls = ['a', 'b'].map((id) => ({
+    id,
+    name: 'files.edit',
+    arguments: '{"path":"file.txt"}',
+  }));
+  const run = owner.run(
+    context({
+      checkpoint: {
+        kind: 'response',
+        response: { ...response, toolCalls: calls },
+        settledCalls: [],
+      },
+      beginToolBatch() {
+        return {
+          complete(id) {
+            if (id === 'a') gate.resolve();
+          },
+          settled() {},
+          finish() {},
+        };
+      },
+      async executeTool(call, _step, _model, signal) {
+        if (call.id === 'a') await settled.promise;
+        else {
+          queued.resolve();
+          await waitForFileCall(gate.promise, signal);
+          started = true;
+        }
+        return { result: { outcome: 'succeeded', content: 'ok' }, dispatched: true };
+      },
+    }),
+  );
+  const result = run.catch((error) => error);
+  try {
+    await queued.promise;
+    (await dispatched.promise).terminate();
+    await Bun.sleep(60);
+    settled.resolve();
+    expect(await Promise.race([result, Bun.sleep(1500).then(() => null)])).toMatchObject({
+      code: 'agent_loop_thread_closed',
+    });
+    expect(started).toBe(false);
+  } finally {
+    Worker.prototype.postMessage = original;
+    gate.resolve();
+    settled.resolve();
+    await result;
+    await owner.close();
   }
 });

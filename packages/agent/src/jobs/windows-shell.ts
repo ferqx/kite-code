@@ -279,6 +279,7 @@ interface State {
 export type WindowsShellOptions = WindowsShellBackend & {
   cwd: string;
   workspaceRoot?: string;
+  worktreeRoots?: readonly { path: string; dev: string; ino: string }[];
   /** Frozen original installation identity from the command authorization owner. */
   expectedNativeRuntimeIdentity?: string;
   nativeWorktreePowerShell?: WindowsPowerShell;
@@ -602,6 +603,9 @@ async function createWindowsShellJobBackend(
         version: protocol,
         directWorkspace: {
           runtimeCapabilitySid: capabilitySid(),
+          ...(scope.filesystem === 'workspace_write' && options.worktreeRoots?.length
+            ? { worktreeRoots: options.worktreeRoots }
+            : {}),
           ...(scope.filesystem === 'full_access'
             ? { approvedFilesystemGuardSid: capabilitySid() }
             : {}),

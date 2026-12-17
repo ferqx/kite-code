@@ -181,6 +181,8 @@ Renderer按generation、Store和history epoch清空有界显示缓存，按会�
 
 同一准备草稿修订在首条请求落地前由原身份持有，重复请求复用原回执。恢复只查询原命令，定时任务或其他会话的导航不会提前打开准备中的会话。已有会话在请求派发前切靶时，Main 只终结仍持本地首次派发权的原记录，并保留原草稿。若原命令已派发，仍按原身份处理回执。另一会话的提交保留正在核对的输入和停止申请。[Main 回归](../test/native-conversation.test.ts)、[输入回归](../test/input.test.ts)及[导航回归](../test/isolated/native-new-conversation-dom.test.tsx)覆盖这些交接。
 
+[添加项目](../electron/caller/session.ts)使用 Service 的首次项目授权，直接提交工作区身份和 projectCommandId。发送前仍核验已有权限事实，已有会话的待核对回执保持原处理。
+
 选中会话的权限模式与工作区信任并行核对，共用一对连接身份复核。持久事件按实际投影更新，已知 Artifact 注册与 Job 输出片段无需重读目录或环境，文件交付只校准对应文件视图。Run 终态、待批变化、成员变化和未知事件沿原目录对账，重连仍核完整快照。 [SDK 组合读取](../../../packages/client/README.md) · [Main 读取计数](../test/native-caller.test.ts) · [隔离 HTTP 与 SSE 回归](../test/isolated/native-history-incremental-http.test.ts)
 
 [目录适配器](../src/native-presentation.ts)将公开 `activity.hasCreatedWorktree` 的已确认历史事实投影给原 Sidebar；不可用观察保留上次目录中的历史标记，新的 Store 不继承旧标记。投影的行复用比较包含该字段，后台会话创建成功即可更新准确原行，不依赖当前选择或读取全部聊天正文。[目录回归](../test/native-directory.test.tsx)核对从无标记到成功标记、无关行复用、刷新／切换／冷投影及 Store 隔离；图标与状态共存由[UI owner](../../../packages/ui/README.md)负责。语义见[桌面手册](../../../docs/handbook/clients/desktop/README.md)，原创建记录与读取边界归[Worktree owner](../../../packages/agent/src/tools/git-worktree/README.md)和[Store owner](../../../packages/agent/src/storage/README.md#目录分页)。

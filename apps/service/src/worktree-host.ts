@@ -1,5 +1,3 @@
-import { realpath } from 'node:fs/promises';
-import { isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AgentError, type AgentRuntime } from '@kite-ai/agent';
 import type { Json, PublicExecution } from '@kite-ai/agent/extensions';
@@ -9,7 +7,6 @@ import {
 } from '@kite-ai/agent/permissions/shell';
 import { planningSnapshotDigest } from './planning-configuration';
 import {
-  inspectExecutionRoot,
   inspectWorktreeRootSelection,
   prepareWorktreeExecutionRoot,
   resolveSessionExecutionRoot,
@@ -19,6 +16,27 @@ const object = (value: unknown): Record<string, Json> | null =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, Json>)
     : null;
+const assetIdentity = (value: Json) => {
+  const facts = object(value),
+    configuration = object(facts?.configuration);
+  if (!facts || !configuration) throw new AgentError('worktree_asset_changed');
+  // The actual cwd is independently verified from the exact Execution root.
+  // All executable assets, host profile and other configuration remain sealed.
+  const { sourceCwd: _cwd, identity: _identity, ...stable } = configuration;
+  return { ...facts, configuration: stable };
+};
+
+// A new child turn uses its own current checkout. Compare installation
+// and policy facts separately from the independently verified directory.
+export function shellAssetIdentity(snapshot: Json) {
+  const shell = object(snapshot);
+  if (!shell) return snapshot;
+  const { cwd: _cwd, ...stable } = shell;
+  const assets = object(stable.assets);
+  if (assets?.gitWorktree)
+    return { ...stable, assets: { ...assets, gitWorktree: assetIdentity(assets.gitWorktree) } };
+  return stable;
+}
 
 /** Dynamic Planning evidence for this exact mixed-action tool; never a static whitelist. */
 export async function readOnlyWorktreeBoundary(
@@ -101,15 +119,6 @@ export async function readOnlyWorktreeBoundary(
       toolIds: ['git.worktree'],
       options,
     });
-    const assetIdentity = (value: Json) => {
-      const facts = object(value),
-        configuration = object(facts?.configuration);
-      if (!facts || !configuration) throw new AgentError('worktree_asset_changed');
-      // The actual cwd is independently verified from the exact Execution root.
-      // All executable assets, host profile and other configuration remain sealed.
-      const { sourceCwd: _cwd, identity: _identity, ...stable } = configuration;
-      return { ...facts, configuration: stable };
-    };
     const current = object(shell.snapshot),
       assets = object(current?.assets);
     if (
@@ -153,6 +162,64 @@ export function createWorktreeHost(
   startupReservation?: { sessionId: string; targetUri: string },
 ) {
   return {
+    async ownsCheckout(
+      sessionId: string,
+      path: string,
+      identity: { dev: string; ino: string; birthtimeNs?: string },
+      managedOnly: boolean,
+    ) {
+      return (
+        (await readRuntime()?.hasWorktreeCreation({ sessionId, path, identity, managedOnly })) ??
+        false
+      );
+    },
+    async priorCreate(id: string, scope: { sessionId: string; runId: string | null }, cwd: string) {
+      const row = await readRuntime()?.getExecution(id);
+      if (
+        row?.kind !== 'tool' ||
+        row.definitionId !== 'git.worktree' ||
+        row.sessionId !== scope.sessionId ||
+        row.runId !== scope.runId
+      )
+        return;
+      const root = object(object(row.decisionSource)?.executionRoot);
+      if (
+        typeof root?.effectiveRootUri !== 'string' ||
+        fileURLToPath(root.effectiveRootUri) !== cwd
+      )
+        return;
+      return row.input;
+    },
+    async createOwner(scope: { sessionId: string; executionId: string }) {
+      const runtime = readRuntime();
+      if (!runtime) return;
+      const job = await runtime.getExecution(scope.executionId);
+      if (
+        !job?.parentExecutionId ||
+        job.kind !== 'job' ||
+        job.definitionId !== 'shell.command' ||
+        job.definitionVersion !== '1' ||
+        job.sessionId !== scope.sessionId ||
+        !job.authorization?.dispatched ||
+        !job.cancelWithParent ||
+        job.cancelRequestedAt !== null
+      )
+        return;
+      const parent = await runtime.getExecution(job.parentExecutionId);
+      if (
+        parent?.kind !== 'tool' ||
+        parent.definitionId !== 'git.worktree' ||
+        parent.definitionVersion !== '1' ||
+        parent.sessionId !== job.sessionId ||
+        parent.originStoreId !== job.originStoreId ||
+        parent.rootWorkCommandId !== job.rootWorkCommandId ||
+        !parent.authorization?.dispatched ||
+        parent.cancelRequestedAt !== null ||
+        !['dispatching', 'running'].includes(parent.status)
+      )
+        return;
+      return { id: parent.id, input: parent.input };
+    },
     async describeExecutionRoot(
       request: { action: 'use'; path: string } | { action: 'exit' },
       scope: { sessionId: string; executionId: string },
@@ -176,121 +243,21 @@ export function createWorktreeHost(
       if (!runtime) throw new AgentError('execution_root_unavailable');
       return await prepareWorktreeExecutionRoot(runtime, request, context, sourceCwd);
     },
-    async readRegisteredWorkspaceRoots() {
+    async readRegisteredWorkspaceRoots(target: string) {
       const runtime = readRuntime();
       if (!runtime) throw new AgentError('worktree_occupancy_unavailable');
       const { storeId } = await runtime.getMetadata();
-      const active = await runtime.listSessionExecutionRoots({ expectedStoreId: storeId });
-      const executionRoots: string[] = [];
-      for (const binding of active.roots) {
-        if (
-          startupReservation &&
-          binding.sessionId === startupReservation.sessionId &&
-          binding.epoch === '1' &&
-          binding.effectiveRootUri === startupReservation.targetUri
-        )
-          continue;
-        // The snapshot includes committed roots and uncommitted activation
-        // reservations. A reservation's next epoch intentionally is not current.
-        const checked = await inspectExecutionRoot(binding.effectiveRootUri);
-        if (
-          binding.identity &&
-          (checked.identity.dev !== binding.identity.dev ||
-            checked.identity.ino !== binding.identity.ino)
-        )
-          throw new AgentError('worktree_occupancy_unavailable');
-        executionRoots.push(checked.root);
-      }
-      let afterSeq = '0';
-      let upperSeq: string | undefined;
-      let highWaterSeq: string | undefined;
-      let snapshotCursor: string | undefined;
-      const roots: string[] = [];
-      const ids = new Set<string>();
-      const sequence = (value: string) => {
-        if (!/^(0|[1-9][0-9]*)$/.test(value) || BigInt(value) > 9223372036854775807n)
-          throw new AgentError('worktree_occupancy_unavailable');
-        return BigInt(value);
+      const { occupiedPath, snapshotCursor } = await runtime.listSessionExecutionRoots({
+        expectedStoreId: storeId,
+        target,
+        startupReservation,
+      });
+      return {
+        originStoreId: storeId,
+        complete: true as const,
+        roots: occupiedPath ? [occupiedPath] : [],
+        snapshotCursor,
       };
-      for (;;) {
-        const page = await runtime.listWorkspaceDirectory({
-          expectedStoreId: storeId,
-          afterSeq,
-          ...(upperSeq === undefined ? {} : { upperSeq }),
-          limit: 200,
-        });
-        if (
-          page.storeId !== storeId ||
-          sequence(page.upperSeq) > sequence(page.highWaterSeq) ||
-          sequence(afterSeq) > sequence(page.upperSeq) ||
-          (upperSeq !== undefined && page.upperSeq !== upperSeq) ||
-          (highWaterSeq !== undefined && page.highWaterSeq !== highWaterSeq) ||
-          (snapshotCursor !== undefined && page.snapshotCursor !== snapshotCursor)
-        )
-          throw new AgentError('worktree_occupancy_unavailable');
-        upperSeq = page.upperSeq;
-        highWaterSeq = page.highWaterSeq;
-        snapshotCursor = page.snapshotCursor;
-        let lastSeq = afterSeq;
-        for (const item of page.items) {
-          if (
-            sequence(item.seq) <= sequence(lastSeq) ||
-            sequence(item.seq) > sequence(upperSeq) ||
-            ids.has(item.workspace.id) ||
-            ids.size >= 100000
-          )
-            throw new AgentError('worktree_occupancy_unavailable');
-          const workspace = await runtime.getWorkspace(item.workspace.id);
-          if (!workspace || workspace.rootUri !== item.workspace.rootUri)
-            throw new AgentError('worktree_occupancy_unavailable');
-          let path: string;
-          try {
-            const url = new URL(workspace.rootUri);
-            if (url.protocol !== 'file:' || url.search || url.hash)
-              throw new Error('invalid_workspace_root');
-            path = fileURLToPath(url);
-            if (!isAbsolute(path) || path.includes('\0')) throw new Error('invalid_workspace_root');
-            // Workspace registration alone does not prove its current physical spelling.
-            // Missing roots and aliases that cannot be resolved must fail deletion closed.
-            path = await realpath(path);
-          } catch {
-            throw new AgentError('worktree_occupancy_unavailable');
-          }
-          roots.push(path);
-          ids.add(workspace.id);
-          lastSeq = item.seq;
-        }
-        if (page.nextAfterSeq === null) {
-          // A final read detects registrations/removals during the getWorkspace reads.
-          const check = await runtime.listWorkspaceDirectory({
-            expectedStoreId: storeId,
-            afterSeq: upperSeq,
-            upperSeq,
-            limit: 1,
-          });
-          if (
-            check.storeId !== storeId ||
-            check.upperSeq !== upperSeq ||
-            check.highWaterSeq !== highWaterSeq ||
-            check.snapshotCursor !== snapshotCursor ||
-            check.items.length !== 0 ||
-            check.nextAfterSeq !== null
-          )
-            throw new AgentError('worktree_occupancy_unavailable');
-          const activeCheck = await runtime.listSessionExecutionRoots({ expectedStoreId: storeId });
-          if (activeCheck.snapshotCursor !== active.snapshotCursor)
-            throw new AgentError('worktree_occupancy_unavailable');
-          return {
-            originStoreId: storeId,
-            complete: true as const,
-            roots: [...new Set([...roots, ...executionRoots])],
-            snapshotCursor,
-          };
-        }
-        if (!page.items.length || page.nextAfterSeq !== lastSeq)
-          throw new AgentError('worktree_occupancy_unavailable');
-        afterSeq = lastSeq;
-      }
     },
   };
 }

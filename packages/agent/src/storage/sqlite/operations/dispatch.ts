@@ -75,6 +75,7 @@ import { registerRunRequirements } from '../requirement-operations';
 import { readRunExecutionSafetySnapshot } from '../run-execution-safety';
 import { callRunResume } from '../run-resume-operations';
 import {
+  assertNoExecutionRootRemoval,
   getSessionExecutionRoot,
   getSessionExecutionRootPreparation,
   listSessionExecutionRoots,
@@ -89,12 +90,12 @@ import {
   commitStartupWorktree,
   getStartupWorktree,
   getStartupWorktreeWorkingInputs,
-  isAcceptedStartupWorktreeRoot,
   listStartupWorktrees,
   recordStartupWorkingInputStaging,
   reserveStartupWorktree,
 } from '../startup-worktree';
 import { readWorkspaceRemoval, removeWorkspace, workspaceRemoval } from '../workspace-removal';
+import { hasWorktreeCreation } from '../worktree-ownership';
 import { callCommands } from './commands';
 import { hash, type Input, limit } from './contracts';
 import type { SqliteOperations } from './core';
@@ -319,9 +320,19 @@ export function call(this: SqliteOperations, method: string, args: unknown[]): u
         const prior = this.row('SELECT * FROM workspace WHERE id=?', input.id);
         if (prior && workspaceRemoval(prior.metadata_json))
           throw new AgentError('workspace_removed');
+        const { reuseRoot } = args[0] as Parameters<Store['createWorkspace']>[0];
+        if (reuseRoot) {
+          if (prior && prior.root_uri !== input.rootUri) throw new AgentError('identity_conflict');
+          const project = this.row(
+            "SELECT id,root_uri,name FROM workspace WHERE root_uri=? AND json_type(metadata_json,'$.removal') IS NULL LIMIT 1",
+            input.rootUri,
+          );
+          if (project) return { id: project.id, rootUri: project.root_uri, name: project.name };
+        }
         if (prior && (prior.root_uri !== input.rootUri || prior.name !== input.name))
           throw new AgentError('identity_conflict');
         if (!prior) {
+          assertNoExecutionRootRemoval(this, input.rootUri);
           this.run(
             'INSERT INTO workspace(id,root_uri,name) VALUES(?,?,?)',
             input.id,
@@ -350,9 +361,13 @@ export function call(this: SqliteOperations, method: string, args: unknown[]): u
         )
           throw new AgentError('session_not_found');
       };
-      const firstModelSources = (latest = false) => {
+      // A root can disappear after Run selection but before a Model is dispatched.
+      const unavailable = `COALESCE(json_type(decision_source_json,'$.capabilitySnapshot.workspaceUnavailable'),
+        (SELECT json_type(r.config_json,'$.snapshot.workspaceUnavailable') FROM run r WHERE r.id=execution.run_id))`;
+      const firstModelSources = (latest = false, workspaceOnly = false) => {
         return this.row(
-          `SELECT id, json_type(decision_source_json,'$.nativeWebSearch') AS native_search,
+          `SELECT id, ${unavailable} AS unavailable,
+                  json_type(decision_source_json,'$.nativeWebSearch') AS native_search,
                   json_type(decision_source_json,'$.sourceBody') AS archived,
                   CASE WHEN ?=0 THEN json_extract(decision_source_json,'$.sources') END AS sources
            FROM execution
@@ -361,6 +376,7 @@ export function call(this: SqliteOperations, method: string, args: unknown[]): u
              AND json_extract(decision_source_json,'$.compressionId') IS NULL
              AND json_extract(decision_source_json,'$.imageWindow.kind') IS NOT 'observation'
              AND json_type(decision_source_json,'$.sources')='array'
+           ${workspaceOnly ? `AND ${unavailable} IS NOT 'true'` : ''}
            ${latest ? 'AND EXISTS (SELECT 1 FROM run r JOIN session s ON s.id=r.session_id WHERE r.id=execution.run_id AND r.context_selection_id=s.context_selection_id)' : ''}
            ORDER BY rowid ${latest ? 'DESC' : 'ASC'} LIMIT 1`,
           latest ? 1 : 0,
@@ -374,9 +390,14 @@ export function call(this: SqliteOperations, method: string, args: unknown[]): u
         const sources = JSON.parse(String(first.sources)) as ContextSource[];
         if (!first.archived) for (const source of sources) assertContextSource(source);
         const latest = firstModelSources(true);
+        const workspaceModel =
+          first.unavailable === 'true' ? firstModelSources(false, true) : undefined;
         return {
           system: first.archived ? null : sources.filter(isSystemContextSource),
           firstId: String(first.id),
+          ...(first.unavailable === 'true'
+            ? { firstWorkspaceModelId: workspaceModel ? String(workspaceModel.id) : null }
+            : {}),
           nativeSearch: first.native_search === 'object',
           ...(latest ? { latestId: String(latest.id) } : {}),
         };
@@ -396,24 +417,9 @@ export function call(this: SqliteOperations, method: string, args: unknown[]): u
       return this.tx(() => {
         const initialized = read();
         if (initialized) return initialized;
-        const original = firstModelSources();
-        const sources = original
-          ? (JSON.parse(String(original.sources)) as import('../../../context').ContextSource[])
-              .filter(
-                ({ id, kind }) =>
-                  kind === 'project_instruction' &&
-                  (id === `project:${scope.workspaceId}:AGENTS.md` ||
-                    id === `project:${scope.workspaceId}:CLAUDE.md`),
-              )
-              .map(({ id, kind, scope, content, digest }) => ({
-                id,
-                kind,
-                scope,
-                content,
-                digest,
-                role: 'system' as const,
-              }))
-          : scope.initialize;
+        // Only a physical capture at the registered project root initializes
+        // this snapshot. A session's first request may belong to another checkout.
+        const sources = scope.initialize;
         if (!sources) return null;
         this.run(
           'INSERT INTO session_project_instructions(session_id,sources_json) VALUES(?,?)',
@@ -429,19 +435,8 @@ export function call(this: SqliteOperations, method: string, args: unknown[]): u
       return getStartupWorktree(this, input);
     case 'listStartupWorktrees':
       return listStartupWorktrees(this, input);
-    case 'isAcceptedStartupWorktreeRoot': {
-      this.db.run('BEGIN');
-      try {
-        const result = isAcceptedStartupWorktreeRoot(
-          this,
-          args[0] as Parameters<Store['isAcceptedStartupWorktreeRoot']>[0],
-        );
-        this.db.run('COMMIT');
-        return result;
-      } catch (error) {
-        return this.rollback(error);
-      }
-    }
+    case 'hasWorktreeCreation':
+      return hasWorktreeCreation(this, args[0] as Parameters<Store['hasWorktreeCreation']>[0]);
     case 'admitStartupWorktree':
       return admitStartupWorktree(this, args[0] as Parameters<Store['admitStartupWorktree']>[0]);
     case 'advanceStartupWorktree':

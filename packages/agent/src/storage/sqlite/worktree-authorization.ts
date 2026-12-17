@@ -11,7 +11,7 @@ import {
   digest,
   limits,
   parseGitWorktreeRequest,
-  resolveDefaultWorktreeTarget,
+  resolveToolWorktreeTarget,
   validateFrame,
   validatePlan,
   validateRequest,
@@ -306,7 +306,7 @@ export function worktreeAuthorizationBoundary(
       !validateResolvedWorktreeTarget(value.resolvedTarget) ||
       value.resolvedTarget.defaultRoot !== resolve(configuration.defaultRoot) ||
       value.resolvedTarget.path !==
-        resolveDefaultWorktreeTarget({
+        resolveToolWorktreeTarget({
           defaultRoot: configuration.defaultRoot,
           sourceCwd: configuration.sourceCwd,
           sessionId: String(parent.session_id),

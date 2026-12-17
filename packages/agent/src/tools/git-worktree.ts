@@ -19,7 +19,7 @@ import { AgentError } from '../storage/types';
 import { failureGuidance } from './git-worktree/errors';
 import { parseWorktreeRootRequest, type WorktreeRootRequest } from './git-worktree/execution-root';
 import { notifyWorktreeCreated } from './git-worktree/notification';
-import { removePathsWithinWorkspace } from './git-worktree/paths';
+import { removalScope } from './git-worktree/paths';
 import {
   buildWorkerCommand,
   decodeWorkerRequest,
@@ -33,7 +33,7 @@ import {
   parseGitWorktreeInput,
   parseGitWorktreeRequest,
   type ResolvedWorktreeTarget,
-  resolveDefaultWorktreeTarget,
+  resolveToolWorktreeTarget,
   validateFrame,
   validatePlan,
   validateResolvedWorktreeTarget,
@@ -46,6 +46,21 @@ import {
 import { assertOriginalWorktreeJob, readWorktreeOutput } from './git-worktree/read-output';
 
 export interface GitWorktreeHost {
+  ownsCheckout?(
+    sessionId: string,
+    path: string,
+    identity: { dev: string; ino: string; birthtimeNs?: string },
+    managedOnly: boolean,
+  ): Promise<boolean>;
+  priorCreate?(
+    executionId: string,
+    context: { sessionId: string; runId: string | null },
+    cwd: string,
+  ): Promise<Json | undefined>;
+  createOwner?(job: {
+    sessionId: string;
+    executionId: string;
+  }): Promise<{ id: string; input: Json } | undefined>;
   describeExecutionRoot?(
     request: WorktreeRootRequest,
     scope: { sessionId: string; executionId: string },
@@ -57,7 +72,7 @@ export interface GitWorktreeHost {
     context: ToolContext,
     sourceCwd: string,
   ): Promise<Json>;
-  readRegisteredWorkspaceRoots(): Promise<{
+  readRegisteredWorkspaceRoots(target: string): Promise<{
     originStoreId: string;
     complete: true;
     roots: string[];
@@ -275,7 +290,7 @@ function recordValue(
     value.request.action === 'create' && value.request.path === undefined
       ? !validateResolvedWorktreeTarget(value.resolvedTarget) ||
         value.resolvedTarget.path !==
-          resolveDefaultWorktreeTarget({
+          resolveToolWorktreeTarget({
             defaultRoot: value.resolvedTarget.defaultRoot,
             sourceCwd,
             sessionId,
@@ -438,6 +453,50 @@ function contains(parent: string, child: string): boolean {
   const diff = relative(parent, child);
   return diff === '' || (!diff.startsWith(`..${sep}`) && diff !== '..' && !isAbsolute(diff));
 }
+// Compare only receipts already delivered to this decision, in the same Run and checkout.
+// A new target does not repair a known scope denial. A valid managed default remains usable.
+async function repeatedCreate(
+  context: ToolContext,
+  host: GitWorktreeHost,
+  input: Extract<GitWorktreeInput, { action: 'create' }>,
+  cwd: string,
+) {
+  if (!context.runId || !host.priorCreate || !context.readDecisionToolResults) return false;
+  const receipts = await context.readDecisionToolResults();
+  for (const { execution } of receipts) {
+    if (
+      execution.runId !== context.runId ||
+      execution.definitionId !== 'git.worktree' ||
+      !jsonObject(execution.result) ||
+      !jsonObject(execution.result.details)
+    )
+      continue;
+    const details = execution.result.details;
+    if (details.action !== 'create') continue;
+    const previous = parseGitWorktreeRequest(
+      await host.priorCreate(execution.id, context, cwd),
+      execution.id,
+    );
+    if (
+      previous?.action !== 'create' ||
+      previous.newBranch !== input.newBranch ||
+      previous.baseRef !== input.baseRef
+    )
+      continue;
+    if (execution.status === 'succeeded') return false;
+    if (details.mutation !== 'not_started') return false;
+    if (
+      [
+        'temporary_worktree_target',
+        'worktree_permission_denied',
+        'git_permission_denied',
+        'worktree_create_blocked',
+      ].includes(String(details.code))
+    )
+      return true;
+  }
+  return false;
+}
 /** One Tool; process ownership, authorization, output and cancellation stay in shell.command. */
 export function createGitWorktreeTool(options: GitWorktreeToolOptions): ToolDefinition {
   const configuration = Object.freeze(structuredClone(options.configuration));
@@ -545,7 +604,7 @@ export function createGitWorktreeTool(options: GitWorktreeToolOptions): ToolDefi
               throw new AgentError('worktree_default_root_unavailable');
             resolvedTarget = {
               defaultRoot: resolve(configuration.defaultRoot),
-              path: resolveDefaultWorktreeTarget({
+              path: resolveToolWorktreeTarget({
                 defaultRoot: configuration.defaultRoot,
                 sourceCwd: configuration.sourceCwd,
                 sessionId: context.sessionId,
@@ -558,10 +617,23 @@ export function createGitWorktreeTool(options: GitWorktreeToolOptions): ToolDefi
             temporaryDirectory: tmpdir(),
             environment: process.env,
           });
+          const temporary = await inspectTemporaryWorktreeTarget(
+            input.path ?? resolvedTarget!.path,
+            temporaryRoots,
+          );
+          const outside =
+            input.path !== undefined &&
+            !contains(configuration.sourceCwd, input.path) &&
+            input.permissions.filesystem === 'workspace_write';
           if (
-            await inspectTemporaryWorktreeTarget(input.path ?? resolvedTarget!.path, temporaryRoots)
+            (temporary || outside) &&
+            options.worktreeHost?.priorCreate &&
+            (await repeatedCreate(context, options.worktreeHost, input, configuration.sourceCwd))
           )
-            throw new AgentError('temporary_worktree_target');
+            throw new AgentError('worktree_create_blocked');
+          if (temporary) throw new AgentError('temporary_worktree_target');
+          if (outside && options.worktreeHost?.createOwner)
+            throw new AgentError('worktree_permission_denied');
           context.signal.throwIfAborted();
         }
         const acceptedAt = new Date().toISOString();
@@ -832,7 +904,9 @@ export function createGitWorktreeTool(options: GitWorktreeToolOptions): ToolDefi
                 ),
                 true,
               );
-            occupancy = await options.worktreeHost.readRegisteredWorkspaceRoots();
+            occupancy = await options.worktreeHost.readRegisteredWorkspaceRoots(
+              value!.plan!.targetPath,
+            );
             if (
               occupancy.originStoreId !== saved!.originStoreId ||
               occupancy.complete !== true ||
@@ -867,7 +941,13 @@ export function createGitWorktreeTool(options: GitWorktreeToolOptions): ToolDefi
           // Git can remove its registration even when the sandbox denies unlinking the checkout.
           if (
             input.permissions.filesystem === 'workspace_write' &&
-            !removePathsWithinWorkspace(configuration.sourceCwd, frame.plan)
+            (await removalScope(
+              options.worktreeHost,
+              context.sessionId,
+              configuration.sourceCwd,
+              frame.plan,
+              process.platform,
+            )) === 'denied'
           )
             return finish(
               makeResult(

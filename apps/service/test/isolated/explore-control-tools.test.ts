@@ -15,7 +15,6 @@ import {
   removeTemporaryDirectory,
   temporaryDirectory,
 } from '../../../../tests/fixtures/test-filesystem';
-import { parseShellModelFeedback } from '../../../../tests/fixtures/unified-agent/shell-model-feedback';
 import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
@@ -150,45 +149,30 @@ async function scenario(options: { networkOff?: boolean; shell?: boolean } = {})
     const parent: ModelAdapter = {
       async *stream(request) {
         parentRequests.push(request);
-        const last = request.messages.filter((message) => message.role === 'tool').at(-1);
-        const waited = last && Array.isArray(JSON.parse(last.content).events);
         if (parentStep++ === 0)
           yield* call('spawn_agent', {
-            preset: 'explore',
-            prompt: 'Send the parent the exact report and use the selected tools.',
+            agent_type: 'explore',
+            task_name: 'Investigate',
+            message: 'Send the parent the exact report and use the selected tools.',
           });
-        else {
-          const executions = await activeStore.listExecutions('s');
-          const child = executions.find((execution) => execution.definitionId === 'agent/explore');
-          if (
-            executions.some(
-              (execution) =>
-                execution.definitionId === 'task.spawn' && execution.status === 'failed',
-            ) ||
-            (waited &&
-              child &&
-              ['succeeded', 'failed', 'cancelled', 'outcome_unknown'].includes(child.status))
-          )
-            yield finish;
-          else yield* call('wait_agent_events', { wait_ms: 100 });
-        }
+        else yield finish;
       },
     };
     const child: ModelAdapter = {
       async *stream(request) {
         childRequests.push(request);
-        if (childStep++ === 0)
-          yield* call('send_agent_message', { target: 'parent', content: message });
+        if (childStep++ === 0) yield* call('send_agent_message', { target: 'parent', message });
         else if (childStep === 2)
           yield* options.shell
-            ? call('shell_execute', {
-                command: 'printf explore-shell-ready; sleep 30',
-                background: true,
+            ? call('exec_command', {
+                cmd: 'printf explore-shell-ready; sleep 30',
+                wait_ms: 0,
               })
             : call('web_fetch', { url: `http://explore.fixture.test:${web.port}/page` });
         else if (options.shell && childStep === 3) {
           const last = request.messages.filter((item) => item.role === 'tool').at(-1)!;
-          const { shellId } = parseShellModelFeedback(last.content);
+          const { session_id } = JSON.parse(last.content);
+          expect(Number.isSafeInteger(session_id)).toBe(true);
           const carrier = (await activeStore.listExecutions('s')).find(
             (execution) => execution.definitionId === 'agent/explore',
           )!;
@@ -206,7 +190,7 @@ async function scenario(options: { networkOff?: boolean; shell?: boolean } = {})
               ? job
               : undefined;
           });
-          yield* call('shell_stop', { shell_id: shellId });
+          yield* call('terminate_session', { session_id });
         } else yield finish;
       },
     };
@@ -238,12 +222,21 @@ async function scenario(options: { networkOff?: boolean; shell?: boolean } = {})
         accessKey: profile.profileAccessKey,
       },
     });
-    await runtime.createWorkspace({
-      expectedStoreId,
-      id: 'w',
-      name: 'owned workspace',
-      rootUri: pathToFileURL(workspace).href,
+    const added = await fetch(new URL('/v1/workspaces', service.endpoint), {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer ' + service.bootstrap.token,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        projectCommandId: 'project',
+        expectedStoreId,
+        id: 'w',
+        name: 'owned workspace',
+        rootUri: pathToFileURL(workspace).href,
+      }),
     });
+    expect(added.status).toBe(201);
     await runtime.createSession({
       expectedStoreId,
       subjectId: 'owner',
@@ -260,7 +253,6 @@ async function scenario(options: { networkOff?: boolean; shell?: boolean } = {})
       subjectId: 'owner',
       workspaceId: 'w',
       mode: 'full',
-      trusted: true,
     });
     await runtime.submitCommand({
       expectedStoreId,
@@ -310,8 +302,13 @@ async function scenario(options: { networkOff?: boolean; shell?: boolean } = {})
           authorization: { dispatched: true },
         },
       );
-    expect(JSON.stringify(parentRequests)).toContain(message);
-    expect(parentRequests[0]!.tools.map((tool) => tool.id)).toContain('wait_agent_events');
+    // The child can deliver its message on a successor parent turn.
+    await until(async () =>
+      parentRequests.find((request) =>
+        request.messages.some((item) => item.content.includes(message)),
+      ),
+    );
+    expect(parentRequests[0]!.tools.map((tool) => tool.id)).not.toContain('wait_agent');
     expect(executions.some((execution) => execution.definitionId === 'task.events')).toBe(false);
     expect(
       JSON.parse(childRequests[1]!.messages.filter((item) => item.role === 'tool').at(-1)!.content),
@@ -326,7 +323,7 @@ async function scenario(options: { networkOff?: boolean; shell?: boolean } = {})
       for (const name of [
         'read_execution_evidence',
         'spawn_agent',
-        'wait_agent_events',
+        'wait_agent',
         'ask_user',
         'write_file',
         'edit_file',
@@ -345,7 +342,7 @@ async function scenario(options: { networkOff?: boolean; shell?: boolean } = {})
           authorization: { dispatched: true },
         },
       );
-      expect(childRequests[0]!.tools.map((tool) => tool.id)).toContain('shell_stop');
+      expect(childRequests[0]!.tools.map((tool) => tool.id)).toContain('terminate_session');
     } else if (options.networkOff) {
       expect(executions.find((execution) => execution.definitionId === 'web_fetch')).toMatchObject({
         status: 'failed',

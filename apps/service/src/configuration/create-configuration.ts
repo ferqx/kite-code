@@ -89,27 +89,6 @@ export function createConfiguration(
       typeof manifest.modelId !== 'string'
     )
       throw new AgentError('recovery_configuration_unavailable');
-    if (
-      sourceSnapshot &&
-      typeof sourceSnapshot === 'object' &&
-      !Array.isArray(sourceSnapshot) &&
-      sourceSnapshot.workspaceUnavailable === true &&
-      !Object.hasOwn(sourceSnapshot, 'authorizationCheckPreset')
-    ) {
-      if (!Array.isArray(manifest.tools) || manifest.tools.length !== 0)
-        throw new AgentError('recovery_configuration_unavailable');
-      return resolveConfigurationBinding(
-        {
-          ...input,
-          modelSelection: sourceSnapshot.modelSelection as ResolveInput['modelSelection'],
-        },
-        {
-          modelId: manifest.modelId,
-          unavailableWorkspaceSnapshot: sourceSnapshot,
-          signal: input.signal,
-        },
-      );
-    }
     const { snapshot, recovery } = readServiceRecoverySnapshot(sourceSnapshot);
     let pendingWebApprovalTools: readonly string[] | undefined;
     if (
@@ -247,7 +226,7 @@ export function createConfiguration(
             ? {
                 ...readServiceRecoverySnapshot(serviceSnapshot).recovery,
                 signal: input.signal,
-                newChildTurn: input.originalConfigurationPurpose === 'follow_up',
+                followUpSessionId: input.followUpSessionId,
                 ...(input.originalRun
                   ? {
                       runIdentity: {

@@ -20,7 +20,7 @@ import type {
   TurnContextEstimate,
   TurnContextProjection,
 } from '../storage/port';
-import { reconciledToolHistoryText } from '../storage/recovery-history';
+import { matchesReconciledResult, reconciledToolHistoryText } from '../storage/recovery-history';
 import {
   AgentError,
   type CommandRecord,
@@ -97,7 +97,7 @@ export async function matchesReconciledToolHistory(
   const result = evidenceObject(execution.result);
   const unknown = execution.status === 'outcome_unknown';
   if (
-    result.code !== (unknown ? 'recovery_outcome_unknown' : 'owner_lost_before_dispatch') ||
+    !matchesReconciledResult(execution.status, result.code) ||
     result.evidenceSource !== 'owner_lost' ||
     typeof result.reconciliationCommandId !== 'string' ||
     reconciledToolHistoryText(execution.status, result) !== content

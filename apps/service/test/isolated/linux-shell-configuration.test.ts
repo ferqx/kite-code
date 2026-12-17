@@ -20,8 +20,8 @@ import {join} from 'node:path';
 const publicJobs=await import('@kite-ai/agent/jobs/shell');
 const search=await import(${JSON.stringify(search)});
 // This fixture simulates Linux assembly, not a Linux binary installation.
-const searchAsset=search.ripgrepAsset();
-mock.module(${JSON.stringify(search)},()=>({...search,ripgrepAsset:()=>searchAsset}));
+const searchAsset=search.ripgrepAsset(), bundled=search.bundledRipgrepAsset();
+mock.module(${JSON.stringify(search)},()=>({...search,bundledRipgrepAsset:()=>bundled,ripgrepAsset:()=>searchAsset}));
 const calls=[],starts=[]; let ffiCalls=0;
 const factory=kind=>options=>{
  calls.push({kind,options});
@@ -31,7 +31,7 @@ const factory=kind=>options=>{
   async cancel(){return {status:'already_finished'};},async dispose(){}};
 };
 mock.module('@kite-ai/agent/jobs/shell',()=>({...publicJobs,
- ripgrepAsset:()=>searchAsset,
+ bundledRipgrepAsset:()=>bundled,ripgrepAsset:()=>searchAsset,
  createLinuxHostShellJob:factory('linux-host'),createLinuxConfinedShellJob:factory('linux-confined'),
  createMacosHostShellJob:()=>{throw Error('unexpected_macos_host');},
  createMacosConfinedShellJob:()=>{throw Error('unexpected_macos_confined');},
@@ -70,6 +70,7 @@ try {
  assert.deepEqual(binding.snapshot.assets.bubblewrap,original[3]);
  assert.deepEqual(calls[0].options.linux,{bubblewrapPath:options.linux.bubblewrapPath,initExecutable:options.supervisorPath});
  assert.equal(calls[0].options.cwd,workspace);
+ assert.equal(calls[0].options.workspaceRoot,workspace);
  assert.deepEqual(calls[0].options.protectedRoots,options.host.protectedRoots);
  assert.deepEqual(calls[0].options.protectedFiles,options.host.protectedFiles);
  assert.deepEqual(binding.snapshot.host.protectedFiles,options.host.protectedFiles);
@@ -81,13 +82,26 @@ try {
  assert.throws(()=>scope(context(leaf('full','foreign.job'))),/shell_dispatch_scope_unavailable/);
  assert.throws(()=>hostFilesystemScope(context({...leaf('full'),data:{...leaf('full').data,workspaceTrust:false}})),/shell_dispatch_scope_unavailable/);
  const job=binding.extensions[0].jobs[0];
- const handle=await job.start({command:'printf complete'},context(leaf('full')));
+ const accepted=leaf('full');
+ accepted.data.capability.commandDigest=await binding.commandDigest({kind:'job',sessionId:'s',runId:null,executionId:'execution',definitionId:'shell.command',definitionVersion:'1',input:{command:'printf complete'},signal:new AbortController().signal});
+ assert.match(accepted.data.capability.commandDigest,/^[a-f0-9]{64}$/);
+ const handle=await job.start({command:'printf complete'},context(accepted));
  assert.equal(starts.length,1);assert.equal(starts[0].kind,'linux-host');await job.dispose(handle);
+ for(const workdir of [join(workspace,'nested'),join(root,'outside')]){
+   mkdirSync(workdir);
+   const input={command:'printf complete',workdir};
+   const scoped=leaf('accept_edits');
+   scoped.data.capability.commandDigest=await binding.commandDigest({kind:'job',sessionId:'s',runId:null,executionId:'execution',definitionId:'shell.command',definitionVersion:'1',input,signal:new AbortController().signal});
+   const child=await job.start(input,context(scoped));
+   assert.equal(calls.at(-1).options.cwd,workdir);
+   assert.equal(calls.at(-1).options.workspaceRoot,workspace);
+   await job.dispose(child);
+ }
  const bwrapBytes=readFileSync(options.linux.bubblewrapPath);writeFileSync(options.linux.bubblewrapPath,'changed');
  await assert.rejects(job.start({command:'never'},context(leaf('full'))),/shell_asset_changed/);
- assert.equal(starts.length,1);writeFileSync(options.linux.bubblewrapPath,bwrapBytes);
+ assert.equal(starts.length,3);writeFileSync(options.linux.bubblewrapPath,bwrapBytes);
  for(const missing of ['host','linux']){const value={...options};delete value[missing];await assert.rejects(createShellConfiguration({workspaceRoot:workspace,toolIds:['shell.launch'],options:value}),/shell_platform_unqualified/);}
- assert.equal(calls.length,1);
+ assert.equal(calls.length,3);
  assert.equal(ffiCalls,0);
  console.log(JSON.stringify({factoryKinds:calls.map(c=>c.kind),starts:starts.length,ffiCalls,scope:'pure Service factory assembly, not Linux native qualification'}));
 } finally {rmSync(root,{recursive:true,force:true});}
@@ -102,8 +116,8 @@ try {
     );
   expect(child.status).toBe(0);
   expect(JSON.parse(child.stdout.trim())).toMatchObject({
-    factoryKinds: ['linux-host'],
-    starts: 1,
+    factoryKinds: ['linux-host', 'linux-host', 'linux-host'],
+    starts: 3,
     ffiCalls: 0,
   });
 });

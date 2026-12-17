@@ -124,7 +124,9 @@ async function holdWindowsRemoval(
     const windowsShellRoot = join(parent, 'windows-startup-worktree-shell');
     const worktreeRoot = join(home, '.kite-code', 'worktrees');
     const oldWindowsRoot = join(worktreeRoot, 'new-conversation');
-    const gates = join(worktreeRoot, '.kite-startup');
+    const gatesFor = (target: string) => join(dirname(target), '.kite-startup');
+    const baseFor = (target: string) =>
+      process.platform === 'darwin' ? dirname(target) : dirname(dirname(target));
     const customRoot = join(parent, 'Custom Worktrees');
     for (const path of [source, dataRoot, control]) privateDirectory(path);
     const assets = windows ? await windowsShellFixture() : undefined;
@@ -246,7 +248,7 @@ async function holdWindowsRemoval(
     const files = createDefaultFileCheckpointConfiguration({
       profile,
       runtime: () => runtime,
-      userConfigurationRoot: dataRoot,
+      isolatedRoots: [],
       runtimeAssets: () => [],
     });
     const readFile = files.tools.find((tool) => tool.id === 'files.read')!;
@@ -505,7 +507,9 @@ async function holdWindowsRemoval(
       expect(existsSync(target)).toBe(false);
       expect(registeredRoots()).not.toContain(target);
       expect(existsSync(join(source, '.git', 'kite-worktree-operation.lock'))).toBe(false);
-      expect(readdirSync(gates)).toEqual([...retainedGates]);
+      expect(readdirSync(gatesFor(target))).toEqual(
+        process.platform === 'darwin' ? [...retainedGates] : [],
+      );
       if (windows) expect(readdirSync(windowsShellRoot)).toEqual([]);
     };
     const modelCalls = async (count: number) => {
@@ -566,7 +570,7 @@ async function holdWindowsRemoval(
       expect(created.branch).toBe('alternate');
       const active = (await attempt('first-input'))!;
       const acceptedTarget = fileURLToPath(active.targetUri!);
-      expect(dirname(acceptedTarget)).toBe(worktreeRoot);
+      expect(baseFor(acceptedTarget)).toBe(worktreeRoot);
       expect(existsSync(oldWindowsRoot)).toBe(false);
       expect(created.gitCommands).toMatchObject({
         add: ['worktree', 'add', '--no-checkout', '--detach', '--', acceptedTarget, alternate],
@@ -597,21 +601,19 @@ async function holdWindowsRemoval(
       expect(modelRoots.get('first')).toBe(active.targetUri!);
       expect((await readCheckout('first', 'tracked.txt')).content).toContain('alternate');
       const firstRoot = await runtime.getSessionExecutionRoot({ sessionId: 'first' });
+      const owns = (sessionId: string, identity = firstRoot.identity!) =>
+        runtime.hasWorktreeCreation({
+          sessionId,
+          path: fileURLToPath(firstRoot.effectiveRootUri),
+          identity,
+          managedOnly: true,
+        });
+      expect(await owns('first')).toBe(true);
+      expect(await owns('first', { ...firstRoot.identity!, ino: '0' })).toBe(false);
       expect(
-        await runtime.isAcceptedStartupWorktreeRoot({ expectedStoreId, root: firstRoot }),
-      ).toBe(true);
-      expect(
-        await runtime.isAcceptedStartupWorktreeRoot({
-          expectedStoreId,
-          root: { ...firstRoot, epoch: '0' },
-        }),
-      ).toBe(false);
-      expect(
-        await runtime.isAcceptedStartupWorktreeRoot({
-          expectedStoreId,
-          root: { ...firstRoot, identity: { ...firstRoot.identity!, ino: '0' } },
-        }),
-      ).toBe(false);
+        (await runtime.getSessionExecutionRoot({ sessionId: 'first', epoch: '0' }))
+          .effectiveRootUri,
+      ).not.toBe(firstRoot.effectiveRootUri);
       const firstExecution = (await runtime.getExecution(modelExecutions.get('first')!))!;
       expect((await runtime.listMessages('first')).filter(({ role }) => role === 'user')).toEqual([
         expect.objectContaining({ id: savedMessages[0]!.id, runId: firstExecution.runId }),
@@ -657,9 +659,7 @@ async function holdWindowsRemoval(
       const inherited = await runtime.getSessionExecutionRoot({ sessionId: 'forked' });
       expect((await related('forked')).changes).toBeUndefined();
       expect(inherited).toEqual({ ...firstRoot, sessionId: 'forked', epoch: '0' });
-      expect(
-        await runtime.isAcceptedStartupWorktreeRoot({ expectedStoreId, root: inherited }),
-      ).toBe(true);
+      expect(await owns(inherited.sessionId)).toBe(true);
       await runtime.createWorkspace({
         expectedStoreId,
         id: 'foreign-workspace',
@@ -677,25 +677,17 @@ async function holdWindowsRemoval(
       const foreign = await runtime.getSessionExecutionRoot({ sessionId: 'foreign-session' });
       expect((await related('foreign-session', 'foreign-workspace')).changes).toBeUndefined();
       expect(foreign.effectiveRootUri).toBe(firstRoot.effectiveRootUri);
-      expect(
-        await runtime.isAcceptedStartupWorktreeRoot({
-          expectedStoreId,
-          root: { ...foreign, identity: firstRoot.identity },
-        }),
-      ).toBe(false);
+      expect(await owns(foreign.sessionId)).toBe(false);
       const protectedFile = join(dataRoot, 'private-fixture.txt');
-      writeFileSync(protectedFile, 'not visible from checkout\n');
-      expect(await describeRead('first', protectedFile)).toMatchObject({
-        hardAllowed: false,
-        denialReason: 'file_path_protected',
-      });
+      writeFileSync(protectedFile, 'ordinary linked fixture\n');
+      expect(await describeRead('first', protectedFile)).toMatchObject({ hardAllowed: true });
       expect((await readCheckout('first', '.git')).outcome).toBe('failed');
       if (!windows) {
         const alias = join(acceptedTarget, 'linked-private-fixture.txt');
         linkSync(protectedFile, alias);
         try {
           expect((await readCheckout('first', 'linked-private-fixture.txt')).content).toContain(
-            'file_owner_invalid',
+            'ordinary linked fixture',
           );
         } finally {
           unlinkSync(alias);
@@ -823,8 +815,8 @@ async function holdWindowsRemoval(
         const target = fileURLToPath((await attempt(pending.commandId))!.targetUri!);
         await Bun.sleep(1200);
         expect((await readResult('second-input', 'cleaning')).revision).toBe(pending.revision);
-        expect(dirname(target)).toBe(oldWindowsRoot);
-        expect(dirname(dirname(held.gate.directory))).toBe(oldWindowsRoot);
+        expect(baseFor(target)).toBe(oldWindowsRoot);
+        expect(dirname(held.gate.directory)).toBe(gatesFor(target));
         const members = held.child.retainMembers();
         try {
           const original = members.find(
@@ -850,7 +842,7 @@ async function holdWindowsRemoval(
       expect(await runtime.getCommand('second-input')).toBeNull();
       expect(cancelledTarget).not.toBe(failedCheckout!);
       assertCleaned(cancelledTarget);
-      if (windows) expect(readdirSync(join(oldWindowsRoot, '.kite-startup'))).toEqual([]);
+      if (windows) expect(readdirSync(gatesFor(cancelledTarget))).toEqual([]);
       expect(await runtime.listMessages('second')).toEqual([
         ...failedMessages,
         expect.objectContaining({
@@ -870,6 +862,10 @@ async function holdWindowsRemoval(
       await expect(settings.save(expectedStoreId, dataRoot)).rejects.toThrow(
         'desktop_worktree_directory_invalid',
       );
+      const underHome = join(dataRoot, 'custom-trees');
+      expect(await settings.save(expectedStoreId, underHome)).toMatchObject({
+        customDirectory: underHome,
+      });
       expect(await settings.save(expectedStoreId, customRoot)).toMatchObject({
         customDirectory: customRoot,
         defaultDirectory: worktreeRoot,
@@ -894,7 +890,7 @@ async function holdWindowsRemoval(
       ]);
       expect(interrupted.targetUri).not.toBe(cancelled.targetUri);
       const interruptedTarget = fileURLToPath(interrupted.targetUri!);
-      expect(dirname(interruptedTarget)).toBe(customRoot);
+      expect(baseFor(interruptedTarget)).toBe(customRoot);
       expect(existsSync(interruptedTarget)).toBe(true);
       await settings.save(expectedStoreId, null);
 
@@ -914,17 +910,16 @@ async function holdWindowsRemoval(
       ]);
       expect(modelRoots.get('second')).toBe(interrupted.targetUri!);
       expect(await settings.readCustomRoot(expectedStoreId)).toBeUndefined();
-      expect(readdirSync(join(customRoot, '.kite-startup'))).toEqual([]);
+      expect(readdirSync(gatesFor(interruptedTarget))).toEqual([]);
       expect((await readCheckout('second', 'tracked.txt')).content).toContain('base');
       expect(await describeRead('second', join(acceptedTarget, 'tracked.txt'))).toMatchObject({
-        hardAllowed: false,
-        denialReason: 'file_path_protected',
+        hardAllowed: true,
       });
       expect(await runtime.getSessionExecutionRoot({ sessionId: 'second' })).toMatchObject({
         effectiveRootUri: interrupted.targetUri,
         epoch: '1',
       });
-      expect(readdirSync(gates)).toEqual([]);
+      expect(readdirSync(gatesFor(acceptedTarget))).toEqual([]);
       if (windows) expect(readdirSync(windowsShellRoot)).toEqual([]);
       expect(registeredRoots().sort()).toEqual(
         [source, acceptedTarget, independentTarget, fileURLToPath(interrupted.targetUri!)].sort(),
@@ -944,6 +939,7 @@ async function holdWindowsRemoval(
       const legacyPending = await readResult('legacy-input', 'cleaning');
       expect(legacyPending.code).toBe('worktree_creation_failed');
       expect(legacyTarget).toBeDefined();
+      const gates = gatesFor(legacyTarget!);
       const [legacyGate] = readdirSync(gates);
       expect(legacyGate).toBeDefined();
       expect(JSON.parse(readFileSync(join(gates, legacyGate!, 'receipt.json'), 'utf8'))).toEqual({

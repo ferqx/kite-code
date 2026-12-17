@@ -7,7 +7,7 @@ import {
   jsonObject,
   parseGitWorktreeInput,
   parseGitWorktreeRequest,
-  resolveDefaultWorktreeTarget,
+  resolveToolWorktreeTarget,
   validateFrame,
   validatePlan,
   validateResolvedWorktreeTarget,
@@ -164,7 +164,7 @@ function worktreeSources(
           : !validateResolvedWorktreeTarget(value.resolvedTarget) ||
             value.resolvedTarget.path !== plan.targetPath ||
             value.resolvedTarget.path !==
-              resolveDefaultWorktreeTarget({
+              resolveToolWorktreeTarget({
                 defaultRoot: value.resolvedTarget.defaultRoot,
                 sourceCwd: plan.sourceCwd,
                 sessionId: String(row.source_session),

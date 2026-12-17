@@ -601,7 +601,6 @@ try {
     workspaceId: 'w',
     mode: 'full',
     trusted: true,
-    nativeShellRead: true,
   });
   await client.startRun('s', {
     expectedStoreId,

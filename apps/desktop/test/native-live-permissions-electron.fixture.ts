@@ -440,8 +440,9 @@ async function verifyQueueWindow() {
   await screenshot('09a-queue-long-shell-full-hover');
   assert.equal(await group.locator('.approval-child').count(), 0);
   assert.equal(await group.getByRole('button', { name: /详情/ }).count(), 0);
-  assert.ok((await group.boundingBox())!.height <= 112);
-  await draft.hover();
+  assert.ok((await group.boundingBox())!.height === 124);
+  await page!.keyboard.press('Escape');
+  await tooltip.waitFor({ state: 'hidden' });
   const exactGrant = Array.isArray(completeRequest.options)
     ? completeRequest.options.find(
         (option) =>
@@ -602,9 +603,12 @@ async function verifyQueueWindow() {
   assert.equal(await queueTooltip.locator('strong').innerText(), 'alpha 说明');
   assert.ok((await queueTooltip.innerText()).includes('第二项'));
   await screenshot('10a-queue-single-line-and-markdown-hover');
-  await draft.hover();
+  await page!.keyboard.press('Escape');
+  await queueTooltip.waitFor({ state: 'hidden' });
   const queueToasts = await observeQueueToasts();
-  await row(gamma).getByRole('button', { name: '移动排队消息', exact: true }).dragTo(row(alpha));
+  await row(gamma)
+    .getByRole('button', { name: '移动排队消息', exact: true })
+    .dragTo(row(alpha), { targetPosition: { x: 14, y: 12 } });
   await until(
     queueFacts,
     (value) => value.commands.map((item) => item.id).join() === [gamma, alpha, beta].join(),
@@ -704,10 +708,10 @@ async function assertApprovalGroup(
   assert.equal(await group.getByRole('button', { name: /详情/ }).count(), 0);
   await group.getByRole('button', { name: '允许编辑', exact: true }).waitFor();
   const box = await group.boundingBox();
-  assert.ok(box && box.height <= 112, 'approval float fits default Composer height');
+  assert.ok(box && box.height === 124, 'approval float fits default Composer height');
   const draft = page!.getByRole('textbox', { name: '当前会话私有草稿', exact: true });
-  assert.equal(await draft.isVisible(), true);
-  assert.equal(await page!.locator('[data-permission-trigger]').isVisible(), true);
+  assert.equal(await draft.isVisible(), false);
+  assert.equal(await page!.locator('[data-permission-trigger]').isVisible(), false);
   const next = async () => {
     await page!.keyboard.press('Escape');
     await group.getByRole('button', { name: '下一项审批', exact: true }).click();
@@ -767,7 +771,8 @@ async function assertApprovalGroup(
     const tooltip = page!.locator('.approval-command-tooltip');
     await tooltip.waitFor();
     assert.deepEqual(JSON.parse((await tooltip.locator('code').textContent())!), original.request);
-    await draft.hover();
+    await page!.keyboard.press('Escape');
+    await tooltip.waitFor({ state: 'hidden' });
   }
   await next();
   await next();
@@ -1052,14 +1057,6 @@ try {
     assert.equal(card.answer, null);
     initialCards[role] = card.id;
   }
-  await until(
-    async () => ({
-      permissions: await page!.locator('[data-permission-trigger]').count(),
-      draft: await page!.getByRole('textbox', { name: '当前会话私有草稿', exact: true }).count(),
-    }),
-    (value) => value.permissions === 1 && value.draft === 1,
-    'pending root approval keeps composer and permission controls visible',
-  );
   await assertApprovalGroup(initialCards, '需要批准');
   await screenshot('03-root-accept-pending');
   await openChild(original.child.carrierId!);
@@ -1067,7 +1064,7 @@ try {
   await returnFromChild();
 
   stage = 'auto_rejudge';
-  const pendingAutoUi = await chooseMode('auto');
+  const pendingAutoHttp = await setModeViaIndependentHttp(pending.storeId, 'auto');
   const reviewed = await until(
     facts,
     (value) => {
@@ -1086,7 +1083,7 @@ try {
     'Auto independently reviewed both original targets',
   );
   checkpoints.autoPending = reviewed;
-  assert.equal(reviewed.mode.revision, pendingAutoUi.mode.revision);
+  assert.equal(reviewed.mode.revision, pendingAutoHttp.revision);
   const reviewedActors = sameActors(reviewed, original);
   const autoCards = {} as Record<(typeof roles)[number], string>;
   for (const role of roles) {
@@ -1218,9 +1215,9 @@ try {
         independentHttpCaller: external,
         independentHttpAutoWhileHeld: heldAutoHttp,
         heldAutoAckToVisibleMs,
-        approvalUiAutoWhilePending: {
-          revision: pendingAutoUi.mode.revision,
-          answerPosts: pendingAutoUi.answerPosts,
+        independentHttpAutoWhilePending: {
+          revision: pendingAutoHttp.revision,
+          answerPosts: pendingAutoHttp.answerPosts,
         },
         rendererVisibleModeSynchronized: true,
         childDetailRetainsRootSelection: true,
@@ -1247,7 +1244,7 @@ try {
           oldCardsCancelledWithoutAnswers: true,
           independentHttpCallerSynchronizedVisibleMode: true,
           independentHttpWhileHeldSynchronizedVisibleMode: true,
-          pendingRootApprovalKeepsComposerVisible: true,
+          pendingRootApprovalReplacesComposer: true,
           oneApprovalPanelWithTwoAccurateOwnerPages: true,
           compactApprovalHeightAndStableChildIcon: true,
           approvalTextTooltipAndNoDetails: true,

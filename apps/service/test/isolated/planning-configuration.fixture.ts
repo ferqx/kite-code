@@ -238,7 +238,8 @@ export async function fixture(
     },
     async planRef(plan: Record<string, Json>): Promise<string> {
       const messages = requests.at(-1)?.messages as { role: string; content: string }[] | undefined;
-      for (const message of messages ?? []) {
+      // The frozen history can contain earlier references to the same plan version.
+      for (const message of [...(messages ?? [])].reverse()) {
         if (message.role !== 'user') continue;
         try {
           const source = JSON.parse(message.content);

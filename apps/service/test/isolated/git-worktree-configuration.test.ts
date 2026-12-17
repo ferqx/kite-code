@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { type AgentRuntime, createRuntime, prepareOutputDirectory } from '@kite-ai/agent';
@@ -239,7 +239,6 @@ native(
         workspaceId: 'source',
         mode: 'full',
         trusted: true,
-        nativeShellRead: !onWindows,
       });
       const results = [];
       const publicProfile = {
@@ -367,6 +366,7 @@ native(
           eventIndex(tool.id, 'execution.finished'),
         );
         if (action === 'scopeDenied') {
+          expect(jobs).toHaveLength(0);
           expect(tool.result).toMatchObject({
             outcome: 'failed',
             details: { mutation: 'not_started', cwdChanged: false },
@@ -422,10 +422,10 @@ native(
       ).toMatchObject({ outcome: 'succeeded', details: { action: 'observe', phase: 'completed' } });
       expect(git(target, 'rev-parse', 'HEAD')).toBe(head);
       await verifyWorktreeExecutionEvidence(store, 's', consumedToolContents);
-      expect(executions.filter((row) => row.definitionId === 'shell.command')).toHaveLength(7);
+      expect(executions.filter((row) => row.definitionId === 'shell.command')).toHaveLength(5);
       expect(
         requestTools.every(
-          (names) => names.includes('git_worktree') && !names.includes('shell_execute'),
+          (names) => names.includes('git_worktree') && !names.includes('exec_command'),
         ),
       ).toBe(true);
       // This known fixture has no links, generated files or unretained commits.
@@ -448,67 +448,38 @@ native(
   90000,
 );
 
-test('registered Workspace query reads every page and rejects store, cursor, path and paging uncertainty', async () => {
+test('registered workspace occupancy includes missing descendants and aliases during unrelated writes', async () => {
   const root = persistentWorktreeDirectory('kite-worktree-directory-');
-  mkdirSync(join(root, '0'));
-  mkdirSync(join(root, '1'));
-  const pages = Array.from({ length: 2 }, (_, index) => ({
-    storeId: 'store',
-    highWaterSeq: '2',
-    upperSeq: '2',
-    snapshotCursor: '7',
-    items: [
-      {
-        seq: String(index + 1),
-        workspace: {
-          id: String(index),
-          rootUri: pathToFileURL(join(root, String(index))).href,
-          name: 'registered',
-        },
+  const store = await openSqliteStore({ dataRoot: join(root, 'data'), profile: 'test' });
+  const runtime = createRuntime({
+    store,
+    permissions: {
+      async authorize() {
+        throw new Error('unexpected');
       },
-    ],
-    nextAfterSeq: index ? null : '1',
-  }));
-  const run = (mutate?: (page: (typeof pages)[number], index: number) => void) => {
-    let index = 0;
-    return createWorktreeHost(
-      () =>
-        ({
-          getMetadata: async () => ({ storeId: 'store' }),
-          listSessionExecutionRoots: async () => ({ roots: [], snapshotCursor: '7' }),
-          listWorkspaceDirectory: async () => {
-            const page = structuredClone(
-              pages[index] ?? { ...pages[1]!, items: [], nextAfterSeq: null },
-            );
-            mutate?.(page, index);
-            index++;
-            return page;
-          },
-          getWorkspace: async (id: string) => pages[Number(id)]!.items[0]!.workspace,
-        }) as unknown as AgentRuntime,
-    ).readRegisteredWorkspaceRoots();
-  };
-  expect(await run()).toMatchObject({
-    originStoreId: 'store',
-    complete: true,
-    roots: [join(root, '0'), join(root, '1')],
+    },
   });
-  for (const mutate of [
-    (page: (typeof pages)[number], index: number) => {
-      if (index === 1) page.storeId = 'foreign';
-    },
-    (page: (typeof pages)[number], index: number) => {
-      if (index === 1) page.snapshotCursor = '8';
-    },
-    (page: (typeof pages)[number], index: number) => {
-      if (index === 0) page.nextAfterSeq = '0';
-    },
-    (page: (typeof pages)[number], index: number) => {
-      if (index === 2) page.highWaterSeq = '3';
-    },
-  ])
-    await expect(run(mutate)).rejects.toThrow('worktree_occupancy_unavailable');
-  await expect(createWorktreeHost(() => undefined).readRegisteredWorkspaceRoots()).rejects.toThrow(
-    'worktree_occupancy_unavailable',
-  );
+  try {
+    const { storeId: expectedStoreId } = await runtime.getMetadata();
+    const host = createWorktreeHost(() => runtime);
+    const register = (id: string, path: string) =>
+      store.createWorkspace({ expectedStoreId, id, name: id, rootUri: pathToFileURL(path).href });
+    const target = join(root, 'checkout');
+    mkdirSync(target);
+    const alias = join(root, 'alias');
+    if (process.platform !== 'win32') symlinkSync(target, alias);
+    const missing = join(process.platform === 'win32' ? target : alias, 'missing');
+    await register('nested', missing);
+    await Promise.all(
+      Array.from({ length: 20 }, async (_, i) => {
+        await register('other-' + i, join(root, 'other-' + i));
+        expect((await host.readRegisteredWorkspaceRoots(target)).roots).toEqual([
+          join(target, 'missing'),
+        ]);
+        expect((await host.readRegisteredWorkspaceRoots(join(root, 'free'))).roots).toEqual([]);
+      }),
+    );
+  } finally {
+    await runtime.close();
+  }
 });

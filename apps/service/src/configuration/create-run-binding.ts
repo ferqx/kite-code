@@ -32,7 +32,11 @@ import {
   mcpResourceModelToolIds,
 } from '@kite-ai/agent/mcp';
 import { hostReadOnlyTool, shellRiskReviewContractDigest } from '@kite-ai/agent/permissions';
-import { createShellConfiguration, shellToolIds } from '@kite-ai/agent/permissions/shell';
+import {
+  createShellConfiguration,
+  linkedGitWrites,
+  shellToolIds,
+} from '@kite-ai/agent/permissions/shell';
 import { KnowledgeReadCleanupError, skillKnowledgeSourceId } from '@kite-ai/agent/sources';
 import type { RunRecord } from '@kite-ai/agent/storage';
 import { WebFetchError } from '@kite-ai/agent/web-fetch';
@@ -76,11 +80,7 @@ import {
   compressionModelPreference,
   hasCompressionArchiveTools,
 } from '../session-compression-model';
-import {
-  inspectExecutionRoot,
-  isUnavailableExecutionRoot,
-  resolveSessionExecutionRoot,
-} from '../session-execution-root';
+import { resolveSessionExecutionRoot, workspaceExecutionContext } from '../session-execution-root';
 import { assertSessionModelProtocol } from '../session-model-protocol';
 import { disabledUserSkillIds } from '../skill-source';
 import { withoutProjectModels } from '../user-configuration';
@@ -88,7 +88,7 @@ import { disabledUserMcpSources } from '../user-mcp-selection';
 import { createWebFetchConfiguration } from '../web-fetch-configuration';
 import { resolveWebTransport } from '../web-fetch-proxy';
 import { type SearchRoute, savedServiceSnapshot } from '../web-search-route';
-import { createWorktreeHost } from '../worktree-host';
+import { createWorktreeHost, shellAssetIdentity } from '../worktree-host';
 import type { createBindings } from './create-bindings';
 import {
   assertSelectedToolVersions,
@@ -140,7 +140,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       modelId: string;
       inheritedModelPreset?: { options?: JsonObject };
       modelOnly?: boolean;
-      unavailableWorkspaceSnapshot?: JsonObject;
+
       titleSource?: RunRecord;
       signal?: AbortSignal;
       toolIds?: readonly string[];
@@ -160,10 +160,11 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       defaultAutoReview?: 'shell_risk' | null;
     },
     recovery?: ReturnType<typeof readServiceRecoverySnapshot>['recovery'] & {
+      manifestTools?: Json;
       signal: AbortSignal;
       runIdentity?: { runId: string; sessionId: string };
-      manifestTools?: Json;
-      newChildTurn?: boolean;
+
+      followUpSessionId?: string;
       allowProjectSkillContentChange?: true;
       sealedSkillSources?: readonly ContextSource[];
       pendingWebApprovalTools?: readonly string[];
@@ -214,7 +215,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         : activeManifest && typeof activeManifest === 'object' && !Array.isArray(activeManifest)
           ? activeManifest.tools
           : undefined;
-      const keepLegacyMcpRegistration =
+      const restoreMcpRegistration =
         Array.isArray(frozenTools) &&
         frozenTools.some(
           (tool) =>
@@ -237,7 +238,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         ? (selection.skillSelection?.requested ?? undefined)
         : commandSkills(command.request);
       const inheritedSkills = selection?.skillSelection;
-      const restoringOriginal = !!recovery?.runIdentity || recovery?.newChildTurn === true;
+      const restoringOriginal = !!recovery?.runIdentity || !!recovery?.followUpSessionId;
       let recoveredManagedSkills: ReturnType<typeof plugins.recoverSkills> | undefined;
       if (restoringOriginal && skillSelection?.length !== 0)
         recoveredManagedSkills = (inheritedSkills?.sealedPlugins ?? []).flatMap((pin) => {
@@ -251,18 +252,10 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       const user = (await readHostState(() => userConfiguration.read(), signal)).value;
       // Validate preferences without using a mutable switch to shape the model prefix.
       if (!restoringOriginal) disabledUserSkillIds(user);
-      let workspaceUnavailable =
-        selection?.unavailableWorkspaceSnapshot !== undefined ||
+      const frozenUnavailable =
         recovery?.pendingWebApprovalTools !== undefined ||
         recovery?.workspaceUnavailable === true ||
         (!selection && activeSnapshot?.workspaceUnavailable === true);
-      const legacyUnavailableRun =
-        selection?.unavailableWorkspaceSnapshot !== undefined ||
-        (!selection &&
-          activeSnapshot?.workspaceUnavailable === true &&
-          !Object.hasOwn(activeSnapshot, 'authorizationCheckPreset'));
-      let lostExecutionRoot = false;
-      const withoutWorkspace = () => workspaceUnavailable || lostExecutionRoot;
       const canChatWithoutWorkspace =
         !selection &&
         !recovery &&
@@ -270,31 +263,32 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         session.parentSessionId === null &&
         (command.kind === 'context.compress' ||
           ((command.kind === 'run.start' || command.kind === 'input.follow_up') && !requirePlan));
-      const rootSelection =
-        processBindings.policyRuntime && !workspaceUnavailable
-          ? await resolveSessionExecutionRoot(processBindings.policyRuntime, {
-              sessionId: session.id,
-              ...(recovery?.executionRoot &&
-              typeof recovery.executionRoot === 'object' &&
-              !Array.isArray(recovery.executionRoot) &&
-              typeof recovery.executionRoot.epoch === 'string'
-                ? { epoch: recovery.executionRoot.epoch, requireCurrent: false }
-                : {}),
-            })
-              .then(async (selectedRoot) => {
-                if (
-                  canChatWithoutWorkspace &&
-                  selectedRoot.binding.effectiveRootUri !== workspace.rootUri
-                )
-                  await inspectExecutionRoot(workspace.rootUri);
-                return selectedRoot;
-              })
-              .catch((error: unknown) => {
-                if (!canChatWithoutWorkspace || !isUnavailableExecutionRoot(error)) throw error;
-                workspaceUnavailable = true;
-                return undefined;
-              })
+      const workspaceContext =
+        processBindings.policyRuntime && !frozenUnavailable
+          ? await workspaceExecutionContext(
+              processBindings.policyRuntime,
+              workspace.rootUri,
+              {
+                sessionId: recovery?.followUpSessionId ?? session.id,
+                ...(!recovery?.followUpSessionId &&
+                recovery?.executionRoot &&
+                typeof recovery.executionRoot === 'object' &&
+                !Array.isArray(recovery.executionRoot) &&
+                typeof recovery.executionRoot.epoch === 'string'
+                  ? { epoch: recovery.executionRoot.epoch, requireCurrent: false }
+                  : {}),
+              },
+              canChatWithoutWorkspace || !!recovery?.followUpSessionId,
+            )
           : undefined;
+      // Only an unavailable project limits the Run. Loss of the active
+      // checkout limits the Step until an explicit exit publishes a new root.
+      const workspaceUnavailable =
+        frozenUnavailable || workspaceContext?.state === 'project_unavailable';
+      let currentState = workspaceContext?.state;
+      const withoutWorkspace = () =>
+        workspaceUnavailable || (currentState !== undefined && currentState !== 'available');
+      const rootSelection = workspaceContext?.active;
       let root: string;
       try {
         const uri = new URL(workspace.rootUri);
@@ -314,7 +308,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           : undefined;
       if (readOnlyTaskSource && !selection?.readOnlyTask)
         throw new AgentError('recovery_configuration_unavailable');
-      const project = workspaceUnavailable
+      const project = withoutWorkspace()
         ? {}
         : (
             await readHostState(
@@ -367,7 +361,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       const explicitBrowser = [user, project, current]
         .flatMap((layer) => (Array.isArray(layer.tools) ? layer.tools : []))
         .filter((tool) => tool && typeof tool === 'object' && !Array.isArray(tool)) as JsonObject[];
-      const legacyBrowser =
+      const individualBrowserTools =
         explicitBrowser.some(
           (tool) =>
             typeof tool.id === 'string' &&
@@ -376,20 +370,15 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             tool.enabled !== false,
         ) &&
         !explicitBrowser.some((tool) => tool.id === 'browser.execute' && tool.enabled !== false);
-      const legacyRecovery =
-        recovery?.browserSnapshot &&
-        typeof recovery.browserSnapshot === 'object' &&
-        !Array.isArray(recovery.browserSnapshot) &&
-        recovery.browserSnapshot.execution === undefined;
       const runShellOptions = await shellForSession(session.rootSessionId);
       const runDefaults =
         options.ordinaryHostTools &&
-        (options.shellForSession || (options.desktopBrowser && (legacyBrowser || legacyRecovery)))
+        (options.shellForSession || (options.desktopBrowser && individualBrowserTools))
           ? ordinaryHostConfigurationDefaults(
               runShellOptions !== undefined,
               task.extension !== undefined,
               browser.available,
-              !!options.desktopBrowser && !legacyBrowser && !legacyRecovery,
+              !!options.desktopBrowser && !individualBrowserTools,
               gitWorktreeAvailable(runShellOptions),
             )
           : configurationDefaults;
@@ -456,7 +445,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           : undefined,
       );
       signal?.throwIfAborted();
-      if (selection?.modelOnly || legacyUnavailableRun) {
+      if (selection?.modelOnly) {
         if (selection?.titleSource) {
           const manifest = selection.titleSource.configuration as {
             modelId?: string;
@@ -520,11 +509,6 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               }
             : {}),
         } as unknown as JsonObject;
-        if (
-          selection?.unavailableWorkspaceSnapshot &&
-          !isDeepStrictEqual(snapshot, selection.unavailableWorkspaceSnapshot)
-        )
-          throw new AgentError('recovery_configuration_changed');
         const resolved = await resolveModel(selected, modelTransport, session.id);
         signal?.throwIfAborted();
         return {
@@ -590,7 +574,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       const currentTool = (id: string) =>
         id !== visualTool &&
         !['skills.resource', 'skills.install', 'skills.register.github'].includes(id) &&
-        (id !== mcpSourceRegistrationToolId || keepLegacyMcpRegistration);
+        (id !== mcpSourceRegistrationToolId || restoreMcpRegistration);
       const imageSetting = effective.tools?.find((tool) => tool.id === imageGenerationToolId);
       // Resolve credentials only after the original Run's configuration has passed preflight.
       let generateImage: ImageGenerationPort | undefined;
@@ -805,7 +789,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               )
           : mcpSources.unboundSelection({ command, session, workspace }, sourceSelection);
       if (
-        keepLegacyMcpRegistration &&
+        restoreMcpRegistration &&
         processBindings.policyRuntime &&
         !selection?.toolIds &&
         !selection?.readOnlyTask &&
@@ -859,6 +843,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           desktopEnabled: () => processBindings.controls.enabled('computer-use'),
           desktopAccess: options.computerAccess,
           workspaceRoot,
+          readGitWrites: (cwd) => linkedGitWrites(workspaceContext?.projectRoot, cwd),
           toolIds,
           options:
             runShellOptions && !workspaceUnavailable
@@ -894,7 +879,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       const shellForRequest = async (
         request: import('@kite-ai/agent/extensions').AuthorizationRequest,
       ) => {
-        if (!processBindings.policyRuntime) return shell;
+        if (!processBindings.policyRuntime || withoutWorkspace()) return shell;
         // A parent policy still constrains a child, but must describe that child's
         // exact, Store-bound filesystem root rather than the parent's old cwd.
         const scoped = await resolveSessionExecutionRoot(processBindings.policyRuntime, {
@@ -978,15 +963,19 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           ) === true
         );
       };
-      const makeAssembly = (workspaceRoot: string, scopedShell: typeof shell) =>
+      const makeAssembly = (
+        workspaceRoot: string,
+        scopedShell: typeof shell,
+        rootUri = workspace.rootUri,
+      ) =>
         createWorkspaceAssembly({
           installerResource: processBindings.installerResource,
           skillRefusal: (id) =>
             processBindings.controls.refusal(id, (latestUser) => skillAvailable(id, latestUser)),
           ...(browser.scripted && browserCodeVisible ? { browserSkill: 'script' as const } : {}),
           workspaceRoot,
-          workspaceUnavailable,
-          ...(instructionRuntime
+          workspaceUnavailable: withoutWorkspace(),
+          ...(instructionRuntime && !withoutWorkspace() && rootUri === workspace.rootUri
             ? {
                 sessionProjectInstructions: async (request, capture) =>
                   instructionRuntime.sessionProjectInstructions(
@@ -1046,7 +1035,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             ...(unifiedBrowser && browser.structuredAvailable ? ['browser.execute'] : []),
           ],
         });
-      const assembly = await makeAssembly(root, shell);
+      const assembly = await makeAssembly(root, shell, rootSelection?.binding.effectiveRootUri);
       const epochAssemblies = new Set([assembly]);
       const ownSkillFileReaders = new Map<string, typeof assembly.readSkillFile>();
       let webBinding: ReturnType<typeof web.bind> | undefined;
@@ -1150,6 +1139,8 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
         recovery?.signal.throwIfAborted();
         if (recovery) {
           const pendingWeb = recovery.pendingWebApprovalTools;
+          const shellIdentity = (value: Json) =>
+            planningSnapshotDigest(recovery.followUpSessionId ? shellAssetIdentity(value) : value);
           const matches = {
             configuration: !!pendingWeb || snapshot.digest === recovery.digest,
             search:
@@ -1161,8 +1152,8 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               !!pendingWeb ||
               !options.shellForSession ||
               recovery.shellSnapshot === undefined ||
-              planningSnapshotDigest(shell.snapshot as unknown as Json) ===
-                planningSnapshotDigest(recovery.shellSnapshot),
+              shellIdentity(shell.snapshot as unknown as Json) ===
+                shellIdentity(recovery.shellSnapshot),
             transport:
               recovery.modelTransportSnapshot === null ||
               planningSnapshotDigest(modelTransport.snapshot) ===
@@ -1192,7 +1183,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               if (pendingWeb) return true;
               const authority = (value: Json) => {
                 if (
-                  !recovery.newChildTurn ||
+                  !recovery.followUpSessionId ||
                   !value ||
                   typeof value !== 'object' ||
                   Array.isArray(value)
@@ -1386,7 +1377,11 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
           if (!pending) {
             pending = (async () => {
               const nextShell = await makeShell(bound.root);
-              const nextAssembly = await makeAssembly(bound.root, nextShell);
+              const nextAssembly = await makeAssembly(
+                bound.root,
+                nextShell,
+                bound.binding.effectiveRootUri,
+              );
               epochAssemblies.add(nextAssembly);
               nextAssembly.extensions.push(...nextShell.extensions);
               if (searchBinding.extension) nextAssembly.extensions.push(searchBinding.extension);
@@ -1535,30 +1530,29 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               !Array.isArray(saved.executionRoot)
                 ? saved.executionRoot
                 : undefined;
-            const bound =
+            const stepContext =
               processBindings.policyRuntime && !workspaceUnavailable
-                ? await resolveSessionExecutionRoot(processBindings.policyRuntime, {
-                    sessionId: input.session.id,
-                    ...(savedRoot && typeof savedRoot.epoch === 'string'
-                      ? { epoch: savedRoot.epoch, requireCurrent: false }
-                      : {}),
-                  })
-                    .then(async (selectedRoot) => {
-                      if (selectedRoot.binding.effectiveRootUri !== workspace.rootUri)
-                        await inspectExecutionRoot(workspace.rootUri);
-                      return selectedRoot;
-                    })
-                    .catch((error: unknown) => {
-                      if (!isUnavailableExecutionRoot(error)) throw error;
-                      lostExecutionRoot = true;
-                      return undefined;
-                    })
+                ? await workspaceExecutionContext(
+                    processBindings.policyRuntime,
+                    workspace.rootUri,
+                    {
+                      sessionId: input.session.id,
+                      ...(savedRoot && typeof savedRoot.epoch === 'string'
+                        ? { epoch: savedRoot.epoch, requireCurrent: false }
+                        : {}),
+                    },
+                  )
                 : undefined;
-            if (bound) lostExecutionRoot = false;
-            if (lostExecutionRoot)
+            const bound = stepContext?.active;
+            currentState = stepContext?.state;
+            if (stepContext && currentState !== 'available')
               return {
                 extensions: assembly.extensions,
-                toolIds: assembly.toolIds.filter(directoryIndependentTool),
+                toolIds: assembly.toolIds.filter(
+                  (id) =>
+                    directoryIndependentTool(id) ||
+                    (currentState === 'checkout_unavailable' && id === 'git.worktree'),
+                ),
                 snapshot: { workspaceUnavailable: true },
                 sources: {
                   freezeSessionSystem: true,
@@ -1619,6 +1613,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               ],
               snapshot: {
                 catalogue: step.snapshot,
+                ...(workspaceUnavailable ? { workspaceUnavailable: true } : {}),
                 shell: bundle.shell.snapshot as unknown as Json,
                 ...(bound ? { executionRoot: bound.binding as unknown as Json } : {}),
               },
@@ -1647,7 +1642,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
             ...(workspaceUnavailable ? { workspaceUnavailable: true } : {}),
             ...(rootSelection ? { executionRoot: rootSelection.binding as unknown as Json } : {}),
             modelBindingDigest: modelBindingDigest(selected),
-            ...(!recovery || recovery.newChildTurn
+            ...(!recovery || recovery.followUpSessionId
               ? { contextTokenModelBindingDigest }
               : recovery.contextTokenModelBindingDigest === undefined
                 ? {}

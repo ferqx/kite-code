@@ -275,6 +275,14 @@ test('trust seals real directory and profile Skill identity, ignores Git metadat
     expect((await f.management.readTrust({ ...f.identity, workspaceId: 'w' })).trusted).toBe(true);
     mkdirSync(join(f.profile.profilePath, 'skills'));
     const changed = await f.management.readTrust({ ...f.identity, workspaceId: 'w' });
+    const project = await f.management.readTrust({
+      ...f.identity,
+      workspaceId: 'w',
+      workspaceOnly: true,
+    });
+    expect(project.readScopes.map((scope) => scope.kind)).toEqual(['workspace']);
+    expect(project.canonicalIdentity).toBe(changed.canonicalIdentity);
+    expect(project.trusted).toBe(true);
     expect(changed.status).toBe('trusted');
     expect(changed.trusted).toBe(true);
     expect(await f.management.setTrust(request)).toEqual(saved);
@@ -480,13 +488,12 @@ test('paired desktop lists registered project skills independently of session tr
   }
 });
 
-test('profile Skill replacement blocks old reads without withdrawing native shell or project access', async () => {
+test('profile Skill replacement blocks old reads without withdrawing project access', async () => {
   const f = await fixture();
   const { createConfiguredSkillSource } = await import('../../src/skill-source');
   const manager = createPermissionManagement({
     runtime: f.runtime,
     profile: f.profile,
-    nativeShellRead: true,
   });
   const identity = { ...f.identity, workspaceId: 'w' };
   const path = join(f.profile.profilePath, 'skills');
@@ -533,7 +540,6 @@ test('profile Skill replacement blocks old reads without withdrawing native shel
     expect(changed.readScopes.map((row) => row.kind)).toEqual([
       'workspace',
       'profile_skills_pending',
-      'native_shell_read',
     ]);
     await expectCode(source.load({ id: entry.id, version: entry.version }), 'skill_path_denied');
     await expectCode(
@@ -553,7 +559,6 @@ test('workspace-only preparation never authorizes pre-existing external scopes',
     const manager = createPermissionManagement({
       runtime: f.runtime,
       profile: f.profile,
-      nativeShellRead: true,
     });
     const identity = { ...f.identity, workspaceId: 'w' };
     const observed = await manager.readTrust(identity);
@@ -565,23 +570,120 @@ test('workspace-only preparation never authorizes pre-existing external scopes',
       externalReadScopeDigest: observed.externalReadScopeDigest,
       ifRevision: observed.revision,
     };
-    const automatic = { ...request, workspaceOnly: true as const };
+    const automatic = {
+      ...request,
+      workspaceOnly: true as const,
+      externalReadScopeDigest: '0'.repeat(64),
+    };
     const receipt = await manager.setTrust(automatic);
-    expect(await manager.setTrust(automatic)).toEqual(receipt);
+    expect(
+      await manager.setTrust({
+        ...automatic,
+        externalReadScopeDigest: observed.externalReadScopeDigest,
+      }),
+    ).toEqual(receipt);
     const actual = await manager.readTrust(identity);
     expect(actual.trusted).toBe(true);
     expect(actual.readScopes.map((row) => row.kind)).toEqual([
       'workspace',
       'profile_skills_pending',
-      'native_shell_read_pending',
     ]);
     await manager.setTrust({ ...request, commandId: 'explicit', ifRevision: actual.revision });
     expect((await manager.readTrust(identity)).readScopes.map((row) => row.kind)).toEqual([
       'workspace',
       'profile_skills',
-      'native_shell_read',
     ]);
   } finally {
+    await f.close();
+  }
+});
+
+test('project addition initializes only workspace trust and respects later revocation and replacement', async () => {
+  const f = await fixture();
+  const { startService } = await import('../../src');
+  const service = await startService({
+    runtime: f.runtime,
+    permissionManagement: f.management,
+    subjectId: f.identity.subjectId,
+    buildId: 'project-add',
+    profile: {
+      dataRoot: f.profile.dataRoot,
+      name: f.profile.profile,
+      accessKey: f.profile.profileAccessKey,
+    },
+  });
+  try {
+    mkdirSync(join(f.profile.profilePath, 'skills'), { recursive: true });
+    const project = join(f.root, 'added');
+    mkdirSync(project);
+    const rootUri = pathToFileURL(project).href;
+    const add = async (id: string, projectCommandId?: string, uri = rootUri) =>
+      fetch(new URL('/v1/workspaces', service.endpoint), {
+        method: 'POST',
+        headers: {
+          authorization: 'Bearer ' + service.bootstrap.token,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          id,
+          expectedStoreId: f.identity.expectedStoreId,
+          name: 'added',
+          rootUri: uri,
+          projectCommandId,
+        }),
+      });
+    const scope = { ...f.identity, workspaceId: 'added' };
+    const read = () => f.management.readTrust(scope);
+    expect((await add('added')).status).toBe(201);
+    expect((await read()).trusted).toBe(false);
+    expect((await add('added', 'first')).status).toBe(201);
+    const first = await read();
+    expect(first.trusted).toBe(true);
+    expect(first.readScopes.map((row) => row.kind)).toEqual([
+      'workspace',
+      'profile_skills_pending',
+    ]);
+    expect((await add('added', 'again')).status).toBe(201);
+    expect((await read()).revision).toBe(first.revision);
+    expect((await add('added', 'wrong', pathToFileURL(f.workspace).href)).status).toBe(409);
+    await f.management.setTrust({
+      ...scope,
+      commandId: 'revoke',
+      canonicalIdentity: first.canonicalIdentity,
+      externalReadScopeDigest: first.externalReadScopeDigest,
+      trusted: false,
+      ifRevision: first.revision,
+    });
+    expect((await add('added', 'after-revoke')).status).toBe(201);
+    expect((await read()).trusted).toBe(false);
+    const alias = await add('other-client', 'after-revoke-other', rootUri + '/');
+    expect(alias.status).toBe(201);
+    expect(await alias.json()).toMatchObject({ id: 'added' });
+    expect(await f.runtime.getWorkspace('other-client')).toBeNull();
+    expect((await read()).trusted).toBe(false);
+    expect((await add('w', 'existing', pathToFileURL(f.workspace).href)).status).toBe(201);
+    renameSync(f.workspace, join(f.root, 'original'));
+    mkdirSync(f.workspace);
+    expect((await add('w', 'replaced', pathToFileURL(f.workspace).href)).status).toBe(201);
+    expect((await f.management.readTrust({ ...f.identity, workspaceId: 'w' })).status).toBe(
+      'scope_changed',
+    );
+    const fresh = join(f.root, 'fresh');
+    mkdirSync(fresh);
+    const requests = await Promise.all(
+      ['fresh', 'parallel'].map((id) => add(id, 'new-' + id, pathToFileURL(fresh).href)),
+    );
+    expect(requests.map((r) => r.status)).toEqual([201, 201]);
+    const [winner, other] = await Promise.all(
+      requests.map(async (r) => (await r.json()) as { id: string }),
+    );
+    expect(other).toEqual(winner);
+    expect(await f.runtime.getWorkspace(winner!.id === 'fresh' ? 'parallel' : 'fresh')).toBeNull();
+    expect((await f.management.readTrust({ ...f.identity, workspaceId: winner!.id })).trusted).toBe(
+      true,
+    );
+  } finally {
+    await service.close();
     await f.close();
   }
 });

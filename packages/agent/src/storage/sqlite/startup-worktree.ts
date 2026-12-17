@@ -34,7 +34,6 @@ import type { SqliteOperations } from './operations';
 import {
   assertNoExecutionRootRemoval,
   bindStartupWorktreeExecutionRoot,
-  getSessionExecutionRoot,
 } from './session-execution-root';
 import { workspaceRemoval } from './workspace-removal';
 
@@ -351,34 +350,6 @@ export function listStartupWorktrees(db: SqliteOperations, input: ListStartupWor
     .map(record);
 }
 
-/** Called inside one read transaction. A bound URI or name alone has no private-data exception. */
-export function isAcceptedStartupWorktreeRoot(
-  db: SqliteOperations,
-  { expectedStoreId, root }: Parameters<Store['isAcceptedStartupWorktreeRoot']>[0],
-): boolean {
-  db.identity(expectedStoreId);
-  if (!db.hasStartupWorktrees || !root.identity) return false;
-  const current = getSessionExecutionRoot(db, { sessionId: root.sessionId });
-  if (!equal(current, root)) return false;
-  const owner = db.row(
-    `SELECT a.session_id, a.target_identity_json FROM startup_worktree a
-     JOIN command c ON c.id=a.command_id AND c.session_id=a.session_id
-       AND c.origin_store_id=a.origin_store_id AND c.subject_id=a.subject_id AND c.kind='run.start'
-     WHERE a.target_uri=? AND a.origin_store_id=? AND a.workspace_id=? AND a.state='accepted'`,
-    root.effectiveRootUri,
-    expectedStoreId,
-    root.workspaceId,
-  );
-  if (!owner || !equal(parse(owner.target_identity_json), root.identity)) return false;
-  // Compare the original accepted owner's epoch, even when a child or Fork is using the root.
-  const original = getSessionExecutionRoot(db, { sessionId: String(owner.session_id), epoch: '1' });
-  return (
-    original.workspaceId === root.workspaceId &&
-    original.effectiveRootUri === root.effectiveRootUri &&
-    equal(original.identity, root.identity)
-  );
-}
-
 export function reserveStartupWorktree(
   db: SqliteOperations,
   input: ReserveStartupWorktree,
@@ -575,7 +546,7 @@ export function advanceStartupWorktree(db: SqliteOperations, input: AdvanceStart
         if (!hostIdentity(change.identity)) invalid();
         activeSession(db, attempt);
         assertTrust(db, attempt);
-        assertNoExecutionRootRemoval(db);
+        assertNoExecutionRootRemoval(db, attempt.targetUri!);
         identity = change.identity;
         state = 'ready';
         break;

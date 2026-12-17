@@ -115,7 +115,8 @@ function defaultCreateParent(
   target: string;
   parent: Evidence['parent'];
 } {
-  if (!samePath(dirname(path), defaultRoot) || !/^worktree-[a-f0-9]{64}$/.test(basename(path)))
+  const slot = basename(path) === 'checkout' ? dirname(path) : path;
+  if (!samePath(dirname(slot), defaultRoot) || !/^worktree-[a-f0-9]{64}$/.test(basename(slot)))
     fail(
       'worktree_protocol_error',
       'The default target is not a direct stable child of its trusted root.',
@@ -787,6 +788,7 @@ async function create(
     path: plan.targetPath,
     baseRef: plan.baseRef!,
     baseCommit: plan.baseOid!,
+    checkoutIdentity: { ...final.identity },
     head: final.head,
     branch: final.branch,
     detached: final.branch === null,
@@ -893,6 +895,7 @@ export async function executeWorktreeRequest(
   request: WorktreeRequest,
   startupGate?: ReturnType<typeof openWorkerStartupGate>,
   startupCleanup?: StartupWorktreeCleanup,
+  slotProof?: string,
 ): Promise<WorktreeFrame> {
   if (!validateRequest(request) || (startupCleanup && request.phase === 'remove' && !startupGate))
     throw new Error('worktree_protocol_error');
@@ -958,7 +961,35 @@ export async function executeWorktreeRequest(
         planDigest: digest(plan),
       };
     }
-    const plan = request.plan!;
+    let plan = request.plan!;
+    if (slotProof) {
+      mutation = 'partial';
+      const slot = dirname(plan.targetPath);
+      const saved = evidence(plan);
+      const id = identity(slot);
+      const { dev, ino, birthtimeNs } = id;
+      if (
+        request.phase !== 'create' ||
+        basename(plan.targetPath) !== 'checkout' ||
+        !saved.parent.defaultRoot ||
+        !samePath(dirname(slot), saved.parent.defaultRoot) ||
+        !saved.parent.missingParents?.length ||
+        !sameIdentity(saved.parent.identity, identity(saved.parent.path), false) ||
+        canonicalDirectory(slot) !== slot ||
+        slotProof !== digest({ token: request.operationToken, slot, dev, ino, birthtimeNs })
+      )
+        fail(
+          'target_identity_changed',
+          'The allocated worktree parent no longer matches the authorized operation.',
+        );
+      plan = {
+        ...plan,
+        evidence: {
+          ...saved,
+          parent: { ...saved.parent, path: slot, identity: id, missingParents: [] },
+        } as unknown as Json,
+      };
+    }
     if (
       !samePath(plan.sourceRoot, repository.root) ||
       !samePath(plan.commonDir, repository.commonDir)
@@ -1033,10 +1064,13 @@ if (import.meta.main) {
     const { request, desktopStartup } = decodeWorkerInvocation(process.argv.slice(2));
     const startupGate = openWorkerStartupGate(request, desktopStartup);
     try {
+      const slotProof = process.env.KITE_WORKTREE_SLOT;
+      delete process.env.KITE_WORKTREE_SLOT;
       const frame = await executeWorktreeRequest(
         request,
         startupGate,
         readStartupWorktreeCleanup(request),
+        slotProof,
       );
       const output = JSON.stringify(frame);
       if (Buffer.byteLength(output) > limits.frameBytes) throw new Error('inspection_limit');

@@ -141,6 +141,10 @@ export function openAgentLoopThread(identity: { sessionId: string; runId: string
         fault ??= new AgentError('agent_loop_thread_failed');
         workerFailure.abort(fault);
         batch?.controller.abort(fault);
+        // A prior batch-local cancellation may already own the abort reason.
+        // No further completion notifications can arrive from a dead Worker.
+        if (batch?.admission?.complete)
+          for (const call of decision?.toolCalls ?? []) void batch.admission.complete(call.id);
         done.reject(fault);
       };
       failActiveRun = failed;
@@ -237,6 +241,8 @@ export function openAgentLoopThread(identity: { sessionId: string; runId: string
             if (!outcome) throw new AgentError('agent_loop_call_changed');
             return current.admission?.settled(outcome.callId, outcome.result, outcome.dispatched);
           }
+          case 'complete':
+            return findBatch(event.batch).admission?.complete?.(event.callId);
           case 'finish': {
             const current = findBatch(event.batch);
             batch = undefined;

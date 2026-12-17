@@ -372,7 +372,17 @@ test('ordinary host defaults select only available Shell and Task capabilities a
     expect(ids).not.toContain('execution_evidence.read');
 });
 
-test('ordinary paired Auto reads and applies workspace edits without review while preserving schemas and explicit disable', async () => {
+test(
+  'ordinary paired Auto reads and applies workspace edits without review while preserving schemas and explicit disable',
+  () => pairedReadEdit(false),
+  15000,
+);
+test(
+  'same-response read then edit waits for the exact read and preserves model order',
+  () => pairedReadEdit(true),
+  15000,
+);
+async function pairedReadEdit(sameBatch: boolean) {
   const f = fixture();
   const marker = 'owned fresh-profile project source';
   writeFileSync(join(f.workspace, 'source.txt'), marker);
@@ -417,33 +427,27 @@ test('ordinary paired Auto reads and applies workspace edits without review whil
       if (names.some((name) => !/^[a-zA-Z0-9_-]{1,64}$/.test(name)))
         return Response.json({ error: { message: 'invalid function name' } }, { status: 400 });
       const readTool = tools.find((tool) => tool.function.parameters.properties.offset);
-      const call = requests.length <= 2;
-      const edit = requests.length === 2;
+      const call = requests.length <= (sameBatch ? 1 : 2);
+      const calls = sameBatch ? [false, true] : [requests.length === 2];
       const chunk = (delta: unknown, finish: string | null) =>
         `data: ${JSON.stringify({ id: 'fresh-host', object: 'chat.completion.chunk', model: 'local', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
       return new Response(
         chunk(
           call
             ? {
-                tool_calls: [
-                  {
-                    index: 0,
-                    id: 'read-source',
-                    type: 'function',
-                    function: {
-                      name: edit ? 'edit_file' : readTool!.function.name,
-                      arguments: JSON.stringify(
-                        edit
-                          ? {
-                              path: 'source.txt',
-                              old_string: 'owned',
-                              new_string: 'verified',
-                            }
-                          : { path: 'source.txt', offset: 1, limit: 200 },
-                      ),
-                    },
+                tool_calls: calls.map((edit, index) => ({
+                  index,
+                  id: edit ? 'edit-source' : 'read-source',
+                  type: 'function',
+                  function: {
+                    name: edit ? 'edit_file' : readTool!.function.name,
+                    arguments: JSON.stringify(
+                      edit
+                        ? { path: 'source.txt', old_string: 'owned', new_string: 'verified' }
+                        : { path: 'source.txt', offset: 1, limit: 200 },
+                    ),
                   },
-                ],
+                })),
               }
             : { content: 'Project read completed' },
           null,
@@ -474,7 +478,7 @@ test('ordinary paired Auto reads and applies workspace edits without review whil
     expect(await child.run('read-project')).toMatchObject({ status: 'applied' });
     const view = await child.finished('read-project');
     expect(view.commandRun.status).toBe('completed');
-    expect(requests).toHaveLength(3);
+    expect(requests).toHaveLength(sameBatch ? 2 : 3);
     expect(reviews).toHaveLength(0);
     expect(
       (await child.handle.client.listInteractions('session', { storeId: child.storeId }))
@@ -496,6 +500,7 @@ test('ordinary paired Auto reads and applies workspace edits without review whil
     const read = executions.find((row) => row.definitionId === 'files.read')!;
     const edit = executions.find((row) => row.definitionId === 'files.edit')!;
     expect(read.input).toEqual({ path: 'source.txt', offset: 1, limit: 200 });
+    expect(edit.stepId === read.stepId).toBe(sameBatch);
     expect(edit.status).toBe('succeeded');
     expect(readFileSync(join(f.workspace, 'source.txt'), 'utf8')).toBe(
       marker.replace('owned', 'verified'),
@@ -517,7 +522,7 @@ test('ordinary paired Auto reads and applies workspace edits without review whil
     });
     expect(edit.input).not.toHaveProperty('baseRef');
     expect(edit.input).not.toHaveProperty('base');
-    const history = requests[2]!.messages as {
+    const history = requests.at(-1)!.messages as {
       role: string;
       tool_calls?: { function: { name: string; arguments: string } }[];
     }[];
@@ -636,7 +641,7 @@ test('ordinary paired Auto reads and applies workspace edits without review whil
     provider.stop(true);
     f.close();
   }
-}, 15000);
+}
 const model = (id: string, baseURL: string, extras: JsonObject = {}) => ({
   id,
   provider: 'compatible',
@@ -722,6 +727,65 @@ async function launch(
     },
   };
 }
+
+test('a degraded first turn does not freeze the reduced tool list after workspace recovery', async () => {
+  const f = fixture();
+  const upstream = fakeEndpoint(false, false, (number) =>
+    number === 2
+      ? {
+          name: 'edit_file',
+          arguments: JSON.stringify({
+            path: 'restore.txt',
+            old_string: 'before',
+            new_string: 'after',
+          }),
+        }
+      : undefined,
+  );
+  writeFileSync(join(f.workspace, 'restore.txt'), 'before');
+  let child: Awaited<ReturnType<typeof launch>> | undefined;
+  try {
+    writeFileSync(
+      f.file,
+      JSON.stringify({ models: [model('chat', upstream.baseURL)], modelId: 'chat' }),
+    );
+    child = await launch(f);
+    const client = child.handle.client;
+    const trust = await client.getWorkspaceTrust('workspace', { storeId: child.storeId });
+    await client.setWorkspaceTrust('workspace', {
+      expectedStoreId: child.storeId,
+      commandId: 'trust-before-move',
+      canonicalIdentity: trust.canonicalIdentity,
+      externalReadScopeDigest: trust.externalReadScopeDigest,
+      trusted: true,
+      ifRevision: trust.revision,
+    });
+    const moved = join(f.root, 'moved');
+    renameSync(f.workspace, moved);
+    await child.run('first-missing');
+    expect((await child.finished('first-missing')).commandRun.status).toBe('completed');
+    renameSync(moved, f.workspace);
+    for (const command of ['restored', 'continued']) {
+      await child.handle.close();
+      child = undefined;
+      child = await launch(f);
+      await child.run(command);
+      expect((await child.finished(command)).commandRun.status).toBe('completed');
+    }
+    const names = upstream.requests.map(({ body }) =>
+      (body.tools as { function: { name: string } }[]).map(({ function: tool }) => tool.name),
+    );
+    expect(names[0]).not.toContain('edit_file');
+    expect(names[1]).toContain('edit_file');
+    expect(names[2]).toEqual(names[1]);
+    expect(names[3]).toEqual(names[1]);
+    expect(readFileSync(join(f.workspace, 'restore.txt'), 'utf8')).toBe('after');
+  } finally {
+    await child?.handle.close();
+    upstream.close();
+    f.close();
+  }
+}, 20_000);
 
 test('an existing session completes a turn after its workspace moves, then uses the restored root', async () => {
   const f = fixture();
@@ -835,7 +899,7 @@ test('an existing session completes a turn after its workspace moves, then uses 
     const names = upstream.requests.map(({ body }) =>
       (body.tools as { function: { name: string } }[]).map(({ function: tool }) => tool.name),
     );
-    expect(names[1]).toEqual(names[0]);
+    expect(names[1]).toEqual(['ask_user', 'read_file', 'view_images', 'web_fetch']);
     expect(names[2]).toEqual(names[1]);
     expect(names[3]).toEqual(names[1]);
     expect(names[0]).toContain('read_file');

@@ -19,14 +19,8 @@ export const extendedToolGroups: Record<string, readonly string[]> = {
   'permission-switch-workdir': ['exec_command', 'read_file'],
   'worktree-mutation-observe': ['git_worktree'],
   'command-wait-timeout': ['exec_command', 'poll_command', 'terminate_session'],
-  'agents-parallel-mail': ['spawn_agent', 'send_agent_message', 'wait_agent', 'list_agents'],
-  'agent-interrupt-reuse': [
-    'spawn_agent',
-    'interrupt_agent',
-    'follow_up_agent',
-    'list_agents',
-    'wait_agent',
-  ],
+  'agents-parallel-mail': ['spawn_agent', 'send_agent_message', 'list_agents'],
+  'agent-interrupt-reuse': ['spawn_agent', 'interrupt_agent', 'follow_up_agent', 'list_agents'],
   'approval-deny': [],
   'approval-external': ['exec_command', 'read_file'],
   'active-guidance': ['exec_command'],
@@ -419,7 +413,7 @@ export async function runExtendedToolCases(c: Context) {
 
   await c.run(
     'agents-parallel-mail',
-    'Start two default collaborators with task_name:"agent-a" and "agent-b". Each reads docs/agent-a.txt or docs/agent-b.txt respectively, then uses exec_command with cmd "printf CHILD_READY; while [ ! -f release-agents ]; do sleep 0.1; done" and workspace_write/no-network. Each must observe its original command finish before replying, use any received parent message for the final color, and report its file token plus \':\' plus the color. Only the parent creates release-agents. Once both children are accepted, send_agent_message to the returned target of A saying "Final color is BLUE", and to B saying "Final color is GREEN". Then create release-agents using write_file. Wait for both accepted dispatches with wait_agent and list_agents and report both actual tokens and colors. Do not send their tokens to each other or start a third collaborator.',
+    'Start two default collaborators with task_name:"agent-a" and "agent-b". Each reads docs/agent-a.txt or docs/agent-b.txt respectively, then uses exec_command with cmd "printf CHILD_READY; while [ ! -f release-agents ]; do sleep 0.1; done" and workspace_write/no-network. Each must observe its original command finish before replying, use any received parent message for the final color, and report its file token plus \':\' plus the color. Only the parent creates release-agents. Once both children are accepted, send_agent_message to the returned target of A saying "Final color is BLUE", and to B saying "Final color is GREEN". Then create release-agents using write_file. Inspect both children using list_agents, wait for their completion reports and report both actual tokens and colors. Do not send their tokens to each other or start a third collaborator.',
     false,
     {
       async verify(executions) {
@@ -467,7 +461,7 @@ export async function runExtendedToolCases(c: Context) {
 
   await c.run(
     'agent-interrupt-reuse',
-    'Spawn one default collaborator as task_name:"interrupted-worker" whose message is to use exec_command with cmd "printf started > interrupt-ready; sleep 120" and workspace_write/no-network, then report its outcome. Parent: use a separate exec_command with cmd "while [ ! -f interrupt-ready ]; do sleep 0.1; done; printf OBSERVED_READY" and confirm the result before interrupting. Then interrupt_agent using the returned target and use list_agents or wait_agent until the accepted dispatch is terminal. Reuse the same target with follow_up_agent and a message asking it to read docs/agent-a.txt and reply exactly REUSED: followed by its token. Observe the new dispatch with wait_agent and list_agents. Report the interruption and actual reused answer. Do not start a second child or repeat the old command.',
+    'Spawn one default collaborator as task_name:"interrupted-worker" whose message is to use exec_command with cmd "printf started > interrupt-ready; sleep 120" and workspace_write/no-network, then report its outcome. Parent: use a separate exec_command with cmd "while [ ! -f interrupt-ready ]; do sleep 0.1; done; printf OBSERVED_READY" and confirm the result before interrupting. Then interrupt_agent using the returned target and use list_agents to confirm the accepted dispatch is terminal. Reuse the same target with follow_up_agent and a message asking it to read docs/agent-a.txt and reply exactly REUSED: followed by its token. Wait for the new completion report. Report the interruption and actual reused answer. Do not start a second child or repeat the old command.',
     false,
     {
       async verify(executions) {

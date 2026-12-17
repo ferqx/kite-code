@@ -2,6 +2,8 @@
 
 [公开入口](src/index.ts)保留导出。[客户端实例](src/client/core.ts)持有连接上下文。按请求定位[目录与文件](src/client/directory-and-files.ts)、[输入](src/client/session-input.ts)、[历史](src/client/history.ts)、[会话管理](src/client/session-management.ts)或[权限与恢复](src/client/permissions-and-recovery.ts)。
 
+[createWorkspace](src/client/permissions-and-recovery.ts) 在用户主动添加项目时可携带 projectCommandId，首次仅信任项目。内部登记、恢复和后台工作应省略此字段。
+
 修改传输契约从 [Service schema](../../apps/service/src/http/schema/index.ts) 开始，用[生成器](../../scripts/generate-unified-api.ts)同步类型、校验器和 OpenAPI。验证见[浏览器](test/browser.test.ts)与 [SSE](test/sse.test.ts) 回归。
 
 ## 设计稿数据
@@ -138,6 +140,8 @@ Interaction SDK 使用生成的 `Interaction`、`InteractionPage`、`Interaction
 Native 权限管理使用可选 `permission_controls`：`getPermissionMode(sessionId,{storeId})` 读取根 Session 生效模式、当前 revision 和用户默认值；`getWorkspaceTrust(workspaceId,{storeId})` 读取宿主实际目录身份、额外读取范围摘要与当前信任事实。child 读继承准确根范围，模式写只能从根发起。权限模式仅接受 `accept_edits`、`auto`、`full`，旧 `ask` 在业务请求发送前拒绝。`setPermissionMode` 与 `setWorkspaceTrust` 接收生成的 closed request，明确携带原 Store、command ID、观察到的 revision 和用户选择；工作区两项摘要来自前一次宿主读取，不能传入路径扩大读取范围。客户端在读取或写入前后复核原连接，保持 Decimal64 精度，核实响应目标、终态回执及提交选择，不推进 SSE 游标。
 
 桌面会话用 `getSelectionPermissions(sessionId,workspaceId,{storeId,signal})` 并行取得这两项事实，共用一对即时连接身份复核。两份响应分别验证原 Session／Workspace、Store 与修订。连接替换、取消和错范围拒绝整组发布，工作区身份缺失由调用方给出局部处理。 [组合与独立请求对照](test/isolated/permission-controls.test.ts)
+
+仅信任项目时，客户端按空外部范围核对回执，发现的待确认 Skill 不随项目授权。显式授权外部范围时仍核对用户看到的范围摘要。
 
 权限写入只发送一次。未收到有效回执时报告 `network_outcome_unknown`，使用 `getPermissionMutation(commandId,{storeId})` 查询原选择；SDK 不以新身份重发。CAS 冲突保留原选择，由调用者重新读取当前事实后让用户决定。未来响应字段保留，伪造 authority 字段在发送前拒绝。[真实 Client 反例](test/isolated/permission-controls.test.ts)覆盖物理断线、身份变化、错误范围、终态和超过 Number 精度的 revision；[默认宿主 SQL/HTTP 测试](../../apps/service/test/isolated/permission-http.test.ts)另验证重启后原事实、事务回执、目录替换与零执行效果。正式 CLI/TUI 与 Native 入口使用同一三策略合同，只读 BrowserClient 保持既有 GET 范围。
 

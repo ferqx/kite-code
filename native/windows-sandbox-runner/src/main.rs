@@ -545,6 +545,7 @@ fn execute_restricted_token_invocation(
         &request.runtime_root,
         request.filesystem_scope,
         &direct.runtime_capability_sid,
+        &direct.worktree_roots,
         direct.ephemeral_workspace_capability_sid.as_deref(),
         direct.approved_filesystem_guard_sid.as_deref(),
         requires_approved_filesystem_guard(request.network_mode),

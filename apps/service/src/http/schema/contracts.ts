@@ -1476,6 +1476,7 @@ export const schemas = {
   }),
   ArtifactContent: z.string(),
   CreateWorkspaceRequest: z.strictObject({
+    projectCommandId: id.optional(),
     expectedStoreId: id,
     id,
     rootUri: z.string().max(4096),

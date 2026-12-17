@@ -10,6 +10,7 @@ import {
   partitionRecoveryHistory,
   validateStoppedModelProofs,
 } from './recovery-history';
+import { recoveryOutcome } from './recovery-outcome';
 import { withReconciledFrontier } from './session-reconciliation';
 
 type Input = Parameters<Store['recoverSession']>[0];
@@ -139,21 +140,16 @@ export function recoverSession(db: SqliteOperations, input: Input): RecoveryRepo
     const uncertainBatches = uncertainFileEditBatches(db, executions);
     for (const execution of executions) {
       const batch = uncertainBatches.get(String(execution.id));
-      const unstarted =
-        !batch &&
-        execution.state === 'planned' &&
-        execution.dispatched === 0n &&
-        execution.origin_store_id === input.expectedStoreId;
-      const state =
-        execution.kind === 'model' ? 'failed' : unstarted ? 'cancelled' : 'outcome_unknown';
+      const { state, code } = recoveryOutcome(
+        db,
+        execution,
+        input.expectedStoreId,
+        !!batch,
+        'recovery_cancelled_unstarted',
+      );
       const result: Json = {
-        code:
-          execution.kind === 'model'
-            ? 'model_interrupted'
-            : unstarted
-              ? 'recovery_cancelled_unstarted'
-              : 'recovery_outcome_unknown',
-        incomplete: execution.kind === 'model',
+        code,
+        incomplete: state === 'failed',
         recoveryCommandId: input.commandId,
         evidenceSource: 'local_process_recovery',
         ...(batch

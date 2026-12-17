@@ -42,9 +42,9 @@ Host 发送队列分别为普通和控制任务保留 128／32 条等待容量�
 
 新 child 从父执行的**派发 epoch**继承根，并以自己的 epoch `0` 开始；已有 child 不随父会话切换。Fork 在原无活动执行的事务中复制源当前有效根为新 Session epoch `0`，不复制候选、activation receipt 或旧执行 authority。`exit` 的目标始终是逻辑 Workspace 的原根，不删除任何工作树、分支或文件。
 
-`listSessionExecutionRoots` 是同一只读事务的完整 Host 占用快照：保留的 Session（含已请求删除但仍存续的记录）当前根、未终态 Execution 的封存历史根，以及未终态切根 Tool 的候选目标预留。候选未来 epoch 不代表该历史已发布；它只禁止删除即将使用的目录。旧执行无封存根时只沿历史 epoch `0`，不借最新根；未核实历史拒绝。Session／未终态 Execution 各超过 10,000 项或根元数据超过 1 MiB 时整体拒绝，不以部分列表授权删除。Host 合并其他已登记根后须复验 `snapshotCursor`，并核实际目录身份。
+`listSessionExecutionRoots` 在同一只读事务中检查删除目标。登记项目覆盖默认根，显式选择按目录去重。保留的会话、未终态执行的封存根、准备切换的目标和首发预留都参与占用判断。首发清理只排除本次预留。未发布的候选不能用于执行。未封存根的执行固定读取第 0 版，无法核实执行历史时拒绝。命中后只返回首个重叠路径，无关消息、会话数量和全局游标变化不影响删除。无目标查询用于查看会话根。
 
-新 preparation 与 `session.execution_root.prepared` 事件同事务保存，重复准备不再推进游标。新准备还保守拒绝全 Store 任何未终态的 `git.worktree.remove` Tool（含 planned／unknown），直到该移除已结算；它可能暂时挡住无关目录的切根，但不推断尚未得到物理计划的删除目标。反向顺序由候选目标占用阻止删除。候选建立后的成功提交不因后来无关 remove 被重复阻塞；失败／取消后预留退出占用快照，unknown 仍保留。此互斥是本 Store 管理动作的准入保护，不声称阻止仓库外进程直接删除目录。
+新 preparation 与 `session.execution_root.prepared` 事件同事务保存，重复准备不再推进游标。项目登记和新准备与已计划、进行中或结果未知的删除按路径互斥。反向顺序由候选目标占用阻止删除。候选建立后的成功提交不因后来无关 remove 被重复阻塞；失败／取消后预留退出占用快照，unknown 仍保留。此互斥是本 Store 管理动作的准入保护，不声称阻止仓库外进程直接删除目录。
 
 [Store 专项回归](../../test/isolated/storage/session-execution-root.test.ts)在 macOS arm64／Bun 1.4.4 覆盖默认只读根、use／exit 与精确历史、并发幂等完成、终态 SQL 故障回滚、取消和旧 owner、单批次／目标／epoch 校验、旧 Job 不迁移、派发栅栏、冷只读恢复、child／Fork 和完整占用超限拒绝。此为 Store 事务与元数据边界证据，不代替真实 Git、审批、Filesystem／Shell、Native 全过程或其他平台验证。
 
@@ -343,6 +343,8 @@ begin 取得真实 root OS 锁并登记受限 RunResumeLease。Runtime 按实际
 
 零派发 Tool 已有结算的 Auto 检查时，同一恢复 commit 核实准确 `authorization.check` 来源、target、封存输入和终态结果，原检查 Model 与目标一并交接 fencing generation；active、unknown、取消或身份不实不取得接管资格，任一代次失真令整项事务回滚。新版内部检查只消费原统一回执，不接管旧 child 审核格式。原请求、输出凭据、ID/attempt 与人工决定保持，零新 Model/子会话/授权。[交接回归](../../test/isolated/recovery/run-resume-check-ownership.test.ts)验证真实冷接续。
 
+会话恢复分别查询首次主对话和工作目录首次可用的主对话。逐条检查模型步骤的目录不可用标记，缺少标记时参考 Run 配置。首轮目录缺失时，后者用于恢复原工具定义及其归属，系统消息仍取前者。未出现可用轮次时不固定降级工具表。
+
 新版 Run 显式恢复核原封存的审核 preset／预算、checker 与全部工具行为绑定；缺失或配置漂移明确失败，不再把 `authorizationReview` 映射成 `authorizationCheck`，也不推断缺省设置。SQL commit 只消费原保存配置，不改写历史快照；已结算检查只消费原 v1 回执，不运行当前解释器或 Provider。原期限、结果、准确 target 与独立真人要求保持。[当前格式强杀恢复回归](../../test/isolated/recovery/run-resume-configuration-compatibility.test.ts)验证原检查期限、原审批和一次执行。[格式与校验错误回归](../../test/isolated/recovery/run-resume-audit-migration.test.ts)验证拒绝无效存储时保持原文件字节。
 
 所有四处具名 Run 创建事务捕获 `context_selection_id`；当前 selection 漂移拒绝恢复。`initialization_state` 持久区分 unstarted／started／completed：任何初始化回调前先登记 started，注册 requirement 结果与 completed 同事务提交，空 refs 也必须完成封存。恢复 completed 复用原 refs，不重跑回调；started 拒绝重放半执行的闭包；unstarted 只有零 Execution 时可进入原初始化入口。
@@ -513,3 +515,10 @@ Runtime 从已提交的完整模型回复取得原调用，Store 在 `finishRun`
 `readHistoricallyConfirmedImageMembers` is a read-only manual-compression qualification query. It requires a caller Run in the current Store/session/selection/subject, and returns only validated member identity (source execution, 1-based ordinal, SHA-256 and size) from successful model executions in that same scope. Sealed request/result manifests must agree; observations require complete stop, no tools and a bounded low-trust note. Unknown outcomes and explicit rejection are not confirmation. No note, route, image bytes or authorization is returned. This historical evidence does not assert that the currently selected model has seen an image: the caller must separately validate destination equivalence and current authority. Ordinary route-bound delivery facts retain their existing semantics.
 
 `readSessionModelAnchors` 在同一 Store、工作区和会话内定位第一份已派发的主模型请求和当前上下文分支的最近一次请求，排除压缩和图像观察。Runtime 通过原始输入快照核验正文和工具定义。来源正文已经归档时，先校验归属并展开原始记录。首份能力快照限制后续 MCP 发现的来源范围。切换历史分支后不复用其他分支的消息。
+
+
+### 工作树创建与计划子任务回执
+
+[工作树归属查询](sqlite/worktree-ownership.ts)按当前会话的项目核对已接纳的首发记录或已派发且成功的创建结果、真实路径和目录身份。删除时工具创建还须省略目标路径并匹配准备阶段的目录出生标记。没有足够证据时不推测归属。查询复用原表，不增加独立授权记录。
+
+[运行安全观察](sqlite/run-execution-safety.ts)仅从当前 Run 的执行闭包提取已派发的直接 general 和 explore 子任务 ID。父工具下的子任务 Job 自身可没有 run_id。分别返回仍在派发或运行的子任务、成功回执与是否禁止完成提示。父工具或其他子任务失败不打断已有等待。计划层只核对未使用的成功回执，失败、取消、拒绝或结果未知仍阻止额外的完成提示。

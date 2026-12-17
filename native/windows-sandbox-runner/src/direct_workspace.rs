@@ -158,6 +158,7 @@ pub fn prepare_direct_workspace(
     runtime_root: &str,
     filesystem_scope: FilesystemScope,
     runtime_capability_sid: &str,
+    worktree_roots: &[crate::protocol::WorktreeRoot],
     ephemeral_workspace_capability_sid: Option<&str>,
     approved_filesystem_guard_sid: Option<&str>,
     enforce_approved_filesystem_guard: bool,
@@ -165,6 +166,16 @@ pub fn prepare_direct_workspace(
     cancel: &dyn Fn() -> bool,
 ) -> Result<DirectWorkspaceSecurity> {
     check_cancel(cancel)?;
+    if !worktree_roots.is_empty()
+        && (worktree_roots.len() > 2
+            || ephemeral_workspace_capability_sid.is_some()
+            || !matches!(filesystem_scope, FilesystemScope::WorkspaceWrite))
+    {
+        return Err(error(
+            "restricted_token_workspace_invalid",
+            "invalid worktree grant",
+        ));
+    }
     let workspace_root = canonical_directory(workspace_root, "workspace")?;
     let runtime_root = canonical_directory(runtime_root, "runtime")?;
     if path_equal(&workspace_root, &runtime_root) || is_child_path(&workspace_root, &runtime_root) {
@@ -229,6 +240,34 @@ pub fn prepare_direct_workspace(
                     cancel,
                 )?;
                 capabilities.push(workspace_capability);
+                // Reuse the native directory capability ledger. Only this restricted
+                // token receives the additional SIDs; no user-wide write grant.
+                for expected in worktree_roots {
+                    check_cancel(cancel)?;
+                    let _pinned = pin_worktree_root(expected)?;
+                    let root = canonical_directory(&expected.path, "worktree")?;
+                    if !path_equal(&root, &expected.path) {
+                        return Err(error(
+                            "restricted_token_workspace_invalid",
+                            "redirected worktree root",
+                        ));
+                    }
+                    if path_equal(&root, &runtime_root)
+                        || is_child_path(&root, &runtime_root)
+                        || path_equal(&root, &workspace_root)
+                        || is_child_path(&root, &workspace_root)
+                    {
+                        return Err(error(
+                            "restricted_token_workspace_invalid",
+                            "overlapping worktree root",
+                        ));
+                    }
+                    capabilities.push(ensure_persistent_workspace_capability(
+                        &root,
+                        protected_paths,
+                        cancel,
+                    )?);
+                }
             }
         }
 
@@ -540,6 +579,58 @@ fn workspace_member_protected_paths(workspace_root: &str, paths: Vec<String>) ->
         .collect()
 }
 
+// Keep a non-delete-sharing handle through ACL preparation. A reparse point
+// must not substitute another directory between host validation and the grant.
+fn pin_worktree_root(expected: &crate::protocol::WorktreeRoot) -> Result<Vec<fs::File>> {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ, FILE_SHARE_WRITE,
+    };
+    let invalid = || {
+        error(
+            "restricted_token_workspace_invalid",
+            "worktree identity changed",
+        )
+    };
+    let leaf = Path::new(&expected.path);
+    if !leaf.is_absolute() || leaf.parent().is_none() {
+        return Err(invalid());
+    }
+    let mut handles = Vec::new();
+    let components: Vec<_> = leaf.ancestors().filter(|p| p.parent().is_some()).collect();
+    for path in components.into_iter().rev() {
+        let file = OpenOptions::new()
+            .access_mode(FILE_READ_ATTRIBUTES.0)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0 | FILE_FLAG_OPEN_REPARSE_POINT.0)
+            .share_mode(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0)
+            .open(path)
+            .map_err(|_| invalid())?;
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) }
+            .map_err(|_| invalid())?;
+        if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
+            || info.dwFileAttributes
+                & windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY.0
+                == 0
+        {
+            return Err(invalid());
+        }
+        if path == leaf {
+            let index = ((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64;
+            if info.dwVolumeSerialNumber.to_string() != expected.dev
+                || index.to_string() != expected.ino
+            {
+                return Err(invalid());
+            }
+        }
+        handles.push(file);
+    }
+    Ok(handles)
+}
+
 fn canonical_directory(value: &str, kind: &'static str) -> Result<String> {
     let path = Path::new(value);
     let metadata = fs::metadata(path)
@@ -580,7 +671,9 @@ fn is_child_path(parent: &str, child: &str) -> bool {
     let parent = normalized_windows_path(parent).trim_end_matches(['\\', '/']);
     let child = normalized_windows_path(child).trim_end_matches(['\\', '/']);
     child.len() > parent.len()
-        && child[..parent.len()].eq_ignore_ascii_case(parent)
+        && child
+            .get(..parent.len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(parent))
         && child
             .as_bytes()
             .get(parent.len())
@@ -807,6 +900,12 @@ fn with_workspace_lock_inner<T>(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn unicode_path_comparison_handles_non_character_boundaries() {
+        assert!(!super::is_child_path(r"C:\test\a", r"C:\test\项目"));
+        assert!(super::is_child_path(r"C:\test", r"C:\test\项目"));
+    }
+
     use super::*;
     use std::sync::mpsc;
     use std::thread;
@@ -1011,6 +1110,7 @@ mod tests {
             &runtime.to_string_lossy(),
             FilesystemScope::WorkspaceWrite,
             &capability,
+            &[],
             None,
             None,
             false,

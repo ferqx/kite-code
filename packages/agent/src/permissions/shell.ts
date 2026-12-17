@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import { constants, existsSync } from 'node:fs';
-import { access, lstat, open, readdir, readFile, readlink, realpath } from 'node:fs/promises';
+import { access, lstat, readdir, readFile, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import {
   bundledRipgrepAsset,
   createLinuxHostShellJob,
@@ -51,7 +52,7 @@ import { AgentError } from '../storage/types';
 import type { GitWorktreeHost } from '../tools/git-worktree';
 import { parseWorktreeAssetManifest } from '../tools/git-worktree/asset-manifest';
 import { parseWorktreeRootRequest } from '../tools/git-worktree/execution-root';
-import { removePathsWithinWorkspace } from '../tools/git-worktree/paths';
+import { removalScope } from '../tools/git-worktree/paths';
 import {
   buildPowerShellWorkerCommand,
   buildWorkerCommand,
@@ -63,6 +64,7 @@ import {
   type WorktreePhase,
   type WorktreeRequest,
   workerArguments,
+  worktreeContainerRoot,
   limits as worktreeLimits,
   worktreeRuntimeArguments,
 } from '../tools/git-worktree/protocol';
@@ -76,6 +78,8 @@ import {
 import { shellToolCapability as describe } from './capabilities';
 import { dispatchScopeLeaves } from './dispatch-scope';
 import type { CapabilityDescription, PermissionPolicySnapshot } from './index';
+import { macosGitCandidates } from './macos-git';
+import { managedWorktreeWrites } from './managed-worktree';
 import { powerShellScopeDenial } from './powershell-command-policy';
 import { createShellCommandPolicy } from './shell-command-policy';
 import {
@@ -279,75 +283,6 @@ function workerEnvironment(options: ShellConfigurationOptions, git: string, bun:
       : '/usr/bin:/bin:/usr/sbin:/sbin';
   return Object.freeze(result);
 }
-/** Apple's /usr/bin/git dispatcher's hash does not identify the selected Git,
- * and dispatch can write xcrun caches. Freeze a protected native binary instead. */
-async function macosGitCandidates(): Promise<string[]> {
-  const rootOwnedPath = async (path: string, file = false) => {
-    for (let current = path; ; current = dirname(current)) {
-      const fact = await lstat(current);
-      if (
-        fact.isSymbolicLink() ||
-        fact.uid !== 0 ||
-        (fact.mode & 0o022) !== 0 ||
-        (current === path && file ? !fact.isFile() : !fact.isDirectory())
-      )
-        return false;
-      if (dirname(current) === current) return true;
-    }
-  };
-  const candidates: string[] = [];
-  try {
-    const pointer = '/private/var/db/xcode_select_link';
-    if (await rootOwnedPath(dirname(pointer))) {
-      const fact = await lstat(pointer);
-      const target = fact.isSymbolicLink() && fact.uid === 0 ? await readlink(pointer) : '';
-      if (isAbsolute(target) && !target.includes('\0') && Buffer.byteLength(target) <= 4096)
-        candidates.push(join(target, 'usr/bin/git'));
-    }
-  } catch {
-    /* Missing or untrusted selection does not prevent fixed discovery. */
-  }
-  candidates.push(
-    '/Library/Developer/CommandLineTools/usr/bin/git',
-    '/Applications/Xcode.app/Contents/Developer/usr/bin/git',
-  );
-  const verified: string[] = [];
-  for (const candidate of new Set(candidates)) {
-    try {
-      if (
-        candidate === '/usr/bin/git' ||
-        candidate === '/bin/git' ||
-        !(await rootOwnedPath(candidate, true))
-      )
-        continue;
-      const handle = await open(candidate, 'r');
-      let magic: string;
-      try {
-        const prefix = Buffer.alloc(4);
-        const { bytesRead } = await handle.read(prefix, 0, 4, 0);
-        magic = bytesRead === 4 ? prefix.toString('hex') : '';
-      } finally {
-        await handle.close();
-      }
-      if (
-        [
-          'cffaedfe',
-          'cefaedfe',
-          'feedfacf',
-          'feedface',
-          'cafebabe',
-          'bebafeca',
-          'cafebabf',
-          'bfbafeca',
-        ].includes(magic)
-      )
-        verified.push(candidate);
-    } catch {
-      /* Optional capability candidates fail closed. */
-    }
-  }
-  return verified;
-}
 async function worktreeAssets(
   options: ShellConfigurationOptions,
   cwd: string,
@@ -511,6 +446,8 @@ async function worktreeAssets(
 
 export {
   inspectWorktreeSource,
+  linkedGitWrites,
+  parseWorktreeRootRequest,
   sameWorktreeRepositoryAnchor,
 } from '../tools/git-worktree/execution-root';
 export { worktreeCreateGitArguments } from '../tools/git-worktree/git';
@@ -525,10 +462,12 @@ export {
   type GitWorktreeInput,
   parseGitWorktreeInput,
   resolveDefaultWorktreeTarget,
+  resolveToolWorktreeTarget,
   validateFrame as validateWorktreeFrame,
   validatePlan as validateWorktreePlan,
   type WorktreeFrame,
   type WorktreePlan,
+  worktreeContainerRoot,
 } from '../tools/git-worktree/protocol';
 export {
   disposeStartupWorktreeGate,
@@ -662,7 +601,7 @@ export async function createDesktopStartupWorktreeWorker(input: {
         (!command.plan ||
           relative(command.plan.commonDir, repositoryWriteRoot!) !== '' ||
           relative(dirname(command.plan.targetPath), writableRoot!) !== '' ||
-          !permitsRoot(writableRoot!))
+          !permitsRoot(worktreeContainerRoot(command.plan.targetPath)))
       )
         throw new AgentError('worktree_target_changed');
       let output: string;
@@ -827,6 +766,7 @@ export async function createShellConfiguration(input: {
   desktopEnabled?: () => boolean;
   desktopAccess?: () => Promise<boolean>;
   workspaceRoot: string;
+  readGitWrites?: (cwd: string) => { path: string; dev: string; ino: string }[] | undefined;
   toolIds: readonly string[];
   options?: ShellConfigurationOptions;
   signal?: AbortSignal;
@@ -961,6 +901,8 @@ export async function createShellConfiguration(input: {
         readOnlySearchCommand(await commandPolicy.classify(command), shell.path) !== undefined,
     };
     const riskPreparer = createShellRiskPreparer(riskOptions);
+    const readWrites = () => (host ? input.readGitWrites?.(cwd) : undefined);
+    const gitWrites = readWrites();
     const executionDirectory = async (workdir?: string) => {
       const requested = workdir === undefined ? cwd : resolve(cwd, workdir);
       if (powerShell && workdir !== undefined && requested.startsWith('\\\\'))
@@ -968,7 +910,13 @@ export async function createShellConfiguration(input: {
       const path = workdir === undefined ? cwd : await realpath(requested);
       const stat = await lstat(path);
       if (!stat.isDirectory()) throw new AgentError('shell_workdir_unavailable');
-      return { path, dev: String(stat.dev), ino: String(stat.ino) };
+
+      return {
+        path,
+        dev: String(stat.dev),
+        ino: String(stat.ino),
+        ...(gitWrites ? { gitWrites } : {}),
+      };
     };
     function worktreeCommandDigest(request: AuthorizationRequest) {
       if (!worktree?.profile) return undefined;
@@ -1070,19 +1018,28 @@ export async function createShellConfiguration(input: {
         )
         .digest('hex');
     }
-    async function commandDigest(request: AuthorizationRequest): Promise<string | undefined> {
+    async function rootAuthorization(request: AuthorizationRequest) {
       if (
-        request.kind === 'tool' &&
-        request.definitionId === 'git.worktree' &&
-        request.definitionVersion === '1'
-      ) {
-        const root = parseWorktreeRootRequest(request.input);
-        if (root) {
-          if (!input.worktreeHost?.describeExecutionRoot) return undefined;
-          const selection = await input.worktreeHost.describeExecutionRoot(root, request, cwd);
-          return digest({ sourceCwd: cwd, request: root, selection });
-        }
-      }
+        request.kind !== 'tool' ||
+        request.definitionId !== 'git.worktree' ||
+        request.definitionVersion !== '1'
+      )
+        return;
+      const root = parseWorktreeRootRequest(request.input);
+      if (!root) return;
+      const host = input.worktreeHost;
+      if (!host?.prepareExecutionRoot || !host.describeExecutionRoot) return null;
+      const selection = await host.describeExecutionRoot(root, request, cwd);
+      return {
+        root,
+        host,
+        selection,
+        commandDigest: digest({ sourceCwd: cwd, request: root, selection }),
+      };
+    }
+    async function commandDigest(request: AuthorizationRequest): Promise<string | undefined> {
+      const change = await rootAuthorization(request);
+      if (change !== undefined) return change?.commandDigest;
       if (worktreeRequest(request) && worktree?.profile) return worktreeCommandDigest(request);
       const value = commandRequest(request, !!host);
       if (!value) return undefined;
@@ -1103,6 +1060,7 @@ export async function createShellConfiguration(input: {
       { preparer: typeof riskPreparer; snapshots: readonly ShellRiskSnapshot[] }
     >();
     const readOnlyWindowsJobs = new Map<string, WindowsRead>();
+    const managedWrites = new Map<string, Awaited<ReturnType<typeof managedWorktreeWrites>>>();
     const workerScopes = new Map<
       string,
       { filesystem: 'workspace_write' | 'full_access'; network: 'none' }
@@ -1161,10 +1119,21 @@ export async function createShellConfiguration(input: {
       jobSignal?: AbortSignal,
       staged?: StagedBash,
       omitDesktop = false,
+      worktreeRoots?: readonly { path: string; dev: string; ino: string }[],
+      slotProof?: string,
     ) => {
       const env = { ...options.env };
       if (omitDesktop) delete env.KITE_AGENT_DESKTOP;
-      const launchOptions = { ...jobOptions, env };
+      const launchOptions = {
+        ...jobOptions,
+        env,
+        trustedWorkerLaunch: (command: string) => {
+          const worker = jobOptions.trustedWorkerLaunch(command);
+          return worker && slotProof
+            ? { ...worker, env: { ...worker.env, KITE_WORKTREE_SLOT: slotProof } }
+            : worker;
+        },
+      };
       return options.platform === 'win32' && options.windows && host
         ? await createWindowsShellJob(
             {
@@ -1184,6 +1153,7 @@ export async function createShellConfiguration(input: {
                   : {}),
               cwd: directory,
               workspaceRoot: cwd,
+              worktreeRoots,
               controlBase: host.controlBase,
               readOnlyLaunch: (context) => readOnlyWindowsJobs.get(context.executionId),
               executionScope: (context) => {
@@ -1205,6 +1175,8 @@ export async function createShellConfiguration(input: {
               ...launchOptions,
               cwd: directory,
               ...host,
+              workspaceRoot: cwd,
+              worktreeRoots,
               bubblewrapPath: bubblewrap.path,
               filesystemScope: hostFilesystemScope,
               executionScope,
@@ -1216,6 +1188,8 @@ export async function createShellConfiguration(input: {
                 ...host,
                 ...(omitDesktop ? { desktopCli: undefined } : {}),
                 workspaceRoot: cwd,
+                worktreeRoots,
+                managedWrites: (context) => managedWrites.get(context.executionId),
                 filesystemScope: hostFilesystemScope,
                 executionScope,
               })
@@ -1318,16 +1292,54 @@ export async function createShellConfiguration(input: {
                 filesystem: requested.filesystem,
                 network: 'none',
               });
+              let selectedJob = job;
               try {
-                if (
-                  worker.phase === 'remove' &&
-                  executionScope(context).filesystem === 'workspace_write' &&
-                  !removePathsWithinWorkspace(cwd, worker.plan!)
-                )
-                  throw new JobStartError(undefined, 'worktree_permission_denied');
+                if (executionScope(context).filesystem === 'workspace_write') {
+                  const removal =
+                    worker.phase === 'remove'
+                      ? await removalScope(
+                          input.worktreeHost,
+                          context.sessionId,
+                          cwd,
+                          worker.plan!,
+                          options.platform,
+                        )
+                      : undefined;
+                  if (removal === 'denied')
+                    throw new JobStartError(undefined, 'worktree_permission_denied');
+                  const extra =
+                    removal === 'managed' || worker.phase === 'create'
+                      ? await managedWorktreeWrites(
+                          input.worktreeHost,
+                          worktree!.configuration,
+                          worker,
+                          context,
+                        )
+                      : undefined;
+                  if (removal === 'managed' && !extra)
+                    throw new JobStartError(undefined, 'worktree_permission_denied');
+                  if (extra?.roots) {
+                    const { roots, slotProof } = extra;
+                    selectedJob = await makeJob(
+                      cwd,
+                      context.signal,
+                      undefined,
+                      false,
+                      roots,
+                      slotProof,
+                    );
+                  } else if (extra) managedWrites.set(context.executionId, extra);
+                }
                 dispatched = true;
-                return await job.start({ command }, context);
+                const handle = await selectedJob.start({ command }, context);
+                handleOwners.set(handle, selectedJob);
+                return handle;
+              } catch (error) {
+                if (error instanceof JobStartError && error.handle)
+                  handleOwners.set(error.handle, selectedJob);
+                throw error;
               } finally {
+                managedWrites.delete(context.executionId);
                 workerScopes.delete(context.executionId);
               }
             }
@@ -1376,9 +1388,8 @@ export async function createShellConfiguration(input: {
             if (host || context.dispatchAuthorization) {
               const currentDirectory = await executionDirectory(parsed.workdir);
               if (
-                currentDirectory.path !== directory.path ||
-                currentDirectory.dev !== directory.dev ||
-                currentDirectory.ino !== directory.ino
+                !isDeepStrictEqual(currentDirectory, directory) ||
+                !isDeepStrictEqual(readWrites(), gitWrites)
               )
                 throw new AgentError('shell_workdir_changed');
               const digest = digestShellCommand(
@@ -1470,9 +1481,16 @@ export async function createShellConfiguration(input: {
               throw new AgentError('computer_access_required');
             const omitDesktop = (!!desktopCli || desktopCommand) && desktopDisabled();
             if (omitDesktop && desktopCommand) throw new AgentError('computer_control_disabled');
+            const roots =
+              host &&
+              !parsed.gui &&
+              !launch &&
+              executionScope(context, !!staged).filesystem === 'workspace_write'
+                ? directory.gitWrites
+                : undefined;
             const selectedJob =
-              staged || parsed.workdir !== undefined || omitDesktop
-                ? await makeJob(directory.path, context.signal, staged, omitDesktop)
+              roots || staged || parsed.workdir !== undefined || omitDesktop
+                ? await makeJob(directory.path, context.signal, staged, omitDesktop, roots)
                 : job;
             context.signal.throwIfAborted();
             dispatched = true;
@@ -1660,24 +1678,31 @@ export async function createShellConfiguration(input: {
         request: AuthorizationRequest,
         policy?: Readonly<PermissionPolicySnapshot>,
       ): Promise<Partial<CapabilityDescription> | undefined> {
-        if (
-          request.kind === 'tool' &&
-          request.definitionId === 'git.worktree' &&
-          request.definitionVersion === '1'
-        ) {
-          const root = parseWorktreeRootRequest(request.input);
-          if (root)
-            return {
-              hardAllowed:
-                !!input.worktreeHost?.prepareExecutionRoot &&
-                !!input.worktreeHost?.describeExecutionRoot,
-              ...(!input.worktreeHost?.prepareExecutionRoot
-                ? { denialReason: 'worktree_execution_root_unavailable' }
-                : {}),
-              safeRead: false,
-              effects: ['record_write', 'workspace_write'],
-              commandDigest: await commandDigest(request),
-            };
+        const change = await rootAuthorization(request);
+        if (change === null)
+          return { hardAllowed: false, denialReason: 'worktree_execution_root_unavailable' };
+        if (change) {
+          const { root, host, selection, commandDigest } = change;
+          const { target, checkoutBirthtime } = selection as unknown as {
+            checkoutBirthtime?: string;
+            target: { root: string; identity: { dev: string; ino: string } };
+          };
+          const known =
+            root.action === 'exit' ||
+            (await host.ownsCheckout?.(
+              request.sessionId,
+              target.root,
+              { ...target.identity, birthtimeNs: checkoutBirthtime },
+              false,
+            ));
+          return {
+            hardAllowed: true,
+            safeRead: false,
+            ...(known
+              ? { effects: ['record_write'] as const, internalRecordOnly: true as const }
+              : { effects: ['record_write', 'external'] as const }),
+            commandDigest,
+          };
         }
         if (
           request.kind === 'tool' &&

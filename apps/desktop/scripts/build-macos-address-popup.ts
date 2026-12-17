@@ -16,6 +16,8 @@ export function buildMacosAddressPopup(outdir: string, signCode?: (file: string)
   execFileSync(
     '/usr/bin/xcrun',
     [
+      // Bare xcrun can pair Xcode's linker with a newer Command Line Tools SDK.
+      ...(process.env.SDKROOT ? [] : ['--sdk', 'macosx']),
       'clang',
       '-arch',
       process.arch === 'arm64' ? 'arm64' : 'x86_64',

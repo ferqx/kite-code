@@ -287,6 +287,11 @@ function fixture() {
   function configuration(selectedProfile = profile) {
     return createDefaultFileCheckpointConfiguration({
       profile: selectedProfile,
+      isolatedRoots: [
+        selectedProfile.dataRoot,
+        selectedProfile.profilePath,
+        selectedProfile.coordinationPath,
+      ],
       runtime() {
         runtimeReads++;
         return runtime;
@@ -348,6 +353,7 @@ test('pure default Files metadata does not resolve Runtime or filesystem assets 
   let calls = 0;
   const configuration = createDefaultFileCheckpointConfiguration({
     profile,
+    isolatedRoots: [profile.dataRoot],
     runtime() {
       calls++;
       throw new Error('must remain lazy');

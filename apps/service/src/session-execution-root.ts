@@ -21,7 +21,7 @@ export function isUnavailableExecutionRoot(error: unknown) {
     (error instanceof AgentError &&
       error.code === 'execution_root_changed' &&
       error.cause instanceof AgentError &&
-      error.cause.code === 'execution_root_not_directory')
+      ['execution_root_not_directory', 'execution_root_replaced'].includes(error.cause.code))
   );
 }
 
@@ -36,16 +36,14 @@ export async function inspectExecutionRoot(uri: string) {
     throw new AgentError('execution_root_unavailable');
   const lexical = fileURLToPath(url);
   const before = await lstat(lexical, { bigint: true });
-  // A regular file at the original path proves directory absence, not a new root.
-  if (before.isFile())
+  // A file or link replacing a checkout cannot become its execution root.
+  if (!before.isDirectory() || before.isSymbolicLink())
     throw new AgentError('execution_root_changed', undefined, false, {
       cause: new AgentError('execution_root_not_directory'),
     });
   const root = await realpath(lexical);
   const after = await lstat(root, { bigint: true });
   if (
-    !before.isDirectory() ||
-    before.isSymbolicLink() ||
     !after.isDirectory() ||
     after.isSymbolicLink() ||
     before.dev !== after.dev ||
@@ -64,20 +62,41 @@ export async function executionRootUnavailable(
   sessionId: string,
   workspaceRootUri: string,
 ): Promise<boolean> {
-  const root = await runtime.getSessionExecutionRoot({ sessionId });
+  return (
+    (await workspaceExecutionContext(runtime, workspaceRootUri, { sessionId })).state !==
+    'available'
+  );
+}
+
+// The original project remains the trust anchor. Only an explicit exit
+// may use it when the active checkout is no longer available.
+export async function workspaceExecutionContext(
+  runtime: AgentRuntime,
+  projectUri: string,
+  input: Parameters<typeof selectedExecutionRoot>[1],
+  allowUnavailable = true,
+) {
+  const projectRoot = fileURLToPath(projectUri);
   try {
-    await inspectExecutionRoot(workspaceRootUri);
-    if (root.effectiveRootUri !== workspaceRootUri)
-      await inspectExecutionRoot(root.effectiveRootUri);
+    const active = await resolveSessionExecutionRoot(runtime, input);
+    if (active.binding.effectiveRootUri !== projectUri) await inspectExecutionRoot(projectUri);
+    return { state: 'available', projectRoot, active } as const;
   } catch (error) {
-    if (isUnavailableExecutionRoot(error)) return true;
-    throw error;
+    if (!allowUnavailable || !isUnavailableExecutionRoot(error)) throw error;
+    const current = await runtime.getSessionExecutionRoot({ sessionId: input.sessionId });
+    const canExit =
+      current.identity !== null &&
+      current.effectiveRootUri !== projectUri &&
+      !!(await inspectExecutionRoot(projectUri).catch(() => undefined));
+    return {
+      state: canExit ? 'checkout_unavailable' : 'project_unavailable',
+      projectRoot,
+    } as const;
   }
-  return false;
 }
 
 /** Session selection and physical identity are one observation, never two independent path reads. */
-export async function resolveSessionExecutionRoot(
+async function selectedExecutionRoot(
   runtime: AgentRuntime,
   input: {
     sessionId: string;
@@ -116,13 +135,23 @@ export async function resolveSessionExecutionRoot(
   }
   if (input.requireCurrent !== false && selected.epoch !== current.epoch)
     throw new AgentError('execution_root_changed');
+  return { selected, current, sealedIdentity };
+}
+
+export async function resolveSessionExecutionRoot(
+  runtime: AgentRuntime,
+  input: Parameters<typeof selectedExecutionRoot>[1],
+) {
+  const { selected, current, sealedIdentity } = await selectedExecutionRoot(runtime, input);
   const physical = await inspectExecutionRoot(selected.effectiveRootUri);
   if (
     selected.identity &&
     (selected.identity.dev !== physical.identity.dev ||
       selected.identity.ino !== physical.identity.ino)
   )
-    throw new AgentError('execution_root_changed');
+    throw new AgentError('execution_root_changed', undefined, false, {
+      cause: new AgentError('execution_root_replaced'),
+    });
   if (
     sealedIdentity &&
     (sealedIdentity.dev !== physical.identity.dev || sealedIdentity.ino !== physical.identity.ino)
@@ -153,25 +182,30 @@ export async function inspectWorktreeRootSelection(
   sourceCwd: string,
 ) {
   try {
-    const selected = await resolveSessionExecutionRoot(runtime, scope);
-    const workspace = await runtime.getWorkspace(selected.binding.workspaceId);
-    if (!workspace) throw new AgentError('workspace_not_found');
+    // Exit commits a selection only. Never open a stale source just to leave it.
     if (request.action === 'exit') {
-      if ((await realpath(sourceCwd)) !== selected.root)
-        throw new AgentError('execution_root_changed');
+      const { selected } = await selectedExecutionRoot(runtime, scope);
+      const workspace = await runtime.getWorkspace(selected.workspaceId);
+      if (!workspace) throw new AgentError('workspace_not_found');
       const original = await inspectExecutionRoot(workspace.rootUri);
-      return { source: selected.binding, target: { ...original, rootUri: workspace.rootUri } };
+      const source = selected.identity
+        ? selected
+        : (await resolveSessionExecutionRoot(runtime, scope)).binding;
+      if (sourceCwd !== fileURLToPath(source.effectiveRootUri) && sourceCwd !== original.root)
+        throw new AgentError('execution_root_changed');
+      return { source, target: { ...original, rootUri: workspace.rootUri } };
     }
+    const selected = await resolveSessionExecutionRoot(runtime, scope);
     const verified = inspectWorktreeExecutionRoot(sourceCwd, request.path, selected.root);
-    const target = await inspectExecutionRoot(pathToFileURL(verified.path).href);
-    if (
-      target.identity.dev !== verified.identity.dev ||
-      target.identity.ino !== verified.identity.ino
-    )
-      throw new AgentError('execution_root_changed');
+    const target = {
+      root: verified.path,
+      rootUri: pathToFileURL(verified.path).href,
+      identity: verified.identity,
+    };
     return {
       source: selected.binding,
       target,
+      checkoutBirthtime: verified.checkoutBirthtime,
       repositoryRevision: verified.repositoryRevision,
     };
   } catch (error) {

@@ -27,6 +27,6 @@ create 可省略 path，可信 Host 从 homedir() 捕获默认根，按来源／
 
 ## Consequences
 
-普通 Shell 在现有已批范围内可以访问以前被遮挡的配置和 Profile，文件工具仍保自己的保护。默认工作树在 Workspace 外时仍须足够的原权限；默认选择不自动扩为 full_access。目录创建失败可能留下父目录，不能递归清理；通知与原回执不因默认路径产生额外 authority。
+普通 Shell 在现有已批范围内可以访问以前被遮挡的配置和 Profile，文件工具仍保自己的保护。[可信项目授权](../architecture/2026-12-17-project-shell-trust.md)已为 macOS 的受管创建增加精确授权，显式外部目标仍需原权限；默认选择不自动扩为 full_access。目录创建失败可能留下父目录，不能递归清理；通知与原回执不因默认路径产生额外 authority。
 
 验证归[Worktree 回归](../../../../packages/agent/test/isolated/tools/git-worktree/README.md)、[Service](../../../../apps/service/README.md)和[真实模型入口](../../../../tests/e2e/live/model/README.md)。Bun 会缓存启动 HOME，测试必须在子进程启动时隔离，并在任何 Git 变更前核对 homedir；运行中修改环境不构成隔离证明。所有 live case 均使用启动隔离；在源码 Git 摘要、合成仓库和 Provider 之前，沿原受管 Shell 运行独立只读预检并核完整关闭，避免监管不可用时先产生 Git 变更。预检与收证取消不授予继续执行权，业务和关闭错误分别保留；这只是隔离测试夹具，不新增产品 Runtime、Job 类型或审批。历史中断或缺失原终态保持 unknown，不因新样本通过改写。

@@ -23,6 +23,7 @@ import { createPermissionPolicy } from '../../../src/permissions';
 import { openSqliteStore } from '../../../src/sqlite';
 import type { Store } from '../../../src/storage/port';
 import { createWorktreeToolBehavior } from '../../../src/tools/git-worktree/approval';
+import { linkedGitWrites } from '../../../src/tools/git-worktree/execution-root';
 import { sha256 } from '../../../src/tools/git-worktree/paths';
 import {
   buildWorkerCommand,
@@ -1094,3 +1095,72 @@ for (const drift of ['none', 'head', 'parent'] as const)
       rmSync(data, { recursive: true, force: true });
     }
   }, 30000);
+
+test('only a reciprocal linked checkout receives the trusted project Git directory', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-linked-scope-')));
+  try {
+    const project = join(root, 'main'),
+      foreign = join(root, 'other'),
+      linked = join(root, 'linked');
+    const common = join(project, '.git'),
+      admin = join(common, 'worktrees', 'linked');
+    mkdirSync(admin, { recursive: true });
+    mkdirSync(join(foreign, '.git'), { recursive: true });
+    mkdirSync(linked);
+    for (const dir of [common, admin, join(foreign, '.git')])
+      writeFileSync(join(dir, 'HEAD'), 'ref: refs/heads/main\n');
+    const pointer = join(linked, '.git');
+    writeFileSync(pointer, 'gitdir: ' + admin + '\n');
+    writeFileSync(join(admin, 'commondir'), '../..\n');
+    writeFileSync(join(admin, 'gitdir'), pointer + '\n');
+    expect(linkedGitWrites(project, linked)).toEqual([
+      { path: common, dev: expect.any(String), ino: expect.any(String) },
+    ]);
+    expect(linkedGitWrites(linked, linked)).toEqual(linkedGitWrites(project, linked));
+    expect(linkedGitWrites(project, project)).toBeUndefined();
+    expect(linkedGitWrites(undefined, linked)).toBeUndefined();
+    expect(linkedGitWrites(foreign, linked)).toBeUndefined();
+    writeFileSync(join(admin, 'gitdir'), join(foreign, '.git') + '\n');
+    expect(linkedGitWrites(project, linked)).toBeUndefined();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a linked checkout of a bare repository uses the verified common directory regardless of its name', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-bare-scope-')));
+  try {
+    const common = join(root, 'project.git'),
+      linked = join(root, 'linked');
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-c', 'core.hooksPath=' + join(root, 'no-hooks'), ...args], {
+        cwd: root,
+        stdio: 'pipe',
+      });
+    const source = join(root, 'source');
+    git('init', source);
+    git(
+      '-C',
+      source,
+      '-c',
+      'user.name=Fixture',
+      '-c',
+      'user.email=fixture@example.invalid',
+      '-c',
+      'commit.gpgSign=false',
+      'commit',
+      '--allow-empty',
+      '-m',
+      'Seed',
+    );
+    git('clone', '--bare', source, common);
+    git('--git-dir=' + common, 'worktree', 'add', '--detach', linked, 'HEAD');
+    expect(linkedGitWrites(linked, linked)).toEqual([
+      { path: common, dev: expect.any(String), ino: expect.any(String) },
+    ]);
+    renameSync(join(common, 'objects'), join(common, 'hidden'));
+    expect(linkedGitWrites(linked, linked)).toBeUndefined();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

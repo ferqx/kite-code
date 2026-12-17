@@ -946,7 +946,6 @@ export function webRecoveryPermissions(
   state: import('../storage/types').RunResumeState,
   permissions: Permissions,
   approvals: ReadonlyMap<string, import('../storage/types').InteractionRecord>,
-  stepWasDetached: boolean,
 ): Permissions {
   return {
     ...permissions,
@@ -970,23 +969,17 @@ export function webRecoveryPermissions(
       };
       const reads = saved?.approvalControlReads;
       const root = reads?.find(({ kind }) => kind === 'session.execution_root');
-      const rootMatches = stepWasDetached
-        ? root === undefined
-        : root?.scope === `session:${state.session.id}` &&
-          root.revision ===
-            (
-              await this.options.store.getSessionExecutionRoot({
-                sessionId: state.session.id,
-              })
-            ).epoch;
+      const rootMatches =
+        root?.scope === `session:${state.session.id}` &&
+        root.revision ===
+          (await this.options.store.getSessionExecutionRoot({ sessionId: state.session.id })).epoch;
       if (
         !reads ||
         !rootMatches ||
         !decision.approval ||
         canonicalJson(decision.approval.request) !== canonicalJson(saved.policy ?? null) ||
-        canonicalJson(
-          reads.filter(({ kind }) => kind !== 'session.execution_root') as unknown as Json,
-        ) !== canonicalJson((decision.controlReads ?? []) as unknown as Json)
+        canonicalJson(reads as unknown as Json) !==
+          canonicalJson((decision.controlReads ?? []) as unknown as Json)
       )
         throw new AgentError('interaction_binding_changed');
       // The current checks still authorize the same request. Retain the

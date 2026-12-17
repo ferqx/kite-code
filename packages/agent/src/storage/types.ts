@@ -211,6 +211,11 @@ export interface RunExecutionSafety {
   unconfirmed: boolean;
   /** A Plan write/review/progress operation or a failed Tool/Job admission. */
   planningAttempted?: boolean;
+  /** Live direct child carriers remain waitable even after a sibling fails. */
+  pendingChildIds?: readonly string[];
+  childCorrectionBlocked?: boolean;
+  /** Successful direct child carriers only. */
+  childReceiptIds?: readonly string[];
   /** Fixed by the host's actual Tool boundary, never selected by an extension argument. */
   excludedExecutionId: string | null;
   /** Exact bounded original closure; IDs confer no cancellation or recovery authority. */

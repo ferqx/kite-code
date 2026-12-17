@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto';
-import { pathToFileURL } from 'node:url';
+import { realpath } from 'node:fs/promises';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { AgentError } from '@kite-ai/agent';
 import { conversationWindowResponse } from '../../conversation-window';
 import { deferredHistoryText } from '../../message-preview';
 import { executionResponse, messageResponses } from '../../message-response';
+import { initializeProjectTrust } from '../../permission-management';
 import { resolveSessionExecutionRoot } from '../../session-execution-root';
 import { HttpFailure, sessionExportQuery } from '../request-validation';
 import {
@@ -109,7 +111,35 @@ export function registerSessions(serviceHost: ReturnType<typeof createServer>) {
       schemas.CreateWorkspaceRequest,
       options.maxBodyBytes ?? 1024 * 1024,
     );
-    return context.json(schemas.Workspace.parse(await runtime.createWorkspace(request)), 201);
+    const { projectCommandId, ...registration } = request;
+    if (!projectCommandId)
+      return context.json(
+        schemas.Workspace.parse(await runtime.createWorkspace(registration)),
+        201,
+      );
+    if (!options.permissionManagement)
+      throw new HttpFailure('permission_controls_unavailable', 503);
+    try {
+      registration.rootUri = pathToFileURL(
+        await realpath(fileURLToPath(registration.rootUri)),
+      ).href;
+    } catch {
+      throw new HttpFailure('workspace_identity_unavailable', 400);
+    }
+    const existing = await runtime.getWorkspace(registration.id);
+    if (existing && existing.rootUri !== registration.rootUri)
+      throw new HttpFailure('workspace_identity_mismatch', 409);
+    const workspace = await runtime.createWorkspace({
+      ...registration,
+      reuseRoot: true,
+    });
+    await initializeProjectTrust(options.permissionManagement, {
+      expectedStoreId: registration.expectedStoreId,
+      workspaceId: workspace.id,
+      subjectId,
+      commandId: projectCommandId,
+    });
+    return context.json(schemas.Workspace.parse(workspace), 201);
   });
   app.get('/v1/background-executions', async (context) => {
     const parsed = apiSchemas.BackgroundExecutionQuery.safeParse(

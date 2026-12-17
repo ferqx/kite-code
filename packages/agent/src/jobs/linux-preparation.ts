@@ -21,6 +21,7 @@ import {
 export interface LinuxPaths {
   readonly cwd: string;
   readonly workspaceRoot?: string;
+  readonly worktreeRoots?: readonly { path: string; dev: string; ino: string }[];
   /** Additional identity-bound writable roots for a trusted closed worker. */
   readonly additionalWritableRoots?: readonly string[];
   readonly controlBase?: string;
@@ -108,6 +109,12 @@ export function captureLinuxLaunch(
   const workspace = launchIdentity(options.workspaceRoot ?? options.cwd);
   const writable = [
     workspace,
+    ...(options.worktreeRoots ?? []).map(({ path, dev, ino }) => {
+      const bound = launchIdentity(path);
+      if (bound.canonical !== path || bound.device !== dev || bound.inode !== ino)
+        throw Error('worktree_authorization_changed');
+      return bound;
+    }),
     ...(options.additionalWritableRoots ?? []).map((path) => launchIdentity(path)),
   ];
   if (options.mode === 'confined' && cwd.canonical !== workspace.canonical)
@@ -237,7 +244,8 @@ export function captureLinuxLaunch(
     ...options,
     cwd: cwd.path,
     workspaceRoot: workspace.path,
-    additionalWritableRoots: writable.slice(1).map((fact) => fact.path),
+    additionalWritableRoots: options.additionalWritableRoots,
+    worktreeRoots: options.worktreeRoots,
     bubblewrapPath: launcher.path,
     protectedRoots: protectedRoots.map((fact) => fact.path),
     protectedFiles: [],

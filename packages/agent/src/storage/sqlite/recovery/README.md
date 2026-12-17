@@ -2,9 +2,11 @@
 
 [recovery-operations](../recovery-operations.ts) 在原 root Session OS 锁和 generation 复核下，把本次未终态执行、active Run、Interaction、消息、事件与 recovery receipt 放在同一事务中。原同 command 回执先于锁和全文读取返回；重查不追加消息、不增加 change cursor，也不重新派发。
 
+已派发的内置 `git.worktree` 单次 use／exit 只有成功终态事务能发布新执行根。默认会话核实和显式中断共用[结果判定](../recovery-outcome.ts)。核对原模型调用及未发布事实后，将切换记为取消并配对原调用，保留旧执行根。准备记录不代表已经切换。创建、删除及其他未确认的外部效果继续沿用原恢复规则。
+
 原 Model 已完整产生调用、其 Tool 尚未派发便被显式中断时，Execution 保存准确 `cancelled` 事实，历史还须保存配对的 Tool 结果。否则下一次同 Session 的新输入会带着未配对 assistant tool call 到 SDK，在 Provider 请求前失败。取消结果只报告原中断事实，不代表 Tool 已经执行或成功。
 
-[私有 history reader](../recovery-history.ts) 只观察本次待恢复、同 Store、有 Run、`planned/dispatched=0` 的准确取消候选 Tool，以及它的原 Model 和唯一完整 assistant message。它复用 recovery 原有的本次操作闭包上限：最多 4096 个未终态 Execution、active Run 或 partial message，观察使用 4097 项判断越界。这不是累计 Session/Run 历史额度，不扫描已终态历史，也不以视图窗口推断完整性。观察端口不取得 owner、不派发，未向 Extension 或 HTTP 暴露。
+[私有 history reader](../recovery-history.ts) 只观察本次待恢复、同 Store、有 Run 的准确取消候选 Tool（尚未派发或上述未发布的切换），以及它的原 Model 和唯一完整 assistant message。它复用 recovery 原有的本次操作闭包上限：最多 4096 个未终态 Execution、active Run 或 partial message，观察使用 4097 项判断越界。这不是累计 Session/Run 历史额度，不扫描已终态历史，也不以视图窗口推断完整性。观察端口不取得 owner、不派发，未向 Extension 或 HTTP 暴露。
 
 普通 inline 调用在 SQL 内核对 Model/Tool 的原 Store、Session、Run、origin Command、root work、原 call ID/name/完整参数 digest，及 assistant 与 Model result 一致。封存 ModelOutput 的完整调用由 [Runtime](../../../runtime.ts) 沿既有原 Store/主体/Execution 的 immutable reference、hash 和媒体完整 reader 读取；读取失败直接拒绝中断提交。完整正文和 arguments 不复制到新的 Worker 请求，也没有新的正文截断或传输额度。
 

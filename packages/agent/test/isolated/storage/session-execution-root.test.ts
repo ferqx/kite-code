@@ -100,7 +100,13 @@ async function fixture() {
       freshness: { checked: true, source: execution.decisionSource },
     });
   }
-  async function tool(name: string, action: 'use' | 'exit' = 'use', epoch = '0', batchSize = 1) {
+  async function tool(
+    name: string,
+    action: 'use' | 'exit' = 'use',
+    epoch = '0',
+    batchSize = 1,
+    recordCall = false,
+  ) {
     const input: Json = action === 'use' ? { action, path: target.requestedPath } : { action };
     const calls = [{ id: `tool-${name}`, name: 'git.worktree', arguments: JSON.stringify(input) }];
     const reads: PermissionControlRead[] = [
@@ -113,6 +119,16 @@ async function fixture() {
       executionId: `model-${name}`,
       status: 'succeeded',
       result: { content: '', toolCalls: calls },
+      ...(recordCall
+        ? {
+            message: {
+              role: 'assistant' as const,
+              content: '',
+              toolCalls: calls,
+              sourceIds: [`model-${name}`],
+            },
+          }
+        : {}),
     });
     await planned(
       `tool-${name}`,
@@ -220,8 +236,17 @@ test('prepare alone grants nothing; successful Tool publication atomically switc
       state: 'prepared',
       binding: next,
     });
+    const occupied = async () =>
+      (
+        await f.store.listSessionExecutionRoots({
+          expectedStoreId: f.expectedStoreId,
+          target: '/linked',
+        })
+      ).occupiedPath;
+    expect(await occupied()).toBe('/linked');
     const finish = f.terminal(intent.executionId, next);
     await f.store.finishExecution(finish);
+    expect(await occupied()).toBe('/linked');
     const cursor = (await f.store.getMetadata()).lastChangeCursor;
     await f.store.finishExecution(finish);
     expect((await f.store.getMetadata()).lastChangeCursor).toBe(cursor);
@@ -237,6 +262,7 @@ test('prepare alone grants nothing; successful Tool publication atomically switc
     const exit = await f.tool('exit', 'exit', '1');
     const restored = await f.store.prepareSessionExecutionRoot(exit);
     await f.store.finishExecution(f.terminal(exit.executionId, restored, 'exit'));
+    expect(await occupied()).toBeUndefined();
     expect(await f.store.getSessionExecutionRoot({ sessionId: 's' })).toMatchObject({
       epoch: '2',
       effectiveRootUri: original.rootUri,
@@ -479,7 +505,7 @@ test('cold readers distinguish preparation from a committed receipt and retain e
   }
 });
 
-test('occupancy is one complete bounded snapshot including original roots of unsettled Jobs after exit', async () => {
+test('target occupancy retains unsettled Jobs after exit and ignores 10,001 unrelated sessions', async () => {
   const f = await fixture();
   try {
     const intent = await f.tool('occupied');
@@ -498,6 +524,10 @@ test('occupancy is one complete bounded snapshot including original roots of uns
     const cursor = (await f.store.getMetadata()).lastChangeCursor;
     const listed = await f.store.listSessionExecutionRoots({ expectedStoreId: f.expectedStoreId });
     expect(listed.snapshotCursor).toBe(cursor);
+    const occupancy = async (target: string) =>
+      (await f.store.listSessionExecutionRoots({ expectedStoreId: f.expectedStoreId, target }))
+        .occupiedPath;
+    expect(await occupancy('/linked')).toBe('/linked');
     expect(listed.roots).toContainEqual(next);
     expect(listed.roots).toContainEqual(restored);
     expect((await f.store.getMetadata()).lastChangeCursor).toBe(cursor);
@@ -516,10 +546,8 @@ test('occupancy is one complete bounded snapshot including original roots of uns
     f.physical.run(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<10001)
       INSERT INTO session(id,workspace_id,root_id,title,context_selection_id)
       SELECT 'bounded-'||i,'w','bounded-'||i,'bounded','selection-'||i FROM n`);
-    await rejected(
-      f.store.listSessionExecutionRoots({ expectedStoreId: f.expectedStoreId }),
-      'execution_root_inventory_limit',
-    );
+    expect(await occupancy('/linked')).toBeUndefined();
+    expect(await occupancy('/source')).toBe('/source');
   } finally {
     await f.close();
   }
@@ -739,7 +767,15 @@ test('an already planned destructive Tool fences a new root reservation across S
       {},
       'git.worktree',
     );
-    // The census is global and conservative even before a remove has a resolved physical plan.
+    const register = (id: string) =>
+      f.store.createWorkspace({
+        expectedStoreId: f.expectedStoreId,
+        id,
+        rootUri: 'file:///' + id,
+        name: id,
+      });
+    await rejected(register('linked'), 'execution_root_remove_pending');
+    await register('linked-sibling');
     f.physical.run("UPDATE execution SET session_id='other' WHERE id='remove-other'");
     await rejected(f.store.prepareSessionExecutionRoot(intent), 'execution_root_remove_pending');
     expect(
@@ -748,7 +784,15 @@ test('an already planned destructive Tool fences a new root reservation across S
         executionId: intent.executionId,
       }),
     ).toBeNull();
-    f.physical.run("UPDATE execution SET state='failed' WHERE id='remove-other'");
+    f.physical.run(
+      "UPDATE execution SET state='outcome_unknown',intent_json=json_set(intent_json,'$.path','/other') WHERE id='remove-other'",
+    );
+    await rejected(register('other'), 'execution_root_remove_pending');
+    f.physical.run("UPDATE execution SET origin_store_id='previous-store' WHERE id='remove-other'");
+    await register('other');
+    f.physical.run("UPDATE execution SET origin_store_id=? WHERE id='remove-other'", [
+      f.expectedStoreId,
+    ]);
     const cursor = (await f.store.getMetadata()).lastChangeCursor;
     const next = await f.store.prepareSessionExecutionRoot(intent);
     const preparedCursor = (await f.store.getMetadata()).lastChangeCursor;
@@ -770,6 +814,155 @@ test('an already planned destructive Tool fences a new root reservation across S
       ),
     ).toBe(false);
   } finally {
+    await f.close();
+  }
+});
+
+for (const action of ['use', 'exit'] as const)
+  for (const prepared of [false, true]) {
+    test(`explicit interruption pairs an unpublished ${action} once (prepared=${prepared})`, async () => {
+      const f = await fixture();
+      let cold: Store | undefined;
+      try {
+        if (action === 'exit') {
+          const first = await f.tool('first');
+          await f.store.finishExecution(
+            f.terminal(first.executionId, await f.store.prepareSessionExecutionRoot(first)),
+          );
+        }
+        const before = await f.store.getSessionExecutionRoot({ sessionId: 's' });
+        const intent = await f.tool('switch', action, before.epoch, 1, true);
+        if (prepared) await f.store.prepareSessionExecutionRoot(intent);
+        const request = {
+          ...f.base,
+          commandId: 'interrupt',
+          expectedOwnerGeneration: f.owned.owner.generation,
+          decision: 'interrupt' as const,
+        };
+        await f.store.close();
+        cold = await openSqliteStore(f.profile);
+        const report = await cold.recoverSession(request);
+        expect(report.cancelledExecutionIds).toEqual([intent.executionId]);
+        expect(report.unknownExecutionIds).toEqual([]);
+        expect(await cold.recoverSession(request)).toEqual(report);
+        expect(await cold.getSessionExecutionRoot({ sessionId: 's' })).toEqual(before);
+        const replies = (await cold.listMessages('s')).filter(
+          (m) => m.role === 'tool' && m.toolCallId === intent.executionId,
+        );
+        expect(replies).toHaveLength(1);
+        expect(replies[0]?.content).toContain('recovery_switch_not_activated');
+      } finally {
+        await cold?.close();
+        await f.close();
+      }
+    });
+  }
+
+test('ordinary new input can switch again after owner loss during a prepared switch', async () => {
+  const f = await fixture();
+  let cold: Store | undefined;
+  try {
+    const intent = await f.tool('original-use', 'use', '0', 1, true);
+    await f.store.prepareSessionExecutionRoot(intent);
+    await f.store.close();
+    cold = await openSqliteStore(f.profile);
+    const reconcile = await cold.reconcileSession({
+      ...f.base,
+      commandId: 'cold-reconcile',
+      expectedOwnerGeneration: f.owned.owner.generation,
+    });
+    expect(reconcile.report?.cancelledExecutionIds).toEqual([intent.executionId]);
+    const ownerGeneration = reconcile.report!.generation;
+    expect((await cold.getSessionExecutionRoot({ sessionId: 's' })).epoch).toBe('0');
+    expect(
+      (await cold.listSessionExecutionRoots({ expectedStoreId: f.expectedStoreId })).roots.some(
+        (r) => r.effectiveRootUri === target.rootUri && r.epoch === '1',
+      ),
+    ).toBe(false);
+    const histories = await cold.readRecoveryToolHistory({
+      ...f.base,
+      expectedOwnerGeneration: ownerGeneration,
+      reconciledOnly: true,
+    });
+    expect(histories.map((h) => h.executionId)).toEqual([intent.executionId]);
+    await cold.acceptCommand({
+      ...f.base,
+      commandId: 'next-input',
+      request: { kind: 'run.start', content: 'Select the same worktree again' },
+      reconciliationAdmission: {
+        expectedOwnerGeneration: ownerGeneration,
+        toolHistoryProofs: histories.map(({ executionId, bindingDigest }) => ({
+          executionId,
+          bindingDigest,
+        })),
+        stoppedModelProofs: [],
+      },
+    });
+    expect((await cold.getExecution(intent.executionId))?.status).toBe('cancelled');
+    const owner = (await cold.acquireSessionOwner('s', 'new-fixture', 'next-input'))!;
+    expect(owner).not.toBeNull();
+    const owned = { expectedStoreId: f.expectedStoreId, owner };
+    const run = await cold.startRun({
+      ...owned,
+      commandId: 'next-input',
+      configuration: f.run.configuration,
+    });
+    const input = { action: 'use', path: target.requestedPath };
+    const calls = [{ id: 'next-call', name: 'git.worktree', arguments: JSON.stringify(input) }];
+    const prepareDispatch = async (
+      kind: 'model' | 'tool',
+      definitionId: string,
+      id: string,
+      request: Json,
+      decisionSource: Json,
+    ) => {
+      await cold!.planExecution({
+        ...owned,
+        executionId: id,
+        sessionId: 's',
+        runId: run.id,
+        originCommandId: 'next-input',
+        stepId: 'next',
+        callId: kind === 'model' ? id : 'next-call',
+        kind,
+        definitionId,
+        definitionVersion: '1',
+        input: request,
+        decisionSource,
+      });
+      await cold!.markDispatching({
+        ...owned,
+        executionId: id,
+        authorization: {
+          allowed: true,
+          revision: 'test',
+          definitionVersion: '1',
+          inputDigest: await semanticDigest(request),
+          controlReads: [{ kind: 'session.execution_root', scope: 'session:s', revision: '0' }],
+        },
+        requirements: [],
+        freshness: { checked: true, source: decisionSource },
+      });
+    };
+    await prepareDispatch('model', 'fixture', 'next-model', {}, {});
+    await cold.finishExecution({
+      ...owned,
+      executionId: 'next-model',
+      status: 'succeeded',
+      result: { content: '', toolCalls: calls },
+      message: { role: 'assistant', content: '', toolCalls: calls, sourceIds: ['next-model'] },
+    });
+    await prepareDispatch('tool', 'git.worktree', 'next-use', input, {
+      kind: 'model_decision',
+      modelExecutionId: 'next-model',
+      toolBatchSize: 1,
+    });
+    expect(
+      (await cold.prepareSessionExecutionRoot({ ...intent, ...owned, executionId: 'next-use' }))
+        .epoch,
+    ).toBe('1');
+  } finally {
+    await cold?.close();
     await f.close();
   }
 });

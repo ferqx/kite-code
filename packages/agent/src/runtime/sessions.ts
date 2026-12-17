@@ -199,11 +199,11 @@ export function listStartupWorktrees(
   return this.options.store.listStartupWorktrees(input);
 }
 
-export function isAcceptedStartupWorktreeRoot(
+export function hasWorktreeCreation(
   this: AgentRuntime,
-  input: Parameters<Store['isAcceptedStartupWorktreeRoot']>[0],
+  input: Parameters<Store['hasWorktreeCreation']>[0],
 ) {
-  return this.options.store.isAcceptedStartupWorktreeRoot(input);
+  return this.options.store.hasWorktreeCreation(input);
 }
 
 export function admitStartupWorktree(

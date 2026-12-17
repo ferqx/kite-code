@@ -87,7 +87,17 @@ beforeAll(async () => {
   writeFileSync(join(workspace, 'tree.c'), source);
   tree = join(workspace, 'tree');
   const compiler = Bun.spawn(
-    ['/usr/bin/clang', '-Wall', '-Wextra', '-Werror', join(workspace, 'tree.c'), '-o', tree],
+    [
+      '/usr/bin/xcrun',
+      ...(process.env.SDKROOT ? [] : ['--sdk', 'macosx']),
+      'clang',
+      '-Wall',
+      '-Wextra',
+      '-Werror',
+      join(workspace, 'tree.c'),
+      '-o',
+      tree,
+    ],
     { stdout: 'pipe', stderr: 'pipe' },
   );
   const errors = await new Response(compiler.stderr).text();
@@ -180,6 +190,41 @@ function options(full = false) {
     filesystemScope: full ? ('full_access' as const) : ('workspace_write' as const),
   };
 }
+macTest(
+  'managed target and Git writes are confined to the selected launch',
+  async () => {
+    const parent = join(root, 'home', 'worktrees');
+    const target = join(parent, 'target');
+    const commonDir = join(root, 'metadata');
+    privateDirectory(commonDir);
+    const sibling = join(parent, 'other');
+    const grant = { parents: [parent], target, commonDir };
+    const managed = createMacosHostShellJob({ ...options(), managedWrites: () => grant });
+    terminal(
+      await run(
+        managed,
+        [
+          `/bin/mkdir ${quote(parent)} ${quote(target)}`,
+          `printf original > ${quote(join(target, 'tracked'))}`,
+          `printf metadata > ${quote(join(commonDir, 'index'))}`,
+          `printf sibling > ${quote(sibling)}`,
+        ].join('; '),
+      ),
+    );
+    expect(existsSync(sibling)).toBe(false);
+    const ordinary = createMacosHostShellJob(options());
+    terminal(
+      await run(
+        ordinary,
+        `printf changed > ${quote(join(target, 'tracked'))}; printf changed > ${quote(join(commonDir, 'index'))}`,
+      ),
+    );
+    expect(readFileSync(join(target, 'tracked'), 'utf8')).toBe('original');
+    expect(readFileSync(join(commonDir, 'index'), 'utf8')).toBe('metadata');
+  },
+  30000,
+);
+
 for (const full of [false, true])
   macTest(
     `private credential files remain unreadable and unwritable after missing Home appears in ${full ? 'Full' : 'workspace'} scope`,

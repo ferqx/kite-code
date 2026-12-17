@@ -590,6 +590,9 @@ export function withFullAccessFiles(options: {
                               throw new AgentError('file_path_invalid');
                             return selected.relativePath;
                           };
+                        if (property === 'read')
+                          return (_path: string, options: Parameters<WorkspaceFiles['read']>[1]) =>
+                            native.read(selected.relativePath, options);
                         if (property === 'write')
                           return async (value: Parameters<WorkspaceFiles['write']>[0]) =>
                             absolute(await native.write({ ...value, path: selected.relativePath }));

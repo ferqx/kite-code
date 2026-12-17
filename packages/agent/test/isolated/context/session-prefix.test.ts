@@ -49,6 +49,7 @@ function surface(
     cached: string[];
     names?: Record<string, string>;
   },
+  workspaceUnavailable = false,
 ) {
   const definitions: ToolDefinition[] = declarations.map<ToolDefinition>(([id, name]) => ({
     id,
@@ -68,6 +69,7 @@ function surface(
   if (discovery)
     definitions[0] = createMcpToolsSearchTool('store', 's', [], 'run', discovery.selected);
   const bindings: ScopedBindings = {
+    ...(workspaceUnavailable ? { capabilitySnapshot: { workspaceUnavailable: true } } : {}),
     ...(discovery
       ? {
           capabilitySnapshot: {
@@ -342,4 +344,42 @@ test('restoring an unbound tool surface fails before any inferred routing', () =
       metadata: { ...snapshot.metadata, context },
     } as ModelInputSnapshot),
   ).toThrow('session_prefix_unavailable');
+});
+
+test('temporary loss of workspace filters model and budget tools without losing original bindings', () => {
+  const warm = new SessionPrefix();
+  const web: [string, string, string] = ['web_fetch', 'web_fetch', 'builtin.web'];
+  const file: [string, string, string] = ['files.write', 'write_file', 'builtin.files'];
+  const mcp: [string, string, string] = ['mcp.tools.search', 'search_mcp', 'builtin.mcp.discovery'];
+  const first = surface(warm, [web, file, mcp]);
+  const cold = new SessionPrefix();
+  cold.restore(first.snapshot);
+  const call = { id: 'write', name: 'write_file', arguments: '{}' };
+  for (const prefix of [warm, cold]) {
+    const disabled = surface(prefix, [web]).result;
+    expect(disabled.tools).toEqual(first.result.tools);
+    expect(disabled.decode(call).model?.error).toBe('tool_not_available');
+    const reduced = surface(prefix, [web], undefined, true).result;
+    expect(reduced.tools.map((t) => t.id)).toEqual(['web_fetch']);
+    expect(reduced.decode(call).model?.error).toBe('tool_not_available');
+    expect(surface(prefix, [], undefined, true).result.tools).toEqual([]);
+    const restored = surface(prefix, [web, file, mcp]).result;
+    expect(restored.tools).toEqual(first.result.tools);
+    expect(restored.decode(call).name).toBe('files.write');
+  }
+});
+
+test('a missing root during first Model selection does not freeze a degraded prefix', async () => {
+  const warm = new SessionPrefix();
+  const file: [string, string, string] = ['files.write', 'write_file', 'builtin.files'];
+  const first = surface(warm, [], undefined, true);
+  const cold = new SessionPrefix();
+  await cold.restoreAnchors(
+    { firstId: 'first', firstWorkspaceModelId: null },
+    async () => first.snapshot,
+  );
+  for (const prefix of [warm, cold]) {
+    expect(surface(prefix, [file]).result.tools.map((t) => t.id)).toEqual(['write_file']);
+    expect(surface(prefix, []).result.tools.map((t) => t.id)).toEqual(['write_file']);
+  }
 });

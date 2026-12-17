@@ -28,7 +28,7 @@ Native 的只读执行观察沿原 bounded View／snapshotCursor 独立发布，
 
 **Kite 主对话请求的缓存约束**。在主对话请求组装中，前缀缓存命中是第一优先级。所有客户端、Service、Core 和模型适配器都必须保持同一会话、同一历史分支已发送的请求前缀。任何功能新增、配置变更、重构或性能优化都不得破坏以下规则。
 
-- 以首次派发的主对话请求为准，固定全部系统消息、内置技能目录、公开工具定义及其序列化顺序。重开会话继续沿用首份。新增工具只在新会话出现。停用工具或技能时保留原声明，按当前权限拒绝新的调用或读取。缓存内容不能授予执行权限。
+- 以首次派发的主对话请求为准，固定全部系统消息和内置技能目录。公开工具定义及其序列化顺序取首次工作目录可用的主对话请求，首轮目录缺失时只临时展示可用工具。重开会话继续沿用首份。新增工具只在新会话出现。在设置中停用工具或技能时保留原声明，按当前权限拒绝新的调用或读取。工作区不可用时按下文会话前缀规则临时收窄工具表，保留原有顺序。缓存内容不能授予执行权限。
 - 动态 MCP 工具不进入系统消息和固定工具列表。允许发现时，即使首轮来源为空也通过固定 `search_mcp` 与 `call_mcp` 入口按需发现和调用。来源、资源与提示词目录按类型路由，普通工具搜索不得提前枚举资源或提示词。可选的 `server_name` 只在当步仍可用的会话来源中精确解析，重名或无匹配均不得回退到全局搜索。目录引用必须由原始回执核验。每个新 Run 重新选择当前工作区获准使用的来源，每一步核对当前发布。恢复原步骤仍核对原来源与摘要，子任务不得扩大继承范围。默认 Service 新会话不向模型公开连接工具。首次搜索可以在原连接及 Job 审批通过后建立一个准确来源的连接，模型历史保留原搜索参数。后续远端操作独立授权。
 - 历史只追加。已发送的用户消息、助手回复、工具调用与结果必须保留原内容、角色、顺序和调用配对。动态信息只能写入末尾尚未发送的用户级消息，发送后即成为历史。不得将当前时间、工作目录、运行状态或最新配置回填到已有前缀。
 - 上下文压缩只允许将历史窗口替换为摘要和保留片段，系统消息和工具定义保持不变。以压缩后的窗口为新起点继续追加。标题、审批和压缩等独立请求使用自己的指令，不得改写主对话前缀。
@@ -233,7 +233,7 @@ Native 原大Model正文将当前连接Store与封存出处分别核实。Servic
 
 依赖解析只在一次守卫调用内缓存工作区 manifest 和候选文件的存在／类型／实际路径；不缓存跨入口策略的通过结论，不忽略条件导出的任何分支，也不沿越界链接继续寻找替代源码。下一次调用重新读取，包括新增／删除文件、清单修改及目录链接换向；原来源、循环依赖与 CLI 专属例外保持。quality 显式准备 Web 资产，缺失导出仍拒绝；禁用安装脚本只适用于该静态作业，不放宽运行时或发布的原生资产要求。相关[负例与冷安装记录](../../tests/README.md#质量作业冷安装与边界缓存)不表示三平台运行或发布资格。
 
-单一 Loop 的完整 Model 工具批次沿现有资源并行调度，每项原输入、权限与决策来源独立核实。人工／自动拒绝、工具失败、adapter 异常及已保存的 unknown 作为准确 ToolResult 交回下一 Model；拒绝和 unknown 只停止本批后继效果，已启动调用先完成原结算，不取消整 Run。非法工具返回的快照／序列化失败仍属于adapter结果边界，保守结算原unknown；后续只使用独立纯JSON，不执行返回对象中的getter／toJSON。下一模型可以说明失败与未知，不能重投效果或换工具绕过拒绝；回复 completed 不解决原 unknown。用户明确取消仍停止；原终态保存失败或 authority 损坏不能编造消息继续。Run 收口与 lease release 等待全部已启动调用，真正持久化失败保原错误。显式接续复用非前缀的已结算结果，只有已声明的内部 continuation 可恢复监督，普通未知效果不能自动重放。当前实现与验证归[Agent owner](../../packages/agent/README.md#同一-step-的并行工具批次)及[工具结果决定](../../.agents/notes/implemented/architecture/2026-10-29-tool-results-preserve-agent-loop.md)。
+单一 Loop 的完整 Model 工具批次沿现有资源并行调度，每项原输入、权限与决策来源独立核实。内置 Files 对同批读取、写入和编辑按[目标路径排序](../../packages/agent/src/runtime/file-call-order.ts)，在申请执行资源前等待同路径前项结算，恢复时已结算项也会释放后继。独立 Worker 结算通知回到宿主，Worker 退出时未派发的文件依赖随批次取消。连续文件调用按就绪顺序准入，不同路径可并行，不能越过进行中的审批或其他工具。单项编辑以当前精确匹配为准，整文件覆盖仍核模型已见的版本。两者分别执行权限检查。人工／自动拒绝、工具失败、adapter 异常及已保存的 unknown 作为准确 ToolResult 交回下一 Model；拒绝和 unknown 只停止本批后继效果，已启动调用先完成原结算，不取消整 Run。非法工具返回的快照／序列化失败仍属于adapter结果边界，保守结算原unknown；后续只使用独立纯JSON，不执行返回对象中的getter／toJSON。下一模型可以说明失败与未知，不能重投效果或换工具绕过拒绝；回复 completed 不解决原 unknown。用户明确取消仍停止；原终态保存失败或 authority 损坏不能编造消息继续。Run 收口与 lease release 等待全部已启动调用，真正持久化失败保原错误。显式接续复用非前缀的已结算结果，只有已声明的内部 continuation 可恢复监督，普通未知效果不能自动重放。当前实现与验证归[Agent owner](../../packages/agent/README.md#同一-step-的并行工具批次)及[工具结果决定](../../.agents/notes/implemented/architecture/2026-10-29-tool-results-preserve-agent-loop.md)。
 
 [`ai`](../../packages/ai/README.md)拥有中立模型协议与独立 SDK 适配 leaf；[`agent`](../../packages/agent/README.md)拥有单一 Loop、具名 Store 操作、执行意图/派发/回执、精确取消与显式本地中断。普通扩展只得到受范围限制的调用身份、自有记录和有限 operations，不能写 SQL、owner 或 Runtime 完成事实。Store 是宿主边界，不能作为便利对象传入扩展。Action 不虚构模型 Run，Query 不触发模型、工具或恢复。
 
@@ -377,6 +377,8 @@ Native 只将涉及目录投影的已知变化交给目录核对。已知 Artifa
 
 同一目录的可选 `activity.hasCreatedWorktree` 只读投影原 Session 原生 worktree 创建稳定成功记录，用于 Native 右侧历史图标。它不证明实时路径存在、不迁移 cwd，不从 child／Fork 或消息文本推造；后续移除不擦除已发生的创建。生成 schema／Client 保持字段可选，省略不补造标记，原目录快照和执行准入边界不变；具体来源归上述 Store owner 与[Worktree owner](../../packages/agent/src/tools/git-worktree/README.md)。
 
+macOS 受管创建仅在原父工具与派发 Job、封存请求、稳定目标及仓库身份一致时增加目标写入能力。显式路径、普通 Shell 和删除操作不继承。冷启动首次工作区读取保留原系统前缀，当前执行目录及其根指令随工作区更新追加。[创建授权](../../packages/agent/src/permissions/managed-worktree.ts) · [冷恢复](../../apps/service/test/isolated/worktree-read-recovery.test.ts)
+
 显式 `git_worktree use/exit` 仅提交当前 Session 的可信执行根，保原 Workspace 归属及工具版本。Host 核真实 linked worktree／来源根、目标目录身份和授权摘要；Store 在原成功 Tool 终态事务内 CAS epoch 与不可变历史，同一 Model 响应只能含该 Tool。下一 step 的 Files、Shell、权限、指令源、检查点一起切换；原 Model 恢复读原封存 epoch，已派发 Job 保旧绑定及 lease。父子权限交集不变，新 child／Fork 继承准确派发根，既有子会话不迁移。创建通知、任意 workdir 与阅读导航都不授切根权；退出不删除文件。私有 host binding 不进入通用扩展写入；`session.execution_root` 控制读在最终派发和提交事务复验。实现、验证和平台限制分别归[Service owner](../../apps/service/README.md#会话执行工作树)、[Store](../../packages/agent/src/storage/README.md)与[Worktree](../../packages/agent/src/tools/git-worktree/README.md)。
 
 工作树仓库发现受已授权执行根约束。切换复核同时使用源与目标的 Git 登记和真实目录身份。普通文件快速读取及实际操作使用同一会话根身份核验，Windows 在原生句柄固定目录期间读取当前 Runtime 使用的目录身份。 [仓库边界](../../packages/agent/src/tools/git-worktree/README.md) [文件身份](../../packages/agent/src/tools/files/README.md#windows-workspace-文件源码)
@@ -415,7 +417,9 @@ Native 首发工作树在 [Main](../../apps/desktop/electron/conversation-worktr
 
 桌面首发只派发具备私有门闩能力的 Git 工作进程。目录归属以原尝试实际记录的物理身份为准。旧尝试封存原创建门闩后，如果只剩无法核实归属的目录或 Git 登记，Service 持久记录保留原因并以原失败或取消结束。保留路径未获得当前执行根或删除资格。[配套 Service](../../apps/service/README.md#会话执行工作树)
 
-Files 进入私有数据目录中的首发工作树时，沿当前根选择核准确 Store、Workspace、epoch 和物理身份，再核已接纳的原首发记录及来源仓库的双向登记。准入范围限本次已验证的物理检出。私有目录的外部路径及其其他内容沿原保护处理。 [配套 Service](../../apps/service/README.md#会话执行工作树)
+[会话前缀](../../packages/agent/src/runtime/session-prefix.ts)按当前 Run 选择内置计划工具。工作区失效时按步骤快照收窄首份工具表，恢复待审批网页调用时只呈现所需网页工具；预算和派发使用相同筛选。恢复正常范围后仍用原有绑定。普通设置开关不触发这项例外。模型可见性不授予执行权限。计划尚在运行且存在直接子任务时，先等待同轮原任务，再按原执行 ID 提示核对尚未使用的回执。未取得有效结果不得自动完成。
+
+Files 与 Checkpoint 使用会话执行根、epoch 和物理身份。工作树创建入口和 epoch 不决定文件读取规则。免审切换与受管删除只认同项目、同路径和物理身份相符的创建记录，删除还要求受管分配。配置目录内的文件遵循普通路径授权，首发记录仍用于原尝试的恢复和清理。[配套 Service](../../apps/service/README.md#会话执行工作树)
 
 Windows x64 首发 worker 由固定守护进程通过 Windows Job 监管。进程启动前固定作业归属，宿主断开后守护进程仍持有原作业并保存停止证据。清理前复核原启动记录、Git 登记与实际目录身份，未登记的空目录也只按原分配身份删除。[配套 Service](../../apps/service/README.md#会话执行工作树)
 
@@ -447,7 +451,7 @@ Native 的[单次 Plan 入口与审核](../../apps/desktop/docs/planning-and-set
 
 来源新鲜度由宿主采集真实决策输入。模型路径刷新后重新决定；Action 保留旧 attempt 后重新准备与重新授权。批准、资源许可与来源检查都不能代替最终具名事务中的取消、owner、版本和业务条件复核；FS 与 SQLite 的非原子边界不被描述为全局原子保证。
 
-默认宿主的模式与工作区信任来自原 Store、用户主体及准确根 Session/Workspace 的持久控制事实。Native 管理接口只保存用户明确选择，按已观察 revision 执行 CAS；工作区目录与额外读取范围的身份由宿主重新计算，不能由 JSONC、Git 元数据或客户端路径替代。Native 主动选定项目时只保存工作区根目录授权，已有外部范围也需另行确认，发送消息不能恢复已撤销或被替换目录的授权。外部读取范围的变更只约束对应 Skill 或 Native Shell 能力，确认时仍核对完整范围摘要与 revision，执行时不改写会话前缀。Session 当前模式和用户默认值分别保存；恢复后旧 Store 的控制行不获得当前派发权。原 `getSession` 只读取有限 Session 元数据，权限读取不拉取历史正文。默认每次授权携准确 mode/default/trust revision，派发事务用原 Command 主体复核；人类审批仍保留该读集，父子 AND 合并相同 kind/scope/revision，冲突读集拒绝派发，已提交的撤销不能在授权与 SQL 派发之间被忽略。在途效果按实际取消能力处理，撤销不改写此前成功事实。便携 Desktop/UI 与 CLI 控制回执保留用户原选择，未知只查原命令、不重发；组件释放不停止 Service。same_command 授权保存真实来源 Session/subject/Store/Workspace、definition/version、原 Interaction/决定版本与完整 input 或可信 command digest；当前 policy 必须继续提供该范围，最终 markDispatching 复核 grant epoch 与 mode/trust/必要条件读集。清除仅作用准确 Session，并保存原 mutation 回执；新授权也推进 epoch。默认 Shell digest 来自实际宿主环境/资产与命令，不由 Model/JSONC 提供。正式入口和平台资格仍按进度单独登记。
+默认宿主的模式与工作区信任来自原 Store、用户主体及准确根 Session/Workspace 的持久控制事实。Native 管理接口只保存用户明确选择，按已观察 revision 执行 CAS；工作区目录与额外读取范围的身份由宿主重新计算，不能由 JSONC、Git 元数据或客户端路径替代。桌面和本地 CLI、TUI 主动添加项目时，Service 按真实目录统一选择工作区。并发首次添加共用同一 ID，首次信任只写入尚无决定的项目，重加不能覆盖撤销。原有和新增的可信项目均可使用已装配的 Shell，命令沿用当前模式的授权流程。发送消息不能恢复已撤销或被替换目录的授权。profile 技能目录的额外读取授权只约束关联 Skill，确认时仍核对范围摘要与 revision，执行时不改写会话前缀。Session 当前模式和用户默认值分别保存；恢复后旧 Store 的控制行不获得当前派发权。原 `getSession` 只读取有限 Session 元数据，权限读取不拉取历史正文。默认每次授权携准确 mode/default/trust revision，派发事务用原 Command 主体复核；人类审批仍保留该读集，父子 AND 合并相同 kind/scope/revision，冲突读集拒绝派发，已提交的撤销不能在授权与 SQL 派发之间被忽略。在途效果按实际取消能力处理，撤销不改写此前成功事实。便携 Desktop/UI 与 CLI 控制回执保留用户原选择，未知只查原命令、不重发；组件释放不停止 Service。same_command 授权保存真实来源 Session/subject/Store/Workspace、definition/version、原 Interaction/决定版本与完整 input 或可信 command digest；当前 policy 必须继续提供该范围，最终 markDispatching 复核 grant epoch 与 mode/trust/必要条件读集。清除仅作用准确 Session，并保存原 mutation 回执；新授权也推进 epoch。默认 Shell digest 来自实际宿主环境/资产与命令，不由 Model/JSONC 提供。正式入口和平台资格仍按进度单独登记。
 
 Interaction 只有实际发起 Session 的权威请求，父展示与回答引用同一 ID。展示根与 ancestry 来自 Store，HTTP 不接收内部接纳或自报主体。答案保存后仍须原 owner 接纳并在派发事务核对绑定；`requestInput` 的 question 只提供信息。有限原 schema 的 oneOf/anyOf 分支及准确非空白 pattern `\\S` 沿同一节点、深度与关键字预算，由 Core 校验实际 JSON 自身字段，其他正则仍拒绝；DOM/TUI 共用中立的有限原 schema 解析，无法完整保留约束时明确回退 JSON。默认问卷的闭合 object 与 const:null 只构成普通信息答案：null 由 leaf 返回取消信息，同一 Run 继续，不调用业务取消。Native 页面草稿按完整原身份保留，pending 页缺席不清理，仅准确 accepted 回执或观察到替代／终态清原键；Native 普通待答问题与主输入各自保留草稿和提交路径。`ask_user` 待答期间主输入暂停发送，结束后恢复原队列准入。提交后 Native 收起卡片，并沿原答案 Command 在后台查询准确回执。Renderer 的关闭或切页不等同于保存成功，真实 Tool 失败仍由原执行写入结果。计划实施、跳过和自由文字回复通过原计划 Interaction 提交。实施与计划卡的文字答复可带 `asUserMessage`，Store 在同一答复事务把原文保存为原 Run 的用户消息。消息的来源绑定原答复 Command 与原审阅 Execution。用户消息进入原模型上下文，计划版本和正文证明仍沿原 `interaction.answer` 接纳与实际执行校验。页面行为归[问答 owner](../../apps/desktop/docs/planning-and-settings.md#native-普通问题与页面草稿)和[计划 owner](../../apps/desktop/docs/planning-and-settings.md#native-计划入口与完整审核)。默认普通 [ask_user](../../packages/agent/src/tools/ask-user/README.md)由 leaf 解释原 ID／闭合自由对象为文案，Service 的根选择、child 排除和可信零效果事实不提供其他 Tool grant。选项标题不替代内部值，自定义输入不扩大 schema 或权限，完整答案仍沿原 interaction.answer；边界归[Interaction owner](../../packages/agent/src/storage/sqlite/interactions/README.md)。Artifact 的 Core 端口保持中立，实际内容授权、不可变发布和二进制交付分别由 leaf 与 Service/Client 负责；知道 hash 或 renderer 路径不能代替原 scope。
 

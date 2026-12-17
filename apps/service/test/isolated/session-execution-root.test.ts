@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import {
   copyFileSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -91,6 +92,9 @@ async function exerciseRootSwitch(
     git(source, 'worktree', 'add', '--detach', target, 'HEAD');
     writeFileSync(join(target, 'AGENTS.md'), 'TARGET_ROOT_ONLY_MARKER\n');
     writeFileSync(join(target, 'where.txt'), 'target-root-content\n');
+    // Identical link counts at epoch one and after exit must not change read policy.
+    for (const checkout of [source, target])
+      linkSync(join(checkout, 'where.txt'), join(checkout, 'where-copy.txt'));
   }
   // launchd control sockets require a short path; code worktrees remain durable.
   const hostRoot = realpathSync(mkdtempSync(join(tmpdir(), 'kite-root-host-')));
@@ -385,7 +389,6 @@ async function exerciseRootSwitch(
       workspaceId: 'w',
       mode,
       trusted: true,
-      nativeShellRead: !onWindows,
     });
     await runtime.submitCommand({
       ...base,
@@ -502,7 +505,12 @@ async function exerciseRootSwitch(
       });
       const deadline = Date.now() + 10000;
       let page = await runtime.queryOutputFiles(base);
-      while (!page.items.some((item) => item.name === 'late.txt') && Date.now() < deadline) {
+      // The file row can be published one transaction before collection completion.
+      while (
+        (!page.items.some((item) => item.name === 'late.txt') ||
+          page.collections.some((item) => item.state === 'pending')) &&
+        Date.now() < deadline
+      ) {
         await Bun.sleep(20);
         page = await runtime.queryOutputFiles(base);
       }

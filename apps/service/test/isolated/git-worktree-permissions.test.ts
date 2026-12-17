@@ -170,6 +170,15 @@ async function fixture(requirePlan = false, defaultRootCase = false) {
   const seen: string[] = [];
   const calls = (scenario: string): Call[] => {
     const writeScope = { filesystem: 'full_access' };
+    if (scenario === 'external-use')
+      return [{ name: 'git_worktree', arguments: { action: 'use', path: target } }];
+    if (scenario === 'repeat-create')
+      return [
+        {
+          name: 'git_worktree',
+          arguments: { action: 'create', new_branch: 'repeat', path: join(root, 'guess') },
+        },
+      ];
     if (scenario.startsWith('default-create'))
       return [
         {
@@ -184,7 +193,7 @@ async function fixture(requirePlan = false, defaultRootCase = false) {
           },
         },
       ];
-    if (scenario === 'default-remove') {
+    if (scenario.startsWith('default-remove')) {
       if (!defaultTarget) throw Error('default_worktree_receipt_missing');
       return [
         {
@@ -193,7 +202,7 @@ async function fixture(requirePlan = false, defaultRootCase = false) {
             action: 'remove',
 
             path: defaultTarget,
-            ...writeScope,
+            ...(scenario.endsWith('-workspace') ? { filesystem: 'workspace_write' } : writeScope),
           },
         },
       ];
@@ -373,6 +382,17 @@ async function fixture(requirePlan = false, defaultRootCase = false) {
               },
             },
           ];
+        } else if (scenario === 'repeat-create' && step === 1) {
+          script = [
+            {
+              name: 'git_worktree',
+              arguments: {
+                action: 'create',
+                new_branch: 'repeat',
+                path: join(root, 'second-guess'),
+              },
+            },
+          ];
         } else if (!writable && step === 0) script = calls(scenario);
       }
       const delta = script.length
@@ -476,8 +496,8 @@ async function fixture(requirePlan = false, defaultRootCase = false) {
       name: 'source',
     });
     async function run(scenario: string, mode: 'accept_edits' | 'auto' | 'full') {
-      if (scenario === 'default-remove') {
-        const created = (await store.listExecutions('default-create')).find(
+      if (scenario.startsWith('default-remove')) {
+        const created = (await store.listExecutions(scenario.replace('remove', 'create'))).find(
           (row) => row.definitionId === 'git.worktree',
         );
         const details = receipt(created?.result)?.details as Record<string, Json> | undefined;
@@ -499,7 +519,6 @@ async function fixture(requirePlan = false, defaultRootCase = false) {
         workspaceId: 'source',
         mode,
         trusted: true,
-        nativeShellRead: process.platform === 'darwin',
       });
       await runtime.submitCommand({
         ...base,
@@ -535,9 +554,13 @@ async function fixture(requirePlan = false, defaultRootCase = false) {
                 ]),
               });
             if (defaultRootCase) {
-              expect(existsSync(defaultRoot)).toBe(scenario === 'default-remove');
-              if (scenario === 'default-remove') expect(existsSync(defaultTarget!)).toBe(true);
-            } else expect(existsSync(target)).toBe(scenario === 'auto-remove');
+              expect(existsSync(defaultRoot)).toBe(scenario.startsWith('default-remove'));
+              if (scenario.startsWith('default-remove'))
+                expect(existsSync(defaultTarget!)).toBe(true);
+            } else
+              expect(existsSync(target)).toBe(
+                scenario === 'auto-remove' || scenario === 'external-use',
+              );
             await runtime.answerInteraction({
               expectedStoreId,
               commandId: `answer-${scenario}-${card.id}`,
@@ -597,7 +620,6 @@ async function fixture(requirePlan = false, defaultRootCase = false) {
         workspaceId: 'source',
         mode,
         trusted: true,
-        nativeShellRead: process.platform === 'darwin',
       });
       await runtime.submitCommand({
         ...base,
@@ -977,17 +999,27 @@ native(
         if (scenario === 'overlap-create')
           expect(receipt(tool.result)?.details).toMatchObject({ code: 'unsafe_target_path' });
         else {
-          const jobs = result.executions.filter((row) => row.definitionId === 'shell.command');
-          expect(jobs).toHaveLength(2);
-          for (const job of jobs)
-            expect(job.input).toMatchObject({
-              permissions: { filesystem: 'workspace_write', network: 'none' },
-            });
+          expect(receipt(tool.result)?.details).toMatchObject({
+            code: 'worktree_permission_denied',
+          });
+          expect(
+            result.executions.filter((row) => row.definitionId === 'shell.command'),
+          ).toHaveLength(0);
         }
         expect(result.approvals).toHaveLength(0);
       }
       expect(existsSync(join(f.source, 'nested-worktree'))).toBe(false);
       expect(existsSync(join(f.root, 'outside-write-scope'))).toBe(false);
+      const repeated = await f.run('repeat-create', 'auto');
+      expect(
+        repeated.executions
+          .filter((row) => row.definitionId === 'git.worktree')
+          .map((row) => receipt(row.result)?.details),
+      ).toMatchObject([
+        { code: 'worktree_permission_denied', mutation: 'not_started' },
+        { code: 'worktree_create_blocked', mutation: 'not_started' },
+      ]);
+      expect(repeated.executions.some((row) => row.kind === 'job')).toBe(false);
       const created = await f.run('auto-create', 'auto');
       expect(
         created.executions.find((row) => row.definitionId === 'git.worktree')?.result,
@@ -1183,42 +1215,110 @@ for (const mode of ['accept_edits', 'auto'] as const)
   );
 
 nativeWithDefaultHome(
-  'workspace_write default target stays outside the approved write scope and creates no root or branch',
+  'an existing same-repository checkout needs its first approval and a matching name grants no ownership',
   async () => {
     const f = await fixture(false, true);
     let bodyError: unknown;
     try {
-      const sourceHead = f.git('rev-parse', 'HEAD');
-      const result = await f.run('default-create-workspace', 'full');
-      const tool = result.executions.find((row) => row.definitionId === 'git.worktree')!;
-      expect(receipt(tool.result)?.outcome).toBe('failed');
-      expect(receipt(tool.result)?.details).toMatchObject({
-        mutation: 'not_started',
-        cwdChanged: false,
-      });
-      expect(existsSync(f.defaultRoot)).toBe(false);
-      expect(f.git('branch', '--list', 'default-create-workspace')).toBe('');
-      expect(f.git('rev-parse', 'HEAD')).toBe(sourceHead);
-      const jobs = result.executions.filter((row) => row.definitionId === 'shell.command');
-      expect(jobs).toHaveLength(2);
-      for (const job of jobs) {
-        expect(job.input).toMatchObject({
-          permissions: {
-            filesystem: 'workspace_write',
-            network: 'none',
-          },
-        });
-        expect(job.authorization?.dispatched).toBe(true);
-      }
-      expect(f.checks).toHaveLength(0);
-    } catch (error) {
-      bodyError = error;
+      f.git('worktree', 'add', '--detach', f.target, 'HEAD');
+      const result = await f.run('external-use', 'accept_edits');
+      expect(result.approvals).toHaveLength(1);
+      expect(result.executions.find((x) => x.definitionId === 'git.worktree')?.status).toBe(
+        'succeeded',
+      );
+      const path = join(f.defaultRoot, 'worktree-' + 'a'.repeat(64));
+      f.git('worktree', 'add', '--detach', path, 'HEAD');
+      const stat = lstatSync(path, { bigint: true });
+      expect(
+        await f.runtime.hasWorktreeCreation({
+          sessionId: 'external-use',
+          path,
+          identity: { dev: String(stat.dev), ino: String(stat.ino) },
+          managedOnly: true,
+        }),
+      ).toBe(false);
+    } catch (e) {
+      bodyError = e;
     } finally {
       await f.close(bodyError);
     }
   },
-  90000,
+  60000,
 );
+
+for (const mode of ['full', 'auto', 'accept_edits'] as const)
+  nativeWithDefaultHome(
+    `workspace_write default create uses the managed target without granting full access in ${mode}`,
+    async () => {
+      const f = await fixture(false, true);
+      let bodyError: unknown;
+      try {
+        const sourceHead = f.git('rev-parse', 'HEAD');
+        const result = await f.run('default-create-workspace', mode);
+        expect(result.approvals).toHaveLength(mode === 'accept_edits' ? 1 : 0);
+        const tool = result.executions.find((row) => row.definitionId === 'git.worktree')!;
+        expect(tool.result).toMatchObject({
+          outcome: 'succeeded',
+          details: { mutation: 'completed', cwdChanged: false },
+        });
+        const path = (receipt(tool.result)!.details as Record<string, Json>).path as string;
+        expect(dirname(path)).toBe(f.defaultRoot);
+        expect(f.git('rev-parse', 'refs/heads/default-create-workspace')).toBe(sourceHead);
+        expect(readFileSync(join(path, 'tracked.txt'), 'utf8')).toBe(
+          readFileSync(join(f.source, 'tracked.txt'), 'utf8'),
+        );
+        expect(f.git('rev-parse', 'HEAD')).toBe(sourceHead);
+        const jobs = result.executions.filter((row) => row.definitionId === 'shell.command');
+        expect(jobs).toHaveLength(2);
+        for (const job of jobs) {
+          expect(job.input).toMatchObject({
+            permissions: {
+              filesystem: 'workspace_write',
+              network: 'none',
+            },
+          });
+          expect(job.authorization?.dispatched).toBe(true);
+        }
+        const stat = lstatSync(path, { bigint: true });
+        const proof = {
+          sessionId: 'default-create-workspace',
+          path,
+          identity: { dev: String(stat.dev), ino: String(stat.ino) },
+          managedOnly: true,
+        };
+        expect(await f.runtime.hasWorktreeCreation(proof)).toBe(true);
+        expect(
+          await f.runtime.hasWorktreeCreation({
+            ...proof,
+            identity: { ...proof.identity, ino: '0' },
+          }),
+        ).toBe(false);
+        const removed = await f.run('default-remove-workspace', mode);
+        expect(removed.approvals).toHaveLength(mode === 'accept_edits' ? 1 : 0);
+        const toolResult = removed.executions.find((row) => row.definitionId === 'git.worktree');
+        expect(toolResult?.result).toMatchObject({
+          outcome: 'succeeded',
+          details: { action: 'remove', path, mutation: 'completed' },
+        });
+        expect(existsSync(path)).toBe(false);
+        const removalJobs = removed.executions.filter(
+          (row) => row.definitionId === 'shell.command',
+        );
+        expect(removalJobs).toHaveLength(2);
+        for (const job of removalJobs)
+          expect(job.input).toMatchObject({
+            permissions: { filesystem: 'workspace_write', network: 'none' },
+          });
+        expect(f.git('rev-parse', 'refs/heads/default-create-workspace')).toBe(sourceHead);
+        expect(f.checks).toHaveLength(0);
+      } catch (error) {
+        bodyError = error;
+      } finally {
+        await f.close(bodyError);
+      }
+    },
+    90000,
+  );
 
 for (const mode of ['accept_edits', 'auto'] as const)
   nativeWithDefaultHome(

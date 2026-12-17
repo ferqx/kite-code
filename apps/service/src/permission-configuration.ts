@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 import { unescape as decodeQuery } from 'node:querystring';
-import { isDeepStrictEqual } from 'node:util';
 import {
   type AfterTurnPolicy,
   AgentError,
@@ -26,7 +25,10 @@ import {
   type PermissionPolicySnapshot,
   shellRiskReviewContractDigest,
 } from '@kite-ai/agent/permissions';
-import type { createShellConfiguration } from '@kite-ai/agent/permissions/shell';
+import {
+  type createShellConfiguration,
+  parseWorktreeRootRequest,
+} from '@kite-ai/agent/permissions/shell';
 import type { createPlanningValidation } from '@kite-ai/agent/planning';
 import type { ProfileSelection } from '@kite-ai/agent/profile';
 import type { createSessionTitleExtension } from '@kite-ai/agent/session-title';
@@ -47,11 +49,7 @@ import {
   readLatestApprovedPlan,
   readPlanningPermissionState,
 } from './planning-configuration';
-import {
-  executionRootUnavailable,
-  isUnavailableExecutionRoot,
-  resolveSessionExecutionRoot,
-} from './session-execution-root';
+import { resolveSessionExecutionRoot } from './session-execution-root';
 import type { createTaskConfiguration } from './task-configuration';
 import type { createWebFetchConfiguration } from './web-fetch-configuration';
 import { webSearchTestActionId, webSearchTestExtensionId } from './web-search-test';
@@ -94,6 +92,15 @@ function webAutoDecision(request: AuthorizationRequest): Partial<CapabilityDescr
   return { autoReview: 'none' };
 }
 
+function isWorktreeExit(request: AuthorizationRequest) {
+  return (
+    request.kind === 'tool' &&
+    request.definitionId === 'git.worktree' &&
+    request.definitionVersion === '1' &&
+    parseWorktreeRootRequest(request.input)?.action === 'exit'
+  );
+}
+
 export function directoryIndependentTool(id: string) {
   return [
     'ask_user',
@@ -129,7 +136,7 @@ export async function readNativeSearchPermission(
       return false;
     const [mode, trust] = await Promise.all([
       host.management.readMode(input),
-      host.management.readTrust(input),
+      host.management.readTrust({ ...input, workspaceOnly: true }),
     ]);
     return (
       mode.mode === 'full' &&
@@ -151,7 +158,7 @@ export function defaultAutoReviewContract(
   digest: Json | undefined,
 ): 'shell_risk' | undefined {
   if (value === null && digest === undefined) return undefined;
-  if (value === undefined && digest === undefined) return undefined;
+
   if (value !== 'shell_risk' || typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest))
     throw new AgentError('recovery_configuration_unavailable');
   if (digest !== shellRiskReviewContractDigest)
@@ -161,9 +168,10 @@ export function defaultAutoReviewContract(
 /** Only the original Runtime parent binding selects the child's review contract. */
 export function parentAutoReviewContract(configuration: Json | undefined): 'shell_risk' | null {
   if (!configuration || typeof configuration !== 'object' || Array.isArray(configuration))
-    return null;
+    throw new AgentError('child_configuration_unavailable');
   let snapshot = configuration.snapshot;
-  if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return null;
+  if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot))
+    throw new AgentError('child_configuration_unavailable');
   // A child carrier wraps the same Service snapshot in its frozen role envelope.
   if (typeof snapshot.roleId === 'string' && typeof snapshot.roleVersion === 'string') {
     snapshot = snapshot.configuration;
@@ -183,7 +191,6 @@ export function createDefaultPermissionConfiguration(options: {
   };
   externalPermissionAuthority: boolean;
   afterTurn?: AfterTurnPolicy;
-  nativeShellRead: boolean;
   webSearchTestExtension?: Extension;
   childRoles: readonly ChildRole[];
   defaultTaskRoles: boolean;
@@ -218,18 +225,16 @@ export function createDefaultPermissionConfiguration(options: {
       profile: options.profile,
       writable: !options.externalPermissionAuthority,
       allowModeChanges: true,
-      nativeShellRead: options.nativeShellRead,
     });
     return managed;
   };
-  const requiresNativeRead = (entry: CapabilityIdentity) =>
+  const isShellCapability = (entry: CapabilityIdentity) =>
     ['shell.execute', 'shell.launch', 'shell.command'].includes(entry.definitionId);
   async function persistedPolicy(
     request: Parameters<NonNullable<RuntimeOptions['permissions']>['authorize']>[0],
     allowed: readonly CapabilityIdentity[],
     original?: { sessionId: string; expectedStoreId: string; subjectId: string },
     unavailableWorkspace?: 'model-only' | 'independent-tools',
-    originalWebPolicy?: PermissionPolicySnapshot,
   ): Promise<PermissionPolicySnapshot> {
     const policyRuntime = options.readRuntime();
     if (!policyRuntime || !managed)
@@ -249,132 +254,68 @@ export function createDefaultPermissionConfiguration(options: {
     }
     const selected = await policyRuntime.getSession(original.sessionId);
     if (!selected) throw new AgentError('session_not_found');
-    if (unavailableWorkspace) {
-      const scope = `workspace:${selected.workspaceId}`;
-      const [mode, trust] = await Promise.all([
-        managed.readMode(original),
-        unavailableWorkspace === 'independent-tools'
-          ? policyRuntime.readHostControl({
-              expectedStoreId: original.expectedStoreId,
-              subjectId: original.subjectId,
-              kind: 'workspace.trust',
-              scope,
-            })
-          : undefined,
-      ]);
-      const saved = trust?.record?.safeRequest;
-      // An existing user trust decision can constrain these directory-independent
-      // tools. This branch supplies no physical directory proof or file capability.
-      const trusted =
-        !!saved && typeof saved === 'object' && !Array.isArray(saved) && saved.trusted === true;
-      if (originalWebPolicy) {
-        const originalReads = originalWebPolicy.controlReads ?? [];
-        const root = originalReads.find((entry) => entry.kind === 'session.execution_root');
-        const selectedRoot = await policyRuntime.getSessionExecutionRoot({
-          sessionId: request.sessionId,
-        });
-        if (
-          root?.scope !== `session:${request.sessionId}` ||
-          root.revision !== selectedRoot.epoch ||
-          !trusted ||
-          !originalWebPolicy.workspaceTrust ||
-          !originalReads.some(
-            (entry) =>
-              entry.kind === 'workspace.trust' &&
-              entry.scope === scope &&
-              entry.revision === trust?.revision,
-          )
-        )
-          throw new AgentError('permission_control_changed');
-        const controlReads = originalReads.map((entry) =>
-          entry.kind !== 'permission.mode'
-            ? entry
-            : {
-                ...entry,
-                revision: entry.scope === 'user' ? mode.defaultRevision : mode.revision,
-              },
-        );
-        const unchanged =
-          originalWebPolicy.mode === mode.mode && isDeepStrictEqual(controlReads, originalReads);
-        return {
-          ...originalWebPolicy,
-          mode: mode.mode,
-          controlReads,
-          revision: unchanged
-            ? originalWebPolicy.revision
-            : createHash('sha256')
-                .update(JSON.stringify([originalWebPolicy.revision, mode.mode, controlReads]))
-                .digest('hex'),
-          allowed,
-        };
-      }
-      return {
-        mode: mode.mode,
-        workspaceTrust: trusted,
-        controlReads: [
-          {
-            kind: 'permission.mode',
-            scope: `session:${mode.scopeSessionId}`,
-            revision: mode.revision,
-          },
-          { kind: 'permission.mode', scope: 'user', revision: mode.defaultRevision },
-          ...(trust ? [{ kind: 'workspace.trust' as const, scope, revision: trust.revision }] : []),
-        ],
-        revision: trust
-          ? `tools-without-workspace:${mode.scopeSessionId}:${mode.revision}:${mode.defaultRevision}:${trust.revision}`
-          : `model-without-workspace:${mode.scopeSessionId}:${mode.revision}:${mode.defaultRevision}`,
-        allowed,
-      };
-    }
-    const [mode, trust] = await Promise.all([
-      managed.readMode(original),
-      managed.readTrust({
-        expectedStoreId: original.expectedStoreId,
-        subjectId: original.subjectId,
-        workspaceId: selected.workspaceId,
-      }),
-    ]);
-    const executionRoot = await resolveSessionExecutionRoot(policyRuntime, {
-      sessionId: request.sessionId,
-      executionId: request.executionId,
-    });
+    // Every decision observes the same mode, trust and session version.
+    // Directory-independent effects require no filesystem authority.
+    const scope = `workspace:${selected.workspaceId}`;
+    const mode = await managed.readMode(original);
+    const physical = unavailableWorkspace === undefined;
+    const binding = physical
+      ? await resolveSessionExecutionRoot(policyRuntime, request)
+      : undefined;
+    const root =
+      binding?.binding ??
+      (await policyRuntime.getSessionExecutionRoot({ sessionId: request.sessionId }));
+    const project =
+      physical || isWorktreeExit(request)
+        ? await managed.readTrust({
+            workspaceOnly: true,
+            expectedStoreId: original.expectedStoreId,
+            subjectId: original.subjectId,
+            workspaceId: selected.workspaceId,
+          })
+        : undefined;
+    const saved =
+      !project && unavailableWorkspace === 'independent-tools'
+        ? await policyRuntime.readHostControl({
+            expectedStoreId: original.expectedStoreId,
+            subjectId: original.subjectId,
+            kind: 'workspace.trust',
+            scope,
+          })
+        : undefined;
+    const value = saved?.record?.safeRequest;
+    const trusted =
+      project?.trusted ??
+      (!!value && typeof value === 'object' && !Array.isArray(value) && value.trusted === true);
+    const trustRevision = project?.revision ?? saved?.revision;
+    const controlReads = [
+      {
+        kind: 'session.execution_root',
+        scope: `session:${request.sessionId}`,
+        revision: root.epoch,
+      },
+      { kind: 'permission.mode', scope: `session:${mode.scopeSessionId}`, revision: mode.revision },
+      { kind: 'permission.mode', scope: 'user', revision: mode.defaultRevision },
+      ...(trustRevision !== undefined
+        ? [{ kind: 'workspace.trust' as const, scope, revision: trustRevision }]
+        : []),
+    ] as const;
     return {
       mode: mode.mode,
-      workspaceTrust: trust.trusted,
-      controlReads: [
-        {
-          kind: 'session.execution_root',
-          scope: `session:${request.sessionId}`,
-          revision: executionRoot.binding.epoch,
-        },
-        {
-          kind: 'permission.mode',
-          scope: `session:${mode.scopeSessionId}`,
-          revision: mode.revision,
-        },
-        { kind: 'permission.mode', scope: 'user', revision: mode.defaultRevision },
-        {
-          kind: 'workspace.trust',
-          scope: `workspace:${selected.workspaceId}`,
-          revision: trust.revision,
-        },
-      ],
+      workspaceTrust: trusted,
+      controlReads,
+      allowed,
       revision: createHash('sha256')
         .update(
           JSON.stringify({
-            scope: mode.scopeSessionId,
-            modeRevision: mode.revision,
-            defaultRevision: mode.defaultRevision,
-            trustRevision: trust.revision,
-            canonicalIdentity: trust.canonicalIdentity,
-            trust: trust.status,
-            executionRoot: executionRoot.revision,
+            mode: mode.mode,
+            controlReads,
+            trusted,
+            canonicalIdentity: project?.canonicalIdentity,
+            executionRoot: binding?.revision,
           }),
         )
         .digest('hex'),
-      allowed: trust.readScopes.some((scope) => scope.kind === 'native_shell_read_pending')
-        ? allowed.filter((entry) => !requiresNativeRead(entry))
-        : allowed,
     };
   }
 
@@ -384,24 +325,15 @@ export function createDefaultPermissionConfiguration(options: {
     allowed: readonly CapabilityIdentity[],
     original?: { sessionId: string; expectedStoreId: string; subjectId: string },
     unavailableWorkspace?: 'model-only' | 'independent-tools',
-    originalWebPolicy?: PermissionPolicySnapshot,
-    rememberWebPolicy?: (policy: PermissionPolicySnapshot) => void,
   ): Promise<PermissionPolicySnapshot> {
-    const current = await persistedPolicy(
-      request,
-      allowed,
-      original,
-      unavailableWorkspace,
-      originalWebPolicy,
-    );
-    rememberWebPolicy?.(current);
+    const current = await persistedPolicy(request, allowed, original, unavailableWorkspace);
     if (!authority.permissionPolicy || authority.permissions) return current;
     const injected = await authority.permissionPolicy.readPolicy(request);
     return {
       ...injected,
       allowed: injected.allowed.filter(
         (entry) =>
-          !requiresNativeRead(entry) ||
+          !isShellCapability(entry) ||
           current.allowed.some(
             (candidate) =>
               candidate.kind === entry.kind &&
@@ -654,7 +586,6 @@ export function createDefaultPermissionConfiguration(options: {
       defaultAutoReview,
       trustedExtensions,
     } = input;
-    const verifiedWebPolicy = new Map<string, PermissionPolicySnapshot>();
     const ownsWebTool = (request: AuthorizationRequest) =>
       request.kind === 'tool' &&
       request.definitionVersion === '1' &&
@@ -752,7 +683,7 @@ export function createDefaultPermissionConfiguration(options: {
           ? request.definitionId === modelId
           : request.kind === 'tool' &&
             toolIds.includes(request.definitionId) &&
-            directoryIndependentTool(request.definitionId))
+            (directoryIndependentTool(request.definitionId) || isWorktreeExit(request)))
       )
         return null;
       const entry = actual.get(key(request.kind, request.definitionId, request.definitionVersion));
@@ -894,14 +825,8 @@ export function createDefaultPermissionConfiguration(options: {
               }
               const scoped = await files.describeRequest(request, policy);
               if (scoped) return scoped;
-              if (
-                trusted &&
-                defaultAutoReview &&
-                policy?.mode === 'auto' &&
-                policy.workspaceTrust &&
-                (await files.isOrdinaryWorkspaceMutation(request))
-              )
-                return { autoReview: 'none' };
+              if (trusted && defaultAutoReview && policy?.mode === 'auto' && policy.workspaceTrust)
+                return files.workspaceMutationPolicy(request);
               return null;
             }
           : extension === task.extension
@@ -1022,7 +947,6 @@ export function createDefaultPermissionConfiguration(options: {
         readPolicy: async (request) => {
           const unavailable = input.workspaceUnavailable?.();
           const webTool = ownsWebTool(request);
-          const previous = webTool ? verifiedWebPolicy.get(request.executionId) : undefined;
           const allowed = [
             ...[...actual.values()].map((entry) => entry.description),
             ...selectedMcp.listCapabilities(),
@@ -1037,39 +961,12 @@ export function createDefaultPermissionConfiguration(options: {
             expectedStoreId: command.originStoreId,
             subjectId: command.subjectId,
           };
-          if (unavailable)
-            return currentPolicy(request, allowed, original, 'independent-tools', previous);
-          try {
-            return await currentPolicy(
-              request,
-              allowed,
-              original,
-              undefined,
-              undefined,
-              webTool ? (policy) => verifiedWebPolicy.set(request.executionId, policy) : undefined,
-            );
-          } catch (error) {
-            // An answer can arrive before the next Step observation. Confirm the
-            // physical absence before reusing the original Web policy read set.
-            const runtime = options.readRuntime();
-            if (
-              !previous ||
-              !runtime ||
-              (!(error instanceof AgentError && error.code === 'workspace_identity_unavailable') &&
-                !isUnavailableExecutionRoot(error))
-            )
-              throw error;
-            const session = await runtime.getSession(request.sessionId);
-            const workspace = session && (await runtime.getWorkspace(session.workspaceId));
-            if (!workspace) throw error;
-            if (
-              await executionRootUnavailable(runtime, request.sessionId, workspace.rootUri).catch(
-                () => false,
-              )
-            )
-              return currentPolicy(request, allowed, original, 'independent-tools', previous);
-            throw error;
-          }
+          return currentPolicy(
+            request,
+            allowed,
+            original,
+            unavailable || webTool ? 'independent-tools' : undefined,
+          );
         },
         describeCapability: (request, policy) => describeRegistered(request, 'ordinary', policy),
       }),
@@ -1158,8 +1055,12 @@ export function createDefaultPermissionConfiguration(options: {
           }
         }
         let admissionInput = request.input;
+        let catalogueReference: Json | undefined;
         try {
           admissionInput = await mcpModelInputHint(request, {
+            onCatalogueReference(evidence) {
+              catalogueReference = evidence;
+            },
             readExecution: async (id) => {
               const runtime = options.readRuntime();
               if (!runtime) throw new AgentError('execution_scope_unavailable');
@@ -1193,7 +1094,22 @@ export function createDefaultPermissionConfiguration(options: {
             revision: 'mcp-registered-tool-1',
             reason: 'tool_not_available',
           };
-        const decision = await planningPermissions.authorize(request);
+        const authorized = await planningPermissions.authorize(request);
+        const checkRequest = authorized.check?.request;
+        const decision =
+          catalogueReference &&
+          authorized.check &&
+          checkRequest &&
+          typeof checkRequest === 'object' &&
+          !Array.isArray(checkRequest)
+            ? {
+                ...authorized,
+                check: {
+                  ...authorized.check,
+                  request: { ...checkRequest, untrustedMcpCatalogueEntry: catalogueReference },
+                },
+              }
+            : authorized;
         if (!names || !decision.approval) return decision;
         const policyRequest = decision.approval.request;
         if (!policyRequest || typeof policyRequest !== 'object' || Array.isArray(policyRequest))

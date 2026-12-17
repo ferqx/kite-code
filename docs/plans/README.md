@@ -4,6 +4,8 @@
 
 ## 正在实施
 
+[工作区授权与工作树恢复](2026-12-17-workspace-authorization.md)覆盖项目默认信任、工具执行根和跨会话恢复。
+
 [Windows 桌面会话关键路径](2026-12-11-desktop-conversation-critical-path.md)跟踪终态估算、模型历史、独立提交与通知以及可操作首帧的实施与验收。
 
 [Kite 桌面端新对话工作树](2026-12-05-native-new-conversation-worktree.md)记录首发界面、创建与取消、后台清理和平台过程验收。

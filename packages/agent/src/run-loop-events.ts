@@ -10,6 +10,7 @@ export type LoopEffect =
   | { kind: 'begin'; batch: number }
   | { kind: 'restore'; callId: string }
   | { kind: 'tool'; callId: string; batch: number }
+  | { kind: 'complete'; callId: string; batch: number }
   | { kind: 'settled'; callId: string; batch: number }
   | { kind: 'finish'; batch: number };
 

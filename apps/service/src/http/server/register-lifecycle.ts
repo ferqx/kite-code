@@ -376,6 +376,7 @@ export function registerLifecycle(
           !options.readyPluginMcp ||
           !(
             await options.permissionManagement.readTrust({
+              workspaceOnly: true,
               expectedStoreId,
               subjectId,
               workspaceId,
@@ -681,6 +682,7 @@ export function registerLifecycle(
       throw new HttpFailure('plugin_readiness_unavailable', 503);
     const readTrust = () =>
       options.permissionManagement!.readTrust({
+        workspaceOnly: true,
         expectedStoreId: storeId,
         subjectId,
         workspaceId,

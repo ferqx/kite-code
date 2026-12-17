@@ -355,7 +355,7 @@ function fixture(
       externalReadScopeDigest: 'b'.repeat(64),
       readScopes: [
         { kind: 'workspace', description: 'workspace' },
-        { kind: 'native_shell_read', description: 'host-selected Native Shell read scope' },
+        { kind: 'profile_skills', description: 'profile skills' },
       ],
     }),
     async setWorkspaceTrust(_workspace: string, input: { commandId: string }) {

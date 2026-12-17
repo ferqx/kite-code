@@ -88,9 +88,11 @@ export async function fileEditBatchTarget(
         base,
         replacements: batch.map((edit) => ({ ...edit, occurrences: 1 })),
       });
+      if (!counts) return null;
     } catch {
-      // A stale or conflicting edit is still handled by the original approval/CAS path.
+      // A dependent edit may need the output of an earlier edit. Execute separately.
       context.signal.throwIfAborted();
+      return null;
     }
   }
   return {
@@ -400,15 +402,18 @@ export function createFileTools(
         baseRef: referenceSchema,
       },
       call: async (i, context) => {
-        if (i.base === undefined) throw new AgentError('tool_reference_unavailable');
-        const b = baseline(i.base);
-        if (!b || (i.occurrences !== undefined && typeof i.occurrences !== 'number'))
+        if (i.occurrences !== undefined && typeof i.occurrences !== 'number')
           throw new AgentError('file_input_invalid');
         const find = await textInput(i, 'find', context),
           replace = await textInput(i, 'replace', context);
         context.signal.throwIfAborted();
         const path = string(i.path),
           occurrences = i.occurrences === undefined ? 1 : (i.occurrences as number);
+        // Read only after authorization. Keep any explicit internal precondition.
+        const current = async () =>
+          (await files.read(path, { limit: 1, signal: context.signal })).baseline;
+        const b = i.base === undefined ? await current() : baseline(i.base);
+        if (!b) throw new AgentError('file_input_invalid');
         const batch = context.fileEditBatch;
         if (batch) {
           const editBatch = files.editBatch;
@@ -421,7 +426,6 @@ export function createFileTools(
             leader.replace !== replace ||
             (leader.replaceAll === true) !== (i.replaceAll === true) ||
             occurrences !== 1 ||
-            (await semanticDigest({ ...b })) !== batch.baseline ||
             batch.members.some(({ input }) => files.relativePath(input.path) !== path)
           )
             throw new AgentError('file_edit_batch_binding_changed');
@@ -439,16 +443,33 @@ export function createFileTools(
             }),
           );
         }
-        return mutation({ operation: 'edit', path, base: b }, context, () =>
-          files.edit({
-            path,
-            base: b,
-            find,
-            replace,
-            occurrences,
-            ...(i.replaceAll === true ? { replaceAll: true } : {}),
-          }),
-        );
+        let base = b;
+        for (let attempt = 0; ; attempt++) {
+          context.signal.throwIfAborted();
+          try {
+            return await mutation({ operation: 'edit', path, base }, context, () =>
+              files.edit({
+                path,
+                base,
+                find,
+                replace,
+                occurrences,
+                ...(i.replaceAll === true ? { replaceAll: true } : {}),
+              }),
+            );
+          } catch (error) {
+            // A captured mutation already owns its immutable preimage and cannot be replayed.
+            if (
+              capture ||
+              i.base !== undefined ||
+              attempt ||
+              !(error instanceof AgentError) ||
+              error.code !== 'file_baseline_conflict'
+            )
+              throw error;
+            base = await current();
+          }
+        }
       },
     },
   ];
@@ -461,7 +482,7 @@ export function createFileTools(
     read: 'Read UTF-8 source, scripts, project configuration, engineering documentation and raw CSV/TSV text. Offsets count physical lines, not records. Use one-based offset and limit (default 200 lines); pass next_line as offset to continue. Read other document and data formats with their skills or exec_command, and use view_images for images. A missing ordinary file returns exists:false. The runtime retains the exact editable file baseline for later writes.',
     write:
       'Create a UTF-8 file or replace its complete content. To replace an existing file, read the same path first. Missing parent directories within the allowed file scope can be created. The runtime checks for concurrent changes before writing. Verify the original result before proceeding after a write with unknown outcome.',
-    edit: 'Replace literal old_string with new_string after reading the same path. Use replace_all only when every exact match should change. Otherwise old_string must match exactly once. The runtime checks for concurrent changes before publishing. After a confirmed conflict, read the current file before deciding on a new edit.',
+    edit: 'Replace literal old_string with new_string in the current file. No prior read is required. Use replace_all only when every exact match should change. Otherwise old_string must match exactly once. The runtime checks for concurrent changes before publishing. After a confirmed conflict, read the current file before deciding on a new edit.',
   };
   return definitions.map((d) => ({
     id: `files.${d.name}`,
@@ -533,7 +554,7 @@ export function createFileTools(
       if (context.signal.aborted)
         return { outcome: 'cancelled', content: 'cancelled_before_file_io' };
       try {
-        const parameters = await fileParameters(object(input), context, files, d.name !== 'read');
+        const parameters = await fileParameters(object(input), context, files, d.name === 'write');
         const selected =
           parameters.path === undefined
             ? parameters

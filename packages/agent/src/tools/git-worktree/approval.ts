@@ -9,7 +9,7 @@ import { canonicalDirectory, exists, identity, samePath, targetPath, utf8 } from
 import {
   type GitWorktreeConfiguration,
   parseGitWorktreeRequest,
-  resolveDefaultWorktreeTarget,
+  resolveToolWorktreeTarget,
 } from './protocol';
 export function createWorktreeToolBehavior(options: {
   readonly definition: ToolDefinition;
@@ -49,7 +49,7 @@ export function createWorktreeToolBehavior(options: {
         const requested =
           input.path ??
           (configuration.defaultRoot &&
-            resolveDefaultWorktreeTarget({
+            resolveToolWorktreeTarget({
               defaultRoot: configuration.defaultRoot,
               sourceCwd: configuration.sourceCwd,
               sessionId: request.sessionId,

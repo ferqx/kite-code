@@ -421,7 +421,6 @@ export async function fixture(
       workspaceId: 'w',
       mode: options.mode ?? 'full',
       trusted: true,
-      nativeShellRead: true,
     });
   if (options.persistentPermissions) {
     const initial = await permissionManagement.readMode(base);
@@ -438,6 +437,7 @@ export async function fixture(
       ...base,
       workspaceId: 'w',
       commandId: 'set-trust',
+      workspaceOnly: true,
       trusted: true,
       canonicalIdentity: observed.canonicalIdentity,
       externalReadScopeDigest: observed.externalReadScopeDigest,

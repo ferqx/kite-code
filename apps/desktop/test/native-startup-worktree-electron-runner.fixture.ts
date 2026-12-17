@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
-  resolveDefaultWorktreeTarget,
+  resolveToolWorktreeTarget,
   tryAcquireStartupWorktreeLease,
+  worktreeContainerRoot,
   worktreeDigest,
 } from '@kite-ai/agent/permissions/shell';
 import { selectProfile } from '@kite-ai/agent/profile';
@@ -854,10 +855,10 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     await waitFor(async () => (await send.isEnabled()) || undefined, 'ordinary project can send');
     await page.screenshot({ path: join(root, 'ordinary-project.png') });
     await chooseProject(emptyProjectName);
-    await settings.click();
-    assert.equal(await enabled.isDisabled(), true);
-    await page.getByText('项目还没有可用于创建工作树的提交。', { exact: true }).waitFor();
-    await page.keyboard.press('Escape');
+    assert.equal(await settings.count(), 0);
+    assert.equal(await enabled.count(), 0);
+    assert.equal(await draft.inputValue(), prompt);
+    await waitFor(async () => (await send.isEnabled()) || undefined, 'unborn project can send');
     await chooseProject(projectName);
     assert.equal(await enabled.count(), 0);
     await settings.click();
@@ -1507,7 +1508,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     const failureReason = failedPreparation.getByText('无法读取起始分支或提交「topic」。', {
       exact: true,
     });
-    const failureCode = failedPreparation.getByText('错误代码 invalid_base_ref', { exact: true });
+    const failureCode = failureSummary.locator('code').filter({ hasText: /^invalid_base_ref$/ });
     const retryWorktree = failedContent.getByRole('button', {
       name: '重试创建工作树',
       exact: true,
@@ -1515,7 +1516,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     const failover = failedContent.getByRole('button', { name: continueLabel, exact: true });
     const assertFailureSummary = async () => {
       await failureReason.and(failureSummary.locator('p')).waitFor();
-      await failureCode.and(failureSummary.locator('p')).waitFor();
+      await failureCode.waitFor();
     };
     await assertFailureSummary();
     await failureToggle.click();
@@ -1611,7 +1612,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     assert.equal(failureRetry.creationCommandId, failure.creationCommandId);
     assert.ok(failureRetry.targetUri);
     assert.ok(failureRetry.source);
-    const failedPath = resolveDefaultWorktreeTarget({
+    const failedPath = resolveToolWorktreeTarget({
       defaultRoot: customWorktreeDirectory,
       sourceCwd: fileURLToPath(failureRetry.source.rootUri),
       sessionId: failure.sessionId,
@@ -1667,7 +1668,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
       [project, originalRetryTarget, retryTarget].map((path) => realpathSync.native(path)).sort(),
     );
     for (const target of [originalRetryTarget, retryTarget]) {
-      assert.equal(dirname(target), customWorktreeDirectory);
+      assert.equal(worktreeContainerRoot(target), customWorktreeDirectory);
       assert.equal(git(target, 'rev-parse', 'HEAD'), topic);
       assert.equal(readFileSync(join(target, 'test.txt'), 'utf8'), 'topic\n');
     }

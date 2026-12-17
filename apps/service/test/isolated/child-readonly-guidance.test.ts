@@ -87,8 +87,9 @@ async function scenario(recoverSource: boolean, legacyParent = false) {
         role,
         createFixedModel([
           call('spawn_agent', {
-            prompt: 'Read source.txt and report the actual value.',
-            ...(role === 'general' ? {} : { preset: role }),
+            task_name: 'Read source',
+            message: 'Read source.txt and report the actual value.',
+            ...(role === 'general' ? {} : { agent_type: role }),
           }),
           [finish],
         ]),
@@ -110,11 +111,20 @@ async function scenario(recoverSource: boolean, legacyParent = false) {
         return { ...binding, model: parents.get(input.session.id as (typeof roles)[number])! };
       },
       async resolveChildRunConfiguration(input) {
-        const binding = await childHost.resolveChildRunConfiguration!(input);
-        if (legacyParent)
-          expect(
-            (binding.toolBehaviors ?? []).some((behavior) => behavior.prepareReview !== undefined),
-          ).toBe(false);
+        if (legacyParent) {
+          // Probe inheritance on the second host, but never dispatch its private
+          // file behaviors against a different runtime's registered definitions.
+          const probe = await childHost.resolveChildRunConfiguration!(input);
+          try {
+            expect((probe.toolBehaviors ?? []).some((b) => b.prepareReview !== undefined)).toBe(
+              false,
+            );
+            expect(object(object(probe.snapshot).configuration).defaultAutoReview).toBeNull();
+          } finally {
+            await probe.dispose?.();
+          }
+        }
+        const binding = await host.resolveChildRunConfiguration!(input);
         return {
           ...binding,
           model: children.get(input.configurationId as (typeof roles)[number])!,
@@ -237,7 +247,12 @@ async function scenario(recoverSource: boolean, legacyParent = false) {
         const parentRun = (await store.getRun((parentCommand.receipt as { runId: string }).runId))!;
         const hostSnapshot = structuredClone(object(object(parentRun.configuration).snapshot));
         hostSnapshot.readOnlyTaskSource = snapshot.readOnlyTaskSource!;
-        object(object(hostSnapshot.planning).binding).readOnlyTask = true;
+        const planning = object(object(hostSnapshot.planning).binding);
+        planning.readOnlyTask = true;
+        // A read-only role does not inherit the parent's MCP discovery tool.
+        planning.readOnlyDefinitions = (planning.readOnlyDefinitions as Json[]).filter(
+          (d) => object(d).definitionId !== 'mcp.sources.list',
+        );
         saved = {
           // Isolate the host Source branch using the real root manifest and the real child Source.
           // Keep its original root catalogue/protocol; this does not simulate child Run recovery.
@@ -304,7 +319,10 @@ async function scenario(recoverSource: boolean, legacyParent = false) {
     const damaged = { ...saved!, run: structuredClone(saved!.run) };
     object(object(object(damaged.run.configuration).snapshot).readOnlyTaskSource).content =
       'damaged';
-    await expect(coldHost.resolveRecoveryRunConfiguration!(damaged)).rejects.toMatchObject({
+    const rejection = await coldHost.resolveRecoveryRunConfiguration!(damaged).catch(
+      (error: unknown) => error,
+    );
+    expect(rejection).toMatchObject({
       code: 'recovery_configuration_unavailable',
     });
   } finally {

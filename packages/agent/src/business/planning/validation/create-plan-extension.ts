@@ -6,6 +6,7 @@ import type {
   NecessaryConditions,
   ReadContext,
 } from '../../../extensions';
+import { modelExecutionId } from '../../../model-identifier';
 import { AgentError } from '../../../storage/types';
 import type { PlanFile } from '../files';
 import type { createPlanContext } from './create-plan-context';
@@ -171,7 +172,21 @@ export function createPlanExtension(
                     )
                       outcome = 'unsatisfied';
                   }
-                if (outcome === 'unsatisfied') reason = 'plan_progress_unconfirmed';
+                if (outcome === 'unsatisfied') {
+                  reason = 'plan_progress_unconfirmed';
+                  if (
+                    options.completionGuidance &&
+                    progress?.runId === ref.runId &&
+                    progress.digest === pointer.digest &&
+                    progress.completePlan !== true &&
+                    Object.values(object(progress.steps)).some(
+                      (step) => object(step).status === 'running',
+                    )
+                  ) {
+                    const safety = await read.readRunExecutionSafety?.(ref.runId);
+                    if (safety?.pendingChildIds?.length) reason = 'plan_child_pending';
+                  }
+                }
               } else if (
                 phase === 'completion' &&
                 state.status === 'pending' &&
@@ -409,6 +424,57 @@ export function createPlanExtension(
             runId: ref.runId,
             originStoreId: ref.originStoreId,
           });
+          // Child completion and plan acknowledgement can arrive in separate decisions.
+          // Give the model one receipt-only correction per Run. Never infer completion.
+          if (
+            options.completionGuidance &&
+            state.status === 'approved' &&
+            input.evaluations.some(
+              (e) =>
+                e.requirement.recordKey === ref.recordKey &&
+                e.requirement.runId === ref.runId &&
+                object(e.evidence).reason === 'plan_progress_unconfirmed',
+            )
+          ) {
+            const pointer = decode(await read.records.get('plan.current'));
+            if (pointer) {
+              const progress = decode(
+                await read.records.get(
+                  `progress/${encodeURIComponent(string(pointer.planId))}/${pointer.version}`,
+                ),
+              );
+              const safety = await read.readRunExecutionSafety?.(ref.runId);
+              const children =
+                safety?.childCorrectionBlocked || safety?.pendingChildIds?.length
+                  ? undefined
+                  : safety?.childReceiptIds;
+              const steps = progress ? Object.values(object(progress.steps)) : [];
+              const remaining = children?.filter(
+                (id) =>
+                  !steps.some((step) => {
+                    const receipt = object(step).receipt;
+                    return receipt && object(receipt).executionId === id;
+                  }),
+              );
+              if (
+                remaining?.length &&
+                progress?.runId === ref.runId &&
+                progress.digest === pointer.digest &&
+                progress.completePlan !== true &&
+                steps.some((step) => object(step).status === 'running')
+              )
+                return {
+                  kind: 'continue',
+                  key: `plan-receipt:${ref.runId}`,
+                  content: JSON.stringify({
+                    code: 'plan_progress_unconfirmed',
+                    completed_child_execution_ids: remaining.map(modelExecutionId),
+                    instruction:
+                      'Reconcile only existing results. Do not repeat work or start another agent. Check the original child report against the listed parent execution IDs. If the original receipt confirms completion, use update_plan_progress with that execution_id, status completed and complete_plan true when all steps are done. Otherwise report the missing evidence.',
+                  }),
+                };
+            }
+          }
           if (state.status === 'pending') {
             const obligation = decode(await read.records.get(ref.recordKey));
             const revised = await reviewRevision(read, ref, obligation?.revisionBase);

@@ -474,6 +474,8 @@ export interface RuntimeOptions {
     /** Original carrier, read and relationship-checked by Runtime for recovery or follow-up only. */
     readonly originalConfiguration?: Readonly<ChildConfiguration>;
     readonly originalConfigurationPurpose?: 'restore' | 'follow_up';
+    /** Existing child session verified against the original carrier. */
+    readonly followUpSessionId?: string;
     /** The already admitted child Run being restored, never a new follow-up. */
     readonly originalRun?: Readonly<RunRecord>;
     readonly parentExecution: Readonly<ExecutionRecord>;

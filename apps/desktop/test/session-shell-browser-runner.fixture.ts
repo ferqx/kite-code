@@ -522,7 +522,13 @@ try {
           const ring = document.querySelector('.composer-context-usage')!.getBoundingClientRect();
           return model.left - ring.right;
         });
-        assert(Math.abs(spacing - 8) < 0.5, 'context-to-model gap is 8px');
+        const gap = await page
+          .locator('.composer-trailing')
+          .evaluate((el) => parseFloat(getComputedStyle(el).columnGap));
+        assert(
+          [2, 8].includes(gap) && Math.abs(spacing - gap) < 0.5,
+          `context-to-model gap ${spacing}, expected ${gap} at ${width}`,
+        );
         if (!permissionOnly) {
           await model.click();
           const popover = page.locator('.model-effort-popover');

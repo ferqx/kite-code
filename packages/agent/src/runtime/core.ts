@@ -510,10 +510,7 @@ export class AgentRuntime {
     );
     this.getStartupWorktree = this.accountEntry(this.getStartupWorktree, 'observation');
     this.listStartupWorktrees = this.accountEntry(this.listStartupWorktrees, 'observation');
-    this.isAcceptedStartupWorktreeRoot = this.accountEntry(
-      this.isAcceptedStartupWorktreeRoot,
-      'observation',
-    );
+    this.hasWorktreeCreation = this.accountEntry(this.hasWorktreeCreation, 'observation');
     this.resolveInputFile = this.accountEntry(this.resolveInputFile, 'observation');
     this.getMetadata = this.accountEntry(this.getMetadata, 'observation');
     this.queryOutputFiles = this.accountEntry(this.queryOutputFiles, 'observation');
@@ -1301,12 +1298,9 @@ export class AgentRuntime {
     return sessionsOps.listStartupWorktrees.call(this, ...args);
   }
 
-  isAcceptedStartupWorktreeRoot(
-    ...args: Parameters<typeof sessionsOps.isAcceptedStartupWorktreeRoot>
-  ) {
-    return sessionsOps.isAcceptedStartupWorktreeRoot.call(this, ...args);
+  hasWorktreeCreation(...args: Parameters<typeof sessionsOps.hasWorktreeCreation>) {
+    return sessionsOps.hasWorktreeCreation.call(this, ...args);
   }
-
   admitStartupWorktree(...args: Parameters<typeof sessionsOps.admitStartupWorktree>) {
     return sessionsOps.admitStartupWorktree.call(this, ...args);
   }

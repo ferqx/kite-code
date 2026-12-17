@@ -21,7 +21,7 @@ import {
   digest,
   type GitWorktreeConfiguration,
   parseWorkerCommand,
-  resolveDefaultWorktreeTarget,
+  resolveToolWorktreeTarget,
   type WorktreeFrame,
   type WorktreePlan,
   type WorktreeRequest,
@@ -340,7 +340,7 @@ test('omitted create path freezes a stable persistent target before ensure and r
   const configuration = { ...config, defaultRoot: join(root, '.kite-code', 'worktrees') };
   const h = harness(configuration);
   const input = { action: 'create', key: 'intent' };
-  const expected = resolveDefaultWorktreeTarget({
+  const expected = resolveToolWorktreeTarget({
     defaultRoot: configuration.defaultRoot,
     sourceCwd: config.sourceCwd,
     sessionId: 'session',
@@ -405,8 +405,15 @@ test('temporary create targets fail before records or jobs, while explicit persi
     { action: 'create', key: 'intent' },
     { action: 'create', key: 'intent', path: join(tmpdir(), 'forbidden-explicit') },
   ];
-  for (const input of temporaryInputs) {
-    expect(await h.tool.execute(input, h.context())).toMatchObject({
+  for (const [index, input] of temporaryInputs.entries()) {
+    const result = await h.tool.execute(input, h.context());
+    expect(result.content).toContain(
+      index === 0
+        ? 'configured default worktree directory is temporary'
+        : 'requested worktree path',
+    );
+    expect(result.content).toContain('Do not guess other paths');
+    expect(result).toMatchObject({
       outcome: 'failed',
       details: { code: 'temporary_worktree_target', mutation: 'not_started' },
     });

@@ -78,14 +78,21 @@ async function registerWorkspace(
   storeId: string,
   rootUri: string,
   signal?: AbortSignal,
+  project?: { existingId?: string },
 ): Promise<Workspace> {
-  const id = `workspace-${createHash('sha256').update(rootUri).digest('hex')}`;
+  const id =
+    project?.existingId ??
+    (project
+      ? `workspace-${crypto.randomUUID()}`
+      : `workspace-${createHash('sha256').update(rootUri).digest('hex')}`);
   signal?.throwIfAborted();
+  const projectCommandId = project ? crypto.randomUUID() : undefined;
   try {
     return await client.createWorkspace(
       {
         expectedStoreId: storeId,
         id,
+        ...(projectCommandId ? { projectCommandId } : {}),
         name: basename(new URL(rootUri).pathname) || 'Workspace',
         rootUri,
       },
@@ -97,6 +104,10 @@ async function registerWorkspace(
       (item) => item.id === id && item.rootUri === rootUri,
     );
     if (!original) throw new CLIHostError('workspace_outcome_unknown');
+    if (projectCommandId) {
+      const trust = await client.getWorkspaceTrust(id, { storeId, signal });
+      if (!trust.trusted) throw new CLIHostError('workspace_outcome_unknown');
+    }
     return original;
   }
 }
@@ -174,7 +185,7 @@ export async function ensureSession(
   cwd: string,
   write: (line: string) => void,
   signal?: AbortSignal,
-  options: { reconcile?: boolean } = {},
+  options: { reconcile?: boolean; explicitProject?: boolean } = {},
 ): Promise<{ session: Session; workspace: Workspace }> {
   // Starting a fresh conversation does not require any historical page.
   const sessions = args.thread ? await client.listAllSessions({ signal }) : [];
@@ -199,7 +210,11 @@ export async function ensureSession(
   if (args.kind === 'resume') throw new CLIHostError('session_not_found');
   const rootUri = canonicalWorkspace(args.workspace ?? '.', cwd);
   let workspace = workspaces.find((item) => item.rootUri === rootUri);
-  if (!workspace) workspace = await registerWorkspace(client, storeId, rootUri, signal);
+  if (options.explicitProject && !args.thread && !args.trustWorkspace) {
+    workspace = await registerWorkspace(client, storeId, rootUri, signal, {
+      existingId: workspace?.id,
+    });
+  } else if (!workspace) workspace = await registerWorkspace(client, storeId, rootUri, signal);
   const commandId = crypto.randomUUID();
   const intent = Object.freeze({
     expectedStoreId: storeId,
@@ -688,6 +703,7 @@ export async function runSelectedCLI(input: {
       input.cwd ?? process.cwd(),
       input.write,
       input.signal,
+      { explicitProject: connection.mode !== 'shared' && args.workspace !== undefined },
     );
     const options = { client, caller, write: input.write, signal: input.signal };
     if (args.trustWorkspace) {

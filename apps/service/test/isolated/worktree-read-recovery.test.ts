@@ -124,7 +124,6 @@ async function seed(root: string, source: string) {
     subjectId: 'owner',
     mode: 'auto',
     trusted: true,
-    nativeShellRead: true,
   });
   await f.runtime.submitCommand({
     expectedStoreId: f.storeId,
@@ -381,16 +380,27 @@ native(
         effectiveRootUri: pathToFileURL(source).href,
       });
       expect((await f.runtime.getWorkspace('w'))?.rootUri).toBe(pathToFileURL(source).href);
-      const prefix = (n: number) =>
-        JSON.stringify(requests[n]?.messages.filter((message) => message.role !== 'tool'));
-      expect(prefix(1)).toContain('RECOVERY_TARGET_PROJECT_MARKER');
-      expect(prefix(1)).not.toContain('RECOVERY_SOURCE_PROJECT_MARKER');
-      expect(prefix(2)).toContain('RECOVERY_TARGET_PROJECT_MARKER');
-      expect(prefix(2)).not.toContain('RECOVERY_SOURCE_PROJECT_MARKER');
-      expect(prefix(3)).toContain('RECOVERY_TARGET_PROJECT_MARKER');
-      expect(prefix(3)).not.toContain('RECOVERY_SOURCE_PROJECT_MARKER');
-      expect(prefix(4)).toContain('RECOVERY_SOURCE_PROJECT_MARKER');
-      expect(prefix(4)).not.toContain('RECOVERY_TARGET_PROJECT_MARKER');
+      const system = requests[0]!.messages.filter((message) => message.role === 'system');
+      expect(JSON.stringify(system)).toContain('RECOVERY_SOURCE_PROJECT_MARKER');
+      for (const [index, request] of requests.entries()) {
+        expect(request.messages.filter((message) => message.role === 'system')).toEqual(system);
+        if (index === 0) continue;
+        const update = [...request.messages]
+          .reverse()
+          .find(
+            (message) =>
+              message.role === 'user' && String(message.content).includes('current_workspace_root'),
+          );
+        const active = JSON.parse(String(update?.content));
+        expect(active.current_workspace_root).toBe(index < 4 ? target : source);
+        const instructions = JSON.stringify(active.current_project_instructions);
+        expect(instructions).toContain(
+          index < 4 ? 'RECOVERY_TARGET_PROJECT_MARKER' : 'RECOVERY_SOURCE_PROJECT_MARKER',
+        );
+        expect(instructions).not.toContain(
+          index < 4 ? 'RECOVERY_SOURCE_PROJECT_MARKER' : 'RECOVERY_TARGET_PROJECT_MARKER',
+        );
+      }
       expect(reviews).toBe(0);
       expect(existsSync(target)).toBe(true);
       expect(readFileSync(join(target, 'where.txt'), 'utf8')).toBe('RECOVERY_TARGET_FILE\n');

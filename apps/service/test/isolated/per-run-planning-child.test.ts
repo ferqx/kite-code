@@ -351,7 +351,6 @@ async function fixture(
     workspaceId: 'w',
     mode,
     trusted,
-    nativeShellRead: scenario === 'pending_job' && process.platform === 'darwin',
   });
   const f = {
     root,
@@ -383,7 +382,6 @@ async function fixture(
         workspaceId: 'w',
         mode: nextMode,
         trusted: nextTrust,
-        nativeShellRead: scenario === 'pending_job' && process.platform === 'darwin',
       });
       mode = nextMode;
       trusted = nextTrust;

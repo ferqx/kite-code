@@ -483,7 +483,7 @@ try {
     }
   });
   if (input.kind !== 'input.follow_up')
-    await page.getByText(new RegExp(`原申请 ${input.commandId}.*unknown`)).waitFor();
+    await page.getByText(new RegExp(`原申请\\s*${input.commandId}.*unknown`)).waitFor();
   await observedState(
     page,
     (state) =>
@@ -495,7 +495,7 @@ try {
   await app.evaluate('globalThis.__releaseColdLookups()');
   if (input.kind === 'input.follow_up') await openOriginalSession(page);
   const status = page.getByText(
-    new RegExp(`原申请 ${input.commandId}.*(applied|accepted|rejected)`),
+    new RegExp(`原申请\\s*${input.commandId}.*(applied|accepted|rejected)`),
   );
   if (input.kind !== 'input.follow_up' || !(await status.isVisible())) {
     console.error('caller checkpoint original GET click');

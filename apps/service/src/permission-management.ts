@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto';
 import { lstat, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { AgentError, type AgentRuntime } from '@kite-ai/agent';
 import type { Json } from '@kite-ai/agent/extensions';
 import type { PermissionMode } from '@kite-ai/agent/permissions';
 import type { ProfileSelection } from '@kite-ai/agent/profile';
 import type { HostMutationRecord, PermissionGrantPage } from '@kite-ai/agent/storage';
+import { inspectExecutionRoot } from './session-execution-root';
 
 interface Identity {
   expectedStoreId: string;
@@ -49,7 +49,7 @@ export interface PermissionManagementPort {
   readDesktopSkillScope?(
     input: Identity & { workspaceId: string },
   ): Promise<Pick<TrustState, 'revision' | 'canonicalIdentity' | 'externalReadScopeDigest'>>;
-  readTrust(input: Identity & { workspaceId: string }): Promise<TrustState>;
+  readTrust(input: Identity & { workspaceId: string; workspaceOnly?: true }): Promise<TrustState>;
   setMode(
     input: Identity & {
       commandId: string;
@@ -73,6 +73,31 @@ export interface PermissionManagementPort {
   ): Promise<PermissionMutation>;
   getMutation(input: Identity & { commandId: string }): Promise<PermissionMutation | null>;
 }
+// Only explicit project additions initialize trust. Never overwrite a later user decision.
+export async function initializeProjectTrust(
+  controls: PermissionManagementPort,
+  input: Identity & { workspaceId: string; commandId: string },
+) {
+  const current = await controls.readTrust({ ...input, workspaceOnly: true });
+  if (current.status !== 'untrusted' || current.revision !== '0') return;
+  try {
+    const result = await controls.setTrust({
+      ...input,
+      trusted: true,
+      workspaceOnly: true,
+      ifRevision: current.revision,
+      canonicalIdentity: current.canonicalIdentity,
+      externalReadScopeDigest: current.externalReadScopeDigest,
+    });
+    if (result.state !== 'applied') throw new AgentError('workspace_access_unavailable');
+  } catch (error) {
+    // A concurrent first add can win the revision-zero CAS. Never replay the grant.
+    if (!(error instanceof AgentError) || error.code !== 'host_control_conflict') throw error;
+    const latest = await controls.readTrust({ ...input, workspaceOnly: true });
+    if (!latest.trusted || latest.canonicalIdentity !== current.canonicalIdentity) throw error;
+  }
+}
+
 const modes = new Set<PermissionMode>(['accept_edits', 'auto', 'full']);
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 const canonical = (value: unknown): string =>
@@ -117,8 +142,6 @@ export function createPermissionManagement(options: {
   writable?: boolean;
   /** Keep root mode user-controlled when a trusted host owns trust and grants. */
   allowModeChanges?: boolean;
-  /** Qualified explicit native Shell has the host's broad readable filesystem view. */
-  nativeShellRead?: boolean;
 }): PermissionManagementPort {
   options = { ...options, profile: Object.freeze({ ...options.profile }) };
   async function runtime(input: Identity) {
@@ -134,57 +157,38 @@ export function createPermissionManagement(options: {
     if (!selected || selected.deletedAt !== null) throw new AgentError('session_not_found');
     return { host, session: selected };
   }
-  async function scopes(input: Identity & { workspaceId: string }) {
+  async function scopes(input: Identity & { workspaceId: string; workspaceOnly?: boolean }) {
     const host = await runtime(input),
       workspace = await host.getWorkspace(input.workspaceId);
     if (!workspace) throw new AgentError('workspace_missing');
     try {
-      const uri = new URL(workspace.rootUri);
-      if (uri.protocol !== 'file:' || (uri.hostname && uri.hostname !== 'localhost'))
-        throw new Error();
-      const path = fileURLToPath(uri),
-        lexical = await lstat(path, { bigint: true }),
-        root = await realpath(path);
-      if (!lexical.isDirectory() || lexical.isSymbolicLink()) throw new Error();
-      const actual = await lstat(root, { bigint: true });
-      const canonicalIdentity = sha(
-        canonical({ path: root, dev: String(actual.dev), ino: String(actual.ino) }),
-      );
+      const { root, identity } = await inspectExecutionRoot(workspace.rootUri);
+      const canonicalIdentity = sha(canonical({ path: root, ...identity }));
       const readScopes = [
         { kind: 'workspace', description: '当前工作区内的文件、项目指令与 Skill 资料' },
       ];
       const external: { kind: string; [key: string]: unknown }[] = [];
-      const skillPath = join(options.profile.profilePath, 'skills');
-      try {
-        const entry = await lstat(skillPath, { bigint: true });
-        if (entry.isDirectory() && !entry.isSymbolicLink()) {
-          const path = await realpath(skillPath);
-          const identity = await lstat(path, { bigint: true });
-          external.push({
-            kind: 'profile_skills',
-            path,
-            dev: String(identity.dev),
-            ino: String(identity.ino),
-          });
-          readScopes.push({
-            kind: 'profile_skills',
-            description: '当前 profile 的宿主限定 Skill 根目录资料',
-          });
+      if (!input.workspaceOnly) {
+        const skillPath = join(options.profile.profilePath, 'skills');
+        try {
+          const entry = await lstat(skillPath, { bigint: true });
+          if (entry.isDirectory() && !entry.isSymbolicLink()) {
+            const path = await realpath(skillPath);
+            const identity = await lstat(path, { bigint: true });
+            external.push({
+              kind: 'profile_skills',
+              path,
+              dev: String(identity.dev),
+              ino: String(identity.ino),
+            });
+            readScopes.push({
+              kind: 'profile_skills',
+              description: '当前 profile 的宿主限定 Skill 根目录资料',
+            });
+          }
+        } catch {
+          // An unreadable optional root grants no access and cannot invalidate the project.
         }
-      } catch {
-        // An unreadable optional root grants no access and cannot invalidate the project.
-      }
-      if (options.nativeShellRead) {
-        external.push({
-          kind: 'native_shell_read',
-          platform: 'darwin',
-          uid: process.getuid?.() ?? null,
-        });
-        readScopes.push({
-          kind: 'native_shell_read',
-          description:
-            '明确装配的 macOS Native Shell 在命令获准后可读取宿主权限允许的广泛文件视图；不是文件系统沙箱',
-        });
       }
       return {
         host,
@@ -404,7 +408,9 @@ export function createPermissionManagement(options: {
           scope: 'workspace',
           workspaceId: input.workspaceId,
           canonicalIdentity: input.canonicalIdentity,
-          externalReadScopeDigest: input.externalReadScopeDigest,
+          externalReadScopeDigest: input.workspaceOnly
+            ? sha(canonical([]))
+            : input.externalReadScopeDigest,
           ...(input.workspaceOnly ? { workspaceOnly: true } : {}),
           scopeHashes,
           trusted: input.trusted,
@@ -414,7 +420,8 @@ export function createPermissionManagement(options: {
           const actual = await scopes(input);
           if (
             actual.canonicalIdentity !== input.canonicalIdentity ||
-            actual.externalReadScopeDigest !== input.externalReadScopeDigest
+            (!input.workspaceOnly &&
+              actual.externalReadScopeDigest !== input.externalReadScopeDigest)
           )
             throw new AgentError('workspace_scope_changed');
         },

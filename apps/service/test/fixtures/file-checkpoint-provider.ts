@@ -27,6 +27,7 @@ export function expectFirstCheckpointInput(
 /** Real local SDK transport for the same read/update/create journey in each caller. */
 export function createFileCheckpointProvider(
   additionalMarkers: Record<string, 'first' | 'second' | 'fork'> = {},
+  parallel = false,
 ) {
   const requests: ProviderBody[] = [],
     steps = new Map<string, number>();
@@ -81,7 +82,7 @@ export function createFileCheckpointProvider(
             content: `${key} actual modified UTF8\r\n`,
           },
         };
-      } else if (step === 2)
+      } else if (step === 2 && !parallel)
         call = {
           name: 'write_file',
           input: {
@@ -102,6 +103,22 @@ export function createFileCheckpointProvider(
                     type: 'function',
                     function: { name: call.name, arguments: JSON.stringify(call.input) },
                   },
+                  ...(parallel && step === 1
+                    ? [
+                        {
+                          index: 1,
+                          id: `create-${requests.length}`,
+                          type: 'function',
+                          function: {
+                            name: 'write_file',
+                            arguments: JSON.stringify({
+                              path: `${key}-created.txt`,
+                              content: `${key} actual created bytes\r\n`,
+                            }),
+                          },
+                        },
+                      ]
+                    : []),
                 ],
               }
             : { content: `${key} complete` },

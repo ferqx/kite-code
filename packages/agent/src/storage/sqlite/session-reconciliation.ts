@@ -4,6 +4,7 @@ import type { Store } from '../port';
 import { AgentError, type Json, type RecoveryReport, type SessionReconciliation } from '../types';
 import { uncertainFileEditBatches } from './file-edit-batch-recovery';
 import type { SqliteOperations } from './operations';
+import { recoveryOutcome } from './recovery-outcome';
 
 type Input = Parameters<Store['reconcileSession']>[0];
 type Row = Record<string, string | number | bigint | null>;
@@ -354,19 +355,20 @@ export function reconcileSession(db: SqliteOperations, input: Input): SessionRec
     for (const execution of executions) {
       if (BigInt(execution.result_revision!) >= 9223372036854775807n)
         throw new AgentError('sequence_exhausted');
-      const model = execution.kind === 'model';
       const batch = uncertainBatches.get(String(execution.id));
-      const unstarted = !batch && execution.state === 'planned' && execution.dispatched === 0n;
+      const { state, code } = recoveryOutcome(
+        db,
+        execution,
+        input.expectedStoreId,
+        !!batch,
+        'owner_lost_before_dispatch',
+      );
       db.run(
         'UPDATE execution SET state=?,result_json=?,result_revision=result_revision+1 WHERE id=?',
-        unstarted ? 'cancelled' : model ? 'failed' : 'outcome_unknown',
+        state,
         canonicalJson({
-          code: unstarted
-            ? 'owner_lost_before_dispatch'
-            : model
-              ? 'model_interrupted'
-              : 'recovery_outcome_unknown',
-          incomplete: model,
+          code,
+          incomplete: execution.kind === 'model',
           reconciliationCommandId: input.commandId,
           evidenceSource: 'owner_lost',
           ...(batch
@@ -385,9 +387,9 @@ export function reconcileSession(db: SqliteOperations, input: Input): SessionRec
         original: jsonRow(execution),
         after: rowHash(db.row('SELECT * FROM execution WHERE id=?', execution.id!)!),
       });
-      (unstarted
+      (state === 'cancelled'
         ? report.cancelledExecutionIds
-        : model
+        : state === 'failed'
           ? report.settledExecutionIds
           : report.unknownExecutionIds
       ).push(String(execution.id));

@@ -313,7 +313,6 @@ async function fixture(
         ...permissionScope,
         runtime,
         profile,
-        nativeShellRead: shell?.platform === 'darwin',
         mode: 'auto',
         trusted: true,
       });
@@ -569,7 +568,7 @@ test('Codex web search waits for approval, sends only the query on the original 
 }, 30000);
 
 test('Codex Auto reviews the query before dispatch and never falls back when the search is unconfirmed', async () => {
-  const query = 'fixture search without provider results';
+  const query = 'Confidential: fixture search without provider results';
   const steps: string[] = [];
   const f = await fixture(
     (body, index) => {
@@ -639,7 +638,7 @@ test('Codex Auto reviews the query before dispatch and never falls back when the
       expect(result.view.runs[0]).toMatchObject({ status: 'completed', reason: null });
       expect(f.records).toHaveLength(1);
       expect(f.records[0]!.body.tools).toEqual(
-        expect.arrayContaining([expect.objectContaining({ name: 'shell_execute' })]),
+        expect.arrayContaining([expect.objectContaining({ name: 'exec_command' })]),
       );
       expect(readFileSync(f.authFile, 'utf8')).toBe(original);
       expect(f.credentialWrites).toBe(0);
@@ -662,11 +661,10 @@ test('Codex Auto reviews the query before dispatch and never falls back when the
               calls: [
                 {
                   id: 'shell-linux-call',
-                  name: 'shell_execute',
+                  name: 'exec_command',
                   arguments: JSON.stringify({
-                    key: 'linux-command',
-                    command,
-                    execution_timeout_ms: 4000,
+                    cmd: command,
+                    wait_ms: 4000,
                   }),
                 },
               ],

@@ -63,6 +63,9 @@ async function run(command: Extract<LoopCommand, { kind: 'run' }>) {
       signal.addEventListener('abort', cancelled, { once: true });
       if (signal.aborted) cancelled();
       return {
+        complete(callId) {
+          return effect<void>({ kind: 'complete', callId, batch: current.id });
+        },
         settled(callId) {
           return effect({ kind: 'settled', callId, batch: current.id });
         },

@@ -17,13 +17,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
 import { persistentWorktreeDirectory } from '../../../../../../tests/fixtures/worktree-filesystem';
+import { allocateManagedSlot } from '../../../../src/permissions/managed-worktree';
 import { buildGitWorktreeAssets } from '../../../../src/tools/git-worktree/build-assets';
 import { Git, parseWorktrees } from '../../../../src/tools/git-worktree/git';
-import { mountTargets, sha256 } from '../../../../src/tools/git-worktree/paths';
+import { identity, mountTargets, sha256 } from '../../../../src/tools/git-worktree/paths';
 import {
   digest,
   type GitWorktreeInput,
   resolveDefaultWorktreeTarget,
+  resolveToolWorktreeTarget,
   type WorktreeFrame,
   type WorktreePlan,
   type WorktreeRequest,
@@ -276,6 +278,69 @@ describe('trusted worktree worker: real Git', () => {
     expect(removal.businessOutcome).toBe('prepared');
     success(await executeWorktreeRequest(f.request('remove', undefined, removal.plan)));
     expect(readdirSync(defaultRoot)).toEqual([]);
+  });
+
+  test('concurrent first allocations share only the parent directories', () => {
+    const f = fixture();
+    const root = join(f.root, '.kite-code', 'worktrees');
+    const initial = identity(f.root);
+    const signal = new AbortController().signal;
+    for (const key of ['one', 'two']) {
+      const slot = resolveDefaultWorktreeTarget({
+        defaultRoot: root,
+        sourceCwd: f.source,
+        sessionId: 's',
+        key,
+      });
+      const prior = {
+        path: f.root,
+        identity: { ...initial },
+        missingParents: [join(f.root, '.kite-code'), root, slot],
+      };
+      expect(allocateManagedSlot(root, slot, key, prior, signal)).toHaveLength(64);
+      expect(() => allocateManagedSlot(root, slot, key, prior, signal)).toThrow();
+    }
+  });
+
+  test('isolated Linux and Windows tool slots support real Git create and remove without touching a sibling', async () => {
+    const f = fixture();
+    const defaultRoot = join(f.root, 'home', '.kite-code', 'worktrees');
+    const key = 'isolated';
+    const intent = { defaultRoot, sourceCwd: f.source, sessionId: 's', key };
+    const path = resolveToolWorktreeTarget(intent, 'linux');
+    expect(resolveToolWorktreeTarget(intent, 'win32')).toBe(path);
+    const slot = resolveDefaultWorktreeTarget(intent);
+    expect(path).toBe(join(slot, 'checkout'));
+    mkdirSync(defaultRoot, { recursive: true });
+    const sibling = join(defaultRoot, 'sibling');
+    writeFileSync(sibling, 'unchanged');
+    const input = { ...f.createInput({ key }), path: undefined };
+    delete input.path;
+    const prepared = await executeWorktreeRequest({
+      ...f.request('prepare_create', input),
+      resolvedTarget: { path, defaultRoot },
+    });
+    expect(prepared.businessOutcome).toBe('prepared');
+    expect(filesystem.existsSync(slot)).toBe(false);
+    const mutation = f.request('create', undefined, prepared.plan);
+    const proof = allocateManagedSlot(
+      defaultRoot,
+      slot,
+      mutation.operationToken,
+      (prepared.plan!.evidence as any).parent,
+      new AbortController().signal,
+    );
+    expect(proof).toHaveLength(64);
+    const invalid = await executeWorktreeRequest(mutation, undefined, undefined, '0'.repeat(64));
+    expect(invalid.businessOutcome).toBe('failed');
+    expect(filesystem.existsSync(path)).toBe(false);
+    success(await executeWorktreeRequest(mutation, undefined, undefined, proof));
+    expect(readFileSync(join(path, 'tracked.txt'), 'utf8')).toBe('original\n');
+    const remove = await executeWorktreeRequest(f.request('prepare_remove', f.removeInput(path)));
+    expect(remove.businessOutcome).toBe('prepared');
+    success(await executeWorktreeRequest(f.request('remove', undefined, remove.plan)));
+    expect(readdirSync(slot)).toEqual([]);
+    expect(readFileSync(sibling, 'utf8')).toBe('unchanged');
   });
 
   test('default-root ancestor changes and newly appeared directories fail before target allocation', async () => {

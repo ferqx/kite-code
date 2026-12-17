@@ -23,6 +23,10 @@ import {
 export interface MacosHostPaths {
   readonly cwd: string;
   readonly workspaceRoot?: string;
+  readonly worktreeRoots?: readonly { path: string; dev: string; ino: string }[];
+  readonly managedWrites?: (
+    context: JobContext,
+  ) => { target: string; parents: string[]; commonDir: string } | undefined;
   /** Fixed trusted worker grant, identity-bound before launch. */
   readonly additionalWritableRoots?: readonly string[];
   /** Exact original Profile Skill tree selected by the trusted verifier after source revalidation. */
@@ -73,6 +77,12 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
   const cwd = launchIdentity(options.cwd);
   const workspace = launchIdentity(options.workspaceRoot ?? options.cwd);
   const writable = (options.additionalWritableRoots ?? []).map((path) => launchIdentity(path));
+  for (const { path, dev, ino } of options.worktreeRoots ?? []) {
+    const bound = launchIdentity(path);
+    if (bound.canonical !== path || bound.device !== dev || bound.inode !== ino)
+      throw Error('worktree_authorization_changed');
+    writable.push(bound);
+  }
   const control = launchIdentity(options.controlBase);
   const protectedRoots = [...new Set(options.protectedRoots)].map((path) => launchIdentity(path));
   const tempBase = launchIdentity(options.temporaryRoot ?? tmpdir());
@@ -234,6 +244,7 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
           : subpath(root.canonical),
       );
       const privateFileFilters = privateFiles.deniedPaths.map(subpath);
+      const managed = filesystem === 'workspace_write' && options.managedWrites?.(context);
       const profile = [
         SEATBELT_BASE_POLICY.replace('(deny process-fork)', '(allow process-fork)'),
         '(allow file-read* file-read-metadata)',
@@ -243,6 +254,12 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
         filesystem === 'full_access'
           ? '(allow file-write* file-write-create file-write-unlink file-ioctl)'
           : `(allow file-write* file-write-create file-write-unlink file-ioctl ${[workspace.canonical, ...writable.map((root) => root.canonical), temp].map(subpath).join(' ')})`,
+        ...(managed
+          ? [
+              `(allow file-write* ${subpath(managed.target)} ${subpath(managed.commonDir)})`,
+              ...managed.parents.map((path) => `(allow file-write-create ${literal(path)})`),
+            ]
+          : []),
         ...(readonlyFilters.length
           ? [
               `(deny file-write* file-write-create file-write-unlink file-ioctl ${readonlyFilters.join(' ')})`,

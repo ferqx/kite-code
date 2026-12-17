@@ -961,10 +961,12 @@ test('choosing a directory persists the first grant before a session starts', as
   const writes: unknown[] = [];
   Object.assign(source.client, {
     listAllWorkspaces: async () => [],
-    createWorkspace: async () => workspace,
-    setWorkspaceTrust: async (id: string, input: unknown) => {
-      writes.push([id, input]);
-      return { state: 'applied' };
+    createWorkspace: async (input: unknown) => {
+      writes.push(input);
+      return workspace;
+    },
+    setWorkspaceTrust: async () => {
+      throw Error('duplicate_client_trust');
     },
   });
   const caller = new NativeCaller(source.client, () => {});
@@ -972,16 +974,7 @@ test('choosing a directory persists the first grant before a session starts', as
     const { generation } = (await caller.invoke({ method: 'attach' })) as NativeState;
     expect(await caller.registerWorkspace(generation, workspace)).toEqual(workspace);
     expect(writes).toEqual([
-      [
-        'w',
-        expect.objectContaining({
-          trusted: true,
-          workspaceOnly: true,
-          ifRevision: '0',
-          canonicalIdentity: 'a'.repeat(64),
-          externalReadScopeDigest: 'b'.repeat(64),
-        }),
-      ],
+      expect.objectContaining({ ...workspace, projectCommandId: expect.any(String) }),
     ]);
   } finally {
     await caller.close();

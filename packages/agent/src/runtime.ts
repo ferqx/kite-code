@@ -94,7 +94,7 @@ export type AgentRuntime = Pick<
   | 'reserveStartupWorktree'
   | 'getStartupWorktree'
   | 'listStartupWorktrees'
-  | 'isAcceptedStartupWorktreeRoot'
+  | 'hasWorktreeCreation'
   | 'admitStartupWorktree'
   | 'advanceStartupWorktree'
   | 'commitStartupWorktree'

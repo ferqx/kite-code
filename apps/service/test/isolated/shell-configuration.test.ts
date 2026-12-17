@@ -1005,7 +1005,6 @@ nativeTest(
         workspaceId: 'w',
         mode: 'full',
         trusted: true,
-        nativeShellRead: true,
       });
       await f.runtime.submitCommand({
         ...f.base,
@@ -1351,37 +1350,30 @@ for (const expanded of [false, true])
     },
   );
 
-nativeTest(
-  'adding native Shell read scope keeps the project trusted but blocks launch until confirmed',
-  async () => {
-    const { createPermissionManagement } = await import('../../src/permission-management');
-    const f = await fixture({ persistentPermissions: true, mode: 'full' });
-    try {
-      const identity = { ...f.base, workspaceId: 'w' };
-      const projectOnly = createPermissionManagement({ runtime: f.runtime, profile: f.profile });
-      const observed = await projectOnly.readTrust(identity);
-      await projectOnly.setTrust({
-        ...identity,
-        commandId: 'grant-project-only',
-        trusted: true,
-        canonicalIdentity: observed.canonicalIdentity,
-        externalReadScopeDigest: observed.externalReadScopeDigest,
-        ifRevision: observed.revision,
+nativeTest('a trusted project runs Shell without a separate native read grant', async () => {
+  const f = await fixture({
+    persistentPermissions: true,
+    mode: 'auto',
+    hostBoundary: true,
+    review: 'approve_once',
+    command: oneShotShellCommand,
+  });
+  try {
+    const current = await f.permissionManagement.readTrust({ ...f.base, workspaceId: 'w' });
+    expect(current.trusted).toBe(true);
+    expect(current.readScopes.some((row) => row.kind.startsWith('native_shell_read'))).toBe(false);
+    await f.submit();
+    await f.done();
+    expect(f.a.reviews).toHaveLength(1);
+    const executions = await f.store.listExecutions('s');
+    for (const definitionId of ['shell.execute', 'shell.command']) {
+      expect(executions.find((row) => row.definitionId === definitionId)).toMatchObject({
+        status: 'succeeded',
+        authorization: { dispatched: true },
       });
-      const current = await f.permissionManagement.readTrust(identity);
-      expect(current.trusted).toBe(true);
-      expect(current.readScopes.map((row) => row.kind)).toContain('native_shell_read_pending');
-      await f.submit();
-      await f.done();
-      const executions = await f.store.listExecutions('s');
-      expect(executions.find((row) => row.definitionId === 'shell.execute')).toMatchObject({
-        status: 'failed',
-        authorization: { dispatched: false },
-      });
-      expect(executions.some((row) => row.definitionId === 'shell.command')).toBe(false);
-      expect(existsSync(join(f.workspace, 'effect'))).toBe(false);
-    } finally {
-      await f.close();
     }
-  },
-);
+    expect(readFileSync(join(f.workspace, 'effect'), 'utf8')).toBe('once');
+  } finally {
+    await f.close();
+  }
+});

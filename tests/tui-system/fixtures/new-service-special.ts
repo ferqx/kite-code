@@ -191,16 +191,31 @@ const options: ProcessServiceOptions = {
         const controlled = new Map<string, { runId: string; sessionId: string }>();
         const resourceScopes = new Map<string, { runId: string; sessionId: string }>();
         const originalStep = selected.readStepCapabilities;
+        const jobs = new Map<JobDefinition, JobDefinition>();
+        const wrapJob = (job: JobDefinition) => {
+          const wrapped = jobs.get(job) ?? decorateJob(job);
+          jobs.set(job, wrapped);
+          return wrapped;
+        };
         const decorateExtensions = (extensions: typeof selected.extensions) =>
           extensions?.map((extension) =>
             extension.id === 'builtin.shell' && !mode?.startsWith('mcp-')
-              ? { ...extension, jobs: extension.jobs?.map(decorateJob) }
+              ? { ...extension, jobs: extension.jobs?.map(wrapJob) }
               : extension,
           );
+        const decorateBehaviors = (behaviors: typeof selected.toolBehaviors) =>
+          behaviors?.map((behavior) => {
+            const definition = jobs.get(behavior.definition as JobDefinition);
+            return definition ? { ...behavior, definition } : behavior;
+          });
         const readStep = originalStep
           ? async (input: Parameters<typeof originalStep>[0]) => {
               const step = await originalStep(input);
-              return { ...step, extensions: decorateExtensions(step.extensions) };
+              return {
+                ...step,
+                extensions: decorateExtensions(step.extensions),
+                toolBehaviors: decorateBehaviors(step.toolBehaviors),
+              };
             }
           : undefined;
         const permission = selected.permissions;
@@ -316,6 +331,7 @@ const options: ProcessServiceOptions = {
               }
             : {}),
           extensions: decorateExtensions(selected.extensions),
+          toolBehaviors: decorateBehaviors(selected.toolBehaviors),
         };
       },
     };

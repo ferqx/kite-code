@@ -1,5 +1,5 @@
 import type { AcceptCommandInput } from '../port';
-import { reconciledToolHistoryText } from '../recovery-history';
+import { matchesReconciledResult, reconciledToolHistoryText } from '../recovery-history';
 import { AgentError } from '../types';
 import { recordStoppedTools } from './cancel-operations';
 import type { SqliteOperations } from './operations';
@@ -45,8 +45,7 @@ export function closeReconciledHistory(db: SqliteOperations, input: AcceptComman
       throw new AgentError('session_recovery_required');
     const result = JSON.parse(String(tool.result_json));
     if (
-      result.code !==
-        (tool.state === 'cancelled' ? 'owner_lost_before_dispatch' : 'recovery_outcome_unknown') ||
+      !matchesReconciledResult(tool.state, result.code) ||
       result.reconciliationCommandId !== saved.command_id
     )
       throw new AgentError('session_recovery_required');

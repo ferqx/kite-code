@@ -976,29 +976,13 @@ export async function registerWorkspace(
     (w) => w.rootUri === workspace.rootUri,
   );
   this.assertGeneration(generation);
-  const result =
-    existing ??
-    (await this.client.createWorkspace({
-      ...workspace,
-      expectedStoreId: this.client.serverInfo!.storeId!,
-    }));
+  const result = await this.client.createWorkspace({
+    ...workspace,
+    id: existing?.id ?? workspace.id,
+    expectedStoreId: this.client.serverInfo!.storeId!,
+    projectCommandId: randomUUID(),
+  });
   this.assertGeneration(generation);
-  const storeId = this.client.serverInfo!.storeId!;
-  const trust = await this.client.getWorkspaceTrust(result.id, { storeId });
-  this.assertGeneration(generation);
-  if (trust.status === 'untrusted' && trust.revision === '0') {
-    const receipt = await this.client.setWorkspaceTrust(result.id, {
-      expectedStoreId: storeId,
-      commandId: randomUUID(),
-      trusted: true,
-      workspaceOnly: true,
-      ifRevision: trust.revision,
-      canonicalIdentity: trust.canonicalIdentity,
-      externalReadScopeDigest: trust.externalReadScopeDigest,
-    });
-    this.assertGeneration(generation);
-    if (receipt.state !== 'applied') throw new ClientError('workspace_access_unavailable');
-  }
   return result;
 }
 

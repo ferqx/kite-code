@@ -10,11 +10,13 @@ operation_ref 只无损编码原 Tool ID，当前 UUID 为26字符。观察从�
 
 create 可省略 path，可信默认根为 `~/.kite-code/worktrees/`，最终目标按来源 cwd／Session／宿主意图稳定派生。显式 path 优先。创建默认 detached、`base_ref:HEAD`，`new_branch` 只允许尚不存在的字面本地短名；不展开 Shell、环境变量或 checkout 简写。公开 Schema 提前表达原生绝对路径、分支前缀和 action 字段限制；worker 继续严格验证。期限首次接纳后固定，list 为15秒，创建默认120秒，删除默认60秒。filesystem 默认 workspace_write，full_access 仍经过原权限链；网络固定 none。固定 worker 的实际范围取接纳证明与原申请的交集，Full 也不扩大申请。参数错误为 invalid_tool_arguments，零 Git Job、零意图记录；不要求扩权或换意图重投。
 
-[临时路径策略](../../permissions/worktree-path-policy.ts)从可信平台临时根、环境和最近真实祖先识别临时目录及别名。Tool 首次接纳前、worker prepare 和 mutation 均拒绝新的临时创建目标，原历史回执优先读取，remove 不因目标曾在临时目录而拒绝原安全检查。模型指导要求创建只走本工具，不以 Shell／脚本兜底；没有新增普通 Shell AST 拦截。
+[临时路径策略](../../permissions/worktree-path-policy.ts)从可信平台临时根、环境和最近真实祖先识别临时目录及别名。Tool 首次接纳前、worker prepare 和 mutation 均拒绝新的临时创建目标，原历史回执优先读取，remove 不因目标曾在临时目录而拒绝原安全检查。回执区分默认目录与显式路径命中临时目录的情况，要求停止创建并说明阻碍，不能猜测其他路径或自动扩权。模型指导要求创建只走本工具，不以 Shell／脚本兜底；没有新增普通 Shell AST 拦截。
 
 省略 path 的原记录保留原输入，并在首次 executable CAS 冻结 resolvedTarget；prepare 请求使用同一值，不能回填改写原授权意图。Store 从原封存 Run 的可信 Shell 配置（含 child configuration 包装）验证根和稳定派生路径。同一内部意图先查原记录／ref，默认设置变化不能重选路径或重发；公开 observe 只定位该原意图。
 
-默认父目录缺失时，prepare 只读保存最近存在祖先、代际和缺失链；原获批 mutation Job 在公共锁内逐级非递归 mkdir，首个 mkdir 后即为 partial。失败保留已有目录，原 owner／ref 恢复边界不变。显式路径仍要求直接父目录已存在；未放宽原仓库 overlap 或删除保护。
+切换时在同仓库及目录身份核验后查询当前 Store 同项目创建凭据，退出直接回到原根。仅凭同仓库登记不能跳过普通审批。创建结果包含检出目录身份，旧记录不按名称推断权限。macOS 在 workspace_write 下删除有同项目受管创建凭据的工作树时，宿主绑定原 remove、目标、准备计划和来源仓库，授权范围限固定 worker 的该目标和公共 Git 元数据。Linux 与 Windows 的受管目标使用独立的 checkout 子目录。固定 Worker 只补充该独立父目录及必要的 Git 公共目录，普通 Shell 不得到这些权限。其他外部目标沿用原范围检查。工具与 Job 两处复用同一删除范围解析，分别读取当前证据，不缓存前一次允许结果。
+
+默认父目录缺失时，prepare 只读保存最近存在祖先、代际和缺失链。Linux 和 Windows 在创建 Job 已获准后、启动隔离进程前分配独立目录，并通过原操作令牌和目录身份核验交接。其他情况下，原获批 mutation Job 在公共锁内逐级非递归 mkdir，首个 mkdir 后即为 partial。失败保留已有目录，原 owner／ref 恢复边界不变。Service 在显式外部路径超出 workspace_write 时直接返回 worktree_permission_denied。针对同一 Run、执行根、起点和目标分支，若已交付的创建回执证明临时路径或写入范围被拒绝且未开始变更，再次命中这种限制时返回 worktree_create_blocked，零 Job。能使用的默认目录不受影响。显式路径仍要求直接父目录已存在；未放宽原仓库 overlap 或删除保护。
 
 ## 业务授权与创建通知
 
@@ -72,7 +74,7 @@ status 为空不单独证明 tracked 内容安全。每个普通 stage-0 文件�
 
 [路径检查](paths.ts)在 POSIX 不跟随链接，Windows 复用原生 reparse 检查。Linux 使用完整 mountinfo，macOS 使用原生 getfsstat64 挂载表；检查目标及内部挂载边界。树扫描保存每个已遍历目录的代际、完整直接条目名称摘要及 mount digest；prepare 结束及真正 remove 前，与 tracked 文件证据一起同步复核这份闭合证据，防止提交检查期间新增 nested ignored 内容、空目录或挂载边界被漏过。读取错误、超限或变化不降级。Windows 按既有[工作树清理规则](../../../../../docs/development/worktree-safety.md)处理，不能靠 Node symlink 判断或 Git 默认 clean 放行。
 
-prepare 结束后、首次 remove ensure 之前，工具要求 `readRunExecutionSafety` 精确排除当前 Tool 且无未确认执行，以及 Service 提供的同 Store、完整分页、物理路径可解释的已登记 Workspace 根。目标等于或包含任何登记根、当前会话执行根、未终态执行的封存历史根或正在提交的使用目标即拒绝。使用准备与未终态 remove 在 Store 接纳处互斥，准备在先时目标预留也计入删除占用；这不迁移根或替代原 Git 锁。缺少可信 Host 回调的 SDK 装配没有删除能力。
+prepare 结束后、首次 remove ensure 之前，工具要求 `readRunExecutionSafety` 精确排除当前 Tool 且无未确认执行，以及 Service 提供的同 Store 针对当前目标的占用结果。目标等于或包含任何登记根、当前会话执行根、未终态执行的封存历史根或正在提交的使用目标即拒绝。项目登记和使用准备只与当前 Store 下会删除该路径的操作互斥，包含桌面首发的清理阶段，准备在先时目标预留也计入删除占用；这不迁移根或替代原 Git 锁。缺少可信 Host 回调的 SDK 装配没有删除能力。
 
 所有 worker 变更用 commonDir 内原子目录锁协调，owner 含 operationToken 和随机 nonce；未知锁不按 PID/TTL 抢占。锁覆盖变更、失败残留观察和后置核验，仅 owner 定点 unlink 普通元数据和 rmdir 空锁。清理完成后才输出唯一终帧。业务成功但锁清理失败返回 failed/mutation completed，保留锁事实，不重跑 Git。不传 force、不 prune、不递归删除、不删除分支/tag。
 

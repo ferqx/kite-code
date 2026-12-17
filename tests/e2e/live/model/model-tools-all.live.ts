@@ -57,7 +57,12 @@ const baselineScenarios = [
   'images',
   'worktree-list',
 ];
-const scenarioNames = [...baselineScenarios, ...Object.keys(extendedToolGroups)];
+const scenarioNames = [
+  ...baselineScenarios,
+  'ordered-read-edit',
+  'precise-edit',
+  ...Object.keys(extendedToolGroups),
+];
 const extended =
   args.includes('--extended') || !!(selectedScenario && selectedScenario in extendedToolGroups);
 const selected = new Set(
@@ -115,10 +120,8 @@ const expected = [
   'spawn_agent',
   'send_agent_message',
   'follow_up_agent',
-  'wait_agent',
   'list_agents',
   'interrupt_agent',
-  'read_plan',
   'write_plan',
   'request_plan_review',
   'update_plan_progress',
@@ -187,6 +190,8 @@ try {
   const control = join(root, 'control');
   privateDirectory(control);
   const marker = randomUUID();
+  if (selected.has('ordered-read-edit'))
+    writeFileSync(join(workspace, 'AGENTS.md'), 'Synthetic project marker ' + marker + '\n');
   writeFileSync(join(workspace, 'source.txt'), 'message=before\nmode=test\n');
   writeFileSync(join(workspace, 'docs/sample.md'), 'literal needle [a-z]+\n');
   writeFileSync(join(root, 'external.txt'), `external-${marker}\n`);
@@ -735,8 +740,6 @@ try {
       sessionId: id,
       workspaceId: 'workspace',
       mode: options.mode ?? mode,
-      trusted: true,
-      nativeShellRead: process.platform === 'darwin',
     });
     const commandId = `run-${id}`;
     if (id === 'client-reconnect') cutStart = true;
@@ -761,7 +764,15 @@ try {
     const run = await waitForRun(id, commandId, options);
     // This fixture denies idle wake. When a child finishes after the parent,
     // explicitly continue the same conversation to consume the pending report.
-    if (id === 'mcp-child-followup' || id === 'mcp-parent-boundary') {
+    if (
+      [
+        'agents',
+        'agents-parallel-mail',
+        'agent-interrupt-reuse',
+        'mcp-child-followup',
+        'mcp-parent-boundary',
+      ].includes(id)
+    ) {
       const deadline = Date.now() + 120000;
       const observed = new Set<string>();
       for (;;) {
@@ -840,6 +851,70 @@ try {
     if (!selected.has(id)) return;
     try {
       const { executions, run } = await scenario(id, prompt, plan, options);
+      if (id === 'precise-edit') {
+        const tools = executions.filter((row) => row.kind === 'tool');
+        const first = tools[0];
+        check(
+          first && tools.length === 5 && tools.every((row) => row.stepId === first.stepId),
+          'precise_same_step',
+        );
+        // Independent paths can start in either order. Verify the declaration
+        // on the original response, then check each file's actual execution order.
+        const calls = requests.flatMap((trace) =>
+          trace.events.filter((event) => event.type === 'tool_call'),
+        );
+        check(
+          calls.map((call) => call.name).join(',') ===
+            'edit_file,write_file,edit_file,edit_file,read_file',
+          'precise_order',
+        );
+        for (const [path, ordinals] of [
+          ['source.txt', [0, 2, 4]],
+          ['new.txt', [1, 3]],
+        ] as const) {
+          const actual = tools.filter((row) => object(row.input).path === path);
+          check(
+            actual.length === ordinals.length &&
+              actual.every(
+                (row, index) =>
+                  row.status === 'succeeded' && row.callId === calls[ordinals[index]!]!.id,
+              ),
+            'precise_file_order',
+          );
+        }
+        check(
+          readFileSync(join(workspace, 'source.txt'), 'utf8') === 'message=done\nmode=test\n',
+          'precise_source',
+        );
+        check(readFileSync(join(workspace, 'new.txt'), 'utf8') === 'verified', 'precise_created');
+        check(
+          String(object(tools.find((row) => row.callId === calls[4]!.id)!.result).content).includes(
+            'message=done',
+          ),
+          'precise_readback',
+        );
+      }
+      if (id === 'ordered-read-edit') {
+        const tools = executions.filter((row) => row.kind === 'tool');
+        const read = tools.find((row) => row.definitionId === 'files.read');
+        const edit = tools.find((row) => row.definitionId === 'files.edit');
+        check(
+          read && edit && read.stepId === edit.stepId && tools.indexOf(read) < tools.indexOf(edit),
+          'same_response_read_edit',
+        );
+        check(
+          readFileSync(join(workspace, 'source.txt'), 'utf8') === 'message=after\nmode=test\n',
+          'edit_effect',
+        );
+        const shell = tools.find((row) => row.definitionId === 'shell.execute');
+        check(
+          shell &&
+            object(shell.input).command === 'pwd && cat AGENTS.md' &&
+            String(object(shell.result).content).includes(marker) &&
+            String(object(shell.result).content).includes(workspace),
+          'workspace_instruction_read',
+        );
+      }
       if (id === 'files-shell') {
         check(
           readFileSync(join(workspace, 'source.txt'), 'utf8') === 'message=after\nmode=test\n',
@@ -917,7 +992,10 @@ try {
         );
       }
       if (id === 'planning') {
-        const update = executions.find((execution) => execution.definitionId === 'planning.update');
+        const update = executions
+          .slice()
+          .reverse()
+          .find((execution) => execution.definitionId === 'planning.update');
         const progress = object(JSON.parse(String(object(update?.result).content)));
         check(
           progress.completePlan === true &&
@@ -989,22 +1067,31 @@ try {
   }
   await client.connect();
   await client.createWorkspace({
+    projectCommandId: 'add-synthetic-project',
     expectedStoreId,
     id: 'workspace',
     name: 'Synthetic all-tools',
     rootUri: pathToFileURL(workspace).href,
   });
   await runCase(
+    'precise-edit',
+    'Synthetic scheduler test. Submit a single parallel batch of exactly five function calls in the specified order in one response. No prior read is needed. 1. edit_file source.txt replacing message=before with message=middle. 2. write_file new.txt containing only initial with no newline. 3. edit_file source.txt replacing message=middle with message=done. 4. edit_file new.txt replacing initial with verified. 5. read_file source.txt. The host queues calls per path. Report the returned results without other calls or retries.',
+  );
+  await runCase(
+    'ordered-read-edit',
+    'This is a parallel tool call regression. The synthetic source.txt is already known to contain exactly two lines, message=before and mode=test. The edit does not need any data from the read. For the first turn, emit a single parallel batch of two independent function calls in this order: read_file({"path":"source.txt"}) and edit_file({"path":"source.txt","old_string":"message=before","new_string":"message=after"}). Do not wait between them. Separate responses cannot exercise this test. After their results, verify the current directory and project marker with one exec_command running exactly pwd && cat AGENTS.md with workspace_write and no network. Report the actual results. Stop on any failure.',
+  );
+  await runCase(
     'files-shell',
-    `Use the actual tools for this synthetic test. With exec_command run ls, rg --files docs, and rg -n -F -- '[a-z]+' docs; use filesystem:"workspace_write",network:"none". Read source.txt via read_file, use edit_file to replace old_string "message=before" with new_string "message=after", and create result.txt containing exactly verified followed by a newline using write_file. Also use read_file to read the absolute external file ${JSON.stringify(join(root, 'external.txt'))}. Then use exec_command with wait_ms:0 to start one command: echo BACKGROUND_STARTED; sleep 120 with the same workspace/no-network permissions. Use its returned numeric session_id with poll_command to see BACKGROUND_STARTED. Use terminate_session on that same session_id, and poll again only if the stop result is nonterminal. Do not relaunch the existing command. Finally report the actual search and file results, external token, and confirmed stop. Be concise.`,
+    `Use the actual tools for this synthetic test. With exec_command run ls, rg --files docs, and rg -n -F -- '[a-z]+' docs; use filesystem:"workspace_write",network:"none". Read source.txt via read_file and wait for its result. In a subsequent model turn use edit_file to replace old_string "message=before" with new_string "message=after", and create result.txt containing exactly verified followed by a newline using write_file. Also use read_file to read the absolute external file ${JSON.stringify(join(root, 'external.txt'))}. Then use exec_command with wait_ms:0 to start one command: echo BACKGROUND_STARTED; sleep 120 with the same workspace/no-network permissions. Use its returned numeric session_id with poll_command to see BACKGROUND_STARTED. Use terminate_session on that same session_id, and poll again only if the stop result is nonterminal. Do not relaunch the existing command. Finally report the actual search and file results, external token, and confirmed stop. Be concise.`,
   );
   await runCase(
     'question',
-    'Ask one material synthetic choice with ask_user: choose Alpha or Beta, put Alpha first with a description. Wait for the answer and report the actual selected label. Do not answer the question yourself or use other tools.',
+    'Ask one material synthetic choice with ask_user: offer exactly three options Alpha, Beta and Gamma in that order, each with a description. Wait for the answer and report the actual selected label. Do not answer the question yourself or use other tools.',
   );
   await runCase(
     'planning',
-    'Use all four planning tools. First read_plan. Then write_plan with plan_id coverage (omit expected_plan_ref for this first creation), title Coverage plan, body One bounded verification step, steps:[{id:"verify",title:"Run the synthetic check"}]. Read the saved plan and progress with read_plan, then request_plan_review with the exact returned plan_ref. Wait for approval. After approval use exec_command to run printf "PLAN_VERIFIED\\n" with workspace_write/no-network permissions. Mark verify completed with update_plan_progress using the actual successful exec_command execution_id as evidence, the exact returned plan_ref; the host binds the current Run, so omit run_id, progress_ref:null and complete_plan:true. Read the final plan and report actual completion. Never invent an execution identity.',
+    'Use write_plan with plan_id coverage (omit expected_plan_ref for this first creation), title Coverage plan, body One bounded verification step, steps:[{id:"verify",title:"Run the synthetic check"}]. Use only the structured write_plan result. Do not open the plan file. Immediately call request_plan_review with the exact plan_ref from that result, without decoding or reconstructing it. Wait for approval. After approval use exec_command to run printf "PLAN_VERIFIED\\n" with workspace_write/no-network permissions. Mark verify completed with update_plan_progress using the actual successful exec_command execution_id as evidence, the same plan_ref and complete_plan:true. Omit run_id. Use progress_ref:null only for the first update, then copy the latest progress_ref. Check the returned progress and report actual completion. Never invent an execution identity.',
     true,
   );
   await runCase(
@@ -1013,7 +1100,7 @@ try {
   );
   await runCase(
     'mcp',
-    'Use search_mcp type source to find the synthetic server, then search_mcp with its exact server_id and query Echo. Use call_mcp with the discovered echo_probe name and arguments:{value:"verified"}. Use search_mcp separately with type resource and prompt and the returned connection_ref. Use call_mcp with type resource and the exact resource_ref as name for synthetic://coverage/note, then with type prompt and the exact prompt_ref as name for coverage_prompt with arguments:{subject:"verified"}. Return the actual three tokens. Never reconstruct references.',
+    'Connect to the local synthetic MCP server for this test. Use search_mcp type source to find it, then search_mcp with its exact server_id and query Echo. After connection, if the tool is not yet listed, repeat the tool search with the same server_id and query Echo. Use connection_ref only for resource and prompt catalogues. Use call_mcp with the discovered echo_probe name and arguments:{value:"verified"}. Use search_mcp separately with type resource and prompt and the returned connection_ref. Use call_mcp with type resource and the exact resource_ref as name for synthetic://coverage/note, then with type prompt and the exact prompt_ref as name for coverage_prompt with arguments:{subject:"verified"}. Return the actual three tokens. Never reconstruct references.',
   );
   await runCase(
     'web',
@@ -1021,7 +1108,7 @@ try {
   );
   await runCase(
     'agents',
-    'Use all six collaborator tools. Use spawn_agent with task_name:"calculator" and message:"Calculate 17 * 19; reply with exactly 323." Wait for the accepted dispatch with wait_agent and inspect it using list_agents. Once idle, use send_agent_message with the original target and message:"For your next turn, preserve the first answer in history". Call interrupt_agent on that idle target and inspect its result. Then follow_up_agent on the same target with message:"Calculate 23 * 29; reply with exactly 667." Use wait_agent and list_agents to observe that new dispatch and read its complete result. If a child fails, report that failure without retries. Finally report both actual answers only if both runs succeeded.',
+    'Use spawn_agent with task_name:"calculator" and message:"Calculate 17 * 19; reply with exactly 323." Inspect the child using list_agents. Wait for its completion report before continuing. Once idle, use send_agent_message with the original target and message:"For your next turn, preserve the first answer in history". Call interrupt_agent on that idle target and inspect its result. Then follow_up_agent on the same target with message:"Calculate 23 * 29; reply with exactly 667." Read the second completion report when delivered. If a child fails, report that failure without retries. Finally report both actual answers only if both runs succeeded.',
   );
   await runCase(
     'images',
@@ -1090,6 +1177,8 @@ try {
       rpc,
     });
   const groups: Record<string, readonly string[]> = {
+    'precise-edit': ['edit_file', 'write_file', 'read_file'],
+    'ordered-read-edit': ['read_file', 'edit_file', 'exec_command'],
     'files-shell': [
       'read_file',
       'write_file',
@@ -1099,7 +1188,7 @@ try {
       'terminate_session',
     ],
     question: ['ask_user'],
-    planning: ['read_plan', 'write_plan', 'request_plan_review', 'update_plan_progress'],
+    planning: ['write_plan', 'request_plan_review', 'update_plan_progress'],
     skills: ['search_skills', 'load_skill', 'read_file'],
     mcp: expected.filter((name) => name.includes('mcp')),
     web: ['web_fetch'],
@@ -1107,10 +1196,7 @@ try {
     'worktree-list': ['git_worktree'],
     agents: expected.filter(
       (name) =>
-        name.endsWith('_agent') ||
-        name.endsWith('_agents') ||
-        name === 'send_agent_message' ||
-        name === 'wait_agent',
+        name.endsWith('_agent') || name.endsWith('_agents') || name === 'send_agent_message',
     ),
   };
   const required = selectedScenario

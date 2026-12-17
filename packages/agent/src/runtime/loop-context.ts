@@ -60,6 +60,7 @@ import {
   rejectedContextOverflow,
 } from './contracts';
 import type { AgentRuntime } from './core';
+import { fileCallOrder, waitForFileCall } from './file-call-order';
 
 export function createLoopContext(
   this: AgentRuntime,
@@ -167,6 +168,7 @@ export function createLoopContext(
     recoveredResponse,
     isSkillRead,
   } = liveRun;
+  let fileOrder: ReturnType<typeof fileCallOrder>;
   const loopContext: LoopContext = {
     toolFailureStreak: failureStreak,
     checkpoint: resumed?.loop,
@@ -194,6 +196,7 @@ export function createLoopContext(
     beginToolBatch: (calls, signal, cancel) => {
       liveRun.toolBatchActive = true;
       liveRun.toolBatchSize = calls.length;
+      fileOrder = fileCallOrder(calls, scope.bindings);
       fileBatches.clear();
       if (!recoveredResponse || recoveredResponse.response.toolCalls !== calls) {
         for (const batch of consecutiveFileEditCandidates(calls)) {
@@ -217,13 +220,16 @@ export function createLoopContext(
             calls.map((call) => call.id),
             signal,
             cancel,
+            fileOrder?.readiness,
           )
         : undefined;
       liveRun.toolAdmission = current;
       return {
+        complete: fileOrder?.complete,
         settled: (callId, result, dispatched) => current?.settled(callId, result, dispatched),
         finish() {
           current?.finish();
+          fileOrder = undefined;
           liveRun.toolBatchActive = false;
           liveRun.toolBatchSize = undefined;
           fileBatches.clear();
@@ -867,7 +873,7 @@ export function createLoopContext(
       const batch = fileBatches.get(call.id);
       const batchLeader = batch?.calls[0]?.id === call.id;
       if (batch && !batchLeader) {
-        const covered = (await batch.result)?.get(call.id);
+        const covered = (await waitForFileCall(batch.result, signal))?.get(call.id);
         if (covered) {
           // This advances the ordered queue only; the durable companion was not dispatched.
           liveRun.toolAdmission?.forCall(call.id)?.dispatched();
@@ -875,6 +881,8 @@ export function createLoopContext(
         }
       }
       try {
+        const dependency = fileOrder?.waits.get(call.id);
+        if (dependency) await waitForFileCall(dependency, signal);
         const decisionSources = structuredClone(liveRun.captured);
         const modelRequests = new Map(structuredClone([...liveRun.capturedRequests.entries()]));
         const decisionRequests = new Map(modelRequests);
@@ -1224,6 +1232,7 @@ export function createLoopContext(
           checkFreshness: checkToolDecision,
           checkAcceptedChildFreshness: checkToolSources,
           onRequirementsRegistered,
+          fileMutationBatch: fileOrder?.mutationBatch(call.id),
           toolAdmission: liveRun.toolAdmission?.forCall(call.id),
           toolBatchSize: liveRun.toolBatchSize,
           unavailableRecoveryVersion:

@@ -1,0 +1,101 @@
+import { expect, test } from 'bun:test';
+import { linkSync, mkdtempSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import type { ScopedBindings } from '../../../src/execution';
+import { fileCallOrder, waitForFileCall } from '../../../src/runtime/file-call-order';
+import { fileQueueKey } from '../../../src/tools/file-queue-key';
+
+const call = (id: string, name: string, path = 'a.txt') => ({
+  id,
+  name: 'files.' + name,
+  arguments: JSON.stringify({ path }),
+});
+const tools = [
+  { id: 'files.write', version: '3' },
+  { id: 'files.read', version: '5' },
+  { id: 'files.edit', version: '2' },
+];
+const bindings = (owner = 'builtin.files') =>
+  ({
+    extensions: [{ id: owner, tools }],
+    tools: new Map(tools.map((t) => [t.id, t])),
+  }) as unknown as ScopedBindings;
+test('all file operations wait only on their own path, including restored calls', async () => {
+  const calls = [
+    call('a', 'write'),
+    call('b', 'edit', 'b.txt'),
+    call('c', 'edit'),
+    call('d', 'read'),
+    call('e', 'read', 'b.txt'),
+  ];
+  expect(fileCallOrder(calls, bindings('other'))).toBeUndefined();
+  const order = fileCallOrder(calls, bindings())!;
+  expect([...order.waits.keys()]).toEqual(['c', 'd', 'e']);
+  let ready = false;
+  const done = order.waits.get('d')!.then(() => {
+    ready = true;
+  });
+  order.complete('c');
+  order.complete('b');
+  await order.waits.get('e');
+  expect(ready).toBe(false);
+  order.complete('a');
+  await done;
+  expect(ready).toBe(true);
+});
+test('independent writes can hold the response permit together, restore waits for both', async () => {
+  const order = fileCallOrder([call('a', 'write'), call('b', 'edit', 'b.txt')], bindings())!;
+  let acquired = 0,
+    released = 0;
+  const take = async () => {
+    acquired++;
+    return () => {
+      released++;
+    };
+  };
+  const signal = new AbortController().signal;
+  const [a, b] = await Promise.all(
+    ['a', 'b'].map((id) => order.mutationBatch(id)!.acquire(take, signal)),
+  );
+  expect(acquired).toBe(1);
+  a!();
+  expect(released).toBe(0);
+  b!();
+  expect(released).toBe(1);
+});
+
+test('physical aliases share the predecessor while different files stay independent', () => {
+  const root = mkdtempSync(join(tmpdir(), 'file-queue-'));
+  const file = join(root, 'a.txt'),
+    alias = join(root, 'alias.txt');
+  writeFileSync(file, 'data');
+  linkSync(file, alias);
+  try {
+    const scope = {
+      ...bindings(),
+      toolBehaviors: [{ fileQueueKey }],
+      executionRoot: { effectiveRootUri: pathToFileURL(root).href },
+    } as unknown as ScopedBindings;
+    const order = fileCallOrder(
+      [call('a', 'write'), call('b', 'read', 'alias.txt'), call('c', 'write', 'other.txt')],
+      scope,
+    )!;
+    expect([...order.waits.keys()]).toEqual(['b']);
+  } finally {
+    unlinkSync(alias);
+    unlinkSync(file);
+    rmdirSync(root);
+  }
+});
+
+test('batch-local stop leaves queued calls available for durable non-dispatch receipts', async () => {
+  const signal = new AbortController();
+  const before = Promise.withResolvers<void>();
+  const waiting = waitForFileCall(before.promise, signal.signal);
+  signal.abort({ code: 'tool_batch_stopped' });
+  before.resolve();
+  await waiting;
+  await waitForFileCall(Promise.resolve(), signal.signal);
+});

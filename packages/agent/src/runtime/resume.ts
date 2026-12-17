@@ -213,15 +213,7 @@ export async function resumeRun(
           throw new AgentError('run_configuration_mismatch');
         const originalPermissions = permissions;
         const originalReader = readStepCapabilities;
-        const modelCapabilities = prepared.modelSource?.capabilitySnapshot as
-          | { workspaceUnavailable?: boolean }
-          | undefined;
-        permissions = this.webRecoveryPermissions(
-          state,
-          originalPermissions,
-          webApprovals,
-          modelCapabilities?.workspaceUnavailable === true && !prepared.modelSource?.executionRoot,
-        );
+        permissions = this.webRecoveryPermissions(state, originalPermissions, webApprovals);
         if (originalReader)
           readStepCapabilities = async (input) => {
             const step = await originalReader(input);

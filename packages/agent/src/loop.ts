@@ -80,6 +80,7 @@ export interface LoopContext {
 }
 
 interface ToolBatch {
+  complete?(callId: string): void | Promise<void>;
   settled(callId: string, result: ToolResult, dispatched?: boolean): void | Promise<void>;
   finish(): void | Promise<void>;
 }
@@ -217,6 +218,8 @@ export async function driveLoop(
               batch.abort(error);
             }
             throw error;
+          } finally {
+            await admission?.complete?.(call.id);
           }
         }),
       );

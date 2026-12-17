@@ -634,7 +634,7 @@ export async function executeRunWithThread(
       if (configuredSources?.freezeSessionSystem) {
         // Reuse the original dispatched decision, including an empty system section.
         // Never derive an initial snapshot from a partial workspace-read check.
-        if (!sessionSystem && !selection?.workspaceRead) {
+        if (!sessionSystem && (anchors || !selection?.workspaceRead)) {
           const prefix = new SessionPrefix();
           if (anchors) {
             prefix.nativeSearch = anchors.nativeSearch;
@@ -663,15 +663,7 @@ export async function executeRunWithThread(
                 subjectId: command.subjectId,
                 signal: controller.signal,
               });
-            const first = await read(anchors.firstId);
-            prefix.restore(
-              first,
-              anchors.latestId === anchors.firstId
-                ? first
-                : anchors.latestId
-                  ? await read(anchors.latestId)
-                  : undefined,
-            );
+            await prefix.restoreAnchors(anchors, read);
           }
           scope.sessionPrefix = prefix;
           sessionSystem ??= anchors?.system ?? [...sources.values()].filter(isSystemContextSource);
@@ -685,7 +677,16 @@ export async function executeRunWithThread(
             currentRoot &&
             (currentRoot !== originalRoot || scope.sessionPrefix?.hasWorkspaceUpdate)
           ) {
-            const content = JSON.stringify({ current_workspace_root: currentRoot });
+            // Preserve the sealed system prefix. The latest root update carries only
+            // this checkout's instructions, including an empty set after a switch.
+            const content = JSON.stringify({
+              current_workspace_root: currentRoot,
+              current_project_instructions: [...sources.values()]
+                .filter(
+                  (source) => source.kind === 'project_instruction' && source.scope === currentRoot,
+                )
+                .map((source) => source.content),
+            });
             addSources([
               {
                 id: 'agent:current-workspace',
@@ -1806,6 +1807,20 @@ export async function executeRunWithThread(
               entry.requirement.runId === run.id,
           );
           const reason = (planning?.evidence as Record<string, Json> | undefined)?.reason;
+          if (reason === 'plan_child_pending') {
+            // Wait for the existing carrier, including steering and cancellation.
+            // Its terminal report must be delivered before consuming the single correction.
+            await this.changeWaits.wait(
+              cursor,
+              controller.signal,
+              Math.max(
+                0,
+                Math.min(30000, (run.deadlineAt ?? Number.MAX_SAFE_INTEGER) - Date.now()),
+              ),
+            );
+            if ((await receivePendingInputs()).applied > 0) continue complete;
+            continue;
+          }
           throw new AgentError(
             reason === 'plan_progress_unconfirmed' || reason === 'plan_revision_not_reviewed'
               ? reason

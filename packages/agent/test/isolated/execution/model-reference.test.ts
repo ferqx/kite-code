@@ -92,6 +92,35 @@ test('compact execution and MCP locators decode exact original receipts without 
     }),
   };
   expect(await mcpModelInputHint(request, scope)).toEqual({ serverId });
+  const entries: Json[] = [];
+  const review = {
+    readExecution: async () => ({
+      ...(await scope.readExecution()),
+      kind: 'tool',
+      definitionId: 'mcp.resources.list',
+      definitionVersion: '1',
+      resultRevision: '1',
+      authorization: { dispatched: true },
+    }),
+    onCatalogueReference(entry: Json) {
+      entries.push(entry);
+    },
+  };
+  expect(await mcpModelInputHint(request, review)).toEqual({ serverId });
+  expect(entries).toEqual([
+    {
+      serverId,
+      catalogueExecutionId: id,
+      catalogueTool: 'mcp.resources.list',
+      resourceRef: ref,
+      uri: 'fixture://exact',
+    },
+  ]);
+  await mcpModelInputHint(request, {
+    ...review,
+    readExecution: async () => ({ ...(await review.readExecution()), resultRevision: '2' }),
+  });
+  expect(entries).toHaveLength(1);
   await expect(mcpModelInputHint({ ...request, sessionId: 'foreign' }, scope)).rejects.toThrow(
     'tool_reference_scope_denied',
   );
@@ -269,7 +298,7 @@ test('references locate exact successful dispatched receipts and reject changed 
   ).rejects.toThrow('tool_reference_scope_denied');
 });
 
-test('real Files use complete baselines and Artifact references without implicit overwrite or replay', async () => {
+test('real Files use complete baselines and Artifact references without stale overwrite or replay', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-file-reference-')));
   const profile = { dataRoot: join(root, 'data'), profile: 'new' };
   const store = await openSqliteStore(profile),
@@ -296,45 +325,53 @@ test('real Files use complete baselines and Artifact references without implicit
       let events: ModelEvent[];
       switch (step++) {
         case 0:
-          events = call('create', 'write_file', { path: 'a', content: 'one\ntwo\n' });
+          events = call('create', 'write_file', { path: 'a.txt', content: 'one\ntwo\n' });
           break;
         case 1:
-          events = call('read', 'read_file', { path: 'a', max_lines: 1 });
+          events = call('read', 'read_file', { path: 'a.txt', limit: 1 });
           break;
         case 2:
           events = call('edit', 'edit_file', {
-            path: 'a',
+            path: 'a.txt',
             base_ref: (await succeeded('read')).value.base_ref,
-            old_text: 'two',
-            new_text: 'three',
+            old_string: 'two',
+            new_string: 'three',
           });
           break;
         case 3:
           events = call('stale', 'edit_file', {
-            path: 'a',
+            path: 'a.txt',
             base_ref: (await succeeded('read')).value.base_ref,
-            old_text: 'one',
-            new_text: 'WRONG',
+            old_string: 'one',
+            new_string: 'WRONG',
           });
           break;
         case 4:
-          events = call('overwrite', 'write_file', { path: 'a', content: 'WRONG' });
+          events = call('overwrite', 'write_file', {
+            path: 'a.txt',
+            base_ref: (await succeeded('read')).value.base_ref,
+            content: 'WRONG',
+          });
           break;
         case 5:
-          events = call('old-contract', 'write_file', { path: 'a', base: null, content: 'WRONG' });
+          events = call('old-contract', 'write_file', {
+            path: 'a.txt',
+            base: null,
+            content: 'WRONG',
+          });
           break;
         case 6:
           events = call('artifact', 'fixture_publish', {});
           break;
         case 7:
           events = call('copy', 'write_file', {
-            path: 'b',
+            path: 'b.txt',
             content_ref: modelReference('artifact', (await succeeded('artifact')).row.id, 0),
           });
           break;
         case 8:
           events = call('wrong-target', 'write_file', {
-            path: 'b',
+            path: 'b.txt',
             base_ref: (await succeeded('edit')).value.base_ref,
             content: 'WRONG',
           });
@@ -344,10 +381,10 @@ test('real Files use complete baselines and Artifact references without implicit
           break;
         case 10:
           events = call('next-run', 'edit_file', {
-            path: 'a',
+            path: 'a.txt',
             base_ref: (await succeeded('edit')).value.base_ref,
-            old_text: 'three',
-            new_text: 'four',
+            old_string: 'three',
+            new_string: 'four',
           });
           break;
         default:
@@ -362,7 +399,16 @@ test('real Files use complete baselines and Artifact references without implicit
     model,
     permissions: { authorize: async () => ({ allowed: true, revision: 'exact' }) },
     extensions: [
-      { id: 'builtin.files', version: '1', apiMajor: 1, tools: createFileTools(files) },
+      {
+        id: 'builtin.files',
+        version: '1',
+        apiMajor: 1, // Exercise internal receipt fields in this isolated adapter. The public
+        // model projection deliberately omits base_ref and content_ref.
+        tools: createFileTools(files).map((tool) => ({
+          ...tool,
+          model: { ...tool.model!, inputSchema: tool.inputSchema },
+        })),
+      },
       {
         id: 'fixture',
         version: '1',
@@ -414,8 +460,8 @@ test('real Files use complete baselines and Artifact references without implicit
     }
     const rows = await store.listExecutions('s');
     expect(rows.find((e) => e.callId === 'next-run')).toMatchObject({ status: 'succeeded' });
-    expect(readFileSync(join(root, 'a'), 'utf8')).toBe('one\nfour\n');
-    expect(readFileSync(join(root, 'b'), 'utf8')).toBe('full immutable body');
+    expect(readFileSync(join(root, 'a.txt'), 'utf8')).toBe('one\nfour\n');
+    expect(readFileSync(join(root, 'b.txt'), 'utf8')).toBe('full immutable body');
     for (const id of ['stale', 'overwrite', 'old-contract', 'wrong-target'])
       expect(rows.find((e) => e.callId === id)?.status).toBe('failed');
     expect(rows.filter((e) => e.kind === 'tool' && e.status === 'succeeded')).toHaveLength(6);

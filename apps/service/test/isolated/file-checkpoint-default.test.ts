@@ -75,7 +75,8 @@ test.each([
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'owned' });
   const userConfiguration = ownedUserConfiguration(join(root, 'home'));
   privateDirectory(profile.profilePath);
-  const { provider, requests, steps, model } = createFileCheckpointProvider();
+  const parallel = restoreMode === 'auto';
+  const { provider, requests, steps, model } = createFileCheckpointProvider({}, parallel);
   writeFileSync(
     userConfiguration.path,
     JSON.stringify({
@@ -254,18 +255,20 @@ test.each([
     }
     expect(mutations).toHaveLength(4);
     expect(mutations.every((execution) => execution.status === 'succeeded')).toBe(true);
-    expect(requests).toHaveLength(8);
-    expect(steps.get('first')).toBe(4);
-    expect(steps.get('second')).toBe(4);
+    expect(requests).toHaveLength(parallel ? 6 : 8);
+    expect(steps.get('first')).toBe(parallel ? 3 : 4);
+    expect(steps.get('second')).toBe(parallel ? 3 : 4);
     for (const request of requests)
       expect(request.tools.map((tool) => tool.function.name).sort()).toEqual([
         'ask_user',
+        'call_mcp',
         'edit_file',
         'follow_up_agent',
         'interrupt_agent',
         'list_agents',
         'read_file',
         'reinspect_images',
+        'search_mcp',
         'send_agent_message',
         'spawn_agent',
         'view_images',
@@ -280,6 +283,13 @@ test.each([
       profile: profile.profile,
       mode: 'readonly',
     });
+    if (parallel) {
+      const writes = (await reader.listExecutions('s')).filter(
+        (row) => row.definitionId === 'files.write',
+      );
+      expect(writes).toHaveLength(4);
+      expect(new Set(writes.map((row) => row.stepId)).size).toBe(2);
+    }
     const firstCommand = await client.getCommand('first'),
       firstRunId = (firstCommand.receipt as { runId: string }).runId;
     const points = await client.queryExtension('s', 'builtin.files', 'files.checkpoints', {});
@@ -513,7 +523,7 @@ test.each([
     expect(readFileSync(originalPath)).toEqual(original);
     expect(existsSync(join(workspace, 'first-created.txt'))).toBe(false);
     expect(existsSync(join(workspace, 'second-created.txt'))).toBe(false);
-    expect(requests).toHaveLength(8);
+    expect(requests).toHaveLength(parallel ? 6 : 8);
     const status = await client.queryExtension(
       's',
       'builtin.files',
@@ -577,7 +587,7 @@ test.each([
         interactionId: card.id,
       }),
     ).toEqual(acceptedCard);
-    expect(requests).toHaveLength(8);
+    expect(requests).toHaveLength(parallel ? 6 : 8);
   } finally {
     await reader?.close();
     await child?.close();

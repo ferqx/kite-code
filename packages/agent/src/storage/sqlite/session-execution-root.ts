@@ -1,3 +1,6 @@
+import { realpathSync } from 'node:fs';
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { canonicalJson } from '../../json';
 import type { FinishExecutionInput, Store } from '../port';
 import type { StartupWorktreeRoot } from '../startup-worktree';
@@ -151,54 +154,123 @@ export function getSessionExecutionRoot(
     identity: null,
   };
 }
-/** Called in one read transaction. Never return a partial occupancy list. */
+const physical = (path: string) => {
+  let current = resolve(path);
+  for (;;) {
+    try {
+      return resolve(realpathSync.native(current), relative(current, path));
+    } catch {
+      const parent = dirname(current);
+      if (parent === current) return resolve(path);
+      current = parent;
+    }
+  }
+};
+
+function contains(parent: string, child: string) {
+  const rest = relative(parent, child);
+  return !isAbsolute(rest) && rest !== '..' && !rest.startsWith('..' + sep);
+}
+
+// Registration and selection are already serialized against pending removals.
+// Resolve aliases once per location in this read transaction, never per session.
 export function listSessionExecutionRoots(
   db: SqliteOperations,
   input: Parameters<Store['listSessionExecutionRoots']>[0],
 ) {
-  if (!exact(input, ['expectedStoreId'])) fail();
+  if (!exact(input, ['expectedStoreId', 'target', 'startupReservation'])) fail();
   db.identity(input.expectedStoreId);
-  const sessions = db.rows('SELECT id FROM session ORDER BY id LIMIT 10001');
-  if (sessions.length > 10000) fail('execution_root_inventory_limit');
-  const roots: SessionExecutionRoot[] = [];
-  const seen = new Set<string>();
-  let bytes = 0;
-  const include = (root: SessionExecutionRoot) => {
-    const key = JSON.stringify([root.sessionId, root.epoch, root.effectiveRootUri]);
-    if (seen.has(key)) return;
-    bytes += Buffer.byteLength(canonicalJson(json(root)));
-    if (bytes > 1024 * 1024) fail('execution_root_inventory_limit');
-    seen.add(key);
-    roots.push(root);
+  const { target, startupReservation: own } = input;
+  if (target !== undefined && (!isAbsolute(target) || resolve(target) !== target)) fail();
+  if (
+    own &&
+    (!target || !own.sessionId || !uri(own.targetUri) || fileURLToPath(own.targetUri) !== target)
+  )
+    fail();
+  const result: Awaited<ReturnType<Store['listSessionExecutionRoots']>> = {
+    roots: [],
+    snapshotCursor: db.metadata().lastChangeCursor,
   };
-  for (const row of sessions) include(getSessionExecutionRoot(db, { sessionId: String(row.id) }));
+  const seen = new Set<string>();
+  function occupied(rootUri: string) {
+    if (!target || seen.has(rootUri)) return false;
+    seen.add(rootUri);
+    if (!uri(rootUri)) fail();
+    const path = fileURLToPath(rootUri);
+    if (path.includes('\0')) fail();
+    const overlaps = (p: string) => contains(target, p) || (!!own && contains(p, target));
+    const match = overlaps(path) ? path : physical(path);
+    if (!overlaps(match)) return false;
+    result.occupiedPath = match;
+    return true;
+  }
+  function include(root: SessionExecutionRoot) {
+    if (target) return occupied(root.effectiveRootUri);
+    const key = JSON.stringify([root.sessionId, root.epoch, root.effectiveRootUri]);
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.roots.push(root);
+    }
+    return false;
+  }
+  if (target) {
+    for (const row of db.db
+      .prepare<{ root_uri: string }, []>(
+        `SELECT DISTINCT root_uri FROM workspace w
+         WHERE json_type(metadata_json,'$.removal') IS NULL
+            OR EXISTS (SELECT 1 FROM session s WHERE s.workspace_id=w.id)`,
+      )
+      .iterate())
+      if (occupied(row.root_uri)) return result;
+  }
+  // Epoch zero without an explicit selection is covered by workspace registration.
+  const sessions = target
+    ? db.db
+        .prepare<{ id: string }, [string]>(
+          `SELECT MIN(e.scope_id) AS id FROM extension_record e
+           WHERE e.extension_id=? AND e.scope_kind='host' AND e.key='current'
+           GROUP BY json_extract(e.json,'$.effectiveRootUri')`,
+        )
+        .iterate(namespace)
+    : db.db.prepare<{ id: string }, []>(`SELECT id FROM session`).iterate();
+  for (const row of sessions)
+    if (include(getSessionExecutionRoot(db, { sessionId: row.id }))) return result;
   if (db.hasStartupWorktrees) {
     const reservations = db.rows(
       `SELECT a.session_id, a.workspace_id, a.target_uri, a.target_identity_json
        FROM startup_worktree a WHERE a.origin_store_id=? AND a.target_identity_json IS NOT NULL
-       AND a.state IN ('ready','cleaning') ORDER BY a.seq LIMIT 10001`,
+       AND a.state IN ('ready','cleaning') ORDER BY a.seq`,
       input.expectedStoreId,
     );
-    if (reservations.length > 10000) fail('execution_root_inventory_limit');
+
     for (const reservation of reservations) {
       const targetIdentity = JSON.parse(String(reservation.target_identity_json));
       if (!identity(targetIdentity) || !uri(reservation.target_uri)) fail();
-      include({
-        sessionId: String(reservation.session_id),
-        workspaceId: String(reservation.workspace_id),
-        effectiveRootUri: reservation.target_uri,
-        epoch: '1',
-        identity: targetIdentity,
-      });
+      if (
+        own &&
+        reservation.session_id === own.sessionId &&
+        reservation.target_uri === own.targetUri
+      )
+        continue;
+      if (
+        include({
+          sessionId: String(reservation.session_id),
+          workspaceId: String(reservation.workspace_id),
+          effectiveRootUri: reservation.target_uri,
+          epoch: '1',
+          identity: targetIdentity,
+        })
+      )
+        return result;
     }
   }
-  const executions = db.rows(
-    `SELECT id,session_id,json_type(decision_source_json,'$.executionRoot') AS root_type,
+  const executions = db.db.prepare<Row, []>(
+    `SELECT id,session_id,kind,adapter_id,json_type(decision_source_json,'$.executionRoot') AS root_type,
       substr(json_extract(decision_source_json,'$.executionRoot'),1,32769) AS root_json
-      FROM execution WHERE state IN ('planned','dispatching','running','outcome_unknown') ORDER BY id LIMIT 10001`,
+      FROM execution WHERE state IN ('planned','dispatching','running','outcome_unknown') ORDER BY id`,
   );
-  if (executions.length > 10000) fail('execution_root_inventory_limit');
-  for (const execution of executions) {
+
+  for (const execution of executions.iterate()) {
     const sessionId = String(execution.session_id);
     if (
       execution.root_type !== null &&
@@ -217,24 +289,38 @@ export function listSessionExecutionRoots(
       (saved.identity !== null && !equal(saved.identity, original.identity))
     )
       fail();
-    include(original);
+    if (include(original)) return result;
+    if (execution.kind !== 'tool' || execution.adapter_id !== 'git.worktree') continue;
     const reservation = candidate(db, sessionId, String(execution.id));
-    if (reservation) include(reservation.binding);
+    if (reservation && include(reservation.binding)) return result;
   }
-  return {
-    roots,
-    snapshotCursor: db.metadata().lastChangeCursor,
-  };
+  return result;
 }
 
 /** Root reservations serialize against previously planned destructive Tools. */
-export function assertNoExecutionRootRemoval(db: SqliteOperations): void {
-  if (
-    db.row(`SELECT id FROM execution WHERE kind='tool' AND adapter_id='git.worktree'
+export function assertNoExecutionRootRemoval(db: SqliteOperations, rootUri: string): void {
+  const pending = db.rows(
+    `SELECT json_extract(intent_json,'$.path') AS target FROM execution
+    WHERE origin_store_id=? AND kind='tool' AND adapter_id='git.worktree'
       AND definition_version='1' AND state IN ('planned','dispatching','running','outcome_unknown')
-      AND json_extract(intent_json,'$.action')='remove' LIMIT 1`)
-  )
-    fail('execution_root_remove_pending');
+      AND json_extract(intent_json,'$.action')='remove'`,
+    db.metadata().storeId,
+  );
+  if (db.hasStartupWorktrees) {
+    for (const row of db.rows(
+      "SELECT target_uri FROM startup_worktree WHERE state='cleaning' AND origin_store_id=? AND target_uri IS NOT NULL",
+      db.metadata().storeId,
+    ))
+      pending.push({ target: fileURLToPath(String(row.target_uri)), startup: 1 });
+  }
+  if (!pending.length) return;
+  const selected = physical(fileURLToPath(rootUri));
+  for (const { target, startup } of pending) {
+    if (typeof target !== 'string' || !isAbsolute(target)) fail('execution_root_remove_pending');
+    const path = physical(target);
+    if ((startup && contains(selected, path)) || contains(path, selected))
+      fail('execution_root_remove_pending');
+  }
 }
 
 /** Private pre-Run handoff, called in the same transaction as first-input admission. */
@@ -257,7 +343,7 @@ export function bindStartupWorktreeExecutionRoot(
     !uri(input.target.rootUri)
   )
     fail();
-  assertNoExecutionRootRemoval(db);
+  assertNoExecutionRootRemoval(db, input.target.rootUri);
   const next = {
     sessionId: previous.sessionId,
     workspaceId: previous.workspaceId,
@@ -382,6 +468,24 @@ function sourceTool(db: SqliteOperations, execution: Row): 'use' | 'exit' {
   }
   return input.action as 'use' | 'exit';
 }
+// Only finishExecution publishes a switch, atomically with success. Unlike
+// Git mutations, a dispatched but unfinished switch has no external effect.
+export function unpublishedRootSwitch(db: SqliteOperations, execution: Row) {
+  if (
+    execution.kind !== 'tool' ||
+    execution.adapter_id !== 'git.worktree' ||
+    !['dispatching', 'running'].includes(String(execution.state))
+  )
+    return false;
+  if (!['use', 'exit'].includes(JSON.parse(String(execution.intent_json))?.action)) return false;
+  try {
+    sourceTool(db, execution);
+  } catch {
+    return false;
+  }
+  return read(db, String(execution.session_id), `activation:${execution.id}`) === undefined;
+}
+
 function frontier(db: SqliteOperations, execution: Row) {
   if (
     db.row(
@@ -483,7 +587,7 @@ export function prepareSessionExecutionRoot(
     }
     // Serialize the admission of root reservations against already planned destructive Tools.
     // The opposite order is guarded by occupancy including this private reservation.
-    assertNoExecutionRootRemoval(db);
+    assertNoExecutionRootRemoval(db, input.target.rootUri);
     write(db, input.sessionId, `prepare:${input.executionId}`, value);
     db.event(input.sessionId, input.executionId, 'session.execution_root.prepared');
     return next;

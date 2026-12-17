@@ -11,7 +11,10 @@ import type {
   Store,
 } from '@kite-ai/agent/storage';
 import { createShellCommandPolicy } from '../../../../packages/agent/src/permissions/shell-command-policy';
-import { digest } from '../../../../packages/agent/src/tools/git-worktree/protocol';
+import {
+  digest,
+  worktreeIntentKey,
+} from '../../../../packages/agent/src/tools/git-worktree/protocol';
 
 const object = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value)
@@ -332,4 +335,42 @@ export async function completeJobOutput(
   assert.equal(lines.length, 1, 'worker-output-one-complete-frame');
   const frame = JSON.parse(lines[0]!);
   return { executionId, highWaterSeq, complete: true, pages, stdout, stderr, frame };
+}
+
+export function verifyWorktreeTurns(check: (value: unknown, name: string) => void) {
+  const requireOne = (tools: ExecutionRecord[], action: string) => {
+    const requested = tools.filter((tool) => object(tool.input).action === action);
+    check(
+      action === 'list' ? requested.length >= 1 : requested.length === 1,
+      `${action}-requested-operation-count`,
+    );
+    check(
+      tools.every(
+        (tool) => object(tool.input).action === action || object(tool.input).action === 'list',
+      ),
+      `${action}-only-additional-readonly-list`,
+    );
+    check(
+      tools
+        .filter((tool) => object(tool.input).action === 'list')
+        .every(
+          (tool) => tool.status === 'succeeded' && object(tool.result).outcome === 'succeeded',
+        ),
+      `${action}-verification-lists-succeeded`,
+    );
+    const tool = requested[0]!;
+    check(
+      object(tool.input).action === action &&
+        object(tool.input).key === undefined &&
+        (!['create', 'remove'].includes(action) ||
+          object(object(tool.result).details).key === worktreeIntentKey(tool.id)),
+      `${action}-exact-intent`,
+    );
+    check(
+      tool.status === 'succeeded' && object(tool.result).outcome === 'succeeded',
+      `${action}-actual-success`,
+    );
+    return tool;
+  };
+  return requireOne;
 }

@@ -2,6 +2,12 @@ import { canonicalJson } from '../json';
 import type { ModelOutputReference } from '../model-output';
 import type { Json, ToolCall } from './types';
 
+export function matchesReconciledResult(status: 'cancelled' | 'outcome_unknown', code: unknown) {
+  return status === 'cancelled'
+    ? code === 'owner_lost_before_dispatch' || code === 'recovery_switch_not_activated'
+    : code === 'recovery_outcome_unknown';
+}
+
 export function reconciledToolHistoryText(
   status: 'cancelled' | 'outcome_unknown',
   result: Record<string, Json>,

@@ -18,6 +18,7 @@ import { AgentError } from '../../storage/types';
 import { createWorkspaceFiles, type FileBaseline, type WorkspaceFiles } from '../../tools/files';
 import { computeLineDiff } from '../../tools/files-diff';
 import { createFileTools, type FileMutationCapture } from '../../tools/files-tools';
+import { beginCapture, finishCapture, withCaptureGroup } from './capture-group';
 import {
   fileCheckpointLocalEvents,
   forkKey,
@@ -502,15 +503,6 @@ export function createFileCheckpointing(options: FileCheckpointOptions) {
         boundary: scope,
         workspace,
       };
-      const key = pointKey(checkpoint.id);
-      const existing = await context.records.get(key);
-      if (existing) {
-        if (!equal(point(existing), checkpoint)) fail('checkpoint_scope_conflict');
-      } else await write(context, key, pointType, checkpoint, null);
-      const headKey = `checkpoint/${checkpoint.id}/head`;
-      const oldHead = await context.records.get(headKey);
-      if (oldHead && decode<{ state: string }>(oldHead, headType).state !== 'idle')
-        fail('checkpoint_capture_unconfirmed');
       const path = input.path.split('/').filter(Boolean).join('/');
       const recordKey = fileKey(checkpoint.id, path);
       const prior = await context.records.get(recordKey);
@@ -557,14 +549,21 @@ export function createFileCheckpointing(options: FileCheckpointOptions) {
         state: 'pending',
       };
       context.signal.throwIfAborted();
-      const head = await write(
-        context,
-        headKey,
-        headType,
-        { checkpointId: checkpoint.id, executionId: context.executionId, state: 'pending' },
-        oldHead,
-      );
-      const record = await write(context, recordKey, fileType, next, prior);
+      const { head, record } = await withCaptureGroup(context, async (group) => {
+        const key = pointKey(checkpoint.id);
+        const existing = await context.records.get(key);
+        if (existing) {
+          if (!equal(point(existing), checkpoint)) fail('checkpoint_scope_conflict');
+        } else await write(context, key, pointType, checkpoint, null);
+        const head = await beginCapture(context, group, checkpoint.id);
+        try {
+          const record = await write(context, recordKey, fileType, next, prior);
+          return { head, record };
+        } catch (error) {
+          group.unknown = true;
+          throw error;
+        }
+      });
       const value = {};
       tokens.set(value, { context, checkpoint, record, candidate, path, previous: next, head });
       return value;
@@ -589,13 +588,7 @@ export function createFileCheckpointing(options: FileCheckpointOptions) {
         state: 'captured',
       };
       await write(context, pending.record.key, fileType, next, pending.record);
-      await write(
-        context,
-        pending.head.key,
-        headType,
-        { checkpointId: pending.checkpoint.id, executionId: context.executionId, state: 'idle' },
-        pending.head,
-      );
+      await finishCapture(context, pending.checkpoint.id, pending.head, false);
       tokens.delete(value as object);
     },
     async failed(value, error, context) {
@@ -620,17 +613,7 @@ export function createFileCheckpointing(options: FileCheckpointOptions) {
         },
         current,
       );
-      await write(
-        context,
-        pending.head.key,
-        headType,
-        {
-          checkpointId: pending.checkpoint.id,
-          executionId: context.executionId,
-          state: unknown ? 'unknown' : 'idle',
-        },
-        pending.head,
-      );
+      await finishCapture(context, pending.checkpoint.id, pending.head, unknown);
       tokens.delete(value as object);
     },
   };

@@ -6,16 +6,13 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
+import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { launchPairedService } from '@kite-ai/service/paired';
 import { sessionTitleInstructions } from '../../../../packages/agent/src/business/session-title/title';
 import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
-import {
-  parseShellModelFeedback,
-  shellModelFeedbackMatchesResult,
-} from '../../../../tests/fixtures/unified-agent/shell-model-feedback';
 import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildOwnedDaemon } from '../fixtures/daemon-host-build';
 import { ptyDeadline } from '../fixtures/tui-pty';
@@ -91,14 +88,13 @@ test('built Service and actual PTY permission controls preserve exact grants and
         ),
         taskLabel = body.messages[last]!.content.replace(/^New task: /, ''),
         results = body.messages.slice(last + 1).filter((m) => m.role === 'tool');
-      const started = results.length ? parseShellModelFeedback(results[0]!.content) : undefined;
-      if (started && started.status !== 'accepted')
+      const started = results[0] && JSON.parse(results[0].content);
+      if (started && !Number.isSafeInteger(started.session_id))
         throw Error('permission_fixture_shell_not_accepted');
-      const observed =
-        results.length > 1 ? parseShellModelFeedback(results.at(-1)!.content) : undefined;
+      const observed = results.length > 1 && JSON.parse(results.at(-1)!.content);
       if (
         observed &&
-        (observed.shellId !== started!.shellId ||
+        (observed.session_id !== started.session_id ||
           !['planned', 'dispatching', 'running', 'succeeded'].includes(observed.status))
       )
         throw Error('permission_fixture_original_shell_failed');
@@ -114,10 +110,7 @@ test('built Service and actual PTY permission controls preserve exact grants and
             .all(receipt.tool_call_id ?? '') as { result_json: string }[];
           if (
             originals.length !== 1 ||
-            !shellModelFeedbackMatchesResult(
-              parseShellModelFeedback(receipt.content),
-              JSON.parse(originals[0]!.result_json),
-            )
+            JSON.parse(originals[0]!.result_json).content !== receipt.content
           )
             throw Error('permission_fixture_original_receipt_mismatch');
         }
@@ -125,11 +118,11 @@ test('built Service and actual PTY permission controls preserve exact grants and
       const call =
         results.length === 0
           ? {
-              name: 'shell_execute',
-              input: { command: "printf 'owned\\n' >> effects", background: true },
+              name: 'exec_command',
+              input: { wait_ms: 0, cmd: "printf 'owned\\n' >> effects", background: true },
             }
           : observed?.status !== 'succeeded'
-            ? { name: 'shell_wait', input: { shell_id: started!.shellId, wait_timeout_ms: 4000 } }
+            ? { name: 'poll_command', input: { session_id: started.session_id, wait_ms: 4000 } }
             : undefined;
       const delta = call
         ? {
@@ -156,7 +149,7 @@ test('built Service and actual PTY permission controls preserve exact grants and
       userConfiguration.path,
       JSON.stringify({
         modelId: 'fixed',
-        tools: ['shell.execute', 'shell.wait'].map((id) => ({ id, definitionVersion: '1' })),
+        tools: ['shell.execute', 'shell.read'].map((id) => ({ id, definitionVersion: '1' })),
         models: [
           {
             id: 'fixed',
@@ -260,7 +253,9 @@ test('built Service and actual PTY permission controls preserve exact grants and
       profile: profile.profile,
       mode: 'readonly',
     });
+    const proofArtifacts = createArtifactStore({ profile, store: proofStore });
     const proofRuntime = createRuntime({
+      artifacts: proofArtifacts,
       store: proofStore,
       permissions: { authorize: async () => ({ allowed: false, revision: 'readonly-proof' }) },
     });
@@ -315,11 +310,13 @@ test('built Service and actual PTY permission controls preserve exact grants and
     } finally {
       proofDb.close();
       await proofRuntime.close();
+      await proofArtifacts.close();
     }
 
     expect(readFileSync(join(workspace, 'effects'), 'utf8')).toBe('owned\nowned\nowned\n');
     expect(calls).toBe(10);
-    expect(reviewCalls).toBe(3);
+    // All four tasks reach review. The saved grant answers the second handoff only.
+    expect(reviewCalls).toBe(4);
     const db = new Database(profile.databasePath, { readonly: true });
     try {
       expect(

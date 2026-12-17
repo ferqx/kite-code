@@ -64,6 +64,9 @@ export function readRunExecutionSafety(
   const marker = '"rows":null',
     offset = envelope.indexOf(marker);
   const revision = createHash('sha256').update(envelope.slice(0, offset)).update('"rows":[');
+  const childReceiptIds: string[] = [];
+  const pendingChildIds: string[] = [];
+  let childCorrectionBlocked = false;
   const unconfirmedExecutionIds: string[] = [];
   let first = true,
     planningAttempted = false,
@@ -82,6 +85,25 @@ export function readRunExecutionSafety(
     if (!first) revision.update(',');
     first = false;
     const { adapter_id: definitionId, definition_version: version, dispatched, ...fact } = row;
+    if (
+      row.session_id === run.session_id &&
+      // Child carriers are runless descendants in this exact Run closure.
+      row.kind === 'job' &&
+      row.child_session_id &&
+      Number(dispatched) === 1 &&
+      ['agent/general', 'agent/explore'].includes(String(definitionId)) &&
+      ['dispatching', 'running', 'succeeded'].includes(String(row.state))
+    ) {
+      if (row.state === 'succeeded') childReceiptIds.push(String(row.id));
+      else pendingChildIds.push(String(row.id));
+    }
+    if (
+      (row.session_id !== run.session_id ||
+        row.child_session_id ||
+        (row.kind === 'tool' && !String(definitionId).startsWith('planning.'))) &&
+      ['cancelled', 'failed', 'outcome_unknown'].includes(String(row.state))
+    )
+      childCorrectionBlocked = true;
     // Definition identity is immutable. Failed admission is bound to the terminal revision.
     planningAttempted ||=
       (row.kind === 'tool' &&
@@ -135,6 +157,9 @@ export function readRunExecutionSafety(
     unconfirmedExecutionIds,
     unconfirmed: unconfirmedExecutionIds.length !== 0,
     planningAttempted,
+    ...(pendingChildIds.length ? { pendingChildIds } : {}),
+    ...(childReceiptIds.length ? { childReceiptIds } : {}),
+    ...(childCorrectionBlocked && childReceiptIds.length ? { childCorrectionBlocked } : {}),
   };
 }
 

@@ -152,6 +152,21 @@ export function TuiPermissionPanel({ controller }: { controller: TuiController }
               </>
             )}
           </Text>
+          {pending && (
+            <Text color="yellow">
+              {t('Confirm original')}{' '}
+              {pending.choice.kind === 'clear'
+                ? t(
+                    'Clear this session’s grants and all command prefixes shared across this workspace',
+                  )
+                : testDiagnostics
+                  ? terminalText(JSON.stringify(pending.choice))
+                  : pending.choice.kind === 'mode'
+                    ? `${modeLabels[pending.choice.mode]} · ${t('Future Session default:')} ${t(pending.choice.makeDefault ? 'yes' : 'no')}`
+                    : t(pending.choice.trusted ? 'Trust' : 'Untrust')}{' '}
+              {t('· Enter explicitly submits · Esc leaves unchanged')}
+            </Text>
+          )}
           <TuiPanelViewport
             rows={Math.max(
               2,
@@ -222,20 +237,7 @@ export function TuiPermissionPanel({ controller }: { controller: TuiController }
           </TuiPanelViewport>
         </>
       )}
-      {pending && (
-        <Text color="yellow">
-          {t('Confirm original')}{' '}
-          {pending.choice.kind === 'clear'
-            ? t('Clear this session’s grants and all command prefixes shared across this workspace')
-            : testDiagnostics
-              ? terminalText(JSON.stringify(pending.choice))
-              : pending.choice.kind === 'mode'
-                ? `${modeLabels[pending.choice.mode]} · ${t('Future Session default:')} ${t(pending.choice.makeDefault ? 'yes' : 'no')}`
-                : t(pending.choice.trusted ? 'Trust' : 'Untrust')}{' '}
-          {t('· Enter explicitly submits · Esc leaves unchanged')}
-        </Text>
-      )}
-      {state.permissionOutcome && (
+      {!pending && state.permissionOutcome && (
         <Text>
           {t('Original permission')}{' '}
           {testDiagnostics && terminalText(state.permissionOutcome.intent.request.commandId)}{' '}

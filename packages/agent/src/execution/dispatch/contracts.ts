@@ -172,6 +172,7 @@ export interface ExecutionScope {
   /** Core-owned interpretation of one durable human input, never a business grant. */
   humanInputInterpretation?: { inputCommandId: string; inputDigest: string };
   toolAdmission?: ToolDispatchAdmission;
+  fileMutationBatch?: import('../../runtime/file-mutation-batch').FileMutationBatch;
   fileEditBatch?: FileEditBatchPlan;
   releaseFileEditBatch?: (executions: ReadonlyMap<string, ExecutionRecord>) => void;
   checkIndependentFileEditFreshness?: () => Promise<void>;

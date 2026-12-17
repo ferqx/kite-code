@@ -182,6 +182,12 @@ function inspectWorktreeSelection(sourcePath: string, targetPath: string, author
     throw new AgentError('worktree_root_changed');
   return {
     path: target,
+    commonDirectory: {
+      path: origin.commonDir,
+      dev: origin.commonIdentity.dev,
+      ino: origin.commonIdentity.ino,
+    },
+    checkoutBirthtime: beforeTarget.birthtimeNs,
     identity: { dev: beforeTarget.dev, ino: beforeTarget.ino },
     repositoryRevision: sha256(
       JSON.stringify(
@@ -201,4 +207,29 @@ function inspectWorktreeSelection(sourcePath: string, targetPath: string, author
       ),
     ),
   };
+}
+
+// A linked checkout keeps its index and refs outside its working directory.
+// Resolve both sides of the registration against the trusted primary root.
+// Never derive authority from workdir, command text or a .git pointer alone.
+export function linkedGitWrites(project: string | undefined, cwd: string) {
+  if (!project) return;
+  try {
+    // A registered project can itself be a linked checkout. The same
+    // reciprocal Git registration binds both direct and switched checkouts.
+    if (project === cwd && !lstatSync(join(cwd, '.git'), { throwIfNoEntry: false })?.isFile())
+      return;
+    const { commonDirectory } = inspectWorktreeExecutionRoot(project, cwd);
+    if (basename(commonDirectory.path) !== '.git') {
+      // A bare common repository may have any name. Its registration
+      // alone does not establish that this is a Git metadata directory.
+      inspectPath(join(commonDirectory.path, 'HEAD'), false);
+      inspectPath(join(commonDirectory.path, 'objects'), true);
+      inspectPath(join(commonDirectory.path, 'refs'), true);
+    }
+    return [commonDirectory];
+  } catch {
+    // Non-Git workspaces and unverifiable links retain ordinary Shell scope.
+    return;
+  }
 }

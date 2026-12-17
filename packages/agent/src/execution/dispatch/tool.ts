@@ -144,10 +144,12 @@ export async function fileEditBatchExecution(
       context,
       plan.members.map(({ input }) => input),
     );
-    if (verified?.slot === plan.slot && verified.baseline === plan.baseline && verified.counts)
-      plan = Object.freeze({ ...plan, counts: Object.freeze(verified.counts) });
+    if (!verified || verified.slot !== plan.slot || verified.baseline !== plan.baseline)
+      return null;
+    if (verified.counts) plan = Object.freeze({ ...plan, counts: Object.freeze(verified.counts) });
   } catch {
     scope.signal.throwIfAborted();
+    return null;
   }
   const ids = calls.map(() => crypto.randomUUID());
   const seal: FileEditBatchSeal = {
@@ -571,6 +573,9 @@ export async function performTool(
       await (async () => {
         const toolContext: ToolContext = {
           ...context,
+          ...('run' in scope && scope.fileMutationBatch
+            ? { fileCaptureGroup: scope.fileMutationBatch.token }
+            : {}),
           ...(definition.id === 'mcp.sources.list' && scope.bindings?.capabilitySnapshot
             ? { mcpDirectorySnapshot: scope.bindings.capabilitySnapshot }
             : {}),

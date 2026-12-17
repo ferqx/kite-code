@@ -10,6 +10,7 @@ import { AgentError, type Json, type ToolCall } from '../types';
 import { userStopCommand } from './cancel-operations';
 import { verifyModelOutput } from './model-output';
 import type { SqliteOperations } from './operations';
+import { unpublishedRootSwitch } from './session-execution-root';
 import { withReconciledFrontier } from './session-reconciliation';
 
 type Row = Record<string, string | number | bigint | null>;
@@ -171,7 +172,11 @@ export function partitionRecoveryHistory(
       if (source.kind === 'model_decision' && source.modelExecutionId === batch.executionId)
         continue;
     }
-    const history = recoveryToolHistory(db, tool, includeAttempted);
+    const history = recoveryToolHistory(
+      db,
+      tool,
+      includeAttempted || unpublishedRootSwitch(db, tool),
+    );
     if (history) histories.push(history);
   }
   return { histories, stoppedBatches };

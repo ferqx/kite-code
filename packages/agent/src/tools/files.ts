@@ -966,7 +966,11 @@ export function createWorkspaceFiles(options: {
     }
     return excluded;
   }
-  function composeEditBatch(input: FileEditBatchInput, budget = max, snapshot?: FileSnapshot) {
+  function composeEditBatch(
+    input: FileEditBatchInput,
+    budget = max,
+    snapshot?: FileSnapshot,
+  ): { before: string; after: string } {
     const { replacements } = input;
     if (
       !input.base ||
@@ -993,6 +997,15 @@ export function createWorkspaceFiles(options: {
         fail('file_too_large');
       return { edit, bytes, start: original.content.indexOf(edit.find), count: 0 };
     });
+    for (const { edit, start } of matches) {
+      if (
+        !edit.replaceAll &&
+        edit.occurrences === 1 &&
+        start >= 0 &&
+        original.content.indexOf(edit.find, start + 1) !== -1
+      )
+        fail('file_edit_match_conflict');
+    }
     const pieces: string[] = [];
     let cursor = 0;
     let bytes = 0;
@@ -1023,7 +1036,20 @@ export function createWorkspaceFiles(options: {
     const tail = original.content.slice(cursor);
     if (budget !== undefined && bytes + Buffer.byteLength(tail) > budget) fail('file_too_large');
     pieces.push(tail);
-    return { before: original.content, after: pieces.join('') };
+    const after = pieces.join('');
+    // A shared publication must preserve the meaning of every ordered edit,
+    // including matches introduced across a preceding replacement boundary.
+    if (replacements.length > 1) {
+      let content = original.content;
+      for (const replacement of replacements) {
+        content = composeEditBatch({ ...input, replacements: [replacement] }, budget, {
+          ...original,
+          content,
+        }).after;
+      }
+      if (content !== after) fail('file_edit_match_conflict');
+    }
+    return { before: original.content, after };
   }
   async function editBatch(input: FileEditBatchInput) {
     return write({ path: input.path, base: input.base, content: composeEditBatch(input).after });

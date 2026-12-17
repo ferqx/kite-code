@@ -7,6 +7,17 @@ import { AgentError, type Json } from '../storage/types';
 import type { ModelInputSnapshot } from './contracts';
 import { decodeMcp, projectMcp } from './session-mcp';
 
+const unavailable = (snapshot: Json | undefined) =>
+  !!snapshot &&
+  typeof snapshot === 'object' &&
+  !Array.isArray(snapshot) &&
+  snapshot.workspaceUnavailable === true;
+
+const same = (first: ModelTool | undefined, current: ModelTool | undefined) =>
+  first &&
+  current &&
+  canonicalJson(first as unknown as Json) === canonicalJson(current as unknown as Json);
+
 type Surface = ReturnType<typeof createModelToolSurface>;
 const key = (m: ModelMessage) =>
   JSON.stringify([m.role, m.sourceIds, m.toolCallId, m.toolCalls?.map((call) => call.id)]);
@@ -15,27 +26,46 @@ const key = (m: ModelMessage) =>
 export class SessionPrefix {
   private system?: readonly ModelMessage[];
   private previous?: readonly ModelMessage[];
-  private bindingIds: readonly string[] = [];
+  private baseline?: { ids: readonly string[]; tools: readonly ModelTool[] };
   private originals = new Map<string, ModelTool>();
   private owners = new Map<string, string>();
   nativeSearch?: boolean;
   tools?: readonly ModelTool[];
 
-  restore(first: ModelInputSnapshot, previous?: ModelInputSnapshot) {
-    const context = first.metadata.context;
+  async restoreAnchors(
+    anchors: { firstId: string; latestId?: string; firstWorkspaceModelId?: string | null },
+    read: (id: string) => Promise<ModelInputSnapshot>,
+  ) {
+    const first = await read(anchors.firstId);
+    const { latestId, firstWorkspaceModelId: toolsId } = anchors;
+    const latest =
+      latestId === anchors.firstId ? first : latestId ? await read(latestId) : undefined;
+    const workspace =
+      typeof toolsId === 'string' ? (toolsId === latestId ? latest : await read(toolsId)) : toolsId;
+    this.restore(first, latest, workspace);
+  }
+
+  restore(
+    first: ModelInputSnapshot,
+    previous?: ModelInputSnapshot,
+    workspace: ModelInputSnapshot | null = first,
+  ) {
+    this.system = first.request.messages.filter((message) => message.role === 'system');
+    this.previous = previous?.request.messages;
+    // The first degraded turn preserves the system prefix, but never freezes a reduced tool list.
+    if (!workspace) return;
+    const context = workspace.metadata.context;
     if (
       !context?.toolSurface ||
       !context.toolBindingIds ||
       context.toolSurface.length !== context.toolBindingIds.length
     )
       throw new AgentError('session_prefix_unavailable');
-    for (const tool of first.request.tools) this.originals.set(tool.id, tool);
-    for (const binding of first.metadata.assembly?.tools ?? [])
+    for (const tool of workspace.request.tools) this.originals.set(tool.id, tool);
+    for (const binding of workspace.metadata.assembly?.tools ?? [])
       this.owners.set(binding.id, binding.extensionId);
     this.tools = context.toolSurface;
-    this.bindingIds = context.toolBindingIds;
-    this.system = first.request.messages.filter((message) => message.role === 'system');
-    this.previous = previous?.request.messages;
+    this.baseline = { ids: context.toolBindingIds, tools: this.tools };
   }
 
   private ownersFor(bindings: ScopedBindings) {
@@ -48,30 +78,69 @@ export class SessionPrefix {
     return owners;
   }
 
+  // Preserve original identities and order across temporary loss of a workspace.
+  // Planning is selected per Run. MCP gateways are already projected by projectMcp.
+  private project(live: Surface, current: Map<string, string>, snapshot: Json | undefined) {
+    const projected = projectMcp(live, current);
+    const baseline = this.baseline;
+    if (!baseline) return projected;
+    const restricted = unavailable(snapshot);
+    if (
+      !restricted &&
+      isDeepStrictEqual(
+        baseline.ids.filter((id) => this.owners.get(id) === 'builtin.planning'),
+        projected.ids.filter((id) => current.get(id) === 'builtin.planning'),
+      )
+    )
+      return baseline;
+    const available = restricted
+      ? new Map(projected.ids.map((id, i) => [id, projected.tools[i]]))
+      : undefined;
+    const ids: string[] = [];
+    const tools: ModelTool[] = [];
+    baseline.ids.forEach((id, index) => {
+      const owner = this.owners.get(id);
+      if (owner === 'builtin.planning') return;
+      const original = baseline.tools[index]!;
+      if (available && (owner !== current.get(id) || !same(original, available.get(id)))) return;
+      ids.push(id);
+      tools.push(original);
+    });
+    projected.ids.forEach((id, index) => {
+      if (current.get(id) !== 'builtin.planning') return;
+      const tool = projected.tools[index]!;
+      if (tools.some((t) => t.id === tool.id)) throw new AgentError('model_tool_name_collision');
+      ids.push(id);
+      tools.push(tool);
+    });
+    return { ids, tools };
+  }
+
   budgetTools(live: Surface, bindings: ScopedBindings) {
-    return this.tools ?? projectMcp(live, this.ownersFor(bindings)).tools;
+    return this.project(live, this.ownersFor(bindings), bindings.capabilitySnapshot).tools;
   }
 
   surface(live: Surface, request: ModelRequest, bindings: ScopedBindings) {
     const currentOwners = this.ownersFor(bindings);
-    if (!this.tools) {
-      const { tools: visible, ids } = projectMcp(live, currentOwners);
-      this.bindingIds = ids;
-      this.tools = JSON.parse(canonicalJson(visible as unknown as Json)) as ModelTool[];
-      for (const tool of request.tools) {
-        this.originals.set(tool.id, tool);
-        const extension = currentOwners.get(tool.id);
-        if (extension) this.owners.set(tool.id, extension);
-      }
+    const { tools: visible, ids: bindingIds } = this.project(
+      live,
+      currentOwners,
+      bindings.capabilitySnapshot,
+    );
+    const tools =
+      visible === this.baseline?.tools
+        ? visible
+        : (JSON.parse(canonicalJson(visible as unknown as Json)) as ModelTool[]);
+    for (const tool of request.tools) {
+      const extension = currentOwners.get(tool.id);
+      if (this.baseline && extension !== 'builtin.planning') continue;
+      this.originals.set(tool.id, tool);
+      if (extension) this.owners.set(tool.id, extension);
     }
-    const tools = this.tools;
-    const bindingIds = this.bindingIds;
+    if (!unavailable(bindings.capabilitySnapshot)) this.baseline ??= { ids: bindingIds, tools };
+    this.tools = tools;
     const owners = this.owners;
     const originals = this.originals;
-    const same = (first: ModelTool | undefined, current: ModelTool | undefined) =>
-      first &&
-      current &&
-      canonicalJson(first as unknown as Json) === canonicalJson(current as unknown as Json);
     return {
       ...live,
       bindingIds,

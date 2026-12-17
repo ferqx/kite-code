@@ -26,6 +26,8 @@ Host 从同 Scope 的公开 SessionView 取得原 owner，并提供当前已认�
 
 [Ink 回归](../../test/tui/execution-ink-projection.test.tsx)实际验证新建／追问卡、同 Session 两轮步骤与审批隔离及等待文案；[80×24 PTY](../../test/isolated/tui/executions.test.ts)实际验证原准确 Job 停止、完整分页输出和父普通结束后的 child 日志。新增[六工具80×24 PTY](../../test/isolated/tui/collaboration.test.ts)在真实 Service/Runtime/SQLite 上通过正式按键核双 child 独立待批、父输入保持、准确批准 A、稳定 A Session 新 Run、旧卡停止不改投 A2、准确批准 A2 与停止 B。原8秒单等待预算保留；与原完整日志门禁组合2项通过。迟到旧答案的真实桥接与冷重开零重放归 Desktop 窗口门禁，不由投影单测替代。
 
+[权限面板](permission-panel.tsx)把待确认选择放在滚动明细之前，确认期间隐藏上次回执。提交后按原权限视图刷新，消息快照正在更新时也能读回授权变化。[终端回归](../../../../apps/cli/test/isolated/tui-permissions-host.test.ts)核对会话授权、清除和在途权限切换。
+
 普通工具权限审批卡中的Esc沿原 `controller.answer(card,'deny')` 拒绝准确卡片，不取消根工作；默认 Planning 工具的计划拒绝由业务 owner 返回简要结果并停止当前轮次，客户端不把所有信息卡的 deny 一律解释为取消；Ctrl+B目标选择中的Esc仍只返回父输入，全局Ctrl+C仍是明确停止。[真实模型普通PTY](../../../../tests/e2e/live/model/collaboration-tui-window.live.ts)发现并复现过Esc错误调用根cancel，修复后在同一冻结版本三个独立样本核两真实child一批一拒、仅被拒child的原工作取消、兄弟与父正常完成、效果一次及冷客户端零重放。[按键回归](../../test/tui/controller.test.tsx)另核原卡revision、重复Esc去重、冻结选项、Deny+Enter对照及全局停止；原17文件范围137项/1094断言通过。精确模型、代码、原红与未测范围归[69/80执行记录](../../../../tests/e2e/live/model/collaboration-v1.1-cases.md)，不升级为全部TUI、冷后端或其他平台资格。
 
 模型重试提示只消费同 Store／Session／Run／root work 的实际失败前驱与 `modelRetry` 元数据；`maxAttempts=null` 表示无本地次数上限，只显示实际 attempt，历史有限上界仍显示分母。没有消息正文的真实模型失败仍显示。活动思考的尾段在完整回答之前收束一次，原 Static 历史不因进度、输入或菜单刷新重复输出。已批准计划进度保留实际标题及步骤，真实 Files 效果和 Core CAS 收据才能完成步骤。

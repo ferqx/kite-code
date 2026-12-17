@@ -7,6 +7,7 @@ import { createRuntime } from '../../../src';
 import { createToolDispatchBatch } from '../../../src/execution/tool-dispatch-admission';
 import type { ToolDefinition } from '../../../src/extensions';
 import { createPermissionPolicy } from '../../../src/permissions';
+import { openAgentLoopThread } from '../../../src/run-loop-thread';
 import { openSqliteStore } from '../../../src/sqlite';
 
 const finish: Extract<ModelEvent, { type: 'finish' }> = {
@@ -23,7 +24,13 @@ async function eventually<T>(read: () => Promise<T | undefined>): Promise<T> {
     await Bun.sleep(5);
   }
 }
-async function fixture(tools: ToolDefinition[], ask: boolean, planReadOnly = false) {
+async function fixture(
+  tools: ToolDefinition[],
+  ask: boolean,
+  planReadOnly = false,
+  paths?: string[],
+  threaded = false,
+) {
   const root = temporaryDirectory('kite-tool-admission-');
   const store = await openSqliteStore({ dataRoot: root, profile: 'admission' });
   const model = createFixedModel([
@@ -32,7 +39,7 @@ async function fixture(tools: ToolDefinition[], ask: boolean, planReadOnly = fal
         type: 'tool_call' as const,
         id: `call-${index}`,
         name: tool.id,
-        arguments: '{}',
+        arguments: paths ? JSON.stringify({ path: paths[index] }) : '{}',
       })),
       { ...finish, reason: 'tool_calls' },
     ],
@@ -72,10 +79,20 @@ async function fixture(tools: ToolDefinition[], ask: boolean, planReadOnly = fal
     }),
   });
   const runtime = createRuntime({
+    ...(threaded ? { openRunLoop: openAgentLoopThread } : {}),
     store,
     model,
     permissions,
-    extensions: [{ id: 'fixture', version: '1', apiMajor: 1, tools }],
+    ...(paths
+      ? {
+          workspaceSerialLocks: {
+            async acquire() {
+              return () => {};
+            },
+          },
+        }
+      : {}),
+    extensions: [{ id: paths ? 'builtin.files' : 'fixture', version: '1', apiMajor: 1, tools }],
   });
   const expectedStoreId = (await store.getMetadata()).storeId;
   await runtime.createWorkspace({
@@ -438,3 +455,94 @@ for (const rejection of ['schema', 'plan'] as const)
       await f.close();
     }
   });
+
+for (const threaded of [false, true])
+  for (const queued of [false, true])
+    test(`ordered admission overlaps independent files even with a queued sibling: ${queued}, threaded: ${threaded}`, async () => {
+      const release = Promise.withResolvers<void>();
+      const events: string[] = [];
+      const tools = ['files.write', 'files.edit', 'files.read'].map(
+        (name, index): ToolDefinition => ({
+          ...definition(name, async () => {
+            events.push(name);
+            if (index === 0) await release.promise;
+            events.push(name + '.done');
+            return { outcome: 'succeeded', content: name };
+          }),
+          inputSchema: {
+            type: 'object',
+            properties: { path: { type: 'string' } },
+            required: ['path'],
+            additionalProperties: false,
+          },
+          ...(index < 2
+            ? { resources: { serial: { scope: 'workspace', key: 'files.mutation' } } }
+            : {}),
+        }),
+      );
+      const f = await fixture(
+        tools,
+        false,
+        false,
+        queued ? ['a.txt', 'a.txt', 'b.txt'] : ['a.txt', 'b.txt', 'a.txt'],
+        threaded,
+      );
+      const independent = queued ? 'files.read' : 'files.edit';
+      const dependent = queued ? 'files.edit' : 'files.read';
+      try {
+        await eventually(async () => events.includes(independent + '.done') || undefined);
+        expect(events).toEqual(['files.write', independent, independent + '.done']);
+        release.resolve();
+        await f.runtime.waitForCommand('work', { timeoutMs: 3000 });
+        expect(events.slice(3)).toEqual(['files.write.done', dependent, dependent + '.done']);
+      } finally {
+        release.resolve();
+        await f.close();
+      }
+    });
+
+test('a ready second file advances without crossing an approval or the next tool boundary', async () => {
+  const a = Promise.withResolvers<void>();
+  const b = Promise.withResolvers<void>();
+  const controller = new AbortController();
+  const batch = createToolDispatchBatch(
+    ['a', 'b', 'aa', 'bb', 'shell'],
+    controller.signal,
+    () => controller.abort(),
+    new Map([
+      ['a', undefined],
+      ['b', undefined],
+      ['aa', a.promise],
+      ['bb', b.promise],
+    ]),
+  );
+  const events: string[] = [];
+  const done = Promise.all(
+    ['a', 'b', 'aa', 'bb', 'shell'].map(async (id) => {
+      await batch.forCall(id)!.wait();
+      events.push(id);
+    }),
+  );
+  try {
+    await eventually(async () => events.length === 1 || undefined);
+    expect(events).toEqual(['a']);
+    batch.forCall('a')!.dispatched();
+    await eventually(async () => events.includes('b') || undefined);
+    b.resolve();
+    await Bun.sleep(10);
+    expect(events).toEqual(['a', 'b']);
+    batch.forCall('b')!.dispatched();
+    await eventually(async () => events.includes('bb') || undefined);
+    batch.forCall('bb')!.dispatched();
+    a.resolve();
+    await eventually(async () => events.includes('aa') || undefined);
+    expect(events).toEqual(['a', 'b', 'bb', 'aa']);
+    batch.forCall('aa')!.dispatched();
+    await done;
+    expect(events.at(-1)).toBe('shell');
+  } finally {
+    a.resolve();
+    b.resolve();
+    batch.finish();
+  }
+});
