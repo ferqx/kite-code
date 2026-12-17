@@ -288,7 +288,7 @@ export function registerNavigationTests() {
       expect(f.calls.filter((call) => call.method === 'settings.plugins.mcp.read')).toMatchObject([
         { workspaceId: 'w', sessionId: 'b', pluginId: 'notion-id' },
       ]);
-      expect(f.dom.window.document.querySelector('.kite-connection-dialog')).toBeNull();
+      expect(f.dom.window.document.querySelector('[role="dialog"]')).toBeNull();
       expect(f.dom.window.document.querySelector('.plugin-page-editor')?.textContent).toContain(
         '已授权 Notion',
       );
@@ -345,7 +345,7 @@ export function registerNavigationTests() {
       await f.until(() => !!f.host.querySelector('[aria-label="试用 Notion"]'));
       expect(
         f.host.querySelector('[data-marketplace-entry="kite-apps:notion"]')?.textContent,
-      ).toContain('已安装');
+      ).toContain('已连接');
       await f.click('试用 Notion');
       await f.until(
         () => f.host.querySelector('[data-prompt-mention="plugin"]')?.textContent === '@Notion',

@@ -122,7 +122,12 @@ export {
 export type { ConversationHistoryStart } from './conversation-window';
 export { DockSectionHeading } from './DockSectionHeading';
 export { DesktopDiagnosticsProvider, useDesktopDiagnostics } from './diagnostics';
-export { CommittedErrorFeedback, ErrorFeedbackContext, useErrorFeedback } from './error-feedback';
+export {
+  CommittedErrorFeedback,
+  ErrorFeedbackContext,
+  useErrorFeedback,
+  useToastFeedback,
+} from './error-feedback';
 export { FileChanges, FileDiff } from './FileChanges';
 export {
   ApplicationConfirmationDialog,

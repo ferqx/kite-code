@@ -34,7 +34,6 @@ export function NativeAppControls({
   recent,
   recovery,
   next,
-  onUse,
   onAction,
   onCancel,
   cancelling,
@@ -53,7 +52,6 @@ export function NativeAppControls({
   name: string;
   hasSession: boolean;
   loginDuringConnect?: boolean;
-  onUse?(): void;
   origin?: string;
   facts?: Facts;
   reading: boolean;
@@ -296,17 +294,6 @@ export function NativeAppControls({
                   </p>
                 )}
                 <div className="plugin-settings-mcp-actions">
-                  {ready && onUse && (
-                    <Button
-                      className="primary"
-                      type="button"
-                      size="sm"
-                      onClick={onUse}
-                      disabled={reading || !!busy}
-                    >
-                      {uiText('referenceInChat')}
-                    </Button>
-                  )}
                   {next && !ready && (
                     <Button
                       className="primary"
@@ -315,11 +302,11 @@ export function NativeAppControls({
                       disabled={blocked}
                       onClick={(event) => onAction(next, event.currentTarget)}
                     >
-                      <ButtonSpinner active={busy === next} />
+                      <ButtonSpinner active={busy === next && observed?.phase !== 'cancelled'} />
                       {message}
                     </Button>
                   )}
-                  {(!ready || !onUse) && facts.canClearAuthorization && !token && (
+                  {facts.canClearAuthorization && !token && (
                     <Button
                       type="button"
                       size="sm"
@@ -330,7 +317,7 @@ export function NativeAppControls({
                       {uiText('revokeAuthorization')}
                     </Button>
                   )}
-                  {(!ready || !onUse) && configured && token && (
+                  {configured && token && (
                     <DropdownMenu modal={false}>
                       <DropdownMenuTrigger asChild>
                         <Button

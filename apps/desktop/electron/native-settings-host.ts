@@ -3,16 +3,13 @@ import type { IpcMainEvent, IpcMainInvokeEvent, WebContentsView } from 'electron
 import { type NativeReply, nativeEventChannel } from '../src/native-bridge';
 import { isNativeMarketRepositoryUrl } from '../src/native-market-repository-url';
 import {
-  isNativePluginDialog,
   isNativeSettingsIntent,
   isNativeSettingsRelease,
   isNativeSettingsReply,
   isNativeSettingsRequest,
   isNativeSettingsState,
   isProfilePluginRequest,
-  matchesNativeSettingsPluginSession,
   type NativeSettingsAction,
-  type NativeSettingsPluginSession,
   type NativeSettingsRequest,
   type NativeSettingsState,
   nativeSettingsActionChannel,
@@ -59,14 +56,8 @@ export function createNativeSettingsHost(options: {
   const action = (value: NativeSettingsAction) => {
     if (!root.isDestroyed()) root.send(nativeSettingsActionChannel, value);
   };
-  const pluginDialog = (value: NativeSettingsState) =>
-    isNativePluginDialog(value.pluginRoute?.target);
-  const presentation = (value: NativeSettingsState) =>
-    pluginDialog(value) ? value : { ...value, theme: options.theme() };
-  const finish = (
-    type: 'retired' | 'unavailable' = 'retired',
-    usePlugin?: NativeSettingsPluginSession,
-  ) => {
+  const presentation = (value: NativeSettingsState) => ({ ...value, theme: options.theme() });
+  const finish = (type: 'retired' | 'unavailable' = 'retired') => {
     if (!state) return;
     const { instanceId } = state;
     state = null;
@@ -76,7 +67,7 @@ export function createNativeSettingsHost(options: {
     progressIds.clear();
     surface.setActive(false);
     send();
-    action(usePlugin ? { instanceId, type: 'use-plugin', scope: usePlugin } : { instanceId, type });
+    action({ instanceId, type });
   };
   const surface = createNativeModalSurface({
     ...options,
@@ -122,7 +113,7 @@ export function createNativeSettingsHost(options: {
     state = presentation(value);
     // Reserve input before the overlay's first frame. Do not resize or hide underlying views.
     // Plugin triggers live in Root even when a browser view had native focus.
-    surface.setActive(true, pluginDialog(value));
+    surface.setActive(true);
     void surface
       .prepare()
       .then(() => {
@@ -175,20 +166,6 @@ export function createNativeSettingsHost(options: {
       closing
     )
       return;
-    if (
-      (intent.type === 'return-to-plugin-session' || intent.type === 'use-plugin') &&
-      !matchesNativeSettingsPluginSession(intent.scope, state)
-    )
-      return;
-    if (intent.type === 'use-plugin') {
-      if (state.pluginRoute?.target.kind === 'connect') finish('retired', intent.scope);
-      return;
-    }
-    if (intent.type === 'close' && pluginDialog(state)) {
-      // Release Root's inert flag before its renderer tries to focus the original input.
-      finish();
-      return;
-    }
     if (intent.type === 'close') closing = true;
     action({ ...intent, instanceId: state.instanceId });
   };

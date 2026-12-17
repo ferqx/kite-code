@@ -69,6 +69,7 @@ export function useTranscript(
   navigationActions: ReturnType<typeof useDesktopNavigation>,
   conversationInput: ReturnType<typeof useConversationInput>,
 ) {
+  const interactionText = useTranslation('interaction');
   const modelInputText = useTranslation('modelInput');
   const {
     preparing,
@@ -87,6 +88,7 @@ export function useTranscript(
     approvalPresentation,
     generation,
     readLifecycle,
+    dispatchingQuestions,
     setDispatchingQuestions,
     showOperationMessage,
     diagnostics,
@@ -702,11 +704,13 @@ export function useTranscript(
         row.interaction.id === interaction.id &&
         row.interaction.revision === interaction.revision,
     );
+    const dispatch = dispatchingQuestions.get(draftKey);
     const currentSubmission = state?.interactionSubmissions.find(
       (row) => questionDraftKey(row.interaction) === draftKey,
     );
     return (
       <InteractionCard
+        pendingQuestion={dispatch === 'settled' ? undefined : dispatch}
         compactApproval={embedded}
         inlinePlanReview={planReview}
         planAnswerPaused={planReview && !!answerUnavailable}
@@ -817,13 +821,24 @@ export function useTranscript(
                 } as const;
                 if (backgroundQuestion) {
                   const epoch = readLifecycle.current.epoch;
-                  setDispatchingQuestions((previous) => new Set(previous).add(draftKey));
-                  const showFailure = () => {
+                  setDispatchingQuestions((previous) =>
+                    new Map(previous).set(
+                      draftKey,
+                      answer.kind === 'question' && answer.answers === null
+                        ? 'alternative'
+                        : 'submit',
+                    ),
+                  );
+                  const showFailure = (unknown = false) => {
                     if (
                       isCurrentRead(answerGeneration, epoch, answerView) &&
                       selected.current === selection.session.id
                     )
-                      showOperationMessage(displayText('activity', 'answerNotSavedYouCanStopThe'));
+                      showOperationMessage(
+                        unknown
+                          ? interactionText('answerSubmissionUnconfirmed')
+                          : displayText('activity', 'answerNotSavedYouCanStopThe'),
+                      );
                   };
                   void (async () => {
                     try {
@@ -838,13 +853,19 @@ export function useTranscript(
                         )
                       )
                         showFailure();
+                      else showFailure(true);
                     } finally {
-                      // Keep the dismissal until Main owns the submitted card or the read recovers.
+                      setDispatchingQuestions((previous) =>
+                        previous.has(draftKey)
+                          ? new Map(previous).set(draftKey, 'settled')
+                          : previous,
+                      );
+                      // Keep the answer locked until Main owns the submitted card or the read recovers.
                       await refresh()
                         .then(() => {
                           setDispatchingQuestions((previous) => {
                             if (!previous.has(draftKey)) return previous;
-                            const next = new Set(previous);
+                            const next = new Map(previous);
                             next.delete(draftKey);
                             return next;
                           });
@@ -1548,6 +1569,7 @@ export function useTranscript(
         onSelect={select}
       />
       <NativeSessionPanel
+        onDeleteResult={desktopState.directoryRemovalFeedback.report}
         bridge={bridge}
         generation={state?.generation ?? generation.current}
         selection={selection}
@@ -1737,6 +1759,7 @@ export function useTranscript(
           ?.displayName ?? initialFirstTitle)
       : undefined;
   const scheduledTaskProps = useNativeScheduledTasks({
+    onDeleted: () => showOperationMessage(displayText('activity', 'scheduledTaskDeleted')),
     bridge,
     generation: state?.generation ?? 0,
     storeId: directory?.storeId,

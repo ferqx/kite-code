@@ -1791,6 +1791,7 @@ test('library preview owns the right side throughout source selection and ignore
     expect(f.query('aside[aria-label="资料预览"]')).toBeNull();
     const [, cancel] = await openActions();
     await act(async () => cancel!.click());
+    expect(f.dom.window.document.querySelector('.native-toast-card')).toBeNull();
     expect(f.query('.output-library-file')).not.toBeNull();
     f.hold();
     await act(async () => f.query<HTMLButtonElement>('.output-library-file').click());
@@ -1823,6 +1824,9 @@ test('library preview owns the right side throughout source selection and ignore
     const [, remove] = await openActions();
     await act(async () => remove!.click());
     await f.until(() => !f.query('.output-library-file'));
+    expect(f.dom.window.document.querySelector('.native-toast-card p')?.textContent).toBe(
+      '文件已删除',
+    );
     expect(f.query('aside[aria-label="资料预览"]')).toBeNull();
     expect(summaryAppearances).toBe(0);
     expect(actions.slice(1)).toEqual([

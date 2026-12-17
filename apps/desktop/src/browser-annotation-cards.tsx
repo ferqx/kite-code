@@ -1,4 +1,4 @@
-import { Button, Textarea } from '@kite-ai/ui/desktop';
+import { Button, Textarea, useErrorFeedback } from '@kite-ai/ui/desktop';
 import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useState } from 'react';
 import type { BrowserAnnotationDrafts, BrowserNoteDraft } from './browser-annotation-drafts';
@@ -13,10 +13,14 @@ function NoteCard({
   scope: string;
 }) {
   const uiText = useTranslation('activity');
+  const report = useErrorFeedback();
 
   const [editing, setEditing] = useState(false),
     [text, setText] = useState(item.note);
   const locked = owner.locked(scope, item.id) || item.status === 'preparing';
+  function removeAnnotation() {
+    if (!owner.remove(scope, item.id)) report?.(uiText('removalFailed'));
+  }
   return (
     <article className="browser-note-card">
       <div className="browser-note-thumb">
@@ -89,12 +93,7 @@ function NoteCard({
               {uiText('edit')}
             </Button>
           )}
-          <Button
-            size="xs"
-            type="button"
-            disabled={locked}
-            onClick={() => owner.remove(scope, item.id)}
-          >
+          <Button size="xs" type="button" disabled={locked} onClick={removeAnnotation}>
             {uiText('delete')}
           </Button>
         </div>

@@ -47,6 +47,7 @@ test('managed MCP rejects a mismatched source and stale Session; only queries th
       expect(button('连接 MCP')).toBeDefined();
       await press(button('登录 MCP'));
       const login = button('在外部浏览器登录').closest('[role="dialog"]')!;
+      expect(login.classList.contains('compact-dialog')).toBe(true);
       expect(login.classList.contains('dialog-prompt')).toBe(true);
       expect(login.querySelector('.dialog-title')?.textContent).toBe('MCP 登录');
       expect(login.querySelector('bdi')?.textContent).toBe('Docs');
@@ -191,7 +192,7 @@ test('same-name markets expose their exact origin without changing standalone en
   };
   let installed = [remotePlugin, fork, standalone];
   await settingsFixture(
-    async ({ render, back, send, button, doc }) => {
+    async ({ render, back, send, button, doc, toasts }) => {
       await render('workspace-a', 'session-a');
       await press(button('应用'));
       await press(settingsTab(doc, 'MCP'));
@@ -225,6 +226,7 @@ test('same-name markets expose their exact origin without changing standalone en
       await press(button('管理 modern-web-guidance · GoogleChrome/modern-web-guidance'));
       expect(editor.textContent).toContain('GoogleChrome/modern-web-guidance');
       await pluginActions(doc, '移除插件');
+      expect(toasts).toEqual(['插件已移除']);
       expect(send.at(-1)).toMatchObject({
         method: 'settings.plugins.remove',
         pluginId: 'package',

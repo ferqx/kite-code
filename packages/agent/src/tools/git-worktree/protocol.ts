@@ -235,34 +235,38 @@ export function parseGitWorktreeRequest(
     ...(fields.action === 'list' && filesystem !== undefined ? { filesystem } : {}),
   });
 }
+const gitWorktreeCreateProperties = {
+  path: {
+    type: 'string',
+    minLength: 1,
+    maxLength: limits.pathBytes,
+    pattern: process.platform === 'win32' ? '^(?:[A-Za-z]:[\\\\/]|\\\\\\\\)' : '^/',
+    description: 'Native absolute target path; omitted create uses the persistent host root.',
+  },
+  baseRef: {
+    type: 'string',
+    minLength: 1,
+    maxLength: 256,
+    pattern: '^[^\\u0000]+$',
+    description: 'Git branch or commit, not a file baseline reference; defaults to HEAD.',
+  },
+  newBranch: {
+    type: 'string',
+    minLength: 1,
+    maxLength: limits.payloadBytes,
+    pattern: '^(?!refs/)(?!-)(?!.*@\\{)[^\\u0000]+$',
+  },
+  timeoutMs: { type: 'integer', minimum: 1000, maximum: 600000 },
+  filesystem: { enum: ['workspace_write', 'full_access'] },
+} satisfies Record<string, Json>;
+
 export const gitWorktreeModelSchema: Json = {
   type: 'object',
   additionalProperties: false,
   required: ['action'],
   properties: {
     action: { enum: ['list', 'create', 'remove', 'observe', 'use', 'exit'] },
-    path: {
-      type: 'string',
-      minLength: 1,
-      maxLength: limits.pathBytes,
-      pattern: process.platform === 'win32' ? '^(?:[A-Za-z]:[\\\\/]|\\\\\\\\)' : '^/',
-      description: 'Native absolute target path; omitted create uses the persistent host root.',
-    },
-    baseRef: {
-      type: 'string',
-      minLength: 1,
-      maxLength: 256,
-      pattern: '^[^\\u0000]+$',
-      description: 'Git branch or commit, not a file baseline reference; defaults to HEAD.',
-    },
-    newBranch: {
-      type: 'string',
-      minLength: 1,
-      maxLength: limits.payloadBytes,
-      pattern: '^(?!refs/)(?!-)(?!.*@\\{)[^\\u0000]+$',
-    },
-    timeoutMs: { type: 'integer', minimum: 1000, maximum: 600000 },
-    filesystem: { enum: ['workspace_write', 'full_access'] },
+    ...gitWorktreeCreateProperties,
     operationRef: {
       type: 'string',
       pattern: '^gw_(?:u[A-Za-z0-9_-]{22}|s[A-Za-z0-9_-]+)$',
@@ -286,6 +290,20 @@ export const gitWorktreeModelSchema: Json = {
       },
     },
     { properties: { action: { const: 'observe' } }, required: ['operationRef'], maxProperties: 2 },
+  ],
+};
+/** Narrow the model catalogue without changing the stored tool input contract. */
+export const gitWorktreePublicModelSchema: Json = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['action'],
+  properties: {
+    action: { enum: ['create', 'exit'] },
+    ...gitWorktreeCreateProperties,
+  },
+  oneOf: [
+    { properties: { action: { const: 'create' } } },
+    { properties: { action: { const: 'exit' } }, maxProperties: 1 },
   ],
 };
 function path(value: unknown): value is string {

@@ -474,6 +474,7 @@ export function desktopToolPresentation(
     Pick<
       Partial<NativeToolMessageFact>,
       | 'label'
+      | 'worktreeAction'
       | 'mcpAppId'
       | 'mcpConnection'
       | 'status'
@@ -515,6 +516,23 @@ export function desktopToolPresentation(
   const namedMcp = server && !/^mcp-[a-f0-9]{64}$/.test(server);
   const agentMessage = known && fact.definitionId === 'task.message';
   const delivery = agentMessageDeliveryLabel(fact);
+  const worktreeTitle =
+    known && fact.definitionId === 'git.worktree' && fact.worktreeAction
+      ? displayText(
+          'activity',
+          (
+            {
+              create: 'toolFactsWorktreeCreate',
+              list: 'toolFactsWorktreeList',
+              observe: 'toolFactsWorktreeObserve',
+              remove: 'toolFactsWorktreeRemove',
+              use: 'toolFactsWorktreeUse',
+              exit: 'toolFactsWorktreeExit',
+            } as const
+          )[fact.worktreeAction],
+        )
+      : undefined;
+
   return {
     ...(known && fact.definitionId.startsWith('browser.')
       ? {
@@ -594,7 +612,7 @@ export function desktopToolPresentation(
             : label
               ? fact.agentDispatchAcceptanceUnknown
                 ? displayText('activity', 'acceptanceUnknown', [label[1]])
-                : label[1]
+                : (worktreeTitle ?? label[1])
               : mcp
                 ? namedMcp
                   ? [
@@ -909,6 +927,76 @@ export function authorizationApproval(
   };
 }
 
+function desktopWorktreeSummary(
+  fact: Pick<NativeToolMessageFact, 'definitionId' | 'definitionVersion' | 'status'> &
+    Pick<Partial<NativeToolMessageFact>, 'worktreeAction' | 'worktreeSummary'>,
+): string | undefined {
+  const result = fact.worktreeSummary;
+  if (
+    fact.definitionId !== 'git.worktree' ||
+    fact.definitionVersion !== '1' ||
+    fact.status !== 'succeeded' ||
+    !result ||
+    result.action !== fact.worktreeAction
+  )
+    return;
+  const count = result.count;
+  const paths = result.paths ?? [];
+  const lines: string[] = [];
+  if (result.action === 'observe') {
+    if (result.originalAction) {
+      const operations = {
+        list: 'toolFactsWorktreeList',
+        create: 'toolFactsWorktreeCreate',
+        remove: 'toolFactsWorktreeRemove',
+      } as const;
+      const operation = displayText('activity', operations[result.originalAction]);
+      const status =
+        result.originalOutcome === 'succeeded'
+          ? displayText('activity', 'success')
+          : result.originalOutcome === 'failed'
+            ? displayText('activity', 'toolFactsWorktreeSummaryFailed')
+            : result.originalOutcome === 'cancelled'
+              ? displayText('activity', 'cancelled')
+              : displayText('activity', 'outcomeUnknown');
+      lines.push(displayText('activity', 'toolFactsWorktreeSummaryOriginal', [operation, status]));
+    } else lines.push(displayText('activity', 'toolFactsWorktreeSummaryObserved'));
+  } else if (result.action !== 'list') {
+    const keys = {
+      create: 'toolFactsWorktreeSummaryCreated',
+      remove: 'toolFactsWorktreeSummaryRemoved',
+      use: 'toolFactsWorktreeSummaryUsed',
+      exit: 'toolFactsWorktreeSummaryExited',
+    } as const;
+    lines.push(
+      displayText(
+        'activity',
+        result.entered
+          ? 'toolFactsWorktreeSummaryCreatedAndEntered'
+          : result.entryUnconfirmed
+            ? 'toolFactsWorktreeSummaryEntryUnconfirmed'
+            : keys[result.action],
+      ),
+    );
+  }
+  if (count !== undefined)
+    lines.push(displayText('activity', 'toolFactsWorktreeSummaryCount', [count]));
+  if (paths.length) lines.push(...paths);
+  if (count !== undefined && count > paths.length && paths.length)
+    lines.push(displayText('activity', 'toolFactsWorktreeSummaryMore', [count - paths.length]));
+  if (result.path)
+    lines.push(displayText('activity', 'toolFactsWorktreeSummaryDirectory', [result.path]));
+  if (result.branch)
+    lines.push(displayText('activity', 'toolFactsWorktreeSummaryBranch', [result.branch]));
+  else if (result.branch === null)
+    lines.push(displayText('activity', 'toolFactsWorktreeSummaryDetached'));
+  if (result.head)
+    lines.push(
+      displayText('activity', 'toolFactsWorktreeSummaryCommit', [result.head.slice(0, 12)]),
+    );
+  return lines.join('\n');
+}
+
 export function desktopToolMessage(
   fact: Pick<NativeToolMessageFact, 'definitionId' | 'definitionVersion' | 'status' | 'target'> &
     Pick<
@@ -946,6 +1034,8 @@ export function desktopToolMessage(
       | 'shellJobSettlement'
       | 'failureOperation'
       | 'worktreeFailure'
+      | 'worktreeAction'
+      | 'worktreeSummary'
       | 'mcpAppId'
       | 'mcpConnection'
       | 'label'
@@ -955,6 +1045,11 @@ export function desktopToolMessage(
 ): DesktopMessage {
   const shell = desktopShell(fact, text);
   const worktreeIssue = desktopWorktreeFailure(fact);
+  const worktreeSummary = desktopWorktreeSummary(fact);
+  const suppressRawWorktree =
+    fact.definitionId === 'git.worktree' &&
+    fact.definitionVersion === '1' &&
+    /^[\s\uFEFF]*[[{]/u.test(text);
   const mcpTool = /^mcp\.[A-Za-z0-9_-]{1,128}\.[a-f0-9]{32}$/u.test(fact.definitionId);
   const knownDefinition =
     Object.hasOwn(labels, fact.definitionId) &&
@@ -1052,8 +1147,12 @@ export function desktopToolMessage(
       (fact.definitionId === 'mcp.connect' && fact.mcpConnection?.connected)
         ? ''
         : (searchError ??
+          worktreeSummary ??
           waitText ??
-          (shell && (fact.shellResultVerified || /^[\s\uFEFF]*[[{]/u.test(text)) ? '' : text)),
+          (suppressRawWorktree ||
+          (shell && (fact.shellResultVerified || /^[\s\uFEFF]*[[{]/u.test(text)))
+            ? ''
+            : text)),
     ...(waitText ? { agentWait: true as const } : {}),
     ...(fact.mcpLogin ? { mcpLogin: fact.mcpLogin } : {}),
     ...(fact.mcpLoginFailure ? { mcpLoginFailure: fact.mcpLoginFailure } : {}),

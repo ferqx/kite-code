@@ -665,7 +665,14 @@ export async function verifyPageNavigation(
             )
               taskViewIssues.push('Task return link outside its navigation state');
             const toast = document.querySelector('.native-toast-card')?.textContent;
-            if (toast) taskViewIssues.push(toast);
+            if (
+              toast &&
+              !(
+                toast === '定时任务已删除' &&
+                !document.querySelector('.scheduled-card[aria-label="每月报告"]')
+              )
+            )
+              taskViewIssues.push(toast);
             if (document.documentElement.dataset.platform === 'macos') {
               const header = document.querySelector('.client-main-panel > .session-header');
               scheduledBorders.push(header ? getComputedStyle(header).boxShadow : 'missing header');
@@ -977,6 +984,7 @@ export async function verifyPageNavigation(
         .getByRole('button', { name: '删除', exact: true })
         .click();
       await expect(monthlyTask).toHaveCount(0);
+      await expect(page.locator('.native-toast-card')).toHaveText('定时任务已删除');
       await expect(forward).toBeDisabled();
       await taskSearch.clear();
       await allTasks.click();
@@ -1028,7 +1036,8 @@ export async function verifyPageNavigation(
       const { width, height } = page.viewportSize()!;
       assert.deepEqual(await overlay.boundingBox(), { x: 0, y: 0, width, height });
       for (const { x, y, width, height } of [backBounds, sidebarBounds]) {
-        const point = { x: x + width / 2, y: y + height / 2 };
+        // The centered form can cover the middle of the sidebar button in narrow windows.
+        const point = { x: x + Math.min(12, width / 2), y: y + height / 2 };
         assert.equal(
           await overlay.evaluate(
             (node, point) => document.elementFromPoint(point.x, point.y) === node,

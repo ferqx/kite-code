@@ -10,7 +10,6 @@ import {
 } from '@kite-ai/ui/desktop';
 import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { type RefObject, useRef, useState } from 'react';
-import { StoreIcon } from './native-plugin-storefront';
 import { LoginNeedsReview } from './native-storefront-mcp';
 
 import './native-mcp-login-dialog.css';
@@ -46,7 +45,7 @@ export function NativeMcpLoginDialog({
     <Dialog open onOpenChange={(open) => !open && !pending.current && onClose()}>
       <DialogContent
         layout="prompt"
-        className="native-mcp-login-dialog"
+        className="native-mcp-login-dialog compact-dialog"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           dismiss.current?.focus();
@@ -68,25 +67,23 @@ export function NativeMcpLoginDialog({
         }}
       >
         <DialogHeader>
-          <DialogTitle>
-            <StoreIcon name="Lock" size={15} />
-            {settingsCopy('mcpSignin')}
-          </DialogTitle>
+          <DialogTitle>{settingsCopy('mcpSignin')}</DialogTitle>
           <DialogDescription asChild>
             <div>
               <bdi className="block font-medium">{prompt.name}</bdi>
-              <span className="mt-1 block text-muted-foreground">
-                {settingsCopy('kiteOpensYourDefaultBrowserAnd')}
-              </span>
+              <div className="mt-1 h-[3lh] overflow-y-auto">
+                {error ? (
+                  <span role="alert" className="text-destructive">
+                    {error}
+                  </span>
+                ) : (
+                  settingsCopy('kiteOpensYourDefaultBrowserAnd')
+                )}
+              </div>
             </div>
           </DialogDescription>
         </DialogHeader>
         <footer className="grid min-w-0 gap-2">
-          {error && (
-            <p role="alert" className="text-destructive">
-              {error}
-            </p>
-          )}
           <DialogFooter>
             <Button
               ref={dismiss}

@@ -45,6 +45,7 @@ interface State {
   ended: boolean;
   cleanupUnknown: boolean;
   outputInvalid?: true;
+  executionCwd: string;
   cleanup(): void;
   signal: AbortSignal;
   aborted(): void;
@@ -148,6 +149,12 @@ export function createLinuxShellJob(
           ? 'shell_output_invalid_utf8'
           : 'Shell completed',
       details: {
+        ...(ended &&
+        !state.outputInvalid &&
+        receipt.reason !== 'cancel' &&
+        Number.isSafeInteger(receipt.code)
+          ? { executionCwd: state.executionCwd }
+          : {}),
         exitCode: receipt.code,
         signal: receipt.signal,
         processTreeStopped: receipt.confirmed,
@@ -280,6 +287,7 @@ export function createLinuxShellJob(
       const outputEnds: Promise<void>[] = [];
       const state: State = {
         owner,
+        executionCwd: launch.cwd,
         binding: { sessionId: context.sessionId, executionId: context.executionId, nonce },
         queue: [],
         queuedBytes: 0,

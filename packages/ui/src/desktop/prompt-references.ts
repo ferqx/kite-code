@@ -6,9 +6,7 @@ export type PromptReference = {
   source?: 'builtin' | 'workspace' | 'user';
   uri?: string;
 };
-export type PromptReferenceSearchEntry =
-  | PromptReference
-  | { kind: 'plugin-connection'; id: string; name: string; detail?: string };
+export type PromptReferenceSearchEntry = PromptReference;
 export type PromptReferenceSearchResult = {
   entries: readonly PromptReferenceSearchEntry[];
   cacheable?: boolean;

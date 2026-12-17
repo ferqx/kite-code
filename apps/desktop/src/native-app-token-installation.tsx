@@ -1,16 +1,6 @@
 import type { PluginApp } from '@kite-ai/plugins';
 import { appMcpAddress, appMcpMaterial } from '@kite-ai/plugins/releases';
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  Input,
-  Spinner,
-} from '@kite-ai/ui/desktop';
+import { Input, Spinner, useErrorFeedback } from '@kite-ai/ui/desktop';
 import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { NativeSettingsRequestPort } from './native-bridge';
@@ -113,13 +103,13 @@ const connectionLimit = 60_000;
 export function useTokenConnection() {
   const flight = useRef<AbortController | undefined>(undefined);
   const [deadline, setDeadline] = useState<number>();
-  const [timedOut, setTimedOut] = useState(false);
+  const reportError = useErrorFeedback();
+  const copy = useTranslation('settings');
   useLayoutEffect(() => () => flight.current?.abort(), []);
   function cancel() {
     flight.current?.abort();
     flight.current = undefined;
     setDeadline(undefined);
-    setTimedOut(false);
   }
   async function run(connect: (signal: AbortSignal) => Promise<boolean>) {
     if (flight.current) return false;
@@ -129,7 +119,7 @@ export function useTokenConnection() {
     const timer = setTimeout(() => {
       if (flight.current !== controller) return;
       cancel();
-      setTimedOut(true);
+      reportError?.(copy('appConnectionTimedOut'));
     }, connectionLimit);
     controller.signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
     try {
@@ -145,7 +135,7 @@ export function useTokenConnection() {
       }
     }
   }
-  return { deadline, run, cancel, timedOut, setTimedOut };
+  return { deadline, run, cancel };
 }
 
 export function ConnectionCountdown({ deadline }: { deadline: number }) {
@@ -162,28 +152,6 @@ export function ConnectionCountdown({ deadline }: { deadline: number }) {
         {seconds}s
       </span>
     </>
-  );
-}
-
-export function ConnectionTimeoutDialog({ onClose }: { onClose(): void }) {
-  const copy = useTranslation('settings');
-  return (
-    <AlertDialog
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-    >
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{copy('connectionFailed')}</AlertDialogTitle>
-          <AlertDialogDescription>{copy('appConnectionTimedOut')}</AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>{copy('close')}</AlertDialogCancel>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   );
 }
 

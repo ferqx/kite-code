@@ -141,7 +141,6 @@ export default {
   'clearCredentials': '자격 증명 삭제',
   'operationCancelled': '작업 취소됨.',
   'chatConnectionRequestCompleted': '채팅 연결 요청 완료.',
-  'referenceInChat': '채팅에서 참조',
   'cancellingPythonSetup': 'Python 준비 취소 중…',
   'preparingPython': 'Python 준비 중…',
   'pythonReady': 'Python 준비 완료',

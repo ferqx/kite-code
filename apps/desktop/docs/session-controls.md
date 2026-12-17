@@ -223,7 +223,7 @@ Main 对目录与所选会话分别保留一个在途读取和一个后继通知
 
 ## Native 空间批量移除
 
-项目移除不在对话区插入常驻提示。显式操作的未知结果、拒绝及后台移除记录变为无法读取时，通过原非模态 Toast 临时呈现；同一次读取异常不会因刷新重复弹出。移除结果未知时，提示归属当前连接和 Store。即使目录先移除当前会话并切到新对话，仍提示一次。换到其他连接或 Store 后，旧回执不能再触发提示。用户可从「项目」旁的查询图标选择原项目核对结果，不重新提交。[Native DOM 回归](../test/isolated/native-new-conversation-dom.test.tsx)核等待与刷新、Toast 关闭与去重、草稿保持、原 ID 查询、成功目录更新和拒绝。
+项目移除不在对话区插入常驻提示。原提交或查询确认成功后，显示「项目已移除」Toast，随后刷新目录不会重复提示。显式操作的未知结果、拒绝及后台移除记录变为无法读取时，通过原非模态 Toast 临时呈现；同一次读取异常不会因刷新重复弹出。移除结果未知时，提示归属当前连接和 Store。即使目录先移除当前会话并切到新对话，仍提示一次。换到其他连接或 Store 后，旧回执不能再触发提示。用户可从「项目」旁的查询图标选择原项目核对结果，不重新提交。[Native DOM 回归](../test/isolated/native-new-conversation-dom.test.tsx)核等待与刷新、Toast 关闭与去重、草稿保持、原 ID 查询、成功目录更新和拒绝。
 
 [Sidebar](../../../packages/ui/src/desktop/Sidebar.tsx) 的项目行在悬浮或键盘聚焦时显示「更多」及其右侧的「新对话」按钮。更多菜单包含「编辑名称」和「移除项目」。选择“移除项目”才调用原回调。[Main](../electron/main.ts)通过主窗口所属的共享确认Overlay显示完整移除风险，默认和取消均为「保留项目」。renderer 只传当前目录的 Workspace ID；[Main port](../electron/workspace-removal.ts) 固定实际 generation／Store／subject，在确认后重新核原 Workspace 名称与根，再将完整原申请先存入 Node 私有库并仅 POST 一次。当前选中目标移除成功才清其阅读页，其他项目的选择和草稿保持。重新添加同一目录创建新 Workspace 身份，原目录文件不删除。
 

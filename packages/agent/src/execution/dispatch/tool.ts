@@ -875,8 +875,20 @@ export async function performTool(
           }
         : {}),
     });
+    const persisted = finished.result as unknown as ToolResult | null;
+    const persistedActivation =
+      definition.id === 'git.worktree' &&
+      definition.version === '1' &&
+      result.details &&
+      typeof result.details === 'object' &&
+      !Array.isArray(result.details) &&
+      result.details.activationStatus === 'activated' &&
+      persisted?.details &&
+      typeof persisted.details === 'object' &&
+      !Array.isArray(persisted.details) &&
+      persisted.details.activationStatus === 'unconfirmed';
     return {
-      result: cancelledBeforeAdapter ? (finished.result as unknown as ToolResult) : result,
+      result: cancelledBeforeAdapter || persistedActivation ? persisted! : result,
       dispatched,
     };
   } finally {

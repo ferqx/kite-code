@@ -4,9 +4,7 @@ import type { NativeBridge, NativeRequest, NativeResult } from './native-bridge'
 import {
   isNativeSettingsRequest,
   isProfilePluginRequest,
-  matchesNativeSettingsPluginSession,
   type NativeSettingsBridge,
-  type NativeSettingsPluginSession,
   type NativeSettingsState,
 } from './native-settings-bridge';
 import type { ThemePreference } from './native-theme';
@@ -52,8 +50,6 @@ export function NativeSettingsRoot({
   bridge,
   state: props,
   onClose,
-  onUsePlugin,
-  onReturnToSession,
   onEditorChange,
   onThemeChange,
   onSaved,
@@ -63,8 +59,6 @@ export function NativeSettingsRoot({
   bridge: NativeBridge;
   state: Omit<NativeSettingsState, 'instanceId'>;
   onClose(): void;
-  onReturnToSession(scope: NativeSettingsPluginSession): void;
-  onUsePlugin?(scope: NativeSettingsPluginSession): void;
   onEditorChange(editor: DesktopEditor): void;
   onThemeChange(theme: ThemePreference): void;
   onSaved(): void;
@@ -76,8 +70,6 @@ export function NativeSettingsRoot({
   const live = useRef({
     props,
     onClose,
-    onUsePlugin,
-    onReturnToSession,
     onEditorChange,
     onThemeChange,
     onSaved,
@@ -87,8 +79,6 @@ export function NativeSettingsRoot({
     live.current = {
       props,
       onClose,
-      onUsePlugin,
-      onReturnToSession,
       onEditorChange,
       onThemeChange,
       onSaved,
@@ -97,7 +87,6 @@ export function NativeSettingsRoot({
   });
   useLayoutEffect(() => {
     let active = true;
-    let navigation: 'return-to-plugin-session' | 'use-plugin' | undefined;
     const reads = new Map<string, Release>();
     const settingsReaders = new Map<string, NativeRequest>();
     const originalFocus =
@@ -210,20 +199,6 @@ export function NativeSettingsRoot({
             port.reply(instanceId, action.requestId, { ok: false, code });
           }
         })();
-      } else if (action.type === 'use-plugin') {
-        if (
-          !navigation &&
-          current.props.pluginRoute?.target.kind === 'connect' &&
-          matchesNativeSettingsPluginSession(action.scope, current.props)
-        ) {
-          navigation = action.type;
-          current.onUsePlugin?.(action.scope);
-        } else if (!navigation) current.onClose();
-      } else if (action.type === 'return-to-plugin-session') {
-        if (!navigation && matchesNativeSettingsPluginSession(action.scope, current.props)) {
-          navigation = action.type;
-          current.onReturnToSession(action.scope);
-        }
       } else if (action.type === 'saved') current.onSaved();
       else if (action.type === 'editor') current.onEditorChange(action.editor);
       else if (action.type === 'theme') current.onThemeChange(action.theme);

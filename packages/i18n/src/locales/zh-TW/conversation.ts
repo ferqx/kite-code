@@ -299,7 +299,6 @@ export default {
   'quickCommands': '快捷指令',
   'noMatches': '暫無符合項',
   'workspaceRoot': '工作區根目錄',
-  'pluginsToConnect': '待連線的外掛程式',
   'queuedMessagesQueued': '已排隊',
   'messages': '條',
   'queuedMessages': '排隊訊息',

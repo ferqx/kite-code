@@ -17,7 +17,7 @@ export const extendedToolGroups: Record<string, readonly string[]> = {
   'files-conflict': ['read_file', 'edit_file', 'exec_command'],
   'shell-isolation': ['exec_command', 'poll_command', 'terminate_session', 'write_file'],
   'permission-switch-workdir': ['exec_command', 'read_file'],
-  'worktree-mutation-observe': ['git_worktree'],
+  'worktree-create-exit': ['git_worktree'],
   'command-wait-timeout': ['exec_command', 'poll_command', 'terminate_session'],
   'agents-parallel-mail': ['spawn_agent', 'send_agent_message', 'list_agents'],
   'agent-interrupt-reuse': ['spawn_agent', 'interrupt_agent', 'follow_up_agent', 'list_agents'],
@@ -131,58 +131,38 @@ export function recoveredContextRefresh(
 export async function runExtendedToolCases(c: Context) {
   const worktreeTarget = join(c.root, 'model-worktree-target');
   await c.run(
-    'worktree-mutation-observe',
-    `Use git_worktree to create exactly one worktree at ${JSON.stringify(worktreeTarget)} with new_branch:"model-worktree" and filesystem:"full_access". The user explicitly authorizes this synthetic target and the repository metadata change. Use only git_worktree, never Shell. After creation, observe it using action:"observe" and the exact returned operation_ref. Observation must not create another worktree or Job. Then use action:"remove", the exact target path and filesystem:"full_access" to remove that clean fixture worktree while retaining its branch. Do not edit files, change cwd or create another worktree. Report the actual three outcomes.`,
+    'worktree-create-exit',
+    `Use git_worktree alone to create exactly one worktree at ${JSON.stringify(worktreeTarget)} with new_branch:"model-worktree" and filesystem:"full_access". The user authorizes this synthetic target. Wait for successful creation and automatic entry, then call git_worktree with action:"exit" alone in the next response. Do not edit files, use Shell, remove the worktree, or create another. Report both outcomes.`,
     false,
     {
       async verify(executions) {
-        const tools = executions.filter((row) => row.definitionId === 'git.worktree');
-        const created = tools.filter((row) => object(row.input).action === 'create');
-        const removed = tools.filter((row) => object(row.input).action === 'remove');
-        const observations = tools.filter((row) => object(row.input).action === 'observe');
+        const tools = executions.filter(
+          (row) => row.kind === 'tool' && row.definitionId === 'git.worktree',
+        );
         check(
-          created.length === 1 &&
-            removed.length === 1 &&
-            observations.length >= 1 &&
+          tools.length === 2 &&
+            object(tools[0]!.input).action === 'create' &&
+            object(tools[1]!.input).action === 'exit' &&
             tools.every((row) => row.status === 'succeeded'),
-          'worktree_original_operations',
+          'worktree_create_then_exit',
         );
-        const source = created[0]!;
+        const [creation, exit] = tools;
         check(
-          typeof resultDetails(source).operation_ref === 'string' &&
-            String(resultDetails(source).operation_ref).length === 26,
-          'worktree_short_reference',
-        );
-        check(
-          observations.every(
-            (row) =>
-              resultDetails(row).original_execution_id === source.id &&
-              resultDetails(row).phase === 'completed',
-          ),
-          'worktree_observes_original_owner',
+          resultDetails(creation!).cwdChanged === true && resultDetails(exit!).cwdChanged === true,
+          'worktree_entered_and_exited',
         );
         check(
-          !executions.some(
-            (row) =>
-              row.kind === 'job' &&
-              observations.some((observer) => row.parentExecutionId === observer.id),
-          ),
-          'worktree_observation_zero_jobs',
+          executions.filter((row) => row.kind === 'job' && row.parentExecutionId === creation!.id)
+            .length === 2 &&
+            !executions.some((row) => row.kind === 'job' && row.parentExecutionId === exit!.id),
+          'worktree_single_creation_exit_zero_jobs',
         );
+        check(existsSync(worktreeTarget), 'worktree_exit_retained_target');
         check(
-          executions.filter(
-            (row) =>
-              row.kind === 'job' &&
-              [source.id, removed[0]!.id].includes(row.parentExecutionId ?? ''),
-          ).length === 4,
-          'worktree_mutations_once',
+          !executions.some((row) => row.kind === 'tool' && row.definitionId.startsWith('shell.')),
+          'worktree_no_shell_fallback',
         );
-        check(!existsSync(worktreeTarget), 'worktree_removed_original_target');
-        check(
-          tools.every((row) => resultDetails(row).cwdChanged === false),
-          'worktree_cwd_preserved',
-        );
-        return { createCount: 1, removeCount: 1, observationJobs: 0, cwdPreserved: true };
+        return { createCount: 1, exitCount: 1, targetRetained: true };
       },
     },
   );

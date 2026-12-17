@@ -64,6 +64,7 @@ import { NativeTrajectory } from '../trajectory';
 import { NativeUserMcpSettings } from '../user-mcp-settings';
 import { VisitedSiteIcons } from '../visited-site-icons';
 import { NativeWebSearch } from '../web-search';
+import { readShellEnvironmentBranch } from '../workspace-changes/shell-environment';
 import { NativeWorkspaceRemovalPort } from '../workspace-removal';
 import { createNativeCallerGenerationOwner } from './contracts';
 import * as directoryOps from './directory';
@@ -689,6 +690,32 @@ export class NativeCaller {
         );
       },
       () => !this.permissionUnavailable && this.controller.snapshot?.sessionId === this.selected,
+      async (scope, cwd, signal) => {
+        const selectionIsCurrent = () => {
+          const current = messageScope();
+          return (
+            this.localFileReferences &&
+            !this.permissionUnavailable &&
+            current?.sessionId === scope.sessionId &&
+            current.storeId === scope.storeId &&
+            current.workspaceId === scope.workspaceId &&
+            current.generation === scope.generation &&
+            current.viewSelection === scope.viewSelection &&
+            current.historyEpoch === scope.historyEpoch
+          );
+        };
+        if (!selectionIsCurrent()) return;
+        const project = await client.getWorkspace(scope.workspaceId, { signal });
+        if (project.id !== scope.workspaceId || !selectionIsCurrent()) return;
+        const branch = await readShellEnvironmentBranch(
+          this.processes,
+          protectedRoots,
+          project.rootUri,
+          cwd,
+          signal,
+        );
+        return !signal.aborted && selectionIsCurrent() ? branch : undefined;
+      },
     );
     this.imageReads = new NativeInputImageReads(client, messageScope, () => this.observedMessages);
     this.messageEdit = new NativeMessageEdit(client, () => this.requireCaller());

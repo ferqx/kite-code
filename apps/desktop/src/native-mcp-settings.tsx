@@ -213,15 +213,34 @@ export function NativeMcpSettings({
   const notices = mcpFeedbackNotices([...records.values()], facts?.sources ?? [], dismissed);
   // Keep the initiating surface when Main settles a pending switch after navigation.
   const listSwitches = useRef(new Set<string>());
+  const removals = new Set(
+    local.filter((row) => row.operation.kind === 'remove').map((row) => row.commandId),
+  );
   const isListFailure = (row: NativeUserMcpSubmission) =>
     row.phase === 'failed' &&
     !row.legacy &&
     row.association === 'current' &&
     listSwitches.current.has(row.commandId);
   const inlineNotices = feedback.handled
-    ? notices.filter(({ row }) => !isListFailure(row))
+    ? notices.filter(
+        ({ row }) =>
+          !isListFailure(row) &&
+          !(row.phase === 'failed' && row.association === 'current' && removals.has(row.commandId)),
+      )
     : notices;
-  const announceConfigurationFailures = useEffectEvent(() => {
+  const announceConfigurationResults = useEffectEvent(() => {
+    for (const id of removals) {
+      const row = records.get(id);
+      if (
+        !row ||
+        row.storeId !== storeId ||
+        row.association !== 'current' ||
+        row.operation.kind !== 'remove'
+      )
+        continue;
+      if (row.phase === 'completed') feedback.report(id, displayText('activity', 'mcpDeleted'));
+      else if (row.phase === 'failed') feedback.report(id, errorMessage(row.error, row.operation));
+    }
     for (const { row } of notices) {
       if (isListFailure(row))
         feedback.report(row.commandId, errorMessage(row.error, row.operation));
@@ -229,7 +248,7 @@ export function NativeMcpSettings({
   });
   // A local operation can settle in Main before its submit or lookup reply reaches this page.
   // biome-ignore lint/correctness/useExhaustiveDependencies: observe local and authoritative changes with current notices.
-  useEffect(() => announceConfigurationFailures(), [local, submissions]);
+  useEffect(() => announceConfigurationResults(), [local, submissions]);
   const pendingOperation = [...records.values()].some(
     (row) => row.storeId === storeId && pending(row) && (!row.legacy || row.legacyUser),
   );
@@ -315,8 +334,7 @@ export function NativeMcpSettings({
         if (
           feedback.handled &&
           input.method === 'settings.userMcp.submit' &&
-          input.operation.kind === 'enabled' &&
-          !panel
+          (input.operation.kind === 'remove' || (input.operation.kind === 'enabled' && !panel))
         ) {
           feedback.reset('configuration-request');
           feedback.report('configuration-request', errorMessage(code, input.operation));

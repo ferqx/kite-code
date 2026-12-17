@@ -890,6 +890,15 @@ async function createWindowsShellJobBackend(
                 ? 'Shell completed'
                 : 'windows_shell_not_dispatched',
           details: {
+            ...(released &&
+            confirmed &&
+            !outputInvalid &&
+            terminal &&
+            !terminal.cancelled &&
+            terminal.error !== 'process_exit_status_unconfirmed' &&
+            typeof terminal.exitCode === 'number'
+              ? { executionCwd: request.cwd }
+              : {}),
             exitCode:
               terminal?.error === 'process_exit_status_unconfirmed'
                 ? null

@@ -20,6 +20,7 @@ import { persistentWorktreeDirectory } from '../../../../tests/fixtures/worktree
 import { startService } from '../../src';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { createWorktreeHost } from '../../src/worktree-host';
+import { legacyWorktreeModel } from '../fixtures/legacy-worktree-model';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 const onWindows = process.platform === 'win32' && process.arch === 'x64';
@@ -215,6 +216,7 @@ native(
       store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
       runtime = createRuntime({
         ...host,
+        resolveRunConfiguration: legacyWorktreeModel(host.resolveRunConfiguration!),
         permissions: host.permissions!,
         store,
         artifacts: createArtifactStore({ profile, store }),
@@ -407,6 +409,30 @@ native(
         ).toBe(action === 'create' || action === 'remove' ? true : undefined);
       }
       expect(results).toHaveLength(4);
+      requests.observeList = {
+        action: 'observe',
+        operation_ref: (results[0] as { details: { operation_ref: string } }).details.operation_ref,
+      };
+      await runtime.submitCommand({
+        ...base,
+        commandId: 'observe-list',
+        request: { kind: 'run.start', content: '新任务：observeList' },
+      });
+      expect((await runtime.waitForCommand('observe-list', { timeoutMs: 20000 })).status).toBe(
+        'applied',
+      );
+      const observedList = (await store.listExecutions('s')).find(
+        (row) => row.definitionId === 'git.worktree' && row.originCommandId === 'observe-list',
+      );
+      expect(observedList?.result).toMatchObject({
+        outcome: 'succeeded',
+        details: {
+          action: 'observe',
+          phase: 'completed',
+          original_result: { outcome: 'succeeded', details: { action: 'list' } },
+          jobs: [{ phase: 'query', execution: { status: 'succeeded' } }],
+        },
+      });
       expect(existsSync(target)).toBe(false);
       expect(git(source, 'rev-parse', 'fixture-branch')).toBe(head);
       // Same-path replacement is a new entity. Observation must never dispatch another removal.

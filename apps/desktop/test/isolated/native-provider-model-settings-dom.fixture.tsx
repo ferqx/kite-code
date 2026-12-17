@@ -25,6 +25,7 @@ Object.assign(globalThis, {
   navigator: bootstrap.window.navigator,
 });
 const { createRoot } = await import('react-dom/client');
+const { ErrorFeedbackContext } = await import('@kite-ai/ui/desktop');
 const { NativeProviderModelSettings } = await import('../../src/native-provider-model-settings');
 Object.assign(globalThis, bootstrapPrior);
 bootstrap.window.close();
@@ -118,6 +119,7 @@ export function deferred<T>() {
 export function fixture(
   request: NativeBridge['request'],
   onModelWritingChange?: (writing: boolean) => void,
+  report?: (message: string) => void,
 ) {
   const dom = new JSDOM(
     '<!doctype html><div id="settings" class="desktop-settings"><main id="root" class="settings-content"></main><div id="panel"></div></div>',
@@ -173,17 +175,19 @@ export function fixture(
   ) =>
     act(async () =>
       root.render(
-        <NativeProviderModelSettings
-          bridge={bridge}
-          generation={1}
-          selection={selected}
-          storeId="store"
-          providerSubmissions={providerSubmissions}
-          modelSubmissions={modelSubmissions}
-          onSaved={() => saved++}
-          onModelWritingChange={onModelWritingChange}
-          panelHost={panelHost}
-        />,
+        <ErrorFeedbackContext value={report}>
+          <NativeProviderModelSettings
+            bridge={bridge}
+            generation={1}
+            selection={selected}
+            storeId="store"
+            providerSubmissions={providerSubmissions}
+            modelSubmissions={modelSubmissions}
+            onSaved={() => saved++}
+            onModelWritingChange={onModelWritingChange}
+            panelHost={panelHost}
+          />
+        </ErrorFeedbackContext>,
       ),
     );
   async function openMenu(index = 0) {

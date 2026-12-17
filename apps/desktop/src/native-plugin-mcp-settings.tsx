@@ -49,7 +49,6 @@ type Props = {
   plugin: NativeInstalledPlugin;
   serverId?: string;
   appName?: string;
-  onUse?(): void;
   takeSignIn?(): HTMLElement | undefined;
   accountCheck?: number;
   onConnectionChange?: ReturnType<typeof usePluginContentsState>['onConnectionChange'];
@@ -64,7 +63,6 @@ export function NativePluginMcpSettings({
   plugin,
   serverId,
   appName,
-  onUse,
   accountCheck,
   takeSignIn,
   onConnectionChange,
@@ -155,7 +153,6 @@ export function NativePluginMcpSettings({
         plugin={plugin}
         serverId={active.serverId}
         appName={appName}
-        onUse={onUse}
         accountCheck={accountCheck}
         onConnectionChange={onConnectionChange}
         takeSignIn={takeSignIn}
@@ -207,7 +204,6 @@ function SourceControls({
   plugin,
   serverId,
   appName,
-  onUse,
   accountCheck,
   takeSignIn,
   onConnectionChange,
@@ -220,7 +216,6 @@ function SourceControls({
     plugin: NativeInstalledPlugin;
     serverId: string;
     appName?: string;
-    onUse?(): void;
     takeSignIn?(): HTMLElement | undefined;
     accountCheck?: number;
     onConnectionChange?: ReturnType<typeof usePluginContentsState>['onConnectionChange'];
@@ -931,7 +926,6 @@ function SourceControls({
         hasSession={actions.hasSession}
         recovery={recovery}
         name={appName}
-        onUse={onUse}
         origin={credentialOrigin}
         facts={facts}
         reading={reading}
@@ -1149,22 +1143,8 @@ function SourceControls({
             <p>{settingsCopy('chatConnectionRequestCompleted')}</p>
           )}
           <div className="plugin-settings-mcp-actions">
-            {facts.ready && onUse ? (
-              <Button
-                className="primary"
-                type="button"
-                size="sm"
-                onClick={onUse}
-                disabled={!!busy || reading}
-              >
-                {settingsCopy('referenceInChat')}
-              </Button>
-            ) : (
-              <>
-                {connectionOperation && button(connectionOperation)}
-                {canLogin && button('login')}
-              </>
-            )}
+            {connectionOperation && button(connectionOperation)}
+            {canLogin && button('login')}
           </div>
         </>
       )}

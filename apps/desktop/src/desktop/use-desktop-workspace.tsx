@@ -1424,6 +1424,7 @@ export function useDesktopWorkspace(
     return ids;
   }, [displayMessages, selection?.session.id]);
   const inputQueue = useNativeInputQueue({
+    onDeleteResult: showOperationMessage,
     bridge,
     generation: state?.generation ?? generation.current,
     selection,

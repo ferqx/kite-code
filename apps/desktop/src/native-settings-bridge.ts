@@ -29,20 +29,6 @@ export const nativeSettingsPresentedChannel = 'kite:native:settings-presented';
 
 export type { NativeSettingsSelection } from './native-bridge';
 
-export type NativePluginSettingsRoute = {
-  readonly storeId: string;
-  readonly generation: number;
-  readonly workspaceId?: string;
-  readonly target: NativePluginDialogTarget;
-};
-
-export type NativePluginDialogTarget = { kind: 'connect'; id: string };
-export function isNativePluginDialog(
-  target?: NativePluginDialogTarget,
-): target is NativePluginDialogTarget {
-  return target?.kind === 'connect';
-}
-
 export type NativeSettingsState = {
   readonly instanceId: string;
   readonly generation: number;
@@ -50,7 +36,6 @@ export type NativeSettingsState = {
   readonly workspaceId?: string;
   readonly pluginMcpSessionId?: string;
   readonly selection?: NativeSettingsSelection;
-  readonly pluginRoute?: NativePluginSettingsRoute;
   readonly webSearchSessionId?: string;
   readonly canReadWebSearch: boolean;
   readonly windowsShell: boolean;
@@ -70,20 +55,6 @@ export type NativeSettingsPluginSession = {
   sessionId: string;
 };
 
-export function matchesNativeSettingsPluginSession(
-  scope: NativeSettingsPluginSession,
-  state: Omit<NativeSettingsState, 'instanceId'>,
-) {
-  return (
-    scope.generation === state.generation &&
-    scope.expectedStoreId === state.storeId &&
-    scope.workspaceId === state.workspaceId &&
-    scope.sessionId === state.pluginMcpSessionId &&
-    scope.expectedStoreId === state.selection?.storeId &&
-    scope.sessionId === state.selection.session.id
-  );
-}
-
 // Built-in installation is pinned by the Main-owned inspection. The app's
 // credentials are pinned by installation, never by the selected project.
 export function isProfilePluginRequest(request: NativeSettingsRequest) {
@@ -99,7 +70,6 @@ export function isProfilePluginRequest(request: NativeSettingsRequest) {
 
 export type NativeSettingsIntent =
   | { type: 'close' | 'saved' }
-  | { type: 'return-to-plugin-session' | 'use-plugin'; scope: NativeSettingsPluginSession }
   | { type: 'editor'; editor: DesktopEditor }
   | { type: 'theme'; theme: NativeThemePreference };
 export type NativeSettingsAction = { instanceId: string } & (
@@ -375,31 +345,6 @@ export function projectNativeSettingsReply(reply: NativeReply): NativeReply {
   return reply;
 }
 
-function pluginRoute(
-  value: unknown,
-  storeId: unknown,
-  generation: unknown,
-  workspaceId: unknown,
-): value is NativePluginSettingsRoute {
-  if (
-    !record(value) ||
-    !keys(value, ['storeId', 'generation', 'workspaceId', 'target']) ||
-    !text(storeId) ||
-    value.storeId !== storeId ||
-    value.generation !== generation ||
-    value.workspaceId !== workspaceId ||
-    !record(value.target)
-  )
-    return false;
-  const target = value.target;
-  return (
-    target.kind === 'connect' &&
-    keys(target, ['kind', 'id']) &&
-    text(target.id) &&
-    target.id.length <= 1024
-  );
-}
-
 export function isNativeSettingsState(v: unknown): v is NativeSettingsState {
   return (
     record(v) &&
@@ -410,7 +355,6 @@ export function isNativeSettingsState(v: unknown): v is NativeSettingsState {
       'workspaceId',
       'pluginMcpSessionId',
       'selection',
-      'pluginRoute',
       'webSearchSessionId',
       'canReadWebSearch',
       'windowsShell',
@@ -429,8 +373,6 @@ export function isNativeSettingsState(v: unknown): v is NativeSettingsState {
     (v.workspaceId === undefined || (text(v.storeId) && text(v.workspaceId))) &&
     (v.selection === undefined ||
       (selection(v.selection) && (v.selection as NativeSettingsSelection).storeId === v.storeId)) &&
-    (v.pluginRoute === undefined ||
-      pluginRoute(v.pluginRoute, v.storeId, v.generation, v.workspaceId)) &&
     (v.pluginMcpSessionId === undefined ||
       (text(v.pluginMcpSessionId) &&
         text(v.workspaceId) &&
@@ -480,14 +422,6 @@ export function isNativeSettingsIntent(v: unknown): v is NativeSettingsIntent {
   return (
     record(v) &&
     ((keys(v, ['type']) && (v.type === 'close' || v.type === 'saved')) ||
-      (keys(v, ['type', 'scope']) &&
-        (v.type === 'return-to-plugin-session' || v.type === 'use-plugin') &&
-        record(v.scope) &&
-        keys(v.scope, ['generation', 'expectedStoreId', 'workspaceId', 'sessionId']) &&
-        count(v.scope.generation) &&
-        scopeId(v.scope.expectedStoreId) &&
-        scopeId(v.scope.workspaceId) &&
-        scopeId(v.scope.sessionId)) ||
       (keys(v, ['type', 'editor']) && v.type === 'editor' && isDesktopEditor(v.editor)) ||
       (keys(v, ['type', 'theme']) && v.type === 'theme' && theme(v.theme)))
   );

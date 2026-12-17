@@ -298,7 +298,6 @@ export default {
   'quickCommands': '快捷命令',
   'noMatches': '暂无匹配项',
   'workspaceRoot': '工作区根目录',
-  'pluginsToConnect': '待连接的插件',
   'queuedMessagesQueued': '已排队',
   'messages': '条',
   'queuedMessages': '排队消息',

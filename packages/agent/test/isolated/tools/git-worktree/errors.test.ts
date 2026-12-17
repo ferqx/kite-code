@@ -129,12 +129,12 @@ test('failure protocol is closed, validates safe metadata, preserves mutation an
   expect(validateFrame(historical, request)).toBe(true);
   const legacy = failureGuidance('failed', historical.details);
   expect(legacy).toContain('No specific failure category was recorded');
-  expect(legacy).toContain('Observe only the original operation and Job');
+  expect(legacy).toContain('Report the original operation status as unconfirmed');
   expect(legacy).not.toContain(historical.details.diagnostic);
   expect(legacy).not.toContain('Git started and returned a nonzero exit code');
   for (const mutation of ['partial', 'unknown', 'completed'])
     expect(failureGuidance('failed', { ...frame.details, mutation })).toContain(
-      'Observe only the original operation and Job',
+      'Report the original operation status as unconfirmed',
     );
   expect(
     failureGuidance('failed', {

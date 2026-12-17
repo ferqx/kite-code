@@ -172,6 +172,7 @@ export async function pluginConnectionsFixture(direct = false) {
     callbackError: undefined as Submission['error'],
     supportsRevocation: true,
     vaultLocked: false,
+    expectedSecret: 'fixture-token',
     rejectTokenSave: false,
     holdTokenConnection: false,
     loginUnknown: false,
@@ -245,7 +246,7 @@ export async function pluginConnectionsFixture(direct = false) {
     if ('observation' in input) assert.equal(input.observation, status().observation);
     if (binding?.header) {
       if (input.operation === 'save') {
-        assert.equal(input.secret, 'fixture-token');
+        assert.equal(input.secret, state.expectedSecret);
         if (state.rejectTokenSave) throw Error('mcp_credential_store_unavailable');
         loggedIn.add(id);
       } else if (input.operation === 'clear') loggedIn.delete(id);

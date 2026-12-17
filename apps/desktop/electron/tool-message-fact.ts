@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { isAbsolute } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { frozenModelInputLimit } from '@kite-ai/agent/context-estimate';
 import { mcpToolTitle } from '@kite-ai/agent/mcp-entry';
@@ -636,13 +638,20 @@ function shellOutputPosition(value: unknown): NativeShellOutputPosition | undefi
   return undefined;
 }
 
+export function verifiedShellExecutionCwd(details: Record<string, unknown> | undefined) {
+  const cwd = worktreeDisplayString(details?.executionCwd);
+  return cwd && isAbsolute(cwd) && Number.isSafeInteger(details?.exitCode) ? cwd : undefined;
+}
+
 function numericShellReceipt(
   execution: Execution,
   shell: NativeShellInput,
   call: Record<string, unknown> | undefined,
   details: Record<string, unknown>,
   content: string,
-): Pick<NativeToolMessageFact, 'shellSession' | 'shellOutputReceipt'> | undefined {
+):
+  | Pick<NativeToolMessageFact, 'shellSession' | 'shellOutputReceipt' | 'shellExecutionEnvironment'>
+  | undefined {
   const starter = shell.operation === 'execute' || shell.operation === 'launch';
   if (!starter && shell.operation !== 'read') return;
   const ref = object(details.ref);
@@ -724,7 +733,12 @@ function numericShellReceipt(
     ...visible
   } = details;
   if (!isDeepStrictEqual(JSON.parse(content), visible)) return;
+  const cwd =
+    status === 'succeeded' || status === 'failed'
+      ? verifiedShellExecutionCwd(jobDetails)
+      : undefined;
   return {
+    ...(cwd && !job.forkProvenance ? { shellExecutionEnvironment: { cwd } } : {}),
     shellSession: {
       sessionId,
       jobExecutionId: job.id,
@@ -1000,6 +1014,89 @@ export function nativeMessageMatchesStoredText(
 }
 
 /** Pure presentation facts from the exact saved tool Execution and its receipt. */
+type WorktreeSummary = NonNullable<NativeToolMessageFact['worktreeSummary']>;
+
+function worktreeDisplayString(value: unknown): string | undefined {
+  return typeof value === 'string' &&
+    value.trim() &&
+    Buffer.byteLength(value) <= 384 &&
+    !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value)
+    ? value
+    : undefined;
+}
+
+function worktreeEffectivePath(details: Record<string, unknown>): string | undefined {
+  const uri = worktreeDisplayString(object(details.executionRoot)?.effectiveRootUri);
+  if (details.cwdChanged !== true || !uri) return;
+  try {
+    const url = new URL(uri);
+    if (url.protocol === 'file:' && !url.search && !url.hash && !url.username && !url.password)
+      return worktreeDisplayString(fileURLToPath(url));
+  } catch {
+    // An invalid or non-local URI must not become a display path.
+  }
+  return undefined;
+}
+
+function worktreeSummary(
+  action: WorktreeSummary['action'],
+  details: Record<string, unknown>,
+): WorktreeSummary {
+  const summary: WorktreeSummary = { action };
+  if (action === 'create' && details.activationStatus === 'unconfirmed')
+    summary.entryUnconfirmed = true;
+  if (action === 'use' || action === 'exit') {
+    const path = worktreeEffectivePath(details);
+    if (path) summary.path = path;
+    return summary;
+  }
+
+  let originalAction = action;
+  if (action === 'observe') {
+    const original = object(details.original_result);
+    const originalDetails = object(original?.details);
+    const outcome = original?.outcome;
+    const observedAction = originalDetails?.action;
+    if (
+      (observedAction !== 'list' && observedAction !== 'create' && observedAction !== 'remove') ||
+      (outcome !== 'succeeded' &&
+        outcome !== 'failed' &&
+        outcome !== 'cancelled' &&
+        outcome !== 'outcome_unknown')
+    ) {
+      return summary;
+    }
+    summary.originalAction = observedAction;
+    summary.originalOutcome = outcome;
+    if (outcome !== 'succeeded' || !originalDetails) return summary;
+    originalAction = observedAction;
+    details = originalDetails;
+  }
+  if (originalAction === 'list') {
+    if (
+      Array.isArray(details.worktrees) &&
+      details.worktrees.every((entry) => typeof object(entry)?.path === 'string')
+    ) {
+      summary.count = details.worktrees.length;
+      const paths = details.worktrees.slice(0, 6).flatMap((entry) => {
+        const path = worktreeDisplayString(object(entry)?.path);
+        return path ? [path] : [];
+      });
+      if (paths.length > 0) summary.paths = paths;
+    }
+  } else {
+    const path = worktreeDisplayString(details.path);
+    const head = worktreeDisplayString(details.head);
+    const branch = details.branch === null ? null : worktreeDisplayString(details.branch);
+    if (path) summary.path = path;
+    if (action === 'create' && path && path === worktreeEffectivePath(details))
+      summary.entered = true;
+    if (head) summary.head = head;
+    if (branch !== undefined) summary.branch = branch;
+  }
+  return summary;
+}
+
 export function nativeToolMessageFact({
   execution,
   run,
@@ -1346,12 +1443,15 @@ export function nativeToolMessageFact({
   let shellJobExecutionId: string | undefined;
   let shellSession: NativeToolMessageFact['shellSession'];
   let shellOutputReceipt: NativeToolMessageFact['shellOutputReceipt'];
+  let shellExecutionEnvironment: NativeToolMessageFact['shellExecutionEnvironment'];
   if (shell && details && typeof details.session_id === 'number') {
     try {
       const numeric = numericShellReceipt(execution, shell, call, details, result.content);
       if (numeric) {
         shellSession = numeric.shellSession;
         shellOutputReceipt = numeric.shellOutputReceipt;
+        if (!message.originMessage && execution.authorization?.dispatched === true)
+          shellExecutionEnvironment = numeric.shellExecutionEnvironment;
         shellResultVerified = true;
         if (
           shellSession &&
@@ -1535,6 +1635,18 @@ export function nativeToolMessageFact({
       : undefined;
   const input = object(execution.toolInput);
   const failureAction = typeof input?.action === 'string' ? input.action : undefined;
+  const worktreeAction =
+    execution.definitionId === 'git.worktree' &&
+    execution.definitionVersion === '1' &&
+    run?.id === execution.runId &&
+    run.sessionId === execution.sessionId &&
+    run.originStoreId === execution.originStoreId &&
+    registered.length === 1 &&
+    registered[0]?.extensionId === 'builtin.shell' &&
+    details?.action === failureAction &&
+    ['list', 'create', 'remove', 'observe', 'use', 'exit'].includes(failureAction ?? '')
+      ? (failureAction as NativeToolMessageFact['worktreeAction'])
+      : undefined;
   const failureOperation =
     execution.status !== 'failed' || execution.definitionVersion !== '1'
       ? undefined
@@ -1566,6 +1678,14 @@ export function nativeToolMessageFact({
         ? { browserNoPage: true }
         : {}),
     ...(failureOperation ? { failureOperation } : {}),
+    ...(shellExecutionEnvironment ? { shellExecutionEnvironment } : {}),
+    ...(worktreeAction ? { worktreeAction } : {}),
+    ...(worktreeAction &&
+    details &&
+    execution.status === 'succeeded' &&
+    result.outcome === 'succeeded'
+      ? { worktreeSummary: worktreeSummary(worktreeAction, details) }
+      : {}),
     executionId: execution.id,
     ...mcpSnapshotLabel(execution),
     definitionId: execution.definitionId,

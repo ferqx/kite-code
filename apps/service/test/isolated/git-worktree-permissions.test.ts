@@ -29,6 +29,7 @@ import { persistentWorktreeDirectory } from '../../../../tests/fixtures/worktree
 import { createChildConfiguration } from '../../src/child-configuration';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { defaultTaskRoles } from '../../src/task-configuration';
+import { legacyWorktreeModel } from '../fixtures/legacy-worktree-model';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 const native = ['darwin', 'win32'].includes(process.platform) ? test : test.skip;
@@ -478,6 +479,8 @@ async function fixture(requirePlan = false, defaultRootCase = false) {
     store = await openSqliteStore(profile);
     runtime = createRuntime({
       ...host,
+      resolveRunConfiguration: legacyWorktreeModel(host.resolveRunConfiguration!),
+      resolveChildRunConfiguration: legacyWorktreeModel(host.resolveChildRunConfiguration!),
       permissions: host.permissions!,
       store,
       artifacts: createArtifactStore({ profile, store }),

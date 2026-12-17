@@ -47,6 +47,10 @@ assert(
       'reconcile',
     ].includes(scenario),
 );
+assert(
+  ['cycle', 'reads', 'cancel'].includes(scenario),
+  'This historical model scenario requires retired worktree actions; use cycle, reads, or cancel.',
+);
 const root = newLiveOutputRoot(resolve(location));
 const fixtureHome = root + '.home';
 if (!provider) {
@@ -332,7 +336,7 @@ async function turn(
   const { store, client, expectedStoreId, runtime } = state;
   const id = 'turn-' + ++sequence;
   const prompt =
-    'Owned disposable local repository. Use git_worktree for worktrees and exec_command for listed shell commands exactly as written with workspace_write and no network. Perform these steps sequentially. A worktree use/exit must be alone in its response. Do not alter user.txt or local.txt, do not force, escalate, access unrelated paths, retry or use a fallback. Stop and report on failure. ' +
+    'Owned disposable local repository. Use git_worktree for worktrees and exec_command for listed shell commands exactly as written with workspace_write and no network. Perform these steps sequentially. A worktree create/exit must be alone in its response. Do not alter user.txt or local.txt, do not force, escalate, access unrelated paths, retry or use a fallback. Stop and report on failure. ' +
     assignment;
   log(id, prompt);
   const seen = new Set<string>();
@@ -381,7 +385,8 @@ async function turn(
         const i = object(e.input);
         save(join(evidence, 'card-' + card.id + '.json'), { card, e });
         log('approval', [e.definitionId, i]);
-        if (scenario === 'reads') throw Error('verified query requested approval');
+        if (scenario === 'reads' && e.definitionId.startsWith('shell.'))
+          throw Error('verified query requested approval');
         if (e.definitionId === 'git.worktree') {
           const path = String(i.path ?? '');
           assert(

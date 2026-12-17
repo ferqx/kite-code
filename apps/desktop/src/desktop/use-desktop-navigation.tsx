@@ -149,8 +149,6 @@ export function useDesktopNavigation(
     searchStore,
     selectionRead,
     setLibraryOpen,
-    setPluginSettingsRoute,
-    pluginSettingsOrigin,
     pluginNavigation,
     pluginBackLink,
     setSettingsOpen,
@@ -1054,8 +1052,6 @@ export function useDesktopNavigation(
     });
   }
   function openSettings() {
-    setPluginSettingsRoute(undefined);
-    pluginSettingsOrigin.current = null;
     setSettingsOpen(true);
   }
   function openConversation(sessionId: string) {
@@ -1186,6 +1182,7 @@ export function useDesktopNavigation(
       return;
     }
     if (value.phase !== 'applied') return;
+    directoryRemovalFeedback.report(displayText('activity', 'projectRemoved'));
     history.current?.evictStore(value.storeId);
     if (
       selection?.session.workspaceId === value.workspaceId ||
@@ -1216,6 +1213,7 @@ export function useDesktopNavigation(
     if (!bridge || removingWorkspace) return;
     const current = generation.current,
       label = directory?.workspaces.find((w) => w.id === workspaceId)?.name ?? workspaceId;
+    directoryRemovalFeedback.report();
     setRemovingWorkspace(label);
     try {
       const value = await bridge.request({

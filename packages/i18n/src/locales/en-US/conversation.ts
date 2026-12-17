@@ -315,7 +315,6 @@ export default {
   'quickCommands': 'Quick commands',
   'noMatches': 'No matches',
   'workspaceRoot': 'Workspace root',
-  'pluginsToConnect': 'Plugins to connect',
   'queuedMessagesQueued': 'Queued',
   'messages': ' messages',
   'queuedMessages': 'Queued messages',

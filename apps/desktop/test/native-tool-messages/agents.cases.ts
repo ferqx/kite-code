@@ -11,6 +11,112 @@ import {
 import { fixture } from './fixture';
 
 export function registerAgentsTests() {
+  test('Git worktree titles distinguish verified create, observe and list through the Main reader', async () => {
+    const f = fixture();
+    f.client.getRun = async () =>
+      ({
+        id: 'worktree-run',
+        sessionId: 's',
+        originStoreId: 'store',
+        configuration: {
+          tools: [{ id: 'git.worktree', version: '1', extensionId: 'builtin.shell' }],
+        },
+      }) as unknown as Run;
+    const cases = [
+      ['create', 'create', '创建 Git 工作树'],
+      ['observe', 'observe', '读取工作树操作记录'],
+      ['list', 'list', '列出 Git 工作树'],
+      ['mismatch', 'observe', 'Git 工作树'],
+    ] as const;
+    for (const [id, action] of cases) {
+      f.add(id, 'succeeded', 'worktree-run', 'git.worktree');
+      const execution = f.executions.get(`execution-${id}`)!;
+      execution.toolInput = { action };
+      execution.result = {
+        outcome: 'succeeded',
+        content: `original-${id}`,
+        details: { action: id },
+      };
+    }
+    const page = await f.list(cases.map(([id]) => id));
+    expect(page.entries).toHaveLength(4);
+    for (const [index, [id, , title]] of cases.entries()) {
+      const message = desktopToolMessage(page.entries[index]!, id, `original-${id}`);
+      expect(message.title).toBe(title);
+      expect(message.text).toBe(
+        {
+          create: '已创建工作树。',
+          observe: '已读取操作记录。',
+          list: '',
+          mismatch: 'original-mismatch',
+        }[id],
+      );
+    }
+  });
+
+  test('verified Worktree cards show readable bounded summaries without leaking receipt internals', async () => {
+    const f = fixture();
+    f.client.getRun = async () =>
+      ({
+        id: 'worktree-run',
+        sessionId: 's',
+        originStoreId: 'store',
+        configuration: {
+          tools: [{ id: 'git.worktree', version: '1', extensionId: 'builtin.shell' }],
+        },
+      }) as unknown as Run;
+    const creation = { action: 'create', path: '/fixture/new', branch: null, head: '1'.repeat(40) };
+    const cases = {
+      create: creation,
+      list: {
+        action: 'list',
+        worktrees: Array.from({ length: 8 }, (_, n) => ({ path: `/fixture/tree-${n}` })),
+      },
+      observe: {
+        action: 'observe',
+        original_result: { outcome: 'succeeded', details: creation },
+      },
+      mismatch: { action: 'create', path: '/fixture/do-not-show' },
+      entered: {
+        ...creation,
+        cwdChanged: true,
+        executionRoot: { effectiveRootUri: 'file:///fixture/new' },
+      },
+      wrongRoot: {
+        ...creation,
+        cwdChanged: true,
+        executionRoot: { effectiveRootUri: 'file:///fixture/other' },
+      },
+      partial: { ...creation, cwdChanged: false, activationStatus: 'unconfirmed' },
+    };
+    for (const [id, details] of Object.entries(cases)) {
+      f.add(id, 'succeeded', 'worktree-run', 'git.worktree');
+      const row = f.executions.get(`execution-${id}`)!;
+      row.toolInput = { action: id === 'mismatch' ? 'list' : details.action };
+      const content = JSON.stringify(details);
+      f.messages.get(id)!.content = content;
+      row.result = { outcome: 'succeeded', content, details };
+    }
+    const page = await f.list(Object.keys(cases));
+    const messages = page.entries.map((fact, index) =>
+      desktopToolMessage(fact, fact.messageId, JSON.stringify(Object.values(cases)[index])),
+    );
+    expect(messages[0]?.text).toContain('目录：/fixture/new');
+    expect(messages[0]?.text).toContain('分支：未附着（detached HEAD）');
+    expect(messages[0]?.text).toContain('提交：111111111111');
+    expect(messages[1]?.text).toContain('共 8 个工作树');
+    expect(messages[1]?.text).toContain('另有 2 个工作树');
+    expect(messages[1]?.text).not.toContain('/fixture/tree-6');
+    expect(messages[2]?.text).toContain('原操作：创建 Git 工作树（成功）');
+    expect(messages[2]?.text).toContain('目录：/fixture/new');
+    expect(messages[3]?.text).toBe('');
+    expect(page.entries[4]?.worktreeSummary?.entered).toBe(true);
+    expect(messages[4]?.text).toContain('已创建并进入工作树。');
+    expect(page.entries[5]?.worktreeSummary?.entered).toBeUndefined();
+    expect(messages[6]?.text).toContain('工作树已创建，但尚未确认进入。');
+    for (const message of messages) expect(message.text).not.toContain('{"action"');
+  });
+
   test('Git worktree failure details require exact builtin registration and preserve cause, effects and original text', async () => {
     const f = fixture();
     const run = {

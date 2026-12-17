@@ -83,7 +83,6 @@ export default {
   'localFolder': 'Local folder',
   'fileExplorer': 'File Explorer',
   'systemDefault': 'System default',
-  'authorizedConnectionCheckedOnUse': 'Authorized, connection checked on use',
   'messageWithAttachments': 'Message with attachments',
   'emptyMessage': 'Empty message',
   'noStartupDiagnosticsToSave': 'No startup diagnostics to save.',

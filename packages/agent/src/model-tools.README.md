@@ -83,7 +83,7 @@ Shell 当前模型入口以整数 `session_id` 续读或停止，对应原受管
 | `skills.load` | `load_skill` | `id → skill_id`，版本由宿主选定并核验。资料统一由 `read_file` 读取。 |
 | 统一工具发现 | `search_tools` | `query` 按用途排序，`name` 精确选择，`source` 筛选 builtin、mcp 或 plugin。 `type` 默认 tool，另支持 source、resource、prompt。对资源或提示词目录按 connection_ref 定位，先绑定原位置再过滤结果。 |
 | 延迟工具调用 | `call_tool` | 资源和提示词将原 resource_ref 或 prompt_ref 放入 name。业务参数沿原 schema 校验。 |
-| Worktree | `git_worktree` | create/remove使用snake_case、顶层filesystem和宿主意图；observe只读原operation_ref，不重放未知效果 |
+| Worktree | `git_worktree` | 模型只公开 `create`（成功后进入）和 `exit`（返回且不删除）；内部回执与原恢复动作保持 |
 | 动态 MCP Tool | 直接调用或 `call_tool` | `name` 使用搜索结果中的 `mcp_<server>_<remote>_<hash8>`，`arguments` 传递远端业务参数。 来源和远端名称清理、转小写并限制片段长度，摘要绑定完整原身份；原远端 schema 与 RPC 名称/参数完全保留 |
 
 Shell 的可选 `description` 用于展示，浏览器和技能工具根据实际操作生成界面标签。远端 MCP 与自定义工具保留各自业务参数。

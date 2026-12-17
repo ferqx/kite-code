@@ -94,10 +94,8 @@ export default {
     '복원 결과를 확인할 수 없습니다. 현재 버전을 확인하세요.',
   'enablementUnconfirmedCheckRefreshedPlugin':
     '활성화 여부를 확인할 수 없습니다. 플러그인의 현재 상태를 확인하세요.',
-  'connectPlugin': '플러그인 연결',
   'pluginDetails': '플러그인 상세 정보',
   'loadPlugin': '플러그인 불러오기',
-  'pluginOrServiceDisabledOrRemoved': '플러그인 또는 서비스가 비활성화되었거나 제거되었습니다.',
   'bundledSkills': '기본 제공 스킬',
   'skills': '스킬',
   'pluginInformation': '플러그인 정보',

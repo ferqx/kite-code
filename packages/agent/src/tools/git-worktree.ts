@@ -28,7 +28,9 @@ import {
   type GitWorktreeInput,
   gitWorktreeInputSchema,
   gitWorktreeModelSchema,
+  gitWorktreePublicModelSchema,
   jsonObject,
+  limits,
   type Mutation,
   parseGitWorktreeInput,
   parseGitWorktreeRequest,
@@ -72,6 +74,14 @@ export interface GitWorktreeHost {
     context: ToolContext,
     sourceCwd: string,
   ): Promise<Json>;
+  previousWorktreePath?(context: ToolContext, sourceCwd: string): Promise<string | undefined>;
+  verifyCreateAutoEnter?(context: ToolContext): Promise<boolean>;
+  legacyWorktreeModel?(context: ToolContext): Promise<boolean>;
+  prepareCreatedExecutionRoot?(
+    result: ToolResult,
+    context: ToolContext,
+    sourceCwd: string,
+  ): Promise<Json>;
   readRegisteredWorkspaceRoots(target: string): Promise<{
     originStoreId: string;
     complete: true;
@@ -101,6 +111,7 @@ interface OperationRecord {
   requestDigest: string;
   request: GitWorktreeInput;
   resolvedTarget?: ResolvedWorktreeTarget;
+  autoEnter?: true;
   configurationIdentity: string;
   acceptedAt: string;
   deadlineAt: string;
@@ -144,6 +155,7 @@ export const gitWorktreeRecordDefinition: RecordDefinition = {
       ownerExecutionId: { type: 'string' },
       requestDigest: { type: 'string' },
       request: gitWorktreeInputSchema,
+      autoEnter: { const: true },
       resolvedTarget: { type: 'object' },
       configurationIdentity: { type: 'string' },
       acceptedAt: { type: 'string' },
@@ -242,6 +254,7 @@ function recordValue(
           'requestDigest',
           'request',
           'resolvedTarget',
+          'autoEnter',
           'configurationIdentity',
           'acceptedAt',
           'deadlineAt',
@@ -267,6 +280,8 @@ function recordValue(
     typeof value.configurationIdentity !== 'string' ||
     !/^[a-f0-9]{64}$/.test(value.configurationIdentity) ||
     !parsedRequest ||
+    (value.autoEnter !== undefined &&
+      (value.autoEnter !== true || parsedRequest.action !== 'create')) ||
     canonicalJson(asJson(parsedRequest)) !== canonicalJson(asJson(value.request)) ||
     digest({ input: parsedRequest, sourceCwd }) !== value.requestDigest ||
     ![
@@ -497,6 +512,12 @@ async function repeatedCreate(
   }
   return false;
 }
+function listWorktreeRecordKey(executionId: string): string {
+  return `git-worktree/list/${executionId}`;
+}
+function worktreeRecordKey(input: GitWorktreeInput, executionId: string): string {
+  return input.action === 'list' ? listWorktreeRecordKey(executionId) : `git-worktree/${input.key}`;
+}
 /** One Tool; process ownership, authorization, output and cancellation stay in shell.command. */
 export function createGitWorktreeTool(options: GitWorktreeToolOptions): ToolDefinition {
   const configuration = Object.freeze(structuredClone(options.configuration));
@@ -511,10 +532,7 @@ export function createGitWorktreeTool(options: GitWorktreeToolOptions): ToolDefi
         details: { code: 'invalid_worktree_arguments', mutation: 'not_started', cwdChanged: false },
       };
     const input: GitWorktreeInput = parsedInput;
-    const key =
-      input.action === 'list'
-        ? `git-worktree/list/${context.executionId}`
-        : `git-worktree/${input.key}`;
+    const key = worktreeRecordKey(input, context.executionId);
     const requestDigest = digest({ input, sourceCwd: configuration.sourceCwd });
     let saved: ExtensionRecord | null = null;
     let value: OperationRecord | undefined;
@@ -552,10 +570,38 @@ export function createGitWorktreeTool(options: GitWorktreeToolOptions): ToolDefi
     async function notifyCreated(result: ToolResult, original = result): Promise<ToolResult> {
       return withParentNotification(result, await notifyWorktreeCreated(context, original));
     }
+    function unconfirmedActivation(result: ToolResult): ToolResult {
+      if (!value?.autoEnter || result.outcome !== 'succeeded' || !jsonObject(result.details))
+        return result;
+      const details = { ...result.details, activationStatus: 'unconfirmed' };
+      return { ...result, details, content: canonicalJson(details) };
+    }
+    async function activateCreated(result: ToolResult): Promise<ToolResult> {
+      if (!value?.autoEnter || result.outcome !== 'succeeded' || !jsonObject(result.details))
+        return result;
+      try {
+        const executionRoot = await options.worktreeHost?.prepareCreatedExecutionRoot?.(
+          result,
+          context,
+          configuration.sourceCwd,
+        );
+        if (!executionRoot) return unconfirmedActivation(result);
+        const details = {
+          ...result.details,
+          cwdChanged: true,
+          activationStatus: 'activated',
+          executionRoot,
+        };
+        return { ...result, details, content: canonicalJson(details) };
+      } catch {
+        // The original Git success is already saved. Do not retry or remove anything.
+        return unconfirmedActivation(result);
+      }
+    }
     async function finish(result: ToolResult, stable: boolean): Promise<ToolResult> {
       // A different Execution may observe original Job evidence, but must not race the
       // owner's frozen-step CAS or take over its stable receipt and notification identity.
-      if (value!.ownerExecutionId !== context.executionId) return result;
+      if (value!.ownerExecutionId !== context.executionId) return unconfirmedActivation(result);
       const next = {
         ...value!,
         phase: stable ? ('completed' as const) : ('unresolved' as const),
@@ -566,14 +612,14 @@ export function createGitWorktreeTool(options: GitWorktreeToolOptions): ToolDefi
       } catch {
         /* Original immutable Job evidence remains authoritative. */
         if (stable && input.action === 'create' && result.outcome === 'succeeded')
-          return withParentNotification(result, {
+          return withParentNotification(unconfirmedActivation(result), {
             status: 'failed',
             accepted: false,
             code: 'worktree_notification_unavailable',
           });
         return result;
       }
-      return stable ? notifyCreated(result) : result;
+      return stable ? notifyCreated(await activateCreated(result), result) : result;
     }
     function unknown(code: string, ref?: OperationRef): ToolResult {
       return makeResult(
@@ -597,6 +643,10 @@ export function createGitWorktreeTool(options: GitWorktreeToolOptions): ToolDefi
             mutation: 'not_started',
           });
         context.signal.throwIfAborted();
+        const autoEnter =
+          input.action === 'create' &&
+          !!options.worktreeHost?.prepareCreatedExecutionRoot &&
+          (await options.worktreeHost.verifyCreateAutoEnter?.(context));
         let resolvedTarget: ResolvedWorktreeTarget | undefined;
         if (input.action === 'create') {
           if (input.path === undefined) {
@@ -642,6 +692,7 @@ export function createGitWorktreeTool(options: GitWorktreeToolOptions): ToolDefi
           ownerExecutionId: context.executionId,
           requestDigest,
           request: input,
+          ...(autoEnter ? { autoEnter: true } : {}),
           ...(resolvedTarget ? { resolvedTarget } : {}),
           configurationIdentity,
           acceptedAt,
@@ -671,7 +722,8 @@ export function createGitWorktreeTool(options: GitWorktreeToolOptions): ToolDefi
       const ownExecution = await context.getExecution(context.executionId);
       if (!ownExecution || ownExecution.originStoreId !== saved!.originStoreId)
         return unknown('worktree_operation_unverifiable');
-      if (value.stableResult) return notifyCreated(replay(value.stableResult), value.stableResult);
+      if (value.stableResult)
+        return notifyCreated(unconfirmedActivation(replay(value.stableResult)), value.stableResult);
       const mayDispatch =
         value.ownerExecutionId === context.executionId &&
         (created || resuming) &&
@@ -1013,13 +1065,40 @@ export function createGitWorktreeTool(options: GitWorktreeToolOptions): ToolDefi
           context,
           configuration.sourceCwd,
         );
+        let previousWorktreePath: string | undefined;
+        if (request.action === 'exit') {
+          try {
+            const path = await options.worktreeHost.previousWorktreePath?.(
+              context,
+              configuration.sourceCwd,
+            );
+            if (
+              path &&
+              isAbsolute(path) &&
+              Buffer.byteLength(path) <= limits.pathBytes &&
+              !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(path)
+            )
+              previousWorktreePath = path;
+          } catch {
+            // Keep exit available if optional filesystem evidence became stale.
+          }
+        }
         return {
           outcome: 'succeeded',
           content:
             request.action === 'use'
               ? 'This session now uses the selected worktree. Existing Jobs and other sessions keep their original directories.'
-              : 'This session is back in its original workspace. No worktree, branch or files were removed.',
-          details: { action: request.action, cwdChanged: true, executionRoot },
+              : 'This session is back in its original workspace. No worktree, branch or files were removed.' +
+                (previousWorktreePath
+                  ? ' Previous checkout reference (not permission or a root switch): ' +
+                    canonicalJson({ previousWorktreePath })
+                  : ''),
+          details: {
+            action: request.action,
+            cwdChanged: true,
+            executionRoot,
+            ...(previousWorktreePath ? { previousWorktreePath } : {}),
+          },
         };
       } catch (error) {
         const code = errorCode(error);
@@ -1051,10 +1130,21 @@ export function createGitWorktreeTool(options: GitWorktreeToolOptions): ToolDefi
           original.authorization?.dispatched !== true
         )
           throw new AgentError('worktree_operation_unverifiable');
-        const saved = await context.records.get(`git-worktree/${worktreeIntentKey(original.id)}`);
-        if (!saved) throw new AgentError('worktree_operation_unverifiable');
+        // List has a read-only query journal keyed by its Tool execution, while
+        // create/remove use the host-derived intent key. The ref names the owner, not the action.
+        const [queryRecord, intentRecord] = await Promise.all([
+          context.records.get(listWorktreeRecordKey(original.id)),
+          context.records.get(`git-worktree/${worktreeIntentKey(original.id)}`),
+        ]);
+        const saved = queryRecord ?? intentRecord;
+        if (!saved || (queryRecord && intentRecord))
+          throw new AgentError('worktree_operation_unverifiable');
         const value = recordValue(saved, context.sessionId, configuration.sourceCwd);
-        if (value.ownerExecutionId !== original.id || saved.originStoreId !== own.originStoreId)
+        if (
+          value.ownerExecutionId !== original.id ||
+          saved.originStoreId !== own.originStoreId ||
+          saved.key !== worktreeRecordKey(value.request, original.id)
+        )
           throw new AgentError('worktree_operation_unverifiable');
         const jobs = await Promise.all(
           Object.entries(value.steps).map(async ([phase, step]) => ({
@@ -1088,15 +1178,43 @@ export function createGitWorktreeTool(options: GitWorktreeToolOptions): ToolDefi
         : null;
     if (!operation || typeof operation.ownerExecutionId !== 'string') return result;
     const ref = `gw_${modelIdentifier(operation.ownerExecutionId)}`;
-    const details = { ...((result.details ?? {}) as Record<string, Json>), operation_ref: ref };
-    return { ...result, details, content: `${result.content}\noperation_ref: ${ref}` };
+    const originalDetails = (result.details ?? {}) as Record<string, Json>;
+    const details = { ...originalDetails, operation_ref: ref };
+    // list/remove cannot originate from the public model catalogue. For create
+    // consult the exact frozen Model request, not the current installed schema.
+    let legacy = jsonObject(input) && (input.action === 'list' || input.action === 'remove');
+    if (!legacy && options.worktreeHost?.legacyWorktreeModel) {
+      try {
+        legacy = await options.worktreeHost.legacyWorktreeModel(context);
+      } catch {
+        // Missing historical evidence cannot make an internal handle public.
+      }
+    }
+    // The public catalogue has no observe action. Keep exact operation identity
+    // for internal recovery and Desktop details without inviting model retries.
+    const {
+      operation: _operation,
+      key: _key,
+      checkoutIdentity: _identity,
+      executionRoot: _root,
+      ...visible
+    } = originalDetails;
+    const originalContent = canonicalJson(originalDetails);
+    const content = result.content.startsWith(originalContent)
+      ? canonicalJson(visible) + result.content.slice(originalContent.length)
+      : result.content;
+    return { ...result, details, content: legacy ? `${content}\noperation_ref: ${ref}` : content };
   }
   return {
     id: 'git.worktree',
     version: '1',
-    model: { name: 'git_worktree', snakeCase: true },
+    model: {
+      name: 'git_worktree',
+      snakeCase: true,
+      inputSchema: gitWorktreePublicModelSchema as ToolDefinition['inputSchema'],
+    },
     description:
-      'Manage Git worktrees. list accepts only action. create defaults to detached HEAD, with optional base_ref (Git branch or commit) and new_branch. Omit path for the persistent host root. Explicit create targets must be outside operating-system temporary directories. Only a successful use or exit switches the session execution root. use requires an absolute path to a registered worktree in the same repository. exit accepts only action and returns to the original workspace without deleting anything. use and exit must each be the only tool call in their model response. After success, Files, Shell, and project instructions use the selected root. Existing Jobs and other sessions keep their directories. Use remove only when the user explicitly requests deletion of the exact worktree. Supply its absolute path. Branches and tags are preserved, and protected, dirty, or uncertain targets are refused. filesystem requests existing scope, network remains none. The host creates the intent. Use observe with the exact returned operation_ref to read an original operation. It starts no Job and never retries an unknown mutation.',
+      'Create and enter a Git worktree, or exit to the original workspace without deleting anything. create defaults to detached HEAD; base_ref selects the starting branch or commit, and new_branch names a new branch. Omit path to use the persistent host directory. Explicit targets cannot be inside operating-system temporary directories. exit takes only action. Each action must be the only tool call in its model response. After confirmed entry, subsequent Files, Shell, and project instructions use the worktree; existing Jobs and other sessions keep their directories. Filesystem scope is requested, not granted; network is off. To inspect or resume work in an existing checkout, do not create a replacement. Treat an earlier receipt path only as a candidate, not permission. Confirm its exact current Git registration with authorized read-only tools before inspecting it. Use only authorized read-only tools to inspect that checkout without switching the session root. If access is denied, report that; if there are multiple plausible checkouts, ask which one. If creation or entry is uncertain, report it and do not repeat creation.',
     inputSchema: gitWorktreeModelSchema as ToolDefinition['inputSchema'],
     recovery: { version: '1' },
     execute: (input, context) => run(input, context, false),

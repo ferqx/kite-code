@@ -3,6 +3,7 @@ import { useTranslation } from '@kite-ai/ui/desktop/messages';
 import { useEffect, useRef, useState } from 'react';
 import type {
   NativeBridge,
+  NativeResult,
   NativeSelection,
   NativeSessionFacts,
   NativeSessionSubmission,
@@ -14,6 +15,7 @@ export function NativeSessionPanel({
   selection,
   submissions,
   onRefresh,
+  onDeleteResult,
   onSelect,
 }: {
   bridge: NativeBridge;
@@ -21,6 +23,7 @@ export function NativeSessionPanel({
   selection?: NativeSelection;
   submissions: readonly NativeSessionSubmission[];
   onRefresh: () => Promise<unknown>;
+  onDeleteResult?: (message: string) => void;
   onSelect: (sessionId: string) => Promise<unknown>;
 }) {
   const uiText = useTranslation('activity');
@@ -52,15 +55,35 @@ export function NativeSessionPanel({
     selection.permissionUnavailable ||
     selection.session.parentSessionId !== null ||
     selection.session.deletedAt !== null;
-  async function action(run: () => Promise<unknown>, refresh = false) {
+  async function action(
+    run: () => Promise<NativeResult>,
+    mutation?: NativeSessionSubmission['kind'],
+  ) {
     if (flight.current) return;
     const original = identity;
     flight.current = true;
     setPending(true);
     setError('');
     try {
-      await run();
+      const result = await run();
+      if (mutation === 'delete' && onDeleteResult) {
+        const command =
+          result && 'kind' in result && result.kind === 'session.delete' && 'status' in result
+            ? result
+            : undefined;
+        onDeleteResult(
+          uiText(
+            command?.status === 'applied'
+              ? 'chatDeleted'
+              : command?.status === 'rejected'
+                ? 'cannotCompleteChatActionRightNowCheck'
+                : 'chatActionUnconfirmedCheckTheProjectSidebar',
+          ),
+        );
+      }
     } catch (cause) {
+      if (mutation === 'delete')
+        onDeleteResult?.(uiText('chatActionUnconfirmedCheckTheProjectSidebar'));
       if (current.current === original) {
         const code =
           (cause as { code?: string; message?: string }).code ?? (cause as Error).message;
@@ -69,7 +92,7 @@ export function NativeSessionPanel({
     } finally {
       flight.current = false;
       setPending(false);
-      if (refresh) {
+      if (mutation) {
         if (current.current === original) {
           setFacts(undefined);
           setConfirmed(false);
@@ -94,7 +117,7 @@ export function NativeSessionPanel({
                     generation,
                     sessionId: selection.session.id,
                   });
-                if (current.current !== original) return;
+                if (current.current !== original) return null;
                 if (
                   !result ||
                   !('observationId' in result) ||
@@ -104,6 +127,7 @@ export function NativeSessionPanel({
                   throw Error('session_scope_mismatch');
                 setFacts(result);
                 setTitle(result.session.title);
+                return result;
               })
             }
           >
@@ -142,7 +166,7 @@ export function NativeSessionPanel({
                             observationId: facts.observationId,
                             title,
                           }),
-                        true,
+                        'rename',
                       )
                     }
                   >
@@ -163,7 +187,7 @@ export function NativeSessionPanel({
                                 observationId: facts.observationId,
                                 title,
                               }),
-                            true,
+                            'fork',
                           )
                         }
                       >
@@ -192,7 +216,7 @@ export function NativeSessionPanel({
                             generation,
                             observationId: facts.observationId,
                           }),
-                        true,
+                        'delete',
                       )
                     }
                   >
@@ -243,7 +267,7 @@ export function NativeSessionPanel({
                       generation,
                       commandId: entry.intent.commandId,
                     }),
-                  true,
+                  entry.kind,
                 )
               }
             >

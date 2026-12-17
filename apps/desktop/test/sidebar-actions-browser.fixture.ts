@@ -866,6 +866,7 @@ async function verifySessionSidebarOrganization(
     await expect(menuItem('全部标为已读')).toBeDisabled();
     await menuItem('移除分区').click();
     await expect(renamedSection).toHaveCount(0);
+    await expect(page.locator('.native-toast-card')).toHaveCount(0);
     await expect(projectList.getByRole('button', { name: 'Session A', exact: true })).toBeVisible();
     await expect(pinned.getByRole('button', { name: 'Session B', exact: true })).toBeVisible();
     await expect(projectToggle).toBeFocused();

@@ -21,15 +21,6 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { AttachmentCard } from './AttachmentFileCard';
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from './components/ui/alert-dialog';
 import { NativeButton, Button as ShadcnButton } from './components/ui/button';
 import {
   DropdownMenu,
@@ -96,7 +87,6 @@ export interface ComposerProps {
   onNewConversation?: () => void;
   onCompact?: () => void;
   promptReferences?: (query: string) => Promise<PromptReferenceSearchResult>;
-  onConnectPlugin?: (pluginId: string, origin: HTMLElement, insert: () => boolean) => void;
   promptReferenceRootLabel?: string;
   /** May outlive this Composer. Scope keys must include the host connection and workspace. */
   promptReferenceCache?: PromptReferenceCache;
@@ -287,11 +277,6 @@ export function Composer(incoming: ComposerProps) {
   const [pickingFiles, setPickingFiles] = useState(false);
   const [preparingFiles, setPreparingFiles] = useState(false);
   const [fileError, setFileError] = useState<string>();
-  const attachmentValidationScope = useRef<string | undefined>(undefined);
-  const [attachmentValidation, setAttachmentValidation] = useState<{
-    scopeKey?: string;
-    message: string;
-  } | null>(null);
   const [previewImageId, setPreviewImageId] = useState<string | null>(null);
   useLayoutEffect(() => {
     if (current.current.scopeKey !== props.scopeKey) {
@@ -300,12 +285,10 @@ export function Composer(incoming: ComposerProps) {
       filePick.current = null;
       setPickingFiles(false);
       setPreparingFiles(false);
-      setFileError(undefined);
-      setAttachmentValidation(null);
     }
     if (current.current.scopeKey !== props.scopeKey || props.promptHidden) {
       setAttachmentMenuOpen(false);
-      setAttachmentValidation(null);
+      setFileError(undefined);
     }
     if (!canConfirmFull(props) || !samePermissionContext(current.current, props)) {
       const wasConfirming = !!fullConfirmation.current || confirmingFullScope !== null;
@@ -547,10 +530,8 @@ export function Composer(incoming: ComposerProps) {
   const suggestedFileName = (entry: PromptReference) =>
     props.files?.find((file) => file.uri === entry.uri && isInlineFileId(file.id))?.name ??
     (entry.id.length <= 512 ? entry.id : entry.name);
-  const canUseReference = (latest: ComposerProps, afterConnection = false) =>
-    (afterConnection
-      ? currentReferenceReadScope.current?.scope === referenceScope && latest.draft === props.draft
-      : currentReferenceReadScope.current === referenceReadScope) &&
+  const canUseReference = (latest: ComposerProps) =>
+    currentReferenceReadScope.current === referenceReadScope &&
     !!latest.promptReferences &&
     (latest.promptReferenceScope ?? latest.scopeKey ?? 'composer') === referenceScope &&
     !latest.disabled &&
@@ -611,81 +592,69 @@ export function Composer(incoming: ComposerProps) {
         ]
       : []),
     ...(canLoadReferences && visibleReferenceEntries
-      ? visibleReferenceEntries
-          .filter((entry) => entry.kind !== 'plugin-connection' || props.onConnectPlugin)
-          .map((candidate): PromptShortcut => {
-            const connect = candidate.kind === 'plugin-connection';
-            const entry: PromptReference = connect ? { ...candidate, kind: 'plugin' } : candidate;
-            return {
-              id: `${candidate.kind}:${entry.id}`,
-              group: candidate.kind,
-              open: connect
-                ? (origin, insert) => {
-                    const latest = current.current;
-                    if (canUseReference(latest)) latest.onConnectPlugin?.(entry.id, origin, insert);
+      ? visibleReferenceEntries.map((entry): PromptShortcut => {
+          return {
+            id: `${entry.kind}:${entry.id}`,
+            group: entry.kind,
+            trigger: '@',
+            label: entry.name,
+            tag:
+              entry.kind === 'skill' && entry.source ? skillSourceLabels[entry.source] : undefined,
+            search: entry.detail,
+            detail: entry.detail,
+            insert:
+              entry.kind === 'file'
+                ? `${inlineFileText(suggestedFileName(entry))} `
+                : `${inlineCapabilityText(
+                    promptDocument.references.find(
+                      (ref) => ref.kind === entry.kind && ref.id === entry.id,
+                    ) ?? { kind: entry.kind, id: entry.id, name: entry.name },
+                  )} `,
+            commit: (draft) => {
+              const latest = current.current;
+              if (!canUseReference(latest)) return false;
+              const refs = latestReferences();
+              if (entry.kind === 'file') {
+                if (!entry.uri || !latest.onFilesSelected) return false;
+                const previous = latest.files?.find((item) => item.uri === entry.uri);
+                const file = {
+                  name: suggestedFileName(entry),
+                  uri: entry.uri,
+                  id: inlineFileId(),
+                };
+                try {
+                  if (
+                    (latest.files?.length ?? 0) >= 128 &&
+                    !latest.files?.some((i) => i.uri === file.uri)
+                  )
+                    throw Error('input_file_count_limit');
+                  latest.onValidateAttachments?.([], [file]);
+                  if (!previous || !isInlineFileId(previous.id)) {
+                    if (previous && !latest.onRemoveFile) return false;
+                    if (previous) latest.onRemoveFile?.(previous.id);
+                    latest.onFilesSelected([file]);
                   }
-                : undefined,
-              trigger: '@',
-              label: entry.name,
-              tag:
-                entry.kind === 'skill' && entry.source
-                  ? skillSourceLabels[entry.source]
-                  : undefined,
-              search: entry.detail,
-              detail: entry.detail,
-              insert:
-                entry.kind === 'file'
-                  ? `${inlineFileText(suggestedFileName(entry))} `
-                  : `${inlineCapabilityText(
-                      promptDocument.references.find(
-                        (ref) => ref.kind === entry.kind && ref.id === entry.id,
-                      ) ?? { kind: entry.kind, id: entry.id, name: entry.name },
-                    )} `,
-              commit: (draft) => {
-                const latest = current.current;
-                if (!canUseReference(latest, connect)) return false;
-                const refs = latestReferences();
-                if (entry.kind === 'file') {
-                  if (!entry.uri || !latest.onFilesSelected) return false;
-                  const previous = latest.files?.find((item) => item.uri === entry.uri);
-                  const file = {
-                    name: suggestedFileName(entry),
-                    uri: entry.uri,
-                    id: inlineFileId(),
-                  };
-                  try {
-                    if (
-                      (latest.files?.length ?? 0) >= 128 &&
-                      !latest.files?.some((i) => i.uri === file.uri)
-                    )
-                      throw Error('input_file_count_limit');
-                    latest.onValidateAttachments?.([], [file]);
-                    if (!previous || !isInlineFileId(previous.id)) {
-                      if (previous && !latest.onRemoveFile) return false;
-                      if (previous) latest.onRemoveFile?.(previous.id);
-                      latest.onFilesSelected([file]);
-                    }
-                  } catch {
-                    onError?.(uiText('cannotReferenceThisFileCheckAttachmentCount'));
-                    return false;
-                  }
-                  latest.onChange(joinPromptReferences(draft, refs));
-                  return true;
-                }
-                const added = addPromptReference(refs, {
-                  kind: entry.kind,
-                  id: entry.id,
-                  name: entry.name,
-                });
-                if (!added) {
-                  onError?.(uiText('upTo12SkillAndPluginReferences'));
+                } catch {
+                  onError?.(uiText('cannotReferenceThisFileCheckAttachmentCount'));
                   return false;
                 }
-                latest.onChange(joinPromptReferences(draft, added));
+                latest.onChange(joinPromptReferences(draft, refs));
                 return true;
-              },
-            };
-          })
+              }
+              const added = addPromptReference(refs, {
+                kind: entry.kind,
+                id: entry.id,
+                name: entry.name,
+              });
+              if (!added) {
+                onError?.(uiText('upTo12SkillAndPluginReferences'));
+                return false;
+              }
+              latest.onChange(joinPromptReferences(draft, added));
+              return true;
+            },
+          };
+        })
       : []),
   ];
   useImperativeHandle(
@@ -779,17 +748,16 @@ export function Composer(incoming: ComposerProps) {
                     : undefined);
         if (validation) {
           setAttachmentMenuOpen(false);
-          attachmentValidationScope.current = original.scopeKey;
-          setAttachmentValidation({ scopeKey: original.scopeKey, message: validation });
-        } else {
-          const message =
-            code === 'file_picker_restart_required'
-              ? uiText('filePickerNotLoadedQuitAndReopen')
-              : uiText('couldNotAddFileTryAgain');
-          if (onError) {
-            if (errorCallback.current === onError) onError(message);
-          } else setFileError(message);
+          const trigger = attachmentTrigger.current;
+          if (trigger && trigger.ownerDocument.activeElement === trigger) editor.current?.focus();
         }
+        const message =
+          validation ??
+          (code === 'file_picker_restart_required'
+            ? uiText('filePickerNotLoadedQuitAndReopen')
+            : uiText('couldNotAddFileTryAgain'));
+        if (onError) onError(message);
+        else setFileError(message);
       }
     } finally {
       // The host releases prepared files that were never handed to onFilesSelected.
@@ -1451,33 +1419,6 @@ export function Composer(incoming: ComposerProps) {
         </div>
       </form>
       {fullPermissionDialog}
-      <AlertDialog
-        open={!!attachmentValidation}
-        onOpenChange={(open) => {
-          if (!open) setAttachmentValidation(null);
-        }}
-      >
-        <AlertDialogContent
-          onCloseAutoFocus={(event) => {
-            event.preventDefault();
-            if (
-              attachmentValidationScope.current === current.current.scopeKey &&
-              !current.current.promptHidden &&
-              !current.current.disabled &&
-              !current.current.readOnly
-            )
-              editor.current?.focus();
-          }}
-        >
-          <AlertDialogHeader>
-            <AlertDialogTitle>{copy('attachError')}</AlertDialogTitle>
-            <AlertDialogDescription>{attachmentValidation?.message}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{copy('ok')}</AlertDialogCancel>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
       {props.submitStatus && (
         <span className="sr-only" aria-live="polite">
           {props.submitStatus}

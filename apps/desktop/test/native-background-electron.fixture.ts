@@ -799,6 +799,7 @@ try {
       ) === true,
     'cold original removal receipt',
   );
+  await page.locator('.native-toast-card').getByText('项目已移除', { exact: true }).waitFor();
   const applied = (await state()).workspaceRemovalSubmissions!.find(
     (r) => r.commandId === unknown.commandId,
   )!;

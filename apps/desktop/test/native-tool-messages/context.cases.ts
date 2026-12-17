@@ -921,7 +921,8 @@ export function registerContextTests() {
   });
 
   test('Native Shell facts separate Tool acceptance, exact Job state, ordered output, stop requests and unverified original records', async () => {
-    const f = fixture();
+    let branch: string | null | undefined;
+    const f = fixture(undefined, async () => branch);
     const receipt = (
       operation: string,
       status: Execution['status'],
@@ -1021,6 +1022,24 @@ export function registerContextTests() {
         }),
       );
       expect((await numeric.read()).fact.shellResultVerified).toBe(true);
+      numeric.execution.authorization = { dispatched: true };
+      Object.assign(numeric.job.result.details, { executionCwd: '/registered-worktree' });
+      const unavailable = (await numeric.read()).fact;
+      expect(unavailable.shellExecutionEnvironmentReset).toBe(true);
+      expect(unavailable.shellExecutionEnvironment).toBeUndefined();
+      expect(JSON.stringify(unavailable)).not.toContain('/registered-worktree');
+      branch = null;
+      const verified = (await numeric.read()).fact;
+      expect(verified.shellExecutionEnvironment).toEqual({
+        cwd: '/registered-worktree',
+        branch: null,
+      });
+      expect(verified.shellExecutionEnvironmentReset).toBeUndefined();
+      numeric.execution.authorization.dispatched = false;
+      expect((await numeric.read()).fact.shellExecutionEnvironment).toBeUndefined();
+      numeric.execution.authorization.dispatched = true;
+      Object.assign(numeric.job.result.details, { executionCwd: 'relative/worktree' });
+      expect((await numeric.read()).fact.shellExecutionEnvironment).toBeUndefined();
       expect((await numeric.read()).message.shell).toMatchObject({
         operation: 'execute',
         jobStatus: 'succeeded',

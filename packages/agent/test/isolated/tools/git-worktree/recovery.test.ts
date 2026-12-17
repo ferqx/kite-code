@@ -81,9 +81,10 @@ test('short observation locates the exact unknown owner without result metadata,
   h.setMutationStatus('outcome_unknown');
   const result = await h.tool.execute({ action: 'create', path: '/target' }, h.context(ownerId));
   expect(result.outcome).toBe('outcome_unknown');
-  expect(result.content).toContain('Observe only the original operation and Job');
+  expect(result.content).toContain('Report the original operation status as unconfirmed');
   const operationRef = (result.details as { operation_ref: string }).operation_ref;
   expect(operationRef.length).toBe(26);
+  expect(result.content).not.toContain(operationRef);
   const before = { ensures: h.ensures.length, writes: h.writes.length };
   const context = h.context('observer');
   const original = {
@@ -120,7 +121,94 @@ test('short observation locates the exact unknown owner without result metadata,
   expect({ ensures: h.ensures.length, writes: h.writes.length }).toEqual(before);
 });
 
-function harness(configuration = config) {
+test('the exact ref returned by a list observes its saved query without new jobs or writes', async () => {
+  const h = harness();
+  const ownerId = '1172d244-0afd-48cc-b3bd-7c4906dd5e91';
+  const list = await h.tool.execute({ action: 'list' }, h.context(ownerId));
+  expect(list).toMatchObject({ outcome: 'succeeded', details: { action: 'list' } });
+  const operationRef = (list.details as { operation_ref: string }).operation_ref;
+  expect(operationRef).toHaveLength(26);
+  expect(list.content).toEndWith(`\noperation_ref: ${operationRef}`);
+  expect(JSON.parse(list.content.split('\n')[0]!)).toMatchObject({
+    action: 'list',
+    worktrees: [],
+  });
+  expect(list.content).not.toContain('ownerExecutionId');
+  const before = { ensures: h.ensures.length, writes: h.writes.length };
+  const context = h.context('observer');
+  context.getExecution = async (id) => ({
+    id,
+    sessionId: 'session',
+    runId: 'run',
+    kind: 'tool',
+    status: 'succeeded',
+    resultRevision: '1',
+    result: null,
+    definitionId: 'git.worktree',
+    definitionVersion: '1',
+    extensionId: 'builtin.shell',
+    originStoreId: 'store',
+    authorization: { dispatched: true },
+  });
+  expect(await h.tool.execute({ action: 'observe', operationRef }, context)).toMatchObject({
+    outcome: 'succeeded',
+    details: {
+      action: 'observe',
+      phase: 'completed',
+      original_execution_id: ownerId,
+      original_result: { outcome: 'succeeded', details: { action: 'list' } },
+      jobs: [{ phase: 'query', execution: { status: 'succeeded' } }],
+    },
+  });
+  expect({ ensures: h.ensures.length, writes: h.writes.length }).toEqual(before);
+});
+
+test('exit mentions only safe optional historical path, never a new root-changing action', async () => {
+  const path = join(persistentWorktreeDirectory('kite-exit-reference-'), 'exited');
+  const executionRoot = { effectiveRootUri: 'file:///repo', epoch: '2' };
+  for (const [value, expected] of [
+    [path, path],
+    [undefined, undefined],
+    ['relative-directory', undefined],
+    [path + String.fromCharCode(27), undefined],
+    [new Error('stale checkout'), undefined],
+  ] as const) {
+    const tool = createGitWorktreeTool({
+      configuration: config,
+      worktreeHost: {
+        async readRegisteredWorkspaceRoots() {
+          throw new Error('unexpected occupancy read');
+        },
+        async prepareExecutionRoot() {
+          return executionRoot;
+        },
+        async previousWorktreePath() {
+          if (value instanceof Error) throw value;
+          return value;
+        },
+      },
+    });
+    const result = await tool.execute({ action: 'exit' }, harness().context());
+    expect(result.outcome).toBe('succeeded');
+    const details = result.details as {
+      executionRoot: typeof executionRoot;
+      previousWorktreePath?: string;
+    };
+    expect(details.executionRoot).toEqual(executionRoot);
+    expect(details.previousWorktreePath).toBe(expected);
+    if (expected) {
+      expect(result.content).toContain(JSON.stringify({ previousWorktreePath: expected }));
+      expect(result.content).toContain('not permission or a root switch');
+    } else {
+      expect(result.content).not.toContain('previousWorktreePath');
+    }
+  }
+});
+
+function harness(
+  configuration = config,
+  legacyWorktreeModel?: GitWorktreeHost['legacyWorktreeModel'],
+) {
   const records = new Map<string, ExtensionRecord>();
   const jobs = new Map<
     string,
@@ -143,6 +231,7 @@ function harness(configuration = config) {
       async readRegisteredWorkspaceRoots() {
         return roots;
       },
+      legacyWorktreeModel,
     },
   });
   function context(executionId = 'owner'): ToolContext {
@@ -199,13 +288,15 @@ function harness(configuration = config) {
               throw new AgentError('operation_conflict');
             return structuredClone(existing.ref);
           }
-          expect(options.planRecordKey).toBe('git-worktree/intent');
           expect(options.cancellation).toBe('attached');
           const request = parseWorkerCommand(
             (options.request as unknown as { input: { command: string } }).input.command,
             configuration,
           )!;
           expect(request).not.toBeNull();
+          expect(options.planRecordKey).toBe(
+            request.phase === 'list' ? `git-worktree/list/${executionId}` : 'git-worktree/intent',
+          );
           starts.push(request);
           const ref: OperationRef = {
             commandId: `command-${starts.length}`,
@@ -334,6 +425,24 @@ function harness(configuration = config) {
 function value(record: ExtensionRecord | undefined): Record<string, Json> {
   return record!.value as Record<string, Json>;
 }
+
+test('worktree receipts preserve observe references only for proven legacy create catalogues', async () => {
+  for (const legacy of [true, false, undefined]) {
+    const h = harness(config, async () => {
+      if (legacy === undefined) throw Error('frozen catalogue unavailable');
+      return legacy;
+    });
+    const created = await h.tool.execute(create, h.context());
+    expect(created.outcome).toBe('succeeded');
+    const ref = (created.details as Record<string, Json>).operation_ref;
+    expect(typeof ref).toBe('string');
+    if (legacy) expect(created.content).toContain(`operation_ref: ${ref}`);
+    else expect(created.content).not.toContain(String(ref));
+    const resumed = await h.tool.resume!(create, h.context());
+    expect(resumed.content.includes(String(ref))).toBe(legacy === true);
+    expect(h.starts.map((request) => request.phase)).toEqual(['prepare_create', 'create']);
+  }
+});
 
 test('omitted create path freezes a stable persistent target before ensure and replays across changed defaults', async () => {
   const root = persistentWorktreeDirectory('worktree-default-recovery-');

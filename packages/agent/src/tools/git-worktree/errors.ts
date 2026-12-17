@@ -222,7 +222,7 @@ export function failureGuidance(
   const observeOriginal =
     effectsPossible || outcome === 'outcome_unknown' || classified?.cleanupUnconfirmed;
   const next = observeOriginal
-    ? 'Observe only the original operation and Job. Use the returned operation_ref when available.'
+    ? 'Report the original operation status as unconfirmed. Do not retry it or use Shell to recreate it.'
     : 'Inspect the reported cause and resolve it before considering any separately authorized new request.';
   const temporaryTarget =
     code === 'temporary_worktree_target' && mutation === 'not_started' && !observeOriginal;

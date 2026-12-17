@@ -30,7 +30,7 @@ Host 发送队列分别为普通和控制任务保留 128／32 条等待容量�
 
 [执行根 owner](sqlite/session-execution-root.ts)保留 Session 的逻辑 `workspaceId`、父子关系与共享 Workspace 不变，在私有 `extension_record` 的 `host.session-execution-root`／`scope_kind=host` 保存每个 Session 的 current、历史 epoch、原 Tool preparation 与 activation receipt。普通 Extension 的 session records 无权写该 scope。没有新增表、baseline 修改、迁移或 Store 格式升级；没有记录的旧 Session 只读解释为 Workspace 根、epoch `0`、未钉住的物理身份，读取不写历史或推进游标。
 
-`git.worktree` 的明确 `use`／`exit` 由 Host 核实际目录和 Git 关系后准备候选，创建工作树不触发绑定。prepare 核准确 Store、root owner generation、原 Tool／Model／Run／root work、Core 封存的单 Tool 批次及完整 Model 输出计数、当前 epoch、原请求路径和 dispatch control reads。它既不改 current，也不发布成功。`finishExecution` 在同一事务再次核取消、epoch 和并发前沿，确认原成功结果准确引用候选后，原子发布 current、历史、幂等 receipt、`session.execution_root.changed` 与 Tool 终态。SQL 故障整体回滚；失败、取消和 unknown 不激活。已有原 receipt 不重复推进 epoch；prepared 与 committed 冷读明确区分，准备记录本身不是恢复执行许可。
+`git.worktree` 的新 `create` 与 `exit` 在 Host 核实实际目录和 Git 关系后准备候选；内部兼容的 `use` 继续走旧控制路径。只有原创建 Journal 持久证明工作树创建成功，且新操作确认自动进入，`create` 才能绑定。无法确认进入时保留原创建结果及文件，不重新执行 Git。prepare 核准确 Store、root owner generation、原 Tool／Model／Run／root work、Core 封存的单 Tool 批次及完整 Model 输出计数、当前 epoch、原请求路径和 dispatch control reads。它既不改 current，也不发布成功。`finishExecution` 在同一事务再次核取消、epoch 和并发前沿，确认原成功结果准确引用候选后，原子发布 current、历史、幂等 receipt、`session.execution_root.changed` 与 Tool 终态。SQL 故障整体回滚；失败、取消和 unknown 不激活。已有原 receipt 不重复推进 epoch；prepared 与 committed 冷读明确区分，准备记录本身不是恢复执行许可。
 
 `session.execution_root` 是当前 Session 的最终派发 control read，revision 为十进制 epoch；不能借用父或兄弟 Session 的 epoch。切换后缺少证明或旧 epoch 的新派发拒绝。相同 Session 的未结算 Model／Tool 阻止切换；已派发 Job 不迁移，保原执行根和历史身份。Host 在下一 Step 重建能力和目录边界；持久根不代表旧批准自动适用于新目录，实际物理目录校验由 Host 负责。
 

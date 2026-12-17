@@ -82,7 +82,6 @@ export default {
   'localFolder': '로컬 폴더',
   'fileExplorer': '파일 탐색기',
   'systemDefault': '시스템 기본 앱',
-  'authorizedConnectionCheckedOnUse': '인증됨, 사용 시 연결 확인',
   'messageWithAttachments': '첨부 파일이 있는 메시지',
   'emptyMessage': '빈 메시지',
   'noStartupDiagnosticsToSave': '저장할 시작 진단이 없습니다.',

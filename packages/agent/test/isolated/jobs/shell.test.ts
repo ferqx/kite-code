@@ -82,6 +82,20 @@ posixTest('shell job normal terminal confirms group and uses selected cwd/env', 
   }
 });
 
+posixTest('terminal host receipt records launch cwd even with a normal non-zero exit', async () => {
+  const f = await fixture();
+  const handle = await f.start('cd /; exit 7');
+  try {
+    const events = await collect(f.job, handle);
+    expect(events.at(-1)).toMatchObject({
+      type: 'terminal',
+      result: { outcome: 'failed', details: { exitCode: 7, executionCwd: f.root } },
+    });
+  } finally {
+    await f.job.dispose(handle);
+  }
+});
+
 posixTest(
   'cancel confirms descendant group termination without killing unrelated process',
   async () => {

@@ -95,10 +95,8 @@ export default {
     'Couldn’t confirm the restore. Check the current version.',
   'enablementUnconfirmedCheckRefreshedPlugin':
     'Couldn’t confirm whether the plugin is enabled. Check its current status.',
-  'connectPlugin': 'Connect plugin',
   'pluginDetails': 'Plugin details',
   'loadPlugin': 'Load plugin',
-  'pluginOrServiceDisabledOrRemoved': 'Plugin or service disabled or removed.',
   'bundledSkills': 'Bundled skills',
   'skills': 'Skills',
   'pluginInformation': 'Plugin information',

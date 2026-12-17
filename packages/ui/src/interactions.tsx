@@ -26,6 +26,7 @@ export interface InteractionSubmission {
 type InteractionCardProps = {
   interaction: Interaction;
   submission?: InteractionSubmission;
+  pendingQuestion?: 'submit' | 'alternative';
   onAnswer?: AnswerHandler;
   onReadAttachment?: AttachmentReader;
   initialQuestionDraft?: QuestionAnswerDraft;
@@ -56,6 +57,7 @@ type InteractionCardProps = {
 function PlainInteractionCard({
   interaction,
   submission,
+  pendingQuestion,
   onAnswer,
   initialQuestionDraft,
   onQuestionDraftChange,
@@ -131,20 +133,16 @@ function PlainInteractionCard({
         </h3>
       )}
       {!structuredQuestion && <InteractionMaterials interaction={interaction} />}
-      {submission && structuredQuestion && (
-        <p className="question-submission" data-phase={submission.phase} role="status">
-          {
-            {
-              saved: localize('answerSavedSubmitting'),
-              submitting: localize('submittingAnswer'),
-              accepted: localize('answerSubmittedContinuing'),
-              unknown: localize('answerSubmissionUnconfirmed'),
-              failed: localize('answerSubmissionFailed'),
-            }[submission.phase]
-          }
-          {submission.error && ` ${submission.error}`}
-        </p>
-      )}
+      {submission &&
+        structuredQuestion &&
+        (submission.phase === 'unknown' || submission.phase === 'failed') && (
+          <p className="question-submission" data-phase={submission.phase} role="status">
+            {submission.phase === 'unknown'
+              ? localize('answerSubmissionUnconfirmed')
+              : localize('answerSubmissionFailed')}
+            {submission.error && ` ${submission.error}`}
+          </p>
+        )}
       {submission && !structuredQuestion && (
         <p role="status">
           {localize('answerCommandAcceptanceDoesNotProveExecution', {
@@ -206,6 +204,12 @@ function PlainInteractionCard({
             interaction={interaction}
             disabled={disabled}
             onAnswer={onAnswer}
+            pending={
+              pendingQuestion ??
+              (submission?.phase === 'submitting' || submission?.phase === 'saved'
+                ? 'submit'
+                : undefined)
+            }
             form={form}
             initialDraft={initialQuestionDraft}
             onDraftChange={onQuestionDraftChange}
@@ -257,6 +261,7 @@ function InteractionMaterials({ interaction }: { interaction: Interaction }) {
 }
 
 function QuestionAnswerForm({
+  pending,
   form,
   interaction,
   disabled,
@@ -267,6 +272,7 @@ function QuestionAnswerForm({
   interaction: Interaction;
   disabled: boolean;
   onAnswer: (interaction: Interaction, answer: InteractionAnswer) => void | Promise<void>;
+  pending?: InteractionCardProps['pendingQuestion'];
   form?: QuestionForm;
   initialDraft?: QuestionAnswerDraft;
   onDraftChange?: (draft: QuestionAnswerDraft) => void;
@@ -290,6 +296,7 @@ function QuestionAnswerForm({
   if (form)
     return (
       <Questionnaire
+        pending={pending}
         form={form}
         initialDraft={initialDraft}
         onDraftChange={onDraftChange}

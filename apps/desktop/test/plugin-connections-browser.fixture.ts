@@ -402,7 +402,6 @@ export async function verifyPluginConnections(
       .evaluate(
         (node) => getComputedStyle(node, '::before').backgroundImage.match(/url\(.*\)/)?.[0],
       );
-  const quick = page.locator('.kite-connection-dialog');
   const close = () => page.getByRole('link', { name: '返回插件', exact: true }).click();
   const readGrant = Promise.withResolvers<void>();
   let holdGrant = false;
@@ -994,73 +993,40 @@ export async function verifyPluginConnections(
     assert.equal(await input.inputValue(), '待整理的需求');
     const draft = '待整理的需求 @Linear';
     await input.fill(draft);
-    const candidate = page.getByRole('option', { name: '连接 Linear' });
-    await candidate.waitFor();
-    await screenshot('mentions');
-    await page.evaluate(() => {
-      const trace: string[] = [];
-      const observe = () => {
-        const element = document.querySelector('.kite-connection-dialog');
-        const input = document.querySelector<HTMLTextAreaElement>('textarea.prompt-editor');
-        const frame = JSON.stringify([
-          element?.querySelectorAll('[role=alert]').length ?? 0,
-          element?.querySelectorAll('.kite-app-controls').length ?? 0,
-          input?.value,
-        ]);
-        if (trace.at(-1) !== frame) trace.push(frame);
-        if (!element && trace.length > 1) return;
-        requestAnimationFrame(observe);
-      };
-      Object.assign(window, { pluginFrames: trace });
-      requestAnimationFrame(observe);
-    });
-    await input.press('Enter');
-    await byName('在外部浏览器授权').waitFor();
-    assert.deepEqual(operations, ['login', 'cancel']);
-    await page.waitForFunction(() =>
-      Reflect.get(window, 'pluginFrames')?.some((entry: string) => JSON.parse(entry)[1] === 1),
-    );
-    await quick.getByRole('button', { name: '关闭', exact: true }).click();
-    await page.waitForFunction(() => document.activeElement?.matches('textarea.prompt-editor'));
+    await page.getByText('暂无匹配项', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('option', { name: /Linear/ }).count(), 0);
+    assert.equal(await page.getByText('待连接的插件').count(), 0);
+    assert.equal(await page.getByRole('dialog').count(), 0);
     assert.equal(await input.inputValue(), draft);
-    const frames = await page.evaluate(() => Reflect.get(window, 'pluginFrames') as string[]);
-    for (const frame of frames) {
-      const [alerts, panels, text] = JSON.parse(frame);
-      assert.ok(alerts === 0 && panels <= 1 && text === draft, frame);
-    }
-    await input.fill('待整理的需求 ');
-    await input.fill(draft);
-    await candidate.click();
-    await byName('在外部浏览器授权').waitFor();
-    await quick.getByText(/打开系统默认浏览器/).waitFor();
-    await screenshot('consent');
+    await screenshot('mentions');
+    await input.press('Escape');
+    await byName('插件').click();
+    await byName('查看 Linear 详情').click();
     await byName('在外部浏览器授权').click();
-    await byName('取消授权').waitFor();
-    await screenshot('pending');
     await byName('取消授权').click();
-    await quick.getByText('操作已取消。').waitFor();
+    await detail.getByText('操作已取消。').waitFor();
     assert.deepEqual(operations, ['login', 'cancel', 'login', 'cancel']);
     await byName('在外部浏览器授权').click();
-    await quick.getByText('请在系统默认浏览器中完成 Linear 授权。').waitFor();
-    const controls = quick.locator('.kite-app-controls');
-    const position = await controls.boundingBox();
-    // Pause both sides of the hand-off so a stale launch prompt or second button cannot flash.
+    await detail.getByText('请在系统默认浏览器中完成 Linear 授权。').waitFor();
     holdGrant = true;
     state.loginComplete = true;
-    const connecting = quick.getByText('已授权。正在连接 Linear…');
-    await quick.getByText('已授权 Linear', { exact: true }).waitFor();
-    assert.equal(await connecting.count(), 0);
+    await detail.getByText('已授权 Linear', { exact: true }).waitFor();
     assert.equal(await byName('在外部浏览器授权').count(), 0);
-    assert.equal(await quick.getByText('正在打开系统默认浏览器…').count(), 0);
-    assert.deepEqual(await controls.boundingBox(), position);
+    assert.equal(await detail.getByText('正在打开系统默认浏览器…').count(), 0);
     readGrant.resolve();
     holdGrant = false;
-    await quick.getByText('已连接 Linear').waitFor();
+    await detail.getByText('已连接 Linear').waitFor();
     assert.deepEqual(operations, ['login', 'cancel', 'login', 'cancel', 'login']);
     await screenshot('connected');
+    await close();
+    await byName('Session A').click();
     assert.equal(await input.inputValue(), draft);
-    await quick.getByRole('button', { name: '引用到对话' }).click();
+    await input.fill('待整理的需求 ');
+    await input.fill(draft);
+    await page.getByRole('option', { name: /Linear/ }).waitFor();
+    await input.press('Enter');
     await page.locator('.prompt-editor-ink span', { hasText: '@Linear' }).waitFor();
+    assert.equal(await page.getByRole('dialog').count(), 0);
     assert.equal(await input.inputValue(), `${draft} `);
     await screenshot('referenced');
     assert.equal(await page.evaluate(() => window.promptSendFixture.posts.length), 0);
@@ -1435,7 +1401,7 @@ export async function verifyTokenInstallationForm() {
     );
     await page.getByRole('button', { name: '插件', exact: true }).click();
     await page.getByRole('button', { name: '连接 语雀', exact: true }).click();
-    const field = detail.getByLabel('语雀 API Token', { exact: true });
+    const field = detail.getByLabel('API Key', { exact: true });
     const install = detail
       .locator('.plugin-entry-heading .plugin-entry-actions')
       .getByRole('button', { name: '连接', exact: true });
@@ -1446,7 +1412,9 @@ export async function verifyTokenInstallationForm() {
     await field.fill('bad value');
     assert.equal(await install.isEnabled(), false);
     assert.equal(operations.includes('settings.plugins.install'), false);
+    await detail.getByLabel('服务地址', { exact: true }).fill('https://example.org/mcp');
     await field.fill('fixture-token');
+    f.state.expectedSecret = 'https://example.org/mcp|fixture-token';
     f.state.rejectTokenSave = true;
     await install.click();
     await detail
@@ -1465,10 +1433,16 @@ export async function verifyTokenInstallationForm() {
     );
     assert(await install.isDisabled());
     await page.clock.fastForward(59000);
-    const timeout = page.getByRole('alertdialog', { name: '连接失败' });
+    const timeout = page
+      .locator('.native-toast-card')
+      .getByText('连接超时，请检查令牌和网络后重试。', { exact: true });
     await timeout.waitFor();
+    assert.equal(await timeout.count(), 1);
+    assert.equal(await page.getByRole('alertdialog').count(), 0);
+    assert.equal(await install.getByRole('timer').count(), 0);
+    assert(await install.isEnabled());
     assert.deepEqual(cancelled, [saved[1]]);
-    await timeout.getByRole('button').click();
+    await page.screenshot({ path: path.join(artifact, 'token-timeout-toast.png') });
     assert.equal(await field.inputValue(), 'fixture-token');
     await install.click();
     await install.getByRole('timer').waitFor();
@@ -1482,6 +1456,7 @@ export async function verifyTokenInstallationForm() {
     assert.equal(await timeout.count(), 0);
     f.state.holdTokenConnection = false;
     await page.getByRole('button', { name: '连接 语雀', exact: true }).click();
+    await detail.getByLabel('服务地址', { exact: true }).fill('https://example.org/mcp');
     await field.fill('fixture-token');
     await install.click();
     await field.waitFor({ state: 'detached' });

@@ -342,26 +342,31 @@ test('an existing connection removes a model row through one exact upsert withou
       diagnostics: [],
     },
   ];
-  const f = fixture(async (input) => {
-    if (input.method === 'settings.providers.read') return structuredClone(providers);
-    if (input.method === 'settings.models.read') return structuredClone(models);
-    if (input.method === 'settings.providers.save') {
-      connection.modelNames = ['alpha'];
-      connection.modelIds = ['a'];
-      models.models = models.models.filter((model) => model.id !== 'b');
-      providers.observationId++;
-      models.observationId++;
-      return {
-        kind: 'settings.providers.submission',
-        commandId: 'removed-beta',
-        storeId: 'store',
-        observationId: input.observationId,
-        phase: 'applied',
-        operation: input.operation,
-      };
-    }
-    return null;
-  });
+  const results: string[] = [];
+  const f = fixture(
+    async (input) => {
+      if (input.method === 'settings.providers.read') return structuredClone(providers);
+      if (input.method === 'settings.models.read') return structuredClone(models);
+      if (input.method === 'settings.providers.save') {
+        connection.modelNames = ['alpha'];
+        connection.modelIds = ['a'];
+        models.models = models.models.filter((model) => model.id !== 'b');
+        providers.observationId++;
+        models.observationId++;
+        return {
+          kind: 'settings.providers.submission',
+          commandId: 'removed-beta',
+          storeId: 'store',
+          observationId: input.observationId,
+          phase: 'applied',
+          operation: input.operation,
+        };
+      }
+      return null;
+    },
+    undefined,
+    (message) => results.push(message),
+  );
   try {
     await f.render();
     const page = await f.openModels('Same service');
@@ -385,6 +390,7 @@ test('an existing connection removes a model row through one exact upsert withou
         },
       },
     ]);
+    expect(results).toEqual(['模型已移除']);
     expect(page.isConnected).toBe(true);
     expect(f.toggle('a')).not.toBeNull();
     expect(f.toggle('b')).toBeNull();

@@ -8,6 +8,7 @@ const dom = new JSDOM('<!doctype html><div id="root"></div>', {
   url: 'http://localhost',
   pretendToBeVisual: true,
 });
+dom.window.localStorage.setItem('kite.ui.language', 'zh-CN');
 Object.assign(dom.window.Range.prototype, {
   getBoundingClientRect: () => new dom.window.DOMRect(),
   getClientRects: () => [],
@@ -720,25 +721,11 @@ test('file picker explains an unloaded host, preserves the draft and keeps ordin
   expect(sends).toBe(0);
 });
 
-async function dismissAttachmentLimit(message: string, useEscape = false) {
-  const dialog = document.querySelector<HTMLElement>('[role="alertdialog"]');
-  expect(dialog?.classList.contains('dialog-prompt')).toBe(true);
-  expect(dialog?.querySelector('.dialog-title')?.textContent).toBe('无法添加附件');
-  expect(dialog?.textContent).toContain(message);
-  const close = [...dialog!.querySelectorAll('button')].find(
-    (button) => button.textContent === '知道了',
-  )!;
-  expect(document.activeElement).toBe(close);
-  if (useEscape)
-    await act(async () =>
-      close.dispatchEvent(
-        new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
-      ),
-    );
-  else await act(async () => close.click());
-  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+function expectAttachmentFeedback(errors: string[], message: string) {
+  expect(errors).toHaveLength(1);
+  expect(errors.shift()).toContain(message);
   expect(document.querySelector('[role="alertdialog"]')).toBeNull();
-  expect(document.activeElement).toBe(document.querySelector('[role="textbox"]'));
+  expect(document.querySelector('.composer-input-error')).toBeNull();
 }
 
 test('the unified entry limits image counts before dispatch, including mixed selections, repeated paste and drop; removing a picture restores capacity', async () => {
@@ -770,7 +757,8 @@ test('the unified entry limits image counts before dispatch, including mixed sel
   await selectFiles([...Array<File>(11).fill(image), pdf]);
   expect(batches).toBe(0);
   expect(references).toBe(0);
-  await dismissAttachmentLimit('10 张');
+  expect(document.querySelector('.composer-input-error')?.textContent).toContain('10 张');
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
   await chooseAttachment('添加文件');
   await selectFiles(Array<File>(10).fill(image));
   expect(batches).toBe(1);
@@ -786,14 +774,15 @@ test('the unified entry limits image counts before dispatch, including mixed sel
   Object.defineProperty(drop, 'dataTransfer', { value: { files: [image], types: ['Files'] } });
   await act(async () => editor.dispatchEvent(drop));
   expect(batches).toBe(1);
-  await dismissAttachmentLimit('10 张');
+  expect(document.querySelector('.composer-input-error')?.textContent).toContain('10 张');
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
   await render(<Composer {...props} images={images.slice(1)} />);
   await act(async () => editor.dispatchEvent(new Clipboard('', [image])));
   expect(batches).toBe(2);
   expect(editor.value).toBe('原文');
 });
 
-test('attachment system failures use host feedback while size limits open a dismissible dialog and retain the draft', async () => {
+test('attachment failures and size limits use host feedback without blocking the draft', async () => {
   const inherited: string[] = [],
     explicit: string[] = [];
   let code = 'file_picker_restart_required';
@@ -831,8 +820,10 @@ test('attachment system failures use host feedback while size limits open a dism
   await chooseAttachment('添加文件');
   await selectFiles([file]);
   expect(document.querySelector('[role="alert"]')).toBeNull();
-  await dismissAttachmentLimit('文件超过 256 MiB，请缩小后重试。');
-  expect(explicit).toHaveLength(2);
+  expect(explicit).toHaveLength(3);
+  expect(explicit[2]).toBe('文件超过 256 MiB，请缩小后重试。');
+  expect(inherited).toEqual([]);
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
   expect(document.querySelector<HTMLTextAreaElement>('[role="textbox"]')?.value).toBe('原草稿');
 });
 
@@ -958,30 +949,29 @@ test('mixed selection preflights every file before preparation and repeats host 
   expect(references).toBe(0);
   expect(adopted).toBe(0);
   expect(images).toBe(0);
-  await dismissAttachmentLimit('256 MiB', false);
+  expectAttachmentFeedback(errors, '256 MiB');
   const hugeImage = new dom.window.File(['png'], 'large.png', {
     type: 'image/png',
   }) as unknown as File;
   Object.defineProperty(hugeImage, 'size', { value: 16 * 1024 * 1024 + 1 });
   const editor = document.querySelector<HTMLTextAreaElement>('[role="textbox"]')!;
   await act(async () => editor.dispatchEvent(new Clipboard('', [file, hugeImage])));
-  await dismissAttachmentLimit('16 MiB', true);
+  expectAttachmentFeedback(errors, '16 MiB');
   expect(references).toBe(0);
   const drop = new dom.window.Event('drop', { bubbles: true, cancelable: true });
   Object.defineProperty(drop, 'dataTransfer', {
     value: { files: [image, large], types: ['Files'] },
   });
   await act(async () => editor.dispatchEvent(drop));
-  await dismissAttachmentLimit('256 MiB', false);
+  expectAttachmentFeedback(errors, '256 MiB');
   expect(references).toBe(0);
   await chooseAttachment('添加文件');
   await selectFiles([image, file]);
-  expect(errors).toEqual([]);
   expect(checks).toBe(2);
   expect(references).toBe(1);
   expect(adopted).toBe(0);
   expect(images).toBe(0);
-  await dismissAttachmentLimit('64 MiB', false);
+  expectAttachmentFeedback(errors, '64 MiB');
   expect(document.querySelector('[role="alert"]')).toBeNull();
   expect(editor.value).toBe('保留草稿');
   await render(
@@ -996,14 +986,14 @@ test('mixed selection preflights every file before preparation and repeats host 
   );
   await chooseAttachment('添加文件');
   await selectFiles([image, file]);
-  await dismissAttachmentLimit('128', false);
+  expectAttachmentFeedback(errors, '128');
   expect(references).toBe(1);
   expect(adopted).toBe(0);
   expect(images).toBe(0);
   expect(document.querySelectorAll('.composer-attachment-remove')).toHaveLength(0);
 });
 
-test('attachment validation dialog is retired on scope change or hiding without carrying its error or moving focus', async () => {
+test('inline attachment feedback without a host is retired on scope change or hiding without carrying its error or moving focus', async () => {
   const props = {
     scopeKey: 'a',
     draft: '原草稿',
@@ -1020,20 +1010,21 @@ test('attachment validation dialog is retired on scope change or hiding without 
   await render(<Composer {...props} />);
   await chooseAttachment('添加文件');
   await selectFiles([image]);
-  expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+  expect(document.querySelector('.composer-input-error')).not.toBeNull();
+  const priorFocus = document.activeElement;
   await render(<Composer {...props} scopeKey="b" draft="另一个草稿" />);
   await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+  expect(document.querySelector('.composer-input-error')).toBeNull();
   const editor = document.querySelector<HTMLTextAreaElement>('[role="textbox"]')!;
   expect(editor.value).toBe('另一个草稿');
-  expect(document.activeElement).not.toBe(editor);
+  expect(document.activeElement).toBe(priorFocus);
   await chooseAttachment('添加文件');
   await selectFiles([image]);
-  expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+  expect(document.querySelector('.composer-input-error')).not.toBeNull();
   await render(<Composer {...props} scopeKey="b" promptHidden />);
-  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+  expect(document.querySelector('.composer-input-error')).toBeNull();
   await render(<Composer {...props} scopeKey="b" />);
-  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+  expect(document.querySelector('.composer-input-error')).toBeNull();
 });
 
 test('shortcut menu follows the caret, selects without sending, and ignores email and paths', async () => {
@@ -1489,20 +1480,23 @@ test('inline ranges keep paths distinct and do not dress an unrelated partial to
 
 test('manual files and image thumbnails share one draft attachment card and remove the intended item', async () => {
   const removed: string[] = [];
+  const messages: string[] = [];
   await render(
-    <Composer
-      draft=""
-      scopeKey="one-attachment-list"
-      disabled={false}
-      active={false}
-      stopping={false}
-      onChange={() => {}}
-      promptReferences={async () => ({ entries: [] })}
-      files={[{ id: 'document', name: '报告.txt', uri: 'file:///报告.txt' }]}
-      images={[{ id: 'photo', name: '风筝.png', url: 'blob:sample' }]}
-      onRemoveFile={(id) => removed.push(id)}
-      onRemoveImage={(id) => removed.push(id)}
-    />,
+    <ErrorFeedbackContext value={(message) => messages.push(message)}>
+      <Composer
+        draft=""
+        scopeKey="one-attachment-list"
+        disabled={false}
+        active={false}
+        stopping={false}
+        onChange={() => {}}
+        promptReferences={async () => ({ entries: [] })}
+        files={[{ id: 'document', name: '报告.txt', uri: 'file:///报告.txt' }]}
+        images={[{ id: 'photo', name: '风筝.png', url: 'blob:sample' }]}
+        onRemoveFile={(id) => removed.push(id)}
+        onRemoveImage={(id) => removed.push(id)}
+      />
+    </ErrorFeedbackContext>,
   );
   const list = document.querySelector('[aria-label="待发送附件"]')!;
   const cards = [...list.querySelectorAll(':scope > [data-slot="attachment"]')];
@@ -1520,4 +1514,5 @@ test('manual files and image thumbnails share one draft attachment card and remo
     await act(async () => remove.click());
   }
   expect(removed).toEqual(['document', 'photo']);
+  expect(messages).toEqual([]);
 });

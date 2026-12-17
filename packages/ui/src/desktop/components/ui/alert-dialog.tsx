@@ -32,7 +32,7 @@ const AlertDialogContent = React.forwardRef<
     <AlertDialogOverlay />
     <AlertDialogPrimitive.Content
       ref={ref}
-      className={cn(promptDialogClass, className)}
+      className={cn(promptDialogClass, 'compact-dialog', className)}
       {...props}
     />
   </AlertDialogPortal>
@@ -52,7 +52,7 @@ AlertDialogFooter.displayName = 'AlertDialogFooter';
 const AlertDialogTitle = React.forwardRef<
   React.ElementRef<typeof AlertDialogPrimitive.Title>,
   React.ComponentPropsWithoutRef<typeof AlertDialogPrimitive.Title> & { showIcon?: boolean }
->(({ className, children, showIcon = true, ...props }, ref) => (
+>(({ className, children, showIcon = false, ...props }, ref) => (
   <AlertDialogPrimitive.Title ref={ref} className={cn('dialog-title', className)} {...props}>
     {showIcon && <HugeiconsIcon icon={TriangleAlertIcon} aria-hidden="true" />}
     <span>{children}</span>
