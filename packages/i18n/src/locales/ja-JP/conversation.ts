@@ -315,7 +315,6 @@ export default {
   'quickCommands': 'クイックコマンド',
   'noMatches': '一致なし',
   'workspaceRoot': 'ワークスペースのルート',
-  'pluginsToConnect': '未接続のプラグイン',
   'queuedMessagesQueued': '待機中',
   'messages': ' 件',
   'queuedMessages': '待機中のメッセージ',

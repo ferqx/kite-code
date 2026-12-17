@@ -136,7 +136,6 @@ export default {
   'clearCredentials': '清除凭据',
   'operationCancelled': '操作已取消。',
   'chatConnectionRequestCompleted': '此会话的连接请求已完成。',
-  'referenceInChat': '引用到对话',
   'cancellingPythonSetup': '正在取消 Python 准备…',
   'preparingPython': '正在准备 Python…',
   'pythonReady': '已准备 Python',

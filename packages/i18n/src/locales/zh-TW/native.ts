@@ -78,7 +78,6 @@ export default {
   'localFolder': '本機目錄',
   'fileExplorer': '檔案總管',
   'systemDefault': '系統預設應用程式',
-  'authorizedConnectionCheckedOnUse': '已授權，使用時檢查連線',
   'messageWithAttachments': '含附件的訊息',
   'emptyMessage': '空白訊息',
   'noStartupDiagnosticsToSave': '目前沒有可儲存的啟動診斷。',

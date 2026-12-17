@@ -306,7 +306,6 @@ export default {
   'quickCommands': '빠른 명령',
   'noMatches': '일치 항목 없음',
   'workspaceRoot': '작업 공간 루트',
-  'pluginsToConnect': '연결할 플러그인',
   'queuedMessagesQueued': '대기열에 추가됨',
   'messages': '개',
   'queuedMessages': '대기 중인 메시지',

@@ -69,7 +69,6 @@ import {
   useMarketCatalogue,
   usePluginProgress,
 } from './native-plugin-catalogue';
-import { pluginSession } from './native-plugin-connections';
 import { PluginContents, usePluginContentsState } from './native-plugin-contents';
 import { PluginDescription } from './native-plugin-description';
 import { catalogueText } from './native-plugin-display';
@@ -93,6 +92,7 @@ import type {
   PluginProgress,
 } from './plugin-bridge';
 
+import '../../../packages/plugins/assets/styles/native-plugin-connections.css';
 import '../../../packages/plugins/assets/styles/native-plugins-settings.css';
 
 const labels = {
@@ -252,7 +252,10 @@ export function NativePluginDirectory({
     }
   }
   const skillsList = useRef<NativeSkillsListSnapshot>(undefined);
-  const marketSession = pluginSession({ generation, storeId, workspaceId, pluginMcpSessionId });
+  const marketSession: PluginSession | undefined =
+    storeId && workspaceId && pluginMcpSessionId
+      ? { generation, expectedStoreId: storeId, workspaceId, sessionId: pluginMcpSessionId }
+      : undefined;
   const [addFrom, setAddFrom] = useState<AddRequest>();
   // A one-shot add intent must not reopen a form after its owner remounts.
   useEffect(() => {

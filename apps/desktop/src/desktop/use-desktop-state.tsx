@@ -55,7 +55,6 @@ import {
   type NativePreparedModels,
 } from '../native-model-picker';
 import type { LibraryView } from '../native-output-library';
-import type { PluginConnectionRequest } from '../native-plugin-connections';
 import type {
   NativeMarketplaceBrowseState,
   PluginBackLink,
@@ -66,7 +65,6 @@ import { isProjectlessWorkspace, projectlessDraftWorkspace } from '../native-pro
 import { NativeReasoningCache } from '../native-reasoning';
 import { NativeSessionRecovery } from '../native-session-recovery';
 import { NativeSessionSearch, UnavailableNativeSessionSearch } from '../native-session-search';
-import type { NativePluginSettingsRoute } from '../native-settings-bridge';
 import { useNativeTheme } from '../native-theme';
 import { NativePlainHistory, NativeTranscriptProjection } from '../native-transcript';
 import { NativeTranscriptDisplay } from '../native-transcript-display';
@@ -139,9 +137,6 @@ export function useDesktopState(
   const startupDirectoryUnavailable = useRef(false);
   const theme = useNativeTheme();
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [pluginSettingsRoute, setPluginSettingsRoute] = useState<NativePluginSettingsRoute>();
-  const [pluginConnection, setPluginConnection] = useState<PluginConnectionRequest>();
-  const pluginSettingsOrigin = useRef<HTMLElement>(null);
   const [sidebarHost, setSidebarHost] = useState<HTMLDivElement | null>(null);
   const [searchHost, setSearchHost] = useState<HTMLDivElement | null>(null);
   const [sessionHeaderHost, setSessionHeaderHost] = useState<HTMLDivElement | null>(null);
@@ -1263,10 +1258,6 @@ export function useDesktopState(
     setScheduledDetail,
     searchStore,
     setLibraryOpen,
-    setPluginSettingsRoute,
-    pluginConnection,
-    setPluginConnection,
-    pluginSettingsOrigin,
     setSettingsOpen,
     searchAvailable,
     removingWorkspace,
@@ -1413,7 +1404,6 @@ export function useDesktopState(
     choiceChanged,
     setResolvedChoice,
     webLinkRequest,
-    pluginSettingsRoute,
     setEditor,
     setSettingsRevision,
     settingsPort,

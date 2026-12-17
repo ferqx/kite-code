@@ -214,7 +214,7 @@ export function registerSelectionTests() {
     }
   });
 
-  test('prompt searches separate ready plugin capabilities from connection actions', async () => {
+  test('prompt searches list only connected MCP plugins and available skill-only plugins', async () => {
     const connection = client();
     const workspace = { id: 'w', name: 'Workspace', rootUri: 'file:///workspace' };
     connection.listAllWorkspaces = async () => [workspace];
@@ -263,11 +263,13 @@ export function registerSelectionTests() {
       ...(id === 'docs-disabled-component' ? { disabledComponents: { mcp: ['docs'] } } : {}),
       manifest: { name: id },
       mcp:
-        id === 'docs-unsupported'
-          ? [unsupported]
-          : id === 'docs-alpha'
-            ? [supported, unsupported, { ...supported, name: 'extra' }]
-            : [supported],
+        id === 'calendar'
+          ? []
+          : id === 'docs-unsupported'
+            ? [unsupported]
+            : id === 'docs-alpha'
+              ? [supported, unsupported, { ...supported, name: 'extra' }]
+              : [supported],
       skills:
         id === 'calendar'
           ? [{ name: 'overview', description: 'Overview', path: 'skills/overview/SKILL.md' }]
@@ -342,55 +344,59 @@ export function registerSelectionTests() {
           !('entries' in result)
         )
           throw Error('missing reference results');
+        expect(result.entries.every(({ kind }) => ['file', 'skill', 'plugin'].includes(kind))).toBe(
+          true,
+        );
         return {
           ready: result.entries.filter(({ kind }) => kind === 'plugin').map(({ id }) => id),
-          connect: result.entries
-            .filter(({ kind }) => kind === 'plugin-connection')
-            .map(({ id }) => id),
           cacheable: result.cacheable,
         };
       };
       const empty = {
         ready: [...ready, 'calendar'],
-        connect: ['docs-waiting'],
         cacheable: false,
       };
       expect(await search('')).toEqual(empty);
       expect(await search('  ')).toEqual(empty);
       expect(await search('docs')).toEqual({
         ready: ready.slice(0, 4),
-        connect: ['docs-waiting'],
         cacheable: false,
       });
       expect(await search('ECHO')).toEqual({
         ready: ['docs-echo'],
-        connect: [],
-        cacheable: undefined,
+        cacheable: false,
       });
       expect(await search('waiting')).toEqual({
         ready: [],
-        connect: ['docs-waiting'],
         cacheable: false,
       });
       for (const query of ['disabled', 'unsupported'])
-        expect(await search(query)).toEqual({ ready: [], connect: [], cacheable: undefined });
+        expect(await search(query)).toEqual({ ready: [], cacheable: undefined });
       readyServerIds.push(managedPluginMcpServerId('docs-waiting', 'docs'));
       expect(await search('waiting')).toEqual({
         ready: ['docs-waiting'],
-        connect: [],
-        cacheable: undefined,
+        cacheable: false,
       });
+      readyServerIds.pop();
+      expect((await search('waiting')).ready).toEqual([]);
+      const index = plugins.findIndex(({ id }) => id === 'calendar');
+      const calendar = plugins[index]!;
+      plugins[index] = { ...calendar, mcp: [supported] };
+      expect((await search('calendar')).ready).toEqual([]);
+      plugins[index] = calendar;
+      plugins.push({ ...plugins[0]!, id: 'notion', marketplaceEntryId: 'kite-apps:notion' });
+      expect((await search('notion')).ready).toEqual([]);
+      readyServerIds.push(managedPluginMcpServerId('notion', 'docs'));
+      expect((await search('notion')).ready).toEqual(['notion']);
       connection.getPluginReadiness = async () => {
         throw new ClientError('plugin_readiness_unavailable');
       };
       expect(await search('calendar')).toEqual({
         ready: ['calendar'],
-        connect: [],
-        cacheable: false,
+        cacheable: undefined,
       });
-      plugins.push({ ...plugins[0]!, id: 'notion', marketplaceEntryId: 'kite-apps:notion' });
-      expect(await search('notion')).toEqual({ ready: ['notion'], connect: [], cacheable: false });
-      expect(await search('docs-waiting')).toEqual({ ready: [], connect: [], cacheable: false });
+      expect(await search('notion')).toEqual({ ready: [], cacheable: false });
+      expect(await search('docs-waiting')).toEqual({ ready: [], cacheable: false });
       caller.pluginDraftWorkspaceId = workspace.id;
       const draft = await caller.invoke({
         method: 'input.references.search',
@@ -401,7 +407,7 @@ export function registerSelectionTests() {
         query: 'notion',
       });
       expect(draft).toMatchObject({
-        entries: [{ kind: 'plugin', id: 'notion', detail: '已授权，使用时核对连接' }],
+        entries: [],
         cacheable: false,
       });
       const projectless = {
@@ -414,7 +420,7 @@ export function registerSelectionTests() {
       const result = await caller.invoke(
         decodeNativeRequest({ ...projectless, method: 'input.references.search', query: 'notion' }),
       );
-      expect(result).toMatchObject({ entries: [{ kind: 'plugin', id: 'notion' }] });
+      expect(result).toMatchObject({ entries: [] });
       expect(
         await caller.invoke(
           decodeNativeRequest({

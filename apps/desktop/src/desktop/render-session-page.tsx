@@ -135,9 +135,6 @@ export function renderSessionPage(
     pluginNavigation,
     pluginBackLink,
     setPluginBackLink,
-    pluginSettingsOrigin,
-    setPluginSettingsRoute,
-    setSettingsOpen,
     worktreeExitPending,
     toolsOpen,
     setToolsOpen,
@@ -363,24 +360,6 @@ export function renderSessionPage(
     composerPreviewScope,
     sendContentBlocked,
   } = pageOptions;
-
-  const connectPlugin = (pluginId: string, origin: HTMLElement, insert: () => boolean) => {
-    const { generation, storeId, workspaceId, pluginMcpSessionId } = settingsSnapshot;
-    if (!storeId || settingsOpen) return;
-    pluginSettingsOrigin.current = origin;
-    desktopState.setPluginConnection({
-      pluginId,
-      insert,
-      scope: { generation, storeId, workspaceId, pluginMcpSessionId },
-    });
-    setPluginSettingsRoute({
-      storeId,
-      generation,
-      workspaceId,
-      target: { kind: 'connect', id: pluginId },
-    });
-    setSettingsOpen(true);
-  };
 
   const sessionPage = (
     <SessionPage
@@ -1445,7 +1424,6 @@ export function renderSessionPage(
                     selection.workspaceGit?.count,
                   ]),
                   unavailablePromptReferenceKeys: unavailableDraftReferences,
-                  onConnectPlugin: connectPlugin,
                   promptReferences: (query) =>
                     searchPromptReferences(
                       selection.session.workspaceId,

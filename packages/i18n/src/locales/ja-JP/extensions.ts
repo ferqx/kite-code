@@ -101,10 +101,8 @@ export default {
     '復元結果を確認できません。現在のバージョンを確認してください。',
   'enablementUnconfirmedCheckRefreshedPlugin':
     '有効かどうか確認できません。更新後のプラグインの状態を確認してください。',
-  'connectPlugin': 'プラグインを接続',
   'pluginDetails': 'プラグイン詳細',
   'loadPlugin': 'プラグインを読み込み',
-  'pluginOrServiceDisabledOrRemoved': '無効または削除済みです。',
   'bundledSkills': '同梱スキル',
   'skills': 'スキル',
   'pluginInformation': 'プラグイン情報',

@@ -150,8 +150,6 @@ export default {
   'sheet': 'シート {0}',
   'page': '{0} ページ',
   'previewPageText': '{0} ページの本文をプレビュー',
-  'draftChangedSelectPluginAgainInComposer':
-    '下書き変更済み。入力欄でプラグインを再選択してください。',
   'cannotOpenSettingsRetry': '設定を開けません。再試行してください。',
   'chatStateChangedCheckAgain': 'チャットの状態が変更されました。再確認してください。',
   'checkThePreviousChatActionResultFirst': '先に直前のチャット操作の結果を確認してください。',
@@ -335,7 +333,6 @@ export default {
     'このチャットではこのサービスが選択されていません。プラグイン設定を確認してください。',
   'kiteWillOpenYourDefaultBrowser': 'Kite が既定のブラウザーを開きます。',
   'authorizationAppliesToAllWorkspaces': '認証はすべてのワークスペースに適用されます。',
-  'referenceInChat': 'チャットで参照',
   'revokeAuthorization': '認証を取り消す',
   'manageToken': 'トークンを管理',
   'replaceToken': 'トークンを変更',

@@ -14,13 +14,8 @@ import { NativeGeneralSettings } from './native-general-settings';
 import { NativeToast } from './native-message';
 import { NativeModelRoleSettingsPage } from './native-model-role-settings';
 import { NativeNetworkSettings } from './native-network-settings';
-import { NativePluginConnectionDialog } from './native-plugin-connections';
 import { NativeProviderModelSettings } from './native-provider-model-settings';
-import {
-  isNativePluginDialog,
-  type NativeSettingsPluginSession,
-  type NativeSettingsState,
-} from './native-settings-bridge';
+import type { NativeSettingsState } from './native-settings-bridge';
 import { NativeSettingsDiscard, NativeSettingsHeading } from './native-settings-heading';
 import { NativeSettingsLayout, type NativeSettingsPage } from './native-settings-layout';
 import { NativeSkillsSettings } from './native-skills-settings';
@@ -68,43 +63,13 @@ type SettingsProps = {
   bridge: NativeSettingsRequestPort;
   state: NativeSettingsState;
   onClose(): void;
-  onReturnToSession(scope: NativeSettingsPluginSession): void;
   onEditorChange(editor: DesktopEditor): void;
   onThemeChange(theme: ThemePreference): void;
   onSaved(): void;
   retentionKey?: object;
-  onUsePlugin?(scope: NativeSettingsPluginSession): void;
 };
 
-export function NativeSettingsWorkspace(props: SettingsProps) {
-  const { state } = props;
-  const route = state.pluginRoute;
-  const original = useRef(route?.target).current;
-  const dismissed =
-    isNativePluginDialog(original) &&
-    (route?.target.kind !== original.kind || route.target.id !== original.id);
-  const close = props.onClose;
-  useLayoutEffect(() => {
-    if (dismissed) close();
-  }, [dismissed, close]);
-  if (dismissed) return null;
-  if (route && isNativePluginDialog(route.target)) {
-    return (
-      <NativePluginConnectionDialog
-        key={route.target.id}
-        target={route.target}
-        bridge={props.bridge}
-        scope={state}
-        onClose={props.onClose}
-        onUse={props.onUsePlugin}
-        onReturnToSession={props.onReturnToSession}
-      />
-    );
-  }
-  return <SettingsWorkspace {...props} />;
-}
-
-function SettingsWorkspace({
+export function NativeSettingsWorkspace({
   bridge,
   state,
   onClose,

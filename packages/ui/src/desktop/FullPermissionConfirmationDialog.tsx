@@ -48,16 +48,12 @@ export function ApplicationConfirmationDialog(props: ApplicationConfirmationDial
     <AlertDialog open={open} onOpenChange={(next) => !confirmPending && onOpenChange(next)}>
       <AlertDialogContent
         className={
-          props.kind === 'library-removal'
-            ? 'compact-dialog library-removal-dialog'
-            : 'full-permission-dialog compact-dialog'
+          props.kind === 'library-removal' ? 'library-removal-dialog' : 'full-permission-dialog'
         }
         onCloseAutoFocus={onCloseAutoFocus}
       >
         <AlertDialogHeader>
-          <AlertDialogTitle showIcon={false} className="full-permission-title">
-            {text.title}
-          </AlertDialogTitle>
+          <AlertDialogTitle className="full-permission-title">{text.title}</AlertDialogTitle>
           <AlertDialogDescription asChild>
             <div>
               <p className="full-permission-intro">{text.description}</p>

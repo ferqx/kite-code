@@ -47,6 +47,7 @@ test('managed MCP rejects a mismatched source and stale Session; only queries th
       expect(button('连接 MCP')).toBeDefined();
       await press(button('登录 MCP'));
       const login = button('在外部浏览器登录').closest('[role="dialog"]')!;
+      expect(login.classList.contains('compact-dialog')).toBe(true);
       expect(login.classList.contains('dialog-prompt')).toBe(true);
       expect(login.querySelector('.dialog-title')?.textContent).toBe('MCP 登录');
       expect(login.querySelector('bdi')?.textContent).toBe('Docs');

@@ -16,11 +16,6 @@
 .plugin-connection-hint svg {
   flex: none;
 }
-.plugin-connect-quick {
-  display: grid;
-  gap: 1rem;
-  min-inline-size: 0;
-}
 .plugin-tools-empty h3 {
   margin: 0 auto 0 0;
   font: inherit;

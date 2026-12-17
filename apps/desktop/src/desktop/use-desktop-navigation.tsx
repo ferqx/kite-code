@@ -149,8 +149,6 @@ export function useDesktopNavigation(
     searchStore,
     selectionRead,
     setLibraryOpen,
-    setPluginSettingsRoute,
-    pluginSettingsOrigin,
     pluginNavigation,
     pluginBackLink,
     setSettingsOpen,
@@ -1054,8 +1052,6 @@ export function useDesktopNavigation(
     });
   }
   function openSettings() {
-    setPluginSettingsRoute(undefined);
-    pluginSettingsOrigin.current = null;
     setSettingsOpen(true);
   }
   function openConversation(sessionId: string) {

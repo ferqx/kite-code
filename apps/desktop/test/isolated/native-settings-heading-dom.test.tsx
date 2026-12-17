@@ -57,7 +57,6 @@ test('all Settings categories render a consistent heading and detail retains its
             theme: 'dark',
           }}
           onClose={() => {}}
-          onReturnToSession={() => {}}
           onEditorChange={() => {}}
           onThemeChange={() => {}}
           onSaved={() => {}}
@@ -72,6 +71,7 @@ test('all Settings categories render a consistent heading and detail retains its
       ['网页搜索', '网页搜索'],
       ['电脑操控', '电脑操控'],
       ['浏览器', '浏览器'],
+      ['网络', '网络'],
     ] as const;
     const nav = [...doc.querySelectorAll<HTMLButtonElement>('.native-settings-rail nav button')];
     expect(nav.map((button) => button.textContent)).toEqual(categories.map(([label]) => label));

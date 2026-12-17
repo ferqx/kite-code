@@ -16,7 +16,6 @@ import { isNativeBuiltinSkill } from '../../src/skills-bridge';
 import type { DesktopFileApplicationHost } from '../desktop-file-applications';
 import type { EditorHandoff } from '../editor';
 import { openEditor as launchEditor } from '../editor';
-import { nativeText } from '../native-copy';
 import { searchPromptFiles } from '../prompt-reference-files';
 import type { PreviewRequestInputs } from './contracts';
 import type { NativeCaller } from './core';
@@ -207,6 +206,7 @@ export async function readPromptReferences(
       return matches.slice(0, previewLimit);
     };
     const pluginMatches = async (includeAccounts = false) => {
+      if (!workspaceId) return [];
       const result = await this.agentPlugins?.invoke(
         {
           method: 'settings.plugins.list',
@@ -221,7 +221,6 @@ export async function readPromptReferences(
         ? result.plugins.filter(
             (plugin) =>
               plugin.enabled &&
-              (!!workspaceId || !!pluginApp(plugin.marketplaceEntryId)) &&
               nativeReferenceMatches(
                 query,
                 plugin.pluginId,
@@ -274,12 +273,9 @@ export async function readPromptReferences(
     const plugins = async () => {
       const matchingPlugins = await matching;
       if (!matchingPlugins.length) return [];
-      const needsMcp =
-        workspaceId &&
-        matchingPlugins.some(
-          (plugin) =>
-            !pluginApp(plugin.marketplaceEntryId) && connectablePluginServers(plugin).length,
-        );
+      const needsMcp = matchingPlugins.some((plugin) => connectablePluginServers(plugin).length);
+      // Recheck both successful and empty results when reopening the picker.
+      if (needsMcp) cacheable = false;
       const needsAccounts = matchingPlugins.some((plugin) => pluginApp(plugin.marketplaceEntryId));
       const readiness =
         workspaceId && needsMcp
@@ -291,7 +287,7 @@ export async function readPromptReferences(
               })
           : undefined;
       const availableSkillIds = new Set(
-        matchingPlugins.some((plugin) => plugin.skills.length)
+        matchingPlugins.some((plugin) => !plugin.mcp.length && plugin.skills.length)
           ? (await availableSkills.catch(() => [])).map((entry) => entry.id)
           : [],
       );
@@ -301,7 +297,6 @@ export async function readPromptReferences(
       signal.throwIfAborted();
       const ready = new Set(readiness?.readyServerIds);
       const readyPlugins: NativePromptReference[] = [];
-      const connectionActions: NativePromptReferencesResult['entries'][number][] = [];
       for (const plugin of current) {
         if (observed.get(plugin.pluginId) !== plugin.revision) continue;
         const serverIds = connectablePluginServers(plugin);
@@ -315,28 +310,11 @@ export async function readPromptReferences(
             !plugin.disabledComponents?.skill?.includes(name) &&
             availableSkillIds.has(managedPluginSkillId(plugin.pluginId, name)),
         );
-        if (pluginApp(plugin.marketplaceEntryId)) {
-          // Referencing a global app does not select it for a workspace or grant execution.
-          cacheable = false;
-          if (!serverIds.length) continue;
-          if (plugin.account === 'authorized')
-            readyPlugins.push({
-              kind: 'plugin',
-              ...detail,
-              detail: nativeText('authorizedConnectionCheckedOnUse'),
-            });
-          else if (!preparing && (plugin.account === 'missing' || plugin.account === 'reauth'))
-            connectionActions.push({ kind: 'plugin-connection', ...detail });
-        } else if (readySkill || serverIds.some((id) => ready.has(id)))
+        if (pluginApp(plugin.marketplaceEntryId) && plugin.account !== 'authorized') continue;
+        if (plugin.mcp.length ? serverIds.some((id) => ready.has(id)) : readySkill)
           readyPlugins.push({ kind: 'plugin', ...detail });
-        else if (!preparing && readiness && serverIds.length)
-          connectionActions.push({ kind: 'plugin-connection', ...detail });
       }
-      // Recheck connection actions whenever the user returns to the menu.
-      if (connectionActions.length) cacheable = false;
-      return hasQuery
-        ? [...readyPlugins.slice(0, previewLimit), ...connectionActions.slice(0, previewLimit)]
-        : [...readyPlugins, ...connectionActions];
+      return hasQuery ? readyPlugins.slice(0, previewLimit) : readyPlugins;
     };
     const groups = await Promise.allSettled([files(), skillEntries, plugins()]);
     assertScope();

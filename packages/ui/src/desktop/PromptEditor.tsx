@@ -345,8 +345,7 @@ export function PromptEditor(props: PromptEditorProps) {
         setText(next);
         return true;
       };
-      if (choice.open) choice.open(element, insert);
-      else insert();
+      insert();
       return;
     }
     element.setRangeText(value, at.start, at.end, 'end');
@@ -618,16 +617,11 @@ export function PromptEditor(props: PromptEditorProps) {
                   role="option"
                   tabIndex={-1}
                   id={`${menuId}-${index}`}
-                  aria-label={choice.open ? uiText('connect', [choice.label]) : undefined}
                   aria-selected={index === highlighted}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => root.current && chooseShortcut(root.current, choice)}
                 >
-                  {choice.group && (
-                    <PromptReferenceIcon
-                      kind={choice.group === 'plugin-connection' ? 'plugin' : choice.group}
-                    />
-                  )}
+                  {choice.group && <PromptReferenceIcon kind={choice.group} />}
                   <span className="prompt-reference-label">
                     <span className="prompt-reference-name" title={choice.label}>
                       {choice.label}
@@ -658,9 +652,6 @@ const referenceLabels = {
   },
   get plugin() {
     return displayText('activity', 'plugins');
-  },
-  get 'plugin-connection'() {
-    return displayText('activity', 'pluginsToConnect');
   },
 };
 const referencePlaceholderRows = Array.from({ length: 12 }, (_, index) => `row-${index}`);

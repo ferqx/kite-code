@@ -78,7 +78,6 @@ export default {
   'localFolder': '本地目录',
   'fileExplorer': '文件资源管理器',
   'systemDefault': '系统默认应用',
-  'authorizedConnectionCheckedOnUse': '已授权，使用时核对连接',
   'messageWithAttachments': '包含附件的消息',
   'emptyMessage': '空白消息',
   'noStartupDiagnosticsToSave': '当前没有可保存的启动诊断。',

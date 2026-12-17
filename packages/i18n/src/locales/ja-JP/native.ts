@@ -82,7 +82,6 @@ export default {
   'localFolder': 'ローカルフォルダー',
   'fileExplorer': 'エクスプローラー',
   'systemDefault': 'システム既定のアプリ',
-  'authorizedConnectionCheckedOnUse': '承認済み。使用時に接続を確認',
   'messageWithAttachments': '添付付きメッセージ',
   'emptyMessage': '空のメッセージ',
   'noStartupDiagnosticsToSave': '保存できる起動診断はありません。',

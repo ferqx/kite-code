@@ -147,7 +147,6 @@ export default {
   'clearCredentials': 'Clear credentials',
   'operationCancelled': 'Operation cancelled.',
   'chatConnectionRequestCompleted': 'Chat connection request completed.',
-  'referenceInChat': 'Reference in chat',
   'cancellingPythonSetup': 'Cancelling Python setup…',
   'preparingPython': 'Preparing Python…',
   'pythonReady': 'Python ready',

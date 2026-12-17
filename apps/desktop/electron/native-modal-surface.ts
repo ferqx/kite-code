@@ -161,7 +161,7 @@ export function createNativeModalSurface(options: {
     preparing = work;
     return work;
   };
-  const setActive = (value: boolean, restoreToRoot = false) => {
+  const setActive = (value: boolean) => {
     if (value === active) return;
     active = value;
     activation++;
@@ -173,9 +173,7 @@ export function createNativeModalSurface(options: {
           (child.webContents as WebContents).isFocused(),
       );
       const contents =
-        !restoreToRoot && focused && 'webContents' in focused
-          ? (focused.webContents as WebContents)
-          : root;
+        focused && 'webContents' in focused ? (focused.webContents as WebContents) : root;
       previous = { contents, frame: contents.mainFrame };
     }
     try {

@@ -3,10 +3,6 @@ import { displayText } from '@kite-ai/ui/desktop/messages';
 import { NativeDirectorySessionDialog } from '../native-directory-session-dialog';
 import { isProjectlessWorkspace } from '../native-projectless';
 import { NativeSessionSectionDialog } from '../native-session-section-dialog';
-import {
-  matchesNativeSettingsPluginSession,
-  type NativeSettingsPluginSession,
-} from '../native-settings-bridge';
 import { NativeSettingsRoot } from '../native-settings-root';
 import { NativeSettingsWorkspace } from '../native-settings-workspace';
 import { NativeWorkspaceNameDialog } from '../native-workspace-name';
@@ -29,16 +25,9 @@ export function renderDesktopWindow(
   sessionElement: ReturnType<typeof renderSessionPage>,
 ) {
   const {
-    pluginSettingsRoute,
-    pluginConnection,
-    setPluginConnection,
     setSettingsOpen,
-    setPluginSettingsRoute,
-    pluginSettingsOrigin,
     bridge,
     readLifecycle,
-    selected,
-    primaryUtility,
     setEditor,
     theme,
     setSettingsRevision,
@@ -61,7 +50,6 @@ export function renderDesktopWindow(
   const { isCurrentRead, acceptDirectory } = sessionSelection;
   const { environment } = workspaceView;
   const {
-    showConversationPage,
     sidebarSessionTarget,
     changeSidebarSession,
     changeSidebarSection,
@@ -73,63 +61,9 @@ export function renderDesktopWindow(
   const { settingsSnapshot } = pageOptions;
   const { sessionPage } = sessionElement;
 
-  if (
-    pluginSettingsRoute &&
-    pluginSettingsRoute.generation === settingsSnapshot.generation &&
-    pluginSettingsRoute.storeId === settingsSnapshot.storeId &&
-    pluginSettingsRoute.workspaceId === settingsSnapshot.workspaceId
-  )
-    Object.assign(settingsSnapshot, { pluginRoute: pluginSettingsRoute });
-  const closeSettings = () => {
-    setSettingsOpen(false);
-    setPluginSettingsRoute(undefined);
-    setPluginConnection(undefined);
-    const origin = pluginSettingsOrigin.current;
-    pluginSettingsOrigin.current = null;
-    if (origin)
-      requestAnimationFrame(() => {
-        const destination = origin.isConnected
-          ? origin
-          : document.querySelector<HTMLInputElement>('.kite-plugin-storefront input');
-        destination?.focus({ preventScroll: true });
-      });
-  };
   const settingsActions = {
     bridge,
-    onClose: closeSettings,
-    onReturnToSession: (scope: NativeSettingsPluginSession) => {
-      if (
-        !matchesNativeSettingsPluginSession(scope, settingsSnapshot) ||
-        scope.sessionId !== selected.current ||
-        readLifecycle.current.quitting
-      )
-        return;
-      if (primaryUtility) {
-        pluginSettingsOrigin.current = null;
-        showConversationPage();
-      }
-      closeSettings();
-    },
-    onUsePlugin: (scope: NativeSettingsPluginSession) => {
-      const target = settingsSnapshot.pluginRoute?.target;
-      if (
-        target?.kind !== 'connect' ||
-        target.id !== pluginConnection?.pluginId ||
-        !matchesNativeSettingsPluginSession(scope, settingsSnapshot) ||
-        !matchesNativeSettingsPluginSession(scope, {
-          ...settingsSnapshot,
-          ...pluginConnection.scope,
-        }) ||
-        scope.sessionId !== selected.current ||
-        readLifecycle.current.quitting
-      ) {
-        closeSettings();
-        return;
-      }
-      const inserted = pluginConnection.insert();
-      closeSettings();
-      if (!inserted) setError(displayText('activity', 'draftChangedSelectPluginAgainInComposer'));
-    },
+    onClose: () => setSettingsOpen(false),
     onEditorChange: setEditor,
     onThemeChange: theme.onChange,
     onSaved: () => setSettingsRevision((value) => value + 1),

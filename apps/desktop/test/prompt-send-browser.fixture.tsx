@@ -701,10 +701,10 @@ const bridge: NativeBridge = {
           kind: 'input.references.search',
           cacheable: false,
           entries:
-            pluginInstalled && linearPluginId
+            pluginInstalled && pluginConnected && linearPluginId
               ? [
                   {
-                    kind: pluginConnected ? 'plugin' : 'plugin-connection',
+                    kind: 'plugin',
                     id: linearPluginId,
                     name: 'Linear',
                   },

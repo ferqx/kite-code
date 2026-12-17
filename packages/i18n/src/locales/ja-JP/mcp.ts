@@ -142,7 +142,6 @@ export default {
   'clearCredentials': '認証情報を消去',
   'operationCancelled': 'キャンセルしました。',
   'chatConnectionRequestCompleted': 'チャットの接続要求が完了しました。',
-  'referenceInChat': 'チャットで参照',
   'cancellingPythonSetup': 'Python の準備をキャンセル中…',
   'preparingPython': 'Python を準備中…',
   'pythonReady': 'Python 準備完了',

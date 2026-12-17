@@ -455,7 +455,7 @@ test('settings reserve full-window native hit testing without moving browser doc
   }
 });
 
-test('the settings host returns only to the exact current plugin session', () => {
+test('settings rejects retired plugin dialog routes and draft insertion intents', () => {
   const f = fixture();
   const scope = {
     generation: 12,
@@ -463,29 +463,21 @@ test('the settings host returns only to the exact current plugin session', () =>
     workspaceId: 'w',
     sessionId: 'session',
   };
-  const intent = { type: 'return-to-plugin-session', scope };
+  const opened = { ...state, workspaceId: 'w', pluginMcpSessionId: 'session' };
+  const pluginRoute = {
+    generation: state.generation,
+    storeId: state.storeId,
+    workspaceId: 'w',
+    target: { kind: 'connect', id: 'plugin-id' },
+  };
   try {
-    f.open({ ...state, workspaceId: 'w', pluginMcpSessionId: 'session' });
+    expect(isNativeSettingsState({ ...opened, pluginRoute })).toBeFalse();
+    f.open(opened);
     f.ready();
-    f.intent({ ...intent, scope: { ...scope, generation: 11 } });
-    f.intent({ ...intent, scope: { ...scope, expectedStoreId: 'old' } });
-    f.intent({ ...intent, scope: { ...scope, workspaceId: 'other' } });
-    f.intent({ ...intent, scope: { ...scope, sessionId: 'other' } });
+    f.intent({ type: 'use-plugin', scope });
+    f.intent({ type: 'return-to-plugin-session', scope });
     expect(f.actions()).toEqual([]);
-    f.intent(intent);
-    expect(f.actions()).toEqual([{ ...intent, instanceId: 'first' }]);
-    f.open(
-      {
-        ...state,
-        workspaceId: 'w',
-        selection: { ...state.selection, session: { id: 'second' } },
-        pluginMcpSessionId: 'second',
-        webSearchSessionId: 'second',
-      },
-      false,
-    );
-    f.intent(intent);
-    expect(f.actions()).toHaveLength(1);
+    expect(f.layer.visible).toBeTrue();
   } finally {
     f.host.dispose();
   }
@@ -595,35 +587,6 @@ test('settings relay profile accounts inside a project without accepting a forei
   }
 });
 
-test('the settings host only admits a scoped conversation connection, never a directory or editor', () => {
-  const target = { kind: 'connect', id: 'kite-apps:feishu' } as const;
-  const pluginRoute = {
-    generation: state.generation,
-    storeId: state.storeId,
-    workspaceId: 'workspace',
-    target,
-  };
-  const input = { ...state, workspaceId: 'workspace', pluginRoute };
-  expect(isNativeSettingsState(input)).toBeTrue();
-  expect(projectNativeSettingsState(input).pluginRoute).toEqual(pluginRoute);
-  expect(isNativeSettingsState({ ...input, workspaceId: 'other' })).toBeFalse();
-  for (const invalid of [
-    { kind: 'plugin-list' },
-    { kind: 'skills' },
-    { kind: 'skill', id: 'test' },
-    { kind: 'app', id: target.id },
-    { kind: 'catalog', id: 'github:mcp:penpot' },
-    { kind: 'connect' },
-    { ...target, id: '' },
-    { ...target, command: 'arbitrary' },
-    { ...target, signIn: { revision: 'b'.repeat(40) } },
-    { ...target, url: 'https://example.com' },
-  ])
-    expect(
-      isNativeSettingsState({ ...input, pluginRoute: { ...pluginRoute, target: invalid } }),
-    ).toBeFalse();
-});
-
 test('settings projection drops other stores, raw MCP add secrets and arbitrary application state', () => {
   const raw = {
     kind: 'settings.userMcp.submission',
@@ -704,64 +667,6 @@ test('the active Settings surface hands only a GitHub repository web link to the
     f.close();
     await new Promise(setImmediate);
     expect(f.external).toEqual([repo]);
-  } finally {
-    f.host.dispose();
-  }
-});
-
-test('conversation plugin connection stays above late browser views and returns to Root only after release', () => {
-  const f = fixture();
-  try {
-    const scope = {
-      generation: 12,
-      expectedStoreId: 'store',
-      workspaceId: 'w',
-      sessionId: 'session',
-    };
-    const pluginRoute = {
-      generation: 12,
-      storeId: 'store',
-      workspaceId: 'w',
-      target: { kind: 'connect', id: 'plugin-id' },
-    };
-    const opened = { ...state, workspaceId: 'w', pluginMcpSessionId: 'session', pluginRoute };
-    const focus: string[] = [];
-    f.browser.webContents.isFocused = () => true;
-    f.browser.webContents.focus = () => focus.push('browser');
-    f.root.webContents.focus = () => focus.push('root');
-    f.layer.webContents.focus = () => focus.push('modal');
-    f.open(opened);
-    f.ready();
-    expect(f.layer.visible).toBeTrue();
-    expect(f.layer.webContents.sent(nativeSettingsStateChannel).at(-1)).toEqual(opened);
-    const late = new Surface('https://another.test');
-    addNativeWindowView(
-      f.window as unknown as NativeRootWindow,
-      late as unknown as WebContentsView,
-    );
-    f.window.getContentSize = () => [740, 560];
-    f.window.emit('resize');
-    expect(f.window.contentView.children.at(-1)).toBe(f.layer);
-    expect(f.layer.bounds).toEqual({ x: 0, y: 0, width: 740, height: 560 });
-    expect(late.visible).toBeTrue();
-    expect(f.browser.visible).toBeTrue();
-    f.intent({ type: 'use-plugin', scope: { ...scope, sessionId: 'wrong' } });
-    f.intent({ type: 'use-plugin', scope, text: 'forged' });
-    expect(f.actions()).toHaveLength(0);
-    expect(f.host.active()).toBeTrue();
-    f.intent({ type: 'use-plugin', scope });
-    expect(f.host.active()).toBeFalse();
-    expect(f.layer.visible).toBeFalse();
-    expect(focus.at(-1)).toBe('root');
-    expect(f.root.webContents.messages.slice(-2)).toEqual([
-      { channel: nativeSettingsActiveChannel, value: false },
-      {
-        channel: nativeSettingsActionChannel,
-        value: { type: 'use-plugin', scope, instanceId: 'first' },
-      },
-    ]);
-    f.intent({ type: 'use-plugin', scope });
-    expect(f.actions()).toHaveLength(1);
   } finally {
     f.host.dispose();
   }
