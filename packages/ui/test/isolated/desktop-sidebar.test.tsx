@@ -746,7 +746,12 @@ test('the summary uses the undivided main width to dock and respects manual togg
     outside.addEventListener('click', () => outsideClicks++);
     await act(() => outside.click());
     expect(outsideClicks).toBe(1);
+    expect(panel.dataset.environmentMode).toBe('overlay');
+    expect(document.querySelector('.environment-information')).not.toBeNull();
+    await click('隐藏会话摘要');
     expect(panel.dataset.environmentMode).toBe('closed');
+    await click('显示会话摘要');
+    expect(panel.dataset.environmentMode).toBe('overlay');
     await resizePanel(1140);
     await act(() => outside.click());
     expect(panel.dataset.environmentMode).toBe('docked');

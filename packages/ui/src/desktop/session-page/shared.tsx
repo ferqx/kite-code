@@ -57,7 +57,13 @@ export function resumeConversation(
   });
 }
 
-export function NavigationSidebarToggleIcon({ expanded }: { expanded: boolean }) {
+export function NavigationSidebarToggleIcon({
+  expanded,
+  side = 'left',
+}: {
+  expanded: boolean;
+  side?: 'left' | 'right';
+}) {
   return (
     <svg
       aria-hidden="true"
@@ -67,7 +73,7 @@ export function NavigationSidebarToggleIcon({ expanded }: { expanded: boolean })
       strokeWidth="1.5"
       strokeLinecap="round"
     >
-      <g transform="translate(24 0) scale(-1 1)">
+      <g transform={side === 'left' ? 'translate(24 0) scale(-1 1)' : undefined}>
         {expanded ? (
           <path d="M15 3h2a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4h-2Z" fill="currentColor" stroke="none" />
         ) : (
@@ -414,6 +420,7 @@ export interface SessionPageProps {
   fileChangesContent?:
     | ReactNode
     | ((closeButton: ReactNode, request?: { path: string }) => ReactNode);
+  browserStartTools?: boolean;
   renderBrowser?: (props: SessionBrowserPageProps) => ReactNode;
   closeBrowser?: ((id: string) => void) | ((id: string) => Promise<void>);
   restoreBrowser?: () => Promise<SessionBrowserRestorePage | null>;

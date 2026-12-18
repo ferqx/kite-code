@@ -685,6 +685,7 @@ export default {
   'jumpToLatest': '최신으로',
   'moreTraceActions': '추적 추가 작업',
   'latestInPackage': '패키지 최신으로',
+  'exportTrace': '트레이스 내보내기',
   'exportEvents': '이벤트 내보내기',
   'exportRedactedDiagnostics': '비식별 진단 내보내기',
   'exportWithEvidence': '근거 포함 내보내기',

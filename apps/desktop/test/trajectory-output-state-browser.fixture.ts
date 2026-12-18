@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import type { Page } from 'playwright';
+import { openSessionTool } from './session-tool-tab.fixture';
 import { outputStateCases } from './trajectory-output-state.fixture';
 
 /** Focused output admission and reading-position checks against the real Native renderer. */
@@ -20,7 +21,7 @@ export async function verifyTrajectoryOutputState(input: {
         window as unknown as { trajectoryFixture: { holdMaterials(): void } }
       ).trajectoryFixture.holdMaterials(),
     );
-    await page.getByRole('button', { name: '执行轨迹', exact: true }).click();
+    await openSessionTool(page, '执行轨迹');
     await page.locator('.trajectory-panel [role="treegrid"]').waitFor();
     const state = await page.evaluate(() => {
       const fixture = (

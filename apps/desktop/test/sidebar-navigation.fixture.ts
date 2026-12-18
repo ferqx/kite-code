@@ -3,6 +3,7 @@ import path from 'node:path';
 import { type Browser, expect, type Locator } from 'playwright/test';
 import type {} from './session-shell-browser.fixture';
 import { measureControlAlignment } from './session-shell-geometry.fixture';
+import { openSessionTool } from './session-tool-tab.fixture';
 
 export async function expectNavigationAlignment(buttons: Locator) {
   const rows = await measureControlAlignment(buttons);
@@ -211,15 +212,12 @@ export async function verifySidebarNavigationState(browser: Pick<Browser, 'newPa
     await expect(strip.getByRole('tab')).toHaveCount(2);
     assert.equal(await tabIdentity(), activeTab);
 
-    const changes = page.getByRole('button', { name: '变更', exact: true });
-    const changesPanel = page.getByRole('complementary', { name: '变更', exact: true });
-    await changes.click();
+    await openSessionTool(page, '变更');
+    const changesPanel = page.locator('.session-changes-content');
     await expect(changesPanel).toBeVisible();
     await expect(strip).toBeVisible();
-    assert.equal(await tabIdentity(), activeTab);
-    const panelDivider = page.getByRole('separator', { name: '调整变更面板高度' });
-    await expect(panelDivider).toBeVisible();
-    await changesPanel.getByRole('button', { name: '关闭变更', exact: true }).click();
+    await expect(strip.getByRole('tab')).toHaveCount(3);
+    await page.getByRole('button', { name: '关闭标签页：变更', exact: true }).click();
     await expect(changesPanel).toBeHidden();
     await expect(strip).toBeVisible();
     assert.equal(await tabIdentity(), activeTab);
@@ -228,9 +226,9 @@ export async function verifySidebarNavigationState(browser: Pick<Browser, 'newPa
 
     // A standalone Changes dock opens wide. With Browse already open its 320px
     // allocation is intentionally preserved and cannot shrink further.
-    await changes.click();
+    await openSessionTool(page, '变更');
     await expect(changesPanel).toBeVisible();
-    await expect(strip).toBeHidden();
+    await expect(strip).toBeVisible();
     await observe();
     const handle = page.getByRole('separator', { name: '会话详情栏宽度' });
     const initialWidth = await details.evaluate((node) => node.getBoundingClientRect().width);
@@ -583,8 +581,8 @@ export async function verifyPageNavigation(
         assert.match(macExpanded.outline, /-1px.*inset/);
       }
       await page.setViewportSize({ width: 1100, height: 730 });
-      await page.getByRole('button', { name: '变更', exact: true }).click();
-      const dockHeader = page.locator('#session-changes-panel .session-dock-heading');
+      await openSessionTool(page, '变更');
+      const dockHeader = page.locator('#session-tabs .session-tabs-heading');
       await expect(dockHeader).toBeVisible();
       const dockBounds = (await dockHeader.boundingBox())!;
       if (macExpanded) {
@@ -604,7 +602,7 @@ export async function verifyPageNavigation(
       } else {
         assert.equal(dockBounds.height, 42);
       }
-      await dockHeader.getByRole('button', { name: '关闭变更', exact: true }).click();
+      await dockHeader.getByRole('button', { name: '关闭浏览面板', exact: true }).click();
       await expect(dockHeader).toBeHidden();
       await page.setViewportSize({ width: 800, height: 730 });
       const navigationScreenshot = path.join(artifact, `page-navigation-${platform}.png`);

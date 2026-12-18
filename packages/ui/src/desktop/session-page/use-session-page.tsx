@@ -1,4 +1,4 @@
-import { BrowserIcon, FileDiffIcon, Flowchart01Icon, ListIcon } from '@hugeicons/core-free-icons';
+import { FileDiffIcon, Flowchart01Icon, ListIcon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import type { ComponentProps, CSSProperties } from 'react';
 import {
@@ -577,6 +577,51 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
       onClose={() => closeToolPanel('changes')}
     />
   );
+  const toolsInBrowser = props.browserStartTools && props.renderBrowser;
+  const toolButtons = (
+    <>
+      {changesAvailable && (
+        <Button
+          ref={changesToggle}
+          type="button"
+          className="ghost session-tool-toggle"
+          size={toolsInBrowser ? 'sm' : 'icon-sm'}
+          aria-label={uiText('changes')}
+          title={tabToolsWidthHint ?? uiText('changes')}
+          aria-expanded={toolsInBrowser ? undefined : workspaceChangesVisible}
+          aria-controls={toolsInBrowser ? undefined : 'session-changes-panel'}
+          disabled={props.loading}
+          onClick={() => {
+            if (changesDocked && !hostDetailsOpen) closeToolPanel('changes');
+            else openToolPanel('changes');
+          }}
+        >
+          <HugeiconsIcon icon={FileDiffIcon} aria-hidden="true" />
+          {toolsInBrowser && <span>{uiText('changes')}</span>}
+        </Button>
+      )}
+      {trajectoryAvailable && (
+        <Button
+          ref={trajectoryToggle}
+          type="button"
+          className="ghost session-tool-toggle"
+          size={toolsInBrowser ? 'sm' : 'icon-sm'}
+          aria-label={uiText('executionTrace')}
+          title={tabToolsWidthHint ?? uiText('executionTrace')}
+          aria-expanded={toolsInBrowser ? undefined : trajectoryDocked && toolPanelVisible}
+          aria-controls={toolsInBrowser ? undefined : 'session-trajectory-panel'}
+          disabled={props.loading}
+          onClick={() => {
+            if (trajectoryDocked && !hostDetailsOpen) closeToolPanel('trajectory');
+            else openToolPanel('trajectory');
+          }}
+        >
+          <HugeiconsIcon icon={Flowchart01Icon} aria-hidden="true" />
+          {toolsInBrowser && <span>{uiText('executionTrace')}</span>}
+        </Button>
+      )}
+    </>
+  );
   const sessionHeader = (
     // biome-ignore lint/a11y/noStaticElementInteractions: Desktop uses the header surface for native window dragging.
     <header
@@ -621,44 +666,7 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
           <HugeiconsIcon icon={ListIcon} />
         </Button>
       )}
-      {changesAvailable && (
-        <Button
-          ref={changesToggle}
-          type="button"
-          className="ghost session-tool-toggle"
-          size="icon-sm"
-          aria-label={uiText('changes')}
-          title={tabToolsWidthHint ?? uiText('changes')}
-          aria-expanded={workspaceChangesVisible}
-          aria-controls="session-changes-panel"
-          disabled={props.loading}
-          onClick={() => {
-            if (changesDocked && !hostDetailsOpen) closeToolPanel('changes');
-            else openToolPanel('changes');
-          }}
-        >
-          <HugeiconsIcon icon={FileDiffIcon} aria-hidden="true" />
-        </Button>
-      )}
-      {trajectoryAvailable && (
-        <Button
-          ref={trajectoryToggle}
-          type="button"
-          className="ghost session-tool-toggle"
-          size="icon-sm"
-          aria-label={uiText('executionTrace')}
-          title={tabToolsWidthHint ?? uiText('executionTrace')}
-          aria-expanded={trajectoryDocked && toolPanelVisible}
-          aria-controls="session-trajectory-panel"
-          disabled={props.loading}
-          onClick={() => {
-            if (trajectoryDocked && !hostDetailsOpen) closeToolPanel('trajectory');
-            else openToolPanel('trajectory');
-          }}
-        >
-          <HugeiconsIcon icon={Flowchart01Icon} aria-hidden="true" />
-        </Button>
-      )}
+      {!toolsInBrowser && toolButtons}
       {hasTabs && (
         <Button
           ref={tabsToggle}
@@ -685,7 +693,7 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
             changeTabsOpen(true);
           }}
         >
-          <HugeiconsIcon icon={BrowserIcon} aria-hidden="true" />
+          <NavigationSidebarToggleIcon side="right" expanded={tabsExpanded} />
         </Button>
       )}
     </header>
@@ -1067,7 +1075,30 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
                                 !hostDetailsOpen
                               }
                               present={tabsPresented}
-                              renderBrowser={props.renderBrowser}
+                              renderBrowser={
+                                !toolsInBrowser
+                                  ? props.renderBrowser
+                                  : (page) =>
+                                      toolsInBrowser({
+                                        ...page,
+                                        newTabTools:
+                                          page.visible && (changesAvailable || trajectoryAvailable)
+                                            ? toolButtons
+                                            : undefined,
+                                      })
+                              }
+                              renderTool={(kind, visible) => {
+                                if (kind === 'trajectory')
+                                  return props.renderTrajectory?.({ visible, closeButton: null });
+                                if (!visible && !props.fileChangesPreview) return null;
+                                return (
+                                  <div className="session-changes-content">
+                                    {typeof props.fileChangesContent === 'function'
+                                      ? props.fileChangesContent(null, sessionLayout.changeRequest)
+                                      : props.fileChangesContent}
+                                  </div>
+                                );
+                              }}
                               renderChildSession={props.renderChildSession}
                               childConversationCache={props.childConversationCache}
                               renderShell={props.renderShell}

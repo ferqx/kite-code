@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import type { Page } from 'playwright';
+import { openSessionTool } from './session-tool-tab.fixture';
 
 /** One continuous, typed detail-reading pass using the existing exact semantic materials. */
 export async function verifyTrajectoryDetailLayout(input: {
@@ -382,7 +383,7 @@ export async function verifyTrajectoryDetailLayout(input: {
         height: 1000,
       });
       await page.goto(new URL('?semantic=1', page.url()).href);
-      await page.getByRole('button', { name: '执行轨迹', exact: true }).click();
+      await openSessionTool(page, '执行轨迹');
       await page.locator('.trajectory-panel [role="treegrid"]').waitFor();
       await page.evaluate(
         () =>
@@ -493,7 +494,7 @@ export async function verifyTrajectoryDetailLayout(input: {
       return result;
     };
   });
-  await page.getByRole('button', { name: '执行轨迹', exact: true }).click();
+  await openSessionTool(page, '执行轨迹');
   await page.locator('.trajectory-panel [role="treegrid"]').waitFor();
   await assertQuietChrome();
   await page.getByRole('button', { name: '更多轨迹操作', exact: true }).click();

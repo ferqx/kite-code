@@ -688,6 +688,7 @@ export default {
   'jumpToLatest': '返回最新',
   'moreTraceActions': '更多軌跡操作',
   'latestInPackage': '返回包內最新',
+  'exportTrace': '匯出軌跡',
   'exportEvents': '導出事件',
   'exportRedactedDiagnostics': '導出脫敏診斷包',
   'exportWithEvidence': '導出含證據',

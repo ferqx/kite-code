@@ -94,11 +94,13 @@ DropdownMenuItem.displayName = DropdownMenuPrimitive.Item.displayName;
 
 const DropdownMenuCheckboxItem = React.forwardRef<
   React.ElementRef<typeof DropdownMenuPrimitive.CheckboxItem>,
-  React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.CheckboxItem>
->(({ className, children, checked, ...props }, ref) => (
+  React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.CheckboxItem> & {
+    indicatorPosition?: 'start' | 'end';
+  }
+>(({ className, children, checked, indicatorPosition = 'start', ...props }, ref) => (
   <DropdownMenuPrimitive.CheckboxItem
     ref={ref}
-    data-selection-indicator="start"
+    data-selection-indicator={indicatorPosition}
     className={cn(itemClassName, className)}
     checked={checked}
     {...props}

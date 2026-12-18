@@ -8,6 +8,7 @@ const dom = new JSDOM('<!doctype html><div id="root"></div>', {
   url: 'http://localhost',
   pretendToBeVisual: true,
 });
+Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
 class ResizeObserverStub {
   static byTarget = new Map<Element, Set<ResizeObserverStub>>();
   readonly callback: (entries: Partial<ResizeObserverEntry>[]) => void;

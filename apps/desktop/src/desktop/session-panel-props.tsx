@@ -95,6 +95,7 @@ export function sessionPanelProps(
   const { messagesById } = transcriptView;
   const { toolFileReadAvailable } = messagePresentation;
   return {
+    browserStartTools: true,
     renderBrowser: (props) => (
       <NativeBrowserPane
         {...props}

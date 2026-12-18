@@ -1,9 +1,4 @@
-import {
-  BrowserIcon,
-  Cancel01Icon,
-  FileDiffIcon,
-  Flowchart01Icon,
-} from '@hugeicons/core-free-icons';
+import { Cancel01Icon, FileDiffIcon, Flowchart01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import type { ReactNode } from 'react';
 import { ScrollArea } from './components/ui/scroll-area';
@@ -25,12 +20,6 @@ const sessionDockTitles = {
     icon: Flowchart01Icon,
     get label() {
       return displayText('activity', 'executionTrace');
-    },
-  },
-  browser: {
-    icon: BrowserIcon,
-    get label() {
-      return displayText('activity', 'browser');
     },
   },
 };

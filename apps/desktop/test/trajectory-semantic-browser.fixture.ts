@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import type { Page } from 'playwright';
+import { openSessionTool } from './session-tool-tab.fixture';
 
 export async function verifySemanticTrajectory(input: {
   page: Page;
@@ -297,7 +298,7 @@ export async function verifySemanticTrajectory(input: {
       window as unknown as { trajectoryFixture: { holdMaterials(): void } }
     ).trajectoryFixture.holdMaterials(),
   );
-  await page.getByRole('button', { name: '执行轨迹', exact: true }).click();
+  await openSessionTool(page, '执行轨迹');
   await system.waitFor();
   await page.evaluate(() => document.fonts.ready);
   const contextStageGeometry = () =>

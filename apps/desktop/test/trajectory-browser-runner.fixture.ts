@@ -5,6 +5,7 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { chromium, type Page } from 'playwright';
 import { build } from 'vite';
+import { openSessionTool } from './session-tool-tab.fixture';
 import { verifyTrajectoryDetailLayout } from './trajectory-detail-layout-browser.fixture';
 import { verifyTrajectoryInputContext } from './trajectory-input-context-browser.fixture';
 import { verifyTrajectoryOutputState } from './trajectory-output-state-browser.fixture';
@@ -68,7 +69,7 @@ console.log(JSON.stringify({ url: server.url.href, artifact, reusedAssets: reuse
 const verification: Record<string, unknown> = {};
 async function openTrajectory(page: Page, suffix = '?workbench=1') {
   await page.goto(new URL(suffix, server.url).href);
-  await page.getByRole('button', { name: '执行轨迹', exact: true }).click();
+  await openSessionTool(page, '执行轨迹');
   await page.locator('.trajectory-panel [role="treegrid"]').waitFor();
 }
 async function bounds(page: Page, label: string) {
@@ -747,7 +748,7 @@ if (process.argv.includes('--verify')) {
       await verifyWorkbench(page);
     } else {
       await page.goto(server.url.href);
-      await page.getByRole('button', { name: '执行轨迹', exact: true }).click();
+      await openSessionTool(page, '执行轨迹');
       await page.locator('[data-trajectory-node="session"]').waitFor();
       const panel = page.locator('.trajectory-panel');
       assert.equal(await panel.getByRole('tab').count(), 0);

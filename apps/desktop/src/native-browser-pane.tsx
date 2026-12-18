@@ -96,6 +96,7 @@ function hasPageSurface(state: NativeBrowserState): boolean {
 export function NativeBrowserPane({
   id,
   visible,
+  newTabTools,
   onTitleChange,
   initialHint,
   scope,
@@ -106,6 +107,7 @@ export function NativeBrowserPane({
   initialHint?: NativeBrowserState;
 }) {
   const uiText = useTranslation('activity');
+  const settingsText = useTranslation('settings');
 
   const host = typeof window === 'undefined' ? undefined : window.kiteNative;
   const scopeKey = JSON.stringify(scope);
@@ -703,6 +705,12 @@ export function NativeBrowserPane({
           data={data}
           dispatch={handleToolbarAction}
         />
+        {newTab && newTabTools && (
+          <section className="native-browser-new-tab-tools">
+            <h2>{settingsText('mcpComponentsTools')}</h2>
+            {newTabTools}
+          </section>
+        )}
       </div>
       <div className="native-browser-surface">
         {state.error === 'load_failed' && (

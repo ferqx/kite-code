@@ -687,6 +687,7 @@ export default {
   'jumpToLatest': '最新へ',
   'moreTraceActions': 'その他の履歴操作',
   'latestInPackage': 'パッケージ内の最新へ',
+  'exportTrace': 'トレースを書き出す',
   'exportEvents': 'イベント書き出し',
   'exportRedactedDiagnostics': '匿名化診断を書き出す',
   'exportWithEvidence': '証拠付きで書き出す',

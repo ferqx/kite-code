@@ -65,8 +65,12 @@ export function useSessionLayout({
   childTabOpener.current = tabModel.openChild;
   const shellTabOpener = useRef(tabModel.openShell);
   shellTabOpener.current = tabModel.openShell;
+  const toolOpener = useRef(tabModel.openTool);
+  toolOpener.current = tabModel.openTool;
+  const toolsInTabs = !!props.browserStartTools && !!props.renderBrowser;
   const tabsOpen = tabModel.open === true && hasTabs;
   const changesAvailable = hasTabs && (fileChanges !== undefined || !!props.fileChangesContent);
+  const changesTab = toolsInTabs && tabModel.active === 'changes' && changesAvailable;
   const trajectoryAvailable = hasTabs && !!props.renderTrajectory;
   const dockLayers = tabModel.dockLayers.filter((layer) =>
     layer === 'tabs' ? tabsOpen : layer === 'changes' ? changesAvailable : trajectoryAvailable,
@@ -159,25 +163,6 @@ export function useSessionLayout({
         ? 'overlay'
         : 'closed';
   const environmentVisible = environmentMode !== 'closed';
-  useEffect(() => {
-    const panel = mainPanelElement.current;
-    if (environmentMode !== 'overlay' || !panel) return;
-    const dismissOnOutsideClick = (event: MouseEvent) => {
-      const path = event.composedPath();
-      const summary = panel.querySelector(':scope > .environment-information');
-      const toggle = environmentToggle.current;
-      if (
-        (summary && path.includes(summary)) ||
-        (toggle && path.includes(toggle)) ||
-        path.some((node) => node instanceof HTMLElement && node.hasAttribute('data-message-fork'))
-      )
-        return;
-      setEnvironmentPreference('default');
-    };
-    const document = panel.ownerDocument;
-    document.addEventListener('click', dismissOnOutsideClick, true);
-    return () => document.removeEventListener('click', dismissOnOutsideClick, true);
-  }, [environmentMode, setEnvironmentPreference]);
   const lastMessageFocus = useRef(props.focusMessage);
   useLayoutEffect(() => {
     if (
@@ -576,17 +561,21 @@ export function useSessionLayout({
   ]);
   const [requestedChange, setRequestedChange] = useState<{ scope?: string; path: string }>();
   const changeRequest =
-    changesDocked && requestedChange?.scope === tabsScopeKey ? requestedChange : undefined;
+    (changesDocked || changesTab) && requestedChange?.scope === tabsScopeKey
+      ? requestedChange
+      : undefined;
   useLayoutEffect(() => {
     if (requestedChange && !changeRequest) setRequestedChange(undefined);
   }, [requestedChange, changeRequest]);
   const openToolPanel = useCallback(
     (tool: 'changes' | 'trajectory', path?: string) => {
+      if (toolsInTabs && !toolOpener.current(tool)) return;
       if (tool === 'changes') setRequestedChange(path ? { scope: tabsScopeKey, path } : undefined);
-      setDockLayer(tool, true);
+      if (toolsInTabs) changeTabsOpen(true);
+      else setDockLayer(tool, true);
       detailClose.current?.();
     },
-    [setDockLayer, tabsScopeKey],
+    [setDockLayer, tabsScopeKey, toolsInTabs, changeTabsOpen],
   );
   const closeToolPanel = useCallback(
     (tool: 'changes' | 'trajectory') => {
@@ -754,7 +743,9 @@ export function useSessionLayout({
     !props.loading &&
     !hostDetailsOpen;
   const onWorkspaceChangesVisibilityChange = props.onWorkspaceChangesVisibilityChange;
-  const workspaceChangesVisible = changesDocked && toolPanelVisible;
+  const workspaceChangesVisible = changesTab
+    ? tabsPresented && !props.loading
+    : changesDocked && toolPanelVisible;
   const showChangesPreview =
     props.fileChangesPreview &&
     changesDocked &&

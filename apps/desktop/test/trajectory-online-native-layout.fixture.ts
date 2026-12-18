@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { openSessionTool } from './session-tool-tab.fixture';
 
 // Supplement an existing owned run. No new Model request, gate or product control is created.
 const [fixturePath, packagePath] = process.argv.slice(2) as [string, string];
@@ -61,11 +62,11 @@ try {
   page.on('pageerror', (error) => errors.push(error.message));
   await page.getByRole('button', { name: 'Trajectory A', exact: true }).click();
   await page.locator('.session-header').getByTitle('Trajectory A', { exact: true }).waitFor();
-  await page.getByRole('button', { name: '执行轨迹', exact: true }).click();
+  await openSessionTool(page, '执行轨迹');
   await page.getByRole('region', { name: '执行轨迹', exact: true }).waitFor();
   await page.getByRole('button', { name: 'Trajectory B', exact: true }).click();
   await page.locator('.session-header').getByTitle('Trajectory B', { exact: true }).waitFor();
-  await page.getByRole('button', { name: '执行轨迹', exact: true }).click();
+  await openSessionTool(page, '执行轨迹');
   const geometry = await page.evaluate(async () => {
     const samples: unknown[] = [];
     let last = '',

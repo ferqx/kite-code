@@ -253,7 +253,7 @@ async function verifyRelatedChanges(
     }, 'the selected session summary can open changes');
     await row.click();
     await changes.waitFor();
-    assert.equal(await page.locator('#session-changes-panel').count(), 1);
+    assert.equal(await page.getByRole('tab', { name: '变更', exact: true }).count(), 1);
   };
   const editedFile = changes.getByRole('treeitem', { name: /^test\.txt/ });
   writeFileSync(join(retryTarget, 'test.txt'), 'local worktree edit\n');

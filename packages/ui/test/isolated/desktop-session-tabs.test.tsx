@@ -379,8 +379,14 @@ test('browser and changes share the dock and close independently', async () => {
   const activeRail = () => document.querySelector('.right-sidebar')?.id;
   expect(button('执行轨迹')).toBeNull();
   expect(button('变更').getAttribute('aria-expanded')).toBe('false');
+  const icon = () => button('浏览面板').querySelector('svg')!;
+  expect(icon().querySelector('g')?.hasAttribute('transform')).toBe(false);
+  expect(icon().querySelector('path')?.getAttribute('d')).toBe('M15 3v18');
   await click('浏览面板');
+  expect(icon().querySelector('path')?.getAttribute('fill')).toBe('currentColor');
   const heading = document.querySelector('#session-tabs .session-tabs-heading')!;
+  expect(heading.firstElementChild?.getAttribute('role')).toBe('tablist');
+  expect(heading.querySelector('.session-dock-title')).toBeNull();
   const divider = heading.querySelector('.session-dock-action-divider')!;
   expect(divider.getAttribute('aria-hidden')).toBe('true');
   expect(divider.previousElementSibling?.getAttribute('aria-label')).toBe('新建标签页');
@@ -1434,6 +1440,7 @@ test('trajectory details keep as-of materials and exact replay cursor strings', 
           completePrefix: true,
         })}
         integrity={integrity}
+        closeButton={null}
         mode="history"
         playing={false}
         exhausted
@@ -1470,6 +1477,10 @@ test('trajectory details keep as-of materials and exact replay cursor strings', 
   }
   root = createRoot(document.body);
   await act(() => root!.render(<Harness />));
+  expect(document.querySelector('.trajectory-heading')).toBeNull();
+  expect(document.querySelector('.trajectory-search + button')?.getAttribute('aria-label')).toBe(
+    '更多轨迹操作',
+  );
   const thinkingId = 'execution:model:part:thinking';
   expect(document.querySelectorAll(`[data-trajectory-row="${thinkingId}"]`)).toHaveLength(1);
   expect(document.querySelector('[data-trajectory-row="execution:model"]')).toBeNull();
@@ -1550,6 +1561,11 @@ test('trajectory details keep as-of materials and exact replay cursor strings', 
     item.textContent?.includes('显示回放控制'),
   )!;
   expect(replay).toBeDefined();
+  expect(
+    [...document.querySelectorAll('[role="menuitemcheckbox"]')].map((item) =>
+      item.getAttribute('data-selection-indicator'),
+    ),
+  ).toEqual(['end', 'end', 'end']);
   await act(() => replay.click());
   const jump = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
     (button) => button.textContent === '跳转',
@@ -1579,6 +1595,11 @@ test('trajectory details keep as-of materials and exact replay cursor strings', 
     await act(() =>
       more.dispatchEvent(new dom.window.MouseEvent('pointerdown', { bubbles: true, button: 0 })),
     );
+    const submenu = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (element) => element.textContent === '导出轨迹',
+    )!;
+    expect(document.querySelector('[data-slot="dropdown-menu-sub-content"]')).toBeNull();
+    await act(() => submenu.click());
     const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
       (element) => element.textContent === label,
     )!;

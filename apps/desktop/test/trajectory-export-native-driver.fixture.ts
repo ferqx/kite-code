@@ -4,6 +4,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { openSessionTool } from './session-tool-tab.fixture';
 
 const [fixturePath, packagePath] = process.argv.slice(2) as [string, string];
 const fixture = JSON.parse(readFileSync(fixturePath, 'utf8')) as {
@@ -204,7 +205,7 @@ try {
   }, exportPaths);
   await page.getByRole('button', { name: 'Trajectory A', exact: true }).click();
   await page.locator('.session-header').getByTitle('Trajectory A', { exact: true }).waitFor();
-  await page.getByRole('button', { name: '执行轨迹', exact: true }).click();
+  await openSessionTool(page, '执行轨迹');
   await page.waitForFunction(
     () =>
       document.querySelectorAll('[data-trajectory-event]').length > 0 &&
@@ -216,7 +217,9 @@ try {
     .inputValue();
   await capture(page, '01-online-ready', { originalCursor });
   for (const [index, label] of ['导出事件', '导出含证据'].entries()) {
-    await page.getByRole('button', { name: label, exact: true }).click();
+    await page.getByRole('button', { name: '更多轨迹操作', exact: true }).click();
+    await page.getByRole('menuitem', { name: '导出轨迹', exact: true }).hover();
+    await page.getByRole('menuitem', { name: label, exact: true }).click();
     const dialogEnd = Date.now() + 5000;
     while (
       !(await online.evaluate(

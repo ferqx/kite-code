@@ -4,6 +4,8 @@ import {
   ArrowRight01Icon,
   Cancel01Icon,
   File01Icon,
+  FileDiffIcon,
+  Flowchart01Icon,
   Globe02Icon,
   MoreHorizontalIcon,
   PencilEdit02Icon,
@@ -20,7 +22,7 @@ import { ConversationCache, type ConversationCacheScope } from './ConversationCa
 import { ButtonLabel } from './components/ui/button-label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './components/ui/tabs';
 import { displayText, useTranslation } from './i18n';
-import { RightSidebarCloseButton, SessionDockTitle } from './RightSidebar';
+import { RightSidebarCloseButton } from './RightSidebar';
 import { SiteMark } from './SiteMark';
 import { Button } from './ui';
 import { type AddressPopup, useBrowserAddressPopup } from './use-browser-address-popup';
@@ -66,6 +68,7 @@ function sameBrowserInfo(a?: SessionBrowserTabInfo, b?: SessionBrowserTabInfo) {
 }
 
 export interface SessionBrowserPageProps {
+  readonly newTabTools?: ReactNode;
   readonly id: string;
   readonly visible: boolean;
   readonly onTitleChange: (title: string, info?: SessionBrowserTabInfo) => void;
@@ -151,6 +154,7 @@ export interface SessionTabsProps {
   readonly present?: boolean;
   /** An open dock can be temporarily unallocated while the window resizes. */
   readonly retainSelectedFile?: boolean;
+  readonly renderTool?: (kind: 'changes' | 'trajectory', visible: boolean) => ReactNode;
   readonly renderBrowser?: (props: SessionBrowserPageProps) => ReactNode;
   readonly renderChildSession?: (props: SessionChildPageProps) => ReactNode;
   readonly childConversationCache?: Omit<ConversationCacheScope, 'readActive'> & {
@@ -176,7 +180,7 @@ type SessionTab =
     }
   | {
       readonly id: string;
-      readonly kind: 'browser' | 'workspace';
+      readonly kind: 'browser' | 'workspace' | 'changes' | 'trajectory';
       readonly browser?: SessionBrowserTabInfo;
       readonly background?: boolean;
       readonly title: string;
@@ -200,6 +204,8 @@ type SessionTabsAction =
   | { readonly type: 'add' | 'retryRestore' };
 
 const tabIcons = {
+  changes: FileDiffIcon,
+  trajectory: Flowchart01Icon,
   file: File01Icon,
   shell: TerminalIcon,
   workspace: Globe02Icon,
@@ -242,6 +248,7 @@ export interface SessionTabsModel {
   ) => boolean;
   readonly openFile: (target: SessionFileTarget, title: string) => boolean;
   readonly openShell: (executionId: string, title: string) => boolean;
+  readonly openTool: (kind: 'changes' | 'trajectory') => boolean;
   readonly openWorkspace: (title: string) => boolean;
   readonly closeTab: (id: string, committed?: () => void) => void;
 }
@@ -899,15 +906,15 @@ export function useSessionTabs(
     }));
     return true;
   };
-  const openWorkspace = (title: string) => {
+  const openSingleton = (kind: 'workspace' | 'changes' | 'trajectory', title: string) => {
     if (pending.current || latest.current.restoring || latest.current.restoreIssue) return false;
     intent.current++;
     update((value) => ({
       ...value,
-      tabs: value.tabs.some((tab) => tab.kind === 'workspace')
+      tabs: value.tabs.some((tab) => tab.kind === kind)
         ? value.tabs
-        : [...value.tabs, { id: 'workspace', kind: 'workspace', title }],
-      selected: 'workspace',
+        : [...value.tabs, { id: kind, kind, title }],
+      selected: kind,
     }));
     return true;
   };
@@ -1014,7 +1021,9 @@ export function useSessionTabs(
     addBrowser: () => addBrowser(false),
     openMessageBrowser,
     openChild,
-    openWorkspace,
+    openWorkspace: (title) => openSingleton('workspace', title),
+    openTool: (kind) =>
+      openSingleton(kind, uiText(kind === 'changes' ? 'changes' : 'executionTrace')),
     openFile,
     openShell,
     closeTab,
@@ -1076,7 +1085,6 @@ function SessionTabsHeader({
   }, [childPanelId, visible, data.active, data.tabs]);
   return (
     <header className="right-sidebar-heading session-dock-heading session-tabs-heading">
-      <SessionDockTitle kind="browser" />
       <TabsList aria-label={uiText('browserTabs')} className="session-tabs-list scroll-fade-x">
         {data.tabs.map((tab) => (
           <div
@@ -1220,6 +1228,7 @@ export function SessionTabs({
   present = true,
   retainSelectedFile = false,
   renderBrowser,
+  renderTool,
   renderChildSession,
   childConversationCache,
   renderShell,
@@ -1339,6 +1348,8 @@ export function SessionTabs({
                   visible && active === tab.id ? (
                     renderShell?.(tab.executionId, (value) => title(tab.id, value))
                   ) : null
+                ) : tab.kind === 'changes' || tab.kind === 'trajectory' ? (
+                  renderTool?.(tab.kind, visible && active === tab.id)
                 ) : renderBrowser ? (
                   renderBrowser({
                     id: tab.id,

@@ -11,6 +11,7 @@ import { selectNativeFixtureModel } from './native-model-selection.fixture';
 import { nativeRootPage } from './native-root-page.fixture';
 import { closeNativeSettingsPage, openNativeSettingsPage } from './native-settings-page.fixture';
 import { promptText } from './prompt-editor-text.fixture';
+import { openSessionTool } from './session-tool-tab.fixture';
 
 async function observedState(
   page: import('playwright').Page,
@@ -355,13 +356,10 @@ async function readOriginalFileChanges(page: import('playwright').Page) {
     }
   });
   assert.equal(denied, 'file_change_observation_unavailable');
-  const changes = page
-    .getByRole('button', { name: '变更', exact: true })
-    .and(page.locator('button[aria-controls="session-changes-panel"]'));
-  if ((await changes.getAttribute('aria-expanded')) !== 'true') await changes.click();
-  const changesPanel = page.getByRole('complementary', { name: '变更', exact: true });
+  await openSessionTool(page, '变更');
+  const changesPanel = page.locator('.session-changes-content');
   await changesPanel.waitFor();
-  await changesPanel.getByRole('button', { name: '关闭变更', exact: true }).focus();
+  await page.getByRole('button', { name: '关闭标签页：变更', exact: true }).focus();
   await page.keyboard.press('Escape');
   await changesPanel.waitFor({ state: 'hidden' });
   const reopenedSettings = await openSettingsCategory(page, '常规');

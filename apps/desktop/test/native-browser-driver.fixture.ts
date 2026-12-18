@@ -798,14 +798,15 @@ try {
   const headings = await page.locator('.session-dock-heading:visible').evaluateAll((headers) =>
     headers.map((header) => {
       const { height, right } = header.getBoundingClientRect();
-      const title = header.querySelector('h2')!;
+      const title = header.querySelector('h2');
+      const first = title ?? header.querySelector('[role="tablist"]')!;
       const close = header.querySelector('button.right-sidebar-close')!;
       const divider = close.previousElementSibling?.matches('.session-dock-action-divider')
         ? close.previousElementSibling.getBoundingClientRect().height
         : 0;
       return {
-        label: title.textContent,
-        titleLeft: title.getBoundingClientRect().left,
+        label: title?.textContent ?? null,
+        titleLeft: first.getBoundingClientRect().left,
         background: getComputedStyle(header).backgroundColor,
         height,
         closeInset: right - close.getBoundingClientRect().right,
@@ -815,7 +816,7 @@ try {
   );
   assert.deepEqual(
     headings.map(({ label }) => label),
-    ['浏览面板', '变更', '执行轨迹'],
+    [null, '变更', '执行轨迹'],
   );
   assert.deepEqual(
     headings.map(({ divider }) => divider),
@@ -823,7 +824,7 @@ try {
   );
   const expectedHeadingHeight = process.platform === 'darwin' ? 48 : 42;
   for (const { label, titleLeft, background, height, closeInset } of headings) {
-    assert.ok(Math.abs(titleLeft - headings[0]!.titleLeft) < 0.1);
+    if (label) assert.ok(Math.abs(titleLeft - headings[1]!.titleLeft) < 0.1);
     assert.equal(background, 'rgba(0, 0, 0, 0)');
     assert.equal(
       height,

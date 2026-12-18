@@ -696,6 +696,7 @@ export default {
   'jumpToLatest': 'Jump to latest',
   'moreTraceActions': 'More trace actions',
   'latestInPackage': 'Latest in package',
+  'exportTrace': 'Export trace',
   'exportEvents': 'Export events',
   'exportRedactedDiagnostics': 'Export redacted diagnostics',
   'exportWithEvidence': 'Export with evidence',

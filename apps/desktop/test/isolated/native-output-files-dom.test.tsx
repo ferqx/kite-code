@@ -16,7 +16,7 @@ const file = (index: number, sessionId = 'session') => ({
   publishedAt: '2026-11-11T00:00:00Z',
 });
 
-test('new browser tabs stay search-only with saved attachments and session outputs', async () => {
+test('new browser tabs show session tools below search with saved attachments and session outputs', async () => {
   const { fixture } = await import('./native-session-shell-dom.fixture');
   const f = fixture({ active: false });
   const request = f.bridge.request.bind(f.bridge);
@@ -36,6 +36,8 @@ test('new browser tabs stay search-only with saved attachments and session outpu
   };
   f.bridge.request = async (input) => {
     const result = await request(input);
+    if (result && 'generation' in result && 'selection' in result && result.selection)
+      return { ...result, selection: { ...result.selection, canReadTrajectory: true } };
     if (input.method === 'messages' && result && 'messages' in result)
       return {
         ...result,
@@ -71,6 +73,12 @@ test('new browser tabs stay search-only with saved attachments and session outpu
   const sessionReads = () =>
     f.requests.filter((input) => input.method === 'outputs.query' && !input.runId);
   const checkNewTab = () => {
+    const tools = f.query('[data-new-tab] .native-browser-new-tab-tools');
+    expect(tools.querySelector('h2')?.textContent).toBe('工具');
+    expect([...tools.querySelectorAll('button')].map((button) => button.textContent)).toEqual([
+      '变更',
+      '执行轨迹',
+    ]);
     expect(f.query('[data-new-tab] input[aria-label="搜索或输入网址"]')).not.toBeNull();
     expect(
       f.host.querySelectorAll('[aria-label="最近浏览"], [data-new-tab] .output-references').length,
@@ -79,6 +87,9 @@ test('new browser tabs stay search-only with saved attachments and session outpu
   try {
     await f.render();
     expect(f.query('[aria-label="预览 上传文档.docx"]')).not.toBeNull();
+    expect(
+      f.host.querySelector('button[aria-label="变更"],button[aria-label="执行轨迹"]'),
+    ).toBeNull();
     await click('浏览面板');
     checkNewTab();
     expect(sessionReads()).toHaveLength(0);
@@ -103,6 +114,21 @@ test('new browser tabs stay search-only with saved attachments and session outpu
     expect(f.query('[role="tab"][aria-selected="true"]').textContent).toBe('新标签页');
     checkNewTab();
     expect(sessionReads()).toHaveLength(1);
+    for (const tool of ['变更', '执行轨迹']) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await click(tool);
+        const tabs = [...f.host.querySelectorAll('[role="tab"]')].filter(
+          (tab) => tab.textContent === tool,
+        );
+        expect(tabs).toHaveLength(1);
+        expect(tabs[0]?.getAttribute('aria-selected')).toBe('true');
+        expect(
+          f.host.querySelector('#session-changes-panel, #session-trajectory-panel'),
+        ).toBeNull();
+        await click('新建标签页');
+        checkNewTab();
+      }
+    }
   } finally {
     await f.close();
   }
@@ -110,6 +136,7 @@ test('new browser tabs stay search-only with saved attachments and session outpu
 
 test('file references show only files across reads, pagination, and scope changes', async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { pretendToBeVisual: true });
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   const intersections = new Map<Element, (visible: boolean) => void>();
   Object.defineProperty(dom.window, 'IntersectionObserver', {
     value: class {

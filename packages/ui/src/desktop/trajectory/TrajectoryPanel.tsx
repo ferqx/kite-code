@@ -37,7 +37,11 @@ import {
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuPortal,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '../components/ui/dropdown-menu';
 import { Input } from '../components/ui/input';
@@ -1382,6 +1386,104 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
     </>
   );
   const container = panel.current?.closest<HTMLElement>('.kite-client') ?? undefined;
+  // SessionTabs provides the title and close control for a tool tab.
+  const inToolTab = props.closeButton === null && !props.offline;
+  const newRecords = props.newEventsAvailable && (
+    <>
+      <span className="sr-only" role="status">
+        {localize('newRecordsReadingPositionPreserved')}
+      </span>
+      <Button
+        variant="ghost"
+        size="xs"
+        className="trajectory-new-records"
+        title={localize('newRecordsPositionPreservedClickForLatest')}
+        onClick={returnToLatest}
+      >
+        {localize('jumpToLatest')}
+      </Button>
+    </>
+  );
+  const awayFromLatest =
+    descriptor && (props.newEventsAvailable || state.cursor !== descriptor.upperCursor);
+  const canShowReplay = showReplay || (descriptor && (props.offline || props.mode !== 'live'));
+  const moreMenu = (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="icon-sm" aria-label={localize('moreTraceActions')}>
+          <HugeiconsIcon icon={MoreHorizontalIcon} aria-hidden="true" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        container={container}
+        align="end"
+        onEscapeKeyDown={(event) => event.stopPropagation()}
+      >
+        <DropdownMenuGroup>
+          {awayFromLatest && (
+            <DropdownMenuItem disabled={props.loading} onSelect={returnToLatest}>
+              {props.offline ? localize('latestInPackage') : localize('jumpToLatest')}
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuCheckboxItem
+            indicatorPosition="end"
+            checked={state.listMode === 'all_events'}
+            onCheckedChange={(all) =>
+              onStateChange({ ...state, listMode: all ? 'all_events' : 'key_steps' })
+            }
+          >
+            {localize('showAllEvents')}
+          </DropdownMenuCheckboxItem>
+          {canShowReplay && (
+            <DropdownMenuCheckboxItem
+              indicatorPosition="end"
+              checked={showReplay}
+              onCheckedChange={setShowReplay}
+            >
+              {localize('showPlaybackControls')}
+            </DropdownMenuCheckboxItem>
+          )}
+          <DropdownMenuCheckboxItem
+            indicatorPosition="end"
+            checked={showInformation}
+            onCheckedChange={setShowInformation}
+          >
+            {localize('traceInfo')}
+          </DropdownMenuCheckboxItem>
+        </DropdownMenuGroup>
+        {(props.onExport || props.onOpenOffline) && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuGroup>
+              {props.onExport && (
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger>{localize('exportTrace')}</DropdownMenuSubTrigger>
+                  <DropdownMenuPortal container={container}>
+                    <DropdownMenuSubContent>
+                      <DropdownMenuItem onSelect={() => props.onExport?.(false)}>
+                        {localize('exportEvents')}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => props.onExport?.(false, true)}>
+                        {localize('exportRedactedDiagnostics')}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => props.onExport?.(true)}>
+                        {localize('exportWithEvidence')}
+                      </DropdownMenuItem>
+                    </DropdownMenuSubContent>
+                  </DropdownMenuPortal>
+                </DropdownMenuSub>
+              )}
+              {props.onOpenOffline && (
+                <DropdownMenuItem onSelect={props.onOpenOffline}>
+                  {localize('openOfflineTrace')}
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuGroup>
+          </>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
   const readFailure = trajectoryReadFailures().get(props.errorCode ?? '');
   return (
     <section
@@ -1395,101 +1497,39 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
         close();
       }}
     >
-      <header className={cn('trajectory-toolbar', props.closeButton && 'session-dock-heading')}>
-        <div className="trajectory-heading">
-          {props.closeButton ? (
-            <SessionDockTitle kind="trajectory" />
-          ) : (
-            <h2>{localize('executionTrace')}</h2>
-          )}
-          <Badge>
-            {props.offline
-              ? props.verifiedDiagnostics
-                ? localize('redactedDiagnosticsRelativeTime')
-                : localize('offlineReplay')
-              : props.mode === 'live'
-                ? localize('live')
-                : localize('history')}
-          </Badge>
-        </div>
-        <div className="trajectory-toolbar-actions">
-          {props.newEventsAvailable && (
-            <>
-              <span className="sr-only" role="status">
-                {localize('newRecordsReadingPositionPreserved')}
-              </span>
-              <Button
-                variant="ghost"
-                size="xs"
-                className="trajectory-new-records"
-                title={localize('newRecordsPositionPreservedClickForLatest')}
-                onClick={returnToLatest}
-              >
-                {localize('jumpToLatest')}
-              </Button>
-            </>
-          )}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon-sm" aria-label={localize('moreTraceActions')}>
-                <HugeiconsIcon icon={MoreHorizontalIcon} aria-hidden="true" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              container={container}
-              align="end"
-              onEscapeKeyDown={(event) => event.stopPropagation()}
-            >
-              <DropdownMenuGroup>
-                <DropdownMenuItem disabled={!descriptor || props.loading} onSelect={returnToLatest}>
-                  {props.offline ? localize('latestInPackage') : localize('jumpToLatest')}
-                </DropdownMenuItem>
-                {props.onExport && (
-                  <>
-                    <DropdownMenuItem onSelect={() => props.onExport?.(false)}>
-                      {localize('exportEvents')}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => props.onExport?.(false, true)}>
-                      {localize('exportRedactedDiagnostics')}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => props.onExport?.(true)}>
-                      {localize('exportWithEvidence')}
-                    </DropdownMenuItem>
-                  </>
-                )}
-                {props.onOpenOffline && (
-                  <DropdownMenuItem onSelect={props.onOpenOffline}>
-                    {localize('openOfflineTrace')}
-                  </DropdownMenuItem>
-                )}
-              </DropdownMenuGroup>
-              <DropdownMenuSeparator />
-              <DropdownMenuGroup>
-                <DropdownMenuCheckboxItem
-                  checked={state.listMode === 'all_events'}
-                  onCheckedChange={(all) =>
-                    onStateChange({ ...state, listMode: all ? 'all_events' : 'key_steps' })
-                  }
-                >
-                  {localize('showAllEvents')}
-                </DropdownMenuCheckboxItem>
-                <DropdownMenuCheckboxItem checked={showReplay} onCheckedChange={setShowReplay}>
-                  {localize('showPlaybackControls')}
-                </DropdownMenuCheckboxItem>
-                <DropdownMenuCheckboxItem
-                  checked={showInformation}
-                  onCheckedChange={setShowInformation}
-                >
-                  {localize('traceInfo')}
-                </DropdownMenuCheckboxItem>
-              </DropdownMenuGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          {props.closeButton && <span className="session-dock-action-divider" aria-hidden="true" />}
-          {props.closeButton}
-        </div>
-      </header>
-      <section className="trajectory-filters" aria-label={localize('traceFilters')}>
+      {!inToolTab && (
+        <header className={cn('trajectory-toolbar', props.closeButton && 'session-dock-heading')}>
+          <div className="trajectory-heading">
+            {props.closeButton ? (
+              <SessionDockTitle kind="trajectory" />
+            ) : (
+              <h2>{localize('executionTrace')}</h2>
+            )}
+            {props.offline ? (
+              <Badge>
+                {props.verifiedDiagnostics
+                  ? localize('redactedDiagnosticsRelativeTime')
+                  : localize('offlineReplay')}
+              </Badge>
+            ) : props.mode === 'live' ? (
+              <Badge>{localize('live')}</Badge>
+            ) : null}
+          </div>
+          <div className="trajectory-toolbar-actions">
+            {newRecords}
+            {moreMenu}
+            {props.closeButton && (
+              <span className="session-dock-action-divider" aria-hidden="true" />
+            )}
+            {props.closeButton}
+          </div>
+        </header>
+      )}
+      <section
+        className={cn('trajectory-filters', inToolTab && 'trajectory-toolbar')}
+        aria-label={localize('traceFilters')}
+      >
+        {inToolTab && props.mode === 'live' && <Badge>{localize('live')}</Badge>}
         <fieldset
           className="trajectory-filter-controls"
           aria-label={localize('traceDisplayOptions')}
@@ -1565,14 +1605,18 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
             </DropdownMenuContent>
           </DropdownMenu>
         </fieldset>
-        <div className="trajectory-search">
-          <HugeiconsIcon icon={Search01Icon} aria-hidden="true" />
-          <Input
-            aria-label={localize('searchMetadata')}
-            placeholder={localize('searchMetadata')}
-            value={filters.metadataQuery}
-            onChange={(event) => changeFilters({ metadataQuery: event.currentTarget.value })}
-          />
+        {inToolTab && newRecords}
+        <div className="trajectory-search-actions">
+          <div className="trajectory-search">
+            <HugeiconsIcon icon={Search01Icon} aria-hidden="true" />
+            <Input
+              aria-label={localize('searchMetadata')}
+              placeholder={localize('searchMetadata')}
+              value={filters.metadataQuery}
+              onChange={(event) => changeFilters({ metadataQuery: event.currentTarget.value })}
+            />
+          </div>
+          {inToolTab && moreMenu}
         </div>
       </section>
       {props.errorCode && (

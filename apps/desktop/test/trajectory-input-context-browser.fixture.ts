@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import type { Page } from 'playwright';
+import { openSessionTool } from './session-tool-tab.fixture';
 import { trajectoryInputContextData } from './trajectory-input-context-data.fixture';
 
 /** Targeted public-input presentation; intentionally not another workbench matrix. */
@@ -22,7 +23,7 @@ export async function verifyTrajectoryInputContext(input: {
         window as unknown as { trajectoryFixture: { holdMaterials(): void } }
       ).trajectoryFixture.holdMaterials(),
     );
-    await page.getByRole('button', { name: '执行轨迹', exact: true }).click();
+    await openSessionTool(page, '执行轨迹');
     const row = page.locator(
       '[data-trajectory-row="execution:semantic-input-context-model:part:input"]',
     );
