@@ -33,6 +33,15 @@ test('Windows control uses only fresh controls on the selected window', () => {
   const view = windowsView(snapshot, '1');
   expect(view.controls).toHaveLength(2);
   expect(view.text).not.toContain('private');
+  const guarded = { ref: button.ref_id, windowId: view.window, state: view.state };
+  expect(windowsTarget(view, 'click', guarded).name).toBe('Test');
+  for (const invalid of [
+    { ...guarded, state: 'old' },
+    { ...guarded, windowId: 'another' },
+    { ref: button.ref_id, windowId: view.window },
+    { ...guarded, name: 'Test' },
+  ])
+    expect(() => windowsTarget(view, 'click', invalid)).toThrow();
   expect(windowsTarget(view, 'click', { ref: button.ref_id }).name).toBe('Test');
   expect(
     windowsTarget(view, 'setValue', {

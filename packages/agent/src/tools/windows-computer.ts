@@ -91,7 +91,12 @@ export function windowsView(data: Json, id: string): View {
 
 export function windowsTarget(view: View | undefined, method: string, args: Record<string, Json>) {
   check(view && (method === 'click' || method === 'setValue'), 'computer_snapshot_required');
-  const keys = args.ref !== undefined ? ['ref'] : ['name', 'windowId', 'state'];
+  const keys = [args.ref !== undefined ? 'ref' : 'name', 'windowId', 'state'];
+  if (args.ref === undefined || args.windowId !== undefined || args.state !== undefined)
+    check(
+      args.windowId === view.window && args.state === view.state,
+      'computer_target_unavailable',
+    );
   if (method === 'setValue') {
     keys.push('text');
     check(
@@ -105,12 +110,7 @@ export function windowsTarget(view: View | undefined, method: string, args: Reco
   const matches = view.controls.filter(
     (c) =>
       c.action === method &&
-      (args.ref !== undefined
-        ? args.ref === c.ref
-        : args.name &&
-          args.name === c.name &&
-          args.windowId === view.window &&
-          args.state === view.state),
+      (args.ref !== undefined ? args.ref === c.ref : args.name && args.name === c.name),
   );
   check(matches.length === 1, 'computer_target_unavailable');
   return matches[0]!;
