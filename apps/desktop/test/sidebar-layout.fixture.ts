@@ -823,6 +823,33 @@ export async function verifyLeftDividerResize(page: Page) {
   await drag(48);
   const resized = (await divider.boundingBox())!;
   assert.ok(resized.x > initial.x + 30);
+  const viewport = page.viewportSize()!;
+  // Sample before ResizeObserver corrects the previous percentage split.
+  const samples = await page.evaluateHandle(() => {
+    const navigation = document.querySelector('#navigation')!;
+    const row = navigation.querySelector('.session-row')!;
+    const widths: number[] = [];
+    const sample = () =>
+      widths.push(row.isConnected ? navigation.getBoundingClientRect().width : 0);
+    window.addEventListener('resize', sample);
+    return () => {
+      window.removeEventListener('resize', sample);
+      return widths;
+    };
+  });
+  for (const width of [1080, 860, 800, 980, viewport.width]) {
+    await page.setViewportSize({ ...viewport, width });
+    await page.evaluate(
+      () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+    );
+  }
+  const widths = await samples.evaluate((finish) => finish());
+  await samples.dispose();
+  assert.ok(
+    widths.length >= 5 && widths.every((width) => Math.abs(width - resized.x) < 1),
+    JSON.stringify({ resized, widths }),
+  );
+
   await page.mouse.dblclick(resized.x + resized.width / 2, resized.y + 100);
   await expect(page.getByRole('button', { name: '收起侧栏', exact: true })).toBeVisible();
   assert.equal((await divider.boundingBox())?.x, resized.x);

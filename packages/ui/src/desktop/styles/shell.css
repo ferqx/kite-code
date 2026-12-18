@@ -489,6 +489,19 @@ body {
   .client-content-panels > [data-panel] {
     transition: none;
   }
+  /* At 420px navigation + 1px divider + 200px workspace the saved split
+     always fits. Avoid one layout at the previous window's percentages. */
+  @media (min-width: 621px) {
+    &.sidebar-visible
+      > .client-panels:not([data-animate-width]):not(
+        :has(> #navigation-resize[data-separator="active"])
+      )
+      > #navigation {
+      /* The library sets inline min/max on the outer panel, outside its style prop. */
+      min-width: var(--navigation-width) !important;
+      max-width: var(--navigation-width) !important;
+    }
+  }
   .client-panels[data-animate-width="true"] > [data-panel] {
     transition: flex-grow var(--sidebar-motion-duration) var(--sidebar-motion-easing);
   }

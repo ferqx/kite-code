@@ -33,7 +33,12 @@ NAPI_MODULE_INIT() {
     // Let AppKit finish displaying the actual menu before inspecting and dismissing it.
     NSTimer *timer = [NSTimer timerWithTimeInterval:0.1 repeats:NO block:^(NSTimer *timer) {
       NSMutableArray *items = [NSMutableArray array];
-      for (NSMenuItem *item in menu.itemArray) {
+      NSMutableArray *visible = [menu.itemArray mutableCopy];
+      for (NSMenuItem *parent in menu.itemArray)
+        if (parent.submenu) [visible addObjectsFromArray:parent.submenu.itemArray];
+      NSMenuItem *chosen = nil;
+      for (NSMenuItem *item in visible) {
+        if (!item.submenu && title.length && [item.title isEqualToString:title]) chosen = item;
         if (item.isSeparatorItem) continue;
         NSImage *icon = item.image;
         BOOL standard = NO, retina = NO;
@@ -43,15 +48,14 @@ NAPI_MODULE_INIT() {
         }
         BOOL valid = icon.isTemplate && NSEqualSizes(icon.size, NSMakeSize(16, 16)) &&
                      standard && retina;
-        [items addObject:@{@"label":item.title, @"enabled":@(item.enabled),
+        [items addObject:@{@"label":item.title, @"nested":@(item.menu != menu), @"enabled":@(item.enabled),
                            @"hasIcon":@(valid), @"template":@(icon.isTemplate),
                            @"size":NSStringFromSize(icon.size), @"1x":@(standard), @"2x":@(retina),
                            @"checked":@((BOOL)(item.state == NSControlStateValueOn))}];
       }
       NSData *data = [NSJSONSerialization dataWithJSONObject:items options:0 error:nil];
-      NSInteger index = title.length ? [menu indexOfItemWithTitle:title] : -1;
-      if (index >= 0 && [menu itemAtIndex:index].enabled)
-        [menu performActionForItemAtIndex:index];
+      if (chosen.enabled)
+        [chosen.menu performActionForItemAtIndex:[chosen.menu indexOfItem:chosen]];
       [menu cancelTracking];
       receipt = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
     }];

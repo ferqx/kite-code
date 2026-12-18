@@ -358,7 +358,7 @@ renderer 按已核实有限 wire size 接收完整 EOF，严格 UTF-8/JSON 后�
 
 ## Native 会话管理与分支
 
-普通窗口从会话行右键或 Shift+F10 进入同一[会话菜单](../../../packages/ui/src/desktop/Sidebar.tsx)，直接选择分区、创建分支或复制为 Markdown。[Main 控制器](../electron/session-management.ts)消费公开 Fork、rename、delete API，按当前可用目录核对 Store、目录代次、Workspace 和根 Session。读取观察独立于当前会话，写前重新核对目标 view 和控制修订。[管理对话框](../src/native-directory-session-dialog.tsx)在永久删除确认时提示会话及其中的聊天记录将被删除且无法恢复，附件原文件会保留。目录 Fork 按服务已选上下文创建新根会话，未指定消息切点。它保留原继承关系和现有工作目录。测试用[管理面板](../src/native-sessions.tsx)按当前 selection 准入。
+普通窗口从会话行右键或 Shift+F10 进入同一[会话菜单](../../../packages/ui/src/desktop/Sidebar.tsx)，展开「分区」可添加分区并移入会话、移动到已有分区或移出当前分区。创建分支和复制为 Markdown 保留在主菜单。[Main 控制器](../electron/session-management.ts)消费公开 Fork、rename、delete API，按当前可用目录核对 Store、目录代次、Workspace 和根 Session。读取观察独立于当前会话，写前重新核对目标 view 和控制修订。[管理对话框](../src/native-directory-session-dialog.tsx)在永久删除确认时提示会话及其中的聊天记录将被删除且无法恢复，附件原文件会保留。目录 Fork 按服务已选上下文创建新根会话，未指定消息切点。它保留原继承关系和现有工作目录。测试用[管理面板](../src/native-sessions.tsx)按当前 selection 准入。
 
 [会话侧栏布局](../electron/session-sidebar.ts)由 Main 在应用用户数据下按 Store 隔离。窄操作提交后原子写回最新布局，新建分区和会话归属同一写入。挂起或失败时 Renderer 留置已确认的目录。布局跟随本机应用数据和同一 Store，Profile 离线备份与跨 Store 恢复不携带此布局。真实根会话及其项目归属由公开目录负责。会话行尾的图钉与菜单共用布局写入及错误反馈。确认置顶后会话进入「置顶」，确认取消置顶后回到原分区或项目。[本机布局取舍](../../../.agents/notes/implemented/architecture/2026-12-08-desktop-session-sidebar-preferences.md) · [双窗协作验证](../test/isolated/native-electron.test.ts)。
 

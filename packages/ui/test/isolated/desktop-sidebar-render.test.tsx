@@ -368,14 +368,15 @@ test('native sidebar choices retain their original target across refresh, cancel
   try {
     await f.render({ actions });
     const first = await open();
+    expect(first.sectionMenu).toEqual({ label: '分区', start: 3, count: 2 });
     expect(first.x).toBe(83);
     expect(first.y).toBe(123);
     expect(first.items.map((item) => item?.label ?? null)).toEqual([
       '重命名',
       '标记为未读',
       null,
-      '同名',
-      '同名',
+      '移动到「同名」',
+      '移动到「同名」',
       null,
       '删除',
     ]);

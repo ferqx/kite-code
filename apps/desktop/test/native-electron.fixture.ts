@@ -219,7 +219,9 @@ async function verifyNativeSessionWindow(
     'Native session window: two physical windows, independent navigation, shared pin, owned close',
   );
 
-  await nativeMenu(other, '新建分区…');
+  const sectionMenu = await nativeMenu(other, '添加分区…');
+  assert.ok(sectionMenu.some((item) => item.label === '分区' && !item.nested));
+  assert.ok(sectionMenu.some((item) => item.label === '添加分区…' && item.nested));
   const createSection = primary.getByRole('dialog', { name: '新建分区', exact: true });
   const sectionName = '实窗 & 分区';
   await createSection.getByRole('textbox', { name: '分区名称' }).fill(sectionName);
@@ -230,8 +232,19 @@ async function verifyNativeSessionWindow(
     .and(primary.locator(':focus'))
     .waitFor();
   const heading = section.getByRole('button', { name: sectionName, exact: true });
+  await manage(primary, 'Native B', '移出分区');
+  await primary
+    .getByRole('region', { name: '项目', exact: true })
+    .getByRole('button', { name: 'Native B', exact: true })
+    .waitFor();
+  await manage(primary, 'Native B', `移动到「${sectionName}」`);
+  await section.getByRole('button', { name: 'Native B', exact: true }).waitFor();
   const sectionActions = await manage(primary, 'Native B', '标记为未读');
-  assert.ok(sectionActions.some((item) => item.label === sectionName && item.checked));
+  assert.ok(
+    sectionActions.some(
+      (item) => item.label === sectionName && item.nested && item.checked && !item.enabled,
+    ),
+  );
   await unread.waitFor({ state: 'attached' });
   await nativeMenu(heading, '全部标为已读');
   await unread.waitFor({ state: 'detached' });

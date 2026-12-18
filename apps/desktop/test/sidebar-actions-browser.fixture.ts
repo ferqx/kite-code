@@ -459,7 +459,7 @@ async function verifySessionSidebarOrganization(
       '重命名',
       '置顶',
       '标记为未读',
-      '新建分区…',
+      '分区',
       '从当前会话创建分支',
       '复制为 Markdown',
       '永久删除',
@@ -555,9 +555,10 @@ async function verifySessionSidebarOrganization(
     await keepOriginalView();
     await open('Session B');
     assert.deepEqual(await contextMenu.getByRole('menuitem').allTextContents(), primaryActions);
-    await expect(contextMenu.locator('[aria-haspopup="menu"]')).toHaveCount(0);
+    await expect(contextMenu.locator('[aria-haspopup="menu"]')).toHaveCount(1);
     await page.screenshot({ path: path.join(artifact, `session-context-menu-${colorScheme}.png`) });
-    await menuItem('新建分区…').click();
+    await menuItem('分区').hover();
+    await menuItem('添加分区…').click();
     await verifyRequiredNameField(sectionDialog, '分区名称');
     await sectionName.fill('验收记录');
     await sectionDialog.getByRole('button', { name: '取消', exact: true }).click();
@@ -566,7 +567,8 @@ async function verifySessionSidebarOrganization(
     await keepOriginalView();
 
     await open('Session B');
-    await menuItem('新建分区…').click();
+    await menuItem('分区').press('ArrowRight');
+    await menuItem('添加分区…').press('Enter');
     await sectionName.fill('验收记录');
     await page.evaluate(() => {
       window.sessionShellFixture.hold();
@@ -633,6 +635,48 @@ async function verifySessionSidebarOrganization(
     assert.ok(pinBottom != null && sectionBottom != null);
     assert.equal(sectionTop - pinBottom, 8);
     assert.equal(projectTop - sectionBottom, 8);
+    // A short directory forces both groups through the same scroll edge.
+    const directory = page.locator('.workspace-directory > [data-slot="scroll-area-viewport"]');
+    const positions = await directory.evaluate(async (viewport) => {
+      const headings = viewport.querySelectorAll(
+        '.sidebar-organization-group > .sidebar-navigation-heading',
+      );
+      const [first, , last] = headings;
+      const top = (node: Element) =>
+        Math.round(node.getBoundingClientRect().top - viewport.getBoundingClientRect().top);
+      const sample = async (scrollTop: number) => {
+        viewport.scrollTop = scrollTop;
+        await new Promise(requestAnimationFrame);
+        const active = top(first!) === 0 ? first! : last!;
+        const rect = active.getBoundingClientRect();
+        const covered = document.elementsFromPoint(rect.left + 20, rect.bottom - 6);
+        return {
+          first: top(first!),
+          last: top(last!),
+          background: getComputedStyle(active).backgroundColor,
+          overlay: getComputedStyle(active, '::before').backgroundColor,
+          rowBehind: covered.some((node) => node.matches('.session-row, .space-row')),
+        };
+      };
+      viewport.style.height = '56px';
+      try {
+        const start = top(last!);
+        return [await sample(16), await sample(start + 12), await sample(16)];
+      } finally {
+        viewport.scrollTop = 0;
+        viewport.style.removeProperty('height');
+      }
+    });
+    for (const sample of positions) {
+      assert.equal(sample.background, 'rgba(0, 0, 0, 0)');
+      assert.equal(sample.overlay, 'rgba(0, 0, 0, 0)');
+      assert.equal(sample.rowBehind, false);
+    }
+    assert.equal(positions[0]!.first, 0);
+    assert.ok(positions[1]!.first < 0);
+    assert.equal(positions[1]!.last, 0);
+    assert.deepEqual(positions[2], positions[0]);
+    await keepOriginalView();
     const expectTransparentHeading = async (toggle: Locator) => {
       await expect(toggle).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
       await expect(toggle).toHaveCSS('background-image', 'none');
@@ -738,9 +782,10 @@ async function verifySessionSidebarOrganization(
     await expect(section.getByRole('button', { name: 'Session B', exact: true })).toBeVisible();
     await keepOriginalView();
     await open('Session B');
-    await expect(
-      contextMenu.getByRole('menuitemradio', { name: '验收记录', exact: true }),
-    ).toHaveAttribute('aria-checked', 'true');
+    await menuItem('分区').hover();
+    const currentSection = page.getByRole('menuitemradio', { name: '验收记录', exact: true });
+    await expect(currentSection).toHaveAttribute('aria-checked', 'true');
+    await expect(currentSection).toBeDisabled();
     await menuItem('移出分区').click();
     await expect(projectList.getByRole('button', { name: 'Session B', exact: true })).toBeVisible();
 
@@ -837,7 +882,16 @@ async function verifySessionSidebarOrganization(
     await renamedToggle.press('Enter');
     for (const name of ['Session A', 'Session B']) {
       await open(name);
-      await contextMenu.getByRole('menuitemradio', { name: '交付检查', exact: true }).click();
+      await menuItem('分区').hover();
+      const destination = page.getByRole('menuitemradio', {
+        name: '移动到「交付检查」',
+        exact: true,
+      });
+      await expect(destination).toBeVisible();
+      if (name === 'Session A') {
+        await page.screenshot({ path: path.join(artifact, `section-submenu-${colorScheme}.png`) });
+      }
+      await destination.click();
       await expect(renamedSection.getByRole('button', { name, exact: true })).toBeVisible();
     }
     await open('Session B');
@@ -934,7 +988,12 @@ async function verifySharedPhase(spinners: Locator, frameCount = 0) {
 }
 
 async function verifySpinnerStartup(page: Page, url: string) {
-  await page.goto(`${url}?turn-notifications=1`);
+  await page.goto(`${url}?turn-notifications=1&page-navigation=macos`);
+  await page.evaluate(() => {
+    document.documentElement.dataset.windowMaterial = 'vibrancy';
+  });
+  const sidebar = page.locator('#navigation .client-sidebar-panel');
+  await expect(sidebar).toHaveCSS('backdrop-filter', 'none');
   const rows = page.locator('.session-row');
   const running = page.locator('.session-row [aria-label="会话运行中"]');
   await rows.first().waitFor();

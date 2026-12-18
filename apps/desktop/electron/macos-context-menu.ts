@@ -59,6 +59,7 @@ async function showMacContextMenu(
   frame: WebFrameMain,
   template: MacMenuItem[],
   point?: Point,
+  sectionMenu?: SidebarContextMenuRequest['sectionMenu'],
 ): Promise<number | null> {
   if (!template.length || window.isDestroyed() || frame.isDestroyed()) return null;
   const previous = activeMenus.get(window);
@@ -71,17 +72,25 @@ async function showMacContextMenu(
       if (activeMenus.get(window) !== closed.promise || window.isDestroyed() || frame.isDestroyed())
         return null;
     }
-    const menu = electron.Menu.buildFromTemplate(
-      template.map((entry, index) => {
-        if (!('glyph' in entry)) return entry;
-        const { glyph, ...item } = entry;
-        if (!item.role && item.enabled !== false)
-          item.click = () => {
-            selected = index;
-          };
-        return { ...item, icon: menuIcon(glyph) };
-      }),
-    );
+    const items: MenuItemConstructorOptions[] = template.map((entry, index) => {
+      if (!('glyph' in entry)) return entry;
+      const { glyph, ...item } = entry;
+      if (!item.role && item.enabled !== false)
+        item.click = () => {
+          selected = index;
+        };
+      return { ...item, icon: menuIcon(glyph) };
+    });
+    // Bind clicks to the original flat indices before grouping the section actions.
+    if (sectionMenu) {
+      const { start, count, label } = sectionMenu;
+      items.splice(start, count, {
+        label: label.replaceAll('&', '&&'),
+        icon: menuIcon('section'),
+        submenu: items.slice(start, start + count),
+      });
+    }
+    const menu = electron.Menu.buildFromTemplate(items);
     window.once('closed', closed.resolve);
     menu.popup({ window, frame, ...point, callback: closed.resolve });
     await closed.promise;
@@ -153,11 +162,21 @@ export function registerMacTextMenus() {
   });
 }
 
+function isMenuLabel(value: unknown, limit = 256): value is string {
+  return (
+    typeof value === 'string' &&
+    !!value.trim() &&
+    value.length <= limit &&
+    !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(value)
+  );
+}
+
 function isMenuRequest(value: unknown): value is SidebarContextMenuRequest {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const request = value as SidebarContextMenuRequest;
   if (
-    Object.keys(request).sort().join(',') !== 'items,x,y' ||
+    Object.keys(request).sort().join(',') !==
+      (request.sectionMenu === undefined ? 'items,x,y' : 'items,sectionMenu,x,y') ||
     !Number.isFinite(request.x) ||
     !Number.isFinite(request.y) ||
     !Array.isArray(request.items) ||
@@ -165,13 +184,42 @@ function isMenuRequest(value: unknown): value is SidebarContextMenuRequest {
     request.items.length > 4096
   )
     return false;
+  if (request.sectionMenu !== undefined) {
+    const group = request.sectionMenu;
+    if (
+      !group ||
+      typeof group !== 'object' ||
+      Array.isArray(group) ||
+      Object.keys(group).sort().join(',') !== 'count,label,start' ||
+      !isMenuLabel(group.label) ||
+      !Number.isSafeInteger(group.start) ||
+      group.start < 0 ||
+      !Number.isSafeInteger(group.count) ||
+      group.count < 1 ||
+      group.start + group.count > request.items.length ||
+      !request.items[group.start] ||
+      !request.items[group.start + group.count - 1] ||
+      request.items
+        .slice(group.start, group.start + group.count)
+        .some((item) => item && item.icon !== 'section' && item.icon !== 'add')
+    )
+      return false;
+  }
   let previousSeparator = true;
-  for (const item of request.items) {
+  for (const [index, item] of request.items.entries()) {
     if (item === null) {
       if (previousSeparator) return false;
       previousSeparator = true;
       continue;
     }
+    // A valid 256-byte section name can also carry a localized “Move to” prefix.
+    const group = request.sectionMenu;
+    const destination =
+      group &&
+      index >= group.start &&
+      index < group.start + group.count &&
+      item?.icon === 'section' &&
+      item.checked === false;
     if (
       !item ||
       typeof item !== 'object' ||
@@ -179,10 +227,7 @@ function isMenuRequest(value: unknown): value is SidebarContextMenuRequest {
       !Object.keys(item).every((key) => ['label', 'icon', 'disabled', 'checked'].includes(key)) ||
       typeof item.icon !== 'string' ||
       !Object.hasOwn(sidebarIcons, item.icon) ||
-      typeof item.label !== 'string' ||
-      !item.label.trim() ||
-      item.label.length > 256 ||
-      /[\p{Cc}\p{Zl}\p{Zp}]/u.test(item.label) ||
+      !isMenuLabel(item.label, destination ? 288 : 256) ||
       (item.disabled !== undefined && typeof item.disabled !== 'boolean') ||
       (item.checked !== undefined && typeof item.checked !== 'boolean')
     )
@@ -217,7 +262,7 @@ export function registerMacSidebarMenu(
             ...(item.checked !== undefined && { type: 'checkbox', checked: item.checked }),
           },
     );
-    const index = await showMacContextMenu(window, frame, template, { x, y });
+    const index = await showMacContextMenu(window, frame, template, { x, y }, value.sectionMenu);
     if (index === null || contents.isDestroyed() || frame !== contents.mainFrame) return null;
     assertSender(event);
     return index;

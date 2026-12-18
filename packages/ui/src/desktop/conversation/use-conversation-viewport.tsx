@@ -113,6 +113,7 @@ export function useConversationViewport(
     emptyState,
     connected,
     navigationOverflow,
+    showJump,
     activeMarker,
   } = conversationState;
   const { projection } = projectedConversation;
@@ -1072,7 +1073,7 @@ export function useConversationViewport(
               <Spinner aria-hidden="true" size={16} />
             </div>
           )}
-          {!following && !loading && !openingLayoutPending && (
+          {!following && showJump && !loading && !openingLayoutPending && (
             <ConversationJump
               busy={busy}
               onJump={(scrollToEnd) => {

@@ -708,7 +708,12 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
         onKeyDownCapture={stopNavigationAnimationOnResize}
         aria-hidden={props.covered || undefined}
         inert={props.covered}
-        style={props.covered ? { opacity: 0, pointerEvents: 'none' } : undefined}
+        style={
+          {
+            '--navigation-width': `${navigationWidth.current}px`,
+            ...(props.covered ? { opacity: 0, pointerEvents: 'none' } : {}),
+          } as CSSProperties
+        }
         onLayoutChanged={(layout, meta) => {
           if (!meta.isUserInteraction || !sidebarOpen) return;
           const groupWidth = Array.from(
@@ -717,6 +722,7 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
           const width = Math.round(((layout.navigation ?? 0) / 100) * groupWidth);
           if (width < NAVIGATION_MIN_WIDTH || width > NAVIGATION_MAX_WIDTH) return;
           navigationWidth.current = width;
+          panelGroupElement.current?.style.setProperty('--navigation-width', `${width}px`);
           try {
             window.localStorage.setItem(NAVIGATION_WIDTH_STORAGE_KEY, String(width));
           } catch {

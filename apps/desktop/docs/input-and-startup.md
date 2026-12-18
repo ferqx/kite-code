@@ -511,7 +511,7 @@ Windows Mica 与 macOS Vibrancy 窗口的[启动样式](../src/native-startup.cs
 
 [useNativeTheme](../src/native-theme.ts)通过「设置 → 外观」切换深色、浅色或跟随系统，沿用 `kite.desktop.theme` 本机偏好、DOM theme／color-scheme 和系统媒体监听。现有[preload](../electron/preload.ts)固定提供 `NativeThemeBridge`；业务 `NativeBridge` 仍只持原请求与观察，有限展示夹具可不提供窗口端口。主题沿独立固定 IPC 到[Main](../electron/main.ts)，只接受原三个值、当前窗口的准确主 frame 与 renderer URL；额外字段、陌生值、其他 frame 和已销毁窗口在改变外观前拒绝。
 
-Main 迁入原 nativeTheme.themeSource、创建时背景和 updated 监听，无系统材质时[窗口底色](../electron/native-window-appearance.ts)为浅色 `#ffffff`／深色 `#1d1d1d`，关闭后移除所属监听。Mica／Vibrancy 的窗口继续透明，左侧导航仅叠半透明侧栏底色，不以主体实色覆盖。固定主题随原偏好立即同步，跟随系统时由实际外观引擎更新；恢复本机偏好沿同一 Hook。窗口外观端口不打开业务 caller，连接或初始化失败不妨碍同步已有偏好，也不改变 Store、任务、草稿或 Service 生命周期。公共 HTTP 和私有数据格式保持。
+Main 迁入原 nativeTheme.themeSource、创建时背景和 updated 监听，无系统材质时[窗口底色](../electron/native-window-appearance.ts)为浅色 `#ffffff`／深色 `#1d1d1d`，关闭后移除所属监听。Mica／Vibrancy 的窗口继续透明，左侧导航仅叠半透明侧栏底色，不以主体实色覆盖。macOS 会话[侧栏](../src/native-navigation-material.css)使用 AppKit 的原生模糊和原有半透明底色，运行指示器更新时不再经过额外的网页背景模糊层。固定主题随原偏好立即同步，跟随系统时由实际外观引擎更新；恢复本机偏好沿同一 Hook。窗口外观端口不打开业务 caller，连接或初始化失败不妨碍同步已有偏好，也不改变 Store、任务、草稿或 Service 生命周期。公共 HTTP 和私有数据格式保持。
 
 [Native 样式入口](../src/native-tailwind.css)与主窗口、独立设置和菜单共用 [UI 主题](../../../packages/ui/src/desktop/style.css)。[内容主题](../src/native-content-theme.css)保留 `.client-main-panel` 的局部排版。正文 14px、字重 430、行高 22.75px，提示词输入和选择器均为 13px。围栏代码为 12px、行高 20px，继续使用 lowlight 的语法分类。`--message-tint` 表示用户消息底色，交付、失败和取消的状态仍由消息记录提供。Web 使用独立样式。
 
@@ -571,7 +571,7 @@ Native 正文中的 Code Block 单独复制沿用上述原宿主 port 和 1MiB �
 
 ## macOS 原生右键菜单
 
-[Main](../electron/main.ts) 仅在 macOS 注册[原生右键菜单](../electron/macos-context-menu.ts)。[preload](../electron/preload.ts) 向主页面提供 `showSidebarContextMenu`。[侧栏](../../../packages/ui/src/desktop/Sidebar.tsx)继续拥有业务动作。[菜单桥](../src/native-menu-bridge.ts)只传显示数据和坐标。Main 将侧栏传入的预设标识映射到与「更多」同源的图标，文本编辑操作由 Main 选择图标。16 点的菜单图标同时提供 1× 和 2× 图像，按标识复用。AppKit 按模板图像处理高亮、禁用和深浅外观。Main 核对发起窗口、主帧和页面地址，按缩放换算窗口内坐标，使用 Electron `Menu.popup` 打开 AppKit 菜单。分区名称中的 `&` 按原文展示。选择后返回原菜单中的序号，取消返回空值。同一窗口里连续右键时，下一份菜单等待上一份菜单的关闭回调，避免 AppKit 尚未结束跟踪时丢失下一次操作。
+[Main](../electron/main.ts) 仅在 macOS 注册[原生右键菜单](../electron/macos-context-menu.ts)。[preload](../electron/preload.ts) 向主页面提供 `showSidebarContextMenu`。[侧栏](../../../packages/ui/src/desktop/Sidebar.tsx)继续拥有业务动作。[菜单桥](../src/native-menu-bridge.ts)只传显示数据和坐标。Main 将侧栏传入的预设标识映射到与「更多」同源的图标，文本编辑操作由 Main 选择图标。16 点的菜单图标同时提供 1× 和 2× 图像，按标识复用。AppKit 按模板图像处理高亮、禁用和深浅外观。Main 核对发起窗口、主帧和页面地址，按缩放换算窗口内坐标，使用 Electron `Menu.popup` 打开 AppKit 菜单。主进程检查「分区」子菜单的标题和连续条目范围，只将添加与分区操作组合成一层子菜单，点击回调保留原平铺序号。移动目标的显示标签为本地化前缀和引号预留长度，分区名称中的 `&` 按原文展示。选择后返回原菜单中的序号，取消返回空值。同一窗口里连续右键时，下一份菜单等待上一份菜单的关闭回调，避免 AppKit 尚未结束跟踪时丢失下一次操作。
 
 普通文本菜单从 `context-menu` 事件读取编辑能力，在发起事件的可见内容所属窗口使用系统编辑角色。Main 跳过 `kite-preview:` 和 `kite-office-preview:` 的附件预览内容。[Word／PPT](../electron/office-preview-interaction.ts) 缩略图和 [Excel](../electron/xlsx-preview.tsx) 工作表标签在预览内显示「请求修改」菜单，打开时暂时隐藏正文或单元格的选区按钮，取消后恢复。[PDF](../electron/pdf-preview.ts) 在页面内显示请求按钮，右键正文保留选区，右键缩略图在目标页加载后显示按钮。请求输入与提交仍使用独立视图。
 

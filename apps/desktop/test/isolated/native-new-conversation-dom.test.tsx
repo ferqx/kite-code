@@ -757,10 +757,25 @@ test('projectless selection preserves the draft, retries its original first conv
     const sessionRows = '[aria-label="不关联项目的会话"] .session-row';
     await f.until(() => !!f.host.querySelector(sessionRows));
     expect(f.host.querySelectorAll(`${sessionRows}.selected`).length).toBe(1);
-    expect(
-      f.host.querySelector('.workspace-group[data-workspace-id="projectless"] .space-row')
-        ?.textContent,
-    ).toBe('不关联项目');
+    const group = f.host.querySelector('[data-workspace-id="projectless"]')!;
+    const projects = f.host.querySelector('.sidebar-project-list')!.closest('section')!;
+    expect(group.parentElement).toBe(projects.parentElement);
+    const toggle = group.querySelector<HTMLButtonElement>('.session-section-toggle')!;
+    const projectToggle = projects.querySelector<HTMLButtonElement>('.session-section-toggle')!;
+    expect(toggle.textContent).toBe('不关联项目');
+    expect(group.querySelector('.space-new-session')).not.toBeNull();
+    expect(group.querySelector('.space-more')).toBeNull();
+    const row = group.querySelector('.session-row')!;
+    await act(async () => projectToggle.click());
+    expect(projectToggle.getAttribute('aria-expanded')).toBe('false');
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(row.closest('[inert]')).toBeNull();
+    await act(async () => toggle.click());
+    await act(async () => projectToggle.click());
+    expect(projectToggle.getAttribute('aria-expanded')).toBe('true');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => toggle.click());
+    expect(group.querySelector('.session-row')).toBe(row);
     expect(f.host.body.textContent).toContain('独立工作目录里的首条消息');
 
     await f.reconnect();

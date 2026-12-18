@@ -3,7 +3,6 @@ import {
   ArrowDown01Icon,
   Clock01Icon,
   CommentAdd01Icon,
-  ComputerIcon,
   Folder01Icon,
   Folder02Icon,
   FolderPlusIcon,
@@ -56,6 +55,7 @@ import {
   type SidebarMenuEntries,
   type SidebarMenuIcon,
   SidebarMenuItems,
+  type SidebarSectionEntries,
   useSidebarMenu,
 } from './sidebar-menu';
 import { sessionStatusLabel } from './status';
@@ -202,6 +202,31 @@ const WorkspaceHeader = memo(function WorkspaceHeader(props: {
     setTooltipNeedsHover(true);
   });
   const canStartConversation = props.onNewSession && props.state !== 'unavailable' && !props.muted;
+  const newSession = canStartConversation && (
+    <Button
+      className="ghost space-new-session"
+      variant="ghost"
+      size={props.projectless ? 'icon-sm' : 'icon-xs'}
+      aria-label={copy('newIn', { name: props.label })}
+      title={copy('newChat')}
+      disabled={props.mutationBusy}
+      onClick={() => props.onNewSession?.(props.id)}
+    >
+      <HugeiconsIcon icon={CommentAdd01Icon} aria-hidden="true" />
+    </Button>
+  );
+  if (props.projectless)
+    return (
+      <SidebarSectionHeading
+        label={props.label}
+        contentId={props.listId}
+        expanded={props.expanded}
+        onToggle={props.onToggle}
+        selected={props.selected}
+      >
+        {newSession}
+      </SidebarSectionHeading>
+    );
   const canRename = props.onRename && props.state !== 'unavailable';
   function entries(): SidebarMenuEntries {
     const items: SidebarMenuEntries = [];
@@ -253,14 +278,10 @@ const WorkspaceHeader = memo(function WorkspaceHeader(props: {
             onClick={props.onToggle}
             onContextMenu={openAtPointer}
           >
-            {props.projectless ? (
-              <HugeiconsIcon icon={ComputerIcon} aria-hidden="true" />
-            ) : (
-              <HugeiconsIcon
-                data-icon={props.expanded ? 'folder-open' : 'folder-closed'}
-                icon={props.expanded ? Folder02Icon : Folder01Icon}
-              />
-            )}
+            <HugeiconsIcon
+              data-icon={props.expanded ? 'folder-open' : 'folder-closed'}
+              icon={props.expanded ? Folder02Icon : Folder01Icon}
+            />
             <span className="nav-copy">
               <strong>{props.label}</strong>
             </span>
@@ -296,19 +317,7 @@ const WorkspaceHeader = memo(function WorkspaceHeader(props: {
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
-            {canStartConversation && (
-              <Button
-                className="ghost space-new-session"
-                variant="ghost"
-                size="icon-xs"
-                aria-label={copy('newIn', { name: props.label })}
-                title={copy('newChat')}
-                disabled={props.mutationBusy}
-                onClick={() => props.onNewSession?.(props.id)}
-              >
-                <HugeiconsIcon icon={CommentAdd01Icon} aria-hidden="true" />
-              </Button>
-            )}
+            {newSession}
           </span>
         </div>
       </TooltipTrigger>
@@ -439,35 +448,38 @@ const SessionRow = memo(function SessionRow({
       });
     if (hasBasicActions && hasAdditionalActions) items.push(null);
     if (canOrganize && sessionSections) {
+      const sections: SidebarSectionEntries = [];
+      if (sessionMenu?.createSection)
+        sections.push({
+          id: 'new-section',
+          label: copy('newSection'),
+          icon: 'add',
+          select: () => openDialog('new-section'),
+        });
       if (sessionMenu?.moveToSection) {
         const move = (id: string | null) =>
           applyLayoutAction(() => sessionMenu.moveToSection?.(session.sessionId, id));
-        items.push({
-          sections: sessionSections.map((section) => ({
+        if (sections.length && (sessionSections.length || session.sectionId)) sections.push(null);
+        for (const section of sessionSections) {
+          const current = section.id === session.sectionId;
+          sections.push({
             id: `section-${section.id}`,
-            label: section.name,
-            checked: section.id === session.sectionId,
+            label: current ? section.name : copy('moveToSection', { name: section.name }),
+            checked: current,
+            disabled: current,
             icon: 'section',
             select: () => move(section.id),
-          })),
-        });
+          });
+        }
         if (session.sectionId)
-          items.push({
+          sections.push({
             id: 'leave-section',
             label: copy('moveOut'),
             icon: 'section',
             select: () => move(null),
           });
       }
-      if (sessionMenu?.createSection) {
-        if (sessionMenu.moveToSection && sessionSections.length > 0) items.push(null);
-        items.push({
-          id: 'new-section',
-          label: copy('newSection'),
-          icon: 'add',
-          select: () => openDialog('new-section'),
-        });
-      }
+      items.push({ sections });
     }
     if (sessionMenu?.fork)
       items.push({
@@ -722,6 +734,7 @@ function SidebarFold({
 type SidebarSectionHeadingProps = {
   label: string;
   accessibleLabel?: string;
+  selected?: boolean;
   contentId: string;
   expanded: boolean;
   onToggle: () => void;
@@ -732,6 +745,7 @@ type SidebarSectionHeadingProps = {
 function SidebarSectionHeading({
   label,
   accessibleLabel,
+  selected,
   contentId,
   expanded,
   onToggle,
@@ -744,6 +758,7 @@ function SidebarSectionHeading({
         className="session-section-toggle"
         variant="plain"
         aria-label={accessibleLabel}
+        aria-current={selected ? 'page' : undefined}
         aria-expanded={expanded}
         aria-controls={contentId}
         onClick={onToggle}
@@ -938,7 +953,13 @@ const Workspace = memo(function Workspace({
     }
   }, [expanded, openWorkspace, workspace.state, workspace.id, props.onExpand]);
   return (
-    <section className="workspace-group" data-workspace-id={workspace.id}>
+    <section
+      className={
+        workspace.projectless ? 'workspace-group sidebar-organization-group' : 'workspace-group'
+      }
+      data-workspace-id={workspace.id}
+      aria-label={workspace.projectless ? workspace.label : undefined}
+    >
       <WorkspaceHeader
         id={workspace.id}
         label={workspace.label}
@@ -1169,6 +1190,32 @@ export function Sidebar({
         : undefined,
     [props.selected, props.workspaces],
   );
+  const projects: ReactNode[] = [];
+  const projectless: ReactNode[] = [];
+  for (const workspace of props.workspaces) {
+    const group = workspace.projectless ? projectless : projects;
+    group.push(
+      <Workspace
+        key={workspace.id}
+        {...sessionListProps}
+        workspace={workspace}
+        visibleSessions={organization?.projectSessions.get(workspace.id)}
+        selected={selectedSessionWorkspace === workspace.id ? props.selected : undefined}
+        selectedWorkspace={props.selectedWorkspace === workspace.id ? workspace.id : undefined}
+        busy={props.busy}
+        mutationBusy={props.mutationBusy}
+        defaultExpanded={props.defaultExpanded}
+        onManage={workspace.state === 'loaded' ? actions.manageSession : undefined}
+        sessionMenu={workspace.state === 'loaded' ? actions.sessionMenu : undefined}
+        onExpand={props.onExpand}
+        onNewSession={actions.newWorkspaceSession}
+        onRename={workspace.projectless ? undefined : actions.renameWorkspace}
+        onRemove={workspace.projectless ? undefined : actions.removeWorkspace}
+        onOpenFolder={workspace.projectless ? actions.openProjectlessFolder : undefined}
+      />,
+    );
+  }
+  const grouped = !!organization || projectless.length > 0;
   const projectActions = (
     <>
       {props.searchTriggerHost === undefined && searchButton}
@@ -1317,7 +1364,7 @@ export function Sidebar({
           )}
         </SidebarNavigationList>
       )}
-      {!organization && (
+      {!grouped && (
         <SidebarNavigationHeading className="nav-label" label={copy('projects')}>
           {projectActions}
         </SidebarNavigationHeading>
@@ -1358,10 +1405,10 @@ export function Sidebar({
               />
             ))}
             <section
-              className={organization ? 'sidebar-organization-group' : undefined}
-              aria-label={organization ? copy('projects') : undefined}
+              className={grouped ? 'sidebar-organization-group' : undefined}
+              aria-label={grouped ? copy('projects') : undefined}
             >
-              {organization && (
+              {grouped && (
                 <SidebarSectionHeading
                   label={copy('projects')}
                   accessibleLabel={copy('projectList')}
@@ -1375,34 +1422,12 @@ export function Sidebar({
               <SidebarFold
                 id={projectsId}
                 className="sidebar-project-list"
-                expanded={!organization || projectsExpanded}
+                expanded={!grouped || projectsExpanded}
               >
-                {props.workspaces.map((workspace) => (
-                  <Workspace
-                    key={workspace.id}
-                    {...sessionListProps}
-                    workspace={workspace}
-                    visibleSessions={organization?.projectSessions.get(workspace.id)}
-                    selected={
-                      selectedSessionWorkspace === workspace.id ? props.selected : undefined
-                    }
-                    selectedWorkspace={
-                      props.selectedWorkspace === workspace.id ? workspace.id : undefined
-                    }
-                    busy={props.busy}
-                    mutationBusy={props.mutationBusy}
-                    defaultExpanded={props.defaultExpanded}
-                    onManage={workspace.state === 'loaded' ? actions.manageSession : undefined}
-                    sessionMenu={workspace.state === 'loaded' ? actions.sessionMenu : undefined}
-                    onExpand={props.onExpand}
-                    onNewSession={actions.newWorkspaceSession}
-                    onRename={workspace.projectless ? undefined : actions.renameWorkspace}
-                    onRemove={workspace.projectless ? undefined : actions.removeWorkspace}
-                    onOpenFolder={workspace.projectless ? actions.openProjectlessFolder : undefined}
-                  />
-                ))}
+                {projects}
               </SidebarFold>
             </section>
+            {projectless}
           </div>
         </ScrollArea>
       </TooltipProvider>

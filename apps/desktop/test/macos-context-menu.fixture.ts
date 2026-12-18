@@ -26,6 +26,7 @@ export function buildMacContextMenuDriver(root: string) {
 
 export type MenuSnapshot = {
   label: string;
+  nested: boolean;
   enabled: boolean;
   checked: boolean;
   hasIcon: boolean;

@@ -4,6 +4,17 @@
   margin-left: -5px;
   margin-right: calc(-1 * var(--sidebar-inline-padding));
 }
+/* Keep keyboard-revealed rows below the group heading. */
+.kite-client .workspace-directory > [data-slot="scroll-area-viewport"] {
+  --directory-heading-height: 28px;
+  scroll-padding-block-start: var(--directory-heading-height);
+}
+.kite-client .sidebar-organization-group > .sidebar-navigation-heading {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  min-height: var(--directory-heading-height);
+}
 .kite-client .workspace-directory-content {
   min-width: 0;
   padding-left: 5px;
@@ -14,6 +25,22 @@
 }
 .kite-client .sidebar-fold > .collapsible-motion-reveal-inner {
   overflow: visible clip;
+}
+/* Clip only the rows passing behind the transparent sticky heading. */
+@supports (animation-range: exit-crossing 0% exit-crossing 100%) {
+  .kite-client .sidebar-organization-group > .sidebar-fold > .collapsible-motion-reveal-inner {
+    animation: sidebar-clip-rows linear both;
+    animation-timeline: view(block var(--directory-heading-height) 0px);
+    animation-range: exit-crossing 0% exit-crossing 100%;
+  }
+}
+@keyframes sidebar-clip-rows {
+  from {
+    clip-path: inset(0);
+  }
+  to {
+    clip-path: inset(100% 0 0);
+  }
 }
 .kite-client .sidebar-organization-group > .sidebar-fold > .sidebar-sessions .session-row {
   padding-inline-start: calc(16px + var(--ui-icon-size));

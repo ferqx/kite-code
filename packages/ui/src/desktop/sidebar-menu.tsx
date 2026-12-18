@@ -9,9 +9,13 @@ import {
 import {
   DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuPortal,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
 } from './components/ui/dropdown-menu';
 import { useReadErrorFeedback } from './error-feedback';
 import { useTranslation } from './i18n';
@@ -21,7 +25,10 @@ export type { SidebarMenuIcon } from './menu-icons';
 
 type MenuItem = { label: string; icon: SidebarMenuIcon; disabled?: boolean; checked?: boolean };
 type Point = { x: number; y: number };
-export type SidebarContextMenuRequest = Point & { items: readonly (MenuItem | null)[] };
+export type SidebarContextMenuRequest = Point & {
+  items: readonly (MenuItem | null)[];
+  sectionMenu?: { label: string; start: number; count: number };
+};
 export const SidebarContextMenuHost = createContext<
   ((request: SidebarContextMenuRequest) => Promise<number | null>) | undefined
 >(undefined);
@@ -32,7 +39,8 @@ type Action = MenuItem & {
   ariaLabel?: string;
   select: () => void;
 };
-export type SidebarMenuEntries = (Action | { sections: Action[] } | null)[];
+export type SidebarSectionEntries = (Action | null)[];
+export type SidebarMenuEntries = (Action | { sections: SidebarSectionEntries } | null)[];
 
 function flatten(entries: SidebarMenuEntries) {
   return entries.flatMap((entry) => (entry && 'sections' in entry ? entry.sections : [entry]));
@@ -48,19 +56,47 @@ export function SidebarMenuItems({ entries }: { entries: () => SidebarMenuEntrie
         if (!entry) return <DropdownMenuSeparator key={`separator-${index}`} />;
         if ('sections' in entry)
           return (
-            <DropdownMenuRadioGroup
-              key="sections"
-              aria-label={uiText('section')}
-              value={entry.sections.find((item) => item.checked)?.id ?? ''}
-              onValueChange={(id) => entry.sections.find((item) => item.id === id)?.select()}
-            >
-              {entry.sections.map((item) => (
-                <DropdownMenuRadioItem key={item.id} value={item.id} indicatorPosition="end">
-                  <MenuIcon glyph={sidebarMenuIcons[item.icon]} />
-                  <span className="session-section-name">{item.label}</span>
-                </DropdownMenuRadioItem>
-              ))}
-            </DropdownMenuRadioGroup>
+            <DropdownMenuSub key="sections">
+              <DropdownMenuSubTrigger>
+                <MenuIcon glyph={sidebarMenuIcons.section} />
+                {uiText('section')}
+              </DropdownMenuSubTrigger>
+              <DropdownMenuPortal>
+                <DropdownMenuSubContent
+                  className="sidebar-menu session-menu"
+                  aria-label={uiText('section')}
+                >
+                  <DropdownMenuRadioGroup
+                    value={entry.sections.find((item) => item?.checked)?.id ?? ''}
+                    onValueChange={(id) => entry.sections.find((item) => item?.id === id)?.select()}
+                  >
+                    {entry.sections.map((item) => {
+                      if (!item) return <DropdownMenuSeparator key="section-separator" />;
+                      const content = (
+                        <>
+                          <MenuIcon glyph={sidebarMenuIcons[item.icon]} />
+                          <span className="session-section-name">{item.label}</span>
+                        </>
+                      );
+                      return item.checked === undefined ? (
+                        <DropdownMenuItem key={item.id} onSelect={item.select}>
+                          {content}
+                        </DropdownMenuItem>
+                      ) : (
+                        <DropdownMenuRadioItem
+                          key={item.id}
+                          value={item.id}
+                          disabled={item.disabled}
+                          indicatorPosition="end"
+                        >
+                          {content}
+                        </DropdownMenuRadioItem>
+                      );
+                    })}
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuSubContent>
+              </DropdownMenuPortal>
+            </DropdownMenuSub>
           );
         return (
           <DropdownMenuItem
@@ -123,7 +159,10 @@ export function useSidebarMenu(
       );
       return;
     }
-    const options = flatten(entries());
+    const menu = entries();
+    const start = menu.findIndex((entry) => entry && 'sections' in entry);
+    const section = menu[start];
+    const options = flatten(menu);
     if (!options.length) return;
     const reportError = readErrorFeedback();
     const token = Symbol();
@@ -137,6 +176,10 @@ export function useSidebarMenu(
           x: Math.max(0, rect.left),
           y: Math.min(button.ownerDocument.documentElement.clientHeight, rect.bottom),
         }),
+        ...(section &&
+          'sections' in section && {
+            sectionMenu: { label: uiText('section'), start, count: section.sections.length },
+          }),
         items: options.map(
           (item) =>
             item && {

@@ -6,6 +6,7 @@ import react from '@vitejs/plugin-react';
 import { chromium } from 'playwright';
 import { build } from 'vite';
 import { desktopContentSecurityPolicy } from '../electron/development';
+import { desktopMarkdownDecoderAlias } from '../scripts/markdown-worker-resolution';
 import type { NativeState } from '../src/native-bridge';
 import type {} from './session-shell-browser.fixture';
 import {
@@ -55,6 +56,7 @@ await build({
   root: path.dirname(directory),
   configFile: false,
   envFile: false,
+  resolve: { alias: [desktopMarkdownDecoderAlias()] },
   plugins: [
     react(),
     tailwindcss(),

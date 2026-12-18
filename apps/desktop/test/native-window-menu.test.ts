@@ -190,8 +190,16 @@ test('sidebar menus reject foreign frames, invalid positions, arbitrary icons an
   await expect(send({ ...f.event, senderFrame: {} } as IpcMainInvokeEvent, input)).rejects.toThrow(
     'native_sender_denied',
   );
+  const sectionMenu = { label: '分区', start: 0, count: 1 };
+  const section = { ...input, items: [{ label: '添加分区…', icon: 'add' }] };
   for (const payload of [
     null,
+    { ...input, sectionMenu },
+    { ...section, sectionMenu: null },
+    { ...section, sectionMenu: { ...sectionMenu, start: -1 } },
+    { ...section, sectionMenu: { ...sectionMenu, count: 2 } },
+    { ...section, sectionMenu: { ...sectionMenu, label: 'X\nY' } },
+    { ...section, sectionMenu: { ...sectionMenu, role: 'quit' } },
     { ...input, x: -0.1 },
     { ...input, y: NaN },
     { ...input, x: 900 },

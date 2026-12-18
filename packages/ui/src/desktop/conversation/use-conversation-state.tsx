@@ -29,6 +29,9 @@ import { pruneReadingState } from '../reading-state';
 import type { Message, TurnActivity } from '../types';
 import type { ReadingState, RetainedEntry, ToolActivityState } from './messages';
 
+// Button visibility is independent of the 1px tolerance for resuming follow.
+const jumpVisibilityThreshold = 96;
+
 export function useConversationState({
   messages: incomingMessages,
   loading: historyLoading,
@@ -354,9 +357,15 @@ export function useConversationState({
   const jumpedMarker = useRef<string | undefined>(undefined);
   const [activeMarker, setActiveMarker] = useState<string>();
   const [navigationOverflow, setNavigationOverflow] = useState(false);
+  const [showJump, setShowJump] = useState(false);
   const syncMessageNavigation = useCallback((element: HTMLElement) => {
+    if (reading.current.follow && !markerTargets.current.length) return;
+    const height = element.clientHeight;
+    const range = element.scrollHeight - height;
+    const overflowing = height > 0 && range > 0;
+    if (!reading.current.follow)
+      setShowJump(overflowing && range - element.scrollTop > jumpVisibilityThreshold);
     if (!markerTargets.current.length) return;
-    const overflowing = element.clientHeight > 0 && element.scrollHeight > element.clientHeight;
     setNavigationOverflow(overflowing);
     if (!overflowing) return;
     setActiveMarker(
@@ -832,6 +841,7 @@ export function useConversationState({
     emptyState,
     connected,
     navigationOverflow,
+    showJump,
     activeMarker,
   };
 }

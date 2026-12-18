@@ -104,6 +104,12 @@ html[data-native-window]:is(
   backdrop-filter: var(--native-navigation-filter);
 }
 
+/* AppKit already blurs the backdrop. Keep the tint without resampling the
+ * renderer behind the session list when activity indicators repaint. */
+html[data-native-window][data-window-material="vibrancy"] .kite-client .client-sidebar-panel {
+  backdrop-filter: none;
+}
+
 @media (prefers-reduced-transparency: reduce) {
   html[data-native-window]:is(
     [data-window-material="mica"],

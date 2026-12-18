@@ -7,6 +7,7 @@ import type { Message } from '../../src/desktop/types';
 
 test('native Conversation follows, restores manual reading and retires its observers/listeners on immediate repeated unmount', async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { pretendToBeVisual: true });
+  Object.defineProperty(dom.window.navigator, 'language', { configurable: true, value: 'zh-CN' });
   const keys = [
     'window',
     'document',
@@ -172,14 +173,15 @@ test('native Conversation follows, restores manual reading and retires its obser
       },
       clientHeight: { value: 100 },
     });
-    const resize = (target: Element) => {
-      for (const observer of observers)
-        if (observer.targets.has(target))
-          observer.callback([], observer as unknown as ResizeObserver);
-    };
+    const resize = (target: Element) =>
+      act(async () => {
+        for (const observer of observers)
+          if (observer.targets.has(target))
+            observer.callback([], observer as unknown as ResizeObserver);
+      });
     await render(0, 'tail 1');
     expect(heightReads).toBe(0);
-    resize(viewport);
+    await resize(viewport);
     expect(viewport.scrollTop).toBe(1000);
     expect(heightReads).toBe(1);
     const message = host.querySelector('.message');
@@ -190,7 +192,7 @@ test('native Conversation follows, restores manual reading and retires its obser
     const column = viewport.querySelector('.reading-column')!;
     // Child-local body reads and collapse animations resize content without a parent commit.
     height = 1500;
-    resize(column);
+    await resize(column);
     expect(viewport.scrollTop).toBe(1500);
     // The scroller may publish edge state on the next frame; position is settled now.
     for (const [id, frame] of frames) {
@@ -202,27 +204,39 @@ test('native Conversation follows, restores manual reading and retires its obser
     // after the next stream chunk grows the content, before its resize callback.
     height = 1800;
     await act(async () => viewport.dispatchEvent(new dom.window.Event('scroll')));
-    resize(column);
+    await resize(column);
     expect(viewport.scrollTop).toBe(1800);
     viewport.scrollTop = 200;
     await act(async () => viewport.dispatchEvent(new dom.window.Event('scroll')));
     height = 2000;
-    resize(column);
+    await resize(column);
     expect(viewport.scrollTop).toBe(200);
     await render(0, 'tail 2');
     expect(viewport.scrollTop).toBe(200);
+    // Fitting the content at scrollTop 0 does not fire a scroll event.
+    viewport.scrollTop = 0;
+    await act(async () => viewport.dispatchEvent(new dom.window.Event('scroll')));
+    expect(host.querySelector('.jump-latest')).not.toBeNull();
+    height = viewport.clientHeight;
+    await resize(column);
+    expect(host.querySelector('.jump-latest')).toBeNull();
+    height = 2000;
+    await resize(viewport);
+    expect(viewport.scrollTop).toBe(0);
+    expect(host.querySelector('.jump-latest')).not.toBeNull();
     // Approaching the bottom while reading must not opt into following or
     // snap to the tail on the scroll-state commit / a later stream update.
-    for (const gap of [47, 16, 2]) {
+    for (const gap of [97, 96, 95, 49, 48, 16, 2]) {
       const top = height - viewport.clientHeight - gap;
       viewport.scrollTop = top;
       await act(async () => viewport.dispatchEvent(new dom.window.Event('scroll')));
       expect(viewport.scrollTop).toBe(top);
-      expect(host.querySelector('.jump-latest')).not.toBeNull();
+      expect(!!host.querySelector('.jump-latest')).toBe(gap > 96);
       await render(0, `near-bottom gap ${gap}`);
       expect(viewport.scrollTop).toBe(top);
       height += 100;
-      resize(column);
+      await resize(column);
+      expect(host.querySelector('.jump-latest')).not.toBeNull();
       expect(viewport.scrollTop).toBe(top);
     }
     // Native scrollTop can be fractional while scroll/clientHeight are rounded.
@@ -230,7 +244,7 @@ test('native Conversation follows, restores manual reading and retires its obser
     await act(async () => viewport.dispatchEvent(new dom.window.Event('scroll')));
     expect(host.querySelector('.jump-latest')).toBeNull();
     height += 100;
-    resize(column);
+    await resize(column);
     expect(viewport.scrollTop).toBe(height);
     height = 2000;
     viewport.scrollTop = 200;
@@ -263,22 +277,22 @@ test('native Conversation follows, restores manual reading and retires its obser
     guidance = 'saved';
     height = 2100;
     await render(0, '原文接管，回复开始');
-    resize(column);
+    await resize(column);
     staysAtAnchor();
     expect(host.textContent).toContain('完整引导');
     height = 2300;
     await render(0, '原文接管，回复增量追加，用户仍在离底阅读', true);
-    resize(column);
+    await resize(column);
     staysAtAnchor();
     terminal = true;
     height = 2000;
     await render(0, '唯一最终回复');
-    resize(column);
+    await resize(column);
     staysAtAnchor();
     const summary = host.querySelector<HTMLButtonElement>('.agent-turn-summary')!;
     expect(summary.getAttribute('aria-expanded')).toBe('false');
     await act(async () => summary.click());
-    resize(column);
+    await resize(column);
     staysAtAnchor();
     expect(summary.getAttribute('aria-expanded')).toBe('true');
     expect(host.textContent).toContain('完整引导');
@@ -292,6 +306,7 @@ test('native Conversation follows, restores manual reading and retires its obser
       scrollHeight: { get: () => height },
       clientHeight: { value: 100 },
     });
+    await resize(restoredViewport);
     expect(restoredViewport.scrollTop).toBe(200);
     expect(host.querySelector('.agent-turn-summary')!.getAttribute('aria-expanded')).toBe('true');
     expect(host.textContent).toContain('完整引导');
@@ -325,7 +340,7 @@ test('native Conversation follows, restores manual reading and retires its obser
     manual.scrollTop = 60;
     await act(async () => manual.dispatchEvent(new dom.window.Event('scroll')));
     manual.scrollTop = 120;
-    resize(manual);
+    await resize(manual);
     await render(2, 'manual reading with new text', false, false, true);
     expect(manual.scrollTop).toBe(120);
     await act(async () => manual.dispatchEvent(new dom.window.Event('scroll')));
@@ -347,7 +362,7 @@ test('native Conversation follows, restores manual reading and retires its obser
       expect(observers.size).toBeGreaterThanOrEqual(1);
       expect(keydown.size).toBe(1);
       // Follow resizes before paint without leaving a frame behind at navigation.
-      resize(node);
+      await resize(node);
       await act(async () => root.render(null));
       expect(frames.size).toBe(0);
       expect(observers.size).toBe(0);
