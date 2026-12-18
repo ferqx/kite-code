@@ -30,6 +30,7 @@ import {
   Tray,
   WebContentsView,
 } from 'electron';
+import type { ComputerFrame } from '../src/native-bridge';
 import {
   type NativeResult,
   nativeChannel,
@@ -43,6 +44,7 @@ import { nativeBrowserHistory } from './browser-history';
 import { listenBrowserPageHost } from './browser-page-channel';
 import { NativeBrowserPageHost } from './browser-page-host';
 import { computerAccessOpener, withComputerAccessSettings } from './computer-access-settings';
+import { ComputerPreview } from './computer-preview';
 import {
   type DevelopmentServiceReload,
   desktopContentSecurityPolicy,
@@ -273,6 +275,10 @@ let tray: Tray | undefined;
 let opening: Promise<NativeCaller> | undefined;
 let closingNativeResources: Promise<void> | undefined;
 let stoppingNativeProcess: Promise<void> | undefined;
+const previewReceivers = new Set<(frame: ComputerFrame) => boolean>();
+const computerPreview = new ComputerPreview((frame) =>
+  [...previewReceivers].some((send) => send(frame)),
+);
 const browserPages = new NativeBrowserPageHost();
 let browserPageChannel: Awaited<ReturnType<typeof listenBrowserPageHost>> | undefined;
 let paired: Awaited<ReturnType<typeof launchPairedService>> | undefined;
@@ -615,7 +621,11 @@ async function openCaller(): Promise<NativeCaller> {
     // Windows Main holds its own native Profile SH before the independent Service starts.
     if (process.platform === 'win32') privateAccess = await acquirePrivateAccess();
     if (process.platform !== 'win32')
-      browserPageChannel ??= await listenBrowserPageHost(browserPages);
+      browserPageChannel ??= await listenBrowserPageHost(
+        browserPages,
+        (event) => computerPreview.receive(event),
+        (event, signal) => computerPreview.visual(event, signal),
+      );
     paired = await launchPairedService({
       ...(development
         ? {
@@ -662,6 +672,11 @@ async function openCaller(): Promise<NativeCaller> {
       await paired.close();
       throw Error('native_draining');
     }
+    const previewOwner = paired;
+    const closePreview = () => {
+      if (paired === previewOwner) computerPreview.close();
+    };
+    void previewOwner.exited.then(closePreview, closePreview);
     privateData = openPrivateData(profile.profilePath, privateAccess);
     caller = makeNativeCaller({
       admittedService: paired,
@@ -717,6 +732,7 @@ function closeNativeResources(): Promise<void> {
     privateAccess?.close();
     await paired?.close();
     if (paired && (await paired.exited) !== 0) throw Error('native_service_cleanup_unverified');
+    computerPreview.close();
     await browserPageChannel?.close();
     browserPageChannel = undefined;
     for (const lease of artifactAccess.reverse()) lease.close();
@@ -1125,6 +1141,25 @@ function createDesktopRoot(
   const ipcMain = window.webContents.ipc;
   const modalIpc = createNativeModalIpc(window.webContents);
   const currentCaller = () => (secondary ? secondary.caller : caller);
+  const sendPreview = (frame: ComputerFrame) => {
+    const scope = currentCaller()?.browserScope('presentation');
+    if (
+      !currentWindow() ||
+      window.isDestroyed() ||
+      !scope ||
+      scope.storeId !== frame.storeId ||
+      scope.sessionId !== frame.sessionId ||
+      window.webContents.mainFrame.url.split('#')[0] !== rendererUrl
+    )
+      return false;
+    if (frame.image || frame.issue) window.webContents.send('kite:computer-frame', frame);
+    return true;
+  };
+  previewReceivers.add(sendPreview);
+  window.once('closed', () => {
+    previewReceivers.delete(sendPreview);
+    if (!previewReceivers.size) computerPreview.close();
+  });
   const openRootCaller = () => (secondary ? Promise.resolve(secondary.caller) : openCaller());
   try {
     const syncAcrylic =
@@ -1823,6 +1858,7 @@ app.on('window-all-closed', () => {
   if (!stoppingNativeProcess && !quitting) app.quit();
 });
 app.on('before-quit', (event) => {
+  computerPreview.close();
   if (exitAllowed) return;
   event.preventDefault();
   stopNativeProcess();

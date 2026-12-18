@@ -1806,9 +1806,18 @@ export function nativeToolMessageFact({
           ...(typeof computerAction?.kind === 'string' &&
           typeof computerAction.target === 'string' &&
           computerAction.target.length <= 1024 &&
-          ['none', 'click', 'setValue', 'save', 'open', 'launch', 'snapshot', 'status'].includes(
-            computerAction.kind,
-          )
+          [
+            'none',
+            'click',
+            'point',
+            'drag',
+            'setValue',
+            'save',
+            'open',
+            'launch',
+            'snapshot',
+            'status',
+          ].includes(computerAction.kind)
             ? { computerAction: { kind: computerAction.kind, target: computerAction.target } }
             : {}),
           computerDescription: nativeComputerDescription(

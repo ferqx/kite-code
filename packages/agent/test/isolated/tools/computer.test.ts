@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import type { Json, ToolContext } from '../../../src/extensions';
 import { parseDesktopCommand } from '../../../src/jobs/desktop-application';
 import { computerCommand, createComputerTool } from '../../../src/tools/computer';
+import { needsImage } from '../../../src/tools/computer-vision';
 
 test('computer calls preserve native arguments and reject shell and app overrides', () => {
   const target = { windowId: 'w-42', state: '012345abcdef' };
@@ -203,4 +204,107 @@ test('only a matching host save receipt can confirm text independently of the re
     if (Object.keys(delta).length) expect(result.outcome).toBe('outcome_unknown');
     else expect(result.details).toEqual({ computerAction: { kind: 'save', target: file } });
   }
+});
+
+test('visual authorization grammar rejects shell requests, partial paths and injected coordinates', () => {
+  const cmd =
+    "computer_execute drag --app 'Demo' --window-id w-10 --state 123456789abc --pixels 120,180,300,400";
+  expect(parseDesktopCommand(cmd)).toMatchObject({ visual: true, points: [120, 180, 300, 400] });
+  for (const input of [
+    cmd.replace('computer_execute', '"$KITE_AGENT_DESKTOP"'),
+    cmd.replace('drag', 'point'),
+    cmd.replace('120', '-1'),
+    cmd + '; touch file',
+    cmd.replace(',400', ''),
+  ]) {
+    expect(parseDesktopCommand(input)).toBeUndefined();
+  }
+});
+
+test('AX names stay local, a visual miss publishes one model image and consumes its reference once', async () => {
+  const receipt = {
+    window: 'w-10',
+    state: '123456789abc',
+    pid: 4,
+    bundle: '/Applications/Demo.app',
+    instance: 'test',
+    buttons: ['OK'],
+  };
+  const { context, calls } = receiptContext('succeeded', JSON.stringify(receipt));
+  const image = {
+    id: 'test-image',
+    scope: { kind: 'execution' as const, id: 'tool' },
+    mediaType: 'image/png',
+    size: '68',
+  };
+  const png =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+  Object.assign(context, {
+    runId: 'run',
+    sessionId: 's',
+    artifacts: { publish: async () => image },
+  });
+  let eventCount = 0;
+  let method = 'snapshot';
+  let args: Json = { target: 'OK' };
+  const tool = createComputerTool(
+    async () => ({
+      execute: async ({ call }) => ({ value: await call(method, args), output: '' }),
+      close: async () => ({ confirmed: true }),
+    }),
+    {
+      desktopVisual: async (event) => {
+        eventCount++;
+        return (event.coords as number[]).length
+          ? { sent: true }
+          : { token: 'once', png, width: 1, height: 1 };
+      },
+    },
+  );
+  const run = (app = 'Demo') => tool.execute({ app, code: 'test' }, context);
+  expect((await run()).modelImages).toBeUndefined();
+  expect(eventCount).toBe(0);
+  args = { target: 'painted circle' };
+  const capture = await run();
+  expect(capture.modelImages).toEqual([image]);
+  expect(capture.content).not.toContain(png);
+  expect(calls).toHaveLength(3);
+  method = 'click';
+  args = { imageRef: 'once', x: 0, y: 1 };
+  expect((await run()).outcome).toBe('failed');
+  args = { imageRef: 'once', x: 0, y: 0 };
+  expect((await run('Other')).outcome).toBe('failed');
+  expect((await run()).outcome).toBe('succeeded');
+  expect((await run()).outcome).toBe('failed');
+  expect(eventCount).toBe(2);
+});
+
+test('a denied or missing visual job receipt never reaches the desktop', async () => {
+  const { context } = receiptContext(
+    'succeeded',
+    JSON.stringify({ window: 'w-10', state: '123456789abc', visualNeeded: true }),
+  );
+  Object.assign(context, { artifacts: {} });
+  let delivered = false;
+  const tool = createComputerTool(
+    async () => ({
+      execute: async ({ call }) => ({ value: await call('snapshot', {}), output: '' }),
+      close: async () => ({ confirmed: true }),
+    }),
+    {
+      desktopVisual: async () => {
+        delivered = true;
+        return {};
+      },
+    },
+  );
+  expect((await tool.execute({ app: 'Test', code: 'test' }, context)).outcome).toBe('failed');
+  expect(delivered).toBe(false);
+});
+
+test('a target or drag hint cannot export an unselected window with an incomplete AX tree', () => {
+  const view = { window: 'w-1', state: '123456789abc', incomplete: true, visualNeeded: false };
+  expect(needsImage(view, 'target')).toBe(false);
+  expect(needsImage(view, undefined, 'drag')).toBe(false);
+  expect(needsImage({ ...view, visualNeeded: true }, 'target')).toBe(true);
 });

@@ -1813,3 +1813,25 @@ test('verified child appearance uses ten colors and keeps glyphs distinct beyond
   expect(icons.slice(16).map((icon) => icon.textContent)).toEqual(['17', '18']);
   expect(template.content.lastElementChild?.innerHTML).toBe('');
 });
+
+test('computer preview reuses one tab, follows the target and cannot close a retained web page', async () => {
+  const f = closeFixture();
+  await f.render();
+  await f.mutate((model) => model.addBrowser());
+  const browser = f.model().active;
+  await f.mutate((model) => model.openComputer('Calculator'));
+  expect(f.model().active).toBe('computer');
+  await f.mutate((model) => model.openComputer('TextEdit'));
+  expect(
+    f
+      .model()
+      .tabs.filter((tab) => tab.kind === 'computer')
+      .map((t) => t.title),
+  ).toEqual(['TextEdit']);
+  await f.mutate((model) => model.closeTab('computer'));
+  expect(f.model().active).toBe(browser);
+  expect(f.closed).toHaveLength(0);
+  await f.mutate((model) => model.openComputer('Calculator'));
+  await f.render('another-session');
+  expect(f.model().tabs.some((tab) => tab.kind === 'computer')).toBe(false);
+});

@@ -1573,7 +1573,16 @@ export type NativeResult =
   | Session
   | null;
 export type NativeReply = { ok: true; value: NativeResult } | { ok: false; code: string };
+export interface ComputerFrame {
+  storeId: string;
+  sessionId: string;
+  previewId: string;
+  app: string;
+  image?: string;
+  issue?: 'permission' | 'unavailable';
+}
 export interface NativeBridge {
+  onComputerFrame?(listener: (frame: ComputerFrame) => void): () => void;
   registerDraftFlush?(
     listener: () => Promise<void>,
     onStateChange?: (active: boolean) => void,

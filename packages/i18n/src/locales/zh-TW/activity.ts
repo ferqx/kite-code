@@ -1,4 +1,8 @@
 export default {
+  'computerCapturePermission': '請在系統設定中允許 Kite 錄製螢幕以預覽視窗。',
+  'computerCaptureUnavailable': '暫時無法預覽目標視窗。',
+  'computerPoint': '按圖點擊 {0}',
+  'computerDrag': '按圖拖曳 {0}',
   'computerClick': '點擊「{0}」',
   'computerLaunch': '啟動 {0}',
   'computerAccess': '檢查輔助使用權限',

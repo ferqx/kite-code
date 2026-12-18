@@ -3,7 +3,11 @@ import { createServer } from 'node:http';
 import { type NativeBrowserPageHost, serializeBrowserPageFailure } from './browser-page-host';
 
 /** Private paired-host channel. The renderer never receives this endpoint or credential. */
-export async function listenBrowserPageHost(host: NativeBrowserPageHost) {
+export async function listenBrowserPageHost(
+  host: NativeBrowserPageHost,
+  preview?: (event: unknown) => void,
+  visual?: (event: unknown, signal: AbortSignal) => Promise<unknown>,
+) {
   const token = randomUUID() + randomUUID();
   const server = createServer(async (request, response) => {
     const authorization = request.headers.authorization ?? '';
@@ -35,6 +39,20 @@ export async function listenBrowserPageHost(host: NativeBrowserPageHost) {
         chunks.push(chunk);
       }
       input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      if (visual && (input as { op?: string })?.op === 'computerVisual') {
+        const value = await visual(input, abort.signal);
+        response
+          .writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+          .end(JSON.stringify({ ok: true, value }));
+        return;
+      }
+      if (preview && (input as { op?: string })?.op === 'computerPreview') {
+        preview(input);
+        response
+          .writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+          .end('{"ok":true}');
+        return;
+      }
       const body = await host.requestSerialized(input, abort.signal);
       if (response.destroyed || response.writableEnded) return;
       response

@@ -1469,6 +1469,8 @@ MiniMax 两种套餐共用地址。[用户配置](src/user-configuration.ts)保�
 
 新 Run 通过 [内置安装技能](../../packages/agent/assets/skills/skill-installer/SKILL.md)了解来源核验与安装步骤，通过已有 Shell 工具执行[固定入口](../../packages/agent/assets/skills/skill-installer/scripts/main.ts)。加载技能不会增加工具或登记安装收尾义务。显式工具配置也不能启用旧安装工具。[会话装配回归](test/isolated/assembly-http.test.ts)
 
+macOS 配对服务在已获准的窗口动作启动后经本机带凭据的通道通知 Main，结束或取消时按 Job 身份停止捕获。连续预览不向执行器返回图像，不改变动作成功条件或触发重试。另行授权的视觉操作通过同一私有通道只传递当前窗口的一帧或消费一次图片引用。截图通过工具的视觉结果进入模型，脚本只能取得引用和尺寸。
+
 macOS GUI 宿主具备随包桌面程序和隔离脚本资产时，[默认配置](src/configuration-defaults.ts)选入 `computer.execute`。执行器与浏览器使用同一组构建资产，电脑控制独立于浏览器开关和页面驱动。每次脚本创建独立进程，工具启动及原生动作派发时检查电脑操控开关和宿主提供的辅助功能权限。[本机测试](test/isolated/computer-execute.test.ts)使用受控模型、真实隔离执行器和随包程序检查三种权限模式。
 
 [桌面操作](../../packages/agent/assets/skills/computer-use/SKILL.md) 复用技能程序的只读目录。构建按当前系统和架构从锁定的 agent-desktop npm 包复制 CLI 与平台辅助程序，核对 SHA-256 并附 Apache 2.0 许可。启动时 [运行时](src/skill-cli-runtime.ts) 复核清单，缺失或损坏时不提供桌面程序。Windows x64 构建还使用 MSVC 编译[后台面板展开程序](native/windows-disclosure.cc)，独立校验其摘要，缺失或损坏时不启用该程序。Windows x64 配对桌面宿主把路径与摘要交给专用工具，Shell 环境不注入 `KITE_AGENT_DESKTOP`。[Windows 执行器](src/windows-computer-executor.ts)复用随包 QuickJS WASM，每次单独建立脚本环境，只交换 JSON，不要求启用追踪。程序和执行器就绪时默认选择 `computer.execute`，技能按本轮实际能力加载。见[服务集成回归](test/isolated/windows-computer-execute.test.ts)。其他平台沿用环境变量。[默认宿主](src/process-service.ts) 仅在有此程序时把 `shell.execute` 加入技能允许集，仍与本轮已选工具相交。该允许集适用于声明此依赖的所有技能，不增加 Shell 权限。macOS 仅由配对的 Electron Service 提供已有的 GUI 命令入口。技能通过该入口运行 CLI 检查辅助功能，沿用每条命令的原审批要求。宿主单独向受信任的 macOS GUI Job 提供程序位置。只有[固定应用操作](../../packages/agent/src/jobs/desktop-application.ts)能按应用授权，见[授权回归](test/isolated/desktop-application.test.ts)。[打包验证](test/isolated/skill-cli-runtime.test.ts)

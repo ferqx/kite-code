@@ -12,8 +12,21 @@ import {
 } from 'node:fs';
 import { basename, join } from 'node:path';
 
-const { cli, action, app, bundle, identity, name, windowId, text, file, workspace, state } =
-  JSON.parse(process.argv[1]);
+const {
+  computer,
+  visual,
+  cli,
+  action,
+  app,
+  bundle,
+  identity,
+  name,
+  windowId,
+  text,
+  file,
+  workspace,
+  state,
+} = JSON.parse(process.argv[1]);
 const run = (program, args) =>
   execFileSync(program, args, {
     encoding: 'utf8',
@@ -127,7 +140,33 @@ function windows() {
       'application_mismatch',
     );
   }
-  return list;
+  // ScreenCaptureKit adds a non-AX sharing indicator to the app's own
+  // window list. Never select it as a document or query its nonexistent AX tree.
+  return list.filter((w) => {
+    const b = w.bounds;
+    if (
+      w.accessible !== false ||
+      w.visible !== true ||
+      w.is_focused !== false ||
+      (w.title && w.title !== 'Window' && w.title !== w.app_name && w.title !== app) ||
+      b?.width !== 66 ||
+      b.height !== 20
+    )
+      return true;
+    return !list.some(
+      (host) =>
+        host.pid === w.pid &&
+        host.process_instance === w.process_instance &&
+        host.accessible === true &&
+        host.visible === true &&
+        host.bounds?.width >= 100 &&
+        host.bounds.height >= 40 &&
+        b.x >= host.bounds.x &&
+        b.x <= host.bounds.x + 24 &&
+        b.y >= host.bounds.y &&
+        b.y <= host.bounds.y + 24,
+    );
+  });
 }
 // Window-server titles may be redacted to the application name without screen recording.
 // Read only top-level AX metadata for selection, never nested document text.
@@ -174,14 +213,26 @@ function observe(list, id) {
     '--max-depth',
     '25',
   );
-  requireState(data.complete === true && data.window.id === win.id, 'incomplete_snapshot');
+  requireState(data.window?.id === win.id && data.tree, 'incomplete_snapshot');
+  const incomplete = data.complete !== true;
+  if (incomplete)
+    requireState(
+      data.complete === false && computer && (visual || action === 'snapshot'),
+      'incomplete_snapshot',
+    );
   win.title = windowTitle(win, data.tree);
+  let protectedContent = false,
+    canvas = false;
   const fields = [],
     controls = [],
     values = [];
   const changes = [];
   function visit(node) {
-    if (node.states?.includes('protected') || node.role === 'securetextfield') return;
+    if (node.states?.includes('protected') || node.role === 'securetextfield') {
+      protectedContent = true;
+      return;
+    }
+    if (['canvas', 'drawingarea'].includes(node.role)) canvas = true;
     if (
       ['textfield', 'textarea', 'textbox'].includes(node.role) &&
       node.ref_id &&
@@ -241,10 +292,39 @@ function observe(list, id) {
     .update(JSON.stringify([win.id, win.process_instance, win.title, changes]))
     .digest('hex')
     .slice(0, 12);
-  return { revision, win, fields, controls, values: [...new Set(values)].slice(0, 80) };
+  // AX window-sharing controls and browser tab memory labels vary as capture
+  // starts. Visual input also verifies a fresh pixel digest in the paired Main.
+  const visualState = createHash('sha256')
+    .update(
+      JSON.stringify([
+        win.id,
+        win.process_instance,
+        win.title,
+        win.bounds,
+        fields.map((f) => [f.name, f.value]),
+        changes.filter((c) => ['dialog', 'sheet', 'securetextfield'].includes(c[0])),
+      ]),
+    )
+    .digest('hex')
+    .slice(0, 12);
+  return {
+    incomplete,
+    visualState,
+    revision,
+    win,
+    fields,
+    controls,
+    protectedContent,
+    canvas,
+    values: [...new Set(values)].slice(0, 80),
+  };
 }
 function summary(view) {
   return {
+    ...(view.canvas || (!view.fields.length && !view.controls.length && !view.values.length)
+      ? { visualNeeded: true }
+      : {}),
+    ...(computer ? { visualState: view.visualState } : {}),
     window: view.win.id,
     state: view.revision,
     title: view.win.title,
@@ -588,16 +668,69 @@ function main() {
   )
     return candidates(list);
   if (action === 'set-value') list = titles(list);
+  const selected = windowId
+    ? list.find((w) => w.id === windowId)
+    : list.length === 1
+      ? list[0]
+      : undefined;
+  if (
+    selected &&
+    (visual || action === 'snapshot') &&
+    selected.accessible === false &&
+    selected.visible === true
+  ) {
+    const opaque = createHash('sha256')
+      .update(JSON.stringify([selected.id, selected.process_instance, selected.title]))
+      .digest('hex')
+      .slice(0, 12);
+    if (!visual) return { window: selected.id, state: opaque, visualNeeded: true };
+    requireState(state === opaque, 'interface_changed');
+    return {
+      window: selected.id,
+      state,
+      pid: selected.pid,
+      bundle,
+      instance: selected.process_instance,
+    };
+  }
   const before = observe(list, windowId);
+  if (visual) {
+    requireState(!before.protectedContent, 'protected_window');
+    requireState(before.visualState === state, 'interface_changed');
+    requireState(before.win.visible === true, 'window_changed');
+    return {
+      window: before.win.id,
+      state,
+      pid: before.win.pid,
+      bundle,
+      instance: before.win.process_instance,
+    };
+  }
   if (action !== 'snapshot')
     requireState(
       state && state === before.revision,
       state ? 'interface_changed' : 'snapshot_required',
     );
+  if (action === 'snapshot' && before.incomplete) {
+    requireState(!before.protectedContent, 'protected_window');
+    // Never offer a partial AX list as proof of uniqueness. For an unscoped
+    // read, identify the window first instead of exporting an unrelated dialog.
+    return {
+      window: before.win.id,
+      state: before.revision,
+      visualState: before.visualState,
+      incomplete: true,
+      visualNeeded: !!windowId,
+      advice:
+        'Incomplete AX tree. Select this window by ID and specify the intended target to inspect it visually.',
+    };
+  }
   if (action === 'snapshot') return summary(before);
   const editing = action === 'set-value';
   requireState(editing || action === 'click', 'invalid_action');
   const matches = (editing ? before.fields : before.controls).filter((c) => c.name === name);
+  if (computer && !editing && matches.length === 0 && !before.protectedContent)
+    return { ...summary(before), visualNeeded: true, notClicked: true };
   requireState(matches.length === 1, 'expected_one_matching_control');
   if (editing) {
     requireState(matches[0].value === '', 'field_not_empty');

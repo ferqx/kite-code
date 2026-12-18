@@ -1,4 +1,8 @@
 export default {
+  'computerCapturePermission': '请在系统设置中允许 Kite 录制屏幕以预览窗口。',
+  'computerCaptureUnavailable': '目标窗口暂时无法预览。',
+  'computerPoint': '按图点击 {0}',
+  'computerDrag': '按图拖拽 {0}',
   'computerClick': '点击「{0}」',
   'computerLaunch': '启动 {0}',
   'computerAccess': '检查辅助功能权限',

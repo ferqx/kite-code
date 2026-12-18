@@ -1094,6 +1094,8 @@ export function useSessionPage(sessionLayout: ReturnType<typeof useSessionLayout
                                       })
                               }
                               renderTool={(kind, visible) => {
+                                if (kind === 'computer')
+                                  return visible ? props.computerPreview?.content : null;
                                 if (kind === 'trajectory')
                                   return props.renderTrajectory?.({ visible, closeButton: null });
                                 if (!visible && !props.fileChangesPreview) return null;

@@ -10,6 +10,26 @@ import { launchIdentity } from './launch-identity';
 export const desktopGrant = 'builtin.shell.desktop-application';
 export function parseDesktopCommand(command: string) {
   const computer = command.startsWith('computer_execute ');
+  const visual =
+    /^computer_execute (capture|point|drag) --app '([\p{L}\p{N}][\p{L}\p{N} ._-]{0,99})' --window-id (w-\d{1,10}) --state ([a-f0-9]{12})(?: --pixels (\d{1,4},\d{1,4}(?:,\d{1,4},\d{1,4})?))?$/u.exec(
+      command,
+    );
+  if (visual && visual[0] === command) {
+    const [, action, app, windowId, state, pixels] = visual;
+    const points = pixels?.split(',').map(Number) ?? [];
+    if (points.length !== (action === 'capture' ? 0 : action === 'point' ? 2 : 4)) return;
+    return {
+      action: action!,
+      app: app!,
+      windowId,
+      state,
+      points,
+      visual: true,
+      name: undefined,
+      file: undefined,
+      text: undefined,
+    };
+  }
   if (computer) command = '"$KITE_AGENT_DESKTOP" ' + command.slice('computer_execute '.length);
   const match =
     /^"\$KITE_AGENT_DESKTOP" (status|launch|snapshot|click|set-value|open|save) --app (?:'([\p{L}\p{N}][\p{L}\p{N} ._-]{0,99})'|([\p{L}\p{N}][\p{L}\p{N}._-]{0,99}))(?: --window-id (w-\d{1,12}))?(?: --name '([^'\p{C}]{1,100})')?(?: --text '((?:[^'\p{C}]|[\t\n]){1,8192})')?(?: --file '([\p{L}\p{N} _./()-]{1,500}\.txt)')?(?: --state ([0-9a-f]{12}))?(?: --text-json ("(?:[^"\\\p{C}]|\\["\\nt]){1,8192}"))?$/u.exec(
@@ -60,7 +80,7 @@ export function desktopTarget(command: string, gui: string | undefined, cli: str
   if (!stat.isDirectory()) return;
   const identity = [stat.dev, stat.ino, stat.ctimeNs].join(':');
   const digest = createHash('sha256')
-    .update(JSON.stringify([bundle, identity, cli, worker]))
+    .update(JSON.stringify([bundle, identity, cli, worker, 'visual' in input]))
     .digest('hex');
   return { ...input, bundle, identity, cli, digest };
 }
@@ -118,7 +138,13 @@ export function desktopLaunch(
   );
   return {
     executable: process.execPath,
-    argv: ['--input-type=module', '--eval', worker, '--', JSON.stringify({ ...target, workspace })],
+    argv: [
+      '--input-type=module',
+      '--eval',
+      worker,
+      '--',
+      JSON.stringify({ ...target, workspace, computer: command.startsWith('computer_execute ') }),
+    ],
     cwd: temp,
     assets,
     desktopEnv: { ELECTRON_RUN_AS_NODE: '1', PATH: '/usr/bin:/bin', HOME: temp },
@@ -138,11 +164,20 @@ export function desktopCapability(
     scope: { app: target.app, identity: target.digest },
     bindings: [{ kind: 'job' as const, definitionId: 'shell.command', definitionVersion: '1' }],
     presentation: {
-      label: `本会话内允许操控 ${target.app}`,
-      details: [
-        '允许启动、查看窗口、点击控件、填写空白非密码文本框，以及在后台打开工作区空白 .txt 并保存工作区文本。仅可自动关闭本次新开、路径与正文均已核实的后台文稿。',
-        target.bundle,
-      ],
+      label:
+        'visual' in target
+          ? `本会话内允许向模型发送 ${target.app} 窗口截图并按图点击或拖拽`
+          : `本会话内允许操控 ${target.app}`,
+      details:
+        'visual' in target
+          ? [
+              '窗口画面可能包含敏感内容。截图将保存在会话中并发送给模型，允许在窗口内按坐标点击和拖拽。',
+              target.bundle,
+            ]
+          : [
+              '允许启动、查看窗口、点击控件、填写空白非密码文本框，以及在后台打开工作区空白 .txt 并保存工作区文本。仅可自动关闭本次新开、路径与正文均已核实的后台文稿。',
+              target.bundle,
+            ],
     },
   };
   const offer: GrantCandidate = { ...candidate, scopeDigest: grantScopeDigest(candidate) };

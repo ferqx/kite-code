@@ -40,6 +40,20 @@ nativeTest(
   'a desktop grant never matches another app, a false GUI label or an unverified binary',
   () => {
     const target = desktopTarget(status, 'Calculator', '/not-an-executable')!;
+    const capture =
+      "computer_execute capture --app 'Calculator' --window-id w-4 --state 0123456789ab";
+    const visual = desktopTarget(capture, 'Calculator', target.cli)!;
+    expect(visual.digest).not.toBe(target.digest);
+    expect(
+      desktopTarget(
+        capture.replace('capture', 'point') + ' --pixels 10,110',
+        'Calculator',
+        target.cli,
+      )?.digest,
+    ).toBe(visual.digest);
+    expect(
+      desktopCapability(capture, 'Calculator', target.cli).grantOffers?.[0]?.presentation?.label,
+    ).toContain('截图');
     expect(target.digest).toBe(desktopTarget(click, 'Calculator', target.cli)!.digest);
     for (const action of [
       'snapshot --app Calculator --window-id w-4',

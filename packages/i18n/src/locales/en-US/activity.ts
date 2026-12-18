@@ -1,4 +1,9 @@
 export default {
+  'computerCapturePermission':
+    'Allow screen recording for Kite in System Settings to preview the window.',
+  'computerCaptureUnavailable': 'Window preview unavailable.',
+  'computerPoint': 'Click at {0}',
+  'computerDrag': 'Drag between {0}',
   'computerClick': 'Click “{0}”',
   'computerLaunch': 'Launch {0}',
   'computerAccess': 'Check accessibility access',

@@ -1,4 +1,8 @@
 export default {
+  'computerCapturePermission': '미리 보려면 시스템 설정에서 Kite의 화면 기록을 허용하세요.',
+  'computerCaptureUnavailable': '창을 미리 볼 수 없습니다.',
+  'computerPoint': '이미지에서 클릭 {0}',
+  'computerDrag': '이미지에서 드래그 {0}',
   'computerClick': '“{0}” 클릭',
   'computerLaunch': '{0} 실행',
   'computerAccess': '손쉬운 사용 권한 확인',

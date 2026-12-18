@@ -110,6 +110,8 @@ export function useDesktopState(
   },
 ) {
   const diagnostics = useNativeDiagnostics();
+  const [computerFrame, setComputerFrame] = useState<import('../native-bridge').ComputerFrame>();
+  useEffect(() => bridge.onComputerFrame?.(setComputerFrame), [bridge]);
   const confirmFullPermission = useCallback(
     (options: { language: DialogLanguage; signal: AbortSignal }) =>
       confirmNativeFullPermission(bridge, options),
@@ -1368,6 +1370,7 @@ export function useDesktopState(
     dismissOperationMessage,
     childTabRequest,
     setActiveChildTab,
+    computerFrame,
     shellTabRequest,
     trajectoryReadings,
     trajectoryProjections,

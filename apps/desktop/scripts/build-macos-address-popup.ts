@@ -35,6 +35,12 @@ export function buildMacosAddressPopup(outdir: string, signCode?: (file: string)
       'Foundation',
       '-framework',
       'QuartzCore',
+      ...['ScreenCaptureKit', 'ApplicationServices', 'CoreMedia', 'CoreImage'].flatMap((name) => [
+        '-framework',
+        name,
+      ]),
+      join(import.meta.dir, '../native/macos/computer-pointer.m'),
+      join(import.meta.dir, '../native/macos/computer-preview.m'),
       '-I',
       headers,
       join(import.meta.dir, '../native/macos/address-popup.m'),

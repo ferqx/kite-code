@@ -196,7 +196,8 @@ export function createDesktopBrowserClient(remote: DesktopBrowserEndpoint) {
     const chunks: Uint8Array[] = [];
     let length = 0;
     const maximum =
-      input.op === 'cdp' && input.method === 'Page.captureScreenshot'
+      input.op === 'computerVisual' ||
+      (input.op === 'cdp' && input.method === 'Page.captureScreenshot')
         ? 6 * 1024 * 1024
         : input.op === 'cdp' && input.method === 'Accessibility.getFullAXTree'
           ? 2 * 1024 * 1024

@@ -1,6 +1,14 @@
-import type { Json, PublicExecution, ToolContext, ToolDefinition, ToolResult } from '../extensions';
+import type {
+  ArtifactRef,
+  Json,
+  PublicExecution,
+  ToolContext,
+  ToolDefinition,
+  ToolResult,
+} from '../extensions';
 import { parseDesktopCommand } from '../jobs/desktop-application';
 import type { BrowserCodeExecutor } from './browser/execute';
+import { ComputerVision, type DesktopVisual, needsImage, observationArgs } from './computer-vision';
 import { completeForegroundShell } from './shell-foreground';
 
 const actions = new Map([
@@ -102,16 +110,24 @@ async function runAction(context: ToolContext, key: string, app: string, command
 
 export function createComputerTool(
   createExecutor: (scope: string) => Promise<BrowserCodeExecutor>,
-  controls: { desktopEnabled?: () => boolean; desktopAccess?: () => Promise<boolean> },
+  controls: {
+    desktopVisual?: DesktopVisual;
+    desktopEnabled?: () => boolean;
+    desktopAccess?: () => Promise<boolean>;
+  },
   workspaceRoot?: string,
 ): ToolDefinition {
   const { desktopEnabled: enabled = () => true, desktopAccess: access } = controls;
+  const vision = controls.desktopVisual ? new ComputerVision(controls.desktopVisual) : undefined;
   return {
     id: 'computer.execute',
     version: '1',
     model: { name: 'computer_execute' },
     description:
-      'Run isolated JavaScript against one authorized macOS application (bundle name without .app). Await computer.status(), launch(), snapshot({windowId?}), click({windowId,name,state}), setValue({windowId,name,text,file?,state}), open({file,text?}) or save({windowId,file,state}) on computer. Use a workspace-relative .txt file path. Use the latest snapshot.window and snapshot.state. Return the final expression or console.log. Each call starts fresh. Never replay uncertain effects.',
+      'Run isolated JavaScript against one authorized macOS application (bundle name without .app). Await computer.status(), launch(), snapshot({windowId?}), click({windowId,name,state}), setValue({windowId,name,text,file?,state}), open({file,text?}) or save({windowId,file,state}) on computer. Use a workspace-relative .txt file path. Use the latest snapshot.window and snapshot.state. Return the final expression or console.log. Each call starts fresh. Never replay uncertain effects.' +
+      (vision
+        ? ' Prefer named AX controls. For an unknown visual target use computer.snapshot({windowId?,target:"label or visual description",gesture?:"drag"}). If AX cannot address it the tool attaches the window image. In the next call use computer.click({imageRef,x,y}) or computer.drag({imageRef,x,y,toX,toY}) in integer image pixels from top left. Use each image once. Verify via a new snapshot. Never target window controls or credentials.'
+        : ''),
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -149,12 +165,84 @@ export function createComputerTool(
         content:
           'Computer action or cleanup unconfirmed. Inspect before continuing. Do not replay.',
       });
+      let observation: ArtifactRef | undefined;
+      let visualInfo: Json | undefined;
+      let gestureInfo: Json | undefined;
+      async function visual(
+        view: Record<string, Json>,
+        gesture?: ReturnType<ComputerVision['gesture']>,
+      ) {
+        let authorized = false;
+        try {
+          if (!vision || !enabled()) throw Error('computer_visual_unavailable');
+          const result = await vision.perform(
+            context,
+            app,
+            view,
+            async (command) => {
+              const { receipt, outcome } = await runAction(
+                context,
+                `computer-${context.executionId}-${++count}`,
+                app,
+                command,
+              );
+              if (!enabled() || outcome !== 'succeeded' || !receipt)
+                throw Error('computer_visual_not_authorized_or_window_changed');
+              authorized = true;
+              return receipt;
+            },
+            gesture,
+          );
+          observation = result.artifact;
+          visualInfo = result.info;
+          if (gesture) gestureInfo = result.info;
+          if (gesture || !gestureInfo)
+            computerAction = gesture
+              ? {
+                  kind: gesture.coords.length === 2 ? 'point' : 'drag',
+                  target:
+                    '(' +
+                    gesture.coords.slice(0, 2).join(', ') +
+                    ')' +
+                    (gesture.coords.length === 4
+                      ? ' → (' + gesture.coords.slice(2).join(', ') + ')'
+                      : ''),
+                }
+              : { kind: 'snapshot', target: app };
+          completed++;
+          return result.info;
+        } catch (error) {
+          const msg =
+            error instanceof Error && /^computer_[a-z_]+$/.test(error.message)
+              ? error.message
+              : 'computer_visual_failed';
+          stopped =
+            gesture && authorized && !/^computer_visual_(stale|blocked|unavailable)$/.test(msg)
+              ? {
+                  ...unknown(),
+                  content: msg + '. Input unconfirmed. Inspect before continuing. Do not replay.',
+                }
+              : fail(msg);
+          throw Error(msg);
+        }
+      }
       async function dispatch(method: string, args: Json) {
         context.signal.throwIfAborted();
+        if (visualInfo && (method !== 'snapshot' || observation)) {
+          stopped = fail('computer_visual_requires_next_call');
+          throw Error('computer_visual_requires_next_call');
+        }
         let command: string;
+        let requestArgs: ReturnType<typeof observationArgs>;
         try {
           if (!enabled()) throw Error('computer_control_disabled');
-          command = computerCommand(app, method, args, workspaceRoot);
+          requestArgs = observationArgs(method, args);
+          if (method === 'drag' || (method === 'click' && 'imageRef' in requestArgs.args)) {
+            if (!vision) throw Error('computer_visual_unavailable');
+            const gesture = vision.gesture(context, app, method, args);
+            return visual({ window: gesture.basis.windowId, state: gesture.basis.state }, gesture);
+          }
+          command = computerCommand(app, method, requestArgs.args, workspaceRoot);
         } catch (error) {
           stopped = fail(error instanceof Error ? error.message : 'invalid_computer_action');
           throw error;
@@ -167,6 +255,18 @@ export function createComputerTool(
         );
         if (outcome === 'succeeded' && receipt) {
           const request = parseDesktopCommand(command)!;
+          if (
+            (method === 'snapshot' || receipt.notClicked === true) &&
+            needsImage(receipt, requestArgs.target, requestArgs.gesture)
+          ) {
+            if (vision)
+              return visual({ ...receipt, state: receipt.visualState ?? receipt.state ?? null });
+            if (receipt.notClicked === true) {
+              stopped = fail('expected_one_matching_control');
+              throw Error('computer_action_stopped');
+            }
+          }
+          delete receipt.visualState;
           if (method === 'save' || (method === 'open' && request.text !== undefined)) {
             if (
               !request.file ||
@@ -241,6 +341,17 @@ export function createComputerTool(
           });
         if (executor && !(await executor.close().catch(() => ({ confirmed: false }))).confirmed)
           stopped = unknown();
+      }
+      if (!stopped && visualInfo && result.outcome === 'succeeded') {
+        result.content = JSON.stringify({
+          ...JSON.parse(result.content),
+          visual: visualInfo,
+          ...(gestureInfo ? { gesture: gestureInfo } : {}),
+        });
+        if (observation) {
+          result.artifactRefs = [observation];
+          result.modelImages = [observation];
+        }
       }
       return stopped ?? result;
     },

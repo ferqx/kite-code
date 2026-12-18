@@ -263,6 +263,16 @@ const bridge: NativeBridge &
   NativeWindowBridge &
   NativeWindowMenuBridge &
   NativeStartupBridge = {
+  onComputerFrame(listener) {
+    const receive = (
+      _event: Electron.IpcRendererEvent,
+      frame: import('../src/native-bridge').ComputerFrame,
+    ) => listener(frame);
+    ipcRenderer.on('kite:computer-frame', receive);
+    return () => {
+      ipcRenderer.off('kite:computer-frame', receive);
+    };
+  },
   registerDraftFlush(listener, onStateChange) {
     const notifyState = (value: boolean) => {
       try {

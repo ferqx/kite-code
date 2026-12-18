@@ -142,6 +142,17 @@ export function useDockEffects(sessionLayout: ReturnType<typeof useSessionLayout
     tabModel.restoring,
     tabModel.restoreIssue,
   ]);
+  const handledComputer = useRef<string | undefined>(undefined);
+  const preview = props.computerPreview;
+  useLayoutEffect(() => {
+    if (!preview || !tabsScopeKey || !hasTabs || tabModel.restoring || tabModel.restoreIssue)
+      return;
+    const key = JSON.stringify([tabsScopeKey, preview.id, preview.title]);
+    if (handledComputer.current === key || !tabModel.openComputer(preview.title)) return;
+    handledComputer.current = key;
+    detailClose.current?.();
+    changeTabsOpen(true);
+  }, [tabsScopeKey, hasTabs, preview, tabModel, detailClose, changeTabsOpen]);
   const handledShellRequest = useRef(0);
   useLayoutEffect(() => {
     const request = props.shellTabRequest;

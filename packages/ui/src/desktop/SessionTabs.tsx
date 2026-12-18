@@ -3,6 +3,7 @@ import {
   ArrowLeft01Icon,
   ArrowRight01Icon,
   Cancel01Icon,
+  ComputerIcon,
   File01Icon,
   FileDiffIcon,
   Flowchart01Icon,
@@ -154,7 +155,10 @@ export interface SessionTabsProps {
   readonly present?: boolean;
   /** An open dock can be temporarily unallocated while the window resizes. */
   readonly retainSelectedFile?: boolean;
-  readonly renderTool?: (kind: 'changes' | 'trajectory', visible: boolean) => ReactNode;
+  readonly renderTool?: (
+    kind: 'computer' | 'changes' | 'trajectory',
+    visible: boolean,
+  ) => ReactNode;
   readonly renderBrowser?: (props: SessionBrowserPageProps) => ReactNode;
   readonly renderChildSession?: (props: SessionChildPageProps) => ReactNode;
   readonly childConversationCache?: Omit<ConversationCacheScope, 'readActive'> & {
@@ -180,7 +184,7 @@ type SessionTab =
     }
   | {
       readonly id: string;
-      readonly kind: 'browser' | 'workspace' | 'changes' | 'trajectory';
+      readonly kind: 'computer' | 'browser' | 'workspace' | 'changes' | 'trajectory';
       readonly browser?: SessionBrowserTabInfo;
       readonly background?: boolean;
       readonly title: string;
@@ -204,6 +208,7 @@ type SessionTabsAction =
   | { readonly type: 'add' | 'retryRestore' };
 
 const tabIcons = {
+  computer: ComputerIcon,
   changes: FileDiffIcon,
   trajectory: Flowchart01Icon,
   file: File01Icon,
@@ -249,6 +254,7 @@ export interface SessionTabsModel {
   readonly openFile: (target: SessionFileTarget, title: string) => boolean;
   readonly openShell: (executionId: string, title: string) => boolean;
   readonly openTool: (kind: 'changes' | 'trajectory') => boolean;
+  readonly openComputer: (title: string) => boolean;
   readonly openWorkspace: (title: string) => boolean;
   readonly closeTab: (id: string, committed?: () => void) => void;
 }
@@ -906,13 +912,18 @@ export function useSessionTabs(
     }));
     return true;
   };
-  const openSingleton = (kind: 'workspace' | 'changes' | 'trajectory', title: string) => {
+  const openSingleton = (
+    kind: 'computer' | 'workspace' | 'changes' | 'trajectory',
+    title: string,
+  ) => {
     if (pending.current || latest.current.restoring || latest.current.restoreIssue) return false;
     intent.current++;
     update((value) => ({
       ...value,
       tabs: value.tabs.some((tab) => tab.kind === kind)
-        ? value.tabs
+        ? kind === 'computer'
+          ? value.tabs.map((tab) => (tab.kind === kind ? { ...tab, title } : tab))
+          : value.tabs
         : [...value.tabs, { id: kind, kind, title }],
       selected: kind,
     }));
@@ -1021,6 +1032,7 @@ export function useSessionTabs(
     addBrowser: () => addBrowser(false),
     openMessageBrowser,
     openChild,
+    openComputer: (title) => openSingleton('computer', title),
     openWorkspace: (title) => openSingleton('workspace', title),
     openTool: (kind) =>
       openSingleton(kind, uiText(kind === 'changes' ? 'changes' : 'executionTrace')),
@@ -1348,7 +1360,9 @@ export function SessionTabs({
                   visible && active === tab.id ? (
                     renderShell?.(tab.executionId, (value) => title(tab.id, value))
                   ) : null
-                ) : tab.kind === 'changes' || tab.kind === 'trajectory' ? (
+                ) : tab.kind === 'computer' ||
+                  tab.kind === 'changes' ||
+                  tab.kind === 'trajectory' ? (
                   renderTool?.(tab.kind, visible && active === tab.id)
                 ) : renderBrowser ? (
                   renderBrowser({

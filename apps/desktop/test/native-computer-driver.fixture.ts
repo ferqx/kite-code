@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { _electron } from 'playwright';
+import { _electron, type BrowserContext, chromium } from 'playwright';
 import { loopbackModelEnvironment } from '../../../tests/fixtures/loopback-model-environment';
 import { specialText } from './native-computer-text.fixture';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
@@ -14,7 +15,9 @@ const [root, outdir, executablePath, origin] = process.argv.slice(2) as [
   string,
 ];
 const live = origin === 'gpt-6.1-terra';
-const task = `请使用 computer_execute 自主操作 macOS 计算器，计算 47 + 38，从计算器窗口核实完整算式和结果。再用 computer_execute 操作文本编辑（TextEdit），在当前工作区新建并保存 result.txt。第一行写“47 + 38 = 结果”，将“结果”替换为实际显示的数字。接一个 LF 换行，之后逐字写入下列 JSON 字符串解码一次后的内容（保留字面反斜杠、单引号、双引号、真实换行、制表符和表情，末尾不再换行）：
+const vision = process.argv.includes('--vision');
+let fixture: BrowserContext | undefined;
+let task = `请使用 computer_execute 自主操作 macOS 计算器，计算 47 + 38，从计算器窗口核实完整算式和结果。再用 computer_execute 操作文本编辑（TextEdit），在当前工作区新建并保存 result.txt。第一行写“47 + 38 = 结果”，将“结果”替换为实际显示的数字。接一个 LF 换行，之后逐字写入下列 JSON 字符串解码一次后的内容（保留字面反斜杠、单引号、双引号、真实换行、制表符和表情，末尾不再换行）：
 ${JSON.stringify(specialText)}
 请返回文本编辑的原生保存回执，最后用文件工具读回全文逐字符核对。允许文件工具创建空文件和回读，不能直接写入正文，不要用 Shell，不要操作其他应用或已有文稿。`;
 const app = await _electron.launch({
@@ -59,6 +62,67 @@ try {
     );
   let lastFrame: string | undefined;
   if (!reopen) {
+    if (vision) {
+      fixture = await chromium.launchPersistentContext(join(root, 'canvas-user'), {
+        channel: 'chrome',
+        chromiumSandbox: true,
+        headless: false,
+        viewport: null,
+        args: ['--no-first-run', '--window-size=760,620', '--window-position=32,80'],
+      });
+      const canvas = fixture.pages()[0]!;
+      const title = 'KiteCanvas' + Date.now();
+      await canvas.setContent(`<title>${title}</title><style>body{margin:0;overflow:hidden}</style><canvas width="740" height="450"></canvas><script>
+        const c=document.querySelector('canvas'),g=c.getContext('2d');
+        window.events=[];for(const type of ['mousedown','mouseup'])addEventListener(type,e=>events.push([type,e.clientX,e.clientY]));
+        window.actions=[];
+        function circle(x,y,r,color){g.beginPath();g.arc(x,y,r,0,7);g.fillStyle=color;g.fill()}
+        function draw(){g.fillStyle='#fff';g.fillRect(0,0,740,450);
+          circle(360,105,65,actions.includes('click')?'#0cbe70':'#ef2929');
+          g.fillStyle='#f4931b';g.fillRect(490,220,175,175);
+          circle(actions.includes('drag')?577:153,307,65,'#1454ff')}
+        draw();let dragging=false,crossed=false;
+        c.onmousemove=e=>{if(dragging&&Math.abs(e.offsetX-365)<80&&Math.abs(e.offsetY-307)<75)crossed=true};
+        c.onmousedown=e=>{const x=e.offsetX,y=e.offsetY;
+          dragging=actions.includes('click')&&Math.hypot(x-153,y-307)<65;
+          if(Math.hypot(x-360,y-105)<65)actions.push('click');draw()};
+        c.onmouseup=e=>{if(dragging&&crossed&&Math.hypot(e.offsetX-577,e.offsetY-307)<87)actions.push('drag');dragging=false;draw()};
+        </script>`);
+      await canvas.waitForTimeout(750);
+      const id = await app.evaluate(
+        async ({ desktopCapturer }, title) =>
+          (
+            await desktopCapturer.getSources({
+              types: ['window'],
+              thumbnailSize: { width: 0, height: 0 },
+            })
+          )
+            .find((w) => w.name.includes(title))
+            ?.id.split(':')[1],
+        title,
+      );
+      assert(id && /^\d+$/.test(id), 'test window unavailable');
+      task = `仅用 computer_execute 操作 Google Chrome 的测试窗口 w-${id}，绝不操作其他窗口。不用浏览器工具、Shell 或键盘。先用 computer.snapshot({windowId:"w-${id}",target:"红色圆形"}) 查看辅助树，找不到就根据工具附图视觉定位，点击红色圆形。变绿后，再用 snapshot 的 gesture:"drag" 查看，将蓝色圆形拖到橙色方块中心。最后用带 target 的快照看图确认最终位置。只操作这块测试画布，图像坐标从左上角开始，以实际截图像素为准。`;
+    }
+    // Keep the calculator title bar visible for system indicator inspection.
+    if (live && !vision) {
+      await app.evaluate(({ BaseWindow, screen }) => {
+        const area = screen.getPrimaryDisplay().workArea;
+        const main = BaseWindow.getAllWindows().find(
+          (w) => w.isVisible() && w.getBounds().width >= 800,
+        );
+        if (main && area.width >= 1140)
+          main.setBounds({
+            x: area.x + 340,
+            y: area.y,
+            width: area.width - 340,
+            height: area.height,
+          });
+      });
+      execFileSync('/usr/bin/open', ['-g', '-a', 'TextEdit']);
+      execFileSync('/usr/bin/open', ['-a', 'Calculator']);
+      await page.bringToFront();
+    }
     if (live) {
       const trigger = page.locator('[data-model-picker] [data-model-trigger]');
       await trigger.click();
@@ -75,9 +139,36 @@ try {
       .getByRole('textbox', { name: '当前会话私有草稿', exact: true })
       .fill(live ? task : 'KITE_NATIVE_COMPUTER 验证计算器和文本编辑');
     await page.getByRole('button', { name: '发送明确的新轮次', exact: true }).click();
+    // Exercise the background window. Never activate Chrome to make a gesture succeed.
+    if (fixture) await page.bringToFront();
+    const previews = new Set<string>();
+
+    let lastImage = '';
+    let changes = 0;
     let previous = '',
       sawTool = false;
     for (let i = 0; i < (live ? 2400 : 600); i++) {
+      const image = page.locator('.computer-window-preview img');
+      const current = await image.evaluateAll((images) => {
+        const img = images[0] as HTMLImageElement;
+        return img?.naturalWidth
+          ? {
+              app: img.alt,
+              key: img.src.length + img.src.slice(-64),
+              width: img.naturalWidth,
+              height: img.naturalHeight,
+            }
+          : undefined;
+      });
+      if (current && current.key !== lastImage) {
+        changes++;
+        lastImage = current.key;
+        console.log('window preview', current.app, current.width, current.height);
+        if (!previews.has(current.app)) {
+          previews.add(current.app);
+          await page.screenshot({ path: join(root, 'preview-' + previews.size + '.png') });
+        }
+      }
       if (live) {
         const frame = await capture();
         const serialized = JSON.stringify(frame);
@@ -112,6 +203,25 @@ try {
       if (text.includes('COMPUTER_FINISHED') && text.includes('轮次：completed')) break;
       await page.waitForTimeout(150);
     }
+    if (fixture) {
+      const canvas = fixture.pages()[0]!;
+      await canvas.screenshot({ path: join(root, 'canvas.png') });
+      const events = await canvas.evaluate(() => Reflect.get(window, 'actions'));
+      console.log(
+        'canvas actions',
+        events,
+        await canvas.evaluate(() => Reflect.get(window, 'events')),
+      );
+      assert.deepEqual(events, ['click', 'drag']);
+      assert(previews.has('Google Chrome'));
+    } else if (live) {
+      assert(
+        previews.has('Calculator') && previews.has('TextEdit') && changes > 2,
+        'missing window preview',
+      );
+    }
+    console.log('preview evidence', { apps: [...previews], changes });
+    await page.screenshot({ path: join(root, 'after-preview.png') });
     if (live) assert(previous.includes('轮次：completed'), 'live_run_incomplete');
     else if (!previous.includes('COMPUTER_FINISHED') || !previous.includes('轮次：completed'))
       throw Error('computer_run_incomplete');
@@ -246,5 +356,6 @@ try {
     }
   }
 } finally {
+  await fixture?.close();
   await app.close();
 }

@@ -51,6 +51,7 @@ import {
 } from '../compression-configuration';
 import { ordinaryHostConfigurationDefaults } from '../configuration-defaults';
 import { projectCatalogueSkills } from '../control-settings';
+import { createDesktopBrowserClient } from '../desktop-browser';
 import { readHostState } from '../host-read';
 import {
   discoverInstalledUserSkills,
@@ -824,9 +825,29 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               ),
             );
       const worktreeHost = createWorktreeHost(() => processBindings.policyRuntime);
+      const publish =
+        options.desktopBrowser && process.platform === 'darwin'
+          ? createDesktopBrowserClient(options.desktopBrowser)
+          : undefined;
+      const previewId = crypto.randomUUID();
       const makeShell = (workspaceRoot: string) =>
         createShellConfiguration({
           computerExecutor: browser.computerExecutor,
+          desktopVisual: publish
+            ? (event, signal) =>
+                publish(
+                  { ...event, op: 'computerVisual', storeId: command.originStoreId, previewId },
+                  signal,
+                )
+            : undefined,
+          desktopPreview: publish
+            ? async (event) => {
+                await publish(
+                  { op: 'computerPreview', storeId: command.originStoreId, previewId, ...event },
+                  AbortSignal.timeout(1800),
+                );
+              }
+            : undefined,
           desktopEnabled: () => processBindings.controls.enabled('computer-use'),
           desktopAccess: options.computerAccess,
           workspaceRoot,

@@ -8,7 +8,12 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { expectedDocument } from './native-computer-text.fixture';
 
 /** Independently read the sealed model calls, native receipts, visible steps and file after exit. */
-export async function verifyComputerRun(root: string, route: string, inspect: boolean) {
+export async function verifyComputerRun(
+  root: string,
+  route: string,
+  inspect: boolean,
+  vision = false,
+) {
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'desktop' });
   const store = await openSqliteStore(profile);
   const artifacts = createArtifactStore({ profile, store });
@@ -53,11 +58,16 @@ export async function verifyComputerRun(root: string, route: string, inspect: bo
     let matched = 0;
     let descriptions = 0;
     const ids = new Set<string>();
+    let delivered = 0;
+    const gestures: string[] = [];
 
     for (const model of models) {
       assert.equal(model.definitionId, route);
       assert.equal(model.status, 'succeeded');
       const scope = { expectedStoreId, sessionId, subjectId: 'local-user', executionId: model.id };
+      const input = await runtime.readModelInput(scope);
+      assert.equal(input.confirmation, 'succeeded');
+      for (const message of input.request.messages) delivered += message.images?.length ?? 0;
       const { output } = await runtime.readModelOutput(scope);
       assert(output.complete);
       for (const call of output.toolCalls) {
@@ -70,6 +80,11 @@ export async function verifyComputerRun(root: string, route: string, inspect: bo
         ids.add(tool.id);
         if (tool.status === 'succeeded') {
           const { description, app } = JSON.parse(call.arguments);
+          if (vision) {
+            assert.equal(app, 'Google Chrome');
+            const content = JSON.parse((tool.result as { content: string }).content);
+            if (content.gesture) gestures.push(content.gesture.action);
+          }
           if (description) descriptions++;
           if (!inspect) continue;
           const step = shown[matched++];
@@ -91,6 +106,18 @@ export async function verifyComputerRun(root: string, route: string, inspect: bo
     }
     assert.equal(matched, shown.length);
     assert(!rows.some((r) => r.kind === 'tool' && r.definitionId.startsWith('shell.')));
+    if (vision) {
+      assert(delivered >= 2);
+      assert.deepEqual(gestures, ['point', 'drag']);
+      console.log('verified model images and gestures', {
+        delivered,
+        gestures,
+        requests: models.length,
+        computerCalls: ids.size,
+      });
+      return;
+    }
+    assert.equal(delivered, 0, 'Unexpected visual input on AX-only task');
     for (const r of rows.filter((r) => r.definitionId === 'files.write'))
       assert.equal((r.input as { content: string }).content, '');
     const text = readFileSync(join(root, 'workspace', 'result.txt'), 'utf8');

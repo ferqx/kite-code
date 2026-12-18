@@ -1,4 +1,8 @@
 export default {
+  'computerCapturePermission': 'プレビューにはシステム設定で Kite の画面収録を許可してください。',
+  'computerCaptureUnavailable': 'ウィンドウをプレビューできません。',
+  'computerPoint': '画像上でクリック {0}',
+  'computerDrag': '画像上でドラッグ {0}',
   'computerClick': '「{0}」をクリック',
   'computerLaunch': '{0} を起動',
   'computerAccess': 'アクセシビリティ権限を確認',

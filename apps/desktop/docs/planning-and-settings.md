@@ -26,7 +26,9 @@ Kite 源码仓库通过 [项目配置](../../../kite-agent.jsonc) 登记两个�
 
 设置的「集成」分组复用 NativeSkillsSettings 的用户目录读取、版本校验、启停和回读，仅以保留 ID 和内置来源匹配电脑操控及浏览器技能。单项技能停用后引用候选按当前目录过滤，模型目录与执行资格独立。「允许操控电脑」与「允许控制浏览器」的执行限制由[服务端](../../service/src/control-settings.ts)按当前用户设置核验。电脑操控页及技能详情在窗口重新聚焦时重读服务端核验的状态，仅当 macOS 主动启用 computer-use 收到 computer_access_required 时，主进程优先启动随包程序的原生引导，失败时打开固定的辅助功能授权列表，保留原错误和手动路径。读取、重新聚焦及关闭技能均不跳转。
 
-在明确授权调用付费模型和操作本机应用时，可用 `NODE_ENV=production bun apps/desktop/test/native-computer-runner.fixture.ts live-openai`。此模式从本机配置选择唯一已启用的 OpenAI 官方 Responses 路由 `gpt-6.1-terra`，使用现有凭据和隔离的完全访问测试工作区。模型自主操作计算器和文本编辑。驱动在执行中约每 150 毫秒只读采样，默认不点击分组或步骤。轮次结束后退出并重开 Electron，读取同一会话，不重复发起任务。[结果核对](../test/native-computer-evidence.fixture.ts)核对执行中、完成和重开后的分组折叠状态及原始模型调用。显式追加 `--inspect-results` 后，驱动才会在轮次完成后和重开后单独执行交互测试，核对步骤顺序、描述、脚本返回值、相邻结果和展开收起动画。[特殊字符样本](../test/native-computer-text.fixture.ts)覆盖单双引号、反斜杠、换行、制表符、中文与表情，按原生请求、编辑器回执、磁盘字节和读回正文比对。
+在明确授权调用付费模型、传入截图并操作本机窗口时，可用 `NODE_ENV=production bun apps/desktop/test/native-computer-runner.fixture.ts live-vision` 验证隔离 Chrome 画布。检查模型收到窗口图像、红色圆形点击变绿、蓝色圆形经过中间位置到达橙色目标。
+
+在明确授权调用付费模型和操作本机应用时，可用 `NODE_ENV=production bun apps/desktop/test/native-computer-runner.fixture.ts live-openai`。此模式从本机配置选择唯一已启用的 OpenAI 官方 Responses 路由 `gpt-6.1-terra`，使用现有凭据和隔离的完全访问测试工作区。模型自主操作计算器和文本编辑。实窗夹具在提交前安排计算器与测试窗口的位置，验证右侧两种应用的窗口帧。对照目标实窗检查 macOS 共享指示器在捕获时出现、结束后还原。驱动在执行中约每 150 毫秒只读采样，默认不点击分组或步骤。轮次结束后退出并重开 Electron，读取同一会话，不重复发起任务。[结果核对](../test/native-computer-evidence.fixture.ts)核对执行中、完成和重开后的分组折叠状态及原始模型调用。显式追加 `--inspect-results` 后，驱动才会在轮次完成后和重开后单独执行交互测试，核对步骤顺序、描述、脚本返回值、相邻结果和展开收起动画。[特殊字符样本](../test/native-computer-text.fixture.ts)覆盖单双引号、反斜杠、换行、制表符、中文与表情，按原生请求、编辑器回执、磁盘字节和读回正文比对。
 
 [电脑操控实窗验证](../test/native-computer-runner.fixture.ts)使用隔离资料、回环模型和实际 Electron、Service、计算器与文本编辑。仅在明确要操作本机应用时运行 `NODE_ENV=production bun apps/desktop/test/native-computer-runner.fixture.ts document`。可将末尾参数换为 `click`（从零开始点击 7、8）、`foreground`（夹具先把新文稿放到前台，再分步输入和保存）或 `save`（后台独立保存，检查自动写盘或明确的未保存结果，保存菜单不可用时核对独立错误行和文件仍为空）。夹具输出临时目录，[驱动](../test/native-computer-driver.fixture.ts)从聊天框发送并观察工具和轮次终态。
 

@@ -427,6 +427,7 @@ export interface SessionPageProps {
   browserRestoreKey?: string;
   browserPending?: boolean;
   childTabRequest?: SessionChildTabRequest;
+  computerPreview?: { id: string; title: string; content: ReactNode };
   shellTabRequest?: SessionShellTabRequest;
   renderShell?: SessionTabsProps['renderShell'];
   fileTabRequest?: SessionFileTabRequest;

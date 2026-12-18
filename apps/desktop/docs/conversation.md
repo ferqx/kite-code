@@ -286,6 +286,8 @@ Windows 的[集成终端 Shell](../src/native-shell-settings.tsx)复用设置下
 
 [目标提取](../src/tool-request-target.ts)在已支持定义／版本中只选择明确的文件路径、查找／搜索条件及范围、目录、MCP查询／服务／资源／提示词、计划与Skill引用，目标最多4096个完整Unicode码点。不打印工具正文或任意扩展参数；无单一可读目标的验证记录、空输入读取及任意远端工具不猜字段。Shell继续走原命令分片和结果证明，网页显示继续沿共享UI去掉凭据／查询部分。
 
+[本机窗口预览](../electron/computer-preview.ts)通过已配对的私有通道接收获准动作的目标和生命周期，不传脚本和输入正文。Main 核对当前会话和应用身份，按窗口 ID 捕获独立画面。文稿还须匹配 AXDocument。[原生模块](../native/macos/computer-preview.m)通过 ScreenCaptureKit 的独立窗口过滤器开启视频流，系统管理共享指示器。取消、结束或服务断开时停止捕获。标签页只保留内存中的最近画面。视觉回退另行授权。Main 复核进程、窗口和内容区图像后，[定向输入模块](../native/macos/computer-pointer.m)只向目标进程及窗口投递事件。未提供窗口局部坐标接口时禁止回退到全局鼠标。见[窗口预览取舍](../../../.agents/notes/implemented/feature/2026-12-18-computer-window-preview.md)。
+
 `computer.execute` 版本 1 的实时与历史投影传递目标应用、描述和脚本。历史调用与执行记录的目标、描述、脚本需匹配，交接期间不以输入代替输出。模型描述仅展示为意图。宿主从成功 Job 回执生成 `details.computerAction`，历史投影核对调用身份后读取，禁止从脚本日志或返回对象推断操作和保存状态。没有可信动作的旧记录回退到意图或应用名。单步沿用工具的折叠动画，默认收起。展开显示脚本返回值和日志，保留对象字段，不额外展示输入脚本或外层回执。失败与未知结果沿用恢复行。
 
 `browser.execute`、`skills.load`、`skills.resource` 当前版本1的工具行分别显示“浏览器操作”“加载技能”“读取技能资料”。浏览器取原输入的 `description` 作为本次动作说明，长度为1–10个Unicode字符。内置技能按注册 ID 显示与技能目录一致的名称，资料路径保持原样。插件技能名取原 Store、Session 和 Run 所封存的组件名，读取资料另附原资源路径。找不到准确快照时，工具行保留操作及可用的路径。原请求核验继续使用准确 Skill ID，通用目标投影把可读名称用于实时行、子详情和保存回执。未知版本只沿既有名称展示。读取资料失败在原活动详情解释原因，保留错误码供排查。[技能名称及失败回归](../test/isolated/native-tool-targets-dom.test.tsx)

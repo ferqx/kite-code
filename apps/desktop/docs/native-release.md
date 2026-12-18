@@ -22,7 +22,7 @@ Windows 构建预检和运行清单均要求 Chromium 的 `chrome_100_percent.pa
 
 Windows 子详情随实际右侧分栏排版并复用主会话的消息视口。首次打开和回切沿准确子目标的缓存、布局与读取准入交接。 [子详情布局](../src/native-child-detail.tsx)
 
-macOS 桌面构建通过 [Xcode 命令行工具](../scripts/build-macos-address-popup.ts)编译地址建议的 AppKit 模块，使用与 Windows 共用的固定 Node-API 头文件。开发和普通构建均携带 `macos-address-popup.node` 及头文件许可。签名构建先签原生模块，再将签名后字节的摘要写入 Main 和候选文件清单。[加载器](../electron/macos-address-popup.ts)在首次显示建议时核对固定文件和摘要，目标机器无需编译工具。验证见[构建回归](../test/isolated/native-global-dialog-build.test.ts)及[浏览面板实窗回归](../test/isolated/native-browser.test.ts)。
+macOS 桌面构建通过 [Xcode 命令行工具](../scripts/build-macos-address-popup.ts)编译包含地址建议与[单窗口捕获](../native/macos/computer-preview.m)与[定向输入](../native/macos/computer-pointer.m)的原生模块，使用与 Windows 共用的固定 Node-API 头文件。开发和普通构建均携带 `macos-address-popup.node` 及头文件许可。签名构建先签原生模块，再将签名后字节的摘要写入 Main 和候选文件清单。[加载器](../electron/macos-address-popup.ts)和[窗口预览](../electron/computer-preview.ts)分别在首次加载时核对固定文件和摘要，目标机器无需编译工具。验证见[构建回归](../test/isolated/native-global-dialog-build.test.ts)及[浏览面板实窗回归](../test/isolated/native-browser.test.ts)。
 
 开发和普通 macOS 构建均在[编译 Main](../scripts/build-native.ts) 时从[共享图标](../../../packages/ui/scripts/desktop-menu-icons.tsx)生成[右键菜单图像](../scripts/build-macos-menu-icons.ts)。16 和 32 像素的 PNG 随 `main.cjs` 一起交付，目标机打开菜单时只读取内嵌字节。[构建回归](../test/isolated/native-global-dialog-build.test.ts)核对两种构建中的图像内容。
 

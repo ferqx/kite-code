@@ -23,6 +23,7 @@ import type {
 } from '../extensions';
 import { JobStartError } from '../extensions';
 import { desktopCapability, desktopProof, desktopTarget } from '../jobs/desktop-application';
+import { type DesktopPreview, DesktopPreviewJobs } from '../jobs/desktop-preview';
 import {
   launchIdentityAsync,
   mapAssetVerification,
@@ -94,7 +95,6 @@ import { shellExplorationPresentation } from './shell-presentation';
 import { createShellRiskPreparer, type ShellRiskSnapshot } from './shell-risk-facts';
 import { readOnlySearchCommand } from './shell-search';
 import { createReadPlanner, defaultShellScope, type ReadLaunch } from './workspace-shell-read';
-
 export interface ShellConfigurationOptions {
   /** Trusted platform assembly; command input cannot choose an OS boundary. */
   readonly platform: 'darwin' | 'linux' | 'win32';
@@ -471,7 +471,6 @@ export {
   captureTemporaryWorktreeRoots,
   inspectTemporaryWorktreeTarget,
 } from './worktree-path-policy';
-
 /** Private Service adapter for a fixed Git worker, independent of model tool authorization. */
 export function desktopStartupWorktreeHostAvailable(options?: ShellConfigurationOptions) {
   return (
@@ -485,7 +484,6 @@ export function desktopStartupWorktreeHostAvailable(options?: ShellConfiguration
         existsSync(windowsStartupWorktreeGuardianPath(gitWorktreeAssetDirectory()))))
   );
 }
-
 export async function createDesktopStartupWorktreeWorker(input: {
   options: ShellConfigurationOptions;
   source: string;
@@ -721,7 +719,6 @@ export async function createDesktopStartupWorktreeWorker(input: {
     },
   };
 }
-
 export type DesktopStartupWorktreeWorker = Awaited<
   ReturnType<typeof createDesktopStartupWorktreeWorker>
 >;
@@ -747,6 +744,8 @@ async function prepareNativeGitBash(shell: string, needsWorktree: boolean, signa
 }
 
 export async function createShellConfiguration(input: {
+  desktopPreview?: DesktopPreview;
+  desktopVisual?: import('../tools/computer-vision').DesktopVisual;
   computerExecutor?: Parameters<typeof createComputerTool>[0];
   desktopEnabled?: () => boolean;
   desktopAccess?: () => Promise<boolean>;
@@ -1179,6 +1178,7 @@ export async function createShellConfiguration(input: {
             : createShellJob({ ...launchOptions, cwd: directory });
     };
     const job = await makeJob();
+    const previews = new DesktopPreviewJobs(input.desktopPreview);
     const handleOwners = new WeakMap<JobHandle, JobDefinition>();
     const extension = createShellExtension({
       ...(selected.includes('computer.execute') && host?.desktopCli && input.computerExecutor
@@ -1517,6 +1517,7 @@ export async function createShellConfiguration(input: {
                 context,
               );
               handleOwners.set(handle, selectedJob);
+              previews.start(handle, context, command, desktopCli, cwd);
               return handle;
             } catch (error) {
               if (error instanceof JobStartError && error.handle)
@@ -1544,6 +1545,7 @@ export async function createShellConfiguration(input: {
         observe: (handle) => (handleOwners.get(handle) ?? job).observe(handle),
         cancel: (handle) => (handleOwners.get(handle) ?? job).cancel(handle),
         async dispose(handle) {
+          previews.stop(handle);
           await (handleOwners.get(handle) ?? job).dispose(handle);
           handleOwners.delete(handle);
         },
@@ -1646,7 +1648,9 @@ export async function createShellConfiguration(input: {
             desktopApplication: desktop.digest,
             application: desktop.bundle,
             scope:
-              'Session authorization for this single verified macOS application: check permission, launch, list and inspect windows and dialogs, click a unique named control, fill empty non-secure text fields, open an empty workspace .txt in the background and save a matching workspace .txt. May close only a newly opened background document after verifying its URL and exact input in the same job. The host invokes a fixed adapter with pinned binaries and no shell evaluation. No arbitrary commands, keyboard, clipboard or network operations. Evaluate the requested task and this entire reusable scope.',
+              'visual' in desktop
+                ? 'Separate session permission to send this app window to the model as a stored screenshot and click or drag within a verified window using image coordinates. Assess exposure and input risks.'
+                : 'Session authorization for this single verified macOS application: check permission, launch, list and inspect windows and dialogs, click a unique named control, fill empty non-secure text fields, open an empty workspace .txt in the background and save a matching workspace .txt. May close only a newly opened background document after verifying its URL and exact input in the same job. The host invokes a fixed adapter with pinned binaries and no shell evaluation. No arbitrary commands, keyboard, clipboard or network operations. Evaluate the requested task and this entire reusable scope.',
           };
           return { material, fingerprint: digest(material), reusable: false };
         }

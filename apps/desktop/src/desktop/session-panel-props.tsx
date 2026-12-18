@@ -92,9 +92,37 @@ export function sessionPanelProps(
     worktreeChoiceScope,
     setWorkspaceChangesVisible,
   } = conversationSummary;
+  const frame = desktopState.computerFrame;
   const { messagesById } = transcriptView;
   const { toolFileReadAvailable } = messagePresentation;
   return {
+    computerPreview:
+      frame &&
+      !preparing &&
+      !utilityView &&
+      selection?.session.id === frame.sessionId &&
+      selection.storeId === frame.storeId
+        ? {
+            id: frame.previewId,
+            title: frame.app,
+            content: (
+              <div className="computer-window-preview">
+                {frame.image ? (
+                  <img alt={frame.app} src={frame.image} draggable={false} />
+                ) : (
+                  <span>
+                    {displayText(
+                      'activity',
+                      frame.issue === 'permission'
+                        ? 'computerCapturePermission'
+                        : 'computerCaptureUnavailable',
+                    )}
+                  </span>
+                )}
+              </div>
+            ),
+          }
+        : undefined,
     browserStartTools: true,
     renderBrowser: (props) => (
       <NativeBrowserPane

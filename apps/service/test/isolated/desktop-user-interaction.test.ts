@@ -13,6 +13,8 @@ function simulate(
   options: {
     state?: string;
     watching?: boolean;
+    incomplete?: boolean;
+    secure?: boolean;
     denied?: boolean;
     delayedEdit?: 'title' | 'content';
     extraGroup?: boolean;
@@ -34,6 +36,7 @@ function simulate(
     is_focused: options.watching,
   };
   const command = {
+    computer: !!options.incomplete,
     bundle: '/App',
     cli: 'cli',
     app: 'App',
@@ -97,6 +100,7 @@ function simulate(
               : (options.value ?? 'original'),
         },
         ...(readsAfterEdit > 1 ? [{ role: 'statictext', name: 'Edited' }] : []),
+        ...(options.secure ? [{ role: 'securetextfield' }] : []),
         ...(options.dialog ? [{ role: 'sheet' }] : []),
       ],
     };
@@ -105,7 +109,7 @@ function simulate(
       action === 'list-windows'
         ? [win]
         : action === 'snapshot'
-          ? { complete: true, window: win, tree }
+          ? { complete: !options.incomplete, window: win, tree }
           : { disposition: { delivery: 'delivered_verified' } };
     return JSON.stringify({ ok: true, command: action, data });
   }
@@ -126,6 +130,16 @@ function simulate(
   });
   return { result, clicks };
 }
+test('incomplete AX never dispatches a named click and protected fields stop capture', () => {
+  const result = simulate({ incomplete: true }).result;
+  expect(result).toMatchObject({ incomplete: true, visualNeeded: true });
+  expect(result).not.toHaveProperty('buttons');
+  expect(simulate({ incomplete: true, state: result.state })).toMatchObject({
+    clicks: 0,
+    result: { reason: 'incomplete_snapshot' },
+  });
+  expect(simulate({ incomplete: true, secure: true }).result.reason).toBe('protected_window');
+});
 test('watching the same window leaves the action valid but changed user state blocks dispatch', () => {
   const state = simulate().result.state!;
   expect(state).toMatch(/^[a-f0-9]{12}$/);
@@ -146,6 +160,8 @@ test('watching the same window leaves the action valid but changed user state bl
 function documentJob(
   change:
     | 'none'
+    | 'indicator'
+    | 'other_window'
     | 'existing'
     | 'typing'
     | 'metadata'
@@ -202,7 +218,29 @@ function documentJob(
         return JSON.stringify({ ok: true, command: action, data: [{ ...target, title: '' }] });
       const present = (opened || change === 'existing') && !(typed && change === 'closed');
       data = present ? [{ ...target, is_focused: typed && change === 'front' }] : [];
+      if (present && (change === 'indicator' || change === 'other_window')) {
+        data = [
+          {
+            ...target,
+            id: 'w-654',
+            title: 'Editor',
+            app_name: 'Editor',
+            accessible: false,
+            visible: true,
+            is_focused: false,
+            bounds: { width: 66, height: 20, x: change === 'indicator' ? 106 : 320, y: 106 },
+          },
+          {
+            ...target,
+            accessible: true,
+            visible: true,
+            is_focused: false,
+            bounds: { width: 640, height: 400, x: 100, y: 100 },
+          },
+        ];
+      }
     } else if (action === 'snapshot') {
+      if (args.includes('w-654')) throw Error('unexpected_window');
       if (change === 'transient' || change === 'never_ready')
         return JSON.stringify({ ok: false, command: action, error: { code: 'WINDOW_NOT_FOUND' } });
       const value = typed ? (change === 'typing' ? '用户输入' : command.text) : '';
@@ -263,6 +301,14 @@ function documentJob(
   });
   return { result, effects };
 }
+test('only the sharing indicator at the host corner is excluded from AX queries', () => {
+  expect(documentJob('indicator')).toMatchObject({
+    effects: ['open', 'type', 'close'],
+    result: { diskVerified: true },
+  });
+  expect(documentJob('other_window').effects).toEqual(['open']);
+});
+
 test('only a fresh unchanged background document can be closed by its creating job', () => {
   expect(documentJob('none')).toMatchObject({
     effects: ['open', 'type', 'close'],

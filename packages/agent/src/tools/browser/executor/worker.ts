@@ -158,7 +158,7 @@ lines.on('line', (line) => {
         if (frame.computer === true) {
           interpreter.context.computer = Object.freeze(
             Object.fromEntries(
-              ['status', 'launch', 'snapshot', 'click', 'setValue', 'open', 'save'].map(
+              ['status', 'launch', 'snapshot', 'click', 'drag', 'setValue', 'open', 'save'].map(
                 (method) => [method, (args: unknown = {}) => call(method, args)],
               ),
             ),

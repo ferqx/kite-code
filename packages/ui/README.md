@@ -31,6 +31,8 @@
 
 [Sidebar](src/desktop/Sidebar.tsx)通过宿主提供的 `sessionSearch` 范围和可用性接入[SessionSearch](src/desktop/SessionSearch.tsx)，搜索材料来自完整会话／项目展示目录。数量不完整或来源失效与无匹配分别展示；同名项目使用可选登记位置辨识。搜索框为空时只显示最近 7 天更新的会话，关键词搜索覆盖完整目录。结果在同一列表中展示，滚动到底部附近或用方向键可继续浏览。行间距为 4px，悬停和选中复用侧栏导航底色，悬停底色即时切换。面板高度随可用视口确定。异步宿主等待新查询时可保留上一次查询的结果和滚动位置或空结果提示。空结果提示取决于已确认的查询。收到新查询结果后替换列表并回到顶部，等待期间暂停打开结果。搜索期间原侧栏目录隐藏但保留挂载，取消恢复折叠状态与焦点，打开沿原宿主回调。[DOM回归](test/isolated/desktop-session-search.test.tsx)覆盖旧会话、重名、键盘／输入法、排序刷新后选中项滚动、范围变化、空结果交接、失效及恢复。当前 Native 数据边界和验证限制见[Desktop owner](../../apps/desktop/docs/window-and-navigation.md#侧栏会话搜索)。
 
+右侧浏览面板为电脑操控保留一个按会话隔离的预览标签。新任务或切换目标应用时自动显示，后续帧更新不抢回已切走的标签。关闭预览不关闭原网页，也不取消任务。
+
 [电脑操控步骤](src/desktop/ComputerToolStep.tsx)按同一轮内连续的目标应用独立折叠，中间的思考和已完成的只读文件检查保留自己的记录，不拆组。步骤使用本地化的“电脑操作”和动作描述。自动审核中和已批准的调用留在同一应用分组内，保留审核图标。默认浏览器使用本地化名称，失败和结果未知的记录独立展示，保留审核与恢复入口。只有已完成的结果才投影返回值和日志。每步通过 TraceCollapsible 与 DeferredProcessContent 默认折叠，展开时显示脚本返回值和日志，收起动画结束后卸载正文。只有宿主提供的动作事实能标记已核实的保存，脚本对象仅作结果显示。参见[分组回归](test/desktop-computer-tasks.test.tsx)。
 
 普通内置网页沿 [SessionTabs](src/desktop/SessionTabs.tsx) 回报标题、网站图标和任务关联。浏览器工具行和受控标签共用[窗口与指针图标](src/desktop/browser-control-icon.ts)，平时标签显示[网站图标](src/desktop/SiteMark.tsx)。[会话投影](src/desktop/conversation/use-conversation-projection.tsx)将实时卡片和可收展的活动摘要放在思考过程外。[任务分组](src/desktop/browser-task-groups.ts)在普通调用结算后按正文和用户消息分段，只有最新一段能打开本轮网页。标题优先取首条已确认且不以等待开头的操作说明，步骤按序包含浏览器记录和夹在同组浏览器操作之间的成功命令摘要。命令输出仍由原工具行负责。

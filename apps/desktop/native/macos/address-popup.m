@@ -292,7 +292,12 @@ static napi_value addressSuggestions(napi_env env, napi_callback_info info) {
   }
 }
 
+extern napi_value computerPreview(napi_env, napi_callback_info);
 NAPI_MODULE_INIT() {
+  napi_value preview;
+  if (napi_create_function(env, "computerPreview", NAPI_AUTO_LENGTH, computerPreview,
+                           NULL, &preview) != napi_ok ||
+      napi_set_named_property(env, exports, "computerPreview", preview) != napi_ok) return NULL;
   napi_value method;
   if (napi_create_function(env, "addressSuggestions", NAPI_AUTO_LENGTH, addressSuggestions,
                            NULL, &method) != napi_ok ||

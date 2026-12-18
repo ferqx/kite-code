@@ -15,10 +15,11 @@ import { verifyComputerFrames, verifyComputerRun } from './native-computer-evide
 import { specialText } from './native-computer-text.fixture';
 import { buildNativePermissionFixture } from './native-permission-build.fixture';
 
-// Explicit opt-in only. Uses the real macOS apps with a disposable profile. Only live-openai uses a paid connection.
+// Explicit opt-in only. Uses the real macOS apps with a disposable profile. Only live-openai and live-vision use a paid connection.
 assert(process.platform === 'darwin');
 const mode = process.argv[2];
-const live = mode === 'live-openai';
+const vision = mode === 'live-vision';
+const live = vision || mode === 'live-openai';
 const inspect = process.argv.includes('--inspect-results');
 const liveModel = 'gpt-6.1-terra';
 function openaiConfiguration() {
@@ -39,7 +40,7 @@ function openaiConfiguration() {
 const remote = live ? openaiConfiguration() : undefined;
 assert(
   live || mode === 'click' || mode === 'document' || mode === 'save' || mode === 'foreground',
-  'select click, document, save, foreground or live-openai',
+  'select click, document, save, foreground, live-vision or live-openai',
 );
 const root = realpathSync(temporaryDirectory('kite-native-computer-'));
 console.log(root);
@@ -230,6 +231,7 @@ try {
         electron,
         origin,
         ...(mode ? [mode] : []),
+        ...(vision ? ['--vision'] : []),
         ...(inspect ? ['--inspect-results'] : []),
       ],
       {
@@ -239,7 +241,9 @@ try {
       },
     );
   assert.equal(await runDriver(remote).exited, 0);
-  if (remote) {
+  if (vision) {
+    await verifyComputerRun(root, remote!, false, true);
+  } else if (remote) {
     assert.equal(await runDriver('--reopen').exited, 0);
     // Reopen the isolated WAL after Electron releases its last connection.
     execFileSync('/usr/bin/sqlite3', [
