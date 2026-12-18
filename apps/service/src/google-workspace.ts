@@ -16,7 +16,7 @@ import type {
   GoogleWorkspaceService,
 } from './google-workspace-contract';
 import { googleDesktopCredential, googleWorkspaceTargets } from './google-workspace-contract';
-import type { UserMcpSettingsOperation } from './http/schema/user-mcp';
+import type { UserMcpSettingsOperation, UserMcpSettingsView } from './http/schema/user-mcp';
 import type { UserMcpManagementOptions, UserMcpManagementPort } from './user-mcp-management';
 
 const services = Object.keys(googleWorkspaceTargets) as GoogleWorkspaceService[];
@@ -27,6 +27,18 @@ const savedCredential = z.strictObject({
 const fail = (code: string): never => {
   throw new AgentError(code);
 };
+
+type SourceRow = UserMcpSettingsView['sources'][number];
+
+function hasOwnedOAuth(row: SourceRow | undefined): row is SourceRow {
+  return row?.authentication.policy === 'oauth' && row.authentication.status === 'present';
+}
+
+function readyToolCount(row: SourceRow | undefined): number | null {
+  return hasOwnedOAuth(row) && row.enabled && row.connection.state === 'ready'
+    ? row.connection.toolCount
+    : null;
+}
 
 /** Paired host only. Browser authorization and transport ownership remain with user MCP. */
 export function createGoogleWorkspace(
@@ -109,14 +121,17 @@ export function createGoogleWorkspace(
       configured: saved !== null,
       services: services.map((service) => {
         let conflict = false;
+        let ownedId: string | undefined;
         try {
-          if (saved) owned(storeId, service, saved);
+          if (saved) ownedId = owned(storeId, service, saved).selected?.server.id;
         } catch {
           conflict = true;
         }
-        const row = view.sources.find((value) => value.name === googleWorkspaceMcpName(service));
-        if (!saved && row) conflict = true;
-        const connection = !conflict && saved ? row?.connection : undefined;
+        if (!saved && view.sources.some((row) => row.name === googleWorkspaceMcpName(service)))
+          conflict = true;
+        const row = ownedId ? view.sources.find((value) => value.id === ownedId) : undefined;
+        const connection = row?.connection;
+        const toolCount = readyToolCount(row);
         const failure = conflict ? 'google_workspace_entry_conflict' : failures.get(service);
         return {
           service,
@@ -124,16 +139,14 @@ export function createGoogleWorkspace(
             ? 'connecting'
             : failure
               ? 'failed'
-              : connection?.state === 'ready'
+              : toolCount !== null
                 ? 'connected'
                 : connection?.state === 'connecting'
                   ? 'connecting'
                   : connection?.state === 'failed' || connection?.state === 'outcome_unknown'
                     ? 'failed'
                     : 'not_connected',
-          ...(connection?.state === 'ready' && connection.toolCount !== null
-            ? { toolCount: connection.toolCount }
-            : {}),
+          ...(toolCount !== null ? { toolCount } : {}),
           ...(failure ? { message: failure } : {}),
         };
       }),
@@ -214,20 +227,30 @@ export function createGoogleWorkspace(
             expectedStoreId: input.expectedStoreId,
             subjectId: options.subjectId!,
           };
+          const readRow = async (serverId: string) =>
+            (await userMcp.read(identity)).sources.find((value) => value.id === serverId);
           const connect = async (serverId: string) => {
-            const before = await userMcp.read(identity);
-            const row = before.sources.find((value) => value.id === serverId);
-            if (selected && row && !row.enabled)
+            let row = await readRow(serverId);
+            if (row && !row.enabled) {
               await mutate(
                 input.expectedStoreId,
                 { kind: 'enabled', serverId, enabled: true },
                 signal,
               );
-            if (row?.connection.state !== 'ready') {
-              if (row?.authentication.status !== 'present')
-                await mutate(input.expectedStoreId, { kind: 'login', serverId }, signal);
-              await mutate(input.expectedStoreId, { kind: 'connect', serverId }, signal);
+              row = await readRow(serverId);
             }
+            const needsLogin = !hasOwnedOAuth(row);
+            if (needsLogin) {
+              await mutate(input.expectedStoreId, { kind: 'login', serverId }, signal);
+              row = await readRow(serverId);
+              if (!hasOwnedOAuth(row)) fail('google_workspace_operation_failed');
+            }
+            // A previously public catalogue must be refreshed through the authenticated transport.
+            if (needsLogin || readyToolCount(row) === null) {
+              await mutate(input.expectedStoreId, { kind: 'connect', serverId }, signal);
+              row = await readRow(serverId);
+            }
+            if (readyToolCount(row) === null) fail('google_workspace_operation_failed');
           };
           if (selected) await connect(selected.server.id);
           else {
@@ -236,16 +259,6 @@ export function createGoogleWorkspace(
             const draft = { name: googleWorkspaceMcpName(service), raw: entry(service, saved!) };
             await userMcp.withPendingSource(identity, draft, async (serverId) => {
               await connect(serverId);
-              const view = await userMcp.read(identity);
-              const ready = view.sources.find((row) => row.id === serverId);
-              if (ready?.connection.state !== 'ready' || ready.connection.toolCount === null)
-                fail('google_workspace_operation_failed');
-              if (!ready?.enabled)
-                await mutate(
-                  input.expectedStoreId,
-                  { kind: 'enabled', serverId, enabled: true },
-                  signal,
-                );
               await verify(input.expectedStoreId, signal);
               const document = readConfigurationFile({
                 path: found.observed.user.path,

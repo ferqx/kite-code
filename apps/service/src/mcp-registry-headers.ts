@@ -3,6 +3,9 @@ import {
   isMcpRegistryCredentialHeader,
   type McpRegistryCredential,
 } from '@kite-ai/agent/mcp-entry';
+
+const joplinMaterialKey = 'x-kite-joplin-token';
+
 export class McpHttpPortError extends Error {
   readonly code: string;
   constructor(code: string) {
@@ -23,10 +26,13 @@ export async function sendWithRegistryCredential(
   headers: Headers,
   requestSignal: AbortSignal,
   assertFresh: () => void,
-  send: () => Promise<Response>,
+  send: (joplinToken?: string) => Promise<Response>,
 ) {
-  const expected: readonly string[] =
-    scope.appMode === 'none'
+  const joplin = scope.appMode === 'joplinToken';
+  const siyuan = scope.appMode === 'siyuanToken';
+  const expected: readonly string[] = joplin
+    ? [joplinMaterialKey]
+    : scope.appMode === 'none'
       ? []
       : scope.appMode === 'apiKey'
         ? ['x-api-key']
@@ -38,14 +44,21 @@ export async function sendWithRegistryCredential(
     return await scope.withHeaders((material) => {
       const values = Object.entries(material);
       if (
+        ((joplin || siyuan) && scope.header !== 'authorization') ||
+        headers.has(joplinMaterialKey) ||
+        (joplin && headers.has('authorization')) ||
         values.length !== expected.length ||
         values.some(([name, value]) => {
           const format =
             name === 'authorization' && scope.appMode !== 'custom'
-              ? /^Bearer [!-~]{1,4096}$/u
+              ? siyuan
+                ? /^Token [!-~]{1,4096}$/u
+                : /^Bearer [!-~]{1,4096}$/u
               : /^[!-~]{1,4096}$/u;
           return (
-            !isMcpRegistryCredentialHeader(name) ||
+            (joplin
+              ? name !== joplinMaterialKey
+              : name === joplinMaterialKey || !isMcpRegistryCredentialHeader(name)) ||
             !expected.includes(name) ||
             headers.has(name) ||
             typeof value !== 'string' ||
@@ -54,9 +67,9 @@ export async function sendWithRegistryCredential(
         })
       )
         throw new McpHttpPortError('mcp_http_credential_unavailable');
-      for (const [name, value] of values) headers.set(name, value);
       assertFresh();
-      const pending = send();
+      if (!joplin) for (const [name, value] of values) headers.set(name, value);
+      const pending = joplin ? send(material[joplinMaterialKey]) : send();
       requestStarted = true;
       return pending;
     });

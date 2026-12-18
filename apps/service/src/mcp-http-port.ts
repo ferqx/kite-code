@@ -22,7 +22,7 @@ import {
 } from '@kite-ai/agent/mcp';
 import { isMcpRegistryCredential } from '@kite-ai/agent/mcp-entry';
 import { openProxyTunnel } from '@kite-ai/agent/web-fetch';
-import { localAppAddress } from '@kite-ai/plugins/releases';
+import { joplinMcpEndpoint, localAppAddress } from '@kite-ai/plugins/releases';
 import {
   extractWWWAuthenticateParams,
   type FetchLike,
@@ -94,6 +94,7 @@ function validOwner(binding: Binding, owner: 'session' | 'user' | 'app-catalogue
     owner === ('owner' in binding ? binding.owner : 'session') && validMcpTransportOwner(binding)
   );
 }
+const credentialControlMethods = new Set(['server/discover', 'initialize', 'tools/list']);
 const catalogueMethods = new Set([
   'server/discover',
   'initialize',
@@ -105,6 +106,8 @@ export interface McpHttpPortOptions<B extends Binding = McpSessionTransportBindi
   trustProfile?: string;
   /** Profile discovery only. The SDK can wrap errors or retry using a different protocol. */
   onPostResult?: (failure?: string) => void;
+  /** Receipt for a matched read-only MCP RPC response on this exact transport. */
+  onMetadataResult?: (rpcMethod: string) => void;
   servers: readonly {
     id: string;
     url: string;
@@ -204,16 +207,19 @@ export function openAppCatalogueTransport(
     { signal },
   );
 }
+type ProfileAppTransportOptions = Omit<McpHttpPortOptions<ProfileAppBinding>, 'servers'> & {
+  server: { anonymous?: true } & Pick<
+    McpHttpPortOptions<ProfileAppBinding>['servers'][number],
+    'id' | 'url' | 'managementCredential' | 'registryCredential' | 'onUnauthorized'
+  >;
+};
+type ProfileAppScope = Pick<ProfileAppBinding, 'originalStoreId' | 'pluginId' | 'installation'>;
+
 // Only the Service's installed-app owner creates this port. Unlike public and
 // account previews it serves the SDK adapter's approved tool calls.
 export function openProfileAppTransport(
-  options: Omit<McpHttpPortOptions<ProfileAppBinding>, 'servers'> & {
-    server: { anonymous?: true } & Pick<
-      McpHttpPortOptions<ProfileAppBinding>['servers'][number],
-      'id' | 'url' | 'managementCredential' | 'registryCredential' | 'onUnauthorized'
-    >;
-  },
-  scope: Pick<ProfileAppBinding, 'originalStoreId' | 'pluginId' | 'installation'>,
+  options: ProfileAppTransportOptions,
+  scope: ProfileAppScope,
   signal: AbortSignal,
 ) {
   const { server, ...rest } = options;
@@ -234,10 +240,54 @@ export function openProfileAppTransport(
     { signal },
   );
 }
+// A separate read-only control must not load or send app credentials. The
+// authenticated installation still owns admission and all freshness checks.
+export function openProfileAppCredentialControl(
+  options: ProfileAppTransportOptions & { onAccessDenied?: (method: string) => void },
+  scope: ProfileAppScope,
+  signal: AbortSignal,
+) {
+  const { server, onAccessDenied, onMetadataResult: _onMetadataResult, ...rest } = options;
+  const registry = server.registryCredential;
+  const mode = registry?.appMode;
+  if (
+    server.anonymous ||
+    !!server.managementCredential === !!registry ||
+    (registry && (registry.header !== 'authorization' || mode === 'none' || server.onUnauthorized))
+  )
+    throw new McpHttpPortError('mcp_http_credential_unavailable');
+  let url: URL;
+  try {
+    url = new URL(server.url);
+  } catch {
+    throw new McpHttpPortError('mcp_http_configuration_invalid');
+  }
+  const local = !!mode && localAppAddress(url);
+  if (
+    (mode === 'joplinToken' && !joplinMcpEndpoint(url)) ||
+    (!local && url.protocol !== 'https:' && !rest.allowLoopbackForTests)
+  )
+    throw new McpHttpPortError('mcp_http_configuration_invalid');
+  const configuration = { type: 'http' as const, url: server.url };
+  const configDigest = createMcpAdapter({ id: server.id, transport: configuration }).getCatalogue()
+    .configDigest;
+  return createHostMcpHttpTransportPort<ProfileAppBinding>(
+    { ...rest, servers: [{ id: server.id, url: server.url }] },
+    'profile-app',
+    (method) => {
+      if (method) onAccessDenied?.(method);
+    },
+    { local },
+  ).open(
+    { ...scope, owner: 'profile-app', serverId: server.id, configDigest, configuration },
+    { signal },
+  );
+}
 function createHostMcpHttpTransportPort<B extends Binding>(
   options: McpHttpPortOptions<B>,
   owner: 'session' | 'user' | 'app-catalogue' | 'profile-app',
-  publicAccessDenied?: () => void,
+  publicAccessDenied?: (rpcMethod?: string) => void,
+  credentialControl?: { local: boolean },
 ): HttpPort<B> {
   const assertFresh = options.assertFresh;
   const requestLimit = options.limits?.requestBytes ?? 1024 * 1024,
@@ -264,7 +314,13 @@ function createHostMcpHttpTransportPort<B extends Binding>(
         throw new McpHttpPortError('mcp_http_configuration_invalid');
       }
       const appOwner = owner === 'app-catalogue' || owner === 'profile-app';
-      const local = appOwner && !!server.registryCredential?.appMode && localAppAddress(url);
+      const local =
+        appOwner &&
+        (credentialControl?.local || !!server.registryCredential?.appMode) &&
+        localAppAddress(url);
+      const joplinQueryAuth = server.registryCredential?.appMode === 'joplinToken';
+      if (joplinQueryAuth && (!local || !joplinMcpEndpoint(url)))
+        throw new McpHttpPortError('mcp_http_configuration_invalid');
       if (
         !/^[A-Za-z0-9_-]{1,128}$/.test(server.id) ||
         !['http:', 'https:'].includes(url.protocol) ||
@@ -327,6 +383,7 @@ function createHostMcpHttpTransportPort<B extends Binding>(
           url,
           rawUrl: server.url,
           local,
+          joplinQueryAuth,
           headers,
           resolveHeaders: server.resolveHeaders,
           configDigest,
@@ -581,20 +638,21 @@ function createHostMcpHttpTransportPort<B extends Binding>(
         // Do not let a concurrent login swap the credential of an already admitted request.
         const requestCredential = credential;
         const body = init?.body;
-        if (owner === 'app-catalogue') {
+        if (owner === 'app-catalogue' || credentialControl) {
           // Do not subscribe to an event stream or leave a long-running session.
           if (init?.method === 'GET') return new Response(null, { status: 405 });
           if (init?.method !== 'POST' || !body)
             throw new McpHttpPortError('mcp_settings_method_denied');
         }
         let bytes: Uint8Array | undefined;
+        let credentialControlMethod: string | undefined;
         if (body !== undefined && body !== null) {
           if (typeof body === 'string') bytes = new TextEncoder().encode(body);
           else if (body instanceof Uint8Array) bytes = new Uint8Array(body as Uint8Array);
           else throw new McpHttpPortError('mcp_http_body_unsupported');
           if (bytes.byteLength > requestLimit)
             throw new McpHttpPortError('mcp_http_request_too_large');
-          if ('owner' in binding && binding.owner !== 'profile-app') {
+          if ('owner' in binding && (binding.owner !== 'profile-app' || credentialControl)) {
             let rpc: unknown;
             try {
               rpc = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
@@ -602,14 +660,27 @@ function createHostMcpHttpTransportPort<B extends Binding>(
               throw new McpHttpPortError('mcp_http_body_unsupported');
             }
             const allowed =
-              binding.owner === 'app-catalogue'
+              binding.owner === 'app-catalogue' || credentialControl
                 ? !!rpc &&
                   typeof rpc === 'object' &&
                   'method' in rpc &&
                   typeof rpc.method === 'string' &&
                   catalogueMethods.has(rpc.method)
-                : userMcpMessageAllowed(binding, rpc);
+                : binding.owner === 'user' && userMcpMessageAllowed(binding, rpc);
             if (!allowed) throw new McpHttpPortError('mcp_settings_method_denied');
+            if (
+              credentialControl &&
+              init?.method === 'POST' &&
+              rpc &&
+              typeof rpc === 'object' &&
+              'method' in rpc &&
+              typeof rpc.method === 'string' &&
+              credentialControlMethods.has(rpc.method) &&
+              'id' in rpc &&
+              (typeof rpc.id === 'string' ||
+                (typeof rpc.id === 'number' && Number.isSafeInteger(rpc.id)))
+            )
+              credentialControlMethod = rpc.method;
           }
         }
         const headers = new Headers(init?.headers);
@@ -628,7 +699,14 @@ function createHostMcpHttpTransportPort<B extends Binding>(
         headers.set('host', destination.host);
         let authorizationFailure: string | undefined,
           managementAuthenticated = false;
-        const send = async () => {
+        const send = async (queryToken?: string) => {
+          // Joplin's Web Clipper requires query auth. Keep the configured/SDK URL
+          // secret-free and attach the credential only to the pinned socket request.
+          if (
+            server.joplinQueryAuth !== (queryToken !== undefined) ||
+            (queryToken !== undefined && (gateway || pinned.address !== hostname))
+          )
+            throw new McpHttpPortError('mcp_http_credential_unavailable');
           let proxySocket: Socket | undefined;
           let proxyAgent: HttpsAgent | undefined;
           if (gateway) {
@@ -683,6 +761,9 @@ function createHostMcpHttpTransportPort<B extends Binding>(
               destination,
               {
                 agent: proxyAgent ?? agent,
+                ...(queryToken === undefined
+                  ? {}
+                  : { path: `/mcp?${new URLSearchParams({ token: queryToken })}` }),
                 method: init?.method ?? 'GET',
                 headers: Object.fromEntries(headers),
                 servername: isIP(hostname) ? undefined : hostname,
@@ -701,11 +782,18 @@ function createHostMcpHttpTransportPort<B extends Binding>(
               (incoming) => {
                 if (
                   publicAccessDenied &&
+                  (!credentialControl || credentialControlMethod) &&
                   (incoming.statusCode === 401 || incoming.statusCode === 403)
                 ) {
-                  publicAccessDenied();
                   incoming.destroy();
                   request.destroy();
+                  try {
+                    if (credentialControl) assertFresh?.(binding, { signal: requestSignal });
+                    publicAccessDenied(credentialControlMethod);
+                  } catch {
+                    reject(new McpAdapterError('mcp_source_stale'));
+                    return;
+                  }
                   reject(new McpAdapterError('mcp_oauth_login_required'));
                   return;
                 }
@@ -804,6 +892,13 @@ function createHostMcpHttpTransportPort<B extends Binding>(
                   incoming.destroy();
                   request.destroy();
                   reject(new McpHttpPortError('mcp_http_redirect_denied'));
+                  return;
+                }
+                if (server.joplinQueryAuth && (incoming.statusCode ?? 500) >= 400) {
+                  // Local error pages may echo the request target, including the token.
+                  incoming.destroy();
+                  request.destroy();
+                  resolve(new Response(null, { status: incoming.statusCode ?? 500 }));
                   return;
                 }
                 let size = 0;
@@ -1004,6 +1099,48 @@ function createHostMcpHttpTransportPort<B extends Binding>(
           reconnectionDelayGrowFactor: 1,
         },
       });
+      if (options.onMetadataResult) {
+        const pending = new Map<string | number, string>();
+        const sendRpc = transport.send.bind(transport);
+        let receive = transport.onmessage;
+        const onmessage: NonNullable<typeof receive> = (message) => {
+          if (
+            'id' in message &&
+            (typeof message.id === 'string' || typeof message.id === 'number') &&
+            !('method' in message)
+          ) {
+            const method = pending.get(message.id);
+            pending.delete(message.id);
+            if (method && 'result' in message && !('error' in message))
+              options.onMetadataResult?.(method);
+          }
+          receive?.(message);
+        };
+        Object.defineProperty(transport, 'onmessage', {
+          get: () => (receive ? onmessage : undefined),
+          set: (handler: typeof receive) => {
+            receive = handler;
+          },
+          configurable: true,
+        });
+        transport.send = async (message, sendOptions) => {
+          const id =
+            'id' in message &&
+            'method' in message &&
+            (typeof message.id === 'number' || typeof message.id === 'string') &&
+            credentialControlMethods.has(message.method) &&
+            pending.size < 8
+              ? message.id
+              : undefined;
+          if (id !== undefined && 'method' in message) pending.set(id, message.method);
+          try {
+            await sendRpc(message, sendOptions);
+          } catch (error) {
+            if (id !== undefined) pending.delete(id);
+            throw error;
+          }
+        };
+      }
       const originalClose = transport.close.bind(transport);
       let closing: Promise<void> | undefined;
       const close = () =>

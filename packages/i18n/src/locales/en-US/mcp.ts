@@ -403,6 +403,8 @@ export default {
   'authorizationFailedRetry': 'Authorization failed. Retry.',
   'connectionFailedCheckServiceOrPermissions': 'Connection failed. Check service or permissions.',
   'serviceErrorRetryLater': 'Service error. Retry later.',
+  'appCredentialsUnverified':
+    'Could not verify the connection credentials. A tool list does not confirm authorization.',
   'tokenRejectedCheckTokenAndPermissions': 'Token rejected. Check token and permissions.',
   'cancellationUnknownCloseAndCheckOriginal':
     'Couldn’t confirm cancellation. Close this dialog and check the original request.',

@@ -72,6 +72,7 @@ export const pluginAuthorizationError = z.enum([
 ]);
 // Safe transport categories only. Responses and provider exception text stay in Service.
 export const appConnectionErrorCode = z.enum([
+  'mcp_app_credentials_unverified',
   'mcp_connection_failed',
   'mcp_connection_timeout',
   'mcp_registry_credential_rejected',

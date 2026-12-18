@@ -1541,6 +1541,10 @@ Windows 原生凭据库沿四个独立进程实测本地环境组的首次保存
 
 语雀的本地候选固定为官方 `yuque-mcp@1.3.1`，只声明一个保密环境字段 `YUQUE_TOKEN`，不把 REST 地址当作 MCP，也不向命令参数或静态环境写入凭据。[候选声明](../../packages/plugins/src/catalogue/standard-mcp.ts)与[解析回归](test/isolated/agent-marketplace-apps.test.ts)覆盖历史 HTTP 记录与未发布候选的分离。候选不进入公开安装或更新；还需把应用连接接入受管 STDIO 并单独验证 `yuque_get_user` 回执。仅发现工具不能证明令牌有效，发布前还须限制为已核实的只读工具。
 
+所有使用 Token 或 OAuth 的内置 Profile HTTP 应用共用同一连接验收规则：带凭据的工具目录和元数据 RPC 成功后，同一端点、同一协议的无凭据对照须对已成功的 MCP POST 返回 401/403，才发布账户连接及安装回执。公开目录、GET/SSE 拒绝、JSON-RPC 错误、不同方法的响应、超时或关闭未确认都不算凭据验证。验证不调用业务工具；明确无凭据的公开应用保留原连接流程，不把公开入口当作账户授权。
+
+Joplin 预设只接受明确的 HTTP 回环端口与 `/mcp`。凭据库保存无查询参数的地址和 Token；受管连接重新核对目标后才在原直连请求上编码 `token`，不交给 SDK、代理或重定向，不接收带 Token 的配置 URL，也不转发可能回显请求的错误正文。思源笔记预设使用 `Authorization: Token …`。两者按认证模式分隔现有凭据，旧 `X-API-Key` 不会自动重用。应用市场暂不接受两者的新安装，直到客户端实连验收完成。[传输回归](test/isolated/mcp-notes-http-port.test.ts) · [凭据校验](test/isolated/mcp-registry-headers.test.ts) · [连接验收](test/isolated/mcp-profile-credential-verification.test.ts)
+
 固定启动器为依赖准备失败和应用入口校验失败保留两个退出值。最终插件应用的异常退出归入业务进程失败，无法报告启动器的准备阶段。Service 只从该启动器所属 STDIO Job 的受管停止证据读取阶段结果，已知原因沿原连接 Action 和 Job 返回。取消或结束无法确认时保留原恢复语义。无此启动器的旧路径继续使用原启动和连接错误。[npm 启动回归](../../packages/agent/test/isolated/mcp/registry-local-launcher.test.ts) · [连接生命周期回归](../../packages/agent/test/isolated/mcp/lifecycle.test.ts)
 
 Windows 的配对私有 HTTP 验证用受控 Registry 声明和真实 Time 2026.11.27。以固定 CPython 3.13.18、官方 uv 0.13.12 和预缓存的官方 wheel 准备应用。观察到 uv 的环境准备和依赖安装均未收到合成凭据，最终应用启动环境中的值与保存材料一致。来源、连接 Job 和业务工具分别获准，业务批准前无 `tools/call`，批准后一次调用返回 `Pacific/Chatham`。来源投影、本机模型夹具与执行记录均未出现该值。该验证使用离线缓存和隔离凭据库。[Desktop 的 npm 实窗验证](../desktop/docs/preview-and-plugins.md#native-插件设置)

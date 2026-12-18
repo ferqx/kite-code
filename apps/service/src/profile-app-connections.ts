@@ -5,6 +5,10 @@ import { authenticationPolicy, McpConnectionManager } from './mcp-connection-man
 import { McpHttpPortError, openProfileAppTransport } from './mcp-http-port';
 import type { McpSourceConfigurationOptions } from './mcp-sources/shared';
 import type { createPluginAccounts } from './plugin-accounts';
+import {
+  profileAppCredentialUnverified,
+  requireProtectedAppCatalogue,
+} from './profile-app-credential-verification';
 
 type Accounts = ReturnType<typeof createPluginAccounts>;
 type Channel = Awaited<ReturnType<typeof openProfileAppTransport>>;
@@ -90,6 +94,12 @@ export function createProfileAppConnections(
       connection.assertCurrent();
     };
     assertFresh();
+    const pinnedScope = { originalStoreId, pluginId, installation };
+    const requiresCredentialProof =
+      Boolean(connection.server.managementCredential) ||
+      (!!connection.server.registryCredential &&
+        connection.server.registryCredential.appMode !== 'none');
+    const acceptedMethods = new Set<string>();
     const identity = randomUUID();
     let failure: string | undefined;
     const adapter = createMcpAdapter({
@@ -108,10 +118,15 @@ export function createProfileAppConnections(
             onPostResult: (code) => {
               if (!slot.active) failure = code;
             },
+            ...(requiresCredentialProof && {
+              onMetadataResult(method) {
+                if (!slot.active) acceptedMethods.add(method);
+              },
+            }),
             admit: async () => assertFresh(),
             assertFresh,
           },
-          { originalStoreId, pluginId, installation },
+          pinnedScope,
           signal,
         ).catch((error) => {
           if (error instanceof McpHttpPortError) failure = error.code;
@@ -136,6 +151,22 @@ export function createProfileAppConnections(
       throw error;
     }
     assertFresh();
+    if (requiresCredentialProof) {
+      if (!acceptedMethods.size) throw profileAppCredentialUnverified();
+      const protectedMethods = await requireProtectedAppCatalogue(
+        {
+          ...options.http,
+          server: connection.server,
+          admit: async () => assertFresh(),
+          assertFresh,
+        },
+        pinnedScope,
+        acceptedMethods,
+        signal,
+      );
+      assertFresh();
+      if (!protectedMethods.size) throw profileAppCredentialUnverified();
+    }
     recordCompletion(pluginId, id, installation);
     return { serverId: id, label, adapter, scope, identity, assertFresh };
   }

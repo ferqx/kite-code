@@ -385,6 +385,8 @@ export default {
   'authorizationFailedRetry': '認証失敗。再試行してください。',
   'connectionFailedCheckServiceOrPermissions': '接続失敗。サービスまたは権限を確認してください。',
   'serviceErrorRetryLater': 'サービスエラー。後で再試行してください。',
+  'appCredentialsUnverified':
+    '接続の認証情報を確認できませんでした。ツール一覧だけでは認証を確認できません。',
   'tokenRejectedCheckTokenAndPermissions': 'トークン拒否。トークンと権限を確認してください。',
   'cancellationUnknownCloseAndCheckOriginal':
     'キャンセルされたか確認できません。画面を閉じて元の操作を確認してください。',

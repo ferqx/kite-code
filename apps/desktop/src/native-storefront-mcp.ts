@@ -97,6 +97,8 @@ export function appConnectionError(code?: string, operation?: NativePluginMcpOpe
       return operation === 'login'
         ? displayText('settings', 'authorizationFailedRetry')
         : displayText('settings', 'connectionFailedCheckServiceOrPermissions');
+    case 'mcp_app_credentials_unverified':
+      return displayText('settings', 'appCredentialsUnverified');
     case 'mcp_registry_credential_rejected':
     case 'mcp_http_unauthorized':
       return displayText('settings', 'tokenRejectedCheckTokenAndPermissions');

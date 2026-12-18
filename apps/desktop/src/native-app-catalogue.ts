@@ -60,11 +60,11 @@ export function appStatus(plugin: NativeInstalledPlugin): AppStatus {
   if (plugin.account === 'unavailable') return 'unknown';
   if (plugin.account === 'pending' || plugin.account === 'reauth') return plugin.account;
   if (plugin.account === 'missing') return 'disconnected';
-  if (plugin.account === 'authorized' && !service.ready)
-    return service.registryCredential &&
-      pluginApp(plugin.marketplaceEntryId)?.connectionForm?.mode !== 'none'
-      ? 'token'
-      : 'authorized';
+  if (plugin.account === 'authorized' && !service.ready) {
+    const mode = pluginApp(plugin.marketplaceEntryId)?.connectionForm?.mode;
+    if (mode === 'none') return plugin.installationComplete ? 'installed' : 'disconnected';
+    return service.registryCredential ? 'token' : 'authorized';
+  }
   if (service.ready === undefined)
     return plugin.installationComplete ? 'installed' : 'disconnected';
   return service.ready ? 'connected' : 'disconnected';

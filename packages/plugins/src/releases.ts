@@ -51,6 +51,19 @@ export function localAppAddress(url: URL) {
   return (url.hostname === '127.0.0.1' || url.hostname === '[::1]') && Number(url.port) >= 1024;
 }
 
+// Joplin reads its token from a query on the wire, not from the saved URL.
+export function joplinMcpEndpoint(url: URL) {
+  return (
+    url.protocol === 'http:' &&
+    localAppAddress(url) &&
+    url.pathname === '/mcp' &&
+    !url.search &&
+    !url.hash &&
+    !url.username &&
+    !url.password
+  );
+}
+
 export function appMcpAddress(value: string) {
   if (!/^https?:\/\//i.test(value) || /[\s\\|?#]/u.test(value)) return;
   try {
@@ -80,5 +93,6 @@ export function appMcpMaterial(
   const endpoint = appMcpAddress(value.slice(0, split));
   const key = value.slice(split + 1);
   if (!endpoint || (mode === 'none' ? !!key : !/^[!-~]+$/u.test(key))) return;
+  if (mode === 'joplinToken' && !joplinMcpEndpoint(new URL(endpoint))) return;
   return { endpoint, key };
 }

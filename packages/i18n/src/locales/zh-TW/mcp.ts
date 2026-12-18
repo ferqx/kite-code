@@ -383,6 +383,7 @@ export default {
   'authorizationFailedRetry': '未能完成授權，請重試。',
   'connectionFailedCheckServiceOrPermissions': '未能連線應用，請確認服務可用或核對存取權限後重試。',
   'serviceErrorRetryLater': '應用服務發生錯誤，請稍後重試。',
+  'appCredentialsUnverified': '無法驗證連線憑據。服務可傳回工具目錄，但這不代表已授權。',
   'tokenRejectedCheckTokenAndPermissions': '應用未接受存取權杖，請核對權杖及其權限後重試。',
   'cancellationUnknownCloseAndCheckOriginal': '暫時無法確認是否已取消，請關閉後核對原操作。',
   'signedInWithoutConnectingCloseAnd': '登入已完成，未繼續連線。請關閉後檢視連線狀態。',

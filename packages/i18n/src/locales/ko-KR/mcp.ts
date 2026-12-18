@@ -376,6 +376,8 @@ export default {
   'authorizationFailedRetry': '승인 실패. 재시도하세요.',
   'connectionFailedCheckServiceOrPermissions': '연결 실패. 서비스 또는 권한 확인 필요.',
   'serviceErrorRetryLater': '서비스 오류. 나중에 재시도하세요.',
+  'appCredentialsUnverified':
+    '연결 자격 증명을 확인하지 못했습니다. 도구 목록만으로는 인증이 확인되지 않습니다.',
   'tokenRejectedCheckTokenAndPermissions': '토큰 거부. 토큰과 권한 확인 필요.',
   'cancellationUnknownCloseAndCheckOriginal':
     '취소 여부를 확인할 수 없습니다. 창을 닫고 원래 작업을 확인하세요.',

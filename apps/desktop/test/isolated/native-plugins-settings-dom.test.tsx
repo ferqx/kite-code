@@ -592,8 +592,6 @@ test('the office catalogue retires two recommendations and distinguishes creator
 for (const [name, url] of [
   ['Obsidian', 'https://127.0.0.1:27124/mcp/'],
   ['Memos', ''],
-  ['思源笔记 SiYuan', ''],
-  ['Joplin', 'http://127.0.0.1:41184/mcp'],
   ['Zotero', 'http://127.0.0.1:23120/mcp'],
   ['腾讯文档', 'https://docs.qq.com/openapi/mcp'],
 ] as const)
@@ -619,15 +617,19 @@ for (const [name, url] of [
         ),
       ).toBeFalse();
     }));
-test('Yuque is not offered as a new connection', () =>
+test.each([
+  ['yuque', '语雀'],
+  ['siyuan', '思源笔记 SiYuan'],
+  ['joplin', 'Joplin'],
+])('%s is not offered as a new connection before provider acceptance', (id, name) =>
   settingsFixture(async ({ render, button, doc, send }) => {
     await render();
     await press(button('文档与知识库'));
-    expect(doc.querySelector('[data-marketplace-entry="kite-apps:yuque"]')).toBeNull();
-    expect(button('连接 语雀')).toBeUndefined();
-    expect(doc.querySelector('[data-marketplace-entry="guide:yuque"]')).toBeNull();
+    expect(doc.querySelector(`[data-marketplace-entry="kite-apps:${id}"]`)).toBeNull();
+    expect(button(`连接 ${name}`)).toBeUndefined();
+    expect(doc.querySelector(`[data-marketplace-entry="guide:${id}"]`)).toBeNull();
     await press(button('已安装'));
-    expect(button('管理应用 语雀')).toBeUndefined();
+    expect(button(`管理应用 ${name}`)).toBeUndefined();
     expect(send.some(({ method }) => method === 'settings.plugins.install')).toBeFalse();
   }));
 

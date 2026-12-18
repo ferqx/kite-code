@@ -126,6 +126,9 @@ function wireHeaders(
   if (connection) {
     if (appMode === 'none') return {};
     if (appMode === 'apiKey') return { 'x-api-key': connection.key };
+    // This private slot is consumed by the Joplin wire gate, not sent as a header.
+    if (appMode === 'joplinToken') return { 'x-kite-joplin-token': connection.key };
+    if (appMode === 'siyuanToken') return { authorization: `Token ${connection.key}` };
     return { authorization: appMode === 'custom' ? connection.key : `Bearer ${connection.key}` };
   }
   const format = (name: string, value: string) =>

@@ -401,3 +401,61 @@ test('app credentials bind the user URL and key together and never expose their 
     );
   }
 });
+
+test.each([
+  ['joplinToken', 'http://localhost:41184/mcp', { 'x-kite-joplin-token': 'fixture' }],
+  ['siyuanToken', 'https://notes.example/mcp', { authorization: 'Token fixture' }],
+] as const)('app-specific %s is stored separately from the old API key mode', async (appMode, address, wire) => {
+  const credentials = createRegistryMcpCredentials(
+    'profile',
+    createCredentialVault({ backend: createTemporaryCredentialBackend() }),
+  );
+  const config = { ...target, appMode };
+  const previous = { ...target, appMode: 'apiKey' as const };
+  const oldStatus = await credentials.manage(
+    { ...targetRequest, operation: 'status' },
+    previous,
+    context,
+  );
+  await credentials.manage(
+    {
+      ...targetRequest,
+      operation: 'save',
+      observation: oldStatus.observation,
+      secret: `${address}|obsolete-fixture`,
+    },
+    previous,
+    context,
+  );
+  await expect(credentials.pin(identity, config, context.assertCurrent)).rejects.toThrow(
+    'mcp_registry_credential_required',
+  );
+  const { observation } = await credentials.manage(
+    { ...targetRequest, operation: 'status' },
+    config,
+    context,
+  );
+  if (appMode === 'joplinToken') {
+    for (const invalid of [
+      'https://notes.example/mcp|fixture',
+      'http://127.0.0.1:41184/mcp?token=fixture|fixture',
+      'http://127.0.0.1:41184/other|fixture',
+    ])
+      await expect(
+        credentials.manage(
+          { ...targetRequest, operation: 'save', observation, secret: invalid },
+          config,
+          context,
+        ),
+      ).rejects.toThrow();
+  }
+  const saved = await credentials.manage(
+    { ...targetRequest, operation: 'save', observation, secret: `${address}|fixture` },
+    config,
+    context,
+  );
+  expect(JSON.stringify(saved)).not.toContain('fixture');
+  const pin = await credentials.pin(identity, config, context.assertCurrent);
+  expect(pin.endpoint).toBe(address.replace('localhost', '127.0.0.1'));
+  expect(await pin.use((value) => value)).toEqual(wire);
+});

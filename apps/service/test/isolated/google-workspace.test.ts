@@ -247,6 +247,9 @@ test('Google Workspace sequences login then tools connection, keeps reads live a
     );
     const calls: string[] = [];
     const connected = new Set<string>();
+    const authenticated = new Set<string>();
+    let publicCatalogue = false;
+    let loginStoresToken = true;
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -261,11 +264,17 @@ test('Google Workspace sequences login then tools connection, keeps reads live a
         const result = await f.owner.read(input);
         return {
           ...result,
-          sources: result.sources.map((row) =>
-            connected.has(row.id)
-              ? { ...row, connection: { state: 'ready', generation: 1, toolCount: 8 } }
-              : row,
-          ),
+          sources: result.sources.map((row) => ({
+            ...row,
+            authentication: {
+              ...row.authentication,
+              status: authenticated.has(row.id) ? 'present' : row.authentication.status,
+            },
+            connection:
+              publicCatalogue || connected.has(row.id)
+                ? { state: 'ready', generation: 1, toolCount: 8 }
+                : row.connection,
+          })),
         };
       },
       async mutate(input) {
@@ -275,8 +284,11 @@ test('Google Workspace sequences login then tools connection, keeps reads live a
           await gate;
         }
         if ('serverId' in input.operation) {
+          if (input.operation.kind === 'login' && loginStoresToken)
+            authenticated.add(input.operation.serverId);
           if (input.operation.kind === 'connect') connected.add(input.operation.serverId);
           if (input.operation.kind === 'disconnect') connected.delete(input.operation.serverId);
+          if (input.operation.kind === 'clear') authenticated.delete(input.operation.serverId);
         }
         return {
           scope: 'user',
@@ -352,7 +364,6 @@ test('Google Workspace sequences login then tools connection, keeps reads live a
       'connect',
       'login',
       'connect',
-      'login',
       'connect',
       'disconnect',
       'clear',
@@ -377,6 +388,33 @@ test('Google Workspace sequences login then tools connection, keeps reads live a
     expect(readFileSync(join(f.profile.profilePath, 'mcp.json'), 'utf8')).not.toContain(
       'synthetic-secret',
     );
+    publicCatalogue = true;
+    loginStoresToken = false;
+    authenticated.clear();
+    const publicState = await manage(
+      { expectedStoreId: f.expectedStoreId, action: 'read' },
+      f.signal,
+    );
+    const publicGmail = publicState.services.find((row) => row.service === 'gmail');
+    expect(publicGmail?.state).toBe('not_connected');
+    expect(publicGmail).not.toHaveProperty('toolCount');
+    const priorCalls = calls.length;
+    await expect(
+      manage({ expectedStoreId: f.expectedStoreId, action: 'connect', service: 'drive' }, f.signal),
+    ).rejects.toMatchObject({ code: 'google_workspace_operation_failed' });
+    expect(calls.slice(priorCalls)).toEqual(['login']);
+    expect(readMcpSources(f.source).entries).toHaveLength(2);
+    expect(
+      readMcpSources(f.source).entries.some((row) => row.server.name === 'kite-google-drive'),
+    ).toBe(false);
+    loginStoresToken = true;
+    const recovered = await manage(
+      { expectedStoreId: f.expectedStoreId, action: 'connect', service: 'gmail' },
+      f.signal,
+    );
+    expect(calls.slice(priorCalls + 1)).toEqual(['login', 'connect']);
+    expect(recovered.services.find((row) => row.service === 'gmail')?.state).toBe('connected');
+    publicCatalogue = false;
     const notReady = createGoogleWorkspace(f.options, {
       ...fakeOwner,
       read: (input) => f.owner.read(input),

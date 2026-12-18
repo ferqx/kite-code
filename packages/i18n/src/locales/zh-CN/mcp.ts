@@ -376,6 +376,7 @@ export default {
   'authorizationFailedRetry': '未能完成授权，请重试。',
   'connectionFailedCheckServiceOrPermissions': '未能连接应用，请确认服务可用或核对访问权限后重试。',
   'serviceErrorRetryLater': '应用服务发生错误，请稍后重试。',
+  'appCredentialsUnverified': '未能验证连接凭据。服务可返回工具目录，但这不代表已授权。',
   'tokenRejectedCheckTokenAndPermissions': '应用未接受访问令牌，请核对令牌及其权限后重试。',
   'cancellationUnknownCloseAndCheckOriginal': '暂时无法确认是否已取消，请关闭后核对原操作。',
   'signedInWithoutConnectingCloseAnd': '登录已完成，未继续连接。请关闭后查看连接状态。',

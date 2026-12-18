@@ -1,6 +1,14 @@
 import type { MarketplaceAppRelease } from '../releases';
 import type { PluginApp } from './apps';
-export type McpAuthMode = 'auto' | 'none' | 'oauth' | 'bearer' | 'apiKey' | 'custom';
+export type McpAuthMode =
+  | 'auto'
+  | 'none'
+  | 'oauth'
+  | 'bearer'
+  | 'apiKey'
+  | 'custom'
+  | 'joplinToken'
+  | 'siyuanToken';
 export type McpConnectionConfig =
   | { type: 'stdio'; command: string; authentication: 'none' }
   | {
@@ -89,11 +97,12 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   },
   {
     id: 'siyuan',
-    authentication: 'apiKey',
+    authentication: 'siyuanToken',
     address: {},
     releases: [{ version: '0.1.0', endpoint: 'https://siyuan.kite.invalid/mcp' }],
     display: {
       name: '思源笔记 SiYuan',
+      retired: true,
       category: 'knowledge',
       ecosystem: 'china',
       description: '搜索思源笔记，读取和编辑本机文档块。',
@@ -106,11 +115,12 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
   },
   {
     id: 'joplin',
-    authentication: 'apiKey',
+    authentication: 'joplinToken',
     address: { defaultUrl: 'http://127.0.0.1:41184/mcp' },
     releases: [{ version: '0.1.0', endpoint: 'https://joplin.kite.invalid/mcp' }],
     display: {
       name: 'Joplin',
+      retired: true,
       category: 'knowledge',
       ecosystem: 'global',
       description: '使用 Joplin 内置 MCP 搜索和整理桌面笔记。',
