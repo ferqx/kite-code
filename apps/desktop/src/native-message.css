@@ -33,7 +33,7 @@
   align-items: center;
   gap: 12px;
   max-width: 520px;
-  padding: 8px 8px 8px 16px;
+  padding: 4px 8px 4px 16px;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--popover, var(--background));
@@ -53,6 +53,8 @@
 }
 
 .native-toast-close {
+  --button-radius: 50%;
+  --ui-icon-size: 16px;
   flex: none;
 }
 .native-toast-actions {
