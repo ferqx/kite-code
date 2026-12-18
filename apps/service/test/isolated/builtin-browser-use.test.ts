@@ -297,14 +297,16 @@ test('a selected builtin reader preserves the caller capability narrowing instea
   }
 });
 
-test('desktop knowledge requires both host and caller Shell capability and stays separate from browser', async () => {
+const desktopCapability = process.platform === 'win32' ? 'computer.execute' : 'shell.execute';
+
+test('desktop knowledge requires both host and caller desktop capability and stays separate from browser', async () => {
   const f = fixture();
   try {
-    for (const allowedCapabilities of [[], ['shell.execute']]) {
+    for (const allowedCapabilities of [[], [desktopCapability]]) {
       const source = createConfiguredSkillSource({
         workspaceRoot: f.workspaces[0]!,
         profile: f.profile,
-        toolIds: ['shell.execute'],
+        toolIds: [desktopCapability],
         allowedCapabilities,
       });
       try {
@@ -314,7 +316,7 @@ test('desktop knowledge requires both host and caller Shell capability and stays
           expect(desktop).toBeUndefined();
           continue;
         }
-        expect(desktop?.requiredCapabilities).toEqual(['shell.execute']);
+        expect(desktop?.requiredCapabilities).toEqual([desktopCapability]);
         const request = { id: desktop!.id, version: desktop!.version };
         await expect(
           source.load({ ...request, availableCapabilities: ['browser.execute'] }),
@@ -323,6 +325,15 @@ test('desktop knowledge requires both host and caller Shell capability and stays
           ...request,
           availableCapabilities: allowedCapabilities,
         });
+        if (process.platform === 'win32') {
+          expect(loaded.body).toContain('computer_execute');
+          expect(loaded.body).toContain('await computer.snapshot()');
+          expect(loaded.body).not.toMatch(/KITE_AGENT_DESKTOP|PowerShell|--app/);
+          await expect(
+            source.load({ ...request, availableCapabilities: ['shell.execute'] }),
+          ).rejects.toThrow('skill_capability_missing');
+          continue;
+        }
         expect(loaded.body).toContain('KITE_AGENT_DESKTOP');
         expect(loaded.body).toContain('computer_execute');
         expect(loaded.body).toContain('await computer.snapshot()');
@@ -350,9 +361,9 @@ test('the desktop skill loads on demand through the public skill ID without a br
     const assembly = await createWorkspaceAssembly({
       workspaceRoot: f.workspaces[0]!,
       profile: f.profile,
-      toolIds: ['shell.execute', 'skills.load'],
-      knownToolIds: ['shell.execute'],
-      allowedCapabilities: ['shell.execute'],
+      toolIds: [desktopCapability, 'skills.load'],
+      knownToolIds: [desktopCapability],
+      allowedCapabilities: [desktopCapability],
     });
     try {
       const sources = await assembly.sources.capture(request);
@@ -364,7 +375,7 @@ test('the desktop skill loads on demand through the public skill ID without a br
         .find((tool) => tool.id === 'skills.load')!
         .execute({ id: 'computer-use' }, context);
       expect(loaded.outcome).toBe('succeeded');
-      expect(loaded.content).toContain('KITE_AGENT_DESKTOP');
+      expect(loaded.content).toContain('computer_execute');
     } finally {
       await assembly.dispose();
     }

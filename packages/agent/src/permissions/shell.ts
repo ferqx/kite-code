@@ -47,7 +47,7 @@ import {
 import type { WorkingEnvironment } from '../model-context';
 import { nodeFfiAsset } from '../platform/native-ffi';
 import { runtimeEnvironment } from '../platform/runtime';
-import { parseShellCommandInput, shellGuiSchema } from '../shell-input';
+import { parseShellCommandInput, permissionsSchema, shellGuiSchema } from '../shell-input';
 import { AgentError } from '../storage/types';
 import { createComputerTool } from '../tools/computer';
 import type { GitWorktreeHost } from '../tools/git-worktree';
@@ -76,6 +76,7 @@ import {
   type StartupWorktreeCleanup,
   type StartupWorktreeGate,
 } from '../tools/git-worktree/startup-gate';
+import { createWindowsComputerTool, invokesWindowsDesktop } from '../tools/windows-computer';
 import { shellToolCapability as describe } from './capabilities';
 import { dispatchScopeLeaves } from './dispatch-scope';
 import type { CapabilityDescription, PermissionPolicySnapshot } from './index';
@@ -114,6 +115,7 @@ export interface ShellConfigurationOptions {
     /** Selected by the trusted desktop host. Custom protection roots take precedence. */
     readonly macosGui?: true;
     readonly desktopCli?: string;
+    readonly desktopCliDigest?: string;
     readonly temporaryRoot?: string;
     /** Exact executable files, never a directory-wide executable or write grant. */
     readonly trustedExecutables?: readonly string[];
@@ -135,23 +137,6 @@ export const shellToolIds = [
 ] as const;
 export { hostExecutionScope, hostFilesystemScope } from './shell-dispatch-scope';
 
-const permissionsSchema = {
-  type: 'object',
-  properties: {
-    filesystem: {
-      enum: ['workspace_write', 'full_access'],
-      description:
-        'Requested write scope. workspace_write is the default workspace and permitted private temporary-directory scope. full_access requests outside writes; it does not select Full approval mode or remove protected-resource restrictions.',
-    },
-    network: {
-      enum: ['none', 'internet'],
-      description:
-        'Requested network scope. none is the offline default; passing risk review does not grant network access. internet requests network access including localhost, 127.0.0.1, ::1, the local network and the Internet. Network and filesystem requests are independent.',
-    },
-  },
-  required: ['filesystem', 'network'],
-  additionalProperties: false,
-};
 function shellCommandKind(request: AuthorizationRequest): 'tool' | 'job' | undefined {
   if (request.definitionVersion !== '1') return undefined;
   if (request.kind === 'tool' && ['shell.execute', 'shell.launch'].includes(request.definitionId))
@@ -874,11 +859,8 @@ export async function createShellConfiguration(input: {
         : undefined;
     };
     const host = options.host;
-    const macosGui =
-      options.platform === 'darwin' &&
-      host?.macosGui === true &&
-      !host.protectedRoots.length &&
-      !host.protectedFiles?.length;
+    const guiAllowed = host && !host.protectedRoots.length && !host.protectedFiles?.length;
+    const macosGui = options.platform === 'darwin' && host?.macosGui === true && guiAllowed;
     const riskOptions = {
       workspaceRoot: cwd,
       cwd,
@@ -1109,6 +1091,8 @@ export async function createShellConfiguration(input: {
       command.startsWith('computer_execute ') ||
       /\$(?:\{)?(?:env:)?KITE_AGENT_DESKTOP\b|%KITE_AGENT_DESKTOP%/i.test(command) ||
       (!!desktopCli && command.includes(desktopCli));
+    const legacyDesktop = (command: string) =>
+      !!windows && (usesDesktop(command) || invokesWindowsDesktop(command));
     const desktopDisabled = () => !!input.desktopEnabled && !input.desktopEnabled();
     const makeJob = async (
       directory = cwd,
@@ -1119,7 +1103,9 @@ export async function createShellConfiguration(input: {
       slotProof?: string,
     ) => {
       const env = { ...options.env };
-      if (omitDesktop) delete env.KITE_AGENT_DESKTOP;
+      if (windows || omitDesktop)
+        for (const key of Object.keys(env))
+          if (key.toUpperCase() === 'KITE_AGENT_DESKTOP') delete env[key];
       const launchOptions = {
         ...jobOptions,
         env,
@@ -1194,11 +1180,19 @@ export async function createShellConfiguration(input: {
     const job = await makeJob();
     const handleOwners = new WeakMap<JobHandle, JobDefinition>();
     const extension = createShellExtension({
-      ...(selected.includes('computer.execute') &&
-      macosGui &&
-      host?.desktopCli &&
-      input.computerExecutor
-        ? { computer: createComputerTool(input.computerExecutor, input, cwd) }
+      ...(selected.includes('computer.execute') && host?.desktopCli && input.computerExecutor
+        ? windows && host.desktopCliDigest && guiAllowed
+          ? {
+              computer: createWindowsComputerTool(
+                input.computerExecutor,
+                input,
+                host.desktopCli,
+                host.desktopCliDigest,
+              ),
+            }
+          : macosGui
+            ? { computer: createComputerTool(input.computerExecutor, input, cwd) }
+            : {}
         : {}),
       ...(host ? { permissionsSchema } : {}),
       ...(macosGui ? { macosGui: true as const } : {}),
@@ -1355,6 +1349,7 @@ export async function createShellConfiguration(input: {
               throw new AgentError('invalid_shell_arguments');
             const parsed = parseShellCommandInput(value, 'job', !!host);
             if (!parsed) throw new AgentError('invalid_shell_arguments');
+            if (legacyDesktop(command)) throw new AgentError('computer_tool_required');
             if (parsed.gui && !macosGui) throw new AgentError('macos_gui_shell_unavailable');
             const directory = await executionDirectory(parsed.workdir);
             const classified = await commandPolicy.classify(
@@ -1700,7 +1695,9 @@ export async function createShellConfiguration(input: {
         if (request.kind === 'tool' && request.definitionId === 'computer.execute')
           return desktopDisabled()
             ? { hardAllowed: false, denialReason: 'computer_control_disabled' }
-            : { macosGuiShell: true, executionScope: nativeScope };
+            : windows
+              ? { safeRead: false, effects: ['process', 'external'], autoTimeoutScope: 'stop' }
+              : { macosGuiShell: true, executionScope: nativeScope };
         const change = await rootAuthorization(request);
         if (change === null)
           return { hardAllowed: false, denialReason: 'worktree_execution_root_unavailable' };
@@ -1816,6 +1813,8 @@ export async function createShellConfiguration(input: {
         if (!shellCommandKind(request)) return undefined;
         const value = commandRequest(request, !!host);
         if (!value) return { hardAllowed: false, denialReason: 'invalid_shell_arguments' };
+        if (legacyDesktop(value.command))
+          return { hardAllowed: false, denialReason: 'computer_tool_required' };
         if (
           value.command.startsWith('computer_execute ') &&
           (!value.gui ||

@@ -14,6 +14,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AuthorizationRequest } from '../../../src/extensions';
+import { launchIdentity } from '../../../src/jobs/launch-identity';
 import { createPermissionPolicy, type PermissionPolicySnapshot } from '../../../src/permissions';
 import {
   createShellConfiguration,
@@ -29,16 +30,31 @@ async function fixture() {
   mkdirSync(workspace);
   mkdirSync(join(root, 'control'));
   mkdirSync(join(root, 'protected'));
-  const supervisor = join(root, 'supervisor.js');
+  const supervisor = join(root, process.platform === 'win32' ? 'stub.exe' : 'supervisor.js');
   writeFileSync(supervisor, '// metadata only; never launched');
+  const stub = process.platform === 'win32' ? launchIdentity(supervisor, true) : undefined;
   const options: ShellConfigurationOptions = {
-    platform: process.platform === 'linux' ? 'linux' : 'darwin',
+    platform: stub ? 'win32' : process.platform === 'linux' ? 'linux' : 'darwin',
+    ...(stub
+      ? {
+          windows: {
+            kind: 'powershell' as const,
+            stateRoot: root,
+            powerShell: {
+              version: '5.1.26100.10066',
+              executable: stub,
+              engine: stub,
+              systemDirectory: root,
+            },
+          },
+        }
+      : {}),
     ...(process.platform === 'linux' ? { linux: { bubblewrapPath: '/usr/bin/bwrap' } } : {}),
     configurationId: 'flat-input-policy',
     env: { PATH: '/usr/bin:/bin', FIXED: 'original' },
     supervisorPath: process.platform === 'linux' ? '/bin/true' : supervisor,
     bunExecutable: process.execPath,
-    shellExecutable: '/bin/sh',
+    shellExecutable: stub?.canonical ?? '/bin/sh',
     host: {
       controlBase: join(root, 'control'),
       protectedRoots: [join(root, 'protected')],
@@ -529,6 +545,33 @@ test.skipIf(!['darwin', 'linux'].includes(process.platform))(
       expect((await shell.describeRequest(f.request({ command: 'pwd' })))?.hardAllowed).toBe(true);
       enabled = true;
       expect(await shell.describeRequest(request)).toEqual(original);
+    } finally {
+      f.close();
+    }
+  },
+);
+
+test.skipIf(process.platform !== 'win32')(
+  'Windows refuses legacy desktop requests even when the dedicated tool is unavailable',
+  async () => {
+    const f = await fixture();
+    try {
+      for (const command of [
+        '"$KITE_AGENT_DESKTOP" status',
+        '& $env:KITE_AGENT_DESKTOP status',
+        'agent-desktop.exe status',
+      ]) {
+        const request = f.request({ command });
+        for (const candidate of [
+          request,
+          { ...request, kind: 'job' as const, definitionId: 'shell.command' },
+        ]) {
+          expect(await f.configuration.describeRequest(candidate)).toMatchObject({
+            hardAllowed: false,
+            denialReason: 'computer_tool_required',
+          });
+        }
+      }
     } finally {
       f.close();
     }

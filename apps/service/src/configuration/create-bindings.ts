@@ -229,9 +229,9 @@ export function createBindings(
     shell?.windows?.kind !== 'powershell' || !!shell.windows.gitExecutable;
   const computerAvailable = (shell: ShellConfigurationOptions | undefined) =>
     !!browser.computerExecutor &&
-    shell?.platform === 'darwin' &&
-    !!shell.host?.macosGui &&
-    !!shell.host.desktopCli &&
+    ((shell?.platform === 'win32' && !!shell.host?.desktopCliDigest) ||
+      (shell?.platform === 'darwin' && !!shell.host?.macosGui)) &&
+    !!shell.host?.desktopCli &&
     !shell.host.protectedRoots.length &&
     !shell.host.protectedFiles?.length;
   const configurationDefaults = options.ordinaryHostTools

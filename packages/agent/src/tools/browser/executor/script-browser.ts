@@ -4,7 +4,7 @@ import { roleText } from '../snapshot-text';
 // The REPL returns the final expression. A local async wrapper normally
 // discards it. Use syntax positions instead of splitting on semicolons in
 // strings, comments or nested functions. Never run a script twice.
-function localCell(code: string, parse: typeof parseJavaScript) {
+export function localCell(code: string, parse: typeof parseJavaScript) {
   let body = code;
   try {
     const last = parse(code, {

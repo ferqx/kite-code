@@ -6,6 +6,24 @@ export type ShellScope = {
   network: 'none' | 'internet';
 };
 
+export const permissionsSchema = {
+  type: 'object',
+  properties: {
+    filesystem: {
+      enum: ['workspace_write', 'full_access'],
+      description:
+        'Requested write scope. workspace_write is the default workspace and permitted private temporary-directory scope. full_access requests outside writes; it does not select Full approval mode or remove protected-resource restrictions.',
+    },
+    network: {
+      enum: ['none', 'internet'],
+      description:
+        'Requested network scope. none is the offline default; passing risk review does not grant network access. internet requests network access including localhost, 127.0.0.1, ::1, the local network and the Internet. Network and filesystem requests are independent.',
+    },
+  },
+  required: ['filesystem', 'network'],
+  additionalProperties: false,
+};
+
 const guiApplicationNameLimit = 128;
 export const shellGuiSchema: JsonSchema = {
   anyOf: [

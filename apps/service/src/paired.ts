@@ -913,7 +913,7 @@ export async function launchPairedService(options: PairedServiceOptions) {
       async showComputerGuide() {
         if (closing || process.platform !== 'darwin' || !isDesktopPairedStartup(startup))
           return false;
-        const program = skillCliRuntime(options.entrypoint)?.env.KITE_AGENT_DESKTOP;
+        const program = skillCliRuntime(options.entrypoint)?.desktopCli;
         return program ? showMacComputerGuide(program) : false;
       },
       pid: child.pid,

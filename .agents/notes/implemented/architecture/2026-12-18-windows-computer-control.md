@@ -1,0 +1,21 @@
+# Agent Note: Windows computer control uses a dedicated tool
+
+Status: implemented
+
+## Problem
+
+Windows desktop tasks previously depended on the model constructing commands for the selected interpreter. The same request could produce different syntax in PowerShell and Git Bash. The macOS executor depends on a Darwin process guardian, so simply enabling its tool on Windows would leave no usable executor.
+
+## Decision
+
+Use the same application and script contract on Windows x64. Run each script in a fresh QuickJS WASM runtime using the existing packaged engine. Authorize the whole application and script before the first native action. Keep the application, executable identity and latest control references in the host. Only the host calls the native program.
+
+## Alternatives considered
+
+- Keeping a Shell fallback would preserve the interpreter dependency and allow a second route after a denial.
+- Enabling the Darwin executor on Windows would require its unavailable process isolation and cleanup primitives.
+- Treating an accepted click as successful would hide uncertain effects. The Windows accessibility provider can report unverified delivery even when a button label changes.
+
+## Consequences
+
+The Windows adapter stops on unconfirmed delivery and never automatically repeats a click. A new observation can resolve the effect. Windows does not inherit macOS document saving or session grants. See the [authorization boundary](../../../../docs/active/authorization.md#内置桌面应用操作) and [service tests](../../../../apps/service/test/isolated/windows-computer-execute.test.ts).

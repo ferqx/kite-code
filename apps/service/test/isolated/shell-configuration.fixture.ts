@@ -8,6 +8,8 @@ import { createRuntime, prepareOutputDirectory } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
+import { launchIdentity } from '../../../../packages/agent/src/jobs/launch-identity';
+import { fixtureReviewRequest } from '../../../../tests/fixtures/authorization-review-request';
 import { fixtureScopeOption } from '../../../../tests/fixtures/permission-grant';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createCodexLocalSource } from '../../src/codex-auth';
@@ -80,10 +82,10 @@ function endpoint(
       let reviewPayload: Record<string, unknown> | undefined;
       if (review) {
         try {
-          const parsed = JSON.parse(
+          const parsed = fixtureReviewRequest(
             messages.filter((row) => row.role === 'user').at(-1)?.content ?? '',
           ) as Record<string, unknown>;
-          if (parsed.purpose === 'authorization_check' || parsed.purpose === 'shell_risk') {
+          if (parsed?.purpose === 'authorization_check' || parsed?.purpose === 'shell_risk') {
             reviewPayload = parsed;
             reviews.push(parsed);
           }
@@ -226,6 +228,7 @@ export async function fixture(
     hostBoundary?: boolean;
     macosGui?: true;
     desktopCli?: string;
+    desktopCliDigest?: string;
     child?: boolean;
     childCount?: number;
     delayCollection?: boolean;
@@ -297,6 +300,10 @@ export async function fixture(
     privateDirectory(codexHome);
     writeFileSync(join(codexHome, 'auth.json'), 'SYNTHETIC_PRIVATE_AUTH_MATERIAL', { mode: 0o600 });
   }
+  // A real Shell dispatch would be a regression. Keep a non-executable fixture identity.
+  const stub = join(root, 'shell-stub.exe');
+  if (options.desktopCliDigest) writeFileSync(stub, 'never executed');
+  const windows = options.desktopCliDigest ? launchIdentity(stub, true) : undefined;
   const hostOptions: Parameters<typeof createDefaultProcessConfiguration>[0] = {
     ...(options.computer ? { ordinaryHostTools: true as const } : {}),
     userConfigurationPath: profile.profilePath + '/config.jsonc',
@@ -305,20 +312,37 @@ export async function fixture(
     ...(!options.missing
       ? {
           shell: {
-            platform: 'darwin' as const,
+            platform: windows ? ('win32' as const) : ('darwin' as const),
             configurationId: 'qualified-fixture-1',
             env: { PATH: '/usr/bin:/bin', FIXED_VALUE: 'trusted-fixed' },
-            supervisorPath: options.badAsset
-              ? join(root, 'absent-guardian.js')
-              : built.outputs[0]!.path,
+            supervisorPath:
+              windows?.canonical ??
+              (options.badAsset ? join(root, 'absent-guardian.js') : built.outputs[0]!.path),
             bunExecutable: process.execPath,
-            shellExecutable: '/bin/sh',
+            shellExecutable: windows?.canonical ?? '/bin/sh',
+            ...(windows
+              ? {
+                  windows: {
+                    kind: 'powershell' as const,
+                    stateRoot: root,
+                    powerShell: {
+                      version: '5.1.26100.10066',
+                      executable: windows,
+                      engine: windows,
+                      systemDirectory: root,
+                    },
+                  },
+                }
+              : {}),
             graceMs: 20,
             ...(options.hostBoundary
               ? {
                   host: {
                     controlBase: control,
                     ...(options.macosGui ? { macosGui: true as const } : {}),
+                    ...(options.desktopCliDigest
+                      ? { desktopCliDigest: options.desktopCliDigest }
+                      : {}),
                     ...(options.desktopCli ? { desktopCli: options.desktopCli } : {}),
                     protectedRoots: [],
                     readonlyAssets: [],

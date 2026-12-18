@@ -55,8 +55,8 @@ export function skillCliRuntime(
         ? {}
         : { configuration }),
     },
-    env: {
-      ...(verified ? { KITE_AGENT_DESKTOP: join(root, desktop) } : {}),
-    },
+    ...(verified
+      ? { desktopCli: join(root, desktop), desktopCliDigest: manifest.desktop[desktop] as string }
+      : {}),
   };
 }

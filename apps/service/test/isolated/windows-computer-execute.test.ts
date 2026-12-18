@@ -1,0 +1,113 @@
+import { expect, mock, test } from 'bun:test';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { buildSkillCli } from '../../scripts/build-skill-cli';
+import { skillCliRuntime } from '../../src/skill-cli-runtime';
+import { buildTraceEngineAssets } from '../../src/trace-extensions/engine/build-assets';
+
+if (process.argv[2] === '--fixture') {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-windows-computer-')));
+  try {
+    const assets = await buildTraceEngineAssets(join(root, 'engine'));
+    const trace = await import('../../src/trace-runtime');
+    mock.module('../../src/trace-runtime', () => ({
+      ...trace,
+      selectTraceRuntimeAssetPaths: () => ({ engine: assets.directory }),
+    }));
+    const { fixture } = await import('./shell-configuration.fixture');
+    await buildSkillCli(root);
+    const cli = skillCliRuntime(join(root, 'service.js'))!;
+    expect(cli.desktopCliDigest).toBeTruthy();
+    for (const [mode, review] of [
+      ['full', 'approve_once'],
+      ['auto', 'approve_once'],
+      ['auto', 'reject'],
+    ] as const) {
+      const f = await fixture({
+        mode,
+        review,
+        hostBoundary: true,
+        desktopCli: cli.desktopCli,
+        desktopCliDigest: cli.desktopCliDigest,
+        persistentPermissions: true,
+        computer: true,
+        command: 'await computer.status(); "status-checked"',
+      });
+      try {
+        await f.submit('windows-computer');
+        await f.done('windows-computer');
+
+        const rows = await f.store.listExecutions('s');
+        expect(rows.filter((e) => e.definitionId.startsWith('shell.'))).toHaveLength(0);
+        const tool = rows.find((e) => e.definitionId === 'computer.execute');
+        if (mode === 'auto') {
+          expect(f.a.reviews).toHaveLength(1);
+          expect(f.a.reviews[0]).toMatchObject({
+            purpose: 'authorization_check',
+            target: {
+              definitionId: 'computer.execute',
+              input: { app: 'Calculator', code: 'await computer.status(); "status-checked"' },
+            },
+          });
+        } else expect(f.a.reviews).toHaveLength(0);
+        if (review === 'reject') {
+          expect(tool).toMatchObject({
+            status: 'failed',
+            result: { details: { adapterAttempted: false, dispatchCommitted: false } },
+          });
+          continue;
+        }
+        expect(tool?.status).toBe('succeeded');
+        expect(JSON.stringify(tool?.result)).toContain('status-checked');
+      } finally {
+        await f.close();
+      }
+    }
+    const legacy = await fixture({
+      mode: 'full',
+      hostBoundary: true,
+      desktopCli: cli.desktopCli,
+      desktopCliDigest: cli.desktopCliDigest,
+      persistentPermissions: true,
+      command: '& $env:KITE_AGENT_DESKTOP status',
+    });
+    try {
+      await legacy.submit('legacy-shell');
+      await legacy.done('legacy-shell');
+      const rows = await legacy.store.listExecutions('s');
+      expect(rows.filter((e) => e.definitionId === 'shell.command')).toHaveLength(0);
+      const denied = rows.find((e) => e.definitionId === 'shell.execute');
+      expect(denied).toMatchObject({
+        status: 'failed',
+        result: {
+          details: {
+            adapterAttempted: false,
+            dispatchCommitted: false,
+            reason: 'computer_tool_required',
+          },
+        },
+      });
+    } finally {
+      await legacy.close();
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+} else
+  (process.platform === 'win32' && process.arch === 'x64' ? test : test.skip)(
+    'Windows computer_execute uses the verified helper without creating Shell executions',
+    async () => {
+      const child = Bun.spawn([process.execPath, import.meta.path, '--fixture'], {
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+      const [status, output, errors] = await Promise.all([
+        child.exited,
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+      ]);
+      if (status) throw Error(output + errors);
+    },
+    40000,
+  );

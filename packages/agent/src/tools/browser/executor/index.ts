@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { parse } from '@babel/parser';
 import type { Json } from '../../../extensions';
 import {
   launchIdentity,
@@ -17,8 +18,11 @@ import { startDarwinBrowserOwner } from '../darwin-owner';
 import type { BrowserCodeExecutor, BrowserCodeResult } from '../execute';
 import { BrowserExecutorFailure } from '../executor-failure';
 import { createExecutorCpuBudget } from './cpu-budget';
+import { localCell } from './script-browser';
 
 export { browserExecutorWorkerAsset } from './assets';
+export type { BrowserCodeExecutor };
+export const computerScriptCell = (source: string) => localCell(source, parse);
 
 /** Startup always reports whether its exact owned resources were confirmed closed. */
 export class BrowserExecutorStartupError extends BrowserExecutorFailure {

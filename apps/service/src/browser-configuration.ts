@@ -39,6 +39,7 @@ import {
   readDesktopRetainedPage,
 } from './desktop-browser';
 import { createDesktopBrowserAuthorization } from './desktop-browser-authorization';
+import { windowsComputerExecutor } from './windows-computer-executor';
 
 /** Programmatic host policy only. Never read these assets, limits or private roots from JSONC. */
 export type BrowserConfigurationOptions = NativeBrowserTransportOptions;
@@ -288,6 +289,7 @@ export function createBrowserConfiguration(options: {
   } catch {
     /* accurate unavailable at leaf dispatch */
   }
+  const windowsComputer = process.platform === 'win32' ? windowsComputerExecutor() : undefined;
   const executionAvailable =
     available && process.platform === 'darwin' && !!workerPath && !!guardianPath;
   const execution = createBrowserExecution({
@@ -409,7 +411,7 @@ export function createBrowserConfiguration(options: {
       process.platform === 'darwin' && workerPath && guardianPath
         ? (scope: string) =>
             createBrowserExecutor({ scope, workerPath, guardianPath, computer: true })
-        : undefined,
+        : windowsComputer?.create,
     capabilities,
     toolIds: extension.tools.map((tool) => tool.id),
     disposeCommand: execution.disposeCommand,
@@ -417,6 +419,7 @@ export function createBrowserConfiguration(options: {
       ...new Set([
         ...runtimeAssets,
         ...(workerPath ? [workerPath] : []),
+        ...(windowsComputer ? [windowsComputer.asset] : []),
         ...(guardianPath ? [guardianPath] : []),
       ]),
     ],

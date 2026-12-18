@@ -290,11 +290,12 @@ export async function assembleProcessService(
             process.platform === 'darwin' &&
               !!process.versions.electron &&
               isDesktopPairedStartup(startup),
+            !!windowsDesktop,
           ),
         );
     if (windowsDesktop)
       desktopShell = createDesktopShellEnvironments((backend) =>
-        packagedShellAssets(selected, backend),
+        packagedShellAssets(selected, backend, false, true),
       );
     configuration = await measureServiceStartup('configuration', async () => {
       const configured = configure
@@ -310,7 +311,12 @@ export async function assembleProcessService(
               process.platform === 'darwin' && isDesktopPairedStartup(startup)
                 ? () => macComputerAccess(shell?.env.KITE_AGENT_DESKTOP)
                 : undefined,
-            allowedToolCapabilities: shell?.env.KITE_AGENT_DESKTOP ? ['shell.execute'] : [],
+            allowedToolCapabilities:
+              shell?.host?.desktopCli && windowsDesktop
+                ? ['computer.execute', 'shell.execute']
+                : shell?.env.KITE_AGENT_DESKTOP
+                  ? ['shell.execute']
+                  : [],
             profile: selected,
             observerSubjectId: subjectId,
             hostConfiguration: startup.hostConfiguration,
@@ -750,6 +756,7 @@ async function packagedShellAssets(
   profile: ProfileSelection,
   preference: DesktopShellPreference,
   macosGui = false,
+  windowsDesktop = false,
 ): Promise<ShellConfigurationOptions | undefined> {
   if (!['darwin', 'linux', 'win32'].includes(process.platform)) return;
   let supervisorPath: string;
@@ -822,7 +829,7 @@ async function packagedShellAssets(
         : {}),
       ...(officeSkills ? { KITE_OFFICE_SKILLS_DIR: officeSkills } : {}),
       ...(officeCli ? { KITE_OFFICE_CLI: officeCli } : {}),
-      ...skillCli?.env,
+      ...(!windows && skillCli?.desktopCli ? { KITE_AGENT_DESKTOP: skillCli.desktopCli } : {}),
     },
     supervisorPath,
     bunExecutable: process.execPath,
@@ -831,12 +838,11 @@ async function packagedShellAssets(
     ...(bubblewrap ? { linux: { bubblewrapPath: realpathSync.native(bubblewrap) } } : {}),
     host: {
       controlBase: profile.coordinationPath,
-      ...(macosGui
+      ...(macosGui ? { macosGui: true as const } : {}),
+      ...((macosGui || windowsDesktop) && skillCli?.desktopCli
         ? {
-            macosGui: true as const,
-            ...(skillCli?.env.KITE_AGENT_DESKTOP
-              ? { desktopCli: skillCli.env.KITE_AGENT_DESKTOP }
-              : {}),
+            desktopCli: skillCli.desktopCli,
+            ...(windowsDesktop ? { desktopCliDigest: skillCli.desktopCliDigest } : {}),
           }
         : {}),
       temporaryRoot: prepareOutputStaging(join(profile.coordinationPath, 'shell-staging')),

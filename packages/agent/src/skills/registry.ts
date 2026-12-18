@@ -1,6 +1,7 @@
 import { lstat, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import desktop from '../../assets/skills/computer-use/SKILL.md' with { type: 'text' };
+import windowsDesktop from '../../assets/skills/computer-use/windows.md' with { type: 'text' };
 import creator from '../../assets/skills/skill-creator/SKILL.md' with { type: 'text' };
 import installer from '../../assets/skills/skill-installer/SKILL.md' with { type: 'text' };
 import { builtinBrowserUseSkillId, createBuiltinBrowserUseSkillSource } from './builtin';
@@ -51,8 +52,8 @@ export function createBuiltinSkillSources(resource?: InstallerResource) {
     createBuiltinMarkdownSkill(
       'computer-use',
       'Inspect and operate authorized local desktop applications and native dialogs through accessibility controls.',
-      desktop,
-      ['shell.execute'],
+      process.platform === 'win32' ? windowsDesktop : desktop,
+      [process.platform === 'win32' ? 'computer.execute' : 'shell.execute'],
       'computer-use',
     ),
     ...createPackagedOfficeSkillSources(),
