@@ -611,7 +611,7 @@ Windows 导航的 [Native CSS](../src/native-tailwind.css) 将宽侧栏和窄窗
 
 [Main](../electron/main.ts)通过[外观选择](../electron/native-window-appearance.ts)按实际 Windows build 选材质。build 22621 起使用 Electron `backgroundMaterial: mica`，支持范围见 [Electron](https://www.electronjs.org/docs/latest/api/base-window#winsetbackgroundmaterialmaterial-windows)及 [DWM](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwm_systembackdrop_type)。build 17763 至 22620 使用同一桌面制品已校验的 [Windows Node-API 后端](../native/windows-access/README.md)，在自己的根 HWND 上尝试系统 Acrylic。后端查系统透明开关、高对比度、节电和远程会话，仅在 DWM 接受模糊与客户区玻璃时开放透明背景。主题、系统设置、合成变化与窗口重显时由 Main 重查，失败时 Root 与原生窗口使用主题实色。更早 Windows 和 Linux 走实色，macOS 使用 Vibrancy。具体取舍见 [Windows 窗口材质与布局记录](../../../.agents/notes/implemented/feature/2026-11-25-windows-acrylic-layout.md)。
 
-`getWindowAppearance()`沿前述窗口守卫只读 Main 选择，不从构建机、NODE_ENV或浏览器 User Agent猜支持情况。renderer在挂载前读取闭合 `mica/acrylic/vibrancy/none`，读取失败或旧bridge缺此端口时按 `none`；这项外观读取不依赖 Service成功连接。报告原生材质的 Native 窗口共用透明 root／body／Frame／shell 作为材质承载层。Windows 工作区以导航面板右缘作为 CSS 锚点，在窗口背景层连续绘制左侧导航材质和右侧 [Native 内容主题](../src/native-content-theme.css) 底色。两层分别延伸至各自上方的工具栏区域，侧栏开合或调宽时交界跟随实际边缘。顶栏和左栏直接露出对应背景，左侧导航的子级保持透明。会话标题、正文和右侧栏保持实色。欢迎页的风筝折面独立透出材质。输入框与用户消息使用不同的中性底色，卡片沿所属主题。共享 Web 使用自身的窗口布局。
+`getWindowAppearance()`沿前述窗口守卫只读 Main 选择，不从构建机、NODE_ENV或浏览器 User Agent猜支持情况。renderer在挂载前读取闭合 `mica/acrylic/vibrancy/none`，读取失败或旧bridge缺此端口时按 `none`；这项外观读取不依赖 Service成功连接。报告原生材质的 Native 窗口共用透明 root／body／Frame／shell 作为材质承载层。Windows 工作区以导航面板右缘作为 CSS 锚点，在窗口背景层连续绘制左侧导航材质和右侧 [Native 内容主题](../src/native-content-theme.css) 底色。两层分别延伸至各自上方的工具栏区域，侧栏开合或调宽时交界跟随实际边缘。顶栏和左栏直接露出对应背景，左侧导航的子级保持透明。会话标题、正文和右侧栏保持实色。输入框与用户消息使用不同的中性底色，卡片沿所属主题。共享 Web 使用自身的窗口布局。
 
 设置通过[独立浮窗](window-and-navigation.md#设置浮窗)合成，主页面保持挂载以保留草稿、阅读位置和面板状态。
 
@@ -644,8 +644,6 @@ Windows 分隔条在实时 `aria-valuenow=0` 时立即归零、关闭过渡的�
 共享 [RightSidebar](../../../packages/ui/src/desktop/RightSidebar.tsx) 的外观由 [Native CSS](../src/native-tailwind.css) 管理。会话工具、文件变更和宿主详情在同一 `.client-content-frame` 内与阅读区等高，右栏是共同内容面中的一个区域；开合只重新分配内部宽度，接缝保留单一左边框。Windows 左栏、阅读区和右栏共享固定的窗口边界。提供商／MCP／Skills 设置编辑栏继续沿原900px断点并排或覆盖，使用原独立宿主和外侧留白，覆盖时仍与设置内容等高。两类布局复用主题变量，关闭、滚动、焦点与读取生命周期保持。
 
 [左栏背景](../src/native-navigation-material.css)在 Main 报告 Mica、Acrylic 或 Vibrancy 时生效：Windows 会话窗口的连续导航背景与 macOS `.client-sidebar-panel`、设置 `.settings-sidebar` 各绘制一层半透明灰色。浅色为 60% 的 `#fafafa`，深色为 55% 的 `#1f1f1f`，模糊半径为 24px，饱和度为 110%。左上角 K 标在这层材质上使用半透明黑色或白色，主笔画不透明度为 85%，两块折面在浅色下为 46% 和 65%，深色下为 50% 和 31%。无材质、减少透明或强制颜色时保留实色标记。内部标题和列表保持透明，避免重复叠色。右栏的 `--page-background` 等颜色由上述共同外框提供，玻璃叠层不进入右栏。原生材质由系统合成，renderer 不读取系统强调色或壁纸。无材质分支保持原实色；减少透明时左栏使用对应的实色，强制颜色时使用Canvas并关闭模糊。Windows 的三栏沿共同工作区裁切并铺到窗口边缘。浏览器协议和 Native View 均沿现有几何来源运行。
-
-Windows 欢迎页在 Mica 和 Acrylic 下以 [风筝 SVG](../../../packages/ui/src/desktop/NewConversation.tsx) 为定位锚点，只让折面透出原生材质，沿用 K 标的半透明黑白色阶。图形外的遮罩保持实色，展开动效只改变折面与线条。图案隐藏后透明区域随之收起。无锚点支持、无材质、减少透明和强制颜色时保留实色图案。
 
 2026-11-06，三栏整体协调阶段，Windows x64／Bun1.4.4，`5d39518e1` 加本轮差量：`bun test` 分别执行[Native面板DOM](../test/isolated/native-browser-pane-dom.test.tsx)与[布局桥](../test/native-browser-bridge.test.ts)两个整文件，67项／595断言通过，包含外层6px与内层0px的唯一计量、CSS与旧几何不一致时等待及恢复；Desktop typecheck核1278文件通过，实际Native组件与生产CSS重编通过。隔离浏览器逐步观察深浅主题切换、左栏收展、右栏新标签／变更切换、调宽到433px主区后恢复、设置编辑栏打开／取消及返回：原草稿和用户／助手各一条消息保持，无重复文字或旧页面透出，页面无异常。1280×720视口内最外层为(6,38)、1268×676，标题栏下方四周均6px，唯一外层圆角16px；内部内容框margin、圆角和阴影均为0／none，且无独立描边。主区和右栏深色均RGB31、浅色均RGB250；输入框和用户消息深色均RGB49、浅色均RGB255。左侧玻璃和右栏原字号保持。无材质分支padding为0，macOS样式标记另核0留白、直角及无外阴影／描边。本项覆盖隔离浏览器的实际组件与CSS操作，不代替完整安装版Electron、系统材质最终合成或实际Native View裁切资格；原协议定义、版本及宿主材质选择未改。本机原始证据已缺失。
 

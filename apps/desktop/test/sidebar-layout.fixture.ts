@@ -624,7 +624,8 @@ export async function verifyWindowsBackdropLayout(
     }
   }
   await page.locator('.primary-navigation .new-session').click();
-  await expect(page.locator('.welcome-kite')).toBeVisible();
+  await expect(page.locator('.new-conversation-welcome h1')).toBeVisible();
+  await expect(page.locator('.new-conversation-welcome svg')).toHaveCount(0);
   const editor = page.locator('.composer textarea');
   const composer = page.locator('form.composer');
   await editor.evaluate((node) => node.blur());
@@ -637,7 +638,6 @@ export async function verifyWindowsBackdropLayout(
   await expect(composer).toHaveCSS('border-width', '0px');
   await expect(composer).toHaveCSS('background-color', fill);
 
-  // Computed fill alone cannot catch an opaque panel hiding the material below the SVG.
   for (const material of ['mica', 'acrylic', 'none'] as const) {
     await page.evaluate((value) => {
       document.documentElement.dataset.windowMaterial = value;
@@ -654,13 +654,12 @@ export async function verifyWindowsBackdropLayout(
           ctx.drawImage(bitmap, Math.floor(x), Math.floor(y), 1, 1, 0, 0, 1, 1);
           return ctx.getImageData(0, 0, 1, 1).data[3]!;
         };
-        const sail = document.querySelector<SVGGElement>('.kite-sail')!;
-        const wing = new DOMPoint(146, 42).matrixTransform(sail.getScreenCTM()!);
-        const blank = new DOMPoint(70, 30).matrixTransform(sail.getScreenCTM()!);
+        const welcome = document
+          .querySelector('.new-conversation-welcome')!
+          .getBoundingClientRect();
         const panel = document.querySelector('.client-main-panel')!.getBoundingClientRect();
         return {
-          wing: alpha(wing.x, wing.y),
-          blank: alpha(blank.x, blank.y),
+          blank: alpha(welcome.x + welcome.width / 2, welcome.y + welcome.height / 3),
           footer: alpha(panel.x + 4, panel.bottom - 10),
         };
       },
@@ -668,8 +667,6 @@ export async function verifyWindowsBackdropLayout(
     );
     assert.equal(samples.blank, 255);
     assert.equal(samples.footer, 255);
-    if (material === 'none') assert.equal(samples.wing, 255);
-    else assert.ok(Math.abs(samples.wing / 255 - (theme === 'light' ? 0.46 : 0.5)) < 0.01);
   }
   await page.getByRole('button', { name: 'Session A', exact: true }).click();
   await expect(editor).toHaveValue('Draft A');

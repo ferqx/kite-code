@@ -30,60 +30,6 @@ html[data-native-window]:is(
   }
 }
 
-/* Expose the same native surface as the sidebar under the welcome sail only.
- * The clipped content frame paints the rest of the page, including the composer. */
-@supports (position-anchor: --welcome-kite) {
-  @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
-    html[data-native-window][data-platform="windows"]:is(
-        [data-window-material="mica"],
-        [data-window-material="acrylic"]
-      )
-      .native-window-frame:has(> .native-window-titlebar > .native-window-session):has(
-        .new-conversation-page .welcome-kite
-      ) {
-      &::before {
-        bottom: anchor(--native-workspace-titlebar bottom);
-      }
-
-      .client-content-frame:has(.welcome-kite) {
-        isolation: isolate;
-        background: transparent;
-
-        .client-main-panel:has(.welcome-kite),
-        main.new-conversation-page {
-          background: transparent;
-        }
-
-        /* Inset the aperture inside the SVG viewBox to avoid fractional-pixel seams.
-         * If the illustration is hidden the aperture collapses to zero. */
-        &::after {
-          position: absolute;
-          position-anchor: --welcome-kite;
-          left: anchor(center, 50%);
-          top: anchor(center, 50%);
-          translate: -50% -50%;
-          width: min(anchor-size(width, 0px) - 4px, (anchor-size(height, 0px) - 4px) * 240 / 128);
-          aspect-ratio: 240 / 128;
-          box-shadow: 0 0 0 100vmax var(--page-background);
-          z-index: -1;
-          pointer-events: none;
-          content: "";
-        }
-      }
-
-      .welcome-kite {
-        anchor-name: --welcome-kite;
-        --kite-wing: var(--native-kite-wing);
-        --kite-fold: var(--native-kite-fold);
-        --kite-paper: light-dark(rgb(0 0 0 / 21%), rgb(255 255 255 / 81%));
-      }
-      .kite-surround {
-        fill: var(--page-background);
-      }
-    }
-  }
-}
-
 html[data-native-window][data-theme="dark"]:is(
   [data-window-material="mica"],
   [data-window-material="acrylic"],

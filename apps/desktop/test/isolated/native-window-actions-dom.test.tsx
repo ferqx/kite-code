@@ -143,7 +143,7 @@ test('actual Native page retains window actions and connects Windows menus to th
     // A fresh conversation has no session title. The brand shares the sidebar drag region.
     expect(host.querySelector('.native-window-titlebar .native-window-session')).not.toBeNull();
     expect(host.querySelector('.session-header')).toBeNull();
-    expect(host.querySelector('.new-conversation-welcome .welcome-kite')).not.toBeNull();
+    expect(host.querySelector('.new-conversation-welcome h1')).not.toBeNull();
     expect(mark.getAttribute('aria-hidden')).toBe('true');
     expect(
       host
