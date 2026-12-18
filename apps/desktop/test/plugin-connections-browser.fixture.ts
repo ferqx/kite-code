@@ -1400,14 +1400,14 @@ export async function verifyTokenInstallationForm() {
       new URL('?references&plugin-connections&empty-plugin-profile', server.url).toString(),
     );
     await page.getByRole('button', { name: '插件', exact: true }).click();
-    await page.getByRole('button', { name: '连接 语雀', exact: true }).click();
+    await page.getByRole('button', { name: '连接 思源笔记 SiYuan', exact: true }).click();
     const field = detail.getByLabel('API Key', { exact: true });
     const install = detail
       .locator('.plugin-entry-heading .plugin-entry-actions')
       .getByRole('button', { name: '连接', exact: true });
     await field.waitFor();
     assert.equal(await detail.locator('form button[type=submit]').count(), 0);
-    await page.screenshot({ path: path.join(artifact, 'yuque-token-install-heading.png') });
+    await page.screenshot({ path: path.join(artifact, 'token-install-heading.png') });
     assert.equal(await install.isEnabled(), false);
     await field.fill('bad value');
     assert.equal(await install.isEnabled(), false);
@@ -1455,18 +1455,18 @@ export async function verifyTokenInstallationForm() {
     assert.deepEqual(cancelled, [saved[1], saved[2]]);
     assert.equal(await timeout.count(), 0);
     f.state.holdTokenConnection = false;
-    await page.getByRole('button', { name: '连接 语雀', exact: true }).click();
+    await page.getByRole('button', { name: '连接 思源笔记 SiYuan', exact: true }).click();
     await detail.getByLabel('服务地址', { exact: true }).fill('https://example.org/mcp');
     await field.fill('fixture-token');
     await install.click();
     await field.waitFor({ state: 'detached' });
-    await detail.getByRole('heading', { name: '语雀', exact: true }).waitFor();
+    await detail.getByRole('heading', { name: '思源笔记 SiYuan', exact: true }).waitFor();
     assert.equal(operations.filter((method) => method === 'settings.plugins.install').length, 1);
     assert.equal(operations.includes('settings.plugins.mcp.submit'), false);
     await page.getByRole('link', { name: '返回插件', exact: true }).click();
     await page.getByRole('button', { name: '已安装', exact: true }).click();
-    await page.getByRole('button', { name: '管理应用 语雀', exact: true }).waitFor();
-    await page.screenshot({ path: path.join(artifact, 'yuque-token-install-done.png') });
+    await page.getByRole('button', { name: '管理应用 思源笔记 SiYuan', exact: true }).waitFor();
+    await page.screenshot({ path: path.join(artifact, 'token-install-done.png') });
   } catch (error) {
     console.error(await detail.innerText().catch(() => ''), operations);
     throw error;

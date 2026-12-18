@@ -40,10 +40,12 @@ test('unknown stop retains the owner and prevents replacement', async () => {
 });
 test('only active bundled endpoints resolve to installation configurations', () => {
   for (const app of pluginApps) {
-    for (const release of app.releases)
+    for (const release of app.releases) {
+      if (!release.endpoint) continue;
       expect(appConnectionConfig('kite-apps:' + app.id, release.endpoint)?.endpoint).toBe(
         release.endpoint,
       );
+    }
     expect(appConnectionConfig('kite-apps:' + app.id, 'https://other.invalid/')).toBeUndefined();
   }
 });

@@ -1539,6 +1539,8 @@ Windows 原生凭据库沿四个独立进程实测本地环境组的首次保存
 
 包含此配置的本地包通过已准入的原 STDIO Job 交给固定应用启动器。下载与依赖准备只使用明确的包源和最小安装环境，在单独目录运行。npm 在禁用生命周期脚本的模式下准备锁文件和安装，并核资源来源、完整性及最终 Node 入口。PyPI 使用仅 wheel 的私有环境，再核对准确分发和 console 入口。只有最终应用收到该组值。宿主不将这些值加入命令、来源预览、模型材料或持久执行记录。guardian 确认原进程树已退出后，Service 才尝试回收原安装目录。进程所有权未知或目录身份核对失败时保留目录。[npm 启动回归](../../packages/agent/test/isolated/mcp/registry-local-launcher.test.ts) · [PyPI 启动回归](../../packages/agent/test/isolated/mcp/registry-pypi-launch.test.ts)
 
+语雀的本地候选固定为官方 `yuque-mcp@1.3.1`，只声明一个保密环境字段 `YUQUE_TOKEN`，不把 REST 地址当作 MCP，也不向命令参数或静态环境写入凭据。[候选声明](../../packages/plugins/src/catalogue/standard-mcp.ts)与[解析回归](test/isolated/agent-marketplace-apps.test.ts)覆盖历史 HTTP 记录与未发布候选的分离。候选不进入公开安装或更新；还需把应用连接接入受管 STDIO 并单独验证 `yuque_get_user` 回执。仅发现工具不能证明令牌有效，发布前还须限制为已核实的只读工具。
+
 固定启动器为依赖准备失败和应用入口校验失败保留两个退出值。最终插件应用的异常退出归入业务进程失败，无法报告启动器的准备阶段。Service 只从该启动器所属 STDIO Job 的受管停止证据读取阶段结果，已知原因沿原连接 Action 和 Job 返回。取消或结束无法确认时保留原恢复语义。无此启动器的旧路径继续使用原启动和连接错误。[npm 启动回归](../../packages/agent/test/isolated/mcp/registry-local-launcher.test.ts) · [连接生命周期回归](../../packages/agent/test/isolated/mcp/lifecycle.test.ts)
 
 Windows 的配对私有 HTTP 验证用受控 Registry 声明和真实 Time 2026.11.27。以固定 CPython 3.13.18、官方 uv 0.13.12 和预缓存的官方 wheel 准备应用。观察到 uv 的环境准备和依赖安装均未收到合成凭据，最终应用启动环境中的值与保存材料一致。来源、连接 Job 和业务工具分别获准，业务批准前无 `tools/call`，批准后一次调用返回 `Pacific/Chatham`。来源投影、本机模型夹具与执行记录均未出现该值。该验证使用离线缓存和隔离凭据库。[Desktop 的 npm 实窗验证](../desktop/docs/preview-and-plugins.md#native-插件设置)

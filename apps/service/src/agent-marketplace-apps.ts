@@ -57,7 +57,7 @@ export function indexPluginReleases(apps: typeof pluginApps) {
       )
         throw Error('plugin_app_release_invalid');
       releases.set(release.version, release);
-      if (!highest || newerVersion(parts, highest)) {
+      if (!release.deferred && (!highest || newerVersion(parts, highest))) {
         highest = parts;
         latest = release;
       }
@@ -87,31 +87,47 @@ export function publicAppEndpoint(entryId: string) {
   return endpoint;
 }
 
-export function resolveMarketplaceApp(entryId: string, version?: string) {
-  const app = catalogue.get(entryId);
-  const release = version === undefined ? app?.latest : app?.releases.get(version);
-  if (!app || !release) throw Error('marketplace_entry_missing');
-  // Keep the preview namespace distinct from future releases of the same number.
-  const source = { registryUrl, serverName: `kite-bundled/${app.id}`, version: release.version };
+function resolveAppDeclaration(app: string, release: MarketplaceAppRelease) {
+  const source = { registryUrl, serverName: `kite-bundled/${app}`, version: release.version };
+  const distribution = release.npm
+    ? {
+        packages: [
+          {
+            registryType: 'npm',
+            identifier: release.npm.identifier,
+            version: release.npm.version,
+            transport: { type: 'stdio' },
+            environmentVariables: release.npm.secretEnvironment.map((name) => ({
+              name,
+              isRequired: true,
+              isSecret: true,
+            })),
+          },
+        ],
+      }
+    : {
+        remotes: [
+          {
+            type: 'streamable-http',
+            url: release.endpoint,
+            ...(release.bearer && {
+              headers: [
+                {
+                  name: 'Authorization',
+                  value: 'Bearer {token}',
+                  isRequired: true,
+                  isSecret: true,
+                },
+              ],
+            }),
+          },
+        ],
+      };
   const [option] = resolveRegistryMcpOptions(
-    {
-      name: source.serverName,
-      version: release.version,
-      remotes: [
-        {
-          type: 'streamable-http',
-          url: release.endpoint,
-          ...(release.bearer && {
-            headers: [
-              { name: 'Authorization', value: 'Bearer {token}', isRequired: true, isSecret: true },
-            ],
-          }),
-        },
-      ],
-    },
+    { name: source.serverName, version: release.version, ...distribution },
     source,
   );
-  if (option?.status !== 'ready' || option.kind !== 'streamable-http')
+  if (option?.status !== 'ready' || option.kind !== (release.npm ? 'npm' : 'streamable-http'))
     throw Error('marketplace_option_unavailable');
   return registryInspection({
     ...source,
@@ -119,6 +135,22 @@ export function resolveMarketplaceApp(entryId: string, version?: string) {
     kind: option.kind,
     component: option.component,
   });
+}
+
+export function resolveMarketplaceApp(entryId: string, version?: string) {
+  const app = catalogue.get(entryId);
+  const release = version === undefined ? app?.latest : app?.releases.get(version);
+  if (!app || !release || release.deferred) throw Error('marketplace_entry_missing');
+  return resolveAppDeclaration(app.id, release);
+}
+
+// This is a prepared source, not an installable release. Profile applications
+// currently require a separate connection and verified account receipt for STDIO.
+export function resolveDeferredMarketplaceApp(entryId: string, version: string) {
+  const app = catalogue.get(entryId);
+  const release = app?.releases.get(version);
+  if (!app || !release?.deferred) throw Error('marketplace_entry_missing');
+  return resolveAppDeclaration(app.id, release);
 }
 
 /** A valid registry record still needs to match the exact shipped release of this app. */
@@ -166,7 +198,11 @@ export function appVersionForRevision(entryId: string, revision: string) {
   const preview = previewAppVersion(entryId, revision);
   if (preview) return preview;
   for (const version of app.releases.keys()) {
-    if (resolveMarketplaceApp(entryId, version).revision === revision) return version;
+    if (
+      !app.releases.get(version)?.deferred &&
+      resolveMarketplaceApp(entryId, version).revision === revision
+    )
+      return version;
   }
   return undefined;
 }

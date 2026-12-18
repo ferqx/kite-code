@@ -1,11 +1,23 @@
 import { appConnectionConfig, hasAppCredential, standardMcpApps } from './catalogue/standard-mcp';
 export type MarketplaceAppRelease = {
   version: string;
-  endpoint: string;
-  bearer?: true;
-  // A read-only receipt for this same declaration in the initial desktop preview.
-  previewRevision?: string;
-};
+  // A candidate is addressable for exact tests, not eligible for marketplace install/update.
+  deferred?: true;
+} & (
+  | {
+      endpoint: string;
+      npm?: never;
+      bearer?: true;
+      // A read-only receipt for this same declaration in the initial desktop preview.
+      previewRevision?: string;
+    }
+  | {
+      endpoint?: never;
+      bearer?: never;
+      previewRevision?: never;
+      npm: { identifier: string; version: string; secretEnvironment: readonly string[] };
+    }
+);
 type MarketplaceApp = {
   id: string;
   releases: readonly [MarketplaceAppRelease, ...MarketplaceAppRelease[]];
@@ -13,10 +25,8 @@ type MarketplaceApp = {
 
 // Versions identify Kite's connection declarations. Keep earlier releases for installed records.
 export const pluginApps: readonly MarketplaceApp[] = standardMcpApps.map((app): MarketplaceApp => {
-  const release = (item: MarketplaceAppRelease): MarketplaceAppRelease => ({
-    ...item,
-    ...(hasAppCredential(app) && { bearer: true as const }),
-  });
+  const release = (item: MarketplaceAppRelease): MarketplaceAppRelease =>
+    item.npm || !hasAppCredential(app) ? item : { ...item, bearer: true };
   return {
     id: app.id,
     releases: [release(app.releases[0]), ...app.releases.slice(1).map(release)],

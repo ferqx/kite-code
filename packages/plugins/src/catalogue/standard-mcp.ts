@@ -14,7 +14,7 @@ export type McpConnectionConfig =
 export function hasAppCredential(app: StandardMcpApp) {
   return app.authentication !== 'auto' && app.authentication !== 'oauth';
 }
-type Release = Omit<MarketplaceAppRelease, 'bearer'>;
+type Release = MarketplaceAppRelease;
 type StandardMcpApp = Pick<Extract<McpConnectionConfig, { type: 'http' }>, 'authentication'> & {
   id: string;
   /** The release identifies the installation. Users confirm the wire endpoint in the app. */
@@ -164,9 +164,18 @@ export const standardMcpApps: readonly StandardMcpApp[] = [
     id: 'yuque',
     authentication: 'apiKey',
     address: {},
-    releases: [{ version: '0.1.0', endpoint: 'https://www.yuque.com/api/v2' }],
+    releases: [
+      { version: '0.1.0', endpoint: 'https://www.yuque.com/api/v2' },
+      {
+        version: '0.2.0',
+        deferred: true,
+        npm: { identifier: 'yuque-mcp', version: '1.3.1', secretEnvironment: ['YUQUE_TOKEN'] },
+      },
+    ],
     display: {
       name: '语雀',
+      // Keep the old identity for profiles, but Yuque's public API is REST, not a hosted MCP server.
+      retired: true,
       category: 'knowledge',
       ecosystem: 'china',
       description: '通过 MCP 服务搜索语雀知识库、浏览文档列表和读取正文。',
@@ -764,9 +773,11 @@ export function appConnectionConfig(entryId?: string, endpoint?: string) {
     return;
 
   const { authentication } = app;
+  const url = endpoint ?? app.releases[0].endpoint;
+  if (!url) return;
   return {
     type: 'http',
-    endpoint: endpoint ?? app.releases[0].endpoint,
+    endpoint: url,
     authentication,
     ...(app.address && { address: app.address }),
   } satisfies McpConnectionConfig;

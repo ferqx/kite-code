@@ -14,6 +14,9 @@ import { managedPluginMcpServerId } from '@kite-ai/agent/mcp-entry';
 import {
   appVersionForRevision,
   indexPluginReleases,
+  matchesMarketplaceAppContext,
+  publicAppEndpoint,
+  resolveDeferredMarketplaceApp,
   resolveMarketplaceApp,
 } from '../../src/agent-marketplace-apps';
 import { registryInspection, resolveRegistryMcpOptions } from '../../src/agent-plugin-registry';
@@ -322,6 +325,38 @@ test('exact initial desktop preview receipts retain registration and credentials
     ).toEqual({ kind: 'unchanged' });
     expect(readFileSync(file)).toEqual(before);
   }
+});
+
+test('Yuque pins the official stdio package without offering an unverified installation', () => {
+  const entryId = 'kite-apps:yuque';
+  const candidate = resolveDeferredMarketplaceApp(entryId, '0.2.0');
+  expect(candidate.context.kind).toBe('npm');
+  expect(candidate.mcp).toEqual([
+    {
+      name: 'yuque',
+      transport: 'stdio',
+      stdio: {
+        command: 'npx',
+        args: [
+          '--yes',
+          '--ignore-scripts',
+          '--registry=https://registry.npmjs.org/',
+          '--',
+          'yuque-mcp@1.3.1',
+        ],
+        env: {},
+      },
+      registryPackageEnvironment: [{ name: 'YUQUE_TOKEN', secret: true }],
+    },
+  ]);
+  expect(publicAppEndpoint(entryId)).toBeUndefined();
+  expect(resolveMarketplaceApp(entryId).context.version).toBe('0.1.0');
+  expect(() => resolveMarketplaceApp(entryId, '0.2.0')).toThrow('marketplace_entry_missing');
+  expect(matchesMarketplaceAppContext(entryId, candidate.context)).toBeFalse();
+  expect(appVersionForRevision(entryId, candidate.revision)).toBeUndefined();
+  const legacy = resolveMarketplaceApp(entryId, '0.1.0');
+  expect(matchesMarketplaceAppContext(entryId, legacy.context)).toBeTrue();
+  expect(appVersionForRevision(entryId, legacy.revision)).toBe('0.1.0');
 });
 
 test('all seven app forms keep their installed identity and address policy across reopen', () => {

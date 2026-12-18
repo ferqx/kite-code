@@ -595,7 +595,6 @@ for (const [name, url] of [
   ['思源笔记 SiYuan', ''],
   ['Joplin', 'http://127.0.0.1:41184/mcp'],
   ['Zotero', 'http://127.0.0.1:23120/mcp'],
-  ['语雀', ''],
   ['腾讯文档', 'https://docs.qq.com/openapi/mcp'],
 ] as const)
   test(`${name} stays in the app with only the endpoint and required key`, () =>
@@ -620,17 +619,16 @@ for (const [name, url] of [
         ),
       ).toBeFalse();
     }));
-test('Yuque keeps its application identity', () =>
-  settingsFixture(async ({ render, button, doc }) => {
+test('Yuque is not offered as a new connection', () =>
+  settingsFixture(async ({ render, button, doc, send }) => {
     await render();
     await press(button('文档与知识库'));
-    const card = doc.querySelector('[data-marketplace-entry="kite-apps:yuque"]');
-    expect(card?.textContent).not.toContain('需令牌');
-    expect(card?.querySelector('[data-brand="yuque"]')).not.toBeNull();
-    expect(button('连接 语雀')).toBeDefined();
+    expect(doc.querySelector('[data-marketplace-entry="kite-apps:yuque"]')).toBeNull();
+    expect(button('连接 语雀')).toBeUndefined();
     expect(doc.querySelector('[data-marketplace-entry="guide:yuque"]')).toBeNull();
     await press(button('已安装'));
     expect(button('管理应用 语雀')).toBeUndefined();
+    expect(send.some(({ method }) => method === 'settings.plugins.install')).toBeFalse();
   }));
 
 test('retired Yunxiao cannot surface as a pending connection', () =>
