@@ -45,7 +45,7 @@ test('computer groups have their own disclosure and keep ordered titles across c
     expect(titles()).toEqual([]);
     const button = groups()[0]!;
     await act(async () => button.click());
-    expect(titles()).toEqual(['computer_execute · 意图：检查计算器']);
+    expect(titles()).toEqual(['电脑操作 检查计算器']);
     expect(host.querySelector('.computer-tool-result')).toBeNull();
     const second = {
       ...first,
@@ -67,10 +67,7 @@ test('computer groups have their own disclosure and keep ordered titles across c
     };
     await draw([first, { ...second, executionUnconfirmed: true, status: undefined }]);
     expect(groups()[0]).toBe(button);
-    expect(titles()).toEqual([
-      'computer_execute · 意图：检查计算器',
-      'computer_execute · Calculator',
-    ]);
+    expect(titles()).toEqual(['电脑操作 检查计算器', '电脑操作 Calculator']);
     expect(host.querySelector('.computer-tool-result')).toBeNull();
     const toggle = host.querySelector<HTMLButtonElement>('.computer-tool-trigger')!;
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
@@ -86,10 +83,7 @@ test('computer groups have their own disclosure and keep ordered titles across c
     await draw([first, reasoning, second]);
     expect(groups()).toHaveLength(1);
     expect(groups()[0]).toBe(button);
-    expect(titles()).toEqual([
-      'computer_execute · 意图：检查计算器',
-      'computer_execute · 点击「加」',
-    ]);
+    expect(titles()).toEqual(['电脑操作 检查计算器', '电脑操作 点击「加」']);
     const next = host.querySelectorAll<HTMLButtonElement>('.computer-tool-trigger')[1]!;
     expect(next.getAttribute('aria-expanded')).toBe('false');
     expect(host.querySelectorAll('.computer-tool-result')).toHaveLength(1);
@@ -97,8 +91,8 @@ test('computer groups have their own disclosure and keep ordered titles across c
     expect([...host.querySelectorAll('.computer-tool-result')].map((el) => el.textContent)).toEqual(
       ['0', JSON.parse(second.text).output],
     );
-    expect(host.textContent).toContain('computer_execute · 意图：检查计算器');
-    expect(host.textContent).toContain('computer_execute · 点击「加」');
+    expect(host.textContent).toContain('电脑操作 检查计算器');
+    expect(host.textContent).toContain('电脑操作 点击「加」');
     expect(host.querySelector('.computer-tool-step :is(code,details)')).toBeNull();
     expect(host.textContent).not.toContain(first.computerScript);
     expect(host.textContent).not.toContain(second.text);
@@ -149,7 +143,7 @@ test('computer groups have their own disclosure and keep ordered titles across c
       computerAction: undefined,
     };
     await draw([first, fake]);
-    expect(titles()[1]).toBe('computer_execute · Calculator');
+    expect(titles()[1]).toBe('电脑操作 Calculator');
     await draw([
       first,
       {
@@ -158,7 +152,7 @@ test('computer groups have their own disclosure and keep ordered titles across c
         computerAction: { kind: 'none', target: '' },
       },
     ]);
-    expect(titles()[1]).toBe('computer_execute · 未执行桌面操作');
+    expect(titles()[1]).toBe('电脑操作 未执行桌面操作');
     expect(host.querySelector('.computer-tool-observed')).toBeNull();
     await draw([
       first,
@@ -168,7 +162,7 @@ test('computer groups have their own disclosure and keep ordered titles across c
         computerAction: { kind: 'save', target: 'real.txt' },
       },
     ]);
-    expect(titles()[1]).toBe('computer_execute · 意图：保存 spoof.txt');
+    expect(titles()[1]).toBe('电脑操作 保存 spoof.txt');
     expect(host.querySelector('.computer-tool-observed')?.textContent).toBe(
       '已核实 real.txt 保存到磁盘',
     );
@@ -183,10 +177,7 @@ test('computer groups have their own disclosure and keep ordered titles across c
     };
     await draw([first, other, second]);
     expect(groups()).toEqual([button]);
-    expect(titles()).toEqual([
-      'computer_execute · 意图：检查计算器',
-      'computer_execute · 点击「加」',
-    ]);
+    expect(titles()).toEqual(['电脑操作 检查计算器', '电脑操作 点击「加」']);
     await draw([first, { ...other, status: 'failed' }, second]);
     expect(groups()).toHaveLength(2);
     await draw([
@@ -201,13 +192,9 @@ test('computer groups have their own disclosure and keep ordered titles across c
       '电脑操控 · TextEdit',
     ]);
     await act(async () => groups()[1]!.click());
-    expect(titles()).toEqual([
-      'computer_execute · 意图：检查计算器',
-      'computer_execute · 点击「加」',
-      'computer_execute · 意图：检查计算器',
-    ]);
+    expect(titles()).toEqual(['电脑操作 检查计算器', '电脑操作 点击「加」', '电脑操作 检查计算器']);
     expect(host.querySelectorAll('.computer-tool-step')[2]?.textContent).toContain(
-      'computer_execute · 意图：检查计算器',
+      '电脑操作 检查计算器',
     );
   });
 });
@@ -264,5 +251,91 @@ test('a manually collapsed computer group or step stays closed as actions finish
       'false',
     ]);
     expect(host.querySelector('.computer-tool-result')).toBeNull();
+  });
+});
+
+test('computer actions stay separate from skill loading across Auto review and receipt', async () => {
+  await withConversationRoot(async (host, root) => {
+    const skill: Message = {
+      role: 'tool',
+      id: 'skill',
+      turnId: 'run',
+      toolName: 'load_skill',
+      target: 'computer-use',
+      status: 'completed',
+      settled: true,
+      text: '',
+    };
+    const step: Message = {
+      ...first,
+      target: 'msedge',
+      computerDescription: '打开浏览器并查看当前窗口',
+      approval: { source: 'auto', state: 'approved' },
+      dispatchCommitted: true,
+    };
+    const draw = async (...rows: Message[]) =>
+      act(async () =>
+        root.render(
+          <Conversation
+            traceTurns
+            selected
+            connected
+            messages={[user('start'), skill, ...rows]}
+            loading={false}
+            saveReading={() => {}}
+          />,
+        ),
+      );
+    const group = () =>
+      [...host.querySelectorAll<HTMLButtonElement>('.conversation-trace-trigger')].find((b) =>
+        b.textContent?.includes('电脑操控 · msedge'),
+      )!;
+    await draw({
+      ...step,
+      status: 'queued',
+      settled: false,
+      approval: { source: 'auto', state: 'checking' },
+      dispatchCommitted: false,
+    });
+    const header = group();
+    expect(header).toBeDefined();
+    await act(async () => header.click());
+    const title = () =>
+      host.querySelector('.computer-tool-step [data-slot="trace-title"]')?.textContent;
+    expect(title()).toBe('电脑操作 打开浏览器并查看当前窗口');
+    await draw({ ...step, status: 'running', settled: false });
+    expect(group()).toBe(header);
+    expect(title()).toBe('电脑操作 打开浏览器并查看当前窗口');
+    await draw(step, { ...step, id: 'second', computerDescription: '读取页面' });
+    expect(group()).toBe(header);
+    expect(host.querySelectorAll('.computer-tool-step')).toHaveLength(2);
+    expect(host.querySelectorAll('.computer-tool-step .tool-approval-approved')).toHaveLength(2);
+    expect(host.textContent).not.toContain('computer_execute');
+    expect(host.textContent).not.toContain('意图：');
+    expect(host.textContent).toContain('电脑操作 读取页面');
+    await draw(
+      step,
+      { ...step, id: 'second', computerDescription: '读取页面' },
+      { role: 'thinking', id: 'thought', turnId: 'run', text: '检查页面', settled: true },
+      { ...step, id: 'third', computerDescription: '读取窗口' },
+      {
+        ...step,
+        id: 'failure',
+        computerDescription: '打开知乎热榜',
+        status: 'failed',
+        failureTitle: '工具执行失败',
+        text: 'computer_execution_failed',
+      },
+    );
+    expect(group()).toBe(header);
+    expect(host.querySelectorAll('.computer-tool-trigger')).toHaveLength(3);
+    expect(host.textContent).not.toContain('computer_execute');
+    expect(host.textContent).toContain('电脑操作 读取窗口');
+    expect(isComputerStep({ ...step, approval: { source: 'user', state: 'awaiting_user' } })).toBe(
+      false,
+    );
+    expect(isComputerStep({ ...step, approval: { source: 'auto', state: 'rejected' } })).toBe(
+      false,
+    );
   });
 });

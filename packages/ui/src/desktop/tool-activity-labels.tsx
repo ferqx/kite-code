@@ -33,6 +33,9 @@ const TOOL_LABELS: Record<string, string> = {
   get ask_user() {
     return displayText('activity', 'askUser');
   },
+  get computer_execute() {
+    return displayText('activity', 'computerOperation');
+  },
   get browser_execute() {
     return displayText('activity', 'browserAction');
   },
@@ -139,6 +142,12 @@ export function toolFailureTitle(message: Message): string | undefined {
     return undefined;
   }
   if (!confirmedToolFailure(message)) return undefined;
+  if (
+    message.toolName === 'computer_execute' &&
+    (!message.failureTitle ||
+      message.failureTitle === displayText('activity', 'toolExecutionFailed'))
+  )
+    return displayText('activity', 'computerOperationFailed');
   if (message.toolName === 'edit_file') return displayText('activity', 'editFailed');
   if (message.toolName === 'read_file')
     return message.failureTitle ?? displayText('activity', 'fileReadFailed');
@@ -268,6 +277,7 @@ export function toolTitle(message: Message): string {
 }
 
 function toolActionTitle(message: Message): string {
+  if (message.toolName === 'computer_execute') return TOOL_LABELS.computer_execute!;
   if (
     message.toolName &&
     [
@@ -491,6 +501,12 @@ export function completedBrowserTrace(tools: readonly Message[]) {
 }
 
 export function toolTarget(message: Message): string | undefined {
+  if (
+    message.toolName === 'computer_execute' &&
+    message.computerDescription?.trim() &&
+    message.status !== 'failed'
+  )
+    return message.computerDescription.trim();
   if (message.toolName === 'follow_up_agent') return undefined;
   if (isShellMessage(message)) {
     const operation = shellOperation(message);
@@ -783,6 +799,7 @@ export function toolIcon(message: Message) {
 }
 
 function activityAction(message: Message, trace = false): string {
+  if (message.toolName === 'computer_execute') return TOOL_LABELS.computer_execute!;
   if (trace && isShellMessage(message))
     return {
       execute: displayText('activity', 'runCommand'),

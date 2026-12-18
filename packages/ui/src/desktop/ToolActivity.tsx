@@ -993,7 +993,8 @@ export function ToolActivity({
                     message.toolName === 'computer_execute' &&
                     message.computerScript && (
                       <div className="computer-tool-step">
-                        <code>{message.toolName}</code> {message.computerDescription}
+                        {uiText('computerOperation')}{' '}
+                        {message.computerDescription ?? message.target}
                       </div>
                     )}
                   {ownSummaryTitle && !ask && !edit && !shell && !webFetchBatch && (

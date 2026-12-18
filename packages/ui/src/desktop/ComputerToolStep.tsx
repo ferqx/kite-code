@@ -11,7 +11,7 @@ import {
 } from './components/ui/trace';
 import { DeferredProcessContent } from './DeferredProcessContent';
 import { useTranslation } from './i18n';
-import { toolIcon } from './ToolActivity';
+import { approvalLabel, ToolApproval, toolIcon } from './tool-activity-labels';
 import type { Message } from './types';
 
 function completedResult(step: Message) {
@@ -67,7 +67,8 @@ export function ComputerToolStep({
     }
   }
   const fact = observed();
-  const intent = step.computerDescription && t('computerIntent', [step.computerDescription]);
+  const intent = step.computerDescription?.trim();
+  const approval = approvalLabel(step);
   const description = action?.kind === 'none' ? fact : intent || fact || step.target;
   const panelId = useId();
   const expanded = !!result && open;
@@ -77,8 +78,12 @@ export function ComputerToolStep({
         <HugeiconsIcon icon={toolIcon(step)} />
       </TraceIcon>
       <TraceTitle>
-        {step.toolName} · <bdi>{description}</bdi>
+        {t('computerOperation')}{' '}
+        <bdi title={intent && description === intent ? t('computerIntent', [intent]) : undefined}>
+          {description}
+        </bdi>
       </TraceTitle>
+      {approval && <ToolApproval message={step} label={approval} insideSummary={!!result} />}
       {action?.kind === 'save' && intent && <span className="computer-tool-observed">{fact}</span>}
       {result && (
         <TraceIcon className="tool-activity-chevron">

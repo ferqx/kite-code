@@ -75,7 +75,7 @@ export async function verifyComputerRun(root: string, route: string, inspect: bo
           const step = shown[matched++];
           assert(step && step.label === `电脑操控 · ${app}`);
           if (description) {
-            assert.equal(step.title, 'computer_execute · 意图：' + description.trim());
+            assert.equal(step.title, '电脑操作 ' + description.trim());
           }
           const { value, output } = JSON.parse((tool.result as { content: string }).content);
           const expected =

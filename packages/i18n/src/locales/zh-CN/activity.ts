@@ -2,6 +2,8 @@ export default {
   'computerClick': '点击「{0}」',
   'computerLaunch': '启动 {0}',
   'computerAccess': '检查辅助功能权限',
+  'computerOperation': '电脑操作',
+  'computerOperationFailed': '电脑操作失败',
   'computerIntent': '意图：{0}',
   'computerNone': '未执行桌面操作',
   'computerSet': '填写「{0}」',

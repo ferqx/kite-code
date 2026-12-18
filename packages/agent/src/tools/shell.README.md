@@ -54,7 +54,7 @@ macOS 桌面 `exec_command` 的显式图形请求沿同一原 Job 保存。`gui`
 
 同命令 scope 原样包装现有完整可信 commandDigest，不引入 trim、前缀、别名或脚本等价。同命令人工授权在当前策略允许时复用。Auto 仍要求实际模型批准或已有符合当前调用的模型审核依据。固定危险拒绝和当前权限继续核验。Shell owner 比对真实父定义、命令与规范化范围后构造自身 Job 的 parentProof，并绑定原父 Execution/inputDigest。Tool 的执行期限与 cancellation 保留原完整调用和 ensure 来源。默认风险审核超时结束本次调用，原 Tool 无派发和后续 Job。启动前材料复核只消费已接受的 materialReviewed 事实。
 
-Windows x64 桌面宿主注册[专用工具](windows-computer.ts)，与 macOS 共用 `computer_execute` 的调用名和输入字段。工具逐步复核开关和程序身份，以固定参数直接运行随包程序，文本经标准输入传入。脚本不能选择可执行文件，不能跨调用使用控件引用。按引用操作可同时传入窗口与状态，两者必须一起匹配最近的快照。计算器通过[固定应用 ID](windows-calculator.ts)启动，窗口按进程名查找。折叠控件在派发前选择专用后台展开程序，不能在拒绝后更换机制。原生错误按[允许字段](windows-computer-error.ts)保留错误码、原因、涉及的机制与投递状态，过滤输入、标题、路径和原生操作建议。取消、失败或结果未知时不重放。见[适配器测试](../../test/isolated/tools/windows-computer.test.ts)。
+Windows x64 桌面宿主注册[专用工具](windows-computer.ts)，与 macOS 共用 `computer_execute` 的调用名和输入字段。工具逐步复核开关和程序身份，以固定参数直接运行随包程序，文本经标准输入传入。脚本不能选择可执行文件，不能跨调用使用控件引用。按引用操作可同时传入窗口与状态，两者必须一起匹配最近的快照。请求系统浏览器时，[Windows 浏览器解析](windows-browser.ts)按 HTTP(S) 关联查询默认可执行文件。只接受支持的浏览器和无凭据 HTTP(S) URL，使用固定新窗口参数，脚本无法传入启动参数。新窗口回执不代表页面加载成功。计算器通过[固定应用 ID](windows-calculator.ts)启动，窗口按进程名查找。折叠控件在派发前选择专用后台展开程序，不能在拒绝后更换机制。原生错误按[允许字段](windows-computer-error.ts)保留错误码、原因、涉及的机制与投递状态，过滤输入、标题、路径和原生操作建议。取消、失败或结果未知时不重放。见[适配器测试](../../test/isolated/tools/windows-computer.test.ts)。
 
 macOS GUI 宿主可以额外注册[计算机控制工具](computer.ts)。`computer.execute` 在独立的隔离进程内运行 JavaScript，每次调用接受 `app`、`code` 和可选的展示说明 `description`，脚本通过 `computer` 访问目标应用。每个动作经受限解析后提交一个附着的 `shell.command`，等待原任务终态并读取完整 JSON 回执。内部文本参数用 JSON 字符串传递，解析后须与调用输入一致。宿主仅依据原生任务回执记录动作，带正文保存时核对文件、编辑器内容、UTF-8 字节数与磁盘验证标记，脚本返回值只作为脚本结果。授权等待不占用脚本执行时间。失败、取消或结果未知时停止，脚本不恢复或重放。代码和日志沿用[执行器](browser/executor/index.ts)的字节与时间上限，每次最多 32 个动作。
 

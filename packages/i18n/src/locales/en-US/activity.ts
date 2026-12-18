@@ -2,6 +2,8 @@ export default {
   'computerClick': 'Click “{0}”',
   'computerLaunch': 'Launch {0}',
   'computerAccess': 'Check accessibility access',
+  'computerOperation': 'Computer action',
+  'computerOperationFailed': 'Computer action failed',
   'computerIntent': 'Intent: {0}',
   'computerNone': 'No desktop action',
   'computerSet': 'Fill “{0}”',

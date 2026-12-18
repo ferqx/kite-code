@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import type { Json, ToolDefinition, ToolResult } from '../extensions';
 import { launchIdentity, verifyLaunchIdentities } from '../jobs/launch-identity';
 import type { BrowserCodeExecutor } from './browser/execute';
+import { windowsBrowser } from './windows-browser';
 import { calculatorDisplay, verifiedCalculatorKey, windowsCalculator } from './windows-calculator';
 import { windowsComputerError } from './windows-computer-error';
 
@@ -145,7 +146,7 @@ export function createWindowsComputerTool(
     version: '1',
     model: { name: 'computer_execute' },
     description:
-      'Run isolated JavaScript against one authorized Windows application by exact process name. Await computer.status(), launch(), snapshot({windowId?}), click({ref}) or setValue({ref,text}) for empty fields. A snapshot lists windows or returns window, state, text and controls. Use only a control from the latest snapshot in this script, then snapshot again to verify. Return the final expression or console.log. Never replay uncertain effects.',
+      'Run isolated JavaScript against one authorized Windows application by exact process name. For a local browser use app default-browser unless the user named one. To navigate call await computer.launch({url}) with an HTTP(S) address, then snapshot the returned window to verify the page. Never type a URL into the address bar. Await computer.status(), launch(), snapshot({windowId?}), click({ref}) or setValue({ref,text}) for empty fields. A snapshot lists windows or returns window, state, text and controls. Use only a control from the latest snapshot in this script, then snapshot again to verify. Return the final expression or console.log. Never replay uncertain effects.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -166,9 +167,10 @@ export function createWindowsComputerTool(
       const { signal } = context;
       const session = randomUUID();
       const calculator = windowsCalculator(app);
-      const processName = calculator?.process ?? app;
+      let browser: ReturnType<typeof windowsBrowser>;
       let display: ReturnType<typeof calculatorDisplay> | undefined;
       let launchedInstance: Json | undefined;
+      let browserWindow: string | undefined;
       let executor: BrowserCodeExecutor | undefined,
         view: View | undefined,
         owner: { pid: Json | undefined; instance: Json | undefined } | undefined,
@@ -285,13 +287,36 @@ export function createWindowsComputerTool(
         view = undefined;
         if (!readback) check(++count <= 32, 'computer_action_limit');
         if (method === 'status' || method === 'launch') {
-          check(!Object.keys(args).length);
+          check(Object.keys(args).every((key) => method === 'launch' && key === 'url'));
+          if (method === 'launch') {
+            const destination = windowsBrowser(app, args.url);
+            if (browser && destination && browser.processName !== destination.processName)
+              throw Error('computer_browser_changed');
+            browser = destination;
+          }
           const data = await run(
             method,
-            method === 'launch' ? ['--app', calculator?.launch ?? app] : [],
+            method === 'launch' ? (browser?.args ?? ['--app', calculator?.launch ?? app]) : [],
           );
           if (count === 1 || method === 'launch') computerAction = { kind: method, target: app };
           if (method === 'launch') {
+            if (browser?.address) {
+              const receipt = record(data);
+              if (!receipt.window || typeof receipt.process_instance !== 'string') {
+                uncertain = true;
+                throw Error('computer_browser_window_unconfirmed');
+              }
+              const window = record(receipt.window).id;
+              check(typeof window === 'string', 'computer_browser_window_unconfirmed');
+              browserWindow = window;
+              launchedInstance = receipt.process_instance;
+              return {
+                browser: browser.processName,
+                window,
+                navigationRequested: true,
+                pageVerified: false,
+              };
+            }
             if (calculator) {
               const receipt = record(data);
               launchedInstance = receipt.process_instance;
@@ -314,6 +339,8 @@ export function createWindowsComputerTool(
         }
         if (method === 'snapshot') {
           check(Object.keys(args).every((k) => k === 'windowId'));
+          browser ??= windowsBrowser(app);
+          const processName = browser?.processName ?? calculator?.process ?? app;
           const list = await run('list-windows', ['--app', processName]);
           check(Array.isArray(list), 'computer_windows_unavailable');
           const windows = list.map((item) => {
@@ -323,8 +350,10 @@ export function createWindowsComputerTool(
           });
           if (computerAction.kind === 'none' || computerAction.kind === 'status')
             computerAction = { kind: method, target: app };
-          if (args.windowId === undefined && windows.length !== 1) return { windows };
-          const win = windows.find((w) => args.windowId === undefined || w.id === args.windowId);
+          const windowId = args.windowId ?? browserWindow;
+          if (browserWindow) check(windowId === browserWindow, 'computer_target_unavailable');
+          if (windowId === undefined && windows.length !== 1) return { windows };
+          const win = windows.find((w) => windowId === undefined || w.id === windowId);
           check(win, 'computer_target_unavailable');
           const nativeWindow = record(list[windows.indexOf(win)]);
           if (launchedInstance)

@@ -48,7 +48,11 @@ export function isComputerStep(message: Message | undefined) {
     message.toolName === 'computer_execute' &&
     !!message.computerScript &&
     !!message.target &&
-    !message.approval &&
+    (!message.approval ||
+      message.approval.state === 'approved' ||
+      (message.approval.source === 'auto' &&
+        !message.settled &&
+        (message.approval.state === 'checking' || message.approval.state === 'reviewing'))) &&
     !message.toolStopping &&
     !message.decisionRefresh &&
     // The host keeps the verified request during live-to-receipt handoff.

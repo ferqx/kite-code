@@ -2,6 +2,8 @@ export default {
   'computerClick': '“{0}” 클릭',
   'computerLaunch': '{0} 실행',
   'computerAccess': '손쉬운 사용 권한 확인',
+  'computerOperation': '컴퓨터 작업',
+  'computerOperationFailed': '컴퓨터 작업 실패',
   'computerIntent': '목적: {0}',
   'computerNone': '데스크톱 작업 없음',
   'computerSet': '“{0}” 입력',

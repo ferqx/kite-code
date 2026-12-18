@@ -180,9 +180,9 @@ try {
         assert(
           names.every(
             (n) =>
-              n.startsWith('computer_execute · ') &&
-              !n.endsWith(' · Calculator') &&
-              !n.endsWith(' · TextEdit'),
+              n.startsWith('电脑操作 ') &&
+              !n.endsWith('电脑操作 Calculator') &&
+              !n.endsWith('电脑操作 TextEdit'),
           ) && names.length === (await steps.count()),
         );
         assert.equal(await steps.locator('details,code').count(), 0);
