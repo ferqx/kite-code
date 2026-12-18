@@ -70,6 +70,7 @@ export function useFirstSubmission(
     worktreeStopFocus,
     setWorktreeCancelCommands,
     showOperationMessage,
+    showInputError,
     setFirstSendProgress,
     newImageScope,
     preparationDraftStore,
@@ -161,6 +162,7 @@ export function useFirstSubmission(
     if (
       current !== generation.current ||
       previous?.commandId !== original.commandId ||
+      previous.firstSendOrder !== original.firstSendOrder ||
       value.commandId !== original.commandId ||
       (value.phase === 'sending' && previous.result && !original.worktree)
     )
@@ -471,8 +473,23 @@ export function useFirstSubmission(
     const current = generation.current,
       page = pageIntent.current;
     const preparationContext = contextIntent.current;
-    firstOpenPage.current = page;
     const prior = firstRef.current;
+    const retryReserved =
+      !newWorktree &&
+      !projectless &&
+      prior?.result?.phase === 'failed' &&
+      !prior.worktree &&
+      prior.preparationScope === newTextScope &&
+      prior.creation.expectedStoreId === directory.storeId &&
+      prior.creation.workspaceId === newWorkspace &&
+      prior.result.creation?.phase === 'created' &&
+      prior.result.creation.input.firstInputCommandId === prior.commandId;
+    const firstInputRetryToken = retryReserved ? prior?.result?.firstInputRetryToken : undefined;
+    if (retryReserved && (!firstInputRetryToken || prior?.targetBranch !== targetBranch)) {
+      showInputError(nativeInputErrorText('failed', 'conversation_original_unresolved'));
+      return;
+    }
+    firstOpenPage.current = page;
     const retry =
       newWorktree &&
       firstWorktreeOwnsPreparation &&
@@ -516,9 +533,11 @@ export function useFirstSubmission(
             .map(({ creation, commandId }) => [creation.sessionId, commandId]),
         ),
       },
+      targetBranch,
+      firstInputRetryToken,
       creation: (projectless
         ? projectlessCreation.current
-        : retry
+        : retry || retryReserved
           ? prior.creation
           : undefined) ?? {
         expectedStoreId: directory.storeId,
@@ -527,7 +546,7 @@ export function useFirstSubmission(
         sessionId,
         title: '',
       },
-      commandId: crypto.randomUUID(),
+      commandId: retryReserved ? prior!.commandId : crypto.randomUUID(),
       text: promptTextForSend(draft.content),
       draft,
       preparationRevision: newDraftRevision.current,
@@ -550,7 +569,7 @@ export function useFirstSubmission(
     };
     // Local preparation has not dispatched an input. Keep this same editable
     // draft visible until its exact snapshot can become a submitted intent.
-    if (!retry) {
+    if (!retry && !retryReserved) {
       firstRef.current = undefined;
       setFirstSubmission(undefined);
     }
@@ -647,6 +666,7 @@ export function useFirstSubmission(
         }
         const value = await bridge.request({
           method: 'conversation.send',
+          ...(firstInputRetryToken && { firstInputRetryToken }),
           preparationRevision: original.savedPreparationRevision,
           attachmentRevision: original.attachmentRevision,
           generation: current,
@@ -693,13 +713,20 @@ export function useFirstSubmission(
               false,
             );
           const code = (cause as { code?: string })?.code ?? (cause as Error)?.message;
-          if (code !== 'native_selection_changed')
-            setFirstPreflightError({
-              generation: current,
-              page,
-              scope: original.preparationScope,
-              message: nativeInputErrorText('failed', code),
-            });
+          if (code !== 'native_selection_changed') {
+            const message = nativeInputErrorText('failed', code);
+            if (retryReserved) {
+              if (generation.current === current && pageIntent.current === page)
+                showInputError(message);
+            } else {
+              setFirstPreflightError({
+                generation: current,
+                page,
+                scope: original.preparationScope,
+                message,
+              });
+            }
+          }
           return;
         }
         const code = (cause as { code?: string })?.code ?? (cause as Error)?.message;
@@ -726,7 +753,7 @@ export function useFirstSubmission(
               ? 'failed'
               : 'unknown',
           stage: progress?.stage ?? 'create',
-          creation: progress?.creation,
+          creation: progress?.creation ?? (retryReserved ? prior?.result?.creation : undefined),
           worktree: progress?.worktree,
           code:
             original.worktree ||

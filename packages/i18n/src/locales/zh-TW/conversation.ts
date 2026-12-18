@@ -65,6 +65,8 @@ export default {
     '草稿在傳送前已更新，訊息沒有傳送。請確認目前內容後重新傳送。',
   'notSentCannotSaveSendRecordKeep':
     '本機暫時無法儲存新的傳送記錄，訊息未傳送。請保留草稿，稍後重試。',
+  'firstMessageCannotSafelyRetryStartNew':
+    '訊息未傳送。無法在原對話中安全重試；若要重新開始，請點選「新對話」。',
   'anotherFirstMessageIsUnconfirmedNotSent':
     '另一條新對話的首條訊息尚未確認。這條訊息未傳送，草稿已保留。',
   'draftSaveUnconfirmedNotSentKeepContent':

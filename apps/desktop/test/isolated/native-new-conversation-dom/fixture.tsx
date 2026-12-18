@@ -789,6 +789,7 @@ export function fixture(
       created = true,
       code?: string,
       applied = true,
+      firstInputRetryToken?: string,
     ) {
       const send = [...calls]
         .reverse()
@@ -894,6 +895,7 @@ export function fixture(
                 },
               }
             : {}),
+          firstInputRetryToken,
           code: code ?? (phase === 'failed' ? 'input_rejected' : undefined),
         }),
       );

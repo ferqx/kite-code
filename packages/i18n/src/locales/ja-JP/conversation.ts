@@ -64,6 +64,8 @@ export default {
   'draftChangedNotSentCheckAndResend': '下書き変更のため未送信。確認後に再送信してください。',
   'notSentCannotSaveSendRecordKeep':
     '送信記録保存失敗で未送信。下書きを保持し後で再試行してください。',
+  'firstMessageCannotSafelyRetryStartNew':
+    'メッセージは送信されませんでした。この会話で安全に再試行できないため、やり直すには「新しい会話」を開いてください。',
   'anotherFirstMessageIsUnconfirmedNotSent': '別の初回送信未確認。未送信で下書きを保持しました。',
   'draftSaveUnconfirmedNotSentKeepContent':
     '保存未確認で未送信。内容を保持し開き直して確認後に再試行してください。',

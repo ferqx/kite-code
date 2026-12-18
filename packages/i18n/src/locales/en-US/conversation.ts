@@ -64,6 +64,8 @@ export default {
   'draftChangedNotSentCheckAndResend': 'Draft changed. Not sent. Check and resend.',
   'notSentCannotSaveSendRecordKeep':
     'Not sent. Cannot save send record. Keep draft and retry later.',
+  'firstMessageCannotSafelyRetryStartNew':
+    'Not sent. This conversation can’t safely retry the first message. Open New Conversation to start over.',
   'anotherFirstMessageIsUnconfirmedNotSent':
     'Another chat’s first message is still unconfirmed. This message wasn’t sent. Your draft is preserved.',
   'draftSaveUnconfirmedNotSentKeepContent':

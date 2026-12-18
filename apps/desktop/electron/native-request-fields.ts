@@ -238,6 +238,7 @@ export const fields: Record<NativeRequest['method'], readonly string[]> = {
   'conversation.models.read': [],
   'conversation.branch': ['workspaceId'],
   'conversation.send': [
+    'firstInputRetryToken',
     'preparationRevision',
     'attachmentRevision',
     'attachmentSessionId',

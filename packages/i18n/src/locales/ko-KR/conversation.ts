@@ -62,6 +62,8 @@ export default {
   'draftChangedNotSentCheckAndResend': '초안 변경으로 미전송. 확인 후 다시 보내세요.',
   'notSentCannotSaveSendRecordKeep':
     '전송 기록 저장 실패로 미전송. 초안을 유지하고 나중에 다시 시도하세요.',
+  'firstMessageCannotSafelyRetryStartNew':
+    '메시지를 보내지 않았습니다. 이 대화에서는 안전하게 재시도할 수 없습니다. 다시 시작하려면 새 대화를 여세요.',
   'anotherFirstMessageIsUnconfirmedNotSent': '다른 첫 메시지 미확인. 미전송, 초안 유지.',
   'draftSaveUnconfirmedNotSentKeepContent':
     '저장 미확인으로 미전송. 내용을 유지하고 채팅을 다시 열어 확인 후 다시 시도하세요.',

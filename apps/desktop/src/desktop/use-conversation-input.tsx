@@ -1424,7 +1424,13 @@ export function useConversationInput(
       };
   }
   const inputIssueKey =
-    inputIssue && JSON.stringify([inputScopeKey, inputIssue.id, inputIssue.phase]);
+    inputIssue &&
+    JSON.stringify([
+      inputScopeKey,
+      inputIssue.id,
+      inputIssue.phase,
+      firstResult?.commandId === inputIssue.id ? firstSubmission?.firstInputRetryToken : undefined,
+    ]);
   const inputIssueText =
     inputIssue &&
     (firstSubmission?.worktree &&

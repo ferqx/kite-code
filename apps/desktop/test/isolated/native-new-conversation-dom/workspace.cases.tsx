@@ -726,7 +726,7 @@ export function registerWorkspaceTests() {
     }
   });
 
-  test('a rejected first send removes its temporary sidebar row and preserves its editable draft', async () => {
+  test('recovering a rejected provisional first send retains its original session and editable draft', async () => {
     const f = fixture(false, true, 'accept_edits', { provisionalFirst: true });
     try {
       await act(async () => f.root.render(<NativeDesktop />));
@@ -741,7 +741,7 @@ export function registerWorkspaceTests() {
       expect(f.host.querySelector('.session-row[aria-current="page"]') === pending).toBe(true);
       expect(f.input('新对话草稿')).toBeDefined();
       expect(f.host.querySelectorAll('.message.user')).toHaveLength(1);
-      await f.resolve('failed', true, 'caller_capacity_exceeded');
+      await f.resolve('failed', true, 'caller_capacity_exceeded', false, 'main-retry-token');
       await f.until(() => !!f.host.querySelector('.native-toast-card'));
       expect(f.host.querySelector('.native-toast-card')?.textContent).toContain('消息未发送');
       expect(pending?.isConnected).toBe(false);
@@ -753,12 +753,94 @@ export function registerWorkspaceTests() {
           (call) => call.method === 'select' && call.sessionId === original.creation.sessionId,
         ),
       ).toBe(false);
+      await f.edit('edited provisional input');
       await f.click('发送首条消息');
       const retry = await f.resolve('accepted');
       await f.until(() => f.selected() === retry.creation.sessionId);
-      expect(retry.creation.sessionId).not.toBe(original.creation.sessionId);
+      expect(retry.creation.sessionId).toBe(original.creation.sessionId);
+      expect(retry.intent.commandId).toBe(original.intent.commandId);
+      expect(retry.intent.content).toBe('edited provisional input');
+      expect(retry.firstInputRetryToken).toBe('main-retry-token');
       expect(f.host.querySelectorAll('.session-row[aria-label="新对话"]')).toHaveLength(1);
       expect(f.host.querySelectorAll('.message.user')).toHaveLength(1);
+    } finally {
+      await f.close();
+    }
+  });
+
+  test.each([
+    'new page',
+    'different project',
+  ] as const)('opening a %s does not reuse the failed first send proof', async (destination) => {
+    const f = fixture(false, true, 'accept_edits', {
+      provisionalFirst: true,
+      workspaceIds: ['w', 'empty'],
+    });
+    try {
+      await act(async () => f.root.render(<NativeDesktop />));
+      await f.click('在 Workspace 中新建对话');
+      await f.edit('original provisional input');
+      await f.chooseModel();
+      await f.click('发送首条消息');
+      const original = await f.resolve(
+        'failed',
+        true,
+        'permission_revision_conflict',
+        false,
+        'main-retry-token',
+      );
+      if (destination === 'different project') {
+        await f.click('项目');
+        await act(async () => {
+          const menu = f.host.querySelector('[role="dialog"][aria-label="项目"]')!;
+          const target = [...menu.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')].find(
+            (option) => option.textContent === 'Ordinary directory',
+          );
+          expect(target).toBeDefined();
+          target!.click();
+        });
+        await f.until(
+          () => f.host.querySelector('[aria-label="项目"]')?.textContent === 'Ordinary directory',
+        );
+      } else {
+        await f.click('在 Workspace 中新建对话');
+      }
+      await f.chooseModel();
+      await f.edit('different conversation');
+      await f.until(
+        () =>
+          f.host.querySelector<HTMLButtonElement>('[aria-label="发送首条消息"]')?.disabled ===
+          false,
+      );
+      await f.click('发送首条消息');
+      expect(f.calls.filter((call) => call.method === 'conversation.send')).toHaveLength(2);
+      const next = await f.resolve('accepted');
+      expect(next.creation.sessionId).not.toBe(original.creation.sessionId);
+      expect(next.intent.commandId).not.toBe(original.intent.commandId);
+      expect(next.firstInputRetryToken).toBeUndefined();
+      expect(next.creation.workspaceId).toBe(destination === 'different project' ? 'empty' : 'w');
+    } finally {
+      await f.close();
+    }
+  });
+
+  test('a failed provisional send without Main retry proof cannot start a duplicate from the same page', async () => {
+    const f = fixture(false, true, 'accept_edits', { provisionalFirst: true });
+    try {
+      await act(async () => f.root.render(<NativeDesktop />));
+      await f.click('在 Workspace 中新建对话');
+      await f.edit('draft to keep');
+      await f.chooseModel();
+      await f.click('发送首条消息');
+      await f.resolve('failed', true, 'caller_capacity_exceeded');
+      await f.click('发送首条消息');
+      expect(f.calls.filter((call) => call.method === 'conversation.send')).toHaveLength(1);
+      expect(promptValue(f.input('新对话草稿'))).toBe('draft to keep');
+      await f.until(() =>
+        [...f.host.querySelectorAll('.native-toast-card')].some((toast) =>
+          toast.textContent?.includes('新对话'),
+        ),
+      );
     } finally {
       await f.close();
     }

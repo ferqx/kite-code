@@ -64,6 +64,8 @@ export default {
     '草稿在发送前已更新，消息没有发送。请确认当前内容后重新发送。',
   'notSentCannotSaveSendRecordKeep':
     '本机暂时无法保存新的发送记录，消息未发送。请保留草稿，稍后重试。',
+  'firstMessageCannotSafelyRetryStartNew':
+    '消息未发送。无法在原会话安全重试；如需重新开始，请点击「新对话」。',
   'anotherFirstMessageIsUnconfirmedNotSent':
     '另一条新对话的首条消息尚未确认。这条消息未发送，草稿已保留。',
   'draftSaveUnconfirmedNotSentKeepContent':

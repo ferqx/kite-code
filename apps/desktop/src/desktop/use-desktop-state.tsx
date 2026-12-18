@@ -285,6 +285,8 @@ export function useDesktopState(
   >([]);
   const [firstSubmission, setFirstSubmission] = useState<{
     firstSendOrder?: FirstSendOrder;
+    targetBranch?: string;
+    firstInputRetryToken?: string;
     creation: NativeCreation['input'];
     commandId: string;
     text: string;

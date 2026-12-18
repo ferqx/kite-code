@@ -1512,6 +1512,13 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     throw Error('invalid_native_request');
   if (method === 'conversation.send') {
     if (
+      input.firstInputRetryToken !== undefined &&
+      (!resourceId(input.firstInputRetryToken) ||
+        input.preparationRevision === undefined ||
+        input.worktree !== undefined)
+    )
+      throw Error('invalid_native_request');
+    if (
       input.continueFromWorktreeFailure !== undefined &&
       (input.worktree === undefined || !resourceId(input.continueFromWorktreeFailure))
     )

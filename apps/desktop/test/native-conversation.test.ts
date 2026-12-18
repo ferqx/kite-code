@@ -1089,9 +1089,34 @@ test('migrated Git leaf reads real branches and switches only at first send with
     } finally {
       await protectedCaller.close();
     }
+    const mainHead = git('rev-parse', 'HEAD');
+    expect(
+      await f.caller.invoke({
+        ...f.request,
+        intent: { ...f.request.intent, commandId: 'stale-model-input', modelId: 'missing-model' },
+        targetBranch: 'dev',
+      }),
+    ).toMatchObject({ phase: 'failed', code: 'model_selection_unavailable' });
+    expect(git('branch', '--show-current')).toBe('main');
+    expect(git('rev-parse', 'HEAD')).toBe(mainHead);
+    expect(
+      await f.caller.invoke({
+        ...f.request,
+        intent: { ...f.request.intent, commandId: 'mismatched-draft-input' },
+        targetBranch: 'dev',
+        draftDocument: {
+          content: 'unrelated draft',
+          browserAnnotations: [],
+          annotationImageOffset: 0,
+        },
+      }),
+    ).toMatchObject({ phase: 'failed', code: 'draft_content_mismatch' });
+    expect(git('branch', '--show-current')).toBe('main');
+    expect(git('rev-parse', 'HEAD')).toBe(mainHead);
+    expect(f.counts()).toMatchObject({ creates: 0, starts: 0 });
     const original = f.port.getModelSettings.bind(f.port);
     f.port.getModelSettings = (async (...args) => {
-      expect(git('branch', '--show-current')).toBe('dev');
+      expect(git('branch', '--show-current')).toBe('main');
       return await original(...args);
     }) as AgentClient['getModelSettings'];
     expect(
@@ -1284,6 +1309,162 @@ test('single preparation draft follows workspace choices and allows no workspace
     expect(decodeNativeRequest({ ...f.request, preparationRevision: 1 })).toMatchObject({
       preparationRevision: 1,
     });
+  } finally {
+    await f.close();
+  }
+});
+
+test.each([
+  false,
+  true,
+])('explicit retry uses the reserved first input after a confirmed permission failure (lost response: %s)', async (lost) => {
+  const f = fixture();
+  const source = {
+    storeId: 'store',
+    workspaceId: 'new-conversation',
+    rootSessionId: 'new-conversation',
+  };
+  f.data.consumePreparation = () => {};
+  try {
+    await f.ready();
+    f.data.save(source, 0, text);
+    const request = { ...f.request, preparationRevision: 1 };
+    if (lost) f.losePermission();
+    else f.failPermission(true);
+    const result = (await f.caller.invoke(request)) as NativeConversationResult;
+    expect(result).toMatchObject({
+      phase: lost ? 'unknown' : 'failed',
+      stage: 'permission',
+      creation: { input: { firstInputCommandId: request.intent.commandId } },
+    });
+    if (lost) expect(result.firstInputRetryToken).toBeUndefined();
+    else expect(result.firstInputRetryToken).toBeString();
+    f.failPermission(false);
+    expect(await f.caller.invoke(request)).toEqual(result);
+    expect(f.counts()).toMatchObject({ creates: 1, starts: 0 });
+    await expect(
+      f.caller.invoke({
+        ...request,
+        firstInputRetryToken: 'invented-token',
+      }),
+    ).rejects.toThrow('conversation_original_unresolved');
+    const checked = (await f.caller.invoke({
+      method: 'conversation.lookup',
+      generation: 1,
+      commandId: request.intent.commandId,
+    })) as NativeConversationResult;
+    expect(checked.phase).toBe('failed');
+    expect(checked.firstInputRetryToken).toBeString();
+    expect(f.counts()).toMatchObject({ creates: 1, starts: 0 });
+    const corrected = f.data.save(source, 1, 'corrected draft');
+    const retry = {
+      ...request,
+      preparationRevision: corrected.revision,
+      firstInputRetryToken: checked.firstInputRetryToken,
+      intent: { ...request.intent, content: corrected.content },
+    };
+    await expect(
+      f.caller.invoke({
+        ...retry,
+        creation: { ...retry.creation, sessionId: 'other-session' },
+      }),
+    ).rejects.toThrow('conversation_original_unresolved');
+    const accepted = await f.caller.invoke(retry);
+    expect(accepted).toMatchObject({ phase: 'accepted', creation: checked.creation });
+    expect(await f.caller.invoke(retry)).toEqual(accepted);
+    expect(f.counts()).toMatchObject({ creates: 1, starts: 1 });
+  } finally {
+    await f.close();
+  }
+});
+
+test('a busy first-send retry preserves the unconsumed reservation and its explicit retry token', async () => {
+  const f = fixture();
+  f.data.consumePreparation = () => {};
+  try {
+    await f.ready();
+    f.data.save(
+      { storeId: 'store', workspaceId: 'new-conversation', rootSessionId: 'new-conversation' },
+      0,
+      text,
+    );
+    f.failPermission(true);
+    const first = { ...f.request, preparationRevision: 1 };
+    const failed = (await f.caller.invoke(first)) as NativeConversationResult;
+    expect(failed.firstInputRetryToken).toBeString();
+    f.failPermission(false);
+    f.holdCreate();
+    const competing = f.caller.invoke({
+      ...f.request,
+      creation: { ...f.request.creation, commandId: 'other-create', sessionId: 'other-session' },
+      intent: { ...f.request.intent, commandId: 'other-first-input' },
+    });
+    try {
+      while (f.counts().creates < 2) await new Promise((resolve) => setTimeout(resolve, 0));
+      const retry = { ...first, firstInputRetryToken: failed.firstInputRetryToken };
+      expect(await f.caller.invoke(retry)).toMatchObject({
+        code: 'conversation_submission_pending',
+        phase: 'failed',
+        creation: failed.creation,
+        firstInputRetryToken: failed.firstInputRetryToken,
+      });
+      expect(f.counts()).toMatchObject({ creates: 2, starts: 0 });
+      f.releaseCreate();
+      await competing;
+      expect(await f.caller.invoke(retry)).toMatchObject({
+        phase: 'accepted',
+        creation: failed.creation,
+      });
+      expect(f.counts()).toMatchObject({ creates: 2, starts: 2 });
+    } finally {
+      f.releaseCreate();
+      await competing;
+    }
+  } finally {
+    await f.close();
+  }
+});
+
+test('reserved first-input retry refuses a checkout changed since the original creation', async () => {
+  const f = fixture();
+  f.data.consumePreparation = () => {};
+  const git = (...args: string[]) =>
+    String(
+      execFileSync(
+        'git',
+        ['-c', 'user.name=Native fixture', '-c', 'user.email=native@example.invalid', ...args],
+        { cwd: f.root, encoding: 'utf8' },
+      ),
+    ).trim();
+  try {
+    git('init', '-b', 'main');
+    git('commit', '--allow-empty', '-m', 'main');
+    git('switch', '-c', 'dev');
+    git('commit', '--allow-empty', '-m', 'dev');
+    git('switch', 'main');
+    await f.ready();
+    f.data.save(
+      { storeId: 'store', workspaceId: 'new-conversation', rootSessionId: 'new-conversation' },
+      0,
+      text,
+    );
+    f.failPermission(true);
+    const request = { ...f.request, preparationRevision: 1, targetBranch: 'dev' };
+    const failed = (await f.caller.invoke(request)) as NativeConversationResult;
+    expect(failed.firstInputRetryToken).toBeString();
+    expect(git('branch', '--show-current')).toBe('dev');
+    git('switch', 'main');
+    const head = git('rev-parse', 'HEAD');
+    f.failPermission(false);
+    expect(
+      await f.caller.invoke({
+        ...request,
+        firstInputRetryToken: failed.firstInputRetryToken,
+      }),
+    ).toMatchObject({ phase: 'failed', creation: failed.creation, code: 'git_branch_unavailable' });
+    expect(f.counts()).toMatchObject({ creates: 1, starts: 0 });
+    expect(git('branch', '--show-current')).toBe('main');
+    expect(git('rev-parse', 'HEAD')).toBe(head);
   } finally {
     await f.close();
   }

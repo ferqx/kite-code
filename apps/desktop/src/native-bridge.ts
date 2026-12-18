@@ -372,6 +372,7 @@ export type NativeConversationResult = {
   creation?: NativeCreation;
   input?: InputMetadata;
   permissionCommandId?: string;
+  firstInputRetryToken?: string;
   worktree?: {
     branch: string;
     status: 'creating' | 'cancelling' | 'cleaning' | 'created' | 'cancelled' | 'failed';
@@ -1013,6 +1014,7 @@ export type NativeRequest =
   | { method: 'conversation.branch'; generation: number; workspaceId: string }
   | {
       method: 'conversation.send';
+      firstInputRetryToken?: string;
       preparationRevision?: number;
       attachmentRevision?: number;
       attachmentSessionId?: string;

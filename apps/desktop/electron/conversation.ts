@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { realpath, stat } from 'node:fs/promises';
 import { isAbsolute, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -266,6 +267,11 @@ export class NativeConversation {
       (request.worktree || request.targetBranch !== undefined)
     )
       throw new ClientError('projectless_workspace_unavailable');
+    if (
+      request.firstInputRetryToken !== undefined &&
+      (request.worktree || request.preparationRevision === undefined)
+    )
+      throw new ClientError('invalid_native_request');
     if (request.worktree) {
       const scope = this.current();
       if (
@@ -281,13 +287,39 @@ export class NativeConversation {
       return Promise.resolve(this.worktrees.send(request));
     }
     const previous = this.entries.get(request.intent.commandId);
-    if (previous) {
-      if (callerDigest(previous.request) !== callerDigest(request))
-        throw new ClientError('caller_intent_conflict');
+    if (previous && callerDigest(previous.request) === callerDigest(request))
       return previous.promise ?? Promise.resolve(structuredClone(previous.result));
-    }
-    if (this.worktrees?.blocksSend(request.creation.sessionId, request.preparationRevision))
+    if (request.firstInputRetryToken !== undefined) {
+      if (
+        !previous ||
+        previous.promise ||
+        previous.lookup ||
+        previous.result.firstInputRetryToken !== request.firstInputRetryToken ||
+        !this.canRetryFirstInput(previous) ||
+        callerDigest(previous.request.creation) !== callerDigest(request.creation) ||
+        previous.request.generation !== request.generation ||
+        previous.request.targetBranch !== request.targetBranch
+      )
+        throw new ClientError('conversation_original_unresolved');
+    } else if (previous) throw new ClientError('caller_intent_conflict');
+    const pendingResult = (): Promise<NativeConversationResult> =>
+      Promise.resolve({
+        kind: 'conversation',
+        commandId: request.intent.commandId,
+        phase: 'failed',
+        stage: 'create',
+        code: 'conversation_submission_pending',
+        ...(request.firstInputRetryToken && previous
+          ? {
+              creation: structuredClone(previous.result.creation),
+              firstInputRetryToken: previous.result.firstInputRetryToken,
+            }
+          : {}),
+      });
+    if (this.worktrees?.blocksSend(request.creation.sessionId, request.preparationRevision)) {
+      if (request.firstInputRetryToken) return pendingResult();
       throw new ClientError('conversation_submission_pending');
+    }
     const prior = [...this.entries.values()].find(
       (entry) => entry.request.creation.commandId === request.creation.commandId,
     );
@@ -322,20 +354,20 @@ export class NativeConversation {
     ) {
       if (this.data().caller(request.intent.commandId))
         throw new ClientError('conversation_original_unresolved');
-      return Promise.resolve({
-        kind: 'conversation',
-        commandId: request.intent.commandId,
-        phase: 'failed',
-        stage: 'create',
-        code: 'conversation_submission_pending',
-      });
+      return pendingResult();
     }
+    // There is one editable preparation in this caller; keep its latest
+    // confirmed retry proof across an unrelated in-flight submission.
+    const latestRetry = [...this.entries.values()]
+      .reverse()
+      .find((entry) => entry.result.firstInputRetryToken);
     for (const [commandId, previous] of this.entries)
       if (
         !previous.promise &&
         !previous.lookup &&
         !previous.preparationDraft &&
         previous.request.creation.commandId !== request.creation.commandId &&
+        previous !== latestRetry &&
         (previous.result.phase === 'failed' || previous.result.input?.command?.status === 'applied')
       )
         this.entries.delete(commandId);
@@ -346,18 +378,58 @@ export class NativeConversation {
         commandId: request.intent.commandId,
         phase: 'sending',
         stage: 'create',
+        ...(request.firstInputRetryToken && previous?.result.creation
+          ? { creation: previous.result.creation }
+          : {}),
       },
     };
     this.entries.set(request.intent.commandId, entry);
-    const work = this.perform(entry, scope, prior).finally(() => {
-      entry.promise = undefined;
-      if (this.sending === work) this.sending = undefined;
-      this.notify();
-    });
+    const work = this.perform(entry, scope, prior)
+      .then(() => {
+        this.offerFirstInputRetry(entry);
+        return structuredClone(entry.result);
+      })
+      .finally(() => {
+        entry.promise = undefined;
+        if (this.sending === work) this.sending = undefined;
+        this.notify();
+      });
     entry.promise = work;
     this.sending = work;
     return work;
   }
+  private canRetryFirstInput(entry: Entry) {
+    const { request, result } = entry;
+    const scope = this.current();
+    if (
+      request.preparationRevision === undefined ||
+      isProjectlessWorkspace(request.creation.workspaceId) ||
+      request.generation !== scope?.generation ||
+      request.creation.expectedStoreId !== scope.storeId ||
+      result.phase !== 'failed' ||
+      result.stage === 'input' ||
+      result.creation?.phase !== 'created' ||
+      result.creation.input.firstInputCommandId !== request.intent.commandId ||
+      this.data().caller(request.intent.commandId)
+    )
+      return false;
+    const saved = this.data().creation(request.creation.commandId);
+    return (
+      saved?.phase === 'created' &&
+      callerDigest(saved.input) === callerDigest(result.creation.input)
+    );
+  }
+
+  private offerFirstInputRetry(entry: Entry) {
+    // The Service reserved the original ID. Never rotate it or retry past the
+    // point where a command or attachment import may already have been admitted.
+    try {
+      if (this.canRetryFirstInput(entry)) entry.result.firstInputRetryToken ??= randomUUID();
+    } catch {
+      // If the journal cannot be read, retain the failure and offer no retry.
+    }
+  }
+
   private async perform(entry: Entry, scope: Scope, prior?: Entry) {
     const request = entry.request;
     let preparedCommand: string | undefined;
@@ -403,6 +475,12 @@ export class NativeConversation {
           ? request.creation
           : { ...request.creation, firstInputCommandId: request.intent.commandId };
       const savedCreation = this.data().creation(request.creation.commandId);
+      if (
+        request.firstInputRetryToken &&
+        (savedCreation?.phase !== 'created' ||
+          callerDigest(savedCreation.input) !== callerDigest(creationInput))
+      )
+        throw new ClientError('conversation_original_unresolved');
       if (savedCreation && !prior) {
         if (callerDigest(savedCreation.input) !== callerDigest(creationInput))
           throw new ClientError('creation_intent_conflict');
@@ -414,28 +492,6 @@ export class NativeConversation {
           code: 'conversation_original_saved',
         };
         return structuredClone(entry.result);
-      }
-      if (!savedCreation && request.targetBranch && path) {
-        const branch = await this.git.queryBranch(path);
-        this.check(scope);
-        if (!branch.repository) throw new ClientError('git_branch_unavailable');
-        if (branch.current !== request.targetBranch) {
-          const contains = (root: string, target: string) => {
-            const path = relative(root, target);
-            return !isAbsolute(path) && path !== '..' && !path.startsWith(`..${sep}`);
-          };
-          if (this.protectedRoots.some((root) => contains(root, path) || contains(path, root)))
-            throw new ClientError('git_protected_root');
-          if (!branch.canSwitch) throw new ClientError('git_root_required');
-          if (branch.dirty) throw new ClientError('git_workspace_dirty');
-          if (!branch.branches.includes(request.targetBranch))
-            throw new ClientError('git_branch_unavailable');
-          if (this.worktrees?.busy || (await this.hasActiveWork()))
-            throw new ClientError('git_active_work');
-          this.check(scope);
-          await this.git.switchBranch(path, request.targetBranch, branch);
-          this.check(scope);
-        }
       }
       await this.validateModel(request.intent, scope);
       if (projectless) {
@@ -463,6 +519,36 @@ export class NativeConversation {
           composeBrowserDraft(original) !== request.intent.content)
       )
         throw new ClientError('draft_content_mismatch');
+      // A retry can only use the original checkout, not silently change it again.
+      if (request.firstInputRetryToken && request.targetBranch && path) {
+        const branch = await this.git.queryBranch(path);
+        this.check(scope);
+        if (branch.current !== request.targetBranch)
+          throw new ClientError('git_branch_unavailable');
+      }
+      // Reject an invalid first send before changing the user's checkout.
+      if (!savedCreation && request.targetBranch && path) {
+        const branch = await this.git.queryBranch(path);
+        this.check(scope);
+        if (!branch.repository) throw new ClientError('git_branch_unavailable');
+        if (branch.current !== request.targetBranch) {
+          const contains = (root: string, target: string) => {
+            const path = relative(root, target);
+            return !isAbsolute(path) && path !== '..' && !path.startsWith(`..${sep}`);
+          };
+          if (this.protectedRoots.some((root) => contains(root, path) || contains(path, root)))
+            throw new ClientError('git_protected_root');
+          if (!branch.canSwitch) throw new ClientError('git_root_required');
+          if (branch.dirty) throw new ClientError('git_workspace_dirty');
+          if (!branch.branches.includes(request.targetBranch))
+            throw new ClientError('git_branch_unavailable');
+          if (this.worktrees?.busy || (await this.hasActiveWork()))
+            throw new ClientError('git_active_work');
+          this.check(scope);
+          await this.git.switchBranch(path, request.targetBranch, branch);
+          this.check(scope);
+        }
+      }
       const draft = request.draftDocument
         ? original
         : this.data().save(
@@ -714,9 +800,15 @@ export class NativeConversation {
     if (entry.lookup) return entry.lookup;
     if (entry.result.phase === 'failed' || entry.result.input?.command?.status === 'applied')
       return structuredClone(entry.result);
-    const pending = this.lookupOnce(entry).finally(() => {
-      entry.lookup = undefined;
-    });
+    const pending = this.lookupOnce(entry)
+      .then(() => {
+        this.offerFirstInputRetry(entry);
+        return structuredClone(entry.result);
+      })
+      .finally(() => {
+        entry.lookup = undefined;
+        this.notify();
+      });
     entry.lookup = pending;
     return pending;
   }
@@ -754,8 +846,6 @@ export class NativeConversation {
       };
     }
     if (entry.result.phase === 'failed') entry.preparationDraft = undefined;
-    this.notify();
-    return structuredClone(entry.result);
   }
   async close() {
     this.closed = true;

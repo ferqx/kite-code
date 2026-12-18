@@ -114,6 +114,8 @@ export function nativeInputErrorText(phase: 'failed' | 'unknown', reason?: strin
     return displayText('activity', 'draftChangedNotSentCheckAndResend');
   if (reason === 'caller_capacity_exceeded')
     return displayText('activity', 'notSentCannotSaveSendRecordKeep');
+  if (reason === 'conversation_original_unresolved')
+    return displayText('activity', 'firstMessageCannotSafelyRetryStartNew');
   if (reason === 'conversation_submission_pending')
     return displayText('activity', 'anotherFirstMessageIsUnconfirmedNotSent');
   if (
