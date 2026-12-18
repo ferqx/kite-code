@@ -1,4 +1,13 @@
 export default {
+  'computerClick': '点击「{0}」',
+  'computerLaunch': '启动 {0}',
+  'computerAccess': '检查辅助功能权限',
+  'computerIntent': '意图：{0}',
+  'computerNone': '未执行桌面操作',
+  'computerSet': '填写「{0}」',
+  'computerSave': '已核实 {0} 保存到磁盘',
+  'computerOpen': '打开 {0}',
+  'computerSnapshot': '读取 {0} 窗口',
   'toolSourceNotFound': '没有找到匹配的服务，请核对服务名。',
   'toolSourceAmbiguous': '多个服务同名，请使用服务 ID。',
   'toolSearchLimit': '返回数量必须是 1 到 {0} 之间的整数。',

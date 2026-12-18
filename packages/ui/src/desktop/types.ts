@@ -275,6 +275,9 @@ export interface Message {
   readonly browserNoPage?: true;
   readonly browserWaitExpired?: true;
   /** Host-verified presentation metadata, independent of translated titles. */
+  readonly computerAction?: { kind: string; target: string };
+  readonly computerDescription?: string;
+  readonly computerScript?: string;
   readonly browserOperation?: 'wait' | 'script' | 'structured';
   /** Verified script task and opaque original-page identities. Display only. */
   readonly browserTask?: {

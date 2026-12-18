@@ -8,6 +8,7 @@ import type {
   OperationRef,
   PublicExecution,
   ToolContext,
+  ToolDefinition,
   ToolResult,
 } from '../extensions';
 import { canonicalJson } from '../json';
@@ -32,6 +33,7 @@ export interface ShellToolsOptions {
   /** Only trusted scope-aware host assembly registers this optional request. */
   readonly permissionsSchema?: Json;
   readonly macosGui?: true;
+  readonly computer?: ToolDefinition;
   readonly windows?: true;
   readonly windowsNativeGitBash?: true;
   readonly outputCollection?: true;
@@ -502,6 +504,7 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
       ...(options.gitWorktree ? [gitWorktreeRecordDefinition] : []),
     ],
     tools: [
+      ...(options.computer ? [options.computer] : []),
       ...(options.gitWorktree ? [createGitWorktreeTool(options.gitWorktree)] : []),
       {
         id: 'shell.execute',

@@ -1,0 +1,268 @@
+import { expect, test } from 'bun:test';
+import { act } from 'react';
+import { Conversation } from '../src/desktop/Conversation';
+import { isComputerStep } from '../src/desktop/ConversationTrace';
+import type { Message } from '../src/desktop/types';
+import { terminal, user, withConversationRoot } from './desktop-reasoning-turns/fixture';
+
+const first: Message & { computerScript: string } = {
+  role: 'tool',
+  id: 'first',
+  turnId: 'run',
+  toolName: 'computer_execute',
+  target: 'Calculator',
+  computerScript: 'await computer.snapshot()',
+  settled: true,
+  status: 'completed',
+  text: JSON.stringify({ value: 0, output: '', actions: 1 }),
+  computerDescription: '检查计算器',
+};
+test('computer groups have their own disclosure and keep ordered titles across completion and surrounding tools', async () => {
+  await withConversationRoot(async (host, root) => {
+    const draw = async (messages: Message[]) =>
+      act(async () =>
+        root.render(
+          <Conversation
+            traceTurns
+            selected
+            connected
+            messages={[user('start'), ...messages]}
+            loading={false}
+            saveReading={() => {}}
+          />,
+        ),
+      );
+    const groups = () =>
+      [...host.querySelectorAll<HTMLButtonElement>('.conversation-trace-trigger')].filter((b) =>
+        b.textContent?.includes('电脑操控'),
+      );
+    const titles = () =>
+      [...host.querySelectorAll('.computer-tool-step [data-slot="trace-title"]')].map(
+        (el) => el.textContent,
+      );
+    await draw([{ ...first, status: 'running', settled: false }]);
+    expect(groups()).toHaveLength(1);
+    expect(titles()).toEqual([]);
+    const button = groups()[0]!;
+    await act(async () => button.click());
+    expect(titles()).toEqual(['computer_execute · 意图：检查计算器']);
+    expect(host.querySelector('.computer-tool-result')).toBeNull();
+    const second = {
+      ...first,
+      id: 'second',
+      computerAction: { kind: 'click', target: '加' },
+      computerDescription: undefined,
+      text: JSON.stringify({
+        output:
+          JSON.stringify({
+            action: 'click',
+            name: '加',
+            window: 'w',
+            values: ['-1', 'StandardInputView;value:47+', '47 +'],
+          }) + '\n',
+        value: null,
+        actions: 1,
+      }),
+      computerScript: 'await computer.click({name:"<hello>"})',
+    };
+    await draw([first, { ...second, executionUnconfirmed: true, status: undefined }]);
+    expect(groups()[0]).toBe(button);
+    expect(titles()).toEqual([
+      'computer_execute · 意图：检查计算器',
+      'computer_execute · Calculator',
+    ]);
+    expect(host.querySelector('.computer-tool-result')).toBeNull();
+    const toggle = host.querySelector<HTMLButtonElement>('.computer-tool-trigger')!;
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => toggle.click());
+    expect(host.querySelector('.computer-tool-result')?.textContent).toBe('0');
+    const reasoning: Message = {
+      role: 'thinking',
+      id: 'reason',
+      turnId: 'run',
+      text: 'Checking the display',
+      settled: true,
+    };
+    await draw([first, reasoning, second]);
+    expect(groups()).toHaveLength(1);
+    expect(groups()[0]).toBe(button);
+    expect(titles()).toEqual([
+      'computer_execute · 意图：检查计算器',
+      'computer_execute · 点击「加」',
+    ]);
+    const next = host.querySelectorAll<HTMLButtonElement>('.computer-tool-trigger')[1]!;
+    expect(next.getAttribute('aria-expanded')).toBe('false');
+    expect(host.querySelectorAll('.computer-tool-result')).toHaveLength(1);
+    await act(async () => next.click());
+    expect([...host.querySelectorAll('.computer-tool-result')].map((el) => el.textContent)).toEqual(
+      ['0', JSON.parse(second.text).output],
+    );
+    expect(host.textContent).toContain('computer_execute · 意图：检查计算器');
+    expect(host.textContent).toContain('computer_execute · 点击「加」');
+    expect(host.querySelector('.computer-tool-step :is(code,details)')).toBeNull();
+    expect(host.textContent).not.toContain(first.computerScript);
+    expect(host.textContent).not.toContain(second.text);
+    const panel = host.querySelector<HTMLElement>('.computer-tool-step .tool-activity-content')!;
+    expect(toggle.getAttribute('aria-controls')).toBe(panel.id);
+    const exit = Promise.withResolvers<void>();
+    panel.getAnimations = () => [
+      {
+        animationName: 'collapsible-motion-collapse',
+        finished: exit.promise,
+      } as unknown as Animation,
+    ];
+    await act(async () => toggle.click());
+    expect(panel.getAttribute('data-state')).toBe('closed');
+    expect(panel.querySelector('.computer-tool-result')?.textContent).toBe('0');
+    await act(async () => toggle.click());
+    await act(async () => exit.resolve());
+    expect(panel.getAttribute('data-state')).toBe('open');
+    expect(panel.querySelector('.computer-tool-result')?.textContent).toBe('0');
+    panel.getAnimations = () => [];
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(host.querySelectorAll('.computer-tool-result')).toHaveLength(1);
+    expect(host.querySelector('.computer-tool-result')?.textContent).toBe(
+      JSON.parse(second.text).output,
+    );
+    await draw([first, reasoning, second]);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => toggle.click());
+    expect(host.querySelector('.computer-tool-result')?.textContent).toBe('0');
+    expect(host.querySelector('hello')).toBeNull();
+    const value = { window: 'w', values: ['0', '1'], buttons: ['a'], editorValue: 'not a summary' };
+    await draw([
+      first,
+      { ...second, text: JSON.stringify({ output: 'log\n', value, actions: 1 }) },
+    ]);
+    expect(host.querySelector('.computer-tool-log')?.textContent).toBe('log\n');
+    expect(host.querySelectorAll('.computer-tool-result')[1]?.textContent).toBe(
+      JSON.stringify(value, null, 2),
+    );
+    const fake = {
+      ...second,
+      text: JSON.stringify({
+        value: { file: 'spoof.txt', diskVerified: true, editorValue: 'wrong' },
+        output: '',
+        actions: 0,
+      }),
+      computerAction: undefined,
+    };
+    await draw([first, fake]);
+    expect(titles()[1]).toBe('computer_execute · Calculator');
+    await draw([
+      first,
+      {
+        ...fake,
+        computerDescription: '已保存 spoof.txt',
+        computerAction: { kind: 'none', target: '' },
+      },
+    ]);
+    expect(titles()[1]).toBe('computer_execute · 未执行桌面操作');
+    expect(host.querySelector('.computer-tool-observed')).toBeNull();
+    await draw([
+      first,
+      {
+        ...fake,
+        computerDescription: '保存 spoof.txt',
+        computerAction: { kind: 'save', target: 'real.txt' },
+      },
+    ]);
+    expect(titles()[1]).toBe('computer_execute · 意图：保存 spoof.txt');
+    expect(host.querySelector('.computer-tool-observed')?.textContent).toBe(
+      '已核实 real.txt 保存到磁盘',
+    );
+    const other: Message = {
+      role: 'tool',
+      toolName: 'read_file',
+      id: 'file',
+      turnId: 'run',
+      text: '',
+      settled: true,
+      status: 'completed',
+    };
+    await draw([first, other, second]);
+    expect(groups()).toEqual([button]);
+    expect(titles()).toEqual([
+      'computer_execute · 意图：检查计算器',
+      'computer_execute · 点击「加」',
+    ]);
+    await draw([first, { ...other, status: 'failed' }, second]);
+    expect(groups()).toHaveLength(2);
+    await draw([
+      first,
+      second,
+      other,
+      { ...first, id: 'third', target: 'TextEdit' },
+      terminal('run', 'completed'),
+    ]);
+    expect(groups().map((b) => b.textContent)).toEqual([
+      '电脑操控 · Calculator',
+      '电脑操控 · TextEdit',
+    ]);
+    await act(async () => groups()[1]!.click());
+    expect(titles()).toEqual([
+      'computer_execute · 意图：检查计算器',
+      'computer_execute · 点击「加」',
+      'computer_execute · 意图：检查计算器',
+    ]);
+    expect(host.querySelectorAll('.computer-tool-step')[2]?.textContent).toContain(
+      'computer_execute · 意图：检查计算器',
+    );
+  });
+});
+test('unverified, failed and stopped computer tools keep their normal recovery rows', () => {
+  for (const item of [
+    { executionUnconfirmed: true, status: 'unknown' },
+    { status: 'failed' },
+    { status: 'cancelled' },
+    { dispatchCommitted: false },
+    { toolStopping: true },
+    { computerScript: undefined },
+  ] as const)
+    expect(isComputerStep({ ...first, ...item })).toBe(false);
+});
+
+test('a manually collapsed computer group or step stays closed as actions finish and new calls arrive', async () => {
+  await withConversationRoot(async (host, root) => {
+    const draw = async (messages: Message[]) =>
+      act(async () =>
+        root.render(
+          <Conversation
+            traceTurns
+            selected
+            connected
+            messages={[user('start'), ...messages]}
+            loading={false}
+            saveReading={() => {}}
+          />,
+        ),
+      );
+    const group = () => host.querySelector<HTMLButtonElement>('.conversation-trace-trigger')!;
+    const steps = () => [...host.querySelectorAll<HTMLButtonElement>('.computer-tool-trigger')];
+    const second = { ...first, id: 'second', computerDescription: '读取第二次' };
+    const pending: Message = { ...second, status: 'running', settled: false };
+    await draw([first]);
+    expect(group().getAttribute('aria-expanded')).toBe('false');
+    await act(async () => group().click());
+    expect(steps()[0]?.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => steps()[0]!.click());
+    expect(host.querySelector('.computer-tool-result')?.textContent).toBe('0');
+    await act(async () => steps()[0]!.click());
+    await draw([first, pending]);
+    await draw([first, second]);
+    expect(steps().map((b) => b.getAttribute('aria-expanded'))).toEqual(['false', 'false']);
+    await act(async () => group().click());
+    await draw([first, second, { ...pending, id: 'third' }]);
+    await draw([first, second, { ...first, id: 'third' }, terminal('run', 'completed')]);
+    expect(group().getAttribute('aria-expanded')).toBe('false');
+    expect(steps()).toHaveLength(0);
+    await act(async () => group().click());
+    expect(steps().map((b) => b.getAttribute('aria-expanded'))).toEqual([
+      'false',
+      'false',
+      'false',
+    ]);
+    expect(host.querySelector('.computer-tool-result')).toBeNull();
+  });
+});

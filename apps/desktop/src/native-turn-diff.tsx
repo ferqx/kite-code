@@ -160,7 +160,7 @@ function FileLabel({ path }: { path: string }) {
 function Counts({ added, removed }: { added: number; removed: number }) {
   return (
     <span className="turn-diff-counts">
-      {(added > 0 || !removed) && <span data-delta="added">+{added}</span>}
+      {(added > 0 || removed === 0) && <span data-delta="added">+{added}</span>}
       {removed > 0 && <span data-delta="removed">−{removed}</span>}
     </span>
   );
@@ -260,24 +260,11 @@ function Summary({
         aria-expanded={open}
         onClick={() => setOpenedAt(open ? undefined : disclosureKey)}
       >
-        <svg
-          width="15"
-          height="15"
-          viewBox="0 0 16 16"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.4"
-          aria-hidden="true"
-        >
-          <circle cx="4" cy="3" r="1.7" />
-          <circle cx="12" cy="13" r="1.7" />
-          <path d="M4 5v9M12 11V7q0-4-4-4m2-2L8 3l2 2" />
-        </svg>
         {results.size < files.length ? (
           <small>{uiText('readingDiff')}</small>
         ) : (
           <>
-            {uiText('workspaceChangePanelsFiles', [rows.length])}{' '}
+            {uiText('workspaceChangePanelsFiles', [rows.length])}
             {complete ? (
               <Counts added={added} removed={removed} />
             ) : (
@@ -306,7 +293,7 @@ function File({ row: { id, path, result }, source }: { row: FileRow; source: Sou
   const uiText = useTranslation('activity');
 
   const openChanges = useContext(OpenWorkspaceChangeContext);
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
   // A bounded patch may contain only a hunk header and unchanged context.
   const hasChanges = result.status === 'changed' && /^[+-]/m.test(result.text);
   return (

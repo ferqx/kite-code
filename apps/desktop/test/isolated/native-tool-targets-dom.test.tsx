@@ -1295,3 +1295,46 @@ test('MCP tool search displays the saved title and falls back to the original na
     expect(host.textContent).toContain('已搜索工具');
   });
 });
+
+test('computer requests retain verified application and code from live call to saved receipt', () => {
+  const input = {
+    app: 'Calculator',
+    description: '读取计算器',
+    code: 'return await computer.snapshot()',
+  };
+  const tool = execution('computer.execute', '1', input);
+  const expected = {
+    toolName: 'computer_execute',
+    target: input.app,
+    computerDescription: input.description,
+    computerScript: input.code,
+  };
+  for (const projected of [true, false]) expect(live(tool, projected)).toMatchObject(expected);
+  const { saved, model, receipt } = history(tool);
+  const fact = () =>
+    nativeToolMessageFact({
+      execution: saved,
+      message: receipt,
+      messages: [model, receipt],
+      sessionId: 'child',
+    })!;
+  const computerAction = { kind: 'snapshot', target: 'Calculator' };
+  saved.result = { outcome: 'succeeded', content: receipt.content, details: { computerAction } };
+  expect(desktopToolMessage(fact(), receipt.id, receipt.content).computerAction).toEqual(
+    computerAction,
+  );
+  expect(desktopToolMessage(fact(), receipt.id, receipt.content)).toMatchObject(expected);
+  model.toolCalls = [
+    {
+      id: tool.toolCallId!,
+      name: tool.definitionId,
+      arguments: JSON.stringify({ ...input, code: 'different()' }),
+    },
+  ];
+  expect(fact().computerScript).toBeUndefined();
+  expect(fact().computerAction).toBeUndefined();
+  expect(fact().inputPending).toBe(true);
+  expect(
+    live(execution('computer.execute', 'unknown', input), true)?.computerScript,
+  ).toBeUndefined();
+});

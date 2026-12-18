@@ -69,7 +69,7 @@ export function jobDiagnostic(db: SqliteOperations, row: Row): Diagnostic | unde
   const cmd = typeof intent.command === 'string' ? intent.command : '';
   const action = desktop
     ? trajectoryDiagnosticSchema.shape.action.safeParse(
-        /^"\$KITE_AGENT_DESKTOP" ([a-z-]+) --app /.exec(cmd)?.[1] ?? 'other',
+        /^(?:"\$KITE_AGENT_DESKTOP"|computer_execute) ([a-z-]+) --app /.exec(cmd)?.[1] ?? 'other',
       ).data
     : undefined;
   const details = record(decode(row.result_json).details);
@@ -96,7 +96,8 @@ export function jobDiagnostic(db: SqliteOperations, row: Row): Diagnostic | unde
   if (details.code === 'permission_denied' && details.adapterAttempted === false) {
     return { ...common, stage: 'authorization', reason: 'permission_denied', attempted: false };
   }
-  if (!desktop && !cmd.startsWith('"$KITE_AGENT_DESKTOP" ')) return common;
+  if (!desktop && !cmd.startsWith('computer_execute ') && !cmd.startsWith('"$KITE_AGENT_DESKTOP" '))
+    return common;
   // Consume only a complete, bounded receipt from this execution at commit time.
   const chunks = db.rows(
     "SELECT substr(content,1,32769) AS body,is_gap FROM execution_output WHERE execution_id=? AND stream='stdout' AND seq<=? ORDER BY seq LIMIT 5",

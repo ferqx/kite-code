@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import * as nodeModule from 'node:module';
 import { dirname } from 'node:path';
@@ -49,7 +49,10 @@ export function imageAssets(): ImageAssets {
   const desktop = desktopAsset('assets/sharp');
   if (desktop) return { child, checksum, dependencies: [desktop, desktopAsset('code/vendor')!] };
   const dependencies = new Set<string>();
-  const visit = (manifest: string) => {
+  const visit = (located: string) => {
+    // findPackageJSON can retain a workspace symlink. Resolve transitive
+    // dependencies beside the actual package, just as the Node loader does.
+    const manifest = realpathSync.native(located);
     const root = dirname(manifest);
     if (dependencies.has(root)) return;
     dependencies.add(root);

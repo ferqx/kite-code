@@ -22,7 +22,7 @@ import type {
   JobHandle,
 } from '../extensions';
 import { JobStartError } from '../extensions';
-import { desktopCapability, desktopTarget } from '../jobs/desktop-application';
+import { desktopCapability, desktopProof, desktopTarget } from '../jobs/desktop-application';
 import {
   launchIdentityAsync,
   mapAssetVerification,
@@ -49,6 +49,7 @@ import { nodeFfiAsset } from '../platform/native-ffi';
 import { runtimeEnvironment } from '../platform/runtime';
 import { parseShellCommandInput, shellGuiSchema } from '../shell-input';
 import { AgentError } from '../storage/types';
+import { createComputerTool } from '../tools/computer';
 import type { GitWorktreeHost } from '../tools/git-worktree';
 import { parseWorktreeAssetManifest } from '../tools/git-worktree/asset-manifest';
 import { parseWorktreeRootRequest } from '../tools/git-worktree/execution-root';
@@ -124,6 +125,7 @@ export interface ShellConfigurationOptions {
   };
 }
 export const shellToolIds = [
+  'computer.execute',
   'shell.execute',
   'shell.launch',
   'shell.read',
@@ -759,6 +761,7 @@ async function prepareNativeGitBash(shell: string, needsWorktree: boolean, signa
 }
 
 export async function createShellConfiguration(input: {
+  computerExecutor?: Parameters<typeof createComputerTool>[0];
   desktopEnabled?: () => boolean;
   desktopAccess?: () => Promise<boolean>;
   workspaceRoot: string;
@@ -1103,6 +1106,7 @@ export async function createShellConfiguration(input: {
     let stagedRuntime: Promise<StagedBash> | undefined;
     const desktopCli = options.env.KITE_AGENT_DESKTOP ?? host?.desktopCli;
     const usesDesktop = (command: string) =>
+      command.startsWith('computer_execute ') ||
       /\$(?:\{)?(?:env:)?KITE_AGENT_DESKTOP\b|%KITE_AGENT_DESKTOP%/i.test(command) ||
       (!!desktopCli && command.includes(desktopCli));
     const desktopDisabled = () => !!input.desktopEnabled && !input.desktopEnabled();
@@ -1190,6 +1194,12 @@ export async function createShellConfiguration(input: {
     const job = await makeJob();
     const handleOwners = new WeakMap<JobHandle, JobDefinition>();
     const extension = createShellExtension({
+      ...(selected.includes('computer.execute') &&
+      macosGui &&
+      host?.desktopCli &&
+      input.computerExecutor
+        ? { computer: createComputerTool(input.computerExecutor, input, cwd) }
+        : {}),
       ...(host ? { permissionsSchema } : {}),
       ...(macosGui ? { macosGui: true as const } : {}),
       ...(native ? { windowsNativeGitBash: true as const } : {}),
@@ -1477,6 +1487,8 @@ export async function createShellConfiguration(input: {
                 if (!launch) throw new AgentError('shell_asset_changed');
               }
             }
+            if (command.startsWith('computer_execute ') && (!parsed.gui || !desktopProof(context)))
+              throw new AgentError('computer_target_unavailable');
             const desktopCommand = usesDesktop(command);
             if (desktopCommand && desktopDisabled())
               throw new AgentError('computer_control_disabled');
@@ -1685,6 +1697,10 @@ export async function createShellConfiguration(input: {
         request: AuthorizationRequest,
         policy?: Readonly<PermissionPolicySnapshot>,
       ): Promise<Partial<CapabilityDescription> | undefined> {
+        if (request.kind === 'tool' && request.definitionId === 'computer.execute')
+          return desktopDisabled()
+            ? { hardAllowed: false, denialReason: 'computer_control_disabled' }
+            : { macosGuiShell: true, executionScope: nativeScope };
         const change = await rootAuthorization(request);
         if (change === null)
           return { hardAllowed: false, denialReason: 'worktree_execution_root_unavailable' };
@@ -1800,6 +1816,13 @@ export async function createShellConfiguration(input: {
         if (!shellCommandKind(request)) return undefined;
         const value = commandRequest(request, !!host);
         if (!value) return { hardAllowed: false, denialReason: 'invalid_shell_arguments' };
+        if (
+          value.command.startsWith('computer_execute ') &&
+          (!value.gui ||
+            value.workdir ||
+            !desktopTarget(value.command, value.guiApplicationName, host?.desktopCli))
+        )
+          return { hardAllowed: false, denialReason: 'computer_target_unavailable' };
         if (usesDesktop(value.command) && desktopDisabled())
           return { hardAllowed: false, denialReason: 'computer_control_disabled' };
         if (value.gui && !macosGui)

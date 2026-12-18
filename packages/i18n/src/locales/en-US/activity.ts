@@ -1,4 +1,13 @@
 export default {
+  'computerClick': 'Click “{0}”',
+  'computerLaunch': 'Launch {0}',
+  'computerAccess': 'Check accessibility access',
+  'computerIntent': 'Intent: {0}',
+  'computerNone': 'No desktop action',
+  'computerSet': 'Fill “{0}”',
+  'computerSave': 'Verified {0} on disk',
+  'computerOpen': 'Open {0}',
+  'computerSnapshot': 'Inspect the {0} window',
   'toolSourceNotFound': 'No matching service. Check the service name.',
   'toolSourceAmbiguous': 'Several services match. Use the service ID.',
   'toolSearchLimit': 'The result limit must be an integer from 1 to {0}.',

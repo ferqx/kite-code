@@ -229,7 +229,9 @@ export function createDefaultPermissionConfiguration(options: {
     return managed;
   };
   const isShellCapability = (entry: CapabilityIdentity) =>
-    ['shell.execute', 'shell.launch', 'shell.command'].includes(entry.definitionId);
+    ['computer.execute', 'shell.execute', 'shell.launch', 'shell.command'].includes(
+      entry.definitionId,
+    );
   async function persistedPolicy(
     request: Parameters<NonNullable<RuntimeOptions['permissions']>['authorize']>[0],
     allowed: readonly CapabilityIdentity[],

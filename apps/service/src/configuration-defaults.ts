@@ -18,6 +18,7 @@ export function ordinaryHostConfigurationDefaults(
   browserAllowed = true,
   unifiedBrowser = false,
   gitWorktreeAvailable = true,
+  computerAvailable = false,
 ) {
   return {
     ...defaultConfiguration,
@@ -30,7 +31,11 @@ export function ordinaryHostConfigurationDefaults(
         'files.write',
         'files.edit',
         ...(shellAvailable
-          ? shellToolIds.filter((id) => id !== 'git.worktree' || gitWorktreeAvailable)
+          ? shellToolIds.filter((id) =>
+              id === 'computer.execute'
+                ? computerAvailable
+                : id !== 'git.worktree' || gitWorktreeAvailable,
+            )
           : []),
         'web_fetch',
         ...(browserAllowed && unifiedBrowser ? ['browser.execute'] : []),

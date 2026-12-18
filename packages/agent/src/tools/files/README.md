@@ -58,6 +58,8 @@ Blob 去重不等于所有模型请求零复制：现有完整 ModelInput 封存
 
 ### 当前验证与性能
 
+收集 Sharp 随包资源时先将依赖清单解析到真实路径，再从所属包位置查找传递依赖，确保嵌套符号链接下的依赖也随 Service 分发。
+
 Desktop 开发版的看图进程使用该 Service 构建代的固定模块解析入口，以便独立 Electron Node 进程加载 Sharp。该入口属于同一组受保护资产，工作区输入仍只提供图片字节。[Electron Node 回归](../../../../../tests/e2e/electron-node-runtime.test.ts)从开发版生成的 Service 入口执行看图并核结果中的 PNG。
 
 2026-11-04，Linux x64／Bun1.4.4，[POSIX 监督器回归](../../../test/isolated/files/image-process-posix.test.ts)在修复前分别复现无 PID 的启动失败误封后续读取、stdin 结束回调之后的未处理 EPIPE，以及大量输出越限后的 close 等待互锁；修复后5项27断言通过。覆盖独立延迟 close 后的排队／后续恢复、真实 Writable 的回调与 error 顺序、真实子进程提前退出时的16MiB输入写入、stdout／stderr 各9MiB越限及随后正常协议往返，并保留 close 证明缺失时的全局拒绝。故障注入不启动或遗留实际故障进程，协议往返使用固定 PNG，不代替 Sharp 解码。首次仅运行该监督器文件时未安装仓库依赖；后续完整验证见下一段。

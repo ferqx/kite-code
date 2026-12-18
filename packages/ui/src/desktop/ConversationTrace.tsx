@@ -2,6 +2,7 @@ import { ArrowDown01Icon, BulbIcon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { Fragment, type ReactNode, useEffect, useId, useLayoutEffect, useRef } from 'react';
 import { browserControlIcon } from './browser-control-icon';
+import { ComputerToolStep } from './ComputerToolStep';
 import { NativeButton } from './components/ui/button';
 import {
   Trace,
@@ -39,6 +40,25 @@ export const isImageViewTool = (message: Message) =>
 
 export const isImageGenerationTool = (message: Message) =>
   message.role === 'tool' && message.toolName === 'generate_image';
+
+export function isComputerStep(message: Message | undefined) {
+  return (
+    !!message &&
+    message.role === 'tool' &&
+    message.toolName === 'computer_execute' &&
+    !!message.computerScript &&
+    !!message.target &&
+    !message.approval &&
+    !message.toolStopping &&
+    !message.decisionRefresh &&
+    // The host keeps the verified request during live-to-receipt handoff.
+    // An actual unknown outcome has its own recovery row.
+    ((message.executionUnconfirmed && message.status === undefined) ||
+      message.status === 'queued' ||
+      message.status === 'running' ||
+      (message.status === 'completed' && message.dispatchCommitted !== false))
+  );
+}
 
 export const isConversationTraceStep = (message: Message) =>
   message.role === 'thinking' || (message.role === 'tool' && !isStandaloneTraceTool(message));
@@ -172,7 +192,7 @@ export function ConversationTrace({
   // Late reads can temporarily hide a step. Once this segment has a group
   // disclosure it owns that disclosure until the segment itself is retired.
   const committedGroup = useRef(false);
-  const grouped = steps.length > 1 || committedGroup.current;
+  const grouped = steps.length > 1 || committedGroup.current || isComputerStep(first);
   useLayoutEffect(() => {
     if (steps.length > 1) committedGroup.current = true;
   }, [steps.length]);
@@ -252,13 +272,22 @@ export function ConversationTrace({
           >
             {steps.map((step) => {
               const stepKey = step.presentationKey ?? step.id;
+              const detailKey = `activity:${stepKey}`;
               if (step.role === 'tool')
                 return (
                   <Fragment key={stepKey}>
-                    {renderTool(
-                      step,
-                      detailsOpen,
-                      grouped ? undefined : (interactionTitle ?? completedTitle),
+                    {isComputerStep(step) ? (
+                      <ComputerToolStep
+                        step={step}
+                        open={expanded[detailKey] === true}
+                        onToggle={(next) => onToggle(detailKey, next)}
+                      />
+                    ) : (
+                      renderTool(
+                        step,
+                        detailsOpen,
+                        grouped ? undefined : (interactionTitle ?? completedTitle),
+                      )
                     )}
                   </Fragment>
                 );

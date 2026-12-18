@@ -2,6 +2,7 @@ import {
   BookOpen01Icon,
   BotIcon,
   BubbleChatIcon,
+  ComputerIcon,
   Edit02Icon,
   File01Icon,
   Folder01Icon,
@@ -745,6 +746,8 @@ export function toolIcon(message: Message) {
     case 'edit_file':
     case 'write_file':
       return Edit02Icon;
+    case 'computer_execute':
+      return ComputerIcon;
     case 'browser_execute':
       return browserControlIcon;
     case 'web_search':

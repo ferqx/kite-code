@@ -1387,9 +1387,17 @@ test('turn previews keep verified siblings across delayed reads, retries and unr
     const summary = f.host.querySelector<HTMLButtonElement>('.turn-diff-toggle')!;
     expect(summary.textContent).toContain('正在读取');
     await act(async () => summary.click());
+    const folded = () =>
+      f.host.querySelectorAll<HTMLButtonElement>(
+        '.turn-diff-heading > button[aria-expanded="false"]',
+      );
+    expect(folded()).toHaveLength(2);
+    for (const toggle of folded()) await act(async () => toggle.click());
     expect(f.host.textContent).toContain('无法读取历史快照');
     await act(async () => slow.resolve());
     expect(summary.textContent).toContain('3 个文件');
+    expect(folded()).toHaveLength(1);
+    await act(async () => folded()[0]!.click());
     await act(async () =>
       f.host.querySelector<HTMLButtonElement>('.turn-diff-list > button')!.click(),
     );

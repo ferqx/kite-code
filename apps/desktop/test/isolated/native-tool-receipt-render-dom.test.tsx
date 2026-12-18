@@ -40,6 +40,7 @@ type Mode =
   | 'write-readonly-unavailable-diff'
   | 'edit-diff'
   | 'group-diff'
+  | 'empty-file-diff'
   | 'failed-diff'
   | 'unknown-diff'
   | 'known'
@@ -61,7 +62,7 @@ type Mode =
 function fixture(mode: Mode, testDiagnostics = false) {
   const webSearch = mode.startsWith('web-search');
   const isDiff = mode.endsWith('-diff');
-  const groupedDiff = mode === 'group-diff';
+  const groupedDiff = mode === 'group-diff' || mode === 'empty-file-diff';
   const isImage = mode === 'image' || mode === 'image-batch' || mode === 'generated';
   const inTurn =
     mode === 'web-search-trace' ||
@@ -695,14 +696,24 @@ function fixture(mode: Mode, testDiagnostics = false) {
             return {
               kind: 'fileChanges.detail',
               changeId: request.changeId,
-              turn: {
-                status: 'changed',
-                created: false,
-                added: 2,
-                removed: 1,
-                truncated: false,
-                text: '@@ -1 +1,2 @@\n-previous\n+current\n+extra',
-              },
+              turn:
+                mode === 'empty-file-diff'
+                  ? {
+                      status: 'changed',
+                      created: true,
+                      added: 0,
+                      removed: 0,
+                      truncated: false,
+                      text: '',
+                    }
+                  : {
+                      status: 'changed',
+                      created: false,
+                      added: 2,
+                      removed: 1,
+                      truncated: false,
+                      text: '@@ -1 +1,2 @@\n-previous\n+current\n+extra',
+                    },
             };
           if (isDiff)
             return new Promise<NativeResult>((resolve, reject) =>
@@ -1549,6 +1560,27 @@ test('Native rechecks file opening eligibility after returning to the session', 
     expect(link()?.textContent).toBe('same.txt');
     await act(async () => link()?.click());
     expect(f.requests.some((request) => request.method === 'fileChanges.open')).toBe(false);
+  } finally {
+    await f.close();
+  }
+});
+
+test('Native turn footer and folded file row show +0 for a confirmed empty file', async () => {
+  const f = fixture('empty-file-diff');
+  try {
+    await f.render();
+    await f.flush();
+    const summary = f.host.querySelector<HTMLButtonElement>('.turn-diff-toggle')!;
+    expect(summary.getAttribute('aria-expanded')).toBe('false');
+    expect(summary.textContent).toContain('1 个文件');
+    expect(summary.querySelector('.turn-diff-counts')?.textContent).toBe('+0');
+    await act(async () => summary.click());
+    const preview = f.host.querySelector<HTMLButtonElement>('.turn-diff-heading > button')!;
+    expect(f.host.querySelector('.turn-diff-file .turn-diff-counts')?.textContent).toBe('+0');
+    expect(preview.getAttribute('aria-expanded')).toBe('false');
+    expect(f.host.querySelector('.turn-diff-file')?.textContent).not.toContain('空文件');
+    await act(async () => preview.click());
+    expect(f.host.querySelector('.turn-diff-file')?.textContent).toContain('空文件');
   } finally {
     await f.close();
   }

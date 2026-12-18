@@ -114,6 +114,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
     shellForSession,
     task,
     gitWorktreeAvailable,
+    computerAvailable,
     configurationDefaults,
     resolveModel,
     permissionConfiguration,
@@ -367,6 +368,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
               browser.available,
               !!options.desktopBrowser,
               gitWorktreeAvailable(runShellOptions),
+              computerAvailable(runShellOptions),
             )
           : configurationDefaults;
       const effective = resolveConfiguration({
@@ -714,6 +716,10 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       const modelHiddenToolIds = [
         ...new Set([
           ...(selection?.inheritedModelHiddenToolIds ?? []).filter((id) => toolIds.includes(id)),
+          ...(toolIds.includes('computer.execute') &&
+          !processBindings.controls.enabled('computer-use')
+            ? ['computer.execute']
+            : []),
           ...(unifiedBrowser && !browserCodeVisible ? ['browser.execute'] : []),
           ...browserInternalTools.filter((id) => unifiedBrowser || toolIds.includes(id)),
           ...((!recovery || recovery.agentWaitHidden) && toolIds.includes('task.events')
@@ -820,6 +826,7 @@ export function createRunBinding(processBindings: ReturnType<typeof createBindin
       const worktreeHost = createWorktreeHost(() => processBindings.policyRuntime);
       const makeShell = (workspaceRoot: string) =>
         createShellConfiguration({
+          computerExecutor: browser.computerExecutor,
           desktopEnabled: () => processBindings.controls.enabled('computer-use'),
           desktopAccess: options.computerAccess,
           workspaceRoot,

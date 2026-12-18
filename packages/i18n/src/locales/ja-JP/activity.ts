@@ -1,4 +1,13 @@
 export default {
+  'computerClick': '「{0}」をクリック',
+  'computerLaunch': '{0} を起動',
+  'computerAccess': 'アクセシビリティ権限を確認',
+  'computerIntent': '目的：{0}',
+  'computerNone': 'デスクトップ操作なし',
+  'computerSet': '「{0}」に入力',
+  'computerSave': '{0} のディスクへの保存を確認',
+  'computerOpen': '{0} を開く',
+  'computerSnapshot': '{0} のウィンドウを確認',
   'toolSourceNotFound': '該当するサービスがありません。サービス名を確認してください。',
   'toolSourceAmbiguous': '同名のサービスが複数あります。サービス ID を使用してください。',
   'toolSearchLimit': '件数は 1 から {0} までの整数にしてください。',

@@ -227,6 +227,13 @@ export function createBindings(
   const task = createTaskConfiguration(childRoles);
   const gitWorktreeAvailable = (shell: ShellConfigurationOptions | undefined) =>
     shell?.windows?.kind !== 'powershell' || !!shell.windows.gitExecutable;
+  const computerAvailable = (shell: ShellConfigurationOptions | undefined) =>
+    !!browser.computerExecutor &&
+    shell?.platform === 'darwin' &&
+    !!shell.host?.macosGui &&
+    !!shell.host.desktopCli &&
+    !shell.host.protectedRoots.length &&
+    !shell.host.protectedFiles?.length;
   const configurationDefaults = options.ordinaryHostTools
     ? ordinaryHostConfigurationDefaults(
         options.shell !== undefined,
@@ -234,6 +241,7 @@ export function createBindings(
         browser.available,
         options.desktopBrowser !== undefined,
         gitWorktreeAvailable(shellOptions),
+        computerAvailable(shellOptions),
       )
     : defaultConfiguration;
   const planning = createPlanningValidation(
@@ -847,6 +855,7 @@ export function createBindings(
     shellForSession,
     task,
     gitWorktreeAvailable,
+    computerAvailable,
     configurationDefaults,
     resolveModel,
     permissionConfiguration,

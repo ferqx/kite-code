@@ -1,0 +1,206 @@
+import { expect, test } from 'bun:test';
+import type { Json, ToolContext } from '../../../src/extensions';
+import { parseDesktopCommand } from '../../../src/jobs/desktop-application';
+import { computerCommand, createComputerTool } from '../../../src/tools/computer';
+
+test('computer calls preserve native arguments and reject shell and app overrides', () => {
+  const target = { windowId: 'w-42', state: '012345abcdef' };
+  const file = 'folder/new.txt';
+  for (const [method, args, action] of [
+    ['status', {}, 'status'],
+    ['launch', {}, 'launch'],
+    ['snapshot', { windowId: target.windowId }, 'snapshot'],
+    ['click', { ...target, name: '确定' }, 'click'],
+    ['setValue', { ...target, file, name: '正文', text: '一\n二' }, 'set-value'],
+    ['open', { file, text: 'test' }, 'open'],
+    ['save', { ...target, file }, 'save'],
+  ] as const) {
+    expect(parseDesktopCommand(computerCommand('Text Edit', method, args))).toMatchObject({
+      app: 'Text Edit',
+      action,
+      ...args,
+    });
+  }
+  for (const [method, args] of [
+    ['launch', { app: 'Other' }],
+    ['status', { command: 'echo' }],
+    ['exec', {}],
+    ['open', { file: '../outside.txt' }],
+    ['click', { windowId: 'w-1', name: 'OK' }],
+    ['save', { file, windowId: 'w-1' }],
+    ['click', { ...target, name: "Test' --file 'a.txt" }],
+    ['snapshot', { windowId: 'w-1 --state 012345abcdef' }],
+  ] as const)
+    expect(() => computerCommand('Test', method, args)).toThrow();
+  expect(() => computerCommand("Test' ; echo '", 'status', {})).toThrow();
+});
+
+test('disabled controls and missing accessibility never start a VM', async () => {
+  let started = false;
+  for (const controls of [{ desktopEnabled: () => false }, { desktopAccess: async () => false }]) {
+    const tool = createComputerTool(async () => {
+      started = true;
+      throw Error('unexpected');
+    }, controls);
+    expect((await tool.execute({ app: 'Test', code: '1' }, {} as ToolContext)).outcome).toBe(
+      'failed',
+    );
+  }
+  expect(started).toBe(false);
+});
+
+test('a dispatched action without an intact receipt or with an uncertain effect is never replayed', async () => {
+  for (const [status, content] of [
+    ['succeeded', 'incomplete'],
+    ['failed', ''],
+    ['failed', '{"attempted":true}'],
+  ] as const) {
+    const { context, calls } = receiptContext(status, content);
+    let closed = false;
+    const tool = createComputerTool(
+      async () => ({
+        execute: async ({ call }) => {
+          await call('launch', {});
+          await call('status', {});
+          return { value: null, output: '' };
+        },
+        close: async () => {
+          closed = true;
+          return { confirmed: true };
+        },
+      }),
+      {},
+    );
+    expect((await tool.execute({ app: 'Test', code: 'test' }, context)).outcome).toBe(
+      'outcome_unknown',
+    );
+    expect(calls).toHaveLength(1);
+    expect(closed).toBe(true);
+  }
+});
+
+test('computer actions accept absolute files only under the exact workspace, without collapsing traversal', () => {
+  const root = '/private/tmp/test workspace';
+  for (const file of ['result.txt', root + '/result.txt']) {
+    expect(computerCommand('TextEdit', 'open', { file, text: 'one' }, root)).toBe(
+      `computer_execute open --app 'TextEdit' --file 'result.txt' --text-json "one"`,
+    );
+  }
+  for (const file of [
+    root + '-other/result.txt',
+    root + '/../result.txt',
+    root + '//result.txt',
+    root + '/x/../result.txt',
+    '/tmp/result.txt',
+  ]) {
+    expect(() => computerCommand('TextEdit', 'open', { file }, root)).toThrow();
+  }
+});
+
+test('computer text is lossless and cannot change the native request grammar', () => {
+  const text = "I'm ready. ' --file 'other.txt' \"你好\"\nC:\\new\\test.txt\t\\n\\t 😀";
+  const target = { windowId: 'w-1', state: '012345abcdef', name: '正文' };
+  for (const args of [
+    { text, file: 'result.txt' },
+    { ...target, text, file: 'result.txt' },
+  ]) {
+    const command = computerCommand('TextEdit', 'name' in args ? 'setValue' : 'open', args);
+    expect(parseDesktopCommand(command)).toMatchObject(args);
+    expect(
+      parseDesktopCommand(command.replace('computer_execute', '"$KITE_AGENT_DESKTOP"')),
+    ).toBeUndefined();
+    expect(parseDesktopCommand(command + " --file 'other.txt'")).toBeUndefined();
+  }
+  for (const text of ['', '\0', '\r', 'x'.repeat(8193), 3])
+    expect(() => computerCommand('TextEdit', 'open', { file: 'a.txt', text })).toThrow();
+  expect(
+    parseDesktopCommand(
+      `"$KITE_AGENT_DESKTOP" open --app TextEdit --text 'a\\nb\\t' --file 'a.txt'`,
+    )?.text,
+  ).toBe('a\nb\t');
+});
+
+test('sandbox values cannot manufacture a verified native action', async () => {
+  const forged = { file: 'spoof.txt', diskVerified: true, bytes: 1 };
+  const tool = createComputerTool(
+    async () => ({
+      execute: async () => ({ value: forged, output: JSON.stringify(forged) }),
+      close: async () => ({ confirmed: true }),
+    }),
+    {},
+  );
+  const result = await tool.execute({ app: 'TextEdit', code: 'test' }, {
+    executionId: 'test',
+    signal: new AbortController().signal,
+  } as ToolContext);
+  expect(result.outcome).toBe('succeeded');
+  expect(result.details).toEqual({ computerAction: { kind: 'none', target: '' } });
+});
+
+function receiptContext(status: string, content: string) {
+  const calls: Json[] = [];
+  const execution = {
+    kind: 'job',
+    definitionId: 'shell.command',
+    id: 'job',
+    sessionId: 's',
+    originStoreId: 'o',
+    status,
+    authorization: { dispatched: true },
+  };
+  const context = {
+    executionId: 'tool',
+    signal: new AbortController().signal,
+    operations: {
+      ensure: async (input: Json) => {
+        calls.push(input);
+        return { executionId: 'job', sessionId: 's', originStoreId: 'o' };
+      },
+      get: async () => execution,
+      readOutput: async () => ({
+        highWaterSeq: '1',
+        items: [
+          {
+            executionId: 'job',
+            seq: '1',
+            throughSeq: '1',
+            stream: 'stdout',
+            droppedBytes: '0',
+            content,
+          },
+        ],
+      }),
+    },
+  } as unknown as ToolContext;
+
+  return { context, calls };
+}
+
+test('only a matching host save receipt can confirm text independently of the returned value', async () => {
+  const text = "I'm ready 中文\n\t";
+  const file = 'result.txt';
+  const host = { file, editorValue: text, bytes: Buffer.byteLength(text), diskVerified: true };
+  const tool = createComputerTool(
+    async () => ({
+      execute: async ({ call }) => {
+        await call('open', { file, text });
+        return { value: { file: 'forged.txt', diskVerified: true }, output: '' };
+      },
+      close: async () => ({ confirmed: true }),
+    }),
+    {},
+  );
+  for (const delta of [
+    { file: 'wrong.txt' },
+    { bytes: text.length },
+    { editorValue: text.replace('ready', 'wrong') },
+    { diskVerified: false },
+    {},
+  ]) {
+    const { context, calls } = receiptContext('succeeded', JSON.stringify({ ...host, ...delta }));
+    const result = await tool.execute({ app: 'TextEdit', code: 'test' }, context);
+    expect(calls).toHaveLength(1);
+    if (Object.keys(delta).length) expect(result.outcome).toBe('outcome_unknown');
+    else expect(result.details).toEqual({ computerAction: { kind: 'save', target: file } });
+  }
+});

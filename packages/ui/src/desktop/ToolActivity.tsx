@@ -989,6 +989,13 @@ export function ToolActivity({
                   : undefined;
               return (
                 <>
+                  {!grouped &&
+                    message.toolName === 'computer_execute' &&
+                    message.computerScript && (
+                      <div className="computer-tool-step">
+                        <code>{message.toolName}</code> {message.computerDescription}
+                      </div>
+                    )}
                   {ownSummaryTitle && !ask && !edit && !shell && !webFetchBatch && (
                     <p className="tool-detail-status">{toolTraceTitle(message)}</p>
                   )}

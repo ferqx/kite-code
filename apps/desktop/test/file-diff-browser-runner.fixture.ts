@@ -114,10 +114,25 @@ try {
     assert.ok(Math.abs(toggle.y + toggle.height / 2 - time.y - time.height / 2) < 2);
   };
   await checkPosition();
+  const footerTextStyle = (node: Element) => {
+    const { fontSize, color } = getComputedStyle(node);
+    return { fontSize, color };
+  };
+  assert.deepEqual(
+    await summary.evaluate(footerTextStyle),
+    await page.locator('.message:has(> .turn-diff) > .message-meta time').evaluate(footerTextStyle),
+  );
   assert.match(await summary.innerText(), /2 个文件/);
   assert.match(await summary.innerText(), /差异不完整/);
   assert.equal(await page.locator('.turn-diff-file').count(), 0);
   await summary.click();
+  const previews = page.locator('.turn-diff-heading > button:first-child');
+  assert.equal(await previews.count(), 2);
+  assert.equal(await page.locator('.turn-diff-file .file-diff').count(), 0);
+  for (const preview of await previews.all()) {
+    assert.equal(await preview.getAttribute('aria-expanded'), 'false');
+    await preview.click();
+  }
   await page.getByText('无法读取历史快照。').waitFor();
   await page.locator('.turn-diff-file .file-diff').waitFor();
   assert.equal(await page.getByText('仅显示部分差异').count(), 0);

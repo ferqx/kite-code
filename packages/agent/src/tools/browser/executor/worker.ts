@@ -120,7 +120,7 @@ function call(method: string, args: unknown = null): Promise<unknown> {
 const prepareScript = scriptCells(
   (require('@babel/parser') as typeof import('@babel/parser')).parse,
 );
-interpreter.context.browser = scriptBrowser(call);
+
 interpreter.context.console = Object.freeze({
   log: (...values: unknown[]) => {
     const origin = evaluations.getStore();
@@ -154,6 +154,17 @@ lines.on('line', (line) => {
       frame.batch > batch &&
       typeof frame.code === 'string'
     ) {
+      if (!batch) {
+        if (frame.computer === true) {
+          interpreter.context.computer = Object.freeze(
+            Object.fromEntries(
+              ['status', 'launch', 'snapshot', 'click', 'setValue', 'open', 'save'].map(
+                (method) => [method, (args: unknown = {}) => call(method, args)],
+              ),
+            ),
+          );
+        } else interpreter.context.browser = scriptBrowser(call);
+      }
       batch = frame.batch;
       const origin: Evaluation = { id: batch, open: true };
       active = origin;

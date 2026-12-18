@@ -24,7 +24,12 @@ import {
   nativeShellApplicationName,
   nativeShellCommandChunkBytes,
 } from '../src/tool-messages-bridge';
-import { nativeToolDisplayTarget, nativeToolRequestTarget } from '../src/tool-request-target';
+import {
+  nativeComputerDescription,
+  nativeComputerScript,
+  nativeToolDisplayTarget,
+  nativeToolRequestTarget,
+} from '../src/tool-request-target';
 import { nativeMcpServerName } from './mcp-tool-label';
 import { nativeText } from './native-copy';
 import { nativeToolImages } from './tool-images';
@@ -1161,11 +1166,30 @@ export function nativeToolMessageFact({
     call &&
     execution.toolInput !== undefined &&
     !execution.definitionId.startsWith('shell.') &&
-    nativeToolRequestTarget(call, execution.definitionId, execution.definitionVersion) !==
-      expectedTarget
+    (nativeToolRequestTarget(call, execution.definitionId, execution.definitionVersion) !==
+      expectedTarget ||
+      nativeComputerDescription(call, execution.definitionId, execution.definitionVersion) !==
+        nativeComputerDescription(
+          execution.toolInput,
+          execution.definitionId,
+          execution.definitionVersion,
+        ) ||
+      nativeComputerScript(call, execution.definitionId, execution.definitionVersion) !==
+        nativeComputerScript(
+          execution.toolInput,
+          execution.definitionId,
+          execution.definitionVersion,
+        ))
   )
     call = undefined;
   const details = object(result.details);
+  const computerAction =
+    execution.definitionId === 'computer.execute' &&
+    execution.definitionVersion === '1' &&
+    execution.status === 'succeeded' &&
+    call
+      ? object(details?.computerAction)
+      : undefined;
   // Companion calls have their own receipt for the one atomic publication.
   const fileEditBatchMember =
     execution.definitionId === 'files.edit' &&
@@ -1776,6 +1800,28 @@ export function nativeToolMessageFact({
     (details?.schemaError === 'limit must be an integer between 1 and 20.' ||
       details?.schemaError === 'limit must be an integer between 1 and 100.')
       ? { searchLimit: details.schemaError.endsWith('100.') ? (100 as const) : (20 as const) }
+      : {}),
+    ...(execution.definitionId === 'computer.execute'
+      ? {
+          ...(typeof computerAction?.kind === 'string' &&
+          typeof computerAction.target === 'string' &&
+          computerAction.target.length <= 1024 &&
+          ['none', 'click', 'setValue', 'save', 'open', 'launch', 'snapshot', 'status'].includes(
+            computerAction.kind,
+          )
+            ? { computerAction: { kind: computerAction.kind, target: computerAction.target } }
+            : {}),
+          computerDescription: nativeComputerDescription(
+            call,
+            execution.definitionId,
+            execution.definitionVersion,
+          ),
+          computerScript: nativeComputerScript(
+            call,
+            execution.definitionId,
+            execution.definitionVersion,
+          ),
+        }
       : {}),
     target:
       planWriteTarget ??

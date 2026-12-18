@@ -1616,3 +1616,22 @@
   width: 14px;
   height: 14px;
 }
+
+.kite-client .computer-tool-observed {
+  color: var(--muted-foreground);
+  font-size: 0.9em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kite-client :is(.computer-tool-result, .computer-tool-log) {
+  margin: 3px 0;
+  max-height: 16rem;
+  padding: 8px 12px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--muted);
+  color: var(--foreground);
+  border-radius: 8px;
+  font: 0.9em / 1.55 var(--font-mono, monospace);
+}

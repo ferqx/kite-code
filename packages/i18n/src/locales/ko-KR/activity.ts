@@ -1,4 +1,13 @@
 export default {
+  'computerClick': '“{0}” 클릭',
+  'computerLaunch': '{0} 실행',
+  'computerAccess': '손쉬운 사용 권한 확인',
+  'computerIntent': '목적: {0}',
+  'computerNone': '데스크톱 작업 없음',
+  'computerSet': '“{0}” 입력',
+  'computerSave': '디스크에 저장된 {0} 확인',
+  'computerOpen': '{0} 열기',
+  'computerSnapshot': '{0} 창 확인',
   'toolSourceNotFound': '일치하는 서비스가 없습니다. 서비스 이름을 확인하세요.',
   'toolSourceAmbiguous': '같은 이름의 서비스가 여러 개 있습니다. 서비스 ID를 사용하세요.',
   'toolSearchLimit': '결과 수는 1에서 {0} 사이의 정수여야 합니다.',

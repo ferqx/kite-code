@@ -324,6 +324,8 @@ test('desktop knowledge requires both host and caller Shell capability and stays
           availableCapabilities: allowedCapabilities,
         });
         expect(loaded.body).toContain('KITE_AGENT_DESKTOP');
+        expect(loaded.body).toContain('computer_execute');
+        expect(loaded.body).toContain('await computer.snapshot()');
         expect(loaded.body).toContain('STALE_REF');
         const example = loaded.body.match(/submit `(\{[^\n]+?\})`/);
         expect(JSON.parse(example![1]!)).toEqual({

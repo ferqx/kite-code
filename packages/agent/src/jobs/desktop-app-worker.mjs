@@ -153,7 +153,9 @@ function titles(list) {
   });
 }
 function candidates(list) {
-  list = titles(list);
+  return windowCandidates(titles(list));
+}
+function windowCandidates(list) {
   return {
     windows: list.map(({ id, title, is_focused }) => ({ id, title, focused: is_focused })),
     advice: 'Select the intended --window-id from a fresh snapshot.',
@@ -315,6 +317,10 @@ function main() {
     const data = call('status');
     return { accessibility: data.permissions.accessibility.state, session: data.session.state };
   }
+  // The launchd-owned job can have a different Accessibility grant from the
+  // paired Service. Check here before even opening an application or document.
+  const access = call('status');
+  requireState(access?.permissions?.accessibility?.state === 'granted', 'computer_access_required');
   if (action === 'launch') {
     attempted = true;
     run('/usr/bin/open', ['-g', bundle]);
@@ -390,6 +396,30 @@ function main() {
     }
     throw Error('native_save_unconfirmed');
   }
+  // LaunchServices may replace a transient window before AX can describe it.
+  // Issue open exactly once. Only repeat the read, never a delivered effect.
+  function openDocumentWindow(path, prior = []) {
+    const title = basename(path).normalize();
+    attempted = true;
+    run('/usr/bin/open', ['-g', '-a', bundle, path]);
+    for (let i = 0; i < 12; i++) {
+      pause();
+      const visible = windows().filter((win) => !prior.some((old) => old.id === win.id));
+      let list;
+      try {
+        list = titles(visible);
+      } catch (error) {
+        if (error.message !== 'window_not_found' || failureDetails?.operation !== 'snapshot')
+          throw error;
+        failureDetails = undefined;
+        continue;
+      }
+      const matching = list.filter((win) => win.title?.normalize() === title);
+      requireState(matching.length <= 1, 'ambiguous_document');
+      if (matching.length) return { target: matching[0], list };
+    }
+    throw Error('new_window_unconfirmed');
+  }
   // This job alone owns the transition from an empty file to a fresh background window.
   function createDocument(path, stat) {
     const prior = windows();
@@ -454,17 +484,7 @@ function main() {
       unchanged();
     }
     unchanged();
-    attempted = true;
-    run('/usr/bin/open', ['-g', '-a', bundle, path]);
-    let target;
-    for (let i = 0; i < 12 && !target; i++) {
-      pause();
-      const fresh = titles(windows().filter((w) => !prior.some((p) => p.id === w.id)));
-      const matching = fresh.filter((w) => w.title?.normalize() === title);
-      requireState(matching.length <= 1, 'ambiguous_document');
-      target = matching[0];
-    }
-    requireState(target, 'new_window_unconfirmed');
+    const { target } = openDocumentWindow(path, prior);
     function view() {
       const list = titles(windows());
       requireState(!list.some((w) => w.is_focused), 'user_active');
@@ -500,10 +520,7 @@ function main() {
     if (action === 'open') {
       requireState(stat.size === 0, 'expected_empty_document');
       if (text) return createDocument(path, stat);
-      attempted = true;
-      run('/usr/bin/open', ['-g', '-a', bundle, path]);
-      pause();
-      return candidates(windows());
+      return windowCandidates(openDocumentWindow(path).list);
     }
     const list = titles(windows());
     const selected = observe(list, windowId);
@@ -613,7 +630,27 @@ function main() {
     next.some((w) => !list.some((old) => old.id === w.id))
   )
     return { ...receipt, ...candidates(next) };
-  return { ...receipt, ...summary(observe(next, before.win.id)) };
+  let after = observe(next, before.win.id);
+  if (editing && file) {
+    // TextEdit publishes its edited title controls after the AX value changes.
+    // Return the settled revision without weakening the next save's state check.
+    const deadline = Date.now() + 2500;
+    const initial = after.revision;
+    for (;;) {
+      requireState(after.win.process_instance === before.win.process_instance, 'window_changed');
+      requireState(
+        after.fields.length === 1 && after.fields[0].value === text,
+        'editor_content_changed',
+      );
+      if (!after.win.is_focused || after.revision !== initial || Date.now() >= deadline) break;
+      pause();
+      const current = windows();
+      requireState(!current.some((w) => !list.some((old) => old.id === w.id)), 'window_changed');
+      after = observe(current, before.win.id);
+    }
+    guard(after.win, documentPath().path, 'verify');
+  }
+  return { ...receipt, ...summary(after) };
 }
 try {
   console.log(JSON.stringify(main()));
@@ -625,21 +662,25 @@ try {
       attempted,
       ...failureDetails,
       advice:
-        reason === 'snapshot_required'
-          ? 'No action taken. Read a fresh snapshot and include its --state.'
-          : reason === 'interface_changed'
-            ? 'No action taken. Reobserve and compare the target and values. Continue only if the intended state is intact. Preserve any user changes.'
-            : reason === 'user_active' ||
-                reason === 'saved_content_mismatch' ||
-                reason === 'file_metadata_changed' ||
-                reason === 'file_identity_changed' ||
-                reason === 'editor_content_changed' ||
-                reason === 'document_changed' ||
-                reason === 'document_mismatch'
-              ? 'Stop. User interaction or document conflict. Do not retry, close or overwrite.'
-              : attempted
-                ? 'Effect unknown. Inspect before continuing. Do not repeat.'
-                : 'No action taken. Check the app and control name.',
+        reason === 'save_menu_unavailable'
+          ? 'Save was not dispatched and the document is still empty on disk. Leave the editor open. Ask the user to save the existing document. Do not retype, close or overwrite it.'
+          : reason === 'computer_access_required'
+            ? 'No action taken. Allow Accessibility for the desktop runtime in macOS System Settings.'
+            : reason === 'snapshot_required'
+              ? 'No action taken. Read a fresh snapshot and include its --state.'
+              : reason === 'interface_changed'
+                ? 'No action taken. Reobserve and compare the target and values. Continue only if the intended state is intact. Preserve any user changes.'
+                : reason === 'user_active' ||
+                    reason === 'saved_content_mismatch' ||
+                    reason === 'file_metadata_changed' ||
+                    reason === 'file_identity_changed' ||
+                    reason === 'editor_content_changed' ||
+                    reason === 'document_changed' ||
+                    reason === 'document_mismatch'
+                  ? 'Stop. User interaction or document conflict. Do not retry, close or overwrite.'
+                  : attempted
+                    ? 'Effect unknown. Inspect before continuing. Do not repeat.'
+                    : 'No action taken. Check the app and control name.',
     }),
   );
   process.exitCode = 1;

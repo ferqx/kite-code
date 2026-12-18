@@ -54,6 +54,8 @@ macOS 桌面 `exec_command` 的显式图形请求沿同一原 Job 保存。`gui`
 
 同命令 scope 原样包装现有完整可信 commandDigest，不引入 trim、前缀、别名或脚本等价。同命令人工授权在当前策略允许时复用。Auto 仍要求实际模型批准或已有符合当前调用的模型审核依据。固定危险拒绝和当前权限继续核验。Shell owner 比对真实父定义、命令与规范化范围后构造自身 Job 的 parentProof，并绑定原父 Execution/inputDigest。Tool 的执行期限与 cancellation 保留原完整调用和 ensure 来源。默认风险审核超时结束本次调用，原 Tool 无派发和后续 Job。启动前材料复核只消费已接受的 materialReviewed 事实。
 
+macOS GUI 宿主可以额外注册[计算机控制工具](computer.ts)。`computer.execute` 在独立的隔离进程内运行 JavaScript，每次调用接受 `app`、`code` 和可选的展示说明 `description`，脚本通过 `computer` 访问目标应用。每个动作经受限解析后提交一个附着的 `shell.command`，等待原任务终态并读取完整 JSON 回执。内部文本参数用 JSON 字符串传递，解析后须与调用输入一致。宿主仅依据原生任务回执记录动作，带正文保存时核对文件、编辑器内容、UTF-8 字节数与磁盘验证标记，脚本返回值只作为脚本结果。授权等待不占用脚本执行时间。失败、取消或结果未知时停止，脚本不恢复或重放。代码和日志沿用[执行器](browser/executor/index.ts)的字节与时间上限，每次最多 32 个动作。
+
 `createShellExtension({job})` is a pure factory containing five ordinary Tools and one trusted `shell.command` Job. `shell.execute` 的前后台及内部旧 `shell.launch` 共用普通 `operations.ensure` 和不可变 own-record OperationRef，不嵌套调用另一个 Tool。 Only the registered Job's `start` may start a process. Import/factory/read/wait never create another manager or restart a cold reference. JSON input contains no cwd, environment, executable or guardian authority.
 
 `shell.read` reads the exact own-record ref through generic scoped `operations.readOutput`; pages have fixed 64-bit output cursors/high water and preserve explicit gaps. `shell.wait` timeout leaves the original Job alive. `shell.stop` saves only a cancel-request receipt and the current durable execution fact; it cannot synthesize stopped from acceptance, leader exit or EOF. Actual supervisor `ended`/`unknown` qualification remains in the Job leaf. Original Command retry is an original operation; a new parent execution cannot rebind the same operation key.

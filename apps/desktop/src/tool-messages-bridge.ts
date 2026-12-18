@@ -1,5 +1,10 @@
 import type { ContextEstimate, Execution, Message, Run } from '@kite-ai/client';
-import { nativeToolDisplayTarget, nativeToolRequestTarget } from './tool-request-target';
+import {
+  nativeComputerDescription,
+  nativeComputerScript,
+  nativeToolDisplayTarget,
+  nativeToolRequestTarget,
+} from './tool-request-target';
 
 /** Budget for added command fragments; existing metadata retains the original IPC response cap. */
 export const nativeToolMessagePageBytes = 524288;
@@ -216,6 +221,10 @@ export type NativeToolMessageFact = Pick<
   webFetchBatch?: NonNullable<import('@kite-ai/ui/desktop').Message['webFetchBatch']>;
   /** Display only: verified request fields, a known directory default or the saved plan read location. */
   target?: string;
+  /** From the host's stored ToolResult details, never the sandbox return value. */
+  computerAction?: import('@kite-ai/ui/desktop').Message['computerAction'];
+  computerDescription?: string;
+  computerScript?: string;
   /** Original request presentation is still being verified; never publish a partial tool row. */
   inputPending?: boolean;
   /** Display-only proof from the original completed connection. */
@@ -430,6 +439,8 @@ export type NativeToolExecution = Pick<
 > & {
   mcpDisplay?: Execution['mcpDisplay'];
   inputReady?: boolean;
+  computerDescription?: string;
+  computerScript?: string;
   target?: string;
   planReviewSkipped?: boolean;
   modelRetry?: Execution['modelRetry'];
@@ -568,6 +579,20 @@ export function nativeToolExecution(
           execution,
           run,
         ),
+    ...(definitionId === 'computer.execute'
+      ? {
+          computerDescription: nativeComputerDescription(
+            execution.toolInput,
+            definitionId,
+            definitionVersion,
+          ),
+          computerScript: nativeComputerScript(
+            execution.toolInput,
+            definitionId,
+            definitionVersion,
+          ),
+        }
+      : {}),
     inputReady: execution.toolInput !== undefined,
   };
 }

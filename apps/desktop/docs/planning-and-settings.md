@@ -26,6 +26,12 @@ Kite 源码仓库通过 [项目配置](../../../kite-agent.jsonc) 登记两个�
 
 设置的「集成」分组复用 NativeSkillsSettings 的用户目录读取、版本校验、启停和回读，仅以保留 ID 和内置来源匹配电脑操控及浏览器技能。单项技能停用后引用候选按当前目录过滤，模型目录与执行资格独立。「允许操控电脑」与「允许控制浏览器」的执行限制由[服务端](../../service/src/control-settings.ts)按当前用户设置核验。电脑操控页及技能详情在窗口重新聚焦时重读服务端核验的状态，仅当 macOS 主动启用 computer-use 收到 computer_access_required 时，主进程优先启动随包程序的原生引导，失败时打开固定的辅助功能授权列表，保留原错误和手动路径。读取、重新聚焦及关闭技能均不跳转。
 
+在明确授权调用付费模型和操作本机应用时，可用 `NODE_ENV=production bun apps/desktop/test/native-computer-runner.fixture.ts live-openai`。此模式从本机配置选择唯一已启用的 OpenAI 官方 Responses 路由 `gpt-6.1-terra`，使用现有凭据和隔离的完全访问测试工作区。模型自主操作计算器和文本编辑。驱动在执行中约每 150 毫秒只读采样，默认不点击分组或步骤。轮次结束后退出并重开 Electron，读取同一会话，不重复发起任务。[结果核对](../test/native-computer-evidence.fixture.ts)核对执行中、完成和重开后的分组折叠状态及原始模型调用。显式追加 `--inspect-results` 后，驱动才会在轮次完成后和重开后单独执行交互测试，核对步骤顺序、描述、脚本返回值、相邻结果和展开收起动画。[特殊字符样本](../test/native-computer-text.fixture.ts)覆盖单双引号、反斜杠、换行、制表符、中文与表情，按原生请求、编辑器回执、磁盘字节和读回正文比对。
+
+[电脑操控实窗验证](../test/native-computer-runner.fixture.ts)使用隔离资料、回环模型和实际 Electron、Service、计算器与文本编辑。仅在明确要操作本机应用时运行 `NODE_ENV=production bun apps/desktop/test/native-computer-runner.fixture.ts document`。可将末尾参数换为 `click`（从零开始点击 7、8）、`foreground`（夹具先把新文稿放到前台，再分步输入和保存）或 `save`（后台独立保存，检查自动写盘或明确的未保存结果，保存菜单不可用时核对独立错误行和文件仍为空）。夹具输出临时目录，[驱动](../test/native-computer-driver.fixture.ts)从聊天框发送并观察工具和轮次终态。
+
+macOS arm64 实测两次点击后先后读到 7、78，再次读取仍为 78。新文稿后台一体操作和前台分步保存均独立回读了两行文本的 39 个 UTF-8 字节。后台分步输入已在编辑器回读，10 秒等待期内文件仍为空，保存菜单不可用时没有报告成功。之后独立复查磁盘，应用已写入相同的 39 字节。测试使用受控模型，未验证外部模型的操作选择。
+
 Skills 详情按名称、简介、独立滚动的 Markdown 正文及来源展示，正文不受旧设置说明的小字号和弱化文字色覆盖。内置 `browser-use` 和 `computer-use` 按服务保留的内置 ID明确标为“内置技能”，其他未记录来源不猜测。全局目录的能力快照不等于实际Run能力，列表和详情不据此显示“可用／不可用”徽标，也不判定功能“已提供／未提供”；禁用保留“已禁用”，配置或读取异常保留“需处理”和中文原因。详情不展示“所需功能”等工具依赖信息，实际Run依赖门禁保持。标题栏返回列表，Esc 优先关闭菜单或确认框。完整分页、原条目身份与失效恢复仍由内部观察核实。
 
 [正文 reader](../electron/skill-catalogue-reads.ts)使用独立read ID与真实attach generation／Store，另经 `settings.skills.document` 和 `.close` 固定原技能、版本和目录revision；迟到、替换及关闭只影响所属读取，不与目录分页共用取消租约。Renderer使用共享闭合正文verifier，明确打开详情才读取，移除frontmatter后交由公共Markdown呈现；不执行示例或提供文件／资源读取权限。已核同一目录revision的正文刷新保留视口和阅读位置，失败正文可沿刷新重读；不同技能与版本重置正文视口。来源变化、换版、目录失格或Store变化不能把旧正文发布到新详情，正文读取失败通过统一错误 Toast 说明，刷新恢复入口保持原位。持续取舍见[正文预览决定](../../../.agents/notes/implemented/feature/2026-11-04-native-skill-document-preview.md)。

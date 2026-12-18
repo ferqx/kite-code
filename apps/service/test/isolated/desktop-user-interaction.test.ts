@@ -13,6 +13,8 @@ function simulate(
   options: {
     state?: string;
     watching?: boolean;
+    denied?: boolean;
+    delayedEdit?: 'title' | 'content';
     extraGroup?: boolean;
     edit?: boolean;
     buttonName?: string;
@@ -42,14 +44,22 @@ function simulate(
     name: options.buttonName ?? 'Next',
     state: options.state,
   };
-  let clicks = 0;
+  let clicks = 0,
+    readsAfterEdit = 0;
   let result: { reason?: string; state?: string; attempted?: boolean } = {};
   function execFileSync(program: string, args: string[]) {
     if (program === '/bin/ps') return '/App/Contents/MacOS/App';
-    if (program === '/usr/bin/osascript' && options.edit) return 'document_mismatch';
+    if (program === '/usr/bin/osascript' && options.edit && !options.delayedEdit)
+      return 'document_mismatch';
     if (program === '/usr/bin/osascript')
       return options.nativeClose ? 'window_close_denied' : 'ready';
     const action = args[0];
+    if (action === 'status')
+      return JSON.stringify({
+        ok: true,
+        command: action,
+        data: { permissions: { accessibility: { state: options.denied ? 'denied' : 'granted' } } },
+      });
     if (options.failure)
       return JSON.stringify({
         command: action,
@@ -60,6 +70,7 @@ function simulate(
           disposition: { delivery: 'not_delivered', retry: 'safe' },
         },
       });
+    if (clicks && options.delayedEdit && action === 'snapshot') readsAfterEdit++;
     const button = {
       role: 'button',
       name: options.buttonName ?? 'Next',
@@ -77,8 +88,15 @@ function simulate(
           name: 'Body',
           ref_id: '@s123:e3',
           available_actions: ['SetValue'],
-          value: options.edit ? '' : (options.value ?? 'original'),
+          value: readsAfterEdit
+            ? readsAfterEdit > 1 && options.delayedEdit === 'content'
+              ? 'user edit'
+              : 'hello'
+            : options.edit
+              ? ''
+              : (options.value ?? 'original'),
         },
+        ...(readsAfterEdit > 1 ? [{ role: 'statictext', name: 'Edited' }] : []),
         ...(options.dialog ? [{ role: 'sheet' }] : []),
       ],
     };
@@ -93,6 +111,7 @@ function simulate(
   }
   runInNewContext(source, {
     process: { argv: ['worker', JSON.stringify(command)], cwd: () => '/private' },
+    Atomics: { wait: () => {} },
     console: {
       log: (out: string) => {
         result = JSON.parse(out);
@@ -135,6 +154,8 @@ function documentJob(
     | 'closed'
     | 'wrong_url'
     | 'disk'
+    | 'transient'
+    | 'never_ready'
     | 'later_replace',
 ) {
   const target = { id: 'w-7', title: 'new.txt', pid: 1, process_instance: 'original' };
@@ -146,10 +167,11 @@ function documentJob(
     action: 'open',
     file: target.title,
     workspace: '/workspace',
-    text: '本次正文',
+    text: change === 'transient' || change === 'never_ready' ? '' : '本次正文',
   };
   const effects: string[] = [];
   let opened = false;
+  let observations = 0;
   let typed = false;
   let result: { reason?: string; editorValue?: string } = {};
   const time = Date.now();
@@ -174,10 +196,15 @@ function documentJob(
     }
     const action = args[0];
     let data: unknown;
-    if (action === 'list-windows') {
+    if (action === 'status') data = { permissions: { accessibility: { state: 'granted' } } };
+    else if (action === 'list-windows') {
+      if (change === 'never_ready' || (change === 'transient' && observations++ === 0))
+        return JSON.stringify({ ok: true, command: action, data: [{ ...target, title: '' }] });
       const present = (opened || change === 'existing') && !(typed && change === 'closed');
       data = present ? [{ ...target, is_focused: typed && change === 'front' }] : [];
     } else if (action === 'snapshot') {
+      if (change === 'transient' || change === 'never_ready')
+        return JSON.stringify({ ok: false, command: action, error: { code: 'WINDOW_NOT_FOUND' } });
       const value = typed ? (change === 'typing' ? '用户输入' : command.text) : '';
       data = {
         complete: true,
@@ -292,5 +319,37 @@ test('standalone entry rejects a same-title document with a different AXDocument
   expect(simulate({ ...options, state })).toMatchObject({
     clicks: 0,
     result: { reason: 'document_mismatch', attempted: false },
+  });
+});
+
+test('a denied grant in the GUI job prevents actions even after a successful observation', () => {
+  const state = simulate().result.state!;
+  expect(simulate({ state, denied: true })).toMatchObject({
+    clicks: 0,
+    result: { reason: 'computer_access_required', attempted: false },
+  });
+});
+
+test('opening a document observes replacement windows without reopening or typing', () => {
+  expect(documentJob('transient')).toMatchObject({
+    effects: ['open'],
+    result: { windows: [{ id: 'w-7', title: 'new.txt' }] },
+  });
+  expect(documentJob('never_ready')).toMatchObject({
+    effects: ['open'],
+    result: { attempted: true, reason: 'new_window_unconfirmed' },
+  });
+});
+
+test('document input observes the delayed edited title and retains any intervening user edit', () => {
+  const edit = { edit: true, watching: true, buttonName: 'Body' };
+  const state = simulate(edit).result.state!;
+  expect(simulate({ ...edit, state, delayedEdit: 'title' })).toMatchObject({
+    clicks: 1,
+    result: { values: ['hello', 'Edited'] },
+  });
+  expect(simulate({ ...edit, state, delayedEdit: 'content' })).toMatchObject({
+    clicks: 1,
+    result: { reason: 'editor_content_changed', attempted: true },
   });
 });

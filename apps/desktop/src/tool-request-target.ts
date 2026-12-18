@@ -31,6 +31,7 @@ const versions: Readonly<Record<string, readonly string[]>> = {
   'skills.load': ['1'],
   'skills.resource': ['1'],
   'browser.execute': ['1'],
+  'computer.execute': ['1'],
 };
 
 type ToolTargetExecution = Pick<
@@ -106,6 +107,29 @@ function bounded(value: string): string {
   return points.join('');
 }
 
+export function nativeComputerDescription(input: unknown, id: string, version: string) {
+  if (!nativeComputerScript(input, id, version)) return;
+  const { description } = input as Record<string, unknown>;
+  if (typeof description === 'string' && description.length <= 240)
+    return description.replace(/[\p{Cc}\p{Bidi_Control}]/gu, ' ').trim() || undefined;
+  return undefined;
+}
+
+export function nativeComputerScript(input: unknown, id: string, version: string) {
+  if (id !== 'computer.execute' || version !== '1' || !input || typeof input !== 'object') return;
+  const { app, code } = input as Record<string, unknown>;
+  if (
+    typeof app !== 'string' ||
+    !app.trim() ||
+    app.length > 200 ||
+    typeof code !== 'string' ||
+    !code.trim() ||
+    code.length > 16384
+  )
+    return;
+  return code;
+}
+
 /** Display only: the caller must first verify the original Execution identity and input.
  * A target never grants file, resource, or execution authority. Shell input uses its own
  * verified bounded command reader; arbitrary extension arguments are never summarized.
@@ -149,6 +173,8 @@ export function nativeToolRequestTarget(
       return text('id');
     case 'skills.resource':
       return join(text('id'), text('path'));
+    case 'computer.execute':
+      return nativeComputerScript(input, definitionId, definitionVersion) ? text('app') : undefined;
     case 'browser.execute': {
       const description = request.description;
       if (typeof description !== 'string') return undefined;

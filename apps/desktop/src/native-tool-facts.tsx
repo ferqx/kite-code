@@ -17,7 +17,12 @@ import {
   nativeShellApplicationName,
   nativeShellJobMatches,
 } from './tool-messages-bridge';
-import { nativeToolDisplayTarget, nativeToolRequestTarget } from './tool-request-target';
+import {
+  nativeComputerDescription,
+  nativeComputerScript,
+  nativeToolDisplayTarget,
+  nativeToolRequestTarget,
+} from './tool-request-target';
 
 export const emptyToolFacts: NativeToolMessageFact[] = [];
 
@@ -149,6 +154,9 @@ const labels: Record<string, readonly [readonly string[], string]> = {
   },
   get 'skills.resource'() {
     return [['1'], displayText('activity', 'readSkillResources')] as const;
+  },
+  get 'computer.execute'() {
+    return [['1'], 'computer_execute'] as const;
   },
   get 'browser.execute'() {
     return [['1'], displayText('activity', 'browserAction')] as const;
@@ -573,6 +581,7 @@ export function desktopToolPresentation(
             'skills.load': 'load_skill',
             'skills.resource': 'read_skill_resource',
             'browser.execute': 'browser_execute',
+            'computer.execute': 'computer_execute',
           } as Record<string, string>
         )[fact.definitionId] ??
         (fact.definitionId.startsWith('browser.structured.')
@@ -1024,6 +1033,9 @@ export function desktopToolMessage(
       | 'agentSpawnCancelledBeforeStart'
       | 'agentWait'
       | 'webFetchBatch'
+      | 'computerAction'
+      | 'computerDescription'
+      | 'computerScript'
       | 'shellInput'
       | 'shellDisplay'
       | 'shellOutputLimit'
@@ -1162,6 +1174,16 @@ export function desktopToolMessage(
     ...(fact.fileEditBatchAppliedMember ? { fileEditBatchAppliedMember: true } : {}),
     ...(fact.fileEditBatchRejectedMember ? { fileEditBatchRejectedMember: true } : {}),
     ...desktopToolPresentation(fact),
+    ...(fact.definitionId === 'computer.execute' &&
+    fact.definitionVersion === '1' &&
+    fact.target &&
+    fact.computerScript
+      ? {
+          computerAction: fact.computerAction,
+          computerScript: fact.computerScript,
+          computerDescription: fact.computerDescription,
+        }
+      : {}),
     ...(!noSourceMatch &&
     fact.status === 'failed' &&
     !shell &&
@@ -1453,6 +1475,20 @@ export function liveToolMessages(
           ...desktopToolMessage(
             {
               ...execution,
+              computerDescription:
+                execution.computerDescription ??
+                nativeComputerDescription(
+                  execution.toolInput,
+                  execution.definitionId,
+                  execution.definitionVersion,
+                ),
+              computerScript:
+                execution.computerScript ??
+                nativeComputerScript(
+                  execution.toolInput,
+                  execution.definitionId,
+                  execution.definitionVersion,
+                ),
               ...mcpSnapshotLabel(execution),
               ...(input?.label ? { label: input.label, mcpAppId: input.mcpAppId } : {}),
               target: execution.definitionId.startsWith('shell.')

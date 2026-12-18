@@ -405,10 +405,21 @@ export function createBrowserConfiguration(options: {
     extension,
     available,
     executionAvailable,
+    computerExecutor:
+      process.platform === 'darwin' && workerPath && guardianPath
+        ? (scope: string) =>
+            createBrowserExecutor({ scope, workerPath, guardianPath, computer: true })
+        : undefined,
     capabilities,
     toolIds: extension.tools.map((tool) => tool.id),
     disposeCommand: execution.disposeCommand,
-    runtimeAssets: [...new Set([...runtimeAssets, ...(workerPath ? [workerPath] : [])])],
+    runtimeAssets: [
+      ...new Set([
+        ...runtimeAssets,
+        ...(workerPath ? [workerPath] : []),
+        ...(guardianPath ? [guardianPath] : []),
+      ]),
+    ],
     // Protect the entire private base, including future ephemeral profiles and sockets.
     privateDirectory:
       isAbsolute(privateDirectory) && !privateDirectory.includes('\0')

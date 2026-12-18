@@ -216,7 +216,7 @@ function validDescription(description: CapabilityDescription) {
       (description.macosGuiShell === true &&
         description.definitionVersion === '1' &&
         ((description.kind === 'tool' &&
-          description.definitionId === 'shell.execute' &&
+          ['shell.execute', 'computer.execute'].includes(description.definitionId) &&
           !description.requiresApproval) ||
           (description.kind === 'job' &&
             description.definitionId === 'shell.command' &&

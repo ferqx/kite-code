@@ -9,12 +9,20 @@ import { launchIdentity } from './launch-identity';
 
 export const desktopGrant = 'builtin.shell.desktop-application';
 export function parseDesktopCommand(command: string) {
+  const computer = command.startsWith('computer_execute ');
+  if (computer) command = '"$KITE_AGENT_DESKTOP" ' + command.slice('computer_execute '.length);
   const match =
-    /^"\$KITE_AGENT_DESKTOP" (status|launch|snapshot|click|set-value|open|save) --app (?:'([\p{L}\p{N}][\p{L}\p{N} ._-]{0,99})'|([\p{L}\p{N}][\p{L}\p{N}._-]{0,99}))(?: --window-id (w-\d{1,12}))?(?: --name '([^'\p{C}]{1,100})')?(?: --text '((?:[^'\p{C}]|[\t\n]){1,8192})')?(?: --file '([\p{L}\p{N} _./()-]{1,500}\.txt)')?(?: --state ([0-9a-f]{12}))?$/u.exec(
+    /^"\$KITE_AGENT_DESKTOP" (status|launch|snapshot|click|set-value|open|save) --app (?:'([\p{L}\p{N}][\p{L}\p{N} ._-]{0,99})'|([\p{L}\p{N}][\p{L}\p{N}._-]{0,99}))(?: --window-id (w-\d{1,12}))?(?: --name '([^'\p{C}]{1,100})')?(?: --text '((?:[^'\p{C}]|[\t\n]){1,8192})')?(?: --file '([\p{L}\p{N} _./()-]{1,500}\.txt)')?(?: --state ([0-9a-f]{12}))?(?: --text-json ("(?:[^"\\\p{C}]|\\["\\nt]){1,8192}"))?$/u.exec(
       command,
     );
   if (!match || match[0] !== command) return;
-  const [, action, quoted, bare, windowId, name, text, file, state] = match;
+  const [, action, quoted, bare, windowId, name, shellText, file, state, encoded] = match;
+  // Keep the Shell escape convention out of JavaScript strings. Only the
+  // internal GUI request can carry the JSON string, never a Shell command.
+  if (encoded && (!computer || shellText)) return;
+  const text: string | undefined = encoded
+    ? JSON.parse(encoded)
+    : shellText?.replaceAll('\\n', '\n').replaceAll('\\t', '\t');
   if (
     (state && (!windowId || !['click', 'set-value', 'save'].includes(action!))) ||
     (action === 'click' || action === 'set-value') !== !!name ||
@@ -31,7 +39,7 @@ export function parseDesktopCommand(command: string) {
     app: quoted ?? bare!,
     name,
     windowId,
-    text: text?.replaceAll('\\n', '\n').replaceAll('\\t', '\t'),
+    text,
     file,
   };
 }

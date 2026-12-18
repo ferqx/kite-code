@@ -58,6 +58,7 @@ function endpoint(
   childPreset?: 'explore',
   reviewDelayMs = 0,
   childCount = 1,
+  computer = false,
 ) {
   let actualCommand = command;
   const childTask = childPreset
@@ -116,23 +117,27 @@ function endpoint(
                 ...(childPreset ? { agent_type: childPreset } : {}),
               },
             }))
-          : [
-              {
-                name: 'exec_command',
-                input: {
-                  cmd: actualCommand,
-                  ...(workdir === undefined ? {} : { workdir }),
-                  wait_ms: 0,
-                  ...(description === undefined ? {} : { description }),
-                  ...(permissions ?? {}),
+          : computer
+            ? [{ name: 'computer_execute', input: { app: 'Calculator', code: actualCommand } }]
+            : [
+                {
+                  name: 'exec_command',
+                  input: {
+                    cmd: actualCommand,
+                    ...(workdir === undefined ? {} : { workdir }),
+                    wait_ms: 0,
+                    ...(description === undefined ? {} : { description }),
+                    ...(permissions ?? {}),
+                  },
                 },
-              },
-              {
-                name: stop ? 'terminate_session' : 'poll_command',
-                input: stop ? { session_id: sessionId } : { session_id: sessionId, wait_ms: 4000 },
-              },
-              { name: 'poll_command', input: { session_id: sessionId, wait_ms: 4000 } },
-            ];
+                {
+                  name: stop ? 'terminate_session' : 'poll_command',
+                  input: stop
+                    ? { session_id: sessionId }
+                    : { session_id: sessionId, wait_ms: 4000 },
+                },
+                { name: 'poll_command', input: { session_id: sessionId, wait_ms: 4000 } },
+              ];
       const call =
         reviewPayload ||
         (background && results.length > 0) ||
@@ -215,6 +220,7 @@ export async function fixture(
     badAsset?: boolean;
     stop?: boolean;
     command?: string;
+    computer?: boolean;
     background?: boolean;
     persistentPermissions?: boolean;
     hostBoundary?: boolean;
@@ -258,6 +264,7 @@ export async function fixture(
       options.childPreset,
       options.reviewDelayMs,
       options.childCount,
+      options.computer,
     ),
     b = endpoint('printf next >> effect');
   const configuration = {
@@ -265,12 +272,14 @@ export async function fixture(
     modelId: 'model',
     models: [{ id: 'model', provider: 'compatible', model: 'local-A', baseURL: a.baseURL }],
     tools: [
+      ...(options.computer ? ['git.worktree'] : []),
       'shell.execute',
       'shell.read',
       'shell.stop',
       ...(options.child ? ['task.spawn'] : []),
     ].map((id) => ({
       id,
+      ...(id === 'git.worktree' ? { enabled: false } : {}),
       definitionVersion: '1',
     })),
   };
@@ -289,6 +298,7 @@ export async function fixture(
     writeFileSync(join(codexHome, 'auth.json'), 'SYNTHETIC_PRIVATE_AUTH_MATERIAL', { mode: 0o600 });
   }
   const hostOptions: Parameters<typeof createDefaultProcessConfiguration>[0] = {
+    ...(options.computer ? { ordinaryHostTools: true as const } : {}),
     userConfigurationPath: profile.profilePath + '/config.jsonc',
     profile,
     ...(options.codexHome ? { localCodex: createCodexLocalSource({ codexHome: sourceHome }) } : {}),

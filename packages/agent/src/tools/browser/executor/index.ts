@@ -87,6 +87,7 @@ export interface BrowserExecutor extends BrowserCodeExecutor {
 /** One hot environment for one immutable host scope. Never reconstructed from records. */
 export async function createBrowserExecutor(options: {
   scope: string;
+  computer?: boolean;
   workerPath: string;
   guardianPath: string;
   bunExecutable?: string;
@@ -425,7 +426,14 @@ export async function createBrowserExecutor(options: {
         };
         input.signal.addEventListener('abort', abort, { once: true });
         void owner
-          .write(JSON.stringify({ type: 'execute', batch: sequence, code: input.code }) + '\n')
+          .write(
+            JSON.stringify({
+              type: 'execute',
+              batch: sequence,
+              code: input.code,
+              computer: options.computer,
+            }) + '\n',
+          )
           .then(() => cpu!.resume())
           .catch((error) => fail(error));
         if (input.signal.aborted) abort();

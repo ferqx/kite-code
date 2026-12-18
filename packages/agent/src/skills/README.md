@@ -64,4 +64,4 @@ Runtime 以模型历史的选区和冻结上界读取本 Run 的成功回执，�
 
 [完整包制品回归](../../../../tests/isolated/unified-agent/built-package.test.ts)按 Agent manifest 全部入口在同一次 build 构建，生成 Worker/guardian 资产后，从源码树外逐一导入并实际执行 SQLite、Shell、Skills 与 MCP。AI 也独立构建，不链接 workspace source alias；外部 npm 依赖复用已安装模块。该证据验证当前制品布局与执行定位，不代替独立安装、签名或跨平台发行资格。
 
-[桌面操作技能](../../assets/skills/computer-use/SKILL.md) 使用单文件知识源，ID 为 `computer-use`。目录由宿主允许集与工具选择交集决定，加载还要求调用者具备 `shell.execute`。正文通过宿主提供的程序按窗口观察、操作和复核。macOS 上每次调用都带上前台 Shell 的 GUI 范围和准确应用名。固定动作使用[应用授权](../../../../docs/active/authorization.md#内置桌面应用操作)，点击使用最新窗口中的精确名称，不让模型拼接控件编号。普通沙箱的权限查询可能被系统服务隔离，不能据此判断用户未授权。浏览器仍由 `browser-use` 负责。[能力回归](../../../../apps/service/test/isolated/builtin-browser-use.test.ts)
+[桌面操作技能](../../assets/skills/computer-use/SKILL.md) 使用单文件知识源，ID 为 `computer-use`。目录由宿主允许集与工具选择交集决定，加载还要求调用者具备 `shell.execute`。正文通过宿主提供的程序按窗口观察、操作和复核。macOS 优先使用独立的 `computer_execute` 工具。只有缺少该工具的宿主才按原 Shell 语法请求 GUI 范围和准确应用名。拒绝或效果未知时不切换入口重试。固定动作使用[应用授权](../../../../docs/active/authorization.md#内置桌面应用操作)，点击使用最新窗口中的精确名称，不让模型拼接控件编号。普通沙箱的权限查询可能被系统服务隔离，不能据此判断用户未授权。浏览器仍由 `browser-use` 负责。[能力回归](../../../../apps/service/test/isolated/builtin-browser-use.test.ts)
